@@ -1,0 +1,108 @@
+# Working notes for this project
+
+Operational facts and conventions that are easy to get wrong here. Read before
+changing collectors or adding UI.
+
+## Hosts and permissions
+
+| Host | Role | Notes |
+|---|---|---|
+| `kslpower` | Shiny frontend | Ubuntu 24.04, R 4.3.3. Public NIC only (`129.22.101.136`). Cannot reach cluster private nets directly. |
+| `hpcmaster1` | Execution host | RHEL 8.10, Python **3.6.8**. Passwordless SSH as root from kslpower. |
+
+**hpcmaster1 write policy: read-only commands are fine; any file write,
+install, or config change requires explicit user approval first.** Develop in
+`/opt/ksl-hpc-api` on kslpower (source of truth) and deploy with:
+
+```bash
+cd /opt/ksl-hpc-api
+rsync -a --dry-run --itemize-changes --exclude '.git' --exclude '__pycache__' \
+  ./ hpcmaster1:/opt/ksl-hpc-api/     # review, get approval, then drop --dry-run
+```
+
+## Commands
+
+```bash
+# Tests (86, must stay green)
+cd /opt/ksl-hpc-api && python3 -m unittest discover -s tests -q
+
+# R syntax check before running the app
+cd /opt/ksl-hpc-ops && for f in R/*.R app.R; do Rscript -e "invisible(parse('$f'))"; done
+
+# Backend self-check
+ssh hpcmaster1 /opt/ksl-hpc-api/bin/ksl-collect health --pretty
+
+# Run frontend
+cd /opt/ksl-hpc-ops && KSL_RACKS=/opt/ksl-hpc-api/config/racks.example.csv \
+  R -e 'shiny::runApp(".", host="0.0.0.0", port=3838)'
+```
+
+## Python constraint
+
+hpcmaster1 has **Python 3.6.8**. No dataclasses, no walrus, no f-string `=`.
+Use `subprocess.Popen(...).communicate(timeout=)`, not
+`subprocess.run(capture_output=True)`. Test collector changes on hpcmaster1's
+interpreter, not only on kslpower's 3.12.
+
+## Cluster facts
+
+* 205 nodes, 11 partitions. Prefixes: `gput` `dgxt` `cgput` `aisct` `aisciit`
+  (GPU), `compt` `smpt` (CPU), `dtn` `hpc*` (infrastructure).
+  The spec's `class*`/`classc*`/`gpu063`/`comp302` examples are **not** the real
+  names here, though `class`/`classc` rules are retained for compatibility.
+* GPUs: L40S on `gput*`, H200 on `aisciit*`. Hardware is Dell R760xa (2U) and
+  R440 (1U).
+* Slurm 25.05.3 has **no JSON serializer plugin**; `--json` fails. Text parsing
+  is mandatory.
+* `dtn2`, `dtn3`, `hpctransfer1` refuse our SSH key → `authentication_failed`.
+  That is the correct classification, not "node down".
+
+## Traps already fixed — do not reintroduce
+
+1. **SSH banner** appears on stdout *and* stderr for every connection. Parse
+   only `#K|` sentinel lines; skip banner lines in error classification.
+2. **`pdsh /bin/sh -s` with stdin hangs.** Probes are base64-encoded and decoded
+   remotely. Keep probes as static constants — never interpolate input.
+3. **`sinfo -N %R` is the partition.** The reason is `%E`.
+4. **`mixed-` = `MIXED+PLANNED`**, not draining. Take state from `scontrol` and
+   keep base state separate from flags.
+5. **`nvidia-smi` is installed on CPU nodes** and fails there normally. Use
+   Slurm `Gres` to decide whether GPUs are expected before calling it a fault.
+6. **Every Dell node has ≥1 SEL entry.** Never warn on entry count alone.
+7. **`DOWN+DRAIN` exists.** DOWN wins for display.
+8. **Job names contain `,` and may contain `|`.** Keep `%j` last in the squeue
+   format and split with a bounded maxsplit.
+9. **R: `ksl_or_dash()` returns a character.** Use `%s`, never `%d`, with it.
+
+## Invariants to preserve
+
+* Shiny never runs infrastructure commands and never parses raw tool output.
+* Missing telemetry is `null` + status, never `0`. CPU nodes show `CPU NODE` for
+  GPU metrics.
+* Every metric carries `value`/`status`/`source`/`collected_at`.
+* Stale data keeps its value but is relabelled `STALE` with age.
+* One node's failure must not break a rack or the snapshot.
+* Colour is never the only signal; always render text too.
+* Node names are validated by allowlist **and** against trusted inventory.
+* Unimplemented features say "NOT ENABLED" explicitly; no placeholder that
+  pretends to work.
+
+## BMC / out-of-band
+
+BMC subnets (`192.168.176.0/20`, e.g. `192.168.180.72`, `192.168.177.201`) are
+**not routable** from hpcmaster1 or kslpower. Only **in-band** IPMI via pdsh
+works; it needs a running OS, so it cannot serve powered-off nodes or SOL
+console. Tag such data `source=ipmi_inband`, `access=in_band`, with a
+`limitation` string.
+
+Credentials, when OOB becomes possible: root-only file on hpcmaster1 outside
+git, referenced by name, passed via `IPMI_PASSWORD` env. **Never** `-P` on a
+command line (visible in `ps`), never in Shiny, git, the rack CSV or any browser
+response.
+
+## Rack layout
+
+No rack/RU source exists on this cluster. `config/racks.csv` must be supplied by
+operators; `config/racks.example.csv` has invented RU positions and is for
+development only. The app never silently falls back to the example.
+Set `height` correctly (R760xa = 2U) or the rack drawing will be wrong.

@@ -1,0 +1,312 @@
+# =============================================================================
+# rack_ui.R — physical 42U rack visualization (project rules 9, 10, 15, 16)
+# =============================================================================
+#
+# Rendering principles enforced here:
+#
+#   * Every rack unit is drawn, including empty ones, so the rack reads like
+#     the physical thing in the room (rule 9).
+#   * Multi-RU devices are drawn as ONE tall box, not repeated rows. A 2U
+#     R760xa that renders as two 1U boxes misrepresents the rack.
+#   * Infrastructure (switches, PDUs) looks visibly different from compute.
+#   * Colour is NEVER the only signal: every populated slot carries text
+#     (rules 15, 16). Unavailable metrics show a reason, never a fake 0.
+#   * All values and labels come pre-computed from the backend `modes` field;
+#     this file decides appearance only, never what a metric means.
+
+RACK_MODE_LABELS <- c(
+  temperature = "Temperature",
+  power       = "Power",
+  cpu         = "CPU %",
+  gpu         = "GPU %",
+  slurm       = "Slurm",
+  health      = "Health"
+)
+
+# --- colour scales ----------------------------------------------------------
+
+#' Continuous green -> amber -> red ramp for a 0..1 fraction.
+ksl_heat_colour <- function(fraction) {
+  if (is.na(fraction)) return("#3a4150")
+  fraction <- max(0, min(1, fraction))
+  stops <- list(
+    list(p = 0.00, c = c(46, 125, 79)),    # green
+    list(p = 0.50, c = c(190, 160, 50)),   # amber
+    list(p = 0.75, c = c(200, 110, 40)),   # orange
+    list(p = 1.00, c = c(178, 52, 52))     # red
+  )
+  for (i in seq_len(length(stops) - 1)) {
+    lo <- stops[[i]]; hi <- stops[[i + 1]]
+    if (fraction >= lo$p && fraction <= hi$p) {
+      t <- if (hi$p == lo$p) 0 else (fraction - lo$p) / (hi$p - lo$p)
+      rgb_v <- round(lo$c + t * (hi$c - lo$c))
+      return(sprintf("#%02X%02X%02X", rgb_v[1], rgb_v[2], rgb_v[3]))
+    }
+  }
+  "#B23434"
+}
+
+#' Slurm state colours. Text is always shown alongside (rule 15).
+KSL_SLURM_COLOURS <- c(
+  IDLE = "#2E7D4F", MIXED = "#2F6E8F", ALLOCATED = "#3A5FA8",
+  DRAIN = "#8A6D1F", DRAINING = "#A5741B", DOWN = "#B23434",
+  FAIL = "#8E2020", UNKNOWN = "#4A5160"
+)
+
+#' Health state colours (rule 16). Again, always paired with text.
+KSL_HEALTH_COLOURS <- c(
+  HEALTHY = "#2E7D4F", WARNING = "#A5741B", CRITICAL = "#B23434",
+  "SSH UNAVAILABLE" = "#7A4A8A", "BMC UNAVAILABLE" = "#6A5A9A",
+  "GPU DRIVER ERROR" = "#A03A6A", "HARDWARE ALERT" = "#8E2020",
+  STALE = "#5A6070", UNKNOWN = "#4A5160"
+)
+
+#' Upper bounds for the continuous scales. Configurable rather than magic
+#' numbers scattered through the drawing code.
+KSL_SCALE_MAX <- list(temperature = 45, power = 2000, cpu = 100, gpu = 100)
+
+#' Resolve a slot's fill colour and display text from the backend mode value.
+ksl_slot_appearance <- function(mode_value, mode) {
+  if (is.null(mode_value)) {
+    return(list(colour = "#3a4150", text = "NO DATA", unavailable = TRUE))
+  }
+  status <- if (is.null(mode_value$status)) "unknown" else mode_value$status
+  label  <- if (is.null(mode_value$label)) "" else mode_value$label
+
+  # Unavailable metrics: distinct muted styling plus an explicit reason.
+  if (!identical(status, "ok")) {
+    text <- switch(status,
+      "unsupported"           = if (nzchar(label)) label else "N/A",
+      "ssh_unreachable"       = "SSH UNREACHABLE",
+      "authentication_failed" = "SSH AUTH FAIL",
+      "host_key_error"        = "SSH HOST KEY",
+      "timeout"               = "TIMEOUT",
+      "driver_error"          = "GPU DRIVER ERR",
+      "bmc_unreachable"       = "BMC UNREACHABLE",
+      "not_collected"         = "NOT COLLECTED",
+      "stale"                 = paste("STALE", label),
+      toupper(status))
+    return(list(colour = "#343b48", text = text, unavailable = TRUE,
+                stale = identical(status, "stale")))
+  }
+
+  if (identical(mode, "slurm")) {
+    colour <- KSL_SLURM_COLOURS[[label]]
+    if (is.null(colour) || is.na(colour)) colour <- KSL_SLURM_COLOURS[["UNKNOWN"]]
+    return(list(colour = colour, text = label, unavailable = FALSE))
+  }
+  if (identical(mode, "health")) {
+    colour <- KSL_HEALTH_COLOURS[[label]]
+    if (is.null(colour) || is.na(colour)) colour <- KSL_HEALTH_COLOURS[["UNKNOWN"]]
+    return(list(colour = colour, text = label, unavailable = FALSE))
+  }
+
+  value <- mode_value$value
+  if (is.null(value) || !is.numeric(value)) {
+    return(list(colour = "#343b48", text = if (nzchar(label)) label else "N/A",
+                unavailable = TRUE))
+  }
+  maxv <- KSL_SCALE_MAX[[mode]]
+  if (is.null(maxv)) maxv <- 100
+  minv <- if (identical(mode, "temperature")) 18 else 0
+  frac <- (value - minv) / (maxv - minv)
+  list(colour = ksl_heat_colour(frac), text = label, unavailable = FALSE)
+}
+
+# --- rendering --------------------------------------------------------------
+
+KSL_UNIT_PX <- 17  # pixel height of one rack unit
+
+#' Escape a string for safe inclusion in a JS string literal.
+ksl_js_string <- function(x) {
+  x <- gsub("\\\\", "\\\\\\\\", as.character(x))
+  x <- gsub("'", "\\\\'", x)
+  gsub("[\r\n]", "", x)
+}
+
+#' Render one rack as HTML.
+#'
+#' @param rack   Backend rack object (slots, height, power_w, ...).
+#' @param nodes  Named list of normalized node objects.
+#' @param mode   Active rack mode.
+ksl_render_rack <- function(rack, nodes, mode = "slurm") {
+  if (is.null(rack)) return(div(class = "ksl-empty", "No rack selected"))
+  slots <- rack$slots
+  if (is.null(slots) || length(slots) == 0) {
+    return(div(class = "ksl-empty", "Rack has no configured units"))
+  }
+
+  rows <- lapply(slots, function(slot) {
+    # Non-origin rows of a multi-RU device are skipped: the origin row is
+    # drawn tall enough to cover them.
+    if (!isTRUE(slot$is_origin)) return(NULL)
+    ksl_render_slot(slot, nodes, mode)
+  })
+  rows <- Filter(Negate(is.null), rows)
+
+  div(class = "ksl-rack-wrap",
+    div(class = "ksl-rack-header",
+      div(class = "ksl-rack-name", rack$rack),
+      div(class = "ksl-rack-meta", ksl_rack_summary_text(rack))
+    ),
+    div(class = "ksl-rack", rows)
+  )
+}
+
+#' Summary line under the rack name: total power with its coverage.
+#'
+#' Coverage matters: "12.8 kW" from 3 of 13 servers is not the rack total, and
+#' presenting it as such would mislead capacity decisions (rules 12, 45).
+ksl_rack_summary_text <- function(rack) {
+  parts <- c(sprintf("%s servers", if (is.null(rack$server_count)) "?" else rack$server_count))
+  if (!is.null(rack$power_w) && is.numeric(rack$power_w)) {
+    txt <- sprintf("%.2f kW", rack$power_w / 1000)
+    missing <- rack$power_servers_missing
+    if (!is.null(missing) && missing > 0) {
+      txt <- sprintf("%s (%d of %d servers reporting)", txt,
+                     as.integer(rack$power_servers_reporting),
+                     as.integer(rack$power_servers_reporting) +
+                       as.integer(missing))
+    }
+    parts <- c(parts, txt)
+  } else {
+    parts <- c(parts, "power: no data")
+  }
+  paste(parts, collapse = "  \u00b7  ")
+}
+
+ksl_render_slot <- function(slot, nodes, mode) {
+  ru     <- slot$ru
+  height <- if (is.null(slot$height)) 1 else slot$height
+  style  <- sprintf("height:%dpx;", height * KSL_UNIT_PX)
+
+  # --- empty unit ---
+  if (identical(slot$kind, "empty")) {
+    return(div(class = "ksl-ru",
+      div(class = "ksl-ru-label", sprintf("U%02d", ru)),
+      div(class = "ksl-slot ksl-slot-empty", style = style)
+    ))
+  }
+
+  # --- infrastructure: visually distinct from compute (rule 9) ---
+  if (!isTRUE(slot$is_server)) {
+    kindclass <- paste0("ksl-slot-", slot$kind)
+    return(div(class = "ksl-ru",
+      div(class = "ksl-ru-label", sprintf("U%02d", ru)),
+      div(class = paste("ksl-slot ksl-slot-infra", kindclass), style = style,
+        div(class = "ksl-slot-name", slot$device),
+        div(class = "ksl-slot-kind", toupper(slot$kind))
+      )
+    ))
+  }
+
+  # --- server ---
+  node <- nodes[[slot$device]]
+  mode_value <- if (!is.null(node)) node$modes[[mode]] else NULL
+  look <- ksl_slot_appearance(mode_value, mode)
+
+  classes <- c("ksl-slot", "ksl-slot-server")
+  if (isTRUE(look$unavailable)) classes <- c(classes, "ksl-slot-nodata")
+  if (isTRUE(look$stale))       classes <- c(classes, "ksl-slot-stale")
+  if (is.null(node))            classes <- c(classes, "ksl-slot-unknown")
+
+  subtitle <- ksl_slot_subtitle(node, mode)
+
+  div(class = "ksl-ru",
+    div(class = "ksl-ru-label", sprintf("U%02d", ru)),
+    div(
+      class = paste(classes, collapse = " "),
+      style = sprintf("%sbackground:%s;", style, look$colour),
+      title = ksl_slot_tooltip(slot$device, node, mode_value),
+      onclick = sprintf("Shiny.setInputValue('node_click', '%s', {priority:'event'});",
+                        ksl_js_string(slot$device)),
+      div(class = "ksl-slot-name", slot$device),
+      div(class = "ksl-slot-value", look$text),
+      if (nzchar(subtitle)) div(class = "ksl-slot-sub", subtitle) else NULL
+    )
+  )
+}
+
+#' Secondary line: context that helps without cluttering (job count, GPU count).
+ksl_slot_subtitle <- function(node, mode) {
+  if (is.null(node)) return("")
+  if (identical(mode, "slurm")) {
+    jobs <- node$slurm$active_jobs
+    users <- node$slurm$active_users
+    if (!is.null(jobs) && is.numeric(jobs) && jobs > 0) {
+      jobs <- as.integer(jobs)
+      users <- if (is.null(users) || !is.numeric(users)) 0L else as.integer(users)
+      return(sprintf("%d job%s / %d user%s", jobs, if (jobs == 1) "" else "s",
+                     users, if (users == 1) "" else "s"))
+    }
+    return("")
+  }
+  if (identical(mode, "gpu")) {
+    cnt <- node$gpu$count
+    if (!is.null(cnt) && is.numeric(cnt) && cnt > 0) {
+      return(sprintf("%d GPU", cnt))
+    }
+    return("")
+  }
+  ""
+}
+
+#' Hover tooltip: value provenance and timestamp (rule 44).
+ksl_slot_tooltip <- function(device, node, mode_value) {
+  if (is.null(node)) return(sprintf("%s — no telemetry", device))
+  bits <- c(device)
+  if (!is.null(node$type)) bits <- c(bits, sprintf("type: %s", node$type))
+  if (!is.null(mode_value)) {
+    if (!is.null(mode_value$source)) {
+      bits <- c(bits, sprintf("source: %s", mode_value$source))
+    }
+    if (!is.null(mode_value$status)) {
+      bits <- c(bits, sprintf("status: %s", mode_value$status))
+    }
+  }
+  if (!is.null(node$collected_at)) {
+    bits <- c(bits, sprintf("collected: %s", node$collected_at))
+  }
+  paste(bits, collapse = "\n")
+}
+
+# --- legend -----------------------------------------------------------------
+
+#' Legend for the active mode. Explicitly names the metric being shown so
+#' inlet temperature is never confused with GPU temperature (rule 11).
+ksl_render_legend <- function(mode) {
+  if (mode %in% c("slurm", "health")) {
+    pal <- if (identical(mode, "slurm")) KSL_SLURM_COLOURS else KSL_HEALTH_COLOURS
+    items <- lapply(names(pal), function(state) {
+      div(class = "ksl-legend-item",
+        span(class = "ksl-legend-swatch",
+             style = sprintf("background:%s;", pal[[state]])),
+        span(state))
+    })
+    return(div(class = "ksl-legend", items))
+  }
+
+  unit_text <- switch(mode,
+    temperature = "Server inlet temperature (BMC). Falls back to CPU, then GPU max \u2014 each labelled by source.",
+    power       = "Whole-server power (BMC DCMI). GPU power is shown separately in the node drawer.",
+    cpu         = "CPU utilization from /proc/stat via pdsh.",
+    gpu         = "Mean GPU utilization from nvidia-smi. CPU nodes show CPU NODE, never 0%.",
+    "")
+  maxv <- KSL_SCALE_MAX[[mode]]
+  minv <- if (identical(mode, "temperature")) 18 else 0
+  ticks <- seq(minv, maxv, length.out = 5)
+  swatches <- lapply(ticks, function(v) {
+    frac <- (v - minv) / (maxv - minv)
+    div(class = "ksl-legend-item",
+      span(class = "ksl-legend-swatch",
+           style = sprintf("background:%s;", ksl_heat_colour(frac))),
+      span(sprintf("%g", round(v))))
+  })
+  div(class = "ksl-legend",
+    div(class = "ksl-legend-scale", swatches),
+    div(class = "ksl-legend-note", unit_text),
+    div(class = "ksl-legend-item",
+      span(class = "ksl-legend-swatch ksl-legend-nodata"),
+      span("no data / not applicable"))
+  )
+}
