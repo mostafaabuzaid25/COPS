@@ -762,7 +762,7 @@ hr { border-color: var(--ksl-border); }
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin: 0 0 10px 0;
+  margin-left: auto;
   align-items: center;
 }
 .ksl-sel-actions .btn,
