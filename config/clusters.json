@@ -7,8 +7,8 @@
       "slurm_partitions": []
     },
     {
-      "name": "markov",
-      "public_name": "markov2",
+      "name": "markov2",
+      "public_name": "markov",
       "head_node": "markov01",
       "slurm_partitions": []
     }

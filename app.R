@@ -496,6 +496,20 @@ server <- function(input, output, session) {
     ))
   })
 
+  output$commission_custom_type <- renderUI({
+    if (identical(input$commission_type, "custom"))
+      textInput("commission_custom_val", "Custom type",
+                placeholder = "e.g. storage, network, infrastructure", width = "180px")
+    else NULL
+  })
+
+  output$edit_ru_custom_type <- renderUI({
+    if (identical(input$edit_ru_type, "custom"))
+      textInput("edit_ru_custom_val", "Custom type",
+                placeholder = "e.g. storage, network, infrastructure", width = "180px")
+    else NULL
+  })
+
   output$commission_names <- renderUI({
     base <- ksl_or_dash(input$commission_base, "")
     if (!nzchar(base)) return(div(class = "ksl-commission-note",
@@ -520,14 +534,25 @@ server <- function(input, output, session) {
     height <- as.integer(input$commission_height)
     node_type <- ksl_or_dash(input$commission_type, "gpu")
     if (!nzchar(node_type)) node_type <- "gpu"
+    # Handle custom type
+    if (identical(node_type, "custom")) {
+      node_type <- tolower(trimws(ksl_or_dash(input$commission_custom_val, "")))
+      if (!nzchar(node_type)) {
+        output$commission_result <- renderUI(div(class = "ksl-commission-error",
+          "Enter a custom type name."))
+        return()
+      }
+    }
 
     # Map type to rack CSV kind + node_class
     kind <- switch(node_type,
       "headnode" = "headnode",
-      "storage" = "storage",
+      "switch" = "switch",
+      "pdu" = "pdu",
       "network" = "network",
+      "storage" = "storage",
       "infrastructure" = "infrastructure",
-      "server")  # gpu, cpu -> server
+      "server")  # gpu, cpu, smp, custom -> server
     node_class <- node_type
 
     if (!nzchar(rack) || is.na(ru) || ru < 1 ||
@@ -689,13 +714,24 @@ server <- function(input, output, session) {
     }
     new_type <- ksl_or_dash(input$edit_ru_type, "gpu")
     if (!nzchar(new_type)) new_type <- "gpu"
+    # Handle custom type
+    if (identical(new_type, "custom")) {
+      new_type <- tolower(trimws(ksl_or_dash(input$edit_ru_custom_val, "")))
+      if (!nzchar(new_type)) {
+        output$edit_ru_result <- renderUI(div(class = "ksl-commission-error",
+          "Enter a custom type name."))
+        return()
+      }
+    }
     # Map type to rack CSV kind + node_class
     new_kind <- switch(new_type,
       "headnode" = "headnode",
-      "storage" = "storage",
+      "switch" = "switch",
+      "pdu" = "pdu",
       "network" = "network",
+      "storage" = "storage",
       "infrastructure" = "infrastructure",
-      "server")  # gpu, cpu -> server
+      "server")  # gpu, cpu, smp, custom -> server
     new_class <- new_type
     new_cluster <- ksl_or_dash(input$edit_ru_cluster, "unassigned")
     if (!nzchar(new_cluster)) new_cluster <- "unassigned"
@@ -815,6 +851,8 @@ server <- function(input, output, session) {
             ksl_kv("Node", node_name),
             ksl_kv("Rack / RU", sprintf("%s / U%d", slot$rack, slot$ru)),
             ksl_kv("Height", sprintf("%dU", slot$height)),
+            ksl_kv("Type", toupper(ksl_or_dash(slot$node_class, slot$kind))),
+            ksl_kv("Cluster", ksl_or_dash(slot$cluster, "unassigned")),
             ksl_kv("Status", "Node not found in current snapshot. It may be powered off, undiscovered, or decommissioned.")
           )
         ))

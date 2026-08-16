@@ -12,7 +12,7 @@
 # RU, which rack, device kind, and height.
 
 RACK_KINDS <- c("server", "headnode", "network", "infrastructure", "storage",
-                "empty", "unknown")
+                "switch", "pdu", "empty", "unknown")
 RACK_DEFAULT_HEIGHT <- 42
 
 #' Load racks.csv from the local filesystem.
@@ -130,14 +130,13 @@ ksl_load_local_racks <- function(path) {
       occupancy[[rack]][[as.character(unit)]] <- dev
     }
 
-    if (is_server) {
-      if (!(device %in% seen_servers)) {
-        seen_servers <- c(seen_servers, device)
-        device_rack[[device]] <- list(
-          rack = rack, ru = ru, height = height,
-          cluster = trimws(parsed$cluster[i]),
-          node_class = tolower(trimws(parsed$node_class[i])))
-      }
+    # All racked devices are editable, not just servers.
+    if (!(device %in% seen_servers)) {
+      seen_servers <- c(seen_servers, device)
+      device_rack[[device]] <- list(
+        rack = rack, ru = ru, height = height,
+        cluster = trimws(parsed$cluster[i]),
+        node_class = tolower(trimws(parsed$node_class[i])))
     }
   }
 

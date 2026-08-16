@@ -740,8 +740,18 @@ ksl_generate_names <- function(base) {
   list(base = base, slurm = slurm, ipmi = ipmi)
 }
 
+# Shared type choices for commission and edit modals.
+# "Other" lets the operator type a custom type.
+KSL_TYPE_CHOICES <- c(
+  "GPU" = "gpu",
+  "CPU" = "cpu",
+  "SMP" = "smp",
+  "HEADNODE" = "headnode",
+  "SWITCH" = "switch",
+  "PDU" = "pdu",
+  "Other (custom)" = "custom")
+
 ksl_commission_modal <- function(rack, ru, height) {
-  cluster_choices <- KSL_CLUSTER_NAMES
   tagList(
     div(class = "ksl-commission",
       textInput("commission_base", "Hostname",
@@ -752,16 +762,12 @@ ksl_commission_modal <- function(rack, ru, height) {
       numericInput("commission_height", "Height (U)",
                    value = height, min = 1, step = 1, width = "120px"),
       selectInput("commission_cluster", "Cluster",
-                   choices = cluster_choices,
-                   selected = cluster_choices[1], width = "180px"),
+                   choices = KSL_CLUSTER_NAMES,
+                   selected = KSL_CLUSTER_NAMES[1], width = "180px"),
       selectInput("commission_type", "Type",
-                   choices = c("GPU" = "gpu",
-                               "CPU" = "cpu",
-                               "Head node" = "headnode",
-                               "Storage" = "storage",
-                               "Network" = "network",
-                               "Infrastructure" = "infrastructure"),
+                   choices = KSL_TYPE_CHOICES,
                    selected = "gpu", width = "180px"),
+      uiOutput("commission_custom_type"),
       uiOutput("commission_names"),
       uiOutput("commission_result")
     )
@@ -769,8 +775,26 @@ ksl_commission_modal <- function(rack, ru, height) {
 }
 
 ksl_edit_ru_modal <- function(node, rack, ru, height, kind = "server", cluster = "", node_class = "") {
-  # Map kind+node_class to a single type value
-  type_val <- if (nzchar(node_class)) node_class else if (identical(kind, "headnode")) "headnode" else if (identical(kind, "storage")) "storage" else if (identical(kind, "network")) "network" else if (identical(kind, "infrastructure")) "infrastructure" else "gpu"
+  # Map kind+node_class to a single type value for the dropdown
+  type_val <- if (nzchar(node_class) && node_class %in% unlist(KSL_TYPE_CHOICES)) {
+    node_class
+  } else if (identical(kind, "headnode")) {
+    "headnode"
+  } else if (identical(kind, "switch")) {
+    "switch"
+  } else if (identical(kind, "pdu")) {
+    "pdu"
+  } else if (identical(kind, "network")) {
+    "network"
+  } else if (identical(kind, "storage")) {
+    "storage"
+  } else if (identical(kind, "infrastructure")) {
+    "infrastructure"
+  } else if (nzchar(node_class)) {
+    "custom"
+  } else {
+    "gpu"
+  }
   tagList(
     div(class = "ksl-commission",
       textInput("edit_node_name", "Hostname",
@@ -786,13 +810,9 @@ ksl_edit_ru_modal <- function(node, rack, ru, height, kind = "server", cluster =
                    selected = if (nzchar(cluster)) cluster else KSL_CLUSTER_NAMES[1],
                    width = "180px"),
       selectInput("edit_ru_type", "Type",
-                   choices = c("GPU" = "gpu",
-                               "CPU" = "cpu",
-                               "Head node" = "headnode",
-                               "Storage" = "storage",
-                               "Network" = "network",
-                               "Infrastructure" = "infrastructure"),
+                   choices = KSL_TYPE_CHOICES,
                    selected = type_val, width = "180px"),
+      uiOutput("edit_ru_custom_type"),
       uiOutput("edit_ru_result")
     )
   )
