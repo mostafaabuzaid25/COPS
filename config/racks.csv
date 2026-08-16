@@ -484,7 +484,6 @@ KH00,40,rdsxxl101501,storage,4
 KH00,36,rdsxxd15901,storage,4
 KH00,29,rdsrcci01,storage,4
 KH06,10,comp225,server,1,unassigned
-KH05,11,comp262,server,1,pioneer
 KH06,37,comp252,server,1,pioneer
 KH05,21,comp272,server,1,pioneer
 KH15,31,cradle3205,server,2,pioneer,
@@ -514,3 +513,4 @@ KH03,13,comp349,server,1,pioneer,
 KH08,6,dgx001,server,4,pioneer,gpu
 KH21,27,rdsaxd4401,storage,4,pioneer,
 KH21,31,rdsjlh21301,storage,4,pioneer,
+KH05,11,comp262,server,1,pioneer,
