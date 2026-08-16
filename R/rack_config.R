@@ -1,0 +1,286 @@
+# =============================================================================
+# rack_config.R — local rack layout loading (kslpower only)
+# =============================================================================
+#
+# When the rack CSV lives on kslpower and we cannot write to hpcmaster1, the
+# frontend loads the layout locally and merges it with the backend's telemetry.
+# This is architecturally sound because the rack layout is static configuration,
+# NOT infrastructure output — it does not come from Slurm or pdsh.
+#
+# The backend still precomputes all per-node mode values (temperature, power,
+# CPU, GPU, Slurm, health).  This file only handles physical placement: which
+# RU, which rack, device kind, and height.
+
+RACK_KINDS <- c("server", "headnode", "network", "infrastructure", "storage",
+                "empty", "unknown")
+RACK_DEFAULT_HEIGHT <- 42
+
+#' Load racks.csv from the local filesystem.
+#'
+#' Returns a list with:
+#'   configured  - TRUE if the file was found and parsed
+#'   path        - the file path
+#'   racks       - named list of rack entries, each with $rack, $height,
+#'                 $devices (sorted by RU descending), $units (RU -> device),
+#'                 $server_count, $used_units, $free_units
+#'   device_rack - named list: device_name -> list(rack, ru, height)
+#'   issues      - character vector of problems
+ksl_load_local_racks <- function(path) {
+  if (!nzchar(path) || !file.exists(path)) {
+    return(list(configured = FALSE, path = path, racks = list(),
+                device_rack = list(), issues = character(0)))
+  }
+
+  lines <- readLines(path, warn = FALSE)
+  # Strip comments and blank lines
+  lines <- trimws(lines)
+  lines <- lines[nzchar(lines) & !startsWith(lines, "#")]
+  if (length(lines) < 2) {
+    return(list(configured = FALSE, path = path, racks = list(),
+                device_rack = list(), issues = "no data rows"))
+  }
+
+  # Parse CSV
+  parsed <- tryCatch(
+    read.csv(text = paste(lines, collapse = "\n"),
+             stringsAsFactors = FALSE, strip.white = TRUE),
+    error = function(e) NULL)
+  if (is.null(parsed)) {
+    return(list(configured = FALSE, path = path, racks = list(),
+                device_rack = list(), issues = "malformed CSV"))
+  }
+
+  required <- c("rack", "ru", "device", "kind")
+  missing_cols <- setdiff(required, names(parsed))
+  if (length(missing_cols) > 0) {
+    return(list(configured = FALSE, path = path, racks = list(),
+                device_rack = list(),
+                issues = paste0("missing columns: ",
+                                paste(missing_cols, collapse = ", "))))
+  }
+
+  # Add height column if missing
+  if (!"height" %in% names(parsed)) parsed$height <- 1
+  parsed$height[is.na(parsed$height)] <- 1
+
+  # Add cluster and node_class columns if missing (optional)
+  if (!"cluster" %in% names(parsed)) parsed$cluster <- ""
+  if (!"node_class" %in% names(parsed)) parsed$node_class <- ""
+
+  racks <- list()
+  device_rack <- list()
+  issues <- character(0)
+  occupancy <- list()  # rack -> RU -> device (for overlap detection)
+  seen_servers <- character(0)
+
+  for (i in seq_len(nrow(parsed))) {
+    rack <- trimws(parsed$rack[i])
+    ru <- suppressWarnings(as.integer(parsed$ru[i]))
+    device <- trimws(parsed$device[i])
+    kind <- tolower(trimws(parsed$kind[i]))
+    height <- suppressWarnings(as.integer(parsed$height[i]))
+    if (is.na(height) || height < 1) height <- 1
+
+    if (!nzchar(rack) || is.na(ru)) next
+    if (kind == "empty") next
+    if (!(kind %in% RACK_KINDS)) {
+      issues <- c(issues, sprintf("row %d: unknown kind %s", i, kind))
+      next
+    }
+    if (!nzchar(device)) next
+
+    is_server <- kind %in% c("server", "headnode")
+
+    # Overlap check: a device at RU occupies RU..RU-height+1 (downward)
+    occ <- occupancy[[rack]]
+    if (!is.null(occ)) {
+      for (offset in 0:(height - 1)) {
+        if (!is.null(occ[[as.character(ru - offset)]])) {
+          issues <- c(issues, sprintf("%s at %s U%d: overlap detected, using height 1",
+                       device, rack, ru))
+          height <- 1  # auto-resolve to avoid overlap
+          break
+        }
+      }
+    }
+
+    dev <- list(device = device, ru = ru, height = height,
+                kind = kind, is_server = is_server,
+                cluster = trimws(parsed$cluster[i]),
+                node_class = tolower(trimws(parsed$node_class[i])))
+
+    if (is.null(racks[[rack]])) {
+      racks[[rack]] <- list(rack = rack, height = RACK_DEFAULT_HEIGHT,
+                            devices = list(), units = list())
+    }
+    racks[[rack]]$devices <- c(racks[[rack]]$devices, list(dev))
+    for (offset in 0:(height - 1)) {
+      unit <- ru - offset
+      racks[[rack]]$units[[as.character(unit)]] <- dev
+      if (is.null(occupancy[[rack]])) occupancy[[rack]] <- list()
+      occupancy[[rack]][[as.character(unit)]] <- dev
+    }
+
+    if (is_server) {
+      if (!(device %in% seen_servers)) {
+        seen_servers <- c(seen_servers, device)
+        device_rack[[device]] <- list(
+          rack = rack, ru = ru, height = height,
+          cluster = trimws(parsed$cluster[i]),
+          node_class = tolower(trimws(parsed$node_class[i])))
+      }
+    }
+  }
+
+  # Sort devices by RU descending and compute counts
+  for (rack_name in names(racks)) {
+    entry <- racks[[rack_name]]
+    devices <- entry$devices
+    devices <- devices[order(-sapply(devices, function(d) d$ru))]
+    entry$devices <- devices
+    entry$server_count <- sum(sapply(devices, function(d) d$is_server))
+    entry$used_units <- length(entry$units)
+    entry$free_units <- max(0, entry$height - entry$used_units)
+    racks[[rack_name]] <- entry
+  }
+
+  list(configured = length(racks) > 0, path = path,
+       racks = racks, device_rack = device_rack, issues = issues)
+}
+
+#' Build rack slots (top-to-bottom) from a local rack entry.
+#'
+#' Mirrors Python's build_rack_view: every RU is represented, multi-RU devices
+#' are marked so the frontend draws one tall box.
+ksl_build_local_rack_slots <- function(rack_entry) {
+  height <- rack_entry$height
+  units <- rack_entry$units
+  slots <- list()
+  for (ru in seq(height, 1, by = -1)) {
+    dev <- units[[as.character(ru)]]
+    if (is.null(dev)) {
+      slots[[length(slots) + 1]] <- list(
+        ru = ru, kind = "empty", device = NULL,
+        is_server = FALSE, is_origin = TRUE, height = 1)
+    } else {
+      slots[[length(slots) + 1]] <- list(
+        ru = ru, kind = dev$kind, device = dev$device,
+        is_server = dev$is_server, height = dev$height,
+        is_origin = ru == dev$ru)
+    }
+  }
+  slots
+}
+
+#' Merge local rack layout into the backend's cluster snapshot.
+#'
+#' This adds/overwrites:
+#'   data$racks      - rack objects with slots, ready for ksl_render_rack
+#'   data$unracked   - node names not in the rack layout
+#'   data$meta$layout_configured, layout_path
+#'   node$location   - for each racked node
+ksl_merge_local_racks <- function(data, local_layout) {
+  if (!local_layout$configured) return(data)
+
+  # Rack CSVs are maintained with legacy names (comp349) while snapshot keys
+  # are Slurm names (compt349).  Build the reverse map once so both rack
+  # lookups and the unracked calculation agree on identity.
+  slurm_to_legacy <- list()
+  for (node_name in names(data$nodes)) {
+    legacy <- ksl_legacy_name(node_name)
+    if (!identical(legacy, node_name)) slurm_to_legacy[[node_name]] <- legacy
+  }
+
+  # Build rack view objects with slots
+  rack_views <- list()
+  for (rack_name in names(local_layout$racks)) {
+    entry <- local_layout$racks[[rack_name]]
+    slots <- ksl_build_local_rack_slots(entry)
+
+    # Compute rack power from node data
+    power_w <- 0
+    power_known <- 0
+    power_missing <- 0
+    for (slot in slots) {
+      if (slot$is_server && !is.null(slot$device)) {
+        resolved <- ksl_resolve_node(slot$device, data$nodes)
+        node <- if (!is.null(resolved)) data$nodes[[resolved]] else NULL
+        if (!is.null(node)) {
+          pw <- node$bmc$power_w
+          # power_w may be a structured object {value, status} or a plain number
+          if (is.list(pw)) pw <- pw$value
+          if (!is.null(pw) && is.numeric(pw)) {
+            power_w <- power_w + pw
+            power_known <- power_known + 1
+          } else {
+            power_missing <- power_missing + 1
+          }
+        } else {
+          power_missing <- power_missing + 1
+        }
+      }
+    }
+
+    rack_views[[rack_name]] <- list(
+      rack = rack_name,
+      height = entry$height,
+      slots = slots,
+      server_count = entry$server_count,
+      free_units = entry$free_units,
+      power_w = if (power_known > 0) power_w else NULL,
+      power_servers_reporting = power_known,
+      power_servers_missing = power_missing
+    )
+  }
+  data$racks <- rack_views
+
+  # Add location and apply node_class override to each node
+  for (node_name in names(data$nodes)) {
+    # Try both Slurm name and legacy name in the rack layout
+    loc <- local_layout$device_rack[[node_name]]
+    if (is.null(loc)) {
+      legacy <- slurm_to_legacy[[node_name]]
+      if (!is.null(legacy)) loc <- local_layout$device_rack[[legacy]]
+    }
+    if (!is.null(loc)) {
+      data$nodes[[node_name]]$location <- list(
+        rack = loc$rack, rack_unit = loc$ru, height = loc$height)
+      # Apply node class override if set
+      if (!is.null(loc$node_class) && nzchar(loc$node_class)) {
+        data$nodes[[node_name]]$type <- loc$node_class
+        data$nodes[[node_name]]$node_type <- loc$node_class
+        data$nodes[[node_name]]$type_source <- "operator_override"
+        if (loc$node_class == "gpu") data$nodes[[node_name]]$has_gpu <- TRUE
+        if (loc$node_class == "cpu") data$nodes[[node_name]]$has_gpu <- FALSE
+      }
+      # Apply cluster override if set
+      if (!is.null(loc$cluster) && nzchar(loc$cluster) &&
+          loc$cluster != "unassigned") {
+        data$nodes[[node_name]]$cluster <- loc$cluster
+      }
+    } else {
+      data$nodes[[node_name]]$location <- list(rack = NULL, rack_unit = NULL)
+    }
+  }
+
+  # Compute unracked list (Slurm nodes not in rack layout).
+  # The layout is keyed by legacy names, so compare on the legacy form.
+  racked <- names(local_layout$device_rack)
+  data$unracked <- Filter(function(node_name) {
+    legacy <- slurm_to_legacy[[node_name]]
+    if (is.null(legacy)) legacy <- node_name
+    !(node_name %in% racked) && !(legacy %in% racked)
+  }, names(data$nodes))
+
+  # Update meta
+  data$meta$layout_configured <- TRUE
+  data$meta$layout_path <- local_layout$path
+
+  # Remove backend rack-file issues since we handle racks locally
+  issues <- if (is.null(data$issues)) list() else data$issues
+  data$issues <- Filter(function(i) {
+    !grepl("rack layout file not found", i, ignore.case = TRUE)
+  }, issues)
+
+  data
+}

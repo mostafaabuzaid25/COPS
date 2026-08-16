@@ -11,16 +11,24 @@
 # power, BIOS and console actions are deliberately absent until their phases.
 
 library(shiny)
+library(jsonlite)
+
+options(error = function() {
+  cat("\n--- SHINY ERROR ---\n")
+  cat(geterrmessage(), "\n")
+  try(traceback())
+  cat("\n")
+})
 
 source("R/api_client.R")
+source("R/cache.R")
+source("R/rack_config.R")
 source("R/rack_ui.R")
 source("R/node_ui.R")
 
-# Polling cadence, configurable rather than hardcoded throughout (rule 49).
-# The full-cluster snapshot measured ~23s for 205 nodes, so a 10s poll would
-# overlap itself; 45s is the honest default for the whole cluster while the
-# node drawer refreshes on demand.
-POLL_MS <- as.numeric(Sys.getenv("KSL_POLL_MS", "45000"))
+# Polling cadence: Slurm data refreshes every 15s (near-live), IPMI every 180s.
+# The Shiny UI polls the cache file every 2s for instant updates.
+POLL_MS <- as.numeric(Sys.getenv("KSL_POLL_MS", "2000"))
 
 # --- UI ---------------------------------------------------------------------
 
@@ -28,13 +36,18 @@ ui <- fluidPage(
   title = "KSL HPC Operations Console",
   tags$head(
     tags$link(rel = "stylesheet", type = "text/css", href = "styles.css"),
-    tags$meta(name = "viewport", content = "width=device-width, initial-scale=1")
+    tags$meta(name = "viewport", content = "width=device-width, initial-scale=1"),
+    tags$script(HTML("
+      Shiny.addCustomMessageHandler('restart_console_term', function(msg) {
+        Shiny.setInputValue('console_term-restart', msg.dummy, {priority: 'event'});
+      });
+    "))
   ),
 
   div(class = "ksl-appbar",
     div(class = "ksl-appbar-title", HTML("KSL <span>HPC</span> OPERATIONS CONSOLE")),
     div(class = "ksl-appbar-meta",
-      uiOutput("meta_line", inline = TRUE),
+      uiOutput("cache_badge", inline = TRUE),
       actionButton("refresh", "Refresh", class = "btn btn-sm")
     )
   ),
@@ -45,23 +58,37 @@ ui <- fluidPage(
 
     # Racks is the default operational view (rule 52).
     tabPanel("Racks",
-      div(style = "padding: 12px 14px;",
-        fluidRow(
-          column(4,
-            selectInput("rack_select", "Rack", choices = character(0), width = "100%")),
-          column(8,
-            div(style = "margin-top: 24px;",
-              div(class = "ksl-modebar", uiOutput("mode_buttons", inline = TRUE))))
+      div(class = "ksl-toolbar",
+        div(class = "ksl-toolbar-left",
+          actionButton("rack_prev", "<", class = "btn btn-sm"),
+          uiOutput("rack_page_label", inline = TRUE),
+          actionButton("rack_next", ">", class = "btn btn-sm")
         ),
-        uiOutput("rack_legend"),
-        uiOutput("rack_view")
-      )
+        div(class = "ksl-toolbar-right",
+          div(class = "ksl-modebar", uiOutput("mode_buttons", inline = TRUE)))
+      ),
+      uiOutput("rack_legend"),
+      uiOutput("rack_view")
     ),
 
     tabPanel("Nodes",
       div(style = "padding: 12px 14px;",
         uiOutput("nodes_summary"),
         DT::DTOutput("nodes_table")
+      )
+    ),
+
+    tabPanel("Slurm",
+      div(style = "padding: 12px 14px;",
+        div(class = "ksl-toolbar",
+          div(class = "ksl-toolbar-left",
+            selectInput("slurm_cluster_filter", "Cluster",
+                        choices = c("All clusters" = "all"),
+                        selected = "all", width = "160px"),
+            uiOutput("slurm_summary", inline = TRUE)
+          )
+        ),
+        DT::DTOutput("slurm_table")
       )
     ),
 
@@ -76,8 +103,8 @@ ui <- fluidPage(
       div(style = "padding: 12px 14px;", uiOutput("issues_view"))
     ),
 
-    tabPanel("Settings",
-      div(style = "padding: 12px 14px;", uiOutput("settings_view"))
+    tabPanel("Config",
+      div(style = "padding: 12px 14px;", uiOutput("config_view"))
     )
   )
 )
@@ -87,54 +114,93 @@ ui <- fluidPage(
 server <- function(input, output, session) {
 
   rack_mode <- reactiveVal("slurm")
-  # Holds the last successful snapshot so a failed poll does not blank the UI.
-  last_good <- reactiveVal(NULL)
+  rack_page <- reactiveVal(1)
+  RACKS_PER_PAGE <- 9
 
-  snapshot <- reactive({
-    input$refresh
-    invalidateLater(POLL_MS, session)
-    result <- ksl_api_cluster()
-    if (isTRUE(result$ok)) last_good(result$data)
-    result
+  # --- Cache-first polling -------------------------------------------------
+  # The full-cluster snapshot takes ~23s on hpcmaster1.  A background script
+  # (bin/ksl-refresh) fetches it periodically and writes to a local JSON file.
+  # The Shiny app reads that file on a short timer — never blocking on SSH.
+
+  ksl_cache_init()
+  ksl_cache_start_refresh(15)  # fast loop interval
+
+  # The raw backend payload (before rack merge). Seeded from disk cache so
+  # the first render is instant if a cache exists from a previous session.
+  raw_snapshot <- reactiveVal(ksl_cache_read())
+  cache_mtime <- reactiveVal(NULL)
+  layout_trigger <- reactiveVal(0)
+  info <- ksl_cache_info()
+  if (!is.null(info)) cache_mtime(info$mtime)
+
+  # Poll the cache file for changes every 2 seconds. This is cheap (a stat +
+  # JSON parse) and keeps the UI responsive without blocking on SSH.
+  observe({
+    invalidateLater(2000, session)
+    info <- ksl_cache_info()
+    if (is.null(info)) return()
+    # Only re-read if the file was updated
+    prev <- cache_mtime()
+    if (!is.null(prev) && info$mtime <= prev) return()
+    data <- ksl_cache_read()
+    if (!is.null(data)) {
+      raw_snapshot(data)
+      cache_mtime(info$mtime)
+    }
   })
 
-  #' Data to render: fresh if available, else last-known-good.
+  # Read the local racks file. Re-read only when layout_trigger changes
+  # (after edits). No polling — the trigger fires explicitly on save.
+  rack_layout <- reactive({
+    layout_trigger()  # invalidate on manual trigger after edits
+    if (!nzchar(KSL_CONFIG$racks_file) || !file.exists(KSL_CONFIG$racks_file)) {
+      return(NULL)
+    }
+    ksl_load_local_racks(KSL_CONFIG$racks_file)
+  })
+
+  # Manual refresh: trigger a one-shot background fetch
+  observeEvent(input$refresh, {
+    ksl_cache_refresh_now()
+  }, ignoreInit = TRUE)
+
+  #' Data to render: raw snapshot merged with local rack layout.
   view_data <- reactive({
-    snap <- snapshot()
-    if (isTRUE(snap$ok)) return(snap$data)
-    last_good()
+    layout_trigger()  # direct dependency: invalidate on layout edits
+    data <- raw_snapshot()
+    if (is.null(data)) return(NULL)
+    local_layout <- rack_layout()
+    if (!is.null(local_layout) && isTRUE(local_layout$configured)) {
+      data <- ksl_merge_local_racks(data, local_layout)
+    }
+    data
   })
 
   # --- app bar / alerts ----------------------------------------------------
 
-  output$meta_line <- renderUI({
-    data <- view_data()
-    snap <- snapshot()
-    if (is.null(data)) return(span("no data"))
-    meta <- data$meta
-    stale_marker <- if (!isTRUE(snap$ok)) {
-      span(class = "ksl-stale-badge", "BACKEND UNREACHABLE \u2014 SHOWING LAST KNOWN")
-    } else NULL
-    tagList(
-      span(sprintf("%s nodes", ksl_or_dash(meta$node_count))),
-      span(sprintf("%s jobs", ksl_or_dash(meta$job_count))),
-      span(ksl_or_dash(meta$completed_at)),
-      stale_marker
-    )
+  output$cache_badge <- renderUI({
+    mtime <- cache_mtime()
+    if (is.null(mtime)) return(NULL)
+    age <- round(as.numeric(difftime(Sys.time(), mtime, units = "secs")))
+    if (age < 20) {
+      span(class = "ksl-refresh-badge", "LIVE")
+    } else if (age < 60) {
+      span(class = "ksl-refresh-badge", sprintf("%ds", age))
+    } else {
+      mins <- floor(age / 60)
+      span(class = "ksl-stale-badge", sprintf("STALE %dm", mins))
+    }
   })
 
   output$global_alerts <- renderUI({
-    snap <- snapshot()
     data <- view_data()
     alerts <- list()
 
-    if (!isTRUE(snap$ok)) {
-      alerts <- c(alerts, list(div(class = "ksl-banner ksl-banner-bad",
-        strong("Backend error: "),
-        sprintf("%s (%s)", ksl_or_dash(snap$error$message),
-                ksl_or_dash(snap$error$status)),
-        if (!is.null(snap$error$detail))
-          div(class = "ksl-muted", snap$error$detail) else NULL)))
+    if (is.null(data)) {
+      alerts <- c(alerts, list(div(class = "ksl-banner",
+        strong("Waiting for first snapshot. "),
+        "The background fetcher is connecting to hpcmaster1. ",
+        "This takes ~20-30s for the full cluster.")))
     }
 
     if (!is.null(data)) {
@@ -158,14 +224,33 @@ server <- function(input, output, session) {
 
   # --- racks ---------------------------------------------------------------
 
-  observe({
+  observeEvent(input$rack_prev, {
+    p <- rack_page()
+    if (p > 1) rack_page(p - 1)
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$rack_next, {
     data <- view_data()
     if (is.null(data)) return()
     racks <- names(data$racks)
-    if (length(racks) == 0) return()
-    current <- input$rack_select
-    selected <- if (!is.null(current) && current %in% racks) current else racks[1]
-    updateSelectInput(session, "rack_select", choices = racks, selected = selected)
+    total_pages <- ceiling(length(racks) / RACKS_PER_PAGE)
+    p <- rack_page()
+    if (p < total_pages) rack_page(p + 1)
+  }, ignoreInit = TRUE)
+
+  output$rack_page_label <- renderUI({
+    data <- view_data()
+    if (is.null(data)) return(NULL)
+    racks <- names(data$racks)
+    n <- length(racks)
+    if (n == 0) return(NULL)
+    total_pages <- ceiling(n / RACKS_PER_PAGE)
+    p <- min(rack_page(), total_pages)
+    lo <- (p - 1) * RACKS_PER_PAGE + 1
+    hi <- min(p * RACKS_PER_PAGE, n)
+    span(class = "ksl-page-label",
+         sprintf("Page %d/%d  \u00b7  %s\u2013%s", p, total_pages,
+                 racks[lo], racks[hi]))
   })
 
   output$mode_buttons <- renderUI({
@@ -194,14 +279,301 @@ server <- function(input, output, session) {
       return(div(class = "ksl-empty",
         "No racks configured. Add verified placement to config/racks.csv on hpcmaster1."))
     }
-    rack_name <- input$rack_select
-    if (is.null(rack_name) || !(rack_name %in% names(data$racks))) {
-      rack_name <- names(data$racks)[1]
+    racks <- names(data$racks)
+    n <- length(racks)
+    total_pages <- ceiling(n / RACKS_PER_PAGE)
+    p <- min(rack_page(), total_pages)
+    lo <- (p - 1) * RACKS_PER_PAGE + 1
+    hi <- min(p * RACKS_PER_PAGE, n)
+    page_racks <- racks[lo:hi]
+    rack_divs <- lapply(page_racks, function(rn) {
+      ksl_render_rack(data$racks[[rn]], data$nodes, rack_mode())
+    })
+    div(class = "ksl-rack-grid", rack_divs)
+  })
+
+  # --- rack commissioning --------------------------------------------------
+
+  observeEvent(input$rack_commission, {
+    payload <- input$rack_commission
+    if (is.null(payload) || !nzchar(payload)) return()
+    parts <- strsplit(payload, "|", fixed = TRUE)[[1]]
+    if (length(parts) != 3) return()
+    rack <- parts[1]
+    ru <- as.integer(parts[2])
+    height <- as.integer(parts[3])
+    if (is.na(ru) || is.na(height)) return()
+    showModal(modalDialog(
+      title = sprintf("Commission %s / U%d (%dU)", rack, ru, height),
+      size = "s",
+      easyClose = TRUE,
+      ksl_commission_modal(rack, ru, height),
+      footer = tagList(
+        modalButton("Cancel"),
+        actionButton("commission_run", "Commission", class = "btn btn-success")
+      )
+    ))
+  })
+
+  output$commission_names <- renderUI({
+    base <- ksl_or_dash(input$commission_base, "")
+    if (!nzchar(base)) return(div(class = "ksl-commission-note",
+      "Type a base name to generate SLURM and IPMI names."))
+    names <- ksl_generate_names(base)
+    div(class = "ksl-commission-names",
+      div(class = "ksl-commission-row",
+        span("SLURM"), span(class = "ksl-commission-val", names$slurm)),
+      div(class = "ksl-commission-row",
+        span("IPMI"), span(class = "ksl-commission-val", names$ipmi)))
+  })
+
+  observeEvent(input$commission_run, {
+    base <- ksl_or_dash(input$commission_base, "")
+    if (!nzchar(base)) {
+      output$commission_result <- renderUI(div(class = "ksl-commission-error",
+        "Enter a base node name."))
+      return()
     }
-    ksl_render_rack(data$racks[[rack_name]], data$nodes, rack_mode())
+    rack <- ksl_or_dash(input$commission_rack, "")
+    ru <- as.integer(input$commission_ru)
+    height <- as.integer(input$commission_height)
+    kind <- ksl_or_dash(input$commission_kind, "server")
+    if (!nzchar(kind)) kind <- "server"
+    if (!nzchar(rack) || is.na(ru) || ru < 1 ||
+        is.na(height) || height < 1 || (ru - height + 1) < 1) {
+      output$commission_result <- renderUI(div(class = "ksl-commission-error",
+        "Rack U and height must be positive and fit the rack."))
+      return()
+    }
+
+    cluster <- ksl_or_dash(input$commission_cluster, "")
+    if (!nzchar(cluster)) cluster <- "unassigned"
+
+    # Replace any existing entry for this node, then append the new one.
+    rack_file <- KSL_CONFIG$racks_file
+    if (nzchar(rack_file)) {
+      if (file.exists(rack_file)) {
+        lines <- readLines(rack_file)
+      } else {
+        lines <- "rack,ru,device,kind,height,cluster"
+      }
+      header <- if (length(lines) > 0 && grepl("^rack,ru,device,kind", lines[1])) 1 else 0
+      # Ensure header has cluster column
+      hdr <- if (header) lines[1] else "rack,ru,device,kind,height,cluster"
+      if (!grepl("cluster", hdr)) hdr <- paste0(hdr, ",cluster")
+      out <- hdr
+      for (ln in (header + 1):length(lines)) {
+        parts <- strsplit(lines[ln], ",")[[1]]
+        if (length(parts) >= 5 && parts[3] == base) next
+        out <- c(out, lines[ln])
+      }
+      out <- c(out, paste(c(rack, ru, base, kind, height, cluster, ""), collapse = ","))
+      writeLines(out, rack_file)
+      layout_trigger(layout_trigger() + 1)
+    }
+
+    removeModal()
+    showNotification(sprintf("Commissioned %s: %s U%d (%dU, %s, %s)", base, rack, ru, height, kind, cluster),
+                     type = "message", duration = 3)
+  })
+
+  # --- node RU editor ------------------------------------------------------
+
+  find_node_rack_slot <- function(data, node_name) {
+    # Read the CSV directly for accurate rack/ru/height/kind/cluster/class values.
+    rack_file <- KSL_CONFIG$racks_file
+    if (!nzchar(rack_file) || !file.exists(rack_file)) return(NULL)
+    lines <- readLines(rack_file, warn = FALSE)
+    for (line in lines) {
+      parts <- strsplit(line, ",")[[1]]
+      if (length(parts) >= 5 && parts[3] == node_name) {
+        return(list(rack = parts[1],
+                    ru = as.integer(parts[2]),
+                    kind = parts[4],
+                    height = as.integer(parts[5]),
+                    cluster = if (length(parts) >= 6) parts[6] else "",
+                    node_class = if (length(parts) >= 7) parts[7] else ""))
+      }
+    }
+    NULL
+  }
+
+  observeEvent(input$edit_ru, {
+    node <- current_node()
+    if (is.null(node)) return()
+    data <- view_data()
+    slot <- find_node_rack_slot(data, node)
+    if (is.null(slot)) {
+      showModal(modalDialog(
+        title = sprintf("Add to rack: %s", node),
+        size = "s",
+        easyClose = TRUE,
+        ksl_edit_ru_modal(node, "", 1, 2, "server", "", ""),
+        footer = tagList(
+          modalButton("Cancel"),
+          actionButton("edit_ru_save", "Save", class = "btn btn-success")
+        )
+      ))
+      # Reset inputs after modal is in the DOM
+      updateTextInput(session, "edit_node_name", value = node)
+      updateSelectInput(session, "edit_ru_cluster", selected = KSL_CLUSTER_NAMES[1])
+      updateTextInput(session, "edit_ru_rack", value = "")
+      updateNumericInput(session, "edit_ru_u", value = 1)
+      updateNumericInput(session, "edit_ru_height", value = 2)
+      updateSelectInput(session, "edit_ru_kind", selected = "server")
+      updateSelectInput(session, "edit_ru_node_class", selected = "")
+    } else {
+      showModal(modalDialog(
+        title = sprintf("Edit layout: %s", node),
+        size = "s",
+        easyClose = TRUE,
+        ksl_edit_ru_modal(node, slot$rack, slot$ru, slot$height, slot$kind, slot$cluster, slot$node_class),
+        footer = tagList(
+          modalButton("Cancel"),
+          actionButton("edit_ru_save", "Save", class = "btn btn-success")
+        )
+      ))
+      # Set correct values after modal is in the DOM
+      updateTextInput(session, "edit_node_name", value = node)
+      updateSelectInput(session, "edit_ru_cluster",
+                        selected = if (nzchar(slot$cluster)) slot$cluster else KSL_CLUSTER_NAMES[1])
+      updateTextInput(session, "edit_ru_rack", value = slot$rack)
+      updateNumericInput(session, "edit_ru_u", value = slot$ru)
+      updateNumericInput(session, "edit_ru_height", value = slot$height)
+      updateSelectInput(session, "edit_ru_kind", selected = slot$kind)
+      updateSelectInput(session, "edit_ru_node_class", selected = slot$node_class)
+    }
+  })
+
+  output$edit_ru_result <- renderUI({
+    # Placeholder; updated by save observer
+    div()
+  })
+
+  observeEvent(input$edit_ru_save, {
+    node <- current_node()
+    new_name <- ksl_or_dash(input$edit_node_name, "")
+    new_rack <- ksl_or_dash(input$edit_ru_rack, "")
+    new_ru <- as.integer(input$edit_ru_u)
+    new_height <- as.integer(input$edit_ru_height)
+
+    if (!nzchar(new_name) || !nzchar(new_rack) ||
+        is.na(new_ru) || new_ru < 1 ||
+        is.na(new_height) || new_height < 1 || (new_ru - new_height + 1) < 1) {
+      output$edit_ru_result <- renderUI(div(class = "ksl-commission-error",
+        "Node name, rack, rack U, and height must fit the rack."))
+      return()
+    }
+
+    # Rewrite the local racks CSV in place.
+    rack_file <- KSL_CONFIG$racks_file
+    if (!nzchar(rack_file)) {
+      output$edit_ru_result <- renderUI(div(class = "ksl-commission-error",
+        "No local racks file configured (KSL_RACKS)."))
+      return()
+    }
+    if (!file.exists(rack_file)) {
+      output$edit_ru_result <- renderUI(div(class = "ksl-commission-error",
+        "Racks file not found."))
+      return()
+    }
+
+    # The original node name is the currently open node. Search the CSV
+    # directly (not the reactive data) so we always find the old row even
+    # if the reactive hasn't refreshed yet.
+    old_name <- node
+
+    lines <- readLines(rack_file)
+    header <- if (length(lines) > 0 && grepl("^rack,ru,device,kind", lines[1])) 1 else 0
+    hdr <- if (header) lines[1] else "rack,ru,device,kind,height,cluster"
+    if (!grepl("cluster", hdr)) hdr <- paste0(hdr, ",cluster")
+    out <- hdr
+    for (ln in (header + 1):length(lines)) {
+      line <- lines[ln]
+      parts <- strsplit(line, ",")[[1]]
+      if (length(parts) >= 5) {
+        if (parts[3] == old_name || parts[3] == new_name) next
+      }
+      out <- c(out, line)
+    }
+    new_kind <- ksl_or_dash(input$edit_ru_kind, "server")
+    if (!nzchar(new_kind)) new_kind <- "server"
+    new_cluster <- ksl_or_dash(input$edit_ru_cluster, "unassigned")
+    if (!nzchar(new_cluster)) new_cluster <- "unassigned"
+    new_class <- ksl_or_dash(input$edit_ru_node_class, "")
+    out <- c(out, paste(c(new_rack, new_ru, new_name, new_kind, new_height, new_cluster, new_class), collapse = ","))
+    writeLines(out, rack_file)
+    layout_trigger(layout_trigger() + 1)
+    removeModal()
+    class_label <- if (nzchar(new_class)) new_class else "auto"
+    showNotification(sprintf("Saved %s: %s U%d (%dU, %s, %s)", new_name, new_rack, new_ru, new_height, new_kind, class_label),
+                     type = "message", duration = 3)
+  })
+
+  # --- node removal --------------------------------------------------------
+
+  observeEvent(input$remove_node, {
+    node <- current_node()
+    if (is.null(node)) return()
+    showModal(modalDialog(
+      title = sprintf("Remove %s?", node),
+      div(class = "ksl-commission-error",
+          "This will delete the node from the rack layout CSV."),
+      footer = tagList(
+        modalButton("Cancel"),
+        actionButton("remove_confirm", "Remove", class = "btn btn-sm btn-danger")
+      ),
+      easyClose = TRUE
+    ))
+  })
+
+  observeEvent(input$remove_confirm, {
+    node <- current_node()
+    data <- view_data()
+    slot <- find_node_rack_slot(data, node)
+    if (is.null(slot)) {
+      removeModal()
+      showModal(modalDialog(title = "Remove", "Node not in rack layout.", easyClose = TRUE))
+      return()
+    }
+    rack_file <- KSL_CONFIG$racks_file
+    if (!nzchar(rack_file) || !file.exists(rack_file)) {
+      removeModal()
+      showModal(modalDialog(title = "Remove", "Racks file not found.", easyClose = TRUE))
+      return()
+    }
+    lines <- readLines(rack_file)
+    header <- if (length(lines) > 0 && grepl("^rack,ru,device,kind,height", lines[1])) 1 else 0
+    out <- if (header) lines[1] else character(0)
+    for (ln in (header + 1):length(lines)) {
+      parts <- strsplit(lines[ln], ",")[[1]]
+      if (length(parts) >= 5 && parts[1] == slot$rack && parts[3] == node) next
+      out <- c(out, lines[ln])
+    }
+    writeLines(out, rack_file)
+    layout_trigger(layout_trigger() + 1)
+    removeModal()
+    showNotification(sprintf("Removed %s from rack layout", node),
+                     type = "message", duration = 3)
   })
 
   # --- node drawer ---------------------------------------------------------
+
+  # Track the currently open node name for SEL on-demand loading
+  current_node <- reactiveVal(NULL)
+  sel_data <- reactiveVal(NULL)
+  sel_loading <- reactiveVal(FALSE)
+  sel_job <- reactiveVal(NULL)
+  sel_clear_job <- reactiveVal(NULL)
+
+  output$sel_content <- renderUI({
+    if (isTRUE(sel_loading())) {
+      return(div(class = "ksl-loading", "Collecting SEL data\u2026"))
+    }
+    res <- sel_data()
+    if (is.null(res) || is.null(current_node())) return(NULL)
+    ksl_render_sel(res, current_node())
+  })
 
   observeEvent(input$node_click, {
     node_name <- ksl_valid_node(input$node_click)
@@ -210,25 +582,144 @@ server <- function(input, output, session) {
         div(class = "ksl-banner ksl-banner-bad", "Rejected invalid node name.")))
       return()
     }
+    current_node(node_name)
+    sel_data(NULL)
+    sel_loading(FALSE)
     showModal(modalDialog(
       title = NULL, size = "l", easyClose = TRUE, footer = modalButton("Close"),
       div(class = "ksl-empty", sprintf("Loading %s\u2026", node_name))
     ))
-    result <- ksl_api_node(node_name)
-    if (!isTRUE(result$ok)) {
-      showModal(modalDialog(title = node_name, size = "l", easyClose = TRUE,
-        footer = modalButton("Close"),
-        div(class = "ksl-banner ksl-banner-bad",
-          strong("Could not load node: "),
-          sprintf("%s (%s)", ksl_or_dash(result$error$message),
-                  ksl_or_dash(result$error$status)))))
+    # Use view_data() so the local rack layout is merged in.
+    data <- view_data()
+    # Rack clicks carry the rack-CSV (legacy) name; snapshot keys are Slurm
+    # names.  Resolve before deciding the node is missing.
+    resolved_name <- if (is.null(data)) NULL else ksl_resolve_node(node_name, data$nodes)
+    if (is.null(resolved_name)) {
+      # Node not in snapshot — check if it's in the rack layout.
+      slot <- find_node_rack_slot(data, node_name)
+      if (!is.null(slot)) {
+        showModal(modalDialog(
+          title = node_name, size = "l", easyClose = TRUE,
+          footer = modalButton("Close"),
+          div(class = "ksl-drawer-head",
+            div(class = "ksl-drawer-title", node_name),
+            div(class = "ksl-drawer-sub",
+              sprintf("%s / U%d (%dU)", slot$rack, slot$ru, slot$height)),
+            div(class = "ksl-drawer-pills",
+              ksl_pill("NOT IN SNAPSHOT", "bad"),
+              actionButton("edit_ru", "Edit layout", icon = icon("edit"),
+                           class = "btn btn-xs btn-default"),
+              actionButton("remove_node", "Remove", icon = icon("trash"),
+                           class = "btn btn-xs btn-danger")
+            )
+          ),
+          div(class = "ksl-section",
+            div(class = "ksl-section-title", "Location & Identity"),
+            ksl_kv("Node", node_name),
+            ksl_kv("Rack / RU", sprintf("%s / U%d", slot$rack, slot$ru)),
+            ksl_kv("Height", sprintf("%dU", slot$height)),
+            ksl_kv("Status", "Node not found in current snapshot. It may be powered off, undiscovered, or decommissioned.")
+          )
+        ))
+      } else {
+        showModal(modalDialog(title = node_name, size = "l", easyClose = TRUE,
+          footer = modalButton("Close"),
+          div(class = "ksl-banner ksl-banner-bad",
+            strong("Could not load node: "),
+            "Node not available in current snapshot and not in rack layout.")))
+      }
       return()
     }
+    node_data <- data$nodes[[resolved_name]]
+    # Track the snapshot (Slurm) name: SEL collection and Slurm actions both
+    # validate against inventory, which is keyed by Slurm names.
+    current_node(resolved_name)
+    sel_data(ksl_sel_from_node(node_data))
     showModal(modalDialog(
       title = NULL, size = "l", easyClose = TRUE, footer = modalButton("Close"),
-      ksl_node_drawer(result$data)
+      ksl_node_drawer(node_data)
     ))
   })
+
+  # --- SEL on-demand loading -----------------------------------------------
+
+  # Load SEL when the Refresh button is clicked (not on tab open to avoid
+  # duplicate requests when reopening the modal)
+  ksl_sel_start <- function(node) {
+    if (isTRUE(sel_loading())) return()  # prevent duplicate refresh jobs
+    if (is.null(node)) return()
+    sel_loading(TRUE)
+    sel_data(NULL)
+    job <- ksl_sel_async_start(node, timeout = 15)
+    if (is.null(job)) {
+      sel_loading(FALSE)
+      sel_data(ksl_error("invalid_request", "Invalid node name"))
+      return()
+    }
+    sel_job(job)
+  }
+
+  # Poll the background SEL job every second and update the UI when it finishes.
+  observe({
+    invalidateLater(1000, session)
+    job <- sel_job()
+    if (is.null(job)) return()
+    check <- ksl_sel_async_check(job)
+    if (isTRUE(check$running)) return()
+    sel_job(NULL)
+    sel_loading(FALSE)
+    sel_data(ksl_sel_async_parse(check))
+    unlink(c(job$out, job$err, job$pidfile))
+  })
+
+  # Poll the background SEL clear job
+  observe({
+    invalidateLater(1000, session)
+    job <- sel_clear_job()
+    if (is.null(job)) return()
+    check <- ksl_sel_async_check(job)
+    if (isTRUE(check$running)) return()
+    sel_clear_job(NULL)
+    sel_loading(FALSE)
+    sel_data(ksl_sel_async_parse(check))
+    unlink(c(job$out, job$err, job$pidfile))
+  })
+
+  observeEvent(input$sel_refresh_btn, {
+    ksl_sel_start(current_node())
+  }, ignoreInit = TRUE)
+
+  # SEL CSV export
+  output$sel_export_btn <- downloadHandler(
+    filename = function() {
+      node <- current_node()
+      sprintf("sel_%s_%s.csv", if (is.null(node)) "node" else node,
+              format(Sys.time(), "%Y%m%d_%H%M%S"))
+    },
+    content = function(file) {
+      node <- current_node()
+      if (is.null(node)) return()
+      result <- ksl_api_sel_export(node)
+      if (isTRUE(result$ok) && !is.null(result$data$csv)) {
+        writeLines(result$data$csv, file)
+      } else {
+        writeLines("SEL export failed", file)
+      }
+    },
+    contentType = "text/csv"
+  )
+
+  # SEL clear — execute directly, no confirmation dialog
+  observeEvent(input$sel_clear_btn, {
+    node <- current_node()
+    if (is.null(node)) return()
+    # Clear SEL in background to avoid blocking the UI
+    job <- ksl_sel_async_start_clear(node)
+    if (is.null(job)) return()
+    sel_loading(TRUE)
+    sel_data(NULL)
+    sel_clear_job(job)
+  }, ignoreInit = TRUE)
 
   # --- job detail ----------------------------------------------------------
 
@@ -271,48 +762,68 @@ server <- function(input, output, session) {
 
   # --- nodes table ---------------------------------------------------------
 
+  # Natural (human) sort: split at digit/non-digit boundaries and left-pad
+  # digit chunks so character sorting matches numeric order.
+  ksl_natural_key <- function(x) {
+    x <- as.character(x)
+    sapply(strsplit(x, "(?<=[0-9])(?=[^0-9])|(?<=[^0-9])(?=[0-9])", perl = TRUE),
+           function(ch) {
+             ch <- trimws(ch)
+             is_num <- grepl("^[0-9]+$", ch)
+             ch[is_num] <- sprintf("%010d", suppressWarnings(as.numeric(ch[is_num])))
+             paste(ch, collapse = "")
+           }, USE.NAMES = FALSE)
+  }
+
   nodes_frame <- reactive({
     data <- view_data()
     if (is.null(data) || length(data$nodes) == 0) return(NULL)
     rows <- lapply(data$nodes, function(n) {
+      loc <- n$location
+      if (is.null(loc)) loc <- list(rack = NULL, rack_unit = NULL)
       data.frame(
-        Node      = ksl_or_dash(n$node),
-        Type      = ksl_or_dash(n$type),
-        Rack      = if (is.null(n$location$rack)) "\u2014" else n$location$rack,
-        RU        = if (is.null(n$location$rack_unit)) "\u2014"
-                    else as.character(n$location$rack_unit),
-        Slurm     = ksl_or_dash(n$slurm$state),
-        Health    = ksl_or_dash(n$health$state),
-        SSH       = ksl_or_dash(n$ssh$status),
-        `CPU %`   = ksl_metric_text(n$os$cpu_pct, 1),
-        `Mem %`   = ksl_metric_text(n$os$memory_pct, 1),
-        GPUs      = if (is.null(n$gpu$count)) "\u2014" else as.character(n$gpu$count),
-        `GPU %`   = if (identical(n$gpu$status, "ok") &&
-                        !is.null(n$gpu$utilization_pct))
-                      sprintf("%.0f", n$gpu$utilization_pct)
-                    else if (identical(n$gpu$status, "unsupported")) "CPU NODE"
-                    else toupper(gsub("_", " ", ksl_or_dash(n$gpu$status))),
-        `Power W` = ksl_metric_text(n$bmc$power_w, 0),
-        Jobs      = if (is.null(n$slurm$active_jobs)) "\u2014"
-                    else as.character(n$slurm$active_jobs),
-        Model     = ksl_or_dash(n$hardware$model),
+        Node        = ksl_or_dash(n$node),
+        Cluster     = ksl_or_dash(n$cluster),
+        Type        = ksl_or_dash(n$type),
+        Mfr         = ksl_or_dash(n$hardware$manufacturer),
+        Model       = ksl_or_dash(n$hardware$model),
+        Rack        = if (is.null(loc$rack)) "\u2014" else loc$rack,
+        RU          = if (is.null(loc$rack_unit)) "\u2014"
+                      else as.character(loc$rack_unit),
+        Slurm       = ksl_or_dash(n$slurm$state),
+        Health      = ksl_or_dash(n$health$state),
+        `CPU %`     = ksl_metric_text(n$os$cpu_pct, 1),
+        `Mem %`     = ksl_metric_text(n$os$memory_pct, 1),
+        GPUs        = if (is.null(n$gpu$count)) "\u2014" else as.character(n$gpu$count),
+        `GPU %`     = if (identical(n$gpu$status, "ok") &&
+                          !is.null(n$gpu$utilization_pct))
+                        sprintf("%.0f", n$gpu$utilization_pct)
+                      else if (identical(n$gpu$status, "not_applicable")) "CPU NODE"
+                      else toupper(gsub("_", " ", ksl_or_dash(n$gpu$status))),
+        `Power W`   = ksl_metric_text(n$bmc$power_w, 0),
+        Jobs        = if (is.null(n$slurm$active_jobs)) "\u2014"
+                      else as.character(n$slurm$active_jobs),
+        Status      = toupper(gsub("_", " ", ksl_or_dash(n$ssh$status))),
         stringsAsFactors = FALSE, check.names = FALSE)
     })
-    do.call(rbind, rows)
+    frame <- do.call(rbind, rows)
+    frame[order(ksl_natural_key(frame$Node)), , drop = FALSE]
   })
 
   output$nodes_summary <- renderUI({
     data <- view_data()
     if (is.null(data)) return(div(class = "ksl-empty", "Waiting for data\u2026"))
-    unracked <- length(data$unracked)
-    # node_count arrives as a JSON number; coerce explicitly rather than
-    # relying on ksl_or_dash(), which returns a character for display.
+    unracked <- if (is.null(data$unracked)) 0 else length(data$unracked)
+    # node_count arrives as a JSON number; coerce explicitly.
     total <- suppressWarnings(as.integer(data$meta$node_count))
-    if (is.na(total)) total <- length(data$nodes)
+    if (length(total) == 0 || is.na(total)) total <- length(data$nodes)
+    frame <- nodes_frame()
+    shown <- if (is.null(frame)) 0L else nrow(frame)
     tagList(
       div(class = "ksl-legend",
         span(sprintf("%d nodes", total)),
         span(sprintf("%d racked", max(0, total - unracked))),
+        span(sprintf("%d shown", shown)),
         span(sprintf("%d not in rack layout", unracked))),
       if (unracked > 0)
         div(class = "ksl-note",
@@ -325,11 +836,60 @@ server <- function(input, output, session) {
   output$nodes_table <- DT::renderDT({
     frame <- nodes_frame()
     if (is.null(frame)) return(NULL)
-    DT::datatable(frame, rownames = FALSE, selection = "none",
-      options = list(pageLength = 25, scrollX = TRUE,
-                     order = list(list(0, "asc"))),
-      class = "compact stripe")
+    DT::datatable(frame, rownames = FALSE, selection = "single", filter = "top",
+      options = list(
+        pageLength = 25, scrollX = TRUE,
+        order = list(list(0, "asc")),
+        stateSave = TRUE,
+        columnDefs = list(list(targets = "_all", className = "dt-head-left")),
+        dom = "lfrtip"
+      ),
+      class = "compact stripe hover")
   })
+
+  # Selecting a row in the Nodes list opens the same drawer as a rack slot and
+  # resets any per-node state from the previous selection.
+  observeEvent(input$nodes_table_rows_selected, {
+    frame <- nodes_frame()
+    if (is.null(frame) || is.null(input$nodes_table_rows_selected)) return()
+    node_name <- ksl_valid_node(frame$Node[input$nodes_table_rows_selected])
+    if (is.null(node_name)) return()
+    current_node(node_name)
+    sel_data(NULL)
+    sel_loading(FALSE)
+    data <- view_data()
+    if (!is.null(data) && !is.null(data$nodes[[node_name]])) {
+      showModal(modalDialog(title = node_name, size = "l", easyClose = TRUE,
+        footer = modalButton("Close"), ksl_node_drawer(data$nodes[[node_name]])))
+    } else {
+      slot <- find_node_rack_slot(data, node_name)
+      if (!is.null(slot)) {
+        showModal(modalDialog(
+          title = node_name, size = "l", easyClose = TRUE,
+          footer = modalButton("Close"),
+          div(class = "ksl-drawer-head",
+            div(class = "ksl-drawer-title", node_name),
+            div(class = "ksl-drawer-sub",
+              sprintf("%s / U%d (%dU)", slot$rack, slot$ru, slot$height)),
+            div(class = "ksl-drawer-pills",
+              ksl_pill("NOT IN SNAPSHOT", "bad"),
+              actionButton("edit_ru", "Edit layout", icon = icon("edit"),
+                           class = "btn btn-xs btn-default"),
+              actionButton("remove_node", "Remove", icon = icon("trash"),
+                           class = "btn btn-xs btn-danger")
+            )
+          ),
+          div(class = "ksl-section",
+            div(class = "ksl-section-title", "Location & Identity"),
+            ksl_kv("Node", node_name),
+            ksl_kv("Rack / RU", sprintf("%s / U%d", slot$rack, slot$ru)),
+            ksl_kv("Height", sprintf("%dU", slot$height)),
+            ksl_kv("Status", "Node not found in current snapshot.")
+          )
+        ))
+      }
+    }
+  }, ignoreInit = TRUE)
 
   # --- jobs table ----------------------------------------------------------
 
@@ -371,8 +931,80 @@ server <- function(input, output, session) {
     frame <- jobs_frame()
     if (is.null(frame)) return(NULL)
     DT::datatable(frame, rownames = FALSE, selection = "none",
-      options = list(pageLength = 25, scrollX = TRUE),
-      class = "compact stripe")
+      options = list(
+        pageLength = 25, scrollX = TRUE,
+        stateSave = TRUE,
+        columnDefs = list(list(targets = "_all", className = "dt-head-left")),
+        dom = "lfrtip"
+      ),
+      class = "compact stripe hover")
+  })
+
+  # --- Slurm tab (cluster filter + node table) -----------------------------
+
+  observe({
+    data <- view_data()
+    if (is.null(data)) return()
+    clusters <- data$meta$clusters
+    if (is.null(clusters) || length(clusters) == 0) return()
+    choices <- c("All clusters" = "all", setNames(clusters, clusters))
+    updateSelectInput(session, "slurm_cluster_filter", choices = choices,
+                      selected = input$slurm_cluster_filter)
+  })
+
+  slurm_frame <- reactive({
+    data <- view_data()
+    if (is.null(data) || length(data$nodes) == 0) return(NULL)
+    selected <- input$slurm_cluster_filter
+    if (is.null(selected)) selected <- "all"
+    rows <- lapply(data$nodes, function(n) {
+      cluster <- n$cluster
+      if (!identical(selected, "all") && !identical(cluster, selected)) return(NULL)
+      sl <- n$slurm
+      data.frame(
+        Node      = ksl_or_dash(n$node),
+        Cluster   = ksl_or_dash(cluster),
+        Slurm     = ksl_or_dash(sl$state),
+        Base      = ksl_or_dash(sl$state_base),
+        Flags     = if (length(sl$state_flags) > 0)
+                      paste(sl$state_flags, collapse = ", ") else "—",
+        Reason    = ksl_or_dash(sl$reason),
+        CPUs      = ksl_or_dash(sl$cpu_total),
+        MemoryGB  = if (!is.null(sl$memory_total_mb))
+                      ksl_or_dash(round(sl$memory_total_mb / 1024, 0))
+                    else "—",
+        Partition = if (length(sl$partitions) > 0)
+                      paste(sl$partitions, collapse = ", ") else "—",
+        Jobs      = ksl_or_dash(sl$active_jobs),
+        stringsAsFactors = FALSE, check.names = FALSE)
+    })
+    rows <- Filter(Negate(is.null), rows)
+    if (length(rows) == 0) return(NULL)
+    do.call(rbind, rows)
+  })
+
+  output$slurm_summary <- renderUI({
+    frame <- slurm_frame()
+    if (is.null(frame)) return(NULL)
+    counts <- table(frame$Slurm)
+    spans <- lapply(names(counts), function(s) {
+      span(class = "ksl-legend-note", sprintf("%s: %d", s, counts[[s]]))
+    })
+    div(class = "ksl-legend", spans)
+  })
+
+  output$slurm_table <- DT::renderDT({
+    frame <- slurm_frame()
+    if (is.null(frame)) return(NULL)
+    DT::datatable(frame, rownames = FALSE, selection = "none",
+      options = list(
+        pageLength = 25, scrollX = TRUE,
+        order = list(list(0, "asc")),
+        stateSave = TRUE,
+        columnDefs = list(list(targets = "_all", className = "dt-head-left")),
+        dom = "lfrtip"
+      ),
+      class = "compact stripe hover")
   })
 
   # --- hardware issues -----------------------------------------------------
@@ -388,67 +1020,524 @@ server <- function(input, output, session) {
     }
     order_rank <- c(CRITICAL = 1, "HARDWARE ALERT" = 2, "GPU DRIVER ERROR" = 3,
                     "SSH UNAVAILABLE" = 4, "BMC UNAVAILABLE" = 5,
-                    WARNING = 6, STALE = 7, UNKNOWN = 8)
+                    WARNING = 6, STALE = 7, UNKNOWN = 8, OFF = 9)
     flagged <- flagged[order(vapply(flagged, function(n) {
       r <- order_rank[[n$health$state]]
       if (is.null(r)) 9 else r
     }, numeric(1)))]
     rows <- lapply(flagged, function(n) {
+      loc <- n$location
+      if (is.null(loc)) loc <- list(rack = NULL, rack_unit = NULL)
       tags$tr(
         tags$td(tags$a(href = "#",
           onclick = sprintf("Shiny.setInputValue('node_click','%s',{priority:'event'}); return false;",
                             ksl_js_string(n$node)), n$node)),
         tags$td(ksl_pill(n$health$state, ksl_status_kind(n$health$state))),
-        tags$td(if (is.null(n$location$rack)) "\u2014"
-                else sprintf("%s/U%s", n$location$rack, n$location$rack_unit)),
+        tags$td(if (is.null(loc$rack)) "\u2014"
+                else sprintf("%s/U%s", loc$rack, loc$rack_unit)),
         tags$td(ksl_or_dash(n$slurm$state)),
         tags$td(paste(unlist(n$health$reasons), collapse = "; ")))
     })
     tagList(
       div(class = "ksl-note",
         "Derived from Slurm, SSH reachability, GPU driver state and in-band ",
-        "BMC data. SEL severity, Redfish health and firmware inventory arrive ",
-        "in Phase 4 once out-of-band access exists."),
+        "BMC data. SEL detail is available per-node in the SEL tab. ",
+        "Redfish health and firmware inventory arrive in Phase 4 once ",
+        "out-of-band access exists."),
       tags$table(class = "ksl-table",
         tags$thead(tags$tr(tags$th("Node"), tags$th("Severity"), tags$th("Location"),
                            tags$th("Slurm"), tags$th("Issue"))),
         tags$tbody(rows)))
   })
 
-  # --- settings ------------------------------------------------------------
+  # --- node power control (IPMI via hpcmgmt1) ------------------------------
 
-  output$settings_view <- renderUI({
-    health <- ksl_api_health()
-    data <- view_data()
-    checks <- if (isTRUE(health$ok)) health$data$checks else NULL
+  # --- Consol: power and maintenance actions (in-tab confirmation) ----------
+
+  power_result <- reactiveVal(NULL)
+  power_running <- reactiveVal(FALSE)
+  maint_result <- reactiveVal(NULL)
+  maint_running <- reactiveVal(FALSE)
+  pending_action <- reactiveVal(NULL)
+
+  observeEvent(input$power_on,   { pending_action(list(type = "power", cmd = "on")) })
+  observeEvent(input$power_off,  { pending_action(list(type = "power", cmd = "off")) })
+  observeEvent(input$power_reset, { pending_action(list(type = "power", cmd = "reset")) })
+  observeEvent(input$maint_drain, { pending_action(list(type = "maint", action = "drain")) })
+  observeEvent(input$maint_resume, { pending_action(list(type = "maint", action = "resume")) })
+
+  observeEvent(input$cancel_action, {
+    pending_action(NULL)
+  })
+
+  output$confirm_action_ui <- renderUI({
+    act <- pending_action()
+    if (is.null(act)) return(div())
+
+    node <- current_node()
+    if (act$type == "power") {
+      labels <- c(on = "Power ON", off = "Power OFF", reset = "Reset")
+      btn_class <- c(on = "btn-success", off = "btn-danger", reset = "btn-warning")[[act$cmd]]
+      desc <- switch(act$cmd,
+        on = sprintf("Power ON %s?", node),
+        off = sprintf("Power OFF %s? This will terminate any running OS.", node),
+        reset = sprintf("Hard reset %s? This is equivalent to pressing the reset button.", node))
+      div(class = "ksl-confirm-box",
+        strong(desc),
+        actionButton("confirm_action", labels[[act$cmd]], class = paste("btn btn-sm", btn_class)),
+        actionButton("cancel_action", "Cancel", class = "btn btn-sm btn-default")
+      )
+    } else if (act$type == "maint") {
+      if (act$action == "drain") {
+        reason <- ksl_or_dash(input$drain_reason, "maintenance")
+        div(class = "ksl-confirm-box",
+          strong(sprintf("Drain %s from Slurm scheduling?", node)),
+          p("Reason: ", reason),
+          actionButton("confirm_action", "Drain", class = "btn btn-sm btn-warning"),
+          actionButton("cancel_action", "Cancel", class = "btn btn-sm btn-default")
+        )
+      } else {
+        div(class = "ksl-confirm-box",
+          strong(sprintf("Resume %s to Slurm scheduling?", node)),
+          actionButton("confirm_action", "Resume", class = "btn btn-sm btn-success"),
+          actionButton("cancel_action", "Cancel", class = "btn btn-sm btn-default")
+        )
+      }
+    } else {
+      div()
+    }
+  })
+
+  do_power <- function(cmd) {
+    node <- current_node()
+    if (is.null(node)) {
+      power_result(list(ok = FALSE, output = "No node selected"))
+      return()
+    }
+    data <- ksl_cache_read()
+    n <- if (!is.null(data)) data$nodes[[node]] else NULL
+    st <- tolower(ksl_or_dash(n$slurm$state, ""))
+    allowed <- nzchar(st) && grepl("^(drain|draining|drained)", st)
+    if (!allowed) {
+      power_result(list(ok = FALSE,
+                        output = sprintf("IPMI power %s is not permitted for %s (Slurm state: %s). Only DRAIN, DRAINING or DRAINED nodes may be power-cycled.",
+                                         cmd, node, ksl_or_dash(st, "unknown"))))
+      return()
+    }
+    power_running(TRUE)
+    power_result(NULL)
+    on.exit(power_running(FALSE))
+    res <- ksl_ipmi_power(node, cmd)
+    power_result(res)
+  }
+
+  do_maintain <- function(action) {
+    node <- current_node()
+    if (is.null(node)) {
+      maint_result(list(ok = FALSE, output = "No node selected"))
+      return()
+    }
+    reason <- if (action == "drain") ksl_or_dash(input$drain_reason, "") else ""
+    if (action == "drain" && !nzchar(reason)) {
+      maint_result(list(ok = FALSE, output = "A drain reason is required."))
+      return()
+    }
+    maint_running(TRUE)
+    maint_result(NULL)
+    on.exit(maint_running(FALSE))
+    res <- ksl_slurm_maintain(node, action, reason)
+    maint_result(res)
+  }
+
+  observeEvent(input$confirm_action, {
+    act <- pending_action()
+    if (is.null(act)) return()
+    if (act$type == "power") {
+      do_power(act$cmd)
+    } else if (act$type == "maint") {
+      do_maintain(act$action)
+    }
+    pending_action(NULL)
+  })
+
+  output$power_action_output <- renderUI({
+    res <- power_result()
+    if (power_running()) {
+      return(div(class = "ksl-muted", "Running IPMI power command, please wait..."))
+    }
+    if (is.null(res)) return(div())
+    if (isTRUE(res$ok)) {
+      div(class = "ksl-ok",
+          icon("check"),
+          "Power action completed.")
+    } else {
+      div(class = "ksl-error",
+          icon("exclamation-triangle"),
+          res$output)
+    }
+  })
+
+  output$maint_action_output <- renderUI({
+    res <- maint_result()
+    if (maint_running()) {
+      return(div(class = "ksl-muted", "Running scontrol, please wait..."))
+    }
+    if (is.null(res)) return(div())
+    if (isTRUE(res$ok)) {
+      div(class = "ksl-ok",
+          icon("check"),
+          "Slurm state updated.")
+    } else {
+      div(class = "ksl-error",
+          icon("exclamation-triangle"),
+          res$output)
+    }
+  })
+
+  # --- config page ----------------------------------------------------------
+
+  config_reload <- reactiveVal(0)
+
+  output$config_view <- renderUI({
+    config_reload()
+    cfg <- ksl_load_clusters()
+
+    # Build cluster rows
+    cluster_rows <- lapply(cfg$clusters, function(cl) {
+      tags$tr(
+        tags$td(ksl_pill(toupper(cl$name), "ok")),
+        tags$td(cl$public_name),
+        tags$td(cl$head_node),
+        tags$td(
+          actionButton(paste0("cfg_edit_", cl$name), "Edit",
+                       class = "btn btn-xs btn-default"),
+          " ",
+          actionButton(paste0("cfg_remove_", cl$name), "Remove",
+                       class = "btn btn-xs btn-danger")
+        )
+      )
+    })
+
     tagList(
-      ksl_section("Backend",
-        ksl_kv("Execution host", KSL_CONFIG$exec_host),
-        ksl_kv("Collector", KSL_CONFIG$collector),
-        ksl_kv("Transport", if (nzchar(KSL_CONFIG$api_base))
-          sprintf("HTTPS (%s)", KSL_CONFIG$api_base) else "SSH + pdsh (Phase 1)"),
-        ksl_kv("Poll interval", sprintf("%.0f s", POLL_MS / 1000)),
-        ksl_kv("Rack file override", if (nzchar(KSL_CONFIG$racks_file))
-          KSL_CONFIG$racks_file else "(backend default)")),
-      if (!is.null(checks))
-        ksl_section("Backend self-check",
-          lapply(names(checks), function(name) {
-            ksl_kv(name, tagList(
-              ksl_pill(toupper(gsub("_", " ", checks[[name]]$status)),
-                       ksl_status_kind(checks[[name]]$status)),
-              if (!is.null(checks[[name]]$detail))
-                span(class = "ksl-muted", sprintf(" %s", checks[[name]]$detail))
-              else NULL))
-          }))
-      else div(class = "ksl-banner ksl-banner-bad",
-               "Backend self-check unavailable"),
-      if (!is.null(data))
-        ksl_section("Capability and scope",
-          ksl_kv("BMC access", tagList(ksl_pill("IN-BAND ONLY", "warn"),
-            div(class = "ksl-muted", data$meta$bmc_note))),
-          ksl_kv("Enabled now", "Racks, Slurm state, jobs, CPU/memory, GPU, inventory, in-band power/thermal"),
-          ksl_kv("Not enabled", "Drain/Resume (Phase 2), Redfish (3), SEL detail & firmware (4), BIOS (5), API & Console (6), History (7)"))
-      else NULL)
+      # --- Clusters section ---
+      ksl_section("Clusters & Head Nodes",
+        tags$table(class = "ksl-table",
+          tags$thead(tags$tr(
+            tags$th("Cluster"), tags$th("Display Name"),
+            tags$th("Head Node"), tags$th("Actions"))),
+          tags$tbody(cluster_rows)
+        ),
+        br(),
+        actionButton("cfg_add_cluster", "Add Cluster",
+                     class = "btn btn-sm btn-success"),
+        uiOutput("cfg_cluster_form")
+      ),
+
+      # --- OOB / IPMI section ---
+      ksl_section("Out-of-Band IPMI",
+        ksl_kv("OOB execution node",
+          tagList(strong(KSL_OOB_NODE),
+            div(class = "ksl-muted",
+              "Host with direct bare-metal ipmitool access to all BMC subnets"))),
+        ksl_kv("IPMI collector host", cfg$ipmi$collector_host),
+        ksl_kv("Interface", cfg$ipmi$interface),
+        ksl_kv("Credentials file", cfg$ipmi$creds_file),
+        ksl_kv("In-band fallback",
+          if (isTRUE(cfg$ipmi$fallback_inband)) "Enabled" else "Disabled"),
+        ksl_kv("Timeout", sprintf("%ss", cfg$ipmi$timeout_s)),
+        ksl_kv("Parallel workers", cfg$ipmi$max_workers),
+        ksl_kv("BMC map file", cfg$bmc_map_file),
+        br(),
+        actionButton("cfg_edit_ipmi", "Edit IPMI Settings",
+                     class = "btn btn-sm btn-default"),
+        uiOutput("cfg_ipmi_form")
+      )
+    )
+  })
+
+  # --- Config: add/edit cluster ---------------------------------------------
+
+  observeEvent(input$cfg_add_cluster, {
+    showModal(modalDialog(
+      title = "Add Cluster",
+      size = "s",
+      easyClose = TRUE,
+      tagList(
+        textInput("cfg_cluster_name", "Cluster name (internal)",
+                  placeholder = "e.g. pioneer", width = "200px"),
+        textInput("cfg_cluster_public", "Display name",
+                  placeholder = "e.g. Pioneer", width = "200px"),
+        textInput("cfg_cluster_head", "Head node",
+                  placeholder = "e.g. hpcmaster1", width = "200px")
+      ),
+      footer = tagList(
+        modalButton("Cancel"),
+        actionButton("cfg_cluster_save", "Add", class = "btn btn-success")
+      )
+    ))
+  })
+
+  observeEvent(input$cfg_cluster_save, {
+    name <- tolower(trimws(input$cfg_cluster_name))
+    public <- trimws(input$cfg_cluster_public)
+    head <- tolower(trimws(input$cfg_cluster_head))
+    if (!nzchar(name) || !nzchar(head)) {
+      showNotification("Cluster name and head node are required", type = "error")
+      return()
+    }
+    if (!grepl("^[a-z0-9][a-z0-9_-]*$", name)) {
+      showNotification("Invalid cluster name", type = "error")
+      return()
+    }
+    cfg <- ksl_load_clusters()
+    # Check for duplicate
+    existing <- sapply(cfg$clusters, function(c) c$name)
+    if (name %in% existing) {
+      showNotification(sprintf("Cluster '%s' already exists", name), type = "error")
+      return()
+    }
+    cfg$clusters <- c(cfg$clusters, list(list(
+      name = name,
+      public_name = if (nzchar(public)) public else name,
+      head_node = head,
+      slurm_partitions = list()
+    )))
+    ksl_save_clusters(cfg)
+    removeModal()
+    config_reload(config_reload() + 1)
+    showNotification(sprintf("Added cluster '%s' (head: %s)", name, head),
+                     type = "message", duration = 3)
+  })
+
+  # Edit cluster (per-cluster edit buttons)
+  observe({
+    cfg <- ksl_load_clusters()
+    for (cl in cfg$clusters) {
+      local({
+        cl_name <- cl$name
+        btn <- paste0("cfg_edit_", cl_name)
+        observeEvent(input[[btn]], {
+          showModal(modalDialog(
+            title = sprintf("Edit Cluster: %s", cl_name),
+            size = "s",
+            easyClose = TRUE,
+            tagList(
+              textInput("cfg_edit_name", "Cluster name (internal)",
+                        value = cl_name, width = "200px"),
+              textInput("cfg_edit_public", "Display name",
+                        value = cl$public_name, width = "200px"),
+              textInput("cfg_edit_head", "Head node",
+                        value = cl$head_node, width = "200px")
+            ),
+            footer = tagList(
+              modalButton("Cancel"),
+              actionButton("cfg_edit_save", "Save", class = "btn btn-success")
+            )
+          ))
+          # Store the original name for the save handler
+          session$userData$cfg_editing <- cl_name
+        })
+      })
+    }
+  })
+
+  observeEvent(input$cfg_edit_save, {
+    old_name <- session$userData$cfg_editing
+    new_name <- tolower(trimws(input$cfg_edit_name))
+    new_public <- trimws(input$cfg_edit_public)
+    new_head <- tolower(trimws(input$cfg_edit_head))
+    if (!nzchar(new_name) || !nzchar(new_head)) {
+      showNotification("Cluster name and head node are required", type = "error")
+      return()
+    }
+    cfg <- ksl_load_clusters()
+    for (i in seq_along(cfg$clusters)) {
+      if (cfg$clusters[[i]]$name == old_name) {
+        cfg$clusters[[i]]$name <- new_name
+        cfg$clusters[[i]]$public_name <- if (nzchar(new_public)) new_public else new_name
+        cfg$clusters[[i]]$head_node <- new_head
+        break
+      }
+    }
+    ksl_save_clusters(cfg)
+    removeModal()
+    config_reload(config_reload() + 1)
+    showNotification(sprintf("Updated cluster '%s'", new_name),
+                     type = "message", duration = 3)
+  })
+
+  # Remove cluster
+  observe({
+    cfg <- ksl_load_clusters()
+    for (cl in cfg$clusters) {
+      local({
+        cl_name <- cl$name
+        btn <- paste0("cfg_remove_", cl_name)
+        observeEvent(input[[btn]], {
+          showModal(modalDialog(
+            title = sprintf("Remove cluster '%s'?", cl_name),
+            div(class = "ksl-commission-error",
+                "This will remove the cluster from the config. ",
+                "Nodes assigned to this cluster will become unassigned."),
+            footer = tagList(
+              modalButton("Cancel"),
+              actionButton("cfg_remove_confirm", "Remove",
+                           class = "btn btn-sm btn-danger")
+            ),
+            easyClose = TRUE
+          ))
+          session$userData$cfg_removing <- cl_name
+        })
+      })
+    }
+  })
+
+  observeEvent(input$cfg_remove_confirm, {
+    cl_name <- session$userData$cfg_removing
+    cfg <- ksl_load_clusters()
+    cfg$clusters <- Filter(function(c) c$name != cl_name, cfg$clusters)
+    ksl_save_clusters(cfg)
+    removeModal()
+    config_reload(config_reload() + 1)
+    showNotification(sprintf("Removed cluster '%s'", cl_name),
+                     type = "message", duration = 3)
+  })
+
+  # --- Config: edit IPMI settings -------------------------------------------
+
+  observeEvent(input$cfg_edit_ipmi, {
+    cfg <- ksl_load_clusters()
+    ipmi <- cfg$ipmi
+    showModal(modalDialog(
+      title = "Edit IPMI Settings",
+      size = "s",
+      easyClose = TRUE,
+      tagList(
+        textInput("cfg_ipmi_oob", "OOB execution node",
+                  value = ipmi$oob_execution_node, width = "240px"),
+        textInput("cfg_ipmi_collector", "IPMI collector host",
+                  value = ipmi$collector_host, width = "240px"),
+        textInput("cfg_ipmi_interface", "Interface",
+                  value = ipmi$interface, width = "120px"),
+        numericInput("cfg_ipmi_timeout", "Timeout (seconds)",
+                     value = ipmi$timeout_s, min = 1, width = "120px"),
+        numericInput("cfg_ipmi_workers", "Parallel workers",
+                     value = ipmi$max_workers, min = 1, max = 100, width = "120px"),
+        checkboxInput("cfg_ipmi_fallback", "Enable in-band fallback",
+                      value = isTRUE(ipmi$fallback_inband))
+      ),
+      footer = tagList(
+        modalButton("Cancel"),
+        actionButton("cfg_ipmi_save", "Save", class = "btn btn-success")
+      )
+    ))
+  })
+
+  observeEvent(input$cfg_ipmi_save, {
+    cfg <- ksl_load_clusters()
+    cfg$ipmi$oob_execution_node <- tolower(trimws(input$cfg_ipmi_oob))
+    cfg$ipmi$collector_host <- tolower(trimws(input$cfg_ipmi_collector))
+    cfg$ipmi$interface <- trimws(input$cfg_ipmi_interface)
+    cfg$ipmi$timeout_s <- as.integer(input$cfg_ipmi_timeout)
+    cfg$ipmi$max_workers <- as.integer(input$cfg_ipmi_workers)
+    cfg$ipmi$fallback_inband <- isTRUE(input$cfg_ipmi_fallback)
+    ksl_save_clusters(cfg)
+    removeModal()
+    config_reload(config_reload() + 1)
+    showNotification("IPMI settings saved", type = "message", duration = 3)
+  })
+
+  # --- Console terminal (IPMI SOL via hpcmgmt1) ------------------------------
+  #
+  # Serial-over-LAN is the IPMI-native replacement for xCAT rcons.  hpcmgmt1
+  # can reach the BMC subnets (kslpower cannot), so the SOL session is opened
+  # there inside a tmux session that the embedded terminal attaches to.
+  #
+  # The BMC password is exported as IPMI_PASSWORD on the remote side and passed
+  # with -E; never -P (visible in ps).  bmc_map.txt is keyed by legacy names
+  # (gpu072), while the snapshot uses Slurm names (gput072), so we convert.
+  shinyterminal::terminal_server("console_term",
+                                  cmd = "/opt/ksl-hpc-ops/bin/ksl-console-attach",
+                                  args = character())
+
+  console_session_active <- reactiveVal(FALSE)
+  console_session_error <- reactiveVal("")
+
+  observeEvent(input$console_open, {
+    node <- current_node()
+    if (is.null(node) || !nzchar(node)) return()
+    if (!grepl("^[a-zA-Z0-9._-]+$", node)) return()
+    console_session_error("")
+
+    # Kill any existing ksl-console tmux session first
+    system2("tmux", c("kill-session", "-t", "ksl-console"),
+            stdout = FALSE, stderr = FALSE)
+    Sys.sleep(0.2)
+
+    # bmc_map.txt uses legacy names; the snapshot key is a Slurm name.
+    bmc_key <- ksl_legacy_name(node)
+
+    # Open an IPMI SOL session inside tmux.  The remote command:
+    #   1. Reads BMC IP from bmc_map.txt (legacy name key)
+    #   2. Reads creds from the root-only JSON file
+    #   3. Activates SOL with ipmitool -E (password via env, not -P)
+    # tmux pipes stderr to a status file so we can detect failures honestly.
+    remote <- paste0(
+      "BMC=$(grep '^%s:' /opt/ksl-hpc-ops/config/bmc_map.txt | cut -d: -f2) && ",
+      "if [ -z \"$BMC\" ]; then echo 'BMC IP not found for %s'; exit 1; fi && ",
+      "IPMI_PASSWORD=$(python3 -c \"import json;print(json.load(open('/etc/ksl-hpc/bmc_creds.json'))['password'])\") && export IPMI_PASSWORD && ",
+      "USER=$(python3 -c \"import json;print(json.load(open('/etc/ksl-hpc/bmc_creds.json'))['username'])\") && ",
+      "ipmitool -I lanplus -H \"$BMC\" -U \"$USER\" -E -e '&' sol activate")
+    remote <- sprintf(remote, bmc_key, bmc_key)
+
+    cmd <- sprintf("tmux new-session -d -s ksl-console \"ssh -t hpcmgmt1 '%s'\"",
+                   gsub("'", "'\\''", remote, fixed = FALSE))
+    system(cmd, ignore.stdout = TRUE, ignore.stderr = TRUE)
+
+    # Check whether the tmux session actually survived.  A failed SOL (wrong
+    # BMC, node off, SOL disabled) dies in under a second; a live session
+    # persists.  We poll briefly rather than claiming success blindly.
+    Sys.sleep(1.0)
+    rc <- system2("tmux", c("has-session", "-t", "ksl-console"),
+                  stdout = FALSE, stderr = FALSE)
+    if (rc == 0) {
+      console_session_active(TRUE)
+    } else {
+      console_session_active(FALSE)
+      console_session_error(sprintf(
+        paste0("Console failed to connect to %s (BMC: %s). The node may be powered off, ",
+               "SOL may be disabled, or the BMC may be unreachable."),
+        node, bmc_key))
+    }
+    session$sendCustomMessage("restart_console_term", list(dummy = runif(1)))
+  })
+
+  observeEvent(input$console_close, {
+    system2("tmux", c("kill-session", "-t", "ksl-console"),
+            stdout = FALSE, stderr = FALSE)
+    Sys.sleep(0.2)
+    console_session_active(FALSE)
+    console_session_error("")
+    session$sendCustomMessage("restart_console_term", list(dummy = runif(1)))
+  })
+
+  output$console_status <- renderUI({
+    node <- current_node()
+    active <- console_session_active()
+    err <- console_session_error()
+    if (nzchar(err)) {
+      div(class = "ksl-error",
+          icon("exclamation-triangle"),
+          sprintf(" %s", err))
+    } else if (active) {
+      div(class = "ksl-ok",
+          icon("check-circle"),
+          sprintf("SOL console active for %s. Terminal will attach automatically.",
+                  ksl_or_dash(node, "unknown")))
+    } else {
+      div(class = "ksl-muted",
+          "No console session running. Click Open Console to connect.")
+    }
   })
 }
 

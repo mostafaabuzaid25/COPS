@@ -21,12 +21,82 @@
 
 KSL_CONFIG <- list(
   exec_host    = Sys.getenv("KSL_EXEC_HOST", "hpcmaster1"),
+  xcat_host    = Sys.getenv("KSL_XCAT_HOST", "hpcmgmt1"),
   collector    = Sys.getenv("KSL_COLLECTOR", "/opt/ksl-hpc-api/bin/ksl-collect"),
   racks_file   = Sys.getenv("KSL_RACKS", ""),
   ssh_timeout  = as.numeric(Sys.getenv("KSL_SSH_TIMEOUT", "180")),
   # Phase 6 switch: set KSL_API_BASE to move to the FastAPI transport.
-  api_base     = Sys.getenv("KSL_API_BASE", "")
+  api_base     = Sys.getenv("KSL_API_BASE", ""),
+  # Global cluster config (editable from the Config page)
+  clusters_file = Sys.getenv("KSL_CLUSTERS_CONFIG",
+                             "/opt/ksl-hpc-ops/config/clusters.json")
 )
+
+# Load cluster configuration from JSON. Falls back to hardcoded defaults
+# if the file is missing or unreadable.
+ksl_load_clusters <- function() {
+  path <- KSL_CONFIG$clusters_file
+  defaults <- list(
+    clusters = list(
+      list(name = "pioneer", public_name = "Pioneer", head_node = "hpcmaster1"),
+      list(name = "markov2", public_name = "Markov2", head_node = "markov01")
+    ),
+    ipmi = list(
+      collector_host = "hpcmgmt1",
+      oob_execution_node = "drac-node001",
+      creds_file = "/etc/ksl-hpc/bmc_creds.json",
+      interface = "lanplus",
+      fallback_inband = TRUE,
+      timeout_s = 10,
+      max_workers = 20
+    ),
+    bmc_map_file = "/opt/ksl-hpc-ops/config/bmc_map.txt"
+  )
+  if (!nzchar(path) || !file.exists(path)) return(defaults)
+  tryCatch({
+    json <- jsonlite::fromJSON(readLines(path, warn = FALSE), simplifyVector = FALSE)
+    if (is.null(json$clusters) || length(json$clusters) == 0) json$clusters <- defaults$clusters
+    if (is.null(json$ipmi)) json$ipmi <- defaults$ipmi
+    if (is.null(json$ipmi$oob_execution_node))
+      json$ipmi$oob_execution_node <- defaults$ipmi$oob_execution_node
+    json
+  }, error = function(e) defaults)
+}
+
+KSL_CLUSTERS_CFG <- ksl_load_clusters()
+
+# Build named vectors for backward compatibility
+KSL_SLURM_HEADS <- setNames(
+  sapply(KSL_CLUSTERS_CFG$clusters, function(c) c$head_node),
+  sapply(KSL_CLUSTERS_CFG$clusters, function(c) c$name)
+)
+KSL_CLUSTER_NAMES <- setNames(
+  sapply(KSL_CLUSTERS_CFG$clusters, function(c) c$name),
+  sapply(KSL_CLUSTERS_CFG$clusters, function(c) c$public_name)
+)
+KSL_OOB_NODE <- if (!is.null(KSL_CLUSTERS_CFG$ipmi$oob_execution_node))
+  KSL_CLUSTERS_CFG$ipmi$oob_execution_node else "drac-node001"
+
+# Save cluster configuration back to the JSON file.
+ksl_save_clusters <- function(cfg) {
+  path <- KSL_CONFIG$clusters_file
+  if (!nzchar(path)) return(FALSE)
+  json <- jsonlite::toJSON(cfg, auto_unbox = TRUE, pretty = TRUE)
+  writeLines(json, path)
+  # Reload into the global
+  KSL_CLUSTERS_CFG <<- ksl_load_clusters()
+  KSL_SLURM_HEADS <<- setNames(
+    sapply(KSL_CLUSTERS_CFG$clusters, function(c) c$head_node),
+    sapply(KSL_CLUSTERS_CFG$clusters, function(c) c$name)
+  )
+  KSL_CLUSTER_NAMES <<- setNames(
+    sapply(KSL_CLUSTERS_CFG$clusters, function(c) c$name),
+    sapply(KSL_CLUSTERS_CFG$clusters, function(c) c$public_name)
+  )
+  KSL_OOB_NODE <<- if (!is.null(KSL_CLUSTERS_CFG$ipmi$oob_execution_node))
+    KSL_CLUSTERS_CFG$ipmi$oob_execution_node else "drac-node001"
+  TRUE
+}
 
 JSON_BEGIN <- "---KSL-JSON-BEGIN---"
 JSON_END   <- "---KSL-JSON-END---"
@@ -52,6 +122,169 @@ ksl_valid_jobid <- function(jobid) {
   jobid
 }
 
+# --- IPMI power control (single-node) ---------------------------------------
+#
+# Runs on the OOB management host (hpcmgmt1) via ipmitool lanplus.  Only
+# whitelisted chassis power subcommands are accepted, and the node name is
+# validated before it reaches the remote host.  This is intentionally narrow:
+# it is not a generic shell.
+
+KSL_POWER_COMMANDS <- c("on" = "Power on", "off" = "Power off",
+                        "reset" = "Hard reset", "stat" = "Refresh state",
+                        "boot" = "Boot")
+
+# --- node naming -------------------------------------------------------------
+#
+# Three name forms coexist in this environment and confusing them silently
+# breaks features, so all conversion goes through these helpers:
+#
+#   Slurm name   compt349   snapshot keys, scontrol, sinfo, pdsh targets
+#   legacy name  comp349    rack CSV, bmc_map.txt on hpcmgmt1
+#
+# The only difference is a 't' inserted before the trailing digits.  Earlier
+# code appended 't' to prefixes that already ended in one, producing names
+# like `gputt063`, so the transform is now guarded in both directions.
+
+#' Convert a legacy/base name to its Slurm form (comp349 -> compt349).
+#' Names that are already in Slurm form are returned unchanged.
+ksl_slurm_name <- function(node) {
+  if (is.null(node) || !nzchar(node)) return(node)
+  m <- regmatches(node, regexec("^([a-zA-Z]+)([0-9].*)$", node, perl = TRUE))[[1]]
+  if (length(m) != 3) return(node)
+  prefix <- m[2]
+  rest <- m[3]
+  # Already a Slurm name (prefix ends in 't'): inserting another would give
+  # gput063 -> gputt063, which matches nothing.
+  if (grepl("t$", prefix)) return(node)
+  paste0(prefix, "t", rest)
+}
+
+#' Convert a Slurm name to its legacy form (compt349 -> comp349).
+#' Names with no 't' before the digits are returned unchanged.
+ksl_legacy_name <- function(node) {
+  if (is.null(node) || !nzchar(node)) return(node)
+  m <- regmatches(node, regexec("^([a-zA-Z]+)t([0-9].*)$", node, perl = TRUE))[[1]]
+  if (length(m) != 3) return(node)
+  paste0(m[2], m[3])
+}
+
+#' Resolve any name form to the key actually present in the snapshot.
+#' Returns NULL when neither form exists, so callers can report honestly
+#' instead of rendering an empty node.
+ksl_resolve_node <- function(name, nodes) {
+  if (is.null(name) || !nzchar(name) || is.null(nodes)) return(NULL)
+  if (!is.null(nodes[[name]])) return(name)
+  slurm <- ksl_slurm_name(name)
+  if (!identical(slurm, name) && !is.null(nodes[[slurm]])) return(slurm)
+  legacy <- ksl_legacy_name(name)
+  if (!identical(legacy, name) && !is.null(nodes[[legacy]])) return(legacy)
+  NULL
+}
+
+
+ksl_slurm_maintain <- function(node, action, reason = "") {
+  node <- ksl_valid_node(node)
+  if (is.null(node)) return(list(ok = FALSE, output = "Invalid node name"))
+
+  data <- ksl_cache_read()
+  if (is.null(data) || is.null(data$nodes) || is.null(data$nodes[[node]])) {
+    return(list(ok = FALSE, output = "Node not in trusted inventory"))
+  }
+
+  cluster <- tolower(ksl_or_dash(data$nodes[[node]]$cluster, "unknown"))
+  host <- KSL_SLURM_HEADS[[cluster]]
+  if (is.null(host)) {
+    return(list(ok = FALSE, output = sprintf("Cluster '%s' has no known Slurm head host", cluster)))
+  }
+
+  # scontrol expects the Slurm name.  Callers now pass snapshot keys, which
+  # are already Slurm names, so this conversion is a no-op for them; it stays
+  # for callers that still hold a legacy name.
+  slurm_node <- ksl_slurm_name(node)
+
+  timeout <- KSL_CONFIG$ssh_timeout
+  if (action == "drain") {
+    # Escape double quotes in the reason so it is safe for the remote shell.
+    clean_reason <- gsub('"', '\\"', reason)
+    if (!nzchar(clean_reason)) clean_reason <- "maintenance"
+    remote <- sprintf("scontrol update nodename=%s state=drain reason=\"%s\" 2>&1", shQuote(slurm_node), clean_reason)
+  } else if (action == "resume") {
+    remote <- sprintf("scontrol update nodename=%s state=resume 2>&1", shQuote(slurm_node))
+  } else {
+    return(list(ok = FALSE, output = "Invalid maintenance action"))
+  }
+
+  raw <- system2("ssh", c("-o", "BatchMode=yes",
+                          "-o", "ConnectTimeout=10",
+                          host, remote),
+                 stdout = TRUE, stderr = TRUE, wait = TRUE, timeout = timeout)
+  text <- paste(raw, collapse = "\n")
+  ok <- !grepl("error|fail|invalid", text, ignore.case = TRUE) && nzchar(text)
+  list(ok = ok, output = text)
+}
+
+ksl_ipmi_power <- function(node, cmd) {
+  node <- ksl_valid_node(node)
+  if (is.null(node)) return(list(ok = FALSE, output = "Invalid node name"))
+  if (!cmd %in% names(KSL_POWER_COMMANDS)) return(list(ok = FALSE, output = "Invalid power command"))
+
+  # Confirm the node is known before running any command
+  data <- ksl_cache_read()
+  if (is.null(data) || is.null(data$nodes) || is.null(data$nodes[[node]])) {
+    return(list(ok = FALSE, output = "Node not in trusted inventory"))
+  }
+
+  # State-changing power commands are only permitted when Slurm has
+  # intentionally removed the node from scheduling (DRAIN*).
+  raw_st <- data$nodes[[node]]$slurm$state
+  st <- if (is.null(raw_st) || length(raw_st) == 0) "" else tolower(as.character(raw_st)[1])
+  if (cmd != "stat" && !grepl("^(drain|draining|drained)", st)) {
+    st_label <- if (nzchar(st)) st else "unknown"
+    return(list(ok = FALSE,
+                output = sprintf("Power %s is not permitted for %s (Slurm state: %s). Only DRAIN, DRAINING or DRAINED nodes may be power-cycled.",
+                                 cmd, node, st_label)))
+  }
+
+  # Use native ipmitool via hpcmgmt1 instead of xCAT rpower.
+  # BMC credentials are stored in /etc/ksl-hpc/bmc_creds.json on hpcmgmt1.
+  host <- KSL_CONFIG$xcat_host
+  timeout <- KSL_CONFIG$ssh_timeout
+
+  # Map power commands to ipmitool chassis power commands
+  ipmi_cmd <- switch(cmd,
+    "on"     = "on",
+    "off"    = "off",
+    "reset"  = "reset",
+    "stat"   = "status",
+    "cycle"  = "cycle",
+    cmd)
+
+  # Read BMC IP from the bmc_map file, then run ipmitool on hpcmgmt1.
+  #
+  # Two things matter here:
+  #  1. bmc_map.txt is keyed by LEGACY names (comp349), while the snapshot and
+  #     this function's caller use Slurm names (compt349).  Looking up the
+  #     Slurm name finds nothing and every power action fails.
+  #  2. The password is exported as IPMI_PASSWORD and passed with -E rather
+  #     than -P, because -P puts the secret in the process list where any
+  #     local user can read it with `ps`.
+  bmc_key <- ksl_legacy_name(node)
+  remote <- paste0(
+    "IPMI_PASSWORD=$(python3 -c \"import json;print(json.load(open('/etc/ksl-hpc/bmc_creds.json'))['password'])\") && export IPMI_PASSWORD && ",
+    "USER=$(python3 -c \"import json;print(json.load(open('/etc/ksl-hpc/bmc_creds.json'))['username'])\") && ",
+    "BMC=$(grep '^%s:' /opt/ksl-hpc-ops/config/bmc_map.txt | cut -d: -f2) && ",
+    "if [ -z \"$BMC\" ]; then echo 'BMC IP not found for %s'; exit 1; fi && ",
+    "ipmitool -I lanplus -H \"$BMC\" -U \"$USER\" -E -N 10 -R 2 chassis power %s 2>&1")
+  remote <- sprintf(remote, bmc_key, bmc_key, ipmi_cmd)
+
+  raw <- system2("ssh", c("-o", "BatchMode=yes",
+                          "-o", "ConnectTimeout=10",
+                          host, remote),
+                 stdout = TRUE, stderr = TRUE, wait = TRUE, timeout = timeout)
+  list(ok = TRUE, command = paste("ipmitool power", cmd, node),
+       output = paste(raw, collapse = "\n"))
+}
+
 # --- transport --------------------------------------------------------------
 
 #' Extract the framed JSON document from mixed output.
@@ -71,16 +304,17 @@ ksl_extract_json <- function(lines) {
 }
 
 #' Run the collector on the execution host over SSH.
+#'
+#' The rack layout is NOT passed to the backend: it is loaded locally on
+#' kslpower by rack_config.R and merged into the snapshot in app.R.  This keeps
+#' the rack file on kslpower without writing anything to hpcmaster1.
 ksl_transport_ssh <- function(args) {
-  ssh_args <- c(
-    "-o", "BatchMode=yes",
-    "-o", "ConnectTimeout=15",
-    # StrictHostKeyChecking deliberately left at the system default (rule 47).
-    KSL_CONFIG$exec_host,
-    shQuote(KSL_CONFIG$collector),
-    vapply(args, shQuote, character(1), USE.NAMES = FALSE)
-  )
-  out <- suppressWarnings(system2("ssh", args = ssh_args,
+  # The collector itself runs on kslpower and internally dispatches to
+  # hpcmaster1 / hpcmgmt1 / markov01 as needed.  This removes the extra
+  # "ssh hpcmaster1 ksl-collect" hop that the previous architecture used.
+  collector <- KSL_CONFIG$collector
+  collector_args <- vapply(args, shQuote, character(1), USE.NAMES = FALSE)
+  out <- suppressWarnings(system2(collector, args = collector_args,
                                   stdout = TRUE, stderr = TRUE,
                                   timeout = KSL_CONFIG$ssh_timeout))
   status <- attr(out, "status")
@@ -110,9 +344,6 @@ ksl_error <- function(status, message, detail = NULL) {
 ksl_call <- function(command, args = character(0)) {
   stopifnot(is.character(command), length(command) == 1)
   argv <- c(command, args)
-  if (nzchar(KSL_CONFIG$racks_file)) {
-    argv <- c(argv, "--racks", KSL_CONFIG$racks_file)
-  }
 
   result <- tryCatch(
     if (nzchar(KSL_CONFIG$api_base)) ksl_transport_http(argv)
@@ -198,7 +429,12 @@ ksl_api_cluster <- function(nodes = NULL, include_slow = TRUE) {
 ksl_api_node <- function(node) {
   node <- ksl_valid_node(node)
   if (is.null(node)) return(ksl_error("invalid_request", "Invalid node name"))
-  ksl_call("node", node)
+  # Two-agent architecture: read the merged per-node record from cache.
+  data <- ksl_cache_read()
+  if (is.null(data) || is.null(data$nodes) || is.null(data$nodes[[node]])) {
+    return(ksl_error("not_found", "Node not available in current snapshot"))
+  }
+  list(ok = TRUE, data = data$nodes[[node]], command = "node")
 }
 
 #' GET /api/v1/nodes/{node}/jobs — jobs on one node.
@@ -218,4 +454,126 @@ ksl_api_job <- function(jobid, include_sensitive = FALSE) {
   args <- jobid
   if (isTRUE(include_sensitive)) args <- c(args, "--include-sensitive")
   ksl_call("job", args)
+}
+
+#' GET /api/v1/nodes/{node}/sel — on-demand SEL collection.
+ksl_api_sel <- function(node, use_cache = TRUE) {
+  node <- ksl_valid_node(node)
+  if (is.null(node)) return(ksl_error("invalid_request", "Invalid node name"))
+  args <- node
+  if (!use_cache) args <- c(args, "--no-cache")
+  ksl_call("sel", args)
+}
+
+#' POST /api/v1/nodes/{node}/sel/clear — clear SEL (destructive, admin only).
+ksl_api_sel_clear <- function(node) {
+  node <- ksl_valid_node(node)
+  if (is.null(node)) return(ksl_error("invalid_request", "Invalid node name"))
+  ksl_call("sel-clear", node)
+}
+
+#' GET /api/v1/nodes/{node}/sel/export — export SEL as CSV.
+ksl_api_sel_export <- function(node) {
+  node <- ksl_valid_node(node)
+  if (is.null(node)) return(ksl_error("invalid_request", "Invalid node name"))
+  ksl_call("sel-export", node)
+}
+
+# --- asynchronous SEL refresh (R has no future package, so we background an
+# ssh process and poll it with later).
+
+ksl_sel_async_start <- function(node, timeout = 15) {
+  node <- ksl_valid_node(node)
+  if (is.null(node)) return(NULL)
+  stamp <- format(Sys.time(), "%Y%m%d_%H%M%OS3")
+  base <- file.path(tempdir(), sprintf("ksl-sel-%s-%s", node, stamp))
+  out <- paste0(base, ".out")
+  err <- paste0(base, ".err")
+  pidfile <- paste0(base, ".pid")
+  # Run the collector directly on kslpower; it dispatches internally.
+  cmd <- sprintf("nohup %s sel %s --no-cache > %s 2> %s & echo $! > %s",
+                 shQuote(KSL_CONFIG$collector),
+                 shQuote(node),
+                 shQuote(out),
+                 shQuote(err),
+                 shQuote(pidfile))
+  system(cmd, wait = FALSE, intern = FALSE)
+  list(node = node, out = out, err = err, pidfile = pidfile,
+       start = Sys.time(), timeout = timeout)
+}
+
+#' Start an async SEL clear + refresh.  Runs sel-clear then sel --no-cache
+#' in the background so the UI stays responsive.
+ksl_sel_async_start_clear <- function(node, timeout = 30) {
+  node <- ksl_valid_node(node)
+  if (is.null(node)) return(NULL)
+  stamp <- format(Sys.time(), "%Y%m%d_%H%M%OS3")
+  base <- file.path(tempdir(), sprintf("ksl-selclear-%s-%s", node, stamp))
+  out <- paste0(base, ".out")
+  err <- paste0(base, ".err")
+  pidfile <- paste0(base, ".pid")
+  # Clear SEL, then immediately re-collect with no cache
+  cmd <- sprintf(
+    "nohup bash -c '%s sel-clear %s > /dev/null 2>&1; %s sel %s --no-cache > %s 2> %s' & echo $! > %s",
+    shQuote(KSL_CONFIG$collector), shQuote(node),
+    shQuote(KSL_CONFIG$collector), shQuote(node),
+    shQuote(out), shQuote(err), shQuote(pidfile))
+  system(cmd, wait = FALSE, intern = FALSE)
+  list(node = node, out = out, err = err, pidfile = pidfile,
+       start = Sys.time(), timeout = timeout)
+}
+
+ksl_sel_async_check <- function(job) {
+  if (is.null(job)) return(list(running = FALSE, done = FALSE))
+  if (!file.exists(job$pidfile)) return(list(running = FALSE, done = FALSE))
+  pid <- trimws(tryCatch(readLines(job$pidfile, warn = FALSE),
+                         error = function(e) ""))
+  proc_path <- file.path("/proc", pid)
+  running <- file.exists(proc_path)
+  elapsed <- as.numeric(difftime(Sys.time(), job$start, units = "secs"))
+  if (running && elapsed > job$timeout) {
+    try(tools::pskill(pid, 15), silent = TRUE)
+    Sys.sleep(0.2)
+    try(tools::pskill(pid, 9), silent = TRUE)
+    return(list(running = FALSE, done = TRUE, timeout = TRUE,
+                out = character(0), err = character(0)))
+  }
+  if (running) return(list(running = TRUE))
+  out <- if (file.exists(job$out)) tryCatch(readLines(job$out, warn = FALSE),
+                                            error = function(e) character(0)) else character(0)
+  err <- if (file.exists(job$err)) tryCatch(readLines(job$err, warn = FALSE),
+                                            error = function(e) character(0)) else character(0)
+  list(running = FALSE, done = TRUE, timeout = FALSE, out = out, err = err)
+}
+
+ksl_sel_async_parse <- function(check) {
+  if (isTRUE(check$timeout)) {
+    return(ksl_error("timeout",
+                     "SEL collection timed out",
+                     "The collector did not respond within 30 seconds."))
+  }
+  if (isTRUE(check$running)) return(NULL)
+  json <- ksl_extract_json(check$out)
+  if (is.null(json)) {
+    detail <- ksl_first_meaningful(c(check$out, check$err))
+    if (length(check$out) == 0 && length(check$err) == 0) {
+      return(ksl_error("unreachable",
+                       "Node unreachable",
+                       "The SEL collector produced no output."))
+    }
+    return(ksl_error("backend_unreachable",
+                     "SEL collection failed",
+                     detail))
+  }
+  parsed <- tryCatch(jsonlite::fromJSON(json, simplifyVector = FALSE),
+                     error = function(e) NULL)
+  if (is.null(parsed)) {
+    return(ksl_error("malformed_response",
+                     "Backend returned unparseable JSON"))
+  }
+  if (isTRUE(parsed$ok)) return(parsed)
+  err <- parsed$error
+  ksl_error(if (!is.null(err$status)) err$status else "command_failed",
+            if (!is.null(err$message)) err$message else "Backend reported an error",
+            err$detail)
 }

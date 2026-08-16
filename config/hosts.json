@@ -1,0 +1,32 @@
+{
+  "xcat": {
+    "host": "hpcmgmt1",
+    "tools": {
+      "nodels": "/opt/xcat/bin/nodels",
+      "xdsh": "/opt/xcat/bin/xdsh",
+      "rcons": "/opt/xcat/bin/rcons"
+    }
+  },
+  "clusters": {
+    "pioneer": {
+      "head_node": "hpcmaster1",
+      "slurm_cmd": "siall",
+      "collector": "/opt/ksl-hpc-api/bin/ksl-collect"
+    },
+    "markov": {
+      "head_node": "markov01",
+      "slurm_cmd": "siall",
+      "collector": "/opt/ksl-hpc-api/bin/ksl-collect"
+    }
+  },
+  "exec_hosts": {
+    "naming_and_xcat": "hpcmgmt1",
+    "pioneer_slurm": "hpcmaster1",
+    "markov_slurm": "markov01"
+  },
+  "naming": {
+    "source": "xcat_nodels",
+    "strip_terminal_suffix": "t",
+    "note": "sinfo names like aisciit01 are normalized to xCAT aiscii01; management nodes that are not in xCAT keep their original name."
+  }
+}

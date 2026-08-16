@@ -1,0 +1,213 @@
+#!/bin/bash
+# ksl-refresh v5 — pdsh-native architecture
+#
+# HARDWARE collection: pdsh -w <nodelist> ipmitool/racadm via head nodes
+#   - Runs on kslpower, SSHes to head nodes, runs pdsh in parallel
+#   - Much faster than sequential OOB (~45s vs ~2.5min for 225 nodes)
+#   - hpcmgmt1 is kept ONLY for power control and SOL console (on-demand)
+#
+# Slurm collection: SSH to head nodes, run slurm_agent.py
+#
+# Two independent loops:
+#   - FAST loop (15s): Slurm collect + merge (near-live state/jobs)
+#   - SLOW loop (60s): pdsh IPMI collect + Slurm + merge (hardware data)
+
+set -euo pipefail
+
+FAST_INTERVAL="${KSL_FAST_INTERVAL:-15}"
+SLOW_INTERVAL="${KSL_SLOW_INTERVAL:-60}"
+CACHE_DIR="/var/cache/ksl-hpc-ops"
+COLLECTION_DIR="$CACHE_DIR/collection"
+SNAPSHOT_FILE="$CACHE_DIR/snapshot.json"
+MERGE_LOCK="$CACHE_DIR/.merge.lock"
+SSH_OPTS="-o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=30"
+
+# Hosts — loaded from clusters.json
+CLUSTERS_FILE="${KSL_CLUSTERS_CONFIG:-/opt/ksl-hpc-ops/config/clusters.json}"
+declare -A SLURM_HOSTS=()
+
+if [ -f "$CLUSTERS_FILE" ]; then
+  while IFS='|' read -r name host; do
+    SLURM_HOSTS["$name"]="$host"
+  done < <(python3 -c "
+import json
+with open('$CLUSTERS_FILE') as f:
+    cfg = json.load(f)
+for cl in cfg.get('clusters', []):
+    print('%s|%s' % (cl['name'], cl['head_node']))
+" 2>/dev/null)
+fi
+
+if [ ${#SLURM_HOSTS[@]} -eq 0 ]; then
+  SLURM_HOSTS[pioneer]="hpcmaster1"
+  SLURM_HOSTS[markov2]="markov01"
+fi
+
+AGENT_BASE="/opt/ksl-hpc-api/agents"
+PDSH_COLLECTOR="$AGENT_BASE/pdsh/collect_all.py"
+SLURM_AGENT="$AGENT_BASE/slurm/slurm_agent.py"
+REMOTE_COLLECTION="/var/cache/ksl-hpc-ops/collection"
+
+mkdir -p "$COLLECTION_DIR"
+
+log() {
+  echo "$(date -Iseconds) $*"
+}
+
+# --- Sync helpers -------------------------------------------------------------
+
+sync_from_host() {
+  local host="$1"
+  rsync -a --quiet --timeout=60 --temp-dir=/tmp \
+    --exclude='*.tmp' --exclude='.refresh.lock' --exclude='.merge.lock' \
+    "${host}:${REMOTE_COLLECTION}/" "$COLLECTION_DIR/" 2>/dev/null || true
+}
+
+# --- Merge (atomic, lock-protected) -------------------------------------------
+
+merge_all() {
+  local waited=0
+  while [ -f "$MERGE_LOCK" ] && [ "$waited" -lt 10 ]; do
+    sleep 1
+    waited=$((waited + 1))
+  done
+  echo $$ > "$MERGE_LOCK"
+  trap 'rm -f "$MERGE_LOCK"' RETURN
+
+  python3 "$AGENT_BASE/merge/merge_engine.py" \
+    --collection-dir "$COLLECTION_DIR" \
+    --output "$SNAPSHOT_FILE" 2>&1 | tail -1
+  if [ -f "$SNAPSHOT_FILE" ]; then
+    log "[merge] snapshot updated ($(wc -c < "$SNAPSHOT_FILE") bytes)"
+  else
+    log "[merge] ERROR: no snapshot produced"
+  fi
+}
+
+# --- Cleanup stale cluster files ----------------------------------------------
+
+cleanup_stale_clusters() {
+  local configured_names=""
+  for cluster in "${!SLURM_HOSTS[@]}"; do
+    configured_names="$configured_names|$cluster"
+  done
+  configured_names="${configured_names#|}"
+  for f in "$COLLECTION_DIR"/cluster/*.json; do
+    [ -f "$f" ] || continue
+    local base=$(basename "$f" .json)
+    [ "$base" = "registration" ] && continue
+    [ "$base" = "summary" ] && continue
+    echo "|$configured_names|" | grep -q "|$base|" && continue
+    rm -f "$f"
+  done
+}
+
+# --- Cleanup stale per-node files ---------------------------------------------
+#
+# Live nodes get their slurm_nodes/<node>.json rewritten every fast cycle, and
+# rsync -a carries the head node's mtime across.  A file that has not been
+# refreshed for a long time therefore describes a node Slurm no longer reports
+# (decommissioned, renamed, or a parsed-header artifact from an older agent).
+# Without this prune such records stay in the snapshot forever showing frozen
+# data as though it were current.
+#
+# This only ever deletes files in the local cache on kslpower.  Files on the
+# head nodes are never touched, so anything still genuinely present upstream
+# reappears on the next sync.
+STALE_NODE_MINUTES="${KSL_STALE_NODE_MINUTES:-30}"
+
+cleanup_stale_nodes() {
+  local dir="$COLLECTION_DIR/slurm_nodes"
+  [ -d "$dir" ] || return 0
+  local removed
+  removed=$(find "$dir" -maxdepth 1 -name '*.json' \
+              -mmin +"$STALE_NODE_MINUTES" -print -delete 2>/dev/null | wc -l)
+  removed=$(echo "$removed" | tr -d ' ')
+  if [ "${removed:-0}" -gt 0 ]; then
+    log "[cleanup] pruned $removed stale node record(s) (>${STALE_NODE_MINUTES}m old)"
+  fi
+}
+
+# --- Fast loop: Slurm only ----------------------------------------------------
+
+run_fast_cycle() {
+  local pids=()
+  for cluster in "${!SLURM_HOSTS[@]}"; do
+    local host="${SLURM_HOSTS[$cluster]}"
+    ssh $SSH_OPTS "$host" \
+      "SLURM_CLUSTER_NAME=$cluster python3 $SLURM_AGENT --collection-dir $REMOTE_COLLECTION --xcat-dir $REMOTE_COLLECTION --once 2>&1" \
+      2>/dev/null | tail -1 &
+    pids+=($!)
+  done
+  for pid in "${pids[@]}"; do
+    wait "$pid" 2>/dev/null || true
+  done
+
+  for cluster in "${!SLURM_HOSTS[@]}"; do
+    sync_from_host "${SLURM_HOSTS[$cluster]}" "$cluster"
+  done
+
+  cleanup_stale_clusters
+  cleanup_stale_nodes
+  merge_all
+}
+
+# --- Slow loop: pdsh IPMI + Slurm ---------------------------------------------
+
+run_slow_cycle() {
+  # pdsh IPMI collection (runs on kslpower, SSHes to head nodes)
+  log "[pdsh] collecting IPMI via pdsh..."
+  python3 "$PDSH_COLLECTOR" --collection-dir "$COLLECTION_DIR" 2>&1 | tail -3
+  log "[pdsh] done"
+
+  # Also collect Slurm (fast, ensures fresh state alongside IPMI)
+  local pids=()
+  for cluster in "${!SLURM_HOSTS[@]}"; do
+    local host="${SLURM_HOSTS[$cluster]}"
+    ssh $SSH_OPTS "$host" \
+      "SLURM_CLUSTER_NAME=$cluster python3 $SLURM_AGENT --collection-dir $REMOTE_COLLECTION --xcat-dir $REMOTE_COLLECTION --once 2>&1" \
+      2>/dev/null | tail -1 &
+    pids+=($!)
+  done
+  for pid in "${pids[@]}"; do
+    wait "$pid" 2>/dev/null || true
+  done
+
+  # Sync Slurm data from head nodes (IPMI data is already local from pdsh)
+  for cluster in "${!SLURM_HOSTS[@]}"; do
+    sync_from_host "${SLURM_HOSTS[$cluster]}" "$cluster"
+  done
+
+  cleanup_stale_clusters
+  cleanup_stale_nodes
+  merge_all
+}
+
+# --- Main ---------------------------------------------------------------------
+
+if [ "${1:-}" = "once" ]; then
+  run_slow_cycle
+  exit 0
+fi
+
+log "Starting ksl-refresh v5 (pdsh-native): fast=${FAST_INTERVAL}s slow=${SLOW_INTERVAL}s"
+log "  Slurm agents: ${!SLURM_HOSTS[*]}"
+log "  IPMI: pdsh via head nodes (hpcmgmt1 for power/console only)"
+
+# Initial full cycle
+run_slow_cycle
+
+# Start slow loop in background
+(
+  while true; do
+    sleep "$SLOW_INTERVAL"
+    run_slow_cycle
+  done
+) &
+SLOW_PID=$!
+
+# Start fast loop in foreground
+while true; do
+  sleep "$FAST_INTERVAL"
+  run_fast_cycle
+done

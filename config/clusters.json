@@ -1,0 +1,27 @@
+{
+  "clusters": [
+    {
+      "name": "pioneer",
+      "public_name": "Pioneer",
+      "head_node": "hpcmaster1",
+      "slurm_partitions": []
+    },
+    {
+      "name": "markov2",
+      "public_name": "Markov2",
+      "head_node": "markov01",
+      "slurm_partitions": []
+    }
+  ],
+  "ipmi": {
+    "collector_host": "hpcmgmt1",
+    "oob_execution_node": "drac-node001",
+    "creds_file": "/etc/ksl-hpc/bmc_creds.json",
+    "interface": "lanplus",
+    "fallback_inband": true,
+    "inband_via_head_node": true,
+    "timeout_s": 10,
+    "max_workers": 20
+  },
+  "bmc_map_file": "/opt/ksl-hpc-ops/config/bmc_map.txt"
+}
