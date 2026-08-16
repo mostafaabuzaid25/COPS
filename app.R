@@ -1083,18 +1083,11 @@ server <- function(input, output, session) {
       sev_kind <- switch(g$severity,
         "Critical" = "bad", "Warning" = "warn", "Recovered" = "good",
         "Info" = "neutral", "muted")
-      # Show a date interval when the alert repeated, a single timestamp
-      # when it occurred once.
-      if (g$count > 1 && nzchar(g$first_ts) && nzchar(g$last_ts) &&
-          g$first_ts != g$last_ts) {
-        time_label <- sprintf("%s \u2014 %s", g$first_ts, g$last_ts)
-      } else {
-        time_label <- ksl_or_dash(g$first_ts, "\u2014")
-      }
       repeat_label <- if (g$count > 1) as.character(g$count) else "\u2014"
       tags$tr(
         tags$td(class = "ksl-sel-sev", ksl_pill(g$severity, sev_kind)),
-        tags$td(class = "ksl-sel-time", time_label),
+        tags$td(class = "ksl-sel-time", ksl_or_dash(g$first_ts, "\u2014")),
+        tags$td(class = "ksl-sel-time", if (g$count > 1) ksl_or_dash(g$last_ts, "\u2014") else "\u2014"),
         tags$td(tags$a(href = "#", class = "ksl-sel-node",
           onclick = sprintf("Shiny.setInputValue('node_click','%s',{priority:'event'}); return false;",
                             ksl_js_string(g$node)), g$node)),
@@ -1117,7 +1110,8 @@ server <- function(input, output, session) {
         tags$table(class = "ksl-sel-table",
           tags$thead(tags$tr(
             tags$th(class = "ksl-sel-sev", "Severity"),
-            tags$th(class = "ksl-sel-time", "Time"),
+            tags$th(class = "ksl-sel-time", "From"),
+            tags$th(class = "ksl-sel-time", "To"),
             tags$th(class = "ksl-sel-node", "Node"),
             tags$th(class = "ksl-sel-sensor", "Sensor"),
             tags$th(class = "ksl-sel-desc", "Description"),
