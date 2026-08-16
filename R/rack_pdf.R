@@ -67,33 +67,101 @@ ksl_pdf_build_slots <- function(csv_path) {
   racks
 }
 
-# Draw the Slurm state color legend at the bottom of the page
-ksl_pdf_draw_legend <- function(x, y, w) {
-  states <- names(KSAL_PDF_SLURM_COLORS)
-  n <- length(states)
-  # Layout: swatch + label per item, flowing in a row
-  item_w <- w / n
-  swatch_w <- 0.08  # inches
-  gap <- 0.02
+# Draw the color legend at the bottom of the page, adapted to the mode
+ksl_pdf_draw_legend <- function(x, y, w, mode) {
+  discrete_modes <- c("slurm", "health", "cluster", "power_state")
 
-  for (i in seq_len(n)) {
-    state <- states[i]
-    col <- KSAL_PDF_SLURM_COLORS[[state]]
-    ix <- x + (i - 1) * item_w
+  if (mode %in% discrete_modes) {
+    # Discrete state legend
+    pal <- switch(mode,
+      slurm       = KSAL_PDF_SLURM_COLORS,
+      health      = list(HEALTHY="#2E7D4F", WARNING="#A5741B", CRITICAL="#B23434",
+                         OFF="#1a1d24", "SSH UNAVAILABLE"="#7A4A8A",
+                         "BMC UNAVAILABLE"="#6A5A9A", "GPU DRIVER ERROR"="#A03A6A",
+                         "HARDWARE ALERT"="#8E2020", STALE="#5A6070", UNKNOWN="#4A5160"),
+      cluster     = list(pioneer="#2F6E8F", markov="#A5741B", unknown="#4A5160"),
+      power_state = list(ON="#2E7D4F", OFF="#1a1d24", UNKNOWN="#4A5160"),
+      KSAL_PDF_SLURM_COLORS)
 
-    # Color swatch
-    grid.rect(x = unit(ix, "inches"), y = unit(y, "inches"),
-              width = unit(swatch_w, "inches"), height = unit(0.12, "inches"),
-              just = c("left", "bottom"),
-              gp = gpar(col = col, fill = col, lwd = 0.5))
+    states <- names(pal)
+    n <- length(states)
+    item_w <- w / n
+    swatch_w <- 0.08
+    gap <- 0.02
 
-    # State label in the state's color
-    grid.text(state,
-      x = unit(ix + swatch_w + gap, "inches"),
+    for (i in seq_len(n)) {
+      state <- states[i]
+      col <- pal[[state]]
+      ix <- x + (i - 1) * item_w
+
+      grid.rect(x = unit(ix, "inches"), y = unit(y, "inches"),
+                width = unit(swatch_w, "inches"), height = unit(0.12, "inches"),
+                just = c("left", "bottom"),
+                gp = gpar(col = col, fill = col, lwd = 0.5))
+      grid.text(state,
+        x = unit(ix + swatch_w + gap, "inches"),
+        y = unit(y + 0.06, "inches"),
+        just = c("left", "centre"),
+        gp = gpar(fontfamily = "mono", fontsize = 5, fontface = "bold",
+                  col = col))
+    }
+  } else {
+    # Continuous heat scale legend (temperature, power, cpu, gpu)
+    maxv <- KSL_SCALE_MAX[[mode]]
+    if (is.null(maxv)) maxv <- 100
+    minv <- if (identical(mode, "temperature")) 18 else 0
+
+    label_text <- switch(mode,
+      temperature = "Temperature (C)",
+      power       = "Power (W)",
+      cpu         = "CPU %",
+      gpu         = "GPU %",
+      "Value")
+
+    ticks <- seq(minv, maxv, length.out = 6)
+    n <- length(ticks)
+    # Reserve space for label on the left
+    label_w <- 0.7
+    scale_w <- w - label_w - 0.1
+    item_w <- scale_w / n
+    swatch_w <- item_w - 0.04
+
+    # Label
+    grid.text(label_text,
+      x = unit(x, "inches"),
       y = unit(y + 0.06, "inches"),
       just = c("left", "centre"),
       gp = gpar(fontfamily = "mono", fontsize = 5, fontface = "bold",
-                col = col))
+                col = KSAL_PDF$text))
+
+    for (i in seq_len(n)) {
+      v <- ticks[i]
+      frac <- (v - minv) / (maxv - minv)
+      col <- ksl_heat_colour(frac)
+      ix <- x + label_w + (i - 1) * item_w
+
+      grid.rect(x = unit(ix, "inches"), y = unit(y, "inches"),
+                width = unit(swatch_w, "inches"), height = unit(0.12, "inches"),
+                just = c("left", "bottom"),
+                gp = gpar(col = col, fill = col, lwd = 0.5))
+      grid.text(sprintf("%g", round(v)),
+        x = unit(ix + swatch_w / 2, "inches"),
+        y = unit(y + 0.16, "inches"),
+        just = c("centre", "bottom"),
+        gp = gpar(fontfamily = "mono", fontsize = 4, col = KSAL_PDF$text_dim))
+    }
+
+    # No-data swatch at the end
+    nd_x <- x + label_w + n * item_w + 0.05
+    grid.rect(x = unit(nd_x, "inches"), y = unit(y, "inches"),
+              width = unit(0.08, "inches"), height = unit(0.12, "inches"),
+              just = c("left", "bottom"),
+              gp = gpar(col = "#333333", fill = "#2b3240", lwd = 0.5))
+    grid.text("no data",
+      x = unit(nd_x + 0.1, "inches"),
+      y = unit(y + 0.06, "inches"),
+      just = c("left", "centre"),
+      gp = gpar(fontfamily = "mono", fontsize = 4, col = KSAL_PDF$text_dim))
   }
 }
 
@@ -345,8 +413,8 @@ ksl_pdf_draw_page <- function(page_racks, page_num, total_pages, nodes, mode) {
              y = unit(legend_y + legend_h - 0.02, "inches"),
              gp = gpar(col = KSAL_PDF$rack_border, lwd = 0.3))
 
-  # Slurm state color legend
-  ksl_pdf_draw_legend(margin, legend_y, avail_w)
+  # Color legend (adapted to mode)
+  ksl_pdf_draw_legend(margin, legend_y, avail_w, mode)
 
   # Footer
   grid.text(sprintf("Generated %s  -  KSL HPC Operations Console",
