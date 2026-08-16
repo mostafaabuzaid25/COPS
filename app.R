@@ -512,14 +512,24 @@ server <- function(input, output, session) {
     base <- ksl_or_dash(input$commission_base, "")
     if (!nzchar(base)) {
       output$commission_result <- renderUI(div(class = "ksl-commission-error",
-        "Enter a base node name."))
+        "Enter a hostname."))
       return()
     }
     rack <- ksl_or_dash(input$commission_rack, "")
     ru <- as.integer(input$commission_ru)
     height <- as.integer(input$commission_height)
-    kind <- ksl_or_dash(input$commission_kind, "server")
-    if (!nzchar(kind)) kind <- "server"
+    node_type <- ksl_or_dash(input$commission_type, "gpu")
+    if (!nzchar(node_type)) node_type <- "gpu"
+
+    # Map type to rack CSV kind + node_class
+    kind <- switch(node_type,
+      "headnode" = "headnode",
+      "storage" = "storage",
+      "network" = "network",
+      "infrastructure" = "infrastructure",
+      "server")  # gpu, cpu -> server
+    node_class <- node_type
+
     if (!nzchar(rack) || is.na(ru) || ru < 1 ||
         is.na(height) || height < 1 || (ru - height + 1) < 1) {
       output$commission_result <- renderUI(div(class = "ksl-commission-error",
@@ -548,13 +558,13 @@ server <- function(input, output, session) {
         if (length(parts) >= 5 && parts[3] == base) next
         out <- c(out, lines[ln])
       }
-      out <- c(out, paste(c(rack, ru, base, kind, height, cluster, ""), collapse = ","))
+      out <- c(out, paste(c(rack, ru, base, kind, height, cluster, node_class), collapse = ","))
       writeLines(out, rack_file)
       layout_trigger(layout_trigger() + 1)
     }
 
     removeModal()
-    showNotification(sprintf("Commissioned %s: %s U%d (%dU, %s, %s)", base, rack, ru, height, kind, cluster),
+    showNotification(sprintf("Commissioned %s: %s U%d (%dU, %s, %s)", base, rack, ru, height, node_type, cluster),
                      type = "message", duration = 3)
   })
 
@@ -601,8 +611,7 @@ server <- function(input, output, session) {
       updateTextInput(session, "edit_ru_rack", value = "")
       updateNumericInput(session, "edit_ru_u", value = 1)
       updateNumericInput(session, "edit_ru_height", value = 2)
-      updateSelectInput(session, "edit_ru_kind", selected = "server")
-      updateSelectInput(session, "edit_ru_node_class", selected = "")
+      updateSelectInput(session, "edit_ru_type", selected = "gpu")
     } else {
       showModal(modalDialog(
         title = sprintf("Edit layout: %s", node),
@@ -621,8 +630,9 @@ server <- function(input, output, session) {
       updateTextInput(session, "edit_ru_rack", value = slot$rack)
       updateNumericInput(session, "edit_ru_u", value = slot$ru)
       updateNumericInput(session, "edit_ru_height", value = slot$height)
-      updateSelectInput(session, "edit_ru_kind", selected = slot$kind)
-      updateSelectInput(session, "edit_ru_node_class", selected = slot$node_class)
+      # Map kind+node_class back to type
+      type_val <- if (nzchar(slot$node_class)) slot$node_class else if (identical(slot$kind, "headnode")) "headnode" else if (identical(slot$kind, "storage")) "storage" else if (identical(slot$kind, "network")) "network" else if (identical(slot$kind, "infrastructure")) "infrastructure" else "gpu"
+      updateSelectInput(session, "edit_ru_type", selected = type_val)
     }
   })
 
@@ -677,17 +687,23 @@ server <- function(input, output, session) {
       }
       out <- c(out, line)
     }
-    new_kind <- ksl_or_dash(input$edit_ru_kind, "server")
-    if (!nzchar(new_kind)) new_kind <- "server"
+    new_type <- ksl_or_dash(input$edit_ru_type, "gpu")
+    if (!nzchar(new_type)) new_type <- "gpu"
+    # Map type to rack CSV kind + node_class
+    new_kind <- switch(new_type,
+      "headnode" = "headnode",
+      "storage" = "storage",
+      "network" = "network",
+      "infrastructure" = "infrastructure",
+      "server")  # gpu, cpu -> server
+    new_class <- new_type
     new_cluster <- ksl_or_dash(input$edit_ru_cluster, "unassigned")
     if (!nzchar(new_cluster)) new_cluster <- "unassigned"
-    new_class <- ksl_or_dash(input$edit_ru_node_class, "")
     out <- c(out, paste(c(new_rack, new_ru, new_name, new_kind, new_height, new_cluster, new_class), collapse = ","))
     writeLines(out, rack_file)
     layout_trigger(layout_trigger() + 1)
     removeModal()
-    class_label <- if (nzchar(new_class)) new_class else "auto"
-    showNotification(sprintf("Saved %s: %s U%d (%dU, %s, %s)", new_name, new_rack, new_ru, new_height, new_kind, class_label),
+    showNotification(sprintf("Saved %s: %s U%d (%dU, %s, %s)", new_name, new_rack, new_ru, new_height, new_type, new_cluster),
                      type = "message", duration = 3)
   })
 
