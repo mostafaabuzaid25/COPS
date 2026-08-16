@@ -1,188 +1,294 @@
 # =============================================================================
-# rack_pdf.R — export rack layout to PDF by generating a standalone HTML page
-#              with all racks and printing it with wkhtmltopdf.
-#              The HTML uses the same CSS and rendering logic as the web app,
-#              so the PDF matches the website exactly.
+# rack_pdf.R — export rack layout to PDF directly from racks.csv using grid
 # =============================================================================
+#
+# Reads the rack CSV, builds rack diagrams with R grid graphics, and writes
+# a landscape PDF with 10 racks per page (2 rows of 5).  No browser or
+# wkhtmltopdf needed — pure R.
 
-# Generate a standalone HTML file with all racks rendered, then convert to PDF
-ksl_export_racks_pdf <- function(data, mode, output_file) {
-  if (is.null(data) || is.null(data$racks) || length(data$racks) == 0) {
-    stop("No rack data available")
+library(grid)
+
+# --- colours matching the web UI (dark theme) -------------------------------
+
+KSAL_PDF <- list(
+  page_bg     = "#0d1117",
+  rack_bg     = "#0e1116",
+  rack_border = "#39414f",
+  rack_shadow = "#232a35",
+  text        = "#f2f5f9",
+  text_dim    = "#8b949e",
+  text_mute   = "#6e7681",
+  empty_bg    = "#14171d",
+  empty_bg2   = "#171b22",
+  infra_bg    = "#232936",
+  network_accent  = "#4a7fa8",
+  storage_accent  = "#8a6da8",
+  infra_accent    = "#55617a",
+  headnode_accent = "#c9a227",
+  nodata_bg   = "#2b3240",
+  unknown_bg  = "#3a4150",
+  slot_border = "#0b0e13"
+)
+
+KSAL_PDF_RACKS_PER_PAGE <- 10
+KSAL_PDF_GRID_COLS <- 5
+
+# --- build rack slots from CSV (same logic as rack_config.R) ----------------
+
+ksl_pdf_build_slots <- function(csv_path) {
+  layout <- ksl_load_local_racks(csv_path)
+  racks <- list()
+  for (rack_name in names(layout$racks)) {
+    entry <- layout$racks[[rack_name]]
+    slots <- ksl_build_local_rack_slots(entry)
+    racks[[rack_name]] <- list(
+      rack = rack_name,
+      height = entry$height,
+      slots = slots,
+      server_count = entry$server_count,
+      free_units = entry$free_units
+    )
+  }
+  racks
+}
+
+# --- draw a single rack inside a viewport -----------------------------------
+
+ksl_pdf_draw_rack <- function(rack, rack_num) {
+  slots <- rack$slots
+  if (is.null(slots)) slots <- list()
+  height <- rack$height
+  if (is.null(height) || height < 1) height <- 42
+
+  # Only origin slots (multi-U devices span from origin)
+  origin_slots <- Filter(function(s) isTRUE(s$is_origin), slots)
+  n_slots <- length(origin_slots)
+
+  # Header + body layout
+  pushViewport(viewport(layout = grid.layout(2, 1,
+    heights = unit.c(unit(0.18, "inches"), unit(1, "null")))))
+
+  # Header: rack name + summary
+  pushViewport(viewport(layout.pos.row = 1))
+  grid.text(rack$rack,
+    x = unit(0, "npc"), just = c("left", "centre"),
+    gp = gpar(fontfamily = "mono", fontsize = 9, fontface = "bold",
+              col = KSAL_PDF$text))
+  sc <- if (is.null(rack$server_count)) 0 else rack$server_count
+  fu <- if (is.null(rack$free_units)) 0 else rack$free_units
+  grid.text(sprintf("%d srv \u00b7 %d free", sc, fu),
+    x = unit(1, "npc"), just = c("right", "centre"),
+    gp = gpar(fontfamily = "mono", fontsize = 6, col = KSAL_PDF$text_dim))
+  upViewport()
+
+  if (n_slots == 0) {
+    pushViewport(viewport(layout.pos.row = 2))
+    grid.rect(gp = gpar(col = KSAL_PDF$rack_border, fill = KSAL_PDF$rack_bg, lwd = 1))
+    grid.text("empty",
+      gp = gpar(fontfamily = "mono", fontsize = 7, col = KSAL_PDF$text_dim))
+    upViewport()
+    upViewport()
+    return()
   }
 
-  # Ensure Shiny HTML helpers are available
-  if (!exists("span", mode = "function")) library(shiny)
+  # Body: RU labels + slots
+  pushViewport(viewport(layout.pos.row = 2))
 
-  # Read the web CSS
-  css_file <- file.path(getwd(), "www", "styles.css")
-  css <- if (file.exists(css_file)) paste(readLines(css_file, warn = FALSE), collapse = "\n") else ""
-
-  # Render all racks as HTML (same functions as the web app)
-  rack_html <- sapply(names(data$racks), function(rn) {
-    as.character(ksl_render_rack(data$racks[[rn]], data$nodes, mode))
+  slot_heights <- sapply(origin_slots, function(s) {
+    h <- if (is.null(s$height)) 1 else s$height
+    max(h, 1)
   })
 
-  # Group racks into rows of 5 (flexbox for wkhtmltopdf compatibility)
-  racks_per_row <- 5
-  rows_html <- ""
-  for (i in seq(1, length(rack_html), by = racks_per_row)) {
-    end_idx <- min(i + racks_per_row - 1, length(rack_html))
-    row_racks <- rack_html[i:end_idx]
-    rows_html <- paste0(rows_html, '<div class="ksl-rack-row">',
-                        paste(row_racks, collapse = "\n"), '</div>')
+  pushViewport(viewport(
+    layout = grid.layout(n_slots, 2,
+      widths = unit.c(unit(0.22, "inches"), unit(1, "null")),
+      heights = unit(slot_heights, rep("null", n_slots)))))
+
+  # Rack frame
+  grid.rect(gp = gpar(col = KSAL_PDF$rack_border, fill = KSAL_PDF$rack_bg, lwd = 1))
+  # Inner shadow stripes
+  pushViewport(viewport(x = unit(0, "npc"), width = unit(2, "pt"),
+                        just = c("left", "centre")))
+  grid.rect(gp = gpar(col = NA, fill = KSAL_PDF$rack_shadow))
+  upViewport()
+  pushViewport(viewport(x = unit(1, "npc"), width = unit(2, "pt"),
+                        just = c("right", "centre")))
+  grid.rect(gp = gpar(col = NA, fill = KSAL_PDF$rack_shadow))
+  upViewport()
+
+  for (i in seq_len(n_slots)) {
+    slot <- origin_slots[[i]]
+    h <- if (is.null(slot$height)) 1 else slot$height
+    ru <- slot$ru
+    bottom_ru <- ru - h + 1
+    kind <- slot$kind
+    device <- if (is.null(slot$device)) "" else slot$device
+    is_server <- isTRUE(slot$is_server)
+
+    # RU label
+    pushViewport(viewport(layout.pos.row = i, layout.pos.col = 1))
+    if (h > 1) {
+      grid.text(sprintf("U%02d", ru),
+        y = unit(1, "npc") - unit(1, "pt"), just = c("centre", "top"),
+        gp = gpar(fontfamily = "mono", fontsize = 5, col = KSAL_PDF$text_mute))
+      grid.text(sprintf("U%02d", bottom_ru),
+        y = unit(1, "pt"), just = c("centre", "bottom"),
+        gp = gpar(fontfamily = "mono", fontsize = 5, col = KSAL_PDF$text_mute))
+    } else {
+      grid.text(sprintf("U%02d", ru),
+        gp = gpar(fontfamily = "mono", fontsize = 5, col = KSAL_PDF$text_mute))
+    }
+    upViewport()
+
+    # Slot box
+    pushViewport(viewport(layout.pos.row = i, layout.pos.col = 2))
+
+    if (identical(kind, "empty")) {
+      # Empty: dark fill with subtle border
+      grid.rect(gp = gpar(col = "#1a1e26", fill = KSAL_PDF$empty_bg, lwd = 0.3))
+    } else if (!is_server) {
+      # Infrastructure / network / storage
+      accent <- switch(kind,
+        network = KSAL_PDF$network_accent,
+        storage = KSAL_PDF$storage_accent,
+        KSAL_PDF$infra_accent)
+      grid.rect(gp = gpar(col = KSAL_PDF$infra_bg, fill = KSAL_PDF$infra_bg, lwd = 0.3))
+      # Left accent stripe
+      pushViewport(viewport(x = unit(0, "npc"), width = unit(2, "pt"),
+                            just = c("left", "centre")))
+      grid.rect(gp = gpar(col = NA, fill = accent))
+      upViewport()
+      # Device name
+      grid.text(device,
+        x = unit(0.05, "inches"), just = c("left", "centre"),
+        gp = gpar(fontfamily = "mono", fontsize = 5, fontface = "bold",
+                  col = KSAL_PDF$text_dim))
+      # Kind label
+      grid.text(toupper(kind),
+        x = unit(1, "npc") - unit(0.05, "inches"), just = c("right", "centre"),
+        gp = gpar(fontfamily = "mono", fontsize = 4, col = KSAL_PDF$text_mute))
+    } else {
+      # Server: solid fill based on kind
+      fill <- KSAL_PDF$unknown_bg
+      accent <- NULL
+      if (identical(kind, "headnode")) {
+        fill <- "#3a3520"
+        accent <- KSAL_PDF$headnode_accent
+      }
+      grid.rect(gp = gpar(col = KSAL_PDF$slot_border, fill = fill, lwd = 0.3))
+      if (!is.null(accent)) {
+        pushViewport(viewport(x = unit(0, "npc"), width = unit(2, "pt"),
+                              just = c("left", "centre")))
+        grid.rect(gp = gpar(col = NA, fill = accent))
+        upViewport()
+      }
+      # Device name
+      grid.text(device,
+        x = unit(0.05, "inches"), y = unit(0.6, "npc"),
+        just = c("left", "centre"),
+        gp = gpar(fontfamily = "mono", fontsize = 5, fontface = "bold",
+                  col = KSAL_PDF$text))
+    }
+
+    upViewport()  # slot
   }
 
-  # Render legend
-  legend_html <- as.character(ksl_render_legend(mode))
-
-  # Build the full HTML page
-  html <- sprintf('<!DOCTYPE html>
-<html>
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>KSL HPC Operations Console — Rack Layout</title>
-<style>
-%s
-
-/* Print-specific overrides: force all racks visible, no pagination */
-body { background: #0d1117 !important; margin: 0; padding: 0; }
-.ksl-app, .ksl-tab-content, .ksl-toolbar { display: block !important; }
-.ksl-rack-row {
-  display: flex !important;
-  gap: 8px !important;
-  padding: 4px 8px !important;
-  align-items: flex-start !important;
-  page-break-inside: avoid;
-  break-inside: avoid;
+  upViewport()  # body
+  upViewport()  # header+body
 }
-.ksl-rack-wrap { page-break-inside: avoid; break-inside: avoid; flex: 1 1 0; min-width: 0; max-width: none !important; }
-.ksl-rack-name { font-size: 12px; }
-.ksl-slot-name { font-size: 8px; min-width: 35px; }
-.ksl-slot-value { font-size: 8px; }
-.ksl-slot-sub { display: none; }
-.ksl-slot-kind { font-size: 7px; }
-.ksl-ru-label { font-size: 7px; flex: 0 0 18px; }
-.ksl-ru-label span { line-height: 12px; }
-.ksl-rack { padding: 2px 2px 2px 0; }
-.ksl-slot { padding: 0 2px; }
-.ksl-rack-header { padding: 3px 2px; margin-bottom: 3px; }
-.ksl-page-title {
-  font-family: var(--ksl-mono, monospace);
-  font-size: 13px; font-weight: 700; color: #f2f5f9;
-  padding: 6px 8px 3px; border-bottom: 1px solid #39414f;
-}
-.ksl-page-sub {
-  font-family: var(--ksl-mono, monospace);
-  font-size: 8px; color: #8b949e;
-  padding: 2px 8px 4px;
-}
-/* Force racks to be compact for print */
-.ksl-rack-wrap { max-width: none !important; min-width: 0 !important; }
-/* Compact unit height for print: 2 rows of 5 racks per landscape page */
-.ksl-ru-label span { line-height: 8px !important; }
-.ksl-slot { height: auto !important; min-height: 8px !important; }
-.ksl-rack { padding: 1px 1px 1px 0 !important; }
-.ksl-rack-header { padding: 2px 2px !important; margin-bottom: 2px !important; }
-.ksl-rack-name { font-size: 10px !important; }
-.ksl-slot-name { font-size: 7px !important; min-width: 30px !important; }
-.ksl-slot-value { font-size: 7px !important; }
-.ksl-slot-kind { font-size: 6px !important; }
-.ksl-ru-label { font-size: 6px !important; flex: 0 0 14px !important; }
-.ksl-rack-row { padding: 2px 6px !important; gap: 6px !important; }
 
-</style>
-</head>
-<body>
-<div class="ksl-page-title">KSL HPC Operations Console — Rack Layout</div>
-<div class="ksl-page-sub">Mode: %s &middot; %d racks &middot; Generated %s</div>
-%s
-%s
-</body>
-</html>',
-    css,
-    mode,
-    length(data$racks),
-    format(Sys.time(), "%%Y-%%m-%%d %%H:%%M"),
-    rows_html,
-    legend_html
-  )
+# --- draw one page ----------------------------------------------------------
 
-  # Write HTML to temp file
-  html_file <- tempfile(fileext = ".html")
-  writeLines(html, html_file)
+ksl_pdf_draw_page <- function(page_racks, page_num, total_pages, csv_path) {
+  grid.newpage()
+  grid.rect(gp = gpar(col = NA, fill = KSAL_PDF$page_bg))
 
-  # Convert to PDF with wkhtmltopdf
-  on.exit(unlink(html_file), add = TRUE)
+  n <- length(page_racks)
+  n_rows <- ceiling(n / KSAL_PDF_GRID_COLS)
 
-  # Determine wkhtmltopdf path
-  wkhtml <- Sys.which("wkhtmltopdf")
-  if (!nzchar(wkhtml)) {
-    # Fallback: use the R grid PDF method
-    warning("wkhtmltopdf not found, falling back to grid PDF")
-    return(ksl_export_racks_pdf_grid(data, mode, output_file))
+  pushViewport(viewport(layout = grid.layout(3, 1,
+    heights = unit.c(unit(0.3, "inches"), unit(1, "null"), unit(0.2, "inches")))))
+
+  # Title bar
+  pushViewport(viewport(layout.pos.row = 1))
+  grid.text("KSL HPC Operations Console \u2014 Rack Layout",
+    x = unit(0.3, "inches"), just = c("left", "centre"),
+    gp = gpar(fontfamily = "mono", fontsize = 11, fontface = "bold",
+              col = KSAL_PDF$text))
+  grid.text(sprintf("Page %d / %d  \u00b7  %s  \u00b7  %s",
+            page_num, total_pages, csv_path,
+            format(Sys.time(), "%Y-%m-%d %H:%M")),
+    x = unit(1, "npc") - unit(0.3, "inches"), just = c("right", "centre"),
+    gp = gpar(fontfamily = "mono", fontsize = 7, col = KSAL_PDF$text_dim))
+  grid.lines(y = unit(0, "npc"), gp = gpar(col = KSAL_PDF$rack_border, lwd = 0.5))
+  upViewport()
+
+  # Grid of racks
+  pushViewport(viewport(layout.pos.row = 2,
+    x = unit(0.3, "inches"),
+    width = unit(1, "npc") - unit(0.6, "inches"),
+    just = c("left", "centre")))
+
+  pushViewport(viewport(
+    layout = grid.layout(n_rows, KSAL_PDF_GRID_COLS,
+      widths = rep(unit(1, "null"), KSAL_PDF_GRID_COLS),
+      heights = rep(unit(1, "null"), n_rows))))
+
+  for (i in seq_len(n)) {
+    row_idx <- ceiling(i / KSAL_PDF_GRID_COLS)
+    col_idx <- ((i - 1) %% KSAL_PDF_GRID_COLS) + 1
+    pushViewport(viewport(layout.pos.row = row_idx, layout.pos.col = col_idx))
+    pushViewport(viewport(x = unit(0.04, "inches"),
+      width = unit(1, "npc") - unit(0.08, "inches"),
+      just = c("left", "centre")))
+    ksl_pdf_draw_rack(page_racks[[i]], i)
+    upViewport()
+    upViewport()
   }
 
-  cmd <- sprintf(
-    '%s --orientation Landscape --page-size Letter --enable-javascript --javascript-delay 2000 --no-stop-slow-scripts --background --print-media-type --margin-top 8mm --margin-bottom 8mm --margin-left 8mm --margin-right 8mm %s %s 2>&1',
-    shQuote(wkhtml), shQuote(html_file), shQuote(output_file)
-  )
-  res <- system(cmd, intern = TRUE)
+  upViewport()
+  upViewport()
 
-  if (!file.exists(output_file)) {
-    warning("wkhtmltopdf failed, falling back to grid PDF")
-    return(ksl_export_racks_pdf_grid(data, mode, output_file))
-  }
-
-  invisible(output_file)
+  # Footer
+  pushViewport(viewport(layout.pos.row = 3))
+  grid.lines(y = unit(1, "npc"), gp = gpar(col = KSAL_PDF$rack_border, lwd = 0.5))
+  grid.text(sprintf("Generated %s  \u00b7  KSL HPC Operations Console",
+            format(Sys.time(), "%Y-%m-%d %H:%M")),
+    x = unit(0.3, "inches"), just = c("left", "centre"),
+    gp = gpar(fontfamily = "mono", fontsize = 6, col = KSAL_PDF$text_mute))
+  upViewport()
 }
 
-# Fallback: R grid-based PDF (the previous implementation)
-ksl_export_racks_pdf_grid <- function(data, mode, output_file) {
-  library(grid)
+# --- main export function ---------------------------------------------------
 
-  KSAL_PDF <- list(
-    page_bg = "#0d1117", rack_bg = "#0e1116", rack_border = "#39414f",
-    text = "#f2f5f9", text_dim = "#8b949e", text_mute = "#6e7681"
-  )
+ksl_export_racks_pdf <- function(data, mode, output_file) {
+  # Read rack layout directly from CSV
+  csv_path <- KSL_CONFIG$racks_file
+  if (!nzchar(csv_path) || !file.exists(csv_path)) {
+    # Fallback to the default path
+    csv_path <- file.path(getwd(), "config", "racks.csv")
+  }
+  if (!file.exists(csv_path)) {
+    stop("Racks CSV file not found")
+  }
 
-  racks <- data$racks
-  nodes <- data$nodes
-  total <- length(racks)
-  per_page <- 10
-  grid_cols <- 5
-  total_pages <- ceiling(total / per_page)
+  racks <- ksl_pdf_build_slots(csv_path)
+  if (length(racks) == 0) {
+    stop("No racks found in CSV: ", csv_path)
+  }
+
+  total_racks <- length(racks)
+  total_pages <- ceiling(total_racks / KSAL_PDF_RACKS_PER_PAGE)
 
   pdf(output_file, width = 11, height = 8.5, paper = "special",
       bg = KSAL_PDF$page_bg)
-  on.exit(dev.off(), add = TRUE)
+  on.exit(dev.off())
 
   for (page in seq_len(total_pages)) {
-    lo <- (page - 1) * per_page + 1
-    hi <- min(page * per_page, total)
+    lo <- (page - 1) * KSAL_PDF_RACKS_PER_PAGE + 1
+    hi <- min(page * KSAL_PDF_RACKS_PER_PAGE, total_racks)
     page_racks <- racks[lo:hi]
-    n <- length(page_racks)
-    n_rows <- ceiling(n / grid_cols)
-
-    grid::grid.newpage()
-    grid::grid.rect(gp = grid::gpar(col = NA, fill = KSAL_PDF$page_bg))
-
-    grid::grid.text(sprintf("KSL HPC — Rack Layout (mode: %s)  Page %d/%d", mode, page, total_pages),
-              gp = grid::gpar(fontfamily = "mono", fontsize = 10, col = KSAL_PDF$text))
-
-    pushViewport(viewport(y = unit(0.5, "npc") - unit(0.3, "inches"),
-                          height = unit(1, "npc") - unit(0.8, "inches"),
-                          layout = grid.layout(n_rows, grid_cols)))
-    for (i in seq_len(n)) {
-      row_idx <- ceiling(i / grid_cols)
-      col_idx <- ((i - 1) %% grid_cols) + 1
-      pushViewport(viewport(layout.pos.row = row_idx, layout.pos.col = col_idx))
-      grid::grid.text(page_racks[[i]]$rack,
-                gp = grid::gpar(fontfamily = "mono", fontsize = 8, col = KSAL_PDF$text))
-      upViewport()
-    }
-    upViewport()
+    ksl_pdf_draw_page(page_racks, page, total_pages, csv_path)
   }
 
   invisible(output_file)
