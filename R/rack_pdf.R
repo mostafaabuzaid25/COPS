@@ -129,22 +129,15 @@ ksl_pdf_draw_rack <- function(rack, x, y, w, h) {
     device <- if (is.null(slot$device)) "" else slot$device
     is_server <- isTRUE(slot$is_server)
 
-    # RU label
-    if (sh > 1) {
-      grid.text(sprintf("%d", ru),
+    # RU label — show number for every RU the slot covers, at each RU's center
+    for (u in seq_len(sh)) {
+      ru_num <- ru - (u - 1)
+      # Position of this RU within the slot (top-down)
+      u_top <- slot_top - (u - 1) * unit_h
+      u_bottom <- u_top - unit_h
+      grid.text(sprintf("%d", ru_num),
         x = unit(x + ru_w / 2, "inches"),
-        y = unit(slot_top - 0.5 / 72, "inches"),
-        just = c("centre", "top"),
-        gp = gpar(fontfamily = "mono", fontsize = 3.5, col = KSAL_PDF$text_mute))
-      grid.text(sprintf("%d", bottom_ru),
-        x = unit(x + ru_w / 2, "inches"),
-        y = unit(slot_bottom + 0.5 / 72, "inches"),
-        just = c("centre", "bottom"),
-        gp = gpar(fontfamily = "mono", fontsize = 3.5, col = KSAL_PDF$text_mute))
-    } else {
-      grid.text(sprintf("%d", ru),
-        x = unit(x + ru_w / 2, "inches"),
-        y = unit((slot_top + slot_bottom) / 2, "inches"),
+        y = unit((u_top + u_bottom) / 2, "inches"),
         just = c("centre", "centre"),
         gp = gpar(fontfamily = "mono", fontsize = 3.5, col = KSAL_PDF$text_mute))
     }
