@@ -34,7 +34,7 @@ POLL_MS <- as.numeric(Sys.getenv("KSL_POLL_MS", "2000"))
 # --- UI ---------------------------------------------------------------------
 
 ui <- fluidPage(
-  title = "KSL HPC Operations Console",
+  title = "UECH RCCI Out-of-Band Management & Network Dashboard",
   tags$head(
     tags$link(rel = "stylesheet", type = "text/css", href = "styles.css"),
     tags$meta(name = "viewport", content = "width=device-width, initial-scale=1"),
@@ -46,7 +46,7 @@ ui <- fluidPage(
   ),
 
   div(class = "ksl-appbar",
-    div(class = "ksl-appbar-title", HTML("KSL <span>HPC</span> OPERATIONS CONSOLE")),
+    div(class = "ksl-appbar-title", HTML("UECH <span>RCCI</span> OUT-OF-BAND MANAGEMENT &amp; NETWORK DASHBOARD")),
     div(class = "ksl-appbar-meta",
       uiOutput("cache_badge", inline = TRUE),
       actionButton("refresh", "Refresh", class = "btn btn-sm")
