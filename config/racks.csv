@@ -397,8 +397,6 @@ KH20,1,gpu053,server,2
 KH21,42,hpcc-kh21-s3048,network,1
 KH21,41,hpcc-leaf-kh21,network,1
 KH21,39,rdscse01,server,1
-KH21,31,rdsjlh21301,server,1
-KH21,27,rdsaxd4401,server,1
 KH21,23,comp313,server,1
 KH21,22,comp312,server,1
 KH21,21,comp311,server,1
@@ -514,3 +512,5 @@ KH01,34,rdsjrc3501,storage,4,pioneer,
 KH01,39,rdsajs21501,storage,4,pioneer,
 KH03,13,comp349,server,1,pioneer,
 KH08,6,dgx001,server,4,pioneer,gpu
+KH21,27,rdsaxd4401,storage,4,pioneer,
+KH21,31,rdsjlh21301,storage,4,pioneer,
