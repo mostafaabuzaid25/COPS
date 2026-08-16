@@ -1044,6 +1044,10 @@ server <- function(input, output, session) {
         ts <- if (is.null(e[["timestamp"]])) "" else as.character(e[["timestamp"]])
         sensor <- if (is.null(e[["sensor"]])) "" else as.character(e[["sensor"]])
         desc <- if (is.null(e[["description"]])) "" else as.character(e[["description"]])
+        # Skip "Log area reset/cleared" noise — this event appears on every
+        # node after a SEL clear and is not a real hardware issue.
+        if (grepl("log area reset", desc, ignore.case = TRUE) &&
+            grepl("event logging disabled", sensor, ignore.case = TRUE)) next
         key <- paste(nm, sev, sensor, desc, sep = "\u0001")
         if (is.null(grouped[[key]])) {
           grouped[[key]] <- list(
