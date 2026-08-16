@@ -24,6 +24,7 @@ source("R/api_client.R")
 source("R/cache.R")
 source("R/rack_config.R")
 source("R/rack_ui.R")
+source("R/rack_pdf.R")
 source("R/node_ui.R")
 
 # Polling cadence: Slurm data refreshes every 15s (near-live), IPMI every 180s.
@@ -66,7 +67,9 @@ ui <- fluidPage(
           actionButton("rack_add_btn", "Add Rack",
                        icon = icon("plus"), class = "btn btn-sm btn-success"),
           actionButton("rack_remove_btn", "Remove Rack",
-                       icon = icon("minus"), class = "btn btn-sm btn-danger")
+                       icon = icon("minus"), class = "btn btn-sm btn-danger"),
+          downloadButton("rack_pdf_btn", "Export PDF",
+                       class = "btn btn-sm btn-default")
         ),
         div(class = "ksl-toolbar-right",
           div(class = "ksl-modebar", uiOutput("mode_buttons", inline = TRUE)))
@@ -407,6 +410,27 @@ server <- function(input, output, session) {
   })
 
   output$rack_legend <- renderUI(ksl_render_legend(rack_mode()))
+
+  # --- rack PDF export ------------------------------------------------------
+
+  output$rack_pdf_btn <- downloadHandler(
+    filename = function() {
+      sprintf("rack_layout_%s_%s.pdf", rack_mode(),
+              format(Sys.time(), "%Y%m%d_%H%M%S"))
+    },
+    content = function(file) {
+      data <- view_data()
+      if (is.null(data) || is.null(data$racks) || length(data$racks) == 0) {
+        # Write a minimal PDF saying no data
+        pdf(file, width = 8.5, height = 11)
+        grid::grid.text("No rack data available")
+        dev.off()
+        return()
+      }
+      ksl_export_racks_pdf(data, rack_mode(), file)
+    },
+    contentType = "application/pdf"
+  )
 
   output$rack_view <- renderUI({
     data <- view_data()
