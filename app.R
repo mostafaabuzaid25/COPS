@@ -1022,6 +1022,7 @@ server <- function(input, output, session) {
   # the flooding without scrolling through dozens of duplicate rows.
 
   output$issues_view <- renderUI({
+    issues_refresh_trigger()  # re-render when Refresh is clicked
     data <- view_data()
     if (is.null(data)) return(div(class = "ksl-empty", "Waiting for data\u2026"))
 
@@ -1105,7 +1106,15 @@ server <- function(input, output, session) {
                      total_nodes,
                      if (total_nodes == 1) "" else "s",
                      length(records),
-                     if (length(records) == 1) "" else "s"))),
+                     if (length(records) == 1) "" else "s")),
+        div(class = "ksl-sel-actions",
+          actionButton("issues_refresh_btn", "Refresh",
+                       icon = icon("refresh"), class = "btn btn-sm"),
+          actionButton("issues_clear_btn", "Clear All SEL",
+                       icon = icon("trash"), class = "btn btn-sm btn-danger"),
+          uiOutput("issues_action_status")
+        )
+      ),
       div(class = "ksl-sel-table-wrap",
         tags$table(class = "ksl-sel-table",
           tags$thead(tags$tr(
@@ -1117,6 +1126,78 @@ server <- function(input, output, session) {
             tags$th(class = "ksl-sel-desc", "Description"),
             tags$th(class = "ksl-sel-repeat", "Repeat"))),
           tags$tbody(rows))))
+  })
+
+  # --- Hardware Issues tab: refresh and clear-all ----------------------------
+  #
+  # Refresh re-reads the snapshot cache (which is updated by ksl-refresh).
+  # Clear All SEL runs ``ipmitool sel clear`` in parallel via pdsh on every
+  # cluster head node, then triggers a collection cycle so the table updates.
+  # This is destructive but matches the per-node Clear SEL behaviour: no
+  # confirmation dialog, execute directly.
+
+  issues_refresh_trigger <- reactiveVal(0)
+  issues_clear_pidfile <- reactiveVal(NULL)
+  issues_clear_status <- reactiveVal("")
+
+  observeEvent(input$issues_refresh_btn, {
+    issues_refresh_trigger(issues_refresh_trigger() + 1)
+  }, ignoreInit = TRUE)
+
+  output$issues_action_status <- renderUI({
+    input$issues_refresh_btn
+    input$issues_clear_btn
+    s <- issues_clear_status()
+    if (nzchar(s)) {
+      div(class = "ksl-note", icon("circle-info"), sprintf(" %s", s))
+    } else NULL
+  })
+
+  observeEvent(input$issues_clear_btn, {
+    clusters <- KSL_SLURM_HEADS
+    stamp <- format(Sys.time(), "%Y%m%d_%H%M%S")
+    out_file <- file.path(tempdir(), sprintf("ksl-selclear-all-%s.out", stamp))
+    err_file <- file.path(tempdir(), sprintf("ksl-selclear-all-%s.err", stamp))
+    pidfile <- file.path(tempdir(), sprintf("ksl-selclear-all-%s.pid", stamp))
+
+    # Clear SEL on all nodes via pdsh on each cluster head (in-band, read-only
+    # on head nodes).  Runs in the background so the UI stays responsive.
+    clear_cmds <- character()
+    for (cl in names(clusters)) {
+      head <- clusters[[cl]]
+      clear_cmds <- c(clear_cmds, sprintf(
+        "ssh -o BatchMode=yes -o ConnectTimeout=15 %s 'pdsh -w all ipmitool sel clear 2>/dev/null' >> %s 2>> %s",
+        head, shQuote(out_file), shQuote(err_file)))
+    }
+    script <- paste(clear_cmds, collapse = " && ")
+    cmd <- sprintf("nohup bash -c '%s' & echo $! > %s",
+                   script, shQuote(pidfile))
+    system(cmd, wait = FALSE, intern = FALSE)
+    issues_clear_pidfile(pidfile)
+    issues_clear_status("Clearing SEL on all nodes in the background...")
+  }, ignoreInit = TRUE)
+
+  # Poll for clear-all completion
+  observe({
+    pidfile <- issues_clear_pidfile()
+    if (is.null(pidfile) || !nzchar(pidfile)) return()
+    invalidateLater(2000)
+    pid <- tryCatch(trimws(readLines(pidfile, warn = FALSE)),
+                    error = function(e) "")
+    if (nzchar(pid) && file.exists(file.path("/proc", pid))) {
+      # Still running
+      return()
+    }
+    # Finished — clean up and refresh
+    issues_clear_pidfile(NULL)
+    issues_clear_status("SEL cleared on all nodes. Refreshing data...")
+    issues_refresh_trigger(issues_refresh_trigger() + 1)
+    # Kick a collection cycle for fresh data
+    tryCatch(system2("/opt/ksl-hpc-ops/bin/ksl-refresh", c("--once"),
+                     stdout = FALSE, stderr = FALSE, timeout = 120),
+             error = function(e) NULL)
+    # Clear the status message after 5 seconds
+    later::later(function() issues_clear_status(""), delay = 5)
   })
 
   # --- node power control (IPMI via hpcmgmt1) ------------------------------
