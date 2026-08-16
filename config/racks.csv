@@ -139,8 +139,6 @@ KH08,1,comp289,server,1
 KH09,42,hpcc-leaf-kh09,network,1
 KH09,39,s3048,network,1
 KH09,37,hpcc-kh09-oob,server,1
-KH09,33,as11-3,storage,1
-KH09,29,as20-2,storage,1
 KH09,25,as20-1,storage,1
 KH09,21,as14,storage,1
 KH09,17,as11-2,storage,1
@@ -491,7 +489,6 @@ KH10,28,hpc9,headnode,1,pioneer,
 KH10,24,ondemand01,headnode,1,pioneer,
 KH14,10,hpc5,headnode,1,pioneer,
 KH01,21,rdsaxm78801,storage,4,pioneer,
-KH01,26,rdsmjc2301,storage,1,pioneer,
 KH01,31,rdsbes1901,storage,4,pioneer,
 KH07,17,rdsrxf13104,storage,4,pioneer,
 KH07,13,rdsrxf13103,storage,4,pioneer,
@@ -502,7 +499,6 @@ KH17,14,class07,server,2,markov2,
 KH12,28,comp385,server,1,pioneer,
 KH07,32,rdsmjw501,storage,4,pioneer,
 KH07,37,rdsajs21503,storage,4,pioneer,
-KH01,34,rdsjrc3501,storage,4,pioneer,
 KH01,39,rdsajs21501,storage,4,pioneer,
 KH03,13,comp349,server,1,pioneer,
 KH08,6,dgx001,server,4,pioneer,gpu
@@ -514,3 +510,7 @@ KH22,4,rdsvxc20401,storage,4,pioneer,
 KH22,12,rdsredhen01,storage,4,pioneer,
 KH22,16,rdsski01,storage,4,pioneer,
 KH17,16,classt08,server,2,markov2,gpu
+KH01,26,rdsmjc2301,server,4,pioneer,gpu
+KH09,33,as11-3,server,4,pioneer,gpu
+KH09,29,as20-2,server,4,pioneer,gpu
+KH01,35,rdsjrc3501,server,4,pioneer,rds

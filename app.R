@@ -552,7 +552,7 @@ server <- function(input, output, session) {
       "switch" = "switch",
       "pdu" = "pdu",
       "network" = "network",
-      "storage" = "storage",
+      "rds" = "storage",
       "infrastructure" = "infrastructure",
       "server")  # gpu, cpu, smp, custom -> server
     node_class <- node_type
@@ -669,7 +669,7 @@ server <- function(input, output, session) {
       else if (identical(slot$kind, "switch")) "switch"
       else if (identical(slot$kind, "pdu")) "pdu"
       else if (identical(slot$kind, "network")) "network"
-      else if (identical(slot$kind, "storage")) "storage"
+      else if (identical(slot$kind, "storage")) "rds"
       else if (identical(slot$kind, "infrastructure")) "infrastructure"
       else if (nzchar(slot$node_class)) "custom"
       else "gpu"
@@ -746,7 +746,7 @@ server <- function(input, output, session) {
       "switch" = "switch",
       "pdu" = "pdu",
       "network" = "network",
-      "storage" = "storage",
+      "rds" = "storage",
       "infrastructure" = "infrastructure",
       "server")  # gpu, cpu, smp, custom -> server
     new_class <- new_type
