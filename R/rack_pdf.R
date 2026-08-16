@@ -110,10 +110,8 @@ ksl_pdf_draw_rack <- function(rack, x, y, w, h) {
   ru_w <- 0.18  # RU label column
   slot_w <- w - ru_w - 0.01
 
-  # Total units to draw (sum of slot heights = rack height)
-  total_units <- sum(sapply(origin_slots, function(s)
-    max(if (is.null(s$height)) 1 else s$height, 1)))
-  unit_h <- body_h / total_units
+  # Each RU is equal height: divide by rack height (42U), not sum of slots
+  unit_h <- body_h / height
 
   # Draw slots top-down
   cur_y <- body_top
@@ -187,25 +185,29 @@ ksl_pdf_draw_rack <- function(rack, x, y, w, h) {
         just = c("right", "centre"),
         gp = gpar(fontfamily = "mono", fontsize = 3, col = KSAL_PDF$text_mute))
     } else {
-      fill <- KSAL_PDF$unknown_bg
-      accent <- NULL
+      # Server: highlighted with distinct fill and bright border
       if (identical(kind, "headnode")) {
         fill <- "#3a3520"
         accent <- KSAL_PDF$headnode_accent
+        border_col <- KSAL_PDF$headnode_accent
+      } else {
+        fill <- "#1e3a5f"
+        accent <- "#4a8bc7"
+        border_col <- "#4a8bc7"
       }
       grid.rect(x = unit(sx, "inches"), y = unit(sy, "inches"),
                 width = unit(sw, "inches"), height = unit(slot_h, "inches"),
                 just = c("left", "bottom"),
-                gp = gpar(col = KSAL_PDF$slot_border, fill = fill, lwd = 0.2))
+                gp = gpar(col = border_col, fill = fill, lwd = 0.4))
       if (!is.null(accent)) {
         grid.rect(x = unit(sx, "inches"), y = unit(sy, "inches"),
-                  width = unit(1.5, "pt"), height = unit(slot_h, "inches"),
+                  width = unit(2, "pt"), height = unit(slot_h, "inches"),
                   just = c("left", "bottom"),
                   gp = gpar(col = NA, fill = accent))
       }
       grid.text(device,
         x = unit(sx + 0.03, "inches"),
-        y = unit((slot_top + slot_bottom) / 2 + slot_h * 0.05, "inches"),
+        y = unit((slot_top + slot_bottom) / 2, "inches"),
         just = c("left", "centre"),
         gp = gpar(fontfamily = "mono", fontsize = 4, fontface = "bold",
                   col = KSAL_PDF$text))
