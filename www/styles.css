@@ -51,6 +51,30 @@ body {
 .container-fluid, .container { max-width: 100% !important; width: 100% !important; padding: 0 !important; margin: 0 !important; }
 .tab-content { padding: 0 !important; }
 
+/* --- global button styling: all buttons match the mode-button look -------- */
+.btn, .btn-default, .btn-success, .btn-danger, .btn-warning, .btn-primary, .btn-info {
+  background: var(--ksl-bg-3) !important;
+  color: var(--ksl-text-dim) !important;
+  border: 1px solid var(--ksl-border-2) !important;
+  border-radius: 2px !important;
+  font-size: 12px !important;
+  letter-spacing: 0.04em !important;
+  text-transform: uppercase !important;
+  font-weight: 600 !important;
+  padding: 5px 14px !important;
+}
+.btn:hover, .btn-default:hover, .btn-success:hover, .btn-danger:hover,
+.btn-warning:hover, .btn-primary:hover, .btn-info:hover {
+  color: var(--ksl-text) !important;
+  border-color: var(--ksl-accent) !important;
+  background: var(--ksl-bg-4) !important;
+}
+.btn.active {
+  background: var(--ksl-accent) !important;
+  color: #0d1117 !important;
+  border-color: var(--ksl-accent) !important;
+}
+
 /* --- app shell ---------------------------------------------------------- */
 
 .ksl-appbar {
@@ -96,26 +120,11 @@ body {
 /* --- rack mode selector ------------------------------------------------- */
 
 .ksl-modebar { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
-.ksl-modebar .btn {
-  background: var(--ksl-bg-3); color: var(--ksl-text-dim);
-  border: 1px solid var(--ksl-border-2); border-radius: 2px;
-  font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase;
-  padding: 5px 14px; font-weight: 600;
-}
-.ksl-modebar .btn:hover { color: var(--ksl-text); border-color: var(--ksl-accent); }
-.ksl-modebar .btn.active {
-  background: var(--ksl-accent); color: #0d1117; border-color: var(--ksl-accent);
-}
 
 /* --- rack nav ----------------------------------------------------------- */
 
 .ksl-rack-nav { display: flex; align-items: center; gap: 8px; }
-.ksl-rack-nav .btn {
-  background: var(--ksl-bg-3); color: var(--ksl-text);
-  border: 1px solid var(--ksl-border-2); border-radius: 2px;
-  font-size: 14px; font-weight: 700; padding: 4px 14px; min-width: 38px;
-}
-.ksl-rack-nav .btn:hover { border-color: var(--ksl-accent); color: var(--ksl-accent); }
+.ksl-rack-nav .btn { font-size: 14px; font-weight: 700; min-width: 38px; }
 .ksl-page-label {
   font-family: var(--ksl-mono); font-size: 12px; color: var(--ksl-text-dim);
   white-space: nowrap; letter-spacing: 0.04em;
@@ -539,14 +548,6 @@ table.dataTable thead .sorting_desc:after {
   padding: 4px 8px; font-size: 12px;
 }
 .ksl-sel-actions { display: flex; gap: 8px; margin-left: auto; }
-.ksl-sel-actions .btn {
-  background: var(--ksl-bg-3); color: var(--ksl-text);
-  border: 1px solid var(--ksl-border-2); border-radius: 2px;
-  font-size: 12px; padding: 5px 12px; font-weight: 600;
-}
-.ksl-sel-actions .btn:hover { border-color: var(--ksl-accent); color: var(--ksl-accent); }
-.ksl-sel-actions .btn-danger { border-color: var(--ksl-bad); color: #f3a0a0; }
-.ksl-sel-actions .btn-danger:hover { background: #2a1618; }
 
 .ksl-sel-meta {
   font-family: var(--ksl-mono); font-size: 11px; color: var(--ksl-text-dim);
@@ -765,19 +766,6 @@ hr { border-color: var(--ksl-border); }
   margin-left: auto;
   align-items: center;
 }
-.ksl-sel-actions .btn,
-.ksl-sel-actions .btn-default {
-  background: var(--ksl-bg-3);
-  color: var(--ksl-text);
-  border: 1px solid var(--ksl-border-2);
-  border-radius: 3px;
-  font-size: 12px;
-  padding: 5px 12px;
-  font-weight: 600;
-}
-.ksl-sel-actions .btn:hover { border-color: var(--ksl-accent); color: var(--ksl-accent); }
-.ksl-sel-actions .btn-danger { border-color: var(--ksl-bad); color: #f3a0a0; }
-.ksl-sel-actions .btn-danger:hover { background: #2a1618; }
 
 .ksl-sel-table-wrap {
   width: 100%;
