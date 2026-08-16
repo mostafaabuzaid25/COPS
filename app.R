@@ -1203,11 +1203,33 @@ server <- function(input, output, session) {
       }
     }
 
+    # Action bar is always shown, even when there are no events.
+    action_bar <- div(class = "ksl-sel-meta",
+      span(class = "ksl-sel-count",
+           sprintf("%d event%s across %d node%s (%d unique alert%s)",
+                   if (exists("total_events")) total_events else 0,
+                   if (exists("total_events") && total_events == 1) "" else "s",
+                   if (exists("total_nodes")) total_nodes else 0,
+                   if (exists("total_nodes") && total_nodes == 1) "" else "s",
+                   if (exists("records")) length(records) else 0,
+                   if (exists("records") && length(records) == 1) "" else "s")),
+      div(class = "ksl-sel-actions",
+        actionButton("issues_refresh_btn", "Refresh",
+                     icon = icon("refresh"), class = "btn btn-sm"),
+        actionButton("issues_clear_btn", "Clear All SEL",
+                     icon = icon("trash"), class = "btn btn-sm btn-danger"),
+        uiOutput("issues_action_status")
+      )
+    )
+
     if (length(grouped) == 0) {
-      return(div(class = "ksl-sel-empty",
-        div(class = "ksl-sel-empty-title", "No SEL events"),
-        div(class = "ksl-sel-empty-sub",
-            "No system event log entries across all nodes.")))
+      return(tagList(
+        action_bar,
+        div(class = "ksl-sel-empty",
+          div(class = "ksl-sel-empty-title", "No SEL events"),
+          div(class = "ksl-sel-empty-sub",
+              "No system event log entries across all nodes.")))
+      )
     }
 
     # Sort: Critical first, then Warning, Recovered, Info; within each
@@ -1242,23 +1264,7 @@ server <- function(input, output, session) {
     })
 
     tagList(
-      div(class = "ksl-sel-meta",
-        span(class = "ksl-sel-count",
-             sprintf("%d event%s across %d node%s (%d unique alert%s)",
-                     total_events,
-                     if (total_events == 1) "" else "s",
-                     total_nodes,
-                     if (total_nodes == 1) "" else "s",
-                     length(records),
-                     if (length(records) == 1) "" else "s")),
-        div(class = "ksl-sel-actions",
-          actionButton("issues_refresh_btn", "Refresh",
-                       icon = icon("refresh"), class = "btn btn-sm"),
-          actionButton("issues_clear_btn", "Clear All SEL",
-                       icon = icon("trash"), class = "btn btn-sm btn-danger"),
-          uiOutput("issues_action_status")
-        )
-      ),
+      action_bar,
       div(class = "ksl-sel-table-wrap",
         tags$table(class = "ksl-sel-table",
           tags$thead(tags$tr(
