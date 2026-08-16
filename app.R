@@ -1028,6 +1028,24 @@ server <- function(input, output, session) {
     rows <- lapply(flagged, function(n) {
       loc <- n$location
       if (is.null(loc)) loc <- list(rack = NULL, rack_unit = NULL)
+      # Count identical SEL alerts within this node (same sensor + description).
+      # Shows the highest repeat count so operators can see at a glance which
+      # nodes are flooding the log with the same event.
+      sel <- n$sel
+      events <- if (is.null(sel)) list() else sel$events
+      if (is.null(events)) events <- list()
+      repeat_count <- 0
+      repeat_label <- "\u2014"
+      if (length(events) > 0) {
+        keys <- vapply(events, function(e) {
+          paste(ksl_or_dash(e$sensor), ksl_or_dash(e$description), sep = " | ")
+        }, character(1))
+        counts <- table(keys)
+        repeat_count <- as.integer(max(counts))
+        if (repeat_count > 1) {
+          repeat_label <- as.character(repeat_count)
+        }
+      }
       tags$tr(
         tags$td(tags$a(href = "#",
           onclick = sprintf("Shiny.setInputValue('node_click','%s',{priority:'event'}); return false;",
@@ -1036,6 +1054,7 @@ server <- function(input, output, session) {
         tags$td(if (is.null(loc$rack)) "\u2014"
                 else sprintf("%s/U%s", loc$rack, loc$rack_unit)),
         tags$td(ksl_or_dash(n$slurm$state)),
+        tags$td(repeat_label),
         tags$td(paste(unlist(n$health$reasons), collapse = "; ")))
     })
     tagList(
@@ -1046,7 +1065,7 @@ server <- function(input, output, session) {
         "out-of-band access exists."),
       tags$table(class = "ksl-table",
         tags$thead(tags$tr(tags$th("Node"), tags$th("Severity"), tags$th("Location"),
-                           tags$th("Slurm"), tags$th("Issue"))),
+                           tags$th("Slurm"), tags$th("Repeat SEL"), tags$th("Issue"))),
         tags$tbody(rows)))
   })
 
