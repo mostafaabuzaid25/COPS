@@ -1095,7 +1095,7 @@ server <- function(input, output, session) {
       tags$tr(
         tags$td(class = "ksl-sel-sev", ksl_pill(g$severity, sev_kind)),
         tags$td(class = "ksl-sel-time", time_label),
-        tags$td(tags$a(href = "#",
+        tags$td(tags$a(href = "#", class = "ksl-sel-node",
           onclick = sprintf("Shiny.setInputValue('node_click','%s',{priority:'event'}); return false;",
                             ksl_js_string(g$node)), g$node)),
         tags$td(class = "ksl-sel-sensor", g$sensor),
@@ -1113,15 +1113,16 @@ server <- function(input, output, session) {
                      if (total_nodes == 1) "" else "s",
                      length(records),
                      if (length(records) == 1) "" else "s"))),
-      tags$table(class = "ksl-sel-table",
-        tags$thead(tags$tr(
-          tags$th(class = "ksl-sel-sev", "Severity"),
-          tags$th(class = "ksl-sel-time", "Time"),
-          tags$th("Node"),
-          tags$th(class = "ksl-sel-sensor", "Sensor"),
-          tags$th(class = "ksl-sel-desc", "Description"),
-          tags$th(class = "ksl-sel-repeat", "Repeat"))),
-        tags$tbody(rows)))
+      div(class = "ksl-sel-table-wrap",
+        tags$table(class = "ksl-sel-table",
+          tags$thead(tags$tr(
+            tags$th(class = "ksl-sel-sev", "Severity"),
+            tags$th(class = "ksl-sel-time", "Time"),
+            tags$th(class = "ksl-sel-node", "Node"),
+            tags$th(class = "ksl-sel-sensor", "Sensor"),
+            tags$th(class = "ksl-sel-desc", "Description"),
+            tags$th(class = "ksl-sel-repeat", "Repeat"))),
+          tags$tbody(rows))))
   })
 
   # --- node power control (IPMI via hpcmgmt1) ------------------------------
