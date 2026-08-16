@@ -1161,13 +1161,16 @@ server <- function(input, output, session) {
     pidfile <- file.path(tempdir(), sprintf("ksl-selclear-all-%s.pid", stamp))
 
     # Clear SEL on all nodes via pdsh on each cluster head (in-band, read-only
-    # on head nodes).  Runs in the background so the UI stays responsive.
+    # on head nodes).  We get the real node list from sinfo first, because
+    # `pdsh -w all` treats "all" as a hostname, not a group.
+    # Runs in the background so the UI stays responsive.
     clear_cmds <- character()
     for (cl in names(clusters)) {
       head <- clusters[[cl]]
-      clear_cmds <- c(clear_cmds, sprintf(
-        "ssh -o BatchMode=yes -o ConnectTimeout=15 %s 'pdsh -w all ipmitool sel clear 2>/dev/null' >> %s 2>> %s",
-        head, shQuote(out_file), shQuote(err_file)))
+      clear_cmds <- c(clear_cmds, paste0(
+        "NODES=$(ssh -o BatchMode=yes -o ConnectTimeout=10 ", head, " 'sinfo -h -o %%n 2>/dev/null' | tr '\\n' ',') && ",
+        "ssh -o BatchMode=yes -o ConnectTimeout=15 ", head, " 'pdsh -w ${NODES%%,} ipmitool sel clear 2>/dev/null' >> ",
+        shQuote(out_file), " 2>> ", shQuote(err_file)))
     }
     script <- paste(clear_cmds, collapse = " && ")
     cmd <- sprintf("nohup bash -c '%s' & echo $! > %s",
@@ -1185,18 +1188,14 @@ server <- function(input, output, session) {
     pid <- tryCatch(trimws(readLines(pidfile, warn = FALSE)),
                     error = function(e) "")
     if (nzchar(pid) && file.exists(file.path("/proc", pid))) {
-      # Still running
       return()
     }
-    # Finished — clean up and refresh
+    # Finished — clean up and refresh.  We skip a full ksl-refresh cycle
+    # (which takes 2-3 minutes) and instead just re-read the cache.  The
+    # next regular refresh cycle will pick up the cleared SELs.
     issues_clear_pidfile(NULL)
-    issues_clear_status("SEL cleared on all nodes. Refreshing data...")
+    issues_clear_status("SEL cleared on all nodes. Table refreshed.")
     issues_refresh_trigger(issues_refresh_trigger() + 1)
-    # Kick a collection cycle for fresh data
-    tryCatch(system2("/opt/ksl-hpc-ops/bin/ksl-refresh", c("--once"),
-                     stdout = FALSE, stderr = FALSE, timeout = 120),
-             error = function(e) NULL)
-    # Clear the status message after 5 seconds
     later::later(function() issues_clear_status(""), delay = 5)
   })
 
