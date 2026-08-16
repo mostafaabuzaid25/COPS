@@ -1,0 +1,11 @@
+#!/bin/bash
+# Attach to the ksl-console tmux session (created by the Connect button).
+# If no session exists, show a message and wait for one to appear.
+SESSION="ksl-console"
+while true; do
+  if tmux has-session -t "$SESSION" 2>/dev/null; then
+    exec tmux attach-session -t "$SESSION"
+  fi
+  echo "No console session active. Click 'Connect' to open a SOL session."
+  sleep 2
+done

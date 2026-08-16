@@ -73,6 +73,22 @@ interpreter, not only on kslpower's 3.12.
 8. **Job names contain `,` and may contain `|`.** Keep `%j` last in the squeue
    format and split with a bounded maxsplit.
 9. **R: `ksl_or_dash()` returns a character.** Use `%s`, never `%d`, with it.
+10. **`ipmitool fru` returns many FRU devices** (system board, PSUs, backplanes,
+    NICs, RAID). Only `Builtin FRU Device (ID 0)` is the server. Parsing all
+    sections and letting the last win reports a NIC as the node model.
+11. **Node names exist in two forms** and mixing them silently breaks features:
+
+    | Form | Example | Used by |
+    |---|---|---|
+    | Slurm | `compt349` | snapshot keys, `scontrol`, `sinfo`, pdsh targets |
+    | legacy | `comp349` | rack CSV, `bmc_map.txt` on hpcmgmt1 |
+
+    The difference is a `t` before the trailing digits. Always convert with
+    `ksl_slurm_name()` / `ksl_legacy_name()` and resolve snapshot lookups with
+    `ksl_resolve_node()` (all in `R/api_client.R`). Never hand-roll the regex:
+    appending `t` unconditionally yields `gput063` → `gputt063`, which matches
+    nothing. Power control must use the **legacy** name; Slurm actions the
+    **Slurm** name.
 
 ## Invariants to preserve
 
