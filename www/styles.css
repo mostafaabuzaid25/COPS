@@ -811,9 +811,10 @@ hr { border-color: var(--ksl-border); }
 .ksl-sel-table tbody tr:hover { background: rgba(255,255,255,0.03); }
 
 .ksl-sel-sev { width: 90px; white-space: nowrap; }
-.ksl-sel-time { width: 140px; white-space: nowrap; font-family: var(--ksl-mono); font-size: 11px; }
-.ksl-sel-sensor { width: 180px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ksl-sel-time { width: 340px; white-space: nowrap; font-family: var(--ksl-mono); font-size: 11px; }
+.ksl-sel-sensor { width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ksl-sel-desc { word-break: break-word; hyphens: auto; }
+.ksl-sel-node { width: 130px; white-space: nowrap; }
 .ksl-sel-repeat { width: 70px; text-align: right; white-space: nowrap; font-family: var(--ksl-mono); font-size: 12px; }
 .ksl-sel-raw-btn { width: 70px; text-align: right; white-space: nowrap; }
 .ksl-sel-count { font-weight: 600; }
@@ -891,7 +892,7 @@ hr { border-color: var(--ksl-border); }
   .ksl-sel-cards { grid-template-columns: repeat(3, 1fr); }
   .ksl-sel-table th,
   .ksl-sel-table td { padding: 6px 8px; }
-  .ksl-sel-time { width: 100px; }
+  .ksl-sel-time { width: 260px; }
 }
 @media (max-width: 460px) {
   .ksl-sel-cards { grid-template-columns: repeat(2, 1fr); }
