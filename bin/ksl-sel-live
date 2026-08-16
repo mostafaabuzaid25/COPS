@@ -1,0 +1,173 @@
+#!/bin/bash
+#
+# ksl-sel-live — collect SEL from all nodes live via pdsh and update the
+# snapshot in-place.  Only runs ipmitool sel elist (one pdsh command per
+# cluster head), parses the results, and patches the SEL fields in the
+# existing snapshot — no full power/SDR/FRU/OS/GPU collection.
+#
+# Usage: ksl-sel-live [--clear]
+#   --clear  Clear SEL on all nodes first, then re-collect.
+
+set -euo pipefail
+
+COLLECTION_DIR="/var/cache/ksl-hpc-ops/collection"
+SNAPSHOT="/var/cache/ksl-hpc-ops/snapshot.json"
+CLUSTERS_JSON="/opt/ksl-hpc-ops/config/clusters.json"
+
+CLEAR=""
+if [ "${1:-}" = "--clear" ]; then
+  CLEAR="1"
+fi
+
+echo "[ksl-sel-live] Starting live SEL collection${CLEAR:+ with clear}..."
+
+# Read cluster head nodes from config
+HEADS=$(python3 -c "
+import json
+c = json.load(open('$CLUSTERS_JSON'))
+for cl in c.get('clusters', []):
+    print(cl['name'], cl['head_node'])
+")
+
+SEL_TMP="/tmp/ksl_sel_live_$$"
+mkdir -p "$SEL_TMP"
+
+# Collect SEL from each cluster in parallel
+PIDS=""
+while read -r cluster head; do
+  [ -z "$head" ] && continue
+  (
+    echo "[ksl-sel-live] $cluster: getting node list from $head..."
+    NODES=$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$head" \
+      "sinfo -h -o '%n' 2>/dev/null" 2>/dev/null | tr '\n' ',' | sed 's/,$//')
+    if [ -z "$NODES" ]; then
+      echo "[ksl-sel-live] $cluster: no nodes found, skipping"
+      exit 0
+    fi
+    echo "[ksl-sel-live] $cluster: $(echo "$NODES" | tr ',' '\n' | wc -l) nodes"
+
+    if [ -n "$CLEAR" ]; then
+      echo "[ksl-sel-live] $cluster: clearing SEL on all nodes..."
+      ssh -o BatchMode=yes -o ConnectTimeout=30 "$head" \
+        "pdsh -w '$NODES' 'ipmitool sel clear 2>/dev/null'" 2>/dev/null || true
+      sleep 1
+    fi
+
+    echo "[ksl-sel-live] $cluster: collecting SEL via pdsh..."
+    ssh -o BatchMode=yes -o ConnectTimeout=30 "$head" \
+      "pdsh -w '$NODES' 'ipmitool sel elist 2>/dev/null'" 2>/dev/null > \
+      "$SEL_TMP/${cluster}.txt"
+    echo "[ksl-sel-live] $cluster: $(wc -l < "$SEL_TMP/${cluster}.txt") lines"
+  ) &
+  PIDS="$PIDS $!"
+done <<< "$HEADS"
+
+# Wait for all parallel collections
+for pid in $PIDS; do
+  wait "$pid" 2>/dev/null || true
+done
+
+# Patch the snapshot's SEL fields with the freshly collected data
+echo "[ksl-sel-live] Patching snapshot with live SEL data..."
+python3 - "$SEL_TMP" "$SNAPSHOT" <<'PYEOF'
+import json, os, re, sys, datetime
+
+sel_tmp = sys.argv[1]
+snapshot_path = sys.argv[2]
+
+# Parse ipmitool sel elist output lines.
+# Format from pdsh: "nodename: ID | Date | Time | Severity | Sensor | Description | Event"
+# Or without pdsh prefix: "ID | Date | Time | Severity | Sensor | Description | Event"
+def parse_sel_lines(lines):
+    events = []
+    for line in lines:
+        line = line.rstrip()
+        if not line:
+            continue
+        # Strip pdsh prefix
+        m = re.match(r'^(\S+):\s+(.*)$', line)
+        if m:
+            content = m.group(2)
+        else:
+            content = line
+        # Parse pipe-delimited fields
+        parts = [p.strip() for p in content.split('|')]
+        if len(parts) < 5:
+            continue
+        # Try to build a timestamp from Date + Time
+        date_str = parts[1] if len(parts) > 1 else ""
+        time_str = parts[2] if len(parts) > 2 else ""
+        ts = f"{date_str} {time_str}".strip() if date_str or time_str else ""
+        sev = parts[3] if len(parts) > 3 else "Info"
+        if sev == "Informational":
+            sev = "Info"
+        sensor = parts[4] if len(parts) > 4 else ""
+        desc = parts[5] if len(parts) > 5 else ""
+        events.append({
+            "severity": sev,
+            "timestamp": ts,
+            "sensor": sensor,
+            "description": desc,
+        })
+    return events
+
+# Group SEL lines by node from all cluster files
+sel_by_node = {}
+for fname in os.listdir(sel_tmp):
+    if not fname.endswith('.txt'):
+        continue
+    fpath = os.path.join(sel_tmp, fname)
+    with open(fpath) as f:
+        for line in f:
+            line = line.rstrip()
+            if not line:
+                continue
+            m = re.match(r'^(\S+):\s+(.*)$', line)
+            if not m:
+                continue
+            node = m.group(1)
+            sel_by_node.setdefault(node, []).append(line)
+
+# Parse each node's SEL lines
+parsed = {}
+for node, lines in sel_by_node.items():
+    events = parse_sel_lines(lines)
+    parsed[node] = events
+
+# Load snapshot and patch SEL fields
+with open(snapshot_path) as f:
+    snapshot = json.load(f)
+
+nodes = snapshot.get("data", {}).get("nodes", {})
+ts = datetime.datetime.now(datetime.timezone.utc).isoformat()
+patched = 0
+for node_name, events in parsed.items():
+    if node_name in nodes:
+        n = nodes[node_name]
+        crit = sum(1 for e in events if e["severity"] == "Critical")
+        warn = sum(1 for e in events if e["severity"] == "Warning")
+        n["sel"] = {
+            "status": "ok",
+            "entries": len(events),
+            "critical": crit,
+            "warning": warn,
+            "events": events,
+            "source": "ipmi_inband_live",
+            "collected_at": ts,
+        }
+        bmc = n.get("bmc", {})
+        if isinstance(bmc, dict):
+            bmc["sel_count"] = len(events)
+        patched += 1
+
+# Write updated snapshot
+with open(snapshot_path, 'w') as f:
+    json.dump(snapshot, f, indent=2)
+
+print(f"[ksl-sel-live] Patched {patched} nodes with live SEL data ({sum(len(e) for e in parsed.values())} total events)")
+PYEOF
+
+# Cleanup
+rm -rf "$SEL_TMP"
+
+echo "[ksl-sel-live] Done. Snapshot updated with live SEL data."

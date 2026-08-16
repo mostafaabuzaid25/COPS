@@ -1130,73 +1130,61 @@ server <- function(input, output, session) {
 
   # --- Hardware Issues tab: refresh and clear-all ----------------------------
   #
-  # Refresh re-reads the snapshot cache (which is updated by ksl-refresh).
-  # Clear All SEL runs ``ipmitool sel clear`` in parallel via pdsh on every
-  # cluster head node, then triggers a collection cycle so the table updates.
-  # This is destructive but matches the per-node Clear SEL behaviour: no
-  # confirmation dialog, execute directly.
+  # Both buttons run a LIVE SEL collection via pdsh on all cluster heads
+  # (not cache).  The script ksl-sel-live runs ipmitool sel elist in parallel
+  # across all nodes, merges, and updates the snapshot.  Clear runs
+  # ipmitool sel clear first.  Both run in the background with polling so
+  # the UI stays responsive and shows progress.
 
   issues_refresh_trigger <- reactiveVal(0)
-  issues_clear_pidfile <- reactiveVal(NULL)
-  issues_clear_status <- reactiveVal("")
-
-  observeEvent(input$issues_refresh_btn, {
-    issues_refresh_trigger(issues_refresh_trigger() + 1)
-  }, ignoreInit = TRUE)
+  issues_job_pidfile <- reactiveVal(NULL)
+  issues_job_status <- reactiveVal("")
 
   output$issues_action_status <- renderUI({
     input$issues_refresh_btn
     input$issues_clear_btn
-    s <- issues_clear_status()
+    s <- issues_job_status()
     if (nzchar(s)) {
-      div(class = "ksl-note", icon("circle-info"), sprintf(" %s", s))
+      cls <- if (grepl("^Done", s)) "ksl-ok" else "ksl-note"
+      div(class = cls, icon("circle-info"), sprintf(" %s", s))
     } else NULL
   })
 
-  observeEvent(input$issues_clear_btn, {
-    clusters <- KSL_SLURM_HEADS
+  # Shared helper: start a background job and poll for completion
+  start_issues_job <- function(args, label) {
     stamp <- format(Sys.time(), "%Y%m%d_%H%M%S")
-    out_file <- file.path(tempdir(), sprintf("ksl-selclear-all-%s.out", stamp))
-    err_file <- file.path(tempdir(), sprintf("ksl-selclear-all-%s.err", stamp))
-    pidfile <- file.path(tempdir(), sprintf("ksl-selclear-all-%s.pid", stamp))
-
-    # Clear SEL on all nodes via pdsh on each cluster head (in-band, read-only
-    # on head nodes).  We get the real node list from sinfo first, because
-    # `pdsh -w all` treats "all" as a hostname, not a group.
-    # Runs in the background so the UI stays responsive.
-    clear_cmds <- character()
-    for (cl in names(clusters)) {
-      head <- clusters[[cl]]
-      clear_cmds <- c(clear_cmds, paste0(
-        "NODES=$(ssh -o BatchMode=yes -o ConnectTimeout=10 ", head, " 'sinfo -h -o %%n 2>/dev/null' | tr '\\n' ',') && ",
-        "ssh -o BatchMode=yes -o ConnectTimeout=15 ", head, " 'pdsh -w ${NODES%%,} ipmitool sel clear 2>/dev/null' >> ",
-        shQuote(out_file), " 2>> ", shQuote(err_file)))
-    }
-    script <- paste(clear_cmds, collapse = " && ")
-    cmd <- sprintf("nohup bash -c '%s' & echo $! > %s",
-                   script, shQuote(pidfile))
+    out_file <- file.path(tempdir(), sprintf("ksl-issues-%s.out", stamp))
+    pidfile <- file.path(tempdir(), sprintf("ksl-issues-%s.pid", stamp))
+    cmd <- sprintf("nohup /opt/ksl-hpc-ops/bin/ksl-sel-live %s > %s 2>&1 & echo $! > %s",
+                   args, shQuote(out_file), shQuote(pidfile))
     system(cmd, wait = FALSE, intern = FALSE)
-    issues_clear_pidfile(pidfile)
-    issues_clear_status("Clearing SEL on all nodes in the background...")
+    issues_job_pidfile(pidfile)
+    issues_job_status(label)
+  }
+
+  observeEvent(input$issues_refresh_btn, {
+    start_issues_job("", "Collecting SEL from all nodes (live)...")
   }, ignoreInit = TRUE)
 
-  # Poll for clear-all completion
+  observeEvent(input$issues_clear_btn, {
+    start_issues_job("--clear", "Clearing and re-collecting SEL from all nodes (live)...")
+  }, ignoreInit = TRUE)
+
+  # Poll for job completion
   observe({
-    pidfile <- issues_clear_pidfile()
+    pidfile <- issues_job_pidfile()
     if (is.null(pidfile) || !nzchar(pidfile)) return()
-    invalidateLater(2000)
+    invalidateLater(3000)
     pid <- tryCatch(trimws(readLines(pidfile, warn = FALSE)),
                     error = function(e) "")
     if (nzchar(pid) && file.exists(file.path("/proc", pid))) {
       return()
     }
-    # Finished — clean up and refresh.  We skip a full ksl-refresh cycle
-    # (which takes 2-3 minutes) and instead just re-read the cache.  The
-    # next regular refresh cycle will pick up the cleared SELs.
-    issues_clear_pidfile(NULL)
-    issues_clear_status("SEL cleared on all nodes. Table refreshed.")
+    # Finished — re-read the freshly updated snapshot and clear status
+    issues_job_pidfile(NULL)
+    issues_job_status("Done. Table updated with live SEL data.")
     issues_refresh_trigger(issues_refresh_trigger() + 1)
-    later::later(function() issues_clear_status(""), delay = 5)
+    later::later(function() issues_job_status(""), delay = 5)
   })
 
   # --- node power control (IPMI via hpcmgmt1) ------------------------------
