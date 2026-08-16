@@ -32,8 +32,8 @@ KSAL_PDF <- list(
   slot_border = "#0b0e13"
 )
 
-KSAL_PDF_RACKS_PER_PAGE <- 7  # 27 racks → 4 pages (7+7+7+6)
-KSAL_PDF_GRID_COLS <- 4       # 4 columns per row in the grid
+KSAL_PDF_RACKS_PER_PAGE <- 10  # 27 racks → 3 pages (10+10+7)
+KSAL_PDF_GRID_COLS <- 5        # 5 columns per row in the grid
 
 # Draw hatched diagonal pattern for empty/nodata slots
 ksl_pdf_hatch <- function(col1, col2, line_spacing = 3) {
