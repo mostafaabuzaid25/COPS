@@ -69,6 +69,8 @@ ui <- fluidPage(
           actionButton("rack_remove_btn", "Remove Rack",
                        icon = icon("minus"), class = "btn btn-sm btn-danger"),
           downloadButton("rack_pdf_btn", "Export PDF",
+                       class = "btn btn-sm btn-default"),
+          downloadButton("rack_bw_pdf_btn", "Export B/W",
                        class = "btn btn-sm btn-default")
         ),
         div(class = "ksl-toolbar-right",
@@ -421,13 +423,30 @@ server <- function(input, output, session) {
     content = function(file) {
       data <- view_data()
       if (is.null(data) || is.null(data$racks) || length(data$racks) == 0) {
-        # Write a minimal PDF saying no data
         pdf(file, width = 8.5, height = 11)
         grid::grid.text("No rack data available")
         dev.off()
         return()
       }
       ksl_export_racks_pdf(data, rack_mode(), file)
+    },
+    contentType = "application/pdf"
+  )
+
+  output$rack_bw_pdf_btn <- downloadHandler(
+    filename = function() {
+      sprintf("rack_layout_bw_%s_%s.pdf", rack_mode(),
+              format(Sys.time(), "%Y%m%d_%H%M%S"))
+    },
+    content = function(file) {
+      data <- view_data()
+      if (is.null(data) || is.null(data$racks) || length(data$racks) == 0) {
+        pdf(file, width = 8.5, height = 11)
+        grid::grid.text("No rack data available")
+        dev.off()
+        return()
+      }
+      ksl_export_racks_pdf_bw(data, rack_mode(), file)
     },
     contentType = "application/pdf"
   )

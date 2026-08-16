@@ -456,3 +456,311 @@ ksl_export_racks_pdf <- function(data, mode, output_file) {
 
   invisible(output_file)
 }
+
+# =============================================================================
+# Black-and-white export: white background, black lines, text labels
+# No colored fills — saves ink when printing.
+# =============================================================================
+
+KSAL_BW <- list(
+  page_bg  = "#ffffff",
+  rack_bg  = "#ffffff",
+  border   = "#000000",
+  text     = "#000000",
+  text_dim = "#666666",
+  empty_bg = "#ffffff"
+)
+
+# Draw a single rack in B/W
+ksl_pdf_bw_draw_rack <- function(rack, x, y, w, h, nodes, mode) {
+  slots <- rack$slots
+  if (is.null(slots)) slots <- list()
+  height <- rack$height
+  if (is.null(height) || height < 1) height <- 42
+
+  origin_slots <- Filter(function(s) isTRUE(s$is_origin), slots)
+  n_slots <- length(origin_slots)
+
+  hdr_h <- 0.16
+  body_h <- h - hdr_h
+  body_top <- y - hdr_h
+
+  # Rack name
+  grid.text(rack$rack,
+    x = unit(x + 0.02, "inches"), y = unit(y - hdr_h / 2, "inches"),
+    just = c("left", "centre"),
+    gp = gpar(fontfamily = "mono", fontsize = 8, fontface = "bold",
+              col = KSAL_BW$text))
+
+  if (n_slots == 0) {
+    grid.rect(x = unit(x, "inches"), y = unit(body_top - body_h, "inches"),
+              width = unit(w, "inches"), height = unit(body_h, "inches"),
+              just = c("left", "bottom"),
+              gp = gpar(col = KSAL_BW$border, fill = KSAL_BW$rack_bg, lwd = 0.6))
+    grid.text("empty",
+      x = unit(x + w / 2, "inches"), y = unit(body_top - body_h / 2, "inches"),
+      gp = gpar(fontfamily = "mono", fontsize = 6, col = KSAL_BW$text_dim))
+    return()
+  }
+
+  # Rack frame — thin black border, white fill
+  grid.rect(x = unit(x, "inches"), y = unit(body_top - body_h, "inches"),
+            width = unit(w, "inches"), height = unit(body_h, "inches"),
+            just = c("left", "bottom"),
+            gp = gpar(col = KSAL_BW$border, fill = KSAL_BW$rack_bg, lwd = 0.6))
+
+  ru_w <- 0.18
+  slot_w <- w - ru_w - 0.01
+  unit_h <- body_h / height
+
+  cur_y <- body_top
+  for (i in seq_len(n_slots)) {
+    slot <- origin_slots[[i]]
+    sh <- if (is.null(slot$height)) 1 else slot$height
+    sh <- max(sh, 1)
+    slot_h <- unit_h * sh
+    slot_top <- cur_y
+    slot_bottom <- cur_y - slot_h
+
+    ru <- slot$ru
+    kind <- slot$kind
+    device <- if (is.null(slot$device)) "" else slot$device
+    is_server <- isTRUE(slot$is_server)
+
+    # RU label
+    for (u in seq_len(sh)) {
+      ru_num <- ru - (u - 1)
+      u_top <- slot_top - (u - 1) * unit_h
+      u_bottom <- u_top - unit_h
+      grid.text(sprintf("%d", ru_num),
+        x = unit(x + ru_w / 2, "inches"),
+        y = unit((u_top + u_bottom) / 2, "inches"),
+        just = c("centre", "centre"),
+        gp = gpar(fontfamily = "mono", fontsize = 4.5, col = KSAL_BW$text_dim))
+    }
+
+    sx <- x + ru_w
+    sy <- slot_bottom
+    sw <- slot_w
+
+    if (identical(kind, "empty")) {
+      # Empty: just a thin border, no fill
+      grid.rect(x = unit(sx, "inches"), y = unit(sy, "inches"),
+                width = unit(sw, "inches"), height = unit(slot_h, "inches"),
+                just = c("left", "bottom"),
+                gp = gpar(col = KSAL_BW$border, fill = NA, lwd = 0.3))
+    } else if (!is_server) {
+      # Infrastructure: thin border, no fill, kind label
+      grid.rect(x = unit(sx, "inches"), y = unit(sy, "inches"),
+                width = unit(sw, "inches"), height = unit(slot_h, "inches"),
+                just = c("left", "bottom"),
+                gp = gpar(col = KSAL_BW$border, fill = NA, lwd = 0.3))
+      grid.text(device,
+        x = unit(sx + 0.03, "inches"),
+        y = unit((slot_top + slot_bottom) / 2, "inches"),
+        just = c("left", "centre"),
+        gp = gpar(fontfamily = "mono", fontsize = 5, fontface = "bold",
+                  col = KSAL_BW$text))
+      grid.text(toupper(kind),
+        x = unit(sx + sw - 0.03, "inches"),
+        y = unit((slot_top + slot_bottom) / 2, "inches"),
+        just = c("right", "centre"),
+        gp = gpar(fontfamily = "mono", fontsize = 4, col = KSAL_BW$text_dim))
+    } else {
+      # Server: thin border, no fill, device name + state text
+      resolved <- if (nzchar(device)) tryCatch(
+        ksl_resolve_node(device, nodes), error = function(e) NULL) else NULL
+      node <- if (!is.null(resolved)) nodes[[resolved]] else NULL
+      mv <- if (!is.null(node) && is.list(node$modes) && mode %in% names(node$modes))
+        node$modes[[mode]] else NULL
+      look <- if (!is.null(mv)) tryCatch(
+        ksl_slot_appearance(mv, mode), error = function(e) NULL) else NULL
+
+      state_text <- if (!is.null(look) && !is.null(look$text)) look$text else "NO DATA"
+
+      # Headnode: thicker border
+      lwd_val <- if (identical(kind, "headnode")) 0.8 else 0.3
+      grid.rect(x = unit(sx, "inches"), y = unit(sy, "inches"),
+                width = unit(sw, "inches"), height = unit(slot_h, "inches"),
+                just = c("left", "bottom"),
+                gp = gpar(col = KSAL_BW$border, fill = NA, lwd = lwd_val))
+
+      # Device name (left)
+      grid.text(device,
+        x = unit(sx + 0.03, "inches"),
+        y = unit((slot_top + slot_bottom) / 2, "inches"),
+        just = c("left", "centre"),
+        gp = gpar(fontfamily = "mono", fontsize = 5, fontface = "bold",
+                  col = KSAL_BW$text))
+
+      # State text (right) — replaces color with text
+      grid.text(state_text,
+        x = unit(sx + sw - 0.03, "inches"),
+        y = unit((slot_top + slot_bottom) / 2, "inches"),
+        just = c("right", "centre"),
+        gp = gpar(fontfamily = "mono", fontsize = 5, fontface = "bold",
+                  col = KSAL_BW$text))
+    }
+
+    cur_y <- slot_bottom
+  }
+}
+
+# B/W legend — text only, no color swatches
+ksl_pdf_bw_draw_legend <- function(x, y, w, mode) {
+  discrete_modes <- c("slurm", "health", "cluster", "power_state")
+
+  if (mode %in% discrete_modes) {
+    pal <- switch(mode,
+      slurm       = KSAL_PDF_SLURM_COLORS,
+      health      = list(HEALTHY="#2E7D4F", WARNING="#A5741B", CRITICAL="#B23434",
+                         OFF="#1a1d24", "SSH UNAVAILABLE"="#7A4A8A",
+                         "BMC UNAVAILABLE"="#6A5A9A", "GPU DRIVER ERROR"="#A03A6A",
+                         "HARDWARE ALERT"="#8E2020", STALE="#5A6070", UNKNOWN="#4A5160"),
+      cluster     = list(pioneer="#2F6E8F", markov="#A5741B", unknown="#4A5160"),
+      power_state = list(ON="#2E7D4F", OFF="#1a1d24", UNKNOWN="#4A5160"),
+      KSAL_PDF_SLURM_COLORS)
+    states <- names(pal)
+    n <- length(states)
+    item_w <- w / n
+
+    for (i in seq_len(n)) {
+      state <- states[i]
+      ix <- x + (i - 1) * item_w
+      grid.text(state,
+        x = unit(ix, "inches"),
+        y = unit(y + 0.04, "inches"),
+        just = c("left", "centre"),
+        gp = gpar(fontfamily = "mono", fontsize = 5, fontface = "bold",
+                  col = KSAL_BW$text))
+    }
+  } else {
+    maxv <- KSL_SCALE_MAX[[mode]]
+    if (is.null(maxv)) maxv <- 100
+    minv <- if (identical(mode, "temperature")) 18 else 0
+    label_text <- switch(mode,
+      temperature = "Temperature (C)", power = "Power (W)",
+      cpu = "CPU %", gpu = "GPU %", "Value")
+    ticks <- seq(minv, maxv, length.out = 6)
+    n <- length(ticks)
+    label_w <- 0.7
+    scale_w <- w - label_w - 0.1
+    item_w <- scale_w / n
+
+    grid.text(label_text,
+      x = unit(x, "inches"),
+      y = unit(y + 0.04, "inches"),
+      just = c("left", "centre"),
+      gp = gpar(fontfamily = "mono", fontsize = 5, fontface = "bold",
+                col = KSAL_BW$text))
+
+    for (i in seq_len(n)) {
+      v <- ticks[i]
+      ix <- x + label_w + (i - 1) * item_w
+      grid.text(sprintf("%g", round(v)),
+        x = unit(ix, "inches"),
+        y = unit(y + 0.04, "inches"),
+        just = c("left", "centre"),
+        gp = gpar(fontfamily = "mono", fontsize = 4, col = KSAL_BW$text_dim))
+    }
+  }
+}
+
+# B/W page
+ksl_pdf_bw_draw_page <- function(page_racks, page_num, total_pages, nodes, mode) {
+  grid.newpage()
+
+  n <- length(page_racks)
+  n_rows <- ceiling(n / KSAL_PDF_GRID_COLS)
+
+  margin <- 0.25
+  title_h <- 0.28
+  legend_h <- 0.2
+  footer_h <- 0.15
+  gap <- 0.08
+
+  avail_w <- PAGE_W - 2 * margin
+  avail_h <- PAGE_H - 2 * margin - title_h - legend_h - footer_h
+  cell_w <- avail_w / KSAL_PDF_GRID_COLS
+  cell_h <- avail_h / n_rows
+  rack_w <- cell_w - gap
+  rack_h <- cell_h - gap
+
+  # Title
+  grid.text("KSL HPC Operations Console - Rack Layout",
+    x = unit(margin, "inches"),
+    y = unit(PAGE_H - margin - title_h / 2, "inches"),
+    just = c("left", "centre"),
+    gp = gpar(fontfamily = "mono", fontsize = 11, fontface = "bold",
+              col = KSAL_BW$text))
+  grid.text(sprintf("Page %d / %d  -  %s",
+            page_num, total_pages,
+            format(Sys.time(), "%Y-%m-%d %H:%M")),
+    x = unit(PAGE_W - margin, "inches"),
+    y = unit(PAGE_H - margin - title_h / 2, "inches"),
+    just = c("right", "centre"),
+    gp = gpar(fontfamily = "mono", fontsize = 7, col = KSAL_BW$text_dim))
+  grid.lines(x = unit(c(margin, PAGE_W - margin), "inches"),
+             y = unit(PAGE_H - margin - title_h, "inches"),
+             gp = gpar(col = KSAL_BW$border, lwd = 0.5))
+
+  # Racks
+  for (i in seq_len(n)) {
+    row_idx <- ceiling(i / KSAL_PDF_GRID_COLS)
+    col_idx <- ((i - 1) %% KSAL_PDF_GRID_COLS) + 1
+    cell_x <- margin + (col_idx - 1) * cell_w
+    content_top <- PAGE_H - margin - title_h
+    cell_y_top <- content_top - (row_idx - 1) * cell_h
+    rack_x <- cell_x + gap / 2
+    rack_y_top <- cell_y_top - gap / 2
+    ksl_pdf_bw_draw_rack(page_racks[[i]], rack_x, rack_y_top, rack_w, rack_h,
+                         nodes, mode)
+  }
+
+  # Legend
+  legend_y <- margin + footer_h + 0.03
+  grid.lines(x = unit(c(margin, PAGE_W - margin), "inches"),
+             y = unit(legend_y + legend_h - 0.02, "inches"),
+             gp = gpar(col = KSAL_BW$border, lwd = 0.3))
+  ksl_pdf_bw_draw_legend(margin, legend_y, avail_w, mode)
+
+  # Footer
+  grid.text(sprintf("Generated %s  -  KSL HPC Operations Console",
+            format(Sys.time(), "%Y-%m-%d %H:%M")),
+    x = unit(margin, "inches"),
+    y = unit(margin / 2, "inches"),
+    just = c("left", "centre"),
+    gp = gpar(fontfamily = "mono", fontsize = 5, col = KSAL_BW$text_dim))
+}
+
+# Main B/W export function
+ksl_export_racks_pdf_bw <- function(data, mode, output_file) {
+  csv_path <- KSL_CONFIG$racks_file
+  if (!nzchar(csv_path) || !file.exists(csv_path)) {
+    csv_path <- file.path(getwd(), "config", "racks.csv")
+  }
+  if (!file.exists(csv_path)) {
+    stop("Racks CSV file not found")
+  }
+
+  racks <- ksl_pdf_build_slots(csv_path)
+  if (length(racks) == 0) {
+    stop("No racks found in CSV: ", csv_path)
+  }
+
+  total_racks <- length(racks)
+  total_pages <- ceiling(total_racks / KSAL_PDF_RACKS_PER_PAGE)
+
+  pdf(output_file, width = PAGE_W, height = PAGE_H, paper = "special",
+      bg = KSAL_BW$page_bg)
+  on.exit(dev.off())
+
+  for (page in seq_len(total_pages)) {
+    lo <- (page - 1) * KSAL_PDF_RACKS_PER_PAGE + 1
+    hi <- min(page * KSAL_PDF_RACKS_PER_PAGE, total_racks)
+    page_racks <- racks[lo:hi]
+    ksl_pdf_bw_draw_page(page_racks, page, total_pages, data$nodes, mode)
+  }
+
+  invisible(output_file)
+}
