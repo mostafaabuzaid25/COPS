@@ -76,8 +76,9 @@ sel_tmp = sys.argv[1]
 snapshot_path = sys.argv[2]
 
 # Parse ipmitool sel elist output lines.
-# Format from pdsh: "nodename: ID | Date | Time | Severity | Sensor | Description | Event"
-# Or without pdsh prefix: "ID | Date | Time | Severity | Sensor | Description | Event"
+# Format from pdsh: "nodename: ID | Date | Time | Sensor | Description | State"
+# (sel elist has NO severity column — severity is derived from the text,
+#  matching the collector's parse_sel_elist logic)
 def parse_sel_lines(lines):
     events = []
     for line in lines:
@@ -90,24 +91,38 @@ def parse_sel_lines(lines):
             content = m.group(2)
         else:
             content = line
-        # Parse pipe-delimited fields
-        parts = [p.strip() for p in content.split('|')]
-        if len(parts) < 5:
+        if "SEL has no entries" in content:
             continue
-        # Try to build a timestamp from Date + Time
-        date_str = parts[1] if len(parts) > 1 else ""
-        time_str = parts[2] if len(parts) > 2 else ""
+        # Parse pipe-delimited fields: ID | Date | Time | Sensor | Description | State
+        parts = [p.strip() for p in content.split('|')]
+        if len(parts) < 6:
+            continue
+        date_str = parts[1]
+        time_str = parts[2]
         ts = f"{date_str} {time_str}".strip() if date_str or time_str else ""
-        sev = parts[3] if len(parts) > 3 else "Info"
-        if sev == "Informational":
+        sensor = parts[3]
+        desc = parts[4]
+        state = parts[5]
+        # Derive severity from description + sensor + state text
+        combined = (desc + " " + sensor).lower()
+        state_lower = state.lower()
+        if "deasserted" in state_lower:
+            sev = "Recovered"
+        elif "non-critical" in combined or "non critical" in combined:
+            sev = "Warning"
+        elif "critical" in combined:
+            sev = "Critical"
+        elif "warning" in combined:
+            sev = "Warning"
+        else:
             sev = "Info"
-        sensor = parts[4] if len(parts) > 4 else ""
-        desc = parts[5] if len(parts) > 5 else ""
         events.append({
+            "record_id": parts[0],
             "severity": sev,
             "timestamp": ts,
             "sensor": sensor,
             "description": desc,
+            "state": state,
         })
     return events
 
