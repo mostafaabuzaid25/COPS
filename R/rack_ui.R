@@ -253,12 +253,16 @@ ksl_render_slot <- function(slot, nodes, mode, rack_name = "") {
     ))
   }
 
-  # --- infrastructure: visually distinct from compute (rule 9) ---
+  # --- infrastructure: visually distinct but still clickable for editing ---
   if (!isTRUE(slot$is_server)) {
     kindclass <- paste0("ksl-slot-", slot$kind)
+    device_name <- if (!is.null(slot$device) && is.character(slot$device) && length(slot$device) == 1) slot$device else ""
     return(div(class = "ksl-ru",
       div(class = "ksl-ru-label", ru_labels),
       div(class = paste("ksl-slot ksl-slot-infra", kindclass), style = style,
+        onclick = if (nzchar(device_name))
+          sprintf("Shiny.setInputValue('node_click', '%s', {priority:'event'});",
+                  ksl_js_string(device_name)) else NULL,
         div(class = "ksl-slot-name", slot$device),
         div(class = "ksl-slot-kind", toupper(slot$kind))
       )
