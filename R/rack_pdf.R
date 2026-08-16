@@ -99,7 +99,7 @@ ksl_pdf_draw_legend <- function(x, y, w) {
 
 # Draw a single rack at position (x, y) with given width and height in inches.
 # Origin (0,0) is bottom-left of the page. The rack is drawn top-down from y.
-ksl_pdf_draw_rack <- function(rack, x, y, w, h) {
+ksl_pdf_draw_rack <- function(rack, x, y, w, h, nodes, mode) {
   slots <- rack$slots
   if (is.null(slots)) slots <- list()
   height <- rack$height
@@ -218,30 +218,59 @@ ksl_pdf_draw_rack <- function(rack, x, y, w, h) {
         just = c("right", "centre"),
         gp = gpar(fontfamily = "mono", fontsize = 4, col = KSAL_PDF$text_mute))
     } else {
-      # Server: highlighted with distinct fill and bright border
-      if (identical(kind, "headnode")) {
-        fill <- "#3a3520"
-        accent <- KSAL_PDF$headnode_accent
-        border_col <- KSAL_PDF$headnode_accent
+      # Server: resolve node and use Slurm state color + text
+      resolved <- if (nzchar(device)) tryCatch(
+        ksl_resolve_node(device, nodes), error = function(e) NULL) else NULL
+      node <- if (!is.null(resolved)) nodes[[resolved]] else NULL
+      mv <- if (!is.null(node) && is.list(node$modes) && mode %in% names(node$modes))
+        node$modes[[mode]] else NULL
+      look <- if (!is.null(mv)) tryCatch(
+        ksl_slot_appearance(mv, mode), error = function(e) NULL) else NULL
+
+      if (!is.null(look)) {
+        fill <- look$colour
+        state_text <- if (!is.null(look$text)) look$text else "?"
       } else {
-        fill <- "#1e3a5f"
-        accent <- "#4a8bc7"
-        border_col <- "#4a8bc7"
+        fill <- KSAL_PDF$unknown_bg
+        state_text <- "NO DATA"
       }
+
+      # Headnode gets gold border accent
+      if (identical(kind, "headnode")) {
+        border_col <- KSAL_PDF$headnode_accent
+        accent <- KSAL_PDF$headnode_accent
+      } else {
+        border_col <- "#333333"
+        accent <- NULL
+      }
+
+      # Slot box with state color fill
       grid.rect(x = unit(sx, "inches"), y = unit(sy, "inches"),
                 width = unit(sw, "inches"), height = unit(slot_h, "inches"),
                 just = c("left", "bottom"),
                 gp = gpar(col = border_col, fill = fill, lwd = 0.4))
+
+      # Left accent stripe for headnode
       if (!is.null(accent)) {
         grid.rect(x = unit(sx, "inches"), y = unit(sy, "inches"),
                   width = unit(2, "pt"), height = unit(slot_h, "inches"),
                   just = c("left", "bottom"),
                   gp = gpar(col = NA, fill = accent))
       }
+
+      # Device name (left, white)
       grid.text(device,
         x = unit(sx + 0.03, "inches"),
         y = unit((slot_top + slot_bottom) / 2, "inches"),
         just = c("left", "centre"),
+        gp = gpar(fontfamily = "mono", fontsize = 5, fontface = "bold",
+                  col = KSAL_PDF$text))
+
+      # State text (right, white on colored fill)
+      grid.text(state_text,
+        x = unit(sx + sw - 0.03, "inches"),
+        y = unit((slot_top + slot_bottom) / 2, "inches"),
+        just = c("right", "centre"),
         gp = gpar(fontfamily = "mono", fontsize = 5, fontface = "bold",
                   col = KSAL_PDF$text))
     }
@@ -251,7 +280,7 @@ ksl_pdf_draw_rack <- function(rack, x, y, w, h) {
 }
 
 # Draw one page
-ksl_pdf_draw_page <- function(page_racks, page_num, total_pages) {
+ksl_pdf_draw_page <- function(page_racks, page_num, total_pages, nodes, mode) {
   grid.newpage()
   grid.rect(gp = gpar(col = NA, fill = KSAL_PDF$page_bg))
 
@@ -307,7 +336,7 @@ ksl_pdf_draw_page <- function(page_racks, page_num, total_pages) {
     rack_x <- cell_x + gap / 2
     rack_y_top <- cell_y_top - gap / 2
 
-    ksl_pdf_draw_rack(page_racks[[i]], rack_x, rack_y_top, rack_w, rack_h)
+    ksl_pdf_draw_rack(page_racks[[i]], rack_x, rack_y_top, rack_w, rack_h, nodes, mode)
   }
 
   # Legend separator line
@@ -354,7 +383,7 @@ ksl_export_racks_pdf <- function(data, mode, output_file) {
     lo <- (page - 1) * KSAL_PDF_RACKS_PER_PAGE + 1
     hi <- min(page * KSAL_PDF_RACKS_PER_PAGE, total_racks)
     page_racks <- racks[lo:hi]
-    ksl_pdf_draw_page(page_racks, page, total_pages)
+    ksl_pdf_draw_page(page_racks, page, total_pages, data$nodes, mode)
   }
 
   invisible(output_file)
