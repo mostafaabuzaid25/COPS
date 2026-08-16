@@ -189,9 +189,7 @@ ksl_tab_overview <- function(node) {
       ksl_kv("Server power", ksl_metric_span(bmc$power_w, digits = 0)),
       ksl_kv("Power state", ksl_or_dash(bmc$power_state)),
       ksl_kv("Inlet temperature", ksl_metric_span(bmc$inlet_temp_c, digits = 0)),
-      ksl_kv("CPU temp (max)", ksl_metric_span(bmc$cpu_temp_max_c, digits = 0)),
-      if (!is.null(bmc$limitation))
-        div(class = "ksl-note", sprintf("Note: %s", bmc$limitation)) else NULL
+      ksl_kv("CPU temp (max)", ksl_metric_span(bmc$cpu_temp_max_c, digits = 0))
     )
   )
 }
@@ -247,9 +245,7 @@ ksl_tab_slurm <- function(node) {
       ksl_kv("Boot time", ksl_or_dash(slurm$boot_time)),
       ksl_kv("slurmd started", ksl_or_dash(slurm$slurmd_start_time)),
       ksl_kv("slurmd process", ksl_metric_span(node$os$slurmd))
-    ),
-    div(class = "ksl-note",
-        "Drain and Resume are available in the Power Control tab when the node is in a DRAIN-capable state.")
+    )
   )
 }
 
@@ -300,10 +296,7 @@ ksl_tab_jobs <- function(node) {
             length(users), if (length(users) == 1) "" else "s")
   } else "No running jobs"
   tagList(
-    ksl_section(summary_line, ksl_jobs_table(jobs)),
-    div(class = "ksl-note",
-        "Job command lines and working directories are withheld by default and ",
-        "require elevated role (Phase 2 RBAC).")
+    ksl_section(summary_line, ksl_jobs_table(jobs))
   )
 }
 
@@ -326,12 +319,7 @@ ksl_tab_gpu <- function(node) {
           switch(gpu$status,
             "not_collected" = "GPU telemetry was not collected for this node. It may be unreachable or powered off.",
             "nvidia_smi_failed" = "Slurm advertises GPUs but nvidia-smi returned no data. The driver may be down.",
-            "GPU data unavailable for this node.")),
-        if (identical(gpu$status, "driver_error"))
-          div(class = "ksl-note",
-              "nvidia-smi is present but cannot reach the driver. This is ",
-              "reported as a driver error, not as 'no GPUs'.")
-        else NULL)))
+            "GPU data unavailable for this node.")))))
   }
 
   devices <- gpu$devices
@@ -370,10 +358,7 @@ ksl_tab_gpu <- function(node) {
       ksl_kv("Mean utilization", ksl_fmt_num(gpu$utilization_pct, "percent", 1)),
       ksl_kv("Max utilization", ksl_fmt_num(gpu$utilization_max_pct, "percent", 0)),
       ksl_kv("Max temperature", ksl_fmt_num(gpu$temperature_max_c, "C", 0)),
-      ksl_kv("Total GPU power", ksl_fmt_num(gpu$power_total_w, "W", 0)),
-      div(class = "ksl-note",
-          "GPU power is measured by nvidia-smi and is a subset of whole-server ",
-          "power shown on the Overview tab. They are different quantities.")
+      ksl_kv("Total GPU power", ksl_fmt_num(gpu$power_total_w, "W", 0))
     )
   )
 }
@@ -458,8 +443,7 @@ ksl_tab_sensors <- function(node) {
                              tags$th("Unit"))),
           tags$tbody(psu_rows))
       else NULL
-    ),
-    div(class = "ksl-note", strong("Access: in-band via IPMI (pdsh). "), bmc$limitation)
+    )
   )
 }
 
@@ -610,10 +594,7 @@ ksl_tab_hardware <- function(node) {
       ksl_kv("Uptime", if (is.null(node$os$uptime_s) || is.null(node$os$uptime_s$value)) "\u2014"
              else ksl_fmt_uptime(node$os$uptime_s$value))),
     ksl_section("Capabilities",
-      if (isTRUE(node$has_gpu)) ksl_kv("DCGM available", if (isTRUE(hw$dcgm_available)) "yes" else "no"),
-      if (isTRUE(node$has_gpu)) div(class = "ksl-note",
-          "Missing dcgmi or racadm is a missing optional tool, not a hardware ",
-          "fault."))
+      if (isTRUE(node$has_gpu)) ksl_kv("DCGM available", if (isTRUE(hw$dcgm_available)) "yes" else "no"))
   )
 }
 
@@ -642,10 +623,7 @@ ksl_tab_bios <- function(node) {
     ksl_section("Power Supplies",
       ksl_kv("PSU 1", ksl_or_dash(hw$ps1_info)),
       ksl_kv("PSU 2", ksl_or_dash(hw$ps2_info))
-    ),
-    div(class = "ksl-note",
-        "Inventory data from IPMI FRU (in-band via pdsh). ",
-        "BIOS compliance checks require Phase 5.")
+    )
   )
 }
 
@@ -659,8 +637,6 @@ ksl_tab_console <- function(node) {
   tagList(
     # --- KVM-like terminal -------------------------------------------------
     ksl_section("Remote Console",
-      p(class = "ksl-note",
-        sprintf("Serial-over-LAN (IPMI SOL) console to %s via hpcmgmt1.", nodename)),
       actionButton("console_open", "Connect",
                    class = "btn btn-sm btn-success", icon = icon("terminal")),
       actionButton("console_close", "Disconnect",
@@ -674,8 +650,7 @@ ksl_tab_console <- function(node) {
 
     # --- Power control -----------------------------------------------------
     ksl_section("Power Control",
-      ksl_kv("Power state", ksl_pill(pw$text, pw$kind)),
-      ksl_kv("Source", "IPMI (lanplus via hpcmgmt1)"),
+      ksl_kv("Power State", ksl_pill(pw$text, pw$kind)),
       if (allowed) {
         tagList(
           actionButton("power_on",   "Power ON",  class = "btn btn-success btn-sm"),
@@ -720,10 +695,7 @@ ksl_tab_power <- function(node) {
   tagList(
     ksl_section("IPMI Power State",
       ksl_kv("Power state", pw$text),
-      ksl_kv("Source", "IPMI (in-band pdsh)"),
-      ksl_kv("Last collected", ksl_or_dash(node$bmc$collected_at, "unknown")),
-      p(class = "ksl-muted",
-        "This is the hardware power state from IPMI chassis power status, collected in-band via pdsh.")
+      ksl_kv("Last collected", ksl_or_dash(node$bmc$collected_at, "unknown"))
     ),
     ksl_section("Power Control",
       if (allowed) {
@@ -748,11 +720,7 @@ ksl_tab_power <- function(node) {
                    class = "btn btn-sm btn-warning"),
       actionButton("maint_resume", "Resume node",
                    class = "btn btn-sm btn-success")
-    ),
-    div(class = "ksl-note",
-        "IPMI power commands run through hpcmgmt1 (out-of-band). ",
-        "Slurm maintenance actions run through the cluster head node. ",
-        "Refresh the page after a few seconds to see updated power state.")
+    )
   )
 }
 
