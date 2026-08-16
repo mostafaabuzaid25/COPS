@@ -1037,11 +1037,13 @@ server <- function(input, output, session) {
       events <- sel$events
       if (is.null(events) || length(events) == 0) next
       for (e in events) {
-        sev <- ksl_or_dash(e$severity, "Info")
+        if (!is.list(e)) next
+        sev <- ksl_or_dash(e[["severity"]], "Info")
+        if (is.null(sev) || !nzchar(sev)) sev <- "Info"
         if (sev == "Informational") sev <- "Info"
-        ts <- if (is.null(e$timestamp)) "" else as.character(e$timestamp)
-        sensor <- if (is.null(e$sensor)) "" else as.character(e$sensor)
-        desc <- if (is.null(e$description)) "" else as.character(e$description)
+        ts <- if (is.null(e[["timestamp"]])) "" else as.character(e[["timestamp"]])
+        sensor <- if (is.null(e[["sensor"]])) "" else as.character(e[["sensor"]])
+        desc <- if (is.null(e[["description"]])) "" else as.character(e[["description"]])
         key <- paste(nm, sev, sensor, desc, sep = "\u0001")
         if (is.null(grouped[[key]])) {
           grouped[[key]] <- list(
@@ -1184,7 +1186,13 @@ server <- function(input, output, session) {
     issues_job_pidfile(NULL)
     issues_job_status("Done. Table updated with live SEL data.")
     issues_refresh_trigger(issues_refresh_trigger() + 1)
-    later::later(function() issues_job_status(""), delay = 5)
+    # Clear the status message after 5 seconds (guard against destroyed session)
+    tryCatch(
+      later::later(function() {
+        tryCatch(issues_job_status(""), error = function(e) NULL)
+      }, delay = 5),
+      error = function(e) NULL
+    )
   })
 
   # --- node power control (IPMI via hpcmgmt1) ------------------------------
