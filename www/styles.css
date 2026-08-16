@@ -814,6 +814,7 @@ hr { border-color: var(--ksl-border); }
 .ksl-sel-time { width: 140px; white-space: nowrap; font-family: var(--ksl-mono); font-size: 11px; }
 .ksl-sel-sensor { width: 180px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ksl-sel-desc { word-break: break-word; hyphens: auto; }
+.ksl-sel-repeat { width: 70px; text-align: right; white-space: nowrap; font-family: var(--ksl-mono); font-size: 12px; }
 .ksl-sel-raw-btn { width: 70px; text-align: right; white-space: nowrap; }
 .ksl-sel-count { font-weight: 600; }
 

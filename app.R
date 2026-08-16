@@ -1007,65 +1007,109 @@ server <- function(input, output, session) {
       class = "compact stripe hover")
   })
 
-  # --- hardware issues -----------------------------------------------------
+  # --- hardware issues (data-center-wide SEL) --------------------------------
+  #
+  # This tab is a SEL list for the entire data center: every SEL event from
+  # every node, in the same format as the per-node SEL tab, with two extra
+  # columns:
+  #   Node   - which node the event came from (clickable)
+  #   Repeat - how many identical alerts (same sensor + description) exist
+  #            within that node, so a node flooding 44 temperature alerts
+  #            shows one row with "44" rather than 44 identical rows.
 
   output$issues_view <- renderUI({
     data <- view_data()
     if (is.null(data)) return(div(class = "ksl-empty", "Waiting for data\u2026"))
-    flagged <- Filter(function(n) {
-      !(n$health$state %in% c("HEALTHY"))
-    }, data$nodes)
-    if (length(flagged) == 0) {
-      return(div(class = "ksl-empty", "No nodes currently flagged"))
-    }
-    order_rank <- c(CRITICAL = 1, "HARDWARE ALERT" = 2, "GPU DRIVER ERROR" = 3,
-                    "SSH UNAVAILABLE" = 4, "BMC UNAVAILABLE" = 5,
-                    WARNING = 6, STALE = 7, UNKNOWN = 8, OFF = 9)
-    flagged <- flagged[order(vapply(flagged, function(n) {
-      r <- order_rank[[n$health$state]]
-      if (is.null(r)) 9 else r
-    }, numeric(1)))]
-    rows <- lapply(flagged, function(n) {
-      loc <- n$location
-      if (is.null(loc)) loc <- list(rack = NULL, rack_unit = NULL)
-      # Count identical SEL alerts within this node (same sensor + description).
-      # Shows the highest repeat count so operators can see at a glance which
-      # nodes are flooding the log with the same event.
+
+    # Gather every SEL event from every node, tagged with its node name.
+    all_events <- list()
+    for (nm in names(data$nodes)) {
+      n <- data$nodes[[nm]]
       sel <- n$sel
-      events <- if (is.null(sel)) list() else sel$events
-      if (is.null(events)) events <- list()
-      repeat_count <- 0
-      repeat_label <- "\u2014"
-      if (length(events) > 0) {
-        keys <- vapply(events, function(e) {
-          paste(ksl_or_dash(e$sensor), ksl_or_dash(e$description), sep = " | ")
-        }, character(1))
-        counts <- table(keys)
-        repeat_count <- as.integer(max(counts))
-        if (repeat_count > 1) {
-          repeat_label <- as.character(repeat_count)
-        }
+      if (is.null(sel)) next
+      events <- sel$events
+      if (is.null(events) || length(events) == 0) next
+      for (e in events) {
+        all_events[[length(all_events) + 1]] <- list(
+          node = nm,
+          severity = ksl_or_dash(e$severity, "Info"),
+          timestamp = if (is.null(e$timestamp)) "" else as.character(e$timestamp),
+          sensor = if (is.null(e$sensor)) "" else as.character(e$sensor),
+          description = if (is.null(e$description)) "" else as.character(e$description)
+        )
       }
+    }
+
+    if (length(all_events) == 0) {
+      return(div(class = "ksl-sel-empty",
+        div(class = "ksl-sel-empty-title", "No SEL events"),
+        div(class = "ksl-sel-empty-sub",
+            "No system event log entries across all nodes.")))
+    }
+
+    # Compute per-node repeat counts: for each node, how many times does
+    # the same (sensor, description) pair appear?  Each event row shows
+    # that count so operators see which nodes are flooding.
+    repeat_map <- list()
+    for (nm in names(data$nodes)) {
+      n <- data$nodes[[nm]]
+      sel <- n$sel
+      if (is.null(sel)) next
+      events <- sel$events
+      if (is.null(events) || length(events) == 0) next
+      keys <- vapply(events, function(e) {
+        paste(ksl_or_dash(e$sensor), ksl_or_dash(e$description), sep = " | ")
+      }, character(1))
+      counts <- table(keys)
+      for (key in names(counts)) {
+        rk <- paste0(nm, " | ", key)
+        repeat_map[[rk]] <- as.integer(counts[[key]])
+      }
+    }
+
+    # Sort: Critical first, then Warning, then by timestamp descending.
+    sev_rank <- c(Critical = 1, Warning = 2, Recovered = 3, Info = 4)
+    all_events <- all_events[order(vapply(all_events, function(e) {
+      r <- sev_rank[[e$severity]]
+      if (is.null(r)) 5 else r
+    }, numeric(1)))]
+
+    rows <- lapply(all_events, function(e) {
+      sev <- e$severity
+      if (sev == "Informational") sev <- "Info"
+      sev_kind <- switch(sev,
+        "Critical" = "bad", "Warning" = "warn", "Recovered" = "good",
+        "Info" = "neutral", "muted")
+      rk <- paste0(e$node, " | ", e$sensor, " | ", e$description)
+      rc <- repeat_map[[rk]]
+      repeat_label <- if (!is.null(rc) && rc > 1) as.character(rc) else "\u2014"
       tags$tr(
+        tags$td(class = "ksl-sel-sev", ksl_pill(sev, sev_kind)),
+        tags$td(class = "ksl-sel-time", e$timestamp),
         tags$td(tags$a(href = "#",
           onclick = sprintf("Shiny.setInputValue('node_click','%s',{priority:'event'}); return false;",
-                            ksl_js_string(n$node)), n$node)),
-        tags$td(ksl_pill(n$health$state, ksl_status_kind(n$health$state))),
-        tags$td(if (is.null(loc$rack)) "\u2014"
-                else sprintf("%s/U%s", loc$rack, loc$rack_unit)),
-        tags$td(ksl_or_dash(n$slurm$state)),
-        tags$td(repeat_label),
-        tags$td(paste(unlist(n$health$reasons), collapse = "; ")))
+                            ksl_js_string(e$node)), e$node)),
+        tags$td(class = "ksl-sel-sensor", e$sensor),
+        tags$td(class = "ksl-sel-desc", e$description),
+        tags$td(class = "ksl-sel-repeat", repeat_label))
     })
+
     tagList(
-      div(class = "ksl-note",
-        "Derived from Slurm, SSH reachability, GPU driver state and in-band ",
-        "BMC data. SEL detail is available per-node in the SEL tab. ",
-        "Redfish health and firmware inventory arrive in Phase 4 once ",
-        "out-of-band access exists."),
-      tags$table(class = "ksl-table",
-        tags$thead(tags$tr(tags$th("Node"), tags$th("Severity"), tags$th("Location"),
-                           tags$th("Slurm"), tags$th("Repeat SEL"), tags$th("Issue"))),
+      div(class = "ksl-sel-meta",
+        span(class = "ksl-sel-count",
+             sprintf("%d event%s across %d node%s",
+                     length(all_events),
+                     if (length(all_events) == 1) "" else "s",
+                     length(unique(vapply(all_events, function(e) e$node, character(1)))),
+                     if (length(unique(vapply(all_events, function(e) e$node, character(1)))) == 1) "" else "s"))),
+      tags$table(class = "ksl-sel-table",
+        tags$thead(tags$tr(
+          tags$th(class = "ksl-sel-sev", "Severity"),
+          tags$th(class = "ksl-sel-time", "Time"),
+          tags$th("Node"),
+          tags$th(class = "ksl-sel-sensor", "Sensor"),
+          tags$th(class = "ksl-sel-desc", "Description"),
+          tags$th(class = "ksl-sel-repeat", "Repeat"))),
         tags$tbody(rows)))
   })
 
