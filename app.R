@@ -62,7 +62,11 @@ ui <- fluidPage(
         div(class = "ksl-toolbar-left",
           actionButton("rack_prev", "<", class = "btn btn-sm"),
           uiOutput("rack_page_label", inline = TRUE),
-          actionButton("rack_next", ">", class = "btn btn-sm")
+          actionButton("rack_next", ">", class = "btn btn-sm"),
+          actionButton("rack_add_btn", "Add Rack",
+                       icon = icon("plus"), class = "btn btn-sm btn-success"),
+          actionButton("rack_remove_btn", "Remove Rack",
+                       icon = icon("minus"), class = "btn btn-sm btn-danger")
         ),
         div(class = "ksl-toolbar-right",
           div(class = "ksl-modebar", uiOutput("mode_buttons", inline = TRUE)))
@@ -236,6 +240,140 @@ server <- function(input, output, session) {
     total_pages <- ceiling(length(racks) / RACKS_PER_PAGE)
     p <- rack_page()
     if (p < total_pages) rack_page(p + 1)
+  }, ignoreInit = TRUE)
+
+  # --- add / remove racks ---------------------------------------------------
+
+  observeEvent(input$rack_add_btn, {
+    data <- view_data()
+    existing <- if (!is.null(data)) names(data$racks) else character(0)
+    showModal(modalDialog(
+      title = "Add Rack",
+      div(class = "ksl-commission",
+        div(class = "ksl-commission-row",
+          tags$label("Rack name"),
+          textInput("add_rack_name", NULL, placeholder = "e.g. KH27",
+                    width = "200px")),
+        div(class = "ksl-commission-row",
+          tags$label("Height (U)"),
+          numericInput("add_rack_height", NULL, value = 42, min = 1,
+                       max = 52, width = "120px")),
+        uiOutput("add_rack_result")
+      ),
+      footer = tagList(
+        modalButton("Cancel"),
+        actionButton("add_rack_confirm", "Add", class = "btn btn-sm btn-success")
+      ),
+      easyClose = TRUE
+    ))
+  }, ignoreInit = TRUE)
+
+  output$add_rack_result <- renderUI({ NULL })
+
+  observeEvent(input$add_rack_confirm, {
+    name <- trimws(ksl_or_dash(input$add_rack_name, ""))
+    height <- suppressWarnings(as.integer(input$add_rack_height))
+    if (is.na(height) || height < 1) height <- 42
+
+    if (!nzchar(name)) {
+      output$add_rack_result <- renderUI(
+        div(class = "ksl-commission-error", "Rack name is required."))
+      return()
+    }
+    # Normalize: uppercase, strip spaces
+    name <- toupper(gsub("\\s+", "", name))
+
+    rack_file <- KSL_CONFIG$racks_file
+    if (!nzchar(rack_file) || !file.exists(rack_file)) {
+      output$add_rack_result <- renderUI(
+        div(class = "ksl-commission-error", "Racks file not found."))
+      return()
+    }
+
+    # Check if rack already exists
+    lines <- readLines(rack_file, warn = FALSE)
+    existing_racks <- unique(sub(",.*", "", lines[-1]))
+    if (name %in% existing_racks) {
+      output$add_rack_result <- renderUI(
+        div(class = "ksl-commission-error",
+            sprintf("Rack %s already exists.", name)))
+      return()
+    }
+
+    # Add a placeholder row so the rack appears in the layout.
+    # kind=empty means it renders as an empty rack with all free units.
+    lines <- readLines(rack_file, warn = FALSE)
+    has_header <- length(lines) > 0 && grepl("^rack,ru,device,kind", lines[1])
+    header <- if (has_header) lines[1] else "rack,ru,device,kind,height,cluster"
+    body <- if (has_header) lines[-1] else lines
+    new_row <- sprintf("%s,%d,,empty,%d,", name, height, height)
+    writeLines(c(header, body, new_row), rack_file)
+    layout_trigger(layout_trigger() + 1)
+    removeModal()
+    showNotification(sprintf("Added rack %s (%dU)", name, height),
+                     type = "message", duration = 3)
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$rack_remove_btn, {
+    data <- view_data()
+    if (is.null(data) || length(data$racks) == 0) return()
+    rack_names <- names(data$racks)
+    showModal(modalDialog(
+      title = "Remove Rack",
+      div(class = "ksl-commission",
+        div(class = "ksl-commission-row",
+          tags$label("Rack to remove"),
+          selectInput("remove_rack_name", NULL, choices = rack_names,
+                      width = "200px")),
+        div(class = "ksl-commission-error",
+            "This will delete ALL devices in this rack from the layout CSV."),
+        uiOutput("remove_rack_result")
+      ),
+      footer = tagList(
+        modalButton("Cancel"),
+        actionButton("remove_rack_confirm", "Remove",
+                     class = "btn btn-sm btn-danger")
+      ),
+      easyClose = TRUE
+    ))
+  }, ignoreInit = TRUE)
+
+  output$remove_rack_result <- renderUI({ NULL })
+
+  observeEvent(input$remove_rack_confirm, {
+    rack_name <- ksl_or_dash(input$remove_rack_name, "")
+    if (!nzchar(rack_name)) {
+      output$remove_rack_result <- renderUI(
+        div(class = "ksl-commission-error", "Select a rack to remove."))
+      return()
+    }
+
+    rack_file <- KSL_CONFIG$racks_file
+    if (!nzchar(rack_file) || !file.exists(rack_file)) {
+      output$remove_rack_result <- renderUI(
+        div(class = "ksl-commission-error", "Racks file not found."))
+      return()
+    }
+
+    lines <- readLines(rack_file, warn = FALSE)
+    header <- if (length(lines) > 0 && grepl("^rack,ru,device,kind", lines[1])) 1 else 0
+    out <- if (header) lines[1] else character(0)
+    removed_count <- 0
+    for (ln in (header + 1):length(lines)) {
+      parts <- strsplit(lines[ln], ",")[[1]]
+      if (length(parts) >= 1 && parts[1] == rack_name) {
+        removed_count <- removed_count + 1
+        next
+      }
+      out <- c(out, lines[ln])
+    }
+    writeLines(out, rack_file)
+    layout_trigger(layout_trigger() + 1)
+    removeModal()
+    showNotification(
+      sprintf("Removed rack %s (%d device%s deleted)", rack_name,
+              removed_count, if (removed_count == 1) "" else "s"),
+      type = "message", duration = 3)
   }, ignoreInit = TRUE)
 
   output$rack_page_label <- renderUI({

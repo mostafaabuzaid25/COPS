@@ -82,7 +82,16 @@ ksl_load_local_racks <- function(path) {
     if (is.na(height) || height < 1) height <- 1
 
     if (!nzchar(rack) || is.na(ru)) next
-    if (kind == "empty") next
+
+    # Register the rack even if the row is a placeholder (kind=empty or
+    # no device name) so newly added empty racks appear in the UI.
+    if (kind == "empty" || !nzchar(device)) {
+      if (is.null(racks[[rack]])) {
+        racks[[rack]] <- list(rack = rack, height = RACK_DEFAULT_HEIGHT,
+                              devices = list(), units = list())
+      }
+      next
+    }
     if (!(kind %in% RACK_KINDS)) {
       issues <- c(issues, sprintf("row %d: unknown kind %s", i, kind))
       next
@@ -136,9 +145,11 @@ ksl_load_local_racks <- function(path) {
   for (rack_name in names(racks)) {
     entry <- racks[[rack_name]]
     devices <- entry$devices
-    devices <- devices[order(-sapply(devices, function(d) d$ru))]
+    if (length(devices) > 0) {
+      devices <- devices[order(-sapply(devices, function(d) d$ru))]
+    }
     entry$devices <- devices
-    entry$server_count <- sum(sapply(devices, function(d) d$is_server))
+    entry$server_count <- if (length(devices) > 0) sum(sapply(devices, function(d) d$is_server)) else 0L
     entry$used_units <- length(entry$units)
     entry$free_units <- max(0, entry$height - entry$used_units)
     racks[[rack_name]] <- entry
