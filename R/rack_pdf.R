@@ -4,25 +4,43 @@
 #
 # Direct coordinate calculation — no nested grid viewports.
 # Landscape letter (11x8.5"), 10 racks per page (2 rows of 5).
+# Black background, Slurm state color legend on each page.
 
 library(grid)
 
 KSAL_PDF <- list(
-  page_bg     = "#0d1117",
-  rack_bg     = "#0e1116",
-  rack_border = "#39414f",
-  rack_shadow = "#232a35",
+  page_bg     = "#000000",
+  rack_bg     = "#0a0a0a",
+  rack_border = "#333333",
+  rack_shadow = "#1a1a1a",
   text        = "#f2f5f9",
   text_dim    = "#8b949e",
   text_mute   = "#6e7681",
-  empty_bg    = "#14171d",
-  infra_bg    = "#232936",
+  empty_bg    = "#111111",
+  infra_bg    = "#1a1a1a",
   network_accent  = "#4a7fa8",
   storage_accent  = "#8a6da8",
   infra_accent    = "#55617a",
   headnode_accent = "#c9a227",
-  unknown_bg  = "#3a4150",
-  slot_border = "#0b0e13"
+  unknown_bg  = "#2a2a2a",
+  slot_border = "#000000"
+)
+
+# Slurm state colors (from rack_ui.R KSL_SLURM_COLOURS)
+KSAL_PDF_SLURM_COLORS <- list(
+  IDLE       = "#2E7D4F",
+  MIXED      = "#2F6E8F",
+  "MIXED-"   = "#2F6E8F",
+  ALLOCATED  = "#3A5FA8",
+  DRAIN      = "#8A6D1F",
+  DRAINING   = "#A5741B",
+  DRAINED    = "#8A6D1F",
+  DOWN       = "#B23434",
+  FAIL       = "#8E2020",
+  FAILING    = "#8E2020",
+  RESERVED   = "#6A5A9A",
+  COMPLETING = "#5A7A8A",
+  UNKNOWN    = "#4A5160"
 )
 
 KSAL_PDF_RACKS_PER_PAGE <- 10
@@ -49,6 +67,36 @@ ksl_pdf_build_slots <- function(csv_path) {
   racks
 }
 
+# Draw the Slurm state color legend at the bottom of the page
+ksl_pdf_draw_legend <- function(x, y, w) {
+  states <- names(KSAL_PDF_SLURM_COLORS)
+  n <- length(states)
+  # Layout: swatch + label per item, flowing in a row
+  item_w <- w / n
+  swatch_w <- 0.08  # inches
+  gap <- 0.02
+
+  for (i in seq_len(n)) {
+    state <- states[i]
+    col <- KSAL_PDF_SLURM_COLORS[[state]]
+    ix <- x + (i - 1) * item_w
+
+    # Color swatch
+    grid.rect(x = unit(ix, "inches"), y = unit(y, "inches"),
+              width = unit(swatch_w, "inches"), height = unit(0.12, "inches"),
+              just = c("left", "bottom"),
+              gp = gpar(col = col, fill = col, lwd = 0.5))
+
+    # State label in the state's color
+    grid.text(state,
+      x = unit(ix + swatch_w + gap, "inches"),
+      y = unit(y + 0.06, "inches"),
+      just = c("left", "centre"),
+      gp = gpar(fontfamily = "mono", fontsize = 5, fontface = "bold",
+                col = col))
+  }
+}
+
 # Draw a single rack at position (x, y) with given width and height in inches.
 # Origin (0,0) is bottom-left of the page. The rack is drawn top-down from y.
 ksl_pdf_draw_rack <- function(rack, x, y, w, h) {
@@ -61,23 +109,16 @@ ksl_pdf_draw_rack <- function(rack, x, y, w, h) {
   n_slots <- length(origin_slots)
 
   # Header height
-  hdr_h <- 0.14
+  hdr_h <- 0.16
   body_h <- h - hdr_h
   body_top <- y - hdr_h
 
-  # Draw rack name (header)
+  # Draw rack name only (no S/F counts)
   grid.text(rack$rack,
     x = unit(x + 0.02, "inches"), y = unit(y - hdr_h / 2, "inches"),
     just = c("left", "centre"),
-    gp = gpar(fontfamily = "mono", fontsize = 7, fontface = "bold",
+    gp = gpar(fontfamily = "mono", fontsize = 8, fontface = "bold",
               col = KSAL_PDF$text))
-
-  sc <- if (is.null(rack$server_count)) 0 else rack$server_count
-  fu <- if (is.null(rack$free_units)) 0 else rack$free_units
-  grid.text(sprintf("%dS %dF", sc, fu),
-    x = unit(x + w - 0.02, "inches"), y = unit(y - hdr_h / 2, "inches"),
-    just = c("right", "centre"),
-    gp = gpar(fontfamily = "mono", fontsize = 4.5, col = KSAL_PDF$text_dim))
 
   if (n_slots == 0) {
     grid.rect(x = unit(x, "inches"), y = unit(body_top - body_h, "inches"),
@@ -86,7 +127,7 @@ ksl_pdf_draw_rack <- function(rack, x, y, w, h) {
               gp = gpar(col = KSAL_PDF$rack_border, fill = KSAL_PDF$rack_bg, lwd = 0.8))
     grid.text("empty",
       x = unit(x + w / 2, "inches"), y = unit(body_top - body_h / 2, "inches"),
-      gp = gpar(fontfamily = "mono", fontsize = 5, col = KSAL_PDF$text_dim))
+      gp = gpar(fontfamily = "mono", fontsize = 6, col = KSAL_PDF$text_dim))
     return()
   }
 
@@ -110,7 +151,7 @@ ksl_pdf_draw_rack <- function(rack, x, y, w, h) {
   ru_w <- 0.18  # RU label column
   slot_w <- w - ru_w - 0.01
 
-  # Each RU is equal height: divide by rack height (42U), not sum of slots
+  # Each RU is equal height: divide by rack height (42U)
   unit_h <- body_h / height
 
   # Draw slots top-down
@@ -132,14 +173,13 @@ ksl_pdf_draw_rack <- function(rack, x, y, w, h) {
     # RU label — show number for every RU the slot covers, at each RU's center
     for (u in seq_len(sh)) {
       ru_num <- ru - (u - 1)
-      # Position of this RU within the slot (top-down)
       u_top <- slot_top - (u - 1) * unit_h
       u_bottom <- u_top - unit_h
       grid.text(sprintf("%d", ru_num),
         x = unit(x + ru_w / 2, "inches"),
         y = unit((u_top + u_bottom) / 2, "inches"),
         just = c("centre", "centre"),
-        gp = gpar(fontfamily = "mono", fontsize = 3.5, col = KSAL_PDF$text_mute))
+        gp = gpar(fontfamily = "mono", fontsize = 4.5, col = KSAL_PDF$text_mute))
     }
 
     # Slot box position
@@ -151,7 +191,7 @@ ksl_pdf_draw_rack <- function(rack, x, y, w, h) {
       grid.rect(x = unit(sx, "inches"), y = unit(sy, "inches"),
                 width = unit(sw, "inches"), height = unit(slot_h, "inches"),
                 just = c("left", "bottom"),
-                gp = gpar(col = "#1a1e26", fill = KSAL_PDF$empty_bg, lwd = 0.2))
+                gp = gpar(col = "#222222", fill = KSAL_PDF$empty_bg, lwd = 0.2))
     } else if (!is_server) {
       accent <- switch(kind,
         network = KSAL_PDF$network_accent,
@@ -170,13 +210,13 @@ ksl_pdf_draw_rack <- function(rack, x, y, w, h) {
         x = unit(sx + 0.03, "inches"),
         y = unit((slot_top + slot_bottom) / 2, "inches"),
         just = c("left", "centre"),
-        gp = gpar(fontfamily = "mono", fontsize = 4, fontface = "bold",
+        gp = gpar(fontfamily = "mono", fontsize = 5, fontface = "bold",
                   col = KSAL_PDF$text_dim))
       grid.text(toupper(kind),
         x = unit(sx + sw - 0.03, "inches"),
         y = unit((slot_top + slot_bottom) / 2, "inches"),
         just = c("right", "centre"),
-        gp = gpar(fontfamily = "mono", fontsize = 3, col = KSAL_PDF$text_mute))
+        gp = gpar(fontfamily = "mono", fontsize = 4, col = KSAL_PDF$text_mute))
     } else {
       # Server: highlighted with distinct fill and bright border
       if (identical(kind, "headnode")) {
@@ -202,7 +242,7 @@ ksl_pdf_draw_rack <- function(rack, x, y, w, h) {
         x = unit(sx + 0.03, "inches"),
         y = unit((slot_top + slot_bottom) / 2, "inches"),
         just = c("left", "centre"),
-        gp = gpar(fontfamily = "mono", fontsize = 4, fontface = "bold",
+        gp = gpar(fontfamily = "mono", fontsize = 5, fontface = "bold",
                   col = KSAL_PDF$text))
     }
 
@@ -211,7 +251,7 @@ ksl_pdf_draw_rack <- function(rack, x, y, w, h) {
 }
 
 # Draw one page
-ksl_pdf_draw_page <- function(page_racks, page_num, total_pages, csv_path) {
+ksl_pdf_draw_page <- function(page_racks, page_num, total_pages) {
   grid.newpage()
   grid.rect(gp = gpar(col = NA, fill = KSAL_PDF$page_bg))
 
@@ -219,14 +259,15 @@ ksl_pdf_draw_page <- function(page_racks, page_num, total_pages, csv_path) {
   n_rows <- ceiling(n / KSAL_PDF_GRID_COLS)
 
   # Margins
-  margin <- 0.2
-  title_h <- 0.22
+  margin <- 0.25
+  title_h <- 0.28
+  legend_h <- 0.25
   footer_h <- 0.15
-  gap <- 0.06  # gap between rack cells
+  gap <- 0.08  # gap between rack cells
 
-  # Usable area
+  # Usable area (subtract title, legend, footer)
   avail_w <- PAGE_W - 2 * margin
-  avail_h <- PAGE_H - 2 * margin - title_h - footer_h
+  avail_h <- PAGE_H - 2 * margin - title_h - legend_h - footer_h
 
   # Cell dimensions
   cell_w <- avail_w / KSAL_PDF_GRID_COLS
@@ -241,45 +282,48 @@ ksl_pdf_draw_page <- function(page_racks, page_num, total_pages, csv_path) {
     x = unit(margin, "inches"),
     y = unit(PAGE_H - margin - title_h / 2, "inches"),
     just = c("left", "centre"),
-    gp = gpar(fontfamily = "mono", fontsize = 9, fontface = "bold",
+    gp = gpar(fontfamily = "mono", fontsize = 11, fontface = "bold",
               col = KSAL_PDF$text))
-  grid.text(sprintf("Page %d / %d  -  %s  -  %s",
-            page_num, total_pages, basename(csv_path),
+  grid.text(sprintf("Page %d / %d  -  %s",
+            page_num, total_pages,
             format(Sys.time(), "%Y-%m-%d %H:%M")),
     x = unit(PAGE_W - margin, "inches"),
     y = unit(PAGE_H - margin - title_h / 2, "inches"),
     just = c("right", "centre"),
-    gp = gpar(fontfamily = "mono", fontsize = 6, col = KSAL_PDF$text_dim))
+    gp = gpar(fontfamily = "mono", fontsize = 7, col = KSAL_PDF$text_dim))
   grid.lines(x = unit(c(margin, PAGE_W - margin), "inches"),
              y = unit(PAGE_H - margin - title_h, "inches"),
-             gp = gpar(col = KSAL_PDF$rack_border, lwd = 0.4))
+             gp = gpar(col = KSAL_PDF$rack_border, lwd = 0.5))
 
   # Draw racks
   for (i in seq_len(n)) {
     row_idx <- ceiling(i / KSAL_PDF_GRID_COLS)  # 1=top row
     col_idx <- ((i - 1) %% KSAL_PDF_GRID_COLS) + 1
 
-    # Top-left corner of cell (in inches from bottom-left)
     cell_x <- margin + (col_idx - 1) * cell_w
-    # Row 1 is at top, so y from top of content area
     content_top <- PAGE_H - margin - title_h
     cell_y_top <- content_top - (row_idx - 1) * cell_h
 
-    # Rack position (centered in cell with small padding)
     rack_x <- cell_x + gap / 2
     rack_y_top <- cell_y_top - gap / 2
 
     ksl_pdf_draw_rack(page_racks[[i]], rack_x, rack_y_top, rack_w, rack_h)
   }
 
-  # Footer
+  # Legend separator line
+  legend_y <- margin + footer_h + 0.05
   grid.lines(x = unit(c(margin, PAGE_W - margin), "inches"),
-             y = unit(margin + footer_h, "inches"),
-             gp = gpar(col = KSAL_PDF$rack_border, lwd = 0.4))
+             y = unit(legend_y + legend_h - 0.02, "inches"),
+             gp = gpar(col = KSAL_PDF$rack_border, lwd = 0.3))
+
+  # Slurm state color legend
+  ksl_pdf_draw_legend(margin, legend_y, avail_w)
+
+  # Footer
   grid.text(sprintf("Generated %s  -  KSL HPC Operations Console",
             format(Sys.time(), "%Y-%m-%d %H:%M")),
     x = unit(margin, "inches"),
-    y = unit(margin + footer_h / 2, "inches"),
+    y = unit(margin / 2, "inches"),
     just = c("left", "centre"),
     gp = gpar(fontfamily = "mono", fontsize = 5, col = KSAL_PDF$text_mute))
 }
@@ -310,7 +354,7 @@ ksl_export_racks_pdf <- function(data, mode, output_file) {
     lo <- (page - 1) * KSAL_PDF_RACKS_PER_PAGE + 1
     hi <- min(page * KSAL_PDF_RACKS_PER_PAGE, total_racks)
     page_racks <- racks[lo:hi]
-    ksl_pdf_draw_page(page_racks, page, total_pages, csv_path)
+    ksl_pdf_draw_page(page_racks, page, total_pages)
   }
 
   invisible(output_file)
