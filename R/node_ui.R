@@ -157,7 +157,7 @@ ksl_tab_overview <- function(node) {
     ),
     ksl_section("Location & Identity",
       ksl_kv("Node", node$node),
-      ksl_kv("Rack / RU", if (is.null(node$location$rack)) {
+      ksl_kv("Rack / RU", if (is.null(node$location) || is.null(node$location$rack)) {
         span(class = "ksl-na", "not placed in rack layout")
       } else sprintf("%s / U%s", node$location$rack, node$location$rack_unit)),
       ksl_kv("Type", tagList(ksl_or_dash(node$type),
@@ -607,7 +607,7 @@ ksl_tab_hardware <- function(node) {
       ksl_kv("Logical CPUs", ksl_metric_span(node$os$ncpu, digits = 0)),
       ksl_kv("Kernel", ksl_or_dash(hw$kernel)),
       ksl_kv("OS", ksl_or_dash(hw$os_release)),
-      ksl_kv("Uptime", if (is.null(node$os$uptime_s$value)) "\u2014"
+      ksl_kv("Uptime", if (is.null(node$os$uptime_s) || is.null(node$os$uptime_s$value)) "\u2014"
              else ksl_fmt_uptime(node$os$uptime_s$value))),
     ksl_section("Capabilities",
       if (isTRUE(node$has_gpu)) ksl_kv("DCGM available", if (isTRUE(hw$dcgm_available)) "yes" else "no"),
@@ -858,8 +858,9 @@ ksl_power_label <- function(node) {
 }
 
 ksl_node_header <- function(node) {
-  loc <- if (is.null(node$location$rack)) "unracked"
-         else sprintf("%s / U%s", node$location$rack, node$location$rack_unit)
+  loc_info <- if (is.null(node$location)) list(rack = NULL, rack_unit = NULL) else node$location
+  loc <- if (is.null(loc_info$rack)) "unracked"
+         else sprintf("%s / U%s", loc_info$rack, loc_info$rack_unit)
   cluster <- ksl_or_dash(node$cluster, "")
   pw <- ksl_power_label(node)
   div(class = "ksl-drawer-head",
@@ -877,7 +878,7 @@ ksl_node_header <- function(node) {
         ksl_pill(sprintf("%s JOBS", node$slurm$active_jobs), "neutral") else NULL,
       actionButton("edit_ru", "Edit layout", icon = icon("edit"),
                    class = "btn btn-xs btn-default"),
-      if (!is.null(node$location$rack))
+      if (!is.null(loc_info$rack))
         actionButton("remove_node", "Remove", icon = icon("trash"),
                      class = "btn btn-xs btn-danger") else NULL
     ))

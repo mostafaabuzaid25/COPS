@@ -1246,16 +1246,30 @@ server <- function(input, output, session) {
       }
     }
 
+    # Sort: Critical first, then Warning, Recovered, Info; within each
+    # severity, highest repeat count first.
+    sev_rank <- c(Critical = 1, Warning = 2, Recovered = 3, Info = 4)
+    records <- grouped[order(
+      vapply(grouped, function(g) {
+        r <- sev_rank[[g$severity]]
+        if (is.null(r)) 5 else r
+      }, numeric(1)),
+      -vapply(grouped, function(g) g$count, integer(1))
+    )]
+
+    total_events <- sum(vapply(records, function(g) g$count, integer(1)))
+    total_nodes <- length(unique(vapply(records, function(g) g$node, character(1))))
+
     # Action bar is always shown, even when there are no events.
     action_bar <- div(class = "ksl-sel-meta",
       span(class = "ksl-sel-count",
            sprintf("%d event%s across %d node%s (%d unique alert%s)",
-                   if (exists("total_events")) total_events else 0,
-                   if (exists("total_events") && total_events == 1) "" else "s",
-                   if (exists("total_nodes")) total_nodes else 0,
-                   if (exists("total_nodes") && total_nodes == 1) "" else "s",
-                   if (exists("records")) length(records) else 0,
-                   if (exists("records") && length(records) == 1) "" else "s")),
+                   total_events,
+                   if (total_events == 1) "" else "s",
+                   total_nodes,
+                   if (total_nodes == 1) "" else "s",
+                   length(records),
+                   if (length(records) == 1) "" else "s")),
       div(class = "ksl-sel-actions",
         actionButton("issues_refresh_btn", "Refresh",
                      icon = icon("refresh"), class = "btn btn-sm"),
@@ -1274,20 +1288,6 @@ server <- function(input, output, session) {
               "No system event log entries across all nodes.")))
       )
     }
-
-    # Sort: Critical first, then Warning, Recovered, Info; within each
-    # severity, highest repeat count first.
-    sev_rank <- c(Critical = 1, Warning = 2, Recovered = 3, Info = 4)
-    records <- grouped[order(
-      vapply(grouped, function(g) {
-        r <- sev_rank[[g$severity]]
-        if (is.null(r)) 5 else r
-      }, numeric(1)),
-      -vapply(grouped, function(g) g$count, integer(1))
-    )]
-
-    total_events <- sum(vapply(records, function(g) g$count, integer(1)))
-    total_nodes <- length(unique(vapply(records, function(g) g$node, character(1))))
 
     rows <- lapply(records, function(g) {
       sev_kind <- switch(g$severity,
