@@ -484,11 +484,13 @@ server <- function(input, output, session) {
     ru <- as.integer(parts[2])
     height <- as.integer(parts[3])
     if (is.na(ru) || is.na(height)) return()
+    layout <- rack_layout()
+    rack_opts <- ksl_rack_choices(layout)
     showModal(modalDialog(
       title = sprintf("Commission %s / U%d (%dU)", rack, ru, height),
       size = "s",
       easyClose = TRUE,
-      ksl_commission_modal(rack, ru, height),
+      ksl_commission_modal(rack, ru, height, rack_opts),
       footer = tagList(
         modalButton("Cancel"),
         actionButton("commission_run", "Commission", class = "btn btn-success")
@@ -619,45 +621,60 @@ server <- function(input, output, session) {
     if (is.null(node)) return()
     data <- view_data()
     slot <- find_node_rack_slot(data, node)
+    layout <- rack_layout()
+    rack_opts <- ksl_rack_choices(layout)
     if (is.null(slot)) {
       showModal(modalDialog(
         title = sprintf("Add to rack: %s", node),
         size = "s",
         easyClose = TRUE,
-        ksl_edit_ru_modal(node, "", 1, 2, "server", "", ""),
+        ksl_edit_ru_modal(node, "", 1, 2, "server", "", "", rack_opts),
         footer = tagList(
           modalButton("Cancel"),
           actionButton("edit_ru_save", "Save", class = "btn btn-success")
         )
       ))
-      # Reset inputs after modal is in the DOM
       updateTextInput(session, "edit_node_name", value = node)
-      updateSelectInput(session, "edit_ru_cluster", selected = KSL_CLUSTER_NAMES[1])
-      updateTextInput(session, "edit_ru_rack", value = "")
+      updateSelectInput(session, "edit_ru_cluster",
+                        choices = KSL_CLUSTER_NAMES,
+                        selected = KSL_CLUSTER_NAMES[1])
+      updateSelectInput(session, "edit_ru_rack",
+                        choices = rack_opts, selected = rack_opts[1])
       updateNumericInput(session, "edit_ru_u", value = 1)
       updateNumericInput(session, "edit_ru_height", value = 2)
-      updateSelectInput(session, "edit_ru_type", selected = "gpu")
+      updateSelectInput(session, "edit_ru_type",
+                        choices = KSL_TYPE_CHOICES, selected = "gpu")
     } else {
       showModal(modalDialog(
         title = sprintf("Edit layout: %s", node),
         size = "s",
         easyClose = TRUE,
-        ksl_edit_ru_modal(node, slot$rack, slot$ru, slot$height, slot$kind, slot$cluster, slot$node_class),
+        ksl_edit_ru_modal(node, slot$rack, slot$ru, slot$height, slot$kind, slot$cluster, slot$node_class, rack_opts),
         footer = tagList(
           modalButton("Cancel"),
           actionButton("edit_ru_save", "Save", class = "btn btn-success")
         )
       ))
-      # Set correct values after modal is in the DOM
       updateTextInput(session, "edit_node_name", value = node)
       updateSelectInput(session, "edit_ru_cluster",
+                        choices = KSL_CLUSTER_NAMES,
                         selected = if (nzchar(slot$cluster)) slot$cluster else KSL_CLUSTER_NAMES[1])
-      updateTextInput(session, "edit_ru_rack", value = slot$rack)
+      updateSelectInput(session, "edit_ru_rack",
+                        choices = rack_opts, selected = slot$rack)
       updateNumericInput(session, "edit_ru_u", value = slot$ru)
       updateNumericInput(session, "edit_ru_height", value = slot$height)
-      # Map kind+node_class back to type
-      type_val <- if (nzchar(slot$node_class)) slot$node_class else if (identical(slot$kind, "headnode")) "headnode" else if (identical(slot$kind, "storage")) "storage" else if (identical(slot$kind, "network")) "network" else if (identical(slot$kind, "infrastructure")) "infrastructure" else "gpu"
-      updateSelectInput(session, "edit_ru_type", selected = type_val)
+      type_val <- if (nzchar(slot$node_class) && slot$node_class %in% unlist(KSL_TYPE_CHOICES)) {
+        slot$node_class
+      } else if (identical(slot$kind, "headnode")) "headnode"
+      else if (identical(slot$kind, "switch")) "switch"
+      else if (identical(slot$kind, "pdu")) "pdu"
+      else if (identical(slot$kind, "network")) "network"
+      else if (identical(slot$kind, "storage")) "storage"
+      else if (identical(slot$kind, "infrastructure")) "infrastructure"
+      else if (nzchar(slot$node_class)) "custom"
+      else "gpu"
+      updateSelectInput(session, "edit_ru_type",
+                        choices = KSL_TYPE_CHOICES, selected = type_val)
     }
   })
 

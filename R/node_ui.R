@@ -741,7 +741,6 @@ ksl_generate_names <- function(base) {
 }
 
 # Shared type choices for commission and edit modals.
-# "Other" lets the operator type a custom type.
 KSL_TYPE_CHOICES <- c(
   "GPU" = "gpu",
   "CPU" = "cpu",
@@ -751,13 +750,19 @@ KSL_TYPE_CHOICES <- c(
   "PDU" = "pdu",
   "Other (custom)" = "custom")
 
-ksl_commission_modal <- function(rack, ru, height) {
+# Build rack name choices from the loaded layout.
+ksl_rack_choices <- function(layout) {
+  racks <- if (!is.null(layout) && !is.null(layout$racks)) names(layout$racks) else character(0)
+  if (length(racks) == 0) racks <- ""
+  racks
+}
+
+ksl_commission_modal <- function(rack, ru, height, rack_choices = character(0)) {
   tagList(
     div(class = "ksl-commission",
-      textInput("commission_base", "Hostname",
-                placeholder = "e.g. comp333", width = "240px"),
-      textInput("commission_rack", "Rack",
-                value = rack, placeholder = "e.g. KH00", width = "120px"),
+      selectInput("commission_rack", "Rack",
+                   choices = rack_choices,
+                   selected = rack, width = "180px"),
       numericInput("commission_ru", "RU", value = ru, min = 1, width = "120px"),
       numericInput("commission_height", "Height (U)",
                    value = height, min = 1, step = 1, width = "120px"),
@@ -768,13 +773,16 @@ ksl_commission_modal <- function(rack, ru, height) {
                    choices = KSL_TYPE_CHOICES,
                    selected = "gpu", width = "180px"),
       uiOutput("commission_custom_type"),
+      textInput("commission_base", "Hostname",
+                placeholder = "e.g. comp333", width = "240px"),
       uiOutput("commission_names"),
       uiOutput("commission_result")
     )
   )
 }
 
-ksl_edit_ru_modal <- function(node, rack, ru, height, kind = "server", cluster = "", node_class = "") {
+ksl_edit_ru_modal <- function(node, rack, ru, height, kind = "server", cluster = "", node_class = "",
+                              rack_choices = character(0)) {
   # Map kind+node_class to a single type value for the dropdown
   type_val <- if (nzchar(node_class) && node_class %in% unlist(KSL_TYPE_CHOICES)) {
     node_class
@@ -799,8 +807,9 @@ ksl_edit_ru_modal <- function(node, rack, ru, height, kind = "server", cluster =
     div(class = "ksl-commission",
       textInput("edit_node_name", "Hostname",
                 value = node, width = "240px"),
-      textInput("edit_ru_rack", "Rack",
-                value = rack, placeholder = "e.g. KH00", width = "120px"),
+      selectInput("edit_ru_rack", "Rack",
+                   choices = rack_choices,
+                   selected = rack, width = "180px"),
       numericInput("edit_ru_u", "RU",
                    value = if (ru > 0) ru else 1, min = 1, width = "120px"),
       numericInput("edit_ru_height", "Height (U)",
