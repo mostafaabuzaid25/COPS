@@ -310,3 +310,20 @@ ksl_merge_local_racks <- function(data, local_layout) {
 
   data
 }
+
+#' Data rows of a rack CSV, excluding the header.
+#'
+#' Callers used to iterate `for (ln in (header + 1):length(lines))`.  When the
+#' file holds only a header — the documented fresh-install state — that
+#' expression is `2:1`, which in R counts DOWN and yields `c(2, 1)`.  The body
+#' then read `lines[2]` (NA) and `lines[1]` (the header), so every rewrite of a
+#' header-only file either crashed with "missing value where TRUE/FALSE needed"
+#' or silently appended an NA row plus a duplicate header.  Repeated edits are
+#' what grew racks.csv to thousands of duplicated lines.
+#'
+#' Returns a character vector of data rows, empty when there are none, so
+#' callers can iterate over values instead of computing index ranges.
+ksl_csv_data_rows <- function(lines, header) {
+  if (length(lines) <= header) return(character(0))
+  lines[(header + 1):length(lines)]
+}

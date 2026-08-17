@@ -483,13 +483,13 @@ server <- function(input, output, session) {
     header <- if (length(lines) > 0 && grepl("^rack,ru,device,kind", lines[1])) 1 else 0
     out <- if (header) lines[1] else character(0)
     removed_count <- 0
-    for (ln in (header + 1):length(lines)) {
-      parts <- strsplit(lines[ln], ",")[[1]]
-      if (length(parts) >= 1 && parts[1] == rack_name) {
+    for (line in ksl_csv_data_rows(lines, header)) {
+      parts <- strsplit(line, ",")[[1]]
+      if (length(parts) >= 1 && !is.na(parts[1]) && parts[1] == rack_name) {
         removed_count <- removed_count + 1
         next
       }
-      out <- c(out, lines[ln])
+      out <- c(out, line)
     }
     writeLines(out, rack_file)
     layout_trigger(layout_trigger() + 1)
@@ -700,10 +700,10 @@ server <- function(input, output, session) {
       hdr <- if (header) lines[1] else "rack,ru,device,kind,height,cluster"
       if (!grepl("cluster", hdr)) hdr <- paste0(hdr, ",cluster")
       out <- hdr
-      for (ln in (header + 1):length(lines)) {
-        parts <- strsplit(lines[ln], ",")[[1]]
-        if (length(parts) >= 5 && parts[3] == base) next
-        out <- c(out, lines[ln])
+      for (line in ksl_csv_data_rows(lines, header)) {
+        parts <- strsplit(line, ",")[[1]]
+        if (length(parts) >= 5 && !is.na(parts[3]) && parts[3] == base) next
+        out <- c(out, line)
       }
       out <- c(out, paste(c(rack, ru, base, kind, height, cluster, node_class), collapse = ","))
       writeLines(out, rack_file)
@@ -841,10 +841,9 @@ server <- function(input, output, session) {
     hdr <- if (header) lines[1] else "rack,ru,device,kind,height,cluster"
     if (!grepl("cluster", hdr)) hdr <- paste0(hdr, ",cluster")
     out <- hdr
-    for (ln in (header + 1):length(lines)) {
-      line <- lines[ln]
+    for (line in ksl_csv_data_rows(lines, header)) {
       parts <- strsplit(line, ",")[[1]]
-      if (length(parts) >= 5) {
+      if (length(parts) >= 5 && !is.na(parts[3])) {
         if (parts[3] == old_name || parts[3] == new_name) next
       }
       out <- c(out, line)
@@ -915,10 +914,11 @@ server <- function(input, output, session) {
     lines <- readLines(rack_file)
     header <- if (length(lines) > 0 && grepl("^rack,ru,device,kind,height", lines[1])) 1 else 0
     out <- if (header) lines[1] else character(0)
-    for (ln in (header + 1):length(lines)) {
-      parts <- strsplit(lines[ln], ",")[[1]]
-      if (length(parts) >= 5 && parts[1] == slot$rack && parts[3] == node) next
-      out <- c(out, lines[ln])
+    for (line in ksl_csv_data_rows(lines, header)) {
+      parts <- strsplit(line, ",")[[1]]
+      if (length(parts) >= 5 && !is.na(parts[1]) && !is.na(parts[3]) &&
+          parts[1] == slot$rack && parts[3] == node) next
+      out <- c(out, line)
     }
     writeLines(out, rack_file)
     layout_trigger(layout_trigger() + 1)
@@ -1159,22 +1159,21 @@ server <- function(input, output, session) {
         Type        = ksl_or_dash(n$type),
         Mfr         = ksl_or_dash(n$hardware$manufacturer),
         Model       = ksl_or_dash(n$hardware$model),
-        Rack        = if (is.null(loc$rack)) "\u2014" else loc$rack,
-        RU          = if (is.null(loc$rack_unit)) "\u2014"
-                      else as.character(loc$rack_unit),
+        Rack        = ksl_or_dash(loc$rack),
+        RU          = ksl_or_dash(loc$rack_unit),
         Slurm       = ksl_or_dash(n$slurm$state),
         Health      = ksl_or_dash(n$health$state),
         `CPU %`     = ksl_metric_text(n$os$cpu_pct, 1),
         `Mem %`     = ksl_metric_text(n$os$memory_pct, 1),
-        GPUs        = if (is.null(n$gpu$count)) "\u2014" else as.character(n$gpu$count),
+        GPUs        = ksl_or_dash(n$gpu$count),
         `GPU %`     = if (identical(n$gpu$status, "ok") &&
+                          length(n$gpu$utilization_pct) > 0 &&
                           !is.null(n$gpu$utilization_pct))
-                        sprintf("%.0f", n$gpu$utilization_pct)
+                        sprintf("%.0f", n$gpu$utilization_pct[1])
                       else if (identical(n$gpu$status, "not_applicable")) "CPU NODE"
                       else toupper(gsub("_", " ", ksl_or_dash(n$gpu$status))),
         `Power W`   = ksl_metric_text(n$bmc$power_w, 0),
-        Jobs        = if (is.null(n$slurm$active_jobs)) "\u2014"
-                      else as.character(n$slurm$active_jobs),
+        Jobs        = ksl_or_dash(n$slurm$active_jobs),
         Status      = toupper(gsub("_", " ", ksl_or_dash(n$ssh$status))),
         stringsAsFactors = FALSE, check.names = FALSE)
     })
@@ -1316,6 +1315,7 @@ server <- function(input, output, session) {
   # --- Slurm tab (cluster filter + node table) -----------------------------
 
   observe({
+    config_reload()  # rebuild choices when a cluster is added/renamed/removed
     data <- view_data()
     if (is.null(data)) return()
     # Build cluster choices from actual node data, not just config, so
@@ -2903,11 +2903,16 @@ server <- function(input, output, session) {
 
 #' Text-only metric rendering for data tables.
 ksl_metric_text <- function(m, digits = 1) {
-  if (is.null(m)) return("\u2014")
-  if (!is.list(m)) return(ksl_fmt_num(m, NULL, digits))
-  status <- if (is.null(m$status)) "unknown" else m$status
-  if (status %in% c("ok", "stale") && !is.null(m$value)) {
-    txt <- formatC(m$value, format = "f", digits = digits)
+  # Must ALWAYS return exactly one string.  These values feed data.frame()
+  # columns, and a zero-length return mixes with length-1 columns to produce
+  # "arguments imply differing number of rows: 1, 0".  Guard length, not just
+  # NULL: JSON nulls decode to list()/character(0), which is not NULL.
+  if (is.null(m) || length(m) == 0) return("\u2014")
+  if (!is.list(m)) return(ksl_or_dash(ksl_fmt_num(m[1], NULL, digits)))
+  status <- if (length(m$status) == 0) "unknown" else as.character(m$status)[1]
+  if (status %in% c("ok", "stale") && length(m$value) > 0 &&
+      is.numeric(m$value) && !is.na(m$value[1])) {
+    txt <- formatC(m$value[1], format = "f", digits = digits)
     if (identical(status, "stale")) return(paste0(txt, " (stale)"))
     return(txt)
   }

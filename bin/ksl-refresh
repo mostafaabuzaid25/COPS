@@ -22,32 +22,70 @@ SNAPSHOT_FILE="$CACHE_DIR/snapshot.json"
 MERGE_LOCK="$CACHE_DIR/.merge.lock"
 SSH_OPTS="-o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=30"
 
+log() {
+  echo "$(date -Iseconds) $*"
+}
+
 # Hosts — loaded from clusters.json
 CLUSTERS_FILE="${KSL_CLUSTERS_CONFIG:-/opt/ksl-hpc-ops/config/clusters.json}"
 declare -A SLURM_HOSTS=()
+CLUSTERS_SIG=""
 
-if [ -f "$CLUSTERS_FILE" ]; then
-  while IFS='|' read -r name host; do
-    SLURM_HOSTS["$name"]="$host"
-  done < <(python3 -c "
-import json
-with open('$CLUSTERS_FILE') as f:
-    cfg = json.load(f)
+# Re-read clusters.json into SLURM_HOSTS / OOB_NODE.
+#
+# This MUST run at the top of every cycle, not just at startup.  Operators add
+# clusters through the Config page while this daemon is running; reading the
+# file once at boot meant a daemon that started with an empty config never
+# polled Slurm again until someone restarted the service by hand.  The symptom
+# was hardware telemetry staying fresh (the pdsh collector re-reads the config
+# itself on each invocation) while every node reported "no Slurm state".
+load_clusters() {
+  local parsed
+  parsed=$(python3 -c "
+import json, sys
+try:
+    with open('$CLUSTERS_FILE') as f:
+        cfg = json.load(f)
+except Exception:
+    sys.exit(0)
 for cl in cfg.get('clusters', []):
-    print('%s|%s' % (cl['name'], cl['head_node']))
-" 2>/dev/null)
-  # Extract OOB execution node for scenario 2 (lanplus via jumphost)
-  OOB_NODE=$(python3 -c "
-import json
-with open('$CLUSTERS_FILE') as f:
-    cfg = json.load(f)
-print(cfg.get('ipmi', {}).get('oob_execution_node', ''))
-" 2>/dev/null)
-fi
+    name = cl.get('name')
+    head = cl.get('head_node')
+    if name and head:
+        print('C|%s|%s' % (name, head))
+print('O|%s' % (cfg.get('ipmi', {}).get('oob_execution_node') or ''))
+" 2>/dev/null) || parsed=""
+
+  # Only rebuild when the config actually changed, so we do not log churn.
+  local sig
+  sig=$(printf '%s' "$parsed" | md5sum | cut -d' ' -f1)
+  [ "$sig" = "$CLUSTERS_SIG" ] && return 0
+
+  local had_clusters=${#SLURM_HOSTS[@]}
+  SLURM_HOSTS=()
+  OOB_NODE=""
+  while IFS='|' read -r tag a b; do
+    case "$tag" in
+      C) SLURM_HOSTS["$a"]="$b" ;;
+      O) OOB_NODE="$a" ;;
+    esac
+  done <<< "$parsed"
+
+  if [ -n "$CLUSTERS_SIG" ]; then
+    log "[config] reloaded: ${#SLURM_HOSTS[@]} cluster(s): ${!SLURM_HOSTS[*]}"
+  fi
+  CLUSTERS_SIG="$sig"
+
+  if [ ${#SLURM_HOSTS[@]} -eq 0 ] && [ "$had_clusters" -gt 0 ]; then
+    log "[config] all clusters removed — Slurm polling paused"
+  fi
+}
+
+load_clusters
 
 if [ ${#SLURM_HOSTS[@]} -eq 0 ]; then
   echo "$(date -Iseconds) [warn] No clusters configured in $CLUSTERS_FILE — nothing to poll."
-  echo "$(date -Iseconds) [warn] Add clusters via the Config page in the web UI."
+  echo "$(date -Iseconds) [warn] Clusters added via the Config page are picked up automatically."
 fi
 
 AGENT_BASE="/opt/ksl-hpc-api/agents"
@@ -56,10 +94,6 @@ SLURM_AGENT="$AGENT_BASE/slurm/slurm_agent.py"
 REMOTE_COLLECTION="/var/cache/ksl-hpc-ops/collection"
 
 mkdir -p "$COLLECTION_DIR"
-
-log() {
-  echo "$(date -Iseconds) $*"
-}
 
 # --- Sync helpers -------------------------------------------------------------
 
@@ -139,6 +173,7 @@ cleanup_stale_nodes() {
 # --- Fast loop: Slurm only ----------------------------------------------------
 
 run_fast_cycle() {
+  load_clusters
   local pids=()
   for cluster in "${!SLURM_HOSTS[@]}"; do
     local host="${SLURM_HOSTS[$cluster]}"
@@ -163,6 +198,7 @@ run_fast_cycle() {
 # --- Slow loop: pdsh IPMI + Slurm ---------------------------------------------
 
 run_slow_cycle() {
+  load_clusters
   # IPMI collection — two paths depending on config:
   #   Scenario 2/3: pdsh in-band via Slurm head nodes (default, faster)
   #   Scenario 1/2: OOB lanplus via jumphost (if KSL_OOB_COLLECT=1)
