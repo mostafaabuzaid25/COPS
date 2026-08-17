@@ -1338,7 +1338,9 @@ server <- function(input, output, session) {
       dn <- display_map[c]
       if (is.na(dn) || !nzchar(dn)) c else dn
     })
-    choices <- c("All clusters" = "all", setNames(all_clusters, display_names))
+    # Use display names as both labels AND values so the dropdown,
+    # filter, and color coding all key on the display name.
+    choices <- c("All clusters" = "all", setNames(display_names, display_names))
     current <- input$slurm_cluster_filter
     if (is.null(current) || !(current %in% choices)) current <- "all"
     updateSelectInput(session, "slurm_cluster_filter", choices = choices,
@@ -1352,7 +1354,11 @@ server <- function(input, output, session) {
     if (is.null(selected)) selected <- "all"
     rows <- lapply(data$nodes, function(n) {
       cluster <- n$cluster
-      if (!identical(selected, "all") && !identical(cluster, selected)) return(NULL)
+      # Compare against display name since dropdown values are display names
+      cluster_disp <- ksl_cluster_display(cluster)
+      if (!identical(selected, "all") &&
+          !identical(cluster, selected) &&
+          !identical(cluster_disp, selected)) return(NULL)
       sl <- n$slurm
       data.frame(
         Node      = ksl_or_dash(n$node),
@@ -2235,6 +2241,8 @@ server <- function(input, output, session) {
         next
       }
       if (is.na(height) || height < 1) height <- 1
+      # Normalize cluster name to display name
+      cluster <- if (nzchar(cluster)) ksl_cluster_display(cluster) else ""
       # Determine kind from type field or hostname pattern
       kind <- "server"
       if (nzchar(dev_type)) {
