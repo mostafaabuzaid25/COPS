@@ -36,6 +36,13 @@ with open('$CLUSTERS_FILE') as f:
 for cl in cfg.get('clusters', []):
     print('%s|%s' % (cl['name'], cl['head_node']))
 " 2>/dev/null)
+  # Extract OOB execution node for scenario 2 (lanplus via jumphost)
+  OOB_NODE=$(python3 -c "
+import json
+with open('$CLUSTERS_FILE') as f:
+    cfg = json.load(f)
+print(cfg.get('ipmi', {}).get('oob_execution_node', ''))
+" 2>/dev/null)
 fi
 
 if [ ${#SLURM_HOSTS[@]} -eq 0 ]; then
@@ -156,10 +163,20 @@ run_fast_cycle() {
 # --- Slow loop: pdsh IPMI + Slurm ---------------------------------------------
 
 run_slow_cycle() {
-  # pdsh IPMI collection (runs on kslpower, SSHes to head nodes)
-  log "[pdsh] collecting IPMI via pdsh..."
-  python3 "$PDSH_COLLECTOR" --collection-dir "$COLLECTION_DIR" 2>&1 | tail -3
-  log "[pdsh] done"
+  # IPMI collection — two paths depending on config:
+  #   Scenario 2/3: pdsh in-band via Slurm head nodes (default, faster)
+  #   Scenario 1/2: OOB lanplus via jumphost (if KSL_OOB_COLLECT=1)
+  oob_collect="${KSL_OOB_COLLECT:-0}"
+  if [ "$oob_collect" = "1" ] && [ -n "${OOB_NODE:-}" ] && [ "$OOB_NODE" != "local" ]; then
+    log "[oob] collecting IPMI via lanplus on $OOB_NODE..."
+    OOB_NODE="$OOB_NODE" python3 "$AGENT_BASE/ipmi/collect_all.py" \
+      --collection-dir "$COLLECTION_DIR" 2>&1 | tail -3
+    log "[oob] done"
+  else
+    log "[pdsh] collecting IPMI via pdsh..."
+    python3 "$PDSH_COLLECTOR" --collection-dir "$COLLECTION_DIR" 2>&1 | tail -3
+    log "[pdsh] done"
+  fi
 
   # Also collect Slurm (fast, ensures fresh state alongside IPMI)
   local pids=()

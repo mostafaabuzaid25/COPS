@@ -8,9 +8,16 @@
 #     receives already-normalized objects.
 #   * Shiny NEVER runs scontrol / pdsh / ipmitool itself, and is never the
 #     privileged execution engine (rule 56.10).
-#   * Today the transport is SSH to hpcmaster1 invoking bin/ksl-collect.
-#     In Phase 6 the transport becomes HTTPS to FastAPI. Only the private
-#     ksl_transport_* functions below change; every caller stays identical.
+#   * The collector runs locally on kslpower and dispatches to cluster head
+#     nodes and/or the OOB management node as configured.
+#
+# Three deployment scenarios:
+#   1. App host has direct IPMI subnet access — oob_execution_node is empty
+#      or "local"; ipmitool runs directly on kslpower.
+#   2. Management node (hpcmgmt1) as jumphost — oob_execution_node is set;
+#      ipmitool lanplus runs via SSH to the jumphost.
+#   3. Slurm head node with in-band pdsh — pdsh runs ipmitool on compute
+#      nodes via the head node; OOB node is only for power/console.
 #
 # Security notes:
 #   * Commands are built as argument VECTORS for system2(), never as shell
@@ -37,13 +44,10 @@ KSL_CONFIG <- list(
 ksl_load_clusters <- function() {
   path <- KSL_CONFIG$clusters_file
   defaults <- list(
-    clusters = list(
-      list(name = "pioneer", public_name = "Pioneer", head_node = "hpcmaster1"),
-      list(name = "markov2", public_name = "Markov2", head_node = "markov01")
-    ),
+    clusters = list(),
     ipmi = list(
-      collector_host = "hpcmgmt1",
-      oob_execution_node = "hpcmgmt1",
+      collector_host = "",
+      oob_execution_node = "",
       creds_file = "/etc/ksl-hpc/bmc_creds.json",
       interface = "lanplus",
       fallback_inband = TRUE,
@@ -80,7 +84,7 @@ KSL_CLUSTER_DISPLAY <- setNames(
   sapply(KSL_CLUSTERS_CFG$clusters, function(c) c$name)
 )
 KSL_OOB_NODE <- if (!is.null(KSL_CLUSTERS_CFG$ipmi$oob_execution_node))
-  KSL_CLUSTERS_CFG$ipmi$oob_execution_node else "hpcmgmt1"
+  KSL_CLUSTERS_CFG$ipmi$oob_execution_node else ""
 
 #' Resolve a cluster's internal name to its display name.
 #' Falls back to the raw name if not configured.
@@ -111,7 +115,7 @@ ksl_save_clusters <- function(cfg) {
     sapply(KSL_CLUSTERS_CFG$clusters, function(c) c$name)
   )
   KSL_OOB_NODE <<- if (!is.null(KSL_CLUSTERS_CFG$ipmi$oob_execution_node))
-    KSL_CLUSTERS_CFG$ipmi$oob_execution_node else "hpcmgmt1"
+    KSL_CLUSTERS_CFG$ipmi$oob_execution_node else ""
   TRUE
 }
 
@@ -141,10 +145,13 @@ ksl_valid_jobid <- function(jobid) {
 
 # --- IPMI power control (single-node) ---------------------------------------
 #
-# Runs on the OOB management host (hpcmgmt1) via ipmitool lanplus.  Only
-# whitelisted chassis power subcommands are accepted, and the node name is
-# validated before it reaches the remote host.  This is intentionally narrow:
-# it is not a generic shell.
+# Runs ipmitool lanplus to a single BMC. The execution path depends on config:
+#   Scenario 1: oob_execution_node is empty/"local" → run ipmitool directly
+#   Scenario 2: oob_execution_node is a jumphost → SSH to it, run ipmitool there
+#   Scenario 3: in-band pdsh (handled by the collector, not here)
+# Only whitelisted chassis power subcommands are accepted, and the node name
+# is validated before it reaches the remote host.  This is intentionally
+# narrow: it is not a generic shell.
 
 KSL_POWER_COMMANDS <- c("on" = "Power on", "off" = "Power off",
                         "reset" = "Hard reset", "stat" = "Refresh state",
@@ -262,9 +269,12 @@ ksl_ipmi_power <- function(node, cmd) {
                                  cmd, node, st_label)))
   }
 
-  # Use native ipmitool via hpcmgmt1 instead of xCAT rpower.
-  # BMC credentials are stored in /etc/ksl-hpc/bmc_creds.json on hpcmgmt1.
-  host <- KSL_CONFIG$xcat_host
+  # Determine the OOB execution path:
+  #   Scenario 1: KSL_OOB_NODE is empty or "local" → run ipmitool directly
+  #   Scenario 2: KSL_OOB_NODE is a jumphost (e.g. hpcmgmt1) → SSH to it
+  #   Scenario 3: in-band pdsh (handled by the collector, not here)
+  oob_node <- KSL_OOB_NODE
+  is_local <- !nzchar(oob_node) || oob_node == "local" || oob_node == "localhost"
   timeout <- KSL_CONFIG$ssh_timeout
 
   # Map power commands to ipmitool chassis power commands
@@ -276,28 +286,37 @@ ksl_ipmi_power <- function(node, cmd) {
     "cycle"  = "cycle",
     cmd)
 
-  # Read BMC IP from the bmc_map file, then run ipmitool on hpcmgmt1.
+  # Read BMC IP from the bmc_map file, then run ipmitool.
   #
-  # Two things matter here:
-  #  1. bmc_map.txt is keyed by LEGACY names (comp349), while the snapshot and
-  #     this function's caller use Slurm names (compt349).  Looking up the
-  #     Slurm name finds nothing and every power action fails.
-  #  2. The password is exported as IPMI_PASSWORD and passed with -E rather
-  #     than -P, because -P puts the secret in the process list where any
-  #     local user can read it with `ps`.
+  # bmc_map.txt is keyed by LEGACY names (comp349), while the snapshot and
+  # this function's caller use Slurm names (compt349).  Looking up the
+  # Slurm name finds nothing and every power action fails.
+  # The password is exported as IPMI_PASSWORD and passed with -E rather
+  # than -P, because -P puts the secret in the process list where any
+  # local user can read it with `ps`.
   bmc_key <- ksl_legacy_name(node)
+  creds_file <- KSL_CLUSTERS_CFG$ipmi$creds_file
+  if (!nzchar(creds_file)) creds_file <- "/etc/ksl-hpc/bmc_creds.json"
+
   remote <- paste0(
-    "IPMI_PASSWORD=$(python3 -c \"import json;print(json.load(open('/etc/ksl-hpc/bmc_creds.json'))['password'])\") && export IPMI_PASSWORD && ",
-    "USER=$(python3 -c \"import json;print(json.load(open('/etc/ksl-hpc/bmc_creds.json'))['username'])\") && ",
+    "IPMI_PASSWORD=$(python3 -c \"import json;print(json.load(open('%s'))['password'])\") && export IPMI_PASSWORD && ",
+    "USER=$(python3 -c \"import json;print(json.load(open('%s'))['username'])\") && ",
     "BMC=$(grep '^%s:' /opt/ksl-hpc-ops/config/bmc_map.txt | cut -d: -f2) && ",
     "if [ -z \"$BMC\" ]; then echo 'BMC IP not found for %s'; exit 1; fi && ",
     "ipmitool -I lanplus -H \"$BMC\" -U \"$USER\" -E -N 10 -R 2 chassis power %s 2>&1")
-  remote <- sprintf(remote, bmc_key, bmc_key, ipmi_cmd)
+  remote <- sprintf(remote, creds_file, creds_file, bmc_key, bmc_key, ipmi_cmd)
 
-  raw <- system2("ssh", c("-o", "BatchMode=yes",
-                          "-o", "ConnectTimeout=10",
-                          host, remote),
-                 stdout = TRUE, stderr = TRUE, wait = TRUE, timeout = timeout)
+  if (is_local) {
+    # Scenario 1: run ipmitool locally on this host
+    raw <- system2("bash", c("-c", remote),
+                   stdout = TRUE, stderr = TRUE, wait = TRUE, timeout = timeout)
+  } else {
+    # Scenario 2: SSH to jumphost (e.g. hpcmgmt1) and run ipmitool there
+    raw <- system2("ssh", c("-o", "BatchMode=yes",
+                            "-o", "ConnectTimeout=10",
+                            oob_node, remote),
+                   stdout = TRUE, stderr = TRUE, wait = TRUE, timeout = timeout)
+  }
   list(ok = TRUE, command = paste("ipmitool power", cmd, node),
        output = paste(raw, collapse = "\n"))
 }
