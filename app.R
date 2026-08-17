@@ -1768,11 +1768,12 @@ server <- function(input, output, session) {
       size = "s",
       easyClose = TRUE,
       tagList(
+        textInput("cfg_cluster_public", "Display name",
+                  placeholder = "e.g. Pioneer", width = "240px"),
         textInput("cfg_cluster_head", "Head node hostname",
                   placeholder = "e.g. hpcmaster1", width = "240px"),
         div(class = "ksl-muted",
-            "The app will connect to the head node via SSH and automatically discover the cluster name. ",
-            "The discovered name is used as the initial display name — you can change it later with Edit.")
+            "The app will connect to the head node via SSH and automatically discover the cluster name.")
       ),
       footer = tagList(
         modalButton("Cancel"),
@@ -1782,7 +1783,12 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$cfg_cluster_save, {
+    public <- trimws(input$cfg_cluster_public)
     head <- tolower(trimws(input$cfg_cluster_head))
+    if (!nzchar(public)) {
+      showNotification("Display name is required", type = "error")
+      return()
+    }
     if (!nzchar(head)) {
       showNotification("Head node hostname is required", type = "error")
       return()
@@ -1795,17 +1801,23 @@ server <- function(input, output, session) {
        'scontrol show config 2>/dev/null | grep -i \"^ClusterName\" | awk \"{print \\$3}\"' 2>/dev/null",
       head
     )
-    name <- trimws(system(discover_cmd, intern = TRUE, ignore.stderr = TRUE))
+    name <- tryCatch(
+      trimws(system(discover_cmd, intern = TRUE, ignore.stderr = TRUE)),
+      error = function(e) character(0)
+    )
     # Fallback: parse slurm.conf directly
-    if (is.null(name) || length(name) == 0 || !nzchar(name)) {
+    if (is.null(name) || length(name) == 0 || !nzchar(name[1])) {
       fallback_cmd <- sprintf(
         "ssh -o BatchMode=yes -o ConnectTimeout=10 %s \
          'grep -rm1 \"^ClusterName\" /etc/slurm/slurm.conf /etc/slurm/slurm.conf.d/ 2>/dev/null | head -1 | cut -d= -f2 | tr -d \"[:space:]\"' 2>/dev/null",
         head
       )
-      name <- trimws(system(fallback_cmd, intern = TRUE, ignore.stderr = TRUE))
+      name <- tryCatch(
+        trimws(system(fallback_cmd, intern = TRUE, ignore.stderr = TRUE)),
+        error = function(e) character(0)
+      )
     }
-    if (is.null(name) || length(name) == 0 || !nzchar(name)) {
+    if (is.null(name) || length(name) == 0 || !nzchar(name[1])) {
       showNotification(sprintf("Could not identify cluster name from %s. Check SSH connectivity.", head),
                        type = "error", duration = 5)
       return()
@@ -1817,18 +1829,17 @@ server <- function(input, output, session) {
       showNotification(sprintf("Cluster '%s' already configured", name), type = "error")
       return()
     }
-    # Use discovered name as both internal name and initial display name
     cfg$clusters <- c(cfg$clusters, list(list(
       name = name,
-      public_name = name,
+      public_name = public,
       head_node = head,
       slurm_partitions = list()
     )))
     ksl_save_clusters(cfg)
     removeModal()
     config_reload(config_reload() + 1)
-    showNotification(sprintf("Discovered and added cluster '%s' (head: %s) — click Initiate to start polling.",
-                             name, head),
+    showNotification(sprintf("Added cluster '%s' (display: %s, head: %s) — click Initiate to start polling.",
+                             name, public, head),
                      type = "message", duration = 5)
   })
 
@@ -1926,7 +1937,28 @@ server <- function(input, output, session) {
     ksl_save_clusters(cfg)
     removeModal()
     config_reload(config_reload() + 1)
-    showNotification(sprintf("Removed cluster '%s'", cl_name),
+    # Clean up cached Slurm data for this cluster so it disappears immediately
+    collection_dir <- "/var/cache/ksl-hpc-ops/collection"
+    tryCatch({
+      unlink(file.path(collection_dir, "cluster", paste0(cl_name, ".json")))
+      # Remove node files belonging to this cluster
+      node_dir <- file.path(collection_dir, "slurm_nodes")
+      if (dir.exists(node_dir)) {
+        node_files <- list.files(node_dir, pattern = "\\.json$", full.names = TRUE)
+        for (nf in node_files) {
+          tryCatch({
+            content <- jsonlite::fromJSON(readLines(nf, warn = FALSE),
+                                          simplifyVector = FALSE)
+            if (!is.null(content$cluster) && identical(content$cluster, cl_name)) {
+              unlink(nf)
+            }
+          }, error = function(e) NULL)
+        }
+      }
+    }, error = function(e) NULL)
+    # Re-merge so the snapshot reflects the removal
+    tryCatch(ksl_cache_refresh_now(), error = function(e) NULL)
+    showNotification(sprintf("Removed cluster '%s' — Slurm data cleaned up.", cl_name),
                      type = "message", duration = 3)
   })
 
