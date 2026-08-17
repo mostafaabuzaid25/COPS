@@ -74,8 +74,21 @@ KSL_CLUSTER_NAMES <- setNames(
   sapply(KSL_CLUSTERS_CFG$clusters, function(c) c$name),
   sapply(KSL_CLUSTERS_CFG$clusters, function(c) c$public_name)
 )
+# Reverse map: internal name -> display name
+KSL_CLUSTER_DISPLAY <- setNames(
+  sapply(KSL_CLUSTERS_CFG$clusters, function(c) c$public_name),
+  sapply(KSL_CLUSTERS_CFG$clusters, function(c) c$name)
+)
 KSL_OOB_NODE <- if (!is.null(KSL_CLUSTERS_CFG$ipmi$oob_execution_node))
   KSL_CLUSTERS_CFG$ipmi$oob_execution_node else "drac-node001"
+
+#' Resolve a cluster's internal name to its display name.
+#' Falls back to the raw name if not configured.
+ksl_cluster_display <- function(name) {
+  if (is.null(name) || !nzchar(name)) return("")
+  d <- KSL_CLUSTER_DISPLAY[name]
+  if (is.na(d) || !nzchar(d)) name else d
+}
 
 # Save cluster configuration back to the JSON file.
 ksl_save_clusters <- function(cfg) {
@@ -92,6 +105,10 @@ ksl_save_clusters <- function(cfg) {
   KSL_CLUSTER_NAMES <<- setNames(
     sapply(KSL_CLUSTERS_CFG$clusters, function(c) c$name),
     sapply(KSL_CLUSTERS_CFG$clusters, function(c) c$public_name)
+  )
+  KSL_CLUSTER_DISPLAY <<- setNames(
+    sapply(KSL_CLUSTERS_CFG$clusters, function(c) c$public_name),
+    sapply(KSL_CLUSTERS_CFG$clusters, function(c) c$name)
   )
   KSL_OOB_NODE <<- if (!is.null(KSL_CLUSTERS_CFG$ipmi$oob_execution_node))
     KSL_CLUSTERS_CFG$ipmi$oob_execution_node else "drac-node001"
