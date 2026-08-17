@@ -439,6 +439,12 @@ body {
   color: var(--ksl-text);
 }
 .ksl-table tbody tr:hover { background: #1c2230; }
+.ksl-table .btn-xs {
+  font-size: 10px !important;
+  padding: 3px 10px !important;
+  margin: 2px;
+}
+.ksl-table td:last-child { white-space: nowrap; }
 .ksl-joblink { color: var(--ksl-accent); text-decoration: none; font-weight: 600; }
 .ksl-joblink:hover { text-decoration: underline; }
 .ksl-jobname { font-family: inherit; color: var(--ksl-text-dim); }
