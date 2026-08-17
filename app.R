@@ -1763,19 +1763,6 @@ server <- function(input, output, session) {
   # --- Config: add/edit cluster ---------------------------------------------
 
   observeEvent(input$cfg_add_cluster, {
-    data <- view_data()
-    discovered <- character(0)
-    if (!is.null(data)) {
-      discovered <- sort(unique(vapply(data$nodes, function(n) {
-        cl <- n$cluster
-        if (is.null(cl) || !is.character(cl)) "" else cl[1]
-      }, character(1))))
-      discovered <- discovered[nzchar(discovered)]
-    }
-    cfg <- ksl_load_clusters()
-    configured_names <- vapply(cfg$clusters, function(c) c$name, character(1))
-    available <- setdiff(discovered, configured_names)
-
     showModal(modalDialog(
       title = "Add Cluster",
       size = "s",
@@ -1786,19 +1773,13 @@ server <- function(input, output, session) {
         textInput("cfg_cluster_head", "Head node hostname",
                   placeholder = "e.g. hpcmaster1", width = "240px"),
         div(class = "ksl-muted",
-            if (length(available) > 0)
-              sprintf("Cluster name will be auto-identified from polling: %s",
-                      paste(available, collapse = ", "))
-            else
-              "Cluster name will be auto-identified from polling data on Initiate.")
+            "The cluster name will be auto-identified by connecting to the head node via SSH.")
       ),
       footer = tagList(
         modalButton("Cancel"),
         actionButton("cfg_cluster_save", "Save", class = "btn btn-success")
       )
     ))
-    # Store available names for the save handler
-    session$userData$cfg_available_clusters <- available
   })
 
   observeEvent(input$cfg_cluster_save, {
@@ -1812,16 +1793,31 @@ server <- function(input, output, session) {
       showNotification("Head node hostname is required", type = "error")
       return()
     }
-    available <- session$userData$cfg_available_clusters
-    if (is.null(available) || length(available) == 0) {
-      showNotification("No unconfigured clusters discovered. Click Initiate to poll for data.", type = "error")
+    # SSH to head node and discover the cluster name from Slurm
+    discover_cmd <- sprintf(
+      "ssh -o BatchMode=yes -o ConnectTimeout=10 %s \
+       'scontrol show config 2>/dev/null | grep -i \"^ClusterName\" | awk \"{print \\$3}\"' 2>/dev/null",
+      head
+    )
+    name <- trimws(system(discover_cmd, intern = TRUE, ignore.stderr = TRUE))
+    # Fallback: parse slurm.conf directly
+    if (is.null(name) || length(name) == 0 || !nzchar(name)) {
+      fallback_cmd <- sprintf(
+        "ssh -o BatchMode=yes -o ConnectTimeout=10 %s \
+         'grep -rm1 \"^ClusterName\" /etc/slurm/slurm.conf /etc/slurm/slurm.conf.d/ 2>/dev/null | head -1 | cut -d= -f2 | tr -d \"[:space:]\"' 2>/dev/null",
+        head
+      )
+      name <- trimws(system(fallback_cmd, intern = TRUE, ignore.stderr = TRUE))
+    }
+    if (is.null(name) || length(name) == 0 || !nzchar(name)) {
+      showNotification(sprintf("Could not identify cluster name from %s. Check SSH connectivity.", head),
+                       type = "error", duration = 5)
       return()
     }
-    # Auto-identify: use the first available discovered cluster name
-    name <- available[1]
+    name <- name[1]
     cfg <- ksl_load_clusters()
     existing <- sapply(cfg$clusters, function(c) c$name)
-    if (name %in% existing) {
+    if (length(existing) > 0 && name %in% existing) {
       showNotification(sprintf("Cluster '%s' already configured", name), type = "error")
       return()
     }
@@ -1834,9 +1830,9 @@ server <- function(input, output, session) {
     ksl_save_clusters(cfg)
     removeModal()
     config_reload(config_reload() + 1)
-    showNotification(sprintf("Added cluster '%s' (display: %s, head: %s)",
+    showNotification(sprintf("Added cluster '%s' (display: %s, head: %s) — click Initiate to start polling.",
                              name, public, head),
-                     type = "message", duration = 3)
+                     type = "message", duration = 5)
   })
 
   # Edit cluster (per-cluster edit buttons)
