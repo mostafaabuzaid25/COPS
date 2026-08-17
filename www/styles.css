@@ -306,6 +306,13 @@ body {
   margin-left: auto; font-family: var(--ksl-mono); font-size: 9px;
   opacity: 0.85; white-space: nowrap;
 }
+.ksl-slot-cluster {
+  font-family: var(--ksl-mono); font-size: 8px; font-weight: 600;
+  text-transform: uppercase; letter-spacing: 0.5px;
+  color: var(--ksl-accent); opacity: 0.75;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.ksl-rack-grid .ksl-slot-cluster { display: none; }
 
 /* Unavailable data: muted fill AND hatching AND text, never a fake value */
 .ksl-slot-nodata {

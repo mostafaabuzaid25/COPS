@@ -192,6 +192,59 @@ ksl_legacy_name <- function(node) {
   paste0(m[2], m[3])
 }
 
+#' Compress a list of node names into ranges, e.g.
+#'   c("comp001","comp002",...,"comp022") -> "comp[001-22]"
+#'   c("gpu025","gpu026") -> "gpu[025-26]"
+#'   c("smp10") -> "smp10"
+#' Groups by prefix, then compresses consecutive numbers.
+ksl_compress_ranges <- function(nodes) {
+  if (is.null(nodes) || length(nodes) == 0) return(character(0))
+  nodes <- sort(unique(nodes))
+  # Split into prefix + number
+  parsed <- lapply(nodes, function(n) {
+    m <- regmatches(n, regexec("^([a-zA-Z]+)([0-9]+)$", n, perl = TRUE))[[1]]
+    if (length(m) == 3) list(prefix = m[2], num = as.integer(m[3]), pad = nchar(m[3]))
+    else list(prefix = n, num = NA, pad = 0)
+  })
+  # Group by prefix
+  prefixes <- sapply(parsed, function(p) p$prefix)
+  groups <- split(seq_along(nodes), prefixes)
+  result <- character(0)
+  for (prefix in names(groups)) {
+    idx <- groups[[prefix]]
+    nums <- sapply(parsed[idx], function(p) p$num)
+    pads <- sapply(parsed[idx], function(p) p$pad)
+    if (any(is.na(nums))) {
+      # Non-numeric names — output as-is
+      result <- c(result, nodes[idx])
+      next
+    }
+    # Find consecutive runs
+    runs <- list()
+    run_start <- 1
+    for (i in 2:length(nums)) {
+      if (nums[i] != nums[i-1] + 1) {
+        runs <- c(runs, list(list(start = nums[run_start], end = nums[i-1],
+                                   pad = pads[run_start])))
+        run_start <- i
+      }
+    }
+    runs <- c(runs, list(list(start = nums[run_start], end = nums[length(nums)],
+                               pad = pads[run_start])))
+    for (r in runs) {
+      pad <- r$pad
+      if (r$start == r$end) {
+        result <- c(result, sprintf("%s%0*d", prefix, pad, r$start))
+      } else {
+        s_str <- sprintf("%0*d", pad, r$start)
+        e_str <- sprintf("%d", r$end)
+        result <- c(result, sprintf("%s[%s-%s]", prefix, s_str, e_str))
+      }
+    }
+  }
+  result
+}
+
 #' Resolve any name form to the key actually present in the snapshot.
 #' Returns NULL when neither form exists, so callers can report honestly
 #' instead of rendering an empty node.

@@ -759,6 +759,7 @@ ksl_rack_choices <- function(layout) {
 }
 
 ksl_commission_modal <- function(rack, ru, height, rack_choices = character(0)) {
+  cluster_opts <- unique(c("unassigned", KSL_CLUSTER_NAMES))
   tagList(
     div(class = "ksl-commission",
       selectInput("commission_rack", "Rack",
@@ -768,8 +769,8 @@ ksl_commission_modal <- function(rack, ru, height, rack_choices = character(0)) 
       numericInput("commission_height", "Height (U)",
                    value = height, min = 1, step = 1, width = "120px"),
       selectInput("commission_cluster", "Cluster",
-                   choices = KSL_CLUSTER_NAMES,
-                   selected = KSL_CLUSTER_NAMES[1], width = "180px"),
+                   choices = cluster_opts,
+                   selected = "unassigned", width = "180px"),
       selectInput("commission_type", "Type",
                    choices = KSL_TYPE_CHOICES,
                    selected = "gpu", width = "180px"),
@@ -804,6 +805,9 @@ ksl_edit_ru_modal <- function(node, rack, ru, height, kind = "server", cluster =
   } else {
     "gpu"
   }
+  # Cluster options: always include "unassigned" + configured clusters
+  cluster_opts <- c("unassigned", KSL_CLUSTER_NAMES)
+  cluster_opts <- unique(cluster_opts)
   tagList(
     div(class = "ksl-commission",
       textInput("edit_node_name", "Hostname",
@@ -816,8 +820,8 @@ ksl_edit_ru_modal <- function(node, rack, ru, height, kind = "server", cluster =
       numericInput("edit_ru_height", "Height (U)",
                    value = height, min = 1, step = 1, width = "120px"),
       selectInput("edit_ru_cluster", "Cluster",
-                   choices = KSL_CLUSTER_NAMES,
-                   selected = if (nzchar(cluster)) cluster else KSL_CLUSTER_NAMES[1],
+                   choices = cluster_opts,
+                   selected = if (nzchar(cluster)) cluster else "unassigned",
                    width = "180px"),
       selectInput("edit_ru_type", "Type",
                    choices = KSL_TYPE_CHOICES,

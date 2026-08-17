@@ -258,6 +258,8 @@ ksl_render_slot <- function(slot, nodes, mode, rack_name = "") {
   if (!isTRUE(slot$is_server)) {
     kindclass <- paste0("ksl-slot-", slot$kind)
     device_name <- if (!is.null(slot$device) && is.character(slot$device) && length(slot$device) == 1) slot$device else ""
+    cluster_tag <- if (!is.null(slot$cluster) && nzchar(slot$cluster) && slot$cluster != "unassigned")
+      div(class = "ksl-slot-cluster", slot$cluster) else NULL
     return(div(class = "ksl-ru",
       div(class = "ksl-ru-label", ru_labels),
       div(class = paste("ksl-slot ksl-slot-infra", kindclass), style = style,
@@ -265,7 +267,8 @@ ksl_render_slot <- function(slot, nodes, mode, rack_name = "") {
           sprintf("Shiny.setInputValue('node_click', '%s', {priority:'event'});",
                   ksl_js_string(device_name)) else NULL,
         div(class = "ksl-slot-name", slot$device),
-        div(class = "ksl-slot-kind", toupper(slot$kind))
+        div(class = "ksl-slot-kind", toupper(slot$kind)),
+        cluster_tag
       )
     ))
   }
@@ -288,6 +291,8 @@ ksl_render_slot <- function(slot, nodes, mode, rack_name = "") {
   if (is.null(node))            classes <- c(classes, "ksl-slot-unknown")
 
   subtitle <- ksl_slot_subtitle(node, mode)
+  cluster_tag <- if (!is.null(slot$cluster) && nzchar(slot$cluster) && slot$cluster != "unassigned")
+    div(class = "ksl-slot-cluster", slot$cluster) else NULL
 
   div(class = "ksl-ru",
     div(class = "ksl-ru-label", ru_labels),
@@ -299,7 +304,8 @@ ksl_render_slot <- function(slot, nodes, mode, rack_name = "") {
                         ksl_js_string(device_name)),
       div(class = "ksl-slot-name", device_name),
       div(class = "ksl-slot-value", look$text),
-      if (nzchar(subtitle)) div(class = "ksl-slot-sub", subtitle) else NULL
+      if (nzchar(subtitle)) div(class = "ksl-slot-sub", subtitle) else NULL,
+      cluster_tag
     )
   )
 }

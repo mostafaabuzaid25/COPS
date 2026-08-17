@@ -756,8 +756,8 @@ server <- function(input, output, session) {
       ))
       updateTextInput(session, "edit_node_name", value = node)
       updateSelectInput(session, "edit_ru_cluster",
-                        choices = KSL_CLUSTER_NAMES,
-                        selected = KSL_CLUSTER_NAMES[1])
+                        choices = unique(c("unassigned", KSL_CLUSTER_NAMES)),
+                        selected = "unassigned")
       updateSelectInput(session, "edit_ru_rack",
                         choices = rack_opts, selected = rack_opts[1])
       updateNumericInput(session, "edit_ru_u", value = 1)
@@ -777,8 +777,8 @@ server <- function(input, output, session) {
       ))
       updateTextInput(session, "edit_node_name", value = node)
       updateSelectInput(session, "edit_ru_cluster",
-                        choices = KSL_CLUSTER_NAMES,
-                        selected = if (nzchar(slot$cluster)) slot$cluster else KSL_CLUSTER_NAMES[1])
+                        choices = unique(c("unassigned", KSL_CLUSTER_NAMES)),
+                        selected = if (nzchar(slot$cluster)) slot$cluster else "unassigned")
       updateSelectInput(session, "edit_ru_rack",
                         choices = rack_opts, selected = slot$rack)
       updateNumericInput(session, "edit_ru_u", value = slot$ru)
@@ -2529,6 +2529,7 @@ server <- function(input, output, session) {
 
     # Remote script: tries primary password then fallback,
     # runs ipmitool in parallel (xargs -P 100), outputs "node|ip|OK|detail"
+    # Pulls: chassis power status + SDR temperature + SEL count
     # Simple pattern: ssh hpcmgmt1 'ipmitool ...' — same as command line.
     # timeout 5 per attempt, -P 100 parallel → ~510 nodes in ~30-40s
     remote_script <- paste0(
@@ -2536,12 +2537,20 @@ server <- function(input, output, session) {
       'PW2="DArla0cm"; ',
       'USER="', pw_user, '"; ',
       'test_one() { ',
-      '  local name="$1" ip="$2" out; ',
+      '  local name="$1" ip="$2" out pw temp sel; ',
+      '  # Try primary password ',
       '  out=$(timeout 5 ipmitool -I lanplus -H "$ip" -U "$USER" -P "$PW1" chassis power status 2>&1); ',
-      '  if echo "$out" | grep -q "Chassis Power is"; then echo "$name|$ip|OK|$out"; return; fi; ',
-      '  out=$(timeout 5 ipmitool -I lanplus -H "$ip" -U "$USER" -P "$PW2" chassis power status 2>&1); ',
-      '  if echo "$out" | grep -q "Chassis Power is"; then echo "$name|$ip|OK|$out"; return; fi; ',
-      '  echo "$name|$ip|FAIL|$(echo $out | head -c 120)"; ',
+      '  if ! echo "$out" | grep -q "Chassis Power is"; then ',
+      '    out=$(timeout 5 ipmitool -I lanplus -H "$ip" -U "$USER" -P "$PW2" chassis power status 2>&1); ',
+      '  fi; ',
+      '  if ! echo "$out" | grep -q "Chassis Power is"; then ',
+      '    echo "$name|$ip|FAIL|$(echo $out | head -c 120)"; return; ',
+      '  fi; ',
+      '  # Power OK — pull extra data: temp + SEL count ',
+      '  temp=$(timeout 5 ipmitool -I lanplus -H "$ip" -U "$USER" -P "$PW1" sdr type temperature 2>/dev/null | grep -i "temp" | head -3 | tr "\\n" ";"); ',
+      '  sel=$(timeout 5 ipmitool -I lanplus -H "$ip" -U "$USER" -P "$PW1" sel info 2>/dev/null | grep "Entries" | awk "{print \\$3}"); ',
+      '  [ -z "$sel" ] && sel="-"; ',
+      '  echo "$name|$ip|OK|$out|SEL=$sel|${temp}"; ',
       '}; ',
       'export -f test_one; ',
       'export PW1 PW2 USER; ',
@@ -2566,6 +2575,8 @@ server <- function(input, output, session) {
     # Parse results: "node|ip|OK|detail" or "node|ip|FAIL|detail"
     results <- list()
     tested_names <- character(0)
+    ok_names <- character(0)
+    fail_names <- character(0)
     ok_count <- 0
     fail_count <- 0
     result_lines <- strsplit(result, "\n")[[1]]
@@ -2580,8 +2591,18 @@ server <- function(input, output, session) {
       detail <- if (length(parts) >= 4) paste(parts[-(1:3)], collapse = "|") else ""
       tested_names <- c(tested_names, nm)
       results[[nm]] <- list(ip = ip, status = status, detail = detail)
-      if (status == "OK") ok_count <- ok_count + 1 else fail_count <- fail_count + 1
+      if (status == "OK") {
+        ok_count <- ok_count + 1
+        ok_names <- c(ok_names, nm)
+      } else {
+        fail_count <- fail_count + 1
+        fail_names <- c(fail_names, nm)
+      }
     }
+
+    # Compress node names into ranges
+    ok_ranges <- ksl_compress_ranges(ok_names)
+    fail_ranges <- ksl_compress_ranges(fail_names)
 
     # Build result table
     rows <- lapply(names(results), function(nm) {
@@ -2592,7 +2613,7 @@ server <- function(input, output, session) {
         tags$td(nm),
         tags$td(r$ip),
         tags$td(class = cls, st),
-        tags$td(class = "ksl-muted", tags$code(substr(r$detail, 1, 80)))
+        tags$td(class = "ksl-muted", tags$code(substr(r$detail, 1, 100)))
       )
     })
 
@@ -2601,8 +2622,19 @@ server <- function(input, output, session) {
         div(class = "ksl-banner",
           strong(sprintf("Tested %d nodes: %d OK, %d failed", length(results), ok_count, fail_count)),
           br(),
-          div(class = "ksl-muted", "Tested node names:"),
-          tags$code(paste(tested_names, collapse = ", "))
+          if (ok_count > 0) {
+            tagList(
+              div(class = "ksl-muted", sprintf("OK nodes (%d):", ok_count)),
+              tags$code(paste(ok_ranges, collapse = ", ")),
+              br()
+            )
+          },
+          if (fail_count > 0) {
+            tagList(
+              div(class = "ksl-muted", sprintf("Failed nodes (%d):", fail_count)),
+              tags$code(paste(fail_ranges, collapse = ", "))
+            )
+          }
         ),
         br(),
         tags$table(class = "ksl-table",
