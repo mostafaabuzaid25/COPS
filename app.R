@@ -1264,11 +1264,24 @@ server <- function(input, output, session) {
   observe({
     data <- view_data()
     if (is.null(data)) return()
-    clusters <- data$meta$clusters
-    if (is.null(clusters) || length(clusters) == 0) return()
-    choices <- c("All clusters" = "all", setNames(clusters, clusters))
+    # Build cluster choices from actual node data, not just config, so
+    # nodes with a cluster value not in config still appear in the filter.
+    node_clusters <- unique(unlist(lapply(data$nodes, function(n) n$cluster)))
+    node_clusters <- sort(node_clusters[!is.null(node_clusters) & nzchar(node_clusters)])
+    config_clusters <- data$meta$clusters
+    if (is.null(config_clusters)) config_clusters <- character(0)
+    all_clusters <- sort(unique(c(node_clusters, config_clusters)))
+    if (length(all_clusters) == 0) return()
+    # Use public_name for display if available, otherwise the raw name
+    display_names <- sapply(all_clusters, function(c) {
+      idx <- which(KSL_CLUSTER_NAMES == c)
+      if (length(idx) > 0) names(KSL_CLUSTER_NAMES)[idx] else c
+    })
+    choices <- c("All clusters" = "all", setNames(all_clusters, display_names))
+    current <- input$slurm_cluster_filter
+    if (is.null(current) || !(current %in% choices)) current <- "all"
     updateSelectInput(session, "slurm_cluster_filter", choices = choices,
-                      selected = input$slurm_cluster_filter)
+                      selected = current)
   })
 
   slurm_frame <- reactive({
