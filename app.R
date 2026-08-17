@@ -142,19 +142,28 @@ server <- function(input, output, session) {
   info <- ksl_cache_info()
   if (!is.null(info)) cache_mtime(info$mtime)
 
-  # Poll the cache file for changes every 2 seconds. This is cheap (a stat +
-  # JSON parse) and keeps the UI responsive without blocking on SSH.
+  # Poll the cache file for changes. Check mtime every 3s but only
+  # re-read + re-render when the file actually changed. A content hash
+  # prevents redundant re-renders when the file was rewritten with
+  # identical data (e.g. same snapshot re-merged).
+  snapshot_hash <- reactiveVal("")
   observe({
-    invalidateLater(2000, session)
+    invalidateLater(3000, session)
     info <- ksl_cache_info()
     if (is.null(info)) return()
-    # Only re-read if the file was updated
     prev <- cache_mtime()
     if (!is.null(prev) && info$mtime <= prev) return()
     data <- ksl_cache_read()
     if (!is.null(data)) {
+      new_hash <- digest::digest(data, algo = "xxhash64")
+      if (identical(new_hash, snapshot_hash())) {
+        # Same content — just update mtime so we don't re-read next cycle
+        cache_mtime(info$mtime)
+        return()
+      }
       raw_snapshot(data)
       cache_mtime(info$mtime)
+      snapshot_hash(new_hash)
     }
   })
 
