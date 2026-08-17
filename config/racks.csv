@@ -1976,8 +1976,8 @@ KH05,21,comp272,server,1,Pioneer
 KH15,31,cradle3205,server,2,Pioneer
 KH15,29,cradle3206,server,2,Pioneer
 KH15,27,cradle3207,server,2,Pioneer
-KH17,12,class06,server,2,Markove
-KH17,8,class04,server,2,Markove
+KH17,12,class06,server,2,MARKOV02
+KH17,8,class04,server,2,MARKOV02
 KH10,28,hpc9,headnode,1,Pioneer
 KH10,24,ondemand01,headnode,1,Pioneer
 KH14,10,hpc5,headnode,1,Pioneer
@@ -1987,7 +1987,7 @@ KH07,13,rdsrxf13103,storage,4,Pioneer
 KH07,9,rdsrxf13102,storage,4,Pioneer
 KH07,5,rdsrxf13101,storage,4,Pioneer
 KH00,9,aiscii01,server,4,Pioneer
-KH17,14,class07,server,2,Markove
+KH17,14,class07,server,2,MARKOV02
 KH12,28,comp385,server,1,Pioneer
 KH07,32,rdsmjw501,storage,4,Pioneer
 KH07,37,rdsajs21503,storage,4,Pioneer
@@ -2000,7 +2000,7 @@ KH21,39,rdscse01,storage,4,Pioneer
 KH22,4,rdsvxc20401,storage,4,Pioneer
 KH22,12,rdsredhen01,storage,4,Pioneer
 KH22,16,rdsski01,storage,4,Pioneer
-KH17,16,classt08,server,2,Markove
+KH17,16,classt08,server,2,MARKOV02
 KH01,31,rdsbes1901,storage,4,Pioneer
 KH09,29,as20-2,storage,4,Pioneer
 KH09,33,as11-3,storage,4,Pioneer
@@ -2009,9 +2009,9 @@ KH09,17,as11-2,storage,4,Pioneer
 KH09,13,as11-1,storage,4,Pioneer
 KH09,21,as14,storage,4,Pioneer
 KH17,21,smpt08,server,1,Pioneer
-KH17,18,class09,server,2,Markove
+KH17,18,class09,server,2,MARKOV02
 KH05,22,compt273,server,1,Pioneer,cpu
-KH14,30,class21,server,1,Markove,gpu
+KH14,30,class21,server,1,MARKOV02,gpu
 KH06,25,comp240,server,1,Pioneer,gpu
 KH05,11,comp262,server,1,Pioneer,cpu
 KH05,10,comp261,server,1,Pioneer,cpu

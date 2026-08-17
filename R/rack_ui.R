@@ -82,10 +82,18 @@ KSL_HEALTH_COLOURS <- c(
 )
 
 KSL_CLUSTER_COLOURS <- c(
-  pioneer = "#2F6E8F",
-  markov  = "#A5741B",
-  unknown = "#4A5160"
+  Pioneer  = "#2F6E8F",
+  MARKOV02 = "#A5741B",
+  unknown  = "#4A5160"
 )
+
+#' Resolve a cluster name (internal or display) to its display name.
+#' Used by the cluster mode color coding so colors key on display names.
+ksl_cluster_mode_label <- function(label) {
+  if (is.null(label) || !nzchar(label)) return("unknown")
+  disp <- ksl_cluster_display(label)
+  if (nzchar(disp)) disp else label
+}
 
 #' Upper bounds for the continuous scales. Configurable rather than magic
 #' numbers scattered through the drawing code.
@@ -158,12 +166,13 @@ ksl_slot_appearance <- function(mode_value, mode) {
                 off = (pst == "off")))
   }
   if (identical(mode, "cluster")) {
+    # Resolve to display name so colors key on display, not internal name
+    disp <- ksl_cluster_mode_label(label)
     colour <- KSL_CLUSTER_COLOURS[["unknown"]]
-    if (nzchar(label) && (label %in% names(KSL_CLUSTER_COLOURS))) {
-      colour <- KSL_CLUSTER_COLOURS[[label]]
+    if (nzchar(disp) && (disp %in% names(KSL_CLUSTER_COLOURS))) {
+      colour <- KSL_CLUSTER_COLOURS[[disp]]
     }
-    display <- ksl_cluster_display(label)
-    return(list(colour = colour, text = if (nzchar(display)) display else "unknown",
+    return(list(colour = colour, text = if (nzchar(disp)) disp else "unknown",
                 unavailable = FALSE))
   }
 
