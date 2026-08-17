@@ -1695,20 +1695,6 @@ server <- function(input, output, session) {
   output$config_view <- renderUI({
     config_reload()
     cfg <- ksl_load_clusters()
-    data <- view_data()
-
-    # Discover cluster names from polled data
-    discovered <- character(0)
-    if (!is.null(data)) {
-      discovered <- sort(unique(vapply(data$nodes, function(n) {
-        cl <- n$cluster
-        if (is.null(cl) || !is.character(cl)) "" else cl[1]
-      }, character(1))))
-      discovered <- discovered[nzchar(discovered)]
-    }
-
-    configured_names <- vapply(cfg$clusters, function(c) c$name, character(1))
-    unconfigured <- setdiff(discovered, configured_names)
 
     # Configured cluster rows
     cluster_rows <- lapply(cfg$clusters, function(cl) {
@@ -1726,29 +1712,16 @@ server <- function(input, output, session) {
       )
     })
 
-    # Unconfigured discovered clusters
-    if (length(unconfigured) > 0) {
-      cluster_rows <- c(cluster_rows, lapply(unconfigured, function(cl_name) {
-        tags$tr(
-          tags$td(ksl_pill(toupper(cl_name), "warn")),
-          tags$td(class = "ksl-muted", cl_name),
-          tags$td(class = "ksl-muted", "not configured"),
-          tags$td(
-            actionButton(paste0("cfg_add_discovered_", cl_name), "Configure",
-                         class = "btn btn-xs btn-default")
-          )
-        )
-      }))
+    if (length(cluster_rows) == 0) {
+      cluster_rows <- list(tags$tr(
+        tags$td(colspan = 4, class = "ksl-muted",
+                style = "text-align:center; padding:16px;",
+                "No clusters configured. Click Add Cluster to get started.")))
     }
 
     tagList(
       # --- Clusters section ---
       ksl_section("Clusters",
-        if (length(unconfigured) > 0) {
-          div(class = "ksl-banner ksl-banner-warn",
-            sprintf("%d cluster(s) discovered from polling but not configured: %s",
-                    length(unconfigured), paste(unconfigured, collapse = ", ")))
-        } else NULL,
         tags$table(class = "ksl-table",
           tags$thead(tags$tr(
             tags$th("Display Name"), tags$th("Cluster Name (polled)"),
@@ -1961,80 +1934,6 @@ server <- function(input, output, session) {
     removeModal()
     config_reload(config_reload() + 1)
     showNotification(sprintf("Removed cluster '%s'", cl_name),
-                     type = "message", duration = 3)
-  })
-
-  # Configure a discovered-but-unconfigured cluster
-  observe({
-    config_reload()  # re-register buttons after config changes
-    data <- view_data()
-    if (is.null(data)) return()
-    discovered <- sort(unique(vapply(data$nodes, function(n) {
-      cl <- n$cluster
-      if (is.null(cl) || !is.character(cl)) "" else cl[1]
-    }, character(1))))
-    discovered <- discovered[nzchar(discovered)]
-    cfg <- ksl_load_clusters()
-    configured_names <- vapply(cfg$clusters, function(c) c$name, character(1))
-    unconfigured <- setdiff(discovered, configured_names)
-    for (cl_name in unconfigured) {
-      local({
-        cl <- cl_name
-        btn <- paste0("cfg_add_discovered_", cl)
-        observeEvent(input[[btn]], {
-          showModal(modalDialog(
-            title = sprintf("Configure Cluster: %s", cl),
-            size = "s",
-            easyClose = TRUE,
-            tagList(
-              div(class = "ksl-muted",
-                  sprintf("Cluster name (auto-identified from polling): %s", cl)),
-              textInput("cfg_cluster_public", "Display name",
-                        value = cl, width = "240px"),
-              textInput("cfg_cluster_head", "Head node hostname",
-                        placeholder = "e.g. markov01", width = "240px")
-            ),
-            footer = tagList(
-              modalButton("Cancel"),
-              actionButton("cfg_cluster_save_discovered", "Save",
-                           class = "btn btn-success")
-            )
-          ))
-          session$userData$cfg_discovered_name <- cl
-        })
-      })
-    }
-  })
-
-  observeEvent(input$cfg_cluster_save_discovered, {
-    cl_name <- session$userData$cfg_discovered_name
-    public <- trimws(input$cfg_cluster_public)
-    head <- tolower(trimws(input$cfg_cluster_head))
-    if (!nzchar(public)) {
-      showNotification("Display name is required", type = "error")
-      return()
-    }
-    if (!nzchar(head)) {
-      showNotification("Head node hostname is required", type = "error")
-      return()
-    }
-    cfg <- ksl_load_clusters()
-    existing <- sapply(cfg$clusters, function(c) c$name)
-    if (cl_name %in% existing) {
-      showNotification(sprintf("Cluster '%s' already exists", cl_name), type = "error")
-      return()
-    }
-    cfg$clusters <- c(cfg$clusters, list(list(
-      name = cl_name,
-      public_name = public,
-      head_node = head,
-      slurm_partitions = list()
-    )))
-    ksl_save_clusters(cfg)
-    removeModal()
-    config_reload(config_reload() + 1)
-    showNotification(sprintf("Configured cluster '%s' (display: %s, head: %s)",
-                             cl_name, public, head),
                      type = "message", duration = 3)
   })
 
