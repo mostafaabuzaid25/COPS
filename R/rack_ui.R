@@ -25,6 +25,20 @@ RACK_MODE_LABELS <- c(
   cluster      = "Cluster"
 )
 
+# Cluster color palette — stable hash-based assignment so the same cluster
+# always gets the same color. Used for the left border bar on rack slots.
+KSL_CLUSTER_COLORS <- c(
+  "#4a9eff", "#f59e0b", "#10b981", "#ef4444", "#8b5cf6",
+  "#ec4899", "#06b6d4", "#84cc16", "#f97316", "#6366f1"
+)
+
+ksl_cluster_color <- function(cluster_name) {
+  if (is.null(cluster_name) || !nzchar(cluster_name) || cluster_name == "unassigned")
+    return("transparent")
+  idx <- (sum(utf8ToInt(cluster_name)) %% length(KSL_CLUSTER_COLORS)) + 1
+  KSL_CLUSTER_COLORS[idx]
+}
+
 # --- colour scales ----------------------------------------------------------
 
 #' Continuous green -> amber -> red ramp for a 0..1 fraction.
@@ -258,11 +272,15 @@ ksl_render_slot <- function(slot, nodes, mode, rack_name = "") {
   if (!isTRUE(slot$is_server)) {
     kindclass <- paste0("ksl-slot-", slot$kind)
     device_name <- if (!is.null(slot$device) && is.character(slot$device) && length(slot$device) == 1) slot$device else ""
-    cluster_tag <- if (!is.null(slot$cluster) && nzchar(slot$cluster) && slot$cluster != "unassigned")
-      div(class = "ksl-slot-cluster", slot$cluster) else NULL
+    cluster_disp <- ksl_cluster_display(slot$cluster)
+    cluster_tag <- if (nzchar(cluster_disp) && slot$cluster != "unassigned")
+      div(class = "ksl-slot-cluster", cluster_disp) else NULL
+    cc <- ksl_cluster_color(slot$cluster)
+    cluster_style <- if (cc != "transparent")
+      sprintf("%sborder-left:3px solid %s;", style, cc) else style
     return(div(class = "ksl-ru",
       div(class = "ksl-ru-label", ru_labels),
-      div(class = paste("ksl-slot ksl-slot-infra", kindclass), style = style,
+      div(class = paste("ksl-slot ksl-slot-infra", kindclass), style = cluster_style,
         onclick = if (nzchar(device_name))
           sprintf("Shiny.setInputValue('node_click', '%s', {priority:'event'});",
                   ksl_js_string(device_name)) else NULL,
@@ -291,14 +309,20 @@ ksl_render_slot <- function(slot, nodes, mode, rack_name = "") {
   if (is.null(node))            classes <- c(classes, "ksl-slot-unknown")
 
   subtitle <- ksl_slot_subtitle(node, mode)
-  cluster_tag <- if (!is.null(slot$cluster) && nzchar(slot$cluster) && slot$cluster != "unassigned")
-    div(class = "ksl-slot-cluster", slot$cluster) else NULL
+  cluster_disp <- ksl_cluster_display(slot$cluster)
+  cluster_tag <- if (nzchar(cluster_disp) && slot$cluster != "unassigned")
+    div(class = "ksl-slot-cluster", cluster_disp) else NULL
+  cc <- ksl_cluster_color(slot$cluster)
+  slot_style <- if (cc != "transparent")
+    sprintf("%sbackground:%s;border-left:3px solid %s;", style, look$colour, cc)
+  else
+    sprintf("%sbackground:%s;", style, look$colour)
 
   div(class = "ksl-ru",
     div(class = "ksl-ru-label", ru_labels),
     div(
       class = paste(classes, collapse = " "),
-      style = sprintf("%sbackground:%s;", style, look$colour),
+      style = slot_style,
       title = ksl_slot_tooltip(device_name, node, mode_value),
       onclick = sprintf("Shiny.setInputValue('node_click', '%s', {priority:'event'});",
                         ksl_js_string(device_name)),
