@@ -1732,7 +1732,7 @@ server <- function(input, output, session) {
       cluster_rows <- c(cluster_rows, lapply(unconfigured, function(cl_name) {
         tags$tr(
           tags$td(ksl_pill(toupper(cl_name), "warn")),
-          tags$td(class = "ksl-muted", cl$name),
+          tags$td(class = "ksl-muted", cl_name),
           tags$td(class = "ksl-muted", "not configured"),
           tags$td(
             actionButton(paste0("cfg_add_discovered_", cl_name), "Configure",
