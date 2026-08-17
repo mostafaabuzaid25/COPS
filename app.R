@@ -1867,26 +1867,8 @@ server <- function(input, output, session) {
     }
 
     tagList(
-      # --- Clusters section ---
-      ksl_section("Clusters",
-        tags$table(class = "ksl-table",
-          tags$thead(tags$tr(
-            tags$th("Display Name"), tags$th("Cluster Name (polled)"),
-            tags$th("Head Node"), tags$th("Actions"))),
-          tags$tbody(cluster_rows)
-        ),
-        br(),
-        div(class = "ksl-toolbar-left",
-          actionButton("cfg_add_cluster", "Add Cluster",
-                       class = "btn btn-sm btn-success"),
-          actionButton("cfg_initiate", "Initiate",
-                       icon = icon("sync"), class = "btn btn-sm btn-default")
-        ),
-        uiOutput("cfg_cluster_form")
-      ),
-
-      # --- Inventory bulk input section ---
-      ksl_section("Inventory (Bulk Input)",
+      # --- Step 1: Inventory ---
+      ksl_section("Step 1: Inventory (Bulk Input)",
         div(class = "ksl-muted",
             "Paste inventory data below and click Apply Inventory to save. ",
             "Start empty on a fresh install."),
@@ -1908,8 +1890,8 @@ server <- function(input, output, session) {
         uiOutput("cfg_inventory_result")
       ),
 
-      # --- OOB / IPMI section ---
-      ksl_section("Out-of-Band IPMI",
+      # --- Step 2: Out-of-Band IPMI ---
+      ksl_section("Step 2: Out-of-Band IPMI",
         div(class = "ksl-muted",
             if (!nzchar(KSL_OOB_NODE) || KSL_OOB_NODE == "local") {
               "Scenario 1: ipmitool runs locally on this host (direct BMC subnet access)"
@@ -1957,6 +1939,24 @@ server <- function(input, output, session) {
                        class = "btn btn-sm btn-warning")
         ),
         uiOutput("cfg_test_lanplus_result")
+      ),
+
+      # --- Step 3: Clusters ---
+      ksl_section("Step 3: Clusters",
+        tags$table(class = "ksl-table",
+          tags$thead(tags$tr(
+            tags$th("Display Name"), tags$th("Cluster Name (polled)"),
+            tags$th("Head Node"), tags$th("Actions"))),
+          tags$tbody(cluster_rows)
+        ),
+        br(),
+        div(class = "ksl-toolbar-left",
+          actionButton("cfg_add_cluster", "Add Cluster",
+                       class = "btn btn-sm btn-success"),
+          actionButton("cfg_initiate", "Initiate",
+                       icon = icon("sync"), class = "btn btn-sm btn-default")
+        ),
+        uiOutput("cfg_cluster_form")
       )
     )
   })
