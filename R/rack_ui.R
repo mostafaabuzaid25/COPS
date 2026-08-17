@@ -82,7 +82,7 @@ KSL_HEALTH_COLOURS <- c(
 )
 
 KSL_CLUSTER_COLOURS <- c(
-  Pioneer  = "#2F6E8F",
+  PIONEER  = "#2F6E8F",
   MARKOV02 = "#A5741B",
   unknown  = "#4A5160"
 )
