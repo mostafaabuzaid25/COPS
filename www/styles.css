@@ -178,16 +178,21 @@ body {
 
 /* --- rack header & body ------------------------------------------------- */
 
+.ksl-rack-wrap {
+  width: 100%;
+}
 .ksl-rack-header {
   display: flex; align-items: baseline; gap: 6px;
   padding: 6px 2px; border-bottom: 1px solid var(--ksl-border);
   margin-bottom: 6px;
+  width: 100%;
 }
 .ksl-rack-name {
   font-family: var(--ksl-mono); font-size: 16px; font-weight: 700;
   letter-spacing: 0.08em; color: var(--ksl-text);
   white-space: nowrap;
   cursor: help;
+  flex: 1 1 auto;
 }
 .ksl-rack-info-btn {
   display: inline-flex; align-items: center; justify-content: center;
@@ -215,6 +220,8 @@ body {
   background: #0e1116;
   padding: 4px 4px 4px 0;
   box-shadow: inset 3px 0 0 #232a35, inset -3px 0 0 #232a35;
+  width: 100%;
+  box-sizing: border-box;
 }
 
 .ksl-ru { display: flex; align-items: stretch; height: auto; margin: 0; }
