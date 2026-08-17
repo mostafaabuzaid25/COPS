@@ -2585,7 +2585,6 @@ server <- function(input, output, session) {
 
     # Parse results: "node|ip|OK|detail" or "node|ip|FAIL|detail"
     results <- list()
-    tested_names <- character(0)
     ok_names <- character(0)
     fail_names <- character(0)
     ok_count <- 0
@@ -2600,7 +2599,6 @@ server <- function(input, output, session) {
       ip <- parts[2]
       status <- parts[3]
       detail <- if (length(parts) >= 4) paste(parts[-(1:3)], collapse = "|") else ""
-      tested_names <- c(tested_names, nm)
       results[[nm]] <- list(ip = ip, status = status, detail = detail)
       if (status == "OK") {
         ok_count <- ok_count + 1
@@ -2611,22 +2609,99 @@ server <- function(input, output, session) {
       }
     }
 
-    # Compress node names into ranges
+    # Group results by prefix + status, then compress each group into ranges
+    # e.g. comp[001-22] OK (22 nodes), comp[023-30] FAIL (8 nodes)
+    group_results <- function(names_vec, results_list, status_label) {
+      if (length(names_vec) == 0) return(list())
+      # Sort by prefix then number
+      parsed <- lapply(names_vec, function(n) {
+        m <- regmatches(n, regexec("^([a-zA-Z]+)([0-9]+)$", n, perl = TRUE))[[1]]
+        if (length(m) == 3) list(prefix = m[2], num = as.integer(m[3]), pad = nchar(m[3]), name = n)
+        else list(prefix = n, num = NA, pad = 0, name = n)
+      })
+      prefixes <- sapply(parsed, function(p) p$prefix)
+      groups <- list()
+      for (pf in unique(prefixes)) {
+        idx <- which(prefixes == pf)
+        pf_parsed <- parsed[idx]
+        pf_names <- names_vec[idx]
+        # Check if all numeric
+        nums <- sapply(pf_parsed, function(p) p$num)
+        if (any(is.na(nums))) {
+          # Non-numeric names — each is its own group
+          for (p in pf_parsed) {
+            r <- results_list[[p$name]]
+            groups[[length(groups) + 1]] <- list(
+              range = p$name, count = 1, status = status_label,
+              ip = r$ip, detail = r$detail)
+          }
+        } else {
+          # Sort by number and find consecutive runs
+          ord <- order(nums)
+          pf_parsed <- pf_parsed[ord]
+          pf_names <- pf_names[ord]
+          nums <- nums[ord]
+          pads <- sapply(pf_parsed, function(p) p$pad)
+          run_start <- 1
+          for (i in 2:length(nums)) {
+            if (nums[i] != nums[i-1] + 1) {
+              # Close current run
+              run_names <- pf_names[run_start:(i-1)]
+              pad <- pads[run_start]
+              if (length(run_names) == 1) {
+                range_str <- run_names[1]
+              } else {
+                range_str <- sprintf("%s[%0*d-%d]", pf, pad, nums[run_start], nums[i-1])
+              }
+              # Aggregate detail: pick first node's detail as representative
+              r <- results_list[[run_names[1]]]
+              groups[[length(groups) + 1]] <- list(
+                range = range_str, count = length(run_names),
+                status = status_label,
+                ip = r$ip, detail = r$detail)
+              run_start <- i
+            }
+          }
+          # Close last run
+          run_names <- pf_names[run_start:length(nums)]
+          pad <- pads[run_start]
+          if (length(run_names) == 1) {
+            range_str <- run_names[1]
+          } else {
+            range_str <- sprintf("%s[%0*d-%d]", pf, pad, nums[run_start], nums[length(nums)])
+          }
+          r <- results_list[[run_names[1]]]
+          groups[[length(groups) + 1]] <- list(
+            range = range_str, count = length(run_names),
+            status = status_label,
+            ip = r$ip, detail = r$detail)
+        }
+      }
+      groups
+    }
+
+    ok_groups <- group_results(ok_names, results, "OK")
+    fail_groups <- group_results(fail_names, results, "FAIL")
+
+    # Build grouped table rows: OK groups first, then FAIL groups
+    build_group_rows <- function(groups) {
+      lapply(groups, function(g) {
+        cls <- if (g$status == "OK") "ksl-ok" else "ksl-error"
+        tags$tr(
+          tags$td(tags$strong(g$range)),
+          tags$td(class = "ksl-muted", sprintf("%d node%s", g$count, if (g$count > 1) "s" else "")),
+          tags$td(class = cls, g$status),
+          tags$td(class = "ksl-muted", tags$code(substr(g$detail, 1, 100)))
+        )
+      })
+    }
+
+    ok_rows <- build_group_rows(ok_groups)
+    fail_rows <- build_group_rows(fail_groups)
+
+    # Summary ranges for the banner
     ok_ranges <- ksl_compress_ranges(ok_names)
     fail_ranges <- ksl_compress_ranges(fail_names)
-
-    # Build result table
-    rows <- lapply(names(results), function(nm) {
-      r <- results[[nm]]
-      st <- if (is.null(r$status) || length(r$status) == 0) "FAIL" else r$status
-      cls <- if (st == "OK") "ksl-ok" else "ksl-error"
-      tags$tr(
-        tags$td(nm),
-        tags$td(r$ip),
-        tags$td(class = cls, st),
-        tags$td(class = "ksl-muted", tags$code(substr(r$detail, 1, 100)))
-      )
-    })
 
     output$cfg_test_lanplus_result <- renderUI({
       tagList(
@@ -2635,24 +2710,42 @@ server <- function(input, output, session) {
           br(),
           if (ok_count > 0) {
             tagList(
-              div(class = "ksl-muted", sprintf("OK nodes (%d):", ok_count)),
+              div(class = "ksl-muted", sprintf("OK (%d):", ok_count)),
               tags$code(paste(ok_ranges, collapse = ", ")),
               br()
             )
           },
           if (fail_count > 0) {
             tagList(
-              div(class = "ksl-muted", sprintf("Failed nodes (%d):", fail_count)),
+              div(class = "ksl-muted", sprintf("Failed (%d):", fail_count)),
               tags$code(paste(fail_ranges, collapse = ", "))
             )
           }
         ),
         br(),
-        tags$table(class = "ksl-table",
-          tags$thead(tags$tr(
-            tags$th("Node"), tags$th("BMC IP"), tags$th("Status"), tags$th("Detail"))),
-          tags$tbody(rows)
-        )
+        if (length(ok_rows) > 0) {
+          tagList(
+            div(class = "ksl-section-title", sprintf("OK — %d group%s", length(ok_groups), if (length(ok_groups) > 1) "s" else "")),
+            tags$table(class = "ksl-table",
+              tags$thead(tags$tr(
+                tags$th("Node Range"), tags$th("Count"),
+                tags$th("Status"), tags$th("Detail"))),
+              tags$tbody(ok_rows)
+            ),
+            br()
+          )
+        },
+        if (length(fail_rows) > 0) {
+          tagList(
+            div(class = "ksl-section-title", sprintf("Failed — %d group%s", length(fail_groups), if (length(fail_groups) > 1) "s" else "")),
+            tags$table(class = "ksl-table",
+              tags$thead(tags$tr(
+                tags$th("Node Range"), tags$th("Count"),
+                tags$th("Status"), tags$th("Detail"))),
+              tags$tbody(fail_rows)
+            )
+          )
+        }
       )
     })
     showNotification(sprintf("Test complete: %d OK, %d failed", ok_count, fail_count),
