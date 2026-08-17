@@ -55,7 +55,7 @@ ksl_load_clusters <- function() {
   if (!nzchar(path) || !file.exists(path)) return(defaults)
   tryCatch({
     json <- jsonlite::fromJSON(readLines(path, warn = FALSE), simplifyVector = FALSE)
-    if (is.null(json$clusters) || length(json$clusters) == 0) json$clusters <- defaults$clusters
+    if (is.null(json$clusters)) json$clusters <- list()
     if (is.null(json$ipmi)) json$ipmi <- defaults$ipmi
     if (is.null(json$ipmi$oob_execution_node))
       json$ipmi$oob_execution_node <- defaults$ipmi$oob_execution_node
