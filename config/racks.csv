@@ -396,6 +396,9 @@ KH20,3,gpu054,server,2
 KH20,1,gpu053,server,2
 KH21,42,hpcc-kh21-s3048,network,1
 KH21,41,hpcc-leaf-kh21,network,1
+KH21,39,rdscse01,server,1
+KH21,31,rdsjlh21301,server,1
+KH21,27,rdsaxd4401,server,1
 KH21,23,comp313,server,1
 KH21,22,comp312,server,1
 KH21,21,comp311,server,1
@@ -426,6 +429,10 @@ KH22,32,rds-genetics03,server,1
 KH22,28,rdscxy56701,server,1
 KH22,24,rdstxl8001,storage,1
 KH22,20,rdstxl8001,storage,1
+KH22,16,rdsski01,server,1
+KH22,12,rdsredhen01,storage,1
+KH22,8,rdsredhen01,server,1
+KH22,4,rdsvxc20401,server,1
 KH23,42,hpcc-leaf-kh23,network,1
 KH23,41,hpcc-kh23-msn2201,network,1
 KH23,17,gpu052,server,2
@@ -479,6 +486,7 @@ KH00,40,rdsxxl101501,storage,4
 KH00,36,rdsxxd15901,storage,4
 KH00,29,rdsrcci01,storage,4
 KH06,10,comp225,server,1,unassigned
+KH05,11,comp262,server,1,pioneer
 KH06,37,comp252,server,1,pioneer
 KH05,21,comp272,server,1,pioneer
 KH15,31,cradle3205,server,2,pioneer,
@@ -506,10 +514,3 @@ KH01,34,rdsjrc3501,storage,4,pioneer,
 KH01,39,rdsajs21501,storage,4,pioneer,
 KH03,13,comp349,server,1,pioneer,
 KH08,6,dgx001,server,4,pioneer,gpu
-KH21,27,rdsaxd4401,storage,4,pioneer,
-KH21,31,rdsjlh21301,storage,4,pioneer,
-KH05,11,comp262,server,1,pioneer,
-KH21,39,rdscse01,storage,4,pioneer,
-KH22,4,rdsvxc20401,storage,4,pioneer,
-KH22,12,rdsredhen01,storage,4,pioneer,
-KH22,16,rdsski01,storage,4,pioneer,
