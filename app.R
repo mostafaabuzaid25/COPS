@@ -2251,25 +2251,58 @@ server <- function(input, output, session) {
       if (startsWith(trimmed, "#") || !nzchar(trimmed) || startsWith(trimmed, "rack,")) next
       fields <- strsplit(trimmed, ",")[[1]]
       fields <- trimws(fields)
-      if (length(fields) >= 6) {
-        k <- tolower(fields[4])
-        if (k %in% c("server", "headnode")) {
-          device <- fields[3]
-          ipmi_ip <- if (!is.null(bmc_map[[device]])) bmc_map[[device]] else ""
-          exported <- c(exported, sprintf("%s,%s,%s,%s,%s,%s,%s,%s,%s,",
-            device, fields[1], fields[2], fields[5], fields[6],
-            device, device, toupper(k), ipmi_ip))
+      if (length(fields) < 3) next
+      rack <- if (length(fields) >= 1) fields[1] else ""
+      ru <- if (length(fields) >= 2) fields[2] else ""
+      device <- if (length(fields) >= 3) fields[3] else ""
+      kind <- if (length(fields) >= 4) tolower(fields[4]) else "server"
+      height <- if (length(fields) >= 5) fields[5] else "1"
+      cluster <- if (length(fields) >= 6) fields[6] else ""
+      # Map kind to type field
+      dev_type <- ""
+      if (kind == "headnode") dev_type <- "HEADNODE"
+      else if (kind == "switch" || kind == "network") dev_type <- "SWITCH"
+      else if (kind == "pdu") dev_type <- "PDU"
+      else if (kind == "storage") dev_type <- "RDS"
+      else if (kind == "infrastructure") dev_type <- "INFRA"
+      else if (kind == "server") {
+        # Infer GPU/CPU/SMP from hostname
+        if (grepl("gput|dgxt|aisct|aisciit|cradle", device, ignore.case = TRUE)) dev_type <- "GPU"
+        else if (grepl("smpt", device, ignore.case = TRUE)) dev_type <- "SMP"
+        else dev_type <- "CPU"
+      }
+      # High BW name = Slurm name (with 't'), Low BW name = legacy name (without 't')
+      high_bw <- device
+      low_bw <- device
+      if (grepl("^(comp|smp|gpu|cgpu|aisc|aiscii)(t)?[0-9]", device)) {
+        if (grepl("t[0-9]", device)) {
+          high_bw <- device
+          low_bw <- sub("t(?=[0-9])", "", device, perl = TRUE)
+        } else {
+          low_bw <- device
+          high_bw <- sub("([a-z]+)([0-9])", "\\1t\\2", device, perl = TRUE)
         }
       }
+      # IPMI IP from BMC map (try both forms)
+      ipmi_ip <- ""
+      if (!is.null(bmc_map[[device]])) {
+        ipmi_ip <- bmc_map[[device]]
+      } else if (!is.null(bmc_map[[low_bw]])) {
+        ipmi_ip <- bmc_map[[low_bw]]
+      }
+      # Build 10-field line: hostname, KH, RU, height, cluster, high_bw, low_bw, type, ipmi_ip, ipmi_user
+      exported <- c(exported, sprintf("%s,%s,%s,%s,%s,%s,%s,%s,%s,",
+        device, rack, ru, height, cluster, high_bw, low_bw, dev_type, ipmi_ip))
     }
     if (length(exported) == 0) {
-      showNotification("No server entries found in rack file", type = "message")
+      showNotification("No entries found in rack file", type = "message")
       return()
     }
     updateTextAreaInput(session, "cfg_inventory_bulk",
                         value = paste(exported, collapse = "\n"))
-    showNotification(sprintf("Exported %d entries", length(exported)),
-                     type = "message", duration = 3)
+    showNotification(sprintf("Exported %d entries — review and click Apply Inventory to save",
+                             length(exported)),
+                     type = "message", duration = 5)
   })
 
   # --- Config: edit IPMI settings -------------------------------------------
