@@ -1876,6 +1876,7 @@ server <- function(input, output, session) {
 
   # Edit cluster (per-cluster edit buttons)
   observe({
+    config_reload()  # re-register buttons after config changes
     cfg <- ksl_load_clusters()
     for (cl in cfg$clusters) {
       local({
@@ -1935,6 +1936,7 @@ server <- function(input, output, session) {
 
   # Remove cluster
   observe({
+    config_reload()  # re-register buttons after config changes
     cfg <- ksl_load_clusters()
     for (cl in cfg$clusters) {
       local({
@@ -1972,6 +1974,7 @@ server <- function(input, output, session) {
 
   # Configure a discovered-but-unconfigured cluster
   observe({
+    config_reload()  # re-register buttons after config changes
     data <- view_data()
     if (is.null(data)) return()
     discovered <- sort(unique(vapply(data$nodes, function(n) {
