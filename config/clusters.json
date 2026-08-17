@@ -1,8 +1,15 @@
 {
-  "clusters": [],
+  "clusters": [
+    {
+      "name": "smaster2",
+      "public_name": "Pioneer",
+      "head_node": "hpcmaster1",
+      "slurm_partitions": []
+    }
+  ],
   "ipmi": {
-    "collector_host": "",
-    "oob_execution_node": "",
+    "collector_host": "hpcmgmt1",
+    "oob_execution_node": "hpcmgmt1",
     "creds_file": "/etc/ksl-hpc/bmc_creds.json",
     "interface": "lanplus",
     "fallback_inband": true,

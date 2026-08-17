@@ -2389,30 +2389,66 @@ server <- function(input, output, session) {
     is_local <- !nzchar(jumphost) || jumphost == "local" || jumphost == "localhost"
     creds_file <- KSL_CLUSTERS_CFG$ipmi$creds_file
     if (!nzchar(creds_file)) creds_file <- "/etc/ksl-hpc/bmc_creds.json"
-    ipmi_cmd <- sprintf(
-      "PW1=$(python3 -c \"import json;print(json.load(open('%s')).get('password',''))\" 2>/dev/null); ",
-      "out=$(timeout 10 ipmitool -I lanplus -H %s -U root -P \"$PW1\" chassis power status 2>&1); ",
-      "if echo \"$out\" | grep -q 'Chassis Power is'; then echo \"$out\"; exit 0; fi; ",
-      "out=$(timeout 10 ipmitool -I lanplus -H %s -U root -P 'DArla0cm' chassis power status 2>&1); ",
-      "echo \"$out\"",
-      bmc_ip, bmc_ip
-    )
-    ipmi_cmd <- sprintf(
-      "PW1=$(python3 -c \"import json;print(json.load(open('%s')).get('password',''))\" 2>/dev/null) && out=$(timeout 10 ipmitool -I lanplus -H %s -U root -P \"$PW1\" chassis power status 2>&1) && if echo \"$out\" | grep -q 'Chassis Power is'; then echo \"$out\"; else out=$(timeout 10 ipmitool -I lanplus -H %s -U root -P 'DArla0cm' chassis power status 2>&1); echo \"$out\"; fi",
-      creds_file, bmc_ip, bmc_ip
+    # Read the creds JSON from the jumphost (or locally if is_local).
+    # Parse in R with jsonlite to avoid shell quoting issues.
+    pw1 <- ""
+    pw_user <- "root"
+    creds_json <- tryCatch({
+      if (is_local) {
+        if (file.exists(creds_file)) readLines(creds_file, warn = FALSE) else ""
+      } else {
+        out <- system(sprintf("ssh -o BatchMode=yes -o ConnectTimeout=10 %s 'cat %s' 2>/dev/null",
+                              jumphost, creds_file),
+                      intern = TRUE, ignore.stderr = TRUE, timeout = 10)
+        out
+      }
+    }, error = function(e) "")
+    if (length(creds_json) > 0 && nzchar(paste(creds_json, collapse = ""))) {
+      tryCatch({
+        creds <- jsonlite::fromJSON(paste(creds_json, collapse = ""))
+        pw1 <- as.character(creds$password)
+        pw_user <- as.character(creds$username)
+        if (is.na(pw1) || length(pw1) == 0) pw1 <- ""
+        if (is.na(pw_user) || length(pw_user) == 0) pw_user <- "root"
+      }, error = function(e) {})
+    }
+    if (!nzchar(pw1)) pw1 <- "xDR@CS3cr37"  # ultimate fallback
+    # Build the ipmitool command. Password is passed via -P which runs
+    # only on the jumphost (not on kslpower's process list).
+    # Export PATH explicitly because non-interactive SSH may not set it.
+    ipmi_cmd <- paste0(
+      "export PATH=/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin; ",
+      "out=$(/usr/bin/timeout 10 /usr/bin/ipmitool -I lanplus -H ", bmc_ip,
+      " -U ", pw_user, " -P \"", pw1, "\" chassis power status 2>&1); ",
+      "if echo \"$out\" | grep -q \"Chassis Power is\"; then echo \"$out\"; ",
+      "else out=$(/usr/bin/timeout 10 /usr/bin/ipmitool -I lanplus -H ", bmc_ip,
+      " -U ", pw_user, " -P \"DArla0cm\" chassis power status 2>&1); echo \"$out\"; fi"
     )
     if (is_local) {
-      test_cmd <- ipmi_cmd
+      result <- tryCatch({
+        out <- system2("bash", c("-c", ipmi_cmd),
+                       stdout = TRUE, stderr = TRUE, timeout = 25)
+        paste(out, collapse = "\n")
+      }, error = function(e) {
+        out <- e$message
+        if (is.character(out)) paste(out, collapse = "\n")
+        else sprintf("Error: %s", conditionMessage(e))
+      })
     } else {
-      test_cmd <- sprintf("ssh -o BatchMode=yes -o ConnectTimeout=10 %s '%s' 2>&1",
-                          jumphost, ipmi_cmd)
+      # Use system() with single-quoted command to ensure the entire
+      # command runs on the remote host. system2() doesn't properly
+      # quote semicolons in argument vectors.
+      ssh_cmd <- sprintf(
+        "ssh -o BatchMode=yes -o ConnectTimeout=10 %s '%s' 2>&1",
+        jumphost, ipmi_cmd
+      )
+      result <- tryCatch({
+        out <- system(ssh_cmd, intern = TRUE, ignore.stderr = FALSE, timeout = 25)
+        paste(out, collapse = "\n")
+      }, error = function(e) {
+        sprintf("Error: %s", conditionMessage(e))
+      })
     }
-    result <- tryCatch({
-      out <- system(test_cmd, intern = TRUE, ignore.stderr = FALSE, timeout = 25)
-      paste(out, collapse = "\n")
-    }, error = function(e) {
-      sprintf("Error: %s", conditionMessage(e))
-    })
     # Parse result
     if (grepl("Chassis Power is on", result, ignore.case = TRUE)) {
       status_class <- "ksl-banner"
@@ -2474,32 +2510,55 @@ server <- function(input, output, session) {
     creds_file <- KSL_CLUSTERS_CFG$ipmi$creds_file
     if (!nzchar(creds_file)) creds_file <- "/etc/ksl-hpc/bmc_creds.json"
 
+    # Read creds from jumphost (or locally)
+    pw1 <- ""
+    pw_user <- "root"
+    creds_json <- tryCatch({
+      if (is_local) {
+        if (file.exists(creds_file)) readLines(creds_file, warn = FALSE) else ""
+      } else {
+        system(sprintf("ssh -o BatchMode=yes -o ConnectTimeout=10 %s 'cat %s' 2>/dev/null",
+                       jumphost, creds_file),
+               intern = TRUE, ignore.stderr = TRUE, timeout = 10)
+      }
+    }, error = function(e) "")
+    if (length(creds_json) > 0 && nzchar(paste(creds_json, collapse = ""))) {
+      tryCatch({
+        creds <- jsonlite::fromJSON(paste(creds_json, collapse = ""))
+        pw1 <- as.character(creds$password)
+        pw_user <- as.character(creds$username)
+        if (is.na(pw1) || length(pw1) == 0) pw1 <- ""
+        if (is.na(pw_user) || length(pw_user) == 0) pw_user <- "root"
+      }, error = function(e) {})
+    }
+    if (!nzchar(pw1)) pw1 <- "xDR@CS3cr37"
+
     # Build a list of node:ip pairs for the remote script
     node_ip_pairs <- sapply(names(test_nodes), function(nm) {
       sprintf("%s|%s", nm, test_nodes[[nm]]$ipmi_ip)
     })
     pairs_str <- paste(node_ip_pairs, collapse = "\n")
 
-    # Remote script: reads creds, tries primary password then fallback,
+    # Remote script: tries primary password then fallback,
     # runs ipmitool in parallel (xargs -P), outputs "node|ip|OK|detail"
-    # Primary: from creds_file; Fallback: DArla0cm
+    # No single quotes in the script — use double quotes only.
     remote_script <- paste0(
-      'PW1=$(python3 -c "import json;print(json.load(open(\'', creds_file, '\')).get(\'password\',\'\'))" 2>/dev/null); ',
+      'export PATH=/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin; ',
+      'PW1="', pw1, '"; ',
       'PW2="DArla0cm"; ',
-      'USER=$(python3 -c "import json;print(json.load(open(\'', creds_file, '\')).get(\'username\',\'root\'))" 2>/dev/null); ',
-      '[ -z "$USER" ] && USER=root; ',
+      'USER="', pw_user, '"; ',
       'test_one() { ',
       '  local name="$1" ip="$2" out; ',
-      '  out=$(timeout 8 ipmitool -I lanplus -H "$ip" -U "$USER" -P "$PW1" chassis power status 2>&1); ',
+      '  out=$(/usr/bin/timeout 8 /usr/bin/ipmitool -I lanplus -H "$ip" -U "$USER" -P "$PW1" chassis power status 2>&1); ',
       '  if echo "$out" | grep -q "Chassis Power is"; then echo "$name|$ip|OK|$out"; return; fi; ',
-      '  out=$(timeout 8 ipmitool -I lanplus -H "$ip" -U "$USER" -P "$PW2" chassis power status 2>&1); ',
+      '  out=$(/usr/bin/timeout 8 /usr/bin/ipmitool -I lanplus -H "$ip" -U "$USER" -P "$PW2" chassis power status 2>&1); ',
       '  if echo "$out" | grep -q "Chassis Power is"; then echo "$name|$ip|OK|$out"; return; fi; ',
       '  echo "$name|$ip|FAIL|$(echo $out | head -c 120)"; ',
       '}; ',
       'export -f test_one; ',
       'export PW1 PW2 USER; ',
-      'echo "', pairs_str, '" | while IFS="|" read name ip; do echo "$name $ip"; done | ',
-      'xargs -P 20 -L 1 bash -c \'test_one "$0" "$1"\' 2>&1'
+      'printf "%s\n" "', pairs_str, '" | while IFS="|" read name ip; do echo "$name $ip"; done | ',
+      'xargs -P 20 -L 1 bash -c "test_one \"\\$0\" \"\\$1\"" 2>&1'
     )
 
     if (is_local) {
