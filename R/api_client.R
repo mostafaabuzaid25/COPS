@@ -43,7 +43,7 @@ ksl_load_clusters <- function() {
     ),
     ipmi = list(
       collector_host = "hpcmgmt1",
-      oob_execution_node = "drac-node001",
+      oob_execution_node = "hpcmgmt1",
       creds_file = "/etc/ksl-hpc/bmc_creds.json",
       interface = "lanplus",
       fallback_inband = TRUE,
@@ -80,7 +80,7 @@ KSL_CLUSTER_DISPLAY <- setNames(
   sapply(KSL_CLUSTERS_CFG$clusters, function(c) c$name)
 )
 KSL_OOB_NODE <- if (!is.null(KSL_CLUSTERS_CFG$ipmi$oob_execution_node))
-  KSL_CLUSTERS_CFG$ipmi$oob_execution_node else "drac-node001"
+  KSL_CLUSTERS_CFG$ipmi$oob_execution_node else "hpcmgmt1"
 
 #' Resolve a cluster's internal name to its display name.
 #' Falls back to the raw name if not configured.
@@ -111,7 +111,7 @@ ksl_save_clusters <- function(cfg) {
     sapply(KSL_CLUSTERS_CFG$clusters, function(c) c$name)
   )
   KSL_OOB_NODE <<- if (!is.null(KSL_CLUSTERS_CFG$ipmi$oob_execution_node))
-    KSL_CLUSTERS_CFG$ipmi$oob_execution_node else "drac-node001"
+    KSL_CLUSTERS_CFG$ipmi$oob_execution_node else "hpcmgmt1"
   TRUE
 }
 
