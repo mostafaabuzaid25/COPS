@@ -8,14 +8,14 @@
     },
     {
       "name": "smaster2",
-      "public_name": "PIONEER",
+      "public_name": "Pioneer",
       "head_node": "hpcmaster1",
       "slurm_partitions": []
     }
   ],
   "ipmi": {
-    "collector_host": "hpcmgmt1",
-    "oob_execution_node": "hpcmgmt1",
+    "collector_host": "hpcmgmt3",
+    "oob_execution_node": "hpcmgmt3",
     "creds_file": "/etc/ksl-hpc/bmc_creds.json",
     "interface": "lanplus",
     "fallback_inband": true,
