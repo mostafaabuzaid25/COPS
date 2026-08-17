@@ -148,7 +148,8 @@ ksl_slot_appearance <- function(mode_value, mode) {
     if (nzchar(label) && (label %in% names(KSL_CLUSTER_COLOURS))) {
       colour <- KSL_CLUSTER_COLOURS[[label]]
     }
-    return(list(colour = colour, text = if (nzchar(label)) label else "unknown",
+    display <- ksl_cluster_display(label)
+    return(list(colour = colour, text = if (nzchar(display)) display else "unknown",
                 unavailable = FALSE))
   }
 

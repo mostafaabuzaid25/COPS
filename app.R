@@ -1102,7 +1102,7 @@ server <- function(input, output, session) {
       if (is.null(loc)) loc <- list(rack = NULL, rack_unit = NULL)
       data.frame(
         Node        = ksl_or_dash(n$node),
-        Cluster     = ksl_or_dash(n$cluster),
+        Cluster     = ksl_cluster_display(ksl_or_dash(n$cluster)),
         Type        = ksl_or_dash(n$type),
         Mfr         = ksl_or_dash(n$hardware$manufacturer),
         Model       = ksl_or_dash(n$hardware$model),
@@ -1302,7 +1302,7 @@ server <- function(input, output, session) {
       sl <- n$slurm
       data.frame(
         Node      = ksl_or_dash(n$node),
-        Cluster   = ksl_or_dash(cluster),
+        Cluster   = ksl_cluster_display(ksl_or_dash(cluster)),
         Slurm     = ksl_or_dash(sl$state),
         Base      = ksl_or_dash(sl$state_base),
         Flags     = if (length(sl$state_flags) > 0)
@@ -1697,7 +1697,7 @@ server <- function(input, output, session) {
     cfg <- ksl_load_clusters()
     data <- view_data()
 
-    # Discover cluster names from polled data (not config)
+    # Discover cluster names from polled data
     discovered <- character(0)
     if (!is.null(data)) {
       discovered <- sort(unique(vapply(data$nodes, function(n) {
@@ -1707,11 +1707,10 @@ server <- function(input, output, session) {
       discovered <- discovered[nzchar(discovered)]
     }
 
-    # Build cluster rows: show configured clusters first, then any
-    # discovered clusters that are not yet configured.
     configured_names <- vapply(cfg$clusters, function(c) c$name, character(1))
     unconfigured <- setdiff(discovered, configured_names)
 
+    # Configured cluster rows
     cluster_rows <- lapply(cfg$clusters, function(cl) {
       tags$tr(
         tags$td(ksl_pill(toupper(cl$public_name), "ok")),
@@ -1727,7 +1726,7 @@ server <- function(input, output, session) {
       )
     })
 
-    # Show unconfigured discovered clusters with an "Add" button
+    # Unconfigured discovered clusters
     if (length(unconfigured) > 0) {
       cluster_rows <- c(cluster_rows, lapply(unconfigured, function(cl_name) {
         tags$tr(
@@ -1744,7 +1743,7 @@ server <- function(input, output, session) {
 
     tagList(
       # --- Clusters section ---
-      ksl_section("Clusters & Head Nodes",
+      ksl_section("Clusters",
         if (length(unconfigured) > 0) {
           div(class = "ksl-banner ksl-banner-warn",
             sprintf("%d cluster(s) discovered from polling but not configured: %s",
@@ -1757,8 +1756,12 @@ server <- function(input, output, session) {
           tags$tbody(cluster_rows)
         ),
         br(),
-        actionButton("cfg_add_cluster", "Add Cluster",
-                     class = "btn btn-sm btn-success"),
+        div(class = "ksl-toolbar-left",
+          actionButton("cfg_add_cluster", "Add Cluster",
+                       class = "btn btn-sm btn-success"),
+          actionButton("cfg_initiate", "Initiate",
+                       icon = icon("sync"), class = "btn btn-sm btn-default")
+        ),
         uiOutput("cfg_cluster_form")
       ),
 
@@ -1788,7 +1791,6 @@ server <- function(input, output, session) {
 
   observeEvent(input$cfg_add_cluster, {
     data <- view_data()
-    # Discover cluster names from polled data
     discovered <- character(0)
     if (!is.null(data)) {
       discovered <- sort(unique(vapply(data$nodes, function(n) {
@@ -1806,41 +1808,29 @@ server <- function(input, output, session) {
       size = "s",
       easyClose = TRUE,
       tagList(
-        if (length(available) > 0) {
-          tagList(
-            selectInput("cfg_cluster_name", "Cluster name (from polling)",
-                        choices = available, selected = available[1],
-                        width = "200px"),
-            div(class = "ksl-muted",
-                "Cluster names are discovered automatically from polled data."))
-        } else {
-          tagList(
-            textInput("cfg_cluster_name", "Cluster name (from polling)",
-                      placeholder = "No unconfigured clusters discovered yet",
-                      width = "200px"),
-            div(class = "ksl-muted",
-                "Cluster names come from polling. Enter a discovered name or wait for data."))
-        },
-        textInput("cfg_cluster_public", "Display name (front end)",
-                  placeholder = "e.g. Pioneer", width = "200px"),
+        textInput("cfg_cluster_public", "Display name",
+                  placeholder = "e.g. Pioneer", width = "240px"),
         textInput("cfg_cluster_head", "Head node hostname",
-                  placeholder = "e.g. hpcmaster1", width = "200px")
+                  placeholder = "e.g. hpcmaster1", width = "240px"),
+        div(class = "ksl-muted",
+            if (length(available) > 0)
+              sprintf("Cluster name will be auto-identified from polling: %s",
+                      paste(available, collapse = ", "))
+            else
+              "Cluster name will be auto-identified from polling data on Initiate.")
       ),
       footer = tagList(
         modalButton("Cancel"),
-        actionButton("cfg_cluster_save", "Add", class = "btn btn-success")
+        actionButton("cfg_cluster_save", "Save", class = "btn btn-success")
       )
     ))
+    # Store available names for the save handler
+    session$userData$cfg_available_clusters <- available
   })
 
   observeEvent(input$cfg_cluster_save, {
-    name <- tolower(trimws(input$cfg_cluster_name))
     public <- trimws(input$cfg_cluster_public)
     head <- tolower(trimws(input$cfg_cluster_head))
-    if (!nzchar(name)) {
-      showNotification("Cluster name is required (from polling data)", type = "error")
-      return()
-    }
     if (!nzchar(public)) {
       showNotification("Display name is required", type = "error")
       return()
@@ -1849,15 +1839,17 @@ server <- function(input, output, session) {
       showNotification("Head node hostname is required", type = "error")
       return()
     }
-    if (!grepl("^[a-z0-9][a-z0-9_-]*$", name)) {
-      showNotification("Invalid cluster name (use lowercase letters, digits, - or _)", type = "error")
+    available <- session$userData$cfg_available_clusters
+    if (is.null(available) || length(available) == 0) {
+      showNotification("No unconfigured clusters discovered. Click Initiate to poll for data.", type = "error")
       return()
     }
+    # Auto-identify: use the first available discovered cluster name
+    name <- available[1]
     cfg <- ksl_load_clusters()
-    # Check for duplicate
     existing <- sapply(cfg$clusters, function(c) c$name)
     if (name %in% existing) {
-      showNotification(sprintf("Cluster '%s' already exists", name), type = "error")
+      showNotification(sprintf("Cluster '%s' already configured", name), type = "error")
       return()
     }
     cfg$clusters <- c(cfg$clusters, list(list(
@@ -1996,15 +1988,15 @@ server <- function(input, output, session) {
             easyClose = TRUE,
             tagList(
               div(class = "ksl-muted",
-                  sprintf("Cluster name (from polling): %s", cl)),
-              textInput("cfg_cluster_public", "Display name (front end)",
-                        value = cl, width = "200px"),
+                  sprintf("Cluster name (auto-identified from polling): %s", cl)),
+              textInput("cfg_cluster_public", "Display name",
+                        value = cl, width = "240px"),
               textInput("cfg_cluster_head", "Head node hostname",
-                        placeholder = "e.g. markov01", width = "200px")
+                        placeholder = "e.g. markov01", width = "240px")
             ),
             footer = tagList(
               modalButton("Cancel"),
-              actionButton("cfg_cluster_save_discovered", "Add",
+              actionButton("cfg_cluster_save_discovered", "Save",
                            class = "btn btn-success")
             )
           ))
@@ -2045,6 +2037,25 @@ server <- function(input, output, session) {
                              cl_name, public, head),
                      type = "message", duration = 3)
   })
+
+  # --- Initiate: full refresh after cluster config changes ------------------
+  observeEvent(input$cfg_initiate, {
+    showNotification("Initiating full refresh...", type = "message", duration = 2)
+    # Trigger background refresh
+    ksl_cache_refresh_now()
+    # Reload config so display names propagate everywhere
+    config_reload(config_reload() + 1)
+    # Force re-read of snapshot cache
+    info <- ksl_cache_info()
+    if (!is.null(info)) {
+      data <- ksl_cache_read()
+      if (!is.null(data)) {
+        raw_snapshot(data)
+        cache_mtime(info$mtime)
+        snapshot_hash(digest::digest(data, algo = "xxhash64"))
+      }
+    }
+  }, ignoreInit = TRUE)
 
   # --- Config: edit IPMI settings -------------------------------------------
 

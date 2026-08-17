@@ -850,7 +850,7 @@ ksl_node_header <- function(node) {
   loc_info <- if (is.null(node$location)) list(rack = NULL, rack_unit = NULL) else node$location
   loc <- if (is.null(loc_info$rack)) "unracked"
          else sprintf("%s / U%s", loc_info$rack, loc_info$rack_unit)
-  cluster <- ksl_or_dash(node$cluster, "")
+  cluster <- ksl_cluster_display(ksl_or_dash(node$cluster, ""))
   pw <- ksl_power_label(node)
   div(class = "ksl-drawer-head",
     div(class = "ksl-drawer-title", node$node),
