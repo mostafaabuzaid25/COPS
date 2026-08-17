@@ -1266,10 +1266,14 @@ server <- function(input, output, session) {
     if (is.null(data)) return()
     # Build cluster choices from actual node data, not just config, so
     # nodes with a cluster value not in config still appear in the filter.
-    node_clusters <- unique(unlist(lapply(data$nodes, function(n) n$cluster)))
-    node_clusters <- sort(node_clusters[!is.null(node_clusters) & nzchar(node_clusters)])
+    node_clusters <- unique(vapply(data$nodes, function(n) {
+      cl <- n$cluster
+      if (is.null(cl) || !is.character(cl)) "" else cl[1]
+    }, character(1)))
+    node_clusters <- sort(node_clusters[nzchar(node_clusters)])
     config_clusters <- data$meta$clusters
     if (is.null(config_clusters)) config_clusters <- character(0)
+    config_clusters <- as.character(config_clusters)
     all_clusters <- sort(unique(c(node_clusters, config_clusters)))
     if (length(all_clusters) == 0) return()
     # Use public_name for display if available, otherwise the raw name
