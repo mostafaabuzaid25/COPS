@@ -178,12 +178,14 @@ ksl_build_local_rack_slots <- function(rack_entry) {
     if (is.null(dev)) {
       slots[[length(slots) + 1]] <- list(
         ru = ru, kind = "empty", device = NULL,
-        is_server = FALSE, is_origin = TRUE, height = 1)
+        is_server = FALSE, is_origin = TRUE, height = 1,
+        cluster = NULL, node_class = NULL)
     } else {
       slots[[length(slots) + 1]] <- list(
         ru = ru, kind = dev$kind, device = dev$device,
         is_server = dev$is_server, height = dev$height,
-        is_origin = ru == dev$ru)
+        is_origin = ru == dev$ru,
+        cluster = dev$cluster, node_class = dev$node_class)
     }
   }
   slots
