@@ -72,6 +72,7 @@ ksl_load_local_racks <- function(path) {
   issues <- character(0)
   occupancy <- list()  # rack -> RU -> device (for overlap detection)
   seen_servers <- character(0)
+  seen_keys <- character(0)  # dedup: rack|ru|device
 
   for (i in seq_len(nrow(parsed))) {
     rack <- trimws(parsed$rack[i])
@@ -82,6 +83,12 @@ ksl_load_local_racks <- function(path) {
     if (is.na(height) || height < 1) height <- 1
 
     if (!nzchar(rack) || is.na(ru)) next
+
+    # Skip duplicate entries (same rack+RU+device) — the CSV may have
+    # been corrupted with repeated lines. First occurrence wins.
+    key <- paste(rack, ru, device, sep = "|")
+    if (key %in% seen_keys) next
+    seen_keys <- c(seen_keys, key)
 
     # Register the rack even if the row is a placeholder (kind=empty or
     # no device name) so newly added empty racks appear in the UI.
