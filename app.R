@@ -756,7 +756,7 @@ server <- function(input, output, session) {
       ))
       updateTextInput(session, "edit_node_name", value = node)
       updateSelectInput(session, "edit_ru_cluster",
-                        choices = unique(c("unassigned", KSL_CLUSTER_NAMES)),
+                        choices = unique(c("unassigned", names(KSL_CLUSTER_NAMES))),
                         selected = "unassigned")
       updateSelectInput(session, "edit_ru_rack",
                         choices = rack_opts, selected = rack_opts[1])
@@ -777,7 +777,7 @@ server <- function(input, output, session) {
       ))
       updateTextInput(session, "edit_node_name", value = node)
       updateSelectInput(session, "edit_ru_cluster",
-                        choices = unique(c("unassigned", KSL_CLUSTER_NAMES)),
+                        choices = unique(c("unassigned", names(KSL_CLUSTER_NAMES))),
                         selected = if (nzchar(slot$cluster)) slot$cluster else "unassigned")
       updateSelectInput(session, "edit_ru_rack",
                         choices = rack_opts, selected = slot$rack)
@@ -2539,16 +2539,16 @@ server <- function(input, output, session) {
       'test_one() { ',
       '  local name="$1" ip="$2" out pw temp sel; ',
       '  # Try primary password ',
-      '  out=$(timeout 5 ipmitool -I lanplus -H "$ip" -U "$USER" -P "$PW1" chassis power status 2>&1); ',
+      '  out=$(timeout 5 ipmitool -I lanplus -H "$ip" -U "$USER" -P "$PW1" chassis power status 2>&1 | tr -d "\\n" | tr -s " "); ',
       '  if ! echo "$out" | grep -q "Chassis Power is"; then ',
-      '    out=$(timeout 5 ipmitool -I lanplus -H "$ip" -U "$USER" -P "$PW2" chassis power status 2>&1); ',
+      '    out=$(timeout 5 ipmitool -I lanplus -H "$ip" -U "$USER" -P "$PW2" chassis power status 2>&1 | tr -d "\\n" | tr -s " "); ',
       '  fi; ',
       '  if ! echo "$out" | grep -q "Chassis Power is"; then ',
-      '    echo "$name|$ip|FAIL|$(echo $out | head -c 120)"; return; ',
+      '    echo "$name|$ip|FAIL|$out"; return; ',
       '  fi; ',
       '  # Power OK — pull extra data: temp + SEL count ',
-      '  temp=$(timeout 5 ipmitool -I lanplus -H "$ip" -U "$USER" -P "$PW1" sdr type temperature 2>/dev/null | grep -i "temp" | head -3 | tr "\\n" ";"); ',
-      '  sel=$(timeout 5 ipmitool -I lanplus -H "$ip" -U "$USER" -P "$PW1" sel info 2>/dev/null | grep "Entries" | awk "{print \\$3}"); ',
+      '  temp=$(timeout 5 ipmitool -I lanplus -H "$ip" -U "$USER" -P "$PW1" sdr type temperature 2>/dev/null | grep -i "temp" | head -3 | tr "\\n" ";" | tr -s " "); ',
+      '  sel=$(timeout 5 ipmitool -I lanplus -H "$ip" -U "$USER" -P "$PW1" sel info 2>/dev/null | grep "Entries" | awk "{print \\$3}" | tr -d "\\n"); ',
       '  [ -z "$sel" ] && sel="-"; ',
       '  echo "$name|$ip|OK|$out|SEL=$sel|${temp}"; ',
       '}; ',
