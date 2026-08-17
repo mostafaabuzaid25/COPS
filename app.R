@@ -2276,6 +2276,7 @@ server <- function(input, output, session) {
     }
     # Write new CSV content — the inventory text area is the source of truth.
     # Replace ALL rows (including infrastructure) with what the user entered.
+    racks_path <- ksl_racks_path()
     csv_lines <- "rack,ru,device,kind,height,cluster"
     for (r in rows) {
       csv_lines <- c(csv_lines, sprintf("%s,%d,%s,%s,%d,%s",
@@ -2567,11 +2568,12 @@ server <- function(input, output, session) {
     # Build result table
     rows <- lapply(names(results), function(nm) {
       r <- results[[nm]]
-      cls <- if (r$status == "OK") "ksl-ok" else "ksl-error"
+      st <- if (is.null(r$status) || length(r$status) == 0) "FAIL" else r$status
+      cls <- if (st == "OK") "ksl-ok" else "ksl-error"
       tags$tr(
         tags$td(nm),
         tags$td(r$ip),
-        tags$td(class = cls, r$status),
+        tags$td(class = cls, st),
         tags$td(class = "ksl-muted", tags$code(substr(r$detail, 1, 80)))
       )
     })
