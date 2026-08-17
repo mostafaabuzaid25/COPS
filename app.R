@@ -1768,31 +1768,27 @@ server <- function(input, output, session) {
       size = "s",
       easyClose = TRUE,
       tagList(
-        textInput("cfg_cluster_public", "Display name",
-                  placeholder = "e.g. Pioneer", width = "240px"),
         textInput("cfg_cluster_head", "Head node hostname",
                   placeholder = "e.g. hpcmaster1", width = "240px"),
         div(class = "ksl-muted",
-            "The cluster name will be auto-identified by connecting to the head node via SSH.")
+            "The app will connect to the head node via SSH and automatically discover the cluster name. ",
+            "The discovered name is used as the initial display name — you can change it later with Edit.")
       ),
       footer = tagList(
         modalButton("Cancel"),
-        actionButton("cfg_cluster_save", "Save", class = "btn btn-success")
+        actionButton("cfg_cluster_save", "Add", class = "btn btn-success")
       )
     ))
   })
 
   observeEvent(input$cfg_cluster_save, {
-    public <- trimws(input$cfg_cluster_public)
     head <- tolower(trimws(input$cfg_cluster_head))
-    if (!nzchar(public)) {
-      showNotification("Display name is required", type = "error")
-      return()
-    }
     if (!nzchar(head)) {
       showNotification("Head node hostname is required", type = "error")
       return()
     }
+    showNotification(sprintf("Connecting to %s to discover cluster name...", head),
+                     type = "message", duration = 3)
     # SSH to head node and discover the cluster name from Slurm
     discover_cmd <- sprintf(
       "ssh -o BatchMode=yes -o ConnectTimeout=10 %s \
@@ -1821,17 +1817,18 @@ server <- function(input, output, session) {
       showNotification(sprintf("Cluster '%s' already configured", name), type = "error")
       return()
     }
+    # Use discovered name as both internal name and initial display name
     cfg$clusters <- c(cfg$clusters, list(list(
       name = name,
-      public_name = public,
+      public_name = name,
       head_node = head,
       slurm_partitions = list()
     )))
     ksl_save_clusters(cfg)
     removeModal()
     config_reload(config_reload() + 1)
-    showNotification(sprintf("Added cluster '%s' (display: %s, head: %s) — click Initiate to start polling.",
-                             name, public, head),
+    showNotification(sprintf("Discovered and added cluster '%s' (head: %s) — click Initiate to start polling.",
+                             name, head),
                      type = "message", duration = 5)
   })
 
