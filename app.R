@@ -272,14 +272,22 @@ server <- function(input, output, session) {
     data <- view_data()
     alerts <- list()
 
-    if (is.null(data)) {
-      alerts <- c(alerts, list(div(class = "ksl-banner",
-        strong("Waiting for first snapshot. "),
-        "The background fetcher is connecting to hpcmaster1. ",
-        "This takes ~20-30s for the full cluster.")))
+    # Check if any clusters are configured
+    cfg <- ksl_load_clusters()
+    if (length(cfg$clusters) == 0) {
+      alerts <- c(alerts, list(div(class = "ksl-banner ksl-banner-warn",
+        strong("No cluster registered. "),
+        "Add a cluster in the Config tab to start polling data from Slurm head nodes.")))
     }
 
-    if (!is.null(data)) {
+    if (is.null(data)) {
+      if (length(cfg$clusters) > 0) {
+        alerts <- c(alerts, list(div(class = "ksl-banner",
+          strong("Waiting for first snapshot. "),
+          "The background fetcher is connecting to the head node. ",
+          "This takes ~20-30s for the full cluster.")))
+      }
+    } else {
       if (!isTRUE(data$meta$layout_configured)) {
         alerts <- c(alerts, list(div(class = "ksl-banner",
           strong("Rack layout not configured. "),
@@ -297,6 +305,20 @@ server <- function(input, output, session) {
     if (length(alerts) == 0) return(NULL)
     do.call(tagList, alerts)
   })
+
+  # Helper: check if any clusters are registered
+  has_clusters <- reactive({
+    cfg <- ksl_load_clusters()
+    config_reload()
+    length(cfg$clusters) > 0
+  })
+
+  no_cluster_msg <- function() {
+    div(class = "ksl-empty",
+      icon("exclamation-triangle"),
+      " No cluster registered. ",
+      "Go to the Config tab to add a cluster.")
+  }
 
   # --- racks ---------------------------------------------------------------
 
@@ -519,6 +541,7 @@ server <- function(input, output, session) {
   )
 
   output$rack_view <- renderUI({
+    if (!has_clusters()) return(no_cluster_msg())
     data <- view_data()
     if (is.null(data)) {
       return(div(class = "ksl-empty", "Waiting for the first collection\u2026"))
@@ -1130,6 +1153,7 @@ server <- function(input, output, session) {
   })
 
   output$nodes_summary <- renderUI({
+    if (!has_clusters()) return(no_cluster_msg())
     data <- view_data()
     if (is.null(data)) return(div(class = "ksl-empty", "Waiting for data\u2026"))
     unracked <- if (is.null(data$unracked)) 0 else length(data$unracked)
@@ -1237,6 +1261,7 @@ server <- function(input, output, session) {
   })
 
   output$jobs_summary <- renderUI({
+    if (!has_clusters()) return(no_cluster_msg())
     frame <- jobs_frame()
     if (is.null(frame)) return(div(class = "ksl-empty", "No running jobs"))
     div(class = "ksl-legend",
@@ -1323,6 +1348,7 @@ server <- function(input, output, session) {
   })
 
   output$slurm_summary <- renderUI({
+    if (!has_clusters()) return(no_cluster_msg())
     frame <- slurm_frame()
     if (is.null(frame)) return(NULL)
     counts <- table(frame$Slurm)
@@ -1361,6 +1387,7 @@ server <- function(input, output, session) {
   # the flooding without scrolling through dozens of duplicate rows.
 
   output$issues_view <- renderUI({
+    if (!has_clusters()) return(no_cluster_msg())
     issues_refresh_trigger()  # re-render when Refresh is clicked
     data <- view_data()
     if (is.null(data)) return(div(class = "ksl-empty", "Waiting for data\u2026"))
@@ -1738,6 +1765,30 @@ server <- function(input, output, session) {
         uiOutput("cfg_cluster_form")
       ),
 
+      # --- Inventory bulk input section ---
+      ksl_section("Inventory (Bulk Input)",
+        div(class = "ksl-muted",
+            "Paste rack placement data below. One device per line, comma-separated:"),
+        br(),
+        div(class = "ksl-muted",
+            tags$code("hostname, location, KH_number, RU, cluster")),
+        br(),
+        textAreaInput("cfg_inventory_bulk", NULL,
+          value = "",
+          rows = 10, width = "100%",
+          placeholder = "compt349, KH03, KH03, 24, pioneer\ncompt350, KH03, KH03, 23, pioneer\ncomp361, KH03, KH03, 26, markov2"),
+        br(),
+        div(class = "ksl-toolbar-left",
+          actionButton("cfg_inventory_apply", "Apply Inventory",
+                       class = "btn btn-sm btn-success"),
+          actionButton("cfg_inventory_clear", "Clear Inventory",
+                       class = "btn btn-sm btn-danger"),
+          actionButton("cfg_inventory_export", "Export Current",
+                       class = "btn btn-sm btn-default")
+        ),
+        uiOutput("cfg_inventory_result")
+      ),
+
       # --- OOB / IPMI section ---
       ksl_section("Out-of-Band IPMI",
         ksl_kv("OOB execution node",
@@ -1980,6 +2031,191 @@ server <- function(input, output, session) {
       }
     }
   }, ignoreInit = TRUE)
+
+  # --- Config: inventory bulk input -----------------------------------------
+
+  # Get the rack CSV path
+  ksl_racks_path <- function() {
+    p <- Sys.getenv("KSL_RACKS", "")
+    if (!nzchar(p)) p <- file.path(getwd(), "config", "racks.csv")
+    p
+  }
+
+  # Apply bulk inventory text to racks.csv
+  observeEvent(input$cfg_inventory_apply, {
+    text <- input$cfg_inventory_bulk
+    if (is.null(text) || !nzchar(trimws(text))) {
+      showNotification("Paste inventory data first", type = "error")
+      return()
+    }
+    lines <- strsplit(trimws(text), "\n")[[1]]
+    lines <- trimws(lines)
+    lines <- lines[nzchar(lines) & !startsWith(lines, "#")]
+    if (length(lines) == 0) {
+      showNotification("No valid rows found", type = "error")
+      return()
+    }
+    # Parse each line: hostname, location, KH_number, RU, cluster
+    rows <- list()
+    errors <- character(0)
+    for (i in seq_along(lines)) {
+      fields <- strsplit(lines[i], ",")[[1]]
+      fields <- trimws(fields)
+      if (length(fields) < 4) {
+        errors <- c(errors, sprintf("Line %d: expected 5 fields (hostname, location, KH_number, RU, cluster), got %d", i, length(fields)))
+        next
+      }
+      hostname <- fields[1]
+      location <- fields[2]
+      kh_number <- fields[3]
+      ru <- suppressWarnings(as.integer(fields[4]))
+      cluster <- if (length(fields) >= 5) fields[5] else ""
+      if (!nzchar(hostname)) {
+        errors <- c(errors, sprintf("Line %d: missing hostname", i))
+        next
+      }
+      if (is.na(ru) || ru < 1 || ru > 50) {
+        errors <- c(errors, sprintf("Line %d: invalid RU '%s' for %s", i, fields[4], hostname))
+        next
+      }
+      # Determine kind from hostname pattern
+      kind <- "server"
+      if (grepl("pdu", hostname, ignore.case = TRUE)) kind <- "pdu"
+      else if (grepl("sw|switch|leaf|s3048|ibsw", hostname, ignore.case = TRUE)) kind <- "switch"
+      else if (grepl("head|hpcmaster|markov0", hostname, ignore.case = TRUE)) kind <- "headnode"
+      else if (grepl("storage|rds|isilon|netapp", hostname, ignore.case = TRUE)) kind <- "storage"
+      # Height: 2U for GPU/Dell R760xa, 1U otherwise
+      height <- if (grepl("gput|dgxt|aisct|aisciit|760xa", hostname, ignore.case = TRUE)) 2 else 1
+      # Use KH_number as the rack label, location as secondary
+      rack_label <- if (nzchar(kh_number)) kh_number else location
+      rows[[length(rows) + 1]] <- data.frame(
+        rack = rack_label, ru = ru, device = hostname,
+        kind = kind, height = height, cluster = cluster,
+        stringsAsFactors = FALSE)
+    }
+    if (length(errors) > 0) {
+      output$cfg_inventory_result <- renderUI({
+        div(class = "ksl-commission-error",
+          tags$ul(lapply(errors, function(e) tags$li(e))))
+      })
+      showNotification(sprintf("%d error(s) found", length(errors)), type = "error")
+      return()
+    }
+    if (length(rows) == 0) {
+      showNotification("No valid rows to apply", type = "error")
+      return()
+    }
+    # Combine with existing rack CSV (preserve non-server infrastructure entries)
+    racks_path <- ksl_racks_path()
+    existing <- character(0)
+    if (file.exists(racks_path)) {
+      existing_lines <- readLines(racks_path, warn = FALSE)
+      # Keep header, comments, and non-server infrastructure entries
+      for (line in existing_lines) {
+        trimmed <- trimws(line)
+        if (startsWith(trimmed, "#") || !nzchar(trimmed)) {
+          existing <- c(existing, line)
+          next
+        }
+        if (startsWith(trimmed, "rack,")) {
+          existing <- c(existing, line)
+          next
+        }
+        # Keep infrastructure/network/pdu entries, remove old server entries
+        fields <- strsplit(trimmed, ",")[[1]]
+        if (length(fields) >= 4) {
+          k <- tolower(trimws(fields[4]))
+          if (k %in% c("infrastructure", "network", "switch", "pdu", "storage", "empty")) {
+            existing <- c(existing, line)
+          }
+        }
+      }
+    }
+    # Build new CSV content
+    csv_lines <- existing
+    if (length(csv_lines) == 0 || !any(grepl("^rack,", csv_lines))) {
+      csv_lines <- c(csv_lines, "rack,ru,device,kind,height,cluster")
+    }
+    for (r in rows) {
+      csv_lines <- c(csv_lines, sprintf("%s,%d,%s,%s,%d,%s",
+        r$rack, r$ru, r$device, r$kind, r$height, r$cluster))
+    }
+    writeLines(csv_lines, racks_path)
+    # Trigger rack layout reload
+    layout_trigger(layout_trigger() + 1)
+    output$cfg_inventory_result <- renderUI({
+      div(class = "ksl-banner",
+        sprintf("Applied %d device(s) to %s. ", length(rows), racks_path),
+        "Rack view updated.")
+    })
+    showNotification(sprintf("Applied %d devices to rack layout", length(rows)),
+                     type = "message", duration = 3)
+  })
+
+  # Clear all server entries from racks.csv
+  observeEvent(input$cfg_inventory_clear, {
+    racks_path <- ksl_racks_path()
+    if (!file.exists(racks_path)) {
+      showNotification("No rack file to clear", type = "error")
+      return()
+    }
+    lines <- readLines(racks_path, warn = FALSE)
+    kept <- character(0)
+    for (line in lines) {
+      trimmed <- trimws(line)
+      if (startsWith(trimmed, "#") || !nzchar(trimmed) || startsWith(trimmed, "rack,")) {
+        kept <- c(kept, line)
+        next
+      }
+      fields <- strsplit(trimmed, ",")[[1]]
+      if (length(fields) >= 4) {
+        k <- tolower(trimws(fields[4]))
+        if (k %in% c("infrastructure", "network", "switch", "pdu", "storage", "empty")) {
+          kept <- c(kept, line)
+        }
+      }
+    }
+    writeLines(kept, racks_path)
+    layout_trigger(layout_trigger() + 1)
+    updateTextAreaInput(session, "cfg_inventory_bulk", value = "")
+    output$cfg_inventory_result <- renderUI({
+      div(class = "ksl-banner", "Cleared all server entries from rack layout.")
+    })
+    showNotification("Inventory cleared", type = "message", duration = 3)
+  })
+
+  # Export current rack CSV to the text area
+  observeEvent(input$cfg_inventory_export, {
+    racks_path <- ksl_racks_path()
+    if (!file.exists(racks_path)) {
+      showNotification("No rack file found", type = "error")
+      return()
+    }
+    lines <- readLines(racks_path, warn = FALSE)
+    # Filter to server/headnode entries only and convert to the 5-field format
+    exported <- character(0)
+    for (line in lines) {
+      trimmed <- trimws(line)
+      if (startsWith(trimmed, "#") || !nzchar(trimmed) || startsWith(trimmed, "rack,")) next
+      fields <- strsplit(trimmed, ",")[[1]]
+      fields <- trimws(fields)
+      if (length(fields) >= 6) {
+        k <- tolower(fields[4])
+        if (k %in% c("server", "headnode")) {
+          exported <- c(exported, sprintf("%s,%s,%s,%s,%s",
+            fields[3], fields[1], fields[1], fields[2], fields[6]))
+        }
+      }
+    }
+    if (length(exported) == 0) {
+      showNotification("No server entries found in rack file", type = "message")
+      return()
+    }
+    updateTextAreaInput(session, "cfg_inventory_bulk",
+                        value = paste(exported, collapse = "\n"))
+    showNotification(sprintf("Exported %d entries", length(exported)),
+                     type = "message", duration = 3)
+  })
 
   # --- Config: edit IPMI settings -------------------------------------------
 
