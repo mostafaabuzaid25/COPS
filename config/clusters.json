@@ -1,11 +1,5 @@
 {
-  "clusters": [
-    {
-      "name": "pioneer",
-      "public_name": "Pioneer",
-      "head_node": "hpcmaster1"
-    }
-  ],
+  "clusters": [],
   "ipmi": {
     "collector_host": "hpcmgmt1",
     "oob_execution_node": "hpcmgmt1",
