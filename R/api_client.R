@@ -301,10 +301,15 @@ ksl_ipmi_power <- function(node, cmd) {
   remote <- paste0(
     "IPMI_PASSWORD=$(python3 -c \"import json;print(json.load(open('%s'))['password'])\") && export IPMI_PASSWORD && ",
     "USER=$(python3 -c \"import json;print(json.load(open('%s'))['username'])\") && ",
+    "[ -z \"$USER\" ] && USER=root; ",
     "BMC=$(grep '^%s:' /opt/ksl-hpc-ops/config/bmc_map.txt | cut -d: -f2) && ",
     "if [ -z \"$BMC\" ]; then echo 'BMC IP not found for %s'; exit 1; fi && ",
-    "ipmitool -I lanplus -H \"$BMC\" -U \"$USER\" -E -N 10 -R 2 chassis power %s 2>&1")
-  remote <- sprintf(remote, creds_file, creds_file, bmc_key, bmc_key, ipmi_cmd)
+    "out=$(ipmitool -I lanplus -H \"$BMC\" -U \"$USER\" -E -N 10 -R 2 chassis power %s 2>&1) && ",
+    "if echo \"$out\" | grep -qi 'unable to establish\\|set session\\|error'; then ",
+    "  IPMI_PASSWORD='DArla0cm' && export IPMI_PASSWORD && ",
+    "  out=$(ipmitool -I lanplus -H \"$BMC\" -U \"$USER\" -E -N 10 -R 2 chassis power %s 2>&1); fi; ",
+    "echo \"$out\"")
+  remote <- sprintf(remote, creds_file, creds_file, bmc_key, bmc_key, ipmi_cmd, ipmi_cmd)
 
   if (is_local) {
     # Scenario 1: run ipmitool locally on this host

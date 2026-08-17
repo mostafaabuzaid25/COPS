@@ -2274,35 +2274,9 @@ server <- function(input, output, session) {
       showNotification("No valid rows to apply", type = "error")
       return()
     }
-    # Combine with existing rack CSV (preserve non-server infrastructure entries)
-    racks_path <- ksl_racks_path()
-    existing <- character(0)
-    if (file.exists(racks_path)) {
-      existing_lines <- readLines(racks_path, warn = FALSE)
-      for (line in existing_lines) {
-        trimmed <- trimws(line)
-        if (startsWith(trimmed, "#") || !nzchar(trimmed)) {
-          existing <- c(existing, line)
-          next
-        }
-        if (startsWith(trimmed, "rack,")) {
-          existing <- c(existing, line)
-          next
-        }
-        fields <- strsplit(trimmed, ",")[[1]]
-        if (length(fields) >= 4) {
-          k <- tolower(trimws(fields[4]))
-          if (k %in% c("infrastructure", "network", "switch", "pdu", "storage", "empty")) {
-            existing <- c(existing, line)
-          }
-        }
-      }
-    }
-    # Build new CSV content
-    csv_lines <- existing
-    if (length(csv_lines) == 0 || !any(grepl("^rack,", csv_lines))) {
-      csv_lines <- c(csv_lines, "rack,ru,device,kind,height,cluster")
-    }
+    # Write new CSV content — the inventory text area is the source of truth.
+    # Replace ALL rows (including infrastructure) with what the user entered.
+    csv_lines <- "rack,ru,device,kind,height,cluster"
     for (r in rows) {
       csv_lines <- c(csv_lines, sprintf("%s,%d,%s,%s,%d,%s",
         r$rack, r$ru, r$device, r$kind, r$height, r$cluster))
@@ -2439,23 +2413,30 @@ server <- function(input, output, session) {
                      type = "message", duration = 3)
     # Run ipmitool chassis power status
     # Scenario 1: local (no SSH)  Scenario 2: via jumphost (SSH)
+    # Try primary password from creds file, then fallback DArla0cm
     is_local <- !nzchar(jumphost) || jumphost == "local" || jumphost == "localhost"
     creds_file <- KSL_CLUSTERS_CFG$ipmi$creds_file
     if (!nzchar(creds_file)) creds_file <- "/etc/ksl-hpc/bmc_creds.json"
     ipmi_cmd <- sprintf(
-      "ipmitool -I lanplus -H %s -U root -P $(python3 -c \"import json;print(json.load(open('%s')).get('password',''))\" 2>/dev/null) chassis power status 2>&1",
-      bmc_ip, creds_file
+      "PW1=$(python3 -c \"import json;print(json.load(open('%s')).get('password',''))\" 2>/dev/null); ",
+      "out=$(timeout 10 ipmitool -I lanplus -H %s -U root -P \"$PW1\" chassis power status 2>&1); ",
+      "if echo \"$out\" | grep -q 'Chassis Power is'; then echo \"$out\"; exit 0; fi; ",
+      "out=$(timeout 10 ipmitool -I lanplus -H %s -U root -P 'DArla0cm' chassis power status 2>&1); ",
+      "echo \"$out\"",
+      bmc_ip, bmc_ip
+    )
+    ipmi_cmd <- sprintf(
+      "PW1=$(python3 -c \"import json;print(json.load(open('%s')).get('password',''))\" 2>/dev/null) && out=$(timeout 10 ipmitool -I lanplus -H %s -U root -P \"$PW1\" chassis power status 2>&1) && if echo \"$out\" | grep -q 'Chassis Power is'; then echo \"$out\"; else out=$(timeout 10 ipmitool -I lanplus -H %s -U root -P 'DArla0cm' chassis power status 2>&1); echo \"$out\"; fi",
+      creds_file, bmc_ip, bmc_ip
     )
     if (is_local) {
-      # Scenario 1: run ipmitool directly on this host
       test_cmd <- ipmi_cmd
     } else {
-      # Scenario 2: SSH to jumphost and run ipmitool there
       test_cmd <- sprintf("ssh -o BatchMode=yes -o ConnectTimeout=10 %s '%s' 2>&1",
                           jumphost, ipmi_cmd)
     }
     result <- tryCatch({
-      out <- system(test_cmd, intern = TRUE, ignore.stderr = FALSE, timeout = 15)
+      out <- system(test_cmd, intern = TRUE, ignore.stderr = FALSE, timeout = 25)
       paste(out, collapse = "\n")
     }, error = function(e) {
       sprintf("Error: %s", conditionMessage(e))
@@ -2512,45 +2493,75 @@ server <- function(input, output, session) {
       showNotification("No nodes with BMC IPs found in inventory", type = "error")
       return()
     }
-    showNotification(sprintf("Testing lanplus for %d nodes...", length(test_nodes)),
-                     type = "message", duration = 3)
+    n_total <- length(test_nodes)
+    showNotification(sprintf("Testing lanplus for %d nodes (parallel)...", n_total),
+                     type = "message", duration = 5)
 
     jumphost <- KSL_OOB_NODE
     is_local <- !nzchar(jumphost) || jumphost == "local" || jumphost == "localhost"
     creds_file <- KSL_CLUSTERS_CFG$ipmi$creds_file
     if (!nzchar(creds_file)) creds_file <- "/etc/ksl-hpc/bmc_creds.json"
 
+    # Build a list of node:ip pairs for the remote script
+    node_ip_pairs <- sapply(names(test_nodes), function(nm) {
+      sprintf("%s|%s", nm, test_nodes[[nm]]$ipmi_ip)
+    })
+    pairs_str <- paste(node_ip_pairs, collapse = "\n")
+
+    # Remote script: reads creds, tries primary password then fallback,
+    # runs ipmitool in parallel (xargs -P), outputs "node|ip|OK|detail"
+    # Primary: from creds_file; Fallback: DArla0cm
+    remote_script <- paste0(
+      'PW1=$(python3 -c "import json;print(json.load(open(\'', creds_file, '\')).get(\'password\',\'\'))" 2>/dev/null); ',
+      'PW2="DArla0cm"; ',
+      'USER=$(python3 -c "import json;print(json.load(open(\'', creds_file, '\')).get(\'username\',\'root\'))" 2>/dev/null); ',
+      '[ -z "$USER" ] && USER=root; ',
+      'test_one() { ',
+      '  local name="$1" ip="$2" out; ',
+      '  out=$(timeout 8 ipmitool -I lanplus -H "$ip" -U "$USER" -P "$PW1" chassis power status 2>&1); ',
+      '  if echo "$out" | grep -q "Chassis Power is"; then echo "$name|$ip|OK|$out"; return; fi; ',
+      '  out=$(timeout 8 ipmitool -I lanplus -H "$ip" -U "$USER" -P "$PW2" chassis power status 2>&1); ',
+      '  if echo "$out" | grep -q "Chassis Power is"; then echo "$name|$ip|OK|$out"; return; fi; ',
+      '  echo "$name|$ip|FAIL|$(echo $out | head -c 120)"; ',
+      '}; ',
+      'export -f test_one; ',
+      'export PW1 PW2 USER; ',
+      'echo "', pairs_str, '" | while IFS="|" read name ip; do echo "$name $ip"; done | ',
+      'xargs -P 20 -L 1 bash -c \'test_one "$0" "$1"\' 2>&1'
+    )
+
+    if (is_local) {
+      test_cmd <- remote_script
+    } else {
+      test_cmd <- sprintf("ssh -o BatchMode=yes -o ConnectTimeout=10 %s '%s' 2>&1",
+                          jumphost, remote_script)
+    }
+
+    result <- tryCatch({
+      out <- system(test_cmd, intern = TRUE, ignore.stderr = FALSE, timeout = 600)
+      paste(out, collapse = "\n")
+    }, error = function(e) {
+      sprintf("Error: %s", conditionMessage(e))
+    })
+
+    # Parse results: "node|ip|OK|detail" or "node|ip|FAIL|detail"
     results <- list()
     tested_names <- character(0)
     ok_count <- 0
     fail_count <- 0
-    for (nm in names(test_nodes)) {
-      rec <- test_nodes[[nm]]
-      bmc_ip <- rec$ipmi_ip
-      ipmi_cmd <- sprintf(
-        "ipmitool -I lanplus -H %s -U root -P $(python3 -c \"import json;print(json.load(open('%s')).get('password',''))\" 2>/dev/null) chassis power status 2>&1",
-        bmc_ip, creds_file
-      )
-      if (is_local) {
-        test_cmd <- ipmi_cmd
-      } else {
-        test_cmd <- sprintf("ssh -o BatchMode=yes -o ConnectTimeout=5 %s '%s' 2>&1",
-                            jumphost, ipmi_cmd)
-      }
-      result <- tryCatch({
-        out <- system(test_cmd, intern = TRUE, ignore.stderr = FALSE, timeout = 10)
-        paste(out, collapse = "\n")
-      }, error = function(e) {
-        sprintf("Error: %s", conditionMessage(e))
-      })
+    result_lines <- strsplit(result, "\n")[[1]]
+    for (rl in result_lines) {
+      rl <- trimws(rl)
+      if (!nzchar(rl)) next
+      parts <- strsplit(rl, "\\|")[[1]]
+      if (length(parts) < 3) next
+      nm <- parts[1]
+      ip <- parts[2]
+      status <- parts[3]
+      detail <- if (length(parts) >= 4) paste(parts[-(1:3)], collapse = "|") else ""
       tested_names <- c(tested_names, nm)
-      if (grepl("Chassis Power is", result, ignore.case = TRUE)) {
-        ok_count <- ok_count + 1
-        results[[nm]] <- list(status = "OK", detail = result)
-      } else {
-        fail_count <- fail_count + 1
-        results[[nm]] <- list(status = "FAIL", detail = result)
-      }
+      results[[nm]] <- list(ip = ip, status = status, detail = detail)
+      if (status == "OK") ok_count <- ok_count + 1 else fail_count <- fail_count + 1
     }
 
     # Build result table
@@ -2559,7 +2570,7 @@ server <- function(input, output, session) {
       cls <- if (r$status == "OK") "ksl-ok" else "ksl-error"
       tags$tr(
         tags$td(nm),
-        tags$td(test_nodes[[nm]]$ipmi_ip),
+        tags$td(r$ip),
         tags$td(class = cls, r$status),
         tags$td(class = "ksl-muted", tags$code(substr(r$detail, 1, 80)))
       )
@@ -2570,7 +2581,7 @@ server <- function(input, output, session) {
         div(class = "ksl-banner",
           strong(sprintf("Tested %d nodes: %d OK, %d failed", length(results), ok_count, fail_count)),
           br(),
-          div(class = "ksl-muted", "Tested nodes: "),
+          div(class = "ksl-muted", "Tested node names:"),
           tags$code(paste(tested_names, collapse = ", "))
         ),
         br(),
