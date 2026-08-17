@@ -479,7 +479,6 @@ KH15,31,cradle3205,server,2,pioneer,
 KH15,29,cradle3206,server,2,pioneer,
 KH15,27,cradle3207,server,2,pioneer,
 KH17,12,class06,server,2,markov,
-KH17,18,class09,server,2,markov,
 KH17,8,class04,server,2,markov,
 KH10,28,hpc9,headnode,1,pioneer,
 KH10,24,ondemand01,headnode,1,pioneer,
@@ -515,3 +514,4 @@ KH09,17,as11-2,storage,4,pioneer,rds
 KH09,13,as11-1,storage,4,pioneer,rds
 KH09,21,as14,storage,4,pioneer,rds
 KH17,21,smpt08,server,1,pioneer,smp
+KH17,18,class09,server,2,markov2,gpu
