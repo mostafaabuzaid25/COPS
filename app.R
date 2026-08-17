@@ -1719,6 +1719,70 @@ server <- function(input, output, session) {
 
   config_reload <- reactiveVal(0)
 
+  # Build inventory export text from current racks.csv + bmc_map.txt
+  inventory_export_text <- reactive({
+    config_reload()  # refresh when config changes
+    layout_trigger()  # refresh when rack layout changes
+    racks_path <- ksl_racks_path()
+    if (!file.exists(racks_path)) return("")
+    # Load BMC map
+    bmc_path <- file.path(getwd(), "config", "bmc_map.txt")
+    bmc_map <- list()
+    if (file.exists(bmc_path)) {
+      for (bl in readLines(bmc_path, warn = FALSE)) {
+        bt <- trimws(bl)
+        if (!nzchar(bt) || startsWith(bt, "#")) next
+        bp <- strsplit(bt, ":")[[1]]
+        if (length(bp) >= 2) bmc_map[[trimws(bp[1])]] <- trimws(bp[2])
+      }
+    }
+    lines <- readLines(racks_path, warn = FALSE)
+    exported <- character(0)
+    for (line in lines) {
+      trimmed <- trimws(line)
+      if (startsWith(trimmed, "#") || !nzchar(trimmed) || startsWith(trimmed, "rack,")) next
+      fields <- strsplit(trimmed, ",")[[1]]
+      fields <- trimws(fields)
+      if (length(fields) < 3) next
+      rack <- fields[1]
+      ru <- fields[2]
+      device <- fields[3]
+      kind <- if (length(fields) >= 4) tolower(fields[4]) else "server"
+      height <- if (length(fields) >= 5) fields[5] else "1"
+      cluster <- if (length(fields) >= 6) fields[6] else ""
+      # Map kind to type
+      dev_type <- ""
+      if (kind == "headnode") dev_type <- "HEADNODE"
+      else if (kind == "switch" || kind == "network") dev_type <- "SWITCH"
+      else if (kind == "pdu") dev_type <- "PDU"
+      else if (kind == "storage") dev_type <- "RDS"
+      else if (kind == "infrastructure") dev_type <- "INFRA"
+      else if (kind == "server") {
+        if (grepl("gput|dgxt|aisct|aisciit|cradle", device, ignore.case = TRUE)) dev_type <- "GPU"
+        else if (grepl("smpt", device, ignore.case = TRUE)) dev_type <- "SMP"
+        else dev_type <- "CPU"
+      }
+      # High BW = Slurm name, Low BW = legacy name
+      high_bw <- device
+      low_bw <- device
+      if (grepl("t[0-9]", device)) {
+        low_bw <- sub("t(?=[0-9])", "", device, perl = TRUE)
+      } else if (grepl("^(comp|smp|gpu|cgpu|aisc|aiscii)[0-9]", device)) {
+        high_bw <- sub("([a-z]+)([0-9])", "\\1t\\2", device, perl = TRUE)
+      }
+      # IPMI IP from BMC map
+      ipmi_ip <- ""
+      if (!is.null(bmc_map[[device]])) {
+        ipmi_ip <- bmc_map[[device]]
+      } else if (!is.null(bmc_map[[low_bw]])) {
+        ipmi_ip <- bmc_map[[low_bw]]
+      }
+      exported <- c(exported, sprintf("%s,%s,%s,%s,%s,%s,%s,%s,%s,",
+        device, rack, ru, height, cluster, high_bw, low_bw, dev_type, ipmi_ip))
+    }
+    paste(exported, collapse = "\n")
+  })
+
   output$config_view <- renderUI({
     config_reload()
     cfg <- ksl_load_clusters()
@@ -1768,25 +1832,22 @@ server <- function(input, output, session) {
       # --- Inventory bulk input section ---
       ksl_section("Inventory (Bulk Input)",
         div(class = "ksl-muted",
-            "Paste rack placement data below. One device per line, comma-separated."),
+            "Current inventory data is loaded below. Edit and click Apply Inventory to save changes."),
         br(),
         div(class = "ksl-muted",
             "Fields: ", tags$code("hostname, KH, RU, height, cluster, high_bw_name, low_bw_name, type, ipmi_ip, ipmi_user")),
         br(),
-        div(class = "ksl-muted",
-            "Missing fields are left empty and filled in later. Use current data until missing data is added."),
-        br(),
         textAreaInput("cfg_inventory_bulk", NULL,
-          value = "",
-          rows = 10, width = "100%",
-          placeholder = "compt349, KH03, 24, 1, pioneer, compt349, comp349, GPU, 192.168.177.228, root\ncomp361, KH03, 26, 1, markov2, comp361, comp361, CPU, 192.168.178.22, root"),
+          value = inventory_export_text(),
+          rows = 12, width = "100%",
+          placeholder = "compt349, KH03, 24, 1, pioneer, compt349, comp349, GPU, 192.168.177.228, root"),
         br(),
         div(class = "ksl-toolbar-left",
           actionButton("cfg_inventory_apply", "Apply Inventory",
                        class = "btn btn-sm btn-success"),
           actionButton("cfg_inventory_clear", "Clear Inventory",
                        class = "btn btn-sm btn-danger"),
-          actionButton("cfg_inventory_export", "Export Current",
+          actionButton("cfg_inventory_export", "Refresh from File",
                        class = "btn btn-sm btn-default")
         ),
         uiOutput("cfg_inventory_result")
@@ -2227,82 +2288,17 @@ server <- function(input, output, session) {
   })
 
   # Export current rack CSV + BMC map to the text area
+  # Refresh text area from current files
   observeEvent(input$cfg_inventory_export, {
-    racks_path <- ksl_racks_path()
-    if (!file.exists(racks_path)) {
+    txt <- inventory_export_text()
+    if (!nzchar(txt)) {
       showNotification("No rack file found", type = "error")
       return()
     }
-    # Load BMC map for IP lookup
-    bmc_path <- file.path(getwd(), "config", "bmc_map.txt")
-    bmc_map <- list()
-    if (file.exists(bmc_path)) {
-      for (bl in readLines(bmc_path, warn = FALSE)) {
-        bt <- trimws(bl)
-        if (!nzchar(bt) || startsWith(bt, "#")) next
-        bp <- strsplit(bt, ":")[[1]]
-        if (length(bp) >= 2) bmc_map[[trimws(bp[1])]] <- trimws(bp[2])
-      }
-    }
-    lines <- readLines(racks_path, warn = FALSE)
-    exported <- character(0)
-    for (line in lines) {
-      trimmed <- trimws(line)
-      if (startsWith(trimmed, "#") || !nzchar(trimmed) || startsWith(trimmed, "rack,")) next
-      fields <- strsplit(trimmed, ",")[[1]]
-      fields <- trimws(fields)
-      if (length(fields) < 3) next
-      rack <- if (length(fields) >= 1) fields[1] else ""
-      ru <- if (length(fields) >= 2) fields[2] else ""
-      device <- if (length(fields) >= 3) fields[3] else ""
-      kind <- if (length(fields) >= 4) tolower(fields[4]) else "server"
-      height <- if (length(fields) >= 5) fields[5] else "1"
-      cluster <- if (length(fields) >= 6) fields[6] else ""
-      # Map kind to type field
-      dev_type <- ""
-      if (kind == "headnode") dev_type <- "HEADNODE"
-      else if (kind == "switch" || kind == "network") dev_type <- "SWITCH"
-      else if (kind == "pdu") dev_type <- "PDU"
-      else if (kind == "storage") dev_type <- "RDS"
-      else if (kind == "infrastructure") dev_type <- "INFRA"
-      else if (kind == "server") {
-        # Infer GPU/CPU/SMP from hostname
-        if (grepl("gput|dgxt|aisct|aisciit|cradle", device, ignore.case = TRUE)) dev_type <- "GPU"
-        else if (grepl("smpt", device, ignore.case = TRUE)) dev_type <- "SMP"
-        else dev_type <- "CPU"
-      }
-      # High BW name = Slurm name (with 't'), Low BW name = legacy name (without 't')
-      high_bw <- device
-      low_bw <- device
-      if (grepl("^(comp|smp|gpu|cgpu|aisc|aiscii)(t)?[0-9]", device)) {
-        if (grepl("t[0-9]", device)) {
-          high_bw <- device
-          low_bw <- sub("t(?=[0-9])", "", device, perl = TRUE)
-        } else {
-          low_bw <- device
-          high_bw <- sub("([a-z]+)([0-9])", "\\1t\\2", device, perl = TRUE)
-        }
-      }
-      # IPMI IP from BMC map (try both forms)
-      ipmi_ip <- ""
-      if (!is.null(bmc_map[[device]])) {
-        ipmi_ip <- bmc_map[[device]]
-      } else if (!is.null(bmc_map[[low_bw]])) {
-        ipmi_ip <- bmc_map[[low_bw]]
-      }
-      # Build 10-field line: hostname, KH, RU, height, cluster, high_bw, low_bw, type, ipmi_ip, ipmi_user
-      exported <- c(exported, sprintf("%s,%s,%s,%s,%s,%s,%s,%s,%s,",
-        device, rack, ru, height, cluster, high_bw, low_bw, dev_type, ipmi_ip))
-    }
-    if (length(exported) == 0) {
-      showNotification("No entries found in rack file", type = "message")
-      return()
-    }
-    updateTextAreaInput(session, "cfg_inventory_bulk",
-                        value = paste(exported, collapse = "\n"))
-    showNotification(sprintf("Exported %d entries — review and click Apply Inventory to save",
-                             length(exported)),
-                     type = "message", duration = 5)
+    n <- length(strsplit(txt, "\n")[[1]])
+    updateTextAreaInput(session, "cfg_inventory_bulk", value = txt)
+    showNotification(sprintf("Loaded %d entries from current files", n),
+                     type = "message", duration = 3)
   })
 
   # --- Config: edit IPMI settings -------------------------------------------
