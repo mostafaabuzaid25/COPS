@@ -89,9 +89,37 @@ KSL_OOB_NODE <- if (!is.null(KSL_CLUSTERS_CFG$ipmi$oob_execution_node))
 #' Resolve a cluster's internal name to its display name.
 #' Falls back to the raw name if not configured.
 ksl_cluster_display <- function(name) {
-  if (is.null(name) || !nzchar(name)) return("")
-  d <- KSL_CLUSTER_DISPLAY[name]
-  if (is.na(d) || !nzchar(d)) name else d
+  if (is.null(name) || length(name) == 0 || !nzchar(name[1])) return("")
+  d <- KSL_CLUSTER_DISPLAY[name[1]]
+  if (is.na(d) || !nzchar(d)) name[1] else unname(d)
+}
+
+#' Resolve any cluster name form (display or internal) to the INTERNAL name
+#' used as the key of KSL_SLURM_HEADS.  Returns NULL when the cluster is not
+#' configured, so callers can report an honest error instead of indexing a
+#' named vector with a missing key — `x[["nope"]]` raises "subscript out of
+#' bounds" rather than returning NULL, which crashed the Slurm action handler
+#' for any node whose cluster was absent or stored in display form.
+ksl_cluster_internal <- function(name) {
+  if (is.null(name) || length(name) == 0 || !nzchar(name[1])) return(NULL)
+  nm <- name[1]
+  heads <- names(KSL_SLURM_HEADS)
+  if (nm %in% heads) return(nm)
+  # Display name -> internal (KSL_CLUSTER_NAMES is setNames(internal, display))
+  if (nm %in% names(KSL_CLUSTER_NAMES)) {
+    internal <- unname(KSL_CLUSTER_NAMES[[nm]])
+    if (internal %in% heads) return(internal)
+  }
+  # Case-insensitive last resort, for hand-edited rack CSVs.
+  hit <- heads[tolower(heads) == tolower(nm)]
+  if (length(hit) == 1) return(hit)
+  disp <- names(KSL_CLUSTER_NAMES)
+  hit <- disp[tolower(disp) == tolower(nm)]
+  if (length(hit) == 1) {
+    internal <- unname(KSL_CLUSTER_NAMES[[hit]])
+    if (internal %in% heads) return(internal)
+  }
+  NULL
 }
 
 # Save cluster configuration back to the JSON file.
@@ -270,9 +298,15 @@ ksl_slurm_maintain <- function(node, action, reason = "") {
     return(list(ok = FALSE, output = "Node not in trusted inventory"))
   }
 
-  cluster <- tolower(ksl_or_dash(data$nodes[[node]]$cluster, "unknown"))
+  raw_cluster <- ksl_or_dash(data$nodes[[node]]$cluster, "")
+  cluster <- ksl_cluster_internal(raw_cluster)
+  if (is.null(cluster)) {
+    return(list(ok = FALSE, output = sprintf(
+      "Cluster '%s' has no known Slurm head host",
+      if (nzchar(raw_cluster)) raw_cluster else "unknown")))
+  }
   host <- KSL_SLURM_HEADS[[cluster]]
-  if (is.null(host)) {
+  if (is.null(host) || !nzchar(host)) {
     return(list(ok = FALSE, output = sprintf("Cluster '%s' has no known Slurm head host", cluster)))
   }
 
