@@ -139,6 +139,14 @@ body {
   padding: 8px 14px;
   align-items: start;
 }
+/* Smooth re-render: fade in instead of flash */
+.ksl-rack-grid, .dataTables_wrapper, .ksl-sel-table-wrap {
+  animation: ksl-fade-in 0.15s ease-out;
+}
+@keyframes ksl-fade-in {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
 .ksl-rack-grid .ksl-rack-wrap {
   min-width: 0; max-width: var(--ksl-rack-max-width);
   margin: 0; font-size: 11px;
