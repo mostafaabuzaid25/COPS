@@ -1827,7 +1827,8 @@ server <- function(input, output, session) {
         textInput("cfg_cluster_head", "Head node hostname",
                   placeholder = "e.g. hpcmaster1", width = "240px"),
         div(class = "ksl-muted",
-            "The app will connect to the head node via SSH and automatically discover the cluster name.")
+            "Enter a Slurm head node hostname. The app will SSH to it and discover the cluster name via scontrol/sinfo. ",
+            "For the OOB management node (hpcmgmt1), use the Out-of-Band IPMI section below.")
       ),
       footer = tagList(
         modalButton("Cancel"),
@@ -1872,45 +1873,8 @@ server <- function(input, output, session) {
       )
     }
     if (is.null(name) || length(name) == 0 || !nzchar(name[1])) {
-      # No Slurm found — check if it's a management/OOB node
-      mgmt_check <- sprintf(
-        "ssh -o BatchMode=yes -o ConnectTimeout=10 %s 'which ipmitool 2>/dev/null && echo OOB_READY' 2>/dev/null",
-        head
-      )
-      mgmt_result <- tryCatch(
-        trimws(system(mgmt_check, intern = TRUE, ignore.stderr = TRUE)),
-        error = function(e) character(0)
-      )
-      if (length(mgmt_result) > 0 && any(grepl("OOB_READY", mgmt_result))) {
-        # Management node with ipmitool — register as OOB management cluster
-        name <- "oob-management"
-        cfg <- ksl_load_clusters()
-        existing <- sapply(cfg$clusters, function(c) c$name)
-        if (length(existing) > 0 && name %in% existing) {
-          showNotification("OOB management node already configured", type = "error")
-          return()
-        }
-        cfg$clusters <- c(cfg$clusters, list(list(
-          name = name,
-          public_name = public,
-          head_node = head,
-          slurm_partitions = list(),
-          node_type = "management"
-        )))
-        ksl_save_clusters(cfg)
-        # Also update IPMI config to use this node as OOB execution node
-        cfg$ipmi$oob_execution_node <- head
-        cfg$ipmi$collector_host <- head
-        ksl_save_clusters(cfg)
-        removeModal()
-        config_reload(config_reload() + 1)
-        showNotification(sprintf("Added OOB management node '%s' (host: %s) — IPMI functions enabled. Click Initiate.",
-                                 public, head),
-                         type = "message", duration = 5)
-        return()
-      }
-      showNotification(sprintf("Could not identify cluster name from %s. No Slurm or ipmitool found.", head),
-                       type = "error", duration = 5)
+      showNotification(sprintf("No Slurm cluster found on %s. Add Slurm head nodes only. OOB management node is configured separately in the Out-of-Band IPMI section.", head),
+                       type = "error", duration = 8)
       return()
     }
     name <- name[1]
