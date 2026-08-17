@@ -1,5 +1,5 @@
 /* ==========================================================================
-   KSL HPC Operations Console — dark operations styling
+   UECH RCCI Out-of-Band Management & Network Dashboard — dark operations styling
    ==========================================================================
    Design intent: a data-center console read at a glance, often on a wall
    display. High contrast, monospace numerics, no decorative animation.
@@ -908,4 +908,70 @@ hr { border-color: var(--ksl-border); }
 .ksl-drawer-pills .btn-danger {
   border-color: var(--ksl-bad);
   color: #f3a0a0;
+}
+
+/* --- Login page ---------------------------------------------------------- */
+.ksl-login-overlay {
+  position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+  background: var(--ksl-bg-1);
+  display: flex; align-items: center; justify-content: center;
+  z-index: 9999;
+}
+.ksl-login-card {
+  background: var(--ksl-bg-2);
+  border: 1px solid var(--ksl-border-2);
+  border-radius: 8px;
+  padding: 40px 36px;
+  width: 360px;
+  text-align: center;
+}
+.ksl-login-title {
+  font-size: 28px; font-weight: 700;
+  color: var(--ksl-text);
+  letter-spacing: 2px;
+  margin-bottom: 4px;
+}
+.ksl-login-title span { color: var(--ksl-accent); }
+.ksl-login-sub {
+  font-size: 12px; color: var(--ksl-text-dim);
+  margin-bottom: 28px;
+  letter-spacing: 0.5px;
+}
+.ksl-login-form .form-group {
+  margin-bottom: 16px;
+  text-align: left;
+}
+.ksl-login-form .form-group label {
+  font-size: 12px; color: var(--ksl-text-dim);
+  text-transform: uppercase; letter-spacing: 1px;
+}
+.ksl-login-form .form-control {
+  background: var(--ksl-bg-1);
+  border: 1px solid var(--ksl-border-2);
+  color: var(--ksl-text);
+  font-size: 16px;
+  padding: 10px 12px;
+}
+.ksl-login-form .form-control:focus {
+  border-color: var(--ksl-accent);
+  box-shadow: 0 0 0 2px rgba(0, 163, 255, 0.15);
+}
+.ksl-login-form .btn-primary {
+  background: var(--ksl-accent);
+  border: none;
+  color: #000;
+  font-weight: 600;
+  font-size: 14px;
+  padding: 10px;
+  width: 100%;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.ksl-login-form .btn-primary:hover {
+  background: #00b3ff;
+}
+.ksl-login-error {
+  color: #f3a0a0;
+  font-size: 12px;
+  margin-top: 10px;
 }
