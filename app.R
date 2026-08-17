@@ -2525,20 +2525,24 @@ server <- function(input, output, session) {
     node_ip_pairs <- sapply(names(test_nodes), function(nm) {
       sprintf("%s|%s", nm, test_nodes[[nm]]$ipmi_ip)
     })
-    pairs_str <- paste(node_ip_pairs, collapse = "\n")
+    # Write node list to a temp file — avoids embedding 510 newlines in the
+    # command string, which breaks shell quoting (bash: unexpected EOF).
+    # The file is piped via SSH stdin to the remote script.
+    tmp_nodes <- tempfile(fileext = ".txt")
+    writeLines(node_ip_pairs, tmp_nodes)
+    on.exit(unlink(tmp_nodes), add = TRUE)
 
     # Remote script: tries primary password then fallback,
     # runs ipmitool in parallel (xargs -P 100), outputs "node|ip|OK|detail"
     # Pulls: chassis power status + SDR temperature + SEL count
-    # Simple pattern: ssh hpcmgmt1 'ipmitool ...' — same as command line.
-    # timeout 5 per attempt, -P 100 parallel → ~510 nodes in ~30-40s
+    # Node list is piped via SSH stdin (from the temp file).
+    # timeout 5 per attempt, -P 100 parallel → ~510 nodes in ~30s
     remote_script <- paste0(
       'PW1="', pw1, '"; ',
       'PW2="DArla0cm"; ',
       'USER="', pw_user, '"; ',
       'test_one() { ',
       '  local name="$1" ip="$2" out pw temp sel; ',
-      '  # Try primary password ',
       '  out=$(timeout 5 ipmitool -I lanplus -H "$ip" -U "$USER" -P "$PW1" chassis power status 2>&1 | tr -d "\\n" | tr -s " "); ',
       '  if ! echo "$out" | grep -q "Chassis Power is"; then ',
       '    out=$(timeout 5 ipmitool -I lanplus -H "$ip" -U "$USER" -P "$PW2" chassis power status 2>&1 | tr -d "\\n" | tr -s " "); ',
@@ -2546,7 +2550,6 @@ server <- function(input, output, session) {
       '  if ! echo "$out" | grep -q "Chassis Power is"; then ',
       '    echo "$name|$ip|FAIL|$out"; return; ',
       '  fi; ',
-      '  # Power OK — pull extra data: temp + SEL count ',
       '  temp=$(timeout 5 ipmitool -I lanplus -H "$ip" -U "$USER" -P "$PW1" sdr type temperature 2>/dev/null | grep -i "temp" | head -3 | tr "\\n" ";" | tr -s " "); ',
       '  sel=$(timeout 5 ipmitool -I lanplus -H "$ip" -U "$USER" -P "$PW1" sel info 2>/dev/null | grep "Entries" | awk "{print \\$3}" | tr -d "\\n"); ',
       '  [ -z "$sel" ] && sel="-"; ',
@@ -2554,15 +2557,15 @@ server <- function(input, output, session) {
       '}; ',
       'export -f test_one; ',
       'export PW1 PW2 USER; ',
-      'printf "%s\n" "', pairs_str, '" | while IFS="|" read name ip; do echo "$name $ip"; done | ',
+      'while IFS="|" read name ip; do echo "$name $ip"; done | ',
       'xargs -P 100 -L 1 bash -c "test_one \"\\$0\" \"\\$1\"" 2>&1'
     )
 
     if (is_local) {
-      test_cmd <- remote_script
+      test_cmd <- sprintf("%s < %s", remote_script, tmp_nodes)
     } else {
-      test_cmd <- sprintf("ssh -o BatchMode=yes -o ConnectTimeout=10 %s '%s' 2>&1",
-                          jumphost, remote_script)
+      test_cmd <- sprintf("ssh -o BatchMode=yes -o ConnectTimeout=10 %s '%s' < %s 2>&1",
+                          jumphost, remote_script, tmp_nodes)
     }
 
     result <- tryCatch({
