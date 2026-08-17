@@ -1,15 +1,15 @@
 {
   "clusters": [
     {
-      "name": "smaster2",
-      "public_name": "Pioneer",
-      "head_node": "hpcmaster1",
-      "slurm_partitions": []
-    },
-    {
       "name": "markov2",
       "public_name": "MARKOV02",
       "head_node": "markov01",
+      "slurm_partitions": []
+    },
+    {
+      "name": "smaster2",
+      "public_name": "PIONEER",
+      "head_node": "hpcmaster1",
       "slurm_partitions": []
     }
   ],

@@ -308,7 +308,7 @@ body {
 }
 .ksl-slot-cluster {
   font-family: var(--ksl-mono); font-size: 8px; font-weight: 600;
-  text-transform: uppercase; letter-spacing: 0.5px;
+  letter-spacing: 0.5px;
   color: var(--ksl-accent); opacity: 0.75;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
@@ -366,6 +366,12 @@ body {
   letter-spacing: 0.08em; text-transform: uppercase;
   border: 1px solid transparent; white-space: nowrap;
   cursor: default;
+}
+.ksl-cluster-name {
+  display: inline-block; padding: 2px 9px; border-radius: 2px;
+  font-family: var(--ksl-mono); font-size: 11px; font-weight: 600;
+  background: #102844; color: #6fb3e8; border: 1px solid #1e4970;
+  white-space: nowrap; cursor: default;
 }
 .ksl-pill-good    { background: #16351f; color: #8ede9f; border-color: #2b5c3a; }
 .ksl-pill-warn    { background: #33290f; color: #f0cf87; border-color: #6b5520; }
