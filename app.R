@@ -2642,20 +2642,22 @@ server <- function(input, output, session) {
           nums <- nums[ord]
           pads <- sapply(pf_parsed, function(p) p$pad)
           run_start <- 1
-          for (i in 2:length(nums)) {
-            if (nums[i] != nums[i-1] + 1) {
-              run_names <- pf_names[run_start:(i-1)]
-              pad <- pads[run_start]
-              if (length(run_names) == 1) {
-                range_str <- run_names[1]
-              } else {
-                range_str <- sprintf("%s[%0*d-%d]", pf, pad, nums[run_start], nums[i-1])
+          if (length(nums) > 1) {
+            for (i in 2:length(nums)) {
+              if (nums[i] != nums[i-1] + 1) {
+                run_names <- pf_names[run_start:(i-1)]
+                pad <- pads[run_start]
+                if (length(run_names) == 1) {
+                  range_str <- run_names[1]
+                } else {
+                  range_str <- sprintf("%s[%0*d-%d]", pf, pad, nums[run_start], nums[i-1])
+                }
+                r <- results_list[[run_names[1]]]
+                groups[[length(groups) + 1]] <- list(
+                  range = range_str, count = length(run_names),
+                  power = power_state, ip = r$ip, detail = r$detail)
+                run_start <- i
               }
-              r <- results_list[[run_names[1]]]
-              groups[[length(groups) + 1]] <- list(
-                range = range_str, count = length(run_names),
-                power = power_state, ip = r$ip, detail = r$detail)
-              run_start <- i
             }
           }
           run_names <- pf_names[run_start:length(nums)]
