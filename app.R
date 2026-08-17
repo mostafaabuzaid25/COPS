@@ -1852,7 +1852,7 @@ server <- function(input, output, session) {
     # Configured cluster rows
     cluster_rows <- lapply(cfg$clusters, function(cl) {
       tags$tr(
-        tags$td(ksl_pill(toupper(cl$public_name), "ok")),
+        tags$td(ksl_pill(cl$public_name, "ok")),
         tags$td(class = "ksl-muted", cl$name),
         tags$td(cl$head_node),
         tags$td(

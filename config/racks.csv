@@ -1739,7 +1739,6 @@ KH13,36,gpu037,server,1
 KH13,34,gpu036,server,2
 KH13,32,gpu035,server,2
 KH13,30,gpu034,server,2
-KH13,28,gput033,server,2
 KH13,26,gpu032,server,2
 KH13,24,gpu031,server,2
 KH13,22,classc032,server,1
@@ -1977,7 +1976,6 @@ KH15,31,cradle3205,server,2,Pioneer
 KH15,29,cradle3206,server,2,Pioneer
 KH15,27,cradle3207,server,2,Pioneer
 KH17,12,class06,server,2,MARKOV02
-KH17,8,class04,server,2,MARKOV02
 KH10,28,hpc9,headnode,1,Pioneer
 KH10,24,ondemand01,headnode,1,Pioneer
 KH14,10,hpc5,headnode,1,Pioneer
@@ -2018,3 +2016,5 @@ KH05,10,comp261,server,1,Pioneer,cpu
 KH01,35,rdsjrc3501,storage,4,Pioneer,rds
 KH01,26,rdsmjc2301,storage,4,unassigned,rds
 KH06,15,comp230,server,1,MARKOV02,cpu
+KH17,8,class04,server,2,MARKOV02,gpu
+KH13,28,gput033,server,2,Pioneer,gpu
