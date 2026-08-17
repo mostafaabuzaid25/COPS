@@ -1719,12 +1719,20 @@ server <- function(input, output, session) {
 
   config_reload <- reactiveVal(0)
 
-  # Build inventory export text from current racks.csv + bmc_map.txt
+  # Build inventory export text from current racks.csv + bmc_map.txt + node_hosts.json
   inventory_export_text <- reactive({
     config_reload()  # refresh when config changes
     layout_trigger()  # refresh when rack layout changes
     racks_path <- ksl_racks_path()
     if (!file.exists(racks_path)) return("")
+    # Load node hosts mapping (from /root/hosts)
+    hosts_path <- file.path(getwd(), "config", "node_hosts.json")
+    node_hosts <- list()
+    if (file.exists(hosts_path)) {
+      tryCatch({
+        node_hosts <- jsonlite::fromJSON(hosts_path, simplifyDataFrame = FALSE)
+      }, error = function(e) {})
+    }
     # Load BMC map
     bmc_path <- file.path(getwd(), "config", "bmc_map.txt")
     bmc_map <- list()
@@ -1762,20 +1770,39 @@ server <- function(input, output, session) {
         else if (grepl("smpt", device, ignore.case = TRUE)) dev_type <- "SMP"
         else dev_type <- "CPU"
       }
-      # High BW = Slurm name, Low BW = legacy name
-      high_bw <- device
-      low_bw <- device
+      # Determine base name for hosts lookup
+      base_name <- device
       if (grepl("t[0-9]", device)) {
-        low_bw <- sub("t(?=[0-9])", "", device, perl = TRUE)
-      } else if (grepl("^(comp|smp|gpu|cgpu|aisc|aiscii)[0-9]", device)) {
-        high_bw <- sub("([a-z]+)([0-9])", "\\1t\\2", device, perl = TRUE)
+        base_name <- sub("t(?=[0-9])", "", device, perl = TRUE)
       }
-      # IPMI IP from BMC map
-      ipmi_ip <- ""
-      if (!is.null(bmc_map[[device]])) {
-        ipmi_ip <- bmc_map[[device]]
-      } else if (!is.null(bmc_map[[low_bw]])) {
-        ipmi_ip <- bmc_map[[low_bw]]
+      # Look up in node_hosts for high_bw, low_bw, ipmi_ip
+      host_rec <- node_hosts[[base_name]]
+      if (is.null(host_rec)) {
+        # Try device name directly
+        host_rec <- node_hosts[[device]]
+      }
+      if (!is.null(host_rec)) {
+        high_bw <- host_rec$high_bw
+        low_bw <- host_rec$low_bw
+        ipmi_ip <- host_rec$ipmi_ip
+      } else {
+        # Fallback: derive from name pattern
+        high_bw <- device
+        low_bw <- device
+        if (grepl("t[0-9]", device)) {
+          low_bw <- sub("t(?=[0-9])", "", device, perl = TRUE)
+        } else if (grepl("^(comp|smp|gpu|cgpu|aisc|aiscii)[0-9]", device)) {
+          high_bw <- sub("([a-z]+)([0-9])", "\\1t\\2", device, perl = TRUE)
+        }
+        ipmi_ip <- ""
+      }
+      # IPMI IP: prefer node_hosts, then BMC map
+      if (!nzchar(ipmi_ip)) {
+        if (!is.null(bmc_map[[device]])) {
+          ipmi_ip <- bmc_map[[device]]
+        } else if (!is.null(bmc_map[[low_bw]])) {
+          ipmi_ip <- bmc_map[[low_bw]]
+        }
       }
       exported <- c(exported, sprintf("%s,%s,%s,%s,%s,%s,%s,%s,%s,",
         device, rack, ru, height, cluster, high_bw, low_bw, dev_type, ipmi_ip))
@@ -1870,7 +1897,19 @@ server <- function(input, output, session) {
         br(),
         actionButton("cfg_edit_ipmi", "Edit IPMI Settings",
                      class = "btn btn-sm btn-default"),
-        uiOutput("cfg_ipmi_form")
+        uiOutput("cfg_ipmi_form"),
+        br(),
+        hr(),
+        # --- Test lanplus via jumphost ---
+        div(class = "ksl-section-title", "Test IPMI lanplus via jumphost"),
+        div(class = "ksl-muted",
+            sprintf("Test BMC connectivity from %s using ipmitool lanplus.", KSL_OOB_NODE)),
+        br(),
+        textInput("cfg_test_ipmi_host", "Node name or BMC IP",
+                  placeholder = "e.g. comp361 or 192.168.178.21", width = "240px"),
+        actionButton("cfg_test_lanplus", "Test lanplus",
+                     class = "btn btn-sm btn-primary"),
+        uiOutput("cfg_test_lanplus_result")
       )
     )
   })
@@ -2299,6 +2338,90 @@ server <- function(input, output, session) {
     updateTextAreaInput(session, "cfg_inventory_bulk", value = txt)
     showNotification(sprintf("Loaded %d entries from current files", n),
                      type = "message", duration = 3)
+  })
+
+  # --- Config: test lanplus via jumphost ------------------------------------
+
+  observeEvent(input$cfg_test_lanplus, {
+    target <- trimws(input$cfg_test_ipmi_host)
+    if (!nzchar(target)) {
+      showNotification("Enter a node name or BMC IP", type = "error")
+      return()
+    }
+    jumphost <- KSL_OOB_NODE
+    # Resolve node name to BMC IP if needed
+    bmc_ip <- target
+    if (!grepl("^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$", target)) {
+      # Look up in node_hosts.json
+      hosts_path <- file.path(getwd(), "config", "node_hosts.json")
+      node_hosts <- list()
+      if (file.exists(hosts_path)) {
+        tryCatch({
+          node_hosts <- jsonlite::fromJSON(hosts_path, simplifyDataFrame = FALSE)
+        }, error = function(e) {})
+      }
+      # Try base name (strip 't' before digits)
+      base_name <- target
+      if (grepl("t[0-9]", target)) {
+        base_name <- sub("t(?=[0-9])", "", target, perl = TRUE)
+      }
+      rec <- node_hosts[[base_name]]
+      if (is.null(rec)) rec <- node_hosts[[target]]
+      if (!is.null(rec) && nzchar(rec$ipmi_ip)) {
+        bmc_ip <- rec$ipmi_ip
+      } else {
+        # Try BMC map
+        bmc_path <- file.path(getwd(), "config", "bmc_map.txt")
+        if (file.exists(bmc_path)) {
+          for (bl in readLines(bmc_path, warn = FALSE)) {
+            bt <- trimws(bl)
+            if (!nzchar(bt) || startsWith(bt, "#")) next
+            bp <- strsplit(bt, ":")[[1]]
+            if (length(bp) >= 2 && trimws(bp[1]) == base_name) {
+              bmc_ip <- trimws(bp[2])
+              break
+            }
+          }
+        }
+      }
+    }
+    showNotification(sprintf("Testing lanplus to %s via %s...", bmc_ip, jumphost),
+                     type = "message", duration = 3)
+    # SSH to jumphost and run ipmitool chassis power status
+    # Credentials are read from /etc/ksl-hpc/bmc_creds.json on the jumphost
+    test_cmd <- sprintf(
+      "ssh -o BatchMode=yes -o ConnectTimeout=10 %s 'ipmitool -I lanplus -H %s -U root -P $(cat /etc/ksl-hpc/bmc_creds.json 2>/dev/null | python3 -c \"import sys,json; print(json.load(sys.stdin).get(\\\"password\\\",\\\"\\\"))\" 2>/dev/null) chassis power status 2>&1' 2>&1",
+      jumphost, bmc_ip
+    )
+    result <- tryCatch({
+      out <- system(test_cmd, intern = TRUE, ignore.stderr = FALSE, timeout = 15)
+      paste(out, collapse = "\n")
+    }, error = function(e) {
+      sprintf("Error: %s", conditionMessage(e))
+    })
+    # Parse result
+    if (grepl("Chassis Power is on", result, ignore.case = TRUE)) {
+      status_class <- "ksl-banner"
+      status_text <- "lanplus OK — Chassis Power is ON"
+      status_detail <- result
+    } else if (grepl("Chassis Power is off", result, ignore.case = TRUE)) {
+      status_class <- "ksl-banner"
+      status_text <- "lanplus OK — Chassis Power is OFF"
+      status_detail <- result
+    } else if (grepl("Unable to|Error|failed|timeout|refused", result, ignore.case = TRUE)) {
+      status_class <- "ksl-commission-error"
+      status_text <- "lanplus FAILED"
+      status_detail <- result
+    } else {
+      status_class <- "ksl-banner"
+      status_text <- "lanplus result (unknown)"
+      status_detail <- if (nzchar(result)) result else "No output (check SSH to jumphost)"
+    }
+    output$cfg_test_lanplus_result <- renderUI({
+      div(class = status_class,
+        strong(status_text), br(),
+        tags$code(status_detail))
+    })
   })
 
   # --- Config: edit IPMI settings -------------------------------------------

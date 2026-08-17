@@ -1,0 +1,2812 @@
+{
+  "aisc01": {
+    "high_bw": "aisct01",
+    "ipmi_ip": "192.168.183.14",
+    "low_bw": "aisc01"
+  },
+  "aisc014": {
+    "high_bw": "aisc014",
+    "ipmi_ip": "",
+    "low_bw": "aisc014"
+  },
+  "aisc02": {
+    "high_bw": "aisct02",
+    "ipmi_ip": "192.168.183.15",
+    "low_bw": "aisc02"
+  },
+  "aisc03": {
+    "high_bw": "aisct03",
+    "ipmi_ip": "192.168.183.16",
+    "low_bw": "aisc03"
+  },
+  "aisc04": {
+    "high_bw": "aisct04",
+    "ipmi_ip": "192.168.183.17",
+    "low_bw": "aisc04"
+  },
+  "aiscii01": {
+    "high_bw": "aisciit01",
+    "ipmi_ip": "192.168.182.13",
+    "low_bw": "aiscii01"
+  },
+  "aiscii02": {
+    "high_bw": "aisciit02",
+    "ipmi_ip": "192.168.182.14",
+    "low_bw": "aiscii02"
+  },
+  "aiscii03": {
+    "high_bw": "aisciit03",
+    "ipmi_ip": "192.168.182.15",
+    "low_bw": "aiscii03"
+  },
+  "aiscii04": {
+    "high_bw": "aisciit04",
+    "ipmi_ip": "192.168.182.16",
+    "low_bw": "aiscii04"
+  },
+  "aiscii05": {
+    "high_bw": "aisciit05",
+    "ipmi_ip": "192.168.182.17",
+    "low_bw": "aiscii05"
+  },
+  "cgpu001": {
+    "high_bw": "cgput001",
+    "ipmi_ip": "192.168.181.21",
+    "low_bw": "cgpu001"
+  },
+  "cgpu002": {
+    "high_bw": "cgput002",
+    "ipmi_ip": "192.168.181.22",
+    "low_bw": "cgpu002"
+  },
+  "cgpu003": {
+    "high_bw": "cgput003",
+    "ipmi_ip": "192.168.181.23",
+    "low_bw": "cgpu003"
+  },
+  "cgpu004": {
+    "high_bw": "cgput004",
+    "ipmi_ip": "192.168.181.24",
+    "low_bw": "cgpu004"
+  },
+  "cgpu005": {
+    "high_bw": "cgput005",
+    "ipmi_ip": "192.168.181.28",
+    "low_bw": "cgpu005"
+  },
+  "class01": {
+    "high_bw": "classt01",
+    "ipmi_ip": "192.168.180.201",
+    "low_bw": "class01"
+  },
+  "class02": {
+    "high_bw": "classt02",
+    "ipmi_ip": "192.168.180.202",
+    "low_bw": "class02"
+  },
+  "class03": {
+    "high_bw": "classt03",
+    "ipmi_ip": "192.168.180.203",
+    "low_bw": "class03"
+  },
+  "class04": {
+    "high_bw": "classt04",
+    "ipmi_ip": "192.168.180.204",
+    "low_bw": "class04"
+  },
+  "class05": {
+    "high_bw": "classt05",
+    "ipmi_ip": "192.168.180.205",
+    "low_bw": "class05"
+  },
+  "class06": {
+    "high_bw": "classt06",
+    "ipmi_ip": "192.168.180.206",
+    "low_bw": "class06"
+  },
+  "class07": {
+    "high_bw": "classt07",
+    "ipmi_ip": "192.168.180.207",
+    "low_bw": "class07"
+  },
+  "class08": {
+    "high_bw": "classt08",
+    "ipmi_ip": "192.168.180.208",
+    "low_bw": "class08"
+  },
+  "class09": {
+    "high_bw": "classt09",
+    "ipmi_ip": "192.168.180.209",
+    "low_bw": "class09"
+  },
+  "class10": {
+    "high_bw": "classt10",
+    "ipmi_ip": "192.168.180.210",
+    "low_bw": "class10"
+  },
+  "class11": {
+    "high_bw": "classt11",
+    "ipmi_ip": "192.168.180.211",
+    "low_bw": "class11"
+  },
+  "class12": {
+    "high_bw": "classt12",
+    "ipmi_ip": "192.168.180.212",
+    "low_bw": "class12"
+  },
+  "class13": {
+    "high_bw": "classt13",
+    "ipmi_ip": "192.168.180.213",
+    "low_bw": "class13"
+  },
+  "class14": {
+    "high_bw": "classt14",
+    "ipmi_ip": "192.168.180.214",
+    "low_bw": "class14"
+  },
+  "class15": {
+    "high_bw": "classt15",
+    "ipmi_ip": "192.168.180.215",
+    "low_bw": "class15"
+  },
+  "class16": {
+    "high_bw": "classt16",
+    "ipmi_ip": "192.168.180.216",
+    "low_bw": "class16"
+  },
+  "class17": {
+    "high_bw": "classt17",
+    "ipmi_ip": "192.168.180.217",
+    "low_bw": "class17"
+  },
+  "class18": {
+    "high_bw": "classt18",
+    "ipmi_ip": "192.168.180.218",
+    "low_bw": "class18"
+  },
+  "class19": {
+    "high_bw": "classt19",
+    "ipmi_ip": "192.168.180.219",
+    "low_bw": "class19"
+  },
+  "class20": {
+    "high_bw": "classt20",
+    "ipmi_ip": "192.168.180.220",
+    "low_bw": "class20"
+  },
+  "class21": {
+    "high_bw": "classt21",
+    "ipmi_ip": "192.168.180.221",
+    "low_bw": "class21"
+  },
+  "class22": {
+    "high_bw": "classt22",
+    "ipmi_ip": "192.168.180.222",
+    "low_bw": "class22"
+  },
+  "class23": {
+    "high_bw": "classt23",
+    "ipmi_ip": "192.168.180.223",
+    "low_bw": "class23"
+  },
+  "class24": {
+    "high_bw": "classt24",
+    "ipmi_ip": "192.168.180.224",
+    "low_bw": "class24"
+  },
+  "class25": {
+    "high_bw": "classt25",
+    "ipmi_ip": "192.168.180.225",
+    "low_bw": "class25"
+  },
+  "classc001": {
+    "high_bw": "classct001",
+    "ipmi_ip": "192.168.186.11",
+    "low_bw": "classc001"
+  },
+  "classc002": {
+    "high_bw": "classct002",
+    "ipmi_ip": "192.168.186.12",
+    "low_bw": "classc002"
+  },
+  "classc003": {
+    "high_bw": "classct003",
+    "ipmi_ip": "192.168.186.13",
+    "low_bw": "classc003"
+  },
+  "classc004": {
+    "high_bw": "classct004",
+    "ipmi_ip": "192.168.186.14",
+    "low_bw": "classc004"
+  },
+  "classc005": {
+    "high_bw": "classct005",
+    "ipmi_ip": "192.168.186.15",
+    "low_bw": "classc005"
+  },
+  "classc006": {
+    "high_bw": "classct006",
+    "ipmi_ip": "192.168.186.16",
+    "low_bw": "classc006"
+  },
+  "classc007": {
+    "high_bw": "classct007",
+    "ipmi_ip": "192.168.186.17",
+    "low_bw": "classc007"
+  },
+  "classc008": {
+    "high_bw": "classct008",
+    "ipmi_ip": "192.168.186.18",
+    "low_bw": "classc008"
+  },
+  "classc009": {
+    "high_bw": "classct009",
+    "ipmi_ip": "192.168.186.19",
+    "low_bw": "classc009"
+  },
+  "classc010": {
+    "high_bw": "classct010",
+    "ipmi_ip": "192.168.186.20",
+    "low_bw": "classc010"
+  },
+  "classc011": {
+    "high_bw": "classct011",
+    "ipmi_ip": "192.168.186.21",
+    "low_bw": "classc011"
+  },
+  "classc012": {
+    "high_bw": "classct012",
+    "ipmi_ip": "192.168.186.22",
+    "low_bw": "classc012"
+  },
+  "classc013": {
+    "high_bw": "classct013",
+    "ipmi_ip": "192.168.186.23",
+    "low_bw": "classc013"
+  },
+  "classc014": {
+    "high_bw": "classct014",
+    "ipmi_ip": "192.168.186.24",
+    "low_bw": "classc014"
+  },
+  "classc015": {
+    "high_bw": "classct015",
+    "ipmi_ip": "192.168.186.25",
+    "low_bw": "classc015"
+  },
+  "classc016": {
+    "high_bw": "classct016",
+    "ipmi_ip": "192.168.186.26",
+    "low_bw": "classc016"
+  },
+  "classc017": {
+    "high_bw": "classct017",
+    "ipmi_ip": "192.168.186.27",
+    "low_bw": "classc017"
+  },
+  "classc018": {
+    "high_bw": "classct018",
+    "ipmi_ip": "192.168.186.28",
+    "low_bw": "classc018"
+  },
+  "classc019": {
+    "high_bw": "classct019",
+    "ipmi_ip": "192.168.186.29",
+    "low_bw": "classc019"
+  },
+  "classc020": {
+    "high_bw": "classct020",
+    "ipmi_ip": "192.168.186.30",
+    "low_bw": "classc020"
+  },
+  "classc021": {
+    "high_bw": "classct021",
+    "ipmi_ip": "192.168.186.31",
+    "low_bw": "classc021"
+  },
+  "classc022": {
+    "high_bw": "classct022",
+    "ipmi_ip": "192.168.186.32",
+    "low_bw": "classc022"
+  },
+  "classc023": {
+    "high_bw": "classct023",
+    "ipmi_ip": "192.168.186.33",
+    "low_bw": "classc023"
+  },
+  "classc024": {
+    "high_bw": "classct024",
+    "ipmi_ip": "192.168.186.34",
+    "low_bw": "classc024"
+  },
+  "classc025": {
+    "high_bw": "classct025",
+    "ipmi_ip": "192.168.186.35",
+    "low_bw": "classc025"
+  },
+  "classc026": {
+    "high_bw": "classct026",
+    "ipmi_ip": "192.168.186.36",
+    "low_bw": "classc026"
+  },
+  "classc027": {
+    "high_bw": "classct027",
+    "ipmi_ip": "192.168.186.37",
+    "low_bw": "classc027"
+  },
+  "classc028": {
+    "high_bw": "classct028",
+    "ipmi_ip": "192.168.186.38",
+    "low_bw": "classc028"
+  },
+  "classc029": {
+    "high_bw": "classct029",
+    "ipmi_ip": "192.168.186.39",
+    "low_bw": "classc029"
+  },
+  "classc030": {
+    "high_bw": "classct030",
+    "ipmi_ip": "192.168.186.40",
+    "low_bw": "classc030"
+  },
+  "classc031": {
+    "high_bw": "classct031",
+    "ipmi_ip": "192.168.186.41",
+    "low_bw": "classc031"
+  },
+  "classc032": {
+    "high_bw": "classct032",
+    "ipmi_ip": "192.168.186.42",
+    "low_bw": "classc032"
+  },
+  "cloud01": {
+    "high_bw": "cloudt01",
+    "ipmi_ip": "192.168.188.11",
+    "low_bw": "cloud01"
+  },
+  "cloud02": {
+    "high_bw": "cloudt02",
+    "ipmi_ip": "192.168.188.12",
+    "low_bw": "cloud02"
+  },
+  "cloud03": {
+    "high_bw": "cloud03",
+    "ipmi_ip": "192.168.188.13",
+    "low_bw": "cloud03"
+  },
+  "cloud04": {
+    "high_bw": "cloud04",
+    "ipmi_ip": "192.168.188.14",
+    "low_bw": "cloud04"
+  },
+  "cloud05": {
+    "high_bw": "cloud05",
+    "ipmi_ip": "192.168.188.15",
+    "low_bw": "cloud05"
+  },
+  "comp001": {
+    "high_bw": "compt001",
+    "ipmi_ip": "192.168.176.127",
+    "low_bw": "comp001"
+  },
+  "comp002": {
+    "high_bw": "compt002",
+    "ipmi_ip": "192.168.176.128",
+    "low_bw": "comp002"
+  },
+  "comp003": {
+    "high_bw": "compt003",
+    "ipmi_ip": "192.168.176.129",
+    "low_bw": "comp003"
+  },
+  "comp004": {
+    "high_bw": "compt004",
+    "ipmi_ip": "192.168.176.130",
+    "low_bw": "comp004"
+  },
+  "comp005": {
+    "high_bw": "compt005",
+    "ipmi_ip": "192.168.176.131",
+    "low_bw": "comp005"
+  },
+  "comp006": {
+    "high_bw": "compt006",
+    "ipmi_ip": "192.168.176.132",
+    "low_bw": "comp006"
+  },
+  "comp007": {
+    "high_bw": "compt007",
+    "ipmi_ip": "192.168.176.133",
+    "low_bw": "comp007"
+  },
+  "comp008": {
+    "high_bw": "compt008",
+    "ipmi_ip": "192.168.176.134",
+    "low_bw": "comp008"
+  },
+  "comp009": {
+    "high_bw": "compt009",
+    "ipmi_ip": "192.168.176.135",
+    "low_bw": "comp009"
+  },
+  "comp010": {
+    "high_bw": "compt010",
+    "ipmi_ip": "192.168.176.136",
+    "low_bw": "comp010"
+  },
+  "comp011": {
+    "high_bw": "compt011",
+    "ipmi_ip": "192.168.176.137",
+    "low_bw": "comp011"
+  },
+  "comp012": {
+    "high_bw": "compt012",
+    "ipmi_ip": "192.168.176.138",
+    "low_bw": "comp012"
+  },
+  "comp013": {
+    "high_bw": "compt013",
+    "ipmi_ip": "192.168.176.139",
+    "low_bw": "comp013"
+  },
+  "comp014": {
+    "high_bw": "compt014",
+    "ipmi_ip": "192.168.176.140",
+    "low_bw": "comp014"
+  },
+  "comp015": {
+    "high_bw": "compt015",
+    "ipmi_ip": "192.168.176.141",
+    "low_bw": "comp015"
+  },
+  "comp016": {
+    "high_bw": "comp016t",
+    "ipmi_ip": "192.168.176.142",
+    "low_bw": "comp016"
+  },
+  "comp017": {
+    "high_bw": "compt017",
+    "ipmi_ip": "192.168.176.143",
+    "low_bw": "comp017"
+  },
+  "comp018": {
+    "high_bw": "compt018",
+    "ipmi_ip": "192.168.176.144",
+    "low_bw": "comp018"
+  },
+  "comp019": {
+    "high_bw": "comp019t",
+    "ipmi_ip": "192.168.176.145",
+    "low_bw": "comp019"
+  },
+  "comp020": {
+    "high_bw": "compt020",
+    "ipmi_ip": "192.168.176.146",
+    "low_bw": "comp020"
+  },
+  "comp021": {
+    "high_bw": "compt021",
+    "ipmi_ip": "192.168.176.147",
+    "low_bw": "comp021"
+  },
+  "comp022": {
+    "high_bw": "compt022",
+    "ipmi_ip": "192.168.176.148",
+    "low_bw": "comp022"
+  },
+  "comp023": {
+    "high_bw": "compt023",
+    "ipmi_ip": "192.168.176.149",
+    "low_bw": "comp023"
+  },
+  "comp024": {
+    "high_bw": "compt024",
+    "ipmi_ip": "192.168.176.150",
+    "low_bw": "comp024"
+  },
+  "comp025": {
+    "high_bw": "compt025",
+    "ipmi_ip": "192.168.176.151",
+    "low_bw": "comp025"
+  },
+  "comp026": {
+    "high_bw": "compt026",
+    "ipmi_ip": "192.168.176.152",
+    "low_bw": "comp026"
+  },
+  "comp027": {
+    "high_bw": "compt027",
+    "ipmi_ip": "192.168.176.153",
+    "low_bw": "comp027"
+  },
+  "comp028": {
+    "high_bw": "compt028",
+    "ipmi_ip": "192.168.176.154",
+    "low_bw": "comp028"
+  },
+  "comp029": {
+    "high_bw": "compt029",
+    "ipmi_ip": "192.168.176.155",
+    "low_bw": "comp029"
+  },
+  "comp030": {
+    "high_bw": "compt030",
+    "ipmi_ip": "192.168.176.156",
+    "low_bw": "comp030"
+  },
+  "comp031": {
+    "high_bw": "compt031",
+    "ipmi_ip": "192.168.176.157",
+    "low_bw": "comp031"
+  },
+  "comp032": {
+    "high_bw": "compt032",
+    "ipmi_ip": "192.168.176.158",
+    "low_bw": "comp032"
+  },
+  "comp036": {
+    "high_bw": "compt036",
+    "ipmi_ip": "192.168.176.162",
+    "low_bw": "comp036"
+  },
+  "comp037": {
+    "high_bw": "compt037",
+    "ipmi_ip": "192.168.176.163",
+    "low_bw": "comp037"
+  },
+  "comp038": {
+    "high_bw": "compt038",
+    "ipmi_ip": "192.168.176.164",
+    "low_bw": "comp038"
+  },
+  "comp039": {
+    "high_bw": "compt039",
+    "ipmi_ip": "192.168.176.165",
+    "low_bw": "comp039"
+  },
+  "comp040": {
+    "high_bw": "compt040",
+    "ipmi_ip": "192.168.176.166",
+    "low_bw": "comp040"
+  },
+  "comp041": {
+    "high_bw": "compt041",
+    "ipmi_ip": "192.168.176.167",
+    "low_bw": "comp041"
+  },
+  "comp042": {
+    "high_bw": "compt042",
+    "ipmi_ip": "192.168.176.168",
+    "low_bw": "comp042"
+  },
+  "comp043": {
+    "high_bw": "compt043",
+    "ipmi_ip": "192.168.176.169",
+    "low_bw": "comp043"
+  },
+  "comp044": {
+    "high_bw": "compt044",
+    "ipmi_ip": "192.168.176.170",
+    "low_bw": "comp044"
+  },
+  "comp045": {
+    "high_bw": "compt045",
+    "ipmi_ip": "192.168.176.171",
+    "low_bw": "comp045"
+  },
+  "comp046": {
+    "high_bw": "compt046",
+    "ipmi_ip": "192.168.176.172",
+    "low_bw": "comp046"
+  },
+  "comp047": {
+    "high_bw": "compt047",
+    "ipmi_ip": "192.168.176.173",
+    "low_bw": "comp047"
+  },
+  "comp048": {
+    "high_bw": "compt048",
+    "ipmi_ip": "192.168.176.174",
+    "low_bw": "comp048"
+  },
+  "comp049": {
+    "high_bw": "compt049",
+    "ipmi_ip": "192.168.176.175",
+    "low_bw": "comp049"
+  },
+  "comp050": {
+    "high_bw": "compt050",
+    "ipmi_ip": "192.168.176.176",
+    "low_bw": "comp050"
+  },
+  "comp051": {
+    "high_bw": "compt051",
+    "ipmi_ip": "192.168.176.177",
+    "low_bw": "comp051"
+  },
+  "comp052": {
+    "high_bw": "compt052",
+    "ipmi_ip": "192.168.176.178",
+    "low_bw": "comp052"
+  },
+  "comp053": {
+    "high_bw": "compt053",
+    "ipmi_ip": "192.168.176.179",
+    "low_bw": "comp053"
+  },
+  "comp054": {
+    "high_bw": "compt054",
+    "ipmi_ip": "192.168.176.180",
+    "low_bw": "comp054"
+  },
+  "comp055": {
+    "high_bw": "compt055",
+    "ipmi_ip": "192.168.176.181",
+    "low_bw": "comp055"
+  },
+  "comp056": {
+    "high_bw": "compt056",
+    "ipmi_ip": "192.168.176.182",
+    "low_bw": "comp056"
+  },
+  "comp057": {
+    "high_bw": "compt057",
+    "ipmi_ip": "192.168.176.183",
+    "low_bw": "comp057"
+  },
+  "comp058": {
+    "high_bw": "compt058",
+    "ipmi_ip": "192.168.176.184",
+    "low_bw": "comp058"
+  },
+  "comp059": {
+    "high_bw": "compt059",
+    "ipmi_ip": "192.168.176.185",
+    "low_bw": "comp059"
+  },
+  "comp060": {
+    "high_bw": "compt060",
+    "ipmi_ip": "192.168.176.186",
+    "low_bw": "comp060"
+  },
+  "comp061": {
+    "high_bw": "compt061",
+    "ipmi_ip": "192.168.176.187",
+    "low_bw": "comp061"
+  },
+  "comp062": {
+    "high_bw": "compt062",
+    "ipmi_ip": "192.168.176.188",
+    "low_bw": "comp062"
+  },
+  "comp063": {
+    "high_bw": "compt063",
+    "ipmi_ip": "192.168.176.189",
+    "low_bw": "comp063"
+  },
+  "comp064": {
+    "high_bw": "compt064",
+    "ipmi_ip": "192.168.176.190",
+    "low_bw": "comp064"
+  },
+  "comp065": {
+    "high_bw": "compt065",
+    "ipmi_ip": "192.168.176.191",
+    "low_bw": "comp065"
+  },
+  "comp066": {
+    "high_bw": "compt066",
+    "ipmi_ip": "192.168.176.192",
+    "low_bw": "comp066"
+  },
+  "comp067": {
+    "high_bw": "compt067",
+    "ipmi_ip": "192.168.176.193",
+    "low_bw": "comp067"
+  },
+  "comp068": {
+    "high_bw": "compt068",
+    "ipmi_ip": "192.168.176.194",
+    "low_bw": "comp068"
+  },
+  "comp069": {
+    "high_bw": "compt069",
+    "ipmi_ip": "192.168.176.195",
+    "low_bw": "comp069"
+  },
+  "comp070": {
+    "high_bw": "compt070",
+    "ipmi_ip": "192.168.176.196",
+    "low_bw": "comp070"
+  },
+  "comp071": {
+    "high_bw": "compt071",
+    "ipmi_ip": "192.168.176.197",
+    "low_bw": "comp071"
+  },
+  "comp072": {
+    "high_bw": "compt072",
+    "ipmi_ip": "192.168.176.198",
+    "low_bw": "comp072"
+  },
+  "comp073": {
+    "high_bw": "compt073",
+    "ipmi_ip": "192.168.176.199",
+    "low_bw": "comp073"
+  },
+  "comp074": {
+    "high_bw": "compt074",
+    "ipmi_ip": "192.168.176.200",
+    "low_bw": "comp074"
+  },
+  "comp075": {
+    "high_bw": "compt075",
+    "ipmi_ip": "192.168.176.201",
+    "low_bw": "comp075"
+  },
+  "comp076": {
+    "high_bw": "compt076",
+    "ipmi_ip": "192.168.176.202",
+    "low_bw": "comp076"
+  },
+  "comp077": {
+    "high_bw": "compt077",
+    "ipmi_ip": "192.168.176.203",
+    "low_bw": "comp077"
+  },
+  "comp078": {
+    "high_bw": "compt078",
+    "ipmi_ip": "192.168.176.204",
+    "low_bw": "comp078"
+  },
+  "comp079": {
+    "high_bw": "compt079",
+    "ipmi_ip": "192.168.176.205",
+    "low_bw": "comp079"
+  },
+  "comp080": {
+    "high_bw": "compt080",
+    "ipmi_ip": "192.168.176.206",
+    "low_bw": "comp080"
+  },
+  "comp081": {
+    "high_bw": "compt081",
+    "ipmi_ip": "192.168.176.207",
+    "low_bw": "comp081"
+  },
+  "comp082": {
+    "high_bw": "compt082",
+    "ipmi_ip": "192.168.176.208",
+    "low_bw": "comp082"
+  },
+  "comp083": {
+    "high_bw": "compt083",
+    "ipmi_ip": "192.168.176.209",
+    "low_bw": "comp083"
+  },
+  "comp084": {
+    "high_bw": "compt084",
+    "ipmi_ip": "192.168.176.210",
+    "low_bw": "comp084"
+  },
+  "comp085": {
+    "high_bw": "compt085",
+    "ipmi_ip": "192.168.176.211",
+    "low_bw": "comp085"
+  },
+  "comp086": {
+    "high_bw": "compt086",
+    "ipmi_ip": "192.168.176.212",
+    "low_bw": "comp086"
+  },
+  "comp087": {
+    "high_bw": "compt087",
+    "ipmi_ip": "192.168.176.213",
+    "low_bw": "comp087"
+  },
+  "comp088": {
+    "high_bw": "compt088",
+    "ipmi_ip": "192.168.176.214",
+    "low_bw": "comp088"
+  },
+  "comp089": {
+    "high_bw": "compt089",
+    "ipmi_ip": "192.168.176.215",
+    "low_bw": "comp089"
+  },
+  "comp090": {
+    "high_bw": "compt090",
+    "ipmi_ip": "192.168.176.216",
+    "low_bw": "comp090"
+  },
+  "comp091": {
+    "high_bw": "compt091",
+    "ipmi_ip": "192.168.176.217",
+    "low_bw": "comp091"
+  },
+  "comp092": {
+    "high_bw": "compt092",
+    "ipmi_ip": "192.168.176.218",
+    "low_bw": "comp092"
+  },
+  "comp093": {
+    "high_bw": "compt093",
+    "ipmi_ip": "192.168.176.219",
+    "low_bw": "comp093"
+  },
+  "comp094": {
+    "high_bw": "compt094",
+    "ipmi_ip": "192.168.176.220",
+    "low_bw": "comp094"
+  },
+  "comp095": {
+    "high_bw": "compt095",
+    "ipmi_ip": "192.168.176.221",
+    "low_bw": "comp095"
+  },
+  "comp096": {
+    "high_bw": "compt096",
+    "ipmi_ip": "192.168.176.222",
+    "low_bw": "comp096"
+  },
+  "comp097": {
+    "high_bw": "compt097",
+    "ipmi_ip": "192.168.176.223",
+    "low_bw": "comp097"
+  },
+  "comp098": {
+    "high_bw": "compt098",
+    "ipmi_ip": "192.168.176.224",
+    "low_bw": "comp098"
+  },
+  "comp100": {
+    "high_bw": "compt100",
+    "ipmi_ip": "192.168.176.226",
+    "low_bw": "comp100"
+  },
+  "comp101": {
+    "high_bw": "compt101",
+    "ipmi_ip": "192.168.176.227",
+    "low_bw": "comp101"
+  },
+  "comp102": {
+    "high_bw": "compt102",
+    "ipmi_ip": "192.168.176.228",
+    "low_bw": "comp102"
+  },
+  "comp103": {
+    "high_bw": "compt103",
+    "ipmi_ip": "192.168.176.229",
+    "low_bw": "comp103"
+  },
+  "comp104": {
+    "high_bw": "compt104",
+    "ipmi_ip": "192.168.176.230",
+    "low_bw": "comp104"
+  },
+  "comp105": {
+    "high_bw": "compt105",
+    "ipmi_ip": "192.168.176.231",
+    "low_bw": "comp105"
+  },
+  "comp106": {
+    "high_bw": "compt106",
+    "ipmi_ip": "192.168.176.232",
+    "low_bw": "comp106"
+  },
+  "comp107": {
+    "high_bw": "compt107",
+    "ipmi_ip": "192.168.176.233",
+    "low_bw": "comp107"
+  },
+  "comp108": {
+    "high_bw": "compt108",
+    "ipmi_ip": "192.168.176.234",
+    "low_bw": "comp108"
+  },
+  "comp194": {
+    "high_bw": "compt194",
+    "ipmi_ip": "192.168.177.95",
+    "low_bw": "comp194"
+  },
+  "comp195": {
+    "high_bw": "compt195",
+    "ipmi_ip": "192.168.177.96",
+    "low_bw": "comp195"
+  },
+  "comp196": {
+    "high_bw": "compt196",
+    "ipmi_ip": "192.168.177.97",
+    "low_bw": "comp196"
+  },
+  "comp197": {
+    "high_bw": "compt197",
+    "ipmi_ip": "192.168.177.98",
+    "low_bw": "comp197"
+  },
+  "comp198": {
+    "high_bw": "compt198",
+    "ipmi_ip": "192.168.177.99",
+    "low_bw": "comp198"
+  },
+  "comp199": {
+    "high_bw": "compt199",
+    "ipmi_ip": "192.168.177.100",
+    "low_bw": "comp199"
+  },
+  "comp200": {
+    "high_bw": "compt200",
+    "ipmi_ip": "192.168.177.101",
+    "low_bw": "comp200"
+  },
+  "comp201": {
+    "high_bw": "compt201",
+    "ipmi_ip": "192.168.177.102",
+    "low_bw": "comp201"
+  },
+  "comp202": {
+    "high_bw": "compt202",
+    "ipmi_ip": "192.168.177.103",
+    "low_bw": "comp202"
+  },
+  "comp203": {
+    "high_bw": "compt203",
+    "ipmi_ip": "192.168.177.104",
+    "low_bw": "comp203"
+  },
+  "comp204": {
+    "high_bw": "compt204",
+    "ipmi_ip": "192.168.177.105",
+    "low_bw": "comp204"
+  },
+  "comp205": {
+    "high_bw": "compt205",
+    "ipmi_ip": "192.168.177.106",
+    "low_bw": "comp205"
+  },
+  "comp206": {
+    "high_bw": "compt206",
+    "ipmi_ip": "192.168.177.107",
+    "low_bw": "comp206"
+  },
+  "comp207": {
+    "high_bw": "compt207",
+    "ipmi_ip": "192.168.177.108",
+    "low_bw": "comp207"
+  },
+  "comp208": {
+    "high_bw": "compt208",
+    "ipmi_ip": "192.168.177.109",
+    "low_bw": "comp208"
+  },
+  "comp209": {
+    "high_bw": "compt209",
+    "ipmi_ip": "192.168.177.110",
+    "low_bw": "comp209"
+  },
+  "comp210": {
+    "high_bw": "compt210",
+    "ipmi_ip": "192.168.177.111",
+    "low_bw": "comp210"
+  },
+  "comp211": {
+    "high_bw": "compt211",
+    "ipmi_ip": "192.168.177.112",
+    "low_bw": "comp211"
+  },
+  "comp212": {
+    "high_bw": "compt212",
+    "ipmi_ip": "192.168.177.113",
+    "low_bw": "comp212"
+  },
+  "comp213": {
+    "high_bw": "compt213",
+    "ipmi_ip": "192.168.177.114",
+    "low_bw": "comp213"
+  },
+  "comp214": {
+    "high_bw": "compt214",
+    "ipmi_ip": "192.168.177.115",
+    "low_bw": "comp214"
+  },
+  "comp215": {
+    "high_bw": "compt215",
+    "ipmi_ip": "192.168.177.116",
+    "low_bw": "comp215"
+  },
+  "comp216": {
+    "high_bw": "compt216",
+    "ipmi_ip": "192.168.177.117",
+    "low_bw": "comp216"
+  },
+  "comp217": {
+    "high_bw": "compt217",
+    "ipmi_ip": "192.168.177.118",
+    "low_bw": "comp217"
+  },
+  "comp218": {
+    "high_bw": "compt218",
+    "ipmi_ip": "192.168.177.119",
+    "low_bw": "comp218"
+  },
+  "comp219": {
+    "high_bw": "compt219",
+    "ipmi_ip": "192.168.177.120",
+    "low_bw": "comp219"
+  },
+  "comp220": {
+    "high_bw": "compt220",
+    "ipmi_ip": "192.168.177.121",
+    "low_bw": "comp220"
+  },
+  "comp221": {
+    "high_bw": "compt221",
+    "ipmi_ip": "192.168.177.122",
+    "low_bw": "comp221"
+  },
+  "comp222": {
+    "high_bw": "compt222",
+    "ipmi_ip": "192.168.177.123",
+    "low_bw": "comp222"
+  },
+  "comp223": {
+    "high_bw": "compt223",
+    "ipmi_ip": "192.168.177.124",
+    "low_bw": "comp223"
+  },
+  "comp224": {
+    "high_bw": "compt224",
+    "ipmi_ip": "192.168.177.125",
+    "low_bw": "comp224"
+  },
+  "comp225": {
+    "high_bw": "compt225",
+    "ipmi_ip": "192.168.177.126",
+    "low_bw": "comp225"
+  },
+  "comp226": {
+    "high_bw": "compt226",
+    "ipmi_ip": "192.168.177.127",
+    "low_bw": "comp226"
+  },
+  "comp227": {
+    "high_bw": "compt227",
+    "ipmi_ip": "192.168.177.128",
+    "low_bw": "comp227"
+  },
+  "comp228": {
+    "high_bw": "compt228",
+    "ipmi_ip": "192.168.177.129",
+    "low_bw": "comp228"
+  },
+  "comp229": {
+    "high_bw": "compt229",
+    "ipmi_ip": "192.168.177.130",
+    "low_bw": "comp229"
+  },
+  "comp230": {
+    "high_bw": "compt230",
+    "ipmi_ip": "192.168.177.131",
+    "low_bw": "comp230"
+  },
+  "comp231": {
+    "high_bw": "compt231",
+    "ipmi_ip": "192.168.177.132",
+    "low_bw": "comp231"
+  },
+  "comp232": {
+    "high_bw": "compt232",
+    "ipmi_ip": "192.168.177.133",
+    "low_bw": "comp232"
+  },
+  "comp233": {
+    "high_bw": "compt233",
+    "ipmi_ip": "192.168.177.134",
+    "low_bw": "comp233"
+  },
+  "comp234": {
+    "high_bw": "compt234",
+    "ipmi_ip": "192.168.177.135",
+    "low_bw": "comp234"
+  },
+  "comp235": {
+    "high_bw": "compt235",
+    "ipmi_ip": "192.168.177.136",
+    "low_bw": "comp235"
+  },
+  "comp236": {
+    "high_bw": "compt236",
+    "ipmi_ip": "192.168.177.137",
+    "low_bw": "comp236"
+  },
+  "comp237": {
+    "high_bw": "compt237",
+    "ipmi_ip": "192.168.177.138",
+    "low_bw": "comp237"
+  },
+  "comp238": {
+    "high_bw": "compt238",
+    "ipmi_ip": "192.168.177.139",
+    "low_bw": "comp238"
+  },
+  "comp239": {
+    "high_bw": "compt239",
+    "ipmi_ip": "192.168.177.140",
+    "low_bw": "comp239"
+  },
+  "comp240": {
+    "high_bw": "compt240",
+    "ipmi_ip": "192.168.177.141",
+    "low_bw": "comp240"
+  },
+  "comp241": {
+    "high_bw": "compt241",
+    "ipmi_ip": "192.168.177.142",
+    "low_bw": "comp241"
+  },
+  "comp242": {
+    "high_bw": "compt242",
+    "ipmi_ip": "192.168.177.143",
+    "low_bw": "comp242"
+  },
+  "comp243": {
+    "high_bw": "compt243",
+    "ipmi_ip": "192.168.177.144",
+    "low_bw": "comp243"
+  },
+  "comp244": {
+    "high_bw": "compt244",
+    "ipmi_ip": "192.168.177.145",
+    "low_bw": "comp244"
+  },
+  "comp245": {
+    "high_bw": "compt245",
+    "ipmi_ip": "192.168.177.146",
+    "low_bw": "comp245"
+  },
+  "comp246": {
+    "high_bw": "compt246",
+    "ipmi_ip": "192.168.177.147",
+    "low_bw": "comp246"
+  },
+  "comp247": {
+    "high_bw": "compt247",
+    "ipmi_ip": "192.168.177.148",
+    "low_bw": "comp247"
+  },
+  "comp248": {
+    "high_bw": "compt248",
+    "ipmi_ip": "192.168.177.149",
+    "low_bw": "comp248"
+  },
+  "comp249": {
+    "high_bw": "compt249",
+    "ipmi_ip": "192.168.177.150",
+    "low_bw": "comp249"
+  },
+  "comp250": {
+    "high_bw": "compt250",
+    "ipmi_ip": "192.168.177.151",
+    "low_bw": "comp250"
+  },
+  "comp251": {
+    "high_bw": "compt251",
+    "ipmi_ip": "192.168.177.152",
+    "low_bw": "comp251"
+  },
+  "comp252": {
+    "high_bw": "compt252",
+    "ipmi_ip": "192.168.177.153",
+    "low_bw": "comp252"
+  },
+  "comp253": {
+    "high_bw": "compt253",
+    "ipmi_ip": "192.168.177.154",
+    "low_bw": "comp253"
+  },
+  "comp254": {
+    "high_bw": "compt254",
+    "ipmi_ip": "192.168.177.155",
+    "low_bw": "comp254"
+  },
+  "comp255": {
+    "high_bw": "compt255",
+    "ipmi_ip": "192.168.177.156",
+    "low_bw": "comp255"
+  },
+  "comp256": {
+    "high_bw": "compt256",
+    "ipmi_ip": "192.168.177.157",
+    "low_bw": "comp256"
+  },
+  "comp257": {
+    "high_bw": "compt257",
+    "ipmi_ip": "192.168.177.158",
+    "low_bw": "comp257"
+  },
+  "comp258": {
+    "high_bw": "compt258",
+    "ipmi_ip": "192.168.177.159",
+    "low_bw": "comp258"
+  },
+  "comp259": {
+    "high_bw": "compt259",
+    "ipmi_ip": "192.168.177.160",
+    "low_bw": "comp259"
+  },
+  "comp260": {
+    "high_bw": "compt260",
+    "ipmi_ip": "192.168.177.161",
+    "low_bw": "comp260"
+  },
+  "comp261": {
+    "high_bw": "compt261",
+    "ipmi_ip": "192.168.177.162",
+    "low_bw": "comp261"
+  },
+  "comp262": {
+    "high_bw": "compt262",
+    "ipmi_ip": "192.168.177.163",
+    "low_bw": "comp262"
+  },
+  "comp263": {
+    "high_bw": "compt263",
+    "ipmi_ip": "192.168.177.164",
+    "low_bw": "comp263"
+  },
+  "comp264": {
+    "high_bw": "compt264",
+    "ipmi_ip": "192.168.177.165",
+    "low_bw": "comp264"
+  },
+  "comp265": {
+    "high_bw": "compt265",
+    "ipmi_ip": "192.168.177.166",
+    "low_bw": "comp265"
+  },
+  "comp266": {
+    "high_bw": "compt266",
+    "ipmi_ip": "192.168.177.167",
+    "low_bw": "comp266"
+  },
+  "comp267": {
+    "high_bw": "compt267",
+    "ipmi_ip": "192.168.177.168",
+    "low_bw": "comp267"
+  },
+  "comp268": {
+    "high_bw": "compt268",
+    "ipmi_ip": "192.168.177.169",
+    "low_bw": "comp268"
+  },
+  "comp269": {
+    "high_bw": "compt269",
+    "ipmi_ip": "192.168.177.170",
+    "low_bw": "comp269"
+  },
+  "comp270": {
+    "high_bw": "compt270",
+    "ipmi_ip": "192.168.177.171",
+    "low_bw": "comp270"
+  },
+  "comp271": {
+    "high_bw": "compt271",
+    "ipmi_ip": "192.168.177.172",
+    "low_bw": "comp271"
+  },
+  "comp272": {
+    "high_bw": "compt272",
+    "ipmi_ip": "192.168.177.173",
+    "low_bw": "comp272"
+  },
+  "comp273": {
+    "high_bw": "compt273",
+    "ipmi_ip": "192.168.177.174",
+    "low_bw": "comp273"
+  },
+  "comp274": {
+    "high_bw": "compt274",
+    "ipmi_ip": "192.168.177.175",
+    "low_bw": "comp274"
+  },
+  "comp275": {
+    "high_bw": "compt275",
+    "ipmi_ip": "192.168.177.176",
+    "low_bw": "comp275"
+  },
+  "comp276": {
+    "high_bw": "compt276",
+    "ipmi_ip": "192.168.177.177",
+    "low_bw": "comp276"
+  },
+  "comp277": {
+    "high_bw": "compt277",
+    "ipmi_ip": "192.168.177.178",
+    "low_bw": "comp277"
+  },
+  "comp278": {
+    "high_bw": "compt278",
+    "ipmi_ip": "192.168.177.179",
+    "low_bw": "comp278"
+  },
+  "comp279": {
+    "high_bw": "compt279",
+    "ipmi_ip": "192.168.177.180",
+    "low_bw": "comp279"
+  },
+  "comp280": {
+    "high_bw": "compt280",
+    "ipmi_ip": "192.168.177.181",
+    "low_bw": "comp280"
+  },
+  "comp281": {
+    "high_bw": "compt281",
+    "ipmi_ip": "192.168.177.182",
+    "low_bw": "comp281"
+  },
+  "comp282": {
+    "high_bw": "compt282",
+    "ipmi_ip": "192.168.177.183",
+    "low_bw": "comp282"
+  },
+  "comp283": {
+    "high_bw": "compt283",
+    "ipmi_ip": "192.168.177.184",
+    "low_bw": "comp283"
+  },
+  "comp284": {
+    "high_bw": "compt284",
+    "ipmi_ip": "192.168.177.185",
+    "low_bw": "comp284"
+  },
+  "comp285": {
+    "high_bw": "compt285",
+    "ipmi_ip": "192.168.177.186",
+    "low_bw": "comp285"
+  },
+  "comp286": {
+    "high_bw": "compt286",
+    "ipmi_ip": "192.168.177.187",
+    "low_bw": "comp286"
+  },
+  "comp287": {
+    "high_bw": "compt287",
+    "ipmi_ip": "192.168.177.188",
+    "low_bw": "comp287"
+  },
+  "comp288": {
+    "high_bw": "compt288",
+    "ipmi_ip": "192.168.177.189",
+    "low_bw": "comp288"
+  },
+  "comp289": {
+    "high_bw": "compt289",
+    "ipmi_ip": "192.168.177.190",
+    "low_bw": "comp289"
+  },
+  "comp290": {
+    "high_bw": "comp290",
+    "ipmi_ip": "",
+    "low_bw": "comp290"
+  },
+  "comp291": {
+    "high_bw": "compt291",
+    "ipmi_ip": "192.168.177.192",
+    "low_bw": "comp291"
+  },
+  "comp292": {
+    "high_bw": "compt292",
+    "ipmi_ip": "192.168.177.193",
+    "low_bw": "comp292"
+  },
+  "comp293": {
+    "high_bw": "compt293",
+    "ipmi_ip": "192.168.177.194",
+    "low_bw": "comp293"
+  },
+  "comp294": {
+    "high_bw": "compt294",
+    "ipmi_ip": "192.168.177.195",
+    "low_bw": "comp294"
+  },
+  "comp295": {
+    "high_bw": "compt295",
+    "ipmi_ip": "192.168.177.196",
+    "low_bw": "comp295"
+  },
+  "comp296": {
+    "high_bw": "compt296",
+    "ipmi_ip": "192.168.177.197",
+    "low_bw": "comp296"
+  },
+  "comp297": {
+    "high_bw": "compt297",
+    "ipmi_ip": "192.168.177.198",
+    "low_bw": "comp297"
+  },
+  "comp298": {
+    "high_bw": "compt298",
+    "ipmi_ip": "192.168.177.199",
+    "low_bw": "comp298"
+  },
+  "comp299": {
+    "high_bw": "compt299",
+    "ipmi_ip": "192.168.177.200",
+    "low_bw": "comp299"
+  },
+  "comp300": {
+    "high_bw": "compt300",
+    "ipmi_ip": "192.168.177.201",
+    "low_bw": "comp300"
+  },
+  "comp301": {
+    "high_bw": "compt301",
+    "ipmi_ip": "192.168.177.202",
+    "low_bw": "comp301"
+  },
+  "comp302": {
+    "high_bw": "compt302",
+    "ipmi_ip": "192.168.177.203",
+    "low_bw": "comp302"
+  },
+  "comp303": {
+    "high_bw": "compt303",
+    "ipmi_ip": "192.168.177.204",
+    "low_bw": "comp303"
+  },
+  "comp304": {
+    "high_bw": "compt304",
+    "ipmi_ip": "192.168.177.205",
+    "low_bw": "comp304"
+  },
+  "comp305": {
+    "high_bw": "compt305",
+    "ipmi_ip": "192.168.177.206",
+    "low_bw": "comp305"
+  },
+  "comp306": {
+    "high_bw": "compt306",
+    "ipmi_ip": "192.168.177.207",
+    "low_bw": "comp306"
+  },
+  "comp307": {
+    "high_bw": "compt307",
+    "ipmi_ip": "192.168.177.208",
+    "low_bw": "comp307"
+  },
+  "comp308": {
+    "high_bw": "compt308",
+    "ipmi_ip": "192.168.177.209",
+    "low_bw": "comp308"
+  },
+  "comp309": {
+    "high_bw": "compt309",
+    "ipmi_ip": "192.168.177.210",
+    "low_bw": "comp309"
+  },
+  "comp310": {
+    "high_bw": "compt310",
+    "ipmi_ip": "192.168.177.211",
+    "low_bw": "comp310"
+  },
+  "comp311": {
+    "high_bw": "compt311",
+    "ipmi_ip": "192.168.177.212",
+    "low_bw": "comp311"
+  },
+  "comp312": {
+    "high_bw": "compt312",
+    "ipmi_ip": "192.168.177.213",
+    "low_bw": "comp312"
+  },
+  "comp313": {
+    "high_bw": "compt313",
+    "ipmi_ip": "192.168.177.214",
+    "low_bw": "comp313"
+  },
+  "comp314": {
+    "high_bw": "compt314",
+    "ipmi_ip": "192.168.177.215",
+    "low_bw": "comp314"
+  },
+  "comp315": {
+    "high_bw": "compt315",
+    "ipmi_ip": "192.168.177.216",
+    "low_bw": "comp315"
+  },
+  "comp316": {
+    "high_bw": "compt316",
+    "ipmi_ip": "192.168.177.217",
+    "low_bw": "comp316"
+  },
+  "comp317": {
+    "high_bw": "compt317",
+    "ipmi_ip": "192.168.177.218",
+    "low_bw": "comp317"
+  },
+  "comp318": {
+    "high_bw": "compt318",
+    "ipmi_ip": "192.168.177.219",
+    "low_bw": "comp318"
+  },
+  "comp319": {
+    "high_bw": "compt319",
+    "ipmi_ip": "192.168.177.220",
+    "low_bw": "comp319"
+  },
+  "comp320": {
+    "high_bw": "compt320",
+    "ipmi_ip": "192.168.177.221",
+    "low_bw": "comp320"
+  },
+  "comp321": {
+    "high_bw": "compt321",
+    "ipmi_ip": "192.168.177.222",
+    "low_bw": "comp321"
+  },
+  "comp322": {
+    "high_bw": "compt322",
+    "ipmi_ip": "192.168.177.223",
+    "low_bw": "comp322"
+  },
+  "comp323": {
+    "high_bw": "compt323",
+    "ipmi_ip": "192.168.177.224",
+    "low_bw": "comp323"
+  },
+  "comp324": {
+    "high_bw": "compt324",
+    "ipmi_ip": "192.168.177.225",
+    "low_bw": "comp324"
+  },
+  "comp325": {
+    "high_bw": "compt325",
+    "ipmi_ip": "192.168.177.226",
+    "low_bw": "comp325"
+  },
+  "comp326": {
+    "high_bw": "compt326",
+    "ipmi_ip": "192.168.177.227",
+    "low_bw": "comp326"
+  },
+  "comp327": {
+    "high_bw": "compt327",
+    "ipmi_ip": "192.168.177.228",
+    "low_bw": "comp327"
+  },
+  "comp328": {
+    "high_bw": "compt328",
+    "ipmi_ip": "192.168.177.229",
+    "low_bw": "comp328"
+  },
+  "comp329": {
+    "high_bw": "compt329",
+    "ipmi_ip": "192.168.177.230",
+    "low_bw": "comp329"
+  },
+  "comp330": {
+    "high_bw": "compt330",
+    "ipmi_ip": "192.168.177.231",
+    "low_bw": "comp330"
+  },
+  "comp331": {
+    "high_bw": "compt331",
+    "ipmi_ip": "192.168.177.232",
+    "low_bw": "comp331"
+  },
+  "comp332": {
+    "high_bw": "compt332",
+    "ipmi_ip": "192.168.177.233",
+    "low_bw": "comp332"
+  },
+  "comp333": {
+    "high_bw": "compt333",
+    "ipmi_ip": "192.168.177.234",
+    "low_bw": "comp333"
+  },
+  "comp334": {
+    "high_bw": "compt334",
+    "ipmi_ip": "192.168.177.235",
+    "low_bw": "comp334"
+  },
+  "comp335": {
+    "high_bw": "compt335",
+    "ipmi_ip": "192.168.177.236",
+    "low_bw": "comp335"
+  },
+  "comp336": {
+    "high_bw": "compt336",
+    "ipmi_ip": "192.168.177.237",
+    "low_bw": "comp336"
+  },
+  "comp337": {
+    "high_bw": "compt337",
+    "ipmi_ip": "192.168.177.238",
+    "low_bw": "comp337"
+  },
+  "comp338": {
+    "high_bw": "compt338",
+    "ipmi_ip": "192.168.177.239",
+    "low_bw": "comp338"
+  },
+  "comp339": {
+    "high_bw": "compt339",
+    "ipmi_ip": "192.168.177.240",
+    "low_bw": "comp339"
+  },
+  "comp340": {
+    "high_bw": "compt340",
+    "ipmi_ip": "192.168.177.241",
+    "low_bw": "comp340"
+  },
+  "comp341": {
+    "high_bw": "compt341",
+    "ipmi_ip": "192.168.177.242",
+    "low_bw": "comp341"
+  },
+  "comp342": {
+    "high_bw": "compt342",
+    "ipmi_ip": "192.168.177.243",
+    "low_bw": "comp342"
+  },
+  "comp343": {
+    "high_bw": "compt343",
+    "ipmi_ip": "192.168.177.244",
+    "low_bw": "comp343"
+  },
+  "comp344": {
+    "high_bw": "compt344",
+    "ipmi_ip": "192.168.177.245",
+    "low_bw": "comp344"
+  },
+  "comp345": {
+    "high_bw": "compt345",
+    "ipmi_ip": "192.168.177.246",
+    "low_bw": "comp345"
+  },
+  "comp346": {
+    "high_bw": "compt346",
+    "ipmi_ip": "192.168.177.247",
+    "low_bw": "comp346"
+  },
+  "comp347": {
+    "high_bw": "compt347",
+    "ipmi_ip": "192.168.177.248",
+    "low_bw": "comp347"
+  },
+  "comp348": {
+    "high_bw": "compt348",
+    "ipmi_ip": "192.168.177.249",
+    "low_bw": "comp348"
+  },
+  "comp349": {
+    "high_bw": "compt349",
+    "ipmi_ip": "192.168.177.250",
+    "low_bw": "comp349"
+  },
+  "comp350": {
+    "high_bw": "compt350",
+    "ipmi_ip": "192.168.177.251",
+    "low_bw": "comp350"
+  },
+  "comp351": {
+    "high_bw": "compt351",
+    "ipmi_ip": "192.168.178.11",
+    "low_bw": "comp351"
+  },
+  "comp352": {
+    "high_bw": "compt352",
+    "ipmi_ip": "192.168.178.12",
+    "low_bw": "comp352"
+  },
+  "comp353": {
+    "high_bw": "compt353",
+    "ipmi_ip": "192.168.178.13",
+    "low_bw": "comp353"
+  },
+  "comp354": {
+    "high_bw": "compt354",
+    "ipmi_ip": "192.168.178.14",
+    "low_bw": "comp354"
+  },
+  "comp355": {
+    "high_bw": "compt355",
+    "ipmi_ip": "192.168.178.15",
+    "low_bw": "comp355"
+  },
+  "comp356": {
+    "high_bw": "compt356",
+    "ipmi_ip": "192.168.178.16",
+    "low_bw": "comp356"
+  },
+  "comp357": {
+    "high_bw": "compt357",
+    "ipmi_ip": "192.168.178.17",
+    "low_bw": "comp357"
+  },
+  "comp358": {
+    "high_bw": "compt358",
+    "ipmi_ip": "192.168.178.18",
+    "low_bw": "comp358"
+  },
+  "comp359": {
+    "high_bw": "compt359",
+    "ipmi_ip": "192.168.178.19",
+    "low_bw": "comp359"
+  },
+  "comp360": {
+    "high_bw": "compt360",
+    "ipmi_ip": "192.168.178.20",
+    "low_bw": "comp360"
+  },
+  "comp361": {
+    "high_bw": "compt361",
+    "ipmi_ip": "192.168.178.21",
+    "low_bw": "comp361"
+  },
+  "comp362": {
+    "high_bw": "compt362",
+    "ipmi_ip": "192.168.178.22",
+    "low_bw": "comp362"
+  },
+  "comp363": {
+    "high_bw": "compt363",
+    "ipmi_ip": "192.168.178.23",
+    "low_bw": "comp363"
+  },
+  "comp364": {
+    "high_bw": "compt364",
+    "ipmi_ip": "192.168.178.24",
+    "low_bw": "comp364"
+  },
+  "comp365": {
+    "high_bw": "compt365",
+    "ipmi_ip": "192.168.178.25",
+    "low_bw": "comp365"
+  },
+  "comp366": {
+    "high_bw": "compt366",
+    "ipmi_ip": "192.168.178.26",
+    "low_bw": "comp366"
+  },
+  "comp367": {
+    "high_bw": "compt367",
+    "ipmi_ip": "192.168.178.27",
+    "low_bw": "comp367"
+  },
+  "comp368": {
+    "high_bw": "compt368",
+    "ipmi_ip": "192.168.178.28",
+    "low_bw": "comp368"
+  },
+  "comp369": {
+    "high_bw": "compt369",
+    "ipmi_ip": "192.168.178.29",
+    "low_bw": "comp369"
+  },
+  "comp370": {
+    "high_bw": "compt370",
+    "ipmi_ip": "192.168.178.30",
+    "low_bw": "comp370"
+  },
+  "comp371": {
+    "high_bw": "compt371",
+    "ipmi_ip": "192.168.178.31",
+    "low_bw": "comp371"
+  },
+  "comp372": {
+    "high_bw": "compt372",
+    "ipmi_ip": "192.168.178.32",
+    "low_bw": "comp372"
+  },
+  "comp373": {
+    "high_bw": "compt373",
+    "ipmi_ip": "192.168.178.33",
+    "low_bw": "comp373"
+  },
+  "comp374": {
+    "high_bw": "compt374",
+    "ipmi_ip": "192.168.178.34",
+    "low_bw": "comp374"
+  },
+  "comp375": {
+    "high_bw": "compt375",
+    "ipmi_ip": "192.168.178.35",
+    "low_bw": "comp375"
+  },
+  "comp376": {
+    "high_bw": "compt376",
+    "ipmi_ip": "192.168.178.36",
+    "low_bw": "comp376"
+  },
+  "comp377": {
+    "high_bw": "compt377",
+    "ipmi_ip": "192.168.178.37",
+    "low_bw": "comp377"
+  },
+  "comp378": {
+    "high_bw": "compt378",
+    "ipmi_ip": "192.168.178.38",
+    "low_bw": "comp378"
+  },
+  "comp379": {
+    "high_bw": "compt379",
+    "ipmi_ip": "192.168.178.39",
+    "low_bw": "comp379"
+  },
+  "comp380": {
+    "high_bw": "compt380",
+    "ipmi_ip": "192.168.178.40",
+    "low_bw": "comp380"
+  },
+  "comp381": {
+    "high_bw": "compt381",
+    "ipmi_ip": "192.168.178.41",
+    "low_bw": "comp381"
+  },
+  "comp382": {
+    "high_bw": "compt382",
+    "ipmi_ip": "192.168.178.42",
+    "low_bw": "comp382"
+  },
+  "comp383": {
+    "high_bw": "compt383",
+    "ipmi_ip": "192.168.178.43",
+    "low_bw": "comp383"
+  },
+  "comp384": {
+    "high_bw": "compt384",
+    "ipmi_ip": "192.168.178.44",
+    "low_bw": "comp384"
+  },
+  "comp385": {
+    "high_bw": "compt385",
+    "ipmi_ip": "192.168.178.45",
+    "low_bw": "comp385"
+  },
+  "comp386": {
+    "high_bw": "compt386",
+    "ipmi_ip": "192.168.178.46",
+    "low_bw": "comp386"
+  },
+  "comp387": {
+    "high_bw": "compt387",
+    "ipmi_ip": "192.168.178.47",
+    "low_bw": "comp387"
+  },
+  "comp388": {
+    "high_bw": "compt388",
+    "ipmi_ip": "192.168.178.48",
+    "low_bw": "comp388"
+  },
+  "comp389": {
+    "high_bw": "compt389",
+    "ipmi_ip": "192.168.178.49",
+    "low_bw": "comp389"
+  },
+  "comp390": {
+    "high_bw": "compt390",
+    "ipmi_ip": "192.168.178.50",
+    "low_bw": "comp390"
+  },
+  "comp391": {
+    "high_bw": "compt391",
+    "ipmi_ip": "192.168.178.51",
+    "low_bw": "comp391"
+  },
+  "comp392": {
+    "high_bw": "compt392",
+    "ipmi_ip": "192.168.178.52",
+    "low_bw": "comp392"
+  },
+  "comp393": {
+    "high_bw": "compt393",
+    "ipmi_ip": "192.168.178.53",
+    "low_bw": "comp393"
+  },
+  "comp394": {
+    "high_bw": "compt394",
+    "ipmi_ip": "192.168.178.54",
+    "low_bw": "comp394"
+  },
+  "comp395": {
+    "high_bw": "compt395",
+    "ipmi_ip": "192.168.178.55",
+    "low_bw": "comp395"
+  },
+  "comp396": {
+    "high_bw": "compt396",
+    "ipmi_ip": "192.168.178.56",
+    "low_bw": "comp396"
+  },
+  "comp397": {
+    "high_bw": "compt397",
+    "ipmi_ip": "192.168.178.57",
+    "low_bw": "comp397"
+  },
+  "comp398": {
+    "high_bw": "compt398",
+    "ipmi_ip": "192.168.178.58",
+    "low_bw": "comp398"
+  },
+  "comp399": {
+    "high_bw": "compt399",
+    "ipmi_ip": "192.168.178.59",
+    "low_bw": "comp399"
+  },
+  "comp400": {
+    "high_bw": "compt400",
+    "ipmi_ip": "192.168.178.60",
+    "low_bw": "comp400"
+  },
+  "comp401": {
+    "high_bw": "compt401",
+    "ipmi_ip": "192.168.178.61",
+    "low_bw": "comp401"
+  },
+  "comp402": {
+    "high_bw": "compt402",
+    "ipmi_ip": "192.168.178.62",
+    "low_bw": "comp402"
+  },
+  "comp403": {
+    "high_bw": "compt403",
+    "ipmi_ip": "192.168.178.63",
+    "low_bw": "comp403"
+  },
+  "comp404": {
+    "high_bw": "compt404",
+    "ipmi_ip": "192.168.178.64",
+    "low_bw": "comp404"
+  },
+  "cradle3201": {
+    "high_bw": "cradle3201t",
+    "ipmi_ip": "192.168.188.101",
+    "low_bw": "cradle3201"
+  },
+  "cradle3202": {
+    "high_bw": "cradle3202t",
+    "ipmi_ip": "192.168.188.102",
+    "low_bw": "cradle3202"
+  },
+  "cradle3203": {
+    "high_bw": "cradle3203t",
+    "ipmi_ip": "192.168.188.103",
+    "low_bw": "cradle3203"
+  },
+  "cradle3204": {
+    "high_bw": "cradle3204t",
+    "ipmi_ip": "192.168.188.104",
+    "low_bw": "cradle3204"
+  },
+  "cradle3205": {
+    "high_bw": "cradle3205t",
+    "ipmi_ip": "192.168.188.105",
+    "low_bw": "cradle3205"
+  },
+  "cradle3206": {
+    "high_bw": "cradle3206t",
+    "ipmi_ip": "192.168.188.106",
+    "low_bw": "cradle3206"
+  },
+  "cradle3207": {
+    "high_bw": "cradle3207t",
+    "ipmi_ip": "192.168.188.107",
+    "low_bw": "cradle3207"
+  },
+  "cradle3208": {
+    "high_bw": "cradle3208t",
+    "ipmi_ip": "192.168.188.108",
+    "low_bw": "cradle3208"
+  },
+  "cradle3209": {
+    "high_bw": "cradle3209t",
+    "ipmi_ip": "192.168.188.109",
+    "low_bw": "cradle3209"
+  },
+  "cradle3210": {
+    "high_bw": "cradle3210t",
+    "ipmi_ip": "192.168.188.110",
+    "low_bw": "cradle3210"
+  },
+  "cradle3211": {
+    "high_bw": "cradle3211t",
+    "ipmi_ip": "192.168.188.111",
+    "low_bw": "cradle3211"
+  },
+  "cradle3212": {
+    "high_bw": "cradle3212t",
+    "ipmi_ip": "192.168.188.112",
+    "low_bw": "cradle3212"
+  },
+  "cradle3213": {
+    "high_bw": "cradle3213t",
+    "ipmi_ip": "192.168.188.113",
+    "low_bw": "cradle3213"
+  },
+  "cradle3214": {
+    "high_bw": "cradle3214t",
+    "ipmi_ip": "192.168.188.114",
+    "low_bw": "cradle3214"
+  },
+  "cradle3215": {
+    "high_bw": "cradle3215t",
+    "ipmi_ip": "192.168.188.115",
+    "low_bw": "cradle3215"
+  },
+  "cradle3216": {
+    "high_bw": "cradle3216t",
+    "ipmi_ip": "192.168.188.116",
+    "low_bw": "cradle3216"
+  },
+  "cradle3217": {
+    "high_bw": "cradle3217t",
+    "ipmi_ip": "192.168.188.117",
+    "low_bw": "cradle3217"
+  },
+  "cradle3218": {
+    "high_bw": "cradle3218t",
+    "ipmi_ip": "192.168.188.118",
+    "low_bw": "cradle3218"
+  },
+  "cradle3219": {
+    "high_bw": "cradle3219t",
+    "ipmi_ip": "192.168.188.119",
+    "low_bw": "cradle3219"
+  },
+  "cradle3301": {
+    "high_bw": "cradle3301t",
+    "ipmi_ip": "",
+    "low_bw": "cradle3301"
+  },
+  "cradle3302": {
+    "high_bw": "cradle3302t",
+    "ipmi_ip": "",
+    "low_bw": "cradle3302"
+  },
+  "cradle3303": {
+    "high_bw": "cradle3303t",
+    "ipmi_ip": "",
+    "low_bw": "cradle3303"
+  },
+  "dgx001": {
+    "high_bw": "dgxt001",
+    "ipmi_ip": "192.168.183.13",
+    "low_bw": "dgx001"
+  },
+  "dtn1": {
+    "high_bw": "dtn1",
+    "ipmi_ip": "192.168.191.238",
+    "low_bw": "dtn1"
+  },
+  "dtn2": {
+    "high_bw": "dtn2t",
+    "ipmi_ip": "192.168.191.219",
+    "low_bw": "dtn2"
+  },
+  "dtn3": {
+    "high_bw": "dtn3t",
+    "ipmi_ip": "192.168.191.218",
+    "low_bw": "dtn3"
+  },
+  "gpu025": {
+    "high_bw": "gput025",
+    "ipmi_ip": "192.168.180.34",
+    "low_bw": "gpu025"
+  },
+  "gpu026": {
+    "high_bw": "gput026",
+    "ipmi_ip": "192.168.180.35",
+    "low_bw": "gpu026"
+  },
+  "gpu027": {
+    "high_bw": "gput027",
+    "ipmi_ip": "192.168.180.36",
+    "low_bw": "gpu027"
+  },
+  "gpu028": {
+    "high_bw": "gput028",
+    "ipmi_ip": "192.168.180.37",
+    "low_bw": "gpu028"
+  },
+  "gpu029": {
+    "high_bw": "gput029",
+    "ipmi_ip": "192.168.180.38",
+    "low_bw": "gpu029"
+  },
+  "gpu030": {
+    "high_bw": "gput030",
+    "ipmi_ip": "192.168.180.39",
+    "low_bw": "gpu030"
+  },
+  "gpu031": {
+    "high_bw": "gput031",
+    "ipmi_ip": "192.168.180.40",
+    "low_bw": "gpu031"
+  },
+  "gpu032": {
+    "high_bw": "gput032",
+    "ipmi_ip": "192.168.180.41",
+    "low_bw": "gpu032"
+  },
+  "gpu033": {
+    "high_bw": "gput033",
+    "ipmi_ip": "192.168.180.42",
+    "low_bw": "gpu033"
+  },
+  "gpu034": {
+    "high_bw": "gput034",
+    "ipmi_ip": "192.168.180.43",
+    "low_bw": "gpu034"
+  },
+  "gpu035": {
+    "high_bw": "gput035",
+    "ipmi_ip": "192.168.180.44",
+    "low_bw": "gpu035"
+  },
+  "gpu036": {
+    "high_bw": "gput036",
+    "ipmi_ip": "192.168.180.45",
+    "low_bw": "gpu036"
+  },
+  "gpu037": {
+    "high_bw": "gput037",
+    "ipmi_ip": "192.168.180.46",
+    "low_bw": "gpu037"
+  },
+  "gpu038": {
+    "high_bw": "gput038",
+    "ipmi_ip": "192.168.180.47",
+    "low_bw": "gpu038"
+  },
+  "gpu039": {
+    "high_bw": "gput039",
+    "ipmi_ip": "192.168.180.48",
+    "low_bw": "gpu039"
+  },
+  "gpu040": {
+    "high_bw": "gput040",
+    "ipmi_ip": "192.168.180.49",
+    "low_bw": "gpu040"
+  },
+  "gpu041": {
+    "high_bw": "gput041",
+    "ipmi_ip": "192.168.180.50",
+    "low_bw": "gpu041"
+  },
+  "gpu042": {
+    "high_bw": "gput042",
+    "ipmi_ip": "192.168.180.51",
+    "low_bw": "gpu042"
+  },
+  "gpu043": {
+    "high_bw": "gput043",
+    "ipmi_ip": "192.168.180.52",
+    "low_bw": "gpu043"
+  },
+  "gpu044": {
+    "high_bw": "gput044",
+    "ipmi_ip": "192.168.180.53",
+    "low_bw": "gpu044"
+  },
+  "gpu045": {
+    "high_bw": "gput045",
+    "ipmi_ip": "192.168.180.54",
+    "low_bw": "gpu045"
+  },
+  "gpu046": {
+    "high_bw": "gput046",
+    "ipmi_ip": "192.168.180.55",
+    "low_bw": "gpu046"
+  },
+  "gpu047": {
+    "high_bw": "gput047",
+    "ipmi_ip": "192.168.180.56",
+    "low_bw": "gpu047"
+  },
+  "gpu048": {
+    "high_bw": "gput048",
+    "ipmi_ip": "192.168.180.57",
+    "low_bw": "gpu048"
+  },
+  "gpu049": {
+    "high_bw": "gput049",
+    "ipmi_ip": "192.168.180.58",
+    "low_bw": "gpu049"
+  },
+  "gpu050": {
+    "high_bw": "gput050",
+    "ipmi_ip": "192.168.180.59",
+    "low_bw": "gpu050"
+  },
+  "gpu051": {
+    "high_bw": "gput051",
+    "ipmi_ip": "192.168.180.60",
+    "low_bw": "gpu051"
+  },
+  "gpu052": {
+    "high_bw": "gput052",
+    "ipmi_ip": "192.168.180.61",
+    "low_bw": "gpu052"
+  },
+  "gpu053": {
+    "high_bw": "gput053",
+    "ipmi_ip": "192.168.180.62",
+    "low_bw": "gpu053"
+  },
+  "gpu054": {
+    "high_bw": "gput054",
+    "ipmi_ip": "192.168.180.63",
+    "low_bw": "gpu054"
+  },
+  "gpu055": {
+    "high_bw": "gput055",
+    "ipmi_ip": "192.168.180.64",
+    "low_bw": "gpu055"
+  },
+  "gpu056": {
+    "high_bw": "gput056",
+    "ipmi_ip": "192.168.180.65",
+    "low_bw": "gpu056"
+  },
+  "gpu057": {
+    "high_bw": "gput057",
+    "ipmi_ip": "192.168.180.66",
+    "low_bw": "gpu057"
+  },
+  "gpu058": {
+    "high_bw": "gput058",
+    "ipmi_ip": "192.168.180.67",
+    "low_bw": "gpu058"
+  },
+  "gpu059": {
+    "high_bw": "gput059",
+    "ipmi_ip": "192.168.180.68",
+    "low_bw": "gpu059"
+  },
+  "gpu060": {
+    "high_bw": "gput060",
+    "ipmi_ip": "192.168.180.69",
+    "low_bw": "gpu060"
+  },
+  "gpu061": {
+    "high_bw": "gput061",
+    "ipmi_ip": "192.168.180.70",
+    "low_bw": "gpu061"
+  },
+  "gpu062": {
+    "high_bw": "gput062",
+    "ipmi_ip": "192.168.180.71",
+    "low_bw": "gpu062"
+  },
+  "gpu063": {
+    "high_bw": "gput063",
+    "ipmi_ip": "192.168.180.72",
+    "low_bw": "gpu063"
+  },
+  "gpu064": {
+    "high_bw": "gput064",
+    "ipmi_ip": "192.168.180.73",
+    "low_bw": "gpu064"
+  },
+  "gpu065": {
+    "high_bw": "gput065",
+    "ipmi_ip": "192.168.180.74",
+    "low_bw": "gpu065"
+  },
+  "gpu066": {
+    "high_bw": "gput066",
+    "ipmi_ip": "192.168.180.75",
+    "low_bw": "gpu066"
+  },
+  "gpu067": {
+    "high_bw": "gput067",
+    "ipmi_ip": "192.168.180.76",
+    "low_bw": "gpu067"
+  },
+  "gpu068": {
+    "high_bw": "gput068",
+    "ipmi_ip": "192.168.180.77",
+    "low_bw": "gpu068"
+  },
+  "gpu069": {
+    "high_bw": "gput069",
+    "ipmi_ip": "192.168.180.78",
+    "low_bw": "gpu069"
+  },
+  "gpu070": {
+    "high_bw": "gput070",
+    "ipmi_ip": "192.168.180.79",
+    "low_bw": "gpu070"
+  },
+  "gpu071": {
+    "high_bw": "gput071",
+    "ipmi_ip": "192.168.180.80",
+    "low_bw": "gpu071"
+  },
+  "gpu072": {
+    "high_bw": "gput072",
+    "ipmi_ip": "192.168.180.81",
+    "low_bw": "gpu072"
+  },
+  "gpu073": {
+    "high_bw": "gput073",
+    "ipmi_ip": "192.168.180.82",
+    "low_bw": "gpu073"
+  },
+  "gpu074": {
+    "high_bw": "gput074",
+    "ipmi_ip": "",
+    "low_bw": "gpu074"
+  },
+  "gpu075": {
+    "high_bw": "gput075",
+    "ipmi_ip": "",
+    "low_bw": "gpu075"
+  },
+  "griswold": {
+    "high_bw": "griswold",
+    "ipmi_ip": "192.168.191.247",
+    "low_bw": "griswold"
+  },
+  "hpc10": {
+    "high_bw": "hpc10",
+    "ipmi_ip": "192.168.191.207",
+    "low_bw": "hpc10"
+  },
+  "hpc11": {
+    "high_bw": "hpc11",
+    "ipmi_ip": "192.168.191.203",
+    "low_bw": "hpc11"
+  },
+  "hpc3": {
+    "high_bw": "hpc3",
+    "ipmi_ip": "192.168.191.229",
+    "low_bw": "hpc3"
+  },
+  "hpc4": {
+    "high_bw": "hpc4",
+    "ipmi_ip": "192.168.191.221",
+    "low_bw": "hpc4"
+  },
+  "hpc5": {
+    "high_bw": "hpc5",
+    "ipmi_ip": "192.168.191.217",
+    "low_bw": "hpc5"
+  },
+  "hpc6": {
+    "high_bw": "hpc6",
+    "ipmi_ip": "192.168.191.216",
+    "low_bw": "hpc6"
+  },
+  "hpc7": {
+    "high_bw": "hpc7",
+    "ipmi_ip": "192.168.191.211",
+    "low_bw": "hpc7"
+  },
+  "hpc8": {
+    "high_bw": "hpc8",
+    "ipmi_ip": "192.168.191.212",
+    "low_bw": "hpc8"
+  },
+  "hpc9": {
+    "high_bw": "hpc9",
+    "ipmi_ip": "192.168.191.209",
+    "low_bw": "hpc9"
+  },
+  "hpcdata": {
+    "high_bw": "hpcdata",
+    "ipmi_ip": "192.168.191.234",
+    "low_bw": "hpcdata"
+  },
+  "hpcdata1": {
+    "high_bw": "hpcdata1",
+    "ipmi_ip": "192.168.191.213",
+    "low_bw": "hpcdata1"
+  },
+  "hpcdata10": {
+    "high_bw": "hpcdata10",
+    "ipmi_ip": "",
+    "low_bw": "hpcdata10"
+  },
+  "hpcdata7": {
+    "high_bw": "hpcdata7",
+    "ipmi_ip": "192.168.191.211",
+    "low_bw": "hpcdata7"
+  },
+  "hpclogin": {
+    "high_bw": "hpclogin",
+    "ipmi_ip": "192.168.191.244",
+    "low_bw": "hpclogin"
+  },
+  "hpclogin10": {
+    "high_bw": "hpclogin10",
+    "ipmi_ip": "",
+    "low_bw": "hpclogin10"
+  },
+  "hpcmaster": {
+    "high_bw": "hpcmaster",
+    "ipmi_ip": "192.168.191.245",
+    "low_bw": "hpcmaster"
+  },
+  "hpcmaster1": {
+    "high_bw": "hpcmaster1",
+    "ipmi_ip": "192.168.191.214",
+    "low_bw": "hpcmaster1"
+  },
+  "hpcmaster10": {
+    "high_bw": "hpcmaster10",
+    "ipmi_ip": "",
+    "low_bw": "hpcmaster10"
+  },
+  "hpcmaster2": {
+    "high_bw": "hpcmaster2",
+    "ipmi_ip": "192.168.191.208",
+    "low_bw": "hpcmaster2"
+  },
+  "hpcmgmt": {
+    "high_bw": "hpcmgmt",
+    "ipmi_ip": "192.168.191.246",
+    "low_bw": "hpcmgmt"
+  },
+  "hpcmgmt1": {
+    "high_bw": "hpcmgmt1t",
+    "ipmi_ip": "192.168.191.215",
+    "low_bw": "hpcmgmt1"
+  },
+  "hpcmgmt2": {
+    "high_bw": "hpcmgmt2",
+    "ipmi_ip": "192.168.191.210",
+    "low_bw": "hpcmgmt2"
+  },
+  "hpcmgmt3": {
+    "high_bw": "hpcmgmt3",
+    "ipmi_ip": "192.168.191.202",
+    "low_bw": "hpcmgmt3"
+  },
+  "hpctest": {
+    "high_bw": "hpctest",
+    "ipmi_ip": "192.168.191.241",
+    "low_bw": "hpctest"
+  },
+  "hpctransfer1": {
+    "high_bw": "hpctransfer1",
+    "ipmi_ip": "",
+    "low_bw": "hpctransfer1"
+  },
+  "hpctransfer1x": {
+    "high_bw": "hpctransfer1x",
+    "ipmi_ip": "192.168.191.206",
+    "low_bw": "hpctransfer1x"
+  },
+  "hpcvm": {
+    "high_bw": "hpcvm",
+    "ipmi_ip": "192.168.191.232",
+    "low_bw": "hpcvm"
+  },
+  "hpcvm10": {
+    "high_bw": "hpcvm10",
+    "ipmi_ip": "",
+    "low_bw": "hpcvm10"
+  },
+  "kerberos2": {
+    "high_bw": "kerberos2",
+    "ipmi_ip": "",
+    "low_bw": "kerberos2"
+  },
+  "kerberos3": {
+    "high_bw": "kerberos3",
+    "ipmi_ip": "",
+    "low_bw": "kerberos3"
+  },
+  "license2": {
+    "high_bw": "license2",
+    "ipmi_ip": "",
+    "low_bw": "license2"
+  },
+  "login": {
+    "high_bw": "login",
+    "ipmi_ip": "192.168.191.248",
+    "low_bw": "login"
+  },
+  "markov01": {
+    "high_bw": "markov01",
+    "ipmi_ip": "192.168.191.205",
+    "low_bw": "markov01"
+  },
+  "master2": {
+    "high_bw": "master2",
+    "ipmi_ip": "192.168.191.249",
+    "low_bw": "master2"
+  },
+  "master210": {
+    "high_bw": "master210",
+    "ipmi_ip": "",
+    "low_bw": "master210"
+  },
+  "mgmtnode2": {
+    "high_bw": "mgmtnode2",
+    "ipmi_ip": "192.168.191.250",
+    "low_bw": "mgmtnode2"
+  },
+  "mgmtnode210": {
+    "high_bw": "mgmtnode210",
+    "ipmi_ip": "",
+    "low_bw": "mgmtnode210"
+  },
+  "node1": {
+    "high_bw": "node1",
+    "ipmi_ip": "",
+    "low_bw": "node1"
+  },
+  "node2": {
+    "high_bw": "node2",
+    "ipmi_ip": "",
+    "low_bw": "node2"
+  },
+  "ondemand01": {
+    "high_bw": "ondemand01",
+    "ipmi_ip": "192.168.191.204",
+    "low_bw": "ondemand01"
+  },
+  "perfs01": {
+    "high_bw": "perfs01",
+    "ipmi_ip": "",
+    "low_bw": "perfs01"
+  },
+  "phi001": {
+    "high_bw": "phi001t",
+    "ipmi_ip": "192.168.183.10",
+    "low_bw": "phi001"
+  },
+  "quad06": {
+    "high_bw": "quad06t",
+    "ipmi_ip": "192.168.176.61",
+    "low_bw": "quad06"
+  },
+  "quad07": {
+    "high_bw": "quad07t",
+    "ipmi_ip": "192.168.176.62",
+    "low_bw": "quad07"
+  },
+  "rdsajs21501": {
+    "high_bw": "rdsajs21501",
+    "ipmi_ip": "",
+    "low_bw": "rdsajs21501"
+  },
+  "rdsajs21502": {
+    "high_bw": "rdsajs21502",
+    "ipmi_ip": "",
+    "low_bw": "rdsajs21502"
+  },
+  "rdsajs21503": {
+    "high_bw": "rdsajs21503",
+    "ipmi_ip": "",
+    "low_bw": "rdsajs21503"
+  },
+  "rdsajs21504": {
+    "high_bw": "rdsajs21504",
+    "ipmi_ip": "",
+    "low_bw": "rdsajs21504"
+  },
+  "rdsaxm78801": {
+    "high_bw": "rdsaxm78801",
+    "ipmi_ip": "",
+    "low_bw": "rdsaxm78801"
+  },
+  "rdsaxm78802": {
+    "high_bw": "rdsaxm78802",
+    "ipmi_ip": "",
+    "low_bw": "rdsaxm78802"
+  },
+  "rdsbes1901": {
+    "high_bw": "rdsbes1901",
+    "ipmi_ip": "",
+    "low_bw": "rdsbes1901"
+  },
+  "rdsbes1902": {
+    "high_bw": "rdsbes1902",
+    "ipmi_ip": "",
+    "low_bw": "rdsbes1902"
+  },
+  "rdsgenetics01": {
+    "high_bw": "rdsgenetics01",
+    "ipmi_ip": "",
+    "low_bw": "rdsgenetics01"
+  },
+  "rdsgenetics02": {
+    "high_bw": "rdsgenetics02",
+    "ipmi_ip": "",
+    "low_bw": "rdsgenetics02"
+  },
+  "rdsjrc3501": {
+    "high_bw": "rdsjrc3501",
+    "ipmi_ip": "",
+    "low_bw": "rdsjrc3501"
+  },
+  "rdsjrc3502": {
+    "high_bw": "rdsjrc3502",
+    "ipmi_ip": "",
+    "low_bw": "rdsjrc3502"
+  },
+  "rdsmjc2301": {
+    "high_bw": "rdsmjc2301",
+    "ipmi_ip": "",
+    "low_bw": "rdsmjc2301"
+  },
+  "rdsmjc2302": {
+    "high_bw": "rdsmjc2302",
+    "ipmi_ip": "",
+    "low_bw": "rdsmjc2302"
+  },
+  "rdsmwj501": {
+    "high_bw": "rdsmwj501",
+    "ipmi_ip": "",
+    "low_bw": "rdsmwj501"
+  },
+  "rdsmwj502": {
+    "high_bw": "rdsmwj502",
+    "ipmi_ip": "",
+    "low_bw": "rdsmwj502"
+  },
+  "rdsrcci01": {
+    "high_bw": "rdsrcci01",
+    "ipmi_ip": "",
+    "low_bw": "rdsrcci01"
+  },
+  "rdsrcci02": {
+    "high_bw": "rdsrcci02",
+    "ipmi_ip": "",
+    "low_bw": "rdsrcci02"
+  },
+  "rdsredhen01": {
+    "high_bw": "rdsredhen01",
+    "ipmi_ip": "",
+    "low_bw": "rdsredhen01"
+  },
+  "rdsrxf13101": {
+    "high_bw": "rdsrxf13101",
+    "ipmi_ip": "",
+    "low_bw": "rdsrxf13101"
+  },
+  "rdsrxf13102": {
+    "high_bw": "rdsrxf13102",
+    "ipmi_ip": "",
+    "low_bw": "rdsrxf13102"
+  },
+  "rdsrxf13103": {
+    "high_bw": "rdsrxf13103",
+    "ipmi_ip": "",
+    "low_bw": "rdsrxf13103"
+  },
+  "rdsrxf13104": {
+    "high_bw": "rdsrxf13104",
+    "ipmi_ip": "",
+    "low_bw": "rdsrxf13104"
+  },
+  "rdsski01": {
+    "high_bw": "rdsski01",
+    "ipmi_ip": "",
+    "low_bw": "rdsski01"
+  },
+  "rdsski02": {
+    "high_bw": "rdsski02",
+    "ipmi_ip": "",
+    "low_bw": "rdsski02"
+  },
+  "rdstxl8001": {
+    "high_bw": "rdstxl8001",
+    "ipmi_ip": "",
+    "low_bw": "rdstxl8001"
+  },
+  "rdstxl8002": {
+    "high_bw": "rdstxl8002",
+    "ipmi_ip": "",
+    "low_bw": "rdstxl8002"
+  },
+  "rdsxxd15901": {
+    "high_bw": "rdsxxd15901",
+    "ipmi_ip": "",
+    "low_bw": "rdsxxd15901"
+  },
+  "rdsxxl101501": {
+    "high_bw": "rdsxxl101501",
+    "ipmi_ip": "",
+    "low_bw": "rdsxxl101501"
+  },
+  "rdsxxl101502": {
+    "high_bw": "rdsxxl101502",
+    "ipmi_ip": "",
+    "low_bw": "rdsxxl101502"
+  },
+  "sdle3101": {
+    "high_bw": "sdlet3101",
+    "ipmi_ip": "192.168.181.25",
+    "low_bw": "sdle3101"
+  },
+  "sdle3102": {
+    "high_bw": "sdlet3102",
+    "ipmi_ip": "192.168.181.26",
+    "low_bw": "sdle3102"
+  },
+  "sdle3103": {
+    "high_bw": "sdlet3103",
+    "ipmi_ip": "192.168.181.27",
+    "low_bw": "sdle3103"
+  },
+  "smp03": {
+    "high_bw": "smpt03",
+    "ipmi_ip": "192.168.176.10",
+    "low_bw": "smp03"
+  },
+  "smp04": {
+    "high_bw": "smpt04",
+    "ipmi_ip": "192.168.176.9",
+    "low_bw": "smp04"
+  },
+  "smp05": {
+    "high_bw": "smpt05",
+    "ipmi_ip": "192.168.176.8",
+    "low_bw": "smp05"
+  },
+  "smp06": {
+    "high_bw": "smpt06",
+    "ipmi_ip": "192.168.176.6",
+    "low_bw": "smp06"
+  },
+  "smp07": {
+    "high_bw": "smpt07",
+    "ipmi_ip": "192.168.176.7",
+    "low_bw": "smp07"
+  },
+  "smp08": {
+    "high_bw": "smpt08",
+    "ipmi_ip": "192.168.183.18",
+    "low_bw": "smp08"
+  },
+  "smp09": {
+    "high_bw": "smpt09",
+    "ipmi_ip": "192.168.183.19",
+    "low_bw": "smp09"
+  },
+  "smp10": {
+    "high_bw": "smpt10",
+    "ipmi_ip": "192.168.183.20",
+    "low_bw": "smp10"
+  },
+  "smp11": {
+    "high_bw": "smpt11",
+    "ipmi_ip": "192.168.183.21",
+    "low_bw": "smp11"
+  },
+  "smp12": {
+    "high_bw": "smpt12",
+    "ipmi_ip": "192.168.183.22",
+    "low_bw": "smp12"
+  },
+  "starfish": {
+    "high_bw": "starfish",
+    "ipmi_ip": "192.168.182.10",
+    "low_bw": "starfish"
+  },
+  "storage2": {
+    "high_bw": "storage2",
+    "ipmi_ip": "",
+    "low_bw": "storage2"
+  },
+  "storage3": {
+    "high_bw": "storage3",
+    "ipmi_ip": "",
+    "low_bw": "storage3"
+  },
+  "wmaster": {
+    "high_bw": "wmaster",
+    "ipmi_ip": "192.168.191.220",
+    "low_bw": "wmaster"
+  },
+  "xmaster": {
+    "high_bw": "xmaster",
+    "ipmi_ip": "192.168.191.227",
+    "low_bw": "xmaster"
+  }
+}
