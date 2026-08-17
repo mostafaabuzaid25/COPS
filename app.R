@@ -241,11 +241,32 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   #' Data to render: raw snapshot merged with local rack layout.
+  #' If no snapshot exists yet (fresh install), build a minimal structure
+  #' from the rack CSV so the rack view renders immediately.
   view_data <- reactive({
     layout_trigger()  # direct dependency: invalidate on layout edits
     data <- raw_snapshot()
-    if (is.null(data)) return(NULL)
     local_layout <- rack_layout()
+    if (is.null(data)) {
+      # Fresh install: no snapshot yet. Build minimal data from rack CSV
+      # so the rack view and nodes table can render with placement data.
+      if (!is.null(local_layout) && isTRUE(local_layout$configured)) {
+        data <- list(
+          nodes = list(),
+          racks = list(),
+          meta = list(
+            clusters = list(),
+            generated_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%S"),
+            layout_configured = TRUE,
+            layout_path = local_layout$path
+          ),
+          issues = list(),
+          unracked = list()
+        )
+        data <- ksl_merge_local_racks(data, local_layout)
+      }
+      return(data)
+    }
     if (!is.null(local_layout) && isTRUE(local_layout$configured)) {
       data <- ksl_merge_local_racks(data, local_layout)
     }
@@ -550,14 +571,14 @@ server <- function(input, output, session) {
   )
 
   output$rack_view <- renderUI({
-    if (!has_clusters()) return(no_cluster_msg())
     data <- view_data()
     if (is.null(data)) {
-      return(div(class = "ksl-empty", "Waiting for the first collection\u2026"))
+      return(div(class = "ksl-empty",
+        "No rack layout configured. Apply inventory in the Config tab."))
     }
     if (length(data$racks) == 0) {
       return(div(class = "ksl-empty",
-        "No racks configured. Add verified placement to config/racks.csv on hpcmaster1."))
+        "No racks configured. Apply inventory data in the Config > Inventory section."))
     }
     racks <- names(data$racks)
     n <- length(racks)
@@ -1162,9 +1183,8 @@ server <- function(input, output, session) {
   })
 
   output$nodes_summary <- renderUI({
-    if (!has_clusters()) return(no_cluster_msg())
     data <- view_data()
-    if (is.null(data)) return(div(class = "ksl-empty", "Waiting for data\u2026"))
+    if (is.null(data)) return(div(class = "ksl-empty", "No inventory data. Apply inventory in the Config tab."))
     unracked <- if (is.null(data$unracked)) 0 else length(data$unracked)
     # node_count arrives as a JSON number; coerce explicitly.
     total <- suppressWarnings(as.integer(data$meta$node_count))
@@ -1920,15 +1940,23 @@ server <- function(input, output, session) {
         uiOutput("cfg_ipmi_form"),
         br(),
         hr(),
-        # --- Test lanplus via jumphost ---
-        div(class = "ksl-section-title", "Test IPMI lanplus via jumphost"),
+        # --- Test lanplus ---
+        div(class = "ksl-section-title", "Test IPMI lanplus"),
         div(class = "ksl-muted",
-            sprintf("Test BMC connectivity from %s using ipmitool lanplus.", KSL_OOB_NODE)),
+            if (!nzchar(KSL_OOB_NODE) || KSL_OOB_NODE == "local") {
+              "Test BMC connectivity locally using ipmitool lanplus."
+            } else {
+              sprintf("Test BMC connectivity from %s using ipmitool lanplus.", KSL_OOB_NODE)
+            }),
         br(),
-        textInput("cfg_test_ipmi_host", "Node name or BMC IP",
-                  placeholder = "e.g. comp361 or 192.168.178.21", width = "240px"),
-        actionButton("cfg_test_lanplus", "Test lanplus",
-                     class = "btn btn-sm btn-primary"),
+        div(class = "ksl-toolbar-left",
+          textInput("cfg_test_ipmi_host", "Node name or BMC IP",
+                    placeholder = "e.g. comp361 or 192.168.178.21", width = "240px"),
+          actionButton("cfg_test_lanplus", "Test lanplus",
+                       class = "btn btn-sm btn-primary"),
+          actionButton("cfg_test_lanplus_all", "Test All Inventory",
+                       class = "btn btn-sm btn-warning")
+        ),
         uiOutput("cfg_test_lanplus_result")
       )
     )
@@ -2455,6 +2483,106 @@ server <- function(input, output, session) {
         strong(status_text), br(),
         tags$code(status_detail))
     })
+  })
+
+  # --- Config: test all lanplus ---------------------------------------------
+
+  observeEvent(input$cfg_test_lanplus_all, {
+    # Load all inventory nodes with BMC IPs from node_hosts.json
+    hosts_path <- file.path(getwd(), "config", "node_hosts.json")
+    if (!file.exists(hosts_path)) {
+      showNotification("No node_hosts.json found. Run inventory first.", type = "error")
+      return()
+    }
+    tryCatch({
+      node_hosts <- jsonlite::fromJSON(hosts_path, simplifyDataFrame = FALSE)
+    }, error = function(e) {
+      showNotification("Cannot read node_hosts.json", type = "error")
+      return()
+    })
+    # Filter to nodes with BMC IPs
+    test_nodes <- list()
+    for (nm in names(node_hosts)) {
+      rec <- node_hosts[[nm]]
+      if (!is.null(rec$ipmi_ip) && nzchar(rec$ipmi_ip)) {
+        test_nodes[[nm]] <- rec
+      }
+    }
+    if (length(test_nodes) == 0) {
+      showNotification("No nodes with BMC IPs found in inventory", type = "error")
+      return()
+    }
+    showNotification(sprintf("Testing lanplus for %d nodes...", length(test_nodes)),
+                     type = "message", duration = 3)
+
+    jumphost <- KSL_OOB_NODE
+    is_local <- !nzchar(jumphost) || jumphost == "local" || jumphost == "localhost"
+    creds_file <- KSL_CLUSTERS_CFG$ipmi$creds_file
+    if (!nzchar(creds_file)) creds_file <- "/etc/ksl-hpc/bmc_creds.json"
+
+    results <- list()
+    tested_names <- character(0)
+    ok_count <- 0
+    fail_count <- 0
+    for (nm in names(test_nodes)) {
+      rec <- test_nodes[[nm]]
+      bmc_ip <- rec$ipmi_ip
+      ipmi_cmd <- sprintf(
+        "ipmitool -I lanplus -H %s -U root -P $(python3 -c \"import json;print(json.load(open('%s')).get('password',''))\" 2>/dev/null) chassis power status 2>&1",
+        bmc_ip, creds_file
+      )
+      if (is_local) {
+        test_cmd <- ipmi_cmd
+      } else {
+        test_cmd <- sprintf("ssh -o BatchMode=yes -o ConnectTimeout=5 %s '%s' 2>&1",
+                            jumphost, ipmi_cmd)
+      }
+      result <- tryCatch({
+        out <- system(test_cmd, intern = TRUE, ignore.stderr = FALSE, timeout = 10)
+        paste(out, collapse = "\n")
+      }, error = function(e) {
+        sprintf("Error: %s", conditionMessage(e))
+      })
+      tested_names <- c(tested_names, nm)
+      if (grepl("Chassis Power is", result, ignore.case = TRUE)) {
+        ok_count <- ok_count + 1
+        results[[nm]] <- list(status = "OK", detail = result)
+      } else {
+        fail_count <- fail_count + 1
+        results[[nm]] <- list(status = "FAIL", detail = result)
+      }
+    }
+
+    # Build result table
+    rows <- lapply(names(results), function(nm) {
+      r <- results[[nm]]
+      cls <- if (r$status == "OK") "ksl-ok" else "ksl-error"
+      tags$tr(
+        tags$td(nm),
+        tags$td(test_nodes[[nm]]$ipmi_ip),
+        tags$td(class = cls, r$status),
+        tags$td(class = "ksl-muted", tags$code(substr(r$detail, 1, 80)))
+      )
+    })
+
+    output$cfg_test_lanplus_result <- renderUI({
+      tagList(
+        div(class = "ksl-banner",
+          strong(sprintf("Tested %d nodes: %d OK, %d failed", length(results), ok_count, fail_count)),
+          br(),
+          div(class = "ksl-muted", "Tested nodes: "),
+          tags$code(paste(tested_names, collapse = ", "))
+        ),
+        br(),
+        tags$table(class = "ksl-table",
+          tags$thead(tags$tr(
+            tags$th("Node"), tags$th("BMC IP"), tags$th("Status"), tags$th("Detail"))),
+          tags$tbody(rows)
+        )
+      )
+    })
+    showNotification(sprintf("Test complete: %d OK, %d failed", ok_count, fail_count),
+                     type = if (fail_count == 0) "message" else "warning", duration = 5)
   })
 
   # --- Config: edit IPMI settings -------------------------------------------
