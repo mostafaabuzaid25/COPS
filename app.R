@@ -42,20 +42,31 @@ ui <- fluidPage(
       Shiny.addCustomMessageHandler('restart_console_term', function(msg) {
         Shiny.setInputValue('console_term-restart', msg.dummy, {priority: 'event'});
       });
-    "))
+      Shiny.addCustomMessageHandler('ksl_set_auth', function(val) {
+        Shiny.setInputValue('ksl_authenticated', val, {priority:'event'});
+      });
+    ")),
+    tags$input(type = "hidden", id = "ksl_authenticated", value = "0")
   ),
 
-  div(class = "ksl-appbar",
-    div(class = "ksl-appbar-title", HTML("UECH <span>RCCI</span> OUT-OF-BAND MANAGEMENT &amp; NETWORK DASHBOARD")),
-    div(class = "ksl-appbar-meta",
-      uiOutput("cache_badge", inline = TRUE),
-      actionButton("refresh", "Refresh", class = "btn btn-sm")
-    )
-  ),
+  # --- Login layer (shown until authenticated) ---
+  uiOutput("login_page"),
 
-  uiOutput("global_alerts"),
+  # --- Main app (hidden until login succeeds) ---
+  conditionalPanel(
+    condition = "input.ksl_authenticated == 1",
+    div(class = "ksl-appbar",
+      div(class = "ksl-appbar-title", HTML("UECH <span>RCCI</span> OUT-OF-BAND MANAGEMENT &amp; NETWORK DASHBOARD")),
+      div(class = "ksl-appbar-meta",
+        uiOutput("cache_badge", inline = TRUE),
+        actionButton("refresh", "Refresh", class = "btn btn-sm"),
+        actionButton("logout_btn", "Logout", class = "btn btn-sm")
+      )
+    ),
 
-  tabsetPanel(id = "main_nav", type = "tabs",
+    uiOutput("global_alerts"),
+
+    tabsetPanel(id = "main_nav", type = "tabs",
 
     # Racks is the default operational view (rule 52).
     tabPanel("Racks",
@@ -115,12 +126,55 @@ ui <- fluidPage(
     tabPanel("Config",
       div(style = "padding: 12px 14px;", uiOutput("config_view"))
     )
-  )
+  )  # tabsetPanel
+  )  # conditionalPanel
 )
 
 # --- server -----------------------------------------------------------------
 
 server <- function(input, output, session) {
+
+  # --- Login layer ----------------------------------------------------------
+  KSL_APP_PASSWORD <- "DArla0cm"
+
+  output$login_page <- renderUI({
+    if (isTRUE(input$ksl_authenticated == 1)) return(NULL)
+    div(class = "ksl-login-overlay",
+      div(class = "ksl-login-card",
+        div(class = "ksl-login-title", HTML("UECH <span>RCCI</span>")),
+        div(class = "ksl-login-sub", "Out-of-Band Management & Network Dashboard"),
+        div(class = "ksl-login-form",
+          passwordInput("ksl_login_password", "Password", placeholder = "Enter password"),
+          actionButton("ksl_login_btn", "Login", class = "btn btn-primary btn-block"),
+          div(style = "display:none;",
+            actionButton("ksl_login_enter", "Enter")),
+          tags$script(HTML("
+            $(document).on('keyup', function(e) {
+              if (e.keyCode == 13 && $('#ksl_login_password').is(':visible')) {
+                $('#ksl_login_btn').click();
+              }
+            });
+          ")),
+          uiOutput("ksl_login_error")
+        )
+      )
+    )
+  })
+
+  observeEvent(input$ksl_login_btn, {
+    pwd <- ksl_or_dash(input$ksl_login_password, "")
+    if (identical(pwd, KSL_APP_PASSWORD)) {
+      updateTextInput(session, "ksl_login_password", value = "")
+      session$sendCustomMessage("ksl_set_auth", 1)
+    } else {
+      output$ksl_login_error <- renderUI(
+        div(class = "ksl-login-error", "Incorrect password. Try again."))
+    }
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$logout_btn, {
+    session$sendCustomMessage("ksl_set_auth", 0)
+  }, ignoreInit = TRUE)
 
   rack_mode <- reactiveVal("slurm")
   rack_page <- reactiveVal(1)
