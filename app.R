@@ -1997,10 +1997,10 @@ server <- function(input, output, session) {
     }
     showNotification(sprintf("Connecting to %s to discover cluster name...", head),
                      type = "message", duration = 3)
-    # SSH to head node and discover the cluster name from Slurm
+    # SSH to head node and discover the cluster name from Slurm.
+    # Command must be on a single line — backslash continuation breaks SSH.
     discover_cmd <- sprintf(
-      "ssh -o BatchMode=yes -o ConnectTimeout=10 %s \
-       'scontrol show config 2>/dev/null | grep -i \"^ClusterName\" | awk \"{print \\$3}\"' 2>/dev/null",
+      "ssh -o BatchMode=yes -o ConnectTimeout=10 %s 'scontrol show config 2>/dev/null | grep -i \"^ClusterName\" | awk \"{print \\$3}\"' 2>/dev/null",
       head
     )
     name <- tryCatch(
@@ -2010,8 +2010,7 @@ server <- function(input, output, session) {
     # Fallback: parse slurm.conf directly
     if (is.null(name) || length(name) == 0 || !nzchar(name[1])) {
       fallback_cmd <- sprintf(
-        "ssh -o BatchMode=yes -o ConnectTimeout=10 %s \
-         'grep -rm1 \"^ClusterName\" /etc/slurm/slurm.conf /etc/slurm/slurm.conf.d/ 2>/dev/null | head -1 | cut -d= -f2 | tr -d \"[:space:]\"' 2>/dev/null",
+        "ssh -o BatchMode=yes -o ConnectTimeout=10 %s 'grep -rm1 \"^ClusterName\" /etc/slurm/slurm.conf /etc/slurm/slurm.conf.d/ 2>/dev/null | head -1 | cut -d= -f2 | tr -d \"[:space:]\"' 2>/dev/null",
         head
       )
       name <- tryCatch(
