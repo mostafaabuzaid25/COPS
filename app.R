@@ -1768,15 +1768,18 @@ server <- function(input, output, session) {
       # --- Inventory bulk input section ---
       ksl_section("Inventory (Bulk Input)",
         div(class = "ksl-muted",
-            "Paste rack placement data below. One device per line, comma-separated:"),
+            "Paste rack placement data below. One device per line, comma-separated."),
         br(),
         div(class = "ksl-muted",
-            tags$code("hostname, location, KH_number, RU, cluster")),
+            "Fields: ", tags$code("hostname, KH, RU, height, cluster, high_bw_name, low_bw_name, type, ipmi_ip, ipmi_user")),
+        br(),
+        div(class = "ksl-muted",
+            "Missing fields are left empty and filled in later. Use current data until missing data is added."),
         br(),
         textAreaInput("cfg_inventory_bulk", NULL,
           value = "",
           rows = 10, width = "100%",
-          placeholder = "compt349, KH03, KH03, 24, pioneer\ncompt350, KH03, KH03, 23, pioneer\ncomp361, KH03, KH03, 26, markov2"),
+          placeholder = "compt349, KH03, 24, 1, pioneer, compt349, comp349, GPU, 192.168.177.228, root\ncomp361, KH03, 26, 1, markov2, comp361, comp361, CPU, 192.168.178.22, root"),
         br(),
         div(class = "ksl-toolbar-left",
           actionButton("cfg_inventory_apply", "Apply Inventory",
@@ -1869,7 +1872,44 @@ server <- function(input, output, session) {
       )
     }
     if (is.null(name) || length(name) == 0 || !nzchar(name[1])) {
-      showNotification(sprintf("Could not identify cluster name from %s. Check SSH connectivity.", head),
+      # No Slurm found — check if it's a management/OOB node
+      mgmt_check <- sprintf(
+        "ssh -o BatchMode=yes -o ConnectTimeout=10 %s 'which ipmitool 2>/dev/null && echo OOB_READY' 2>/dev/null",
+        head
+      )
+      mgmt_result <- tryCatch(
+        trimws(system(mgmt_check, intern = TRUE, ignore.stderr = TRUE)),
+        error = function(e) character(0)
+      )
+      if (length(mgmt_result) > 0 && any(grepl("OOB_READY", mgmt_result))) {
+        # Management node with ipmitool — register as OOB management cluster
+        name <- "oob-management"
+        cfg <- ksl_load_clusters()
+        existing <- sapply(cfg$clusters, function(c) c$name)
+        if (length(existing) > 0 && name %in% existing) {
+          showNotification("OOB management node already configured", type = "error")
+          return()
+        }
+        cfg$clusters <- c(cfg$clusters, list(list(
+          name = name,
+          public_name = public,
+          head_node = head,
+          slurm_partitions = list(),
+          node_type = "management"
+        )))
+        ksl_save_clusters(cfg)
+        # Also update IPMI config to use this node as OOB execution node
+        cfg$ipmi$oob_execution_node <- head
+        cfg$ipmi$collector_host <- head
+        ksl_save_clusters(cfg)
+        removeModal()
+        config_reload(config_reload() + 1)
+        showNotification(sprintf("Added OOB management node '%s' (host: %s) — IPMI functions enabled. Click Initiate.",
+                                 public, head),
+                         type = "message", duration = 5)
+        return()
+      }
+      showNotification(sprintf("Could not identify cluster name from %s. No Slurm or ipmitool found.", head),
                        type = "error", duration = 5)
       return()
     }
@@ -2055,43 +2095,60 @@ server <- function(input, output, session) {
       showNotification("No valid rows found", type = "error")
       return()
     }
-    # Parse each line: hostname, location, KH_number, RU, cluster
+    # Parse each line: hostname, KH, RU, height, cluster, high_bw, low_bw, type, ipmi_ip, ipmi_user
     rows <- list()
+    bmc_entries <- list()
     errors <- character(0)
     for (i in seq_along(lines)) {
       fields <- strsplit(lines[i], ",")[[1]]
       fields <- trimws(fields)
-      if (length(fields) < 4) {
-        errors <- c(errors, sprintf("Line %d: expected 5 fields (hostname, location, KH_number, RU, cluster), got %d", i, length(fields)))
+      if (length(fields) < 3) {
+        errors <- c(errors, sprintf("Line %d: need at least hostname, KH, RU (got %d fields)", i, length(fields)))
         next
       }
       hostname <- fields[1]
-      location <- fields[2]
-      kh_number <- fields[3]
-      ru <- suppressWarnings(as.integer(fields[4]))
+      kh <- fields[2]
+      ru <- suppressWarnings(as.integer(fields[3]))
+      height <- if (length(fields) >= 4) suppressWarnings(as.integer(fields[4])) else NA
       cluster <- if (length(fields) >= 5) fields[5] else ""
+      high_bw <- if (length(fields) >= 6) fields[6] else ""
+      low_bw <- if (length(fields) >= 7) fields[7] else ""
+      dev_type <- if (length(fields) >= 8) toupper(fields[8]) else ""
+      ipmi_ip <- if (length(fields) >= 9) fields[9] else ""
+      ipmi_user <- if (length(fields) >= 10) fields[10] else ""
       if (!nzchar(hostname)) {
         errors <- c(errors, sprintf("Line %d: missing hostname", i))
         next
       }
       if (is.na(ru) || ru < 1 || ru > 50) {
-        errors <- c(errors, sprintf("Line %d: invalid RU '%s' for %s", i, fields[4], hostname))
+        errors <- c(errors, sprintf("Line %d: invalid RU '%s' for %s", i, fields[3], hostname))
         next
       }
-      # Determine kind from hostname pattern
+      if (is.na(height) || height < 1) height <- 1
+      # Determine kind from type field or hostname pattern
       kind <- "server"
-      if (grepl("pdu", hostname, ignore.case = TRUE)) kind <- "pdu"
-      else if (grepl("sw|switch|leaf|s3048|ibsw", hostname, ignore.case = TRUE)) kind <- "switch"
-      else if (grepl("head|hpcmaster|markov0", hostname, ignore.case = TRUE)) kind <- "headnode"
-      else if (grepl("storage|rds|isilon|netapp", hostname, ignore.case = TRUE)) kind <- "storage"
-      # Height: 2U for GPU/Dell R760xa, 1U otherwise
-      height <- if (grepl("gput|dgxt|aisct|aisciit|760xa", hostname, ignore.case = TRUE)) 2 else 1
-      # Use KH_number as the rack label, location as secondary
-      rack_label <- if (nzchar(kh_number)) kh_number else location
-      rows[[length(rows) + 1]] <- data.frame(
-        rack = rack_label, ru = ru, device = hostname,
+      if (nzchar(dev_type)) {
+        if (dev_type %in% c("GPU", "CPU", "SMP")) kind <- "server"
+        else if (dev_type == "HEADNODE") kind <- "headnode"
+        else if (dev_type == "SWITCH") kind <- "switch"
+        else if (dev_type == "PDU") kind <- "pdu"
+        else if (dev_type == "RDS") kind <- "storage"
+      }
+      if (kind == "server") {
+        if (grepl("pdu", hostname, ignore.case = TRUE)) kind <- "pdu"
+        else if (grepl("sw|switch|leaf|s3048|ibsw", hostname, ignore.case = TRUE)) kind <- "switch"
+        else if (grepl("head|hpcmaster|markov0", hostname, ignore.case = TRUE)) kind <- "headnode"
+        else if (grepl("storage|rds|isilon|netapp", hostname, ignore.case = TRUE)) kind <- "storage"
+      }
+      rows[[length(rows) + 1]] <- list(
+        rack = kh, ru = ru, device = hostname,
         kind = kind, height = height, cluster = cluster,
-        stringsAsFactors = FALSE)
+        high_bw = high_bw, low_bw = low_bw, type = dev_type,
+        ipmi_ip = ipmi_ip, ipmi_user = ipmi_user)
+      # Build BMC map entry if IP is provided
+      if (nzchar(ipmi_ip)) {
+        bmc_entries[[hostname]] <- ipmi_ip
+      }
     }
     if (length(errors) > 0) {
       output$cfg_inventory_result <- renderUI({
@@ -2110,7 +2167,6 @@ server <- function(input, output, session) {
     existing <- character(0)
     if (file.exists(racks_path)) {
       existing_lines <- readLines(racks_path, warn = FALSE)
-      # Keep header, comments, and non-server infrastructure entries
       for (line in existing_lines) {
         trimmed <- trimws(line)
         if (startsWith(trimmed, "#") || !nzchar(trimmed)) {
@@ -2121,7 +2177,6 @@ server <- function(input, output, session) {
           existing <- c(existing, line)
           next
         }
-        # Keep infrastructure/network/pdu entries, remove old server entries
         fields <- strsplit(trimmed, ",")[[1]]
         if (length(fields) >= 4) {
           k <- tolower(trimws(fields[4]))
@@ -2141,11 +2196,34 @@ server <- function(input, output, session) {
         r$rack, r$ru, r$device, r$kind, r$height, r$cluster))
     }
     writeLines(csv_lines, racks_path)
+    # Update BMC map with new entries (merge with existing)
+    bmc_path <- file.path(getwd(), "config", "bmc_map.txt")
+    if (length(bmc_entries) > 0) {
+      existing_bmc <- character(0)
+      existing_names <- character(0)
+      if (file.exists(bmc_path)) {
+        bmc_lines <- readLines(bmc_path, warn = FALSE)
+        for (bl in bmc_lines) {
+          bt <- trimws(bl)
+          if (!nzchar(bt) || startsWith(bt, "#")) next
+          bp <- strsplit(bt, ":")[[1]]
+          if (length(bp) >= 1) existing_names <- c(existing_names, trimws(bp[1]))
+          existing_bmc <- c(existing_bmc, bl)
+        }
+      }
+      for (nm in names(bmc_entries)) {
+        if (!(nm %in% existing_names)) {
+          existing_bmc <- c(existing_bmc, sprintf("%s:%s", nm, bmc_entries[[nm]]))
+        }
+      }
+      writeLines(existing_bmc, bmc_path)
+    }
     # Trigger rack layout reload
     layout_trigger(layout_trigger() + 1)
     output$cfg_inventory_result <- renderUI({
       div(class = "ksl-banner",
-        sprintf("Applied %d device(s) to %s. ", length(rows), racks_path),
+        sprintf("Applied %d device(s) to rack layout. ", length(rows)),
+        if (length(bmc_entries) > 0) sprintf("%d BMC map entries added. ", length(bmc_entries)) else "",
         "Rack view updated.")
     })
     showNotification(sprintf("Applied %d devices to rack layout", length(rows)),
@@ -2184,15 +2262,25 @@ server <- function(input, output, session) {
     showNotification("Inventory cleared", type = "message", duration = 3)
   })
 
-  # Export current rack CSV to the text area
+  # Export current rack CSV + BMC map to the text area
   observeEvent(input$cfg_inventory_export, {
     racks_path <- ksl_racks_path()
     if (!file.exists(racks_path)) {
       showNotification("No rack file found", type = "error")
       return()
     }
+    # Load BMC map for IP lookup
+    bmc_path <- file.path(getwd(), "config", "bmc_map.txt")
+    bmc_map <- list()
+    if (file.exists(bmc_path)) {
+      for (bl in readLines(bmc_path, warn = FALSE)) {
+        bt <- trimws(bl)
+        if (!nzchar(bt) || startsWith(bt, "#")) next
+        bp <- strsplit(bt, ":")[[1]]
+        if (length(bp) >= 2) bmc_map[[trimws(bp[1])]] <- trimws(bp[2])
+      }
+    }
     lines <- readLines(racks_path, warn = FALSE)
-    # Filter to server/headnode entries only and convert to the 5-field format
     exported <- character(0)
     for (line in lines) {
       trimmed <- trimws(line)
@@ -2202,8 +2290,11 @@ server <- function(input, output, session) {
       if (length(fields) >= 6) {
         k <- tolower(fields[4])
         if (k %in% c("server", "headnode")) {
-          exported <- c(exported, sprintf("%s,%s,%s,%s,%s",
-            fields[3], fields[1], fields[1], fields[2], fields[6]))
+          device <- fields[3]
+          ipmi_ip <- if (!is.null(bmc_map[[device]])) bmc_map[[device]] else ""
+          exported <- c(exported, sprintf("%s,%s,%s,%s,%s,%s,%s,%s,%s,",
+            device, fields[1], fields[2], fields[5], fields[6],
+            device, device, toupper(k), ipmi_ip))
         }
       }
     }
