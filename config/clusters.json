@@ -14,8 +14,8 @@
     }
   ],
   "ipmi": {
-    "collector_host": "hpcmgmt3",
-    "oob_execution_node": "hpcmgmt3",
+    "collector_host": "hpcmgmt1",
+    "oob_execution_node": "hpcmgmt1",
     "creds_file": "/etc/ksl-hpc/bmc_creds.json",
     "interface": "lanplus",
     "fallback_inband": true,

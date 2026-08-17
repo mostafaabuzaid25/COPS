@@ -276,6 +276,13 @@ ksl_merge_local_racks <- function(data, local_layout) {
       if (!is.null(loc$cluster) && nzchar(loc$cluster) &&
           loc$cluster != "unassigned") {
         data$nodes[[node_name]]$cluster <- loc$cluster
+        # Also update the cluster mode so the rack view color coding
+        # reflects the operator-assigned cluster immediately.
+        if (!is.null(data$nodes[[node_name]]$modes) &&
+            !is.null(data$nodes[[node_name]]$modes$cluster)) {
+          data$nodes[[node_name]]$modes$cluster$value <- loc$cluster
+          data$nodes[[node_name]]$modes$cluster$label <- loc$cluster
+        }
       }
     } else {
       data$nodes[[node_name]]$location <- list(rack = NULL, rack_unit = NULL)

@@ -1971,7 +1971,6 @@ KH00,36,rdsxxd15901,storage,4
 KH00,29,rdsrcci01,storage,4
 KH06,10,comp225,server,1,unassigned
 KH06,37,comp252,server,1,PIONEER
-KH05,21,comp272,server,1,PIONEER
 KH15,31,cradle3205,server,2,PIONEER
 KH15,29,cradle3206,server,2,PIONEER
 KH15,27,cradle3207,server,2,PIONEER
@@ -2018,3 +2017,4 @@ KH01,26,rdsmjc2301,storage,4,unassigned,rds
 KH06,15,comp230,server,1,MARKOV02,cpu
 KH17,8,class04,server,2,MARKOV02,gpu
 KH13,28,gput033,server,2,PIONEER,gpu
+KH05,21,comp272,server,1,PIONEER,cpu

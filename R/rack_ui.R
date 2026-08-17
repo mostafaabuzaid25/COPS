@@ -25,18 +25,37 @@ RACK_MODE_LABELS <- c(
   cluster      = "Cluster"
 )
 
-# Cluster color palette — stable hash-based assignment so the same cluster
-# always gets the same color. Used for the left border bar on rack slots.
-KSL_CLUSTER_COLORS <- c(
-  "#4a9eff", "#f59e0b", "#10b981", "#ef4444", "#8b5cf6",
-  "#ec4899", "#06b6d4", "#84cc16", "#f97316", "#6366f1"
+# Cluster color palette — keyed by display name so the same cluster
+# always gets the same color. Used for the left border bar on rack slots
+# and the cluster mode fill.
+KSL_CLUSTER_COLOURS <- c(
+  PIONEER  = "#2F6E8F",
+  MARKOV02 = "#A5741B",
+  unknown  = "#4A5160"
 )
 
+#' Resolve a cluster name (internal or display) to its display name.
+#' Used by the cluster mode color coding so colors key on display names.
+ksl_cluster_mode_label <- function(label) {
+  if (is.null(label) || !nzchar(label)) return("unknown")
+  disp <- ksl_cluster_display(label)
+  if (nzchar(disp)) disp else label
+}
+
+#' Get the color for a cluster by its name (internal or display).
+#' Returns the color from KSL_CLUSTER_COLOURS keyed by display name,
+#' or a hash-based fallback for unknown clusters.
 ksl_cluster_color <- function(cluster_name) {
   if (is.null(cluster_name) || !nzchar(cluster_name) || cluster_name == "unassigned")
     return("transparent")
-  idx <- (sum(utf8ToInt(cluster_name)) %% length(KSL_CLUSTER_COLORS)) + 1
-  KSL_CLUSTER_COLORS[idx]
+  disp <- ksl_cluster_mode_label(cluster_name)
+  if (disp %in% names(KSL_CLUSTER_COLOURS)) {
+    return(KSL_CLUSTER_COLOURS[[disp]])
+  }
+  # Fallback: hash-based color for clusters not in the palette
+  idx <- (sum(utf8ToInt(disp)) %% 10) + 1
+  c("#4a9eff", "#f59e0b", "#10b981", "#ef4444", "#8b5cf6",
+    "#ec4899", "#06b6d4", "#84cc16", "#f97316", "#6366f1")[idx]
 }
 
 # --- colour scales ----------------------------------------------------------
@@ -80,20 +99,6 @@ KSL_HEALTH_COLOURS <- c(
   "GPU DRIVER ERROR" = "#A03A6A", "HARDWARE ALERT" = "#8E2020",
   STALE = "#5A6070", UNKNOWN = "#4A5160"
 )
-
-KSL_CLUSTER_COLOURS <- c(
-  PIONEER  = "#2F6E8F",
-  MARKOV02 = "#A5741B",
-  unknown  = "#4A5160"
-)
-
-#' Resolve a cluster name (internal or display) to its display name.
-#' Used by the cluster mode color coding so colors key on display names.
-ksl_cluster_mode_label <- function(label) {
-  if (is.null(label) || !nzchar(label)) return("unknown")
-  disp <- ksl_cluster_display(label)
-  if (nzchar(disp)) disp else label
-}
 
 #' Upper bounds for the continuous scales. Configurable rather than magic
 #' numbers scattered through the drawing code.
