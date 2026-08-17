@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+"""Parse /root/hosts to build a node mapping:
+  - low_bw_name  (e.g. comp001, gpu025, class01, smp10)
+  - high_bw_name / Slurm name (e.g. compt001, gput025, classt01, smpt10)
+  - ipmi_ip      (from drac-<name> entries)
+
+Outputs:
+  1. Updated bmc_map.txt (low_bw_name:ipmi_ip)
+  2. JSON mapping for the frontend to complete inventory data
+"""
+import re
+import sys
+import json
+
+HOSTS_FILE = "/root/hosts"
+BMC_MAP_FILE = "/opt/ksl-hpc-ops/config/bmc_map.txt"
+
+def parse_hosts(path):
+    """Parse /root/hosts and return:
+      drac_map: {base_name: ipmi_ip}  (e.g. {"comp001": "192.168.176.127"})
+      low_bw:   {base_name: low_bw_ip}
+      high_bw:  {slurm_name: base_name}  (e.g. {"compt001": "comp001"})
+    """
+    drac_map = {}
+    low_bw_map = {}
+    high_bw_map = {}  # slurm_name -> base_name
+
+    with open(path) as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            parts = line.split()
+            if len(parts) < 2:
+                continue
+            ip = parts[0]
+            hostnames = parts[1:]
+
+            for h in hostnames:
+                # Remove FQDN parts (anything with dots)
+                h = h.split(".")[0]
+
+                # drac-<name> → IPMI IP
+                if h.startswith("drac-"):
+                    base = h[5:]  # remove "drac-"
+                    drac_map[base] = ip
+
+                # High bandwidth / Slurm name (has 't' before digits or ends with 't'+digits)
+                # Patterns: compt001, gput025, classt01, smpt10, aisciit01
+                # Also: comp001t, gpu025t, class01t, smp10t, aiscii01t
+                m = re.match(r"^([a-z]+)t(\d+)$", h)
+                if m:
+                    base = m.group(1) + m.group(2)
+                    high_bw_map[h] = base
+                    continue
+                m = re.match(r"^([a-z]+\d+)t$", h)
+                if m:
+                    base = m.group(1)
+                    high_bw_map[h] = base
+                    continue
+
+                # Low bandwidth name (no 't' before digits)
+                # Patterns: comp001, gpu025, class01, smp10, aiscii01
+                m = re.match(r"^([a-z]+)(\d+)$", h)
+                if m and not h.startswith("drac-"):
+                    low_bw_map[h] = ip
+
+    return drac_map, low_bw_map, high_bw_map
+
+
+def build_node_records(drac_map, low_bw_map, high_bw_map):
+    """Build unified node records: {base_name: {low_bw, high_bw, ipmi_ip}}"""
+    records = {}
+    all_bases = set(drac_map.keys()) | set(low_bw_map.keys())
+
+    # Build reverse map: base_name -> slurm_name (prefer the 't' before digits form)
+    base_to_slurm = {}
+    for slurm_name, base in high_bw_map.items():
+        if base not in base_to_slurm:
+            base_to_slurm[base] = slurm_name
+        else:
+            # Prefer the form with 't' before digits (e.g. compt001 over comp001t)
+            old = base_to_slurm[base]
+            # compt001 pattern: letters + t + digits
+            new_is_t_before = bool(re.match(r"^[a-z]+t\d+$", slurm_name))
+            old_is_t_before = bool(re.match(r"^[a-z]+t\d+$", old))
+            if new_is_t_before and not old_is_t_before:
+                base_to_slurm[base] = slurm_name
+
+    for base in all_bases:
+        rec = {
+            "low_bw": base,
+            "high_bw": base_to_slurm.get(base, base),
+            "ipmi_ip": drac_map.get(base, ""),
+        }
+        records[base] = rec
+
+    return records
+
+
+def update_bmc_map(records, bmc_path):
+    """Update bmc_map.txt with IPMI IPs from records."""
+    existing = {}
+    lines_out = []
+    if __import__("os").path.exists(bmc_path):
+        with open(bmc_path) as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith("#"):
+                    lines_out.append(line)
+                    continue
+                parts = line.split(":")
+                if len(parts) >= 2:
+                    existing[parts[0].strip()] = parts[1].strip()
+                    lines_out.append(line)
+
+    added = 0
+    updated = 0
+    for base, rec in sorted(records.items()):
+        ip = rec["ipmi_ip"]
+        if not ip:
+            continue
+        # Use low_bw name as the key (matches existing bmc_map.txt convention)
+        key = rec["low_bw"]
+        if key in existing:
+            if existing[key] != ip:
+                # Update the IP
+                for i, line in enumerate(lines_out):
+                    if line.startswith(key + ":"):
+                        lines_out[i] = "{}:{}".format(key, ip)
+                        updated += 1
+                        break
+        else:
+            lines_out.append("{}:{}".format(key, ip))
+            added += 1
+
+    with open(bmc_path, "w") as f:
+        f.write("\n".join(lines_out) + "\n")
+
+    return added, updated
+
+
+def main():
+    drac_map, low_bw_map, high_bw_map = parse_hosts(HOSTS_FILE)
+    records = build_node_records(drac_map, low_bw_map, high_bw_map)
+
+    # Print summary
+    sys.stderr.write("Parsed %d nodes from %s\n" % (len(records), HOSTS_FILE))
+    sys.stderr.write("  drac entries: %d\n" % len(drac_map))
+    sys.stderr.write("  low_bw entries: %d\n" % len(low_bw_map))
+    sys.stderr.write("  high_bw entries: %d\n" % len(high_bw_map))
+
+    # Update bmc_map.txt
+    added, updated = update_bmc_map(records, BMC_MAP_FILE)
+    sys.stderr.write("BMC map: %d added, %d updated\n" % (added, updated))
+
+    # Output JSON mapping to stdout
+    output = {
+        "records": records,
+        "bmc_added": added,
+        "bmc_updated": updated,
+    }
+    print(json.dumps(output, indent=2, sort_keys=True))
+
+
+if __name__ == "__main__":
+    main()
