@@ -1888,13 +1888,14 @@ server <- function(input, output, session) {
       # --- Inventory bulk input section ---
       ksl_section("Inventory (Bulk Input)",
         div(class = "ksl-muted",
-            "Current inventory data is loaded below. Edit and click Apply Inventory to save changes."),
+            "Paste inventory data below and click Apply Inventory to save. ",
+            "Start empty on a fresh install."),
         br(),
         div(class = "ksl-muted",
             "Fields: ", tags$code("hostname, KH, RU, height, cluster, high_bw_name, low_bw_name, type, ipmi_ip, ipmi_user")),
         br(),
         textAreaInput("cfg_inventory_bulk", NULL,
-          value = inventory_export_text(),
+          value = "",
           rows = 12, width = "100%",
           placeholder = "compt349, KH03, 24, 1, pioneer, compt349, comp349, GPU, 192.168.177.228, root"),
         br(),
@@ -1902,9 +1903,7 @@ server <- function(input, output, session) {
           actionButton("cfg_inventory_apply", "Apply Inventory",
                        class = "btn btn-sm btn-success"),
           actionButton("cfg_inventory_clear", "Clear Inventory",
-                       class = "btn btn-sm btn-danger"),
-          actionButton("cfg_inventory_export", "Refresh from File",
-                       class = "btn btn-sm btn-default")
+                       class = "btn btn-sm btn-danger")
         ),
         uiOutput("cfg_inventory_result")
       ),
@@ -2320,47 +2319,19 @@ server <- function(input, output, session) {
   # Clear all server entries from racks.csv
   observeEvent(input$cfg_inventory_clear, {
     racks_path <- ksl_racks_path()
-    if (!file.exists(racks_path)) {
-      showNotification("No rack file to clear", type = "error")
-      return()
-    }
-    lines <- readLines(racks_path, warn = FALSE)
-    kept <- character(0)
-    for (line in lines) {
-      trimmed <- trimws(line)
-      if (startsWith(trimmed, "#") || !nzchar(trimmed) || startsWith(trimmed, "rack,")) {
-        kept <- c(kept, line)
-        next
-      }
-      fields <- strsplit(trimmed, ",")[[1]]
-      if (length(fields) >= 4) {
-        k <- tolower(trimws(fields[4]))
-        if (k %in% c("infrastructure", "network", "switch", "pdu", "storage", "empty")) {
-          kept <- c(kept, line)
-        }
-      }
-    }
-    writeLines(kept, racks_path)
-    layout_trigger(layout_trigger() + 1)
+    # Wipe the rack CSV completely — header only, no devices
+    writeLines("rack,ru,device,kind,height,cluster", racks_path)
+    # Clear the BMC map too
+    bmc_path <- file.path(getwd(), "config", "bmc_map.txt")
+    if (file.exists(bmc_path)) writeLines(character(0), bmc_path)
+    # Clear the text area
     updateTextAreaInput(session, "cfg_inventory_bulk", value = "")
+    # Trigger rack layout reload so rack view disappears
+    layout_trigger(layout_trigger() + 1)
     output$cfg_inventory_result <- renderUI({
-      div(class = "ksl-banner", "Cleared all server entries from rack layout.")
+      div(class = "ksl-banner", "Inventory cleared. Rack layout is now empty.")
     })
-    showNotification("Inventory cleared", type = "message", duration = 3)
-  })
-
-  # Export current rack CSV + BMC map to the text area
-  # Refresh text area from current files
-  observeEvent(input$cfg_inventory_export, {
-    txt <- inventory_export_text()
-    if (!nzchar(txt)) {
-      showNotification("No rack file found", type = "error")
-      return()
-    }
-    n <- length(strsplit(txt, "\n")[[1]])
-    updateTextAreaInput(session, "cfg_inventory_bulk", value = txt)
-    showNotification(sprintf("Loaded %d entries from current files", n),
-                     type = "message", duration = 3)
+    showNotification("Inventory cleared — rack view reset to empty", type = "message", duration = 3)
   })
 
   # --- Config: test lanplus via jumphost ------------------------------------
