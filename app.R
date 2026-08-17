@@ -275,9 +275,14 @@ server <- function(input, output, session) {
     # Check if any clusters are configured
     cfg <- ksl_load_clusters()
     if (length(cfg$clusters) == 0) {
-      alerts <- c(alerts, list(div(class = "ksl-banner ksl-banner-warn",
-        strong("No cluster registered. "),
-        "Add a cluster in the Config tab to start polling data from Slurm head nodes.")))
+      # Check if we have any data (scenario 1: local IPMI without Slurm)
+      has_data <- !is.null(data) && !is.null(data$nodes) && length(data$nodes) > 0
+      if (!has_data) {
+        alerts <- c(alerts, list(div(class = "ksl-banner ksl-banner-warn",
+          strong("No cluster registered. "),
+          "Add a Slurm head node in the Config tab to start polling, ",
+          "or configure OOB IPMI access for hardware-only monitoring.")))
+      }
     }
 
     if (is.null(data)) {
@@ -306,18 +311,22 @@ server <- function(input, output, session) {
     do.call(tagList, alerts)
   })
 
-  # Helper: check if any clusters are registered
+  # Helper: check if any clusters are registered OR data exists
   has_clusters <- reactive({
     cfg <- ksl_load_clusters()
     config_reload()
-    length(cfg$clusters) > 0
+    if (length(cfg$clusters) > 0) return(TRUE)
+    # No clusters configured, but check if we have any data (scenario 1:
+    # local IPMI access without Slurm)
+    data <- view_data()
+    !is.null(data) && !is.null(data$nodes) && length(data$nodes) > 0
   })
 
   no_cluster_msg <- function() {
     div(class = "ksl-empty",
       icon("exclamation-triangle"),
       " No cluster registered. ",
-      "Go to the Config tab to add a cluster.")
+      "Go to the Config tab to add a cluster or configure IPMI access.")
   }
 
   # --- racks ---------------------------------------------------------------
@@ -1882,10 +1891,21 @@ server <- function(input, output, session) {
 
       # --- OOB / IPMI section ---
       ksl_section("Out-of-Band IPMI",
+        div(class = "ksl-muted",
+            if (!nzchar(KSL_OOB_NODE) || KSL_OOB_NODE == "local") {
+              "Scenario 1: ipmitool runs locally on this host (direct BMC subnet access)"
+            } else {
+              sprintf("Scenario 2: ipmitool runs via jumphost %s (SSH to lanplus)", KSL_OOB_NODE)
+            },
+            if (isTRUE(cfg$ipmi$fallback_inband)) {
+              " + in-band pdsh via Slurm head nodes (Scenario 3)"
+            } else ""),
+        br(),
         ksl_kv("OOB execution node",
-          tagList(strong(KSL_OOB_NODE),
+          tagList(strong(if (nzchar(KSL_OOB_NODE)) KSL_OOB_NODE else "local (this host)"),
             div(class = "ksl-muted",
-              "Host with direct bare-metal ipmitool access to all BMC subnets"))),
+              "Host with direct bare-metal ipmitool access to BMC subnets. ",
+              "Empty or 'local' means run ipmitool directly on this host."))),
         ksl_kv("IPMI collector host", cfg$ipmi$collector_host),
         ksl_kv("Interface", cfg$ipmi$interface),
         ksl_kv("Credentials file", cfg$ipmi$creds_file),
@@ -2385,14 +2405,27 @@ server <- function(input, output, session) {
         }
       }
     }
-    showNotification(sprintf("Testing lanplus to %s via %s...", bmc_ip, jumphost),
+    showNotification(sprintf("Testing lanplus to %s%s...", bmc_ip,
+                             if (nzchar(jumphost) && jumphost != "local")
+                               sprintf(" via %s", jumphost) else " locally"),
                      type = "message", duration = 3)
-    # SSH to jumphost and run ipmitool chassis power status
-    # Credentials are read from /etc/ksl-hpc/bmc_creds.json on the jumphost
-    test_cmd <- sprintf(
-      "ssh -o BatchMode=yes -o ConnectTimeout=10 %s 'ipmitool -I lanplus -H %s -U root -P $(cat /etc/ksl-hpc/bmc_creds.json 2>/dev/null | python3 -c \"import sys,json; print(json.load(sys.stdin).get(\\\"password\\\",\\\"\\\"))\" 2>/dev/null) chassis power status 2>&1' 2>&1",
-      jumphost, bmc_ip
+    # Run ipmitool chassis power status
+    # Scenario 1: local (no SSH)  Scenario 2: via jumphost (SSH)
+    is_local <- !nzchar(jumphost) || jumphost == "local" || jumphost == "localhost"
+    creds_file <- KSL_CLUSTERS_CFG$ipmi$creds_file
+    if (!nzchar(creds_file)) creds_file <- "/etc/ksl-hpc/bmc_creds.json"
+    ipmi_cmd <- sprintf(
+      "ipmitool -I lanplus -H %s -U root -P $(python3 -c \"import json;print(json.load(open('%s')).get('password',''))\" 2>/dev/null) chassis power status 2>&1",
+      bmc_ip, creds_file
     )
+    if (is_local) {
+      # Scenario 1: run ipmitool directly on this host
+      test_cmd <- ipmi_cmd
+    } else {
+      # Scenario 2: SSH to jumphost and run ipmitool there
+      test_cmd <- sprintf("ssh -o BatchMode=yes -o ConnectTimeout=10 %s '%s' 2>&1",
+                          jumphost, ipmi_cmd)
+    }
     result <- tryCatch({
       out <- system(test_cmd, intern = TRUE, ignore.stderr = FALSE, timeout = 15)
       paste(out, collapse = "\n")
