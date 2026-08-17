@@ -222,11 +222,13 @@ ksl_compress_ranges <- function(nodes) {
     # Find consecutive runs
     runs <- list()
     run_start <- 1
-    for (i in 2:length(nums)) {
-      if (nums[i] != nums[i-1] + 1) {
-        runs <- c(runs, list(list(start = nums[run_start], end = nums[i-1],
-                                   pad = pads[run_start])))
-        run_start <- i
+    if (length(nums) > 1) {
+      for (i in 2:length(nums)) {
+        if (nums[i] != nums[i-1] + 1) {
+          runs <- c(runs, list(list(start = nums[run_start], end = nums[i-1],
+                                     pad = pads[run_start])))
+          run_start <- i
+        }
       }
     }
     runs <- c(runs, list(list(start = nums[run_start], end = nums[length(nums)],
