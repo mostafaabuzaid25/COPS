@@ -8,7 +8,7 @@
     },
     {
       "name": "smaster2",
-      "public_name": "Pioneer",
+      "public_name": "PIONEER",
       "head_node": "hpcmaster1",
       "slurm_partitions": []
     }
