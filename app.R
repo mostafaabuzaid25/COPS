@@ -2528,24 +2528,25 @@ server <- function(input, output, session) {
     pairs_str <- paste(node_ip_pairs, collapse = "\n")
 
     # Remote script: tries primary password then fallback,
-    # runs ipmitool in parallel (xargs -P), outputs "node|ip|OK|detail"
+    # runs ipmitool in parallel (xargs -P 100), outputs "node|ip|OK|detail"
     # Simple pattern: ssh hpcmgmt1 'ipmitool ...' — same as command line.
+    # timeout 5 per attempt, -P 100 parallel → ~510 nodes in ~30-40s
     remote_script <- paste0(
       'PW1="', pw1, '"; ',
       'PW2="DArla0cm"; ',
       'USER="', pw_user, '"; ',
       'test_one() { ',
       '  local name="$1" ip="$2" out; ',
-      '  out=$(timeout 8 ipmitool -I lanplus -H "$ip" -U "$USER" -P "$PW1" chassis power status 2>&1); ',
+      '  out=$(timeout 5 ipmitool -I lanplus -H "$ip" -U "$USER" -P "$PW1" chassis power status 2>&1); ',
       '  if echo "$out" | grep -q "Chassis Power is"; then echo "$name|$ip|OK|$out"; return; fi; ',
-      '  out=$(timeout 8 ipmitool -I lanplus -H "$ip" -U "$USER" -P "$PW2" chassis power status 2>&1); ',
+      '  out=$(timeout 5 ipmitool -I lanplus -H "$ip" -U "$USER" -P "$PW2" chassis power status 2>&1); ',
       '  if echo "$out" | grep -q "Chassis Power is"; then echo "$name|$ip|OK|$out"; return; fi; ',
       '  echo "$name|$ip|FAIL|$(echo $out | head -c 120)"; ',
       '}; ',
       'export -f test_one; ',
       'export PW1 PW2 USER; ',
       'printf "%s\n" "', pairs_str, '" | while IFS="|" read name ip; do echo "$name $ip"; done | ',
-      'xargs -P 20 -L 1 bash -c "test_one \"\\$0\" \"\\$1\"" 2>&1'
+      'xargs -P 100 -L 1 bash -c "test_one \"\\$0\" \"\\$1\"" 2>&1'
     )
 
     if (is_local) {
