@@ -42,19 +42,19 @@ ui <- fluidPage(
       Shiny.addCustomMessageHandler('restart_console_term', function(msg) {
         Shiny.setInputValue('console_term-restart', msg.dummy, {priority: 'event'});
       });
-      Shiny.addCustomMessageHandler('ksl_set_auth', function(val) {
-        Shiny.setInputValue('ksl_authenticated', val, {priority:'event'});
-      });
-    ")),
-    tags$input(type = "hidden", id = "ksl_authenticated", value = "0")
+    "))
   ),
 
   # --- Login layer (shown until authenticated) ---
   uiOutput("login_page"),
 
-  # --- Main app (hidden until login succeeds) ---
-  conditionalPanel(
-    condition = "input.ksl_authenticated == 1",
+  # --- Main app (rendered only after login) ---
+  uiOutput("main_app")
+)
+
+# --- Main app UI (rendered server-side after authentication) ---------------
+ksl_main_app_ui <- function() {
+  tagList(
     div(class = "ksl-appbar",
       div(class = "ksl-appbar-title", HTML("UECH <span>RCCI</span> OUT-OF-BAND MANAGEMENT &amp; NETWORK DASHBOARD")),
       div(class = "ksl-appbar-meta",
@@ -127,8 +127,8 @@ ui <- fluidPage(
       div(style = "padding: 12px 14px;", uiOutput("config_view"))
     )
   )  # tabsetPanel
-  )  # conditionalPanel
-)
+  )
+}
 
 # --- server -----------------------------------------------------------------
 
@@ -136,9 +136,10 @@ server <- function(input, output, session) {
 
   # --- Login layer ----------------------------------------------------------
   KSL_APP_PASSWORD <- "DArla0cm"
+  authenticated <- reactiveVal(FALSE)
 
   output$login_page <- renderUI({
-    if (isTRUE(input$ksl_authenticated == 1)) return(NULL)
+    if (isTRUE(authenticated())) return(NULL)
     div(class = "ksl-login-overlay",
       div(class = "ksl-login-card",
         div(class = "ksl-login-title", HTML("UECH <span>RCCI</span>")),
@@ -146,8 +147,6 @@ server <- function(input, output, session) {
         div(class = "ksl-login-form",
           passwordInput("ksl_login_password", "Password", placeholder = "Enter password"),
           actionButton("ksl_login_btn", "Login", class = "btn btn-primary btn-block"),
-          div(style = "display:none;",
-            actionButton("ksl_login_enter", "Enter")),
           tags$script(HTML("
             $(document).on('keyup', function(e) {
               if (e.keyCode == 13 && $('#ksl_login_password').is(':visible')) {
@@ -161,11 +160,16 @@ server <- function(input, output, session) {
     )
   })
 
+  output$main_app <- renderUI({
+    if (!isTRUE(authenticated())) return(NULL)
+    ksl_main_app_ui()
+  })
+
   observeEvent(input$ksl_login_btn, {
     pwd <- ksl_or_dash(input$ksl_login_password, "")
     if (identical(pwd, KSL_APP_PASSWORD)) {
       updateTextInput(session, "ksl_login_password", value = "")
-      session$sendCustomMessage("ksl_set_auth", 1)
+      authenticated(TRUE)
     } else {
       output$ksl_login_error <- renderUI(
         div(class = "ksl-login-error", "Incorrect password. Try again."))
@@ -173,7 +177,7 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   observeEvent(input$logout_btn, {
-    session$sendCustomMessage("ksl_set_auth", 0)
+    authenticated(FALSE)
   }, ignoreInit = TRUE)
 
   rack_mode <- reactiveVal("slurm")
