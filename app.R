@@ -2389,7 +2389,6 @@ server <- function(input, output, session) {
     creds_file <- KSL_CLUSTERS_CFG$ipmi$creds_file
     if (!nzchar(creds_file)) creds_file <- "/etc/ksl-hpc/bmc_creds.json"
     # Read the creds JSON from the jumphost (or locally if is_local).
-    # Parse in R with jsonlite to avoid shell quoting issues.
     pw1 <- ""
     pw_user <- "root"
     creds_json <- tryCatch({
@@ -2412,41 +2411,31 @@ server <- function(input, output, session) {
       }, error = function(e) {})
     }
     if (!nzchar(pw1)) pw1 <- "xDR@CS3cr37"  # ultimate fallback
-    # Build the ipmitool command. Password is passed via -P which runs
-    # only on the jumphost (not on kslpower's process list).
-    # Export PATH explicitly because non-interactive SSH may not set it.
-    ipmi_cmd <- paste0(
-      "export PATH=/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin; ",
-      "out=$(/usr/bin/timeout 10 /usr/bin/ipmitool -I lanplus -H ", bmc_ip,
-      " -U ", pw_user, " -P \"", pw1, "\" chassis power status 2>&1); ",
-      "if echo \"$out\" | grep -q \"Chassis Power is\"; then echo \"$out\"; ",
-      "else out=$(/usr/bin/timeout 10 /usr/bin/ipmitool -I lanplus -H ", bmc_ip,
-      " -U ", pw_user, " -P \"DArla0cm\" chassis power status 2>&1); echo \"$out\"; fi"
-    )
-    if (is_local) {
-      result <- tryCatch({
-        out <- system2("bash", c("-c", ipmi_cmd),
-                       stdout = TRUE, stderr = TRUE, timeout = 25)
+
+    # Try primary password first, then fallback.
+    # Simple ssh pattern: ssh hpcmgmt1 'ipmitool ...' — same as command line.
+    run_ipmi <- function(ip, user, pw) {
+      if (is_local) {
+        cmd <- sprintf("ipmitool -I lanplus -H %s -U %s -P \"%s\" chassis power status 2>&1",
+                       ip, user, pw)
+      } else {
+        cmd <- sprintf("ssh -o BatchMode=yes -o ConnectTimeout=10 %s 'ipmitool -I lanplus -H %s -U %s -P \"%s\" chassis power status' 2>/dev/null",
+                       jumphost, ip, user, pw)
+      }
+      tryCatch({
+        out <- system(cmd, intern = TRUE, ignore.stderr = FALSE, timeout = 15)
         paste(out, collapse = "\n")
       }, error = function(e) {
-        out <- e$message
-        if (is.character(out)) paste(out, collapse = "\n")
-        else sprintf("Error: %s", conditionMessage(e))
+        # system() errors on non-zero exit — capture output
+        msg <- conditionMessage(e)
+        if (grepl("Chassis Power", msg)) msg
+        else sprintf("Error: %s", msg)
       })
-    } else {
-      # Use system() with single-quoted command to ensure the entire
-      # command runs on the remote host. system2() doesn't properly
-      # quote semicolons in argument vectors.
-      ssh_cmd <- sprintf(
-        "ssh -o BatchMode=yes -o ConnectTimeout=10 %s '%s' 2>&1",
-        jumphost, ipmi_cmd
-      )
-      result <- tryCatch({
-        out <- system(ssh_cmd, intern = TRUE, ignore.stderr = FALSE, timeout = 25)
-        paste(out, collapse = "\n")
-      }, error = function(e) {
-        sprintf("Error: %s", conditionMessage(e))
-      })
+    }
+    result <- run_ipmi(bmc_ip, pw_user, pw1)
+    if (!grepl("Chassis Power is", result, ignore.case = TRUE)) {
+      # Fallback password
+      result <- run_ipmi(bmc_ip, pw_user, "DArla0cm")
     }
     # Parse result
     if (grepl("Chassis Power is on", result, ignore.case = TRUE)) {
@@ -2540,17 +2529,16 @@ server <- function(input, output, session) {
 
     # Remote script: tries primary password then fallback,
     # runs ipmitool in parallel (xargs -P), outputs "node|ip|OK|detail"
-    # No single quotes in the script — use double quotes only.
+    # Simple pattern: ssh hpcmgmt1 'ipmitool ...' — same as command line.
     remote_script <- paste0(
-      'export PATH=/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin; ',
       'PW1="', pw1, '"; ',
       'PW2="DArla0cm"; ',
       'USER="', pw_user, '"; ',
       'test_one() { ',
       '  local name="$1" ip="$2" out; ',
-      '  out=$(/usr/bin/timeout 8 /usr/bin/ipmitool -I lanplus -H "$ip" -U "$USER" -P "$PW1" chassis power status 2>&1); ',
+      '  out=$(timeout 8 ipmitool -I lanplus -H "$ip" -U "$USER" -P "$PW1" chassis power status 2>&1); ',
       '  if echo "$out" | grep -q "Chassis Power is"; then echo "$name|$ip|OK|$out"; return; fi; ',
-      '  out=$(/usr/bin/timeout 8 /usr/bin/ipmitool -I lanplus -H "$ip" -U "$USER" -P "$PW2" chassis power status 2>&1); ',
+      '  out=$(timeout 8 ipmitool -I lanplus -H "$ip" -U "$USER" -P "$PW2" chassis power status 2>&1); ',
       '  if echo "$out" | grep -q "Chassis Power is"; then echo "$name|$ip|OK|$out"; return; fi; ',
       '  echo "$name|$ip|FAIL|$(echo $out | head -c 120)"; ',
       '}; ',
