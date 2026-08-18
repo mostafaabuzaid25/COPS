@@ -114,8 +114,8 @@ ksl_pdf_draw_legend <- function(x, y, w, mode) {
     label_text <- switch(mode,
       temperature = "Temperature (C)",
       power       = "Power (W)",
-      cpu         = "CPU %",
-      gpu         = "GPU %",
+      cpu         = "CPU",
+      gpu         = "GPU",
       "Value")
 
     ticks <- seq(minv, maxv, length.out = 6)
@@ -640,7 +640,7 @@ ksl_pdf_bw_draw_legend <- function(x, y, w, mode) {
     minv <- if (identical(mode, "temperature")) 18 else 0
     label_text <- switch(mode,
       temperature = "Temperature (C)", power = "Power (W)",
-      cpu = "CPU %", gpu = "GPU %", "Value")
+      cpu = "CPU", gpu = "GPU", "Value")
     ticks <- seq(minv, maxv, length.out = 6)
     n <- length(ticks)
     label_w <- 0.7

@@ -94,6 +94,25 @@ body {
   margin-left: auto; display: flex; gap: 16px; align-items: center;
   font-family: var(--ksl-mono); font-size: 12px; color: var(--ksl-text-dim);
 }
+.ksl-appbar-meta .control-label { display: none; }
+.ksl-appbar-meta .selectize-control { min-width: 160px; }
+.ksl-appbar-meta .selectize-input {
+  background: #232936 !important;
+  border: 1px solid var(--ksl-border) !important;
+  color: var(--ksl-text) !important;
+  font-size: 12px;
+  padding: 4px 8px;
+  min-height: 28px;
+}
+.ksl-appbar-meta .selectize-dropdown {
+  background: #1b212c;
+  border: 1px solid var(--ksl-border);
+  color: var(--ksl-text);
+  font-size: 12px;
+}
+  margin-left: auto; display: flex; gap: 16px; align-items: center;
+  font-family: var(--ksl-mono); font-size: 12px; color: var(--ksl-text-dim);
+}
 
 .ksl-banner {
   padding: 8px 14px; margin: 10px 14px 0;
@@ -241,7 +260,7 @@ body {
 }
 
 .ksl-slot {
-  flex: 1 1 auto; display: flex; align-items: center; gap: 0;
+  flex: 1 1 auto; display: flex; align-items: center; gap: 6px;
   padding: 0 4px; overflow: hidden;
   border: 1px solid #0b0e13;
   border-radius: 2px;
@@ -258,13 +277,15 @@ body {
 }
 
 /* Infrastructure looks clearly different from compute (rule 9) */
+/* border-left is now set inline by ksl_type_color() to indicate type */
 .ksl-slot-infra {
   background: #232936; border: 1px solid #333c4c;
-  border-left: 3px solid #55617a;
   color: var(--ksl-text-dim);
 }
+/* Legacy per-kind overrides kept for non-rack contexts; rack rendering uses
+   inline border-left from ksl_type_color(). */
 .ksl-slot-network { border-left-color: #4a7fa8; }
-.ksl-slot-storage { border-left-color: #8a6da8; }
+.ksl-slot-storage { border-left-color: #8b5cf6; }
 .ksl-slot-kind {
   margin-left: auto; font-family: var(--ksl-mono); font-size: 9px;
   letter-spacing: 0.12em; color: var(--ksl-text-mute);
@@ -312,7 +333,16 @@ body {
   color: var(--ksl-accent); opacity: 0.75;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.ksl-rack-grid .ksl-slot-cluster { display: none; }
+.ksl-rack-grid .ksl-slot-cluster {
+  display: block;
+  font-size: 8px;
+  color: rgba(255, 255, 255, 0.85);
+  background: rgba(0, 0, 0, 0.35);
+  padding: 0 3px;
+  border-radius: 2px;
+  margin-top: 2px;
+  text-align: center;
+}
 
 /* Unavailable data: muted fill AND hatching AND text, never a fake value */
 .ksl-slot-nodata {
@@ -1000,4 +1030,174 @@ hr { border-color: var(--ksl-border); }
   color: #f3a0a0;
   font-size: 12px;
   margin-top: 10px;
+}
+
+
+/* --- Node type legend (rack view) --------------------------------------- */
+.ksl-type-legend {
+  display: flex; flex-wrap: wrap; gap: 12px; padding: 8px 0;
+  font-family: var(--ksl-mono); font-size: 10px;
+  color: var(--ksl-text-dim);
+}
+.ksl-type-legend-item {
+  display: flex; align-items: center; gap: 4px;
+  white-space: nowrap;
+}
+.ksl-type-legend-swatch {
+  display: inline-block; width: 12px; height: 12px;
+  border-radius: 2px; border: 1px solid #333;
+}
+
+/* --- Cluster color legend (rack view) ----------------------------------- */
+.ksl-cluster-legend {
+  display: flex; flex-wrap: wrap; gap: 12px; padding: 8px 0;
+  font-family: var(--ksl-mono); font-size: 10px;
+  color: var(--ksl-text-dim);
+}
+.ksl-cluster-legend-item {
+  display: flex; align-items: center; gap: 4px;
+  white-space: nowrap;
+}
+.ksl-cluster-legend-dot {
+  display: inline-block; width: 12px; height: 12px;
+  border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.2);
+  flex-shrink: 0;
+}
+
+/* --- Color picker (config page) ----------------------------------------- */
+.ksl-color-picker {
+  display: flex; align-items: center; gap: 8px;
+}
+.ksl-color-swatch {
+  display: inline-block;
+}
+
+
+/* --- Inventory table (config page) -------------------------------------- */
+.ksl-inv-table {
+  font-family: var(--ksl-mono);
+  font-size: 11px;
+  width: 100%;
+}
+.ksl-inv-table th {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ksl-text-mute);
+  padding: 4px 8px;
+  border-bottom: 1px solid #333c4c;
+  text-align: left;
+}
+.ksl-inv-table td {
+  padding: 4px 8px;
+  border-bottom: 1px solid #1e2530;
+  vertical-align: middle;
+}
+.ksl-inv-table tbody tr:hover {
+  background: #1a2030;
+}
+
+
+/* --- Inventory table pager (config page) -------------------------------- */
+.ksl-inv-pager {
+  display: flex; align-items: center; gap: 6px;
+  margin-left: 16px;
+}
+.ksl-inv-page-label {
+  font-family: var(--ksl-mono);
+  font-size: 11px;
+  color: var(--ksl-text-dim);
+  white-space: nowrap;
+  padding: 0 8px;
+}
+
+
+
+/* --- Initiate checklist (Config > Step 3) -------------------------------- */
+.ksl-checklist {
+  margin: 12px 0;
+  padding: 12px 16px;
+  background: rgba(0, 0, 0, 0.15);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 6px;
+}
+.ksl-checklist-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+}
+.ksl-checklist-item:last-child { border-bottom: none; }
+.ksl-checklist-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: #d0d4dc;
+  white-space: nowrap;
+}
+.ksl-checklist-detail {
+  font-size: 12px;
+  color: #8892a6;
+  margin-left: 8px;
+}
+.ksl-step-pending { color: #6b7280; }
+.ksl-step-running { color: #f59e0b; }
+.ksl-step-ok { color: #10b981; }
+.ksl-step-fail { color: #ef4444; }
+.ksl-step-skip { color: #6b7280; opacity: 0.7; }
+
+/* --- Global cluster indicator line (all tabs except Slurm) --------------- */
+.ksl-cluster-line {
+  padding: 6px 14px;
+  border-top: 2px solid #39414f;
+  background: rgba(57, 65, 79, 0.12);
+  margin-bottom: 8px;
+  font-family: var(--ksl-mono);
+  font-size: 11px;
+  color: var(--ksl-text-dim);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ksl-cluster-line-name {
+  font-weight: 700;
+  color: var(--ksl-text);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+/* --- Slurm tab cluster indicator (color dot next to name) --------------- */
+.ksl-slurm-cluster-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+  padding: 8px 0 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  margin-bottom: 10px;
+}
+.ksl-slurm-cluster-indicator {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ksl-cluster-dot {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  box-shadow: 0 0 6px rgba(0, 0, 0, 0.3);
+}
+.ksl-cluster-indicator-name {
+  font-family: var(--ksl-mono);
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ksl-text);
+  letter-spacing: 0.04em;
+}
+.ksl-cluster-indicator-meta {
+  font-family: var(--ksl-mono);
+  font-size: 10px;
+  color: var(--ksl-text-dim);
+  margin-left: 4px;
 }

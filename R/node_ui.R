@@ -21,6 +21,10 @@ ksl_metric_span <- function(m, unit = NULL, digits = 1, na_text = "no data") {
     value <- m$value
     if (is.null(value)) return(span(class = "ksl-na", na_text))
     unit_use <- if (!is.null(unit)) unit else m$unit
+    # The API stores memory in MB; ksl_fmt_num converts it to GB on display.
+    if (identical(m$unit, "MB")) {
+      unit_use <- "MB"
+    }
     txt <- ksl_fmt_num(value, unit_use, digits)
     if (identical(status, "stale")) {
       age <- if (!is.null(m$age_seconds)) ksl_fmt_age(m$age_seconds) else "?"
@@ -48,18 +52,46 @@ ksl_metric_span <- function(m, unit = NULL, digits = 1, na_text = "no data") {
 
 ksl_fmt_num <- function(value, unit = NULL, digits = 1) {
   if (is.null(value)) return("no data")
+  # Accept a normalized metric envelope where a scalar is expected. Some
+  # fields (for example average power) use this shape while related fields
+  # are raw numbers; passing the list to as.character() creates a vector that
+  # htmltools cannot render as one text node.
+  if (is.list(value)) {
+    if (is.null(value$value)) return("no data")
+    if (is.null(unit) && !is.null(value$unit)) unit <- value$unit
+    value <- value$value
+  }
+  if (length(value) == 0 || is.na(value[1])) return("no data")
+  value <- value[1]
   if (is.numeric(value)) {
-    txt <- if (value == round(value) && digits == 0) {
-      format(round(value), big.mark = ",")
+    # Memory is collected in MB; display it in GB for readability.
+    if (!is.null(unit) && identical(unit, "MB")) {
+      value <- value / 1024
+      unit <- "GB"
+      if (digits < 1) digits <- 1
+    }
+    # Show whole numbers without a trailing ".0" even when digits > 0.
+    if (value == round(value)) {
+      txt <- format(round(value), big.mark = ",")
     } else {
-      formatC(value, format = "f", digits = digits, big.mark = ",")
+      txt <- formatC(value, format = "f", digits = digits, big.mark = ",")
     }
   } else {
     txt <- as.character(value)
   }
   if (!is.null(unit) && nzchar(unit)) {
-    unit_txt <- switch(unit, percent = "%", C = " \u00b0C", W = " W",
-                       MB = " MB", seconds = " s", unit)
+    unit_txt <- switch(unit,
+                       percent = "%",
+                       C = " \u00b0C",
+                       W = " W",
+                       MB = " MB",
+                       GB = " GB",
+                       A = " A",
+                       V = " V",
+                       RPM = " RPM",
+                       MHz = " MHz",
+                       seconds = " s",
+                       unit)
     txt <- paste0(txt, unit_txt)
   }
   txt
@@ -228,9 +260,10 @@ ksl_tab_slurm <- function(node) {
       ksl_kv("CPU allocated", sprintf("%s / %s", ksl_or_dash(slurm$cpu_allocated),
                                       ksl_or_dash(slurm$cpu_total))),
       ksl_kv("CPU load", ksl_or_dash(slurm$cpu_load)),
-      ksl_kv("Memory allocated", sprintf("%s / %s MB",
-        ksl_or_dash(slurm$memory_allocated_mb), ksl_or_dash(slurm$memory_total_mb))),
-      ksl_kv("Memory free (node)", ksl_or_dash(slurm$memory_free_mb)),
+      ksl_kv("Memory allocated", sprintf("%s / %s",
+        ksl_fmt_num(slurm$memory_allocated_mb, "MB", 1),
+        ksl_fmt_num(slurm$memory_total_mb, "MB", 1))),
+      ksl_kv("Memory free (node)", ksl_fmt_num(slurm$memory_free_mb, "MB", 1)),
       ksl_kv("GRES", ksl_or_dash(slurm$gres)),
       ksl_kv("GPUs allocated", if (is.null(slurm$gpu_total))
         span(class = "ksl-na", "no GPUs on this node")
@@ -333,8 +366,9 @@ ksl_tab_gpu <- function(node) {
       tags$td(ksl_fmt_num(d$temperature_c, "C", 0)),
       tags$td(sprintf("%s / %s", ksl_fmt_num(d$power_w, "W", 0),
                       ksl_fmt_num(d$power_limit_w, "W", 0))),
-      tags$td(sprintf("%s / %s", ksl_fmt_num(d$memory_used_mb, NULL, 0),
-                      ksl_fmt_num(d$memory_total_mb, "MB", 0))),
+      tags$td(sprintf("%s / %s",
+                      ksl_fmt_num(d$memory_used_mb, "MB", 1),
+                      ksl_fmt_num(d$memory_total_mb, "MB", 1))),
       tags$td(ksl_fmt_num(d$fan_pct, "percent", 0)),
       tags$td(sprintf("%s / %s",
                       ksl_fmt_num(d$clock_gr_mhz, "MHz", 0),
@@ -379,16 +413,14 @@ ksl_tab_sensors <- function(node) {
     # Handle both "name" and legacy "sensor" key
     sname <- ksl_or_dash(t$name, ksl_or_dash(t$sensor, "Unknown"))
     tags$tr(tags$td(sname),
-            tags$td(ksl_fmt_num(t$value_c, "C", 0)),
-            tags$td(ksl_or_dash(t$state)))
+            tags$td(ksl_fmt_num(t$value_c, "C", 0)))
   })
   # Fan sensors
   fans <- bmc$fans
   fan_rows <- if (!is.null(fans) && length(fans) > 0) {
     lapply(fans, function(f) {
       tags$tr(tags$td(ksl_or_dash(f$name)),
-              tags$td(ksl_fmt_num(f$rpm, "RPM", 0)),
-              tags$td(ksl_or_dash(f$state)))
+              tags$td(ksl_fmt_num(f$rpm, "RPM", 0)))
     })
   } else NULL
   # PSU sensors
@@ -396,8 +428,7 @@ ksl_tab_sensors <- function(node) {
   psu_rows <- if (!is.null(psu) && length(psu) > 0) {
     lapply(psu, function(p) {
       tags$tr(tags$td(ksl_or_dash(p$name)),
-              tags$td(ksl_fmt_num(p$value, p$unit, 1)),
-              tags$td(ksl_or_dash(p$unit)))
+              tags$td(ksl_fmt_num(p$value, p$unit, 1)))
     })
   } else NULL
   # GPU temperatures (if GPU node)
@@ -406,8 +437,7 @@ ksl_tab_sensors <- function(node) {
     gpu_temp_rows <- lapply(node$gpu$devices, function(d) {
       if (!is.null(d$temperature_c)) {
         tags$tr(tags$td(sprintf("GPU %s (%s)", ksl_or_dash(d$index), ksl_or_dash(d$brand))),
-                tags$td(ksl_fmt_num(d$temperature_c, "C", 0)),
-                tags$td("ok"))
+                tags$td(ksl_fmt_num(d$temperature_c, "C", 0)))
       } else NULL
     })
     gpu_temp_rows <- Filter(Negate(is.null), gpu_temp_rows)
@@ -418,29 +448,26 @@ ksl_tab_sensors <- function(node) {
     ksl_section("Temperature sensors",
       if (length(all_temp_rows) > 0)
         tags$table(class = "ksl-table",
-          tags$thead(tags$tr(tags$th("Sensor"), tags$th("Reading"),
-                             tags$th("State"))),
+          tags$thead(tags$tr(tags$th("Sensor"), tags$th("Reading"))),
           tags$tbody(all_temp_rows))
       else div(class = "ksl-empty", "No temperature sensors reported")
     ),
     ksl_section("Fan sensors",
       if (!is.null(fan_rows) && length(fan_rows) > 0)
         tags$table(class = "ksl-table",
-          tags$thead(tags$tr(tags$th("Fan"), tags$th("Speed"),
-                             tags$th("State"))),
+          tags$thead(tags$tr(tags$th("Fan"), tags$th("Speed"))),
           tags$tbody(fan_rows))
       else div(class = "ksl-empty", "No fan sensors reported")
     ),
     ksl_section("Power & PSU",
       ksl_kv("Instantaneous", ksl_metric_span(bmc$power_w, digits = 0)),
-      ksl_kv("Average", ksl_metric_span(bmc$power_avg_w, digits = 0)),
+      ksl_kv("Average", ksl_fmt_num(bmc$power_avg_w, "W", 0)),
       ksl_kv("Min (period)", ksl_fmt_num(bmc$power_min_w, "W", 0)),
       ksl_kv("Max (period)", ksl_fmt_num(bmc$power_max_w, "W", 0)),
       ksl_kv("Chassis power state", ksl_or_dash(bmc$power_state)),
       if (!is.null(psu_rows) && length(psu_rows) > 0)
         tags$table(class = "ksl-table",
-          tags$thead(tags$tr(tags$th("Sensor"), tags$th("Value"),
-                             tags$th("Unit"))),
+          tags$thead(tags$tr(tags$th("Sensor"), tags$th("Value"))),
           tags$tbody(psu_rows))
       else NULL
     )
@@ -628,24 +655,12 @@ ksl_tab_bios <- function(node) {
 }
 
 ksl_tab_console <- function(node) {
-  nodename <- ksl_or_dash(node$node, "")
   pw <- ksl_power_label(node)
   slurm <- node$slurm
   st <- if (is.null(slurm$state)) "unknown" else slurm$state
   allowed <- ksl_node_power_control_allowed(node)
 
   tagList(
-    # --- KVM-like terminal -------------------------------------------------
-    ksl_section("Remote Console",
-      actionButton("console_open", "Connect",
-                   class = "btn btn-sm btn-success", icon = icon("terminal")),
-      actionButton("console_close", "Disconnect",
-                   class = "btn btn-sm btn-danger", icon = icon("times")),
-      uiOutput("console_status")
-    ),
-    ksl_section("",
-      shinyterminal::terminal_ui("console_term", height = "350px")
-    ),
     uiOutput("confirm_action_ui"),
 
     # --- Power control -----------------------------------------------------
@@ -886,7 +901,7 @@ ksl_node_drawer <- function(node) {
     tabPanel("Sensors",     ksl_tab_sensors(node)),
     tabPanel("SEL",         ksl_tab_sel(node)),
     tabPanel("BIOS/Hardware", ksl_tab_bios(node)),
-    tabPanel("Console", ksl_tab_console(node))
+    tabPanel("Maintenance", ksl_tab_console(node))
   )
   # Only show the GPU tab for verified GPU nodes.
   if (isTRUE(node$has_gpu)) {

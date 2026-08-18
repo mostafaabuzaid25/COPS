@@ -90,8 +90,21 @@ KSL_OOB_NODE <- if (!is.null(KSL_CLUSTERS_CFG$ipmi$oob_execution_node))
 #' Falls back to the raw name if not configured.
 ksl_cluster_display <- function(name) {
   if (is.null(name) || length(name) == 0 || !nzchar(name[1])) return("")
-  d <- KSL_CLUSTER_DISPLAY[name[1]]
-  if (is.na(d) || !nzchar(d)) name[1] else unname(d)
+  nm <- as.character(name[1])
+  if (length(KSL_CLUSTER_DISPLAY) == 0) return(nm)
+  # Try exact match first
+  d <- tryCatch(KSL_CLUSTER_DISPLAY[[nm]], error = function(e) NULL)
+  if (!is.null(d) && length(d) > 0 && nzchar(as.character(d))) {
+    return(as.character(d))
+  }
+  # Case-insensitive fallback
+  id <- tolower(nm)
+  for (cl in KSL_CLUSTERS_CFG$clusters) {
+    if (!is.null(cl$name) && tolower(cl$name) == id) {
+      return(as.character(cl$public_name))
+    }
+  }
+  nm
 }
 
 #' Resolve any cluster name form (display or internal) to the INTERNAL name
@@ -102,17 +115,20 @@ ksl_cluster_display <- function(name) {
 #' for any node whose cluster was absent or stored in display form.
 ksl_cluster_internal <- function(name) {
   if (is.null(name) || length(name) == 0 || !nzchar(name[1])) return(NULL)
-  nm <- name[1]
+  nm <- as.character(name[1])
+  if (length(KSL_CLUSTER_NAMES) == 0) return(NULL)
   heads <- names(KSL_SLURM_HEADS)
+  # Exact match first
   if (nm %in% heads) return(nm)
-  # Display name -> internal (KSL_CLUSTER_NAMES is setNames(internal, display))
+  # Display name -> internal
   if (nm %in% names(KSL_CLUSTER_NAMES)) {
     internal <- unname(KSL_CLUSTER_NAMES[[nm]])
     if (internal %in% heads) return(internal)
   }
-  # Case-insensitive last resort, for hand-edited rack CSVs.
+  # Case-insensitive match on internal names
   hit <- heads[tolower(heads) == tolower(nm)]
   if (length(hit) == 1) return(hit)
+  # Case-insensitive match on display names
   disp <- names(KSL_CLUSTER_NAMES)
   hit <- disp[tolower(disp) == tolower(nm)]
   if (length(hit) == 1) {
@@ -120,6 +136,27 @@ ksl_cluster_internal <- function(name) {
     if (internal %in% heads) return(internal)
   }
   NULL
+}
+
+#' Normalize a cluster name to a case-insensitive identity key.
+#' Used for all cluster comparisons: uniqueness, color lookup, deletion.
+#' "Bioneer", "bioneer", "BIONEER" all -> "bioneer"
+ksl_cluster_identity <- function(name) {
+  if (is.null(name) || length(name) == 0 || !nzchar(name[1])) return("")
+  tolower(trimws(as.character(name[1])))
+}
+
+#' Check if a cluster name already exists (case-insensitive).
+#' Returns TRUE if any configured cluster matches the normalized identity.
+ksl_cluster_exists <- function(name, cfg = NULL) {
+  id <- ksl_cluster_identity(name)
+  if (!nzchar(id)) return(FALSE)
+  if (is.null(cfg)) cfg <- KSL_CLUSTERS_CFG
+  if (is.null(cfg$clusters) || length(cfg$clusters) == 0) return(FALSE)
+  for (cl in cfg$clusters) {
+    if (!is.null(cl$name) && ksl_cluster_identity(cl$name) == id) return(TRUE)
+  }
+  FALSE
 }
 
 # Save cluster configuration back to the JSON file.
@@ -145,6 +182,73 @@ ksl_save_clusters <- function(cfg) {
   KSL_OOB_NODE <<- if (!is.null(KSL_CLUSTERS_CFG$ipmi$oob_execution_node))
     KSL_CLUSTERS_CFG$ipmi$oob_execution_node else ""
   TRUE
+}
+
+#' Set up passwordless SSH from kslpower to a head node.
+#'
+#' Generates an SSH key pair on kslpower (if none exists), then uses
+#' sshpass to copy the public key to the remote host. After this,
+#' all SSH-based Slurm and IPMI collection works without passwords.
+#'
+#' @param host Head node hostname
+#' @param username SSH username (e.g. root)
+#' @param password SSH password (used only for the initial key copy)
+ksl_setup_passwordless_ssh <- function(host, username, password) {
+  if (!nzchar(host) || !nzchar(username) || !nzchar(password)) {
+    return(list(ok = FALSE, msg = "Missing host, username, or password"))
+  }
+
+  # Ensure we have an SSH key on kslpower
+  key_file <- "~/.ssh/id_ed25519"
+  key_expanded <- path.expand(key_file)
+  if (!file.exists(key_expanded)) {
+    system2("ssh-keygen", c("-t", "ed25519", "-f", key_expanded,
+                            "-N", "", "-q"),
+            stdout = TRUE, stderr = TRUE)
+  }
+
+  # Check if sshpass is available
+  sshpass_check <- tryCatch(
+    system2("which", c("sshpass"), stdout = TRUE, stderr = TRUE),
+    error = function(e) character(0)
+  )
+  if (length(sshpass_check) == 0 || !nzchar(sshpass_check[1])) {
+    # Install sshpass
+    system2("apt-get", c("install", "-y", "-q", "sshpass"),
+            stdout = TRUE, stderr = TRUE)
+  }
+
+  # Copy the SSH key to the remote host using sshpass
+  result <- tryCatch({
+    system2("sshpass", c("-p", password,
+                         "ssh-copy-id",
+                         "-o", "StrictHostKeyChecking=no",
+                         "-o", "ConnectTimeout=10",
+                         paste0(username, "@", host)),
+            stdout = TRUE, stderr = TRUE, timeout = 30)
+    rc <- attr(result, "status")
+    list(ok = is.null(rc) || identical(as.integer(rc), 0L),
+         msg = paste(result, collapse = "\n"))
+  }, error = function(e) {
+    list(ok = FALSE, msg = as.character(e$message))
+  })
+
+  if (result$ok) {
+    # Test the connection
+    test <- tryCatch(
+      system2("ssh", c("-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+                       paste0(username, "@", host), "echo OK"),
+              stdout = TRUE, stderr = TRUE, timeout = 15),
+      error = function(e) character(0)
+    )
+    if (length(test) > 0 && trimws(test[1]) == "OK") {
+      return(list(ok = TRUE, msg = sprintf("Passwordless SSH to %s@%s configured successfully",
+                                           username, host)))
+    }
+    return(list(ok = TRUE, msg = sprintf("Key copied but verification failed for %s@%s",
+                                         username, host)))
+  }
+  return(list(ok = FALSE, msg = sprintf("Failed to copy SSH key: %s", result$msg)))
 }
 
 JSON_BEGIN <- "---KSL-JSON-BEGIN---"
@@ -393,12 +497,9 @@ ksl_ipmi_power <- function(node, cmd) {
     "[ -z \"$USER\" ] && USER=root; ",
     "BMC=$(grep '^%s:' /opt/ksl-hpc-ops/config/bmc_map.txt | cut -d: -f2) && ",
     "if [ -z \"$BMC\" ]; then echo 'BMC IP not found for %s'; exit 1; fi && ",
-    "out=$(/usr/bin/ipmitool -I lanplus -H \"$BMC\" -U \"$USER\" -E -N 10 -R 2 chassis power %s 2>&1) && ",
-    "if echo \"$out\" | grep -qi 'unable to establish\\|set session\\|error'; then ",
-    "  IPMI_PASSWORD='DArla0cm' && export IPMI_PASSWORD && ",
-    "  out=$(/usr/bin/ipmitool -I lanplus -H \"$BMC\" -U \"$USER\" -E -N 10 -R 2 chassis power %s 2>&1); fi; ",
+    "out=$(/usr/bin/ipmitool -I lanplus -H \"$BMC\" -U \"$USER\" -E -N 10 -R 2 chassis power %s 2>&1); ",
     "echo \"$out\"")
-  remote <- sprintf(remote, creds_file, creds_file, bmc_key, bmc_key, ipmi_cmd, ipmi_cmd)
+  remote <- sprintf(remote, creds_file, creds_file, bmc_key, bmc_key, ipmi_cmd)
 
   if (is_local) {
     # Scenario 1: run ipmitool locally on this host
@@ -411,7 +512,9 @@ ksl_ipmi_power <- function(node, cmd) {
                             oob_node, remote),
                    stdout = TRUE, stderr = TRUE, wait = TRUE, timeout = timeout)
   }
-  list(ok = TRUE, command = paste("ipmitool power", cmd, node),
+  status <- attr(raw, "status")
+  list(ok = is.null(status) || identical(as.integer(status), 0L),
+       command = paste("ipmitool power", cmd, node),
        output = paste(raw, collapse = "\n"))
 }
 

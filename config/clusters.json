@@ -1,16 +1,28 @@
 {
   "clusters": [
     {
-      "name": "markov2",
-      "public_name": "MARKOV02",
-      "head_node": "markov01",
-      "slurm_partitions": []
+      "name": "smaster2",
+      "public_name": "Pioneer",
+      "head_node": "pioneer.case.edu",
+      "ssh_username": "mxa1026",
+      "slurm_partitions": [],
+      "color": "#2F6E8F"
     },
     {
-      "name": "smaster2",
-      "public_name": "PIONEER",
-      "head_node": "hpcmaster1",
-      "slurm_partitions": []
+      "name": "markov3",
+      "public_name": "Markov02",
+      "head_node": "markov.case.edu",
+      "ssh_username": "mxa1026",
+      "slurm_partitions": [],
+      "color": "#4A5160"
+    },
+    {
+      "name": "markov2",
+      "public_name": "Markov03",
+      "head_node": "class-login3.case.edu",
+      "ssh_username": "mxa1026",
+      "slurm_partitions": [],
+      "color": "#4A5160"
     }
   ],
   "ipmi": {
@@ -18,10 +30,10 @@
     "oob_execution_node": "hpcmgmt1",
     "creds_file": "/etc/ksl-hpc/bmc_creds.json",
     "interface": "lanplus",
-    "fallback_inband": true,
-    "inband_via_head_node": true,
+    "fallback_inband": false,
+    "inband_via_head_node": false,
     "timeout_s": 10,
-    "max_workers": 20
+    "max_workers": 10
   },
   "bmc_map_file": "/opt/ksl-hpc-ops/config/bmc_map.txt"
 }
