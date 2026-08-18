@@ -18,6 +18,15 @@ creds <- tryCatch(fromJSON(creds_file, simplifyVector = FALSE), error = function
 })
 user <- if (!is.null(creds$username) && nzchar(creds$username)) creds$username else "root"
 pass <- if (!is.null(creds$password)) as.character(creds$password)[1] else ""
+
+# Fallback credentials (e.g. /etc/ksl-hpc/bmc_creds.json)
+fallback_creds_file <- "/etc/ksl-hpc/bmc_creds.json"
+fallback_creds <- tryCatch(fromJSON(fallback_creds_file, simplifyVector = FALSE), error = function(e) {
+  list(username = "Root", password = "DArl0cm")
+})
+fb_user <- if (!is.null(fallback_creds$username) && nzchar(fallback_creds$username)) fallback_creds$username else "Root"
+fb_pass <- if (!is.null(fallback_creds$password)) as.character(fallback_creds$password)[1] else "DArl0cm"
+
 oob <- if (!is.null(cfg$ipmi$oob_execution_node) && nzchar(cfg$ipmi$oob_execution_node))
          cfg$ipmi$oob_execution_node else "hpcmgmt1"
 
@@ -107,12 +116,25 @@ for (line in lines) {
   kind <- if (length(fields) >= 4) tolower(fields[4]) else "server"
   if (!(kind %in% c("server", "headnode"))) next
 
+  # Determine high/low BW hostnames using configured formats if available
+  num_match <- regmatches(device, regexec("^([A-Za-z]+)([0-9]+)(.*)$", device, perl = TRUE))[[1]]
+  number <- if (length(num_match) >= 3) paste0(num_match[3], if (length(num_match) >= 4) num_match[4] else "") else ""
+  high_format <- if (!is.null(cfg$ipmi$high_format)) as.character(cfg$ipmi$high_format)[1] else ""
+  low_format  <- if (!is.null(cfg$ipmi$low_format))  as.character(cfg$ipmi$low_format)[1]  else ""
+
   high <- device
   low  <- device
-  if (grepl("t[0-9]", device)) {
-    low <- sub("t(?=[0-9])", "", device, perl = TRUE)
-  } else if (grepl("^(comp|smp|gpu|cgpu|aisc|aiscii)[0-9]", device)) {
-    high <- sub("([a-z]+)([0-9])", "\\1t\\2", device, perl = TRUE)
+  if (nzchar(number)) {
+    if (nzchar(high_format)) {
+      high <- tryCatch(suppressWarnings(sprintf(high_format, number)), error = function(e) device)
+    } else if (grepl("^(comp|smp|gpu|cgpu|aisc|aiscii)[0-9]", device)) {
+      high <- sub("([a-z]+)([0-9])", "\\1t\\2", device, perl = TRUE)
+    }
+    if (nzchar(low_format)) {
+      low <- tryCatch(suppressWarnings(sprintf(low_format, number)), error = function(e) device)
+    } else if (grepl("t[0-9]", device)) {
+      low <- sub("t(?=[0-9])", "", device, perl = TRUE)
+    }
   }
 
   high_ip <- if (!is.null(hosts[[tolower(high)]])) hosts[[tolower(high)]] else ""
@@ -130,7 +152,24 @@ for (line in lines) {
   if (!nzchar(ipmi_ip) && !is.null(bmc_map[[device]])) ipmi_ip <- bmc_map[[device]]
   if (!nzchar(ipmi_ip) && !is.null(bmc_map[[low]])) ipmi_ip <- bmc_map[[low]]
 
+  # Test main credentials, then fall back if they fail
   badges <- test_ipmi(ipmi_ip, user, pass, oob)
+  if (badges$lanplus == "OK") {
+    bmc_user_rec <- user
+    bmc_check_rec <- "lanplus"
+  } else if (nzchar(ipmi_ip) && nzchar(fb_user) && nzchar(fb_pass)) {
+    fb_badges <- test_ipmi(ipmi_ip, fb_user, fb_pass, oob)
+    if (fb_badges$lanplus == "OK") {
+      bmc_user_rec <- fb_user
+      bmc_check_rec <- "password-fallback"
+    } else {
+      bmc_user_rec <- ""
+      bmc_check_rec <- "FAIL"
+    }
+  } else {
+    bmc_user_rec <- ""
+    bmc_check_rec <- "FAIL"
+  }
 
   node_hosts[[device]] <- list(
     high_bw = high,
@@ -138,6 +177,8 @@ for (line in lines) {
     low_bw = low,
     low_ip = low_ip,
     ipmi_ip = ipmi_ip,
+    bmc_user = bmc_user_rec,
+    bmc_check = bmc_check_rec,
     lanplus = badges$lanplus,
     inband = badges$inband,
     user_fb = badges$user_fb,
@@ -150,6 +191,32 @@ for (line in lines) {
 # --- Persist results --------------------------------------------------------
 dir.create(dirname(node_hosts_path), showWarnings = FALSE, recursive = TRUE)
 write(jsonlite::toJSON(node_hosts, auto_unbox = TRUE, pretty = TRUE), node_hosts_path)
+
+# Also enrich racks.csv so the source-of-truth CSV stays in sync
+if (file.exists(racks_path)) {
+  racks_df <- read.csv(racks_path, stringsAsFactors = FALSE, strip.white = TRUE,
+                       na.strings = c("", "NA"), colClasses = "character")
+  for (col in c("high_bw", "low_bw", "type", "bmc_ip", "bmc_user",
+                "lanplus", "inband", "user_fb", "pass_fb")) {
+    if (!col %in% names(racks_df)) racks_df[[col]] <- ""
+  }
+  for (i in seq_len(nrow(racks_df))) {
+    dev <- trimws(racks_df$device[i])
+    rec <- node_hosts[[dev]]
+    if (is.null(rec)) next
+    if (nzchar(as.character(rec$high_bw)[1])) racks_df$high_bw[i] <- as.character(rec$high_bw)[1]
+    if (nzchar(as.character(rec$low_bw)[1]))  racks_df$low_bw[i]  <- as.character(rec$low_bw)[1]
+    if (nzchar(as.character(rec$ipmi_ip)[1])) racks_df$bmc_ip[i]  <- as.character(rec$ipmi_ip)[1]
+    if (nzchar(as.character(rec$lanplus)[1])) racks_df$lanplus[i] <- as.character(rec$lanplus)[1]
+    if (nzchar(as.character(rec$inband)[1]))  racks_df$inband[i]  <- as.character(rec$inband)[1]
+    if (nzchar(as.character(rec$user_fb)[1])) racks_df$user_fb[i] <- as.character(rec$user_fb)[1]
+    if (nzchar(as.character(rec$pass_fb)[1])) racks_df$pass_fb[i] <- as.character(rec$pass_fb)[1]
+    if (nzchar(as.character(rec$bmc_user)[1])) racks_df$bmc_user[i] <- as.character(rec$bmc_user)[1]
+  }
+  racks_df[is.na(racks_df)] <- ""
+  write.table(racks_df, racks_path, sep = ",", row.names = FALSE, col.names = TRUE,
+              quote = FALSE)
+}
 
 status <- list(
   ran_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%S"),
