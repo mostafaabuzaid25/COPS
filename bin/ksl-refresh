@@ -1,21 +1,21 @@
 #!/bin/bash
-# ksl-refresh v5 — pdsh-native architecture
+# ksl-refresh v6 — IPMI-native (OOB lanplus via hpcmgmt1)
 #
-# HARDWARE collection: pdsh -w <nodelist> ipmitool/racadm via head nodes
-#   - Runs on kslpower, SSHes to head nodes, runs pdsh in parallel
-#   - Much faster than sequential OOB (~45s vs ~2.5min for 225 nodes)
-#   - hpcmgmt1 is kept ONLY for power control and SOL console (on-demand)
+# HARDWARE collection: ipmitool -I lanplus from hpcmgmt1 (OOB)
+#   - All IPMI data (power, SDR, FRU, SEL) collected via hpcmgmt1
+#   - No pdsh in-band; hpcmgmt1 is the single IPMI execution host
+#   - Power control and SOL console also use hpcmgmt1
 #
 # Slurm collection: SSH to head nodes, run slurm_agent.py
 #
 # Two independent loops:
 #   - FAST loop (15s): Slurm collect + merge (near-live state/jobs)
-#   - SLOW loop (60s): pdsh IPMI collect + Slurm + merge (hardware data)
+#   - SLOW loop (60s): OOB IPMI collect + Slurm + merge (hardware data)
 
 set -euo pipefail
 
 FAST_INTERVAL="${KSL_FAST_INTERVAL:-15}"
-SLOW_INTERVAL="${KSL_SLOW_INTERVAL:-60}"
+SLOW_INTERVAL="${KSL_SLOW_INTERVAL:-120}"
 CACHE_DIR="/var/cache/ksl-hpc-ops"
 COLLECTION_DIR="$CACHE_DIR/collection"
 SNAPSHOT_FILE="$CACHE_DIR/snapshot.json"
@@ -29,6 +29,7 @@ log() {
 # Hosts — loaded from clusters.json
 CLUSTERS_FILE="${KSL_CLUSTERS_CONFIG:-/opt/ksl-hpc-ops/config/clusters.json}"
 declare -A SLURM_HOSTS=()
+declare -A SLURM_USERS=()
 CLUSTERS_SIG=""
 
 # Re-read clusters.json into SLURM_HOSTS / OOB_NODE.
@@ -51,8 +52,9 @@ except Exception:
 for cl in cfg.get('clusters', []):
     name = cl.get('name')
     head = cl.get('head_node')
+    user = cl.get('ssh_username', '')
     if name and head:
-        print('C|%s|%s' % (name, head))
+        print('C|%s|%s|%s' % (name, head, user))
 print('O|%s' % (cfg.get('ipmi', {}).get('oob_execution_node') or ''))
 " 2>/dev/null) || parsed=""
 
@@ -64,9 +66,9 @@ print('O|%s' % (cfg.get('ipmi', {}).get('oob_execution_node') or ''))
   local had_clusters=${#SLURM_HOSTS[@]}
   SLURM_HOSTS=()
   OOB_NODE=""
-  while IFS='|' read -r tag a b; do
+  while IFS='|' read -r tag a b c; do
     case "$tag" in
-      C) SLURM_HOSTS["$a"]="$b" ;;
+      C) SLURM_HOSTS["$a"]="$b"; SLURM_USERS["$a"]="${c:-}" ;;
       O) OOB_NODE="$a" ;;
     esac
   done <<< "$parsed"
@@ -99,21 +101,54 @@ mkdir -p "$COLLECTION_DIR"
 
 sync_from_host() {
   local host="$1"
+  local user="$2"
+  local target="$host"
+  [ -n "$user" ] && target="${user}@${host}"
+  local remote_dir="${REMOTE_COLLECTION}"
+  # For non-root users, use a temp collection dir on the remote host
+  if [ -n "$user" ] && [ "$user" != "root" ]; then
+    remote_dir="/tmp/ksl-hpc-${user}-collection"
+  fi
   rsync -a --quiet --timeout=60 --temp-dir=/tmp \
     --exclude='*.tmp' --exclude='.refresh.lock' --exclude='.merge.lock' \
-    "${host}:${REMOTE_COLLECTION}/" "$COLLECTION_DIR/" 2>/dev/null || true
+    "${target}:${remote_dir}/" "$COLLECTION_DIR/" 2>/dev/null || true
+}
+
+# --- Remote agent deployment (for non-root head nodes) -----------------------
+
+deploy_agent() {
+  local target="$1"
+  local user="$2"
+  # For non-root users, copy agent files to a temp dir on the remote host
+  if [ -n "$user" ] && [ "$user" != "root" ]; then
+    local remote_base="/tmp/ksl-hpc-${user}-agent"
+    local remote_dir="/tmp/ksl-hpc-${user}-collection"
+    ssh $SSH_OPTS "$target" "mkdir -p $remote_dir" 2>/dev/null || true
+    # Copy agent files (slurm_agent.py + common/schema.py)
+    scp -q $SSH_OPTS       "$AGENT_BASE/slurm/slurm_agent.py"       "$AGENT_BASE/common/__init__.py"       "$AGENT_BASE/common/schema.py"       "$target:$remote_base/" 2>/dev/null || true
+    ssh $SSH_OPTS "$target" "mkdir -p $remote_base/common" 2>/dev/null || true
+    scp -q $SSH_OPTS       "$AGENT_BASE/common/__init__.py"       "$AGENT_BASE/common/schema.py"       "$target:$remote_base/common/" 2>/dev/null || true
+    echo "$remote_base"
+  else
+    echo ""
+  fi
 }
 
 # --- Merge (atomic, lock-protected) -------------------------------------------
 
 merge_all() {
   local waited=0
-  while [ -f "$MERGE_LOCK" ] && [ "$waited" -lt 10 ]; do
+  # mkdir is atomic; a plain lock file can be overwritten by a second loop
+  # after its wait expires, allowing two merge engines to write the snapshot.
+  while ! mkdir "$MERGE_LOCK" 2>/dev/null; do
+    if [ "$waited" -ge 10 ]; then
+      log "[merge] skipped: another merge is still running"
+      return 0
+    fi
     sleep 1
     waited=$((waited + 1))
   done
-  echo $$ > "$MERGE_LOCK"
-  trap 'rm -f "$MERGE_LOCK"' RETURN
+  trap 'rmdir "$MERGE_LOCK" 2>/dev/null || true' RETURN
 
   python3 "$AGENT_BASE/merge/merge_engine.py" \
     --collection-dir "$COLLECTION_DIR" \
@@ -177,9 +212,25 @@ run_fast_cycle() {
   local pids=()
   for cluster in "${!SLURM_HOSTS[@]}"; do
     local host="${SLURM_HOSTS[$cluster]}"
-    ssh $SSH_OPTS "$host" \
-      "SLURM_CLUSTER_NAME=$cluster python3 $SLURM_AGENT --collection-dir $REMOTE_COLLECTION --xcat-dir $REMOTE_COLLECTION --once 2>&1" \
-      2>/dev/null | tail -1 &
+    local user="${SLURM_USERS[$cluster]:-}"
+    local target="$host"
+    [ -n "$user" ] && target="${user}@${host}"
+    if [ -n "$user" ] && [ "$user" != "root" ]; then
+      # Non-root: deploy agent to temp dir, use temp collection dir
+      local remote_base="/tmp/ksl-hpc-${user}-agent"
+      local remote_dir="/tmp/ksl-hpc-${user}-collection"
+      ssh $SSH_OPTS "$target" "mkdir -p $remote_dir $remote_base/common" 2>/dev/null || true
+      scp -q $SSH_OPTS "$AGENT_BASE/slurm/slurm_agent.py" "$target:$remote_base/" 2>/dev/null || true
+      scp -q $SSH_OPTS "$AGENT_BASE/common/__init__.py" "$AGENT_BASE/common/schema.py" "$target:$remote_base/common/" 2>/dev/null || true
+      ssh $SSH_OPTS "$target" \
+        "SLURM_CLUSTER_NAME=$cluster PYTHONPATH=$remote_base python3 $remote_base/slurm_agent.py --collection-dir $remote_dir --xcat-dir $remote_dir --once 2>&1" \
+        2>/dev/null | tail -1 &
+    else
+      # Root: agent is pre-installed
+      ssh $SSH_OPTS "$target" \
+        "SLURM_CLUSTER_NAME=$cluster python3 $SLURM_AGENT --collection-dir $REMOTE_COLLECTION --xcat-dir $REMOTE_COLLECTION --once 2>&1" \
+        2>/dev/null | tail -1 &
+    fi
     pids+=($!)
   done
   for pid in "${pids[@]}"; do
@@ -187,7 +238,7 @@ run_fast_cycle() {
   done
 
   for cluster in "${!SLURM_HOSTS[@]}"; do
-    sync_from_host "${SLURM_HOSTS[$cluster]}" "$cluster"
+    sync_from_host "${SLURM_HOSTS[$cluster]}" "${SLURM_USERS[$cluster]:-}"
   done
 
   cleanup_stale_clusters
@@ -199,28 +250,37 @@ run_fast_cycle() {
 
 run_slow_cycle() {
   load_clusters
-  # IPMI collection — two paths depending on config:
-  #   Scenario 2/3: pdsh in-band via Slurm head nodes (default, faster)
-  #   Scenario 1/2: OOB lanplus via jumphost (if KSL_OOB_COLLECT=1)
-  oob_collect="${KSL_OOB_COLLECT:-0}"
-  if [ "$oob_collect" = "1" ] && [ -n "${OOB_NODE:-}" ] && [ "$OOB_NODE" != "local" ]; then
+  # IPMI collection — always OOB lanplus via hpcmgmt1
+  if [ -n "${OOB_NODE:-}" ] && [ "$OOB_NODE" != "local" ]; then
     log "[oob] collecting IPMI via lanplus on $OOB_NODE..."
     OOB_NODE="$OOB_NODE" python3 "$AGENT_BASE/ipmi/collect_all.py" \
-      --collection-dir "$COLLECTION_DIR" 2>&1 | tail -3
+      --collection-dir "$COLLECTION_DIR" --once 2>&1 | tail -3
     log "[oob] done"
   else
-    log "[pdsh] collecting IPMI via pdsh..."
-    python3 "$PDSH_COLLECTOR" --collection-dir "$COLLECTION_DIR" 2>&1 | tail -3
-    log "[pdsh] done"
+    log "[oob] WARNING: no OOB node configured, skipping IPMI collection"
   fi
 
   # Also collect Slurm (fast, ensures fresh state alongside IPMI)
   local pids=()
   for cluster in "${!SLURM_HOSTS[@]}"; do
     local host="${SLURM_HOSTS[$cluster]}"
-    ssh $SSH_OPTS "$host" \
-      "SLURM_CLUSTER_NAME=$cluster python3 $SLURM_AGENT --collection-dir $REMOTE_COLLECTION --xcat-dir $REMOTE_COLLECTION --once 2>&1" \
-      2>/dev/null | tail -1 &
+    local user="${SLURM_USERS[$cluster]:-}"
+    local target="$host"
+    [ -n "$user" ] && target="${user}@${host}"
+    if [ -n "$user" ] && [ "$user" != "root" ]; then
+      local remote_base="/tmp/ksl-hpc-${user}-agent"
+      local remote_dir="/tmp/ksl-hpc-${user}-collection"
+      ssh $SSH_OPTS "$target" "mkdir -p $remote_dir $remote_base/common" 2>/dev/null || true
+      scp -q $SSH_OPTS "$AGENT_BASE/slurm/slurm_agent.py" "$target:$remote_base/" 2>/dev/null || true
+      scp -q $SSH_OPTS "$AGENT_BASE/common/__init__.py" "$AGENT_BASE/common/schema.py" "$target:$remote_base/common/" 2>/dev/null || true
+      ssh $SSH_OPTS "$target" \
+        "SLURM_CLUSTER_NAME=$cluster PYTHONPATH=$remote_base python3 $remote_base/slurm_agent.py --collection-dir $remote_dir --xcat-dir $remote_dir --once 2>&1" \
+        2>/dev/null | tail -1 &
+    else
+      ssh $SSH_OPTS "$target" \
+        "SLURM_CLUSTER_NAME=$cluster python3 $SLURM_AGENT --collection-dir $REMOTE_COLLECTION --xcat-dir $REMOTE_COLLECTION --once 2>&1" \
+        2>/dev/null | tail -1 &
+    fi
     pids+=($!)
   done
   for pid in "${pids[@]}"; do
@@ -229,7 +289,7 @@ run_slow_cycle() {
 
   # Sync Slurm data from head nodes (IPMI data is already local from pdsh)
   for cluster in "${!SLURM_HOSTS[@]}"; do
-    sync_from_host "${SLURM_HOSTS[$cluster]}" "$cluster"
+    sync_from_host "${SLURM_HOSTS[$cluster]}" "${SLURM_USERS[$cluster]:-}"
   done
 
   cleanup_stale_clusters
@@ -246,7 +306,7 @@ fi
 
 log "Starting ksl-refresh v5 (pdsh-native): fast=${FAST_INTERVAL}s slow=${SLOW_INTERVAL}s"
 log "  Slurm agents: ${!SLURM_HOSTS[*]}"
-log "  IPMI: pdsh via head nodes (hpcmgmt1 for power/console only)"
+log "  IPMI: OOB lanplus via hpcmgmt1 (all hardware data)"
 
 # Initial full cycle
 run_slow_cycle
