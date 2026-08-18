@@ -159,6 +159,26 @@ ksl_cluster_exists <- function(name, cfg = NULL) {
   FALSE
 }
 
+#' Auto-assign a consistent, distinct color to a cluster.
+#' Picks the first unused color from the palette; if all are used,
+#' deterministically chooses one from the cluster name hash.
+ksl_cluster_color <- function(name, cfg = NULL) {
+  if (is.null(cfg)) cfg <- KSL_CLUSTERS_CFG
+  used <- if (!is.null(cfg$clusters) && length(cfg$clusters) > 0) {
+    sapply(cfg$clusters, function(c) as.character(c$color)[1])
+  } else character(0)
+  available <- setdiff(KSL_CLUSTER_PALETTE, used)
+  if (length(available) > 0) return(available[1])
+  i <- (sum(utf8ToInt(ksl_cluster_identity(name))) %% length(KSL_CLUSTER_PALETTE)) + 1L
+  KSL_CLUSTER_PALETTE[i]
+}
+
+KSL_CLUSTER_PALETTE <- c(
+  "#2F6E8F", "#D97706", "#059669", "#7C3AED",
+  "#DC2626", "#0891B2", "#8B5CF6", "#14B8A6",
+  "#F59E0B", "#6366F1", "#84CC16", "#EC4899"
+)
+
 # Save cluster configuration back to the JSON file.
 ksl_save_clusters <- function(cfg) {
   path <- KSL_CONFIG$clusters_file
@@ -328,10 +348,22 @@ ksl_legacy_name <- function(node) {
 
 #' Convert a name to Slurm form using a cluster's naming convention.
 #' @param node the name to convert
-#' @param naming the cluster's naming config (list with mode, insert, etc.)
+#' @param naming the cluster's naming config (list with before/after strings)
 ksl_apply_naming <- function(node, naming) {
   if (is.null(node) || !nzchar(node)) return(node)
   if (is.null(naming) || !is.list(naming)) return(ksl_slurm_name(node))
+
+  # New style: before/after text around the numeric suffix
+  before <- if (!is.null(naming$before)) as.character(naming$before)[1] else ""
+  after  <- if (!is.null(naming$after)) as.character(naming$after)[1] else ""
+
+  if (nzchar(before) || nzchar(after)) {
+    m <- regmatches(node, regexec("^([a-zA-Z]+)([0-9]+)(.*)$", node, perl = TRUE))[[1]]
+    if (length(m) != 4) return(node)
+    return(paste0(m[2], before, m[3], after, m[4]))
+  }
+
+  # Legacy mode-based fallback
   mode <- naming$mode
   if (is.null(mode) || mode == "insert_t") {
     # Default: insert "t" before numeric suffix (Pioneer behavior)
@@ -347,13 +379,13 @@ ksl_apply_naming <- function(node, naming) {
     if (length(m) != 3) return(node)
     prefix <- m[2]
     if (grepl(paste0(naming$insert, "$"), prefix)) return(node)
-    paste0(prefix, naming$insert, m[3])
+    return(paste0(prefix, naming$insert, m[3]))
   }
   if (mode == "remove" && !is.null(naming$remove)) {
     # Remove a character before numeric suffix
     m <- regmatches(node, regexec(paste0("^([a-zA-Z]+)", naming$remove, "([0-9].*)$"), node, perl = TRUE))[[1]]
     if (length(m) != 3) return(node)
-    paste0(m[2], m[3])
+    return(paste0(m[2], m[3]))
   }
   # Fallback to default
   ksl_slurm_name(node)
@@ -363,6 +395,27 @@ ksl_apply_naming <- function(node, naming) {
 ksl_apply_naming_reverse <- function(node, naming) {
   if (is.null(node) || !nzchar(node)) return(node)
   if (is.null(naming) || !is.list(naming)) return(ksl_legacy_name(node))
+
+  # New style: before/after text around the numeric suffix
+  before <- if (!is.null(naming$before)) as.character(naming$before)[1] else ""
+  after  <- if (!is.null(naming$after)) as.character(naming$after)[1] else ""
+
+  if (nzchar(before) || nzchar(after)) {
+    m <- regmatches(node, regexec("^([a-zA-Z]+)([0-9]+)(.*)$", node, perl = TRUE))[[1]]
+    if (length(m) != 4) return(node)
+    prefix <- m[2]
+    number <- m[3]
+    suffix <- m[4]
+    if (nzchar(before) && endsWith(prefix, before)) {
+      prefix <- substr(prefix, 1, nchar(prefix) - nchar(before))
+    }
+    if (nzchar(after) && startsWith(suffix, after)) {
+      suffix <- substr(suffix, nchar(after) + 1, nchar(suffix))
+    }
+    return(paste0(prefix, number, suffix))
+  }
+
+  # Legacy mode-based fallback
   mode <- naming$mode
   if (is.null(mode) || mode == "insert_t") {
     return(ksl_legacy_name(node))
@@ -374,13 +427,13 @@ ksl_apply_naming_reverse <- function(node, naming) {
     # Reverse of insert: remove the inserted char
     m <- regmatches(node, regexec(paste0("^([a-zA-Z]+)", naming$insert, "([0-9].*)$"), node, perl = TRUE))[[1]]
     if (length(m) != 3) return(node)
-    paste0(m[2], m[3])
+    return(paste0(m[2], m[3]))
   }
   if (mode == "remove" && !is.null(naming$remove)) {
     # Reverse of remove: insert the char back
     m <- regmatches(node, regexec("^([a-zA-Z]+)([0-9].*)$", node, perl = TRUE))[[1]]
     if (length(m) != 3) return(node)
-    paste0(m[2], naming$remove, m[3])
+    return(paste0(m[2], naming$remove, m[3]))
   }
   ksl_legacy_name(node)
 }
