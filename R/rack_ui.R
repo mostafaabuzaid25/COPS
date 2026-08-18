@@ -286,7 +286,7 @@ ksl_render_slot <- function(slot, nodes, mode, rack_name = "") {
   if (!isTRUE(slot$is_server)) {
     kindclass <- paste0("ksl-slot-", slot$kind)
     device_name <- if (!is.null(slot$device) && is.character(slot$device) && length(slot$device) == 1) slot$device else ""
-    cluster_disp <- ksl_cluster_display(slot$cluster)
+    cluster_disp <- if (ksl_cluster_exists(slot$cluster)) ksl_cluster_display(slot$cluster) else ""
     cc_infra <- ksl_cluster_color(slot$cluster)
     cluster_tag <- if (nzchar(cluster_disp) && !is.null(slot$cluster) &&
                        nzchar(slot$cluster) && slot$cluster != "unassigned")
@@ -332,7 +332,7 @@ ksl_render_slot <- function(slot, nodes, mode, rack_name = "") {
 
   subtitle <- ksl_slot_subtitle(node, mode)
   # Cluster badge: small colored label, NOT a slot background or border
-  cluster_disp <- ksl_cluster_display(slot$cluster)
+  cluster_disp <- if (ksl_cluster_exists(slot$cluster)) ksl_cluster_display(slot$cluster) else ""
   cc <- ksl_cluster_color(slot$cluster)
   cluster_badge <- if (nzchar(cluster_disp) && !is.null(slot$cluster) &&
                        nzchar(slot$cluster) && slot$cluster != "unassigned")

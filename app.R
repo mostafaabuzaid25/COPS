@@ -2013,8 +2013,19 @@ server <- function(input, output, session) {
         if (length(bp) >= 2) bmc_map[[trimws(bp[1])]] <- trimws(bp[2])
       }
     }
+    # Default BMC user from configured credentials
+    cfg <- ksl_load_clusters()
+    creds_file <- if (!is.null(cfg$ipmi) && !is.null(cfg$ipmi$creds_file)) cfg$ipmi$creds_file else "/etc/ksl-hpc/bmc_creds.json"
+    bmc_user_default <- if (file.exists(creds_file)) {
+      tryCatch({
+        c <- jsonlite::fromJSON(creds_file, simplifyVector = FALSE)
+        if (!is.null(c$username) && nzchar(c$username)) c$username else "root"
+      }, error = function(e) "root")
+    } else "root"
+
     lines <- readLines(racks_path, warn = FALSE)
-    exported <- character(0)
+    header <- "HOSTNAME,RACK,RU,HEIGHT,CLUSTER,HIGH-BW,LOW-BW,TYPE,BMC IP,BMC USER,lanplus,inband,username_fallback,password_fallback"
+    exported <- c(exported, header)
     for (line in lines) {
       trimmed <- trimws(line)
       if (startsWith(trimmed, "#") || !nzchar(trimmed) || startsWith(trimmed, "rack,")) next
@@ -2073,8 +2084,18 @@ server <- function(input, output, session) {
           ipmi_ip <- bmc_map[[low_bw]]
         }
       }
-      exported <- c(exported, sprintf("%s,%s,%s,%s,%s,%s,%s,%s,%s,",
-        device, rack, ru, height, cluster, high_bw, low_bw, dev_type, ipmi_ip))
+      # IPMI test badges (from a previous fetch)
+      if (!is.null(host_rec)) {
+        lanplus <- if (!is.null(host_rec$lanplus)) as.character(host_rec$lanplus) else "—"
+        inband  <- if (!is.null(host_rec$inband))  as.character(host_rec$inband)  else "—"
+        user_fb <- if (!is.null(host_rec$user_fb)) as.character(host_rec$user_fb) else "—"
+        pass_fb <- if (!is.null(host_rec$pass_fb)) as.character(host_rec$pass_fb) else "—"
+      } else {
+        lanplus <- inband <- user_fb <- pass_fb <- "—"
+      }
+      exported <- c(exported, sprintf("%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s",
+        device, rack, ru, height, cluster, high_bw, low_bw, dev_type, ipmi_ip, bmc_user_default,
+        lanplus, inband, user_fb, pass_fb))
     }
     paste(exported, collapse = "\n")
   })
@@ -2157,6 +2178,8 @@ server <- function(input, output, session) {
                        class = "btn btn-sm btn-default", icon = icon("list")),
           actionButton("cfg_inv_refresh", "Refresh",
                        class = "btn btn-sm btn-default", icon = icon("sync")),
+          actionButton("cfg_inv_fetch", "Fetch Missing Data",
+                       class = "btn btn-sm btn-primary", icon = icon("search")),
           div(class = "ksl-inv-pager",
             actionButton("cfg_inv_prev", "", icon = icon("chevron-left"),
                          class = "btn btn-xs btn-default"),
@@ -2170,7 +2193,7 @@ server <- function(input, output, session) {
         br(), br(),
         # Inventory field guide
         div(class = "ksl-inventory-headers",
-          "HOSTNAME | RACK | RU | HEIGHT | CLUSTER | HIGH-BW | LOW-BW | TYPE | BMC IP | BMC USER"),
+          "HOSTNAME | RACK | RU | HEIGHT | CLUSTER | HIGH-BW | LOW-BW | TYPE | BMC IP | BMC USER | [lanplus] | [Inband] | [User FB] | [Pass FB]"),
         br(),
         # Inventory table (rendered from racks.csv)
         uiOutput("cfg_inventory_table"),
@@ -2763,6 +2786,34 @@ server <- function(input, output, session) {
     layout_trigger()
     racks_path <- ksl_racks_path()
     if (!file.exists(racks_path)) return(NULL)
+
+    # Enrichment sources
+    hosts_path <- file.path(getwd(), "config", "node_hosts.json")
+    node_hosts <- list()
+    if (file.exists(hosts_path)) {
+      tryCatch({
+        node_hosts <- jsonlite::fromJSON(hosts_path, simplifyDataFrame = FALSE)
+      }, error = function(e) {})
+    }
+    bmc_path <- file.path(getwd(), "config", "bmc_map.txt")
+    bmc_map <- list()
+    if (file.exists(bmc_path)) {
+      for (bl in readLines(bmc_path, warn = FALSE)) {
+        bt <- trimws(bl)
+        if (!nzchar(bt) || startsWith(bt, "#")) next
+        bp <- strsplit(bt, ":")[[1]]
+        if (length(bp) >= 2) bmc_map[[trimws(bp[1])]] <- trimws(bp[2])
+      }
+    }
+    cfg <- ksl_load_clusters()
+    creds_file <- if (!is.null(cfg$ipmi) && !is.null(cfg$ipmi$creds_file)) cfg$ipmi$creds_file else "/etc/ksl-hpc/bmc_creds.json"
+    bmc_user <- if (file.exists(creds_file)) {
+      tryCatch({
+        c <- jsonlite::fromJSON(creds_file, simplifyVector = FALSE)
+        if (!is.null(c$username) && nzchar(c$username)) c$username else "root"
+      }, error = function(e) "root")
+    } else "root"
+
     lines <- readLines(racks_path, warn = FALSE)
     rows <- list()
     for (line in lines) {
@@ -2772,13 +2823,66 @@ server <- function(input, output, session) {
       fields <- strsplit(trimmed, ",")[[1]]
       fields <- trimws(fields)
       if (length(fields) < 3) next
+
+      device <- fields[3]
+      kind <- if (length(fields) >= 4) tolower(fields[4]) else "server"
+      cluster <- if (length(fields) >= 6) fields[6] else ""
+
+      # Map kind to display type
+      dev_type <- ""
+      if (kind == "headnode") dev_type <- "HEADNODE"
+      else if (kind == "switch" || kind == "network") dev_type <- "SWITCH"
+      else if (kind == "pdu") dev_type <- "PDU"
+      else if (kind == "storage") dev_type <- "RDS"
+      else if (kind == "infrastructure") dev_type <- "INFRA"
+      else if (kind == "server") {
+        if (grepl("gput|dgxt|aisct|aisciit|cradle", device, ignore.case = TRUE)) dev_type <- "GPU"
+        else if (grepl("smpt", device, ignore.case = TRUE)) dev_type <- "SMP"
+        else dev_type <- "CPU"
+      }
+
+      # Resolve high/low BW and IPMI IP
+      base_name <- device
+      if (grepl("t[0-9]", device)) {
+        base_name <- sub("t(?=[0-9])", "", device, perl = TRUE)
+      }
+      host_rec <- node_hosts[[base_name]]
+      if (is.null(host_rec)) host_rec <- node_hosts[[device]]
+      if (!is.null(host_rec)) {
+        high_bw <- if (!is.null(host_rec$high_bw)) as.character(host_rec$high_bw) else ""
+        low_bw  <- if (!is.null(host_rec$low_bw))  as.character(host_rec$low_bw)  else ""
+        ipmi_ip <- if (!is.null(host_rec$ipmi_ip)) as.character(host_rec$ipmi_ip) else ""
+      } else {
+        high_bw <- device
+        low_bw <- device
+        if (grepl("t[0-9]", device)) {
+          low_bw <- sub("t(?=[0-9])", "", device, perl = TRUE)
+        } else if (grepl("^(comp|smp|gpu|cgpu|aisc|aiscii)[0-9]", device)) {
+          high_bw <- sub("([a-z]+)([0-9])", "\\1t\\2", device, perl = TRUE)
+        }
+        ipmi_ip <- ""
+      }
+      if (!nzchar(ipmi_ip)) {
+        if (!is.null(bmc_map[[device]])) ipmi_ip <- bmc_map[[device]]
+        else if (!is.null(bmc_map[[low_bw]])) ipmi_ip <- bmc_map[[low_bw]]
+      }
+
       rows[[length(rows) + 1]] <- data.frame(
-        Device  = fields[3],
-        Rack    = if (length(fields) >= 1) fields[1] else "",
-        RU      = if (length(fields) >= 2) fields[2] else "",
+        Device  = device,
+        Rack    = fields[1],
+        RU      = fields[2],
         Height  = if (length(fields) >= 5) fields[5] else "1",
-        Kind    = if (length(fields) >= 4) fields[4] else "server",
-        Cluster = if (length(fields) >= 6) fields[6] else "",
+        Kind    = kind,
+        Cluster = cluster,
+        HighBW  = high_bw,
+        LowBW   = low_bw,
+        Type    = dev_type,
+        BMCIp   = ipmi_ip,
+        BMCUser = bmc_user,
+        Lanplus = if (!is.null(host_rec$lanplus)) as.character(host_rec$lanplus) else "—",
+        Inband  = if (!is.null(host_rec$inband))  as.character(host_rec$inband)  else "—",
+        UserFB  = if (!is.null(host_rec$user_fb)) as.character(host_rec$user_fb) else "—",
+        PassFB  = if (!is.null(host_rec$pass_fb)) as.character(host_rec$pass_fb) else "—",
         stringsAsFactors = FALSE, check.names = FALSE)
     }
     if (length(rows) == 0) return(NULL)
@@ -2824,6 +2928,15 @@ server <- function(input, output, session) {
       hgt   <- page_frame$Height[i]
       kind  <- page_frame$Kind[i]
       cl    <- page_frame$Cluster[i]
+      high  <- ksl_or_dash(page_frame$HighBW[i])
+      low   <- ksl_or_dash(page_frame$LowBW[i])
+      dtype <- ksl_or_dash(page_frame$Type[i])
+      bmcip <- ksl_or_dash(page_frame$BMCIp[i])
+      bmcuser <- ksl_or_dash(page_frame$BMCUser[i])
+      lp    <- ksl_or_dash(page_frame$Lanplus[i])
+      inb   <- ksl_or_dash(page_frame$Inband[i])
+      ufb   <- ksl_or_dash(page_frame$UserFB[i])
+      pfb   <- ksl_or_dash(page_frame$PassFB[i])
       # Cluster color swatch
       cl_disp <- ksl_cluster_display(cl)
       cl_color <- if (cl_disp %in% names(cluster_color_map))
@@ -2837,6 +2950,15 @@ server <- function(input, output, session) {
         tags$td(hgt),
         tags$td(toupper(kind)),
         tags$td(swatch, cl_disp),
+        tags$td(high),
+        tags$td(low),
+        tags$td(dtype),
+        tags$td(bmcip),
+        tags$td(bmcuser),
+        tags$td(lp),
+        tags$td(inb),
+        tags$td(ufb),
+        tags$td(pfb),
         tags$td(
           actionButton(paste0("inv_edit_", global_i), "Edit",
                        class = "btn btn-xs btn-default"),
@@ -2851,6 +2973,10 @@ server <- function(input, output, session) {
       tags$thead(tags$tr(
         tags$th("Hostname"), tags$th("Rack"), tags$th("RU"),
         tags$th("Height"), tags$th("Kind"), tags$th("Cluster"),
+        tags$th("High-BW"), tags$th("Low-BW"), tags$th("Type"),
+        tags$th("BMC IP"), tags$th("BMC User"),
+        tags$th("[lanplus]"), tags$th("[Inband]"),
+        tags$th("[User FB]"), tags$th("[Pass FB]"),
         tags$th("Actions")
       )),
       tags$tbody(body_rows)
@@ -2936,6 +3062,20 @@ server <- function(input, output, session) {
   observeEvent(input$cfg_inv_refresh, {
     inv_table_trigger(inv_table_trigger() + 1)
     showNotification("Inventory table refreshed", type = "message", duration = 2)
+  })
+
+  observeEvent(input$cfg_inv_fetch, {
+    if (!ksl_guard(authenticated, session_role, "admin", session)) return()
+    script <- file.path(getwd(), "bin", "ksl-fetch-missing")
+    if (!file.exists(script)) {
+      showNotification("Fetch script not found", type = "error", duration = 5)
+      return()
+    }
+    log <- file.path(getwd(), "config", "fetch_status.log")
+    system2("sh", c("-c", paste("nohup", "Rscript", shQuote(script), ">", shQuote(log), "2>&1 &")),
+            wait = FALSE)
+    showNotification("Fetch Missing Data started in the background; refresh the table when it completes.",
+                     type = "message", duration = 5)
   })
 
   # Page size selector
@@ -3587,6 +3727,12 @@ server <- function(input, output, session) {
                      value = ipmi$timeout_s, min = 1, width = "120px"),
         numericInput("cfg_ipmi_workers", "Parallel workers",
                      value = ipmi$max_workers, min = 1, max = 100, width = "120px"),
+        textInput("cfg_ipmi_high_format", "High-BW hostname format",
+                  value = if (!is.null(ipmi$high_format)) ipmi$high_format else "",
+                  placeholder = "e.g. compt%s", width = "200px"),
+        textInput("cfg_ipmi_low_format", "Low-BW hostname format",
+                  value = if (!is.null(ipmi$low_format)) ipmi$low_format else "",
+                  placeholder = "e.g. comp%s", width = "200px"),
         checkboxInput("cfg_ipmi_fallback", "Enable in-band fallback",
                       value = isTRUE(ipmi$fallback_inband))
       ),

@@ -1,39 +1,5 @@
 {
-  "clusters": [
-    {
-      "name": "smaster2",
-      "public_name": "Pioneer",
-      "head_node": "pioneer.case.edu",
-      "ssh_username": "mxa1026",
-      "slurm_partitions": [],
-      "color": "#2F6E8F",
-      "naming": {
-        "mode": "insert_t"
-      }
-    },
-    {
-      "name": "markov3",
-      "public_name": "Markov03",
-      "head_node": "class-login3.case.edu",
-      "ssh_username": "mxa1026",
-      "slurm_partitions": [],
-      "color": "#4A5160",
-      "naming": {
-        "mode": "insert_t"
-      }
-    },
-    {
-      "name": "markov2",
-      "public_name": "Markov03",
-      "head_node": "class-login3.case.edu",
-      "ssh_username": "mxa1026",
-      "slurm_partitions": [],
-      "color": "#4A5160",
-      "naming": {
-        "mode": "insert_t"
-      }
-    }
-  ],
+  "clusters": [],
   "ipmi": {
     "collector_host": "hpcmgmt1",
     "oob_execution_node": "hpcmgmt1",
