@@ -2214,34 +2214,16 @@ server <- function(input, output, session) {
                   placeholder = "e.g. root (set up passwordless SSH manually)", width = "240px"),
         div(class = "form-group",
           tags$label("Cluster color (indicator)"),
-          div(class = "ksl-color-picker",
-            tags$input(type = "color", id = "cfg_cluster_color",
-                       value = "#2F6E8F",
-                       style = "width:60px; height:30px; border:1px solid #333; border-radius:3px; cursor:pointer;"),
-            span(class = "ksl-muted", style = "margin-left:8px;",
-                 "Shown as a color dot next to the cluster name in the Slurm tab and as an indicator line on other tabs.")
-          )
+          div(class = "ksl-muted",
+              "Auto-assigned from a fixed palette when the cluster is saved.")
         ),
         div(class = "form-group",
           tags$label("Node naming convention"),
-          selectInput("cfg_cluster_naming", NULL,
-                      choices = c("Insert 't' before number (comp349 → compt349)" = "insert_t",
-                                  "Same name (no transformation)" = "same",
-                                  "Insert custom char before number" = "insert",
-                                  "Remove char before number" = "remove"),
-                      selected = "insert_t", width = "280px"),
-          conditionalPanel(
-            condition = "input.cfg_cluster_naming == 'insert'",
-            textInput("cfg_cluster_naming_insert", "Character to insert",
-                      value = "t", width = "60px"),
-            ns = NS(NULL)
-          ),
-          conditionalPanel(
-            condition = "input.cfg_cluster_naming == 'remove'",
-            textInput("cfg_cluster_naming_remove", "Character to remove",
-                      value = "t", width = "60px"),
-            ns = NS(NULL)
-          )
+          div(class = "ksl-muted", "e.g. comp[ t ][number] or comp[number][ t ]"),
+          textInput("cfg_cluster_naming_before", "Text before number",
+                    value = "t", width = "100px"),
+          textInput("cfg_cluster_naming_after", "Text after number",
+                    value = "", width = "100px")
         ),
         div(class = "ksl-muted",
             "Enter a Slurm head node hostname. The app will SSH to it and discover the cluster name via scontrol/sinfo. ",
@@ -2315,11 +2297,10 @@ server <- function(input, output, session) {
       head_node = head,
       ssh_username = ssh_user,
       slurm_partitions = list(),
-      color = as.character(trimws(input$cfg_cluster_color)),
+      color = ksl_cluster_color(name, cfg),
       naming = list(
-        mode = input$cfg_cluster_naming,
-        insert = if (input$cfg_cluster_naming == "insert") trimws(input$cfg_cluster_naming_insert) else NULL,
-        remove = if (input$cfg_cluster_naming == "remove") trimws(input$cfg_cluster_naming_remove) else NULL
+        before = as.character(trimws(input$cfg_cluster_naming_before)),
+        after = as.character(trimws(input$cfg_cluster_naming_after))
       )
     )))
     ksl_save_clusters(cfg)
@@ -2358,23 +2339,22 @@ server <- function(input, output, session) {
               div(class = "form-group",
                 tags$label("Cluster color (indicator)"),
                 div(class = "ksl-color-picker",
-                  tags$input(type = "color", id = "cfg_edit_color",
-                             value = if (!is.null(cl$color) && is.character(cl$color) && length(cl$color) > 0 && nzchar(cl$color[1])) cl$color[1] else "#2F6E8F",
-                             style = "width:60px; height:30px; border:1px solid #333; border-radius:3px; cursor:pointer;"),
-                  span(class = "ksl-muted", style = "margin-left:8px;",
-                       "Cluster badge color shown on rack nodes, Slurm tab, and drawer.")
+                  tags$span(style = paste0("display:inline-block; width:24px; height:24px; background-color:",
+                                           if (!is.null(cl$color) && is.character(cl$color) && length(cl$color) > 0 && nzchar(cl$color[1])) cl$color[1] else "#2F6E8F",
+                                           "; border:1px solid #333; border-radius:3px; margin-right:8px;")),
+                  span(class = "ksl-muted", "Cluster badge color is auto-assigned.")
                 )
               ),
               div(class = "form-group",
                 tags$label("Node naming convention"),
-                selectInput("cfg_edit_naming", NULL,
-                            choices = c("Insert 't' before number (comp349 \u2192 compt349)" = "insert_t",
-                                        "Same name (no transformation)" = "same",
-                                        "Insert custom char before number" = "insert",
-                                        "Remove char before number" = "remove"),
-                            selected = if (!is.null(cl$naming) && !is.null(cl$naming$mode)) cl$naming$mode else "insert_t",
-                            width = "280px")
-              )
+                div(class = "ksl-muted", "e.g. comp[ t ][number] or comp[number][ t ]"),
+                textInput("cfg_edit_naming_before", "Text before number",
+                          value = if (!is.null(cl$naming) && !is.null(cl$naming$before)) cl$naming$before else if (!is.null(cl$naming) && !is.null(cl$naming$insert)) cl$naming$insert else if (!is.null(cl$naming) && identical(cl$naming$mode, "insert_t")) "t" else "",
+                          width = "100px"),
+                textInput("cfg_edit_naming_after", "Text after number",
+                          value = if (!is.null(cl$naming) && !is.null(cl$naming$after)) cl$naming$after else "",
+                          width = "100px")
+              ),
             ),
             footer = tagList(
               modalButton("Cancel"),
@@ -2393,7 +2373,6 @@ server <- function(input, output, session) {
     old_name <- session$userData$cfg_editing
     new_public <- trimws(input$cfg_edit_public)
     new_head <- tolower(trimws(input$cfg_edit_head))
-    new_color <- as.character(trimws(input$cfg_edit_color))
     new_ssh_user <- trimws(input$cfg_edit_ssh_user)
     if (!nzchar(new_public)) {
       showNotification("Display name is required", type = "error")
@@ -2409,11 +2388,10 @@ server <- function(input, output, session) {
         cfg$clusters[[i]]$public_name <- new_public
         cfg$clusters[[i]]$head_node <- new_head
         cfg$clusters[[i]]$ssh_username <- new_ssh_user
-        cfg$clusters[[i]]$color <- if (is.character(new_color) && length(new_color) > 0) new_color[1] else "#4A5160"
+        cfg$clusters[[i]]$color <- if (!is.null(cfg$clusters[[i]]$color) && is.character(cfg$clusters[[i]]$color) && length(cfg$clusters[[i]]$color) > 0 && nzchar(cfg$clusters[[i]]$color[1])) cfg$clusters[[i]]$color[1] else ksl_cluster_color(old_name, cfg)
         cfg$clusters[[i]]$naming <- list(
-          mode = input$cfg_edit_naming,
-          insert = if (input$cfg_edit_naming == "insert") trimws(input$cfg_cluster_naming_insert) else NULL,
-          remove = if (input$cfg_edit_naming == "remove") trimws(input$cfg_cluster_naming_remove) else NULL
+          before = as.character(trimws(input$cfg_edit_naming_before)),
+          after = as.character(trimws(input$cfg_edit_naming_after))
         )
         break
       }
@@ -2871,7 +2849,7 @@ server <- function(input, output, session) {
 
     tags$table(class = "table table-condensed ksl-inv-table",
       tags$thead(tags$tr(
-        tags$th("Device"), tags$th("Rack"), tags$th("RU"),
+        tags$th("Hostname"), tags$th("Rack"), tags$th("RU"),
         tags$th("Height"), tags$th("Kind"), tags$th("Cluster"),
         tags$th("Actions")
       )),
@@ -2886,10 +2864,6 @@ server <- function(input, output, session) {
   observeEvent(input$cfg_inv_add, {
     if (!ksl_guard(authenticated, session_role, "admin", session)) return()
     inv_edit_idx(NULL)
-    cfg <- ksl_load_clusters()
-    cluster_choices <- c("unassigned" = "unassigned",
-      setNames(sapply(cfg$clusters, function(c) c$name),
-               sapply(cfg$clusters, function(c) c$public_name)))
     showModal(modalDialog(
       title = "Add Inventory Entry",
       size = "m",
@@ -2909,10 +2883,7 @@ server <- function(input, output, session) {
       selectInput("inv_form_kind", "Kind",
         choices = c("server", "headnode", "switch", "pdu", "storage",
                     "network", "infrastructure"),
-        selected = "server"),
-      selectInput("inv_form_cluster", "Cluster",
-        choices = cluster_choices,
-        selected = "unassigned")
+        selected = "server")
     ))
   })
 
@@ -3008,7 +2979,7 @@ server <- function(input, output, session) {
     ru      <- input$inv_form_ru
     height  <- input$inv_form_height
     kind    <- input$inv_form_kind
-    cluster <- input$inv_form_cluster
+    cluster <- ""
     if (!nzchar(device)) {
       showNotification("Device name is required", type = "error")
       return()
@@ -3111,13 +3082,8 @@ server <- function(input, output, session) {
         ru_val   <- frame$RU[idx]
         hgt_val  <- frame$Height[idx]
         kind_val <- frame$Kind[idx]
-        cl_val   <- frame$Cluster[idx]
         observeEvent(input[[paste0("inv_edit_", idx)]], {
           inv_edit_idx(dev_name)
-          cfg <- ksl_load_clusters()
-          cluster_choices <- c("unassigned" = "unassigned",
-            setNames(sapply(cfg$clusters, function(c) c$name),
-                     sapply(cfg$clusters, function(c) c$public_name)))
           showModal(modalDialog(
             title = sprintf("Edit %s", dev_name),
             size = "m",
@@ -3133,10 +3099,7 @@ server <- function(input, output, session) {
             selectInput("inv_form_kind", "Kind",
               choices = c("server", "headnode", "switch", "pdu", "storage",
                           "network", "infrastructure"),
-              selected = kind_val),
-            selectInput("inv_form_cluster", "Cluster",
-              choices = cluster_choices,
-              selected = cl_val)
+              selected = kind_val)
           ))
         })
         observeEvent(input[[paste0("inv_del_", idx)]], {
