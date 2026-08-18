@@ -2024,7 +2024,7 @@ server <- function(input, output, session) {
     } else "root"
 
     lines <- readLines(racks_path, warn = FALSE)
-    header <- "HOSTNAME,RACK,RU,HEIGHT,CLUSTER,HIGH-BW,LOW-BW,TYPE,BMC IP,BMC USER,lanplus,inband,username_fallback,password_fallback"
+    header <- "HOSTNAME,RACK,RU,HEIGHT,CLUSTER,HIGH-BW,LOW-BW,TYPE,BMC IP,BMC USER,BMC Check"
     exported <- c(exported, header)
     for (line in lines) {
       trimmed <- trimws(line)
@@ -2084,18 +2084,12 @@ server <- function(input, output, session) {
           ipmi_ip <- bmc_map[[low_bw]]
         }
       }
-      # IPMI test badges (from a previous fetch)
-      if (!is.null(host_rec)) {
-        lanplus <- if (!is.null(host_rec$lanplus)) as.character(host_rec$lanplus) else "—"
-        inband  <- if (!is.null(host_rec$inband))  as.character(host_rec$inband)  else "—"
-        user_fb <- if (!is.null(host_rec$user_fb)) as.character(host_rec$user_fb) else "—"
-        pass_fb <- if (!is.null(host_rec$pass_fb)) as.character(host_rec$pass_fb) else "—"
-      } else {
-        lanplus <- inband <- user_fb <- pass_fb <- "—"
-      }
-      exported <- c(exported, sprintf("%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s",
-        device, rack, ru, height, cluster, high_bw, low_bw, dev_type, ipmi_ip, bmc_user_default,
-        lanplus, inband, user_fb, pass_fb))
+      # BMC user/check come from the fetch result, otherwise leave blank/fail
+      bmc_user <- if (!is.null(host_rec) && !is.null(host_rec$bmc_user)) as.character(host_rec$bmc_user) else ""
+      bmc_check <- if (!is.null(host_rec) && !is.null(host_rec$bmc_check)) as.character(host_rec$bmc_check) else ""
+      exported <- c(exported, sprintf("%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s",
+        device, rack, ru, height, cluster, high_bw, low_bw, dev_type, ipmi_ip, bmc_user,
+        bmc_check))
     }
     paste(exported, collapse = "\n")
   })
@@ -2193,7 +2187,7 @@ server <- function(input, output, session) {
         br(), br(),
         # Inventory field guide
         div(class = "ksl-inventory-headers",
-          "HOSTNAME | RACK | RU | HEIGHT | CLUSTER | HIGH-BW | LOW-BW | TYPE | BMC IP | BMC USER | [lanplus] | [Inband] | [User FB] | [Pass FB]"),
+          "HOSTNAME | RACK | RU | HEIGHT | CLUSTER | HIGH-BW | LOW-BW | TYPE | BMC IP | BMC USER | BMC Check"),
         br(),
         # Inventory table (rendered from racks.csv)
         uiOutput("cfg_inventory_table"),
@@ -2828,17 +2822,19 @@ server <- function(input, output, session) {
       kind <- if (length(fields) >= 4) tolower(fields[4]) else "server"
       cluster <- if (length(fields) >= 6) fields[6] else ""
 
-      # Map kind to display type
-      dev_type <- ""
-      if (kind == "headnode") dev_type <- "HEADNODE"
-      else if (kind == "switch" || kind == "network") dev_type <- "SWITCH"
-      else if (kind == "pdu") dev_type <- "PDU"
-      else if (kind == "storage") dev_type <- "RDS"
-      else if (kind == "infrastructure") dev_type <- "INFRA"
-      else if (kind == "server") {
-        if (grepl("gput|dgxt|aisct|aisciit|cradle", device, ignore.case = TRUE)) dev_type <- "GPU"
-        else if (grepl("smpt", device, ignore.case = TRUE)) dev_type <- "SMP"
-        else dev_type <- "CPU"
+      # Map kind to display type (prefer explicit type column in racks.csv)
+      dev_type <- if (length(fields) >= 9 && nzchar(fields[9])) toupper(fields[9]) else ""
+      if (!nzchar(dev_type)) {
+        if (kind == "headnode") dev_type <- "HEADNODE"
+        else if (kind == "switch" || kind == "network") dev_type <- "SWITCH"
+        else if (kind == "pdu") dev_type <- "PDU"
+        else if (kind == "storage") dev_type <- "RDS"
+        else if (kind == "infrastructure") dev_type <- "INFRA"
+        else if (kind == "server") {
+          if (grepl("gput|dgxt|aisct|aisciit|cradle", device, ignore.case = TRUE)) dev_type <- "GPU"
+          else if (grepl("smpt", device, ignore.case = TRUE)) dev_type <- "SMP"
+          else dev_type <- "CPU"
+        }
       }
 
       # Resolve high/low BW and IPMI IP
@@ -2867,22 +2863,22 @@ server <- function(input, output, session) {
         else if (!is.null(bmc_map[[low_bw]])) ipmi_ip <- bmc_map[[low_bw]]
       }
 
+      # BMC user/check comes from a fetch, or remains empty until fetched
+      bmc_user_rec <- if (!is.null(host_rec$bmc_user)) as.character(host_rec$bmc_user) else ""
+      bmc_check_rec <- if (!is.null(host_rec$bmc_check)) as.character(host_rec$bmc_check) else ""
+
       rows[[length(rows) + 1]] <- data.frame(
         Device  = device,
         Rack    = fields[1],
         RU      = fields[2],
         Height  = if (length(fields) >= 5) fields[5] else "1",
-        Kind    = kind,
         Cluster = cluster,
         HighBW  = high_bw,
         LowBW   = low_bw,
         Type    = dev_type,
         BMCIp   = ipmi_ip,
-        BMCUser = bmc_user,
-        Lanplus = if (!is.null(host_rec$lanplus)) as.character(host_rec$lanplus) else "—",
-        Inband  = if (!is.null(host_rec$inband))  as.character(host_rec$inband)  else "—",
-        UserFB  = if (!is.null(host_rec$user_fb)) as.character(host_rec$user_fb) else "—",
-        PassFB  = if (!is.null(host_rec$pass_fb)) as.character(host_rec$pass_fb) else "—",
+        BMCUser = bmc_user_rec,
+        BMCCheck = bmc_check_rec,
         stringsAsFactors = FALSE, check.names = FALSE)
     }
     if (length(rows) == 0) return(NULL)
@@ -2926,17 +2922,13 @@ server <- function(input, output, session) {
       rack  <- page_frame$Rack[i]
       ru    <- page_frame$RU[i]
       hgt   <- page_frame$Height[i]
-      kind  <- page_frame$Kind[i]
       cl    <- page_frame$Cluster[i]
       high  <- ksl_or_dash(page_frame$HighBW[i])
       low   <- ksl_or_dash(page_frame$LowBW[i])
       dtype <- ksl_or_dash(page_frame$Type[i])
       bmcip <- ksl_or_dash(page_frame$BMCIp[i])
       bmcuser <- ksl_or_dash(page_frame$BMCUser[i])
-      lp    <- ksl_or_dash(page_frame$Lanplus[i])
-      inb   <- ksl_or_dash(page_frame$Inband[i])
-      ufb   <- ksl_or_dash(page_frame$UserFB[i])
-      pfb   <- ksl_or_dash(page_frame$PassFB[i])
+      bmc_check <- ksl_or_dash(page_frame$BMCCheck[i])
       # Cluster color swatch
       cl_disp <- ksl_cluster_display(cl)
       cl_color <- if (cl_disp %in% names(cluster_color_map))
@@ -2948,17 +2940,13 @@ server <- function(input, output, session) {
         tags$td(rack),
         tags$td(ru),
         tags$td(hgt),
-        tags$td(toupper(kind)),
         tags$td(swatch, cl_disp),
         tags$td(high),
         tags$td(low),
         tags$td(dtype),
         tags$td(bmcip),
         tags$td(bmcuser),
-        tags$td(lp),
-        tags$td(inb),
-        tags$td(ufb),
-        tags$td(pfb),
+        tags$td(bmc_check),
         tags$td(
           actionButton(paste0("inv_edit_", global_i), "Edit",
                        class = "btn btn-xs btn-default"),
@@ -2972,11 +2960,9 @@ server <- function(input, output, session) {
     tags$table(class = "table table-condensed ksl-inv-table",
       tags$thead(tags$tr(
         tags$th("Hostname"), tags$th("Rack"), tags$th("RU"),
-        tags$th("Height"), tags$th("Kind"), tags$th("Cluster"),
+        tags$th("Height"), tags$th("Cluster"),
         tags$th("High-BW"), tags$th("Low-BW"), tags$th("Type"),
-        tags$th("BMC IP"), tags$th("BMC User"),
-        tags$th("[lanplus]"), tags$th("[Inband]"),
-        tags$th("[User FB]"), tags$th("[Pass FB]"),
+        tags$th("BMC IP"), tags$th("BMC User"), tags$th("BMC Check"),
         tags$th("Actions")
       )),
       tags$tbody(body_rows)
@@ -2999,17 +2985,16 @@ server <- function(input, output, session) {
         actionButton("inv_save", "Save", class = "btn btn-success")
       ),
       div(class = "ksl-muted",
-          "Enter the inventory row below. Fields: hostname, rack, RU, height, kind, cluster."),
+          "Enter the inventory row below. Fields: hostname, rack, RU, height, type."),
       br(),
       textInput("inv_form_device", "Device / Hostname", value = "",
                 placeholder = "e.g. compt349 or dgxt001"),
       textInput("inv_form_rack", "Rack", value = "", placeholder = "e.g. KH03"),
       numericInput("inv_form_ru", "RU (top unit)", value = 1, min = 1, max = 50),
       numericInput("inv_form_height", "Height (U)", value = 1, min = 1, max = 10),
-      selectInput("inv_form_kind", "Kind",
-        choices = c("server", "headnode", "switch", "pdu", "storage",
-                    "network", "infrastructure"),
-        selected = "server")
+      selectInput("inv_form_type", "Type",
+        choices = c("CPU", "GPU", "SMP", "HEADNODE", "SWITCH", "PDU", "RDS", "INFRA"),
+        selected = "CPU")
     ))
   })
 
@@ -3043,18 +3028,17 @@ server <- function(input, output, session) {
           "Edit all inventory rows below. This REPLACES the entire inventory."),
       br(),
       div(class = "ksl-inventory-headers",
-        "HOSTNAME | RACK | RU | HEIGHT | CLUSTER | HIGH-BW | LOW-BW | TYPE | BMC IP | BMC USER"),
+        "rack | ru | device | kind | height | cluster | high_bw | low_bw | type | bmc_ip | bmc_user | lanplus | inband | user_fb | pass_fb"),
       div(class = "ksl-inventory-example",
-        "compt349,KH03,24,1,PIONEER,compt349,comp349,GPU,192.168.177.228,root"),
+        "KH03,24,compt349,server,1,PIONEER,compt349,comp349,CPU,192.168.177.228,Root,—,—,—,—"),
       br(),
       div(class = "ksl-muted",
-          "Fields are comma-separated. rack and ru are required. ",
-          "height defaults to 1. cluster should match a configured cluster display name. ",
-          "type: server, network, infrastructure, storage, headnode."),
+          "Fields are comma-separated. rack, ru and device are required. ",
+          "All other fields may be left blank; use the Fetch Missing Data button to auto-fill."),
       br(),
       textAreaInput("inv_bulk_text", NULL,
         value = current_text, rows = 15, width = "100%",
-        placeholder = "compt349,KH03,24,1,PIONEER,compt349,comp349,GPU,192.168.177.228,root")
+        placeholder = "KH03,24,compt349,server,1,PIONEER,compt349,comp349,CPU,192.168.177.228,Root,—,—,—,—")
     ))
   })
 
@@ -3118,8 +3102,7 @@ server <- function(input, output, session) {
     rack    <- trimws(input$inv_form_rack)
     ru      <- input$inv_form_ru
     height  <- input$inv_form_height
-    kind    <- input$inv_form_kind
-    cluster <- ""
+    type    <- trimws(input$inv_form_type)
     if (!nzchar(device)) {
       showNotification("Device name is required", type = "error")
       return()
@@ -3132,42 +3115,82 @@ server <- function(input, output, session) {
       showNotification("RU must be >= 1", type = "error")
       return()
     }
+    if (!nzchar(type)) {
+      showNotification("Type is required", type = "error")
+      return()
+    }
     if (is.na(height) || height < 1) height <- 1
+
+    # Derive the internal kind from the display type
+    kind <- switch(tolower(type),
+      "headnode" = "headnode",
+      "switch" = "switch",
+      "pdu" = "pdu",
+      "rds" = "storage",
+      "infra" = "infrastructure",
+      "server")
+    if (is.null(kind)) kind <- "server"
+
     racks_path <- ksl_racks_path()
     lines <- if (file.exists(racks_path)) readLines(racks_path, warn = FALSE) else character(0)
-    header <- "rack,ru,device,kind,height,cluster"
+    header <- "rack,ru,device,kind,height,cluster,high_bw,low_bw,type,bmc_ip,bmc_user,lanplus,inband,user_fb,pass_fb"
     out <- header
     edit_idx <- inv_edit_idx()
+
+    # For edits, keep the existing extras from the row being overwritten
+    cluster <- ""
+    high_bw <- ""
+    low_bw  <- ""
+    bmc_ip  <- ""
+    bmc_user <- ""
+    lanplus <- "—"
+    inband  <- "—"
+    user_fb <- "—"
+    pass_fb <- "—"
+
     for (line in lines) {
       trimmed <- trimws(line)
       if (!nzchar(trimmed) || startsWith(trimmed, "#") ||
           startsWith(trimmed, "rack,")) next
+      fields <- strsplit(trimmed, ",")[[1]]
       # Skip the row being edited (overwrite)
-      if (!is.null(edit_idx)) {
-        fields <- strsplit(trimmed, ",")[[1]]
-        if (length(fields) >= 3 && trimws(fields[3]) == edit_idx) next
+      if (!is.null(edit_idx) && length(fields) >= 3 && trimws(fields[3]) == edit_idx) {
+        if (length(fields) >= 6) cluster  <- trimws(fields[6])
+        if (length(fields) >= 15) {
+          high_bw  <- trimws(fields[7])
+          low_bw   <- trimws(fields[8])
+          bmc_ip   <- trimws(fields[10])
+          bmc_user <- trimws(fields[11])
+          lanplus  <- trimws(fields[12])
+          inband   <- trimws(fields[13])
+          user_fb  <- trimws(fields[14])
+          pass_fb  <- trimws(fields[15])
+        }
+        next
       }
       out <- c(out, trimmed)
     }
     # Add the new/edited row
-    out <- c(out, sprintf("%s,%d,%s,%s,%d,%s",
-                          rack, as.integer(ru), device, kind,
-                          as.integer(height), cluster))
+    out <- c(out, paste(
+      c(rack, as.integer(ru), device, kind, as.integer(height), cluster,
+        high_bw, low_bw, type, bmc_ip, bmc_user, lanplus, inband, user_fb, pass_fb),
+      collapse = ","))
     writeLines(out, racks_path)
     layout_trigger(layout_trigger() + 1)
     inv_table_trigger(inv_table_trigger() + 1)
     removeModal()
-    showNotification(sprintf("Saved %s: %s U%d (%dU, %s)", device, rack, ru, height, kind),
+    showNotification(sprintf("Saved %s: %s U%d (%dU, %s)", device, rack, ru, height, type),
                      type = "message", duration = 3)
   })
 
   # Save from Bulk Edit modal (replace all)
   observeEvent(input$inv_bulk_save, {
     text <- input$inv_bulk_text
+    racks_path <- ksl_racks_path()
+    header <- "rack,ru,device,kind,height,cluster,high_bw,low_bw,type,bmc_ip,bmc_user,lanplus,inband,user_fb,pass_fb"
     if (is.null(text) || !nzchar(trimws(text))) {
       # Empty = clear inventory
-      racks_path <- ksl_racks_path()
-      writeLines("rack,ru,device,kind,height,cluster", racks_path)
+      writeLines(header, racks_path)
       layout_trigger(layout_trigger() + 1)
       inv_table_trigger(inv_table_trigger() + 1)
       removeModal()
@@ -3181,7 +3204,7 @@ server <- function(input, output, session) {
       showNotification("No valid rows found", type = "error")
       return()
     }
-    # Validate each line has at least 3 fields
+    # Validate each line has at least 3 fields; pad to 15 (or 6) for legacy rows
     errors <- character(0)
     valid <- character(0)
     for (i in seq_along(lines)) {
@@ -3191,16 +3214,15 @@ server <- function(input, output, session) {
         errors <- c(errors, sprintf("Line %d: need at least rack,ru,device (got %d fields)", i, length(fields)))
         next
       }
-      # Pad to 6 fields
-      while (length(fields) < 6) fields <- c(fields, "")
-      valid <- c(valid, paste(fields[1:6], collapse = ","))
+      # Pad to 15 fields for the new schema
+      while (length(fields) < 15) fields <- c(fields, "")
+      valid <- c(valid, paste(fields[1:15], collapse = ","))
     }
     if (length(errors) > 0) {
       showNotification(sprintf("%d error(s) found", length(errors)), type = "error")
       return()
     }
-    racks_path <- ksl_racks_path()
-    out <- c("rack,ru,device,kind,height,cluster", valid)
+    out <- c(header, valid)
     writeLines(out, racks_path)
     layout_trigger(layout_trigger() + 1)
     inv_table_trigger(inv_table_trigger() + 1)
@@ -3221,7 +3243,7 @@ server <- function(input, output, session) {
         rack_val <- frame$Rack[idx]
         ru_val   <- frame$RU[idx]
         hgt_val  <- frame$Height[idx]
-        kind_val <- frame$Kind[idx]
+        type_val <- frame$Type[idx]
         observeEvent(input[[paste0("inv_edit_", idx)]], {
           inv_edit_idx(dev_name)
           showModal(modalDialog(
@@ -3236,10 +3258,9 @@ server <- function(input, output, session) {
             textInput("inv_form_rack", "Rack", value = rack_val),
             numericInput("inv_form_ru", "RU (top unit)", value = as.integer(ru_val), min = 1, max = 50),
             numericInput("inv_form_height", "Height (U)", value = as.integer(hgt_val), min = 1, max = 10),
-            selectInput("inv_form_kind", "Kind",
-              choices = c("server", "headnode", "switch", "pdu", "storage",
-                          "network", "infrastructure"),
-              selected = kind_val)
+            selectInput("inv_form_type", "Type",
+              choices = c("CPU", "GPU", "SMP", "HEADNODE", "SWITCH", "PDU", "RDS", "INFRA"),
+              selected = type_val)
           ))
         })
         observeEvent(input[[paste0("inv_del_", idx)]], {
@@ -3751,6 +3772,8 @@ server <- function(input, output, session) {
     cfg$ipmi$interface <- trimws(input$cfg_ipmi_interface)
     cfg$ipmi$timeout_s <- as.integer(input$cfg_ipmi_timeout)
     cfg$ipmi$max_workers <- as.integer(input$cfg_ipmi_workers)
+    cfg$ipmi$high_format <- trimws(input$cfg_ipmi_high_format)
+    cfg$ipmi$low_format  <- trimws(input$cfg_ipmi_low_format)
     cfg$ipmi$fallback_inband <- isTRUE(input$cfg_ipmi_fallback)
     # Write credentials to the credential file (never to clusters.json)
     ipmi_user <- trimws(input$cfg_ipmi_user)
