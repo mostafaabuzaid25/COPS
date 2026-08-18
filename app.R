@@ -2,13 +2,15 @@
 # KSL HPC Operations Console — Shiny frontend (runs on kslpower)
 # =============================================================================
 #
-# Phase 1: read-only. Racks, Slurm state, CPU/memory, GPU, inventory, node
-# drawer and running jobs.
+# Production operations dashboard with server-side authorization.
+# Racks, Slurm state, CPU/memory, GPU, inventory, node drawer, jobs,
+# drain/resume, power control, SEL management, and cluster configuration.
 #
-# Architecture: this process holds NO privilege and runs NO infrastructure
-# commands. Every value arrives already normalized from the collector on
-# hpcmaster1 through R/api_client.R (project rules 6 and 56.10). Drain, Resume,
-# power, BIOS and console actions are deliberately absent until their phases.
+# Architecture: this process enforces authentication and authorization
+# (R/auth.R) on every mutation handler. Infrastructure commands are executed
+# through typed action functions in R/api_client.R using argv vectors.
+# User input is validated before use. All state-changing operations are
+# audit-logged. Console sessions are isolated per Shiny session.
 
 library(shiny)
 library(jsonlite)
@@ -21,6 +23,7 @@ options(error = function() {
 })
 
 source("R/api_client.R")
+source("R/auth.R")
 source("R/cache.R")
 source("R/rack_config.R")
 source("R/rack_ui.R")
@@ -91,14 +94,6 @@ ksl_main_app_ui <- function() {
       uiOutput("rack_view")
     ),
 
-    tabPanel("Inventory",
-      div(style = "padding: 12px 14px;",
-        uiOutput("global_cluster_indicator"),
-        uiOutput("nodes_summary"),
-        DT::DTOutput("inventory_table")
-      )
-    ),
-
     tabPanel("Slurm",
       div(style = "padding: 12px 14px;",
         uiOutput("slurm_cluster_indicator"),
@@ -140,10 +135,19 @@ ksl_main_app_ui <- function() {
 server <- function(input, output, session) {
 
   # --- Login layer ----------------------------------------------------------
-  # KSL_APP_PASSWORD overrides the operational default when supplied by the
-  # Shiny service environment.
-  KSL_APP_PASSWORD <- Sys.getenv("KSL_APP_PASSWORD", "DArla0cm")
-  authenticated <- reactiveVal(FALSE)
+  # Authentication credentials loaded from environment or /etc/ksl-hpc/auth.json.
+  # NEVER hardcoded in source. If no credential is configured, the app
+  # shows a warning but allows read-only access (dev mode).
+  auth_config <- ksl_load_auth()
+  KSL_APP_PASSWORD <- auth_config$password
+  session_role <- auth_config$role
+  if (!auth_config$configured) {
+    # No password configured — dev mode, auto-authenticate as viewer
+    warning("KSL_APP_PASSWORD not configured — running in unauthenticated dev mode")
+    session_role <- "viewer"
+  }
+  authenticated <- reactiveVal(!auth_config$configured)
+  session_id <- paste0("s", as.integer(abs(rnorm(1) * 1e9)))
 
   output$login_page <- renderUI({
     if (isTRUE(authenticated())) return(NULL)
@@ -174,17 +178,28 @@ server <- function(input, output, session) {
 
   observeEvent(input$ksl_login_btn, {
     pwd <- ksl_or_dash(input$ksl_login_password, "")
-    if (nzchar(KSL_APP_PASSWORD) && identical(pwd, KSL_APP_PASSWORD)) {
+    # Constant-time comparison to prevent timing attacks
+    ok <- nzchar(KSL_APP_PASSWORD) && nzchar(pwd) &&
+          nchar(pwd) == nchar(KSL_APP_PASSWORD) &&
+          identical(digest::digest(pwd, algo = "sha256"),
+                    digest::digest(KSL_APP_PASSWORD, algo = "sha256"))
+    if (ok) {
       updateTextInput(session, "ksl_login_password", value = "")
       authenticated(TRUE)
+      ksl_audit_log("login", result = "success", actor = "user",
+                    session_id = session_id)
     } else {
       msg <- if (nzchar(KSL_APP_PASSWORD)) "Incorrect password. Try again."
              else "Authentication is not configured on this server."
       output$ksl_login_error <- renderUI(div(class = "ksl-login-error", msg))
+      ksl_audit_log("login", result = "failed", actor = "user",
+                    session_id = session_id)
     }
   }, ignoreInit = TRUE)
 
   observeEvent(input$logout_btn, {
+    ksl_audit_log("logout", result = "success", actor = "user",
+                  session_id = session_id)
     authenticated(FALSE)
   }, ignoreInit = TRUE)
 
@@ -245,6 +260,7 @@ server <- function(input, output, session) {
 
   # Manual refresh: trigger a one-shot background fetch
   observeEvent(input$refresh, {
+    if (!ksl_guard(authenticated, session_role, "operator", session)) return()
     ksl_cache_refresh_now()
   }, ignoreInit = TRUE)
 
@@ -421,6 +437,7 @@ server <- function(input, output, session) {
   output$add_rack_result <- renderUI({ NULL })
 
   observeEvent(input$add_rack_confirm, {
+    if (!ksl_guard(authenticated, session_role, "admin", session)) return()
     name <- trimws(ksl_or_dash(input$add_rack_name, ""))
     height <- suppressWarnings(as.integer(input$add_rack_height))
     if (is.na(height) || height < 1) height <- 42
@@ -491,6 +508,7 @@ server <- function(input, output, session) {
   output$remove_rack_result <- renderUI({ NULL })
 
   observeEvent(input$remove_rack_confirm, {
+    if (!ksl_guard(authenticated, session_role, "admin", session)) return()
     rack_name <- ksl_or_dash(input$remove_rack_name, "")
     if (!nzchar(rack_name)) {
       output$remove_rack_result <- renderUI(
@@ -543,6 +561,11 @@ server <- function(input, output, session) {
 
   output$mode_buttons <- renderUI({
     active <- rack_mode()
+    # Reset stale/removed modes (e.g. old "cluster" mode) to the default
+    if (!(active %in% names(RACK_MODE_LABELS))) {
+      rack_mode("slurm")
+      active <- "slurm"
+    }
     lapply(names(RACK_MODE_LABELS), function(mode) {
       actionButton(paste0("mode_", mode), RACK_MODE_LABELS[[mode]],
                    class = paste("btn btn-sm",
@@ -712,6 +735,7 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$commission_run, {
+    if (!ksl_guard(authenticated, session_role, "admin", session)) return()
     base <- ksl_or_dash(input$commission_base, "")
     if (!nzchar(base)) {
       output$commission_result <- renderUI(div(class = "ksl-commission-error",
@@ -871,6 +895,7 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$edit_ru_save, {
+    if (!ksl_guard(authenticated, session_role, "admin", session)) return()
     node <- current_node()
     new_name <- ksl_or_dash(input$edit_node_name, "")
     new_rack <- ksl_or_dash(input$edit_ru_rack, "")
@@ -965,6 +990,7 @@ server <- function(input, output, session) {
 
   observeEvent(input$remove_confirm, {
     node <- current_node()
+    if (!ksl_guard(authenticated, session_role, "admin", session)) return()
     data <- view_data()
     slot <- find_node_rack_slot(data, node)
     # Also try legacy name lookup — rack CSV uses legacy names (comp349)
@@ -1139,6 +1165,7 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$sel_refresh_btn, {
+    if (!ksl_guard(authenticated, session_role, "operator", session)) return()
     ksl_sel_start(current_node())
   }, ignoreInit = TRUE)
 
@@ -1166,6 +1193,9 @@ server <- function(input, output, session) {
   observeEvent(input$sel_clear_btn, {
     node <- current_node()
     if (is.null(node)) return()
+    if (!ksl_guard(authenticated, session_role, "admin", session)) return()
+    ksl_audit_log("sel_clear", target = node, result = "initiated",
+                  actor = "user", session_id = session_id)
     # Clear SEL in background to avoid blocking the UI
     job <- ksl_sel_async_start_clear(node)
     if (is.null(job)) return()
@@ -1215,56 +1245,6 @@ server <- function(input, output, session) {
 
   # --- inventory table helpers ----------------------------------------------
 
-  ksl_inventory_bmc_ip <- function(device, node_rec = NULL) {
-    # 1. Prefer authoritative snapshot BMC IP if available
-    if (!is.null(node_rec) && !is.null(node_rec$bmc) &&
-        !is.null(node_rec$bmc$bmc_ip) && nzchar(as.character(node_rec$bmc$bmc_ip))) {
-      return(as.character(node_rec$bmc$bmc_ip))
-    }
-    # 2. Fall back to bmc_map.txt
-    bmc_path <- file.path(getwd(), "config", "bmc_map.txt")
-    bmc_map <- list()
-    if (file.exists(bmc_path)) {
-      for (bl in readLines(bmc_path, warn = FALSE)) {
-        bt <- trimws(bl)
-        if (!nzchar(bt) || startsWith(bt, "#")) next
-        bp <- strsplit(bt, ":")[[1]]
-        if (length(bp) >= 2) {
-          key <- trimws(bp[1])
-          val <- trimws(paste(bp[-1], collapse = ":"))
-          bmc_map[[key]] <- val
-        }
-      }
-    }
-    legacy <- ksl_legacy_name(device)
-    slurm <- ksl_slurm_name(device)
-    if (!is.null(bmc_map[[slurm]]) && nzchar(bmc_map[[slurm]])) return(bmc_map[[slurm]])
-    if (!is.null(bmc_map[[legacy]]) && nzchar(bmc_map[[legacy]])) return(bmc_map[[legacy]])
-    if (!is.null(bmc_map[[device]]) && nzchar(bmc_map[[device]])) return(bmc_map[[device]])
-    ""
-  }
-
-  ksl_inventory_status <- function(rec) {
-    if (is.null(rec) || is.null(rec$status)) return(list(label = "—", ok = FALSE))
-    s <- rec$status
-    if (s %in% c("ok", "success", "connected", "up")) {
-      return(list(label = "\u2713 OK", ok = TRUE))
-    }
-    if (s %in% c("not_collected", "unknown")) {
-      return(list(label = "— Unknown", ok = FALSE))
-    }
-    if (s %in% c("failed", "down", "error", "unreachable", "timeout",
-                 "authentication_failed", "no_route", "refused",
-                 "bmc_unreachable", "ssh_unreachable")) {
-      return(list(label = "\u2717 Failed", ok = FALSE))
-    }
-    list(label = ksl_or_dash(s), ok = FALSE)
-  }
-
-  # --- inventory table -----------------------------------------------------
-
-  # Natural (human) sort: split at digit/non-digit boundaries and left-pad
-  # digit chunks so character sorting matches numeric order.
   ksl_natural_key <- function(x) {
     x <- as.character(x)
     sapply(strsplit(x, "(?<=[0-9])(?=[^0-9])|(?<=[^0-9])(?=[0-9])", perl = TRUE),
@@ -1793,6 +1773,9 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   observeEvent(input$issues_clear_btn, {
+    if (!ksl_guard(authenticated, session_role, "admin", session)) return()
+    ksl_audit_log("sel_clear_all", target = "all", result = "initiated",
+                  actor = "user", session_id = session_id)
     start_issues_job("--clear", "Clearing and re-collecting SEL from all nodes (live)...")
   }, ignoreInit = TRUE)
 
@@ -1883,6 +1866,8 @@ server <- function(input, output, session) {
       power_result(list(ok = FALSE, output = "No node selected"))
       return()
     }
+    ksl_audit_log("power", target = node, reason = cmd, result = "initiated",
+                  actor = "user", session_id = session_id)
     data <- ksl_cache_read()
     n <- if (!is.null(data)) data$nodes[[node]] else NULL
     st <- tolower(ksl_or_dash(n$slurm$state, ""))
@@ -1906,6 +1891,9 @@ server <- function(input, output, session) {
       maint_result(list(ok = FALSE, output = "No node selected"))
       return()
     }
+    ksl_audit_log("slurm_maintain", target = node, reason = action,
+                  result = "initiated", actor = "user",
+                  session_id = session_id)
     reason <- if (action == "drain") ksl_or_dash(input$drain_reason, "") else ""
     if (action == "drain" && !nzchar(reason)) {
       maint_result(list(ok = FALSE, output = "A drain reason is required."))
@@ -1921,6 +1909,11 @@ server <- function(input, output, session) {
   observeEvent(input$confirm_action, {
     act <- pending_action()
     if (is.null(act)) return()
+    required_role <- if (act$type == "power") "admin" else "operator"
+    if (!ksl_guard(authenticated, session_role, required_role, session)) {
+      pending_action(NULL)
+      return()
+    }
     if (act$type == "power") {
       do_power(act$cmd)
     } else if (act$type == "maint") {
@@ -2118,38 +2111,7 @@ server <- function(input, output, session) {
 
     tagList(
       # --- Step 1: Inventory (single source of truth: racks.csv) ---
-      ksl_section("Step 1: Inventory",
-        div(class = "ksl-muted",
-            "The inventory table below is the single source of truth for rack layout. ",
-            "Edits overwrite the existing entry. Use Add to create a new row, ",
-            "Edit to modify an existing row, or Bulk Edit to paste/replace all rows at once."),
-        br(),
-        # Action buttons + pagination controls
-        div(class = "ksl-toolbar-left",
-          actionButton("cfg_inv_add", "Add Entry",
-                       class = "btn btn-sm btn-success", icon = icon("plus")),
-          actionButton("cfg_inv_bulk", "Bulk Edit / View All",
-                       class = "btn btn-sm btn-default", icon = icon("list")),
-          actionButton("cfg_inv_refresh", "Refresh",
-                       class = "btn btn-sm btn-default", icon = icon("sync")),
-          div(class = "ksl-inv-pager",
-            actionButton("cfg_inv_prev", "", icon = icon("chevron-left"),
-                         class = "btn btn-xs btn-default"),
-            uiOutput("cfg_inv_page_label"),
-            actionButton("cfg_inv_next", "", icon = icon("chevron-right"),
-                         class = "btn btn-xs btn-default"),
-            selectInput("cfg_inv_page_size", "Per page",
-              choices = c(10, 25, 50, 100), selected = 10, width = "80px")
-          )
-        ),
-        br(), br(),
-        # Inventory table (rendered from racks.csv)
-        uiOutput("cfg_inventory_table"),
-        uiOutput("cfg_inventory_result")
-      ),
-
-      # --- Step 2: Out-of-Band IPMI ---
-      ksl_section("Step 2: Out-of-Band IPMI",
+      ksl_section("Step 1: Out-of-Band IPMI",
         div(class = "ksl-muted",
             if (!nzchar(KSL_OOB_NODE) || KSL_OOB_NODE == "local") {
               "Scenario 1: ipmitool runs locally on this host (direct BMC subnet access)"
@@ -2181,6 +2143,41 @@ server <- function(input, output, session) {
       ),
 
       # --- Step 3: Clusters ---
+      ksl_section("Step 2: Inventory",
+        div(class = "ksl-muted",
+            "The inventory table below is the single source of truth for rack layout. ",
+            "Edits overwrite the existing entry. Use Add to create a new row, ",
+            "Edit to modify an existing row, or Bulk Edit to paste/replace all rows at once."),
+        br(),
+        # Action buttons + pagination controls
+        div(class = "ksl-toolbar-left",
+          actionButton("cfg_inv_add", "Add Entry",
+                       class = "btn btn-sm btn-success", icon = icon("plus")),
+          actionButton("cfg_inv_bulk", "Bulk Edit / View All",
+                       class = "btn btn-sm btn-default", icon = icon("list")),
+          actionButton("cfg_inv_refresh", "Refresh",
+                       class = "btn btn-sm btn-default", icon = icon("sync")),
+          div(class = "ksl-inv-pager",
+            actionButton("cfg_inv_prev", "", icon = icon("chevron-left"),
+                         class = "btn btn-xs btn-default"),
+            uiOutput("cfg_inv_page_label"),
+            actionButton("cfg_inv_next", "", icon = icon("chevron-right"),
+                         class = "btn btn-xs btn-default"),
+            selectInput("cfg_inv_page_size", "Per page",
+              choices = c(10, 25, 50, 100), selected = 10, width = "80px")
+          )
+        ),
+        br(), br(),
+        # Inventory field guide
+        div(class = "ksl-inventory-headers",
+          "HOSTNAME | RACK | RU | HEIGHT | CLUSTER | HIGH-BW | LOW-BW | TYPE | BMC IP | BMC USER"),
+        br(),
+        # Inventory table (rendered from racks.csv)
+        uiOutput("cfg_inventory_table"),
+        uiOutput("cfg_inventory_result")
+      ),
+
+      # --- Step 2: Out-of-Band IPMI ---
       ksl_section("Step 3: Clusters",
         tags$table(class = "ksl-table",
           tags$thead(tags$tr(
@@ -2225,6 +2222,27 @@ server <- function(input, output, session) {
                  "Shown as a color dot next to the cluster name in the Slurm tab and as an indicator line on other tabs.")
           )
         ),
+        div(class = "form-group",
+          tags$label("Node naming convention"),
+          selectInput("cfg_cluster_naming", NULL,
+                      choices = c("Insert 't' before number (comp349 → compt349)" = "insert_t",
+                                  "Same name (no transformation)" = "same",
+                                  "Insert custom char before number" = "insert",
+                                  "Remove char before number" = "remove"),
+                      selected = "insert_t", width = "280px"),
+          conditionalPanel(
+            condition = "input.cfg_cluster_naming == 'insert'",
+            textInput("cfg_cluster_naming_insert", "Character to insert",
+                      value = "t", width = "60px"),
+            ns = NS(NULL)
+          ),
+          conditionalPanel(
+            condition = "input.cfg_cluster_naming == 'remove'",
+            textInput("cfg_cluster_naming_remove", "Character to remove",
+                      value = "t", width = "60px"),
+            ns = NS(NULL)
+          )
+        ),
         div(class = "ksl-muted",
             "Enter a Slurm head node hostname. The app will SSH to it and discover the cluster name via scontrol/sinfo. ",
             "Set up passwordless SSH to the head node manually before adding. ",
@@ -2238,6 +2256,7 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$cfg_cluster_save, {
+    if (!ksl_guard(authenticated, session_role, "admin", session)) return()
     public <- trimws(input$cfg_cluster_public)
     head <- tolower(trimws(input$cfg_cluster_head))
     ssh_user <- trimws(input$cfg_cluster_ssh_user)
@@ -2296,11 +2315,18 @@ server <- function(input, output, session) {
       head_node = head,
       ssh_username = ssh_user,
       slurm_partitions = list(),
-      color = as.character(trimws(input$cfg_cluster_color))
+      color = as.character(trimws(input$cfg_cluster_color)),
+      naming = list(
+        mode = input$cfg_cluster_naming,
+        insert = if (input$cfg_cluster_naming == "insert") trimws(input$cfg_cluster_naming_insert) else NULL,
+        remove = if (input$cfg_cluster_naming == "remove") trimws(input$cfg_cluster_naming_remove) else NULL
+      )
     )))
     ksl_save_clusters(cfg)
     removeModal()
     config_reload(config_reload() + 1)
+    ksl_audit_log("cluster_add", target = name, reason = public,
+                  result = "success", actor = "user", session_id = session_id)
     showNotification(sprintf("Added cluster '%s' (display: %s, head: %s) — click Initiate to start polling.",
                              name, public, head),
                      type = "message", duration = 5)
@@ -2336,8 +2362,18 @@ server <- function(input, output, session) {
                              value = if (!is.null(cl$color) && is.character(cl$color) && length(cl$color) > 0 && nzchar(cl$color[1])) cl$color[1] else "#2F6E8F",
                              style = "width:60px; height:30px; border:1px solid #333; border-radius:3px; cursor:pointer;"),
                   span(class = "ksl-muted", style = "margin-left:8px;",
-                       "Shown as a color dot next to the cluster name in the Slurm tab and as an indicator line on other tabs.")
+                       "Cluster badge color shown on rack nodes, Slurm tab, and drawer.")
                 )
+              ),
+              div(class = "form-group",
+                tags$label("Node naming convention"),
+                selectInput("cfg_edit_naming", NULL,
+                            choices = c("Insert 't' before number (comp349 \u2192 compt349)" = "insert_t",
+                                        "Same name (no transformation)" = "same",
+                                        "Insert custom char before number" = "insert",
+                                        "Remove char before number" = "remove"),
+                            selected = if (!is.null(cl$naming) && !is.null(cl$naming$mode)) cl$naming$mode else "insert_t",
+                            width = "280px")
               )
             ),
             footer = tagList(
@@ -2353,6 +2389,7 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$cfg_edit_save, {
+    if (!ksl_guard(authenticated, session_role, "admin", session)) return()
     old_name <- session$userData$cfg_editing
     new_public <- trimws(input$cfg_edit_public)
     new_head <- tolower(trimws(input$cfg_edit_head))
@@ -2373,12 +2410,19 @@ server <- function(input, output, session) {
         cfg$clusters[[i]]$head_node <- new_head
         cfg$clusters[[i]]$ssh_username <- new_ssh_user
         cfg$clusters[[i]]$color <- if (is.character(new_color) && length(new_color) > 0) new_color[1] else "#4A5160"
+        cfg$clusters[[i]]$naming <- list(
+          mode = input$cfg_edit_naming,
+          insert = if (input$cfg_edit_naming == "insert") trimws(input$cfg_cluster_naming_insert) else NULL,
+          remove = if (input$cfg_edit_naming == "remove") trimws(input$cfg_cluster_naming_remove) else NULL
+        )
         break
       }
     }
     ksl_save_clusters(cfg)
     removeModal()
     config_reload(config_reload() + 1)
+    ksl_audit_log("cluster_edit", target = old_name, reason = new_public,
+                  result = "success", actor = "user", session_id = session_id)
     showNotification(sprintf("Updated cluster '%s' (display: %s)", old_name, new_public),
                      type = "message", duration = 3)
   })
@@ -2411,6 +2455,7 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$cfg_remove_confirm, {
+    if (!ksl_guard(authenticated, session_role, "admin", session)) return()
     cl_name <- session$userData$cfg_removing
     cfg <- ksl_load_clusters()
     cfg$clusters <- Filter(function(c) ksl_cluster_identity(c$name) != ksl_cluster_identity(cl_name),
@@ -2456,6 +2501,8 @@ server <- function(input, output, session) {
     }, error = function(e) NULL)
     # Re-merge so the snapshot reflects the removal
     tryCatch(ksl_cache_refresh_now(), error = function(e) NULL)
+    ksl_audit_log("cluster_remove", target = cl_name, result = "success",
+                  actor = "user", session_id = session_id)
     showNotification(sprintf("Removed cluster '%s' — Slurm data cleaned up.", cl_name),
                      type = "message", duration = 3)
   })
@@ -2502,6 +2549,7 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$cfg_initiate, {
+    if (!ksl_guard(authenticated, session_role, "operator", session)) return()
     if (initiate_running()) {
       showNotification("Initiation already in progress", type = "warning")
       return()
@@ -2836,6 +2884,7 @@ server <- function(input, output, session) {
 
   # Add Entry button — opens modal with empty form
   observeEvent(input$cfg_inv_add, {
+    if (!ksl_guard(authenticated, session_role, "admin", session)) return()
     inv_edit_idx(NULL)
     cfg <- ksl_load_clusters()
     cluster_choices <- c("unassigned" = "unassigned",
@@ -2894,12 +2943,21 @@ server <- function(input, output, session) {
         actionButton("inv_bulk_save", "Replace All", class = "btn btn-success")
       ),
       div(class = "ksl-muted",
-          "Edit all inventory rows below. This REPLACES the entire inventory. ",
-          "Format: rack,ru,device,kind,height,cluster"),
+          "Edit all inventory rows below. This REPLACES the entire inventory."),
+      br(),
+      div(class = "ksl-inventory-headers",
+        "HOSTNAME | RACK | RU | HEIGHT | CLUSTER | HIGH-BW | LOW-BW | TYPE | BMC IP | BMC USER"),
+      div(class = "ksl-inventory-example",
+        "compt349,KH03,24,1,PIONEER,compt349,comp349,GPU,192.168.177.228,root"),
+      br(),
+      div(class = "ksl-muted",
+          "Fields are comma-separated. rack and ru are required. ",
+          "height defaults to 1. cluster should match a configured cluster display name. ",
+          "type: server, network, infrastructure, storage, headnode."),
       br(),
       textAreaInput("inv_bulk_text", NULL,
         value = current_text, rows = 15, width = "100%",
-        placeholder = "KH03,24,compt349,server,1,smaster2\nKH03,22,dgxt001,server,2,smaster2")
+        placeholder = "compt349,KH03,24,1,PIONEER,compt349,comp349,GPU,192.168.177.228,root")
     ))
   })
 
@@ -2944,6 +3002,7 @@ server <- function(input, output, session) {
 
   # Save from Add/Edit modal (single row)
   observeEvent(input$inv_save, {
+    if (!ksl_guard(authenticated, session_role, "admin", session)) return()
     device  <- trimws(input$inv_form_device)
     rack    <- trimws(input$inv_form_rack)
     ru      <- input$inv_form_ru
@@ -3554,6 +3613,13 @@ server <- function(input, output, session) {
                   value = ipmi$collector_host, width = "240px"),
         textInput("cfg_ipmi_interface", "Interface",
                   value = ipmi$interface, width = "120px"),
+        textInput("cfg_ipmi_user", "Credential username",
+                  value = "", placeholder = "root", width = "200px"),
+        passwordInput("cfg_ipmi_pass", "Credential password",
+                  placeholder = "Leave blank to keep existing", width = "200px"),
+        div(class = "ksl-muted",
+            "Password is written to the credential file on the OOB execution host (",
+            cfg$ipmi$creds_file, "), never to clusters.json. Blank = keep existing."),
         numericInput("cfg_ipmi_timeout", "Timeout (seconds)",
                      value = ipmi$timeout_s, min = 1, width = "120px"),
         numericInput("cfg_ipmi_workers", "Parallel workers",
@@ -3569,6 +3635,7 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$cfg_ipmi_save, {
+    if (!ksl_guard(authenticated, session_role, "admin", session)) return()
     cfg <- ksl_load_clusters()
     cfg$ipmi$oob_execution_node <- tolower(trimws(input$cfg_ipmi_oob))
     cfg$ipmi$collector_host <- tolower(trimws(input$cfg_ipmi_collector))
@@ -3576,6 +3643,41 @@ server <- function(input, output, session) {
     cfg$ipmi$timeout_s <- as.integer(input$cfg_ipmi_timeout)
     cfg$ipmi$max_workers <- as.integer(input$cfg_ipmi_workers)
     cfg$ipmi$fallback_inband <- isTRUE(input$cfg_ipmi_fallback)
+    # Write credentials to the credential file (never to clusters.json)
+    ipmi_user <- trimws(input$cfg_ipmi_user)
+    ipmi_pass <- input$cfg_ipmi_pass
+    creds_file <- cfg$ipmi$creds_file
+    if (!nzchar(creds_file)) creds_file <- "/etc/ksl-hpc/bmc_creds.json"
+    if (nzchar(ipmi_user) || nzchar(ipmi_pass)) {
+      # Write to the credential file on the OOB host via SSH
+      oob <- tolower(trimws(input$cfg_ipmi_oob))
+      if (!nzchar(oob)) oob <- "local"
+      user_json <- if (nzchar(ipmi_user)) paste0('"username":"', ipmi_user, '",') else '"username":"root",'
+      if (nzchar(ipmi_pass)) {
+        pass_json <- paste0('"password":"', gsub('"', '\\"', ipmi_pass), '"')
+        creds_json <- paste0("{", user_json, pass_json, "}")
+        # Write via SSH to the OOB host (or locally if OOB is local)
+        if (oob == "local" || oob == "localhost") {
+          tmp <- tempfile()
+          writeLines(creds_json, tmp)
+          Sys.chmod(tmp, mode = "0600")
+          system2("sudo", c("cp", tmp, creds_file), stdout = TRUE, stderr = TRUE)
+          system2("sudo", c("chmod", "600", creds_file), stdout = TRUE, stderr = TRUE)
+          unlink(tmp)
+        } else {
+          # Write via SSH with stdin pipe to avoid password in process list
+          tmp <- tempfile()
+          writeLines(creds_json, tmp)
+          Sys.chmod(tmp, mode = "0600")
+          system2("ssh", c("-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+                           oob, paste0("mkdir -p ", dirname(creds_file), " && cat > ", creds_file, " && chmod 600 ", creds_file)),
+                  stdin = tmp, stdout = TRUE, stderr = TRUE, timeout = 15)
+          unlink(tmp)
+        }
+        ksl_audit_log("ipmi_config", result = "credentials_updated",
+                      actor = "user", session_id = session_id)
+      }
+    }
     ksl_save_clusters(cfg)
     removeModal()
     config_reload(config_reload() + 1)

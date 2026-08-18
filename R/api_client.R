@@ -218,14 +218,16 @@ ksl_setup_passwordless_ssh <- function(host, username, password) {
             stdout = TRUE, stderr = TRUE)
   }
 
-  # Copy the SSH key to the remote host using sshpass
+  # Copy the SSH key to the remote host using sshpass.
+  # Use SSHPASS env var (-e) instead of -p to avoid password in process list.
   result <- tryCatch({
-    system2("sshpass", c("-p", password,
+    system2("sshpass", c("-e",
                          "ssh-copy-id",
                          "-o", "StrictHostKeyChecking=no",
                          "-o", "ConnectTimeout=10",
                          paste0(username, "@", host)),
-            stdout = TRUE, stderr = TRUE, timeout = 30)
+            stdout = TRUE, stderr = TRUE, timeout = 30,
+            env = c(SSHPASS = password))
     rc <- attr(result, "status")
     list(ok = is.null(rc) || identical(as.integer(rc), 0L),
          msg = paste(result, collapse = "\n"))
@@ -324,6 +326,65 @@ ksl_legacy_name <- function(node) {
   paste0(m[2], m[3])
 }
 
+#' Convert a name to Slurm form using a cluster's naming convention.
+#' @param node the name to convert
+#' @param naming the cluster's naming config (list with mode, insert, etc.)
+ksl_apply_naming <- function(node, naming) {
+  if (is.null(node) || !nzchar(node)) return(node)
+  if (is.null(naming) || !is.list(naming)) return(ksl_slurm_name(node))
+  mode <- naming$mode
+  if (is.null(mode) || mode == "insert_t") {
+    # Default: insert "t" before numeric suffix (Pioneer behavior)
+    return(ksl_slurm_name(node))
+  }
+  if (mode == "same") {
+    # Same name — no transformation
+    return(node)
+  }
+  if (mode == "insert" && !is.null(naming$insert)) {
+    # Insert a custom character before numeric suffix
+    m <- regmatches(node, regexec("^([a-zA-Z]+)([0-9].*)$", node, perl = TRUE))[[1]]
+    if (length(m) != 3) return(node)
+    prefix <- m[2]
+    if (grepl(paste0(naming$insert, "$"), prefix)) return(node)
+    paste0(prefix, naming$insert, m[3])
+  }
+  if (mode == "remove" && !is.null(naming$remove)) {
+    # Remove a character before numeric suffix
+    m <- regmatches(node, regexec(paste0("^([a-zA-Z]+)", naming$remove, "([0-9].*)$"), node, perl = TRUE))[[1]]
+    if (length(m) != 3) return(node)
+    paste0(m[2], m[3])
+  }
+  # Fallback to default
+  ksl_slurm_name(node)
+}
+
+#' Convert a Slurm name to legacy form using a cluster's naming convention.
+ksl_apply_naming_reverse <- function(node, naming) {
+  if (is.null(node) || !nzchar(node)) return(node)
+  if (is.null(naming) || !is.list(naming)) return(ksl_legacy_name(node))
+  mode <- naming$mode
+  if (is.null(mode) || mode == "insert_t") {
+    return(ksl_legacy_name(node))
+  }
+  if (mode == "same") {
+    return(node)
+  }
+  if (mode == "insert" && !is.null(naming$insert)) {
+    # Reverse of insert: remove the inserted char
+    m <- regmatches(node, regexec(paste0("^([a-zA-Z]+)", naming$insert, "([0-9].*)$"), node, perl = TRUE))[[1]]
+    if (length(m) != 3) return(node)
+    paste0(m[2], m[3])
+  }
+  if (mode == "remove" && !is.null(naming$remove)) {
+    # Reverse of remove: insert the char back
+    m <- regmatches(node, regexec("^([a-zA-Z]+)([0-9].*)$", node, perl = TRUE))[[1]]
+    if (length(m) != 3) return(node)
+    paste0(m[2], naming$remove, m[3])
+  }
+  ksl_legacy_name(node)
+}
+
 #' Compress a list of node names into ranges, e.g.
 #'   c("comp001","comp002",...,"comp022") -> "comp[001-22]"
 #'   c("gpu025","gpu026") -> "gpu[025-26]"
@@ -420,13 +481,21 @@ ksl_slurm_maintain <- function(node, action, reason = "") {
   slurm_node <- ksl_slurm_name(node)
 
   timeout <- KSL_CONFIG$ssh_timeout
+  # Validate drain reason — reject shell metacharacters
   if (action == "drain") {
-    # Escape double quotes in the reason so it is safe for the remote shell.
-    clean_reason <- gsub('"', '\\"', reason)
+    clean_reason <- ksl_valid_drain_reason(reason)
+    if (is.null(clean_reason)) {
+      return(list(ok = FALSE, output = "Invalid drain reason: contains forbidden characters"))
+    }
     if (!nzchar(clean_reason)) clean_reason <- "maintenance"
-    remote <- sprintf("scontrol update nodename=%s state=drain reason=\"%s\" 2>&1", shQuote(slurm_node), clean_reason)
+    # Build the remote command as a single string with shQuote for the reason.
+    # The node name is already validated by ksl_valid_node() above.
+    remote <- sprintf("scontrol update nodename=%s state=drain reason=%s",
+                      shQuote(slurm_node, type = "cmd"),
+                      shQuote(clean_reason, type = "cmd"))
   } else if (action == "resume") {
-    remote <- sprintf("scontrol update nodename=%s state=resume 2>&1", shQuote(slurm_node))
+    remote <- sprintf("scontrol update nodename=%s state=resume",
+                      shQuote(slurm_node, type = "cmd"))
   } else {
     return(list(ok = FALSE, output = "Invalid maintenance action"))
   }
@@ -436,8 +505,11 @@ ksl_slurm_maintain <- function(node, action, reason = "") {
                           host, remote),
                  stdout = TRUE, stderr = TRUE, wait = TRUE, timeout = timeout)
   text <- paste(raw, collapse = "\n")
-  ok <- !grepl("error|fail|invalid", text, ignore.case = TRUE) && nzchar(text)
-  list(ok = ok, output = text)
+  status <- attr(raw, "status")
+  exit_ok <- is.null(status) || identical(as.integer(status), 0L)
+  # Success requires exit code 0 AND no error text
+  ok <- exit_ok && !grepl("error|fail|invalid", text, ignore.case = TRUE)
+  list(ok = ok, output = text, exit_code = status)
 }
 
 ksl_ipmi_power <- function(node, cmd) {

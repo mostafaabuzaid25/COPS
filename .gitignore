@@ -1,3 +1,24 @@
 .Rhistory
 .RData
 *.Rproj.user
+
+# Runtime / generated files (not source of truth)
+config/node_hosts.json
+config/hosts.json
+
+# Credentials and secrets — NEVER commit
+*.secret
+*.creds
+.env
+.env.*
+config/*credential*
+config/*secret*
+
+# Runtime cache and temp files
+/var/cache/
+*.pid
+*.tmp
+*.lock
+
+# Generated reports
+*.pdf.tmp

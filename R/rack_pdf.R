@@ -69,7 +69,7 @@ ksl_pdf_build_slots <- function(csv_path) {
 
 # Draw the color legend at the bottom of the page, adapted to the mode
 ksl_pdf_draw_legend <- function(x, y, w, mode) {
-  discrete_modes <- c("slurm", "health", "cluster", "power_state")
+  discrete_modes <- c("slurm", "health", "power_state")
 
   if (mode %in% discrete_modes) {
     # Discrete state legend
@@ -79,7 +79,7 @@ ksl_pdf_draw_legend <- function(x, y, w, mode) {
                          OFF="#1a1d24", "SSH UNAVAILABLE"="#7A4A8A",
                          "BMC UNAVAILABLE"="#6A5A9A", "GPU DRIVER ERROR"="#A03A6A",
                          "HARDWARE ALERT"="#8E2020", STALE="#5A6070", UNKNOWN="#4A5160"),
-      cluster     = list(pioneer="#2F6E8F", markov="#A5741B", unknown="#4A5160"),
+
       power_state = list(ON="#2E7D4F", OFF="#1a1d24", UNKNOWN="#4A5160"),
       KSAL_PDF_SLURM_COLORS)
 
@@ -608,7 +608,7 @@ ksl_pdf_bw_draw_rack <- function(rack, x, y, w, h, nodes, mode) {
 
 # B/W legend — text only, no color swatches
 ksl_pdf_bw_draw_legend <- function(x, y, w, mode) {
-  discrete_modes <- c("slurm", "health", "cluster", "power_state")
+  discrete_modes <- c("slurm", "health", "power_state")
 
   if (mode %in% discrete_modes) {
     pal <- switch(mode,
@@ -617,7 +617,7 @@ ksl_pdf_bw_draw_legend <- function(x, y, w, mode) {
                          OFF="#1a1d24", "SSH UNAVAILABLE"="#7A4A8A",
                          "BMC UNAVAILABLE"="#6A5A9A", "GPU DRIVER ERROR"="#A03A6A",
                          "HARDWARE ALERT"="#8E2020", STALE="#5A6070", UNKNOWN="#4A5160"),
-      cluster     = list(pioneer="#2F6E8F", markov="#A5741B", unknown="#4A5160"),
+
       power_state = list(ON="#2E7D4F", OFF="#1a1d24", UNKNOWN="#4A5160"),
       KSAL_PDF_SLURM_COLORS)
     states <- names(pal)

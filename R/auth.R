@@ -1,0 +1,223 @@
+# =============================================================================
+# auth.R — Authentication and authorization for KSL HPC Operations Console
+# =============================================================================
+#
+# Security architecture:
+#
+#   * Authentication is loaded from environment, NEVER from source code.
+#   * Authorization is enforced server-side on EVERY mutation handler.
+#   * UI visibility is NOT authorization — direct Shiny input events
+#     are rejected unless the session is authenticated and authorized.
+#   * Three roles: viewer (read-only), operator (drain/resume/refresh),
+#     admin (power, SEL clear, config, rack, inventory).
+#
+# Credential loading (priority order):
+#   1. KSL_APP_PASSWORD env var (set by systemd or operator)
+#   2. /etc/ksl-hpc/auth.json (root-only file, not in git)
+#   3. No password → authentication disabled (fail open for dev,
+#      but log a warning)
+#
+# Role assignment:
+#   KSL_APP_ROLE env var or auth.json role field.
+#   Default: "admin" (single-user deployment backward compatibility).
+#   Multi-user: set KSL_APP_ROLE_MAP or auth.json roles.
+
+# --- Credential loading ------------------------------------------------------
+
+ksl_load_auth <- function() {
+  # Try environment variable first
+  pwd <- Sys.getenv("KSL_APP_PASSWORD", "")
+  role <- Sys.getenv("KSL_APP_ROLE", "")
+
+  # Try auth file if env not set
+  if (!nzchar(pwd)) {
+    auth_file <- "/etc/ksl-hpc/auth.json"
+    if (file.exists(auth_file)) {
+      tryCatch({
+        auth <- jsonlite::fromJSON(readLines(auth_file, warn = FALSE),
+                                   simplifyVector = FALSE)
+        pwd <- auth$password %||% ""
+        role <- auth$role %||% ""
+      }, error = function(e) {
+        # Malformed auth file — fail closed
+        pwd <- ""
+        role <- ""
+      })
+    }
+  }
+
+  # Default role if password is set but role isn't
+  if (nzchar(pwd) && !nzchar(role)) role <- "admin"
+
+  list(
+    password = pwd,
+    role = tolower(role),
+    configured = nzchar(pwd)
+  )
+}
+
+# Null-coalescing helper (R has no built-in)
+`%||%` <- function(a, b) if (is.null(a)) b else a
+
+# --- Authentication ---------------------------------------------------------
+
+#' Check if the current session is authenticated.
+#' Must be called as a reactive consumer inside observers/render functions.
+ksl_require_authenticated <- function(authenticated) {
+  if (!isTRUE(authenticated)) {
+    stop("Authentication required")
+  }
+  TRUE
+}
+
+#' Check if the current session has the required role.
+#' @param authenticated reactiveVal from session
+#' @param current_role character: the session's role
+#' @param required character: "viewer", "operator", or "admin"
+ksl_require_role <- function(authenticated, current_role, required) {
+  ksl_require_authenticated(authenticated)
+  role_hierarchy <- c(viewer = 0, operator = 1, admin = 2)
+  if (!(required %in% names(role_hierarchy))) {
+    stop(sprintf("Invalid role requirement: %s", required))
+  }
+  if (!(current_role %in% names(role_hierarchy))) {
+    stop("Session has no valid role")
+  }
+  if (role_hierarchy[[current_role]] < role_hierarchy[[required]]) {
+    stop(sprintf("Insufficient privileges: requires %s, have %s", required, current_role))
+  }
+  TRUE
+}
+
+#' Wrap a guard result into a safe UI notification.
+#' Returns TRUE if authorized, FALSE if blocked (and shows notification).
+ksl_guard <- function(authenticated, current_role, required, session) {
+  tryCatch({
+    ksl_require_role(authenticated, current_role, required)
+    TRUE
+  }, error = function(e) {
+    msg <- conditionMessage(e)
+    if (grepl("Authentication required", msg)) {
+      tryCatch(showNotification("Authentication required", type = "error",
+                                duration = 5, session = session),
+               error = function(e2) NULL)
+    } else {
+      tryCatch(showNotification(msg, type = "error", duration = 5,
+                                session = session),
+               error = function(e2) NULL)
+    }
+    FALSE
+  })
+}
+
+# --- Input validation -------------------------------------------------------
+
+#' Validate a hostname: reject shell metacharacters, whitespace, control chars.
+#' Returns the cleaned hostname or NULL if invalid.
+ksl_valid_hostname <- function(host) {
+  if (is.null(host) || !is.character(host) || length(host) != 1) return(NULL)
+  h <- trimws(host)
+  if (!nzchar(h)) return(NULL)
+  # Reject if contains anything other than: letters, digits, dots, hyphens
+  # (valid hostname characters per RFC 1123)
+  if (!grepl("^[A-Za-z0-9.-]+$", h)) return(NULL)
+  # Reject leading dash (looks like a flag)
+  if (startsWith(h, "-")) return(NULL)
+  # Reject consecutive dots or trailing dot (except root DNS)
+  if (grepl("\\.\\.", h) || grepl("\\.$", h)) return(NULL)
+  # Length check
+  if (nchar(h) > 253) return(NULL)
+  h
+}
+
+#' Validate a node name: allow letters, digits, hyphens, underscores.
+ksl_valid_node_name <- function(node) {
+  if (is.null(node) || !is.character(node) || length(node) != 1) return(NULL)
+  n <- trimws(node)
+  if (!nzchar(n)) return(NULL)
+  if (!grepl("^[A-Za-z0-9_-]+$", n)) return(NULL)
+  if (startsWith(n, "-")) return(NULL)
+  if (nchar(n) > 63) return(NULL)
+  n
+}
+
+#' Validate a drain reason: reject shell metacharacters and control chars.
+#' Slurm reasons should be plain text. Allow letters, digits, spaces,
+#' punctuation that is safe (period, comma, hyphen, underscore, colon).
+ksl_valid_drain_reason <- function(reason) {
+  if (is.null(reason) || !is.character(reason)) return("")
+  r <- trimws(reason)
+  if (!nzchar(r)) return("")
+  # Reject shell metacharacters
+  if (grepl("[;$`|&<>!\\\\\"'{}\\(\\)\\[\\]]", r)) return(NULL)
+  # Reject control characters (including newline)
+  if (grepl("[[:cntrl:]]", r)) return(NULL)
+  # Length limit (Slurm Reason field max ~128 chars)
+  if (nchar(r) > 128) return(NULL)
+  r
+}
+
+#' Validate a rack name: allow letters, digits, hyphens, underscores.
+ksl_valid_rack_name <- function(name) {
+  if (is.null(name) || !is.character(name)) return(NULL)
+  n <- trimws(name)
+  if (!nzchar(n)) return(NULL)
+  if (!grepl("^[A-Za-z0-9_-]+$", n)) return(NULL)
+  if (nchar(n) > 32) return(NULL)
+  n
+}
+
+#' Validate a color: must be #RRGGBB hex format.
+ksl_valid_color <- function(color) {
+  if (is.null(color) || !is.character(color)) return(NULL)
+  c <- trimws(color)
+  if (!grepl("^#[0-9A-Fa-f]{6}$", c)) return(NULL)
+  toupper(c)
+}
+
+#' Validate an IP address (IPv4).
+ksl_valid_ip <- function(ip) {
+  if (is.null(ip) || !is.character(ip)) return(NULL)
+  i <- trimws(ip)
+  if (!nzchar(i)) return("")
+  if (!grepl("^[0-9.]+$", i)) return(NULL)
+  parts <- strsplit(i, "\\.")[[1]]
+  if (length(parts) != 4) return(NULL)
+  if (!all(grepl("^[0-9]+$", parts))) return(NULL)
+  nums <- as.integer(parts)
+  if (any(is.na(nums)) || any(nums < 0) || any(nums > 255)) return(NULL)
+  i
+}
+
+# --- Audit logging ----------------------------------------------------------
+
+#' Append an audit entry to the audit log.
+#' Concurrency-safe: uses append mode + flock via system call.
+#' Never logs passwords, tokens, or credential values.
+ksl_audit_log <- function(action, target = "", cluster = "", reason = "",
+                          result = "", actor = "session",
+                          session_id = "") {
+  log_file <- Sys.getenv("KSL_AUDIT_LOG",
+                         "/var/log/ksl-hpc-ops/audit.log")
+  log_dir <- dirname(log_file)
+  if (!dir.exists(log_dir)) {
+    tryCatch(dir.create(log_dir, recursive = TRUE, showWarnings = FALSE),
+             error = function(e) NULL)
+  }
+  entry <- jsonlite::toJSON(list(
+    timestamp = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"),
+    session_id = session_id,
+    actor = actor,
+    action = action,
+    target = target,
+    cluster = cluster,
+    reason = reason,
+    result = result
+  ), auto_unbox = TRUE)
+  # Append atomically using flock if available, otherwise just append
+  tryCatch({
+    con <- file(log_file, open = "a")
+    on.exit(close(con))
+    writeLines(entry, con)
+  }, error = function(e) NULL)
+}

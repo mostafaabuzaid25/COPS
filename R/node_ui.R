@@ -870,11 +870,16 @@ ksl_node_header <- function(node) {
   loc <- if (is.null(loc_info$rack)) "unracked"
          else sprintf("%s / U%s", loc_info$rack, loc_info$rack_unit)
   cluster <- ksl_cluster_display(ksl_or_dash(node$cluster, ""))
+  cluster_color <- ksl_cluster_color(ksl_or_dash(node$cluster, ""))
   pw <- ksl_power_label(node)
+  cluster_badge <- if (nzchar(cluster))
+    span(class = "ksl-drawer-cluster-badge",
+         style = sprintf("color:%s;border-color:%s;", cluster_color, cluster_color),
+         cluster) else NULL
   div(class = "ksl-drawer-head",
     div(class = "ksl-drawer-title", node$node),
-    div(class = "ksl-drawer-sub", if (nzchar(cluster))
-        sprintf("%s \u00b7 %s", cluster, loc) else loc),
+    cluster_badge,
+    div(class = "ksl-drawer-sub", loc),
     div(class = "ksl-drawer-pills",
       ksl_pill(pw$text, pw$kind),
       ksl_pill(ksl_or_dash(node$health$state), ksl_status_kind(node$health$state)),
