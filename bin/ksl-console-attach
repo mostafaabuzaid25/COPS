@@ -1,7 +1,17 @@
 #!/bin/bash
-# Attach to the ksl-console tmux session (created by the Connect button).
-# If no session exists, show a message and wait for one to appear.
-SESSION="ksl-console"
+# Attach to a per-session console tmux session.
+# Each Shiny session gets its own isolated tmux session, preventing
+# cross-user access to console sessions.
+#
+# Usage: ksl-console-attach <session_id>
+# The session_id is generated server-side and is not user-controlled.
+
+SESSION_ID="${1:-}"
+if [ -z "$SESSION_ID" ]; then
+  echo "No session ID provided. Contact your administrator."
+  exit 1
+fi
+SESSION="ksl-console-${SESSION_ID}"
 while true; do
   if tmux has-session -t "$SESSION" 2>/dev/null; then
     exec tmux attach-session -t "$SESSION"

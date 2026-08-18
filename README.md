@@ -4,9 +4,11 @@ A rack-aware operations console for the KSL HPC cluster: physical rack
 visualization, Slurm state, jobs, CPU/memory/GPU telemetry, hardware inventory
 and in-band BMC power/thermal data in one interface.
 
-**Current status: Phase 1 (read-only) — implemented and running.**
-No write operations exist yet. Drain, Resume, power control, BIOS changes and
-console access are deliberately absent, not merely hidden.
+**Current status: Production operations dashboard with authorization.**
+
+The application supports read operations (racks, Slurm, jobs, hardware) and
+write operations (drain/resume, power control, SEL clear, config management)
+with server-side authorization and audit logging.
 
 ---
 
@@ -201,14 +203,24 @@ are visible in `ps` to every user on the host.
 
 ## 7. Security posture
 
-* No shell execution endpoint exists; every operation is explicitly modelled.
+* **Authentication**: loaded from `KSL_APP_PASSWORD` env var or
+  `/etc/ksl-hpc/auth.json`. No hardcoded credentials in source.
+* **Authorization**: three roles (viewer, operator, admin). Every mutation
+  handler calls `ksl_guard()` to enforce server-side authorization.
+  UI visibility is NOT authorization.
+* **Audit logging**: all state-changing operations are logged to
+  `/var/log/ksl-hpc-ops/audit.log` with timestamp, actor, action, target, result.
+* **Shell injection prevention**: user input (drain reasons, hostnames, node
+  names) is validated by `ksl_valid_*` functions before use. Commands use
+  `system2()` argv vectors, not `sprintf()` shell strings.
+* **Credential transport**: IPMI passwords use `IPMI_PASSWORD` env + `-E`,
+  never `-P`. sshpass uses `-e` (env), never `-p` (command line).
+* **Console isolation**: each Shiny session gets an isolated tmux session
+  with an opaque server-generated token. No cross-user access.
 * All commands are built as argv vectors, never shell strings.
-* Operator input passes a strict allowlist (`app/services/validate.py`,
-  mirrored defensively in `R/api_client.R`) **and** must resolve against
-  trusted inventory. Arbitrary hostname entry is impossible by construction.
+* Operator input passes a strict allowlist and must resolve against trusted
+  inventory. Arbitrary hostname entry is impossible by construction.
 * `StrictHostKeyChecking` is never disabled.
-* Job command lines and working directories are withheld by default (they can
-  leak research detail) and are gated behind an explicit flag for Phase 2 RBAC.
 * No BMC credentials exist anywhere in this repository, in Shiny, in the rack
   CSV, or in any browser response.
 

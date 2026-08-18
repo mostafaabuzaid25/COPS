@@ -92,7 +92,23 @@ interpreter, not only on kslpower's 3.12.
 
 ## Invariants to preserve
 
-* Shiny never runs infrastructure commands and never parses raw tool output.
+* **Authentication is enforced server-side** on every mutation handler.
+  UI visibility is NOT authorization. Every `observeEvent` that mutates state
+  calls `ksl_guard(authenticated, session_role, required_role, session)`.
+* **Authorization roles**: viewer (read-only), operator (refresh, drain/resume),
+  admin (power, SEL clear, config, rack, inventory).
+* **No hardcoded credentials** in source code. Authentication is loaded from
+  `KSL_APP_PASSWORD` env var or `/etc/ksl-hpc/auth.json` (root-only).
+* **Drain reasons are validated** — shell metacharacters are rejected by
+  `ksl_valid_drain_reason()` before being passed to `scontrol`.
+* **IPMI passwords** use `IPMI_PASSWORD` env + `-E`, never `-P` (visible in ps).
+* **sshpass** uses `-e` (env var), never `-p` (command line).
+* **Audit logging** records all state-changing operations to
+  `/var/log/ksl-hpc-ops/audit.log`. Never logs passwords or secrets.
+* **Console sessions** are isolated per Shiny session using opaque tokens.
+  No global shared tmux session.
+* Shiny runs infrastructure commands through typed action functions in
+  `R/api_client.R`, not by assembling shell strings.
 * Missing telemetry is `null` + status, never `0`. CPU nodes show `CPU NODE` for
   GPU metrics.
 * Every metric carries `value`/`status`/`source`/`collected_at`.

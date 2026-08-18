@@ -272,17 +272,14 @@ ksl_merge_local_racks <- function(data, local_layout) {
         if (loc$node_class == "gpu") data$nodes[[node_name]]$has_gpu <- TRUE
         if (loc$node_class == "cpu") data$nodes[[node_name]]$has_gpu <- FALSE
       }
-      # Apply cluster override if set
-      if (!is.null(loc$cluster) && nzchar(loc$cluster) &&
+      # Cluster priority: live polled Slurm cluster wins; the rack CSV
+      # cluster is only a static fallback for nodes without live data.
+      live_cluster <- data$nodes[[node_name]]$cluster
+      has_live <- !is.null(live_cluster) && is.character(live_cluster) &&
+                  length(live_cluster) > 0 && nzchar(live_cluster[1])
+      if (!has_live && !is.null(loc$cluster) && nzchar(loc$cluster) &&
           loc$cluster != "unassigned") {
         data$nodes[[node_name]]$cluster <- loc$cluster
-        # Also update the cluster mode so the rack view color coding
-        # reflects the operator-assigned cluster immediately.
-        if (!is.null(data$nodes[[node_name]]$modes) &&
-            !is.null(data$nodes[[node_name]]$modes$cluster)) {
-          data$nodes[[node_name]]$modes$cluster$value <- loc$cluster
-          data$nodes[[node_name]]$modes$cluster$label <- loc$cluster
-        }
       }
     } else {
       data$nodes[[node_name]]$location <- list(rack = NULL, rack_unit = NULL)

@@ -21,22 +21,11 @@ RACK_MODE_LABELS <- c(
   gpu          = "GPU",
   slurm        = "Slurm",
   health       = "Health",
-  power_state  = "Power State",
-  cluster      = "Cluster"
-)
-
-# Default cluster color palette — used as fallback when a cluster has no
-# user-configured color in clusters.json. Keyed by display name.
-KSL_CLUSTER_COLOURS_DEFAULT <- c(
-  PIONEER  = "#2F6E8F",
-  MARKOV02 = "#A5741B",
-  unknown  = "#4A5160"
+  power_state  = "Power State"
 )
 
 # Node type color palette — used for the left border bar on rack slots to
 # indicate the node type (gpu, cpu, headnode, storage, network, etc.).
-# This is distinct from cluster coloring, which is applied as a background
-# shade.
 KSL_TYPE_COLOURS <- c(
   gpu           = "#10b981",  # green — GPU compute
   cpu           = "#3b82f6",  # blue  — CPU compute
@@ -49,21 +38,14 @@ KSL_TYPE_COLOURS <- c(
   unknown       = "#4A5160"   # dark gray — unknown
 )
 
-#' Resolve a cluster name (internal or display) to its display name.
-#' Used by the cluster mode color coding so colors key on display names.
-ksl_cluster_mode_label <- function(label) {
-  if (is.null(label) || !nzchar(label)) return("unknown")
-  disp <- ksl_cluster_display(label)
-  if (nzchar(disp)) disp else label
-}
-
 #' Get the color for a cluster by its name (internal or display).
 #' Reads user-configured colors from clusters.json first, then falls back
 #' to the default palette, then to a hash-based color for unknown clusters.
 ksl_cluster_color <- function(cluster_name) {
   if (is.null(cluster_name) || !nzchar(cluster_name) || cluster_name == "unassigned")
-    return("transparent")
-  # Case-insensitive lookup in user-configured clusters.json
+    return("#6b7280")
+  # Case-insensitive lookup in user-configured clusters.json ONLY.
+  # No hardcoded palette. No hash fallback. Config is the single source.
   cfg <- KSL_CLUSTERS_CFG
   id <- tolower(cluster_name)
   if (!is.null(cfg$clusters)) {
@@ -75,20 +57,7 @@ ksl_cluster_color <- function(cluster_name) {
       }
     }
   }
-  # Fallback: default palette keyed by display name (case-insensitive)
-  disp <- ksl_cluster_mode_label(cluster_name)
-  if (!is.character(disp) || length(disp) == 0 || !nzchar(disp[1])) {
-    return("#4a5568")
-  }
-  disp <- disp[1]
-  disp_upper <- toupper(disp)
-  if (disp_upper %in% names(KSL_CLUSTER_COLOURS_DEFAULT)) {
-    return(KSL_CLUSTER_COLOURS_DEFAULT[[disp_upper]])
-  }
-  # Fallback: hash-based color for clusters not in the palette
-  idx <- (sum(utf8ToInt(disp)) %% 10) + 1
-  c("#4a9eff", "#f59e0b", "#10b981", "#ef4444", "#8b5cf6",
-    "#ec4899", "#06b6d4", "#84cc16", "#f97316", "#6366f1")[idx]
+  "#6b7280"
 }
 
 #' Get the color for a node type (gpu, cpu, headnode, storage, etc.).
@@ -212,18 +181,6 @@ ksl_slot_appearance <- function(mode_value, mode) {
     return(list(colour = colour, text = toupper(label), unavailable = (pst == "off"),
                 off = (pst == "off")))
   }
-  if (identical(mode, "cluster")) {
-    # Resolve to display name so colors key on display, not internal name
-    disp <- ksl_cluster_mode_label(label)
-    if (!is.character(disp) || length(disp) == 0) disp <- "unknown"
-    disp <- disp[1]
-    # Use ksl_cluster_color for case-insensitive config lookup
-    colour <- ksl_cluster_color(label)
-    if (colour == "transparent") colour <- "#4A5160"
-    return(list(colour = colour, text = if (nzchar(disp)) disp else "unknown",
-                unavailable = FALSE))
-  }
-
   value <- mode_value$value
   if (is.null(value) || !is.numeric(value)) {
     return(list(colour = "#343b48", text = if (nzchar(label)) label else "N/A",
@@ -330,8 +287,12 @@ ksl_render_slot <- function(slot, nodes, mode, rack_name = "") {
     kindclass <- paste0("ksl-slot-", slot$kind)
     device_name <- if (!is.null(slot$device) && is.character(slot$device) && length(slot$device) == 1) slot$device else ""
     cluster_disp <- ksl_cluster_display(slot$cluster)
-    cluster_tag <- if (nzchar(cluster_disp) && slot$cluster != "unassigned")
-      div(class = "ksl-slot-cluster", cluster_disp) else NULL
+    cc_infra <- ksl_cluster_color(slot$cluster)
+    cluster_tag <- if (nzchar(cluster_disp) && !is.null(slot$cluster) &&
+                       nzchar(slot$cluster) && slot$cluster != "unassigned")
+      span(class = "ksl-slot-badge",
+           style = sprintf("color:%s;border-color:%s;", cc_infra, cc_infra),
+           cluster_disp) else NULL
     # Left border (3px) = node TYPE; right border (4px) = CLUSTER
     type_colour <- ksl_type_color(slot$kind)
     # Cluster color is NOT applied to slot backgrounds — node-state colors
@@ -370,16 +331,16 @@ ksl_render_slot <- function(slot, nodes, mode, rack_name = "") {
   if (is.null(node))            classes <- c(classes, "ksl-slot-unknown")
 
   subtitle <- ksl_slot_subtitle(node, mode)
+  # Cluster badge: small colored label, NOT a slot background or border
   cluster_disp <- ksl_cluster_display(slot$cluster)
-  cluster_tag <- if (nzchar(cluster_disp) && slot$cluster != "unassigned")
-    div(class = "ksl-slot-cluster", cluster_disp) else NULL
-  # Left border (3px) = node TYPE; right border (4px) = CLUSTER
-  # Prefer the snapshot's detected type, fall back to the rack CSV kind.
+  cc <- ksl_cluster_color(slot$cluster)
+  cluster_badge <- if (nzchar(cluster_disp) && !is.null(slot$cluster) &&
+                       nzchar(slot$cluster) && slot$cluster != "unassigned")
+    span(class = "ksl-slot-badge",
+         style = sprintf("color:%s;border-color:%s;", cc, cc),
+         cluster_disp) else NULL
   node_type <- if (!is.null(node) && !is.null(node$type)) node$type else slot$kind
   type_colour <- ksl_type_color(node_type)
-  # Node-state color (look$colour) is independent from cluster color.
-  # Cluster identity is shown via the cluster tag text and the global
-  # cluster indicator line — NOT as a slot background shade or border.
   slot_style <- sprintf("%sbackground:%s;border-left:3px solid %s;",
                         style, look$colour, type_colour)
 
@@ -394,7 +355,7 @@ ksl_render_slot <- function(slot, nodes, mode, rack_name = "") {
       div(class = "ksl-slot-name", device_name),
       div(class = "ksl-slot-value", look$text),
       if (nzchar(subtitle)) div(class = "ksl-slot-sub", subtitle) else NULL,
-      cluster_tag
+      cluster_badge
     )
   )
 }
@@ -459,11 +420,10 @@ ksl_slot_tooltip <- function(device, node, mode_value) {
 #' Legend for the active mode. Explicitly names the metric being shown so
 #' inlet temperature is never confused with GPU temperature (rule 11).
 ksl_render_legend <- function(mode) {
-  if (mode %in% c("slurm", "health", "cluster", "power_state")) {
+  if (mode %in% c("slurm", "health", "power_state")) {
     pal <- switch(mode,
       slurm       = KSL_SLURM_COLOURS,
       health      = KSL_HEALTH_COLOURS,
-      cluster     = KSL_CLUSTER_COLOURS_DEFAULT,
       power_state = c(ON = "#2E7D4F", OFF = "#1a1d24", UNKNOWN = "#4A5160"),
       KSL_SLURM_COLOURS)
     items <- lapply(names(pal), function(state) {
@@ -482,6 +442,7 @@ ksl_render_legend <- function(mode) {
     gpu         = "Mean GPU utilization from nvidia-smi. CPU nodes show CPU NODE. Off nodes show OFF.",
     "")
   maxv <- KSL_SCALE_MAX[[mode]]
+  if (is.null(maxv) || length(maxv) != 1 || !is.numeric(maxv)) return(NULL)
   minv <- if (identical(mode, "temperature")) 18 else 0
   ticks <- seq(minv, maxv, length.out = 5)
   swatches <- lapply(ticks, function(v) {
