@@ -2196,7 +2196,9 @@ server <- function(input, output, session) {
         br(),
         # Inventory table (rendered from racks.csv)
         uiOutput("cfg_inventory_table"),
-        uiOutput("cfg_inventory_result")
+        uiOutput("cfg_inventory_result"),
+        br(),
+        uiOutput("cfg_fetch_progress")
       ),
 
       # --- Step 2: Out-of-Band IPMI ---
@@ -3073,8 +3075,74 @@ server <- function(input, output, session) {
     log <- file.path(getwd(), "config", "fetch_status.log")
     system2("sh", c("-c", paste("nohup", "Rscript", shQuote(script), ">", shQuote(log), "2>&1 &")),
             wait = FALSE)
-    showNotification("Fetch Missing Data started — testing one BMC at a time via SSH to hpcmgmt1. Refresh the table when it completes.",
+    showNotification("Fetch Missing Data started — testing one BMC at a time via SSH to hpcmgmt1.",
                      type = "message", duration = 5)
+  })
+
+  # Poll the fetch progress file written by ksl-fetch-missing
+  fetch_status <- reactivePoll(1000, session,
+    checkFunc = function() {
+      path <- file.path(getwd(), "config", "fetch_status.json")
+      if (file.exists(path)) as.integer(file.info(path)$mtime) else 0
+    },
+    valueFunc = function() {
+      path <- file.path(getwd(), "config", "fetch_status.json")
+      if (!file.exists(path)) return(NULL)
+      tryCatch(jsonlite::fromJSON(path, simplifyVector = FALSE), error = function(e) NULL)
+    })
+
+  output$cfg_fetch_progress <- renderUI({
+    status <- fetch_status()
+    log_path <- file.path(getwd(), "config", "fetch_status.log")
+    log_lines <- if (file.exists(log_path)) {
+      tryCatch({
+        all <- readLines(log_path, warn = FALSE)
+        n <- length(all)
+        if (n > 30) all[(n - 29):n] else all
+      }, error = function(e) character(0))
+    } else character(0)
+
+    if (is.null(status)) {
+      if (length(log_lines) == 0) return(NULL)
+      return(div(class = "ksl-fetch-done",
+        div(class = "ksl-section-title", "Last Fetch Log"),
+        tags$pre(paste(log_lines, collapse = "\n"), class = "ksl-log")))
+    }
+
+    total <- suppressWarnings(as.integer(status$total))
+    current <- suppressWarnings(as.integer(status$current))
+    nodes <- suppressWarnings(as.integer(status$nodes))
+    if (length(total) == 0 || is.na(total) || total < 1) total <- 1
+    if (length(current) == 0 || is.na(current) || current < 0) current <- 0
+    pct <- min(100, as.integer(current / total * 100))
+
+    if (identical(status$state, "done")) {
+      div(class = "ksl-fetch-done",
+        div(class = "ksl-section-title", "Fetch Complete"),
+        div(class = "ksl-muted",
+            sprintf("Tested %d/%d BMCs via %s at %s", nodes, total,
+                    ksl_or_dash(status$oob), ksl_or_dash(status$updated_at))),
+        br(),
+        div(class = "progress", style = "height: 24px; background: #334155; border-radius: 4px;",
+          div(class = "progress-bar", role = "progressbar",
+              style = sprintf("width: %d%%; background: #10b981; height: 100%%; border-radius: 4px;", pct),
+              "")),
+        br(),
+        tags$pre(paste(log_lines, collapse = "\n"), class = "ksl-log"))
+    } else {
+      div(class = "ksl-fetch-running",
+        div(class = "ksl-section-title", "Fetch Running"),
+        div(class = "ksl-muted",
+            sprintf("Testing BMC %d of %d via %s...", current, total,
+                    ksl_or_dash(status$oob))),
+        br(),
+        div(class = "progress", style = "height: 24px; background: #334155; border-radius: 4px;",
+          div(class = "progress-bar", role = "progressbar",
+              style = sprintf("width: %d%%; background: #3b82f6; height: 100%%; border-radius: 4px;", pct),
+              "")),
+        br(),
+        tags$pre(paste(log_lines, collapse = "\n"), class = "ksl-log"))
+    }
   })
 
   # Page size selector

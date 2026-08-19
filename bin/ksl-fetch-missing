@@ -127,6 +127,22 @@ for (line in lines) {
 }
 total_nodes <- length(node_lines)
 
+write_status <- function(state, current) {
+  status <- list(
+    total = total_nodes,
+    current = current,
+    nodes = new_count,
+    state = state,
+    oob = oob,
+    source = "ksl-fetch-missing",
+    updated_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%S")
+  )
+  write(jsonlite::toJSON(status, auto_unbox = TRUE, pretty = TRUE),
+        file.path(work_dir, "config", "fetch_status.json"))
+}
+
+write_status("running", 0)
+
 for (i in seq_along(node_lines)) {
   line <- node_lines[[i]]
   fields <- strsplit(line, ",")[[1]]
@@ -206,6 +222,7 @@ for (i in seq_along(node_lines)) {
   cat(sprintf("[%d/%d] %s -> bmc_check=%s bmc_user=%s\n",
               i, total_nodes, device, bmc_check_rec, bmc_user_rec))
   new_count <- new_count + 1
+  write_status("running", i)
 }
 
 # --- Persist per-node results ------------------------------------------------
@@ -244,11 +261,4 @@ if (file.exists(racks_path)) {
               quote = FALSE)
 }
 
-status <- list(
-  ran_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%S"),
-  nodes = new_count,
-  oob = oob,
-  source = "ksl-fetch-missing"
-)
-write(jsonlite::toJSON(status, auto_unbox = TRUE, pretty = TRUE),
-      file.path(work_dir, "config", "fetch_status.json"))
+write_status("done", total_nodes)
