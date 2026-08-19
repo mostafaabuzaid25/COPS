@@ -115,12 +115,15 @@ new_count <- 0
 node_lines <- list()
 for (line in lines) {
   line <- trimws(line)
-  if (!nzchar(line) || startsWith(line, "#") || startsWith(line, "rack,")) next
+  if (!nzchar(line) || startsWith(line, "#") ||
+      startsWith(line, "rack,") || startsWith(line, "hostname,")) next
   fields <- strsplit(line, ",")[[1]]
   fields <- trimws(fields)
-  if (length(fields) < 3) next
-  kind <- if (length(fields) >= 4) tolower(fields[4]) else "server"
-  if (kind %in% c("server", "headnode")) node_lines[[length(node_lines) + 1]] <- line
+  if (length(fields) < 1 || !nzchar(fields[1])) next
+  type <- if (length(fields) >= 8) tolower(fields[8]) else ""
+  if (type == "switch" || type == "pdu" || type == "rds" ||
+      type == "infrastructure" || grepl("pdu|switch|leaf|s3048|ibsw", fields[1], ignore.case = TRUE)) next
+  node_lines[[length(node_lines) + 1]] <- line
 }
 total_nodes <- length(node_lines)
 
@@ -129,8 +132,8 @@ for (i in seq_along(node_lines)) {
   fields <- strsplit(line, ",")[[1]]
   fields <- trimws(fields)
 
-  device <- fields[3]
-  kind <- tolower(fields[4])
+  device <- fields[1]
+  kind <- if (length(fields) >= 4) tolower(fields[4]) else ""
 
   # Determine high/low BW hostnames using configured formats if available
   num_match <- regmatches(device, regexec("^([A-Za-z]+)([0-9]+)(.*)$", device, perl = TRUE))[[1]]
@@ -220,21 +223,22 @@ if (file.exists(racks_path)) {
                        na.strings = c("", "NA"), colClasses = "character")
   for (col in c("high_bw", "low_bw", "type", "bmc_ip", "bmc_user",
                 "lanplus", "inband", "user_fb", "pass_fb", "bmc_check")) {
-    if (!col %in% names(racks_df)) racks_df[[col]] <- ""
+    # only update columns that already exist in racks.csv; do not expand the schema
+    if (!col %in% names(racks_df)) next
   }
   for (i in seq_len(nrow(racks_df))) {
-    dev <- trimws(racks_df$device[i])
+    dev <- if ("hostname" %in% names(racks_df)) trimws(racks_df$hostname[i]) else trimws(racks_df$device[i])
     rec <- node_hosts[[dev]]
     if (is.null(rec)) next
-    if (nzchar(as.character(rec$high_bw)[1])) racks_df$high_bw[i] <- as.character(rec$high_bw)[1]
-    if (nzchar(as.character(rec$low_bw)[1]))  racks_df$low_bw[i]  <- as.character(rec$low_bw)[1]
-    if (nzchar(as.character(rec$ipmi_ip)[1])) racks_df$bmc_ip[i]  <- as.character(rec$ipmi_ip)[1]
-    if (nzchar(as.character(rec$lanplus)[1])) racks_df$lanplus[i] <- as.character(rec$lanplus)[1]
-    if (nzchar(as.character(rec$inband)[1]))  racks_df$inband[i]  <- as.character(rec$inband)[1]
-    if (nzchar(as.character(rec$user_fb)[1])) racks_df$user_fb[i] <- as.character(rec$user_fb)[1]
-    if (nzchar(as.character(rec$pass_fb)[1])) racks_df$pass_fb[i] <- as.character(rec$pass_fb)[1]
-    if (nzchar(as.character(rec$bmc_user)[1])) racks_df$bmc_user[i] <- as.character(rec$bmc_user)[1]
-    if (nzchar(as.character(rec$bmc_check)[1])) racks_df$bmc_check[i] <- as.character(rec$bmc_check)[1]
+    if ("high_bw" %in% names(racks_df) && nzchar(as.character(rec$high_bw)[1])) racks_df$high_bw[i] <- as.character(rec$high_bw)[1]
+    if ("low_bw" %in% names(racks_df)  && nzchar(as.character(rec$low_bw)[1]))  racks_df$low_bw[i]  <- as.character(rec$low_bw)[1]
+    if ("bmc_ip" %in% names(racks_df)  && nzchar(as.character(rec$ipmi_ip)[1])) racks_df$bmc_ip[i]  <- as.character(rec$ipmi_ip)[1]
+    if ("lanplus" %in% names(racks_df) && nzchar(as.character(rec$lanplus)[1])) racks_df$lanplus[i] <- as.character(rec$lanplus)[1]
+    if ("inband" %in% names(racks_df)  && nzchar(as.character(rec$inband)[1]))  racks_df$inband[i]  <- as.character(rec$inband)[1]
+    if ("user_fb" %in% names(racks_df) && nzchar(as.character(rec$user_fb)[1])) racks_df$user_fb[i] <- as.character(rec$user_fb)[1]
+    if ("pass_fb" %in% names(racks_df) && nzchar(as.character(rec$pass_fb)[1])) racks_df$pass_fb[i] <- as.character(rec$pass_fb)[1]
+    if ("bmc_user" %in% names(racks_df) && nzchar(as.character(rec$bmc_user)[1])) racks_df$bmc_user[i] <- as.character(rec$bmc_user)[1]
+    if ("bmc_check" %in% names(racks_df) && nzchar(as.character(rec$bmc_check)[1])) racks_df$bmc_check[i] <- as.character(rec$bmc_check)[1]
   }
   racks_df[is.na(racks_df)] <- ""
   write.table(racks_df, racks_path, sep = ",", row.names = FALSE, col.names = TRUE,

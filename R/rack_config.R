@@ -15,6 +15,33 @@ RACK_KINDS <- c("server", "headnode", "network", "infrastructure", "storage",
                 "switch", "pdu", "empty", "unknown")
 RACK_DEFAULT_HEIGHT <- 42
 
+# Single canonical inventory CSV schema used by the frontend, the rack loader,
+# the BMC fetcher, and the commissioning flow.  The CSV is the source of truth.
+# Fetched-only fields (lanplus/inband/user_fb/pass_fb) are NOT in this file;
+# they live in per-node JSON under /etc/ksl-hpc/nodes.
+KSL_INVENTORY_HEADER <- "hostname,rack,ru,height,cluster,high_bw,low_bw,type,bmc_ip,bmc_user,bmc_check"
+KSL_INVENTORY_COLUMNS <- unlist(strsplit(KSL_INVENTORY_HEADER, ","))
+KSL_INVENTORY_DISPLAY <- c("HOSTNAME", "RACK", "RU", "HEIGHT", "CLUSTER",
+                           "HIGH-BW", "LOW-BW", "TYPE", "BMC IP",
+                           "BMC USER", "BMC Check")
+
+#' Derive the internal rack kind from the human-friendly type and hostname.
+#' Canonical files may omit kind (it is redundant with type).
+ksl_kind_from_type <- function(type, device) {
+  dev <- tolower(trimws(as.character(device[1])))
+  tp  <- tolower(trimws(as.character(type[1])))
+  if (tp == "headnode") return("headnode")
+  if (tp == "switch")   return("switch")
+  if (tp == "pdu")      return("pdu")
+  if (tp == "rds" || tp == "storage") return("storage")
+  if (tp == "infra" || tp == "infrastructure") return("infrastructure")
+  if (grepl("pdu", dev)) return("pdu")
+  if (grepl("sw|switch|leaf|s3048|ibsw", dev)) return("switch")
+  if (grepl("head|hpcmaster|markov0|master", dev)) return("headnode")
+  if (grepl("storage|rds|isilon|netapp", dev)) return("storage")
+  "server"
+}
+
 #' Load racks.csv from the local filesystem.
 #'
 #' Returns a list with:
@@ -48,6 +75,21 @@ ksl_load_local_racks <- function(path) {
   if (is.null(parsed)) {
     return(list(configured = FALSE, path = path, racks = list(),
                 device_rack = list(), issues = "malformed CSV"))
+  }
+
+  # Canonical files may use `hostname` instead of `device`.  Unify on `device`.
+  if ("hostname" %in% names(parsed) && !("device" %in% names(parsed))) {
+    parsed$device <- parsed$hostname
+  }
+
+  # `type` is the human-friendly column; `kind` is the internal rack kind.
+  # If only one is present, derive the other.  node_class comes from type.
+  if ("type" %in% names(parsed) && !("kind" %in% names(parsed))) {
+    parsed$kind <- apply(parsed[, c("type", "device")], 1,
+                         function(x) ksl_kind_from_type(x[1], x[2]))
+  }
+  if ("type" %in% names(parsed) && !("node_class" %in% names(parsed))) {
+    parsed$node_class <- tolower(trimws(parsed$type))
   }
 
   required <- c("rack", "ru", "device", "kind")
