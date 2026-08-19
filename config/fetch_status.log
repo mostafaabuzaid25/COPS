@@ -1,6 +1,6 @@
 Fetch Missing Data started
 Sources: slurm
-Inventory servers: 346
+Inventory servers: 345
 Configured clusters: 3
 [orchestrator] collection starting
 [orchestrator] waiting for the active fast refresh
