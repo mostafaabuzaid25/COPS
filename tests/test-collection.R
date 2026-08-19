@@ -1,0 +1,129 @@
+#!/usr/bin/env Rscript
+
+repo <- getwd()
+tmp <- tempfile("ksl-collection-test-")
+dir.create(tmp, recursive = TRUE)
+Sys.setenv(KSL_COLLECTION_DIR = file.path(tmp, "collection"),
+           KSL_RACKS = file.path(tmp, "racks.csv"),
+           KSL_BMC_CREDS = "/etc/ksl-hpc/bmc_creds.json")
+
+source(file.path(repo, "R", "api_client.R"))
+source(file.path(repo, "R", "ssh.R"))
+source(file.path(repo, "R", "collect.R"))
+
+expect <- function(ok, message) if (!isTRUE(ok)) stop(message, call. = FALSE)
+expect_equal <- function(actual, expected, message) {
+  if (!identical(actual, expected)) stop(message, ": got ", deparse(actual),
+                                         ", expected ", deparse(expected), call. = FALSE)
+}
+
+expect_equal(ksl_ipmi_power_state("Chassis Power is on", ""), "on", "IPMI on parser")
+expect_equal(ksl_ipmi_power_state("Chassis Power is off", ""), "off", "IPMI off parser")
+expect_equal(ksl_ipmi_power_state("", "Unable to establish IPMI v2 / RMCP+ session"),
+             "bmc_unreachable", "IPMI unreachable parser")
+fans <- ksl_ipmi_fans("Fan1A | 19800 RPM | ok\nFan1A Status | 0x00 | ok\nInlet Temp | 24 C | ok")
+expect_equal(length(fans), 1L, "SDR fan parser must ignore non-RPM status records")
+expect_equal(fans[[1]]$rpm, 19800, "SDR fan RPM parser")
+gpu_probe <- paste(
+  "| NVIDIA-SMI 570.211.01 Driver Version: 570.211.01 CUDA Version: 12.8 |",
+  "0, NVIDIA H200, GPU-test, 00000000:19:00.0, 570.211.01, 73, 94, 32, 143771, 53037, 552.64, 700.00, [N/A], 1980, 3201, P0",
+  sep = "\n")
+gpu_parsed <- ksl_parse_nvidia_smi(gpu_probe)
+expect(isTRUE(gpu_parsed$present), "full NVIDIA telemetry parser must detect GPU")
+expect_equal(gpu_parsed$driver_version, "570.211.01", "NVIDIA driver parser")
+expect_equal(gpu_parsed$cuda_version, "12.8", "CUDA version parser")
+expect_equal(gpu_parsed$gpus[[1]]$index, 0L, "GPU index parser")
+expect_equal(gpu_parsed$gpus[[1]]$memory_used_mb, 53037, "GPU memory parser")
+expect_equal(gpu_parsed$gpus[[1]]$power_limit_w, 700, "GPU power limit parser")
+expect_equal(gpu_parsed$gpus[[1]]$clock_gr_mhz, 1980, "GPU clock parser")
+expect_equal(gpu_parsed$gpus[[1]]$pstate, "P0", "GPU pstate parser")
+profile_reader <- ksl_bmc_profile_reader("/protected/bmc.json")
+expect(grepl("node_credentials", profile_reader, fixed = TRUE),
+       "BMC profile reader must prioritize remembered per-node credentials")
+expect(grepl("profiles", profile_reader, fixed = TRUE),
+       "BMC profile reader must support ordered credential profiles")
+profile_cmd <- ksl_ipmi_cmd("10.0.0.1", "/protected/bmc.json", "chassis power status", "node1")
+expect(grepl("while IFS='|'", profile_cmd, fixed = TRUE),
+       "IPMI command must try credential profiles")
+expect(grepl("network is unreachable", profile_cmd, fixed = TRUE),
+       "IPMI command must stop profile retries for transport failures")
+expect_equal(ksl_classify_ssh_error(255, "Permission denied (publickey)"),
+             "authentication_failed", "SSH auth classification must precede generic 255")
+expect_equal(ksl_classify_ssh_error(255, "Host key verification failed"),
+             "host_key_error", "SSH host-key classification")
+expect_equal(ksl_classify_ssh_error(255, "Connection timed out"), "timeout",
+             "SSH timeout classification")
+expect(!is.na(ksl_parse_timestamp("2026-08-19T04:57:45Z")), "ISO timestamp parser")
+expect_equal(ksl_legacy_name("compt356"), "comp356", "infix Slurm name conversion")
+expect_equal(ksl_legacy_name("classc022t"), "classc022", "trailing Slurm name conversion")
+expect_equal(ksl_legacy_name("class19t"), "class19", "trailing GPU name conversion")
+expect_equal(ksl_slurm_display_state("IDLE+DYNAMIC_NORM"), "IDLE",
+             "dynamic registration metadata must not pollute displayed Slurm state")
+os <- ksl_parse_os_release('NAME="Red Hat Enterprise Linux"\nID="rhel"\nVERSION_ID="8.10"')
+expect_equal(os$name, "rhel", "OS ID parser must find non-leading ID")
+expect_equal(os$version, "8.10", "OS version parser must find non-leading VERSION_ID")
+source(file.path(repo, "R", "rack_config.R"))
+expect_equal(ksl_kind_from_type("CPU", "cable-management-kh10-u39"),
+             "infrastructure", "rack furniture classification")
+helper_path <- file.path(tmp, "inventory-helper.csv")
+helper <- data.frame(hostname = "comp1", rack = "T", ru = "1", height = "1",
+  cluster = "test", high_bw = "compt1", low_bw = "comp1", type = "CPU",
+  bmc_ip = "10.0.0.1", bmc_user = "root", bmc_check = "lanplus",
+  stringsAsFactors = FALSE)
+expect(ksl_inventory_write(helper, helper_path), "canonical inventory atomic write")
+helper_read <- ksl_inventory_frame(helper_path)
+expect_equal(which(ksl_inventory_match(helper_read, "compt1")), 1L,
+             "inventory aliases must resolve to canonical row")
+
+inventory <- data.frame(
+  hostname = c("node_on", "node_off", "node_bmc", "node_unknown"),
+  rack = "T", ru = as.character(4:1), height = "1", cluster = "",
+  high_bw = c("node-on-target", "node-off-target", "node-bmc-target", "node-unknown-target"),
+  low_bw = c("node_on", "node_off", "node_bmc", "node_unknown"),
+  type = "cpu", bmc_ip = c("10.0.0.1", "10.0.0.2", "10.0.0.3", "10.0.0.4"),
+  bmc_user = "root", bmc_check = "", stringsAsFactors = FALSE)
+
+ksl_ensure_collection_dirs()
+for (i in seq_len(nrow(inventory))) {
+  power <- c("on", "off", "bmc_unreachable", "unknown")[i]
+  state <- if (power %in% c("on", "off")) "collected" else "failed"
+  ksl_write_json_atomic(list(hostname = inventory$hostname[i], power = power,
+                             state = state, collected_at = ksl_timestamp()),
+                        file.path(KSL_IPMI_DIR, paste0(inventory$hostname[i], ".json")))
+}
+
+commands <- character(0)
+connect_oob <- function(...) structure(list(), class = "mock_session")
+disconnect_remote <- function(...) invisible(NULL)
+exec_remote <- function(session, command, timeout = NULL) {
+  commands <<- c(commands, command)
+  stop("SSH was attempted for a node outside the explicit power=on set: ", command)
+}
+ksl_validate_powered_on_ssh <- function(session, servers, workers = 20L) {
+  commands <<- c(commands, "validate:node_on")
+  list(node_on = list(target = "node-on-target", status = 255L, stdout = "",
+                      stderr = "Permission denied (publickey)"))
+}
+
+ksl_collect_ssh(inventory)
+records <- lapply(inventory$hostname, ksl_read_ssh)
+names(records) <- inventory$hostname
+expect_equal(records$node_on$ssh_status, "authentication_failed", "powered-on SSH failure")
+expect_equal(records$node_on$power, "on", "SSH failure must not overwrite power")
+expect_equal(records$node_off$ssh_status, "not_attempted_powered_off", "powered-off SSH gate")
+expect_equal(records$node_bmc$ssh_status, "not_attempted_power_unknown", "BMC failure SSH gate")
+expect_equal(records$node_unknown$ssh_status, "not_attempted_power_unknown", "unknown power SSH gate")
+expect_equal(commands, "validate:node_on", "only the powered-on SSH target should be validated")
+
+# Verify merge preserves independent source states and emits the frontend shape.
+write.csv(inventory, Sys.getenv("KSL_RACKS"), row.names = FALSE, quote = FALSE)
+ksl_merge_collection()
+merged <- jsonlite::fromJSON(file.path(KSL_MERGED_DIR, "all.json"), simplifyVector = FALSE)
+expect_equal(merged$nodes$node_off$bmc$power_state, "off", "merged power-off state")
+expect_equal(merged$nodes$node_off$ssh$status, "not_attempted_powered_off", "merged powered-off SSH state")
+expect_equal(merged$nodes$node_bmc$bmc$power_state, "bmc_unreachable", "merged BMC failure")
+expect_equal(merged$nodes$node_on$health$state, "SSH UNAVAILABLE", "power-on plus SSH failure")
+expect_equal(merged$nodes$node_off$modes$power_state$label, "off", "Rack View power label")
+
+unlink(tmp, recursive = TRUE)
+cat("collection architecture tests: OK\n")

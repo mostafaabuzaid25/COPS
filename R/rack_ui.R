@@ -41,14 +41,14 @@ KSL_TYPE_COLOURS <- c(
 #' Get the color for a cluster by its name (internal or display).
 #' Reads user-configured colors from clusters.json first, then falls back
 #' to the default palette, then to a hash-based color for unknown clusters.
-ksl_cluster_color <- function(cluster_name) {
+ksl_cluster_color <- function(cluster_name, cfg = NULL) {
   if (is.null(cluster_name) || length(cluster_name) == 0) return("#6b7280")
   cluster_name <- as.character(cluster_name[1])
   if (is.na(cluster_name) || !nzchar(cluster_name) ||
       tolower(cluster_name) == "unassigned") return("#6b7280")
   # Case-insensitive lookup in user-configured clusters.json ONLY.
   # No hardcoded palette. No hash fallback. Config is the single source.
-  cfg <- KSL_CLUSTERS_CFG
+  if (is.null(cfg)) cfg <- KSL_CLUSTERS_CFG
   id <- tolower(cluster_name)
   if (!is.null(cfg$clusters)) {
     for (cl in cfg$clusters) {
@@ -59,7 +59,16 @@ ksl_cluster_color <- function(cluster_name) {
       }
     }
   }
-  "#6b7280"
+  # For a newly entered cluster (not yet present in cfg), allocate the same
+  # deterministic palette used by the configuration workflow.
+  used <- if (!is.null(cfg$clusters) && length(cfg$clusters) > 0) {
+    vapply(cfg$clusters, function(cl) {
+      if (is.null(cl$color)) "" else as.character(cl$color)[1]
+    }, "")
+  } else character(0)
+  available <- setdiff(KSL_CLUSTER_PALETTE, used)
+  if (length(available) > 0) return(available[1])
+  KSL_CLUSTER_PALETTE[(sum(utf8ToInt(id)) %% length(KSL_CLUSTER_PALETTE)) + 1L]
 }
 
 #' Get the color for a node type (gpu, cpu, headnode, storage, etc.).
@@ -295,7 +304,7 @@ ksl_render_slot <- function(slot, nodes, mode, rack_name = "") {
     cluster_tag <- if (nzchar(cluster_disp) && !is.null(slot$cluster) &&
                        nzchar(slot$cluster) && slot$cluster != "unassigned")
       span(class = "ksl-slot-badge",
-           style = sprintf("color:%s;border-color:%s;", cc_infra, cc_infra),
+           style = sprintf("color:#fff;background:%s;border-color:%s;", cc_infra, cc_infra),
            cluster_disp) else NULL
     # Left border (3px) = node TYPE; right border (4px) = CLUSTER
     type_colour <- ksl_type_color(slot$kind)
@@ -341,7 +350,7 @@ ksl_render_slot <- function(slot, nodes, mode, rack_name = "") {
   cluster_badge <- if (nzchar(cluster_disp) && !is.null(slot$cluster) &&
                        nzchar(slot$cluster) && slot$cluster != "unassigned")
     span(class = "ksl-slot-badge",
-         style = sprintf("color:%s;border-color:%s;", cc, cc),
+         style = sprintf("color:#fff;background:%s;border-color:%s;", cc, cc),
          cluster_disp) else NULL
   node_type <- if (!is.null(node) && !is.null(node$type)) node$type else slot$kind
   type_colour <- ksl_type_color(node_type)
@@ -367,6 +376,15 @@ ksl_render_slot <- function(slot, nodes, mode, rack_name = "") {
 #' Secondary line: context that helps without cluttering (job count, GPU count).
 ksl_slot_subtitle <- function(node, mode) {
   if (is.null(node)) return("")
+  if (identical(mode, "power_state")) {
+    power <- tolower(ksl_or_dash(node$bmc$power_state, "unknown"))
+    ssh_status <- ksl_or_dash(node$ssh$status, "not_attempted_power_unknown")
+    if (identical(power, "on") && !identical(ssh_status, "reachable")) {
+      return(paste("SSH", toupper(gsub("^ssh_|_", " ", ssh_status))))
+    }
+    if (identical(power, "off")) return("SSH NOT ATTEMPTED")
+    return("")
+  }
   if (identical(mode, "slurm")) {
     jobs <- node$slurm$active_jobs
     users <- node$slurm$active_users

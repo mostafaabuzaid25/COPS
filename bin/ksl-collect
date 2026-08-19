@@ -11,9 +11,9 @@
 
 args <- commandArgs(trailingOnly = TRUE)
 
-this_dir <- dirname(sys.frame()$f$ofn)
-if (is.null(this_dir) || !nzchar(this_dir)) this_dir <- getwd()
-base <- dirname(this_dir)
+file_arg <- grep("^--file=", commandArgs(FALSE), value = TRUE)
+script_path <- if (length(file_arg)) sub("^--file=", "", file_arg[1]) else file.path(getwd(), "bin", "ksl-collect")
+base <- dirname(dirname(normalizePath(script_path, mustWork = FALSE)))
 
 source(file.path(base, "R", "api_client.R"))
 source(file.path(base, "R", "ssh.R"))

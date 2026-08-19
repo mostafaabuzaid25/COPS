@@ -32,8 +32,26 @@ write_status <- function(state, current, total, nodes, message) {
     message = message,
     updated_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%S")
   )
-  write(jsonlite::toJSON(s, auto_unbox = TRUE, pretty = TRUE), status)
+  tmp <- tempfile(pattern = ".fetch-status.", tmpdir = dirname(status))
+  writeLines(jsonlite::toJSON(s, auto_unbox = TRUE, pretty = TRUE), tmp)
+  file.rename(tmp, status)
 }
+
+fetch_lock <- "/run/ksl-fetch-missing.lock"
+if (!dir.create(fetch_lock, showWarnings = FALSE)) {
+  owner_file <- file.path(fetch_lock, "pid")
+  owner <- suppressWarnings(as.integer(if (file.exists(owner_file))
+    readLines(owner_file, n = 1, warn = FALSE) else NA_character_))
+  if (is.na(owner) || !file.exists(file.path("/proc", as.character(owner)))) {
+    unlink(fetch_lock, recursive = TRUE)
+    dir.create(fetch_lock, showWarnings = FALSE)
+  } else {
+    # Preserve the active run's progress. A second button click must not replace
+    # a healthy in-flight status with a false failure notification.
+    quit(status = 1)
+  }
+}
+writeLines(as.character(Sys.getpid()), file.path(fetch_lock, "pid"))
 
 # Clear log for this run.
 if (file.exists(log)) file.remove(log)
@@ -47,9 +65,9 @@ if ("--slurm" %in% args || "--all" %in% args) sources <- c(sources, "slurm")
 if ("--ipmi-only" %in% args) sources <- "ipmi"
 if ("--ssh-only" %in% args) sources <- "ssh"
 if ("--slurm-only" %in% args) sources <- "slurm"
-if (length(sources) == 0) sources <- c("ipmi", "ssh", "slurm")
+if (length(sources) == 0) sources <- "slurm"
 
-force <- "--force" %in% args
+force <- !"--no-force" %in% args
 
 write_status("running", current = 0, total = length(sources), nodes = 0,
              message = sprintf("starting %s", paste(sources, collapse = ", ")))
@@ -58,50 +76,60 @@ write_status("running", current = 0, total = length(sources), nodes = 0,
 racks <- ksl_read_inventory()
 server_count <- if (is.null(racks)) 0 else nrow(ksl_inventory_servers(racks))
 clusters <- ksl_load_clusters()
+if (is.null(clusters$clusters) || length(clusters$clusters) == 0)
+  clusters <- ksl_slurm_clusters_from_cache()
 cluster_count <- if (is.null(clusters$clusters)) 0 else length(clusters$clusters)
 
 write_log("Sources:", paste(sources, collapse = ", "))
 write_log("Inventory servers:", server_count)
 write_log("Configured clusters:", cluster_count)
 
-# Run each source independently.  A failure in one does not stop the others.
+# The dispatcher enforces the dependency graph: fresh IPMI first (including
+# for --ssh-only), SSH only for explicit power=on, then independent Slurm.
 completed <- 0
-for (src in sources) {
-  write_log("[", src, "] starting")
-  write_status("running", current = completed, total = length(sources), nodes = 0,
-               message = sprintf("running %s collector", src))
-
-  tryCatch({
-    if (src == "ipmi") {
-      ksl_collect_ipmi(racks)
-      st <- ksl_read_source_states()[["ipmi"]]
-      write_log("[ipmi] done:", st$nodes, "nodes", "state:", st$state)
-    } else if (src == "ssh") {
-      ksl_collect_ssh(racks)
-      st <- ksl_read_source_states()[["ssh"]]
-      write_log("[ssh] done:", st$nodes, "nodes", "state:", st$state)
-    } else if (src == "slurm") {
-      ksl_collect_slurm(clusters)
-      st <- ksl_read_source_states()[["slurm"]]
-      write_log("[slurm] done:", "state:", st$state)
-    }
-    completed <- completed + 1
-  }, error = function(e) {
-    write_log("[", src, "] error:", conditionMessage(e))
-  })
+success <- FALSE
+last_error <- ""
+for (attempt in seq_len(30)) {
+  result <- tryCatch({
+    if (attempt == 1) write_log("[orchestrator] collection starting")
+    ksl_collect_all(sources = sources, force = force)
+    NULL
+  }, error = function(e) conditionMessage(e))
+  if (is.null(result)) {
+    success <- TRUE
+    completed <- length(sources)
+    break
+  }
+  last_error <- result
+  if (!grepl("collection already running", result, fixed = TRUE)) break
+  if (attempt == 1) write_log("[orchestrator] waiting for the active fast refresh")
+  write_status("waiting", 0, length(sources), server_count,
+               "waiting for active refresh (up to 30 seconds)")
+  Sys.sleep(1)
 }
 
-# Merge all available source data.
-write_status("running", current = completed, total = length(sources), nodes = 0,
-             message = "merging sources")
-write_log("[merge] starting")
-tryCatch({
-  ksl_merge_collection()
-  write_log("[merge] done")
-}, error = function(e) {
-  write_log("[merge] error:", conditionMessage(e))
-})
-
-write_log("Fetch Missing Data finished")
-write_status("done", current = completed, total = length(sources), nodes = 0,
-             message = "complete")
+if (success) {
+  states <- ksl_read_source_states()
+  for (src in unique(c(if ("ssh" %in% sources) "ipmi", sources))) {
+    st <- states[[src]]
+    if (!is.null(st)) write_log(sprintf("[%s] state=%s %s", src, st$state, st$message))
+  }
+  updated_nodes <- server_count
+  merged_path <- file.path(KSL_MERGED_DIR, "all.json")
+  if (file.exists(merged_path) && identical(sources, "slurm")) {
+    merged <- tryCatch(jsonlite::fromJSON(merged_path, simplifyVector = FALSE),
+                       error = function(e) NULL)
+    if (!is.null(merged$nodes)) updated_nodes <- sum(vapply(merged$nodes, function(node) {
+      identical(node$sources$slurm$state, "collected")
+    }, logical(1)))
+  }
+  write_log("Fetch Missing Data finished")
+  write_status("done", completed, length(sources), updated_nodes,
+               "requested sources refreshed")
+} else {
+  write_log("[orchestrator] failed:", last_error)
+  write_status("failed", completed, length(sources), server_count, last_error)
+  unlink(fetch_lock, recursive = TRUE)
+  quit(status = 1)
+}
+unlink(fetch_lock, recursive = TRUE)

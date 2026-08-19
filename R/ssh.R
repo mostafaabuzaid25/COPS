@@ -89,7 +89,7 @@ check_ssh <- connect_remote
 #' @param command  shell command to run on the remote side
 #' @param timeout  execution timeout in seconds
 #' @return         list(status, stdout, stderr)
-exec_remote <- function(session, command) {
+exec_remote <- function(session, command, timeout = NULL) {
   if (is.null(session)) {
     return(list(status = 1, stdout = "", stderr = "no ssh session"))
   }
