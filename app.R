@@ -29,6 +29,8 @@ source("R/rack_config.R")
 source("R/rack_ui.R")
 source("R/rack_pdf.R")
 source("R/node_ui.R")
+source("R/ssh.R")
+source("R/collect.R")
 
 # Polling cadence: Slurm data refreshes every 15s (near-live), IPMI every 180s.
 # The Shiny UI polls the cache file every 2s for instant updates.
@@ -2788,8 +2790,8 @@ server <- function(input, output, session) {
     racks_path <- ksl_racks_path()
     if (!file.exists(racks_path)) return(NULL)
 
-    # Enrichment sources — per-node JSON files in /etc/ksl-hpc/nodes
-    nodes_dir <- "/etc/ksl-hpc/nodes"
+    # Enrichment sources — per-node JSON files in /etc/ksl-hpc-ops/collection/nodes
+    nodes_dir <- "/etc/ksl-hpc-ops/collection/nodes"
     node_hosts <- list()
     if (dir.exists(nodes_dir)) {
       tryCatch({

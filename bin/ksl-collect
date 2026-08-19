@@ -1,16 +1,38 @@
-#!/usr/bin/env bash
-# ksl-collect — dispatch Python collector on kslpower
-set -euo pipefail
+#!/usr/bin/env Rscript
+# ksl-collect — independent IPMI / SSH / Slurm collector dispatcher
+#
+# Usage:
+#   ksl-collect --ipmi --ssh --slurm
+#   ksl-collect --all
+#   ksl-collect --slurm-only      (if cluster just added)
+#
+# Data lands in /etc/ksl-hpc-ops/collection/{ipmi,ssh,slurm}/
+# and is merged into /etc/ksl-hpc-ops/collection/nodes/ and merged/all.json.
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-KSL_PYTHON="${KSL_PYTHON:-${SCRIPT_DIR}/../python}"
+args <- commandArgs(trailingOnly = TRUE)
 
-# Optionally install deps into a venv at /opt/ksl-hpc-ops/.venv
-VENV="/opt/ksl-hpc-ops/.venv"
-if [[ -f "${VENV}/bin/python" ]]; then
-    PYTHON="${VENV}/bin/python"
-else
-    PYTHON="python3"
-fi
+this_dir <- dirname(sys.frame()$f$ofn)
+if (is.null(this_dir) || !nzchar(this_dir)) this_dir <- getwd()
+base <- dirname(this_dir)
 
-exec "${PYTHON}" "${KSL_PYTHON}/ksl_collector.py" "$@"
+source(file.path(base, "R", "ssh.R"))
+source(file.path(base, "R", "collect.R"))
+
+run_ipmi <- "--ipmi" %in% args || "--all" %in% args
+run_ssh <- "--ssh" %in% args || "--all" %in% args
+run_slurm <- "--slurm" %in% args || "--all" %in% args
+
+if ("--slurm-only" %in% args) run_slurm <- TRUE
+if ("--ipmi-only" %in% args) run_ipmi <- TRUE
+if ("--ssh-only" %in% args) run_ssh <- TRUE
+
+sources <- character(0)
+if (run_ipmi) sources <- c(sources, "ipmi")
+if (run_ssh)  sources <- c(sources, "ssh")
+if (run_slurm) sources <- c(sources, "slurm")
+
+if (length(sources) == 0) sources <- c("ipmi", "ssh", "slurm")
+
+force <- "--force" %in% args
+
+ksl_collect_all(sources = sources, force = force)

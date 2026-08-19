@@ -1,264 +1,106 @@
 #!/usr/bin/env Rscript
-# Fetch missing high/low-BW hostnames and BMC data from OOB /etc/hosts and
-# test ipmitool lanplus with the fallback credentials.
+# ksl-fetch-missing — orchestrates the three independent collectors.
+#
+# This is the entry point triggered by the "Fetch Missing Data" button in Shiny.
+# It runs under /etc/ksl-hpc-ops/collection/ and keeps the legacy
+# config/fetch_status.json/log for the UI progress bar.
 
 library(jsonlite)
 
-work_dir <- getwd()
+args <- commandArgs(trailingOnly = TRUE)
 
-# --- Load cluster config for OOB node + credentials -------------------------
-cfg_path <- Sys.getenv("KSL_CLUSTERS_CONFIG", file.path(work_dir, "config", "clusters.json"))
-cfg <- tryCatch(fromJSON(cfg_path, simplifyVector = FALSE), error = function(e) {
-  list(ipmi = list(creds_file = "/etc/ksl-hpc/bmc_creds.json",
-                   oob_execution_node = "hpcmgmt1"))
-})
-creds_file <- if (!is.null(cfg$ipmi$creds_file)) cfg$ipmi$creds_file else "/etc/ksl-hpc/bmc_creds.json"
-creds <- tryCatch(fromJSON(creds_file, simplifyVector = FALSE), error = function(e) {
-  list(username = "root", password = "")
-})
-user <- if (!is.null(creds$username) && nzchar(creds$username)) creds$username else "root"
-pass <- if (!is.null(creds$password)) as.character(creds$password)[1] else ""
+base <- "/opt/ksl-hpc-ops"
+source(file.path(base, "R", "ssh.R"))
+source(file.path(base, "R", "collect.R"))
 
-# Fallback credentials (e.g. /etc/ksl-hpc/bmc_creds.json)
-fallback_creds_file <- "/etc/ksl-hpc/bmc_creds.json"
-fallback_creds <- tryCatch(fromJSON(fallback_creds_file, simplifyVector = FALSE), error = function(e) {
-  list(username = "Root", password = "DArl0cm")
-})
-fb_user <- if (!is.null(fallback_creds$username) && nzchar(fallback_creds$username)) fallback_creds$username else "Root"
-fb_pass <- if (!is.null(fallback_creds$password)) as.character(fallback_creds$password)[1] else "DArl0cm"
+log <- file.path(base, "config", "fetch_status.log")
+status <- file.path(base, "config", "fetch_status.json")
 
-oob <- if (!is.null(cfg$ipmi$oob_execution_node) && nzchar(cfg$ipmi$oob_execution_node))
-         cfg$ipmi$oob_execution_node else "hpcmgmt1"
-
-# --- Read racks.csv ---------------------------------------------------------
-racks_path <- Sys.getenv("KSL_RACKS", file.path(work_dir, "config", "racks.csv"))
-if (!file.exists(racks_path)) quit(status = 1)
-
-# --- Fetch /etc/hosts from OOB node -----------------------------------------
-hosts <- list()
-if (nzchar(oob) && !(tolower(oob) %in% c("local", "localhost"))) {
-  hosts_out <- tryCatch(suppressWarnings(
-    system2("ssh", c("-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
-                     oob, "cat /etc/hosts"),
-            stdout = TRUE, stderr = TRUE, timeout = 30)
-  ), error = function(e) character(0))
-} else {
-  hosts_out <- if (file.exists("/etc/hosts")) readLines("/etc/hosts", warn = FALSE) else character(0)
-}
-for (line in hosts_out) {
-  line <- trimws(line)
-  if (!nzchar(line) || startsWith(line, "#")) next
-  parts <- strsplit(line, "[ \t]+")[[1]]
-  if (length(parts) < 2) next
-  ip <- trimws(parts[1])
-  for (name in parts[-1]) {
-    name <- trimws(tolower(name))
-    if (nzchar(name)) hosts[[name]] <- ip
-  }
+write_log <- function(...) {
+  line <- paste(..., collapse = " ")
+  cat(line, "\n", sep = "", file = log, append = TRUE)
 }
 
-# --- BMC map fallback -------------------------------------------------------
-bmc_map <- list()
-bmc_path <- file.path(work_dir, "config", "bmc_map.txt")
-if (file.exists(bmc_path)) {
-  for (bl in readLines(bmc_path, warn = FALSE)) {
-    bt <- trimws(bl)
-    if (!nzchar(bt) || startsWith(bt, "#")) next
-    bp <- strsplit(bt, ":")[[1]]
-    if (length(bp) >= 2) bmc_map[[trimws(bp[1])]] <- trimws(bp[2])
-  }
-}
-
-# --- Existing node JSON files in /etc/ksl-hpc/nodes -------------------------
-nodes_dir <- "/etc/ksl-hpc/nodes"
-node_hosts <- list()
-if (dir.exists(nodes_dir)) {
-  node_files <- list.files(nodes_dir, pattern = "\\.json$", full.names = TRUE)
-  for (fp in node_files) {
-    key <- tools::file_path_sans_ext(basename(fp))
-    node_hosts[[key]] <- tryCatch(fromJSON(fp, simplifyVector = FALSE), error = function(e) list())
-  }
-}
-
-# --- Helper: test ipmitool lanplus over OOB ---------------------------------
-test_ipmi <- function(ip, user, pass, oob) {
-  if (!nzchar(ip) || !nzchar(user) || !nzchar(pass)) {
-    return(list(lanplus = "—", inband = "—", user_fb = "—", pass_fb = "—"))
-  }
-  cmd <- paste0("timeout 5 ipmitool -I lanplus -H ", shQuote(ip),
-                " -U ", shQuote(user), " -P ", shQuote(pass),
-                " chassis power status")
-  res <- tryCatch(suppressWarnings(
-    if (tolower(oob) %in% c("local", "localhost")) {
-      system2("timeout", c("5", "ipmitool", "-I", "lanplus", "-H", ip, "-U", user, "-P", pass, "chassis", "power", "status"), stdout = TRUE, stderr = TRUE, timeout = 15)
-    } else {
-      system2("ssh", c("-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
-                       oob, cmd),
-              stdout = TRUE, stderr = TRUE, timeout = 15)
-    }
-  ), error = function(e) "")
-  out <- if (length(res) > 0) paste(res, collapse = "\n") else ""
-  if (any(grepl("Chassis Power", res, ignore.case = TRUE))) {
-    list(lanplus = "OK", inband = "—", user_fb = "OK", pass_fb = "OK")
-  } else {
-    list(lanplus = "FAIL", inband = "—",
-         user_fb = if (grepl("Invalid|unauthorized|password", out, ignore.case = TRUE)) "FAIL" else "FAIL",
-         pass_fb = if (grepl("Invalid|unauthorized|password", out, ignore.case = TRUE)) "FAIL" else "FAIL")
-  }
-}
-
-# --- Process each server/headnode in racks.csv ------------------------------
-lines <- readLines(racks_path, warn = FALSE)
-new_count <- 0
-
-# Pre-count nodes for progress reporting
-node_lines <- list()
-for (line in lines) {
-  line <- trimws(line)
-  if (!nzchar(line) || startsWith(line, "#") ||
-      startsWith(line, "rack,") || startsWith(line, "hostname,")) next
-  fields <- strsplit(line, ",")[[1]]
-  fields <- trimws(fields)
-  if (length(fields) < 1 || !nzchar(fields[1])) next
-  type <- if (length(fields) >= 8) tolower(fields[8]) else ""
-  if (type == "switch" || type == "pdu" || type == "rds" ||
-      type == "infrastructure" || grepl("pdu|switch|leaf|s3048|ibsw", fields[1], ignore.case = TRUE)) next
-  node_lines[[length(node_lines) + 1]] <- line
-}
-total_nodes <- length(node_lines)
-
-write_status <- function(state, current) {
-  status <- list(
-    total = total_nodes,
+write_status <- function(state, current, total, nodes, message) {
+  s <- list(
+    total = total,
     current = current,
-    nodes = new_count,
+    nodes = nodes,
     state = state,
-    oob = oob,
     source = "ksl-fetch-missing",
+    message = message,
     updated_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%S")
   )
-  write(jsonlite::toJSON(status, auto_unbox = TRUE, pretty = TRUE),
-        file.path(work_dir, "config", "fetch_status.json"))
+  write(jsonlite::toJSON(s, auto_unbox = TRUE, pretty = TRUE), status)
 }
 
-write_status("running", 0)
+# Clear log for this run.
+if (file.exists(log)) file.remove(log)
+write_log("Fetch Missing Data started")
 
-for (i in seq_along(node_lines)) {
-  line <- node_lines[[i]]
-  fields <- strsplit(line, ",")[[1]]
-  fields <- trimws(fields)
+# Default: run all sources.  --ipmi-only, --ssh-only, --slurm-only, --all accepted.
+sources <- character(0)
+if ("--ipmi" %in% args || "--all" %in% args) sources <- c(sources, "ipmi")
+if ("--ssh" %in% args || "--all" %in% args) sources <- c(sources, "ssh")
+if ("--slurm" %in% args || "--all" %in% args) sources <- c(sources, "slurm")
+if ("--ipmi-only" %in% args) sources <- "ipmi"
+if ("--ssh-only" %in% args) sources <- "ssh"
+if ("--slurm-only" %in% args) sources <- "slurm"
+if (length(sources) == 0) sources <- c("ipmi", "ssh", "slurm")
 
-  device <- fields[1]
+force <- "--force" %in% args
 
-  # Determine high/low BW hostnames using configured formats if available
-  num_match <- regmatches(device, regexec("^([A-Za-z]+)([0-9]+)(.*)$", device, perl = TRUE))[[1]]
-  number <- if (length(num_match) >= 3) paste0(num_match[3], if (length(num_match) >= 4) num_match[4] else "") else ""
-  high_format <- if (!is.null(cfg$ipmi$high_format)) as.character(cfg$ipmi$high_format)[1] else ""
-  low_format  <- if (!is.null(cfg$ipmi$low_format))  as.character(cfg$ipmi$low_format)[1]  else ""
+write_status("running", current = 0, total = length(sources), nodes = 0,
+             message = sprintf("starting %s", paste(sources, collapse = ", ")))
 
-  high <- device
-  low  <- device
-  if (nzchar(number)) {
-    if (nzchar(high_format)) {
-      high <- tryCatch(suppressWarnings(sprintf(high_format, number)), error = function(e) device)
-    } else if (grepl("^(comp|smp|gpu|cgpu|aisc|aiscii)[0-9]", device)) {
-      high <- sub("([a-z]+)([0-9])", "\\1t\\2", device, perl = TRUE)
+# Count inventory nodes for progress.
+racks <- ksl_read_inventory()
+server_count <- if (is.null(racks)) 0 else nrow(ksl_inventory_servers(racks))
+clusters <- ksl_load_clusters()
+cluster_count <- if (is.null(clusters$clusters)) 0 else length(clusters$clusters)
+
+write_log("Sources:", paste(sources, collapse = ", "))
+write_log("Inventory servers:", server_count)
+write_log("Configured clusters:", cluster_count)
+
+# Run each source independently.  A failure in one does not stop the others.
+completed <- 0
+for (src in sources) {
+  write_log("[", src, "] starting")
+  write_status("running", current = completed, total = length(sources), nodes = 0,
+               message = sprintf("running %s collector", src))
+
+  tryCatch({
+    if (src == "ipmi") {
+      ksl_collect_ipmi(racks)
+      st <- ksl_read_source_states()[["ipmi"]]
+      write_log("[ipmi] done:", st$nodes, "nodes", "state:", st$state)
+    } else if (src == "ssh") {
+      ksl_collect_ssh(racks)
+      st <- ksl_read_source_states()[["ssh"]]
+      write_log("[ssh] done:", st$nodes, "nodes", "state:", st$state)
+    } else if (src == "slurm") {
+      ksl_collect_slurm(clusters)
+      st <- ksl_read_source_states()[["slurm"]]
+      write_log("[slurm] done:", "state:", st$state)
     }
-    if (nzchar(low_format)) {
-      low <- tryCatch(suppressWarnings(sprintf(low_format, number)), error = function(e) device)
-    } else if (grepl("t[0-9]", device)) {
-      low <- sub("t(?=[0-9])", "", device, perl = TRUE)
-    }
-  }
-
-  high_ip <- if (!is.null(hosts[[tolower(high)]])) hosts[[tolower(high)]] else ""
-  low_ip  <- if (!is.null(hosts[[tolower(low)]]))  hosts[[tolower(low)]]  else ""
-
-  # Discover BMC IP from hosts aliases, then bmc_map
-  ipmi_ip <- ""
-  bmc_candidates <- c(paste0(low, "-bmc"), paste0(low, "-ipmi"),
-                      paste0(low, "bmc"), paste0(low, "ipmi"),
-                      paste0(low, "-i"), paste0(low, "-b"),
-                      paste0(high, "-bmc"), paste0(high, "-ipmi"))
-  for (cand in bmc_candidates) {
-    if (!is.null(hosts[[tolower(cand)]])) { ipmi_ip <- hosts[[tolower(cand)]]; break }
-  }
-  if (!nzchar(ipmi_ip) && !is.null(bmc_map[[device]])) ipmi_ip <- bmc_map[[device]]
-  if (!nzchar(ipmi_ip) && !is.null(bmc_map[[low]])) ipmi_ip <- bmc_map[[low]]
-
-  # Test main credentials, then fall back if they fail
-  badges <- test_ipmi(ipmi_ip, user, pass, oob)
-  if (badges$lanplus == "OK") {
-    bmc_user_rec <- user
-    bmc_check_rec <- "lanplus"
-  } else if (nzchar(ipmi_ip) && nzchar(fb_user) && nzchar(fb_pass)) {
-    fb_badges <- test_ipmi(ipmi_ip, fb_user, fb_pass, oob)
-    if (fb_badges$lanplus == "OK") {
-      bmc_user_rec <- fb_user
-      bmc_check_rec <- "password-fallback"
-    } else {
-      bmc_user_rec <- ""
-      bmc_check_rec <- "FAIL"
-    }
-  } else {
-    bmc_user_rec <- ""
-    bmc_check_rec <- "FAIL"
-  }
-
-  node_hosts[[device]] <- list(
-    high_bw = high,
-    high_ip = high_ip,
-    low_bw = low,
-    low_ip = low_ip,
-    ipmi_ip = ipmi_ip,
-    bmc_user = bmc_user_rec,
-    bmc_check = bmc_check_rec,
-    lanplus = badges$lanplus,
-    inband = badges$inband,
-    user_fb = badges$user_fb,
-    pass_fb = badges$pass_fb,
-    updated_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%S")
-  )
-  cat(sprintf("[%d/%d] %s -> bmc_check=%s bmc_user=%s\n",
-              i, total_nodes, device, bmc_check_rec, bmc_user_rec))
-  new_count <- new_count + 1
-  write_status("running", i)
+    completed <- completed + 1
+  }, error = function(e) {
+    write_log("[", src, "] error:", conditionMessage(e))
+  })
 }
 
-# --- Persist per-node results ------------------------------------------------
-dir.create(nodes_dir, showWarnings = FALSE, recursive = TRUE)
-for (dev in names(node_hosts)) {
-  jsonlite::write_json(node_hosts[[dev]],
-                       path = file.path(nodes_dir, paste0(dev, ".json")),
-                       auto_unbox = TRUE, pretty = TRUE)
-}
+# Merge all available source data.
+write_status("running", current = completed, total = length(sources), nodes = 0,
+             message = "merging sources")
+write_log("[merge] starting")
+tryCatch({
+  ksl_merge_collection()
+  write_log("[merge] done")
+}, error = function(e) {
+  write_log("[merge] error:", conditionMessage(e))
+})
 
-# Also enrich racks.csv so the source-of-truth CSV stays in sync
-if (file.exists(racks_path)) {
-  racks_df <- read.csv(racks_path, stringsAsFactors = FALSE, strip.white = TRUE,
-                       na.strings = c("", "NA"), colClasses = "character")
-  for (col in c("high_bw", "low_bw", "type", "bmc_ip", "bmc_user",
-                "lanplus", "inband", "user_fb", "pass_fb", "bmc_check")) {
-    # only update columns that already exist in racks.csv; do not expand the schema
-    if (!col %in% names(racks_df)) next
-  }
-  for (i in seq_len(nrow(racks_df))) {
-    dev <- if ("hostname" %in% names(racks_df)) trimws(racks_df$hostname[i]) else trimws(racks_df$device[i])
-    rec <- node_hosts[[dev]]
-    if (is.null(rec)) next
-    if ("high_bw" %in% names(racks_df) && nzchar(as.character(rec$high_bw)[1])) racks_df$high_bw[i] <- as.character(rec$high_bw)[1]
-    if ("low_bw" %in% names(racks_df)  && nzchar(as.character(rec$low_bw)[1]))  racks_df$low_bw[i]  <- as.character(rec$low_bw)[1]
-    if ("bmc_ip" %in% names(racks_df)  && nzchar(as.character(rec$ipmi_ip)[1])) racks_df$bmc_ip[i]  <- as.character(rec$ipmi_ip)[1]
-    if ("lanplus" %in% names(racks_df) && nzchar(as.character(rec$lanplus)[1])) racks_df$lanplus[i] <- as.character(rec$lanplus)[1]
-    if ("inband" %in% names(racks_df)  && nzchar(as.character(rec$inband)[1]))  racks_df$inband[i]  <- as.character(rec$inband)[1]
-    if ("user_fb" %in% names(racks_df) && nzchar(as.character(rec$user_fb)[1])) racks_df$user_fb[i] <- as.character(rec$user_fb)[1]
-    if ("pass_fb" %in% names(racks_df) && nzchar(as.character(rec$pass_fb)[1])) racks_df$pass_fb[i] <- as.character(rec$pass_fb)[1]
-    if ("bmc_user" %in% names(racks_df) && nzchar(as.character(rec$bmc_user)[1])) racks_df$bmc_user[i] <- as.character(rec$bmc_user)[1]
-    if ("bmc_check" %in% names(racks_df) && nzchar(as.character(rec$bmc_check)[1])) racks_df$bmc_check[i] <- as.character(rec$bmc_check)[1]
-  }
-  racks_df[is.na(racks_df)] <- ""
-  write.table(racks_df, racks_path, sep = ",", row.names = FALSE, col.names = TRUE,
-              quote = FALSE)
-}
-
-write_status("done", total_nodes)
+write_log("Fetch Missing Data finished")
+write_status("done", current = completed, total = length(sources), nodes = 0,
+             message = "complete")

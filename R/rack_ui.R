@@ -42,8 +42,10 @@ KSL_TYPE_COLOURS <- c(
 #' Reads user-configured colors from clusters.json first, then falls back
 #' to the default palette, then to a hash-based color for unknown clusters.
 ksl_cluster_color <- function(cluster_name) {
-  if (is.null(cluster_name) || !nzchar(cluster_name) || cluster_name == "unassigned")
-    return("#6b7280")
+  if (is.null(cluster_name) || length(cluster_name) == 0) return("#6b7280")
+  cluster_name <- as.character(cluster_name[1])
+  if (is.na(cluster_name) || !nzchar(cluster_name) ||
+      tolower(cluster_name) == "unassigned") return("#6b7280")
   # Case-insensitive lookup in user-configured clusters.json ONLY.
   # No hardcoded palette. No hash fallback. Config is the single source.
   cfg <- KSL_CLUSTERS_CFG
@@ -63,7 +65,9 @@ ksl_cluster_color <- function(cluster_name) {
 #' Get the color for a node type (gpu, cpu, headnode, storage, etc.).
 #' Used for the left border bar on rack slots.
 ksl_type_color <- function(node_type) {
-  if (is.null(node_type) || !nzchar(node_type)) return(KSL_TYPE_COLOURS[["unknown"]])
+  if (is.null(node_type) || length(node_type) == 0) return(KSL_TYPE_COLOURS[["unknown"]])
+  node_type <- as.character(node_type[1])
+  if (is.na(node_type) || !nzchar(node_type)) return(KSL_TYPE_COLOURS[["unknown"]])
   t <- tolower(node_type)
   if (t %in% names(KSL_TYPE_COLOURS)) return(KSL_TYPE_COLOURS[[t]])
   KSL_TYPE_COLOURS[["unknown"]]

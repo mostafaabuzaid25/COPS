@@ -89,8 +89,9 @@ KSL_OOB_NODE <- if (!is.null(KSL_CLUSTERS_CFG$ipmi$oob_execution_node))
 #' Resolve a cluster's internal name to its display name.
 #' Falls back to the raw name if not configured.
 ksl_cluster_display <- function(name) {
-  if (is.null(name) || length(name) == 0 || !nzchar(name[1])) return("")
+  if (is.null(name) || length(name) == 0) return("")
   nm <- as.character(name[1])
+  if (is.na(nm) || !nzchar(nm)) return("")
   if (length(KSL_CLUSTER_DISPLAY) == 0) return(nm)
   # Try exact match first
   d <- tryCatch(KSL_CLUSTER_DISPLAY[[nm]], error = function(e) NULL)
