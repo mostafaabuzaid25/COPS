@@ -30,13 +30,13 @@ KSL_CONFIG <- list(
   exec_host    = Sys.getenv("KSL_EXEC_HOST", "hpcmaster1"),
   xcat_host    = Sys.getenv("KSL_XCAT_HOST", "hpcmgmt1"),
   collector    = Sys.getenv("KSL_COLLECTOR", "/opt/ksl-hpc-api/bin/ksl-collect"),
-  racks_file   = Sys.getenv("KSL_RACKS", ""),
+  racks_file   = Sys.getenv("KSL_RACKS", "/opt/ksl-hpc-ops/config/racks.csv"),
   ssh_timeout  = as.numeric(Sys.getenv("KSL_SSH_TIMEOUT", "180")),
   # Phase 6 switch: set KSL_API_BASE to move to the FastAPI transport.
-  api_base     = Sys.getenv("KSL_API_BASE", ""),
+  api_base     = Sys.getenv("KSL_API_BASE", "http://127.0.0.1:8000"),
   # Global cluster config (editable from the Config page)
   clusters_file = Sys.getenv("KSL_CLUSTERS_CONFIG",
-                             "/opt/ksl-hpc-ops/config/clusters.json")
+                             "/etc/ksl-hpc/clusters/clusters.json")
 )
 
 # Load cluster configuration from JSON. Falls back to hardcoded defaults

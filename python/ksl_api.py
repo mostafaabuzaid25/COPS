@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""Minimal FastAPI for KSL data.
+
+Serves data that was collected into /etc/ksl-hpc so the Shiny frontend can
+read it via KSL_API_BASE or fallback to direct filesystem reads.
+"""
+
+import json
+import os
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import JSONResponse
+
+KSL_DIR = Path("/etc/ksl-hpc")
+
+app = FastAPI(title="KSL HPC API")
+
+
+def _load_json(path: Path):
+    if not path.exists():
+        raise HTTPException(status_code=404, detail=f"Not found: {path}")
+    with open(path) as f:
+        return json.load(f)
+
+
+@app.get("/")
+def root():
+    return {"status": "ok", "ksl_dir": str(KSL_DIR)}
+
+
+@app.get("/clusters")
+def get_clusters():
+    return _load_json(KSL_DIR / "clusters" / "clusters.json")
+
+
+@app.get("/nodes")
+def list_nodes():
+    files = sorted((KSL_DIR / "nodes").glob("*.json"))
+    return {"nodes": [f.stem for f in files]}
+
+
+@app.get("/nodes/{node}")
+def get_node(node: str):
+    return _load_json(KSL_DIR / "nodes" / f"{node}.json")
+
+
+@app.get("/slurm/{cluster}")
+def get_slurm(cluster: str):
+    return _load_json(KSL_DIR / "slurm" / f"{cluster}.json")
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    port = int(os.environ.get("KSL_API_PORT", "8000"))
+    uvicorn.run(app, host="127.0.0.1", port=port)
