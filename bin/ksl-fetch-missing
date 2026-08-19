@@ -133,7 +133,6 @@ for (i in seq_along(node_lines)) {
   fields <- trimws(fields)
 
   device <- fields[1]
-  kind <- if (length(fields) >= 4) tolower(fields[4]) else ""
 
   # Determine high/low BW hostnames using configured formats if available
   num_match <- regmatches(device, regexec("^([A-Za-z]+)([0-9]+)(.*)$", device, perl = TRUE))[[1]]
