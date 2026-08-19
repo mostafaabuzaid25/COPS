@@ -15,6 +15,12 @@ RACK_KINDS <- c("server", "headnode", "network", "infrastructure", "storage",
                 "switch", "pdu", "empty", "unknown")
 RACK_DEFAULT_HEIGHT <- 42
 
+ksl_rack_text <- function(x, default = "") {
+  if (is.null(x) || length(x) == 0 || is.na(x[1])) return(default)
+  out <- trimws(as.character(x[1]))
+  if (!nzchar(out) || toupper(out) == "NA") default else out
+}
+
 # Single canonical inventory CSV schema used by the frontend, the rack loader,
 # the BMC fetcher, and the commissioning flow.  The CSV is the source of truth.
 # Fetched-only fields (lanplus/inband/user_fb/pass_fb) are NOT in this file;
@@ -24,6 +30,34 @@ KSL_INVENTORY_COLUMNS <- unlist(strsplit(KSL_INVENTORY_HEADER, ","))
 KSL_INVENTORY_DISPLAY <- c("HOSTNAME", "RACK", "RU", "HEIGHT", "CLUSTER",
                            "HIGH-BW", "LOW-BW", "TYPE", "BMC IP",
                            "BMC USER", "BMC Check")
+
+ksl_inventory_frame <- function(path) {
+  if (!nzchar(path) || !file.exists(path)) {
+    return(as.data.frame(setNames(replicate(length(KSL_INVENTORY_COLUMNS),
+      character(0), simplify = FALSE), KSL_INVENTORY_COLUMNS), stringsAsFactors = FALSE))
+  }
+  frame <- tryCatch(read.csv(path, stringsAsFactors = FALSE,
+                             colClasses = "character", check.names = FALSE),
+                    error = function(e) NULL)
+  if (is.null(frame)) return(NULL)
+  if (!"hostname" %in% names(frame) && "device" %in% names(frame)) frame$hostname <- frame$device
+  for (column in KSL_INVENTORY_COLUMNS) if (!column %in% names(frame)) frame[[column]] <- ""
+  frame[, KSL_INVENTORY_COLUMNS, drop = FALSE]
+}
+
+ksl_inventory_write <- function(frame, path) {
+  if (is.null(frame)) return(FALSE)
+  tmp <- tempfile(pattern = ".racks.", tmpdir = dirname(path))
+  on.exit(unlink(tmp), add = TRUE)
+  write.csv(frame[, KSL_INVENTORY_COLUMNS, drop = FALSE], tmp,
+            row.names = FALSE, quote = FALSE, na = "")
+  file.rename(tmp, path)
+}
+
+ksl_inventory_match <- function(frame, node) {
+  if (is.null(frame) || !nrow(frame) || is.null(node) || !nzchar(node)) return(logical(nrow(frame)))
+  (frame$hostname == node) | (frame$high_bw == node) | (frame$low_bw == node)
+}
 
 #' Derive the internal rack kind from the human-friendly type and hostname.
 #' Canonical files may omit kind (it is redundant with type).
@@ -35,6 +69,8 @@ ksl_kind_from_type <- function(type, device) {
   if (tp == "pdu")      return("pdu")
   if (tp == "rds" || tp == "storage") return("storage")
   if (tp == "infra" || tp == "infrastructure") return("infrastructure")
+  if (grepl("cable-management|ipkvm|(^|-)300d($|-)|(^|-)600e($|-)", dev))
+    return("infrastructure")
   if (grepl("pdu", dev)) return("pdu")
   if (grepl("sw|switch|leaf|s3048|ibsw", dev)) return("switch")
   if (grepl("head|hpcmaster|markov0|master", dev)) return("headnode")
@@ -117,10 +153,10 @@ ksl_load_local_racks <- function(path) {
   seen_keys <- character(0)  # dedup: rack|ru|device
 
   for (i in seq_len(nrow(parsed))) {
-    rack <- trimws(parsed$rack[i])
+    rack <- ksl_rack_text(parsed$rack[i])
     ru <- suppressWarnings(as.integer(parsed$ru[i]))
-    device <- trimws(parsed$device[i])
-    kind <- tolower(trimws(parsed$kind[i]))
+    device <- ksl_rack_text(parsed$device[i])
+    kind <- tolower(ksl_rack_text(parsed$kind[i], "unknown"))
     height <- suppressWarnings(as.integer(parsed$height[i]))
     if (is.na(height) || height < 1) height <- 1
 
@@ -164,8 +200,8 @@ ksl_load_local_racks <- function(path) {
 
     dev <- list(device = device, ru = ru, height = height,
                 kind = kind, is_server = is_server,
-                cluster = trimws(parsed$cluster[i]),
-                node_class = tolower(trimws(parsed$node_class[i])))
+                cluster = ksl_rack_text(parsed$cluster[i]),
+                node_class = tolower(ksl_rack_text(parsed$node_class[i])))
 
     if (is.null(racks[[rack]])) {
       racks[[rack]] <- list(rack = rack, height = RACK_DEFAULT_HEIGHT,
@@ -184,8 +220,8 @@ ksl_load_local_racks <- function(path) {
       seen_servers <- c(seen_servers, device)
       device_rack[[device]] <- list(
         rack = rack, ru = ru, height = height,
-        cluster = trimws(parsed$cluster[i]),
-        node_class = tolower(trimws(parsed$node_class[i])))
+        cluster = ksl_rack_text(parsed$cluster[i]),
+        node_class = tolower(ksl_rack_text(parsed$node_class[i])))
     }
   }
 

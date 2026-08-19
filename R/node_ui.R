@@ -97,6 +97,112 @@ ksl_fmt_num <- function(value, unit = NULL, digits = 1) {
   txt
 }
 
+# Extract a numeric value without turning missing/error metric envelopes into
+# zeroes.  The visual meters below are therefore only drawn for real readings.
+ksl_metric_value <- function(m) {
+  if (is.null(m)) return(NA_real_)
+  if (is.list(m)) {
+    if (!is.null(m$status) && !m$status %in% c("ok", "stale")) return(NA_real_)
+    m <- m$value
+  }
+  value <- suppressWarnings(as.numeric(m)[1])
+  if (!length(value) || !is.finite(value)) NA_real_ else value
+}
+
+# Horizontal meter for bounded quantities.  Text remains visible so the
+# interface never relies on colour or bar length alone.
+ksl_progress_metric <- function(m, unit = "percent", max_value = 100,
+                                digits = 1, palette = "load") {
+  value <- ksl_metric_value(m)
+  if (!is.finite(value)) return(ksl_metric_span(m, unit, digits))
+  pct <- max(0, min(100, value / max_value * 100))
+  tone <- if (identical(palette, "activity")) "activity" else if (pct >= 90) {
+    "bad"
+  } else if (pct >= 75) "warn" else "good"
+  div(class = "ksl-meter",
+    div(class = "ksl-meter-head",
+      span(class = "ksl-meter-value", ksl_fmt_num(value, unit, digits)),
+      span(class = "ksl-meter-scale", sprintf("of %s", ksl_fmt_num(max_value, unit, 0)))),
+    div(class = "ksl-meter-track", role = "progressbar",
+        `aria-valuenow` = round(value, digits), `aria-valuemin` = 0,
+        `aria-valuemax` = max_value,
+      div(class = paste("ksl-meter-fill", paste0("ksl-meter-", tone)),
+          style = sprintf("width: %.1f%%", pct))))
+}
+
+ksl_reading_kind <- function(value, warn, bad) {
+  if (!is.finite(value)) return("muted")
+  if (value >= bad) "bad" else if (value >= warn) "warn" else "good"
+}
+
+# Compact radial instrument used for live fan RPM. RPM limits vary by server,
+# so the arc is a scale indicator, not a health assertion; zero is highlighted.
+ksl_fan_gauge <- function(fan, scale_max = 24000) {
+  rpm <- suppressWarnings(as.numeric(fan$rpm)[1])
+  if (!length(rpm) || !is.finite(rpm)) rpm <- NA_real_
+  pct <- if (is.finite(rpm)) max(0, min(100, rpm / scale_max * 100)) else 0
+  kind <- if (!is.finite(rpm)) "muted" else if (rpm <= 0) "bad" else "activity"
+  div(class = "ksl-gauge-card",
+    div(class = paste("ksl-radial-gauge", paste0("ksl-gauge-", kind)),
+        style = sprintf("--gauge-pct: %.1f", pct),
+      div(class = "ksl-gauge-center",
+        span(class = "ksl-gauge-value", if (is.finite(rpm)) format(round(rpm), big.mark = ",") else "—"),
+        span(class = "ksl-gauge-unit", "RPM"))),
+    div(class = "ksl-gauge-label", ksl_or_dash(fan$name, "Fan")))
+}
+
+ksl_progress_pair <- function(value, total, unit = NULL, digits = 0,
+                              palette = "activity") {
+  value_n <- suppressWarnings(as.numeric(value)[1])
+  total_n <- suppressWarnings(as.numeric(total)[1])
+  if (!is.finite(value_n) || !is.finite(total_n) || total_n <= 0)
+    return(span(class = "ksl-na", "not available"))
+  ksl_progress_metric(value_n, unit = unit, max_value = total_n,
+                      digits = digits, palette = palette)
+}
+
+ksl_slurm_duration_seconds <- function(x) {
+  value <- trimws(ksl_or_dash(x, ""))
+  if (!nzchar(value) || value %in% c("UNLIMITED", "INVALID", "N/A")) return(NA_real_)
+  days <- 0
+  if (grepl("-", value, fixed = TRUE)) {
+    pieces <- strsplit(value, "-", fixed = TRUE)[[1]]
+    days <- suppressWarnings(as.numeric(pieces[1]))
+    value <- pieces[length(pieces)]
+  }
+  fields <- suppressWarnings(as.numeric(strsplit(value, ":", fixed = TRUE)[[1]]))
+  if (!length(fields) || any(!is.finite(fields)) || !is.finite(days)) return(NA_real_)
+  hms <- switch(as.character(length(fields)),
+    "3" = fields[1] * 3600 + fields[2] * 60 + fields[3],
+    "2" = fields[1] * 60 + fields[2], fields[1])
+  days * 86400 + hms
+}
+
+ksl_job_runtime_meter <- function(runtime, time_limit = NULL, time_left = NULL,
+                                  fallback_hours = as.numeric(Sys.getenv("KSL_JOB_RUNTIME_LIMIT_HOURS", "48"))) {
+  elapsed <- ksl_slurm_duration_seconds(runtime)
+  reserved_s <- ksl_slurm_duration_seconds(time_limit)
+  dynamic_limit <- is.finite(reserved_s) && reserved_s > 0
+  if (!is.finite(fallback_hours) || fallback_hours <= 0) fallback_hours <- 48
+  limit_hours <- if (dynamic_limit) reserved_s / 3600 else fallback_hours
+  if (!is.finite(elapsed)) return(ksl_or_dash(runtime))
+  limit_s <- limit_hours * 3600
+  pct <- elapsed / limit_s * 100
+  tone <- if (pct >= 100) "bad" else if (pct >= 80) "warn" else "activity"
+  div(class = "ksl-job-runtime",
+    div(class = "ksl-job-runtime-text",
+      span(ksl_or_dash(runtime)),
+      if (pct >= 100) ksl_pill(sprintf("OVER %s", if (dynamic_limit) ksl_or_dash(time_limit) else sprintf("%dH", round(limit_hours))), "bad")
+      else span(class = "ksl-muted", sprintf("%d%% of %s%s", round(pct),
+        if (dynamic_limit) ksl_or_dash(time_limit) else sprintf("%dh", round(limit_hours)),
+        if (dynamic_limit) " reserved" else " default"))),
+    div(class = "ksl-meter-track", role = "progressbar",
+        `aria-valuenow` = round(elapsed / 3600, 1), `aria-valuemin` = 0,
+        `aria-valuemax` = limit_hours,
+      div(class = paste("ksl-meter-fill", paste0("ksl-meter-", tone)),
+          style = sprintf("width: %.1f%%", max(1, min(100, pct))))))
+}
+
 ksl_fmt_age <- function(seconds) {
   if (is.null(seconds) || !is.numeric(seconds)) return("?")
   if (seconds < 60) return(sprintf("%ds ago", round(seconds)))
@@ -130,7 +236,8 @@ ksl_pill <- function(text, kind = "neutral") {
 ksl_status_kind <- function(status) {
   if (is.null(status) || length(status) == 0 || is.na(status)) return("muted")
   switch(as.character(status),
-    "ok" = "good", "HEALTHY" = "good",
+    "ok" = "good", "collected" = "good", "COLLECTED" = "good",
+    "reachable" = "good", "REACHABLE" = "good", "HEALTHY" = "good",
     "WARNING" = "warn", "stale" = "warn", "STALE" = "warn",
     "DRAIN" = "warn", "DRAINING" = "warn", "DRAINED" = "warn",
     "CRITICAL" = "bad", "DOWN" = "bad", "FAIL" = "bad",
@@ -138,10 +245,26 @@ ksl_status_kind <- function(status) {
     "OFF" = "muted",
     "unsupported" = "muted", "not_collected" = "muted",
     "powered_off" = "muted",
+    "not_attempted_powered_off" = "muted",
+    "not_attempted_power_unknown" = "muted",
     "bmc_unreachable" = "warn",
     "ssh_unreachable" = "warn", "timeout" = "warn",
     "authentication_failed" = "warn",
     "bad")
+}
+
+#' Compact source status used by the inventory table.
+ksl_inventory_status <- function(source) {
+  if (is.null(source) || !is.list(source)) return(list(label = "MISSING", kind = "muted"))
+  status <- ksl_or_dash(source$status, ksl_or_dash(source$state, "missing"))
+  if (!is.null(source$power_state)) {
+    power <- tolower(ksl_or_dash(source$power_state, "unknown"))
+    status <- switch(power, on = "POWER ON", off = "POWER OFF",
+                     bmc_unreachable = "BMC UNREACHABLE", "POWER UNKNOWN")
+  } else {
+    status <- toupper(gsub("_", " ", status))
+  }
+  list(label = status, kind = ksl_status_kind(tolower(ksl_or_dash(source$status, source$state))))
 }
 
 # --- tab: Overview ----------------------------------------------------------
@@ -155,12 +278,13 @@ ksl_tab_overview <- function(node) {
     tagList(
       ksl_kv("GPU count", ksl_or_dash(gpu$count)),
       ksl_kv("GPU model", ksl_or_dash(gpu$model)),
-      ksl_kv("GPU utilization", ksl_metric_span(list(status = "ok",
-        value = gpu$utilization_pct, unit = "percent"), digits = 1)),
-      ksl_kv("GPU temp (max)", ksl_metric_span(list(status = "ok",
-        value = gpu$temperature_max_c, unit = "C"), digits = 0)),
-      ksl_kv("GPU power (total)", ksl_metric_span(list(status = "ok",
-        value = gpu$power_total_w, unit = "W"), digits = 0))
+      ksl_kv("GPU utilization", ksl_progress_metric(gpu$utilization_pct,
+        digits = 1, palette = "activity")),
+      ksl_kv("GPU temp (max)", ksl_progress_metric(gpu$temperature_max_c,
+        unit = "C", max_value = 100, digits = 0)),
+      ksl_kv("GPU power (total)", ksl_progress_metric(gpu$power_total_w,
+        unit = "W", max_value = 5000,
+        digits = 0, palette = "activity"))
     )
   } else {
     NULL  # CPU-only nodes show no GPU fields in Overview
@@ -186,6 +310,13 @@ ksl_tab_overview <- function(node) {
         if (!is.null(bmc$access) && identical(bmc$access, "in_band"))
           span(class = "ksl-badge-inband", title = ksl_or_dash(bmc$limitation, ""),
                "IN-BAND") else NULL))
+      ,ksl_kv("BMC telemetry collected", ksl_or_dash(bmc$collected_at, "not collected"))
+      ,ksl_kv("IPMI source state", ksl_pill(toupper(ksl_or_dash(node$sources$ipmi$state)),
+                                             ksl_status_kind(node$sources$ipmi$state)))
+      ,ksl_kv("SSH source state", ksl_pill(toupper(ksl_or_dash(node$sources$ssh$state)),
+                                            ksl_status_kind(node$sources$ssh$state)))
+      ,ksl_kv("Slurm source state", ksl_pill(toupper(ksl_or_dash(node$sources$slurm$state)),
+                                              ksl_status_kind(node$sources$slurm$state)))
     ),
     ksl_section("Location & Identity",
       ksl_kv("Node", node$node),
@@ -203,8 +334,8 @@ ksl_tab_overview <- function(node) {
       ksl_kv("BIOS version", ksl_or_dash(hw$bios_version))
     ),
     ksl_section("Utilization",
-      ksl_kv("CPU usage", ksl_metric_span(os$cpu_pct, digits = 1)),
-      ksl_kv("Memory usage", ksl_metric_span(os$memory_pct, digits = 1)),
+      ksl_kv("CPU usage", ksl_progress_metric(os$cpu_pct, digits = 1)),
+      ksl_kv("Memory usage", ksl_progress_metric(os$memory_pct, digits = 1)),
       ksl_kv("Total RAM", ksl_metric_span(os$memory_total_mb, digits = 0)),
       ksl_kv("Available RAM", ksl_metric_span(os$memory_available_mb, digits = 0)),
       ksl_kv("CPU cores", ksl_metric_span(os$ncpu, digits = 0)),
@@ -218,10 +349,13 @@ ksl_tab_overview <- function(node) {
       gpu_block
     ),
     ksl_section("Power & Thermal",
-      ksl_kv("Server power", ksl_metric_span(bmc$power_w, digits = 0)),
+      ksl_kv("Server power", ksl_progress_metric(bmc$power_w, unit = "W",
+        max_value = 5000, digits = 0, palette = "activity")),
       ksl_kv("Power state", ksl_or_dash(bmc$power_state)),
-      ksl_kv("Inlet temperature", ksl_metric_span(bmc$inlet_temp_c, digits = 0)),
-      ksl_kv("CPU temp (max)", ksl_metric_span(bmc$cpu_temp_max_c, digits = 0))
+      ksl_kv("Inlet temperature", ksl_progress_metric(bmc$inlet_temp_c,
+        unit = "C", max_value = 50, digits = 0)),
+      ksl_kv("CPU temp (max)", ksl_progress_metric(bmc$cpu_temp_max_c,
+        unit = "C", max_value = 100, digits = 0))
     )
   )
 }
@@ -241,8 +375,10 @@ ksl_tab_slurm <- function(node) {
     ksl_section("Scheduler state",
       ksl_kv("State", ksl_pill(ksl_or_dash(slurm$state),
                                ksl_status_kind(slurm$state))),
-      ksl_kv("Base state", ksl_or_dash(slurm$state_base)),
-      ksl_kv("Flags", flags),
+      ksl_kv("Base state", ksl_pill(ksl_or_dash(slurm$state_base),
+                                     ksl_status_kind(slurm$state_base))),
+      ksl_kv("Flags", if (length(slurm$state_flags) > 0)
+        tagList(lapply(unlist(slurm$state_flags), function(x) ksl_pill(x, "neutral"))) else NULL),
       ksl_kv("Reason", ksl_or_dash(slurm$reason)),
       if (!is.null(slurm$reason_set_by))
         ksl_kv("Reason set by", sprintf("%s at %s", slurm$reason_set_by,
@@ -254,24 +390,22 @@ ksl_tab_slurm <- function(node) {
           else ksl_pill("DRAINING \u2014 jobs still running", "warn"))
       else NULL,
       ksl_kv("Partitions", if (length(slurm$partitions) > 0)
-        paste(unlist(slurm$partitions), collapse = ", ") else "\u2014")
+        tagList(lapply(unlist(slurm$partitions), function(x) ksl_pill(x, "neutral"))) else NULL)
     ),
     ksl_section("Resources",
-      ksl_kv("CPU allocated", sprintf("%s / %s", ksl_or_dash(slurm$cpu_allocated),
-                                      ksl_or_dash(slurm$cpu_total))),
+      ksl_kv("CPU allocated", ksl_progress_pair(slurm$cpu_allocated, slurm$cpu_total)),
       ksl_kv("CPU load", ksl_or_dash(slurm$cpu_load)),
-      ksl_kv("Memory allocated", sprintf("%s / %s",
-        ksl_fmt_num(slurm$memory_allocated_mb, "MB", 1),
-        ksl_fmt_num(slurm$memory_total_mb, "MB", 1))),
+      ksl_kv("Memory allocated", ksl_progress_pair(slurm$memory_allocated_mb,
+        slurm$memory_total_mb, unit = "MB", digits = 0)),
       ksl_kv("Memory free (node)", ksl_fmt_num(slurm$memory_free_mb, "MB", 1)),
       ksl_kv("GRES", ksl_or_dash(slurm$gres)),
       ksl_kv("GPUs allocated", if (is.null(slurm$gpu_total))
         span(class = "ksl-na", "no GPUs on this node")
-        else sprintf("%s / %s", ksl_or_dash(slurm$gpu_allocated),
-                     ksl_or_dash(slurm$gpu_total)))
+        else ksl_progress_pair(slurm$gpu_allocated, slurm$gpu_total))
     ),
     ksl_section("Activity",
-      ksl_kv("Active jobs", ksl_or_dash(slurm$active_jobs)),
+      ksl_kv("Active jobs", ksl_pill(sprintf("%s ACTIVE", ksl_or_dash(slurm$active_jobs)),
+                                      if (isTRUE(slurm$active_jobs > 0)) "neutral" else "muted")),
       ksl_kv("Active users", if (length(slurm$users) > 0)
         paste(unlist(slurm$users), collapse = ", ") else "\u2014"),
       ksl_kv("Slurm version", ksl_or_dash(slurm$slurm_version)),
@@ -295,15 +429,16 @@ ksl_jobs_table <- function(jobs) {
         onclick = sprintf("Shiny.setInputValue('job_click','%s',{priority:'event'}); return false;",
                           ksl_js_string(ksl_or_dash(j$job_id))),
         ksl_or_dash(j$job_id))),
-      tags$td(ksl_or_dash(j$user)),
-      tags$td(ksl_or_dash(j$account)),
+      tags$td(ksl_pill(ksl_or_dash(j$user), "neutral")),
+      tags$td(ksl_pill(ksl_or_dash(j$account), "muted")),
       tags$td(class = "ksl-jobname", title = ksl_or_dash(j$name),
               ksl_truncate(ksl_or_dash(j$name), 40)),
-      tags$td(ksl_or_dash(j$state)),
-      tags$td(ksl_or_dash(j$runtime)),
+      tags$td(ksl_pill(ksl_or_dash(j$state),
+                       if (j$state %in% c("RUNNING", "COMPLETING")) "good" else "warn")),
+      tags$td(ksl_job_runtime_meter(j$runtime, j$time_limit, j$time_left)),
       tags$td(ksl_or_dash(j$cpus)),
-      tags$td(ksl_or_dash(j$partition)),
-      tags$td(if (is.null(j$gres)) "\u2014" else j$gres)
+      tags$td(ksl_pill(ksl_or_dash(j$partition), "neutral")),
+      tags$td(if (is.null(j$gres) || !nzchar(j$gres)) NULL else ksl_pill(j$gres, "neutral"))
     )
   })
   tags$table(class = "ksl-table",
@@ -338,6 +473,7 @@ ksl_tab_jobs <- function(node) {
 #' Per-GPU detail (rule 14: clicking a node exposes each GPU separately).
 ksl_tab_gpu <- function(node) {
   gpu <- node$gpu
+  if (is.null(gpu) || !is.list(gpu)) gpu <- list(status = "not_collected")
   if (identical(gpu$status, "unsupported") || identical(gpu$status, "not_applicable")) {
     return(div(class = "ksl-empty",
       tagList(strong("CPU NODE"), br(),
@@ -357,23 +493,32 @@ ksl_tab_gpu <- function(node) {
 
   devices <- gpu$devices
   rows <- lapply(devices, function(d) {
+    util <- suppressWarnings(as.numeric(d$utilization_pct)[1])
+    mem_util <- suppressWarnings(as.numeric(d$utilization_memory_pct)[1])
+    temp <- suppressWarnings(as.numeric(d$temperature_c)[1])
+    pstate <- ksl_or_dash(d$pstate, "")
     tags$tr(
-      tags$td(ksl_or_dash(d$index)),
-      tags$td(ksl_or_dash(d$brand), title = ksl_or_dash(d$uuid)),
-      tags$td(ksl_or_dash(d$pci)),
-      tags$td(ksl_fmt_num(d$utilization_pct, "percent", 0)),
-      tags$td(ksl_fmt_num(d$utilization_memory_pct, "percent", 0)),
-      tags$td(ksl_fmt_num(d$temperature_c, "C", 0)),
+      tags$td(ksl_pill(sprintf("GPU %s", ksl_or_dash(d$index)), "neutral")),
+      tags$td(ksl_pill(ksl_or_dash(d$brand), "neutral"), title = ksl_or_dash(d$uuid)),
+      tags$td(if (!is.null(d$pci) && nzchar(d$pci)) ksl_pill(d$pci, "muted") else NULL),
+      tags$td(if (is.finite(util)) ksl_pill(ksl_fmt_num(util, "percent", 0),
+        if (util >= 90) "warn" else if (util > 0) "good" else "muted") else NULL),
+      tags$td(if (is.finite(mem_util)) ksl_pill(ksl_fmt_num(mem_util, "percent", 0),
+        if (mem_util >= 90) "warn" else if (mem_util > 0) "neutral" else "muted") else NULL),
+      tags$td(if (is.finite(temp)) ksl_pill(ksl_fmt_num(temp, "C", 0),
+        ksl_reading_kind(temp, 70, 85)) else NULL),
       tags$td(sprintf("%s / %s", ksl_fmt_num(d$power_w, "W", 0),
                       ksl_fmt_num(d$power_limit_w, "W", 0))),
       tags$td(sprintf("%s / %s",
                       ksl_fmt_num(d$memory_used_mb, "MB", 1),
                       ksl_fmt_num(d$memory_total_mb, "MB", 1))),
-      tags$td(ksl_fmt_num(d$fan_pct, "percent", 0)),
+      tags$td(if (is.finite(suppressWarnings(as.numeric(d$fan_pct)[1])))
+        ksl_pill(ksl_fmt_num(d$fan_pct, "percent", 0), "neutral") else NULL),
       tags$td(sprintf("%s / %s",
                       ksl_fmt_num(d$clock_gr_mhz, "MHz", 0),
                       ksl_fmt_num(d$clock_mem_mhz, "MHz", 0))),
-      tags$td(ksl_or_dash(d$pstate))
+      tags$td(if (nzchar(pstate)) ksl_pill(pstate,
+        if (identical(pstate, "P0")) "good" else "neutral") else NULL)
     )
   })
   tagList(
@@ -389,9 +534,13 @@ ksl_tab_gpu <- function(node) {
         tags$tbody(rows))
     ),
     ksl_section("Aggregates",
-      ksl_kv("Mean utilization", ksl_fmt_num(gpu$utilization_pct, "percent", 1)),
-      ksl_kv("Max utilization", ksl_fmt_num(gpu$utilization_max_pct, "percent", 0)),
-      ksl_kv("Max temperature", ksl_fmt_num(gpu$temperature_max_c, "C", 0)),
+      ksl_kv("Mean utilization", ksl_progress_metric(gpu$utilization_pct,
+        digits = 1, palette = "activity")),
+      ksl_kv("Max utilization", if (is.finite(suppressWarnings(as.numeric(gpu$utilization_max_pct)[1])))
+        ksl_pill(ksl_fmt_num(gpu$utilization_max_pct, "percent", 0), "neutral") else NULL),
+      ksl_kv("Max temperature", if (is.finite(suppressWarnings(as.numeric(gpu$temperature_max_c)[1])))
+        ksl_pill(ksl_fmt_num(gpu$temperature_max_c, "C", 0),
+          ksl_reading_kind(as.numeric(gpu$temperature_max_c), 70, 85)) else NULL),
       ksl_kv("Total GPU power", ksl_fmt_num(gpu$power_total_w, "W", 0))
     )
   )
@@ -401,7 +550,7 @@ ksl_tab_gpu <- function(node) {
 
 ksl_tab_sensors <- function(node) {
   bmc <- node$bmc
-  if (!identical(bmc$status, "ok")) {
+  if (!ksl_or_dash(bmc$status, "") %in% c("ok", "stale")) {
     return(div(class = "ksl-empty", tagList(
       ksl_pill(toupper(gsub("_", " ", ksl_or_dash(bmc$status))),
                ksl_status_kind(bmc$status)), br(), br(),
@@ -409,68 +558,59 @@ ksl_tab_sensors <- function(node) {
   }
   # Temperature sensors
   temps <- bmc$temperatures
-  temp_rows <- lapply(temps, function(t) {
+  temp_rows <- Filter(Negate(is.null), lapply(temps, function(t) {
     # Handle both "name" and legacy "sensor" key
     sname <- ksl_or_dash(t$name, ksl_or_dash(t$sensor, "Unknown"))
+    value <- suppressWarnings(as.numeric(t$value_c)[1])
+    if (!length(value) || !is.finite(value)) return(NULL)
+    kind <- ksl_reading_kind(value, warn = 40, bad = 70)
     tags$tr(tags$td(sname),
-            tags$td(ksl_fmt_num(t$value_c, "C", 0)))
-  })
+            tags$td(ksl_pill(ksl_fmt_num(value, "C", 0), kind)))
+  }))
   # Fan sensors
   fans <- bmc$fans
-  fan_rows <- if (!is.null(fans) && length(fans) > 0) {
+  fan_gauges <- if (!is.null(fans) && length(fans) > 0) Filter(Negate(is.null),
     lapply(fans, function(f) {
-      tags$tr(tags$td(ksl_or_dash(f$name)),
-              tags$td(ksl_fmt_num(f$rpm, "RPM", 0)))
-    })
-  } else NULL
-  # PSU sensors
-  psu <- bmc$psu
-  psu_rows <- if (!is.null(psu) && length(psu) > 0) {
-    lapply(psu, function(p) {
-      tags$tr(tags$td(ksl_or_dash(p$name)),
-              tags$td(ksl_fmt_num(p$value, p$unit, 1)))
-    })
-  } else NULL
+      rpm <- suppressWarnings(as.numeric(f$rpm)[1])
+      if (!length(rpm) || !is.finite(rpm)) return(NULL)
+      ksl_fan_gauge(f)
+    })) else NULL
   # GPU temperatures (if GPU node)
   gpu_temp_rows <- NULL
   if (isTRUE(node$has_gpu) && !is.null(node$gpu$devices)) {
     gpu_temp_rows <- lapply(node$gpu$devices, function(d) {
-      if (!is.null(d$temperature_c)) {
+      value <- suppressWarnings(as.numeric(d$temperature_c)[1])
+      if (length(value) && is.finite(value)) {
         tags$tr(tags$td(sprintf("GPU %s (%s)", ksl_or_dash(d$index), ksl_or_dash(d$brand))),
-                tags$td(ksl_fmt_num(d$temperature_c, "C", 0)))
+                tags$td(ksl_pill(ksl_fmt_num(value, "C", 0),
+                                 ksl_reading_kind(value, 70, 85))))
       } else NULL
     })
     gpu_temp_rows <- Filter(Negate(is.null), gpu_temp_rows)
   }
   all_temp_rows <- c(temp_rows, gpu_temp_rows)
 
+  collected <- ksl_or_dash(bmc$collected_at, "")
+  collected_time <- suppressWarnings(as.POSIXct(collected,
+    format = "%Y-%m-%dT%H:%M:%OSZ", tz = "UTC"))
+  age_s <- if (length(collected_time) && !is.na(collected_time))
+    as.numeric(difftime(Sys.time(), collected_time, units = "secs")) else NA_real_
+  fresh <- is.finite(age_s) && age_s <= 900
+  freshness <- div(class = "ksl-sensor-freshness",
+    ksl_pill(if (fresh) "LIVE" else "STALE", if (fresh) "good" else "warn"),
+    span(class = "ksl-muted", if (is.finite(age_s))
+      sprintf(" collected %s · %s", ksl_fmt_age(max(0, age_s)), collected)
+      else " collection time unavailable"))
+
   tagList(
-    ksl_section("Temperature sensors",
-      if (length(all_temp_rows) > 0)
+    freshness,
+    if (length(all_temp_rows) > 0) ksl_section("Temperature sensors",
         tags$table(class = "ksl-table",
           tags$thead(tags$tr(tags$th("Sensor"), tags$th("Reading"))),
-          tags$tbody(all_temp_rows))
-      else div(class = "ksl-empty", "No temperature sensors reported")
-    ),
-    ksl_section("Fan sensors",
-      if (!is.null(fan_rows) && length(fan_rows) > 0)
-        tags$table(class = "ksl-table",
-          tags$thead(tags$tr(tags$th("Fan"), tags$th("Speed"))),
-          tags$tbody(fan_rows))
-      else div(class = "ksl-empty", "No fan sensors reported")
-    ),
-    ksl_section("Power & PSU",
-      ksl_kv("Instantaneous", ksl_metric_span(bmc$power_w, digits = 0)),
-      ksl_kv("Average", ksl_fmt_num(bmc$power_avg_w, "W", 0)),
-      ksl_kv("Min (period)", ksl_fmt_num(bmc$power_min_w, "W", 0)),
-      ksl_kv("Max (period)", ksl_fmt_num(bmc$power_max_w, "W", 0)),
-      ksl_kv("Chassis power state", ksl_or_dash(bmc$power_state)),
-      if (!is.null(psu_rows) && length(psu_rows) > 0)
-        tags$table(class = "ksl-table",
-          tags$thead(tags$tr(tags$th("Sensor"), tags$th("Value"))),
-          tags$tbody(psu_rows))
-      else NULL
-    )
+          tags$tbody(all_temp_rows))) else NULL,
+    if (!is.null(fan_gauges) && length(fan_gauges) > 0) ksl_section("Fan sensors",
+        div(class = "ksl-gauge-grid", fan_gauges)
+      ) else NULL
   )
 }
 
@@ -666,6 +806,9 @@ ksl_tab_console <- function(node) {
     # --- Power control -----------------------------------------------------
     ksl_section("Power Control",
       ksl_kv("Power State", ksl_pill(pw$text, pw$kind)),
+      ksl_kv("Safety interlock", if (allowed)
+        ksl_pill("DRAINED · POWER CONTROL ENABLED", "good")
+        else ksl_pill("SCHEDULING ACTIVE · POWER CONTROL LOCKED", "bad")),
       if (allowed) {
         tagList(
           actionButton("power_on",   "Power ON",  class = "btn btn-success btn-sm"),
@@ -682,7 +825,7 @@ ksl_tab_console <- function(node) {
 
     # --- Slurm maintenance -------------------------------------------------
     ksl_section("Slurm Maintenance",
-      ksl_kv("Current Slurm state", ksl_or_dash(st)),
+      ksl_kv("Current Slurm state", ksl_pill(ksl_or_dash(st), ksl_status_kind(st))),
       ksl_kv("Reason", ksl_or_dash(slurm$reason)),
       textInput("drain_reason", "Drain reason", value = "maintenance", width = "300px"),
       actionButton("maint_drain", "Drain node",
@@ -860,9 +1003,10 @@ ksl_fmt_uptime <- function(seconds) {
 ksl_power_label <- function(node) {
   state <- tolower(ksl_or_dash(node$bmc$power_state, "unknown"))
   switch(state,
-         "on"   = list(text = "POWER ON",  kind = "ok"),
+         "on"   = list(text = "POWER ON",  kind = "good"),
          "off"  = list(text = "POWER OFF", kind = "bad"),
-         list(text = "POWER UNKNOWN", kind = "warning"))
+         "bmc_unreachable" = list(text = "BMC UNREACHABLE", kind = "warn"),
+         list(text = "POWER UNKNOWN", kind = "warn"))
 }
 
 ksl_node_header <- function(node) {

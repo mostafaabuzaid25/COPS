@@ -16,7 +16,7 @@ KSL_CACHE_FILE <- file.path(KSL_CACHE_DIR, "snapshot.json")
 KSL_COLLECTION_FILE <- "/etc/ksl-hpc-ops/collection/merged/all.json"
 
 # In-memory cache keyed on mtime to avoid re-parsing the same 2 MB JSON.
-KSL_CACHE_LAST <- list(mtime = NULL, data = NULL, text = NULL)
+KSL_CACHE_LAST <- list(path = NULL, mtime = NULL, data = NULL, text = NULL)
 
 #' Ensure the cache directory exists.
 ksl_cache_init <- function() {
@@ -34,13 +34,15 @@ ksl_cache_read <- function() {
     path <- if (file.exists(KSL_COLLECTION_FILE)) KSL_COLLECTION_FILE else KSL_CACHE_FILE
     if (!file.exists(path)) return(NULL)
     info <- file.info(path)
-    if (!is.null(KSL_CACHE_LAST$mtime) &&
+    if (identical(KSL_CACHE_LAST$path, path) &&
+        !is.null(KSL_CACHE_LAST$mtime) &&
         KSL_CACHE_LAST$mtime == info$mtime &&
         !is.null(KSL_CACHE_LAST$text)) {
       json <- KSL_CACHE_LAST$text
     } else {
       json <- readLines(path, warn = FALSE)
       if (length(json) == 0) return(NULL)
+      KSL_CACHE_LAST$path <<- path
       KSL_CACHE_LAST$mtime <<- info$mtime
       KSL_CACHE_LAST$text <<- json
     }
@@ -51,7 +53,11 @@ ksl_cache_read <- function() {
     # The legacy cache stores {ok, command, data, error}.  The new collection
     # file stores {nodes, generated_at}, which we treat as the data payload.
     if (isTRUE(envelope$ok)) return(envelope$data)
-    if (is.list(envelope$nodes)) return(list(nodes = envelope$nodes, meta = list()))
+    if (is.list(envelope$nodes)) return(list(
+      nodes = envelope$nodes,
+      meta = if (is.list(envelope$meta)) envelope$meta else list(),
+      generated_at = envelope$generated_at
+    ))
     NULL
   }, error = function(e) NULL)
 }
@@ -59,9 +65,10 @@ ksl_cache_read <- function() {
 #' Cache metadata for display (age, path, size).
 ksl_cache_info <- function() {
   tryCatch({
-    if (!file.exists(KSL_CACHE_FILE)) return(NULL)
-    info <- file.info(KSL_CACHE_FILE)
-    list(path = KSL_CACHE_FILE,
+    path <- if (file.exists(KSL_COLLECTION_FILE)) KSL_COLLECTION_FILE else KSL_CACHE_FILE
+    if (!file.exists(path)) return(NULL)
+    info <- file.info(path)
+    list(path = path,
          mtime = info$mtime,
          size = info$size)
   }, error = function(e) NULL)

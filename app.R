@@ -59,9 +59,6 @@ ksl_main_app_ui <- function() {
     div(class = "ksl-appbar",
       div(class = "ksl-appbar-title", HTML("UECH <span>RCCI</span> OUT-OF-BAND MANAGEMENT &amp; NETWORK DASHBOARD")),
       div(class = "ksl-appbar-meta",
-        selectInput("global_cluster_select", NULL,
-                    choices = c("All clusters" = "all"),
-                    selected = "all", width = "180px"),
         uiOutput("cache_badge", inline = TRUE),
         actionButton("refresh", "Refresh", class = "btn btn-sm"),
         actionButton("logout_btn", "Logout", class = "btn btn-sm")
@@ -301,24 +298,6 @@ server <- function(input, output, session) {
 
   # --- app bar / alerts ----------------------------------------------------
 
-  # Sync Slurm filter to global selected cluster
-  observeEvent(input$global_cluster_select, {
-    selected <- input$global_cluster_select
-    if (is.null(selected)) selected <- "all"
-    selected_cluster(selected)
-    if (!is.null(input$slurm_cluster_filter)) {
-      updateSelectInput(session, "slurm_cluster_filter", selected = selected)
-    }
-  }, ignoreInit = TRUE)
-
-  # Sync global selector to Slurm filter
-  observeEvent(input$slurm_cluster_filter, {
-    selected <- input$slurm_cluster_filter
-    if (is.null(selected)) selected <- "all"
-    selected_cluster(selected)
-    updateSelectInput(session, "global_cluster_select", selected = selected)
-  }, ignoreInit = TRUE)
-
   output$cache_badge <- renderUI({
     mtime <- cache_mtime()
     if (is.null(mtime)) return(NULL)
@@ -459,9 +438,15 @@ server <- function(input, output, session) {
       return()
     }
 
-    # Check if rack already exists
-    lines <- readLines(rack_file, warn = FALSE)
-    existing_racks <- unique(sub(",.*", "", lines[-1]))
+    inventory <- tryCatch(read.csv(rack_file, stringsAsFactors = FALSE,
+                                   colClasses = "character", check.names = FALSE),
+                          error = function(e) NULL)
+    if (is.null(inventory) || !"rack" %in% names(inventory)) {
+      output$add_rack_result <- renderUI(
+        div(class = "ksl-commission-error", "Inventory CSV is malformed."))
+      return()
+    }
+    existing_racks <- unique(inventory$rack)
     if (name %in% existing_racks) {
       output$add_rack_result <- renderUI(
         div(class = "ksl-commission-error",
@@ -469,14 +454,18 @@ server <- function(input, output, session) {
       return()
     }
 
-    # Add a placeholder row so the rack appears in the layout.
-    # kind=empty means it renders as an empty rack with all free units.
-    lines <- readLines(rack_file, warn = FALSE)
-    has_header <- length(lines) > 0 && grepl("^rack,ru,device,kind", lines[1])
-    header <- if (has_header) lines[1] else "rack,ru,device,kind,height,cluster"
-    body <- if (has_header) lines[-1] else lines
-    new_row <- sprintf("%s,%d,,empty,%d,", name, height, height)
-    writeLines(c(header, body, new_row), rack_file)
+    for (column in KSL_INVENTORY_COLUMNS)
+      if (!column %in% names(inventory)) inventory[[column]] <- ""
+    placeholder <- as.list(setNames(rep("", length(KSL_INVENTORY_COLUMNS)),
+                                    KSL_INVENTORY_COLUMNS))
+    placeholder$rack <- name
+    placeholder$ru <- as.character(height)
+    placeholder$height <- as.character(height)
+    inventory <- rbind(inventory[, KSL_INVENTORY_COLUMNS, drop = FALSE],
+                       as.data.frame(placeholder, stringsAsFactors = FALSE))
+    tmp <- tempfile(pattern = ".racks.", tmpdir = dirname(rack_file))
+    write.csv(inventory, tmp, row.names = FALSE, quote = FALSE, na = "")
+    file.rename(tmp, rack_file)
     layout_trigger(layout_trigger() + 1)
     removeModal()
     showNotification(sprintf("Added rack %s (%dU)", name, height),
@@ -525,19 +514,20 @@ server <- function(input, output, session) {
       return()
     }
 
-    lines <- readLines(rack_file, warn = FALSE)
-    header <- if (length(lines) > 0 && grepl("^rack,ru,device,kind", lines[1])) 1 else 0
-    out <- if (header) lines[1] else character(0)
-    removed_count <- 0
-    for (line in ksl_csv_data_rows(lines, header)) {
-      parts <- strsplit(line, ",")[[1]]
-      if (length(parts) >= 1 && !is.na(parts[1]) && parts[1] == rack_name) {
-        removed_count <- removed_count + 1
-        next
-      }
-      out <- c(out, line)
+    inventory <- tryCatch(read.csv(rack_file, stringsAsFactors = FALSE,
+                                   colClasses = "character", check.names = FALSE),
+                          error = function(e) NULL)
+    if (is.null(inventory) || !"rack" %in% names(inventory)) {
+      output$remove_rack_result <- renderUI(
+        div(class = "ksl-commission-error", "Inventory CSV is malformed."))
+      return()
     }
-    writeLines(out, rack_file)
+    remove <- !is.na(inventory$rack) & inventory$rack == rack_name
+    removed_count <- sum(remove)
+    inventory <- inventory[!remove, , drop = FALSE]
+    tmp <- tempfile(pattern = ".racks.", tmpdir = dirname(rack_file))
+    write.csv(inventory, tmp, row.names = FALSE, quote = FALSE, na = "")
+    file.rename(tmp, rack_file)
     layout_trigger(layout_trigger() + 1)
     removeModal()
     showNotification(
@@ -784,23 +774,25 @@ server <- function(input, output, session) {
     # Replace any existing entry for this node, then append the new one.
     rack_file <- KSL_CONFIG$racks_file
     if (nzchar(rack_file)) {
-      if (file.exists(rack_file)) {
-        lines <- readLines(rack_file)
-      } else {
-        lines <- "rack,ru,device,kind,height,cluster"
+      inventory <- ksl_inventory_frame(rack_file)
+      if (is.null(inventory)) {
+        output$commission_result <- renderUI(div(class = "ksl-commission-error",
+          "Inventory CSV is malformed."))
+        return()
       }
-      header <- if (length(lines) > 0 && grepl("^rack,ru,device,kind", lines[1])) 1 else 0
-      # Ensure header has cluster column
-      hdr <- if (header) lines[1] else "rack,ru,device,kind,height,cluster"
-      if (!grepl("cluster", hdr)) hdr <- paste0(hdr, ",cluster")
-      out <- hdr
-      for (line in ksl_csv_data_rows(lines, header)) {
-        parts <- strsplit(line, ",")[[1]]
-        if (length(parts) >= 5 && !is.na(parts[3]) && parts[3] == base) next
-        out <- c(out, line)
+      inventory <- inventory[!ksl_inventory_match(inventory, base), , drop = FALSE]
+      generated <- ksl_generate_names(base)
+      row <- data.frame(hostname = base, rack = rack, ru = as.character(ru),
+        height = as.character(height), cluster = cluster,
+        high_bw = generated$slurm, low_bw = generated$ipmi,
+        type = toupper(node_class), bmc_ip = "", bmc_user = "", bmc_check = "",
+        stringsAsFactors = FALSE)
+      inventory <- rbind(inventory, row)
+      if (!ksl_inventory_write(inventory, rack_file)) {
+        output$commission_result <- renderUI(div(class = "ksl-commission-error",
+          "Could not update inventory."))
+        return()
       }
-      out <- c(out, paste(c(rack, ru, base, kind, height, cluster, node_class), collapse = ","))
-      writeLines(out, rack_file)
       layout_trigger(layout_trigger() + 1)
     }
 
@@ -815,17 +807,15 @@ server <- function(input, output, session) {
     # Read the CSV directly for accurate rack/ru/height/kind/cluster/class values.
     rack_file <- KSL_CONFIG$racks_file
     if (!nzchar(rack_file) || !file.exists(rack_file)) return(NULL)
-    lines <- readLines(rack_file, warn = FALSE)
-    for (line in lines) {
-      parts <- strsplit(line, ",")[[1]]
-      if (length(parts) >= 5 && parts[3] == node_name) {
-        return(list(rack = parts[1],
-                    ru = as.integer(parts[2]),
-                    kind = parts[4],
-                    height = as.integer(parts[5]),
-                    cluster = if (length(parts) >= 6) parts[6] else "",
-                    node_class = if (length(parts) >= 7) parts[7] else ""))
-      }
+    inventory <- ksl_inventory_frame(rack_file)
+    if (is.null(inventory)) return(NULL)
+    hit <- which(ksl_inventory_match(inventory, node_name))
+    if (length(hit)) {
+      row <- inventory[hit[1], , drop = FALSE]
+      return(list(rack = row$rack, ru = as.integer(row$ru),
+                  kind = ksl_kind_from_type(row$type, row$hostname),
+                  height = as.integer(row$height), cluster = row$cluster,
+                  node_class = tolower(row$type)))
     }
     NULL
   }
@@ -931,18 +921,16 @@ server <- function(input, output, session) {
     # if the reactive hasn't refreshed yet.
     old_name <- node
 
-    lines <- readLines(rack_file)
-    header <- if (length(lines) > 0 && grepl("^rack,ru,device,kind", lines[1])) 1 else 0
-    hdr <- if (header) lines[1] else "rack,ru,device,kind,height,cluster"
-    if (!grepl("cluster", hdr)) hdr <- paste0(hdr, ",cluster")
-    out <- hdr
-    for (line in ksl_csv_data_rows(lines, header)) {
-      parts <- strsplit(line, ",")[[1]]
-      if (length(parts) >= 5 && !is.na(parts[3])) {
-        if (parts[3] == old_name || parts[3] == new_name) next
-      }
-      out <- c(out, line)
+    inventory <- ksl_inventory_frame(rack_file)
+    if (is.null(inventory)) {
+      output$edit_ru_result <- renderUI(div(class = "ksl-commission-error",
+        "Inventory CSV is malformed."))
+      return()
     }
+    matched <- which(ksl_inventory_match(inventory, old_name) |
+                     ksl_inventory_match(inventory, new_name))
+    existing <- if (length(matched)) inventory[matched[1], , drop = FALSE] else NULL
+    if (length(matched)) inventory <- inventory[-matched, , drop = FALSE]
     new_type <- ksl_or_dash(input$edit_ru_type, "gpu")
     if (!nzchar(new_type)) new_type <- "gpu"
     # Handle custom type
@@ -954,20 +942,24 @@ server <- function(input, output, session) {
         return()
       }
     }
-    # Map type to rack CSV kind + node_class
-    new_kind <- switch(new_type,
-      "headnode" = "headnode",
-      "switch" = "switch",
-      "pdu" = "pdu",
-      "network" = "network",
-      "rds" = "storage",
-      "infrastructure" = "infrastructure",
-      "server")  # gpu, cpu, smp, custom -> server
-    new_class <- new_type
     new_cluster <- ksl_or_dash(input$edit_ru_cluster, "unassigned")
     if (!nzchar(new_cluster)) new_cluster <- "unassigned"
-    out <- c(out, paste(c(new_rack, new_ru, new_name, new_kind, new_height, new_cluster, new_class), collapse = ","))
-    writeLines(out, rack_file)
+    generated <- ksl_generate_names(new_name)
+    row <- data.frame(hostname = new_name, rack = new_rack, ru = as.character(new_ru),
+      height = as.character(new_height), cluster = new_cluster,
+      high_bw = if (!is.null(existing) && identical(new_name, old_name)) existing$high_bw else generated$slurm,
+      low_bw = if (!is.null(existing) && identical(new_name, old_name)) existing$low_bw else generated$ipmi,
+      type = toupper(new_type),
+      bmc_ip = if (!is.null(existing)) existing$bmc_ip else "",
+      bmc_user = if (!is.null(existing)) existing$bmc_user else "",
+      bmc_check = if (!is.null(existing)) existing$bmc_check else "",
+      stringsAsFactors = FALSE)
+    inventory <- rbind(inventory, row)
+    if (!ksl_inventory_write(inventory, rack_file)) {
+      output$edit_ru_result <- renderUI(div(class = "ksl-commission-error",
+        "Could not update inventory."))
+      return()
+    }
     layout_trigger(layout_trigger() + 1)
     removeModal()
     showNotification(sprintf("Saved %s: %s U%d (%dU, %s, %s)", new_name, new_rack, new_ru, new_height, new_type, new_cluster),
@@ -1006,25 +998,22 @@ server <- function(input, output, session) {
       showModal(modalDialog(title = "Remove", "Racks file not found.", easyClose = TRUE))
       return()
     }
-    lines <- readLines(rack_file)
-    header <- if (length(lines) > 0 && grepl("^rack,ru,device,kind,height", lines[1])) 1 else 0
-    out <- if (header) lines[1] else character(0)
-    removed <- FALSE
-    for (line in ksl_csv_data_rows(lines, header)) {
-      parts <- strsplit(line, ",")[[1]]
-      if (length(parts) >= 5 && !is.na(parts[3])) {
-        dev <- trimws(parts[3])
-        # Match by Slurm name, legacy name, or rack slot match
-        if (dev == node || dev == legacy_node ||
-            (!is.null(slot) && !is.na(parts[1]) && parts[1] == slot$rack && dev == node) ||
-            (!is.null(slot_legacy) && !is.na(parts[1]) && parts[1] == slot_legacy$rack && dev == legacy_node)) {
-          removed <- TRUE
-          next
-        }
-      }
-      out <- c(out, line)
+    inventory <- ksl_inventory_frame(rack_file)
+    if (is.null(inventory)) {
+      removeModal()
+      showNotification("Inventory CSV is malformed.", type = "error", duration = 5)
+      return()
     }
-    writeLines(out, rack_file)
+    remove <- ksl_inventory_match(inventory, node) |
+              ksl_inventory_match(inventory, legacy_node)
+    if (!is.null(slot)) remove <- remove | (inventory$rack == slot$rack & inventory$hostname == node)
+    if (!is.null(slot_legacy)) remove <- remove | (inventory$rack == slot_legacy$rack & inventory$hostname == legacy_node)
+    removed <- any(remove)
+    if (removed && !ksl_inventory_write(inventory[!remove, , drop = FALSE], rack_file)) {
+      removeModal()
+      showNotification("Could not update inventory.", type = "error", duration = 5)
+      return()
+    }
     layout_trigger(layout_trigger() + 1)
     inv_table_trigger(inv_table_trigger() + 1)
     removeModal()
@@ -1045,6 +1034,15 @@ server <- function(input, output, session) {
   sel_loading <- reactiveVal(FALSE)
   sel_job <- reactiveVal(NULL)
   sel_clear_job <- reactiveVal(NULL)
+
+  output$node_drawer_live <- renderUI({
+    node_name <- current_node()
+    data <- view_data()
+    if (is.null(node_name) || is.null(data) || is.null(data$nodes)) return(NULL)
+    resolved <- ksl_resolve_node(node_name, data$nodes)
+    if (is.null(resolved)) return(div(class = "ksl-empty", "Node is not in the live snapshot."))
+    ksl_node_drawer(data$nodes[[resolved]])
+  })
 
   output$sel_content <- renderUI({
     if (isTRUE(sel_loading())) {
@@ -1119,7 +1117,7 @@ server <- function(input, output, session) {
     sel_data(ksl_sel_from_node(node_data))
     showModal(modalDialog(
       title = NULL, size = "l", easyClose = TRUE, footer = modalButton("Close"),
-      ksl_node_drawer(node_data)
+      uiOutput("node_drawer_live")
     ))
   })
 
@@ -1212,14 +1210,29 @@ server <- function(input, output, session) {
   observeEvent(input$job_click, {
     jobid <- ksl_valid_jobid(input$job_click)
     if (is.null(jobid)) return()
-    result <- ksl_api_job(jobid)
-    if (!isTRUE(result$ok)) {
+    # Resolve from the local 20-second Slurm cache first. This keeps job
+    # detail instant and avoids the obsolete legacy snapshot backend.
+    data <- view_data()
+    placements <- list()
+    if (!is.null(data) && length(data$nodes)) {
+      for (node_name in names(data$nodes)) {
+        for (candidate in data$nodes[[node_name]]$jobs) {
+          if (identical(as.character(candidate$job_id), jobid)) {
+            placements[[length(placements) + 1L]] <- list(node = node_name, job = candidate)
+          }
+        }
+      }
+    }
+    if (!length(placements)) {
       showModal(modalDialog(title = sprintf("Job %s", jobid), easyClose = TRUE,
         div(class = "ksl-banner ksl-banner-bad",
-            ksl_or_dash(result$error$message))))
+            "Job is not present in the latest active-job snapshot.")))
       return()
     }
-    job <- result$data
+    job <- placements[[1]]$job
+    job$nodelist <- paste(vapply(placements, function(x) x$node, ""), collapse = ",")
+    job$num_nodes <- length(placements)
+    job$num_cpus <- job$cpus
     showModal(modalDialog(
       title = sprintf("Job %s", ksl_or_dash(job$job_id)),
       size = "l", easyClose = TRUE, footer = modalButton("Close"),
@@ -1412,6 +1425,8 @@ server <- function(input, output, session) {
           Name      = ksl_truncate(ksl_or_dash(j$name), 50),
           State     = ksl_or_dash(j$state),
           Runtime   = ksl_or_dash(j$runtime),
+          `Time Limit` = ksl_or_dash(j$time_limit),
+          `Time Left` = ksl_or_dash(j$time_left),
           CPUs      = ksl_or_dash(j$cpus),
           Partition = ksl_or_dash(j$partition),
           GRES      = ksl_or_dash(j$gres),
@@ -1436,6 +1451,21 @@ server <- function(input, output, session) {
   output$jobs_table <- DT::renderDT({
     frame <- jobs_frame()
     if (is.null(frame)) return(NULL)
+    frame$User <- vapply(frame$User, function(x) as.character(ksl_pill(x, "neutral")), "")
+    frame$Account <- vapply(frame$Account, function(x) as.character(ksl_pill(x, "muted")), "")
+    frame$Node <- vapply(frame$Node, function(x) as.character(ksl_pill(x, "neutral")), "")
+    frame$State <- vapply(frame$State, function(x) as.character(ksl_pill(x,
+      if (x %in% c("RUNNING", "COMPLETING")) "good" else "warn")), "")
+    frame$Runtime <- mapply(function(runtime, limit, left)
+      as.character(ksl_job_runtime_meter(runtime, limit, left)),
+      frame$Runtime, frame$`Time Limit`, frame$`Time Left`, USE.NAMES = FALSE)
+    frame$`Time Limit` <- vapply(frame$`Time Limit`, function(x)
+      if (identical(x, "\u2014")) "" else as.character(ksl_pill(x, "neutral")), "")
+    frame$`Time Left` <- vapply(frame$`Time Left`, function(x)
+      if (identical(x, "\u2014")) "" else as.character(ksl_pill(x, "good")), "")
+    frame$Partition <- vapply(frame$Partition, function(x) as.character(ksl_pill(x, "neutral")), "")
+    frame$GRES <- vapply(frame$GRES, function(x)
+      if (identical(x, "\u2014")) "" else as.character(ksl_pill(x, "neutral")), "")
     DT::datatable(frame, rownames = FALSE, selection = "none",
       options = list(
         pageLength = 25, scrollX = TRUE,
@@ -1443,7 +1473,7 @@ server <- function(input, output, session) {
         columnDefs = list(list(targets = "_all", className = "dt-head-left")),
         dom = "lfrtip"
       ),
-      class = "compact stripe hover")
+      class = "compact stripe hover", escape = FALSE)
   })
 
   # --- Global cluster indicator (all tabs except Slurm) ---------------------
@@ -1585,6 +1615,21 @@ server <- function(input, output, session) {
       cc
     })
     names(cluster_colors) <- sapply(cfg$clusters, function(cl) cl$public_name)
+    frame$Cluster <- vapply(frame$Cluster, function(x) {
+      cc <- if (x %in% names(cluster_colors)) cluster_colors[[x]] else "#4A5160"
+      as.character(span(class = "ksl-table-cluster-badge",
+        style = sprintf("background:%s;border-color:%s", cc, cc), x))
+    }, "")
+    frame$Slurm <- vapply(frame$Slurm, function(x)
+      as.character(ksl_pill(x, ksl_status_kind(x))), "")
+    frame$Base <- vapply(frame$Base, function(x)
+      as.character(ksl_pill(x, ksl_status_kind(x))), "")
+    frame$Flags <- vapply(frame$Flags, function(x)
+      if (identical(x, "\u2014")) "" else as.character(ksl_pill(x, "neutral")), "")
+    frame$Partition <- vapply(frame$Partition, function(x)
+      if (identical(x, "\u2014")) "" else as.character(ksl_pill(x, "neutral")), "")
+    frame$Jobs <- vapply(frame$Jobs, function(x)
+      as.character(ksl_pill(sprintf("%s JOBS", x), if (x != "0") "neutral" else "muted")), "")
     dt <- DT::datatable(frame, rownames = FALSE, selection = "none",
       options = list(
         pageLength = 25, scrollX = TRUE,
@@ -1763,10 +1808,13 @@ server <- function(input, output, session) {
   start_issues_job <- function(args, label) {
     stamp <- format(Sys.time(), "%Y%m%d_%H%M%S")
     out_file <- file.path(tempdir(), sprintf("ksl-issues-%s.out", stamp))
+    err_file <- file.path(tempdir(), sprintf("ksl-issues-%s.err", stamp))
     pidfile <- file.path(tempdir(), sprintf("ksl-issues-%s.pid", stamp))
-    cmd <- sprintf("nohup /opt/ksl-hpc-ops/bin/ksl-sel-live %s > %s 2>&1 & echo $! > %s",
-                   args, shQuote(out_file), shQuote(pidfile))
-    system(cmd, wait = FALSE, intern = FALSE)
+    cmd <- sprintf("%s %s", shQuote("/opt/ksl-hpc-ops/bin/ksl-sel-live"), args)
+    if (!ksl_start_background(cmd, out_file, err_file, pidfile)) {
+      issues_job_status("Failed to start SEL collection")
+      return()
+    }
     issues_job_pidfile(pidfile)
     issues_job_status(label)
   }
@@ -1966,28 +2014,6 @@ server <- function(input, output, session) {
   # Single authoritative selected cluster. Identity keys are lowercase;
   # "all" means no cluster filter.
   selected_cluster <- reactiveVal("all")
-
-  # Keep the global cluster selector and all consumers synchronized.
-  observe({
-    config_reload()
-    cfg <- ksl_load_clusters()
-    choices <- c("All clusters" = "all")
-    if (length(cfg$clusters) > 0) {
-      for (cl in cfg$clusters) {
-        id <- ksl_cluster_identity(cl$name)
-        disp <- if (!is.null(cl$public_name) && nzchar(cl$public_name)) cl$public_name else cl$name
-        if (nzchar(id)) {
-          choices <- c(choices, setNames(id, disp))
-        }
-      }
-    }
-    current <- isolate(selected_cluster())
-    if (is.null(current) || !(current %in% choices)) {
-      current <- "all"
-      selected_cluster("all")
-    }
-    updateSelectInput(session, "global_cluster_select", choices = choices, selected = current)
-  })
 
   # --- config page ----------------------------------------------------------
 
@@ -2239,9 +2265,12 @@ server <- function(input, output, session) {
         textInput("cfg_cluster_ssh_user", "SSH username",
                   placeholder = "e.g. root (set up passwordless SSH manually)", width = "240px"),
         div(class = "form-group",
-          tags$label("Cluster color (indicator)"),
-          div(class = "ksl-muted",
-              "Auto-assigned from a fixed palette when the cluster is saved.")
+          tags$label(`for` = "cfg_cluster_color", "Cluster color"),
+          tags$input(id = "cfg_cluster_color", type = "color", value = "#2F6E8F",
+                     class = "ksl-native-color", title = "Choose cluster color",
+                     oninput = "$('#cfg_cluster_color_hex').val(this.value.toUpperCase()).trigger('change');"),
+          textInput("cfg_cluster_color_hex", NULL, value = "#2F6E8F", width = "120px"),
+          div(class = "ksl-muted", "Custom color used by rack badges and cluster indicators.")
         ),
         div(class = "form-group",
           tags$label("Node naming convention"),
@@ -2268,6 +2297,8 @@ server <- function(input, output, session) {
     public <- trimws(input$cfg_cluster_public)
     head <- tolower(trimws(input$cfg_cluster_head))
     ssh_user <- trimws(input$cfg_cluster_ssh_user)
+    cluster_color <- toupper(trimws(ksl_or_dash(input$cfg_cluster_color_hex, "#2F6E8F")))
+    if (!grepl("^#[0-9A-F]{6}$", cluster_color)) cluster_color <- "#2F6E8F"
     if (!nzchar(public)) {
       showNotification("Display name is required", type = "error")
       return()
@@ -2323,7 +2354,7 @@ server <- function(input, output, session) {
       head_node = head,
       ssh_username = ssh_user,
       slurm_partitions = list(),
-      color = ksl_cluster_color(name, cfg),
+      color = cluster_color,
       naming = list(
         before = as.character(trimws(input$cfg_cluster_naming_before)),
         after = as.character(trimws(input$cfg_cluster_naming_after))
@@ -2363,12 +2394,16 @@ server <- function(input, output, session) {
                         value = if (!is.null(cl$ssh_username)) cl$ssh_username else "",
                         width = "200px"),
               div(class = "form-group",
-                tags$label("Cluster color (indicator)"),
+                tags$label(`for` = "cfg_edit_color", "Cluster color"),
                 div(class = "ksl-color-picker",
-                  tags$span(style = paste0("display:inline-block; width:24px; height:24px; background-color:",
-                                           if (!is.null(cl$color) && is.character(cl$color) && length(cl$color) > 0 && nzchar(cl$color[1])) cl$color[1] else "#2F6E8F",
-                                           "; border:1px solid #333; border-radius:3px; margin-right:8px;")),
-                  span(class = "ksl-muted", "Cluster badge color is auto-assigned.")
+                  tags$input(id = "cfg_edit_color", type = "color",
+                    value = if (!is.null(cl$color) && is.character(cl$color) && length(cl$color) > 0 && nzchar(cl$color[1])) cl$color[1] else "#2F6E8F",
+                    class = "ksl-native-color", title = "Choose cluster color",
+                    oninput = "$('#cfg_edit_color_hex').val(this.value.toUpperCase()).trigger('change');"),
+                  textInput("cfg_edit_color_hex", NULL,
+                    value = if (!is.null(cl$color) && is.character(cl$color) && length(cl$color) > 0 && nzchar(cl$color[1])) toupper(cl$color[1]) else "#2F6E8F",
+                    width = "120px"),
+                  span(class = "ksl-muted", "Applied immediately after Save.")
                 )
               ),
               div(class = "form-group",
@@ -2400,6 +2435,11 @@ server <- function(input, output, session) {
     new_public <- trimws(input$cfg_edit_public)
     new_head <- tolower(trimws(input$cfg_edit_head))
     new_ssh_user <- trimws(input$cfg_edit_ssh_user)
+    new_color <- toupper(trimws(ksl_or_dash(input$cfg_edit_color_hex, "#2F6E8F")))
+    if (!grepl("^#[0-9A-F]{6}$", new_color)) {
+      showNotification("Choose a valid cluster color", type = "error")
+      return()
+    }
     if (!nzchar(new_public)) {
       showNotification("Display name is required", type = "error")
       return()
@@ -2414,7 +2454,7 @@ server <- function(input, output, session) {
         cfg$clusters[[i]]$public_name <- new_public
         cfg$clusters[[i]]$head_node <- new_head
         cfg$clusters[[i]]$ssh_username <- new_ssh_user
-        cfg$clusters[[i]]$color <- if (!is.null(cfg$clusters[[i]]$color) && is.character(cfg$clusters[[i]]$color) && length(cfg$clusters[[i]]$color) > 0 && nzchar(cfg$clusters[[i]]$color[1])) cfg$clusters[[i]]$color[1] else ksl_cluster_color(old_name, cfg)
+        cfg$clusters[[i]]$color <- new_color
         cfg$clusters[[i]]$naming <- list(
           before = as.character(trimws(input$cfg_edit_naming_before)),
           after = as.character(trimws(input$cfg_edit_naming_after))
@@ -2567,11 +2607,13 @@ server <- function(input, output, session) {
 
     initiate_running(TRUE)
     # Build step list — labels match the user's requested checklist
+    oob_label <- ksl_clean_scalar(cfg$ipmi$oob_execution_node,
+                                  ksl_clean_scalar(cfg$ipmi$collector_host, "local"))
     steps <- list(
       list(id = "ssh_connect", label = "Verify SSH connectivity to head nodes", status = "pending", detail = ""),
       list(id = "slurm_discover", label = "Discover Slurm cluster names", status = "pending", detail = ""),
       list(id = "slurm_test", label = "Test Slurm scontrol/sinfo", status = "pending", detail = ""),
-      list(id = "ipmi_test", label = "Test IPMI lanplus via hpcmgmt1", status = "pending", detail = ""),
+      list(id = "ipmi_test", label = sprintf("Test IPMI lanplus via %s", oob_label), status = "pending", detail = ""),
       list(id = "collect", label = "Trigger data collection", status = "pending", detail = ""),
       list(id = "snapshot", label = "Verify snapshot update", status = "pending", detail = "")
     )
@@ -2676,9 +2718,10 @@ server <- function(input, output, session) {
       return()
     }
 
-    # --- Step 4: Test IPMI lanplus via hpcmgmt1 (poll via SSH) ---
+    # --- Step 4: Test IPMI lanplus through the saved OOB execution node ---
     initiate_step_update("ipmi_test", "running")
-    oob_node <- KSL_OOB_NODE
+    oob_node <- ksl_clean_scalar(cfg$ipmi$oob_execution_node,
+                                 ksl_clean_scalar(cfg$ipmi$collector_host))
     if (nzchar(oob_node) && oob_node != "local") {
       bmc_map_path <- file.path(getwd(), "config", "bmc_map.txt")
       bmc_test_ip <- ""
@@ -2694,25 +2737,17 @@ server <- function(input, output, session) {
         }
       }
       if (nzchar(bmc_test_ip)) {
-        creds_file <- KSL_CLUSTERS_CFG$ipmi$creds_file
+        creds_file <- cfg$ipmi$creds_file
         if (!nzchar(creds_file)) creds_file <- "/etc/ksl-hpc/bmc_creds.json"
-        # Poll via SSH to hpcmgmt1: read creds, run ipmitool lanplus
-        # Write script to temp file and pipe to ssh to avoid shell quoting issues
-        remote_script <- paste0(
-          "IPMI_PASSWORD=$(python3 -c \"import json;print(json.load(open('", creds_file, "'))['password'])\")\n",
-          "export IPMI_PASSWORD\n",
-          "ipmitool -I lanplus -H ", bmc_test_ip, " -U root -E -N 5 -R 2 chassis power status 2>/dev/null\n")
-        tmp_script <- tempfile(fileext = ".sh")
-        writeLines(remote_script, tmp_script)
-        ipmi_cmd <- paste0("ssh -o BatchMode=yes -o ConnectTimeout=10 ", oob_node,
-                           " 'bash -s' < '", tmp_script, "' 2>/dev/null")
-        ipmi_res <- tryCatch(
-          system(ipmi_cmd, intern = TRUE, ignore.stderr = TRUE, timeout = 20),
-          error = function(e) character(0)
-        )
-        unlink(tmp_script)
-        if (length(ipmi_res) > 0 && any(grepl("Chassis Power", ipmi_res))) {
-          power_msg <- ipmi_res[grepl("Chassis Power", ipmi_res)][1]
+        session_oob <- connect_oob(oob_node)
+        on.exit(disconnect_remote(session_oob), add = TRUE)
+        ipmi_res <- if (!is.null(session_oob)) {
+          exec_remote(session_oob, ksl_ipmi_cmd(bmc_test_ip, creds_file,
+                                                "chassis power status"))
+        } else list(status = 1L, stdout = "", stderr = "OOB SSH failed")
+        power_state <- ksl_ipmi_power_state(ipmi_res$stdout, ipmi_res$stderr)
+        if (power_state %in% c("on", "off")) {
+          power_msg <- trimws(ipmi_res$stdout)
           initiate_step_update("ipmi_test", "ok",
                                sprintf("BMC %s: %s", bmc_test_ip, power_msg))
         } else {
@@ -2728,8 +2763,9 @@ server <- function(input, output, session) {
 
     # --- Step 5: Trigger data collection ---
     initiate_step_update("collect", "running")
+    refresh_requested_at <- Sys.time()
     ksl_cache_refresh_now()
-    initiate_step_update("collect", "ok", "Refresh triggered")
+    initiate_step_update("collect", "ok", "Refresh queued in background")
 
     # --- Step 6: Verify snapshot update ---
     initiate_step_update("snapshot", "running")
@@ -2743,15 +2779,18 @@ server <- function(input, output, session) {
         raw_snapshot(data)
         cache_mtime(info$mtime)
         snapshot_hash(digest::digest(data, algo = "xxhash64"))
-        # Count nodes in snapshot
-        snap_nodes <- tryCatch(
-          length(data$data$nodes),
-          error = function(e) 0
-        )
-        initiate_step_update("snapshot", "ok",
-                             sprintf("Snapshot loaded (%d nodes, %s bytes)",
-                                     snap_nodes,
-                                     format(length(data), big.mark = ",")))
+        # Count nodes in the preferred merged snapshot. Cache metadata and the
+        # payload must refer to the same path; otherwise an asynchronous
+        # refresh can make a legacy empty cache look like the new result.
+        snap_nodes <- if (!is.null(data$nodes) && is.list(data$nodes)) length(data$nodes) else 0L
+        generated <- ksl_clean_scalar(data$generated_at,
+          ksl_clean_scalar(data$meta$completed_at, format(info$mtime, tz = "UTC")))
+        refresh_pending <- isTRUE(info$mtime < refresh_requested_at)
+        snapshot_detail <- sprintf("%d nodes · generated %s · %s%s",
+          snap_nodes, generated, basename(info$path),
+          if (refresh_pending) " · background refresh still running" else "")
+        initiate_step_update("snapshot", if (snap_nodes > 0) "ok" else "fail",
+                             snapshot_detail)
       } else {
         initiate_step_update("snapshot", "fail",
                              "No snapshot data — ensure SSH is functioning properly")
@@ -3023,17 +3062,18 @@ server <- function(input, output, session) {
     racks_path <- ksl_racks_path()
     current_text <- ""
     if (file.exists(racks_path)) {
-      lines <- readLines(racks_path, warn = FALSE)
-      # Skip header, show data rows
-      data_lines <- character(0)
-      for (line in lines) {
-        trimmed <- trimws(line)
-        if (!nzchar(trimmed) || startsWith(trimmed, "#") ||
-            startsWith(trimmed, "rack,") ||
-            startsWith(trimmed, "hostname,")) next
-        data_lines <- c(data_lines, trimmed)
+      inventory <- tryCatch(read.csv(racks_path, stringsAsFactors = FALSE,
+                                     colClasses = "character", check.names = FALSE),
+                            error = function(e) NULL)
+      if (!is.null(inventory) && nrow(inventory) > 0) {
+        if (!"hostname" %in% names(inventory) && "device" %in% names(inventory))
+          inventory$hostname <- inventory$device
+        for (column in KSL_INVENTORY_COLUMNS)
+          if (!column %in% names(inventory)) inventory[[column]] <- ""
+        inventory <- inventory[, KSL_INVENTORY_COLUMNS, drop = FALSE]
+        data_lines <- apply(inventory, 1, function(row) paste(row, collapse = ","))
+        current_text <- paste(data_lines, collapse = "\n")
       }
-      current_text <- paste(data_lines, collapse = "\n")
     }
     showModal(modalDialog(
       title = "Bulk Edit Inventory",
@@ -3074,10 +3114,16 @@ server <- function(input, output, session) {
       showNotification("Fetch script not found", type = "error", duration = 5)
       return()
     }
-    log <- file.path(getwd(), "config", "fetch_status.log")
-    system2("sh", c("-c", paste("nohup", "Rscript", shQuote(script), ">", shQuote(log), "2>&1 &")),
-            wait = FALSE)
-    showNotification("Fetch Missing Data started — testing one BMC at a time via SSH to hpcmgmt1.",
+    stamp <- format(Sys.time(), "%Y%m%d_%H%M%OS3")
+    base <- file.path(tempdir(), paste0("ksl-fetch-", stamp))
+    started <- ksl_start_background(sprintf("Rscript %s", shQuote(script)),
+                                    paste0(base, ".out"), paste0(base, ".err"),
+                                    paste0(base, ".pid"))
+    if (!started) {
+      showNotification("Fetch Missing Data could not start", type = "error", duration = 5)
+      return()
+    }
+    showNotification("Fetch Missing Data started — fast sources appear first; active refreshes are reused.",
                      type = "message", duration = 5)
   })
 
@@ -3122,8 +3168,8 @@ server <- function(input, output, session) {
       div(class = "ksl-fetch-done",
         div(class = "ksl-section-title", "Fetch Complete"),
         div(class = "ksl-muted",
-            sprintf("Tested %d/%d BMCs via %s at %s", nodes, total,
-                    ksl_or_dash(status$oob), ksl_or_dash(status$updated_at))),
+            sprintf("Updated %d inventory nodes across %d source%s at %s", nodes, total,
+                    if (total == 1) "" else "s", ksl_or_dash(status$updated_at))),
         br(),
         div(class = "progress", style = "height: 24px; background: #334155; border-radius: 4px;",
           div(class = "progress-bar", role = "progressbar",
@@ -3131,12 +3177,17 @@ server <- function(input, output, session) {
               "")),
         br(),
         tags$pre(paste(log_lines, collapse = "\n"), class = "ksl-log"))
+    } else if (identical(status$state, "failed")) {
+      div(class = "ksl-fetch-done",
+        div(class = "ksl-section-title", "Fetch Failed"),
+        div(class = "ksl-banner ksl-banner-bad", ksl_or_dash(status$message)),
+        tags$pre(paste(log_lines, collapse = "\n"), class = "ksl-log"))
     } else {
       div(class = "ksl-fetch-running",
-        div(class = "ksl-section-title", "Fetch Running"),
+        div(class = "ksl-section-title",
+            if (identical(status$state, "waiting")) "Fetch Waiting" else "Fetch Running"),
         div(class = "ksl-muted",
-            sprintf("Testing BMC %d of %d via %s...", current, total,
-                    ksl_or_dash(status$oob))),
+            ksl_or_dash(status$message)),
         br(),
         div(class = "progress", style = "height: 24px; background: #334155; border-radius: 4px;",
           div(class = "progress-bar", role = "progressbar",
@@ -3271,10 +3322,17 @@ server <- function(input, output, session) {
     errors <- character(0)
     valid <- character(0)
     for (i in seq_along(lines)) {
-      fields <- strsplit(lines[i], ",")[[1]]
-      fields <- trimws(fields)
+      parsed <- tryCatch(read.csv(text = lines[i], header = FALSE,
+                                  stringsAsFactors = FALSE, colClasses = "character",
+                                  fill = TRUE, check.names = FALSE),
+                         error = function(e) NULL)
+      if (is.null(parsed) || nrow(parsed) != 1) {
+        errors <- c(errors, sprintf("Line %d: invalid CSV", i))
+        next
+      }
+      fields <- trimws(as.character(parsed[1, , drop = TRUE]))
       if (length(fields) < 3) {
-        errors <- c(errors, sprintf("Line %d: need at least rack,ru,device (got %d fields)", i, length(fields)))
+        errors <- c(errors, sprintf("Line %d: need at least hostname,rack,ru (got %d fields)", i, length(fields)))
         next
       }
       # Pad to canonical width; do not accept extra fields
@@ -3794,9 +3852,30 @@ server <- function(input, output, session) {
   observeEvent(input$cfg_edit_ipmi, {
     cfg <- ksl_load_clusters()
     ipmi <- cfg$ipmi
+    creds_file <- if (is.null(ipmi$creds_file) || !nzchar(ipmi$creds_file))
+      "/etc/ksl-hpc/bmc_creds.json" else ipmi$creds_file
+    saved <- tryCatch(jsonlite::fromJSON(creds_file, simplifyVector = FALSE),
+                      error = function(e) list())
+    profiles <- saved$profiles
+    if (is.null(profiles) || !length(profiles)) {
+      profiles <- list(list(id = "profile_1",
+                            username = if (is.null(saved$username)) "root" else saved$username,
+                            password = if (is.null(saved$password)) "" else saved$password))
+    }
+    profile_rows <- lapply(seq_len(5), function(i) {
+      profile <- if (i <= length(profiles)) profiles[[i]] else list()
+      fluidRow(
+        column(6, textInput(paste0("cfg_ipmi_user_", i),
+                            sprintf("Profile %d username", i),
+                            value = if (is.null(profile$username)) "" else profile$username)),
+        column(6, passwordInput(paste0("cfg_ipmi_pass_", i), "Password",
+                                placeholder = if (!is.null(profile$password) && nzchar(profile$password))
+                                  "Saved — leave blank to keep" else "Password"))
+      )
+    })
     showModal(modalDialog(
       title = "Edit IPMI Settings",
-      size = "s",
+      size = "m",
       easyClose = TRUE,
       tagList(
         textInput("cfg_ipmi_oob", "OOB execution node",
@@ -3805,13 +3884,12 @@ server <- function(input, output, session) {
                   value = ipmi$collector_host, width = "240px"),
         textInput("cfg_ipmi_interface", "Interface",
                   value = ipmi$interface, width = "120px"),
-        textInput("cfg_ipmi_user", "Credential username",
-                  value = "", placeholder = "root", width = "200px"),
-        passwordInput("cfg_ipmi_pass", "Credential password",
-                  placeholder = "Leave blank to keep existing", width = "200px"),
+        div(class = "ksl-section-title", "BMC credential profiles (tried in order)"),
+        profile_rows,
         div(class = "ksl-muted",
-            "Password is written to the credential file on the OOB execution host (",
-            cfg$ipmi$creds_file, "), never to clusters.json. Blank = keep existing."),
+            "Usernames are case-sensitive. Leave a saved password blank to keep it; leave an unused row blank. ",
+            "Credentials are stored only in the protected OOB file (", creds_file,
+            "). A successful profile is remembered per node for faster future fetches."),
         numericInput("cfg_ipmi_timeout", "Timeout (seconds)",
                      value = ipmi$timeout_s, min = 1, width = "120px"),
         numericInput("cfg_ipmi_workers", "Parallel workers",
@@ -3838,40 +3916,118 @@ server <- function(input, output, session) {
     cfg$ipmi$timeout_s <- as.integer(input$cfg_ipmi_timeout)
     cfg$ipmi$max_workers <- as.integer(input$cfg_ipmi_workers)
     cfg$ipmi$fallback_inband <- isTRUE(input$cfg_ipmi_fallback)
-    # Write credentials to the credential file (never to clusters.json)
-    ipmi_user <- trimws(input$cfg_ipmi_user)
-    ipmi_pass <- input$cfg_ipmi_pass
     creds_file <- cfg$ipmi$creds_file
     if (!nzchar(creds_file)) creds_file <- "/etc/ksl-hpc/bmc_creds.json"
-    if (nzchar(ipmi_user) || nzchar(ipmi_pass)) {
+    saved <- tryCatch(jsonlite::fromJSON(creds_file, simplifyVector = FALSE),
+                      error = function(e) list())
+    old_profiles <- saved$profiles
+    if (is.null(old_profiles) || !length(old_profiles)) {
+      old_profiles <- list(list(id = "profile_1",
+                                username = if (is.null(saved$username)) "root" else saved$username,
+                                password = if (is.null(saved$password)) "" else saved$password))
+    }
+    profiles <- list()
+    credentials_changed <- FALSE
+    for (i in seq_len(5)) {
+      id <- paste0("profile_", i)
+      username <- trimws(input[[paste0("cfg_ipmi_user_", i)]])
+      supplied_password <- input[[paste0("cfg_ipmi_pass_", i)]]
+      old <- if (i <= length(old_profiles)) old_profiles[[i]] else list()
+      old_password <- if (is.null(old$password)) "" else old$password
+      password <- if (nzchar(supplied_password)) supplied_password else old_password
+      if (nzchar(username) && nzchar(password)) {
+        profiles[[length(profiles) + 1L]] <- list(id = id, username = username, password = password)
+      }
+      old_username <- if (is.null(old$username)) "" else old$username
+      if (!identical(username, old_username) || nzchar(supplied_password)) credentials_changed <- TRUE
+    }
+    if (!length(profiles)) {
+      showNotification("Add at least one BMC username and password.", type = "error", duration = 8)
+      return()
+    }
+    if (credentials_changed) {
       # Write to the credential file on the OOB host via SSH
       oob <- tolower(trimws(input$cfg_ipmi_oob))
       if (!nzchar(oob)) oob <- "local"
-      user_json <- if (nzchar(ipmi_user)) paste0('"username":"', ipmi_user, '",') else '"username":"root",'
-      if (nzchar(ipmi_pass)) {
-        pass_json <- paste0('"password":"', gsub('"', '\\"', ipmi_pass), '"')
-        creds_json <- paste0("{", user_json, pass_json, "}")
+      valid_ids <- vapply(profiles, function(x) x$id, "")
+      node_credentials <- saved$node_credentials
+      if (is.null(node_credentials)) node_credentials <- list()
+      node_credentials <- node_credentials[vapply(node_credentials,
+        function(x) length(x) == 1 && x %in% valid_ids, logical(1))]
+      credential_data <- list(
+        # Legacy scalar keys keep older SEL/API consumers compatible.
+        username = profiles[[1]]$username,
+        password = profiles[[1]]$password,
+        profiles = profiles,
+        node_credentials = node_credentials)
+      creds_json <- jsonlite::toJSON(credential_data, auto_unbox = TRUE, pretty = TRUE)
+        inventory <- ksl_inventory_servers(ksl_read_inventory())
+        test_bmc <- if (!is.null(inventory) && nrow(inventory) > 0)
+          ksl_clean_scalar(inventory$bmc_ip[1]) else ""
+        if (!nzchar(test_bmc)) {
+          showNotification("No configured BMC is available to validate the credential.",
+                           type = "error", duration = 8)
+          return()
+        }
         # Write via SSH to the OOB host (or locally if OOB is local)
         if (oob == "local" || oob == "localhost") {
           tmp <- tempfile()
           writeLines(creds_json, tmp)
           Sys.chmod(tmp, mode = "0600")
+          tested <- system2("/bin/bash", c("-c", shQuote(
+            ksl_ipmi_cmd(test_bmc, tmp, "chassis power status"))),
+            stdout = FALSE, stderr = FALSE)
+          if (tested != 0) {
+            unlink(tmp)
+            showNotification("Credential validation failed; the working credential was preserved.",
+                             type = "error", duration = 8)
+            return()
+          }
           system2("sudo", c("cp", tmp, creds_file), stdout = TRUE, stderr = TRUE)
           system2("sudo", c("chmod", "600", creds_file), stdout = TRUE, stderr = TRUE)
           unlink(tmp)
         } else {
-          # Write via SSH with stdin pipe to avoid password in process list
+          # Upload through the managed SSH session. The password is file
+          # content, never a command argument or process-list value.
           tmp <- tempfile()
           writeLines(creds_json, tmp)
           Sys.chmod(tmp, mode = "0600")
-          system2("ssh", c("-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
-                           oob, paste0("mkdir -p ", dirname(creds_file), " && cat > ", creds_file, " && chmod 600 ", creds_file)),
-                  stdin = tmp, stdout = TRUE, stderr = TRUE, timeout = 15)
-          unlink(tmp)
+          on.exit(unlink(tmp), add = TRUE)
+          session_oob <- connect_oob(oob)
+          on.exit(disconnect_remote(session_oob), add = TRUE)
+          if (is.null(session_oob)) {
+            showNotification("Could not connect to the OOB host; credentials were not changed.",
+                             type = "error", duration = 8)
+            return()
+          }
+          remote_dir <- dirname(creds_file)
+          made <- exec_remote(session_oob, sprintf("mkdir -p %s", shQuote(remote_dir)))
+          uploaded <- if (made$status == 0) tryCatch({
+            ssh::scp_upload(session_oob, tmp, to = remote_dir, verbose = FALSE)
+            TRUE
+          }, error = function(e) FALSE) else FALSE
+          remote_tmp <- file.path(remote_dir, basename(tmp))
+          tested <- if (uploaded) exec_remote(session_oob,
+            ksl_ipmi_cmd(test_bmc, remote_tmp, "chassis power status")) else list(status = 1L)
+          installed <- if (uploaded && tested$status == 0) exec_remote(session_oob, sprintf(
+            "mv %s %s && chmod 600 %s", shQuote(remote_tmp), shQuote(creds_file),
+            shQuote(creds_file))) else {
+              if (uploaded) exec_remote(session_oob, sprintf("rm -f %s", shQuote(remote_tmp)))
+              list(status = 1L)
+            }
+          if (installed$status != 0) {
+            showNotification("Credential validation failed; the working credential was preserved.",
+                             type = "error", duration = 8)
+            return()
+          }
+          # Keep a protected local recovery copy only after the remote BMC
+          # test succeeds. This prevents divergent credentials after restart.
+          ksl_write_json_atomic(jsonlite::fromJSON(creds_json, simplifyVector = FALSE),
+                                creds_file)
+          Sys.chmod(creds_file, mode = "0600")
         }
         ksl_audit_log("ipmi_config", result = "credentials_updated",
                       actor = "user", session_id = session_id)
-      }
     }
     ksl_save_clusters(cfg)
     removeModal()
@@ -3894,19 +4050,27 @@ server <- function(input, output, session) {
 
   observeEvent(input$cfg_ipmi_test, {
     oob <- trimws(input$cfg_ipmi_oob)
-    if (!nzchar(oob)) oob <- "hpcmgmt1"
-    res <- tryCatch(
-      system2("ssh", c("-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
-                       oob, "ipmitool chassis power stat"),
-              stdout = TRUE, stderr = TRUE, timeout = 15),
-      error = function(e) character(0)
-    )
-    out <- paste(res, collapse = "\n")
-    if (length(res) > 0 && any(grepl("Chassis Power", out, ignore.case = TRUE))) {
-      ipmi_test_result(list(ok = TRUE, text = "OK"))
-    } else {
-      ipmi_test_result(list(ok = FALSE, text = "Failed"))
+    if (!nzchar(oob)) {
+      current_cfg <- ksl_load_clusters()
+      oob <- ksl_clean_scalar(current_cfg$ipmi$oob_execution_node, "local")
     }
+    inventory <- ksl_inventory_servers(ksl_read_inventory())
+    bmc_ip <- if (!is.null(inventory) && nrow(inventory) > 0)
+      ksl_clean_scalar(inventory$bmc_ip[1]) else ""
+    if (!nzchar(bmc_ip)) {
+      ipmi_test_result(list(ok = FALSE, text = "No configured BMC"))
+      return()
+    }
+    session_oob <- connect_oob(oob)
+    on.exit(disconnect_remote(session_oob))
+    if (is.null(session_oob)) {
+      ipmi_test_result(list(ok = FALSE, text = "OOB SSH failed"))
+      return()
+    }
+    res <- exec_remote(session_oob, ksl_ipmi_cmd(bmc_ip, KSL_BMC_CREDS,
+                                                  "chassis power status"))
+    power <- ksl_ipmi_power_state(res$stdout, res$stderr)
+    ipmi_test_result(list(ok = power %in% c("on", "off"), text = power))
   })
 
 }
