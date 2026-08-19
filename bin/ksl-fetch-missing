@@ -69,11 +69,16 @@ if (file.exists(bmc_path)) {
   }
 }
 
-# --- Existing node_hosts.json ----------------------------------------------
-node_hosts_path <- file.path(work_dir, "config", "node_hosts.json")
-node_hosts <- if (file.exists(node_hosts_path)) {
-  tryCatch(fromJSON(node_hosts_path, simplifyVector = FALSE), error = function(e) list())
-} else list()
+# --- Existing node JSON files in /etc/ksl-hpc/nodes -------------------------
+nodes_dir <- "/etc/ksl-hpc/nodes"
+node_hosts <- list()
+if (dir.exists(nodes_dir)) {
+  node_files <- list.files(nodes_dir, pattern = "\\.json$", full.names = TRUE)
+  for (fp in node_files) {
+    key <- tools::file_path_sans_ext(basename(fp))
+    node_hosts[[key]] <- tryCatch(fromJSON(fp, simplifyVector = FALSE), error = function(e) list())
+  }
+}
 
 # --- Helper: test ipmitool lanplus over OOB ---------------------------------
 test_ipmi <- function(ip, user, pass, oob) {
@@ -105,16 +110,27 @@ test_ipmi <- function(ip, user, pass, oob) {
 # --- Process each server/headnode in racks.csv ------------------------------
 lines <- readLines(racks_path, warn = FALSE)
 new_count <- 0
+
+# Pre-count nodes for progress reporting
+node_lines <- list()
 for (line in lines) {
   line <- trimws(line)
   if (!nzchar(line) || startsWith(line, "#") || startsWith(line, "rack,")) next
   fields <- strsplit(line, ",")[[1]]
   fields <- trimws(fields)
   if (length(fields) < 3) next
+  kind <- if (length(fields) >= 4) tolower(fields[4]) else "server"
+  if (kind %in% c("server", "headnode")) node_lines[[length(node_lines) + 1]] <- line
+}
+total_nodes <- length(node_lines)
+
+for (i in seq_along(node_lines)) {
+  line <- node_lines[[i]]
+  fields <- strsplit(line, ",")[[1]]
+  fields <- trimws(fields)
 
   device <- fields[3]
-  kind <- if (length(fields) >= 4) tolower(fields[4]) else "server"
-  if (!(kind %in% c("server", "headnode"))) next
+  kind <- tolower(fields[4])
 
   # Determine high/low BW hostnames using configured formats if available
   num_match <- regmatches(device, regexec("^([A-Za-z]+)([0-9]+)(.*)$", device, perl = TRUE))[[1]]
@@ -185,19 +201,25 @@ for (line in lines) {
     pass_fb = badges$pass_fb,
     updated_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%S")
   )
+  cat(sprintf("[%d/%d] %s -> bmc_check=%s bmc_user=%s\n",
+              i, total_nodes, device, bmc_check_rec, bmc_user_rec))
   new_count <- new_count + 1
 }
 
-# --- Persist results --------------------------------------------------------
-dir.create(dirname(node_hosts_path), showWarnings = FALSE, recursive = TRUE)
-write(jsonlite::toJSON(node_hosts, auto_unbox = TRUE, pretty = TRUE), node_hosts_path)
+# --- Persist per-node results ------------------------------------------------
+dir.create(nodes_dir, showWarnings = FALSE, recursive = TRUE)
+for (dev in names(node_hosts)) {
+  jsonlite::write_json(node_hosts[[dev]],
+                       path = file.path(nodes_dir, paste0(dev, ".json")),
+                       auto_unbox = TRUE, pretty = TRUE)
+}
 
 # Also enrich racks.csv so the source-of-truth CSV stays in sync
 if (file.exists(racks_path)) {
   racks_df <- read.csv(racks_path, stringsAsFactors = FALSE, strip.white = TRUE,
                        na.strings = c("", "NA"), colClasses = "character")
   for (col in c("high_bw", "low_bw", "type", "bmc_ip", "bmc_user",
-                "lanplus", "inband", "user_fb", "pass_fb")) {
+                "lanplus", "inband", "user_fb", "pass_fb", "bmc_check")) {
     if (!col %in% names(racks_df)) racks_df[[col]] <- ""
   }
   for (i in seq_len(nrow(racks_df))) {
@@ -212,6 +234,7 @@ if (file.exists(racks_path)) {
     if (nzchar(as.character(rec$user_fb)[1])) racks_df$user_fb[i] <- as.character(rec$user_fb)[1]
     if (nzchar(as.character(rec$pass_fb)[1])) racks_df$pass_fb[i] <- as.character(rec$pass_fb)[1]
     if (nzchar(as.character(rec$bmc_user)[1])) racks_df$bmc_user[i] <- as.character(rec$bmc_user)[1]
+    if (nzchar(as.character(rec$bmc_check)[1])) racks_df$bmc_check[i] <- as.character(rec$bmc_check)[1]
   }
   racks_df[is.na(racks_df)] <- ""
   write.table(racks_df, racks_path, sep = ",", row.names = FALSE, col.names = TRUE,

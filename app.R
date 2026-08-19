@@ -621,6 +621,7 @@ server <- function(input, output, session) {
 
   output$rack_view <- renderUI({
     config_reload()  # refresh when cluster colors are edited
+    layout_trigger()  # refresh when the rack layout is edited
     data <- view_data()
     if (is.null(data)) {
       return(div(class = "ksl-empty",
@@ -1994,12 +1995,16 @@ server <- function(input, output, session) {
     layout_trigger()  # refresh when rack layout changes
     racks_path <- ksl_racks_path()
     if (!file.exists(racks_path)) return("")
-    # Load node hosts mapping (from /root/hosts)
-    hosts_path <- file.path(getwd(), "config", "node_hosts.json")
+    # Load per-node JSON files from /etc/ksl-hpc/nodes
+    nodes_dir <- "/etc/ksl-hpc/nodes"
     node_hosts <- list()
-    if (file.exists(hosts_path)) {
+    if (dir.exists(nodes_dir)) {
       tryCatch({
-        node_hosts <- jsonlite::fromJSON(hosts_path, simplifyDataFrame = FALSE)
+        node_files <- list.files(nodes_dir, pattern = "\\.json$", full.names = TRUE)
+        for (fp in node_files) {
+          key <- tools::file_path_sans_ext(basename(fp))
+          node_hosts[[key]] <- jsonlite::fromJSON(fp, simplifyDataFrame = FALSE)
+        }
       }, error = function(e) {})
     }
     # Load BMC map
@@ -2024,7 +2029,7 @@ server <- function(input, output, session) {
     } else "root"
 
     lines <- readLines(racks_path, warn = FALSE)
-    header <- "HOSTNAME,RACK,RU,HEIGHT,CLUSTER,HIGH-BW,LOW-BW,TYPE,BMC IP,BMC USER,BMC Check"
+    header <- "HOSTNAME,RACK,RU,HEIGHT,TYPE,CLUSTER,HIGH-BW,LOW-BW,BMC IP,BMC USER,BMC Check"
     exported <- c(exported, header)
     for (line in lines) {
       trimmed <- trimws(line)
@@ -2088,7 +2093,7 @@ server <- function(input, output, session) {
       bmc_user <- if (!is.null(host_rec) && !is.null(host_rec$bmc_user)) as.character(host_rec$bmc_user) else ""
       bmc_check <- if (!is.null(host_rec) && !is.null(host_rec$bmc_check)) as.character(host_rec$bmc_check) else ""
       exported <- c(exported, sprintf("%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s",
-        device, rack, ru, height, cluster, high_bw, low_bw, dev_type, ipmi_ip, bmc_user,
+        device, rack, ru, height, dev_type, cluster, high_bw, low_bw, ipmi_ip, bmc_user,
         bmc_check))
     }
     paste(exported, collapse = "\n")
@@ -2781,12 +2786,16 @@ server <- function(input, output, session) {
     racks_path <- ksl_racks_path()
     if (!file.exists(racks_path)) return(NULL)
 
-    # Enrichment sources
-    hosts_path <- file.path(getwd(), "config", "node_hosts.json")
+    # Enrichment sources — per-node JSON files in /etc/ksl-hpc/nodes
+    nodes_dir <- "/etc/ksl-hpc/nodes"
     node_hosts <- list()
-    if (file.exists(hosts_path)) {
+    if (dir.exists(nodes_dir)) {
       tryCatch({
-        node_hosts <- jsonlite::fromJSON(hosts_path, simplifyDataFrame = FALSE)
+        node_files <- list.files(nodes_dir, pattern = "\\.json$", full.names = TRUE)
+        for (fp in node_files) {
+          key <- tools::file_path_sans_ext(basename(fp))
+          node_hosts[[key]] <- jsonlite::fromJSON(fp, simplifyDataFrame = FALSE)
+        }
       }, error = function(e) {})
     }
     bmc_path <- file.path(getwd(), "config", "bmc_map.txt")
@@ -2868,22 +2877,22 @@ server <- function(input, output, session) {
       bmc_check_rec <- if (!is.null(host_rec$bmc_check)) as.character(host_rec$bmc_check) else ""
 
       rows[[length(rows) + 1]] <- data.frame(
-        Device  = device,
-        Rack    = fields[1],
-        RU      = fields[2],
-        Height  = if (length(fields) >= 5) fields[5] else "1",
-        Cluster = cluster,
-        HighBW  = high_bw,
-        LowBW   = low_bw,
-        Type    = dev_type,
-        BMCIp   = ipmi_ip,
-        BMCUser = bmc_user_rec,
-        BMCCheck = bmc_check_rec,
+        Hostname = device,
+        Rack     = fields[1],
+        RU       = fields[2],
+        Height   = if (length(fields) >= 5) fields[5] else "1",
+        Type     = dev_type,
+        Cluster  = cluster,
+        HighBW   = high_bw,
+        LowBW    = low_bw,
+        BMCIp    = if (length(fields) >= 10) fields[10] else "",
+        BMCUser  = if (length(fields) >= 11) fields[11] else "",
+        BMCCheck = if (length(fields) >= 16) fields[16] else "",
         stringsAsFactors = FALSE, check.names = FALSE)
     }
     if (length(rows) == 0) return(NULL)
     frame <- do.call(rbind, rows)
-    frame[order(ksl_natural_key(frame$Device)), , drop = FALSE]
+    frame[order(ksl_natural_key(frame$Hostname)), , drop = FALSE]
   })
 
   # Render the inventory table with Edit/Remove buttons per row
@@ -2918,15 +2927,15 @@ server <- function(input, output, session) {
 
     body_rows <- lapply(seq_len(nrow(page_frame)), function(i) {
       global_i <- lo + i - 1
-      dev   <- page_frame$Device[i]
-      rack  <- page_frame$Rack[i]
-      ru    <- page_frame$RU[i]
-      hgt   <- page_frame$Height[i]
-      cl    <- page_frame$Cluster[i]
-      high  <- ksl_or_dash(page_frame$HighBW[i])
-      low   <- ksl_or_dash(page_frame$LowBW[i])
-      dtype <- ksl_or_dash(page_frame$Type[i])
-      bmcip <- ksl_or_dash(page_frame$BMCIp[i])
+      dev     <- page_frame$Hostname[i]
+      rack    <- page_frame$Rack[i]
+      ru      <- page_frame$RU[i]
+      hgt     <- page_frame$Height[i]
+      dtype   <- ksl_or_dash(page_frame$Type[i])
+      cl      <- page_frame$Cluster[i]
+      high    <- ksl_or_dash(page_frame$HighBW[i])
+      low     <- ksl_or_dash(page_frame$LowBW[i])
+      bmcip   <- ksl_or_dash(page_frame$BMCIp[i])
       bmcuser <- ksl_or_dash(page_frame$BMCUser[i])
       bmc_check <- ksl_or_dash(page_frame$BMCCheck[i])
       # Cluster color swatch
@@ -2940,10 +2949,10 @@ server <- function(input, output, session) {
         tags$td(rack),
         tags$td(ru),
         tags$td(hgt),
+        tags$td(dtype),
         tags$td(swatch, cl_disp),
         tags$td(high),
         tags$td(low),
-        tags$td(dtype),
         tags$td(bmcip),
         tags$td(bmcuser),
         tags$td(bmc_check),
@@ -2960,8 +2969,8 @@ server <- function(input, output, session) {
     tags$table(class = "table table-condensed ksl-inv-table",
       tags$thead(tags$tr(
         tags$th("Hostname"), tags$th("Rack"), tags$th("RU"),
-        tags$th("Height"), tags$th("Cluster"),
-        tags$th("High-BW"), tags$th("Low-BW"), tags$th("Type"),
+        tags$th("Height"), tags$th("Type"),
+        tags$th("Cluster"), tags$th("High-BW"), tags$th("Low-BW"),
         tags$th("BMC IP"), tags$th("BMC User"), tags$th("BMC Check"),
         tags$th("Actions")
       )),
@@ -2985,16 +2994,20 @@ server <- function(input, output, session) {
         actionButton("inv_save", "Save", class = "btn btn-success")
       ),
       div(class = "ksl-muted",
-          "Enter the inventory row below. Fields: hostname, rack, RU, height, type."),
+          "Enter the inventory row below. Fields: HOSTNAME, RACK, RU, HEIGHT, TYPE, CLUSTER, HIGH-BW, LOW-BW, BMC IP, BMC USER, BMC Check."),
       br(),
-      textInput("inv_form_device", "Device / Hostname", value = "",
-                placeholder = "e.g. compt349 or dgxt001"),
+      textInput("inv_form_hostname", "Hostname", value = "",
+                placeholder = "e.g. compt349"),
       textInput("inv_form_rack", "Rack", value = "", placeholder = "e.g. KH03"),
-      numericInput("inv_form_ru", "RU (top unit)", value = 1, min = 1, max = 50),
-      numericInput("inv_form_height", "Height (U)", value = 1, min = 1, max = 10),
-      selectInput("inv_form_type", "Type",
-        choices = c("CPU", "GPU", "SMP", "HEADNODE", "SWITCH", "PDU", "RDS", "INFRA"),
-        selected = "CPU")
+      textInput("inv_form_ru", "RU", value = "", placeholder = "e.g. 36"),
+      textInput("inv_form_height", "Height (U)", value = "", placeholder = "e.g. 1"),
+      textInput("inv_form_type", "Type", value = "", placeholder = "e.g. CPU"),
+      textInput("inv_form_cluster", "Cluster", value = "", placeholder = ""),
+      textInput("inv_form_high_bw", "High-BW", value = "", placeholder = "e.g. compt349"),
+      textInput("inv_form_low_bw", "Low-BW", value = "", placeholder = "e.g. comp349"),
+      textInput("inv_form_bmc_ip", "BMC IP", value = "", placeholder = "e.g. 192.168.1.10"),
+      textInput("inv_form_bmc_user", "BMC User", value = "", placeholder = "e.g. root"),
+      textInput("inv_form_bmc_check", "BMC Check", value = "", placeholder = "e.g. lanplus / OK / FAIL")
     ))
   })
 
@@ -3028,9 +3041,9 @@ server <- function(input, output, session) {
           "Edit all inventory rows below. This REPLACES the entire inventory."),
       br(),
       div(class = "ksl-inventory-headers",
-        "rack | ru | device | kind | height | cluster | high_bw | low_bw | type | bmc_ip | bmc_user | lanplus | inband | user_fb | pass_fb"),
+        "rack | ru | device | kind | height | cluster | high_bw | low_bw | type | bmc_ip | bmc_user | lanplus | inband | user_fb | pass_fb | bmc_check"),
       div(class = "ksl-inventory-example",
-        "KH03,24,compt349,server,1,PIONEER,compt349,comp349,CPU,192.168.177.228,Root,—,—,—,—"),
+        "KH03,24,compt349,server,1,PIONEER,compt349,comp349,CPU,192.168.177.228,Root,—,—,—,—,—"),
       br(),
       div(class = "ksl-muted",
           "Fields are comma-separated. rack, ru and device are required. ",
@@ -3038,7 +3051,7 @@ server <- function(input, output, session) {
       br(),
       textAreaInput("inv_bulk_text", NULL,
         value = current_text, rows = 15, width = "100%",
-        placeholder = "KH03,24,compt349,server,1,PIONEER,compt349,comp349,CPU,192.168.177.228,Root,—,—,—,—")
+        placeholder = "KH03,24,compt349,server,1,PIONEER,compt349,comp349,CPU,192.168.177.228,Root,—,—,—,—,—")
     ))
   })
 
@@ -3058,7 +3071,7 @@ server <- function(input, output, session) {
     log <- file.path(getwd(), "config", "fetch_status.log")
     system2("sh", c("-c", paste("nohup", "Rscript", shQuote(script), ">", shQuote(log), "2>&1 &")),
             wait = FALSE)
-    showNotification("Fetch Missing Data started in the background; refresh the table when it completes.",
+    showNotification("Fetch Missing Data started — testing one BMC at a time via SSH to hpcmgmt1. Refresh the table when it completes.",
                      type = "message", duration = 5)
   })
 
@@ -3098,13 +3111,19 @@ server <- function(input, output, session) {
   # Save from Add/Edit modal (single row)
   observeEvent(input$inv_save, {
     if (!ksl_guard(authenticated, session_role, "admin", session)) return()
-    device  <- trimws(input$inv_form_device)
-    rack    <- trimws(input$inv_form_rack)
-    ru      <- input$inv_form_ru
-    height  <- input$inv_form_height
-    type    <- trimws(input$inv_form_type)
-    if (!nzchar(device)) {
-      showNotification("Device name is required", type = "error")
+    hostname  <- trimws(input$inv_form_hostname)
+    rack      <- trimws(input$inv_form_rack)
+    ru        <- suppressWarnings(as.integer(trimws(input$inv_form_ru)))
+    height    <- suppressWarnings(as.integer(trimws(input$inv_form_height)))
+    type      <- toupper(trimws(input$inv_form_type))
+    cluster   <- trimws(input$inv_form_cluster)
+    high_bw   <- trimws(input$inv_form_high_bw)
+    low_bw    <- trimws(input$inv_form_low_bw)
+    bmc_ip    <- trimws(input$inv_form_bmc_ip)
+    bmc_user  <- trimws(input$inv_form_bmc_user)
+    bmc_check <- trimws(input$inv_form_bmc_check)
+    if (!nzchar(hostname)) {
+      showNotification("Hostname is required", type = "error")
       return()
     }
     if (!nzchar(rack)) {
@@ -3115,11 +3134,13 @@ server <- function(input, output, session) {
       showNotification("RU must be >= 1", type = "error")
       return()
     }
+    if (is.na(height) || height < 1) {
+      height <- 1
+    }
     if (!nzchar(type)) {
       showNotification("Type is required", type = "error")
       return()
     }
-    if (is.na(height) || height < 1) height <- 1
 
     # Derive the internal kind from the display type
     kind <- switch(tolower(type),
@@ -3133,16 +3154,11 @@ server <- function(input, output, session) {
 
     racks_path <- ksl_racks_path()
     lines <- if (file.exists(racks_path)) readLines(racks_path, warn = FALSE) else character(0)
-    header <- "rack,ru,device,kind,height,cluster,high_bw,low_bw,type,bmc_ip,bmc_user,lanplus,inband,user_fb,pass_fb"
+    header <- "rack,ru,device,kind,height,cluster,high_bw,low_bw,type,bmc_ip,bmc_user,lanplus,inband,user_fb,pass_fb,bmc_check"
     out <- header
     edit_idx <- inv_edit_idx()
 
     # For edits, keep the existing extras from the row being overwritten
-    cluster <- ""
-    high_bw <- ""
-    low_bw  <- ""
-    bmc_ip  <- ""
-    bmc_user <- ""
     lanplus <- "—"
     inband  <- "—"
     user_fb <- "—"
@@ -3165,6 +3181,7 @@ server <- function(input, output, session) {
           inband   <- trimws(fields[13])
           user_fb  <- trimws(fields[14])
           pass_fb  <- trimws(fields[15])
+          if (length(fields) >= 16) bmc_check <- trimws(fields[16])
         }
         next
       }
@@ -3172,14 +3189,14 @@ server <- function(input, output, session) {
     }
     # Add the new/edited row
     out <- c(out, paste(
-      c(rack, as.integer(ru), device, kind, as.integer(height), cluster,
-        high_bw, low_bw, type, bmc_ip, bmc_user, lanplus, inband, user_fb, pass_fb),
+      c(rack, as.integer(ru), hostname, kind, as.integer(height), cluster,
+        high_bw, low_bw, type, bmc_ip, bmc_user, lanplus, inband, user_fb, pass_fb, bmc_check),
       collapse = ","))
     writeLines(out, racks_path)
     layout_trigger(layout_trigger() + 1)
     inv_table_trigger(inv_table_trigger() + 1)
     removeModal()
-    showNotification(sprintf("Saved %s: %s U%d (%dU, %s)", device, rack, ru, height, type),
+    showNotification(sprintf("Saved %s: %s U%d (%dU, %s)", hostname, rack, ru, height, type),
                      type = "message", duration = 3)
   })
 
@@ -3187,7 +3204,7 @@ server <- function(input, output, session) {
   observeEvent(input$inv_bulk_save, {
     text <- input$inv_bulk_text
     racks_path <- ksl_racks_path()
-    header <- "rack,ru,device,kind,height,cluster,high_bw,low_bw,type,bmc_ip,bmc_user,lanplus,inband,user_fb,pass_fb"
+    header <- "rack,ru,device,kind,height,cluster,high_bw,low_bw,type,bmc_ip,bmc_user,lanplus,inband,user_fb,pass_fb,bmc_check"
     if (is.null(text) || !nzchar(trimws(text))) {
       # Empty = clear inventory
       writeLines(header, racks_path)
@@ -3214,9 +3231,9 @@ server <- function(input, output, session) {
         errors <- c(errors, sprintf("Line %d: need at least rack,ru,device (got %d fields)", i, length(fields)))
         next
       }
-      # Pad to 15 fields for the new schema
-      while (length(fields) < 15) fields <- c(fields, "")
-      valid <- c(valid, paste(fields[1:15], collapse = ","))
+      # Pad to 16 fields for the new schema
+      while (length(fields) < 16) fields <- c(fields, "")
+      valid <- c(valid, paste(fields[1:16], collapse = ","))
     }
     if (length(errors) > 0) {
       showNotification(sprintf("%d error(s) found", length(errors)), type = "error")
@@ -3239,11 +3256,17 @@ server <- function(input, output, session) {
     for (i in seq_len(nrow(frame))) {
       local({
         idx <- i
-        dev_name <- frame$Device[idx]
-        rack_val <- frame$Rack[idx]
-        ru_val   <- frame$RU[idx]
-        hgt_val  <- frame$Height[idx]
-        type_val <- frame$Type[idx]
+        dev_name <- frame$Hostname[idx]
+        rack_val   <- frame$Rack[idx]
+        ru_val     <- frame$RU[idx]
+        hgt_val    <- frame$Height[idx]
+        type_val   <- frame$Type[idx]
+        cl_val     <- frame$Cluster[idx]
+        high_val   <- frame$HighBW[idx]
+        low_val    <- frame$LowBW[idx]
+        bmc_ip_val <- frame$BMCIp[idx]
+        bmc_user_val <- frame$BMCUser[idx]
+        bmc_check_val <- frame$BMCCheck[idx]
         observeEvent(input[[paste0("inv_edit_", idx)]], {
           inv_edit_idx(dev_name)
           showModal(modalDialog(
@@ -3254,13 +3277,17 @@ server <- function(input, output, session) {
               modalButton("Cancel"),
               actionButton("inv_save", "Save", class = "btn btn-success")
             ),
-            textInput("inv_form_device", "Device / Hostname", value = dev_name),
-            textInput("inv_form_rack", "Rack", value = rack_val),
-            numericInput("inv_form_ru", "RU (top unit)", value = as.integer(ru_val), min = 1, max = 50),
-            numericInput("inv_form_height", "Height (U)", value = as.integer(hgt_val), min = 1, max = 10),
-            selectInput("inv_form_type", "Type",
-              choices = c("CPU", "GPU", "SMP", "HEADNODE", "SWITCH", "PDU", "RDS", "INFRA"),
-              selected = type_val)
+            textInput("inv_form_hostname", "Hostname", value = dev_name),
+            textInput("inv_form_rack", "Rack", value = as.character(rack_val)),
+            textInput("inv_form_ru", "RU", value = as.character(ru_val)),
+            textInput("inv_form_height", "Height (U)", value = as.character(hgt_val)),
+            textInput("inv_form_type", "Type", value = as.character(type_val)),
+            textInput("inv_form_cluster", "Cluster", value = as.character(cl_val)),
+            textInput("inv_form_high_bw", "High-BW", value = as.character(high_val)),
+            textInput("inv_form_low_bw", "Low-BW", value = as.character(low_val)),
+            textInput("inv_form_bmc_ip", "BMC IP", value = as.character(bmc_ip_val)),
+            textInput("inv_form_bmc_user", "BMC User", value = as.character(bmc_user_val)),
+            textInput("inv_form_bmc_check", "BMC Check", value = as.character(bmc_check_val))
           ))
         })
         observeEvent(input[[paste0("inv_del_", idx)]], {
@@ -3748,12 +3775,9 @@ server <- function(input, output, session) {
                      value = ipmi$timeout_s, min = 1, width = "120px"),
         numericInput("cfg_ipmi_workers", "Parallel workers",
                      value = ipmi$max_workers, min = 1, max = 100, width = "120px"),
-        textInput("cfg_ipmi_high_format", "High-BW hostname format",
-                  value = if (!is.null(ipmi$high_format)) ipmi$high_format else "",
-                  placeholder = "e.g. compt%s", width = "200px"),
-        textInput("cfg_ipmi_low_format", "Low-BW hostname format",
-                  value = if (!is.null(ipmi$low_format)) ipmi$low_format else "",
-                  placeholder = "e.g. comp%s", width = "200px"),
+        actionButton("cfg_ipmi_test", "Test Connection",
+                     class = "btn btn-info"),
+        uiOutput("cfg_ipmi_test_result"),
         checkboxInput("cfg_ipmi_fallback", "Enable in-band fallback",
                       value = isTRUE(ipmi$fallback_inband))
       ),
@@ -3772,8 +3796,6 @@ server <- function(input, output, session) {
     cfg$ipmi$interface <- trimws(input$cfg_ipmi_interface)
     cfg$ipmi$timeout_s <- as.integer(input$cfg_ipmi_timeout)
     cfg$ipmi$max_workers <- as.integer(input$cfg_ipmi_workers)
-    cfg$ipmi$high_format <- trimws(input$cfg_ipmi_high_format)
-    cfg$ipmi$low_format  <- trimws(input$cfg_ipmi_low_format)
     cfg$ipmi$fallback_inband <- isTRUE(input$cfg_ipmi_fallback)
     # Write credentials to the credential file (never to clusters.json)
     ipmi_user <- trimws(input$cfg_ipmi_user)
@@ -3814,6 +3836,36 @@ server <- function(input, output, session) {
     removeModal()
     config_reload(config_reload() + 1)
     showNotification("IPMI settings saved", type = "message", duration = 3)
+  })
+
+  # --- IPMI test connection from the settings modal -------------------------
+  ipmi_test_result <- reactiveVal(NULL)
+
+  output$cfg_ipmi_test_result <- renderUI({
+    res <- ipmi_test_result()
+    if (is.null(res)) return(NULL)
+    if (isTRUE(res$ok)) {
+      span(class = "ksl-ok-label", style = "color:#2E7D4F;font-weight:bold;", "OK")
+    } else {
+      span(class = "ksl-fail-label", style = "color:#B23434;font-weight:bold;", "Failed")
+    }
+  })
+
+  observeEvent(input$cfg_ipmi_test, {
+    oob <- trimws(input$cfg_ipmi_oob)
+    if (!nzchar(oob)) oob <- "hpcmgmt1"
+    res <- tryCatch(
+      system2("ssh", c("-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+                       oob, "ipmitool chassis power stat"),
+              stdout = TRUE, stderr = TRUE, timeout = 15),
+      error = function(e) character(0)
+    )
+    out <- paste(res, collapse = "\n")
+    if (length(res) > 0 && any(grepl("Chassis Power", out, ignore.case = TRUE))) {
+      ipmi_test_result(list(ok = TRUE, text = "OK"))
+    } else {
+      ipmi_test_result(list(ok = FALSE, text = "Failed"))
+    }
   })
 
 }

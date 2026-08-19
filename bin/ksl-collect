@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# ksl-collect — dispatch Python collector on kslpower
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+KSL_PYTHON="${KSL_PYTHON:-${SCRIPT_DIR}/../python}"
+
+# Optionally install deps into a venv at /opt/ksl-hpc-ops/.venv
+VENV="/opt/ksl-hpc-ops/.venv"
+if [[ -f "${VENV}/bin/python" ]]; then
+    PYTHON="${VENV}/bin/python"
+else
+    PYTHON="python3"
+fi
+
+exec "${PYTHON}" "${KSL_PYTHON}/ksl_collector.py" "$@"
