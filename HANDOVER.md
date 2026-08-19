@@ -40,6 +40,23 @@ The merge engine combines the per-source files into
 raw tool output. It reads the merged cache. Collection is driven by the R
 `ssh` package on `kslpower` using pre-shared keys.
 
+### Throughput
+
+Collection is parallel on the OOB host (`xargs -P`); R never issues one remote
+command per node in a loop. Tuned in the **live** config
+`/etc/ksl-hpc/clusters/clusters.json` — not the repo template:
+
+* `ipmi.max_workers` (default 24)
+* `ssh.max_workers` (default 32)
+
+Measured against the real 346-BMC inventory: IPMI ~143 s, SSH ~21 s for 281
+powered-on nodes (239 reachable, full telemetry), merge ~16 s.
+
+The SSH collector opens **one** session per node that returns reachability and
+all telemetry together. See "Collection performance" in `AGENTS.md` for the four
+invariants that preserve this; the most important is not reintroducing a second
+per-node telemetry round trip.
+
 ### Mandatory collection sequence
 
 1. Fan out `ipmitool -I lanplus ... chassis power status` from `hpcmgmt1` to

@@ -99,6 +99,25 @@ ksl_write_source_state <- function(source, state, current = 0, total = 0,
   ksl_write_json_atomic(status, path)
 }
 
+# Per-node loops call this hundreds of times.  Writing every call turns a fast
+# in-memory pass into hundreds of atomic file replacements, so throttle to a
+# UI-relevant cadence.  The final call of a loop must pass force = TRUE.
+KSL_PROGRESS_MIN_INTERVAL <- 0.35
+.ksl_progress_last <- new.env(parent = emptyenv())
+
+ksl_write_source_progress <- function(source, state, current = 0, total = 0,
+                                      nodes = 0, message = "", force = FALSE) {
+  now <- as.numeric(Sys.time())
+  last <- .ksl_progress_last[[source]]
+  if (!force && !is.null(last) && (now - last) < KSL_PROGRESS_MIN_INTERVAL) {
+    return(invisible(FALSE))
+  }
+  .ksl_progress_last[[source]] <- now
+  ksl_write_source_state(source, state, current = current, total = total,
+                         nodes = nodes, message = message)
+  invisible(TRUE)
+}
+
 ksl_read_source_states <- function() {
   states <- list()
   if (!dir.exists(KSL_STATE_DIR)) return(states)
@@ -320,7 +339,10 @@ ksl_collect_ipmi_details <- function(session, servers, power_results, creds_file
     "printf '%s' \"$out\" | base64 -w0; };",
     "printf '%s|%s|' \"$host\" \"$ip\"; run_ipmi sdr list; printf '|';",
     "run_ipmi sensor list; printf '|'; run_ipmi fru print 0; printf '|';",
-    "run_ipmi sel elist; printf '|'; run_ipmi mc info; printf '|KSL_END\\n'"
+    # Bounded SEL: aged Dell BMCs hold thousands of entries and a full elist
+    # dominates the per-node cost.  The node drawer loads full SEL on demand via
+    # the dedicated SEL path, so the bulk pass only needs recent events.
+    "run_ipmi sel elist last 50; printf '|'; run_ipmi mc info; printf '|KSL_END\\n'"
   )
   cmd <- sprintf(paste(
     "KSL_CREDS_PY=%s; KSL_IPMI_TMP=$(mktemp -d); trap 'rm -rf \"$KSL_IPMI_TMP\"' EXIT; export KSL_CREDS_PY KSL_IPMI_TMP;",
@@ -339,12 +361,41 @@ ksl_collect_ipmi_details <- function(session, servers, power_results, creds_file
                  fans = ksl_ipmi_fans(raw[[1]])),
       sensors = list(status = 0L, raw = raw[[2]], temperatures = ksl_ipmi_temperatures(raw[[2]])),
       fru = list(status = 0L, raw = raw[[3]], product_name = ksl_first_match("Product Name\\s*:\\s*(.+)", raw[[3]], "")),
-      sel = list(status = 0L, raw = raw[[4]], count = length(grep("\\|", strsplit(raw[[4]], "\\n")[[1]]))),
+      # `count` is the recent-window size, not the lifetime total: the bulk pass
+      # requests only the last 50 entries.  Flagged so no consumer reports it as
+      # a complete SEL depth.
+      sel = list(status = 0L, raw = raw[[4]], bounded = TRUE, window = 50L,
+                 count = length(grep("\\|", strsplit(raw[[4]], "\\n")[[1]]))),
       mc_info = list(status = 0L, raw = raw[[5]],
                      manufacturer = ksl_first_match("Manufacturer Name\\s*:\\s*(.+)", raw[[5]], ""),
                      fw = ksl_first_match("FW Revision\\s*:\\s*(.+)", raw[[5]], "")))
   }
   found
+}
+
+#' Resolve the parallel fan-out for a collector.
+#'
+#' IPMI and SSH have very different cost profiles: a BMC RMCP+ handshake is slow
+#' and rate-limited, while sshd on a compute node is cheap.  They therefore get
+#' independent knobs.  Existing `ipmi.max_workers` config keeps working; the SSH
+#' fan-out falls back to it only when no dedicated value is set.
+ksl_worker_count <- function(kind = c("ipmi", "ssh"), cfg = NULL) {
+  kind <- match.arg(kind)
+  if (is.null(cfg)) cfg <- ksl_load_clusters()
+  defaults <- list(ipmi = 24L, ssh = 32L)
+  raw <- if (identical(kind, "ssh")) {
+    if (!is.null(cfg$ssh$max_workers)) cfg$ssh$max_workers else NULL
+  } else {
+    if (!is.null(cfg$ipmi$max_workers)) cfg$ipmi$max_workers else NULL
+  }
+  # SSH inherits the IPMI setting only if it was raised above the old default.
+  if (is.null(raw) && identical(kind, "ssh") && !is.null(cfg$ipmi$max_workers)) {
+    inherited <- suppressWarnings(as.integer(cfg$ipmi$max_workers))
+    if (!is.na(inherited) && inherited > defaults$ssh) raw <- inherited
+  }
+  value <- suppressWarnings(as.integer(raw)[1])
+  if (length(value) == 0 || is.na(value) || value < 1L) value <- defaults[[kind]]
+  max(1L, min(128L, value))
 }
 
 ksl_configured_oob_host <- function() {
@@ -391,7 +442,10 @@ ksl_collect_ipmi <- function(racks = NULL, host = NULL, user = "root",
   unreachable_count <- 0
 
   cfg <- ksl_load_clusters()
-  workers <- if (!is.null(cfg$ipmi$max_workers)) cfg$ipmi$max_workers else 10L
+  workers <- ksl_worker_count("ipmi", cfg)
+  ksl_write_source_state("ipmi", "running", current = 0, total = total, nodes = 0,
+                         message = sprintf("power discovery across %d BMCs (%d parallel)",
+                                           total, workers))
   # Complete power discovery for the entire configured BMC inventory before
   # any detailed telemetry or any later SSH validation begins.
   power_results <- ksl_discover_ipmi_power(session, servers, creds$path, workers)
@@ -410,8 +464,8 @@ ksl_collect_ipmi <- function(racks = NULL, host = NULL, user = "root",
     hostname <- ksl_clean_scalar(servers$hostname[i])
     if (!nzchar(hostname)) next
 
-    ksl_write_source_state("ipmi", "running", current = i, total = total,
-                           nodes = 0, message = sprintf("checking %s", hostname))
+    ksl_write_source_progress("ipmi", "running", current = i, total = total,
+                              nodes = 0, message = sprintf("recording %s", hostname))
 
     rec <- list(
       hostname = hostname,
@@ -580,7 +634,30 @@ ksl_classify_ssh_error <- function(status, err) {
   "unreachable"
 }
 
-ksl_validate_powered_on_ssh <- function(session, servers, workers = 20L) {
+# Remote node probe. Emitted once per node inside a single SSH session so that
+# reachability and every telemetry section are collected in one round trip.
+# Kept as a static constant: never interpolate untrusted input into it.
+KSL_SSH_PROBE <- paste(
+  'printf "__KSL_HOST__\\n"; hostname 2>/dev/null',
+  'printf "__KSL_OS__\\n"; cat /etc/os-release 2>/dev/null; uptime 2>/dev/null',
+  'printf "__KSL_HW__\\n"; nproc 2>/dev/null; printf "%s\\n" "---"; free -m 2>/dev/null; printf "%s\\n" "---"; cat /proc/loadavg 2>/dev/null',
+  'printf "__KSL_FS__\\n"; df -h -x tmpfs -x devtmpfs 2>/dev/null | head -20',
+  'printf "__KSL_GPU__\\n"; nvidia-smi 2>/dev/null | grep -m1 Driver.Version; nvidia-smi --query-gpu=index,name,uuid,pci.bus_id,driver_version,temperature.gpu,utilization.gpu,utilization.memory,memory.total,memory.used,power.draw,power.limit,fan.speed,clocks.current.graphics,clocks.current.memory,pstate --format=csv,noheader,nounits 2>/dev/null',
+  'printf "__KSL_DETAIL__\\n"; for f in sys_vendor product_name product_serial bios_version board_name board_serial; do printf "%s=" "$f"; cat /sys/class/dmi/id/$f 2>/dev/null; done',
+  'printf "SERVICES\\n"; systemctl --failed --no-legend --plain 2>/dev/null | head -20',
+  'printf "NETWORK\\n"; ip -brief address 2>/dev/null',
+  sep = "\n"
+)
+
+#' Validate SSH and collect node telemetry for the powered-on set in ONE
+#' parallel pass on the OOB host.
+#'
+#' Each worker opens a single SSH session that both proves reachability and
+#' emits every telemetry section, so N nodes cost N parallel SSH handshakes
+#' instead of 2N serial ones.
+#'
+#' @return named list per host: list(target, status, stdout, stderr, probe)
+ksl_validate_powered_on_ssh <- function(session, servers, workers = 32L) {
   rows <- character(0)
   for (i in seq_len(nrow(servers))) {
     host <- ksl_clean_scalar(servers$hostname[i])
@@ -591,27 +668,36 @@ ksl_validate_powered_on_ssh <- function(session, servers, workers = 20L) {
     rows <- c(rows, paste(host, target))
   }
   if (length(rows) == 0) return(list())
-  workers <- max(1L, min(100L, as.integer(workers)))
+  workers <- max(1L, min(128L, as.integer(workers)))
+  # base64 keeps the probe free of quoting hazards across two shell hops.
+  probe_b64 <- jsonlite::base64_enc(charToRaw(KSL_SSH_PROBE))
   worker <- paste(
     "host=$1; target=$2;",
-    "out=$(ssh -o BatchMode=yes -o ConnectTimeout=10 \"$target\" hostname 2>&1); rc=$?;",
-    "printf '%s|%s|%s|%s\\n' \"$host\" \"$target\" \"$rc\" \"$(printf '%s' \"$out\" | base64 -w0)\" >\"$KSL_SSH_TMP/$host\""
+    "out=$(ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=no",
+    "  \"$target\" \"printf '%s' '$KSL_SSH_PROBE_B64' | base64 -d | /bin/sh\" 2>&1); rc=$?;",
+    "printf '%s|%s|%s|%s|KSL_END\\n' \"$host\" \"$target\" \"$rc\" \"$(printf '%s' \"$out\" | base64 -w0)\" >\"$KSL_SSH_TMP/$host\""
   )
   cmd <- sprintf(paste(
+    "KSL_SSH_PROBE_B64=%s; export KSL_SSH_PROBE_B64;",
     "KSL_SSH_TMP=$(mktemp -d); trap 'rm -rf \"$KSL_SSH_TMP\"' EXIT; export KSL_SSH_TMP;",
     "cat <<'KSL_SSH_TARGETS' | xargs -r -P %d -n 2 sh -c %s _",
     "%s", "KSL_SSH_TARGETS", "cat \"$KSL_SSH_TMP\"/*", sep = "\n"
-  ), workers, shQuote(worker), paste(rows, collapse = "\n"))
+  ), shQuote(probe_b64), workers, shQuote(worker), paste(rows, collapse = "\n"))
   res <- exec_remote(session, cmd)
   found <- list()
   for (line in strsplit(res$stdout, "\n", fixed = TRUE)[[1]]) {
     fields <- strsplit(line, "|", fixed = TRUE)[[1]]
-    if (length(fields) != 4) next
+    if (length(fields) != 5 || fields[5] != "KSL_END") next
     raw <- tryCatch(rawToChar(jsonlite::base64_dec(fields[4])), error = function(e) "")
     rc <- suppressWarnings(as.integer(fields[3]))
+    # The probe output carries its own markers, so login banners that precede
+    # __KSL_HOST__ are ignored rather than mistaken for telemetry or failure.
+    sections <- if (identical(rc, 0L)) ksl_parse_probe_sections(raw) else NULL
+    reported <- if (!is.null(sections)) trimws(sections$host) else ""
     found[[fields[1]]] <- list(target = fields[2], status = rc,
-                               stdout = if (identical(rc, 0L)) raw else "",
-                               stderr = if (identical(rc, 0L)) "" else raw)
+                               stdout = reported,
+                               stderr = if (identical(rc, 0L)) "" else raw,
+                               probe = sections)
   }
   found
 }
@@ -643,15 +729,19 @@ ksl_collect_ssh <- function(racks = NULL, host = NULL, user = "root", keyfile = 
   unknown_skip_count <- 0
   failed_count <- 0
   cfg <- ksl_load_clusters()
-  workers <- if (!is.null(cfg$ipmi$max_workers)) cfg$ipmi$max_workers else 20L
+  workers <- ksl_worker_count("ssh", cfg)
+  ksl_write_source_state("ssh", "running", current = 0, total = total, nodes = 0,
+                         message = sprintf("validating and probing powered-on nodes (%d parallel)",
+                                           workers))
   validations <- ksl_validate_powered_on_ssh(session, servers, workers)
 
   for (i in seq_len(total)) {
     hostname <- ksl_clean_scalar(servers$hostname[i])
     if (!nzchar(hostname)) next
 
-    ksl_write_source_state("ssh", "running", current = i, total = total,
-                           nodes = reachable_count, message = sprintf("checking %s", hostname))
+    ksl_write_source_progress("ssh", "running", current = i, total = total,
+                              nodes = reachable_count,
+                              message = sprintf("recording %s", hostname))
 
     rec <- list(
       hostname = hostname,
@@ -686,25 +776,27 @@ ksl_collect_ssh <- function(racks = NULL, host = NULL, user = "root", keyfile = 
         rec$ssh_status <- "reachable"
         rec$hostname_reported <- trimws(res$stdout)
 
-        # One post-validation SSH session collects every node source.  Markers
-        # are static and parsed locally, avoiding five serial handshakes.
-        probe_cmd <- sprintf(paste0(
-          "ssh -o BatchMode=yes -o ConnectTimeout=10 %s '",
-          "printf \"__KSL_OS__\\n\"; cat /etc/os-release 2>/dev/null; uptime 2>/dev/null; ",
-          "printf \"__KSL_HW__\\n\"; nproc 2>/dev/null; printf \"%%s\\n\" \"---\"; free -m 2>/dev/null; printf \"%%s\\n\" \"---\"; cat /proc/loadavg 2>/dev/null; ",
-          "printf \"__KSL_FS__\\n\"; df -h -x tmpfs -x devtmpfs 2>/dev/null | head -20; ",
-          "printf \"__KSL_GPU__\\n\"; nvidia-smi 2>/dev/null | grep -m1 Driver.Version; nvidia-smi --query-gpu=index,name,uuid,pci.bus_id,driver_version,temperature.gpu,utilization.gpu,utilization.memory,memory.total,memory.used,power.draw,power.limit,fan.speed,clocks.current.graphics,clocks.current.memory,pstate --format=csv,noheader,nounits 2>/dev/null; ",
-          "printf \"__KSL_DETAIL__\\n\"; for f in sys_vendor product_name product_serial bios_version board_name board_serial; do printf \"%%s=\" \"$f\"; cat /sys/class/dmi/id/$f 2>/dev/null; done; ",
-          "printf \"SERVICES\\n\"; systemctl --failed --no-legend --plain 2>/dev/null | head -20; printf \"NETWORK\\n\"; ip -brief address 2>/dev/null'"),
-          shQuote(ssh_target))
-        probe <- exec_remote(session, probe_cmd)
-        parts <- ksl_parse_probe_sections(probe$stdout)
+        # Telemetry arrived with the reachability proof in the same parallel
+        # SSH session.  Only legacy/stubbed validators lack it, in which case
+        # we fall back to a single extra session for this node.
+        parts <- res$probe
+        probe_status <- 0L
+        if (is.null(parts)) {
+          probe_b64 <- jsonlite::base64_enc(charToRaw(KSL_SSH_PROBE))
+          probe_cmd <- sprintf(
+            "ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=no %s %s",
+            shQuote(ssh_target),
+            shQuote(sprintf("printf '%%s' '%s' | base64 -d | /bin/sh", probe_b64)))
+          probe <- exec_remote(session, probe_cmd)
+          parts <- ksl_parse_probe_sections(probe$stdout)
+          probe_status <- probe$status
+        }
         rec$os <- ksl_parse_os_release(parts$os)
         rec$uptime <- ksl_first_match("up ([^,]+)", parts$os, "")
         rec$hardware <- ksl_parse_ssh_hardware(parts$hw)
         rec$filesystems <- ksl_parse_filesystems(parts$fs)
         rec$gpu <- ksl_parse_nvidia_smi(parts$gpu)
-        rec$node_telemetry <- list(status = probe$status, raw = parts$detail)
+        rec$node_telemetry <- list(status = probe_status, raw = parts$detail)
 
         rec$state <- "collected"
         reachable_count <- reachable_count + 1
@@ -729,7 +821,7 @@ ksl_collect_ssh <- function(racks = NULL, host = NULL, user = "root", keyfile = 
 }
 
 ksl_parse_probe_sections <- function(txt) {
-  names <- c("os", "hw", "fs", "gpu", "detail")
+  names <- c("host", "os", "hw", "fs", "gpu", "detail")
   markers <- paste0("__KSL_", toupper(names), "__")
   out <- setNames(as.list(rep("", length(names))), names)
   for (i in seq_along(names)) {
