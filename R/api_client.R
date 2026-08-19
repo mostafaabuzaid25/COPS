@@ -637,11 +637,11 @@ ksl_ipmi_power <- function(node, cmd) {
     raw <- system2("bash", c("-c", remote),
                    stdout = TRUE, stderr = TRUE, wait = TRUE, timeout = timeout)
   } else {
-    # Scenario 2: SSH to jumphost (e.g. hpcmgmt1) and run ipmitool there
-    raw <- system2("ssh", c("-o", "BatchMode=yes",
-                            "-o", "ConnectTimeout=10",
-                            oob_node, remote),
-                   stdout = TRUE, stderr = TRUE, wait = TRUE, timeout = timeout)
+    # Scenario 2: SSH to jumphost (e.g. hpcmgmt1) and run ipmitool there.
+    # Uses base64 transport (ksl_ssh_bash) to avoid all shell quoting issues.
+    raw <- ksl_ssh_bash(oob_node, remote, tty = FALSE,
+                        timeout = timeout, wait = TRUE,
+                        stdout = TRUE, stderr = TRUE)
   }
   status <- attr(raw, "status")
   list(ok = is.null(status) || identical(as.integer(status), 0L),
@@ -657,17 +657,77 @@ ksl_ipmi_power <- function(node, cmd) {
 # and -E, never via -P. This keeps the secret out of the local process list,
 # command line, browser, logs, and source code.
 
-#' Build a tmux-safe SOL session name from a Shiny session token.
-ksl_sol_session_name <- function(token) {
-  if (is.null(token) || !nzchar(token)) token <- "0"
-  token <- gsub("[^A-Za-z0-9_.:-]", "", token)
-  token <- substring(token, 1, 64)
-  if (!nzchar(token)) token <- "0"
-  paste0("ksl-sol-", token)
+#' Base64-encode a bash command string for safe transport through SSH.
+#'
+#' SSH joins command arguments with spaces and sends the result to the remote
+#' shell for parsing.  Any argument containing spaces, `$()`, quotes, or
+#' metacharacters gets mangled.  R's `shQuote(type = "sh")` escapes `$` to `\$`,
+#' which prevents `$(python3 ...)` from executing.  Single-quote escaping
+#' (`'\''`) breaks on unquoted segments containing spaces.
+#'
+#' Base64 encoding sidesteps ALL quoting issues: the encoded string contains
+#' only `[A-Za-z0-9+/=]` which is safe in any shell context.  The remote
+#' command is `echo <b64> | base64 -d | bash`, which reconstructs and executes
+#' the original script verbatim.
+ksl_b64 <- function(s) {
+  tmp <- tempfile()
+  on.exit(unlink(tmp), add = TRUE)
+  writeLines(s, tmp)
+  trimws(system2("base64", c("-w0", tmp), stdout = TRUE, wait = TRUE))
+}
+
+#' Run a bash command on a remote host via SSH with base64 transport.
+#'
+#' @param oob_node SSH host
+#' @param cmd      Bash script string to execute on the remote host
+#' @param tty      If TRUE, allocate a PTY (for interactive SOL sessions)
+#' @param timeout  Timeout in seconds
+#' @param wait     If TRUE, wait for completion
+#' @return         Result of system2 (character vector with "status" attribute)
+ksl_ssh_bash <- function(oob_node, cmd, tty = FALSE, timeout = 30,
+                         wait = TRUE, stdout = TRUE, stderr = TRUE) {
+  b64 <- ksl_b64(cmd)
+  remote <- paste0("echo ", b64, " | base64 -d | bash")
+  ssh_args <- c("-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+                "-o", "ServerAliveInterval=5")
+  if (tty) ssh_args <- c(ssh_args, "-t")
+  ssh_args <- c(ssh_args, oob_node, remote)
+  if (wait) {
+    system2("ssh", ssh_args, stdout = stdout, stderr = stderr,
+            wait = TRUE, timeout = timeout)
+  } else {
+    system2("ssh", ssh_args, stdout = stdout, stderr = stderr,
+            wait = FALSE)
+  }
+}
+
+#' Build a tmux-safe SOL session name from a node name.
+#'
+#' Sessions are keyed on the NODE (not the Shiny session token) so the SOL
+#' console is detachable Proxmox-style: closing the Shiny drawer or losing the
+#' browser tab does NOT kill the tmux session.  Reopening the drawer for the
+#' same node reattaches to the existing session.  Only an explicit "Stop SOL"
+#' tears down the tmux session and deactivates SOL on the BMC.
+ksl_sol_session_name <- function(node) {
+  node <- ksl_legacy_name(node)
+  if (is.null(node) || !nzchar(node)) node <- "0"
+  node <- gsub("[^A-Za-z0-9_.:-]", "", node)
+  if (!nzchar(node)) node <- "0"
+  paste0("ksl-sol-", node)
 }
 
 #' Build the remote shell command that runs ipmitool sol on the OOB node.
-#' The command is intended to be passed to `bash -c` on the remote host.
+#'
+#' For `op = "activate"` the command first deactivates any existing SOL session
+#' on the BMC, sleeps briefly, then activates.  This makes the Connect button
+#' idempotent: pressing it when SOL is already active does not error with
+#' "SOL payload already active" — it cleanly re-establishes the session.
+#'
+#' The returned string is a raw bash command.  Callers MUST pass it through
+#' `shQuote(cmd, type = "sh")` before sending it to `ssh host bash -c <cmd>`.
+#' Without shQuote, SSH joins arguments with spaces and the remote shell
+#' word-splits `$(python3 ...)` and embedded quotes, causing the password to
+#' never load.
 ksl_sol_remote_command <- function(node, op = "activate") {
   cfg <- ksl_load_clusters()
   bmc_key <- ksl_legacy_name(node)
@@ -676,6 +736,13 @@ ksl_sol_remote_command <- function(node, op = "activate") {
 
   # The remote bash command. Python is used to read the root-only credential
   # file on the OOB host; the password is then exported for ipmitool -E.
+  # For "activate", prepend a deactivate+sleep to make it idempotent.
+  prefix <- if (op == "activate") {
+    "/usr/bin/ipmitool -I lanplus -H \"$BMC\" -U \"$USER\" -E -N 10 -R 2 sol deactivate 2>/dev/null; sleep 1; "
+  } else {
+    ""
+  }
+
   paste0(
     "IPMI_PASSWORD=$(python3 -c \"import json;print(json.load(open('%s'))['password'])\"); ",
     "export IPMI_PASSWORD; ",
@@ -683,29 +750,51 @@ ksl_sol_remote_command <- function(node, op = "activate") {
     "[ -z \"$USER\" ] && USER=root; ",
     "BMC=$(grep \"^%s:\" %s | cut -d: -f2); ",
     "[ -z \"$BMC\" ] && { echo \"BMC not found for %s\" >&2; exit 1; }; ",
+    prefix,
     "/usr/bin/ipmitool -I lanplus -H \"$BMC\" -U \"$USER\" -E -N 10 -R 2 sol %s"
   ) -> remote
   sprintf(remote, creds_file, creds_file, bmc_key, bmc_map, bmc_key, op)
 }
 
-#' Start a SOL tmux session for `node` using the supplied Shiny token.
-ksl_sol_start <- function(node, token) {
+#' Start (or reattach to) a SOL tmux session for `node`.
+#'
+#' Proxmox-style detachable sandbox:
+#'   - The tmux session is keyed on the NODE name, not the Shiny token.
+#'   - If a session already exists for this node, it is reused as-is.
+#'   - Closing the Shiny drawer does NOT kill the session.
+#'   - Only `ksl_sol_stop()` tears it down and deactivates SOL on the BMC.
+#'
+#' The `token` argument is accepted for backward compatibility but no longer
+#' determines the session name.
+ksl_sol_start <- function(node, token = NULL) {
   node <- ksl_valid_node(node)
   if (is.null(node)) return(list(ok = FALSE, error = "Invalid node name"))
   oob_node <- KSL_OOB_NODE
   if (!nzchar(oob_node)) {
     return(list(ok = FALSE, error = "No OOB execution node configured"))
   }
-  session <- ksl_sol_session_name(token)
-  # Best-effort cleanup of any stale session for this token before creating a new one.
-  suppressWarnings(try(system2("tmux", c("kill-session", "-t", session),
-                               stdout = FALSE, stderr = FALSE), silent = TRUE))
+  session <- ksl_sol_session_name(node)
 
+  # If a tmux session already exists for this node, reuse it (detachable).
+  has <- system2("tmux", c("has-session", "-t", session),
+                 stdout = FALSE, stderr = FALSE, wait = TRUE)
+  if (identical(as.integer(has), 0L)) {
+    return(list(ok = TRUE, session = session, node = node,
+                output = "SOL session already running (reattached)"))
+  }
+
+  # Build the idempotent activate command (deactivate first, then activate).
   remote_cmd <- ksl_sol_remote_command(node, "activate")
+  # Base64-encode the remote command to avoid all shell quoting issues.
+  # The script sends `echo '<b64>' | base64 -d | bash` as the SSH remote
+  # command.  The base64 string contains only [A-Za-z0-9+/=] so single-quote
+  # wrapping is safe.  This avoids stdin/PTY conflicts that occur with
+  # `ssh -t host bash -s < file`.
+  b64 <- ksl_b64(remote_cmd)
   script <- file.path(tempdir(), sprintf("ksl-sol-%s.sh", session))
   writeLines(c("#!/bin/bash",
     paste0("exec ssh -t ", shQuote(oob_node, type = "sh"),
-           " bash -c ", shQuote(remote_cmd, type = "sh"))),
+           " \"echo '", b64, "' | base64 -d | bash\"")),
     script)
   Sys.chmod(script, mode = "0700")
 
@@ -726,8 +815,12 @@ ksl_sol_start <- function(node, token) {
 }
 
 #' Stop the SOL tmux session and run a one-shot `sol deactivate` on the OOB node.
-ksl_sol_stop <- function(node, token) {
-  session <- ksl_sol_session_name(token)
+#'
+#' This is the only function that tears down a SOL session.  The tmux session
+#' is killed and the BMC SOL payload is explicitly deactivated so the serial
+#' port is freed for other operators or future sessions.
+ksl_sol_stop <- function(node, token = NULL) {
+  session <- ksl_sol_session_name(node)
   # Kill the local tmux session.
   if (identical(as.integer(system2("tmux", c("has-session", "-t", session),
                                    stdout = FALSE, stderr = FALSE, wait = TRUE)), 0L)) {
@@ -735,20 +828,20 @@ ksl_sol_stop <- function(node, token) {
             stdout = FALSE, stderr = FALSE, wait = FALSE)
   }
   # Explicitly deactivate the BMC SOL session on the OOB host.
+  # Uses base64 transport (ksl_ssh_bash) to avoid all shell quoting issues.
   oob_node <- KSL_OOB_NODE
   if (nzchar(oob_node) && !is.null(node)) {
     remote_cmd <- ksl_sol_remote_command(node, "deactivate")
-    suppressWarnings(system2("ssh", c("-o", "BatchMode=yes",
-                                      "-o", "ConnectTimeout=10",
-                                      oob_node, "bash", "-c", remote_cmd),
-                            stdout = FALSE, stderr = FALSE, wait = FALSE))
+    suppressWarnings(ksl_ssh_bash(oob_node, remote_cmd, tty = FALSE,
+                                  timeout = 15, wait = FALSE,
+                                  stdout = FALSE, stderr = FALSE))
   }
   list(ok = TRUE, session = session, output = "SOL session stopped")
 }
 
 #' Return the current tmux pane text for a SOL session, or NULL if missing.
-ksl_sol_capture <- function(token) {
-  session <- ksl_sol_session_name(token)
+ksl_sol_capture <- function(node) {
+  session <- ksl_sol_session_name(node)
   if (!identical(as.integer(system2("tmux", c("has-session", "-t", session),
                                     stdout = FALSE, stderr = FALSE, wait = TRUE)), 0L)) {
     return(NULL)
@@ -762,8 +855,8 @@ ksl_sol_capture <- function(token) {
 #' Send literal text or a special key sequence to a SOL tmux session.
 #' `key` is sent with `tmux send-keys` either as a literal string or as a tmux
 #' key name (Enter, Escape, C-c, C-d, C-z, etc.).
-ksl_sol_send <- function(token, key, literal = FALSE) {
-  session <- ksl_sol_session_name(token)
+ksl_sol_send <- function(node, key, literal = FALSE) {
+  session <- ksl_sol_session_name(node)
   if (!identical(as.integer(system2("tmux", c("has-session", "-t", session),
                                     stdout = FALSE, stderr = FALSE, wait = TRUE)), 0L)) {
     return(list(ok = FALSE, error = "No active SOL session"))

@@ -1871,12 +1871,8 @@ server <- function(input, output, session) {
   pending_action <- reactiveVal(NULL)
 
   # --- SOL console session state --------------------------------------------
-  sol_token <- reactiveVal({
-    t <- if (!is.null(session$token)) session$token else "0"
-    t <- gsub("[^A-Za-z0-9_.:-]", "", t)
-    t <- substring(t, 1, 64)
-    if (nzchar(t)) t else "0"
-  })
+  # The tmux session is keyed on the NODE name (Proxmox-style detachable
+  # sandbox).  The Shiny token is no longer used for session naming.
   sol_connected <- reactiveVal(FALSE)
   sol_error <- reactiveVal(NULL)
   sol_timer <- reactiveTimer(500)
@@ -1977,14 +1973,24 @@ server <- function(input, output, session) {
 
   # --- SOL console handlers -------------------------------------------------
 
-  # Drop the console state when the selected node changes so a stale session
-  # from a previous node is never displayed for the current node.
+  # When the selected node changes, just detach the view.  The tmux session
+  # for the previous node stays alive (Proxmox-style detachable sandbox) and
+  # can be reattached by reopening that node's drawer.
   observeEvent(current_node(), {
-    if (isTRUE(sol_connected())) {
-      ksl_sol_stop(current_node(), sol_token())
-      sol_connected(FALSE)
-    }
+    sol_connected(FALSE)
     sol_error(NULL)
+    # Auto-detect if a SOL session already exists for the new node and
+    # reattach the view to it.
+    new_node <- current_node()
+    if (!is.null(new_node)) {
+      sn <- ksl_sol_session_name(new_node)
+      has <- try(system2("tmux", c("has-session", "-t", sn),
+                         stdout = FALSE, stderr = FALSE, wait = TRUE),
+                 silent = TRUE)
+      if (!inherits(has, "try-error") && identical(as.integer(has), 0L)) {
+        sol_connected(TRUE)
+      }
+    }
   }, ignoreNULL = TRUE, ignoreInit = TRUE)
 
   output$sol_console_ui <- renderUI({
@@ -2024,7 +2030,7 @@ server <- function(input, output, session) {
   output$sol_screen <- renderUI({
     sol_timer()
     if (!isTRUE(sol_connected())) return(div())
-    text <- ksl_sol_capture(sol_token())
+    text <- ksl_sol_capture(current_node())
     if (is.null(text)) text <- ""
     # Preserve whitespace, escape HTML, and keep the view near the bottom.
     pre(class = "ksl-sol-terminal", `data-ksl-sol` = "1",
@@ -2047,7 +2053,7 @@ server <- function(input, output, session) {
       sol_error("SOL requires a powered-on node with valid BMC data")
       return()
     }
-    res <- ksl_sol_start(node, sol_token())
+    res <- ksl_sol_start(node)
     if (isTRUE(res$ok)) {
       sol_connected(TRUE)
       sol_error(NULL)
@@ -2063,7 +2069,7 @@ server <- function(input, output, session) {
     node <- current_node()
     ksl_audit_log("sol_disconnect", target = ksl_or_dash(node, ""),
                   result = "initiated", actor = "user", session_id = session_id)
-    ksl_sol_stop(node, sol_token())
+    ksl_sol_stop(node)
     sol_connected(FALSE)
     sol_error(NULL)
   })
@@ -2072,7 +2078,7 @@ server <- function(input, output, session) {
     if (!ksl_guard(authenticated, session_role, "admin", session)) return()
     txt <- ksl_or_dash(input$sol_input, "")
     if (!nzchar(txt)) return()
-    res <- ksl_sol_send(sol_token(), txt, literal = TRUE)
+    res <- ksl_sol_send(current_node(), txt, literal = TRUE)
     if (!isTRUE(res$ok)) showNotification(ksl_or_dash(res$error, "Send failed"),
                                           type = "error", duration = 3)
     updateTextInput(session, "sol_input", value = "")
@@ -2080,28 +2086,30 @@ server <- function(input, output, session) {
 
   observeEvent(input$sol_enter, {
     if (!ksl_guard(authenticated, session_role, "admin", session)) return()
-    ksl_sol_send(sol_token(), "Enter")
+    ksl_sol_send(current_node(), "Enter")
   })
 
   observeEvent(input$sol_ctrlc, {
     if (!ksl_guard(authenticated, session_role, "admin", session)) return()
-    ksl_sol_send(sol_token(), "C-c")
+    ksl_sol_send(current_node(), "C-c")
   })
 
   observeEvent(input$sol_esc, {
     if (!ksl_guard(authenticated, session_role, "admin", session)) return()
-    ksl_sol_send(sol_token(), "Escape")
+    ksl_sol_send(current_node(), "Escape")
   })
 
   observeEvent(input$sol_tilde_dot, {
     if (!ksl_guard(authenticated, session_role, "admin", session)) return()
-    ksl_sol_send(sol_token(), "~.", literal = TRUE)
+    ksl_sol_send(current_node(), "~.", literal = TRUE)
   })
 
+  # On Shiny session end, do NOT kill the tmux session — it is a detachable
+  # sandbox keyed on the node.  The SOL session persists and can be reattached
+  # by reopening the node drawer in a new Shiny session.  Use the explicit
+  # "Disconnect SOL" button to tear down a session.
   session$onSessionEnded(function() {
-    if (isTRUE(sol_connected())) {
-      try(ksl_sol_stop(current_node(), sol_token()), silent = TRUE)
-    }
+    sol_connected(FALSE)
   })
 
   observeEvent(input$confirm_action, {
