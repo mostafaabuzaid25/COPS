@@ -687,7 +687,13 @@ ksl_b64 <- function(s) {
 ksl_ssh_bash <- function(oob_node, cmd, tty = FALSE, timeout = 30,
                          wait = TRUE, stdout = TRUE, stderr = TRUE) {
   b64 <- ksl_b64(cmd)
-  remote <- paste0("echo ", b64, " | base64 -d | bash")
+  # Write decoded script to a temp file on the remote, then execute it.
+  # This avoids the stdin-pipe problem: when `echo <b64> | base64 -d | bash`
+  # is used, bash's stdin is the pipe (at EOF after decoding), and any
+  # subprocess that reads stdin (like `ipmitool`) gets EOF immediately.
+  # With a temp file, bash's stdin is the terminal/SSH stream, so child
+  # processes inherit a proper stdin.
+  remote <- paste0("echo ", b64, " | base64 -d > /tmp/ksl-remote-cmd.sh && bash /tmp/ksl-remote-cmd.sh")
   ssh_args <- c("-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
                 "-o", "ServerAliveInterval=5")
   if (tty) ssh_args <- c(ssh_args, "-t")
@@ -786,15 +792,17 @@ ksl_sol_start <- function(node, token = NULL) {
   # Build the idempotent activate command (deactivate first, then activate).
   remote_cmd <- ksl_sol_remote_command(node, "activate")
   # Base64-encode the remote command to avoid all shell quoting issues.
-  # The script sends `echo '<b64>' | base64 -d | bash` as the SSH remote
-  # command.  The base64 string contains only [A-Za-z0-9+/=] so single-quote
-  # wrapping is safe.  This avoids stdin/PTY conflicts that occur with
-  # `ssh -t host bash -s < file`.
+  # The remote command writes the decoded script to a temp file and then
+  # executes it with `bash <tmpfile>`.  This is critical: if we piped the
+  # decoded script to `bash` via stdin (`echo <b64> | base64 -d | bash`),
+  # `ipmitool sol activate` would inherit bash's stdin (the pipe, already at
+  # EOF) and exit immediately.  By using a temp file, bash's stdin is the
+  # SSH PTY, so ipmitool gets interactive terminal input and stays connected.
   b64 <- ksl_b64(remote_cmd)
   script <- file.path(tempdir(), sprintf("ksl-sol-%s.sh", session))
   writeLines(c("#!/bin/bash",
     paste0("exec ssh -t ", shQuote(oob_node, type = "sh"),
-           " \"echo '", b64, "' | base64 -d | bash\"")),
+           " \"echo '", b64, "' | base64 -d > /tmp/ksl-sol-cmd.sh && bash /tmp/ksl-sol-cmd.sh\"")),
     script)
   Sys.chmod(script, mode = "0700")
 
