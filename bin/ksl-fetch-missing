@@ -10,6 +10,7 @@ library(jsonlite)
 args <- commandArgs(trailingOnly = TRUE)
 
 base <- "/opt/ksl-hpc-ops"
+source(file.path(base, "R", "api_client.R"))
 source(file.path(base, "R", "ssh.R"))
 source(file.path(base, "R", "collect.R"))
 

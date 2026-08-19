@@ -13,6 +13,7 @@
 
 KSL_CACHE_DIR <- "/var/cache/ksl-hpc-ops"
 KSL_CACHE_FILE <- file.path(KSL_CACHE_DIR, "snapshot.json")
+KSL_COLLECTION_FILE <- "/etc/ksl-hpc-ops/collection/merged/all.json"
 
 # In-memory cache keyed on mtime to avoid re-parsing the same 2 MB JSON.
 KSL_CACHE_LAST <- list(mtime = NULL, data = NULL, text = NULL)
@@ -29,14 +30,16 @@ ksl_cache_init <- function() {
 #' so repeated reads (e.g. every 3s in the poller) do not re-parse JSON.
 ksl_cache_read <- function() {
   tryCatch({
-    if (!file.exists(KSL_CACHE_FILE)) return(NULL)
-    info <- file.info(KSL_CACHE_FILE)
+    # Prefer the new collection merge file, fall back to the legacy snapshot.
+    path <- if (file.exists(KSL_COLLECTION_FILE)) KSL_COLLECTION_FILE else KSL_CACHE_FILE
+    if (!file.exists(path)) return(NULL)
+    info <- file.info(path)
     if (!is.null(KSL_CACHE_LAST$mtime) &&
         KSL_CACHE_LAST$mtime == info$mtime &&
         !is.null(KSL_CACHE_LAST$text)) {
       json <- KSL_CACHE_LAST$text
     } else {
-      json <- readLines(KSL_CACHE_FILE, warn = FALSE)
+      json <- readLines(path, warn = FALSE)
       if (length(json) == 0) return(NULL)
       KSL_CACHE_LAST$mtime <<- info$mtime
       KSL_CACHE_LAST$text <<- json
@@ -45,9 +48,11 @@ ksl_cache_read <- function() {
                                    simplifyVector = FALSE,
                                    simplifyDataFrame = FALSE,
                                    simplifyMatrix = FALSE)
-    # The cache stores the full envelope {ok, command, data, error}.
-    # Return just the data payload so callers can access $nodes, $meta, etc.
-    if (isTRUE(envelope$ok)) envelope$data else NULL
+    # The legacy cache stores {ok, command, data, error}.  The new collection
+    # file stores {nodes, generated_at}, which we treat as the data payload.
+    if (isTRUE(envelope$ok)) return(envelope$data)
+    if (is.list(envelope$nodes)) return(list(nodes = envelope$nodes, meta = list()))
+    NULL
   }, error = function(e) NULL)
 }
 

@@ -7,8 +7,50 @@ changing collectors or adding UI.
 
 | Host | Role | Notes |
 |---|---|---|
-| `kslpower` | Shiny frontend | Ubuntu 24.04, R 4.3.3. Public NIC only (`129.22.101.136`). Cannot reach cluster private nets directly. |
-| `hpcmaster1` | Execution host | RHEL 8.10, Python **3.6.8**. Passwordless SSH as root from kslpower. |
+| `kslpower` | Shiny frontend + collection orchestration | Ubuntu 24.04, R 4.3.3. Public NIC only (`129.22.101.136`). Cannot reach cluster private nets directly. Uses the R `ssh` package to connect to `hpcmgmt1` and to cluster login nodes. |
+| `hpcmaster1` | Legacy Python API host | RHEL 8.10, Python **3.6.8**. Read-only commands are fine; file writes need explicit approval. |
+| `hpcmgmt1` | OOB execution host | Receives IPMI and SSH node collection commands from `kslpower` via the R `ssh` package. |
+
+## Collection architecture
+
+All collected and merged data lives under `/etc/ksl-hpc-ops/` on `kslpower`.
+The frontend only reads this cache; it never executes infrastructure commands
+while rendering.
+
+```text
+APP HOST — kslpower
+       |
+       +-- R ssh package --> OOB HOST — hpcmgmt1
+       |                           +-- ipmitool -I lanplus --> BMC/IPMI
+       |                           +-- ssh --> Target Nodes
+       |
+       +-- R ssh package --> Cluster Login / Head Node
+                                   +--> Slurm collector
+```
+
+Three independent collectors run from `kslpower`:
+
+| Collector | Path | Stores to | State file |
+|---|---|---|---|
+| IPMI | `kslpower -> hpcmgmt1 -> ipmitool -I lanplus <BMC>` | `/etc/ksl-hpc-ops/collection/ipmi/` | `/etc/ksl-hpc-ops/collection/state/ipmi.json` |
+| SSH | `kslpower -> hpcmgmt1 -> ssh <target>` | `/etc/ksl-hpc-ops/collection/ssh/` | `/etc/ksl-hpc-ops/collection/state/ssh.json` |
+| Slurm | `kslpower -> user@cluster-login-node -> sinfo/scontrol/squeue` | `/etc/ksl-hpc-ops/collection/slurm/<cluster>/` | `/etc/ksl-hpc-ops/collection/state/slurm.json` |
+
+After any combination of collectors finishes, `ksl_merge_collection()` merges
+per-source node files into `/etc/ksl-hpc-ops/collection/nodes/<hostname>.json`
+and a combined snapshot at `/etc/ksl-hpc-ops/collection/merged/all.json`.
+
+Rules:
+
+* IPMI, SSH, and Slurm are independent.  A failure in one must not stop the
+  others, and previously collected data must never be overwritten.
+* Slurm is `not_configured` when no cluster is configured.
+* `Fetch Missing Data` checks the per-source state files and only runs the
+  collectors whose data is missing or stale.
+* Credentials come from pre-shared SSH keys only.  No passwords are passed on
+  the command line or stored in source code.
+* Native `rsync` is used for directory synchronization; the `ssh` package is
+  used for managed sessions and remote command execution.
 
 **hpcmaster1 write policy: read-only commands are fine; any file write,
 install, or config change requires explicit user approval first.** Develop in
