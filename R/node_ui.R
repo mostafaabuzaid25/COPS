@@ -839,7 +839,11 @@ ksl_tab_console <- function(node) {
     ksl_section("Serial-over-LAN Console",
       p(class = "ksl-muted",
         "SOL provides a text BMC console for a powered-on node. Requires admin role."),
-      ksl_kv("Console", uiOutput("sol_console_ui"))
+      div(class = "ksl-sol-actions",
+        actionButton("sol_open_window", "Open Terminal Window",
+                     class = "btn btn-sm btn-info"),
+        uiOutput("sol_console_ui")
+      )
     )
   )
 }
