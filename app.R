@@ -43,7 +43,7 @@ ui <- fluidPage(
   tags$head(
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("styles.css?v=", format(Sys.time(), "%s"))),
     tags$meta(name = "viewport", content = "width=device-width, initial-scale=1"),
-    tags$script(HTML(""))
+    tags$script(src = "sol_terminal.js")
   ),
 
   # --- Login layer (shown until authenticated) ---
@@ -1042,13 +1042,46 @@ server <- function(input, output, session) {
   sel_job <- reactiveVal(NULL)
   sel_clear_job <- reactiveVal(NULL)
 
+  # Track the active node drawer tab so it survives data refreshes.
+  # Without this, every cache poll re-renders the tabsetPanel and resets
+  # to the first tab ("Overview"), making it impossible to stay on
+  # Maintenance, Sensors, SEL, etc.
+  node_active_tab <- reactiveVal("Overview")
+
+  observeEvent(input$node_tabs, {
+    tab <- input$node_tabs
+    if (!is.null(tab) && nzchar(tab)) node_active_tab(tab)
+  }, ignoreNULL = TRUE, ignoreInit = TRUE)
+
+  # Per-node data hash: only re-render the drawer when the SELECTED node's
+  # data actually changes, not when any other node in the snapshot changes.
+  # This drastically reduces refresh flashes and preserves the active tab.
+  node_data_hash <- reactive({
+    node_name <- current_node()
+    data <- view_data()
+    if (is.null(node_name) || is.null(data) || is.null(data$nodes)) return("")
+    resolved <- ksl_resolve_node(node_name, data$nodes)
+    if (is.null(resolved)) return("")
+    digest::digest(data$nodes[[resolved]], algo = "xxhash64")
+  })
+
   output$node_drawer_live <- renderUI({
     node_name <- current_node()
+    node_data_hash()  # depend on per-node hash, not full view_data()
     data <- view_data()
     if (is.null(node_name) || is.null(data) || is.null(data$nodes)) return(NULL)
     resolved <- ksl_resolve_node(node_name, data$nodes)
     if (is.null(resolved)) return(div(class = "ksl-empty", "Node is not in the live snapshot."))
     ksl_node_drawer(data$nodes[[resolved]])
+  })
+
+  # Restore the active tab after the drawer re-renders.
+  observe({
+    node_data_hash()
+    tab <- node_active_tab()
+    if (!is.null(tab) && nzchar(tab)) {
+      shiny::updateTabsetPanel(session, "node_tabs", selected = tab)
+    }
   })
 
   output$sel_content <- renderUI({
@@ -2038,6 +2071,87 @@ server <- function(input, output, session) {
   })
   shiny::outputOptions(output, "sol_screen", suspendWhenHidden = TRUE)
 
+  # --- Detached terminal pop-up window (Proxmox-style) ---------------------
+  #
+  # The "Open Terminal Window" button opens a separate browser window that
+  # displays the SOL console outside the main dashboard.  The parent Shiny
+  # session remains the owner of the tmux session and sends captures to the
+  # pop-up via a custom message.  The pop-up sends keyboard input back via
+  # Shiny input values (sol_popup_send, sol_popup_key, sol_popup_disconnect).
+
+  observeEvent(input$sol_open_window, {
+    if (!ksl_guard(authenticated, session_role, "admin", session)) return()
+    node <- current_node()
+    if (is.null(node)) {
+      showNotification("No node selected", type = "error", duration = 3)
+      return()
+    }
+    # If SOL is not yet connected, start it first.
+    if (!isTRUE(sol_connected())) {
+      data <- ksl_cache_read()
+      n <- if (!is.null(data)) data$nodes[[node]] else NULL
+      if (is.null(n) || tolower(ksl_or_dash(n$bmc$power_state, "")) != "on") {
+        showNotification("SOL requires a powered-on node with valid BMC data",
+                         type = "error", duration = 4)
+        return()
+      }
+      ksl_audit_log("sol_connect", target = node, result = "initiated",
+                    actor = "user", session_id = session_id)
+      res <- ksl_sol_start(node)
+      if (isTRUE(res$ok)) {
+        sol_connected(TRUE)
+        sol_error(NULL)
+      } else {
+        showNotification(if (!is.null(res$error)) res$error else "SOL failed to start",
+                         type = "error", duration = 4)
+        return()
+      }
+    }
+    # Open the pop-up window via custom message.
+    session$sendCustomMessage("open_sol_window", node)
+  })
+
+  # Stream tmux captures to the pop-up window while connected.
+  observe({
+    sol_timer()
+    if (!isTRUE(sol_connected())) return()
+    node <- current_node()
+    if (is.null(node)) return()
+    text <- ksl_sol_capture(node)
+    if (!is.null(text)) {
+      session$sendCustomMessage("sol_update", text)
+    }
+  })
+
+  # Handle input from the pop-up window: text send
+  observeEvent(input$sol_popup_send, {
+    if (!ksl_guard(authenticated, session_role, "admin", session)) return()
+    txt <- ksl_or_dash(input$sol_popup_send, "")
+    if (!nzchar(txt)) return()
+    ksl_sol_send(current_node(), txt, literal = TRUE)
+  })
+
+  # Handle input from the pop-up window: special keys
+  observeEvent(input$sol_popup_key, {
+    if (!ksl_guard(authenticated, session_role, "admin", session)) return()
+    key <- ksl_or_dash(input$sol_popup_key, "")
+    if (!nzchar(key)) return()
+    literal <- key %in% c("~.")
+    ksl_sol_send(current_node(), key, literal = literal)
+  })
+
+  # Handle input from the pop-up window: disconnect
+  observeEvent(input$sol_popup_disconnect, {
+    if (!ksl_guard(authenticated, session_role, "admin", session)) return()
+    node <- current_node()
+    ksl_audit_log("sol_disconnect", target = ksl_or_dash(node, ""),
+                  result = "initiated", actor = "user", session_id = session_id)
+    ksl_sol_stop(node)
+    sol_connected(FALSE)
+    sol_error(NULL)
+    session$sendCustomMessage("sol_close_window", "")
+  })
+
   observeEvent(input$sol_connect, {
     if (!ksl_guard(authenticated, session_role, "admin", session)) return()
     node <- current_node()
@@ -2072,6 +2186,7 @@ server <- function(input, output, session) {
     ksl_sol_stop(node)
     sol_connected(FALSE)
     sol_error(NULL)
+    session$sendCustomMessage("sol_close_window", "")
   })
 
   observeEvent(input$sol_send, {
