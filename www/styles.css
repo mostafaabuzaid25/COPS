@@ -158,25 +158,16 @@ body {
   padding: 8px 14px;
   align-items: start;
 }
-/* Smooth re-render: fade in instead of flash.
-   Only apply the fade-in to rack grids and tables — NOT to the node drawer
-   modal body, where it would cause a flash on every data poll.  The drawer
-   uses a gentler opacity transition instead. */
-.ksl-rack-grid, .dataTables_wrapper, .ksl-sel-table-wrap {
-  animation: ksl-fade-in 0.15s ease-out;
-}
-@keyframes ksl-fade-in {
-  from { opacity: 0; }
-  to   { opacity: 1; }
-}
-/* Node drawer: avoid flash on data refresh.  The modal body content
-   re-renders when the per-node hash changes; this transition smooths
-   the swap instead of flashing white/blank. */
+/* --- Refresh flash prevention -----------------------------------------------
+   The previous fade-in animation (opacity 0→1) actually CAUSED visible
+   flashes on every data poll because it re-triggered on each DOM swap.
+   Removing the animation entirely makes content updates silent and
+   instantaneous — the user sees values change without any flicker. */
+/* No animation on re-rendered containers. */
+/* Node drawer: smooth opacity transition for tab content swaps. */
 .modal-body .tab-content {
-  transition: opacity 0.2s ease;
+  transition: opacity 0.15s ease;
 }
-/* Shiny conditional panel / uiOutput containers: no animation by default
-   to avoid repeated flashes on poll-driven re-renders. */
 .ksl-rack-grid .ksl-rack-wrap {
   min-width: 0; max-width: var(--ksl-rack-max-width);
   margin: 0; font-size: 11px;
