@@ -1300,3 +1300,33 @@ hr { border-color: var(--ksl-border); }
   border-radius: 3px;
   border-left: 3px solid var(--ksl-accent);
 }
+
+/* --- SOL console in the Maintenance tab ----------------------------------- */
+.ksl-sol-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0 8px 0;
+}
+.ksl-sol-toolbar .btn { min-width: 56px; }
+#sol_input { background: var(--ksl-bg-3); color: var(--ksl-text); border: 1px solid var(--ksl-border-2); }
+.ksl-sol-terminal {
+  background: #0b0d12;
+  color: #d0d5e0;
+  font-family: var(--ksl-mono);
+  font-size: 13px;
+  line-height: 1.35;
+  white-space: pre-wrap;
+  word-break: break-word;
+  border: 1px solid var(--ksl-border-2);
+  border-radius: 2px;
+  padding: 10px;
+  margin-top: 10px;
+  max-height: 320px;
+  min-height: 120px;
+  overflow-y: auto;
+}
+.ksl-sol-help {
+  color: var(--ksl-text-mute);
+  margin-bottom: 8px;
+}

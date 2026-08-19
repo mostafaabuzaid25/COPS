@@ -222,17 +222,24 @@ server <- function(input, output, session) {
   info <- ksl_cache_info()
   if (!is.null(info)) cache_mtime(info$mtime)
 
-  # Poll the cache file for changes. Check mtime every 3s but only
-  # re-read + re-render when the file actually changed. A content hash
-  # prevents redundant re-renders when the file was rewritten with
-  # identical data (e.g. same snapshot re-merged).
+  # Poll the cache file for changes once a second so collector output appears
+  # promptly.  The polled gate is only a stat() call; the expensive parse and
+  # content hash run solely when the file actually changed.  The hash prevents
+  # redundant re-renders when the file was rewritten with identical data
+  # (e.g. the same snapshot re-merged).
   snapshot_hash <- reactiveVal("")
+  cache_size <- reactiveVal(NULL)
   observe({
-    invalidateLater(3000, session)
+    invalidateLater(1000, session)
     info <- ksl_cache_info()
     if (is.null(info)) return()
     prev <- cache_mtime()
-    if (!is.null(prev) && info$mtime <= prev) return()
+    prev_size <- cache_size()
+    # mtime has 1s resolution, so a same-second rewrite is caught via size.
+    unchanged <- !is.null(prev) && info$mtime <= prev &&
+      !is.null(prev_size) && identical(info$size, prev_size)
+    if (unchanged) return()
+    cache_size(info$size)
     data <- ksl_cache_read()
     if (!is.null(data)) {
       new_hash <- digest::digest(data, algo = "xxhash64")
@@ -1863,6 +1870,17 @@ server <- function(input, output, session) {
   maint_running <- reactiveVal(FALSE)
   pending_action <- reactiveVal(NULL)
 
+  # --- SOL console session state --------------------------------------------
+  sol_token <- reactiveVal({
+    t <- if (!is.null(session$token)) session$token else "0"
+    t <- gsub("[^A-Za-z0-9_.:-]", "", t)
+    t <- substring(t, 1, 64)
+    if (nzchar(t)) t else "0"
+  })
+  sol_connected <- reactiveVal(FALSE)
+  sol_error <- reactiveVal(NULL)
+  sol_timer <- reactiveTimer(500)
+
   observeEvent(input$power_on,   { pending_action(list(type = "power", cmd = "on")) })
   observeEvent(input$power_off,  { pending_action(list(type = "power", cmd = "off")) })
   observeEvent(input$power_reset, { pending_action(list(type = "power", cmd = "reset")) })
@@ -1922,10 +1940,10 @@ server <- function(input, output, session) {
     data <- ksl_cache_read()
     n <- if (!is.null(data)) data$nodes[[node]] else NULL
     st <- tolower(ksl_or_dash(n$slurm$state, ""))
-    allowed <- nzchar(st) && grepl("^(drain|draining|drained)", st)
+    allowed <- nzchar(st) && grepl("(drain|drained|draining)", st)
     if (!allowed) {
       power_result(list(ok = FALSE,
-                        output = sprintf("IPMI power %s is not permitted for %s (Slurm state: %s). Only DRAIN, DRAINING or DRAINED nodes may be power-cycled.",
+                        output = sprintf("IPMI power %s is not permitted for %s (Slurm state: %s). Only nodes with a DRAIN/DRAINED/DRAINING state or +DRAIN flag may be power-cycled.",
                                          cmd, node, ksl_or_dash(st, "unknown"))))
       return()
     }
@@ -1956,6 +1974,135 @@ server <- function(input, output, session) {
     res <- ksl_slurm_maintain(node, action, reason)
     maint_result(res)
   }
+
+  # --- SOL console handlers -------------------------------------------------
+
+  # Drop the console state when the selected node changes so a stale session
+  # from a previous node is never displayed for the current node.
+  observeEvent(current_node(), {
+    if (isTRUE(sol_connected())) {
+      ksl_sol_stop(current_node(), sol_token())
+      sol_connected(FALSE)
+    }
+    sol_error(NULL)
+  }, ignoreNULL = TRUE, ignoreInit = TRUE)
+
+  output$sol_console_ui <- renderUI({
+    if (!isTRUE(sol_connected())) {
+      tagList(
+        p(class = "ksl-sol-help",
+          "SOL provides a BMC text console for this node. Connect only when the node is powered on."),
+        actionButton("sol_connect", "Connect SOL",
+                     class = "btn btn-sm btn-primary"),
+        if (!is.null(sol_error())) {
+          div(class = "ksl-error", style = "margin-top:8px;",
+              icon("exclamation-triangle"), " ", sol_error())
+        } else NULL
+      )
+    } else {
+      tagList(
+        div(class = "ksl-sol-toolbar",
+          actionButton("sol_disconnect", "Disconnect",
+                       class = "btn btn-sm btn-danger"),
+          actionButton("sol_ctrlc", "Ctrl+C",
+                       class = "btn btn-sm btn-default"),
+          actionButton("sol_enter", "Enter",
+                       class = "btn btn-sm btn-default"),
+          actionButton("sol_esc", "Esc",
+                       class = "btn btn-sm btn-default"),
+          actionButton("sol_tilde_dot", "~.",
+                       class = "btn btn-sm btn-default")
+        ),
+        textInput("sol_input", NULL, value = "",
+                  placeholder = "Type and press Send...", width = "100%"),
+        actionButton("sol_send", "Send", class = "btn btn-sm btn-primary"),
+        htmlOutput("sol_screen")
+      )
+    }
+  })
+
+  output$sol_screen <- renderUI({
+    sol_timer()
+    if (!isTRUE(sol_connected())) return(div())
+    text <- ksl_sol_capture(sol_token())
+    if (is.null(text)) text <- ""
+    # Preserve whitespace, escape HTML, and keep the view near the bottom.
+    pre(class = "ksl-sol-terminal", `data-ksl-sol` = "1",
+        HTML(htmltools::htmlEscape(text)))
+  })
+  shiny::outputOptions(output, "sol_screen", suspendWhenHidden = TRUE)
+
+  observeEvent(input$sol_connect, {
+    if (!ksl_guard(authenticated, session_role, "admin", session)) return()
+    node <- current_node()
+    if (is.null(node)) {
+      sol_error("No node selected")
+      return()
+    }
+    ksl_audit_log("sol_connect", target = node, result = "initiated",
+                  actor = "user", session_id = session_id)
+    data <- ksl_cache_read()
+    n <- if (!is.null(data)) data$nodes[[node]] else NULL
+    if (is.null(n) || tolower(ksl_or_dash(n$bmc$power_state, "")) != "on") {
+      sol_error("SOL requires a powered-on node with valid BMC data")
+      return()
+    }
+    res <- ksl_sol_start(node, sol_token())
+    if (isTRUE(res$ok)) {
+      sol_connected(TRUE)
+      sol_error(NULL)
+      showNotification(paste("SOL started for", node), type = "message", duration = 3)
+    } else {
+      sol_connected(FALSE)
+      sol_error(if (!is.null(res$error)) res$error else "SOL failed to start")
+    }
+  })
+
+  observeEvent(input$sol_disconnect, {
+    if (!ksl_guard(authenticated, session_role, "admin", session)) return()
+    node <- current_node()
+    ksl_audit_log("sol_disconnect", target = ksl_or_dash(node, ""),
+                  result = "initiated", actor = "user", session_id = session_id)
+    ksl_sol_stop(node, sol_token())
+    sol_connected(FALSE)
+    sol_error(NULL)
+  })
+
+  observeEvent(input$sol_send, {
+    if (!ksl_guard(authenticated, session_role, "admin", session)) return()
+    txt <- ksl_or_dash(input$sol_input, "")
+    if (!nzchar(txt)) return()
+    res <- ksl_sol_send(sol_token(), txt, literal = TRUE)
+    if (!isTRUE(res$ok)) showNotification(ksl_or_dash(res$error, "Send failed"),
+                                          type = "error", duration = 3)
+    updateTextInput(session, "sol_input", value = "")
+  })
+
+  observeEvent(input$sol_enter, {
+    if (!ksl_guard(authenticated, session_role, "admin", session)) return()
+    ksl_sol_send(sol_token(), "Enter")
+  })
+
+  observeEvent(input$sol_ctrlc, {
+    if (!ksl_guard(authenticated, session_role, "admin", session)) return()
+    ksl_sol_send(sol_token(), "C-c")
+  })
+
+  observeEvent(input$sol_esc, {
+    if (!ksl_guard(authenticated, session_role, "admin", session)) return()
+    ksl_sol_send(sol_token(), "Escape")
+  })
+
+  observeEvent(input$sol_tilde_dot, {
+    if (!ksl_guard(authenticated, session_role, "admin", session)) return()
+    ksl_sol_send(sol_token(), "~.", literal = TRUE)
+  })
+
+  session$onSessionEnded(function() {
+    if (isTRUE(sol_connected())) {
+      try(ksl_sol_stop(current_node(), sol_token()), silent = TRUE)
+    }
+  })
 
   observeEvent(input$confirm_action, {
     act <- pending_action()

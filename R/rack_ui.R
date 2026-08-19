@@ -170,11 +170,23 @@ ksl_slot_appearance <- function(mode_value, mode) {
   if (identical(mode, "slurm")) {
     # Keep the full state symbol (e.g. MIXED-, DRAIN*) for the label text, but
     # look up the colour by the base state so all variants share one colour.
+    # A +DRAIN/DRAINED/DRAINING flag should colour the slot as maintenance even
+    # when the base is IDLE or DOWN, so operators can see it at a glance.
     base <- gsub("[-+*].*$", "", label)
+    flag <- toupper(gsub("[-+*].*$", "", gsub("^[^+]*\\+", "", label)))
+    if (!nzchar(flag)) flag <- base
     colour <- KSL_SLURM_COLOURS[["UNKNOWN"]]
-    if (nzchar(base) && (base %in% names(KSL_SLURM_COLOURS))) {
-      colour <- KSL_SLURM_COLOURS[[base]]
-    }
+    lookup <- if (grepl("DRAIN|DRAINED|DRAINING", toupper(label))) {
+      # Find the specific drain variant present in the full label.
+      if (grepl("DRAINING", toupper(label))) "DRAINING"
+      else if (grepl("DRAINED", toupper(label))) "DRAINED"
+      else "DRAIN"
+    } else if (nzchar(base) && (base %in% names(KSL_SLURM_COLOURS))) {
+      base
+    } else if (nzchar(flag) && (flag %in% names(KSL_SLURM_COLOURS))) {
+      flag
+    } else NULL
+    if (!is.null(lookup)) colour <- KSL_SLURM_COLOURS[[lookup]]
     return(list(colour = colour, text = if (nzchar(label)) label else "UNKNOWN",
                 unavailable = FALSE))
   }
