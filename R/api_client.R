@@ -863,22 +863,29 @@ ksl_sol_capture <- function(node) {
 #' Send literal text or a special key sequence to a SOL tmux session.
 #' `key` is sent with `tmux send-keys` either as a literal string or as a tmux
 #' key name (Enter, Escape, C-c, C-d, C-z, etc.).
+#' Wrapped in tryCatch so a tmux failure never crashes the Shiny session.
 ksl_sol_send <- function(node, key, literal = FALSE) {
   session <- ksl_sol_session_name(node)
-  if (!identical(as.integer(system2("tmux", c("has-session", "-t", session),
-                                    stdout = FALSE, stderr = FALSE, wait = TRUE)), 0L)) {
+  if (!identical(as.integer(tryCatch(
+    system2("tmux", c("has-session", "-t", session),
+            stdout = FALSE, stderr = FALSE, wait = TRUE),
+    error = function(e) 1L)), 0L)) {
     return(list(ok = FALSE, error = "No active SOL session"))
   }
-  if (literal) {
-    res <- system2("tmux", c("send-keys", "-t", session, "-l", key),
-                   stdout = TRUE, stderr = TRUE, wait = TRUE)
-  } else {
-    res <- system2("tmux", c("send-keys", "-t", session, key),
-                   stdout = TRUE, stderr = TRUE, wait = TRUE)
-  }
+  res <- tryCatch({
+    if (literal) {
+      system2("tmux", c("send-keys", "-t", session, "-l", key),
+              stdout = TRUE, stderr = TRUE, wait = TRUE)
+    } else {
+      system2("tmux", c("send-keys", "-t", session, key),
+              stdout = TRUE, stderr = TRUE, wait = TRUE)
+    }
+  }, error = function(e) {
+    structure(e$message, status = 1L)
+  })
   status <- attr(res, "status")
   list(ok = is.null(status) || identical(as.integer(status), 0L),
-       error = if (length(res)) paste(res, collapse = " ") else NULL)
+       error = if (length(res) && !isTRUE(res$ok)) paste(res, collapse = " ") else NULL)
 }
 
 # --- transport --------------------------------------------------------------

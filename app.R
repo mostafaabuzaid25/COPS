@@ -2045,13 +2045,8 @@ server <- function(input, output, session) {
           actionButton("sol_enter", "Enter",
                        class = "btn btn-sm btn-default"),
           actionButton("sol_esc", "Esc",
-                       class = "btn btn-sm btn-default"),
-          actionButton("sol_tilde_dot", "~.",
                        class = "btn btn-sm btn-default")
         ),
-        textInput("sol_input", NULL, value = "",
-                  placeholder = "Type and press Enter to send...", width = "100%"),
-        actionButton("sol_send", "Send", class = "btn btn-sm btn-primary"),
         htmlOutput("sol_screen")
       )
     }
@@ -2120,10 +2115,13 @@ server <- function(input, output, session) {
     }
   })
 
-  # Handle input from the pop-up window: text send
+  # Handle input from the pop-up window: text send.
+  # The pop-up appends |seq so Shiny detects repeated sends.
   observeEvent(input$sol_popup_send, {
     if (!ksl_guard(authenticated, session_role, "admin", session)) return()
-    txt <- ksl_or_dash(input$sol_popup_send, "")
+    raw <- ksl_or_dash(input$sol_popup_send, "")
+    if (!nzchar(raw)) return()
+    txt <- strsplit(raw, "|", fixed = TRUE)[[1]][1]
     if (!nzchar(txt)) return()
     ksl_sol_send(current_node(), txt, literal = TRUE)
   })
@@ -2164,16 +2162,6 @@ server <- function(input, output, session) {
     session$sendCustomMessage("sol_close_window", "")
   })
 
-  observeEvent(input$sol_send, {
-    if (!ksl_guard(authenticated, session_role, "admin", session)) return()
-    txt <- ksl_or_dash(input$sol_input, "")
-    if (!nzchar(txt)) return()
-    res <- ksl_sol_send(current_node(), txt, literal = TRUE)
-    if (!isTRUE(res$ok)) showNotification(ksl_or_dash(res$error, "Send failed"),
-                                          type = "error", duration = 3)
-    updateTextInput(session, "sol_input", value = "")
-  })
-
   observeEvent(input$sol_enter, {
     if (!ksl_guard(authenticated, session_role, "admin", session)) return()
     ksl_sol_send(current_node(), "Enter")
@@ -2187,11 +2175,6 @@ server <- function(input, output, session) {
   observeEvent(input$sol_esc, {
     if (!ksl_guard(authenticated, session_role, "admin", session)) return()
     ksl_sol_send(current_node(), "Escape")
-  })
-
-  observeEvent(input$sol_tilde_dot, {
-    if (!ksl_guard(authenticated, session_role, "admin", session)) return()
-    ksl_sol_send(current_node(), "~.", literal = TRUE)
   })
 
   # On Shiny session end, do NOT kill the tmux session — it is a detachable
