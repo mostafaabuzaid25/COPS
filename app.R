@@ -2028,16 +2028,13 @@ server <- function(input, output, session) {
 
   output$sol_console_ui <- renderUI({
     if (!isTRUE(sol_connected())) {
-      tagList(
+      if (!is.null(sol_error())) {
+        div(class = "ksl-error", style = "margin-top:8px;",
+            icon("exclamation-triangle"), " ", sol_error())
+      } else {
         p(class = "ksl-sol-help",
-          "SOL provides a BMC text console for this node. Connect only when the node is powered on."),
-        actionButton("sol_connect", "Connect SOL",
-                     class = "btn btn-sm btn-primary"),
-        if (!is.null(sol_error())) {
-          div(class = "ksl-error", style = "margin-top:8px;",
-              icon("exclamation-triangle"), " ", sol_error())
-        } else NULL
-      )
+          "Click \u201cOpen Console\u201d to start a SOL session in a detached terminal window.")
+      }
     } else {
       tagList(
         div(class = "ksl-sol-toolbar",
@@ -2053,7 +2050,7 @@ server <- function(input, output, session) {
                        class = "btn btn-sm btn-default")
         ),
         textInput("sol_input", NULL, value = "",
-                  placeholder = "Type and press Send...", width = "100%"),
+                  placeholder = "Type and press Enter to send...", width = "100%"),
         actionButton("sol_send", "Send", class = "btn btn-sm btn-primary"),
         htmlOutput("sol_screen")
       )
@@ -2131,10 +2128,14 @@ server <- function(input, output, session) {
     ksl_sol_send(current_node(), txt, literal = TRUE)
   })
 
-  # Handle input from the pop-up window: special keys
+  # Handle input from the pop-up window: special keys.
+  # The pop-up appends a unique sequence number (separated by |) so
+  # that Shiny detects repeated identical keystrokes.  Strip it before use.
   observeEvent(input$sol_popup_key, {
     if (!ksl_guard(authenticated, session_role, "admin", session)) return()
-    key <- ksl_or_dash(input$sol_popup_key, "")
+    raw <- ksl_or_dash(input$sol_popup_key, "")
+    if (!nzchar(raw)) return()
+    key <- strsplit(raw, "|", fixed = TRUE)[[1]][1]
     if (!nzchar(key)) return()
     literal <- key %in% c("~.")
     ksl_sol_send(current_node(), key, literal = literal)
@@ -2150,32 +2151,6 @@ server <- function(input, output, session) {
     sol_connected(FALSE)
     sol_error(NULL)
     session$sendCustomMessage("sol_close_window", "")
-  })
-
-  observeEvent(input$sol_connect, {
-    if (!ksl_guard(authenticated, session_role, "admin", session)) return()
-    node <- current_node()
-    if (is.null(node)) {
-      sol_error("No node selected")
-      return()
-    }
-    ksl_audit_log("sol_connect", target = node, result = "initiated",
-                  actor = "user", session_id = session_id)
-    data <- ksl_cache_read()
-    n <- if (!is.null(data)) data$nodes[[node]] else NULL
-    if (is.null(n) || tolower(ksl_or_dash(n$bmc$power_state, "")) != "on") {
-      sol_error("SOL requires a powered-on node with valid BMC data")
-      return()
-    }
-    res <- ksl_sol_start(node)
-    if (isTRUE(res$ok)) {
-      sol_connected(TRUE)
-      sol_error(NULL)
-      showNotification(paste("SOL started for", node), type = "message", duration = 3)
-    } else {
-      sol_connected(FALSE)
-      sol_error(if (!is.null(res$error)) res$error else "SOL failed to start")
-    }
   })
 
   observeEvent(input$sol_disconnect, {
