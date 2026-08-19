@@ -38,9 +38,9 @@ ksl_ssh_hostspec <- function(host, user = "root") {
 #' @param keyfile  path to private key, or NULL to auto-discover
 #' @param timeout  connection timeout in seconds
 #' @return         ssh session object or NULL on failure
-connect_oob <- function(host = NULL, user = "root", keyfile = NULL, timeout = 10) {
+connect_oob <- function(host = NULL, user = "root", keyfile = NULL) {
   if (is.null(host)) host <- Sys.getenv("KSL_XCAT_HOST", "hpcmgmt1")
-  check_ssh(host, user = user, keyfile = keyfile, timeout = timeout)
+  check_ssh(host, user = user, keyfile = keyfile)
 }
 
 #' Connect to a cluster login / head node.
@@ -48,15 +48,14 @@ connect_oob <- function(host = NULL, user = "root", keyfile = NULL, timeout = 10
 #' @param host     hostname or user@hostname
 #' @param user     SSH user (ignored if host already contains @)
 #' @param keyfile  path to private key, or NULL to auto-discover
-#' @param timeout  connection timeout in seconds
 #' @return         ssh session object or NULL on failure
-connect_cluster <- function(host, user = "root", keyfile = NULL, timeout = 10) {
+connect_cluster <- function(host, user = "root", keyfile = NULL) {
   if (grepl("@", host, fixed = TRUE)) {
     parts <- strsplit(host, "@", fixed = TRUE)[[1]]
     user <- parts[1]
     host <- parts[2]
   }
-  check_ssh(host, user = user, keyfile = keyfile, timeout = timeout)
+  check_ssh(host, user = user, keyfile = keyfile)
 }
 
 #' Open a managed ssh session to a remote host.
@@ -66,7 +65,7 @@ connect_cluster <- function(host, user = "root", keyfile = NULL, timeout = 10) {
 #' @param keyfile  private key path; if NULL, auto-discover
 #' @param timeout  connect timeout in seconds
 #' @return         ssh session object or NULL
-connect_remote <- function(host, user = "root", keyfile = NULL, timeout = 10) {
+connect_remote <- function(host, user = "root", keyfile = NULL) {
   if (is.null(keyfile) || !nzchar(keyfile)) keyfile <- ksl_default_ssh_key()
   if (length(keyfile) == 0) {
     warning("No SSH private key found; tried: ", paste(KSL_DEFAULT_SSH_KEYS, collapse = ", "))
@@ -74,7 +73,7 @@ connect_remote <- function(host, user = "root", keyfile = NULL, timeout = 10) {
   }
   spec <- ksl_ssh_hostspec(host, user)
   tryCatch({
-    ssh::ssh_connect(spec, keyfile = keyfile, timeout = timeout)
+    ssh::ssh_connect(spec, keyfile = keyfile)
   }, error = function(e) {
     warning(sprintf("SSH connect to %s failed: %s", spec, conditionMessage(e)))
     NULL
@@ -90,12 +89,14 @@ check_ssh <- connect_remote
 #' @param command  shell command to run on the remote side
 #' @param timeout  execution timeout in seconds
 #' @return         list(status, stdout, stderr)
-exec_remote <- function(session, command, timeout = 30) {
+exec_remote <- function(session, command) {
   if (is.null(session)) {
     return(list(status = 1, stdout = "", stderr = "no ssh session"))
   }
   tryCatch({
-    out <- ssh::ssh_exec_internal(session, command = command, timeout = timeout)
+    # Note: the CRAN ssh package does not expose a per-command timeout.
+    # Commands should set their own internal timeouts (e.g. ipmitool -N).
+    out <- ssh::ssh_exec_internal(session, command = command, error = FALSE)
     list(
       status = as.integer(out$status),
       stdout = if (length(out$stdout) > 0) rawToChar(out$stdout) else "",

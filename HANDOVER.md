@@ -15,20 +15,30 @@
 A production-quality, global UECH/RCCI HPC operations dashboard for an
 xCAT-managed data center with multiple Slurm clusters.
 
-### Architecture (two-agent)
+### Architecture
 
 ```
-  kslpower (Shiny frontend, Ubuntu 24.04, R 4.3.3)
+  kslpower (Shiny frontend + collection orchestration, Ubuntu 24.04, R 4.3.3)
      |
-     | reads cached snapshot from /var/cache/ksl-hpc-ops/snapshot.json
+     | reads cached node data from /etc/ksl-hpc-ops/collection/
      |
-  ksl-refresh.service  →  /opt/ksl-hpc-api/bin/ksl-collect
+     +-- R ssh package --> hpcmgmt1 (OOB)
+     |                         +-- ipmitool -I lanplus --> BMC
+     |                         +-- ssh --> target node
      |
-     | SSH to head nodes (hpcmaster1, markov01)
-     | SSH to OOB node (hpcmgmt1) for IPMI/power/console
-     |
-  Merge engine  →  /var/cache/ksl-hpc-ops/snapshot.json
+     +-- R ssh package --> user@cluster-login-node
+                               +-- sinfo/scontrol/squeue/sacct
 ```
+
+All collectors are independent (IPMI, SSH, Slurm).  Each writes to its own
+directory under `/etc/ksl-hpc-ops/collection/` and has its own state file.
+The merge engine combines the per-source files into
+`/etc/ksl-hpc-ops/collection/nodes/<hostname>.json` and a combined
+`/etc/ksl-hpc-ops/collection/merged/all.json`.
+
+**Key invariant:** Shiny never runs infrastructure commands and never parses
+raw tool output. It reads the merged cache. Collection is driven by the R
+`ssh` package on `kslpower` using pre-shared keys.
 
 **Key invariant:** Shiny never runs infrastructure commands and never parses
 raw tool output. It reads a cached, normalized JSON snapshot. The backend

@@ -1,5 +1,4 @@
 hostname,rack,ru,height,cluster,high_bw,low_bw,type,bmc_ip,bmc_user,bmc_check
-HOSTNAME,RACK,RU,HEIGHT,CLUSTER,HIGH-BW,LOW-BW,TYPE,BMC IP,BMC USER,BMC Check
 liu-for-fiber-panel,KH00,42,1,,liu-for-fiber-panel,liu-for-fiber-panel,CPU,,,-
 hpcc-kh00-s3048,KH00,41,1,,hpcc-kh00-s3048,hpcc-kh00-s3048,SWITCH,,,-
 pdu,KH00,10,1,,pdu,pdu,PDU,,,-

@@ -15,6 +15,7 @@ this_dir <- dirname(sys.frame()$f$ofn)
 if (is.null(this_dir) || !nzchar(this_dir)) this_dir <- getwd()
 base <- dirname(this_dir)
 
+source(file.path(base, "R", "api_client.R"))
 source(file.path(base, "R", "ssh.R"))
 source(file.path(base, "R", "collect.R"))
 
