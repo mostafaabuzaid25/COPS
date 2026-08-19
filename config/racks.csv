@@ -270,9 +270,6 @@ gpu035,KH13,32,2,smaster2,gput035,gpu035,GPU,192.168.180.44,root,lanplus
 gpu034,KH13,30,2,smaster2,gput034,gpu034,GPU,192.168.180.43,root,lanplus
 gpu032,KH13,26,2,smaster2,gput032,gpu032,GPU,192.168.180.41,root,unknown
 gpu031,KH13,24,2,smaster2,gput031,gpu031,GPU,192.168.180.40,root,unknown
-classc032,KH13,22,1,markov3,classct032,classc032,GPU,192.168.186.42,root,lanplus
-classc031,KH13,21,1,markov3,classct031,classc031,GPU,192.168.186.41,root,lanplus
-classc030,KH13,20,1,markov3,classct030,classc030,GPU,192.168.186.40,root,lanplus
 comp404,KH13,19,1,smaster2,compt404,comp404,CPU,192.168.178.64,root,lanplus
 comp403,KH13,18,1,smaster2,compt403,comp403,CPU,192.168.178.63,root,lanplus
 comp402,KH13,17,1,smaster2,compt402,comp402,CPU,192.168.178.62,root,lanplus
@@ -492,7 +489,6 @@ comp293,KH21,3,1,smaster2,compt293,drac-comp293,CPU,,,unknown
 comp261,KH05,10,1,Pioneer,compt261,comp261,CPU,192.168.177.162,root,lanplus
 comp262,KH05,11,1,Pioneer,compt262,comp262,CPU,192.168.177.163,root,lanplus
 gpu049,KH23,11,2,Pioneer,gput049,gpu049,GPU,192.168.180.58,root,unknown
-comp258,KH05,7,1,Pioneer,compt258,comp258,CPU,192.168.177.159,root,lanplus
 cradle3208,KH15,25,2,unassigned,cradle3208t,cradle3208,GPU,192.168.188.108,root,lanplus
 cradle3301,KH15,37,2,unassigned,cradle3301t,cradle3301,GPU,,,-
 cradle3302,KH15,39,2,unassigned,cradle3302t,cradle3302,GPU,,,-
@@ -509,5 +505,9 @@ cradle3219,KH15,3,2,unassigned,cradle3219t,cradle3219,GPU,192.168.188.119,root,l
 class22,KH14,26,2,markov3,classt22,class22,GPU,192.168.180.222,root,lanplus
 class21,KH14,30,2,markov3,classt21,class21,GPU,192.168.180.221,root,lanplus
 gpu037,KH13,36,2,smaster2,gput037,gpu037,GPU,192.168.180.46,root,lanplus
-gput033,KH13,28,2,Pioneer,gput033,gpu033,GPU,192.168.180.42,root,unknown
 cradle3303,KH15,41,2,unassigned,cradle3303t,cradle3303,GPU,,,-
+comp258,KH05,7,1,Pioneer,compt258,comp258,CPU,192.168.177.159,root,lanplus
+gput033,KH13,28,2,Pioneer,gput033,gpu033,GPU,192.168.180.42,root,unknown
+classc032,KH13,22,1,markov3,classct032,classc032,CPU,192.168.186.42,root,lanplus
+classc031,KH13,21,1,markov3,classct031,classc031,CPU,192.168.186.41,root,lanplus
+classc030,KH13,20,1,markov3,classct030,classc030,CPU,192.168.186.40,root,lanplus

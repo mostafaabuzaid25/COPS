@@ -125,5 +125,63 @@ expect_equal(merged$nodes$node_bmc$bmc$power_state, "bmc_unreachable", "merged B
 expect_equal(merged$nodes$node_on$health$state, "SSH UNAVAILABLE", "power-on plus SSH failure")
 expect_equal(merged$nodes$node_off$modes$power_state$label, "off", "Rack View power label")
 
+# --- Single-pass SSH probe -------------------------------------------------
+# Reachability and telemetry now arrive from one SSH session per node, so the
+# parsed probe must cover every section without a second round trip.
+probe_out <- paste(
+  "Warning! This is a private system.",   # login banner must be ignored
+  "__KSL_HOST__", "compt900",
+  "__KSL_OS__", 'ID="rhel"', 'VERSION_ID="8.10"', " 10:11:12 up 5 days,  3:02,  1 user",
+  "__KSL_HW__", "40", "---",
+  "              total        used        free      shared  buff/cache   available",
+  "Mem:         191996        8123      175000         912        8873      181000",
+  "---", "0.15 0.10 0.05 1/900 12345",
+  "__KSL_FS__",
+  "Filesystem      Size  Used Avail Use% Mounted on",
+  "/dev/sda2        50G   12G   38G  24% /",
+  "__KSL_GPU__",
+  "__KSL_DETAIL__", "sys_vendor=Dell Inc.", "product_name=PowerEdge R640",
+  "SERVICES", "NETWORK", "lo   UNKNOWN   127.0.0.1/8",
+  sep = "\n")
+parts <- ksl_parse_probe_sections(probe_out)
+expect_equal(trimws(parts$host), "compt900", "probe host section")
+expect_equal(ksl_parse_os_release(parts$os)$name, "rhel", "probe OS id")
+expect_equal(ksl_parse_os_release(parts$os)$version, "8.10", "probe OS version")
+expect_equal(ksl_parse_ssh_hardware(parts$hw)$cpu_cores, 40L, "probe CPU cores")
+expect_equal(length(ksl_parse_filesystems(parts$fs)), 1L, "probe filesystem rows")
+expect_equal(ksl_parse_nvidia_smi(parts$gpu)$present, FALSE, "probe reports no GPU on CPU node")
+expect_equal(grepl("PowerEdge R640", parts$detail), TRUE, "probe detail section")
+
+# A banner-only response must not be mistaken for telemetry.
+empty <- ksl_parse_probe_sections("Warning! banner only, no markers")
+expect_equal(empty$host, "", "probe without markers yields no host")
+expect_equal(ksl_parse_os_release(empty$os)$name, "unknown", "probe without markers yields unknown OS")
+
+# --- Collector fan-out tuning ----------------------------------------------
+# IPMI and SSH must be independently tunable, and unset/invalid values must
+# fall back to safe defaults rather than 1 or NA.
+expect_equal(ksl_worker_count("ipmi", list(ipmi = list(max_workers = 40))), 40L, "ipmi workers honoured")
+expect_equal(ksl_worker_count("ssh", list(ssh = list(max_workers = 64))), 64L, "ssh workers honoured")
+expect_equal(ksl_worker_count("ipmi", list()), 24L, "ipmi worker default")
+expect_equal(ksl_worker_count("ssh", list()), 32L, "ssh worker default")
+expect_equal(ksl_worker_count("ssh", list(ipmi = list(max_workers = 10))), 32L,
+             "legacy low ipmi setting must not throttle SSH")
+expect_equal(ksl_worker_count("ssh", list(ipmi = list(max_workers = 64))), 64L,
+             "raised ipmi setting is inherited by SSH")
+expect_equal(ksl_worker_count("ipmi", list(ipmi = list(max_workers = "bogus"))), 24L,
+             "invalid worker value falls back to default")
+expect_equal(ksl_worker_count("ipmi", list(ipmi = list(max_workers = 9999))), 128L,
+             "worker count is capped")
+
+# --- Progress throttling ---------------------------------------------------
+# Per-node loops must not perform one atomic file write per node, but a forced
+# write (loop end) must always land.
+ksl_write_source_progress("throttletest", "running", current = 1, total = 10, force = TRUE)
+wrote_second <- ksl_write_source_progress("throttletest", "running", current = 2, total = 10)
+expect_equal(wrote_second, FALSE, "rapid progress updates are throttled")
+wrote_forced <- ksl_write_source_progress("throttletest", "done", current = 10, total = 10, force = TRUE)
+expect_equal(wrote_forced, TRUE, "forced progress update always writes")
+expect_equal(ksl_read_source_states()$throttletest$state, "done", "final progress state persisted")
+
 unlink(tmp, recursive = TRUE)
 cat("collection architecture tests: OK\n")

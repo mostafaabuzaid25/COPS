@@ -62,6 +62,50 @@ Rules:
   The password must not enter an R object, command argument, source record, or
   log. `ipmitool` receives it only through exported `IPMI_PASSWORD` and `-E`.
 
+## Collection performance
+
+**The live config is `/etc/ksl-hpc/clusters/clusters.json`** (env
+`KSL_CLUSTERS_CONFIG`). The repo's `config/clusters.json` is only a template —
+editing it does not change runtime behaviour.
+
+Every collector fans out on the OOB host via `xargs -P`; R never loops over
+nodes issuing one `exec_remote()` per node. Two knobs, independent because a
+BMC RMCP+ handshake is slow and session-limited while sshd is cheap:
+
+| Knob | Default | Notes |
+|---|---|---|
+| `ipmi.max_workers` | 24 | Parallel `ipmitool` targets |
+| `ssh.max_workers` | 32 | Parallel node SSH sessions |
+
+Measured on the real 346-BMC inventory (`hpcmgmt1`):
+
+| Phase | Time | Detail |
+|---|---|---|
+| IPMI | ~143 s | 346 BMCs, 24 workers (was ~310 s at 10 workers) |
+| SSH | ~21 s | 281 powered-on nodes → 239 reachable with full telemetry |
+| Merge | ~16 s | 512 node records + combined snapshot |
+
+Invariants that keep this fast — do not regress them:
+
+1. **One SSH session per node.** `ksl_validate_powered_on_ssh()` proves
+   reachability *and* returns telemetry in a single session via the static
+   base64-encoded `KSL_SSH_PROBE`. Its result carries a `probe` field; the
+   per-node loop parses it instead of opening a second session. Reintroducing a
+   separate telemetry round trip doubles SSH cost and restores the old serial
+   loop (~20-40 min at this scale).
+2. **Progress writes are throttled.** Per-node loops call
+   `ksl_write_source_progress()` (~350 ms cadence), not
+   `ksl_write_source_state()`, which would perform one atomic file replacement
+   per node. The final call of a loop must pass `force = TRUE`.
+3. **Bulk SEL is bounded** to `sel elist last 50`; aged Dell BMCs hold thousands
+   of entries. Records carry `bounded = TRUE` and `window`, so `sel$count` is a
+   recent-window size, never a lifetime total. Full SEL is an on-demand path.
+4. **`sdr list` and `sensor list` are both collected on purpose.** They are not
+   redundant: `sdr list` puts value+unit in field 2 (`8280 RPM`) while
+   `sensor list` splits them (`8280.000 | RPM`). The fan parser and the
+   power/CPU/memory regexes in the merge step are written against the
+   `sdr list` shape. Dropping either breaks fans or power/CPU/memory metrics.
+
 **hpcmaster1 write policy: read-only commands are fine; any file write,
 install, or config change requires explicit user approval first.** Develop in
 `/opt/ksl-hpc-api` on kslpower (source of truth) and deploy with:

@@ -833,6 +833,13 @@ ksl_tab_console <- function(node) {
       actionButton("maint_resume", "Resume node",
                    class = "btn btn-sm btn-success"),
       uiOutput("maint_action_output")
+    ),
+
+    # --- SOL console -------------------------------------------------------
+    ksl_section("Serial-over-LAN Console",
+      p(class = "ksl-muted",
+        "SOL provides a text BMC console for a powered-on node. Requires admin role."),
+      ksl_kv("Console", uiOutput("sol_console_ui"))
     )
   )
 }
@@ -840,9 +847,10 @@ ksl_tab_console <- function(node) {
 ksl_node_power_control_allowed <- function(node) {
   st <- tolower(ksl_or_dash(node$slurm$state, ""))
   # Allow power control only when Slurm has intentionally taken the node
-  # out of the scheduling pool; this is a hard safety rule.  Flags such as
-  # DRAINED* or DRAIN* still match the base state.
-  nzchar(st) && grepl("^(drain|draining|drained)", st)
+  # out of the scheduling pool; this is a hard safety rule.  The full Slurm
+  # state string may carry flags (e.g. IDLE+DRAIN, DOWN+DRAIN), so any
+  # presence of a DRAIN/DRAINED/DRAINING base or flag is enough.
+  nzchar(st) && grepl("(drain|drained|draining)", st)
 }
 
 ksl_tab_power <- function(node) {
