@@ -42,6 +42,13 @@ and a combined snapshot at `/etc/ksl-hpc-ops/collection/merged/all.json`.
 
 Rules:
 
+* The hard collection order is inventory-wide IPMI power discovery, power
+  classification, SSH validation for `power=on` only, independent Slurm, then
+  merge.  Never allow a missing/unknown/BMC-unreachable IPMI record into the
+  SSH target set.
+* `power=off` maps to `ssh=not_attempted_powered_off`.  Unknown or failed BMC
+  discovery maps to `ssh=not_attempted_power_unknown`; it must never be
+  described as powered off.
 * IPMI, SSH, and Slurm are independent.  A failure in one must not stop the
   others, and previously collected data must never be overwritten.
 * Slurm is `not_configured` when no cluster is configured.
@@ -51,6 +58,9 @@ Rules:
   the command line or stored in source code.
 * Native `rsync` is used for directory synchronization; the `ssh` package is
   used for managed sessions and remote command execution.
+* BMC credentials are read on `hpcmgmt1` from the configured root-only file.
+  The password must not enter an R object, command argument, source record, or
+  log. `ipmitool` receives it only through exported `IPMI_PASSWORD` and `-E`.
 
 **hpcmaster1 write policy: read-only commands are fine; any file write,
 install, or config change requires explicit user approval first.** Develop in
@@ -70,6 +80,9 @@ cd /opt/ksl-hpc-api && python3 -m unittest discover -s tests -q
 
 # R syntax check before running the app
 cd /opt/ksl-hpc-ops && for f in R/*.R app.R; do Rscript -e "invisible(parse('$f'))"; done
+
+# Collection architecture regression test
+cd /opt/ksl-hpc-ops && Rscript tests/test-collection.R
 
 # Backend self-check
 ssh hpcmaster1 /opt/ksl-hpc-api/bin/ksl-collect health --pretty

@@ -27,8 +27,6 @@
 #   * StrictHostKeyChecking is never disabled (rule 47).
 
 KSL_CONFIG <- list(
-  exec_host    = Sys.getenv("KSL_EXEC_HOST", "hpcmaster1"),
-  xcat_host    = Sys.getenv("KSL_XCAT_HOST", "hpcmgmt1"),
   collector    = Sys.getenv("KSL_COLLECTOR", "/opt/ksl-hpc-api/bin/ksl-collect"),
   racks_file   = Sys.getenv("KSL_RACKS", "/opt/ksl-hpc-ops/config/racks.csv"),
   ssh_timeout  = as.numeric(Sys.getenv("KSL_SSH_TIMEOUT", "180")),
@@ -175,9 +173,11 @@ ksl_cluster_color <- function(name, cfg = NULL) {
 }
 
 KSL_CLUSTER_PALETTE <- c(
-  "#2F6E8F", "#D97706", "#059669", "#7C3AED",
-  "#DC2626", "#0891B2", "#8B5CF6", "#14B8A6",
-  "#F59E0B", "#6366F1", "#84CC16", "#EC4899"
+  # Cluster identity deliberately avoids the green family reserved for GPU,
+  # healthy and powered-on legends.
+  "#2F6E8F", "#D97706", "#7C3AED", "#DC2626",
+  "#0891B2", "#8B5CF6", "#EC4899", "#C026D3",
+  "#F59E0B", "#6366F1", "#E11D48", "#EA580C"
 )
 
 # Save cluster configuration back to the JSON file.
@@ -343,8 +343,12 @@ ksl_slurm_name <- function(node) {
 ksl_legacy_name <- function(node) {
   if (is.null(node) || !nzchar(node)) return(node)
   m <- regmatches(node, regexec("^([a-zA-Z]+)t([0-9].*)$", node, perl = TRUE))[[1]]
-  if (length(m) != 3) return(node)
-  paste0(m[2], m[3])
+  if (length(m) == 3) return(paste0(m[2], m[3]))
+  # Markov03 uses a second convention with the marker after the numeric
+  # suffix (classc022t -> classc022, class19t -> class19).
+  m <- regmatches(node, regexec("^([a-zA-Z]+[0-9]+)t$", node, perl = TRUE))[[1]]
+  if (length(m) == 2) return(m[2])
+  node
 }
 
 #' Convert a name to Slurm form using a cluster's naming convention.
@@ -723,8 +727,7 @@ ksl_call <- function(command, args = character(0)) {
                                KSL_CONFIG$ssh_timeout), detail))
     }
     return(ksl_error("backend_unreachable",
-                     sprintf("Could not reach the collector on %s",
-                             KSL_CONFIG$exec_host), detail))
+                     "Could not run the local collector", detail))
   }
 
   parsed <- tryCatch(jsonlite::fromJSON(json, simplifyVector = FALSE),
@@ -841,6 +844,16 @@ ksl_api_sel_export <- function(node) {
 # --- asynchronous SEL refresh (R has no future package, so we background an
 # ssh process and poll it with later).
 
+ksl_start_background <- function(command, out, err, pidfile) {
+  launch <- sprintf("nohup /bin/bash -c %s > %s 2> %s & echo $! > %s",
+                    shQuote(command), shQuote(out), shQuote(err), shQuote(pidfile))
+  status <- tryCatch(
+    system2("/bin/bash", c("-c", shQuote(launch)), stdout = FALSE,
+            stderr = FALSE, wait = TRUE),
+    error = function(e) 1L)
+  identical(as.integer(status), 0L) && file.exists(pidfile)
+}
+
 ksl_sel_async_start <- function(node, timeout = 15) {
   node <- ksl_valid_node(node)
   if (is.null(node)) return(NULL)
@@ -850,13 +863,8 @@ ksl_sel_async_start <- function(node, timeout = 15) {
   err <- paste0(base, ".err")
   pidfile <- paste0(base, ".pid")
   # Run the collector directly on kslpower; it dispatches internally.
-  cmd <- sprintf("nohup %s sel %s --no-cache > %s 2> %s & echo $! > %s",
-                 shQuote(KSL_CONFIG$collector),
-                 shQuote(node),
-                 shQuote(out),
-                 shQuote(err),
-                 shQuote(pidfile))
-  system(cmd, wait = FALSE, intern = FALSE)
+  cmd <- sprintf("%s sel %s --no-cache", shQuote(KSL_CONFIG$collector), shQuote(node))
+  if (!ksl_start_background(cmd, out, err, pidfile)) return(NULL)
   list(node = node, out = out, err = err, pidfile = pidfile,
        start = Sys.time(), timeout = timeout)
 }
@@ -872,12 +880,10 @@ ksl_sel_async_start_clear <- function(node, timeout = 30) {
   err <- paste0(base, ".err")
   pidfile <- paste0(base, ".pid")
   # Clear SEL, then immediately re-collect with no cache
-  cmd <- sprintf(
-    "nohup bash -c '%s sel-clear %s > /dev/null 2>&1; %s sel %s --no-cache > %s 2> %s' & echo $! > %s",
-    shQuote(KSL_CONFIG$collector), shQuote(node),
-    shQuote(KSL_CONFIG$collector), shQuote(node),
-    shQuote(out), shQuote(err), shQuote(pidfile))
-  system(cmd, wait = FALSE, intern = FALSE)
+  cmd <- sprintf("%s sel-clear %s > /dev/null 2>&1; %s sel %s --no-cache",
+                 shQuote(KSL_CONFIG$collector), shQuote(node),
+                 shQuote(KSL_CONFIG$collector), shQuote(node))
+  if (!ksl_start_background(cmd, out, err, pidfile)) return(NULL)
   list(node = node, out = out, err = err, pidfile = pidfile,
        start = Sys.time(), timeout = timeout)
 }

@@ -5,8 +5,8 @@
 > verbal context from prior sessions. Read `/opt/ksl-hpc-ops/AGENTS.md` for
 > operational constraints before making changes.
 
-**Last updated:** 2026-08-18 (rev 2)
-**State:** Working but has known bugs (see below)
+**Last updated:** 2026-08-19 (rev 3)
+**State:** IPMI-first R collection architecture implemented and regression-tested
 
 ---
 
@@ -39,6 +39,28 @@ The merge engine combines the per-source files into
 **Key invariant:** Shiny never runs infrastructure commands and never parses
 raw tool output. It reads the merged cache. Collection is driven by the R
 `ssh` package on `kslpower` using pre-shared keys.
+
+### Mandatory collection sequence
+
+1. Fan out `ipmitool -I lanplus ... chassis power status` from `hpcmgmt1` to
+   every configured BMC and finish the inventory-wide classification.
+2. Classify power as `on`, `off`, `unknown`, or `bmc_unreachable`.
+3. Build the SSH target set from `power=on` only.  `off` becomes
+   `not_attempted_powered_off`; unknown/BMC failure becomes
+   `not_attempted_power_unknown` and is never mislabeled as off.
+4. Collect OS/node telemetry only after SSH validation succeeds.
+5. Collect configured Slurm clusters independently.
+6. Merge without allowing one source to infer or overwrite another source.
+
+The current inventory has 352 rows with configured BMC IPv4 addresses. Rack
+objects historically labeled CPU but lacking a BMC address are excluded from
+the collector target list. The UI still retains those rows as layout objects.
+
+BMC credentials are read by `hpcmgmt1` from
+`/etc/ksl-hpc/bmc_creds.json` (mode 0600). The password is exported only to
+`ipmitool -E`; it does not enter R memory, argv, source JSON, or logs.
+
+Regression command: `Rscript tests/test-collection.R`.
 
 **Key invariant:** Shiny never runs infrastructure commands and never parses
 raw tool output. It reads a cached, normalized JSON snapshot. The backend

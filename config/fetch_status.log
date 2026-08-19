@@ -1,0 +1,8 @@
+Fetch Missing Data started
+Sources: slurm
+Inventory servers: 346
+Configured clusters: 3
+[orchestrator] collection starting
+[orchestrator] waiting for the active fast refresh
+[slurm] state=done complete
+Fetch Missing Data finished
