@@ -1,1 +1,9 @@
 hostname,rack,ru,height,cluster,high_bw,low_bw,type,bmc_ip,bmc_user,bmc_check
+compt349,KH03,24,1,,compt349,comp349,CPU,192.168.177.228,root,—
+gput033,KH13,28,2,,gput033,gpu033,GPU,192.168.180.42,root,—
+aisciit02,KH00,16,4,,aisciit02,aiscii02,GPU,192.168.182.14,root,—
+classt10,KH17,20,2,,classt10,class10,GPU,192.168.180.210,root,—
+classct028,KH19,28,1,,classct028,classc028,GPU,192.168.186.38,root,—
+cgput004,KH18,24,2,,cgput004,cgpu004,GPU,192.168.181.24,root,—
+cradle3205t,KH15,31,2,,cradle3205t,cradle3205,GPU,192.168.188.105,root,—
+rdsredhen02,KH22,36,4,,rdsredhen02,rdsredhen02,RDS,,,
