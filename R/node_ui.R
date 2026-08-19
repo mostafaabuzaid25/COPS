@@ -840,7 +840,7 @@ ksl_tab_console <- function(node) {
       p(class = "ksl-muted",
         "SOL provides a text BMC console for a powered-on node. Requires admin role."),
       div(class = "ksl-sol-actions",
-        actionButton("sol_open_window", "Open Terminal Window",
+        actionButton("sol_open_window", "Open Console",
                      class = "btn btn-sm btn-info"),
         uiOutput("sol_console_ui")
       )

@@ -510,4 +510,4 @@ gput033,KH13,28,2,Pioneer,gput033,gpu033,GPU,192.168.180.42,root,unknown
 classc032,KH13,22,1,markov3,classct032,classc032,CPU,192.168.186.42,root,lanplus
 classc031,KH13,21,1,markov3,classct031,classc031,CPU,192.168.186.41,root,lanplus
 classc030,KH13,20,1,markov3,classct030,classc030,CPU,192.168.186.40,root,lanplus
-aiscii01,KH00,9,4,smaster2,aisciit01,drac-aiscii01,GPU,,,lanplus
+aiscii01,KH00,9,4,smaster2,aisciit01,drac-aiscii01,GPU,192.168.182.13,root,lanplus
