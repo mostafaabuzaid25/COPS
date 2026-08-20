@@ -10,6 +10,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### SOL / Open Console (2026-08-20)
+
+- `R/api_client.R` `ksl_sol_start()` now waits 1 s after creating the tmux
+  session and re-checks `tmux has-session`; if `ipmitool sol activate` exits
+  immediately because the BMC is unreachable or the credentials are wrong the
+  function fails fast instead of opening a dead pop-up.
+- `R/api_client.R` `ksl_sol_stop()` now sends the `~.` escape sequence to the
+  running `ipmitool sol` process inside the tmux pane.  `~.` makes `ipmitool`
+  exit the SOL session and sends the BMC a Deactivate Payload command, so the
+  serial port is freed without needing a second IPMI session.  The tmux
+  session is then killed.  Verified end-to-end on `aisc02`: the pop-up starts,
+  streams the operational banner, and disconnects cleanly without Shiny
+  restarts.
+
 ### Inventory cache synchronization (2026-08-20)
 
 - Expanded post-merge `ksl_update_inventory_facts()` synchronization from
