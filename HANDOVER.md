@@ -5,8 +5,8 @@
 > verbal context from prior sessions. Read `/opt/ksl-hpc-ops/AGENTS.md` for
 > operational constraints before making changes.
 
-**Last updated:** 2026-08-19 (rev 3)
-**State:** IPMI-first R collection architecture implemented and regression-tested
+**Last updated:** 2026-08-19 (rev 4)
+**State:** Single-host architecture on hpcmgmt1 (RHEL 8.10) — migration complete
 
 ---
 
@@ -18,16 +18,16 @@ out-of-band managed data center with multiple Slurm clusters.
 ### Architecture
 
 ```
-  kslpower (Shiny frontend + collection orchestration, Ubuntu 24.04, R 4.3.3)
+  hpcmgmt1 (Shiny frontend + collection + IPMI + cache, RHEL 8.10, R 4.3.3)
      |
      | reads cached node data from /etc/ksl-hpc-ops/collection/
      |
-     +-- R ssh package --> hpcmgmt1 (OOB)
-     |                         +-- ipmitool -I lanplus --> BMC
-     |                         +-- ssh --> target node
+     +-- local ipmitool -I lanplus --> BMC
      |
-     +-- R ssh package --> user@cluster-login-node
-                               +-- sinfo/scontrol/squeue/sacct
+     +-- local pdsh / ssh --> target compute nodes
+     |
+     +-- R ssh package --> Slurm head nodes (markov01 / hpc11 / hpcmaster1)
+                                   +-- sinfo/scontrol/squeue/sacct
 ```
 
 All collectors are independent (IPMI, SSH, Slurm).  Each writes to its own
@@ -37,12 +37,13 @@ The merge engine combines the per-source files into
 `/etc/ksl-hpc-ops/collection/merged/all.json`.
 
 **Key invariant:** Shiny never runs infrastructure commands and never parses
-raw tool output. It reads the merged cache. Collection is driven by the R
-`ssh` package on `kslpower` using pre-shared keys.
+raw tool output. It reads the merged cache. Collection is driven from
+`hpcmgmt1` using local `ipmitool`, local `pdsh`/`ssh`, and the R `ssh` package
+for Slurm head nodes.
 
 ### Throughput
 
-Collection is parallel on the OOB host (`xargs -P`); R never issues one remote
+Collection is parallel on hpcmgmt1 (`xargs -P`); R never issues one remote
 command per node in a loop. Tuned in the **live** config
 `/etc/ksl-hpc/clusters/clusters.json` — not the repo template:
 
@@ -59,8 +60,9 @@ per-node telemetry round trip.
 
 ### Mandatory collection sequence
 
-1. Fan out `ipmitool -I lanplus ... chassis power status` from `hpcmgmt1` to
-   every configured BMC and finish the inventory-wide classification.
+1. Fan out `ipmitool -I lanplus ... chassis power status` locally on
+   `hpcmgmt1` to every configured BMC and finish the inventory-wide
+   classification.
 2. Classify power as `on`, `off`, `unknown`, or `bmc_unreachable`.
 3. Build the SSH target set from `power=on` only.  `off` becomes
    `not_attempted_powered_off`; unknown/BMC failure becomes
@@ -73,7 +75,7 @@ The current inventory has 352 rows with configured BMC IPv4 addresses. Rack
 objects historically labeled CPU but lacking a BMC address are excluded from
 the collector target list. The UI still retains those rows as layout objects.
 
-BMC credentials are read by `hpcmgmt1` from
+BMC credentials are read locally on `hpcmgmt1` from
 `/etc/ksl-hpc/bmc_creds.json` (mode 0600). The password is exported only to
 `ipmitool -E`; it does not enter R memory, argv, source JSON, or logs.
 
@@ -87,22 +89,22 @@ collects, merges, and writes the snapshot periodically.
 
 | Host | Role | OS | Notes |
 |---|---|---|---|
-| `kslpower` | Shiny frontend, cache, merge host | Ubuntu 24.04, R 4.3.3 | Public NIC only (`129.22.101.136`). Cannot reach BMC private subnets. |
-| `hpcmaster1` | Pioneer Slurm head/execution host | RHEL 8.10, Python **3.6.8** | Passwordless SSH as root from kslpower. **Write policy: read-only commands OK; any file write/install/config change requires explicit user approval.** |
-| `markov01` | Markov/Markov2 Slurm head node | — | Passwordless SSH from kslpower. |
-| `hpcmgmt1` | OOB management/jump host | — | Used for power control, SOL/console, and IPMI lanplus to BMCs. Has access to private BMC subnets. |
-| `hpcmgmt3` | Reachable management/OOB host | — | Not a Slurm cluster. |
+| `hpcmgmt1` | Single application, collection, cache, IPMI, node-management, and orchestration host | RHEL 8.10, R 4.3.3 | Runs the Shiny frontend, all collectors, the merge engine, tmux/SOL consoles, and the cache. Has direct BMC subnet access, compute-node SSH access, and SSH to Slurm head nodes. |
+| `markov01` | MARKOV Slurm head node | — | Passwordless SSH from hpcmgmt1 for sinfo/scontrol/squeue/sacct. |
+| `hpc11` | MARKOV03 Slurm head node | — | Passwordless SSH from hpcmgmt1 for sinfo/scontrol/squeue/sacct. |
+| `hpcmaster1` | PIONEER Slurm head node | RHEL 8.10, Python **3.6.8** | Passwordless SSH from hpcmgmt1. **Write policy: read-only commands OK; any file write/install/config change requires explicit user approval.** |
 
 ### Cluster configuration
 
-`/opt/ksl-hpc-ops/config/clusters.json`:
+`/opt/ksl-hpc-ops/config/clusters.json` (template) — live config at
+`/etc/ksl-hpc/clusters/clusters.json`:
 
 | Internal name | Display name | Head node |
 |---|---|---|
-| `markov2` | `MARKOV02` | `markov01` |
+| `markov2` | `MARKOV` | `markov01` |
+| `markov3` | `MARKOV03` | `hpc11` |
 | `smaster2` | `PIONEER` | `hpcmaster1` |
 
-OOB execution node: `hpcmgmt1`
 Credentials file: `/etc/ksl-hpc/bmc_creds.json` (root-only, never expose)
 BMC map: `/opt/ksl-hpc-ops/config/bmc_map.txt`
 
@@ -158,7 +160,8 @@ BMC map: `/opt/ksl-hpc-ops/config/bmc_map.txt`
 |---|---|---|
 | `ksl-shiny.service` | active | 3838 (HTTP) |
 | `ksl-refresh.service` | active | — (background collector) |
-| `ksl-web.service` | inactive | — |
+
+systemd unit files are in `deploy/systemd/` in the repo.
 
 ### Config
 
@@ -251,7 +254,7 @@ cd /opt/ksl-hpc-api && python3 -m unittest discover -s tests -q
 # R syntax check before running the app
 cd /opt/ksl-hpc-ops && for f in R/*.R app.R; do Rscript -e "invisible(parse('$f'))"; done
 
-# Backend self-check
+# Backend self-check (on hpcmaster1)
 ssh hpcmaster1 /opt/ksl-hpc-api/bin/ksl-collect health --pretty
 
 # Run frontend (debug)
@@ -266,11 +269,6 @@ journalctl -u ksl-shiny.service --no-pager -n 100
 
 # Check for R errors specifically
 journalctl -u ksl-shiny.service --no-pager --since "1 hour ago" | grep -iE "error|warning|crash"
-
-# Deploy backend to hpcmaster1 (REQUIRES USER APPROVAL)
-cd /opt/ksl-hpc-api
-rsync -a --dry-run --itemize-changes --exclude '.git' --exclude '__pycache__' \
-  ./ hpcmaster1:/opt/ksl-hpc-api/     # review, get approval, then drop --dry-run
 ```
 
 ---
@@ -280,7 +278,7 @@ rsync -a --dry-run --itemize-changes --exclude '.git' --exclude '__pycache__' \
 hpcmaster1 has **Python 3.6.8**. No dataclasses, no walrus operator, no
 f-string `=`. Use `subprocess.Popen(...).communicate(timeout=)`, not
 `subprocess.run(capture_output=True)`. Test collector changes on hpcmaster1's
-interpreter, not only on kslpower's 3.12.
+interpreter, not only on hpcmgmt1's newer Python.
 
 ---
 
@@ -333,23 +331,22 @@ interpreter, not only on kslpower's 3.12.
 - Added CSS for `.ksl-type-legend`, `.ksl-cluster-legend`, and
   `.ksl-color-picker` in `www/styles.css`.
 - Config page cluster table shows a color swatch column.
-- Default colors: PIONEER=#2F6E8F (blue), MARKOV02=#A5741B (amber).
+- Default colors: PIONEER=#2F6E8F (blue), MARKOV=#A5741B (amber).
 
-### IPMI OOB via hpcmgmt1 lanplus (done)
-- `agents/ipmi/collect_all.py` `ipmitool_oob()` now accepts an `oob_host`
-  parameter. When set (e.g. `hpcmgmt1`), it SSHes to the OOB node and runs
-  `ipmitool -I lanplus -E` there, instead of running locally on kslpower.
+### IPMI via local lanplus on hpcmgmt1 (done)
+- `agents/ipmi/collect_all.py` `ipmitool_oob()` runs `ipmitool -I lanplus`
+  locally on hpcmgmt1, which has direct access to BMC subnets.
 - Password is passed via `IPMI_PASSWORD` env var + `ipmitool -E`, never `-P`
   (which is visible in `ps`).
 - Added `_shell_quote()` helper for safe shell interpolation of credentials.
-- `collect_all()` reads `oob_execution_node` from config and passes it into
-  `creds["oob_host"]`, which flows through `build_node_record()` to all
-  `ipmitool_collect()` calls (power, SDR, FRU, SEL).
+- `collect_all()` reads BMC credentials from the configured root-only file
+  and passes them through `build_node_record()` to all `ipmitool_collect()`
+  calls (power, SDR, FRU, SEL).
 - In-band fallback remains available when `fallback_inband=True` in config.
 - "Test All Inventory" path fixed: `sdr type temperature` → `sdr` (full SDR)
   with broader grep for temp/inlet/exhaust.
 - Frontend IPMI paths (power control, SOL console, test lanplus, test all)
-  already used SSH to hpcmgmt1 via lanplus with `-E` — no change needed.
+  run `ipmitool` locally on hpcmgmt1 with `-E` — no SSH hop needed.
 
 ### Verification (done)
 - 86 Python tests pass.
@@ -404,48 +401,21 @@ Warning: Error in writeImpl: Text to be written must be a length-one character v
 - Check if removing the Console tab from `ksl_node_drawer()` prevents the
   crash (to isolate `shinyterminal` issues).
 
-### Bug 2: IPMI uses in-band for all collection (USER REQUEST — fix this)
+### Bug 2: IPMI collection (RESOLVED — migrated to local lanplus on hpcmgmt1)
 
-**User's latest request:** "Don't use in-band for all IPMI; use lanplus from
+**User's original request:** "Don't use in-band for all IPMI; use lanplus from
 the OOB node."
 
-**Current state:**
-- `agents/ipmi/collect_all.py` has `ipmitool_collect()` (line 235) which tries
-  OOB first, then falls back to in-band.
-- OOB uses `ipmitool -I lanplus -H <bmc> -U root -P <pass>` from the collector
-  host (kslpower).
-- **Problem:** kslpower cannot reach BMC private subnets
-  (`192.168.176.0/20`). The OOB path always fails, so everything falls back
-  to in-band.
-- The config has `"oob_execution_node": "hpcmgmt1"` but the collector doesn't
-  use it — OOB commands run locally on kslpower, not via SSH to hpcmgmt1.
-
-**What needs to happen:**
-- OOB IPMI commands (`ipmitool -I lanplus`) must be dispatched via SSH to
-  `hpcmgmt1` (the OOB execution node), which has access to BMC subnets.
-- The `ipmitool_oob()` function (line 195) should SSH to `hpcmgmt1` and run
-  ipmitool there, not run it locally.
+**Resolution:**
+- IPMI commands (`ipmitool -I lanplus`) now run **locally** on `hpcmgmt1`,
+  which has direct access to BMC subnets. No SSH hop is needed.
+- The old split topology (kslpower app host → hpcmgmt1 OOB via SSH) has been
+  replaced by a single-host architecture where hpcmgmt1 is the app,
+  collection, cache, IPMI, and orchestration host.
 - Credentials must be passed via `IPMI_PASSWORD` env var + `ipmitool -E`,
   never `-P` on the command line (visible in `ps`).
-- In-band fallback should remain available but should not be the primary path.
-- The `bmc.access` field should correctly reflect `out_of_band` when OOB
-  succeeds via hpcmgmt1.
-
-**Implementation approach:**
-1. Modify `ipmitool_oob()` to accept an `oob_host` parameter (default
-   `hpcmgmt1`).
-2. SSH to `hpcmgmt1` and run `IPMI_PASSWORD=<pass> ipmitool -I lanplus -E -H
-   <bmc> -U <user> <command>`.
-3. Use `ssh_inline_run()` or similar to avoid shell injection.
-4. Read `oob_execution_node` from config in `collect_all()` and pass it
-   through.
-5. Test with a real node's BMC IP from `bmc_map.txt`.
-
-**Security constraints:**
-- Credentials file `/etc/ksl-hpc/bmc_creds.json` is root-only. Never expose
-  its contents.
-- Pass password via `IPMI_PASSWORD` env var + `ipmitool -E`, never `-P`.
-- Never put credentials in Shiny, git, rack CSV, or browser responses.
+- In-band fallback remains available but is not the primary path.
+- The `bmc.access` field correctly reflects `out_of_band` when OOB succeeds.
 
 ---
 
@@ -454,9 +424,9 @@ the OOB node."
 ### Immediate (from user requests)
 
 1. **Fix node click crash** — See Bug 1 above.
-2. **Switch IPMI to lanplus from OOB node** — See Bug 2 above. The user
-   explicitly said: "Don't use in-band for all IPMI; use lanplus from the OOB
-   node."
+2. ~~**Switch IPMI to lanplus from OOB node**~~ — Resolved. IPMI now runs
+   locally on hpcmgmt1 with lanplus. The old split topology has been migrated
+   to the single-host architecture.
 
 ### Explicitly pending from earlier work
 
@@ -520,12 +490,12 @@ the OOB node."
 - Unimplemented features say "NOT ENABLED" explicitly; no placeholder that
   pretends to work.
 - User-configured display names must be rendered exactly as entered,
-  including case (e.g. `MARKOV02`).
+  including case (e.g. `MARKOV`).
 - A fresh installation starts empty.
 - Applying inventory overwrites rack inventory rather than appending
   duplicate records.
 - Rack coloring and legends accurately reflect cluster assignments.
-- OOB management nodes (`hpcmgmt1`, `hpcmgmt3`) must not be represented as
+- Management hosts (`hpcmgmt1`) must not be represented as
   Slurm clusters.
 
 ---
@@ -533,19 +503,20 @@ the OOB node."
 ## 11. BMC / Out-of-Band Notes
 
 BMC subnets (`192.168.176.0/20`, e.g. `192.168.180.72`, `192.168.177.201`)
-are **not routable** from hpcmaster1 or kslpower. Only `hpcmgmt1` can reach
-them.
+are directly routable from `hpcmgmt1`, which runs `ipmitool -I lanplus`
+locally to every BMC.
 
 Current state:
+- OOB via local `ipmitool -I lanplus` on `hpcmgmt1` is the primary path for
+  power discovery, detailed IPMI telemetry, SOL console, and single-node
+  power actions.
 - In-band IPMI via pdsh works but needs a running OS. It cannot serve
   powered-off nodes or SOL console.
 - Data is tagged `source=ipmi_inband`, `access=in_band`, with a `limitation`
   string.
-- OOB via `hpcmgmt1` is configured but **not yet implemented** in the
-  collector (see Bug 2).
 
 Credentials policy:
-- Root-only file on hpcmaster1 outside git, referenced by name.
+- Root-only file on hpcmgmt1 outside git, referenced by name.
 - Passed via `IPMI_PASSWORD` env var + `ipmitool -E`.
 - **Never** `-P` on a command line (visible in `ps`).
 - Never in Shiny, git, the rack CSV, or any browser response.
@@ -624,16 +595,15 @@ OOB node instead of in-band for all collection.
    - Click a node in the rack view.
    - Check `journalctl -u ksl-shiny.service --no-pager -n 50` for errors.
 3. Fix the crash (Bug 1).
-4. Implement OOB IPMI via hpcmgmt1 with lanplus (Bug 2).
-5. Run verification:
+4. Run verification:
    ```bash
    cd /opt/ksl-hpc-api && python3 -m unittest discover -s tests -q
    cd /opt/ksl-hpc-ops && for f in R/*.R app.R; do Rscript -e "invisible(parse('$f'))"; done
    ```
-6. Restart Shiny: `systemctl restart ksl-shiny.service`.
-7. Do NOT commit unless the user asks. Do NOT deploy to hpcmaster1 without
+5. Restart Shiny: `systemctl restart ksl-shiny.service`.
+6. Do NOT commit unless the user asks. Do NOT deploy to hpcmaster1 without
    approval.
-8. Cluster colors can be changed via Config > Edit Cluster (color picker).
+7. Cluster colors can be changed via Config > Edit Cluster (color picker).
    They are saved in `clusters.json` and applied as rack slot background
    shades. Node type colors are hardcoded in `KSL_TYPE_COLOURS` in
    `R/rack_ui.R` and applied as the left border bar.

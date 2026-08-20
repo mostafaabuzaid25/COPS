@@ -1,12 +1,37 @@
 {
-  "clusters": [],
+  "clusters": [
+    {
+      "name": "markov",
+      "public_name": "MARKOV",
+      "head_node": "markov01",
+      "ssh_user": "root",
+      "scheduler": "slurm",
+      "enabled": true,
+      "color": "#2F6E8F"
+    },
+    {
+      "name": "markov03",
+      "public_name": "MARKOV03",
+      "head_node": "hpc11",
+      "ssh_user": "root",
+      "scheduler": "slurm",
+      "enabled": true,
+      "color": "#D97706"
+    },
+    {
+      "name": "pioneer",
+      "public_name": "PIONEER",
+      "head_node": "hpcmaster1",
+      "ssh_user": "root",
+      "scheduler": "slurm",
+      "enabled": true,
+      "color": "#7C3AED"
+    }
+  ],
   "ipmi": {
-    "collector_host": "hpcmgmt2",
-    "oob_execution_node": "hpcmgmt2",
+    "execution": "local",
     "creds_file": "/etc/ksl-hpc/bmc_creds.json",
     "interface": "lanplus",
-    "fallback_inband": false,
-    "inband_via_head_node": false,
     "timeout_s": 10,
     "max_workers": 24
   },

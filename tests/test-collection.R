@@ -93,13 +93,11 @@ for (i in seq_len(nrow(inventory))) {
 }
 
 commands <- character(0)
-connect_oob <- function(...) structure(list(), class = "mock_session")
-disconnect_remote <- function(...) invisible(NULL)
-exec_remote <- function(session, command, timeout = NULL) {
-  commands <<- c(commands, command)
-  stop("SSH was attempted for a node outside the explicit power=on set: ", command)
+exec_local_bash <- function(script, timeout = NULL, env = NULL) {
+  commands <<- c(commands, script)
+  stop("Local command was attempted for a node outside the explicit power=on set: ", script)
 }
-ksl_validate_powered_on_ssh <- function(session, servers, workers = 20L) {
+ksl_validate_powered_on_ssh <- function(servers, workers = 20L) {
   commands <<- c(commands, "validate:node_on")
   list(node_on = list(target = "node-on-target", status = 255L, stdout = "",
                       stderr = "Permission denied (publickey)"))

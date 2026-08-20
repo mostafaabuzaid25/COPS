@@ -92,7 +92,7 @@
   <!-- SSH details -->
   <rect x="50" y="295" width="800" height="50" rx="6" fill="#0d1117" stroke="#21262d"/>
   <text x="70" y="315" fill="#8b949e" font-size="9" font-weight="700">SSH TERMINAL LIFECYCLE</text>
-  <text x="70" y="330" fill="#c9d1d9" font-size="9">▸ ProxyJump: kslpower → hpcmgmt1 (OOB) → compute node ▸ accept-new for private-net host keys</text>
+  <text x="70" y="330" fill="#c9d1d9" font-size="9">▸ Direct SSH: hpcmgmt1 → compute node ▸ accept-new for private-net host keys</text>
   <text x="70" y="340" fill="#c9d1d9" font-size="9">▸ Same route as SSH collector and SOL console ▸ 500ms capture poll ▸ Detachable (survives browser close)</text>
 
   <!-- Input handling -->

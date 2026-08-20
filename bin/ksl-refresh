@@ -1,7 +1,9 @@
 #!/bin/bash
-# ksl-refresh — single ordered refresh loop for kslpower.
+# ksl-refresh — single ordered refresh loop for hpcmgmt1.
 # Slurm/jobs refresh frequently; the slower IPMI-gated SSH sweep runs on its
 # own cadence. Both paths use the same atomic merge and collection lock.
+# All collectors run locally on hpcmgmt1: ipmitool to BMCs, pdsh/ssh to
+# compute nodes, and SSH to Slurm head nodes (markov01, hpc11, hpcmaster1).
 
 set -uo pipefail
 

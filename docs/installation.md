@@ -6,25 +6,22 @@
 
 | Host | OS | Role |
 |---|---|---|
-| **App host** | Ubuntu 24.04 LTS | Runs the Shiny frontend and collection orchestration |
-| **OOB management host** | RHEL 8 or 9 | Receives IPMI/SSH fan-out commands from the app host |
-| **Slurm login nodes** | RHEL 8/9 (cluster-standard) | Runs `sinfo`, `scontrol`, `squeue` |
+| **hpcmgmt1** | RHEL 8.10 | Single application, collection, cache, IPMI, and orchestration host |
+| **Slurm head nodes** | RHEL 8/9 (cluster-standard) | Runs `sinfo`, `scontrol`, `squeue` |
 
-The app host must have a public NIC reachable by operators. It does **not**
-need routable access to BMC subnets or cluster private networks — all such
-traffic is proxied through the OOB host.
+hpcmgmt1 must have a public NIC reachable by operators, direct access to BMC
+subnets for local `ipmitool`, and SSH access to Slurm head nodes.
 
 ## R runtime
 
 | Requirement | Minimum | Notes |
 |---|---|---|
-| R | 4.3.3 | Tested on Ubuntu 24.04's CRAN package |
+| R | 4.3.3 | Tested on RHEL 8.10 |
 
-Install on Ubuntu:
+Install on RHEL 8.10:
 
 ```bash
-sudo apt update
-sudo apt install -y r-base r-base-dev
+sudo dnf install -y R R-devel
 ```
 
 ## Required R packages
@@ -36,7 +33,7 @@ sudo apt install -y r-base r-base-dev
 | `digest` | Content hashing (cache dedup, constant-time password comparison) |
 | `DT` | DataTables rendering for Slurm, Jobs, and Inventory tabs |
 | `later` | Deferred callback scheduling for UI status cleanup |
-| `ssh` | Managed SSH sessions to OOB host and Slurm login nodes |
+| `ssh` | Managed SSH sessions to Slurm head nodes |
 | `htmltools` | HTML tag construction and rendering |
 
 Install all at once:
@@ -49,23 +46,16 @@ install.packages(c("shiny", "jsonlite", "digest", "DT", "later", "ssh", "htmltoo
 
 | Package | Installed on | Purpose |
 |---|---|---|
-| `ipmitool` | OOB host | BMC power, SDR, SEL, FRU, MC info via lanplus |
-| `pdsh` | App host (optional) | Parallel SSH for in-band IPMI and bulk audits |
-| `tmux` | App host | Detachable SOL and SSH terminal sessions |
-| `rsync` | App host | Directory synchronization for deployment |
-| `ssh` | App host | SSH client for managed sessions and remote commands |
-| `sshpass` | App host (setup only) | One-time key copy for passwordless SSH setup |
+| `ipmitool` | hpcmgmt1 | BMC power, SDR, SEL, FRU, MC info via lanplus |
+| `pdsh` | hpcmgmt1 | Parallel SSH for compute-node telemetry and bulk audits |
+| `tmux` | hpcmgmt1 | Detachable SOL and SSH terminal sessions |
+| `ssh` | hpcmgmt1 | SSH client for managed sessions to Slurm head nodes |
+| `sshpass` | hpcmgmt1 (setup only) | One-time key copy for passwordless SSH setup |
 
-Install on Ubuntu (app host):
-
-```bash
-sudo apt install -y ipmitool pdsh tmux rsync openssh-client sshpass
-```
-
-Install on RHEL (OOB host):
+Install on RHEL 8.10 (hpcmgmt1):
 
 ```bash
-sudo dnf install -y ipmitool openssh-clients
+sudo dnf install -y ipmitool pdsh tmux openssh-clients sshpass
 ```
 
 ## SSH key setup
@@ -73,38 +63,46 @@ sudo dnf install -y ipmitool openssh-clients
 All collection and command execution uses **passwordless SSH keys**. No
 passwords are passed on the command line or stored in source code.
 
-### 1. Generate a key on the app host
+### 1. Generate a key on hpcmgmt1
 
 ```bash
 ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519 -N ""
 ```
 
-### 2. Copy the public key to the OOB host
+### 2. Copy the public key to each Slurm head node
 
 ```bash
-ssh-copy-id -o StrictHostKeyChecking=accept-new root@<oob-host>
+ssh-copy-id -o StrictHostKeyChecking=accept-new root@markov01
+ssh-copy-id -o StrictHostKeyChecking=accept-new root@hpc11
+ssh-copy-id -o StrictHostKeyChecking=accept-new root@hpcmaster1
 ```
 
-### 3. Copy the public key to each Slurm login node
+### 3. Verify
 
 ```bash
-ssh-copy-id -o StrictHostKeyChecking=accept-new root@<login-node>
+ssh -o BatchMode=yes root@markov01 echo OK
+ssh -o BatchMode=yes root@hpc11 echo OK
+ssh -o BatchMode=yes root@hpcmaster1 echo OK
 ```
 
-### 4. Verify
-
-```bash
-ssh -o BatchMode=yes root@<oob-host> echo OK
-ssh -o BatchMode=yes root@<login-node> echo OK
-```
-
-Both must print `OK` without prompting for a password. If the OOB host needs
-to SSH to compute nodes, ensure its key is also deployed to the compute fleet
-or use ProxyJump from the app host.
+All must print `OK` without prompting for a password. Ensure hpcmgmt1's key
+is also deployed to compute nodes for SSH telemetry collection.
 
 ## systemd service installation
 
-Create `/etc/systemd/system/cops.service`:
+The systemd unit files are provided in `deploy/systemd/` in the repository.
+
+Copy them to the systemd directory:
+
+```bash
+cp deploy/systemd/ksl-shiny.service /etc/systemd/system/
+cp deploy/systemd/ksl-refresh.service /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable ksl-shiny ksl-refresh
+systemctl start ksl-shiny ksl-refresh
+```
+
+Example `ksl-shiny.service`:
 
 ```ini
 [Unit]
@@ -126,16 +124,8 @@ RestartSec=5
 WantedBy=multi-user.target
 ```
 
-Enable and start:
-
-```bash
-sudo systemctl daemon-reload
-sudo systemctl enable cops
-sudo systemctl start cops
-```
-
-The background refresh loop (`bin/ksl-refresh`) is started automatically by
-the Shiny app on first load. No separate systemd unit is required for it.
+The background refresh loop (`ksl-refresh.service`) runs `bin/ksl-refresh`
+as a separate systemd unit.
 
 ## Config directory structure
 
@@ -153,7 +143,7 @@ the Shiny app on first load. No separate systemd unit is required for it.
 
 /etc/ksl-hpc/                     # Runtime config (root-only)
 ├── auth.json                     # App password and role (mode 0600)
-├── bmc_creds.json                # BMC credentials (mode 0600, on OOB host)
+├── bmc_creds.json                # BMC credentials (mode 0600, on hpcmgmt1)
 └── clusters/
     └── clusters.json             # Live cluster configuration
 

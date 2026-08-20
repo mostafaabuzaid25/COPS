@@ -1,7 +1,12 @@
 # R/collect.R — three independent collectors: IPMI, SSH, Slurm
 #
+# COPS runs on hpcmgmt1, which has direct BMC subnet access and can reach
+# compute nodes and Slurm head nodes.  IPMI runs via local ipmitool; node
+# telemetry runs via local pdsh/xargs fanout to compute nodes; Slurm runs
+# via SSH to configured head nodes (markov01, hpc11, hpcmaster1).
+#
 # Collection order and rules:
-#   1. IPMI first (power-state discovery).
+#   1. IPMI first (power-state discovery) — local ipmitool to each BMC.
 #   2. Only nodes with IPMI power == "on" are SSH-validated.
 #   3. Powered-off nodes get ssh = "not_attempted_powered_off".
 #   4. Slurm is collected independently when clusters are configured.
@@ -17,7 +22,6 @@ KSL_SSH_DIR <- file.path(KSL_COLLECTION_DIR, "ssh")
 KSL_SLURM_DIR <- file.path(KSL_COLLECTION_DIR, "slurm")
 KSL_NODES_DIR <- file.path(KSL_COLLECTION_DIR, "nodes")
 KSL_MERGED_DIR <- file.path(KSL_COLLECTION_DIR, "merged")
-KSL_OOB_HOST <- Sys.getenv("KSL_XCAT_HOST", "")
 KSL_RACKS_PATH <- Sys.getenv("KSL_RACKS", "/opt/ksl-hpc-ops/config/racks.csv")
 KSL_BMC_CREDS <- Sys.getenv("KSL_BMC_CREDS", "/etc/ksl-hpc/bmc_creds.json")
 
@@ -192,14 +196,15 @@ ksl_inventory_servers <- function(df) {
 # ---------------------------------------------------------------------------
 
 ksl_bmc_creds <- function() {
-  # The collector only needs the path.  hpcmgmt1 reads its root-only copy and
-  # exports IPMI_PASSWORD immediately before exec'ing ipmitool.  The password
-  # therefore never appears in an argv, collector record, log, or R object.
+  # The collector only needs the path.  ipmitool reads the root-only
+  # credential file locally on hpcmgmt1 and exports IPMI_PASSWORD immediately
+  # before exec'ing.  The password therefore never appears in an argv,
+  # collector record, log, or R object.
   list(path = KSL_BMC_CREDS, username = "root")
 }
 
 # Print ordered profiles as id|base64(user)|base64(password). The preferred
-# per-node profile is emitted first. This Python runs only on the OOB host;
+# per-node profile is emitted first. This Python runs locally on hpcmgmt1;
 # passwords never enter R, argv, logs, or frontend JSON.
 ksl_bmc_profile_reader <- function(creds_file) {
   paste0(
@@ -211,7 +216,7 @@ ksl_bmc_profile_reader <- function(creds_file) {
   )
 }
 
-ksl_remember_bmc_profiles <- function(session, power_results, creds_file) {
+ksl_remember_bmc_profiles <- function(power_results, creds_file) {
   matched <- lapply(power_results, function(x) x$credential_profile)
   matched <- matched[vapply(matched, function(x) length(x) == 1 && nzchar(x), logical(1))]
   if (!length(matched)) return(invisible(TRUE))
@@ -223,24 +228,11 @@ ksl_remember_bmc_profiles <- function(session, power_results, creds_file) {
     "fd,t=tempfile.mkstemp(prefix='.bmc-creds.',dir=d); f=os.fdopen(fd,'w'); ",
     "json.dump(c,f,indent=2); f.write('\\n'); f.close(); os.chmod(t,0o600); os.rename(t,p)"
   )
-  res <- exec_remote(session, sprintf("/usr/bin/python3 -c %s %s %s",
-                                      shQuote(py), shQuote(creds_file), shQuote(payload)))
+  # Run locally on hpcmgmt1 — the credential file lives here.
+  res <- exec_local_bash(sprintf("/usr/bin/python3 -c %s %s %s",
+                                  shQuote(py), shQuote(creds_file), shQuote(payload)))
   if (res$status != 0) return(invisible(FALSE))
-
-  # Mirror the protected remote file without decoding it in R. This keeps the
-  # settings UI's local recovery copy (including learned affinities) current.
-  sync_dir <- tempfile("ksl-bmc-creds-sync-")
-  dir.create(sync_dir, mode = "0700")
-  on.exit(unlink(sync_dir, recursive = TRUE), add = TRUE)
-  synced <- tryCatch({
-    ssh::scp_download(session, creds_file, to = sync_dir, verbose = FALSE)
-    downloaded <- file.path(sync_dir, basename(creds_file))
-    if (!file.exists(downloaded)) return(invisible(FALSE))
-    Sys.chmod(downloaded, mode = "0600")
-    file.copy(downloaded, creds_file, overwrite = TRUE, copy.mode = TRUE)
-  }, error = function(e) FALSE)
-  if (isTRUE(synced)) Sys.chmod(creds_file, mode = "0600")
-  invisible(isTRUE(synced))
+  invisible(TRUE)
 }
 
 # ---------------------------------------------------------------------------
@@ -271,7 +263,7 @@ ksl_ipmi_cmd <- function(bmc_ip, creds_file, subcmd, hostname = "") {
   ), shQuote(hostname), shQuote(py), shQuote(bmc_ip), subcmd)
 }
 
-ksl_discover_ipmi_power <- function(session, servers, creds_file, workers = 10L) {
+ksl_discover_ipmi_power <- function(servers, creds_file, workers = 10L) {
   rows <- vapply(seq_len(nrow(servers)), function(i) {
     paste(ksl_clean_scalar(servers$hostname[i]), ksl_clean_scalar(servers$bmc_ip[i]))
   }, "")
@@ -299,7 +291,7 @@ ksl_discover_ipmi_power <- function(session, servers, creds_file, workers = 10L)
     "cat <<'KSL_IPMI_TARGETS' | xargs -r -P %d -n 2 sh -c %s _",
     "%s", "KSL_IPMI_TARGETS", sep = "\n"
   ), shQuote(py), workers, shQuote(worker), paste(rows, collapse = "\n"))
-  res <- exec_remote(session, cmd)
+  res <- exec_local_bash(cmd)
   found <- list()
   for (line in strsplit(res$stdout, "\n", fixed = TRUE)[[1]]) {
     fields <- strsplit(line, "|", fixed = TRUE)[[1]]
@@ -313,7 +305,7 @@ ksl_discover_ipmi_power <- function(session, servers, creds_file, workers = 10L)
   found
 }
 
-ksl_collect_ipmi_details <- function(session, servers, power_results, creds_file, workers = 10L) {
+ksl_collect_ipmi_details <- function(servers, power_results, creds_file, workers = 10L) {
   eligible <- vapply(seq_len(nrow(servers)), function(i) {
     host <- ksl_clean_scalar(servers$hostname[i])
     !is.null(power_results[[host]]) && power_results[[host]]$power %in% c("on", "off")
@@ -349,7 +341,7 @@ ksl_collect_ipmi_details <- function(session, servers, power_results, creds_file
     "cat <<'KSL_IPMI_TARGETS' | xargs -r -P %d -n 3 sh -c %s _",
     "%s", "KSL_IPMI_TARGETS", "cat \"$KSL_IPMI_TMP\"/*", sep = "\n"
   ), shQuote(py), workers, shQuote(worker), paste(rows, collapse = "\n"))
-  res <- exec_remote(session, cmd)
+  res <- exec_local_bash(cmd)
   decode <- function(x) tryCatch(rawToChar(jsonlite::base64_dec(x)), error = function(e) "")
   found <- list()
   for (line in strsplit(res$stdout, "\n", fixed = TRUE)[[1]]) {
@@ -398,33 +390,36 @@ ksl_worker_count <- function(kind = c("ipmi", "ssh"), cfg = NULL) {
   max(1L, min(128L, value))
 }
 
-ksl_configured_oob_host <- function() {
-  if (nzchar(KSL_OOB_HOST)) return(KSL_OOB_HOST)
+#' Resolve a BMC IP for a node from the bmc_map file or inventory.
+#'
+#' bmc_map.txt is keyed by LEGACY names (comp349).  Falls back to the node
+#' hosts JSON if the map has no entry.  Returns "" when no IP is found.
+ksl_resolve_bmc_ip <- function(hostname, low_bw = NULL) {
+  if (is.null(low_bw) || !nzchar(low_bw)) low_bw <- ksl_legacy_name(hostname)
   cfg <- ksl_load_clusters()
-  host <- ksl_clean_scalar(cfg$ipmi$oob_execution_node)
-  if (!nzchar(host)) host <- ksl_clean_scalar(cfg$ipmi$collector_host)
-  if (!nzchar(host)) host <- "hpcmgmt2"
-  host
+  bmc_map <- if (!is.null(cfg$bmc_map_file)) cfg$bmc_map_file else "/opt/ksl-hpc-ops/config/bmc_map.txt"
+  if (file.exists(bmc_map)) {
+    for (line in readLines(bmc_map, warn = FALSE)) {
+      line <- trimws(line)
+      if (!nzchar(line) || startsWith(line, "#")) next
+      parts <- strsplit(line, ":", fixed = TRUE)[[1]]
+      if (length(parts) >= 2 && identical(trimws(parts[1]), low_bw)) {
+        ip <- trimws(parts[2])
+        if (grepl("^([0-9]{1,3}\\.){3}[0-9]{1,3}$", ip)) return(ip)
+      }
+    }
+  }
+  ""
 }
 
-ksl_collect_ipmi <- function(racks = NULL, host = NULL, user = "root",
-                             keyfile = NULL) {
+ksl_collect_ipmi <- function(racks = NULL) {
   ksl_ensure_collection_dirs()
   ksl_write_source_state("ipmi", "running", current = 0, total = 0,
-                         message = "connecting to OOB host")
-
-  if (is.null(host) || !nzchar(host)) host <- ksl_configured_oob_host()
-  session <- connect_oob(host = host, user = user, keyfile = keyfile)
-  on.exit(disconnect_remote(session))
-  if (is.null(session)) {
-    ksl_write_source_state("ipmi", "failed", message = "cannot connect to OOB host")
-    return(invisible(NULL))
-  }
+                         message = "starting local IPMI power discovery")
 
   creds <- ksl_bmc_creds()
-  cred_check <- exec_remote(session, sprintf("test -r %s", shQuote(creds$path)))
-  if (cred_check$status != 0) {
-    ksl_write_source_state("ipmi", "failed", message = "BMC credential file unavailable on OOB host")
+  if (!file.exists(creds$path)) {
+    ksl_write_source_state("ipmi", "failed", message = "BMC credential file unavailable")
     return(invisible(NULL))
   }
 
@@ -448,8 +443,8 @@ ksl_collect_ipmi <- function(racks = NULL, host = NULL, user = "root",
                                            total, workers))
   # Complete power discovery for the entire configured BMC inventory before
   # any detailed telemetry or any later SSH validation begins.
-  power_results <- ksl_discover_ipmi_power(session, servers, creds$path, workers)
-  if (!ksl_remember_bmc_profiles(session, power_results, creds$path)) {
+  power_results <- ksl_discover_ipmi_power(servers, creds$path, workers)
+  if (!ksl_remember_bmc_profiles(power_results, creds$path)) {
     warning("BMC power discovery succeeded but profile affinity could not be saved")
   }
   power_values <- vapply(power_results, function(x) x$power, "")
@@ -458,7 +453,7 @@ ksl_collect_ipmi <- function(racks = NULL, host = NULL, user = "root",
                          message = sprintf("power discovery complete: %d on, %d off, %d BMC unreachable/unknown; collecting BMC telemetry",
                            sum(power_values == "on"), sum(power_values == "off"),
                            sum(!power_values %in% c("on", "off"))))
-  detail_results <- ksl_collect_ipmi_details(session, servers, power_results, creds$path, workers)
+  detail_results <- ksl_collect_ipmi_details(servers, power_results, creds$path, workers)
 
   for (i in seq_len(total)) {
     hostname <- ksl_clean_scalar(servers$hostname[i])
@@ -528,36 +523,36 @@ ksl_collect_ipmi <- function(racks = NULL, host = NULL, user = "root",
   invisible(NULL)
 }
 
-ksl_ipmi_sdr <- function(session, bmc_ip, creds) {
+ksl_ipmi_sdr <- function(bmc_ip, creds) {
   if (!nzchar(bmc_ip)) return(list())
-  res <- exec_remote(session, ksl_ipmi_cmd(bmc_ip, creds$path, "sdr list"))
+  res <- exec_local_bash(ksl_ipmi_cmd(bmc_ip, creds$path, "sdr list"))
   list(status = res$status, summary = ksl_ipmi_sensor_summary(res$stdout), raw = res$stdout)
 }
 
-ksl_ipmi_sensors <- function(session, bmc_ip, creds) {
+ksl_ipmi_sensors <- function(bmc_ip, creds) {
   if (!nzchar(bmc_ip)) return(list())
-  res <- exec_remote(session, ksl_ipmi_cmd(bmc_ip, creds$path, "sensor list"))
+  res <- exec_local_bash(ksl_ipmi_cmd(bmc_ip, creds$path, "sensor list"))
   list(status = res$status, raw = res$stdout,
        temperatures = ksl_ipmi_temperatures(res$stdout))
 }
 
-ksl_ipmi_fru <- function(session, bmc_ip, creds) {
+ksl_ipmi_fru <- function(bmc_ip, creds) {
   if (!nzchar(bmc_ip)) return(list())
-  res <- exec_remote(session, ksl_ipmi_cmd(bmc_ip, creds$path, "fru print 0"))
+  res <- exec_local_bash(ksl_ipmi_cmd(bmc_ip, creds$path, "fru print 0"))
   list(status = res$status, raw = res$stdout,
        product_name = ksl_first_match("Product Name\\s*:\\s*(.+)", res$stdout, ""))
 }
 
-ksl_ipmi_sel <- function(session, bmc_ip, creds) {
+ksl_ipmi_sel <- function(bmc_ip, creds) {
   if (!nzchar(bmc_ip)) return(list())
-  res <- exec_remote(session, ksl_ipmi_cmd(bmc_ip, creds$path, "sel elist"))
+  res <- exec_local_bash(ksl_ipmi_cmd(bmc_ip, creds$path, "sel elist"))
   list(status = res$status, raw = res$stdout,
        count = length(grep("\\|", unlist(strsplit(res$stdout, "\\n")))))
 }
 
-ksl_ipmi_mc_info <- function(session, bmc_ip, creds) {
+ksl_ipmi_mc_info <- function(bmc_ip, creds) {
   if (!nzchar(bmc_ip)) return(list())
-  res <- exec_remote(session, ksl_ipmi_cmd(bmc_ip, creds$path, "mc info"))
+  res <- exec_local_bash(ksl_ipmi_cmd(bmc_ip, creds$path, "mc info"))
   list(status = res$status, raw = res$stdout,
        manufacturer = ksl_first_match("Manufacturer Name\\s*:\\s*(.+)", res$stdout, ""),
        fw = ksl_first_match("FW Revision\\s*:\\s*(.+)", res$stdout, ""))
@@ -650,14 +645,14 @@ KSL_SSH_PROBE <- paste(
 )
 
 #' Validate SSH and collect node telemetry for the powered-on set in ONE
-#' parallel pass on the OOB host.
+#' parallel pass run locally on hpcmgmt1.
 #'
-#' Each worker opens a single SSH session that both proves reachability and
-#' emits every telemetry section, so N nodes cost N parallel SSH handshakes
-#' instead of 2N serial ones.
+#' Each worker opens a single SSH session to a compute node that both proves
+#' reachability and emits every telemetry section, so N nodes cost N parallel
+#' SSH handshakes instead of 2N serial ones.
 #'
 #' @return named list per host: list(target, status, stdout, stderr, probe)
-ksl_validate_powered_on_ssh <- function(session, servers, workers = 32L) {
+ksl_validate_powered_on_ssh <- function(servers, workers = 32L) {
   rows <- character(0)
   for (i in seq_len(nrow(servers))) {
     host <- ksl_clean_scalar(servers$hostname[i])
@@ -669,11 +664,14 @@ ksl_validate_powered_on_ssh <- function(session, servers, workers = 32L) {
   }
   if (length(rows) == 0) return(list())
   workers <- max(1L, min(128L, as.integer(workers)))
-  # base64 keeps the probe free of quoting hazards across two shell hops.
+  # base64 keeps the probe free of quoting hazards across the SSH hop.
   probe_b64 <- jsonlite::base64_enc(charToRaw(KSL_SSH_PROBE))
+  # StrictHostKeyChecking=accept-new auto-enrols first-seen private-network
+  # node keys but still rejects CHANGED keys for known hosts.  This is NOT
+  # the same as =no, which disables all verification.
   worker <- paste(
     "host=$1; target=$2;",
-    "out=$(ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=no",
+    "out=$(ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new",
     "  \"$target\" \"printf '%s' '$KSL_SSH_PROBE_B64' | base64 -d | /bin/sh\" 2>&1); rc=$?;",
     "printf '%s|%s|%s|%s|KSL_END\\n' \"$host\" \"$target\" \"$rc\" \"$(printf '%s' \"$out\" | base64 -w0)\" >\"$KSL_SSH_TMP/$host\""
   )
@@ -683,7 +681,7 @@ ksl_validate_powered_on_ssh <- function(session, servers, workers = 32L) {
     "cat <<'KSL_SSH_TARGETS' | xargs -r -P %d -n 2 sh -c %s _",
     "%s", "KSL_SSH_TARGETS", "cat \"$KSL_SSH_TMP\"/*", sep = "\n"
   ), shQuote(probe_b64), workers, shQuote(worker), paste(rows, collapse = "\n"))
-  res <- exec_remote(session, cmd)
+  res <- exec_local_bash(cmd)
   found <- list()
   for (line in strsplit(res$stdout, "\n", fixed = TRUE)[[1]]) {
     fields <- strsplit(line, "|", fixed = TRUE)[[1]]
@@ -702,18 +700,10 @@ ksl_validate_powered_on_ssh <- function(session, servers, workers = 32L) {
   found
 }
 
-ksl_collect_ssh <- function(racks = NULL, host = NULL, user = "root", keyfile = NULL) {
+ksl_collect_ssh <- function(racks = NULL) {
   ksl_ensure_collection_dirs()
   ksl_write_source_state("ssh", "running", current = 0, total = 0,
-                         message = "connecting to OOB host")
-
-  if (is.null(host) || !nzchar(host)) host <- ksl_configured_oob_host()
-  session <- connect_oob(host = host, user = user, keyfile = keyfile)
-  on.exit(disconnect_remote(session))
-  if (is.null(session)) {
-    ksl_write_source_state("ssh", "failed", message = "cannot connect to OOB host")
-    return(invisible(NULL))
-  }
+                         message = "starting local SSH node validation")
 
   if (is.null(racks)) racks <- ksl_read_inventory()
   servers <- ksl_inventory_servers(racks)
@@ -733,7 +723,7 @@ ksl_collect_ssh <- function(racks = NULL, host = NULL, user = "root", keyfile = 
   ksl_write_source_state("ssh", "running", current = 0, total = total, nodes = 0,
                          message = sprintf("validating and probing powered-on nodes (%d parallel)",
                                            workers))
-  validations <- ksl_validate_powered_on_ssh(session, servers, workers)
+  validations <- ksl_validate_powered_on_ssh(servers, workers)
 
   for (i in seq_len(total)) {
     hostname <- ksl_clean_scalar(servers$hostname[i])
@@ -784,10 +774,10 @@ ksl_collect_ssh <- function(racks = NULL, host = NULL, user = "root", keyfile = 
         if (is.null(parts)) {
           probe_b64 <- jsonlite::base64_enc(charToRaw(KSL_SSH_PROBE))
           probe_cmd <- sprintf(
-            "ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=no %s %s",
+            "ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new %s %s",
             shQuote(ssh_target),
             shQuote(sprintf("printf '%%s' '%s' | base64 -d | /bin/sh", probe_b64)))
-          probe <- exec_remote(session, probe_cmd)
+          probe <- exec_local_bash(probe_cmd)
           parts <- ksl_parse_probe_sections(probe$stdout)
           probe_status <- probe$status
         }

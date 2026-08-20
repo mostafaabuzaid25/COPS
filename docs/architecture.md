@@ -2,42 +2,39 @@
 
 > [← Back to README](../README.md)
 
-COPS — Cluster Operations Platform & Services uses a **three-tier
-architecture** in which the Shiny application host never touches cluster
-private networks directly. All infrastructure commands are proxied through
-dedicated management hosts, and the frontend reads only a local merged
-snapshot.
+COPS — Cluster Operations Platform & Services uses a **single-host
+architecture** in which hpcmgmt1 serves as the application, collection, cache,
+IPMI, node-management, and orchestration host. The frontend reads only a local
+merged snapshot, and all infrastructure commands run locally on hpcmgmt1 or
+via SSH to Slurm head nodes.
 
 ## Topology
 
 ```mermaid
 graph TD
     Browser["Browser (operator)"]
-    AppHost["COPS App Host<br/>Shiny + collection orchestration<br/>Ubuntu 24.04, R 4.3.3"]
-    OOB["OOB Management Host<br/>ipmitool / ssh fan-out<br/>RHEL 8/9"]
+    AppHost["hpcmgmt1<br/>Shiny + collection + IPMI + cache<br/>RHEL 8.10, R 4.3.3"]
     BMC["BMC / IPMI<br/>lanplus per-node"]
-    LoginNode["Slurm Login Node<br/>sinfo / scontrol / squeue"]
+    HeadNode["Slurm Head Nodes<br/>markov01 / hpc11 / hpcmaster1<br/>sinfo / scontrol / squeue"]
     Compute["Compute Nodes<br/>SSH telemetry + nvidia-smi"]
 
     Browser -->|HTTP| AppHost
-    AppHost -->|R ssh package| OOB
-    OOB -->|ipmitool -I lanplus| BMC
-    OOB -->|ssh| Compute
-    AppHost -->|R ssh package| LoginNode
-    LoginNode -->|scontrol / sinfo / squeue| Compute
+    AppHost -->|local ipmitool -I lanplus| BMC
+    AppHost -->|local pdsh / ssh| Compute
+    AppHost -->|R ssh package| HeadNode
+    HeadNode -->|scontrol / sinfo / squeue| Compute
 ```
 
-## Three-tier data path
+## Single-host data path
 
 | Tier | Host | Role |
 |---|---|---|
-| **App host** | COPS server (Ubuntu 24.04) | Runs the Shiny frontend, orchestrates collection, reads/writes the local merged snapshot. Has a public NIC only — cannot reach BMC subnets or cluster private networks directly. |
-| **OOB management host** | Management node (RHEL 8/9) | Receives IPMI and SSH commands from the app host via the R `ssh` package. Fans out `ipmitool -I lanplus` to BMCs and `ssh` to compute nodes using `xargs -P` parallelism. |
-| **BMC / compute** | Per-node BMCs and OS instances | IPMI RMCP+ for power/SDR/FRU/SEL; SSH for OS telemetry, hardware inventory, and `nvidia-smi`. |
+| **Application & collection host** | hpcmgmt1 (RHEL 8.10) | Runs the Shiny frontend, orchestrates collection, reads/writes the local merged snapshot. Has direct access to BMC subnets for local `ipmitool`, local `pdsh`/`ssh` to compute nodes, and SSH to Slurm head nodes. |
+| **Slurm head nodes** | markov01, hpc11, hpcmaster1 | Receive SSH commands from hpcmgmt1 via the R `ssh` package. Run `sinfo`, `scontrol`, `squeue` for scheduler data. |
+| **BMC / compute** | Per-node BMCs and OS instances | IPMI RMCP+ for power/SDR/FRU/SEL (via local `ipmitool` on hpcmgmt1); SSH for OS telemetry, hardware inventory, and `nvidia-smi` (via local `pdsh`/`ssh` on hpcmgmt1). |
 
-A second path connects the app host directly to **Slurm login nodes** for
-scheduler data (`sinfo`, `scontrol show nodes`, `squeue`). This path is
-independent of the OOB host.
+The Slurm head node for each cluster is configuration-driven:
+MARKOV → markov01, MARKOV03 → hpc11, PIONEER → hpcmaster1.
 
 ## Data source separation
 
@@ -47,9 +44,9 @@ and previously collected data is never overwritten by a failed run.
 
 | Collector | Path | Stores to | State file |
 |---|---|---|---|
-| **IPMI** | App host → OOB host → `ipmitool -I lanplus <BMC>` | `collection/ipmi/<hostname>.json` | `collection/state/ipmi.json` |
-| **SSH** | App host → OOB host → `ssh <target>` | `collection/ssh/<hostname>.json` | `collection/state/ssh.json` |
-| **Slurm** | App host → login node → `sinfo`/`scontrol`/`squeue` | `collection/slurm/<cluster>/slurm.json` | `collection/state/slurm.json` |
+| **IPMI** | hpcmgmt1 → local `ipmitool -I lanplus <BMC>` | `collection/ipmi/<hostname>.json` | `collection/state/ipmi.json` |
+| **SSH** | hpcmgmt1 → local `pdsh`/`ssh <target>` | `collection/ssh/<hostname>.json` | `collection/state/ssh.json` |
+| **Slurm** | hpcmgmt1 → SSH → head node → `sinfo`/`scontrol`/`squeue` | `collection/slurm/<cluster>/slurm.json` | `collection/state/slurm.json` |
 
 After any combination of collectors finishes, the merge engine
 (`ksl_merge_collection()`) combines per-source node files into:
@@ -83,7 +80,7 @@ It reads the merged snapshot from disk on a 2-second poll timer:
 
 ## Key invariants
 
-- The app host cannot reach BMC subnets or cluster private nets directly.
+- hpcmgmt1 has direct access to BMC subnets and runs `ipmitool` locally.
 - The frontend reads only the local cache; it never blocks on SSH.
 - IPMI, SSH, and Slurm are independent — a failure in one must not stop the
   others.
@@ -113,15 +110,13 @@ sequenceDiagram
     participant U as User (Admin)
     participant S as Shiny Server
     participant T as tmux (ksl-ssh-{node})
-    participant O as hpcmgmt1 (OOB)
     participant N as Compute Node
 
     U->>S: Click "Open SSH Terminal"
     S->>S: ksl_guard(admin)
     S->>S: Resolve node Slurm name
-    S->>T: tmux new-session "ssh -tt -J hpcmgmt1 compt349"
-    T->>O: SSH connect (ProxyJump jump host)
-    O->>N: SSH connect (second hop to compute)
+    S->>T: tmux new-session "ssh -tt compt349"
+    T->>N: SSH connect (local from hpcmgmt1)
     N-->>T: Shell prompt
 
     loop Every 500ms
