@@ -332,6 +332,8 @@ ksl_tab_overview <- function(node) {
       ksl_kv("Serial", ksl_or_dash(hw$serial)),
       ksl_kv("BIOS version", ksl_or_dash(hw$bios_version))
     ),
+    # CPU package diagram (interactive visual)
+    ksl_cpu_diagram(node),
     ksl_section("Utilization",
       ksl_kv("CPU usage", ksl_progress_metric(os$cpu_pct, digits = 1)),
       ksl_kv("Memory usage", ksl_progress_metric(os$memory_pct, digits = 1)),
@@ -753,6 +755,9 @@ ksl_tab_gpu <- function(node) {
         ksl_pill(state$text, state$kind),
         if (nzchar(pstate)) ksl_pill(pstate,
           if (identical(pstate, "P0")) "good" else "neutral") else NULL),
+      # Interactive GPU card diagram
+      ksl_gpu_diagram(d, util, mem_util, temp, fan, power, power_limit,
+                      mem_used, mem_total, pstate),
       div(class = "ksl-gpu-card-body",
         ksl_gpu_bar("Utilization", util, 100, "percent", 0, "activity",
                     badge = if (is.finite(util)) sprintf("%s%%", round(util)) else NULL,
