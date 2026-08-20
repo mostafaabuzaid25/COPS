@@ -337,13 +337,10 @@ ksl_render_slot <- function(slot, nodes, mode, rack_name = "") {
       span(class = "ksl-slot-badge",
            style = sprintf("color:#fff;background:%s;border-color:%s;", cc_infra, cc_infra),
            cluster_disp) else NULL
-    # Left border (3px) = node TYPE; right border (4px) = CLUSTER
     type_colour <- ksl_type_color(slot$kind)
-    # Cluster color is NOT applied to slot backgrounds — node-state colors
-    # remain independent. Cluster identity is shown via the cluster tag text
-    # and the global cluster indicator line on non-Slurm tabs.
-    infra_style <- sprintf("%sbackground:#232936;border-left:3px solid %s;",
-                           style, type_colour)
+    # Rack slot background now reflects the hardware type (GPU, CPU, switch,
+    # etc.) in every rack view tab.  The state/health/metric badge sits on top.
+    infra_style <- sprintf("%sbackground:%s;", style, type_colour)
     return(div(class = "ksl-ru",
       div(class = "ksl-ru-label", ru_labels),
       div(class = paste("ksl-slot ksl-slot-infra", kindclass), style = infra_style,
@@ -385,8 +382,9 @@ ksl_render_slot <- function(slot, nodes, mode, rack_name = "") {
          cluster_disp) else NULL
   node_type <- if (!is.null(node) && !is.null(node$type)) node$type else slot$kind
   type_colour <- ksl_type_color(node_type)
-  slot_style <- sprintf("%sbackground:%s;border-left:3px solid %s;",
-                        style, look$colour, type_colour)
+  # Body background is the node hardware type in all rack tabs; the state,
+  # health, or power value is shown by the ksl-slot-state badge on top.
+  slot_style <- sprintf("%sbackground:%s;", style, type_colour)
 
   div(class = "ksl-ru",
     div(class = "ksl-ru-label", ru_labels),
