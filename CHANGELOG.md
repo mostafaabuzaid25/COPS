@@ -65,6 +65,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   when the BMC has a known power state, and `[OFFLINE]` otherwise, replacing
   the generic `NOT COLLECTED` text.
 
+### One-button FETCH DATA (2026-08-20)
+
+- `app.R` Config page now has a single **FETCH DATA** button in place of
+  `Initiate`, `Fetch Missing Data`, and `Test Connection`.
+- `bin/ksl-fetch-missing` now accepts `-v` / `-vv` and runs the merged flow:
+  IPMI test to one BMC, then IPMI, SSH, and Slurm collection in that order,
+  writing per-source status to `config/fetch_status.json` and detailed `-vv`
+  output to `config/fetch_status.log`.
+- `app.R` `cfg_fetch_progress` progress bar now displays the latest log line
+  as text inside the bar, updating dynamically as the collection runs.
+
 ### Slurm drain state (2026-08-20)
 
 - `R/collect.R` now maps any `scontrol` state that contains `DRAIN` to the
