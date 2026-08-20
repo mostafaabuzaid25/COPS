@@ -756,12 +756,39 @@ ksl_ssh_term_start <- function(node) {
     return(list(ok = FALSE, error = "Cannot resolve Slurm node name"))
   }
   # SSH from kslpower → head node → compute node
-  # Use ProxyJump so it's a single ssh command with a PTY
-  ssh_cmd <- sprintf("ssh -tt -o BatchMode=yes -o ConnectTimeout=10 %s %s",
-                     shQuote(head), shQuote(slurm_name))
-  # Create a tmux session running the SSH command
+  # Use ProxyJump (-J) so SSH connects through the head node to the compute
+  # node in a single command with a PTY.  The compute node hostname is only
+  # resolvable from the head node's network, so ProxyJump is required —
+  # without it, "ssh head_node compute_node" runs compute_node as a COMMAND
+  # on the head node, not as a second hop.
+  # Include the cluster's SSH username for both the jump host and the target.
+  cl_cfg <- NULL
+  for (cl in KSL_CLUSTERS_CFG$clusters) {
+    if (!is.null(cl$name) && identical(cl$name, cluster_internal)) {
+      cl_cfg <- cl; break
+    }
+  }
+  ssh_user <- ""
+  if (!is.null(cl_cfg)) {
+    if (!is.null(cl_cfg$ssh_user) && nzchar(cl_cfg$ssh_user)) {
+      ssh_user <- cl_cfg$ssh_user
+    } else if (!is.null(cl_cfg$ssh_username) && nzchar(cl_cfg$ssh_username)) {
+      ssh_user <- cl_cfg$ssh_username
+    }
+  }
+  jump_target <- if (nzchar(ssh_user)) sprintf("%s@%s", ssh_user, head) else head
+  node_target <- if (nzchar(ssh_user)) sprintf("%s@%s", ssh_user, slurm_name) else slurm_name
+  # StrictHostKeyChecking=accept-new auto-accepts the compute node's host key
+  # on first connection (it's on a private network, only reachable via the
+  # jump host) but still rejects CHANGED keys for known hosts.  This is NOT
+  # the same as StrictHostKeyChecking=no, which disables all verification.
+  ssh_cmd <- sprintf(
+    "ssh -tt -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new -J %s %s",
+    shQuote(jump_target), shQuote(node_target))
+  # Create a tmux session running the SSH command directly (not via bash -c,
+  # which caused quoting issues that killed the session immediately).
   res <- system2("tmux", c("new-session", "-d", "-s", session, "-x", "200", "-y", "50",
-                           "bash", "-c", ssh_cmd),
+                           ssh_cmd),
                  stdout = FALSE, stderr = TRUE, wait = TRUE)
   status <- attr(res, "status")
   if (!is.null(status) && !identical(as.integer(status), 0L)) {
