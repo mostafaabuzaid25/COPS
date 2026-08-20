@@ -146,3 +146,69 @@ both in the UI and in `ksl_ipmi_power()`.
 - [Security](security.md) — Credential protection and authorization
 - [Node Viewer](node-viewer.md) — Power control UI and drain interlock
 - [Troubleshooting](troubleshooting.md) — IPMI authentication failure, BMC not found
+
+## Infographic
+
+![Security Model](infographics/security-model.svg)
+
+## IPMI collection sequence
+
+```mermaid
+sequenceDiagram
+    participant K as kslpower
+    participant H as hpcmgmt1 (OOB)
+    participant B as BMC / iDRAC
+    participant C as Cache
+
+    K->>H: ssh hpcmgmt1 "xargs -P 24 ipmitool ..."
+    H->>H: Read /etc/ksl-hpc/bmc_creds.json (root-only)
+    H->>H: Export IPMI_PASSWORD
+    par Parallel (24 workers)
+        H->>B: ipmitool -I lanplus -E chassis power status
+        H->>B: ipmitool -I lanplus -E sdr list
+        H->>B: ipmitool -I lanplus -E sel elist last 50
+        H->>B: ipmitool -I lanplus -E fru
+    end
+    B-->>H: Power / SDR / SEL / FRU data
+    H-->>K: JSON per-node files
+    K->>C: Write to collection/ipmi/<node>.json
+    K->>K: ksl_merge_collection()
+    K->>C: Write merged snapshot
+```
+
+## SOL console sequence
+
+```mermaid
+sequenceDiagram
+    participant U as User (Admin)
+    participant S as Shiny Server
+    participant T as tmux (ksl-sol-{node})
+    participant H as hpcmgmt1
+    participant B as BMC
+
+    U->>S: Click "Open Console"
+    S->>S: ksl_guard(admin)
+    S->>T: tmux new-session (if not exists)
+    T->>H: ssh -t hpcmgmt1
+    H->>H: Export IPMI_PASSWORD
+    H->>B: ipmitool -I lanplus -E sol deactivate
+    H->>B: ipmitool -I lanplus -E sol activate
+    B-->>H: SOL stream
+    H-->>T: PTY data
+
+    loop Every 500ms
+        S->>T: tmux capture-pane
+        T-->>S: Captured text
+        S-->>U: sendCustomMessage("sol_update")
+    end
+
+    U->>S: Type text + Enter
+    S->>T: tmux send-keys -l
+    T->>H: PTY input
+    H->>B: SOL input
+
+    U->>S: Click "Disconnect"
+    S->>T: tmux kill-session
+    T->>H: ssh exits
+    H->>B: ipmitool sol deactivate
+```

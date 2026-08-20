@@ -99,3 +99,44 @@ It reads the merged snapshot from disk on a 2-second poll timer:
 - [Data Flow](data-flow.md) — collection sequence and merge pipeline
 - [Collectors](collectors.md) — the three independent collectors in detail
 - [Security](security.md) — SSH topology, credential protection, authorization
+
+## Infographic
+
+![Architecture Overview](infographics/architecture-overview.svg)
+
+![Feature Overview](infographics/feature-overview.svg)
+
+## SSH terminal connection sequence
+
+```mermaid
+sequenceDiagram
+    participant U as User (Admin)
+    participant S as Shiny Server
+    participant T as tmux (ksl-ssh-{node})
+    participant H as Head Node
+    participant N as Compute Node
+
+    U->>S: Click "Open SSH Terminal"
+    S->>S: ksl_guard(admin)
+    S->>S: Resolve cluster + head node
+    S->>S: Read ssh_username from config
+    S->>T: tmux new-session "ssh -tt -J user@head user@node"
+    T->>H: SSH connect (ProxyJump)
+    H->>N: SSH connect (via jump)
+    N-->>T: Shell prompt
+
+    loop Every 500ms
+        S->>T: tmux capture-pane
+        T-->>S: Terminal output
+        S-->>U: sendCustomMessage("ssh_update")
+    end
+
+    U->>S: Type command + Enter
+    S->>T: tmux send-keys -l
+    T->>N: Shell input
+    N-->>T: Shell output
+
+    U->>S: Click "Disconnect"
+    S->>T: tmux kill-session
+    Note over T,N: SSH connection terminated<br/>tmux session destroyed
+```

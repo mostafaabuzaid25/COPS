@@ -165,3 +165,55 @@ If a clicked node exists in the rack CSV but not in the current snapshot
 - [Slurm](slurm.md) — Drain/resume actions and state parsing
 - [GPU](gpu.md) — GPU tab content
 - [Security](security.md) — Authorization roles and audit logging
+
+## Infographic
+
+![Rack View and Node Drawer](infographics/rack-node-ui.svg)
+
+![Console and Terminal Architecture](infographics/console-flow.svg)
+
+## Drawer open sequence
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant B as Browser
+    participant S as Shiny Server
+    participant C as Cache
+
+    U->>B: Click rack slot
+    B->>S: setInputValue("node_click", node)
+    S->>C: view_data() — read cache
+    C-->>S: Node snapshot
+    S->>S: isolate({ current_node, node_data, sel_data })
+    S->>B: showModal(uiOutput("node_drawer_live"))
+    S->>B: renderUI → ksl_node_drawer(snapshot)
+    B->>U: Drawer rendered (stable)
+    Note over S,B: No re-render on cache poll<br/>Snapshot captured at click time
+```
+
+## Power control sequence (with drain interlock)
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant S as Shiny Server
+    participant G as ksl_guard()
+    participant I as IPMI (via OOB)
+    participant A as Audit Log
+
+    U->>S: Click "Power OFF"
+    S->>G: ksl_guard(auth, role="admin")
+    G-->>S: Authorized
+    S->>S: Check Slurm DRAIN state
+    alt Node is DRAINED
+        S->>S: Show confirmation dialog
+        U->>S: Confirm
+        S->>I: ksl_ipmi_power(node, "off")
+        I-->>S: Result
+        S->>A: Log power_off, node, result
+        S-->>U: Action output
+    else Node is IDLE/MIXED/ALLOC
+        S-->>U: "POWER CONTROL LOCKED — drain node first"
+    end
+```
