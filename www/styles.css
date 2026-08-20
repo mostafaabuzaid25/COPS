@@ -164,9 +164,10 @@ body {
    Removing the animation entirely makes content updates silent and
    instantaneous — the user sees values change without any flicker. */
 /* No animation on re-rendered containers. */
-/* Node drawer: smooth opacity transition for tab content swaps. */
+/* No transition on modal tab-content — even opacity transitions cause
+   visible flicker when Shiny swaps tab DOM nodes. */
 .modal-body .tab-content {
-  transition: opacity 0.15s ease;
+  transition: none;
 }
 .ksl-rack-grid .ksl-rack-wrap {
   min-width: 0; max-width: var(--ksl-rack-max-width);
