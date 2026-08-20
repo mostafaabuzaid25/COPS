@@ -1412,6 +1412,12 @@ ksl_build_slurm_index <- function() {
       # Keep meaningful flags for diagnostics but present IDLE+DYNAMIC_NORM as IDLE.
       state_flags <- state_flags[!state_flags %in% c("DYNAMIC_NORM")]
       display_state <- ksl_slurm_display_state(state)
+      # scontrol always reports the desired state as "DRAIN", but sinfo shows
+      # "draining" while jobs are still running and "drained" once they finish.
+      # Use the active job count to match sinfo's long state.
+      if (identical(display_state, "DRAIN")) {
+        display_state <- if (length(jobs) > 0) "DRAINING" else "DRAINED"
+      }
       reason <- ksl_first_match("Reason=([^\n]+)", block, "")
       reason_set_by <- ksl_first_match("\\[([^@]+)@[^]]+\\]", reason, "")
       reason_set_at <- ksl_first_match("\\[[^@]+@([^]]+)\\]", reason, "")
