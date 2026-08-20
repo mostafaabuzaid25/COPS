@@ -26,11 +26,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Slurm drain state (2026-08-20)
 
-- `R/collect.R` now distinguishes `DRAINED` from `DRAINING` the same way
-  `sinfo` does: a node whose `scontrol State=DRAIN` with zero active jobs is
-  `DRAINED`, while one with still-running jobs is `DRAINING`.  Previously both
-  were collapsed to `DRAIN`, causing the COPS badge and safety interlock to
-  disagree with `sinfo` for nodes such as `aiscii01`.
+- `R/collect.R` now maps any `scontrol` state that contains `DRAIN` to the
+  same long state `sinfo` uses: `DRAINING` while jobs are still running and
+  `DRAINED` once the queue is empty.  This covers both `State=DRAIN` and
+  compound states such as `MIXED+DRAIN`, `IDLE+DRAIN`, and `ALLOCATED+DRAIN`.
+  `DOWN` and `FAIL/FAILING` keep precedence, and the `DRAIN` flag is dropped
+  from the rendered label so the rack view and node badges show one effective
+  state.  Verified against `siall` output from `hpcmaster1` and `hpc11`:
+  `aiscii01` is now `DRAINING` in the merged cache.
 
 ### Inventory cache synchronization (2026-08-20)
 
