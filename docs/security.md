@@ -1,0 +1,191 @@
+# Security
+
+> [← Back to README](../README.md)
+
+## SSH topology
+
+All infrastructure communication uses **passwordless SSH keys**. No passwords
+are passed on the command line or stored in source code.
+
+```
+App host (kslpower)
+  ├── ssh key → OOB host (hpcmgmt1)
+  │     ├── ipmitool -I lanplus → BMCs
+  │     └── ssh → compute nodes
+  └── ssh key → Slurm login nodes
+        └── sinfo / scontrol / squeue
+```
+
+### Key properties
+
+- **Pre-shared keys only** — `~/.ssh/id_ed25519` (or `id_rsa` / `id_ecdsa`)
+  on the app host, deployed via `ssh-copy-id`
+- **`StrictHostKeyChecking` is never disabled** — host keys are accepted
+  with `accept-new` on first connection, then pinned
+- **BatchMode=yes** for all collection SSH — no interactive prompts
+- The R `ssh` package manages sessions to the OOB host and login nodes
+- `sshpass` (for initial key copy only) uses `-e` (env var), never `-p`
+  (command line)
+
+### Jump host
+
+The app host cannot reach BMC subnets or cluster private networks directly.
+The OOB management host acts as a jump host:
+
+- IPMI commands: app host → OOB host → `ipmitool -I lanplus -H <BMC>`
+- SSH telemetry: app host → OOB host → `ssh <compute_node>`
+- SOL console: app host → OOB host → `ipmitool sol activate`
+
+## BMC credential protection
+
+BMC credentials are the most sensitive secrets in the system. Multiple layers
+of protection ensure they never leak:
+
+### Storage
+
+- Credentials live in a **root-only file** on the OOB host
+  (`/etc/ksl-hpc/bmc_creds.json`, mode `0600`), outside git
+- The file is referenced by path from `clusters.json` — the password itself
+  is never in the config
+
+### Transport
+
+- The OOB host reads the credential file with Python (`json.load`)
+- The password is exported as `IPMI_PASSWORD` environment variable
+- `ipmitool` reads it with `-E` (environment)
+- **Never `-P`** — that puts the secret in the process list (`ps` visible)
+
+### What never contains credentials
+
+| Location | Contains credentials? |
+|---|---|
+| R source code | No |
+| Shiny UI / browser responses | No |
+| Rack CSV | No |
+| Git repository | No |
+| Command-line arguments | No |
+| Audit logs | No |
+| Collection JSON records | No |
+| Environment variables on the app host | No (only on the OOB host, transiently) |
+
+## Authorization roles
+
+COPS enforces **server-side authorization** on every mutation handler. UI
+visibility is NOT authorization — direct Shiny input events are rejected
+unless the session is authenticated and authorized.
+
+| Role | Permissions |
+|---|---|
+| **viewer** | Read-only: racks, Slurm, jobs, hardware, node drawer (all tabs) |
+| **operator** | All viewer permissions + refresh, drain/resume, SEL refresh |
+| **admin** | All operator permissions + power control, SEL clear, config management, rack editing, inventory management |
+
+### Enforcement
+
+Every `observeEvent` that mutates state calls:
+
+```r
+ksl_guard(authenticated, session_role, required_role, session)
+```
+
+If the guard fails, a notification is shown and the handler returns early.
+The guard checks:
+
+1. Session is authenticated (password verified with constant-time comparison)
+2. Session role meets the required level (hierarchical: viewer < operator < admin)
+
+### Role assignment
+
+- `KSL_APP_PASSWORD` env var or `/etc/ksl-hpc/auth.json` `role` field
+- Default: `admin` (single-user deployment backward compatibility)
+- Multi-user: set `KSL_APP_ROLE` or `auth.json` roles
+
+## Authentication
+
+- Password loaded from `KSL_APP_PASSWORD` env var or `/etc/ksl-hpc/auth.json`
+  (root-only, mode `0600`)
+- **No hardcoded credentials** in source code
+- Password comparison uses `digest::digest()` (SHA-256) for constant-time
+  comparison to prevent timing attacks
+- If no password is configured, the app runs in unauthenticated dev mode
+  (viewer role) with a warning
+
+## Audit logging
+
+All state-changing operations are logged to
+`/var/log/ksl-hpc-ops/audit.log`:
+
+```json
+{
+  "timestamp": "2025-01-15T12:00:00+0000",
+  "session_id": "s123456789",
+  "actor": "user",
+  "action": "power",
+  "target": "compt349",
+  "cluster": "pioneer",
+  "reason": "off",
+  "result": "initiated"
+}
+```
+
+| Action | Logged for |
+|---|---|
+| `login` | Success and failure |
+| `logout` | Session end |
+| `power` | IPMI power on/off/reset (initiated + result) |
+| `slurm_maintain` | Drain/resume (initiated + result) |
+| `sel_clear` | Single-node SEL clear |
+| `sel_clear_all` | Data-center-wide SEL clear |
+
+**Never logged:** passwords, tokens, credential values, SSH keys.
+
+## Drain interlock for power control
+
+IPMI power commands (`on`, `off`, `reset`) are only permitted when Slurm has
+intentionally removed the node from scheduling. This is enforced in **three
+places**:
+
+1. **UI** — the Maintenance tab shows locked buttons when the node is not
+   in a DRAIN state
+2. **`ksl_node_power_control_allowed()`** — checks Slurm state before
+   rendering power buttons
+3. **`ksl_ipmi_power()`** — re-checks Slurm state from the cache before
+   executing the `ipmitool` command
+
+This defense-in-depth approach ensures that even if the UI is bypassed, the
+backend function refuses to power-cycle a node with active Slurm scheduling.
+
+## Node name validation
+
+Node names are validated by **allowlist** and against **trusted inventory**
+before any command execution:
+
+| Validation | Function | Rules |
+|---|---|---|
+| Hostname | `ksl_valid_hostname()` | RFC 1123: letters, digits, dots, hyphens; no leading dash; max 253 chars |
+| Node name | `ksl_valid_node()` / `ksl_valid_node_name()` | Letters, digits, hyphens, underscores; no leading dash; max 63 chars |
+| Drain reason | `ksl_valid_drain_reason()` | No shell metacharacters (`;$\|&<>!\"'{}()[]`); no control chars; max 128 chars |
+| Rack name | `ksl_valid_rack_name()` | Letters, digits, hyphens, underscores; max 32 chars |
+| Color | `ksl_valid_color()` | `#RRGGBB` hex format only |
+| IP address | `ksl_valid_ip()` | Valid IPv4 (0–255 per octet) |
+| Job ID | `ksl_valid_jobid()` | Numeric with optional array suffix |
+
+All commands are built as **argv vectors** (`system2()`), never as shell
+strings (`sprintf()`). This makes shell injection impossible by construction.
+
+## Console session isolation
+
+- Each Shiny session gets an isolated tmux session for SOL and SSH terminals
+- Sessions are keyed on the **node name** (not the Shiny token), making them
+  detachable (Proxmox-style)
+- No global shared tmux session — operators cannot see each other's consoles
+- Opaque server-generated tokens prevent cross-user access
+- Closing the browser does not kill the session; only an explicit "Stop"
+  tears it down
+
+## Related documentation
+
+- [Installation](installation.md) — SSH key setup and systemd service
+- [IPMI](ipmi.md) — BMC credential handling in detail
+- [Node Viewer](node-viewer.md) — Power control UI and drain interlock
+- [Configuration](configuration.md) — auth.json and environment variables

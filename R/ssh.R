@@ -1,4 +1,4 @@
-# R/ssh.R — managed SSH connections for the KSL HPC Ops collection architecture
+# R/ssh.R — managed SSH connections for the COPS collection architecture
 #
 # Uses the R 'ssh' package (cran.r-project.org/package=ssh) on the App Host
 # (kslpower) to connect to the OOB host (hpcmgmt1) and to cluster login nodes.

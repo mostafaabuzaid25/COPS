@@ -1,5 +1,5 @@
 # =============================================================================
-# auth.R — Authentication and authorization for KSL HPC Operations Console
+# auth.R — Authentication and authorization for COPS
 # =============================================================================
 #
 # Security architecture:
