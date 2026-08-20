@@ -278,11 +278,11 @@ ksl_tab_overview <- function(node) {
     tagList(
       ksl_kv("GPU count", ksl_pill(ksl_or_dash(gpu$count), "neutral")),
       ksl_kv("GPU model", ksl_pill(ksl_or_dash(gpu$model), "muted")),
-      ksl_kv("GPU utilization", ksl_gpu_bar("Utilization",
+      ksl_kv("GPU utilization", ksl_gpu_bar_inline(
         ksl_metric_value(gpu$utilization_pct), 100, "percent", 1, "activity")),
-      ksl_kv("GPU temp (max)", ksl_gpu_bar("Temperature",
+      ksl_kv("GPU temp (max)", ksl_gpu_bar_inline(
         suppressWarnings(as.numeric(gpu$temperature_max_c)[1]), 100, "C", 0)),
-      ksl_kv("GPU power (total)", ksl_gpu_bar("Power",
+      ksl_kv("GPU power (total)", ksl_gpu_bar_inline(
         ksl_metric_value(gpu$power_total_w), 5000, "W", 0, "activity"))
     )
   } else {
@@ -471,20 +471,23 @@ ksl_tab_jobs <- function(node) {
 
 # --- tab: GPU ---------------------------------------------------------------
 
-#' A labeled progress bar with the numeric value rendered inside the fill,
-#' plus an optional status badge.  Designed for compact, consistent GPU
-#' metric display.  The value text stays readable at all fill levels because
-#' it uses a high-contrast text-shadow and is positioned to remain within the
-#' bar track.  When the fill is too narrow to contain the text, the text
-#' overflows into the track's remaining space (dark background) and remains
-#' legible due to the light text colour.
+#' A labeled progress bar with the numeric value rendered as an overlay on
+#' the track (not inside the fill), plus an optional status badge.
+#'
+#' This design ensures the value text is NEVER clipped regardless of fill
+#' width: the text is a sibling of the fill, positioned absolutely on the
+#' track.  The text uses a strong text-shadow for contrast against both the
+#' colored fill and the dark track background.
 ksl_gpu_bar <- function(label, value, max_value = 100, unit = "percent",
                         digits = 0, palette = "load", badge = NULL,
                         badge_kind = "neutral") {
   if (!is.finite(value)) {
     return(div(class = "ksl-gpu-metric",
-      span(class = "ksl-gpu-metric-label", label),
-      span(class = "ksl-na", "no data")))
+      div(class = "ksl-gpu-metric-head",
+        span(class = "ksl-gpu-metric-label", label),
+        ksl_pill("NO DATA", "muted")),
+      div(class = "ksl-gpu-bar-track ksl-gpu-bar-empty",
+        span(class = "ksl-gpu-bar-text ksl-gpu-bar-text-muted", "—"))))
   }
   pct <- max(0, min(100, value / max_value * 100))
   tone <- if (identical(palette, "activity")) "activity" else if (pct >= 90) {
@@ -500,9 +503,33 @@ ksl_gpu_bar <- function(label, value, max_value = 100, unit = "percent",
         `aria-valuenow` = round(value, digits), `aria-valuemin` = 0,
         `aria-valuemax` = max_value,
       div(class = paste("ksl-gpu-bar-fill", paste0("ksl-meter-", tone)),
-          style = sprintf("width: %.1f%%", pct),
-        span(class = "ksl-gpu-bar-text", val_text)),
+          style = sprintf("width: %.1f%%", pct)),
+      span(class = "ksl-gpu-bar-text", val_text),
       span(class = "ksl-gpu-bar-max", max_text)))
+}
+
+#' Compact inline GPU bar for use inside ksl_kv (no label row — the ksl_kv
+#' key already provides the label).  Renders just the bar track with value
+#' text overlay and max label.
+ksl_gpu_bar_inline <- function(value, max_value = 100, unit = "percent",
+                               digits = 0, palette = "load") {
+  if (!is.finite(value)) {
+    return(div(class = "ksl-gpu-bar-track ksl-gpu-bar-empty",
+      span(class = "ksl-gpu-bar-text ksl-gpu-bar-text-muted", "—")))
+  }
+  pct <- max(0, min(100, value / max_value * 100))
+  tone <- if (identical(palette, "activity")) "activity" else if (pct >= 90) {
+    "bad"
+  } else if (pct >= 75) "warn" else "good"
+  val_text <- ksl_fmt_num(value, unit, digits)
+  max_text <- ksl_fmt_num(max_value, unit, 0)
+  div(class = "ksl-gpu-bar-track", role = "progressbar",
+      `aria-valuenow` = round(value, digits), `aria-valuemin` = 0,
+      `aria-valuemax` = max_value,
+    div(class = paste("ksl-gpu-bar-fill", paste0("ksl-meter-", tone)),
+        style = sprintf("width: %.1f%%", pct)),
+    span(class = "ksl-gpu-bar-text", val_text),
+    span(class = "ksl-gpu-bar-max", max_text))
 }
 
 #' Build a visual GPU card diagram (top-down PCB view).
@@ -775,26 +802,27 @@ ksl_tab_gpu <- function(node) {
         ksl_gpu_bar("Fan Speed", fan, 100, "percent", 0, "activity",
                     badge = if (is.finite(fan)) sprintf("%s%%", round(fan)) else NULL,
                     badge_kind = "neutral"),
-        # Memory detail row
+        # Memory detail row with badge
         div(class = "ksl-gpu-metric",
-          span(class = "ksl-gpu-metric-label", "VRAM"),
-          span(class = "ksl-gpu-metric-detail",
-            sprintf("%s / %s",
-                    ksl_fmt_num(mem_used, "MB", 1),
-                    ksl_fmt_num(mem_total, "MB", 1)))),
-        # Clock speeds
+          div(class = "ksl-gpu-metric-head",
+            span(class = "ksl-gpu-metric-label", "VRAM"),
+            ksl_pill(sprintf("%s / %s MB",
+                    ksl_fmt_num(mem_used, "", 0),
+                    ksl_fmt_num(mem_total, "", 0)), "muted"))),
+        # Clock speeds with badge
         div(class = "ksl-gpu-metric",
-          span(class = "ksl-gpu-metric-label", "Clocks"),
-          span(class = "ksl-gpu-metric-detail",
-            sprintf("%s / %s",
-                    ksl_fmt_num(d$clock_gr_mhz, "MHz", 0),
-                    ksl_fmt_num(d$clock_mem_mhz, "MHz", 0)))),
+          div(class = "ksl-gpu-metric-head",
+            span(class = "ksl-gpu-metric-label", "Clocks"),
+            ksl_pill(sprintf("%s / %s MHz",
+                    ksl_fmt_num(d$clock_gr_mhz, "", 0),
+                    ksl_fmt_num(d$clock_mem_mhz, "", 0)), "muted"))),
         # UUID (small, muted)
-        if (nzchar(ksl_or_dash(d$uuid, "")))
+        if (nzchar(ksl_or_dash(d$uuid, ""))) {
           div(class = "ksl-gpu-metric ksl-gpu-uuid",
-            span(class = "ksl-gpu-metric-label", "UUID"),
-            span(class = "ksl-gpu-metric-detail ksl-gpu-uuid-text",
-              ksl_or_dash(d$uuid))) else NULL
+            div(class = "ksl-gpu-metric-head",
+              span(class = "ksl-gpu-metric-label", "UUID"),
+              span(class = "ksl-gpu-uuid-text", ksl_or_dash(d$uuid))))
+        } else NULL
       )
     )
   })
