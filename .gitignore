@@ -5,6 +5,10 @@
 # Runtime / generated files (not source of truth)
 config/node_hosts.json
 config/hosts.json
+config/fetch_status.log
+config/fetch_status.json
+config/*.bak
+config/*.orig
 
 # Credentials and secrets — NEVER commit
 *.secret
@@ -22,3 +26,7 @@ config/*secret*
 
 # Generated reports
 *.pdf.tmp
+
+# OS artifacts
+.DS_Store
+Thumbs.db

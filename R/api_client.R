@@ -707,6 +707,117 @@ ksl_ssh_bash <- function(oob_node, cmd, tty = FALSE, timeout = 30,
   }
 }
 
+#' Build a tmux-safe SSH terminal session name from a node name.
+ksl_ssh_term_session_name <- function(node) {
+  node <- ksl_slurm_name(node)
+  if (is.null(node) || !nzchar(node)) node <- "0"
+  node <- gsub("[^A-Za-z0-9_.:-]", "", node)
+  if (!nzchar(node)) node <- "0"
+  paste0("ksl-ssh-", node)
+}
+
+#' Start a detached SSH terminal session in tmux.
+#'
+#' SSHes from kslpower → cluster head node → target node, giving the operator
+#' an interactive shell on the compute node.  Like SOL, the tmux session is
+#' keyed on the node name (Proxmox-style detachable).  Closing the browser
+#' does NOT kill the session; only ksl_ssh_term_stop() tears it down.
+ksl_ssh_term_start <- function(node) {
+  node <- ksl_valid_node(node)
+  if (is.null(node)) return(list(ok = FALSE, error = "Invalid node name"))
+  session <- ksl_ssh_term_session_name(node)
+  # Reuse existing session (detachable)
+  has <- system2("tmux", c("has-session", "-t", session),
+                 stdout = FALSE, stderr = FALSE, wait = TRUE)
+  if (identical(as.integer(has), 0L)) {
+    return(list(ok = TRUE, session = session, output = "SSH session already running (reattached)"))
+  }
+  # Find the cluster head node for this node
+  data <- ksl_cache_read()
+  if (is.null(data) || is.null(data$nodes)) {
+    return(list(ok = FALSE, error = "No snapshot data available"))
+  }
+  resolved <- ksl_resolve_node(node, data$nodes)
+  if (is.null(resolved)) {
+    return(list(ok = FALSE, error = "Node not found in snapshot"))
+  }
+  n <- data$nodes[[resolved]]
+  cluster <- n$cluster
+  cluster_internal <- ksl_cluster_internal(cluster)
+  if (is.null(cluster_internal)) {
+    return(list(ok = FALSE, error = sprintf("Cannot resolve cluster '%s'", ksl_or_dash(cluster))))
+  }
+  head <- KSL_SLURM_HEADS[[cluster_internal]]
+  if (is.null(head) || !nzchar(head)) {
+    return(list(ok = FALSE, error = sprintf("No head node for cluster '%s'", cluster_internal)))
+  }
+  slurm_name <- ksl_slurm_name(node)
+  if (is.null(slurm_name) || !nzchar(slurm_name)) {
+    return(list(ok = FALSE, error = "Cannot resolve Slurm node name"))
+  }
+  # SSH from kslpower → head node → compute node
+  # Use ProxyJump so it's a single ssh command with a PTY
+  ssh_cmd <- sprintf("ssh -tt -o BatchMode=yes -o ConnectTimeout=10 %s %s",
+                     shQuote(head), shQuote(slurm_name))
+  # Create a tmux session running the SSH command
+  res <- system2("tmux", c("new-session", "-d", "-s", session, "-x", "200", "-y", "50",
+                           "bash", "-c", ssh_cmd),
+                 stdout = FALSE, stderr = TRUE, wait = TRUE)
+  status <- attr(res, "status")
+  if (!is.null(status) && !identical(as.integer(status), 0L)) {
+    return(list(ok = FALSE, error = paste(res, collapse = " ")))
+  }
+  list(ok = TRUE, session = session, output = "SSH terminal started")
+}
+
+#' Stop an SSH terminal session (kill the tmux session).
+ksl_ssh_term_stop <- function(node) {
+  session <- ksl_ssh_term_session_name(node)
+  if (identical(as.integer(system2("tmux", c("has-session", "-t", session),
+                                   stdout = FALSE, stderr = FALSE, wait = TRUE)), 0L)) {
+    system2("tmux", c("kill-session", "-t", session),
+            stdout = FALSE, stderr = FALSE, wait = FALSE)
+  }
+  list(ok = TRUE, session = session, output = "SSH terminal stopped")
+}
+
+#' Capture text from an SSH terminal tmux session.
+ksl_ssh_term_capture <- function(node) {
+  session <- ksl_ssh_term_session_name(node)
+  if (!identical(as.integer(system2("tmux", c("has-session", "-t", session),
+                                    stdout = FALSE, stderr = FALSE, wait = TRUE)), 0L)) {
+    return(NULL)
+  }
+  res <- system2("tmux", c("capture-pane", "-t", session, "-p", "-S", "-500"),
+                 stdout = TRUE, stderr = FALSE, wait = TRUE)
+  paste(res, collapse = "\n")
+}
+
+#' Send text or a special key to an SSH terminal tmux session.
+ksl_ssh_term_send <- function(node, key, literal = FALSE) {
+  session <- ksl_ssh_term_session_name(node)
+  if (!identical(as.integer(tryCatch(
+    system2("tmux", c("has-session", "-t", session),
+            stdout = FALSE, stderr = FALSE, wait = TRUE),
+    error = function(e) 1L)), 0L)) {
+    return(list(ok = FALSE, error = "No active SSH terminal session"))
+  }
+  res <- tryCatch({
+    if (literal) {
+      system2("tmux", c("send-keys", "-t", session, "-l", key),
+              stdout = TRUE, stderr = TRUE, wait = TRUE)
+    } else {
+      system2("tmux", c("send-keys", "-t", session, key),
+              stdout = TRUE, stderr = TRUE, wait = TRUE)
+    }
+  }, error = function(e) {
+    structure(e$message, status = 1L)
+  })
+  status <- attr(res, "status")
+  ok <- is.null(status) || identical(as.integer(status), 0L)
+  list(ok = ok, error = if (!ok && length(res)) paste(res, collapse = " ") else NULL)
+}
+
 #' Build a tmux-safe SOL session name from a node name.
 #'
 #' Sessions are keyed on the NODE (not the Shiny session token) so the SOL
@@ -884,8 +995,70 @@ ksl_sol_send <- function(node, key, literal = FALSE) {
     structure(e$message, status = 1L)
   })
   status <- attr(res, "status")
-  list(ok = is.null(status) || identical(as.integer(status), 0L),
-       error = if (length(res) && !isTRUE(res$ok)) paste(res, collapse = " ") else NULL)
+  ok <- is.null(status) || identical(as.integer(status), 0L)
+  list(ok = ok,
+       error = if (!ok && length(res)) paste(res, collapse = " ") else NULL)
+}
+
+#' Parse raw `ipmitool sel elist` text into a list of event objects.
+#'
+#' The IPMI collector stores SEL as `sel.raw` (raw text) with `sel.count`
+#' but does not always populate `sel.events`.  This parser converts the
+#' raw text into the same event structure used by the live collector:
+#'   list(record_id, severity, timestamp, sensor, description, state)
+#'
+#' Format: "ID | Date | Time | Sensor | Description | State"
+#' Severity is derived from the description + sensor + state text.
+ksl_parse_sel_raw <- function(raw) {
+  if (is.null(raw) || !nzchar(raw)) return(list())
+  lines <- strsplit(raw, "\n", fixed = TRUE)[[1]]
+  events <- list()
+  for (line in lines) {
+    line <- trimws(line)
+    if (!nzchar(line)) next
+    if (grepl("SEL has no entries", line, ignore.case = TRUE)) next
+    parts <- strsplit(line, "|", fixed = TRUE)[[1]]
+    parts <- trimws(parts)
+    if (length(parts) < 6) next
+    date_str <- parts[2]
+    time_str <- parts[3]
+    ts <- if (nzchar(date_str) || nzchar(time_str))
+      trimws(paste(date_str, time_str)) else ""
+    sensor <- parts[4]
+    desc <- parts[5]
+    state <- parts[6]
+    combined <- tolower(paste(desc, sensor))
+    state_lower <- tolower(state)
+    sev <- if (grepl("deasserted", state_lower)) {
+      "Recovered"
+    } else if (grepl("non-critical|non critical", combined)) {
+      "Warning"
+    } else if (grepl("critical", combined)) {
+      "Critical"
+    } else if (grepl("warning", combined)) {
+      "Warning"
+    } else {
+      "Info"
+    }
+    events <- c(events, list(list(
+      record_id = parts[1],
+      severity = sev,
+      timestamp = ts,
+      sensor = sensor,
+      description = desc,
+      state = state
+    )))
+  }
+  events
+}
+
+#' Get SEL events from a node, parsing sel.raw if sel.events is missing.
+ksl_sel_events <- function(sel) {
+  if (is.null(sel)) return(list())
+  events <- sel$events
+  if (!is.null(events) && length(events) > 0) return(events)
+  # Fallback: parse sel.raw
+  ksl_parse_sel_raw(sel$raw)
 }
 
 # --- transport --------------------------------------------------------------

@@ -1,0 +1,167 @@
+# Node Viewer (Drawer)
+
+> [← Back to README](../README.md)
+
+## Overview
+
+The node drawer is a modal dialog that opens when a rack slot or inventory
+row is clicked. It provides a tabbed, detailed view of a single node with
+live telemetry, Slurm state, jobs, sensors, SEL, hardware inventory, and
+maintenance actions.
+
+The drawer renders once from a snapshot of the node data at click time and
+stays stable until closed/reopened. This eliminates flickering from
+per-second cache polls. The active tab survives data refreshes.
+
+## Header
+
+The drawer header shows:
+
+- **Node name** (Slurm form)
+- **Cluster badge** — colored border with the cluster's display name
+- **Location** — rack / RU (or "unracked")
+- **Status pills** — power state, health, Slurm state, SSH status, active job count
+- **Edit layout** button (admin) — opens the RU editor modal
+- **Remove** button (admin) — removes the node from the rack CSV
+
+## Tabs
+
+### Overview
+
+A summary tab combining the most important information:
+
+| Section | Content |
+|---|---|
+| Status | Health pill, Slurm state + reason, SSH status, BMC status, source states (IPMI/SSH/Slurm) |
+| Location & Identity | Node name, rack/RU, type, manufacturer, model, serial, BIOS version |
+| Utilization | CPU usage (progress bar), memory usage, total/available RAM, CPU cores, load (1/5/15m), uptime, CPU allocated/total, GPU summary (if GPU node) |
+| Power & Thermal | Server power (progress bar), power state, inlet temperature, CPU temp max |
+
+### Slurm
+
+Detailed scheduler state (only shown when Slurm data is available):
+
+| Section | Content |
+|---|---|
+| Scheduler state | State pill, base state pill, flags, reason, reason set by, maintenance safety indicator, partitions |
+| Resources | CPU allocated/total (progress pair), CPU load, memory allocated/total, memory free, GRES, GPUs allocated/total |
+| Activity | Active jobs count, active users, Slurm version, boot time, slurmd start time |
+
+### Jobs
+
+A table of running/completing jobs on the node:
+
+| Column | Description |
+|---|---|
+| Job ID | Clickable — opens a job detail modal |
+| User | User pill |
+| Account | Account pill |
+| Job Name | Truncated to 40 chars with tooltip |
+| State | RUNNING/COMPLETING pill |
+| Runtime | Progress bar with time limit comparison |
+| CPUs | Count |
+| Partition | Partition pill |
+| GRES | GRES pill (if any) |
+
+### GPU
+
+Only shown for verified GPU nodes (`has_gpu == TRUE`). See
+[GPU](gpu.md) for full details.
+
+- Per-GPU cards with progress bars (utilization, memory, temperature, power, fan)
+- GPU card diagram (CSS-based PCB view)
+- Aggregate metrics (mean/max utilization, max temperature, total power)
+- Driver/CUDA version badges
+
+> CPU-only nodes show "CPU NODE" and the GPU tab is not rendered at all.
+
+### Sensors
+
+BMC sensor data from IPMI SDR/sensor list:
+
+| Section | Content |
+|---|---|
+| Freshness indicator | LIVE/STALE pill with collection age and timestamp |
+| Temperature sensors | Table of sensor name → reading (°C) with color-coded pills |
+| Fan sensors | Radial gauges showing RPM with animated arcs |
+| GPU temperatures | (GPU nodes only) Per-GPU temperature rows |
+
+### SEL
+
+System Event Log — loaded on demand to avoid polling every BMC on every node
+open:
+
+- **Cached data** from the last collection pass is shown initially
+- **Refresh** button triggers a live `ipmitool sel elist` collection
+- **Export CSV** button downloads the SEL as a CSV file
+- **Clear SEL** button (admin) clears the event log on the BMC
+
+Events table columns: Severity (pill), Time, Sensor, Description.
+
+### BIOS/Hardware
+
+Hardware inventory from DMI and IPMI FRU:
+
+| Section | Content |
+|---|---|
+| System Identification | Manufacturer, model, serial, UUID, board, board serial, board model, board mfg date |
+| Firmware | BMC firmware, BIOS version, BIOS date, kernel, OS release, DCGM availability (GPU nodes) |
+| Power Supplies | PSU 1 info, PSU 2 info |
+
+### Maintenance
+
+The operational action tab, combining Slurm maintenance, communication
+console, and power control:
+
+#### Slurm maintenance
+
+- Current Slurm state pill and reason
+- Drain reason text input (default: "maintenance")
+- **Drain node** button (operator) — runs `scontrol update nodename=... state=drain reason=...`
+- **Resume node** button (operator) — runs `scontrol update nodename=... state=resume`
+- In-tab confirmation dialog before execution
+- Action output displayed inline
+
+#### Communication console
+
+- **Open Console** button — starts a SOL (Serial-over-LAN) tmux session
+- **Open SSH Terminal** button — starts an interactive SSH session to the
+  compute node via the cluster head node (ProxyJump)
+- Console output is displayed inline with send-key controls (Enter, Escape,
+  Ctrl-C, etc.)
+- Sessions are **detachable** (Proxmox-style): closing the drawer does not
+  kill the tmux session. Reopening the drawer reattaches to the existing
+  session. Only an explicit "Stop" tears it down.
+
+#### Power control
+
+- Power state pill (POWER ON / POWER OFF / BMC UNREACHABLE / POWER UNKNOWN)
+- **Safety interlock** indicator:
+  - `DRAINED · POWER CONTROL ENABLED` (green) — when Slurm state contains DRAIN
+  - `SCHEDULING ACTIVE · POWER CONTROL LOCKED` (red) — otherwise
+- **Power ON** / **Power OFF** / **Reset** buttons — only enabled when the
+  drain interlock is satisfied
+- In-tab confirmation dialog with descriptive warning before execution
+- Action output displayed inline
+
+> The drain interlock is a **hard safety rule**. Power-cycling a node with
+> active Slurm jobs is prevented by construction, both in the UI and in
+> `ksl_ipmi_power()`.
+
+## Node not in snapshot
+
+If a clicked node exists in the rack CSV but not in the current snapshot
+(powered off, undiscovered, or decommissioned), the drawer shows:
+
+- "NOT IN SNAPSHOT" pill
+- Location & Identity section from the rack CSV
+- Edit layout and Remove buttons
+- Status: "Node not found in current snapshot"
+
+## Related documentation
+
+- [Rack View](rack-view.md) — Clickable rack slots that open the drawer
+- [IPMI](ipmi.md) — Power control and drain interlock
+- [Slurm](slurm.md) — Drain/resume actions and state parsing
+- [GPU](gpu.md) — GPU tab content
+- [Security](security.md) — Authorization roles and audit logging

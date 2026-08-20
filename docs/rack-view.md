@@ -1,0 +1,154 @@
+# Rack View
+
+> [← Back to README](../README.md)
+
+## Overview
+
+The Rack View is the default operational view in COPS. It renders physical
+42U racks as visual columns, with every rack unit represented — including
+empty ones — so the display reads like the physical rack in the data center.
+
+## CSV-driven layout
+
+The rack layout is driven entirely by `racks.csv` (see
+[Configuration](configuration.md)). There is no rack/RU data source on the
+cluster (no xCAT, no genders attributes), so the file must be supplied by
+operators.
+
+- The app does **not** fall back to the example file. With no `racks.csv`,
+  the Racks view states "rack layout not configured."
+- `config/racks.example.csv` documents the schema and is for development
+  only; its RU positions are invented.
+- Nodes in Slurm but absent from the layout appear in the Inventory tab as
+  "not in rack layout" rather than being hidden.
+
+## RU placement
+
+Each row in `racks.csv` specifies a device's rack and RU position. A device
+at RU N with height H occupies RU N down through RU N−H+1.
+
+- Multi-RU devices (e.g. a 2U R760xa) are drawn as **one tall box**, not
+  repeated 1U rows. The `is_origin` flag marks the top RU so only one box
+  is rendered.
+- `height` is critical: an R760xa is 2U. Without it the drawing invents
+  empty slots that do not exist in the room.
+- Overlap detection: if two devices claim the same RU, the second is
+  auto-resolved to height 1 and an issue is recorded.
+
+## Node type colors
+
+Each rack slot has a **left border bar** colored by node type:
+
+| Type | Color | Hex |
+|---|---|---|
+| GPU | Green | `#10b981` |
+| CPU | Blue | `#3b82f6` |
+| Head Node | Gold | `#c9a227` |
+| Storage / DTN | Purple | `#8b5cf6` |
+| Infrastructure | Gray | `#6b7280` |
+| Network / Switch | Steel | `#4a7fa8` |
+| PDU | Brown | `#a16207` |
+| Unknown | Dark gray | `#4A5160` |
+
+A type legend is rendered above the rack grid.
+
+## Cluster color badges
+
+Each rack slot has a **right border** colored by cluster. Cluster colors are
+configured per-cluster in `clusters.json` (`color` field). A cluster legend
+with colored dots is rendered above the rack grid.
+
+If a cluster has no configured color, COPS auto-assigns one from a palette
+that deliberately avoids the green family (reserved for GPU/healthy/powered-on
+indicators).
+
+## Mode coloring
+
+The rack view supports multiple display modes, selectable via toolbar
+buttons. Each mode fills the slot body with a color derived from the node's
+telemetry:
+
+| Mode | Data source | Color scale |
+|---|---|---|
+| Temperature | IPMI SDR inlet/exhaust | Green (cool) → amber → red (hot) |
+| Power | IPMI SDR power consumption | Green (low) → amber → red (high) |
+| CPU | IPMI SDR CPU usage % | Green → amber → red |
+| GPU | nvidia-smi utilization % | Green → amber → red (activity palette) |
+| Slurm | scontrol node state | Discrete colors per state |
+| Health | Derived from power + SSH + Slurm | Discrete colors per health state |
+| Power State | IPMI chassis power | ON (green), OFF (dark), BMC UNREACHABLE (purple) |
+
+### Slurm state colors
+
+| State | Color | Hex |
+|---|---|---|
+| IDLE | Green | `#2E7D4F` |
+| MIXED / MIXED- | Blue | `#2F6E8F` |
+| ALLOCATED | Blue | `#3A5FA8` |
+| DRAIN / DRAINING / DRAINED | Amber | `#8A6D1F` |
+| DOWN / FAIL / FAILING | Red | `#B23434` |
+| RESERVED | Purple | `#6A5A9A` |
+| COMPLETING | Teal | `#5A7A8A` |
+| UNKNOWN | Dark gray | `#4A5160` |
+
+### Health state colors
+
+| State | Color | Hex |
+|---|---|---|
+| HEALTHY | Green | `#2E7D4F` |
+| WARNING | Amber | `#A5741B` |
+| CRITICAL | Red | `#B23434` |
+| OFF | Dark | `#1a1d24` |
+| SSH UNAVAILABLE | Purple | `#7A4A8A` |
+| BMC UNAVAILABLE | Purple | `#6A5A9A` |
+| GPU DRIVER ERROR | Magenta | `#A03A6A` |
+| STALE | Gray | `#5A6070` |
+
+> **Color is never the only signal.** Every populated slot also renders text
+> (the metric value or state label). Unavailable data is hatched **and**
+> labelled. This is a hard invariant.
+
+## Drain state
+
+Nodes in a DRAIN/DRAINED/DRAINING state are visually distinct:
+
+- The Slurm mode shows amber coloring
+- The node drawer header shows a DRAIN pill
+- The Maintenance tab shows "DRAIN — SAFE FOR MAINTENANCE" when no jobs are
+  running, or "DRAINING — jobs still running" otherwise
+
+## Clickable nodes
+
+Clicking any rack slot opens the **node drawer** (see
+[Node Viewer](node-viewer.md)). The click sends the node name to Shiny via
+`Shiny.setInputValue('node_click', ...)`, which triggers the drawer modal.
+
+Rack clicks carry the rack-CSV (legacy) name; snapshot keys are Slurm names.
+The drawer resolves the name with `ksl_resolve_node()` before loading data.
+
+## Pagination
+
+Racks are paginated 9 at a time (configurable via `RACKS_PER_PAGE`). The
+toolbar shows:
+
+- **<** / **>** buttons to navigate pages
+- A page label: "Page 1/5 · KH01–KH09"
+
+## PDF export
+
+The toolbar includes two PDF export buttons:
+
+| Button | Output |
+|---|---|
+| Export PDF | Color rack layout with mode coloring |
+| Export B/W | Black-and-white layout for printing |
+
+Both use `ksl_export_racks_pdf()` / `ksl_export_racks_pdf_bw()` in
+`R/rack_pdf.R`.
+
+## Related documentation
+
+- [Configuration](configuration.md) — racks.csv format
+- [Node Viewer](node-viewer.md) — Node drawer opened from rack clicks
+- [GPU](gpu.md) — GPU mode coloring
+- [Slurm](slurm.md) — Slurm state colors and drain

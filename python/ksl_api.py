@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Minimal FastAPI for KSL data.
+"""COPS — Cluster Operations Platform & Services API.
 
 Serves data that was collected into /etc/ksl-hpc so the Shiny frontend can
 read it via KSL_API_BASE or fallback to direct filesystem reads.

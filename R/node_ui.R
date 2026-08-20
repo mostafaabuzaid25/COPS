@@ -276,15 +276,14 @@ ksl_tab_overview <- function(node) {
 
   gpu_block <- if (isTRUE(node$has_gpu) && identical(gpu$status, "ok")) {
     tagList(
-      ksl_kv("GPU count", ksl_or_dash(gpu$count)),
-      ksl_kv("GPU model", ksl_or_dash(gpu$model)),
-      ksl_kv("GPU utilization", ksl_progress_metric(gpu$utilization_pct,
-        digits = 1, palette = "activity")),
-      ksl_kv("GPU temp (max)", ksl_progress_metric(gpu$temperature_max_c,
-        unit = "C", max_value = 100, digits = 0)),
-      ksl_kv("GPU power (total)", ksl_progress_metric(gpu$power_total_w,
-        unit = "W", max_value = 5000,
-        digits = 0, palette = "activity"))
+      ksl_kv("GPU count", ksl_pill(ksl_or_dash(gpu$count), "neutral")),
+      ksl_kv("GPU model", ksl_pill(ksl_or_dash(gpu$model), "muted")),
+      ksl_kv("GPU utilization", ksl_gpu_bar("Utilization",
+        ksl_metric_value(gpu$utilization_pct), 100, "percent", 1, "activity")),
+      ksl_kv("GPU temp (max)", ksl_gpu_bar("Temperature",
+        suppressWarnings(as.numeric(gpu$temperature_max_c)[1]), 100, "C", 0)),
+      ksl_kv("GPU power (total)", ksl_gpu_bar("Power",
+        ksl_metric_value(gpu$power_total_w), 5000, "W", 0, "activity"))
     )
   } else {
     NULL  # CPU-only nodes show no GPU fields in Overview
@@ -470,7 +469,215 @@ ksl_tab_jobs <- function(node) {
 
 # --- tab: GPU ---------------------------------------------------------------
 
-#' Per-GPU detail (rule 14: clicking a node exposes each GPU separately).
+#' A labeled progress bar with the numeric value rendered inside the fill,
+#' plus an optional status badge.  Designed for compact, consistent GPU
+#' metric display.  The value text stays readable at all fill levels because
+#' it uses a high-contrast text-shadow and is positioned to remain within the
+#' bar track.  When the fill is too narrow to contain the text, the text
+#' overflows into the track's remaining space (dark background) and remains
+#' legible due to the light text colour.
+ksl_gpu_bar <- function(label, value, max_value = 100, unit = "percent",
+                        digits = 0, palette = "load", badge = NULL,
+                        badge_kind = "neutral") {
+  if (!is.finite(value)) {
+    return(div(class = "ksl-gpu-metric",
+      span(class = "ksl-gpu-metric-label", label),
+      span(class = "ksl-na", "no data")))
+  }
+  pct <- max(0, min(100, value / max_value * 100))
+  tone <- if (identical(palette, "activity")) "activity" else if (pct >= 90) {
+    "bad"
+  } else if (pct >= 75) "warn" else "good"
+  val_text <- ksl_fmt_num(value, unit, digits)
+  max_text <- ksl_fmt_num(max_value, unit, 0)
+  div(class = "ksl-gpu-metric",
+    div(class = "ksl-gpu-metric-head",
+      span(class = "ksl-gpu-metric-label", label),
+      if (!is.null(badge)) ksl_pill(badge, badge_kind) else NULL),
+    div(class = "ksl-gpu-bar-track", role = "progressbar",
+        `aria-valuenow` = round(value, digits), `aria-valuemin` = 0,
+        `aria-valuemax` = max_value,
+      div(class = paste("ksl-gpu-bar-fill", paste0("ksl-meter-", tone)),
+          style = sprintf("width: %.1f%%", pct),
+        span(class = "ksl-gpu-bar-text", val_text)),
+      span(class = "ksl-gpu-bar-max", max_text)))
+}
+
+#' Build a visual GPU card diagram (top-down PCB view).
+#'
+#' Renders a CSS-based diagram showing:
+#'   - GPU die in the center (colored by utilization, shows temp)
+#'   - VRAM modules around the die (colored by memory usage)
+#'   - Fan indicator (animated rotation based on fan speed)
+#'   - PCIe gold fingers at the bottom
+#'   - Power connector
+#'
+#' All components have hover tooltips with live values.
+ksl_gpu_diagram <- function(d, util, mem_util, temp, fan, power, power_limit,
+                            mem_used, mem_total, pstate) {
+  util_pct <- if (is.finite(util)) max(0, min(100, util)) else 0
+  mem_pct <- if (is.finite(mem_util)) max(0, min(100, mem_util)) else 0
+  fan_pct <- if (is.finite(fan)) max(0, min(100, fan)) else 0
+  temp_val <- if (is.finite(temp)) temp else NA
+
+  # Die color based on utilization
+  die_tone <- if (util_pct >= 90) "bad" else if (util_pct >= 75) "warn" else
+    if (util_pct > 0) "good" else "muted"
+  # Temp color
+  temp_tone <- if (!is.finite(temp_val)) "muted"
+    else if (temp_val >= 85) "bad" else if (temp_val >= 70) "warn" else "good"
+  # Memory module color
+  mem_tone <- if (mem_pct >= 90) "bad" else if (mem_pct >= 70) "warn" else
+    if (mem_pct > 0) "neutral" else "muted"
+
+  # Fan animation duration: faster spin = higher fan speed
+  # 0% = stopped (no animation), 100% = 0.8s per rotation
+  fan_duration <- if (fan_pct > 0) sprintf("%.1fs", 3.0 - (fan_pct / 100) * 2.2) else "0s"
+
+  # Number of VRAM modules (typically 6-12 on server GPUs)
+  n_vram <- 8
+
+  div(class = "ksl-gpu-diagram",
+    div(class = "ksl-gpu-diagram-label",
+      sprintf("GPU %s  %s", ksl_or_dash(d$index), ksl_or_dash(d$brand))),
+    div(class = "ksl-gpu-pcb",
+      # VRAM modules around the die
+      div(class = "ksl-gpu-vram-row",
+        lapply(1:n_vram, function(i) {
+          div(class = paste("ksl-gpu-vram-mod", paste0("ksl-diag-", mem_tone)),
+              title = sprintf("VRAM: %s / %s MB (%.0f%%)",
+                              ksl_fmt_num(mem_used, "MB", 0),
+                              ksl_fmt_num(mem_total, "MB", 0), mem_pct))
+        })
+      ),
+      # GPU die (center)
+      div(class = paste("ksl-gpu-die", paste0("ksl-diag-", die_tone)),
+          title = sprintf("Utilization: %.0f%%  Temp: %s  P-state: %s",
+                          util_pct, ksl_fmt_num(temp_val, "C", 0), ksl_or_dash(pstate)),
+        div(class = "ksl-gpu-die-label", "GPU"),
+        div(class = "ksl-gpu-die-util", if (is.finite(util)) sprintf("%.0f%%", util) else "--"),
+        div(class = paste("ksl-gpu-die-temp", paste0("ksl-diag-text-", temp_tone)),
+            if (is.finite(temp_val)) sprintf("%sC", round(temp_val)) else "--")),
+      # Fan
+      div(class = "ksl-gpu-fan-wrap",
+        title = sprintf("Fan: %s%%", if (is.finite(fan)) round(fan) else "--"),
+        div(class = "ksl-gpu-fan",
+            style = sprintf("--fan-duration: %s", fan_duration),
+          div(class = "ksl-gpu-fan-blade"),
+          div(class = "ksl-gpu-fan-blade ksl-gpu-fan-blade-2"),
+          div(class = "ksl-gpu-fan-blade ksl-gpu-fan-blade-3"),
+          div(class = "ksl-gpu-fan-hub"))),
+      # Power connector
+      div(class = paste("ksl-gpu-power-conn",
+                        paste0("ksl-diag-",
+                          if (is.finite(power) && is.finite(power_limit) && power_limit > 0 && power / power_limit >= 0.9) "bad"
+                          else if (is.finite(power) && power > 0) "good" else "muted")),
+          title = sprintf("Power: %s / %s W", ksl_fmt_num(power, "W", 0),
+                          ksl_fmt_num(power_limit, "W", 0)),
+        span(class = "ksl-gpu-power-label", "PWR")),
+      # PCIe fingers
+      div(class = "ksl-gpu-pcie", title = ksl_or_dash(d$pci, "PCIe slot"),
+        lapply(1:5, function(i) div(class = "ksl-gpu-pcie-finger")))
+    )
+  )
+}
+
+#' Build a visual CPU diagram showing cores as a grid.
+#'
+#' Renders a CSS-based CPU package view with:
+#'   - CPU die area with core grid (colored by utilization)
+#'   - Temperature indicator
+#'   - Model name and core count
+#'
+#' Since per-core utilization isn't collected, all cores reflect the
+#' overall CPU percentage. The diagram is still useful for visualizing
+#' the CPU as a component and showing load at a glance.
+ksl_cpu_diagram <- function(node) {
+  os <- node$os
+  hw <- node$hardware
+  bmc <- node$bmc
+
+  cpu_pct <- ksl_metric_value(os$cpu_pct)
+  ncpu <- ksl_metric_value(os$ncpu)
+  cpu_temp <- ksl_metric_value(bmc$cpu_temp_max_c)
+  cpu_model <- ksl_or_dash(hw$cpu_model, "CPU")
+  sockets <- suppressWarnings(as.numeric(ksl_or_dash(hw$cpu_sockets, "1")))
+  if (!is.finite(sockets) || sockets < 1) sockets <- 1
+
+  util_pct <- if (is.finite(cpu_pct)) max(0, min(100, cpu_pct)) else 0
+  temp_val <- if (is.finite(cpu_temp)) cpu_temp else NA
+
+  # Core color based on utilization
+  core_tone <- if (util_pct >= 90) "bad" else if (util_pct >= 75) "warn" else
+    if (util_pct > 0) "good" else "muted"
+  temp_tone <- if (!is.finite(temp_val)) "muted"
+    else if (temp_val >= 85) "bad" else if (temp_val >= 70) "warn" else "good"
+
+  # Determine core grid layout
+  total_cores <- if (is.finite(ncpu) && ncpu > 0) round(ncpu) else 8
+  cores_per_socket <- max(1, round(total_cores / sockets))
+  # Grid columns: aim for roughly square
+  cols <- ceiling(sqrt(cores_per_socket))
+  cols <- min(max(cols, 2), 8)
+
+  div(class = "ksl-cpu-diagram",
+    div(class = "ksl-cpu-diagram-label", cpu_model),
+    div(class = "ksl-cpu-package",
+      title = sprintf("CPU: %s  Cores: %d  Sockets: %d  Util: %.1f%%  Temp: %s",
+                      cpu_model, total_cores, sockets, util_pct,
+                      ksl_fmt_num(temp_val, "C", 0)),
+      # CPU die area
+      div(class = "ksl-cpu-die",
+        div(class = "ksl-cpu-die-head",
+          span(class = "ksl-cpu-die-title", "CPU"),
+          span(class = paste("ksl-cpu-die-temp", paste0("ksl-diag-text-", temp_tone)),
+               if (is.finite(temp_val)) sprintf("%sC", round(temp_val)) else "--")),
+        # Core grid
+        div(class = "ksl-cpu-core-grid",
+            style = sprintf("grid-template-columns: repeat(%d, 1fr)", cols),
+          lapply(seq_len(min(total_cores, 64)), function(i) {
+            div(class = paste("ksl-cpu-core", paste0("ksl-diag-", core_tone)),
+                title = sprintf("Core %d  Util: %.1f%%", i, util_pct),
+              span(class = "ksl-cpu-core-num", i))
+          })
+        ),
+        # Utilization bar at bottom of die
+        div(class = "ksl-cpu-die-bar",
+          div(class = paste("ksl-cpu-die-bar-fill", paste0("ksl-meter-", core_tone)),
+              style = sprintf("width: %.1f%%", util_pct)),
+          span(class = "ksl-cpu-die-bar-text",
+               if (is.finite(cpu_pct)) sprintf("%.1f%%", cpu_pct) else "--"))
+      )
+    ),
+    div(class = "ksl-cpu-diagram-info",
+      ksl_pill(sprintf("%d cores", total_cores), "neutral"),
+      ksl_pill(sprintf("%d socket%s", sockets, if (sockets > 1) "s" else ""), "muted"),
+      if (is.finite(cpu_pct)) ksl_pill(
+        if (util_pct >= 90) "PEAK" else if (util_pct >= 75) "HIGH"
+        else if (util_pct > 0) "ACTIVE" else "IDLE",
+        core_tone) else NULL,
+      if (is.finite(temp_val)) ksl_pill(
+        if (temp_val >= 85) "CRITICAL" else if (temp_val >= 70) "WARNING" else "NORMAL",
+        temp_tone) else NULL
+    )
+  )
+}
+
+#' Derive a GPU status badge from utilization and state.
+ksl_gpu_state_badge <- function(util, mem_util, pstate) {
+  if (is.finite(util) && util > 0) {
+    return(list(text = "BUSY", kind = "good"))
+  }
+  if (is.finite(mem_util) && mem_util > 0) {
+    return(list(text = "ACTIVE", kind = "neutral"))
+  }
+  if (!is.null(pstate) && nzchar(pstate) && !identical(pstate, "P0")) {
+    return(list(text = "IDLE", kind = "muted"))
+  }
+  list(text = "AVAILABLE", kind = "good")
+}
+
+#' Per-GPU detail card with progress bars and badges.
 ksl_tab_gpu <- function(node) {
   gpu <- node$gpu
   if (is.null(gpu) || !is.list(gpu)) gpu <- list(status = "not_collected")
@@ -492,56 +699,131 @@ ksl_tab_gpu <- function(node) {
   }
 
   devices <- gpu$devices
-  rows <- lapply(devices, function(d) {
+
+  # Header with model info and driver/CUDA badges
+  header_badges <- div(class = "ksl-gpu-header-badges",
+    ksl_pill(sprintf("%s GPU", ksl_or_dash(gpu$count)), "neutral"),
+    if (nzchar(ksl_or_dash(gpu$driver_version, "")))
+      ksl_pill(sprintf("Driver %s", ksl_or_dash(gpu$driver_version)), "muted"),
+    if (nzchar(ksl_or_dash(gpu$cuda_version, "")))
+      ksl_pill(sprintf("CUDA %s", ksl_or_dash(gpu$cuda_version)), "muted"))
+
+  # Per-GPU cards with progress bars
+  cards <- lapply(devices, function(d) {
     util <- suppressWarnings(as.numeric(d$utilization_pct)[1])
     mem_util <- suppressWarnings(as.numeric(d$utilization_memory_pct)[1])
     temp <- suppressWarnings(as.numeric(d$temperature_c)[1])
+    power <- suppressWarnings(as.numeric(d$power_w)[1])
+    power_limit <- suppressWarnings(as.numeric(d$power_limit_w)[1])
+    fan <- suppressWarnings(as.numeric(d$fan_pct)[1])
+    mem_used <- suppressWarnings(as.numeric(d$memory_used_mb)[1])
+    mem_total <- suppressWarnings(as.numeric(d$memory_total_mb)[1])
     pstate <- ksl_or_dash(d$pstate, "")
-    tags$tr(
-      tags$td(ksl_pill(sprintf("GPU %s", ksl_or_dash(d$index)), "neutral")),
-      tags$td(ksl_pill(ksl_or_dash(d$brand), "neutral"), title = ksl_or_dash(d$uuid)),
-      tags$td(if (!is.null(d$pci) && nzchar(d$pci)) ksl_pill(d$pci, "muted") else NULL),
-      tags$td(if (is.finite(util)) ksl_pill(ksl_fmt_num(util, "percent", 0),
-        if (util >= 90) "warn" else if (util > 0) "good" else "muted") else NULL),
-      tags$td(if (is.finite(mem_util)) ksl_pill(ksl_fmt_num(mem_util, "percent", 0),
-        if (mem_util >= 90) "warn" else if (mem_util > 0) "neutral" else "muted") else NULL),
-      tags$td(if (is.finite(temp)) ksl_pill(ksl_fmt_num(temp, "C", 0),
-        ksl_reading_kind(temp, 70, 85)) else NULL),
-      tags$td(sprintf("%s / %s", ksl_fmt_num(d$power_w, "W", 0),
-                      ksl_fmt_num(d$power_limit_w, "W", 0))),
-      tags$td(sprintf("%s / %s",
-                      ksl_fmt_num(d$memory_used_mb, "MB", 1),
-                      ksl_fmt_num(d$memory_total_mb, "MB", 1))),
-      tags$td(if (is.finite(suppressWarnings(as.numeric(d$fan_pct)[1])))
-        ksl_pill(ksl_fmt_num(d$fan_pct, "percent", 0), "neutral") else NULL),
-      tags$td(sprintf("%s / %s",
-                      ksl_fmt_num(d$clock_gr_mhz, "MHz", 0),
-                      ksl_fmt_num(d$clock_mem_mhz, "MHz", 0))),
-      tags$td(if (nzchar(pstate)) ksl_pill(pstate,
-        if (identical(pstate, "P0")) "good" else "neutral") else NULL)
+    state <- ksl_gpu_state_badge(util, mem_util, pstate)
+
+    # Temperature badge
+    temp_badge <- if (is.finite(temp)) {
+      if (temp >= 85) list(text = "CRITICAL", kind = "bad")
+      else if (temp >= 70) list(text = "WARNING", kind = "warn")
+      else list(text = "NORMAL", kind = "good")
+    } else NULL
+
+    # Power badge
+    power_badge <- if (is.finite(power) && is.finite(power_limit) && power_limit > 0) {
+      pr <- power / power_limit
+      if (pr >= 0.9) list(text = "PEAK", kind = "bad")
+      else if (pr >= 0.7) list(text = "HIGH", kind = "warn")
+      else if (power > 0) list(text = "ACTIVE", kind = "good")
+      else list(text = "STANDBY", kind = "muted")
+    } else NULL
+
+    # Memory badge
+    mem_badge <- if (is.finite(mem_util)) {
+      if (mem_util >= 90) list(text = "NEAR FULL", kind = "bad")
+      else if (mem_util >= 70) list(text = "HIGH", kind = "warn")
+      else if (mem_util > 0) list(text = "IN USE", kind = "neutral")
+      else list(text = "FREE", kind = "good")
+    } else NULL
+
+    div(class = "ksl-gpu-card",
+      div(class = "ksl-gpu-card-head",
+        ksl_pill(sprintf("GPU %s", ksl_or_dash(d$index)), "neutral"),
+        ksl_pill(ksl_or_dash(d$brand), "muted"),
+        if (!is.null(d$pci) && nzchar(d$pci)) ksl_pill(d$pci, "muted") else NULL,
+        ksl_pill(state$text, state$kind),
+        if (nzchar(pstate)) ksl_pill(pstate,
+          if (identical(pstate, "P0")) "good" else "neutral") else NULL),
+      div(class = "ksl-gpu-card-body",
+        ksl_gpu_bar("Utilization", util, 100, "percent", 0, "activity",
+                    badge = if (is.finite(util)) sprintf("%s%%", round(util)) else NULL,
+                    badge_kind = if (is.finite(util)) {
+                      if (util >= 90) "warn" else if (util > 0) "good" else "muted"
+                    } else "muted"),
+        ksl_gpu_bar("Memory", mem_util, 100, "percent", 0, "load",
+                    badge = mem_badge$text, badge_kind = mem_badge$kind),
+        ksl_gpu_bar("Temperature", temp, 100, "C", 0, "load",
+                    badge = temp_badge$text, badge_kind = temp_badge$kind),
+        ksl_gpu_bar("Power", power,
+                    if (is.finite(power_limit) && power_limit > 0) power_limit else 500,
+                    "W", 0, "activity",
+                    badge = power_badge$text, badge_kind = power_badge$kind),
+        ksl_gpu_bar("Fan Speed", fan, 100, "percent", 0, "activity",
+                    badge = if (is.finite(fan)) sprintf("%s%%", round(fan)) else NULL,
+                    badge_kind = "neutral"),
+        # Memory detail row
+        div(class = "ksl-gpu-metric",
+          span(class = "ksl-gpu-metric-label", "VRAM"),
+          span(class = "ksl-gpu-metric-detail",
+            sprintf("%s / %s",
+                    ksl_fmt_num(mem_used, "MB", 1),
+                    ksl_fmt_num(mem_total, "MB", 1)))),
+        # Clock speeds
+        div(class = "ksl-gpu-metric",
+          span(class = "ksl-gpu-metric-label", "Clocks"),
+          span(class = "ksl-gpu-metric-detail",
+            sprintf("%s / %s",
+                    ksl_fmt_num(d$clock_gr_mhz, "MHz", 0),
+                    ksl_fmt_num(d$clock_mem_mhz, "MHz", 0)))),
+        # UUID (small, muted)
+        if (nzchar(ksl_or_dash(d$uuid, "")))
+          div(class = "ksl-gpu-metric ksl-gpu-uuid",
+            span(class = "ksl-gpu-metric-label", "UUID"),
+            span(class = "ksl-gpu-metric-detail ksl-gpu-uuid-text",
+              ksl_or_dash(d$uuid))) else NULL
+      )
     )
   })
+
+  # Aggregate section with progress bars
+  agg_util <- ksl_metric_value(gpu$utilization_pct)
+  agg_temp_max <- suppressWarnings(as.numeric(gpu$temperature_max_c)[1])
+  agg_power <- ksl_metric_value(gpu$power_total_w)
+  agg_util_max <- suppressWarnings(as.numeric(gpu$utilization_max_pct)[1])
+
   tagList(
-    ksl_section(sprintf("%s \u00d7 %s  \u00b7  driver %s  \u00b7  CUDA %s",
-                        ksl_or_dash(gpu$count), ksl_or_dash(gpu$model),
-                        ksl_or_dash(gpu$driver_version),
-                        ksl_or_dash(gpu$cuda_version)),
-      tags$table(class = "ksl-table",
-        tags$thead(tags$tr(
-          tags$th("GPU"), tags$th("Brand"), tags$th("PCI"), tags$th("GPU Util"),
-          tags$th("Mem Util"), tags$th("Temp"), tags$th("Power / Limit"),
-          tags$th("Memory"), tags$th("Fan"), tags$th("GR / Mem"), tags$th("P-state"))),
-        tags$tbody(rows))
-    ),
+    ksl_section(sprintf("%s \u00d7 %s", ksl_or_dash(gpu$count), ksl_or_dash(gpu$model)),
+      header_badges),
+    div(class = "ksl-gpu-card-grid", cards),
     ksl_section("Aggregates",
-      ksl_kv("Mean utilization", ksl_progress_metric(gpu$utilization_pct,
-        digits = 1, palette = "activity")),
-      ksl_kv("Max utilization", if (is.finite(suppressWarnings(as.numeric(gpu$utilization_max_pct)[1])))
-        ksl_pill(ksl_fmt_num(gpu$utilization_max_pct, "percent", 0), "neutral") else NULL),
-      ksl_kv("Max temperature", if (is.finite(suppressWarnings(as.numeric(gpu$temperature_max_c)[1])))
-        ksl_pill(ksl_fmt_num(gpu$temperature_max_c, "C", 0),
-          ksl_reading_kind(as.numeric(gpu$temperature_max_c), 70, 85)) else NULL),
-      ksl_kv("Total GPU power", ksl_fmt_num(gpu$power_total_w, "W", 0))
+      ksl_gpu_bar("Mean Utilization", agg_util, 100, "percent", 1, "activity",
+                  badge = if (is.finite(agg_util)) sprintf("%s%%", round(agg_util, 1)) else NULL,
+                  badge_kind = "neutral"),
+      ksl_gpu_bar("Max Utilization", agg_util_max, 100, "percent", 0, "activity",
+                  badge = if (is.finite(agg_util_max)) sprintf("%s%%", round(agg_util_max)) else NULL,
+                  badge_kind = "neutral"),
+      ksl_gpu_bar("Max Temperature", agg_temp_max, 100, "C", 0, "load",
+                  badge = if (is.finite(agg_temp_max)) {
+                    if (agg_temp_max >= 85) "CRITICAL"
+                    else if (agg_temp_max >= 70) "WARNING"
+                    else "NORMAL"
+                  } else NULL,
+                  badge_kind = if (is.finite(agg_temp_max))
+                    ksl_reading_kind(agg_temp_max, 70, 85) else "muted"),
+      ksl_gpu_bar("Total Power", agg_power,
+                  if (is.finite(agg_power) && agg_power > 0) max(agg_power * 1.2, 5000) else 5000,
+                  "W", 0, "activity",
+                  badge = if (is.finite(agg_power)) sprintf("%sW", round(agg_power)) else NULL,
+                  badge_kind = "neutral")
     )
   )
 }
@@ -630,7 +912,7 @@ ksl_tab_pending <- function(title, detail) {
 ksl_sel_from_node <- function(node) {
   sel <- node$sel
   if (is.null(sel)) return(NULL)
-  events <- if (is.null(sel$events)) list() else sel$events
+  events <- ksl_sel_events(sel)
   list(ok = TRUE, data = list(
     status = if (is.null(sel$status)) "not_collected" else sel$status,
     events = events,
@@ -803,8 +1085,30 @@ ksl_tab_console <- function(node) {
   tagList(
     uiOutput("confirm_action_ui"),
 
-    # --- Power control -----------------------------------------------------
-    ksl_section("Power Control",
+    # --- Slurm maintenance -------------------------------------------------
+    ksl_section("Slurm Maintenance",
+      ksl_kv("Current Slurm state", ksl_pill(ksl_or_dash(st), ksl_status_kind(st))),
+      ksl_kv("Reason", ksl_or_dash(slurm$reason)),
+      textInput("drain_reason", "Drain reason", value = "maintenance", width = "300px"),
+      actionButton("maint_drain", "Drain node",
+                   class = "btn btn-sm btn-warning"),
+      actionButton("maint_resume", "Resume node",
+                   class = "btn btn-sm btn-success"),
+      uiOutput("maint_action_output")
+    ),
+
+    # --- Communication Console ---------------------------------------------
+    ksl_section("Communication Console",
+      p(class = "ksl-muted",
+        "SOL provides a text BMC console for a powered-on node. Requires admin role."),
+      div(class = "ksl-sol-actions",
+        actionButton("sol_open_window", "Open Console",
+                     class = "btn btn-sm btn-info"),
+        actionButton("sol_open_ssh", "Open SSH Terminal",
+                     class = "btn btn-sm btn-info"),
+        uiOutput("sol_console_ui")
+      ),
+      # --- Power control (inline under Communication Console) --------------
       ksl_kv("Power State", ksl_pill(pw$text, pw$kind)),
       ksl_kv("Safety interlock", if (allowed)
         ksl_pill("DRAINED · POWER CONTROL ENABLED", "good")
@@ -821,29 +1125,6 @@ ksl_tab_console <- function(node) {
           " Power ON / OFF / Reset are disabled. The node must be in a Slurm DRAIN state before IPMI power control is permitted.")
       },
       uiOutput("power_action_output")
-    ),
-
-    # --- Slurm maintenance -------------------------------------------------
-    ksl_section("Slurm Maintenance",
-      ksl_kv("Current Slurm state", ksl_pill(ksl_or_dash(st), ksl_status_kind(st))),
-      ksl_kv("Reason", ksl_or_dash(slurm$reason)),
-      textInput("drain_reason", "Drain reason", value = "maintenance", width = "300px"),
-      actionButton("maint_drain", "Drain node",
-                   class = "btn btn-sm btn-warning"),
-      actionButton("maint_resume", "Resume node",
-                   class = "btn btn-sm btn-success"),
-      uiOutput("maint_action_output")
-    ),
-
-    # --- SOL console -------------------------------------------------------
-    ksl_section("Serial-over-LAN Console",
-      p(class = "ksl-muted",
-        "SOL provides a text BMC console for a powered-on node. Requires admin role."),
-      div(class = "ksl-sol-actions",
-        actionButton("sol_open_window", "Open Console",
-                     class = "btn btn-sm btn-info"),
-        uiOutput("sol_console_ui")
-      )
     )
   )
 }
@@ -929,7 +1210,11 @@ ksl_rack_choices <- function(layout) {
 }
 
 ksl_commission_modal <- function(rack, ru, height, rack_choices = character(0)) {
-  cluster_opts <- unique(c("unassigned", names(KSL_CLUSTER_NAMES)))
+  # Cluster dropdown: labels are display names (e.g. "Pioneer"), values are
+  # internal names (e.g. "smaster2").  This ensures the CSV stores the
+  # internal cluster name, not the display name.
+  cluster_opts <- c("unassigned" = "unassigned",
+                    setNames(unname(KSL_CLUSTER_NAMES), names(KSL_CLUSTER_NAMES)))
   tagList(
     div(class = "ksl-commission",
       selectInput("commission_rack", "Rack",
@@ -975,9 +1260,18 @@ ksl_edit_ru_modal <- function(node, rack, ru, height, kind = "server", cluster =
   } else {
     "gpu"
   }
-  # Cluster options: always include "unassigned" + configured cluster display names
-  cluster_opts <- c("unassigned", names(KSL_CLUSTER_NAMES))
-  cluster_opts <- unique(cluster_opts)
+  # Cluster dropdown: labels are display names (e.g. "Pioneer"), values are
+  # internal names (e.g. "smaster2").  If the existing CSV value is a display
+  # name (from the previous bug), resolve it to the internal name so the
+  # dropdown selects correctly.
+  cluster_opts <- c("unassigned" = "unassigned",
+                    setNames(unname(KSL_CLUSTER_NAMES), names(KSL_CLUSTER_NAMES)))
+  # Resolve existing cluster value to internal name for the selected= arg.
+  cluster_sel <- "unassigned"
+  if (nzchar(cluster) && cluster != "unassigned") {
+    resolved <- ksl_cluster_internal(cluster)
+    cluster_sel <- if (!is.null(resolved)) resolved else cluster
+  }
   tagList(
     div(class = "ksl-commission",
       textInput("edit_node_name", "Hostname",
@@ -991,7 +1285,7 @@ ksl_edit_ru_modal <- function(node, rack, ru, height, kind = "server", cluster =
                    value = height, min = 1, step = 1, width = "120px"),
       selectInput("edit_ru_cluster", "Cluster",
                    choices = cluster_opts,
-                   selected = if (nzchar(cluster)) cluster else "unassigned",
+                   selected = cluster_sel,
                    width = "180px"),
       selectInput("edit_ru_type", "Type",
                    choices = KSL_TYPE_CHOICES,
