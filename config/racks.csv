@@ -508,7 +508,6 @@ aiscii01,KH00,9,4,smaster2,aisciit01,drac-aiscii01,GPU,192.168.182.13,root,lanpl
 aiscii02,KH00,16,4,smaster2,aisciit02,aiscii02,GPU,192.168.182.14,root,lanplus
 aisc03,KH04,18,4,smaster2,aisct03,aisc03,GPU,192.168.183.16,admin,lanplus
 hpctransfer1,KH10,26,1,smaster2,hpctransfer1,hpctransfer1,HEADNODE,,,-
-,KH27,42,42,,,,,,,
 comp272,KH05,21,1,smaster2,compt272,comp272,CPU,192.168.177.173,root,unknown
 ondemand01,KH10,24,1,unassigned,ondemand01,ondemand01,HEADNODE,192.168.191.204,root,lanplus
 smaster,KH10,2,1,unassigned,smaster,smaster,HEADNODE,,,-
