@@ -1083,13 +1083,16 @@ server <- function(input, output, session) {
   })
 
   # Restore the active tab after the drawer renders.
-  observe({
-    node_data()
-    tab <- node_active_tab()
+  # Only fire when node_data() changes (new node opened), NOT when
+  # node_active_tab() changes — otherwise a feedback loop occurs:
+  # tab click → node_active_tab() → updateTabsetPanel → input$node_tabs
+  # → node_active_tab() → ... causing rapid flickering.
+  observeEvent(node_data(), {
+    tab <- isolate(node_active_tab())
     if (!is.null(tab) && nzchar(tab)) {
       shiny::updateTabsetPanel(session, "node_tabs", selected = tab)
     }
-  })
+  }, ignoreNULL = TRUE)
 
   output$sel_content <- renderUI({
     if (isTRUE(sel_loading())) {
@@ -1107,7 +1110,6 @@ server <- function(input, output, session) {
         div(class = "ksl-banner ksl-banner-bad", "Rejected invalid node name.")))
       return()
     }
-    current_node(node_name)
     sel_data(NULL)
     sel_loading(FALSE)
     showModal(modalDialog(
@@ -1123,6 +1125,11 @@ server <- function(input, output, session) {
       # Node not in snapshot — check if it's in the rack layout.
       slot <- find_node_rack_slot(data, node_name)
       if (!is.null(slot)) {
+        # Set current_node once, after all data is ready — avoids double
+        # trigger of observeEvent(current_node(), ...) which would re-render
+        # sol_console_ui twice and cause a visible flash.
+        current_node(node_name)
+        node_data(NULL)  # no snapshot data for this node
         showModal(modalDialog(
           title = node_name, size = "l", easyClose = TRUE,
           footer = modalButton("Close"),
@@ -1149,6 +1156,8 @@ server <- function(input, output, session) {
           )
         ))
       } else {
+        current_node(node_name)
+        node_data(NULL)
         showModal(modalDialog(title = node_name, size = "l", easyClose = TRUE,
           footer = modalButton("Close"),
           div(class = "ksl-banner ksl-banner-bad",
@@ -1158,12 +1167,15 @@ server <- function(input, output, session) {
       return()
     }
     nd <- data$nodes[[resolved_name]]
-    # Track the snapshot (Slurm) name: SEL collection and Slurm actions both
-    # validate against inventory, which is keyed by Slurm names.
-    current_node(resolved_name)
-    node_data(nd)  # set the reactiveVal — drawer renders once from this snapshot
-    node_data_hash(digest::digest(nd, algo = "xxhash64"))
-    sel_data(ksl_sel_from_node(nd))
+    # Set current_node and node_data in a single batch — use isolate to
+    # prevent intermediate re-renders.  The drawer renders once from this
+    # snapshot and stays stable until the user closes/reopens it.
+    isolate({
+      current_node(resolved_name)
+      node_data(nd)
+      node_data_hash(digest::digest(nd, algo = "xxhash64"))
+      sel_data(ksl_sel_from_node(nd))
+    })
     showModal(modalDialog(
       title = NULL, size = "l", easyClose = TRUE, footer = modalButton("Close"),
       uiOutput("node_drawer_live")
@@ -1421,20 +1433,27 @@ server <- function(input, output, session) {
     if (is.null(frame) || is.null(input$inventory_table_rows_selected)) return()
     node_name <- ksl_valid_node(frame$Node[input$inventory_table_rows_selected])
     if (is.null(node_name)) return()
-    current_node(node_name)
     sel_data(NULL)
     sel_loading(FALSE)
-    node_data(NULL)
     data <- view_data()
     if (!is.null(data) && !is.null(data$nodes[[node_name]])) {
       nd <- data$nodes[[node_name]]
-      node_data(nd)
-      node_data_hash(digest::digest(nd, algo = "xxhash64"))
-      sel_data(ksl_sel_from_node(nd))
+      # Batch all reactiveVal updates inside isolate to prevent intermediate
+      # re-renders that cause visible flickering.
+      isolate({
+        current_node(node_name)
+        node_data(nd)
+        node_data_hash(digest::digest(nd, algo = "xxhash64"))
+        sel_data(ksl_sel_from_node(nd))
+      })
       showModal(modalDialog(title = node_name, size = "l", easyClose = TRUE,
         footer = modalButton("Close"), uiOutput("node_drawer_live")))
     } else {
       slot <- find_node_rack_slot(data, node_name)
+      isolate({
+        current_node(node_name)
+        node_data(NULL)
+      })
       if (!is.null(slot)) {
         showModal(modalDialog(
           title = node_name, size = "l", easyClose = TRUE,
