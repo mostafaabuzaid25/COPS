@@ -417,7 +417,6 @@ comp317,KH24,1,1,smaster2,compt317,comp317,CPU,192.168.177.218,root,lanplus
 gpu073,KH25,17,2,smaster2,gput073,gpu073,GPU,192.168.180.82,root,lanplus
 gpu072,KH25,15,2,smaster2,gput072,gpu072,GPU,192.168.180.81,root,lanplus
 gpu075,KH25,11,2,smaster2,gput075,gpu075,GPU,,,-
-aiscii02,KH00,16,4,smaster2,aisciit02,aiscii02,GPU,192.168.182.14,root,lanplus
 aiscii04,KH02,16,4,smaster2,aisciit04,aiscii04,GPU,192.168.182.16,root,lanplus
 class10,KH17,20,2,,classt10,class10,GPU,192.168.180.210,root,lanplus
 cgpu005,KH16,25,2,smaster2,cgput005,cgpu005,GPU,192.168.181.28,root,lanplus
@@ -511,3 +510,4 @@ comp262,KH05,11,1,smaster2,compt262,comp262,CPU,192.168.177.163,root,lanplus
 comp251,KH06,36,1,smaster2,compt251,comp251,CPU,192.168.177.152,root,lanplus
 cradle3208,KH15,25,2,unassigned,cradle3208t,cradle3208,CPU,192.168.188.108,root,lanplus
 aiscii01,KH00,9,4,smaster2,aisciit01,drac-aiscii01,GPU,192.168.182.13,root,lanplus
+aiscii02,KH00,16,4,smaster2,aisciit02,aiscii02,GPU,192.168.182.14,root,lanplus
