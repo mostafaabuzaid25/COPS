@@ -1117,6 +1117,7 @@ ksl_tab_console <- function(node) {
   slurm <- node$slurm
   st <- if (is.null(slurm$state)) "unknown" else slurm$state
   allowed <- ksl_node_power_control_allowed(node)
+  is_head <- ksl_is_head_node(ksl_or_dash(node$hostname, ""))
 
   tagList(
     uiOutput("confirm_action_ui"),
@@ -1125,11 +1126,13 @@ ksl_tab_console <- function(node) {
     ksl_section("Slurm Maintenance",
       ksl_kv("Current Slurm state", ksl_pill(ksl_slurm_lookup(st), ksl_status_kind(st), color = ksl_slurm_color(st))),
       ksl_kv("Reason", ksl_or_dash(slurm$reason)),
-      textInput("drain_reason", "Drain reason", value = "maintenance", width = "300px"),
-      actionButton("maint_drain", "Drain node",
-                   class = "btn btn-sm btn-warning"),
-      actionButton("maint_resume", "Resume node",
-                   class = "btn btn-sm btn-success"),
+      if (!is_head) tagList(
+        textInput("drain_reason", "Drain reason", value = "maintenance", width = "300px"),
+        actionButton("maint_drain", "Drain node",
+                     class = "btn btn-sm btn-warning"),
+        actionButton("maint_resume", "Resume node",
+                     class = "btn btn-sm btn-success")
+      ) else p(class = "ksl-muted", "Head/infrastructure node — Slurm drain/resume not applicable"),
       uiOutput("maint_action_output")
     ),
 
@@ -1166,6 +1169,8 @@ ksl_tab_console <- function(node) {
 }
 
 ksl_node_power_control_allowed <- function(node) {
+  name <- ksl_or_dash(node$hostname, "")
+  if (ksl_is_head_node(name)) return(TRUE)
   st <- tolower(ksl_or_dash(node$slurm$state, ""))
   # Allow power control only when Slurm has intentionally taken the node
   # out of the scheduling pool; this is a hard safety rule.  The full Slurm
@@ -1179,6 +1184,7 @@ ksl_tab_power <- function(node) {
   allowed <- ksl_node_power_control_allowed(node)
   slurm <- node$slurm
   st <- if (is.null(slurm$state)) "unknown" else slurm$state
+  is_head <- ksl_is_head_node(ksl_or_dash(node$hostname, ""))
   tagList(
     ksl_section("IPMI Power State",
       ksl_kv("Power state", pw$text),
@@ -1203,10 +1209,12 @@ ksl_tab_power <- function(node) {
     ksl_section("Slurm Maintenance",
       ksl_kv("Current Slurm state", ksl_or_dash(st)),
       ksl_kv("Reason", ksl_or_dash(slurm$reason)),
-      actionButton("maint_drain", "Drain node",
-                   class = "btn btn-sm btn-warning"),
-      actionButton("maint_resume", "Resume node",
-                   class = "btn btn-sm btn-success")
+      if (!is_head) tagList(
+        actionButton("maint_drain", "Drain node",
+                     class = "btn btn-sm btn-warning"),
+        actionButton("maint_resume", "Resume node",
+                     class = "btn btn-sm btn-success")
+      ) else p(class = "ksl-muted", "Head/infrastructure node — Slurm drain/resume not applicable")
     )
   )
 }
