@@ -51,7 +51,7 @@
 
 ## Overview
 
-COPS is a production-grade operations dashboard for xCAT-managed and Slurm-based
+COPS is a production-grade operations dashboard for out-of-band managed and Slurm-based
 HPC data centers. It provides a single interface for:
 
 - **Physical rack visualization** with RU-level node placement
