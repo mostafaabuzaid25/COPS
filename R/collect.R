@@ -667,7 +667,9 @@ ksl_validate_powered_on_ssh <- function(servers, workers = 32L) {
   if (length(rows) == 0) return(list())
   workers <- max(1L, min(128L, as.integer(workers)))
   # base64 keeps the probe free of quoting hazards across the SSH hop.
-  probe_b64 <- jsonlite::base64_enc(charToRaw(KSL_SSH_PROBE))
+  # Ensure a single-line payload so it survives argv/ssh quoting without
+  # embedded newlines breaking the remote command or the local bash export.
+  probe_b64 <- gsub("\n", "", jsonlite::base64_enc(charToRaw(KSL_SSH_PROBE)), fixed = TRUE)
   # StrictHostKeyChecking=accept-new auto-enrols first-seen private-network
   # node keys but still rejects CHANGED keys for known hosts.  This is NOT
   # the same as =no, which disables all verification.  We pre-clean the
@@ -675,11 +677,13 @@ ksl_validate_powered_on_ssh <- function(servers, workers = 32L) {
   # SSH fanout, so reimaged nodes can be re-enroled without operator
   # intervention.  Doing it per-node inside the worker caused heavy file
   # lock contention and 4-5 minute sweeps.
+  # Write the per-node worker as a script in the temp dir to avoid shQuote
+  # nesting, which can leave unmatched quotes and break xargs.
   worker <- paste(
     "host=$1; target=$2;",
     "out=$(ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new",
-    "  \"$target\" \"printf '%s' '$KSL_SSH_PROBE_B64' | base64 -d | /bin/sh\" 2>&1); rc=$?;",
-    "printf '%s|%s|%s|%s|KSL_END\\n' \"$host\" \"$target\" \"$rc\" \"$(printf '%s' \"$out\" | base64 -w0)\" >\"$KSL_SSH_TMP/$host"
+    paste0("  \"$target\" \"printf '%s' '", probe_b64, "' | base64 -d | /bin/sh\" 2>&1); rc=$?;"),
+    "printf '%s|%s|%s|%s|KSL_END\\n' \"$host\" \"$target\" \"$rc\" \"$(printf '%s' \"$out\" | base64 -w0)\" >\"$KSL_SSH_TMP/$host\""
   )
 
   # Pre-clean known_hosts for all targets in one bash loop (faster than
@@ -689,12 +693,14 @@ ksl_validate_powered_on_ssh <- function(servers, workers = 32L) {
   pre_clean <- paste0("for KSL_T in ", paste(shQuote(targets), collapse = " "), "; do ssh-keygen -R \"$KSL_T\" >/dev/null 2>&1; done")
 
   cmd <- sprintf(paste(
-    "KSL_SSH_PROBE_B64=%s; export KSL_SSH_PROBE_B64;",
     "KSL_SSH_TMP=$(mktemp -d); trap 'rm -rf \"$KSL_SSH_TMP\"' EXIT; export KSL_SSH_TMP;",
     "%s;",
-    "cat <<'KSL_SSH_TARGETS' | xargs -r -P %d -n 2 sh -c %s _",
+    "cat > \"$KSL_SSH_TMP/probe.sh\" <<'WORKER_EOF'",
+    "%s",
+    "WORKER_EOF",
+    "cat <<'KSL_SSH_TARGETS' | xargs -r -P %d -n 2 sh \"$KSL_SSH_TMP/probe.sh\"",
     "%s", "KSL_SSH_TARGETS", "cat \"$KSL_SSH_TMP\"/*", sep = "\n"
-  ), shQuote(probe_b64), pre_clean, workers, shQuote(worker), paste(rows, collapse = "\n"))
+  ), pre_clean, worker, workers, paste(rows, collapse = "\n"))
   res <- exec_local_bash(cmd)
   found <- list()
   for (line in strsplit(res$stdout, "\n", fixed = TRUE)[[1]]) {
@@ -719,7 +725,7 @@ ksl_validate_powered_on_ssh <- function(servers, workers = 32L) {
 #' be able to SSH (or pdsh) to the target.
 ksl_try_inband_ssh <- function(target, head) {
   if (is.null(head) || !nzchar(head)) return(NULL)
-  probe_b64 <- jsonlite::base64_enc(charToRaw(KSL_SSH_PROBE))
+  probe_b64 <- gsub("\n", "", jsonlite::base64_enc(charToRaw(KSL_SSH_PROBE)), fixed = TRUE)
   inner <- sprintf("printf '%s' '%s' | base64 -d | /bin/sh", "%s", probe_b64)
   # Clear any stale key for the target on the head node, then SSH to it.
   head_cmd <- sprintf(
@@ -831,7 +837,7 @@ ksl_collect_ssh <- function(racks = NULL) {
         parts <- res$probe
         probe_status <- 0L
         if (is.null(parts)) {
-          probe_b64 <- jsonlite::base64_enc(charToRaw(KSL_SSH_PROBE))
+          probe_b64 <- gsub("\n", "", jsonlite::base64_enc(charToRaw(KSL_SSH_PROBE)), fixed = TRUE)
           probe_cmd <- sprintf(
             "ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new %s %s",
             shQuote(ssh_target),
