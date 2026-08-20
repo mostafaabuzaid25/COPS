@@ -18,9 +18,12 @@
 requireNamespace("ssh", quietly = TRUE)
 
 # Default private key search order.  We allow the caller to override.
+# id_rsa is the established hpcmgmt1 -> head/compute key.  Keep it first so
+# a newly-generated id_ed25519 (e.g. for kslpower) does not break Slurm/SSH
+# collection until it is also authorized on the cluster nodes.
 KSL_DEFAULT_SSH_KEYS <- c(
-  path.expand("~/.ssh/id_ed25519"),
   path.expand("~/.ssh/id_rsa"),
+  path.expand("~/.ssh/id_ed25519"),
   path.expand("~/.ssh/id_ecdsa")
 )
 
@@ -73,8 +76,29 @@ connect_remote <- function(host, user = "root", keyfile = NULL) {
   }
   spec <- ksl_ssh_hostspec(host, user)
   tryCatch({
-    ssh::ssh_connect(spec, keyfile = keyfile)
+    # The remote sshd sends a banner to stdout, and libssh prints host-key
+    # warnings to the message stream.  Neither can be quieted by the package
+    # itself, so we sink both streams and discard the chatter.  Errors are
+    # still caught by tryCatch because the exception object is raised
+    # regardless of output sinks.
+    out_con <- textConnection("out_capture", "w", local = TRUE)
+    msg_con <- textConnection("msg_capture", "w", local = TRUE)
+    sink(out_con, type = "output")
+    sink(msg_con, type = "message")
+    on.exit({
+      sink(type = "output"); sink(type = "message");
+      close(out_con); close(msg_con)
+    }, add = TRUE)
+    session <- ssh::ssh_connect(spec, keyfile = keyfile, verbose = FALSE)
+    on.exit()  # remove the sink cleanup since we are returning normally
+    sink(type = "output")
+    sink(type = "message")
+    close(out_con)
+    close(msg_con)
+    session
   }, error = function(e) {
+    tryCatch(sink(type = "output"), error = function(e) NULL)
+    tryCatch(sink(type = "message"), error = function(e) NULL)
     warning(sprintf("SSH connect to %s failed: %s", spec, conditionMessage(e)))
     NULL
   })
@@ -91,6 +115,53 @@ check_ssh <- connect_remote
 #'                 ssh package does not expose a per-command timeout, so
 #'                 commands should set their own internal timeouts)
 #' @return         list(status, stdout, stderr)
+KSL_SSH_BANNER_KEYWORDS <- c("Warning!", "This is a private system",
+                             "Unauthorized access", "By continuing",
+                             "Acceptable Use", "criminal prosecution",
+                             "disciplinary action")
+
+#' Strip SSH login banners from command output.  The banner is sent by the
+#' remote sshd before the command starts; it is not part of the command's
+#' stderr.  We remove the entire banner block so it does not pollute stdout.
+ksl_strip_ssh_banner <- function(text) {
+  if (is.null(text) || !nzchar(text)) return(text)
+  lines <- strsplit(text, "\n")[[1]]
+  n <- length(lines)
+  # A banner is a contiguous block whose first and last lines are repeated
+  # asterisks.  Content between those two lines that is either blank or
+  # contains the CWRU warning keywords is treated as banner.
+  skip <- rep(FALSE, n)
+  i <- 1
+  while (i <= n) {
+    line <- lines[i]
+    if (grepl("^\\*+$", trimws(line))) {
+      j <- i
+      banner_content <- character(0)
+      k <- i + 1
+      while (k <= n) {
+        if (grepl("^\\*+$", trimws(lines[k]))) {
+          j <- k
+          break
+        }
+        banner_content <- c(banner_content, lines[k])
+        k <- k + 1
+      }
+      # Validate that the block looks like a banner.
+      has_banner_text <- any(vapply(banner_content, function(ln) {
+        any(vapply(KSL_SSH_BANNER_KEYWORDS, function(kw) grepl(kw, ln, fixed = TRUE), logical(1)))
+      }, logical(1)))
+      all_blank <- all(vapply(banner_content, function(ln) !nzchar(trimws(ln)), logical(1)))
+      if (has_banner_text || all_blank) {
+        skip[i:j] <- TRUE
+        i <- j + 1
+        next
+      }
+    }
+    i <- i + 1
+  }
+  paste(lines[!skip], collapse = "\n")
+}
+
 exec_remote <- function(session, command, timeout = NULL) {
   if (is.null(session)) {
     return(list(status = 1, stdout = "", stderr = "no ssh session"))
@@ -99,7 +170,7 @@ exec_remote <- function(session, command, timeout = NULL) {
     out <- ssh::ssh_exec_internal(session, command = command, error = FALSE)
     list(
       status = as.integer(out$status),
-      stdout = if (length(out$stdout) > 0) rawToChar(out$stdout) else "",
+      stdout = if (length(out$stdout) > 0) ksl_strip_ssh_banner(rawToChar(out$stdout)) else "",
       stderr = if (length(out$stderr) > 0) rawToChar(out$stderr) else ""
     )
   }, error = function(e) {

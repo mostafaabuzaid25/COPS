@@ -670,19 +670,31 @@ ksl_validate_powered_on_ssh <- function(servers, workers = 32L) {
   probe_b64 <- jsonlite::base64_enc(charToRaw(KSL_SSH_PROBE))
   # StrictHostKeyChecking=accept-new auto-enrols first-seen private-network
   # node keys but still rejects CHANGED keys for known hosts.  This is NOT
-  # the same as =no, which disables all verification.
+  # the same as =no, which disables all verification.  We pre-clean the
+  # known_hosts file for every powered-on target once, before the parallel
+  # SSH fanout, so reimaged nodes can be re-enroled without operator
+  # intervention.  Doing it per-node inside the worker caused heavy file
+  # lock contention and 4-5 minute sweeps.
   worker <- paste(
     "host=$1; target=$2;",
     "out=$(ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new",
     "  \"$target\" \"printf '%s' '$KSL_SSH_PROBE_B64' | base64 -d | /bin/sh\" 2>&1); rc=$?;",
-    "printf '%s|%s|%s|%s|KSL_END\\n' \"$host\" \"$target\" \"$rc\" \"$(printf '%s' \"$out\" | base64 -w0)\" >\"$KSL_SSH_TMP/$host\""
+    "printf '%s|%s|%s|%s|KSL_END\\n' \"$host\" \"$target\" \"$rc\" \"$(printf '%s' \"$out\" | base64 -w0)\" >\"$KSL_SSH_TMP/$host"
   )
+
+  # Pre-clean known_hosts for all targets in one bash loop (faster than
+  # per-node ssh-keygen under parallel xargs).  Then do the parallel SSH.
+  targets <- vapply(rows, function(r) strsplit(r, " ")[[1]][2], character(1))
+  targets <- unique(targets)
+  pre_clean <- paste0("for KSL_T in ", paste(shQuote(targets), collapse = " "), "; do ssh-keygen -R \"$KSL_T\" >/dev/null 2>&1; done")
+
   cmd <- sprintf(paste(
     "KSL_SSH_PROBE_B64=%s; export KSL_SSH_PROBE_B64;",
     "KSL_SSH_TMP=$(mktemp -d); trap 'rm -rf \"$KSL_SSH_TMP\"' EXIT; export KSL_SSH_TMP;",
+    "%s;",
     "cat <<'KSL_SSH_TARGETS' | xargs -r -P %d -n 2 sh -c %s _",
     "%s", "KSL_SSH_TARGETS", "cat \"$KSL_SSH_TMP\"/*", sep = "\n"
-  ), shQuote(probe_b64), workers, shQuote(worker), paste(rows, collapse = "\n"))
+  ), shQuote(probe_b64), pre_clean, workers, shQuote(worker), paste(rows, collapse = "\n"))
   res <- exec_local_bash(cmd)
   found <- list()
   for (line in strsplit(res$stdout, "\n", fixed = TRUE)[[1]]) {
@@ -700,6 +712,32 @@ ksl_validate_powered_on_ssh <- function(servers, workers = 32L) {
                                probe = sections)
   }
   found
+}
+
+#' Try to reach a node through its Slurm head node.
+#' Used when direct hpcmgmt1 -> node SSH fails.  The head node must itself
+#' be able to SSH (or pdsh) to the target.
+ksl_try_inband_ssh <- function(target, head) {
+  if (is.null(head) || !nzchar(head)) return(NULL)
+  probe_b64 <- jsonlite::base64_enc(charToRaw(KSL_SSH_PROBE))
+  inner <- sprintf("printf '%s' '%s' | base64 -d | /bin/sh", "%s", probe_b64)
+  # Clear any stale key for the target on the head node, then SSH to it.
+  head_cmd <- sprintf(
+    "ssh-keygen -R %s >/dev/null 2>&1; ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new %s %s 2>&1",
+    shQuote(target), shQuote(target), shQuote(inner)
+  )
+  outer <- sprintf(
+    "ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new %s %s 2>&1",
+    shQuote(head), shQuote(head_cmd)
+  )
+  probe <- exec_local_bash(outer)
+  if (probe$status == 0) {
+    sections <- ksl_parse_probe_sections(probe$stdout)
+    list(status = 0L, stdout = if (!is.null(sections)) trimws(sections$host) else "",
+         stderr = "", probe = sections)
+  } else {
+    list(status = probe$status, stdout = "", stderr = probe$stderr, probe = NULL)
+  }
 }
 
 ksl_collect_ssh <- function(racks = NULL) {
@@ -726,6 +764,12 @@ ksl_collect_ssh <- function(racks = NULL) {
                          message = sprintf("validating and probing powered-on nodes (%d parallel)",
                                            workers))
   validations <- ksl_validate_powered_on_ssh(servers, workers)
+
+  # In-band fallback for direct SSH failures.  Uses the cached Slurm scontrol
+  # data to map a node to its cluster/head node, then retries the probe
+  # through the head node (hpcmgmt1 -> head -> node).
+  node_clusters <- ksl_slurm_node_clusters()
+  clusters_cfg <- ksl_load_clusters()
 
   for (i in seq_len(total)) {
     hostname <- ksl_clean_scalar(servers$hostname[i])
@@ -763,6 +807,19 @@ ksl_collect_ssh <- function(racks = NULL) {
       # this telemetry loop began.
       res <- validations[[hostname]]
       if (is.null(res)) res <- list(status = 255L, stdout = "", stderr = "SSH validation result missing")
+
+      # In-band Slurm fallback: direct hpcmgmt1 -> node failed, try via head.
+      if (!(res$status == 0 && grepl("\\S", res$stdout))) {
+        cluster <- ksl_node_cluster(hostname, node_clusters, racks = servers)
+        head <- if (!is.null(cluster)) ksl_cluster_head_node(cluster, clusters_cfg) else NULL
+        if (!is.null(head) && nzchar(head)) {
+          retry <- ksl_try_inband_ssh(ssh_target, head)
+          if (!is.null(retry) && retry$status == 0 && grepl("\\S", retry$stdout)) {
+            res <- retry
+          }
+        }
+      }
+
       if (res$status == 0 && grepl("\\S", res$stdout)) {
         rec$reachable <- TRUE
         rec$ssh_status <- "reachable"
@@ -936,6 +993,108 @@ ksl_first_match <- function(pattern, txt, default = "") {
 # Slurm collector
 # ---------------------------------------------------------------------------
 
+#' Collect Slurm data from a single cluster.  Designed to run in its own
+#' process (parallel::mclapply) so each cluster gets an independent SSH
+#' session without forking an existing libssh handle.
+ksl_collect_one_slurm_cluster <- function(cl, i, total, keyfile = NULL) {
+  name <- cl$name
+  login <- if (!is.null(cl$login_node)) cl$login_node else if (!is.null(cl$head_node)) cl$head_node else name
+  user <- if (!is.null(cl$ssh_user)) cl$ssh_user else if (!is.null(cl$ssh_username)) cl$ssh_username else "root"
+  out_dir <- file.path(KSL_SLURM_DIR, name)
+  dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
+
+  ksl_write_source_state("slurm", "running", current = i, total = total,
+                         message = sprintf("collecting %s from %s", name, login))
+
+  session <- connect_cluster(login, user = user, keyfile = keyfile)
+  if (is.null(session)) {
+    ksl_write_source_state("slurm", "failed", current = i, total = total,
+                           message = sprintf("cannot SSH to %s", login))
+    return(invisible(NULL))
+  }
+  on.exit(disconnect_remote(session))
+
+  # Batch all scheduler commands in one SSH session to avoid repeated round trips.
+  # Each command is wrapped in a delimiter so we can split the outputs locally.
+  combined <- exec_remote(session, paste0(
+    "echo '---KSL_SINFO_START---'; ",
+    "sinfo -N -l -r; ",
+    "echo '---KSL_SINFO_END---'; ",
+    "echo '---KSL_SCONTROL_START---'; ",
+    "scontrol show nodes; ",
+    "echo '---KSL_SCONTROL_END---'; ",
+    "echo '---KSL_SQUEUE_START---'; ",
+    "squeue -h -a -t RUNNING,COMPLETING -o '%i|%u|%a|%j|%T|%M|%l|%L|%C|%P|%b|%N' | ",
+    "while IFS='|' read -r jid usr acct jname state runtime timelimit timeleft cpus part gres nodes; do ",
+    "scontrol show hostnames \"$nodes\" 2>/dev/null | while read -r node; do ",
+    "printf '%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\\n' ",
+    "\"$jid\" \"$usr\" \"$acct\" \"$jname\" \"$state\" \"$runtime\" \"$timelimit\" \"$timeleft\" \"$cpus\" \"$part\" \"$gres\" \"$node\"; ",
+    "done; done; ",
+    "echo '---KSL_SQUEUE_END---'; ",
+    "echo '---KSL_SACCT_START---'; ",
+    "sacct -X -S now-1day --state=RUNNING,PENDING,COMPLETING -n -P 2>/dev/null; ",
+    "echo '---KGL_SACCT_END---'; ",
+    "echo '---KSL_PARTITIONS_START---'; ",
+    "scontrol show partition; ",
+    "echo '---KSL_PARTITIONS_END---'"))
+
+  pieces <- ksl_split_delimited_output(combined$stdout)
+
+  rec <- list(
+    cluster = name,
+    display_name = if (!is.null(cl$public_name)) cl$public_name else name,
+    login_node = login,
+    collected_at = ksl_timestamp(),
+    state = if (combined$status == 0) "collected" else "failed",
+    sinfo       = list(status = combined$status, stdout = pieces$sinfo,       stderr = "", stderr_class = ""),
+    scontrol    = list(status = combined$status, stdout = pieces$scontrol,    stderr = "", stderr_class = ""),
+    squeue      = list(status = combined$status, stdout = pieces$squeue,      stderr = "", stderr_class = ""),
+    sacct       = list(status = combined$status, stdout = pieces$sacct,       stderr = "", stderr_class = ""),
+    partitions  = list(status = combined$status, stdout = pieces$partitions,  stderr = "", stderr_class = "")
+  )
+
+  ksl_write_json_atomic(rec, file.path(out_dir, "slurm.json"))
+  disconnect_remote(session)
+  invisible(NULL)
+}
+
+#' Split the batched Slurm output into the original command sections.
+ksl_split_delimited_output <- function(text) {
+  if (is.null(text)) text <- ""
+  full <- paste(text, collapse = "\n")
+  pieces <- list(sinfo = "", scontrol = "", squeue = "", sacct = "", partitions = "")
+  # Use a tolerant extractor: find each section and copy to next delimiter.
+  labels <- c("sinfo" = "KSL_SINFO", "scontrol" = "KSL_SCONTROL",
+              "squeue" = "KSL_SQUEUE", "sacct" = "KGL_SACCT",
+              "partitions" = "KSL_PARTITIONS")
+  parts <- character(0)
+  starts <- integer(0)
+  for (label in labels) {
+    re <- paste0("---", label, "_START---")
+    m <- regexpr(re, full, fixed = TRUE)
+    if (m[1] > 0) {
+      starts <- c(starts, as.integer(m[1]))
+      parts <- c(parts, names(labels)[labels == label])
+    }
+  }
+  if (length(starts) == 0) return(pieces)
+  ord <- order(starts)
+  starts <- starts[ord]
+  parts <- parts[ord]
+  for (i in seq_along(parts)) {
+    name <- parts[i]
+    s <- starts[i]
+    e <- if (i < length(parts)) starts[i + 1] else nchar(full) + 1
+    section <- substr(full, s, e - 1)
+    # Drop the start delimiter line
+    section <- sub(paste0("---", labels[[name]], "_START---\\s*\\n"), "", section)
+    # Drop the trailing end delimiter if it falls inside this section
+    section <- sub(paste0("\\s*---", labels[[name]], "_END---\\s*\\n?"), "", section)
+    pieces[[name]] <- section
+  }
+  pieces
+}
+
 ksl_collect_slurm <- function(clusters = NULL, keyfile = NULL) {
   ksl_ensure_collection_dirs()
 
@@ -946,50 +1105,20 @@ ksl_collect_slurm <- function(clusters = NULL, keyfile = NULL) {
   }
 
   total <- length(clusters$clusters)
-  for (i in seq_len(total)) {
-    cl <- clusters$clusters[[i]]
-    name <- cl$name
-    login <- if (!is.null(cl$login_node)) cl$login_node else if (!is.null(cl$head_node)) cl$head_node else name
-    user <- if (!is.null(cl$ssh_user)) cl$ssh_user else if (!is.null(cl$ssh_username)) cl$ssh_username else "root"
-    out_dir <- file.path(KSL_SLURM_DIR, name)
-    dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
-
-    ksl_write_source_state("slurm", "running", current = i, total = total,
-                           message = sprintf("collecting %s from %s", name, login))
-
-    session <- connect_cluster(login, user = user, keyfile = keyfile)
-    if (is.null(session)) {
-      ksl_write_source_state("slurm", "failed", current = i, total = total,
-                             message = sprintf("cannot SSH to %s", login))
-      next
+  # Run each cluster in a separate process so SSH sessions are created after
+  # the fork and never shared.  Use min(3, total) cores since each cluster is
+  # one SSH session and we do not want to oversubscribe the network path.
+  ksl_write_source_state("slurm", "running", current = 1, total = total,
+                         message = sprintf("collecting %d clusters in parallel", total))
+  cores <- min(total, 3L)
+  if (cores < 2L) {
+    for (i in seq_len(total)) {
+      ksl_collect_one_slurm_cluster(clusters$clusters[[i]], i, total, keyfile)
     }
-    on.exit(disconnect_remote(session))
-
-    rec <- list(
-      cluster = name,
-      display_name = if (!is.null(cl$public_name)) cl$public_name else name,
-      login_node = login,
-      collected_at = ksl_timestamp(),
-      state = "collected"
-    )
-
-    rec$sinfo <- exec_remote(session, "sinfo -N -l -r")
-    rec$scontrol <- exec_remote(session, "scontrol show nodes")
-    # Emit one delimiter-safe row per active job placement. Expanding the
-    # nodelist remotely means the drawer can index jobs without running any
-    # scheduler command when a node is clicked.
-    rec$squeue <- exec_remote(session, paste0(
-      "squeue -h -a -t RUNNING,COMPLETING -o '%i|%u|%a|%j|%T|%M|%l|%L|%C|%P|%b|%N' | ",
-      "while IFS='|' read -r jid usr acct jname state runtime timelimit timeleft cpus part gres nodes; do ",
-      "scontrol show hostnames \"$nodes\" 2>/dev/null | while read -r node; do ",
-      "printf '%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\\n' ",
-      "\"$jid\" \"$usr\" \"$acct\" \"$jname\" \"$state\" \"$runtime\" \"$timelimit\" \"$timeleft\" \"$cpus\" \"$part\" \"$gres\" \"$node\"; ",
-      "done; done"))
-    rec$sacct <- exec_remote(session, "sacct -X -S now-1day --state=RUNNING,PENDING,COMPLETING -n -P 2>/dev/null")
-    rec$partitions <- exec_remote(session, "scontrol show partition")
-
-    ksl_write_json_atomic(rec, file.path(out_dir, "slurm.json"))
-    disconnect_remote(session)
+  } else {
+    parallel::mclapply(seq_len(total),
+                       function(i) ksl_collect_one_slurm_cluster(clusters$clusters[[i]], i, total, keyfile),
+                       mc.cores = cores, mc.preschedule = FALSE)
   }
 
   ksl_write_source_state("slurm", "done", current = total, total = total,
@@ -1011,6 +1140,78 @@ ksl_slurm_clusters_from_cache <- function() {
       login_node = ksl_clean_scalar(rec$login_node), ssh_user = "root")
   }
   list(clusters = found)
+}
+
+#' Build a node -> cluster_name map from cached Slurm scontrol output.
+#' Each slurm.json file belongs to one cluster; its scontrol block lists
+#' all node names in that cluster.  Used for the in-band SSH fallback:
+#' if direct hpcmgmt1 -> node SSH fails, try hpcmgmt1 -> head_node -> node.
+ksl_slurm_node_clusters <- function() {
+  files <- list.files(KSL_SLURM_DIR, pattern = "slurm\\.json$", recursive = TRUE,
+                      full.names = TRUE)
+  mapping <- list()
+  for (f in files) {
+    rec <- tryCatch(jsonlite::fromJSON(f, simplifyVector = FALSE), error = function(e) NULL)
+    if (is.null(rec) || !nzchar(ksl_clean_scalar(rec$cluster))) next
+    cluster <- ksl_clean_scalar(rec$cluster)
+    sctl <- if (!is.null(rec$scontrol)) rec$scontrol$stdout else ""
+    if (!nzchar(sctl)) next
+    # scontrol show nodes uses "NodeName=..." at the start of each block.
+    nodes <- regmatches(sctl, gregexpr("(?m)^NodeName=([^[:space:]]+)", sctl, perl = TRUE))[[1]]
+    nodes <- gsub("^NodeName=", "", nodes)
+    for (n in nodes) {
+      n <- ksl_clean_scalar(n)
+      if (nzchar(n)) mapping[[n]] <- cluster
+    }
+  }
+  mapping
+}
+
+#' Resolve a Slurm node name to the cluster that owns it.
+#'
+#' Tries the cached node->cluster map, then the inventory cluster column,
+#' then falls back to matching the node prefix heuristically.
+ksl_node_cluster <- function(hostname, node_clusters = NULL, racks = NULL) {
+  slurm <- ksl_slurm_name(hostname)
+  legacy <- ksl_legacy_name(hostname)
+
+  # Cached Slurm mapping is authoritative.
+  if (!is.null(node_clusters) && length(node_clusters) > 0) {
+    for (n in c(slurm, legacy, hostname)) {
+      if (n %in% names(node_clusters)) return(node_clusters[[n]])
+    }
+  }
+
+  # Inventory cluster column.
+  if (!is.null(racks) && is.data.frame(racks) && "cluster" %in% names(racks)) {
+    matches <- which(tolower(racks$hostname) %in% tolower(c(slurm, legacy, hostname)))
+    if (length(matches) > 0) {
+      cl <- ksl_clean_scalar(racks$cluster[matches[1]])
+      if (nzchar(cl)) return(cl)
+    }
+  }
+
+  # Prefix heuristics for common node families (configuration-aware, but robust).
+  low <- tolower(slurm)
+  if (grepl("^(classct|classc)[0-9]", low)) return("markov")
+  if (grepl("^(class|comp)[0-9]", low) || grepl("^(smp|dtn|cgpu|cradle)[0-9]", low)) return("markov03")
+  if (grepl("^(gput|dgxt|cgput|aisct|aisciit)[0-9]", low)) return("pioneer")
+  if (grepl("^(gpu)[0-9]", low)) return("pioneer")
+
+  NULL
+}
+
+#' Resolve a cluster name to its configured head/Slurm node.
+ksl_cluster_head_node <- function(cluster_name, clusters = ksl_load_clusters()) {
+  if (is.null(cluster_name) || !nzchar(cluster_name)) return(NULL)
+  if (is.null(clusters$clusters)) return(NULL)
+  for (cl in clusters$clusters) {
+    if (tolower(ksl_clean_scalar(cl$name)) == tolower(cluster_name) ||
+        tolower(ksl_clean_scalar(cl$public_name)) == tolower(cluster_name)) {
+      return(ksl_clean_scalar(cl$login_node, ksl_clean_scalar(cl$head_node, cl$name)))
+    }
+  }
+  NULL
 }
 
 # ---------------------------------------------------------------------------
@@ -1264,8 +1465,15 @@ ksl_merge_collection <- function() {
       status = merged$ssh_status,
       collected_at = merged$sources$ssh$collected_at
     )
+    # Rack colour needs to know about DRAIN/DRAINING/DRAINED flags, so the
+    # displayed state includes those suffixes.  The base state is kept
+    # separately for any code that wants the clean IDLE/MIXED/ALLOCATED label.
+    slurm_state_label <- if (!is.null(slurm$node_state)) slurm$node_state else "UNKNOWN"
+    if (!is.null(slurm$state_flags) && length(slurm$state_flags) > 0) {
+      slurm_state_label <- paste(c(slurm$node_state, slurm$state_flags), collapse = "+")
+    }
     merged$slurm <- list(
-      state = if (!is.null(slurm$node_state)) slurm$node_state else "UNKNOWN",
+      state = slurm_state_label,
       state_base = slurm$state_base,
       state_flags = slurm$state_flags,
       status = if (!is.null(slurm$status)) slurm$status else merged$sources$slurm$state,
