@@ -13,7 +13,7 @@
 ## 1. Project Overview
 
 A production-quality, global UECH/RCCI HPC operations dashboard for an
-xCAT-managed data center with multiple Slurm clusters.
+out-of-band managed data center with multiple Slurm clusters.
 
 ### Architecture
 
