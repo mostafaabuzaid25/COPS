@@ -293,7 +293,7 @@ ksl_pdf_draw_rack <- function(rack, x, y, w, h, nodes, mode) {
       mv <- if (!is.null(node) && is.list(node$modes) && mode %in% names(node$modes))
         node$modes[[mode]] else NULL
       look <- if (!is.null(mv)) tryCatch(
-        ksl_slot_appearance(mv, mode), error = function(e) NULL) else NULL
+        ksl_slot_appearance(mv, mode, node), error = function(e) NULL) else NULL
 
       if (!is.null(look)) {
         fill <- look$colour
@@ -574,7 +574,7 @@ ksl_pdf_bw_draw_rack <- function(rack, x, y, w, h, nodes, mode) {
       mv <- if (!is.null(node) && is.list(node$modes) && mode %in% names(node$modes))
         node$modes[[mode]] else NULL
       look <- if (!is.null(mv)) tryCatch(
-        ksl_slot_appearance(mv, mode), error = function(e) NULL) else NULL
+        ksl_slot_appearance(mv, mode, node), error = function(e) NULL) else NULL
 
       state_text <- if (!is.null(look) && !is.null(look$text)) look$text else "NO DATA"
 
