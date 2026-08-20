@@ -122,6 +122,34 @@ KSL_SLURM_COLOURS <- c(
   UNKNOWN = "#7F8C8D"
 )
 
+#' Resolve a compound Slurm state label to the single state that should drive
+#' colour and short text.  DOWN and FAIL/FAILING take precedence, then drain,
+#' then RESERVE/PLANNED, then the base.  This means MIXED+DRAIN -> DRAIN and
+#' DOWN+DRAIN -> DOWN, so the visible label is one state, not base+flag.
+ksl_slurm_lookup <- function(label) {
+  if (is.null(label) || !nzchar(as.character(label))) return("UNKNOWN")
+  upper <- toupper(as.character(label))
+  if (grepl("DOWN", upper)) return("DOWN")
+  if (grepl("FAILING", upper)) return("FAILING")
+  if (grepl("FAIL", upper)) return("FAIL")
+  if (grepl("DRAINING", upper)) return("DRAINING")
+  if (grepl("DRAINED", upper)) return("DRAINED")
+  if (grepl("DRAIN", upper)) return("DRAIN")
+  if (grepl("PLANNED", upper)) return("MIXED-")
+  if (grepl("RESERVED", upper)) return("RESERVED")
+  if (grepl("^MIXED-", upper)) return("MIXED-")
+  base <- toupper(gsub("[+*].*$", "", label))
+  if (nzchar(base) && base %in% names(KSL_SLURM_COLOURS)) return(base)
+  flag <- toupper(gsub("[+*].*$", "", gsub("^[^+]*\\+", "", label)))
+  if (nzchar(flag) && flag %in% names(KSL_SLURM_COLOURS)) return(flag)
+  "UNKNOWN"
+}
+
+#' Colour for a compound Slurm state (global palette used by rack and node UI).
+ksl_slurm_color <- function(label) {
+  KSL_SLURM_COLOURS[[ksl_slurm_lookup(label)]]
+}
+
 #' Health state colours (rule 16). Again, always paired with text.
 KSL_HEALTH_COLOURS <- c(
   HEALTHY = "#2ECC71", WARNING = "#F39C12", CRITICAL = "#E74C3C",
@@ -175,28 +203,11 @@ ksl_slot_appearance <- function(mode_value, mode) {
   }
 
   if (identical(mode, "slurm")) {
-    # Keep the full state symbol (e.g. MIXED-, DRAIN*) for the label text, but
-    # look up the colour by the base state so all variants share one colour.
-    # A +DRAIN/DRAINED/DRAINING flag should colour the slot as maintenance even
-    # when the base is IDLE or DOWN, so operators can see it at a glance.
-    # MIXED- (planned) is a distinct base; do not collapse it into MIXED.
-    base <- if (grepl("^MIXED-", toupper(label))) "MIXED-" else gsub("[+*].*$", "", label)
-    flag <- toupper(gsub("[+*].*$", "", gsub("^[^+]*\\+", "", label)))
-    if (!nzchar(flag)) flag <- base
-    colour <- KSL_SLURM_COLOURS[["UNKNOWN"]]
-    lookup <- if (grepl("DRAIN|DRAINED|DRAINING", toupper(label))) {
-      # Find the specific drain variant present in the full label.
-      if (grepl("DRAINING", toupper(label))) "DRAINING"
-      else if (grepl("DRAINED", toupper(label))) "DRAINED"
-      else "DRAIN"
-    } else if (nzchar(base) && (base %in% names(KSL_SLURM_COLOURS))) {
-      base
-    } else if (nzchar(flag) && (flag %in% names(KSL_SLURM_COLOURS))) {
-      flag
-    } else NULL
-    if (!is.null(lookup)) colour <- KSL_SLURM_COLOURS[[lookup]]
-    return(list(colour = colour, text = if (nzchar(label)) label else "UNKNOWN",
-                unavailable = FALSE))
+    # Show one state, not base+flag.  The effective state (DOWN, DRAIN, etc.)
+    # drives both the colour and the text, so MIXED+DRAIN renders as DRAIN.
+    lookup <- ksl_slurm_lookup(label)
+    colour <- ksl_slurm_color(label)
+    return(list(colour = colour, text = lookup, unavailable = FALSE))
   }
   if (identical(mode, "health")) {
     colour <- KSL_HEALTH_COLOURS[["UNKNOWN"]]
@@ -388,7 +399,7 @@ ksl_render_slot <- function(slot, nodes, mode, rack_name = "") {
       div(class = "ksl-slot-name", device_name),
       div(class = "ksl-slot-value",
           span(class = "ksl-slot-badge ksl-slot-state",
-               style = sprintf("color:%s;background:#1a1d24;border-color:%s;max-width:100%%;overflow:hidden;text-overflow:ellipsis;", look$colour, look$colour),
+               style = sprintf("color:#fff;background:%s;border-color:%s;max-width:100%%;overflow:hidden;text-overflow:ellipsis;", look$colour, look$colour),
                look$text)),
       if (nzchar(subtitle)) div(class = "ksl-slot-sub", subtitle) else NULL,
       cluster_badge
