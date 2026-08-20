@@ -804,18 +804,17 @@ ksl_sol_session_name <- function(node) {
   paste0("ksl-sol-", node)
 }
 
-#' Build the remote shell command that runs ipmitool sol on the OOB node.
+#' Build the local bash command that runs ipmitool sol on hpcmgmt1.
 #'
 #' For `op = "activate"` the command first deactivates any existing SOL session
 #' on the BMC, sleeps briefly, then activates.  This makes the Connect button
 #' idempotent: pressing it when SOL is already active does not error with
 #' "SOL payload already active" — it cleanly re-establishes the session.
 #'
-#' The returned string is a raw bash command.  Callers MUST pass it through
-#' `shQuote(cmd, type = "sh")` before sending it to `ssh host bash -c <cmd>`.
-#' Without shQuote, SSH joins arguments with spaces and the remote shell
-#' word-splits `$(python3 ...)` and embedded quotes, causing the password to
-#' never load.
+#' The returned string is a raw bash script body.  The Python one-liner that
+#' reads the root-only credential file is already `shQuote()`d so the shell
+#' parses it as a single argument.  The password is exported for `ipmitool -E`
+#' and never appears on a command line.
 ksl_sol_remote_command <- function(node, op = "activate") {
   cfg <- ksl_load_clusters()
   bmc_key <- ksl_legacy_name(node)
@@ -831,17 +830,24 @@ ksl_sol_remote_command <- function(node, op = "activate") {
     ""
   }
 
+  profile_py <- paste0(
+    "import json,base64; c=json.load(open('", creds_file, "')); ",
+    "want=(c.get('node_credentials') or {}).get('", bmc_key, "'); ",
+    "p=next((x for x in (c.get('profiles') or []) if x.get('id')==want),{}); ",
+    "u=str(p.get('username',c.get('username','root'))); pw=str(p.get('password',c.get('password',''))); ",
+    "print(base64.b64encode(u.encode()).decode()+'|'+base64.b64encode(pw.encode()).decode())"
+  )
   paste0(
-    "IPMI_PASSWORD=$(python3 -c \"import json;print(json.load(open('%s'))['password'])\"); ",
-    "export IPMI_PASSWORD; ",
-    "USER=$(python3 -c \"import json;print(json.load(open('%s'))['username'])\"); ",
+    "PROFILE=$(python3 -c ", shQuote(profile_py), "); ",
+    "USER=$(printf '%%s' \"${PROFILE%%%%|*}\" | base64 -d); ",
+    "IPMI_PASSWORD=$(printf '%%s' \"${PROFILE#*|}\" | base64 -d); export IPMI_PASSWORD; ",
     "[ -z \"$USER\" ] && USER=root; ",
     "BMC=$(grep \"^%s:\" %s | cut -d: -f2); ",
     "[ -z \"$BMC\" ] && { echo \"BMC not found for %s\" >&2; exit 1; }; ",
     prefix,
     "/usr/bin/ipmitool -I lanplus -H \"$BMC\" -U \"$USER\" -E -N 10 -R 2 sol %s"
   ) -> script
-  sprintf(script, creds_file, creds_file, bmc_key, bmc_map, bmc_key, op)
+  sprintf(script, bmc_key, bmc_map, bmc_key, op)
 }
 
 #' Start (or reattach to) a SOL tmux session for `node`.
@@ -886,11 +892,15 @@ ksl_sol_start <- function(node, token = NULL) {
     return(list(ok = FALSE, error = paste(res, collapse = " "),
                 exit_code = status, session = session))
   }
-  # Confirm the tmux session exists before reporting success.
+  # Give ipmitool a moment to negotiate the SOL session.  If it exits
+  # immediately (bad BMC, credentials, or network) the tmux session will be
+  # gone; failing fast here avoids opening a dead pop-up window.
+  Sys.sleep(1)
   has <- system2("tmux", c("has-session", "-t", session),
                  stdout = FALSE, stderr = FALSE, wait = TRUE)
   if (!identical(as.integer(has), 0L)) {
-    return(list(ok = FALSE, error = "tmux session did not start", session = session))
+    return(list(ok = FALSE, error = "SOL session exited immediately (BMC/credential/network error)",
+                session = session))
   }
   list(ok = TRUE, session = session, node = node, output = "SOL session started")
 }
@@ -911,9 +921,20 @@ ksl_sol_stop <- function(node, token = NULL) {
   # Explicitly deactivate the BMC SOL session locally on hpcmgmt1.
   if (!is.null(node)) {
     local_cmd <- ksl_sol_remote_command(node, "deactivate")
-    suppressWarnings(system2("bash", c("-c", local_cmd),
-                             stdout = FALSE, stderr = FALSE,
-                             wait = FALSE, timeout = 15))
+    # Synchronous, bounded deactivation.  "SOL payload already de-activated"
+    # is a benign, expected condition that must not be reported as a failure.
+    deac <- tryCatch(
+      system2("bash", c("-c", local_cmd),
+              stdout = TRUE, stderr = TRUE, wait = TRUE, timeout = 30),
+      error = function(e) as.character(e$message)
+    )
+    status <- attr(deac, "status")
+    out <- paste(deac, collapse = "\n")
+    benign <- grepl("already de-activ", out, ignore.case = TRUE) ||
+              grepl("already deactive", out, ignore.case = TRUE)
+    if (!is.null(status) && !identical(as.integer(status), 0L) && !benign) {
+      stop(sprintf("SOL deactivation failed (exit %s): %s", status, out))
+    }
   }
   list(ok = TRUE, session = session, output = "SOL session stopped")
 }
