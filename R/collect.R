@@ -635,6 +635,7 @@ ksl_classify_ssh_error <- function(status, err) {
 # reachability and every telemetry section are collected in one round trip.
 # Kept as a static constant: never interpolate untrusted input into it.
 KSL_SSH_PROBE <- paste(
+  'export PATH=/usr/local/bin:/usr/bin:/usr/local/sbin:/usr/sbin:/bin:/sbin; export HOME=${HOME:-/root}',
   'printf "__KSL_HOST__\\n"; hostname 2>/dev/null',
   'printf "__KSL_OS__\\n"; cat /etc/os-release 2>/dev/null; uptime 2>/dev/null',
   'printf "__KSL_HW__\\n"; nproc 2>/dev/null; printf "%s\\n" "---"; free -m 2>/dev/null; printf "%s\\n" "---"; cat /proc/loadavg 2>/dev/null',
@@ -655,70 +656,71 @@ KSL_SSH_PROBE <- paste(
 #'
 #' @return named list per host: list(target, status, stdout, stderr, probe)
 ksl_validate_powered_on_ssh <- function(servers, workers = 32L) {
-  rows <- character(0)
+  rows <- list()
   for (i in seq_len(nrow(servers))) {
     host <- ksl_clean_scalar(servers$hostname[i])
     ipmi <- ksl_ipmi_for_node(host)
     if (is.null(ipmi) || !identical(ipmi$power, "on")) next
     target <- if ("high_bw" %in% names(servers)) ksl_clean_scalar(servers$high_bw[i]) else ""
     if (!nzchar(target)) target <- host
-    rows <- c(rows, paste(host, target))
+    rows[[length(rows) + 1]] <- list(host = host, target = target)
   }
   if (length(rows) == 0) return(list())
   workers <- max(1L, min(128L, as.integer(workers)))
+
   # base64 keeps the probe free of quoting hazards across the SSH hop.
-  # Ensure a single-line payload so it survives argv/ssh quoting without
-  # embedded newlines breaking the remote command or the local bash export.
   probe_b64 <- gsub("\n", "", jsonlite::base64_enc(charToRaw(KSL_SSH_PROBE)), fixed = TRUE)
-  # StrictHostKeyChecking=accept-new auto-enrols first-seen private-network
-  # node keys but still rejects CHANGED keys for known hosts.  This is NOT
-  # the same as =no, which disables all verification.  We pre-clean the
-  # known_hosts file for every powered-on target once, before the parallel
-  # SSH fanout, so reimaged nodes can be re-enroled without operator
-  # intervention.  Doing it per-node inside the worker caused heavy file
-  # lock contention and 4-5 minute sweeps.
-  # Write the per-node worker as a script in the temp dir to avoid shQuote
-  # nesting, which can leave unmatched quotes and break xargs.
-  worker <- paste(
-    "host=$1; target=$2;",
-    "out=$(ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new",
-    paste0("  \"$target\" \"printf '%s' '", probe_b64, "' | base64 -d | /bin/sh\" 2>&1); rc=$?;"),
-    "printf '%s|%s|%s|%s|KSL_END\\n' \"$host\" \"$target\" \"$rc\" \"$(printf '%s' \"$out\" | base64 -w0)\" >\"$KSL_SSH_TMP/$host\""
-  )
+  targets <- vapply(rows, function(r) r$target, character(1))
+  target_to_host <- setNames(vapply(rows, function(r) r$host, character(1)), targets)
 
-  # Pre-clean known_hosts for all targets in one bash loop (faster than
-  # per-node ssh-keygen under parallel xargs).  Then do the parallel SSH.
-  targets <- vapply(rows, function(r) strsplit(r, " ")[[1]][2], character(1))
-  targets <- unique(targets)
-  pre_clean <- paste0("for KSL_T in ", paste(shQuote(targets), collapse = " "), "; do ssh-keygen -R \"$KSL_T\" >/dev/null 2>&1; done")
+  # Pre-clean known_hosts for all powered-on targets so reimaged nodes can be
+  # re-enrolled without operator intervention.  StrictHostKeyChecking=accept-new
+  # then accepts the new key for first-seen hosts and rejects changed ones.
+  pre_clean <- paste0("for KSL_T in ", paste(shQuote(unique(targets)), collapse = " "), "; do ssh-keygen -R \"$KSL_T\" >/dev/null 2>&1; done")
+  exec_local_bash(pre_clean)
 
-  cmd <- sprintf(paste(
-    "KSL_SSH_TMP=$(mktemp -d); trap 'rm -rf \"$KSL_SSH_TMP\"' EXIT; export KSL_SSH_TMP;",
-    "%s;",
-    "cat > \"$KSL_SSH_TMP/probe.sh\" <<'WORKER_EOF'",
-    "%s",
-    "WORKER_EOF",
-    "cat <<'KSL_SSH_TARGETS' | xargs -r -P %d -n 2 sh \"$KSL_SSH_TMP/probe.sh\"",
-    "%s", "KSL_SSH_TARGETS", "cat \"$KSL_SSH_TMP\"/*", sep = "\n"
-  ), pre_clean, worker, workers, paste(rows, collapse = "\n"))
-  res <- exec_local_bash(cmd)
-  found <- list()
+  # Run the probe in one pdsh fanout.  Redirect remote stderr to /dev/null so
+  # missing commands (hostname, ip, nvidia-smi on CPU nodes, etc.) do not fail
+  # the whole session; the stdout markers are what prove reachability.
+  command <- sprintf("printf '%s' '%s' | base64 -d | /bin/sh 2>/dev/null", "%s", probe_b64)
+  res <- exec_pdsh(unique(targets), command, fanout = workers)
+
+  # pdsh output is "target: line" for each line.  Group by target and parse.
+  by_target <- list()
   for (line in strsplit(res$stdout, "\n", fixed = TRUE)[[1]]) {
-    fields <- strsplit(line, "|", fixed = TRUE)[[1]]
-    if (length(fields) != 5 || fields[5] != "KSL_END") next
-    raw <- tryCatch(rawToChar(jsonlite::base64_dec(fields[4])), error = function(e) "")
-    rc <- suppressWarnings(as.integer(fields[3]))
-    # The probe output carries its own markers, so login banners that precede
-    # __KSL_HOST__ are ignored rather than mistaken for telemetry or failure.
-    sections <- if (identical(rc, 0L)) ksl_parse_probe_sections(raw) else NULL
+    if (!nzchar(line)) next
+    m <- regexec("^([^:]+): (.*)$", line)
+    parts <- regmatches(line, m)[[1]]
+    if (length(parts) != 3) next
+    t <- parts[2]
+    by_target[[t]] <- c(by_target[[t]], parts[3])
+  }
+
+  found <- list()
+  for (row in rows) {
+    host <- row$host
+    target <- row$target
+    if (is.null(by_target[[target]])) {
+      found[[host]] <- list(target = target, status = 255L, stdout = "",
+                            stderr = "pdsh produced no output for target",
+                            probe = NULL)
+      next
+    }
+    raw <- paste(by_target[[target]], collapse = "\n")
+    if (!grepl("__KSL_HOST__", raw, fixed = TRUE)) {
+      found[[host]] <- list(target = target, status = 255L, stdout = "",
+                            stderr = raw, probe = NULL)
+      next
+    }
+    sections <- ksl_parse_probe_sections(raw)
     reported <- if (!is.null(sections)) trimws(sections$host) else ""
-    found[[fields[1]]] <- list(target = fields[2], status = rc,
-                               stdout = reported,
-                               stderr = if (identical(rc, 0L)) "" else raw,
-                               probe = sections)
+    if (!nzchar(reported)) reported <- target
+    found[[host]] <- list(target = target, status = 0L, stdout = reported,
+                          stderr = "", probe = sections)
   }
   found
 }
+
 
 #' Try to reach a node through its Slurm head node.
 #' Used when direct hpcmgmt1 -> node SSH fails.  The head node must itself

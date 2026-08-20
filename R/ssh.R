@@ -270,12 +270,17 @@ exec_pdsh <- function(hosts, command, fanout = 32L,
                       connect_timeout = 10, command_timeout = 30) {
   if (length(hosts) == 0) return(list(status = 0L, stdout = "", stderr = ""))
   host_list <- paste(hosts, collapse = ",")
-  args <- c("-b", "-w", host_list,
-            "-f", as.character(fanout),
-            "-t", as.character(connect_timeout),
-            "-u", as.character(command_timeout),
-            command)
-  exec_local("pdsh", args, timeout = command_timeout + connect_timeout + 5)
+  # Use bash to export pdsh env before the call.  R's system2 env= argument
+  # does not pass through the PDSH_SSH_ARGS whitespace cleanly.
+  script <- paste(
+    "export PDSH_RCMD_TYPE=ssh",
+    'export PDSH_SSH_ARGS="-T -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new -o LogLevel=QUIET"',
+    paste("pdsh -b -w", shQuote(host_list), "-f", as.character(fanout),
+          "-t", as.character(connect_timeout), "-u", as.character(command_timeout),
+          shQuote(command)),
+    sep = "; "
+  )
+  exec_local_bash(script, timeout = command_timeout + connect_timeout + 5)
 }
 
 #' Run a single SSH command to one compute node.
