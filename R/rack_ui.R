@@ -27,14 +27,14 @@ RACK_MODE_LABELS <- c(
 # Node type color palette — used for the left border bar on rack slots to
 # indicate the node type (gpu, cpu, headnode, storage, network, etc.).
 KSL_TYPE_COLOURS <- c(
-  gpu           = "#10b981",  # green — GPU compute
-  cpu           = "#3b82f6",  # blue  — CPU compute
-  headnode      = "#c9a227",  # gold  — Slurm head node
-  storage       = "#8b5cf6",  # purple — storage / DTN
-  infrastructure = "#6b7280", # gray  — infra / other
-  network       = "#4a7fa8",  # steel — network switch
-  switch        = "#4a7fa8",  # steel — switch (alias)
-  pdu           = "#a16207",  # brown — PDU
+  gpu           = "#00E676",  # vivid green — GPU compute
+  cpu           = "#2979FF",  # vivid blue  — CPU compute
+  headnode      = "#FF6D00",  # deep orange — Slurm head node
+  storage       = "#AA00FF",  # vivid purple — storage / DTN
+  infrastructure = "#9E9E9E", # gray  — infra / other
+  network       = "#00B0FF",  # vivid sky — network switch
+  switch        = "#00838F",  # dark cyan — switch
+  pdu           = "#8D6E63",  # brown — PDU
   unknown       = "#4A5160"   # dark gray — unknown
 )
 
@@ -107,21 +107,21 @@ ksl_heat_colour <- function(fraction) {
 
 #' Slurm state colours. Text is always shown alongside (rule 15).
 KSL_SLURM_COLOURS <- c(
-  IDLE = "#2E7D4F", MIXED = "#2F6E8F", "MIXED-" = "#2F6E8F",
-  ALLOCATED = "#3A5FA8",
-  DRAIN = "#8A6D1F", DRAINING = "#A5741B", DRAINED = "#8A6D1F",
-  DOWN = "#B23434", FAIL = "#8E2020", FAILING = "#8E2020",
-  RESERVED = "#6A5A9A", COMPLETING = "#5A7A8A",
-  UNKNOWN = "#4A5160"
+  IDLE = "#27AE60", MIXED = "#16A085", "MIXED-" = "#2E86AB",
+  ALLOCATED = "#3498DB",
+  DRAIN = "#F1C40F", DRAINING = "#E67E22", DRAINED = "#D35400",
+  DOWN = "#E74C3C", FAIL = "#C0392B", FAILING = "#EC407A",
+  RESERVED = "#9B59B6", COMPLETING = "#5DADE2",
+  UNKNOWN = "#7F8C8D"
 )
 
 #' Health state colours (rule 16). Again, always paired with text.
 KSL_HEALTH_COLOURS <- c(
-  HEALTHY = "#2E7D4F", WARNING = "#A5741B", CRITICAL = "#B23434",
+  HEALTHY = "#2ECC71", WARNING = "#F39C12", CRITICAL = "#E74C3C",
   OFF = "#1a1d24",
-  "SSH UNAVAILABLE" = "#7A4A8A", "BMC UNAVAILABLE" = "#6A5A9A",
-  "GPU DRIVER ERROR" = "#A03A6A", "HARDWARE ALERT" = "#8E2020",
-  STALE = "#5A6070", UNKNOWN = "#4A5160"
+  "SSH UNAVAILABLE" = "#9B59B6", "BMC UNAVAILABLE" = "#5DADE2",
+  "GPU DRIVER ERROR" = "#EC407A", "HARDWARE ALERT" = "#C0392B",
+  STALE = "#607D8B", UNKNOWN = "#4A5160"
 )
 
 #' Upper bounds for the continuous scales. Configurable rather than magic
@@ -172,8 +172,9 @@ ksl_slot_appearance <- function(mode_value, mode) {
     # look up the colour by the base state so all variants share one colour.
     # A +DRAIN/DRAINED/DRAINING flag should colour the slot as maintenance even
     # when the base is IDLE or DOWN, so operators can see it at a glance.
-    base <- gsub("[-+*].*$", "", label)
-    flag <- toupper(gsub("[-+*].*$", "", gsub("^[^+]*\\+", "", label)))
+    # MIXED- (planned) is a distinct base; do not collapse it into MIXED.
+    base <- if (grepl("^MIXED-", toupper(label))) "MIXED-" else gsub("[+*].*$", "", label)
+    flag <- toupper(gsub("[+*].*$", "", gsub("^[^+]*\\+", "", label)))
     if (!nzchar(flag)) flag <- base
     colour <- KSL_SLURM_COLOURS[["UNKNOWN"]]
     lookup <- if (grepl("DRAIN|DRAINED|DRAINING", toupper(label))) {
@@ -200,7 +201,7 @@ ksl_slot_appearance <- function(mode_value, mode) {
   }
   if (identical(mode, "power_state")) {
     pst <- tolower(label)
-    colour <- if (pst == "on") "#2E7D4F"
+    colour <- if (pst == "on") "#27AE60"
               else if (pst == "off") "#1a1d24"
               else "#4A5160"
     return(list(colour = colour, text = toupper(label), unavailable = (pst == "off"),
