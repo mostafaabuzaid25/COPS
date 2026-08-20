@@ -24,6 +24,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   streams the operational banner, and disconnects cleanly without Shiny
   restarts.
 
+### Slurm drain state (2026-08-20)
+
+- `R/collect.R` now distinguishes `DRAINED` from `DRAINING` the same way
+  `sinfo` does: a node whose `scontrol State=DRAIN` with zero active jobs is
+  `DRAINED`, while one with still-running jobs is `DRAINING`.  Previously both
+  were collapsed to `DRAIN`, causing the COPS badge and safety interlock to
+  disagree with `sinfo` for nodes such as `aiscii01`.
+
 ### Inventory cache synchronization (2026-08-20)
 
 - Expanded post-merge `ksl_update_inventory_facts()` synchronization from
