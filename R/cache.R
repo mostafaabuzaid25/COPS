@@ -99,11 +99,20 @@ ksl_cache_start_refresh <- function(interval = 60) {
 }
 
 #' Trigger an immediate one-shot refresh (non-blocking).
-ksl_cache_refresh_now <- function() {
+#' @param mode  "fast" = Slurm only (seconds), "full" = IPMI+SSH+Slurm (minutes)
+ksl_cache_refresh_now <- function(mode = "fast") {
   script <- file.path(getwd(), "bin", "ksl-refresh")
   if (!file.exists(script)) return()
-  system2(script, "once",
-          stdout = "/var/cache/ksl-hpc-ops/refresh.log",
-          stderr = "/var/cache/ksl-hpc-ops/refresh.log",
-          wait = FALSE)
+  if (mode == "full") {
+    system2(script, "once",
+            stdout = "/var/cache/ksl-hpc-ops/refresh.log",
+            stderr = "/var/cache/ksl-hpc-ops/refresh.log",
+            wait = FALSE)
+  } else {
+    # Fast: Slurm only.  Do not wait for the slow IPMI/SSH sweep.
+    system2(script, c("--slurm", "--force"),
+            stdout = "/var/cache/ksl-hpc-ops/refresh.log",
+            stderr = "/var/cache/ksl-hpc-ops/refresh.log",
+            wait = FALSE)
+  }
 }

@@ -66,7 +66,8 @@ ksl_main_app_ui <- function() {
       div(class = "ksl-appbar-title", HTML(sprintf("COPS <span>v%s</span> &middot; Cluster Operations Platform &amp; Services", COPS_VERSION))),
       div(class = "ksl-appbar-meta",
         uiOutput("cache_badge", inline = TRUE),
-        actionButton("refresh", "Refresh", class = "btn btn-sm"),
+        actionButton("refresh", "Refresh (Slurm)", class = "btn btn-sm"),
+        actionButton("refresh_full", "Full Refresh", class = "btn btn-sm"),
         actionButton("logout_btn", "Logout", class = "btn btn-sm")
       )
     ),
@@ -270,10 +271,16 @@ server <- function(input, output, session) {
     ksl_load_local_racks(KSL_CONFIG$racks_file)
   })
 
-  # Manual refresh: trigger a one-shot background fetch
+  # Manual fast refresh: Slurm only (seconds)
   observeEvent(input$refresh, {
     if (!ksl_guard(authenticated, session_role, "operator", session)) return()
-    ksl_cache_refresh_now()
+    ksl_cache_refresh_now("fast")
+  }, ignoreInit = TRUE)
+
+  # Manual full refresh: IPMI + SSH + Slurm (minutes)
+  observeEvent(input$refresh_full, {
+    if (!ksl_guard(authenticated, session_role, "admin", session)) return()
+    ksl_cache_refresh_now("full")
   }, ignoreInit = TRUE)
 
   #' Data to render: raw snapshot merged with local rack layout.

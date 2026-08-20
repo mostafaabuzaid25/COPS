@@ -1,9 +1,9 @@
 {
   "total": 1,
-  "current": 0,
-  "nodes": 346,
-  "state": "failed",
+  "current": 1,
+  "nodes": 0,
+  "state": "done",
   "source": "ksl-fetch-missing",
-  "message": "collection already running",
-  "updated_at": "2026-08-20T02:02:50"
+  "message": "requested sources refreshed",
+  "updated_at": "2026-08-20T04:03:50"
 }
