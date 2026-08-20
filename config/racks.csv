@@ -128,9 +128,9 @@ comp340,KH03,4,1,smaster2,compt340,comp340,CPU,192.168.177.241,root,lanplus
 comp339,KH03,3,1,smaster2,compt339,comp339,CPU,192.168.177.240,root,lanplus
 comp338,KH03,2,1,smaster2,compt338,comp338,CPU,192.168.177.239,root,lanplus
 comp337,KH03,1,1,smaster2,compt337,comp337,CPU,192.168.177.238,root,lanplus
-aisc04,KH04,24,4,smaster2,aisct04,aisc04,GPU,192.168.183.17,root,unknown
-aisc02,KH04,12,4,smaster2,aisct02,aisc02,GPU,192.168.183.15,root,unknown
-aisc01,KH04,6,4,smaster2,aisct01,aisc01,GPU,192.168.183.14,root,unknown
+aisc04,KH04,24,4,smaster2,aisct04,aisc04,GPU,192.168.183.17,admin,lanplus
+aisc02,KH04,12,4,smaster2,aisct02,aisc02,GPU,192.168.183.15,admin,lanplus
+aisc01,KH04,6,4,smaster2,aisct01,aisc01,GPU,192.168.183.14,admin,lanplus
 comp288,KH05,37,1,smaster2,compt288,comp288,CPU,192.168.177.189,root,lanplus
 comp287,KH05,36,1,smaster2,compt287,comp287,CPU,192.168.177.188,root,lanplus
 comp286,KH05,35,1,smaster2,compt286,comp286,CPU,192.168.177.187,root,lanplus
@@ -179,7 +179,7 @@ comp224,KH06,9,1,smaster2,compt224,comp224,CPU,192.168.177.125,root,lanplus
 comp223,KH06,8,1,smaster2,compt223,comp223,CPU,192.168.177.124,root,lanplus
 comp222,KH06,7,1,smaster2,compt222,comp222,CPU,192.168.177.123,root,lanplus
 comp221,KH06,6,1,smaster2,compt221,comp221,CPU,192.168.177.122,root,lanplus
-comp220,KH06,5,1,smaster2,compt220,comp220,CPU,192.168.177.121,root,unknown
+comp220,KH06,5,1,smaster2,compt220,comp220,CPU,192.168.177.121,root,bmc_unreachable
 comp219,KH06,4,1,smaster2,compt219,comp219,CPU,192.168.177.120,root,lanplus
 comp218,KH06,3,1,smaster2,compt218,comp218,CPU,192.168.177.119,root,lanplus
 comp217,KH06,2,1,smaster2,compt217,comp217,CPU,192.168.177.118,root,lanplus
@@ -430,7 +430,7 @@ hpc9,KH10,28,1,,hpc9,hpc9,HEADNODE,192.168.191.209,root,lanplus
 hpc5,KH14,10,1,smaster2,hpc5,hpc5,HEADNODE,192.168.191.217,root,lanplus
 class07,KH17,14,2,markov2,classt07,class07,GPU,192.168.180.207,root,lanplus
 comp385,KH12,28,1,smaster2,compt385,comp385,CPU,192.168.178.45,root,lanplus
-dgx001,KH08,6,4,smaster2,dgxt001,dgx001,GPU,192.168.183.13,root,unknown
+dgx001,KH08,6,4,smaster2,dgxt001,dgx001,GPU,192.168.183.13,admin,lanplus
 class09,KH17,18,2,markov2,classt09,class09,GPU,192.168.180.209,root,lanplus
 rdsjrc3501,KH01,35,4,,rdsjrc3501,rdsjrc3501,RDS,,,-
 class04,KH17,8,2,,classt04,class04,GPU,192.168.180.204,root,unknown
@@ -510,4 +510,4 @@ comp251,KH06,36,1,smaster2,compt251,comp251,CPU,192.168.177.152,root,lanplus
 cradle3208,KH15,25,2,unassigned,cradle3208t,cradle3208,CPU,192.168.188.108,root,lanplus
 aiscii01,KH00,9,4,smaster2,aisciit01,drac-aiscii01,GPU,192.168.182.13,root,lanplus
 aiscii02,KH00,16,4,smaster2,aisciit02,aiscii02,GPU,192.168.182.14,root,lanplus
-aisc03,KH04,18,4,smaster2,aisct03,aisc03,GPU,192.168.183.16,root,unknown
+aisc03,KH04,18,4,smaster2,aisct03,aisc03,GPU,192.168.183.16,admin,lanplus

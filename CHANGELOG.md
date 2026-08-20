@@ -10,6 +10,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Inventory cache synchronization (2026-08-20)
+
+- Expanded post-merge `ksl_update_inventory_facts()` synchronization from
+  cluster/status only to all non-secret routing and BMC identity facts:
+  `cluster`, `high_bw`, `low_bw`, `bmc_ip`, the **actual matched profile
+  username**, and `bmc_check`. Passwords and profile IDs remain exclusively
+  in `/etc/ksl-hpc/bmc_creds.json` and never enter inventory/cache/browser
+  data.
+- IPMI collection resolves the successful credential profile to its username
+  in one password-free helper call, so inventory now records `admin` for
+  `aisc01–04`/`dgx001` and `root` for `aiscii01`/cradles instead of a stale
+  default username.
+- Inventory Config UI watches the canonical `racks.csv` mtime and automatically
+  refreshes after merge; no browser reload is required.
+- Unchanged cache facts no longer rewrite `racks.csv`, avoiding mtime churn and
+  unnecessary rack/config re-renders on fast Slurm cycles.
+- Verified current inventory has zero BMC IP/user/check mismatches against the
+  latest merged cache.
+
 ### Collection reliability and speed (2026-08-20, afternoon)
 
 - **BMC-unreachable nodes are no longer invisible to SSH collection.**

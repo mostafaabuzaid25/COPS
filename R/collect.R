@@ -228,6 +228,27 @@ ksl_bmc_profile_reader <- function(creds_file) {
   )
 }
 
+# Resolve all profile ids to usernames in one call without loading passwords
+# into R.  The Python helper prints only id|base64(username); passwords stay in
+# the root-only file and never enter cache/inventory/browser data.
+ksl_bmc_profile_usernames <- function(creds_file) {
+  if (!file.exists(creds_file)) return(character(0))
+  py <- paste0(
+    "import json,sys,base64; c=json.load(open(sys.argv[1])); ",
+    "[(print(str(x.get('id',''))+'|'+base64.b64encode(str(x.get('username','')).encode()).decode())) for x in (c.get('profiles') or [])]"
+  )
+  res <- exec_local("/usr/bin/python3", c("-c", shQuote(py), shQuote(creds_file)))
+  if (res$status != 0 || !nzchar(res$stdout)) return(character(0))
+  lines <- strsplit(res$stdout, "\n", fixed = TRUE)[[1]]
+  fields <- strsplit(lines[nzchar(lines)], "|", fixed = TRUE)
+  fields <- fields[vapply(fields, length, integer(1)) == 2]
+  users <- vapply(fields, function(x) {
+    tryCatch(rawToChar(jsonlite::base64_dec(x[2])), error = function(e) "")
+  }, character(1))
+  names(users) <- vapply(fields, function(x) x[1], character(1))
+  users
+}
+
 ksl_remember_bmc_profiles <- function(power_results, creds_file) {
   matched <- lapply(power_results, function(x) x$credential_profile)
   matched <- matched[vapply(matched, function(x) length(x) == 1 && nzchar(x), logical(1))]
@@ -438,6 +459,7 @@ ksl_collect_ipmi <- function(racks = NULL) {
     ksl_write_source_state("ipmi", "failed", message = "BMC credential file unavailable")
     return(invisible(NULL))
   }
+  profile_users <- ksl_bmc_profile_usernames(creds$path)
 
   if (is.null(racks)) racks <- ksl_read_inventory()
   servers <- ksl_inventory_servers(racks)
@@ -481,6 +503,8 @@ ksl_collect_ipmi <- function(racks = NULL) {
     rec <- list(
       hostname = hostname,
       bmc_ip = "",
+      # Default only; replaced below by the actual matched profile username
+      # when power discovery authenticates successfully.
       bmc_user = creds$username,
       power = "unknown",
       collected_at = ksl_timestamp(),
@@ -506,6 +530,14 @@ ksl_collect_ipmi <- function(racks = NULL) {
       rec$power_status <- rec$power
       rec$raw_stdout <- res$stdout
       rec$raw_stderr <- res$stderr
+      if (!is.null(res$credential_profile) && nzchar(res$credential_profile)) {
+        # Resolve only the username — never copy a password into collection
+        # records, merged cache, inventory CSV, logs, or browser JSON.
+        profile_user <- unname(profile_users[res$credential_profile])
+        if (length(profile_user) == 1 && !is.na(profile_user) && nzchar(profile_user)) {
+          rec$bmc_user <- profile_user
+        }
+      }
 
       if (rec$power == "on") {
         on_count <- on_count + 1
@@ -1719,30 +1751,46 @@ ksl_merge_collection <- function() {
 # Persist only durable discovery facts back into the inventory. Runtime health,
 # power and telemetry remain in the collection cache. This makes a fast
 # IPMI/Slurm pass immediately useful to later runs and to inventory exports.
+# Synchronize only non-secret identity/routing facts; passwords and profile ids
+# remain exclusively in /etc/ksl-hpc/bmc_creds.json.
 ksl_update_inventory_facts <- function(racks, nodes, path = KSL_RACKS_PATH) {
   if (is.null(racks) || nrow(racks) == 0 || !length(nodes)) return(invisible(FALSE))
   inventory_lock <- paste0(path, ".update.lock")
   if (!dir.create(inventory_lock, showWarnings = FALSE)) return(invisible(FALSE))
   on.exit(unlink(inventory_lock, recursive = TRUE), add = TRUE)
-  # Re-read the on-disk CSV without normalization so syncing two discovered
-  # columns does not lowercase types or rewrite any user-maintained fields.
+  # Re-read the on-disk CSV without normalization so syncing discovered facts
+  # does not lowercase types or rewrite unrelated user-maintained fields.
   disk <- tryCatch(read.csv(path, stringsAsFactors = FALSE, colClasses = "character",
                             check.names = FALSE), error = function(e) NULL)
   if (is.null(disk) || nrow(disk) == 0) return(invisible(FALSE))
   if (!"hostname" %in% names(disk) && "device" %in% names(disk)) disk$hostname <- disk$device
   racks <- disk
-  for (column in c("cluster", "bmc_check")) {
+  sync_columns <- c("cluster", "high_bw", "low_bw", "bmc_ip", "bmc_user", "bmc_check")
+  for (column in sync_columns) {
     if (!column %in% names(racks)) racks[[column]] <- ""
   }
   for (i in seq_len(nrow(racks))) {
     hostname <- ksl_clean_scalar(racks$hostname[i])
     node <- nodes[[hostname]]
     if (is.null(node)) next
-    check <- ksl_clean_scalar(node$bmc_check)
-    cluster <- ksl_clean_scalar(node$cluster)
-    if (nzchar(check)) racks$bmc_check[i] <- check
-    if (nzchar(cluster)) racks$cluster[i] <- cluster
+    facts <- list(
+      cluster = node$cluster,
+      high_bw = node$high_bw,
+      low_bw = node$low_bw,
+      bmc_ip = if (!is.null(node$bmc_ip)) node$bmc_ip else node$ipmi_ip,
+      bmc_user = node$bmc_user,
+      bmc_check = node$bmc_check
+    )
+    for (column in names(facts)) {
+      value <- ksl_clean_scalar(facts[[column]])
+      if (nzchar(value)) racks[[column]][i] <- value
+    }
   }
+  # Avoid rewriting racks.csv on every fast Slurm merge when no fact changed;
+  # preserving mtime prevents unnecessary config-page/rack reloads.
+  compare_columns <- intersect(names(disk), names(racks))
+  if (identical(disk[, compare_columns, drop = FALSE],
+                racks[, compare_columns, drop = FALSE])) return(invisible(FALSE))
   tmp <- tempfile(pattern = ".racks.", tmpdir = dirname(path))
   on.exit(unlink(tmp), add = TRUE)
   write.csv(racks, tmp, row.names = FALSE, na = "", quote = FALSE)
