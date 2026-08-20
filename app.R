@@ -4111,6 +4111,21 @@ server <- function(input, output, session) {
 
   # --- Config: edit IPMI settings -------------------------------------------
 
+  # Number of credential-profile rows currently shown in the Edit IPMI modal.
+  # "+ Add profile" appends rows with insertUI so typed values are preserved.
+  cfg_ipmi_rows <- reactiveVal(5L)
+
+  ksl_ipmi_profile_row <- function(i, profile = list()) {
+    fluidRow(
+      column(6, textInput(paste0("cfg_ipmi_user_", i),
+                          sprintf("Profile %d username", i),
+                          value = if (is.null(profile$username)) "" else profile$username)),
+      column(6, passwordInput(paste0("cfg_ipmi_pass_", i), "Password",
+                              placeholder = if (!is.null(profile$password) && nzchar(profile$password))
+                                "Saved — leave blank to keep" else "Password"))
+    )
+  }
+
   observeEvent(input$cfg_edit_ipmi, {
     cfg <- ksl_load_clusters()
     ipmi <- cfg$ipmi
@@ -4124,16 +4139,11 @@ server <- function(input, output, session) {
                             username = if (is.null(saved$username)) "root" else saved$username,
                             password = if (is.null(saved$password)) "" else saved$password))
     }
-    profile_rows <- lapply(seq_len(5), function(i) {
+    n_rows <- max(5L, length(profiles))
+    cfg_ipmi_rows(n_rows)
+    profile_rows <- lapply(seq_len(n_rows), function(i) {
       profile <- if (i <= length(profiles)) profiles[[i]] else list()
-      fluidRow(
-        column(6, textInput(paste0("cfg_ipmi_user_", i),
-                            sprintf("Profile %d username", i),
-                            value = if (is.null(profile$username)) "" else profile$username)),
-        column(6, passwordInput(paste0("cfg_ipmi_pass_", i), "Password",
-                                placeholder = if (!is.null(profile$password) && nzchar(profile$password))
-                                  "Saved — leave blank to keep" else "Password"))
-      )
+      ksl_ipmi_profile_row(i, profile)
     })
     showModal(modalDialog(
       title = "Edit IPMI Settings",
@@ -4145,7 +4155,9 @@ server <- function(input, output, session) {
         textInput("cfg_ipmi_interface", "Interface",
                   value = ipmi$interface, width = "120px"),
         div(class = "ksl-section-title", "BMC credential profiles (tried in order)"),
-        profile_rows,
+        div(id = "cfg_ipmi_profiles", profile_rows),
+        actionButton("cfg_ipmi_add_profile", "+ Add profile",
+                     class = "btn btn-sm btn-secondary"),
         div(class = "ksl-muted",
             "Usernames are case-sensitive. Leave a saved password blank to keep it; leave an unused row blank. ",
             "Credentials are stored only in the protected file (", creds_file,
@@ -4163,6 +4175,14 @@ server <- function(input, output, session) {
         actionButton("cfg_ipmi_save", "Save", class = "btn btn-success")
       )
     ))
+  })
+
+  observeEvent(input$cfg_ipmi_add_profile, {
+    i <- cfg_ipmi_rows() + 1L
+    cfg_ipmi_rows(i)
+    # insertUI (not re-render) so values already typed in other rows survive.
+    insertUI(selector = "#cfg_ipmi_profiles", where = "beforeEnd",
+             ui = ksl_ipmi_profile_row(i))
   })
 
   observeEvent(input$cfg_ipmi_save, {
@@ -4184,10 +4204,12 @@ server <- function(input, output, session) {
     }
     profiles <- list()
     credentials_changed <- FALSE
-    for (i in seq_len(5)) {
+    for (i in seq_len(cfg_ipmi_rows())) {
       id <- paste0("profile_", i)
-      username <- trimws(input[[paste0("cfg_ipmi_user_", i)]])
+      raw_user <- input[[paste0("cfg_ipmi_user_", i)]]
+      username <- trimws(if (is.null(raw_user)) "" else raw_user)
       supplied_password <- input[[paste0("cfg_ipmi_pass_", i)]]
+      if (is.null(supplied_password)) supplied_password <- ""
       old <- if (i <= length(old_profiles)) old_profiles[[i]] else list()
       old_password <- if (is.null(old$password)) "" else old$password
       password <- if (nzchar(supplied_password)) supplied_password else old_password
