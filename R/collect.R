@@ -37,7 +37,9 @@ KSL_SSH_STATES <- c("reachable", "authentication_failed", "timeout",
 ksl_source_max_age <- function(source) {
   # IPMI/SSH run on the 15-minute full sweep. Their freshness window must be
   # longer than that cadence or healthy live records appear STALE between runs.
-  defaults <- c(ipmi = 1200, ssh = 1200, slurm = 60)
+  # Slurm runs on the fast cycle (~20s) but a 3-cluster collection takes ~30s,
+  # so the window must be at least 2x that to avoid stale between cycles.
+  defaults <- c(ipmi = 1200, ssh = 1200, slurm = 120)
   fallback <- if (source %in% names(defaults)) defaults[[source]] else KSL_STALE_SECONDS
   value <- suppressWarnings(as.numeric(Sys.getenv(paste0("KSL_", toupper(source), "_STALE_SECONDS"),
                                                    as.character(fallback))))
