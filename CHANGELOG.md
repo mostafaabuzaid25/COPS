@@ -8,15 +8,104 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased]
+
+### Added
+
+- **SVG infographics and graphical abstracts** — 7 dark-theme SVG diagrams in
+  `docs/infographics/`: feature overview, architecture topology, data
+  collection flow, rack/node UI, GPU monitoring, security model, and console
+  flow. All render inline on GitHub.
+- **Mermaid sequence diagrams** — 9 interactive sequence diagrams added to 7
+  docs: SSH terminal connection, full collection sequence, drawer open, power
+  control with drain interlock, IPMI collection fan-out, SOL console lifecycle,
+  GPU data collection, authorization check, and collector fan-out.
+- **Infographics index** — `docs/infographics/README.md` with design system
+  reference and usage map.
+
+### Fixed
+
+- **SSH terminal connection** — three bugs prevented the SSH terminal from
+  working:
+  - No ProxyJump: `ssh head_node compute_node` ran `compute_node` as a command
+    on the head node instead of a second SSH hop. Fixed with `-J` (ProxyJump).
+  - No SSH username: cluster config's `ssh_username` (e.g. `mxa1026`) was not
+    included in the command. Now reads `ssh_user`/`ssh_username` from config.
+  - `bash -c` quoting: wrapping the SSH command in `bash -c '...'` caused shell
+    quoting issues that killed the tmux session immediately. Fixed by passing
+    the SSH command directly to `tmux new-session`.
+  - Added `StrictHostKeyChecking=accept-new` for compute nodes on private
+    networks (auto-accepts new keys, still rejects changed keys).
+
+### Changed
+
+- **Documentation terminology** — replaced "xCAT-managed" with "out-of-band
+  managed" in `README.md` and `HANDOVER.md`. Factual "no xCAT" references in
+  `docs/rack-view.md` and `docs/configuration.md` retained intentionally.
+
+### Fixed
+
+- **Node drawer flickering** — rapid flashing caused by tab-restore feedback
+  loop. Tab restoration now reacts only to `node_data()` changes; `current_node()`
+  set once after resolving; removed CSS opacity transition on modal tab content.
+
+### Improved
+
+- **GPU progress bar text overlay** — value text moved from inside the fill
+  element to an overlay sibling, preventing clipping when fill is narrow.
+- **Responsive GPU layout** — bars resize correctly; labels, values, and bars
+  constrained within container margins.
+- **Badge consistency** — unified visual system across GPU, Overview, and GPU
+  Test tabs.
+
+---
+
 ## [1.0.0] - 2026-08-19
 
 ### Added
 
+- **COPS v1.0.0 release** — project renamed to COPS (Cluster Operations
+  Platform & Services). `VERSION` file, README rewrite with badges and TOC,
+  13 documentation files, CHANGELOG, security review, repo cleanup.
+- **Interactive CPU/GPU diagrams** — visual hardware state representation:
+  - GPU PCB top-down view (die, VRAM modules, fan, PCIe fingers, power connector)
+  - CPU package diagram with per-core color-coded utilization grid
+  - Diagrams integrated into Overview and GPU tabs
+- **SSH terminal** — detachable SSH terminal pop-up for interactive shell
+  access to compute nodes via ProxyJump through cluster head node.
+- **Detachable SOL console** — Proxmox-style Serial-over-LAN terminal in a
+  pop-up window, backed by node-keyed tmux sessions (`ksl-sol-{node}`).
+  - SOL deactivation before activation (dedup)
+  - `IPMI_PASSWORD` env + `-E`, never `-P`
+  - Node-keyed tmux sessions survive browser closure
+  - Explicit disconnect tears down tmux and deactivates SOL
+  - Inline SOL console removed in favor of detached popup
+- **Enter-to-send console input** — typing plus Enter replaces Send button;
+  Ctrl+C sends `C-c`; Escape sends `Escape`; `tryCatch` guards all tmux calls.
+- **IPMI-first collection architecture** — strict power-based SSH targeting:
+  IPMI power discovery → power classification → SSH only for `power=on` →
+  independent Slurm → merge. Unknown/BMC-unreachable never enters SSH target set.
+- **R-based collector orchestrators** — `bin/ksl-collect` and
+  `bin/ksl-fetch-missing` rewritten as modular R collectors with IPMI/SSH/Slurm
+  sources and independent state files.
+- **Collection performance optimizations**:
+  - One SSH session per node (single-session probe + telemetry)
+  - Throttled progress writes (~350ms cadence, not per-node)
+  - Bounded SEL (`elist last 50`) with `bounded=true` and `window` fields
+  - Both `sdr list` and `sensor list` collected (different field shapes)
+  - `xargs -P 24` for IPMI, `xargs -P 32` for SSH parallelism
+- **Real-time progress tracking** for Fetch Missing Data with live UI updates.
+- **Comprehensive documentation** — architecture, installation, configuration,
+  security, troubleshooting, collectors, data-flow, GPU, IPMI, Slurm, node-viewer,
+  rack-view, development, handover.
+- **GitHub Actions CI** — R syntax check workflow.
+- **`.gitignore`** — rules for credentials, runtime files, and generated data.
+- **Handover documentation** for AI agents.
 - **Rack-based infrastructure visualization** — physical 42U rack layout with
   RU placement, node type colors, cluster color badges, and dynamic
   power/Slurm state indicators.
-- **Node Viewer** — clickable node drawer with tabbed detail views:
-  Overview, Slurm, Jobs, Sensors, SEL, BIOS/Hardware, Maintenance, and GPU.
+- **Node Viewer** — clickable node drawer with 8 tabs: Overview, Slurm, Jobs,
+  Sensors, SEL, BIOS/Hardware, Maintenance, and GPU.
 - **IPMI/BMC collection** — out-of-band power-state discovery, SDR sensors,
   SEL events, FRU hardware inventory, and MC information via `ipmitool`.
 - **SSH-based node collection** — gated OS/hardware telemetry collected only
@@ -39,10 +128,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   collector state files, and `bin/ksl-refresh` daemon.
 - **Fetch Missing Data workflow** — selectively runs only the collectors whose
   data is missing or stale.
-- **Detachable SOL console** — Proxmox-style Serial-over-LAN terminal in a
-  pop-up window, backed by node-keyed tmux sessions.
-- **SSH terminal** — detachable SSH terminal pop-up for interactive shell
-  access to compute nodes.
 - **Drain-aware power control** — IPMI power actions are interlocked behind
   Slurm DRAIN state to prevent scheduling disruption.
 - **Audit logging** — all state-changing operations logged to
@@ -51,7 +136,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   admin (power, SEL, config) enforced server-side on every mutation handler.
 - **Rack inventory CSV** — operator-supplied rack layout with commission,
   edit, and bulk-replace workflows.
-- **Rack PDF export** — printable rack layout diagrams.
+- **Rack PDF export** — printable rack layout diagrams (B/W and color).
 
 ### Improved
 
@@ -70,6 +155,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   flicker; active tab is preserved across cache updates.
 - **Documentation** — comprehensive README, architecture docs, installation
   guides, configuration reference, security guide, and troubleshooting.
+- **SEL parser enhancements** — improved field mapping and null guards.
+- **Inventory schema** — unified to 11-column canonical format with
+  hostname-first ordering; migrated to per-node JSON files.
 
 ### Security
 
@@ -84,11 +172,94 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [0.9.0] - 2026-08 (pre-release)
+## [0.9.0] - 2026-08-17
 
-- Initial multi-cluster collection architecture.
-- Migration from xCAT to IPMI-native collection.
-- Detachable SOL console with tmux-backed sessions.
-- GPU metric progress bars and badges.
-- Cluster identity and display-name handling.
-- Rack inventory replacement/editing flow.
+### Added
+
+- **Password login layer** — server-side `reactiveVal` authentication gate.
+- **Cluster configuration UI** — display name + head node only; app discovers
+  cluster name via `scontrol show config` through SSH.
+- **Cluster color auto-assignment** — before/after naming convention for
+  node name normalization.
+- **OOB management node support** — `hpcmgmt1` recognized as OOB host, not a
+  cluster. Empty cluster config = no data (no silent fallback to defaults).
+- **Inventory bulk input** — auto-populate text area with current data on
+  page load; CSV export with all fields.
+- **IPMI Test All** — parallel lanplus test (`-P 100`, 5s timeout); results
+  grouped by power state (ON/OFF/FAILED) and node ranges in OK/FAIL tables.
+- **Cluster display names** — preserved capitalization (Pioneer, not PIONEER);
+  used in dropdown, cluster mode, inventory, and rack color coding.
+- **Config page layout** — rearranged: Inventory → OOB IPMI → Clusters.
+- **Page flash fix** — content hash + smoother polling.
+
+### Fixed
+
+- **Data-pipeline and crash bugs** found in full-stack review.
+- **Add Cluster crash** — backslash continuation broke SSH command.
+- **Slurm cluster filter** — coerce cluster values to character; include all
+  cluster values from node data.
+- **Config tab crash** — `cl$name` → `cl_name` in unconfigured cluster rows.
+- **Cluster remove/re-add** — re-register buttons after config changes.
+- **Rack view** — deduplicate CSV entries causing short racks; uniform rack
+  widths via CSS `width:100%`.
+- **Fresh install** — CSV corruption, parallel lanplus, dual password issues.
+- **Apply Inventory crash** — restore clean `racks.csv`.
+- **Test All** — pipe node list via SSH stdin; fix parsing and display names.
+- **Lanplus** — `system2` quoting, PATH, credential reading fixes.
+
+---
+
+## [0.4.0] - 2026-08-16
+
+### Added
+
+- **App rename** — UECH RCCI Out-of-Band Management & Network Dashboard.
+- **Rack layout PDF export** — multiple iterations:
+  - Dark theme matching website
+  - 4-page landscape matching web grid layout
+  - 10 racks per page in 5-column grid
+  - R `grid` PDF from `racks.csv` (replaced wkhtmltopdf)
+  - Equal 1U height, highlighted server slots
+  - U number positions aligned to RU center
+  - Professional black background, Slurm legend, larger fonts
+  - Mode-aware legend in rack PDF
+  - B/W PDF export button for ink-saving printing
+- **Hardware Issues tab** — rebuilt as data-center-wide SEL list:
+  - Repeat SEL column
+  - Collapse identical SEL alerts into single rows with date intervals
+  - Split Time interval into From and To columns
+  - Widen SEL table columns for horizontal scroll
+  - Refresh and Clear All SEL buttons (live, not cache)
+  - Always show buttons even when no events
+- **Rack management** — add and remove racks (KH) from the Racks toolbar.
+- **Commission/edit modals** — hostname, rack, RU, height, cluster, type;
+  unified with new type dropdown; all rack records editable.
+- **Button styling** — unified to match Slurm mode button style.
+
+### Fixed
+
+- **Hardware Issues event count** and null guards hardened.
+- **Hardware Issues buttons** not visible (CSS `margin-left: auto` missing).
+- **Log area reset filter** — stopped filtering out Log area reset events;
+  then re-added filter to hide noise; then fixed again to show events.
+- **SEL field mapping** and subscript out of bounds in live collector.
+- **Slow Clear All SEL** — use real node list, skip full refresh cycle.
+- **Rack PDF** — use direct coordinates instead of nested grid viewports.
+
+---
+
+## [0.3.0] - 2026-08-16
+
+### Changed
+
+- **IPMI-native pdsh collection** — switched from xCAT commands to IPMI-native
+  pdsh collection; fixed rack rendering and console.
+
+---
+
+## [0.1.0] - 2026-08-14
+
+### Added
+
+- **Shiny operations console frontend** (Phase 1, read-only) — initial
+  read-only dashboard for HPC cluster operations.
