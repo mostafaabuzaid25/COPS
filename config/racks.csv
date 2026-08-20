@@ -454,7 +454,6 @@ comp270,KH05,19,1,smaster2,compt270,comp270,CPU,192.168.177.171,root,lanplus
 comp267,KH05,16,1,smaster2,compt267,comp267,CPU,192.168.177.168,root,lanplus
 comp266,KH05,15,1,smaster2,compt266,comp266,CPU,192.168.177.167,root,lanplus
 hpcmgmt2,KH10,27,1,,hpcmgmt2,hpcmgmt2,HEADNODE,192.168.191.210,root,lanplus
-hpctransfer1,KH10,26,1,smaster2,hpctransfer1,hpctransfer1,HEADNODE,,,-
 markov01,KH10,25,1,markov2,markov01,markov01,HEADNODE,192.168.191.205,root,lanplus
 comp265,KH05,14,1,smaster2,compt265,comp265,CPU,192.168.177.166,root,lanplus
 comp264,KH05,13,1,smaster2,compt264,comp264,CPU,192.168.177.165,root,lanplus
@@ -510,4 +509,6 @@ cradle3208,KH15,25,2,unassigned,cradle3208t,cradle3208,CPU,192.168.188.108,root,
 aiscii01,KH00,9,4,smaster2,aisciit01,drac-aiscii01,GPU,192.168.182.13,root,lanplus
 aiscii02,KH00,16,4,smaster2,aisciit02,aiscii02,GPU,192.168.182.14,root,lanplus
 aisc03,KH04,18,4,smaster2,aisct03,aisc03,GPU,192.168.183.16,admin,lanplus
-ondemand01,KH10,24,1,smaster2,ondemand01,ondemand01,HEADNODE,192.168.191.204,root,lanplus
+ondemand01,KH10,24,1,unassigned,ondemand01,ondemand01,HEADNODE,192.168.191.204,root,lanplus
+hpctransfer1,KH10,26,1,smaster2,hpctransfer1,hpctransfer1,HEADNODE,,,-
+,KH27,42,42,,,,,,,
