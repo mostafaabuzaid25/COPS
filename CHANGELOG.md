@@ -24,6 +24,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   streams the operational banner, and disconnects cleanly without Shiny
   restarts.
 
+### Head/infrastructure node UI (2026-08-20)
+
+- `R/api_client.R` `ksl_is_head_node()` checks `clusters.json` for configured
+  `head_node` and `login_node` hosts.
+- `R/node_ui.R` no longer renders the **Drain node** / **Resume node** buttons
+  for head/infrastructure nodes, and `ksl_node_power_control_allowed()` allows
+  IPMI power control for those nodes regardless of Slurm state.
+- `R/api_client.R` `ksl_slurm_maintain()` rejects drain/resume on head nodes
+  and `ksl_ipmi_power()` permits power actions for them.
+- `R/api_client.R` `ksl_ssh_term_start()` now uses the merged cache `high_bw`
+  as the SSH target instead of blindly calling `ksl_slurm_name()`.  This fixes
+  `markov01` → `markovt01` and `gput063` → `gputt063` mismatches.  It also
+  waits 1.5 s after creating the tmux session and fails fast if the SSH
+  session has already exited, so the pop-up does not stay blank.
+- `app.R` `input$sol_open_ssh` closes the pending SSH terminal pop-up on start
+  failure and shows an error notification.
+
 ### Slurm drain state (2026-08-20)
 
 - `R/collect.R` now maps any `scontrol` state that contains `DRAIN` to the

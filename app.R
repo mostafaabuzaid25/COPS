@@ -2009,10 +2009,10 @@ server <- function(input, output, session) {
     data <- ksl_cache_read()
     n <- if (!is.null(data)) data$nodes[[node]] else NULL
     st <- tolower(ksl_or_dash(n$slurm$state, ""))
-    allowed <- nzchar(st) && grepl("(drain|drained|draining)", st)
+    allowed <- ksl_is_head_node(node) || (nzchar(st) && grepl("(drain|drained|draining)", st))
     if (!allowed) {
       power_result(list(ok = FALSE,
-                        output = sprintf("IPMI power %s is not permitted for %s (Slurm state: %s). Only nodes with a DRAIN/DRAINED/DRAINING state or +DRAIN flag may be power-cycled.",
+                        output = sprintf("IPMI power %s is not permitted for %s (Slurm state: %s). Only nodes with a DRAIN/DRAINED/DRAINING state or +DRAIN flag, or head/infrastructure nodes, may be power-cycled.",
                                          cmd, node, ksl_or_dash(st, "unknown"))))
       return()
     }
@@ -2027,6 +2027,10 @@ server <- function(input, output, session) {
     node <- current_node()
     if (is.null(node)) {
       maint_result(list(ok = FALSE, output = "No node selected"))
+      return()
+    }
+    if (ksl_is_head_node(node)) {
+      maint_result(list(ok = FALSE, output = "Drain/resume is not permitted for head nodes"))
       return()
     }
     ksl_audit_log("slurm_maintain", target = node, reason = action,
@@ -2216,6 +2220,7 @@ server <- function(input, output, session) {
       ssh_term_connected(TRUE)
       session$sendCustomMessage("open_ssh_window", node)
     } else {
+      session$sendCustomMessage("ssh_close_window", "")
       showNotification(if (!is.null(res$error)) res$error else "SSH terminal failed to start",
                        type = "error", duration = 4)
     }
