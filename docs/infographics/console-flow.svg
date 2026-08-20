@@ -79,8 +79,8 @@
 
   <line x1="500" y1="260" x2="540" y2="260" stroke="#3fb950" stroke-width="2" marker-end="url(#arrG)"/>
 
-  <rect x="545" y="235" width="120" height="50" rx="6" fill="#2b5b2b" stroke="#3fb950" stroke-width="2"/>
-  <text x="605" y="255" text-anchor="middle" fill="#8ede9f" font-size="10" font-weight="700">Head Node</text>
+  <rect x="545" y="235" width="120" height="50" rx="6" fill="#5b3a1b" stroke="#e7b84b" stroke-width="2"/>
+  <text x="605" y="255" text-anchor="middle" fill="#f0cf87" font-size="10" font-weight="700">hpcmgmt1</text>
   <text x="605" y="270" text-anchor="middle" fill="#a0aab8" font-size="8">ProxyJump -J</text>
 
   <line x1="665" y1="260" x2="705" y2="260" stroke="#3fb950" stroke-width="2" marker-end="url(#arrG)"/>
@@ -92,8 +92,8 @@
   <!-- SSH details -->
   <rect x="50" y="295" width="800" height="50" rx="6" fill="#0d1117" stroke="#21262d"/>
   <text x="70" y="315" fill="#8b949e" font-size="9" font-weight="700">SSH TERMINAL LIFECYCLE</text>
-  <text x="70" y="330" fill="#c9d1d9" font-size="9">▸ ProxyJump: kslpower → head node → compute node ▸ accept-new for private-net host keys</text>
-  <text x="70" y="340" fill="#c9d1d9" font-size="9">▸ Cluster SSH username from config ▸ 500ms capture poll ▸ Detachable (survives browser close)</text>
+  <text x="70" y="330" fill="#c9d1d9" font-size="9">▸ ProxyJump: kslpower → hpcmgmt1 (OOB) → compute node ▸ accept-new for private-net host keys</text>
+  <text x="70" y="340" fill="#c9d1d9" font-size="9">▸ Same route as SSH collector and SOL console ▸ 500ms capture poll ▸ Detachable (survives browser close)</text>
 
   <!-- Input handling -->
   <text x="50" y="375" fill="#bc8cff" font-size="12" font-weight="700">INPUT HANDLING (Both Consoles)</text>
