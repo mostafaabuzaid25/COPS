@@ -167,14 +167,14 @@ KSL_HEALTH_COLOURS <- c(
 KSL_SCALE_MAX <- list(temperature = 45, power = 2000, cpu = 100, gpu = 100)
 
 #' Pick a protocol badge for an uncollected slot.
-#' Returns [SSH] if the node is SSH-reachable, [BMC] if the BMC has a
-#' known power state, otherwise [OFFLINE].
+#' Returns SSH if the node is SSH-reachable, BMC if the BMC has a
+#' known power state, otherwise OFFLINE.
 ksl_slot_protocol_badge <- function(node) {
-  if (is.null(node) || !is.list(node)) return("[OFFLINE]")
+  if (is.null(node) || !is.list(node)) return("OFFLINE")
 
   ssh <- node$ssh
   if (!is.null(ssh) && !is.null(ssh$status)) {
-    if (identical(as.character(ssh$status)[1], "reachable")) return("[SSH]")
+    if (identical(as.character(ssh$status)[1], "reachable")) return("SSH")
   }
 
   bmc <- node$bmc
@@ -183,11 +183,11 @@ ksl_slot_protocol_badge <- function(node) {
     st <- tolower(as.character(bmc$status)[1])
     if (identical(ps, "on") || identical(ps, "off") ||
         identical(st, "ok") || identical(st, "stale")) {
-      return("[BMC]")
+      return("BMC")
     }
   }
 
-  "[OFFLINE]"
+  "OFFLINE"
 }
 
 #' Resolve a slot's fill colour and display text from the backend mode value.
