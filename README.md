@@ -91,18 +91,14 @@ normalized snapshot.
 
 ```mermaid
 flowchart TD
-    COPS[COPS Application Host<br/>kslpower — R/Shiny]
-
-    OOB[Out-of-Band Management Host<br/>hpcmgmt1]
-    LOGIN[Cluster Login / Slurm Head Node]
+    COPS[COPS Host<br/>hpcmgmt1 — R/Shiny + collection + IPMI]
+    LOGIN[Slurm Head Nodes<br/>markov01 / hpc11 / hpcmaster1]
     NODE[Compute / GPU Nodes]
     BMC[BMC / iDRAC / IPMI]
 
-    COPS -->|SSH / rsync| OOB
+    COPS -->|local ipmitool -I lanplus| BMC
+    COPS -->|local pdsh / ssh| NODE
     COPS -->|SSH| LOGIN
-
-    OOB -->|SSH| NODE
-    OOB -->|IPMI / LANPlus| BMC
 
     LOGIN -->|Slurm CLI| NODE
     NODE -->|nvidia-smi| NODE
@@ -115,7 +111,7 @@ blocks the others, and previously collected data is never overwritten.
 
 #### Out-of-Band Data
 
-Collected independently through IPMI/BMC via the OOB management host:
+Collected independently through IPMI/BMC via local `ipmitool` on hpcmgmt1:
 
 - Power status (on/off/unknown)
 - SDR sensors (temperatures, fans, voltages, power consumption)
@@ -161,7 +157,7 @@ flowchart TD
     F --> G{GPU node?}
     G -->|Yes| H[Collect nvidia-smi telemetry]
     G -->|No| I[Mark CPU-only]
-    E --> J[Collect Slurm from login node]
+    E --> J[Collect Slurm from head node]
     H --> J
     I --> J
     J --> K[Merge all data sources]
@@ -172,13 +168,13 @@ flowchart TD
 ### Collection Sequence
 
 1. **Load configured inventory** from `config/racks.csv` and `config/clusters.json`
-2. **Query BMC/IPMI first** — parallel `ipmitool` fan-out via OOB host
+2. **Query BMC/IPMI first** — parallel `ipmitool` fan-out locally on hpcmgmt1
 3. **Determine power state** for each node (on/off/unknown)
 4. **Store and display** out-of-band information
 5. **Attempt SSH validation** only against powered-on nodes
 6. **Collect OS/hardware information** when SSH-reachable
 7. **Collect GPU information** only from applicable GPU nodes
-8. **Collect Slurm information** from configured cluster login nodes
+8. **Collect Slurm information** from configured cluster head nodes
 9. **Merge** the different data sources into per-node records
 10. **Cache** normalized results atomically
 11. **Present** results through Rack View, Node Viewer, and GPU pages
@@ -193,42 +189,34 @@ full-sweep collection when only one source needs refreshing.
 
 ## Requirements
 
-### Application Host (kslpower)
+### Application, Collection & IPMI Host (hpcmgmt1)
 
 | Requirement | Version | Notes |
 |---|---|---|
-| OS | Ubuntu 24.04 LTS | RHEL 8/9 also compatible |
+| OS | RHEL 8.10 | Single host for app, collection, cache, IPMI, and orchestration |
 | R | 4.3.3+ | Shiny framework |
 | R packages | shiny, jsonlite, digest, DT, later, ssh, htmltools | |
-| System packages | ipmitool, pdsh, tmux, rsync, ssh | |
-| Network | Public NIC; SSH access to OOB host and login nodes | |
-
-### OOB Management Host (hpcmgmt1)
-
-| Requirement | Version | Notes |
-|---|---|---|
-| OS | RHEL 8/9 | |
-| System packages | ipmitool, ssh | |
-| Network | Access to BMC subnets | Not routable from app host |
+| System packages | ipmitool, pdsh, tmux, ssh | |
+| Network | Public NIC; direct access to BMC subnets; SSH to Slurm head nodes | |
 | BMC credentials | Root-only file at `/etc/ksl-hpc/bmc_creds.json` | Mode `0600` |
 
-### Slurm Login Node
+### Slurm Head Nodes
 
 | Requirement | Version | Notes |
 |---|---|---|
 | Slurm | 25.05+ | Text parsing (no JSON plugin) |
 | CLI tools | sinfo, scontrol, squeue | |
-| SSH | Passwordless key from app host | |
+| SSH | Passwordless key from hpcmgmt1 | |
 
 > **Detailed installation guide:** [`docs/installation.md`](docs/installation.md)
 
 ## Installation
 
-### 1. Install R and packages (Application Host)
+### 1. Install R and packages (hpcmgmt1)
 
 ```bash
-# Ubuntu 24.04
-apt update && apt install -y r-base r-base-dev
+# RHEL 8.10
+dnf install -y R R-devel
 
 # R packages
 R -e 'install.packages(c("shiny","jsonlite","digest","DT","later","ssh","htmltools"))'
@@ -237,7 +225,7 @@ R -e 'install.packages(c("shiny","jsonlite","digest","DT","later","ssh","htmltoo
 ### 2. Install system packages
 
 ```bash
-apt install -y ipmitool pdsh tmux rsync openssh-client
+dnf install -y ipmitool pdsh tmux openssh-clients
 ```
 
 ### 3. Deploy the application
@@ -261,19 +249,18 @@ cp config/racks.csv config/racks.csv.example
 ### 5. Set up SSH keys
 
 ```bash
-# Passwordless SSH from app host to OOB host
+# Passwordless SSH from hpcmgmt1 to Slurm head nodes
 ssh-keygen -t ed25519 -f ~/.ssh/id_cops
-ssh-copy-id -i ~/.ssh/id_cops.pub root@hpcmgmt1
-
-# Passwordless SSH from app host to Slurm login nodes
-ssh-copy-id -i ~/.ssh/id_cops.pub user@cluster-login-node
+ssh-copy-id -i ~/.ssh/id_cops.pub root@markov01
+ssh-copy-id -i ~/.ssh/id_cops.pub root@hpc11
+ssh-copy-id -i ~/.ssh/id_cops.pub root@hpcmaster1
 ```
 
 ### 6. Install systemd services
 
 ```bash
-cp /etc/systemd/system/ksl-shiny.service /etc/systemd/system/
-cp /etc/systemd/system/ksl-refresh.service /etc/systemd/system/
+cp deploy/systemd/ksl-shiny.service /etc/systemd/system/
+cp deploy/systemd/ksl-refresh.service /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable ksl-shiny ksl-refresh
 systemctl start ksl-shiny ksl-refresh
@@ -319,13 +306,12 @@ Browse to `http://<host>:3838`.
   "clusters": [
     {
       "name": "smaster2",
-      "public_name": "Pioneer",
-      "head_node": "pioneer.case.edu",
+      "public_name": "PIONEER",
+      "head_node": "hpcmaster1",
       "color": "#3fb950"
     }
   ],
   "ipmi": {
-    "oob_execution_node": "hpcmgmt1",
     "creds_file": "/etc/ksl-hpc/bmc_creds.json",
     "interface": "lanplus",
     "timeout_s": 10,
@@ -350,7 +336,7 @@ compt349,KH20,20,1,smaster2,no,no,cpu,192.168.177.201,root,yes
 
 ## Out-of-Band Management
 
-OOB collection runs from the designated management host using `ipmitool -I lanplus`.
+OOB collection runs locally on hpcmgmt1 using `ipmitool -I lanplus`.
 
 ### Collected Data
 
@@ -364,7 +350,7 @@ OOB collection runs from the designated management host using `ipmitool -I lanpl
 
 ### Credential Handling
 
-- BMC credentials stored in root-only file (`0600`) on OOB host
+- BMC credentials stored in root-only file (`0600`) on hpcmgmt1
 - Passwords passed via `IPMI_PASSWORD` env + `ipmitool -E`
 - **Never** use `-P` (visible in `ps`)
 - Credentials never enter R objects, source code, logs, or browser responses
@@ -386,7 +372,7 @@ never described as "powered off."
 
 ## Slurm Integration
 
-Slurm data is collected from configured cluster login nodes using:
+Slurm data is collected from configured cluster head nodes using:
 
 | Command | Purpose |
 |---|---|
@@ -492,9 +478,9 @@ GPU tests can be initiated from the GPU tab for powered-on GPU nodes:
 
 | Collector | Path | Stores to | State File |
 |---|---|---|---|
-| IPMI | `kslpower → hpcmgmt1 → ipmitool` | `collection/ipmi/` | `collection/state/ipmi.json` |
-| SSH | `kslpower → hpcmgmt1 → ssh <node>` | `collection/ssh/` | `collection/state/ssh.json` |
-| Slurm | `kslpower → login-node → sinfo/scontrol` | `collection/slurm/<cluster>/` | `collection/state/slurm.json` |
+| IPMI | `hpcmgmt1 → local ipmitool` | `collection/ipmi/` | `collection/state/ipmi.json` |
+| SSH | `hpcmgmt1 → local pdsh/ssh <node>` | `collection/ssh/` | `collection/state/ssh.json` |
+| Slurm | `hpcmgmt1 → SSH → head node → sinfo/scontrol` | `collection/slurm/<cluster>/` | `collection/state/slurm.json` |
 
 ### Performance
 
@@ -537,13 +523,13 @@ GPU tests can be initiated from the GPU tab for powered-on GPU nodes:
 
 ### SSH Topology
 
-- Passwordless SSH keys from app host to OOB host and login nodes
+- Passwordless SSH keys from hpcmgmt1 to Slurm head nodes
 - `StrictHostKeyChecking` is never disabled
-- OOB host acts as jump host to BMC subnets
+- hpcmgmt1 has direct access to BMC subnets for local `ipmitool`
 
 ### Credential Protection
 
-- BMC credentials in root-only file (`0600`) on OOB host
+- BMC credentials in root-only file (`0600`) on hpcmgmt1
 - `IPMI_PASSWORD` env + `-E` — never `-P` (visible in `ps`)
 - `sshpass -e` — never `-p` (command line)
 - No credentials in source, logs, browser responses, or git
@@ -566,7 +552,7 @@ UI visibility is **not** authorization.
 <details>
 <summary>IPMI authentication failure</summary>
 
-Verify BMC credentials in `/etc/ksl-hpc/bmc_creds.json` on the OOB host. Test
+Verify BMC credentials in `/etc/ksl-hpc/bmc_creds.json` on hpcmgmt1. Test
 manually:
 
 ```bash
@@ -578,10 +564,10 @@ IPMI_PASSWORD=<your-password> ipmitool -I lanplus -H <bmc-ip> -U root -E chassis
 <details>
 <summary>SSH connection refused</summary>
 
-Verify passwordless SSH from the app host to the OOB host and login nodes:
+Verify passwordless SSH from hpcmgmt1 to compute nodes and Slurm head nodes:
 
 ```bash
-ssh -o BatchMode=yes -o ConnectTimeout=10 root@hpcmgmt1 echo ok
+ssh -o BatchMode=yes -o ConnectTimeout=10 <compute_node> echo ok
 ```
 
 </details>
@@ -640,7 +626,7 @@ COPS/
 │   ├── ksl-console-attach     # SOL console attach helper
 │   ├── ksl-parse-hosts        # Host file parser
 │   ├── ksl-rack-pdf           # Rack PDF generator
-│   └── ksl-sync               # Directory sync helper
+│   └── ...
 ├── config/
 │   ├── clusters.json          # Cluster configuration template
 │   ├── racks.csv              # Rack inventory (operator-supplied)
@@ -679,15 +665,6 @@ cd /opt/ksl-hpc-api
 python3 -m unittest discover -s tests -v
 ```
 
-### Deploy to hpcmaster1
-
-```bash
-cd /opt/ksl-hpc-api
-rsync -a --dry-run --itemize-changes --exclude '.git' --exclude '__pycache__' \
-  ./ hpcmaster1:/opt/ksl-hpc-api/
-# Review output, get approval, then drop --dry-run
-```
-
 > **Detailed development guide:** [`docs/development.md`](docs/development.md)
 
 ## Release Information
@@ -703,7 +680,6 @@ See [`CHANGELOG.md`](CHANGELOG.md) for the full release history.
 
 ## Known Limitations
 
-- **BMC subnets not routable from app host** — IPMI must go through OOB host
 - **Slurm 25.05 has no JSON serializer** — text parsing is mandatory
 - **hpcmaster1 has Python 3.6.8** — limits modern FastAPI adoption
 - **No rack/RU auto-discovery** — rack layout must be operator-supplied

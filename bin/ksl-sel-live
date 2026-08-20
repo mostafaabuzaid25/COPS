@@ -1,18 +1,23 @@
 #!/bin/bash
 #
-# ksl-sel-live — collect SEL from all nodes live via pdsh and update the
-# snapshot in-place.  Only runs ipmitool sel elist (one pdsh command per
-# cluster head), parses the results, and patches the SEL fields in the
-# existing snapshot — no full power/SDR/FRU/OS/GPU collection.
+# ksl-sel-live — collect SEL from all nodes live via local pdsh on hpcmgmt1
+# and update the snapshot in-place.  Only runs ipmitool sel elist (one pdsh
+# command per cluster's node list), parses the results, and patches the SEL
+# fields in the existing snapshot — no full power/SDR/FRU/OS/GPU collection.
 #
 # Usage: ksl-sel-live [--clear]
 #   --clear  Clear SEL on all nodes first, then re-collect.
+#
+# Architecture: hpcmgmt1 -> pdsh -> compute nodes -> ipmitool sel elist
+# (in-band IPMI via the running OS).  This is the only way to reach SEL on
+# nodes whose BMC subnets are not directly routable.  Powered-off nodes are
+# skipped because pdsh cannot reach them.
 
 set -euo pipefail
 
-COLLECTION_DIR="/var/cache/ksl-hpc-ops/collection"
-SNAPSHOT="/etc/ksl-hpc-ops/collection/merged/all.json"
-CLUSTERS_JSON="/etc/ksl-hpc/clusters/clusters.json"
+COLLECTION_DIR="/etc/ksl-hpc-ops/collection"
+SNAPSHOT="${COLLECTION_DIR}/merged/all.json"
+CLUSTERS_JSON="${KSL_CLUSTERS_CONFIG:-/etc/ksl-hpc/clusters/clusters.json}"
 
 CLEAR=""
 if [ "${1:-}" = "--clear" ]; then
@@ -26,13 +31,16 @@ HEADS=$(python3 -c "
 import json
 c = json.load(open('$CLUSTERS_JSON'))
 for cl in c.get('clusters', []):
-    print(cl['name'], cl['head_node'])
+    if cl.get('enabled', True):
+        print(cl['name'], cl['head_node'])
 ")
 
 SEL_TMP="/tmp/ksl_sel_live_$$"
 mkdir -p "$SEL_TMP"
 
-# Collect SEL from each cluster in parallel
+# Collect SEL from each cluster in parallel.
+# Node lists come from the head node's sinfo, but pdsh runs LOCALLY on
+# hpcmgmt1 to reach the compute nodes directly.
 PIDS=""
 while read -r cluster head; do
   [ -z "$head" ] && continue
@@ -48,14 +56,12 @@ while read -r cluster head; do
 
     if [ -n "$CLEAR" ]; then
       echo "[ksl-sel-live] $cluster: clearing SEL on all nodes..."
-      ssh -o BatchMode=yes -o ConnectTimeout=30 "$head" \
-        "pdsh -w '$NODES' 'ipmitool sel clear 2>/dev/null'" 2>/dev/null || true
+      pdsh -b -w "$NODES" -f 32 -t 10 -u 30 'ipmitool sel clear 2>/dev/null' 2>/dev/null || true
       sleep 1
     fi
 
-    echo "[ksl-sel-live] $cluster: collecting SEL via pdsh..."
-    ssh -o BatchMode=yes -o ConnectTimeout=30 "$head" \
-      "pdsh -w '$NODES' 'ipmitool sel elist 2>/dev/null'" 2>/dev/null > \
+    echo "[ksl-sel-live] $cluster: collecting SEL via local pdsh..."
+    pdsh -b -w "$NODES" -f 32 -t 10 -u 30 'ipmitool sel elist 2>/dev/null' 2>/dev/null > \
       "$SEL_TMP/${cluster}.txt"
     echo "[ksl-sel-live] $cluster: $(wc -l < "$SEL_TMP/${cluster}.txt") lines"
   ) &

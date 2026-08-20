@@ -53,7 +53,7 @@ power-gated SSH, independent sources, and merge correctness.
 ### Python tests (legacy collector)
 
 The legacy collector compatibility package lives at `/opt/ksl-hpc-api` on
-kslpower. Its tests use captured real output from the cluster:
+hpcmgmt1. Its tests use captured real output from the cluster:
 
 ```bash
 cd /opt/ksl-hpc-api
@@ -66,9 +66,9 @@ failure, broken NVIDIA driver, missing `nvidia-smi`, missing DCGM, disabled
 sensors, stale telemetry, malformed rack rows, and command-injection
 attempts.
 
-> **Test on hpcmaster1's interpreter, not only kslpower's.** hpcmaster1 has
-> Python 3.6.8, which is much older than kslpower's 3.12. Code that works
-> on 3.12 may fail on 3.6 (see Python constraint below).
+> **Test on hpcmaster1's interpreter, not only hpcmgmt1's.** hpcmaster1 has
+> Python 3.6.8, which is much older than hpcmgmt1's newer Python. Code that
+> works on newer Python may fail on 3.6 (see Python constraint below).
 
 ### Backend self-check
 
@@ -102,25 +102,12 @@ hpcmaster1 ships **Python 3.6.8**. This constrains the legacy collector code:
 | `subprocess.run(timeout=)` | Yes (3.5+) | — |
 
 Always test collector changes on hpcmaster1's interpreter, not only on
-kslpower's Python 3.12.
+hpcmgmt1's newer Python.
 
 ## Deployment to hpcmaster1
 
-The legacy collector package is developed in `/opt/ksl-hpc-api` on kslpower
-(source of truth) and deployed to hpcmaster1 with rsync:
-
-```bash
-cd /opt/ksl-hpc-api
-rsync -a --dry-run --itemize-changes --exclude '.git' --exclude '__pycache__' \
-  ./ hpcmaster1:/opt/ksl-hpc-api/
-```
-
-**Review the output, get explicit user approval, then drop `--dry-run`:**
-
-```bash
-rsync -a --exclude '.git' --exclude '__pycache__' \
-  ./ hpcmaster1:/opt/ksl-hpc-api/
-```
+The legacy collector package is developed in `/opt/ksl-hpc-api` on hpcmgmt1
+(source of truth). Deployment to hpcmaster1 requires explicit user approval:
 
 > **hpcmaster1 write policy:** read-only commands are fine; any file write,
 > install, or config change requires explicit user approval first.
@@ -134,9 +121,10 @@ changing collectors or adding UI. Key conventions:
 
 | Host | Role | Write policy |
 |---|---|---|
-| `kslpower` | Shiny frontend + collection orchestration | Full access |
-| `hpcmaster1` | Legacy Python API host | Read-only; writes need approval |
-| `hpcmgmt1` | OOB execution host | Receives commands from kslpower |
+| `hpcmgmt1` | Single application, collection, cache, IPMI, and orchestration host | Full access |
+| `hpcmaster1` | PIONEER Slurm head node (legacy Python API host) | Read-only; writes need approval |
+| `markov01` | MARKOV Slurm head node | Read-only; writes need approval |
+| `hpc11` | MARKOV03 Slurm head node | Read-only; writes need approval |
 
 ### Collection rules
 
@@ -182,7 +170,7 @@ that were debugged and fixed. Do not reintroduce them. Key ones:
 
 ## Related documentation
 
-- [Architecture](architecture.md) — Three-tier topology
+- [Architecture](architecture.md) — Single-host topology
 - [Installation](installation.md) — System setup
 - [Configuration](configuration.md) — Config files and env vars
 - [Collectors](collectors.md) — Collection internals

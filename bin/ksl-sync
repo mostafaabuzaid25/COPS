@@ -1,15 +1,10 @@
 #!/usr/bin/env bash
-# ksl-sync — rsync the shared /etc/ksl-hpc data between kslpower and hpcmgmt1
-set -euo pipefail
-
-KSL_DIR="/etc/ksl-hpc"
-OOB_HOST="${KSL_OOB_HOST:-hpcmgmt1}"
-REMOTE_DIR="/etc/ksl-hpc/"
-
-echo "==> Pushing kslpower -> hpcmgmt1"
-rsync -avz --rsync-path="sudo rsync" \
-    "${KSL_DIR}/" "${OOB_HOST}:${REMOTE_DIR}/" || true
-
-echo "==> Pulling hpcmgmt1 -> kslpower"
-rsync -avz --rsync-path="sudo rsync" \
-    "${OOB_HOST}:${REMOTE_DIR}/" "${KSL_DIR}/" || true
+# ksl-sync — DEPRECATED.  No-op in the hpcmgmt1 single-host architecture.
+#
+# The old split topology synced /etc/ksl-hpc between kslpower and hpcmgmt1
+# via rsync.  COPS now runs entirely on hpcmgmt1, so there is nothing to
+# sync.  This script is retained only so existing cron/systemd references
+# do not break; it exits 0 immediately.
+#
+# Remove this file once no deployment references it.
+exit 0

@@ -8,23 +8,18 @@
 #     receives already-normalized objects.
 #   * Shiny NEVER runs scontrol / pdsh / ipmitool itself, and is never the
 #     privileged execution engine (rule 56.10).
-#   * The collector runs locally on kslpower and dispatches to cluster head
-#     nodes and/or the OOB management node as configured.
-#
-# Three deployment scenarios:
-#   1. App host has direct IPMI subnet access — oob_execution_node is empty
-#      or "local"; ipmitool runs directly on kslpower.
-#   2. Management node (hpcmgmt1) as jumphost — oob_execution_node is set;
-#      ipmitool lanplus runs via SSH to the jumphost.
-#   3. Slurm head node with in-band pdsh — pdsh runs ipmitool on compute
-#      nodes via the head node; OOB node is only for power/console.
+#   * COPS runs on hpcmgmt1, which has direct BMC subnet access and can
+#     reach compute nodes and Slurm head nodes.  IPMI runs via local
+#     ipmitool; node telemetry via local pdsh/ssh; Slurm via SSH to
+#     configured head nodes (markov01, hpc11, hpcmaster1).
 #
 # Security notes:
 #   * Commands are built as argument VECTORS for system2(), never as shell
 #     strings, so no user input can be interpolated into a shell (rule 56.2).
 #   * Node names are validated here as defence-in-depth even though the backend
 #     validates again against trusted inventory (rule 75).
-#   * StrictHostKeyChecking is never disabled (rule 47).
+#   * StrictHostKeyChecking is never disabled (rule 47).  Compute-node SSH
+#     uses accept-new (auto-enrol first key, reject changed keys).
 
 KSL_CONFIG <- list(
   collector    = Sys.getenv("KSL_COLLECTOR", "/opt/ksl-hpc-api/bin/ksl-collect"),
@@ -44,14 +39,13 @@ ksl_load_clusters <- function() {
   defaults <- list(
     clusters = list(),
     ipmi = list(
-      collector_host = "",
-      oob_execution_node = "",
+      execution = "local",
       creds_file = "/etc/ksl-hpc/bmc_creds.json",
       interface = "lanplus",
-      fallback_inband = TRUE,
       timeout_s = 10,
-      max_workers = 20
+      max_workers = 24
     ),
+    ssh = list(max_workers = 32),
     bmc_map_file = "/opt/ksl-hpc-ops/config/bmc_map.txt"
   )
   if (!nzchar(path) || !file.exists(path)) return(defaults)
@@ -59,8 +53,8 @@ ksl_load_clusters <- function() {
     json <- jsonlite::fromJSON(readLines(path, warn = FALSE), simplifyVector = FALSE)
     if (is.null(json$clusters)) json$clusters <- list()
     if (is.null(json$ipmi)) json$ipmi <- defaults$ipmi
-    if (is.null(json$ipmi$oob_execution_node))
-      json$ipmi$oob_execution_node <- defaults$ipmi$oob_execution_node
+    if (is.null(json$ipmi$execution))
+      json$ipmi$execution <- defaults$ipmi$execution
     json
   }, error = function(e) defaults)
 }
@@ -81,8 +75,6 @@ KSL_CLUSTER_DISPLAY <- setNames(
   sapply(KSL_CLUSTERS_CFG$clusters, function(c) c$public_name),
   sapply(KSL_CLUSTERS_CFG$clusters, function(c) c$name)
 )
-KSL_OOB_NODE <- if (!is.null(KSL_CLUSTERS_CFG$ipmi$oob_execution_node))
-  KSL_CLUSTERS_CFG$ipmi$oob_execution_node else ""
 
 #' Resolve a cluster's internal name to its display name.
 #' Falls back to the raw name if not configured.
@@ -200,16 +192,14 @@ ksl_save_clusters <- function(cfg) {
     sapply(KSL_CLUSTERS_CFG$clusters, function(c) c$public_name),
     sapply(KSL_CLUSTERS_CFG$clusters, function(c) c$name)
   )
-  KSL_OOB_NODE <<- if (!is.null(KSL_CLUSTERS_CFG$ipmi$oob_execution_node))
-    KSL_CLUSTERS_CFG$ipmi$oob_execution_node else ""
   TRUE
 }
 
-#' Set up passwordless SSH from kslpower to a head node.
+#' Set up passwordless SSH from hpcmgmt1 to a head node.
 #'
-#' Generates an SSH key pair on kslpower (if none exists), then uses
+#' Generates an SSH key pair locally (if none exists), then uses
 #' sshpass to copy the public key to the remote host. After this,
-#' all SSH-based Slurm and IPMI collection works without passwords.
+#' all SSH-based Slurm collection works without passwords.
 #'
 #' @param host Head node hostname
 #' @param username SSH username (e.g. root)
@@ -219,7 +209,7 @@ ksl_setup_passwordless_ssh <- function(host, username, password) {
     return(list(ok = FALSE, msg = "Missing host, username, or password"))
   }
 
-  # Ensure we have an SSH key on kslpower
+  # Ensure we have an SSH key on hpcmgmt1
   key_file <- "~/.ssh/id_ed25519"
   key_expanded <- path.expand(key_file)
   if (!file.exists(key_expanded)) {
@@ -228,23 +218,24 @@ ksl_setup_passwordless_ssh <- function(host, username, password) {
             stdout = TRUE, stderr = TRUE)
   }
 
-  # Check if sshpass is available
+  # sshpass is a prerequisite — report it if missing rather than installing.
   sshpass_check <- tryCatch(
-    system2("which", c("sshpass"), stdout = TRUE, stderr = TRUE),
+    suppressWarnings(system2("command", c("-v", "sshpass"),
+                             stdout = TRUE, stderr = FALSE)),
     error = function(e) character(0)
   )
   if (length(sshpass_check) == 0 || !nzchar(sshpass_check[1])) {
-    # Install sshpass
-    system2("apt-get", c("install", "-y", "-q", "sshpass"),
-            stdout = TRUE, stderr = TRUE)
+    return(list(ok = FALSE,
+                msg = "sshpass is not installed. Install it with: dnf install -y sshpass"))
   }
 
   # Copy the SSH key to the remote host using sshpass.
   # Use SSHPASS env var (-e) instead of -p to avoid password in process list.
+  # accept-new auto-enrols the head node's first host key but rejects changed keys.
   result <- tryCatch({
     system2("sshpass", c("-e",
                          "ssh-copy-id",
-                         "-o", "StrictHostKeyChecking=no",
+                         "-o", "StrictHostKeyChecking=accept-new",
                          "-o", "ConnectTimeout=10",
                          paste0(username, "@", host)),
             stdout = TRUE, stderr = TRUE, timeout = 30,
@@ -300,13 +291,11 @@ ksl_valid_jobid <- function(jobid) {
 
 # --- IPMI power control (single-node) ---------------------------------------
 #
-# Runs ipmitool lanplus to a single BMC. The execution path depends on config:
-#   Scenario 1: oob_execution_node is empty/"local" → run ipmitool directly
-#   Scenario 2: oob_execution_node is a jumphost → SSH to it, run ipmitool there
-#   Scenario 3: in-band pdsh (handled by the collector, not here)
+# Runs ipmitool lanplus to a single BMC locally on hpcmgmt1.  hpcmgmt1 has
+# direct BMC subnet access, so no jumphost or SSH-to-self is needed.
 # Only whitelisted chassis power subcommands are accepted, and the node name
-# is validated before it reaches the remote host.  This is intentionally
-# narrow: it is not a generic shell.
+# is validated before ipmitool runs.  This is intentionally narrow: it is
+# not a generic shell.
 
 KSL_POWER_COMMANDS <- c("on" = "Power on", "off" = "Power off",
                         "reset" = "Hard reset", "stat" = "Refresh state",
@@ -593,12 +582,7 @@ ksl_ipmi_power <- function(node, cmd) {
                                  cmd, node, st_label)))
   }
 
-  # Determine the OOB execution path:
-  #   Scenario 1: KSL_OOB_NODE is empty or "local" → run ipmitool directly
-  #   Scenario 2: KSL_OOB_NODE is a jumphost (e.g. hpcmgmt1) → SSH to it
-  #   Scenario 3: in-band pdsh (handled by the collector, not here)
-  oob_node <- KSL_OOB_NODE
-  is_local <- !nzchar(oob_node) || oob_node == "local" || oob_node == "localhost"
+  # IPMI runs locally on hpcmgmt1 — no SSH-to-self, no jumphost.
   timeout <- KSL_CONFIG$ssh_timeout
 
   # Map power commands to ipmitool chassis power commands
@@ -610,7 +594,7 @@ ksl_ipmi_power <- function(node, cmd) {
     "cycle"  = "cycle",
     cmd)
 
-  # Read BMC IP from the bmc_map file, then run ipmitool.
+  # Read BMC IP from the bmc_map file, then run ipmitool locally.
   #
   # bmc_map.txt is keyed by LEGACY names (comp349), while the snapshot and
   # this function's caller use Slurm names (compt349).  Looking up the
@@ -621,28 +605,22 @@ ksl_ipmi_power <- function(node, cmd) {
   bmc_key <- ksl_legacy_name(node)
   creds_file <- KSL_CLUSTERS_CFG$ipmi$creds_file
   if (!nzchar(creds_file)) creds_file <- "/etc/ksl-hpc/bmc_creds.json"
+  bmc_map <- if (!is.null(KSL_CLUSTERS_CFG$bmc_map_file))
+    KSL_CLUSTERS_CFG$bmc_map_file else "/opt/ksl-hpc-ops/config/bmc_map.txt"
 
-  remote <- paste0(
+  script <- paste0(
     "IPMI_PASSWORD=$(python3 -c \"import json;print(json.load(open('%s'))['password'])\") && export IPMI_PASSWORD && ",
     "USER=$(python3 -c \"import json;print(json.load(open('%s'))['username'])\") && ",
     "[ -z \"$USER\" ] && USER=root; ",
-    "BMC=$(grep '^%s:' /opt/ksl-hpc-ops/config/bmc_map.txt | cut -d: -f2) && ",
+    "BMC=$(grep '^%s:' %s | cut -d: -f2) && ",
     "if [ -z \"$BMC\" ]; then echo 'BMC IP not found for %s'; exit 1; fi && ",
     "out=$(/usr/bin/ipmitool -I lanplus -H \"$BMC\" -U \"$USER\" -E -N 10 -R 2 chassis power %s 2>&1); ",
     "echo \"$out\"")
-  remote <- sprintf(remote, creds_file, creds_file, bmc_key, bmc_key, ipmi_cmd)
+  script <- sprintf(script, creds_file, creds_file, bmc_key, bmc_map, bmc_key, ipmi_cmd)
 
-  if (is_local) {
-    # Scenario 1: run ipmitool locally on this host
-    raw <- system2("bash", c("-c", remote),
-                   stdout = TRUE, stderr = TRUE, wait = TRUE, timeout = timeout)
-  } else {
-    # Scenario 2: SSH to jumphost (e.g. hpcmgmt1) and run ipmitool there.
-    # Uses base64 transport (ksl_ssh_bash) to avoid all shell quoting issues.
-    raw <- ksl_ssh_bash(oob_node, remote, tty = FALSE,
-                        timeout = timeout, wait = TRUE,
-                        stdout = TRUE, stderr = TRUE)
-  }
+  # Run ipmitool locally on hpcmgmt1.
+  raw <- system2("bash", c("-c", script),
+                 stdout = TRUE, stderr = TRUE, wait = TRUE, timeout = timeout)
   status <- attr(raw, "status")
   list(ok = is.null(status) || identical(as.integer(status), 0L),
        command = paste("ipmitool power", cmd, node),
@@ -651,11 +629,11 @@ ksl_ipmi_power <- function(node, cmd) {
 
 # --- SOL console (Serial-over-LAN) -----------------------------------------
 #
-# Spawns a per-Shiny-session tmux session on kslpower running an interactive
-# ssh -t to the OOB execution node. The OOB node loads the BMC credential from
-# the configured root-only file and passes it to ipmitool through IPMI_PASSWORD
-# and -E, never via -P. This keeps the secret out of the local process list,
-# command line, browser, logs, and source code.
+# Spawns a per-node tmux session on hpcmgmt1 running ipmitool sol activate
+# directly (local execution — no SSH-to-self).  The BMC credential is loaded
+# from the configured root-only file and passed to ipmitool through
+# IPMI_PASSWORD and -E, never via -P.  This keeps the secret out of the local
+# process list, command line, browser, logs, and source code.
 
 #' Base64-encode a bash command string for safe transport through SSH.
 #'
@@ -678,13 +656,16 @@ ksl_b64 <- function(s) {
 
 #' Run a bash command on a remote host via SSH with base64 transport.
 #'
-#' @param oob_node SSH host
-#' @param cmd      Bash script string to execute on the remote host
-#' @param tty      If TRUE, allocate a PTY (for interactive SOL sessions)
-#' @param timeout  Timeout in seconds
-#' @param wait     If TRUE, wait for completion
-#' @return         Result of system2 (character vector with "status" attribute)
-ksl_ssh_bash <- function(oob_node, cmd, tty = FALSE, timeout = 30,
+#' Used for genuine remote SSH targets (e.g. Slurm head nodes).  Local
+#' commands on hpcmgmt1 use exec_local / exec_local_bash instead.
+#'
+#' @param host    SSH host
+#' @param cmd     Bash script string to execute on the remote host
+#' @param tty     If TRUE, allocate a PTY (for interactive sessions)
+#' @param timeout Timeout in seconds
+#' @param wait    If TRUE, wait for completion
+#' @return        Result of system2 (character vector with "status" attribute)
+ksl_ssh_bash <- function(host, cmd, tty = FALSE, timeout = 30,
                          wait = TRUE, stdout = TRUE, stderr = TRUE) {
   b64 <- ksl_b64(cmd)
   # Write decoded script to a temp file on the remote, then execute it.
@@ -697,7 +678,7 @@ ksl_ssh_bash <- function(oob_node, cmd, tty = FALSE, timeout = 30,
   ssh_args <- c("-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
                 "-o", "ServerAliveInterval=5")
   if (tty) ssh_args <- c(ssh_args, "-t")
-  ssh_args <- c(ssh_args, oob_node, remote)
+  ssh_args <- c(ssh_args, host, remote)
   if (wait) {
     system2("ssh", ssh_args, stdout = stdout, stderr = stderr,
             wait = TRUE, timeout = timeout)
@@ -718,10 +699,10 @@ ksl_ssh_term_session_name <- function(node) {
 
 #' Start a detached SSH terminal session in tmux.
 #'
-#' SSHes from kslpower → cluster head node → target node, giving the operator
-#' an interactive shell on the compute node.  Like SOL, the tmux session is
-#' keyed on the node name (Proxmox-style detachable).  Closing the browser
-#' does NOT kill the session; only ksl_ssh_term_stop() tears it down.
+#' SSHes from hpcmgmt1 directly to the target compute node, giving the
+#' operator an interactive shell.  Like SOL, the tmux session is keyed on
+#' the node name (Proxmox-style detachable).  Closing the browser does NOT
+#' kill the session; only ksl_ssh_term_stop() tears it down.
 ksl_ssh_term_start <- function(node) {
   node <- ksl_valid_node(node)
   if (is.null(node)) return(list(ok = FALSE, error = "Invalid node name"))
@@ -732,28 +713,22 @@ ksl_ssh_term_start <- function(node) {
   if (identical(as.integer(has), 0L)) {
     return(list(ok = TRUE, session = session, output = "SSH session already running (reattached)"))
   }
-  # SSH terminal route: kslpower → hpcmgmt1 (OOB) → target compute node.
-  # This matches the SSH collector and SOL console topology: hpcmgmt1 is the
-  # OOB execution host that can reach cluster private networks.  The Slurm
-  # head node is NOT involved — it is used for scheduler commands only.
-  oob_node <- KSL_OOB_NODE
-  if (!nzchar(oob_node)) {
-    return(list(ok = FALSE, error = "No OOB execution node configured"))
-  }
+  # SSH terminal route: hpcmgmt1 → target compute node (direct).
+  # hpcmgmt1 can reach cluster private networks directly, so no ProxyJump is
+  # needed.  The Slurm head node is NOT involved — it is used for scheduler
+  # commands only.
   slurm_name <- ksl_slurm_name(node)
   if (is.null(slurm_name) || !nzchar(slurm_name)) {
     return(list(ok = FALSE, error = "Cannot resolve Slurm node name"))
   }
-  # SSH from kslpower to hpcmgmt1, then from hpcmgmt1 to the target node.
-  # ProxyJump (-J) makes this a single ssh command with a PTY: SSH connects
-  # to hpcmgmt1 first, then tunnels a second SSH to the compute node.
+  # Direct SSH from hpcmgmt1 to the compute node with a PTY.
   # StrictHostKeyChecking=accept-new auto-accepts the compute node's host key
-  # on first connection (it's on a private network, only reachable via the
-  # OOB host) but still rejects CHANGED keys for known hosts.  This is NOT
-  # the same as StrictHostKeyChecking=no, which disables all verification.
+  # on first connection (private network) but still rejects CHANGED keys for
+  # known hosts.  This is NOT the same as StrictHostKeyChecking=no, which
+  # disables all verification.
   ssh_cmd <- sprintf(
-    "ssh -tt -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new -J %s %s",
-    shQuote(oob_node), shQuote(slurm_name))
+    "ssh -tt -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new %s",
+    shQuote(slurm_name))
   # Create a tmux session running the SSH command directly (not via bash -c,
   # which caused quoting issues that killed the session immediately).
   res <- system2("tmux", c("new-session", "-d", "-s", session, "-x", "200", "-y", "50",
@@ -847,8 +822,8 @@ ksl_sol_remote_command <- function(node, op = "activate") {
   creds_file <- if (!is.null(cfg$ipmi$creds_file)) cfg$ipmi$creds_file else "/etc/ksl-hpc/bmc_creds.json"
   bmc_map <- if (!is.null(cfg$bmc_map_file)) cfg$bmc_map_file else "/opt/ksl-hpc-ops/config/bmc_map.txt"
 
-  # The remote bash command. Python is used to read the root-only credential
-  # file on the OOB host; the password is then exported for ipmitool -E.
+  # The bash script. Python reads the root-only credential file locally on
+  # hpcmgmt1; the password is then exported for ipmitool -E.
   # For "activate", prepend a deactivate+sleep to make it idempotent.
   prefix <- if (op == "activate") {
     "/usr/bin/ipmitool -I lanplus -H \"$BMC\" -U \"$USER\" -E -N 10 -R 2 sol deactivate 2>/dev/null; sleep 1; "
@@ -865,8 +840,8 @@ ksl_sol_remote_command <- function(node, op = "activate") {
     "[ -z \"$BMC\" ] && { echo \"BMC not found for %s\" >&2; exit 1; }; ",
     prefix,
     "/usr/bin/ipmitool -I lanplus -H \"$BMC\" -U \"$USER\" -E -N 10 -R 2 sol %s"
-  ) -> remote
-  sprintf(remote, creds_file, creds_file, bmc_key, bmc_map, bmc_key, op)
+  ) -> script
+  sprintf(script, creds_file, creds_file, bmc_key, bmc_map, bmc_key, op)
 }
 
 #' Start (or reattach to) a SOL tmux session for `node`.
@@ -882,10 +857,6 @@ ksl_sol_remote_command <- function(node, op = "activate") {
 ksl_sol_start <- function(node, token = NULL) {
   node <- ksl_valid_node(node)
   if (is.null(node)) return(list(ok = FALSE, error = "Invalid node name"))
-  oob_node <- KSL_OOB_NODE
-  if (!nzchar(oob_node)) {
-    return(list(ok = FALSE, error = "No OOB execution node configured"))
-  }
   session <- ksl_sol_session_name(node)
 
   # If a tmux session already exists for this node, reuse it (detachable).
@@ -897,20 +868,15 @@ ksl_sol_start <- function(node, token = NULL) {
   }
 
   # Build the idempotent activate command (deactivate first, then activate).
-  remote_cmd <- ksl_sol_remote_command(node, "activate")
-  # Base64-encode the remote command to avoid all shell quoting issues.
-  # The remote command writes the decoded script to a temp file and then
-  # executes it with `bash <tmpfile>`.  This is critical: if we piped the
-  # decoded script to `bash` via stdin (`echo <b64> | base64 -d | bash`),
-  # `ipmitool sol activate` would inherit bash's stdin (the pipe, already at
-  # EOF) and exit immediately.  By using a temp file, bash's stdin is the
-  # SSH PTY, so ipmitool gets interactive terminal input and stays connected.
-  b64 <- ksl_b64(remote_cmd)
+  # ipmitool runs locally on hpcmgmt1 — no SSH hop.
+  local_cmd <- ksl_sol_remote_command(node, "activate")
+  # Write the script to a temp file and execute it with `bash <tmpfile>`.
+  # This is critical: if we piped the script to `bash` via stdin, ipmitool
+  # sol activate would inherit bash's stdin (the pipe, at EOF) and exit
+  # immediately.  By using a temp file, bash's stdin is the tmux PTY, so
+  # ipmitool gets interactive terminal input and stays connected.
   script <- file.path(tempdir(), sprintf("ksl-sol-%s.sh", session))
-  writeLines(c("#!/bin/bash",
-    paste0("exec ssh -t ", shQuote(oob_node, type = "sh"),
-           " \"echo '", b64, "' | base64 -d > /tmp/ksl-sol-cmd.sh && bash /tmp/ksl-sol-cmd.sh\"")),
-    script)
+  writeLines(c("#!/bin/bash", local_cmd), script)
   Sys.chmod(script, mode = "0700")
 
   res <- system2("tmux", c("new", "-d", "-s", session, "bash", script),
@@ -929,7 +895,7 @@ ksl_sol_start <- function(node, token = NULL) {
   list(ok = TRUE, session = session, node = node, output = "SOL session started")
 }
 
-#' Stop the SOL tmux session and run a one-shot `sol deactivate` on the OOB node.
+#' Stop the SOL tmux session and run a one-shot `sol deactivate` locally.
 #'
 #' This is the only function that tears down a SOL session.  The tmux session
 #' is killed and the BMC SOL payload is explicitly deactivated so the serial
@@ -942,14 +908,12 @@ ksl_sol_stop <- function(node, token = NULL) {
     system2("tmux", c("kill-session", "-t", session),
             stdout = FALSE, stderr = FALSE, wait = FALSE)
   }
-  # Explicitly deactivate the BMC SOL session on the OOB host.
-  # Uses base64 transport (ksl_ssh_bash) to avoid all shell quoting issues.
-  oob_node <- KSL_OOB_NODE
-  if (nzchar(oob_node) && !is.null(node)) {
-    remote_cmd <- ksl_sol_remote_command(node, "deactivate")
-    suppressWarnings(ksl_ssh_bash(oob_node, remote_cmd, tty = FALSE,
-                                  timeout = 15, wait = FALSE,
-                                  stdout = FALSE, stderr = FALSE))
+  # Explicitly deactivate the BMC SOL session locally on hpcmgmt1.
+  if (!is.null(node)) {
+    local_cmd <- ksl_sol_remote_command(node, "deactivate")
+    suppressWarnings(system2("bash", c("-c", local_cmd),
+                             stdout = FALSE, stderr = FALSE,
+                             wait = FALSE, timeout = 15))
   }
   list(ok = TRUE, session = session, output = "SOL session stopped")
 }
@@ -1075,15 +1039,14 @@ ksl_extract_json <- function(lines) {
   paste(lines[(start + 1):(end - 1)], collapse = "\n")
 }
 
-#' Run the collector on the execution host over SSH.
+#' Run the collector locally on hpcmgmt1.
 #'
-#' The rack layout is NOT passed to the backend: it is loaded locally on
-#' kslpower by rack_config.R and merged into the snapshot in app.R.  This keeps
-#' the rack file on kslpower without writing anything to hpcmaster1.
+#' The rack layout is NOT passed to the backend: it is loaded locally by
+#' rack_config.R and merged into the snapshot in app.R.  This keeps the rack
+#' file on hpcmgmt1 without writing anything to the Slurm head nodes.
 ksl_transport_ssh <- function(args) {
-  # The collector itself runs on kslpower and internally dispatches to
-  # hpcmaster1 / hpcmgmt1 / markov01 as needed.  This removes the extra
-  # "ssh hpcmaster1 ksl-collect" hop that the previous architecture used.
+  # The collector runs locally on hpcmgmt1 and dispatches to markov01,
+  # hpc11, and hpcmaster1 for Slurm, and to BMCs/compute nodes directly.
   collector <- KSL_CONFIG$collector
   collector_args <- vapply(args, shQuote, character(1), USE.NAMES = FALSE)
   out <- suppressWarnings(system2(collector, args = collector_args,
@@ -1271,7 +1234,7 @@ ksl_sel_async_start <- function(node, timeout = 15) {
   out <- paste0(base, ".out")
   err <- paste0(base, ".err")
   pidfile <- paste0(base, ".pid")
-  # Run the collector directly on kslpower; it dispatches internally.
+  # Run the collector directly on hpcmgmt1; it dispatches internally.
   cmd <- sprintf("%s sel %s --no-cache", shQuote(KSL_CONFIG$collector), shQuote(node))
   if (!ksl_start_background(cmd, out, err, pidfile)) return(NULL)
   list(node = node, out = out, err = err, pidfile = pidfile,

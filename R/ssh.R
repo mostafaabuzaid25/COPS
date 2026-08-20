@@ -1,7 +1,16 @@
-# R/ssh.R — managed SSH connections for the COPS collection architecture
+# R/ssh.R — execution layer for the COPS local-first architecture
 #
-# Uses the R 'ssh' package (cran.r-project.org/package=ssh) on the App Host
-# (kslpower) to connect to the OOB host (hpcmgmt1) and to cluster login nodes.
+# COPS runs on hpcmgmt1, which has direct access to BMC subnets, compute
+# nodes, and cluster head nodes.  Execution is split into three categories:
+#
+#   LOCAL EXECUTION      — ipmitool, tmux, local files/cache (system2)
+#   NODE FANOUT          — pdsh / xargs -P to many compute nodes at once
+#   CLUSTER REMOTE       — ssh to a Slurm head node (markov01, hpc11,
+#                          hpcmaster1) for scheduler commands
+#
+# The R 'ssh' package is used ONLY for true remote cluster/head-node
+# sessions.  Local commands use system2() with argument vectors.  The
+# application never SSHes to itself.
 #
 # All credentials come from the local SSH agent / pre-shared keys.  No
 # passwords are handled by this file and no secrets are logged.
@@ -31,17 +40,8 @@ ksl_ssh_hostspec <- function(host, user = "root") {
   sprintf("%s@%s", user, host)
 }
 
-#' Connect to the OOB host (hpcmgmt1 by default).
-#'
-#' @param host     hostname of the OOB execution host, defaults to KSL_XCAT_HOST
-#' @param user     SSH user, defaults to "root"
-#' @param keyfile  path to private key, or NULL to auto-discover
-#' @param timeout  connection timeout in seconds
-#' @return         ssh session object or NULL on failure
-connect_oob <- function(host = NULL, user = "root", keyfile = NULL) {
-  if (is.null(host)) host <- Sys.getenv("KSL_XCAT_HOST", "hpcmgmt1")
-  check_ssh(host, user = user, keyfile = keyfile)
-}
+# --- CLUSTER REMOTE EXECUTION ----------------------------------------------
+# Used for Slurm head-node sessions only (markov01, hpc11, hpcmaster1).
 
 #' Connect to a cluster login / head node.
 #'
@@ -55,7 +55,7 @@ connect_cluster <- function(host, user = "root", keyfile = NULL) {
     user <- parts[1]
     host <- parts[2]
   }
-  check_ssh(host, user = user, keyfile = keyfile)
+  connect_remote(host, user = user, keyfile = keyfile)
 }
 
 #' Open a managed ssh session to a remote host.
@@ -80,22 +80,22 @@ connect_remote <- function(host, user = "root", keyfile = NULL) {
   })
 }
 
-#' Alias used elsewhere in the codebase.
+# Backward-compatible alias used by some callers and tests.
 check_ssh <- connect_remote
 
 #' Execute a command on a remote host and return a structured result.
 #'
-#' @param session  ssh session from connect_oob / connect_cluster
+#' @param session  ssh session from connect_cluster / connect_remote
 #' @param command  shell command to run on the remote side
-#' @param timeout  execution timeout in seconds
+#' @param timeout  execution timeout in seconds (informational; the CRAN
+#'                 ssh package does not expose a per-command timeout, so
+#'                 commands should set their own internal timeouts)
 #' @return         list(status, stdout, stderr)
 exec_remote <- function(session, command, timeout = NULL) {
   if (is.null(session)) {
     return(list(status = 1, stdout = "", stderr = "no ssh session"))
   }
   tryCatch({
-    # Note: the CRAN ssh package does not expose a per-command timeout.
-    # Commands should set their own internal timeouts (e.g. ipmitool -N).
     out <- ssh::ssh_exec_internal(session, command = command, error = FALSE)
     list(
       status = as.integer(out$status),
@@ -108,22 +108,8 @@ exec_remote <- function(session, command, timeout = NULL) {
 }
 
 #' Run a command and return TRUE only if it exited with status 0.
-#' Useful for quick "is this host reachable?" checks.
 exec_remote_ok <- function(session, command, timeout = 30) {
   exec_remote(session, command, timeout)$status == 0
-}
-
-#' Execute a command on the OOB host directly.
-#'
-#' @param host     OOB host, defaults to hpcmgmt1
-#' @param command  shell command
-#' @param user     SSH user
-#' @param timeout  seconds
-#' @return         list(status, stdout, stderr)
-exec_oob <- function(command, host = NULL, user = "root", timeout = 30) {
-  session <- connect_oob(host = host, user = user, timeout = 10)
-  on.exit(disconnect_remote(session))
-  exec_remote(session, command, timeout = timeout)
 }
 
 #' Disconnect a managed ssh session.
@@ -132,4 +118,113 @@ disconnect_remote <- function(session) {
     tryCatch(ssh::ssh_disconnect(session), error = function(e) NULL)
   }
   invisible(NULL)
+}
+
+# --- LOCAL EXECUTION -------------------------------------------------------
+# ipmitool, tmux, local file operations, and local helper scripts all run
+# directly on hpcmgmt1 via system2().  No SSH-to-self.
+
+#' Execute a command locally and return a structured result.
+#'
+#' @param command  executable name (e.g. "ipmitool", "tmux", "bash")
+#' @param args     character vector of arguments (never a shell string)
+#' @param timeout  timeout in seconds passed to system2()
+#' @param env      named character vector of environment variables
+#' @param wait     if TRUE, wait for completion; if FALSE, return immediately
+#' @param stdout   stdout destination (TRUE to capture, FALSE to discard,
+#'                 or a file path)
+#' @param stderr   stderr destination
+#' @return         list(status, stdout, stderr) when wait=TRUE; otherwise
+#'                 the process handle from system2()
+exec_local <- function(command, args = character(0), timeout = NULL,
+                        env = NULL, wait = TRUE,
+                        stdout = TRUE, stderr = TRUE) {
+  env_arg <- if (!is.null(env) && length(env) > 0) env else NULL
+  tryCatch({
+    # Build the system2 call, only passing timeout when it's a positive number
+    # (some R versions reject timeout = NULL).
+    call_args <- list(command, args = args, stdout = stdout, stderr = stderr,
+                      wait = wait, env = env_arg)
+    if (!is.null(timeout) && is.numeric(timeout) && timeout > 0)
+      call_args$timeout <- timeout
+    out <- do.call(system2, call_args)
+    if (!wait) return(out)
+    status <- attr(out, "status")
+    list(
+      status = if (is.null(status)) 0L else as.integer(status),
+      stdout = if (isTRUE(stdout)) paste(out, collapse = "\n") else "",
+      stderr = if (identical(stderr, TRUE)) "" else ""
+    )
+  }, error = function(e) {
+    list(status = 1L, stdout = "", stderr = conditionMessage(e))
+  })
+}
+
+#' Execute a bash script locally via "bash -c".
+#'
+#' Used by the IPMI collector where a multi-line bash script with credential
+#' loading and profile loops is the cleanest expression.  The script is
+#' shQuote'd so it is passed as a single argument to bash -c (system2 joins
+#' args with spaces, so the script MUST be quoted to avoid being split on
+#' whitespace).
+#'
+#' @param script   bash script string
+#' @param timeout  timeout in seconds
+#' @param env      named character vector of environment variables
+#' @return         list(status, stdout, stderr)
+exec_local_bash <- function(script, timeout = NULL, env = NULL) {
+  exec_local("bash", c("-c", shQuote(script)), timeout = timeout, env = env,
+             stdout = TRUE, stderr = TRUE)
+}
+
+# --- NODE FANOUT -----------------------------------------------------------
+# pdsh and xargs -P are both available locally on hpcmgmt1.  The collectors
+# use xargs -P for IPMI (one ipmitool per BMC) and pdsh/ssh for compute-node
+# telemetry.  These wrappers keep the fanout logic in one place.
+
+#' Run a static command against a list of compute nodes via pdsh.
+#'
+#' pdsh is the preferred scalable fanout for compute-node commands on
+#' hpcmgmt1.  One failed node does not fail the batch — pdsh reports
+#' per-node exit codes in its output.
+#'
+#' @param hosts    character vector of node names (Slurm form)
+#' @param command  static command string (never interpolates user input)
+#' @param fanout   parallel fanout (default 32)
+#' @param connect_timeout  pdsh connect timeout in seconds
+#' @param command_timeout  pdsh command timeout in seconds
+#' @return         list(status, stdout, stderr) — stdout contains pdsh
+#'                 "node: output" lines
+exec_pdsh <- function(hosts, command, fanout = 32L,
+                      connect_timeout = 10, command_timeout = 30) {
+  if (length(hosts) == 0) return(list(status = 0L, stdout = "", stderr = ""))
+  host_list <- paste(hosts, collapse = ",")
+  args <- c("-b", "-w", host_list,
+            "-f", as.character(fanout),
+            "-t", as.character(connect_timeout),
+            "-u", as.character(command_timeout),
+            command)
+  exec_local("pdsh", args, timeout = command_timeout + connect_timeout + 5)
+}
+
+#' Run a single SSH command to one compute node.
+#'
+#' Used for operations that target one node (e.g. the SSH terminal, or a
+#' single-node telemetry refresh).  Uses BatchMode and accept-new host-key
+#' verification: a first connection to a private-network node auto-enrols its
+#' key, but a CHANGED key for a known host is still rejected.  This is NOT
+#' the same as StrictHostKeyChecking=no, which disables all verification.
+#'
+#' @param host     node name (Slurm form)
+#' @param command  static command string
+#' @param timeout  timeout in seconds
+#' @param tty      if TRUE, allocate a PTY
+#' @return         list(status, stdout, stderr)
+exec_single_node <- function(host, command, timeout = 30, tty = FALSE) {
+  args <- c("-o", "BatchMode=yes",
+            "-o", "ConnectTimeout=10",
+            "-o", "StrictHostKeyChecking=accept-new")
+  if (tty) args <- c(args, "-tt")
+  args <- c(args, host, command)
+  exec_local("ssh", args, timeout = timeout)
 }

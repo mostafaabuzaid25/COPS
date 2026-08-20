@@ -16,7 +16,7 @@ graph LR
     E --> F{"GPU node?"}
     F -->|yes| G["nvidia-smi<br/>telemetry"]
     F -->|no| H["Skip GPU"]
-    G --> I["Slurm collection<br/>(login nodes)"]
+    G --> I["Slurm collection<br/>(head nodes)"]
     H --> I
     I --> J["Merge"]
     J --> K["Cache<br/>(all.json)"]
@@ -33,7 +33,7 @@ with a valid BMC IP. This defines the collection target set.
 #### 2. IPMI power discovery
 
 `ksl_discover_ipmi_power()` fans out `ipmitool chassis power status` to every
-BMC in the inventory via `xargs -P` on the OOB host. Each BMC is tried with
+BMC in the inventory via `xargs -P` locally on hpcmgmt1. Each BMC is tried with
 configured credential profiles until one succeeds; the matching profile ID is
 remembered for subsequent telemetry.
 
@@ -94,7 +94,7 @@ normally.
 
 #### 7. Slurm collection (independent)
 
-`ksl_collect_slurm()` SSHes to each configured cluster's login node and runs:
+`ksl_collect_slurm()` SSHes to each configured cluster's head node and runs:
 
 - `sinfo -N -l -r` — node list with long format
 - `scontrol show nodes` — detailed node state, resources, GRES
@@ -178,7 +178,7 @@ load):
 ## Related documentation
 
 - [Collectors](collectors.md) — The three independent collectors in detail
-- [Architecture](architecture.md) — Three-tier topology
+- [Architecture](architecture.md) — Single-host topology
 - [Configuration](configuration.md) — Staleness windows and env vars
 
 ## Infographic
@@ -200,14 +200,14 @@ sequenceDiagram
     R->>I: Start IPMI collection (346 BMCs)
     R->>L: Start Slurm collection (per cluster)
     par Parallel
-        I->>I: xargs -P 24 ipmitool on hpcmgmt1
-        L->>L: ssh login-node; sinfo/scontrol/squeue
+        I->>I: xargs -P 24 ipmitool locally on hpcmgmt1
+        L->>L: ssh head-node; sinfo/scontrol/squeue
     end
     I-->>M: IPMI results (power, SDR, SEL, FRU)
     L-->>M: Slurm results (state, jobs, GRES)
     M->>M: Classify power state
     M->>S: Start SSH for power=ON nodes only
-    S->>S: xargs -P 32 ssh on hpcmgmt1
+    S->>S: xargs -P 32 pdsh/ssh locally on hpcmgmt1
     S-->>M: OS telemetry + nvidia-smi
     M->>M: Atomic merge (never overwrite)
     M->>C: Write per-node + combined JSON

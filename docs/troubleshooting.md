@@ -20,7 +20,7 @@ expand.
 **Causes & solutions:**
 
 1. **Wrong credential profile.** The credential file
-   (`/etc/ksl-hpc/bmc_creds.json` on the OOB host) may not contain a profile
+   (`/etc/ksl-hpc/bmc_creds.json` on hpcmgmt1) may not contain a profile
    that matches the BMC. Add the correct username/password pair and rerun
    collection.
 
@@ -39,7 +39,7 @@ expand.
 
 **Verify:**
 ```bash
-# On the OOB host, test a single BMC manually
+# On hpcmgmt1, test a single BMC manually
 IPMI_PASSWORD=<password> ipmitool -I lanplus -H <bmc_ip> -U <user> -E chassis power status
 ```
 
@@ -57,21 +57,21 @@ IPMI_PASSWORD=<password> ipmitool -I lanplus -H <bmc_ip> -U <user> -E chassis po
 
 **Causes & solutions:**
 
-1. **SSH key not deployed.** The OOB host's SSH key must be authorized on
+1. **SSH key not deployed.** hpcmgmt1's SSH key must be authorized on
    each compute node. Verify with:
    ```bash
    ssh -o BatchMode=yes -o ConnectTimeout=10 <compute_node> echo OK
    ```
 
 2. **Firewall blocking SSH.** Check iptables/firewalld on the compute node
-   and any network firewalls between the OOB host and the compute subnet.
+   and any network firewalls between hpcmgmt1 and the compute subnet.
 
 3. **sshd not running.** The node may be powered on but booting, or sshd
    may have crashed. Check via IPMI SOL console or the BMC web UI.
 
 4. **Host key changed.** If the node was reimaged, its host key changed.
    This reports as `host_key_error`, not `unreachable`. Remove the old key
-   from the OOB host's `known_hosts` or use `StrictHostKeyChecking=accept-new`.
+   from hpcmgmt1's `known_hosts` or use `StrictHostKeyChecking=accept-new`.
 
 5. **SSH banner interference.** Some clusters emit a login banner on both
    stdout and stderr. COPS parses only `#K|` sentinel lines from the probe,
@@ -100,10 +100,10 @@ though clusters are configured in `clusters.json`.
    cat /etc/ksl-hpc/clusters/clusters.json | python3 -m json.tool
    ```
 
-2. **Cannot SSH to login node.** The app host must have passwordless SSH
+2. **Cannot SSH to head node.** hpcmgmt1 must have passwordless SSH
    to the cluster's `head_node` / `login_node`. Test:
    ```bash
-   ssh -o BatchMode=yes root@<login_node> sinfo -V
+   ssh -o BatchMode=yes root@<head_node> sinfo -V
    ```
 
 3. **Slurm not running on the login node.** Check that `slurmctld` is
@@ -251,9 +251,9 @@ stale data.
    rm -r /etc/ksl-hpc-ops/collection/.collect.lock
    ```
 
-3. **OOB host unreachable.** Check SSH to the OOB host:
+3. **Slurm head node unreachable.** Check SSH from hpcmgmt1 to the head node:
    ```bash
-   ssh -o BatchMode=yes root@<oob_host> echo OK
+   ssh -o BatchMode=yes root@<head_node> echo OK
    ```
 
 4. **Stale data is retained, not zeroed.** By design, stale data keeps its

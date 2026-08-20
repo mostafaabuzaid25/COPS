@@ -4,8 +4,8 @@
 
 ## Overview
 
-COPS integrates with Slurm by SSHing to each configured cluster's login node
-and running text-based scheduler commands. Slurm 25.05.3 has no JSON
+COPS integrates with Slurm by SSHing from hpcmgmt1 to each configured cluster's
+head node and running text-based scheduler commands. Slurm 25.05.3 has no JSON
 serializer plugin (`--json` fails), so **text parsing is mandatory**.
 
 ## Commands collected

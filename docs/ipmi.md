@@ -6,8 +6,8 @@
 
 IPMI collection provides out-of-band hardware telemetry: power state, sensor
 readings, system event log, field replaceable unit data, and management
-controller info. All commands run via `ipmitool -I lanplus` on the OOB
-management host, fanned out with `xargs -P`.
+controller info. All commands run via `ipmitool -I lanplus` locally on
+hpcmgmt1, fanned out with `xargs -P`.
 
 ## Collection phases
 
@@ -60,7 +60,7 @@ tab refresh button.
 
 ### Storage
 
-BMC credentials live in a **root-only file** on the OOB host
+BMC credentials live in a **root-only file** on hpcmgmt1
 (`/etc/ksl-hpc/bmc_creds.json`, mode `0600`), outside git. The file is
 referenced by path from `clusters.json` (`ipmi.creds_file`).
 
@@ -69,7 +69,7 @@ referenced by path from `clusters.json` (`ipmi.creds_file`).
 The password **never** enters an R object, command argument, source record,
 or log. `ipmitool` receives it only through:
 
-1. The OOB host reads the credential file with Python (`json.load`)
+1. hpcmgmt1 reads the credential file with Python (`json.load`)
 2. The password is exported as `IPMI_PASSWORD` environment variable
 3. `ipmitool` reads it with `-E` (environment)
 
@@ -108,22 +108,21 @@ if the affinity is lost.
 
 ### Out-of-band (OOB)
 
-The primary path: `ipmitool -I lanplus -H <BMC_IP>` from the OOB host. This
-works for powered-on **and** powered-off nodes, and supports SOL console.
+The primary path: `ipmitool -I lanplus -H <BMC_IP>` run locally on hpcmgmt1.
+This works for powered-on **and** powered-off nodes, and supports SOL console.
 
 ### In-band
 
-When BMC subnets are not routable from the OOB host, in-band IPMI via `pdsh`
-can be used as a fallback. In-band IPMI:
+When in-band IPMI via `pdsh` is used as a fallback, it:
 
-- Runs `ipmitool` on the compute node itself (via pdsh from a login node)
+- Runs `ipmitool` on the compute node itself (via local pdsh from hpcmgmt1)
 - Requires a running OS — **cannot** serve powered-off nodes or SOL console
 - Is tagged `source=ipmi_inband`, `access=in_band`, with a `limitation` string
 
 ## Power control
 
 Single-node power control (`ksl_ipmi_power()`) runs `ipmitool chassis power
-<on|off|reset|status>` via the OOB host. The BMC IP is resolved from
+<on|off|reset|status>` locally on hpcmgmt1. The BMC IP is resolved from
 `bmc_map.txt` using the **legacy** node name.
 
 ### Drain interlock
@@ -155,22 +154,19 @@ both in the UI and in `ksl_ipmi_power()`.
 
 ```mermaid
 sequenceDiagram
-    participant K as kslpower
-    participant H as hpcmgmt1 (OOB)
+    participant K as hpcmgmt1
     participant B as BMC / iDRAC
     participant C as Cache
 
-    K->>H: ssh hpcmgmt1 "xargs -P 24 ipmitool ..."
-    H->>H: Read /etc/ksl-hpc/bmc_creds.json (root-only)
-    H->>H: Export IPMI_PASSWORD
+    K->>K: Read /etc/ksl-hpc/bmc_creds.json (root-only)
+    K->>K: Export IPMI_PASSWORD
     par Parallel (24 workers)
-        H->>B: ipmitool -I lanplus -E chassis power status
-        H->>B: ipmitool -I lanplus -E sdr list
-        H->>B: ipmitool -I lanplus -E sel elist last 50
-        H->>B: ipmitool -I lanplus -E fru
+        K->>B: ipmitool -I lanplus -E chassis power status
+        K->>B: ipmitool -I lanplus -E sdr list
+        K->>B: ipmitool -I lanplus -E sel elist last 50
+        K->>B: ipmitool -I lanplus -E fru
     end
-    B-->>H: Power / SDR / SEL / FRU data
-    H-->>K: JSON per-node files
+    B-->>K: Power / SDR / SEL / FRU data
     K->>C: Write to collection/ipmi/<node>.json
     K->>K: ksl_merge_collection()
     K->>C: Write merged snapshot
@@ -183,13 +179,13 @@ sequenceDiagram
     participant U as User (Admin)
     participant S as Shiny Server
     participant T as tmux (ksl-sol-{node})
-    participant H as hpcmgmt1
+    participant H as hpcmgmt1 (local)
     participant B as BMC
 
     U->>S: Click "Open Console"
     S->>S: ksl_guard(admin)
     S->>T: tmux new-session (if not exists)
-    T->>H: ssh -t hpcmgmt1
+    T->>H: local ipmitool on hpcmgmt1
     H->>H: Export IPMI_PASSWORD
     H->>B: ipmitool -I lanplus -E sol deactivate
     H->>B: ipmitool -I lanplus -E sol activate
@@ -209,6 +205,6 @@ sequenceDiagram
 
     U->>S: Click "Disconnect"
     S->>T: tmux kill-session
-    T->>H: ssh exits
+    T->>H: ipmitool exits
     H->>B: ipmitool sol deactivate
 ```

@@ -2449,25 +2449,15 @@ server <- function(input, output, session) {
       # --- Step 1: Inventory (single source of truth: racks.csv) ---
       ksl_section("Step 1: Out-of-Band IPMI",
         div(class = "ksl-muted",
-            if (!nzchar(KSL_OOB_NODE) || KSL_OOB_NODE == "local") {
-              "Scenario 1: ipmitool runs locally on this host (direct BMC subnet access)"
-            } else {
-              sprintf("Scenario 2: ipmitool runs via jumphost %s (SSH to lanplus)", KSL_OOB_NODE)
-            },
-            if (isTRUE(cfg$ipmi$fallback_inband)) {
-              " + in-band pdsh via Slurm head nodes (Scenario 3)"
-            } else ""),
+            "ipmitool runs locally on hpcmgmt1 (direct BMC subnet access)"),
         br(),
-        ksl_kv("OOB execution node",
-          tagList(strong(if (nzchar(KSL_OOB_NODE)) KSL_OOB_NODE else "local (this host)"),
+        ksl_kv("IPMI execution",
+          tagList(strong("local (this host)"),
             div(class = "ksl-muted",
-              "Host with direct bare-metal ipmitool access to BMC subnets. ",
-              "Empty or 'local' means run ipmitool directly on this host."))),
-        ksl_kv("IPMI collector host", cfg$ipmi$collector_host),
+              "hpcmgmt1 has direct bare-metal ipmitool access to BMC subnets. ",
+              "ipmitool runs directly on this host; no jumphost or SSH-to-self."))),
         ksl_kv("Interface", cfg$ipmi$interface),
         ksl_kv("Credentials file", cfg$ipmi$creds_file),
-        ksl_kv("In-band fallback",
-          if (isTRUE(cfg$ipmi$fallback_inband)) "Enabled" else "Disabled"),
         ksl_kv("Timeout", sprintf("%ss", cfg$ipmi$timeout_s)),
         ksl_kv("Parallel workers", cfg$ipmi$max_workers),
         ksl_kv("BMC map file", cfg$bmc_map_file),
@@ -2895,13 +2885,11 @@ server <- function(input, output, session) {
 
     initiate_running(TRUE)
     # Build step list — labels match the user's requested checklist
-    oob_label <- ksl_clean_scalar(cfg$ipmi$oob_execution_node,
-                                  ksl_clean_scalar(cfg$ipmi$collector_host, "local"))
     steps <- list(
       list(id = "ssh_connect", label = "Verify SSH connectivity to head nodes", status = "pending", detail = ""),
       list(id = "slurm_discover", label = "Discover Slurm cluster names", status = "pending", detail = ""),
       list(id = "slurm_test", label = "Test Slurm scontrol/sinfo", status = "pending", detail = ""),
-      list(id = "ipmi_test", label = sprintf("Test IPMI lanplus via %s", oob_label), status = "pending", detail = ""),
+      list(id = "ipmi_test", label = "Test IPMI lanplus (local ipmitool)", status = "pending", detail = ""),
       list(id = "collect", label = "Trigger data collection", status = "pending", detail = ""),
       list(id = "snapshot", label = "Verify snapshot update", status = "pending", detail = "")
     )
@@ -3006,47 +2994,37 @@ server <- function(input, output, session) {
       return()
     }
 
-    # --- Step 4: Test IPMI lanplus through the saved OOB execution node ---
+    # --- Step 4: Test IPMI lanplus locally (hpcmgmt1 -> ipmitool -> BMC) ---
     initiate_step_update("ipmi_test", "running")
-    oob_node <- ksl_clean_scalar(cfg$ipmi$oob_execution_node,
-                                 ksl_clean_scalar(cfg$ipmi$collector_host))
-    if (nzchar(oob_node) && oob_node != "local") {
-      bmc_map_path <- file.path(getwd(), "config", "bmc_map.txt")
-      bmc_test_ip <- ""
-      if (file.exists(bmc_map_path)) {
-        for (bl in readLines(bmc_map_path, warn = FALSE)) {
-          bt <- trimws(bl)
-          if (!nzchar(bt) || startsWith(bt, "#")) next
-          bp <- strsplit(bt, ":")[[1]]
-          if (length(bp) >= 2 && nzchar(trimws(bp[2]))) {
-            bmc_test_ip <- trimws(bp[2])
-            break
-          }
+    bmc_map_path <- file.path(getwd(), "config", "bmc_map.txt")
+    bmc_test_ip <- ""
+    if (file.exists(bmc_map_path)) {
+      for (bl in readLines(bmc_map_path, warn = FALSE)) {
+        bt <- trimws(bl)
+        if (!nzchar(bt) || startsWith(bt, "#")) next
+        bp <- strsplit(bt, ":")[[1]]
+        if (length(bp) >= 2 && nzchar(trimws(bp[2]))) {
+          bmc_test_ip <- trimws(bp[2])
+          break
         }
       }
-      if (nzchar(bmc_test_ip)) {
-        creds_file <- cfg$ipmi$creds_file
-        if (!nzchar(creds_file)) creds_file <- "/etc/ksl-hpc/bmc_creds.json"
-        session_oob <- connect_oob(oob_node)
-        on.exit(disconnect_remote(session_oob), add = TRUE)
-        ipmi_res <- if (!is.null(session_oob)) {
-          exec_remote(session_oob, ksl_ipmi_cmd(bmc_test_ip, creds_file,
-                                                "chassis power status"))
-        } else list(status = 1L, stdout = "", stderr = "OOB SSH failed")
-        power_state <- ksl_ipmi_power_state(ipmi_res$stdout, ipmi_res$stderr)
-        if (power_state %in% c("on", "off")) {
-          power_msg <- trimws(ipmi_res$stdout)
-          initiate_step_update("ipmi_test", "ok",
-                               sprintf("BMC %s: %s", bmc_test_ip, power_msg))
-        } else {
-          initiate_step_update("ipmi_test", "skip",
-                               sprintf("BMC %s not reachable — collection will still attempt OOB", bmc_test_ip))
-        }
+    }
+    if (nzchar(bmc_test_ip)) {
+      creds_file <- cfg$ipmi$creds_file
+      if (!nzchar(creds_file)) creds_file <- "/etc/ksl-hpc/bmc_creds.json"
+      ipmi_res <- exec_local_bash(ksl_ipmi_cmd(bmc_test_ip, creds_file,
+                                               "chassis power status"))
+      power_state <- ksl_ipmi_power_state(ipmi_res$stdout, ipmi_res$stderr)
+      if (power_state %in% c("on", "off")) {
+        power_msg <- trimws(ipmi_res$stdout)
+        initiate_step_update("ipmi_test", "ok",
+                             sprintf("BMC %s: %s", bmc_test_ip, power_msg))
       } else {
-        initiate_step_update("ipmi_test", "skip", "No BMC IPs in bmc_map.txt")
+        initiate_step_update("ipmi_test", "skip",
+                             sprintf("BMC %s not reachable — collection will still attempt OOB", bmc_test_ip))
       }
     } else {
-      initiate_step_update("ipmi_test", "skip", "No OOB node configured")
+      initiate_step_update("ipmi_test", "skip", "No BMC IPs in bmc_map.txt")
     }
 
     # --- Step 5: Trigger data collection ---
@@ -3902,29 +3880,26 @@ server <- function(input, output, session) {
     showNotification(sprintf("Testing lanplus for %d nodes (parallel)...", n_total),
                      type = "message", duration = 5)
 
-    jumphost <- KSL_OOB_NODE
-    is_local <- !nzchar(jumphost) || jumphost == "local" || jumphost == "localhost"
     creds_file <- KSL_CLUSTERS_CFG$ipmi$creds_file
     if (!nzchar(creds_file)) creds_file <- "/etc/ksl-hpc/bmc_creds.json"
 
-    # Build a list of node:ip pairs for the remote script
+    # Build a list of node:ip pairs for the local script
     node_ip_pairs <- sapply(names(test_nodes), function(nm) {
       sprintf("%s|%s", nm, test_nodes[[nm]]$ipmi_ip)
     })
     # Write node list to a temp file — avoids embedding 510 newlines in the
     # command string, which breaks shell quoting (bash: unexpected EOF).
-    # The file is piped via SSH stdin to the remote script.
     tmp_nodes <- tempfile(fileext = ".txt")
     writeLines(node_ip_pairs, tmp_nodes)
     on.exit(unlink(tmp_nodes), add = TRUE)
 
-    # Remote script reads credentials on the execution host and passes them
-    # through IPMI_PASSWORD/-E. The Shiny process never receives a secret.
-    # runs ipmitool in parallel (xargs -P 100), outputs "node|ip|OK|detail"
+    # Local script reads credentials on hpcmgmt1 and passes them through
+    # IPMI_PASSWORD/-E. The Shiny process never receives a secret.
+    # Runs ipmitool in parallel (xargs -P 100), outputs "node|ip|OK|detail"
     # Pulls: chassis power status + SDR temperature + SEL count
-    # Node list is piped via SSH stdin (from the temp file).
+    # Node list is piped via stdin (from the temp file).
     # timeout 5 per attempt, -P 100 parallel → ~510 nodes in ~30s
-    remote_script <- paste0(
+    local_script <- paste0(
       'IPMI_PASSWORD=$(python3 -c "import json; print(json.load(open(',
       shQuote(creds_file), "))['password'])\") || exit 1; ",
       'test -n "$IPMI_PASSWORD" || { echo "IPMI credentials are empty" >&2; exit 1; }; export IPMI_PASSWORD; ',
@@ -3947,17 +3922,9 @@ server <- function(input, output, session) {
     )
 
     result <- tryCatch({
-      # Pass the script as a single argument, rather than wrapping it in
-      # shell quotes. The previous form broke the quoted credentials-file
-      # path on hpcmgmt1, so child ipmitool processes inherited no password.
-      out <- if (is_local) {
-        system2("bash", c("-c", shQuote(remote_script)), stdin = tmp_nodes,
-                stdout = TRUE, stderr = TRUE, timeout = 600)
-      } else {
-        system2("ssh", c("-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
-                           jumphost, shQuote(remote_script)), stdin = tmp_nodes,
-                stdout = TRUE, stderr = TRUE, timeout = 600)
-      }
+      # Run the script locally on hpcmgmt1.
+      out <- system2("bash", c("-c", shQuote(local_script)), stdin = tmp_nodes,
+                     stdout = TRUE, stderr = TRUE, timeout = 600)
       paste(out, collapse = "\n")
     }, error = function(e) {
       sprintf("Error: %s", conditionMessage(e))
@@ -4166,17 +4133,15 @@ server <- function(input, output, session) {
       size = "m",
       easyClose = TRUE,
       tagList(
-        textInput("cfg_ipmi_oob", "OOB execution node",
-                  value = ipmi$oob_execution_node, width = "240px"),
-        textInput("cfg_ipmi_collector", "IPMI collector host",
-                  value = ipmi$collector_host, width = "240px"),
+        div(class = "ksl-muted",
+            "IPMI runs locally on hpcmgmt1 via ipmitool. No jumphost or SSH-to-self."),
         textInput("cfg_ipmi_interface", "Interface",
                   value = ipmi$interface, width = "120px"),
         div(class = "ksl-section-title", "BMC credential profiles (tried in order)"),
         profile_rows,
         div(class = "ksl-muted",
             "Usernames are case-sensitive. Leave a saved password blank to keep it; leave an unused row blank. ",
-            "Credentials are stored only in the protected OOB file (", creds_file,
+            "Credentials are stored only in the protected file (", creds_file,
             "). A successful profile is remembered per node for faster future fetches."),
         numericInput("cfg_ipmi_timeout", "Timeout (seconds)",
                      value = ipmi$timeout_s, min = 1, width = "120px"),
@@ -4184,9 +4149,7 @@ server <- function(input, output, session) {
                      value = ipmi$max_workers, min = 1, max = 100, width = "120px"),
         actionButton("cfg_ipmi_test", "Test Connection",
                      class = "btn btn-info"),
-        uiOutput("cfg_ipmi_test_result"),
-        checkboxInput("cfg_ipmi_fallback", "Enable in-band fallback",
-                      value = isTRUE(ipmi$fallback_inband))
+        uiOutput("cfg_ipmi_test_result")
       ),
       footer = tagList(
         modalButton("Cancel"),
@@ -4198,12 +4161,10 @@ server <- function(input, output, session) {
   observeEvent(input$cfg_ipmi_save, {
     if (!ksl_guard(authenticated, session_role, "admin", session)) return()
     cfg <- ksl_load_clusters()
-    cfg$ipmi$oob_execution_node <- tolower(trimws(input$cfg_ipmi_oob))
-    cfg$ipmi$collector_host <- tolower(trimws(input$cfg_ipmi_collector))
+    cfg$ipmi$execution <- "local"
     cfg$ipmi$interface <- trimws(input$cfg_ipmi_interface)
     cfg$ipmi$timeout_s <- as.integer(input$cfg_ipmi_timeout)
     cfg$ipmi$max_workers <- as.integer(input$cfg_ipmi_workers)
-    cfg$ipmi$fallback_inband <- isTRUE(input$cfg_ipmi_fallback)
     creds_file <- cfg$ipmi$creds_file
     if (!nzchar(creds_file)) creds_file <- "/etc/ksl-hpc/bmc_creds.json"
     saved <- tryCatch(jsonlite::fromJSON(creds_file, simplifyVector = FALSE),
@@ -4234,88 +4195,45 @@ server <- function(input, output, session) {
       return()
     }
     if (credentials_changed) {
-      # Write to the credential file on the OOB host via SSH
-      oob <- tolower(trimws(input$cfg_ipmi_oob))
-      if (!nzchar(oob)) oob <- "local"
+      # Write the credential file locally on hpcmgmt1.
       valid_ids <- vapply(profiles, function(x) x$id, "")
       node_credentials <- saved$node_credentials
       if (is.null(node_credentials)) node_credentials <- list()
       node_credentials <- node_credentials[vapply(node_credentials,
         function(x) length(x) == 1 && x %in% valid_ids, logical(1))]
       credential_data <- list(
-        # Legacy scalar keys keep older SEL/API consumers compatible.
         username = profiles[[1]]$username,
         password = profiles[[1]]$password,
         profiles = profiles,
         node_credentials = node_credentials)
       creds_json <- jsonlite::toJSON(credential_data, auto_unbox = TRUE, pretty = TRUE)
-        inventory <- ksl_inventory_servers(ksl_read_inventory())
-        test_bmc <- if (!is.null(inventory) && nrow(inventory) > 0)
-          ksl_clean_scalar(inventory$bmc_ip[1]) else ""
-        if (!nzchar(test_bmc)) {
-          showNotification("No configured BMC is available to validate the credential.",
-                           type = "error", duration = 8)
-          return()
-        }
-        # Write via SSH to the OOB host (or locally if OOB is local)
-        if (oob == "local" || oob == "localhost") {
-          tmp <- tempfile()
-          writeLines(creds_json, tmp)
-          Sys.chmod(tmp, mode = "0600")
-          tested <- system2("/bin/bash", c("-c", shQuote(
-            ksl_ipmi_cmd(test_bmc, tmp, "chassis power status"))),
-            stdout = FALSE, stderr = FALSE)
-          if (tested != 0) {
-            unlink(tmp)
-            showNotification("Credential validation failed; the working credential was preserved.",
-                             type = "error", duration = 8)
-            return()
-          }
-          system2("sudo", c("cp", tmp, creds_file), stdout = TRUE, stderr = TRUE)
-          system2("sudo", c("chmod", "600", creds_file), stdout = TRUE, stderr = TRUE)
-          unlink(tmp)
-        } else {
-          # Upload through the managed SSH session. The password is file
-          # content, never a command argument or process-list value.
-          tmp <- tempfile()
-          writeLines(creds_json, tmp)
-          Sys.chmod(tmp, mode = "0600")
-          on.exit(unlink(tmp), add = TRUE)
-          session_oob <- connect_oob(oob)
-          on.exit(disconnect_remote(session_oob), add = TRUE)
-          if (is.null(session_oob)) {
-            showNotification("Could not connect to the OOB host; credentials were not changed.",
-                             type = "error", duration = 8)
-            return()
-          }
-          remote_dir <- dirname(creds_file)
-          made <- exec_remote(session_oob, sprintf("mkdir -p %s", shQuote(remote_dir)))
-          uploaded <- if (made$status == 0) tryCatch({
-            ssh::scp_upload(session_oob, tmp, to = remote_dir, verbose = FALSE)
-            TRUE
-          }, error = function(e) FALSE) else FALSE
-          remote_tmp <- file.path(remote_dir, basename(tmp))
-          tested <- if (uploaded) exec_remote(session_oob,
-            ksl_ipmi_cmd(test_bmc, remote_tmp, "chassis power status")) else list(status = 1L)
-          installed <- if (uploaded && tested$status == 0) exec_remote(session_oob, sprintf(
-            "mv %s %s && chmod 600 %s", shQuote(remote_tmp), shQuote(creds_file),
-            shQuote(creds_file))) else {
-              if (uploaded) exec_remote(session_oob, sprintf("rm -f %s", shQuote(remote_tmp)))
-              list(status = 1L)
-            }
-          if (installed$status != 0) {
-            showNotification("Credential validation failed; the working credential was preserved.",
-                             type = "error", duration = 8)
-            return()
-          }
-          # Keep a protected local recovery copy only after the remote BMC
-          # test succeeds. This prevents divergent credentials after restart.
-          ksl_write_json_atomic(jsonlite::fromJSON(creds_json, simplifyVector = FALSE),
-                                creds_file)
-          Sys.chmod(creds_file, mode = "0600")
-        }
-        ksl_audit_log("ipmi_config", result = "credentials_updated",
-                      actor = "user", session_id = session_id)
+      inventory <- ksl_inventory_servers(ksl_read_inventory())
+      test_bmc <- if (!is.null(inventory) && nrow(inventory) > 0)
+        ksl_clean_scalar(inventory$bmc_ip[1]) else ""
+      if (!nzchar(test_bmc)) {
+        showNotification("No configured BMC is available to validate the credential.",
+                         type = "error", duration = 8)
+        return()
+      }
+      # Write to a temp file, validate against a real BMC locally, then install.
+      tmp <- tempfile()
+      writeLines(creds_json, tmp)
+      Sys.chmod(tmp, mode = "0600")
+      on.exit(unlink(tmp), add = TRUE)
+      tested <- exec_local_bash(ksl_ipmi_cmd(test_bmc, tmp, "chassis power status"))
+      if (tested$status != 0) {
+        showNotification("Credential validation failed; the working credential was preserved.",
+                         type = "error", duration = 8)
+        return()
+      }
+      # Install the validated credential file atomically.
+      creds_dir <- dirname(creds_file)
+      if (!dir.exists(creds_dir)) dir.create(creds_dir, recursive = TRUE, mode = "0700")
+      ksl_write_json_atomic(jsonlite::fromJSON(creds_json, simplifyVector = FALSE),
+                            creds_file)
+      Sys.chmod(creds_file, mode = "0600")
+      ksl_audit_log("ipmi_config", result = "credentials_updated",
+                    actor = "user", session_id = session_id)
     }
     ksl_save_clusters(cfg)
     removeModal()
@@ -4337,11 +4255,6 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$cfg_ipmi_test, {
-    oob <- trimws(input$cfg_ipmi_oob)
-    if (!nzchar(oob)) {
-      current_cfg <- ksl_load_clusters()
-      oob <- ksl_clean_scalar(current_cfg$ipmi$oob_execution_node, "local")
-    }
     inventory <- ksl_inventory_servers(ksl_read_inventory())
     bmc_ip <- if (!is.null(inventory) && nrow(inventory) > 0)
       ksl_clean_scalar(inventory$bmc_ip[1]) else ""
@@ -4349,14 +4262,9 @@ server <- function(input, output, session) {
       ipmi_test_result(list(ok = FALSE, text = "No configured BMC"))
       return()
     }
-    session_oob <- connect_oob(oob)
-    on.exit(disconnect_remote(session_oob))
-    if (is.null(session_oob)) {
-      ipmi_test_result(list(ok = FALSE, text = "OOB SSH failed"))
-      return()
-    }
-    res <- exec_remote(session_oob, ksl_ipmi_cmd(bmc_ip, KSL_BMC_CREDS,
-                                                  "chassis power status"))
+    # Run ipmitool locally on hpcmgmt1.
+    res <- exec_local_bash(ksl_ipmi_cmd(bmc_ip, KSL_BMC_CREDS,
+                                        "chassis power status"))
     power <- ksl_ipmi_power_state(res$stdout, res$stderr)
     ipmi_test_result(list(ok = power %in% c("on", "off"), text = power))
   })

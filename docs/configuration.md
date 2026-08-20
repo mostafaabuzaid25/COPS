@@ -27,8 +27,6 @@ The live config file is at the path specified by `KSL_CLUSTERS_CONFIG`
     }
   ],
   "ipmi": {
-    "collector_host": "oob-host",
-    "oob_execution_node": "oob-host",
     "creds_file": "/etc/ksl-hpc/bmc_creds.json",
     "interface": "lanplus",
     "fallback_inband": false,
@@ -57,9 +55,7 @@ The live config file is at the path specified by `KSL_CLUSTERS_CONFIG`
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `collector_host` | string | — | Host that runs the collector (informational) |
-| `oob_execution_node` | string | — | OOB jumphost for `ipmitool` fan-out. Empty or `"local"` means run locally. |
-| `creds_file` | string | `/etc/ksl-hpc/bmc_creds.json` | Path to BMC credential file on the OOB host |
+| `creds_file` | string | `/etc/ksl-hpc/bmc_creds.json` | Path to BMC credential file on hpcmgmt1 |
 | `interface` | string | `lanplus` | IPMI interface type |
 | `fallback_inband` | boolean | `false` | Fall back to in-band IPMI via pdsh |
 | `timeout_s` | integer | `10` | Per-BMC IPMI timeout in seconds |
@@ -168,5 +164,5 @@ If `KSL_APP_PASSWORD` is not set, the app reads `/etc/ksl-hpc/auth.json`
 ## Related documentation
 
 - [Installation](installation.md) — System setup and systemd service
-- [Architecture](architecture.md) — Three-tier topology
+- [Architecture](architecture.md) — Single-host topology
 - [Security](security.md) — Credential protection and authorization
