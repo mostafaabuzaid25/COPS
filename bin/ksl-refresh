@@ -76,6 +76,12 @@ if [ "${1:-}" = "once" ]; then
   exit 0
 fi
 
+# One-shot fast Slurm-only collection (for the UI Refresh button).
+if [ "${1:-}" = "--slurm" ]; then
+  "$BASE/bin/ksl-collect" --slurm --force
+  exit 0
+fi
+
 echo "$(date -Iseconds) [ksl-refresh] starting; interval=${INTERVAL}s"
 while true; do
   cycle_started=$(date +%s)

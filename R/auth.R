@@ -13,8 +13,9 @@
 #
 # Credential loading (priority order):
 #   1. KSL_APP_PASSWORD env var (set by systemd or operator)
-#   2. /etc/ksl-hpc/auth.json (root-only file, not in git)
-#   3. No password → authentication disabled (fail open for dev,
+#   2. KSL_APP_PASSWORD_FILE env var (root-only file, not in git)
+#   3. /etc/ksl-hpc/auth.json (root-only file, not in git)
+#   4. No password → authentication disabled (fail open for dev,
 #      but log a warning)
 #
 # Role assignment:
@@ -31,7 +32,7 @@ ksl_load_auth <- function() {
 
   # Try auth file if env not set
   if (!nzchar(pwd)) {
-    auth_file <- "/etc/ksl-hpc/auth.json"
+    auth_file <- Sys.getenv("KSL_APP_PASSWORD_FILE", "/etc/ksl-hpc/auth.json")
     if (file.exists(auth_file)) {
       tryCatch({
         auth <- jsonlite::fromJSON(readLines(auth_file, warn = FALSE),
