@@ -189,3 +189,34 @@ strings (`sprintf()`). This makes shell injection impossible by construction.
 - [IPMI](ipmi.md) — BMC credential handling in detail
 - [Node Viewer](node-viewer.md) — Power control UI and drain interlock
 - [Configuration](configuration.md) — auth.json and environment variables
+
+## Infographic
+
+![Security Model](infographics/security-model.svg)
+
+![Console Flow](infographics/console-flow.svg)
+
+## Authorization check sequence
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant S as Shiny Server
+    participant G as ksl_guard()
+    participant A as Audit Log
+    participant I as Infrastructure
+
+    U->>S: Click action button (power/drain/config)
+    S->>G: ksl_guard(authenticated, session_role, required_role)
+    alt Authorized
+        G-->>S: Pass
+        S->>I: Execute action (IPMI/Slurm/Config)
+        I-->>S: Result
+        S->>A: Log action, actor, target, result
+        S-->>U: Success/failure output
+    else Unauthorized
+        G-->>S: Block
+        S-->>U: "Access denied"
+        Note over S,A: No infrastructure command executed<br/>No audit entry (no action occurred)
+    end
+```

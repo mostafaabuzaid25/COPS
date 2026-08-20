@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 520" font-family="'Segoe UI', Arial, sans-serif">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0d1117"/>
+      <stop offset="100%" stop-color="#161b22"/>
+    </linearGradient>
+    <linearGradient id="roleG" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1a2332"/>
+      <stop offset="100%" stop-color="#0d1117"/>
+    </linearGradient>
+    <marker id="arr" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+      <polygon points="0 0, 8 3, 0 6" fill="#58a6ff"/>
+    </marker>
+  </defs>
+
+  <rect width="900" height="520" fill="url(#bg)" rx="12"/>
+
+  <!-- Title -->
+  <text x="450" y="30" text-anchor="middle" fill="#f0f6fc" font-size="18" font-weight="700">COPS Security Model</text>
+  <text x="450" y="48" text-anchor="middle" fill="#8b949e" font-size="11">Role-based access · Credential isolation · Audit logging · Drain interlock</text>
+
+  <!-- Role hierarchy -->
+  <text x="50" y="75" fill="#8b949e" font-size="11" font-weight="700">ROLE-BASED ACCESS CONTROL</text>
+
+  <!-- Viewer -->
+  <rect x="50" y="85" width="240" height="70" rx="8" fill="url(#roleG)" stroke="#39414f" stroke-width="2"/>
+  <rect x="50" y="85" width="240" height="24" rx="8" fill="#232936"/>
+  <text x="170" y="102" text-anchor="middle" fill="#a0aab8" font-size="12" font-weight="700">VIEWER</text>
+  <text x="170" y="122" text-anchor="middle" fill="#8b949e" font-size="9">✓ View rack, nodes, GPU</text>
+  <text x="170" y="135" text-anchor="middle" fill="#8b949e" font-size="9">✓ View jobs, sensors, SEL</text>
+  <text x="170" y="148" text-anchor="middle" fill="#6b2a2a" font-size="9">✗ No mutations</text>
+
+  <!-- Operator -->
+  <rect x="330" y="85" width="240" height="70" rx="8" fill="url(#roleG)" stroke="#e7b84b" stroke-width="2"/>
+  <rect x="330" y="85" width="240" height="24" rx="8" fill="#33290f"/>
+  <text x="450" y="102" text-anchor="middle" fill="#f0cf87" font-size="12" font-weight="700">OPERATOR</text>
+  <text x="450" y="122" text-anchor="middle" fill="#8b949e" font-size="9">✓ Everything viewer can do</text>
+  <text x="450" y="135" text-anchor="middle" fill="#8b949e" font-size="9">✓ Refresh cache · Drain/Resume</text>
+  <text x="450" y="148" text-anchor="middle" fill="#6b2a2a" font-size="9">✗ No power · No config · No SEL clear</text>
+
+  <!-- Admin -->
+  <rect x="610" y="85" width="240" height="70" rx="8" fill="url(#roleG)" stroke="#ed6b6b" stroke-width="2"/>
+  <rect x="610" y="85" width="240" height="24" rx="8" fill="#331616"/>
+  <text x="730" y="102" text-anchor="middle" fill="#f3a0a0" font-size="12" font-weight="700">ADMIN</text>
+  <text x="730" y="122" text-anchor="middle" fill="#8b949e" font-size="9">✓ Everything operator can do</text>
+  <text x="730" y="135" text-anchor="middle" fill="#8b949e" font-size="9">✓ Power control · SEL clear · Config</text>
+  <text x="730" y="148" text-anchor="middle" fill="#8ede9f" font-size="9">✓ SSH terminal · SOL console</text>
+
+  <!-- Credential isolation -->
+  <text x="50" y="180" fill="#8b949e" font-size="11" font-weight="700">CREDENTIAL ISOLATION</text>
+
+  <rect x="50" y="190" width="400" height="120" rx="8" fill="#0d1117" stroke="#21262d"/>
+  <text x="70" y="212" fill="#e7b84b" font-size="11" font-weight="700">BMC Credentials</text>
+  <text x="70" y="230" fill="#c9d1d9" font-size="9">▸ Stored in root-only file on hpcmgmt1</text>
+  <text x="70" y="245" fill="#c9d1d9" font-size="9">▸ Never in source, logs, browser, or Git</text>
+  <text x="70" y="260" fill="#c9d1d9" font-size="9">▸ Passed via IPMI_PASSWORD env + ipmitool -E</text>
+  <text x="70" y="275" fill="#ed6b6b" font-size="9" font-weight="600">✗ Never -P (visible in ps)</text>
+  <text x="70" y="290" fill="#ed6b6b" font-size="9" font-weight="600">✗ Never in command-line arguments</text>
+  <text x="70" y="303" fill="#8ede9f" font-size="9" font-weight="600">✓ sshpass -e (env var, not -p)</text>
+
+  <rect x="490" y="190" width="360" height="120" rx="8" fill="#0d1117" stroke="#21262d"/>
+  <text x="510" y="212" fill="#45b9ea" font-size="11" font-weight="700">SSH Authentication</text>
+  <text x="510" y="230" fill="#c9d1d9" font-size="9">▸ Pre-shared SSH keys only</text>
+  <text x="510" y="245" fill="#c9d1d9" font-size="9">▸ No passwords on command line</text>
+  <text x="510" y="260" fill="#c9d1d9" font-size="9">▸ Host key checking enabled</text>
+  <text x="510" y="275" fill="#c9d1d9" font-size="9">▸ accept-new for private-net compute nodes</text>
+  <text x="510" y="290" fill="#c9d1d9" font-size="9">▸ ProxyJump for head → compute SSH</text>
+  <text x="510" y="303" fill="#8ede9f" font-size="9" font-weight="600">✓ BatchMode=yes (key-only)</text>
+
+  <!-- Drain interlock -->
+  <text x="50" y="335" fill="#8b949e" font-size="11" font-weight="700">POWER CONTROL DRAIN INTERLOCK</text>
+
+  <rect x="50" y="345" width="800" height="80" rx="8" fill="#0d1117" stroke="#21262d"/>
+  
+  <!-- Flow -->
+  <rect x="70" y="360" width="120" height="24" rx="4" fill="#1b2634" stroke="#2e4a63"/>
+  <text x="130" y="376" text-anchor="middle" fill="#9fcff0" font-size="9" font-weight="700">Click power</text>
+  
+  <line x1="190" y1="372" x2="220" y2="372" stroke="#58a6ff" stroke-width="2" marker-end="url(#arr)"/>
+
+  <rect x="225" y="360" width="120" height="24" rx="4" fill="#33290f" stroke="#6b5520"/>
+  <text x="285" y="376" text-anchor="middle" fill="#f0cf87" font-size="9" font-weight="700">Check DRAIN</text>
+
+  <line x1="345" y1="372" x2="375" y2="372" stroke="#58a6ff" stroke-width="2" marker-end="url(#arr)"/>
+
+  <rect x="380" y="360" width="120" height="24" rx="4" fill="#16351f" stroke="#2b5c3a"/>
+  <text x="440" y="376" text-anchor="middle" fill="#8ede9f" font-size="9" font-weight="700">DRAINED? ✓</text>
+
+  <line x1="500" y1="372" x2="530" y2="372" stroke="#58a6ff" stroke-width="2" marker-end="url(#arr)"/>
+
+  <rect x="535" y="360" width="120" height="24" rx="4" fill="#16351f" stroke="#2b5c3a"/>
+  <text x="595" y="376" text-anchor="middle" fill="#8ede9f" font-size="9" font-weight="700">Execute IPMI</text>
+
+  <line x1="655" y1="372" x2="685" y2="372" stroke="#58a6ff" stroke-width="2" marker-end="url(#arr)"/>
+
+  <rect x="690" y="360" width="140" height="24" rx="4" fill="#1a2332" stroke="#343e4d"/>
+  <text x="760" y="376" text-anchor="middle" fill="#c9d1d9" font-size="9" font-weight="700">Audit log</text>
+
+  <!-- Blocked path -->
+  <rect x="380" y="395" width="120" height="24" rx="4" fill="#331616" stroke="#6b2a2a"/>
+  <text x="440" y="411" text-anchor="middle" fill="#f3a0a0" font-size="9" font-weight="700">IDLE? ✗ BLOCKED</text>
+  <text x="380" y="430" fill="#ed6b6b" font-size="8">Normal IDLE nodes are locked — must drain first</text>
+
+  <!-- Audit logging -->
+  <text x="50" y="445" fill="#8b949e" font-size="11" font-weight="700">AUDIT LOGGING</text>
+  <rect x="50" y="455" width="800" height="50" rx="8" fill="#0d1117" stroke="#21262d"/>
+  <text x="70" y="475" fill="#c9d1d9" font-size="9">▸ /var/log/ksl-hpc-ops/audit.log</text>
+  <text x="70" y="490" fill="#c9d1d9" font-size="9">▸ Records: power on/off/reset · drain/resume · SEL clear · SSH/SOL connect/disconnect</text>
+  <text x="70" y="500" fill="#8b949e" font-size="8">Never logs passwords or secrets · Records actor, target, result, session ID</text>
+  <text x="450" y="475" fill="#c9d1d9" font-size="9">▸ ksl_guard() on EVERY mutation handler</text>
+  <text x="450" y="490" fill="#c9d1d9" font-size="9">▸ UI visibility is NOT authorization</text>
+  <text x="450" y="500" fill="#ed6b6b" font-size="8" font-weight="600">Server-side enforcement is mandatory</text>
+</svg>

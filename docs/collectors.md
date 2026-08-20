@@ -193,3 +193,32 @@ window in the merged record's `sources` field.
 - [Slurm](slurm.md) — Scheduler integration and text parsing
 - [Data Flow](data-flow.md) — End-to-end collection sequence
 - [Architecture](architecture.md) — Three-tier topology
+
+## Infographic
+
+![Data Collection Flow](infographics/data-flow.svg)
+
+## Collector fan-out sequence
+
+```mermaid
+sequenceDiagram
+    participant K as kslpower
+    participant H as hpcmgmt1 (OOB)
+    participant W as xargs Workers
+    participant T as Targets (BMC/Nodes)
+
+    K->>H: ssh hpcmgmt1 "collect_ipmi.sh"
+    H->>H: Read bmc_creds.json (root-only)
+    H->>W: xargs -P 24 ipmitool -I lanplus -E
+    par 24 parallel workers
+        W->>T: ipmitool chassis power status
+        W->>T: ipmitool sdr list
+        W->>T: ipmitool sel elist last 50
+        W->>T: ipmitool fru
+    end
+    T-->>W: Results
+    W-->>H: JSON per-node
+    H-->>K: rsync collection/ipmi/
+    K->>K: ksl_merge_collection()
+    Note over K: Per-source state files updated<br/>Progress throttled at 350ms
+```

@@ -180,3 +180,39 @@ load):
 - [Collectors](collectors.md) — The three independent collectors in detail
 - [Architecture](architecture.md) — Three-tier topology
 - [Configuration](configuration.md) — Staleness windows and env vars
+
+## Infographic
+
+![Data Collection Flow](infographics/data-flow.svg)
+
+## Full collection sequence
+
+```mermaid
+sequenceDiagram
+    participant R as Refresh Daemon
+    participant I as IPMI Collector
+    participant S as SSH Collector
+    participant L as Slurm Collector
+    participant M as Merge Engine
+    participant C as Cache (all.json)
+    participant Sh as Shiny Frontend
+
+    R->>I: Start IPMI collection (346 BMCs)
+    R->>L: Start Slurm collection (per cluster)
+    par Parallel
+        I->>I: xargs -P 24 ipmitool on hpcmgmt1
+        L->>L: ssh login-node; sinfo/scontrol/squeue
+    end
+    I-->>M: IPMI results (power, SDR, SEL, FRU)
+    L-->>M: Slurm results (state, jobs, GRES)
+    M->>M: Classify power state
+    M->>S: Start SSH for power=ON nodes only
+    S->>S: xargs -P 32 ssh on hpcmgmt1
+    S-->>M: OS telemetry + nvidia-smi
+    M->>M: Atomic merge (never overwrite)
+    M->>C: Write per-node + combined JSON
+    Sh->>C: Poll cache (1s, mtime+hash check)
+    C-->>Sh: Snapshot (only if changed)
+    Sh->>Sh: Re-render rack view + tables
+    Note over Sh: Node drawer does NOT re-render<br/>(snapshot-based)
+```
