@@ -14,12 +14,12 @@
 
 ```text
 Users
-  |
-  v
+  ^
+  |  
 kslpower:3838  (nginx)
   |
   | reverse SSH tunnel (initiated by hpcmgmt1)
-  v
+  ^
 hpcmgmt1:127.0.0.1:3838  (COPS Shiny)
   |
   +-- ipmitool -> BMCs
