@@ -35,16 +35,18 @@ only. Each node gets five `ipmitool` subcommands in a single worker:
 | Command | Data collected |
 |---|---|
 | `sdr list` | Sensor data records — temperatures, fans, power, CPU/MEM usage. Value+unit in field 2 (e.g. `8280 RPM`). |
-| `sensor list` | Same sensors in split format (e.g. `8280.000 \| RPM`). Used for temperature parsing. |
+| `sdr type temperature` | Temperature records only (`Inlet Temp \| 04h \| ok \| 7.1 \| 24 degrees C`). Used for temperature parsing; replaced `sensor list`, which walked the full repository (~16 s vs ~2 s on iDRAC7/8). |
 | `fru print 0` | Field replaceable unit — **only Builtin FRU Device (ID 0)** is the server. Parsing all FRU devices and letting the last win reports a NIC as the node model. |
 | `sel elist last 50` | System event log — bounded to last 50 entries. Aged Dell BMCs hold thousands of entries; a full elist would dominate per-node cost. |
 | `mc info` | Management controller — manufacturer name, firmware revision. |
 
-> **Both `sdr list` and `sensor list` are collected on purpose.** They are
-> not redundant: `sdr list` puts value+unit in field 2 while `sensor list`
-> splits them. The fan parser and power/CPU/memory regexes are written
-> against the `sdr list` shape. Dropping either breaks fans or
-> power/CPU/memory metrics.
+> **Both `sdr list` and `sdr type temperature` are collected on purpose.**
+> `sdr list` (value+unit in field 2) feeds the fan parser and the
+> power/CPU/memory regexes. `sdr type temperature` feeds
+> `ksl_ipmi_temperatures()`, which parses both the historical `sensor list`
+> format and the sdr-type format. Do not reintroduce `sensor list` in the
+> bulk pass — it walks the full sensor repository and costs ~16 s per node on
+> iDRAC7/8-era BMCs versus ~2 s for the per-type walk.
 
 ## SEL bounding
 

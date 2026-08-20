@@ -64,6 +64,16 @@ ksl_write_json_atomic <- function(value, path) {
   writeLines(jsonlite::toJSON(value, auto_unbox = TRUE, pretty = TRUE,
                               null = "null", na = "null"), tmp, useBytes = TRUE)
   if (!file.rename(tmp, path)) stop("cannot atomically replace ", path)
+}
+
+#' Atomically write pre-serialized JSON text (used where the caller already
+#' holds the serialized form and re-serializing would double the cost).
+ksl_write_text_atomic <- function(text, path) {
+  dir.create(dirname(path), showWarnings = FALSE, recursive = TRUE)
+  tmp <- tempfile(pattern = paste0(".", basename(path), "."), tmpdir = dirname(path))
+  on.exit(unlink(tmp), add = TRUE)
+  writeLines(text, tmp, useBytes = TRUE)
+  if (!file.rename(tmp, path)) stop("cannot atomically replace ", path)
   invisible(path)
 }
 
@@ -331,8 +341,11 @@ ksl_collect_ipmi_details <- function(servers, power_results, creds_file, workers
     "exec >\"$KSL_IPMI_TMP/$host\"; run_ipmi() {",
     "out=$(/usr/bin/timeout 35 /usr/bin/ipmitool -I lanplus -H \"$ip\" -U \"$IPMI_USER\" -E -N 10 -R 2 -C 17 \"$@\" 2>&1);",
     "printf '%s' \"$out\" | base64 -w0; };",
+    # `sdr type temperature` replaces the historical `sensor list`: it returns
+    # the same temperature readings but walks only the temperature records
+    # (~2s vs ~16s on iDRAC7/8-era BMCs, measured on comp253).
     "printf '%s|%s|' \"$host\" \"$ip\"; run_ipmi sdr list; printf '|';",
-    "run_ipmi sensor list; printf '|'; run_ipmi fru print 0; printf '|';",
+    "run_ipmi sdr type temperature; printf '|'; run_ipmi fru print 0; printf '|';",
     # Bounded SEL: aged Dell BMCs hold thousands of entries and a full elist
     # dominates the per-node cost.  The node drawer loads full SEL on demand via
     # the dedicated SEL path, so the bulk pass only needs recent events.
@@ -535,7 +548,7 @@ ksl_ipmi_sdr <- function(bmc_ip, creds) {
 
 ksl_ipmi_sensors <- function(bmc_ip, creds) {
   if (!nzchar(bmc_ip)) return(list())
-  res <- exec_local_bash(ksl_ipmi_cmd(bmc_ip, creds$path, "sensor list"))
+  res <- exec_local_bash(ksl_ipmi_cmd(bmc_ip, creds$path, "sdr type temperature"))
   list(status = res$status, raw = res$stdout,
        temperatures = ksl_ipmi_temperatures(res$stdout))
 }
@@ -575,15 +588,26 @@ ksl_ipmi_sensor_summary <- function(txt) {
 }
 
 ksl_ipmi_temperatures <- function(txt) {
+  # Accepts BOTH reading formats:
+  #   sensor list          : "Inlet Temp | 24.000     | degrees C | ok | ..."
+  #   sdr type temperature : "Inlet Temp | 04h | ok  |  7.1 | 24 degrees C"
+  # In the sdr-type form field 2 is the hex sensor ID, so the reading is taken
+  # from the field that carries "degrees".  No-reading/disabled rows are
+  # skipped rather than recorded as zero.
   if (!nzchar(txt)) return(list())
   lines <- strsplit(txt, "\n")[[1]]
   lines <- trimws(lines[nzchar(lines)])
   temps <- list()
   for (l in lines) {
     if (grepl("temp|inlet|exhaust", l, ignore.case = TRUE)) {
+      if (grepl("no reading|disabled|not readable", l, ignore.case = TRUE)) next
       fields <- trimws(strsplit(l, "|", fixed = TRUE)[[1]])
       if (length(fields) < 2 || !nzchar(fields[2]) || tolower(fields[2]) == "na") next
-      val <- ksl_first_match("(-?\\d+(?:\\.\\d+)?)", fields[2], "")
+      reading <- if (grepl("^[0-9a-fA-F]+h$", fields[2])) {
+        deg <- grep("degrees", fields, value = TRUE)
+        if (length(deg)) deg[1] else ""
+      } else fields[2]
+      val <- ksl_first_match("(-?\\d+(?:\\.\\d+)?)", reading, "")
       if (nzchar(val)) {
         name <- fields[1]
         temps[[length(temps) + 1]] <- list(name = name, value = as.numeric(val))
@@ -673,8 +697,13 @@ ksl_group_pdsh_lines <- function(stdout) {
   by_target
 }
 
-#' Validate SSH and collect node telemetry for the powered-on set in ONE
+#' Validate SSH and collect node telemetry for the SSH-eligible set in ONE
 #' parallel pass run locally on hpcmgmt1.
+#'
+#' Eligible nodes are power=on PLUS power=bmc_unreachable/unknown: a broken or
+#' misconfigured BMC (e.g. wrong IPMI credentials) must not hide a running
+#' node from OS collection.  Only an explicit power=off excludes a node.
+#' SSH never infers or overwrites the IPMI power state.
 #'
 #' Each worker opens a single SSH session to a compute node that both proves
 #' reachability and emits every telemetry section, so N nodes cost N parallel
@@ -686,7 +715,8 @@ ksl_validate_powered_on_ssh <- function(servers, workers = 32L) {
   for (i in seq_len(nrow(servers))) {
     host <- ksl_clean_scalar(servers$hostname[i])
     ipmi <- ksl_ipmi_for_node(host)
-    if (is.null(ipmi) || !identical(ipmi$power, "on")) next
+    power <- if (is.null(ipmi) || is.null(ipmi$power)) "unknown" else as.character(ipmi$power)[1]
+    if (!power %in% c("on", "bmc_unreachable", "unknown")) next
     target <- if ("high_bw" %in% names(servers)) ksl_clean_scalar(servers$high_bw[i]) else ""
     if (!nzchar(target)) target <- host
     rows[[length(rows) + 1]] <- list(host = host, target = target)
@@ -812,9 +842,11 @@ ksl_collect_ssh <- function(racks = NULL) {
       ssh_status = "unknown"
     )
 
-    # IPMI-first is a hard gate: only an explicit, current power=on result may
-    # enter the SSH target set.  Missing/failed/unknown IPMI is never treated
-    # as evidence that an operating system is available.
+    # IPMI-first gate: an explicit power=off excludes a node from SSH.
+    # power=on is always attempted.  bmc_unreachable/unknown is ALSO attempted:
+    # a broken or misconfigured BMC (wrong IPMI credentials, dead iDRAC) must
+    # not hide a running node from OS collection.  SSH success never rewrites
+    # the power state — the IPMI record stays authoritative for power.
     ipmi <- ksl_ipmi_for_node(hostname)
     power <- if (is.null(ipmi) || is.null(ipmi$power)) "unknown" else as.character(ipmi$power)[1]
     rec$power <- power
@@ -822,7 +854,7 @@ ksl_collect_ssh <- function(racks = NULL) {
       rec$ssh_status <- "not_attempted_powered_off"
       rec$state <- "collected"
       skipped_count <- skipped_count + 1
-    } else if (!identical(power, "on")) {
+    } else if (!identical(power, "on") && is.null(validations[[hostname]])) {
       rec$ssh_status <- "not_attempted_power_unknown"
       rec$state <- if (identical(power, "bmc_unreachable")) "failed" else "missing"
       unknown_skip_count <- unknown_skip_count + 1
@@ -835,7 +867,12 @@ ksl_collect_ssh <- function(racks = NULL) {
       if (is.null(res)) res <- list(status = 255L, stdout = "", stderr = "SSH validation result missing")
 
       # In-band Slurm fallback: direct hpcmgmt1 -> node failed, try via head.
-      if (!(res$status == 0 && grepl("\\S", res$stdout))) {
+      # Only for power=on nodes: the BMC proved an OS should be running, so a
+      # routing/key problem on the direct path is worth one serial retry.  For
+      # bmc_unreachable/unknown nodes a direct SSH failure almost always means
+      # the node is off — retrying each one serially through a head node would
+      # add ConnectTimeout seconds per dead node to every sweep.
+      if (identical(power, "on") && !(res$status == 0 && grepl("\\S", res$stdout))) {
         cluster <- ksl_node_cluster(hostname, node_clusters, racks = servers)
         head <- if (!is.null(cluster)) ksl_cluster_head_node(cluster, clusters_cfg) else NULL
         if (!is.null(head) && nzchar(head)) {
@@ -1378,8 +1415,12 @@ ksl_merge_collection <- function() {
   racks <- ksl_read_inventory()
   if (is.null(racks)) return(invisible(NULL))
   slurm_index <- ksl_build_slurm_index()
+  # Hoisted out of the per-node loop: reading/parsing clusters.json once per
+  # node (500+ times) dominated merge time.
+  slurm_configured <- length(ksl_load_clusters()$clusters) > 0
 
   all_nodes <- list()
+  node_jsons <- list()
   for (i in seq_len(nrow(racks))) {
     hostname <- ksl_clean_scalar(racks$hostname[i])
     if (!nzchar(hostname)) next
@@ -1404,7 +1445,7 @@ ksl_merge_collection <- function() {
       sources = list(
         ipmi = list(state = "missing"),
         ssh = list(state = "missing", status = "not_attempted_power_unknown"),
-        slurm = list(state = if (length(ksl_load_clusters()$clusters) == 0) "not_configured" else "missing")
+        slurm = list(state = if (!slurm_configured) "not_configured" else "missing")
       )
     )
 
@@ -1646,16 +1687,29 @@ ksl_merge_collection <- function() {
     }
 
     all_nodes[[hostname]] <- merged
+    # Serialize each node ONCE and reuse the string for both the per-node file
+    # and the combined snapshot.  Re-serializing every record inside a second
+    # toJSON(all_nodes) call doubled merge time (~86% of merge was toJSON).
+    node_json <- jsonlite::toJSON(merged, auto_unbox = TRUE, pretty = TRUE,
+                                  null = "null", na = "null")
+    node_jsons[[hostname]] <- node_json
     node_file <- file.path(KSL_NODES_DIR, paste0(hostname, ".json"))
-    ksl_write_json_atomic(merged, node_file)
+    ksl_write_text_atomic(node_json, node_file)
   }
 
-  # Write the full merged snapshot.
-  ksl_write_json_atomic(list(
-    nodes = all_nodes,
-    generated_at = ksl_timestamp(),
-    meta = list(node_count = length(all_nodes), generated_at = ksl_timestamp())
-  ), file.path(KSL_MERGED_DIR, "all.json"))
+  # Write the full merged snapshot by splicing the already-serialized node
+  # records (identical output shape to toJSON on the full list).
+  ts <- ksl_timestamp()
+  node_entries <- vapply(names(node_jsons), function(h) {
+    sprintf("%s: %s", jsonlite::toJSON(h, auto_unbox = TRUE), node_jsons[[h]])
+  }, character(1))
+  snapshot <- paste0(
+    "{\n\"nodes\": {\n", paste(node_entries, collapse = ",\n"),
+    "\n},\n\"generated_at\": ", jsonlite::toJSON(ts, auto_unbox = TRUE),
+    ",\n\"meta\": ", jsonlite::toJSON(list(node_count = length(node_jsons), generated_at = ts),
+                                      auto_unbox = TRUE),
+    "\n}")
+  ksl_write_text_atomic(snapshot, file.path(KSL_MERGED_DIR, "all.json"))
 
   ksl_write_source_state("merge", "done", nodes = length(all_nodes), message = "complete")
   ksl_update_inventory_facts(racks, all_nodes)

@@ -76,12 +76,18 @@ and a combined snapshot at `/etc/ksl-hpc-ops/collection/merged/all.json`.
 Rules:
 
 * The hard collection order is inventory-wide IPMI power discovery, power
-  classification, SSH validation for `power=on` only, independent Slurm, then
-  merge.  Never allow a missing/unknown/BMC-unreachable IPMI record into the
-  SSH target set.
+  classification, SSH validation, independent Slurm, then merge.
+* SSH eligibility: `power=on` is always attempted.  `power=bmc_unreachable`
+  and `power=unknown` are ALSO attempted — a broken or misconfigured BMC
+  (wrong IPMI credentials, dead iDRAC: e.g. the aisc0x nodes) must not hide a
+  running node from OS collection.  Only an explicit `power=off` excludes a
+  node.  SSH success NEVER rewrites the IPMI power state.
 * `power=off` maps to `ssh=not_attempted_powered_off`.  Unknown or failed BMC
-  discovery maps to `ssh=not_attempted_power_unknown`; it must never be
-  described as powered off.
+  discovery with no SSH answer maps to `ssh=not_attempted_power_unknown`; it
+  must never be described as powered off.
+* The in-band head-node SSH fallback runs only for `power=on` nodes whose
+  direct SSH failed.  Running it for every dead BMC-unknown node would add
+  ConnectTimeout seconds per node serially to each sweep.
 * IPMI, SSH, and Slurm are independent.  A failure in one must not stop the
   others, and previously collected data must never be overwritten.
 * Slurm is `not_configured` when no cluster is configured.
@@ -110,16 +116,17 @@ BMC RMCP+ handshake is slow and session-limited while sshd is cheap:
 
 | Knob | Default | Notes |
 |---|---|---|
-| `ipmi.max_workers` | 24 | Parallel `ipmitool` targets |
-| `ssh.max_workers` | 32 | Parallel node SSH sessions |
+| `ipmi.max_workers` | 64 | Parallel `ipmitool` targets (one session per BMC at a time) |
+| `ssh.max_workers` | 64 | Parallel node SSH sessions (pdsh fanout) |
 
-Measured on the real 346-BMC inventory (`hpcmgmt1`):
+Measured on the real 346-BMC inventory (`hpcmgmt1`, 2026-08-20):
 
 | Phase | Time | Detail |
 |---|---|---|
-| IPMI | ~143 s | 346 BMCs, 24 workers (was ~310 s at 10 workers) |
-| SSH | ~21 s | 281 powered-on nodes → 239 reachable with full telemetry |
-| Merge | ~16 s | 512 node records + combined snapshot |
+| IPMI | ~99 s | 346 BMCs, 64 workers, `sdr type temperature` instead of `sensor list` (was ~143 s at 24 workers with `sensor list`, ~310 s at 10 workers) |
+| SSH | ~36 s | 307 eligible (on + bmc_unreachable/unknown) → 295 reachable with full telemetry; ~26 dead targets burn ConnectTimeout in-fanout |
+| Slurm | ~3 s | 3 clusters in parallel forked sessions |
+| Merge | ~10 s | 512 node records + combined snapshot (was ~17 s before single-serialization) |
 
 Invariants that keep this fast — do not regress them:
 
@@ -136,11 +143,18 @@ Invariants that keep this fast — do not regress them:
 3. **Bulk SEL is bounded** to `sel elist last 50`; aged Dell BMCs hold thousands
    of entries. Records carry `bounded = TRUE` and `window`, so `sel$count` is a
    recent-window size, never a lifetime total. Full SEL is an on-demand path.
-4. **`sdr list` and `sensor list` are both collected on purpose.** They are not
-   redundant: `sdr list` puts value+unit in field 2 (`8280 RPM`) while
-   `sensor list` splits them (`8280.000 | RPM`). The fan parser and the
-   power/CPU/memory regexes in the merge step are written against the
-   `sdr list` shape. Dropping either breaks fans or power/CPU/memory metrics.
+4. **`sdr list` and `sdr type temperature` are both collected on purpose.**
+   `sdr list` (value+unit in field 2, `8280 RPM`) feeds the fan parser and the
+   power/CPU/memory regexes in the merge step.  `sdr type temperature` feeds
+   `ksl_ipmi_temperatures()` and replaced the historical `sensor list`, which
+   walked the full sensor repository (~16 s vs ~2 s on iDRAC7/8-era BMCs).
+   `ksl_ipmi_temperatures()` parses both the sensor-list and sdr-type formats;
+   do not reintroduce `sensor list` in the bulk pass.
+5. **Merge serializes each node once.** The per-node JSON string is reused for
+   both `nodes/<host>.json` and the combined `merged/all.json` splice.  A
+   second `toJSON()` over the full node list doubles merge time (toJSON was
+   86% of merge).
+6. **The in-band fallback is power=on only** (see collection rules above).
 
 **hpcmaster1 write policy: read-only scheduler commands are fine; any file
 write, install, or config change requires explicit user approval first.**

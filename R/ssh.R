@@ -282,7 +282,11 @@ exec_pdsh <- function(hosts, command, fanout = 32L,
           shQuote(command)),
     sep = "; "
   )
-  exec_local_bash(script, timeout = command_timeout + connect_timeout + 5)
+  # Wall timeout: per-node limits are enforced by pdsh (-t/-u); the local cap
+  # only guards against pdsh itself wedging.  Keep generous headroom so a
+  # straggler wave (dead nodes burning the connect timeout) is never killed
+  # mid-output.
+  exec_local_bash(script, timeout = command_timeout + 2 * connect_timeout + 30)
 }
 
 #' Run a single SSH command to one compute node.

@@ -31,7 +31,7 @@ has direct access to BMC subnets.
 1. **Power discovery** — `chassis power status` for every BMC in the inventory
 2. **Detailed telemetry** (for `power=on` and `power=off` nodes only):
    - `sdr list` — sensor data records (temperatures, fans, power, CPU/MEM usage)
-   - `sensor list` — split value/unit format (used for temperature parsing)
+   - `sdr type temperature` — temperature records only (used for temperature parsing; replaced the full `sensor list` walk, ~2 s vs ~16 s on iDRAC7/8)
    - `fru print 0` — field replaceable unit (server product name only — ID 0)
    - `sel elist last 50` — bounded system event log (recent 50 entries)
    - `mc info` — management controller info (manufacturer, firmware)
@@ -45,7 +45,7 @@ targets. Configured via `ipmi.max_workers` in `clusters.json`.
 
 | Metric | Value |
 |---|---|
-| 346 BMCs, 24 workers | ~143 s |
+| 346 BMCs, 64 workers | ~99 s |
 | 346 BMCs, 10 workers | ~310 s |
 
 BMC RMCP+ handshakes are slow and session-limited, so the worker count has
@@ -107,7 +107,7 @@ Configured via `ssh.max_workers` in `clusters.json`.
 
 | Metric | Value |
 |---|---|
-| 281 powered-on nodes, 32 workers | ~21 s |
+| 307 eligible nodes, 64 workers | ~36 s |
 | Reachable with full telemetry | 239 nodes |
 
 ### Error classification
