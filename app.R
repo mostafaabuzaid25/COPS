@@ -1,5 +1,5 @@
 # =============================================================================
-# KSL HPC Operations Console — Shiny frontend (runs on kslpower)
+# COPS — Cluster Operations Platform & Services — Shiny frontend (v1.0.0)
 # =============================================================================
 #
 # Production operations dashboard with server-side authorization.
@@ -36,10 +36,16 @@ source("R/collect.R")
 # The Shiny UI polls the cache file every 2s for instant updates.
 POLL_MS <- as.numeric(Sys.getenv("KSL_POLL_MS", "2000"))
 
+# Version — single source of truth from the VERSION file.
+COPS_VERSION <- tryCatch({
+  v <- trimws(readLines("VERSION", n = 1, warn = FALSE))
+  if (nzchar(v)) v else "1.0.0"
+}, error = function(e) "1.0.0")
+
 # --- UI ---------------------------------------------------------------------
 
 ui <- fluidPage(
-  title = "UECH RCCI Out-of-Band Management & Network Dashboard",
+  title = "COPS — Cluster Operations Platform & Services",
   tags$head(
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("styles.css?v=", format(Sys.time(), "%s"))),
     tags$meta(name = "viewport", content = "width=device-width, initial-scale=1"),
@@ -57,7 +63,7 @@ ui <- fluidPage(
 ksl_main_app_ui <- function() {
   tagList(
     div(class = "ksl-appbar",
-      div(class = "ksl-appbar-title", HTML("UECH <span>RCCI</span> OUT-OF-BAND MANAGEMENT &amp; NETWORK DASHBOARD")),
+      div(class = "ksl-appbar-title", HTML(sprintf("COPS <span>v%s</span> &middot; Cluster Operations Platform &amp; Services", COPS_VERSION))),
       div(class = "ksl-appbar-meta",
         uiOutput("cache_badge", inline = TRUE),
         actionButton("refresh", "Refresh", class = "btn btn-sm"),
@@ -152,8 +158,8 @@ server <- function(input, output, session) {
     if (isTRUE(authenticated())) return(NULL)
     div(class = "ksl-login-overlay",
       div(class = "ksl-login-card",
-        div(class = "ksl-login-title", HTML("UECH <span>RCCI</span>")),
-        div(class = "ksl-login-sub", "Out-of-Band Management & Network Dashboard"),
+        div(class = "ksl-login-title", HTML(sprintf("COPS <span>v%s</span>", COPS_VERSION))),
+        div(class = "ksl-login-sub", "Cluster Operations Platform & Services"),
         div(class = "ksl-login-form",
           passwordInput("ksl_login_password", "Password", placeholder = "Enter password"),
           actionButton("ksl_login_btn", "Login", class = "btn btn-primary btn-block"),
@@ -847,7 +853,8 @@ server <- function(input, output, session) {
       ))
       updateTextInput(session, "edit_node_name", value = node)
       updateSelectInput(session, "edit_ru_cluster",
-                        choices = unique(c("unassigned", names(KSL_CLUSTER_NAMES))),
+                        choices = c("unassigned" = "unassigned",
+                                    setNames(unname(KSL_CLUSTER_NAMES), names(KSL_CLUSTER_NAMES))),
                         selected = "unassigned")
       updateSelectInput(session, "edit_ru_rack",
                         choices = rack_opts, selected = rack_opts[1])
@@ -867,9 +874,16 @@ server <- function(input, output, session) {
         )
       ))
       updateTextInput(session, "edit_node_name", value = node)
+      # Resolve existing cluster to internal name (handles display-name bug)
+      cluster_sel <- "unassigned"
+      if (nzchar(slot$cluster) && slot$cluster != "unassigned") {
+        resolved <- ksl_cluster_internal(slot$cluster)
+        cluster_sel <- if (!is.null(resolved)) resolved else slot$cluster
+      }
       updateSelectInput(session, "edit_ru_cluster",
-                        choices = unique(c("unassigned", names(KSL_CLUSTER_NAMES))),
-                        selected = if (nzchar(slot$cluster)) slot$cluster else "unassigned")
+                        choices = c("unassigned" = "unassigned",
+                                    setNames(unname(KSL_CLUSTER_NAMES), names(KSL_CLUSTER_NAMES))),
+                        selected = cluster_sel)
       updateSelectInput(session, "edit_ru_rack",
                         choices = rack_opts, selected = slot$rack)
       updateNumericInput(session, "edit_ru_u", value = slot$ru)
@@ -1053,31 +1067,24 @@ server <- function(input, output, session) {
     if (!is.null(tab) && nzchar(tab)) node_active_tab(tab)
   }, ignoreNULL = TRUE, ignoreInit = TRUE)
 
-  # Per-node data hash: only re-render the drawer when the SELECTED node's
-  # data actually changes, not when any other node in the snapshot changes.
-  # This drastically reduces refresh flashes and preserves the active tab.
-  node_data_hash <- reactive({
-    node_name <- current_node()
-    data <- view_data()
-    if (is.null(node_name) || is.null(data) || is.null(data$nodes)) return("")
-    resolved <- ksl_resolve_node(node_name, data$nodes)
-    if (is.null(resolved)) return("")
-    digest::digest(data$nodes[[resolved]], algo = "xxhash64")
-  })
+  # Per-node data: snapshot the node data at the moment the drawer is opened.
+  # The drawer does NOT re-render on every cache poll — it renders once when
+  # a node is clicked and stays stable until the user closes/reopens it.
+  # This eliminates the rapid flickering caused by per-second data refreshes
+  # replacing the entire tabsetPanel DOM.
+  node_data <- reactiveVal(NULL)
+  node_data_hash <- reactiveVal("")
 
   output$node_drawer_live <- renderUI({
     node_name <- current_node()
-    node_data_hash()  # depend on per-node hash, not full view_data()
-    data <- view_data()
-    if (is.null(node_name) || is.null(data) || is.null(data$nodes)) return(NULL)
-    resolved <- ksl_resolve_node(node_name, data$nodes)
-    if (is.null(resolved)) return(div(class = "ksl-empty", "Node is not in the live snapshot."))
-    ksl_node_drawer(data$nodes[[resolved]])
+    nd <- node_data()
+    if (is.null(node_name) || is.null(nd)) return(NULL)
+    ksl_node_drawer(nd)
   })
 
-  # Restore the active tab after the drawer re-renders.
+  # Restore the active tab after the drawer renders.
   observe({
-    node_data_hash()
+    node_data()
     tab <- node_active_tab()
     if (!is.null(tab) && nzchar(tab)) {
       shiny::updateTabsetPanel(session, "node_tabs", selected = tab)
@@ -1150,11 +1157,13 @@ server <- function(input, output, session) {
       }
       return()
     }
-    node_data <- data$nodes[[resolved_name]]
+    nd <- data$nodes[[resolved_name]]
     # Track the snapshot (Slurm) name: SEL collection and Slurm actions both
     # validate against inventory, which is keyed by Slurm names.
     current_node(resolved_name)
-    sel_data(ksl_sel_from_node(node_data))
+    node_data(nd)  # set the reactiveVal — drawer renders once from this snapshot
+    node_data_hash(digest::digest(nd, algo = "xxhash64"))
+    sel_data(ksl_sel_from_node(nd))
     showModal(modalDialog(
       title = NULL, size = "l", easyClose = TRUE, footer = modalButton("Close"),
       uiOutput("node_drawer_live")
@@ -1415,10 +1424,15 @@ server <- function(input, output, session) {
     current_node(node_name)
     sel_data(NULL)
     sel_loading(FALSE)
+    node_data(NULL)
     data <- view_data()
     if (!is.null(data) && !is.null(data$nodes[[node_name]])) {
+      nd <- data$nodes[[node_name]]
+      node_data(nd)
+      node_data_hash(digest::digest(nd, algo = "xxhash64"))
+      sel_data(ksl_sel_from_node(nd))
       showModal(modalDialog(title = node_name, size = "l", easyClose = TRUE,
-        footer = modalButton("Close"), ksl_node_drawer(data$nodes[[node_name]])))
+        footer = modalButton("Close"), uiOutput("node_drawer_live")))
     } else {
       slot <- find_node_rack_slot(data, node_name)
       if (!is.null(slot)) {
@@ -1713,8 +1727,8 @@ server <- function(input, output, session) {
       n <- data$nodes[[nm]]
       sel <- n$sel
       if (is.null(sel)) next
-      events <- sel$events
-      if (is.null(events) || length(events) == 0) next
+      events <- ksl_sel_events(sel)
+      if (length(events) == 0) next
       for (e in events) {
         if (!is.list(e)) next
         sev <- ksl_or_dash(e[["severity"]], "Info")
@@ -2036,32 +2050,12 @@ server <- function(input, output, session) {
           "Click \u201cOpen Console\u201d to start a SOL session in a detached terminal window.")
       }
     } else {
-      tagList(
-        div(class = "ksl-sol-toolbar",
-          actionButton("sol_disconnect", "Disconnect",
-                       class = "btn btn-sm btn-danger"),
-          actionButton("sol_ctrlc", "Ctrl+C",
-                       class = "btn btn-sm btn-default"),
-          actionButton("sol_enter", "Enter",
-                       class = "btn btn-sm btn-default"),
-          actionButton("sol_esc", "Esc",
-                       class = "btn btn-sm btn-default")
-        ),
-        htmlOutput("sol_screen")
-      )
+      div(class = "ksl-sol-status",
+        ksl_pill("CONNECTED", "good"),
+        actionButton("sol_disconnect", "Disconnect",
+                     class = "btn btn-sm btn-danger"))
     }
   })
-
-  output$sol_screen <- renderUI({
-    sol_timer()
-    if (!isTRUE(sol_connected())) return(div())
-    text <- ksl_sol_capture(current_node())
-    if (is.null(text)) text <- ""
-    # Preserve whitespace, escape HTML, and keep the view near the bottom.
-    pre(class = "ksl-sol-terminal", `data-ksl-sol` = "1",
-        HTML(htmltools::htmlEscape(text)))
-  })
-  shiny::outputOptions(output, "sol_screen", suspendWhenHidden = TRUE)
 
   # --- Detached terminal pop-up window (Proxmox-style) ---------------------
   #
@@ -2162,27 +2156,74 @@ server <- function(input, output, session) {
     session$sendCustomMessage("sol_close_window", "")
   })
 
-  observeEvent(input$sol_enter, {
+  # --- SSH Terminal (detached pop-up, same pattern as SOL) ------------------
+
+  ssh_term_connected <- reactiveVal(FALSE)
+  ssh_term_timer <- reactiveTimer(500)
+
+  observeEvent(input$sol_open_ssh, {
     if (!ksl_guard(authenticated, session_role, "admin", session)) return()
-    ksl_sol_send(current_node(), "Enter")
+    node <- current_node()
+    if (is.null(node)) {
+      showNotification("No node selected", type = "error", duration = 3)
+      return()
+    }
+    ksl_audit_log("ssh_term_connect", target = node, result = "initiated",
+                  actor = "user", session_id = session_id)
+    res <- ksl_ssh_term_start(node)
+    if (isTRUE(res$ok)) {
+      ssh_term_connected(TRUE)
+      session$sendCustomMessage("open_ssh_window", node)
+    } else {
+      showNotification(if (!is.null(res$error)) res$error else "SSH terminal failed to start",
+                       type = "error", duration = 4)
+    }
   })
 
-  observeEvent(input$sol_ctrlc, {
-    if (!ksl_guard(authenticated, session_role, "admin", session)) return()
-    ksl_sol_send(current_node(), "C-c")
+  # Stream SSH terminal captures to the pop-up window.
+  observe({
+    ssh_term_timer()
+    if (!isTRUE(ssh_term_connected())) return()
+    node <- current_node()
+    if (is.null(node)) return()
+    text <- ksl_ssh_term_capture(node)
+    if (!is.null(text)) {
+      session$sendCustomMessage("ssh_update", text)
+    }
   })
 
-  observeEvent(input$sol_esc, {
+  observeEvent(input$ssh_popup_send, {
     if (!ksl_guard(authenticated, session_role, "admin", session)) return()
-    ksl_sol_send(current_node(), "Escape")
+    raw <- ksl_or_dash(input$ssh_popup_send, "")
+    if (!nzchar(raw)) return()
+    txt <- strsplit(raw, "|", fixed = TRUE)[[1]][1]
+    if (!nzchar(txt)) return()
+    ksl_ssh_term_send(current_node(), txt, literal = TRUE)
   })
 
-  # On Shiny session end, do NOT kill the tmux session — it is a detachable
-  # sandbox keyed on the node.  The SOL session persists and can be reattached
-  # by reopening the node drawer in a new Shiny session.  Use the explicit
-  # "Disconnect SOL" button to tear down a session.
+  observeEvent(input$ssh_popup_key, {
+    if (!ksl_guard(authenticated, session_role, "admin", session)) return()
+    raw <- ksl_or_dash(input$ssh_popup_key, "")
+    if (!nzchar(raw)) return()
+    key <- strsplit(raw, "|", fixed = TRUE)[[1]][1]
+    if (!nzchar(key)) return()
+    ksl_ssh_term_send(current_node(), key, literal = FALSE)
+  })
+
+  observeEvent(input$ssh_popup_disconnect, {
+    if (!ksl_guard(authenticated, session_role, "admin", session)) return()
+    node <- current_node()
+    ksl_audit_log("ssh_term_disconnect", target = ksl_or_dash(node, ""),
+                  result = "initiated", actor = "user", session_id = session_id)
+    ksl_ssh_term_stop(node)
+    ssh_term_connected(FALSE)
+    session$sendCustomMessage("ssh_close_window", "")
+  })
+
+  # On Shiny session end, do NOT kill the tmux session — it is detachable.
   session$onSessionEnded(function() {
     sol_connected(FALSE)
+    ssh_term_connected(FALSE)
   })
 
   observeEvent(input$confirm_action, {

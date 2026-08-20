@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""KSL HPC collector.
+"""COPS — Cluster Operations Platform & Services collector.
 
 Runs from kslpower, dispatches SSH commands to hpcmgmt1 (IPMI) and to
-mxa1026@pioneer.case.edu (SLURM), then writes normalized JSON into the
+cluster login nodes (SLURM), then writes normalized JSON into the
 shared /etc/ksl-hpc tree.
 """
 

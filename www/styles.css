@@ -1,5 +1,5 @@
 /* ==========================================================================
-   UECH RCCI Out-of-Band Management & Network Dashboard — dark operations styling
+   COPS — Cluster Operations Platform & Services — dark operations styling
    ==========================================================================
    Design intent: a data-center console read at a glance, often on a wall
    display. High contrast, monospace numerics, no decorative animation.
@@ -446,6 +446,125 @@ body {
 .ksl-meter-warn { background: linear-gradient(90deg, #b78021, #e7b84b); }
 .ksl-meter-bad { background: linear-gradient(90deg, #b74444, #ed6b6b); }
 .ksl-meter-activity { background: linear-gradient(90deg, #1779aa, #45b9ea); }
+
+/* --- GPU metric cards and progress bars ----------------------------------- */
+.ksl-gpu-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 10px;
+  margin: 10px 0;
+}
+.ksl-gpu-card {
+  background: #131a24;
+  border: 1px solid var(--ksl-border);
+  border-radius: 6px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+}
+.ksl-gpu-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+.ksl-gpu-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ksl-gpu-header-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 4px;
+}
+.ksl-gpu-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.ksl-gpu-metric-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+.ksl-gpu-metric-label {
+  font: 600 11px var(--ksl-mono);
+  color: var(--ksl-text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ksl-gpu-metric-detail {
+  font: 12px var(--ksl-mono);
+  color: var(--ksl-text);
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Progress bar with value text inside the fill */
+.ksl-gpu-bar-track {
+  position: relative;
+  height: 18px;
+  border-radius: 4px;
+  background: #242c39;
+  border: 1px solid #343e4d;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+}
+.ksl-gpu-bar-fill {
+  height: 100%;
+  min-width: 3px;
+  border-radius: 3px 0 0 3px;
+  transition: width .25s ease;
+  display: flex;
+  align-items: center;
+  padding-left: 6px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.ksl-gpu-bar-fill.ksl-meter-good { border-radius: 3px; }
+.ksl-gpu-bar-text {
+  font: 700 10px var(--ksl-mono);
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(0,0,0,0.9);
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 1;
+}
+.ksl-gpu-bar-max {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  font: 600 9px var(--ksl-mono);
+  color: var(--ksl-text-mute);
+  text-transform: uppercase;
+  white-space: nowrap;
+  z-index: 0;
+}
+.ksl-gpu-uuid-text {
+  font-size: 10px;
+  color: var(--ksl-text-mute);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Responsive: stack cards on narrow screens */
+@media (max-width: 700px) {
+  .ksl-gpu-card-grid {
+    grid-template-columns: 1fr;
+  }
+}
 .ksl-job-runtime { min-width: 180px; font-family: var(--ksl-mono); }
 .ksl-job-runtime-text {
   display: flex; align-items: center; justify-content: space-between;
@@ -1339,4 +1458,10 @@ hr { border-color: var(--ksl-border); }
 }
 .ksl-sol-actions > .btn {
   align-self: flex-start;
+}
+.ksl-sol-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
 }

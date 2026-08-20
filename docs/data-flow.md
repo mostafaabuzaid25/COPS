@@ -1,0 +1,182 @@
+# Data Flow
+
+> [← Back to README](../README.md)
+
+This document describes the end-to-end collection sequence, from inventory
+load through rendering in the browser.
+
+## Collection sequence
+
+```mermaid
+graph LR
+    A["Load inventory<br/>(racks.csv)"] --> B["IPMI power<br/>discovery"]
+    B --> C["Classify<br/>power state"]
+    C --> D["SSH validation<br/>(powered-on only)"]
+    D --> E["OS / hardware<br/>telemetry"]
+    E --> F{"GPU node?"}
+    F -->|yes| G["nvidia-smi<br/>telemetry"]
+    F -->|no| H["Skip GPU"]
+    G --> I["Slurm collection<br/>(login nodes)"]
+    H --> I
+    I --> J["Merge"]
+    J --> K["Cache<br/>(all.json)"]
+    K --> L["Render<br/>(Shiny)"]
+```
+
+### Step-by-step
+
+#### 1. Load inventory
+
+`ksl_read_inventory()` reads `racks.csv` and filters to server-type rows
+with a valid BMC IP. This defines the collection target set.
+
+#### 2. IPMI power discovery
+
+`ksl_discover_ipmi_power()` fans out `ipmitool chassis power status` to every
+BMC in the inventory via `xargs -P` on the OOB host. Each BMC is tried with
+configured credential profiles until one succeeds; the matching profile ID is
+remembered for subsequent telemetry.
+
+#### 3. Classify power state
+
+Each BMC response is classified into one of:
+
+| Power state | Meaning |
+|---|---|
+| `on` | `chassis power status` reports "Power is on" |
+| `off` | Reports "Power is off" |
+| `bmc_unreachable` | Timeout, no route, connection refused |
+| `unknown` | Unclassifiable response |
+
+**Hard rule:** Only an explicit `power=on` result may enter the SSH target
+set. Missing, failed, or unknown IPMI records are never treated as evidence
+that an OS is available.
+
+#### 4. SSH validation (powered-on only)
+
+`ksl_validate_powered_on_ssh()` opens a single SSH session per powered-on
+node. That session **both** proves reachability and returns all telemetry in
+one round trip — no second session is opened.
+
+| SSH state | Meaning |
+|---|---|
+| `reachable` | SSH succeeded, telemetry collected |
+| `authentication_failed` | Key rejected |
+| `host_key_error` | Host key mismatch |
+| `timeout` | Connection timed out |
+| `unreachable` | No route, connection refused |
+| `not_attempted_powered_off` | IPMI power=off — SSH correctly skipped |
+| `not_attempted_power_unknown` | IPMI unknown/BMC unreachable — SSH correctly skipped |
+
+> `power=off` maps to `ssh=not_attempted_powered_off`. Unknown or failed BMC
+> discovery maps to `ssh=not_attempted_power_unknown` — it must never be
+> described as "powered off."
+
+#### 5. OS / hardware telemetry
+
+The SSH probe (`KSL_SSH_PROBE`) is a static, base64-encoded script that
+collects in a single session:
+
+- Hostname verification
+- OS release (`/etc/os-release`)
+- CPU cores, memory (`free -m`), load average (`/proc/loadavg`)
+- Filesystem usage (`df -h`)
+- DMI hardware details (`/sys/class/dmi/id/*`)
+- Failed systemd services
+- Network interface addresses
+
+#### 6. GPU telemetry (GPU nodes only)
+
+The same probe runs `nvidia-smi --query-gpu` with a CSV format capturing per-GPU
+metrics. GPU telemetry is only meaningful on nodes where Slurm's `Gres`
+advertises GPUs — `nvidia-smi` is installed on CPU nodes and fails there
+normally.
+
+#### 7. Slurm collection (independent)
+
+`ksl_collect_slurm()` SSHes to each configured cluster's login node and runs:
+
+- `sinfo -N -l -r` — node list with long format
+- `scontrol show nodes` — detailed node state, resources, GRES
+- `squeue` (expanded per-node) — running/completing jobs with per-node placement
+- `sacct` — recent job history
+- `scontrol show partition` — partition configuration
+
+Slurm collection is independent of IPMI/SSH and runs on its own fast cadence.
+
+#### 8. Merge
+
+`ksl_merge_collection()` combines per-source records into a single normalized
+node record. For each node in the inventory:
+
+1. Start from rack CSV fields (hostname, rack, RU, type, cluster, BMC IP)
+2. Layer IPMI data (power state, SDR, sensors, FRU, SEL, MC info)
+3. Layer SSH data (OS, hardware, GPU, filesystems)
+4. Layer Slurm data (node state, flags, reason, jobs, resources, GRES)
+5. Compute derived fields: health state, rack-mode metrics (temperature,
+   power, CPU%, GPU%), `modes` envelope for the rack view
+6. Write `collection/nodes/<hostname>.json`
+
+Then write the combined snapshot to `collection/merged/all.json`.
+
+#### 9. Cache
+
+The merged snapshot is the cache. Shiny reads it on a 2-second poll timer,
+checking mtime and size to avoid unnecessary re-parsing. A content hash
+(`xxhash64`) prevents redundant re-renders when the file is rewritten with
+identical data.
+
+#### 10. Render
+
+Shiny merges the cached snapshot with the local rack layout
+(`ksl_merge_local_racks()`) and renders the Racks, Slurm, Jobs, Hardware
+Issues, and Config tabs. The node drawer is rendered on demand when a node
+is clicked.
+
+## Fetch Missing Data
+
+The **Fetch Missing Data** button triggers `bin/ksl-fetch-missing`, which
+checks the per-source state files and only runs collectors whose data is
+missing or stale.
+
+### How it works
+
+1. Read state files from `collection/state/{ipmi,ssh,slurm}.json`
+2. For each source, check if `state == "done"` and `updated_at` is within
+   the staleness window
+3. Run only the stale/missing sources via `ksl_collect_all(sources = ...)`
+4. The dispatcher enforces the dependency graph: requesting SSH implicitly
+   requires a fresh IPMI pass (power=on is the gate)
+5. Merge and update the snapshot
+
+### Source selection flags
+
+| Flag | Sources run |
+|---|---|
+| `--all` | IPMI + SSH + Slurm |
+| `--ipmi-only` | IPMI only |
+| `--ssh-only` | IPMI (implicit) + SSH |
+| `--slurm-only` | Slurm only |
+| *(no flag)* | Slurm only (default) |
+
+### Concurrency
+
+A lock directory (`collection/.collect.lock`) prevents overlapping
+collection runs. If a run is already in progress, `ksl-fetch-missing` waits
+up to 30 seconds for it to finish rather than starting a duplicate.
+
+## Background refresh loop
+
+`bin/ksl-refresh` runs as a background daemon (started by Shiny on first
+load):
+
+- **Fast cycle** (~20 s): Slurm/jobs only via `ksl-collect --slurm --force`
+- **Full cycle** (~15 min): IPMI + SSH via `ksl-collect --ipmi --ssh --force`
+- Interactive requests (manual refresh, Fetch Missing Data) are deferred to
+  avoid lock contention with the background loop
+
+## Related documentation
+
+- [Collectors](collectors.md) — The three independent collectors in detail
+- [Architecture](architecture.md) — Three-tier topology
+- [Configuration](configuration.md) — Staleness windows and env vars

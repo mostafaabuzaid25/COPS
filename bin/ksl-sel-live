@@ -11,8 +11,8 @@
 set -euo pipefail
 
 COLLECTION_DIR="/var/cache/ksl-hpc-ops/collection"
-SNAPSHOT="/var/cache/ksl-hpc-ops/snapshot.json"
-CLUSTERS_JSON="/opt/ksl-hpc-ops/config/clusters.json"
+SNAPSHOT="/etc/ksl-hpc-ops/collection/merged/all.json"
+CLUSTERS_JSON="/etc/ksl-hpc/clusters/clusters.json"
 
 CLEAR=""
 if [ "${1:-}" = "--clear" ]; then
@@ -149,11 +149,15 @@ for node, lines in sel_by_node.items():
     events = parse_sel_lines(lines)
     parsed[node] = events
 
-# Load snapshot and patch SEL fields
+# Load snapshot and patch SEL fields.
+# The merged file format is {nodes: {...}, ...} (no "data" wrapper).
+# Fall back to the old envelope format {data: {nodes: {...}}} for compat.
 with open(snapshot_path) as f:
     snapshot = json.load(f)
 
-nodes = snapshot.get("data", {}).get("nodes", {})
+nodes = snapshot.get("nodes")
+if nodes is None:
+    nodes = snapshot.get("data", {}).get("nodes", {})
 ts = datetime.datetime.now(datetime.timezone.utc).isoformat()
 patched = 0
 for node_name, events in parsed.items():
