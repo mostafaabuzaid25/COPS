@@ -172,6 +172,25 @@ KSL_CLUSTER_PALETTE <- c(
   "#F59E0B", "#6366F1", "#E11D48", "#EA580C"
 )
 
+#' Check if a node name is a configured Slurm head/login host.
+#'
+#' Head nodes are not subject to compute-node slurm-drain interlocks and must
+#' not be drain/resume targets.
+ksl_is_head_node <- function(node) {
+  if (is.null(node) || length(node) == 0) return(FALSE)
+  node <- tolower(trimws(as.character(node)[1]))
+  if (!nzchar(node)) return(FALSE)
+  # Check both the configured head_node and the optional login_node.
+  cfg <- ksl_load_clusters()
+  if (is.null(cfg$clusters) || length(cfg$clusters) == 0) return(FALSE)
+  heads <- unlist(lapply(cfg$clusters, function(c) {
+    c(tolower(ksl_or_dash(c$login_node, "")),
+      tolower(ksl_or_dash(c$head_node, "")))
+  }))
+  heads <- heads[nzchar(heads)]
+  node %in% heads
+}
+
 # Save cluster configuration back to the JSON file.
 ksl_save_clusters <- function(cfg) {
   path <- KSL_CONFIG$clusters_file
@@ -509,6 +528,9 @@ ksl_slurm_maintain <- function(node, action, reason = "") {
   if (is.null(data) || is.null(data$nodes) || is.null(data$nodes[[node]])) {
     return(list(ok = FALSE, output = "Node not in trusted inventory"))
   }
+  if (ksl_is_head_node(node)) {
+    return(list(ok = FALSE, output = "Slurm drain/resume is not permitted for head nodes"))
+  }
 
   raw_cluster <- ksl_or_dash(data$nodes[[node]]$cluster, "")
   cluster <- ksl_cluster_internal(raw_cluster)
@@ -572,13 +594,14 @@ ksl_ipmi_power <- function(node, cmd) {
 
   # State-changing power commands are only permitted when Slurm has
   # intentionally removed the node from scheduling (DRAIN/DRAINED/DRAINING
-  # base state or +DRAIN flag, e.g. IDLE+DRAIN or DOWN+DRAIN).
+  # base state or +DRAIN flag, e.g. IDLE+DRAIN or DOWN+DRAIN), or when the
+  # node is a head/infrastructure host where Slurm scheduling does not apply.
   raw_st <- data$nodes[[node]]$slurm$state
   st <- if (is.null(raw_st) || length(raw_st) == 0) "" else tolower(as.character(raw_st)[1])
-  if (cmd != "stat" && !grepl("(drain|drained|draining)", st)) {
+  if (cmd != "stat" && !grepl("(drain|drained|draining)", st) && !ksl_is_head_node(node)) {
     st_label <- if (nzchar(st)) st else "unknown"
     return(list(ok = FALSE,
-                output = sprintf("Power %s is not permitted for %s (Slurm state: %s). Only nodes with a DRAIN/DRAINED/DRAINING state or +DRAIN flag may be power-cycled.",
+                output = sprintf("Power %s is not permitted for %s (Slurm state: %s). Only nodes with a DRAIN/DRAINED/DRAINING state or +DRAIN flag, or head/infrastructure nodes, may be power-cycled.",
                                  cmd, node, st_label)))
   }
 
@@ -690,7 +713,7 @@ ksl_ssh_bash <- function(host, cmd, tty = FALSE, timeout = 30,
 
 #' Build a tmux-safe SSH terminal session name from a node name.
 ksl_ssh_term_session_name <- function(node) {
-  node <- ksl_slurm_name(node)
+  node <- ksl_valid_node(node)
   if (is.null(node) || !nzchar(node)) node <- "0"
   node <- gsub("[^A-Za-z0-9_.:-]", "", node)
   if (!nzchar(node)) node <- "0"
@@ -699,10 +722,10 @@ ksl_ssh_term_session_name <- function(node) {
 
 #' Start a detached SSH terminal session in tmux.
 #'
-#' SSHes from hpcmgmt1 directly to the target compute node, giving the
-#' operator an interactive shell.  Like SOL, the tmux session is keyed on
-#' the node name (Proxmox-style detachable).  Closing the browser does NOT
-#' kill the session; only ksl_ssh_term_stop() tears it down.
+#' SSHes from hpcmgmt1 directly to the target node, giving the operator an
+#' interactive shell.  Like SOL, the tmux session is keyed on the node name
+#' (Proxmox-style detachable).  Closing the browser does NOT kill the session;
+#' only ksl_ssh_term_stop() tears it down.
 ksl_ssh_term_start <- function(node) {
   node <- ksl_valid_node(node)
   if (is.null(node)) return(list(ok = FALSE, error = "Invalid node name"))
@@ -713,30 +736,47 @@ ksl_ssh_term_start <- function(node) {
   if (identical(as.integer(has), 0L)) {
     return(list(ok = TRUE, session = session, output = "SSH session already running (reattached)"))
   }
-  # SSH terminal route: hpcmgmt1 → target compute node (direct).
-  # hpcmgmt1 can reach cluster private networks directly, so no ProxyJump is
-  # needed.  The Slurm head node is NOT involved — it is used for scheduler
-  # commands only.
-  slurm_name <- ksl_slurm_name(node)
-  if (is.null(slurm_name) || !nzchar(slurm_name)) {
-    return(list(ok = FALSE, error = "Cannot resolve Slurm node name"))
+
+  # Resolve the SSH target from the merged cache.  high_bw is the actual
+  # Slurm/scheduling host name (and for head/infrastructure nodes it is
+  # usually the same as the host name).  Do not use ksl_slurm_name(), which
+  # blindly appends a 't' and breaks names like gput063 -> gputt063.
+  data <- ksl_cache_read()
+  if (is.null(data) || is.null(data$nodes)) {
+    return(list(ok = FALSE, error = "Node cache not available"))
   }
-  # Direct SSH from hpcmgmt1 to the compute node with a PTY.
+  key <- ksl_resolve_node(node, data$nodes)
+  if (is.null(key)) {
+    return(list(ok = FALSE, error = "Node not in trusted inventory"))
+  }
+  ssh_target <- ksl_or_dash(data$nodes[[key]]$high_bw, "")
+  if (!nzchar(ssh_target)) ssh_target <- key
+  if (!nzchar(ssh_target)) {
+    return(list(ok = FALSE, error = "Cannot resolve SSH target"))
+  }
+
+  # Direct SSH from hpcmgmt1 to the node with a PTY.
   # StrictHostKeyChecking=accept-new auto-accepts the compute node's host key
   # on first connection (private network) but still rejects CHANGED keys for
   # known hosts.  This is NOT the same as StrictHostKeyChecking=no, which
   # disables all verification.
   ssh_cmd <- sprintf(
     "ssh -tt -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new %s",
-    shQuote(slurm_name))
-  # Create a tmux session running the SSH command directly (not via bash -c,
-  # which caused quoting issues that killed the session immediately).
+    shQuote(ssh_target))
   res <- system2("tmux", c("new-session", "-d", "-s", session, "-x", "200", "-y", "50",
                            ssh_cmd),
-                 stdout = FALSE, stderr = TRUE, wait = TRUE)
+                 stdout = TRUE, stderr = TRUE, wait = TRUE)
   status <- attr(res, "status")
   if (!is.null(status) && !identical(as.integer(status), 0L)) {
     return(list(ok = FALSE, error = paste(res, collapse = " ")))
+  }
+  # Give ssh a moment to connect; if the session is already gone, it failed
+  # (unreachable host, key, or permission).
+  Sys.sleep(1.5)
+  has <- system2("tmux", c("has-session", "-t", session),
+                 stdout = FALSE, stderr = FALSE, wait = TRUE)
+  if (!identical(as.integer(has), 0L)) {
+    return(list(ok = FALSE, error = "SSH session exited immediately (host unreachable, key, or permission)"))
   }
   list(ok = TRUE, session = session, output = "SSH terminal started")
 }
