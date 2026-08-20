@@ -50,6 +50,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reading `racks.csv`, preventing `!nzchar()` checks and `grepl()` calls from
   failing on missing values.
 
+### Rack type colours (2026-08-20)
+
+- `R/rack_ui.R` `KSL_TYPE_COLOURS` now includes `smp`, `rds`, and `custom`.
+- `R/rack_ui.R` `ksl_ru_device()` now uses `slot$node_class` as the type-colour
+  fallback when a cache node is not available, instead of `slot$kind` which
+  collapses CPU, GPU, and SMP to generic `server`.
+- `R/rack_ui.R` slot body background is now `!important` so the hardware-type
+  colour remains visible even when the `ksl-slot-nodata` hatching class is
+  applied (e.g. `ondemand01` as a head node without live Slurm data).
+
 ### Slurm drain state (2026-08-20)
 
 - `R/collect.R` now maps any `scontrol` state that contains `DRAIN` to the

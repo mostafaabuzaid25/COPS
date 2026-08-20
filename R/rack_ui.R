@@ -24,17 +24,20 @@ RACK_MODE_LABELS <- c(
   power_state  = "Power State"
 )
 
-# Node type color palette — used for the left border bar on rack slots to
-# indicate the node type (gpu, cpu, headnode, storage, network, etc.).
+# Node type color palette — used for the rack slot body background to indicate
+# the node type (gpu, cpu, smp, headnode, storage, network, etc.).
 KSL_TYPE_COLOURS <- c(
   gpu           = "#00E676",  # vivid green — GPU compute
   cpu           = "#2979FF",  # vivid blue  — CPU compute
+  smp           = "#FF4081",  # pink — SMP
   headnode      = "#FF6D00",  # deep orange — Slurm head node
   storage       = "#AA00FF",  # vivid purple — storage / DTN
+  rds           = "#AA00FF",  # same purple as storage
   infrastructure = "#9E9E9E", # gray  — infra / other
   network       = "#00B0FF",  # vivid sky — network switch
   switch        = "#00838F",  # dark cyan — switch
   pdu           = "#8D6E63",  # brown — PDU
+  custom        = "#9E9E9E",  # gray  — other / custom
   unknown       = "#4A5160"   # dark gray — unknown
 )
 
@@ -380,11 +383,13 @@ ksl_render_slot <- function(slot, nodes, mode, rack_name = "") {
     span(class = "ksl-slot-badge",
          style = sprintf("color:#fff;background:%s;border-color:%s;", cc, cc),
          cluster_disp) else NULL
-  node_type <- if (!is.null(node) && !is.null(node$type)) node$type else slot$kind
+  node_type <- if (!is.null(node) && !is.null(node$type)) node$type else slot$node_class
   type_colour <- ksl_type_color(node_type)
   # Body background is the node hardware type in all rack tabs; the state,
   # health, or power value is shown by the ksl-slot-state badge on top.
-  slot_style <- sprintf("%sbackground:%s;", style, type_colour)
+  # Use !important so the .ksl-slot-nodata hatching does not hide the type
+  # colour for uncollected-but-racked nodes (e.g. head nodes like ondemand01).
+  slot_style <- sprintf("%sbackground:%s !important;", style, type_colour)
 
   div(class = "ksl-ru",
     div(class = "ksl-ru-label", ru_labels),
