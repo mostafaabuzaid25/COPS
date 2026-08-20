@@ -36,6 +36,29 @@ graph TD
 The Slurm head node for each cluster is configuration-driven:
 MARKOV → markov01, MARKOV03 → hpc11, PIONEER → hpcmaster1.
 
+## Deployment and remote access
+
+The Shiny application runs as a `systemd` service (`ksl-hpc-ops-shiny`) on
+`hpcmgmt1` port `3838`.  A local `nginx` instance on `hpcmgmt1` also listens
+on port `80` and proxies to the Shiny backend, primarily for local access and
+for any direct hpcmgmt1 browser use.
+
+For remote access without exposing `hpcmgmt1` directly, an SSH remote forward
+from `hpcmgmt1` to `kslpower` (`ksl-hpc-ops-tunnel.service`) binds port `3837`
+on `kslpower` to the Shiny backend on `hpcmgmt1:3838`.  The `nginx` already
+running on `kslpower` on port `3838` proxies to `127.0.0.1:3837`, so operators
+reach the dashboard at:
+
+```text
+http://kslpower.utech.case.edu:3838/
+```
+
+The end-to-end path contains no `hpcmgmt1` URL and no hpcmgmt-bound `proxy_pass`
+in the `kslpower` nginx configuration — the only link is the SSH tunnel.
+
+The collection refresh loop (`ksl-hpc-ops-refresh.service`) also runs under
+`systemd`, collecting Slurm every ~20 s and IPMI+SSH+Slurm every ~15 min.
+
 ## Data source separation
 
 COPS has **three independent collectors**, each with its own storage, state
