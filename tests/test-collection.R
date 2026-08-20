@@ -84,6 +84,23 @@ helper_read <- ksl_inventory_frame(helper_path)
 expect_equal(which(ksl_inventory_match(helper_read, "compt1")), 1L,
              "inventory aliases must resolve to canonical row")
 
+# Latest merged cache facts synchronize back to the canonical inventory CSV.
+# Only non-secret routing/identity data belongs there; credentials never do.
+cache_facts <- list(comp1 = list(
+  cluster = "test-live", high_bw = "compt1", low_bw = "comp1",
+  bmc_ip = "10.0.0.9", bmc_user = "admin", bmc_check = "lanplus"))
+expect(ksl_update_inventory_facts(helper_read, cache_facts, helper_path),
+       "inventory facts update must succeed")
+helper_updated <- ksl_inventory_frame(helper_path)
+expect_equal(helper_updated$cluster[1], "test-live", "inventory cluster synced from cache")
+expect_equal(helper_updated$bmc_ip[1], "10.0.0.9", "inventory BMC IP synced from cache")
+expect_equal(helper_updated$bmc_user[1], "admin", "inventory matched BMC username synced from cache")
+expect_equal(helper_updated$bmc_check[1], "lanplus", "inventory BMC check synced from cache")
+expect_equal(helper_updated$high_bw[1], "compt1", "inventory high-BW host synced from cache")
+expect(!"password" %in% names(helper_updated), "inventory must never contain BMC passwords")
+expect_equal(ksl_update_inventory_facts(helper_updated, cache_facts, helper_path), FALSE,
+             "unchanged cache facts must not rewrite inventory")
+
 inventory <- data.frame(
   hostname = c("node_on", "node_off", "node_bmc", "node_unknown"),
   rack = "T", ru = as.character(4:1), height = "1", cluster = "",

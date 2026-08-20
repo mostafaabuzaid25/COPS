@@ -3090,6 +3090,20 @@ server <- function(input, output, session) {
 
   # Reactive trigger for inventory table refresh
   inv_table_trigger <- reactiveVal(0)
+  # The merge synchronizes latest non-secret cache facts (cluster, high/low BW,
+  # BMC IP/user/check) into racks.csv.  Watch its mtime so the open Config page
+  # refreshes automatically after collection; no browser reload is required.
+  inv_file_version <- reactivePoll(
+    2000, session,
+    checkFunc = function() {
+      path <- ksl_racks_path()
+      if (file.exists(path)) file.info(path)$mtime else as.POSIXct(NA)
+    },
+    valueFunc = function() {
+      path <- ksl_racks_path()
+      if (file.exists(path)) file.info(path)$mtime else as.POSIXct(NA)
+    }
+  )
 
   # Pagination state for inventory table
   inv_page <- reactiveVal(1)
@@ -3099,6 +3113,7 @@ server <- function(input, output, session) {
   inv_frame <- reactive({
     inv_table_trigger()
     layout_trigger()
+    inv_file_version()
     racks_path <- ksl_racks_path()
     if (!file.exists(racks_path)) return(NULL)
 
