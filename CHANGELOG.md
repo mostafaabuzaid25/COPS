@@ -60,6 +60,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Badge consistency** — unified visual system across GPU, Overview, and GPU
   Test tabs.
 
+### Added
+
+- **Nginx + systemd deployment on hpcmgmt1** — Shiny and refresh loop managed
+  by `systemd`, exposed on port 80 behind `nginx` with WebSocket support.
+- **SSH remote tunnel to kslpower** — persistent `ssh -R` tunnel managed by
+  `ksl-hpc-ops-tunnel.service`; `kslpower.utech.case.edu:3838` proxies to
+  hpcmgmt1 Shiny with no `hpcmgmt` URL in the end-to-end browser path.
+- **In-band SSH fallback through Slurm head nodes** — when direct hpcmgmt1 →
+  compute-node SSH fails, `ksl_collect_ssh()` retries through the node's
+  cluster head node using the cached Slurm `scontrol` node-to-cluster map.
+- **SSH banner and host-key warning suppression** — `connect_remote()` sinks
+  stdout/stderr during `ssh_connect()` to prevent CWRU banners and changed-key
+  warnings from polluting the app console.
+- **Rack-view DRAIN/DRAINING/DRAINED colour** — `modes$slurm$label` now
+  includes the `+DRAIN` flag; `R/rack_ui.R` already mapped the variant to the
+  maintenance colour `#8A6D1F`.
+- **SSH `id_rsa` key priority** — `KSL_DEFAULT_SSH_KEYS` order changed so
+  the established `id_rsa` is used before a newly-generated `id_ed25519` for
+  head-node authentication.
+
+### Changed
+
+- **Slurm collection parallelism and batching** — `ksl_collect_slurm()` now
+  runs the three clusters in parallel with `parallel::mclapply` and batches
+  all five scheduler commands into one SSH session per cluster, reducing
+  collection time from tens of seconds to ~2.5 s.
+- **Slurm freshness window** — raised to 120 s so healthy Slurm records are
+  not marked stale between fast refresh cycles.
+- **SSH known_hosts pre-clean** — `ksl_validate_powered_on_ssh()` removes
+  stale keys for the full powered-on target set before the parallel fanout
+  instead of per-node, eliminating file-lock contention and 4–5 minute sweeps.
+
+### Fixed
+
+- **SSH HOST_KEY_ERROR for reimaged nodes** — `ssh-keygen -R` pre-clean
+  lets `StrictHostKeyChecking=accept-new` re-enrol changed compute-node keys.
+
 ---
 
 ## [1.0.0] - 2026-08-19
