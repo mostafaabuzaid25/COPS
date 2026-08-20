@@ -509,5 +509,5 @@ comp240,KH06,25,1,smaster2,compt240,comp240,CPU,192.168.177.141,root,lanplus
 comp260,KH05,9,1,smaster2,compt260,comp260,CPU,192.168.177.161,root,lanplus
 comp261,KH05,10,1,smaster2,compt261,comp261,CPU,192.168.177.162,root,lanplus
 comp252,KH06,37,1,smaster2,compt252,comp252,CPU,192.168.177.153,root,lanplus
-comp262,KH05,11,1,Pioneer,compt262,comp262,CPU,192.168.177.163,root,lanplus
 comp251,KH06,36,1,unassigned,compt251,comp251,CPU,192.168.177.152,root,lanplus
+comp262,KH05,11,1,smaster2,compt262,comp262,CPU,192.168.177.163,root,lanplus
