@@ -81,7 +81,7 @@ ssh hpcmaster1 /opt/ksl-hpc-api/bin/ksl-collect health --pretty
 ```bash
 cd /opt/ksl-hpc-ops
 KSL_RACKS=/opt/ksl-hpc-api/config/racks.example.csv \
-  R -e 'shiny::runApp(".", host="0.0.0.0", port=3838)'
+  R -e 'shiny::runApp(".", host="127.0.0.1", port=3838)'
 ```
 
 Then browse to `http://localhost:3838`.

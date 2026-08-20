@@ -416,6 +416,7 @@ ksl_resolve_bmc_ip <- function(hostname, low_bw = NULL) {
 
 ksl_collect_ipmi <- function(racks = NULL) {
   ksl_ensure_collection_dirs()
+  t0 <- Sys.time()
   ksl_write_source_state("ipmi", "running", current = 0, total = 0,
                          message = "starting local IPMI power discovery")
 
@@ -520,8 +521,9 @@ ksl_collect_ipmi <- function(racks = NULL) {
 
   ksl_write_source_state("ipmi", "done", current = total, total = total,
                          nodes = on_count,
-                         message = sprintf("%d on, %d off, %d bmc_unreachable",
-                                           on_count, off_count, unreachable_count))
+                         message = sprintf("%d on, %d off, %d bmc_unreachable in %.1fs",
+                                           on_count, off_count, unreachable_count,
+                                           as.numeric(difftime(Sys.time(), t0, units = "secs"))))
   invisible(NULL)
 }
 
@@ -640,12 +642,36 @@ KSL_SSH_PROBE <- paste(
   'printf "__KSL_OS__\\n"; cat /etc/os-release 2>/dev/null; uptime 2>/dev/null',
   'printf "__KSL_HW__\\n"; nproc 2>/dev/null; printf "%s\\n" "---"; free -m 2>/dev/null; printf "%s\\n" "---"; cat /proc/loadavg 2>/dev/null',
   'printf "__KSL_FS__\\n"; df -h -x tmpfs -x devtmpfs 2>/dev/null | head -20',
-  'printf "__KSL_GPU__\\n"; nvidia-smi 2>/dev/null | grep -m1 Driver.Version; nvidia-smi --query-gpu=index,name,uuid,pci.bus_id,driver_version,temperature.gpu,utilization.gpu,utilization.memory,memory.total,memory.used,power.draw,power.limit,fan.speed,clocks.current.graphics,clocks.current.memory,pstate --format=csv,noheader,nounits 2>/dev/null',
+  'printf "__KSL_GPU__\\n"; command -v nvidia-smi >/dev/null 2>&1 && { nvidia-smi 2>/dev/null | grep -m1 Driver.Version; nvidia-smi --query-gpu=index,name,uuid,pci.bus_id,driver_version,temperature.gpu,utilization.gpu,utilization.memory,memory.total,memory.used,power.draw,power.limit,fan.speed,clocks.current.graphics,clocks.current.memory,pstate --format=csv,noheader,nounits 2>/dev/null; }',
   'printf "__KSL_DETAIL__\\n"; for f in sys_vendor product_name product_serial bios_version board_name board_serial; do printf "%s=" "$f"; cat /sys/class/dmi/id/$f 2>/dev/null; done',
-  'printf "SERVICES\\n"; systemctl --failed --no-legend --plain 2>/dev/null | head -20',
-  'printf "NETWORK\\n"; ip -brief address 2>/dev/null',
+  'printf "kernel="; uname -r 2>/dev/null',
+  'printf "SERVICES\\n"; command -v systemctl >/dev/null 2>&1 && systemctl --failed --no-legend --plain 2>/dev/null | head -20',
+  'printf "NETWORK\\n"; command -v ip >/dev/null 2>&1 && ip -brief address 2>/dev/null',
   sep = "\n"
 )
+
+#' Group pdsh "target: line" output per target.
+#'
+#' pdsh prefixes every remote stdout/stderr line with "target: " and reports
+#' its own transport failures as "pdsh@<local>: target: ssh exited with ...".
+#' Both forms are folded into the target's group so a failed node keeps its
+#' error text (Permission denied, exit codes, ...) for classification, and a
+#' node's telemetry never mixes with another node's.
+ksl_group_pdsh_lines <- function(stdout) {
+  by_target <- list()
+  for (line in strsplit(stdout, "\n", fixed = TRUE)[[1]]) {
+    if (!nzchar(line)) next
+    m <- regmatches(line, regexec("^pdsh@[^:]+: ([^:]+): (.*)$", line))[[1]]
+    if (length(m) == 3) {
+      by_target[[m[2]]] <- c(by_target[[m[2]]], m[3])
+      next
+    }
+    m <- regmatches(line, regexec("^([^:]+): (.*)$", line))[[1]]
+    if (length(m) != 3) next
+    by_target[[m[2]]] <- c(by_target[[m[2]]], m[3])
+  }
+  by_target
+}
 
 #' Validate SSH and collect node telemetry for the powered-on set in ONE
 #' parallel pass run locally on hpcmgmt1.
@@ -685,16 +711,7 @@ ksl_validate_powered_on_ssh <- function(servers, workers = 32L) {
   command <- sprintf("printf '%s' '%s' | base64 -d | /bin/sh 2>/dev/null", "%s", probe_b64)
   res <- exec_pdsh(unique(targets), command, fanout = workers)
 
-  # pdsh output is "target: line" for each line.  Group by target and parse.
-  by_target <- list()
-  for (line in strsplit(res$stdout, "\n", fixed = TRUE)[[1]]) {
-    if (!nzchar(line)) next
-    m <- regexec("^([^:]+): (.*)$", line)
-    parts <- regmatches(line, m)[[1]]
-    if (length(parts) != 3) next
-    t <- parts[2]
-    by_target[[t]] <- c(by_target[[t]], parts[3])
-  }
+  by_target <- ksl_group_pdsh_lines(res$stdout)
 
   found <- list()
   for (row in rows) {
@@ -750,6 +767,7 @@ ksl_try_inband_ssh <- function(target, head) {
 
 ksl_collect_ssh <- function(racks = NULL) {
   ksl_ensure_collection_dirs()
+  t0 <- Sys.time()
   ksl_write_source_state("ssh", "running", current = 0, total = 0,
                          message = "starting local SSH node validation")
 
@@ -872,8 +890,9 @@ ksl_collect_ssh <- function(racks = NULL) {
 
   ksl_write_source_state("ssh", "done", current = total, total = total,
                          nodes = reachable_count,
-                         message = sprintf("%d reachable, %d powered off, %d power unknown/BMC unreachable, %d SSH failed",
-                                           reachable_count, skipped_count, unknown_skip_count, failed_count))
+                         message = sprintf("%d reachable, %d powered off, %d power unknown/BMC unreachable, %d SSH failed in %.1fs",
+                                           reachable_count, skipped_count, unknown_skip_count, failed_count,
+                                           as.numeric(difftime(Sys.time(), t0, units = "secs"))))
   invisible(NULL)
 }
 
@@ -924,7 +943,8 @@ ksl_parse_node_detail <- function(txt) {
   field <- function(name) ksl_first_match(paste0("(?m)^", name, "=([^\\n]*)"), txt, "")
   list(manufacturer = field("sys_vendor"), model = field("product_name"),
        serial = field("product_serial"), bios_version = field("bios_version"),
-       board = field("board_name"), board_serial = field("board_serial"))
+       board = field("board_name"), board_serial = field("board_serial"),
+       kernel = field("kernel"))
 }
 
 ksl_parse_filesystems <- function(txt) {
@@ -1105,6 +1125,7 @@ ksl_split_delimited_output <- function(text) {
 
 ksl_collect_slurm <- function(clusters = NULL, keyfile = NULL) {
   ksl_ensure_collection_dirs()
+  t0 <- Sys.time()
 
   if (is.null(clusters)) clusters <- ksl_load_clusters()
   if (is.null(clusters$clusters) || length(clusters$clusters) == 0) {
@@ -1130,7 +1151,8 @@ ksl_collect_slurm <- function(clusters = NULL, keyfile = NULL) {
   }
 
   ksl_write_source_state("slurm", "done", current = total, total = total,
-                         message = "complete")
+                         message = sprintf("%d clusters in %.1fs", total,
+                                           as.numeric(difftime(Sys.time(), t0, units = "secs"))))
   invisible(NULL)
 }
 

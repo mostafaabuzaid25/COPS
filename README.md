@@ -4,6 +4,29 @@
 
 > A centralized operations platform for HPC and GPU clusters, combining out-of-band management, hardware monitoring, Slurm integration, GPU telemetry, rack visualization, and administrative tooling in a single interface.
 
+**Official frontend:** `http://kslpower.utech.case.edu:3838/`
+
+| Layer | Host | Role |
+|---|---|---|
+| Frontend / Access | `kslpower` | Browser-facing TCP `:3838`, reverse-tunnel termination |
+| Application / Operations | `hpcmgmt1` | COPS Shiny (`127.0.0.1:3838`), collection, cache, merge, IPMI, tmux/SOL, actions |
+| Managed Infrastructure | BMCs, compute nodes, Slurm heads | `ipmitool`, `pdsh`, SSH targets |
+
+```text
+Users
+  |
+  v
+kslpower:3838  (nginx)
+  |
+  | reverse SSH tunnel (initiated by hpcmgmt1)
+  v
+hpcmgmt1:127.0.0.1:3838  (COPS Shiny)
+  |
+  +-- ipmitool -> BMCs
+  +-- pdsh     -> compute nodes
+  +-- SSH      -> Slurm heads (markov01 / hpc11 / hpcmaster1)
+```
+
 [![Version](https://img.shields.io/badge/version-1.0.0-3fb950?style=flat-square)](VERSION)
 [![Release](https://img.shields.io/badge/release-v1.0-3fb950?style=flat-square)](https://github.com/mostafaabuzaid25/ksl-hpc-ops/releases)
 [![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](#license)
@@ -259,18 +282,22 @@ ssh-copy-id -i ~/.ssh/id_cops.pub root@hpcmaster1
 ### 6. Install systemd services
 
 ```bash
-cp deploy/systemd/ksl-shiny.service /etc/systemd/system/
-cp deploy/systemd/ksl-refresh.service /etc/systemd/system/
+cp deploy/systemd/ksl-hpc-ops-shiny.service /etc/systemd/system/
+cp deploy/systemd/ksl-hpc-ops-refresh.service /etc/systemd/system/
+cp deploy/systemd/ksl-hpc-ops-tunnel.service /etc/systemd/system/
 systemctl daemon-reload
-systemctl enable ksl-shiny ksl-refresh
-systemctl start ksl-shiny ksl-refresh
+systemctl enable --now ksl-hpc-ops-shiny ksl-hpc-ops-refresh ksl-hpc-ops-tunnel
 ```
 
 ### 7. Verify
 
 ```bash
-systemctl is-active ksl-shiny
-curl -s -o /dev/null -w "%{http_code}" http://localhost:3837/
+# hpcmgmt1: loopback-only Shiny listener
+ss -lntp | grep ':3838'          # must show 127.0.0.1:3838 only
+curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:3838/
+
+# Official frontend through kslpower
+curl -s -o /dev/null -w "%{http_code}" http://kslpower.utech.case.edu:3838/
 ```
 
 > **Detailed installation guide:** [`docs/installation.md`](docs/installation.md)
@@ -278,13 +305,14 @@ curl -s -o /dev/null -w "%{http_code}" http://localhost:3837/
 ## Quick Start
 
 ```bash
-# Run the frontend directly (development)
+# Run the frontend directly (development, loopback only)
 cd /opt/ksl-hpc-ops
 KSL_RACKS=config/racks.csv \
-  R -e 'shiny::runApp(".", host="0.0.0.0", port=3838)'
+  R -e 'shiny::runApp(".", host="127.0.0.1", port=3838)'
 ```
 
-Browse to `http://<host>:3838`.
+Production browser access is only through
+`http://kslpower.utech.case.edu:3838/` — never an hpcmgmt1 address.
 
 ## Configuration
 
@@ -526,6 +554,10 @@ GPU tests can be initiated from the GPU tab for powered-on GPU nodes:
 - Passwordless SSH keys from hpcmgmt1 to Slurm head nodes
 - `StrictHostKeyChecking` is never disabled
 - hpcmgmt1 has direct access to BMC subnets for local `ipmitool`
+- Frontend trust direction is `hpcmgmt1 -> kslpower` only (reverse tunnel);
+  kslpower has no COPS passwordless access to hpcmgmt1
+- The tunnel key on kslpower is restricted with
+  `no-agent-forwarding,no-X11-forwarding`
 
 ### Credential Protection
 

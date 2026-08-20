@@ -213,10 +213,12 @@ exec_local <- function(command, args = character(0), timeout = NULL,
   env_arg <- if (!is.null(env) && length(env) > 0) env else NULL
   tryCatch({
     # Build the system2 call, only passing timeout when it's a positive number
-    # (some R versions reject timeout = NULL).
+    # (some R versions reject timeout = NULL).  system2 does not support
+    # timeout with wait=FALSE ("Timeout with background running processes is
+    # not supported"), so background launches never get one.
     call_args <- list(command, args = args, stdout = stdout, stderr = stderr,
                       wait = wait, env = env_arg)
-    if (!is.null(timeout) && is.numeric(timeout) && timeout > 0)
+    if (isTRUE(wait) && !is.null(timeout) && is.numeric(timeout) && timeout > 0)
       call_args$timeout <- timeout
     out <- do.call(system2, call_args)
     if (!wait) return(out)

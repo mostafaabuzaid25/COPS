@@ -95,37 +95,51 @@ The systemd unit files are provided in `deploy/systemd/` in the repository.
 Copy them to the systemd directory:
 
 ```bash
-cp deploy/systemd/ksl-shiny.service /etc/systemd/system/
-cp deploy/systemd/ksl-refresh.service /etc/systemd/system/
+cp deploy/systemd/ksl-hpc-ops-shiny.service /etc/systemd/system/
+cp deploy/systemd/ksl-hpc-ops-refresh.service /etc/systemd/system/
+cp deploy/systemd/ksl-hpc-ops-tunnel.service /etc/systemd/system/
 systemctl daemon-reload
-systemctl enable ksl-shiny ksl-refresh
-systemctl start ksl-shiny ksl-refresh
+systemctl enable --now ksl-hpc-ops-shiny ksl-hpc-ops-refresh ksl-hpc-ops-tunnel
 ```
 
-Example `ksl-shiny.service`:
+The Shiny unit binds **loopback only** (`host='127.0.0.1'`).  Do not change it
+to `0.0.0.0`: browser access goes exclusively through the kslpower frontend.
 
-```ini
-[Unit]
-Description=COPS — Cluster Operations Platform & Services
-After=network.target
+The background refresh loop (`ksl-hpc-ops-refresh.service`) runs
+`bin/ksl-refresh` as a separate systemd unit.
 
-[Service]
-Type=simple
-User=root
-WorkingDirectory=/opt/ksl-hpc-ops
-Environment=KSL_APP_PASSWORD=changeme
-Environment=KSL_RACKS=/opt/ksl-hpc-ops/config/racks.csv
-Environment=KSL_CLUSTERS_CONFIG=/etc/ksl-hpc/clusters/clusters.json
-ExecStart=/usr/bin/R -e "shiny::runApp('/opt/ksl-hpc-ops', host='0.0.0.0', port=3838)"
-Restart=on-failure
-RestartSec=5
+### Frontend tunnel (kslpower)
 
-[Install]
-WantedBy=multi-user.target
+`ksl-hpc-ops-tunnel.service` on hpcmgmt1 initiates the reverse SSH tunnel:
+
+```text
+-R 127.0.0.1:3837:127.0.0.1:3838  root@kslpower.utech.cwru.edu
 ```
 
-The background refresh loop (`ksl-refresh.service`) runs `bin/ksl-refresh`
-as a separate systemd unit.
+Requirements on kslpower (one-time):
+
+- hpcmgmt1's `/root/.ssh/id_ed25519.pub` in `/root/.ssh/authorized_keys`,
+  restricted with `no-agent-forwarding,no-X11-forwarding`
+- nginx vhost listening on `:3838` proxying to `http://127.0.0.1:3837`
+  with WebSocket `Upgrade`/`Connection` headers and a long
+  `proxy_read_timeout`
+
+No SSH access from kslpower to hpcmgmt1 is required or permitted.
+
+Verification:
+
+```bash
+# hpcmgmt1
+systemctl status ksl-hpc-ops-shiny ksl-hpc-ops-refresh ksl-hpc-ops-tunnel
+ss -lntp | grep ':3838'          # 127.0.0.1:3838 only
+curl -I http://127.0.0.1:3838/   # 200
+
+# kslpower
+ss -lntp | grep -E ':3838|:3837' # nginx 0.0.0.0:3838, sshd 127.0.0.1:3837
+
+# anywhere
+curl -I http://kslpower.utech.case.edu:3838/   # 200
+```
 
 ## Config directory structure
 
