@@ -113,16 +113,15 @@ sequenceDiagram
     participant U as User (Admin)
     participant S as Shiny Server
     participant T as tmux (ksl-ssh-{node})
-    participant H as Head Node
+    participant O as hpcmgmt1 (OOB)
     participant N as Compute Node
 
     U->>S: Click "Open SSH Terminal"
     S->>S: ksl_guard(admin)
-    S->>S: Resolve cluster + head node
-    S->>S: Read ssh_username from config
-    S->>T: tmux new-session "ssh -tt -J user@head user@node"
-    T->>H: SSH connect (ProxyJump)
-    H->>N: SSH connect (via jump)
+    S->>S: Resolve node Slurm name
+    S->>T: tmux new-session "ssh -tt -J hpcmgmt1 compt349"
+    T->>O: SSH connect (ProxyJump jump host)
+    O->>N: SSH connect (second hop to compute)
     N-->>T: Shell prompt
 
     loop Every 500ms
