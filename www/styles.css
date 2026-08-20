@@ -565,6 +565,163 @@ body {
     grid-template-columns: 1fr;
   }
 }
+
+/* --- GPU card diagram (PCB top-down view) --------------------------------- */
+.ksl-gpu-diagram {
+  display: flex; flex-direction: column; align-items: center;
+  padding: 8px 0 4px; gap: 4px;
+}
+.ksl-gpu-diagram-label {
+  font: 600 10px var(--ksl-mono); color: var(--ksl-text-dim);
+  text-transform: uppercase; letter-spacing: 0.04em;
+}
+.ksl-gpu-pcb {
+  position: relative; width: 100%; max-width: 280px; min-width: 200px;
+  background: linear-gradient(135deg, #1a2332, #0f1620);
+  border: 2px solid #2a3a4e; border-radius: 6px;
+  padding: 10px 8px 28px; display: flex; flex-direction: column;
+  align-items: center; gap: 6px;
+}
+/* VRAM modules */
+.ksl-gpu-vram-row {
+  display: flex; flex-wrap: wrap; justify-content: center; gap: 3px;
+  width: 100%;
+}
+.ksl-gpu-vram-mod {
+  width: 16px; height: 8px; border-radius: 1px;
+  border: 1px solid #2a3a4e; transition: background .25s ease;
+}
+/* GPU die */
+.ksl-gpu-die {
+  width: 70%; min-width: 80px; max-width: 140px;
+  aspect-ratio: 1 / 0.65; border-radius: 4px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 1px; border: 2px solid; transition: background .25s ease;
+}
+.ksl-gpu-die-label {
+  font: 700 9px var(--ksl-mono); color: #fff;
+  text-shadow: 0 1px 2px rgba(0,0,0,0.9); letter-spacing: 0.1em;
+}
+.ksl-gpu-die-util {
+  font: 700 14px var(--ksl-mono); color: #fff;
+  text-shadow: 0 1px 3px rgba(0,0,0,0.95);
+}
+.ksl-gpu-die-temp {
+  font: 600 10px var(--ksl-mono); text-shadow: 0 1px 2px rgba(0,0,0,0.9);
+}
+/* Fan */
+.ksl-gpu-fan-wrap {
+  width: 36px; height: 36px; position: relative;
+  border-radius: 50%; border: 2px solid #2a3a4e;
+  background: #0a1018; overflow: hidden;
+}
+.ksl-gpu-fan {
+  width: 100%; height: 100%; position: relative;
+  animation: ksl-fan-spin var(--fan-duration, 0s) linear infinite;
+}
+@keyframes ksl-fan-spin { to { transform: rotate(360deg); } }
+.ksl-gpu-fan-blade {
+  position: absolute; top: 50%; left: 50%; width: 50%; height: 3px;
+  background: #3a4a5e; transform-origin: left center;
+  border-radius: 0 3px 3px 0;
+}
+.ksl-gpu-fan-blade-2 { transform: rotate(120deg); }
+.ksl-gpu-fan-blade-3 { transform: rotate(240deg); }
+.ksl-gpu-fan-hub {
+  position: absolute; top: 50%; left: 50%; width: 8px; height: 8px;
+  margin: -4px 0 0 -4px; border-radius: 50%; background: #2a3a4e;
+}
+/* Power connector */
+.ksl-gpu-power-conn {
+  position: absolute; bottom: 4px; right: 8px;
+  width: 24px; height: 8px; border-radius: 2px;
+  border: 1px solid #2a3a4e;
+  display: flex; align-items: center; justify-content: center;
+}
+.ksl-gpu-power-label {
+  font: 600 6px var(--ksl-mono); color: #fff;
+  text-shadow: 0 1px 1px rgba(0,0,0,0.9);
+}
+/* PCIe gold fingers */
+.ksl-gpu-pcie {
+  position: absolute; bottom: 0; left: 50%; transform: translateX(-50%);
+  display: flex; gap: 1px; height: 6px;
+}
+.ksl-gpu-pcie-finger {
+  width: 12px; height: 6px; background: #c9a84c;
+  border-radius: 0 0 1px 1px;
+}
+/* Diagram color tones (shared with CPU diagram) */
+.ksl-diag-good { background: #2d5a3d; border-color: #3fb950; }
+.ksl-diag-warn { background: #5a4a1a; border-color: #e7b84b; }
+.ksl-diag-bad { background: #5a2a2a; border-color: #ed6b6b; }
+.ksl-diag-muted { background: #1e2530; border-color: #2a3a4e; }
+.ksl-diag-neutral { background: #1e3a5e; border-color: #45b9ea; }
+.ksl-diag-text-good { color: #8ede9f; }
+.ksl-diag-text-warn { color: #f0cf87; }
+.ksl-diag-text-bad { color: #f3a0a0; }
+.ksl-diag-text-muted { color: #a0aab8; }
+
+/* --- CPU package diagram -------------------------------------------------- */
+.ksl-cpu-diagram {
+  display: flex; flex-direction: column; align-items: center;
+  padding: 8px 0 4px; gap: 6px;
+}
+.ksl-cpu-diagram-label {
+  font: 600 11px var(--ksl-mono); color: var(--ksl-text-dim);
+  text-align: center; max-width: 100%; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap;
+}
+.ksl-cpu-package {
+  width: 100%; max-width: 320px; min-width: 200px;
+  background: linear-gradient(135deg, #1a2332, #0f1620);
+  border: 2px solid #2a3a4e; border-radius: 6px;
+  padding: 10px; display: flex; flex-direction: column; gap: 6px;
+}
+.ksl-cpu-die {
+  background: #0d1117; border: 1px solid #2a3a4e; border-radius: 4px;
+  padding: 8px; display: flex; flex-direction: column; gap: 6px;
+}
+.ksl-cpu-die-head {
+  display: flex; justify-content: space-between; align-items: center;
+}
+.ksl-cpu-die-title {
+  font: 700 10px var(--ksl-mono); color: var(--ksl-text-dim);
+  letter-spacing: 0.1em; text-transform: uppercase;
+}
+.ksl-cpu-die-temp {
+  font: 700 11px var(--ksl-mono);
+}
+.ksl-cpu-core-grid {
+  display: grid; gap: 3px;
+}
+.ksl-cpu-core {
+  aspect-ratio: 1; min-width: 14px; max-width: 28px;
+  border-radius: 2px; border: 1px solid;
+  display: flex; align-items: center; justify-content: center;
+  transition: background .25s ease;
+}
+.ksl-cpu-core-num {
+  font: 600 7px var(--ksl-mono); color: #fff;
+  text-shadow: 0 1px 1px rgba(0,0,0,0.9);
+}
+.ksl-cpu-die-bar {
+  position: relative; height: 14px; border-radius: 3px;
+  background: #242c39; border: 1px solid #343e4d; overflow: hidden;
+  display: flex; align-items: center;
+}
+.ksl-cpu-die-bar-fill {
+  height: 100%; min-width: 2px; border-radius: 2px;
+  transition: width .25s ease;
+}
+.ksl-cpu-die-bar-text {
+  position: absolute; left: 6px; font: 700 9px var(--ksl-mono);
+  color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,0.9);
+  white-space: nowrap; z-index: 1;
+}
+.ksl-cpu-diagram-info {
+  display: flex; flex-wrap: wrap; gap: 4px; justify-content: center;
+}
 .ksl-job-runtime { min-width: 180px; font-family: var(--ksl-mono); }
 .ksl-job-runtime-text {
   display: flex; align-items: center; justify-content: space-between;
