@@ -912,29 +912,17 @@ ksl_sol_start <- function(node, token = NULL) {
 #' port is freed for other operators or future sessions.
 ksl_sol_stop <- function(node, token = NULL) {
   session <- ksl_sol_session_name(node)
-  # Kill the local tmux session.
+  # Stop ipmitool gracefully inside the tmux pane.  The '~.' escape sequence
+  # makes ipmitool exit the SOL session and sends the BMC a Deactivate Payload
+  # command, so the serial port is freed.  Give ipmitool a moment to exit, then
+  # tear down the tmux session if it is still present.
   if (identical(as.integer(system2("tmux", c("has-session", "-t", session),
                                    stdout = FALSE, stderr = FALSE, wait = TRUE)), 0L)) {
+    system2("tmux", c("send-keys", "-t", session, "-l", "~."),
+            stdout = FALSE, stderr = FALSE, wait = TRUE)
+    Sys.sleep(0.5)
     system2("tmux", c("kill-session", "-t", session),
-            stdout = FALSE, stderr = FALSE, wait = FALSE)
-  }
-  # Explicitly deactivate the BMC SOL session locally on hpcmgmt1.
-  if (!is.null(node)) {
-    local_cmd <- ksl_sol_remote_command(node, "deactivate")
-    # Synchronous, bounded deactivation.  "SOL payload already de-activated"
-    # is a benign, expected condition that must not be reported as a failure.
-    deac <- tryCatch(
-      system2("bash", c("-c", local_cmd),
-              stdout = TRUE, stderr = TRUE, wait = TRUE, timeout = 30),
-      error = function(e) as.character(e$message)
-    )
-    status <- attr(deac, "status")
-    out <- paste(deac, collapse = "\n")
-    benign <- grepl("already de-activ", out, ignore.case = TRUE) ||
-              grepl("already deactive", out, ignore.case = TRUE)
-    if (!is.null(status) && !identical(as.integer(status), 0L) && !benign) {
-      stop(sprintf("SOL deactivation failed (exit %s): %s", status, out))
-    }
+            stdout = FALSE, stderr = FALSE, wait = TRUE)
   }
   list(ok = TRUE, session = session, output = "SOL session stopped")
 }
