@@ -81,18 +81,19 @@ for Slurm head nodes.
 
 ### Throughput
 
-Collection is parallel on hpcmgmt1 (`xargs -P`); R never issues one remote
-command per node in a loop. Tuned in the **live** config
-`/etc/ksl-hpc/clusters/clusters.json` — not the repo template:
+Collection is parallel on hpcmgmt1 (`xargs -P` for IPMI, native `pdsh` for
+node SSH). R never issues one remote command per node in a loop. Tuned in the
+**live** config `/etc/ksl-hpc/clusters/clusters.json` — not the repo template:
 
-* `ipmi.max_workers` (default 24)
-* `ssh.max_workers` (default 32)
+* `ipmi.max_workers` (default 64)
+* `ssh.max_workers` (default 64)
 
-Measured against the real 346-BMC inventory: IPMI ~143 s, SSH ~21 s for 281
-powered-on nodes (239 reachable, full telemetry), merge ~16 s.
+Measured against the real 346-BMC inventory (2026-08-20): IPMI ~99 s,
+SSH ~36 s for 307 eligible nodes (295 reachable, full telemetry), Slurm ~3 s,
+merge ~10 s.
 
 The SSH collector opens **one** session per node that returns reachability and
-all telemetry together. See "Collection performance" in `AGENTS.md` for the four
+all telemetry together. See "Collection performance" in `AGENTS.md` for the six
 invariants that preserve this; the most important is not reintroducing a second
 per-node telemetry round trip.
 
@@ -102,9 +103,12 @@ per-node telemetry round trip.
    `hpcmgmt1` to every configured BMC and finish the inventory-wide
    classification.
 2. Classify power as `on`, `off`, `unknown`, or `bmc_unreachable`.
-3. Build the SSH target set from `power=on` only.  `off` becomes
-   `not_attempted_powered_off`; unknown/BMC failure becomes
-   `not_attempted_power_unknown` and is never mislabeled as off.
+3. Build the SSH target set from `power=on` PLUS `power=bmc_unreachable` and
+   `power=unknown` — a broken/misconfigured BMC must not hide a running node
+   (e.g. the aisc0x nodes whose iDRACs reject IPMI sessions).  Only explicit
+   `power=off` is excluded and becomes `not_attempted_powered_off`.
+   Unknown/BMC failure with no SSH answer stays `not_attempted_power_unknown`
+   and is never mislabeled as off.  SSH success never rewrites power.
 4. Collect OS/node telemetry only after SSH validation succeeds.
 5. Collect configured Slurm clusters independently.
 6. Merge without allowing one source to infer or overwrite another source.

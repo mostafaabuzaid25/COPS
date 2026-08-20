@@ -24,6 +24,15 @@ expect_equal(ksl_ipmi_power_state("", "Unable to establish IPMI v2 / RMCP+ sessi
 fans <- ksl_ipmi_fans("Fan1A | 19800 RPM | ok\nFan1A Status | 0x00 | ok\nInlet Temp | 24 C | ok")
 expect_equal(length(fans), 1L, "SDR fan parser must ignore non-RPM status records")
 expect_equal(fans[[1]]$rpm, 19800, "SDR fan RPM parser")
+temps_sensor <- ksl_ipmi_temperatures("Inlet Temp       | 24.000     | degrees C  | ok    | ...")
+expect_equal(temps_sensor[[1]]$value, 24, "sensor-list temperature format")
+temps_sdr <- ksl_ipmi_temperatures(paste(
+  "Inlet Temp       | 04h | ok  |  7.1 | 23 degrees C",
+  "Temp             | 0Eh | ok  |  3.1 | 70 degrees C",
+  "Exhaust Temp     | 01h | ns  |  7.1 | No Reading", sep = "\n"))
+expect_equal(length(temps_sdr), 2L, "sdr-type temperature parser skips no-reading rows")
+expect_equal(temps_sdr[[1]]$value, 23, "sdr-type inlet reading is the degrees field, not the hex ID")
+expect_equal(temps_sdr[[2]]$value, 70, "sdr-type CPU temp reading")
 gpu_probe <- paste(
   "| NVIDIA-SMI 570.211.01 Driver Version: 570.211.01 CUDA Version: 12.8 |",
   "0, NVIDIA H200, GPU-test, 00000000:19:00.0, 570.211.01, 73, 94, 32, 143771, 53037, 552.64, 700.00, [N/A], 1980, 3201, P0",
@@ -95,12 +104,21 @@ for (i in seq_len(nrow(inventory))) {
 commands <- character(0)
 exec_local_bash <- function(script, timeout = NULL, env = NULL) {
   commands <<- c(commands, script)
-  stop("Local command was attempted for a node outside the explicit power=on set: ", script)
+  stop("Local command was attempted for a node outside the SSH-eligible set: ", script)
 }
 ksl_validate_powered_on_ssh <- function(servers, workers = 20L) {
-  commands <<- c(commands, "validate:node_on")
+  commands <<- c(commands, "validate")
+  # node_on: powered on but key rejected.  node_bmc: BMC unreachable yet the
+  # OS is up and SSH succeeds — a broken BMC must not hide a running node.
+  # node_unknown: no result (SSH genuinely not possible).
   list(node_on = list(target = "node-on-target", status = 255L, stdout = "",
-                      stderr = "Permission denied (publickey)"))
+                      stderr = "Permission denied (publickey)"),
+       node_bmc = list(target = "node-bmc-target", status = 0L, stdout = "node_bmc",
+                       stderr = "",
+                       probe = list(host = "node_bmc", os = 'ID="rhel"\nVERSION_ID="9.6"',
+                                    hw = "8\n---\nMem: 1 1 1 1 1 1\n---\n0.1 0.1 0.1 1/1 1",
+                                    fs = "", gpu = "",
+                                    detail = "sys_vendor=Dell Inc.\nkernel=5.14.0-570.el9.x86_64")))
 }
 
 ksl_collect_ssh(inventory)
@@ -109,9 +127,11 @@ names(records) <- inventory$hostname
 expect_equal(records$node_on$ssh_status, "authentication_failed", "powered-on SSH failure")
 expect_equal(records$node_on$power, "on", "SSH failure must not overwrite power")
 expect_equal(records$node_off$ssh_status, "not_attempted_powered_off", "powered-off SSH gate")
-expect_equal(records$node_bmc$ssh_status, "not_attempted_power_unknown", "BMC failure SSH gate")
-expect_equal(records$node_unknown$ssh_status, "not_attempted_power_unknown", "unknown power SSH gate")
-expect_equal(commands, "validate:node_on", "only the powered-on SSH target should be validated")
+expect_equal(records$node_bmc$ssh_status, "reachable", "BMC-unreachable node with working SSH is collected")
+expect_equal(records$node_bmc$power, "bmc_unreachable", "SSH success must not overwrite BMC power state")
+expect_equal(records$node_bmc$state, "collected", "BMC-unreachable + SSH-reachable node is collected")
+expect_equal(records$node_unknown$ssh_status, "not_attempted_power_unknown", "unknown power without SSH result stays not_attempted")
+expect_equal(commands, "validate", "validation runs once for the eligible set")
 
 # Verify merge preserves independent source states and emits the frontend shape.
 write.csv(inventory, Sys.getenv("KSL_RACKS"), row.names = FALSE, quote = FALSE)

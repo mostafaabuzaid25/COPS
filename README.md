@@ -371,7 +371,7 @@ OOB collection runs locally on hpcmgmt1 using `ipmitool -I lanplus`.
 | Data | Command | Notes |
 |---|---|---|
 | Power state | `chassis power status` | on/off/unknown |
-| Sensors | `sdr list` + `sensor list` | Both collected — different field layouts |
+| Sensors | `sdr list` + `sdr type temperature` | Both collected — fans/power from `sdr list`, temperatures from the fast per-type walk |
 | SEL | `sel elist` | Bounded to last 50 entries |
 | FRU | `fru print 0` | Only `Builtin FRU Device (ID 0)` is the server |
 | MC info | `mc info` | BMC firmware/version |
@@ -391,12 +391,15 @@ Node discovery follows a strict order:
 
 1. **IPMI power discovery** — determines if each node is powered on
 2. **Power classification** — `on`, `off`, `unknown`, `bmc_unreachable`
-3. **SSH validation** — only attempted for `power=on` nodes
+3. **SSH validation** — attempted for `power=on` nodes AND for
+   `bmc_unreachable`/`unknown` nodes (a broken BMC must not hide a running
+   node); only explicit `power=off` is excluded
 4. **Telemetry collection** — OS/hardware/GPU data from reachable nodes
 
 Nodes that are powered off are marked `ssh=not_attempted_powered_off`.
-Nodes with unknown BMC state are marked `ssh=not_attempted_power_unknown` —
-never described as "powered off."
+Nodes with unknown BMC state and no SSH answer are marked
+`ssh=not_attempted_power_unknown` — never described as "powered off."
+SSH success never rewrites the IPMI power state.
 
 ## Slurm Integration
 
@@ -514,9 +517,9 @@ GPU tests can be initiated from the GPU tab for powered-on GPU nodes:
 
 | Phase | Time | Detail |
 |---|---|---|
-| IPMI | ~143 s | 346 BMCs, 24 workers |
-| SSH | ~21 s | 281 powered-on nodes |
-| Merge | ~16 s | 512 node records + snapshot |
+| IPMI | ~99 s | 346 BMCs, 64 workers |
+| SSH | ~36 s | 307 eligible nodes (295 reachable) |
+| Merge | ~10 s | 512 node records + snapshot |
 
 > **Detailed collector documentation:** [`docs/collectors.md`](docs/collectors.md)
 
