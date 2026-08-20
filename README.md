@@ -69,6 +69,8 @@ normalized snapshot.
 
 ## Key Features
 
+![Feature Overview](docs/infographics/feature-overview.svg)
+
 | Feature | Description |
 |---|---|
 | **Rack View** | 42U physical rack layout with clickable nodes, cluster color badges, power/Slurm state indicators |
@@ -84,6 +86,8 @@ normalized snapshot.
 | **Role-Based Access** | Viewer (read-only), operator (drain/resume), admin (power/config) |
 
 ## Architecture
+
+![Architecture Overview](docs/infographics/architecture-overview.svg)
 
 ```mermaid
 flowchart TD
@@ -144,6 +148,8 @@ Collected only when the node is powered on and SSH-accessible:
 > **Detailed architecture documentation:** [`docs/architecture.md`](docs/architecture.md)
 
 ## Data Flow
+
+![Data Collection Flow](docs/infographics/data-flow.svg)
 
 ```mermaid
 flowchart TD
@@ -403,6 +409,8 @@ Use `ksl_slurm_name()` / `ksl_legacy_name()` for conversion.
 
 ## GPU Monitoring
 
+![GPU Monitoring](docs/infographics/gpu-monitoring.svg)
+
 GPU telemetry is collected via `nvidia-smi` on powered-on, SSH-reachable GPU
 nodes. CPU-only nodes display "CPU NODE" and show no GPU tab.
 
@@ -449,6 +457,10 @@ Nodes in Slurm but absent from the rack layout appear in the Nodes tab as
 > **Detailed rack view documentation:** [`docs/rack-view.md`](docs/rack-view.md)
 
 ## Node Viewer
+
+![Rack View and Node Drawer](docs/infographics/rack-node-ui.svg)
+
+![Console and Terminal Architecture](docs/infographics/console-flow.svg)
 
 The Node Viewer is a tabbed drawer opened by clicking any rack node:
 
@@ -520,6 +532,8 @@ GPU tests can be initiated from the GPU tab for powered-on GPU nodes:
 - **Secrets** → never logged
 
 ## Security
+
+![Security Model](docs/infographics/security-model.svg)
 
 ### SSH Topology
 

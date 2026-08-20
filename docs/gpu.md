@@ -134,3 +134,30 @@ alarms.
 - [Slurm](slurm.md) — GRES/GPU allocation parsing
 - [Collectors](collectors.md) — SSH probe and nvidia-smi collection
 - [Data Flow](data-flow.md) — GPU telemetry in the collection sequence
+
+## Infographic
+
+![GPU Monitoring](infographics/gpu-monitoring.svg)
+
+## GPU data collection sequence
+
+```mermaid
+sequenceDiagram
+    participant M as Merge Engine
+    participant S as SSH Collector
+    participant N as Compute Node (GPU)
+    participant C as Cache
+
+    M->>M: Check Slurm GRES for GPU expectation
+    alt GRES indicates GPUs
+        M->>S: Include node in SSH target set
+        S->>N: ssh (single session, base64 probe)
+        N->>N: nvidia-smi --query-gpu=...
+        N-->>S: Per-GPU metrics (16 fields)
+        S->>C: Write to collection/ssh/<node>.json
+    else No GPUs (CPU node)
+        M->>C: gpu.status = "not_applicable"
+        Note over C: Renders "CPU NODE" in UI<br/>GPU absence is NOT an error
+    end
+    M->>C: Merge GPU data into node record
+```
