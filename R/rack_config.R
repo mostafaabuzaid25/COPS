@@ -65,6 +65,8 @@ ksl_inventory_match <- function(frame, node) {
 ksl_kind_from_type <- function(type, device) {
   dev <- tolower(trimws(as.character(device[1])))
   tp  <- tolower(trimws(as.character(type[1])))
+  if (is.na(dev)) dev <- ""
+  if (is.na(tp))  tp  <- ""
   if (tp == "headnode") return("headnode")
   if (tp == "switch")   return("switch")
   if (tp == "pdu")      return("pdu")

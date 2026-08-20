@@ -3179,11 +3179,14 @@ server <- function(input, output, session) {
       if (!(col %in% names(parsed))) parsed[[col]] <- ""
     }
     parsed <- parsed[, KSL_INVENTORY_COLUMNS, drop = FALSE]
+    # Replace read.csv NA blanks with empty strings so all !nzchar() checks
+    # and grepl() calls behave.
+    parsed[is.na(parsed)] <- ""
 
     rows <- list()
     for (i in seq_len(nrow(parsed))) {
       hostname <- trimws(parsed$hostname[i])
-      if (!nzchar(hostname)) next
+      if (is.na(hostname) || !nzchar(hostname)) next
       rack <- trimws(parsed$rack[i])
       ru <- suppressWarnings(as.integer(parsed$ru[i]))
       if (is.na(ru)) next
@@ -3196,7 +3199,7 @@ server <- function(input, output, session) {
       low_bw  <- trimws(parsed$low_bw[i])
 
       dev_type <- toupper(trimws(parsed$type[i]))
-      if (!nzchar(dev_type)) {
+      if (is.na(dev_type) || !nzchar(dev_type)) {
         if (kind == "headnode") dev_type <- "HEADNODE"
         else if (kind %in% c("switch", "network")) dev_type <- "SWITCH"
         else if (kind == "pdu") dev_type <- "PDU"

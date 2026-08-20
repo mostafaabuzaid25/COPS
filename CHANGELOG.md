@@ -41,6 +41,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `app.R` `input$sol_open_ssh` closes the pending SSH terminal pop-up on start
   failure and shows an error notification.
 
+### Add-rack crash (2026-08-20)
+
+- `R/rack_config.R` `ksl_kind_from_type()` now treats `NA` type or device
+  values as empty strings, so `inv_frame` and rack loading no longer error
+  on placeholder/blank inventory rows.
+- `app.R` `inv_frame()` coalesces all `NA` CSV cells to empty strings after
+  reading `racks.csv`, preventing `!nzchar()` checks and `grepl()` calls from
+  failing on missing values.
+
 ### Slurm drain state (2026-08-20)
 
 - `R/collect.R` now maps any `scontrol` state that contains `DRAIN` to the
