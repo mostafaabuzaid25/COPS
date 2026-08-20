@@ -129,7 +129,6 @@ comp339,KH03,3,1,smaster2,compt339,comp339,CPU,192.168.177.240,root,lanplus
 comp338,KH03,2,1,smaster2,compt338,comp338,CPU,192.168.177.239,root,lanplus
 comp337,KH03,1,1,smaster2,compt337,comp337,CPU,192.168.177.238,root,lanplus
 aisc04,KH04,24,4,smaster2,aisct04,aisc04,GPU,192.168.183.17,root,bmc_unreachable
-aisc03,KH04,18,4,smaster2,aisct03,aisc03,GPU,192.168.183.16,root,bmc_unreachable
 aisc02,KH04,12,4,smaster2,aisct02,aisc02,GPU,192.168.183.15,root,bmc_unreachable
 aisc01,KH04,6,4,smaster2,aisct01,aisc01,GPU,192.168.183.14,root,bmc_unreachable
 comp288,KH05,37,1,smaster2,compt288,comp288,CPU,192.168.177.189,root,lanplus
@@ -456,7 +455,7 @@ comp267,KH05,16,1,smaster2,compt267,comp267,CPU,192.168.177.168,root,lanplus
 comp266,KH05,15,1,smaster2,compt266,comp266,CPU,192.168.177.167,root,lanplus
 hpcmgmt2,KH10,27,1,,hpcmgmt2,hpcmgmt2,HEADNODE,192.168.191.210,root,lanplus
 hpctransfer1,KH10,26,1,smaster2,hpctransfer1,hpctransfer1,HEADNODE,,,-
-markov01,KH10,25,1,markov2,markov01,markov01,HEADNODE,192.168.191.205,root,lanplus
+markov01,KH10,25,1,markov,markov01,markov01,HEADNODE,192.168.191.205,root,lanplus
 ondemand01,KH10,24,1,,ondemand01,ondemand01,HEADNODE,192.168.191.204,root,lanplus
 comp265,KH05,14,1,smaster2,compt265,comp265,CPU,192.168.177.166,root,lanplus
 comp264,KH05,13,1,smaster2,compt264,comp264,CPU,192.168.177.165,root,lanplus
@@ -511,3 +510,4 @@ comp251,KH06,36,1,smaster2,compt251,comp251,CPU,192.168.177.152,root,lanplus
 cradle3208,KH15,25,2,unassigned,cradle3208t,cradle3208,CPU,192.168.188.108,root,lanplus
 aiscii01,KH00,9,4,smaster2,aisciit01,drac-aiscii01,GPU,192.168.182.13,root,lanplus
 aiscii02,KH00,16,4,smaster2,aisciit02,aiscii02,GPU,192.168.182.14,root,lanplus
+aisc03,KH04,18,4,smaster2,aisct03,aisc03,GPU,192.168.183.16,root,bmc_unreachable
