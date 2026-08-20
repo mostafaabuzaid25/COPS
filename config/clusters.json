@@ -33,10 +33,10 @@
     "creds_file": "/etc/ksl-hpc/bmc_creds.json",
     "interface": "lanplus",
     "timeout_s": 10,
-    "max_workers": 24
+    "max_workers": 64
   },
   "ssh": {
-    "max_workers": 32
+    "max_workers": 64
   },
   "bmc_map_file": "/opt/ksl-hpc-ops/config/bmc_map.txt"
 }

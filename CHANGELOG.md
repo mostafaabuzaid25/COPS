@@ -10,6 +10,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Collection reliability and speed (2026-08-20, afternoon)
+
+- **BMC-unreachable nodes are no longer invisible to SSH collection.**
+  SSH validation now covers `power=on` PLUS `power=bmc_unreachable`/`unknown`
+  nodes; only explicit `power=off` is excluded.  A broken or misconfigured
+  BMC (e.g. `aisc01–aisc04`, whose iDRACs reject IPMI sessions) no longer
+  hides a running node: `aisc02` now reports OS, kernel, filesystems, and all
+  8 GPUs while its BMC remains correctly marked `bmc_unreachable`.  SSH
+  success never rewrites the IPMI power state, and reachable node count rose
+  from 280 to 295.
+- **IPMI detail pass ~29% faster** (138.5 s → 99.4 s for 346 BMCs): replaced
+  the `sensor list` full-repository walk (~16 s on iDRAC7/8) with
+  `sdr type temperature` (~2 s), and raised `ipmi.max_workers` 24 → 64.
+  `ksl_ipmi_temperatures()` now parses both output formats and skips
+  no-reading/disabled rows.
+- **Merge ~40% faster** (17.3 s → 10.3 s): each node record is serialized
+  once and the JSON string is reused for both `nodes/<host>.json` and the
+  combined `merged/all.json` (re-serializing everything in a second
+  `toJSON()` was 86% of merge time); `clusters.json` is no longer re-read
+  per node.
+- **In-band head-node fallback restricted to `power=on` nodes** whose direct
+  SSH failed.  Running it serially for every dead BMC-unknown node added
+  ConnectTimeout seconds per node to each sweep.
+- `ssh.max_workers` raised 32 → 64; pdsh wall-timeout headroom increased so a
+  straggler wave is never killed mid-output.
+- Tests: sdr-type temperature parsing, BMC-unreachable + SSH-reachable
+  collection, power preservation, and eligibility gating.
+
 ### Frontend / Access Architecture (2026-08-20)
 
 - Established `kslpower` as the official COPS Frontend / Access Layer and
