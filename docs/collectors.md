@@ -11,20 +11,20 @@ overwritten.
 
 | Collector | SSH path | Tool | Stores to | State file |
 |---|---|---|---|---|
-| **IPMI** | App host → OOB host → BMC | `ipmitool -I lanplus` | `collection/ipmi/<host>.json` | `collection/state/ipmi.json` |
-| **SSH** | App host → OOB host → compute node | `ssh` + static probe | `collection/ssh/<host>.json` | `collection/state/ssh.json` |
-| **Slurm** | App host → login node | `sinfo` / `scontrol` / `squeue` | `collection/slurm/<cluster>/slurm.json` | `collection/state/slurm.json` |
+| **IPMI** | hpcmgmt1 → local `ipmitool` → BMC | `ipmitool -I lanplus` | `collection/ipmi/<host>.json` | `collection/state/ipmi.json` |
+| **SSH** | hpcmgmt1 → local `pdsh`/`ssh` → compute node | `ssh` + static probe | `collection/ssh/<host>.json` | `collection/state/ssh.json` |
+| **Slurm** | hpcmgmt1 → SSH → head node | `sinfo` / `scontrol` / `squeue` | `collection/slurm/<cluster>/slurm.json` | `collection/state/slurm.json` |
 
 ## IPMI collector
 
 ### Path
 
 ```
-kslpower --R ssh--> hpcmgmt1 --ipmitool -I lanplus--> <BMC IP>
+hpcmgmt1 --local ipmitool -I lanplus--> <BMC IP>
 ```
 
-The app host connects to the OOB management host via the R `ssh` package. On
-the OOB host, `ipmitool` commands fan out to all BMCs using `xargs -P`.
+`ipmitool` commands fan out locally on hpcmgmt1 using `xargs -P`. hpcmgmt1
+has direct access to BMC subnets.
 
 ### What it collects
 
@@ -38,7 +38,7 @@ the OOB host, `ipmitool` commands fan out to all BMCs using `xargs -P`.
 
 ### Parallelism
 
-`xargs -P <max_workers>` on the OOB host. Default: 24 parallel `ipmitool`
+`xargs -P <max_workers>` locally on hpcmgmt1. Default: 24 parallel `ipmitool`
 targets. Configured via `ipmi.max_workers` in `clusters.json`.
 
 ### Performance
@@ -72,10 +72,10 @@ diminishing returns above ~24.
 ### Path
 
 ```
-kslpower --R ssh--> hpcmgmt1 --ssh--> <compute node>
+hpcmgmt1 --local pdsh / ssh--> <compute node>
 ```
 
-The app host connects to the OOB host, which then SSHes to each compute node.
+hpcmgmt1 connects directly to each compute node via local `pdsh`/`ssh`.
 Only nodes with IPMI `power=on` are targeted.
 
 ### What it collects
@@ -100,7 +100,7 @@ double SSH cost and restore the old serial loop (~20–40 min at scale).
 
 ### Parallelism
 
-`xargs -P <max_workers>` on the OOB host. Default: 32 parallel SSH sessions.
+`xargs -P <max_workers>` locally on hpcmgmt1. Default: 32 parallel SSH sessions.
 Configured via `ssh.max_workers` in `clusters.json`.
 
 ### Performance
@@ -132,11 +132,11 @@ error classification.
 ### Path
 
 ```
-kslpower --R ssh--> <cluster login node> --sinfo/scontrol/squeue-->
+hpcmgmt1 --R ssh--> <cluster head node> --sinfo/scontrol/squeue-->
 ```
 
-The app host connects directly to each configured cluster's login node. This
-path is independent of the OOB host.
+hpcmgmt1 connects via the R `ssh` package to each configured cluster's head
+node. This path is independent of the local IPMI/SSH collectors.
 
 ### What it collects
 
@@ -148,9 +148,9 @@ path is independent of the OOB host.
 
 ### Parallelism
 
-Slurm collection is per-cluster (one SSH session per login node). Multiple
+Slurm collection is per-cluster (one SSH session per head node). Multiple
 clusters are collected sequentially. The Slurm text parser
-(`ksl_build_slurm_index()`) runs locally on the app host and indexes all
+(`ksl_build_slurm_index()`) runs locally on hpcmgmt1 and indexes all
 nodes/jobs in a single pass over the `scontrol` output.
 
 ### Performance
@@ -192,7 +192,7 @@ window in the merged record's `sources` field.
 - [IPMI](ipmi.md) — BMC collection details and credential handling
 - [Slurm](slurm.md) — Scheduler integration and text parsing
 - [Data Flow](data-flow.md) — End-to-end collection sequence
-- [Architecture](architecture.md) — Three-tier topology
+- [Architecture](architecture.md) — Single-host topology
 
 ## Infographic
 
@@ -202,14 +202,12 @@ window in the merged record's `sources` field.
 
 ```mermaid
 sequenceDiagram
-    participant K as kslpower
-    participant H as hpcmgmt1 (OOB)
+    participant K as hpcmgmt1
     participant W as xargs Workers
     participant T as Targets (BMC/Nodes)
 
-    K->>H: ssh hpcmgmt1 "collect_ipmi.sh"
-    H->>H: Read bmc_creds.json (root-only)
-    H->>W: xargs -P 24 ipmitool -I lanplus -E
+    K->>K: Read bmc_creds.json (root-only)
+    K->>W: xargs -P 24 ipmitool -I lanplus -E
     par 24 parallel workers
         W->>T: ipmitool chassis power status
         W->>T: ipmitool sdr list
@@ -217,8 +215,7 @@ sequenceDiagram
         W->>T: ipmitool fru
     end
     T-->>W: Results
-    W-->>H: JSON per-node
-    H-->>K: rsync collection/ipmi/
+    W-->>K: JSON per-node
     K->>K: ksl_merge_collection()
     Note over K: Per-source state files updated<br/>Progress throttled at 350ms
 ```

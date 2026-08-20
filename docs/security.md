@@ -8,33 +8,33 @@ All infrastructure communication uses **passwordless SSH keys**. No passwords
 are passed on the command line or stored in source code.
 
 ```
-App host (kslpower)
-  ├── ssh key → OOB host (hpcmgmt1)
-  │     ├── ipmitool -I lanplus → BMCs
-  │     └── ssh → compute nodes
-  └── ssh key → Slurm login nodes
+hpcmgmt1 (app + collection + IPMI host)
+  ├── local ipmitool -I lanplus → BMCs
+  ├── local pdsh / ssh → compute nodes
+  └── ssh key → Slurm head nodes (markov01 / hpc11 / hpcmaster1)
         └── sinfo / scontrol / squeue
 ```
 
 ### Key properties
 
 - **Pre-shared keys only** — `~/.ssh/id_ed25519` (or `id_rsa` / `id_ecdsa`)
-  on the app host, deployed via `ssh-copy-id`
+  on hpcmgmt1, deployed via `ssh-copy-id`
 - **`StrictHostKeyChecking` is never disabled** — host keys are accepted
   with `accept-new` on first connection, then pinned
 - **BatchMode=yes** for all collection SSH — no interactive prompts
-- The R `ssh` package manages sessions to the OOB host and login nodes
+- The R `ssh` package manages sessions to Slurm head nodes
+- Local commands (ipmitool, pdsh, tmux, cache writes) use `system2()` — no
+  SSH to self
 - `sshpass` (for initial key copy only) uses `-e` (env var), never `-p`
   (command line)
 
-### Jump host
+### Direct BMC access
 
-The app host cannot reach BMC subnets or cluster private networks directly.
-The OOB management host acts as a jump host:
+hpcmgmt1 has direct access to BMC subnets. IPMI commands run locally:
 
-- IPMI commands: app host → OOB host → `ipmitool -I lanplus -H <BMC>`
-- SSH telemetry: app host → OOB host → `ssh <compute_node>`
-- SOL console: app host → OOB host → `ipmitool sol activate`
+- IPMI commands: hpcmgmt1 → local `ipmitool -I lanplus -H <BMC>`
+- SSH telemetry: hpcmgmt1 → local `pdsh`/`ssh <compute_node>`
+- SOL console: hpcmgmt1 → local `ipmitool sol activate`
 
 ## BMC credential protection
 
@@ -43,14 +43,14 @@ of protection ensure they never leak:
 
 ### Storage
 
-- Credentials live in a **root-only file** on the OOB host
+- Credentials live in a **root-only file** on hpcmgmt1
   (`/etc/ksl-hpc/bmc_creds.json`, mode `0600`), outside git
 - The file is referenced by path from `clusters.json` — the password itself
   is never in the config
 
 ### Transport
 
-- The OOB host reads the credential file with Python (`json.load`)
+- hpcmgmt1 reads the credential file with Python (`json.load`)
 - The password is exported as `IPMI_PASSWORD` environment variable
 - `ipmitool` reads it with `-E` (environment)
 - **Never `-P`** — that puts the secret in the process list (`ps` visible)
@@ -66,7 +66,7 @@ of protection ensure they never leak:
 | Command-line arguments | No |
 | Audit logs | No |
 | Collection JSON records | No |
-| Environment variables on the app host | No (only on the OOB host, transiently) |
+| Environment variables on hpcmgmt1 | No (only transiently for `ipmitool -E`) |
 
 ## Authorization roles
 

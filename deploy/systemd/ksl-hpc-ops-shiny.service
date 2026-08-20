@@ -1,0 +1,20 @@
+[Unit]
+Description=KSL HPC Operations Dashboard (Shiny)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/ksl-hpc-ops
+Environment=KSL_CLUSTERS_CONFIG=/etc/ksl-hpc/clusters/clusters.json
+Environment=KSL_RACKS=/opt/ksl-hpc-ops/config/racks.csv
+Environment=KSL_BMC_CREDS=/etc/ksl-hpc/bmc_creds.json
+Environment=KSL_APP_PASSWORD_FILE=/etc/ksl-hpc/auth.json
+# R is installed via EPEL / RHEL AppStream on hpcmgmt1 (RHEL 8.10).
+ExecStart=/usr/bin/R -e 'shiny::runApp("/opt/ksl-hpc-ops", host="0.0.0.0", port=3838)'
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

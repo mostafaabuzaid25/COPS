@@ -7,34 +7,46 @@ changing collectors or adding UI.
 
 | Host | Role | Notes |
 |---|---|---|
-| `kslpower` | Shiny frontend + collection orchestration | Ubuntu 24.04, R 4.3.3. Public NIC only (`129.22.101.136`). Cannot reach cluster private nets directly. Uses the R `ssh` package to connect to `hpcmgmt1` and to cluster login nodes. |
-| `hpcmaster1` | Legacy Python API host | RHEL 8.10, Python **3.6.8**. Read-only commands are fine; file writes need explicit approval. |
-| `hpcmgmt1` | OOB execution host | Receives IPMI and SSH node collection commands from `kslpower` via the R `ssh` package. |
+| `hpcmgmt1` | Single application, collection, cache, IPMI, node-management, and orchestration host | RHEL 8.10. Has direct BMC subnet access, compute-node SSH access, and SSH to Slurm head nodes. Runs the Shiny app, all collectors, the merge engine, tmux/SOL consoles, and the cache. |
+| `markov01` | Slurm head node for MARKOV | SSH from hpcmgmt1 for sinfo/scontrol/squeue/sacct. |
+| `hpc11` | Slurm head node for MARKOV03 | SSH from hpcmgmt1 for sinfo/scontrol/squeue/sacct. |
+| `hpcmaster1` | Slurm head node for PIONEER | SSH from hpcmgmt1 for sinfo/scontrol/squeue/sacct. RHEL 8.10, Python **3.6.8**. Read-only scheduler commands are fine; file writes need explicit approval. |
+
+### Authoritative cluster map
+
+```text
+MARKOV   -> markov01
+MARKOV03 -> hpc11
+PIONEER  -> hpcmaster1
+```
+
+This mapping is configuration-driven in `/etc/ksl-hpc/clusters/clusters.json`.
+Future clusters are added through configuration, not `app.R` conditionals.
 
 ## Collection architecture
 
-All collected and merged data lives under `/etc/ksl-hpc-ops/` on `kslpower`.
+All collected and merged data lives under `/etc/ksl-hpc-ops/` on `hpcmgmt1`.
 The frontend only reads this cache; it never executes infrastructure commands
 while rendering.
 
 ```text
-APP HOST — kslpower
+APP HOST — hpcmgmt1
        |
-       +-- R ssh package --> OOB HOST — hpcmgmt1
-       |                           +-- ipmitool -I lanplus --> BMC/IPMI
-       |                           +-- ssh --> Target Nodes
+       +-- local ipmitool -I lanplus --> BMC/IPMI
        |
-       +-- R ssh package --> Cluster Login / Head Node
-                                   +--> Slurm collector
+       +-- local pdsh / ssh --> Target Nodes (compute nodes)
+       |
+       +-- R ssh package --> Slurm Head Node (markov01 / hpc11 / hpcmaster1)
+                                   +--> sinfo/scontrol/squeue/sacct
 ```
 
-Three independent collectors run from `kslpower`:
+Three independent collectors run from `hpcmgmt1`:
 
 | Collector | Path | Stores to | State file |
 |---|---|---|---|
-| IPMI | `kslpower -> hpcmgmt1 -> ipmitool -I lanplus <BMC>` | `/etc/ksl-hpc-ops/collection/ipmi/` | `/etc/ksl-hpc-ops/collection/state/ipmi.json` |
-| SSH | `kslpower -> hpcmgmt1 -> ssh <target>` | `/etc/ksl-hpc-ops/collection/ssh/` | `/etc/ksl-hpc-ops/collection/state/ssh.json` |
-| Slurm | `kslpower -> user@cluster-login-node -> sinfo/scontrol/squeue` | `/etc/ksl-hpc-ops/collection/slurm/<cluster>/` | `/etc/ksl-hpc-ops/collection/state/slurm.json` |
+| IPMI | `hpcmgmt1 -> local ipmitool -I lanplus <BMC>` | `/etc/ksl-hpc-ops/collection/ipmi/` | `/etc/ksl-hpc-ops/collection/state/ipmi.json` |
+| SSH | `hpcmgmt1 -> local pdsh/ssh <target>` | `/etc/ksl-hpc-ops/collection/ssh/` | `/etc/ksl-hpc-ops/collection/state/ssh.json` |
+| Slurm | `hpcmgmt1 -> user@head-node -> sinfo/scontrol/squeue` | `/etc/ksl-hpc-ops/collection/slurm/<cluster>/` | `/etc/ksl-hpc-ops/collection/state/slurm.json` |
 
 After any combination of collectors finishes, `ksl_merge_collection()` merges
 per-source node files into `/etc/ksl-hpc-ops/collection/nodes/<hostname>.json`
@@ -56,11 +68,14 @@ Rules:
   collectors whose data is missing or stale.
 * Credentials come from pre-shared SSH keys only.  No passwords are passed on
   the command line or stored in source code.
-* Native `rsync` is used for directory synchronization; the `ssh` package is
-  used for managed sessions and remote command execution.
-* BMC credentials are read on `hpcmgmt1` from the configured root-only file.
-  The password must not enter an R object, command argument, source record, or
-  log. `ipmitool` receives it only through exported `IPMI_PASSWORD` and `-E`.
+* The R `ssh` package is used only for genuine remote sessions (Slurm head
+  nodes).  Local commands (ipmitool, pdsh, tmux, cache writes) use
+  `exec_local` / `exec_local_bash` via `system2()`.  The app never SSHes to
+  itself.
+* BMC credentials are read locally on `hpcmgmt1` from the configured
+  root-only file.  The password must not enter an R object, command argument,
+  source record, or log. `ipmitool` receives it only through exported
+  `IPMI_PASSWORD` and `-E`.
 
 ## Collection performance
 
@@ -68,7 +83,7 @@ Rules:
 `KSL_CLUSTERS_CONFIG`). The repo's `config/clusters.json` is only a template —
 editing it does not change runtime behaviour.
 
-Every collector fans out on the OOB host via `xargs -P`; R never loops over
+Every collector fans out locally on hpcmgmt1 via `xargs -P`; R never loops over
 nodes issuing one `exec_remote()` per node. Two knobs, independent because a
 BMC RMCP+ handshake is slow and session-limited while sshd is cheap:
 
@@ -106,34 +121,27 @@ Invariants that keep this fast — do not regress them:
    power/CPU/memory regexes in the merge step are written against the
    `sdr list` shape. Dropping either breaks fans or power/CPU/memory metrics.
 
-**hpcmaster1 write policy: read-only commands are fine; any file write,
-install, or config change requires explicit user approval first.** Develop in
-`/opt/ksl-hpc-api` on kslpower (source of truth) and deploy with:
-
-```bash
-cd /opt/ksl-hpc-api
-rsync -a --dry-run --itemize-changes --exclude '.git' --exclude '__pycache__' \
-  ./ hpcmaster1:/opt/ksl-hpc-api/     # review, get approval, then drop --dry-run
-```
+**hpcmaster1 write policy: read-only scheduler commands are fine; any file
+write, install, or config change requires explicit user approval first.**
+Develop in `/opt/ksl-hpc-ops` on hpcmgmt1 (source of truth).
 
 ## Commands
 
 ```bash
-# Tests (86, must stay green)
-cd /opt/ksl-hpc-api && python3 -m unittest discover -s tests -q
-
 # R syntax check before running the app
 cd /opt/ksl-hpc-ops && for f in R/*.R app.R; do Rscript -e "invisible(parse('$f'))"; done
 
 # Collection architecture regression test
 cd /opt/ksl-hpc-ops && Rscript tests/test-collection.R
 
-# Backend self-check
-ssh hpcmaster1 /opt/ksl-hpc-api/bin/ksl-collect health --pretty
+# Run frontend (hpcmgmt1)
+cd /opt/ksl-hpc-ops && R -e 'shiny::runApp(".", host="0.0.0.0", port=3838)'
 
-# Run frontend
-cd /opt/ksl-hpc-ops && KSL_RACKS=/opt/ksl-hpc-api/config/racks.example.csv \
-  R -e 'shiny::runApp(".", host="0.0.0.0", port=3838)'
+# Slurm head-node reachability check
+for h in markov01 hpc11 hpcmaster1; do ssh "$h" hostname; done
+
+# Local IPMI reachability check
+ipmitool -I lanplus -H <BMC-IP> -U root -E chassis power status
 ```
 
 ## Python constraint
@@ -141,7 +149,7 @@ cd /opt/ksl-hpc-ops && KSL_RACKS=/opt/ksl-hpc-api/config/racks.example.csv \
 hpcmaster1 has **Python 3.6.8**. No dataclasses, no walrus, no f-string `=`.
 Use `subprocess.Popen(...).communicate(timeout=)`, not
 `subprocess.run(capture_output=True)`. Test collector changes on hpcmaster1's
-interpreter, not only on kslpower's 3.12.
+interpreter, not only on hpcmgmt1's newer Python.
 
 ## Cluster facts
 
@@ -220,16 +228,17 @@ interpreter, not only on kslpower's 3.12.
 
 ## BMC / out-of-band
 
-BMC subnets (`192.168.176.0/20`, e.g. `192.168.180.72`, `192.168.177.201`) are
-**not routable** from hpcmaster1 or kslpower. Only **in-band** IPMI via pdsh
-works; it needs a running OS, so it cannot serve powered-off nodes or SOL
-console. Tag such data `source=ipmi_inband`, `access=in_band`, with a
-`limitation` string.
+BMC subnets are directly routable from `hpcmgmt1`, which runs `ipmitool -I
+lanplus` locally to every BMC.  This is the OOB path used for power discovery,
+detailed IPMI telemetry, SOL console, and single-node power actions.
 
-Credentials, when OOB becomes possible: root-only file on hpcmaster1 outside
-git, referenced by name, passed via `IPMI_PASSWORD` env. **Never** `-P` on a
-command line (visible in `ps`), never in Shiny, git, the rack CSV or any browser
-response.
+In-band IPMI via pdsh (for SEL live collection) is also available from
+`hpcmgmt1` to powered-on compute nodes.  Tag such data
+`source=ipmi_inband`, `access=in_band`, with a `limitation` string.
+
+Credentials: root-only file on `hpcmgmt1` outside git, referenced by name,
+passed via `IPMI_PASSWORD` env. **Never** `-P` on a command line (visible in
+`ps`), never in Shiny, git, the rack CSV or any browser response.
 
 ## Rack layout
 
