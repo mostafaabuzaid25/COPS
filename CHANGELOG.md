@@ -60,6 +60,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   colour remains visible even when the `ksl-slot-nodata` hatching class is
   applied (e.g. `ondemand01` as a head node without live Slurm data).
 - `app.R` rack type legend now includes `SMP`.
+- `R/rack_ui.R` `ksl_slot_appearance()` now shows a protocol badge for
+  `not_collected` metrics: `[SSH]` when the node is SSH-reachable, `[BMC]`
+  when the BMC has a known power state, and `[OFFLINE]` otherwise, replacing
+  the generic `NOT COLLECTED` text.
 
 ### Slurm drain state (2026-08-20)
 

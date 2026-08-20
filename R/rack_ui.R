@@ -166,8 +166,32 @@ KSL_HEALTH_COLOURS <- c(
 #' numbers scattered through the drawing code.
 KSL_SCALE_MAX <- list(temperature = 45, power = 2000, cpu = 100, gpu = 100)
 
+#' Pick a protocol badge for an uncollected slot.
+#' Returns [SSH] if the node is SSH-reachable, [BMC] if the BMC has a
+#' known power state, otherwise [OFFLINE].
+ksl_slot_protocol_badge <- function(node) {
+  if (is.null(node) || !is.list(node)) return("[OFFLINE]")
+
+  ssh <- node$ssh
+  if (!is.null(ssh) && !is.null(ssh$status)) {
+    if (identical(as.character(ssh$status)[1], "reachable")) return("[SSH]")
+  }
+
+  bmc <- node$bmc
+  if (!is.null(bmc) && is.list(bmc)) {
+    ps <- tolower(as.character(bmc$power_state)[1])
+    st <- tolower(as.character(bmc$status)[1])
+    if (identical(ps, "on") || identical(ps, "off") ||
+        identical(st, "ok") || identical(st, "stale")) {
+      return("[BMC]")
+    }
+  }
+
+  "[OFFLINE]"
+}
+
 #' Resolve a slot's fill colour and display text from the backend mode value.
-ksl_slot_appearance <- function(mode_value, mode) {
+ksl_slot_appearance <- function(mode_value, mode, node = NULL) {
   if (is.null(mode_value) || !is.list(mode_value)) {
     return(list(colour = "#3a4150", text = "NO DATA", unavailable = TRUE))
   }
@@ -198,7 +222,7 @@ ksl_slot_appearance <- function(mode_value, mode) {
       "timeout"               = "TIMEOUT",
       "driver_error"          = "GPU DRIVER ERR",
       "bmc_unreachable"       = "BMC UNREACHABLE",
-      "not_collected"         = "NOT COLLECTED",
+      "not_collected"         = ksl_slot_protocol_badge(node),
       "stale"                 = paste("STALE", label),
       toupper(status))
     return(list(colour = "#343b48", text = text, unavailable = TRUE,
@@ -366,7 +390,7 @@ ksl_render_slot <- function(slot, nodes, mode, rack_name = "") {
   mode_value <- if (!is.null(node) && is.list(node$modes) && (mode %in% names(node$modes))) {
     node$modes[[mode]]
   } else NULL
-  look <- ksl_slot_appearance(mode_value, mode)
+  look <- ksl_slot_appearance(mode_value, mode, node)
 
   classes <- c("ksl-slot", "ksl-slot-server")
   if (identical(slot$kind, "headnode")) classes <- c(classes, "ksl-slot-headnode")
