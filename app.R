@@ -2511,8 +2511,6 @@ server <- function(input, output, session) {
                        class = "btn btn-sm btn-default", icon = icon("list")),
           actionButton("cfg_inv_refresh", "Refresh",
                        class = "btn btn-sm btn-default", icon = icon("sync")),
-          actionButton("cfg_inv_fetch", "Fetch Missing Data",
-                       class = "btn btn-sm btn-primary", icon = icon("search")),
           div(class = "ksl-inv-pager",
             actionButton("cfg_inv_prev", "", icon = icon("chevron-left"),
                          class = "btn btn-xs btn-default"),
@@ -2530,9 +2528,7 @@ server <- function(input, output, session) {
         br(),
         # Inventory table (rendered from racks.csv)
         uiOutput("cfg_inventory_table"),
-        uiOutput("cfg_inventory_result"),
-        br(),
-        uiOutput("cfg_fetch_progress")
+        uiOutput("cfg_inventory_result")
       ),
 
       # --- Step 2: Out-of-Band IPMI ---
@@ -2547,10 +2543,10 @@ server <- function(input, output, session) {
         div(class = "ksl-toolbar-left",
           actionButton("cfg_add_cluster", "Add Cluster",
                        class = "btn btn-sm btn-success"),
-          actionButton("cfg_initiate", "Initiate",
-                       icon = icon("sync"), class = "btn btn-sm btn-default")
+          actionButton("cfg_initiate", "FETCH DATA",
+                       icon = icon("sync"), class = "btn btn-sm btn-primary")
         ),
-        uiOutput("cfg_initiate_checklist"),
+        uiOutput("cfg_fetch_progress"),
         uiOutput("cfg_cluster_form")
       )
     )
@@ -2904,6 +2900,7 @@ server <- function(input, output, session) {
       showNotification("Initiation already in progress", type = "warning")
       return()
     }
+    if (FALSE) {
     cfg <- ksl_load_clusters()
     clusters <- cfg$clusters
     if (length(clusters) == 0) {
@@ -3096,6 +3093,25 @@ server <- function(input, output, session) {
 
     initiate_running(FALSE)
     showNotification("Initiation complete", type = "message", duration = 3)
+    } else {
+      # --- One-button FETCH DATA --------------------------------------------
+      script <- file.path(getwd(), "bin", "ksl-fetch-missing")
+      if (!file.exists(script)) {
+        showNotification("Fetch script not found", type = "error", duration = 5)
+        return()
+      }
+      stamp <- format(Sys.time(), "%Y%m%d_%H%M%OS3")
+      base <- file.path(tempdir(), paste0("ksl-fetch-", stamp))
+      started <- ksl_start_background(sprintf("Rscript %s --all -vv", shQuote(script)),
+                                      paste0(base, ".out"), paste0(base, ".err"),
+                                      paste0(base, ".pid"))
+      if (!started) {
+        showNotification("FETCH DATA could not start", type = "error", duration = 5)
+        return()
+      }
+      showNotification("FETCH DATA started — OOB IPMI test + collection + Slurm refresh running.",
+                       type = "message", duration = 5)
+    }
   }, ignoreInit = TRUE)
 
   # --- Config: inventory bulk input -----------------------------------------
@@ -3475,6 +3491,7 @@ server <- function(input, output, session) {
     if (length(total) == 0 || is.na(total) || total < 1) total <- 1
     if (length(current) == 0 || is.na(current) || current < 0) current <- 0
     pct <- min(100, as.integer(current / total * 100))
+    latest <- if (length(log_lines)) log_lines[length(log_lines)] else ksl_or_dash(status$message)
 
     if (identical(status$state, "done")) {
       div(class = "ksl-fetch-done",
@@ -3485,8 +3502,8 @@ server <- function(input, output, session) {
         br(),
         div(class = "progress", style = "height: 24px; background: #334155; border-radius: 4px;",
           div(class = "progress-bar", role = "progressbar",
-              style = sprintf("width: %d%%; background: #10b981; height: 100%%; border-radius: 4px;", pct),
-              "")),
+              style = sprintf("width: %d%%; background: #10b981; height: 100%%; border-radius: 4px; color: #fff; line-height: 24px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-left: 8px;", pct),
+              latest)),
         br(),
         tags$pre(paste(log_lines, collapse = "\n"), class = "ksl-log"))
     } else if (identical(status$state, "failed")) {
@@ -3503,8 +3520,8 @@ server <- function(input, output, session) {
         br(),
         div(class = "progress", style = "height: 24px; background: #334155; border-radius: 4px;",
           div(class = "progress-bar", role = "progressbar",
-              style = sprintf("width: %d%%; background: #3b82f6; height: 100%%; border-radius: 4px;", pct),
-              "")),
+              style = sprintf("width: %d%%; background: #3b82f6; height: 100%%; border-radius: 4px; color: #fff; line-height: 24px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-left: 8px;", pct),
+              latest)),
         br(),
         tags$pre(paste(log_lines, collapse = "\n"), class = "ksl-log"))
     }
