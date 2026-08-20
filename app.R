@@ -2095,6 +2095,7 @@ server <- function(input, output, session) {
     if (!ksl_guard(authenticated, session_role, "admin", session)) return()
     node <- current_node()
     if (is.null(node)) {
+      session$sendCustomMessage("sol_close_window", "")
       showNotification("No node selected", type = "error", duration = 3)
       return()
     }
@@ -2103,17 +2104,21 @@ server <- function(input, output, session) {
       data <- ksl_cache_read()
       n <- if (!is.null(data)) data$nodes[[node]] else NULL
       if (is.null(n) || tolower(ksl_or_dash(n$bmc$power_state, "")) != "on") {
+        session$sendCustomMessage("sol_close_window", "")
         showNotification("SOL requires a powered-on node with valid BMC data",
                          type = "error", duration = 4)
         return()
       }
       ksl_audit_log("sol_connect", target = node, result = "initiated",
                     actor = "user", session_id = session_id)
-      res <- ksl_sol_start(node)
+      res <- tryCatch(ksl_sol_start(node), error = function(e) {
+        list(ok = FALSE, error = conditionMessage(e))
+      })
       if (isTRUE(res$ok)) {
         sol_connected(TRUE)
         sol_error(NULL)
       } else {
+        session$sendCustomMessage("sol_close_window", "")
         showNotification(if (!is.null(res$error)) res$error else "SOL failed to start",
                          type = "error", duration = 4)
         return()
@@ -2165,9 +2170,14 @@ server <- function(input, output, session) {
     node <- current_node()
     ksl_audit_log("sol_disconnect", target = ksl_or_dash(node, ""),
                   result = "initiated", actor = "user", session_id = session_id)
-    ksl_sol_stop(node)
-    sol_connected(FALSE)
     sol_error(NULL)
+    tryCatch(ksl_sol_stop(node), error = function(e) {
+      ksl_audit_log("sol_disconnect", target = ksl_or_dash(node, ""),
+                    result = paste("failed", conditionMessage(e)),
+                    actor = "system", session_id = session_id)
+      sol_error(conditionMessage(e))
+    })
+    sol_connected(FALSE)
     session$sendCustomMessage("sol_close_window", "")
   })
 
@@ -2176,9 +2186,14 @@ server <- function(input, output, session) {
     node <- current_node()
     ksl_audit_log("sol_disconnect", target = ksl_or_dash(node, ""),
                   result = "initiated", actor = "user", session_id = session_id)
-    ksl_sol_stop(node)
-    sol_connected(FALSE)
     sol_error(NULL)
+    tryCatch(ksl_sol_stop(node), error = function(e) {
+      ksl_audit_log("sol_disconnect", target = ksl_or_dash(node, ""),
+                    result = paste("failed", conditionMessage(e)),
+                    actor = "system", session_id = session_id)
+      sol_error(conditionMessage(e))
+    })
+    sol_connected(FALSE)
     session$sendCustomMessage("sol_close_window", "")
   })
 
