@@ -654,10 +654,11 @@ server <- function(input, output, session) {
       ksl_render_rack(data$racks[[rn]], data$nodes, rack_mode())
     })
 
-    # --- Type legend: left border colors indicate node type ---
+    # --- Type legend: rack slot background colour indicates node type ---
     type_items <- list(
       list(type = "gpu",            label = "GPU"),
       list(type = "cpu",            label = "CPU"),
+      list(type = "smp",            label = "SMP"),
       list(type = "headnode",       label = "Head Node"),
       list(type = "storage",        label = "Storage"),
       list(type = "network",        label = "Network"),
