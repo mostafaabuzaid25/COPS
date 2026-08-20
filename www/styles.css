@@ -450,31 +450,31 @@ body {
 /* --- GPU metric cards and progress bars ----------------------------------- */
 .ksl-gpu-card-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-  gap: 10px;
-  margin: 10px 0;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 8px;
+  margin: 8px 0;
 }
 .ksl-gpu-card {
   background: #131a24;
   border: 1px solid var(--ksl-border);
   border-radius: 6px;
-  padding: 10px 12px;
+  padding: 8px 10px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
   overflow: hidden;
 }
 .ksl-gpu-card-head {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 3px;
   align-items: center;
 }
 .ksl-gpu-card-body {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
 }
 .ksl-gpu-header-badges {
   display: flex;
@@ -487,12 +487,14 @@ body {
   flex-direction: column;
   gap: 3px;
   min-width: 0;
+  width: 100%;
 }
 .ksl-gpu-metric-head {
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 6px;
+  min-height: 18px;
 }
 .ksl-gpu-metric-label {
   font: 600 11px var(--ksl-mono);
@@ -502,6 +504,8 @@ body {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  flex-shrink: 1;
+  min-width: 0;
 }
 .ksl-gpu-metric-detail {
   font: 12px var(--ksl-mono);
@@ -510,37 +514,40 @@ body {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  flex-shrink: 0;
 }
-/* Progress bar with value text inside the fill */
+/* Progress bar with value text rendered as overlay — never clipped */
 .ksl-gpu-bar-track {
   position: relative;
-  height: 18px;
+  height: 20px;
   border-radius: 4px;
   background: #242c39;
   border: 1px solid #343e4d;
   overflow: hidden;
-  display: flex;
-  align-items: center;
+  width: 100%;
+  box-sizing: border-box;
 }
 .ksl-gpu-bar-fill {
-  height: 100%;
+  position: absolute;
+  top: 0; left: 0; bottom: 0;
   min-width: 3px;
   border-radius: 3px 0 0 3px;
   transition: width .25s ease;
-  display: flex;
-  align-items: center;
-  padding-left: 6px;
-  overflow: hidden;
-  white-space: nowrap;
+  z-index: 0;
 }
-.ksl-gpu-bar-fill.ksl-meter-good { border-radius: 3px; }
+/* Value text is an overlay on the track, not inside the fill — never clipped */
 .ksl-gpu-bar-text {
+  position: absolute;
+  top: 50%;
+  left: 7px;
+  transform: translateY(-50%);
   font: 700 10px var(--ksl-mono);
   color: #fff;
-  text-shadow: 0 1px 2px rgba(0,0,0,0.9);
+  text-shadow: 0 1px 2px rgba(0,0,0,0.95), 0 0 4px rgba(0,0,0,0.6);
   white-space: nowrap;
   pointer-events: none;
-  z-index: 1;
+  z-index: 2;
+  letter-spacing: 0.02em;
 }
 .ksl-gpu-bar-max {
   position: absolute;
@@ -551,18 +558,58 @@ body {
   color: var(--ksl-text-mute);
   text-transform: uppercase;
   white-space: nowrap;
-  z-index: 0;
+  z-index: 1;
+  letter-spacing: 0.02em;
+}
+/* When fill is very wide, fade the max label to avoid overlap */
+.ksl-gpu-bar-fill[style*="width: 8"] ~ .ksl-gpu-bar-max,
+.ksl-gpu-bar-fill[style*="width: 9"] ~ .ksl-gpu-bar-max,
+.ksl-gpu-bar-fill[style*="width: 100"] ~ .ksl-gpu-bar-max {
+  opacity: 0.3;
+}
+/* Empty/no-data bar */
+.ksl-gpu-bar-empty {
+  background: #1a2030;
+  border-style: dashed;
+}
+.ksl-gpu-bar-text-muted {
+  color: var(--ksl-text-mute);
+  text-shadow: none;
+}
+/* Responsive: shrink bar text on very narrow containers */
+@media (max-width: 480px) {
+  .ksl-gpu-bar-track { height: 18px; }
+  .ksl-gpu-bar-text { font-size: 9px; }
+  .ksl-gpu-bar-max { font-size: 8px; }
+  .ksl-gpu-metric-label { font-size: 10px; }
 }
 .ksl-gpu-uuid-text {
-  font-size: 10px;
+  font: 9px var(--ksl-mono);
   color: var(--ksl-text-mute);
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+  flex-shrink: 1;
+  min-width: 0;
 }
 /* Responsive: stack cards on narrow screens */
 @media (max-width: 700px) {
   .ksl-gpu-card-grid {
     grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 480px) {
+  .ksl-gpu-card-grid {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+  .ksl-gpu-card {
+    padding: 6px 8px;
+    gap: 5px;
+  }
+  .ksl-gpu-card-body {
+    gap: 4px;
   }
 }
 
