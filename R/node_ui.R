@@ -229,8 +229,11 @@ ksl_section <- function(title, ...) {
 }
 
 #' Status pill with text (never colour alone).
-ksl_pill <- function(text, kind = "neutral") {
-  span(class = paste0("ksl-pill ksl-pill-", kind), text)
+ksl_pill <- function(text, kind = "neutral", color = NULL) {
+  style <- if (is.null(color)) "" else sprintf("background:%s;border-color:%s;color:#fff;", color, color)
+  span(class = paste0("ksl-pill ksl-pill-", kind),
+       style = if (nzchar(style)) style else NULL,
+       text)
 }
 
 ksl_status_kind <- function(status) {
@@ -298,7 +301,7 @@ ksl_tab_overview <- function(node) {
               tags$ul(lapply(health$reasons, function(r) tags$li(r))))
         else NULL)),
       ksl_kv("Slurm state", tagList(
-        ksl_pill(ksl_or_dash(slurm$state), ksl_status_kind(slurm$state)),
+        ksl_pill(ksl_slurm_lookup(slurm$state), ksl_status_kind(slurm$state), color = ksl_slurm_color(slurm$state)),
         if (!is.null(slurm$reason))
           span(class = "ksl-muted", sprintf(" %s", slurm$reason)) else NULL)),
       ksl_kv("SSH", ksl_pill(toupper(gsub("_", " ", ksl_or_dash(node$ssh$status))),
@@ -1120,7 +1123,7 @@ ksl_tab_console <- function(node) {
 
     # --- Slurm maintenance -------------------------------------------------
     ksl_section("Slurm Maintenance",
-      ksl_kv("Current Slurm state", ksl_pill(ksl_or_dash(st), ksl_status_kind(st))),
+      ksl_kv("Current Slurm state", ksl_pill(ksl_slurm_lookup(st), ksl_status_kind(st), color = ksl_slurm_color(st))),
       ksl_kv("Reason", ksl_or_dash(slurm$reason)),
       textInput("drain_reason", "Drain reason", value = "maintenance", width = "300px"),
       actionButton("maint_drain", "Drain node",
@@ -1366,8 +1369,8 @@ ksl_node_header <- function(node) {
     div(class = "ksl-drawer-pills",
       ksl_pill(pw$text, pw$kind),
       ksl_pill(ksl_or_dash(node$health$state), ksl_status_kind(node$health$state)),
-      ksl_pill(sprintf("SLURM %s", ksl_or_dash(node$slurm$state)),
-               ksl_status_kind(node$slurm$state)),
+      ksl_pill(sprintf("SLURM %s", ksl_slurm_lookup(node$slurm$state)),
+               ksl_status_kind(node$slurm$state), color = ksl_slurm_color(node$slurm$state)),
       ksl_pill(sprintf("SSH %s", toupper(ksl_or_dash(node$ssh$status))),
                ksl_status_kind(node$ssh$status)),
       if (length(node$slurm$active_jobs) > 0 && !is.null(node$slurm$active_jobs))
