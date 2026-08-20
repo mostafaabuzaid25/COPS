@@ -732,59 +732,28 @@ ksl_ssh_term_start <- function(node) {
   if (identical(as.integer(has), 0L)) {
     return(list(ok = TRUE, session = session, output = "SSH session already running (reattached)"))
   }
-  # Find the cluster head node for this node
-  data <- ksl_cache_read()
-  if (is.null(data) || is.null(data$nodes)) {
-    return(list(ok = FALSE, error = "No snapshot data available"))
-  }
-  resolved <- ksl_resolve_node(node, data$nodes)
-  if (is.null(resolved)) {
-    return(list(ok = FALSE, error = "Node not found in snapshot"))
-  }
-  n <- data$nodes[[resolved]]
-  cluster <- n$cluster
-  cluster_internal <- ksl_cluster_internal(cluster)
-  if (is.null(cluster_internal)) {
-    return(list(ok = FALSE, error = sprintf("Cannot resolve cluster '%s'", ksl_or_dash(cluster))))
-  }
-  head <- KSL_SLURM_HEADS[[cluster_internal]]
-  if (is.null(head) || !nzchar(head)) {
-    return(list(ok = FALSE, error = sprintf("No head node for cluster '%s'", cluster_internal)))
+  # SSH terminal route: kslpower → hpcmgmt1 (OOB) → target compute node.
+  # This matches the SSH collector and SOL console topology: hpcmgmt1 is the
+  # OOB execution host that can reach cluster private networks.  The Slurm
+  # head node is NOT involved — it is used for scheduler commands only.
+  oob_node <- KSL_OOB_NODE
+  if (!nzchar(oob_node)) {
+    return(list(ok = FALSE, error = "No OOB execution node configured"))
   }
   slurm_name <- ksl_slurm_name(node)
   if (is.null(slurm_name) || !nzchar(slurm_name)) {
     return(list(ok = FALSE, error = "Cannot resolve Slurm node name"))
   }
-  # SSH from kslpower → head node → compute node
-  # Use ProxyJump (-J) so SSH connects through the head node to the compute
-  # node in a single command with a PTY.  The compute node hostname is only
-  # resolvable from the head node's network, so ProxyJump is required —
-  # without it, "ssh head_node compute_node" runs compute_node as a COMMAND
-  # on the head node, not as a second hop.
-  # Include the cluster's SSH username for both the jump host and the target.
-  cl_cfg <- NULL
-  for (cl in KSL_CLUSTERS_CFG$clusters) {
-    if (!is.null(cl$name) && identical(cl$name, cluster_internal)) {
-      cl_cfg <- cl; break
-    }
-  }
-  ssh_user <- ""
-  if (!is.null(cl_cfg)) {
-    if (!is.null(cl_cfg$ssh_user) && nzchar(cl_cfg$ssh_user)) {
-      ssh_user <- cl_cfg$ssh_user
-    } else if (!is.null(cl_cfg$ssh_username) && nzchar(cl_cfg$ssh_username)) {
-      ssh_user <- cl_cfg$ssh_username
-    }
-  }
-  jump_target <- if (nzchar(ssh_user)) sprintf("%s@%s", ssh_user, head) else head
-  node_target <- if (nzchar(ssh_user)) sprintf("%s@%s", ssh_user, slurm_name) else slurm_name
+  # SSH from kslpower to hpcmgmt1, then from hpcmgmt1 to the target node.
+  # ProxyJump (-J) makes this a single ssh command with a PTY: SSH connects
+  # to hpcmgmt1 first, then tunnels a second SSH to the compute node.
   # StrictHostKeyChecking=accept-new auto-accepts the compute node's host key
   # on first connection (it's on a private network, only reachable via the
-  # jump host) but still rejects CHANGED keys for known hosts.  This is NOT
+  # OOB host) but still rejects CHANGED keys for known hosts.  This is NOT
   # the same as StrictHostKeyChecking=no, which disables all verification.
   ssh_cmd <- sprintf(
     "ssh -tt -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new -J %s %s",
-    shQuote(jump_target), shQuote(node_target))
+    shQuote(oob_node), shQuote(slurm_name))
   # Create a tmux session running the SSH command directly (not via bash -c,
   # which caused quoting issues that killed the session immediately).
   res <- system2("tmux", c("new-session", "-d", "-s", session, "-x", "200", "-y", "50",

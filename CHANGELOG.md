@@ -27,10 +27,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **SSH terminal connection** — three bugs prevented the SSH terminal from
   working:
-  - No ProxyJump: `ssh head_node compute_node` ran `compute_node` as a command
-    on the head node instead of a second SSH hop. Fixed with `-J` (ProxyJump).
-  - No SSH username: cluster config's `ssh_username` (e.g. `mxa1026`) was not
-    included in the command. Now reads `ssh_user`/`ssh_username` from config.
+  - Wrong route: SSH terminal went through the Slurm head node via ProxyJump.
+    Corrected to go through `hpcmgmt1` (OOB host), matching the SSH collector
+    and SOL console topology: `kslpower → hpcmgmt1 → compute node`.
+  - No ProxyJump: the original command `ssh head_node compute_node` ran
+    `compute_node` as a command on the head node instead of a second SSH hop.
+    Fixed with `-J` (ProxyJump) through `hpcmgmt1`.
   - `bash -c` quoting: wrapping the SSH command in `bash -c '...'` caused shell
     quoting issues that killed the tmux session immediately. Fixed by passing
     the SSH command directly to `tmux new-session`.
