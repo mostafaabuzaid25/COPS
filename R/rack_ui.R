@@ -107,11 +107,18 @@ ksl_heat_colour <- function(fraction) {
 
 #' Slurm state colours. Text is always shown alongside (rule 15).
 KSL_SLURM_COLOURS <- c(
-  IDLE = "#27AE60", MIXED = "#16A085", "MIXED-" = "#2E86AB",
-  ALLOCATED = "#3498DB",
-  DRAIN = "#F1C40F", DRAINING = "#E67E22", DRAINED = "#D35400",
-  DOWN = "#E74C3C", FAIL = "#C0392B", FAILING = "#EC407A",
-  RESERVED = "#9B59B6", COMPLETING = "#5DADE2",
+  IDLE = "#27AE60",
+  MIXED = "#16A085",
+  "MIXED-" = "#3F51B5",
+  ALLOCATED = "#2980B9",
+  DRAIN = "#F1C40F",
+  DRAINING = "#E67E22",
+  DRAINED = "#5D4037",
+  DOWN = "#E74C3C",
+  FAIL = "#C0392B",
+  FAILING = "#EC407A",
+  RESERVED = "#9B59B6",
+  COMPLETING = "#00BCD4",
   UNKNOWN = "#7F8C8D"
 )
 
@@ -379,7 +386,10 @@ ksl_render_slot <- function(slot, nodes, mode, rack_name = "") {
       onclick = sprintf("Shiny.setInputValue('node_click', '%s', {priority:'event'});",
                         ksl_js_string(device_name)),
       div(class = "ksl-slot-name", device_name),
-      div(class = "ksl-slot-value", look$text),
+      div(class = "ksl-slot-value",
+          span(class = "ksl-slot-badge ksl-slot-state",
+               style = sprintf("color:%s;background:#1a1d24;border-color:%s;max-width:100%%;overflow:hidden;text-overflow:ellipsis;", look$colour, look$colour),
+               look$text)),
       if (nzchar(subtitle)) div(class = "ksl-slot-sub", subtitle) else NULL,
       cluster_badge
     )
