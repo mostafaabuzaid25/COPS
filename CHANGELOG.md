@@ -59,6 +59,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `R/rack_ui.R` slot body background is now `!important` so the hardware-type
   colour remains visible even when the `ksl-slot-nodata` hatching class is
   applied (e.g. `ondemand01` as a head node without live Slurm data).
+- `app.R` rack type legend now includes `SMP`.
 
 ### Slurm drain state (2026-08-20)
 
