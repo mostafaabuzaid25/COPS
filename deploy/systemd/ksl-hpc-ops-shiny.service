@@ -12,7 +12,10 @@ Environment=KSL_RACKS=/opt/ksl-hpc-ops/config/racks.csv
 Environment=KSL_BMC_CREDS=/etc/ksl-hpc/bmc_creds.json
 Environment=KSL_APP_PASSWORD_FILE=/etc/ksl-hpc/auth.json
 # R is installed via EPEL / RHEL AppStream on hpcmgmt1 (RHEL 8.10).
-ExecStart=/usr/bin/R -e 'shiny::runApp("/opt/ksl-hpc-ops", host="0.0.0.0", port=3838)'
+# COPS binds to loopback ONLY.  Browser access goes through the kslpower
+# frontend (http://kslpower.utech.case.edu:3838/) over the reverse SSH tunnel
+# established by ksl-hpc-ops-tunnel.service.  Never bind 0.0.0.0 here.
+ExecStart=/usr/bin/R -e 'shiny::runApp("/opt/ksl-hpc-ops", host="127.0.0.1", port=3838)'
 Restart=on-failure
 RestartSec=5
 

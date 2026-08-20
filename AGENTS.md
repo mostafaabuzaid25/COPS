@@ -7,10 +7,31 @@ changing collectors or adding UI.
 
 | Host | Role | Notes |
 |---|---|---|
-| `hpcmgmt1` | Single application, collection, cache, IPMI, node-management, and orchestration host | RHEL 8.10. Has direct BMC subnet access, compute-node SSH access, and SSH to Slurm head nodes. Runs the Shiny app, all collectors, the merge engine, tmux/SOL consoles, and the cache. |
+| `kslpower` | COPS Frontend / Access Layer | Ubuntu. Browser-facing `kslpower.utech.case.edu:3838` (nginx) → `127.0.0.1:3837` → reverse SSH tunnel → hpcmgmt1. Runs NO collectors, NO infrastructure commands, is NOT a jump host. |
+| `hpcmgmt1` | COPS Application / Operations / Collection Layer | RHEL 8.10. Has direct BMC subnet access, compute-node SSH access, and SSH to Slurm head nodes. Runs the Shiny app (loopback only), all collectors, the merge engine, tmux/SOL consoles, and the cache. |
 | `markov01` | Slurm head node for MARKOV | SSH from hpcmgmt1 for sinfo/scontrol/squeue/sacct. |
 | `hpc11` | Slurm head node for MARKOV03 | SSH from hpcmgmt1 for sinfo/scontrol/squeue/sacct. |
 | `hpcmaster1` | Slurm head node for PIONEER | SSH from hpcmgmt1 for sinfo/scontrol/squeue/sacct. RHEL 8.10, Python **3.6.8**. Read-only scheduler commands are fine; file writes need explicit approval. |
+
+## Frontend / Access architecture — NON-NEGOTIABLE
+
+* `kslpower` is the COPS Frontend / Access Layer.  The official endpoint is
+  `http://kslpower.utech.case.edu:3838/`.
+* `hpcmgmt1` is the COPS Application / Operations / Collection Layer.
+* Shiny on hpcmgmt1 must bind ONLY to `127.0.0.1:3838`.  Never `0.0.0.0`,
+  never an hpcmgmt1 DNS name or routable address.
+* Browser traffic enters through kslpower:3838 (nginx) and reaches hpcmgmt1
+  through the managed reverse SSH tunnel (`ksl-hpc-ops-tunnel.service`).
+* The tunnel is initiated FROM hpcmgmt1 TOWARD kslpower
+  (`-R 127.0.0.1:3837:127.0.0.1:3838`).  kslpower's nginx proxies
+  `:3838 -> 127.0.0.1:3837`.
+* SSH trust direction is `hpcmgmt1 -> kslpower` only.  Do NOT restore
+  COPS-specific passwordless SSH from kslpower to hpcmgmt1 (removed 2026-08-20;
+  the tunnel key on kslpower carries `no-agent-forwarding,no-X11-forwarding`).
+* Do not move IPMI, pdsh, Slurm, cache, merge, tmux, or SOL operations to
+  kslpower.  Collection paths stay `hpcmgmt1 -> {BMCs, nodes, heads}`.
+* `kslpower.utech.cwru.edu` and `kslpower.utech.case.edu` resolve to the same
+  host; the tunnel unit uses the cwru name.
 
 ### Authoritative cluster map
 
@@ -135,7 +156,7 @@ cd /opt/ksl-hpc-ops && for f in R/*.R app.R; do Rscript -e "invisible(parse('$f'
 cd /opt/ksl-hpc-ops && Rscript tests/test-collection.R
 
 # Run frontend (hpcmgmt1)
-cd /opt/ksl-hpc-ops && R -e 'shiny::runApp(".", host="0.0.0.0", port=3838)'
+cd /opt/ksl-hpc-ops && R -e 'shiny::runApp(".", host="127.0.0.1", port=3838)'
 
 # Slurm head-node reachability check
 for h in markov01 hpc11 hpcmaster1; do ssh "$h" hostname; done

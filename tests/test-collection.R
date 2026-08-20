@@ -155,6 +155,56 @@ empty <- ksl_parse_probe_sections("Warning! banner only, no markers")
 expect_equal(empty$host, "", "probe without markers yields no host")
 expect_equal(ksl_parse_os_release(empty$os)$name, "unknown", "probe without markers yields unknown OS")
 
+# Kernel version is collected via the DETAIL section (uname -r) and must
+# surface as hardware$kernel for the UI.
+detail_hw <- ksl_parse_node_detail("sys_vendor=Dell Inc.\nproduct_name=PowerEdge R640\nkernel=4.18.0-553.el8_10.x86_64")
+expect_equal(detail_hw$kernel, "4.18.0-553.el8_10.x86_64", "kernel parsed from detail section")
+expect_equal(detail_hw$manufacturer, "Dell Inc.", "manufacturer parsed from detail section")
+
+# --- pdsh per-target grouping ------------------------------------------------
+# Remote stdout, remote stderr, and pdsh's own transport errors are all
+# prefixed differently; every form must group under the right target so one
+# node's failure text never contaminates another node's telemetry.
+grouped <- ksl_group_pdsh_lines(paste(
+  "node1: __KSL_HOST__",
+  "node1: node1",
+  "node2: Permission denied (publickey).",
+  "pdsh@hpcmgmt1: node2: ssh exited with exit code 255",
+  "pdsh@hpcmgmt1: node3: connect: No route to host",
+  sep = "\n"))
+expect_equal(grouped$node1, c("__KSL_HOST__", "node1"), "pdsh stdout grouped per target")
+expect_equal(grouped$node2, c("Permission denied (publickey).", "ssh exited with exit code 255"),
+             "pdsh error lines grouped under the failing target")
+expect_equal(grouped$node3, "connect: No route to host", "pdsh transport error grouped")
+expect_equal(ksl_classify_ssh_error(255L, paste(grouped$node2, collapse = "\n")),
+             "authentication_failed", "grouped error text classifies correctly")
+
+# One bad host among many: only the failed host lacks the marker; the batch
+# result still contains the good host's full telemetry.
+mixed <- ksl_group_pdsh_lines("good1: __KSL_HOST__\ngood1: compt900\nbad1: Connection timed out")
+expect(grepl("__KSL_HOST__", paste(mixed$good1, collapse = "\n"), fixed = TRUE),
+       "good host keeps markers when another host fails")
+expect(!grepl("__KSL_HOST__", paste(mixed$bad1, collapse = "\n"), fixed = TRUE),
+       "failed host has no markers and keeps its error text")
+
+# --- Slurm effective display state -------------------------------------------
+# The rack/node UI shows ONE effective state; precedence is DOWN/FAIL over
+# drain variants over RESERVED/PLANNED over base state.
+suppressMessages({
+  library(shiny)
+  source(file.path(repo, "R", "rack_ui.R"))
+})
+expect_equal(ksl_slurm_lookup("MIXED+DRAIN"), "DRAIN", "MIXED+DRAIN shows DRAIN")
+expect_equal(ksl_slurm_lookup("DOWN+DRAIN"), "DOWN", "DOWN wins over DRAIN")
+expect_equal(ksl_slurm_lookup("IDLE+DRAINED"), "DRAINED", "IDLE+DRAINED shows DRAINED")
+expect_equal(ksl_slurm_lookup("MIXED+RESERVED"), "RESERVED", "MIXED+RESERVED shows RESERVED")
+expect_equal(ksl_slurm_lookup("MIXED+PLANNED"), "MIXED-", "MIXED+PLANNED shows MIXED-")
+expect_equal(ksl_slurm_lookup("MIXED-"), "MIXED-", "MIXED- planned state is distinct")
+expect_equal(ksl_slurm_lookup("ALLOCATED"), "ALLOCATED", "simple state passes through")
+expect_equal(ksl_slurm_lookup(""), "UNKNOWN", "empty state maps to UNKNOWN")
+expect_equal(ksl_slurm_lookup("FAILING"), "FAILING", "FAILING is distinct from FAIL")
+expect(nzchar(ksl_slurm_color("DOWN+DRAIN")), "effective state colour resolves")
+
 # --- Collector fan-out tuning ----------------------------------------------
 # IPMI and SSH must be independently tunable, and unset/invalid values must
 # fall back to safe defaults rather than 1 or NA.

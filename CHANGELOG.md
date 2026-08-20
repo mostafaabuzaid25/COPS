@@ -10,6 +10,56 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Frontend / Access Architecture (2026-08-20)
+
+- Established `kslpower` as the official COPS Frontend / Access Layer and
+  `http://kslpower.utech.case.edu:3838/` as the official COPS endpoint.
+- Documented the three-layer architecture (kslpower frontend → hpcmgmt1
+  application/operations → managed infrastructure) in README, HANDOVER,
+  AGENTS, and `docs/architecture.md`.
+- Restricted the COPS Shiny listener on `hpcmgmt1` to `127.0.0.1:3838`
+  (was `0.0.0.0:3838`); verified with `ss -lntp`.
+- Removed direct COPS browser exposure on hpcmgmt1: the local nginx proxy on
+  port 80 was stopped and disabled (conf kept as
+  `/etc/nginx/conf.d/ksl-hpc-ops.conf.disabled`).
+- The reverse SSH tunnel remains initiated by `hpcmgmt1` toward `kslpower`
+  (`ksl-hpc-ops-tunnel.service`); the remote forward now binds
+  `127.0.0.1:3837` on kslpower (was `0.0.0.0:3837`), so the raw tunnel port
+  is no longer publicly reachable — only nginx `:3838` is.
+- Added `deploy/systemd/ksl-hpc-ops-tunnel.service` to the repository.
+- Removed the obsolete COPS passwordless `kslpower -> hpcmgmt1` SSH key from
+  hpcmgmt1's `authorized_keys` (verified key auth now denied; timestamped
+  backup kept). Trust direction is `hpcmgmt1 -> kslpower` only.
+- Restricted the tunnel key on kslpower with
+  `no-agent-forwarding,no-X11-forwarding`; verified the tunnel restarts and
+  the endpoint (HTTP 200) and WebSocket upgrade (101) still work end-to-end.
+- Kept IPMI, pdsh, Slurm, cache, merge, tmux, and SOL operations on
+  `hpcmgmt1`; kslpower runs no collectors and is not a jump host.
+
+### Collection hardening (2026-08-20)
+
+- **Kernel version collected**: the SSH probe now runs `uname -r` and the
+  merge surfaces it as `hardware$kernel` (the node drawer displayed a Kernel
+  field that previously had no collector).
+- **Optional tools guarded**: `nvidia-smi`, `systemctl`, and `ip` in the SSH
+  probe are wrapped in `command -v` checks so minimal images degrade
+  gracefully instead of emitting errors.
+- **Per-target pdsh grouping** (`ksl_group_pdsh_lines()`): remote stdout,
+  remote stderr, and pdsh transport errors (`pdsh@host: target: ...`) are all
+  folded into the correct target's record, so per-node failures keep their
+  error text for classification (authentication_failed, timeout,
+  unreachable) and one bad node never contaminates another's telemetry.
+- **Collector durations**: IPMI, SSH, and Slurm `done` state messages now
+  include elapsed seconds alongside success/failure counts.
+- **`exec_local()` fix**: `timeout` is no longer passed with `wait=FALSE`
+  (R's `system2` rejects that combination — "Timeout with background running
+  processes is not supported"), eliminating intermittent SOL/terminal errors.
+- **Tests expanded** (`tests/test-collection.R`): kernel parsing, pdsh
+  per-target grouping (including one-bad-host-among-many), grouped-error
+  classification, and Slurm effective display state precedence
+  (`MIXED+DRAIN`→`DRAIN`, `DOWN+DRAIN`→`DOWN`, `MIXED+PLANNED`→`MIXED-`,
+  `MIXED+RESERVED`→`RESERVED`).
+
 ### Added
 
 - **SVG infographics and graphical abstracts** — 7 dark-theme SVG diagrams in

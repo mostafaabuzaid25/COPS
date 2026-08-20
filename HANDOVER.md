@@ -5,29 +5,67 @@
 > verbal context from prior sessions. Read `/opt/ksl-hpc-ops/AGENTS.md` for
 > operational constraints before making changes.
 
-**Last updated:** 2026-08-19 (rev 4)
-**State:** Single-host architecture on hpcmgmt1 (RHEL 8.10) — migration complete
+**Last updated:** 2026-08-20 (rev 5)
+**State:** kslpower frontend + hpcmgmt1 application/operations — production
 
 ---
 
 ## 1. Project Overview
 
-A production-quality, global UECH/RCCI HPC operations dashboard for an
-out-of-band managed data center with multiple Slurm clusters.
+**COPS — Cluster Operations Platform & Services.**  A production-quality HPC
+operations dashboard for an out-of-band managed data center with multiple
+Slurm clusters.
+
+**Official user endpoint: `http://kslpower.utech.case.edu:3838/`**
 
 ### Architecture
 
 ```
-  hpcmgmt1 (Shiny frontend + collection + IPMI + cache, RHEL 8.10, R 4.3.3)
+Browser
+   |
+   v
+kslpower:3838                      <- Frontend / Access Layer (nginx)
+   |  proxies to 127.0.0.1:3837
+   |  (sshd reverse-forward)
+   |
+   |  reverse SSH tunnel, initiated BY hpcmgmt1
+   |  (ksl-hpc-ops-tunnel.service: -R 127.0.0.1:3837:127.0.0.1:3838)
+   v
+hpcmgmt1 127.0.0.1:3838            <- Application / Operations Layer
+  COPS Shiny (loopback ONLY, ksl-hpc-ops-shiny.service)
      |
      | reads cached node data from /etc/ksl-hpc-ops/collection/
      |
      +-- local ipmitool -I lanplus --> BMC
      |
-     +-- local pdsh / ssh --> target compute nodes
+     +-- local pdsh --> target compute nodes
      |
-     +-- R ssh package --> Slurm head nodes (markov01 / hpc11 / hpcmaster1)
-                                   +-- sinfo/scontrol/squeue/sacct
+     +-- SSH --> Slurm head nodes (markov01 / hpc11 / hpcmaster1)
+                       +-- sinfo/scontrol/squeue/sacct
+```
+
+**Ownership and trust:**
+
+| Item | Value |
+|---|---|
+| Shiny owner | `ksl-hpc-ops-shiny.service` on hpcmgmt1, binds `127.0.0.1:3838` only |
+| Tunnel owner | `ksl-hpc-ops-tunnel.service` on hpcmgmt1, `Restart=always` |
+| Tunnel direction | initiated by hpcmgmt1 toward kslpower (`root@kslpower.utech.cwru.edu`, same host as `.case.edu`) |
+| SSH trust | `hpcmgmt1 -> kslpower` only; the COPS `root@kslpower` key was REMOVED from hpcmgmt1's authorized_keys (2026-08-20) |
+| Tunnel key restrictions | `no-agent-forwarding,no-X11-forwarding` on kslpower's authorized_keys entry |
+| kslpower role | browser access only — NO collectors, NO infrastructure commands, NOT a jump host |
+| hpcmgmt1 direct exposure | NONE (nginx on hpcmgmt1 stopped/disabled; conf at `/etc/nginx/conf.d/ksl-hpc-ops.conf.disabled`) |
+
+**Frontend verification:**
+
+```bash
+# hpcmgmt1
+ss -lntp | grep ':3838'                    # 127.0.0.1:3838 only
+curl -I http://127.0.0.1:3838/             # 200
+systemctl status ksl-hpc-ops-shiny ksl-hpc-ops-refresh ksl-hpc-ops-tunnel
+
+# anywhere
+curl -I http://kslpower.utech.case.edu:3838/   # 200 (WebSocket upgrade -> 101)
 ```
 
 All collectors are independent (IPMI, SSH, Slurm).  Each writes to its own
@@ -138,28 +176,27 @@ BMC map: `/opt/ksl-hpc-ops/config/bmc_map.txt`
 | `/opt/ksl-hpc-ops/app.js` | Custom JavaScript. |
 | `/opt/ksl-hpc-ops/index.html` | HTML template. |
 
-### Backend (Python)
+### Collectors (R — the Python `/opt/ksl-hpc-api` tree is RETIRED)
+
+The collectors were migrated from the historical Python backend into R inside
+this repository.  `/opt/ksl-hpc-api` may still exist on disk but is no longer
+part of the production path; do not modify it or reference it in new work.
 
 | Path | Purpose |
 |---|---|
-| `/opt/ksl-hpc-api/agents/common/schema.py` | Shared `parse_sdr_output()` parser. 401 lines. |
-| `/opt/ksl-hpc-api/agents/ipmi/collect_all.py` | IPMI collector (OOB + in-band fallback). 903 lines. |
-| `/opt/ksl-hpc-api/agents/pdsh/collect_all.py` | PDSH collector (in-band ipmitool via pdsh). 781 lines. |
-| `/opt/ksl-hpc-api/agents/merge/merge_engine.py` | Merge engine — normalizes all collector outputs into snapshot. 720 lines. |
-| `/opt/ksl-hpc-api/agents/slurm/slurm_agent.py` | Slurm agent (deployment to hpcmaster1 pending approval). |
-| `/opt/ksl-hpc-api/app/collectors/pdsh.py` | PDSH collector app layer. |
-| `/opt/ksl-hpc-api/app/collectors/probes.py` | OS metric probes. |
-| `/opt/ksl-hpc-api/app/models/node.py` | Node model. |
-| `/opt/ksl-hpc-api/app/models/result.py` | `metric()` and `metric_value()` helpers. |
-| `/opt/ksl-hpc-api/bin/ksl-collect` | Main collection CLI. |
-| `/opt/ksl-hpc-api/tests/test_collectors.py` | Unit tests (86 tests, must stay green). |
+| `/opt/ksl-hpc-ops/R/collect.R` | IPMI/SSH/Slurm collectors, probe, parsers, merge engine. |
+| `/opt/ksl-hpc-ops/R/ssh.R` | `exec_local`, `exec_local_bash`, `exec_pdsh`, single-node SSH helpers. |
+| `/opt/ksl-hpc-ops/bin/ksl-collect` | Collector dispatcher (`--ipmi --ssh --slurm --all --force`). |
+| `/opt/ksl-hpc-ops/bin/ksl-refresh` | systemd-managed refresh loop (fast Slurm cycle + full sweep). |
+| `/opt/ksl-hpc-ops/tests/test-collection.R` | Collection regression tests (must stay green). |
 
-### Services
+### Services (hpcmgmt1)
 
 | Service | Status | Port |
 |---|---|---|
-| `ksl-shiny.service` | active | 3838 (HTTP) |
-| `ksl-refresh.service` | active | — (background collector) |
+| `ksl-hpc-ops-shiny.service` | active | `127.0.0.1:3838` (loopback ONLY) |
+| `ksl-hpc-ops-refresh.service` | active | — (background collector loop) |
+| `ksl-hpc-ops-tunnel.service` | active | reverse `-R 127.0.0.1:3837:127.0.0.1:3838` to kslpower |
 
 systemd unit files are in `deploy/systemd/` in the repo.
 
@@ -167,20 +204,23 @@ systemd unit files are in `deploy/systemd/` in the repo.
 
 | Path | Purpose |
 |---|---|
-| `/opt/ksl-hpc-ops/config/clusters.json` | Cluster definitions, IPMI config. |
+| `/etc/ksl-hpc/clusters/clusters.json` | **LIVE** cluster definitions, IPMI/SSH worker config (`KSL_CLUSTERS_CONFIG`). |
+| `/opt/ksl-hpc-ops/config/clusters.json` | Repo template only — editing it does not change runtime. |
 | `/opt/ksl-hpc-ops/config/bmc_map.txt` | Node → BMC IP mapping (legacy names). |
 | `/opt/ksl-hpc-ops/config/racks.csv` | Operator-supplied rack layout. |
-| `/opt/ksl-hpc-ops/config/racks.example.csv` | Example rack layout (dev only, never used in prod). |
+| `/etc/ksl-hpc/bmc_creds.json` | BMC credentials (root-only, 0600). |
+| `/etc/ksl-hpc/auth.json` | App password file (`KSL_APP_PASSWORD_FILE`). |
 
-### Cache
+### Cache (live collection tree)
 
 | Path | Purpose |
 |---|---|
-| `/var/cache/ksl-hpc-ops/snapshot.json` | Merged snapshot (read by Shiny). ~1.7 MB, 226 nodes. |
-| `/var/cache/ksl-hpc-ops/collection/` | Raw collector outputs. |
-| `/var/cache/ksl-hpc-ops/collection/ipmi_nodes.json` | Raw IPMI collector output. |
-| `/var/cache/ksl-hpc-ops/collection/slurm_nodes/` | Per-node Slurm data. |
-| `/var/cache/ksl-hpc-ops/shiny.log` | Shiny stdout log. |
+| `/etc/ksl-hpc-ops/collection/ipmi/` | Per-node IPMI records. |
+| `/etc/ksl-hpc-ops/collection/ssh/` | Per-node SSH/telemetry records. |
+| `/etc/ksl-hpc-ops/collection/slurm/<cluster>/` | Per-cluster Slurm records. |
+| `/etc/ksl-hpc-ops/collection/nodes/<hostname>.json` | Merged per-node records. |
+| `/etc/ksl-hpc-ops/collection/merged/all.json` | Combined snapshot read by Shiny. |
+| `/etc/ksl-hpc-ops/collection/state/{ipmi,ssh,slurm}.json` | Collector state/progress (counts, durations). |
 
 ---
 
@@ -248,27 +288,30 @@ Each node in `snapshot.json → data.nodes` has:
 ## 4. Commands
 
 ```bash
-# Tests (86, must stay green)
-cd /opt/ksl-hpc-api && python3 -m unittest discover -s tests -q
+# Collection regression tests (must stay green)
+cd /opt/ksl-hpc-ops && Rscript tests/test-collection.R
 
 # R syntax check before running the app
 cd /opt/ksl-hpc-ops && for f in R/*.R app.R; do Rscript -e "invisible(parse('$f'))"; done
 
-# Backend self-check (on hpcmaster1)
-ssh hpcmaster1 /opt/ksl-hpc-api/bin/ksl-collect health --pretty
+# One-shot collection
+/opt/ksl-hpc-ops/bin/ksl-collect --all --force
 
-# Run frontend (debug)
-cd /opt/ksl-hpc-ops && KSL_RACKS=/opt/ksl-hpc-api/config/racks.example.csv \
-  R -e 'shiny::runApp(".", host="0.0.0.0", port=3838)'
+# Run frontend (debug, loopback only)
+cd /opt/ksl-hpc-ops && R -e 'shiny::runApp(".", host="127.0.0.1", port=3838)'
 
-# Restart Shiny service
-systemctl restart ksl-shiny.service
+# Restart services
+systemctl restart ksl-hpc-ops-shiny ksl-hpc-ops-refresh ksl-hpc-ops-tunnel
 
-# Check Shiny logs
-journalctl -u ksl-shiny.service --no-pager -n 100
+# Check logs
+journalctl -u ksl-hpc-ops-shiny --no-pager -n 100
+journalctl -u ksl-hpc-ops-refresh --no-pager -n 50
+journalctl -u ksl-hpc-ops-tunnel --no-pager -n 20
 
-# Check for R errors specifically
-journalctl -u ksl-shiny.service --no-pager --since "1 hour ago" | grep -iE "error|warning|crash"
+# Frontend verification
+ss -lntp | grep ':3838'                        # 127.0.0.1:3838 only on hpcmgmt1
+curl -I http://127.0.0.1:3838/                 # 200 locally
+curl -I http://kslpower.utech.case.edu:3838/   # 200 through the frontend
 ```
 
 ---
@@ -282,159 +325,76 @@ interpreter, not only on hpcmgmt1's newer Python.
 
 ---
 
-## 6. Completed Work
+## 6. Completed Work (current state)
 
-### SDR migration (done)
-- Replaced OOB `sensor list` collection with `ipmitool sdr`.
-- Added shared `parse_sdr_output()` in `agents/common/schema.py`.
-- Removed SDR status/state from normalized sensor rows.
-- Skip unavailable/no-reading SDR rows.
-- Updated in-band PDSH parsing to use the shared SDR parser.
-- Updated xCAT-derived sensor records to omit hardcoded `"ok"` states.
+### Frontend / Access layer (2026-08-20)
+- `kslpower` is the official COPS frontend: `http://kslpower.utech.case.edu:3838/`.
+- Shiny on hpcmgmt1 binds `127.0.0.1:3838` only; hpcmgmt1 nginx exposure
+  removed (service stopped/disabled, conf renamed `.disabled`).
+- Reverse tunnel `ksl-hpc-ops-tunnel.service` initiated by hpcmgmt1
+  (`-R 127.0.0.1:3837:127.0.0.1:3838`), `Restart=always`, verified restart
+  recovery and WebSocket 101 end-to-end.
+- COPS `root@kslpower` key removed from hpcmgmt1 authorized_keys (backup
+  kept: `/root/.ssh/authorized_keys.bak-*`); verified key auth is now denied.
+- Tunnel key on kslpower restricted: `no-agent-forwarding,no-X11-forwarding`.
 
-### Frontend cleanup (done)
-- Removed Sensors tab State column.
-- Removed Sensors tab PSU Unit column.
-- Added inline unit formatting (`128 GB`, `450 W`, `25 °C`, `3,840 RPM`).
-- Converted displayed MB values to GB.
-- Preserved Slurm state and chassis power state separately.
-- Jobs table `State` column remains (it is Slurm job state, not sensor status).
+### Collection (R, all local on hpcmgmt1)
+- IPMI-first hard gate: power discovery for all configured BMCs before SSH;
+  `off` → `not_attempted_powered_off`, unknown/BMC failure →
+  `not_attempted_power_unknown`.
+- Single-pass SSH probe via native `pdsh` fanout: one session per powered-on
+  node returns reachability AND all telemetry sections
+  (`__KSL_HOST__/__KSL_OS__/__KSL_HW__/__KSL_FS__/__KSL_GPU__/__KSL_DETAIL__`).
+- Per-target pdsh grouping (`ksl_group_pdsh_lines`) keeps each node's error
+  text for classification (authentication_failed, timeout, unreachable, ...);
+  one failed node never fails the batch.
+- In-band fallback through the node's Slurm head when direct SSH fails.
+- Kernel version collected (`uname -r`) into `hardware$kernel`.
+- Optional tools guarded with `command -v` (nvidia-smi, systemctl, ip).
+- Slurm collected per cluster in parallel forked sessions; text parsing
+  (Slurm 25.05 has no JSON plugin).
+- Collector state files carry counts and durations for observability.
 
-### Rack text spacing (done)
-- Added `gap: 6px` to `.ksl-slot` in `www/styles.css` line 244.
-- Cluster tag is hidden in rack view via `.ksl-rack-grid .ksl-slot-cluster { display: none; }`.
-
-### Cluster colors and node type indicators (done)
-- Added `color` field to cluster config in `clusters.json`. Each cluster can
-  now have a user-configured hex color.
-- Added HTML5 color picker (`<input type="color">`) to both the Add Cluster
-  and Edit Cluster modals in `app.R`.
-- Cluster colors are saved/loaded via `ksl_save_clusters()` / `ksl_load_clusters()`.
-- `ksl_cluster_color()` in `R/rack_ui.R` reads user-configured colors from
-  `KSL_CLUSTERS_CFG` first, then falls back to the default palette
-  (`KSL_CLUSTER_COLOURS_DEFAULT`), then to a hash-based color.
-- Added `KSL_TYPE_COLOURS` palette and `ksl_type_color()` function for
-  node-type-based coloring (gpu=green, cpu=blue, headnode=gold, storage=purple,
-  network=steel, switch=steel, pdu=brown, infra=gray, unknown=dark gray).
-- **Rack slot coloring scheme (two independent signals):**
-  - **Left border (3px solid):** node TYPE color via `ksl_type_color()`.
-  - **Right border (4px solid):** CLUSTER color via `ksl_cluster_color()`.
-  - Background: mode colour (temperature/power/CPU/GPU/Slurm/health) unchanged.
-- Slurm tab and Nodes tab: Cluster column cell is highlighted with the
-  cluster's color as a left-border bar + subtle background tint via
-  `DT::formatStyle()`.
-- `config_reload()` dependency added to `rack_view`, `nodes_table`, and
-  `slurm_table` outputs so they refresh when cluster colors are edited.
-- Inventory edits trigger `layout_trigger()` which invalidates `view_data()`,
-  so rack view and tables re-render with updated cluster assignments.
-- Added type legend and cluster legend above the rack grid in `app.R`.
-- Added CSS for `.ksl-type-legend`, `.ksl-cluster-legend`, and
-  `.ksl-color-picker` in `www/styles.css`.
-- Config page cluster table shows a color swatch column.
-- Default colors: PIONEER=#2F6E8F (blue), MARKOV=#A5741B (amber).
-
-### IPMI via local lanplus on hpcmgmt1 (done)
-- `agents/ipmi/collect_all.py` `ipmitool_oob()` runs `ipmitool -I lanplus`
-  locally on hpcmgmt1, which has direct access to BMC subnets.
-- Password is passed via `IPMI_PASSWORD` env var + `ipmitool -E`, never `-P`
-  (which is visible in `ps`).
-- Added `_shell_quote()` helper for safe shell interpolation of credentials.
-- `collect_all()` reads BMC credentials from the configured root-only file
-  and passes them through `build_node_record()` to all `ipmitool_collect()`
-  calls (power, SDR, FRU, SEL).
-- In-band fallback remains available when `fallback_inband=True` in config.
-- "Test All Inventory" path fixed: `sdr type temperature` → `sdr` (full SDR)
-  with broader grep for temp/inlet/exhaust.
-- Frontend IPMI paths (power control, SOL console, test lanplus, test all)
-  run `ipmitool` locally on hpcmgmt1 with `-E` — no SSH hop needed.
-
-### Verification (done)
-- 86 Python tests pass.
-- R syntax checks pass for all R files.
-- Bash syntax checks pass.
-- Services active.
-- All 226 nodes in snapshot render successfully in `ksl_node_drawer()` when
-  tested in isolation with Rscript.
+### UI
+- Rack slots: body background = node hardware type colour; Slurm/health/power
+  state shown as a coloured badge (single effective state, e.g.
+  `MIXED+DRAIN` → `DRAIN`, `DOWN+DRAIN` → `DOWN`); cluster badge like PIONEER.
+- Global Slurm palette `KSL_SLURM_COLOURS` + `ksl_slurm_lookup()` /
+  `ksl_slurm_color()` used by rack and node UI.
 
 ---
 
-## 7. Known Bugs (ACTIVE — fix these)
+## 7. Known Bugs
 
-### Bug 1: Node click crashes Shiny (HIGH PRIORITY)
+### Bug 1: Node click crash (RESOLVED)
+The historical `writeImpl` crash on node click no longer occurs (no
+occurrences in journal; `NRestarts=0`).  Root causes were fixed in the node
+drawer/console rework (tab restore feedback loop, SOL/tmux tryCatch).
 
-**Symptom:** User reports "It crashes when I click on the nodes."
-**Journalctl shows:**
-```
-Warning: Error in writeImpl: Text to be written must be a length-one character vector
-```
-**Service behavior:** `ksl-shiny.service` restarts every ~5 minutes.
+### Bug 2: IPMI collection (RESOLVED)
+IPMI runs locally on hpcmgmt1 with `ipmitool -I lanplus` and `-E`; the old
+split topology is gone.
 
-**Investigation done:**
-- All 226 nodes in the current snapshot render successfully via
-  `ksl_node_drawer()` when tested in isolation with Rscript (all R files
-  sourced, `shinyterminal` loaded).
-- The snapshot data is well-formed: all OS/BMC metrics are properly wrapped
-  metric envelopes (dicts with `value`/`status`/`source`/`collected_at`).
-- The error is a Shiny `writeImpl` error, meaning an output rendering
-  function is returning a multi-element character vector instead of a
-  length-one string.
-
-**Likely causes to investigate:**
-1. A `renderUI`/`renderText` output in the node modal that produces a
-   multi-element character vector. Check `output$power_action_output`,
-   `output$maint_action_output`, `output$console_status`,
-   `output$confirm_action_ui` in `app.R`.
-2. `res$output` on app.R lines 1736 and 1753 — if `res$output` is a vector,
-   `div(..., res$output)` would produce the error.
-3. The `shinyterminal` package interaction with the modal — the terminal UI
-   might not initialize correctly inside a modalDialog.
-4. A reactive that fires when `current_node()` changes and produces a
-   multi-element vector.
-5. The `find_node_rack_slot()` or `ksl_resolve_node()` function might return
-   a vector in some edge case.
-
-**To debug:**
-- Add `tryCatch` around the `observeEvent(input$node_click, ...)` body in
-  `app.R` (line 951) to catch and log the actual error.
-- Check if the crash happens for all nodes or only specific ones.
-- Run the Shiny app in debug mode: `options(shiny.error = function() { traceback(2) })`.
-- Check if removing the Console tab from `ksl_node_drawer()` prevents the
-  crash (to isolate `shinyterminal` issues).
-
-### Bug 2: IPMI collection (RESOLVED — migrated to local lanplus on hpcmgmt1)
-
-**User's original request:** "Don't use in-band for all IPMI; use lanplus from
-the OOB node."
-
-**Resolution:**
-- IPMI commands (`ipmitool -I lanplus`) now run **locally** on `hpcmgmt1`,
-  which has direct access to BMC subnets. No SSH hop is needed.
-- The old split topology (kslpower app host → hpcmgmt1 OOB via SSH) has been
-  replaced by a single-host architecture where hpcmgmt1 is the app,
-  collection, cache, IPMI, and orchestration host.
-- Credentials must be passed via `IPMI_PASSWORD` env var + `ipmitool -E`,
-  never `-P` on the command line (visible in `ps`).
-- In-band fallback remains available but is not the primary path.
-- The `bmc.access` field correctly reflects `out_of_band` when OOB succeeds.
+### Bug 3: system2 timeout with wait=FALSE (RESOLVED 2026-08-20)
+`exec_local()` passed `timeout` even for background (`wait=FALSE`) launches,
+which R rejects ("Timeout with background running processes is not
+supported").  Timeout is now applied only when `wait=TRUE`.
 
 ---
 
 ## 8. Pending Tasks
 
-### Immediate (from user requests)
-
-1. **Fix node click crash** — See Bug 1 above.
-2. ~~**Switch IPMI to lanplus from OOB node**~~ — Resolved. IPMI now runs
-   locally on hpcmgmt1 with lanplus. The old split topology has been migrated
-   to the single-host architecture.
-
-### Explicitly pending from earlier work
-
-3. **Obtain approval before deploying `slurm_agent.py` to hpcmaster1.**
-4. **Clean up Test All Inventory** — may still use `sdr type temperature` and
-   insecure fallback password handling with `-P`. Should use secure
-   `IPMI_PASSWORD`/`-E` handling and SDR consistently.
-5. **Decide whether to commit changes** — no commit has been requested yet.
+1. **`sdle3103` is unreachable** (`No route to host` toward `sdlet3103`) —
+   real network/DNS issue, not a collector bug.  The record is correctly
+   classified `unreachable`.
+2. **Known-hosts pre-clean tradeoff** — the SSH sweep removes each target's
+   known_hosts entry before `accept-new` re-enrols it, so reimaged nodes never
+   need operator action.  On this private management network the residual
+   MITM window is accepted; revisit if node keys become centrally managed.
+3. **`/opt/ksl-hpc-api` (retired Python tree)** still exists on disk; remove
+   once nothing external references it.
+4. **hpcmaster1 write policy** unchanged: read-only scheduler commands only,
+   file writes need explicit approval.
 
 ---
 
