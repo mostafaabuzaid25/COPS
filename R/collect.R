@@ -166,8 +166,8 @@ KSL_FETCH_PROGRESS_MIN_INTERVAL <- 0.35
 
 ksl_fetch_progress_path <- function(name) {
   dir <- .ksl_fetch_progress$dir
-  if (is.null(dir) || !nzchar(dir)) dir <- file.path(getwd(), "config")
-  file.path(dir, name)
+  if (is.null(dir) || !nzchar(dir)) dir <- getwd()
+  file.path(dir, "config", name)
 }
 
 ksl_fetch_progress_init <- function(targets, dir = NULL, source = "all", phase = "pending") {
