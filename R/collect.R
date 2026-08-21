@@ -991,11 +991,7 @@ ksl_collect_ssh <- function(racks = NULL) {
     return(invisible(NULL))
   }
 
-  all_hosts <- vapply(seq_len(total), function(i) ksl_clean_scalar(servers$hostname[i]), "")
-  all_hosts <- all_hosts[nzchar(all_hosts)]
   ksl_fetch_progress_set_phase("SSH node validation", source = "ssh")
-  ksl_fetch_progress_update(nodes = all_hosts, state = "connecting",
-                            message = "Validating SSH reachability", force = TRUE)
 
   reachable_count <- 0
   skipped_count <- 0
