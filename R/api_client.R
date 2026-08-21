@@ -647,13 +647,20 @@ ksl_ipmi_power <- function(node, cmd) {
     "echo \"$out\"")
   script <- sprintf(script, creds_file, bmc_key, bmc_key, bmc_map, bmc_key, ipmi_cmd)
 
-  # Run ipmitool locally on hpcmgmt1.
-  raw <- system2("bash", c("-c", script),
+  # Run ipmitool locally on hpcmgmt1.  A temporary script avoids R's
+  # shQuote() mangling the multi-line bash/python string.
+  tf <- tempfile("ksl_ipmi_", fileext = ".sh")
+  writeLines(script, tf)
+  on.exit(unlink(tf), add = TRUE)
+  raw <- system2("bash", tf,
                  stdout = TRUE, stderr = TRUE, wait = TRUE, timeout = timeout)
   status <- attr(raw, "status")
-  list(ok = is.null(status) || identical(as.integer(status), 0L),
+  output <- paste(raw, collapse = "\n")
+  ok <- (is.null(status) || identical(as.integer(status), 0L)) &&
+        !grepl("error|fail|invalid|unable", output, ignore.case = TRUE)
+  list(ok = ok,
        command = paste("ipmitool power", cmd, node),
-       output = paste(raw, collapse = "\n"))
+       output = output)
 }
 
 # --- SOL console (Serial-over-LAN) -----------------------------------------
