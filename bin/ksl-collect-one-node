@@ -214,6 +214,20 @@ def main():
     raw_dir = os.path.join(KSL_COLLECTION_DIR, "raw")
     os.makedirs(raw_dir, exist_ok=True)
 
+    # Emit a started marker so the parent can move the node from pending to
+    # connecting in the live progress panel as soon as GNU Parallel schedules it.
+    started_path = os.path.join(raw_dir, "%s.started" % host)
+    fd, tmp = tempfile.mkstemp(dir=raw_dir, prefix=".%s.started." % host, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump({"hostname": host, "started_at": now_iso()}, f, separators=(",", ":"))
+        os.rename(tmp, started_path)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+
     rec = {
         "hostname": host,
         "collected_at": now_iso(),
