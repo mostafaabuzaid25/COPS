@@ -29,8 +29,12 @@ source("R/rack_config.R")
 source("R/rack_ui.R")
 source("R/rack_pdf.R")
 source("R/node_ui.R")
+source("R/topology_ui.R")
 source("R/ssh.R")
 source("R/collect.R")
+
+# Point the topology renderer at the bundle catalog.
+Sys.setenv(KSL_TOPOLOGY_CATALOG = "/opt/ksl-hpc-ops/cops_topology_shiny_bundle/config/topologies.json")
 
 # Polling cadence: Slurm data refreshes every 15s (near-live), IPMI every 180s.
 # The Shiny UI polls the cache file every 2s for instant updates.
@@ -48,6 +52,7 @@ ui <- fluidPage(
   title = "COPS — Cluster Operations Platform & Services",
   tags$head(
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("styles.css?v=", format(Sys.time(), "%s"))),
+    tags$link(rel = "stylesheet", type = "text/css", href = paste0("topology.css?v=", as.integer(file.info("www/topology.css")$mtime))),
     tags$meta(name = "viewport", content = "width=device-width, initial-scale=1"),
     tags$script(src = paste0("sol_terminal.js?v=", as.integer(file.info("www/sol_terminal.js")$mtime)))
   ),
