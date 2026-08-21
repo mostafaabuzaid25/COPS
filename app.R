@@ -129,6 +129,11 @@ ksl_main_app_ui <- function() {
         uiOutput("issues_view"))
     ),
 
+    tabPanel("Inventory",
+      div(style = "padding: 12px 14px;",
+        uiOutput("inventory_view"))
+    ),
+
     tabPanel("Config",
       div(style = "padding: 12px 14px;", uiOutput("config_view"))
     )
@@ -1646,10 +1651,14 @@ server <- function(input, output, session) {
     if (is.null(data) || length(data$nodes) == 0) return(NULL)
     selected <- input$slurm_cluster_filter
     if (is.null(selected)) selected <- "all"
+    cfg <- ksl_load_clusters()
+    allowed_display <- vapply(cfg$clusters, function(c) c$public_name, "")
     rows <- lapply(data$nodes, function(n) {
       cluster <- n$cluster
       # Compare against display name since dropdown values are display names
       cluster_disp <- ksl_cluster_display(cluster)
+      # Unsigned / no-cluster nodes are not shown in the Slurm tab.
+      if (!(cluster_disp %in% allowed_display)) return(NULL)
       if (!identical(selected, "all") &&
           !identical(cluster, selected) &&
           !identical(cluster_disp, selected)) return(NULL)
@@ -2474,7 +2483,7 @@ server <- function(input, output, session) {
     }
 
     tagList(
-      # --- Step 1: Inventory (single source of truth: racks.csv) ---
+      # --- Step 1: Out-of-Band IPMI ---
       ksl_section("Step 1: Out-of-Band IPMI",
         div(class = "ksl-muted",
             "ipmitool runs locally on hpcmgmt1 (direct BMC subnet access)"),
@@ -2496,14 +2505,36 @@ server <- function(input, output, session) {
         br(),
       ),
 
-      # --- Step 3: Clusters ---
-      ksl_section("Step 2: Inventory",
+      # --- Step 2: Clusters ---
+      ksl_section("Step 2: Clusters",
+        tags$table(class = "ksl-table",
+          tags$thead(tags$tr(
+            tags$th("Display Name"), tags$th("Cluster Name (polled)"),
+            tags$th("Head Node"), tags$th("Color"), tags$th("Actions"))),
+          tags$tbody(cluster_rows)
+        ),
+        br(),
+        div(class = "ksl-toolbar-left",
+          actionButton("cfg_add_cluster", "Add Cluster",
+                       class = "btn btn-sm btn-success"),
+          actionButton("cfg_initiate", "FETCH DATA",
+                       icon = icon("sync"), class = "btn btn-sm btn-primary")
+        ),
+        uiOutput("cfg_fetch_progress"),
+        uiOutput("cfg_cluster_form")
+      )
+    )
+  })
+
+  output$inventory_view <- renderUI({
+    tagList(
+      ksl_section("Inventory",
         div(class = "ksl-muted",
             "The inventory table below is the single source of truth for rack layout. ",
             "Edits overwrite the existing entry. Use Add to create a new row, ",
             "Edit to modify an existing row, or Bulk Edit to paste/replace all rows at once."),
         br(),
-        # Action buttons + pagination controls
+        # Action buttons + filters + pagination controls
         div(class = "ksl-toolbar-left",
           actionButton("cfg_inv_add", "Add Entry",
                        class = "btn btn-sm btn-success", icon = icon("plus")),
@@ -2511,6 +2542,13 @@ server <- function(input, output, session) {
                        class = "btn btn-sm btn-default", icon = icon("list")),
           actionButton("cfg_inv_refresh", "Refresh",
                        class = "btn btn-sm btn-default", icon = icon("sync")),
+          textInput("cfg_inv_search", "Search", value = "", width = "160px"),
+          selectInput("cfg_inv_record_status", "Records",
+                      choices = c("Complete records first" = "complete_first",
+                                  "Complete only" = "complete_only",
+                                  "Incomplete only" = "incomplete_only",
+                                  "All" = "all"),
+                      selected = "complete_first", width = "160px"),
           div(class = "ksl-inv-pager",
             actionButton("cfg_inv_prev", "", icon = icon("chevron-left"),
                          class = "btn btn-xs btn-default"),
@@ -2529,25 +2567,6 @@ server <- function(input, output, session) {
         # Inventory table (rendered from racks.csv)
         uiOutput("cfg_inventory_table"),
         uiOutput("cfg_inventory_result")
-      ),
-
-      # --- Step 2: Out-of-Band IPMI ---
-      ksl_section("Step 3: Clusters",
-        tags$table(class = "ksl-table",
-          tags$thead(tags$tr(
-            tags$th("Display Name"), tags$th("Cluster Name (polled)"),
-            tags$th("Head Node"), tags$th("Color"), tags$th("Actions"))),
-          tags$tbody(cluster_rows)
-        ),
-        br(),
-        div(class = "ksl-toolbar-left",
-          actionButton("cfg_add_cluster", "Add Cluster",
-                       class = "btn btn-sm btn-success"),
-          actionButton("cfg_initiate", "FETCH DATA",
-                       icon = icon("sync"), class = "btn btn-sm btn-primary")
-        ),
-        uiOutput("cfg_fetch_progress"),
-        uiOutput("cfg_cluster_form")
       )
     )
   })
@@ -3253,6 +3272,10 @@ server <- function(input, output, session) {
       }
       if (!nzchar(parsed$bmc_user[i])) parsed$bmc_user[i] <- bmc_user
 
+      complete <- nzchar(rack) && nzchar(ru) && nzchar(cluster) &&
+                  nzchar(parsed$type[i]) && nzchar(parsed$bmc_ip[i]) &&
+                  nzchar(parsed$bmc_user[i]) && nzchar(parsed$bmc_check[i])
+
       rows[[length(rows) + 1]] <- data.frame(
         hostname = hostname,
         rack = rack,
@@ -3265,6 +3288,7 @@ server <- function(input, output, session) {
         bmc_ip = parsed$bmc_ip[i],
         bmc_user = parsed$bmc_user[i],
         bmc_check = parsed$bmc_check[i],
+        complete = complete,
         stringsAsFactors = FALSE, check.names = FALSE)
     }
     if (length(rows) == 0) return(NULL)
@@ -3284,14 +3308,44 @@ server <- function(input, output, session) {
         "or 'Bulk Edit' to paste multiple rows at once."))
     }
 
-    # Pagination: slice the frame to the current page
+    # Filter and sort based on user controls.
+    display_idx <- seq_len(nrow(frame))
+
+    q <- tolower(input$cfg_inv_search)
+    if (!is.null(q) && nzchar(q)) {
+      keep <- vapply(seq_len(nrow(frame)), function(i) {
+        any(vapply(frame[i, , drop = FALSE], function(x) {
+          grepl(q, tolower(as.character(x)), fixed = TRUE)
+        }, logical(1)))
+      }, logical(1))
+      display_idx <- display_idx[keep[display_idx]]
+    }
+
+    status <- input$cfg_inv_record_status
+    if (identical(status, "complete_only")) {
+      display_idx <- display_idx[frame$complete[display_idx]]
+    } else if (identical(status, "incomplete_only")) {
+      display_idx <- display_idx[!frame$complete[display_idx]]
+    }
+
+    # Complete records first (default), then by hostname.
+    if (identical(status, "complete_first") || identical(status, "complete_only")) {
+      ord <- order(!frame$complete[display_idx], ksl_natural_key(frame$hostname[display_idx]))
+    } else {
+      ord <- order(ksl_natural_key(frame$hostname[display_idx]))
+    }
+    display_idx <- display_idx[ord]
+
+    # Pagination: slice the sorted/filtered index to the current page
     ps <- inv_page_size()
-    total_pages <- ceiling(nrow(frame) / ps)
+    n <- length(display_idx)
+    total_pages <- ceiling(n / ps)
     p <- min(inv_page(), total_pages)
     if (p < 1) p <- 1
     lo <- (p - 1) * ps + 1
-    hi <- min(p * ps, nrow(frame))
-    page_frame <- frame[lo:hi, , drop = FALSE]
+    hi <- min(p * ps, n)
+    page_idx <- display_idx[lo:hi]
+    page_frame <- frame[page_idx, , drop = FALSE]
 
     # Build table rows with Edit/Remove buttons for the current page only.
     # Button IDs use the GLOBAL row index (lo + i - 1) so the edit/remove
@@ -3303,7 +3357,7 @@ server <- function(input, output, session) {
     names(cluster_color_map) <- sapply(cfg$clusters, function(cl) cl$public_name)
 
     body_rows <- lapply(seq_len(nrow(page_frame)), function(i) {
-      global_i <- lo + i - 1
+      global_i <- page_idx[i]
       dev      <- ksl_or_dash(page_frame$hostname[i])
       rack     <- ksl_or_dash(page_frame$rack[i])
       ru       <- ksl_or_dash(page_frame$ru[i])
@@ -3603,15 +3657,40 @@ server <- function(input, output, session) {
     if (p < total_pages) inv_page(p + 1)
   })
 
+  # Reset to page 1 when search or record filter changes.
+  observeEvent(input$cfg_inv_search, { inv_page(1) }, ignoreNULL = TRUE, ignoreInit = TRUE)
+  observeEvent(input$cfg_inv_record_status, { inv_page(1) }, ignoreNULL = TRUE, ignoreInit = TRUE)
+
   # Page label (shows current page / total pages)
   output$cfg_inv_page_label <- renderUI({
     inv_table_trigger()
     frame <- inv_frame()
     if (is.null(frame)) return(span("0 / 0"))
-    total_pages <- ceiling(nrow(frame) / inv_page_size())
+    n <- nrow(frame)
+    idx <- seq_len(n)
+
+    q <- tolower(input$cfg_inv_search)
+    if (!is.null(q) && nzchar(q)) {
+      keep <- vapply(seq_len(n), function(i) {
+        any(vapply(frame[i, , drop = FALSE], function(x) {
+          grepl(q, tolower(as.character(x)), fixed = TRUE)
+        }, logical(1)))
+      }, logical(1))
+      idx <- idx[keep]
+    }
+
+    status <- input$cfg_inv_record_status
+    if (identical(status, "complete_only")) {
+      idx <- idx[frame$complete[idx]]
+    } else if (identical(status, "incomplete_only")) {
+      idx <- idx[!frame$complete[idx]]
+    }
+
+    total_pages <- ceiling(length(idx) / inv_page_size())
+    if (total_pages < 1) total_pages <- 1
     p <- min(inv_page(), total_pages)
     span(class = "ksl-inv-page-label", sprintf("Page %d / %d  (%d entries)",
-         p, total_pages, nrow(frame)))
+         p, total_pages, length(idx)))
   })
 
   # Save from Add/Edit modal (single row)
