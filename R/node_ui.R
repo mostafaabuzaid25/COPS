@@ -1365,6 +1365,7 @@ ksl_power_label <- function(node) {
   switch(state,
          "on"   = list(text = "POWER ON",  kind = "good"),
          "off"  = list(text = "POWER OFF", kind = "bad"),
+         "rebooting" = list(text = "REBOOTING", kind = "warn"),
          "bmc_unreachable" = list(text = "BMC UNREACHABLE", kind = "warn"),
          list(text = "POWER UNKNOWN", kind = "warn"))
 }

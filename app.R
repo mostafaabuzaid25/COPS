@@ -2030,6 +2030,15 @@ server <- function(input, output, session) {
     on.exit(power_running(FALSE))
     res <- ksl_ipmi_power(node, cmd)
     power_result(res)
+    # Optimistically update the drawer power state so the user sees the
+    # expected state immediately, before the next collection refresh.
+    if (res$ok) {
+      nd <- node_data()
+      if (!is.null(nd)) {
+        nd$bmc$power_state <- if (cmd == "reset") "rebooting" else cmd
+        node_data(nd)
+      }
+    }
   }
 
   do_maintain <- function(action) {
@@ -2055,6 +2064,15 @@ server <- function(input, output, session) {
     on.exit(maint_running(FALSE))
     res <- ksl_slurm_maintain(node, action, reason)
     maint_result(res)
+    # Optimistically update the Slurm state so the user sees the expected
+    # state immediately, before the next Slurm collection refresh.
+    if (res$ok) {
+      nd <- node_data()
+      if (!is.null(nd)) {
+        nd$slurm$state <- if (action == "drain") "draining" else "resuming"
+        node_data(nd)
+      }
+    }
   }
 
   # --- SOL console handlers -------------------------------------------------
@@ -2257,6 +2275,14 @@ server <- function(input, output, session) {
                      type = if (res$ok) "default" else "error", duration = 5)
     ksl_audit_log("power", target = node, reason = cmd, result = if (res$ok) "ok" else "failed",
                   actor = "user", session_id = session_id)
+    # Optimistically update the drawer for the same node.
+    if (res$ok && identical(node, current_node())) {
+      nd <- node_data()
+      if (!is.null(nd)) {
+        nd$bmc$power_state <- if (cmd == "reset") "rebooting" else cmd
+        node_data(nd)
+      }
+    }
   })
 
   observeEvent(input$console_popup_disconnect, {
