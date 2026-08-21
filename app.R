@@ -14,6 +14,7 @@
 
 library(shiny)
 library(jsonlite)
+library(echarts4r)
 
 options(error = function() {
   cat("\n--- SHINY ERROR ---\n")
@@ -1095,6 +1096,12 @@ server <- function(input, output, session) {
     nd <- node_data()
     if (is.null(node_name) || is.null(nd)) return(NULL)
     ksl_node_drawer(nd)
+  })
+
+  # ECharts topology for the node drawer Topology tab
+  output$node_topology_chart <- echarts4r::renderEcharts4r({
+    nd <- req(node_data())
+    ksl_build_echarts_topology(nd)
   })
 
   # Restore the active tab after the drawer renders.

@@ -5,33 +5,12 @@
 .ksl-topology-panel {
   background: #0d1117;
   color: #c9d1d9;
-  padding: 12px;
+  padding: 8px;
   border: 1px solid #30363d;
   border-radius: 8px;
+  min-height: 600px;
 }
 
-.ksl-topology svg {
-  display: block;
-  width: 100%;
+.ksl-topology-panel .echarts4r {
   border-radius: 6px;
-  background: #010409;
-}
-
-.ksl-topology text {
-  pointer-events: none;
-}
-
-.ksl-topo-chassis {
-  filter: drop-shadow(0 0 8px rgba(0, 0, 0, 0.7));
-}
-
-.ksl-topo-zone rect {
-  filter: drop-shadow(2px 2px 4px rgba(0, 0, 0, 0.4));
-}
-
-.ksl-topology-sensors {
-  margin-top: 16px;
-  padding: 12px;
-  border-top: 1px solid #30363d;
-  color: #c9d1d9;
 }
