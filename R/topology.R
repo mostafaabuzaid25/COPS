@@ -28,7 +28,8 @@ ksl_brand_color <- function(manufacturer, model = "") {
 }
 
 ksl_u_height <- function(model) {
-  m <- tolower(gsub("\\s+", "", model, perl = TRUE))
+  m <- tolower(gsub("\\s+", "", as.character(model), perl = TRUE))
+  if (length(m) == 0L || !nzchar(m)) return(1L)
   if (grepl("r430|r440|r450|r550|r630|r650|r660|r660xs|r6725|c4140", m)) return(1L)
   if (grepl("r730|r740|r760|r760xs|r760xa|r750|r7525|r740xd", m)) return(2L)
   if (grepl("xe9680|esc4000|dgxa100|dgx", m)) return(4L)
