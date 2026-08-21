@@ -1,5 +1,4 @@
 hostname,rack,ru,height,cluster,high_bw,low_bw,type,bmc_ip,bmc_user,bmc_check
-liu-for-fiber-panel,KH00,42,1,,liu-for-fiber-panel,liu-for-fiber-panel,CPU,,,-
 hpcc-kh00-s3048,KH00,41,1,,hpcc-kh00-s3048,hpcc-kh00-s3048,SWITCH,,,-
 pdu-kh00-u02,KH00,2,1,,pdu-kh00-u02,pdu-kh00-u02,PDU,,,-
 hpcc-kh01-s3048,KH01,42,1,,hpcc-kh01-s3048,hpcc-kh01-s3048,SWITCH,,,-
@@ -8,7 +7,6 @@ ibsw1,KH01,11,1,,ibsw1,ibsw1,SWITCH,,,-
 pdu-kh01-u10,KH01,10,1,,pdu-kh01-u10,pdu-kh01-u10,PDU,,,-
 pdu-kh01-u02,KH01,2,1,,pdu-kh01-u02,pdu-kh01-u02,PDU,,,-
 hpcc-leaf-kh02,KH02,41,1,,hpcc-leaf-kh02,hpcc-leaf-kh02,SWITCH,,,-
-pdu-kh02-u02,KH02,2,1,,pdu-kh02-u02,pdu-kh02-u02,PDU,,,-
 hpcc-kh03-s3048,KH03,42,1,,hpcc-kh03-s3048,hpcc-kh03-s3048,SWITCH,,,-
 hpcc-leaf-kh03,KH03,20,1,,hpcc-leaf-kh03,hpcc-leaf-kh03,SWITCH,,,-
 s3048-kh04-u39,KH04,39,1,,s3048-kh04-u39,s3048-kh04-u39,SWITCH,,,-
@@ -511,3 +509,5 @@ pdu-kh02-u10,KH02,10,2,unassigned,pdu-kh02-u10,pdu-kh02-u10,PDU,,,-
 aisc01,KH04,6,6,smaster2,aisct01,aisc01,GPU,192.168.183.14,admin,lanplus
 aiscii05,KH02,23,6,smaster2,aisciit05,aiscii05,GPU,192.168.182.17,root,lanplus
 pdu-kh00-u10,KH00,10,2,unassigned,pdu-kh00-u10,pdu-kh00-u10,PDU,,,-
+pdu-kh02-u02,KH02,2,2,unassigned,pdu-kh02-u02,pdu-kh02-u02,PDU,,,-
+liu_fiberpanel,KH00,42,1,unassigned,liu_fiberpanel,drac-liu_fiberpanel,SWITCH,,,-

@@ -68,3 +68,38 @@
 .ksl-topo-cpu-core {
   stroke-width: 0.5px;
 }
+
+.ksl-topology svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 6px;
+  background: #010409;
+}
+
+.ksl-topo-component {
+  cursor: pointer;
+  transition: transform 0.18s ease;
+  transform-origin: center;
+  transform-box: fill-box;
+}
+
+.ksl-topo-component:hover {
+  transform: scale(1.12);
+  filter: drop-shadow(0 0 8px rgba(88, 166, 255, 0.5));
+}
+
+.ksl-topo-component text {
+  pointer-events: none;
+}
+
+.ksl-topology-panel {
+  background: #0d1117;
+  color: #c9d1d9;
+  border: 1px solid #30363d;
+  border-radius: 12px;
+  padding: 12px;
+  height: 85vh;
+  min-height: 600px;
+  overflow: hidden;
+}
