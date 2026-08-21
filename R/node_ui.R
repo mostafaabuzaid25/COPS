@@ -1137,22 +1137,16 @@ ksl_tab_console <- function(node) {
       uiOutput("maint_action_output")
     ),
 
-    # --- Communication Console ---------------------------------------------
-    ksl_section("Communication Console",
+    # --- Graphical Console (noVNC iDRAC KVM) -------------------------------
+    ksl_section("Graphical Console",
       p(class = "ksl-muted",
-        "SOL provides a text BMC console for a powered-on node. Requires admin role."),
+        "iDRAC KVM via noVNC. Requires admin role. A VNC password prompt will appear."),
       div(class = "ksl-sol-actions",
-        actionButton("sol_open_window", "Open Console",
-                     class = "btn btn-sm btn-info"),
-        actionButton("sol_open_ssh", "Open SSH Terminal",
-                     class = "btn btn-sm btn-info"),
         if (nzchar(bmc_ip)) {
-          vnc_url <- paste0("vnc://", bmc_ip, ":5901")
-          tags$a(href = vnc_url, class = "btn btn-sm btn-info", role = "button",
-                 onclick = sprintf("window.open('%s','ksl-kvm','width=1024,height=768,resizable=yes,scrollbars=yes'); return false;", vnc_url),
-                 "Open KVM (VNC)")
-        } else NULL,
-        uiOutput("sol_console_ui")
+          actionButton("open_kvm", "Open KVM",
+                       class = "btn btn-sm btn-info")
+        } else p(class = "ksl-muted", "BMC IP not known"),
+        uiOutput("power_action_output")
       ),
       # --- Power control (now in the SOL console window) -------------------
       ksl_kv("Power State", ksl_pill(pw$text, pw$kind)),
@@ -1160,8 +1154,20 @@ ksl_tab_console <- function(node) {
         ksl_pill("DRAINED · POWER CONTROL ENABLED", "good")
         else ksl_pill("SCHEDULING ACTIVE · POWER CONTROL LOCKED", "bad")),
       p(class = "ksl-muted",
-        "Power ON / OFF / Reset buttons are inside the SOL console window. Approval is required before any command is executed."),
-      uiOutput("power_action_output")
+        "Power ON / OFF / Reset buttons are inside the SOL console window. Approval is required before any command is executed.")
+    ),
+
+    # --- Serial / Shell ----------------------------------------------------
+    ksl_section("Serial / Shell",
+      p(class = "ksl-muted",
+        "SOL serial console and SSH terminal. Requires admin role."),
+      div(class = "ksl-sol-actions",
+        actionButton("sol_open_window", "Open SOL",
+                     class = "btn btn-sm btn-info"),
+        actionButton("sol_open_ssh", "Open SSH Terminal",
+                     class = "btn btn-sm btn-info"),
+        uiOutput("sol_console_ui")
+      )
     )
   )
 }
