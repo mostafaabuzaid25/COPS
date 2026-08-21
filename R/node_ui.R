@@ -1147,22 +1147,13 @@ ksl_tab_console <- function(node) {
                      class = "btn btn-sm btn-info"),
         uiOutput("sol_console_ui")
       ),
-      # --- Power control (inline under Communication Console) --------------
+      # --- Power control (now in the SOL console window) -------------------
       ksl_kv("Power State", ksl_pill(pw$text, pw$kind)),
       ksl_kv("Safety interlock", if (allowed)
         ksl_pill("DRAINED · POWER CONTROL ENABLED", "good")
         else ksl_pill("SCHEDULING ACTIVE · POWER CONTROL LOCKED", "bad")),
-      if (allowed) {
-        tagList(
-          actionButton("power_on",   "Power ON",  class = "btn btn-success btn-sm"),
-          actionButton("power_off",  "Power OFF", class = "btn btn-danger btn-sm"),
-          actionButton("power_reset", "Reset",    class = "btn btn-warning btn-sm")
-        )
-      } else {
-        p(class = "ksl-error",
-          icon("exclamation-triangle"),
-          " Power ON / OFF / Reset are disabled. The node must be in a Slurm DRAIN state before IPMI power control is permitted.")
-      },
+      p(class = "ksl-muted",
+        "Power ON / OFF / Reset buttons are inside the SOL console window. Approval is required before any command is executed."),
       uiOutput("power_action_output")
     )
   )
