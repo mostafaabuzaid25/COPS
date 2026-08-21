@@ -530,8 +530,13 @@ ksl_collect_nodes <- function(racks = NULL) {
   close(con)
 
   ksl_fetch_progress_set_phase("Node collection (IPMI + SSH)", source = "all")
-  ksl_fetch_progress_update(nodes = targets, state = "queued",
-                            message = "Queued for collection", force = TRUE)
+  ksl_fetch_progress_update(nodes = targets, state = "pending",
+                            message = "Waiting for collector", force = TRUE)
+
+  # Make live progress updates more responsive during the fan-out.
+  old_fetch_interval <- KSL_FETCH_PROGRESS_MIN_INTERVAL
+  KSL_FETCH_PROGRESS_MIN_INTERVAL <<- 0.05
+  on.exit({ KSL_FETCH_PROGRESS_MIN_INTERVAL <<- old_fetch_interval }, add = TRUE)
 
   probe_b64 <- gsub("\n", "", jsonlite::base64_enc(charToRaw(KSL_SSH_PROBE)), fixed = TRUE)
   joblog <- tempfile("ksl-parallel-joblog-")
@@ -552,40 +557,80 @@ ksl_collect_nodes <- function(racks = NULL) {
 
   job <- parallel::mcparallel(exec_local_bash(script, env = env))
 
-  known <- character(0)
-  while (is.null(parallel::mccollect(job, wait = FALSE, timeout = 0))) {
+  json_known <- character(0)
+  started_known <- character(0)
+  while (is.null(suppressWarnings(parallel::mccollect(job, wait = FALSE, timeout = 0)))) {
     if (as.numeric(difftime(Sys.time(), t0, units = "secs")) > timeout_secs) {
       warning("ksl_collect_nodes: timeout waiting for parallel")
       break
     }
-    files <- list.files(raw_dir, pattern = "\\.json$", full.names = TRUE)
-    new <- setdiff(files, known)
-    if (length(new) > 0) {
-      for (f in new) {
-        res <- ksl_process_raw_node_file(f, profile_users)
-        ksl_fetch_progress_update(node = res$host, state = res$state, message = res$message)
+
+    started_files <- list.files(raw_dir, pattern = "\\.started$", full.names = TRUE)
+    started_new <- setdiff(started_files, started_known)
+    if (length(started_new) > 0) {
+      for (f in started_new) {
+        marker <- tryCatch(jsonlite::fromJSON(f, simplifyVector = FALSE), error = function(e) NULL)
+        if (!is.null(marker) && !is.null(marker$hostname)) {
+          ksl_fetch_progress_update(node = ksl_clean_scalar(marker$hostname),
+                                    state = "connecting",
+                                    message = "Collector started")
+        }
         file.remove(f)
-        known <- c(known, f)
+        started_known <- c(started_known, f)
       }
     }
-    Sys.sleep(0.2)
+
+    json_files <- list.files(raw_dir, pattern = "\\.json$", full.names = TRUE)
+    json_new <- setdiff(json_files, json_known)
+    if (length(json_new) > 0) {
+      for (f in json_new) {
+        res <- ksl_process_raw_node_file(f, profile_users)
+        ksl_fetch_progress_update(node = res$host, state = res$state,
+                                  message = res$message, force = TRUE)
+        file.remove(f)
+        json_known <- c(json_known, f)
+      }
+    }
+
+    Sys.sleep(0.05)
   }
 
-  files <- list.files(raw_dir, pattern = "\\.json$", full.names = TRUE)
-  new <- setdiff(files, known)
-  if (length(new) > 0) {
-    for (f in new) {
-      res <- ksl_process_raw_node_file(f, profile_users)
-      ksl_fetch_progress_update(node = res$host, state = res$state, message = res$message)
-      file.remove(f)
-      known <- c(known, f)
+  started_files <- list.files(raw_dir, pattern = "\\.started$", full.names = TRUE)
+  started_new <- setdiff(started_files, started_known)
+  for (f in started_new) {
+    marker <- tryCatch(jsonlite::fromJSON(f, simplifyVector = FALSE), error = function(e) NULL)
+    if (!is.null(marker) && !is.null(marker$hostname)) {
+      ksl_fetch_progress_update(node = ksl_clean_scalar(marker$hostname),
+                                state = "connecting",
+                                message = "Collector started")
     }
+    file.remove(f)
+    started_known <- c(started_known, f)
+  }
+
+  json_files <- list.files(raw_dir, pattern = "\\.json$", full.names = TRUE)
+  json_new <- setdiff(json_files, json_known)
+  for (f in json_new) {
+    res <- ksl_process_raw_node_file(f, profile_users)
+    ksl_fetch_progress_update(node = res$host, state = res$state,
+                              message = res$message, force = TRUE)
+    file.remove(f)
+    json_known <- c(json_known, f)
   }
 
   result <- suppressWarnings(parallel::mccollect(job, wait = TRUE, timeout = 30))
   if (!is.null(result) && is.list(result) && length(result) > 0 &&
       is.list(result[[1L]]) && !is.null(result[[1L]]$status) && result[[1L]]$status != 0) {
     warning("ksl_collect_nodes: parallel command failed: ", ksl_or_dash(result[[1L]]$stderr))
+  }
+
+  terminal <- c("completed", "failed", "timeout", "unreachable")
+  for (h in targets) {
+    rec <- .ksl_fetch_progress$nodes[[h]]
+    if (is.null(rec) || !(rec$state %in% terminal)) {
+      ksl_fetch_progress_update(node = h, state = "failed",
+                                message = "Worker did not complete", force = TRUE)
+    }
   }
 
   ksl_write_source_state("ipmi", "done", current = total, total = total, nodes = total,
