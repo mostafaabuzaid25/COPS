@@ -7,8 +7,8 @@ Wants=network-online.target
 Type=simple
 User=root
 WorkingDirectory=/root
-ExecStartPre=/bin/sh -c 'mkdir -p /etc/ksl-hpc-ops && touch /etc/ksl-hpc-ops/kvm-tokens'
-ExecStart=/usr/bin/websockify --web /usr/share/novnc --token-plugin TokenFile --token-source /etc/ksl-hpc-ops/kvm-tokens 127.0.0.1:6080
+ExecStartPre=/bin/sh -c 'mkdir -p /etc/ksl-hpc-ops && touch /etc/ksl-hpc-ops/console-tokens'
+ExecStart=/usr/bin/websockify --web /usr/share/novnc --token-plugin TokenFile --token-source /etc/ksl-hpc-ops/console-tokens 127.0.0.1:6080
 Restart=always
 RestartSec=5
 
