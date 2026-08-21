@@ -2224,15 +2224,9 @@ server <- function(input, output, session) {
 
   # --- noVNC / iDRAC KVM ---------------------------------------------------
 
-  ksl_websockify_running <- function() {
-    out <- tryCatch(system2("pgrep", c("-f", "websockify.*--listen.*127.0.0.1:6080"),
-                             stdout = TRUE, stderr = FALSE),
-                    error = function(e) character(0))
-    length(out) > 0
-  }
-
   ksl_stop_websockify <- function() {
-    try(system2("pkill", c("-f", "websockify.*--listen.*127.0.0.1:6080"),
+    # [w]ebsockify prevents the pkill pattern from matching itself.
+    try(system2("pkill", c("-f", "[w]ebsockify --web /usr/share/novnc 127.0.0.1:6080"),
                 stdout = FALSE, stderr = FALSE, wait = TRUE),
         silent = TRUE)
   }
@@ -2254,16 +2248,16 @@ server <- function(input, output, session) {
     vnc_target <- paste0(bmc_ip, ":5901")
     ksl_stop_websockify()
     Sys.sleep(0.5)
-    cmd <- paste0("nohup /usr/bin/websockify --web /usr/share/novnc --listen 127.0.0.1:6080 ",
+    cmd <- paste0("nohup /usr/bin/websockify --web /usr/share/novnc 127.0.0.1:6080 ",
                   vnc_target,
                   " > /var/log/ksl-hpc-ops/websockify.log 2>&1 & disown")
     system2("bash", c("-c", cmd), wait = FALSE)
     # Build the COPS-controlled noVNC URL.
     host <- "kslpower.utech.case.edu"
-    url <- paste0("https://", host, ":3838/kvm/vnc.html",
+    url <- paste0("http://", host, ":3838/kvm/vnc.html",
                   "?host=", host,
                   "&port=3838",
-                  "&encrypt=1",
+                  "&encrypt=0",
                   "&path=kvm%2Fwebsockify",
                   "&autoconnect=1",
                   "&resize=scale",
