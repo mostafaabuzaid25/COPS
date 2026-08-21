@@ -423,6 +423,7 @@ ksl_process_raw_node_file <- function(path, profile_users = NULL) {
     ssh_rec$hardware <- ksl_parse_ssh_hardware(sections$hw)
     ssh_rec$filesystems <- ksl_parse_filesystems(sections$fs)
     ssh_rec$gpu <- ksl_parse_nvidia_smi(sections$gpu)
+    ssh_rec$inventory <- ksl_parse_ssh_inventory(sections$inventory)
     ssh_rec$node_telemetry <- list(status = 0L, raw = sections$detail)
     ssh_rec$state <- "collected"
   } else if (ssh_status == 0L) {
@@ -1205,6 +1206,15 @@ KSL_SSH_PROBE <- paste(
   'printf "__KSL_HW__\\n"; nproc 2>/dev/null; printf "%s\\n" "---"; free -m 2>/dev/null; printf "%s\\n" "---"; cat /proc/loadavg 2>/dev/null',
   'printf "__KSL_FS__\\n"; df -h -x tmpfs -x devtmpfs 2>/dev/null | head -20',
   'printf "__KSL_GPU__\\n"; command -v nvidia-smi >/dev/null 2>&1 && { nvidia-smi 2>/dev/null | grep -m1 Driver.Version; nvidia-smi --query-gpu=index,name,uuid,pci.bus_id,driver_version,temperature.gpu,utilization.gpu,utilization.memory,memory.total,memory.used,power.draw,power.limit,fan.speed,clocks.current.graphics,clocks.current.memory,pstate --format=csv,noheader,nounits 2>/dev/null; }',
+  'printf "__KSL_INVENTORY__\\n";',
+  'printf "___LSCPU___\\n"; command -v lscpu >/dev/null 2>&1 && lscpu 2>/dev/null;',
+  'printf "___DMIDECODE_CPU___\\n"; command -v dmidecode >/dev/null 2>&1 && dmidecode -t 4 2>/dev/null;',
+  'printf "___DMIDECODE_MEM___\\n"; command -v dmidecode >/dev/null 2>&1 && dmidecode -t 17 2>/dev/null;',
+  'printf "___DMIDECODE_SYSTEM___\\n"; command -v dmidecode >/dev/null 2>&1 && dmidecode -t 0 -t 1 -t 2 -t 3 2>/dev/null;',
+  'printf "___LSPCI___\\n"; command -v lspci >/dev/null 2>&1 && lspci -mm -nn 2>/dev/null;',
+  'printf "___LSBLK___\\n"; if command -v lsblk >/dev/null 2>&1; then lsblk -J 2>/dev/null || lsblk -o NAME,SIZE,TYPE,ROTA,MODEL,STATE 2>/dev/null; fi;',
+  'printf "___NET_ADDR___\\n"; if [ -d /sys/class/net ]; then (for i in /sys/class/net/*/address; do [ -f "$i" ] && printf "%s=%s\\n" "$(basename $(dirname $i))" "$(cat $i)"; done) 2>/dev/null; fi;',
+  'printf "___NET_LINK___\\n"; command -v ip >/dev/null 2>&1 && ip -brief link 2>/dev/null;',
   'printf "__KSL_DETAIL__\\n"; for f in sys_vendor product_name product_serial bios_version board_name board_serial; do printf "%s=" "$f"; cat /sys/class/dmi/id/$f 2>/dev/null; done',
   'printf "kernel="; uname -r 2>/dev/null',
   'printf "SERVICES\\n"; command -v systemctl >/dev/null 2>&1 && systemctl --failed --no-legend --plain 2>/dev/null | head -20',
@@ -1451,6 +1461,7 @@ ksl_collect_ssh <- function(racks = NULL) {
         rec$hardware <- ksl_parse_ssh_hardware(parts$hw)
         rec$filesystems <- ksl_parse_filesystems(parts$fs)
         rec$gpu <- ksl_parse_nvidia_smi(parts$gpu)
+        rec$inventory <- ksl_parse_ssh_inventory(parts$inventory)
         rec$node_telemetry <- list(status = probe_status, raw = parts$detail)
 
         rec$state <- "collected"
@@ -1504,7 +1515,7 @@ ksl_collect_ssh <- function(racks = NULL) {
 }
 
 ksl_parse_probe_sections <- function(txt) {
-  names <- c("host", "os", "hw", "fs", "gpu", "detail")
+  names <- c("host", "os", "hw", "fs", "gpu", "inventory", "detail")
   markers <- paste0("__KSL_", toupper(names), "__")
   out <- setNames(as.list(rep("", length(names))), names)
   for (i in seq_along(names)) {
@@ -1552,6 +1563,255 @@ ksl_parse_node_detail <- function(txt) {
        serial = field("product_serial"), bios_version = field("bios_version"),
        board = field("board_name"), board_serial = field("board_serial"),
        kernel = field("kernel"))
+}
+
+# Extract an inventory subsection between marker headers.
+ksl_inv_sub <- function(txt, start_marker, end_markers) {
+  s <- regexpr(start_marker, txt, fixed = TRUE)[1]
+  if (s < 0) return("")
+  from <- s + nchar(start_marker)
+  ends <- vapply(c(end_markers, "$"), function(m) {
+    if (m == "$") return(nchar(txt) + 1L)
+    p <- regexpr(m, substr(txt, from, nchar(txt)), fixed = TRUE)[1]
+    if (p < 0) return(nchar(txt) + 1L)
+    from + p - 1L
+  }, 0L)
+  to <- min(ends[ends >= from])
+  trimws(substr(txt, from, to))
+}
+
+ksl_inv_value <- function(lines, key, default = "") {
+  pat <- paste0("^\\s*\\Q", key, "\\E\\s*[:=]\\s*")
+  m <- grep(pat, lines, value = TRUE, perl = TRUE)
+  if (length(m) == 0) return(default)
+  sub(paste0("^\\s*\\Q", key, "\\E\\s*[:=]\\s*"), "", trimws(m[1]), perl = TRUE)
+}
+
+ksl_inv_mhz <- function(s) {
+  if (!nzchar(s)) return(NA_real_)
+  v <- suppressWarnings(as.numeric(gsub("[^0-9.]", "", s)))
+  if (length(v) == 0 || is.na(v)) NA_real_ else v
+}
+
+ksl_inv_mb <- function(s) {
+  if (!nzchar(s) || grepl("No Module|Not Installed|none", s, ignore.case = TRUE)) return(NA_real_)
+  # Strip commas, take first number, assume MB unless it contains GB.
+  n <- suppressWarnings(as.numeric(gsub("[^0-9.]", "", s)))
+  if (length(n) == 0 || is.na(n)) return(NA_real_)
+  if (grepl("gb", s, ignore.case = TRUE)) n <- n * 1024
+  as.integer(n)
+}
+
+ksl_parse_ssh_inventory <- function(txt) {
+  if (!nzchar(txt)) {
+    return(list(system = list(), processors = list(), memory = list(),
+                pcie = list(), drives = list(), nics = list(), source = "ssh"))
+  }
+
+  next_markers <- c("___LSCPU___", "___DMIDECODE_CPU___", "___DMIDECODE_MEM___",
+                    "___DMIDECODE_SYSTEM___", "___LSPCI___", "___LSBLK___",
+                    "___NET_ADDR___", "___NET_LINK___")
+
+  lscpu <- ksl_inv_sub(txt, "___LSCPU___", next_markers[next_markers != "___LSCPU___"])
+  dmi_cpu <- ksl_inv_sub(txt, "___DMIDECODE_CPU___", next_markers[next_markers != "___DMIDECODE_CPU___"])
+  dmi_mem <- ksl_inv_sub(txt, "___DMIDECODE_MEM___", next_markers[next_markers != "___DMIDECODE_MEM___"])
+  dmi_sys <- ksl_inv_sub(txt, "___DMIDECODE_SYSTEM___", next_markers[next_markers != "___DMIDECODE_SYSTEM___"])
+  lspci <- ksl_inv_sub(txt, "___LSPCI___", next_markers[next_markers != "___LSPCI___"])
+  lsblk <- ksl_inv_sub(txt, "___LSBLK___", next_markers[next_markers != "___LSBLK___"])
+  net_addr <- ksl_inv_sub(txt, "___NET_ADDR___", c("___NET_LINK___", "$"))
+  net_link <- ksl_inv_sub(txt, "___NET_LINK___", "$")
+
+  # --- system (DMI types 0-3) ---
+  system <- list()
+  if (nzchar(dmi_sys)) {
+    sys_blocks <- strsplit(dmi_sys, "(?m)^Handle", perl = TRUE)[[1]]
+    for (b in sys_blocks) {
+      if (!nzchar(trimws(b))) next
+      b_lines <- strsplit(b, "\n")[[1]]
+      b_lines <- trimws(b_lines)
+      hdr <- paste(b_lines, collapse = " ")
+      if (grepl("BIOS Information", hdr, ignore.case = TRUE)) {
+        system$bios_vendor <- ksl_inv_value(b_lines, "Vendor")
+        system$bios_version <- ksl_inv_value(b_lines, "Version")
+        system$bios_release_date <- ksl_inv_value(b_lines, "Release Date")
+      } else if (grepl("System Information", hdr, ignore.case = TRUE)) {
+        system$manufacturer <- ksl_inv_value(b_lines, "Manufacturer")
+        system$product_name <- ksl_inv_value(b_lines, "Product Name")
+        system$version <- ksl_inv_value(b_lines, "Version")
+        system$serial <- ksl_inv_value(b_lines, "Serial Number")
+        system$uuid <- ksl_inv_value(b_lines, "UUID")
+        system$sku <- ksl_inv_value(b_lines, "SKU Number")
+        system$family <- ksl_inv_value(b_lines, "Family")
+      } else if (grepl("Base Board Information", hdr, ignore.case = TRUE)) {
+        system$baseboard_manufacturer <- ksl_inv_value(b_lines, "Manufacturer")
+        system$baseboard_product <- ksl_inv_value(b_lines, "Product Name")
+        system$baseboard_serial <- ksl_inv_value(b_lines, "Serial Number")
+      } else if (grepl("Chassis Information", hdr, ignore.case = TRUE)) {
+        system$chassis_manufacturer <- ksl_inv_value(b_lines, "Manufacturer")
+        system$chassis_type <- ksl_inv_value(b_lines, "Type")
+        system$chassis_serial <- ksl_inv_value(b_lines, "Serial Number")
+      }
+    }
+  }
+
+  # --- processors (DMI type 4) ---
+  processors <- list()
+  if (nzchar(dmi_cpu)) {
+    blocks <- strsplit(dmi_cpu, "(?m)^Handle", perl = TRUE)[[1]]
+    for (b in blocks) {
+      lines <- strsplit(b, "\n")[[1]]
+      lines <- trimws(lines)
+      if (length(lines) < 2) next
+      socket <- ksl_inv_value(lines, "Socket Designation")
+      if (!nzchar(socket)) next
+      status <- ksl_inv_value(lines, "Status")
+      if (grepl("Unpopulated|Disabled|Not", status, ignore.case = TRUE)) next
+      processors[[length(processors) + 1L]] <- list(
+        socket = socket,
+        manufacturer = ksl_inv_value(lines, "Manufacturer"),
+        model = ksl_inv_value(lines, "Version"),
+        family = ksl_inv_value(lines, "Family"),
+        physical_cores = suppressWarnings(as.integer(ksl_inv_value(lines, "Core Count"))),
+        threads = suppressWarnings(as.integer(ksl_inv_value(lines, "Thread Count"))),
+        max_mhz = ksl_inv_mhz(ksl_inv_value(lines, "Max Speed")),
+        current_mhz = ksl_inv_mhz(ksl_inv_value(lines, "Current Speed"))
+      )
+    }
+  }
+  # Fallback to lscpu summary if DMI CPU is empty.
+  if (length(processors) == 0 && nzchar(lscpu)) {
+    lsc <- strsplit(lscpu, "\n")[[1]]
+    mdl <- ksl_inv_value(lsc, "Model name")
+    cores <- suppressWarnings(as.integer(ksl_inv_value(lsc, "CPU(s)")))
+    if (is.na(cores)) cores <- suppressWarnings(as.integer(ksl_inv_value(lsc, "Core(s) per socket"))) *
+      suppressWarnings(as.integer(ksl_inv_value(lsc, "Socket(s)")))
+    sockets <- suppressWarnings(as.integer(ksl_inv_value(lsc, "Socket(s)")))
+    if (is.na(sockets)) sockets <- 1L
+    threads <- suppressWarnings(as.integer(ksl_inv_value(lsc, "Thread(s) per core")))
+    if (is.na(threads)) threads <- 1L
+    speed <- ksl_inv_mhz(ksl_inv_value(lsc, "CPU MHz"))
+    processors[[1L]] <- list(socket = "CPU0", manufacturer = "",
+                             model = mdl, family = "",
+                             physical_cores = if (is.na(cores)) 1L else cores,
+                             threads = if (is.na(threads)) 1L else threads,
+                             max_mhz = speed, current_mhz = speed)
+  }
+
+  # --- memory (DMI type 17) ---
+  memory <- list()
+  if (nzchar(dmi_mem)) {
+    blocks <- strsplit(dmi_mem, "(?m)^Handle", perl = TRUE)[[1]]
+    for (b in blocks) {
+      lines <- strsplit(b, "\n")[[1]]
+      lines <- trimws(lines)
+      if (length(lines) < 2) next
+      size <- ksl_inv_value(lines, "Size")
+      populated <- nzchar(size) && !grepl("No Module|Not Installed|none", size, ignore.case = TRUE)
+      memory[[length(memory) + 1L]] <- list(
+        locator = ksl_inv_value(lines, "Locator"),
+        bank = ksl_inv_value(lines, "Bank Locator"),
+        manufacturer = ksl_inv_value(lines, "Manufacturer"),
+        part_number = ksl_inv_value(lines, "Part Number"),
+        size = ksl_inv_mb(size),
+        speed = ksl_inv_mhz(ksl_inv_value(lines, "Speed")),
+        type = ksl_inv_value(lines, "Type"),
+        populated = populated
+      )
+    }
+  }
+
+  # --- PCIe ---
+  pcie <- list()
+  if (nzchar(lspci)) {
+    tryCatch({
+      df <- read.csv(text = lspci, header = FALSE, stringsAsFactors = FALSE,
+                     quote = '"', comment.char = "", strip.white = TRUE)
+      for (i in seq_len(nrow(df))) {
+        row <- as.list(df[i, ])
+        names(row) <- NULL
+        if (nzchar(as.character(row[[1]]))) {
+          pcie[[length(pcie) + 1L]] <- list(
+            pci_address = as.character(row[[1]]),
+            class = as.character(row[[2]]),
+            vendor = as.character(row[[3]]),
+            device = as.character(row[[4]]),
+            slot = as.character(if (length(row) >= 5) row[[5]] else "")
+          )
+        }
+      }
+    }, error = function(e) NULL)
+  }
+
+  # --- drives ---
+  drives <- list()
+  if (nzchar(lsblk)) {
+    if (grepl("^\\s*\\{", lsblk)) {
+      tryCatch({
+        j <- jsonlite::fromJSON(lsblk, simplifyDataFrame = FALSE)
+        devs <- if (!is.null(j$blockdevices)) j$blockdevices else list()
+        for (d in devs) {
+          sz <- if (!is.null(d$size)) as.character(d$size) else ""
+          drives[[length(drives) + 1L]] <- list(
+            name = as.character(if (!is.null(d$name)) d$name else ""),
+            size = sz,
+            model = as.character(if (!is.null(d$model)) d$model else ""),
+            type = as.character(if (!is.null(d$type)) d$type else "disk"),
+            state = as.character(if (!is.null(d$state)) d$state else "")
+          )
+        }
+      }, error = function(e) NULL)
+    } else {
+      lns <- trimws(strsplit(lsblk, "\n")[[1]])
+      lns <- lns[nzchar(lns)]
+      # skip header
+      if (length(lns) > 0 && grepl("^NAME", lns[1])) lns <- lns[-1]
+      for (l in lns) {
+        f <- strsplit(l, "[[:space:]]+", perl = TRUE)[[1]]
+        if (length(f) >= 6) {
+          drives[[length(drives) + 1L]] <- list(name = f[1], size = f[2],
+                                                type = f[4], model = f[5],
+                                                state = f[6])
+        } else if (length(f) >= 2) {
+          drives[[length(drives) + 1L]] <- list(name = f[1], size = f[2],
+                                                type = if (length(f) >= 4) f[4] else "disk",
+                                                model = if (length(f) >= 5) f[5] else "",
+                                                state = if (length(f) >= 6) f[6] else "")
+        }
+      }
+    }
+  }
+
+  # --- NICs ---
+  nics <- list()
+  if (nzchar(net_addr)) {
+    for (l in trimws(strsplit(net_addr, "\n")[[1]])) {
+      m <- regmatches(l, regexec("^([^=]+)=(.+)$", l))[[1]]
+      if (length(m) == 3 && nzchar(m[2])) {
+        nics[[length(nics) + 1L]] <- list(name = m[2], mac = trimws(m[3]),
+                                          speed = NA_real_, vendor = "", model = "")
+      }
+    }
+  }
+  if (nzchar(net_link)) {
+    for (l in trimws(strsplit(net_link, "\n")[[1]])) {
+      f <- strsplit(l, "[[:space:]]+")[[1]]
+      if (length(f) < 2) next
+      nm <- f[1]
+      st <- f[2]
+      mac <- if (length(f) >= 4) f[4] else ""
+      existing <- vapply(nics, function(n) n$name, character(1))
+      idx <- match(nm, existing)
+      if (!is.na(idx)) {
+        nics[[idx]]$state <- st
+      } else {
+        nics[[length(nics) + 1L]] <- list(name = nm, mac = mac,
+                                          speed = NA_real_, vendor = "", model = "", state = st)
+      }
+    }
+  }
+
+  list(system = system, processors = processors, memory = memory,
+       pcie = pcie, drives = drives, nics = nics, source = "ssh")
 }
 
 ksl_parse_filesystems <- function(txt) {
@@ -2073,6 +2333,10 @@ ksl_merge_collection <- function() {
         for (field in names(detail_hw)) if (nzchar(detail_hw[[field]])) merged$hardware[[field]] <- detail_hw[[field]]
       }
       if (!is.null(ssh$gpu) && isTRUE(ssh$gpu$present)) merged$gpu <- ssh$gpu
+      if (!is.null(ssh$inventory) && length(ssh$inventory) > 0) {
+        inv <- c(ssh$inventory, list(source = "ssh"))
+        merged$inventory <- inv
+      }
       if (!is.null(ssh$node_telemetry)) merged$node_telemetry <- ssh$node_telemetry
     }
 
@@ -2114,7 +2378,8 @@ ksl_merge_collection <- function() {
     merged$ssh <- list(
       state = merged$sources$ssh$state,
       status = merged$ssh_status,
-      collected_at = merged$sources$ssh$collected_at
+      collected_at = merged$sources$ssh$collected_at,
+      inventory = if (is.null(merged$inventory)) list() else merged$inventory
     )
     # Rack colour needs to know about DRAIN/DRAINING/DRAINED flags, so the
     # displayed state includes those suffixes.  The base state is kept
