@@ -121,10 +121,11 @@ ksl_console_start_x_session <- function(session_id, term, term_args) {
 
   # Start the terminal on the virtual display. -hold keeps the window open
   # so the user can see an error if the shell or tmux command exits early.
-  # +maximized makes the terminal fill the 1280x800 Xvfb, and black/white
-  # matches a classic terminal look (MobaXterm style).
+  # The 140x53 9x15 geometry fills the 1280x800 Xvfb, and black/white matches
+  # a classic terminal look (MobaXterm style).
   system2("/usr/bin/xterm",
-          c("-hold", "+maximized", "-bg", "black", "-fg", "white", "-cr", "white",
+          c("-hold", "+sb", "-fn", "9x15", "-geometry", "140x53+0+0",
+            "-bg", "black", "-fg", "white", "-cr", "white",
             "-display", dpy, term_args),
           wait = FALSE,
           stdout = file.path(log_dir, "console-xterm.log"),
