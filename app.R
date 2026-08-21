@@ -3467,8 +3467,130 @@ server <- function(input, output, session) {
       tryCatch(jsonlite::fromJSON(path, simplifyVector = FALSE), error = function(e) NULL)
     })
 
+  # Poll per-node fetch progress summary
+  fetch_progress <- reactivePoll(300, session,
+    checkFunc = function() {
+      path <- file.path(getwd(), "config", "fetch_progress_summary.json")
+      if (file.exists(path)) as.integer(file.info(path)$mtime) else 0
+    },
+    valueFunc = function() {
+      path <- file.path(getwd(), "config", "fetch_progress_summary.json")
+      if (!file.exists(path)) return(NULL)
+      tryCatch(jsonlite::fromJSON(path, simplifyVector = FALSE), error = function(e) NULL)
+    })
+
+  ksl_fetch_progress_ui <- function(fp, log_lines) {
+    if (is.null(fp)) {
+      if (length(log_lines) == 0) return(NULL)
+      return(div(class = "ksl-fetch-done",
+                 div(class = "ksl-section-title", "Last Fetch Log"),
+                 tags$pre(paste(log_lines, collapse = "\n"), class = "ksl-log")))
+    }
+
+    icon_for <- function(s) {
+      if (identical(s, "pending")) return("○")
+      if (identical(s, "queued")) return("◌")
+      if (identical(s, "connecting") || identical(s, "collecting")) return("●")
+      if (identical(s, "completed")) return("✓")
+      if (identical(s, "failed")) return("✕")
+      if (identical(s, "timeout")) return("!")
+      if (identical(s, "unreachable")) return("!")
+      "●"
+    }
+    class_for <- function(s) {
+      if (identical(s, "pending")) return("ksl-state-pending")
+      if (identical(s, "queued")) return("ksl-state-queued")
+      if (identical(s, "connecting") || identical(s, "collecting")) return("ksl-state-active")
+      if (identical(s, "completed")) return("ksl-state-ok")
+      if (identical(s, "failed")) return("ksl-state-bad")
+      if (identical(s, "timeout") || identical(s, "unreachable")) return("ksl-state-warn")
+      "ksl-state-active"
+    }
+
+    total <- if (!is.null(fp$total) && length(fp$total) > 0) as.integer(fp$total[1]) else 1
+    finished <- if (!is.null(fp$finished) && length(fp$finished) > 0) as.integer(fp$finished[1]) else 0
+    counts <- if (!is.null(fp$counts)) fp$counts else list(completed = 0, failed = 0, timeout = 0, unreachable = 0)
+    completed <- if (!is.null(counts$completed)) as.integer(counts$completed) else 0
+    failed <- if (!is.null(counts$failed)) as.integer(counts$failed) else 0
+    timeout <- if (!is.null(counts$timeout)) as.integer(counts$timeout) else 0
+    unreachable <- if (!is.null(counts$unreachable)) as.integer(counts$unreachable) else 0
+    if (total < 1) total <- 1
+    if (finished < 0) finished <- 0
+    pct <- min(100, finished / total * 100)
+
+    state <- if (!is.null(fp$state)) as.character(fp$state) else "running"
+    phase <- ksl_or_dash(if (!is.null(fp$phase)) as.character(fp$phase) else "")
+    active <- as.character(unlist(if (!is.null(fp$active)) fp$active else list()))
+    active <- active[nzchar(active)]
+    latest <- if (!is.null(fp$latest)) fp$latest else list(node = "", state = "", message = "")
+    latest_node <- if (!is.null(latest$node)) as.character(latest$node) else ""
+    latest_state <- if (!is.null(latest$state)) as.character(latest$state) else ""
+    latest_msg <- if (!is.null(latest$message)) as.character(latest$message) else ""
+    events <- if (!is.null(fp$events)) fp$events else list()
+
+    title <- if (identical(state, "done")) "Collection Complete" else
+              if (identical(state, "failed")) "Collection Failed" else
+              if (identical(state, "waiting")) "Collection Waiting" else
+              "Collecting node data..."
+    bar_color <- if (identical(state, "done")) "#10b981" else
+                 if (identical(state, "failed")) "#ef4444" else "#3b82f6"
+    bar_text <- if (nzchar(latest_node)) paste(icon_for(latest_state), latest_node, "—", latest_msg) else phase
+
+    active_panel <- if (length(active) > 0) {
+      div(class = "ksl-fetch-activity",
+          div(class = "ksl-muted", "Active"),
+          div(class = "ksl-fetch-active-list", paste(active, collapse = ", ")))
+    } else NULL
+
+    latest_panel <- if (nzchar(latest_node) && !latest_state %in% c("pending", "queued", "connecting", "collecting")) {
+      div(class = "ksl-fetch-latest",
+          tags$span(class = class_for(latest_state), icon_for(latest_state)),
+          " ", latest_node, " ", latest_msg)
+    } else NULL
+
+    feed <- lapply(events, function(ev) {
+      s <- if (!is.null(ev$state)) as.character(ev$state) else ""
+      nm <- if (!is.null(ev$node)) as.character(ev$node) else ""
+      msg <- if (!is.null(ev$message)) as.character(ev$message) else ""
+      ts <- if (!is.null(ev$ts) && nzchar(ev$ts)) substr(as.character(ev$ts), 12, 19) else "--:--:--"
+      tags$div(class = "ksl-fetch-feed-row",
+               tags$span(class = "ksl-fetch-time", ts),
+               tags$span(class = class_for(s), icon_for(s)),
+               tags$span(class = "ksl-fetch-node", nm),
+               tags$span(class = "ksl-fetch-msg", msg))
+    })
+
+    div(class = "ksl-fetch-panel",
+        div(class = "ksl-section-title", title),
+        div(class = "ksl-muted", phase),
+        br(),
+        div(class = "ksl-fetch-summary",
+            sprintf("%d / %d nodes completed", finished, total),
+            tags$span(style = "margin-left: 1em; color: #94a3b8;", sprintf("%.1f%%", pct))),
+        div(class = "progress ksl-progress-animated", style = "height: 24px; background: #334155; border-radius: 4px;",
+            div(class = "progress-bar ksl-progress-bar-animated", role = "progressbar",
+                style = sprintf("width: %.1f%%; background: %s; height: 100%%; border-radius: 4px; color: #fff; line-height: 24px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-left: 8px;", pct, bar_color),
+                bar_text)),
+        br(),
+        active_panel,
+        latest_panel,
+        div(class = "ksl-fetch-stats",
+            tags$table(class = "ksl-table",
+                       tags$tbody(
+                         tags$tr(tags$td("Processed"), tags$td(sprintf("%d / %d", finished, total))),
+                         tags$tr(tags$td("Successful"), tags$td(completed)),
+                         tags$tr(tags$td("Failed"), tags$td(failed)),
+                         tags$tr(tags$td("Timeout"), tags$td(timeout)),
+                         tags$tr(tags$td("Unreachable"), tags$td(unreachable)),
+                         tags$tr(tags$td("Remaining"), tags$td(max(0, total - finished))))
+                       )),
+        div(class = "ksl-fetch-feed",
+            div(class = "ksl-section-title", "Live Activity"),
+            div(class = "ksl-fetch-feed-rows", feed)),
+        if (length(log_lines) > 0) tags$pre(paste(log_lines, collapse = "\n"), class = "ksl-log") else NULL)
+  }
+
   output$cfg_fetch_progress <- renderUI({
-    status <- fetch_status()
     log_path <- file.path(getwd(), "config", "fetch_status.log")
     log_lines <- if (file.exists(log_path)) {
       tryCatch({
@@ -3477,60 +3599,7 @@ server <- function(input, output, session) {
         if (n > 30) all[(n - 29):n] else all
       }, error = function(e) character(0))
     } else character(0)
-
-    if (is.null(status)) {
-      if (length(log_lines) == 0) return(NULL)
-      return(div(class = "ksl-fetch-done",
-        div(class = "ksl-section-title", "Last Fetch Log"),
-        tags$pre(paste(log_lines, collapse = "\n"), class = "ksl-log")))
-    }
-
-    total <- suppressWarnings(as.integer(status$total))
-    current <- suppressWarnings(as.integer(status$current))
-    nodes <- suppressWarnings(as.integer(status$nodes))
-    if (length(total) == 0 || is.na(total) || total < 1) total <- 1
-    if (length(current) == 0 || is.na(current) || current < 0) current <- 0
-    pct <- min(100, as.integer(current / total * 100))
-    latest <- if (length(log_lines)) log_lines[length(log_lines)] else ksl_or_dash(status$message)
-
-    if (identical(status$state, "done")) {
-      div(class = "ksl-fetch-done",
-        div(class = "ksl-section-title", "Fetch Complete"),
-        div(class = "ksl-muted",
-            sprintf("Updated %d inventory nodes across %d source%s at %s", nodes, total,
-                    if (total == 1) "" else "s", ksl_or_dash(status$updated_at))),
-        br(),
-        div(class = "progress", style = "height: 24px; background: #334155; border-radius: 4px;",
-          div(class = "progress-bar", role = "progressbar",
-              style = sprintf("width: %d%%; background: #10b981; height: 100%%; border-radius: 4px; color: #fff; line-height: 24px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-left: 8px;", pct),
-              latest)),
-        br(),
-        tags$pre(paste(log_lines, collapse = "\n"), class = "ksl-log"))
-    } else if (identical(status$state, "failed")) {
-      div(class = "ksl-fetch-done",
-        div(class = "ksl-section-title", "Fetch Failed"),
-        div(class = "ksl-banner ksl-banner-bad", ksl_or_dash(status$message)),
-        br(),
-        div(class = "progress", style = "height: 24px; background: #334155; border-radius: 4px;",
-          div(class = "progress-bar", role = "progressbar",
-              style = sprintf("width: %d%%; background: #ef4444; height: 100%%; border-radius: 4px; color: #fff; line-height: 24px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-left: 8px;", pct),
-              latest)),
-        br(),
-        tags$pre(paste(log_lines, collapse = "\n"), class = "ksl-log"))
-    } else {
-      div(class = "ksl-fetch-running",
-        div(class = "ksl-section-title",
-            if (identical(status$state, "waiting")) "Fetch Waiting" else "Fetch Running"),
-        div(class = "ksl-muted",
-            ksl_or_dash(status$message)),
-        br(),
-        div(class = "progress", style = "height: 24px; background: #334155; border-radius: 4px;",
-          div(class = "progress-bar", role = "progressbar",
-              style = sprintf("width: %d%%; background: #3b82f6; height: 100%%; border-radius: 4px; color: #fff; line-height: 24px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-left: 8px;", pct),
-              latest)),
-        br(),
-        tags$pre(paste(log_lines, collapse = "\n"), class = "ksl-log"))
-    }
+    ksl_fetch_progress_ui(fetch_progress(), log_lines)
   })
 
   # Page size selector

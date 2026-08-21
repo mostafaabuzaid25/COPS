@@ -82,6 +82,8 @@ force <- !"--no-force" %in% args
 racks <- ksl_read_inventory()
 servers <- ksl_inventory_servers(racks)
 server_count <- if (is.data.frame(servers)) nrow(servers) else 0
+targets <- if (is.data.frame(servers)) as.character(servers$hostname) else character(0)
+if (length(targets) > 0) ksl_fetch_progress_init(targets, dir = base, source = "all", phase = "Starting")
 clusters <- ksl_load_clusters()
 if (is.null(clusters$clusters) || length(clusters$clusters) == 0)
   clusters <- ksl_slurm_clusters_from_cache()
@@ -191,9 +193,11 @@ if (success) {
   write_log("FETCH DATA finished")
   write_status("done", completed, length(sources), updated_nodes,
                sprintf("Updated %d nodes", updated_nodes))
+  ksl_fetch_progress_done("done", sprintf("FETCH DATA complete — %d nodes updated", updated_nodes))
 } else {
   write_log("FETCH DATA failed:", last_error)
   write_status("failed", completed, length(sources), server_count, last_error)
+  ksl_fetch_progress_done("failed", last_error)
   unlink(fetch_lock, recursive = TRUE)
   quit(status = 1)
 }
