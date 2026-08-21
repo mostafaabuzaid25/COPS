@@ -1,4 +1,5 @@
 hostname,rack,ru,height,cluster,high_bw,low_bw,type,bmc_ip,bmc_user,bmc_check
+aisc01,KH04,6,4,smaster2,aisct01,aisc01,GPU,192.168.183.14,admin,lanplus
 liu-for-fiber-panel,KH00,42,1,,liu-for-fiber-panel,liu-for-fiber-panel,CPU,,,-
 hpcc-kh00-s3048,KH00,41,1,,hpcc-kh00-s3048,hpcc-kh00-s3048,SWITCH,,,-
 pdu-kh00-u10,KH00,10,1,,pdu-kh00-u10,pdu-kh00-u10,PDU,,,-
@@ -130,7 +131,6 @@ comp338,KH03,2,1,smaster2,compt338,comp338,CPU,192.168.177.239,root,lanplus
 comp337,KH03,1,1,smaster2,compt337,comp337,CPU,192.168.177.238,root,lanplus
 aisc04,KH04,24,4,smaster2,aisct04,aisc04,GPU,192.168.183.17,admin,lanplus
 aisc02,KH04,12,4,smaster2,aisct02,aisc02,GPU,192.168.183.15,admin,lanplus
-aisc01,KH04,6,4,smaster2,aisct01,aisc01,GPU,192.168.183.14,admin,lanplus
 comp288,KH05,37,1,smaster2,compt288,comp288,CPU,192.168.177.189,root,lanplus
 comp287,KH05,36,1,smaster2,compt287,comp287,CPU,192.168.177.188,root,lanplus
 comp286,KH05,35,1,smaster2,compt286,comp286,CPU,192.168.177.187,root,lanplus
