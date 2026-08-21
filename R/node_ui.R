@@ -1147,8 +1147,9 @@ ksl_tab_console <- function(node) {
         actionButton("sol_open_ssh", "Open SSH Terminal",
                      class = "btn btn-sm btn-info"),
         if (nzchar(bmc_ip)) {
-          tags$a(href = paste0("vnc://", bmc_ip, ":5901"), target = "_blank",
-                 class = "btn btn-sm btn-info", role = "button",
+          vnc_url <- paste0("vnc://", bmc_ip, ":5901")
+          tags$a(href = vnc_url, class = "btn btn-sm btn-info", role = "button",
+                 onclick = sprintf("window.open('%s','ksl-kvm','width=1024,height=768,resizable=yes,scrollbars=yes'); return false;", vnc_url),
                  "Open KVM (VNC)")
         } else NULL,
         uiOutput("sol_console_ui")
