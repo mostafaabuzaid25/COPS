@@ -2178,6 +2178,18 @@ server <- function(input, output, session) {
     ksl_sol_send(current_node(), key, literal = literal)
   })
 
+  # Handle power-control requests from the SOL console window.
+  observeEvent(input$sol_popup_power, {
+    if (!ksl_guard(authenticated, session_role, "admin", session)) return()
+    raw <- ksl_or_dash(input$sol_popup_power, "")
+    if (!nzchar(raw)) return()
+    cmd <- strsplit(raw, "|", fixed = TRUE)[[1]][1]
+    if (!nzchar(cmd)) return()
+    if (cmd %in% c("on", "off", "reset")) {
+      pending_action(list(type = "power", cmd = cmd))
+    }
+  })
+
   # Handle input from the pop-up window: disconnect
   observeEvent(input$sol_popup_disconnect, {
     if (!ksl_guard(authenticated, session_role, "admin", session)) return()
