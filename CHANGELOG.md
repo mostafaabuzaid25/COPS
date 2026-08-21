@@ -75,6 +75,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   output to `config/fetch_status.log`.
 - `app.R` `cfg_fetch_progress` progress bar now displays the latest log line
   as text inside the bar, updating dynamically as the collection runs.
+- Real-time node-by-node progress: `R/collect.R` tracks per-node states and
+  writes `config/fetch_progress_summary.json`; `app.R` renders an animated
+  progress bar, live active-node list, summary statistics, latest finished
+  node, and a scrolling activity feed.
 
 ### Slurm drain state (2026-08-20)
 
