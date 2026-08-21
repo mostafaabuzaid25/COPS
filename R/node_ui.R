@@ -335,8 +335,6 @@ ksl_tab_overview <- function(node) {
       ksl_kv("Serial", ksl_or_dash(hw$serial)),
       ksl_kv("BIOS version", ksl_or_dash(hw$bios_version))
     ),
-    # CPU package diagram (interactive visual)
-    ksl_cpu_diagram(node),
     ksl_section("Utilization",
       ksl_kv("CPU usage", ksl_progress_metric(os$cpu_pct, digits = 1)),
       ksl_kv("Memory usage", ksl_progress_metric(os$memory_pct, digits = 1)),
