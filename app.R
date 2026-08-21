@@ -2018,12 +2018,11 @@ server <- function(input, output, session) {
                   actor = "user", session_id = session_id)
     data <- ksl_cache_read()
     n <- if (!is.null(data)) data$nodes[[node]] else NULL
-    st <- tolower(ksl_or_dash(n$slurm$state, ""))
-    allowed <- ksl_is_head_node(node) || (nzchar(st) && grepl("(drain|drained|draining)", st))
+    allowed <- if (!is.null(n)) ksl_node_power_control_allowed(n) else ksl_is_head_node(node)
     if (!allowed) {
       power_result(list(ok = FALSE,
-                        output = sprintf("IPMI power %s is not permitted for %s (Slurm state: %s). Only nodes with a DRAIN/DRAINED/DRAINING state or +DRAIN flag, or head/infrastructure nodes, may be power-cycled.",
-                                         cmd, node, ksl_or_dash(st, "unknown"))))
+                        output = sprintf("IPMI power %s is not permitted for %s. Only head/infrastructure nodes, Slurm-drained nodes, or nodes with no running jobs may be power-cycled.",
+                                         cmd, node)))
       return()
     }
     power_running(TRUE)
