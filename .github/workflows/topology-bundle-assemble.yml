@@ -21,7 +21,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p cops_topology_shiny_bundle/config
-          cat cops_topology_shiny_bundle/.parts/topologies.b64.* | base64 -d > cops_topology_shiny_bundle/config/topologies.json
+          cat cops_topology_shiny_bundle/.parts/topologies.xz.b64.* | base64 -d | xz -d > cops_topology_shiny_bundle/config/topologies.json
+          echo 'e0d16b8bdb398723236f3ab835385a0d79f5fee098fd142776e002fadedf0456  cops_topology_shiny_bundle/config/topologies.json' | sha256sum -c -
           python3 -m json.tool cops_topology_shiny_bundle/config/topologies.json >/dev/null
       - name: Commit reconstructed catalog
         shell: bash
