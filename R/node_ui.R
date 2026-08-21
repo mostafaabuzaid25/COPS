@@ -1163,11 +1163,12 @@ ksl_node_power_control_allowed <- function(node) {
   name <- ksl_or_dash(node$hostname, "")
   if (ksl_is_head_node(name)) return(TRUE)
   st <- tolower(ksl_or_dash(node$slurm$state, ""))
-  # Allow power control only when Slurm has intentionally taken the node
-  # out of the scheduling pool; this is a hard safety rule.  The full Slurm
-  # state string may carry flags (e.g. IDLE+DRAIN, DOWN+DRAIN), so any
-  # presence of a DRAIN/DRAINED/DRAINING base or flag is enough.
-  nzchar(st) && grepl("(drain|drained|draining)", st)
+  # Allow power control when the node is Slurm-drained, OR when it has no
+  # currently running jobs. Head/infrastructure nodes are always allowed.
+  drained <- nzchar(st) && grepl("(drain|drained|draining)", st)
+  jobs <- suppressWarnings(as.integer(ksl_or_dash(node$slurm$active_jobs, "0")))
+  if (is.na(jobs)) jobs <- 0L
+  drained || jobs == 0L
 }
 
 ksl_tab_power <- function(node) {
