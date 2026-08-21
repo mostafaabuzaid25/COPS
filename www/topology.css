@@ -28,3 +28,10 @@
 .ksl-topo-zone rect {
   filter: drop-shadow(2px 2px 4px rgba(0, 0, 0, 0.4));
 }
+
+.ksl-topology-sensors {
+  margin-top: 16px;
+  padding: 12px;
+  border-top: 1px solid #30363d;
+  color: #c9d1d9;
+}
