@@ -7,47 +7,59 @@
   color: #c9d1d9;
   padding: 12px;
   border: 1px solid #30363d;
-  border-radius: 6px;
+  border-radius: 8px;
 }
 
 .ksl-topology-title {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 10px;
-  padding-bottom: 8px;
+  margin-bottom: 12px;
+  padding-bottom: 10px;
   border-bottom: 1px solid #30363d;
+  gap: 10px;
 }
 
 .ksl-topology-model {
   font-weight: 600;
   font-size: 14px;
   color: #c9d1d9;
+  margin-right: auto;
 }
 
-.ksl-topology-u {
-  background: #21262d;
+.ksl-topology-u,
+.ksl-topology-power {
+  background: #161b22;
   border: 1px solid #30363d;
   border-radius: 4px;
   padding: 3px 8px;
-  font-size: 12px;
+  font-size: 11px;
   color: #8b949e;
+  white-space: nowrap;
 }
 
 .ksl-topology svg {
   display: block;
   width: 100%;
-  border-radius: 4px;
+  border-radius: 6px;
   background: #010409;
 }
 
 .ksl-topology text {
   pointer-events: none;
-  font-family: "SF Mono", "Fira Code", "DejaVu Sans Mono", monospace;
+}
+
+.ksl-topo-chassis {
+  filter: drop-shadow(0 0 8px rgba(0, 0, 0, 0.7));
+}
+
+.ksl-topology rect,
+.ksl-topology circle {
+  filter: drop-shadow(2px 2px 3px rgba(0, 0, 0, 0.45));
 }
 
 .ksl-topology-legend {
-  margin-top: 8px;
+  margin-top: 10px;
   font-size: 11px;
   color: #8b949e;
 }
