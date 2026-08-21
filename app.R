@@ -2248,10 +2248,11 @@ server <- function(input, output, session) {
     vnc_target <- paste0(bmc_ip, ":5901")
     ksl_stop_websockify()
     Sys.sleep(0.5)
-    cmd <- paste0("nohup /usr/bin/websockify --web /usr/share/novnc 127.0.0.1:6080 ",
-                  vnc_target,
-                  " > /var/log/ksl-hpc-ops/websockify.log 2>&1 & disown")
-    system2("bash", c("-c", cmd), wait = FALSE)
+    system2("/usr/bin/websockify",
+            c("--web", "/usr/share/novnc", "127.0.0.1:6080", vnc_target),
+            wait = FALSE,
+            stdout = "/var/log/ksl-hpc-ops/websockify.log",
+            stderr = "/var/log/ksl-hpc-ops/websockify.log")
     # Build the COPS-controlled noVNC URL.
     host <- "kslpower.utech.case.edu"
     url <- paste0("http://", host, ":3838/kvm/vnc.html",
