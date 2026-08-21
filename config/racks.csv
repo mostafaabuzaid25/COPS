@@ -267,7 +267,6 @@ gpu036,KH13,34,2,smaster2,gput036,gpu036,GPU,192.168.180.45,root,lanplus
 gpu035,KH13,32,2,smaster2,gput035,gpu035,GPU,192.168.180.44,root,lanplus
 gpu034,KH13,30,2,smaster2,gput034,gpu034,GPU,192.168.180.43,root,lanplus
 gpu032,KH13,26,2,smaster2,gput032,gpu032,GPU,192.168.180.41,root,unknown
-gpu031,KH13,24,2,smaster2,gput031,gpu031,GPU,192.168.180.40,root,unknown
 comp404,KH13,19,1,smaster2,compt404,comp404,CPU,192.168.178.64,root,lanplus
 comp403,KH13,18,1,smaster2,compt403,comp403,CPU,192.168.178.63,root,lanplus
 comp402,KH13,17,1,smaster2,compt402,comp402,CPU,192.168.178.62,root,lanplus
@@ -511,3 +510,4 @@ ondemand01,KH10,24,1,unassigned,ondemand01,ondemand01,HEADNODE,192.168.191.204,r
 smaster,KH10,2,1,unassigned,smaster,smaster,HEADNODE,,,-
 classc028,KH19,28,1,markov3,classct028,classc028,CPU,192.168.186.38,root,lanplus
 classc027,KH19,27,1,markov3,classct027,classc027,CPU,192.168.186.37,root,lanplus
+gpu031,KH13,24,2,smaster2,gput031,gpu031,GPU,192.168.180.40,root,unknown

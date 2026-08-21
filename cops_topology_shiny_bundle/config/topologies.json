@@ -1,0 +1,269 @@
+{
+  "schema_version": 1,
+  "catalog_version": "2026.08.21",
+  "selection_rule": "Exact/verified vendor-model match only. Never select by rack height, GPU model, or generic form factor alone.",
+  "topologies": [
+    {
+      "id": "generic-1u-2u",
+      "vendor": "Generic",
+      "model": "Rack Server",
+      "family": "1U / 2U generic",
+      "class": "server",
+      "confidence": "GENERIC",
+      "form_factor": "1U",
+      "description": "Generic zone-based rack server topology: front storage, central cooling, compute/memory, service/IO risers, and redundant rear PSUs.",
+      "match": {
+        "patterns": [
+          ".*"
+        ]
+      },
+      "manual_keywords": [
+        "generic rack server",
+        "1U 2U server"
+      ],
+      "facts": [
+        "Generic layout uses five functional zones: storage, cooling, compute, service/IO, and power."
+      ],
+      "sources": [],
+      "components": [
+        {
+          "id": "front",
+          "type": "drivefield",
+          "label": "Front bays",
+          "x": 0,
+          "y": 0,
+          "w": 100,
+          "h": 100,
+          "rows": 2,
+          "cols": 4
+        },
+        {
+          "id": "fan1",
+          "type": "fan",
+          "label": "Fan 1",
+          "x": 10,
+          "y": 5,
+          "w": 12,
+          "h": 18
+        },
+        {
+          "id": "fan2",
+          "type": "fan",
+          "label": "Fan 2",
+          "x": 38,
+          "y": 5,
+          "w": 12,
+          "h": 18
+        },
+        {
+          "id": "fan3",
+          "type": "fan",
+          "label": "Fan 3",
+          "x": 66,
+          "y": 5,
+          "w": 12,
+          "h": 18
+        },
+        {
+          "id": "cpu1",
+          "type": "cpu",
+          "label": "CPU 1",
+          "x": 35,
+          "y": 40,
+          "w": 22,
+          "h": 22
+        },
+        {
+          "id": "dimm",
+          "type": "dimm",
+          "label": "DIMMs",
+          "x": 10,
+          "y": 70,
+          "w": 80,
+          "h": 18
+        },
+        {
+          "id": "riser1",
+          "type": "riser",
+          "label": "Riser",
+          "x": 5,
+          "y": 35,
+          "w": 20,
+          "h": 12
+        },
+        {
+          "id": "psu1",
+          "type": "psu",
+          "label": "PSU 1",
+          "x": 5,
+          "y": 5,
+          "w": 18,
+          "h": 18
+        },
+        {
+          "id": "psu2",
+          "type": "psu",
+          "label": "PSU 2",
+          "x": 77,
+          "y": 5,
+          "w": 18,
+          "h": 18
+        }
+      ]
+    },
+    {
+      "id": "dell-poweredge-r450",
+      "vendor": "Dell Inc.",
+      "model": "PowerEdge R450",
+      "family": "PowerEdge 1U",
+      "class": "server",
+      "confidence": "VERIFIED",
+      "form_factor": "1U",
+      "description": "Dell PowerEdge R450: front 4x 3.5 or 8x 2.5 bays, six heavy-duty fans, one Xeon Scalable CPU with eight DIMMs, rear PCIe/BOSS/OCP risers and redundant PSUs.",
+      "match": {
+        "patterns": [
+          "\\bpoweredge\\s*r450\\b",
+          "\\br450\\b"
+        ]
+      },
+      "manual_keywords": [
+        "PowerEdge R450 Installation and Service Manual",
+        "Dell R450 technical guide"
+      ],
+      "facts": [
+        "Front: 4 x 3.5-inch or 8 x 2.5-inch hot-swap drive bays.",
+        "Cooling: six heavy-duty fans in front of the system board.",
+        "Compute: one Intel Xeon Scalable processor with eight DIMM slots.",
+        "Rear I/O: PCIe risers 1/2, BOSS riser, OCP NIC, redundant PSUs."
+      ],
+      "sources": [
+        {
+          "label": "Dell PowerEdge R450 Installation and Service Manual",
+          "url": "https://www.dell.com/support/manuals/en-us/poweredge-r450/per450_ism_pub/",
+          "note": "Dell support manual with chassis views and component layout."
+        }
+      ],
+      "components": [
+        {
+          "id": "front",
+          "type": "drivefield",
+          "label": "4x 3.5 front",
+          "x": 0,
+          "y": 0,
+          "w": 100,
+          "h": 100,
+          "rows": 2,
+          "cols": 2
+        },
+        {
+          "id": "fan1",
+          "type": "fan",
+          "label": "Fan 1",
+          "x": 10,
+          "y": 5,
+          "w": 10,
+          "h": 18
+        },
+        {
+          "id": "fan2",
+          "type": "fan",
+          "label": "Fan 2",
+          "x": 28,
+          "y": 5,
+          "w": 10,
+          "h": 18
+        },
+        {
+          "id": "fan3",
+          "type": "fan",
+          "label": "Fan 3",
+          "x": 46,
+          "y": 5,
+          "w": 10,
+          "h": 18
+        },
+        {
+          "id": "fan4",
+          "type": "fan",
+          "label": "Fan 4",
+          "x": 64,
+          "y": 5,
+          "w": 10,
+          "h": 18
+        },
+        {
+          "id": "fan5",
+          "type": "fan",
+          "label": "Fan 5",
+          "x": 82,
+          "y": 5,
+          "w": 10,
+          "h": 18
+        },
+        {
+          "id": "cpu1",
+          "type": "cpu",
+          "label": "CPU 1",
+          "x": 35,
+          "y": 40,
+          "w": 24,
+          "h": 24
+        },
+        {
+          "id": "dimm",
+          "type": "dimm",
+          "label": "8x DIMM",
+          "x": 10,
+          "y": 72,
+          "w": 80,
+          "h": 18
+        },
+        {
+          "id": "riser1",
+          "type": "riser",
+          "label": "Riser 1",
+          "x": 5,
+          "y": 35,
+          "w": 18,
+          "h": 12
+        },
+        {
+          "id": "riser2",
+          "type": "riser",
+          "label": "Riser 2",
+          "x": 5,
+          "y": 52,
+          "w": 18,
+          "h": 12
+        },
+        {
+          "id": "boss",
+          "type": "net",
+          "label": "BOSS / OCP",
+          "x": 77,
+          "y": 35,
+          "w": 18,
+          "h": 12
+        },
+        {
+          "id": "psu1",
+          "type": "psu",
+          "label": "PSU 1",
+          "x": 5,
+          "y": 5,
+          "w": 16,
+          "h": 18
+        },
+        {
+          "id": "psu2",
+          "type": "psu",
+          "label": "PSU 2",
+          "x": 79,
+          "y": 5,
+          "w": 16,
+          "h": 18
+        }
+      ]
+    }
+  ]
+}
