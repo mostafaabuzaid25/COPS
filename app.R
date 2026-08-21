@@ -29,12 +29,9 @@ source("R/rack_config.R")
 source("R/rack_ui.R")
 source("R/rack_pdf.R")
 source("R/node_ui.R")
-source("R/topology_ui.R")
+source("R/topology.R")
 source("R/ssh.R")
 source("R/collect.R")
-
-# Point the topology renderer at the bundle catalog.
-Sys.setenv(KSL_TOPOLOGY_CATALOG = "/opt/ksl-hpc-ops/cops_topology_shiny_bundle/config/topologies.json")
 
 # Polling cadence: Slurm data refreshes every 15s (near-live), IPMI every 180s.
 # The Shiny UI polls the cache file every 2s for instant updates.
