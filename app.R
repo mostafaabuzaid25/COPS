@@ -2222,6 +2222,57 @@ server <- function(input, output, session) {
     session$sendCustomMessage("sol_close_window", "")
   })
 
+  # --- noVNC / iDRAC KVM ---------------------------------------------------
+
+  ksl_websockify_running <- function() {
+    out <- tryCatch(system2("pgrep", c("-f", "websockify.*--listen.*127.0.0.1:6080"),
+                             stdout = TRUE, stderr = FALSE),
+                    error = function(e) character(0))
+    length(out) > 0
+  }
+
+  ksl_stop_websockify <- function() {
+    try(system2("pkill", c("-f", "websockify.*--listen.*127.0.0.1:6080"),
+                stdout = FALSE, stderr = FALSE, wait = TRUE),
+        silent = TRUE)
+  }
+
+  observeEvent(input$open_kvm, {
+    if (!ksl_guard(authenticated, session_role, "admin", session)) return()
+    node <- current_node()
+    if (is.null(node)) {
+      showNotification("No node selected", type = "error", duration = 3)
+      return()
+    }
+    data <- ksl_cache_read()
+    n <- if (!is.null(data) && !is.null(data$nodes)) data$nodes[[node]] else NULL
+    bmc_ip <- if (!is.null(n)) ksl_or_dash(n$bmc_ip, "") else ""
+    if (!nzchar(bmc_ip)) {
+      showNotification("BMC IP not known for this node", type = "error", duration = 4)
+      return()
+    }
+    vnc_target <- paste0(bmc_ip, ":5901")
+    ksl_stop_websockify()
+    Sys.sleep(0.5)
+    cmd <- paste0("nohup /usr/bin/websockify --web /usr/share/novnc --listen 127.0.0.1:6080 ",
+                  vnc_target,
+                  " > /var/log/ksl-hpc-ops/websockify.log 2>&1 & disown")
+    system2("bash", c("-c", cmd), wait = FALSE)
+    # Build the COPS-controlled noVNC URL.
+    host <- "kslpower.utech.case.edu"
+    url <- paste0("https://", host, ":3838/kvm/vnc.html",
+                  "?host=", host,
+                  "&port=3838",
+                  "&encrypt=1",
+                  "&path=kvm%2Fwebsockify",
+                  "&autoconnect=1",
+                  "&resize=scale",
+                  "&reconnect=1",
+                  "&logging=warn")
+    session$sendCustomMessage("open_kvm_window", list(url = url))
+    showNotification(paste0("Starting noVNC/websockify for ", node), type = "message", duration = 3)
+  })
+
   # --- SSH Terminal (detached pop-up, same pattern as SOL) ------------------
 
   ssh_term_connected <- reactiveVal(FALSE)
