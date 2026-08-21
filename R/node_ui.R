@@ -1409,7 +1409,6 @@ ksl_node_drawer <- function(node) {
     tabPanel("Topology",    ksl_tab_topology(node)),
     tabPanel("Slurm",       ksl_tab_slurm(node)),
     tabPanel("Jobs",        ksl_tab_jobs(node)),
-    tabPanel("Sensors",     ksl_tab_sensors(node)),
     tabPanel("SEL",         ksl_tab_sel(node)),
     tabPanel("BIOS/Hardware", ksl_tab_bios(node)),
     tabPanel("Maintenance", ksl_tab_console(node))
