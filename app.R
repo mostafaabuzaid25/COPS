@@ -4075,8 +4075,9 @@ server <- function(input, output, session) {
       showNotification("No valid rows to apply", type = "error")
       return()
     }
-    # Write new CSV content — the inventory text area is the source of truth.
-    # Replace ALL rows (including infrastructure) with what the user entered.
+    # Verify the new CSV layout before overwriting the source of truth.
+    # Write to a temp file, load it, and only commit if there are no format
+    # or overlap issues.
     racks_path <- ksl_racks_path()
     csv_lines <- KSL_INVENTORY_HEADER
     for (r in rows) {
@@ -4085,7 +4086,22 @@ server <- function(input, output, session) {
         r$cluster, r$high_bw, r$low_bw, r$type, r$bmc_ip, r$bmc_user,
         r$bmc_check), collapse = ","))
     }
-    writeLines(csv_lines, racks_path)
+    tmp <- tempfile(pattern = ".racks.verify.", tmpdir = dirname(racks_path))
+    on.exit(unlink(tmp), add = TRUE)
+    writeLines(csv_lines, tmp)
+    verify <- ksl_load_local_racks(tmp)
+    if (!verify$configured || length(verify$issues) > 0) {
+      output$cfg_inventory_result <- renderUI({
+        div(class = "ksl-commission-error",
+          tags$ul(lapply(verify$issues, function(e) tags$li(e))))
+      })
+      showNotification(sprintf("%d layout issue(s) found", length(verify$issues)),
+                       type = "error")
+      return()
+    }
+    # No issues — replace the live racks file.
+    file.rename(tmp, racks_path)
+    on.exit(NULL, add = TRUE)  # cancel tmp unlink now that it is the live file
     # Update BMC map with new entries (merge with existing)
     bmc_path <- file.path(getwd(), "config", "bmc_map.txt")
     if (length(bmc_entries) > 0) {
