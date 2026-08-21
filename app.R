@@ -3455,18 +3455,6 @@ server <- function(input, output, session) {
                      type = "message", duration = 5)
   })
 
-  # Poll the fetch progress file written by ksl-fetch-missing
-  fetch_status <- reactivePoll(1000, session,
-    checkFunc = function() {
-      path <- file.path(getwd(), "config", "fetch_status.json")
-      if (file.exists(path)) as.integer(file.info(path)$mtime) else 0
-    },
-    valueFunc = function() {
-      path <- file.path(getwd(), "config", "fetch_status.json")
-      if (!file.exists(path)) return(NULL)
-      tryCatch(jsonlite::fromJSON(path, simplifyVector = FALSE), error = function(e) NULL)
-    })
-
   # Poll per-node fetch progress summary
   fetch_progress <- reactivePoll(300, session,
     checkFunc = function() {
@@ -3479,13 +3467,8 @@ server <- function(input, output, session) {
       tryCatch(jsonlite::fromJSON(path, simplifyVector = FALSE), error = function(e) NULL)
     })
 
-  ksl_fetch_progress_ui <- function(fp, log_lines) {
-    if (is.null(fp)) {
-      if (length(log_lines) == 0) return(NULL)
-      return(div(class = "ksl-fetch-done",
-                 div(class = "ksl-section-title", "Last Fetch Log"),
-                 tags$pre(paste(log_lines, collapse = "\n"), class = "ksl-log")))
-    }
+  ksl_fetch_progress_ui <- function(fp) {
+    if (is.null(fp)) return(NULL)
 
     icon_for <- function(s) {
       if (identical(s, "pending")) return("○")
@@ -3591,20 +3574,11 @@ server <- function(input, output, session) {
                        )),
         div(class = "ksl-fetch-feed",
             div(class = "ksl-section-title", "Live Activity"),
-            div(class = "ksl-fetch-feed-rows", feed)),
-        if (length(log_lines) > 0) tags$pre(paste(log_lines, collapse = "\n"), class = "ksl-log") else NULL)
+            div(class = "ksl-fetch-feed-rows", feed)))
   }
 
   output$cfg_fetch_progress <- renderUI({
-    log_path <- file.path(getwd(), "config", "fetch_status.log")
-    log_lines <- if (file.exists(log_path)) {
-      tryCatch({
-        all <- readLines(log_path, warn = FALSE)
-        n <- length(all)
-        if (n > 30) all[(n - 29):n] else all
-      }, error = function(e) character(0))
-    } else character(0)
-    ksl_fetch_progress_ui(fetch_progress(), log_lines)
+    ksl_fetch_progress_ui(fetch_progress())
   })
 
   # Page size selector
