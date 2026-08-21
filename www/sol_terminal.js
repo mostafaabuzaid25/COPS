@@ -307,15 +307,16 @@
     kslSshWindow = null;
   });
 
-  Shiny.addCustomMessageHandler("open_kvm_window", function(msg) {
-    var name = "ksl-kvm-" + (msg.node || "node");
+  Shiny.addCustomMessageHandler("open_console_window", function(msg) {
+    var ctype = (msg.console_type || "Console").toUpperCase();
+    var name = "ksl-" + ctype.toLowerCase() + "-" + (msg.node || "node");
     var w = window.open(msg.url, name,
       "width=1280,height=800,resizable=yes,scrollbars=yes,menubar=no,toolbar=no,location=no,status=no");
     if (!w) {
-      alert("Pop-up blocked. Please allow pop-ups for this site to open the KVM.");
+      alert("Pop-up blocked. Please allow pop-ups for this site to open the console.");
     } else {
       try {
-        setTimeout(function() { w.document.title = "KVM — " + (msg.node || "node"); }, 500);
+        setTimeout(function() { w.document.title = ctype + " — " + (msg.node || "node"); }, 500);
       } catch (e) {}
       w.focus();
     }

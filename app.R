@@ -2108,37 +2108,18 @@ server <- function(input, output, session) {
     if (!ksl_guard(authenticated, session_role, "admin", session)) return()
     node <- current_node()
     if (is.null(node)) {
-      session$sendCustomMessage("sol_close_window", "")
       showNotification("No node selected", type = "error", duration = 3)
       return()
     }
-    # If SOL is not yet connected, start it first.
-    if (!isTRUE(sol_connected())) {
-      data <- ksl_cache_read()
-      n <- if (!is.null(data)) data$nodes[[node]] else NULL
-      if (is.null(n) || tolower(ksl_or_dash(n$bmc$power_state, "")) != "on") {
-        session$sendCustomMessage("sol_close_window", "")
-        showNotification("SOL requires a powered-on node with valid BMC data",
-                         type = "error", duration = 4)
-        return()
-      }
-      ksl_audit_log("sol_connect", target = node, result = "initiated",
-                    actor = "user", session_id = session_id)
-      res <- tryCatch(ksl_sol_start(node), error = function(e) {
-        list(ok = FALSE, error = conditionMessage(e))
-      })
-      if (isTRUE(res$ok)) {
-        sol_connected(TRUE)
-        sol_error(NULL)
-      } else {
-        session$sendCustomMessage("sol_close_window", "")
-        showNotification(if (!is.null(res$error)) res$error else "SOL failed to start",
-                         type = "error", duration = 4)
-        return()
-      }
+    res <- tryCatch(ksl_console_start(node, "sol"),
+                    error = function(e) list(error = conditionMessage(e)))
+    if (!is.null(res$error)) {
+      showNotification(res$error, type = "error", duration = 5)
+      return()
     }
-    # Open the pop-up window via custom message.
-    session$sendCustomMessage("open_sol_window", node)
+    session$sendCustomMessage("open_console_window", list(url = res$viewer_url, node = res$node, console_type = res$console_type))
+    ksl_audit_log("sol_open", target = res$node, result = "initiated",
+                  reason = res$session_id, actor = "user", session_id = session_id)
   })
 
   # Stream tmux captures to the pop-up window while connected.
@@ -2237,7 +2218,7 @@ server <- function(input, output, session) {
       showNotification(res$error, type = "error", duration = 5)
       return()
     }
-    session$sendCustomMessage("open_kvm_window", list(url = res$viewer_url, node = res$node))
+    session$sendCustomMessage("open_console_window", list(url = res$viewer_url, node = res$node, console_type = res$console_type))
     ksl_audit_log("kvm_open", target = res$node, result = "initiated",
                   reason = res$session_id, actor = "user", session_id = session_id)
   })
@@ -2254,17 +2235,15 @@ server <- function(input, output, session) {
       showNotification("No node selected", type = "error", duration = 3)
       return()
     }
-    ksl_audit_log("ssh_term_connect", target = node, result = "initiated",
-                  actor = "user", session_id = session_id)
-    res <- ksl_ssh_term_start(node)
-    if (isTRUE(res$ok)) {
-      ssh_term_connected(TRUE)
-      session$sendCustomMessage("open_ssh_window", node)
-    } else {
-      session$sendCustomMessage("ssh_close_window", "")
-      showNotification(if (!is.null(res$error)) res$error else "SSH terminal failed to start",
-                       type = "error", duration = 4)
+    res <- tryCatch(ksl_console_start(node, "ssh"),
+                    error = function(e) list(error = conditionMessage(e)))
+    if (!is.null(res$error)) {
+      showNotification(res$error, type = "error", duration = 5)
+      return()
     }
+    session$sendCustomMessage("open_console_window", list(url = res$viewer_url, node = res$node, console_type = res$console_type))
+    ksl_audit_log("ssh_open", target = res$node, result = "initiated",
+                  reason = res$session_id, actor = "user", session_id = session_id)
   })
 
   # Stream SSH terminal captures to the pop-up window.
