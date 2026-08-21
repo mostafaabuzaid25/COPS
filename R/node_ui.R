@@ -1118,6 +1118,7 @@ ksl_tab_console <- function(node) {
   st <- if (is.null(slurm$state)) "unknown" else slurm$state
   allowed <- ksl_node_power_control_allowed(node)
   is_head <- ksl_is_head_node(ksl_or_dash(node$hostname, ""))
+  bmc_ip <- ksl_or_dash(node$bmc_ip, "")
 
   tagList(
     uiOutput("confirm_action_ui"),
@@ -1145,6 +1146,11 @@ ksl_tab_console <- function(node) {
                      class = "btn btn-sm btn-info"),
         actionButton("sol_open_ssh", "Open SSH Terminal",
                      class = "btn btn-sm btn-info"),
+        if (nzchar(bmc_ip)) {
+          tags$a(href = paste0("https://", bmc_ip), target = "_blank",
+                 class = "btn btn-sm btn-info", role = "button",
+                 "Open KVM Web UI")
+        } else NULL,
         uiOutput("sol_console_ui")
       ),
       # --- Power control (now in the SOL console window) -------------------
