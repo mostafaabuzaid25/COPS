@@ -2226,9 +2226,10 @@ server <- function(input, output, session) {
 
   ksl_stop_websockify <- function() {
     # [w]ebsockify prevents the pkill pattern from matching itself.
-    try(system2("pkill", c("-f", "[w]ebsockify --web /usr/share/novnc 127.0.0.1:6080"),
+    try(system2("pkill", c("-9", "-f", "[w]ebsockify --web /usr/share/novnc 127.0.0.1:6080"),
                 stdout = FALSE, stderr = FALSE, wait = TRUE),
         silent = TRUE)
+    Sys.sleep(0.5)
   }
 
   observeEvent(input$open_kvm, {
@@ -2264,7 +2265,7 @@ server <- function(input, output, session) {
                   "&resize=scale",
                   "&reconnect=1",
                   "&logging=warn")
-    session$sendCustomMessage("open_kvm_window", list(url = url))
+    session$sendCustomMessage("open_kvm_window", list(url = url, node = node))
     showNotification(paste0("Starting noVNC/websockify for ", node), type = "message", duration = 3)
   })
 
