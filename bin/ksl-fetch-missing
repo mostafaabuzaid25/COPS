@@ -145,10 +145,22 @@ for (src in sources) {
                sprintf("%s collection starting", toupper(src)))
   write_log(sprintf("[%s] starting", toupper(src)))
 
-  result <- tryCatch({
-    ksl_collect_all(sources = src, force = force)
-    NULL
-  }, error = function(e) conditionMessage(e))
+  result <- NULL
+  for (attempt in 1:30) {
+    result <- tryCatch({
+      ksl_collect_all(sources = src, force = force)
+      NULL
+    }, error = function(e) conditionMessage(e))
+    if (is.null(result)) break
+    if (grepl("collection already running", result, fixed = TRUE)) {
+      write_log(sprintf("[%s] waiting for active collection (attempt %d)", toupper(src), attempt))
+      write_status("waiting", completed, length(sources), server_count,
+                   sprintf("waiting for active %s collection (attempt %d)", toupper(src), attempt))
+      Sys.sleep(1)
+      next
+    }
+    break
+  }
 
   if (is.null(result)) {
     completed <- completed + 1

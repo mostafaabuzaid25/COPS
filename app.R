@@ -3510,6 +3510,12 @@ server <- function(input, output, session) {
       div(class = "ksl-fetch-done",
         div(class = "ksl-section-title", "Fetch Failed"),
         div(class = "ksl-banner ksl-banner-bad", ksl_or_dash(status$message)),
+        br(),
+        div(class = "progress", style = "height: 24px; background: #334155; border-radius: 4px;",
+          div(class = "progress-bar", role = "progressbar",
+              style = sprintf("width: %d%%; background: #ef4444; height: 100%%; border-radius: 4px; color: #fff; line-height: 24px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-left: 8px;", pct),
+              latest)),
+        br(),
         tags$pre(paste(log_lines, collapse = "\n"), class = "ksl-log"))
     } else {
       div(class = "ksl-fetch-running",
