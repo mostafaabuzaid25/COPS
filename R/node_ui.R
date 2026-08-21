@@ -1406,6 +1406,7 @@ ksl_node_header <- function(node) {
 ksl_node_drawer <- function(node) {
   tabs <- list(
     tabPanel("Overview",    ksl_tab_overview(node)),
+    tabPanel("Topology",    ksl_tab_topology(node)),
     tabPanel("Slurm",       ksl_tab_slurm(node)),
     tabPanel("Jobs",        ksl_tab_jobs(node)),
     tabPanel("Sensors",     ksl_tab_sensors(node)),
@@ -1413,10 +1414,6 @@ ksl_node_drawer <- function(node) {
     tabPanel("BIOS/Hardware", ksl_tab_bios(node)),
     tabPanel("Maintenance", ksl_tab_console(node))
   )
-  # Only show the GPU tab for verified GPU nodes.
-  if (isTRUE(node$has_gpu)) {
-    tabs <- append(tabs, list(tabPanel("GPU", ksl_tab_gpu(node))), after = 3)
-  }
   tagList(
     ksl_node_header(node),
     do.call(tabsetPanel, c(list(id = "node_tabs", type = "tabs"), tabs))
