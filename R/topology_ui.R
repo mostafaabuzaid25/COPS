@@ -340,7 +340,7 @@ ksl_topology_render_gpu <- function(component, state) {
   duration <- if (is.finite(fan_pct) && fan_pct > 0) sprintf("%.2fs", 3.0 - max(0, min(100, fan_pct)) / 100 * 2.2) else NULL
   shiny::div(class = "ksl-topology-gpu-inner",
     shiny::div(class = "ksl-topology-gpu-title", title),
-    shiny::div(class = "ksl-topology-gpu-memory", lapply(seq_len(8), function(i) shiny::i())),
+    shiny::div(class = "ksl-topology-gpu-memory", lapply(seq_len(8), function(i) shiny::tags$i())),
     shiny::div(class = "ksl-topology-gpu-core",
       shiny::span(class = "name", "GPU"),
       shiny::span(class = "util", if (is.finite(util)) sprintf("%.0f%%", util) else "—"),
@@ -348,8 +348,8 @@ ksl_topology_render_gpu <- function(component, state) {
                   if (is.finite(temp)) sprintf("%.0fC", temp) else "—")),
     shiny::div(class = "ksl-topology-mini-fan",
       shiny::div(class = "rotor", style = if (!is.null(duration)) sprintf("--fan-duration:%s", duration) else NULL,
-        shiny::i(class = "blade b1"), shiny::i(class = "blade b2"), shiny::i(class = "blade b3"), shiny::i(class = "hub"))),
-    shiny::div(class = "ksl-topology-gold-contacts", lapply(seq_len(6), function(i) shiny::i()))
+        shiny::tags$i(class = "blade b1"), shiny::tags$i(class = "blade b2"), shiny::tags$i(class = "blade b3"), shiny::tags$i(class = "hub"))),
+    shiny::div(class = "ksl-topology-gold-contacts", lapply(seq_len(6), function(i) shiny::tags$i()))
   )
 }
 
@@ -361,7 +361,7 @@ ksl_topology_render_drivefield <- function(component) {
   count <- rows * cols
   shiny::div(class = "ksl-topology-drive-grid",
     style = sprintf("grid-template-columns:repeat(%d,minmax(0,1fr));grid-template-rows:repeat(%d,minmax(0,1fr));", cols, rows),
-    lapply(seq_len(count), function(i) shiny::i(class = "ksl-topology-drive-bay", title = sprintf("Bay %d", i))))
+    lapply(seq_len(count), function(i) shiny::tags$i(class = "ksl-topology-drive-bay", title = sprintf("Bay %d", i))))
 }
 
 ksl_topology_render_component <- function(component, state, node_power = "unknown") {
@@ -385,8 +385,8 @@ ksl_topology_render_component <- function(component, state, node_power = "unknow
     shiny::tagList(
       shiny::div(class = "ksl-topology-fan-rotor",
         style = if (!is.null(duration)) sprintf("--fan-duration:%s", duration) else NULL,
-        shiny::i(class = "blade b1"), shiny::i(class = "blade b2"),
-        shiny::i(class = "blade b3"), shiny::i(class = "hub")),
+        shiny::tags$i(class = "blade b1"), shiny::tags$i(class = "blade b2"),
+        shiny::tags$i(class = "blade b3"), shiny::tags$i(class = "hub")),
       shiny::div(class = "ksl-topology-component-label", label),
       if (nzchar(reading)) shiny::div(class = "ksl-topology-component-reading", reading) else NULL)
   } else if (identical(type, "drivefield")) {
@@ -399,7 +399,7 @@ ksl_topology_render_component <- function(component, state, node_power = "unknow
       shiny::div(class = "ksl-topology-component-label", label),
       if (nzchar(reading)) shiny::div(class = "ksl-topology-component-reading", reading) else NULL,
       if (type %in% c("riser", "net", "sas", "pdb"))
-        shiny::div(class = "ksl-topology-contact-strip", lapply(seq_len(8), function(i) shiny::i())) else NULL,
+        shiny::div(class = "ksl-topology-contact-strip", lapply(seq_len(8), function(i) shiny::tags$i())) else NULL,
       if (identical(type, "psu")) shiny::div(class = "ksl-topology-psu-fan") else NULL)
   }
 
