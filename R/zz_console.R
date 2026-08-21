@@ -14,7 +14,7 @@ ksl_console_start <- function(node, type = "kvm") {
   if (!is.character(node) || !nzchar(node)) {
     stop("Invalid node name")
   }
-  if (!type %in% c("kvm", "sol", "ssh")) {
+  if (!type %in% c("kvm", "sol", "ssh", "idrac")) {
     stop("Console type '", type, "' is not supported")
   }
 
@@ -34,7 +34,8 @@ ksl_console_start <- function(node, type = "kvm") {
     type,
     kvm = ksl_console_start_kvm(node, session_id),
     sol = ksl_console_start_sol(node, session_id),
-    ssh = ksl_console_start_ssh(node, session_id)
+    ssh = ksl_console_start_ssh(node, session_id),
+    idrac = ksl_console_start_idrac(node, session_id)
   )
 
   cat(res$token, "\n", sep = "",
@@ -97,6 +98,18 @@ ksl_console_start_ssh <- function(node, session_id) {
   res
 }
 
+ksl_console_start_idrac <- function(node, session_id) {
+  data <- ksl_cache_read()
+  n <- if (!is.null(data) && !is.null(data$nodes)) data$nodes[[node]] else NULL
+  bmc_ip <- if (!is.null(n)) ksl_or_dash(n$bmc_ip, "") else ""
+  if (!nzchar(bmc_ip)) {
+    stop("BMC IP not known for node ", node)
+  }
+  res <- ksl_console_start_x_session_idrac(session_id, bmc_ip)
+  res$target <- paste0("idrac:", bmc_ip)
+  res
+}
+
 #' Allocate a virtual display + VNC port, start Xvfb/x11vnc/xterm.
 #' Returns a list with token and target.
 ksl_console_start_x_session <- function(session_id, term, term_args) {
@@ -133,6 +146,67 @@ ksl_console_start_x_session <- function(session_id, term, term_args) {
 
   # Start x11vnc sharing the display. Keep options simple: no ncache that can
   # leave the first frame black; rely on standard X DAMAGE instead.
+  system2("/usr/bin/x11vnc",
+          c("-display", dpy, "-rfbport", as.character(port),
+            "-nopw", "-forever", "-xkb"),
+          wait = FALSE,
+          stdout = file.path(log_dir, "console-x11vnc.log"),
+          stderr = file.path(log_dir, "console-x11vnc.log"))
+
+  # Wait for x11vnc to bind.
+  for (i in 1:20) {
+    check <- system2("ss", c("-lnt"),
+                     stdout = TRUE, stderr = FALSE, wait = TRUE)
+    if (any(grepl(paste0(":", port, "\\b"), check, perl = TRUE))) break
+    Sys.sleep(0.2)
+  }
+
+  list(token = paste0(session_id, ": 127.0.0.1:", port),
+       target = paste0("127.0.0.1:", port))
+}
+
+#' Allocate a 1920x1080 display for Chromium + x11vnc (iDRAC web UI).
+ksl_console_start_x_session_idrac <- function(session_id, bmc_ip) {
+  res <- ksl_console_find_resources()
+  display <- res$display
+  port <- res$port
+  log_dir <- "/var/log/ksl-hpc-ops"
+  dir.create(log_dir, showWarnings = FALSE, recursive = TRUE)
+
+  dpy <- paste0(":", display)
+
+  # Start a 1920x1080 virtual X server.
+  system2("/usr/bin/Xvfb",
+          c(dpy, "-ac", "-screen", "0", "1920x1080x24", "+extension", "RANDR", "-nolisten", "tcp"),
+          wait = FALSE,
+          stdout = file.path(log_dir, "console-Xvfb.log"),
+          stderr = file.path(log_dir, "console-Xvfb.log"))
+
+  # Wait until the X11 Unix socket for the display exists and settle a moment.
+  x11_socket <- file.path("/tmp/.X11-unix", paste0("X", display))
+  for (i in 1:50) {
+    if (file.exists(x11_socket)) break
+    Sys.sleep(0.1)
+  }
+  Sys.sleep(1)
+
+  # Start Chromium in kiosk mode pointed at the iDRAC HTTPS login.
+  chromium_cmd <- paste0(
+    "export DISPLAY=", dpy, "; ",
+    "export HOME=/root; ",
+    "nohup /usr/bin/chromium-browser --no-sandbox --disable-gpu --disable-dev-shm-usage ",
+    "--no-first-run --no-default-browser-check --disable-extensions ",
+    "--ignore-certificate-errors --allow-insecure-localhost ",
+    "--window-size=1920,1080 --start-fullscreen --kiosk ",
+    "--app=https://", bmc_ip, " ",
+    "> ", file.path(log_dir, "console-chromium.log"), " 2>&1 &"
+  )
+  # Wrap the whole command in shQuote because system2 does not automatically
+  # quote args, and the semicolons/ampersands would otherwise be parsed by sh.
+  system2("/bin/bash", c("-c", shQuote(chromium_cmd)), wait = TRUE,
+          stdout = "/dev/null", stderr = "/dev/null")
+
+  # Start x11vnc sharing the display.
   system2("/usr/bin/x11vnc",
           c("-display", dpy, "-rfbport", as.character(port),
             "-nopw", "-forever", "-xkb"),
@@ -227,13 +301,27 @@ ksl_console_kill_processes <- function(token_line) {
   if (!nzchar(target)) return(invisible(NULL))
   port <- sub(".*:", "", target)
   if (!nzchar(port) || is.na(as.integer(port))) return(invisible(NULL))
-  # Derive the display we would have used from the port.
-  display <- (as.integer(port) %% 900) + 100
-  try(system2("pkill", c("-9", "-f", paste0("[x]11vnc -display :", display, " -rfbport ", port)),
+  # Find the running x11vnc for this port and parse the display number.
+  display <- NULL
+  try({
+    info <- system2("pgrep", c("-a", "-f", paste0("[x]11vnc.*-rfbport.*", port)),
+                    stdout = TRUE, stderr = FALSE, wait = TRUE)
+    m <- regmatches(info, regexpr("-display :([0-9]+)", info, perl = TRUE))
+    if (length(m) > 0 && !identical(m, character(0))) {
+      display <- sub("-display :", "", m[1])
+    }
+  }, silent = TRUE)
+  try(system2("pkill", c("-9", "-f", paste0("[x]11vnc.*-rfbport.*", port)),
               stdout = FALSE, stderr = FALSE, wait = TRUE), silent = TRUE)
-  try(system2("pkill", c("-9", "-f", paste0("[X]vfb :", display, "\\b")),
-              stdout = FALSE, stderr = FALSE, wait = TRUE), silent = TRUE)
-  try(system2("pkill", c("-9", "-f", paste0("[x]term -display :", display)),
-              stdout = FALSE, stderr = FALSE, wait = TRUE), silent = TRUE)
+  if (!is.null(display)) {
+    try(system2("pkill", c("-9", "-f", paste0("[X]vfb :", display, "\\b")),
+                stdout = FALSE, stderr = FALSE, wait = TRUE), silent = TRUE)
+    try(system2("pkill", c("-9", "-f", paste0("[x]term -display :", display)),
+                stdout = FALSE, stderr = FALSE, wait = TRUE), silent = TRUE)
+    # Chromium for idrac runs on the same X display, but the DISPLAY env is not
+    # in the cmdline. Killing the Chromium for this display is best-effort.
+    try(system2("pkill", c("-9", "-f", '[c]hromium-browser'),
+                stdout = FALSE, stderr = FALSE, wait = TRUE), silent = TRUE)
+  }
   invisible(NULL)
 }
