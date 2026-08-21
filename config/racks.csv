@@ -15,7 +15,7 @@ pdu-kh02-u02,KH02,2,1,,pdu-kh02-u02,pdu-kh02-u02,PDU,,,-
 hpcc-kh03-s3048,KH03,42,1,,hpcc-kh03-s3048,hpcc-kh03-s3048,SWITCH,,,-
 hpcc-leaf-kh03,KH03,20,1,,hpcc-leaf-kh03,hpcc-leaf-kh03,SWITCH,,,-
 s3048-kh04-u39,KH04,39,1,,s3048-kh04-u39,s3048-kh04-u39,SWITCH,,,-
-hpcc-leaf-kh04,KH04,38,1,,hpcc-leaf-kh04,hpcc-leaf-kh04,SWITCH,,,-
+hpcc-leaf-kh04,KH04,37,1,,hpcc-leaf-kh04,hpcc-leaf-kh04,SWITCH,,,-
 hpcc-kh05-s3048,KH05,42,1,,hpcc-kh05-s3048,hpcc-kh05-s3048,SWITCH,,,-
 hpcc-leaf-kh05,KH05,39,1,,hpcc-leaf-kh05,hpcc-leaf-kh05,SWITCH,,,-
 hpcc-kh06-s3048,KH06,42,1,,hpcc-kh06-s3048,hpcc-kh06-s3048,SWITCH,,,-
