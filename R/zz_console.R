@@ -127,10 +127,11 @@ ksl_console_start_x_session <- function(session_id, term, term_args) {
           stdout = file.path(log_dir, "console-xterm.log"),
           stderr = file.path(log_dir, "console-xterm.log"))
 
-  # Start x11vnc sharing the display.
+  # Start x11vnc sharing the display. Keep options simple: no ncache that can
+  # leave the first frame black; rely on standard X DAMAGE instead.
   system2("/usr/bin/x11vnc",
           c("-display", dpy, "-rfbport", as.character(port),
-            "-nopw", "-forever", "-xkb", "-ncache", "10", "-ncache_cr"),
+            "-nopw", "-forever", "-xkb"),
           wait = FALSE,
           stdout = file.path(log_dir, "console-x11vnc.log"),
           stderr = file.path(log_dir, "console-x11vnc.log"))
