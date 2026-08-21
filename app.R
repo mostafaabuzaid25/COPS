@@ -1192,7 +1192,7 @@ server <- function(input, output, session) {
       sel_data(ksl_sel_from_node(nd))
     })
     showModal(modalDialog(
-      title = NULL, size = "l", easyClose = TRUE, footer = modalButton("Close"),
+      title = NULL, size = "xl", easyClose = TRUE, footer = modalButton("Close"),
       uiOutput("node_drawer_live")
     ))
   })
@@ -1461,7 +1461,7 @@ server <- function(input, output, session) {
         node_data_hash(digest::digest(nd, algo = "xxhash64"))
         sel_data(ksl_sel_from_node(nd))
       })
-      showModal(modalDialog(title = node_name, size = "l", easyClose = TRUE,
+      showModal(modalDialog(title = node_name, size = "xl", easyClose = TRUE,
         footer = modalButton("Close"), uiOutput("node_drawer_live")))
     } else {
       slot <- find_node_rack_slot(data, node_name)
