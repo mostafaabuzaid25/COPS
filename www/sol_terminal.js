@@ -21,6 +21,31 @@
   "use strict";
 
   var kslSolWindow = null;
+  var kslKvmWindow = null;
+
+  var kvmPopupFeatures = "width=1280,height=800,resizable=yes,scrollbars=yes," +
+    "menubar=no,toolbar=no,location=no,status=no";
+
+  function buildKvmHtml(node, ip) {
+    return [
+      '<!DOCTYPE html>',
+      '<html lang="en"><head>',
+      '<meta charset="utf-8">',
+      '<meta name="viewport" content="width=device-width, initial-scale=1">',
+      '<title>KVM — ' + escapeHtml(node) + '</title>',
+      '<style>',
+      '  * { box-sizing: border-box; margin: 0; padding: 0; }',
+      '  html, body { height: 100%; background: #0d1117; color: #c9d1d9; }',
+      '  .kvm-header { background: #161b22; border-bottom: 1px solid #30363d; padding: 8px 12px; flex-shrink: 0; }',
+      '  .kvm-header-title { font-weight: 600; color: #58a6ff; }',
+      '  .kvm-frame { width: 100%; height: calc(100% - 40px); border: 0; }',
+      '</style>',
+      '</head><body>',
+      '  <div class="kvm-header"><span class="kvm-header-title">KVM — ' + escapeHtml(node) + '</span></div>',
+      '  <iframe class="kvm-frame" src="https://' + escapeHtml(ip) + '" sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-top-navigation"></iframe>',
+      '</body></html>'
+    ].join('\n');
+  }
 
   function buildSolHtml(node) {
     return [
@@ -307,12 +332,28 @@
     kslSshWindow = null;
   });
 
+  Shiny.addCustomMessageHandler("open_kvm_window", function(msg) {
+    if (kslKvmWindow && !kslKvmWindow.closed) { kslKvmWindow.focus(); return; }
+    kslKvmWindow = window.open("", "ksl-kvm-" + msg.node, kvmPopupFeatures);
+    if (!kslKvmWindow) {
+      alert("Pop-up blocked. Please allow pop-ups for this site to open the KVM web UI.");
+      return;
+    }
+    kslKvmWindow.document.open();
+    kslKvmWindow.document.write(buildKvmHtml(msg.node, msg.bmc_ip));
+    kslKvmWindow.document.close();
+    kslKvmWindow.focus();
+  });
+
   window.addEventListener("beforeunload", function() {
     if (kslSolWindow && !kslSolWindow.closed) {
       try { kslSolWindow.close(); } catch (e) {}
     }
     if (kslSshWindow && !kslSshWindow.closed) {
       try { kslSshWindow.close(); } catch (e) {}
+    }
+    if (kslKvmWindow && !kslKvmWindow.closed) {
+      try { kslKvmWindow.close(); } catch (e) {}
     }
   });
 })();
