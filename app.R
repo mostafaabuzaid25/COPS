@@ -49,7 +49,7 @@ ui <- fluidPage(
   tags$head(
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("styles.css?v=", format(Sys.time(), "%s"))),
     tags$meta(name = "viewport", content = "width=device-width, initial-scale=1"),
-    tags$script(src = "sol_terminal.js")
+    tags$script(src = paste0("sol_terminal.js?v=", as.integer(file.info("www/sol_terminal.js")$mtime)))
   ),
 
   # --- Login layer (shown until authenticated) ---
