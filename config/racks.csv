@@ -439,7 +439,6 @@ rdsredhen02,KH22,36,4,,rdsredhen02,rdsredhen02,RDS,,,-
 rds-genetics03,KH22,32,4,,rds-genetics03,rds-genetics03,RDS,,,-
 rdscxy56701,KH22,28,4,,rdscxy56701,rdscxy56701,RDS,,,-
 rdstxl8001,KH22,24,4,,rdstxl8001,rdstxl8001,RDS,,,-
-nautilusg01,KH16,21,2,,nautilusg01,nautilusg01,CPU,,,-
 nautilusg02,KH16,23,2,,nautilusg02,nautilusg02,CPU,,,-
 class05,KH17,10,2,markov2,classt05,class05,GPU,192.168.180.205,root,lanplus
 comp358,KH03,23,1,smaster2,compt358,comp358,CPU,192.168.178.18,root,lanplus
@@ -511,3 +510,4 @@ smaster,KH10,2,1,unassigned,smaster,smaster,HEADNODE,,,-
 classc028,KH19,28,1,markov3,classct028,classc028,CPU,192.168.186.38,root,lanplus
 classc027,KH19,27,1,markov3,classct027,classc027,CPU,192.168.186.37,root,lanplus
 gpu031,KH13,24,2,smaster2,gput031,gpu031,GPU,192.168.180.40,root,unknown
+nautilusg01,KH16,21,2,unassigned,nautilusg01,nautilusg01,GPU,,,-
