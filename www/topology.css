@@ -1,16 +1,67 @@
 /* ---------------------------------------------------------------------------
- * COPS topology tab styles
+ * COPS topology tab styles — dark server chassis dashboard
  * --------------------------------------------------------------------------- */
 
 .ksl-topology-panel {
   background: #0d1117;
   color: #c9d1d9;
-  padding: 8px;
   border: 1px solid #30363d;
-  border-radius: 8px;
-  min-height: 600px;
+  border-radius: 12px;
+  padding: 12px;
+  min-height: 720px;
+  overflow: hidden;
 }
 
-.ksl-topology-panel .echarts4r {
+.ksl-topology svg {
+  display: block;
+  width: 100%;
+  height: auto;
   border-radius: 6px;
+  background: #010409;
+}
+
+.ksl-topology text {
+  pointer-events: none;
+}
+
+.ksl-topology-chassis {
+  filter: drop-shadow(0 0 10px rgba(0, 0, 0, 0.7));
+}
+
+.ksl-topo-zone rect,
+.ksl-topo-zone circle,
+.ksl-topo-zone path {
+  filter: drop-shadow(1px 1px 2px rgba(0, 0, 0, 0.4));
+}
+
+.ksl-topo-label {
+  font-family: sans-serif;
+  fill: #8b949e;
+  text-anchor: middle;
+  dominant-baseline: middle;
+}
+
+.ksl-topo-value {
+  font-family: sans-serif;
+  fill: #c9d1d9;
+  text-anchor: middle;
+  dominant-baseline: middle;
+  font-weight: bold;
+}
+
+.ksl-topo-gauge-label {
+  font-family: sans-serif;
+  fill: #8b949e;
+  text-anchor: middle;
+  dominant-baseline: middle;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.ksl-topology-sensors {
+  margin-top: 16px;
+  padding: 12px;
+  border-top: 1px solid #30363d;
+  color: #c9d1d9;
 }
