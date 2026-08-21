@@ -1,0 +1,284 @@
+#!/usr/bin/env python3
+"""
+ksl-collect-one-node: single-node COPS collector.
+Runs one inventory node end-to-end (IPMI power, IPMI details, SSH probe).
+Called by GNU Parallel from R. Writes a single raw JSON file to
+<collection_dir>/raw/<host>.json for the parent R process to parse and
+split into collection/ipmi/<host>.json and collection/ssh/<host>.json.
+"""
+
+import base64
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from datetime import datetime, timezone
+
+KSL_BMC_CREDS = os.environ.get("KSL_BMC_CREDS", "/etc/ksl-hpc/bmc_creds.json")
+KSL_COLLECTION_DIR = os.environ.get("KSL_COLLECTION_DIR", "/etc/ksl-hpc-ops/collection")
+KSL_SSH_PROBE_B64 = os.environ.get("KSL_SSH_PROBE_B64", "")
+
+IPMI_TIMEOUT = 35
+SSH_TIMEOUT = 15
+
+
+def now_iso():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def b64(s):
+    return base64.b64encode(s.encode("utf-8", errors="replace")).decode("ascii")
+
+
+def run(cmd, env=None, timeout=IPMI_TIMEOUT, stdin=None):
+    """Run a command and return (rc, stdout, stderr)."""
+    try:
+        p = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            stdin=subprocess.PIPE if stdin is not None else None,
+            env=env,
+        )
+        if stdin is None:
+            out, err = p.communicate(timeout=timeout)
+        else:
+            out, err = p.communicate(input=stdin, timeout=timeout)
+        return p.returncode, out.decode("utf-8", errors="replace"), err.decode("utf-8", errors="replace")
+    except subprocess.TimeoutExpired:
+        p.kill()
+        p.wait()
+        return 124, "", "timeout"
+
+
+def get_profiles(creds_file, node):
+    """Return list of {id, user, pass} using the same logic as the R profile reader."""
+    if not os.path.exists(creds_file):
+        return []
+    code = """
+import json, os, base64
+c=json.load(open(os.environ['KSL_BMC_CREDS']))
+p=c.get('profiles') or [{'id':'default','username':c.get('username','root'),'password':c.get('password','')}]
+want=(c.get('node_credentials') or {}).get(os.environ.get('KSL_NODE',''),'')
+out=[]
+for prof in p:
+    if want and prof.get('id')==want:
+        out.insert(0, prof)
+    else:
+        out.append(prof)
+for prof in out:
+    uid=prof.get('id','default')
+    u=prof.get('username','root')
+    pwd=prof.get('password','')
+    print('%s|%s|%s' % (uid, base64.b64encode(u.encode()).decode(), base64.b64encode(pwd.encode()).decode()))
+"""
+    e = os.environ.copy()
+    e["KSL_BMC_CREDS"] = creds_file
+    e["KSL_NODE"] = node
+    rc, out, err = run([sys.executable, "-c", code], env=e, timeout=10)
+    if rc != 0:
+        return []
+    profiles = []
+    for line in out.strip().split("\n"):
+        if not line:
+            continue
+        parts = line.split("|", 2)
+        if len(parts) != 3:
+            continue
+        uid, u_b64, p_b64 = parts
+        try:
+            user = base64.b64decode(u_b64).decode("utf-8")
+            pwd = base64.b64decode(p_b64).decode("utf-8")
+        except Exception:
+            continue
+        profiles.append({"id": uid, "user": user, "pass": pwd})
+    return profiles
+
+
+def ipmi_power_state(stdout, stderr, rc):
+    """Reproduce ksl_ipmi_power_state in python."""
+    text = (stdout + "\n" + stderr).lower()
+    if "chassis power is on" in text:
+        return "on"
+    if "chassis power is off" in text:
+        return "off"
+    if (
+        "unable to establish" in text
+        or "timeout" in text
+        or "timed out" in text
+        or "no route" in text
+        or "could not open" in text
+        or "connection refused" in text
+        or "network is unreachable" in text
+        or rc == 124
+    ):
+        return "bmc_unreachable"
+    return "unknown"
+
+
+def run_ipmitool(bmc_ip, user, pwd, *args, **kwargs):
+    env = os.environ.copy()
+    env["IPMI_PASSWORD"] = pwd
+    cmd = [
+        "/usr/bin/timeout", "35",
+        "/usr/bin/ipmitool",
+        "-I", "lanplus",
+        "-H", bmc_ip,
+        "-U", user,
+        "-E",
+        "-N", "10",
+        "-R", "2",
+        "-C", "17",
+    ] + list(args)
+    return run(cmd, env=env, **kwargs)
+
+
+def discover_power(bmc_ip, profiles):
+    for prof in profiles:
+        rc, out, err = run_ipmitool(bmc_ip, prof["user"], prof["pass"], "chassis", "power", "status")
+        if rc == 0:
+            return prof, rc, out, err
+        if rc == 124:
+            break
+        if re.search(r"timed? out|no route|could not open|connection refused|network is unreachable", out + err, re.I):
+            break
+    return None, rc, out, err
+
+
+def collect_ipmi_details(bmc_ip, prof):
+    details = {}
+    for key, subcmd in [
+        ("sdr", ["sdr", "list"]),
+        ("sensors", ["sdr", "type", "temperature"]),
+        ("fru", ["fru", "print", "0"]),
+        ("sel", ["sel", "elist", "last", "50"]),
+        ("mc_info", ["mc", "info"]),
+    ]:
+        rc, out, err = run_ipmitool(bmc_ip, prof["user"], prof["pass"], *subcmd)
+        details[key] = {"status": rc, "stdout": out, "stderr": err}
+    return details
+
+
+def run_ssh_probe(target, head=""):
+    # Clean stale local key first (reimaged nodes).
+    subprocess.run(["ssh-keygen", "-R", target], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    probe = base64.b64decode(KSL_SSH_PROBE_B64) if KSL_SSH_PROBE_B64 else None
+    if not probe:
+        return 255, "", "KSL_SSH_PROBE_B64 not set", False
+    direct = [
+        "ssh",
+        "-T",
+        "-o", "BatchMode=yes",
+        "-o", "ConnectTimeout=10",
+        "-o", "StrictHostKeyChecking=accept-new",
+        "-o", "LogLevel=QUIET",
+        target,
+        "/bin/sh",
+    ]
+    rc, out, err = run(direct, timeout=SSH_TIMEOUT, stdin=probe)
+    if (rc == 0 and re.search(r"\S", out)) or not head:
+        return rc, out, err, False
+    # In-band fallback through Slurm head node (only if direct failed).
+    if head:
+        inband = [
+            "ssh",
+            "-T",
+            "-o", "BatchMode=yes",
+            "-o", "ConnectTimeout=10",
+            "-o", "StrictHostKeyChecking=accept-new",
+            "-o", "LogLevel=QUIET",
+            head,
+            "ssh",
+            "-T",
+            "-o", "BatchMode=yes",
+            "-o", "ConnectTimeout=10",
+            "-o", "StrictHostKeyChecking=accept-new",
+            "-o", "LogLevel=QUIET",
+            target,
+            "/bin/sh",
+        ]
+        rc, out, err = run(inband, timeout=SSH_TIMEOUT * 2, stdin=probe)
+        return rc, out, err, True
+    return rc, out, err, False
+
+
+def main():
+    if len(sys.argv) < 6:
+        print("usage: ksl-collect-one-node <host> <bmc_ip> <ssh_target> <ssh_head> <type>", file=sys.stderr)
+        sys.exit(2)
+    host, bmc_ip, ssh_target, ssh_head, node_type = sys.argv[1:6]
+
+    raw_dir = os.path.join(KSL_COLLECTION_DIR, "raw")
+    os.makedirs(raw_dir, exist_ok=True)
+
+    rec = {
+        "hostname": host,
+        "collected_at": now_iso(),
+        "type": node_type,
+        "ipmi": {
+            "bmc_ip": bmc_ip,
+            "credential_profile": "",
+            "power": "unknown",
+            "power_status": 255,
+            "power_stdout_b64": "",
+            "power_stderr_b64": "",
+        },
+        "ssh": {
+            "target": ssh_target,
+            "skipped": True,
+            "ssh_status": "not_attempted",
+            "status": -1,
+            "stdout_b64": "",
+            "stderr_b64": "",
+            "fallback": False,
+        },
+    }
+
+    profiles = get_profiles(KSL_BMC_CREDS, host)
+    prof, p_rc, p_out, p_err = discover_power(bmc_ip, profiles)
+    rec["ipmi"]["power"] = ipmi_power_state(p_out, p_err, p_rc)
+    rec["ipmi"]["power_status"] = p_rc
+    rec["ipmi"]["power_stdout_b64"] = b64(p_out)
+    rec["ipmi"]["power_stderr_b64"] = b64(p_err)
+    if prof:
+        rec["ipmi"]["credential_profile"] = prof["id"]
+
+    power = rec["ipmi"]["power"]
+    if power in ("on", "off") and prof:
+        details = collect_ipmi_details(bmc_ip, prof)
+        for key, val in details.items():
+            rec["ipmi"]["%s_status" % key] = val["status"]
+            rec["ipmi"]["%s_stdout_b64" % key] = b64(val["stdout"])
+            rec["ipmi"]["%s_stderr_b64" % key] = b64(val["stderr"])
+
+    if power != "off":
+        ssh_rc, ssh_out, ssh_err, fallback = run_ssh_probe(ssh_target, ssh_head if ssh_head else "")
+        rec["ssh"]["skipped"] = False
+        rec["ssh"]["status"] = ssh_rc
+        rec["ssh"]["stdout_b64"] = b64(ssh_out)
+        rec["ssh"]["stderr_b64"] = b64(ssh_err)
+        rec["ssh"]["fallback"] = fallback
+        if power in ("unknown", "bmc_unreachable") and not (ssh_rc == 0 and re.search(r"\S", ssh_out)):
+            rec["ssh"]["ssh_status"] = "not_attempted_power_unknown"
+    else:
+        rec["ssh"]["ssh_status"] = "not_attempted_powered_off"
+
+    out_path = os.path.join(raw_dir, "%s.json" % host)
+    fd, tmp = tempfile.mkstemp(dir=raw_dir, prefix=".%s." % host, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(rec, f, separators=(",", ":"))
+        os.rename(tmp, out_path)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+if __name__ == "__main__":
+    main()

@@ -285,6 +285,318 @@ ksl_fetch_progress_write <- function(force = FALSE) {
 }
 
 # ---------------------------------------------------------------------------
+# Single-node collector (raw result processor + GNU Parallel orchestration)
+# ---------------------------------------------------------------------------
+
+ksl_process_raw_node_file <- function(path, profile_users = NULL) {
+  raw <- tryCatch(jsonlite::fromJSON(path, simplifyVector = FALSE),
+                  error = function(e) NULL)
+  if (is.null(raw)) {
+    return(list(host = tools::file_path_sans_ext(basename(path)),
+                state = "failed", message = "corrupt raw node file"))
+  }
+
+  host <- ksl_clean_scalar(raw$hostname)
+  ipmi_raw <- if (!is.null(raw$ipmi)) raw$ipmi else list()
+  ssh_raw <- if (!is.null(raw$ssh)) raw$ssh else list()
+
+  creds <- ksl_bmc_creds()
+  if (is.null(profile_users)) {
+    profile_users <- if (file.exists(creds$path)) ksl_bmc_profile_usernames(creds$path) else character(0)
+  }
+
+  # ----- IPMI record ---------------------------------------------------------
+  bmc_ip <- ksl_clean_scalar(ipmi_raw$bmc_ip)
+  profile_id <- ksl_clean_scalar(ipmi_raw$credential_profile)
+  power <- ksl_clean_scalar(ipmi_raw$power)
+  if (!nzchar(power)) power <- "unknown"
+
+  bmc_user <- if (nzchar(profile_id) && profile_id %in% names(profile_users)) {
+    profile_users[[profile_id]]
+  } else {
+    creds$username
+  }
+
+  power_stdout <- if (nzchar(ipmi_raw$power_stdout_b64)) {
+    rawToChar(jsonlite::base64_dec(ipmi_raw$power_stdout_b64))
+  } else ""
+  power_stderr <- if (nzchar(ipmi_raw$power_stderr_b64)) {
+    rawToChar(jsonlite::base64_dec(ipmi_raw$power_stderr_b64))
+  } else ""
+
+  ipmi_rec <- list(
+    hostname = host,
+    bmc_ip = bmc_ip,
+    bmc_user = bmc_user,
+    power = power,
+    collected_at = ksl_clean_scalar(raw$collected_at),
+    state = "unknown"
+  )
+
+  if (!nzchar(bmc_ip)) {
+    ipmi_rec$power <- "bmc_unreachable"
+    ipmi_rec$state <- "missing_bmc"
+    ipmi_rec$bmc_check <- "NO BMC IP"
+  } else {
+    ipmi_rec$power_status <- power
+    ipmi_rec$raw_stdout <- power_stdout
+    ipmi_rec$raw_stderr <- power_stderr
+
+    if (power %in% c("on", "off")) {
+      ipmi_rec$state <- "collected"
+      ipmi_rec$bmc_check <- "lanplus"
+
+      read_b64 <- function(x) if (nzchar(x)) rawToChar(jsonlite::base64_dec(x)) else ""
+      sdr_raw <- read_b64(ipmi_raw$sdr_stdout_b64)
+      sensors_raw <- read_b64(ipmi_raw$sensors_stdout_b64)
+      fru_raw <- read_b64(ipmi_raw$fru_stdout_b64)
+      sel_raw <- read_b64(ipmi_raw$sel_stdout_b64)
+      mc_raw <- read_b64(ipmi_raw$mc_info_stdout_b64)
+
+      ipmi_rec$sdr <- list(
+        status = as.integer(ipmi_raw$sdr_status),
+        summary = ksl_ipmi_sensor_summary(sdr_raw),
+        raw = sdr_raw,
+        fans = ksl_ipmi_fans(sdr_raw))
+      ipmi_rec$sensors <- list(
+        status = as.integer(ipmi_raw$sensors_status),
+        raw = sensors_raw,
+        temperatures = ksl_ipmi_temperatures(sensors_raw))
+      ipmi_rec$fru <- list(
+        status = as.integer(ipmi_raw$fru_status),
+        raw = fru_raw,
+        product_name = ksl_first_match("Product Name\\s*:\\s*(.+)", fru_raw, ""))
+      sel_lines <- if (nzchar(sel_raw)) strsplit(sel_raw, "\n", fixed = TRUE)[[1]] else character(0)
+      ipmi_rec$sel <- list(
+        status = as.integer(ipmi_raw$sel_status),
+        raw = sel_raw,
+        bounded = TRUE,
+        window = 50L,
+        count = length(grep("\\|", sel_lines)))
+      ipmi_rec$mc_info <- list(
+        status = as.integer(ipmi_raw$mc_info_status),
+        raw = mc_raw,
+        manufacturer = ksl_first_match("Manufacturer Name\\s*:\\s*(.+)", mc_raw, ""),
+        fw = ksl_first_match("FW Revision\\s*:\\s*(.+)", mc_raw, ""))
+    } else {
+      ipmi_rec$state <- "failed"
+      ipmi_rec$bmc_check <- power
+    }
+  }
+
+  ksl_write_json_atomic(ipmi_rec, file.path(KSL_IPMI_DIR, paste0(host, ".json")))
+
+  # ----- SSH record ----------------------------------------------------------
+  ssh_rec <- list(
+    hostname = host,
+    collected_at = ksl_clean_scalar(raw$collected_at),
+    state = "unknown",
+    ssh_status = "unknown",
+    power = power
+  )
+
+  ssh_stdout <- if (nzchar(ssh_raw$stdout_b64)) {
+    rawToChar(jsonlite::base64_dec(ssh_raw$stdout_b64))
+  } else ""
+  ssh_stderr <- if (nzchar(ssh_raw$stderr_b64)) {
+    rawToChar(jsonlite::base64_dec(ssh_raw$stderr_b64))
+  } else ""
+  ssh_status <- if (!is.null(ssh_raw$status)) as.integer(ssh_raw$status) else -1L
+
+  if (identical(power, "off")) {
+    ssh_rec$reachable <- FALSE
+    ssh_rec$ssh_status <- "not_attempted_powered_off"
+    ssh_rec$state <- "collected"
+  } else if (isTRUE(ssh_raw$skipped) && identical(ssh_raw$ssh_status, "not_attempted_power_unknown")) {
+    ssh_rec$reachable <- FALSE
+    ssh_rec$ssh_status <- "not_attempted_power_unknown"
+    ssh_rec$state <- "failed"
+  } else if (ssh_status == 0L && grepl("__KSL_HOST__", ssh_stdout, fixed = TRUE)) {
+    sections <- ksl_parse_probe_sections(ssh_stdout)
+    reported <- if (!is.null(sections) && nzchar(sections$host)) trimws(sections$host) else ksl_clean_scalar(ssh_raw$target)
+    if (!nzchar(reported)) reported <- ksl_clean_scalar(ssh_raw$target)
+    ssh_rec$reachable <- TRUE
+    ssh_rec$ssh_status <- "reachable"
+    ssh_rec$hostname_reported <- reported
+    ssh_rec$os <- ksl_parse_os_release(sections$os)
+    ssh_rec$uptime <- ksl_first_match("up ([^,]+)", sections$os, "")
+    ssh_rec$hardware <- ksl_parse_ssh_hardware(sections$hw)
+    ssh_rec$filesystems <- ksl_parse_filesystems(sections$fs)
+    ssh_rec$gpu <- ksl_parse_nvidia_smi(sections$gpu)
+    ssh_rec$node_telemetry <- list(status = 0L, raw = sections$detail)
+    ssh_rec$state <- "collected"
+  } else if (ssh_status == 0L) {
+    ssh_rec$reachable <- FALSE
+    ssh_rec$ssh_status <- "unreachable"
+    if (nzchar(ssh_stderr)) ssh_rec$ssh_error <- ssh_stderr
+    ssh_rec$state <- "failed"
+  } else {
+    ssh_rec$reachable <- FALSE
+    ssh_rec$ssh_status <- ksl_classify_ssh_error(ssh_status, ssh_stderr)
+    if (nzchar(ssh_stderr)) ssh_rec$ssh_error <- ssh_stderr
+    ssh_rec$state <- "failed"
+  }
+
+  ksl_write_json_atomic(ssh_rec, file.path(KSL_SSH_DIR, paste0(host, ".json")))
+
+  # ----- live progress state -------------------------------------------------
+  final_state <- "failed"
+  final_message <- as.character(ssh_rec$ssh_status)
+
+  if (identical(power, "off") || identical(ssh_rec$ssh_status, "not_attempted_powered_off")) {
+    final_state <- "completed"
+    final_message <- "BMC powered off"
+  } else if (identical(ssh_rec$ssh_status, "reachable")) {
+    final_state <- "completed"
+    final_message <- "Hardware data received"
+  } else if (identical(ssh_rec$ssh_status, "timeout")) {
+    final_state <- "timeout"
+    final_message <- "SSH timeout"
+  } else if (identical(ssh_rec$ssh_status, "unreachable") ||
+             identical(ssh_rec$ssh_status, "not_attempted_power_unknown")) {
+    final_state <- "unreachable"
+    final_message <- "Node unreachable"
+  } else if (identical(ssh_rec$ssh_status, "authentication_failed")) {
+    final_state <- "failed"
+    final_message <- "SSH authentication failed"
+  } else if (identical(ssh_rec$ssh_status, "host_key_error")) {
+    final_state <- "failed"
+    final_message <- "SSH host key error"
+  } else if (nzchar(final_message)) {
+    final_state <- "failed"
+  } else {
+    final_message <- "SSH failed"
+  }
+
+  if ((identical(power, "bmc_unreachable") || identical(power, "unknown")) &&
+      !identical(final_state, "completed")) {
+    final_state <- "unreachable"
+    final_message <- if (identical(power, "bmc_unreachable")) "BMC unreachable" else "BMC power unknown"
+  }
+
+  list(host = host, state = final_state, message = final_message)
+}
+
+ksl_collect_nodes <- function(racks = NULL) {
+  ksl_ensure_collection_dirs()
+  raw_dir <- file.path(KSL_COLLECTION_DIR, "raw")
+  dir.create(raw_dir, showWarnings = FALSE, recursive = TRUE)
+  # Raw files are transient per-run intermediates.
+  stale_raw <- list.files(raw_dir, pattern = "\\.json$", full.names = TRUE)
+  if (length(stale_raw) > 0) file.remove(stale_raw)
+
+  creds <- ksl_bmc_creds()
+  if (!file.exists(creds$path)) {
+    ksl_write_source_state("ipmi", "failed", message = "BMC credential file unavailable")
+    ksl_write_source_state("ssh", "failed", message = "BMC credential file unavailable")
+    return(invisible(NULL))
+  }
+  profile_users <- ksl_bmc_profile_usernames(creds$path)
+
+  if (is.null(racks)) racks <- ksl_read_inventory()
+  servers <- ksl_inventory_servers(racks)
+  total <- nrow(servers)
+  if (total == 0) {
+    ksl_write_source_state("ipmi", "done", total = 0, nodes = 0,
+                           message = "no servers in inventory")
+    ksl_write_source_state("ssh", "done", total = 0, nodes = 0,
+                           message = "no servers in inventory")
+    return(invisible(NULL))
+  }
+
+  cfg <- ksl_load_clusters()
+  workers <- ksl_worker_count("ipmi", cfg)
+  node_clusters <- ksl_slurm_node_clusters()
+  clusters_cfg <- cfg
+
+  tsv <- tempfile("ksl-collect-input-", fileext = ".tsv")
+  con <- file(tsv, "w")
+  targets <- character(total)
+  for (i in seq_len(total)) {
+    host <- ksl_clean_scalar(servers$hostname[i])
+    targets[i] <- host
+    bmc_ip <- if ("bmc_ip" %in% names(servers)) ksl_clean_scalar(servers$bmc_ip[i]) else ""
+    low_bw <- if ("low_bw" %in% names(servers)) ksl_clean_scalar(servers$low_bw[i]) else ""
+    if (!nzchar(low_bw)) low_bw <- ksl_legacy_name(host)
+    if (!nzchar(bmc_ip)) bmc_ip <- ksl_resolve_bmc_ip(host, low_bw)
+    ssh_target <- if ("high_bw" %in% names(servers)) ksl_clean_scalar(servers$high_bw[i]) else ""
+    if (!nzchar(ssh_target)) ssh_target <- host
+    cluster <- ksl_node_cluster(host, node_clusters, racks = servers)
+    ssh_head <- if (!is.null(cluster)) ksl_cluster_head_node(cluster, clusters_cfg) else ""
+    if (is.null(ssh_head)) ssh_head <- ""
+    node_type <- if ("type" %in% names(servers)) ksl_clean_scalar(servers$type[i]) else "cpu"
+    writeLines(paste(c(host, bmc_ip, ssh_target, ssh_head, node_type), collapse = "\t"), con)
+  }
+  close(con)
+
+  ksl_fetch_progress_set_phase("Node collection (IPMI + SSH)", source = "all")
+  ksl_fetch_progress_update(nodes = targets, state = "queued",
+                            message = "Queued for collection", force = TRUE)
+
+  probe_b64 <- gsub("\n", "", jsonlite::base64_enc(charToRaw(KSL_SSH_PROBE)), fixed = TRUE)
+  joblog <- tempfile("ksl-parallel-joblog-")
+  parallel_tmp <- file.path(tempdir(), "ksl-parallel-tmp")
+  dir.create(parallel_tmp, showWarnings = FALSE, recursive = TRUE)
+  worker <- file.path(Sys.getenv("KSL_BASE", getwd()), "bin", "ksl-collect-one-node")
+
+  script <- sprintf(
+    "KSL_BMC_CREDS=%s KSL_COLLECTION_DIR=%s KSL_SSH_PROBE_B64=%s /usr/bin/parallel --colsep '\\t' --jobs %d --joblog %s --tmpdir %s -a %s %s {1} {2} {3} {4} {5}",
+    shQuote(KSL_BMC_CREDS), shQuote(KSL_COLLECTION_DIR), shQuote(probe_b64),
+    as.integer(workers), shQuote(joblog), shQuote(parallel_tmp), shQuote(tsv), shQuote(worker))
+
+  t0 <- Sys.time()
+  timeout_secs <- max(600L, total * 60L)
+  env <- c("KSL_BMC_CREDS" = KSL_BMC_CREDS,
+           "KSL_COLLECTION_DIR" = KSL_COLLECTION_DIR,
+           "KSL_SSH_PROBE_B64" = probe_b64)
+
+  job <- parallel::mcparallel(exec_local_bash(script, env = env))
+
+  known <- character(0)
+  while (is.null(parallel::mccollect(job, wait = FALSE, timeout = 0))) {
+    if (as.numeric(difftime(Sys.time(), t0, units = "secs")) > timeout_secs) {
+      warning("ksl_collect_nodes: timeout waiting for parallel")
+      break
+    }
+    files <- list.files(raw_dir, pattern = "\\.json$", full.names = TRUE)
+    new <- setdiff(files, known)
+    if (length(new) > 0) {
+      for (f in new) {
+        res <- ksl_process_raw_node_file(f, profile_users)
+        ksl_fetch_progress_update(node = res$host, state = res$state, message = res$message)
+        file.remove(f)
+        known <- c(known, f)
+      }
+    }
+    Sys.sleep(0.2)
+  }
+
+  files <- list.files(raw_dir, pattern = "\\.json$", full.names = TRUE)
+  new <- setdiff(files, known)
+  if (length(new) > 0) {
+    for (f in new) {
+      res <- ksl_process_raw_node_file(f, profile_users)
+      ksl_fetch_progress_update(node = res$host, state = res$state, message = res$message)
+      file.remove(f)
+      known <- c(known, f)
+    }
+  }
+
+  result <- suppressWarnings(parallel::mccollect(job, wait = TRUE, timeout = 30))
+  if (!is.null(result) && is.list(result) && length(result) > 0 &&
+      is.list(result[[1L]]) && !is.null(result[[1L]]$status) && result[[1L]]$status != 0) {
+    warning("ksl_collect_nodes: parallel command failed: ", ksl_or_dash(result[[1L]]$stderr))
+  }
+
+  ksl_write_source_state("ipmi", "done", current = total, total = total, nodes = total,
+                         message = "single-node collection complete")
+  ksl_write_source_state("ssh", "done", current = total, total = total, nodes = total,
+                         message = "single-node collection complete")
+
+  invisible(NULL)
+}
+
+# ---------------------------------------------------------------------------
 # Inventory helpers
 # ---------------------------------------------------------------------------
 
@@ -2030,17 +2342,25 @@ ksl_collect_all <- function(sources = NULL, force = FALSE) {
 
   # IPMI is the authority for power state; requesting SSH implicitly requires
   # a fresh IPMI discovery pass even when the caller says "ssh-only".
-  need_ipmi <- "ipmi" %in% sources || "ssh" %in% sources
-  if (need_ipmi) {
-    if (force || ksl_source_stale("ipmi", ksl_source_max_age("ipmi"))) {
-      ksl_collect_ipmi(racks)
+  use_node_collector <- identical(Sys.getenv("KSL_NODE_COLLECTOR", "1"), "1")
+  if (use_node_collector && "ipmi" %in% sources && "ssh" %in% sources) {
+    if (force || ksl_source_stale("ipmi", ksl_source_max_age("ipmi")) ||
+        ksl_source_stale("ssh", ksl_source_max_age("ssh"))) {
+      ksl_collect_nodes(racks)
     }
-  }
+  } else {
+    need_ipmi <- "ipmi" %in% sources || "ssh" %in% sources
+    if (need_ipmi) {
+      if (force || ksl_source_stale("ipmi", ksl_source_max_age("ipmi"))) {
+        ksl_collect_ipmi(racks)
+      }
+    }
 
-  # SSH only for powered-on nodes.
-  if ("ssh" %in% sources) {
-    if (force || ksl_source_stale("ssh", ksl_source_max_age("ssh"))) {
-      ksl_collect_ssh(racks)
+    # SSH only for powered-on nodes.
+    if ("ssh" %in% sources) {
+      if (force || ksl_source_stale("ssh", ksl_source_max_age("ssh"))) {
+        ksl_collect_ssh(racks)
+      }
     }
   }
 
