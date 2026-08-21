@@ -308,11 +308,15 @@
   });
 
   Shiny.addCustomMessageHandler("open_kvm_window", function(msg) {
-    var w = window.open(msg.url, "ksl-kvm",
+    var name = "ksl-kvm-" + (msg.node || "node");
+    var w = window.open(msg.url, name,
       "width=1280,height=800,resizable=yes,scrollbars=yes,menubar=no,toolbar=no,location=no,status=no");
     if (!w) {
       alert("Pop-up blocked. Please allow pop-ups for this site to open the KVM.");
     } else {
+      try {
+        setTimeout(function() { w.document.title = "KVM — " + (msg.node || "node"); }, 500);
+      } catch (e) {}
       w.focus();
     }
   });
