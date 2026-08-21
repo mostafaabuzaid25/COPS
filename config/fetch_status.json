@@ -1,9 +1,9 @@
 {
   "total": 3,
-  "current": 3,
-  "nodes": 512,
-  "state": "done",
+  "current": 0,
+  "nodes": 346,
+  "state": "waiting",
   "source": "ksl-fetch-missing",
-  "message": "Updated 512 nodes",
-  "updated_at": "2026-08-21T00:28:11"
+  "message": "waiting for active IPMI collection (attempt 15)",
+  "updated_at": "2026-08-21T09:20:11"
 }
