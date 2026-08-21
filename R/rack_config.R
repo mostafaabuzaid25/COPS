@@ -16,6 +16,22 @@ RACK_KINDS <- c("server", "headnode", "network", "infrastructure", "storage",
                 "switch", "pdu", "empty", "unknown")
 RACK_DEFAULT_HEIGHT <- 42
 
+#' Sort key that orders rack names by the first numeric run (low to high).
+#' KH04, KH09, KH10, KH11, KH26 rather than KH04, KH09, KH10, KH11, KH26.
+ksl_rack_sort_key <- function(name) {
+  x <- as.character(name)
+  m <- regmatches(x, regexec("^(.*?)(\\d+)", x, perl = TRUE))[[1]]
+  if (length(m) < 3) {
+    text <- tolower(x)
+    num <- 0L
+  } else {
+    text <- tolower(m[2])
+    num <- suppressWarnings(as.integer(m[3]))
+    if (is.na(num)) num <- 0L
+  }
+  sprintf("%s%010d", text, num)
+}
+
 ksl_rack_text <- function(x, default = "") {
   if (is.null(x) || length(x) == 0 || is.na(x[1])) return(default)
   out <- trimws(as.character(x[1]))
@@ -281,6 +297,12 @@ ksl_load_local_racks <- function(path) {
     racks[[rack_name]] <- entry
   }
 
+  # Sort racks by the numeric value in their names, low to high.
+  if (length(racks) > 0) {
+    ord <- order(sapply(racks, function(r) ksl_rack_sort_key(r$rack)))
+    racks <- racks[ord]
+  }
+
   list(configured = length(racks) > 0, path = path,
        racks = racks, device_rack = device_rack, issues = issues)
 }
@@ -372,6 +394,12 @@ ksl_merge_local_racks <- function(data, local_layout) {
     )
   }
   data$racks <- rack_views
+
+  # Ensure rack views are always rendered in human-numeric order (KH01, KH02, ..., KH10).
+  if (length(data$racks) > 0) {
+    ord <- order(sapply(data$racks, function(r) ksl_rack_sort_key(r$rack)))
+    data$racks <- data$racks[ord]
+  }
 
   # Add location and apply node_class override to each node
   for (node_name in names(data$nodes)) {
