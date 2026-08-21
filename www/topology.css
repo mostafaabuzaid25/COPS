@@ -10,34 +10,6 @@
   border-radius: 8px;
 }
 
-.ksl-topology-title {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 12px;
-  padding-bottom: 10px;
-  border-bottom: 1px solid #30363d;
-  gap: 10px;
-}
-
-.ksl-topology-model {
-  font-weight: 600;
-  font-size: 14px;
-  color: #c9d1d9;
-  margin-right: auto;
-}
-
-.ksl-topology-u,
-.ksl-topology-power {
-  background: #161b22;
-  border: 1px solid #30363d;
-  border-radius: 4px;
-  padding: 3px 8px;
-  font-size: 11px;
-  color: #8b949e;
-  white-space: nowrap;
-}
-
 .ksl-topology svg {
   display: block;
   width: 100%;
@@ -53,13 +25,6 @@
   filter: drop-shadow(0 0 8px rgba(0, 0, 0, 0.7));
 }
 
-.ksl-topology rect,
-.ksl-topology circle {
-  filter: drop-shadow(2px 2px 3px rgba(0, 0, 0, 0.45));
-}
-
-.ksl-topology-legend {
-  margin-top: 10px;
-  font-size: 11px;
-  color: #8b949e;
+.ksl-topo-zone rect {
+  filter: drop-shadow(2px 2px 4px rgba(0, 0, 0, 0.4));
 }
