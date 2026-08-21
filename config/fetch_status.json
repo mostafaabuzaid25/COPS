@@ -1,9 +1,9 @@
 {
   "total": 3,
-  "current": 0,
+  "current": 1,
   "nodes": 346,
-  "state": "waiting",
+  "state": "running",
   "source": "ksl-fetch-missing",
-  "message": "waiting for active IPMI collection (attempt 15)",
-  "updated_at": "2026-08-21T09:20:11"
+  "message": "SSH collection starting",
+  "updated_at": "2026-08-21T09:22:01"
 }
