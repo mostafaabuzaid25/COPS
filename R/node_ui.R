@@ -1147,11 +1147,8 @@ ksl_tab_console <- function(node) {
         actionButton("sol_open_ssh", "Open SSH Terminal",
                      class = "btn btn-sm btn-info"),
         if (nzchar(bmc_ip)) {
-          kvm_url <- paste0("https://", bmc_ip)
-          tags$a(href = kvm_url, class = "btn btn-sm btn-info", role = "button",
-                 onclick = sprintf("window.open('%s','ksl-kvm-%s','width=1200,height=800,resizable=yes,scrollbars=yes'); return false;",
-                                   kvm_url, gsub("[^A-Za-z0-9-]", "-", ksl_or_dash(node$hostname, "node"))),
-                 "Open KVM Web UI")
+          actionButton("open_kvm", "Open KVM Web UI",
+                       class = "btn btn-sm btn-info")
         } else NULL,
         uiOutput("sol_console_ui")
       ),

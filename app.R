@@ -2247,6 +2247,25 @@ server <- function(input, output, session) {
     }
   })
 
+  # --- KVM Web UI (detached pop-up, about:blank, no URL exposed) -------------
+
+  observeEvent(input$open_kvm, {
+    if (!ksl_guard(authenticated, session_role, "admin", session)) return()
+    node <- current_node()
+    if (is.null(node)) {
+      showNotification("No node selected", type = "error", duration = 3)
+      return()
+    }
+    data <- ksl_cache_read()
+    n <- if (!is.null(data) && !is.null(data$nodes)) data$nodes[[node]] else NULL
+    bmc_ip <- if (!is.null(n)) ksl_or_dash(n$bmc_ip, "") else ""
+    if (!nzchar(bmc_ip)) {
+      showNotification("BMC IP not known for this node", type = "error", duration = 4)
+      return()
+    }
+    session$sendCustomMessage("open_kvm_window", list(node = node, bmc_ip = bmc_ip))
+  })
+
   # Stream SSH terminal captures to the pop-up window.
   observe({
     ssh_term_timer()
