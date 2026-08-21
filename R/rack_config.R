@@ -97,10 +97,11 @@ ksl_load_local_racks <- function(path) {
                 device_rack = list(), issues = character(0)))
   }
 
-  lines <- readLines(path, warn = FALSE)
-  # Strip comments and blank lines
-  lines <- trimws(lines)
-  lines <- lines[nzchar(lines) & !startsWith(lines, "#")]
+  all_lines <- readLines(path, warn = FALSE)
+  all_lines <- trimws(all_lines)
+  kept <- nzchar(all_lines) & !startsWith(all_lines, "#")
+  line_numbers <- which(kept)
+  lines <- all_lines[kept]
   if (length(lines) < 2) {
     return(list(configured = FALSE, path = path, racks = list(),
                 device_rack = list(), issues = "no data rows"))
@@ -111,6 +112,9 @@ ksl_load_local_racks <- function(path) {
     read.csv(text = paste(lines, collapse = "\n"),
              stringsAsFactors = FALSE, strip.white = TRUE),
     error = function(e) NULL)
+  if (!is.null(parsed) && length(line_numbers) > 1) {
+    parsed$line_no <- line_numbers[-1]
+  }
   if (is.null(parsed)) {
     return(list(configured = FALSE, path = path, racks = list(),
                 device_rack = list(), issues = "malformed CSV"))
@@ -142,11 +146,22 @@ ksl_load_local_racks <- function(path) {
 
   # Add height column if missing
   if (!"height" %in% names(parsed)) parsed$height <- 1
-  parsed$height[is.na(parsed$height)] <- 1
+  if (!"ru" %in% names(parsed)) parsed$ru <- NA
+  parsed$height <- suppressWarnings(as.integer(parsed$height))
+  parsed$ru <- suppressWarnings(as.integer(parsed$ru))
+  parsed$height[is.na(parsed$height) | parsed$height < 1] <- 1
 
   # Add cluster and node_class columns if missing (optional)
   if (!"cluster" %in% names(parsed)) parsed$cluster <- ""
   if (!"node_class" %in% names(parsed)) parsed$node_class <- ""
+
+  # Stable sort so rendering is correct regardless of bulk CSV line order.
+  # Top-of-rack (largest RU) first, then downward.
+  if (nrow(parsed) > 0) {
+    ord <- order(parsed$rack, -parsed$ru, na.last = TRUE)
+    parsed <- parsed[ord, , drop = FALSE]
+    row.names(parsed) <- NULL
+  }
 
   racks <- list()
   device_rack <- list()
@@ -157,18 +172,28 @@ ksl_load_local_racks <- function(path) {
 
   for (i in seq_len(nrow(parsed))) {
     rack <- ksl_rack_text(parsed$rack[i])
-    ru <- suppressWarnings(as.integer(parsed$ru[i]))
+    ru <- as.integer(parsed$ru[i])
     device <- ksl_rack_text(parsed$device[i])
     kind <- tolower(ksl_rack_text(parsed$kind[i], "unknown"))
-    height <- suppressWarnings(as.integer(parsed$height[i]))
+    height <- as.integer(parsed$height[i])
     if (is.na(height) || height < 1) height <- 1
+    line_no <- if (is.null(parsed$line_no)) i else as.integer(parsed$line_no[i])
 
-    if (!nzchar(rack) || is.na(ru)) next
+    if (!nzchar(rack)) {
+      issues <- c(issues, sprintf("line %d: empty rack name", line_no))
+      next
+    }
+    if (is.na(ru) || ru < 1) {
+      issues <- c(issues, sprintf("line %d: invalid RU for '%s'", line_no, device))
+      next
+    }
 
-    # Skip duplicate entries (same rack+RU+device) — the CSV may have
-    # been corrupted with repeated lines. First occurrence wins.
+    # Reject duplicate entries (same rack+RU+device) so bulk edits fail closed.
     key <- paste(rack, ru, device, sep = "|")
-    if (key %in% seen_keys) next
+    if (key %in% seen_keys) {
+      issues <- c(issues, sprintf("line %d: duplicate entry for '%s' at %s U%d", line_no, device, rack, ru))
+      next
+    }
     seen_keys <- c(seen_keys, key)
 
     # Register the rack even if the row is a placeholder (kind=empty or
@@ -180,26 +205,33 @@ ksl_load_local_racks <- function(path) {
       }
       next
     }
-    if (!(kind %in% RACK_KINDS)) {
-      issues <- c(issues, sprintf("row %d: unknown kind %s", i, kind))
+    if (!nzchar(device)) {
+      issues <- c(issues, sprintf("line %d: empty device name at %s U%d", line_no, rack, ru))
       next
     }
-    if (!nzchar(device)) next
+    if (!(kind %in% RACK_KINDS)) {
+      issues <- c(issues, sprintf("line %d: unknown kind '%s' for '%s'", line_no, kind, device))
+      next
+    }
 
     is_server <- kind %in% c("server", "headnode")
 
     # Overlap check: a device at RU occupies RU..RU-height+1 (downward)
     occ <- occupancy[[rack]]
+    overlap <- FALSE
     if (!is.null(occ)) {
       for (offset in 0:(height - 1)) {
-        if (!is.null(occ[[as.character(ru - offset)]])) {
-          issues <- c(issues, sprintf("%s at %s U%d: overlap detected, using height 1",
-                       device, rack, ru))
-          height <- 1  # auto-resolve to avoid overlap
+        existing <- occ[[as.character(ru - offset)]]
+        if (!is.null(existing)) {
+          issues <- c(issues, sprintf(
+            "line %d: '%s' at %s U%d (height %d) overlaps with '%s' at U%d",
+            line_no, device, rack, ru, height, existing$device, existing$ru))
+          overlap <- TRUE
           break
         }
       }
     }
+    if (overlap) next
 
     dev <- list(device = device, ru = ru, height = height,
                 kind = kind, is_server = is_server,
@@ -226,6 +258,13 @@ ksl_load_local_racks <- function(path) {
         cluster = ksl_rack_text(parsed$cluster[i]),
         node_class = tolower(ksl_rack_text(parsed$node_class[i])))
     }
+  }
+
+  # If any format/overlap issue was found, do not expose the layout;
+  # the operator must fix the CSV before the rack view updates.
+  if (length(issues) > 0) {
+    return(list(configured = FALSE, path = path, racks = list(),
+                device_rack = list(), issues = issues))
   }
 
   # Sort devices by RU descending and compute counts
