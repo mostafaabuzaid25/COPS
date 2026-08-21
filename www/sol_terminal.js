@@ -286,17 +286,67 @@
     kslSshWindow = null;
   });
 
+  function buildConsoleHtml(msg) {
+    var ctype = (msg.console_type || "Console").toUpperCase();
+    var node = escapeHtml(msg.node || "node");
+    var url = escapeHtml(msg.url || "");
+    var ct = escapeHtml(msg.console_type || "console");
+    return [
+      '<!DOCTYPE html>',
+      '<html lang="en"><head>',
+      '<meta charset="utf-8">',
+      '<title>' + ctype + ' — ' + node + '</title>',
+      '<style>',
+      '  * { box-sizing: border-box; margin: 0; padding: 0; }',
+      '  html, body { height: 100%; overflow: hidden; }',
+      '  body { display: flex; flex-direction: column; background: #0d1117; color: #c9d1d9; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }',
+      '  .ksl-console-toolbar { background: #161b22; border-bottom: 1px solid #30363d; padding: 6px 12px; display: flex; align-items: center; gap: 10px; flex-shrink: 0; }',
+      '  .ksl-console-title { font-size: 14px; font-weight: 600; margin-right: auto; }',
+      '  .ksl-console-btn { background: #21262d; border: 1px solid #30363d; border-radius: 4px; color: #c9d1d9; padding: 5px 10px; font-size: 12px; cursor: pointer; }',
+      '  .ksl-console-btn:hover { background: #30363d; }',
+      '  .ksl-console-btn.success { color: #3fb950; }',
+      '  .ksl-console-btn.warning { color: #f0883e; }',
+      '  .ksl-console-btn.danger { color: #f85149; }',
+      '  .ksl-console-view { flex: 1; overflow: hidden; }',
+      '  .ksl-console-view iframe { width: 100%; height: 100%; border: none; }',
+      '</style>',
+      '</head><body>',
+      '  <div class="ksl-console-toolbar">',
+      '    <span class="ksl-console-title">' + ctype + ' — ' + node + '</span>',
+      '    <button class="ksl-console-btn success" onclick="kslPower(\'on\')">Power ON</button>',
+      '    <button class="ksl-console-btn danger" onclick="kslPower(\'off\')">Power OFF</button>',
+      '    <button class="ksl-console-btn warning" onclick="kslPower(\'reset\')">Reset</button>',
+      '    <button class="ksl-console-btn danger" onclick="kslDisconnect()">Disconnect</button>',
+      '  </div>',
+      '  <div class="ksl-console-view"><iframe src="' + url + '"></iframe></div>',
+      '  <script>',
+      '    var seq = 0;',
+      '    function kslPower(cmd) {',
+      '      seq++;',
+      '      try { window.opener.Shiny.setInputValue("console_popup_power", "' + node + '|" + cmd + "|' + ct + '|" + seq, {priority: "event"}); } catch(e) {}',
+      '    }',
+      '    function kslDisconnect() {',
+      '      seq++;',
+      '      try { window.opener.Shiny.setInputValue("console_popup_disconnect", "' + node + '|' + ct + '|" + seq, {priority: "event"}); } catch(e) {}',
+      '      setTimeout(function() { window.close(); }, 300);',
+      '    }',
+      '  </script>',
+      '</body></html>'
+    ].join('\n');
+  }
+
   Shiny.addCustomMessageHandler("open_console_window", function(msg) {
     var ctype = (msg.console_type || "Console").toUpperCase();
     var name = "ksl-" + ctype.toLowerCase() + "-" + (msg.node || "node");
-    var w = window.open(msg.url, name,
+    var w = window.open("", name,
       "width=1280,height=800,resizable=yes,scrollbars=yes,menubar=no,toolbar=no,location=no,status=no");
     if (!w) {
       alert("Pop-up blocked. Please allow pop-ups for this site to open the console.");
     } else {
-      try {
-        setTimeout(function() { w.document.title = ctype + " — " + (msg.node || "node"); }, 500);
-      } catch (e) {}
+      w.document.open();
+      w.document.write(buildConsoleHtml(msg));
+      w.document.close();
+      w.document.title = ctype + " — " + (msg.node || "node");
       w.focus();
     }
   });
