@@ -1670,3 +1670,84 @@ hr { border-color: var(--ksl-border); }
   gap: 8px;
   margin-top: 6px;
 }
+
+/* --- Real-time FETCH DATA progress panel ------------------------------- */
+.ksl-fetch-panel {
+  background: #1e2430;
+  border: 1px solid #2a3142;
+  border-radius: 6px;
+  padding: 16px;
+  margin-top: 12px;
+}
+.ksl-fetch-summary {
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: #e2e8f0;
+  margin-bottom: 8px;
+}
+.ksl-progress-animated { overflow: hidden; }
+.ksl-progress-bar-animated {
+  transition: width 0.3s ease-in-out;
+  text-align: left;
+  font-size: 0.85rem;
+}
+.ksl-fetch-activity {
+  margin-bottom: 12px;
+  font-size: 0.9rem;
+}
+.ksl-fetch-active-list {
+  color: #3b82f6;
+  font-family: "Fira Code", "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+  word-break: break-word;
+  margin-top: 4px;
+}
+.ksl-fetch-latest {
+  margin-bottom: 12px;
+  font-family: "Fira Code", "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+  font-size: 0.95rem;
+}
+.ksl-fetch-stats .ksl-table {
+  width: auto;
+  margin-bottom: 12px;
+}
+.ksl-fetch-stats .ksl-table td {
+  padding: 2px 12px 2px 0;
+  border: none;
+}
+.ksl-fetch-feed {
+  margin-top: 12px;
+}
+.ksl-fetch-feed-rows {
+  max-height: 220px;
+  overflow-y: auto;
+  background: #11161f;
+  border: 1px solid #2a3142;
+  border-radius: 4px;
+  padding: 6px;
+  font-family: "Fira Code", "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+  font-size: 0.85rem;
+}
+.ksl-fetch-feed-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 1px 0;
+  border-bottom: 1px solid #202736;
+}
+.ksl-fetch-time {
+  color: #64748b;
+  min-width: 60px;
+}
+.ksl-fetch-node {
+  color: #e2e8f0;
+  min-width: 100px;
+}
+.ksl-fetch-msg {
+  color: #94a3b8;
+}
+.ksl-state-pending { color: #475569; }
+.ksl-state-queued { color: #64748b; }
+.ksl-state-active { color: #3b82f6; }
+.ksl-state-ok { color: #10b981; }
+.ksl-state-bad { color: #ef4444; }
+.ksl-state-warn { color: #f59e0b; }
