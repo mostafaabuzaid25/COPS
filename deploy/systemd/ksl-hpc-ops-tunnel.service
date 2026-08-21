@@ -2,9 +2,11 @@
 Description=KSL HPC Operations SSH tunnel to kslpower
 # COPS frontend path: Browser -> kslpower:3838 (nginx) -> 127.0.0.1:3837
 # (sshd reverse forward, this tunnel) -> hpcmgmt1 127.0.0.1:3838 (Shiny).
+# An additional reverse forward for noVNC/websockify is also established:
+# kslpower 127.0.0.1:6080 -> hpcmgmt1 127.0.0.1:6080.
 # The tunnel is initiated FROM hpcmgmt1 TOWARD kslpower; kslpower needs no
-# SSH access to hpcmgmt1.  The forward binds loopback on kslpower so the raw
-# tunnel port is never publicly reachable — only nginx :3838 is.
+# SSH access to hpcmgmt1.  The forwards bind loopback on kslpower so the raw
+# tunnel ports are never publicly reachable — only nginx :3838 is.
 # kslpower.utech.cwru.edu and kslpower.utech.case.edu are the same host.
 After=network-online.target
 Wants=network-online.target
@@ -13,7 +15,7 @@ Wants=network-online.target
 Type=simple
 User=root
 WorkingDirectory=/root
-ExecStart=/usr/bin/ssh -NT -i /root/.ssh/id_ed25519 -o BatchMode=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ExitOnForwardFailure=yes -o StrictHostKeyChecking=accept-new -R 127.0.0.1:3837:127.0.0.1:3838 root@kslpower.utech.cwru.edu
+ExecStart=/usr/bin/ssh -NT -i /root/.ssh/id_ed25519 -o BatchMode=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ExitOnForwardFailure=yes -o StrictHostKeyChecking=accept-new -R 127.0.0.1:3837:127.0.0.1:3838 -R 127.0.0.1:6080:127.0.0.1:6080 root@kslpower.utech.cwru.edu
 Restart=always
 RestartSec=10
 
