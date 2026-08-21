@@ -139,27 +139,6 @@
   var popupFeatures = "width=820,height=620,resizable=yes,scrollbars=yes," +
     "menubar=no,toolbar=no,location=no,status=no";
 
-  function openPendingPopup(kind) {
-    var current = kind === "sol" ? kslSolWindow : kslSshWindow;
-    if (current && !current.closed) { current.focus(); return current; }
-    var popup = window.open("", "ksl-" + kind + "-pending", popupFeatures);
-    if (popup) {
-      popup.document.open();
-      popup.document.write("<!doctype html><title>Opening console</title>" +
-        "<body style='background:#0d1117;color:#c9d1d9;font:14px monospace;padding:20px'>" +
-        "Connecting&hellip;</body>");
-      popup.document.close();
-    }
-    if (kind === "sol") kslSolWindow = popup; else kslSshWindow = popup;
-    return popup;
-  }
-
-  document.addEventListener("click", function(e) {
-    var button = e.target.closest ? e.target.closest("#sol_open_window,#sol_open_ssh") : null;
-    if (!button) return;
-    openPendingPopup(button.id === "sol_open_window" ? "sol" : "ssh");
-  }, true);
-
   Shiny.addCustomMessageHandler("open_sol_window", function(node) {
     if (!kslSolWindow || kslSolWindow.closed) kslSolWindow = window.open("", "ksl-sol-" + node, popupFeatures);
     if (!kslSolWindow) {
