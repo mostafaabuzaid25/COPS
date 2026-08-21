@@ -158,6 +158,133 @@ ksl_source_stale <- function(source, max_age = KSL_STALE_SECONDS) {
 }
 
 # ---------------------------------------------------------------------------
+# Live fetch-progress tracking (one-button "FETCH DATA" UI)
+# ---------------------------------------------------------------------------
+
+KSL_FETCH_PROGRESS_MIN_INTERVAL <- 0.35
+.ksl_fetch_progress <- new.env(parent = emptyenv())
+
+ksl_fetch_progress_path <- function(name) {
+  dir <- .ksl_fetch_progress$dir
+  if (is.null(dir) || !nzchar(dir)) dir <- file.path(getwd(), "config")
+  file.path(dir, name)
+}
+
+ksl_fetch_progress_init <- function(targets, dir = NULL, source = "all", phase = "pending") {
+  if (is.null(targets) || length(targets) == 0) return(invisible(NULL))
+  .ksl_fetch_progress$enabled <- TRUE
+  .ksl_fetch_progress$dir <- if (is.null(dir)) file.path(getwd(), "config") else dir
+  .ksl_fetch_progress$source <- source
+  .ksl_fetch_progress$phase <- phase
+  .ksl_fetch_progress$state <- "running"
+  .ksl_fetch_progress$total <- length(targets)
+  .ksl_fetch_progress$targets <- as.character(targets)
+  .ksl_fetch_progress$nodes <- new.env(parent = emptyenv())
+  .ksl_fetch_progress$events <- list()
+  .ksl_fetch_progress$last_write <- NULL
+  .ksl_fetch_progress$latest <- list(node = "", message = "")
+  .ksl_fetch_progress$message <- ""
+  for (nm in .ksl_fetch_progress$targets) {
+    if (nzchar(nm)) {
+      .ksl_fetch_progress$nodes[[nm]] <- list(state = "pending", message = "", ts = ksl_timestamp())
+    }
+  }
+  ksl_fetch_progress_write(force = TRUE)
+  invisible(NULL)
+}
+
+ksl_fetch_progress_set_phase <- function(phase, source = NULL) {
+  if (is.null(.ksl_fetch_progress$enabled) || !.ksl_fetch_progress$enabled) return(invisible(NULL))
+  if (!is.null(source)) .ksl_fetch_progress$source <- source
+  .ksl_fetch_progress$phase <- phase
+  ksl_fetch_progress_write(force = TRUE)
+  invisible(NULL)
+}
+
+ksl_fetch_progress_update <- function(node = NULL, nodes = NULL, state, message = "", phase = NULL, force = FALSE) {
+  if (is.null(.ksl_fetch_progress$enabled) || !.ksl_fetch_progress$enabled) return(invisible(NULL))
+  if (!is.null(phase)) .ksl_fetch_progress$phase <- phase
+  now <- ksl_timestamp()
+  nms <- if (!is.null(nodes)) as.character(nodes) else if (!is.null(node) && nzchar(as.character(node))) as.character(node) else NULL
+  if (is.null(nms) || length(nms) == 0) return(invisible(NULL))
+  for (nm in nms) {
+    if (!nzchar(nm)) next
+    .ksl_fetch_progress$nodes[[nm]] <- list(state = state, message = message, ts = now)
+    .ksl_fetch_progress$events[[length(.ksl_fetch_progress$events) + 1]] <- list(
+      ts = now, node = nm, state = state, message = message)
+  }
+  .ksl_fetch_progress$latest <- list(
+    node = nms[[length(nms)]],
+    state = state,
+    message = if (nzchar(message)) message else state
+  )
+  ev <- .ksl_fetch_progress$events
+  if (length(ev) > 200) ev <- ev[(length(ev) - 199):length(ev)]
+  .ksl_fetch_progress$events <- ev
+  ksl_fetch_progress_write(force = force)
+  invisible(NULL)
+}
+
+ksl_fetch_progress_done <- function(state = "done", message = "") {
+  if (is.null(.ksl_fetch_progress$enabled) || !.ksl_fetch_progress$enabled) return(invisible(NULL))
+  .ksl_fetch_progress$state <- state
+  .ksl_fetch_progress$message <- message
+  ksl_fetch_progress_write(force = TRUE)
+  .ksl_fetch_progress$enabled <- FALSE
+  invisible(NULL)
+}
+
+ksl_fetch_progress_write <- function(force = FALSE) {
+  now <- as.numeric(Sys.time())
+  if (!force) {
+    last <- .ksl_fetch_progress$last_write
+    if (!is.null(last) && (now - last) < KSL_FETCH_PROGRESS_MIN_INTERVAL) {
+      return(invisible(FALSE))
+    }
+  }
+  .ksl_fetch_progress$last_write <- now
+
+  node_states <- list()
+  active <- character(0)
+  counts <- list(completed = 0, failed = 0, timeout = 0, unreachable = 0)
+  nms <- ls(.ksl_fetch_progress$nodes)
+  for (nm in nms) {
+    rec <- .ksl_fetch_progress$nodes[[nm]]
+    node_states[[nm]] <- rec
+    if (rec$state %in% c("collecting", "connecting", "queued")) {
+      active <- c(active, nm)
+    } else if (rec$state == "completed") {
+      counts$completed <- counts$completed + 1
+    } else if (rec$state == "failed") {
+      counts$failed <- counts$failed + 1
+    } else if (rec$state == "timeout") {
+      counts$timeout <- counts$timeout + 1
+    } else if (rec$state == "unreachable") {
+      counts$unreachable <- counts$unreachable + 1
+    }
+  }
+  finished <- counts$completed + counts$failed + counts$timeout + counts$unreachable
+
+  summary <- list(
+    state = if (is.null(.ksl_fetch_progress$state)) "running" else .ksl_fetch_progress$state,
+    source = .ksl_fetch_progress$source,
+    phase = .ksl_fetch_progress$phase,
+    total = .ksl_fetch_progress$total,
+    finished = finished,
+    counts = counts,
+    active = active,
+    pending = .ksl_fetch_progress$total - finished,
+    latest = .ksl_fetch_progress$latest,
+    events = tail(.ksl_fetch_progress$events, 20),
+    active = active,
+    message = .ksl_fetch_progress$message,
+    updated_at = now
+  )
+  ksl_write_json_atomic(summary, ksl_fetch_progress_path("fetch_progress_summary.json"))
+  invisible(TRUE)
+}
+
+# ---------------------------------------------------------------------------
 # Inventory helpers
 # ---------------------------------------------------------------------------
 
@@ -470,6 +597,12 @@ ksl_collect_ipmi <- function(racks = NULL) {
     return(invisible(NULL))
   }
 
+  all_hosts <- vapply(seq_len(total), function(i) ksl_clean_scalar(servers$hostname[i]), "")
+  all_hosts <- all_hosts[nzchar(all_hosts)]
+  ksl_fetch_progress_set_phase("IPMI power discovery", source = "ipmi")
+  ksl_fetch_progress_update(nodes = all_hosts, state = "collecting",
+                            message = "Discovering BMC power", force = TRUE)
+
   on_count <- 0
   off_count <- 0
   unreachable_count <- 0
@@ -499,6 +632,9 @@ ksl_collect_ipmi <- function(racks = NULL) {
 
     ksl_write_source_progress("ipmi", "running", current = i, total = total,
                               nodes = 0, message = sprintf("recording %s", hostname))
+
+    ksl_fetch_progress_update(node = hostname, state = "collecting",
+                              message = "Collecting BMC telemetry")
 
     rec <- list(
       hostname = hostname,
@@ -562,6 +698,19 @@ ksl_collect_ipmi <- function(racks = NULL) {
 
     ipmi_file <- file.path(KSL_IPMI_DIR, paste0(hostname, ".json"))
     ksl_write_json_atomic(rec, ipmi_file)
+
+    ipmi_final_state <- if (identical(rec$state, "collected")) "completed" else "unreachable"
+    ipmi_final_msg <- if (identical(rec$power, "on")) {
+      "IPMI data received"
+    } else if (identical(rec$power, "off")) {
+      "BMC powered off"
+    } else if (identical(rec$state, "missing_bmc")) {
+      "No BMC IP"
+    } else {
+      rec$power
+    }
+    ksl_fetch_progress_update(node = hostname, state = ipmi_final_state,
+                              message = ipmi_final_msg)
   }
 
   ksl_write_source_state("ipmi", "done", current = total, total = total,
@@ -842,6 +991,12 @@ ksl_collect_ssh <- function(racks = NULL) {
     return(invisible(NULL))
   }
 
+  all_hosts <- vapply(seq_len(total), function(i) ksl_clean_scalar(servers$hostname[i]), "")
+  all_hosts <- all_hosts[nzchar(all_hosts)]
+  ksl_fetch_progress_set_phase("SSH node validation", source = "ssh")
+  ksl_fetch_progress_update(nodes = all_hosts, state = "connecting",
+                            message = "Validating SSH reachability", force = TRUE)
+
   reachable_count <- 0
   skipped_count <- 0
   unknown_skip_count <- 0
@@ -866,6 +1021,9 @@ ksl_collect_ssh <- function(racks = NULL) {
     ksl_write_source_progress("ssh", "running", current = i, total = total,
                               nodes = reachable_count,
                               message = sprintf("recording %s", hostname))
+
+    ksl_fetch_progress_update(node = hostname, state = "collecting",
+                              message = "Collecting node telemetry")
 
     rec <- list(
       hostname = hostname,
@@ -955,6 +1113,33 @@ ksl_collect_ssh <- function(racks = NULL) {
 
     ssh_file <- file.path(KSL_SSH_DIR, paste0(hostname, ".json"))
     ksl_write_json_atomic(rec, ssh_file)
+
+    ssh_final_state <- "failed"
+    ssh_final_msg <- if (nzchar(rec$ssh_status)) rec$ssh_status else "SSH failed"
+    if (identical(rec$state, "collected") && identical(rec$ssh_status, "reachable")) {
+      ssh_final_state <- "completed"
+      ssh_final_msg <- "Hardware data received"
+    } else if (identical(rec$ssh_status, "timeout")) {
+      ssh_final_state <- "timeout"
+      ssh_final_msg <- "SSH timeout"
+    } else if (identical(rec$ssh_status, "unreachable")) {
+      ssh_final_state <- "unreachable"
+      ssh_final_msg <- "SSH unreachable"
+    } else if (identical(rec$ssh_status, "authentication_failed")) {
+      ssh_final_state <- "failed"
+      ssh_final_msg <- "SSH authentication failed"
+    } else if (identical(rec$ssh_status, "host_key_error")) {
+      ssh_final_state <- "failed"
+      ssh_final_msg <- "SSH host key error"
+    } else if (identical(rec$ssh_status, "not_attempted_powered_off")) {
+      ssh_final_state <- "completed"
+      ssh_final_msg <- "SSH skipped: powered off"
+    } else if (identical(rec$ssh_status, "not_attempted_power_unknown")) {
+      ssh_final_state <- "unreachable"
+      ssh_final_msg <- "SSH skipped: power unknown"
+    }
+    ksl_fetch_progress_update(node = hostname, state = ssh_final_state,
+                              message = ssh_final_msg)
   }
 
   ksl_write_source_state("ssh", "done", current = total, total = total,
