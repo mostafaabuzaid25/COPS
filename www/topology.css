@@ -103,3 +103,70 @@
   min-height: 600px;
   overflow: hidden;
 }
+
+/* ---------------------------------------------------------------------------
+ * Full-screen topology workspace
+ * --------------------------------------------------------------------------- */
+
+.ksl-topology-fullscreen {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: #0d1117;
+}
+
+.ksl-topology-header {
+  padding: 10px 16px;
+  border-bottom: 1px solid #30363d;
+  background: #161b22;
+}
+
+.ksl-topology-title {
+  color: #c9d1d9;
+  font-size: 1.1rem;
+  display: block;
+}
+
+.ksl-topology-subtitle {
+  color: #8b949e;
+  font-size: 0.8rem;
+  margin-top: 2px;
+}
+
+.ksl-topology-canvas {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
+  padding: 12px;
+  box-sizing: border-box;
+}
+
+.modal-dialog.ksl-topology-fullscreen {
+  width: 98vw !important;
+  max-width: 98vw !important;
+  height: 96vh;
+  margin: 2vh auto;
+}
+
+.modal-dialog.ksl-topology-fullscreen .modal-content {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: #0d1117;
+  border: 1px solid #30363d;
+}
+
+.modal-dialog.ksl-topology-fullscreen .modal-body {
+  flex: 1 1 auto;
+  overflow: hidden;
+  padding: 0;
+  background: #0d1117;
+}
+
+.modal-dialog.ksl-topology-fullscreen .modal-header,
+.modal-dialog.ksl-topology-fullscreen .modal-footer {
+  border-color: #30363d;
+  background: #161b22;
+}

@@ -869,7 +869,7 @@ ksl_build_layout <- function(node) {
     } else {
       mid_y
     }
-    for (i in seq_len(min(n_nics, 12L))) {
+    for (i in seq_len(n_nics)) {
       col <- (i - 1L) %% 8L
       row <- (i - 1L) %/% 8L
       nx <- cpu_start_x + col * (nic_w + nic_gap)
@@ -956,6 +956,21 @@ ksl_tab_topology <- function(node) {
     return(shiny::div(class = "ksl-empty",
                       shiny::strong("No hardware data for topology.")))
   }
-  shiny::div(class = "ksl-topology ksl-topology-panel", style = "width:100%; height:100%;",
-             ksl_server_svg(ksl_build_layout(node)))
+  inv <- ksl_normalize_inventory(node)
+  status_bar <- paste0(
+    "CPU: ", length(inv$processors),
+    " · DIMM: ", length(inv$memory),
+    " · FAN: ", length(inv$fans),
+    " · PSU: ", length(inv$psus),
+    " · DRIVES: ", length(inv$drives),
+    if (length(inv$gpus) > 0) paste0(" · GPU: ", length(inv$gpus)) else "",
+    if (length(inv$nics) > 0) paste0(" · NIC: ", length(inv$nics)) else "")
+  header <- shiny::div(class = "ksl-topology-header",
+    shiny::strong(paste0(inv$system$manufacturer, " ", inv$system$product_name), class = "ksl-topology-title"),
+    shiny::div(class = "ksl-topology-subtitle",
+      paste0(inv$system$chassis, " · ", status_bar, " · Sources: SSH + BMC")))
+  shiny::div(class = "ksl-topology ksl-topology-fullscreen",
+             header,
+             shiny::div(class = "ksl-topology-canvas",
+                        ksl_server_svg(ksl_build_layout(node))))
 }

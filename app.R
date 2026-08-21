@@ -52,7 +52,20 @@ ui <- fluidPage(
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("styles.css?v=", format(Sys.time(), "%s"))),
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("topology.css?v=", as.integer(file.info("www/topology.css")$mtime))),
     tags$meta(name = "viewport", content = "width=device-width, initial-scale=1"),
-    tags$script(src = paste0("sol_terminal.js?v=", as.integer(file.info("www/sol_terminal.js")$mtime)))
+    tags$script(src = paste0("sol_terminal.js?v=", as.integer(file.info("www/sol_terminal.js")$mtime))),
+    tags$script(HTML("
+      Shiny.addCustomMessageHandler('ksl_toggle_topology_fullscreen', function(msg) {
+        var $dlg = $('#shiny-modal .modal-dialog');
+        var $tab = $('#node_tabs');
+        if (msg.active) {
+          $dlg.addClass('ksl-topology-fullscreen');
+          $('body').addClass('ksl-topology-open');
+        } else {
+          $dlg.removeClass('ksl-topology-fullscreen');
+          $('body').removeClass('ksl-topology-open');
+        }
+      });
+    "))
   ),
 
   # --- Login layer (shown until authenticated) ---
@@ -1081,6 +1094,8 @@ server <- function(input, output, session) {
   observeEvent(input$node_tabs, {
     tab <- input$node_tabs
     if (!is.null(tab) && nzchar(tab)) node_active_tab(tab)
+    session$sendCustomMessage("ksl_toggle_topology_fullscreen",
+                              list(active = !is.null(tab) && identical(tab, "Topology")))
   }, ignoreNULL = TRUE, ignoreInit = TRUE)
 
   # Per-node data: snapshot the node data at the moment the drawer is opened.
