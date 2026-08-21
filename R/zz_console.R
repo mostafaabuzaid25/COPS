@@ -171,7 +171,11 @@ ksl_console_remove_by_node <- function(node) {
   if (!file.exists(KSL_CONSOLE_TOKEN_FILE)) return(invisible(NULL))
   lines <- readLines(KSL_CONSOLE_TOKEN_FILE)
   keep <- !grepl(node, lines, fixed = TRUE)
+  removed <- lines[!keep]
   writeLines(lines[keep], KSL_CONSOLE_TOKEN_FILE)
+  for (ln in removed) {
+    ksl_console_kill_processes(ln)
+  }
   invisible(NULL)
 }
 
@@ -197,6 +201,7 @@ ksl_console_cleanup <- function() {
   # Each token line looks like: type_node_178424_123456: 192.168.x.y:5901
   ts <- sapply(strsplit(sapply(strsplit(lines, ":"), "[", 1), "_"), function(x) {
     t <- x[length(x) - 1]
+    if (length(t) == 0) return(NA_real_)
     suppressWarnings(as.numeric(t) / 1e6)
   })
   cutoff <- as.numeric(Sys.time()) - KSL_CONSOLE_TTL
