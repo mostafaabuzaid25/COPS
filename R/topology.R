@@ -602,65 +602,140 @@ ksl_server_counts <- function(node) {
        gpus = gpus, cpu_cores = cpu_cores, cores_per_socket = cores_per_socket)
 }
 
+ksl_dimm_socket <- function(x, y, w, h, dimms, label = "") {
+  if (length(dimms) == 0) return(NULL)
+  cols <- if (length(dimms) <= 8L) 2L else if (length(dimms) <= 16L) 4L else 8L
+  rows <- as.integer(ceiling(length(dimms) / cols))
+  pad <- 8
+  slot_w <- (w - 2 * pad) / cols - 2
+  slot_h <- (h - 2 * pad - 28) / rows - 2
+  children <- list(
+    ksl_rect(x, y, w, h, rx = 6, fill = "#21262d", stroke = "#30363d",
+             stroke_width = 1, class = "ksl-topology-chassis"),
+    ksl_text(x + w / 2, y + h - 10,
+             if (nzchar(label)) label else paste0("DIMMs (", length(dimms), ")"),
+             size = "9px", fill = "#8b949e")
+  )
+  sx <- x + pad + (w - 2 * pad - cols * (slot_w + 2) + 2) / 2
+  sy <- y + pad
+  for (i in seq_along(dimms)) {
+    r <- (i - 1L) %/% cols
+    c <- (i - 1L) %% cols
+    d <- dimms[[i]]
+    fill <- if (isTRUE(d$populated)) "#a371f7" else if (is.na(d$populated)) "#6c757d" else "#30363d"
+    children[[length(children) + 1L]] <- shiny::tags$rect(
+      x = sx + c * (slot_w + 2), y = sy + r * (slot_h + 2),
+      width = slot_w, height = slot_h, rx = 1,
+      fill = fill, stroke = "#30363d", "stroke-width" = 1)
+    if (isTRUE(d$populated) && slot_h >= 12 && is.finite(ksl_or_num(d$size, 0))) {
+      children[[length(children) + 1L]] <- ksl_text(
+        sx + c * (slot_w + 2) + slot_w / 2,
+        sy + r * (slot_h + 2) + slot_h / 2,
+        as.character(round(ksl_or_num(d$size, 0) / 1024, 1)),
+        size = sprintf("%dpx", max(6L, round(slot_h * 0.4))),
+        fill = "#0d1117", weight = "bold")
+    }
+  }
+  do.call(shiny::tags$g, c(list(class = "ksl-topo-zone"), children))
+}
+
+ksl_nic_card <- function(x, y, w, h, idx, nic) {
+  children <- list(
+    ksl_rect(x, y, w, h, rx = 4, fill = "#21262d", stroke = "#30363d",
+             stroke_width = 1, class = "ksl-topo-zone"),
+    ksl_text(x + w / 2, y + h / 2 - 6, paste0("NIC", idx),
+             size = "9px", fill = "#58a6ff", weight = "bold"),
+    ksl_text(x + w / 2, y + h / 2 + 8, ksl_or_empty(nic$name),
+             size = "8px", fill = "#8b949e"),
+    ksl_text(x + w / 2, y + h / 2 + 18, ksl_or_empty(nic$mac),
+             size = "7px", fill = "#6c757d")
+  )
+  do.call(shiny::tags$g, c(list(class = "ksl-topo-zone"), children))
+}
+
+ksl_pcie_card <- function(x, y, w, h, idx, p) {
+  children <- list(
+    ksl_rect(x, y, w, h, rx = 4, fill = "#21262d", stroke = "#30363d",
+             stroke_width = 1, class = "ksl-topo-zone"),
+    ksl_text(x + w / 2, y + h / 2 - 6,
+             ksl_vendor_short(ksl_or_empty(p$vendor)),
+             size = "9px", fill = "#c9d1d9", weight = "bold"),
+    ksl_text(x + w / 2, y + h / 2 + 8, ksl_or_empty(p$class),
+             size = "8px", fill = "#8b949e"),
+    ksl_text(x + w / 2, y + h / 2 + 18, ksl_or_empty(p$pci_address),
+             size = "7px", fill = "#6c757d")
+  )
+  do.call(shiny::tags$g, c(list(class = "ksl-topo-zone"), children))
+}
+
 ksl_build_layout <- function(node) {
+  if (is.null(node)) {
+    return(list(W = 1000, H = 650, brand = "#6c757d", model = "unknown",
+                components = list()))
+  }
+  inv <- ksl_normalize_inventory(node)
   W <- 1000
   H <- 650
+  model <- ksl_or_empty(inv$system$product_name,
+                        ksl_or_empty(node$hardware$model, "Server"))
+  manufacturer <- ksl_or_empty(inv$system$manufacturer,
+                               ksl_or_empty(node$hardware$manufacturer, ""))
+  brand <- ksl_brand_color(manufacturer, model)
+  man_short <- ksl_vendor_short(manufacturer)
+  model_label <- if (nzchar(man_short) && !identical(man_short, "Server")) {
+    paste(man_short, model)
+  } else {
+    model
+  }
+  u <- ksl_u_height(model)
 
-  hw <- if (is.null(node$hardware)) list() else node$hardware
+  n_cpu <- length(inv$processors)
+  n_gpu <- length(inv$gpus)
+  n_dimm <- length(inv$memory)
+  n_drive <- length(inv$drives)
+  n_psu <- length(inv$psus)
+  n_fan <- length(inv$fans)
+
   bmc <- if (is.null(node$bmc)) list() else node$bmc
-  gp <- if (is.null(node$gpu)) list() else node$gpu
-  cts <- ksl_server_counts(node)
-
-  brand <- ksl_brand_color(hw$manufacturer, hw$model)
-  man <- ksl_topology_or(hw$manufacturer, "")
-  mod <- ksl_topology_or(hw$model, "Server")
-  model_label <- if (nzchar(man)) paste(man, mod) else mod
-
-  n_cpu <- as.integer(cts$cpus)
-  n_gpu <- as.integer(cts$gpus)
-  n_dimm <- as.integer(cts$dimms)
-  n_drive <- as.integer(cts$drives)
-  n_psu <- as.integer(cts$psus)
-  n_fan <- as.integer(cts$n_fans)
-  fan_groups <- cts$fan_groups
-  psu_info <- cts$psu_info
-
-  cpu_temps <- ksl_get_cpu_temps(bmc, n_cpu)
-  cpu_temp_max <- ksl_first_cpu_temp(bmc)
+  cpu_temps <- ksl_get_cpu_temps(bmc, max(n_cpu, 1L))
   cpu_util <- ksl_topology_num(node$os$cpu_pct, 0)
-  cpu_model <- ksl_topology_or(hw$cpu_model, "")
-  cpu_cores_per <- cts$cores_per_socket
-
-  gpu_temps <- ksl_get_gpu_temps(gp, n_gpu)
   pwr_total <- ksl_get_power(bmc)
-  mem_gb <- ksl_get_mem_gb(node)
 
-  children <- list()
-  children[[1L]] <- ksl_rect(0, 0, W, H, rx = 0, fill = "#0d1117", stroke = "none")
+  components <- list()
+
+  components[[1]] <- list(x = 0, y = 0, w = W, h = H, type = "chassis",
+                          label = "Chassis", tooltip = paste(model_label, u, "U chassis"),
+                          children = ksl_rect(0, 0, W, H, rx = 0,
+                                              fill = "#0d1117", stroke = "none"))
 
   ch_x <- 30
   ch_y <- 80
   ch_w <- W - 60
   ch_h <- H - 110
+  components[[2]] <- list(x = ch_x, y = ch_y, w = ch_w, h = ch_h, type = "chassis",
+                          label = model_label, tooltip = paste(model_label, u, "U chassis"),
+                          children = ksl_rect(ch_x, ch_y, ch_w, ch_h, rx = 12,
+                                              fill = "#0d1117", stroke = brand,
+                                              stroke_width = 3, class = "ksl-topology-chassis"))
 
-  children <- c(children, list(
-    ksl_rect(ch_x, ch_y, ch_w, ch_h, rx = 12, fill = "#0d1117",
-             stroke = brand, stroke_width = 3, class = "ksl-topology-chassis")
-  ))
-
-  children <- c(children, list(
+  title_children <- shiny::tagList(
     ksl_text(W / 2, 30, toupper(model_label), size = "15px",
              fill = "#c9d1d9", weight = "bold"),
     ksl_text(W / 2, 48,
-             paste0("U", cts$u, " · ", n_cpu, " CPU", if (n_cpu > 1) "s" else "",
-                    if (is.finite(mem_gb) && mem_gb > 0) paste0(" · ", mem_gb, " GB RAM") else ""),
+             paste0("U", u, " · ", n_cpu, " CPU", if (n_cpu > 1L) "s" else "",
+                    if (n_dimm > 0) paste0(" · ", n_dimm, " DIMM") else "",
+                    if (n_gpu > 0) paste0(" · ", n_gpu, " GPU") else ""),
              size = "9px", fill = "#8b949e")
-  ))
+  )
+  components[[3]] <- list(x = W / 2 - 150, y = 18, w = 300, h = 40, type = "title",
+                          label = model_label, tooltip = model_label,
+                          children = title_children)
 
   airflow_w <- ch_w - 240
-  children <- c(children, list(
-    ksl_airflow(ch_x + 120, ch_y + 20, airflow_w)
-  ))
+  components[[4]] <- list(x = ch_x + 120, y = ch_y + 20, w = airflow_w, h = 20,
+                          type = "airflow", label = "Airflow",
+                          tooltip = "Front intake → rear exhaust",
+                          children = ksl_airflow(ch_x + 120, ch_y + 20, airflow_w))
 
   pad <- 15
   top_y <- ch_y + 55
@@ -686,126 +761,201 @@ ksl_build_layout <- function(node) {
   drive_rows <- as.integer(ceiling(n_drive / drive_cols))
   drive_bay_h <- drive_rows * drive_h_per + (drive_rows - 1L) * drive_row_gap + 24
 
+  components[[5]] <- list(x = left_in, y = top_y, w = drive_bay_w, h = drive_bay_h,
+                          type = "drive", label = "Drives",
+                          tooltip = paste(n_drive, "drives"),
+                          children = ksl_drive_bay(left_in, top_y, drive_bay_w, drive_bay_h, n_drive))
+
   cpu_start_x <- left_in + drive_bay_w + 25
 
-  cpu_dims <- ksl_cpu_block_dims(cpu_cores_per)
-  cpu_w <- cpu_dims$w
-  cpu_h <- cpu_dims$h
-
+  per_row <- 2L
+  rows <- as.integer(ceiling(max(n_cpu, 1L) / per_row))
+  cpu_y0 <- top_y
+  cpu_x0 <- cpu_start_x
+  unit_gap <- 25
   dimm_w <- 140
-  dimm_h <- max(cpu_h, 150)
 
-  if (n_cpu == 1L) {
-    cpu_x <- cpu_start_x
-    cpu_y <- top_y
-    children <- c(children, list(
-      ksl_cpu_block(cpu_x, cpu_y, cpu_w, cpu_h, 1,
-                    if (length(cpu_temps) > 0) cpu_temps[1L] else NA_real_,
-                    cpu_util, cpu_model, cpu_cores_per)
-    ))
-    dimm_x <- cpu_x + cpu_w + 25
-    dimm_y <- cpu_y
-    children <- c(children, list(
-      ksl_dimm_bank(dimm_x, dimm_y, dimm_w, dimm_h, n_dimm, cpu_temp_max)
-    ))
-  } else {
-    cpu1_x <- cpu_start_x
-    cpu2_x <- cpu_start_x + cpu_w + dimm_w + 25
-    cpu_y <- top_y
-    dimm_x <- cpu1_x + cpu_w + 25
-    dimm_y <- cpu_y
-    children <- c(children, list(
-      ksl_cpu_block(cpu1_x, cpu_y, cpu_w, cpu_h, 1,
-                    if (length(cpu_temps) > 0) cpu_temps[1L] else NA_real_,
-                    cpu_util, cpu_model, cpu_cores_per),
-      ksl_dimm_bank(dimm_x, dimm_y, dimm_w, dimm_h, n_dimm, cpu_temp_max),
-      ksl_cpu_block(cpu2_x, cpu_y, cpu_w, cpu_h, 2,
-                    if (length(cpu_temps) > 1L) cpu_temps[2L] else cpu_temps[1L],
-                    cpu_util, cpu_model, cpu_cores_per)
-    ))
+  for (i in seq_len(max(n_cpu, 1L))) {
+    row <- (i - 1L) %/% per_row
+    col <- (i - 1L) %% per_row
+    p <- inv$processors[[i]]
+    cores <- as.integer(ksl_or_num(p$physical_cores, 8))
+    if (is.na(cores) || cores < 1) cores <- 8L
+    dims <- ksl_cpu_block_dims(cores)
+    cpu_w <- dims$w
+    cpu_h <- dims$h
+    dimm_h <- max(cpu_h, 150)
+    unit_w <- cpu_w + dimm_w + unit_gap
+    cpu_x <- cpu_x0 + col * (unit_w + unit_gap)
+    cpu_y <- cpu_y0 + row * (dimm_h + 20)
+    temp <- if (length(cpu_temps) >= i) cpu_temps[i] else NA_real_
+    cpu_label <- if (nzchar(ksl_or_empty(p$model))) {
+      paste(ksl_vendor_short(ksl_or_empty(p$manufacturer)), ksl_or_empty(p$model))
+    } else {
+      paste("CPU", i)
+    }
+    components[[length(components) + 1L]] <- list(
+      x = cpu_x, y = cpu_y, w = cpu_w, h = cpu_h, type = "cpu",
+      label = cpu_label,
+      tooltip = paste0(cpu_label, ": ", cores, " cores @ ",
+                       ksl_or_num(p$current_mhz, NA), " MHz"),
+      children = ksl_cpu_block(cpu_x, cpu_y, cpu_w, cpu_h, i, temp, cpu_util,
+                               ksl_or_empty(p$model, "CPU"), cores))
+
+    if (n_dimm > 0 && n_cpu > 0) {
+      per <- as.integer(ceiling(n_dimm / n_cpu))
+      start <- (i - 1L) * per + 1L
+      end <- min(i * per, n_dimm)
+      if (start <= end) {
+        socket_dimms <- inv$memory[start:end]
+        dimm_x <- cpu_x + cpu_w + 12
+        total_size <- sum(vapply(socket_dimms, function(d) ksl_or_num(d$size, 0), numeric(1)))
+        dimm_label <- if (is.finite(total_size) && total_size > 0) {
+          paste0(round(total_size / 1024, 1), " GB")
+        } else {
+          paste0(length(socket_dimms), " slots")
+        }
+        components[[length(components) + 1L]] <- list(
+          x = dimm_x, y = cpu_y, w = dimm_w, h = dimm_h, type = "dimm",
+          label = dimm_label,
+          tooltip = paste0(length(socket_dimms), " DIMM slots for ",
+                           ksl_or_empty(p$socket, paste0("CPU", i)), " (", dimm_label, ")"),
+          children = ksl_dimm_socket(dimm_x, cpu_y, dimm_w, dimm_h, socket_dimms,
+                                     paste0("P", i, " ", dimm_label)))
+      }
+    }
   }
 
-  if (n_gpu > 0L) {
-    gpu_y <- top_y + dimm_h + 20
+  # GPUs / NICs in the middle row, below the CPU/DIMM area
+  row_height <- rows * (max(dimm_h, 150) + 20)
+  mid_y <- cpu_y0 + row_height + 20
+
+  if (n_gpu > 0) {
     gpu_w <- 120
     gpu_h <- 70
     gpu_gap <- 15
     gpu_max_x <- fan_x - 20
-    per_row <- max(1L, as.integer(floor((gpu_max_x - cpu_start_x) / (gpu_w + gpu_gap))))
+    per_row_gpu <- max(1L, as.integer(floor((gpu_max_x - cpu_start_x) / (gpu_w + gpu_gap))))
     for (i in seq_len(n_gpu)) {
-      row <- (i - 1L) %/% per_row
-      col <- (i - 1L) %% per_row
+      row <- (i - 1L) %/% per_row_gpu
+      col <- (i - 1L) %% per_row_gpu
       gx <- cpu_start_x + col * (gpu_w + gpu_gap)
-      gy <- gpu_y + row * (gpu_h + gpu_gap)
-      temp <- if (length(gpu_temps) >= i) gpu_temps[i] else NA_real_
-      children <- c(children, list(
-        ksl_gpu_block(gx, gy, gpu_w, gpu_h, i, temp, fans = 3)
-      ))
+      gy <- mid_y + row * (gpu_h + gpu_gap)
+      g <- inv$gpus[[i]]
+      gname <- ksl_or_empty(g$name, paste0("GPU", i))
+      gbrand <- ksl_vendor_short(ksl_or_empty(g$brand, ""))
+      gpu_label <- if (nzchar(gbrand) && !identical(tolower(gbrand), tolower(gname))) {
+        paste(gbrand, gname)
+      } else {
+        gname
+      }
+      components[[length(components) + 1L]] <- list(
+        x = gx, y = gy, w = gpu_w, h = gpu_h, type = "gpu",
+        label = gpu_label,
+        tooltip = paste0(gpu_label, " ", ksl_or_empty(g$pci)),
+        children = ksl_gpu_block(gx, gy, gpu_w, gpu_h, i,
+                                 ksl_or_num(g$temperature_c, NA_real_), fans = 3))
     }
   }
 
-  if (!is.null(fan_groups) && length(fan_groups) > 0) {
-    for (i in seq_along(fan_groups)) {
-      g <- fan_groups[[i]]
-      rpm <- if (is.finite(g$a)) g$a else if (is.finite(g$b)) g$b else NA_real_
-      fy <- fan_top + (i - 1L) * (fan_h + 4)
-      children <- c(children, list(
-        ksl_fan_item(fan_x, fy, fan_w, fan_h, g$idx, rpm)
-      ))
+  n_nics <- length(inv$nics)
+  if (n_nics > 0) {
+    nic_w <- 80
+    nic_h <- 50
+    nic_gap <- 10
+    nic_y <- if (n_gpu > 0) {
+      n_rows_gpu <- as.integer(ceiling(n_gpu / max(1L, as.integer(floor((fan_x - 20 - cpu_start_x) / (120 + 15))))))
+      mid_y + n_rows_gpu * (70 + 15) + 15
+    } else {
+      mid_y
     }
-  } else {
-    children <- c(children, list(
-      ksl_text(fan_x + fan_w / 2, fan_top + 20, "NO FANS",
-               size = "9px", fill = "#6c757d")
-    ))
+    for (i in seq_len(min(n_nics, 12L))) {
+      col <- (i - 1L) %% 8L
+      row <- (i - 1L) %/% 8L
+      nx <- cpu_start_x + col * (nic_w + nic_gap)
+      ny <- nic_y + row * (nic_h + nic_gap)
+      n <- inv$nics[[i]]
+      components[[length(components) + 1L]] <- list(
+        x = nx, y = ny, w = nic_w, h = nic_h, type = "nic",
+        label = ksl_or_empty(n$name),
+        tooltip = paste0(ksl_or_empty(n$name), " ", ksl_or_empty(n$mac)),
+        children = ksl_nic_card(nx, ny, nic_w, nic_h, i, n))
+    }
+  }
+
+  if (n_fan > 0) {
+    for (i in seq_len(n_fan)) {
+      f <- inv$fans[[i]]
+      rpm <- ksl_or_num(f$rpm, NA_real_)
+      fy <- fan_top + (i - 1L) * (fan_h + 4)
+      flabel <- ksl_or_empty(f$name, paste0("FAN", i))
+      components[[length(components) + 1L]] <- list(
+        x = fan_x, y = fy, w = fan_w, h = fan_h, type = "fan",
+        label = flabel,
+        tooltip = paste0(flabel, " ", if (is.finite(rpm)) paste0(rpm, " RPM") else "N/A"),
+        children = ksl_fan_item(fan_x, fy, fan_w, fan_h, i, rpm))
+    }
   }
 
   if (n_psu > 0) {
     psu_total_w <- n_psu * psu_w_max + (n_psu - 1L) * 15
     psu_start_x <- cpu_start_x + (fan_x - 10 - cpu_start_x - psu_total_w) / 2
     for (i in seq_len(n_psu)) {
-      p <- if (length(psu_info) >= i) psu_info[[i]] else
-           list(current_a = NA_real_, voltage_v = NA_real_, power_w = NA_real_)
-      children <- c(children, list(
-        ksl_psu_block(psu_start_x + (i - 1L) * (psu_w_max + 15), psu_y,
-                      psu_w_max, psu_h, i, p$power_w, p$voltage_v)
-      ))
+      p <- inv$psus[[i]]
+      pw <- ksl_or_num(p$power_w, NA_real_)
+      pv <- ksl_or_num(p$voltage_v, NA_real_)
+      components[[length(components) + 1L]] <- list(
+        x = psu_start_x + (i - 1L) * (psu_w_max + 15), y = psu_y, w = psu_w_max, h = psu_h,
+        type = "psu", label = paste0("PSU", i),
+        tooltip = paste0("PSU", i, " ", if (is.finite(pw)) paste0(pw, "W") else ""),
+        children = ksl_psu_block(psu_start_x + (i - 1L) * (psu_w_max + 15), psu_y,
+                                 psu_w_max, psu_h, i, pw, pv))
     }
   }
 
-  children <- c(children, list(
-    ksl_drive_bay(left_in, top_y, drive_bay_w, drive_bay_h, n_drive)
-  ))
-
   sb_y <- ch_y + ch_h - 8
-  children <- c(children, list(
-    ksl_text(ch_x + 10, sb_y,
-             paste0("CPU: ", n_cpu, " · CORES: ", cts$cpu_cores,
-                    " · DIMM: ", n_dimm, " · FAN: ", n_fan,
-                    " · PSU: ", n_psu, " · DRIVES: ", n_drive,
-                    if (is.finite(pwr_total) && pwr_total > 0) paste0(" · POWER: ", round(pwr_total), "W") else ""),
-             size = "9px", fill = "#8b949e", anchor = "start")
-  ))
+  status_text <- paste0("CPU: ", n_cpu, " · DIMM: ", n_dimm, " · FAN: ", n_fan,
+                       " · PSU: ", n_psu, " · DRIVES: ", n_drive,
+                       if (is.finite(pwr_total) && pwr_total > 0) paste0(" · POWER: ", round(pwr_total), "W") else "")
+  components[[length(components) + 1L]] <- list(
+    x = ch_x + 10, y = sb_y - 10, w = ch_w - 20, h = 14, type = "status",
+    label = status_text, tooltip = status_text,
+    children = ksl_text(ch_x + 10, sb_y, status_text, size = "9px",
+                        fill = "#8b949e", anchor = "start"))
 
-  list(W = W, H = H, brand = brand, model = model_label, children = children,
-       power_total = pwr_total, memory_gb = mem_gb)
+  list(W = W, H = H, brand = brand, model = model_label, components = components,
+       power_total = pwr_total)
 }
 
 ksl_server_svg <- function(layout) {
+  if (is.null(layout) || is.null(layout$components)) {
+    return(shiny::tags$svg())
+  }
+  comps <- lapply(layout$components, function(c) {
+    if (is.null(c) || is.null(c$children)) return(NULL)
+    if (identical(c$type, "title")) {
+      shiny::tags$g(class = paste("ksl-topo-component", c$type), c$children)
+    } else {
+      shiny::tags$g(class = paste("ksl-topo-component", c$type),
+                    shiny::tags$title(as.character(c$tooltip)),
+                    c$children)
+    }
+  })
   do.call(shiny::tags$svg,
           c(list(viewBox = paste("0 0", layout$W, layout$H),
                  width = "100%", height = "100%",
                  preserveAspectRatio = "xMidYMid meet",
                  xmlns = "http://www.w3.org/2000/svg",
                  class = "ksl-topology-svg"),
-            layout$children))
+            comps))
 }
 
 ksl_tab_topology <- function(node) {
-  if (is.null(node) || is.null(node$hardware)) {
+  has_data <- !is.null(node) && (!is.null(node$hardware) || !is.null(node$inventory) || !is.null(node$ssh$inventory))
+  if (!has_data) {
     return(shiny::div(class = "ksl-empty",
                       shiny::strong("No hardware data for topology.")))
   }
-  shiny::div(class = "ksl-topology ksl-topology-panel",
+  shiny::div(class = "ksl-topology ksl-topology-panel", style = "width:100%; height:100%;",
              ksl_server_svg(ksl_build_layout(node)))
 }
