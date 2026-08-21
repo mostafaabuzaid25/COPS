@@ -208,24 +208,67 @@ ksl_rect <- function(x, y, w, h, rx = 4, fill = "#21262d", stroke = "#30363d",
                    class = class)
 }
 
+ksl_arc_path <- function(cx, cy, r, start_deg, end_deg, large = 0, sweep = 1) {
+  to_rad <- function(d) d * pi / 180
+  x1 <- cx + r * cos(to_rad(start_deg))
+  y1 <- cy - r * sin(to_rad(start_deg))
+  x2 <- cx + r * cos(to_rad(end_deg))
+  y2 <- cy - r * sin(to_rad(end_deg))
+  sprintf("M %.2f %.2f A %.2f %.2f 0 %d %d %.2f %.2f", x1, y1, r, r, large, sweep, x2, y2)
+}
+
 ksl_gauge <- function(cx, cy, r, value, max, label, color, unit = "") {
-  circ <- 2 * pi * r
-  arc <- if (max > 0 && is.finite(value) && is.finite(max)) min(value / max, 1) * circ else 0
+  pct <- if (max > 0 && is.finite(value) && is.finite(max)) max(0, min(value / max, 1)) else 0
   v <- if (is.finite(value)) round(value) else NA
   v_str <- if (is.finite(v)) as.character(v) else "--"
   if (nzchar(unit) && is.finite(v)) v_str <- paste0(v_str, unit)
-  cap <- if (arc > 0.5) "round" else "butt"
+
+  # Plotly-style semicircular arc from 180 (left, 0%) to 0 (right, 100%)
+  # Three threshold bands: green 0-50%, yellow 50-75%, red 75-100%
+  t2 <- 180 - 0.50 * 180
+  t3 <- 180 - 0.75 * 180
+
+  bg <- ksl_arc_path(cx, cy, r, 180, 0, 0, 1)
+  green <- ksl_arc_path(cx, cy, r, 180, t2, 0, 1)
+  yellow <- ksl_arc_path(cx, cy, r, t2, t3, 0, 1)
+  red <- ksl_arc_path(cx, cy, r, t3, 0, 0, 1)
+
+  # Value bar (same as the needle) from 180 to the current angle
+  val_angle <- 180 - pct * 180
+  val_arc <- ksl_arc_path(cx, cy, r, 180, val_angle, 0, 1)
+
+  # Needle endpoint
+  ang <- (180 - pct * 180) * pi / 180
+  nx <- cx + (r - 5) * cos(ang)
+  ny <- cy - (r - 5) * sin(ang)
+
+  if (!is.finite(pct)) color <- "#6c757d"
+
   shiny::tags$g(class = "ksl-topo-gauge",
-    shiny::tags$circle(cx = cx, cy = cy, r = r, fill = "none", stroke = "#30363d",
-                       "stroke-width" = 10),
-    if (arc > 0.5) shiny::tags$g(transform = paste0("rotate(-90 ", cx, " ", cy, ")"),
-      shiny::tags$circle(cx = cx, cy = cy, r = r, fill = "none", stroke = color,
-                         "stroke-width" = 10,
-                         "stroke-dasharray" = paste(arc, circ - arc, sep = " "),
-                         "stroke-linecap" = cap)) else NULL,
-    ksl_text(cx, cy, v_str, size = "16px", fill = "#c9d1d9", weight = "bold",
-             class = "ksl-topo-value"),
-    ksl_text(cx, cy - r - 14, label, size = "10px", fill = "#8b949e",
+    # dark outer background ring
+    shiny::tags$path(d = bg, fill = "none", stroke = "#161b22",
+                     "stroke-width" = 14, "stroke-linecap" = "butt"),
+    # threshold bands
+    shiny::tags$path(d = green, fill = "none", stroke = "#3fb950",
+                     "stroke-width" = 10, "stroke-linecap" = "butt"),
+    shiny::tags$path(d = yellow, fill = "none", stroke = "#f0883e",
+                     "stroke-width" = 10, "stroke-linecap" = "butt"),
+    shiny::tags$path(d = red, fill = "none", stroke = "#f85149",
+                     "stroke-width" = 10, "stroke-linecap" = "butt"),
+    # value bar
+    if (pct > 0) shiny::tags$path(d = val_arc, fill = "none", stroke = color,
+                                  "stroke-width" = 8, "stroke-linecap" = "round") else NULL,
+    # needle
+    if (pct >= 0) shiny::tags$line(x1 = cx, y1 = cy, x2 = nx, y2 = ny,
+                                   stroke = color, "stroke-width" = 2.5,
+                                   "stroke-linecap" = "round") else NULL,
+    # pivot
+    shiny::tags$circle(cx = cx, cy = cy, r = 4, fill = color),
+    # value number
+    ksl_text(cx, cy + r * 0.25, v_str, size = "17px", fill = color,
+             weight = "bold", class = "ksl-topo-value"),
+    # label
+    ksl_text(cx, cy - r - 16, label, size = "10px", fill = "#8b949e",
              class = "ksl-topo-gauge-label")
   )
 }
