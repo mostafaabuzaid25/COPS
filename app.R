@@ -2241,6 +2241,44 @@ server <- function(input, output, session) {
                   reason = res$session_id, actor = "user", session_id = session_id)
   })
 
+  # --- Console pop-up toolbar: power and disconnect -------------------------
+  observeEvent(input$console_popup_power, {
+    if (!ksl_guard(authenticated, session_role, "admin", session)) return()
+    parts <- strsplit(as.character(input$console_popup_power), "\\|", fixed = FALSE)[[1]]
+    if (length(parts) < 3) {
+      showNotification("Invalid console power request", type = "error", duration = 3)
+      return()
+    }
+    node <- parts[1]
+    cmd <- parts[2]
+    ctype <- parts[3]
+    res <- ksl_ipmi_power(node, cmd)
+    showNotification(if (res$ok) paste(toupper(cmd), "sent to", node) else res$output,
+                     type = if (res$ok) "default" else "error", duration = 5)
+    ksl_audit_log("power", target = node, reason = cmd, result = if (res$ok) "ok" else "failed",
+                  actor = "user", session_id = session_id)
+  })
+
+  observeEvent(input$console_popup_disconnect, {
+    if (!ksl_guard(authenticated, session_role, "admin", session)) return()
+    parts <- strsplit(as.character(input$console_popup_disconnect), "\\|", fixed = FALSE)[[1]]
+    if (length(parts) < 2) {
+      showNotification("Invalid disconnect request", type = "error", duration = 3)
+      return()
+    }
+    node <- parts[1]
+    ctype <- parts[2]
+    res <- tryCatch(ksl_console_remove_by_node(node),
+                    error = function(e) conditionMessage(e))
+    if (is.character(res)) {
+      showNotification(res, type = "error", duration = 5)
+    } else {
+      showNotification("Disconnected", type = "default", duration = 3)
+    }
+    ksl_audit_log("console_disconnect", target = node, result = "initiated",
+                  reason = ctype, actor = "user", session_id = session_id)
+  })
+
   # --- SSH Terminal (detached pop-up, same pattern as SOL) ------------------
 
   ssh_term_connected <- reactiveVal(FALSE)
