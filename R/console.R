@@ -27,7 +27,7 @@ ksl_console_start <- function(node, type = "kvm") {
   session_id <- paste0(
     type, "_",
     gsub("[^A-Za-z0-9]", "-", node), "_",
-    format(as.numeric(Sys.time()) * 1e6, scientific = FALSE, digits = 0), "_",
+    as.character(round(as.numeric(Sys.time()) * 1e6)), "_",
     sample.int(1e6, 1)
   )
 
@@ -84,10 +84,10 @@ ksl_console_cleanup <- function() {
   # Each token line looks like: kvm_node_172424_123456: 192.168.x.y:5901
   ts <- sapply(strsplit(sapply(strsplit(lines, ":"), "[", 1), "_"), function(x) {
     t <- x[length(x) - 1]
-    as.numeric(t) / 1e6
+    suppressWarnings(as.numeric(t) / 1e6)
   })
   cutoff <- as.numeric(Sys.time()) - KSL_CONSOLE_TTL
-  keep <- sapply(ts, function(x) is.na(x) || x >= cutoff)
+  keep <- sapply(ts, function(x) !is.na(x) && x >= cutoff)
   writeLines(lines[keep], KSL_CONSOLE_TOKEN_FILE)
   invisible(NULL)
 }
