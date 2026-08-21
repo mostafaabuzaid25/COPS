@@ -86,13 +86,16 @@ ksl_fan_groups <- function(fans) {
     if (length(m) < 3) next
     idx <- as.integer(m[2])
     side <- m[3]
+    if (is.na(idx)) next
     key <- as.character(idx)
     if (is.null(groups[[key]])) groups[[key]] <- list(idx = idx, a = NA_real_, b = NA_real_)
     v <- suppressWarnings(as.numeric(ksl_topology_or(f$rpm, NA)))
     if (side == "A") groups[[key]]$a <- v
     if (side == "B") groups[[key]]$b <- v
   }
-  groups <- groups[sapply(groups, function(g) !is.null(g))]
+  if (length(groups) == 0) return(NULL)
+  keep <- !vapply(groups, is.null, logical(1))
+  groups <- groups[keep]
   if (length(groups) == 0) return(NULL)
   groups[order(vapply(groups, function(g) g$idx, integer(1)))]
 }
