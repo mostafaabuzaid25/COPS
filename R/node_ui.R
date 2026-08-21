@@ -1143,8 +1143,13 @@ ksl_tab_console <- function(node) {
         "iDRAC KVM via noVNC. Requires admin role. A VNC password prompt will appear."),
       div(class = "ksl-sol-actions",
         if (nzchar(bmc_ip)) {
-          actionButton("open_kvm", "Open KVM",
-                       class = "btn btn-sm btn-info")
+          tagList(
+            actionButton("open_kvm", "Open KVM",
+                         class = "btn btn-sm btn-info"),
+            actionButton("open_idrac", "Open iDRAC",
+                         class = "btn btn-sm btn-info",
+                         style = "margin-left: 8px;")
+          )
         } else p(class = "ksl-muted", "BMC IP not known"),
         uiOutput("power_action_output")
       ),
