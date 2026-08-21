@@ -109,9 +109,9 @@ ksl_console_start_x_session <- function(session_id, term, term_args) {
 
   dpy <- paste0(":", display)
 
-  # Start the virtual X server.
+  # Start the virtual X server with no access control so local xterm can connect.
   system2("/usr/bin/Xvfb",
-          c(dpy, "-screen", "0", "1280x800x24", "+extension", "RANDR", "-nolisten", "tcp"),
+          c(dpy, "-ac", "-screen", "0", "1280x800x24", "+extension", "RANDR", "-nolisten", "tcp"),
           wait = FALSE,
           stdout = file.path(log_dir, "console-Xvfb.log"),
           stderr = file.path(log_dir, "console-Xvfb.log"))
@@ -119,9 +119,10 @@ ksl_console_start_x_session <- function(session_id, term, term_args) {
   # Give Xvfb a moment to set up.
   Sys.sleep(0.5)
 
-  # Start the terminal on the virtual display.
+  # Start the terminal on the virtual display. -hold keeps the window open
+  # so the user can see an error if the shell or tmux command exits early.
   system2("/usr/bin/xterm",
-          c("-display", dpy, term_args),
+          c("-hold", "-display", dpy, term_args),
           wait = FALSE,
           stdout = file.path(log_dir, "console-xterm.log"),
           stderr = file.path(log_dir, "console-xterm.log"))
