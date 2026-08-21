@@ -3537,9 +3537,14 @@ server <- function(input, output, session) {
     bar_text <- if (nzchar(latest_node)) paste(icon_for(latest_state), latest_node, "—", latest_msg) else phase
 
     active_panel <- if (length(active) > 0) {
+      active_text <- if (length(active) > 24) {
+        paste(c(active[1:24], sprintf("+ %d more", length(active) - 24)), collapse = ", ")
+      } else {
+        paste(active, collapse = ", ")
+      }
       div(class = "ksl-fetch-activity",
-          div(class = "ksl-muted", "Active"),
-          div(class = "ksl-fetch-active-list", paste(active, collapse = ", ")))
+          div(class = "ksl-muted", sprintf("Active (%d)", length(active))),
+          div(class = "ksl-fetch-active-list", active_text))
     } else NULL
 
     latest_panel <- if (nzchar(latest_node) && !latest_state %in% c("pending", "queued", "connecting", "collecting")) {
