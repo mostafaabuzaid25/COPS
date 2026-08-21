@@ -592,16 +592,13 @@ ksl_ipmi_power <- function(node, cmd) {
     return(list(ok = FALSE, output = "Node not in trusted inventory"))
   }
 
-  # State-changing power commands are only permitted when Slurm has
-  # intentionally removed the node from scheduling (DRAIN/DRAINED/DRAINING
-  # base state or +DRAIN flag, e.g. IDLE+DRAIN or DOWN+DRAIN), or when the
-  # node is a head/infrastructure host where Slurm scheduling does not apply.
-  raw_st <- data$nodes[[node]]$slurm$state
-  st <- if (is.null(raw_st) || length(raw_st) == 0) "" else tolower(as.character(raw_st)[1])
-  if (cmd != "stat" && !grepl("(drain|drained|draining)", st) && !ksl_is_head_node(node)) {
+  # State-changing power commands are only permitted when the node is a
+  # head/infrastructure host, is Slurm-drained, or has no running jobs.
+  if (cmd != "stat" && !ksl_node_power_control_allowed(data$nodes[[node]])) {
+    st <- tolower(ksl_or_dash(data$nodes[[node]]$slurm$state, ""))
     st_label <- if (nzchar(st)) st else "unknown"
     return(list(ok = FALSE,
-                output = sprintf("Power %s is not permitted for %s (Slurm state: %s). Only nodes with a DRAIN/DRAINED/DRAINING state or +DRAIN flag, or head/infrastructure nodes, may be power-cycled.",
+                output = sprintf("Power %s is not permitted for %s (Slurm state: %s). Only head/infrastructure nodes, Slurm-drained nodes, or nodes with no running jobs may be power-cycled.",
                                  cmd, node, st_label)))
   }
 
@@ -632,14 +629,23 @@ ksl_ipmi_power <- function(node, cmd) {
     KSL_CLUSTERS_CFG$bmc_map_file else "/opt/ksl-hpc-ops/config/bmc_map.txt"
 
   script <- paste0(
-    "IPMI_PASSWORD=$(python3 -c \"import json;print(json.load(open('%s'))['password'])\") && export IPMI_PASSWORD && ",
-    "USER=$(python3 -c \"import json;print(json.load(open('%s'))['username'])\") && ",
+    "cred_out=$(python3 -c $'import json\n", "c = json.load(open(\"%s\"))\n",
+    "profile = c.get(\"node_credentials\", {}).get(\"%s\")\n",
+    "creds = c\n",
+    "for p in creds.get(\"profiles\", []):\n",
+    "    if p.get(\"id\") == profile:\n",
+    "        creds = p\n",
+    "        break\n",
+    "print(creds.get(\"username\", \"root\"))\n",
+    "print(creds.get(\"password\", \"\"))') && ",
+    "USER=$(echo \"$cred_out\" | sed -n '1p') && ",
+    "IPMI_PASSWORD=$(echo \"$cred_out\" | sed -n '2p') && export IPMI_PASSWORD && ",
     "[ -z \"$USER\" ] && USER=root; ",
     "BMC=$(grep '^%s:' %s | cut -d: -f2) && ",
     "if [ -z \"$BMC\" ]; then echo 'BMC IP not found for %s'; exit 1; fi && ",
     "out=$(/usr/bin/ipmitool -I lanplus -H \"$BMC\" -U \"$USER\" -E -N 10 -R 2 chassis power %s 2>&1); ",
     "echo \"$out\"")
-  script <- sprintf(script, creds_file, creds_file, bmc_key, bmc_map, bmc_key, ipmi_cmd)
+  script <- sprintf(script, creds_file, bmc_key, bmc_key, bmc_map, bmc_key, ipmi_cmd)
 
   # Run ipmitool locally on hpcmgmt1.
   raw <- system2("bash", c("-c", script),
