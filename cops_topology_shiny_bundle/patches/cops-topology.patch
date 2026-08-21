@@ -1,0 +1,27 @@
+diff --git a/app.R b/app.R
+--- a/app.R
++++ b/app.R
+@@
+ source("R/rack_pdf.R")
+ source("R/node_ui.R")
++source("R/topology_ui.R")
+ source("R/ssh.R")
+ source("R/collect.R")
+@@
+   tags$head(
+     tags$link(rel = "stylesheet", type = "text/css", href = paste0("styles.css?v=", format(Sys.time(), "%s"))),
++    tags$link(rel = "stylesheet", type = "text/css", href = paste0("topology.css?v=", format(Sys.time(), "%s"))),
+     tags$meta(name = "viewport", content = "width=device-width, initial-scale=1"),
+     tags$script(src = "sol_terminal.js")
+   ),
+diff --git a/R/node_ui.R b/R/node_ui.R
+--- a/R/node_ui.R
++++ b/R/node_ui.R
+@@
+ ksl_node_drawer <- function(node) {
+   tabs <- list(
+     tabPanel("Overview",    ksl_tab_overview(node)),
++    tabPanel("Topology",    ksl_tab_topology(node)),
+     tabPanel("Slurm",       ksl_tab_slurm(node)),
+     tabPanel("Jobs",        ksl_tab_jobs(node)),
+     tabPanel("Sensors",     ksl_tab_sensors(node)),
