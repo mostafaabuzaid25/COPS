@@ -1147,8 +1147,9 @@ ksl_tab_console <- function(node) {
         actionButton("sol_open_ssh", "Open SSH Terminal",
                      class = "btn btn-sm btn-info"),
         if (nzchar(bmc_ip)) {
-          actionButton("open_kvm", "Open KVM Web UI",
-                       class = "btn btn-sm btn-info")
+          tags$a(href = paste0("vnc://", bmc_ip, ":5901"), target = "_blank",
+                 class = "btn btn-sm btn-info", role = "button",
+                 "Open KVM (VNC)")
         } else NULL,
         uiOutput("sol_console_ui")
       ),
