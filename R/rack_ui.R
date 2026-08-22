@@ -98,6 +98,14 @@ ksl_type_color <- function(node_type) {
   KSL_TYPE_COLOURS[["unknown"]]
 }
 
+#' Darken a hex colour by multiplying each channel by factor (0..1).
+ksl_darken_colour <- function(col, factor = 0.7) {
+  rgb <- tryCatch(col2rgb(col, alpha = FALSE), error = function(e) NULL)
+  if (is.null(rgb)) return(col)
+  rgb <- pmin(255, pmax(0, as.integer(rgb * factor)))
+  grDevices::rgb(rgb[1, 1], rgb[2, 1], rgb[3, 1], maxColorValue = 255)
+}
+
 # --- colour scales ----------------------------------------------------------
 
 #' Continuous green -> amber -> red ramp for a 0..1 fraction.
@@ -396,10 +404,12 @@ ksl_render_slot <- function(slot, nodes, mode, rack_name = "") {
     cluster_disp <- if (ksl_cluster_exists(slot$cluster)) ksl_cluster_display(slot$cluster) else ""
     cc_infra <- ksl_cluster_color(slot$cluster)
     cluster_tag <- if (nzchar(cluster_disp) && !is.null(slot$cluster) &&
-                       nzchar(slot$cluster) && slot$cluster != "unassigned")
+                       nzchar(slot$cluster) && slot$cluster != "unassigned") {
+      bg <- ksl_darken_colour(cc_infra)
       span(class = "ksl-slot-badge",
-           style = sprintf("color:#fff;background:%s;border:1px solid %s;", cc_infra, cc_infra),
-           cluster_disp) else NULL
+           style = sprintf("color:#fff;background:%s;border:1px solid %s;", bg, bg),
+           cluster_disp)
+    } else NULL
     type_colour <- ksl_type_color(slot$kind)
     # Infrastructure type is shown by a coloured left border and a coloured
     # node-name pill; the type label itself is removed to avoid duplication.
@@ -439,10 +449,12 @@ ksl_render_slot <- function(slot, nodes, mode, rack_name = "") {
   cluster_disp <- if (ksl_cluster_exists(slot$cluster)) ksl_cluster_display(slot$cluster) else ""
   cc <- ksl_cluster_color(slot$cluster)
   cluster_badge <- if (nzchar(cluster_disp) && !is.null(slot$cluster) &&
-                       nzchar(slot$cluster) && slot$cluster != "unassigned")
+                       nzchar(slot$cluster) && slot$cluster != "unassigned") {
+    bg <- ksl_darken_colour(cc)
     span(class = "ksl-slot-badge",
-         style = sprintf("color:#fff;background:%s;border:1px solid %s;", cc, cc),
-         cluster_disp) else NULL
+         style = sprintf("color:#fff;background:%s;border:1px solid %s;", bg, bg),
+         cluster_disp)
+  } else NULL
   node_type <- if (!is.null(node) && !is.null(node$type)) node$type else slot$node_class
   type_colour <- ksl_type_color(node_type)
   # Hardware type is shown as a 4px left border (brand rule).  The node name
