@@ -288,7 +288,7 @@ server <- function(input, output, session) {
 
   rack_mode <- reactiveVal("slurm")
   rack_page <- reactiveVal(1)
-  RACKS_PER_PAGE <- 16
+  RACKS_PER_PAGE <- 8
 
   # --- Cache-first polling -------------------------------------------------
   # The full-cluster snapshot takes ~23s on hpcmaster1.  A background script
