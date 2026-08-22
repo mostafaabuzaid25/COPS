@@ -1,0 +1,61 @@
+{
+  "version": "1.1",
+  "brand": {
+    "red": "#D9252A",
+    "blue": "#155EEF",
+    "ink": "#101418",
+    "navy": "#0B1F3A",
+    "active": "#3B82F6",
+    "focus": "#6EA8FE",
+    "white": "#FFFFFF"
+  },
+  "ui": {
+    "background": "#0B1017",
+    "surface": "#121923",
+    "elevated_surface": "#192330",
+    "border": "#2B394A",
+    "primary_text": "#F4F7FB",
+    "muted_text": "#9AA9BC",
+    "disabled_text": "#6F7D90"
+  },
+  "status": {
+    "IDLE": "#2FB344",
+    "MIXED": "#12B8A6",
+    "MIXED-": "#748FFC",
+    "ALLOCATED": "#4DABF7",
+    "DRAIN": "#FFD43B",
+    "DRAINING": "#FF922B",
+    "DRAINED": "#8D6E63",
+    "DOWN": "#F03E3E",
+    "FAIL": "#B91C1C",
+    "FAILING": "#F06595",
+    "RESERVED": "#9C36B5",
+    "COMPLETING": "#22D3EE",
+    "UNKNOWN": "#7C8796",
+    "NOT COLLECTED": "#AAB4C2"
+  },
+  "hardware": {
+    "GPU": "#009E73",
+    "CPU": "#0072B2",
+    "Head Node": "#D55E00",
+    "Storage": "#CC79A7",
+    "Network": "#56B4E9",
+    "Switch": "#E69F00",
+    "PDU": "#F0E442",
+    "Infra": "#999999"
+  },
+  "clusters": {
+    "Pioneer": "#A6C8FF",
+    "Markov03": "#FFD19A",
+    "Markov02": "#D7A9E3"
+  },
+  "continuous": {
+    "viridis_5": [
+      "#440154",
+      "#3B528B",
+      "#21918C",
+      "#5DC863",
+      "#FDE725"
+    ]
+  }
+}

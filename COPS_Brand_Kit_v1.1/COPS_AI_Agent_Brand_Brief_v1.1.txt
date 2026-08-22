@@ -1,0 +1,146 @@
+COPS - CLUSTER OPERATIONS PLATFORM & SERVICES
+AI AGENT BRAND + UI IMPLEMENTATION BRIEF
+Version 1.1 - Revised Color System
+
+PURPOSE
+COPS is an HPC/datacenter operations platform. The interface must look like an enterprise operations console: technical, precise, reliable, dense, and fast to scan. The red/blue brand mark is a subtle emergency-light metaphor, not literal law-enforcement branding.
+
+PRIMARY LOGO
+- One dark vertical rack rail.
+- Exactly two stacked server units.
+- Top server: COPS Red #D9252A.
+- Bottom server: COPS Blue #155EEF.
+- White server details.
+- No shield, police hat, badge, handcuffs, eagle, weapons, or extra server.
+- Keep red above blue.
+
+COLOR ARCHITECTURE - CRITICAL
+There are FIVE separate color namespaces. Do not mix their meanings:
+1. BRAND/UI colors: product identity and interface chrome.
+2. SLURM/NODE STATE colors: strongest semantic signal inside rack/node data.
+3. HARDWARE TYPE colors: secondary qualitative signal; prefer thin edges, dots, and labels rather than full fills.
+4. CLUSTER colors: weakest identity signal; use soft outlined badges/dots only.
+5. CONTINUOUS METRICS: use Viridis-style sequential scales for temperature, power, CPU/GPU utilization, and other numeric values.
+
+BRAND + UI
+- Carbon Black #101418
+- COPS Red #D9252A
+- COPS Blue #155EEF
+- Active Blue #3B82F6
+- Focus Blue #6EA8FE
+- Background #0B1017
+- Surface #121923
+- Elevated Surface #192330
+- Border #2B394A
+- Primary Text #F4F7FB
+- Muted Text #9AA9BC
+
+SLURM / NODE STATE PALETTE
+- IDLE: #2FB344
+- MIXED: #12B8A6
+- MIXED-: #748FFC
+- ALLOCATED: #4DABF7
+- DRAIN: #FFD43B
+- DRAINING: #FF922B
+- DRAINED: #8D6E63
+- DOWN: #F03E3E
+- FAIL: #B91C1C
+- FAILING: #F06595
+- RESERVED: #9C36B5
+- COMPLETING: #22D3EE
+- UNKNOWN: #7C8796
+- NOT COLLECTED: #AAB4C2
+
+Operational rule:
+- State colors are the strongest colors inside a rack node.
+- DOWN/FAIL/FAILING deliberately share a severity family but must always retain text labels.
+- UNKNOWN and NOT COLLECTED are neutral gray states.
+- Never use COPS brand red/blue as generic status colors just because they are brand colors.
+
+HARDWARE TYPE PALETTE - QUALITATIVE / COLORBLIND-SAFE DIRECTION
+- GPU: #009E73
+- CPU: #0072B2
+- Head Node: #D55E00
+- Storage: #CC79A7
+- Network: #56B4E9
+- Switch: #E69F00
+- PDU: #F0E442
+- Infra: #999999
+
+Hardware rendering rule:
+- Do NOT full-fill a node card with hardware color.
+- Prefer a 2-4 px left edge, small dot, type label, or thin outline.
+- Keep the node/card background neutral (#121923 or #192330).
+
+CLUSTER LABEL PALETTE - INTENTIONALLY SOFT
+- Pioneer: #A6C8FF
+- Markov03: #FFD19A
+- Markov02: #D7A9E3
+
+Cluster rendering rule:
+- Use an outlined badge, dot, or muted text accent.
+- Do not use full-node fills.
+- Cluster identity must be visually weaker than Slurm state.
+
+CONTINUOUS METRICS
+Use a perceptually ordered Viridis-style scale for values such as temperature, power, CPU utilization, GPU utilization, and health scores:
+#440154, #3B528B, #21918C, #5DC863, #FDE725
+Do not reuse categorical status colors for numeric gradients.
+
+VISUAL PRIORITY IN RACK VIEW
+1. Slurm/node state.
+2. Hostname / node identity.
+3. Hardware type.
+4. Cluster identity.
+5. Secondary telemetry.
+
+RECOMMENDED NODE PRESENTATION
+Neutral dark card background.
+- Hostname: primary near-white text.
+- State: saturated filled badge.
+- Hardware: small colored edge/dot + type text.
+- Cluster: soft outlined badge.
+- Secondary telemetry: muted text.
+This prevents GPU/IDLE, CPU/ALLOCATED/Pioneer, Switch/MIXED, Storage/FAILING, PDU/DRAINED, and similar color collisions.
+
+CONTROL COLORS
+- Primary action: Active Blue #3B82F6 with white text.
+- Selected tab: Active Blue underline/background.
+- Secondary button: Elevated Surface #192330 with Border #2B394A.
+- Destructive action: COPS Red border/text; solid red only after destructive intent is clear.
+- Warning: Amber #F5A300.
+- Focus ring: Focus Blue #6EA8FE.
+- Disabled: gray/slate with readable contrast.
+
+TYPOGRAPHY
+Preferred:
+- Display/headings: Orbitron or Rajdhani.
+- UI/body: Inter.
+- Hostnames/data: JetBrains Mono.
+Fallback:
+- system-ui, Segoe UI, Arial, sans-serif; Consolas/Menlo/monospace for data.
+Do not distribute font binaries unless licensing and repository policy explicitly allow it.
+
+ACCESSIBILITY
+- Aim for WCAG AA text contrast.
+- Never communicate state by color alone.
+- Always preserve explicit state labels: IDLE, MIXED, DOWN, DRAIN, FAILING, RESERVED, etc.
+- Do not depend on red vs green alone.
+- Ensure keyboard focus is visible.
+
+ASSET RULE
+Use SVG in the frontend and documentation whenever possible. Use PNG only for systems that cannot consume SVG. Favicon should use the mark only, without text.
+
+SOURCE FILES IN THIS KIT
+- COPS_Brand_Kit_v1.1.pdf
+- COPS_AI_Agent_Brand_Brief_v1.1.txt
+- logos/svg/*
+- logos/png/*
+- favicon/*
+- media/cops-palette-v1.1.svg
+- media/cops-social-card.svg
+- tokens/cops-brand-tokens.css
+- tokens/cops-brand-tokens.json
+
+AGENT GOAL
+When modifying COPS frontend code, do not simply repaint components. Preserve semantic separation among state, hardware, cluster, and brand. The rack view should become calmer while making operational state easier to recognize at a glance.
