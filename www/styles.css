@@ -194,7 +194,7 @@ body {
 .ksl-rack-grid .ksl-slot-name { font-size: 11px; flex: 1 1 auto; min-width: 0; }
 .ksl-rack-grid .ksl-slot-value { font-size: 11px; flex: 0 0 auto; }
 .ksl-rack-grid .ksl-slot-badge { font-size: 9px; padding: 1px 5px; }
-.ksl-rack-grid .ksl-slot-badge.ksl-slot-state { padding: 2px 6px; min-width: 56px; text-align: center; }
+.ksl-rack-grid .ksl-slot-badge.ksl-slot-state { padding: 2px 5px; min-width: 34px; text-align: center; }
 .ksl-rack-grid .ksl-slot-sub { display: none; }
 .ksl-rack-grid .ksl-slot-kind { font-size: 9px; }
 .ksl-rack-grid .ksl-ru-label { font-size: 9px; flex: 0 0 24px; line-height: var(--ksl-unit-px); }
@@ -265,9 +265,9 @@ body {
   box-sizing: border-box;
 }
 
-.ksl-ru { display: flex; align-items: stretch; height: auto; margin: 0; }
+.ksl-ru { display: flex; align-items: stretch; height: auto; margin: 0; gap: 6px; }
 .ksl-ru-label {
-  flex: 0 0 46px; text-align: right; padding-right: 4px;
+  flex: 0 0 50px; text-align: right; padding-right: 8px;
   font-family: var(--ksl-mono); font-size: 9px; color: var(--ksl-text-mute);
   user-select: none;
   display: flex;
@@ -282,8 +282,8 @@ body {
 }
 
 .ksl-slot {
-  flex: 1 1 auto; display: flex; align-items: center; gap: 6px;
-  padding: 0 4px; overflow: hidden;
+  flex: 1 1 auto; display: flex; align-items: center; gap: 5px;
+  padding: 0 6px; overflow: hidden;
   border: 1px solid #0b0e13;
   border-radius: 2px;
   font-size: 12px;
@@ -311,7 +311,7 @@ body {
 .ksl-slot-kind {
   margin-left: auto; font-family: var(--ksl-mono); font-size: 9px;
   letter-spacing: 0.12em; color: var(--ksl-text-mute);
-  white-space: nowrap;
+  white-space: nowrap; padding-left: 4px;
 }
 
 /* Server slots: clickable with clear hover/focus states */
