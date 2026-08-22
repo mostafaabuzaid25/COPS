@@ -675,10 +675,42 @@ ksl_build_layout <- function(node) {
                 components = list()))
   }
   inv <- ksl_normalize_inventory(node)
-  W <- 1000
-  H <- 650
   model <- ksl_or_empty(inv$system$product_name,
                         ksl_or_empty(node$hardware$model, "Server"))
+  u <- ksl_u_height(model)
+  n_cpu <- length(inv$processors)
+  n_gpu <- length(inv$gpus)
+  n_dimm <- length(inv$memory)
+  n_drive <- length(inv$drives)
+  n_psu <- length(inv$psus)
+  n_fan <- length(inv$fans)
+
+  W <- if (n_gpu > 6L || n_psu > 4L || u >= 4L) 1600L
+       else if (u == 2L || n_gpu > 0L || n_dimm > 16L) 1200L
+       else 1000L
+
+  drive_cols <- if (n_drive <= 4L) 1L else 2L
+  drive_col_w <- 60
+  drive_gap_x <- 6
+  drive_bay_w <- drive_cols * drive_col_w + (drive_cols - 1L) * drive_gap_x + 16
+
+  ch_x <- 30
+  ch_y <- 80
+  pad <- 15
+  left_in <- ch_x + pad
+  fan_w <- 80
+  cpu_start_x <- left_in + drive_bay_w + 25
+  fan_x <- W - 125
+  gpu_w <- 120
+  gpu_gap <- 15
+  per_row_gpu <- if (n_gpu > 0) max(1L, as.integer(floor((fan_x - 20 - cpu_start_x) / (gpu_w + gpu_gap)))) else 1L
+  n_rows_gpu <- as.integer(ceiling(n_gpu / per_row_gpu))
+
+  H <- if (u >= 4L) 1000L
+       else if (u == 2L) 750L
+       else 600L
+  H <- H + 100L * max(0L, n_rows_gpu - 1L)
+
   manufacturer <- ksl_or_empty(inv$system$manufacturer,
                                ksl_or_empty(node$hardware$manufacturer, ""))
   brand <- ksl_brand_color(manufacturer, model)
@@ -688,19 +720,14 @@ ksl_build_layout <- function(node) {
   } else {
     model
   }
-  u <- ksl_u_height(model)
-
-  n_cpu <- length(inv$processors)
-  n_gpu <- length(inv$gpus)
-  n_dimm <- length(inv$memory)
-  n_drive <- length(inv$drives)
-  n_psu <- length(inv$psus)
-  n_fan <- length(inv$fans)
 
   bmc <- if (is.null(node$bmc)) list() else node$bmc
   cpu_temps <- ksl_get_cpu_temps(bmc, max(n_cpu, 1L))
   cpu_util <- ksl_topology_num(node$os$cpu_pct, 0)
   pwr_total <- ksl_get_power(bmc)
+
+  ch_w <- W - 60
+  ch_h <- H - 110
 
   components <- list()
 
@@ -709,10 +736,6 @@ ksl_build_layout <- function(node) {
                           children = ksl_rect(0, 0, W, H, rx = 0,
                                               fill = "#0d1117", stroke = "none"))
 
-  ch_x <- 30
-  ch_y <- 80
-  ch_w <- W - 60
-  ch_h <- H - 110
   components[[2]] <- list(x = ch_x, y = ch_y, w = ch_w, h = ch_h, type = "chassis",
                           label = model_label, tooltip = paste(model_label, u, "U chassis"),
                           children = ksl_rect(ch_x, ch_y, ch_w, ch_h, rx = 12,
@@ -738,12 +761,8 @@ ksl_build_layout <- function(node) {
                           tooltip = "Front intake → rear exhaust",
                           children = ksl_airflow(ch_x + 120, ch_y + 20, airflow_w))
 
-  pad <- 15
   top_y <- ch_y + 55
-  left_in <- ch_x + pad
 
-  fan_w <- 80
-  fan_x <- ch_x + ch_w - fan_w - pad
   fan_top <- top_y
   fan_bottom <- ch_y + ch_h - 80
   fan_n <- max(n_fan, 1L)
@@ -753,10 +772,6 @@ ksl_build_layout <- function(node) {
   psu_h <- 60
   psu_w_max <- (fan_x - 10 - left_in - (n_psu - 1L) * 15) / max(n_psu, 1L)
 
-  drive_cols <- if (n_drive <= 4L) 1L else 2L
-  drive_col_w <- 60
-  drive_gap_x <- 6
-  drive_bay_w <- drive_cols * drive_col_w + (drive_cols - 1L) * drive_gap_x + 16
   drive_h_per <- 32
   drive_row_gap <- 4
   drive_rows <- as.integer(ceiling(n_drive / drive_cols))
@@ -766,8 +781,6 @@ ksl_build_layout <- function(node) {
                           type = "drive", label = "Drives",
                           tooltip = paste(n_drive, "drives"),
                           children = ksl_drive_bay(left_in, top_y, drive_bay_w, drive_bay_h, n_drive))
-
-  cpu_start_x <- left_in + drive_bay_w + 25
 
   per_row <- 2L
   rows <- as.integer(ceiling(max(n_cpu, 1L) / per_row))
@@ -914,16 +927,6 @@ ksl_build_layout <- function(node) {
     }
   }
 
-  sb_y <- ch_y + ch_h - 8
-  status_text <- paste0("CPU: ", n_cpu, " · DIMM: ", n_dimm, " · FAN: ", n_fan,
-                       " · PSU: ", n_psu, " · DRIVES: ", n_drive,
-                       if (is.finite(pwr_total) && pwr_total > 0) paste0(" · POWER: ", round(pwr_total), "W") else "")
-  components[[length(components) + 1L]] <- list(
-    x = ch_x + 10, y = sb_y - 10, w = ch_w - 20, h = 14, type = "status",
-    label = status_text, tooltip = status_text,
-    children = ksl_text(ch_x + 10, sb_y, status_text, size = "9px",
-                        fill = "#8b949e", anchor = "start"))
-
   list(W = W, H = H, brand = brand, model = model_label, components = components,
        power_total = pwr_total)
 }
@@ -945,7 +948,7 @@ ksl_server_svg <- function(layout) {
   do.call(shiny::tags$svg,
           c(list(viewBox = paste("0 0", layout$W, layout$H),
                  width = "100%", height = "100%",
-                 preserveAspectRatio = "xMidYMid meet",
+                 preserveAspectRatio = "xMidYMax slice",
                  xmlns = "http://www.w3.org/2000/svg",
                  class = "ksl-topology-svg"),
             comps))
