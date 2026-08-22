@@ -1753,25 +1753,16 @@ server <- function(input, output, session) {
 
   observe({
     config_reload()  # rebuild choices when a cluster is added/renamed/removed
-    data <- view_data()
-    if (is.null(data)) return()
-    # Build cluster choices from actual node data, not just config, so
-    # nodes with a cluster value not in config still appear in the filter.
-    node_clusters <- unique(vapply(data$nodes, function(n) {
-      cl <- n$cluster
-      if (is.null(cl) || !is.character(cl)) "" else cl[1]
-    }, character(1)))
-    node_clusters <- sort(node_clusters[nzchar(node_clusters)])
-    # Reload config to get fresh display names after edits
     cfg <- ksl_load_clusters()
+    if (is.null(cfg$clusters) || length(cfg$clusters) == 0) return()
+    # Slurm tab dropdown shows only configured clusters; no unassigned/unknown.
     config_clusters <- vapply(cfg$clusters, function(c) c$name, character(1))
-    all_clusters <- sort(unique(c(node_clusters, config_clusters)))
-    if (length(all_clusters) == 0) return()
-    # Build display names from config public_name, fallback to raw name
+    config_clusters <- setdiff(config_clusters, c("unassigned", "unknown", ""))
+    if (length(config_clusters) == 0) return()
     display_map <- setNames(
       vapply(cfg$clusters, function(c) c$public_name, character(1)),
       vapply(cfg$clusters, function(c) c$name, character(1)))
-    display_names <- sapply(all_clusters, function(c) {
+    display_names <- sapply(config_clusters, function(c) {
       dn <- display_map[c]
       if (is.na(dn) || !nzchar(dn)) c else dn
     })
@@ -1795,7 +1786,8 @@ server <- function(input, output, session) {
       cluster <- n$cluster
       # Compare against display name since dropdown values are display names
       cluster_disp <- ksl_cluster_display(cluster)
-      # Unsigned / no-cluster nodes are not shown in the Slurm tab.
+      # Unsigned / no-cluster / unassigned nodes are not shown in the Slurm tab.
+      if (identical(tolower(cluster), "unassigned")) return(NULL)
       if (!(cluster_disp %in% allowed_display)) return(NULL)
       if (!identical(selected, "all") &&
           !identical(cluster, selected) &&
