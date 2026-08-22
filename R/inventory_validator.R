@@ -1,0 +1,783 @@
+# =============================================================================
+# inventory_validator.R — canonical rack/inventory CSV validation
+# =============================================================================
+#
+# Implements the COPS 11-column inventory schema and validation rules.
+# This is static configuration validation; it does not require SSH, IPMI,
+# Slurm, or network access.
+#
+# Canonical header:
+#   HOSTNAME,RACK,RU,HEIGHT,CLUSTER,HIGH-BW,LOW-BW,TYPE,BMC IP,BMC USER,BMC CHECK
+# =============================================================================
+
+# --- constants ---------------------------------------------------------------
+
+KSL_INVENTORY_CANONICAL_HEADER <- "HOSTNAME,RACK,RU,HEIGHT,CLUSTER,HIGH-BW,LOW-BW,TYPE,BMC IP,BMC USER,BMC CHECK"
+KSL_INVENTORY_LEGACY_HEADER <- "hostname,rack,ru,height,cluster,high_bw,low_bw,type,bmc_ip,bmc_user,bmc_check"
+KSL_INVENTORY_HEADER <- KSL_INVENTORY_CANONICAL_HEADER
+
+KSL_INVENTORY_COLUMNS <- c(
+  "hostname", "rack", "ru", "height", "cluster",
+  "high_bw", "low_bw", "type", "bmc_ip", "bmc_user", "bmc_check"
+)
+
+KSL_INVENTORY_DISPLAY <- c(
+  "HOSTNAME", "RACK", "RU", "HEIGHT", "CLUSTER",
+  "HIGH-BW", "LOW-BW", "TYPE", "BMC IP", "BMC USER", "BMC CHECK"
+)
+
+KSL_INVENTORY_TYPES <- c(
+  "CPU", "GPU", "SMP", "RDS", "HEADNODE", "SWITCH", "PDU", "INFRASTRUCTURE"
+)
+
+KSL_BMC_STATES <- c("lanplus", "unknown", "bmc_unreachable", "-")
+KSL_DEFAULT_RACK_HEIGHT <- 42L
+
+KSL_BMC_IPV4_RE <- paste0(
+  "^(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\\.",
+  "(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\\.",
+  "(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\\.",
+  "(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$"
+)
+
+# --- small helpers -----------------------------------------------------------
+
+#' Return x[1] as a string, or a default if it is NULL/empty.
+ksl_or_dash <- function(x, dash = "") {
+  if (is.null(x) || length(x) == 0) return(dash)
+  x <- as.character(x[1])
+  if (is.na(x) || !nzchar(x)) return(dash)
+  x
+}
+
+# --- header detection --------------------------------------------------------
+
+#' Normalize a CSV header token for comparison.
+#' Removes spaces, hyphens and underscores and lower-cases.
+ksl_inventory_token <- function(x) {
+  x <- tolower(trimws(as.character(x)))
+  x <- gsub("[\\s\\-_]", "", x)
+  x
+}
+
+ksl_inventory_canonical_tokens <- function() {
+  ksl_inventory_token(KSL_INVENTORY_DISPLAY)
+}
+
+ksl_inventory_legacy_tokens <- function() {
+  ksl_inventory_token(strsplit(KSL_INVENTORY_LEGACY_HEADER, ",")[[1]])
+}
+
+#' Detect whether a line is an inventory header.
+#'
+#' Returns:
+#'   TRUE  - line matches the canonical or legacy header exactly
+#'   FALSE - line is a data row (or empty/comment)
+#'   NA    - line looks header-like but has wrong columns/order
+ksl_inventory_header_detect <- function(line) {
+  if (!is.character(line) || length(line) != 1) return(NA)
+  line <- trimws(line)
+  if (!nzchar(line) || startsWith(line, "#")) return(NA)
+  parts <- strsplit(line, ",")[[1]]
+  if (length(parts) != 11) {
+    # A data row with != 11 columns is not a header; let validation catch it.
+    return(FALSE)
+  }
+  tokens <- ksl_inventory_token(parts)
+  canonical <- ksl_inventory_canonical_tokens()
+  legacy <- ksl_inventory_legacy_tokens()
+  # Legacy used `device` instead of `hostname`.
+  tokens[tokens == "device"] <- "hostname"
+  if (all(tokens == canonical) || all(tokens == legacy)) return(TRUE)
+  # Heuristic: if the first token is clearly a header word and the second is
+  # rack/ru, the file probably has a malformed header.
+  if ((tokens[1] %in% c("hostname", "host", "name", "device")) &&
+      (tokens[2] %in% c("rack", "ru"))) return(NA)
+  FALSE
+}
+
+#' Return the kind of an inventory header line.
+ksl_inventory_header_kind <- function(line) {
+  if (!is.character(line) || length(line) != 1) return("none")
+  line <- trimws(line)
+  if (!nzchar(line) || startsWith(line, "#")) return("none")
+  parts <- strsplit(line, ",")[[1]]
+  if (length(parts) != 11) return("none")
+  tokens <- ksl_inventory_token(parts)
+  canonical <- ksl_inventory_canonical_tokens()
+  legacy <- ksl_inventory_legacy_tokens()
+  tokens[tokens == "device"] <- "hostname"
+  if (all(tokens == canonical)) return("canonical")
+  if (all(tokens == legacy)) return("legacy")
+  "malformed"
+}
+
+# --- low-level helpers -------------------------------------------------------
+
+ksl_inventory_is_managed <- function(type) {
+  tolower(type) %in% c("cpu", "gpu", "smp", "headnode")
+}
+
+ksl_inventory_is_infra <- function(type) {
+  tolower(type) %in% c("switch", "pdu", "infrastructure", "rds")
+}
+
+ksl_validate_ipv4 <- function(ip) {
+  if (is.null(ip) || length(ip) != 1 || !nzchar(as.character(ip))) return(FALSE)
+  grepl(KSL_BMC_IPV4_RE, as.character(ip))
+}
+
+#' Canonicalise a cluster name: lowercase, keep unassigned, preserve empty.
+ksl_canonical_cluster <- function(cluster) {
+  if (is.null(cluster) || length(cluster) == 0) return("")
+  c <- tolower(trimws(as.character(cluster[1])))
+  if (is.na(c) || c %in% c("na", "null", "none", "unknown", "unassigned")) {
+    if (c == "unassigned") return("unassigned")
+    return("")
+  }
+  c
+}
+
+#' Validate a single RU/height pair and convert top-down legacy data.
+#'
+#' Returns a list with:
+#'   ru_low   - lowest occupied RU
+#'   ru_high  - highest occupied RU
+#'   error    - character string or NULL
+#'   warning  - character string or NULL
+ksl_inventory_ru_validate <- function(ru, height, rack_height = KSL_DEFAULT_RACK_HEIGHT, ru_is_top = FALSE) {
+  out <- list(ru_low = NA_integer_, ru_high = NA_integer_, error = NULL, warning = NULL)
+  if (is.null(ru) || length(ru) == 0) {
+    out$error <- "missing RU"
+    return(out)
+  }
+  if (is.null(height) || length(height) == 0) height <- 1L
+  ru_i <- suppressWarnings(as.integer(ru))
+  h_i <- suppressWarnings(as.integer(height))
+  if (length(ru_i) != 1 || is.na(ru_i)) {
+    out$error <- sprintf("invalid RU '%s'", as.character(ru))
+    return(out)
+  }
+  if (length(h_i) != 1 || is.na(h_i) || h_i < 1) {
+    h_i <- 1L
+    out$warning <- "invalid or missing HEIGHT; using 1"
+  }
+  if (ru_i < 1) {
+    out$error <- sprintf("RU must be >= 1 (got %d)", ru_i)
+    return(out)
+  }
+
+  # Two possible interpretations of the CSV RU field:
+  #   canonical: RU = lowest occupied unit (upward)
+  #   legacy:    RU = top occupied unit (height extends downward in RU number)
+  # The file header tells us which convention to trust.
+  low_as_low  <- ru_i
+  high_as_low <- ru_i + h_i - 1L
+  low_as_top  <- ru_i - h_i + 1L
+  high_as_top <- ru_i
+
+  fits_low  <- (low_as_low >= 1 && high_as_low <= rack_height)
+  fits_top  <- (high_as_top <= rack_height && high_as_top >= 1)
+
+  if (isTRUE(ru_is_top)) {
+    # Legacy/headerless file: assume the CSV RU is the top unit.
+    if (fits_top) {
+      out$ru_low <- low_as_top
+      out$ru_high <- high_as_top
+      if (low_as_top < 1) {
+        out$warning <- sprintf(
+          "RU %d with height %d extends above the top of the %dU rack (lowest U%d)",
+          ru_i, h_i, rack_height, low_as_top)
+      }
+      return(out)
+    }
+    if (fits_low) {
+      # Top interpretation does not fit; fall back to low.
+      out$ru_low <- low_as_low
+      out$ru_high <- high_as_low
+      out$warning <- sprintf(
+        "RU %d with height %d exceeds %dU rack as top RU; interpreted as lowest U",
+        ru_i, h_i, rack_height)
+      return(out)
+    }
+  } else {
+    # Canonical file: RU is the lowest unit.
+    if (fits_low) {
+      out$ru_low <- low_as_low
+      out$ru_high <- high_as_low
+      return(out)
+    }
+    if (fits_top) {
+      # Low interpretation does not fit; fall back to top.
+      out$ru_low <- low_as_top
+      out$ru_high <- high_as_top
+      out$warning <- sprintf(
+        "RU %d with height %d exceeds %dU rack as lowest U; interpreted as top RU (lowest U%d)",
+        ru_i, h_i, rack_height, low_as_top)
+      return(out)
+    }
+  }
+
+  # Neither interpretation fits.
+  out$error <- sprintf(
+    "rack boundary violation: RU %d height %d does not fit in %dU rack",
+    ru_i, h_i, rack_height)
+  return(out)
+}
+
+#' Detect suspicious hostname / high-bw / low-bw mappings.
+#'
+#' Returns a list with `ok`, `message`, `proposed`.
+ksl_inventory_hostname_check <- function(hostname, high_bw, low_bw, type) {
+  out <- list(ok = TRUE, message = NULL, proposed = NULL)
+  if (is.null(hostname) || !nzchar(as.character(hostname))) return(out)
+  h <- as.character(hostname)
+  hi <- ksl_or_dash(high_bw, "")
+  lo <- ksl_or_dash(low_bw, "")
+
+  # Managed nodes often use high_bw = prefix+t+number, low_bw = prefix+number.
+  m_hi <- grepl("^([a-z]+)t([0-9]+)$", h, perl = TRUE)
+  m_lo <- grepl("^([a-z]+)([0-9]+)$", h, perl = TRUE)
+  if (m_hi && !m_lo && nzchar(lo) && !nzchar(hi)) {
+    # hostname looks like the high-BW form, low_bw is the base name.
+    # Propose hostname <- low_bw, high_bw <- old hostname.
+    out$ok <- FALSE
+    out$message <- sprintf(
+      "hostname '%s' looks like the high-bandwidth name (low-bandwidth is '%s')",
+      h, lo)
+    out$proposed <- list(hostname = lo, high_bw = h, low_bw = lo)
+    return(out)
+  }
+  # Flag if high_bw is present and hostname == low_bw, but high_bw does not
+  # look like a valid high-bandwidth variant of low_bw.  Accept either
+  # prefix+t+number (compt349) or base+t appended at the end (hpcmgmt1t).
+  if (nzchar(hi) && nzchar(lo) && h == lo && hi != lo &&
+      grepl("^([a-z]+)([0-9]+)$", lo, perl = TRUE) &&
+      !ksl_inventory_is_infra(type)) {
+    expected_hi <- c(
+      sub("([0-9]+)", "t\\1", lo, perl = TRUE),  # compt349 style
+      sub("^([a-z]+)([0-9]+)$", "\\1t\\2", lo, perl = TRUE),  # hpcmgmt1t style
+      paste0(lo, "t")  # alternate append style
+    )
+    if (!(hi %in% expected_hi)) {
+      out$ok <- FALSE
+      out$message <- sprintf(
+        "high-bandwidth name '%s' is not a recognised variant of low-bandwidth '%s'",
+        hi, lo)
+      return(out)
+    }
+  }
+  out
+}
+
+# --- parsing -----------------------------------------------------------------
+
+#' Read raw inventory rows from a file.
+#'
+#' Returns a list:
+#'   has_header    - logical/NA
+#'   header_line   - character or NULL
+#'   header_line_no- integer or NULL
+#'   rows          - data.frame of character columns (snake_case names)
+#'   raw_lines     - the kept (non-empty, non-comment) lines
+#'   line_numbers  - original line numbers for raw_lines
+#'   issues        - list of validation issues found while parsing
+ksl_inventory_read_raw <- function(path) {
+  issues <- list()
+  if (!nzchar(path) || !file.exists(path)) {
+    return(list(has_header = FALSE, header_kind = "none",
+                header_line = NULL, header_line_no = NULL,
+                rows = data.frame(), raw_lines = character(0),
+                line_numbers = integer(0), issues = issues))
+  }
+
+  all_lines <- tryCatch(readLines(path, warn = FALSE), error = function(e) character(0))
+  all_lines <- trimws(all_lines)
+  kept <- nzchar(all_lines) & !startsWith(all_lines, "#")
+  line_numbers <- which(kept)
+  lines <- all_lines[kept]
+
+  if (length(lines) == 0) {
+    return(list(has_header = FALSE, header_kind = "none",
+                header_line = NULL, header_line_no = NULL,
+                rows = data.frame(), raw_lines = character(0),
+                line_numbers = integer(0), issues = issues))
+  }
+
+  # Skip one or more leading header lines.  Some historical files contain
+  # both a legacy and a canonical header; treat both as header material.
+  header_idx <- 0L
+  header_line <- NULL
+  header_line_no <- NULL
+  header_kind <- "none"
+  has_header <- FALSE
+  for (i in seq_along(lines)) {
+    check <- ksl_inventory_header_detect(lines[i])
+    if (isTRUE(check) || is.na(check)) {
+      header_idx <- i
+      header_line <- lines[i]
+      header_line_no <- line_numbers[i]
+      kind <- ksl_inventory_header_kind(lines[i])
+      if (is.na(check)) {
+        header_kind <- "malformed"
+        issues[[length(issues) + 1L]] <- list(
+          severity = "error",
+          line = header_line_no,
+          hostname = "",
+          field = "header",
+          message = paste("malformed header:", header_line)
+        )
+      } else if (kind %in% c("canonical", "legacy")) {
+        # The first header line sets the file convention; later matching lines
+        # are simply duplicate headers to skip.
+        if (header_kind == "none") header_kind <- kind
+      }
+      has_header <- TRUE
+    } else {
+      break
+    }
+  }
+
+  if (header_idx > 0L) {
+    data_lines <- lines[(header_idx + 1):length(lines)]
+    data_line_numbers <- line_numbers[(header_idx + 1):length(line_numbers)]
+  } else {
+    data_lines <- lines
+    data_line_numbers <- line_numbers
+  }
+
+  n <- length(data_lines)
+  rows <- if (n > 0L) {
+    matrix("", nrow = n, ncol = length(KSL_INVENTORY_COLUMNS))
+  } else {
+    matrix(character(0), nrow = 0, ncol = length(KSL_INVENTORY_COLUMNS))
+  }
+  colnames(rows) <- KSL_INVENTORY_COLUMNS
+
+  if (n > 0L) {
+    for (i in seq_len(n)) {
+      ln <- data_line_numbers[i]
+      line <- data_lines[i]
+      fields <- strsplit(line, ",")[[1]]
+      fields <- trimws(fields)
+      # Remove leading/trailing empty strings? No: empty fields are meaningful.
+      if (length(fields) != 11) {
+        issues[[length(issues) + 1L]] <- list(
+          severity = "error",
+          line = ln,
+          hostname = if (length(fields) >= 1) fields[1] else "",
+          field = "columns",
+          message = sprintf(
+            "expected 11 columns, got %d (line %d, hostname '%s')",
+            length(fields), ln,
+            if (length(fields) >= 1) fields[1] else ""
+          )
+        )
+        # Pad or truncate so the rest of validation can continue.
+        if (length(fields) < 11) fields <- c(fields, rep("", 11 - length(fields)))
+        if (length(fields) > 11) fields <- fields[1:11]
+      }
+      rows[i, ] <- fields
+    }
+  }
+
+  rows <- as.data.frame(rows, stringsAsFactors = FALSE, check.names = FALSE)
+  rows$line_no <- data_line_numbers
+  rows$raw <- data_lines
+
+  list(
+    has_header = has_header,
+    header_kind = header_kind,
+    header_line = header_line,
+    header_line_no = header_line_no,
+    rows = rows,
+    raw_lines = data_lines,
+    line_numbers = data_line_numbers,
+    issues = issues
+  )
+}
+
+# --- validation --------------------------------------------------------------
+
+#' Add a structured issue.
+ksl_issue <- function(issues, severity, line, hostname, field, message) {
+  issues[[length(issues) + 1L]] <- list(
+    severity = severity,
+    line = line,
+    hostname = if (is.null(hostname)) "" else as.character(hostname),
+    field = if (is.null(field)) "" else as.character(field),
+    message = message
+  )
+  issues
+}
+
+#' Validate a parsed inventory and return rows + issues.
+#'
+#' @param path  Path to the CSV file.
+#' @param rack_heights  Named list of rack heights (default 42 for unspecified racks).
+ksl_inventory_validate <- function(path, rack_heights = list(), ru_is_top = NULL) {
+  parsed <- ksl_inventory_read_raw(path)
+  issues <- parsed$issues
+  rows <- parsed$rows
+  # Legacy and headerless files used top RU; canonical files use lowest RU.
+  if (is.null(ru_is_top)) {
+    ru_is_top <- parsed$header_kind %in% c("legacy", "none")
+  }
+
+  if (nrow(rows) == 0L) {
+    summary <- list(
+      total = 0L, errors = 0L, warnings = 0L, info = 0L,
+      rack_count = 0L, type_counts = integer(0), cluster_count = 0L,
+      missing_bmc = 0L, unknown_bmc = 0L, unreachable_bmc = 0L,
+      duplicate_hostnames = character(0), duplicate_bmc_ips = character(0),
+      invalid_ru = 0L, overlaps = 0L
+    )
+    return(list(
+      rows = rows,
+      has_header = parsed$has_header,
+      errors = issues,
+      warnings = list(),
+      info = list(),
+      summary = summary
+    ))
+  }
+
+  # Trackers
+  seen_managers <- list()   # hostname -> list of rack+ru
+  seen_infras <- list()     # hostname -> list of rack+ru
+  seen_bmc_ips <- list()    # ip -> list of hostname
+  occupancy <- list()       # rack -> RU -> list(hostname, ru_low, ru_high)
+  ru_issues <- 0L
+  overlap_count <- 0L
+
+  # Normalised rows
+  out_rows <- list()
+
+  for (i in seq_len(nrow(rows))) {
+    row <- as.list(rows[i, KSL_INVENTORY_COLUMNS, drop = FALSE])
+    row$line_no <- rows$line_no[i]
+    row$raw <- as.character(rows$raw[i])
+
+    # --- HOSTNAME ---
+    hostname <- trimws(as.character(row$hostname))
+    if (!nzchar(hostname)) {
+      issues <- ksl_issue(issues, "error", row$line_no, "", "hostname",
+                          sprintf("line %d: missing HOSTNAME", row$line_no))
+    }
+    row$hostname <- hostname
+
+    # --- RACK ---
+    rack <- ksl_or_dash(row$rack, "")
+    if (!nzchar(rack)) {
+      issues <- ksl_issue(issues, "error", row$line_no, hostname, "rack",
+                          "missing RACK")
+    }
+    row$rack <- rack
+
+    # --- RU / HEIGHT ---
+    rack_height <- as.integer(ksl_or_dash(rack_heights[[rack]], KSL_DEFAULT_RACK_HEIGHT))
+    if (is.na(rack_height) || rack_height < 1) rack_height <- KSL_DEFAULT_RACK_HEIGHT
+    ru_val <- ksl_inventory_ru_validate(row$ru, row$height, rack_height, ru_is_top)
+    if (!is.null(ru_val$error)) {
+      issues <- ksl_issue(issues, "error", row$line_no, hostname, "ru",
+                          sprintf("line %d: %s", row$line_no, ru_val$error))
+      ru_issues <- ru_issues + 1L
+    }
+    if (!is.null(ru_val$warning)) {
+      issues <- ksl_issue(issues, "warning", row$line_no, hostname, "ru", ru_val$warning)
+    }
+    row$ru_low <- ru_val$ru_low
+    row$ru_high <- ru_val$ru_high
+    row$ru <- as.character(row$ru_low)
+    row$height <- as.character(ru_val$ru_high - ru_val$ru_low + 1L)
+
+    # --- CLUSTER ---
+    cluster <- ksl_canonical_cluster(row$cluster)
+    if (nzchar(row$cluster) && tolower(trimws(as.character(row$cluster))) != cluster) {
+      issues <- ksl_issue(issues, "warning", row$line_no, hostname, "cluster",
+                          sprintf("cluster '%s' normalised to '%s'",
+                                  as.character(row$cluster), cluster))
+    }
+    if (cluster == "unassigned") {
+      issues <- ksl_issue(issues, "info", row$line_no, hostname, "cluster",
+                          "device is unassigned")
+    } else if (!nzchar(cluster)) {
+      issues <- ksl_issue(issues, "info", row$line_no, hostname, "cluster",
+                          "blank cluster (intentionally not in a Slurm cluster)")
+    }
+    row$cluster <- cluster
+
+    # --- HIGH-BW / LOW-BW ---
+    high_bw <- ksl_or_dash(row$high_bw, "")
+    low_bw <- ksl_or_dash(row$low_bw, "")
+    row$high_bw <- high_bw
+    row$low_bw <- low_bw
+    if (!nzchar(high_bw) && !nzchar(low_bw)) {
+      issues <- ksl_issue(issues, "warning", row$line_no, hostname, "high_bw",
+                          "both HIGH-BW and LOW-BW are empty")
+    }
+    if (nzchar(hostname)) {
+      host_check <- ksl_inventory_hostname_check(hostname, high_bw, low_bw, row$type)
+      if (!isTRUE(host_check$ok)) {
+        sev <- if (ksl_inventory_is_managed(row$type) && tolower(row$type) != "headnode") "warning" else "warning"
+        issues <- ksl_issue(issues, sev, row$line_no, hostname, "hostname",
+                            host_check$message)
+      }
+    }
+
+    # --- TYPE ---
+    type <- toupper(trimws(as.character(row$type)))
+    if (!nzchar(type)) {
+      issues <- ksl_issue(issues, "error", row$line_no, hostname, "type",
+                          "missing TYPE")
+      type <- ""
+    } else if (!(type %in% KSL_INVENTORY_TYPES)) {
+      issues <- ksl_issue(issues, "warning", row$line_no, hostname, "type",
+                          sprintf("unknown TYPE '%s'", row$type))
+    }
+    row$type <- type
+
+    # --- BMC fields ---
+    bmc_ip <- ksl_or_dash(row$bmc_ip, "")
+    bmc_user <- ksl_or_dash(row$bmc_user, "")
+    bmc_check <- tolower(trimws(ksl_or_dash(row$bmc_check, "")))
+
+    # Normalise empty BMC with no credentials to '-'.
+    if (!nzchar(bmc_ip) && !nzchar(bmc_user) &&
+        (!nzchar(bmc_check) || bmc_check %in% c("unknown", "-"))) {
+      if (bmc_check == "unknown") {
+        issues <- ksl_issue(issues, "warning", row$line_no, hostname, "bmc_check",
+                            "BMC CHECK 'unknown' with no IP/user; should be '-'")
+      }
+      bmc_check <- "-"
+    }
+
+    # Validate state.
+    if (!nzchar(bmc_check) || bmc_check == "-") {
+      if (nzchar(bmc_ip) || nzchar(bmc_user)) {
+        issues <- ksl_issue(issues, "warning", row$line_no, hostname, "bmc_check",
+                            "BMC IP/user present but CHECK is '-'/empty")
+      }
+    } else if (!(bmc_check %in% KSL_BMC_STATES)) {
+      issues <- ksl_issue(issues, "warning", row$line_no, hostname, "bmc_check",
+                          sprintf("unknown BMC CHECK value '%s'", row$bmc_check))
+    } else if (bmc_check %in% c("lanplus", "bmc_unreachable")) {
+      if (!nzchar(bmc_ip)) {
+        issues <- ksl_issue(issues, "error", row$line_no, hostname, "bmc_ip",
+                            sprintf("BMC CHECK '%s' requires BMC IP", bmc_check))
+      }
+      if (!nzchar(bmc_user)) {
+        issues <- ksl_issue(issues, "warning", row$line_no, hostname, "bmc_user",
+                            sprintf("BMC CHECK '%s' normally requires BMC USER", bmc_check))
+      }
+    }
+
+    # Validate IPv4.
+    if (nzchar(bmc_ip) && !ksl_validate_ipv4(bmc_ip)) {
+      issues <- ksl_issue(issues, "error", row$line_no, hostname, "bmc_ip",
+                          sprintf("malformed BMC IP '%s'", bmc_ip))
+    }
+
+    row$bmc_ip <- bmc_ip
+    row$bmc_user <- bmc_user
+    row$bmc_check <- bmc_check
+
+    # --- duplicates and overlaps ---
+    if (nzchar(hostname) && nzchar(rack) && !is.na(row$ru_low)) {
+      if (type %in% c("CPU", "GPU", "SMP", "HEADNODE")) {
+        seen_managers[[hostname]] <- c(
+          seen_managers[[hostname]],
+          list(list(rack = rack, ru_low = row$ru_low)))
+      } else {
+        seen_infras[[hostname]] <- c(
+          seen_infras[[hostname]],
+          list(list(rack = rack, ru_low = row$ru_low)))
+      }
+    }
+
+    if (nzchar(bmc_ip)) {
+      seen_bmc_ips[[bmc_ip]] <- c(seen_bmc_ips[[bmc_ip]], hostname)
+    }
+
+    # Overlap detection uses the lowest..highest RU range.
+    if (nzchar(rack) && !is.na(row$ru_low) && !is.na(row$ru_high)) {
+      if (is.null(occupancy[[rack]])) occupancy[[rack]] <- list()
+      overlap <- FALSE
+      for (ru in seq(row$ru_low, row$ru_high)) {
+        existing <- occupancy[[rack]][[as.character(ru)]]
+        if (!is.null(existing)) {
+          overlap <- TRUE
+          overlap_count <- overlap_count + 1L
+          issues <- ksl_issue(issues, "error", row$line_no, hostname, "ru",
+                              sprintf(
+                                "Rack %s U%d overlap: '%s' (U%d-U%d) already occupied by '%s' (U%d-U%d)",
+                                rack, ru, hostname, row$ru_low, row$ru_high,
+                                existing$hostname, existing$ru_low, existing$ru_high))
+          break
+        }
+      }
+      if (!overlap) {
+        for (ru in seq(row$ru_low, row$ru_high)) {
+          occupancy[[rack]][[as.character(ru)]] <- list(
+            hostname = hostname, ru_low = row$ru_low, ru_high = row$ru_high)
+        }
+      }
+    }
+
+    out_rows[[length(out_rows) + 1L]] <- row
+  }
+
+  # --- post-row duplicate checks ---
+  for (hn in names(seen_managers)) {
+    if (length(seen_managers[[hn]]) > 1L) {
+      locs <- vapply(seen_managers[[hn]], function(x) paste0(x$rack, ":U", x$ru_low), "")
+      issues <- ksl_issue(issues, "error", NA, hn, "hostname",
+                          sprintf("duplicate managed hostname '%s' at %s",
+                                  hn, paste(locs, collapse = ", ")))
+    }
+  }
+  for (hn in names(seen_infras)) {
+    locs <- vapply(seen_infras[[hn]], function(x) paste0(x$rack, ":U", x$ru_low), "")
+    if (length(locs) > 1L) {
+      issues <- ksl_issue(issues, "warning", NA, hn, "hostname",
+                          sprintf("duplicate infrastructure hostname '%s' at %s",
+                                  hn, paste(locs, collapse = ", ")))
+    }
+  }
+  for (ip in names(seen_bmc_ips)) {
+    hosts <- seen_bmc_ips[[ip]]
+    if (length(hosts) > 1L) {
+      issues <- ksl_issue(issues, "warning", NA, paste(hosts, collapse = ","), "bmc_ip",
+                          sprintf("duplicate BMC IP '%s' used by %s", ip, paste(hosts, collapse = ", ")))
+    }
+  }
+
+  # Build data frame from out_rows for convenient consumption.
+  df <- if (length(out_rows) > 0L) {
+    cols <- KSL_INVENTORY_COLUMNS
+    m <- do.call(rbind, lapply(out_rows, function(r) as.character(r[cols])))
+    m <- as.data.frame(m, stringsAsFactors = FALSE, check.names = FALSE)
+    names(m) <- cols
+    m$line_no <- vapply(out_rows, function(r) as.integer(r$line_no), integer(1))
+    m$ru_low <- vapply(out_rows, function(r) as.integer(r$ru_low), integer(1))
+    m$ru_high <- vapply(out_rows, function(r) as.integer(r$ru_high), integer(1))
+    m
+  } else {
+    data.frame()
+  }
+
+  # Summary
+  severities <- sapply(issues, function(i) i$severity)
+  errors <- issues[severities == "error"]
+  warnings <- issues[severities == "warning"]
+  info <- issues[severities == "info"]
+
+  type_counts <- table(toupper(df$type))
+  missing_bmc <- sum(df$bmc_check == "-" | df$bmc_check == "")
+  unknown_bmc <- sum(df$bmc_check == "unknown")
+  unreachable_bmc <- sum(df$bmc_check == "bmc_unreachable")
+
+  summary <- list(
+    total = nrow(df),
+    errors = length(errors),
+    warnings = length(warnings),
+    info = length(info),
+    rack_count = length(unique(df$rack[df$rack != ""])),
+    type_counts = type_counts,
+    cluster_count = length(unique(df$cluster[df$cluster != "" & df$cluster != "unassigned"])),
+    missing_bmc = missing_bmc,
+    unknown_bmc = unknown_bmc,
+    unreachable_bmc = unreachable_bmc,
+    duplicate_hostnames = names(seen_managers)[sapply(seen_managers, length) > 1L],
+    duplicate_bmc_ips = names(seen_bmc_ips)[sapply(seen_bmc_ips, length) > 1L],
+    invalid_ru = ru_issues,
+    overlaps = overlap_count
+  )
+
+  list(
+    rows = df,
+    has_header = parsed$has_header,
+    errors = errors,
+    warnings = warnings,
+    info = info,
+    summary = summary
+  )
+}
+
+#' Format a validation result for the CLI.
+ksl_inventory_validate_report <- function(result, path = "") {
+  s <- result$summary
+  lines <- c(
+    "Inventory Validation",
+    "--------------------",
+    sprintf("File:  %s", path),
+    sprintf("Header present: %s", if (isTRUE(result$has_header)) "yes" else if (is.na(result$has_header)) "malformed" else "no"),
+    sprintf("Rows:  %d", s$total),
+    sprintf("Racks: %d", s$rack_count),
+    sprintf("Clusters: %d", s$cluster_count),
+    sprintf("Errors:   %d", s$errors),
+    sprintf("Warnings: %d", s$warnings),
+    sprintf("Info:     %d", s$info),
+    "",
+    "Type counts:")
+  if (length(s$type_counts) > 0) {
+    for (nm in names(s$type_counts)) {
+      lines <- c(lines, sprintf("  %-15s %d", nm, as.integer(s$type_counts[nm])))
+    }
+  } else {
+    lines <- c(lines, "  (none)")
+  }
+  lines <- c(lines, "",
+             sprintf("Missing BMC:    %d", s$missing_bmc),
+             sprintf("Unknown BMC:    %d", s$unknown_bmc),
+             sprintf("Unreachable BMC: %d", s$unreachable_bmc),
+             sprintf("Invalid RU:     %d", s$invalid_ru),
+             sprintf("Overlaps:       %d", s$overlaps))
+
+  all_issues <- c(result$errors, result$warnings, result$info)
+  if (length(all_issues) > 0) {
+    lines <- c(lines, "", "Issues:")
+    for (i in all_issues) {
+      badge <- toupper(i$severity)
+      loc <- if (is.na(i$line) || !nzchar(as.character(i$line))) "" else sprintf("line %s ", i$line)
+      lines <- c(lines, sprintf("%-7s %s%s / %s: %s",
+                                badge, loc,
+                                if (nzchar(i$hostname)) i$hostname else "-",
+                                if (nzchar(i$field)) i$field else "-",
+                                i$message))
+    }
+  }
+  paste(lines, collapse = "\n")
+}
+
+# --- backward-compatible frame helpers ---------------------------------------
+
+#' Load a validated inventory as a data frame (legacy helper used by app.R).
+#'
+#' Returns the validated row data frame, or an empty data frame on error.
+ksl_inventory_frame <- function(path) {
+  result <- ksl_inventory_validate(path)
+  if (nrow(result$rows) == 0) return(result$rows)
+  result$rows[, KSL_INVENTORY_COLUMNS, drop = FALSE]
+}
+
+#' Write inventory rows using the canonical header.
+ksl_inventory_write <- function(frame, path) {
+  if (is.null(frame)) return(FALSE)
+  frame <- as.data.frame(frame, stringsAsFactors = FALSE, check.names = FALSE)
+  for (col in KSL_INVENTORY_COLUMNS) if (!col %in% names(frame)) frame[[col]] <- ""
+  frame <- frame[, KSL_INVENTORY_COLUMNS, drop = FALSE]
+  tmp <- tempfile(pattern = ".racks.", tmpdir = dirname(path))
+  on.exit(unlink(tmp), add = TRUE)
+  # Write canonical header first, then data without a header row.
+  con <- file(tmp, "w")
+  on.exit(close(con), add = TRUE)
+  writeLines(KSL_INVENTORY_HEADER, con)
+  for (i in seq_len(nrow(frame))) {
+    writeLines(paste(unlist(frame[i, ]), collapse = ","), con)
+  }
+  close(con)
+  on.exit(NULL, add = TRUE)
+  file.rename(tmp, path)
+  TRUE
+}
