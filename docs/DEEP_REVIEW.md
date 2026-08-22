@@ -1,0 +1,285 @@
+# COPS — Deep Review Report
+
+**Scope:** source, configuration, scripts, deployment, tests, and runtime behavior of `/opt/ksl-hpc-ops`.
+**Date:** 2026-08-21.
+
+---
+
+## P0 — Critical
+
+### P0-001: `ksl_guard()` bypasses role checks
+
+| Field | Value |
+|-------|-------|
+| ID | P0-001 |
+| Severity | Critical |
+| File | `R/auth.R` |
+| Function | `ksl_guard()` |
+| Evidence | `R/auth.R:95` — the role check is commented "DEV ONLY" and the function only checks `authenticated`. |
+| Observed | Any authenticated user can trigger admin/operator handlers (power, full refresh, rack edit, cluster config, SEL clear). |
+| Expected | Server-side role enforcement independent of UI visibility. |
+| Risk | Unauthorized power, drain, resume, or configuration changes. |
+| Root cause | Role comparison code left in dev/bypass mode. |
+| Recommended fix | In `ksl_guard()`, call `ksl_require_role()` and return FALSE on failure. Add session notification but never execute the guarded action. |
+| Regression risk | Low; requires admin testing. |
+| Required tests | Login as viewer/operator/admin and attempt each protected handler directly. |
+
+### P0-002: `ksl_ipmi_power()` writes attacker-influenced node name into a bash temp script
+
+| Field | Value |
+|-------|-------|
+| ID | P0-002 |
+| Severity | Critical |
+| File | `R/api_client.R` |
+| Function | `ksl_ipmi_power()` |
+| Evidence | `R/api_client.R:631-655` builds a bash script with `sprintf` and `bmc_key`, then writes it to a temp file and runs `system2("bash", tf, ...)`. `bmc_key` comes from `ksl_legacy_name(ksl_valid_node(node))` and is validated, but the script also interpolates `bmc_map` path and creds file. |
+| Observed | A validated node name limits the direct injection, but the multi-step string construction and `grep '^%s:'` is fragile. |
+| Expected | Use argv-only ipmitool execution; avoid bash temp scripts. |
+| Risk | If validation ever weakens, command injection is possible. |
+| Root cause | Using a bash script to avoid `shQuote` complexity. |
+| Recommended fix | Call `ipmitool` directly with `system2()` and a prepared env var `IPMI_PASSWORD`; resolve BMC IP in R and pass it as an argv element. |
+| Regression risk | Medium; requires careful IPMI testing. |
+| Required tests | Power actions for on/off/stat/reset on test node. |
+
+### P0-003: `ksl_ipmi_power()` runs `python3 -c` shell code that parses credentials
+
+| Field | Value |
+|-------|-------|
+| ID | P0-003 |
+| Severity | Critical |
+| File | `R/api_client.R` |
+| Function | `ksl_ipmi_power()` |
+| Evidence | `R/api_client.R:631-648` constructs a Python one-liner to read `bmc_creds.json` and echo username and password into shell variables. |
+| Observed | Password then becomes `IPMI_PASSWORD` env var for ipmitool. The password never hits `ps` via `-P`, but it is briefly in a shell variable. |
+| Expected | Use the existing `ksl_bmc_profile_reader()` pattern (base64 usernames only) and let the shell worker look up the password from the root-only file without exposing it in R strings. |
+| Risk | Credential exposure in R objects / temp script; relies on file permission. |
+| Root cause | Inline credential extraction in the power action. |
+| Recommended fix | Reuse `ksl_bmc_profile_reader()` and a dedicated helper that exports `IPMI_PASSWORD` from base64 without passing it through R. |
+| Regression risk | Medium. |
+| Required tests | Power action with multi-profile credential file. |
+
+---
+
+## P1 — High
+
+### P1-001: `tests/test-collection.R` currently fails
+
+| Field | Value |
+|-------|-------|
+| ID | P1-001 |
+| Severity | High |
+| File | `R/collect.R` |
+| Function | `ksl_parse_ssh_inventory()` |
+| Evidence | `R/collect.R:1606` uses `if (!nzchar(txt))`. When the probe has no `__KSL_INVENTORY__` section, `txt` is `NULL`; `nzchar(NULL)` returns `logical(0)` causing `Error in if (!nzchar(txt)) : argument is of length zero`. |
+| Observed | `Rscript tests/test-collection.R` fails at `ksl_collect_ssh()` with that exact error. |
+| Expected | Function should return the empty inventory list for missing/NULL/empty input. |
+| Root cause | Missing null guard. |
+| Recommended fix | Change `if (!nzchar(txt))` to `if (is.null(txt) || !nzchar(txt))`. Add `length(txt) == 0` guard. |
+| Regression risk | Low. |
+| Required tests | Run `Rscript tests/test-collection.R`; add a unit test for `ksl_parse_ssh_inventory(NULL)`. |
+
+### P1-002: `ksl_normalize_inventory()` presents derived placeholders as inventory data
+
+| Field | Value |
+|-------|-------|
+| ID | P1-002 |
+| Severity | High |
+| File | `R/inventory.R` |
+| Function | `ksl_normalize_inventory()` |
+| Evidence | `R/inventory.R:163-183`, `235-245`, `289-296` falls back to model-derived DIMMs, PSUs, and drives with `source = "derived"`. The Sensors and Hardware summary render these counts. |
+| Observed | A node with no SSH data may still show 4 DIMMs, 2 PSUs, 4 drives. The brand brief explicitly forbids using model defaults as live telemetry. |
+| Expected | Distinguish live data from model-derived capacity; show placeholders as "not collected" or with a derivation marker. |
+| Root cause | Using model strings to infer counts when real data is absent. |
+| Recommended fix | Keep derived counts in a separate `capacity` field; only include live items in `fans`/`drives`/`memory`/`psus`; render `source` badges. |
+| Regression risk | Medium; UI must be updated to handle empty live lists. |
+| Required tests | Test normalize on a node with only IPMI data; assert derived counts are not in live lists. |
+
+### P1-003: `ksl_collect_ssh()` and `ksl_process_raw_node_file()` duplicate SSH probe parsing
+
+| Field | Value |
+|-------|-------|
+| ID | P1-003 |
+| Severity | High |
+| File | `R/collect.R` |
+| Function | `ksl_collect_ssh()`, `ksl_process_raw_node_file()` |
+| Evidence | `R/collect.R:1459-1465` and `R/collect.R:421-427` both call `ksl_parse_probe_sections()` and the same set of parsers. |
+| Observed | Fixes in one path may not reach the other; the Python worker path uses `ksl_process_raw_node_file()` while the legacy R path uses `ksl_collect_ssh()`. |
+| Expected | Single function `ksl_build_ssh_record()` used by both. |
+| Root cause | Two parallel SSH record builders. |
+| Recommended fix | Refactor into one helper. |
+| Regression risk | Medium. |
+| Required tests | Run both paths and compare merged output. |
+
+### P1-004: Console token file lacks concurrency protection
+
+| Field | Value |
+|-------|-------|
+| ID | P1-004 |
+| Severity | High |
+| File | `R/zz_console.R` |
+| Function | `ksl_console_start()`, `ksl_console_stop()` |
+| Evidence | `R/zz_console.R:31-42`, `250-269` use `cat(..., append = TRUE)` and `writeLines()` on `KSL_CONSOLE_TOKEN_FILE` without locking. |
+| Observed | Two operators opening consoles concurrently may corrupt the token file or double-allocate ports. |
+| Expected | File lock or per-session token directory. |
+| Root cause | No locking around shared token file. |
+| Recommended fix | Use `filelock` package or atomic `file.rename()` to a temp file. |
+| Regression risk | Medium. |
+| Required tests | Concurrent console start/stop. |
+
+### P1-005: `ksl_console_start_ssh()` uses `ksl_slurm_name()` for host
+
+| Field | Value |
+|-------|-------|
+| ID | P1-005 |
+| Severity | High |
+| File | `R/zz_console.R` |
+| Function | `ksl_console_start_ssh()` |
+| Evidence | `R/zz_console.R:91` does `host <- ksl_slurm_name(node)`; this can produce names like `gputt063` for GPU nodes and break SSH. The correct target is `high_bw` from the merged cache. |
+| Observed | SSH console may fail for names already in Slurm form. |
+| Expected | Use `ksl_resolve_node()` + `node$high_bw` like `ksl_ssh_term_start()`. |
+| Root cause | Reusing the fragile `t`-insertion name function. |
+| Recommended fix | Resolve from `ksl_cache_read()` and use `high_bw` or legacy hostname. |
+| Regression risk | Low. |
+| Required tests | Open SSH console for `comp350`, `aiscii04`, `gput033`. |
+
+---
+
+## P2 — Medium
+
+### P2-001: `R/topology.R` misnamed and contains dead code
+
+| Field | Value |
+|-------|-------|
+| ID | P2-001 |
+| Severity | Medium |
+| File | `R/topology.R` |
+| Function | `ksl_build_layout()`, `ksl_tab_topology()` etc. |
+| Evidence | `R/topology.R` contains `ksl_server_svg()`, `ksl_build_layout()`, `ksl_tab_topology()` (line 957) which are no longer referenced by `ksl_node_drawer()`. The active function is `ksl_tab_sensors()` (line 1044). |
+| Observed | Dead topology SVG layout functions remain in the file, confusing maintainers. |
+| Expected | Rename file to `R/sensors.R` and remove or archive dead topology code. |
+| Root cause | Feature pivot without cleanup. |
+| Recommended fix | Move active sensor helpers to `R/sensors.R`; delete `ksl_build_layout()`/`ksl_tab_topology()`/old SVG blocks if truly unused. |
+| Regression risk | Low after confirming no references. |
+| Required tests | Grep for all functions in `R/topology.R`; ensure no references remain. |
+
+### P2-002: `app.R` mixes too many responsibilities
+
+| Field | Value |
+|-------|-------|
+| ID | P2-002 |
+| Severity | Medium |
+| File | `app.R` |
+| Function | `server()` |
+| Evidence | `app.R` is ~4600 lines with login, polling, rack, node drawer, jobs, slurm, issues, power, config, modals, PDF, inventory. |
+| Observed | Hard to test, review, and modify safely. |
+| Expected | Modular modules (rack, node, config, jobs, etc.) each in their own file. |
+| Root cause | Incremental growth. |
+| Recommended fix | Refactor into Shiny modules; keep `app.R` as bootstrap and module wiring only. |
+| Regression risk | High. |
+| Required tests | Full UI regression suite. |
+
+### P2-003: `ksl_collect_nodes()` uses `parallel::mcparallel()` and `system2()` with a long bash string
+
+| Field | Value |
+|-------|-------|
+| ID | P2-003 |
+| Severity | Medium |
+| File | `R/collect.R` |
+| Function | `ksl_collect_nodes()` |
+| Evidence | `R/collect.R:548-559` builds a `sprintf()` GNU Parallel command and runs it via `exec_local_bash()`. |
+| Observed | A quoting mistake could corrupt the command; `mcparallel()` also spawns an R fork. |
+| Expected | Use `system2()` with argument vector or a cleaner wrapper script. |
+| Root cause | Convenience shell composition. |
+| Recommended fix | Move the GNU Parallel invocation to `bin/ksl-collect-parallel` and call it with safe argv. |
+| Regression risk | Medium. |
+| Required tests | Run collection on 5-10 nodes with spaces/edge names. |
+
+### P2-004: `ksl_update_inventory_facts()` rewrites rack CSV on every merge
+
+| Field | Value |
+|-------|-------|
+| ID | P2-004 |
+| Severity | Medium |
+| File | `R/collect.R` |
+| Function | `ksl_update_inventory_facts()` |
+| Evidence | Called inside `ksl_merge_collection()` for every node. |
+| Observed | If merge fails partway through, the CSV may contain partial updates. Also causes unnecessary disk I/O. |
+| Expected | Update CSV only when facts actually change; do not write during merge if nothing changed. |
+| Root cause | Eager update. |
+| Recommended fix | Return early if no fields changed; batch all changes and write once after merge. |
+| Regression risk | Low. |
+| Required tests | Test that unchanged facts do not rewrite file. |
+
+### P2-005: `ksl_collect_ssh()` fallback classification for `power=unknown` may be misleading
+
+| Field | Value |
+|-------|-------|
+| ID | P2-005 |
+| Severity | Medium |
+| File | `R/collect.R` |
+| Function | `ksl_collect_ssh()` |
+| Evidence | `R/collect.R:1410-1413` sets `ssh_status = "not_attempted_power_unknown"` if power is not `on` and no validation result. |
+| Observed | Unknown power can be a transient BMC issue; the node is not probed even though it might be running. |
+| Expected | Document and log the policy clearly; consider a small probe sample. |
+| Root cause | Cautious default. |
+| Recommended fix | Keep behavior but improve UI text and logs. |
+| Regression risk | Low. |
+| Required tests | Inspect unknown-power nodes. |
+
+---
+
+## P3 — Low
+
+### P3-001: Documentation drift around Topology tab
+
+| Field | Value |
+|-------|-------|
+| ID | P3-001 |
+| Severity | Low |
+| File | `docs/node-viewer.md`, `docs/rack-view.md` |
+| Evidence | Several docs likely still describe a Topology tab and full-screen topology modal. The current node drawer has a Sensors tab. |
+| Observed | New maintainers may look for a tab that no longer exists. |
+| Expected | Docs synchronized with code. |
+| Recommended fix | Update or remove topology references; add sensors description. |
+| Regression risk | None. |
+| Required tests | Manual doc review. |
+
+### P3-002: `python/` directory is disconnected
+
+| Field | Value |
+|-------|-------|
+| ID | P3-002 |
+| Severity | Low |
+| File | `python/ksl_api.py`, `python/ksl_collector.py` |
+| Evidence | No references in `bin/` or `R/` to these files. |
+| Observed | Dead code and `requirements.txt` may mislead. |
+| Expected | Archive or document as legacy. |
+| Recommended fix | Move to `archive/python/` or remove if not needed. |
+| Regression risk | None. |
+| Required tests | Grep for any `python/` imports. |
+
+### P3-003: `www/topology.css` still contains topology-only styles
+
+| Field | Value |
+|-------|-------|
+| ID | P3-003 |
+| Severity | Low |
+| File | `www/topology.css` |
+| Function | CSS |
+| Evidence | The file name and older classes refer to topology; it also contains the new sensor styles added recently. |
+| Observed | Mixed responsibilities; dead CSS selectors. |
+| Expected | Clean separation: `sensors.css` and `styles.css`. |
+| Recommended fix | Audit selectors, remove unused, rename to `sensors.css` if appropriate. |
+| Regression risk | Low. |
+| Required tests | Visual regression on node drawer sensors. |
+
+---
+
+## Summary counts
+
+| Severity | Count |
+|----------|-------|
+| P0 | 3 |
+| P1 | 5 |
+| P2 | 5 |
+| P3 | 3 |
