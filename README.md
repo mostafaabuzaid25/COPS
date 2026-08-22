@@ -36,7 +36,7 @@ hpcmgmt1:127.0.0.1:3838  (COPS Shiny)
 [![Slurm](https://img.shields.io/badge/Slurm-25.05-3a8fb7?style=flat-square)](#slurm-integration)
 [![IPMI](https://img.shields.io/badge/IPMI-lanplus-8b5cf6?style=flat-square)](#out-of-band-management)
 [![NVIDIA GPU](https://img.shields.io/badge/NVIDIA-GPU-76b900?style=flat-square)](#gpu-monitoring)
-[![Status](https://img.shields.io/badge/status-production-3fb950?style=flat-square)](#release-information)
+[![Status](https://img.shields.io/badge/status-beta-3fb950?style=flat-square)](#release-information)
 
 ---
 
