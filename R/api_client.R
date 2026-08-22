@@ -46,7 +46,14 @@ ksl_load_clusters <- function() {
       max_workers = 24
     ),
     ssh = list(max_workers = 32),
-    bmc_map_file = "/opt/ksl-hpc-ops/config/bmc_map.txt"
+    bmc_map_file = "/opt/ksl-hpc-ops/config/bmc_map.txt",
+    colors = list(
+      slurm = list(),
+      health = list(),
+      hardware = list(),
+      cluster_palette = list(),
+      hardware_graph = list()
+    )
   )
   if (!nzchar(path) || !file.exists(path)) return(defaults)
   tryCatch({
@@ -55,6 +62,12 @@ ksl_load_clusters <- function() {
     if (is.null(json$ipmi)) json$ipmi <- defaults$ipmi
     if (is.null(json$ipmi$execution))
       json$ipmi$execution <- defaults$ipmi$execution
+    if (is.null(json$colors)) json$colors <- defaults$colors
+    if (is.null(json$colors$slurm)) json$colors$slurm <- defaults$colors$slurm
+    if (is.null(json$colors$health)) json$colors$health <- defaults$colors$health
+    if (is.null(json$colors$hardware)) json$colors$hardware <- defaults$colors$hardware
+    if (is.null(json$colors$cluster_palette)) json$colors$cluster_palette <- defaults$colors$cluster_palette
+    if (is.null(json$colors$hardware_graph)) json$colors$hardware_graph <- defaults$colors$hardware_graph
     json
   }, error = function(e) defaults)
 }
@@ -164,12 +177,18 @@ ksl_cluster_color <- function(name, cfg = NULL) {
   KSL_CLUSTER_PALETTE[i]
 }
 
-KSL_CLUSTER_PALETTE <- c(
+KSL_CLUSTER_PALETTE_DEFAULT <- c(
   # Brand cluster identity: soft, outlined, deliberately weaker than state.
   "#A6C8FF", "#FFD19A", "#D7A9E3",
   "#9AA9BC", "#A5F3FC", "#FBCFE8", "#BBF7D0",
   "#FDE68A", "#C7D2FE", "#FECACA", "#BAE6FD"
 )
+
+KSL_CLUSTER_PALETTE <- local({
+  cfg <- KSL_CLUSTERS_CFG$colors$cluster_palette
+  if (is.character(cfg) && length(cfg) > 0 && all(nzchar(cfg))) as.character(cfg)
+  else KSL_CLUSTER_PALETTE_DEFAULT
+})
 
 #' Check if a node name is a configured Slurm head/login host.
 #'

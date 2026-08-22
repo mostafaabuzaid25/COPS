@@ -38,5 +38,64 @@
   "ssh": {
     "max_workers": 64
   },
-  "bmc_map_file": "/opt/ksl-hpc-ops/config/bmc_map.txt"
+  "bmc_map_file": "/opt/ksl-hpc-ops/config/bmc_map.txt",
+  "colors": {
+    "slurm": {
+      "IDLE": "#2FB344",
+      "MIXED": "#12B8A6",
+      "MIXED-": "#748FFC",
+      "ALLOCATED": "#4DABF7",
+      "DRAIN": "#FFD43B",
+      "DRAINING": "#FF922B",
+      "DRAINED": "#8D6E63",
+      "DOWN": "#F03E3E",
+      "FAIL": "#B91C1C",
+      "FAILING": "#F06595",
+      "RESERVED": "#9C36B5",
+      "COMPLETING": "#22D3EE",
+      "UNKNOWN": "#7C8796",
+      "NOT COLLECTED": "#AAB4C2"
+    },
+    "health": {
+      "HEALTHY": "#2FB344",
+      "WARNING": "#F5A300",
+      "CRITICAL": "#F03E3E",
+      "OFF": "#121923",
+      "SSH UNAVAILABLE": "#9C36B5",
+      "BMC UNAVAILABLE": "#4DABF7",
+      "GPU DRIVER ERROR": "#F06595",
+      "HARDWARE ALERT": "#B91C1C",
+      "STALE": "#7C8796",
+      "UNKNOWN": "#6F7D90"
+    },
+    "hardware": {
+      "gpu": "#009E73",
+      "cpu": "#0072B2",
+      "smp": "#0072B2",
+      "headnode": "#D55E00",
+      "storage": "#CC79A7",
+      "rds": "#CC79A7",
+      "infrastructure": "#999999",
+      "network": "#56B4E9",
+      "switch": "#E69F00",
+      "pdu": "#F0E442",
+      "custom": "#999999",
+      "unknown": "#6F7D90"
+    },
+    "cluster_palette": [
+      "#A6C8FF", "#FFD19A", "#D7A9E3",
+      "#9AA9BC", "#A5F3FC", "#FBCFE8", "#BBF7D0",
+      "#FDE68A", "#C7D2FE", "#FECACA", "#BAE6FD"
+    ],
+    "hardware_graph": {
+      "CPU": "#0072B2",
+      "DIMM": "#9C36B5",
+      "GPU": "#009E73",
+      "NIC": "#56B4E9",
+      "FAN": "#3B82F6",
+      "PSU": "#F0E442",
+      "DRIVE": "#CC79A7",
+      "PCIe": "#E69F00"
+    }
+  }
 }
