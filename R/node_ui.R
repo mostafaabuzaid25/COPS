@@ -1406,7 +1406,7 @@ ksl_node_header <- function(node) {
 ksl_node_drawer <- function(node) {
   tabs <- list(
     tabPanel("Overview",    ksl_tab_overview(node)),
-    tabPanel("Sensors",     ksl_tab_sensors(node)),
+    tabPanel("Topology",    ksl_tab_topology(node)),
     tabPanel("Slurm",       ksl_tab_slurm(node)),
     tabPanel("Jobs",        ksl_tab_jobs(node)),
     tabPanel("SEL",         ksl_tab_sel(node)),
