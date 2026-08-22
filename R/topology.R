@@ -196,7 +196,7 @@ ksl_get_temp_values <- function(bmc) {
 # SVG primitives
 # ---------------------------------------------------------------------------
 
-ksl_text <- function(x, y, label, size = "10px", fill = "#c9d1d9",
+ksl_text <- function(x, y, label, size = "10px", fill = "var(--ksl-text)",
                      anchor = "middle", weight = "normal", class = NULL) {
   args <- list(x = x, y = y, fill = fill, "font-size" = size,
                "font-weight" = weight, "text-anchor" = anchor,
@@ -206,7 +206,7 @@ ksl_text <- function(x, y, label, size = "10px", fill = "#c9d1d9",
   do.call(shiny::tags$text, args)
 }
 
-ksl_rect <- function(x, y, w, h, rx = 4, fill = "#21262d", stroke = "#30363d",
+ksl_rect <- function(x, y, w, h, rx = 4, fill = "var(--ksl-bg-3)", stroke = "var(--ksl-border)",
                      stroke_width = 1, class = "") {
   shiny::tags$rect(x = x, y = y, width = w, height = h, rx = rx,
                    fill = fill, stroke = stroke, "stroke-width" = stroke_width,
@@ -228,13 +228,7 @@ ksl_gauge <- function(cx, cy, r, value, max, label, color, unit = "") {
   v_str <- if (is.finite(v)) as.character(v) else "--"
   if (nzchar(unit) && is.finite(v)) v_str <- paste0(v_str, unit)
 
-  t2 <- 180 - 0.50 * 180
-  t3 <- 180 - 0.75 * 180
-
   bg <- ksl_arc_path(cx, cy, r, 180, 0, 0, 1)
-  green <- ksl_arc_path(cx, cy, r, 180, t2, 0, 1)
-  yellow <- ksl_arc_path(cx, cy, r, t2, t3, 0, 1)
-  red <- ksl_arc_path(cx, cy, r, t3, 0, 0, 1)
 
   val_angle <- 180 - pct * 180
   val_arc <- ksl_arc_path(cx, cy, r, 180, val_angle, 0, 1)
@@ -243,17 +237,11 @@ ksl_gauge <- function(cx, cy, r, value, max, label, color, unit = "") {
   nx <- cx + (r - 5) * cos(ang)
   ny <- cy - (r - 5) * sin(ang)
 
-  if (!is.finite(pct)) color <- "#6c757d"
+  if (!is.finite(pct)) color <- "var(--ksl-text-mute)"
 
   shiny::tags$g(class = "ksl-topo-gauge",
-    shiny::tags$path(d = bg, fill = "none", stroke = "#161b22",
+    shiny::tags$path(d = bg, fill = "none", stroke = "var(--ksl-bg-4)",
                      "stroke-width" = 14, "stroke-linecap" = "butt"),
-    shiny::tags$path(d = green, fill = "none", stroke = "#3fb950",
-                     "stroke-width" = 10, "stroke-linecap" = "butt"),
-    shiny::tags$path(d = yellow, fill = "none", stroke = "#f0883e",
-                     "stroke-width" = 10, "stroke-linecap" = "butt"),
-    shiny::tags$path(d = red, fill = "none", stroke = "#f85149",
-                     "stroke-width" = 10, "stroke-linecap" = "butt"),
     if (pct > 0) shiny::tags$path(d = val_arc, fill = "none", stroke = color,
                                   "stroke-width" = 8, "stroke-linecap" = "round") else NULL,
     if (pct >= 0) shiny::tags$line(x1 = cx, y1 = cy, x2 = nx, y2 = ny,
@@ -262,7 +250,7 @@ ksl_gauge <- function(cx, cy, r, value, max, label, color, unit = "") {
     shiny::tags$circle(cx = cx, cy = cy, r = 4, fill = color),
     ksl_text(cx, cy + r * 0.25, v_str, size = "17px", fill = color,
              weight = "bold", class = "ksl-topo-value"),
-    ksl_text(cx, cy - r - 16, label, size = "10px", fill = "#8b949e",
+    ksl_text(cx, cy - r - 16, label, size = "10px", fill = "var(--ksl-text-mute)",
              class = "ksl-topo-gauge-label")
   )
 }
@@ -985,9 +973,9 @@ ksl_tab_topology <- function(node) {
 
 ksl_pct_color <- function(pct) {
   if (!is.finite(pct)) return("#6F7D90")
-  if (pct < 0.5) return("#2FB344")
-  if (pct < 0.75) return("#F5A300")
-  "#F03E3E"
+  # Continuous metrics use the Viridis-style perceptual scale
+  # (#440154, #3B528B, #21918C, #5DC863, #FDE725).
+  ksl_heat_colour(pct)
 }
 
 ksl_gauge_svg <- function(value, max, label, unit = "") {
@@ -1015,6 +1003,12 @@ ksl_temp_bar <- function(value, max, label, status = NULL) {
       lapply(seq(0, 100, 25), function(i) shiny::div(class = "ksl-temp-tick", i))))
 }
 
+KSL_HW_TYPE_COLOURS <- c(
+  CPU = "#0072B2", DIMM = "#9C36B5", GPU = "#009E73",
+  NIC = "#56B4E9", FAN = "#3B82F6", PSU = "#F0E442",
+  DRIVE = "#CC79A7", PCIe = "#E69F00"
+)
+
 ksl_hardware_graph <- function(inv) {
   counts <- c(
     CPU = length(inv$processors),
@@ -1034,10 +1028,13 @@ ksl_hardware_graph <- function(inv) {
     lapply(names(counts), function(name) {
       n <- counts[[name]]
       pct <- n / mx
+      color <- KSL_HW_TYPE_COLOURS[[name]]
+      if (is.null(color)) color <- "var(--ksl-good)"
       shiny::div(class = "ksl-hw-row",
         shiny::div(class = "ksl-hw-label", name),
         shiny::div(class = "ksl-hw-bar-outer",
-          shiny::div(class = "ksl-hw-bar", style = paste0("width:", round(pct * 100), "%;"), n)))
+          shiny::div(class = "ksl-hw-bar",
+                     style = sprintf("width:%.0f%%;background-color:%s;color:#0b1017;", pct * 100, color), n)))
     }))
 }
 
