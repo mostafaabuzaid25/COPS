@@ -1700,12 +1700,18 @@ ksl_parse_net_route <- function(txt) {
   }
   j <- tryCatch(jsonlite::fromJSON(txt, simplifyDataFrame = FALSE), error = function(e) NULL)
   if (is.list(j) && length(j) > 0 && is.list(j[[1]]) && !is.null(j[[1]]$dst)) {
+    best_metric <- Inf
     for (r in j) {
       dev <- ksl_or_empty(r$dev, "")
+      if (identical(dev, "lo")) next
       dst <- ksl_or_empty(r$dst, "")
       if (identical(dst, "default")) {
-        out$default_dev <- dev
-        out$default_gateway <- ksl_or_empty(r$gateway, "")
+        metric <- ksl_or_num(r$metric, Inf)
+        if (metric < best_metric) {
+          best_metric <- metric
+          out$default_dev <- dev
+          out$default_gateway <- ksl_or_empty(r$gateway, "")
+        }
       } else if (grepl("/", dst, fixed = TRUE)) {
         if (is.null(out$routes[[dev]])) out$routes[[dev]] <- list()
         out$routes[[dev]][[length(out$routes[[dev]]) + 1L]] <- list(
@@ -1716,17 +1722,26 @@ ksl_parse_net_route <- function(txt) {
     return(out)
   }
   # Fallback: plain `ip route` or `netstat -r`
+  best_metric <- Inf
   for (l in trimws(strsplit(txt, "\n")[[1]])) {
     if (!nzchar(l)) next
     m <- regmatches(l, regexec("^default\\s+via\\s+(\\S+)\\s+dev\\s+(\\S+)", l))[[1]]
     if (length(m) == 3) {
-      out$default_gateway <- m[2]
-      out$default_dev <- m[3]
+      dev <- m[3]
+      if (identical(dev, "lo")) next
+      metric <- ksl_or_num(
+        regmatches(l, regexec("\\smetric\\s+([0-9]+)", l))[[1]][2], Inf)
+      if (metric < best_metric) {
+        best_metric <- metric
+        out$default_gateway <- m[2]
+        out$default_dev <- dev
+      }
       next
     }
     m2 <- regmatches(l, regexec("(\\d+\\.\\d+\\.\\d+\\.\\d+/\\d+)\\s+dev\\s+(\\S+)", l))[[1]]
     if (length(m2) == 3) {
       dev <- m2[3]
+      if (identical(dev, "lo")) next
       if (is.null(out$routes[[dev]])) out$routes[[dev]] <- list()
       out$routes[[dev]][[length(out$routes[[dev]]) + 1L]] <- list(
         dst = m2[2], gateway = "", prefsrc = "")
