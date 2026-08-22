@@ -280,12 +280,19 @@ expect_equal(rt$default_dev, "eno1", "default route device")
 expect_equal(rt$default_gateway, "192.168.1.1", "default gateway")
 expect_equal(rt$routes$ens2f0np0[[1]]$dst, "10.0.0.0/24", "per-device subnet route")
 
+ethtool_txt <- paste(
+  "=== eno1 ===", "driver: e1000e", "firmware-version: 0.6-4", "bus-info: 0000:00:1f.6", "---",
+  "Settings for eno1:", "\tSpeed: 1000Mb/s", "\tDuplex: Full", "\tLink detected: yes",
+  "=== ens2f0np0 ===", "driver: mlx5_core", "firmware-version: 16.26.4012", "bus-info: 0000:18:00.0", "---",
+  "Settings for ens2f0np0:", "\tSpeed: 25000Mb/s", "\tDuplex: Full", "\tLink detected: yes",
+  sep = "\n")
 probe <- paste(
   "__KSL_HOST__", "host",
   "___NET_ADDR___", "eno1=00:11:22:33:44:55", "ens2f0np0=00:11:22:33:44:66",
   "___NET_LINK___", "eno1               UP", "ens2f0np0          UP",
   "___NET_IP___", ip_txt,
   "___NET_ROUTE___", rt_txt,
+  "___NET_ETHTOOL___", ethtool_txt,
   "__KSL_DETAIL__", sep = "\n")
 inv <- ksl_parse_ssh_inventory(probe)
 expect_equal(length(inv$nics), 2L, "probe yields two nics")
@@ -294,6 +301,9 @@ expect_equal(inv$nics[[1]]$ipv4, "192.168.1.10/24", "first nic IPv4")
 expect_equal(inv$nics[[1]]$gateway, "192.168.1.1", "first nic gateway")
 expect_equal(inv$nics[[1]]$is_uplink, TRUE, "eno1 is uplink")
 expect_equal(inv$nics[[2]]$is_uplink, FALSE, "ens2f0np0 is not uplink")
+expect_equal(inv$nics[[2]]$speed, 25000, "ethtool speed parsed as Mbps")
+expect_equal(inv$nics[[2]]$driver, "mlx5_core", "ethtool driver parsed")
+expect_equal(inv$nics[[2]]$duplex, "Full", "ethtool duplex parsed")
 
 unlink(tmp, recursive = TRUE)
 cat("collection architecture tests: OK\n")
