@@ -1,0 +1,72 @@
+:root {
+  --cops-brand-red: #D9252A;
+  --cops-brand-blue: #155EEF;
+  --cops-brand-ink: #101418;
+  --cops-brand-navy: #0B1F3A;
+  --cops-brand-active: #3B82F6;
+  --cops-brand-focus: #6EA8FE;
+  --cops-brand-white: #FFFFFF;
+  --cops-ui-background: #0B1017;
+  --cops-ui-surface: #121923;
+  --cops-ui-elevated-surface: #192330;
+  --cops-ui-border: #2B394A;
+  --cops-ui-primary-text: #F4F7FB;
+  --cops-ui-muted-text: #9AA9BC;
+  --cops-ui-disabled-text: #6F7D90;
+  --cops-status-idle: #2FB344;
+  --cops-status-mixed: #12B8A6;
+  --cops-status-mixed-: #748FFC;
+  --cops-status-allocated: #4DABF7;
+  --cops-status-drain: #FFD43B;
+  --cops-status-draining: #FF922B;
+  --cops-status-drained: #8D6E63;
+  --cops-status-down: #F03E3E;
+  --cops-status-fail: #B91C1C;
+  --cops-status-failing: #F06595;
+  --cops-status-reserved: #9C36B5;
+  --cops-status-completing: #22D3EE;
+  --cops-status-unknown: #7C8796;
+  --cops-status-not-collected: #AAB4C2;
+  --cops-hardware-gpu: #009E73;
+  --cops-hardware-cpu: #0072B2;
+  --cops-hardware-head-node: #D55E00;
+  --cops-hardware-storage: #CC79A7;
+  --cops-hardware-network: #56B4E9;
+  --cops-hardware-switch: #E69F00;
+  --cops-hardware-pdu: #F0E442;
+  --cops-hardware-infra: #999999;
+  --cops-clusters-pioneer: #A6C8FF;
+  --cops-clusters-markov03: #FFD19A;
+  --cops-clusters-markov02: #D7A9E3;
+
+  /* State colors */
+  --cops-status-idle: #2FB344;
+  --cops-status-mixed: #12B8A6;
+  --cops-status-mixed-: #748FFC;
+  --cops-status-allocated: #4DABF7;
+  --cops-status-drain: #FFD43B;
+  --cops-status-draining: #FF922B;
+  --cops-status-drained: #8D6E63;
+  --cops-status-down: #F03E3E;
+  --cops-status-fail: #B91C1C;
+  --cops-status-failing: #F06595;
+  --cops-status-reserved: #9C36B5;
+  --cops-status-completing: #22D3EE;
+  --cops-status-unknown: #7C8796;
+  --cops-status-not-collected: #AAB4C2;
+
+  /* Hardware colors - Okabe-Ito derived qualitative set */
+  --cops-hardware-gpu: #009E73;
+  --cops-hardware-cpu: #0072B2;
+  --cops-hardware-head-node: #D55E00;
+  --cops-hardware-storage: #CC79A7;
+  --cops-hardware-network: #56B4E9;
+  --cops-hardware-switch: #E69F00;
+  --cops-hardware-pdu: #F0E442;
+  --cops-hardware-infra: #999999;
+
+  /* Cluster identity - intentionally soft */
+  --cops-cluster-pioneer: #A6C8FF;
+  --cops-cluster-markov03: #FFD19A;
+  --cops-cluster-markov02: #D7A9E3;
+}

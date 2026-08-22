@@ -1,0 +1,256 @@
+/* ==========================================================================
+   COPS Brand Kit v1.1 — applied CSS overrides
+   --------------------------------------------------------------------------
+   Loads after www/styles.css and maps the COPS brand tokens to the existing
+   Shiny UI surface.  It also implements the brand rendering rules:
+   * state colours are the strongest signal inside a rack node;
+   * hardware type is shown as a thin left edge, not a full fill;
+   * cluster identity is a soft outlined badge;
+   * continuous metrics use the Viridis-style scale.
+   ========================================================================== */
+
+/* --------------------------------------------------------------------------
+   1. Brand/UI tokens (override --ksl-* variables where practical)
+   -------------------------------------------------------------------------- */
+:root {
+  --cops-carbon:      #101418;
+  --cops-red:         #D9252A;
+  --cops-blue:        #155EEF;
+  --cops-active:      #3B82F6;
+  --cops-focus:       #6EA8FE;
+
+  --cops-bg:          #0B1017;
+  --cops-surface:     #121923;
+  --cops-elevated:    #192330;
+  --cops-border:      #2B394A;
+  --cops-text:        #F4F7FB;
+  --cops-muted:       #9AA9BC;
+  --cops-disabled:    #6F7D90;
+
+  /* Map to existing ksl variables so legacy classes keep working */
+  --ksl-bg:           var(--cops-bg);
+  --ksl-bg-2:         var(--cops-surface);
+  --ksl-bg-3:         var(--cops-elevated);
+  --ksl-bg-4:         #1f2b3a;
+  --ksl-border:       var(--cops-border);
+  --ksl-border-2:     #3a4b5f;
+  --ksl-text:         var(--cops-text);
+  --ksl-text-dim:     var(--cops-muted);
+  --ksl-text-mute:    var(--cops-disabled);
+  --ksl-accent:       var(--cops-active);
+  --ksl-accent-dim:   #2b6fc7;
+
+  /* Categorical status: green / amber / red */
+  --ksl-good:         #2FB344;
+  --ksl-warn:         #F5A300;
+  --ksl-bad:          #F03E3E;
+}
+
+/* --------------------------------------------------------------------------
+   2. App chrome
+   -------------------------------------------------------------------------- */
+.ksl-appbar {
+  background: var(--cops-surface);
+  border-bottom: 1px solid var(--cops-border);
+}
+
+.ksl-appbar-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ksl-appbar-logo {
+  height: 28px;
+  width: auto;
+  display: inline-block;
+}
+
+.ksl-login-card {
+  background: var(--cops-surface);
+  border: 1px solid var(--cops-border);
+  box-shadow: 0 0 30px rgba(0,0,0,0.45);
+}
+
+.ksl-login-logo {
+  height: 72px;
+  width: auto;
+  margin-bottom: 12px;
+  display: block;
+}
+
+.ksl-login-title {
+  color: var(--cops-text);
+}
+
+.ksl-login-title span {
+  color: var(--cops-active);
+}
+
+/* --------------------------------------------------------------------------
+   3. Status pills — use brand semantic colours
+   -------------------------------------------------------------------------- */
+.ksl-pill {
+  border-radius: 2px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.ksl-pill-good    { background: rgba(47,179,68,0.12); color: #6ee787; border-color: rgba(47,179,68,0.35); }
+.ksl-pill-warn    { background: rgba(245,163,0,0.12); color: #fcd34d; border-color: rgba(245,163,0,0.35); }
+.ksl-pill-bad     { background: rgba(240,62,62,0.12); color: #fca5a5; border-color: rgba(240,62,62,0.35); }
+.ksl-pill-muted   { background: var(--cops-elevated); color: var(--cops-muted); border-color: var(--cops-border); }
+.ksl-pill-neutral { background: transparent; color: var(--cops-muted); border-color: var(--cops-border); }
+
+/* --------------------------------------------------------------------------
+   4. Rack slots — hardware type is a left border, not a full fill
+   -------------------------------------------------------------------------- */
+.ksl-slot {
+  background: var(--cops-surface) !important;
+  border: 1px solid var(--cops-border) !important;
+  border-left-width: 4px !important;
+}
+
+.ksl-slot-server:hover {
+  filter: brightness(1.1);
+  border-color: var(--cops-active) !important;
+  outline-color: var(--cops-active);
+}
+
+/* The inline style from R now sets border-left-color to the hardware type. */
+.ksl-slot-server { border-left-style: solid; }
+
+/* Infrastructure keeps a muted fill so it does not fight server slots. */
+.ksl-slot-infra {
+  background: var(--cops-elevated) !important;
+  color: var(--cops-muted);
+  border-left: 4px solid #6F7D90 !important;
+}
+
+.ksl-slot-empty {
+  background: repeating-linear-gradient(45deg, #0f151b, #0f151b 4px,
+                                        #141b23 4px, #141b23 8px) !important;
+  border-color: var(--cops-border) !important;
+  color: var(--cops-muted);
+}
+
+.ksl-slot-nodata {
+  background: repeating-linear-gradient(45deg, #18202a, #18202a 5px,
+                                        #1e2734 5px, #1e2734 10px) !important;
+  color: var(--cops-muted);
+}
+
+.ksl-slot-stale { outline: 1px dashed var(--cops-warn); outline-offset: -2px; }
+
+/* --------------------------------------------------------------------------
+   5. Rack slot state badge (strongest colour)
+   -------------------------------------------------------------------------- */
+.ksl-slot-state {
+  border-radius: 2px;
+  font-weight: 800;
+}
+
+/* --------------------------------------------------------------------------
+   6. Cluster badge — soft outlined, not filled
+   -------------------------------------------------------------------------- */
+.ksl-slot-badge {
+  background: transparent !important;
+  color: var(--cops-muted) !important;
+  border: 1px solid currentColor !important;
+  border-radius: 2px;
+  font-weight: 600;
+  padding: 1px 5px;
+}
+
+/* --------------------------------------------------------------------------
+   7. Buttons — primary action uses Active Blue
+   -------------------------------------------------------------------------- */
+.btn-primary, .btn-primary:focus {
+  background: var(--cops-active) !important;
+  color: #fff !important;
+  border-color: var(--cops-active) !important;
+}
+
+.btn-success, .btn-danger, .btn-warning, .btn-info, .btn-default {
+  background: var(--cops-elevated) !important;
+  color: var(--cops-text) !important;
+  border-color: var(--cops-border) !important;
+}
+
+.btn-success:hover, .btn-danger:hover, .btn-warning:hover,
+.btn-info:hover, .btn-default:hover {
+  border-color: var(--cops-active) !important;
+  color: var(--cops-text) !important;
+}
+
+/* --------------------------------------------------------------------------
+   8. Tabs
+   -------------------------------------------------------------------------- */
+.nav-tabs > li.active > a,
+.nav-tabs > li.active > a:hover,
+.nav-tabs > li.active > a:focus {
+  background: var(--cops-elevated) !important;
+  color: var(--cops-text) !important;
+  border-bottom: 2px solid var(--cops-active) !important;
+}
+
+.nav-tabs > li > a {
+  color: var(--cops-muted);
+  border: none;
+}
+
+.nav-tabs > li > a:hover {
+  color: var(--cops-text);
+  background: rgba(59,130,246,0.08);
+}
+
+/* --------------------------------------------------------------------------
+   9. Sensor cards
+   -------------------------------------------------------------------------- */
+.ksl-sensors {
+  color: var(--cops-text);
+}
+
+.ksl-sensor-card {
+  background: var(--cops-surface);
+  border: 1px solid var(--cops-border);
+  border-radius: 4px;
+}
+
+.ksl-sensor-section-title {
+  color: var(--cops-muted);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.ksl-temp-track,
+.ksl-hw-bar-outer,
+.ksl-gauge track {
+  background: var(--cops-elevated);
+}
+
+/* --------------------------------------------------------------------------
+   10. Tables and forms
+   -------------------------------------------------------------------------- */
+.ksl-table th,
+.ksl-table td {
+  border-color: var(--cops-border);
+}
+
+.ksl-section-title {
+  color: var(--cops-muted);
+  border-bottom: 1px solid var(--cops-border);
+}
+
+input, select, textarea {
+  background: var(--cops-elevated) !important;
+  color: var(--cops-text) !important;
+  border-color: var(--cops-border) !important;
+}
+
+input:focus, select:focus, textarea:focus {
+  border-color: var(--cops-focus) !important;
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(110,168,254,0.25);
+}

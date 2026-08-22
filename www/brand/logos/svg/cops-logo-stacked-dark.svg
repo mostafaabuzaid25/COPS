@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1200" viewBox="0 0 1200 1200">
+<rect width="1200" height="1200" fill="#0D1117"/>
+<g transform="translate(280,125)">
+<rect x="0" y="0" width="24" height="360" rx="3" fill="#FFFFFF"/>
+<rect x="58" y="18" width="540" height="145" rx="22" fill="#D9252A"/>
+<rect x="58" y="195" width="540" height="145" rx="22" fill="#155EEF"/>
+<g fill="#FFFFFF">
+<rect x="108" y="65" width="82" height="15" rx="7"/><rect x="108" y="98" width="82" height="15" rx="7"/>
+<circle cx="462" cy="90" r="19"/><circle cx="536" cy="90" r="19" fill="none" stroke="#FFFFFF" stroke-width="10"/>
+<rect x="108" y="242" width="82" height="15" rx="7"/><rect x="108" y="275" width="82" height="15" rx="7"/>
+<circle cx="462" cy="267" r="19"/><circle cx="536" cy="267" r="19" fill="none" stroke="#FFFFFF" stroke-width="10"/>
+</g></g>
+<text x="600" y="690" text-anchor="middle" fill="#FFFFFF" font-family="Arial,Helvetica,sans-serif" font-size="210" font-weight="900" letter-spacing="14">COPS</text>
+<text x="600" y="790" text-anchor="middle" fill="#FFFFFF" font-family="Arial,Helvetica,sans-serif" font-size="55" font-weight="600" letter-spacing="20">CLUSTER OPERATIONS</text>
+<line x1="245" y1="866" x2="335" y2="866" stroke="#D9252A" stroke-width="8"/>
+<line x1="865" y1="866" x2="955" y2="866" stroke="#155EEF" stroke-width="8"/>
+<text x="600" y="888" text-anchor="middle" fill="#FFFFFF" font-family="Arial,Helvetica,sans-serif" font-size="49" font-weight="700" letter-spacing="9">PLATFORM &amp; SERVICES</text>
+</svg>
