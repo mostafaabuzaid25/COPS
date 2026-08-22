@@ -708,7 +708,7 @@ python3 -m unittest discover -s tests -v
 |---|---|
 | **Version** | 1.0.0 |
 | **Date** | 2026-08-19 |
-| **Status** | Production |
+| **Status** | Beta |
 | **Tag** | `v1.0.0` |
 
 See [`CHANGELOG.md`](CHANGELOG.md) for the full release history.
