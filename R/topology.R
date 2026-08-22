@@ -978,3 +978,117 @@ ksl_tab_topology <- function(node) {
              shiny::div(class = "ksl-topology-canvas",
                         ksl_server_svg(ksl_build_layout(node))))
 }
+
+# ---------------------------------------------------------------------------
+# Sensor dashboard tab
+# ---------------------------------------------------------------------------
+
+ksl_pct_color <- function(pct) {
+  if (!is.finite(pct)) return("#6c757d")
+  if (pct < 0.5) return("#3fb950")
+  if (pct < 0.75) return("#f0883e")
+  "#f85149"
+}
+
+ksl_gauge_svg <- function(value, max, label, unit = "") {
+  color <- ksl_pct_color(value / max)
+  value <- if (is.finite(value)) as.numeric(value) else 0
+  max <- if (is.finite(max) && max > 0) as.numeric(max) else 1
+  shiny::tags$svg(viewBox = "0 0 120 80", width = "100%", height = "auto",
+                  preserveAspectRatio = "xMidYMid meet",
+                  xmlns = "http://www.w3.org/2000/svg",
+                  ksl_gauge(60, 38, 30, value, max, label, color, unit))
+}
+
+ksl_temp_bar <- function(value, max, label, status = NULL) {
+  v <- ksl_or_num(value, NA)
+  m <- if (is.finite(max) && max > 0) as.numeric(max) else 100
+  pct <- if (is.finite(v)) max(0, min(v / m, 1)) else 0
+  color <- ksl_pct_color(pct)
+  v_str <- if (is.finite(v)) paste0(round(v), "°C") else "--"
+  s <- if (!is.null(status) && nzchar(as.character(status))) paste0(" (", status, ")") else ""
+  shiny::div(class = "ksl-temp",
+    shiny::div(class = "ksl-temp-label", paste0(label, s, " — ", v_str)),
+    shiny::div(class = "ksl-temp-track",
+      shiny::div(class = "ksl-temp-fill", style = paste0("height:", round(pct * 100), "%; background-color:", color, ";"))),
+    shiny::div(class = "ksl-temp-ticks",
+      lapply(seq(0, 100, 25), function(i) shiny::div(class = "ksl-temp-tick", i))))
+}
+
+ksl_hardware_graph <- function(inv) {
+  counts <- c(
+    CPU = length(inv$processors),
+    DIMM = length(inv$memory),
+    GPU = length(inv$gpus),
+    NIC = length(inv$nics),
+    FAN = length(inv$fans),
+    PSU = length(inv$psus),
+    DRIVE = length(inv$drives),
+    PCIe = length(inv$pcie)
+  )
+  counts <- counts[counts > 0]
+  if (length(counts) == 0) return(shiny::div(class = "ksl-empty", "No hardware data"))
+  mx <- max(counts, 1)
+  shiny::div(class = "ksl-hw-graph",
+    shiny::div(class = "ksl-hw-title", "Hardware summary"),
+    lapply(names(counts), function(name) {
+      n <- counts[[name]]
+      pct <- n / mx
+      shiny::div(class = "ksl-hw-row",
+        shiny::div(class = "ksl-hw-label", name),
+        shiny::div(class = "ksl-hw-bar-outer",
+          shiny::div(class = "ksl-hw-bar", style = paste0("width:", round(pct * 100), "%;"), n)))
+    }))
+}
+
+ksl_tab_sensors <- function(node) {
+  if (is.null(node)) return(shiny::div(class = "ksl-empty", "No node data"))
+  inv <- ksl_normalize_inventory(node)
+  bmc <- if (is.null(node$bmc)) list() else node$bmc
+
+  # Fans (RPM gauges)
+  fan_cards <- if (length(inv$fans) > 0) {
+    fan_max <- max(20000, max(vapply(inv$fans, function(f) ksl_or_num(f$rpm, 0), numeric(1)), na.rm = TRUE))
+    lapply(seq_along(inv$fans), function(i) {
+      f <- inv$fans[[i]]
+      name <- ksl_or_empty(f$name, paste0("FAN", i))
+      rpm <- ksl_or_num(f$rpm, 0)
+      status <- ksl_or_empty(f$status, "")
+      shiny::div(class = "ksl-sensor-card",
+        ksl_gauge_svg(rpm, fan_max, name, " RPM"),
+        shiny::div(class = "ksl-sensor-status", toupper(status)))
+    })
+  } else {
+    list(shiny::div(class = "ksl-empty", "No fan data"))
+  }
+
+  # Temperatures (thermometer bars)
+  temp_cards <- if (length(bmc$temperatures) > 0) {
+    tmax <- max(100, max(vapply(bmc$temperatures, function(t) ksl_or_num(t$value_c, ksl_or_num(t$value, 0)), numeric(1)), na.rm = TRUE))
+    lapply(bmc$temperatures, function(t) {
+      v <- ksl_or_num(t$value_c, ksl_or_num(t$value, 0))
+      ksl_temp_bar(v, tmax, ksl_or_empty(t$name, "Temp"), ksl_or_empty(t$status, ""))
+    })
+  } else {
+    list(shiny::div(class = "ksl-empty", "No temperature data"))
+  }
+
+  # Power (if present)
+  power_card <- NULL
+  if (is.finite(ksl_or_num(bmc$power_total, NA))) {
+    p <- ksl_or_num(bmc$power_total, 0)
+    power_card <- shiny::div(class = "ksl-sensor-card ksl-sensor-wide",
+      shiny::div(class = "ksl-sensor-metric", "Total power"),
+      shiny::div(class = "ksl-sensor-value", paste0(round(p), " W")))
+  }
+
+  shiny::div(class = "ksl-sensors",
+    shiny::div(class = "ksl-sensor-section",
+      shiny::div(class = "ksl-sensor-section-title", "Fans"),
+      shiny::div(class = "ksl-sensor-grid", fan_cards)),
+    if (length(temp_cards) > 0) shiny::div(class = "ksl-sensor-section",
+      shiny::div(class = "ksl-sensor-section-title", "Temperatures"),
+      shiny::div(class = "ksl-sensor-temps", temp_cards)) else NULL,
+    if (!is.null(power_card)) power_card else NULL,
+    ksl_hardware_graph(inv))
+}
