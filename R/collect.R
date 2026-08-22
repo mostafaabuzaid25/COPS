@@ -676,6 +676,25 @@ ksl_clean_scalar <- function(x, default = "") {
   if (!nzchar(out) || toupper(out) == "NA") default else out
 }
 
+# Local fallbacks so collect.R can run standalone (bin/ksl-collect) while
+# still using the same names as inventory.R when sourced through app.R.
+if (!exists("ksl_or_empty", mode = "function")) {
+  ksl_or_empty <- function(x, default = "") {
+    if (is.null(x) || length(x) == 0) return(default)
+    if (is.list(x) && !is.null(x$value)) x <- x$value
+    if (length(x) == 0 || is.na(x[1])) return(default)
+    as.character(x[1])
+  }
+}
+if (!exists("ksl_or_num", mode = "function")) {
+  ksl_or_num <- function(x, default = NA_real_) {
+    if (is.null(x) || length(x) == 0) return(default)
+    if (is.list(x) && !is.null(x$value)) x <- x$value
+    v <- suppressWarnings(as.numeric(x[1]))
+    if (length(v) == 0 || is.na(v)) default else v
+  }
+}
+
 ksl_inventory_servers <- function(df) {
   if (is.null(df)) return(character(0))
   type <- if ("type" %in% names(df)) tolower(df$type) else ""
@@ -1213,8 +1232,10 @@ KSL_SSH_PROBE <- paste(
   'printf "___DMIDECODE_SYSTEM___\\n"; command -v dmidecode >/dev/null 2>&1 && dmidecode -t 0 -t 1 -t 2 -t 3 2>/dev/null;',
   'printf "___LSPCI___\\n"; command -v lspci >/dev/null 2>&1 && lspci -mm -nn 2>/dev/null;',
   'printf "___LSBLK___\\n"; if command -v lsblk >/dev/null 2>&1; then lsblk -J 2>/dev/null || lsblk -o NAME,SIZE,TYPE,ROTA,MODEL,STATE 2>/dev/null; fi;',
-  'printf "___NET_ADDR___\\n"; if [ -d /sys/class/net ]; then (for i in /sys/class/net/*/address; do [ -f "$i" ] && printf "%s=%s\\n" "$(basename $(dirname $i))" "$(cat $i)"; done) 2>/dev/null; fi;',
-  'printf "___NET_LINK___\\n"; command -v ip >/dev/null 2>&1 && ip -brief link 2>/dev/null;',
+  'printf "___NET_ADDR___\\n"; if [ -d /sys/class/net ]; then (for i in /sys/class/net/*/address; do [ -f "$i" ] && { n=$(basename $(dirname $i)); [ "$n" != "lo" ] && printf "%s=%s\\n" "$n" "$(cat $i)"; }; done) 2>/dev/null; fi;',
+  'printf "___NET_LINK___\\n"; command -v ip >/dev/null 2>&1 && ip -brief link 2>/dev/null | grep -v "^lo[[:space:]]" || true;',
+  'printf "___NET_IP___\\n"; command -v ip >/dev/null 2>&1 && { ip -j address 2>/dev/null || ip -brief address 2>/dev/null; } || true;',
+  'printf "___NET_ROUTE___\\n"; command -v ip >/dev/null 2>&1 && { ip -j route 2>/dev/null || ip route 2>/dev/null; } || true;',
   'printf "__KSL_DETAIL__\\n"; for f in sys_vendor product_name product_serial bios_version board_name board_serial; do printf "%s=" "$f"; cat /sys/class/dmi/id/$f 2>/dev/null; done',
   'printf "kernel="; uname -r 2>/dev/null',
   'printf "SERVICES\\n"; command -v systemctl >/dev/null 2>&1 && systemctl --failed --no-legend --plain 2>/dev/null | head -20',
@@ -1602,15 +1623,128 @@ ksl_inv_mb <- function(s) {
   as.integer(n)
 }
 
+# Parse `ip -j address` (or `ip -brief address` fallback) into an ifname-keyed
+# list of link state and IP addresses. Loopback is deliberately dropped.
+ksl_parse_net_ip <- function(txt) {
+  out <- list()
+  if (!nzchar(txt)) return(out)
+  txt <- trimws(txt)
+  start <- regexpr("[", txt, fixed = TRUE)[1]
+  if (start > 0) {
+    ends <- gregexpr("]", txt, fixed = TRUE)[[1]]
+    if (length(ends) > 0) {
+      end <- max(ends)
+      if (end > start) txt <- trimws(substr(txt, start, end))
+    }
+  }
+  j <- tryCatch(jsonlite::fromJSON(txt, simplifyDataFrame = FALSE), error = function(e) NULL)
+  if (is.list(j) && length(j) > 0 && is.list(j[[1]]) && !is.null(j[[1]]$ifname)) {
+    for (iface in j) {
+      nm <- ksl_or_empty(iface$ifname, "")
+      if (!nzchar(nm) || identical(nm, "lo")) next
+      up <- is.character(iface$flags) && "UP" %in% iface$flags
+      state <- ksl_or_empty(iface$operstate, if (up) "UP" else "UNKNOWN")
+      ipv4 <- character()
+      ipv6 <- character()
+      if (is.list(iface$addr_info)) {
+        for (a in iface$addr_info) {
+          fam <- ksl_or_empty(a$family, "")
+          local <- ksl_or_empty(a$local, "")
+          plen <- ksl_or_num(a$prefixlen, NA_real_)
+          if (!nzchar(local) || identical(local, "127.0.0.1")) next
+          cidr <- if (is.finite(plen)) paste0(local, "/", plen) else local
+          if (identical(fam, "inet")) {
+            ipv4 <- c(ipv4, cidr)
+          } else if (identical(fam, "inet6")) {
+            if (!identical(local, "::1") && !grepl("^(fe80:|::1)", local, ignore.case = TRUE)) {
+              ipv6 <- c(ipv6, cidr)
+            }
+          }
+        }
+      }
+      out[[nm]] <- list(name = nm, mac = ksl_or_empty(iface$address, ""),
+                        state = state, ipv4 = ipv4, ipv6 = ipv6,
+                        mtu = ksl_or_num(iface$mtu, NA_real_))
+    }
+    return(out)
+  }
+  # Fallback: ip -brief address
+  for (l in trimws(strsplit(txt, "\n")[[1]])) {
+    if (!nzchar(l) || grepl("^lo[[:space:]]", l)) next
+    f <- strsplit(l, "[[:space:]]+", perl = TRUE)[[1]]
+    if (length(f) < 2) next
+    nm <- f[1]
+    st <- f[2]
+    addrs <- if (length(f) > 2) f[3:length(f)] else character(0)
+    out[[nm]] <- list(name = nm, mac = "", state = st,
+                      ipv4 = grep(":", addrs, invert = TRUE, value = TRUE),
+                      ipv6 = grep(":", addrs, value = TRUE),
+                      mtu = NA_real_)
+  }
+  out
+}
+
+# Parse `ip -j route` (or `ip route` fallback) and return the default gateway
+# device/gateway plus per-device subnets.
+ksl_parse_net_route <- function(txt) {
+  out <- list(default_dev = "", default_gateway = "", routes = list())
+  if (!nzchar(txt)) return(out)
+  txt <- trimws(txt)
+  start <- regexpr("[", txt, fixed = TRUE)[1]
+  if (start > 0) {
+    ends <- gregexpr("]", txt, fixed = TRUE)[[1]]
+    if (length(ends) > 0) {
+      end <- max(ends)
+      if (end > start) txt <- trimws(substr(txt, start, end))
+    }
+  }
+  j <- tryCatch(jsonlite::fromJSON(txt, simplifyDataFrame = FALSE), error = function(e) NULL)
+  if (is.list(j) && length(j) > 0 && is.list(j[[1]]) && !is.null(j[[1]]$dst)) {
+    for (r in j) {
+      dev <- ksl_or_empty(r$dev, "")
+      dst <- ksl_or_empty(r$dst, "")
+      if (identical(dst, "default")) {
+        out$default_dev <- dev
+        out$default_gateway <- ksl_or_empty(r$gateway, "")
+      } else if (grepl("/", dst, fixed = TRUE)) {
+        if (is.null(out$routes[[dev]])) out$routes[[dev]] <- list()
+        out$routes[[dev]][[length(out$routes[[dev]]) + 1L]] <- list(
+          dst = dst, gateway = ksl_or_empty(r$gateway, ""),
+          prefsrc = ksl_or_empty(r$prefsrc, ""))
+      }
+    }
+    return(out)
+  }
+  # Fallback: plain `ip route` or `netstat -r`
+  for (l in trimws(strsplit(txt, "\n")[[1]])) {
+    if (!nzchar(l)) next
+    m <- regmatches(l, regexec("^default\\s+via\\s+(\\S+)\\s+dev\\s+(\\S+)", l))[[1]]
+    if (length(m) == 3) {
+      out$default_gateway <- m[2]
+      out$default_dev <- m[3]
+      next
+    }
+    m2 <- regmatches(l, regexec("(\\d+\\.\\d+\\.\\d+\\.\\d+/\\d+)\\s+dev\\s+(\\S+)", l))[[1]]
+    if (length(m2) == 3) {
+      dev <- m2[3]
+      if (is.null(out$routes[[dev]])) out$routes[[dev]] <- list()
+      out$routes[[dev]][[length(out$routes[[dev]]) + 1L]] <- list(
+        dst = m2[2], gateway = "", prefsrc = "")
+    }
+  }
+  out
+}
+
 ksl_parse_ssh_inventory <- function(txt) {
-  if (!nzchar(txt)) {
+  if (is.null(txt) || !nzchar(as.character(txt)[1])) {
     return(list(system = list(), processors = list(), memory = list(),
                 pcie = list(), drives = list(), nics = list(), source = "ssh"))
   }
 
   next_markers <- c("___LSCPU___", "___DMIDECODE_CPU___", "___DMIDECODE_MEM___",
                     "___DMIDECODE_SYSTEM___", "___LSPCI___", "___LSBLK___",
-                    "___NET_ADDR___", "___NET_LINK___")
+                    "___NET_ADDR___", "___NET_LINK___", "___NET_IP___",
+                    "___NET_ROUTE___")
 
   lscpu <- ksl_inv_sub(txt, "___LSCPU___", next_markers[next_markers != "___LSCPU___"])
   dmi_cpu <- ksl_inv_sub(txt, "___DMIDECODE_CPU___", next_markers[next_markers != "___DMIDECODE_CPU___"])
@@ -1618,8 +1752,10 @@ ksl_parse_ssh_inventory <- function(txt) {
   dmi_sys <- ksl_inv_sub(txt, "___DMIDECODE_SYSTEM___", next_markers[next_markers != "___DMIDECODE_SYSTEM___"])
   lspci <- ksl_inv_sub(txt, "___LSPCI___", next_markers[next_markers != "___LSPCI___"])
   lsblk <- ksl_inv_sub(txt, "___LSBLK___", next_markers[next_markers != "___LSBLK___"])
-  net_addr <- ksl_inv_sub(txt, "___NET_ADDR___", c("___NET_LINK___", "$"))
-  net_link <- ksl_inv_sub(txt, "___NET_LINK___", "$")
+  net_addr <- ksl_inv_sub(txt, "___NET_ADDR___", "___NET_LINK___")
+  net_link <- ksl_inv_sub(txt, "___NET_LINK___", "___NET_IP___")
+  net_ip <- ksl_inv_sub(txt, "___NET_IP___", "___NET_ROUTE___")
+  net_route <- ksl_inv_sub(txt, "___NET_ROUTE___", "$")
 
   # --- system (DMI types 0-3) ---
   system <- list()
@@ -1787,7 +1923,9 @@ ksl_parse_ssh_inventory <- function(txt) {
     for (l in trimws(strsplit(net_addr, "\n")[[1]])) {
       m <- regmatches(l, regexec("^([^=]+)=(.+)$", l))[[1]]
       if (length(m) == 3 && nzchar(m[2])) {
-        nics[[length(nics) + 1L]] <- list(name = m[2], mac = trimws(m[3]),
+        nm <- trimws(m[2])
+        if (identical(nm, "lo")) next
+        nics[[length(nics) + 1L]] <- list(name = nm, mac = trimws(m[3]),
                                           speed = NA_real_, vendor = "", model = "")
       }
     }
@@ -1797,17 +1935,41 @@ ksl_parse_ssh_inventory <- function(txt) {
       f <- strsplit(l, "[[:space:]]+")[[1]]
       if (length(f) < 2) next
       nm <- f[1]
+      if (identical(nm, "lo")) next
       st <- f[2]
-      mac <- if (length(f) >= 4) f[4] else ""
       existing <- vapply(nics, function(n) n$name, character(1))
       idx <- match(nm, existing)
       if (!is.na(idx)) {
-        nics[[idx]]$state <- st
+        if (nzchar(st)) nics[[idx]]$state <- st
       } else {
-        nics[[length(nics) + 1L]] <- list(name = nm, mac = mac,
+        nics[[length(nics) + 1L]] <- list(name = nm, mac = "",
                                           speed = NA_real_, vendor = "", model = "", state = st)
       }
     }
+  }
+
+  ip_info <- ksl_parse_net_ip(net_ip)
+  route_info <- ksl_parse_net_route(net_route)
+
+  for (i in seq_along(nics)) {
+    nm <- nics[[i]]$name
+    info <- ip_info[[nm]]
+    if (!is.null(info)) {
+      if (nzchar(info$mac) && !nzchar(nics[[i]]$mac)) nics[[i]]$mac <- info$mac
+      if (nzchar(info$state) && !nzchar(nics[[i]]$state)) nics[[i]]$state <- info$state
+      if (length(info$ipv4) > 0) nics[[i]]$ipv4 <- info$ipv4
+      if (length(info$ipv6) > 0) nics[[i]]$ipv6 <- info$ipv6
+      nics[[i]]$mtu <- info$mtu
+    }
+    nics[[i]]$is_uplink <- identical(route_info$default_dev, nm)
+    nics[[i]]$gateway <- if (nics[[i]]$is_uplink) route_info$default_gateway else ""
+    subnet <- ""
+    if (length(nics[[i]]$ipv4) > 0) {
+      subnet <- nics[[i]]$ipv4[1]
+    } else if (!is.null(route_info$routes[[nm]]) && length(route_info$routes[[nm]]) > 0) {
+      subnet <- route_info$routes[[nm]][[1]]$dst
+    }
+    nics[[i]]$subnet <- subnet
   }
 
   list(system = system, processors = processors, memory = memory,
