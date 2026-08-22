@@ -1,0 +1,26 @@
+#!/usr/bin/env Rscript
+# bin/ksl-validate-inventory — canonical inventory CSV validator
+#
+# Usage: ksl-validate-inventory [PATH]
+#
+# Does not require SSH, IPMI, Slurm, or network access.
+
+args <- commandArgs(trailingOnly = TRUE)
+path <- if (length(args) >= 1) args[1] else "config/racks.csv"
+
+base <- Sys.getenv("KSL_BASE", getwd())
+if (!file.exists(path)) path <- file.path(base, path)
+
+suppressPackageStartupMessages(source(file.path(base, "R", "inventory_validator.R")))
+
+result <- ksl_inventory_validate(path)
+cat(ksl_inventory_validate_report(result, path), "\n")
+
+# Exit codes: 0 = valid, 1 = warnings only, 2 = errors
+if (result$summary$errors > 0) {
+  quit(status = 2)
+}
+if (result$summary$warnings > 0) {
+  quit(status = 1)
+}
+quit(status = 0)
