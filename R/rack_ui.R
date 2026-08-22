@@ -170,6 +170,23 @@ ksl_slurm_color <- function(label) {
   KSL_SLURM_COLOURS[[ksl_slurm_lookup(label)]]
 }
 
+#' 3-letter abbreviations for the rack/state pills so long labels fit in slots.
+KSL_SLURM_ABBREVIATIONS <- c(
+  IDLE = "IDL", MIXED = "MIX", "MIXED-" = "MIX", ALLOCATED = "ALC",
+  DRAIN = "DRN", DRAINING = "DRG", DRAINED = "DRD",
+  DOWN = "DWN", FAIL = "FAL", FAILING = "FLG",
+  RESERVED = "RSV", COMPLETING = "COM", UNKNOWN = "UNK",
+  OFF = "OFF", "NO DATA" = "N/D"
+)
+
+ksl_slurm_abbreviate <- function(state) {
+  if (is.null(state) || !nzchar(as.character(state))) return("UNK")
+  key <- toupper(as.character(state))
+  ab <- KSL_SLURM_ABBREVIATIONS[[key]]
+  if (!is.null(ab)) return(ab)
+  toupper(substr(key, 1, 3))
+}
+
 KSL_HEALTH_DEFAULTS <- c(
   HEALTHY = "#2FB344", WARNING = "#F5A300", CRITICAL = "#F03E3E",
   OFF = "#121923",
@@ -253,7 +270,7 @@ ksl_slot_appearance <- function(mode_value, mode, node = NULL) {
     # drives both the colour and the text, so MIXED+DRAIN renders as DRAIN.
     lookup <- ksl_slurm_lookup(label)
     colour <- ksl_slurm_color(label)
-    return(list(colour = colour, text = lookup, unavailable = FALSE))
+    return(list(colour = colour, text = ksl_slurm_abbreviate(lookup), unavailable = FALSE))
   }
   if (identical(mode, "health")) {
     colour <- KSL_HEALTH_COLOURS[["UNKNOWN"]]
@@ -384,17 +401,18 @@ ksl_render_slot <- function(slot, nodes, mode, rack_name = "") {
            style = sprintf("color:%s;background:transparent;border:1px solid %s;", cc_infra, cc_infra),
            cluster_disp) else NULL
     type_colour <- ksl_type_color(slot$kind)
-    # Rack slot background now reflects the hardware type (GPU, CPU, switch,
-    # etc.) in every rack view tab.  The state/health/metric badge sits on top.
-    infra_style <- sprintf("%sbackground:%s;", style, type_colour)
+    # Infrastructure type is shown by a coloured left border and the device
+    # name, keeping the slot readable against the dark chassis background.
+    infra_style <- sprintf("%s border-left: 4px solid %s;", style, type_colour)
+    name_style <- sprintf("color:%s;", type_colour)
     return(div(class = "ksl-ru",
       div(class = "ksl-ru-label", ru_labels),
       div(class = paste("ksl-slot ksl-slot-infra", kindclass), style = infra_style,
         onclick = if (nzchar(device_name))
           sprintf("Shiny.setInputValue('node_click', '%s', {priority:'event'});",
                   ksl_js_string(device_name)) else NULL,
-        div(class = "ksl-slot-name", slot$device),
-        div(class = "ksl-slot-kind", toupper(slot$kind)),
+        div(class = "ksl-slot-name", style = name_style, slot$device),
+        div(class = "ksl-slot-kind", style = name_style, toupper(slot$kind)),
         cluster_tag
       )
     ))
@@ -432,6 +450,7 @@ ksl_render_slot <- function(slot, nodes, mode, rack_name = "") {
   # health, or power value is shown by the ksl-slot-state badge on top.
   # Use !important so the brand CSS border colour is overridden per type.
   slot_style <- sprintf("%s border-left-color:%s !important;", style, type_colour)
+  name_style <- sprintf("color:%s;", type_colour)
 
   div(class = "ksl-ru",
     div(class = "ksl-ru-label", ru_labels),
@@ -441,7 +460,7 @@ ksl_render_slot <- function(slot, nodes, mode, rack_name = "") {
       title = ksl_slot_tooltip(device_name, node, mode_value),
       onclick = sprintf("Shiny.setInputValue('node_click', '%s', {priority:'event'});",
                         ksl_js_string(device_name)),
-      div(class = "ksl-slot-name", device_name),
+      div(class = "ksl-slot-name", style = name_style, device_name),
       div(class = "ksl-slot-value",
           span(class = "ksl-slot-badge ksl-slot-state",
                style = sprintf("color:#fff;background:%s;border:1px solid %s;max-width:100%%;overflow:hidden;text-overflow:ellipsis;", look$colour, look$colour),
@@ -528,10 +547,11 @@ ksl_render_legend <- function(mode) {
       power_state = c(ON = "#2E7D4F", OFF = "#1a1d24", UNKNOWN = "#4A5160"),
       KSL_SLURM_COLOURS)
     items <- lapply(names(pal), function(state) {
+      label <- if (identical(mode, "slurm")) ksl_slurm_abbreviate(state) else state
       div(class = "ksl-legend-item",
         span(class = "ksl-legend-swatch",
              style = sprintf("background:%s;", pal[[state]])),
-        span(state))
+        span(label))
     })
     return(div(class = "ksl-legend", items))
   }

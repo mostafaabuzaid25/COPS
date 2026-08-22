@@ -301,7 +301,8 @@ ksl_tab_overview <- function(node) {
               tags$ul(lapply(health$reasons, function(r) tags$li(r))))
         else NULL)),
       ksl_kv("Slurm state", tagList(
-        ksl_pill(ksl_slurm_lookup(slurm$state), ksl_status_kind(slurm$state), color = ksl_slurm_color(slurm$state)),
+        ksl_pill(ksl_slurm_abbreviate(ksl_slurm_lookup(slurm$state)),
+                 ksl_status_kind(slurm$state), color = ksl_slurm_color(slurm$state)),
         if (!is.null(slurm$reason))
           span(class = "ksl-muted", sprintf(" %s", slurm$reason)) else NULL)),
       ksl_kv("SSH", ksl_pill(toupper(gsub("_", " ", ksl_or_dash(node$ssh$status))),
@@ -375,9 +376,9 @@ ksl_tab_slurm <- function(node) {
 
   tagList(
     ksl_section("Scheduler state",
-      ksl_kv("State", ksl_pill(ksl_or_dash(slurm$state),
+      ksl_kv("State", ksl_pill(ksl_slurm_abbreviate(ksl_slurm_lookup(slurm$state)),
                                ksl_status_kind(slurm$state))),
-      ksl_kv("Base state", ksl_pill(ksl_or_dash(slurm$state_base),
+      ksl_kv("Base state", ksl_pill(ksl_slurm_abbreviate(slurm$state_base),
                                      ksl_status_kind(slurm$state_base))),
       ksl_kv("Flags", if (length(slurm$state_flags) > 0)
         tagList(lapply(unlist(slurm$state_flags), function(x) ksl_pill(x, "neutral"))) else NULL),
@@ -1123,7 +1124,8 @@ ksl_tab_console <- function(node) {
 
     # --- Slurm maintenance -------------------------------------------------
     ksl_section("Slurm Maintenance",
-      ksl_kv("Current Slurm state", ksl_pill(ksl_slurm_lookup(st), ksl_status_kind(st), color = ksl_slurm_color(st))),
+      ksl_kv("Current Slurm state", ksl_pill(ksl_slurm_abbreviate(ksl_slurm_lookup(st)),
+                                     ksl_status_kind(st), color = ksl_slurm_color(st))),
       ksl_kv("Reason", ksl_or_dash(slurm$reason)),
       if (!is_head) tagList(
         textInput("drain_reason", "Drain reason", value = "maintenance", width = "300px"),
@@ -1386,7 +1388,7 @@ ksl_node_header <- function(node) {
     div(class = "ksl-drawer-pills",
       ksl_pill(pw$text, pw$kind),
       ksl_pill(ksl_or_dash(node$health$state), ksl_status_kind(node$health$state)),
-      ksl_pill(sprintf("SLURM %s", ksl_slurm_lookup(node$slurm$state)),
+      ksl_pill(sprintf("SLURM %s", ksl_slurm_abbreviate(ksl_slurm_lookup(node$slurm$state))),
                ksl_status_kind(node$slurm$state), color = ksl_slurm_color(node$slurm$state)),
       ksl_pill(sprintf("SSH %s", toupper(ksl_or_dash(node$ssh$status))),
                ksl_status_kind(node$ssh$status)),
