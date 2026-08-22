@@ -96,10 +96,10 @@ ksl_main_app_ui <- function() {
           uiOutput("rack_page_label", inline = TRUE),
           actionButton("rack_next", ">", class = "btn btn-sm"),
           div(class = "ksl-page-size",
-              numericInput("rack_page_size", "Per page", value = 7,
-                           min = 1, max = 7, step = 1, width = "56px")),
-          div(class = "ksl-one-row",
-              checkboxInput("rack_one_row", "1 row", value = TRUE)),
+              selectInput("rack_page_size", "Per page",
+                          choices = setNames(as.character(1:11), 1:11),
+                          selected = "7", width = "62px", selectize = FALSE)),
+          actionButton("rack_rows", "1 row", class = "btn btn-sm ksl-row-toggle"),
           actionButton("rack_add_btn", "Add Rack",
                        icon = icon("plus"), class = "btn btn-sm btn-success"),
           actionButton("rack_remove_btn", "Remove Rack",
@@ -519,20 +519,22 @@ server <- function(input, output, session) {
   observeEvent(input$rack_page_size, {
     ps <- as.integer(input$rack_page_size)
     if (is.na(ps) || ps < 1) ps <- 1
-    if (ps > 7) ps <- 7
+    if (ps > 11) ps <- 11
     if (ps != rack_page_size()) {
       rack_page_size(ps)
       rack_page(1)
     }
   }, ignoreInit = TRUE)
 
-  observeEvent(input$rack_one_row, {
-    v <- isTRUE(input$rack_one_row)
-    if (v != rack_one_row()) {
-      rack_one_row(v)
-      rack_page(1)
-    }
+  observeEvent(input$rack_rows, {
+    rack_one_row(!rack_one_row())
+    rack_page(1)
   }, ignoreInit = TRUE)
+
+  observe({
+    label <- if (isTRUE(rack_one_row())) "1 row" else "2 rows"
+    updateActionButton(session, "rack_rows", label = label)
+  })
 
   # --- add / remove racks ---------------------------------------------------
 
@@ -822,9 +824,9 @@ server <- function(input, output, session) {
       wrap_class <- "ksl-rack-view-wrap ksl-rack-view-nowrap"
       grid_style <- sprintf("grid-template-columns: repeat(%d, minmax(240px, 1fr));", per_page)
     } else {
-      cols <- max(1L, min(4L, as.integer(ceiling(per_page / 2))))
+      cols <- max(1L, as.integer(ceiling(per_page / 2)))
       wrap_class <- "ksl-rack-view-wrap"
-      grid_style <- sprintf("grid-template-columns: repeat(%d, 1fr);", cols)
+      grid_style <- sprintf("grid-template-columns: repeat(%d, minmax(220px, 1fr));", cols)
     }
 
     div(class = wrap_class,
