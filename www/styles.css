@@ -1977,7 +1977,7 @@ hr { border-color: var(--ksl-border); }
   position: absolute;
   left: 50%;
   top: 50%;
-  width: min(430px, calc(100vw - 32px));
+  width: min(520px, calc(100vw - 32px));
   transform: translate(-50%, -50%);
   text-align: center;
   opacity: 1;
@@ -1989,30 +1989,49 @@ hr { border-color: var(--ksl-border); }
   position: relative;
   width: 122px;
   height: 76px;
-  margin: 0 auto 18px;
+  margin: 0 auto 40px;
   padding-left: 13px;
+  transform: scale(1.8);
+  transform-origin: center center;
 }
 
 .ksl-loading-boot-title {
   color: #f4f7fb;
-  font-size: 24px;
+  font-size: 48px;
   font-weight: 900;
   letter-spacing: .12em;
 }
 
 .ksl-loading-boot-status {
-  margin-top: 16px;
+  margin-top: 20px;
   color: #6ea8fe;
   font-family: var(--ksl-mono);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: .04em;
 }
 
 .ksl-loading-boot-sub {
-  margin-top: 8px;
+  margin-top: 10px;
   color: #9aa9bc;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: .04em;
+}
+
+.ksl-loading-bar {
+  width: 280px;
+  max-width: 80%;
+  height: 6px;
+  margin: 22px auto 0;
+  background: #21262d;
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.ksl-loading-bar-inner {
+  height: 100%;
+  background: var(--ksl-accent);
+  border-radius: 3px;
+  transition: width 0.3s ease;
 }
