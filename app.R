@@ -95,6 +95,9 @@ ksl_main_app_ui <- function() {
           actionButton("rack_prev", "<", class = "btn btn-sm"),
           uiOutput("rack_page_label", inline = TRUE),
           actionButton("rack_next", ">", class = "btn btn-sm"),
+          div(class = "ksl-page-size",
+              numericInput("rack_page_size", "Per page", value = 7,
+                           min = 1, max = 7, step = 1, width = "56px")),
           actionButton("rack_add_btn", "Add Rack",
                        icon = icon("plus"), class = "btn btn-sm btn-success"),
           actionButton("rack_remove_btn", "Remove Rack",
@@ -288,7 +291,7 @@ server <- function(input, output, session) {
 
   rack_mode <- reactiveVal("slurm")
   rack_page <- reactiveVal(1)
-  RACKS_PER_PAGE <- 8
+  rack_page_size <- reactiveVal(7)
 
   # --- Cache-first polling -------------------------------------------------
   # The full-cluster snapshot takes ~23s on hpcmaster1.  A background script
@@ -481,9 +484,19 @@ server <- function(input, output, session) {
     data <- view_data()
     if (is.null(data)) return()
     racks <- names(data$racks)
-    total_pages <- ceiling(length(racks) / RACKS_PER_PAGE)
+    total_pages <- ceiling(length(racks) / rack_page_size())
     p <- rack_page()
     if (p < total_pages) rack_page(p + 1)
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$rack_page_size, {
+    ps <- as.integer(input$rack_page_size)
+    if (is.na(ps) || ps < 1) ps <- 1
+    if (ps > 7) ps <- 7
+    if (ps != rack_page_size()) {
+      rack_page_size(ps)
+      rack_page(1)
+    }
   }, ignoreInit = TRUE)
 
   # --- add / remove racks ---------------------------------------------------
@@ -639,10 +652,10 @@ server <- function(input, output, session) {
     racks <- names(data$racks)
     n <- length(racks)
     if (n == 0) return(NULL)
-    total_pages <- ceiling(n / RACKS_PER_PAGE)
+    total_pages <- ceiling(n / rack_page_size())
     p <- min(rack_page(), total_pages)
-    lo <- (p - 1) * RACKS_PER_PAGE + 1
-    hi <- min(p * RACKS_PER_PAGE, n)
+    lo <- (p - 1) * rack_page_size() + 1
+    hi <- min(p * rack_page_size(), n)
     span(class = "ksl-page-label",
          sprintf("Page %d/%d  \u00b7  %s\u2013%s", p, total_pages,
                  racks[lo], racks[hi]))
@@ -722,10 +735,10 @@ server <- function(input, output, session) {
     }
     racks <- names(data$racks)
     n <- length(racks)
-    total_pages <- ceiling(n / RACKS_PER_PAGE)
+    total_pages <- ceiling(n / rack_page_size())
     p <- min(rack_page(), total_pages)
-    lo <- (p - 1) * RACKS_PER_PAGE + 1
-    hi <- min(p * RACKS_PER_PAGE, n)
+    lo <- (p - 1) * rack_page_size() + 1
+    hi <- min(p * rack_page_size(), n)
     page_racks <- racks[lo:hi]
     rack_divs <- lapply(page_racks, function(rn) {
       ksl_render_rack(data$racks[[rn]], data$nodes, rack_mode())
@@ -768,8 +781,13 @@ server <- function(input, output, session) {
       )
     } else NULL
 
+    per_page <- rack_page_size()
+    cols <- max(1L, min(4L, as.integer(ceiling(per_page / 2))))
+
     div(class = "ksl-rack-view-wrap",
-      div(class = "ksl-rack-grid", rack_divs),
+      div(class = "ksl-rack-grid",
+          style = sprintf("grid-template-columns: repeat(%d, 1fr);", cols),
+          rack_divs),
       div(class = "ksl-rack-legend-overlay",
         div(class = "ksl-rack-legend-block",
           div(class = "ksl-rack-legend-heading", "Type"),
