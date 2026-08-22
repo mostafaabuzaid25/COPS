@@ -140,11 +140,13 @@ body {
 
 .ksl-modebar { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 
-.ksl-toolbar .ksl-page-size .form-group {
+.ksl-toolbar .ksl-page-size .form-group,
+.ksl-toolbar .ksl-one-row .form-group {
   display: flex; align-items: center; gap: 6px;
   margin-bottom: 0;
 }
-.ksl-toolbar .ksl-page-size .control-label {
+.ksl-toolbar .ksl-page-size .control-label,
+.ksl-toolbar .ksl-one-row .control-label {
   font-size: 10px; color: var(--ksl-text-mute); margin: 0;
 }
 .ksl-toolbar .ksl-page-size .form-control {
@@ -1471,6 +1473,11 @@ hr { border-color: var(--ksl-border); }
 .ksl-rack-view-wrap {
   position: relative;
   min-height: 0;
+}
+.ksl-rack-view-nowrap {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-bottom: 4px;
 }
 .ksl-rack-legend-overlay {
   position: sticky;
