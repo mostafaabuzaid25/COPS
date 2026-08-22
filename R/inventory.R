@@ -146,7 +146,7 @@ ksl_normalize_inventory <- function(node) {
     for (m in inv$memory) {
       if (is.null(m$locator) || !nzchar(as.character(m$locator))) next
       sz <- suppressWarnings(as.numeric(m$size))
-      if (is.null(sz) || !is.finite(sz) || sz <= 0) next
+      if (is.null(sz) || length(sz) != 1 || !is.finite(sz) || is.na(sz) || sz <= 0) next
       memory[[length(memory) + 1L]] <- list(
         locator = ksl_or_empty(m$locator),
         bank = ksl_or_empty(m$bank),
