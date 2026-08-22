@@ -27,18 +27,18 @@ RACK_MODE_LABELS <- c(
 # Node type color palette — used for the rack slot body background to indicate
 # the node type (gpu, cpu, smp, headnode, storage, network, etc.).
 KSL_TYPE_COLOURS <- c(
-  gpu           = "#00E676",  # vivid green — GPU compute
-  cpu           = "#2979FF",  # vivid blue  — CPU compute
-  smp           = "#FF4081",  # pink — SMP
-  headnode      = "#FF6D00",  # deep orange — Slurm head node
-  storage       = "#AA00FF",  # vivid purple — storage / DTN
-  rds           = "#AA00FF",  # same purple as storage
-  infrastructure = "#9E9E9E", # gray  — infra / other
-  network       = "#00B0FF",  # vivid sky — network switch
-  switch        = "#00838F",  # dark cyan — switch
-  pdu           = "#8D6E63",  # brown — PDU
-  custom        = "#9E9E9E",  # gray  — other / custom
-  unknown       = "#4A5160"   # dark gray — unknown
+  gpu           = "#009E73",  # brand GPU
+  cpu           = "#0072B2",  # brand CPU
+  smp           = "#0072B2",  # same as CPU
+  headnode      = "#D55E00",  # brand head node
+  storage       = "#CC79A7",  # brand storage
+  rds           = "#CC79A7",  # same as storage
+  infrastructure = "#999999", # brand infra
+  network       = "#56B4E9",  # brand network
+  switch        = "#E69F00",  # brand switch
+  pdu           = "#F0E442",  # brand PDU
+  custom        = "#999999",  # brand infra
+  unknown       = "#6F7D90"   # muted gray
 )
 
 #' Get the color for a cluster by its name (internal or display).
@@ -89,13 +89,15 @@ ksl_type_color <- function(node_type) {
 
 #' Continuous green -> amber -> red ramp for a 0..1 fraction.
 ksl_heat_colour <- function(fraction) {
-  if (is.na(fraction)) return("#3a4150")
+  if (is.na(fraction)) return("#6F7D90")
   fraction <- max(0, min(1, fraction))
+  # Viridis-style perceptually-ordered scale for continuous metrics.
   stops <- list(
-    list(p = 0.00, c = c(46, 125, 79)),    # green
-    list(p = 0.50, c = c(190, 160, 50)),   # amber
-    list(p = 0.75, c = c(200, 110, 40)),   # orange
-    list(p = 1.00, c = c(178, 52, 52))     # red
+    list(p = 0.00, c = c(68, 1, 84)),      # #440154
+    list(p = 0.25, c = c(59, 82, 139)),    # #3B528B
+    list(p = 0.50, c = c(33, 145, 140)),   # #21918C
+    list(p = 0.75, c = c(93, 200, 99)),    # #5DC863
+    list(p = 1.00, c = c(253, 231, 37))    # #FDE725
   )
   for (i in seq_len(length(stops) - 1)) {
     lo <- stops[[i]]; hi <- stops[[i + 1]]
@@ -105,24 +107,24 @@ ksl_heat_colour <- function(fraction) {
       return(sprintf("#%02X%02X%02X", rgb_v[1], rgb_v[2], rgb_v[3]))
     }
   }
-  "#B23434"
+  "#FDE725"
 }
 
 #' Slurm state colours. Text is always shown alongside (rule 15).
 KSL_SLURM_COLOURS <- c(
-  IDLE = "#27AE60",
-  MIXED = "#16A085",
-  "MIXED-" = "#3F51B5",
-  ALLOCATED = "#2980B9",
-  DRAIN = "#F1C40F",
-  DRAINING = "#E67E22",
-  DRAINED = "#5D4037",
-  DOWN = "#E74C3C",
-  FAIL = "#C0392B",
-  FAILING = "#EC407A",
-  RESERVED = "#9B59B6",
-  COMPLETING = "#00BCD4",
-  UNKNOWN = "#7F8C8D"
+  IDLE = "#2FB344",
+  MIXED = "#12B8A6",
+  "MIXED-" = "#748FFC",
+  ALLOCATED = "#4DABF7",
+  DRAIN = "#FFD43B",
+  DRAINING = "#FF922B",
+  DRAINED = "#8D6E63",
+  DOWN = "#F03E3E",
+  FAIL = "#B91C1C",
+  FAILING = "#F06595",
+  RESERVED = "#9C36B5",
+  COMPLETING = "#22D3EE",
+  UNKNOWN = "#7C8796"
 )
 
 #' Resolve a compound Slurm state label to the single state that should drive
@@ -155,11 +157,11 @@ ksl_slurm_color <- function(label) {
 
 #' Health state colours (rule 16). Again, always paired with text.
 KSL_HEALTH_COLOURS <- c(
-  HEALTHY = "#2ECC71", WARNING = "#F39C12", CRITICAL = "#E74C3C",
-  OFF = "#1a1d24",
-  "SSH UNAVAILABLE" = "#9B59B6", "BMC UNAVAILABLE" = "#5DADE2",
-  "GPU DRIVER ERROR" = "#EC407A", "HARDWARE ALERT" = "#C0392B",
-  STALE = "#607D8B", UNKNOWN = "#4A5160"
+  HEALTHY = "#2FB344", WARNING = "#F5A300", CRITICAL = "#F03E3E",
+  OFF = "#121923",
+  "SSH UNAVAILABLE" = "#9C36B5", "BMC UNAVAILABLE" = "#4DABF7",
+  "GPU DRIVER ERROR" = "#F06595", "HARDWARE ALERT" = "#B91C1C",
+  STALE = "#7C8796", UNKNOWN = "#6F7D90"
 )
 
 #' Upper bounds for the continuous scales. Configurable rather than magic
@@ -409,11 +411,10 @@ ksl_render_slot <- function(slot, nodes, mode, rack_name = "") {
          cluster_disp) else NULL
   node_type <- if (!is.null(node) && !is.null(node$type)) node$type else slot$node_class
   type_colour <- ksl_type_color(node_type)
-  # Body background is the node hardware type in all rack tabs; the state,
+  # Hardware type is shown as a 4px left border (brand rule).  The state,
   # health, or power value is shown by the ksl-slot-state badge on top.
-  # Use !important so the .ksl-slot-nodata hatching does not hide the type
-  # colour for uncollected-but-racked nodes (e.g. head nodes like ondemand01).
-  slot_style <- sprintf("%sbackground:%s !important;", style, type_colour)
+  # Use !important so the brand CSS border colour is overridden per type.
+  slot_style <- sprintf("%s border-left-color:%s !important;", style, type_colour)
 
   div(class = "ksl-ru",
     div(class = "ksl-ru-label", ru_labels),

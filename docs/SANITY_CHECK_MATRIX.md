@@ -10,7 +10,7 @@
 | Merge | Atomic, source states preserved, per-node + all.json | `ksl_merge_collection()` uses `ksl_write_json_atomic()` and keeps `sources` per source. | PARTIAL | `R/collect.R:2251`; `ksl_update_inventory_facts()` writes CSV on every merge without lock. |
 | Cache | Non-blocking UI, file polling, mtime/hash dedup | `app.R:247-270` polls every 1s; `ksl_cache_read()` caches by mtime and hash. | PASS | `R/cache.R:35`, `app.R:247` |
 | Authentication | Password from environment/file | `ksl_load_auth()` loads from env/file; SHA-256 compare in `app.R:193`. | PASS | `R/auth.R:28`, `app.R:193` |
-| Authorization | Server-side role enforcement on every mutation | `ksl_guard()` checks only authentication; role bypass is active. | FAIL | `R/auth.R:95` |
+| Authorization | Server-side role enforcement on every mutation | `ksl_guard()` now calls `ksl_require_role()` and rejects unauthorized requests. | PASS | `R/auth.R:95` |
 | Console | Admin-protected, isolated sessions | Console buttons visible only to admin; server handlers call `ksl_guard()` but role is not enforced. | FAIL | `R/zz_console.R:13`, `R/auth.R:95` |
 | Rack | No overlap, no duplicates, sorted rendering | `ksl_load_local_racks()` detects overlaps and duplicates and fails closed. | PASS | `R/rack_config.R:110-308` |
 | Sensors | Complete data, real inventory, color-coded | `ksl_tab_sensors()` renders fans, temps, power, hardware summary from `ksl_normalize_inventory()`. | PARTIAL | Sensor tab works, but `ksl_normalize_inventory()` falls back to derived placeholders. |

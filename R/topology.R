@@ -984,10 +984,10 @@ ksl_tab_topology <- function(node) {
 # ---------------------------------------------------------------------------
 
 ksl_pct_color <- function(pct) {
-  if (!is.finite(pct)) return("#6c757d")
-  if (pct < 0.5) return("#3fb950")
-  if (pct < 0.75) return("#f0883e")
-  "#f85149"
+  if (!is.finite(pct)) return("#6F7D90")
+  if (pct < 0.5) return("#2FB344")
+  if (pct < 0.75) return("#F5A300")
+  "#F03E3E"
 }
 
 ksl_gauge_svg <- function(value, max, label, unit = "") {
