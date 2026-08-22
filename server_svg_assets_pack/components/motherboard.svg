@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="340" height="260" viewBox="0 0 340 260">
+
+<defs>
+  <style>
+    .bg { fill:#f8fafc; }
+    .panel { fill:#ffffff; stroke:#1f2937; stroke-width:3; }
+    .label { font:700 18px Arial, Helvetica, sans-serif; fill:#111827; }
+    .small { font:400 14px Arial, Helvetica, sans-serif; fill:#374151; }
+    .tiny { font:400 12px Arial, Helvetica, sans-serif; fill:#4b5563; }
+    .metric { font:700 12px Arial, Helvetica, sans-serif; fill:#0f172a; }
+    .cpu { fill:#dbeafe; stroke:#2563eb; stroke-width:2.5; }
+    .mem { fill:#dcfce7; stroke:#16a34a; stroke-width:2; }
+    .gpu { fill:#fef3c7; stroke:#d97706; stroke-width:2.5; }
+    .storage { fill:#ede9fe; stroke:#7c3aed; stroke-width:2; }
+    .network { fill:#cffafe; stroke:#0891b2; stroke-width:2; }
+    .power { fill:#fee2e2; stroke:#dc2626; stroke-width:2; }
+    .fan { fill:#e5e7eb; stroke:#6b7280; stroke-width:2; }
+    .board { fill:#f8fafc; stroke:#64748b; stroke-width:2; }
+    .bmc { fill:#fce7f3; stroke:#db2777; stroke-width:2; }
+    .neutral { fill:#f3f4f6; stroke:#64748b; stroke-width:2; }
+    .slot-label { font:700 12px Arial, Helvetica, sans-serif; fill:#111827; }
+    .status-ok { fill:#16a34a; }
+    .status-warn { fill:#eab308; }
+    .status-crit { fill:#dc2626; }
+  </style>
+
+  <g id="fan-symbol">
+    <rect x="-30" y="-30" width="60" height="60" rx="10" class="fan"/>
+    <circle cx="0" cy="0" r="22" fill="#f9fafb" stroke="#6b7280" stroke-width="2"/>
+    <path d="M0,-18 C10,-17 18,-9 17,-1 C6,-3 2,-9 0,-18 Z" fill="#9ca3af"/>
+    <path d="M18,0 C17,10 9,18 1,17 C3,6 9,2 18,0 Z" fill="#9ca3af"/>
+    <path d="M0,18 C-10,17 -18,9 -17,1 C-6,3 -2,9 0,18 Z" fill="#9ca3af"/>
+    <path d="M-18,0 C-17,-10 -9,-18 -1,-17 C-3,-6 -9,-2 -18,0 Z" fill="#9ca3af"/>
+    <circle cx="0" cy="0" r="5" fill="#6b7280"/>
+  </g>
+</defs>
+
+<rect width="340" height="260" class="bg"/>
+<g id="motherboard-1" data-component="motherboard" data-name="Mainboard" data-model="Server Board" data-bios="2.4.1">
+  <rect x="22" y="24" width="296" height="200" rx="18" class="board"/>
+  <rect x="54" y="56" width="68" height="68" rx="10" class="cpu"/>
+  <rect x="146" y="56" width="18" height="112" rx="4" class="mem"/>
+  <rect x="170" y="56" width="18" height="112" rx="4" class="mem"/>
+  <rect x="204" y="66" width="78" height="40" rx="8" class="neutral"/>
+  <rect x="204" y="118" width="78" height="40" rx="8" class="bmc"/>
+  <text x="170" y="206" text-anchor="middle" class="label">Motherboard</text>
+  <text x="170" y="228" text-anchor="middle" class="tiny">Board traces, sockets, and controllers</text>
+</g>
+</svg>
