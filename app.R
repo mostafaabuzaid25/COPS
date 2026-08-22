@@ -3821,6 +3821,30 @@ server <- function(input, output, session) {
 
   output$loading_overlay <- renderUI({
     if (!isTRUE(loading())) return(NULL)
+
+    fp <- fetch_progress()
+    is_init <- is.null(raw_snapshot())
+    status <- "Loading racks..."
+    sub <- ""
+    pct <- 0
+
+    if (isTRUE(is_init)) {
+      status <- "Initializing COPS"
+      sub <- "Loading the first cluster snapshot"
+    } else if (is_collecting(fp)) {
+      phase <- ksl_or_dash(if (!is.null(fp$phase)) as.character(fp$phase) else "")
+      total <- if (!is.null(fp$total) && length(fp$total) > 0) as.integer(fp$total[1]) else 1
+      finished <- if (!is.null(fp$finished) && length(fp$finished) > 0) as.integer(fp$finished[1]) else 0
+      if (total < 1) total <- 1
+      if (finished < 0) finished <- 0
+      pct <- min(100, finished / total * 100)
+      status <- if (nzchar(phase)) paste("Collecting —", phase) else "Collecting telemetry"
+      sub <- sprintf("%d / %d nodes processed (%.0f%%)", finished, total, pct)
+    } else {
+      status <- "Preparing rack view"
+      sub <- "Rendering clusters"
+    }
+
     div(class = "ksl-loading-overlay",
         div(class = "ksl-loading-boot",
             div(class = "ksl-loading-brand-mark",
@@ -3834,8 +3858,13 @@ server <- function(input, output, session) {
                     span(class = "ksl-login-slot"),
                     span(class = "ksl-login-led"))),
             div(class = "ksl-loading-boot-title", "COPS"),
-            div(class = "ksl-loading-boot-status", "Loading racks..."),
-            div(class = "ksl-loading-boot-sub", "Collecting telemetry from IPMI, SSH and Slurm")))
+            div(class = "ksl-loading-boot-status", status),
+            if (nzchar(sub)) div(class = "ksl-loading-boot-sub", sub) else NULL,
+            if (pct > 0)
+              div(class = "ksl-loading-bar",
+                  div(class = "ksl-loading-bar-inner",
+                      style = sprintf("width:%.0f%%;", pct)))
+            else NULL))
   })
 
   # Page size selector
