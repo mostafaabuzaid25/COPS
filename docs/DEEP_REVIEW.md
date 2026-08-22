@@ -7,7 +7,7 @@
 
 ## P0 — Critical
 
-### P0-001: `ksl_guard()` bypasses role checks
+### P0-001: `ksl_guard()` bypasses role checks (FIXED)
 
 | Field | Value |
 |-------|-------|
@@ -21,6 +21,7 @@
 | Risk | Unauthorized power, drain, resume, or configuration changes. |
 | Root cause | Role comparison code left in dev/bypass mode. |
 | Recommended fix | In `ksl_guard()`, call `ksl_require_role()` and return FALSE on failure. Add session notification but never execute the guarded action. |
+| Status | Fixed in `R/auth.R`: `ksl_guard()` now enforces roles and rejects unauthorized requests with a notification. |
 | Regression risk | Low; requires admin testing. |
 | Required tests | Login as viewer/operator/admin and attempt each protected handler directly. |
 

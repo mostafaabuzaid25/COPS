@@ -7,7 +7,7 @@
       "ssh_user": "root",
       "scheduler": "slurm",
       "enabled": true,
-      "color": "#2F6E8F"
+      "color": "#A6C8FF"
     },
     {
       "name": "markov03",
@@ -16,7 +16,7 @@
       "ssh_user": "root",
       "scheduler": "slurm",
       "enabled": true,
-      "color": "#D97706"
+      "color": "#FFD19A"
     },
     {
       "name": "pioneer",
@@ -25,7 +25,7 @@
       "ssh_user": "root",
       "scheduler": "slurm",
       "enabled": true,
-      "color": "#7C3AED"
+      "color": "#D7A9E3"
     }
   ],
   "ipmi": {

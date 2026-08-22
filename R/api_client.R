@@ -165,11 +165,10 @@ ksl_cluster_color <- function(name, cfg = NULL) {
 }
 
 KSL_CLUSTER_PALETTE <- c(
-  # Cluster identity deliberately avoids the green family reserved for GPU,
-  # healthy and powered-on legends.
-  "#2F6E8F", "#D97706", "#7C3AED", "#DC2626",
-  "#0891B2", "#8B5CF6", "#EC4899", "#C026D3",
-  "#F59E0B", "#6366F1", "#E11D48", "#EA580C"
+  # Brand cluster identity: soft, outlined, deliberately weaker than state.
+  "#A6C8FF", "#FFD19A", "#D7A9E3",
+  "#9AA9BC", "#A5F3FC", "#FBCFE8", "#BBF7D0",
+  "#FDE68A", "#C7D2FE", "#FECACA", "#BAE6FD"
 )
 
 #' Check if a node name is a configured Slurm head/login host.
