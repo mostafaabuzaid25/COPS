@@ -1831,7 +1831,7 @@ hr { border-color: var(--ksl-border); }
   position: absolute;
   left: 50%;
   top: 50%;
-  width: min(430px, calc(100vw - 32px));
+  width: min(520px, calc(100vw - 32px));
   transform: translate(-50%, -50%);
   text-align: center;
   opacity: 1;
@@ -1850,8 +1850,10 @@ hr { border-color: var(--ksl-border); }
   position: relative;
   width: 122px;
   height: 76px;
-  margin: 0 auto 18px;
+  margin: 0 auto 40px;
   padding-left: 13px;
+  transform: scale(1.8);
+  transform-origin: center center;
 }
 
 .ksl-login-rack-rail {
@@ -1919,26 +1921,45 @@ hr { border-color: var(--ksl-border); }
 
 .ksl-login-boot-title {
   color: #f4f7fb;
-  font-size: 24px;
+  font-size: 48px;
   font-weight: 900;
   letter-spacing: .12em;
 }
 
 .ksl-login-boot-sub {
-  margin-top: 8px;
+  margin-top: 10px;
   color: #9aa9bc;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: .04em;
 }
 
 .ksl-login-boot-status {
-  margin-top: 16px;
+  margin-top: 20px;
   color: #6ea8fe;
   font-family: var(--ksl-mono);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: .04em;
+  min-height: 18px;
+}
+
+.ksl-login-boot-progress {
+  width: 280px;
+  max-width: 80%;
+  height: 6px;
+  margin: 18px auto 0;
+  background: #21262d;
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.ksl-login-boot-progress-bar {
+  height: 100%;
+  width: 0%;
+  background: var(--ksl-accent);
+  border-radius: 3px;
+  transition: width 0.08s linear;
 }
 
 .ksl-login-card {
