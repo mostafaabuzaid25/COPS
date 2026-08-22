@@ -153,7 +153,9 @@ body {
 
 .ksl-rack-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(var(--ksl-rack-min-width), 1fr));
+  /* Default: 8 racks per row / 2 rows per page with RACKS_PER_PAGE = 16. */
+  grid-template-columns: repeat(8, 1fr);
+  grid-auto-rows: minmax(0, auto);
   gap: 12px;
   padding: 8px 14px;
   align-items: start;
@@ -180,17 +182,17 @@ body {
 .ksl-rack-grid .ksl-slot-kind { font-size: 9px; }
 .ksl-rack-grid .ksl-ru-label { font-size: 9px; flex: 0 0 24px; line-height: var(--ksl-unit-px); }
 
-/* Responsive: at very wide screens, allow up to 6 columns */
-@media (min-width: 1700px) {
-  :root { --ksl-rack-min-width: 180px; }
-  .ksl-rack-grid { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
+/* Responsive: keep 16 racks per page, but adjust columns to fit width. */
+@media (max-width: 1600px) {
+  .ksl-rack-grid { grid-template-columns: repeat(6, 1fr); }
 }
-/* Tablet: 2 columns */
+@media (max-width: 1200px) {
+  .ksl-rack-grid { grid-template-columns: repeat(4, 1fr); }
+}
 @media (max-width: 900px) {
   :root { --ksl-rack-min-width: 200px; }
-  .ksl-rack-grid { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
+  .ksl-rack-grid { grid-template-columns: repeat(2, 1fr); }
 }
-/* Mobile: 1 column */
 @media (max-width: 600px) {
   :root { --ksl-rack-min-width: 280px; }
   .ksl-rack-grid { grid-template-columns: 1fr; }
@@ -1916,4 +1918,63 @@ hr { border-color: var(--ksl-border); }
     width: 100%;
     animation: none;
   }
+}
+
+/* ==========================================================================
+   Full-screen rack loading overlay (reuse login boot server mark)
+   ========================================================================== */
+
+.ksl-loading-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 4000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: #0b1017;
+}
+
+.ksl-loading-boot {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: min(430px, calc(100vw - 32px));
+  transform: translate(-50%, -50%);
+  text-align: center;
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 280ms ease, transform 280ms ease, visibility 280ms ease;
+}
+
+.ksl-loading-brand-mark {
+  position: relative;
+  width: 122px;
+  height: 76px;
+  margin: 0 auto 18px;
+  padding-left: 13px;
+}
+
+.ksl-loading-boot-title {
+  color: #f4f7fb;
+  font-size: 24px;
+  font-weight: 900;
+  letter-spacing: .12em;
+}
+
+.ksl-loading-boot-status {
+  margin-top: 16px;
+  color: #6ea8fe;
+  font-family: var(--ksl-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .04em;
+}
+
+.ksl-loading-boot-sub {
+  margin-top: 8px;
+  color: #9aa9bc;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .04em;
 }
