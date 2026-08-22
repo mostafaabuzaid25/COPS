@@ -31,7 +31,6 @@ source("R/rack_pdf.R")
 source("R/inventory.R")
 source("R/node_ui.R")
 source("R/topology.R")
-source("R/topology_assets.R")
 source("R/ssh.R")
 source("R/collect.R")
 
