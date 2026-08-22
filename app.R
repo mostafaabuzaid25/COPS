@@ -84,6 +84,7 @@ ksl_main_app_ui <- function() {
     ),
 
     uiOutput("global_alerts"),
+    uiOutput("loading_overlay"),
 
     tabsetPanel(id = "main_nav", type = "tabs",
 
@@ -288,7 +289,7 @@ server <- function(input, output, session) {
 
   rack_mode <- reactiveVal("slurm")
   rack_page <- reactiveVal(1)
-  RACKS_PER_PAGE <- 9
+  RACKS_PER_PAGE <- 16
 
   # --- Cache-first polling -------------------------------------------------
   # The full-cluster snapshot takes ~23s on hpcmaster1.  A background script
@@ -3797,6 +3798,38 @@ server <- function(input, output, session) {
 
   output$cfg_fetch_progress <- renderUI({
     ksl_fetch_progress_ui(fetch_progress())
+  })
+
+  # --- Full-screen loading overlay for initial load and refresh -------------
+  is_collecting <- function(fp) {
+    if (is.null(fp) || !is.list(fp)) return(FALSE)
+    !identical(fp$state, "done") && !identical(fp$state, "failed")
+  }
+
+  loading <- reactive({
+    if (!isTRUE(authenticated())) return(FALSE)
+    if (is.null(raw_snapshot())) return(TRUE)
+    if (is_collecting(fetch_progress())) return(TRUE)
+    FALSE
+  })
+
+  output$loading_overlay <- renderUI({
+    if (!isTRUE(loading())) return(NULL)
+    div(class = "ksl-loading-overlay",
+        div(class = "ksl-loading-boot",
+            div(class = "ksl-loading-brand-mark",
+                div(class = "ksl-login-rack-rail"),
+                div(class = "ksl-login-server ksl-login-server-red",
+                    div(class = "ksl-login-server-fill"),
+                    span(class = "ksl-login-slot"),
+                    span(class = "ksl-login-led")),
+                div(class = "ksl-login-server ksl-login-server-blue",
+                    div(class = "ksl-login-server-fill"),
+                    span(class = "ksl-login-slot"),
+                    span(class = "ksl-login-led"))),
+            div(class = "ksl-loading-boot-title", "COPS"),
+            div(class = "ksl-loading-boot-status", "Loading racks..."),
+            div(class = "ksl-loading-boot-sub", "Collecting telemetry from IPMI, SSH and Slurm")))
   })
 
   # Page size selector
