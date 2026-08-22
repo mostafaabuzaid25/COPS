@@ -49,8 +49,12 @@ COPS_VERSION <- tryCatch({
 ui <- fluidPage(
   title = "COPS — Cluster Operations Platform & Services",
   tags$head(
+    tags$link(rel = "icon", type = "image/svg+xml", href = "brand/favicon/favicon.svg"),
+    tags$link(rel = "icon", type = "image/x-icon", href = "favicon.ico"),
+    tags$link(rel = "apple-touch-icon", href = "brand/favicon/apple-touch-icon.png"),
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("styles.css?v=", format(Sys.time(), "%s"))),
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("topology.css?v=", as.integer(file.info("www/topology.css")$mtime))),
+    tags$link(rel = "stylesheet", type = "text/css", href = paste0("brand/cops-brand.css?v=", as.integer(file.info("www/brand/cops-brand.css")$mtime))),
     tags$meta(name = "viewport", content = "width=device-width, initial-scale=1"),
     tags$script(src = paste0("sol_terminal.js?v=", as.integer(file.info("www/sol_terminal.js")$mtime)))
   ),
@@ -66,7 +70,10 @@ ui <- fluidPage(
 ksl_main_app_ui <- function() {
   tagList(
     div(class = "ksl-appbar",
-      div(class = "ksl-appbar-title", HTML(sprintf("COPS <span>v%s</span> &middot; Cluster Operations Platform &amp; Services", COPS_VERSION))),
+      div(class = "ksl-appbar-title",
+        tags$img(src = "brand/logos/svg/cops-logo-horizontal.svg", class = "ksl-appbar-logo", alt = "COPS"),
+        HTML(sprintf("<span>v%s</span>", COPS_VERSION))
+      ),
       div(class = "ksl-appbar-meta",
         uiOutput("cache_badge", inline = TRUE),
         actionButton("refresh", "Refresh (Slurm)", class = "btn btn-sm"),
@@ -167,6 +174,7 @@ server <- function(input, output, session) {
     if (isTRUE(authenticated())) return(NULL)
     div(class = "ksl-login-overlay",
       div(class = "ksl-login-card",
+        tags$img(src = "brand/logos/svg/cops-logo-stacked.svg", class = "ksl-login-logo", alt = "COPS"),
         div(class = "ksl-login-title", HTML(sprintf("COPS <span>v%s</span>", COPS_VERSION))),
         div(class = "ksl-login-sub", "Cluster Operations Platform & Services"),
         div(class = "ksl-login-form",
