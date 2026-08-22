@@ -135,6 +135,7 @@ KSL_SLURM_DEFAULTS <- c(
   IDLE = "#2FB344",
   MIXED = "#12B8A6",
   "MIXED-" = "#748FFC",
+  PLANNED = "#748FFC",
   ALLOCATED = "#4DABF7",
   DRAIN = "#FFD43B",
   DRAINING = "#FF922B",
@@ -163,9 +164,9 @@ ksl_slurm_lookup <- function(label) {
   if (grepl("DRAINING", upper)) return("DRAINING")
   if (grepl("DRAINED", upper)) return("DRAINED")
   if (grepl("DRAIN", upper)) return("DRAIN")
-  if (grepl("PLANNED", upper)) return("MIXED-")
+  if (grepl("PLANNED", upper)) return("PLANNED")
   if (grepl("RESERVED", upper)) return("RESERVED")
-  if (grepl("^MIXED-", upper)) return("MIXED-")
+  if (grepl("^MIXED-", upper)) return("PLANNED")
   base <- toupper(gsub("[+*].*$", "", label))
   if (nzchar(base) && base %in% names(KSL_SLURM_COLOURS)) return(base)
   flag <- toupper(gsub("[+*].*$", "", gsub("^[^+]*\\+", "", label)))
@@ -180,7 +181,8 @@ ksl_slurm_color <- function(label) {
 
 #' 3-letter abbreviations for the rack/state pills so long labels fit in slots.
 KSL_SLURM_ABBREVIATIONS <- c(
-  IDLE = "IDL", MIXED = "MIX", "MIXED-" = "MIX", ALLOCATED = "ALC",
+  IDLE = "IDL", MIXED = "MXD", "MIXED-" = "PLN", PLANNED = "PLN",
+  ALLOCATED = "ALC",
   DRAIN = "DRN", DRAINING = "DRG", DRAINED = "DRD",
   DOWN = "DWN", FAIL = "FAL", FAILING = "FLG",
   RESERVED = "RSV", COMPLETING = "COM", UNKNOWN = "UNK",
