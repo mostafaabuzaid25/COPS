@@ -102,8 +102,8 @@ ksl_type_color <- function(node_type) {
 ksl_darken_colour <- function(col, factor = 0.7) {
   rgb <- tryCatch(col2rgb(col, alpha = FALSE), error = function(e) NULL)
   if (is.null(rgb)) return(col)
-  rgb <- pmin(255, pmax(0, as.integer(rgb * factor)))
-  grDevices::rgb(rgb[1, 1], rgb[2, 1], rgb[3, 1], maxColorValue = 255)
+  rgb <- as.integer(pmin(255, pmax(0, rgb * factor)))
+  grDevices::rgb(rgb[1], rgb[2], rgb[3], maxColorValue = 255)
 }
 
 # --- colour scales ----------------------------------------------------------
