@@ -72,8 +72,7 @@ ksl_main_app_ui <- function() {
     div(class = "ksl-appbar",
       div(class = "ksl-appbar-title",
         tags$img(src = "brand/logos/svg/cops-mark-light.svg", class = "ksl-appbar-logo", alt = "COPS"),
-        span("COPS"),
-        HTML(sprintf("<span>v%s</span>", COPS_VERSION))
+        span("COPS")
       ),
       div(class = "ksl-appbar-meta",
         uiOutput("cache_badge", inline = TRUE),
@@ -201,7 +200,7 @@ server <- function(input, output, session) {
       ),
       div(class = "ksl-login-card",
         tags$img(src = "brand/logos/svg/cops-mark-light.svg", class = "ksl-login-logo", alt = "COPS"),
-        div(class = "ksl-login-title", HTML(sprintf("COPS <span>v%s</span>", COPS_VERSION))),
+        div(class = "ksl-login-title", "COPS"),
         div(class = "ksl-login-sub", "Cluster Operations Platform & Services"),
         div(class = "ksl-login-form",
           passwordInput("ksl_login_password", "Password", placeholder = "Enter password"),
