@@ -174,6 +174,30 @@ server <- function(input, output, session) {
   output$login_page <- renderUI({
     if (isTRUE(authenticated())) return(NULL)
     div(class = "ksl-login-overlay",
+      div(
+        id = "ksl_login_boot",
+        class = "ksl-login-boot",
+        div(
+          class = "ksl-login-brand-mark",
+          div(class = "ksl-login-rack-rail"),
+          div(
+            class = "ksl-login-server ksl-login-server-red",
+            div(class = "ksl-login-server-fill"),
+            span(class = "ksl-login-slot"),
+            span(class = "ksl-login-led")
+          ),
+          div(
+            class = "ksl-login-server ksl-login-server-blue",
+            div(class = "ksl-login-server-fill"),
+            span(class = "ksl-login-slot"),
+            span(class = "ksl-login-led")
+          )
+        ),
+        div(class = "ksl-login-boot-title", "COPS"),
+        div(class = "ksl-login-boot-sub", "Cluster Operations Platform & Services"),
+        div(id = "ksl_login_boot_status", class = "ksl-login-boot-status",
+            "Preparing secure login · 10s")
+      ),
       div(class = "ksl-login-card",
         tags$img(src = "brand/logos/svg/cops-mark-light.svg", class = "ksl-login-logo", alt = "COPS"),
         div(class = "ksl-login-title", HTML(sprintf("COPS <span>v%s</span>", COPS_VERSION))),
@@ -190,7 +214,43 @@ server <- function(input, output, session) {
           ")),
           uiOutput("ksl_login_error")
         )
-      )
+      ),
+      tags$script(HTML("
+        (function() {
+          var overlay = document.querySelector('.ksl-login-overlay');
+          if (!overlay || overlay.dataset.bootInitialized === '1') return;
+          overlay.dataset.bootInitialized = '1';
+
+          var boot = document.getElementById('ksl_login_boot');
+          var card = overlay.querySelector('.ksl-login-card');
+          var status = document.getElementById('ksl_login_boot_status');
+          var seconds = 10;
+
+          if (!boot || !card) return;
+          card.classList.add('ksl-login-card-delayed');
+
+          var timer = window.setInterval(function() {
+            seconds -= 1;
+            if (seconds > 0) {
+              if (status) status.textContent =
+                'Preparing secure login · ' + seconds + 's';
+              return;
+            }
+
+            window.clearInterval(timer);
+            if (status) status.textContent = 'Secure login ready';
+            boot.classList.add('ksl-login-boot-done');
+            card.classList.remove('ksl-login-card-delayed');
+            card.classList.add('ksl-login-card-ready');
+
+            window.setTimeout(function() {
+              boot.setAttribute('aria-hidden', 'true');
+              var pwd = document.getElementById('ksl_login_password');
+              if (pwd) pwd.focus();
+            }, 320);
+          }, 1000);
+        })();
+      "))
     )
   })
 
