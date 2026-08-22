@@ -71,7 +71,7 @@ ksl_main_app_ui <- function() {
   tagList(
     div(class = "ksl-appbar",
       div(class = "ksl-appbar-title",
-        tags$img(src = "brand/logos/svg/cops-logo-horizontal.svg", class = "ksl-appbar-logo", alt = "COPS"),
+        tags$img(src = "brand/logos/svg/cops-mark-light.svg", class = "ksl-appbar-logo", alt = "COPS"),
         HTML(sprintf("<span>v%s</span>", COPS_VERSION))
       ),
       div(class = "ksl-appbar-meta",
