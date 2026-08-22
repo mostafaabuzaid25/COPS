@@ -98,6 +98,8 @@ ksl_main_app_ui <- function() {
           div(class = "ksl-page-size",
               numericInput("rack_page_size", "Per page", value = 7,
                            min = 1, max = 7, step = 1, width = "56px")),
+          div(class = "ksl-one-row",
+              checkboxInput("rack_one_row", "1 row", value = TRUE)),
           actionButton("rack_add_btn", "Add Rack",
                        icon = icon("plus"), class = "btn btn-sm btn-success"),
           actionButton("rack_remove_btn", "Remove Rack",
@@ -292,6 +294,7 @@ server <- function(input, output, session) {
   rack_mode <- reactiveVal("slurm")
   rack_page <- reactiveVal(1)
   rack_page_size <- reactiveVal(7)
+  rack_one_row <- reactiveVal(TRUE)
 
   # --- Cache-first polling -------------------------------------------------
   # The full-cluster snapshot takes ~23s on hpcmaster1.  A background script
@@ -495,6 +498,14 @@ server <- function(input, output, session) {
     if (ps > 7) ps <- 7
     if (ps != rack_page_size()) {
       rack_page_size(ps)
+      rack_page(1)
+    }
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$rack_one_row, {
+    v <- isTRUE(input$rack_one_row)
+    if (v != rack_one_row()) {
+      rack_one_row(v)
       rack_page(1)
     }
   }, ignoreInit = TRUE)
@@ -782,12 +793,18 @@ server <- function(input, output, session) {
     } else NULL
 
     per_page <- rack_page_size()
-    cols <- max(1L, min(4L, as.integer(ceiling(per_page / 2))))
+    one_row <- isTRUE(rack_one_row())
+    if (one_row) {
+      wrap_class <- "ksl-rack-view-wrap ksl-rack-view-nowrap"
+      grid_style <- sprintf("grid-template-columns: repeat(%d, minmax(240px, 1fr));", per_page)
+    } else {
+      cols <- max(1L, min(4L, as.integer(ceiling(per_page / 2))))
+      wrap_class <- "ksl-rack-view-wrap"
+      grid_style <- sprintf("grid-template-columns: repeat(%d, 1fr);", cols)
+    }
 
-    div(class = "ksl-rack-view-wrap",
-      div(class = "ksl-rack-grid",
-          style = sprintf("grid-template-columns: repeat(%d, 1fr);", cols),
-          rack_divs),
+    div(class = wrap_class,
+      div(class = "ksl-rack-grid", style = grid_style, rack_divs),
       div(class = "ksl-rack-legend-overlay",
         div(class = "ksl-rack-legend-block",
           div(class = "ksl-rack-legend-heading", "Type"),
@@ -3710,6 +3727,31 @@ server <- function(input, output, session) {
       tryCatch(jsonlite::fromJSON(path, simplifyVector = FALSE), error = function(e) NULL)
     })
 
+  # Poll source-level collection states (slurm/ipmi/ssh) to show preloader
+  # during manual refresh as well as the Config fetch workflow.
+  state_dir <- file.path(Sys.getenv("KSL_COLLECTION_DIR", "/etc/ksl-hpc-ops/collection"), "state")
+  source_states <- reactivePoll(500, session,
+    checkFunc = function() {
+      if (!dir.exists(state_dir)) return(0)
+      files <- list.files(state_dir, pattern = "\\.json$", full.names = TRUE)
+      if (length(files) == 0) return(0)
+      max(as.integer(file.info(files)$mtime), na.rm = TRUE)
+    },
+    valueFunc = function() {
+      if (!dir.exists(state_dir)) return(list())
+      ksl_read_source_states()
+    })
+
+  ksl_source_collecting <- function(states) {
+    if (is.null(states) || length(states) == 0) return(FALSE)
+    for (nm in names(states)) {
+      st <- states[[nm]]
+      if (is.null(st$state)) next
+      if (identical(as.character(st$state), "running")) return(TRUE)
+    }
+    FALSE
+  }
+
   ksl_fetch_progress_ui <- function(fp) {
     if (is.null(fp)) return(NULL)
 
@@ -3834,6 +3876,7 @@ server <- function(input, output, session) {
     if (!isTRUE(authenticated())) return(FALSE)
     if (is.null(raw_snapshot())) return(TRUE)
     if (is_collecting(fetch_progress())) return(TRUE)
+    if (ksl_source_collecting(source_states())) return(TRUE)
     FALSE
   })
 
@@ -3841,14 +3884,13 @@ server <- function(input, output, session) {
     if (!isTRUE(loading())) return(NULL)
 
     fp <- fetch_progress()
+    states <- source_states()
     is_init <- is.null(raw_snapshot())
-    status <- "Loading racks..."
-    sub <- ""
+    status <- "Loading..."
     pct <- 0
 
     if (isTRUE(is_init)) {
       status <- "Initializing COPS"
-      sub <- "Loading the first cluster snapshot"
     } else if (is_collecting(fp)) {
       phase <- ksl_or_dash(if (!is.null(fp$phase)) as.character(fp$phase) else "")
       total <- if (!is.null(fp$total) && length(fp$total) > 0) as.integer(fp$total[1]) else 1
@@ -3857,10 +3899,19 @@ server <- function(input, output, session) {
       if (finished < 0) finished <- 0
       pct <- min(100, finished / total * 100)
       status <- if (nzchar(phase)) paste("Collecting —", phase) else "Collecting telemetry"
-      sub <- sprintf("%d / %d nodes processed (%.0f%%)", finished, total, pct)
+    } else if (ksl_source_collecting(states)) {
+      running <- Filter(function(s) isTRUE(s$state == "running"), states)
+      names <- names(running)
+      if (length(names) > 0) {
+        status <- paste("Collecting", paste(toupper(names), collapse = " + "))
+        current <- sum(vapply(running, function(s) as.integer(s$current), integer(1)), na.rm = TRUE)
+        total <- sum(vapply(running, function(s) as.integer(s$total), integer(1)), na.rm = TRUE)
+        if (total > 0) pct <- min(100, current / total * 100)
+      } else {
+        status <- "Collecting telemetry"
+      }
     } else {
       status <- "Preparing rack view"
-      sub <- "Rendering clusters"
     }
 
     div(class = "ksl-loading-overlay",
@@ -3877,7 +3928,6 @@ server <- function(input, output, session) {
                     span(class = "ksl-login-led"))),
             div(class = "ksl-loading-boot-title", "COPS"),
             div(class = "ksl-loading-boot-status", status),
-            if (nzchar(sub)) div(class = "ksl-loading-boot-sub", sub) else NULL,
             if (pct > 0)
               div(class = "ksl-loading-bar",
                   div(class = "ksl-loading-bar-inner",
