@@ -332,6 +332,7 @@ server <- function(input, output, session) {
   # the first render is instant if a cache exists from a previous session.
   raw_snapshot <- reactiveVal(ksl_cache_read())
   cache_mtime <- reactiveVal(NULL)
+  refresh_in_progress <- reactiveVal(FALSE)
   layout_trigger <- reactiveVal(0)
   info <- ksl_cache_info()
   if (!is.null(info)) cache_mtime(info$mtime)
@@ -365,6 +366,7 @@ server <- function(input, output, session) {
       raw_snapshot(data)
       cache_mtime(info$mtime)
       snapshot_hash(new_hash)
+      if (isTRUE(refresh_in_progress())) refresh_in_progress(FALSE)
     }
   })
 
@@ -381,12 +383,14 @@ server <- function(input, output, session) {
   # Manual fast refresh: Slurm only (seconds)
   observeEvent(input$refresh, {
     if (!ksl_guard(authenticated, session_role, "operator", session)) return()
+    refresh_in_progress(TRUE)
     ksl_cache_refresh_now("fast")
   }, ignoreInit = TRUE)
 
   # Manual full refresh: IPMI + SSH + Slurm (minutes)
   observeEvent(input$refresh_full, {
     if (!ksl_guard(authenticated, session_role, "admin", session)) return()
+    refresh_in_progress(TRUE)
     ksl_cache_refresh_now("full")
   }, ignoreInit = TRUE)
 
@@ -426,8 +430,12 @@ server <- function(input, output, session) {
   # --- app bar / alerts ----------------------------------------------------
 
   output$cache_badge <- renderUI({
+    refreshing <- refresh_in_progress()
     mtime <- cache_mtime()
     if (is.null(mtime)) return(NULL)
+    if (isTRUE(refreshing)) {
+      return(span(class = "ksl-refresh-preloader", span(class = "ksl-spinner")))
+    }
     age <- round(as.numeric(difftime(Sys.time(), mtime, units = "secs")))
     if (age < 20) {
       span(class = "ksl-refresh-badge", "LIVE")
