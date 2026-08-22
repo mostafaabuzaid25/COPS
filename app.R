@@ -97,8 +97,8 @@ ksl_main_app_ui <- function() {
           actionButton("rack_next", ">", class = "btn btn-sm"),
           div(class = "ksl-page-size",
               selectInput("rack_page_size", "Per page",
-                          choices = setNames(as.character(1:11), 1:11),
-                          selected = "7", width = "62px", selectize = FALSE)),
+                          choices = setNames(as.character(1:12), 1:12),
+                          selected = "12", width = "62px", selectize = FALSE)),
           actionButton("rack_rows", "1 row", class = "btn btn-sm ksl-row-toggle"),
           actionButton("rack_add_btn", "Add Rack",
                        icon = icon("plus"), class = "btn btn-sm btn-success"),
@@ -317,7 +317,7 @@ server <- function(input, output, session) {
 
   rack_mode <- reactiveVal("slurm")
   rack_page <- reactiveVal(1)
-  rack_page_size <- reactiveVal(7)
+  rack_page_size <- reactiveVal(12)
   rack_one_row <- reactiveVal(TRUE)
 
   # --- Cache-first polling -------------------------------------------------
@@ -519,7 +519,7 @@ server <- function(input, output, session) {
   observeEvent(input$rack_page_size, {
     ps <- as.integer(input$rack_page_size)
     if (is.na(ps) || ps < 1) ps <- 1
-    if (ps > 11) ps <- 11
+    if (ps > 12) ps <- 12
     if (ps != rack_page_size()) {
       rack_page_size(ps)
       rack_page(1)
@@ -822,11 +822,11 @@ server <- function(input, output, session) {
     one_row <- isTRUE(rack_one_row())
     if (one_row) {
       wrap_class <- "ksl-rack-view-wrap ksl-rack-view-nowrap"
-      grid_style <- sprintf("grid-template-columns: repeat(%d, minmax(240px, 1fr));", per_page)
+      grid_style <- sprintf("grid-template-columns: repeat(%d, minmax(200px, 1fr));", per_page)
     } else {
       cols <- max(1L, as.integer(ceiling(per_page / 2)))
       wrap_class <- "ksl-rack-view-wrap"
-      grid_style <- sprintf("grid-template-columns: repeat(%d, minmax(220px, 1fr));", cols)
+      grid_style <- sprintf("grid-template-columns: repeat(%d, minmax(200px, 1fr));", cols)
     }
 
     div(class = wrap_class,
