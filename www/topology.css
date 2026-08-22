@@ -117,7 +117,7 @@
 }
 
 .ksl-topology-header {
-  padding: 10px 16px;
+  padding: 6px 16px;
   border-bottom: 1px solid #30363d;
   background: #161b22;
 }
@@ -139,7 +139,7 @@
   min-height: 0;
   width: 100%;
   overflow: hidden;
-  padding: 12px;
+  padding: 0;
   box-sizing: border-box;
 }
 
