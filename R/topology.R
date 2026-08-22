@@ -663,7 +663,9 @@ ksl_nic_card <- function(x, y, w, h, idx, nic) {
   gateway <- ksl_or_empty(nic$gateway, "")
   mac <- ksl_or_empty(nic$mac)
   speed <- ksl_or_num(nic$speed, NA_real_)
-  speed_str <- if (is.finite(speed)) paste0(speed, " Mb/s") else toupper(state)
+  speed_str <- if (is.finite(speed)) {
+    if (speed >= 1000) paste0(speed / 1000, " Gb/s") else paste0(speed, " Mb/s")
+  } else toupper(state)
   header_h <- 18
   header_y <- y + header_h / 2
   stroke_col <- if (is_up) "#3fb950" else "#30363d"
@@ -732,7 +734,16 @@ ksl_nic_tooltip <- function(n) {
   if (nzchar(ksl_or_empty(n$gateway, ""))) parts <- c(parts, paste0("Gateway: ", n$gateway))
   if (nzchar(ksl_or_empty(n$link_state, ksl_or_empty(n$state, ""))))
     parts <- c(parts, paste0("State: ", ksl_or_empty(n$link_state, n$state)))
-  if (is.finite(ksl_or_num(n$speed, NA))) parts <- c(parts, paste0("Speed: ", n$speed, " Mb/s"))
+  speed <- ksl_or_num(n$speed, NA_real_)
+  if (is.finite(speed)) {
+    speed_txt <- if (speed >= 1000) paste0(speed / 1000, " Gb/s") else paste0(speed, " Mb/s")
+    parts <- c(parts, paste0("Speed: ", speed_txt))
+  }
+  if (nzchar(ksl_or_empty(n$duplex))) parts <- c(parts, paste0("Duplex: ", n$duplex))
+  if (isTRUE(n$link_detected)) parts <- c(parts, "Link: detected")
+  if (nzchar(ksl_or_empty(n$driver))) parts <- c(parts, paste0("Driver: ", n$driver))
+  if (nzchar(ksl_or_empty(n$bus_info))) parts <- c(parts, paste0("Bus: ", n$bus_info))
+  if (nzchar(ksl_or_empty(n$firmware_version))) parts <- c(parts, paste0("FW: ", n$firmware_version))
   paste(parts, collapse = " | ")
 }
 

@@ -1236,6 +1236,7 @@ KSL_SSH_PROBE <- paste(
   'printf "___NET_LINK___\\n"; command -v ip >/dev/null 2>&1 && ip -brief link 2>/dev/null | grep -v "^lo[[:space:]]" || true;',
   'printf "___NET_IP___\\n"; command -v ip >/dev/null 2>&1 && { ip -j address 2>/dev/null || ip -brief address 2>/dev/null; } || true;',
   'printf "___NET_ROUTE___\\n"; command -v ip >/dev/null 2>&1 && { ip -j route 2>/dev/null || ip route 2>/dev/null; } || true;',
+  'printf "___NET_ETHTOOL___\\n"; if command -v ethtool >/dev/null 2>&1; then for i in $(ls /sys/class/net 2>/dev/null | grep -v "^lo$"); do printf "=== %s ===\\n" "$i"; ethtool -i "$i" 2>/dev/null; printf "---\\n"; ethtool "$i" 2>/dev/null; done; fi;',
   'printf "__KSL_DETAIL__\\n"; for f in sys_vendor product_name product_serial bios_version board_name board_serial; do printf "%s=" "$f"; cat /sys/class/dmi/id/$f 2>/dev/null; done',
   'printf "kernel="; uname -r 2>/dev/null',
   'printf "SERVICES\\n"; command -v systemctl >/dev/null 2>&1 && systemctl --failed --no-legend --plain 2>/dev/null | head -20',
@@ -1750,6 +1751,64 @@ ksl_parse_net_route <- function(txt) {
   out
 }
 
+# Parse `ethtool -i` and `ethtool` output for each interface.
+ksl_parse_net_ethtool <- function(txt) {
+  out <- list()
+  if (!nzchar(txt)) return(out)
+  pat <- "(?m)^===\\s+(.+?)\\s+===[\\r\\n]+([\\s\\S]*?)(?=(?:^===\\s+.+?\\s+===)|\\Z)"
+  m <- regmatches(txt, gregexpr(pat, txt, perl = TRUE))[[1]]
+  if (length(m) == 0) return(out)
+  for (block in m) {
+    nm <- trimws(regmatches(block, regexec("^===\\s+(.+?)\\s+===", block, perl = TRUE))[[1]][2])
+    if (!nzchar(nm) || identical(nm, "lo")) next
+    body <- trimws(gsub("^===\\s+.+?\\s+===[\\r\\n]+", "", block, perl = TRUE))
+    # The first part is ethtool -i output; the rest is ethtool output,
+    # separated by a line of three dashes.
+    parts <- strsplit(body, "(?m)^---\\s*$", perl = TRUE)[[1]]
+    info <- list(name = nm, speed = NA_real_, duplex = "",
+                 link_detected = NA, driver = "", firmware_version = "",
+                 bus_info = "", model = "", vendor = "")
+    if (length(parts) > 0) {
+      for (l in trimws(strsplit(parts[1], "\n")[[1]])) {
+        m1 <- regmatches(l, regexec("^([A-Za-z0-9_\\-]+):\\s*(.*)$", l))[[1]]
+        if (length(m1) == 3) {
+          key <- tolower(trimws(m1[2]))
+          val <- trimws(m1[3])
+          if (identical(key, "driver")) info$driver <- val
+          else if (identical(key, "firmware-version")) info$firmware_version <- val
+          else if (identical(key, "bus-info")) info$bus_info <- val
+          else if (identical(key, "version")) info$driver_version <- val
+        }
+      }
+    }
+    if (length(parts) > 1) {
+      for (l in trimws(strsplit(parts[2], "\n")[[1]])) {
+        m2 <- regmatches(l, regexec("^(\\S[^:]+):\\s*(.*)$", l))[[1]]
+        if (length(m2) == 3) {
+          key <- tolower(trimws(m2[2]))
+          val <- trimws(m2[3])
+          if (identical(key, "speed")) {
+            mb <- regmatches(val, regexec("([0-9]+)\\s*([GM])b/s", val, ignore.case = TRUE))[[1]]
+            if (length(mb) == 3) {
+              n <- as.numeric(mb[2])
+              mult <- if (tolower(mb[3]) == "g") 1000 else 1
+              info$speed <- n * mult
+            }
+          } else if (identical(key, "duplex")) {
+            info$duplex <- val
+          } else if (identical(key, "link detected")) {
+            info$link_detected <- identical(tolower(val), "yes")
+          } else if (identical(key, "supported ports")) {
+            # bus-info from ethtool -i is enough; keep this for future use
+          }
+        }
+      }
+    }
+    out[[nm]] <- info
+  }
+  out
+}
+
 ksl_parse_ssh_inventory <- function(txt) {
   if (is.null(txt) || !nzchar(as.character(txt)[1])) {
     return(list(system = list(), processors = list(), memory = list(),
@@ -1759,7 +1818,7 @@ ksl_parse_ssh_inventory <- function(txt) {
   next_markers <- c("___LSCPU___", "___DMIDECODE_CPU___", "___DMIDECODE_MEM___",
                     "___DMIDECODE_SYSTEM___", "___LSPCI___", "___LSBLK___",
                     "___NET_ADDR___", "___NET_LINK___", "___NET_IP___",
-                    "___NET_ROUTE___")
+                    "___NET_ROUTE___", "___NET_ETHTOOL___")
 
   lscpu <- ksl_inv_sub(txt, "___LSCPU___", next_markers[next_markers != "___LSCPU___"])
   dmi_cpu <- ksl_inv_sub(txt, "___DMIDECODE_CPU___", next_markers[next_markers != "___DMIDECODE_CPU___"])
@@ -1770,7 +1829,8 @@ ksl_parse_ssh_inventory <- function(txt) {
   net_addr <- ksl_inv_sub(txt, "___NET_ADDR___", "___NET_LINK___")
   net_link <- ksl_inv_sub(txt, "___NET_LINK___", "___NET_IP___")
   net_ip <- ksl_inv_sub(txt, "___NET_IP___", "___NET_ROUTE___")
-  net_route <- ksl_inv_sub(txt, "___NET_ROUTE___", "$")
+  net_route <- ksl_inv_sub(txt, "___NET_ROUTE___", "___NET_ETHTOOL___")
+  net_ethtool <- ksl_inv_sub(txt, "___NET_ETHTOOL___", "$")
 
   # --- system (DMI types 0-3) ---
   system <- list()
@@ -1965,6 +2025,7 @@ ksl_parse_ssh_inventory <- function(txt) {
 
   ip_info <- ksl_parse_net_ip(net_ip)
   route_info <- ksl_parse_net_route(net_route)
+  ethtool_info <- ksl_parse_net_ethtool(net_ethtool)
 
   for (i in seq_along(nics)) {
     nm <- nics[[i]]$name
@@ -1975,6 +2036,18 @@ ksl_parse_ssh_inventory <- function(txt) {
       if (length(info$ipv4) > 0) nics[[i]]$ipv4 <- info$ipv4
       if (length(info$ipv6) > 0) nics[[i]]$ipv6 <- info$ipv6
       nics[[i]]$mtu <- info$mtu
+    }
+    et <- ethtool_info[[nm]]
+    if (!is.null(et)) {
+      if (is.finite(et$speed) && !is.finite(nics[[i]]$speed)) nics[[i]]$speed <- et$speed
+      if (nzchar(et$driver)) nics[[i]]$driver <- et$driver
+      if (nzchar(et$bus_info)) nics[[i]]$bus_info <- et$bus_info
+      if (nzchar(et$model)) nics[[i]]$model <- et$model
+      if (nzchar(et$vendor)) nics[[i]]$vendor <- et$vendor
+      if (nzchar(et$duplex)) nics[[i]]$duplex <- et$duplex
+      if (!is.na(et$link_detected)) nics[[i]]$link_detected <- et$link_detected
+      if (nzchar(et$firmware_version)) nics[[i]]$firmware_version <- et$firmware_version
+      if (nzchar(info$state) && tolower(info$state) == "up") nics[[i]]$link_detected <- TRUE
     }
     nics[[i]]$is_uplink <- identical(route_info$default_dev, nm)
     nics[[i]]$gateway <- if (nics[[i]]$is_uplink) route_info$default_gateway else ""
