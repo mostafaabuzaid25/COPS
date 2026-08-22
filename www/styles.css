@@ -140,6 +140,19 @@ body {
 
 .ksl-modebar { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 
+.ksl-toolbar .ksl-page-size .form-group {
+  display: flex; align-items: center; gap: 6px;
+  margin-bottom: 0;
+}
+.ksl-toolbar .ksl-page-size .control-label {
+  font-size: 10px; color: var(--ksl-text-mute); margin: 0;
+}
+.ksl-toolbar .ksl-page-size .form-control {
+  background: var(--ksl-bg-3); color: var(--ksl-text);
+  border: 1px solid var(--ksl-border); border-radius: 2px;
+  padding: 2px 4px; height: 26px; font-size: 12px;
+}
+
 /* --- rack nav ----------------------------------------------------------- */
 
 .ksl-rack-nav { display: flex; align-items: center; gap: 8px; }
@@ -184,20 +197,20 @@ body {
 .ksl-rack-grid .ksl-slot-kind { font-size: 9px; }
 .ksl-rack-grid .ksl-ru-label { font-size: 9px; flex: 0 0 24px; line-height: var(--ksl-unit-px); }
 
-/* Responsive: keep 8 racks per page, but adjust columns to fit width. */
+/* Responsive: adjust columns on smaller screens, !important to override per-page inline style. */
 @media (max-width: 1600px) {
-  .ksl-rack-grid { grid-template-columns: repeat(4, 1fr); }
+  .ksl-rack-grid { grid-template-columns: repeat(4, 1fr) !important; }
 }
 @media (max-width: 1200px) {
-  .ksl-rack-grid { grid-template-columns: repeat(2, 1fr); }
+  .ksl-rack-grid { grid-template-columns: repeat(2, 1fr) !important; }
 }
 @media (max-width: 900px) {
   :root { --ksl-rack-min-width: 200px; }
-  .ksl-rack-grid { grid-template-columns: repeat(2, 1fr); }
+  .ksl-rack-grid { grid-template-columns: repeat(2, 1fr) !important; }
 }
 @media (max-width: 600px) {
   :root { --ksl-rack-min-width: 280px; }
-  .ksl-rack-grid { grid-template-columns: 1fr; }
+  .ksl-rack-grid { grid-template-columns: 1fr !important; }
   .ksl-toolbar { flex-direction: column; align-items: flex-start; }
   .ksl-toolbar-right { margin-left: 0; }
 }
