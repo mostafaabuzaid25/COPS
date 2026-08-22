@@ -3727,31 +3727,6 @@ server <- function(input, output, session) {
       tryCatch(jsonlite::fromJSON(path, simplifyVector = FALSE), error = function(e) NULL)
     })
 
-  # Poll source-level collection states (slurm/ipmi/ssh) to show preloader
-  # during manual refresh as well as the Config fetch workflow.
-  state_dir <- file.path(Sys.getenv("KSL_COLLECTION_DIR", "/etc/ksl-hpc-ops/collection"), "state")
-  source_states <- reactivePoll(500, session,
-    checkFunc = function() {
-      if (!dir.exists(state_dir)) return(0)
-      files <- list.files(state_dir, pattern = "\\.json$", full.names = TRUE)
-      if (length(files) == 0) return(0)
-      max(as.integer(file.info(files)$mtime), na.rm = TRUE)
-    },
-    valueFunc = function() {
-      if (!dir.exists(state_dir)) return(list())
-      ksl_read_source_states()
-    })
-
-  ksl_source_collecting <- function(states) {
-    if (is.null(states) || length(states) == 0) return(FALSE)
-    for (nm in names(states)) {
-      st <- states[[nm]]
-      if (is.null(st$state)) next
-      if (identical(as.character(st$state), "running")) return(TRUE)
-    }
-    FALSE
-  }
-
   ksl_fetch_progress_ui <- function(fp) {
     if (is.null(fp)) return(NULL)
 
@@ -3867,52 +3842,13 @@ server <- function(input, output, session) {
   })
 
   # --- Full-screen loading overlay for initial load and refresh -------------
-  is_collecting <- function(fp) {
-    if (is.null(fp) || !is.list(fp)) return(FALSE)
-    !identical(fp$state, "done") && !identical(fp$state, "failed")
-  }
-
   loading <- reactive({
     if (!isTRUE(authenticated())) return(FALSE)
-    if (is.null(raw_snapshot())) return(TRUE)
-    if (is_collecting(fetch_progress())) return(TRUE)
-    if (ksl_source_collecting(source_states())) return(TRUE)
-    FALSE
+    is.null(raw_snapshot())
   })
 
   output$loading_overlay <- renderUI({
     if (!isTRUE(loading())) return(NULL)
-
-    fp <- fetch_progress()
-    states <- source_states()
-    is_init <- is.null(raw_snapshot())
-    status <- "Loading..."
-    pct <- 0
-
-    if (isTRUE(is_init)) {
-      status <- "Initializing COPS"
-    } else if (is_collecting(fp)) {
-      phase <- ksl_or_dash(if (!is.null(fp$phase)) as.character(fp$phase) else "")
-      total <- if (!is.null(fp$total) && length(fp$total) > 0) as.integer(fp$total[1]) else 1
-      finished <- if (!is.null(fp$finished) && length(fp$finished) > 0) as.integer(fp$finished[1]) else 0
-      if (total < 1) total <- 1
-      if (finished < 0) finished <- 0
-      pct <- min(100, finished / total * 100)
-      status <- if (nzchar(phase)) paste("Collecting —", phase) else "Collecting telemetry"
-    } else if (ksl_source_collecting(states)) {
-      running <- Filter(function(s) isTRUE(s$state == "running"), states)
-      names <- names(running)
-      if (length(names) > 0) {
-        status <- paste("Collecting", paste(toupper(names), collapse = " + "))
-        current <- sum(vapply(running, function(s) as.integer(s$current), integer(1)), na.rm = TRUE)
-        total <- sum(vapply(running, function(s) as.integer(s$total), integer(1)), na.rm = TRUE)
-        if (total > 0) pct <- min(100, current / total * 100)
-      } else {
-        status <- "Collecting telemetry"
-      }
-    } else {
-      status <- "Preparing rack view"
-    }
 
     div(class = "ksl-loading-overlay",
         div(class = "ksl-loading-boot",
@@ -3927,12 +3863,7 @@ server <- function(input, output, session) {
                     span(class = "ksl-login-slot"),
                     span(class = "ksl-login-led"))),
             div(class = "ksl-loading-boot-title", "COPS"),
-            div(class = "ksl-loading-boot-status", status),
-            if (pct > 0)
-              div(class = "ksl-loading-bar",
-                  div(class = "ksl-loading-bar-inner",
-                      style = sprintf("width:%.0f%%;", pct)))
-            else NULL))
+            div(class = "ksl-loading-boot-status", "Loading COPS...")))
   })
 
   # Page size selector
