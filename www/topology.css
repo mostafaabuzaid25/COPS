@@ -331,3 +331,16 @@
   min-width: 22px;
   transition: width 0.3s ease;
 }
+
+/* ---------------------------------------------------------------------------
+ * Uplink NIC animation (non-color-only signal)
+ * --------------------------------------------------------------------------- */
+
+.ksl-topo-nic-uplink .ksl-topology-chassis {
+  animation: ksl-uplink-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes ksl-uplink-pulse {
+  0%, 100% { stroke: #3fb950; stroke-opacity: 1; filter: drop-shadow(0 0 2px #3fb950); }
+  50% { stroke: #9be9a8; stroke-opacity: 0.6; filter: drop-shadow(0 0 6px #3fb950); }
+}

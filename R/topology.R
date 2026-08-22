@@ -314,19 +314,25 @@ ksl_cpu_block <- function(x, y, w, h, idx, temp, util_pct, model, cores) {
   util_color <- ksl_cpu_util_color(util_pct)
   temp_str <- if (is.finite(temp)) paste0(round(temp), "°C") else "--"
   util_str <- if (is.finite(util_pct)) paste0(round(util_pct), "%") else "--"
-  model_str <- ksl_topology_or(model, "CPU")
+  model_str <- ksl_topology_or(model, "")
+  header_h <- 22
+  header_y <- y + header_h / 2
 
   children <- list(
     ksl_rect(x, y, w, h, rx = 6, fill = "#21262d", stroke = color,
              stroke_width = 2, class = "ksl-topology-chassis"),
-    ksl_text(x + 8, y + 13, util_str, size = "9px", fill = util_color,
+    ksl_rect(x + 2, y + 2, w - 4, header_h - 4, rx = 3, fill = "#0d1117",
+             stroke = "none"),
+    ksl_text(x + 8, header_y, util_str, size = "9px", fill = util_color,
              anchor = "start", weight = "bold"),
-    ksl_text(x + w - 8, y + 13, temp_str, size = "9px", fill = color,
+    ksl_text(x + w - 8, header_y, temp_str, size = "9px", fill = color,
              anchor = "end"),
-    ksl_text(x + w / 2, y + 13, paste0("CPU", idx), size = "11px",
+    ksl_text(x + w / 2, header_y, paste0("CPU", idx), size = "11px",
              fill = "#c9d1d9", weight = "bold"),
-    ksl_text(x + w / 2, y + 26, model_str, size = "8px", fill = "#8b949e"),
-    ksl_cpu_core_grid(x + 6, y + 32, w - 12, h - 38, cores, util_pct, temp)
+    if (nzchar(model_str)) ksl_text(x + w / 2, y + header_h + 9, model_str,
+                                    size = "8px", fill = "#8b949e") else NULL,
+    ksl_cpu_core_grid(x + 6, y + header_h + 12, w - 12, h - header_h - 18,
+                      cores, util_pct, temp)
   )
   do.call(shiny::tags$g, c(list(class = "ksl-topo-zone"), children))
 }
@@ -368,15 +374,25 @@ ksl_gpu_block <- function(x, y, w, h, idx, temp, fans = 3) {
   color <- ksl_temp_color(temp)
   val <- if (is.finite(temp)) round(temp) else NA
   val_str <- if (is.finite(val)) paste0(val, "°C") else "--"
+  header_h <- 18
+  header_y <- y + header_h / 2
   ix <- x + w / 2
   children <- list(
     ksl_rect(x, y, w, h, rx = 6, fill = "#21262d", stroke = color,
-             stroke_width = 1.5, class = "ksl-topology-chassis")
+             stroke_width = 1.5, class = "ksl-topology-chassis"),
+    ksl_rect(x + 2, y + 2, w - 4, header_h - 4, rx = 3, fill = "#0d1117",
+             stroke = "none"),
+    ksl_text(x + 8, header_y, paste0("GPU", idx), size = "10px",
+             fill = "#c9d1d9", weight = "bold", anchor = "start"),
+    ksl_text(x + w - 8, header_y, val_str, size = "9px", fill = color,
+             anchor = "end")
   )
-  fr <- min(8, (w - 20) / max(fans * 2, 1) - 4)
+  fan_y <- y + header_h + 12
+  fan_space <- (w - 20) / max(fans, 1)
+  fr <- min(8, fan_space / 2 - 4)
   for (i in seq_len(fans)) {
-    cx <- x + 15 + (i - 1) * (fr * 2 + 6) + fr
-    cy <- y + 22
+    cx <- x + 10 + (i - 1) * fan_space + fan_space / 2
+    cy <- fan_y
     children[[length(children) + 1L]] <- shiny::tags$circle(
       cx = cx, cy = cy, r = fr, fill = "#30363d", stroke = "#8b949e",
       "stroke-width" = 1)
@@ -387,12 +403,6 @@ ksl_gpu_block <- function(x, y, w, h, idx, temp, fans = 3) {
       x1 = cx, y1 = cy - fr, x2 = cx, y2 = cy + fr,
       stroke = "#0d1117", "stroke-width" = 1)
   }
-  children[[length(children) + 1L]] <- ksl_text(
-    ix, y + h / 2 + 8, paste0("GPU", idx), size = "11px", fill = "#c9d1d9",
-    weight = "bold", class = "ksl-topo-label")
-  children[[length(children) + 1L]] <- ksl_text(
-    ix, y + h / 2 + 22, val_str, size = "9px", fill = color,
-    class = "ksl-topo-value")
   do.call(shiny::tags$g, c(list(class = "ksl-topo-zone"), children))
 }
 
@@ -400,23 +410,24 @@ ksl_fan_item <- function(x, y, w, h, idx, rpm) {
   color <- ksl_fan_color(rpm)
   val <- if (is.finite(rpm)) round(rpm) else NA
   val_str <- if (is.finite(val)) paste0("FAN", idx, " ", val, " RPM") else paste0("FAN", idx, " N/A")
-  r <- min(h / 2 - 10, w / 2 - 8, 14)
+  header_h <- 14
+  r <- min((h - header_h - 16) / 2, w / 2 - 8, 14)
   pct <- if (is.finite(rpm)) min(rpm / 16000, 1) else 0
   bar_w <- (w - 16) * pct
   ix <- x + w / 2
   children <- list(
     ksl_rect(x, y, w, h, rx = 4, fill = "#21262d", stroke = "#30363d",
-             stroke_width = 1, class = "ksl-topo-zone"),
-    if (r > 0) shiny::tags$circle(cx = ix, cy = y + h / 2, r = r, fill = color,
+             stroke_width = 1, class = "ksl-topology-chassis"),
+    ksl_text(ix, y + header_h / 2, val_str, size = "7px", fill = color,
+             class = "ksl-topo-label"),
+    if (r > 0) shiny::tags$circle(cx = ix, cy = y + header_h + 6 + r, r = r, fill = color,
                                   stroke = "#8b949e", "stroke-width" = 1) else NULL,
     if (r > 0) shiny::tags$line(
-      x1 = ix - r + 2, y1 = y + h / 2, x2 = ix + r - 2, y2 = y + h / 2,
+      x1 = ix - r + 2, y1 = y + header_h + 6 + r, x2 = ix + r - 2, y2 = y + header_h + 6 + r,
       stroke = "#0d1117", "stroke-width" = 2) else NULL,
     if (r > 0) shiny::tags$line(
-      x1 = ix, y1 = y + h / 2 - r + 2, x2 = ix, y2 = y + h / 2 + r - 2,
+      x1 = ix, y1 = y + header_h + 6 + 2, x2 = ix, y2 = y + header_h + 6 + 2 * r - 2,
       stroke = "#0d1117", "stroke-width" = 2) else NULL,
-    ksl_text(ix, y + 9, val_str, size = "7px", fill = color,
-             class = "ksl-topo-label"),
     shiny::tags$rect(x = x + 8, y = y + h - 8, width = w - 16, height = 4,
                      rx = 2, fill = "#30363d"),
     if (bar_w > 0.5) shiny::tags$rect(x = x + 8, y = y + h - 8, width = bar_w,
@@ -435,18 +446,22 @@ ksl_psu_block <- function(x, y, w, h, idx, power_w, voltage_v) {
   pct <- if (is.finite(power_w)) min(power_w / 1500, 1) else 0
   bar_w <- (w - 20) * pct
   ix <- x + w / 2
-  bolt <- paste0("M", ix - 4, ",", y + 26,
-                 " L", ix + 4, ",", y + 36,
-                 " L", ix,     ",", y + 36,
-                 " L", ix + 5, ",", y + 48,
-                 " L", ix - 3, ",", y + 40,
-                 " L", ix + 2, ",", y + 40, " Z")
+  header_h <- 18
+  bolt_y <- y + header_h + (h - header_h) / 2
+  bolt <- paste0("M", ix - 4, ",", bolt_y - 10,
+                 " L", ix + 4, ",", bolt_y,
+                 " L", ix,     ",", bolt_y,
+                 " L", ix + 5, ",", bolt_y + 12,
+                 " L", ix - 3, ",", bolt_y + 4,
+                 " L", ix + 2, ",", bolt_y + 4, " Z")
   children <- list(
     ksl_rect(x, y, w, h, rx = 6, fill = "#21262d", stroke = color,
              stroke_width = 1.5, class = "ksl-topology-chassis"),
+    ksl_rect(x + 2, y + 2, w - 4, header_h - 4, rx = 3, fill = "#0d1117",
+             stroke = "none"),
+    ksl_text(ix, y + header_h / 2, paste0("PSU", idx), size = "10px",
+             fill = "#c9d1d9", weight = "bold", class = "ksl-topo-label"),
     shiny::tags$path(d = bolt, fill = color),
-    ksl_text(ix, y + 16, paste0("PSU", idx), size = "10px", fill = "#c9d1d9",
-             weight = "bold", class = "ksl-topo-label"),
     ksl_text(ix, y + h - 26, p_str, size = "11px", fill = "#c9d1d9",
              weight = "bold", class = "ksl-topo-value"),
     ksl_text(ix, y + h - 12, paste0("Input: ", v_str), size = "8px",
@@ -464,17 +479,21 @@ ksl_drive_bay <- function(x, y, w, h, count) {
   cols <- if (count <= 4) 1L else 2L
   rows <- as.integer(ceiling(count / cols))
   pad <- 8
+  header_h <- 18
   dw <- (w - 2 * pad) / cols - 4
-  dh <- (h - 2 * pad - 20) / rows - 4
+  dh <- (h - 2 * pad - header_h - 6) / rows - 4
+  if (dh < 8) dh <- 8
 
   children <- list(
     ksl_rect(x, y, w, h, rx = 6, fill = "#21262d", stroke = "#30363d",
              stroke_width = 1, class = "ksl-topology-chassis"),
-    ksl_text(x + w / 2, y + h - 8, paste0("DRIVES (", count, ")"),
+    ksl_rect(x + 2, y + 2, w - 4, header_h - 4, rx = 3, fill = "#0d1117",
+             stroke = "none"),
+    ksl_text(x + w / 2, y + header_h / 2, paste0("DRIVES (", count, ")"),
              size = "9px", fill = "#8b949e")
   )
   sx <- x + pad + (w - 2 * pad - cols * (dw + 4) + 4) / 2
-  sy <- y + pad
+  sy <- y + header_h + 3
   for (i in seq_len(count)) {
     r <- (i - 1L) %/% cols
     c <- (i - 1L) %% cols
@@ -593,20 +612,27 @@ ksl_server_counts <- function(node) {
 
 ksl_dimm_socket <- function(x, y, w, h, dimms, label = "") {
   if (length(dimms) == 0) return(NULL)
-  cols <- if (length(dimms) <= 8L) 2L else if (length(dimms) <= 16L) 4L else 8L
-  rows <- as.integer(ceiling(length(dimms) / cols))
+  count <- length(dimms)
+  cols <- if (count <= 8L) 2L else if (count <= 16L) 4L else 8L
+  rows <- as.integer(ceiling(count / cols))
   pad <- 8
+  header_h <- 18
   slot_w <- (w - 2 * pad) / cols - 2
-  slot_h <- (h - 2 * pad - 28) / rows - 2
+  slot_h <- (h - 2 * pad - header_h - 6) / rows - 2
+  if (slot_h < 8) slot_h <- 8
+
   children <- list(
     ksl_rect(x, y, w, h, rx = 6, fill = "#21262d", stroke = "#30363d",
              stroke_width = 1, class = "ksl-topology-chassis"),
-    ksl_text(x + w / 2, y + h - 10,
-             if (nzchar(label)) label else paste0("DIMMs (", length(dimms), ")"),
+    ksl_rect(x + 2, y + 2, w - 4, header_h - 4, rx = 3, fill = "#0d1117",
+             stroke = "none"),
+    ksl_text(x + w / 2, y + header_h / 2,
+             if (nzchar(label)) label else paste0("DIMMs (", count, ")"),
              size = "9px", fill = "#8b949e")
   )
+
   sx <- x + pad + (w - 2 * pad - cols * (slot_w + 2) + 2) / 2
-  sy <- y + pad
+  sy <- y + header_h + 3
   for (i in seq_along(dimms)) {
     r <- (i - 1L) %/% cols
     c <- (i - 1L) %% cols
@@ -616,7 +642,7 @@ ksl_dimm_socket <- function(x, y, w, h, dimms, label = "") {
       x = sx + c * (slot_w + 2), y = sy + r * (slot_h + 2),
       width = slot_w, height = slot_h, rx = 1,
       fill = fill, stroke = "#30363d", "stroke-width" = 1)
-    if (isTRUE(d$populated) && slot_h >= 12 && is.finite(ksl_or_num(d$size, 0))) {
+    if (isTRUE(d$populated) && slot_h >= 10 && is.finite(ksl_or_num(d$size, 0))) {
       children[[length(children) + 1L]] <- ksl_text(
         sx + c * (slot_w + 2) + slot_w / 2,
         sy + r * (slot_h + 2) + slot_h / 2,
@@ -629,17 +655,47 @@ ksl_dimm_socket <- function(x, y, w, h, dimms, label = "") {
 }
 
 ksl_nic_card <- function(x, y, w, h, idx, nic) {
+  name <- ksl_or_empty(nic$name)
+  state <- ksl_or_empty(nic$link_state, ksl_or_empty(nic$state, "UNKNOWN"))
+  is_up <- isTRUE(nic$is_uplink)
+  ip <- ksl_or_empty(nic$ipv4, "")
+  subnet <- ksl_or_empty(nic$subnet, ip)
+  gateway <- ksl_or_empty(nic$gateway, "")
+  mac <- ksl_or_empty(nic$mac)
+  speed <- ksl_or_num(nic$speed, NA_real_)
+  speed_str <- if (is.finite(speed)) paste0(speed, " Mb/s") else toupper(state)
+  header_h <- 18
+  header_y <- y + header_h / 2
+  stroke_col <- if (is_up) "#3fb950" else "#30363d"
+  stroke_w <- if (is_up) 2 else 1
+  cls <- if (is_up) "ksl-topo-zone ksl-topo-nic-uplink" else "ksl-topo-zone"
+
   children <- list(
-    ksl_rect(x, y, w, h, rx = 4, fill = "#21262d", stroke = "#30363d",
-             stroke_width = 1, class = "ksl-topo-zone"),
-    ksl_text(x + w / 2, y + h / 2 - 6, paste0("NIC", idx),
-             size = "9px", fill = "#58a6ff", weight = "bold"),
-    ksl_text(x + w / 2, y + h / 2 + 8, ksl_or_empty(nic$name),
-             size = "8px", fill = "#8b949e"),
-    ksl_text(x + w / 2, y + h / 2 + 18, ksl_or_empty(nic$mac),
-             size = "7px", fill = "#6c757d")
+    ksl_rect(x, y, w, h, rx = 4, fill = "#21262d", stroke = stroke_col,
+             stroke_width = stroke_w, class = "ksl-topology-chassis"),
+    ksl_rect(x + 2, y + 2, w - 4, header_h - 4, rx = 3, fill = "#0d1117",
+             stroke = "none"),
+    ksl_text(x + 6, header_y, paste0("NIC", idx), size = "9px",
+             fill = "#58a6ff", weight = "bold", anchor = "start"),
+    if (is_up) ksl_text(x + w - 6, header_y, "●", size = "10px",
+                        fill = "#3fb950", anchor = "end") else NULL,
+    ksl_text(x + w - 6 - (if (is_up) 10 else 0), header_y,
+             if (is_up) "UPLINK" else speed_str, size = "8px",
+             fill = if (is_up) "#3fb950" else "#6c757d", anchor = "end"),
+    ksl_text(x + w / 2, y + header_h + 8,
+             if (nzchar(name)) name else "unknown", size = "8px",
+             fill = "#8b949e"),
+    ksl_text(x + w / 2, y + header_h + 18,
+             if (nzchar(ip)) ip else "no IP", size = "7px",
+             fill = "#c9d1d9"),
+    if (nzchar(subnet) && !identical(subnet, ip)) ksl_text(
+      x + w / 2, y + header_h + 28, subnet, size = "7px",
+      fill = "#8b949e") else NULL,
+    if (nzchar(gateway)) ksl_text(
+      x + w / 2, y + header_h + (if (nzchar(subnet) && !identical(subnet, ip)) 38 else 28),
+      paste0("GW ", gateway), size = "7px", fill = "#58a6ff") else NULL
   )
-  do.call(shiny::tags$g, c(list(class = "ksl-topo-zone"), children))
+  do.call(shiny::tags$g, c(list(class = cls), children))
 }
 
 ksl_pcie_card <- function(x, y, w, h, idx, p) {
@@ -657,6 +713,29 @@ ksl_pcie_card <- function(x, y, w, h, idx, p) {
   do.call(shiny::tags$g, c(list(class = "ksl-topo-zone"), children))
 }
 
+# Fan wall position: some servers (e.g. dense GPU chassis) place the fan wall
+# immediately after the front drive bays rather than at the rear.  This is
+# inferred from the model string and can be overridden via node$hardware$fan_wall.
+ksl_fan_wall_position <- function(model, explicit = "") {
+  if (nzchar(ksl_or_empty(explicit))) return(tolower(trimws(explicit)))
+  m <- tolower(gsub("\\s+", "", as.character(model), perl = TRUE))
+  if (grepl("xe9680|dgxa100|dgx2|esc4000|esc8000|ssg-", m)) return("front")
+  if (grepl("r640|r650|r740xd2|hpc4-8g", m)) return("front")
+  "rear"
+}
+
+ksl_nic_tooltip <- function(n) {
+  parts <- c(ksl_or_empty(n$name))
+  if (nzchar(ksl_or_empty(n$mac, ""))) parts <- c(parts, paste0("MAC: ", n$mac))
+  if (nzchar(ksl_or_empty(n$ipv4, ""))) parts <- c(parts, paste0("IP: ", n$ipv4))
+  if (nzchar(ksl_or_empty(n$subnet, ""))) parts <- c(parts, paste0("Subnet: ", n$subnet))
+  if (nzchar(ksl_or_empty(n$gateway, ""))) parts <- c(parts, paste0("Gateway: ", n$gateway))
+  if (nzchar(ksl_or_empty(n$link_state, ksl_or_empty(n$state, ""))))
+    parts <- c(parts, paste0("State: ", ksl_or_empty(n$link_state, n$state)))
+  if (is.finite(ksl_or_num(n$speed, NA))) parts <- c(parts, paste0("Speed: ", n$speed, " Mb/s"))
+  paste(parts, collapse = " | ")
+}
+
 ksl_build_layout <- function(node) {
   if (is.null(node)) {
     return(list(W = 1000, H = 650, brand = "#6c757d", model = "unknown",
@@ -672,32 +751,46 @@ ksl_build_layout <- function(node) {
   n_drive <- length(inv$drives)
   n_psu <- length(inv$psus)
   n_fan <- length(inv$fans)
+  n_nics <- length(inv$nics)
 
-  W <- if (n_gpu > 6L || n_psu > 4L || u >= 4L) 1600L
+  W <- if (n_gpu > 6L || n_psu > 4L || u >= 4L || n_nics > 16L) 1600L
        else if (u == 2L || n_gpu > 0L || n_dimm > 16L) 1200L
        else 1000L
+
+  fan_pos <- ksl_fan_wall_position(model, ksl_or_empty(node$hardware$fan_wall, ""))
 
   drive_cols <- if (n_drive <= 4L) 1L else 2L
   drive_col_w <- 60
   drive_gap_x <- 6
-  drive_bay_w <- drive_cols * drive_col_w + (drive_cols - 1L) * drive_gap_x + 16
+  drive_bay_w <- max(70L, as.integer(drive_cols * drive_col_w + (drive_cols - 1L) * drive_gap_x + 16))
 
   ch_x <- 30
   ch_y <- 80
   pad <- 15
   left_in <- ch_x + pad
   fan_w <- 80
-  cpu_start_x <- left_in + drive_bay_w + 25
-  fan_x <- W - 125
+  fan_gap <- 4
   gpu_w <- 120
+  gpu_h <- 70
   gpu_gap <- 15
-  per_row_gpu <- if (n_gpu > 0) max(1L, as.integer(floor((fan_x - 20 - cpu_start_x) / (gpu_w + gpu_gap)))) else 1L
-  n_rows_gpu <- as.integer(ceiling(n_gpu / per_row_gpu))
+  nic_w <- 90
+  nic_h <- 62
+  nic_gap <- 10
+  psu_h <- 60
+  dimm_w <- 140
+  unit_gap <- 25
 
-  H <- if (u >= 4L) 1000L
-       else if (u == 2L) 750L
-       else 600L
-  H <- H + 100L * max(0L, n_rows_gpu - 1L)
+  if (identical(fan_pos, "front")) {
+    fan_x <- left_in + drive_bay_w + 25
+    cpu_start_x <- fan_x + fan_w + 25
+  } else {
+    cpu_start_x <- left_in + drive_bay_w + 25
+    fan_x <- W - 125
+  }
+  right_bound <- if (identical(fan_pos, "front")) W - 45 else fan_x - 20
+
+  per_row_gpu <- if (n_gpu > 0) max(1L, as.integer(floor((right_bound - cpu_start_x) / (gpu_w + gpu_gap)))) else 1L
+  n_rows_gpu <- as.integer(ceiling(max(n_gpu, 1L) / per_row_gpu))
 
   manufacturer <- ksl_or_empty(inv$system$manufacturer,
                                ksl_or_empty(node$hardware$manufacturer, ""))
@@ -715,68 +808,29 @@ ksl_build_layout <- function(node) {
   pwr_total <- ksl_get_power(bmc)
 
   ch_w <- W - 60
-  ch_h <- H - 110
-
-  components <- list()
-
-  components[[1]] <- list(x = 0, y = 0, w = W, h = H, type = "chassis",
-                          label = "Chassis", tooltip = paste(model_label, u, "U chassis"),
-                          children = ksl_rect(0, 0, W, H, rx = 0,
-                                              fill = "#0d1117", stroke = "none"))
-
-  components[[2]] <- list(x = ch_x, y = ch_y, w = ch_w, h = ch_h, type = "chassis",
-                          label = model_label, tooltip = paste(model_label, u, "U chassis"),
-                          children = ksl_rect(ch_x, ch_y, ch_w, ch_h, rx = 12,
-                                              fill = "#0d1117", stroke = brand,
-                                              stroke_width = 3, class = "ksl-topology-chassis"))
-
-  title_children <- shiny::tagList(
-    ksl_text(W / 2, 30, toupper(model_label), size = "15px",
-             fill = "#c9d1d9", weight = "bold"),
-    ksl_text(W / 2, 48,
-             paste0("U", u, " · ", n_cpu, " CPU", if (n_cpu > 1L) "s" else "",
-                    if (n_dimm > 0) paste0(" · ", n_dimm, " DIMM") else "",
-                    if (n_gpu > 0) paste0(" · ", n_gpu, " GPU") else ""),
-             size = "9px", fill = "#8b949e")
-  )
-  components[[3]] <- list(x = W / 2 - 150, y = 18, w = 300, h = 40, type = "title",
-                          label = model_label, tooltip = model_label,
-                          children = title_children)
-
-  airflow_w <- ch_w - 240
-  components[[4]] <- list(x = ch_x + 120, y = ch_y + 20, w = airflow_w, h = 20,
-                          type = "airflow", label = "Airflow",
-                          tooltip = "Front intake → rear exhaust",
-                          children = ksl_airflow(ch_x + 120, ch_y + 20, airflow_w))
 
   top_y <- ch_y + 55
-
-  fan_top <- top_y
-  fan_bottom <- ch_y + ch_h - 80
-  fan_n <- max(n_fan, 1L)
-  fan_h <- (fan_bottom - fan_top - (fan_n - 1L) * 4) / fan_n
-
-  psu_y <- ch_y + ch_h - 70
-  psu_h <- 60
-  psu_w_max <- (fan_x - 10 - left_in - (n_psu - 1L) * 15) / max(n_psu, 1L)
 
   drive_h_per <- 32
   drive_row_gap <- 4
   drive_rows <- as.integer(ceiling(n_drive / drive_cols))
   drive_bay_h <- drive_rows * drive_h_per + (drive_rows - 1L) * drive_row_gap + 24
 
-  components[[5]] <- list(x = left_in, y = top_y, w = drive_bay_w, h = drive_bay_h,
-                          type = "drive", label = "Drives",
-                          tooltip = paste(n_drive, "drives"),
-                          children = ksl_drive_bay(left_in, top_y, drive_bay_w, drive_bay_h, n_drive))
-
   per_row <- 2L
   rows <- as.integer(ceiling(max(n_cpu, 1L) / per_row))
   cpu_y0 <- top_y
   cpu_x0 <- cpu_start_x
-  unit_gap <- 25
-  dimm_w <- 140
 
+  components <- list()
+
+  components[[length(components) + 1L]] <- list(
+    x = left_in, y = top_y, w = drive_bay_w, h = drive_bay_h,
+    type = "drive", label = "Drives",
+    tooltip = paste(n_drive, "drives"),
+    children = ksl_drive_bay(left_in, top_y, drive_bay_w, drive_bay_h, n_drive))
+
+  row_h <- 0
+  max_cpu_y <- top_y
   for (i in seq_len(max(n_cpu, 1L))) {
     row <- (i - 1L) %/% per_row
     col <- (i - 1L) %% per_row
@@ -796,13 +850,15 @@ ksl_build_layout <- function(node) {
     } else {
       paste("CPU", i)
     }
+    cpu_model <- if (nzchar(ksl_or_empty(p$model))) ksl_or_empty(p$model) else "CPU"
+
     components[[length(components) + 1L]] <- list(
       x = cpu_x, y = cpu_y, w = cpu_w, h = cpu_h, type = "cpu",
       label = cpu_label,
       tooltip = paste0(cpu_label, ": ", cores, " cores @ ",
                        ksl_or_num(p$current_mhz, NA), " MHz"),
       children = ksl_cpu_block(cpu_x, cpu_y, cpu_w, cpu_h, i, temp, cpu_util,
-                               ksl_or_empty(p$model, "CPU"), cores))
+                               cpu_model, cores))
 
     if (n_dimm > 0 && n_cpu > 0) {
       per <- as.integer(ceiling(n_dimm / n_cpu))
@@ -826,18 +882,15 @@ ksl_build_layout <- function(node) {
                                      paste0("P", i, " ", dimm_label)))
       }
     }
+    row_h <- max(row_h, dimm_h)
+    max_cpu_y <- max(max_cpu_y, cpu_y + dimm_h)
   }
 
-  # GPUs / NICs in the middle row, below the CPU/DIMM area
-  row_height <- rows * (max(dimm_h, 150) + 20)
+  row_height <- rows * (row_h + 20)
   mid_y <- cpu_y0 + row_height + 20
+  gpu_bottom <- mid_y
 
   if (n_gpu > 0) {
-    gpu_w <- 120
-    gpu_h <- 70
-    gpu_gap <- 15
-    gpu_max_x <- fan_x - 20
-    per_row_gpu <- max(1L, as.integer(floor((gpu_max_x - cpu_start_x) / (gpu_w + gpu_gap))))
     for (i in seq_len(n_gpu)) {
       row <- (i - 1L) %/% per_row_gpu
       col <- (i - 1L) %% per_row_gpu
@@ -858,62 +911,98 @@ ksl_build_layout <- function(node) {
         children = ksl_gpu_block(gx, gy, gpu_w, gpu_h, i,
                                  ksl_or_num(g$temperature_c, NA_real_), fans = 3))
     }
+    gpu_bottom <- mid_y + n_rows_gpu * (gpu_h + gpu_gap) - gpu_gap
   }
 
-  n_nics <- length(inv$nics)
+  nic_y <- if (n_gpu > 0) gpu_bottom + 20 else mid_y
+  nic_bottom <- nic_y
   if (n_nics > 0) {
-    nic_w <- 80
-    nic_h <- 50
-    nic_gap <- 10
-    nic_y <- if (n_gpu > 0) {
-      n_rows_gpu <- as.integer(ceiling(n_gpu / max(1L, as.integer(floor((fan_x - 20 - cpu_start_x) / (120 + 15))))))
-      mid_y + n_rows_gpu * (70 + 15) + 15
-    } else {
-      mid_y
-    }
+    nic_per_row <- max(1L, as.integer(floor((right_bound - cpu_start_x) / (nic_w + nic_gap))))
+    n_nic_rows <- as.integer(ceiling(n_nics / nic_per_row))
     for (i in seq_len(n_nics)) {
-      col <- (i - 1L) %% 8L
-      row <- (i - 1L) %/% 8L
+      col <- (i - 1L) %% nic_per_row
+      row <- (i - 1L) %/% nic_per_row
       nx <- cpu_start_x + col * (nic_w + nic_gap)
       ny <- nic_y + row * (nic_h + nic_gap)
       n <- inv$nics[[i]]
       components[[length(components) + 1L]] <- list(
         x = nx, y = ny, w = nic_w, h = nic_h, type = "nic",
         label = ksl_or_empty(n$name),
-        tooltip = paste0(ksl_or_empty(n$name), " ", ksl_or_empty(n$mac)),
+        tooltip = ksl_nic_tooltip(n),
         children = ksl_nic_card(nx, ny, nic_w, nic_h, i, n))
     }
+    nic_bottom <- nic_y + n_nic_rows * (nic_h + nic_gap) - nic_gap
   }
 
-  if (n_fan > 0) {
-    for (i in seq_len(n_fan)) {
-      f <- inv$fans[[i]]
-      rpm <- ksl_or_num(f$rpm, NA_real_)
-      fy <- fan_top + (i - 1L) * (fan_h + 4)
-      flabel <- ksl_or_empty(f$name, paste0("FAN", i))
-      components[[length(components) + 1L]] <- list(
-        x = fan_x, y = fy, w = fan_w, h = fan_h, type = "fan",
-        label = flabel,
-        tooltip = paste0(flabel, " ", if (is.finite(rpm)) paste0(rpm, " RPM") else "N/A"),
-        children = ksl_fan_item(fan_x, fy, fan_w, fan_h, i, rpm))
-    }
+  psu_y <- nic_bottom + 25
+  psu_w_max <- (right_bound - 15 - cpu_start_x - (n_psu - 1L) * 15) / max(n_psu, 1L)
+  if (!is.finite(psu_w_max) || psu_w_max < 80) psu_w_max <- 80
+  psu_w_max <- as.integer(psu_w_max)
+  psu_total_w <- n_psu * psu_w_max + (n_psu - 1L) * 15
+  psu_start_x <- cpu_start_x + (right_bound - 15 - cpu_start_x - psu_total_w) / 2
+  for (i in seq_len(n_psu)) {
+    p <- inv$psus[[i]]
+    pw <- ksl_or_num(p$power_w, NA_real_)
+    pv <- ksl_or_num(p$voltage_v, NA_real_)
+    components[[length(components) + 1L]] <- list(
+      x = psu_start_x + (i - 1L) * (psu_w_max + 15), y = psu_y, w = psu_w_max, h = psu_h,
+      type = "psu", label = paste0("PSU", i),
+      tooltip = paste0("PSU", i, " ", if (is.finite(pw)) paste0(pw, "W") else ""),
+      children = ksl_psu_block(psu_start_x + (i - 1L) * (psu_w_max + 15), psu_y,
+                               psu_w_max, psu_h, i, pw, pv))
   }
 
-  if (n_psu > 0) {
-    psu_total_w <- n_psu * psu_w_max + (n_psu - 1L) * 15
-    psu_start_x <- cpu_start_x + (fan_x - 10 - cpu_start_x - psu_total_w) / 2
-    for (i in seq_len(n_psu)) {
-      p <- inv$psus[[i]]
-      pw <- ksl_or_num(p$power_w, NA_real_)
-      pv <- ksl_or_num(p$voltage_v, NA_real_)
-      components[[length(components) + 1L]] <- list(
-        x = psu_start_x + (i - 1L) * (psu_w_max + 15), y = psu_y, w = psu_w_max, h = psu_h,
-        type = "psu", label = paste0("PSU", i),
-        tooltip = paste0("PSU", i, " ", if (is.finite(pw)) paste0(pw, "W") else ""),
-        children = ksl_psu_block(psu_start_x + (i - 1L) * (psu_w_max + 15), psu_y,
-                                 psu_w_max, psu_h, i, pw, pv))
-    }
+  fan_top <- top_y
+  fan_n <- max(n_fan, 1L)
+  fan_bottom <- psu_y - 10
+  fan_h <- if (fan_n > 0) (fan_bottom - fan_top - (fan_n - 1L) * fan_gap) / fan_n else 0
+  if (fan_h < 20) fan_h <- 20
+  for (i in seq_len(n_fan)) {
+    f <- inv$fans[[i]]
+    rpm <- ksl_or_num(f$rpm, NA_real_)
+    fy <- fan_top + (i - 1L) * (fan_h + fan_gap)
+    flabel <- ksl_or_empty(f$name, paste0("FAN", i))
+    components[[length(components) + 1L]] <- list(
+      x = fan_x, y = fy, w = fan_w, h = fan_h, type = "fan",
+      label = flabel,
+      tooltip = paste0(flabel, " ", if (is.finite(rpm)) paste0(rpm, " RPM") else "N/A"),
+      children = ksl_fan_item(fan_x, fy, fan_w, fan_h, i, rpm))
   }
+
+  bottoms <- c(top_y + drive_bay_h, psu_y + psu_h + 10)
+  if (n_cpu > 0) bottoms <- c(bottoms, max_cpu_y)
+  if (n_gpu > 0) bottoms <- c(bottoms, gpu_bottom)
+  if (n_nics > 0) bottoms <- c(bottoms, nic_bottom)
+  H <- max(bottoms, ch_y + 400) + 40
+  ch_h <- H - 110
+
+  base <- list(
+    list(x = 0, y = 0, w = W, h = H, type = "chassis",
+         label = "Chassis", tooltip = paste(model_label, u, "U chassis"),
+         children = ksl_rect(0, 0, W, H, rx = 0,
+                             fill = "#0d1117", stroke = "none")),
+    list(x = ch_x, y = ch_y, w = ch_w, h = ch_h, type = "chassis",
+         label = model_label, tooltip = paste(model_label, u, "U chassis"),
+         children = ksl_rect(ch_x, ch_y, ch_w, ch_h, rx = 12,
+                             fill = "#0d1117", stroke = brand,
+                             stroke_width = 3, class = "ksl-topology-chassis")),
+    list(x = W / 2 - 150, y = 18, w = 300, h = 40, type = "title",
+         label = model_label, tooltip = model_label,
+         children = shiny::tagList(
+           ksl_text(W / 2, 30, toupper(model_label), size = "15px",
+                    fill = "#c9d1d9", weight = "bold"),
+           ksl_text(W / 2, 48,
+                    paste0("U", u, " · ", n_cpu, " CPU", if (n_cpu > 1L) "s" else "",
+                           if (n_dimm > 0) paste0(" · ", n_dimm, " DIMM") else "",
+                           if (n_gpu > 0) paste0(" · ", n_gpu, " GPU") else ""),
+                    size = "9px", fill = "#8b949e")
+         )),
+    list(x = ch_x + 120, y = ch_y + 20, w = ch_w - 240, h = 20, type = "airflow",
+         label = "Airflow", tooltip = "Front intake → rear exhaust",
+         children = ksl_airflow(ch_x + 120, ch_y + 20, ch_w - 240))
+  )
+
+  components <- c(base, components)
 
   list(W = W, H = H, brand = brand, model = model_label, components = components,
        power_total = pwr_total)
@@ -957,10 +1046,13 @@ ksl_tab_topology <- function(node) {
     " · DRIVES: ", length(inv$drives),
     if (length(inv$gpus) > 0) paste0(" · GPU: ", length(inv$gpus)) else "",
     if (length(inv$nics) > 0) paste0(" · NIC: ", length(inv$nics)) else "")
+  sources <- "SSH"
+  if (!is.null(node$bmc) && length(node$bmc) > 0) sources <- paste(sources, "+ BMC")
+  if (!is.null(node$racadm) && length(node$racadm) > 0) sources <- paste(sources, "+ RACADM")
   header <- shiny::div(class = "ksl-topology-header",
     shiny::strong(paste0(inv$system$manufacturer, " ", inv$system$product_name), class = "ksl-topology-title"),
     shiny::div(class = "ksl-topology-subtitle",
-      paste0(inv$system$chassis, " · ", status_bar, " · Sources: SSH + BMC")))
+      paste0(inv$system$chassis, " · ", status_bar, " · Sources: ", sources)))
   shiny::div(class = "ksl-topology ksl-topology-fullscreen",
              header,
              shiny::div(class = "ksl-topology-canvas",
