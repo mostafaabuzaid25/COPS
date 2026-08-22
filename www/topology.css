@@ -170,3 +170,164 @@
   border-color: #30363d;
   background: #161b22;
 }
+
+/* ---------------------------------------------------------------------------
+ * Sensor dashboard tab
+ * --------------------------------------------------------------------------- */
+
+.ksl-sensors {
+  background: #0d1117;
+  color: #c9d1d9;
+  padding: 16px;
+  min-height: 400px;
+}
+
+.ksl-sensor-section {
+  margin-bottom: 24px;
+}
+
+.ksl-sensor-section-title {
+  font-size: 1rem;
+  font-weight: 600;
+  color: #c9d1d9;
+  margin-bottom: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.ksl-sensor-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 12px;
+}
+
+.ksl-sensor-card {
+  background: #161b22;
+  border: 1px solid #30363d;
+  border-radius: 10px;
+  padding: 8px;
+  text-align: center;
+}
+
+.ksl-sensor-status {
+  font-size: 0.7rem;
+  color: #8b949e;
+  margin-top: 4px;
+}
+
+.ksl-sensor-metric {
+  font-size: 0.8rem;
+  color: #8b949e;
+  text-transform: uppercase;
+}
+
+.ksl-sensor-value {
+  font-size: 1.5rem;
+  font-weight: 700;
+  color: #c9d1d9;
+}
+
+.ksl-sensor-temps {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 16px;
+}
+
+.ksl-temp {
+  background: #161b22;
+  border: 1px solid #30363d;
+  border-radius: 10px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  height: 220px;
+}
+
+.ksl-temp-label {
+  font-size: 0.75rem;
+  color: #c9d1d9;
+  text-align: center;
+  margin-bottom: 8px;
+  height: 2.4em;
+  line-height: 1.2;
+  overflow: hidden;
+}
+
+.ksl-temp-track {
+  position: relative;
+  width: 24px;
+  height: 140px;
+  background: #21262d;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid #30363d;
+}
+
+.ksl-temp-fill {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  border-radius: 0 0 12px 12px;
+  transition: height 0.3s ease, background-color 0.3s ease;
+}
+
+.ksl-temp-ticks {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  height: 140px;
+  margin-top: 6px;
+  font-size: 0.65rem;
+  color: #8b949e;
+}
+
+.ksl-hw-graph {
+  background: #161b22;
+  border: 1px solid #30363d;
+  border-radius: 10px;
+  padding: 14px;
+  margin-top: 8px;
+}
+
+.ksl-hw-title {
+  font-size: 0.9rem;
+  font-weight: 600;
+  margin-bottom: 10px;
+  color: #c9d1d9;
+}
+
+.ksl-hw-row {
+  display: flex;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.ksl-hw-label {
+  width: 80px;
+  font-size: 0.75rem;
+  color: #8b949e;
+  text-transform: uppercase;
+}
+
+.ksl-hw-bar-outer {
+  flex: 1;
+  background: #21262d;
+  border-radius: 6px;
+  height: 22px;
+  overflow: hidden;
+}
+
+.ksl-hw-bar {
+  height: 100%;
+  background: #3fb950;
+  color: #0d1117;
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 22px;
+  padding-left: 8px;
+  border-radius: 6px;
+  min-width: 22px;
+  transition: width 0.3s ease;
+}
