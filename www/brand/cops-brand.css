@@ -47,6 +47,28 @@
 }
 
 /* --------------------------------------------------------------------------
+   Typography (use system/installed fonts; binaries not distributed)
+   -------------------------------------------------------------------------- */
+h1, h2, h3, h4, h5, h6,
+.ksl-section-title,
+.ksl-login-boot-title,
+.ksl-loading-boot-title,
+.ksl-sensor-section-title,
+.ksl-hw-title,
+.ksl-rack-name {
+  font-family: "Orbitron", "Rajdhani", "Inter", system-ui, sans-serif;
+  font-weight: 700;
+}
+
+.ksl-mono, .ksl-slot-name, .ksl-slot-value,
+.ksl-drawer-title, .ksl-drawer-sub, .ksl-pill,
+.ksl-login-boot-status, .ksl-loading-boot-status,
+.ksl-fetch-msg, .ksl-fetch-node, .ksl-fetch-time,
+.ksl-topo-value {
+  font-family: "JetBrains Mono", "Consolas", "Menlo", monospace;
+}
+
+/* --------------------------------------------------------------------------
    2. App chrome
    -------------------------------------------------------------------------- */
 .ksl-appbar {
@@ -140,7 +162,7 @@
   color: var(--cops-muted);
 }
 
-.ksl-slot-stale { outline: 1px dashed var(--cops-warn); outline-offset: -2px; }
+.ksl-slot-stale { outline: 1px dashed var(--ksl-warn); outline-offset: -2px; }
 
 /* --------------------------------------------------------------------------
    5. Rack slot state badge (strongest colour)
@@ -155,7 +177,6 @@
    -------------------------------------------------------------------------- */
 .ksl-slot-badge {
   background: transparent !important;
-  color: var(--cops-muted) !important;
   border: 1px solid currentColor !important;
   border-radius: 2px;
   font-weight: 600;
@@ -171,14 +192,39 @@
   border-color: var(--cops-active) !important;
 }
 
-.btn-success, .btn-danger, .btn-warning, .btn-info, .btn-default {
+.btn-success, .btn-warning, .btn-info, .btn-default {
   background: var(--cops-elevated) !important;
   color: var(--cops-text) !important;
   border-color: var(--cops-border) !important;
 }
 
-.btn-success:hover, .btn-danger:hover, .btn-warning:hover,
-.btn-info:hover, .btn-default:hover {
+/* Destructive intent: red border/text; solid fill only when active. */
+.btn-danger, .btn-danger:focus {
+  background: transparent !important;
+  color: var(--cops-red) !important;
+  border-color: var(--cops-red) !important;
+}
+
+.btn-danger:hover, .btn-danger.active {
+  background: var(--cops-red) !important;
+  color: #fff !important;
+  border-color: var(--cops-red) !important;
+}
+
+/* Warning: amber border/text. */
+.btn-warning, .btn-warning:focus {
+  background: transparent !important;
+  color: var(--ksl-warn) !important;
+  border-color: var(--ksl-warn) !important;
+}
+
+.btn-warning:hover, .btn-warning.active {
+  background: var(--ksl-warn) !important;
+  color: #0b1017 !important;
+  border-color: var(--ksl-warn) !important;
+}
+
+.btn-success:hover, .btn-info:hover, .btn-default:hover {
   border-color: var(--cops-active) !important;
   color: var(--cops-text) !important;
 }
