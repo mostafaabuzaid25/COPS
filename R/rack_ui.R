@@ -381,7 +381,7 @@ ksl_render_slot <- function(slot, nodes, mode, rack_name = "") {
     cluster_tag <- if (nzchar(cluster_disp) && !is.null(slot$cluster) &&
                        nzchar(slot$cluster) && slot$cluster != "unassigned")
       span(class = "ksl-slot-badge",
-           style = sprintf("color:#fff;background:%s;border-color:%s;", cc_infra, cc_infra),
+           style = sprintf("color:%s;background:transparent;border:1px solid %s;", cc_infra, cc_infra),
            cluster_disp) else NULL
     type_colour <- ksl_type_color(slot$kind)
     # Rack slot background now reflects the hardware type (GPU, CPU, switch,
@@ -424,7 +424,7 @@ ksl_render_slot <- function(slot, nodes, mode, rack_name = "") {
   cluster_badge <- if (nzchar(cluster_disp) && !is.null(slot$cluster) &&
                        nzchar(slot$cluster) && slot$cluster != "unassigned")
     span(class = "ksl-slot-badge",
-         style = sprintf("color:#fff;background:%s;border-color:%s;", cc, cc),
+         style = sprintf("color:%s;background:transparent;border:1px solid %s;", cc, cc),
          cluster_disp) else NULL
   node_type <- if (!is.null(node) && !is.null(node$type)) node$type else slot$node_class
   type_colour <- ksl_type_color(node_type)
@@ -444,7 +444,7 @@ ksl_render_slot <- function(slot, nodes, mode, rack_name = "") {
       div(class = "ksl-slot-name", device_name),
       div(class = "ksl-slot-value",
           span(class = "ksl-slot-badge ksl-slot-state",
-               style = sprintf("color:#fff;background:%s;border-color:%s;max-width:100%%;overflow:hidden;text-overflow:ellipsis;", look$colour, look$colour),
+               style = sprintf("color:#fff;background:%s;border:1px solid %s;max-width:100%%;overflow:hidden;text-overflow:ellipsis;", look$colour, look$colour),
                look$text)),
       if (nzchar(subtitle)) div(class = "ksl-slot-sub", subtitle) else NULL,
       cluster_badge

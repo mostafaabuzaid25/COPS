@@ -176,11 +176,16 @@ h1, h2, h3, h4, h5, h6,
    6. Cluster badge — soft outlined, not filled
    -------------------------------------------------------------------------- */
 .ksl-slot-badge {
-  background: transparent !important;
-  border: 1px solid currentColor !important;
   border-radius: 2px;
   font-weight: 600;
   padding: 1px 5px;
+}
+
+/* State labels are the strongest colour and must be filled. */
+.ksl-slot-state.ksl-slot-badge,
+.ksl-slot-state {
+  color: #fff !important;
+  font-weight: 800;
 }
 
 /* --------------------------------------------------------------------------
