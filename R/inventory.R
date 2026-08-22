@@ -299,12 +299,23 @@ ksl_normalize_inventory <- function(node) {
   nics <- list()
   if (!is.null(inv$nics) && length(inv$nics) > 0) {
     for (n in inv$nics) {
+      ipv4 <- ksl_or_empty(n$ipv4, "")
+      if (is.character(n$ipv4) && length(n$ipv4) > 0) ipv4 <- n$ipv4[1]
+      ipv6 <- ksl_or_empty(n$ipv6, "")
+      if (is.character(n$ipv6) && length(n$ipv6) > 0) ipv6 <- n$ipv6[1]
       nics[[length(nics) + 1L]] <- list(
         name = ksl_or_empty(n$name),
         mac = ksl_or_empty(n$mac),
         speed = ksl_or_num(n$speed, NA_real_),
         vendor = ksl_vendor_short(ksl_or_empty(n$vendor)),
         model = ksl_or_empty(n$model),
+        link_state = ksl_or_empty(n$state, ksl_or_empty(n$link_state)),
+        ipv4 = ipv4,
+        ipv6 = ipv6,
+        subnet = ksl_or_empty(n$subnet, ipv4),
+        gateway = ksl_or_empty(n$gateway, ""),
+        is_uplink = isTRUE(n$is_uplink),
+        mtu = ksl_or_num(n$mtu, NA_real_),
         source = ksl_or_empty(inv$source, "ssh")
       )
     }
