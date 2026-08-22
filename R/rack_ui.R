@@ -398,7 +398,7 @@ ksl_render_slot <- function(slot, nodes, mode, rack_name = "") {
     cluster_tag <- if (nzchar(cluster_disp) && !is.null(slot$cluster) &&
                        nzchar(slot$cluster) && slot$cluster != "unassigned")
       span(class = "ksl-slot-badge",
-           style = sprintf("color:%s;background:transparent;border:1px solid %s;", cc_infra, cc_infra),
+           style = sprintf("color:#fff;background:%s;border:1px solid %s;", cc_infra, cc_infra),
            cluster_disp) else NULL
     type_colour <- ksl_type_color(slot$kind)
     # Infrastructure type is shown by a coloured left border and a coloured
@@ -441,7 +441,7 @@ ksl_render_slot <- function(slot, nodes, mode, rack_name = "") {
   cluster_badge <- if (nzchar(cluster_disp) && !is.null(slot$cluster) &&
                        nzchar(slot$cluster) && slot$cluster != "unassigned")
     span(class = "ksl-slot-badge",
-         style = sprintf("color:%s;background:transparent;border:1px solid %s;", cc, cc),
+         style = sprintf("color:#fff;background:%s;border:1px solid %s;", cc, cc),
          cluster_disp) else NULL
   node_type <- if (!is.null(node) && !is.null(node$type)) node$type else slot$node_class
   type_colour <- ksl_type_color(node_type)
