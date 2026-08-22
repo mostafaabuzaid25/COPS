@@ -24,22 +24,35 @@ RACK_MODE_LABELS <- c(
   power_state  = "Power State"
 )
 
-# Node type color palette — used for the rack slot body background to indicate
-# the node type (gpu, cpu, smp, headnode, storage, network, etc.).
-KSL_TYPE_COLOURS <- c(
-  gpu           = "#009E73",  # brand GPU
-  cpu           = "#0072B2",  # brand CPU
-  smp           = "#0072B2",  # same as CPU
-  headnode      = "#D55E00",  # brand head node
-  storage       = "#CC79A7",  # brand storage
-  rds           = "#CC79A7",  # same as storage
-  infrastructure = "#999999", # brand infra
-  network       = "#56B4E9",  # brand network
-  switch        = "#E69F00",  # brand switch
-  pdu           = "#F0E442",  # brand PDU
-  custom        = "#999999",  # brand infra
-  unknown       = "#6F7D90"   # muted gray
+# Merge a default named color vector with values from config/clusters.json$colors.
+ksl_load_named_colors <- function(section, defaults) {
+  cfg <- KSL_CLUSTERS_CFG$colors[[section]]
+  if (is.null(cfg) || !is.list(cfg) || length(cfg) == 0) return(defaults)
+  res <- defaults
+  for (nm in names(cfg)) {
+    val <- cfg[[nm]]
+    if (is.character(val) && length(val) > 0 && nzchar(as.character(val)[1]))
+      res[[nm]] <- as.character(val)[1]
+  }
+  res
+}
+
+# Node type color palette — used for the rack slot left border.
+KSL_TYPE_DEFAULTS <- c(
+  gpu           = "#009E73",
+  cpu           = "#0072B2",
+  smp           = "#0072B2",
+  headnode      = "#D55E00",
+  storage       = "#CC79A7",
+  rds           = "#CC79A7",
+  infrastructure = "#999999",
+  network       = "#56B4E9",
+  switch        = "#E69F00",
+  pdu           = "#F0E442",
+  custom        = "#999999",
+  unknown       = "#6F7D90"
 )
+KSL_TYPE_COLOURS <- ksl_load_named_colors("hardware", KSL_TYPE_DEFAULTS)
 
 #' Get the color for a cluster by its name (internal or display).
 #' Reads user-configured colors from clusters.json first, then falls back
@@ -110,8 +123,7 @@ ksl_heat_colour <- function(fraction) {
   "#FDE725"
 }
 
-#' Slurm state colours. Text is always shown alongside (rule 15).
-KSL_SLURM_COLOURS <- c(
+KSL_SLURM_DEFAULTS <- c(
   IDLE = "#2FB344",
   MIXED = "#12B8A6",
   "MIXED-" = "#748FFC",
@@ -126,6 +138,9 @@ KSL_SLURM_COLOURS <- c(
   COMPLETING = "#22D3EE",
   UNKNOWN = "#7C8796"
 )
+
+#' Slurm state colours. Text is always shown alongside (rule 15).
+KSL_SLURM_COLOURS <- ksl_load_named_colors("slurm", KSL_SLURM_DEFAULTS)
 
 #' Resolve a compound Slurm state label to the single state that should drive
 #' colour and short text.  DOWN and FAIL/FAILING take precedence, then drain,
@@ -155,14 +170,16 @@ ksl_slurm_color <- function(label) {
   KSL_SLURM_COLOURS[[ksl_slurm_lookup(label)]]
 }
 
-#' Health state colours (rule 16). Again, always paired with text.
-KSL_HEALTH_COLOURS <- c(
+KSL_HEALTH_DEFAULTS <- c(
   HEALTHY = "#2FB344", WARNING = "#F5A300", CRITICAL = "#F03E3E",
   OFF = "#121923",
   "SSH UNAVAILABLE" = "#9C36B5", "BMC UNAVAILABLE" = "#4DABF7",
   "GPU DRIVER ERROR" = "#F06595", "HARDWARE ALERT" = "#B91C1C",
   STALE = "#7C8796", UNKNOWN = "#6F7D90"
 )
+
+#' Health state colours (rule 16). Again, always paired with text.
+KSL_HEALTH_COLOURS <- ksl_load_named_colors("health", KSL_HEALTH_DEFAULTS)
 
 #' Upper bounds for the continuous scales. Configurable rather than magic
 #' numbers scattered through the drawing code.

@@ -1003,11 +1003,23 @@ ksl_temp_bar <- function(value, max, label, status = NULL) {
       lapply(seq(0, 100, 25), function(i) shiny::div(class = "ksl-temp-tick", i))))
 }
 
-KSL_HW_TYPE_COLOURS <- c(
+KSL_HW_TYPE_DEFAULTS <- c(
   CPU = "#0072B2", DIMM = "#9C36B5", GPU = "#009E73",
   NIC = "#56B4E9", FAN = "#3B82F6", PSU = "#F0E442",
   DRIVE = "#CC79A7", PCIe = "#E69F00"
 )
+
+KSL_HW_TYPE_COLOURS <- local({
+  cfg <- KSL_CLUSTERS_CFG$colors$hardware_graph
+  if (is.null(cfg) || !is.list(cfg) || length(cfg) == 0) return(KSL_HW_TYPE_DEFAULTS)
+  res <- KSL_HW_TYPE_DEFAULTS
+  for (nm in names(cfg)) {
+    val <- cfg[[nm]]
+    if (is.character(val) && length(val) > 0 && nzchar(as.character(val)[1]))
+      res[[nm]] <- as.character(val)[1]
+  }
+  res
+})
 
 ksl_hardware_graph <- function(inv) {
   counts <- c(
