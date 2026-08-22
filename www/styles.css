@@ -1045,6 +1045,10 @@ table.dataTable thead .sorting_desc:after {
                  border: 1px solid var(--ksl-border-2); }
 .modal-header, .modal-footer { border-color: var(--ksl-border); }
 .modal-body { max-height: 80vh; overflow-y: auto; }
+
+/* Wider node drawer modals (Shiny size = xl -> modal-xl). */
+.modal-xl, .modal-lg { width: 92vw; max-width: 1400px; }
+.modal-xl .modal-body, .modal-lg .modal-body { max-height: 85vh; }
 .form-control, .selectize-input {
   background: var(--ksl-bg-3) !important; color: var(--ksl-text) !important;
   border: 1px solid var(--ksl-border-2) !important;
@@ -1347,7 +1351,7 @@ hr { border-color: var(--ksl-border); }
 }
 .ksl-drawer-pills .btn-danger {
   border-color: var(--ksl-bad);
-  color: #f3a0a0;
+  color: #fca5a5;
 }
 
 /* --- Login page ---------------------------------------------------------- */
