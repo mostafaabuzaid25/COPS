@@ -747,7 +747,8 @@ server <- function(input, output, session) {
       lapply(type_items, function(item) {
         div(class = "ksl-type-legend-item",
           span(class = "ksl-type-legend-swatch",
-               style = sprintf("background:%s;", ksl_type_color(item$type))),
+               style = sprintf("background:%s; box-shadow:0 0 6px %s;",
+                               ksl_type_color(item$type), ksl_type_color(item$type))),
           item$label)
       })
     )
@@ -761,16 +762,22 @@ server <- function(input, output, session) {
             ksl_cluster_color(cl$name)
           div(class = "ksl-cluster-legend-item",
             span(class = "ksl-cluster-legend-dot",
-                 style = sprintf("background:%s;", cl_color)),
+                 style = sprintf("background:%s; box-shadow:0 0 6px %s;", cl_color, cl_color)),
             cl$public_name)
         })
       )
     } else NULL
 
-    tagList(
-      type_legend,
-      cluster_legend,
-      div(class = "ksl-rack-grid", rack_divs)
+    div(class = "ksl-rack-view-wrap",
+      div(class = "ksl-rack-grid", rack_divs),
+      div(class = "ksl-rack-legend-overlay",
+        div(class = "ksl-rack-legend-block",
+          div(class = "ksl-rack-legend-heading", "Type"),
+          type_legend),
+        div(class = "ksl-rack-legend-block",
+          div(class = "ksl-rack-legend-heading", "Cluster"),
+          cluster_legend)
+      )
     )
   })
 
