@@ -93,13 +93,22 @@ ksl_require_role <- function(authenticated, current_role, required) {
 #' Wrap a guard result into a safe UI notification.
 #' Returns TRUE if authorized, FALSE if blocked (and shows notification).
 ksl_guard <- function(authenticated, current_role, required, session) {
-  # DEV ONLY: resolve reactive auth value and bypass role checks.
-  # The password gate is still required; roles will be enforced in production.
   if (is.function(authenticated)) authenticated <- authenticated()
   if (!isTRUE(authenticated)) {
     tryCatch(showNotification("Authentication required", type = "error",
                               duration = 5, session = session),
              error = function(e2) NULL)
+    return(FALSE)
+  }
+  # Server-side role enforcement is not optional: UI visibility is not
+  # authorization.
+  if (!isTRUE(tryCatch(
+    ksl_require_role(authenticated, current_role, required),
+    error = function(e) FALSE))) {
+    tryCatch(showNotification(
+      sprintf("Insufficient privileges: requires %s", required),
+      type = "error", duration = 5, session = session),
+      error = function(e2) NULL)
     return(FALSE)
   }
   TRUE
