@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="260" height="220" viewBox="0 0 260 220">
+
+<defs>
+  <style>
+    .bg { fill:#f8fafc; }
+    .panel { fill:#ffffff; stroke:#1f2937; stroke-width:3; }
+    .label { font:700 18px Arial, Helvetica, sans-serif; fill:#111827; }
+    .small { font:400 14px Arial, Helvetica, sans-serif; fill:#374151; }
+    .tiny { font:400 12px Arial, Helvetica, sans-serif; fill:#4b5563; }
+    .metric { font:700 12px Arial, Helvetica, sans-serif; fill:#0f172a; }
+    .cpu { fill:#dbeafe; stroke:#2563eb; stroke-width:2.5; }
+    .mem { fill:#dcfce7; stroke:#16a34a; stroke-width:2; }
+    .gpu { fill:#fef3c7; stroke:#d97706; stroke-width:2.5; }
+    .storage { fill:#ede9fe; stroke:#7c3aed; stroke-width:2; }
+    .network { fill:#cffafe; stroke:#0891b2; stroke-width:2; }
+    .power { fill:#fee2e2; stroke:#dc2626; stroke-width:2; }
+    .fan { fill:#e5e7eb; stroke:#6b7280; stroke-width:2; }
+    .board { fill:#f8fafc; stroke:#64748b; stroke-width:2; }
+    .bmc { fill:#fce7f3; stroke:#db2777; stroke-width:2; }
+    .neutral { fill:#f3f4f6; stroke:#64748b; stroke-width:2; }
+    .slot-label { font:700 12px Arial, Helvetica, sans-serif; fill:#111827; }
+    .status-ok { fill:#16a34a; }
+    .status-warn { fill:#eab308; }
+    .status-crit { fill:#dc2626; }
+  </style>
+
+  <g id="fan-symbol">
+    <rect x="-30" y="-30" width="60" height="60" rx="10" class="fan"/>
+    <circle cx="0" cy="0" r="22" fill="#f9fafb" stroke="#6b7280" stroke-width="2"/>
+    <path d="M0,-18 C10,-17 18,-9 17,-1 C6,-3 2,-9 0,-18 Z" fill="#9ca3af"/>
+    <path d="M18,0 C17,10 9,18 1,17 C3,6 9,2 18,0 Z" fill="#9ca3af"/>
+    <path d="M0,18 C-10,17 -18,9 -17,1 C-6,3 -2,9 0,18 Z" fill="#9ca3af"/>
+    <path d="M-18,0 C-17,-10 -9,-18 -1,-17 C-3,-6 -9,-2 -18,0 Z" fill="#9ca3af"/>
+    <circle cx="0" cy="0" r="5" fill="#6b7280"/>
+  </g>
+</defs>
+
+<rect width="260" height="220" class="bg"/>
+<g id="cpu-1" data-component="cpu" data-name="CPU 1" data-model="Intel Xeon" data-temp="67" data-util="82" data-power="164">
+  <rect x="55" y="38" width="150" height="118" rx="18" class="cpu"/>
+  <rect x="78" y="61" width="104" height="72" rx="10" fill="#ffffff" stroke="#93c5fd" stroke-width="2"/>
+  <text x="130" y="103" text-anchor="middle" class="label">CPU</text>
+  <text x="130" y="176" text-anchor="middle" class="small">Socketed processor</text>
+  <text id="cpu-1-temp" x="58" y="202" class="metric">Temp: 67°C</text>
+  <text id="cpu-1-util" x="145" y="202" class="metric">Util: 82%</text>
+</g>
+</svg>
