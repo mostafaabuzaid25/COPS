@@ -99,7 +99,6 @@ as11-3,KH09,33,4,,as11-3,as11-3,RDS,,,-
 as20-1,KH09,25,4,,as20-1,as20-1,RDS,,,-
 as11-2,KH09,17,4,,as11-2,as11-2,RDS,,,-
 as11-1,KH09,13,4,,as11-1,as11-1,RDS,,,-
-as14,KH09,21,4,,as14,as14,RDS,,,-
 comp361,KH03,26,1,smaster2,compt361,comp361,CPU,192.168.178.21,root,lanplus
 comp360,KH03,25,1,smaster2,compt360,comp360,CPU,192.168.178.20,root,lanplus
 comp357,KH03,22,1,smaster2,compt357,comp357,CPU,192.168.178.17,root,lanplus
@@ -495,7 +494,6 @@ smaster,KH10,2,1,unassigned,smaster,smaster,HEADNODE,,,-
 classc028,KH19,28,1,markov3,classct028,classc028,CPU,192.168.186.38,root,lanplus
 classc027,KH19,27,1,markov3,classct027,classc027,CPU,192.168.186.37,root,lanplus
 gpu031,KH13,24,2,smaster2,gput031,gpu031,GPU,192.168.180.40,root,unknown
-nautilusg01,KH16,21,2,unassigned,nautilusg01,nautilusg01,GPU,,,-
 aiscii01,KH00,8,6,smaster2,aisciit01,drac-aiscii01,GPU,192.168.182.13,root,lanplus
 aiscii02,KH00,16,6,smaster2,aisciit02,aiscii02,GPU,192.168.182.14,root,lanplus
 aiscii04,KH02,16,6,smaster2,aisciit04,aiscii04,GPU,192.168.182.16,root,lanplus
@@ -511,3 +509,5 @@ pdu-kh02-u02,KH02,2,2,unassigned,pdu-kh02-u02,pdu-kh02-u02,PDU,,,-
 liu_fiberpanel,KH00,42,1,unassigned,liu_fiberpanel,drac_liu_fiberpanel,SWITCH,,,-
 pdu-kh00-u02,KH00,2,2,unassigned,pdu-kh00-u02,pdu-kh00-u02,PDU,,,-
 pdu-kh01-u02,KH01,2,2,unassigned,pdu-kh01-u02,pdu-kh01-u02,PDU,,,-
+nautilusg01,KH16,21,2,unassigned,nautilusg01,nautilusg01,GPU,,,-
+as14,KH09,21,4,unassigned,as14,as14,RDS,,,-
