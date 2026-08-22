@@ -168,11 +168,11 @@ body {
 
 .ksl-rack-grid {
   display: grid;
-  /* Default: 4 columns x 2 rows with RACKS_PER_PAGE = 8. */
-  grid-template-columns: repeat(4, 1fr);
+  /* Default: 6 columns x 2 rows with RACKS_PER_PAGE = 12. */
+  grid-template-columns: repeat(6, 1fr);
   grid-auto-rows: minmax(0, auto);
-  gap: 12px;
-  padding: 8px 14px;
+  gap: 8px;
+  padding: 6px 10px;
   align-items: start;
 }
 /* --- Refresh flash prevention -----------------------------------------------
