@@ -401,10 +401,10 @@ ksl_render_slot <- function(slot, nodes, mode, rack_name = "") {
            style = sprintf("color:%s;background:transparent;border:1px solid %s;", cc_infra, cc_infra),
            cluster_disp) else NULL
     type_colour <- ksl_type_color(slot$kind)
-    # Infrastructure type is shown by a coloured left border and the device
-    # name, keeping the slot readable against the dark chassis background.
+    # Infrastructure type is shown by a coloured left border and a coloured
+    # node-name pill; the type label itself is removed to avoid duplication.
     infra_style <- sprintf("%s border-left: 4px solid %s;", style, type_colour)
-    name_style <- sprintf("color:%s;", type_colour)
+    name_style <- sprintf("color:#fff;background:%s;padding:1px 5px;border-radius:2px;text-shadow:none;min-width:0;width:fit-content;max-width:100%%;flex:0 1 auto;", type_colour)
     return(div(class = "ksl-ru",
       div(class = "ksl-ru-label", ru_labels),
       div(class = paste("ksl-slot ksl-slot-infra", kindclass), style = infra_style,
@@ -412,7 +412,6 @@ ksl_render_slot <- function(slot, nodes, mode, rack_name = "") {
           sprintf("Shiny.setInputValue('node_click', '%s', {priority:'event'});",
                   ksl_js_string(device_name)) else NULL,
         div(class = "ksl-slot-name", style = name_style, slot$device),
-        div(class = "ksl-slot-kind", style = name_style, toupper(slot$kind)),
         cluster_tag
       )
     ))
@@ -446,11 +445,11 @@ ksl_render_slot <- function(slot, nodes, mode, rack_name = "") {
          cluster_disp) else NULL
   node_type <- if (!is.null(node) && !is.null(node$type)) node$type else slot$node_class
   type_colour <- ksl_type_color(node_type)
-  # Hardware type is shown as a 4px left border (brand rule).  The state,
-  # health, or power value is shown by the ksl-slot-state badge on top.
-  # Use !important so the brand CSS border colour is overridden per type.
+  # Hardware type is shown as a 4px left border (brand rule).  The node name
+  # itself is white text inside a coloured pill so it is readable and the type
+  # is instantly recognisable, like the Slurm state badge.
   slot_style <- sprintf("%s border-left-color:%s !important;", style, type_colour)
-  name_style <- sprintf("color:%s;", type_colour)
+  name_style <- sprintf("color:#fff;background:%s;padding:1px 5px;border-radius:2px;text-shadow:none;min-width:0;width:fit-content;max-width:100%%;flex:0 1 auto;", type_colour)
 
   div(class = "ksl-ru",
     div(class = "ksl-ru-label", ru_labels),
