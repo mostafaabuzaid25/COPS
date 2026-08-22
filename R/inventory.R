@@ -115,8 +115,6 @@ ksl_normalize_inventory <- function(node) {
         threads = as.integer(ksl_or_num(p$threads, NA_integer_)),
         max_mhz = ksl_or_num(p$max_mhz, NA_real_),
         current_mhz = ksl_or_num(p$current_mhz, NA_real_),
-        temperature_c = ksl_or_num(p$temperature_c, ksl_or_num(p$current_temp, NA_real_)),
-        power_w = ksl_or_num(p$power_w, NA_real_),
         source = ksl_or_empty(inv$source, "ssh")
       )
     }
@@ -199,8 +197,6 @@ ksl_normalize_inventory <- function(node) {
         power_w = ksl_or_num(g$power_w, NA_real_),
         power_limit_w = ksl_or_num(g$power_limit_w, NA_real_),
         memory_total_mb = ksl_or_num(g$memory_total_mb, NA_real_),
-        memory_total_gb = ksl_or_num(g$memory_total_gb, NA_real_),
-        memory_used_gb = ksl_or_num(g$memory_used_gb, NA_real_),
         source = "ssh"
       )
     }
@@ -218,41 +214,8 @@ ksl_normalize_inventory <- function(node) {
         power_w = ksl_or_num(g$power_w, NA_real_),
         power_limit_w = ksl_or_num(g$power_limit_w, NA_real_),
         memory_total_mb = ksl_or_num(g$memory_total_mb, NA_real_),
-        memory_total_gb = ksl_or_num(g$memory_total_gb, NA_real_),
-        memory_used_gb = ksl_or_num(g$memory_used_gb, NA_real_),
         source = "ssh"
       )
-    }
-  }
-  if (length(gpus) == 0 && !is.null(inv$gpus) && length(inv$gpus) > 0) {
-    for (g in inv$gpus) {
-      gpus[[length(gpus) + 1L]] <- list(
-        index = ksl_or_num(g$index, length(gpus) + 1L),
-        name = ksl_or_empty(g$name),
-        brand = ksl_vendor_short(ksl_or_empty(g$brand, g$name)),
-        pci = ksl_or_empty(g$pci),
-        uuid = ksl_or_empty(g$uuid),
-        temperature_c = ksl_or_num(g$temperature_c, NA_real_),
-        utilization_pct = ksl_or_num(g$utilization_pct, NA_real_),
-        power_w = ksl_or_num(g$power_w, NA_real_),
-        power_limit_w = ksl_or_num(g$power_limit_w, NA_real_),
-        memory_total_mb = ksl_or_num(g$memory_total_mb, NA_real_),
-        memory_total_gb = ksl_or_num(g$memory_total_gb, NA_real_),
-        memory_used_gb = ksl_or_num(g$memory_used_gb, NA_real_),
-        source = "ssh"
-      )
-    }
-  }
-  # Derive GB values when only MB or only GB are supplied.
-  for (i in seq_along(gpus)) {
-    g <- gpus[[i]]
-    if (!is.finite(ksl_or_num(g$memory_total_gb, NA_real_))) {
-      mb <- ksl_or_num(g$memory_total_mb, NA_real_)
-      if (is.finite(mb) && mb > 0) gpus[[i]]$memory_total_gb <- mb / 1024
-    }
-    if (!is.finite(ksl_or_num(g$memory_used_gb, NA_real_))) {
-      mb <- ksl_or_num(g$memory_used_mb, NA_real_)
-      if (is.finite(mb) && mb > 0) gpus[[i]]$memory_used_gb <- mb / 1024
     }
   }
 
@@ -267,14 +230,6 @@ ksl_normalize_inventory <- function(node) {
                         voltage_v = ksl_or_num(p$voltage_v, NA_real_),
                         power_w = ksl_or_num(p$power_w, NA_real_),
                         source = "bmc")
-    }
-  }
-  if (length(psus) == 0 && !is.null(inv$psus) && length(inv$psus) > 0) {
-    for (i in seq_along(inv$psus)) {
-      p <- inv$psus[[i]]
-      psus[[i]] <- list(index = i, current_a = NA_real_, voltage_v = NA_real_,
-                        power_w = ksl_or_num(p$power_w, NA_real_),
-                        source = ksl_or_empty(inv$source, "ssh"))
     }
   }
   if (length(psus) == 0) {
