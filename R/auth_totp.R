@@ -66,8 +66,8 @@ ksl_totp_qr_svg <- function(username, secret, issuer = "COPS") {
   qr <- qrcode::qr_code(uri, ecl = "M")
   tmp <- tempfile("cops-qr-", fileext = ".svg")
   on.exit(unlink(tmp), add = TRUE)
-  qrcode::generate_svg(qr, size = 3, padding = 1, background = "white",
-                       foreground = "black", filename = tmp, css = "")
+  qrcode::generate_svg(qr, size = 240, background = "white",
+                       foreground = "black", filename = tmp, show = FALSE)
   paste(readLines(tmp, warn = FALSE), collapse = "\n")
 }
 

@@ -354,6 +354,7 @@ server <- function(input, output, session) {
 
   observeEvent(input$ksl_enroll_request, {
     u <- ksl_validate_username(input$ksl_enroll_username)
+    cat("DEBUG enroll request u:", u, "input:", input$ksl_enroll_request, "\n")
     if (is.null(u)) {
       output$ksl_enroll_status <- renderUI(div(class = "ksl-login-error", "Invalid username"))
       return()
@@ -366,7 +367,7 @@ server <- function(input, output, session) {
       ksl_auth_request_enrollment(u, "enrollment", source_ip = if (!is.null(session$request$REMOTE_ADDR)) as.character(session$request$REMOTE_ADDR)[1] else ""),
       error = function(e) conditionMessage(e)
     )
-    if (is.character(res) && grepl("^[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}$", res)) {
+    if (is.character(res) && grepl("^[0-9A-Z]{8}-[0-9A-Z]{8}-[0-9A-Z]{8}-[0-9A-Z]{8}$", res)) {
       output$ksl_enroll_status <- renderUI(div(class = "ksl-login-success",
         "If your account is allowed, an enrollment code was sent to ", ksl_institutional_email_for(u), "."))
       enroll_user_rv(u)
@@ -417,7 +418,7 @@ server <- function(input, output, session) {
       ksl_auth_request_enrollment(u, "reset", source_ip = if (!is.null(session$request$REMOTE_ADDR)) as.character(session$request$REMOTE_ADDR)[1] else ""),
       error = function(e) conditionMessage(e)
     )
-    if (is.character(res) && grepl("^[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}$", res)) {
+    if (is.character(res) && grepl("^[0-9A-Z]{8}-[0-9A-Z]{8}-[0-9A-Z]{8}-[0-9A-Z]{8}$", res)) {
       output$ksl_reset_status <- renderUI(div(class = "ksl-login-success",
         "If your account is allowed, a reset code was sent to ", ksl_institutional_email_for(u), "."))
       reset_user_rv(u)
