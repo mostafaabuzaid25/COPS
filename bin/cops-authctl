@@ -1,0 +1,158 @@
+#!/usr/bin/env bash
+# =============================================================================
+# cops-authctl — Root-only COPS authentication maintenance control
+# =============================================================================
+#
+# This script is run by root on the server. It sets the authentication
+# operational mode and never executes any Shiny or mail commands.
+#
+# Usage:
+#   cops-authctl status
+#   cops-authctl maintenance --reason "..." [--expires-in 60m]
+#   cops-authctl normal --reason "..."
+#   cops-authctl create-breakglass
+#
+# Requires EUID 0.
+
+set -euo pipefail
+
+MODE_FILE="/var/lib/cops-auth/control/auth-mode.json"
+MODE_DIR="$(dirname "$MODE_FILE")"
+
+usage() {
+  cat <<EOF
+Usage: $0 {status|maintenance|normal|create-breakglass} [options]
+
+  status               Show current auth mode.
+  maintenance --reason TEXT [--expires-in DURATION]
+                       Set MAINTENANCE mode.
+  normal --reason TEXT Set NORMAL mode.
+  create-breakglass    Generate a break-glass secret (root sets env).
+
+Examples:
+  $0 maintenance --reason "SSSD maintenance" --expires-in 60m
+  $0 normal --reason "Maintenance completed"
+EOF
+  exit 1
+}
+
+die() {
+  echo "ERROR: $*" >&2
+  exit 1
+}
+
+require_root() {
+  if [[ $EUID -ne 0 ]]; then
+    die "This command requires root privileges"
+  fi
+}
+
+ensure_dir() {
+  require_root
+  if [[ ! -d "$MODE_DIR" ]]; then
+    mkdir -p "$MODE_DIR"
+    chmod 0750 "$MODE_DIR"
+    chown root:root "$MODE_DIR"
+  fi
+}
+
+iso_now() { date -u +"%Y-%m-%dT%H:%M:%SZ"; }
+
+iso_from_duration() {
+  local d="$1"
+  # Convert to seconds for expected_until
+  local now
+  now=$(date +%s)
+  local seconds
+  case "$d" in
+    *m) seconds="${d%m}"; seconds=$((seconds * 60)) ;;
+    *h) seconds="${d%h}"; seconds=$((seconds * 3600)) ;;
+    *d) seconds="${d%d}"; seconds=$((seconds * 86400)) ;;
+    *)  seconds="$d" ;;
+  esac
+  date -u -d "@${now} + $seconds seconds" +"%Y-%m-%dT%H:%M:%SZ"
+}
+
+write_mode() {
+  local mode="$1" reason="$2" expires="${3:-}"
+  ensure_dir
+
+  tmp="${MODE_FILE}.tmp.$$"
+  cat >"$tmp" <<EOF
+{
+  "version": 1,
+  "mode": "$mode",
+  "changed_at": "$(iso_now)",
+  "changed_by": "root",
+  "reason": $(jq -R --slurp '.' <<<"$reason" 2>/dev/null || python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()), end="")' <<<"$reason"),
+  "expected_until": $(if [[ -n "$expires" ]]; then echo "\"$expires\""; else echo "null"; fi)
+}
+EOF
+  chmod 0640 "$tmp"
+  chown root:root "$tmp"
+  mv -f "$tmp" "$MODE_FILE"
+  chmod 0640 "$MODE_FILE"
+  echo "Auth mode set to $mode"
+  logger -t cops-authctl "Auth mode $mode: $reason"
+}
+
+cmd_status() {
+  if [[ ! -f "$MODE_FILE" ]]; then
+    echo "Auth mode: NORMAL (no control file)"
+    return 0
+  fi
+  if command -v jq >/dev/null; then
+    jq . "$MODE_FILE"
+  else
+    cat "$MODE_FILE"
+  fi
+}
+
+cmd_maintenance() {
+  require_root
+  local reason="" expires=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --reason) reason="$2"; shift 2 ;;
+      --expires-in) expires=$(iso_from_duration "$2"); shift 2 ;;
+      *) usage ;;
+    esac
+  done
+  [[ -n "$reason" ]] || die "--reason is required"
+  write_mode "MAINTENANCE" "$reason" "$expires"
+}
+
+cmd_normal() {
+  require_root
+  local reason=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --reason) reason="$2"; shift 2 ;;
+      *) usage ;;
+    esac
+  done
+  [[ -n "$reason" ]] || die "--reason is required"
+  write_mode "NORMAL" "$reason"
+}
+
+cmd_create_breakglass() {
+  require_root
+  secret=$(openssl rand -hex 32)
+  totp_secret=$(openssl rand -hex 20)
+  echo "COPS_BREAKGLASS_SECRET=$secret"
+  echo "COPS_BREAKGLASS_TOTP_SECRET=$totp_secret"
+  echo
+  echo "Store these as root-only environment variables for the Shiny service."
+  echo "The TOTP secret should be provisioned to a secure authenticator."
+  logger -t cops-authctl "Generated break-glass credentials"
+}
+
+[[ $# -ge 1 ]] || usage
+
+case "$1" in
+  status)        shift; cmd_status "$@" ;;
+  maintenance)   shift; cmd_maintenance "$@" ;;
+  normal)        shift; cmd_normal "$@" ;;
+  create-breakglass) shift; cmd_create_breakglass "$@" ;;
+  *) usage ;;
+esac

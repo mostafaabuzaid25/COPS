@@ -1,0 +1,151 @@
+# =============================================================================
+# auth_storage.R — COPS authentication/access database
+# =============================================================================
+#
+# Persistent SQLite store for:
+#   * user_access
+#   * totp_users
+#   * enrollment_tokens
+#   * auth_sessions
+#   * audit_log
+#
+# Location: /var/lib/cops-auth/auth.sqlite  (production)
+# or a test path set by COPS_AUTH_DB env var.
+#
+# No passwords, secrets, or plaintext tokens are stored.
+
+library(DBI)
+library(RSQLite)
+
+# -----------------------------------------------------------------------------
+# Paths and key helper
+# -----------------------------------------------------------------------------
+
+ksl_auth_db_path <- function() {
+  Sys.getenv("COPS_AUTH_DB", "/var/lib/cops-auth/auth.sqlite")
+}
+
+ksl_auth_db_dir <- function() {
+  dirname(ksl_auth_db_path())
+}
+
+#' Ensure the database directory exists. Returns the path.
+ksl_ensure_auth_db_dir <- function() {
+  d <- ksl_auth_db_dir()
+  if (!dir.exists(d)) {
+    dir.create(d, recursive = TRUE, showWarnings = FALSE, mode = "0750")
+  }
+  d
+}
+
+#' Open the SQLite database. Creates the file on first use.
+ksl_auth_db <- function() {
+  ksl_ensure_auth_db_dir()
+  dbConnect(RSQLite::SQLite(), ksl_auth_db_path())
+}
+
+#' Close a database connection safely.
+ksl_auth_db_close <- function(con) {
+  tryCatch(dbDisconnect(con), error = function(e) NULL)
+}
+
+# -----------------------------------------------------------------------------
+# Schema creation / migration
+# -----------------------------------------------------------------------------
+
+ksl_auth_schema <- function() {
+  c(
+    "CREATE TABLE IF NOT EXISTS user_access (
+      username TEXT PRIMARY KEY,
+      state TEXT NOT NULL DEFAULT 'PENDING',
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+      updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+      created_by TEXT,
+      updated_by TEXT,
+      reason TEXT,
+      notes TEXT,
+      allowed_at TEXT,
+      allowed_by TEXT,
+      banned_at TEXT,
+      banned_by TEXT,
+      previous_state TEXT
+    )",
+    "CREATE TABLE IF NOT EXISTS totp_users (
+      username TEXT PRIMARY KEY,
+      encrypted_secret BLOB,
+      status TEXT NOT NULL DEFAULT 'NOT_ENROLLED',
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+      updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+      enrolled_at TEXT,
+      last_accepted_totp_step INTEGER
+    )",
+    "CREATE TABLE IF NOT EXISTS enrollment_tokens (
+      id TEXT PRIMARY KEY,
+      username TEXT NOT NULL,
+      purpose TEXT NOT NULL,
+      token_hash TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+      expires_at TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'ACTIVE',
+      attempt_count INTEGER NOT NULL DEFAULT 0,
+      max_attempts INTEGER NOT NULL DEFAULT 5,
+      used_at TEXT,
+      revoked_at TEXT,
+      locked_at TEXT,
+      request_ip TEXT
+    )",
+    "CREATE INDEX IF NOT EXISTS idx_enrollment_tokens_user ON enrollment_tokens(username, status)",
+    "CREATE TABLE IF NOT EXISTS auth_sessions (
+      session_id_hash TEXT PRIMARY KEY,
+      username TEXT NOT NULL,
+      auth_method TEXT,
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+      last_activity_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+      expires_at TEXT NOT NULL,
+      source_ip TEXT,
+      user_agent TEXT,
+      status TEXT NOT NULL DEFAULT 'ACTIVE',
+      revoked_reason TEXT,
+      revoked_at TEXT
+    )",
+    "CREATE INDEX IF NOT EXISTS idx_auth_sessions_user ON auth_sessions(username, status)",
+    "CREATE TABLE IF NOT EXISTS audit_log (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      timestamp TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+      actor TEXT,
+      event TEXT NOT NULL,
+      target_user TEXT,
+      result TEXT,
+      source_ip TEXT,
+      session_id TEXT,
+      metadata TEXT
+    )",
+    "CREATE INDEX IF NOT EXISTS idx_audit_log_user ON audit_log(target_user)",
+    "CREATE INDEX IF NOT EXISTS idx_audit_log_event ON audit_log(event, timestamp)"
+  )
+}
+
+#' Create tables if missing. Safe to call on every app startup.
+ksl_auth_init_db <- function() {
+  con <- ksl_auth_db()
+  on.exit(ksl_auth_db_close(con))
+  for (stmt in ksl_auth_schema()) {
+    dbExecute(con, stmt)
+  }
+  # Schema version marker (kept in a simple singleton table)
+  dbExecute(con, "CREATE TABLE IF NOT EXISTS _schema_version (version INTEGER PRIMARY KEY)")
+  if (dbGetQuery(con, "SELECT COUNT(*) AS n FROM _schema_version")$n == 0) {
+    dbExecute(con, "INSERT INTO _schema_version(version) VALUES (1)")
+  }
+  TRUE
+}
+
+#' Reset the database (used in tests only).
+ksl_auth_reset_db <- function() {
+  con <- ksl_auth_db()
+  on.exit(ksl_auth_db_close(con))
+  for (t in c("_schema_version", "audit_log", "auth_sessions", "enrollment_tokens", "totp_users", "user_access")) {
+    tryCatch(dbExecute(con, sprintf("DROP TABLE IF EXISTS %s", t)), error = function(e) NULL)
+  }
+  ksl_auth_init_db()
+}
