@@ -50,10 +50,16 @@ ksl_safe_process_run <- function(cmd, args = character(0), timeout = 5, stdin = 
   if (!is.null(stdin) && !is.character(stdin)) {
     return(list(status = 1, stdout = "", stderr = "invalid stdin"))
   }
+  stdin_file <- NULL
+  if (is.character(stdin) && nzchar(stdin)) {
+    stdin_file <- tempfile("cops-stdin-")
+    on.exit(unlink(stdin_file), add = TRUE)
+    writeLines(stdin, stdin_file, useBytes = TRUE)
+  }
   tryCatch({
     res <- processx::run(cmd, args, timeout = timeout, error_on_status = FALSE,
                          cleanup_tree = TRUE,
-                         stdin = if (!is.null(stdin)) stdin else "")
+                         stdin = stdin_file)
     list(status = res$status, stdout = res$stdout, stderr = res$stderr)
   }, error = function(e) {
     list(status = 1, stdout = "", stderr = conditionMessage(e))
