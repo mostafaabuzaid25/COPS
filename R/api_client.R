@@ -314,7 +314,7 @@ ksl_valid_node <- function(node) {
   node <- tolower(trimws(as.character(node)))
   if (!nzchar(node)) return(NULL)
   if (nchar(node) > 63) return(NULL)
-  if (!grepl("^[a-z0-9][a-z0-9.-]*$", node)) return(NULL)
+  if (!grepl("^[a-z0-9][a-z0-9._-]*$", node)) return(NULL)
   if (grepl("\\.\\.", node)) return(NULL)
   node
 }
