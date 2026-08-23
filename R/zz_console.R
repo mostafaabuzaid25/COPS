@@ -304,8 +304,9 @@ ksl_console_kill_processes <- function(token_line) {
   # Find the running x11vnc for this port and parse the display number.
   display <- NULL
   try({
-    info <- system2("pgrep", c("-a", "-f", paste0("[x]11vnc.*-rfbport.*", port)),
-                    stdout = TRUE, stderr = FALSE, wait = TRUE)
+    info <- suppressWarnings(
+      system2("pgrep", c("-a", "-f", paste0("[x]11vnc.*-rfbport.*", port)),
+              stdout = TRUE, stderr = FALSE, wait = TRUE))
     m <- regmatches(info, regexpr("-display :([0-9]+)", info, perl = TRUE))
     if (length(m) > 0 && !identical(m, character(0))) {
       display <- sub("-display :", "", m[1])
