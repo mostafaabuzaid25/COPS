@@ -41,8 +41,24 @@ ksl_permission_map <- function() {
 
 #' Resolve a user's capabilities from their Linux groups.
 #' Returns a sorted vector of unique capability strings.
+#' Return the configured per-user superusers (always "*").
+ksl_superusers <- function() {
+  env <- Sys.getenv("COPS_SUPERUSERS", "")
+  cfg <- ksl_auth_cfg("permissions", "superusers") %||% character(0)
+  c(
+    unlist(strsplit(env, "[,[:space:]]+"), use.names = FALSE),
+    as.character(cfg)
+  )
+}
+
 ksl_user_capabilities <- function(username) {
-  groups <- ksl_get_server_groups(username)
+  u <- ksl_normalise_username(username)
+  if (is.null(u)) return(character(0))
+
+  # Per-user superuser override
+  if (u %in% ksl_superusers()) return("*")
+
+  groups <- ksl_get_server_groups(u)
   if (length(groups) == 0) return(character(0))
 
   pmap <- ksl_permission_map()
