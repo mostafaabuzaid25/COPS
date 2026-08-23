@@ -18,8 +18,11 @@ ksl_console_start <- function(node, type = "kvm") {
     stop("Console type '", type, "' is not supported")
   }
 
-  # Remove any existing token for this node so a fresh click always wins.
-  ksl_console_remove_by_node(node)
+  # Different console types for the same node can coexist (KVM + SOL + SSH +
+  # iDRAC).  Clean up any expired tokens, then replace only a previous session
+  # of the same type; other open sessions keep running.
+  ksl_console_cleanup()
+  ksl_console_remove_by_node_and_type(node, type)
 
   session_id <- paste0(
     type, "_",
@@ -254,6 +257,26 @@ ksl_console_remove_by_node <- function(node) {
   removed <- lines[!keep]
   writeLines(lines[keep], KSL_CONSOLE_TOKEN_FILE)
   for (ln in removed) {
+    ksl_console_kill_processes(ln)
+  }
+  invisible(NULL)
+}
+
+#' Remove token file entries for a specific node and console type.
+#' This lets different console types for the same node (KVM, SOL, SSH, iDRAC)
+#' remain open while only a same-type re-click replaces an existing session.
+ksl_console_remove_by_node_and_type <- function(node, type) {
+  if (!file.exists(KSL_CONSOLE_TOKEN_FILE)) return(invisible(NULL))
+  if (!is.character(node) || length(node) == 0 || !nzchar(node)) return(invisible(NULL))
+  if (!is.character(type) || length(type) == 0 || !nzchar(type)) return(invisible(NULL))
+  node_key <- gsub("[^A-Za-z0-9]", "-", node)
+  pattern <- paste0("^", type, "_", node_key, "_")
+  lines <- readLines(KSL_CONSOLE_TOKEN_FILE)
+  removed <- grepl(pattern, lines, perl = TRUE)
+  if (!any(removed)) return(invisible(NULL))
+  to_kill <- lines[removed]
+  writeLines(lines[!removed], KSL_CONSOLE_TOKEN_FILE)
+  for (ln in to_kill) {
     ksl_console_kill_processes(ln)
   }
   invisible(NULL)
