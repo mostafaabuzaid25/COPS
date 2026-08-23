@@ -57,6 +57,23 @@ ui <- fluidPage(
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("topology.css?v=", as.integer(file.info("www/topology.css")$mtime))),
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("brand/cops-brand.css?v=", as.integer(file.info("www/brand/cops-brand.css")$mtime))),
     tags$meta(name = "viewport", content = "width=device-width, initial-scale=1"),
+    tags$script(HTML("
+      // Native color input binding so palette edits are reported to Shiny.
+      var kslColorInputBinding = $.extend(new Shiny.InputBinding(), {
+        find: function(scope) { return $(scope).find('input.ksl-native-color[type=\"color\"]'); },
+        getValue: function(el) { return $(el).val(); },
+        setValue: function(el, value) { $(el).val(value); },
+        subscribe: function(el, callback) {
+          $(el).on('input.kslColor change.kslColor', function() { callback(false); });
+        },
+        unsubscribe: function(el) { $(el).off('.kslColor'); },
+        receiveMessage: function(el, data) {
+          if (data && data.hasOwnProperty('value')) { $(el).val(data.value); }
+          $(el).trigger('change');
+        }
+      });
+      Shiny.inputBindings.register(kslColorInputBinding, 'ksl.color');
+    ")),
     tags$script(src = paste0("sol_terminal.js?v=", as.integer(file.info("www/sol_terminal.js")$mtime)))
   ),
 
@@ -2842,18 +2859,20 @@ server <- function(input, output, session) {
     tagList(
       tags$script(HTML(paste0(
         "$(document).on('input','.ksl-color-input',function(){",
-        "  var h=this.id+'_hex'; $('#'+h).val(this.value.toUpperCase());",
-        "  $(this).closest('.ksl-color-row').find('.ksl-color-swatch').css('background',this.value);",
+        "  var h=this.id+'_hex'; var v=this.value.toUpperCase();",
+        "  $('#'+h).val(v).trigger('input').trigger('change');",
+        "  $(this).closest('.ksl-color-row').find('.ksl-color-swatch').css('background',v);",
         "  var p=this.getAttribute('data-preset');",
-        "  if(p && this.value.toUpperCase()!==p){var s=this.getAttribute('data-section'); if(s) $('#cfg_theme_'+s).val('custom');}",
+        "  if(p && v!==p){var s=this.getAttribute('data-section'); if(s){var t=$('#cfg_theme_'+s); if(t.val()!=='custom'){t.val('custom'); t.trigger('change');}}}",
         "});",
         "$(document).on('input','.ksl-color-hex',function(){",
         "  var c=this.id.replace(/_hex$/,'');",
         "  if(/^#[0-9A-Fa-f]{6}$/.test(this.value)){",
-        "    $('#'+c).val(this.value.toUpperCase());",
-        "    $('#'+c).closest('.ksl-color-row').find('.ksl-color-swatch').css('background',this.value);",
+        "    var v=this.value.toUpperCase();",
+        "    $('#'+c).val(v).trigger('input').trigger('change');",
+        "    $('#'+c).closest('.ksl-color-row').find('.ksl-color-swatch').css('background',v);",
         "    var p=$('#'+c).attr('data-preset');",
-        "    if(p && this.value.toUpperCase()!==p){var s=$('#'+c).attr('data-section'); if(s) $('#cfg_theme_'+s).val('custom');}",
+        "    if(p && v!==p){var s=$('#'+c).attr('data-section'); if(s){var t=$('#cfg_theme_'+s); if(t.val()!=='custom'){t.val('custom'); t.trigger('change');}}}",
         "  }",
         "});"
       ))),
@@ -2892,7 +2911,7 @@ server <- function(input, output, session) {
                                  `data-preset`  = preset_val,
                                  style = "width:40px;height:24px;padding:0;border:1px solid var(--ksl-border);"),
                       tags$input(id = paste0(id, "_hex"), type = "text", value = val,
-                                 class = "ksl-color-hex form-control",
+                                 class = "shiny-input-text ksl-color-hex form-control",
                                  `data-section` = sec$name,
                                  `data-preset`  = preset_val,
                                  style = "width:90px;display:inline-block;font-family:var(--ksl-mono);font-size:11px;margin-left:6px;")
@@ -3042,16 +3061,17 @@ server <- function(input, output, session) {
     )
 
     # Merge the current UI values into the live state.
+    # Use cfg_color_state as the source of truth for themes because manual
+    # colour edits set the section to 'custom' via updateSelectInput, which
+    # may not yet be reflected in the Shiny input object at the moment Save
+    # is clicked.
     for (sec in names(defaults)) {
-      theme <- input[[ksl_cfg_theme_input_id(sec)]]
-      if (is.null(theme) || !nzchar(theme)) theme <- isolate(cfg_color_state[[sec]]$theme)
-      cfg_color_state[[sec]]$theme <- theme
+      cfg_color_state[[sec]]$theme <- isolate(cfg_color_state[[sec]]$theme)
       cfg_color_state[[sec]]$colors <- ksl_cfg_color_values(sec, defaults[[sec]])
     }
 
     for (m in KSL_METRIC_MODES) {
-      theme <- input[[ksl_cfg_metric_theme_id(m)]]
-      if (!is.null(theme) && nzchar(theme)) cfg_color_state$metrics[[m]]$theme <- theme
+      cfg_color_state$metrics[[m]]$theme <- isolate(cfg_color_state$metrics[[m]]$theme)
     }
 
     scheme <- isolate(reactiveValuesToList(cfg_color_state))
