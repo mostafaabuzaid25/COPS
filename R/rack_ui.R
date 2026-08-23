@@ -181,12 +181,13 @@ ksl_slurm_color <- function(label) {
 }
 
 #' 3-letter abbreviations for the rack/state pills so long labels fit in slots.
-KSL_SLURM_ABBREVIATIONS <- c(
+KSL_SLURM_ABBREVIATIONS <- list(
   IDLE = "IDL", MIXED = "MXD", "MIXED-" = "PLN", PLANNED = "PLN",
   ALLOCATED = "ALC",
   DRAIN = "DRN", DRAINING = "DRG", DRAINED = "DRD",
   DOWN = "DWN", FAIL = "FAL", FAILING = "FLG",
   RESERVED = "RSV", COMPLETING = "COM", UNKNOWN = "UNK",
+  "NOT COLLECTED" = "N/C",
   OFF = "OFF", "NO DATA" = "N/D"
 )
 
