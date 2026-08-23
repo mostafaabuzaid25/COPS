@@ -14,6 +14,8 @@ library(jsonlite)
 library(openssl)
 
 ksl_auth_mode_file <- function() {
+  env <- Sys.getenv("COPS_AUTH_MODE_FILE", "")
+  if (nzchar(env)) return(env)
   ksl_auth_cfg("maintenance", "control_file") %||% "/var/lib/cops-auth/control/auth-mode.json"
 }
 

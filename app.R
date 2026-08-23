@@ -228,7 +228,7 @@ server <- function(input, output, session) {
       session_token(NULL)
       session_user(NULL)
       session_capabilities(character(0))
-      session_role <<- "viewer"
+      session_role("viewer")
       authenticated(FALSE)
       return()
     }
@@ -237,7 +237,7 @@ server <- function(input, output, session) {
     if (is.null(row)) {
       session$sendCustomMessage("ksl_auth_clear", list())
       session_token(NULL); session_user(NULL); session_capabilities(character(0))
-      session_role <<- "viewer"; authenticated(FALSE)
+      session_role("viewer"); authenticated(FALSE)
       return()
     }
 
@@ -246,13 +246,13 @@ server <- function(input, output, session) {
       ksl_session_revoke(tok, "policy_check")
       session$sendCustomMessage("ksl_auth_clear", list())
       session_token(NULL); session_user(NULL); session_capabilities(character(0))
-      session_role <<- "viewer"; authenticated(FALSE)
+      session_role("viewer"); authenticated(FALSE)
       return()
     }
 
     caps <- ksl_user_capabilities(u)
     session_token(tok); session_user(u); session_capabilities(caps)
-    session_role <<- ksl_capabilities_to_role(caps)
+    session_role(ksl_capabilities_to_role(caps))
     authenticated(TRUE)
   })
 
@@ -266,7 +266,7 @@ server <- function(input, output, session) {
         ksl_session_revoke(session_token(), "mode_change")
         session$sendCustomMessage("ksl_auth_clear", list())
         session_token(NULL); session_user(NULL); session_capabilities(character(0))
-        session_role <<- "viewer"; authenticated(FALSE)
+        session_role("viewer"); authenticated(FALSE)
       }
     })
   })
@@ -291,7 +291,7 @@ server <- function(input, output, session) {
       session$sendCustomMessage("ksl_auth_token", list(token = res))
       session_token(res); session_user(u)
       caps <- ksl_user_capabilities(u)
-      session_capabilities(caps); session_role <<- ksl_capabilities_to_role(caps)
+      session_capabilities(caps); session_role(ksl_capabilities_to_role(caps))
       authenticated(TRUE)
       output$ksl_login_error <- renderUI(NULL)
       ksl_audit_log("login", result = "success", actor = u, session_id = session_id)
@@ -306,7 +306,7 @@ server <- function(input, output, session) {
     if (!is.null(tok)) ksl_session_revoke(tok, "logout")
     session$sendCustomMessage("ksl_auth_clear", list())
     session_token(NULL); session_user(NULL); session_capabilities(character(0))
-    session_role <<- "viewer"; authenticated(FALSE)
+    session_role("viewer"); authenticated(FALSE)
     ksl_audit_log("logout", result = "success", actor = ksl_or_dash(session_user(), "user"),
                   session_id = session_id)
   }, ignoreInit = TRUE)
@@ -2722,7 +2722,8 @@ server <- function(input, output, session) {
 
     tagList(
       tabsetPanel(id = "config_tabs", type = "tabs",
-        tabPanel("Auth & Users", ksl_auth_config_ui()),
+        tabPanel("Auth Status", ksl_auth_config_ui()),
+        tabPanel("Users & Access", ksl_user_access_ui()),
         tabPanel("Infrastructure", tagList(
           # --- Step 1: Out-of-Band IPMI ---
           ksl_section("Step 1: Out-of-Band IPMI",
@@ -2789,7 +2790,7 @@ server <- function(input, output, session) {
       p(strong("Identity Source: "), "Linux / SSSD (READ ONLY)"),
       p(strong("Authentication Mode: "), ksl_auth_mode()),
       p(strong("Your User: "), session_user()),
-      p(strong("Your Role: "), session_role),
+      p(strong("Your Role: "), session_role()),
       p(strong("Your Capabilities: "), paste(session_capabilities(), collapse = ", "))
     )
   })
@@ -2819,6 +2820,95 @@ server <- function(input, output, session) {
     input$auth_audit_refresh
     df <- ksl_auth_audit_query(input$auth_audit_user, input$auth_audit_event, limit = 1000L)
     DT::datatable(df, options = list(pageLength = 25, order = list(list(0, "desc"))))
+  })
+
+  # --- Users & Access admin --------------------------------------------------
+
+  auth_user_search_rv <- reactiveVal("")
+  auth_user_detail_rv <- reactiveVal(NULL)
+
+  observeEvent(input$auth_user_search_btn, {
+    auth_user_search_rv(input$auth_user_search)
+  })
+  observeEvent(input$auth_user_refresh, {
+    auth_user_search_rv(input$auth_user_search)
+  })
+
+  output$auth_user_table <- DT::renderDT({
+    if (!isTRUE(authenticated()) || !ksl_user_has_capability(session_user(), "auth:users:view")) return(NULL)
+    q <- isolate(auth_user_search_rv())
+    df <- ksl_user_access_search(q, limit = 100L)
+    if (nrow(df) == 0) df <- data.frame(username = character(), state = character(),
+                                         updated_at = character(), stringsAsFactors = FALSE)
+    DT::datatable(df[, c("username", "state", "updated_at", "updated_by"), drop = FALSE],
+                  selection = "single", options = list(pageLength = 10))
+  })
+
+  observeEvent(input$auth_user_table_rows_selected, {
+    if (!isTRUE(authenticated())) return()
+    df <- ksl_user_access_search(isolate(auth_user_search_rv()), limit = 100L)
+    idx <- input$auth_user_table_rows_selected
+    if (length(idx) == 1 && idx <= nrow(df)) {
+      auth_user_detail_rv(as.list(df[idx, ]))
+    } else {
+      auth_user_detail_rv(NULL)
+    }
+  })
+
+  output$auth_user_detail <- renderUI({
+    d <- auth_user_detail_rv()
+    if (is.null(d)) return(p("Select a user."))
+    u <- as.character(d$username)
+    exists <- ksl_server_user_exists(u)
+    state <- ksl_user_access_state(u)
+    groups <- paste(ksl_get_server_groups(u), collapse = ", ")
+    sessions <- ksl_session_count(u)
+
+    tagList(
+      h4(u),
+      p(strong("Linux account: "), if (exists) "Found" else "Not found"),
+      p(strong("COPS Access: "), state),
+      p(strong("Groups: "), if (nzchar(groups)) groups else "-"),
+      p(strong("Active Sessions: "), sessions),
+      if (ksl_user_has_capability(session_user(), "auth:users:manage")) {
+        tagList(
+          textInput("auth_user_reason", "Reason", value = "", placeholder = "Reason for change"),
+          if (state != "ALLOWED") actionButton("auth_user_allow", "Allow User", class = "btn btn-success") else NULL,
+          if (state != "BANNED") actionButton("auth_user_ban",   "Ban User",   class = "btn btn-danger") else NULL,
+          actionButton("auth_user_revoke", "Revoke All Sessions", class = "btn btn-warning")
+        )
+      } else NULL
+    )
+  })
+
+  observeEvent(input$auth_user_allow, {
+    if (!isTRUE(authenticated()) || !ksl_user_has_capability(session_user(), "auth:users:manage")) return()
+    d <- auth_user_detail_rv()
+    req(d)
+    u <- as.character(d$username)
+    ksl_user_allow(u, actor = session_user(), reason = input$auth_user_reason)
+    showNotification(paste("Allowed", u), type = "message", session = session)
+    auth_user_detail_rv(NULL)
+  })
+
+  observeEvent(input$auth_user_ban, {
+    if (!isTRUE(authenticated()) || !ksl_user_has_capability(session_user(), "auth:users:manage")) return()
+    d <- auth_user_detail_rv()
+    req(d)
+    u <- as.character(d$username)
+    ksl_user_ban(u, actor = session_user(), reason = input$auth_user_reason)
+    showNotification(paste("Banned", u, "and revoked sessions"), type = "message", session = session)
+    auth_user_detail_rv(NULL)
+  })
+
+  observeEvent(input$auth_user_revoke, {
+    if (!isTRUE(authenticated()) || !ksl_user_has_capability(session_user(), "auth:sessions:revoke")) return()
+    d <- auth_user_detail_rv()
+    req(d)
+    u <- as.character(d$username)
+    ksl_session_revoke_all_user(u, "admin_ui")
+    showNotification(paste("Revoked sessions for", u), type = "message", session = session)
+    auth_user_detail_rv(NULL)
   })
 
   # --- Color scheme editor ---------------------------------------------------
@@ -3106,7 +3196,7 @@ server <- function(input, output, session) {
     if (isTRUE(ksl_save_clusters(cfg))) {
       config_reload(config_reload() + 1)
       ksl_audit_log("color_scheme_update", result = "success",
-                    actor = session_role, session_id = session_id)
+                    actor = session_role(), session_id = session_id)
       showNotification("Color scheme saved", type = "message", duration = 3)
     } else {
       showNotification("Failed to save color scheme", type = "error", duration = 5)
