@@ -211,9 +211,39 @@ server <- function(input, output, session) {
   auth_mode      <- reactiveVal(ksl_auth_mode())
   session_id     <- paste0("s", as.integer(abs(round(rnorm(1) * 1e9)) %% .Machine$integer.max))
 
+  login_page_state <- reactiveVal("login")
+  enroll_user_rv   <- reactiveVal(NULL)
+  enroll_secret_rv <- reactiveVal(NULL)
+  reset_user_rv    <- reactiveVal(NULL)
+  reset_secret_rv  <- reactiveVal(NULL)
+
   output$login_page <- renderUI({
     if (isTRUE(authenticated())) return(NULL)
-    ksl_login_ui()
+    page <- login_page_state()
+    switch(page,
+      "login" = ksl_login_ui(),
+      "enroll" = ksl_enroll_ui(),
+      "enroll_setup" = {
+        u <- enroll_user_rv()
+        sec <- enroll_secret_rv()
+        if (is.null(u) || is.null(sec)) {
+          login_page_state("enroll")
+          return(ksl_enroll_ui())
+        }
+        ksl_enroll_setup_ui(secret = sec, qr_svg = ksl_totp_qr_svg(u, sec))
+      },
+      "reset" = ksl_reset_ui(),
+      "reset_setup" = {
+        u <- reset_user_rv()
+        sec <- reset_secret_rv()
+        if (is.null(u) || is.null(sec)) {
+          login_page_state("reset")
+          return(ksl_reset_ui())
+        }
+        ksl_reset_setup_ui(secret = sec, qr_svg = ksl_totp_qr_svg(u, sec))
+      },
+      ksl_login_ui()
+    )
   })
 
   output$main_app <- renderUI({
@@ -309,6 +339,117 @@ server <- function(input, output, session) {
     session_role("viewer"); authenticated(FALSE)
     ksl_audit_log("logout", result = "success", actor = ksl_or_dash(session_user(), "user"),
                   session_id = session_id)
+  }, ignoreInit = TRUE)
+
+  # --- Enrollment / reset page state -----------------------------------------
+
+  observeEvent(input$ksl_enroll_start, { login_page_state("enroll") })
+  observeEvent(input$ksl_reset_start,  { login_page_state("reset") })
+  observeEvent(input$ksl_back_to_login,  { login_page_state("login") })
+  observeEvent(input$ksl_back_to_login2, { login_page_state("enroll") })
+  observeEvent(input$ksl_back_to_login3, { login_page_state("login") })
+  observeEvent(input$ksl_back_to_login4, { login_page_state("reset") })
+
+  # --- Enrollment request ----------------------------------------------------
+
+  observeEvent(input$ksl_enroll_request, {
+    u <- ksl_validate_username(input$ksl_enroll_username)
+    if (is.null(u)) {
+      output$ksl_enroll_status <- renderUI(div(class = "ksl-login-error", "Invalid username"))
+      return()
+    }
+    if (ksl_totp_is_enrolled(u)) {
+      output$ksl_enroll_status <- renderUI(div(class = "ksl-login-error", "Authenticator already enrolled."))
+      return()
+    }
+    res <- tryCatch(
+      ksl_auth_request_enrollment(u, "enrollment", source_ip = if (!is.null(session$request$REMOTE_ADDR)) as.character(session$request$REMOTE_ADDR)[1] else ""),
+      error = function(e) conditionMessage(e)
+    )
+    if (is.character(res) && grepl("^[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}$", res)) {
+      output$ksl_enroll_status <- renderUI(div(class = "ksl-login-success",
+        "If your account is allowed, an enrollment code was sent to ", ksl_institutional_email_for(u), "."))
+      enroll_user_rv(u)
+      enroll_secret_rv(ksl_totp_generate_secret())
+      login_page_state("enroll_setup")
+    } else {
+      output$ksl_enroll_status <- renderUI(div(class = "ksl-login-error", res))
+    }
+  }, ignoreInit = TRUE)
+
+  # --- Enrollment complete ---------------------------------------------------
+
+  observeEvent(input$ksl_enroll_confirm, {
+    u <- enroll_user_rv()
+    sec <- enroll_secret_rv()
+    token <- ksl_or_dash(input$ksl_enroll_token, "")
+    code <- ksl_or_dash(input$ksl_enroll_verify, "")
+    if (is.null(u) || is.null(sec) || !nzchar(token) || !nzchar(code)) {
+      output$ksl_enroll_setup_status <- renderUI(div(class = "ksl-login-error", "Enter the email code and the 6-digit authenticator code."))
+      return()
+    }
+    res <- tryCatch(
+      ksl_auth_complete_enrollment(u, token, sec, code,
+        source_ip = if (!is.null(session$request$REMOTE_ADDR)) as.character(session$request$REMOTE_ADDR)[1] else ""),
+      error = function(e) conditionMessage(e)
+    )
+    if (identical(res, "OK")) {
+      output$ksl_enroll_setup_status <- renderUI(div(class = "ksl-login-success", "Authenticator enrolled. You can now sign in."))
+      login_page_state("login")
+    } else {
+      output$ksl_enroll_setup_status <- renderUI(div(class = "ksl-login-error", res))
+    }
+  }, ignoreInit = TRUE)
+
+  # --- Reset request ---------------------------------------------------------
+
+  observeEvent(input$ksl_reset_request, {
+    u <- ksl_validate_username(input$ksl_reset_username)
+    if (is.null(u)) {
+      output$ksl_reset_status <- renderUI(div(class = "ksl-login-error", "Invalid username"))
+      return()
+    }
+    if (!ksl_totp_is_enrolled(u)) {
+      output$ksl_reset_status <- renderUI(div(class = "ksl-login-error", "No authenticator is enrolled."))
+      return()
+    }
+    res <- tryCatch(
+      ksl_auth_request_enrollment(u, "reset", source_ip = if (!is.null(session$request$REMOTE_ADDR)) as.character(session$request$REMOTE_ADDR)[1] else ""),
+      error = function(e) conditionMessage(e)
+    )
+    if (is.character(res) && grepl("^[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}$", res)) {
+      output$ksl_reset_status <- renderUI(div(class = "ksl-login-success",
+        "If your account is allowed, a reset code was sent to ", ksl_institutional_email_for(u), "."))
+      reset_user_rv(u)
+      reset_secret_rv(ksl_totp_generate_secret())
+      login_page_state("reset_setup")
+    } else {
+      output$ksl_reset_status <- renderUI(div(class = "ksl-login-error", res))
+    }
+  }, ignoreInit = TRUE)
+
+  # --- Reset complete --------------------------------------------------------
+
+  observeEvent(input$ksl_reset_confirm, {
+    u <- reset_user_rv()
+    sec <- reset_secret_rv()
+    token <- ksl_or_dash(input$ksl_reset_token, "")
+    code <- ksl_or_dash(input$ksl_reset_verify, "")
+    if (is.null(u) || is.null(sec) || !nzchar(token) || !nzchar(code)) {
+      output$ksl_reset_setup_status <- renderUI(div(class = "ksl-login-error", "Enter the email code and the 6-digit authenticator code."))
+      return()
+    }
+    res <- tryCatch(
+      ksl_auth_complete_reset(u, token, sec, code,
+        source_ip = if (!is.null(session$request$REMOTE_ADDR)) as.character(session$request$REMOTE_ADDR)[1] else ""),
+      error = function(e) conditionMessage(e)
+    )
+    if (identical(res, "OK")) {
+      output$ksl_reset_setup_status <- renderUI(div(class = "ksl-login-success", "Authenticator reset. You can now sign in."))
+      login_page_state("login")
+    } else {
+      output$ksl_reset_setup_status <- renderUI(div(class = "ksl-login-error", res))
+    }
   }, ignoreInit = TRUE)
 
   rack_mode <- reactiveVal("slurm")
