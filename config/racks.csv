@@ -4,7 +4,7 @@ hpcc_s3048_02,KH01,42,1,,hpcc_s3048,hpcc_s3048,SWITCH,,,-
 hpcc_leaf_01,KH01,41,1,,hpcc_leaf,hpcc_leaf,SWITCH,,,-
 ibsw1,KH01,11,1,,ibsw1,ibsw1,SWITCH,,,-
 pdu-kh01-u10,KH01,10,1,,pdu-kh01-u10,pdu-kh01-u10,PDU,,,-
-hpcc_leaf_02,KH02,41,1,,hpcc_leaf,hpcc_leaf,SWITCH,,,-
+hpcc_leaf_02,KH02,41,1,unassigned,hpcc_leaf,hpcc_leaf,SWITCH,,,-
 hpcc_s3048_03,KH03,42,1,,hpcc_s3048,hpcc_s3048,SWITCH,,,-
 hpcc_leaf_03,KH03,20,1,,hpcc_leaf,hpcc_leaf,SWITCH,,,-
 s3048_u39_01,KH04,39,1,,s3048_u39,s3048_u39,SWITCH,,,-
@@ -426,7 +426,7 @@ rdsredhen02,KH22,36,4,,rdsredhen02,rdsredhen02,RDS,,,-
 rds-genetics03,KH22,32,4,,rds-genetics03,rds-genetics03,RDS,,,-
 rdscxy56701,KH22,28,4,,rdscxy56701,rdscxy56701,RDS,,,-
 rdstxl8001,KH22,24,4,,rdstxl8001,rdstxl8001,RDS,,,-
-nautilusg02,KH16,23,2,,nautilusg02,nautilusg02,CPU,,,-
+nautilusg02,KH16,23,2,,nautilusg02,nautilusg02,CPU,drac-nautilusg02,root,-
 class05,KH17,10,2,markov2,classt05,class05,GPU,192.168.180.205,root,lanplus
 comp358,KH03,23,1,smaster2,compt358,comp358,CPU,192.168.178.18,root,lanplus
 comp359,KH03,24,1,smaster2,compt359,comp359,CPU,192.168.178.19,root,lanplus
