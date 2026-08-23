@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""Tail the KSL audit log and emit formatted lines to stdout (journal).
+
+Systemd will tag these with SyslogIdentifier=ksl-audit, so an operator or
+agent can follow session activity with:
+
+    journalctl -t ksl-audit -f
+    journalctl -t ksl-audit SESSION=s123456
+
+The tailer starts at the current end of the file and handles rotation by
+reopening when the inode changes.  Each audit record is emitted as a single
+space-delimited, human-readable line with all JSON fields inline.
+"""
+
+import json
+import os
+import sys
+import time
+
+KSL_AUDIT_LOG = os.environ.get(
+    "KSL_AUDIT_LOG",
+    "/var/log/ksl-hpc-ops/audit.log"
+)
+
+
+def _format_record(line: str) -> str:
+    """Convert one JSON audit line into a readable journal line."""
+    try:
+        rec = json.loads(line)
+    except Exception:
+        return f"PARSE_ERROR: {line[:200]}"
+
+    parts = [
+        rec.get("timestamp", ""),
+        f"[{rec.get('session_id', '')}]",
+        rec.get("actor", ""),
+        rec.get("action", ""),
+    ]
+    if rec.get("target"):
+        parts.append(f"target={rec['target']}")
+    if rec.get("cluster"):
+        parts.append(f"cluster={rec['cluster']}")
+    if rec.get("reason"):
+        parts.append(f"reason={rec['reason']}")
+    if rec.get("result"):
+        parts.append(f"result={rec['result']}")
+    return " ".join(parts)
+
+
+def _follow(path: str) -> None:
+    """Follow path from current end, reopening on rotation or recreation."""
+    pos = 0
+    inode = None
+
+    while True:
+        try:
+            st = os.stat(path)
+            if not os.path.isfile(path):
+                time.sleep(1.0)
+                continue
+
+            if inode is None:
+                # First run: start from current end so we do not flood journal
+                # with the entire backlog on service startup.
+                pos = st.st_size
+                inode = st.st_ino
+            elif st.st_ino != inode:
+                # File was rotated or recreated.
+                pos = 0
+                inode = st.st_ino
+
+            with open(path, "r") as f:
+                f.seek(pos)
+                while True:
+                    line = f.readline()
+                    if not line:
+                        # EOF; update position and sleep before reopen.
+                        pos = f.tell()
+                        time.sleep(0.2)
+                        break
+                    pos = f.tell()
+                    line = line.strip()
+                    if line:
+                        print(_format_record(line), flush=True)
+
+        except FileNotFoundError:
+            inode = None
+            pos = 0
+            time.sleep(1.0)
+        except Exception as e:
+            print(f"TAILER_ERROR: {e}", file=sys.stderr, flush=True)
+            time.sleep(1.0)
+
+
+if __name__ == "__main__":
+    _follow(KSL_AUDIT_LOG)
