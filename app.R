@@ -2754,9 +2754,119 @@ server <- function(input, output, session) {
         ),
         uiOutput("cfg_fetch_progress"),
         uiOutput("cfg_cluster_form")
+      ),
+
+      # --- Step 3: Color scheme ------------------------------------------------
+      ksl_section("Color Scheme",
+        div(class = "ksl-muted",
+            "Edit the Slurm state, health state, and node type palettes. ",
+            "Each color is applied immediately after saving."),
+        br(),
+        uiOutput("cfg_color_scheme")
       )
     )
   })
+
+  # --- Color scheme editor ---------------------------------------------------
+
+  ksl_color_input_id <- function(section, name) {
+    paste0("cfg_color_", section, "_", gsub("[^A-Za-z0-9]+", "_", name, perl = TRUE))
+  }
+
+  output$cfg_color_scheme <- renderUI({
+    config_reload()
+    if (!ksl_guard(authenticated, session_role, "admin", session)) {
+      return(div(class = "ksl-muted", "Color scheme editing requires admin rights."))
+    }
+
+    sections <- list(
+      list(name = "slurm", label = "Slurm states", defaults = KSL_SLURM_DEFAULTS),
+      list(name = "health", label = "Health states", defaults = KSL_HEALTH_DEFAULTS),
+      list(name = "hardware", label = "Node types", defaults = KSL_TYPE_DEFAULTS)
+    )
+
+    tagList(
+      tags$script(HTML("$(document).on('input','.ksl-color-input',function(){var h=this.id+'_hex';$('#'+h).val(this.value.toUpperCase());});$(document).on('input','.ksl-color-hex',function(){var c=this.id.replace(/_hex$/,'');if(/^#[0-9A-Fa-f]{6}$/.test(this.value))$('#'+c).val(this.value.toUpperCase());});")),
+      lapply(sections, function(sec) {
+        current <- ksl_load_named_colors(sec$name, sec$defaults)
+        div(class = "ksl-color-section",
+            h4(sec$label),
+            div(class = "ksl-color-grid",
+                lapply(names(current), function(state) {
+                  id <- ksl_color_input_id(sec$name, state)
+                  val <- toupper(current[[state]])
+                  div(class = "ksl-color-row",
+                      span(class = "ksl-color-row-label", state),
+                      span(class = "ksl-color-swatch",
+                           style = sprintf("display:inline-block;width:24px;height:18px;background:%s;border:1px solid #555;border-radius:3px;vertical-align:middle;", val)),
+                      tags$input(id = id, type = "color", value = val,
+                                 class = "ksl-color-input ksl-native-color",
+                                 style = "width:40px;height:24px;padding:0;border:1px solid var(--ksl-border);"),
+                      tags$input(id = paste0(id, "_hex"), type = "text", value = val,
+                                 class = "ksl-color-hex form-control",
+                                 style = "width:90px;display:inline-block;font-family:var(--ksl-mono);font-size:11px;margin-left:6px;")
+                  )
+                })
+            )
+        )
+      }),
+      br(),
+      div(class = "ksl-toolbar-left",
+          actionButton("cfg_color_save", "Save", class = "btn btn-sm btn-success"),
+          actionButton("cfg_color_reset", "Reset to defaults", class = "btn btn-sm btn-danger")
+      ),
+      br(),
+      uiOutput("cfg_color_result")
+    )
+  })
+
+  ksl_color_save <- function(defaults, section, cfg) {
+    vals <- sapply(names(defaults), function(state) {
+      id <- ksl_color_input_id(section, state)
+      val <- ksl_or_dash(input[[paste0(id, "_hex")]], input[[id]])
+      val <- toupper(trimws(val))
+      if (!grepl("^#[0-9A-F]{6}$", val)) val <- defaults[[state]]
+      val
+    }, USE.NAMES = TRUE)
+    cfg$colors[[section]] <- as.list(vals)
+    cfg
+  }
+
+  observeEvent(input$cfg_color_save, {
+    if (!ksl_guard(authenticated, session_role, "admin", session)) return()
+    cfg <- ksl_load_clusters()
+    cfg <- ksl_color_save(KSL_SLURM_DEFAULTS, "slurm", cfg)
+    cfg <- ksl_color_save(KSL_HEALTH_DEFAULTS, "health", cfg)
+    cfg <- ksl_color_save(KSL_TYPE_DEFAULTS, "hardware", cfg)
+    if (isTRUE(ksl_save_clusters(cfg))) {
+      KSL_SLURM_COLOURS <<- ksl_load_named_colors("slurm", KSL_SLURM_DEFAULTS)
+      KSL_HEALTH_COLOURS <<- ksl_load_named_colors("health", KSL_HEALTH_DEFAULTS)
+      KSL_TYPE_COLOURS <<- ksl_load_named_colors("hardware", KSL_TYPE_DEFAULTS)
+      config_reload(config_reload() + 1)
+      ksl_audit_log("color_scheme_update", result = "success",
+                    actor = session_role(), session_id = session_id)
+      showNotification("Color scheme saved", type = "message", duration = 3)
+    } else {
+      showNotification("Failed to save color scheme", type = "error", duration = 5)
+    }
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$cfg_color_reset, {
+    if (!ksl_guard(authenticated, session_role, "admin", session)) return()
+    cfg <- ksl_load_clusters()
+    cfg$colors$slurm <- list()
+    cfg$colors$health <- list()
+    cfg$colors$hardware <- list()
+    if (isTRUE(ksl_save_clusters(cfg))) {
+      KSL_SLURM_COLOURS <<- ksl_load_named_colors("slurm", KSL_SLURM_DEFAULTS)
+      KSL_HEALTH_COLOURS <<- ksl_load_named_colors("health", KSL_HEALTH_DEFAULTS)
+      KSL_TYPE_COLOURS <<- ksl_load_named_colors("hardware", KSL_TYPE_DEFAULTS)
+      config_reload(config_reload() + 1)
+      showNotification("Color scheme reset to defaults", type = "message", duration = 3)
+    } else {
+      showNotification("Failed to reset color scheme", type = "error", duration = 5)
+    }
+  }, ignoreInit = TRUE)
 
   output$inventory_view <- renderUI({
     tagList(
