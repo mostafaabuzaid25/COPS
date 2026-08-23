@@ -24,35 +24,7 @@ RACK_MODE_LABELS <- c(
   power_state  = "Power State"
 )
 
-# Merge a default named color vector with values from config/clusters.json$colors.
-ksl_load_named_colors <- function(section, defaults) {
-  cfg <- KSL_CLUSTERS_CFG$colors[[section]]
-  if (is.null(cfg) || !is.list(cfg) || length(cfg) == 0) return(defaults)
-  res <- defaults
-  for (nm in names(cfg)) {
-    val <- cfg[[nm]]
-    if (is.character(val) && length(val) > 0 && nzchar(as.character(val)[1]))
-      res[[nm]] <- as.character(val)[1]
-  }
-  res
-}
-
-# Node type color palette — used for the rack slot left border.
-KSL_TYPE_DEFAULTS <- c(
-  gpu           = "#009E73",
-  cpu           = "#0072B2",
-  smp           = "#0072B2",
-  headnode      = "#D55E00",
-  storage       = "#CC79A7",
-  rds           = "#CC79A7",
-  infrastructure = "#999999",
-  network       = "#56B4E9",
-  switch        = "#E69F00",
-  pdu           = "#F0E442",
-  custom        = "#999999",
-  unknown       = "#6F7D90"
-)
-KSL_TYPE_COLOURS <- ksl_load_named_colors("hardware", KSL_TYPE_DEFAULTS)
+# Node type colour vector is now loaded from R/color_scheme.R
 
 #' Get the color for a cluster by its name (internal or display).
 #' Reads user-configured colors from clusters.json first, then falls back
@@ -106,48 +78,7 @@ ksl_darken_colour <- function(col, factor = 0.7) {
   grDevices::rgb(rgb[1], rgb[2], rgb[3], maxColorValue = 255)
 }
 
-# --- colour scales ----------------------------------------------------------
-
-#' Continuous green -> amber -> red ramp for a 0..1 fraction.
-ksl_heat_colour <- function(fraction) {
-  if (is.na(fraction)) return("#6F7D90")
-  fraction <- max(0, min(1, fraction))
-  # Viridis-style perceptually-ordered scale for continuous metrics.
-  stops <- list(
-    list(p = 0.00, c = c(68, 1, 84)),      # #440154
-    list(p = 0.25, c = c(59, 82, 139)),    # #3B528B
-    list(p = 0.50, c = c(33, 145, 140)),   # #21918C
-    list(p = 0.75, c = c(93, 200, 99)),    # #5DC863
-    list(p = 1.00, c = c(253, 231, 37))    # #FDE725
-  )
-  for (i in seq_len(length(stops) - 1)) {
-    lo <- stops[[i]]; hi <- stops[[i + 1]]
-    if (fraction >= lo$p && fraction <= hi$p) {
-      t <- if (hi$p == lo$p) 0 else (fraction - lo$p) / (hi$p - lo$p)
-      rgb_v <- round(lo$c + t * (hi$c - lo$c))
-      return(sprintf("#%02X%02X%02X", rgb_v[1], rgb_v[2], rgb_v[3]))
-    }
-  }
-  "#FDE725"
-}
-
-KSL_SLURM_DEFAULTS <- c(
-  IDLE = "#2FB344",
-  MIXED = "#12B8A6",
-  "MIXED-" = "#748FFC",
-  PLANNED = "#748FFC",
-  ALLOCATED = "#4DABF7",
-  DRAIN = "#FFD43B",
-  DRAINING = "#FF922B",
-  DRAINED = "#8D6E63",
-  DOWN = "#F03E3E",
-  FAIL = "#B91C1C",
-  FAILING = "#F06595",
-  RESERVED = "#9C36B5",
-  COMPLETING = "#22D3EE",
-  UNKNOWN = "#7C8796",
-  "NOT COLLECTED" = "#AAB4C2"
-)
+# Continuous metric and Slurm colours are now in R/color_scheme.R
 
 #' Slurm state colours. Text is always shown alongside (rule 15).
 KSL_SLURM_COLOURS <- ksl_load_named_colors("slurm", KSL_SLURM_DEFAULTS)
@@ -199,16 +130,7 @@ ksl_slurm_abbreviate <- function(state) {
   toupper(substr(key, 1, 3))
 }
 
-KSL_HEALTH_DEFAULTS <- c(
-  HEALTHY = "#2FB344", WARNING = "#F5A300", CRITICAL = "#F03E3E",
-  OFF = "#121923",
-  "SSH UNAVAILABLE" = "#9C36B5", "BMC UNAVAILABLE" = "#4DABF7",
-  "GPU DRIVER ERROR" = "#F06595", "HARDWARE ALERT" = "#B91C1C",
-  STALE = "#7C8796", UNKNOWN = "#6F7D90"
-)
-
-#' Health state colours (rule 16). Again, always paired with text.
-KSL_HEALTH_COLOURS <- ksl_load_named_colors("health", KSL_HEALTH_DEFAULTS)
+# Health colours are now in R/color_scheme.R
 
 #' Upper bounds for the continuous scales. Configurable rather than magic
 #' numbers scattered through the drawing code.
@@ -294,9 +216,7 @@ ksl_slot_appearance <- function(mode_value, mode, node = NULL) {
   }
   if (identical(mode, "power_state")) {
     pst <- tolower(label)
-    colour <- if (pst == "on") "#27AE60"
-              else if (pst == "off") "#1a1d24"
-              else "#4A5160"
+    colour <- ksl_power_state_color(pst)
     return(list(colour = colour, text = toupper(label), unavailable = (pst == "off"),
                 off = (pst == "off")))
   }
@@ -309,7 +229,7 @@ ksl_slot_appearance <- function(mode_value, mode, node = NULL) {
   if (is.null(maxv)) maxv <- 100
   minv <- if (identical(mode, "temperature")) 18 else 0
   frac <- (value - minv) / (maxv - minv)
-  list(colour = ksl_heat_colour(frac), text = label, unavailable = FALSE)
+  list(colour = ksl_metric_color(mode, frac), text = label, unavailable = FALSE)
 }
 
 # --- rendering --------------------------------------------------------------
@@ -585,7 +505,7 @@ ksl_render_legend <- function(mode) {
     frac <- (v - minv) / (maxv - minv)
     div(class = "ksl-legend-item",
       span(class = "ksl-legend-swatch",
-           style = sprintf("background:%s;", ksl_heat_colour(frac))),
+           style = sprintf("background:%s;", ksl_metric_color(mode, frac))),
       span(sprintf("%g", round(v))))
   })
   div(class = "ksl-legend",

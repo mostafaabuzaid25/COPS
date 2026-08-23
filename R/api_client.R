@@ -217,6 +217,7 @@ ksl_save_clusters <- function(cfg) {
   writeLines(json, path)
   # Reload into the global
   KSL_CLUSTERS_CFG <<- ksl_load_clusters()
+  ksl_refresh_color_globals(KSL_CLUSTERS_CFG)
   KSL_SLURM_HEADS <<- setNames(
     sapply(KSL_CLUSTERS_CFG$clusters, function(c) c$head_node),
     sapply(KSL_CLUSTERS_CFG$clusters, function(c) c$name)

@@ -1076,9 +1076,9 @@ ksl_tab_topology <- function(node) {
 
 ksl_pct_color <- function(pct) {
   if (!is.finite(pct)) return("#6F7D90")
-  # Continuous metrics use the Viridis-style perceptual scale
-  # (#440154, #3B528B, #21918C, #5DC863, #FDE725).
-  ksl_heat_colour(pct)
+  # Continuous metrics use the selected temperature palette from the colour
+  # scheme configuration.
+  ksl_metric_color("temperature", pct)
 }
 
 ksl_gauge_svg <- function(value, max, label, unit = "") {
