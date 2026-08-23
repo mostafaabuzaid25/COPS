@@ -2341,6 +2341,7 @@ server <- function(input, output, session) {
                     actor = "system", session_id = session_id)
       sol_error(conditionMessage(e))
     })
+    ksl_console_remove_by_node_and_type(node, "sol")
     sol_connected(FALSE)
     session$sendCustomMessage("sol_close_window", "")
   })
@@ -2357,6 +2358,7 @@ server <- function(input, output, session) {
                     actor = "system", session_id = session_id)
       sol_error(conditionMessage(e))
     })
+    ksl_console_remove_by_node_and_type(node, "sol")
     sol_connected(FALSE)
     session$sendCustomMessage("sol_close_window", "")
   })
@@ -2434,7 +2436,7 @@ server <- function(input, output, session) {
     }
     node <- parts[1]
     ctype <- parts[2]
-    res <- tryCatch(ksl_console_remove_by_node(node),
+    res <- tryCatch(ksl_console_remove_by_node_and_type(node, ctype),
                     error = function(e) conditionMessage(e))
     if (is.character(res)) {
       showNotification(res, type = "error", duration = 5)
@@ -2504,6 +2506,7 @@ server <- function(input, output, session) {
     ksl_audit_log("ssh_term_disconnect", target = ksl_or_dash(node, ""),
                   result = "initiated", actor = "user", session_id = session_id)
     ksl_ssh_term_stop(node)
+    ksl_console_remove_by_node_and_type(node, "ssh")
     ssh_term_connected(FALSE)
     session$sendCustomMessage("ssh_close_window", "")
   })
