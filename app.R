@@ -2847,7 +2847,7 @@ server <- function(input, output, session) {
       KSL_TYPE_COLOURS <<- ksl_load_named_colors("hardware", KSL_TYPE_DEFAULTS)
       config_reload(config_reload() + 1)
       ksl_audit_log("color_scheme_update", result = "success",
-                    actor = session_role(), session_id = session_id)
+                    actor = session_role, session_id = session_id)
       showNotification("Color scheme saved", type = "message", duration = 3)
     } else {
       showNotification("Failed to save color scheme", type = "error", duration = 5)
