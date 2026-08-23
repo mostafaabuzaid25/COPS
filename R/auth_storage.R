@@ -118,6 +118,7 @@ ksl_auth_schema <- function() {
       result TEXT,
       source_ip TEXT,
       session_id TEXT,
+      reason TEXT,
       metadata TEXT
     )",
     "CREATE INDEX IF NOT EXISTS idx_audit_log_user ON audit_log(target_user)",

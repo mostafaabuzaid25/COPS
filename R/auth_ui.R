@@ -32,7 +32,7 @@ ksl_login_ui <- function() {
         textInput("ksl_login_username", "Username", placeholder = "Linux username"),
         textInput("ksl_login_totp", "Authenticator Code", placeholder = "6-digit code"),
         actionButton("ksl_login_btn", "Sign In", class = "btn btn-primary btn-block"),
-        hidden(textInput("ksl_session_token", "", value = "")),
+        div(style = "display:none;", textInput("ksl_session_token", "", value = "")),
         uiOutput("ksl_login_error"),
         br(),
         actionLink("ksl_enroll_start", "First time? Set up authenticator"),

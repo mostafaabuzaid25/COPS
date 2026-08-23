@@ -94,6 +94,7 @@ ksl_require_role <- function(authenticated, current_role, required) {
 #' Returns TRUE if authorized, FALSE if blocked (and shows notification).
 ksl_guard <- function(authenticated, current_role, required, session) {
   if (is.function(authenticated)) authenticated <- authenticated()
+  if (is.function(current_role)) current_role <- current_role()
   if (!isTRUE(authenticated)) {
     tryCatch(showNotification("Authentication required", type = "error",
                               duration = 5, session = session),

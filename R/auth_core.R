@@ -5,9 +5,25 @@
 library(DBI)
 
 #' Initialise the auth database on app start.
+ksl_auth_bootstrap_admins <- function() {
+  admins <- Sys.getenv("COPS_BOOTSTRAP_ADMINS", "root")
+  for (u in unlist(strsplit(admins, "[,[:space:]]+"))) {
+    u <- ksl_validate_username(u)
+    if (!is.null(u) && ksl_server_user_exists(u)) {
+      if (ksl_user_access_state(u) != "ALLOWED") {
+        ksl_user_allow(u, actor = "system", reason = "bootstrap administrator")
+      }
+    }
+  }
+}
+
 ksl_auth_init <- function() {
   ksl_auth_init_db()
-  Sys.setenv(COPS_MASTER_KEY = ksl_load_master_key(allow_test_gen = TRUE))
+  if (!nzchar(Sys.getenv("COPS_MASTER_KEY", ""))) {
+    k <- ksl_load_master_key(allow_test_gen = TRUE)
+    Sys.setenv(COPS_MASTER_KEY = sodium::bin2hex(k))
+  }
+  ksl_auth_bootstrap_admins()
   TRUE
 }
 

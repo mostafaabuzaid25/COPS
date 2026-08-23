@@ -17,6 +17,7 @@ ksl_default_permission_map <- function() {
                           "auth:enrollment", "auth:reset", "auth:audit:view",
                           "auth:mail:view", "auth:mail:test", "auth:sessions:revoke"),
     "cops-admin" = "*",
+    "root" = "*",
     "pioneer-users" = c("cluster:pioneer:view"),
     "pioneer-operators" = c("cluster:pioneer:view", "cluster:pioneer:operate"),
     "markov3-users" = c("cluster:markov3:view"),

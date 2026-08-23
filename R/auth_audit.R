@@ -14,12 +14,19 @@ ksl_auth_audit_log <- function(event, actor = "", target_user = "", result = "",
   con <- ksl_auth_db()
   on.exit(ksl_auth_db_close(con))
 
-  meta_json <- if (length(metadata) > 0) jsonlite::toJSON(metadata, auto_unbox = TRUE) else "{}"
+  if (is.null(actor) || length(actor) != 1) actor <- ""
+  if (is.null(event) || length(event) != 1) event <- ""
+  if (is.null(target_user) || length(target_user) != 1) target_user <- ""
+  if (is.null(result) || length(result) != 1) result <- ""
+  if (is.null(source_ip) || length(source_ip) != 1) source_ip <- ""
+  if (is.null(session_id) || length(session_id) != 1) session_id <- ""
+  if (is.null(reason) || length(reason) != 1) reason <- ""
+  meta_json <- if (length(metadata) > 0) as.character(jsonlite::toJSON(metadata, auto_unbox = TRUE)) else "{}"
 
   dbExecute(con,
     "INSERT INTO audit_log (actor, event, target_user, result, source_ip, session_id, metadata, reason) VALUES (:a, :e, :t, :r, :i, :s, :m, :n)",
     list(a = actor, e = event, t = target_user, r = result, i = source_ip,
-         s = session_id, m = as.character(meta_json), n = reason)
+         s = session_id, m = meta_json, n = reason)
   )
 
   # Also legacy audit file for operational visibility
