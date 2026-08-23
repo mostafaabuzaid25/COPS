@@ -1,0 +1,43 @@
+default:
+  permissions:
+    cops-viewer:
+      - dashboard:view
+      - racks:view
+      - nodes:view
+      - sensors:view
+      - inventory:view
+    cops-operator:
+      - dashboard:view
+      - racks:view
+      - nodes:view
+      - sensors:view
+      - inventory:view
+      - jobs:view
+      - node:drain
+      - node:resume
+      - collection:run
+    cops-power:
+      - bmc:view
+      - bmc:power
+      - sol:view
+    cops-auth-admin:
+      - auth:users:view
+      - auth:users:manage
+      - auth:enrollment
+      - auth:reset
+      - auth:audit:view
+      - auth:mail:view
+      - auth:mail:test
+      - auth:sessions:revoke
+    cops-admin:
+      - "*"
+    pioneer-users:
+      - cluster:pioneer:view
+    pioneer-operators:
+      - cluster:pioneer:view
+      - cluster:pioneer:operate
+    markov3-users:
+      - cluster:markov3:view
+    markov3-operators:
+      - cluster:markov3:view
+      - cluster:markov3:operate
