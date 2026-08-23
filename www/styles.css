@@ -433,14 +433,15 @@ body {
 .ksl-pill-clickable:hover { filter: brightness(1.2); }
 
 .ksl-section {
-  margin: 14px 0; padding: 12px 14px;
+  margin: 14px 0; padding: 16px;
   background: var(--ksl-bg-2); border: 1px solid var(--ksl-border);
   border-radius: 3px;
+  box-sizing: border-box;
 }
 .ksl-section-title {
   font-size: 11px; font-weight: 700; letter-spacing: 0.12em;
   text-transform: uppercase; color: var(--ksl-accent);
-  margin-bottom: 10px; padding-bottom: 5px;
+  margin-bottom: 14px; padding-bottom: 8px;
   border-bottom: 1px solid var(--ksl-border);
 }
 
@@ -449,6 +450,76 @@ body {
   flex: 0 0 165px; color: var(--ksl-text-dim); font-size: 12px;
 }
 .ksl-kv-val { flex: 1 1 auto; font-size: 13px; }
+
+/* --- Consistent two-column control grid (node drawer sections) ----------- */
+.ksl-control-grid {
+  display: grid;
+  grid-template-columns: 165px minmax(0, 1fr);
+  column-gap: 16px;
+  row-gap: 10px;
+  align-items: center;
+}
+.ksl-control-grid > .ksl-kv { display: contents; }
+.ksl-control-grid > .ksl-kv > .ksl-kv-key {
+  grid-column: 1;
+  min-width: 0;
+  color: var(--ksl-text-dim);
+  font-size: 12px;
+}
+.ksl-control-grid > .ksl-kv > .ksl-kv-val {
+  grid-column: 2;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.ksl-control-row { display: contents; }
+.ksl-control-label {
+  grid-column: 1;
+  min-width: 0;
+  color: var(--ksl-text-dim);
+  font-size: 12px;
+}
+.ksl-control-value {
+  grid-column: 2;
+  min-width: 0;
+}
+.ksl-control-value .form-group { margin-bottom: 0; }
+.ksl-control-value .form-control { max-width: 300px; }
+.ksl-control-value label.shiny-label-null,
+.ksl-control-value label:empty { display: none; }
+
+.ksl-control-actions { grid-column: 2; min-width: 0; }
+
+.ksl-action-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ksl-action-row .btn {
+  min-height: 30px !important;
+  padding: 0 14px !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  vertical-align: middle !important;
+}
+
+@media (max-width: 650px) {
+  .ksl-control-grid { grid-template-columns: 1fr; }
+  .ksl-control-grid > .ksl-kv > .ksl-kv-key,
+  .ksl-control-label,
+  .ksl-control-grid > .ksl-kv > .ksl-kv-val,
+  .ksl-control-value,
+  .ksl-control-actions { grid-column: 1; }
+  .ksl-control-grid > .ksl-kv {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    align-items: flex-start;
+  }
+  .ksl-control-value .form-control { max-width: 100%; }
+}
 
 .ksl-meter { width: min(360px, 100%); min-width: 150px; }
 .ksl-meter-head {

@@ -224,6 +224,20 @@ ksl_kv <- function(label, value) {
     div(class = "ksl-kv-val", value))
 }
 
+#' Two-column control row for the node drawer action sections.
+#' Pairs a fixed-width label with a value/input in the second column.
+ksl_control_row <- function(label, value) {
+  div(class = "ksl-control-row",
+    div(class = "ksl-control-label", label),
+    div(class = "ksl-control-value", value))
+}
+
+#' Wrap a set of action buttons so they start at the second column.
+ksl_control_actions <- function(...) {
+  div(class = "ksl-control-actions",
+    div(class = "ksl-action-row", ...))
+}
+
 ksl_section <- function(title, ...) {
   div(class = "ksl-section", div(class = "ksl-section-title", title), ...)
 }
@@ -1124,40 +1138,46 @@ ksl_tab_console <- function(node) {
 
     # --- Slurm maintenance -------------------------------------------------
     ksl_section("Slurm Maintenance",
-      ksl_kv("Current Slurm state", ksl_pill(ksl_slurm_abbreviate(ksl_slurm_lookup(st)),
-                                     ksl_status_kind(st), color = ksl_slurm_color(st))),
-      ksl_kv("Reason", ksl_or_dash(slurm$reason)),
-      if (!is_head) tagList(
-        textInput("drain_reason", "Drain reason", value = "maintenance", width = "300px"),
-        actionButton("maint_drain", "Drain node",
-                     class = "btn btn-sm btn-warning"),
-        actionButton("maint_resume", "Resume node",
-                     class = "btn btn-sm btn-success")
-      ) else p(class = "ksl-muted", "Head/infrastructure node — Slurm drain/resume not applicable"),
-      uiOutput("maint_action_output")
+      div(class = "ksl-control-grid",
+        ksl_kv("Current Slurm state", ksl_pill(ksl_slurm_abbreviate(ksl_slurm_lookup(st)),
+                                       ksl_status_kind(st), color = ksl_slurm_color(st))),
+        ksl_kv("Reason", ksl_or_dash(slurm$reason)),
+        if (!is_head) tagList(
+          ksl_control_row("Drain reason",
+            textInput("drain_reason", label = NULL, value = "maintenance", width = "300px")),
+          ksl_control_actions(
+            actionButton("maint_drain", "Drain node",
+                         class = "btn btn-sm btn-warning"),
+            actionButton("maint_resume", "Resume node",
+                         class = "btn btn-sm btn-success"))
+        ) else NULL,
+        ksl_kv("", uiOutput("maint_action_output"))
+      ),
+      if (is_head) p(class = "ksl-muted",
+        "Head/infrastructure node — Slurm drain/resume not applicable") else NULL
     ),
 
     # --- Graphical Console (noVNC iDRAC KVM) -------------------------------
     ksl_section("Graphical Console",
       p(class = "ksl-muted",
         "iDRAC KVM via noVNC. Requires admin role. A VNC password prompt will appear."),
-      div(class = "ksl-sol-actions",
-        if (nzchar(bmc_ip)) {
-          tagList(
-            actionButton("open_kvm", "Open KVM",
-                         class = "btn btn-sm btn-info"),
-            actionButton("open_idrac", "Open iDRAC",
-                         class = "btn btn-sm btn-info",
-                         style = "margin-left: 8px;")
-          )
-        } else p(class = "ksl-muted", "BMC IP not known"),
-        uiOutput("power_action_output")
+      div(class = "ksl-control-grid",
+        ksl_control_actions(
+          if (nzchar(bmc_ip)) {
+            tagList(
+              actionButton("open_kvm", "Open KVM",
+                           class = "btn btn-sm btn-info"),
+              actionButton("open_idrac", "Open iDRAC",
+                           class = "btn btn-sm btn-info")
+            )
+          } else span(class = "ksl-muted", "BMC IP not known")
+        ),
+        ksl_kv("Power State", ksl_pill(pw$text, pw$kind)),
+        ksl_kv("Safety interlock", if (allowed)
+          ksl_pill("DRAINED · POWER CONTROL ENABLED", "good")
+          else ksl_pill("SCHEDULING ACTIVE · POWER CONTROL LOCKED", "bad")),
+        ksl_kv("", uiOutput("power_action_output"))
       ),
-      # --- Power control (now in the SOL console window) -------------------
-      ksl_kv("Power State", ksl_pill(pw$text, pw$kind)),
-      ksl_kv("Safety interlock", if (allowed)
-        ksl_pill("DRAINED · POWER CONTROL ENABLED", "good")
-        else ksl_pill("SCHEDULING ACTIVE · POWER CONTROL LOCKED", "bad")),
       p(class = "ksl-muted",
         "Power ON / OFF / Reset buttons are inside the SOL console window. Approval is required before any command is executed.")
     ),
@@ -1166,12 +1186,14 @@ ksl_tab_console <- function(node) {
     ksl_section("Serial / Shell",
       p(class = "ksl-muted",
         "SOL serial console and SSH terminal. Requires admin role."),
-      div(class = "ksl-sol-actions",
-        actionButton("sol_open_window", "Open SOL",
-                     class = "btn btn-sm btn-info"),
-        actionButton("sol_open_ssh", "Open SSH Terminal",
-                     class = "btn btn-sm btn-info"),
-        uiOutput("sol_console_ui")
+      div(class = "ksl-control-grid",
+        ksl_control_actions(
+          actionButton("sol_open_window", "Open SOL",
+                       class = "btn btn-sm btn-info"),
+          actionButton("sol_open_ssh", "Open SSH Terminal",
+                       class = "btn btn-sm btn-info")
+        ),
+        ksl_kv("", uiOutput("sol_console_ui"))
       )
     )
   )
