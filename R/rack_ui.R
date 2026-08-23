@@ -145,7 +145,8 @@ KSL_SLURM_DEFAULTS <- c(
   FAILING = "#F06595",
   RESERVED = "#9C36B5",
   COMPLETING = "#22D3EE",
-  UNKNOWN = "#7C8796"
+  UNKNOWN = "#7C8796",
+  "NOT COLLECTED" = "#AAB4C2"
 )
 
 #' Slurm state colours. Text is always shown alongside (rule 15).
