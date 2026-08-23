@@ -137,7 +137,7 @@ ksl_pdf_draw_legend <- function(x, y, w, mode) {
     for (i in seq_len(n)) {
       v <- ticks[i]
       frac <- (v - minv) / (maxv - minv)
-      col <- ksl_heat_colour(frac)
+      col <- ksl_metric_color(mode, frac)
       ix <- x + label_w + (i - 1) * item_w
 
       grid.rect(x = unit(ix, "inches"), y = unit(y, "inches"),

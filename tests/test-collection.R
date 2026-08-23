@@ -229,6 +229,7 @@ expect(!grepl("__KSL_HOST__", paste(mixed$bad1, collapse = "\n"), fixed = TRUE),
 # drain variants over RESERVED/PLANNED over base state.
 suppressMessages({
   library(shiny)
+  source(file.path(repo, "R", "color_scheme.R"))
   source(file.path(repo, "R", "rack_ui.R"))
 })
 expect_equal(ksl_slurm_lookup("MIXED+DRAIN"), "DRAIN", "MIXED+DRAIN shows DRAIN")
@@ -307,6 +308,37 @@ expect_equal(inv$nics[[2]]$is_uplink, FALSE, "ens2f0np0 is not uplink")
 expect_equal(inv$nics[[2]]$speed, 25000, "ethtool speed parsed as Mbps")
 expect_equal(inv$nics[[2]]$driver, "mlx5_core", "ethtool driver parsed")
 expect_equal(inv$nics[[2]]$duplex, "Full", "ethtool duplex parsed")
+
+# --- Color scheme registry / persistence -------------------------------------
+test_cfg_file <- file.path(tmp, "color-scheme.json")
+KSL_CONFIG$clusters_file <- test_cfg_file
+base <- ksl_load_clusters()
+scheme <- ksl_default_color_scheme()
+scheme$slurm$theme <- "dark3"
+scheme$slurm$colors <- as.list(ksl_categorical_palette("slurm", "dark3", scheme$slurm$colors))
+scheme$metrics$cpu$theme <- "plasma"
+base <- ksl_save_color_scheme(base, scheme)
+ksl_save_clusters(base)
+reloaded <- ksl_load_clusters()
+expect_equal(reloaded$color_scheme$metrics$cpu$theme, "plasma", "metric theme persisted")
+expect_equal(reloaded$color_scheme$slurm$theme, "dark3", "categorical theme persisted")
+
+# Default slurm colour lookup still resolves compound states.
+expect_equal(ksl_slurm_color("MIXED+DRAIN"), KSL_SLURM_COLOURS[["DRAIN"]],
+             "compound Slurm state uses effective state colour")
+
+# Continuous metric palette returns a valid hex for each mode.
+for (m in KSL_METRIC_MODES) {
+  expect_equal(grepl("^#[0-9A-F]{6}$", ksl_metric_color(m, 0.5)), TRUE,
+               paste("metric color for", m, "is a hex"))
+}
+
+# Power-state colours remain readable hex values across themes.
+for (theme in c("batlow", "viridis", "plasma", "lajolla", "sequential_blue")) {
+  KSL_CLUSTERS_CFG$color_scheme$metrics$power$theme <- theme
+  expect_equal(grepl("^#[0-9A-F]{6}$", ksl_power_state_color("on")), TRUE,
+               paste("power on colour for", theme, "is a hex"))
+}
 
 unlink(tmp, recursive = TRUE)
 cat("collection architecture tests: OK\n")

@@ -25,6 +25,7 @@ options(error = function() {
 source("R/api_client.R")
 source("R/auth.R")
 source("R/cache.R")
+source("R/color_scheme.R")
 source("R/rack_config.R")
 source("R/rack_ui.R")
 source("R/rack_pdf.R")
@@ -174,7 +175,7 @@ server <- function(input, output, session) {
     session_role <- "viewer"
   }
   authenticated <- reactiveVal(!auth_config$configured)
-  session_id <- paste0("s", as.integer(abs(rnorm(1) * 1e9)))
+  session_id <- paste0("s", as.integer(abs(round(rnorm(1) * 1e9)) %% .Machine$integer.max))
 
   output$login_page <- renderUI({
     if (isTRUE(authenticated())) return(NULL)
@@ -2571,6 +2572,13 @@ server <- function(input, output, session) {
 
   config_reload <- reactiveVal(0)
 
+  # Live color-scheme state for the settings page (themes + preview colours).
+  cfg_color_state <- do.call(reactiveValues, ksl_load_color_scheme(KSL_CLUSTERS_CFG))
+
+  # Trigger used to re-render the colour settings UI after theme/reset changes
+  # without disturbing manual colour edits.
+  cfg_color_preview_trigger <- reactiveVal(0)
+
   # Single authoritative selected cluster. Identity keys are lowercase;
   # "all" means no cluster filter.
   selected_cluster <- reactiveVal("all")
@@ -2762,8 +2770,9 @@ server <- function(input, output, session) {
       # --- Step 3: Color scheme ------------------------------------------------
       ksl_section("Color Scheme",
         div(class = "ksl-muted",
-            "Edit the Slurm state, health state, and node type palettes. ",
-            "Each color is applied immediately after saving."),
+            "Choose a palette theme for each category and metric. ",
+            "Individual colours can be edited; any change from the preset marks the section as Custom. ",
+            "Preview updates immediately; Save applies the scheme across the whole app."),
         br(),
         uiOutput("cfg_color_scheme")
       )
@@ -2776,75 +2785,280 @@ server <- function(input, output, session) {
     paste0("cfg_color_", section, "_", gsub("[^A-Za-z0-9]+", "_", name, perl = TRUE))
   }
 
+  ksl_cfg_theme_input_id  <- function(section) paste0("cfg_theme_", section)
+  ksl_cfg_metric_theme_id <- function(mode)  paste0("cfg_metric_theme_", mode)
+  ksl_cfg_reset_section_id <- function(section) paste0("cfg_color_reset_", section)
+  ksl_cfg_reset_metric_id  <- function(mode)  paste0("cfg_color_reset_metric_", mode)
+
+  ksl_cfg_color_values <- function(section, defaults) {
+    saved <- as.list(isolate(cfg_color_state[[section]]$colors))
+    vals <- sapply(names(defaults), function(state) {
+      id <- ksl_color_input_id(section, state)
+      hex <- input[[paste0(id, "_hex")]]
+      col <- input[[id]]
+      if (!is.null(hex) && length(hex) > 0 && nzchar(trimws(as.character(hex[1])))) {
+        val <- as.character(hex[1])
+      } else if (!is.null(col) && length(col) > 0) {
+        val <- as.character(col[1])
+      } else {
+        return(if (!is.null(saved[[state]])) saved[[state]] else defaults[[state]])
+      }
+      val <- toupper(trimws(val))
+      fallback <- if (!is.null(saved[[state]])) saved[[state]] else defaults[[state]]
+      if (length(val) == 0 || is.na(val) || !grepl("^#[0-9A-F]{6}$", val)) val <- fallback
+      val
+    }, USE.NAMES = TRUE)
+    as.list(vals)
+  }
+
+  ksl_cfg_metric_preview_style <- function(mode, theme) {
+    stops <- ksl_metric_palette(mode, theme, n = 12)
+    grad <- paste(stops, collapse = ", ")
+    paste0("background: linear-gradient(90deg, ", grad, ");",
+           "height: 20px; border-radius: 3px; border: 1px solid var(--ksl-border-2);",
+           "margin-top: 10px; position: relative;")
+  }
+
   output$cfg_color_scheme <- renderUI({
     config_reload()
+    cfg_color_preview_trigger()
     if (!ksl_guard(authenticated, session_role, "admin", session)) {
       return(div(class = "ksl-muted", "Color scheme editing requires admin rights."))
     }
 
-    sections <- list(
-      list(name = "slurm", label = "Slurm states", defaults = KSL_SLURM_DEFAULTS),
-      list(name = "health", label = "Health states", defaults = KSL_HEALTH_DEFAULTS),
-      list(name = "hardware", label = "Node types", defaults = KSL_TYPE_DEFAULTS)
+    cat_sections <- list(
+      list(name = "slurm",      label = "Slurm states"),
+      list(name = "health",     label = "Health states"),
+      list(name = "node_types", label = "Node types")
+    )
+
+    metric_sections <- list(
+      list(name = "cpu",         label = "CPU utilization"),
+      list(name = "gpu",         label = "GPU utilization"),
+      list(name = "temperature", label = "Temperature"),
+      list(name = "power",       label = "Power")
     )
 
     tagList(
-      tags$script(HTML("$(document).on('input','.ksl-color-input',function(){var h=this.id+'_hex';$('#'+h).val(this.value.toUpperCase());});$(document).on('input','.ksl-color-hex',function(){var c=this.id.replace(/_hex$/,'');if(/^#[0-9A-Fa-f]{6}$/.test(this.value))$('#'+c).val(this.value.toUpperCase());});")),
-      lapply(sections, function(sec) {
-        current <- ksl_load_named_colors(sec$name, sec$defaults)
+      tags$script(HTML(paste0(
+        "$(document).on('input','.ksl-color-input',function(){",
+        "  var h=this.id+'_hex'; $('#'+h).val(this.value.toUpperCase());",
+        "  $(this).closest('.ksl-color-row').find('.ksl-color-swatch').css('background',this.value);",
+        "  var p=this.getAttribute('data-preset');",
+        "  if(p && this.value.toUpperCase()!==p){var s=this.getAttribute('data-section'); if(s) $('#cfg_theme_'+s).val('custom');}",
+        "});",
+        "$(document).on('input','.ksl-color-hex',function(){",
+        "  var c=this.id.replace(/_hex$/,'');",
+        "  if(/^#[0-9A-Fa-f]{6}$/.test(this.value)){",
+        "    $('#'+c).val(this.value.toUpperCase());",
+        "    $('#'+c).closest('.ksl-color-row').find('.ksl-color-swatch').css('background',this.value);",
+        "    var p=$('#'+c).attr('data-preset');",
+        "    if(p && this.value.toUpperCase()!==p){var s=$('#'+c).attr('data-section'); if(s) $('#cfg_theme_'+s).val('custom');}",
+        "  }",
+        "});"
+      ))),
+
+      lapply(cat_sections, function(sec) {
+        theme <- isolate(cfg_color_state[[sec$name]]$theme)
+        saved <- isolate(as.list(cfg_color_state[[sec$name]]$colors))
+        defaults <- ksl_section_defaults(sec$name)
+        current <- ksl_categorical_palette(sec$name, theme, saved)
+        preset <- if (identical(theme, "custom")) current else ksl_categorical_palette(sec$name, theme, as.list(defaults))
+
         div(class = "ksl-color-section",
-            h4(sec$label),
+            div(class = "ksl-color-section-head",
+                h4(sec$label),
+                div(class = "ksl-color-section-controls",
+                    tags$span(class = "ksl-color-theme-label", "Theme:"),
+                    selectInput(inputId = ksl_cfg_theme_input_id(sec$name), label = NULL,
+                                choices = KSL_CATEGORICAL_THEME_CHOICES,
+                                selected = theme, width = "180px", selectize = FALSE),
+                    actionButton(inputId = ksl_cfg_reset_section_id(sec$name), label = "Reset",
+                                 class = "btn btn-sm btn-default")
+                )
+            ),
             div(class = "ksl-color-grid",
                 lapply(names(current), function(state) {
                   id <- ksl_color_input_id(sec$name, state)
                   val <- toupper(current[[state]])
+                  preset_val <- toupper(preset[[state]])
                   div(class = "ksl-color-row",
                       span(class = "ksl-color-row-label", state),
                       span(class = "ksl-color-swatch",
                            style = sprintf("display:inline-block;width:24px;height:18px;background:%s;border:1px solid #555;border-radius:3px;vertical-align:middle;", val)),
                       tags$input(id = id, type = "color", value = val,
                                  class = "ksl-color-input ksl-native-color",
+                                 `data-section` = sec$name,
+                                 `data-preset`  = preset_val,
                                  style = "width:40px;height:24px;padding:0;border:1px solid var(--ksl-border);"),
                       tags$input(id = paste0(id, "_hex"), type = "text", value = val,
                                  class = "ksl-color-hex form-control",
+                                 `data-section` = sec$name,
+                                 `data-preset`  = preset_val,
                                  style = "width:90px;display:inline-block;font-family:var(--ksl-mono);font-size:11px;margin-left:6px;")
                   )
                 })
             )
         )
       }),
+
+      lapply(metric_sections, function(sec) {
+        theme <- isolate(cfg_color_state$metrics[[sec$name]]$theme)
+        div(class = "ksl-color-section",
+            div(class = "ksl-color-section-head",
+                h4(sec$label),
+                div(class = "ksl-color-section-controls",
+                    tags$span(class = "ksl-color-theme-label", "Theme:"),
+                    selectInput(inputId = ksl_cfg_metric_theme_id(sec$name), label = NULL,
+                                choices = KSL_METRIC_THEME_CHOICES[[sec$name]],
+                                selected = theme, width = "180px", selectize = FALSE),
+                    actionButton(inputId = ksl_cfg_reset_metric_id(sec$name), label = "Reset",
+                                 class = "btn btn-sm btn-default")
+                )
+            ),
+            div(class = "ksl-metric-preview", style = ksl_cfg_metric_preview_style(sec$name, theme),
+                div(class = "ksl-metric-preview-label ksl-metric-preview-0", "0%"),
+                div(class = "ksl-metric-preview-label ksl-metric-preview-100", "100%")
+            )
+        )
+      }),
+
       br(),
       div(class = "ksl-toolbar-left",
           actionButton("cfg_color_save", "Save", class = "btn btn-sm btn-success"),
           actionButton("cfg_color_reset", "Reset to defaults", class = "btn btn-sm btn-danger")
       ),
-      br(),
-      uiOutput("cfg_color_result")
+      br()
     )
   })
 
-  ksl_color_save <- function(defaults, section, cfg) {
-    vals <- sapply(names(defaults), function(state) {
-      id <- ksl_color_input_id(section, state)
-      val <- ksl_or_dash(input[[paste0(id, "_hex")]], input[[id]])
-      val <- toupper(trimws(val))
-      if (!grepl("^#[0-9A-F]{6}$", val)) val <- defaults[[state]]
-      val
-    }, USE.NAMES = TRUE)
-    cfg$colors[[section]] <- as.list(vals)
-    cfg
-  }
+  # --- Theme / Reset observers -------------------------------------------------
+
+  # Categorical sections: theme dropdown sets the live preview.
+  lapply(c("slurm", "health", "node_types"), function(section) {
+    local({
+      sec <- section
+      observeEvent(input[[ksl_cfg_theme_input_id(sec)]], {
+        theme <- input[[ksl_cfg_theme_input_id(sec)]]
+        if (is.null(theme) || !nzchar(theme)) return()
+        defaults <- as.list(ksl_section_defaults(sec))
+        saved <- as.list(isolate(cfg_color_state[[sec]]$colors))
+        if (identical(theme, "custom")) {
+          # keep the current colours but mark the section custom
+          cfg_color_state[[sec]]$theme <- "custom"
+        } else {
+          new <- ksl_categorical_palette(sec, theme, saved)
+          cfg_color_state[[sec]]$theme <- theme
+          cfg_color_state[[sec]]$colors <- as.list(new)[names(defaults)]
+        }
+        cfg_color_preview_trigger(cfg_color_preview_trigger() + 1)
+      }, ignoreInit = TRUE)
+    })
+  })
+
+  # Metric sections: theme dropdown updates the live preview.
+  lapply(KSL_METRIC_MODES, function(mode) {
+    local({
+      m <- mode
+      observeEvent(input[[ksl_cfg_metric_theme_id(m)]], {
+        theme <- input[[ksl_cfg_metric_theme_id(m)]]
+        if (is.null(theme) || !nzchar(theme)) return()
+        cfg_color_state$metrics[[m]]$theme <- theme
+        cfg_color_preview_trigger(cfg_color_preview_trigger() + 1)
+      }, ignoreInit = TRUE)
+    })
+  })
+
+  # Per-section reset buttons.
+  lapply(c("slurm", "health", "node_types"), function(section) {
+    local({
+      sec <- section
+      default_theme <- switch(sec,
+                              slurm      = "cops_default",
+                              health     = "semantic_dark",
+                              node_types = "dark3")
+      defaults <- ksl_section_defaults(sec)
+      observeEvent(input[[ksl_cfg_reset_section_id(sec)]], {
+        cfg_color_state[[sec]]$theme <- default_theme
+        cfg_color_state[[sec]]$colors <- as.list(defaults)
+        cfg_color_preview_trigger(cfg_color_preview_trigger() + 1)
+      }, ignoreInit = TRUE)
+    })
+  })
+
+  # Per-metric reset buttons.
+  lapply(KSL_METRIC_MODES, function(mode) {
+    local({
+      m <- mode
+      default_theme <- c(cpu = "viridis", gpu = "plasma",
+                         temperature = "lajolla", power = "batlow")[[m]]
+      observeEvent(input[[ksl_cfg_reset_metric_id(m)]], {
+        cfg_color_state$metrics[[m]]$theme <- default_theme
+        cfg_color_preview_trigger(cfg_color_preview_trigger() + 1)
+      }, ignoreInit = TRUE)
+    })
+  })
+
+  # Watch for manual colour edits and flip the theme dropdown to Custom when
+  # the current values no longer match the selected preset.
+  observe({
+    for (sec in c("slurm", "health", "node_types")) {
+      theme <- isolate(cfg_color_state[[sec]]$theme)
+      if (identical(theme, "custom")) next
+      saved <- as.list(isolate(cfg_color_state[[sec]]$colors))
+      defaults <- ksl_section_defaults(sec)
+      palette <- ksl_categorical_palette(sec, theme, saved)
+      palette <- palette[names(defaults)]
+      any_diff <- FALSE
+      for (state in names(palette)) {
+        id <- ksl_color_input_id(sec, state)
+        hex <- input[[paste0(id, "_hex")]]
+        col <- input[[id]]
+        val <- if (!is.null(hex) && length(hex) > 0 && nzchar(trimws(as.character(hex[1])))) as.character(hex[1]) else if (!is.null(col) && length(col) > 0) as.character(col[1]) else palette[[state]]
+        val <- toupper(trimws(val))
+        if (length(val) == 0 || is.na(val)) val <- palette[[state]]
+        if (!identical(val, toupper(palette[[state]]))) {
+          any_diff <- TRUE
+          break
+        }
+      }
+      if (any_diff) {
+        cfg_color_state[[sec]]$theme <- "custom"
+        cfg_color_state[[sec]]$colors <- ksl_cfg_color_values(sec, defaults)
+        updateSelectInput(session, ksl_cfg_theme_input_id(sec), selected = "custom")
+      }
+    }
+  })
+
+  # --- Save / Global reset -----------------------------------------------------
 
   observeEvent(input$cfg_color_save, {
     if (!ksl_guard(authenticated, session_role, "admin", session)) return()
+
+    defaults <- list(
+      slurm      = KSL_SLURM_DEFAULTS,
+      health     = KSL_HEALTH_DEFAULTS,
+      node_types = KSL_TYPE_DEFAULTS
+    )
+
+    # Merge the current UI values into the live state.
+    for (sec in names(defaults)) {
+      theme <- input[[ksl_cfg_theme_input_id(sec)]]
+      if (is.null(theme) || !nzchar(theme)) theme <- isolate(cfg_color_state[[sec]]$theme)
+      cfg_color_state[[sec]]$theme <- theme
+      cfg_color_state[[sec]]$colors <- ksl_cfg_color_values(sec, defaults[[sec]])
+    }
+
+    for (m in KSL_METRIC_MODES) {
+      theme <- input[[ksl_cfg_metric_theme_id(m)]]
+      if (!is.null(theme) && nzchar(theme)) cfg_color_state$metrics[[m]]$theme <- theme
+    }
+
+    scheme <- isolate(reactiveValuesToList(cfg_color_state))
     cfg <- ksl_load_clusters()
-    cfg <- ksl_color_save(KSL_SLURM_DEFAULTS, "slurm", cfg)
-    cfg <- ksl_color_save(KSL_HEALTH_DEFAULTS, "health", cfg)
-    cfg <- ksl_color_save(KSL_TYPE_DEFAULTS, "hardware", cfg)
+    cfg <- ksl_save_color_scheme(cfg, scheme)
+
     if (isTRUE(ksl_save_clusters(cfg))) {
-      KSL_SLURM_COLOURS <<- ksl_load_named_colors("slurm", KSL_SLURM_DEFAULTS)
-      KSL_HEALTH_COLOURS <<- ksl_load_named_colors("health", KSL_HEALTH_DEFAULTS)
-      KSL_TYPE_COLOURS <<- ksl_load_named_colors("hardware", KSL_TYPE_DEFAULTS)
       config_reload(config_reload() + 1)
       ksl_audit_log("color_scheme_update", result = "success",
                     actor = session_role, session_id = session_id)
@@ -2856,14 +3070,16 @@ server <- function(input, output, session) {
 
   observeEvent(input$cfg_color_reset, {
     if (!ksl_guard(authenticated, session_role, "admin", session)) return()
+    defaults <- ksl_default_color_scheme()
+    cfg_color_state$slurm      <- defaults$slurm
+    cfg_color_state$health     <- defaults$health
+    cfg_color_state$node_types <- defaults$node_types
+    cfg_color_state$metrics    <- defaults$metrics
+    cfg_color_preview_trigger(cfg_color_preview_trigger() + 1)
+
     cfg <- ksl_load_clusters()
-    cfg$colors$slurm <- list()
-    cfg$colors$health <- list()
-    cfg$colors$hardware <- list()
+    cfg <- ksl_save_color_scheme(cfg, defaults)
     if (isTRUE(ksl_save_clusters(cfg))) {
-      KSL_SLURM_COLOURS <<- ksl_load_named_colors("slurm", KSL_SLURM_DEFAULTS)
-      KSL_HEALTH_COLOURS <<- ksl_load_named_colors("health", KSL_HEALTH_DEFAULTS)
-      KSL_TYPE_COLOURS <<- ksl_load_named_colors("hardware", KSL_TYPE_DEFAULTS)
       config_reload(config_reload() + 1)
       showNotification("Color scheme reset to defaults", type = "message", duration = 3)
     } else {
