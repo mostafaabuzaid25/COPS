@@ -17,10 +17,7 @@ ksl_default_permission_map <- function() {
                           "auth:enrollment", "auth:reset", "auth:audit:view",
                           "auth:mail:view", "auth:mail:test", "auth:sessions:revoke"),
     "cops-admin" = "*",
-<<<<<<< HEAD
     "root" = "*",
-=======
->>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
     "pioneer-users" = c("cluster:pioneer:view"),
     "pioneer-operators" = c("cluster:pioneer:view", "cluster:pioneer:operate"),
     "markov3-users" = c("cluster:markov3:view"),
@@ -44,7 +41,6 @@ ksl_permission_map <- function() {
 
 #' Resolve a user's capabilities from their Linux groups.
 #' Returns a sorted vector of unique capability strings.
-<<<<<<< HEAD
 #' Return the configured per-user superusers (always "*").
 ksl_superusers <- function() {
   env <- Sys.getenv("COPS_SUPERUSERS", "")
@@ -63,10 +59,6 @@ ksl_user_capabilities <- function(username) {
   if (u %in% ksl_superusers()) return("*")
 
   groups <- ksl_get_server_groups(u)
-=======
-ksl_user_capabilities <- function(username) {
-  groups <- ksl_get_server_groups(username)
->>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
   if (length(groups) == 0) return(character(0))
 
   pmap <- ksl_permission_map()

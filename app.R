@@ -14,11 +14,8 @@
 
 library(shiny)
 library(jsonlite)
-<<<<<<< HEAD
 library(visNetwork)
 library(ipaddress)
-=======
->>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
 
 options(error = function() {
   cat("\n--- SHINY ERROR ---\n")
@@ -29,7 +26,6 @@ options(error = function() {
 
 source("R/api_client.R")
 source("R/auth.R")
-<<<<<<< HEAD
 source("R/auth_storage.R")
 source("R/auth_identity.R")
 source("R/auth_config.R")
@@ -47,8 +43,6 @@ source("R/auth_rate_limit.R")
 source("R/auth_mode.R")
 source("R/auth_core.R")
 source("R/auth_ui.R")
-=======
->>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
 source("R/cache.R")
 source("R/color_scheme.R")
 source("R/rack_config.R")
@@ -57,17 +51,12 @@ source("R/rack_pdf.R")
 source("R/inventory.R")
 source("R/node_ui.R")
 source("R/topology.R")
-<<<<<<< HEAD
 source("R/topology_detail.R")
 source("R/ssh.R")
 source("R/collect.R")
 source("R/telemetry.R")
 source("R/network.R")
 source("R/network_ui.R")
-=======
-source("R/ssh.R")
-source("R/collect.R")
->>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
 
 # Polling cadence: Slurm data refreshes every 15s (near-live), IPMI every 180s.
 # The Shiny UI polls the cache file every 2s for instant updates.
@@ -202,7 +191,6 @@ ksl_main_app_ui <- function() {
         uiOutput("inventory_view"))
     ),
 
-<<<<<<< HEAD
     tabPanel("Network Topology",
       div(style = "padding: 12px 14px;",
         uiOutput("network_overview"),
@@ -211,8 +199,6 @@ ksl_main_app_ui <- function() {
       )
     ),
 
-=======
->>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
     tabPanel("Config",
       div(style = "padding: 12px 14px;", uiOutput("config_view"))
     )
@@ -224,7 +210,6 @@ ksl_main_app_ui <- function() {
 
 server <- function(input, output, session) {
 
-<<<<<<< HEAD
   # --- Login layer (new Linux/TOTP auth) ------------------------------------
   # COPS authentication uses Linux/SSSD identity, local access policy,
   # institutional email TOTP enrollment, and Linux group capabilities.
@@ -275,136 +260,11 @@ server <- function(input, output, session) {
     )
   })
 
-=======
-  # --- Login layer ----------------------------------------------------------
-  # Authentication credentials loaded from environment or /etc/ksl-hpc/auth.json.
-  # NEVER hardcoded in source. If no credential is configured, the app
-  # shows a warning but allows read-only access (dev mode).
-  auth_config <- ksl_load_auth()
-  KSL_APP_PASSWORD <- auth_config$password
-  session_role <- auth_config$role
-  if (!auth_config$configured) {
-    # No password configured — dev mode, auto-authenticate as viewer
-    warning("KSL_APP_PASSWORD not configured — running in unauthenticated dev mode")
-    session_role <- "viewer"
-  }
-  authenticated <- reactiveVal(!auth_config$configured)
-  session_id <- paste0("s", as.integer(abs(round(rnorm(1) * 1e9)) %% .Machine$integer.max))
-
-  output$login_page <- renderUI({
-    if (isTRUE(authenticated())) return(NULL)
-    div(class = "ksl-login-overlay",
-      div(
-        id = "ksl_login_boot",
-        class = "ksl-login-boot",
-        div(
-          class = "ksl-login-brand-mark",
-          div(class = "ksl-login-rack-rail"),
-          div(
-            class = "ksl-login-server ksl-login-server-red",
-            div(class = "ksl-login-server-fill"),
-            span(class = "ksl-login-slot"),
-            span(class = "ksl-login-led")
-          ),
-          div(
-            class = "ksl-login-server ksl-login-server-blue",
-            div(class = "ksl-login-server-fill"),
-            span(class = "ksl-login-slot"),
-            span(class = "ksl-login-led")
-          )
-        ),
-        div(class = "ksl-login-boot-title", "COPS"),
-        div(class = "ksl-login-boot-sub", "Cluster Operations Platform & Services"),
-        div(id = "ksl_login_boot_status", class = "ksl-login-boot-status",
-            "Loading core dependencies..."),
-        div(class = "ksl-login-boot-progress",
-            div(id = "ksl_login_boot_bar", class = "ksl-login-boot-progress-bar"))
-      ),
-      div(class = "ksl-login-card",
-        tags$img(src = "brand/logos/svg/cops-mark-light.svg", class = "ksl-login-logo", alt = "COPS"),
-        div(class = "ksl-login-title", "COPS"),
-        div(class = "ksl-login-sub", "Cluster Operations Platform & Services"),
-        div(class = "ksl-login-form",
-          passwordInput("ksl_login_password", "Password", placeholder = "Enter password"),
-          actionButton("ksl_login_btn", "Login", class = "btn btn-primary btn-block"),
-          tags$script(HTML("
-            $(document).on('keyup', function(e) {
-              if (e.keyCode == 13 && $('#ksl_login_password').is(':visible')) {
-                $('#ksl_login_btn').click();
-              }
-            });
-          ")),
-          uiOutput("ksl_login_error")
-        )
-      ),
-      tags$script(HTML("
-        (function() {
-          var overlay = document.querySelector('.ksl-login-overlay');
-          if (!overlay || overlay.dataset.bootInitialized === '1') return;
-          overlay.dataset.bootInitialized = '1';
-
-          var boot = document.getElementById('ksl_login_boot');
-          var card = overlay.querySelector('.ksl-login-card');
-          var status = document.getElementById('ksl_login_boot_status');
-          var bar = document.getElementById('ksl_login_boot_bar');
-
-          if (!boot || !card) return;
-          card.classList.add('ksl-login-card-delayed');
-
-          var messages = [
-            {t: 0,  m: 'Loading core dependencies...'},
-            {t: 18, m: 'Loading Shiny, jsonlite, digest...'},
-            {t: 36, m: 'Loading DT, shinyWidgets...'},
-            {t: 54, m: 'Loading COPS modules...'},
-            {t: 72, m: 'Preparing secure login...'},
-            {t: 90, m: 'Securing session...'}
-          ];
-
-          var duration = 10000;
-          var start = Date.now();
-          var tick = 80;
-
-          function update() {
-            var elapsed = Date.now() - start;
-            var pct = Math.min(100, elapsed / duration * 100);
-            if (bar) bar.style.width = pct + '%';
-            if (status) {
-              for (var i = messages.length - 1; i >= 0; i--) {
-                if (pct >= messages[i].t) {
-                  status.textContent = messages[i].m;
-                  break;
-                }
-              }
-            }
-            if (elapsed >= duration) {
-              window.clearInterval(timer);
-              if (status) status.textContent = 'Secure login ready';
-              if (bar) bar.style.width = '100%';
-              boot.classList.add('ksl-login-boot-done');
-              card.classList.remove('ksl-login-card-delayed');
-              card.classList.add('ksl-login-card-ready');
-              window.setTimeout(function() {
-                boot.setAttribute('aria-hidden', 'true');
-                var pwd = document.getElementById('ksl_login_password');
-                if (pwd) pwd.focus();
-              }, 320);
-            }
-          }
-
-          var timer = window.setInterval(update, tick);
-          update();
-        })();
-      "))
-    )
-  })
-
->>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
   output$main_app <- renderUI({
     if (!isTRUE(authenticated())) return(NULL)
     ksl_main_app_ui()
   })
 
-<<<<<<< HEAD
   # Session token persistence via localStorage
   observeEvent(input$ksl_session_token, {
     tok <- input$ksl_session_token
@@ -482,31 +342,10 @@ server <- function(input, output, session) {
     } else {
       output$ksl_login_error <- renderUI(div(class = "ksl-login-error", res))
       ksl_audit_log("login", result = "failed", actor = u, session_id = session_id)
-=======
-  observeEvent(input$ksl_login_btn, {
-    pwd <- ksl_or_dash(input$ksl_login_password, "")
-    # Constant-time comparison to prevent timing attacks
-    ok <- nzchar(KSL_APP_PASSWORD) && nzchar(pwd) &&
-          nchar(pwd) == nchar(KSL_APP_PASSWORD) &&
-          identical(digest::digest(pwd, algo = "sha256"),
-                    digest::digest(KSL_APP_PASSWORD, algo = "sha256"))
-    if (ok) {
-      updateTextInput(session, "ksl_login_password", value = "")
-      authenticated(TRUE)
-      ksl_audit_log("login", result = "success", actor = "user",
-                    session_id = session_id)
-    } else {
-      msg <- if (nzchar(KSL_APP_PASSWORD)) "Incorrect password. Try again."
-             else "Authentication is not configured on this server."
-      output$ksl_login_error <- renderUI(div(class = "ksl-login-error", msg))
-      ksl_audit_log("login", result = "failed", actor = "user",
-                    session_id = session_id)
->>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
     }
   }, ignoreInit = TRUE)
 
   observeEvent(input$logout_btn, {
-<<<<<<< HEAD
     tok <- session_token()
     if (!is.null(tok)) ksl_session_revoke(tok, "logout")
     session$sendCustomMessage("ksl_auth_clear", list())
@@ -625,11 +464,6 @@ server <- function(input, output, session) {
     } else {
       output$ksl_reset_setup_status <- renderUI(div(class = "ksl-login-error", res))
     }
-=======
-    ksl_audit_log("logout", result = "success", actor = "user",
-                  session_id = session_id)
-    authenticated(FALSE)
->>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
   }, ignoreInit = TRUE)
 
   rack_mode <- reactiveVal("slurm")
@@ -742,14 +576,11 @@ server <- function(input, output, session) {
       data <- ksl_merge_local_racks(data, local_layout)
     }
     data
-<<<<<<< HEAD
   })
 
   #' Normalized network topology model derived from view_data.
   network_model <- reactive({
     ksl_network_build(view_data())
-=======
->>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
   })
 
   # --- app bar / alerts ----------------------------------------------------
@@ -1560,12 +1391,9 @@ server <- function(input, output, session) {
   # replacing the entire tabsetPanel DOM.
   node_data <- reactiveVal(NULL)
   node_data_hash <- reactiveVal("")
-<<<<<<< HEAD
   topo_selected <- reactiveVal(NULL)
   topo_telemetry <- reactiveVal(NULL)
   topo_proc <- reactiveVal(NULL)
-=======
->>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
 
   output$node_drawer_live <- renderUI({
     node_name <- current_node()
@@ -1586,7 +1414,6 @@ server <- function(input, output, session) {
     }
   }, ignoreNULL = TRUE)
 
-<<<<<<< HEAD
   # Kill stale telemetry children when the session ends.
   session$onSessionEnded(function() {
     proc <- tryCatch(topo_proc(), error = function(e) NULL)
@@ -1719,8 +1546,6 @@ server <- function(input, output, session) {
     )
   })
 
-=======
->>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
   output$sel_content <- renderUI({
     if (isTRUE(sel_loading())) {
       return(div(class = "ksl-loading", "Collecting SEL data\u2026"))
@@ -3191,7 +3016,6 @@ server <- function(input, output, session) {
     }
 
     tagList(
-<<<<<<< HEAD
       tabsetPanel(id = "config_tabs", type = "tabs",
         tabPanel("Auth Status", ksl_auth_config_ui()),
         tabPanel("Users & Access", ksl_user_access_ui()),
@@ -3249,62 +3073,10 @@ server <- function(input, output, session) {
             uiOutput("cfg_color_scheme")
           )
         )
-=======
-      # --- Step 1: Out-of-Band IPMI ---
-      ksl_section("Step 1: Out-of-Band IPMI",
-        div(class = "ksl-muted",
-            "ipmitool runs locally on hpcmgmt1 (direct BMC subnet access)"),
-        br(),
-        ksl_kv("IPMI execution",
-          tagList(strong("local (this host)"),
-            div(class = "ksl-muted",
-              "hpcmgmt1 has direct bare-metal ipmitool access to BMC subnets. ",
-              "ipmitool runs directly on this host; no jumphost or SSH-to-self."))),
-        ksl_kv("Interface", cfg$ipmi$interface),
-        ksl_kv("Credentials file", cfg$ipmi$creds_file),
-        ksl_kv("Timeout", sprintf("%ss", cfg$ipmi$timeout_s)),
-        ksl_kv("Parallel workers", cfg$ipmi$max_workers),
-        ksl_kv("BMC map file", cfg$bmc_map_file),
-        br(),
-        actionButton("cfg_edit_ipmi", "Edit IPMI Settings",
-                     class = "btn btn-sm btn-default"),
-        uiOutput("cfg_ipmi_form"),
-        br(),
-      ),
-
-      # --- Step 2: Clusters ---
-      ksl_section("Step 2: Clusters",
-        tags$table(class = "ksl-table",
-          tags$thead(tags$tr(
-            tags$th("Display Name"), tags$th("Cluster Name (polled)"),
-            tags$th("Head Node"), tags$th("Color"), tags$th("Actions"))),
-          tags$tbody(cluster_rows)
-        ),
-        br(),
-        div(class = "ksl-toolbar-left",
-          actionButton("cfg_add_cluster", "Add Cluster",
-                       class = "btn btn-sm btn-success"),
-          actionButton("cfg_initiate", "FETCH DATA",
-                       icon = icon("sync"), class = "btn btn-sm btn-primary")
-        ),
-        uiOutput("cfg_fetch_progress"),
-        uiOutput("cfg_cluster_form")
-      ),
-
-      # --- Step 3: Color scheme ------------------------------------------------
-      ksl_section("Color Scheme",
-        div(class = "ksl-muted",
-            "Choose a palette theme for each category and metric. ",
-            "Individual colours can be edited; any change from the preset marks the section as Custom. ",
-            "Preview updates immediately; Save applies the scheme across the whole app."),
-        br(),
-        uiOutput("cfg_color_scheme")
->>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
       )
     )
   })
 
-<<<<<<< HEAD
   # --- Auth & Users config outputs -------------------------------------------
 
   output$auth_status_summary <- renderUI({
@@ -3434,8 +3206,6 @@ server <- function(input, output, session) {
     auth_user_detail_rv(NULL)
   })
 
-=======
->>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
   # --- Color scheme editor ---------------------------------------------------
 
   ksl_color_input_id <- function(section, name) {
@@ -3721,11 +3491,7 @@ server <- function(input, output, session) {
     if (isTRUE(ksl_save_clusters(cfg))) {
       config_reload(config_reload() + 1)
       ksl_audit_log("color_scheme_update", result = "success",
-<<<<<<< HEAD
                     actor = session_role(), session_id = session_id)
-=======
-                    actor = session_role, session_id = session_id)
->>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
       showNotification("Color scheme saved", type = "message", duration = 3)
     } else {
       showNotification("Failed to save color scheme", type = "error", duration = 5)
@@ -5753,7 +5519,6 @@ server <- function(input, output, session) {
     ipmi_test_result(list(ok = power %in% c("on", "off"), text = power))
   })
 
-<<<<<<< HEAD
   # --- Network Topology tab -------------------------------------------------
 
   output$network_overview <- renderUI({ ksl_network_overview_ui(network_model()) })
@@ -5857,8 +5622,6 @@ server <- function(input, output, session) {
     }
   )
 
-=======
->>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
 }
 
 

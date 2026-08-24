@@ -5,11 +5,6 @@
 # Loads config/auth.yml (if present) with safe defaults.
 # No secrets are stored here.
 
-<<<<<<< HEAD
-=======
-library(config)
-
->>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
 ksl_auth_config_path <- function() {
   file.path("config", "auth.yml")
 }

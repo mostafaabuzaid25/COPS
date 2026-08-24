@@ -10,14 +10,10 @@ WorkingDirectory=/opt/ksl-hpc-ops
 Environment=KSL_CLUSTERS_CONFIG=/etc/ksl-hpc/clusters/clusters.json
 Environment=KSL_RACKS=/opt/ksl-hpc-ops/config/racks.csv
 Environment=KSL_BMC_CREDS=/etc/ksl-hpc/bmc_creds.json
-<<<<<<< HEAD
 Environment=COPS_BOOTSTRAP_ADMINS=root,mxa1026
 Environment=COPS_SUPERUSERS=root,mxa1026
 # COPS master key is read from /etc/cops-auth/master.key (root 0600) by default.
 # The old shared password file is no longer used.
-=======
-Environment=KSL_APP_PASSWORD_FILE=/etc/ksl-hpc/auth.json
->>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
 # R is installed via EPEL / RHEL AppStream on hpcmgmt1 (RHEL 8.10).
 # COPS binds to loopback ONLY.  Browser access goes through the kslpower
 # frontend (http://kslpower.utech.case.edu:3838/) over the reverse SSH tunnel

@@ -56,6 +56,7 @@ hpcmgmt1:127.0.0.1:3838  (COPS Shiny)
 - [GPU Monitoring](#gpu-monitoring)
 - [Rack View](#rack-view)
 - [Node Viewer](#node-viewer)
+- [Network Topology](#network-topology)
 - [GPU Testing](#gpu-testing)
 - [Data Collection](#data-collection)
 - [Caching](#caching)
@@ -495,6 +496,47 @@ The Node Viewer is a tabbed drawer opened by clicking any rack node:
 
 > **Detailed node viewer documentation:** [`docs/node-viewer.md`](docs/node-viewer.md)
 
+## Network Topology
+
+The **Network Topology** tab is a read-only, OS-first discovery view of the cluster network.
+
+```mermaid
+flowchart TD
+    A[SSH / OS ip -j addr] --> B[Network Collector]
+    B --> C[Normalize & Parse]
+    C --> D[Subnet / Interface / Route Model]
+    D --> E[Topology Engine]
+    E --> F[Dashboards, Infographic, Report]
+```
+
+### Collection Priority
+
+Network data is assembled using the same source order as the rest of COPS:
+
+1. **OS / SSH first** — `ip`, `ethtool`, `bridge`, `bonding`, `nmcli`, `resolv.conf`, `hostname -f`, LLDP.
+2. **BMC second** — BMC IP and MAC are added when the SSH record lists a BMC address.
+3. **Configuration / inventory fallback** — `config/clusters.json`, `config/racks.csv`, and the merged node record supply rack, cluster, and node type.
+
+### What is Shown
+
+- **Overview cards** — total/reachable nodes, interfaces, IP addresses, subnets, VLANs, gateways, bonds, error counts.
+- **Interactive `visNetwork` topology** — managed hosts, subnet objects, gateways, LLDP neighbors. Edges represent interface-subnet, gateway, ARP, and LLDP relationships.
+- **Subnet dashboard** — CIDR, address count, discovered hosts, gateways, VLANs, utilization, mixed-MTU warnings.
+- **Interface / link dashboard** — classification, state, speed/duplex, MTU, IPs, VLAN, bond/team, bridge, driver, errors.
+- **Network infographic** — logical tier view generated from real discovered subnets.
+- **Tables and exports** — subnets, interfaces, IPs, routes, gateways, VLANs, BMC, neighbors, LLDP, health findings, and a full text network report.
+
+### Provenance
+
+Every value is labelled by its origin in the UI and report:
+
+- **discovered** — observed directly on the node (SSH, BMC, LLDP).
+- **calculated** — derived from discovered data (CIDR, broadcast, prefix length).
+- **inferred** — deduced from context (interface classification, gateway role).
+- **unavailable** — not present or failed optional collection.
+
+> **Detailed network topology documentation:** [`docs/network-topology.md`](docs/network-topology.md)
+
 ## GPU Testing
 
 GPU tests can be initiated from the GPU tab for powered-on GPU nodes:
@@ -649,6 +691,8 @@ COPS/
 │   ├── auth.R                 # Authentication and authorization
 │   ├── cache.R                # Snapshot cache management
 │   ├── collect.R              # Three independent collectors + merge
+│   ├── network.R              # Network model, CIDR, topology, findings
+│   ├── network_ui.R           # Network Topology Shiny UI
 │   ├── node_ui.R              # Node drawer UI (tabs, GPU diagrams, badges)
 │   ├── rack_config.R          # Rack CSV loading
 │   ├── rack_ui.R              # Rack visualization
@@ -667,7 +711,7 @@ COPS/
 │   ├── clusters.json          # Cluster configuration template
 │   ├── racks.csv              # Rack inventory (operator-supplied)
 │   └── bmc_map.txt            # BMC hostname/IP mapping
-├── docs/                      # Detailed documentation
+├── docs/                      # Detailed documentation (network-topology.md, node-viewer.md, ...)
 ├── python/                    # Python collector compatibility layer
 ├── tests/
 │   └── test-collection.R      # Collection architecture tests
