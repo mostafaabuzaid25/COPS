@@ -14,6 +14,8 @@
 
 library(shiny)
 library(jsonlite)
+library(visNetwork)
+library(ipaddress)
 
 options(error = function() {
   cat("\n--- SHINY ERROR ---\n")
@@ -49,8 +51,12 @@ source("R/rack_pdf.R")
 source("R/inventory.R")
 source("R/node_ui.R")
 source("R/topology.R")
+source("R/topology_detail.R")
 source("R/ssh.R")
 source("R/collect.R")
+source("R/telemetry.R")
+source("R/network.R")
+source("R/network_ui.R")
 
 # Polling cadence: Slurm data refreshes every 15s (near-live), IPMI every 180s.
 # The Shiny UI polls the cache file every 2s for instant updates.
@@ -183,6 +189,14 @@ ksl_main_app_ui <- function() {
     tabPanel("Inventory",
       div(style = "padding: 12px 14px;",
         uiOutput("inventory_view"))
+    ),
+
+    tabPanel("Network Topology",
+      div(style = "padding: 12px 14px;",
+        uiOutput("network_overview"),
+        uiOutput("network_toolbar"),
+        uiOutput("network_main")
+      )
     ),
 
     tabPanel("Config",
@@ -354,7 +368,6 @@ server <- function(input, output, session) {
 
   observeEvent(input$ksl_enroll_request, {
     u <- ksl_validate_username(input$ksl_enroll_username)
-    cat("DEBUG enroll request u:", u, "input:", input$ksl_enroll_request, "\n")
     if (is.null(u)) {
       output$ksl_enroll_status <- renderUI(div(class = "ksl-login-error", "Invalid username"))
       return()
@@ -563,6 +576,11 @@ server <- function(input, output, session) {
       data <- ksl_merge_local_racks(data, local_layout)
     }
     data
+  })
+
+  #' Normalized network topology model derived from view_data.
+  network_model <- reactive({
+    ksl_network_build(view_data())
   })
 
   # --- app bar / alerts ----------------------------------------------------
@@ -1373,6 +1391,9 @@ server <- function(input, output, session) {
   # replacing the entire tabsetPanel DOM.
   node_data <- reactiveVal(NULL)
   node_data_hash <- reactiveVal("")
+  topo_selected <- reactiveVal(NULL)
+  topo_telemetry <- reactiveVal(NULL)
+  topo_proc <- reactiveVal(NULL)
 
   output$node_drawer_live <- renderUI({
     node_name <- current_node()
@@ -1392,6 +1413,138 @@ server <- function(input, output, session) {
       shiny::updateTabsetPanel(session, "node_tabs", selected = tab)
     }
   }, ignoreNULL = TRUE)
+
+  # Kill stale telemetry children when the session ends.
+  session$onSessionEnded(function() {
+    proc <- tryCatch(topo_proc(), error = function(e) NULL)
+    if (!is.null(proc)) {
+      tryCatch({
+        proc$kill()
+        proc$wait(0.5)
+      }, error = function(e) NULL)
+    }
+  })
+
+  # --- topology component click -> zoomed detail callout ---------------------
+
+  observeEvent(input$ksl_topo_click, {
+    click <- input$ksl_topo_click
+    if (is.null(click) || is.null(click$id)) return()
+    nd <- node_data()
+    if (is.null(nd)) return()
+    id <- suppressWarnings(as.integer(click$id))
+    if (is.na(id) || id < 1L) return()
+    layout <- ksl_build_layout(nd)
+    if (is.null(layout$components) || id > length(layout$components)) return()
+    comp <- layout$components[[id]]
+    if (is.null(comp)) return()
+    node_active_tab("Topology")
+    shiny::updateTabsetPanel(session, "node_tabs", selected = "Topology")
+    topo_selected(comp)
+  }, ignoreInit = TRUE, ignoreNULL = TRUE)
+
+  # Clear the topology callout when a different node is opened.
+  observeEvent(node_data(), {
+    topo_selected(NULL)
+  }, ignoreNULL = TRUE)
+
+  observeEvent(input$ksl_topo_callout_close, {
+    topo_selected(NULL)
+  }, ignoreInit = TRUE, ignoreNULL = TRUE)
+
+  # --- live telemetry for the open node --------------------------------------
+  # Telemetry SSH is offloaded to a background Rscript child via processx.
+  # The blocking ssh::ssh_connect / ssh_exec_internal calls run in the child,
+  # so a hung/unreachable node cannot freeze the Shiny HTTP event loop.
+
+  telem_timer <- reactiveTimer(1000, session)
+
+  ksl_telemetry_start <- function(target, user = "root") {
+    if (is.null(target) || !nzchar(target)) return(NULL)
+    expr <- 'setwd("/opt/ksl-hpc-ops"); source("R/ssh.R"); source("R/collect.R"); source("R/telemetry.R"); args <- commandArgs(TRUE); raw <- ksl_telemetry_fetch_cpu(args[1], user = if (length(args) > 1) args[2] else "root", timeout = 15); if (is.null(raw)) raw <- ""; cat(raw, "\n", sep = "")'
+    proc <- tryCatch(
+      processx::process$new("Rscript", c("--vanilla", "-e", expr, target, user),
+                            wd = "/opt/ksl-hpc-ops", supervise = TRUE,
+                            stdout = "|", stderr = "|"),
+      error = function(e) NULL
+    )
+    if (!is.null(proc)) {
+      later::later(function() {
+        tryCatch({
+          if (proc$is_alive()) {
+            proc$kill()
+            proc$wait(0.5)
+          }
+        }, error = function(e) NULL)
+      }, 10)
+    }
+    proc
+  }
+
+  observeEvent(node_data(), {
+    nd <- node_data()
+    old <- tryCatch(topo_proc(), error = function(e) NULL)
+    if (!is.null(old)) {
+      tryCatch({
+        old$kill()
+        old$wait(0.5)
+      }, error = function(e) NULL)
+      topo_proc(NULL)
+    }
+    topo_telemetry(NULL)
+    if (is.null(nd)) return()
+    target <- ksl_telemetry_target(nd)
+    if (is.null(target) || !nzchar(target)) return()
+    proc <- ksl_telemetry_start(target, "root")
+    if (!is.null(proc)) topo_proc(proc)
+  }, ignoreInit = TRUE, ignoreNULL = TRUE)
+
+  observe({
+    telem_timer()
+    nd <- node_data()
+    if (is.null(nd)) return()
+    target <- ksl_telemetry_target(nd)
+    if (is.null(target) || !nzchar(target)) return()
+    proc <- tryCatch(topo_proc(), error = function(e) NULL)
+    if (is.null(proc)) {
+      proc <- ksl_telemetry_start(target, "root")
+      if (!is.null(proc)) topo_proc(proc)
+      return()
+    }
+    if (proc$is_alive()) return()
+    out <- paste(proc$read_all_output_lines(), collapse = "\n")
+    proc$kill()
+    if (proc$get_exit_status() == 0L && nzchar(out)) {
+      current <- topo_telemetry()
+      telem <- ksl_telemetry_parse(out, nd, current)
+      topo_telemetry(telem)
+    }
+    # Start the next sample immediately.
+    proc <- ksl_telemetry_start(target, "root")
+    if (!is.null(proc)) topo_proc(proc)
+  })
+
+  output$ksl_topo_callout <- renderUI({
+    comp <- topo_selected()
+    if (is.null(comp)) return(NULL)
+    title <- if (nzchar(ksl_or_empty(comp$label))) comp$label else toupper(comp$type)
+    nd <- node_data()
+    telem <- topo_telemetry()
+    if (is.null(telem)) telem <- list()
+    if (is.null(nd)) return(NULL)
+    shiny::div(class = "ksl-topology-callout",
+      shiny::div(class = "ksl-topology-callout-header",
+        shiny::strong(title),
+        shiny::actionButton("ksl_topo_callout_close", "Back to topology",
+                            icon = shiny::icon("arrow-left"), class = "btn btn-sm btn-primary")
+      ),
+      shiny::fluidRow(
+        shiny::column(5, shiny::div(class = "ksl-topology-zoom", ksl_component_svg(comp))),
+        shiny::column(7, shiny::div(class = "ksl-topology-detail",
+                                    ksl_component_detail(comp, nd, telem, telem)))
+      )
+    )
+  })
 
   output$sel_content <- renderUI({
     if (isTRUE(sel_loading())) {
@@ -5365,6 +5518,109 @@ server <- function(input, output, session) {
     power <- ksl_ipmi_power_state(res$stdout, res$stderr)
     ipmi_test_result(list(ok = power %in% c("on", "off"), text = power))
   })
+
+  # --- Network Topology tab -------------------------------------------------
+
+  output$network_overview <- renderUI({ ksl_network_overview_ui(network_model()) })
+  output$network_toolbar <- renderUI({ ksl_network_toolbar_ui(network_model()) })
+  output$network_main <- renderUI({ ksl_network_main_ui() })
+
+  output$network_graph <- visNetwork::renderVisNetwork({
+    m <- network_model()
+    if (is.null(m)) return(NULL)
+    ksl_network_vis(m)
+  })
+
+  output$network_infographic <- renderUI({
+    ksl_network_infographic_ui(network_model())
+  })
+
+  output$network_subnets_table <- DT::renderDT({
+    m <- network_model()
+    if (is.null(m) || is.null(m$subnets_df) || nrow(m$subnets_df) == 0) return(DT::datatable(data.frame()))
+    DT::datatable(m$subnets_df, rownames = FALSE, filter = "top", selection = "single",
+                  options = list(pageLength = 25, scrollX = TRUE, order = list(list(0, "asc"))))
+  })
+
+  output$network_interfaces_table <- DT::renderDT({
+    m <- network_model()
+    if (is.null(m) || is.null(m$interfaces_df) || nrow(m$interfaces_df) == 0) return(DT::datatable(data.frame()))
+    df <- m$interfaces_df
+    if (!is.null(input$network_search) && nzchar(input$network_search)) {
+      q <- tolower(input$network_search)
+      keep <- vapply(seq_len(nrow(df)), function(i) {
+        any(vapply(df[i, , drop = FALSE], function(x) grepl(q, tolower(as.character(x)), fixed = TRUE), logical(1)))
+      }, logical(1))
+      df <- df[keep, , drop = FALSE]
+    }
+    if (!is.null(input$network_filter_subnet) && nzchar(input$network_filter_subnet)) {
+      df <- df[grepl(input$network_filter_subnet, df$IPv4, fixed = TRUE), , drop = FALSE]
+    }
+    if (!is.null(input$network_filter_node) && nzchar(input$network_filter_node)) {
+      df <- df[df$Hostname == input$network_filter_node, , drop = FALSE]
+    }
+    if (!is.null(input$network_filter_class) && nzchar(input$network_filter_class)) {
+      df <- df[df$Type == input$network_filter_class, , drop = FALSE]
+    }
+    DT::datatable(df, rownames = FALSE, filter = "top", selection = "single",
+                  options = list(pageLength = 25, scrollX = TRUE, order = list(list(0, "asc"))))
+  })
+
+  output$network_routes_table <- DT::renderDT({
+    m <- network_model()
+    if (is.null(m) || is.null(m$routes_df) || nrow(m$routes_df) == 0) return(DT::datatable(data.frame()))
+    DT::datatable(m$routes_df, rownames = FALSE, filter = "top", selection = "none",
+                  options = list(pageLength = 25, scrollX = TRUE, order = list(list(0, "asc"))))
+  })
+
+  output$network_bmc_table <- DT::renderDT({
+    m <- network_model()
+    if (is.null(m) || is.null(m$bmc_df) || nrow(m$bmc_df) == 0) return(DT::datatable(data.frame()))
+    DT::datatable(m$bmc_df, rownames = FALSE, filter = "top", selection = "none",
+                  options = list(pageLength = 25, scrollX = TRUE, order = list(list(0, "asc"))))
+  })
+
+  output$network_findings <- renderUI({
+    ksl_network_findings_ui(network_model())
+  })
+
+  output$network_download_csv <- downloadHandler(
+    filename = function() sprintf("cops-network-%s.csv", format(Sys.time(), "%Y%m%d_%H%M%S")),
+    content = function(file) {
+      m <- network_model()
+      if (is.null(m) || is.null(m$interfaces_df) || nrow(m$interfaces_df) == 0) {
+        writeLines("no data", file)
+      } else {
+        write.csv(m$interfaces_df, file, row.names = FALSE)
+      }
+    }
+  )
+
+  output$network_download_json <- downloadHandler(
+    filename = function() sprintf("cops-network-%s.json", format(Sys.time(), "%Y%m%d_%H%M%S")),
+    content = function(file) {
+      m <- network_model()
+      if (is.null(m)) {
+        writeLines("{}", file)
+      } else {
+        json <- list(
+          generated_at = m$generated_at,
+          summary = m[c("node_count", "reachable", "subnet_count", "total_interfaces", "ipv4_count", "ipv6_count")],
+          subnets = m$subnets,
+          interfaces = m$interfaces,
+          findings = m$findings
+        )
+        jsonlite::write_json(json, file, auto_unbox = TRUE, pretty = TRUE)
+      }
+    }
+  )
+
+  output$network_download_report <- downloadHandler(
+    filename = function() sprintf("cops-network-report-%s.txt", format(Sys.time(), "%Y%m%d_%H%M%S")),
+    content = function(file) {
+      writeLines(ksl_network_report(network_model()), file)
+    }
+  )
 
 }
 

@@ -147,7 +147,7 @@ ksl_auth_server_init <- function(input, output, session, env) {
       return()
     }
     res <- ksl_auth_request_enrollment(u, "enrollment", source_ip = session$request$REMOTE_ADDR)
-    if (grepl("^[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}$", res)) {
+    if (grepl("^[0-9A-Z]{8}-[0-9A-Z]{8}-[0-9A-Z]{8}-[0-9A-Z]{8}$", res)) {
       output$ksl_enroll_status <- renderUI(div(class = "ksl-login-success",
         "If your account is allowed, an enrollment code was sent to ",
         ksl_institutional_email_for(u), "."))
@@ -164,7 +164,7 @@ ksl_auth_server_init <- function(input, output, session, env) {
       return()
     }
     res <- ksl_auth_request_enrollment(u, "reset", source_ip = session$request$REMOTE_ADDR)
-    if (grepl("^[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}$", res)) {
+    if (grepl("^[0-9A-Z]{8}-[0-9A-Z]{8}-[0-9A-Z]{8}-[0-9A-Z]{8}$", res)) {
       output$ksl_reset_status <- renderUI(div(class = "ksl-login-success",
         "If your account is allowed, a reset code was sent to ",
         ksl_institutional_email_for(u), "."))

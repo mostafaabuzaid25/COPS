@@ -10,6 +10,57 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Live CPU telemetry and topology detail callouts (2026-08-23)
+
+- Added `R/telemetry.R` for live, lightweight node telemetry.
+  - CPU: parses per-logical-CPU utilization from two one-second-apart `/proc/stat` snapshots.
+  - NIC: samples `ethtool -S` twice and reports per-interface RX/TX rates and errors.
+  - Telemetry runs in a background `processx`/`Rscript` child so `ssh::ssh_connect` and
+    `ssh_exec_internal` cannot block the Shiny HTTP event loop.
+  - Maps logical CPUs to physical cores using `/proc/cpuinfo` and `cpuinfo_max_freq`.
+  - Detects SMT, aggregates package-level usage and frequency, and looks up package
+    temperature from BMC SDR data.
+  - Renders a per-physical-core heat map in the topology detail callout.
+- Added `R/topology_detail.R` with click-to-zoom detail renderers for chassis, CPU,
+  DIMM, drive, GPU, NIC, PSU, and fan components.
+  - Each renderer shows source/provenance labels, sensor bars, and health checks.
+  - CPU detail displays live per-core tiles with utilization and frequency.
+  - Drive detail includes physical drive list plus `/proc/mdstat` software RAID arrays.
+- Updated `R/topology.R` to attach component metadata (`data-id`, `data-type`, etc.)
+  to every SVG group and dispatch click events to `app.R`.
+- Updated `app.R` to keep `topo_selected` state, render the detail callout, and poll
+  live CPU telemetry every 2 s with SSH session reuse and `invalidateLater`.
+- Added `www/topology.css` styles for callouts, zoomed SVG, sensor cards, and
+  temperature/utilization bars.
+
+### Node dependency bootstrap (2026-08-24)
+
+- `KSL_SSH_PROBE` now starts with `KSL_NODE_DEPS_PROBE`.
+- The bootstrap detects the OS brand from `/etc/os-release` and the hardware vendor
+  from DMI, then uses the local package manager to install missing tools.
+- Tools covered: `dmidecode`, `lscpu`, `lsblk`, `lspci`, `ip`, `ethtool`, `sensors`,
+  `smartctl`, `nvme`, `mdadm`, `lshw`, `cpupower`, `turbostat`, and brand-specific
+  packages for Dell (OMSA/PERCcli), HPE (SSACLI), and Supermicro (SUM).
+- If a tool is already installed, `command -v` returns and the package manager is
+  never invoked.
+- SSH collection timeouts were raised to 240s so the first-install pass can
+  complete without the worker or `pdsh` killing the session.
+
+### Richer SSH inventory probe and parser (2026-08-23)
+
+- Extended `KSL_SSH_PROBE` in `R/collect.R`:
+  - `dmidecode -t 7` (cache sizes), `lsblk -J -O` (drive model, serial, media, protocol),
+    `ethtool -S` per interface, `sensors` (best-effort), and `/proc/mdstat`.
+- Fixed `ksl_inv_sub()` to stop one character before the next marker, preventing
+  JSON parse failures on `lsblk` output.
+- `ksl_parse_ssh_inventory()` now extracts:
+  - CPU: microcode, signature, voltage, and L1/L2/L3 cache from DMI.
+  - Memory: serial, rank, form factor, configured speed/voltage, and ECC.
+  - Drives: size in GB, model, serial, media type (HDD/SSD/NVMe), protocol (SATA/SAS/NVMe).
+  - RAID: list of `md` arrays, levels, member devices.
+- `ksl_normalize_inventory()` passes these through and `ksl_detail_*()` renderers now
+  display the richer fields.
+
 ### SOL / Open Console (2026-08-20)
 
 - `R/api_client.R` `ksl_sol_start()` now waits 1 s after creating the tmux

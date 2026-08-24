@@ -836,7 +836,8 @@ ksl_build_layout <- function(node) {
 
   components[[length(components) + 1L]] <- list(
     x = left_in, y = top_y, w = drive_bay_w, h = drive_bay_h,
-    type = "drive", label = "Drives",
+    type = "drive", label = "Drives", idx = 0,
+    data = inv$drives,
     tooltip = paste(n_drive, "drives"),
     children = ksl_drive_bay(left_in, top_y, drive_bay_w, drive_bay_h, n_drive))
 
@@ -865,7 +866,9 @@ ksl_build_layout <- function(node) {
 
     components[[length(components) + 1L]] <- list(
       x = cpu_x, y = cpu_y, w = cpu_w, h = cpu_h, type = "cpu",
-      label = cpu_label,
+      label = cpu_label, idx = i,
+      data = c(p, list(temperature_c = temp, utilization_pct = cpu_util,
+                       socket_index = i)),
       tooltip = paste0(cpu_label, ": ", cores, " cores @ ",
                        ksl_or_num(p$current_mhz, NA), " MHz"),
       children = ksl_cpu_block(cpu_x, cpu_y, cpu_w, cpu_h, i, temp, cpu_util,
@@ -886,7 +889,8 @@ ksl_build_layout <- function(node) {
         }
         components[[length(components) + 1L]] <- list(
           x = dimm_x, y = cpu_y, w = dimm_w, h = dimm_h, type = "dimm",
-          label = dimm_label,
+          label = dimm_label, idx = i,
+          data = socket_dimms,
           tooltip = paste0(length(socket_dimms), " DIMM slots for ",
                            ksl_or_empty(p$socket, paste0("CPU", i)), " (", dimm_label, ")"),
           children = ksl_dimm_socket(dimm_x, cpu_y, dimm_w, dimm_h, socket_dimms,
@@ -917,7 +921,8 @@ ksl_build_layout <- function(node) {
       }
       components[[length(components) + 1L]] <- list(
         x = gx, y = gy, w = gpu_w, h = gpu_h, type = "gpu",
-        label = gpu_label,
+        label = gpu_label, idx = i,
+        data = g,
         tooltip = paste0(gpu_label, " ", ksl_or_empty(g$pci)),
         children = ksl_gpu_block(gx, gy, gpu_w, gpu_h, i,
                                  ksl_or_num(g$temperature_c, NA_real_), fans = 3))
@@ -938,7 +943,8 @@ ksl_build_layout <- function(node) {
       n <- inv$nics[[i]]
       components[[length(components) + 1L]] <- list(
         x = nx, y = ny, w = nic_w, h = nic_h, type = "nic",
-        label = ksl_or_empty(n$name),
+        label = ksl_or_empty(n$name), idx = i,
+        data = n,
         tooltip = ksl_nic_tooltip(n),
         children = ksl_nic_card(nx, ny, nic_w, nic_h, i, n))
     }
@@ -957,7 +963,8 @@ ksl_build_layout <- function(node) {
     pv <- ksl_or_num(p$voltage_v, NA_real_)
     components[[length(components) + 1L]] <- list(
       x = psu_start_x + (i - 1L) * (psu_w_max + 15), y = psu_y, w = psu_w_max, h = psu_h,
-      type = "psu", label = paste0("PSU", i),
+      type = "psu", label = paste0("PSU", i), idx = i,
+      data = p,
       tooltip = paste0("PSU", i, " ", if (is.finite(pw)) paste0(pw, "W") else ""),
       children = ksl_psu_block(psu_start_x + (i - 1L) * (psu_w_max + 15), psu_y,
                                psu_w_max, psu_h, i, pw, pv))
@@ -975,7 +982,8 @@ ksl_build_layout <- function(node) {
     flabel <- ksl_or_empty(f$name, paste0("FAN", i))
     components[[length(components) + 1L]] <- list(
       x = fan_x, y = fy, w = fan_w, h = fan_h, type = "fan",
-      label = flabel,
+      label = flabel, idx = i,
+      data = f,
       tooltip = paste0(flabel, " ", if (is.finite(rpm)) paste0(rpm, " RPM") else "N/A"),
       children = ksl_fan_item(fan_x, fy, fan_w, fan_h, i, rpm))
   }
@@ -987,18 +995,26 @@ ksl_build_layout <- function(node) {
   H <- max(bottoms, ch_y + 400) + 40
   ch_h <- H - 110
 
+  sys_info <- list(system = inv$system, u = u, power_total = pwr_total)
+
   base <- list(
     list(x = 0, y = 0, w = W, h = H, type = "chassis",
-         label = "Chassis", tooltip = paste(model_label, u, "U chassis"),
+         label = "Chassis", idx = 0,
+         data = sys_info,
+         tooltip = paste(model_label, u, "U chassis"),
          children = ksl_rect(0, 0, W, H, rx = 0,
                              fill = "#0d1117", stroke = "none")),
     list(x = ch_x, y = ch_y, w = ch_w, h = ch_h, type = "chassis",
-         label = model_label, tooltip = paste(model_label, u, "U chassis"),
+         label = model_label, idx = 0,
+         data = sys_info,
+         tooltip = paste(model_label, u, "U chassis"),
          children = ksl_rect(ch_x, ch_y, ch_w, ch_h, rx = 12,
                              fill = "#0d1117", stroke = brand,
                              stroke_width = 3, class = "ksl-topology-chassis")),
     list(x = W / 2 - 150, y = 18, w = 300, h = 40, type = "title",
-         label = model_label, tooltip = model_label,
+         label = model_label, idx = 0,
+         data = sys_info,
+         tooltip = model_label,
          children = shiny::tagList(
            ksl_text(W / 2, 30, toupper(model_label), size = "15px",
                     fill = "#c9d1d9", weight = "bold"),
@@ -1009,7 +1025,9 @@ ksl_build_layout <- function(node) {
                     size = "9px", fill = "#8b949e")
          )),
     list(x = ch_x + 120, y = ch_y + 20, w = ch_w - 240, h = 20, type = "airflow",
-         label = "Airflow", tooltip = "Front intake → rear exhaust",
+         label = "Airflow", idx = 0,
+         data = NULL,
+         tooltip = "Front intake → rear exhaust",
          children = ksl_airflow(ch_x + 120, ch_y + 20, ch_w - 240))
   )
 
@@ -1023,15 +1041,20 @@ ksl_server_svg <- function(layout) {
   if (is.null(layout) || is.null(layout$components)) {
     return(shiny::tags$svg())
   }
-  comps <- lapply(layout$components, function(c) {
+  comps <- lapply(seq_along(layout$components), function(i) {
+    c <- layout$components[[i]]
     if (is.null(c) || is.null(c$children)) return(NULL)
-    if (identical(c$type, "title")) {
-      shiny::tags$g(class = paste("ksl-topo-component", c$type), c$children)
-    } else {
-      shiny::tags$g(class = paste("ksl-topo-component", c$type),
-                    shiny::tags$title(as.character(c$tooltip)),
-                    c$children)
+    attrs <- list(
+      class = paste("ksl-topo-component", c$type),
+      `data-id` = as.character(i),
+      `data-type` = ksl_or_empty(c$type, ""),
+      `data-idx` = as.character(ksl_or_num(c$idx, 0)),
+      `data-label` = ksl_or_empty(c$label, "")
+    )
+    children <- if (identical(c$type, "title")) c$children else {
+      list(shiny::tags$title(as.character(c$tooltip)), c$children)
     }
+    do.call(shiny::tags$g, c(attrs, children))
   })
   do.call(shiny::tags$svg,
           c(list(viewBox = paste("0 0", layout$W, layout$H),
@@ -1040,6 +1063,163 @@ ksl_server_svg <- function(layout) {
                  xmlns = "http://www.w3.org/2000/svg",
                  class = "ksl-topology-svg"),
             comps))
+}
+
+ksl_component_svg <- function(c) {
+  if (is.null(c) || is.null(c$children)) {
+    return(shiny::tags$svg())
+  }
+  margin <- 8
+  x <- c$x - margin
+  y <- c$y - margin
+  w <- c$w + 2 * margin
+  h <- c$h + 2 * margin
+  shiny::tags$svg(viewBox = paste(x, y, w, h),
+                  width = "100%", height = "100%",
+                  preserveAspectRatio = "xMidYMid meet",
+                  xmlns = "http://www.w3.org/2000/svg",
+                  class = "ksl-topology-svg ksl-topology-zoom-svg",
+                  c$children)
+}
+
+ksl_detail_airflow <- function() {
+  ksl_section("Airflow", ksl_kv("Direction", "Front intake → rear exhaust"))
+}
+
+ksl_detail_chassis <- function(d) {
+  sys <- if (is.null(d$system)) list() else d$system
+  ksl_section("Chassis",
+    ksl_kv("Manufacturer", ksl_or_dash(sys$manufacturer)),
+    ksl_kv("Model", ksl_or_dash(sys$product_name)),
+    ksl_kv("Serial", ksl_or_dash(sys$serial)),
+    ksl_kv("Chassis", ksl_or_dash(sys$chassis)),
+    ksl_kv("U height", ksl_or_dash(d$u)),
+    ksl_kv("Power total", if (is.finite(d$power_total)) paste0(round(d$power_total), " W") else "--")
+  )
+}
+
+ksl_detail_cpu <- function(d) {
+  temp <- ksl_or_num(d$temperature_c, NA)
+  util <- ksl_or_num(d$utilization_pct, NA)
+  ksl_section("CPU",
+    ksl_kv("Socket", ksl_or_dash(d$socket)),
+    ksl_kv("Model", ksl_or_dash(d$model)),
+    ksl_kv("Manufacturer", ksl_or_dash(d$manufacturer)),
+    ksl_kv("Family", ksl_or_dash(d$family)),
+    ksl_kv("Physical cores", ksl_or_dash(d$physical_cores)),
+    ksl_kv("Threads", ksl_or_dash(d$threads)),
+    ksl_kv("Max speed", if (is.finite(d$max_mhz)) paste0(d$max_mhz, " MHz") else "--"),
+    ksl_kv("Current speed", if (is.finite(d$current_mhz)) paste0(d$current_mhz, " MHz") else "--"),
+    ksl_kv("Temperature", if (is.finite(temp)) paste0(round(temp), "°C") else "--"),
+    ksl_kv("Utilization", if (is.finite(util)) paste0(round(util), "%") else "--"),
+    ksl_kv("Source", ksl_or_dash(d$source))
+  )
+}
+
+ksl_detail_dimm <- function(d) {
+  if (length(d) == 0) return(ksl_section("DIMMs", "No DIMMs"))
+  rows <- lapply(seq_along(d), function(i) {
+    m <- d[[i]]
+    msize <- ksl_or_num(m$size, NA_real_)
+    size <- if (isTRUE(m$populated) && is.finite(msize)) {
+      paste0(round(msize / 1024, 1), " GB")
+    } else if (is.na(m$populated)) {
+      "unknown"
+    } else {
+      "empty"
+    }
+    ksl_kv(paste0("Slot ", ksl_or_dash(m$locator, i)),
+           paste(size, ksl_or_dash(m$type), ksl_or_dash(m$manufacturer), ksl_or_dash(m$part_number)))
+  })
+  ksl_section("DIMMs", do.call(shiny::tagList, rows))
+}
+
+ksl_detail_drive <- function(d) {
+  if (length(d) == 0) return(ksl_section("Drives", "No drives"))
+  rows <- lapply(seq_along(d), function(i) {
+    drv <- d[[i]]
+    ksl_kv(paste0("Drive ", i),
+           paste(ksl_or_dash(drv$name), ksl_or_dash(drv$model),
+                 ksl_or_dash(drv$size), ksl_or_dash(drv$type),
+                 ksl_or_dash(drv$state)))
+  })
+  ksl_section("Drives", do.call(shiny::tagList, rows))
+}
+
+ksl_detail_gpu <- function(d) {
+  temp <- ksl_or_num(d$temperature_c, NA)
+  util <- ksl_or_num(d$utilization_pct, NA)
+  ksl_section("GPU",
+    ksl_kv("Name", ksl_or_dash(d$name)),
+    ksl_kv("Brand", ksl_or_dash(d$brand)),
+    ksl_kv("PCI", ksl_or_dash(d$pci)),
+    ksl_kv("UUID", ksl_or_dash(d$uuid)),
+    ksl_kv("Temperature", if (is.finite(temp)) paste0(round(temp), "°C") else "--"),
+    ksl_kv("Utilization", if (is.finite(util)) paste0(round(util), "%") else "--"),
+    ksl_kv("Power", if (is.finite(d$power_w)) paste0(d$power_w, " W") else "--"),
+    ksl_kv("Power limit", if (is.finite(d$power_limit_w)) paste0(d$power_limit_w, " W") else "--"),
+    ksl_kv("Memory", if (is.finite(d$memory_total_mb)) paste0(round(d$memory_total_mb / 1024, 1), " GB") else "--")
+  )
+}
+
+ksl_detail_nic <- function(d) {
+  speed <- if (is.finite(d$speed)) {
+    if (d$speed >= 1000) paste0(d$speed / 1000, " Gb/s") else paste0(d$speed, " Mb/s")
+  } else "--"
+  ksl_section("NIC",
+    ksl_kv("Name", ksl_or_dash(d$name)),
+    ksl_kv("MAC", ksl_or_dash(d$mac)),
+    ksl_kv("Speed", speed),
+    ksl_kv("Vendor", ksl_or_dash(d$vendor)),
+    ksl_kv("Model", ksl_or_dash(d$model)),
+    ksl_kv("Link state", ksl_or_dash(d$link_state)),
+    ksl_kv("IPv4", ksl_or_dash(d$ipv4)),
+    ksl_kv("Subnet", ksl_or_dash(d$subnet)),
+    ksl_kv("Gateway", ksl_or_dash(d$gateway)),
+    ksl_kv("MTU", ksl_or_dash(d$mtu)),
+    ksl_kv("Is uplink", if (isTRUE(d$is_uplink)) "yes" else "no"),
+    ksl_kv("Driver", ksl_or_dash(d$driver)),
+    ksl_kv("Firmware", ksl_or_dash(d$firmware_version)),
+    ksl_kv("Bus", ksl_or_dash(d$bus_info))
+  )
+}
+
+ksl_detail_psu <- function(d) {
+  ksl_section("PSU",
+    ksl_kv("Index", ksl_or_dash(d$index)),
+    ksl_kv("Current", if (is.finite(d$current_a)) paste0(d$current_a, " A") else "--"),
+    ksl_kv("Voltage", if (is.finite(d$voltage_v)) paste0(d$voltage_v, " V") else "--"),
+    ksl_kv("Power", if (is.finite(d$power_w)) paste0(d$power_w, " W") else "--"),
+    ksl_kv("Source", ksl_or_dash(d$source))
+  )
+}
+
+ksl_detail_fan <- function(d) {
+  rpm <- ksl_or_num(d$rpm, NA)
+  ksl_section("Fan",
+    ksl_kv("Name", ksl_or_dash(d$name)),
+    ksl_kv("RPM", if (is.finite(rpm)) paste0(round(rpm), " RPM") else "--"),
+    ksl_kv("Source", ksl_or_dash(d$source))
+  )
+}
+
+ksl_component_detail <- function(c) {
+  if (is.null(c) || is.null(c$type)) {
+    return(shiny::div(class = "ksl-empty", "No details for this component."))
+  }
+  d <- if (is.null(c$data)) list() else c$data
+  switch(c$type,
+         chassis = ksl_detail_chassis(d),
+         title = ksl_detail_chassis(d),
+         airflow = ksl_detail_airflow(),
+         cpu = ksl_detail_cpu(d),
+         dimm = ksl_detail_dimm(d),
+         drive = ksl_detail_drive(d),
+         gpu = ksl_detail_gpu(d),
+         nic = ksl_detail_nic(d),
+         psu = ksl_detail_psu(d),
+         fan = ksl_detail_fan(d),
+         shiny::div(class = "ksl-empty", "No details for this component."))
 }
 
 ksl_tab_topology <- function(node) {
@@ -1066,8 +1246,27 @@ ksl_tab_topology <- function(node) {
       paste0(inv$system$chassis, " · ", status_bar, " · Sources: ", sources)))
   shiny::div(class = "ksl-topology ksl-topology-fullscreen",
              header,
-             shiny::div(class = "ksl-topology-canvas",
-                        ksl_server_svg(ksl_build_layout(node))))
+             shiny::div(class = "ksl-topology-canvas-wrap",
+               shiny::div(class = "ksl-topology-canvas",
+                          ksl_server_svg(ksl_build_layout(node))),
+               shiny::uiOutput("ksl_topo_callout")),
+             shiny::tags$script(shiny::HTML("
+               (function() {
+                 if (window.__kslTopologyClickBound) return;
+                 window.__kslTopologyClickBound = true;
+                 document.addEventListener('click', function(e) {
+                   var el = e.target.closest && e.target.closest('.ksl-topo-component');
+                   if (!el) return;
+                   var payload = {
+                     id: el.getAttribute('data-id') || '',
+                     type: el.getAttribute('data-type') || '',
+                     idx: el.getAttribute('data-idx') || '',
+                     label: el.getAttribute('data-label') || ''
+                   };
+                   if (window.Shiny) Shiny.setInputValue('ksl_topo_click', payload, {priority: 'event'});
+                 });
+               })();
+             ")))
 }
 
 # ---------------------------------------------------------------------------

@@ -22,7 +22,7 @@ KSL_COLLECTION_DIR = os.environ.get("KSL_COLLECTION_DIR", "/etc/ksl-hpc-ops/coll
 KSL_SSH_PROBE_B64 = os.environ.get("KSL_SSH_PROBE_B64", "")
 
 IPMI_TIMEOUT = 35
-SSH_TIMEOUT = 15
+SSH_TIMEOUT = 240
 
 
 def now_iso():

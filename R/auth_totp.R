@@ -68,7 +68,8 @@ ksl_totp_qr_svg <- function(username, secret, issuer = "COPS") {
   on.exit(unlink(tmp), add = TRUE)
   qrcode::generate_svg(qr, size = 240, background = "white",
                        foreground = "black", filename = tmp, show = FALSE)
-  paste(readLines(tmp, warn = FALSE), collapse = "\n")
+  svg <- paste(readLines(tmp, warn = FALSE), collapse = "\n")
+  sub("<svg ", "<svg style=\"max-width: 100%; height: auto;\" ", svg, fixed = TRUE)
 }
 
 #' Verify a TOTP code. Returns time step on success, NA on failure.
