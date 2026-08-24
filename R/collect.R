@@ -1215,6 +1215,7 @@ ksl_classify_ssh_error <- function(status, err) {
   "unreachable"
 }
 
+<<<<<<< HEAD
 # Node dependency bootstrap. Runs at the start of every SSH probe, detects the
 # OS brand (and hardware vendor), and installs any missing packages required by
 # the rest of the probe. Missing tools are silently ignored if the package
@@ -1369,11 +1370,17 @@ KSL_NODE_DEPS_PROBE <- paste(
   sep = "\n"
 )
 
+=======
+>>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
 # Remote node probe. Emitted once per node inside a single SSH session so that
 # reachability and every telemetry section are collected in one round trip.
 # Kept as a static constant: never interpolate untrusted input into it.
 KSL_SSH_PROBE <- paste(
+<<<<<<< HEAD
   KSL_NODE_DEPS_PROBE,
+=======
+  'export PATH=/usr/local/bin:/usr/bin:/usr/local/sbin:/usr/sbin:/bin:/sbin; export HOME=${HOME:-/root}',
+>>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
   'printf "__KSL_HOST__\\n"; hostname 2>/dev/null',
   'printf "__KSL_OS__\\n"; cat /etc/os-release 2>/dev/null; uptime 2>/dev/null',
   'printf "__KSL_HW__\\n"; nproc 2>/dev/null; printf "%s\\n" "---"; free -m 2>/dev/null; printf "%s\\n" "---"; cat /proc/loadavg 2>/dev/null',
@@ -1382,15 +1389,23 @@ KSL_SSH_PROBE <- paste(
   'printf "__KSL_INVENTORY__\\n";',
   'printf "___LSCPU___\\n"; command -v lscpu >/dev/null 2>&1 && lscpu 2>/dev/null;',
   'printf "___DMIDECODE_CPU___\\n"; command -v dmidecode >/dev/null 2>&1 && dmidecode -t 4 2>/dev/null;',
+<<<<<<< HEAD
   'printf "___DMIDECODE_CACHE___\\n"; command -v dmidecode >/dev/null 2>&1 && dmidecode -t 7 2>/dev/null;',
   'printf "___DMIDECODE_MEM___\\n"; command -v dmidecode >/dev/null 2>&1 && dmidecode -t 17 2>/dev/null;',
   'printf "___DMIDECODE_SYSTEM___\\n"; command -v dmidecode >/dev/null 2>&1 && dmidecode -t 0 -t 1 -t 2 -t 3 2>/dev/null;',
   'printf "___LSPCI___\\n"; command -v lspci >/dev/null 2>&1 && lspci -mm -nn 2>/dev/null;',
   'printf "___LSBLK___\\n"; if command -v lsblk >/dev/null 2>&1; then lsblk -J -O 2>/dev/null || lsblk -J 2>/dev/null || lsblk -o NAME,SIZE,TYPE,ROTA,MODEL,STATE 2>/dev/null; fi;',
+=======
+  'printf "___DMIDECODE_MEM___\\n"; command -v dmidecode >/dev/null 2>&1 && dmidecode -t 17 2>/dev/null;',
+  'printf "___DMIDECODE_SYSTEM___\\n"; command -v dmidecode >/dev/null 2>&1 && dmidecode -t 0 -t 1 -t 2 -t 3 2>/dev/null;',
+  'printf "___LSPCI___\\n"; command -v lspci >/dev/null 2>&1 && lspci -mm -nn 2>/dev/null;',
+  'printf "___LSBLK___\\n"; if command -v lsblk >/dev/null 2>&1; then lsblk -J 2>/dev/null || lsblk -o NAME,SIZE,TYPE,ROTA,MODEL,STATE 2>/dev/null; fi;',
+>>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
   'printf "___NET_ADDR___\\n"; if [ -d /sys/class/net ]; then (for i in /sys/class/net/*/address; do [ -f "$i" ] && { n=$(basename $(dirname $i)); [ "$n" != "lo" ] && printf "%s=%s\\n" "$n" "$(cat $i)"; }; done) 2>/dev/null; fi;',
   'printf "___NET_LINK___\\n"; command -v ip >/dev/null 2>&1 && ip -brief link 2>/dev/null | grep -v "^lo[[:space:]]" || true;',
   'printf "___NET_IP___\\n"; command -v ip >/dev/null 2>&1 && { ip -j address 2>/dev/null || ip -brief address 2>/dev/null; } || true;',
   'printf "___NET_ROUTE___\\n"; command -v ip >/dev/null 2>&1 && { ip -j route 2>/dev/null || ip route 2>/dev/null; } || true;',
+<<<<<<< HEAD
   'printf "___NET_LINK_JSON___\\n"; command -v ip >/dev/null 2>&1 && { ip -j -d link show 2>/dev/null; } || true;',
   'printf "___NET_NEIGH___\\n"; command -v ip >/dev/null 2>&1 && { ip -j neigh 2>/dev/null; } || true;',
   'printf "___NET_BRIDGE___\\n"; command -v bridge >/dev/null 2>&1 && { bridge -j link 2>/dev/null; printf -- "---\\n"; bridge -j vlan 2>/dev/null; } || true;',
@@ -1403,6 +1418,9 @@ KSL_SSH_PROBE <- paste(
   'printf "___NET_ETHTOOL_STATS___\\n"; if command -v ethtool >/dev/null 2>&1; then for i in $(ls /sys/class/net 2>/dev/null | grep -v "^lo$"); do printf "=== %s ===\\n" "$i"; ethtool -S "$i" 2>/dev/null; done; fi;',
   'printf "___SENSORS___\\n"; if command -v sensors >/dev/null 2>&1; then sensors 2>/dev/null; fi;',
   'printf "___MDSTAT___\\n"; cat /proc/mdstat 2>/dev/null;',
+=======
+  'printf "___NET_ETHTOOL___\\n"; if command -v ethtool >/dev/null 2>&1; then for i in $(ls /sys/class/net 2>/dev/null | grep -v "^lo$"); do printf "=== %s ===\\n" "$i"; ethtool -i "$i" 2>/dev/null; printf "---\\n"; ethtool "$i" 2>/dev/null; done; fi;',
+>>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
   'printf "__KSL_DETAIL__\\n"; for f in sys_vendor product_name product_serial bios_version board_name board_serial; do printf "%s=" "$f"; cat /sys/class/dmi/id/$f 2>/dev/null; done',
   'printf "kernel="; uname -r 2>/dev/null',
   'printf "SERVICES\\n"; command -v systemctl >/dev/null 2>&1 && systemctl --failed --no-legend --plain 2>/dev/null | head -20',
@@ -1475,8 +1493,12 @@ ksl_validate_powered_on_ssh <- function(servers, workers = 32L) {
   # missing commands (hostname, ip, nvidia-smi on CPU nodes, etc.) do not fail
   # the whole session; the stdout markers are what prove reachability.
   command <- sprintf("printf '%s' '%s' | base64 -d | /bin/sh 2>/dev/null", "%s", probe_b64)
+<<<<<<< HEAD
   res <- exec_pdsh(unique(targets), command, fanout = workers,
                    command_timeout = 240, connect_timeout = 10)
+=======
+  res <- exec_pdsh(unique(targets), command, fanout = workers)
+>>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
 
   by_target <- ksl_group_pdsh_lines(res$stdout)
 
@@ -1522,7 +1544,11 @@ ksl_try_inband_ssh <- function(target, head) {
     "ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new %s %s 2>&1",
     shQuote(head), shQuote(head_cmd)
   )
+<<<<<<< HEAD
   probe <- exec_local_bash(outer, timeout = 240)
+=======
+  probe <- exec_local_bash(outer)
+>>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
   if (probe$status == 0) {
     sections <- ksl_parse_probe_sections(probe$stdout)
     list(status = 0L, stdout = if (!is.null(sections)) trimws(sections$host) else "",
@@ -1641,7 +1667,11 @@ ksl_collect_ssh <- function(racks = NULL) {
             "ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new %s %s",
             shQuote(ssh_target),
             shQuote(sprintf("printf '%%s' '%s' | base64 -d | /bin/sh", probe_b64)))
+<<<<<<< HEAD
           probe <- exec_local_bash(probe_cmd, timeout = 240)
+=======
+          probe <- exec_local_bash(probe_cmd)
+>>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
           parts <- ksl_parse_probe_sections(probe$stdout)
           probe_status <- probe$status
         }
@@ -1754,6 +1784,7 @@ ksl_parse_node_detail <- function(txt) {
        kernel = field("kernel"))
 }
 
+<<<<<<< HEAD
 #' Build a handle -> installed size map from dmidecode -t 7 cache records.
 ksl_parse_dmi_cache <- function(txt) {
   out <- list()
@@ -1800,6 +1831,8 @@ ksl_parse_mdstat <- function(txt) {
   out
 }
 
+=======
+>>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
 # Extract an inventory subsection between marker headers.
 ksl_inv_sub <- function(txt, start_marker, end_markers) {
   s <- regexpr(start_marker, txt, fixed = TRUE)[1]
@@ -1811,8 +1844,12 @@ ksl_inv_sub <- function(txt, start_marker, end_markers) {
     if (p < 0) return(nchar(txt) + 1L)
     from + p - 1L
   }, 0L)
+<<<<<<< HEAD
   to <- min(ends[ends > from]) - 1L
   if (to < from) to <- from - 1L
+=======
+  to <- min(ends[ends >= from])
+>>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
   trimws(substr(txt, from, to))
 }
 
@@ -1829,6 +1866,7 @@ ksl_inv_mhz <- function(s) {
   if (length(v) == 0 || is.na(v)) NA_real_ else v
 }
 
+<<<<<<< HEAD
 ksl_size_to_gb <- function(s) {
   if (!nzchar(s)) return(NA_real_)
   s <- gsub(",", "", s)
@@ -1841,6 +1879,8 @@ ksl_size_to_gb <- function(s) {
   n * mult
 }
 
+=======
+>>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
 ksl_inv_mb <- function(s) {
   if (!nzchar(s) || grepl("No Module|Not Installed|none", s, ignore.case = TRUE)) return(NA_real_)
   # Strip commas, take first number, assume MB unless it contains GB.
@@ -2035,6 +2075,7 @@ ksl_parse_net_ethtool <- function(txt) {
   out
 }
 
+<<<<<<< HEAD
 # Parse `ip -j -d link show` and return interface details.
 ksl_parse_net_link_json <- function(txt) {
   out <- list()
@@ -2179,12 +2220,15 @@ ksl_parse_net_lldp <- function(txt) {
   out
 }
 
+=======
+>>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
 ksl_parse_ssh_inventory <- function(txt) {
   if (is.null(txt) || !nzchar(as.character(txt)[1])) {
     return(list(system = list(), processors = list(), memory = list(),
                 pcie = list(), drives = list(), nics = list(), source = "ssh"))
   }
 
+<<<<<<< HEAD
   next_markers <- c("___LSCPU___", "___DMIDECODE_CPU___", "___DMIDECODE_CACHE___",
                     "___DMIDECODE_MEM___", "___DMIDECODE_SYSTEM___", "___LSPCI___",
                     "___LSBLK___", "___NET_ADDR___", "___NET_LINK___", "___NET_IP___",
@@ -2197,6 +2241,15 @@ ksl_parse_ssh_inventory <- function(txt) {
   lscpu <- ksl_inv_sub(txt, "___LSCPU___", next_markers[next_markers != "___LSCPU___"])
   dmi_cpu <- ksl_inv_sub(txt, "___DMIDECODE_CPU___", next_markers[next_markers != "___DMIDECODE_CPU___"])
   dmi_cache <- ksl_inv_sub(txt, "___DMIDECODE_CACHE___", next_markers[next_markers != "___DMIDECODE_CACHE___"])
+=======
+  next_markers <- c("___LSCPU___", "___DMIDECODE_CPU___", "___DMIDECODE_MEM___",
+                    "___DMIDECODE_SYSTEM___", "___LSPCI___", "___LSBLK___",
+                    "___NET_ADDR___", "___NET_LINK___", "___NET_IP___",
+                    "___NET_ROUTE___", "___NET_ETHTOOL___")
+
+  lscpu <- ksl_inv_sub(txt, "___LSCPU___", next_markers[next_markers != "___LSCPU___"])
+  dmi_cpu <- ksl_inv_sub(txt, "___DMIDECODE_CPU___", next_markers[next_markers != "___DMIDECODE_CPU___"])
+>>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
   dmi_mem <- ksl_inv_sub(txt, "___DMIDECODE_MEM___", next_markers[next_markers != "___DMIDECODE_MEM___"])
   dmi_sys <- ksl_inv_sub(txt, "___DMIDECODE_SYSTEM___", next_markers[next_markers != "___DMIDECODE_SYSTEM___"])
   lspci <- ksl_inv_sub(txt, "___LSPCI___", next_markers[next_markers != "___LSPCI___"])
@@ -2204,6 +2257,7 @@ ksl_parse_ssh_inventory <- function(txt) {
   net_addr <- ksl_inv_sub(txt, "___NET_ADDR___", "___NET_LINK___")
   net_link <- ksl_inv_sub(txt, "___NET_LINK___", "___NET_IP___")
   net_ip <- ksl_inv_sub(txt, "___NET_IP___", "___NET_ROUTE___")
+<<<<<<< HEAD
   net_route <- ksl_inv_sub(txt, "___NET_ROUTE___", "___NET_LINK_JSON___")
   net_link_json <- ksl_inv_sub(txt, "___NET_LINK_JSON___", "___NET_NEIGH___")
   net_neigh <- ksl_inv_sub(txt, "___NET_NEIGH___", "___NET_BRIDGE___")
@@ -2217,6 +2271,10 @@ ksl_parse_ssh_inventory <- function(txt) {
   ethtool_stats <- ksl_inv_sub(txt, "___NET_ETHTOOL_STATS___", "___SENSORS___")
   sensors_txt <- ksl_inv_sub(txt, "___SENSORS___", "___MDSTAT___")
   mdstat <- ksl_inv_sub(txt, "___MDSTAT___", "__KSL_DETAIL__")
+=======
+  net_route <- ksl_inv_sub(txt, "___NET_ROUTE___", "___NET_ETHTOOL___")
+  net_ethtool <- ksl_inv_sub(txt, "___NET_ETHTOOL___", "$")
+>>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
 
   # --- system (DMI types 0-3) ---
   system <- list()
@@ -2252,7 +2310,10 @@ ksl_parse_ssh_inventory <- function(txt) {
   }
 
   # --- processors (DMI type 4) ---
+<<<<<<< HEAD
   cache_by_handle <- ksl_parse_dmi_cache(dmi_cache)
+=======
+>>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
   processors <- list()
   if (nzchar(dmi_cpu)) {
     blocks <- strsplit(dmi_cpu, "(?m)^Handle", perl = TRUE)[[1]]
@@ -2264,9 +2325,12 @@ ksl_parse_ssh_inventory <- function(txt) {
       if (!nzchar(socket)) next
       status <- ksl_inv_value(lines, "Status")
       if (grepl("Unpopulated|Disabled|Not", status, ignore.case = TRUE)) next
+<<<<<<< HEAD
       l1h <- tolower(ksl_inv_value(lines, "L1 Cache Handle"))
       l2h <- tolower(ksl_inv_value(lines, "L2 Cache Handle"))
       l3h <- tolower(ksl_inv_value(lines, "L3 Cache Handle"))
+=======
+>>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
       processors[[length(processors) + 1L]] <- list(
         socket = socket,
         manufacturer = ksl_inv_value(lines, "Manufacturer"),
@@ -2275,6 +2339,7 @@ ksl_parse_ssh_inventory <- function(txt) {
         physical_cores = suppressWarnings(as.integer(ksl_inv_value(lines, "Core Count"))),
         threads = suppressWarnings(as.integer(ksl_inv_value(lines, "Thread Count"))),
         max_mhz = ksl_inv_mhz(ksl_inv_value(lines, "Max Speed")),
+<<<<<<< HEAD
         current_mhz = ksl_inv_mhz(ksl_inv_value(lines, "Current Speed")),
         microcode = ksl_inv_value(lines, "ID"),
         signature = ksl_inv_value(lines, "Signature"),
@@ -2300,6 +2365,15 @@ ksl_parse_ssh_inventory <- function(txt) {
   if (length(processors) == 0 && nzchar(lscpu)) {
     lsc <- strsplit(lscpu, "\n")[[1]]
     arch <- ksl_inv_value(lsc, "Architecture")
+=======
+        current_mhz = ksl_inv_mhz(ksl_inv_value(lines, "Current Speed"))
+      )
+    }
+  }
+  # Fallback to lscpu summary if DMI CPU is empty.
+  if (length(processors) == 0 && nzchar(lscpu)) {
+    lsc <- strsplit(lscpu, "\n")[[1]]
+>>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
     mdl <- ksl_inv_value(lsc, "Model name")
     cores <- suppressWarnings(as.integer(ksl_inv_value(lsc, "CPU(s)")))
     if (is.na(cores)) cores <- suppressWarnings(as.integer(ksl_inv_value(lsc, "Core(s) per socket"))) *
@@ -2310,6 +2384,7 @@ ksl_parse_ssh_inventory <- function(txt) {
     if (is.na(threads)) threads <- 1L
     speed <- ksl_inv_mhz(ksl_inv_value(lsc, "CPU MHz"))
     processors[[1L]] <- list(socket = "CPU0", manufacturer = "",
+<<<<<<< HEAD
                              architecture = arch,
                              model = mdl, family = "",
                              physical_cores = if (is.na(cores)) 1L else cores,
@@ -2319,6 +2394,12 @@ ksl_parse_ssh_inventory <- function(txt) {
                              cache_l1i = ksl_inv_value(lsc, "L1i cache"),
                              cache_l2 = ksl_inv_value(lsc, "L2 cache"),
                              cache_l3 = ksl_inv_value(lsc, "L3 cache"))
+=======
+                             model = mdl, family = "",
+                             physical_cores = if (is.na(cores)) 1L else cores,
+                             threads = if (is.na(threads)) 1L else threads,
+                             max_mhz = speed, current_mhz = speed)
+>>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
   }
 
   # --- memory (DMI type 17) ---
@@ -2330,17 +2411,22 @@ ksl_parse_ssh_inventory <- function(txt) {
       lines <- trimws(lines)
       if (length(lines) < 2) next
       size <- ksl_inv_value(lines, "Size")
+<<<<<<< HEAD
       locator <- ksl_inv_value(lines, "Locator")
       if (!nzchar(size) && !nzchar(locator)) next
       populated <- nzchar(size) && !grepl("No Module|Not Installed|none", size, ignore.case = TRUE)
       total_width <- suppressWarnings(as.integer(ksl_inv_mhz(ksl_inv_value(lines, "Total Width"))))
       data_width <- suppressWarnings(as.integer(ksl_inv_mhz(ksl_inv_value(lines, "Data Width"))))
       has_ecc <- if (is.finite(total_width) && is.finite(data_width) && total_width > data_width) TRUE else NA
+=======
+      populated <- nzchar(size) && !grepl("No Module|Not Installed|none", size, ignore.case = TRUE)
+>>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
       memory[[length(memory) + 1L]] <- list(
         locator = ksl_inv_value(lines, "Locator"),
         bank = ksl_inv_value(lines, "Bank Locator"),
         manufacturer = ksl_inv_value(lines, "Manufacturer"),
         part_number = ksl_inv_value(lines, "Part Number"),
+<<<<<<< HEAD
         serial = ksl_inv_value(lines, "Serial Number"),
         size = ksl_inv_mb(size),
         speed = ksl_inv_mhz(ksl_inv_value(lines, "Speed")),
@@ -2352,6 +2438,11 @@ ksl_parse_ssh_inventory <- function(txt) {
         total_width = total_width,
         data_width = data_width,
         ecc = has_ecc,
+=======
+        size = ksl_inv_mb(size),
+        speed = ksl_inv_mhz(ksl_inv_value(lines, "Speed")),
+        type = ksl_inv_value(lines, "Type"),
+>>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
         populated = populated
       )
     }
@@ -2380,6 +2471,7 @@ ksl_parse_ssh_inventory <- function(txt) {
   }
 
   # --- drives ---
+<<<<<<< HEAD
   ksl_lsblk_drive <- function(d) {
     name <- as.character(if (!is.null(d$name)) d$name else "")
     sz <- as.character(if (!is.null(d$size)) d$size else "")
@@ -2398,6 +2490,8 @@ ksl_parse_ssh_inventory <- function(txt) {
          vendor = vendor, rota = rota, tran = tran)
   }
 
+=======
+>>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
   drives <- list()
   if (nzchar(lsblk)) {
     if (grepl("^\\s*\\{", lsblk)) {
@@ -2405,9 +2499,20 @@ ksl_parse_ssh_inventory <- function(txt) {
         j <- jsonlite::fromJSON(lsblk, simplifyDataFrame = FALSE)
         devs <- if (!is.null(j$blockdevices)) j$blockdevices else list()
         for (d in devs) {
+<<<<<<< HEAD
           if (identical(as.character(d$type), "disk")) {
             drives[[length(drives) + 1L]] <- ksl_lsblk_drive(d)
           }
+=======
+          sz <- if (!is.null(d$size)) as.character(d$size) else ""
+          drives[[length(drives) + 1L]] <- list(
+            name = as.character(if (!is.null(d$name)) d$name else ""),
+            size = sz,
+            model = as.character(if (!is.null(d$model)) d$model else ""),
+            type = as.character(if (!is.null(d$type)) d$type else "disk"),
+            state = as.character(if (!is.null(d$state)) d$state else "")
+          )
+>>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
         }
       }, error = function(e) NULL)
     } else {
@@ -2417,6 +2522,7 @@ ksl_parse_ssh_inventory <- function(txt) {
       if (length(lns) > 0 && grepl("^NAME", lns[1])) lns <- lns[-1]
       for (l in lns) {
         f <- strsplit(l, "[[:space:]]+", perl = TRUE)[[1]]
+<<<<<<< HEAD
         name <- f[1]
         size <- if (length(f) >= 2) f[2] else ""
         type <- if (length(f) >= 4) f[4] else "disk"
@@ -2429,6 +2535,18 @@ ksl_parse_ssh_inventory <- function(txt) {
                                               protocol = "Unknown", serial = "",
                                               vendor = "", rota = NA_integer_,
                                               tran = "")
+=======
+        if (length(f) >= 6) {
+          drives[[length(drives) + 1L]] <- list(name = f[1], size = f[2],
+                                                type = f[4], model = f[5],
+                                                state = f[6])
+        } else if (length(f) >= 2) {
+          drives[[length(drives) + 1L]] <- list(name = f[1], size = f[2],
+                                                type = if (length(f) >= 4) f[4] else "disk",
+                                                model = if (length(f) >= 5) f[5] else "",
+                                                state = if (length(f) >= 6) f[6] else "")
+        }
+>>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
       }
     }
   }
@@ -2467,6 +2585,7 @@ ksl_parse_ssh_inventory <- function(txt) {
   ip_info <- ksl_parse_net_ip(net_ip)
   route_info <- ksl_parse_net_route(net_route)
   ethtool_info <- ksl_parse_net_ethtool(net_ethtool)
+<<<<<<< HEAD
   link_json <- ksl_parse_net_link_json(net_link_json)
   bridge_info <- ksl_parse_net_bridge(net_bridge)
   bonding_info <- ksl_parse_net_bonding(net_bonding)
@@ -2483,6 +2602,8 @@ ksl_parse_ssh_inventory <- function(txt) {
     lldp = lldp_info,
     nmcli = net_nmcli
   )
+=======
+>>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
 
   for (i in seq_along(nics)) {
     nm <- nics[[i]]$name
@@ -2506,6 +2627,7 @@ ksl_parse_ssh_inventory <- function(txt) {
       if (nzchar(et$firmware_version)) nics[[i]]$firmware_version <- et$firmware_version
       if (nzchar(info$state) && tolower(info$state) == "up") nics[[i]]$link_detected <- TRUE
     }
+<<<<<<< HEAD
     lj <- link_json[[nm]]
     if (!is.null(lj)) {
       if (nzchar(lj$type)) nics[[i]]$link_type <- lj$type
@@ -2533,6 +2655,8 @@ ksl_parse_ssh_inventory <- function(txt) {
       nics[[i]]$vlan_id <- suppressWarnings(as.integer(sub(".*\\.", "", nm)))
     }
 
+=======
+>>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
     nics[[i]]$is_uplink <- identical(route_info$default_dev, nm)
     nics[[i]]$gateway <- if (nics[[i]]$is_uplink) route_info$default_gateway else ""
     subnet <- ""
@@ -2545,11 +2669,15 @@ ksl_parse_ssh_inventory <- function(txt) {
   }
 
   list(system = system, processors = processors, memory = memory,
+<<<<<<< HEAD
        pcie = pcie, drives = drives, nics = nics,
        network = network,
        ethtool_stats = ethtool_stats, sensors = sensors_txt,
        mdstat = mdstat, raid_arrays = ksl_parse_mdstat(mdstat),
        source = "ssh")
+=======
+       pcie = pcie, drives = drives, nics = nics, source = "ssh")
+>>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
 }
 
 ksl_parse_filesystems <- function(txt) {
@@ -3075,9 +3203,12 @@ ksl_merge_collection <- function() {
         inv <- c(ssh$inventory, list(source = "ssh"))
         merged$inventory <- inv
       }
+<<<<<<< HEAD
       if (!is.null(ssh$inventory$network) && length(ssh$inventory$network) > 0) {
         merged$network <- ssh$inventory$network
       }
+=======
+>>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
       if (!is.null(ssh$node_telemetry)) merged$node_telemetry <- ssh$node_telemetry
     }
 

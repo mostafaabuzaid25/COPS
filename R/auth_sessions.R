@@ -9,7 +9,11 @@ library(DBI)
 library(openssl)
 
 ksl_session_token <- function() {
+<<<<<<< HEAD
   sodium::bin2hex(sodium::random(32))
+=======
+  paste0("cops_", paste(format(as.hexmode(openssl::rand_bytes(32)), width = 2, upper.case = TRUE), collapse = ""))
+>>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
 }
 
 #' Create a session for an authenticated user.
@@ -19,8 +23,11 @@ ksl_session_create <- function(username, source_ip = "", user_agent = "", auth_m
 
   username <- ksl_normalise_username(username)
   if (is.null(username)) return(NULL)
+<<<<<<< HEAD
   source_ip <- if (is.character(source_ip) && length(source_ip) == 1) source_ip else ""
   user_agent <- if (is.character(user_agent) && length(user_agent) == 1) user_agent else ""
+=======
+>>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
 
   raw <- ksl_session_token()
   hash <- openssl::sha256(raw)

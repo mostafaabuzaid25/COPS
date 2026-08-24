@@ -7,7 +7,10 @@ Useful commands and runtime details discovered while working on this repo.
 ```bash
 Rscript --vanilla -e 'res <- parse("app.R"); cat("app.R parses OK\n")'
 Rscript --vanilla tests/test-collection.R   # expected: collection architecture tests: OK
+<<<<<<< HEAD
 Rscript --vanilla -e 'testthat::test_file("tests/testthat/test-auth.R")'
+=======
+>>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
 ```
 
 ## Services

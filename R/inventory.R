@@ -109,13 +109,17 @@ ksl_normalize_inventory <- function(node) {
       processors[[length(processors) + 1L]] <- list(
         socket = ksl_or_empty(p$socket),
         manufacturer = ksl_vendor_short(ksl_or_empty(p$manufacturer)),
+<<<<<<< HEAD
         architecture = ksl_or_empty(p$architecture),
+=======
+>>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
         model = ksl_or_empty(p$model),
         family = ksl_or_empty(p$family),
         physical_cores = as.integer(ksl_or_num(p$physical_cores, NA_integer_)),
         threads = as.integer(ksl_or_num(p$threads, NA_integer_)),
         max_mhz = ksl_or_num(p$max_mhz, NA_real_),
         current_mhz = ksl_or_num(p$current_mhz, NA_real_),
+<<<<<<< HEAD
         microcode = ksl_or_empty(p$microcode),
         signature = ksl_or_empty(p$signature),
         voltage = ksl_or_empty(p$voltage),
@@ -123,6 +127,8 @@ ksl_normalize_inventory <- function(node) {
         cache_l1i = ksl_or_empty(p$cache_l1i),
         cache_l2 = ksl_or_empty(p$cache_l2),
         cache_l3 = ksl_or_empty(p$cache_l3),
+=======
+>>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
         source = ksl_or_empty(inv$source, "ssh")
       )
     }
@@ -160,6 +166,7 @@ ksl_normalize_inventory <- function(node) {
         bank = ksl_or_empty(m$bank),
         manufacturer = ksl_vendor_short(ksl_or_empty(m$manufacturer)),
         part_number = ksl_or_empty(m$part_number),
+<<<<<<< HEAD
         serial = ksl_or_empty(m$serial),
         size = ksl_or_num(m$size, NA_real_),
         speed = ksl_or_num(m$speed, NA_real_),
@@ -171,6 +178,11 @@ ksl_normalize_inventory <- function(node) {
         total_width = ksl_or_num(m$total_width, NA_integer_),
         data_width = ksl_or_num(m$data_width, NA_integer_),
         ecc = if (isTRUE(m$ecc)) "Yes" else if (isFALSE(m$ecc)) "No" else "Unknown",
+=======
+        size = ksl_or_num(m$size, NA_real_),
+        speed = ksl_or_num(m$speed, NA_real_),
+        type = ksl_or_empty(m$type),
+>>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
         populated = !is.null(m$populated) && isTRUE(m$populated),
         source = ksl_or_empty(inv$source, "ssh")
       )
@@ -295,6 +307,7 @@ ksl_normalize_inventory <- function(node) {
       drives[[length(drives) + 1L]] <- list(
         name = ksl_or_empty(d$name),
         size = ksl_or_empty(d$size),
+<<<<<<< HEAD
         size_gb = ksl_or_num(d$size_gb, ksl_size_to_gb(ksl_or_empty(d$size))),
         model = ksl_or_empty(d$model),
         type = ksl_or_empty(d$type),
@@ -303,6 +316,11 @@ ksl_normalize_inventory <- function(node) {
         protocol = ksl_or_empty(d$protocol),
         serial = ksl_or_empty(d$serial),
         vendor = ksl_or_empty(d$vendor),
+=======
+        model = ksl_or_empty(d$model),
+        type = ksl_or_empty(d$type),
+        state = ksl_or_empty(d$state),
+>>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
         source = ksl_or_empty(inv$source, "ssh")
       )
     }
@@ -380,8 +398,12 @@ ksl_normalize_inventory <- function(node) {
 
   list(system = system, processors = processors, memory = memory,
        gpus = gpus, psus = psus, fans = fans, drives = drives,
+<<<<<<< HEAD
        nics = nics, pcie = pcie, controllers = controllers,
        raid_arrays = if (!is.null(inv$raid_arrays)) inv$raid_arrays else list())
+=======
+       nics = nics, pcie = pcie, controllers = controllers)
+>>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
 }
 
 # Helper: return string or default.
