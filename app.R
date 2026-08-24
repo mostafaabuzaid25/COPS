@@ -56,6 +56,7 @@ source("R/collect.R")
 source("R/telemetry.R")
 source("R/network.R")
 source("R/network_ui.R")
+source("R/docs_ui.R")
 
 # Polling cadence: Slurm data refreshes every 15s (near-live), IPMI every 180s.
 # The Shiny UI polls the cache file every 2s for instant updates.
@@ -3071,6 +3072,13 @@ server <- function(input, output, session) {
             br(),
             uiOutput("cfg_color_scheme")
           )
+        ),
+
+        # --- Step 4: Documentation ------------------------------------------------
+        tabPanel("Documentation",
+          ksl_section("Documentation",
+            uiOutput("docs_view")
+          )
         )
       )
     )
@@ -5614,6 +5622,23 @@ server <- function(input, output, session) {
       writeLines(ksl_network_report(network_model()), file)
     }
   )
+
+  # --- Config > Documentation -----------------------------------------------
+  output$docs_view <- renderUI({ ksl_docs_ui() })
+
+  observeEvent(input$docs_open, {
+    path <- input$docs_select
+    if (is.null(path) || !nzchar(path)) return()
+    title <- names(ksl_docs_list())[match(path, vapply(ksl_docs_list(), function(d) d$path, character(1)))]
+    if (length(title) == 0L) title <- "Documentation"
+    showModal(modalDialog(
+      title = title,
+      size = "l",
+      ksl_doc_reader(path),
+      easyClose = TRUE,
+      footer = modalButton("Close")
+    ))
+  })
 
 }
 
