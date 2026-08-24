@@ -20,7 +20,7 @@ Rscript --vanilla -e 'res <- parse("R/network_ui.R"); cat("network_ui.R parses O
 Exit codes:
 
 | Exit code | Meaning |
-|---|---|
+| --- | --- |
 | `0` | Overall PASS |
 | `1` | Overall WARN (no FAIL) |
 | `2` | Overall FAIL |
