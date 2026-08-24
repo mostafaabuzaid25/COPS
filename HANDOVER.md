@@ -559,7 +559,7 @@ OOB node instead of in-band for all collection.
 - Remote: `https://github.com/mostafaabuzaid25/ksl-hpc-ops.git`
 - Branches created: `development`, `production`
 - Starting commit: `6bd8a37` (Replace visNetwork graph with infographic in Topology tab)
-- Final commit: `ef6dd21` (Update CHANGELOG and harden auth DB permissions)
+- Final commit: `4d46e3c` (Config > Dev mode switch and app.R telemetry parse fix)
 
 ### Delivered in this pass
 
@@ -572,6 +572,8 @@ OOB node instead of in-band for all collection.
 - `docs/user-guide.md` — operator/administrator/developer guide.
 - `deploy/systemd/ksl-hpc-ops-shiny-dev.service` — isolated dev on `127.0.0.1:3839`.
 - `CHANGELOG.md`, `README.md`, `AGENTS.md` updated.
+- `R/dev_switch.R` and `app.R` — Config > Dev mode switch.
+- Corrupted `app.R` telemetry line `!nzccreat _telemetry(telem)` fixed.
 - `/var/lib/cops-auth/auth.sqlite` tightened to `0600`.
 - `/var/lib/cops/sel-archive` created.
 
@@ -605,12 +607,9 @@ FAIL item:
 
 ### Outstanding work
 
-- Push `development` and `production` branches to GitHub/GitLab (requires a
-  configured SSH deploy key or token — the local `id_ed25519` is not
-  authorized for `git@github.com`).
-- GitLab CE preflight and installation on `kslpower` (preflight command
-  succeeded; install not started to avoid port conflicts with COPS until
-  explicit configuration is set).
+- Push `development` and `production` branches to GitHub. Branches are created
+  locally at `4d46e3c`; `git push` requires a configured SSH deploy key or
+  token (the local `id_ed25519` is not authorized for `git@github.com`).
 - Deep test campaign on `comp349` for report export, SEL workflow, and
   development/prod isolation.
 - Resolve duplicate BMC IPs in `config/bmc_map.txt`.
