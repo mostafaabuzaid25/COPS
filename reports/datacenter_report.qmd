@@ -1,0 +1,218 @@
+---
+title: "COPS — Data Center Operations & Infrastructure Report"
+subtitle: "Cluster Operations Platform & Services"
+format:
+  html:
+    theme:
+      - darkly
+      - styles/cops-report.scss
+    toc: true
+    toc-title: "Contents"
+    toc-location: left
+    page-layout: full
+    self-contained: true
+    code-tools: false
+    code-fold: false
+params:
+  data_path: ""
+  version: "1.0.0"
+  generated_at: ""
+  repo_path: "/opt/ksl-hpc-ops"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE, warning = FALSE, message = FALSE,
+                      fig.width = 10, fig.height = 6, out.width = "100%")
+library(jsonlite)
+library(data.table)
+library(plotly)
+library(reactable)
+library(htmltools)
+library(knitr)
+
+repo <- params$repo_path
+
+# Source report modules from the canonical repo location
+tryCatch({
+  source(file.path(repo, "R", "recommendations.R"))
+}, error = function(e) warning("recommendations.R not loaded: ", conditionMessage(e)))
+source(file.path(repo, "R", "report_data.R"))
+source(file.path(repo, "R", "report_metrics.R"))
+source(file.path(repo, "R", "report_plots.R"))
+source(file.path(repo, "R", "report_tables.R"))
+
+# Load data
+data <- jsonlite::fromJSON(params$data_path, simplifyDataFrame = FALSE)
+rp <- ksl_report_prepare(data, version = params$version, generated_at = params$generated_at)
+kpi <- ksl_report_kpis(rp)
+findings <- ksl_report_findings(rp)
+health <- findings$health
+```
+
+::: {.report-header}
+## COPS — Cluster Operations Platform & Services
+### Data Center Operations & Infrastructure Report
+:::
+
+```{r metadata}
+#| output: asis
+tagList(
+  div(class = "report-meta",
+    span(class = "badge",
+      paste0("Generated: ", format(Sys.time(), "%Y-%m-%d %H:%M %Z"))),
+    span(class = "badge",
+      paste0("Data: ", rp$data_generated_at)),
+    span(class = "badge",
+      paste0("COPS version: ", rp$version)),
+    span(class = "badge",
+      paste0("Environment: ", rp$environment)),
+    span(class = "badge",
+      paste0("Nodes: ", rp$node_count, " | Racks: ", rp$rack_count, " | Clusters: ", rp$cluster_count))
+  )
+) %>% as.character() %>% cat()
+```
+
+# Executive Overview
+
+::: {.value-box-row}
+
+```{r kpis}
+#| output: asis
+vb <- function(value, label, color = "neutral") {
+  div(class = paste0("value-box ", color),
+    div(class = "value-box-value", value),
+    div(class = "value-box-label", label)
+  )
+}
+tagList(
+  vb(kpi$total_managed, "Total Managed"),
+  vb(paste0(kpi$online, " / ", kpi$online + kpi$offline), "Online"),
+  vb(kpi$critical, "Critical Health", "critical"),
+  vb(kpi$critical_recs, "Critical Recs", "critical"),
+  vb(kpi$total_recs, "Total Recommendations"),
+  vb(paste0(kpi$racks, " Racks / ", kpi$clusters, " Clusters"), "Infrastructure")
+) %>% as.character() %>% cat()
+```
+
+:::
+
+## Overall Health Score
+
+```{r health}
+#| output: asis
+tagList(
+  div(class = "health-score-row",
+    div(class = paste0("health-score health-score-", tolower(health$classification)),
+      div(class = "health-score-value", health$score),
+      div(class = "health-score-label", health$classification)
+    ),
+    div(class = "health-components",
+      div(paste0("Availability: ", health$components$availability, "%")),
+      div(paste0("Connectivity: ", health$components$connectivity, "%")),
+      div(paste0("Hardware Health: ", health$components$hardware_health, "%")),
+      div(paste0("Recommendation Health: ", health$components$recommendation_health, "%")),
+      div(paste0("Data Coverage: ", health$components$data_coverage, "%"))
+    )
+  ),
+  div(class = "health-formula", "Formula: ", health$formula)
+) %>% as.character() %>% cat()
+```
+
+# Key Findings
+
+```{r findings}
+#| output: asis
+items <- lapply(findings$findings, function(f) tags$li(f))
+tagList(
+  div(class = "findings",
+    h3("Key Findings"),
+    tags$ul(items)
+  )
+) %>% as.character() %>% cat()
+```
+
+# Recommendations
+
+## Severity Distribution
+
+```{r rec-severity}
+ksl_plot_rec_severity(rp$recs_dt)
+```
+
+## By Rack
+
+```{r rec-rack}
+ksl_plot_rec_by_rack(rp$rack_dt)
+```
+
+## Detailed Recommendations
+
+```{r rec-table}
+ksl_table_recommendations(rp$recs_dt)
+```
+
+# Rack Analysis
+
+## Rack Health Matrix
+
+```{r rack-heatmap}
+ksl_plot_rack_heatmap(rp$rack_dt)
+```
+
+## Rack Summary
+
+```{r rack-table}
+ksl_table_racks(rp$rack_dt)
+```
+
+# Cluster Analysis
+
+```{r cluster-plot}
+ksl_plot_cluster_summary(rp$cluster_dt)
+```
+
+## Cluster Details
+
+```{r cluster-table}
+ksl_table_clusters(rp$cluster_dt)
+```
+
+# Hardware Composition
+
+```{r type-dist}
+ksl_plot_type_distribution(rp$nodes_dt)
+```
+
+# Reachability & Connectivity
+
+```{r coverage-plot}
+ksl_plot_coverage(rp$coverage)
+```
+
+## Coverage Details
+
+```{r coverage-table}
+ksl_table_coverage(rp$coverage)
+```
+
+# Data Quality & Collection Coverage
+
+This section highlights which COPS collection paths successfully provided each data type. Low percentages indicate collection gaps, not necessarily infrastructure problems.
+
+```{r coverage-repeat}
+ksl_table_coverage(rp$coverage)
+```
+
+# Detailed Inventory
+
+```{r inventory-table}
+ksl_table_inventory(rp$nodes_dt)
+```
+
+# Methodology
+
+- **Data sources:** Cached COPS merged snapshot (`/etc/ksl-hpc-ops/collection/merged/all.json`), IPMI, SSH, Slurm.
+- **Report generated at:** `r Sys.time()`
+- **Health score formula:** `r health$formula`
+- **Missing data handling:** Missing or uncollected values are recorded as `NA` and reported explicitly; coverage percentages are shown for transparency.
+- **Limitations:** Metrics reflect the latest cached snapshot. Live telemetry may differ. No data is fabricated.
