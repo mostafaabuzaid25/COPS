@@ -8,6 +8,9 @@
 if (!exists("ksl_sel_lookup", mode = "function")) {
   source("R/sel_library.R")
 }
+if (!exists("ksl_report_render", mode = "function")) {
+  source("R/report_render.R")
+}
 
 # -----------------------------------------------------------------------------
 # Safe extraction helpers
@@ -444,7 +447,5 @@ ksl_report_html <- function(report) {
 # -----------------------------------------------------------------------------
 
 ksl_report_download <- function(data, file, version = "1.0.0") {
-  report <- ksl_report_build(data, version)
-  html <- ksl_report_html(report)
-  writeLines(html, file, useBytes = TRUE)
+  ksl_report_render(data, file, version)
 }
