@@ -14,7 +14,6 @@
 
 library(shiny)
 library(jsonlite)
-library(visNetwork)
 library(ipaddress)
 
 options(error = function() {
@@ -5524,12 +5523,6 @@ server <- function(input, output, session) {
   output$network_overview <- renderUI({ ksl_network_overview_ui(network_model()) })
   output$network_toolbar <- renderUI({ ksl_network_toolbar_ui(network_model()) })
   output$network_main <- renderUI({ ksl_network_main_ui() })
-
-  output$network_graph <- visNetwork::renderVisNetwork({
-    m <- network_model()
-    if (is.null(m)) return(NULL)
-    ksl_network_vis(m)
-  })
 
   output$network_infographic <- renderUI({
     ksl_network_infographic_ui(network_model())
