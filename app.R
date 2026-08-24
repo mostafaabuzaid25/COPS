@@ -58,6 +58,7 @@ source("R/network.R")
 source("R/network_ui.R")
 source("R/docs_ui.R")
 source("R/sel_library.R")
+source("R/ui_layout_editor.R")
 
 # Polling cadence: Slurm data refreshes every 15s (near-live), IPMI every 180s.
 # The Shiny UI polls the cache file every 2s for instant updates.
@@ -3021,74 +3022,82 @@ server <- function(input, output, session) {
                 "No clusters configured. Click Add Cluster to get started.")))
     }
 
-    tagList(
-      tabsetPanel(id = "config_tabs", type = "tabs",
-        tabPanel("Auth Status", ksl_auth_config_ui()),
-        tabPanel("Users & Access", ksl_user_access_ui()),
-        tabPanel("Infrastructure", tagList(
-          # --- Step 1: Out-of-Band IPMI ---
-          ksl_section("Step 1: Out-of-Band IPMI",
-            div(class = "ksl-muted",
-                "ipmitool runs locally on hpcmgmt1 (direct BMC subnet access)"),
-            br(),
-            ksl_kv("IPMI execution",
-              tagList(strong("local (this host)"),
-                div(class = "ksl-muted",
-                  "hpcmgmt1 has direct bare-metal ipmitool access to BMC subnets. ",
-                  "ipmitool runs directly on this host; no jumphost or SSH-to-self."))),
-            ksl_kv("Interface", cfg$ipmi$interface),
-            ksl_kv("Credentials file", cfg$ipmi$creds_file),
-            ksl_kv("Timeout", sprintf("%ss", cfg$ipmi$timeout_s)),
-            ksl_kv("Parallel workers", cfg$ipmi$max_workers),
-            ksl_kv("BMC map file", cfg$bmc_map_file),
-            br(),
-            actionButton("cfg_edit_ipmi", "Edit IPMI Settings",
-                         class = "btn btn-sm btn-default"),
-            uiOutput("cfg_ipmi_form"),
-            br()
-          ),
-
-          # --- Step 2: Clusters ---
-          ksl_section("Step 2: Clusters",
-            tags$table(class = "ksl-table",
-              tags$thead(tags$tr(
-                tags$th("Display Name"), tags$th("Cluster Name (polled)"),
-                tags$th("Head Node"), tags$th("Color"), tags$th("Actions"))),
-              tags$tbody(cluster_rows)
-            ),
-            br(),
-            div(class = "ksl-toolbar-left",
-              actionButton("cfg_add_cluster", "Add Cluster",
-                           class = "btn btn-sm btn-success"),
-              actionButton("cfg_initiate", "FETCH DATA",
-                           icon = icon("sync"), class = "btn btn-sm btn-primary")
-            ),
-            uiOutput("cfg_fetch_progress"),
-            uiOutput("cfg_cluster_form")
-          )
-        )),
-
-        # --- Step 3: Color scheme ------------------------------------------------
-        tabPanel("Color Scheme",
-          ksl_section("Color Scheme",
-            div(class = "ksl-muted",
-                "Choose a palette theme for each category and metric. ",
-                "Individual colours can be edited; any change from the preset marks the section as Custom. ",
-                "Preview updates immediately; Save applies the scheme across the whole app."),
-            br(),
-            uiOutput("cfg_color_scheme")
-          )
+    # Build Config sub-tabs from the saved UI layout so they can be reordered
+    # or hidden via the Config > UI Layout editor.
+    ui_layout <- ksl_load_ui_layout()
+    config_tab_contents <- list(
+      auth_status = function() ksl_auth_config_ui(),
+      users_access = function() ksl_user_access_ui(),
+      infrastructure = function() tagList(
+        # --- Step 1: Out-of-Band IPMI ---
+        ksl_section("Step 1: Out-of-Band IPMI",
+          div(class = "ksl-muted",
+              "ipmitool runs locally on hpcmgmt1 (direct BMC subnet access)"),
+          br(),
+          ksl_kv("IPMI execution",
+            tagList(strong("local (this host)"),
+              div(class = "ksl-muted",
+                "hpcmgmt1 has direct bare-metal ipmitool access to BMC subnets. ",
+                "ipmitool runs directly on this host; no jumphost or SSH-to-self."))),
+          ksl_kv("Interface", cfg$ipmi$interface),
+          ksl_kv("Credentials file", cfg$ipmi$creds_file),
+          ksl_kv("Timeout", sprintf("%ss", cfg$ipmi$timeout_s)),
+          ksl_kv("Parallel workers", cfg$ipmi$max_workers),
+          ksl_kv("BMC map file", cfg$bmc_map_file),
+          br(),
+          actionButton("cfg_edit_ipmi", "Edit IPMI Settings",
+                       class = "btn btn-sm btn-default"),
+          uiOutput("cfg_ipmi_form"),
+          br()
         ),
 
-        # --- Step 4: Documentation ------------------------------------------------
-        tabPanel("Documentation",
-          ksl_section("Documentation",
-            uiOutput("docs_view")
-          )
+        # --- Step 2: Clusters ---
+        ksl_section("Step 2: Clusters",
+          tags$table(class = "ksl-table",
+            tags$thead(tags$tr(
+              tags$th("Display Name"), tags$th("Cluster Name (polled)"),
+              tags$th("Head Node"), tags$th("Color"), tags$th("Actions"))),
+            tags$tbody(cluster_rows)
+          ),
+          br(),
+          div(class = "ksl-toolbar-left",
+            actionButton("cfg_add_cluster", "Add Cluster",
+                         class = "btn btn-sm btn-success"),
+            actionButton("cfg_initiate", "FETCH DATA",
+                         icon = icon("sync"), class = "btn btn-sm btn-primary")
+          ),
+          uiOutput("cfg_fetch_progress"),
+          uiOutput("cfg_cluster_form")
         )
-      )
+      ),
+      color_scheme = function() ksl_section("Color Scheme",
+        div(class = "ksl-muted",
+            "Choose a palette theme for each category and metric. ",
+            "Individual colours can be edited; any change from the preset marks the section as Custom. ",
+            "Preview updates immediately; Save applies the scheme across the whole app."),
+        br(),
+        uiOutput("cfg_color_scheme")
+      ),
+      documentation = function() ksl_section("Documentation",
+        uiOutput("docs_view")
+      ),
+      ui_layout = function() ksl_ui_layout_editor_ui()
+    )
+
+    tagList(
+      ksl_build_config_tabset(ui_layout, config_tab_contents)
     )
   })
+
+  # --- Config > UI Layout editor server --------------------------------------
+  ksl_ui_layout_editor_server(
+    input = input, output = output, session = session,
+    config_reload = config_reload,
+    session_role = session_role,
+    guard_fn = function(required, session) {
+      ksl_guard(authenticated, session_role, required, session)
+    }
+  )
 
   # --- Auth & Users config outputs -------------------------------------------
 
