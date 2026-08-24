@@ -372,7 +372,6 @@ body {
   color: var(--ksl-text-dim);
 }
 .ksl-slot-nodata .ksl-slot-value { font-size: 10px; letter-spacing: 0.04em; }
-.ksl-slot-stale { outline: 1px dashed var(--ksl-warn); outline-offset: -2px; }
 
 /* --- legend ------------------------------------------------------------- */
 
@@ -902,8 +901,7 @@ body {
 }
 
 .ksl-value { font-family: var(--ksl-mono); color: var(--ksl-text); font-weight: 600; }
-.ksl-value-stale { color: #d9c48a; }
-.ksl-stale-badge {
+.ksl-cache-badge {
   margin-left: 7px; padding: 1px 6px; border-radius: 2px;
   background: #33290f; color: #f0cf87; border: 1px solid #6b5520;
   font-family: var(--ksl-mono); font-size: 9px; letter-spacing: 0.08em;
@@ -1318,7 +1316,7 @@ hr { border-color: var(--ksl-border); }
   flex-wrap: wrap;
   align-items: center;
 }
-.ksl-sel-meta .ksl-stale-badge {
+.ksl-sel-meta .ksl-cache-badge {
   font-size: 9px;
   padding: 2px 5px;
   border-radius: 2px;

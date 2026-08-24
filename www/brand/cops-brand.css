@@ -162,7 +162,6 @@ h1, h2, h3, h4, h5, h6,
   color: var(--cops-muted);
 }
 
-.ksl-slot-stale { outline: 1px dashed var(--ksl-warn); outline-offset: -2px; }
 
 /* --------------------------------------------------------------------------
    5. Rack slot state badge (strongest colour)

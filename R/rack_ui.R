@@ -152,7 +152,7 @@ ksl_slot_protocol_badge <- function(node) {
     ps <- tolower(as.character(bmc$power_state)[1])
     st <- tolower(as.character(bmc$status)[1])
     if (identical(ps, "on") || identical(ps, "off") ||
-        identical(st, "ok") || identical(st, "stale")) {
+        identical(st, "ok")) {
       return("BMC")
     }
   }
@@ -193,10 +193,8 @@ ksl_slot_appearance <- function(mode_value, mode, node = NULL) {
       "driver_error"          = "GPU DRIVER ERR",
       "bmc_unreachable"       = "BMC UNREACHABLE",
       "not_collected"         = ksl_slot_protocol_badge(node),
-      "stale"                 = paste("STALE", label),
       toupper(status))
-    return(list(colour = "#343b48", text = text, unavailable = TRUE,
-                stale = identical(status, "stale")))
+    return(list(colour = "#343b48", text = text, unavailable = TRUE))
   }
 
   if (identical(mode, "slurm")) {
@@ -365,7 +363,6 @@ ksl_render_slot <- function(slot, nodes, mode, rack_name = "") {
   classes <- c("ksl-slot", "ksl-slot-server")
   if (identical(slot$kind, "headnode")) classes <- c(classes, "ksl-slot-headnode")
   if (isTRUE(look$unavailable)) classes <- c(classes, "ksl-slot-nodata")
-  if (isTRUE(look$stale))       classes <- c(classes, "ksl-slot-stale")
   if (is.null(node))            classes <- c(classes, "ksl-slot-unknown")
 
   subtitle <- ksl_slot_subtitle(node, mode)

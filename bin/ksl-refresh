@@ -9,7 +9,14 @@ set -uo pipefail
 
 BASE="/opt/ksl-hpc-ops"
 INTERVAL="${1:-${KSL_REFRESH_INTERVAL:-20}}"
-FULL_INTERVAL="${KSL_FULL_REFRESH_INTERVAL:-900}"
+FULL_INTERVAL="${KSL_FULL_REFRESH_INTERVAL:-600}"
+CYCLE_MIN_FILE="/etc/ksl-hpc-ops/collection/cycle_min"
+if [ -f "$CYCLE_MIN_FILE" ]; then
+  cycle_min=$(cat "$CYCLE_MIN_FILE" | tr -d '[:space:]')
+  if [[ "$cycle_min" =~ ^[0-9]+$ ]] && [ "$cycle_min" -ge 1 ]; then
+    FULL_INTERVAL=$((cycle_min * 60))
+  fi
+fi
 LOCK_FILE="/run/ksl-hpc-ops-refresh.lock"
 INTERACTIVE_REQUEST="/run/ksl-hpc-ops-interactive-request"
 

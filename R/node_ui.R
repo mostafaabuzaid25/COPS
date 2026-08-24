@@ -3,8 +3,7 @@
 # =============================================================================
 #
 # Tabs keep the detail digestible rather than one giant page (rule 17).
-# Every value shows its provenance and states plainly when it is unavailable
-# or stale; nothing is silently zero-filled (rules 44, 45).
+# Every value shows its provenance and states plainly when it is unavailable.
 
 #' Format a metric envelope (value/status/source/collected_at) for display.
 #'
@@ -17,7 +16,7 @@ ksl_metric_span <- function(m, unit = NULL, digits = 1, na_text = "no data") {
     return(span(class = "ksl-value", ksl_fmt_num(m, unit, digits)))
   }
   status <- if (is.null(m$status)) "unknown" else m$status
-  if (identical(status, "ok") || identical(status, "stale")) {
+  if (identical(status, "ok")) {
     value <- m$value
     if (is.null(value)) return(span(class = "ksl-na", na_text))
     unit_use <- if (!is.null(unit)) unit else m$unit
@@ -26,13 +25,6 @@ ksl_metric_span <- function(m, unit = NULL, digits = 1, na_text = "no data") {
       unit_use <- "MB"
     }
     txt <- ksl_fmt_num(value, unit_use, digits)
-    if (identical(status, "stale")) {
-      age <- if (!is.null(m$age_seconds)) ksl_fmt_age(m$age_seconds) else "?"
-      return(tagList(
-        span(class = "ksl-value ksl-value-stale", txt),
-        span(class = "ksl-stale-badge", sprintf("STALE %s", age))
-      ))
-    }
     return(span(class = "ksl-value", txt))
   }
   label <- switch(status,
@@ -102,7 +94,7 @@ ksl_fmt_num <- function(value, unit = NULL, digits = 1) {
 ksl_metric_value <- function(m) {
   if (is.null(m)) return(NA_real_)
   if (is.list(m)) {
-    if (!is.null(m$status) && !m$status %in% c("ok", "stale")) return(NA_real_)
+    if (!is.null(m$status) && !m$status %in% c("ok")) return(NA_real_)
     m <- m$value
   }
   value <- suppressWarnings(as.numeric(m)[1])
@@ -255,7 +247,7 @@ ksl_status_kind <- function(status) {
   switch(as.character(status),
     "ok" = "good", "collected" = "good", "COLLECTED" = "good",
     "reachable" = "good", "REACHABLE" = "good", "HEALTHY" = "good",
-    "WARNING" = "warn", "stale" = "warn", "STALE" = "warn",
+    "WARNING" = "warn",
     "DRAIN" = "warn", "DRAINING" = "warn", "DRAINED" = "warn",
     "CRITICAL" = "bad", "DOWN" = "bad", "FAIL" = "bad",
     "MIXED" = "good", "ALLOCATED" = "good", "IDLE" = "good",
@@ -881,7 +873,7 @@ ksl_tab_gpu <- function(node) {
 
 ksl_tab_sensors <- function(node) {
   bmc <- node$bmc
-  if (!ksl_or_dash(bmc$status, "") %in% c("ok", "stale")) {
+  if (!ksl_or_dash(bmc$status, "") %in% c("ok")) {
     return(div(class = "ksl-empty", tagList(
       ksl_pill(toupper(gsub("_", " ", ksl_or_dash(bmc$status))),
                ksl_status_kind(bmc$status)), br(), br(),
@@ -1011,7 +1003,7 @@ ksl_render_sel <- function(result, node_name) {
 
   # Meta line with source and timestamp
   meta <- div(class = "ksl-sel-meta",
-    if (cached) span(class = "ksl-stale-badge", "CACHED") else NULL,
+    if (cached) span(class = "ksl-cache-badge", "CACHED") else NULL,
     span(class = "ksl-sel-count", sprintf("%d event%s", entry_count,
       if (entry_count == 1) "" else "s")),
     if (nzchar(collected_at))

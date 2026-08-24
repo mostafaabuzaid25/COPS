@@ -163,7 +163,7 @@ def collect_ipmi_details(bmc_ip, prof):
 
 
 def run_ssh_probe(target, head=""):
-    # Clean stale local key first (reimaged nodes).
+    # Clean old local key first (reimaged nodes).
     subprocess.run(["ssh-keygen", "-R", target], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     probe = base64.b64decode(KSL_SSH_PROBE_B64) if KSL_SSH_PROBE_B64 else None
     if not probe:
