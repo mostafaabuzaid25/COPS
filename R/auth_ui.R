@@ -35,7 +35,7 @@ ksl_login_ui <- function() {
         div(style = "display:none;", textInput("ksl_session_token", "", value = "")),
         uiOutput("ksl_login_error"),
         br(),
-        actionLink("ksl_enroll_start", "First time? Set up authenticator"),
+        actionLink("ksl_enroll_start", "Request access"),
         br(),
         actionLink("ksl_reset_start", "Lost authenticator? Reset")
       )
@@ -106,8 +106,8 @@ ksl_login_ui <- function() {
 ksl_enroll_ui <- function() {
   div(class = "ksl-login-overlay",
     div(class = "ksl-login-card",
-      div(class = "ksl-login-title", "Set up authenticator"),
-      div(class = "ksl-login-sub", "Request an enrollment code sent to your Case email."),
+      div(class = "ksl-login-title", "Request access"),
+      div(class = "ksl-login-sub", "Enter your Linux username. If already approved, an enrollment code will be sent to your email."),
       textInput("ksl_enroll_username", "Username", placeholder = "Linux username"),
       actionButton("ksl_enroll_request", "Send Code", class = "btn btn-primary btn-block"),
       uiOutput("ksl_enroll_status"),

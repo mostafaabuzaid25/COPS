@@ -105,16 +105,49 @@ ksl_is_authorized <- function(username, capability) {
   ksl_authorize(username, capability)
 }
 
-#' Request enrollment/reset for an allowed user. Returns token or error.
+#' Request enrollment/reset. Returns token, PENDING_APPROVAL, or error.
 ksl_auth_request_enrollment <- function(username, purpose = "enrollment", source_ip = "") {
   u <- ksl_validate_username(username)
   if (is.null(u)) return("Invalid username")
 
   tryCatch(ksl_auth_check_mode(purpose), error = function(e) return(as.character(e$message)))
 
+  if (!ksl_server_user_exists(u)) {
+    ksl_auth_audit_log("ENROLLMENT_REQUEST", target_user = u, actor = u,
+                       result = "denied", reason = "no_linux_user", source_ip = source_ip)
+    return("Linux account not found")
+  }
+
   rl <- ksl_rate_limit_enrollment(source_ip)
   if (!isTRUE(rl$allowed)) return("Too many enrollment requests")
 
+  state <- ksl_user_access_state(u, actor = u, ensure = TRUE)
+
+  if (state == "BANNED") {
+    ksl_auth_audit_log("ENROLLMENT_REQUEST", target_user = u, actor = u,
+                       result = "denied", reason = "banned", source_ip = source_ip)
+    return("Account is banned")
+  }
+
+  if (purpose == "reset" && state != "ALLOWED") {
+    ksl_auth_audit_log("ENROLLMENT_REQUEST", target_user = u, actor = u,
+                       result = "denied", reason = "not_allowed_for_reset", source_ip = source_ip)
+    return("COPS access not available for reset")
+  }
+
+  # For enrollment requests from users who are not yet allowed, record a
+  # self-service pending request and send a confirmation email.
+  if (purpose == "enrollment" && state != "ALLOWED") {
+    ksl_user_access_set(u, "PENDING", actor = u, reason = "Self-service access request")
+    ksl_auth_audit_log("ACCESS_REQUESTED", target_user = u, actor = u,
+                       result = "pending", source_ip = source_ip)
+    if (isTRUE(ksl_send_access_pending_email(u))) {
+      return("PENDING_APPROVAL")
+    }
+    return("Request recorded; mail not sent")
+  }
+
+  # Allowed enrollment/reset: create and email a one-time token.
   tryCatch({
     token <- ksl_enrollment_token_create(u, purpose = purpose, actor = u)
     token

@@ -386,9 +386,12 @@ server <- function(input, output, session) {
       ksl_auth_request_enrollment(u, "enrollment", source_ip = if (!is.null(session$request$REMOTE_ADDR)) as.character(session$request$REMOTE_ADDR)[1] else ""),
       error = function(e) conditionMessage(e)
     )
-    if (is.character(res) && grepl("^[0-9A-Z]{8}-[0-9A-Z]{8}-[0-9A-Z]{8}-[0-9A-Z]{8}$", res)) {
+    if (identical(res, "PENDING_APPROVAL")) {
       output$ksl_enroll_status <- renderUI(div(class = "ksl-login-success",
-        "If your account is allowed, an enrollment code was sent to ", ksl_institutional_email_for(u), "."))
+        "Access request received. A pending-approval email was sent to ", ksl_institutional_email_for(u), "."))
+    } else if (is.character(res) && grepl("^[0-9A-Z]{8}-[0-9A-Z]{8}-[0-9A-Z]{8}-[0-9A-Z]{8}$", res)) {
+      output$ksl_enroll_status <- renderUI(div(class = "ksl-login-success",
+        "An enrollment code was sent to ", ksl_institutional_email_for(u), "."))
       enroll_user_rv(u)
       enroll_secret_rv(ksl_totp_generate_secret())
       login_page_state("enroll_setup")
@@ -3195,7 +3198,19 @@ server <- function(input, output, session) {
     req(d)
     u <- as.character(d$username)
     ksl_user_allow(u, actor = session_user(), reason = input$auth_user_reason)
-    showNotification(paste("Allowed", u), type = "message", session = session)
+    if (ksl_server_user_exists(u) && !ksl_totp_is_enrolled(u)) {
+      token <- tryCatch(
+        ksl_enrollment_token_create(u, purpose = "enrollment", actor = session_user()),
+        error = function(e) NULL
+      )
+      if (!is.null(token)) {
+        showNotification(paste("Allowed", u, "and sent enrollment email"), type = "message", session = session)
+      } else {
+        showNotification(paste("Allowed", u, "but enrollment email failed"), type = "warning", session = session)
+      }
+    } else {
+      showNotification(paste("Allowed", u), type = "message", session = session)
+    }
     auth_user_detail_rv(NULL)
   })
 
