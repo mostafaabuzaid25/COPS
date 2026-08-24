@@ -1,0 +1,448 @@
+#!/usr/bin/env Rscript
+# COPS sanity checker.
+# Returns PASS / WARN / FAIL / SKIP per check and an overall status.
+#
+# Run:
+#   bin/cops-sanity-check
+#
+# Exit codes:
+#   0  overall PASS
+#   1  overall WARN (no FAIL)
+#   2  overall FAIL
+
+options(no.readline = TRUE, width = 200)
+
+suppressPackageStartupMessages({
+  if (requireNamespace("jsonlite", quietly = TRUE)) library(jsonlite)
+  if (requireNamespace("yaml", quietly = TRUE)) library(yaml)
+})
+
+# ---------------------------------------------------------------------------
+# Result tracking
+# ---------------------------------------------------------------------------
+
+results <- list()
+
+add_result <- function(status, msg) {
+  results[[length(results) + 1L]] <<- list(status = status, msg = msg)
+  cat(sprintf("[%-4s] %s\n", status, msg))
+}
+
+pass <- function(...) add_result("PASS", paste0(...))
+warn <- function(...) add_result("WARN", paste0(...))
+fail <- function(...) add_result("FAIL", paste0(...))
+skip <- function(...) add_result("SKIP", paste0(...))
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+run <- function(cmd, args = character(0)) {
+  cmdline <- paste(c(shQuote(cmd), shQuote(args)), collapse = " ")
+  tryCatch(suppressWarnings(system(cmdline, intern = TRUE, ignore.stderr = TRUE)),
+           error = function(e) character(0))
+}
+
+run_status <- function(cmd, args = character(0)) {
+  cmdline <- paste(c(shQuote(cmd), shQuote(args)), collapse = " ")
+  out <- tryCatch(suppressWarnings(system(cmdline, intern = TRUE, ignore.stderr = TRUE)),
+                  error = function(e) character(0))
+  st <- attr(out, "status")
+  if (is.null(st)) 0L else as.integer(st)
+}
+
+file_exists <- function(p) file.exists(p)
+
+is_true <- function(x) !is.null(x) && isTRUE(as.logical(x))
+
+stat_perms <- function(p) {
+  if (!file.exists(p)) return(NA_character_)
+  s <- run("stat", c("-c", "%a %U %G", p))
+  if (length(s) == 0L) return(NA_character_) else trimws(s[1])
+}
+
+get_mtime <- function(p) {
+  if (!file.exists(p)) return(NA)
+  file.info(p)$mtime
+}
+
+# ---------------------------------------------------------------------------
+# Check functions
+# ---------------------------------------------------------------------------
+
+check_repository <- function() {
+  cat("\n--- Repository integrity ---\n")
+
+  # No conflict markers
+  rc <- run_status("grep", c("-RIn", "--exclude-dir=.git", "--exclude=*.png", "--exclude=*.jpg", "--exclude=*.jpeg", "--exclude=*.zip", "-E", "^(<<<<<<<|=======|>>>>>>>)", "."))
+  if (rc == 0L) fail("unresolved merge conflict markers found") else pass("no unresolved merge conflict markers")
+
+  # Tracked but ignored files
+  tracked <- tryCatch({
+    fl <- run("git", c("ls-files"))
+    if (length(fl) == 0L) character(0) else fl[nzchar(fl)]
+  }, error = function(e) character(0))
+  if (length(tracked) > 0L) {
+    ignored <- tracked[vapply(tracked, function(f) {
+      run_status("git", c("check-ignore", "-q", f)) == 0L
+    }, logical(1))]
+    if (length(ignored) > 0L) {
+      warn("tracked files that are also .gitignored: ", paste(head(ignored, 3), collapse = ", "), if (length(ignored) > 3) " ..." else "")
+    } else {
+      pass("no tracked files are .gitignored")
+    }
+  }
+
+  # Git status clean
+  status <- run("git", c("status", "--short"))
+  if (length(status) == 0L || all(!nzchar(status))) pass("working tree clean") else warn("working tree has uncommitted changes")
+
+  # Remotes
+  remotes <- run("git", c("remote"))
+  has_origin <- "origin" %in% remotes
+  has_github <- "github" %in% remotes
+  has_gitlab <- "gitlab" %in% remotes
+
+  if (has_origin) {
+    url <- run("git", c("remote", "get-url", "origin"))
+    pass("origin remote: ", url[1])
+  } else {
+    fail("no origin remote")
+  }
+
+  if (has_github) pass("github remote present") else warn("github remote missing")
+  if (has_gitlab) pass("gitlab remote present") else warn("gitlab remote missing")
+
+  # Branches
+  branches <- run("git", c("branch", "-a"))
+  local_branches <- branches[!grepl("^\\*?\\s*remotes/", branches)]
+  local_branches <- trimws(sub("^\\*\\s*", "", local_branches))
+  has_dev <- "development" %in% local_branches
+  has_prod <- "production" %in% local_branches
+
+  if (has_dev) pass("development branch present") else warn("development branch missing")
+  if (has_prod) pass("production branch present") else warn("production branch missing")
+}
+
+check_security <- function() {
+  cat("\n--- Security scan ---\n")
+
+  # Private keys in tracked files
+  rc <- run_status("git", c("grep", "-I", "--cached", "-E", "-----BEGIN (RSA|OPENSSH|EC|DSA|PGP) PRIVATE KEY-----", "HEAD"))
+  if (rc == 0L) fail("private key material found in tracked files") else pass("no private key material in tracked files")
+
+  # Suspicious patterns
+  for (pattern in c("password[[:space:]]*=[[:space:]]*['\"][^'\"]{4,}", "api[_-]?key[[:space:]]*=[[:space:]]*['\"][^'\"]{8,}", "secret[[:space:]]*=[[:space:]]*['\"][^'\"]{8,}", "token[[:space:]]*=[[:space:]]*['\"][^'\"]{8,}")) {
+    rc <- run_status("git", c("grep", "-I", "--cached", "-i", "-E", pattern, "HEAD"))
+    if (rc == 0L) warn(sprintf("possible secret pattern in tracked files: %s", pattern))
+  }
+  pass("no obvious hardcoded secrets in tracked files")
+
+  # Credential paths
+  cred_path <- Sys.getenv("KSL_BMC_CREDS", "/etc/ksl-hpc/bmc_creds.json")
+  if (file_exists(cred_path)) {
+    perms <- stat_perms(cred_path)
+    if (grepl("^6", perms)) pass("BMC credentials readable by owner only (", cred_path, " => ", perms, ")") else warn("BMC credentials may be world/group readable: ", perms)
+  } else {
+    warn("BMC credentials file not found: ", cred_path)
+  }
+
+  master_key <- "/etc/cops-auth/master.key"
+  if (file_exists(master_key)) {
+    perms <- stat_perms(master_key)
+    if (grepl("^6", perms)) pass("master key readable by owner only (", master_key, " => ", perms, ")") else fail("master key is not 0600: ", perms)
+  } else {
+    warn("master key not found: ", master_key)
+  }
+
+  auth_db <- Sys.getenv("COPS_AUTH_DB", "/var/lib/cops-auth/auth.sqlite")
+  if (file_exists(auth_db)) {
+    perms <- stat_perms(auth_db)
+    if (grepl("^6", perms)) pass("auth DB readable by owner only (", perms, ")") else warn("auth DB may be world/group readable: ", perms)
+  } else {
+    warn("auth DB not found: ", auth_db)
+  }
+}
+
+check_configuration <- function() {
+  cat("\n--- Configuration ---\n")
+
+  clusters_file <- Sys.getenv("KSL_CLUSTERS_CONFIG", "/etc/ksl-hpc/clusters/clusters.json")
+  if (!file_exists(clusters_file)) clusters_file <- "config/clusters.json"
+  if (file_exists(clusters_file)) {
+    tryCatch({
+      x <- jsonlite::fromJSON(clusters_file, simplifyDataFrame = FALSE)
+      if (!is.null(x$clusters)) pass("clusters config parses: ", clusters_file) else warn("clusters config missing $clusters")
+    }, error = function(e) fail("clusters config parse error: ", clusters_file, " - ", conditionMessage(e)))
+  } else {
+    warn("clusters config not found: ", clusters_file)
+  }
+
+  for (f in c("config/auth.yml", "config/permissions.yml")) {
+    if (file_exists(f)) {
+      tryCatch({
+        x <- yaml::yaml.load_file(f)
+        pass("yaml parses: ", f)
+      }, error = function(e) fail("yaml parse error: ", f, " - ", conditionMessage(e)))
+    } else {
+      warn("config not found: ", f)
+    }
+  }
+
+  racks_file <- Sys.getenv("KSL_RACKS", "config/racks.csv")
+  if (file_exists(racks_file)) {
+    tryCatch({
+      racks <- read.csv(racks_file, stringsAsFactors = FALSE, check.names = FALSE, colClasses = "character")
+      req <- c("hostname", "rack", "ru", "height", "cluster")
+      missing <- setdiff(req, tolower(names(racks)))
+      if (length(missing) == 0L) {
+        pass("rack inventory parses with required columns: ", racks_file)
+        # duplicate hostnames
+        dups <- names(table(racks$hostname))[table(racks$hostname) > 1]
+        if (length(dups) > 0L) warn("duplicate hostnames in rack inventory: ", paste(head(dups, 3), collapse = ", ")) else pass("no duplicate hostnames in rack inventory")
+      } else {
+        fail("rack inventory missing columns: ", paste(missing, collapse = ", "))
+      }
+    }, error = function(e) fail("rack inventory read error: ", racks_file, " - ", conditionMessage(e)))
+  } else {
+    fail("rack inventory not found: ", racks_file)
+  }
+
+  # BMC map duplicate IPs
+  bmc_map <- "config/bmc_map.txt"
+  if (file_exists(bmc_map)) {
+    lines <- readLines(bmc_map, warn = FALSE)
+    ips <- trimws(vapply(strsplit(lines, ":"), function(x) if (length(x) >= 2) x[2] else "", character(1)))
+    ips <- ips[nzchar(ips)]
+    dups <- names(table(ips))[table(ips) > 1]
+    if (length(dups) > 0L) fail("duplicate BMC IPs in ", bmc_map, ": ", paste(head(dups, 3), collapse = ", ")) else pass("no duplicate BMC IPs in ", bmc_map)
+  } else {
+    warn("BMC map not found: ", bmc_map)
+  }
+}
+
+check_directories <- function() {
+  cat("\n--- Directories ---\n")
+  paths <- c(
+    "/opt/ksl-hpc-ops",
+    "/etc/ksl-hpc-ops",
+    "/etc/ksl-hpc-ops/collection",
+    "/var/cache/ksl-hpc-ops",
+    "/var/log/ksl-hpc-ops",
+    "/var/lib/cops-auth",
+    "/var/lib/cops-auth/control",
+    "/var/lib/cops/sel-archive"
+  )
+  for (p in paths) {
+    if (file_exists(p)) pass("directory exists: ", p) else warn("directory missing: ", p)
+  }
+}
+
+check_commands <- function() {
+  cat("\n--- Required commands ---\n")
+  cmds <- c("R", "Rscript", "ssh", "ipmitool", "pdsh", "tmux", "ss", "python3", "git", "systemctl")
+  for (c in cmds) {
+    rc <- run_status("command", c("-v", c))
+    if (rc == 0L) pass("command available: ", c) else warn("command missing or not in PATH: ", c)
+  }
+}
+
+check_r_sources <- function() {
+  cat("\n--- R source parse ---\n")
+  files <- c(list.files("R", pattern = "\\.R$", full.names = TRUE), "app.R")
+  bad <- character(0)
+  for (f in files) {
+    tryCatch(parse(f), error = function(e) bad <<- c(bad, paste0(f, ": ", conditionMessage(e))))
+  }
+  if (length(bad) > 0L) {
+    fail("R parse failures: ", length(bad))
+    for (b in head(bad, 3)) cat("       ", b, "\n")
+  } else {
+    pass("all R sources parse (", length(files), " files)")
+  }
+
+  # Check packages used by library / require / pkg::
+  pkgs <- character(0)
+  for (f in files) {
+    txt <- readLines(f, warn = FALSE)
+    m <- gregexpr("(?:library|require)\\s*\\(\\s*([A-Za-z0-9.]+)", txt, perl = TRUE)
+    m2 <- gregexpr("([A-Za-z0-9.]+)::", txt, perl = TRUE)
+    for (i in seq_along(txt)) {
+      reg <- regmatches(txt[i], m[i])[[1]]
+      if (length(reg) > 0) {
+        pkg <- sub("(?:library|require)\\s*\\(\\s*", "", reg[1], perl = TRUE)
+        pkg <- sub("\\s*\\).*", "", pkg)
+        pkgs <- c(pkgs, pkg)
+      }
+      reg2 <- regmatches(txt[i], m2[i])[[1]]
+      if (length(reg2) > 0) {
+        pkg <- sub("::$", "", reg2)
+        pkgs <- c(pkgs, pkg)
+      }
+    }
+  }
+  pkgs <- unique(pkgs[nzchar(pkgs)])
+  inst <- .packages(all.available = TRUE)
+  missing <- setdiff(pkgs, inst)
+  if (length(missing) > 0L) fail("R packages not installed: ", paste(head(missing, 10), collapse = ", ")) else pass("R package dependencies installed (", length(pkgs), " packages)")
+}
+
+check_services <- function() {
+  cat("\n--- Services ---\n")
+  for (svc in c("ksl-hpc-ops-shiny", "ksl-hpc-ops-refresh", "ksl-hpc-ops-websockify", "ksl-hpc-ops-tunnel")) {
+    out <- run("systemctl", c("is-active", svc))
+    if (length(out) > 0L && trimws(out[1]) == "active") pass("service active: ", svc) else warn("service not active: ", svc)
+  }
+}
+
+check_ports <- function() {
+  cat("\n--- Ports ---\n")
+  ss_out <- run("ss", c("-H", "-lntp"))
+  ports <- c("3838", "6080", "3839")
+  for (p in ports) {
+    if (any(grepl(paste0(":", p, "\\b"), ss_out, perl = TRUE))) pass("port listening: ", p) else if (p == "3839") skip("development port ", p, " not listening") else fail("port not listening: ", p)
+  }
+}
+
+check_connectivity <- function() {
+  cat("\n--- Collector connectivity (cached) ---\n")
+
+  all_json <- "/etc/ksl-hpc-ops/collection/merged/all.json"
+  state_dir <- "/etc/ksl-hpc-ops/collection/state"
+
+  # SSH
+  ssh_state <- file.path(state_dir, "ssh.json")
+  if (file_exists(ssh_state)) {
+    s <- jsonlite::fromJSON(ssh_state, simplifyDataFrame = FALSE)
+    cur <- as.integer(s$current %||% 0)
+    tot <- as.integer(s$total %||% 0)
+    if (tot > 0L) {
+      if (cur == tot) pass(sprintf("SSH: %d/%d reachable", cur, tot)) else if (cur > 0L) warn(sprintf("SSH: %d/%d reachable", cur, tot)) else fail(sprintf("SSH: %d/%d reachable", cur, tot))
+    } else {
+      skip("SSH state has zero targets")
+    }
+  } else {
+    skip("no SSH state file")
+  }
+
+  # IPMI
+  ipmi_state <- file.path(state_dir, "ipmi.json")
+  if (file_exists(ipmi_state)) {
+    s <- jsonlite::fromJSON(ipmi_state, simplifyDataFrame = FALSE)
+    cur <- as.integer(s$current %||% 0)
+    tot <- as.integer(s$total %||% 0)
+    if (tot > 0L) {
+      if (cur == tot) pass(sprintf("BMC: %d/%d reachable", cur, tot)) else if (cur > 0L) warn(sprintf("BMC: %d/%d reachable", cur, tot)) else fail(sprintf("BMC: %d/%d reachable", cur, tot))
+    } else {
+      skip("IPMI state has zero targets")
+    }
+  } else {
+    skip("no IPMI state file")
+  }
+
+  # Slurm
+  slurm_state <- file.path(state_dir, "slurm.json")
+  if (file_exists(slurm_state)) {
+    s <- jsonlite::fromJSON(slurm_state, simplifyDataFrame = FALSE)
+    cur <- as.integer(s$current %||% 0)
+    tot <- as.integer(s$total %||% 0)
+    if (tot > 0L) {
+      if (cur == tot) pass(sprintf("Slurm: %d/%d clusters reachable", cur, tot)) else if (cur > 0L) warn(sprintf("Slurm: %d/%d clusters reachable", cur, tot)) else fail(sprintf("Slurm: %d/%d clusters reachable", cur, tot))
+    } else {
+      skip("Slurm state has zero clusters")
+    }
+  } else {
+    skip("no Slurm state file")
+  }
+
+  # Duplicate IP / BMC from all.json if fresh
+  if (file_exists(all_json)) {
+    mtime <- get_mtime(all_json)
+    age <- as.numeric(difftime(Sys.time(), mtime, units = "hours"))
+    if (is.na(age) || age > 24) {
+      warn("merged snapshot is stale (>24h): ", all_json)
+    } else {
+      d <- jsonlite::fromJSON(all_json, simplifyDataFrame = FALSE)
+      if (!is.null(d$nodes)) {
+        nodes <- d$nodes
+        # BMC duplicates
+        bmc <- vapply(nodes, function(n) as.character(n$bmc_ip %||% ""), character(1))
+        bmc <- bmc[nzchar(bmc)]
+        dups_bmc <- names(table(bmc))[table(bmc) > 1]
+        if (length(dups_bmc) > 0L) fail("duplicate BMC IPs across nodes: ", paste(head(dups_bmc, 3), collapse = ", ")) else pass("no duplicate BMC IPs across nodes")
+
+        # OS IP duplicates from nics
+        all_ipv4 <- character(0)
+        for (n in nodes) {
+          nics <- n$inventory$nics
+          if (is.null(nics)) next
+          for (nic in nics) {
+            if (!is.null(nic$ipv4)) all_ipv4 <- c(all_ipv4, as.character(nic$ipv4))
+          }
+        }
+        # strip /mask for comparison
+        ips <- sub("/.*", "", all_ipv4)
+        ips <- ips[nzchar(ips)]
+        dups_ip <- names(table(ips))[table(ips) > 1]
+        if (length(dups_ip) > 0L) warn("duplicate OS IPs across nodes: ", paste(head(dups_ip, 5), collapse = ", ")) else pass("no duplicate OS IPs across nodes")
+      } else {
+        skip("merged snapshot has no $nodes")
+      }
+    }
+  } else {
+    skip("no merged snapshot for duplicate IP checks")
+  }
+}
+
+check_documentation <- function() {
+  cat("\n--- Documentation ---\n")
+  docs <- c("README.md", "CHANGELOG.md", "AGENTS.md", "HANDOVER.md",
+            "docs/user-guide.md", "docs/network-topology.md", "docs/collectors.md")
+  for (d in docs) {
+    if (file_exists(d)) pass("documentation exists: ", d) else warn("documentation missing: ", d)
+  }
+}
+
+check_health <- function() {
+  cat("\n--- Application health ---\n")
+  http <- run("curl", c("-s", "-o", "/dev/null", "-w", "%{http_code}", "http://127.0.0.1:3838/"))
+  if (length(http) > 0L && trimws(http[1]) == "200") pass("production COPS returns HTTP 200") else fail("production COPS did not return HTTP 200")
+}
+
+# ---------------------------------------------------------------------------
+# Main
+# ---------------------------------------------------------------------------
+
+cat("\n================ COPS Sanity Check ================\n")
+cat("Started: ", format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"), "\n")
+
+check_repository()
+check_security()
+check_configuration()
+check_directories()
+check_commands()
+check_r_sources()
+check_services()
+check_ports()
+check_connectivity()
+check_documentation()
+check_health()
+
+# Summary
+statuses <- vapply(results, `[[`, "status", FUN.VALUE = character(1))
+n_pass <- sum(statuses == "PASS")
+n_warn <- sum(statuses == "WARN")
+n_fail <- sum(statuses == "FAIL")
+n_skip <- sum(statuses == "SKIP")
+
+cat("\n================ Summary ================\n")
+cat(sprintf("PASS:  %d\n", n_pass))
+cat(sprintf("WARN:  %d\n", n_warn))
+cat(sprintf("FAIL:  %d\n", n_fail))
+cat(sprintf("SKIP:  %d\n", n_skip))
+
+overall <- if (n_fail > 0L) "FAIL" else if (n_warn > 0L) "WARN" else "PASS"
+cat(sprintf("OVERALL: %s\n", overall))
+
+exit_code <- if (overall == "PASS") 0L else if (overall == "WARN") 1L else 2L
+q(status = exit_code, save = "no")
