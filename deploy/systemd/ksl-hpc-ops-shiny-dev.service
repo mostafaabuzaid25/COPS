@@ -1,0 +1,24 @@
+[Unit]
+Description=COPS Shiny development runtime (port 3839)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/ksl-hpc-ops
+Environment=KSL_CLUSTERS_CONFIG=/etc/ksl-hpc/clusters/clusters.json
+Environment=KSL_RACKS=/opt/ksl-hpc-ops/config/racks.csv
+Environment=KSL_BMC_CREDS=/etc/ksl-hpc/bmc_creds.json
+Environment=COPS_BOOTSTRAP_ADMINS=root,mxa1026
+Environment=COPS_SUPERUSERS=root,mxa1026
+Environment=KSL_ENV=development
+Environment=COPS_AUTH_DB=/var/lib/cops-auth/auth-dev.sqlite
+# COPS master key is read from /etc/cops-auth/master.key (root 0600) by default.
+# This dev instance is isolated from production on port 3839.
+ExecStart=/usr/bin/R -e 'shiny::runApp("/opt/ksl-hpc-ops", host="127.0.0.1", port=3839)'
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
