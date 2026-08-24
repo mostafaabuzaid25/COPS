@@ -58,6 +58,7 @@ source("R/network.R")
 source("R/network_ui.R")
 source("R/docs_ui.R")
 source("R/sel_library.R")
+source("R/dev_switch.R")
 
 # Polling cadence: Slurm data refreshes every 15s (near-live), IPMI every 180s.
 # The Shiny UI polls the cache file every 2s for instant updates.
@@ -1501,30 +1502,6 @@ server <- function(input, output, session) {
     if (is.null(nd)) return()
     target <- ksl_telemetry_target(nd)
     if (is.null(target) || !nzchar(target)) return()
-    proc <- ksl_telemetry_start(target, "root")
-    if (!is.null(proc)) topo_proc(proc)
-  }, ignoreInit = TRUE, ignoreNULL = TRUE)
-
-  observe({
-    telem_timer()
-    nd <- node_data()
-    if (is.null(nd)) return()
-    target <- ksl_telemetry_target(nd)
-    if (is.null(target) || !nzchar(target)) return()
-    proc <- tryCatch(topo_proc(), error = function(e) NULL)
-    if (is.null(proc)) {
-      proc <- ksl_telemetry_start(target, "root")
-      if (!is.null(proc)) topo_proc(proc)
-      return()
-    }
-    if (proc$is_alive()) return()
-    out <- paste(proc$read_all_output_lines(), collapse = "\n")
-    proc$kill()
-    if (proc$get_exit_status() == 0L && nzchar(out)) {
-      current <- topo_telemetry()
-      telem <- ksl_telemetry_parse(out, nd, current)
-      topo_telemetry(telem)
-    }
     # Start the next sample immediately.
     proc <- ksl_telemetry_start(target, "root")
     if (!is.null(proc)) topo_proc(proc)
@@ -3085,6 +3062,11 @@ server <- function(input, output, session) {
           ksl_section("Documentation",
             uiOutput("docs_view")
           )
+        ),
+
+        # --- Step 5: Dev mode switch ----------------------------------------------
+        tabPanel("Dev",
+          ksl_dev_switch_ui()
         )
       )
     )
@@ -5653,6 +5635,14 @@ server <- function(input, output, session) {
       ksl_report_download(view_data(), file)
     }
   )
+
+  # --- Config > Dev mode details --------------------------------------------
+  output$dev_mode_details <- renderUI({
+    if (!isTRUE(input$dev_mode)) {
+      return(div(class = "ksl-muted", "Enable developer mode above to see details."))
+    }
+    ksl_dev_mode_details()
+  })
 
 }
 
