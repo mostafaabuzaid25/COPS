@@ -69,8 +69,7 @@ ksl_network_toolbar_ui <- function(model) {
 #' Main body with tabset of topology, infographic, tables and health.
 ksl_network_main_ui <- function() {
   tabsetPanel(id = "network_tabs", type = "tabs",
-    tabPanel("Topology", visNetwork::visNetworkOutput("network_graph", height = "600px")),
-    tabPanel("Infographic", uiOutput("network_infographic")),
+    tabPanel("Topology", uiOutput("network_infographic")),
     tabPanel("Subnets", DT::DTOutput("network_subnets_table")),
     tabPanel("Interfaces", DT::DTOutput("network_interfaces_table")),
     tabPanel("Routes", DT::DTOutput("network_routes_table")),
