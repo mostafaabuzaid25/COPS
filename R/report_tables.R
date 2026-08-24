@@ -1,4 +1,4 @@
-# report_tables.R — interactive tables for the Data Center Report
+# report_tables.R — interactive, captioned, wrap-capable tables for the report
 
 library(reactable)
 library(DT)
@@ -16,92 +16,111 @@ library(htmltools)
   )
 }
 
-ksl_table_racks <- function(rack_dt) {
+.ksl_table_caption <- function(text) {
+  div(class = "table-caption", text)
+}
+
+.ksl_wrap_text <- function(value) {
+  list(whiteSpace = "normal", wordWrap = "break-word", maxWidth = "320px")
+}
+
+.ksl_make_table <- function(tbl, caption = NULL) {
+  if (is.null(caption) || !nzchar(caption)) {
+    tbl
+  } else {
+    tagList(.ksl_table_caption(caption), tbl)
+  }
+}
+
+ksl_table_racks <- function(rack_dt, caption = NULL) {
   if (nrow(rack_dt) == 0) return(div(class = "ksl-report-empty", "No rack data."))
   d <- as.data.frame(rack_dt[, .(rack, devices, compute, switch, storage, online_pct, ssh_pct, bmc_pct,
                                   rec_count, rec_critical, rec_high)])
   d$online_pct <- round(d$online_pct, 1)
   d$ssh_pct <- round(d$ssh_pct, 1)
   d$bmc_pct <- round(d$bmc_pct, 1)
-  reactable(d, searchable = TRUE, filterable = TRUE, sortable = TRUE,
+  tbl <- reactable(d, searchable = TRUE, filterable = TRUE, sortable = TRUE,
             pagination = TRUE, defaultPageSize = 10,
             columns = list(
-              rack = colDef(name = "Rack"),
-              devices = colDef(name = "Devices"),
-              compute = colDef(name = "Compute"),
-              switch = colDef(name = "Switches"),
-              storage = colDef(name = "Storage"),
-              online_pct = colDef(name = "Online %", format = colFormat(suffix = "%", digits = 1)),
-              ssh_pct = colDef(name = "SSH %", format = colFormat(suffix = "%", digits = 1)),
-              bmc_pct = colDef(name = "BMC %", format = colFormat(suffix = "%", digits = 1)),
-              rec_count = colDef(name = "Recs"),
-              rec_critical = colDef(name = "Critical", style = function(value) if (value > 0) list(color = "#E74C3C")),
-              rec_high = colDef(name = "High", style = function(value) if (value > 0) list(color = "#E67E22"))
+              rack = colDef(name = "Rack", minWidth = 60),
+              devices = colDef(name = "Devices", minWidth = 70),
+              compute = colDef(name = "Compute", minWidth = 70),
+              switch = colDef(name = "Switches", minWidth = 70),
+              storage = colDef(name = "Storage", minWidth = 70),
+              online_pct = colDef(name = "Online %", format = colFormat(suffix = "%", digits = 1), minWidth = 80),
+              ssh_pct = colDef(name = "SSH %", format = colFormat(suffix = "%", digits = 1), minWidth = 70),
+              bmc_pct = colDef(name = "BMC %", format = colFormat(suffix = "%", digits = 1), minWidth = 70),
+              rec_count = colDef(name = "Recs", minWidth = 60),
+              rec_critical = colDef(name = "Critical", style = function(value) if (value > 0) list(color = "#E74C3C"), minWidth = 70),
+              rec_high = colDef(name = "High", style = function(value) if (value > 0) list(color = "#E67E22"), minWidth = 60)
             ),
             theme = .ksl_table_theme(),
-            defaultColDef = colDef(align = "left"))
+            defaultColDef = colDef(align = "left", style = .ksl_wrap_text))
+  .ksl_make_table(tbl, caption)
 }
 
-ksl_table_clusters <- function(cluster_dt) {
+ksl_table_clusters <- function(cluster_dt, caption = NULL) {
   if (nrow(cluster_dt) == 0) return(div(class = "ksl-report-empty", "No cluster data."))
   d <- as.data.frame(cluster_dt[, .(cluster, devices, online, ssh_ok, bmc_ok, cpu_cores, memory_total_gb,
                                      gpu_count, rec_count, rec_critical)])
-  reactable(d, searchable = TRUE, filterable = TRUE, sortable = TRUE,
+  tbl <- reactable(d, searchable = TRUE, filterable = TRUE, sortable = TRUE,
             pagination = TRUE, defaultPageSize = 10,
             columns = list(
-              cluster = colDef(name = "Cluster"),
-              devices = colDef(name = "Devices"),
-              online = colDef(name = "Online"),
-              ssh_ok = colDef(name = "SSH"),
-              bmc_ok = colDef(name = "BMC"),
-              cpu_cores = colDef(name = "Cores", format = colFormat(digits = 0, separators = TRUE)),
-              memory_total_gb = colDef(name = "RAM (GB)"),
-              gpu_count = colDef(name = "GPUs"),
-              rec_count = colDef(name = "Recs"),
-              rec_critical = colDef(name = "Critical", style = function(value) if (value > 0) list(color = "#E74C3C"))
+              cluster = colDef(name = "Cluster", minWidth = 80),
+              devices = colDef(name = "Devices", minWidth = 70),
+              online = colDef(name = "Online", minWidth = 70),
+              ssh_ok = colDef(name = "SSH", minWidth = 60),
+              bmc_ok = colDef(name = "BMC", minWidth = 60),
+              cpu_cores = colDef(name = "Cores", format = colFormat(digits = 0, separators = TRUE), minWidth = 80),
+              memory_total_gb = colDef(name = "RAM (GB)", minWidth = 90),
+              gpu_count = colDef(name = "GPUs", minWidth = 60),
+              rec_count = colDef(name = "Recs", minWidth = 60),
+              rec_critical = colDef(name = "Critical", style = function(value) if (value > 0) list(color = "#E74C3C"), minWidth = 70)
             ),
             theme = .ksl_table_theme(),
-            defaultColDef = colDef(align = "left"))
+            defaultColDef = colDef(align = "left", style = .ksl_wrap_text))
+  .ksl_make_table(tbl, caption)
 }
 
-ksl_table_inventory <- function(nodes_dt) {
+ksl_table_inventory <- function(nodes_dt, caption = NULL) {
   d <- as.data.frame(nodes_dt[, .(hostname, rack, ru, type, cluster, power_state, health_state,
                                    ssh_reachable, bmc_reachable, manufacturer, model,
                                    cpu_cores, memory_total_mb, gpu_count, rec_count, rec_critical)])
   d$ssh_reachable <- ifelse(d$ssh_reachable, "Yes", "No")
   d$bmc_reachable <- ifelse(d$bmc_reachable, "Yes", "No")
-  reactable(d, searchable = TRUE, filterable = TRUE, sortable = TRUE,
-            pagination = TRUE, defaultPageSize = 25,
+  tbl <- reactable(d, searchable = TRUE, filterable = TRUE, sortable = TRUE,
+            pagination = TRUE, defaultPageSize = 20,
             columns = list(
-              hostname = colDef(name = "Hostname"),
-              rack = colDef(name = "Rack"),
-              ru = colDef(name = "RU"),
-              type = colDef(name = "Type"),
-              cluster = colDef(name = "Cluster"),
-              power_state = colDef(name = "Power"),
-              health_state = colDef(name = "Health"),
-              ssh_reachable = colDef(name = "SSH"),
-              bmc_reachable = colDef(name = "BMC"),
-              manufacturer = colDef(name = "Vendor"),
-              model = colDef(name = "Model"),
-              cpu_cores = colDef(name = "Cores"),
-              memory_total_mb = colDef(name = "Memory (MB)"),
-              gpu_count = colDef(name = "GPUs"),
-              rec_count = colDef(name = "Recs"),
-              rec_critical = colDef(name = "Critical", style = function(value) if (value > 0) list(color = "#E74C3C"))
+              hostname = colDef(name = "Hostname", minWidth = 120),
+              rack = colDef(name = "Rack", minWidth = 60),
+              ru = colDef(name = "RU", minWidth = 50),
+              type = colDef(name = "Type", minWidth = 70),
+              cluster = colDef(name = "Cluster", minWidth = 80),
+              power_state = colDef(name = "Power", minWidth = 80),
+              health_state = colDef(name = "Health", minWidth = 80),
+              ssh_reachable = colDef(name = "SSH", minWidth = 60),
+              bmc_reachable = colDef(name = "BMC", minWidth = 60),
+              manufacturer = colDef(name = "Vendor", minWidth = 100),
+              model = colDef(name = "Model", minWidth = 120),
+              cpu_cores = colDef(name = "Cores", minWidth = 60),
+              memory_total_mb = colDef(name = "Memory (MB)", minWidth = 90),
+              gpu_count = colDef(name = "GPUs", minWidth = 60),
+              rec_count = colDef(name = "Recs", minWidth = 60),
+              rec_critical = colDef(name = "Critical", style = function(value) if (value > 0) list(color = "#E74C3C"), minWidth = 70)
             ),
             theme = .ksl_table_theme(),
-            defaultColDef = colDef(align = "left"))
+            defaultColDef = colDef(align = "left", style = .ksl_wrap_text))
+  .ksl_make_table(tbl, caption)
 }
 
-ksl_table_recommendations <- function(recs_dt) {
+ksl_table_recommendations <- function(recs_dt, caption = NULL) {
   if (nrow(recs_dt) == 0) return(div(class = "ksl-report-empty", "No recommendations."))
   d <- as.data.frame(recs_dt[, .(severity, category, hostname, finding, evidence, recommendation)])
   d$severity <- as.character(d$severity)
-  reactable(d, searchable = TRUE, filterable = TRUE, sortable = TRUE,
-            pagination = TRUE, defaultPageSize = 25,
+  tbl <- reactable(d, searchable = TRUE, filterable = TRUE, sortable = TRUE,
+            pagination = TRUE, defaultPageSize = 20,
             columns = list(
-              severity = colDef(name = "Severity",
+              severity = colDef(name = "Severity", minWidth = 80,
                                 style = function(value) list(color = switch(value,
                                                                             CRITICAL = "#E74C3C",
                                                                             HIGH = "#E67E22",
@@ -109,25 +128,27 @@ ksl_table_recommendations <- function(recs_dt) {
                                                                             LOW = "#3498DB",
                                                                             INFORMATIONAL = "#7F8C8D",
                                                                             "#EAEAEA"))),
-              category = colDef(name = "Category"),
-              hostname = colDef(name = "Hostname"),
-              finding = colDef(name = "Finding"),
-              evidence = colDef(name = "Evidence"),
-              recommendation = colDef(name = "Recommendation")
+              category = colDef(name = "Category", minWidth = 100),
+              hostname = colDef(name = "Hostname", minWidth = 120),
+              finding = colDef(name = "Finding", minWidth = 160, style = .ksl_wrap_text),
+              evidence = colDef(name = "Evidence", minWidth = 200, style = .ksl_wrap_text),
+              recommendation = colDef(name = "Recommendation", minWidth = 240, style = .ksl_wrap_text)
             ),
             theme = .ksl_table_theme(),
-            defaultColDef = colDef(align = "left"))
+            defaultColDef = colDef(align = "left", style = .ksl_wrap_text))
+  .ksl_make_table(tbl, caption)
 }
 
-ksl_table_coverage <- function(coverage) {
+ksl_table_coverage <- function(coverage, caption = NULL) {
   d <- as.data.frame(coverage[, .(field, total, present, pct)])
-  reactable(d, searchable = TRUE, sortable = TRUE, pagination = TRUE, defaultPageSize = 25,
+  tbl <- reactable(d, searchable = TRUE, sortable = TRUE, pagination = TRUE, defaultPageSize = 25,
             columns = list(
-              field = colDef(name = "Field"),
-              total = colDef(name = "Total"),
-              present = colDef(name = "Present"),
-              pct = colDef(name = "Coverage %", format = colFormat(suffix = "%", digits = 1))
+              field = colDef(name = "Field", minWidth = 140),
+              total = colDef(name = "Total", minWidth = 70),
+              present = colDef(name = "Present", minWidth = 70),
+              pct = colDef(name = "Coverage %", format = colFormat(suffix = "%", digits = 1), minWidth = 90)
             ),
             theme = .ksl_table_theme(),
-            defaultColDef = colDef(align = "left"))
+            defaultColDef = colDef(align = "left", style = .ksl_wrap_text))
+  .ksl_make_table(tbl, caption)
 }

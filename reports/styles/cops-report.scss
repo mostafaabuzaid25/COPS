@@ -102,18 +102,20 @@ body {
 }
 
 .health-score {
-  width: 140px;
-  height: 140px;
+  width: 120px;
+  height: 120px;
   border-radius: 50%;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   border: 6px solid #2ECC71;
+  background: #181a1d;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.35);
 }
 
 .health-score-value {
-  font-size: 2.4rem;
+  font-size: 2rem;
   font-weight: 700;
 }
 
@@ -183,6 +185,53 @@ body {
   background: #1E2125;
   border-color: #3A3F44;
 }
+
+.table-caption {
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: #B0B8C0;
+  margin: 0.75rem 0 0.5rem 0;
+  padding-bottom: 0.35rem;
+  border-bottom: 1px solid #3A3F44;
+}
+
+/* Figure / caption styling */
+.figure {
+  margin: 1rem 0 1.5rem 0;
+}
+
+.figure img,
+.js-plotly-plot {
+  max-width: 100%;
+  height: auto;
+}
+
+.figure .figure-caption,
+figcaption {
+  font-size: 0.88rem;
+  color: #B0B8C0;
+  margin-top: 0.5rem;
+  padding-top: 0.25rem;
+  border-top: 1px solid #3A3F44;
+  max-width: 90%;
+}
+
+/* Reference-style semantic badges */
+.badge-keep { background: #10b981; }
+.badge-monitor { background: #3b82f6; }
+.badge-review { background: #f97316; }
+.badge-repair { background: #dc2626; }
+.badge-retire { background: #991b1b; }
+.badge-efficiency { background: #7c3aed; }
+.badge-support { background: #0f766e; }
+.badge-age { background: #92400e; }
+
+.badge-critical { background: #E74C3C; }
+.badge-high { background: #E67E22; }
+.badge-medium { background: #F1C40F; color: #121416; }
+.badge-low { background: #3498DB; }
+.badge-info { background: #7F8C8D; }
+.badge-healthy { background: #2ECC71; }
 
 /* Section headings */
 h1, h2, h3, h4, h5, h6 {
