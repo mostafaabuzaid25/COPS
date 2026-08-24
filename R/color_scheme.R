@@ -36,7 +36,7 @@ KSL_HEALTH_DEFAULTS <- c(
   OFF = "#121923",
   "SSH UNAVAILABLE" = "#9C36B5", "BMC UNAVAILABLE" = "#4DABF7",
   "GPU DRIVER ERROR" = "#F06595", "HARDWARE ALERT" = "#B91C1C",
-  STALE = "#7C8796", UNKNOWN = "#6F7D90"
+  UNKNOWN = "#6F7D90"
 )
 
 KSL_TYPE_DEFAULTS <- c(
@@ -179,7 +179,7 @@ KSL_HEALTH_SEMANTIC <- list(
   orange = character(0),
   red    = c("CRITICAL", "HARDWARE ALERT"),
   purple = c("SSH UNAVAILABLE", "GPU DRIVER ERROR"),
-  gray   = c("STALE", "UNKNOWN", "OFF")
+  gray   = c("UNKNOWN", "OFF")
 )
 
 # --- Theme HCL parameters ----------------------------------------------------

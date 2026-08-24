@@ -10,7 +10,7 @@
 #   2. Only nodes with IPMI power == "on" are SSH-validated.
 #   3. Powered-off nodes get ssh = "not_attempted_powered_off".
 #   4. Slurm is collected independently when clusters are configured.
-#   5. Each source has its own status, timestamp, stale timeout, and storage.
+#   5. Each source has its own status, timestamp, max-age timeout, and storage.
 #   6. A failure in one source never destroys data from another.
 
 library(jsonlite)
@@ -25,10 +25,10 @@ KSL_MERGED_DIR <- file.path(KSL_COLLECTION_DIR, "merged")
 KSL_RACKS_PATH <- Sys.getenv("KSL_RACKS", "/opt/ksl-hpc-ops/config/racks.csv")
 KSL_BMC_CREDS <- Sys.getenv("KSL_BMC_CREDS", "/etc/ksl-hpc/bmc_creds.json")
 
-KSL_STALE_SECONDS <- suppressWarnings(as.numeric(Sys.getenv("KSL_COLLECTION_STALE_SECONDS", "300")))
-if (is.na(KSL_STALE_SECONDS) || KSL_STALE_SECONDS < 1) KSL_STALE_SECONDS <- 300
+KSL_MAX_AGE_SECONDS <- suppressWarnings(as.numeric(Sys.getenv("KSL_COLLECTION_MAX_AGE_SECONDS", "300")))
+if (is.na(KSL_MAX_AGE_SECONDS) || KSL_MAX_AGE_SECONDS < 1) KSL_MAX_AGE_SECONDS <- 300
 
-KSL_SOURCE_STATES <- c("collected", "missing", "stale", "failed", "not_configured")
+KSL_SOURCE_STATES <- c("collected", "missing", "failed", "not_configured")
 KSL_POWER_STATES <- c("on", "off", "unknown", "bmc_unreachable")
 KSL_SSH_STATES <- c("reachable", "authentication_failed", "timeout",
                     "host_key_error", "unreachable",
@@ -38,10 +38,10 @@ ksl_source_max_age <- function(source) {
   # IPMI/SSH run on the 15-minute full sweep. Their freshness window must be
   # longer than that cadence or healthy live records appear STALE between runs.
   # Slurm runs on the fast cycle (~20s) but a 3-cluster collection takes ~30s,
-  # so the window must be at least 2x that to avoid stale between cycles.
+  # so the window must be at least 2x that to avoid gaps between cycles.
   defaults <- c(ipmi = 1200, ssh = 1200, slurm = 120)
-  fallback <- if (source %in% names(defaults)) defaults[[source]] else KSL_STALE_SECONDS
-  value <- suppressWarnings(as.numeric(Sys.getenv(paste0("KSL_", toupper(source), "_STALE_SECONDS"),
+  fallback <- if (source %in% names(defaults)) defaults[[source]] else KSL_MAX_AGE_SECONDS
+  value <- suppressWarnings(as.numeric(Sys.getenv(paste0("KSL_", toupper(source), "_MAX_AGE_SECONDS"),
                                                    as.character(fallback))))
   if (is.na(value) || value < 1) fallback else value
 }
@@ -84,14 +84,10 @@ ksl_parse_timestamp <- function(x) {
   as.POSIXct(sub("Z$", "", x), format = "%Y-%m-%dT%H:%M:%S", tz = "UTC")
 }
 
-ksl_record_state <- function(record, max_age = KSL_STALE_SECONDS) {
+ksl_record_state <- function(record, max_age = KSL_MAX_AGE_SECONDS) {
   if (is.null(record)) return("missing")
   state <- if (is.null(record$state)) "missing" else as.character(record$state)[1]
   if (identical(state, "failed")) return("failed")
-  stamp <- record$collected_at
-  if (is.null(stamp) || !nzchar(stamp)) return("stale")
-  age <- suppressWarnings(as.numeric(difftime(Sys.time(), ksl_parse_timestamp(stamp), units = "secs")))
-  if (is.na(age) || age > max_age) return("stale")
   if (state %in% c("done", "collected")) "collected" else state
 }
 
@@ -145,7 +141,7 @@ ksl_read_source_states <- function() {
   states
 }
 
-ksl_source_stale <- function(source, max_age = KSL_STALE_SECONDS) {
+ksl_source_needs_refresh <- function(source, max_age = KSL_MAX_AGE_SECONDS) {
   states <- ksl_read_source_states()
   st <- states[[source]]
   if (is.null(st) || is.null(st$state)) return(TRUE)
@@ -483,8 +479,8 @@ ksl_collect_nodes <- function(racks = NULL) {
   raw_dir <- file.path(KSL_COLLECTION_DIR, "raw")
   dir.create(raw_dir, showWarnings = FALSE, recursive = TRUE)
   # Raw files are transient per-run intermediates.
-  stale_raw <- list.files(raw_dir, pattern = "\\.json$", full.names = TRUE)
-  if (length(stale_raw) > 0) file.remove(stale_raw)
+  old_raw <- list.files(raw_dir, pattern = "\\.json$", full.names = TRUE)
+  if (length(old_raw) > 0) file.remove(old_raw)
 
   creds <- ksl_bmc_creds()
   if (!file.exists(creds$path)) {
@@ -1513,7 +1509,7 @@ ksl_try_inband_ssh <- function(target, head) {
   if (is.null(head) || !nzchar(head)) return(NULL)
   probe_b64 <- gsub("\n", "", jsonlite::base64_enc(charToRaw(KSL_SSH_PROBE)), fixed = TRUE)
   inner <- sprintf("printf '%s' '%s' | base64 -d | /bin/sh", "%s", probe_b64)
-  # Clear any stale key for the target on the head node, then SSH to it.
+  # Clear any old key for the target on the head node, then SSH to it.
   head_cmd <- sprintf(
     "ssh-keygen -R %s >/dev/null 2>&1; ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new %s %s 2>&1",
     shQuote(target), shQuote(target), shQuote(inner)
@@ -3395,21 +3391,21 @@ ksl_collect_all <- function(sources = NULL, force = FALSE) {
   # a fresh IPMI discovery pass even when the caller says "ssh-only".
   use_node_collector <- identical(Sys.getenv("KSL_NODE_COLLECTOR", "1"), "1")
   if (use_node_collector && "ipmi" %in% sources && "ssh" %in% sources) {
-    if (force || ksl_source_stale("ipmi", ksl_source_max_age("ipmi")) ||
-        ksl_source_stale("ssh", ksl_source_max_age("ssh"))) {
+    if (force || ksl_source_needs_refresh("ipmi", ksl_source_max_age("ipmi")) ||
+        ksl_source_needs_refresh("ssh", ksl_source_max_age("ssh"))) {
       ksl_collect_nodes(racks)
     }
   } else {
     need_ipmi <- "ipmi" %in% sources || "ssh" %in% sources
     if (need_ipmi) {
-      if (force || ksl_source_stale("ipmi", ksl_source_max_age("ipmi"))) {
+      if (force || ksl_source_needs_refresh("ipmi", ksl_source_max_age("ipmi"))) {
         ksl_collect_ipmi(racks)
       }
     }
 
     # SSH only for powered-on nodes.
     if ("ssh" %in% sources) {
-      if (force || ksl_source_stale("ssh", ksl_source_max_age("ssh"))) {
+      if (force || ksl_source_needs_refresh("ssh", ksl_source_max_age("ssh"))) {
         ksl_collect_ssh(racks)
       }
     }
@@ -3417,7 +3413,7 @@ ksl_collect_all <- function(sources = NULL, force = FALSE) {
 
   # Slurm, independent.
   if ("slurm" %in% sources) {
-    if (force || ksl_source_stale("slurm", ksl_source_max_age("slurm"))) {
+    if (force || ksl_source_needs_refresh("slurm", ksl_source_max_age("slurm"))) {
       ksl_collect_slurm(clusters)
     }
   }

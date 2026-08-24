@@ -43,7 +43,8 @@ ksl_load_clusters <- function() {
       creds_file = "/etc/ksl-hpc/bmc_creds.json",
       interface = "lanplus",
       timeout_s = 10,
-      max_workers = 24
+      max_workers = 24,
+      collection_cycle_min = 10
     ),
     ssh = list(max_workers = 32),
     bmc_map_file = "/opt/ksl-hpc-ops/config/bmc_map.txt",
@@ -62,6 +63,8 @@ ksl_load_clusters <- function() {
     if (is.null(json$ipmi)) json$ipmi <- defaults$ipmi
     if (is.null(json$ipmi$execution))
       json$ipmi$execution <- defaults$ipmi$execution
+    if (is.null(json$ipmi$collection_cycle_min))
+      json$ipmi$collection_cycle_min <- defaults$ipmi$collection_cycle_min
     if (is.null(json$colors)) json$colors <- defaults$colors
     if (is.null(json$colors$slurm)) json$colors$slurm <- defaults$colors$slurm
     if (is.null(json$colors$health)) json$colors$health <- defaults$colors$health

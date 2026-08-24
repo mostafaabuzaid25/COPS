@@ -360,7 +360,7 @@ check_connectivity <- function() {
     mtime <- get_mtime(all_json)
     age <- as.numeric(difftime(Sys.time(), mtime, units = "hours"))
     if (is.na(age) || age > 24) {
-      warn("merged snapshot is stale (>24h): ", all_json)
+      warn("merged snapshot is out of date (>24h): ", all_json)
     } else {
       d <- jsonlite::fromJSON(all_json, simplifyDataFrame = FALSE)
       if (!is.null(d$nodes)) {

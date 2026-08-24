@@ -608,7 +608,7 @@ server <- function(input, output, session) {
       span(class = "ksl-refresh-badge", sprintf("%ds", age))
     } else {
       mins <- floor(age / 60)
-      span(class = "ksl-stale-badge", sprintf("STALE %dm", mins))
+      span(class = "ksl-refresh-badge", sprintf("%dm ago", mins))
     }
   })
 
@@ -873,7 +873,7 @@ server <- function(input, output, session) {
 
   output$mode_buttons <- renderUI({
     active <- rack_mode()
-    # Reset stale/removed modes (e.g. old "cluster" mode) to the default
+    # Reset removed/legacy modes (e.g. old "cluster" mode) to the default
     if (!(active %in% names(RACK_MODE_LABELS))) {
       rack_mode("slurm")
       active <- "slurm"
@@ -1423,7 +1423,7 @@ server <- function(input, output, session) {
     }
   }, ignoreNULL = TRUE)
 
-  # Kill stale telemetry children when the session ends.
+  # Kill leftover telemetry children when the session ends.
   session$onSessionEnded(function() {
     proc <- tryCatch(topo_proc(), error = function(e) NULL)
     if (!is.null(proc)) {
@@ -5415,6 +5415,9 @@ server <- function(input, output, session) {
                      value = ipmi$timeout_s, min = 1, width = "120px"),
         numericInput("cfg_ipmi_workers", "Parallel workers",
                      value = ipmi$max_workers, min = 1, max = 100, width = "120px"),
+        numericInput("cfg_ipmi_cycle_min", "Collection cycle (minutes)",
+                     value = if (!is.null(ipmi$collection_cycle_min)) ipmi$collection_cycle_min else 10,
+                     min = 1, width = "120px"),
         actionButton("cfg_ipmi_test", "Test Connection",
                      class = "btn btn-info"),
         uiOutput("cfg_ipmi_test_result")
@@ -5441,6 +5444,7 @@ server <- function(input, output, session) {
     cfg$ipmi$interface <- trimws(input$cfg_ipmi_interface)
     cfg$ipmi$timeout_s <- as.integer(input$cfg_ipmi_timeout)
     cfg$ipmi$max_workers <- as.integer(input$cfg_ipmi_workers)
+    cfg$ipmi$collection_cycle_min <- as.integer(input$cfg_ipmi_cycle_min)
     creds_file <- cfg$ipmi$creds_file
     if (!nzchar(creds_file)) creds_file <- "/etc/ksl-hpc/bmc_creds.json"
     saved <- tryCatch(jsonlite::fromJSON(creds_file, simplifyVector = FALSE),
@@ -5514,6 +5518,13 @@ server <- function(input, output, session) {
                     actor = "user", session_id = session_id)
     }
     ksl_save_clusters(cfg)
+    cycle_file <- "/etc/ksl-hpc-ops/collection/cycle_min"
+    cycle_dir <- dirname(cycle_file)
+    if (!dir.exists(cycle_dir)) dir.create(cycle_dir, recursive = TRUE, mode = "0700")
+    cycle_min <- as.integer(input$cfg_ipmi_cycle_min)
+    if (length(cycle_min) == 0L || is.na(cycle_min) || cycle_min < 1L) cycle_min <- 10L
+    writeLines(as.character(cycle_min), cycle_file)
+    Sys.chmod(cycle_file, mode = "0644")
     removeModal()
     config_reload(config_reload() + 1)
     showNotification("IPMI settings saved", type = "message", duration = 3)
@@ -5682,13 +5693,11 @@ ksl_metric_text <- function(m, digits = 1) {
   if (is.null(m) || length(m) == 0) return("\u2014")
   if (!is.list(m)) return(ksl_or_dash(ksl_fmt_num(m[1], NULL, digits)))
   status <- if (length(m$status) == 0) "unknown" else as.character(m$status)[1]
-  if (status %in% c("ok", "stale") && length(m$value) > 0 &&
+  if (status %in% c("ok") && length(m$value) > 0 &&
       is.numeric(m$value) && !is.na(m$value[1])) {
     # Include the unit in the text so tables are self-describing.
     unit <- if (length(m$unit) > 0) as.character(m$unit)[1] else NULL
-    txt <- ksl_fmt_num(m$value[1], unit, digits)
-    if (identical(status, "stale")) return(paste0(txt, " (stale)"))
-    return(txt)
+    return(ksl_fmt_num(m$value[1], unit, digits))
   }
   switch(status, "unsupported" = "n/a", "not_collected" = "\u2014",
          toupper(gsub("_", " ", status)))
