@@ -317,3 +317,55 @@
 
 /* Make legacy .ksl-na text inside the new design system match the new muted tone */
 .ksl-ds-card .ksl-na { color: var(--ksl-ds-text-mute); font-style: italic; }
+
+/* ==========================================================================
+   Spinner
+   ========================================================================== */
+.ksl-ds-spinner {
+  width: 18px; height: 18px;
+  border: 2px solid var(--ksl-ds-border-3);
+  border-top-color: var(--ksl-ds-accent);
+  border-radius: 50%;
+  display: inline-block;
+  animation: ksl-ds-spin 0.8s linear infinite;
+  flex-shrink: 0;
+}
+.ksl-ds-spinner.good  { border-top-color: var(--ksl-ds-good); }
+.ksl-ds-spinner.warn  { border-top-color: var(--ksl-ds-warn); }
+.ksl-ds-spinner.bad   { border-top-color: var(--ksl-ds-bad); }
+.ksl-ds-spinner.info  { border-top-color: var(--ksl-ds-info); }
+.ksl-ds-spinner.off   { border-top-color: var(--ksl-ds-off); }
+
+@keyframes ksl-ds-spin { to { transform: rotate(360deg); } }
+
+/* ==========================================================================
+   Outlined icon buttons for rack/toolbar view
+   ========================================================================== */
+.ksl-ds-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  gap: var(--ksl-ds-space-2);
+  padding: var(--ksl-ds-space-2) var(--ksl-ds-space-3);
+  border: 1px solid var(--ksl-ds-border-2); border-radius: var(--ksl-ds-radius-md);
+  background: var(--ksl-ds-surface-2); color: var(--ksl-ds-text-dim);
+  font-size: 12px; font-weight: 600; line-height: 1.2;
+  cursor: pointer; transition: all 0.1s ease;
+}
+.ksl-ds-btn:hover { background: var(--ksl-ds-surface-hover); color: var(--ksl-ds-text); }
+.ksl-ds-btn i, .ksl-ds-btn .fa { font-size: 12px; }
+
+.ksl-ds-btn-outline { background: transparent; border-color: var(--ksl-ds-border-2); color: var(--ksl-ds-text-dim); }
+.ksl-ds-btn-outline:hover { background: var(--ksl-ds-surface-2); color: var(--ksl-ds-text); }
+
+.ksl-ds-btn-outline-danger { background: transparent; border-color: var(--ksl-ds-bad); color: var(--ksl-ds-bad); }
+.ksl-ds-btn-outline-danger:hover { background: rgba(229,77,77,0.12); color: var(--ksl-ds-bad); }
+
+.ksl-ds-btn-icon { padding: var(--ksl-ds-space-2); min-width: 32px; }
+
+.ksl-ds-toolbar {
+  display: flex; flex-wrap: wrap; align-items: center;
+  gap: var(--ksl-ds-space-3);
+  padding: var(--ksl-ds-space-4);
+  background: var(--ksl-ds-surface); border-bottom: 1px solid var(--ksl-ds-border);
+}
+.ksl-ds-toolbar-group { display: flex; align-items: center; gap: var(--ksl-ds-space-2); }
+.ksl-ds-toolbar-spacer { flex: 1; }
