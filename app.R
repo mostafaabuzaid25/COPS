@@ -1381,6 +1381,7 @@ server <- function(input, output, session) {
   sel_loading <- reactiveVal(FALSE)
   sel_job <- reactiveVal(NULL)
   sel_clear_job <- reactiveVal(NULL)
+  node_refresh_job <- reactiveVal(NULL)
 
   # Track the active node drawer tab so it survives data refreshes.
   # Without this, every cache poll re-renders the tabsetPanel and resets
@@ -1684,6 +1685,38 @@ server <- function(input, output, session) {
     sel_clear_job(NULL)
     sel_loading(FALSE)
     sel_data(ksl_sel_async_parse(check))
+    unlink(c(job$out, job$err, job$pidfile))
+  })
+
+  # --- per-node refresh ------------------------------------------------------
+
+  observeEvent(input$node_refresh, {
+    node <- current_node()
+    if (is.null(node) || !is.null(node_refresh_job())) return()
+    job <- ksl_refresh_node_async_start(node, timeout = 360)
+    if (is.null(job)) {
+      showNotification("Could not start node refresh", type = "error", duration = 5)
+      return()
+    }
+    node_refresh_job(job)
+    showNotification(sprintf("Refresh started for %s", node), type = "message", duration = 3)
+  })
+
+  observe({
+    invalidateLater(1000, session)
+    job <- node_refresh_job()
+    if (is.null(job)) return()
+    check <- ksl_refresh_node_async_check(job)
+    if (isTRUE(check$running)) return()
+    node_refresh_job(NULL)
+    if (isTRUE(check$timeout)) {
+      showNotification(sprintf("Refresh timed out for %s", job$node), type = "error", duration = 5)
+    } else if (isTRUE(check$done)) {
+      data <- view_data()
+      nd <- if (!is.null(data) && !is.null(data$nodes[[job$node]])) data$nodes[[job$node]] else NULL
+      if (!is.null(nd)) node_data(nd)
+      showNotification(sprintf("%s refreshed", job$node), type = "message", duration = 3)
+    }
     unlink(c(job$out, job$err, job$pidfile))
   })
 
