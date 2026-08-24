@@ -162,26 +162,42 @@ def collect_ipmi_details(bmc_ip, prof):
     return details
 
 
-def run_ssh_probe(target, head=""):
-    # Clean old local key first (reimaged nodes).
+def run_ssh_probe(target, head="", original=""):
+    # Clean old local keys first (reimaged nodes).
+    for t in [target, original]:
+        if t and t != target:
+            subprocess.run(["ssh-keygen", "-R", t], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     subprocess.run(["ssh-keygen", "-R", target], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     probe = base64.b64decode(KSL_SSH_PROBE_B64) if KSL_SSH_PROBE_B64 else None
     if not probe:
-        return 255, "", "KSL_SSH_PROBE_B64 not set", False
-    direct = [
-        "ssh",
-        "-T",
-        "-o", "BatchMode=yes",
-        "-o", "ConnectTimeout=10",
-        "-o", "StrictHostKeyChecking=accept-new",
-        "-o", "LogLevel=QUIET",
-        target,
-        "/bin/sh",
-    ]
-    rc, out, err = run(direct, timeout=SSH_TIMEOUT, stdin=probe)
-    if (rc == 0 and re.search(r"\S", out)) or not head:
-        return rc, out, err, False
-    # In-band fallback through Slurm head node (only if direct failed).
+        return 255, "", "KSL_SSH_PROBE_B64 not set", False, target
+
+    def _direct(host):
+        return [
+            "ssh",
+            "-T",
+            "-o", "BatchMode=yes",
+            "-o", "ConnectTimeout=10",
+            "-o", "StrictHostKeyChecking=accept-new",
+            "-o", "LogLevel=QUIET",
+            host,
+            "/bin/sh",
+        ]
+
+    # 1. Try the primary SSH target (usually high-bandwidth / high_bw name).
+    rc, out, err = run(_direct(target), timeout=SSH_TIMEOUT, stdin=probe)
+    used = target
+    if rc == 0 and re.search(r"\S", out):
+        return rc, out, err, False, used
+
+    # 2. Fall back to the original/legacy node name if different from target.
+    if original and original != target:
+        rc, out, err = run(_direct(original), timeout=SSH_TIMEOUT, stdin=probe)
+        used = original
+        if rc == 0 and re.search(r"\S", out):
+            return rc, out, err, False, used
+
+    # 3. In-band fallback through Slurm head node (only if direct attempts failed).
     if head:
         inband = [
             "ssh",
@@ -201,8 +217,8 @@ def run_ssh_probe(target, head=""):
             "/bin/sh",
         ]
         rc, out, err = run(inband, timeout=SSH_TIMEOUT * 2, stdin=probe)
-        return rc, out, err, True
-    return rc, out, err, False
+        return rc, out, err, True, target
+    return rc, out, err, False, used
 
 
 def main():
@@ -269,9 +285,11 @@ def main():
             rec["ipmi"]["%s_stderr_b64" % key] = b64(val["stderr"])
 
     if power != "off":
-        ssh_rc, ssh_out, ssh_err, fallback = run_ssh_probe(ssh_target, ssh_head if ssh_head else "")
+        ssh_rc, ssh_out, ssh_err, fallback, used_target = run_ssh_probe(
+            ssh_target, ssh_head if ssh_head else "", host)
         rec["ssh"]["skipped"] = False
         rec["ssh"]["status"] = ssh_rc
+        rec["ssh"]["target"] = used_target
         rec["ssh"]["stdout_b64"] = b64(ssh_out)
         rec["ssh"]["stderr_b64"] = b64(ssh_err)
         rec["ssh"]["fallback"] = fallback
