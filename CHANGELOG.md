@@ -10,6 +10,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Production hardening and operations audit (2026-08-24)
+
+- Added `bin/cops-sanity-check` for repository, configuration, security, services,
+  and connectivity validation.
+- Added `R/recommendations.R` as a centralized, evidence-backed recommendation engine.
+- Added `R/report.R` and `R/report_ui.R` for a cached-only Data Center Report export
+  with executive summary, inventory, CPU, memory, GPU, storage, network, BMC, Slurm,
+  SEL, and recommendations.
+- Added `R/sel_library.R` for offline SEL interpretation.
+- Added `bin/cops-sel-archive` and wired it into `bin/ksl-sel-live` so SEL events are
+  archived to `/var/lib/cops/sel-archive/<hostname>/<timestamp>/` before any clear.
+- Added `R/docs_ui.R` and a **Config > Documentation** tab for local, offline docs.
+- Added `docs/user-guide.md` role-based operator/administrator/developer guide.
+- Added `deploy/systemd/ksl-hpc-ops-shiny-dev.service` for an isolated development
+  instance on `127.0.0.1:3839`.
+- Created `development` and `production` Git branches.
+
 ### Network Topology tab (2026-08-24)
 
 - Added a new main **Network Topology** tab to `app.R`.
