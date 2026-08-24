@@ -1522,9 +1522,11 @@ server <- function(input, output, session) {
       return()
     }
     if (proc$is_alive()) return()
-    out <- paste(proc$read_all_output_lines(), collapse = "\n")
-    proc$kill()
-    if (proc$get_exit_status() == 0L && nzchar(out)) {
+    out <- tryCatch(paste(proc$read_all_output_lines(), collapse = "\n"),
+                    error = function(e) "")
+    tryCatch(proc$kill(), error = function(e) NULL)
+    exit <- tryCatch(proc$get_exit_status(), error = function(e) NA_integer_)
+    if (identical(exit, 0L) && nzchar(out)) {
       current <- topo_telemetry()
       telem <- ksl_telemetry_parse(out, nd, current)
       topo_telemetry(telem)

@@ -60,9 +60,9 @@ ksl_discover_mail <- function() {
     res$status == 0
   }, error = function(e) FALSE)
   version <- ""
-  if (ksl_command_exists("postfix")) {
+  if (ksl_command_exists("postconf")) {
     version <- tryCatch({
-      res <- processx::run("postfix", c("-d", "mail_version"), error_on_status = FALSE, timeout = 5)
+      res <- processx::run("postconf", c("-d", "mail_version"), error_on_status = FALSE, timeout = 5)
       if (res$status == 0) trimws(res$stdout) else ""
     }, error = function(e) "")
   }
