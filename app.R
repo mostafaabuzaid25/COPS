@@ -68,6 +68,10 @@ COPS_VERSION <- tryCatch({
   if (nzchar(v)) v else "1.0.0"
 }, error = function(e) "1.0.0")
 
+source("R/recommendations.R")
+source("R/report.R")
+source("R/report_ui.R")
+
 # --- UI ---------------------------------------------------------------------
 
 ui <- fluidPage(
@@ -117,6 +121,7 @@ ksl_main_app_ui <- function() {
       ),
       div(class = "ksl-appbar-meta",
         uiOutput("cache_badge", inline = TRUE),
+        ksl_report_button(),
         actionButton("refresh", "Refresh (Slurm)", class = "btn btn-sm"),
         actionButton("refresh_full", "Full Refresh", class = "btn btn-sm"),
         actionButton("logout_btn", "Logout", class = "btn btn-sm")
@@ -5639,6 +5644,14 @@ server <- function(input, output, session) {
       footer = modalButton("Close")
     ))
   })
+
+  # --- Data Center Report export -------------------------------------------
+  output$export_report_btn <- downloadHandler(
+    filename = function() sprintf("cops-data-center-report-%s.html", format(Sys.time(), "%Y%m%d_%H%M%S")),
+    content = function(file) {
+      ksl_report_download(view_data(), file)
+    }
+  )
 
 }
 
