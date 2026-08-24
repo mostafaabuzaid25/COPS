@@ -31,8 +31,11 @@ default:
       - auth:sessions:revoke
     cops-admin:
       - "*"
+<<<<<<< HEAD
     root:
       - "*"
+=======
+>>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
     pioneer-users:
       - cluster:pioneer:view
     pioneer-operators:

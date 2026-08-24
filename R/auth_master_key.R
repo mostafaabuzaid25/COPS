@@ -33,11 +33,17 @@ ksl_load_master_key <- function(allow_test_gen = FALSE) {
     stop(sprintf("Master key has insecure permissions: %s", path))
   }
 
+<<<<<<< HEAD
   txt <- trimws(readLines(path, warn = FALSE))
   if (length(txt) == 0 || !nzchar(txt[1])) stop(sprintf("Master key file is empty: %s", path))
   tryCatch(sodium::hex2bin(txt[1]), error = function(e) {
     stop(sprintf("Master key is not valid hex: %s", path))
   })
+=======
+  raw <- readBin(path, "raw", n = 64)
+  if (length(raw) < 32) stop(sprintf("Master key too short: %s", path))
+  raw[1:32]
+>>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
 }
 
 #' Load master key from env var or file.
@@ -52,6 +58,7 @@ ksl_master_key <- function(allow_test_gen = FALSE) {
 #' Encrypt a plaintext secret (character or raw) into a hex ciphertext.
 ksl_encrypt_secret <- function(plaintext, key = ksl_master_key()) {
   if (is.character(plaintext)) plaintext <- charToRaw(plaintext)
+<<<<<<< HEAD
   nonce <- sodium::random(24)
   cipher <- sodium::data_encrypt(plaintext, key, nonce = nonce)
   c(nonce, cipher)
@@ -63,4 +70,12 @@ ksl_decrypt_secret <- function(ciphertext, key = ksl_master_key()) {
   nonce <- ciphertext[1:24]
   cipher <- ciphertext[-(1:24)]
   sodium::data_decrypt(cipher, key, nonce = nonce)
+=======
+  sodium::data_encrypt(plaintext, key, nonce = sodium::random(24))
+}
+
+#' Decrypt a ciphertext (raw) back to plaintext raw.
+ksl_decrypt_secret <- function(ciphertext, key = ksl_master_key()) {
+  sodium::data_decrypt(ciphertext, key)
+>>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
 }

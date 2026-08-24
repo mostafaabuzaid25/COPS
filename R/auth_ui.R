@@ -20,7 +20,11 @@ ksl_login_ui <- function() {
       div(class = "ksl-login-boot-title", "COPS"),
       div(class = "ksl-login-boot-sub", "Cluster Operations Platform & Services"),
       div(id = "ksl_login_boot_status", class = "ksl-login-boot-status",
+<<<<<<< HEAD
           "Preparing secure login \u00b7 10s"),
+=======
+          "Loading secure authentication..."),
+>>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
       div(class = "ksl-login-boot-progress",
           div(id = "ksl_login_boot_bar", class = "ksl-login-boot-progress-bar"))
     ),
@@ -32,7 +36,11 @@ ksl_login_ui <- function() {
         textInput("ksl_login_username", "Username", placeholder = "Linux username"),
         textInput("ksl_login_totp", "Authenticator Code", placeholder = "6-digit code"),
         actionButton("ksl_login_btn", "Sign In", class = "btn btn-primary btn-block"),
+<<<<<<< HEAD
         div(style = "display:none;", textInput("ksl_session_token", "", value = "")),
+=======
+        hidden(textInput("ksl_session_token", "", value = "")),
+>>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
         uiOutput("ksl_login_error"),
         br(),
         actionLink("ksl_enroll_start", "First time? Set up authenticator"),
@@ -58,6 +66,7 @@ ksl_login_ui <- function() {
           $('#ksl_session_token').val(t).trigger('input');
         }
       })();
+<<<<<<< HEAD
     ")),
     # 10-second branded pre-login boot screen
     tags$script(HTML(r"---(
@@ -99,11 +108,15 @@ ksl_login_ui <- function() {
         }, 1000);
       })();
     )---"))
+=======
+    "))
+>>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
   )
 }
 
 #' Enrollment request UI (step 1: username, email confirmation).
 ksl_enroll_ui <- function() {
+<<<<<<< HEAD
   div(class = "ksl-login-overlay",
     div(class = "ksl-login-card",
       div(class = "ksl-login-title", "Set up authenticator"),
@@ -114,11 +127,22 @@ ksl_enroll_ui <- function() {
       br(),
       actionLink("ksl_back_to_login", "Back to sign in")
     )
+=======
+  div(class = "ksl-login-card",
+    div(class = "ksl-login-title", "Set up authenticator"),
+    div(class = "ksl-login-sub", "Request an enrollment code sent to your Case email."),
+    textInput("ksl_enroll_username", "Username", placeholder = "Linux username"),
+    actionButton("ksl_enroll_request", "Send Code", class = "btn btn-primary btn-block"),
+    uiOutput("ksl_enroll_status"),
+    br(),
+    actionLink("ksl_back_to_login", "Back to sign in")
+>>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
   )
 }
 
 #' Enrollment verify + QR UI (step 2: code, secret, QR).
 ksl_enroll_setup_ui <- function(secret = "", qr_svg = "") {
+<<<<<<< HEAD
   div(class = "ksl-login-overlay",
     div(class = "ksl-login-card",
       div(class = "ksl-login-title", "Scan QR code"),
@@ -132,11 +156,25 @@ ksl_enroll_setup_ui <- function(secret = "", qr_svg = "") {
       br(),
       actionLink("ksl_back_to_login2", "Back to sign in")
     )
+=======
+  div(class = "ksl-login-card",
+    div(class = "ksl-login-title", "Scan QR code"),
+    p("Open your authenticator app and scan this code."),
+    HTML(qr_svg),
+    p("Or enter this secret manually: ", strong(secret)),
+    textInput("ksl_enroll_token", "Enrollment Code", placeholder = "From your email"),
+    textInput("ksl_enroll_verify", "Authenticator Code", placeholder = "6-digit code"),
+    actionButton("ksl_enroll_confirm", "Complete Setup", class = "btn btn-primary btn-block"),
+    uiOutput("ksl_enroll_setup_status"),
+    br(),
+    actionLink("ksl_back_to_login2", "Back to sign in")
+>>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
   )
 }
 
 #' Reset flow UI.
 ksl_reset_ui <- function() {
+<<<<<<< HEAD
   div(class = "ksl-login-overlay",
     div(class = "ksl-login-card",
       div(class = "ksl-login-title", "Reset authenticator"),
@@ -147,11 +185,22 @@ ksl_reset_ui <- function() {
       br(),
       actionLink("ksl_back_to_login3", "Back to sign in")
     )
+=======
+  div(class = "ksl-login-card",
+    div(class = "ksl-login-title", "Reset authenticator"),
+    div(class = "ksl-login-sub", "Request a reset code sent to your Case email."),
+    textInput("ksl_reset_username", "Username", placeholder = "Linux username"),
+    actionButton("ksl_reset_request", "Send Reset Code", class = "btn btn-primary btn-block"),
+    uiOutput("ksl_reset_status"),
+    br(),
+    actionLink("ksl_back_to_login3", "Back to sign in")
+>>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
   )
 }
 
 #' Reset setup UI.
 ksl_reset_setup_ui <- function(secret = "", qr_svg = "") {
+<<<<<<< HEAD
   div(class = "ksl-login-overlay",
     div(class = "ksl-login-card",
       div(class = "ksl-login-title", "Set up new authenticator"),
@@ -165,6 +214,19 @@ ksl_reset_setup_ui <- function(secret = "", qr_svg = "") {
       br(),
       actionLink("ksl_back_to_login4", "Back to sign in")
     )
+=======
+  div(class = "ksl-login-card",
+    div(class = "ksl-login-title", "Set up new authenticator"),
+    p("Scan this QR with your new authenticator app."),
+    HTML(qr_svg),
+    p("Or enter this secret manually: ", strong(secret)),
+    textInput("ksl_reset_token", "Reset Code", placeholder = "From your email"),
+    textInput("ksl_reset_verify", "New Authenticator Code", placeholder = "6-digit code"),
+    actionButton("ksl_reset_confirm", "Complete Reset", class = "btn btn-primary btn-block"),
+    uiOutput("ksl_reset_setup_status"),
+    br(),
+    actionLink("ksl_back_to_login4", "Back to sign in")
+>>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
   )
 }
 

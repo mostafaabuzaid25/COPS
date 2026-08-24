@@ -97,6 +97,7 @@ normalized snapshot.
 | Feature | Description |
 |---|---|
 | **Rack View** | 42U physical rack layout with clickable nodes, cluster color badges, power/Slurm state indicators |
+| **Network Topology** | Real OS-discovered network topology with subnet dashboards, `visNetwork` graph, interface health, and data-driven infographic |
 | **Node Viewer** | Tabbed drawer: Overview, Slurm, Jobs, Sensors, SEL, BIOS/Hardware, Maintenance, GPU |
 | **GPU Monitoring** | Per-GPU card diagrams, progress bars, dynamic badges, aggregate metrics |
 | **IPMI Collection** | Power state, SDR sensors, SEL events, FRU inventory, MC info via `ipmitool` |

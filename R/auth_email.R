@@ -55,7 +55,11 @@ ksl_send_email_sendmail <- function(to, from, subject, body, sendmail_path) {
   on.exit(unlink(tmp), add = TRUE)
   writeLines(msg, tmp, useBytes = TRUE)
 
+<<<<<<< HEAD
   res <- ksl_safe_process_run(sendmail_path, c("-f", from, "-t", "-i"), stdin = paste(readLines(tmp, warn = FALSE), collapse = "\n"), timeout = 30)
+=======
+  res <- ksl_safe_process_run(sendmail_path, c("-t", "-i"), stdin = paste(readLines(tmp, warn = FALSE), collapse = "\n"), timeout = 30)
+>>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
   ok <- res$status == 0
   ksl_auth_audit_log(if(ok) "MAIL_TEST_SUCCESS" else "MAIL_TEST_FAILURE",
                      target_user = to, result = if(ok) "success" else res$stderr)
