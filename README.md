@@ -43,6 +43,7 @@ hpcmgmt1:127.0.0.1:3838  (COPS Shiny)
 ## Table of Contents
 
 - [Overview](#overview)
+- [User Guide](docs/user-guide.md)
 - [Key Features](#key-features)
 - [Architecture](#architecture)
 - [Data Flow](#data-flow)
@@ -90,6 +91,13 @@ The frontend is built with **R/Shiny** and renders only from cached snapshots â€
 it never executes infrastructure commands during rendering. Three independent
 collectors (IPMI, SSH, Slurm) gather data in parallel and merge into a
 normalized snapshot.
+
+## User Guide
+
+A role-based guide for operators, administrators, and developers is available at
+[`docs/user-guide.md`](docs/user-guide.md). It covers login and TOTP workflows,
+rack navigation, node drawer tabs, report generation, configuration, collection,
+authentication, and development procedures.
 
 ## Key Features
 
