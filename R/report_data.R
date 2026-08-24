@@ -42,6 +42,17 @@ ksl_rd_sensor_status <- function(sensor) {
   as.character(sensor$status[1L])
 }
 
+# max/mean that return NA when no non-missing values
+ksl_safe_max <- function(x) {
+  x <- x[!is.na(x) & is.finite(x)]
+  if (length(x) == 0L) NA_real_ else max(x)
+}
+
+ksl_safe_mean <- function(x) {
+  x <- x[!is.na(x) & is.finite(x)]
+  if (length(x) == 0L) NA_real_ else mean(x)
+}
+
 # Flatten one node -----------------------------------------------------------
 ksl_flatten_node <- function(nm, node) {
   # Power
@@ -184,8 +195,8 @@ ksl_report_prepare <- function(data, version = "1.0.0", generated_at = NULL) {
     rec_high = sum(rec_high, na.rm = TRUE),
     rec_medium = sum(rec_medium, na.rm = TRUE),
     rec_low = sum(rec_low, na.rm = TRUE),
-    avg_power = mean(power_w, na.rm = TRUE),
-    max_cpu_temp = max(cpu_temp_c, na.rm = TRUE),
+    avg_power = ksl_safe_mean(power_w),
+    max_cpu_temp = ksl_safe_max(cpu_temp_c),
     nodes = paste(hostname, collapse = ", ")
   ), by = rack]
   rack_dt[, `:=`(
