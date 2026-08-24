@@ -57,6 +57,7 @@ source("R/telemetry.R")
 source("R/network.R")
 source("R/network_ui.R")
 source("R/docs_ui.R")
+source("R/sel_library.R")
 
 # Polling cadence: Slurm data refreshes every 15s (near-live), IPMI every 180s.
 # The Shiny UI polls the cache file every 2s for instant updates.
