@@ -551,23 +551,89 @@ OOB node instead of in-band for all collection.
 
 ---
 
+## 14. Production audit status — 2026-08-24
+
+### Current baseline
+
+- Repository: `/opt/ksl-hpc-ops`
+- Remote: `https://github.com/mostafaabuzaid25/ksl-hpc-ops.git`
+- Branches created: `development`, `production`
+- Starting commit: `6bd8a37` (Replace visNetwork graph with infographic in Topology tab)
+- Final commit: `ef6dd21` (Update CHANGELOG and harden auth DB permissions)
+
+### Delivered in this pass
+
+- `bin/cops-sanity-check` — PASS/WARN/FAIL runtime validator.
+- `R/recommendations.R` — evidence-backed recommendation engine.
+- `R/report.R`, `R/report_ui.R` — Data Center Report HTML export.
+- `R/sel_library.R`, `bin/cops-sel-archive`, updated `bin/ksl-sel-live` —
+  SEL interpretation and safe archive-before-clear.
+- `R/docs_ui.R` — Config > Documentation tab.
+- `docs/user-guide.md` — operator/administrator/developer guide.
+- `deploy/systemd/ksl-hpc-ops-shiny-dev.service` — isolated dev on `127.0.0.1:3839`.
+- `CHANGELOG.md`, `README.md`, `AGENTS.md` updated.
+- `/var/lib/cops-auth/auth.sqlite` tightened to `0600`.
+- `/var/lib/cops/sel-archive` created.
+
+### `bin/cops-sanity-check` results
+
+| Metric | Value |
+|--------|-------|
+| PASS   | 55 |
+| WARN   | 3 |
+| FAIL   | 1 |
+| SKIP   | 0 |
+| OVERALL | FAIL (data condition) |
+
+WARN items:
+- `github` and `gitlab` named Git remotes are not configured.
+- Duplicate OS IPs: `129.22.100.180`, `169.254.1.2` (observed in the merged snapshot).
+
+FAIL item:
+- Duplicate BMC IPs in `config/bmc_map.txt`: `192.168.180.208`, `192.168.183.18`.
+  These are live config data and require operator review before editing.
+
+### Runtime services
+
+| Service | Status | Port |
+|---------|--------|------|
+| `ksl-hpc-ops-shiny`       | active | 127.0.0.1:3838 |
+| `ksl-hpc-ops-shiny-dev`   | active | 127.0.0.1:3839 |
+| `ksl-hpc-ops-refresh`     | active | — |
+| `ksl-hpc-ops-tunnel`      | active | — |
+| `ksl-hpc-ops-websockify`  | active | 127.0.0.1:6080 |
+
+### Outstanding work
+
+- Push `development` and `production` branches to GitHub/GitLab (requires a
+  configured SSH deploy key or token — the local `id_ed25519` is not
+  authorized for `git@github.com`).
+- GitLab CE preflight and installation on `kslpower` (preflight command
+  succeeded; install not started to avoid port conflicts with COPS until
+  explicit configuration is set).
+- Deep test campaign on `comp349` for report export, SEL workflow, and
+  development/prod isolation.
+- Resolve duplicate BMC IPs in `config/bmc_map.txt`.
+
+### Contacts / topology
+
+- Management node: `hpcmgmt1`
+- Frontend host: `kslpower.utech.case.edu:3838`
+- Reverse tunnel: `kslpower:3837` -> `hpcmgmt1:3838`
+- Websockify: `kslpower:6080` -> `hpcmgmt1:6080`
+
 ## 14. Quick Start for the Next Agent
 
 1. Read this document and `/opt/ksl-hpc-ops/AGENTS.md`.
-2. Reproduce the node-click crash:
-   - Start a browser preview: `browser_preview` on `http://localhost:3838/`.
-   - Click a node in the rack view.
-   - Check `journalctl -u ksl-shiny.service --no-pager -n 50` for errors.
-3. Fix the crash (Bug 1).
-4. Run verification:
+2. Run verification:
    ```bash
-   cd /opt/ksl-hpc-api && python3 -m unittest discover -s tests -q
    cd /opt/ksl-hpc-ops && for f in R/*.R app.R; do Rscript -e "invisible(parse('$f'))"; done
+   ./bin/cops-sanity-check
    ```
-5. Restart Shiny: `systemctl restart ksl-shiny.service`.
-6. Do NOT commit unless the user asks. Do NOT deploy to hpcmaster1 without
+3. Restart production if needed:
+   ```bash
+   systemctl restart ksl-hpc-ops-shiny ksl-hpc-ops-websockify
+   systemctl is-active ksl-hpc-ops-shiny ksl-hpc-ops-websockify ksl-hpc-ops-refresh
+   ```
+4. Do NOT commit unless the user asks. Do NOT deploy to `hpcmaster1` without
    approval.
-7. Cluster colors can be changed via Config > Edit Cluster (color picker).
-   They are saved in `clusters.json` and applied as rack slot background
-   shades. Node type colors are hardcoded in `KSL_TYPE_COLOURS` in
-   `R/rack_ui.R` and applied as the left border bar.
