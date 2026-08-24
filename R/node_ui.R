@@ -1408,6 +1408,8 @@ ksl_node_header <- function(node) {
                ksl_status_kind(node$ssh$status)),
       if (length(node$slurm$active_jobs) > 0 && !is.null(node$slurm$active_jobs))
         ksl_pill(sprintf("%s JOBS", node$slurm$active_jobs[1]), "neutral") else NULL,
+      actionButton("node_refresh", "REFRESH NODE", icon = icon("sync"),
+                   class = "btn btn-xs btn-primary"),
       actionButton("edit_ru", "Edit layout", icon = icon("edit"),
                    class = "btn btn-xs btn-default"),
       if (!is.null(loc_info$rack))

@@ -1,0 +1,43 @@
+#!/usr/bin/env Rscript
+# ksl-refresh-node — refresh one node and re-merge the snapshot.
+#
+# Usage: ksl-refresh-node <hostname>
+#
+# Runs bin/ksl-collect-one-node for the target host, processes the resulting
+# raw file, and re-runs ksl_merge_collection() so the merged all.json reflects
+# the new data without waiting for the next scheduled 10-minute cycle.
+
+args <- commandArgs(trailingOnly = TRUE)
+if (length(args) == 0L || !nzchar(args[1])) {
+  stop("Usage: ksl-refresh-node <hostname>")
+}
+host <- trimws(args[1])
+base <- Sys.getenv("KSL_BASE", "/opt/ksl-hpc-ops")
+setwd(base)
+source(file.path(base, "R", "api_client.R"))
+source(file.path(base, "R", "ssh.R"))
+source(file.path(base, "R", "collect.R"))
+
+ksl_ensure_collection_dirs()
+raw_dir <- file.path(KSL_COLLECTION_DIR, "raw")
+raw_file <- file.path(raw_dir, paste0(host, ".json"))
+if (file.exists(raw_file)) file.remove(raw_file)
+
+cmd <- file.path(base, "bin", "ksl-collect-one-node")
+rc <- system2(cmd, args = shQuote(host), wait = TRUE)
+if (rc != 0L) {
+  stop(sprintf("ksl-collect-one-node failed for %s (rc=%d)", host, rc))
+}
+if (!file.exists(raw_file)) {
+  stop(sprintf("ksl-collect-one-node produced no raw output for %s", host))
+}
+
+res <- ksl_process_raw_node_file(raw_file)
+if (file.exists(raw_file)) file.remove(raw_file)
+
+if (res$state == "failed") {
+  stop(sprintf("processing raw file for %s failed: %s", host, res$message))
+}
+
+ksl_merge_collection()
+cat(sprintf("%s refreshed\n", host))

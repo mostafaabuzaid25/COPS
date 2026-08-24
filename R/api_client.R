@@ -1367,6 +1367,25 @@ ksl_sel_async_check <- function(job) {
   list(running = FALSE, done = TRUE, timeout = FALSE, out = out, err = err)
 }
 
+#' Start an async single-node refresh (IPMI + SSH + merge) for the drawer.
+ksl_refresh_node_async_start <- function(node, timeout = 360) {
+  node <- ksl_valid_node(node)
+  if (is.null(node)) return(NULL)
+  stamp <- format(Sys.time(), "%Y%m%d_%H%M%OS3")
+  base <- file.path(tempdir(), sprintf("ksl-refresh-%s-%s", node, stamp))
+  out <- paste0(base, ".out")
+  err <- paste0(base, ".err")
+  pidfile <- paste0(base, ".pid")
+  base_dir <- Sys.getenv("KSL_BASE", "/opt/ksl-hpc-ops")
+  script <- file.path(base_dir, "bin", "ksl-refresh-node")
+  cmd <- sprintf("%s %s", shQuote(script), shQuote(node))
+  if (!ksl_start_background(cmd, out, err, pidfile)) return(NULL)
+  list(node = node, out = out, err = err, pidfile = pidfile,
+       start = Sys.time(), timeout = timeout)
+}
+
+ksl_refresh_node_async_check <- ksl_sel_async_check
+
 ksl_sel_async_parse <- function(check) {
   if (isTRUE(check$timeout)) {
     return(ksl_error("timeout",
