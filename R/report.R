@@ -69,7 +69,7 @@ ksl_rep_html_section <- function(title, id, content, summary = "") {
 # Builders for each report section
 # -----------------------------------------------------------------------------
 
-ksl_report_executive <- function(data) {
+ksl_report_executive <- function(data, version = "1.0.0") {
   nodes <- if (is.null(data$nodes)) list() else data$nodes
   n <- length(nodes)
 
@@ -92,7 +92,7 @@ ksl_report_executive <- function(data) {
   rec_counts <- as.list(table(factor(sev, levels = c("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFORMATIONAL"))))
 
   list(
-    cops_version = COPS_VERSION,
+    cops_version = version,
     generated_at = ksl_rep_or(data$meta$generated_at, format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")),
     environment = ksl_rep_or(Sys.getenv("KSL_ENV", "production"), "production"),
     total_nodes = n,
@@ -331,9 +331,9 @@ ksl_report_recommendations <- function(data) {
 # Report assembly
 # -----------------------------------------------------------------------------
 
-ksl_report_build <- function(data) {
+ksl_report_build <- function(data, version = "1.0.0") {
   list(
-    executive      = ksl_report_executive(data),
+    executive      = ksl_report_executive(data, version),
     inventory      = ksl_report_inventory(data),
     cpu            = ksl_report_cpu(data),
     memory         = ksl_report_memory(data),
@@ -443,8 +443,8 @@ ksl_report_html <- function(report) {
 # File writers
 # -----------------------------------------------------------------------------
 
-ksl_report_download <- function(data, file) {
-  report <- ksl_report_build(data)
+ksl_report_download <- function(data, file, version = "1.0.0") {
+  report <- ksl_report_build(data, version)
   html <- ksl_report_html(report)
   writeLines(html, file, useBytes = TRUE)
 }

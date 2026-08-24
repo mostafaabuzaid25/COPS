@@ -5650,7 +5650,7 @@ server <- function(input, output, session) {
   output$export_report_btn <- downloadHandler(
     filename = function() sprintf("cops-data-center-report-%s.html", format(Sys.time(), "%Y%m%d_%H%M%S")),
     content = function(file) {
-      ksl_report_download(view_data(), file)
+      ksl_report_download(view_data(), file, COPS_VERSION)
     }
   )
 
