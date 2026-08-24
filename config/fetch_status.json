@@ -1,9 +1,0 @@
-{
-  "total": 3,
-  "current": 3,
-  "nodes": 512,
-  "state": "done",
-  "source": "ksl-fetch-missing",
-  "message": "Updated 512 nodes",
-  "updated_at": "2026-08-23T21:54:17"
-}
