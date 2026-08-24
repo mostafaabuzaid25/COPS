@@ -44,6 +44,7 @@ source("R/auth_core.R")
 source("R/auth_ui.R")
 source("R/cache.R")
 source("R/color_scheme.R")
+source("R/ui_components.R")
 source("R/rack_config.R")
 source("R/rack_ui.R")
 source("R/rack_pdf.R")
@@ -81,6 +82,7 @@ ui <- fluidPage(
     tags$link(rel = "icon", type = "image/svg+xml", href = "brand/favicon/favicon.svg"),
     tags$link(rel = "icon", type = "image/x-icon", href = "favicon.ico"),
     tags$link(rel = "apple-touch-icon", href = "brand/favicon/apple-touch-icon.png"),
+    tags$link(rel = "stylesheet", type = "text/css", href = paste0("design-system.css?v=", format(Sys.time(), "%s"))),
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("styles.css?v=", format(Sys.time(), "%s"))),
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("topology.css?v=", as.integer(file.info("www/topology.css")$mtime))),
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("brand/cops-brand.css?v=", as.integer(file.info("www/brand/cops-brand.css")$mtime))),

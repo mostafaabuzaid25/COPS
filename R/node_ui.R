@@ -279,92 +279,124 @@ ksl_inventory_status <- function(source) {
 # --- tab: Overview ----------------------------------------------------------
 
 ksl_tab_overview <- function(node) {
-  slurm <- node$slurm; gpu <- node$gpu; bmc <- node$bmc
-  hw <- node$hardware; os <- node$os
-  health <- node$health
+  slurm <- if (is.null(node$slurm)) list() else node$slurm
+  gpu <- if (is.null(node$gpu)) list() else node$gpu
+  bmc <- if (is.null(node$bmc)) list() else node$bmc
+  hw <- if (is.null(node$hardware)) list() else node$hardware
+  os <- if (is.null(node$os)) list() else node$os
+  health <- if (is.null(node$health)) list(state = "UNKNOWN", reasons = list()) else node$health
+  sources <- if (is.null(node$sources)) list(ipmi = list(state = "missing"), ssh = list(state = "missing"), slurm = list(state = "missing")) else node$sources
+  loc <- if (is.null(node$location) || is.null(node$location$rack)) {
+    "unracked"
+  } else sprintf("%s / U%s", node$location$rack, node$location$rack_unit)
 
-  gpu_block <- if (isTRUE(node$has_gpu) && identical(gpu$status, "ok")) {
-    tagList(
-      ksl_kv("GPU count", ksl_pill(ksl_or_dash(gpu$count), "neutral")),
-      ksl_kv("GPU model", ksl_pill(ksl_or_dash(gpu$model), "muted")),
-      ksl_kv("GPU utilization", ksl_gpu_bar_inline(
-        ksl_metric_value(gpu$utilization_pct), 100, "percent", 1, "activity")),
-      ksl_kv("GPU temp (max)", ksl_gpu_bar_inline(
-        suppressWarnings(as.numeric(gpu$temperature_max_c)[1]), 100, "C", 0)),
-      ksl_kv("GPU power (total)", ksl_gpu_bar_inline(
-        ksl_metric_value(gpu$power_total_w), 5000, "W", 0, "activity"))
+  has_gpu <- isTRUE(node$has_gpu) && isTRUE(!is.null(gpu$status) && identical(gpu$status, "ok"))
+
+  # Lifecycle / retirement: data not yet collected in COPS, so be explicit.
+  retire_block <- ksl_ds_card(title = "Lifecycle & Retirement", compact = TRUE,
+    ksl_ds_alert("No retirement assessment is available for this node. Lifecycle analysis is generated from the Data Center Report.", kind = "info")
+  )
+
+  gpu_card <- if (has_gpu) {
+    ksl_ds_card(title = "GPU", compact = TRUE,
+      ksl_ds_dl(
+        ksl_ds_kv("GPU count", ksl_ds_default(gpu$count)),
+        ksl_ds_kv("GPU model", ksl_ds_default(gpu$model)),
+        ksl_ds_kv("Utilization",
+          ksl_ds_progress(ksl_metric_value(gpu$utilization_pct), max_value = 100, unit = "percent")),
+        ksl_ds_kv("Temperature (max)",
+          ksl_ds_progress(suppressWarnings(as.numeric(gpu$temperature_max_c)[1]),
+                          max_value = 100, unit = "C")),
+        ksl_ds_kv("Power (total)",
+          ksl_ds_progress(ksl_metric_value(gpu$power_total_w), max_value = 5000, unit = "W"))
+      )
     )
-  } else {
-    NULL  # CPU-only nodes show no GPU fields in Overview
-  }
+  } else NULL
+
+  identity_card <- ksl_ds_card(title = "Identity & Hardware", compact = TRUE,
+    ksl_ds_dl(
+      ksl_ds_kv("Node", node$node),
+      ksl_ds_kv("Rack / RU", loc),
+      ksl_ds_kv("Cluster", ksl_or_dash(node$cluster)),
+      ksl_ds_kv("Type", ksl_or_dash(node$type)),
+      if (!is.null(node$type_source) && nzchar(node$type_source))
+        ksl_ds_kv("Type source", ksl_or_dash(node$type_source)) else NULL,
+      if (!is.null(node$type_conflict))
+        ksl_ds_kv("Type conflict", span(class = "ksl-ds-text-warn", node$type_conflict)) else NULL,
+      ksl_ds_kv("Manufacturer", ksl_ds_default(hw$manufacturer)),
+      ksl_ds_kv("Model", ksl_ds_default(hw$model)),
+      ksl_ds_kv("Serial", ksl_ds_default(hw$serial)),
+      ksl_ds_kv("BIOS version", ksl_ds_default(hw$bios_version))
+    )
+  )
+
+  utilization_card <- ksl_ds_card(title = "Utilization", compact = TRUE,
+    ksl_ds_dl(
+      ksl_ds_kv("CPU usage",
+        ksl_ds_progress(ksl_metric_value(os$cpu_pct), max_value = 100, unit = "percent", kind = "good")),
+      ksl_ds_kv("Memory usage",
+        ksl_ds_progress(ksl_metric_value(os$memory_pct), max_value = 100, unit = "percent", kind = "info")),
+      ksl_ds_kv("Total RAM", ksl_metric_span(os$memory_total_mb, digits = 0)),
+      ksl_ds_kv("Available RAM", ksl_metric_span(os$memory_available_mb, digits = 0)),
+      ksl_ds_kv("CPU cores", ksl_metric_span(os$ncpu, digits = 0)),
+      ksl_ds_kv("Load (1m)", ksl_metric_span(os$load_1, digits = 2)),
+      ksl_ds_kv("Load (5m)", ksl_metric_span(os$load_5, digits = 2)),
+      ksl_ds_kv("Load (15m)", ksl_metric_span(os$load_15, digits = 2)),
+      ksl_ds_kv("Uptime", if (!is.null(os$uptime_s) && !is.null(os$uptime_s$value))
+        ksl_fmt_uptime(os$uptime_s$value) else "\u2014"),
+      ksl_ds_kv("CPU allocated", sprintf("%s / %s",
+        ksl_or_dash(slurm$cpu_allocated), ksl_or_dash(slurm$cpu_total)))
+    )
+  )
+
+  power_card <- ksl_ds_card(title = "Power", compact = TRUE,
+    ksl_ds_dl(
+      ksl_ds_kv("Server power",
+        ksl_ds_progress(ksl_metric_value(bmc$power_w), max_value = 5000, unit = "W", kind = "good")),
+      ksl_ds_kv("Power state", ksl_or_dash(bmc$power_state))
+    )
+  )
+
+  thermal_card <- ksl_ds_card(title = "Thermal", compact = TRUE,
+    ksl_ds_dl(
+      ksl_ds_kv("Inlet temperature",
+        ksl_ds_progress(ksl_metric_value(bmc$inlet_temp_c), max_value = 50, unit = "C", kind = "good")),
+      ksl_ds_kv("CPU temp (max)",
+        ksl_ds_progress(ksl_metric_value(bmc$cpu_temp_max_c), max_value = 100, unit = "C", kind = "good"))
+    )
+  )
+
+  sources_card <- ksl_ds_card(title = "Data sources", compact = TRUE,
+    ksl_ds_dl(
+      ksl_ds_kv("BMC telemetry collected", ksl_or_dash(bmc$collected_at, "not collected")),
+      ksl_ds_kv("IPMI source state", ksl_ds_pill_state(sources$ipmi$state)),
+      ksl_ds_kv("SSH source state", ksl_ds_pill_state(sources$ssh$state)),
+      ksl_ds_kv("Slurm source state", ksl_ds_pill_state(sources$slurm$state))
+    )
+  )
 
   tagList(
-    ksl_section("Status",
-      ksl_kv("Health", tagList(
-        ksl_pill(ksl_or_dash(health$state), ksl_status_kind(health$state)),
-        if (length(health$reasons) > 0)
-          div(class = "ksl-reasons",
-              tags$ul(lapply(health$reasons, function(r) tags$li(r))))
-        else NULL)),
-      ksl_kv("Slurm state", tagList(
-        ksl_pill(ksl_slurm_abbreviate(ksl_slurm_lookup(slurm$state)),
-                 ksl_status_kind(slurm$state), color = ksl_slurm_color(slurm$state)),
-        if (!is.null(slurm$reason))
-          span(class = "ksl-muted", sprintf(" %s", slurm$reason)) else NULL)),
-      ksl_kv("SSH", ksl_pill(toupper(gsub("_", " ", ksl_or_dash(node$ssh$status))),
-                             ksl_status_kind(node$ssh$status))),
-      ksl_kv("BMC", tagList(
-        ksl_pill(toupper(gsub("_", " ", ksl_or_dash(bmc$status))),
-                 ksl_status_kind(bmc$status)),
-        if (!is.null(bmc$access) && identical(bmc$access, "in_band"))
-          span(class = "ksl-badge-inband", title = ksl_or_dash(bmc$limitation, ""),
-               "IN-BAND") else NULL))
-      ,ksl_kv("BMC telemetry collected", ksl_or_dash(bmc$collected_at, "not collected"))
-      ,ksl_kv("IPMI source state", ksl_pill(toupper(ksl_or_dash(node$sources$ipmi$state)),
-                                             ksl_status_kind(node$sources$ipmi$state)))
-      ,ksl_kv("SSH source state", ksl_pill(toupper(ksl_or_dash(node$sources$ssh$state)),
-                                            ksl_status_kind(node$sources$ssh$state)))
-      ,ksl_kv("Slurm source state", ksl_pill(toupper(ksl_or_dash(node$sources$slurm$state)),
-                                              ksl_status_kind(node$sources$slurm$state)))
-    ),
-    ksl_section("Location & Identity",
-      ksl_kv("Node", node$node),
-      ksl_kv("Rack / RU", if (is.null(node$location) || is.null(node$location$rack)) {
-        span(class = "ksl-na", "not placed in rack layout")
-      } else sprintf("%s / U%s", node$location$rack, node$location$rack_unit)),
-      ksl_kv("Type", tagList(ksl_or_dash(node$type),
-        span(class = "ksl-muted", sprintf(" (%s)", ksl_or_dash(node$type_source))))),
-      if (!is.null(node$type_conflict))
-        ksl_kv("Type conflict", span(class = "ksl-warn-text", node$type_conflict))
-      else NULL,
-      ksl_kv("Manufacturer", ksl_or_dash(hw$manufacturer)),
-      ksl_kv("Model", ksl_or_dash(hw$model)),
-      ksl_kv("Serial", ksl_or_dash(hw$serial)),
-      ksl_kv("BIOS version", ksl_or_dash(hw$bios_version))
-    ),
-    ksl_section("Utilization",
-      ksl_kv("CPU usage", ksl_progress_metric(os$cpu_pct, digits = 1)),
-      ksl_kv("Memory usage", ksl_progress_metric(os$memory_pct, digits = 1)),
-      ksl_kv("Total RAM", ksl_metric_span(os$memory_total_mb, digits = 0)),
-      ksl_kv("Available RAM", ksl_metric_span(os$memory_available_mb, digits = 0)),
-      ksl_kv("CPU cores", ksl_metric_span(os$ncpu, digits = 0)),
-      ksl_kv("Load (1m)", ksl_metric_span(os$load_1, digits = 2)),
-      ksl_kv("Load (5m)", ksl_metric_span(os$load_5, digits = 2)),
-      ksl_kv("Load (15m)", ksl_metric_span(os$load_15, digits = 2)),
-      ksl_kv("Uptime", if (!is.null(os$uptime_s) && !is.null(os$uptime_s$value))
-        ksl_fmt_uptime(os$uptime_s$value) else ksl_or_dash(NULL)),
-      ksl_kv("CPU allocated", sprintf("%s / %s",
-        ksl_or_dash(slurm$cpu_allocated), ksl_or_dash(slurm$cpu_total))),
-      gpu_block
-    ),
-    ksl_section("Power & Thermal",
-      ksl_kv("Server power", ksl_progress_metric(bmc$power_w, unit = "W",
-        max_value = 5000, digits = 0, palette = "activity")),
-      ksl_kv("Power state", ksl_or_dash(bmc$power_state)),
-      ksl_kv("Inlet temperature", ksl_progress_metric(bmc$inlet_temp_c,
-        unit = "C", max_value = 50, digits = 0)),
-      ksl_kv("CPU temp (max)", ksl_progress_metric(bmc$cpu_temp_max_c,
-        unit = "C", max_value = 100, digits = 0))
+    div(class = "ksl-ds-drawer-body",
+      ksl_ds_kpi_grid(
+        ksl_ds_kpi("Health", toupper(ksl_or_dash(health$state, "UNKNOWN")),
+                   kind = ksl_ds_state_kind(ksl_or_dash(health$state, ""))),
+        ksl_ds_kpi("Power", toupper(ksl_or_dash(node$power, "UNKNOWN")),
+                   note = ksl_or_dash(bmc$power_state), kind = ksl_ds_state_kind(tolower(ksl_or_dash(node$power, "")))),
+        ksl_ds_kpi("Slurm", toupper(ksl_or_dash(ksl_slurm_lookup(slurm$state), "\u2014")),
+                   kind = ksl_ds_state_kind(tolower(ksl_or_dash(ksl_slurm_lookup(slurm$state), "")))),
+        ksl_ds_kpi("SSH", ksl_short_status(node$ssh$status, 22),
+                   kind = ksl_ds_state_kind(tolower(ksl_or_dash(node$ssh$status, "")))),
+        ksl_ds_kpi("BMC", toupper(ksl_or_dash(bmc$status, "UNKNOWN")),
+                   kind = ksl_ds_state_kind(tolower(ksl_or_dash(bmc$status, "")))),
+        if (length(slurm$active_jobs) > 0 && !is.null(slurm$active_jobs) && slurm$active_jobs[1] > 0)
+          ksl_ds_kpi("Active jobs", as.integer(slurm$active_jobs[1]), kind = "info") else NULL,
+        if (has_gpu) ksl_ds_kpi("GPU count", as.integer(gpu$count), kind = "info") else NULL
+      ),
+      retire_block,
+      ksl_ds_grid(cols = 2, identity_card, utilization_card),
+      if (!is.null(gpu_card)) ksl_ds_grid(cols = 1, gpu_card) else NULL,
+      ksl_ds_grid(cols = 2, power_card, thermal_card),
+      sources_card
     )
   )
 }
@@ -1389,25 +1421,27 @@ ksl_node_header <- function(node) {
   loc <- if (is.null(loc_info$rack)) "unracked"
          else sprintf("%s / U%s", loc_info$rack, loc_info$rack_unit)
   cluster <- ksl_cluster_display(ksl_or_dash(node$cluster, ""))
-  cluster_color <- ksl_cluster_color(ksl_or_dash(node$cluster, ""))
   pw <- ksl_power_label(node)
-  cluster_badge <- if (nzchar(cluster))
-    span(class = "ksl-drawer-cluster-badge",
-         style = sprintf("color:%s;border-color:%s;", cluster_color, cluster_color),
-         cluster) else NULL
-  div(class = "ksl-drawer-head",
-    div(class = "ksl-drawer-title", node$node),
-    cluster_badge,
-    div(class = "ksl-drawer-sub", loc),
-    div(class = "ksl-drawer-pills",
-      ksl_pill(pw$text, pw$kind),
-      ksl_pill(ksl_or_dash(node$health$state), ksl_status_kind(node$health$state)),
-      ksl_pill(sprintf("SLURM %s", ksl_slurm_abbreviate(ksl_slurm_lookup(node$slurm$state))),
-               ksl_status_kind(node$slurm$state), color = ksl_slurm_color(node$slurm$state)),
-      ksl_pill(sprintf("SSH %s", toupper(ksl_or_dash(node$ssh$status))),
-               ksl_status_kind(node$ssh$status)),
-      if (length(node$slurm$active_jobs) > 0 && !is.null(node$slurm$active_jobs))
-        ksl_pill(sprintf("%s JOBS", node$slurm$active_jobs[1]), "neutral") else NULL,
+  slurm_state <- ksl_or_dash(ksl_slurm_lookup(node$slurm$state), "\u2014")
+
+  div(class = "ksl-ds-drawer-head",
+    div(class = "ksl-ds-drawer-title",
+      node$node,
+      if (nzchar(cluster)) span(style = "font-size:12px;color:#6f7b90;margin-left:8px;", cluster) else NULL,
+      div(class = "ksl-ds-drawer-sub", loc)
+    ),
+    div(class = "ksl-ds-flex-row ksl-ds-drawer-badges",
+      ksl_ds_pill(pw$text, ksl_ds_state_kind(tolower(as.character(pw$text)))),
+      ksl_ds_pill_state(node$health$state),
+      ksl_ds_pill_state(slurm_state, text = paste("SLURM", slurm_state)),
+      ksl_ds_pill_state(tolower(ksl_or_dash(node$ssh$status, "")),
+                        text = ksl_short_status(node$ssh$status, 18)),
+      ksl_ds_pill_state(tolower(ksl_or_dash(node$bmc$status, "")),
+                        text = ksl_short_status(node$bmc$status, 18)),
+      if (length(node$slurm$active_jobs) > 0 && !is.null(node$slurm$active_jobs) && node$slurm$active_jobs[1] > 0)
+        ksl_ds_pill(sprintf("%s JOBS", node$slurm$active_jobs[1]), "info") else NULL
+    ),
+    div(class = "ksl-ds-drawer-actions",
       actionButton("node_refresh", "REFRESH NODE", icon = icon("sync"),
                    class = "btn btn-xs btn-primary"),
       actionButton("edit_ru", "Edit layout", icon = icon("edit"),
@@ -1415,7 +1449,8 @@ ksl_node_header <- function(node) {
       if (!is.null(loc_info$rack))
         actionButton("remove_node", "Remove", icon = icon("trash"),
                      class = "btn btn-xs btn-danger") else NULL
-    ))
+    )
+  )
 }
 
 #' Full node drawer with tabs (rule 17, plus Console listed as Phase 6).
@@ -1431,6 +1466,7 @@ ksl_node_drawer <- function(node) {
   )
   tagList(
     ksl_node_header(node),
-    do.call(tabsetPanel, c(list(id = "node_tabs", type = "tabs"), tabs))
+    div(class = "ksl-ds-tabs",
+      do.call(tabsetPanel, c(list(id = "node_tabs", type = "tabs"), tabs)))
   )
 }
