@@ -5614,20 +5614,6 @@ server <- function(input, output, session) {
   # --- Config > Documentation -----------------------------------------------
   output$docs_view <- renderUI({ ksl_docs_ui() })
 
-  observeEvent(input$docs_open, {
-    path <- input$docs_select
-    if (is.null(path) || !nzchar(path)) return()
-    title <- names(ksl_docs_list())[match(path, vapply(ksl_docs_list(), function(d) d$path, character(1)))]
-    if (length(title) == 0L) title <- "Documentation"
-    showModal(modalDialog(
-      title = title,
-      size = "l",
-      ksl_doc_reader(path),
-      easyClose = TRUE,
-      footer = modalButton("Close")
-    ))
-  })
-
   # --- Data Center Report export -------------------------------------------
   output$export_report_btn <- downloadHandler(
     filename = function() sprintf("cops-data-center-report-%s.html", format(Sys.time(), "%Y%m%d_%H%M%S")),

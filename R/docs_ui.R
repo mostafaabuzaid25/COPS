@@ -1,7 +1,8 @@
 # docs_ui.R — Local documentation viewer for the Config > Documentation tab.
 #
 # All documentation is rendered from repository files so it remains usable
-# without internet access.
+# without internet access. The tab now shows a single, scrollable book-style
+# page instead of a dropdown.
 
 #' Return the list of documentation files exposed in the Config tab.
 ksl_docs_list <- function() {
@@ -31,41 +32,38 @@ ksl_docs_ui <- function() {
     return(div(class = "ksl-empty", "No documentation files found."))
   }
 
-  choices <- vapply(docs, function(d) d$path, character(1))
-  names(choices) <- vapply(docs, function(d) d$title, character(1))
+  toc <- lapply(docs, function(d) {
+    a(href = paste0("#doc-", d$id),
+      class = "ksl-doc-toc-link",
+      d$title)
+  })
+
+  sections <- lapply(docs, function(d) {
+    md <- tryCatch(paste(readLines(d$path, warn = FALSE), collapse = "\n"),
+                   error = function(e) "")
+    html <- if (nzchar(md)) {
+      tryCatch(commonmark::markdown_html(md),
+               error = function(e) paste("<pre>", htmltools::htmlEscape(md), "</pre>"))
+    } else {
+      "<p>Empty documentation file.</p>"
+    }
+    div(
+      h2(id = paste0("doc-", d$id), d$title),
+      div(class = "ksl-doc-body", HTML(html))
+    )
+  })
 
   tagList(
-    ksl_section("COPS Documentation",
-      div(class = "ksl-muted", "Select a document and click View to read it in a modal. All files are local to this COPS deployment."),
-      br(),
-      div(class = "ksl-toolbar",
-        div(class = "ksl-toolbar-left",
-          selectInput("docs_select", NULL, choices = choices, width = "300px"),
-          actionButton("docs_open", "View", icon = icon("book"), class = "btn btn-sm btn-primary")
-        )
-      )
+    div(class = "ksl-docs-header",
+      h2("COPS Documentation"),
+      p(class = "ksl-muted", "Single-page local documentation rendered from repository markdown files. Click a link to jump to a section.")
+    ),
+    div(class = "ksl-doc-toc-bar",
+      do.call(tagList, toc)
+    ),
+    div(class = "ksl-docs-bookdown",
+      style = "max-height: 70vh; overflow-y: auto; padding-right: 12px; border: 1px solid var(--border, #30363d); border-radius: 4px; padding: 16px;",
+      do.call(tagList, sections)
     )
-  )
-}
-
-#' Render a documentation file to HTML for the modal.
-ksl_doc_reader <- function(path) {
-  if (is.null(path) || !nzchar(path) || !file.exists(path)) {
-    return(div(class = "ksl-empty", "Documentation file not found."))
-  }
-
-  md <- tryCatch(paste(readLines(path, warn = FALSE), collapse = "\n"),
-                 error = function(e) as.character(e))
-
-  if (nzchar(md)) {
-    html <- tryCatch(commonmark::markdown_html(md),
-                     error = function(e) paste("<pre>", htmltools::htmlEscape(md), "</pre>"))
-  } else {
-    html <- "<p>Empty documentation file.</p>"
-  }
-
-  div(class = "ksl-doc-modal",
-    style = "max-height: 70vh; overflow-y: auto; padding-right: 12px;",
-    HTML(html)
   )
 }
