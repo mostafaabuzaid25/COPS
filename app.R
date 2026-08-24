@@ -159,7 +159,6 @@ ksl_main_app_ui <- function() {
         div(class = "ksl-toolbar-right",
           div(class = "ksl-modebar", uiOutput("mode_buttons", inline = TRUE)))
       ),
-      uiOutput("rack_legend"),
       uiOutput("rack_view")
     ),
 
@@ -891,7 +890,6 @@ server <- function(input, output, session) {
     }, ignoreInit = TRUE)
   })
 
-  output$rack_legend <- renderUI(ksl_render_legend(rack_mode()))
 
   # --- rack PDF export ------------------------------------------------------
 
@@ -1002,15 +1000,29 @@ server <- function(input, output, session) {
       grid_style <- sprintf("grid-template-columns: repeat(%d, minmax(200px, 1fr));", cols)
     }
 
+    mode_legend <- ksl_render_legend(rack_mode())
+    mode_heading <- switch(rack_mode(),
+      slurm       = "Slurm State",
+      health      = "Health",
+      power_state = "Power State",
+      temperature = "Temperature",
+      power       = "Power",
+      cpu         = "CPU",
+      gpu         = "GPU",
+      "Mode")
+
     div(class = wrap_class,
       div(class = "ksl-rack-grid", style = grid_style, rack_divs),
       div(class = "ksl-rack-legend-overlay",
-        div(class = "ksl-rack-legend-block",
+        div(class = "ksl-rack-legend-block ksl-rack-legend-left",
           div(class = "ksl-rack-legend-heading", "Type"),
           type_legend),
-        div(class = "ksl-rack-legend-block",
+        div(class = "ksl-rack-legend-block ksl-rack-legend-center",
           div(class = "ksl-rack-legend-heading", "Cluster"),
-          cluster_legend)
+          cluster_legend),
+        div(class = "ksl-rack-legend-block ksl-rack-legend-right",
+          div(class = "ksl-rack-legend-heading", mode_heading),
+          mode_legend)
       )
     )
   })

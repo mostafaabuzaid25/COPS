@@ -479,11 +479,10 @@ ksl_render_legend <- function(mode) {
       power_state = c(ON = "#2E7D4F", OFF = "#1a1d24", UNKNOWN = "#4A5160"),
       KSL_SLURM_COLOURS)
     items <- lapply(names(pal), function(state) {
-      label <- if (identical(mode, "slurm")) ksl_slurm_abbreviate(state) else state
       div(class = "ksl-legend-item",
         span(class = "ksl-legend-swatch",
              style = sprintf("background:%s;", pal[[state]])),
-        span(label))
+        span(state))
     })
     return(div(class = "ksl-legend", items))
   }
