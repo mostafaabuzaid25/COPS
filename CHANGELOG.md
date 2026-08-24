@@ -10,6 +10,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Network Topology tab (2026-08-24)
+
+- Added a new main **Network Topology** tab to `app.R`.
+- New `R/network.R` provides the data model and analysis engine:
+  - CIDR math for IPv4/IPv6 using `ipaddress` with a manual IPv4 fallback.
+  - Subnet discovery and grouping from real OS `ip address` data.
+  - Interface normalization, classification (HPC, Management, BMC, Storage, Bond, Bridge, VLAN, Unknown), and provenance.
+  - Network health findings: duplicate IP, duplicate MAC, down interfaces, MTU mismatches, missing default routes, missing BMC, and multi-homed nodes.
+  - `visNetwork` node/edge generation with subnet grouping and multi-homed node support.
+  - Text report export.
+- New `R/network_ui.R` renders the tab:
+  - Overview dashboard cards with node/reachability/subnet/interface counts.
+  - Toolbar with search, subnet, node, and classification filters plus CSV/JSON/Report downloads.
+  - Sub-tabs: interactive topology, SVG network infographic, Subnets, Interfaces, Routes, BMC, and Health/Findings tables.
+  - Tables use `DT` with sorting, search, filtering, and CSV export.
+- Extended `KSL_SSH_PROBE` in `R/collect.R` to collect:
+  - `ip -j -d link`, `ip -j neigh`, `bridge -j link/vlan`, `/proc/net/bonding/*`,
+    `nmcli -t device show`, `/etc/resolv.conf`, `hostname -f`, and `lldpcli show neighbors -f json`.
+- Extended `ksl_parse_ssh_inventory()` and `ksl_merge_collection()` to store a new `network` record and enrich `nics` with `link_type`, `parent`, `master`, `vlan_id`, `bridge`, `bond`, `bond_slaves`, `lldp`, DNS, and FQDN.
+- Added `library(visNetwork)` and `library(ipaddress)` to `app.R` and wired the new tab into the main `tabsetPanel`.
+- Validated `app.R parses OK`, `tests/test-collection.R`, and single-node collection on `comp349`/`compt349`.
+
 ### Live CPU telemetry and topology detail callouts (2026-08-23)
 
 - Added `R/telemetry.R` for live, lightweight node telemetry.

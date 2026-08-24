@@ -142,11 +142,10 @@ ksl_network_infographic_ui <- function(model) {
 
   y <- 20
   svg_items <- list()
-  root_id <- "dc_root"
-  svg_items[[length(svg_items) + 1L]] <- tags$rect(x = 0, y = 0, width = 880, height = 480, fill = "#0d1117", rx = 4)
-  svg_items[[length(svg_items) + 1L]] <- tags$text(x = 440, y = 30, fill = "#8b949e", "font-size" = "14", "font-family" = "monospace", "text-anchor" = "middle", "DATA CENTER NETWORK")
-  svg_items[[length(svg_items) + 1L]] <- tags$rect(x = 420, y = 50, width = 120, height = 40, fill = "#30363d", stroke = "#8b949e", rx = 4)
-  svg_items[[length(svg_items) + 1L]] <- tags$text(x = 480, y = 75, fill = "#ffffff", "font-size" = "12", "font-family" = "monospace", "text-anchor" = "middle", "COPS")
+  svg_items[[length(svg_items) + 1L]] <- shiny::tags$rect(x = 0, y = 0, width = 880, height = 480, fill = "#0d1117", rx = 4)
+  svg_items[[length(svg_items) + 1L]] <- shiny::tags$text(x = 440, y = 30, fill = "#8b949e", "font-size" = "14", "font-family" = "monospace", "text-anchor" = "middle", "DATA CENTER NETWORK")
+  svg_items[[length(svg_items) + 1L]] <- shiny::tags$rect(x = 420, y = 50, width = 120, height = 40, fill = "#30363d", stroke = "#8b949e", rx = 4)
+  svg_items[[length(svg_items) + 1L]] <- shiny::tags$text(x = 480, y = 75, fill = "#ffffff", "font-size" = "12", "font-family" = "monospace", "text-anchor" = "middle", "COPS")
 
   x <- 40
   for (nm in names(zones)) {
@@ -155,22 +154,22 @@ ksl_network_infographic_ui <- function(model) {
     if (count == 0 && nm != "unknown") next
     height <- max(80, 40 + count * 22)
     nodes <- sum(vapply(z$subnets, function(s) s$node_count, integer(1)))
-    svg_items[[length(svg_items) + 1L]] <- tags$line(x1 = 480, y1 = 90, x2 = x + 60, y2 = 130, stroke = z$color, "stroke-width" = 2)
-    svg_items[[length(svg_items) + 1L]] <- tags$rect(x = x, y = 130, width = 160, height = height, fill = z$color, opacity = 0.15, stroke = z$color, rx = 4)
-    svg_items[[length(svg_items) + 1L]] <- tags$text(x = x + 80, y = 155, fill = z$color, "font-size" = "12", "font-family" = "monospace", "font-weight" = "bold", "text-anchor" = "middle", z$label)
-    svg_items[[length(svg_items) + 1L]] <- tags$text(x = x + 80, y = 175, fill = "#8b949e", "font-size" = "10", "font-family" = "monospace", "text-anchor" = "middle", sprintf("%d subnet%s  %d node%s", count, if (count == 1) "" else "s", nodes, if (nodes == 1) "" else "s"))
+    svg_items[[length(svg_items) + 1L]] <- shiny::tags$line(x1 = 480, y1 = 90, x2 = x + 60, y2 = 130, stroke = z$color, "stroke-width" = 2)
+    svg_items[[length(svg_items) + 1L]] <- shiny::tags$rect(x = x, y = 130, width = 160, height = height, fill = z$color, opacity = 0.15, stroke = z$color, rx = 4)
+    svg_items[[length(svg_items) + 1L]] <- shiny::tags$text(x = x + 80, y = 155, fill = z$color, "font-size" = "12", "font-family" = "monospace", "font-weight" = "bold", "text-anchor" = "middle", z$label)
+    svg_items[[length(svg_items) + 1L]] <- shiny::tags$text(x = x + 80, y = 175, fill = "#8b949e", "font-size" = "10", "font-family" = "monospace", "text-anchor" = "middle", sprintf("%d subnet%s  %d node%s", count, if (count == 1) "" else "s", nodes, if (nodes == 1) "" else "s"))
     yy <- 200
     for (s in z$subnets) {
       txt <- if (nzchar(s$network)) paste0(s$network, "/", s$prefix) else s$cidr
-      svg_items[[length(svg_items) + 1L]] <- tags$text(x = x + 10, y = yy, fill = "#c9d1d9", "font-size" = "9", "font-family" = "monospace", txt)
-      svg_items[[length(svg_items) + 1L]] <- tags$text(x = x + 150, y = yy, fill = "#8b949e", "font-size" = "9", "font-family" = "monospace", "text-anchor" = "end", as.character(s$node_count))
+      svg_items[[length(svg_items) + 1L]] <- shiny::tags$text(x = x + 10, y = yy, fill = "#c9d1d9", "font-size" = "9", "font-family" = "monospace", txt)
+      svg_items[[length(svg_items) + 1L]] <- shiny::tags$text(x = x + 150, y = yy, fill = "#8b949e", "font-size" = "9", "font-family" = "monospace", "text-anchor" = "end", as.character(s$node_count))
       yy <- yy + 20
       if (yy > 130 + height - 15) break
     }
     x <- x + 180
   }
 
-  tags$svg(width = "100%", height = "480px", viewBox = "0 0 880 480",
+  shiny::tags$svg(width = "100%", height = "480px", viewBox = "0 0 880 480",
            style = "border: 1px solid var(--ksl-border); border-radius: 4px;",
            svg_items)
 }

@@ -134,10 +134,20 @@ ksl_cidr_contains <- function(cidr, ip) {
 
 ksl_interface_classification <- function(iface, node) {
   nm <- tolower(ksl_net_or(iface$name, ""))
+  link_type <- tolower(ksl_net_or(iface$link_type, ""))
+  master <- tolower(ksl_net_or(iface$master, ""))
   ipv4 <- if (!is.null(iface$ipv4)) iface$ipv4 else character(0)
   bmc_ip <- ksl_net_or(node$bmc_ip, "")
 
   if (identical(nm, "lo")) return("Loopback")
+  if (identical(link_type, "loopback")) return("Loopback")
+  if (identical(link_type, "bond")) return("Bond / Team")
+  if (identical(link_type, "bridge")) return("Bridge")
+  if (identical(link_type, "vlan")) return("VLAN")
+  if (identical(link_type, "slave")) {
+    if (grepl("^bond", master, perl = TRUE)) return("Bond / Team")
+    if (grepl("^br|^bridge", master, perl = TRUE)) return("Bridge")
+  }
   if (grepl("^(ib|opa|hsn)", nm, perl = TRUE)) return("HPC / Fabric")
   if (grepl("bond|team", nm, perl = TRUE)) return("Bond / Team")
   if (grepl("br[0-9]|bridge", nm, perl = TRUE)) return("Bridge")
@@ -199,7 +209,10 @@ ksl_node_interfaces <- function(node) {
       bmc_ip = bmc_ip,
       classification = classification,
       source = ksl_net_or(nic$source, "ssh"),
-      vlan = if (!is.null(nic$vlan)) suppressWarnings(as.integer(nic$vlan)) else NA_integer_,
+      vlan = if (!is.null(nic$vlan_id) && !is.na(nic$vlan_id)) suppressWarnings(as.integer(nic$vlan_id)) else NA_integer_,
+      bond = ksl_net_or(nic$bond, ""),
+      bond_slaves = if (!is.null(nic$bond_slaves)) as.character(nic$bond_slaves) else character(),
+      bridge = ksl_net_or(nic$bridge, ksl_net_or(nic$master, "")),
       raw = nic
     )
   }
@@ -389,7 +402,8 @@ ksl_interfaces_to_df <- function(ifaces) {
       Subnet = if (length(i$ipv4) > 0) { info <- ksl_cidr_parse(i$ipv4[1]); if (!is.null(info)) info$network else "" } else "",
       IPv6 = paste(i$ipv6, collapse = ", "),
       VLAN = vlan,
-      Bond = "",
+      Bond = if (nzchar(i$bond)) paste(c(i$bond, if (length(i$bond_slaves) > 0) paste0("(", paste(i$bond_slaves, collapse = ","), ")")), collapse = " ") else "",
+      Bridge = i$bridge,
       Driver = i$driver,
       Gateway = i$gateway,
       Uplink = i$is_uplink,
