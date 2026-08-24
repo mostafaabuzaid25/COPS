@@ -38,6 +38,15 @@ for cl in c.get('clusters', []):
 SEL_TMP="/tmp/ksl_sel_live_$$"
 mkdir -p "$SEL_TMP"
 
+# Archive SEL before any clear so events are preserved.
+if [ -n "$CLEAR" ]; then
+  echo "[ksl-sel-live] Archiving SEL before clear..."
+  /opt/ksl-hpc-ops/bin/cops-sel-archive --snapshot "$SNAPSHOT" --dest "/var/lib/cops/sel-archive" || {
+    echo "[ksl-sel-live] SEL archive failed, aborting clear" >&2
+    exit 1
+  }
+fi
+
 # Collect SEL from each cluster in parallel.
 # Node lists come from the head node's sinfo, but pdsh runs LOCALLY on
 # hpcmgmt1 to reach the compute nodes directly.

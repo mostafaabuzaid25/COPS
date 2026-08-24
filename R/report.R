@@ -5,6 +5,10 @@
 # Never recollects or runs infrastructure commands.
 # =============================================================================
 
+if (!exists("ksl_sel_lookup", mode = "function")) {
+  source("R/sel_library.R")
+}
+
 # -----------------------------------------------------------------------------
 # Safe extraction helpers
 # -----------------------------------------------------------------------------
@@ -299,6 +303,7 @@ ksl_report_sel <- function(data) {
       if (!nzchar(trimws(ln))) next
       parts <- strsplit(ln, "|", fixed = TRUE)[[1L]]
       parts <- c(parts, rep("", max(0L, 6L - length(parts))))
+      info <- ksl_sel_lookup(trimws(parts[4L]), trimws(parts[5L]), trimws(parts[6L]))
       out[[length(out) + 1L]] <- list(
         Hostname = nm,
         ID = trimws(parts[1L]),
@@ -306,7 +311,9 @@ ksl_report_sel <- function(data) {
         Time = trimws(parts[3L]),
         Sensor = trimws(parts[4L]),
         Description = trimws(parts[5L]),
-        State = trimws(parts[6L])
+        State = trimws(parts[6L]),
+        Severity = info$severity,
+        Explanation = info$explanation
       )
     }
   }

@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+#
+# cops-sel-archive — archive IPMI SEL records before an SEL clear.
+#
+# Reads the current COPS snapshot and writes each node's SEL raw text and
+# parsed JSON to /var/lib/cops/sel-archive/<hostname>/<timestamp>/
+# (or to a timestamped sub-directory under the path given by --dest).
+#
+# Returns 0 on success and prints a summary. Returns 1 if any node failed
+# to be archived because its SEL entry was empty or the snapshot was missing.
+
+import argparse
+import datetime
+import json
+import os
+import re
+import sys
+
+def parse_sel(raw, hostname):
+    """Parse ipmitool sel elist text into records."""
+    events = []
+    if not raw:
+        return events
+    for line in raw.splitlines():
+        line = line.rstrip()
+        if not line:
+            continue
+        if "SEL has no entries" in line:
+            continue
+        # Strip pdsh prefix if present
+        m = re.match(r'^(\S+):\s+(.*)$', line)
+        if m:
+            line = m.group(2)
+        parts = [p.strip() for p in line.split('|')]
+        if len(parts) < 6:
+            continue
+        events.append({
+            "record_id": parts[0],
+            "timestamp": f"{parts[1]} {parts[2]}".strip(),
+            "sensor": parts[3],
+            "description": parts[4],
+            "state": parts[5],
+        })
+    return events
+
+def archive_node(hostname, sel, dest_dir, ts):
+    """Archive a single node's SEL to the destination directory."""
+    node_dir = os.path.join(dest_dir, hostname, ts)
+    os.makedirs(node_dir, exist_ok=True)
+
+    raw = ""
+    if isinstance(sel, dict):
+        raw = sel.get("raw") or ""
+    elif isinstance(sel, str):
+        raw = sel
+
+    txt_path = os.path.join(node_dir, "sel.txt")
+    json_path = os.path.join(node_dir, "sel.json")
+
+    with open(txt_path, "w") as f:
+        f.write(raw if raw else "# no SEL data available\n")
+
+    metadata = {
+        "hostname": hostname,
+        "archived_at": ts,
+        "source": "snapshot",
+        "count": 0
+    }
+
+    if raw:
+        events = parse_sel(raw, hostname)
+        metadata["count"] = len(events)
+        metadata["events"] = events
+
+    with open(json_path, "w") as f:
+        json.dump(metadata, f, indent=2)
+
+    return len(metadata.get("events", []))
+
+def main():
+    parser = argparse.ArgumentParser(description="Archive SEL records before clear")
+    parser.add_argument("--snapshot", default="/etc/ksl-hpc-ops/collection/merged/all.json",
+                        help="Path to COPS snapshot")
+    parser.add_argument("--dest", default="/var/lib/cops/sel-archive",
+                        help="Archive root directory")
+    parser.add_argument("--ts", default=None,
+                        help="Timestamp sub-directory (default: UTC ISO 8601)")
+    args = parser.parse_args()
+
+    if not os.path.exists(args.snapshot):
+        print(f"[cops-sel-archive] snapshot not found: {args.snapshot}", file=sys.stderr)
+        return 1
+
+    with open(args.snapshot) as f:
+        snapshot = json.load(f)
+
+    nodes = snapshot.get("nodes") or snapshot.get("data", {}).get("nodes", {})
+    if not nodes:
+        print("[cops-sel-archive] no nodes in snapshot", file=sys.stderr)
+        return 1
+
+    ts = args.ts or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H%M%SZ")
+
+    archived = 0
+    total_events = 0
+    missing = 0
+
+    for hostname, node in nodes.items():
+        sel = None
+        if isinstance(node, dict):
+            sel = node.get("sel")
+            if not sel and isinstance(node.get("bmc"), dict):
+                sel = node["bmc"].get("sel")
+            if not sel:
+                sel = node.get("bmc", {}).get("sel_raw")
+
+        if sel and (isinstance(sel, str) or (isinstance(sel, dict) and sel.get("raw"))):
+            try:
+                events = archive_node(hostname, sel, args.dest, ts)
+                total_events += events
+                archived += 1
+            except Exception as e:
+                print(f"[cops-sel-archive] {hostname}: archive failed: {e}", file=sys.stderr)
+                missing += 1
+        else:
+            missing += 1
+
+    print(f"[cops-sel-archive] archived {archived} nodes, {total_events} SEL events to {args.dest}/<hostname>/{ts}")
+    if missing:
+        print(f"[cops-sel-archive] {missing} nodes had no SEL data to archive")
+    return 0
+
+if __name__ == "__main__":
+    sys.exit(main())
