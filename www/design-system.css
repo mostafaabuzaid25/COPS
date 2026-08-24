@@ -1,0 +1,319 @@
+/* ==========================================================================
+   COPS Design System 1.0
+   Reusable tokens and components for a production-grade HPC ops console.
+   These classes use the .ksl-ds- namespace so they live alongside legacy
+   .ksl-* styles until the rest of the app is migrated.
+   ========================================================================== */
+
+:root {
+  /* Background surfaces ---------------------------------------------------- */
+  --ksl-ds-bg:            #0b1016;
+  --ksl-ds-surface:       #131821;
+  --ksl-ds-surface-2:     #1a202b;
+  --ksl-ds-surface-3:     #202836;
+  --ksl-ds-surface-hover: #263140;
+  --ksl-ds-raised:        #2a3443;
+
+  /* Borders ---------------------------------------------------------------- */
+  --ksl-ds-border:        #2c3544;
+  --ksl-ds-border-2:      #3e4859;
+  --ksl-ds-border-3:      #4f5b6e;
+
+  /* Typography ------------------------------------------------------------- */
+  --ksl-ds-text:          #e8edf5;
+  --ksl-ds-text-dim:      #a9b3c4;
+  --ksl-ds-text-mute:     #6f7b90;
+  --ksl-ds-text-invert:   #0b1016;
+  --ksl-ds-mono:          "JetBrains Mono", "DejaVu Sans Mono", Consolas, monospace;
+  --ksl-ds-sans:          Inter, "Segoe UI", system-ui, sans-serif;
+
+  /* Spacing scale ---------------------------------------------------------- */
+  --ksl-ds-space-0:   0;
+  --ksl-ds-space-1:   2px;
+  --ksl-ds-space-2:   4px;
+  --ksl-ds-space-3:   8px;
+  --ksl-ds-space-4:   12px;
+  --ksl-ds-space-5:   16px;
+  --ksl-ds-space-6:   24px;
+  --ksl-ds-space-7:   32px;
+
+  /* Radii ------------------------------------------------------------------ */
+  --ksl-ds-radius-sm:  2px;
+  --ksl-ds-radius-md:  4px;
+  --ksl-ds-radius-lg:  6px;
+  --ksl-ds-radius-xl:  8px;
+
+  /* Shadows ---------------------------------------------------------------- */
+  --ksl-ds-shadow-sm: 0 1px 2px rgba(0,0,0,0.25);
+  --ksl-ds-shadow:    0 4px 12px rgba(0,0,0,0.35);
+  --ksl-ds-shadow-lg: 0 12px 28px rgba(0,0,0,0.45);
+
+  /* Operational semantic colors ------------------------------------------- */
+  --ksl-ds-good:       #2fb46d;
+  --ksl-ds-good-dim:   #247f4e;
+  --ksl-ds-warn:       #f0a020;
+  --ksl-ds-bad:        #e54d4d;
+  --ksl-ds-info:       #4aa6e6;
+  --ksl-ds-accent:     #5ab0e8;
+  --ksl-ds-unknown:    #7f8ba0;
+  --ksl-ds-maintenance:#b475f1;
+  --ksl-ds-off:        #4a5260;
+
+  /* Lifecycle / retirement ------------------------------------------------- */
+  --ksl-ds-retire-candidate:    #e0b030;
+  --ksl-ds-retire-recommended:  #e87040;
+  --ksl-ds-retire-approved:     #b450e0;
+  --ksl-ds-retire-in-progress:  #5ab0e8;
+  --ksl-ds-retire-completed:    #2fb46d;
+}
+
+/* ==========================================================================
+   Layout grids
+   ========================================================================== */
+.ksl-ds-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ksl-ds-space-5); }
+.ksl-ds-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--ksl-ds-space-5); }
+.ksl-ds-grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--ksl-ds-space-5); }
+
+@media (max-width: 1100px) {
+  .ksl-ds-grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ksl-ds-grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 750px) {
+  .ksl-ds-grid-4,
+  .ksl-ds-grid-3,
+  .ksl-ds-grid-2 { grid-template-columns: 1fr; }
+}
+
+/* ==========================================================================
+   Cards / sections
+   ========================================================================== */
+.ksl-ds-card {
+  background: var(--ksl-ds-surface);
+  border: 1px solid var(--ksl-ds-border);
+  border-radius: var(--ksl-ds-radius-lg);
+  box-shadow: var(--ksl-ds-shadow-sm);
+  display: flex; flex-direction: column;
+}
+.ksl-ds-card-header {
+  padding: var(--ksl-ds-space-4) var(--ksl-ds-space-5);
+  border-bottom: 1px solid var(--ksl-ds-border);
+  font-family: var(--ksl-ds-mono);
+  font-size: 10px; font-weight: 700; letter-spacing: 0.08em;
+  text-transform: uppercase; color: var(--ksl-ds-text-mute);
+  display: flex; justify-content: space-between; align-items: center; gap: var(--ksl-ds-space-3);
+}
+.ksl-ds-card-body {
+  padding: var(--ksl-ds-space-4) var(--ksl-ds-space-5);
+  flex: 1;
+}
+.ksl-ds-card-body.compact {
+  padding: var(--ksl-ds-space-3) var(--ksl-ds-space-4);
+}
+
+/* ==========================================================================
+   KPI mini cards
+   ========================================================================== */
+.ksl-ds-kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: var(--ksl-ds-space-4); }
+.ksl-ds-kpi {
+  background: var(--ksl-ds-surface-2);
+  border: 1px solid var(--ksl-ds-border);
+  border-radius: var(--ksl-ds-radius-md);
+  padding: var(--ksl-ds-space-4);
+  display: flex; flex-direction: column; gap: var(--ksl-ds-space-2);
+  min-width: 0;
+}
+.ksl-ds-kpi-label { font-size: 10px; color: var(--ksl-ds-text-mute); font-family: var(--ksl-ds-mono); letter-spacing: 0.04em; text-transform: uppercase; }
+.ksl-ds-kpi-value { font-size: 18px; font-weight: 600; color: var(--ksl-ds-text); line-height: 1.2; }
+.ksl-ds-kpi-note { font-size: 11px; color: var(--ksl-ds-text-dim); }
+.ksl-ds-kpi.gap    { border-left: 3px solid var(--ksl-ds-good); }
+.ksl-ds-kpi.warn   { border-left: 3px solid var(--ksl-ds-warn); }
+.ksl-ds-kpi.bad    { border-left: 3px solid var(--ksl-ds-bad); }
+.ksl-ds-kpi.info   { border-left: 3px solid var(--ksl-ds-info); }
+.ksl-ds-kpi.unknown{ border-left: 3px solid var(--ksl-ds-unknown); }
+.ksl-ds-kpi.off    { border-left: 3px solid var(--ksl-ds-off); }
+
+/* ==========================================================================
+   Definition lists (key/value rows)
+   ========================================================================== */
+.ksl-ds-dl { display: flex; flex-direction: column; gap: var(--ksl-ds-space-3); }
+.ksl-ds-dl-row { display: flex; justify-content: space-between; gap: var(--ksl-ds-space-4); padding: var(--ksl-ds-space-2) 0; border-bottom: 1px dashed var(--ksl-ds-border); }
+.ksl-ds-dl-row:last-child { border-bottom: none; }
+.ksl-ds-dt { font-size: 11px; color: var(--ksl-ds-text-mute); min-width: 120px; flex-shrink: 0; }
+.ksl-ds-dd { font-size: 12px; color: var(--ksl-ds-text); text-align: right; flex: 1; min-width: 0; }
+.ksl-ds-dd .ksl-ds-value-mono { font-family: var(--ksl-ds-mono); }
+.ksl-ds-dt-wide { min-width: 160px; }
+
+/* ==========================================================================
+   Badges / pills
+   ========================================================================== */
+.ksl-ds-pill {
+  display: inline-flex; align-items: center; gap: var(--ksl-ds-space-2);
+  padding: var(--ksl-ds-space-1) var(--ksl-ds-space-3);
+  border-radius: var(--ksl-ds-radius-sm);
+  font-size: 10px; font-weight: 700; letter-spacing: 0.04em;
+  text-transform: uppercase; font-family: var(--ksl-ds-mono);
+  white-space: nowrap;
+  border: 1px solid transparent;
+}
+.ksl-ds-pill.good        { background: rgba(47,180,109,0.15); color: var(--ksl-ds-good); border-color: rgba(47,180,109,0.35); }
+.ksl-ds-pill.warn        { background: rgba(240,160,32,0.15); color: var(--ksl-ds-warn); border-color: rgba(240,160,32,0.35); }
+.ksl-ds-pill.bad         { background: rgba(229,77,77,0.15); color: var(--ksl-ds-bad); border-color: rgba(229,77,77,0.35); }
+.ksl-ds-pill.info        { background: rgba(74,166,230,0.15); color: var(--ksl-ds-info); border-color: rgba(74,166,230,0.35); }
+.ksl-ds-pill.neutral     { background: var(--ksl-ds-surface-3); color: var(--ksl-ds-text-dim); border-color: var(--ksl-ds-border-2); }
+.ksl-ds-pill.unknown     { background: var(--ksl-ds-surface-3); color: var(--ksl-ds-unknown); border-color: var(--ksl-ds-border-3); }
+.ksl-ds-pill.off         { background: var(--ksl-ds-surface-3); color: var(--ksl-ds-text-mute); border-color: var(--ksl-ds-border-2); }
+.ksl-ds-pill.retire-candidate { background: rgba(224,176,48,0.15); color: var(--ksl-ds-retire-candidate); border-color: rgba(224,176,48,0.4); }
+.ksl-ds-pill.retire-recommended { background: rgba(232,112,64,0.15); color: var(--ksl-ds-retire-recommended); border-color: rgba(232,112,64,0.4); }
+.ksl-ds-pill.retire-approved { background: rgba(180,80,224,0.15); color: var(--ksl-ds-retire-approved); border-color: rgba(180,80,224,0.4); }
+.ksl-ds-pill.retire-in-progress { background: rgba(90,176,232,0.15); color: var(--ksl-ds-retire-in-progress); border-color: rgba(90,176,232,0.4); }
+.ksl-ds-pill.retire-completed { background: rgba(47,180,109,0.15); color: var(--ksl-ds-retire-completed); border-color: rgba(47,180,109,0.4); }
+
+/* ==========================================================================
+   Progress bars
+   ========================================================================== */
+.ksl-ds-progress {
+  height: 14px;
+  background: var(--ksl-ds-surface-3);
+  border-radius: var(--ksl-ds-radius-sm);
+  overflow: hidden;
+  position: relative;
+  border: 1px solid var(--ksl-ds-border);
+}
+.ksl-ds-progress-bar {
+  height: 100%;
+  border-radius: var(--ksl-ds-radius-sm);
+  background: var(--ksl-ds-good);
+  transition: width 0.2s ease;
+}
+.ksl-ds-progress.warn .ksl-ds-progress-bar { background: var(--ksl-ds-warn); }
+.ksl-ds-progress.bad  .ksl-ds-progress-bar { background: var(--ksl-ds-bad); }
+.ksl-ds-progress.info .ksl-ds-progress-bar { background: var(--ksl-ds-info); }
+.ksl-ds-progress-text {
+  position: absolute; top: 0; left: 0; right: 0; bottom: 0;
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 0 var(--ksl-ds-space-3);
+  font-size: 10px; font-family: var(--ksl-ds-mono);
+  color: var(--ksl-ds-text);
+  text-shadow: 0 1px 1px rgba(0,0,0,0.5);
+}
+.ksl-ds-progress-label { font-weight: 600; }
+.ksl-ds-progress-cap   { color: var(--ksl-ds-text-mute); }
+
+/* ==========================================================================
+   Empty / missing / alert
+   ========================================================================== */
+.ksl-ds-empty {
+  color: var(--ksl-ds-text-mute);
+  font-size: 12px;
+  padding: var(--ksl-ds-space-5);
+  text-align: center;
+  border: 1px dashed var(--ksl-ds-border);
+  border-radius: var(--ksl-ds-radius-md);
+  background: var(--ksl-ds-surface);
+}
+.ksl-ds-na { color: var(--ksl-ds-text-mute); font-style: italic; }
+.ksl-ds-alert {
+  padding: var(--ksl-ds-space-3) var(--ksl-ds-space-4);
+  border-left: 3px solid var(--ksl-ds-warn);
+  background: rgba(240,160,32,0.08);
+  border-radius: 0 var(--ksl-ds-radius-md) var(--ksl-ds-radius-md) 0;
+  font-size: 12px; color: var(--ksl-ds-text);
+}
+.ksl-ds-alert.bad  { border-left-color: var(--ksl-ds-bad); background: rgba(229,77,77,0.08); }
+.ksl-ds-alert.good { border-left-color: var(--ksl-ds-good); background: rgba(47,180,109,0.08); }
+.ksl-ds-alert.info { border-left-color: var(--ksl-ds-info); background: rgba(74,166,230,0.08); }
+
+/* ==========================================================================
+   Drawer chrome
+   ========================================================================== */
+.ksl-ds-drawer-head {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: var(--ksl-ds-space-4);
+  padding: var(--ksl-ds-space-5);
+  border-bottom: 1px solid var(--ksl-ds-border);
+  background: var(--ksl-ds-surface-2);
+}
+.ksl-ds-drawer-title {
+  display: flex; align-items: baseline; gap: var(--ksl-ds-space-3);
+  font-family: var(--ksl-ds-mono);
+  font-size: 18px; font-weight: 700; color: var(--ksl-ds-text);
+}
+.ksl-ds-drawer-sub {
+  font-size: 12px; color: var(--ksl-ds-text-dim); margin-top: var(--ksl-ds-space-1);
+}
+.ksl-ds-drawer-badges { display: flex; flex-wrap: wrap; gap: var(--ksl-ds-space-2); }
+.ksl-ds-drawer-actions { display: flex; gap: var(--ksl-ds-space-3); align-items: center; }
+
+.ksl-ds-drawer-body {
+  padding: var(--ksl-ds-space-5);
+  background: var(--ksl-ds-bg);
+  display: flex; flex-direction: column; gap: var(--ksl-ds-space-5);
+}
+
+/* ==========================================================================
+   Tabs
+   ========================================================================== */
+.ksl-ds-tabs ul.nav-tabs {
+  background: var(--ksl-ds-surface-2);
+  border-bottom: 1px solid var(--ksl-ds-border) !important;
+  padding: var(--ksl-ds-space-2) var(--ksl-ds-space-4) 0;
+  display: flex; gap: var(--ksl-ds-space-1);
+}
+.ksl-ds-tabs ul.nav-tabs > li > a {
+  border: 1px solid transparent !important;
+  border-radius: var(--ksl-ds-radius-md) var(--ksl-ds-radius-md) 0 0 !important;
+  background: transparent !important;
+  color: var(--ksl-ds-text-dim) !important;
+  font-size: 11px; font-weight: 600; font-family: var(--ksl-ds-mono);
+  text-transform: uppercase; letter-spacing: 0.04em;
+  padding: var(--ksl-ds-space-3) var(--ksl-ds-space-4) !important;
+}
+.ksl-ds-tabs ul.nav-tabs > li > a:hover { color: var(--ksl-ds-text) !important; background: var(--ksl-ds-surface-3) !important; border-color: var(--ksl-ds-border) !important; }
+.ksl-ds-tabs ul.nav-tabs > li.active > a,
+.ksl-ds-tabs ul.nav-tabs > li > a:focus {
+  color: var(--ksl-ds-text) !important;
+  background: var(--ksl-ds-raised) !important;
+  border-color: var(--ksl-ds-border-2) var(--ksl-ds-border-2) transparent !important;
+  border-bottom-color: var(--ksl-ds-raised) !important;
+}
+.ksl-ds-tabs .tab-content { padding: 0; background: transparent; }
+
+/* ==========================================================================
+   Section title utility
+   ========================================================================== */
+.ksl-ds-section-title {
+  font-family: var(--ksl-ds-mono);
+  font-size: 11px; font-weight: 700; letter-spacing: 0.08em;
+  text-transform: uppercase; color: var(--ksl-ds-text-mute);
+  margin-bottom: var(--ksl-ds-space-3);
+}
+
+/* ==========================================================================
+   Misc
+   ========================================================================== */
+.ksl-ds-flex-row { display: flex; align-items: center; gap: var(--ksl-ds-space-3); flex-wrap: wrap; }
+.ksl-ds-stack-xs { display: flex; flex-direction: column; gap: var(--ksl-ds-space-1); }
+.ksl-ds-stack-sm { display: flex; flex-direction: column; gap: var(--ksl-ds-space-2); }
+.ksl-ds-stack-md { display: flex; flex-direction: column; gap: var(--ksl-ds-space-3); }
+.ksl-ds-stack-lg { display: flex; flex-direction: column; gap: var(--ksl-ds-space-4); }
+
+.ksl-ds-text-good   { color: var(--ksl-ds-good); }
+.ksl-ds-text-warn   { color: var(--ksl-ds-warn); }
+.ksl-ds-text-bad    { color: var(--ksl-ds-bad); }
+.ksl-ds-text-info   { color: var(--ksl-ds-info); }
+.ksl-ds-text-mute   { color: var(--ksl-ds-text-mute); }
+.ksl-ds-text-dim    { color: var(--ksl-ds-text-dim); }
+
+.ksl-ds-gap-1 { gap: var(--ksl-ds-space-1); }
+.ksl-ds-gap-2 { gap: var(--ksl-ds-space-2); }
+.ksl-ds-gap-3 { gap: var(--ksl-ds-space-3); }
+.ksl-ds-gap-4 { gap: var(--ksl-ds-space-4); }
+
+.ksl-ds-mb-0 { margin-bottom: 0 !important; }
+.ksl-ds-mb-1 { margin-bottom: var(--ksl-ds-space-1) !important; }
+.ksl-ds-mb-2 { margin-bottom: var(--ksl-ds-space-2) !important; }
+.ksl-ds-mb-3 { margin-bottom: var(--ksl-ds-space-3) !important; }
+.ksl-ds-mb-4 { margin-bottom: var(--ksl-ds-space-4) !important; }
+
+/* Make legacy .ksl-na text inside the new design system match the new muted tone */
+.ksl-ds-card .ksl-na { color: var(--ksl-ds-text-mute); font-style: italic; }

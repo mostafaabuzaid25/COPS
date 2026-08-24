@@ -1,0 +1,179 @@
+# COPS Design System — reusable UI components
+# Used by the node drawer and other surfaces for a consistent production UI.
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+ksl_short_status <- function(status, max_len = 20) {
+  if (is.null(status) || !nzchar(as.character(status))) return("\u2014")
+  s <- gsub("_", " ", as.character(status))
+  if (grepl("not attempted", s, ignore.case = TRUE)) return("NOT ATTEMPTED")
+  if (grepl("^auth", s, ignore.case = TRUE)) return("AUTH FAILED")
+  if (nchar(s) > max_len) return(paste0(substring(toupper(s), 1, max_len - 1), "\u2026"))
+  toupper(s)
+}
+
+ksl_ds_na <- function(x, na = "\u2014") {
+  if (is.null(x) || length(x) == 0 || all(is.na(x)) || all(as.character(x) == ""))
+    return(na)
+  if (is.list(x) && length(x) == 1) x <- x[[1]]
+  if (is.numeric(x) && length(x) == 1) return(as.character(x))
+  as.character(x)[1]
+}
+
+ksl_ds_default <- function(x, default = "\u2014") ksl_ds_na(x, default)
+
+ksl_ds_state_kind <- function(state) {
+  if (is.null(state) || !nzchar(as.character(state))) return("unknown")
+  s <- tolower(as.character(state))
+  if (s %in% c("collected", "done", "completed", "ok", "healthy", "reachable",
+               "on", "idle", "up")) return("good")
+  if (s %in% c("warning", "degraded", "mixed", "warn", "drain", "draining",
+               "drained", "planned", "reserved")) return("warn")
+  if (s %in% c("failed", "bad", "critical", "unhealthy", "unreachable",
+               "down", "off", "dead")) return("bad")
+  if (s %in% c("missing", "unknown", "not collected", "na")) return("unknown")
+  if (s %in% c("not_attempted_powered_off", "not_attempted_power_unknown")) return("off")
+  "neutral"
+}
+
+# ---------------------------------------------------------------------------
+# Cards and sections
+# ---------------------------------------------------------------------------
+ksl_ds_card <- function(title = NULL, ..., class = NULL, compact = FALSE) {
+  body_class <- "ksl-ds-card-body"
+  if (isTRUE(compact)) body_class <- paste(body_class, "compact")
+  tagList(
+    div(class = paste("ksl-ds-card", class),
+      if (!is.null(title)) div(class = "ksl-ds-card-header", title) else NULL,
+      div(class = body_class, ...)
+    )
+  )
+}
+
+ksl_ds_section <- function(title, ..., class = NULL) ksl_ds_card(title = title, ..., class = class)
+
+ksl_ds_grid <- function(..., cols = 2, class = NULL) {
+  cls <- paste0("ksl-ds-grid-", as.integer(cols))
+  if (!is.null(class)) cls <- paste(cls, class)
+  div(class = cls, ...)
+}
+
+# ---------------------------------------------------------------------------
+# Key / value rows
+# ---------------------------------------------------------------------------
+ksl_ds_kv <- function(label, value, class = NULL, wide = FALSE) {
+  if (inherits(value, "shiny.tag") || inherits(value, "shiny.tag.list")) {
+    v <- value
+  } else if (is.null(value) || length(value) == 0 || all(is.na(value))) {
+    v <- span(class = "ksl-ds-na", "\u2014")
+  } else if (is.numeric(value)) {
+    v <- span(class = "ksl-ds-value-mono", as.character(value))
+  } else {
+    v <- span(as.character(value))
+  }
+  dt_class <- "ksl-ds-dt"
+  if (isTRUE(wide)) dt_class <- paste(dt_class, "ksl-ds-dt-wide")
+  div(class = paste("ksl-ds-dl-row", class),
+    div(class = dt_class, label),
+    div(class = "ksl-ds-dd", v)
+  )
+}
+
+ksl_ds_dl <- function(..., class = NULL) {
+  div(class = paste("ksl-ds-dl", class), ...)
+}
+
+# ---------------------------------------------------------------------------
+# Badges and pills
+# ---------------------------------------------------------------------------
+ksl_ds_pill <- function(text, kind = "neutral", color = NULL, icon = NULL) {
+  cls <- paste("ksl-ds-pill", kind)
+  if (!is.null(color) && nzchar(color)) {
+    style <- sprintf("background:%s20;border-color:%s50;color:%s;", color, color, color)
+    return(span(class = cls, style = style, if (!is.null(icon)) tagList(shiny::icon(icon), text) else text))
+  }
+  span(class = cls, if (!is.null(icon)) tagList(shiny::icon(icon), text) else text)
+}
+
+ksl_ds_pill_state <- function(state, text = NULL) {
+  if (is.null(text) && is.null(state)) return(ksl_ds_pill("\u2014", "unknown"))
+  if (is.null(text)) text <- toupper(as.character(state))
+  ksl_ds_pill(text, ksl_ds_state_kind(as.character(state)))
+}
+
+# ---------------------------------------------------------------------------
+# KPIs
+# ---------------------------------------------------------------------------
+ksl_ds_kpi <- function(label, value, note = NULL, kind = "neutral") {
+  div(class = paste("ksl-ds-kpi", kind),
+    div(class = "ksl-ds-kpi-label", label),
+    div(class = "ksl-ds-kpi-value", ksl_ds_na(value, "\u2014")),
+    if (!is.null(note)) div(class = "ksl-ds-kpi-note", note) else NULL
+  )
+}
+
+ksl_ds_kpi_grid <- function(...) div(class = "ksl-ds-kpi-grid", ...)
+
+# ---------------------------------------------------------------------------
+# Progress
+# ---------------------------------------------------------------------------
+ksl_ds_progress <- function(value, max_value = 100, unit = "percent", kind = "good",
+                            digits = 1, label = NULL, cap = NULL) {
+  v <- suppressWarnings(as.numeric(value))
+  if (length(v) == 0 || is.na(v) || !is.finite(v)) {
+    return(span(class = "ksl-ds-na", "not collected"))
+  }
+  m <- suppressWarnings(as.numeric(max_value))
+  if (is.na(m) || m <= 0) m <- 100
+  pct <- min(100, max(0, 100 * v / m))
+  if (pct < 5 && v > 0) pct <- 5  # show a sliver
+  if (unit == "percent") {
+    display <- sprintf(paste0("%.", digits, "f%%"), pct)
+  } else if (unit == "W") {
+    display <- sprintf("%.0f W", v)
+  } else if (unit == "C") {
+    display <- sprintf("%.0f \u00b0C", v)
+  } else if (unit == "GB") {
+    display <- sprintf("%.1f GB", v)
+  } else {
+    display <- as.character(round(v, digits))
+  }
+  if (is.null(label)) label <- display
+  if (is.null(cap)) {
+    cap <- if (unit == "percent") "OF 100%" else paste("/", round(m, 1), unit)
+  }
+  div(class = paste("ksl-ds-progress", kind),
+    div(class = "ksl-ds-progress-bar", style = sprintf("width:%.2f%%;", pct)),
+    div(class = "ksl-ds-progress-text",
+        span(class = "ksl-ds-progress-label", label),
+        span(class = "ksl-ds-progress-cap", cap))
+  )
+}
+
+# ---------------------------------------------------------------------------
+# Empty / alert
+# ---------------------------------------------------------------------------
+ksl_ds_empty <- function(text) div(class = "ksl-ds-empty", text)
+ksl_ds_alert <- function(text, kind = "warn") div(class = paste("ksl-ds-alert", kind), text)
+
+# ---------------------------------------------------------------------------
+# Uptime / age helpers
+# ---------------------------------------------------------------------------
+ksl_ds_uptime <- function(seconds) {
+  if (is.null(seconds) || is.na(seconds)) return("\u2014")
+  s <- as.numeric(seconds)
+  if (s < 60) return(sprintf("%ds", s))
+  if (s < 3600) return(sprintf("%dm", round(s/60)))
+  if (s < 86400) return(sprintf("%dh %dm", floor(s/3600), floor((s%%3600)/60)))
+  d <- floor(s/86400)
+  if (d < 365) return(sprintf("%dd %dh", d, floor((s%%86400)/3600)))
+  sprintf("%dy %dd", floor(d/365), d%%365)
+}
+
+# ---------------------------------------------------------------------------
+# Title / flex utilities
+# ---------------------------------------------------------------------------
+ksl_ds_section_title <- function(title) div(class = "ksl-ds-section-title", title)
+ksl_ds_flex <- function(...) div(class = "ksl-ds-flex-row", ...)
+ksl_ds_stack <- function(..., gap = "md") div(class = paste0("ksl-ds-stack-", gap), ...)
