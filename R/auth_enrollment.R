@@ -9,13 +9,8 @@ library(DBI)
 library(openssl)
 
 ksl_enrollment_token_format <- function(raw) {
-<<<<<<< HEAD
   # 16 bytes -> 64 hex chars -> 4x4
   hex <- toupper(sodium::bin2hex(raw))
-=======
-  # 16 bytes -> 32 hex chars -> 4x4
-  hex <- paste(format(as.hexmode(raw), width = 2, upper.case = TRUE), collapse = "")
->>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
   paste(substring(hex, c(1, 9, 17, 25), c(8, 16, 24, 32)), collapse = "-")
 }
 
@@ -50,11 +45,7 @@ ksl_enrollment_token_create <- function(username, purpose = "enrollment", actor 
     "UPDATE enrollment_tokens SET status = 'REVOKED', revoked_at = :t WHERE username = :u AND purpose = :p AND status = 'ACTIVE'",
     list(t = ksl_ts(), u = u, p = purpose))
 
-<<<<<<< HEAD
   id <- toupper(sodium::bin2hex(openssl::rand_bytes(16)))
-=======
-  id <- paste(format(as.hexmode(openssl::rand_bytes(16)), width = 2, upper.case = TRUE), collapse = "")
->>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
   raw <- openssl::rand_bytes(16)
   token <- ksl_enrollment_token_format(raw)
   token_hash <- as.character(openssl::sha256(token))

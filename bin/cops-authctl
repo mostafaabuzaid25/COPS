@@ -70,11 +70,7 @@ iso_from_duration() {
     *d) seconds="${d%d}"; seconds=$((seconds * 86400)) ;;
     *)  seconds="$d" ;;
   esac
-<<<<<<< HEAD
   date -u -d "+$seconds seconds" +"%Y-%m-%dT%H:%M:%SZ"
-=======
-  date -u -d "@${now} + $seconds seconds" +"%Y-%m-%dT%H:%M:%SZ"
->>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
 }
 
 write_mode() {
@@ -88,11 +84,7 @@ write_mode() {
   "mode": "$mode",
   "changed_at": "$(iso_now)",
   "changed_by": "root",
-<<<<<<< HEAD
   "reason": $(printf '%s' "$reason" | jq -R -s '.' 2>/dev/null || printf '%s' "$reason" | python3 -c 'import json,sys; sys.stdout.write(json.dumps(sys.stdin.read()))'),
-=======
-  "reason": $(jq -R --slurp '.' <<<"$reason" 2>/dev/null || python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()), end="")' <<<"$reason"),
->>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
   "expected_until": $(if [[ -n "$expires" ]]; then echo "\"$expires\""; else echo "null"; fi)
 }
 EOF

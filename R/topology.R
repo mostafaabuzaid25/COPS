@@ -836,12 +836,8 @@ ksl_build_layout <- function(node) {
 
   components[[length(components) + 1L]] <- list(
     x = left_in, y = top_y, w = drive_bay_w, h = drive_bay_h,
-<<<<<<< HEAD
     type = "drive", label = "Drives", idx = 0,
     data = inv$drives,
-=======
-    type = "drive", label = "Drives",
->>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
     tooltip = paste(n_drive, "drives"),
     children = ksl_drive_bay(left_in, top_y, drive_bay_w, drive_bay_h, n_drive))
 
@@ -870,13 +866,9 @@ ksl_build_layout <- function(node) {
 
     components[[length(components) + 1L]] <- list(
       x = cpu_x, y = cpu_y, w = cpu_w, h = cpu_h, type = "cpu",
-<<<<<<< HEAD
       label = cpu_label, idx = i,
       data = c(p, list(temperature_c = temp, utilization_pct = cpu_util,
                        socket_index = i)),
-=======
-      label = cpu_label,
->>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
       tooltip = paste0(cpu_label, ": ", cores, " cores @ ",
                        ksl_or_num(p$current_mhz, NA), " MHz"),
       children = ksl_cpu_block(cpu_x, cpu_y, cpu_w, cpu_h, i, temp, cpu_util,
@@ -897,12 +889,8 @@ ksl_build_layout <- function(node) {
         }
         components[[length(components) + 1L]] <- list(
           x = dimm_x, y = cpu_y, w = dimm_w, h = dimm_h, type = "dimm",
-<<<<<<< HEAD
           label = dimm_label, idx = i,
           data = socket_dimms,
-=======
-          label = dimm_label,
->>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
           tooltip = paste0(length(socket_dimms), " DIMM slots for ",
                            ksl_or_empty(p$socket, paste0("CPU", i)), " (", dimm_label, ")"),
           children = ksl_dimm_socket(dimm_x, cpu_y, dimm_w, dimm_h, socket_dimms,
@@ -933,12 +921,8 @@ ksl_build_layout <- function(node) {
       }
       components[[length(components) + 1L]] <- list(
         x = gx, y = gy, w = gpu_w, h = gpu_h, type = "gpu",
-<<<<<<< HEAD
         label = gpu_label, idx = i,
         data = g,
-=======
-        label = gpu_label,
->>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
         tooltip = paste0(gpu_label, " ", ksl_or_empty(g$pci)),
         children = ksl_gpu_block(gx, gy, gpu_w, gpu_h, i,
                                  ksl_or_num(g$temperature_c, NA_real_), fans = 3))
@@ -959,12 +943,8 @@ ksl_build_layout <- function(node) {
       n <- inv$nics[[i]]
       components[[length(components) + 1L]] <- list(
         x = nx, y = ny, w = nic_w, h = nic_h, type = "nic",
-<<<<<<< HEAD
         label = ksl_or_empty(n$name), idx = i,
         data = n,
-=======
-        label = ksl_or_empty(n$name),
->>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
         tooltip = ksl_nic_tooltip(n),
         children = ksl_nic_card(nx, ny, nic_w, nic_h, i, n))
     }
@@ -983,12 +963,8 @@ ksl_build_layout <- function(node) {
     pv <- ksl_or_num(p$voltage_v, NA_real_)
     components[[length(components) + 1L]] <- list(
       x = psu_start_x + (i - 1L) * (psu_w_max + 15), y = psu_y, w = psu_w_max, h = psu_h,
-<<<<<<< HEAD
       type = "psu", label = paste0("PSU", i), idx = i,
       data = p,
-=======
-      type = "psu", label = paste0("PSU", i),
->>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
       tooltip = paste0("PSU", i, " ", if (is.finite(pw)) paste0(pw, "W") else ""),
       children = ksl_psu_block(psu_start_x + (i - 1L) * (psu_w_max + 15), psu_y,
                                psu_w_max, psu_h, i, pw, pv))
@@ -1006,12 +982,8 @@ ksl_build_layout <- function(node) {
     flabel <- ksl_or_empty(f$name, paste0("FAN", i))
     components[[length(components) + 1L]] <- list(
       x = fan_x, y = fy, w = fan_w, h = fan_h, type = "fan",
-<<<<<<< HEAD
       label = flabel, idx = i,
       data = f,
-=======
-      label = flabel,
->>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
       tooltip = paste0(flabel, " ", if (is.finite(rpm)) paste0(rpm, " RPM") else "N/A"),
       children = ksl_fan_item(fan_x, fy, fan_w, fan_h, i, rpm))
   }
@@ -1023,7 +995,6 @@ ksl_build_layout <- function(node) {
   H <- max(bottoms, ch_y + 400) + 40
   ch_h <- H - 110
 
-<<<<<<< HEAD
   sys_info <- list(system = inv$system, u = u, power_total = pwr_total)
 
   base <- list(
@@ -1037,26 +1008,13 @@ ksl_build_layout <- function(node) {
          label = model_label, idx = 0,
          data = sys_info,
          tooltip = paste(model_label, u, "U chassis"),
-=======
-  base <- list(
-    list(x = 0, y = 0, w = W, h = H, type = "chassis",
-         label = "Chassis", tooltip = paste(model_label, u, "U chassis"),
-         children = ksl_rect(0, 0, W, H, rx = 0,
-                             fill = "#0d1117", stroke = "none")),
-    list(x = ch_x, y = ch_y, w = ch_w, h = ch_h, type = "chassis",
-         label = model_label, tooltip = paste(model_label, u, "U chassis"),
->>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
          children = ksl_rect(ch_x, ch_y, ch_w, ch_h, rx = 12,
                              fill = "#0d1117", stroke = brand,
                              stroke_width = 3, class = "ksl-topology-chassis")),
     list(x = W / 2 - 150, y = 18, w = 300, h = 40, type = "title",
-<<<<<<< HEAD
          label = model_label, idx = 0,
          data = sys_info,
          tooltip = model_label,
-=======
-         label = model_label, tooltip = model_label,
->>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
          children = shiny::tagList(
            ksl_text(W / 2, 30, toupper(model_label), size = "15px",
                     fill = "#c9d1d9", weight = "bold"),
@@ -1067,13 +1025,9 @@ ksl_build_layout <- function(node) {
                     size = "9px", fill = "#8b949e")
          )),
     list(x = ch_x + 120, y = ch_y + 20, w = ch_w - 240, h = 20, type = "airflow",
-<<<<<<< HEAD
          label = "Airflow", idx = 0,
          data = NULL,
          tooltip = "Front intake → rear exhaust",
-=======
-         label = "Airflow", tooltip = "Front intake → rear exhaust",
->>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
          children = ksl_airflow(ch_x + 120, ch_y + 20, ch_w - 240))
   )
 
@@ -1087,7 +1041,6 @@ ksl_server_svg <- function(layout) {
   if (is.null(layout) || is.null(layout$components)) {
     return(shiny::tags$svg())
   }
-<<<<<<< HEAD
   comps <- lapply(seq_along(layout$components), function(i) {
     c <- layout$components[[i]]
     if (is.null(c) || is.null(c$children)) return(NULL)
@@ -1102,17 +1055,6 @@ ksl_server_svg <- function(layout) {
       list(shiny::tags$title(as.character(c$tooltip)), c$children)
     }
     do.call(shiny::tags$g, c(attrs, children))
-=======
-  comps <- lapply(layout$components, function(c) {
-    if (is.null(c) || is.null(c$children)) return(NULL)
-    if (identical(c$type, "title")) {
-      shiny::tags$g(class = paste("ksl-topo-component", c$type), c$children)
-    } else {
-      shiny::tags$g(class = paste("ksl-topo-component", c$type),
-                    shiny::tags$title(as.character(c$tooltip)),
-                    c$children)
-    }
->>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
   })
   do.call(shiny::tags$svg,
           c(list(viewBox = paste("0 0", layout$W, layout$H),
@@ -1123,7 +1065,6 @@ ksl_server_svg <- function(layout) {
             comps))
 }
 
-<<<<<<< HEAD
 ksl_component_svg <- function(c) {
   if (is.null(c) || is.null(c$children)) {
     return(shiny::tags$svg())
@@ -1281,8 +1222,6 @@ ksl_component_detail <- function(c) {
          shiny::div(class = "ksl-empty", "No details for this component."))
 }
 
-=======
->>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
 ksl_tab_topology <- function(node) {
   has_data <- !is.null(node) && (!is.null(node$hardware) || !is.null(node$inventory) || !is.null(node$ssh$inventory))
   if (!has_data) {
@@ -1307,7 +1246,6 @@ ksl_tab_topology <- function(node) {
       paste0(inv$system$chassis, " · ", status_bar, " · Sources: ", sources)))
   shiny::div(class = "ksl-topology ksl-topology-fullscreen",
              header,
-<<<<<<< HEAD
              shiny::div(class = "ksl-topology-canvas-wrap",
                shiny::div(class = "ksl-topology-canvas",
                           ksl_server_svg(ksl_build_layout(node))),
@@ -1329,10 +1267,6 @@ ksl_tab_topology <- function(node) {
                  });
                })();
              ")))
-=======
-             shiny::div(class = "ksl-topology-canvas",
-                        ksl_server_svg(ksl_build_layout(node))))
->>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
 }
 
 # ---------------------------------------------------------------------------

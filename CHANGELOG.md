@@ -10,7 +10,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-<<<<<<< HEAD
 ### Network Topology tab (2026-08-24)
 
 - Added a new main **Network Topology** tab to `app.R`.
@@ -84,8 +83,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ksl_normalize_inventory()` passes these through and `ksl_detail_*()` renderers now
   display the richer fields.
 
-=======
->>>>>>> cc452f91ba600298d7dc68608dde9ad09980ac5c
 ### SOL / Open Console (2026-08-20)
 
 - `R/api_client.R` `ksl_sol_start()` now waits 1 s after creating the tmux

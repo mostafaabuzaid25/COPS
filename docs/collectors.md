@@ -90,7 +90,11 @@ A single SSH session per node runs a static, base64-encoded probe
 - GPU telemetry (`nvidia-smi --query-gpu` CSV)
 - DMI hardware details (manufacturer, model, serial, BIOS, board)
 - Failed systemd services
-- Network interface addresses
+- Network interface addresses, states, and routes
+- `ip -j` output for addresses, links, routes, neighbors, extended link detail
+- Bridges, VLANs, bond/team configuration, and LLDP neighbors (optional)
+- `ethtool` speed, duplex, driver, and statistics per interface
+- `/etc/resolv.conf` and `hostname -f`
 
 ### Key invariant: one session per node
 
