@@ -1,0 +1,75 @@
+# Theme / colour state engine tests
+# Run with: Rscript --vanilla tests/test-theme-state.R
+
+suppressPackageStartupMessages({
+  source("R/api_client.R")
+  source("R/color_scheme.R")
+})
+
+fail <- function(msg) stop(msg, call. = FALSE)
+
+# --- Test 1: node_types theme dispatch returns a palette, not defaults --------
+defaults <- KSL_TYPE_DEFAULTS
+harmonic <- ksl_categorical_palette("node_types", "harmonic", NULL)
+if (length(harmonic) != length(defaults))
+  fail("Harmonic node-type palette has wrong number of states")
+if (all(harmonic == defaults))
+  fail("Harmonic node-type palette is identical to defaults (theme not applied)")
+
+# --- Test 2: switching from Custom to Harmonic replaces all colours -----------
+custom <- list(
+  gpu = "#FF0000",
+  cpu = "#00FF00",
+  smp = "#00FF00",
+  headnode = "#0000FF",
+  storage = "#0000FF",
+  rds = "#0000FF",
+  infrastructure = "#0000FF",
+  network = "#0000FF",
+  switch = "#0000FF",
+  pdu = "#0000FF",
+  custom = "#0000FF",
+  unknown = "#0000FF"
+)
+# Start with a custom palette then recompute it with the Harmonic theme.
+# The saved custom colours must NOT leak through to the Harmonic result.
+harmonic_from_custom <- ksl_categorical_palette("node_types", "harmonic", custom)
+if (any(harmonic_from_custom != harmonic))
+  fail("Saved custom colours leaked into a Harmonic request")
+
+# --- Test 3: custom theme preserves edits ------------------------------------
+reloaded <- ksl_categorical_palette("node_types", "custom", custom)
+if (reloaded[["gpu"]] != "#FF0000" || reloaded[["cpu"]] != "#00FF00")
+  fail("Custom theme did not preserve the edited colours")
+
+# --- Test 4: load_color_scheme detects custom vs exact preset ----------------
+cfg <- list(color_scheme = list(
+  node_types = list(theme = "harmonic", colors = as.list(harmonic))
+))
+loaded <- ksl_load_color_scheme(cfg)
+if (loaded$node_types$theme != "harmonic")
+  fail("Exact Harmonic palette was incorrectly reclassified as custom")
+
+cfg2 <- list(color_scheme = list(
+  node_types = list(theme = "harmonic", colors = custom)
+))
+loaded2 <- ksl_load_color_scheme(cfg2)
+if (loaded2$node_types$theme != "custom")
+  fail("Non-Harmonic colours were not reclassified as custom")
+
+cfg3 <- list(color_scheme = list(
+  node_types = list(theme = "custom", colors = custom)
+))
+loaded3 <- ksl_load_color_scheme(cfg3)
+if (loaded3$node_types$theme != "custom")
+  fail("Explicit custom section was not preserved")
+
+# --- Test 5: slurm/health still use semantic theme engine --------------------
+slurm_dark3 <- ksl_categorical_palette("slurm", "dark3", NULL)
+if (all(slurm_dark3 == KSL_SLURM_DEFAULTS))
+  fail("Dark 3 slurm theme is identical to defaults")
+health_dark3 <- ksl_categorical_palette("health", "dark3", NULL)
+if (all(health_dark3 == KSL_HEALTH_DEFAULTS))
+  fail("Dark 3 health theme is identical to defaults")
+
+cat("theme-state engine tests: OK\n")
