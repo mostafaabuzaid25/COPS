@@ -10,6 +10,66 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Engineering audit and hardening pass (2026-08-24)
+
+#### Performance
+- Reduced merged snapshot from ~84 MB to ~19 MB by removing unused
+  `ethtool_stats` and duplicate `ssh$inventory` payload (77% size
+  reduction, 86% JSON parse time reduction: 5.17s → 0.70s).
+- Cached parsed snapshot object in `R/cache.R` keyed on mtime+size,
+  eliminating redundant JSON parsing on every 1-second poll.
+- Cached `ksl_load_clusters()` by file mtime in `R/api_client.R`,
+  eliminating 23+ redundant JSON reads per reactive cycle.
+- Replaced 575-file per-node JSON reads in inventory UI with the
+  already-parsed merged snapshot from `raw_snapshot()`.
+
+#### Bug fixes
+- Fixed inventory UI crash caused by `ssh_host` schema mismatch between
+  `R/rack_config.R` (11 columns) and `R/inventory_validator.R` (12
+  columns). `nzchar(NULL)` returned `logical(0)`, crashing `if`.
+- Fixed notification recovery events not being stored in the database.
+  Recovery events were created but never persisted via
+  `ksl_notify_store_event`, so the events table never showed them as
+  resolved.
+- Fixed `ksl_send_email_mailx`: the `"<"` argument was rejected by
+  `ksl_safe_process_run`'s shell metacharacter guard, making mailx
+  delivery impossible. Now uses the `stdin` parameter.
+- Fixed SQLite concurrent write risk: changed `BEGIN TRANSACTION` to
+  `BEGIN IMMEDIATE` in `ksl_notify_process_snapshot`.
+- Fixed stale notification test expecting old `mxa1026@case.edu`
+  recipient instead of the configured `son.of.abuzaid@gmail.com`.
+
+#### Security
+- Added `ksl_constant_time_eq()` for constant-time token comparison
+  to prevent timing attacks on enrollment token verification.
+- Removed master key from environment variable. `ksl_auth_init()` no
+  longer calls `Sys.setenv(COPS_MASTER_KEY=...)`. The key is loaded
+  on demand from `/etc/cops-auth/master.key` (mode 0600).
+- Standardized login error messages to "Authentication failed" to
+  prevent username/account enumeration.
+- Added `ksl_sanitize_recipient()` to strip CR/LF from email addresses,
+  preventing email header injection in notification delivery.
+
+#### Refactoring
+- Removed 430 lines of dead report code from `R/report.R`
+  (`ksl_report_build`, `ksl_report_html`, and all section builders).
+  These were superseded by the Quarto-based report pipeline.
+- Added Quarto installation check in `ksl_report_render()` before
+  attempting to render.
+- Consolidated 4 duplicate safe extraction helper implementations
+  (`ksl_rep_or`, `ksl_rd_or`, `ksl_lc_or`, `ksl_rec_or`) into shared
+  `R/utils.R` with `ksl_safe_or()` and `ksl_safe_num()`.
+
+#### Sanity checker fixes
+- BMC map duplicate IP check now understands the t-prefix convention
+  (comp349/compt349 share a physical BMC).
+- Cross-node BMC duplicate check excludes 0.0.0.0 placeholder.
+- R package dependency check excludes `::` matches inside string
+  literals (was matching "SSH::" and "BMC::" in notification
+  fingerprints as false package names).
+- Branch name check is case-insensitive.
+- GitHub remote check inspects origin URL for github.com.
+
 ### Production hardening and operations audit (2026-08-24)
 
 - Added `bin/cops-sanity-check` for repository, configuration, security, services,
