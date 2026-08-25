@@ -133,6 +133,7 @@ ksl_metric_registry <- function(data) {
     if (!is.null(node$gpu) && is.list(node$gpu) && length(node$gpu) > 0) {
       for (gname in names(node$gpu)) {
         g <- node$gpu[[gname]]
+        if (!is.list(g)) next
         for (field in c("temperature", "utilization", "memory_util", "power")) {
           mid <- paste0("gpu.", field, ".", gname)
           if (!(mid %in% seen) && !is.null(g[[field]])) {
@@ -156,6 +157,7 @@ ksl_metric_registry <- function(data) {
     if (!is.null(node$network) && is.list(node$network)) {
       for (iname in names(node$network)) {
         nic <- node$network[[iname]]
+        if (!is.list(nic)) next
         for (field in c("operstate", "carrier", "rx_errors", "tx_errors", "rx_dropped", "tx_dropped")) {
           if (!is.null(nic[[field]])) {
             mid <- paste0("nic.", field, ".", iname)
