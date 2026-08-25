@@ -7,23 +7,23 @@
 # Slurm, or network access.
 #
 # Canonical header:
-#   HOSTNAME,RACK,RU,HEIGHT,CLUSTER,HIGH-BW,LOW-BW,TYPE,BMC IP,BMC USER,BMC CHECK
+#   HOSTNAME,RACK,RU,HEIGHT,CLUSTER,HIGH-BW,LOW-BW,SSH-HOST,TYPE,BMC IP,BMC USER,BMC CHECK
 # =============================================================================
 
 # --- constants ---------------------------------------------------------------
 
-KSL_INVENTORY_CANONICAL_HEADER <- "HOSTNAME,RACK,RU,HEIGHT,CLUSTER,HIGH-BW,LOW-BW,TYPE,BMC IP,BMC USER,BMC CHECK"
-KSL_INVENTORY_LEGACY_HEADER <- "hostname,rack,ru,height,cluster,high_bw,low_bw,type,bmc_ip,bmc_user,bmc_check"
+KSL_INVENTORY_CANONICAL_HEADER <- "HOSTNAME,RACK,RU,HEIGHT,CLUSTER,HIGH-BW,LOW-BW,SSH-HOST,TYPE,BMC IP,BMC USER,BMC CHECK"
+KSL_INVENTORY_LEGACY_HEADER <- "hostname,rack,ru,height,cluster,high_bw,low_bw,ssh_host,type,bmc_ip,bmc_user,bmc_check"
 KSL_INVENTORY_HEADER <- KSL_INVENTORY_CANONICAL_HEADER
 
 KSL_INVENTORY_COLUMNS <- c(
   "hostname", "rack", "ru", "height", "cluster",
-  "high_bw", "low_bw", "type", "bmc_ip", "bmc_user", "bmc_check"
+  "high_bw", "low_bw", "ssh_host", "type", "bmc_ip", "bmc_user", "bmc_check"
 )
 
 KSL_INVENTORY_DISPLAY <- c(
   "HOSTNAME", "RACK", "RU", "HEIGHT", "CLUSTER",
-  "HIGH-BW", "LOW-BW", "TYPE", "BMC IP", "BMC USER", "BMC CHECK"
+  "HIGH-BW", "LOW-BW", "SSH-HOST", "TYPE", "BMC IP", "BMC USER", "BMC CHECK"
 )
 
 KSL_INVENTORY_TYPES <- c(
@@ -79,8 +79,8 @@ ksl_inventory_header_detect <- function(line) {
   line <- trimws(line)
   if (!nzchar(line) || startsWith(line, "#")) return(NA)
   parts <- strsplit(line, ",")[[1]]
-  if (length(parts) != 11) {
-    # A data row with != 11 columns is not a header; let validation catch it.
+  if (length(parts) != 12) {
+    # A data row with != 12 columns is not a header; let validation catch it.
     return(FALSE)
   }
   tokens <- ksl_inventory_token(parts)
@@ -102,7 +102,7 @@ ksl_inventory_header_kind <- function(line) {
   line <- trimws(line)
   if (!nzchar(line) || startsWith(line, "#")) return("none")
   parts <- strsplit(line, ",")[[1]]
-  if (length(parts) != 11) return("none")
+  if (length(parts) != 12) return("none")
   tokens <- ksl_inventory_token(parts)
   canonical <- ksl_inventory_canonical_tokens()
   legacy <- ksl_inventory_legacy_tokens()
@@ -361,21 +361,21 @@ ksl_inventory_read_raw <- function(path) {
       fields <- strsplit(line, ",")[[1]]
       fields <- trimws(fields)
       # Remove leading/trailing empty strings? No: empty fields are meaningful.
-      if (length(fields) != 11) {
+      if (length(fields) != 12) {
         issues[[length(issues) + 1L]] <- list(
           severity = "error",
           line = ln,
           hostname = if (length(fields) >= 1) fields[1] else "",
           field = "columns",
           message = sprintf(
-            "expected 11 columns, got %d (line %d, hostname '%s')",
+            "expected 12 columns, got %d (line %d, hostname '%s')",
             length(fields), ln,
             if (length(fields) >= 1) fields[1] else ""
           )
         )
         # Pad or truncate so the rest of validation can continue.
-        if (length(fields) < 11) fields <- c(fields, rep("", 11 - length(fields)))
-        if (length(fields) > 11) fields <- fields[1:11]
+        if (length(fields) < 12) fields <- c(fields, rep("", 12 - length(fields)))
+        if (length(fields) > 12) fields <- fields[1:12]
       }
       rows[i, ] <- fields
     }

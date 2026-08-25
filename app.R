@@ -3002,7 +3002,7 @@ server <- function(input, output, session) {
     } else "root"
 
     lines <- readLines(racks_path, warn = FALSE)
-    header <- "HOSTNAME,RACK,RU,HEIGHT,TYPE,CLUSTER,HIGH-BW,LOW-BW,BMC IP,BMC USER,BMC Check"
+    header <- "HOSTNAME,RACK,RU,HEIGHT,TYPE,CLUSTER,HIGH-BW,LOW-BW,SSH-HOST,BMC IP,BMC USER,BMC Check"
     exported <- c(exported, header)
     for (line in lines) {
       trimmed <- trimws(line)
@@ -3042,11 +3042,13 @@ server <- function(input, output, session) {
       if (!is.null(host_rec)) {
         high_bw <- host_rec$high_bw
         low_bw <- host_rec$low_bw
+        ssh_host <- if (!is.null(host_rec$ssh_host)) as.character(host_rec$ssh_host) else high_bw
         ipmi_ip <- host_rec$ipmi_ip
       } else {
         # Fallback: derive from name pattern
         high_bw <- device
         low_bw <- device
+        ssh_host <- device
         if (grepl("t[0-9]", device)) {
           low_bw <- sub("t(?=[0-9])", "", device, perl = TRUE)
         } else if (grepl("^(comp|smp|gpu|cgpu|aisc|aiscii)[0-9]", device)) {
@@ -3065,8 +3067,8 @@ server <- function(input, output, session) {
       # BMC user/check come from the fetch result, otherwise leave blank/fail
       bmc_user <- if (!is.null(host_rec) && !is.null(host_rec$bmc_user)) as.character(host_rec$bmc_user) else ""
       bmc_check <- if (!is.null(host_rec) && !is.null(host_rec$bmc_check)) as.character(host_rec$bmc_check) else ""
-      exported <- c(exported, sprintf("%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s",
-        device, rack, ru, height, dev_type, cluster, high_bw, low_bw, ipmi_ip, bmc_user,
+      exported <- c(exported, sprintf("%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s",
+        device, rack, ru, height, dev_type, cluster, high_bw, low_bw, ssh_host, ipmi_ip, bmc_user,
         bmc_check))
     }
     paste(exported, collapse = "\n")
@@ -4498,6 +4500,7 @@ server <- function(input, output, session) {
       cluster <- trimws(parsed$cluster[i])
       high_bw <- trimws(parsed$high_bw[i])
       low_bw  <- trimws(parsed$low_bw[i])
+      ssh_host <- trimws(parsed$ssh_host[i])
 
       dev_type <- toupper(trimws(parsed$type[i]))
       if (is.na(dev_type) || !nzchar(dev_type)) {
@@ -4521,10 +4524,11 @@ server <- function(input, output, session) {
       if (!is.null(host_rec)) {
         if (!nzchar(high_bw)) high_bw <- as.character(host_rec$high_bw)[1]
         if (!nzchar(low_bw))  low_bw  <- as.character(host_rec$low_bw)[1]
+        if (!nzchar(ssh_host)) ssh_host <- as.character(host_rec$ssh_host)[1]
         if (!nzchar(parsed$bmc_ip[i]))   parsed$bmc_ip[i]   <- as.character(host_rec$ipmi_ip)[1]
         if (!nzchar(parsed$bmc_user[i])) parsed$bmc_user[i] <- as.character(host_rec$bmc_user)[1]
         if (!nzchar(parsed$bmc_check[i])) parsed$bmc_check[i] <- as.character(host_rec$bmc_check)[1]
-      } else if (!nzchar(high_bw) && !nzchar(low_bw)) {
+      } else if (!nzchar(high_bw) && !nzchar(low_bw) && !nzchar(ssh_host)) {
         if (grepl("t[0-9]", hostname)) {
           low_bw <- sub("t(?=[0-9])", "", hostname, perl = TRUE)
         } else if (grepl("^(comp|smp|gpu|cgpu|aisc|aiscii)[0-9]", hostname)) {
@@ -4549,6 +4553,7 @@ server <- function(input, output, session) {
         cluster = ksl_cluster_display(cluster),
         high_bw = high_bw,
         low_bw = low_bw,
+        ssh_host = ssh_host,
         type = dev_type,
         bmc_ip = parsed$bmc_ip[i],
         bmc_user = parsed$bmc_user[i],
@@ -4630,6 +4635,7 @@ server <- function(input, output, session) {
       cl       <- ksl_or_dash(page_frame$cluster[i])
       high     <- ksl_or_dash(page_frame$high_bw[i])
       low      <- ksl_or_dash(page_frame$low_bw[i])
+      ssh      <- ksl_or_dash(page_frame$ssh_host[i])
       dtype    <- ksl_or_dash(page_frame$type[i])
       bmcip    <- ksl_or_dash(page_frame$bmc_ip[i])
       bmcuser  <- ksl_or_dash(page_frame$bmc_user[i])
@@ -4647,6 +4653,7 @@ server <- function(input, output, session) {
         tags$td(swatch, cl),
         tags$td(high),
         tags$td(low),
+        tags$td(ssh),
         tags$td(dtype),
         tags$td(bmcip),
         tags$td(bmcuser),
@@ -4685,7 +4692,7 @@ server <- function(input, output, session) {
         actionButton("inv_save", "Save", class = "btn btn-success")
       ),
       div(class = "ksl-muted",
-          "Enter the inventory row below. Fields: HOSTNAME, RACK, RU, HEIGHT, CLUSTER, HIGH-BW, LOW-BW, TYPE, BMC IP, BMC USER, BMC Check."),
+          "Enter the inventory row below. Fields: HOSTNAME, RACK, RU, HEIGHT, CLUSTER, HIGH-BW, LOW-BW, SSH-HOST, TYPE, BMC IP, BMC USER, BMC Check."),
       br(),
       textInput("inv_form_hostname", "Hostname", value = "",
                 placeholder = "e.g. compt349"),
@@ -4695,6 +4702,7 @@ server <- function(input, output, session) {
       textInput("inv_form_cluster", "Cluster", value = "", placeholder = "e.g. PIONEER"),
       textInput("inv_form_high_bw", "High-BW", value = "", placeholder = "e.g. compt349"),
       textInput("inv_form_low_bw", "Low-BW", value = "", placeholder = "e.g. comp349"),
+      textInput("inv_form_ssh_host", "SSH Host", value = "", placeholder = "e.g. compt349 / comp349"),
       textInput("inv_form_type", "Type", value = "", placeholder = "e.g. CPU"),
       textInput("inv_form_bmc_ip", "BMC IP", value = "", placeholder = "e.g. 192.168.1.10"),
       textInput("inv_form_bmc_user", "BMC User", value = "", placeholder = "e.g. root"),
@@ -4998,6 +5006,7 @@ server <- function(input, output, session) {
     cluster   <- trimws(input$inv_form_cluster)
     high_bw   <- trimws(input$inv_form_high_bw)
     low_bw    <- trimws(input$inv_form_low_bw)
+    ssh_host  <- trimws(input$inv_form_ssh_host)
     bmc_ip    <- trimws(input$inv_form_bmc_ip)
     bmc_user  <- trimws(input$inv_form_bmc_user)
     bmc_check <- trimws(input$inv_form_bmc_check)
@@ -5036,10 +5045,10 @@ server <- function(input, output, session) {
       if (!is.null(edit_idx) && length(fields) >= 1 && trimws(fields[1]) == edit_idx) next
       out <- c(out, trimmed)
     }
-    # Add the new/edited row in canonical 11-column order
+    # Add the new/edited row in canonical 12-column order
     out <- c(out, paste(
       c(hostname, rack, as.integer(ru), as.integer(height), cluster,
-        high_bw, low_bw, type, bmc_ip, bmc_user, bmc_check),
+        high_bw, low_bw, ssh_host, type, bmc_ip, bmc_user, bmc_check),
       collapse = ","))
     writeLines(out, racks_path)
     layout_trigger(layout_trigger() + 1)
@@ -5128,6 +5137,7 @@ server <- function(input, output, session) {
         cl_val     <- frame$cluster[idx]
         high_val   <- frame$high_bw[idx]
         low_val    <- frame$low_bw[idx]
+        ssh_val    <- frame$ssh_host[idx]
         bmc_ip_val <- frame$bmc_ip[idx]
         bmc_user_val <- frame$bmc_user[idx]
         bmc_check_val <- frame$bmc_check[idx]
@@ -5148,6 +5158,7 @@ server <- function(input, output, session) {
             textInput("inv_form_cluster", "Cluster", value = as.character(cl_val)),
             textInput("inv_form_high_bw", "High-BW", value = as.character(high_val)),
             textInput("inv_form_low_bw", "Low-BW", value = as.character(low_val)),
+            textInput("inv_form_ssh_host", "SSH Host", value = as.character(ssh_val)),
             textInput("inv_form_type", "Type", value = as.character(type_val)),
             textInput("inv_form_bmc_ip", "BMC IP", value = as.character(bmc_ip_val)),
             textInput("inv_form_bmc_user", "BMC User", value = as.character(bmc_user_val)),
