@@ -1454,10 +1454,10 @@ ksl_node_header <- function(node) {
 }
 
 #' Full node drawer with tabs (rule 17, plus Console listed as Phase 6).
-ksl_node_drawer <- function(node) {
+ksl_node_drawer <- function(node, telemetry = NULL) {
   tabs <- list(
     tabPanel("Overview",    ksl_tab_overview(node)),
-    tabPanel("Topology",    ksl_tab_topology(node)),
+    tabPanel("Topology",    ksl_tab_topology(node, telemetry)),
     tabPanel("Slurm",       ksl_tab_slurm(node)),
     tabPanel("Hardware Group", ksl_tab_hardware_group(node)),
     tabPanel("Jobs",        ksl_tab_jobs(node)),

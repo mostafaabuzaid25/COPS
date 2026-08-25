@@ -480,7 +480,6 @@ comp261,KH05,10,1,smaster2,compt261,comp261,CPU,192.168.177.162,root,lanplus
 comp252,KH06,37,1,smaster2,compt252,comp252,CPU,192.168.177.153,root,lanplus
 comp262,KH05,11,1,smaster2,compt262,comp262,CPU,192.168.177.163,root,lanplus
 comp251,KH06,36,1,smaster2,compt251,comp251,CPU,192.168.177.152,root,lanplus
-cradle3208,KH15,25,2,unassigned,cradle3208t,cradle3208,CPU,192.168.188.108,root,lanplus
 hpctransfer1,KH10,26,1,smaster2,hpctransfer1,hpctransfer1,HEADNODE,,,-
 comp272,KH05,21,1,smaster2,compt272,comp272,CPU,192.168.177.173,root,unknown
 ondemand01,KH10,24,1,unassigned,ondemand01,ondemand01,HEADNODE,192.168.191.204,root,lanplus
@@ -511,3 +510,4 @@ nautilusg01,KH16,21,2,nautilusg,nautilusg01,nautilusg01,GPU,,,-
 cradle3213,KH15,15,2,unassigned,cradle3213t,cradle3213,GPU,192.168.188.113,root,lanplus
 nautilusg02,KH16,23,2,unassigned,nautilusg02,nautilusg02,GPU,drac-nautilusg02,root,-
 comp293,KH21,3,1,smaster2,compt293,drac-comp293,CPU,,root,unknown
+cradle3208,KH15,25,2,unassigned,cradle3208t,cradle3208,GPU,192.168.188.108,root,lanplus

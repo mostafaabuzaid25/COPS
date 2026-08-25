@@ -309,7 +309,57 @@ ksl_cpu_core_grid <- function(x, y, w, h, cores, util_pct, temp_c) {
   do.call(shiny::tags$g, c(list(class = "ksl-topo-cpu-grid"), children))
 }
 
-ksl_cpu_block <- function(x, y, w, h, idx, temp, util_pct, model, cores) {
+ksl_cpu_heatmap_g <- function(cores, x, y, w, h, mode = "cpu") {
+  n <- length(cores)
+  if (n == 0) return(NULL)
+  cols <- if (n <= 4) n else if (n <= 8) 4L else if (n <= 16) 8L else if (n <= 32) 8L else if (n <= 64) 8L else 16L
+  rows <- as.integer(ceiling(n / cols))
+  pad <- 4
+  cell_w <- (w - 2 * pad - (cols - 1) * pad) / cols
+  cell_h <- (h - 2 * pad - (rows - 1) * pad) / rows
+  cell <- min(cell_w, cell_h)
+  cell <- max(10, cell)
+  grid_w <- cols * cell + (cols - 1) * pad
+  grid_h <- rows * cell + (rows - 1) * pad
+  ox <- (w - grid_w) / 2
+  oy <- (h - grid_h) / 2
+
+  children <- list()
+  for (i in seq_along(cores)) {
+    c <- cores[[i]]
+    col <- (i - 1L) %% cols
+    row <- (i - 1L) %/% cols
+    cx <- ox + col * (cell + pad)
+    cy <- oy + row * (cell + pad)
+    fill <- if (isTRUE(c$online)) {
+      if (is.finite(c$usage_pct)) {
+        tryCatch(ksl_metric_color(mode, c$usage_pct / 100), error = function(e) "#3fb950")
+      } else "#30363d"
+    } else "#161b22"
+    stroke <- if (isTRUE(c$online)) "#8b949e" else "#f85149"
+    text_col <- if (isTRUE(c$online) && is.finite(c$usage_pct) && c$usage_pct > 60) "#0d1117" else "#c9d1d9"
+
+    logical_ids <- if (length(c$logical_ids) > 0) paste(c$logical_ids, collapse = ", ") else "none"
+    tooltip <- sprintf("Physical Core %s\nLogical CPUs: %s\nUsage: %s\nFreq: %s\nOnline: %s",
+                       ksl_or_dash(c$core_id, "?"),
+                       logical_ids,
+                       if (is.finite(c$usage_pct)) paste0(round(c$usage_pct), "%") else "Unknown",
+                       if (is.finite(c$freq_mhz)) paste0(round(c$freq_mhz), " MHz") else "Unknown",
+                       if (isTRUE(c$online)) "Yes" else "No")
+
+    children[[length(children) + 1L]] <- shiny::tags$g(class = "ksl-topo-heat-cell",
+      shiny::tags$title(tooltip),
+      ksl_rect(cx, cy, cell, cell, rx = 3, fill = fill, stroke = stroke, stroke_width = 1),
+      if (cell >= 16) ksl_text(cx + cell / 2, cy + cell / 2 - 4, ksl_or_dash(c$core_id, "?"), size = sprintf("%dpx", max(8, round(cell * 0.3))), fill = text_col, weight = "bold") else NULL,
+      if (cell >= 16 && is.finite(c$usage_pct)) ksl_text(cx + cell / 2, cy + cell / 2 + 7, paste0(round(c$usage_pct), "%"), size = sprintf("%dpx", max(7, round(cell * 0.22))), fill = text_col) else NULL
+    )
+  }
+
+  do.call(shiny::tags$g, c(list(class = "ksl-cpu-heatmap",
+                                transform = sprintf("translate(%s, %s)", x, y)), children))
+}
+
+ksl_cpu_block <- function(x, y, w, h, idx, temp, util_pct, model, cores, pkg = NULL) {
   color <- ksl_temp_color(temp)
   util_color <- ksl_cpu_util_color(util_pct)
   temp_str <- if (is.finite(temp)) paste0(round(temp), "°C") else "--"
@@ -317,6 +367,13 @@ ksl_cpu_block <- function(x, y, w, h, idx, temp, util_pct, model, cores) {
   model_str <- ksl_topology_or(model, "")
   header_h <- 22
   header_y <- y + header_h / 2
+  heat_h <- h - header_h - 12
+
+  heat <- if (!is.null(pkg) && length(pkg$cores) > 0) {
+    ksl_cpu_heatmap_g(pkg$cores, 0, header_h + 2, w, heat_h)
+  } else {
+    ksl_cpu_core_grid(0, header_h + 2, w, heat_h, cores, util_pct, temp)
+  }
 
   children <- list(
     ksl_rect(x, y, w, h, rx = 6, fill = "#21262d", stroke = color,
@@ -329,12 +386,21 @@ ksl_cpu_block <- function(x, y, w, h, idx, temp, util_pct, model, cores) {
              anchor = "end"),
     ksl_text(x + w / 2, header_y, paste0("CPU", idx), size = "11px",
              fill = "#c9d1d9", weight = "bold"),
-    if (nzchar(model_str)) ksl_text(x + w / 2, y + header_h + 9, model_str,
+    if (nzchar(model_str)) ksl_text(x + w / 2, y + h - 8, model_str,
                                     size = "8px", fill = "#8b949e") else NULL,
-    ksl_cpu_core_grid(x + 6, y + header_h + 12, w - 12, h - header_h - 18,
-                      cores, util_pct, temp)
+    shiny::tags$g(transform = sprintf("translate(%s, %s)", x, y), heat)
   )
   do.call(shiny::tags$g, c(list(class = "ksl-topo-zone"), children))
+}
+
+ksl_find_cpu_pkg <- function(telemetry, socket_idx) {
+  if (is.null(telemetry) || is.null(telemetry$cpu) || is.null(telemetry$cpu$packages)) return(NULL)
+  pkgs <- telemetry$cpu$packages
+  for (p in pkgs) {
+    if (isTRUE(p$package_id == socket_idx - 1L)) return(p)
+  }
+  if (socket_idx <= length(pkgs)) return(pkgs[[socket_idx]])
+  NULL
 }
 
 ksl_dimm_bank <- function(x, y, w, h, count, temp = NA_real_) {
@@ -747,7 +813,7 @@ ksl_nic_tooltip <- function(n) {
   paste(parts, collapse = " | ")
 }
 
-ksl_build_layout <- function(node) {
+ksl_build_layout <- function(node, telemetry = NULL) {
   if (is.null(node)) {
     return(list(W = 1000, H = 650, brand = "#6c757d", model = "unknown",
                 components = list()))
@@ -863,6 +929,7 @@ ksl_build_layout <- function(node) {
       paste("CPU", i)
     }
     cpu_model <- if (nzchar(ksl_or_empty(p$model))) ksl_or_empty(p$model) else "CPU"
+    pkg <- ksl_find_cpu_pkg(telemetry, i)
 
     components[[length(components) + 1L]] <- list(
       x = cpu_x, y = cpu_y, w = cpu_w, h = cpu_h, type = "cpu",
@@ -872,7 +939,7 @@ ksl_build_layout <- function(node) {
       tooltip = paste0(cpu_label, ": ", cores, " cores @ ",
                        ksl_or_num(p$current_mhz, NA), " MHz"),
       children = ksl_cpu_block(cpu_x, cpu_y, cpu_w, cpu_h, i, temp, cpu_util,
-                               cpu_model, cores))
+                               cpu_model, cores, pkg))
 
     if (n_dimm > 0 && n_cpu > 0) {
       per <- as.integer(ceiling(n_dimm / n_cpu))
@@ -1058,8 +1125,7 @@ ksl_server_svg <- function(layout) {
   })
   do.call(shiny::tags$svg,
           c(list(viewBox = paste("0 0", layout$W, layout$H),
-                 width = "100%", height = "100%",
-                 preserveAspectRatio = "xMidYMax slice",
+                 width = "100%", height = "auto",
                  xmlns = "http://www.w3.org/2000/svg",
                  class = "ksl-topology-svg"),
             comps))
@@ -1222,7 +1288,7 @@ ksl_component_detail <- function(c) {
          shiny::div(class = "ksl-empty", "No details for this component."))
 }
 
-ksl_tab_topology <- function(node) {
+ksl_tab_topology <- function(node, telemetry = NULL) {
   has_data <- !is.null(node) && (!is.null(node$hardware) || !is.null(node$inventory) || !is.null(node$ssh$inventory))
   if (!has_data) {
     return(shiny::div(class = "ksl-empty",
@@ -1248,7 +1314,7 @@ ksl_tab_topology <- function(node) {
              header,
              shiny::div(class = "ksl-topology-canvas-wrap",
                shiny::div(class = "ksl-topology-canvas",
-                          ksl_server_svg(ksl_build_layout(node))),
+                          shiny::uiOutput("ksl_topology_main")),
                shiny::uiOutput("ksl_topo_callout")),
              shiny::tags$script(shiny::HTML("
                (function() {

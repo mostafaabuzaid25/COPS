@@ -1439,7 +1439,13 @@ server <- function(input, output, session) {
     node_name <- current_node()
     nd <- node_data()
     if (is.null(node_name) || is.null(nd)) return(NULL)
-    ksl_node_drawer(nd)
+    ksl_node_drawer(nd, topo_telemetry())
+  })
+
+  output$ksl_topology_main <- renderUI({
+    nd <- node_data()
+    if (is.null(nd)) return(NULL)
+    ksl_server_svg(ksl_build_layout(nd, topo_telemetry()))
   })
 
   # Restore the active tab after the drawer renders.
