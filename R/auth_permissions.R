@@ -43,7 +43,8 @@ ksl_permission_map <- function() {
 #' Returns a sorted vector of unique capability strings.
 #' Return the configured per-user superusers (always "*").
 ksl_superusers <- function() {
-  env <- Sys.getenv("COPS_SUPERUSERS", "")
+  env <- Sys.getenv("COPS_SUPERUSERS",
+                    if (exists("ksl_site")) ksl_site()$superusers else "")
   cfg <- ksl_auth_cfg("permissions", "superusers") %||% character(0)
   c(
     unlist(strsplit(env, "[,[:space:]]+"), use.names = FALSE),

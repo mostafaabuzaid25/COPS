@@ -1,0 +1,14 @@
+# Site / deployment topology for COPS.
+# These values are loaded by ksl_site() in R/site.R.
+# Override by editing this file or exporting COPS_* environment variables.
+
+mgmt: "hpcmgmt1"
+fnd: "cops.case.edu"
+fnd_port: 3838
+admin_email: "mxa1026@case.edu"
+from_name: "COPS Cluster Operations"
+from_address: "cops@case.edu"
+superusers: "root,mxa1026"
+bootstrap_admins: "root,mxa1026"
+console_token_file: "/etc/ksl-hpc-ops/console-tokens"
+console_ttl: 3600

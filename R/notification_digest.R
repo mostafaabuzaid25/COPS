@@ -49,7 +49,7 @@ ksl_notify_weekly_report <- function(send = FALSE) {
     )
 
     recipients <- ksl_notify_group("weekly_reports")$recipients
-    if (length(recipients) == 0) recipients <- c("mxa1026@case.edu")
+    if (length(recipients) == 0) recipients <- c(ksl_site()$admin_email)
     dev_tag <- ksl_notify_dev_tag()
     subject <- paste0(dev_tag, if (nzchar(dev_tag)) " " else "",
                       "[COPS] Weekly Data Center Operations Report — ",
@@ -97,7 +97,7 @@ ksl_notify_daily_digest <- function(send = FALSE) {
     )
     recipients <- ksl_notify_group("operators")$recipients
     if (length(recipients) == 0) recipients <- ksl_notify_group("administrators")$recipients
-    if (length(recipients) == 0) recipients <- c("mxa1026@case.edu")
+    if (length(recipients) == 0) recipients <- c(ksl_site()$admin_email)
     dev_tag <- ksl_notify_dev_tag()
     subject <- paste0(dev_tag, if (nzchar(dev_tag)) " " else "",
                       "[COPS] Daily Operations Summary — ", today)

@@ -1,6 +1,7 @@
 # tests/test-rule-engine.R — Rule-Based Notification Creator tests
 
 source("R/utils.R")
+source("R/site.R")
 source("R/notification_config.R")
 cfg <- ksl_load_notification_config()
 source("R/notification_store.R")

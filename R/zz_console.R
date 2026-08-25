@@ -44,11 +44,13 @@ ksl_console_start <- function(node, type = "kvm") {
   cat(res$token, "\n", sep = "",
       file = KSL_CONSOLE_TOKEN_FILE, append = TRUE)
 
-  host <- "cops.case.edu"
+  site <- ksl_site()
+  host <- site$fnd
+  port <- as.integer(site$fnd_port)
   viewer_url <- paste0(
-    "http://", host, ":3838/kvm/vnc.html",
+    "http://", host, ":", port, "/kvm/vnc.html",
     "?host=", host,
-    "&port=3838",
+    "&port=", port,
     "&encrypt=0",
     "&path=kvm%2Fwebsockify%3Ftoken%3D", session_id,
     "&autoconnect=1",
