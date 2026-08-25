@@ -8,6 +8,9 @@
 library(jsonlite)
 library(data.table)
 
+if (!exists("ksl_report_lifecycle", mode = "function")) source("R/report_lifecycle.R")
+if (!exists("ksl_report_analytics", mode = "function")) source("R/report_analytics.R")
+
 # Safe extraction helpers -----------------------------------------------------
 ksl_rd_or <- function(x, default = NA) {
   if (is.null(x) || length(x) == 0L) return(as.character(default))
@@ -258,6 +261,11 @@ ksl_report_prepare <- function(data, version = "1.0.0", generated_at = NULL) {
   )
   coverage[, pct := round(100 * present / pmax(total, 1), 1)]
 
+  # Lifecycle scoring and analytics
+  nodes_dt <- ksl_report_lifecycle(data, nodes_dt)
+  analytics <- ksl_report_analytics(list(nodes_dt = nodes_dt))
+  if (!is.null(analytics)) nodes_dt <- analytics$nodes_dt
+
   list(
     version = version,
     generated_at = generated_at,
@@ -271,6 +279,7 @@ ksl_report_prepare <- function(data, version = "1.0.0", generated_at = NULL) {
     cluster_dt = cluster_dt,
     recs_dt = recs_dt,
     coverage = coverage,
+    analytics = analytics,
     meta = meta
   )
 }

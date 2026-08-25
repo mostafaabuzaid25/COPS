@@ -223,6 +223,29 @@ ksl_table_inventory(rp$nodes_dt,
   caption = "Table 6. Detailed, searchable per-node inventory and status.")
 ```
 
+# Lifecycle & Retirement Assessment
+
+## Lifecycle Classification Summary
+
+```{r lifecycle-summary}
+ksl_table_lifecycle_summary(rp$nodes_dt,
+  caption = "Table 7. Distribution of lifecycle retirement classifications across the fleet.")
+```
+
+## Retirement Priority Matrix
+
+```{r lifecycle-priority}
+#| fig-cap: "Figure 7. Retirement priority matrix: utilization versus lifecycle risk."
+ksl_plot_lifecycle_priority(rp$nodes_dt)
+```
+
+## Retirement Scored Nodes
+
+```{r lifecycle-nodes}
+ksl_table_lifecycle_nodes(rp$nodes_dt,
+  caption = "Table 8. Searchable node explorer with retirement score, class, and confidence.")
+```
+
 # Methodology
 
 - **Data sources:** Cached COPS merged snapshot (`/etc/ksl-hpc-ops/collection/merged/all.json`), IPMI, SSH, Slurm.
