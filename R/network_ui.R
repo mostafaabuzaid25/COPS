@@ -173,9 +173,9 @@ ksl_network_infographic_ui <- function(model) {
     z <- zones[[nm]]
     # sort subnets by descending node count so big networks appear first
     if (length(z$subnets) > 1) {
-      z$subnets <- z$subnets[order(vapply(z$subnets, function(s) s$node_count, 0L), decreasing = TRUE)]
+      z$subnets <- z$subnets[order(vapply(z$subnets, function(s) s$node_count, 0), decreasing = TRUE)]
     }
-    z$nodes <- sum(vapply(z$subnets, function(s) s$node_count, 0L))
+    z$nodes <- sum(vapply(z$subnets, function(s) s$node_count, 0))
     z$count <- length(z$subnets)
     z$findings <- list(critical = 0L, warning = 0L, info = 0L)
     for (s in z$subnets) {
@@ -206,7 +206,7 @@ ksl_network_infographic_ui <- function(model) {
   row_h <- 28
   pad_b <- 12
 
-  heights <- vapply(zone_list, function(z) header_h + length(z$subnets) * row_h + pad_b, 0L)
+  heights <- vapply(zone_list, function(z) header_h + length(z$subnets) * row_h + pad_b, 0)
   max_card_h <- max(heights)
   svg_h <- max(600, card_y + max_card_h + 40)
 
