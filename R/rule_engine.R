@@ -746,3 +746,26 @@ ksl_rule_default <- function(name = "New Rule", metric = "cpu_temp_max_c") {
     conditions = ""
   )
 }
+
+#' Status helpers used by rule table and detail panel.
+ksl_rule_condition_status <- function(state, events) {
+  if (!is.null(events) && nrow(events) > 0) {
+    if (any(events$status == "OPEN")) return("Triggered")
+    if (any(events$status == "RECOVERED")) return("Recovered")
+  }
+  if (!is.null(state) && !is.null(state$triggered_at) &&
+      !is.na(state$triggered_at) && nzchar(as.character(state$triggered_at))) {
+    return("Triggered")
+  }
+  "Healthy"
+}
+
+ksl_rule_email_status <- function(outbox) {
+  if (is.null(outbox) || nrow(outbox) == 0) return("Not Required")
+  latest <- as.character(outbox$status[1])
+  if (latest %in% c("PENDING", "RETRY")) return("Queued/Sending")
+  if (latest == "SENT") return("Sent")
+  if (latest == "SUPPRESSED") return("Suppressed")
+  if (latest == "FAILED") return("Failed")
+  latest
+}
