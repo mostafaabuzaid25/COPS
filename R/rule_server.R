@@ -7,30 +7,6 @@ ksl_rule_server <- function(input, output, session, rules_trigger, view_data, se
   rule_test_result <- reactiveVal(NULL)
   selected_rule_id <- reactiveVal(NULL)
 
-  # --- Helper: format rule statuses ---
-  ksl_rule_condition_status <- function(state, events) {
-    if (is.null(state) || !nzchar(as.character(state$triggered_at))) {
-      return("Healthy")
-    }
-    if (nrow(events) > 0 && any(events$status == "OPEN")) {
-      return("Triggered")
-    }
-    if (nrow(events) > 0 && any(events$status == "RECOVERED")) {
-      return("Recovered")
-    }
-    "Triggered"
-  }
-
-  ksl_rule_email_status <- function(outbox) {
-    if (nrow(outbox) == 0) return("Not Required")
-    latest <- outbox$status[1]
-    if (latest %in% c("PENDING", "RETRY")) return("Queued/Sending")
-    if (latest == "SENT") return("Sent")
-    if (latest == "SUPPRESSED") return("Suppressed")
-    if (latest == "FAILED") return("Failed")
-    latest
-  }
-
   # --- Rule table with statuses ---
   output$rule_table <- DT::renderDT({
     rules_trigger()
