@@ -11,13 +11,19 @@ ksl_notify_process_snapshot <- function(current, previous = NULL) {
   con <- ksl_notify_db()
   on.exit(DBI::dbDisconnect(con), add = TRUE)
 
-  DBI::dbExecute(con, "BEGIN TRANSACTION")
+  DBI::dbExecute(con, "BEGIN IMMEDIATE")
   on.exit(DBI::dbRollback(con), add = TRUE, after = FALSE)
 
   events <- c(
     ksl_notify_diff_nodes(current$nodes, previous$nodes, con),
     ksl_notify_diff_collection(current, previous, con)
   )
+
+  # Store all events (including recovery events) in the database.
+  for (ev in events) {
+    if (is.null(ev)) next
+    ksl_notify_store_event(ev, con)
+  }
 
   DBI::dbCommit(con)
   on.exit(NULL)

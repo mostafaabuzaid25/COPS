@@ -118,7 +118,7 @@ ksl_enrollment_token_verify <- function(username, token, purpose = "enrollment")
   }
 
   token_hash <- as.character(openssl::sha256(toupper(token)))
-  ok <- identical(token_hash, row$token_hash[1])
+  ok <- ksl_constant_time_eq(token_hash, row$token_hash[1])
 
   dbExecute(con,
     "UPDATE enrollment_tokens SET attempt_count = :a WHERE id = :i",
