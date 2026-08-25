@@ -2130,13 +2130,14 @@ server <- function(input, output, session) {
     config_reload()  # rebuild choices when a cluster is added/renamed/removed
     cfg <- ksl_load_clusters()
     if (is.null(cfg$clusters) || length(cfg$clusters) == 0) return()
-    # Slurm tab dropdown shows only configured clusters; no unassigned/unknown.
-    config_clusters <- vapply(cfg$clusters, function(c) c$name, character(1))
+    # Slurm tab dropdown shows only Slurm-kind clusters; bare-metal groups excluded.
+    slurm_clusters <- Filter(function(c) tolower(c$kind %||% "slurm") == "slurm", cfg$clusters)
+    config_clusters <- vapply(slurm_clusters, function(c) c$name, character(1))
     config_clusters <- setdiff(config_clusters, c("unassigned", "unknown", ""))
     if (length(config_clusters) == 0) return()
     display_map <- setNames(
-      vapply(cfg$clusters, function(c) c$public_name, character(1)),
-      vapply(cfg$clusters, function(c) c$name, character(1)))
+      vapply(slurm_clusters, function(c) c$public_name, character(1)),
+      vapply(slurm_clusters, function(c) c$name, character(1)))
     display_names <- sapply(config_clusters, function(c) {
       dn <- display_map[c]
       if (is.na(dn) || !nzchar(dn)) c else dn
@@ -2156,7 +2157,8 @@ server <- function(input, output, session) {
     selected <- input$slurm_cluster_filter
     if (is.null(selected)) selected <- "all"
     cfg <- ksl_load_clusters()
-    allowed_display <- vapply(cfg$clusters, function(c) c$public_name, "")
+    slurm_clusters <- Filter(function(c) tolower(c$kind %||% "slurm") == "slurm", cfg$clusters)
+    allowed_display <- vapply(slurm_clusters, function(c) c$public_name, "")
     rows <- lapply(data$nodes, function(n) {
       cluster <- n$cluster
       # Compare against display name since dropdown values are display names
@@ -3072,7 +3074,7 @@ server <- function(input, output, session) {
     cluster_rows <- lapply(cfg$clusters, function(cl) {
       cl_color <- if (!is.null(cl$color) && is.character(cl$color) && length(cl$color) > 0 && nzchar(cl$color[1])) cl$color[1] else "#4A5160"
       kind <- tolower(cl$kind %||% "slurm")
-      type_label <- if (kind == "none") "Hardware" else "Slurm"
+      type_label <- if (kind == "none") "Bare Metal" else "Slurm"
       head_label <- if (kind == "none") "—" else cl$head_node %||% "—"
       tags$tr(
         tags$td(span(class = "ksl-cluster-name", cl$public_name)),
@@ -3801,7 +3803,7 @@ server <- function(input, output, session) {
         textInput("cfg_cluster_public", "Display name",
                   placeholder = "e.g. Pioneer or Rack-A-Chassis", width = "240px"),
         selectInput("cfg_cluster_kind", "Group type",
-                    choices = c("Slurm" = "slurm", "None (hardware)" = "none"),
+                    choices = c("Slurm" = "slurm", "Bare Metal" = "none"),
                     selected = "slurm", width = "240px"),
         conditionalPanel(
           condition = "input.cfg_cluster_kind == 'slurm'",
@@ -3950,7 +3952,7 @@ server <- function(input, output, session) {
               textInput("cfg_edit_public", "Display name (front end)",
                         value = cl$public_name, width = "200px"),
               selectInput("cfg_edit_kind", "Group type",
-                          choices = c("Slurm" = "slurm", "None (hardware)" = "none"),
+                          choices = c("Slurm" = "slurm", "Bare Metal" = "none"),
                           selected = tolower(cl$kind %||% "slurm"), width = "200px"),
               conditionalPanel(
                 condition = "input.cfg_edit_kind == 'slurm'",

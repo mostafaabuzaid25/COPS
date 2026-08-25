@@ -20,6 +20,7 @@ RACK_MODE_LABELS <- c(
   cpu          = "CPU",
   gpu          = "GPU",
   slurm        = "Slurm",
+  bare_metal   = "Bare Metal",
   health       = "Health",
   power_state  = "Power State"
 )
@@ -29,6 +30,18 @@ RACK_MODE_LABELS <- c(
 #' Get the color for a cluster by its name (internal or display).
 #' Reads user-configured colors from clusters.json first, then falls back
 #' to the default palette, then to a hash-based color for unknown clusters.
+ksl_cluster_cfg_by_name <- function(cluster_name, cfg = NULL) {
+  if (is.null(cluster_name) || length(cluster_name) == 0) return(NULL)
+  cluster_name <- as.character(cluster_name[1])
+  if (is.na(cluster_name) || !nzchar(cluster_name)) return(NULL)
+  if (is.null(cfg)) cfg <- KSL_CLUSTERS_CFG
+  id <- tolower(cluster_name)
+  for (cl in cfg$clusters) {
+    if (!is.null(cl$name) && tolower(cl$name) == id) return(cl)
+  }
+  NULL
+}
+
 ksl_cluster_color <- function(cluster_name, cfg = NULL) {
   if (is.null(cluster_name) || length(cluster_name) == 0) return("#6b7280")
   cluster_name <- as.character(cluster_name[1])
@@ -197,6 +210,19 @@ ksl_slot_appearance <- function(mode_value, mode, node = NULL) {
     return(list(colour = "#343b48", text = text, unavailable = TRUE))
   }
 
+  if (identical(mode, "bare_metal")) {
+    if (is.null(node) || is.null(node$cluster) || !nzchar(as.character(node$cluster))) {
+      return(list(colour = "#6b7280", text = "—", unavailable = TRUE))
+    }
+    cl <- ksl_cluster_cfg_by_name(node$cluster)
+    if (is.null(cl) || tolower(cl$kind %||% "slurm") == "slurm") {
+      return(list(colour = "#6b7280", text = "—", unavailable = TRUE))
+    }
+    colour <- ksl_cluster_color(node$cluster)
+    text <- ksl_cluster_display(node$cluster)
+    if (!nzchar(text)) text <- "—"
+    return(list(colour = colour, text = text, unavailable = FALSE))
+  }
   if (identical(mode, "slurm")) {
     # Show one state, not base+flag.  The effective state (DOWN, DRAIN, etc.)
     # drives both the colour and the text, so MIXED+DRAIN renders as DRAIN.
@@ -355,7 +381,11 @@ ksl_render_slot <- function(slot, nodes, mode, rack_name = "") {
   # (compt349); resolve so slots render live data instead of looking empty.
   resolved_name <- ksl_resolve_node(device_name, nodes)
   node <- if (!is.null(resolved_name)) nodes[[resolved_name]] else NULL
-  mode_value <- if (!is.null(node) && is.list(node$modes) && (mode %in% names(node$modes))) {
+  mode_value <- if (identical(mode, "bare_metal") && !is.null(node)) {
+    list(value = NULL, status = "ok",
+         label = as.character(if (!is.null(node$cluster)) node$cluster else ""),
+         source = "config")
+  } else if (!is.null(node) && is.list(node$modes) && (mode %in% names(node$modes))) {
     node$modes[[mode]]
   } else NULL
   look <- ksl_slot_appearance(mode_value, mode, node)
