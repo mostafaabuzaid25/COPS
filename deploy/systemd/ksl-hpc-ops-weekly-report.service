@@ -1,0 +1,13 @@
+[Unit]
+Description=COPS Weekly Data Center Operations Report
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/opt/ksl-hpc-ops
+Environment=KSL_CLUSTERS_CONFIG=/etc/ksl-hpc/clusters/clusters.json
+Environment=KSL_RACKS=/opt/ksl-hpc-ops/config/racks.csv
+Environment=KSL_BMC_CREDS=/etc/ksl-hpc/bmc_creds.json
+ExecStart=/opt/ksl-hpc-ops/bin/cops-weekly-report --send
