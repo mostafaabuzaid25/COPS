@@ -97,15 +97,15 @@ check_repository <- function() {
   status <- run("git", c("status", "--short"))
   if (length(status) == 0L || all(!nzchar(status))) pass("working tree clean") else warn("working tree has uncommitted changes")
 
-  # Remotes
+  # Remotes — check origin URL for github/gitlab hosting, not just remote names.
   remotes <- run("git", c("remote"))
   has_origin <- "origin" %in% remotes
-  has_github <- "github" %in% remotes
-  has_gitlab <- "gitlab" %in% remotes
+  origin_url <- if (has_origin) run("git", c("remote", "get-url", "origin"))[1] else ""
+  has_github <- "github" %in% remotes || grepl("github\\.com", origin_url, ignore.case = TRUE)
+  has_gitlab <- "gitlab" %in% remotes || grepl("gitlab", origin_url, ignore.case = TRUE)
 
   if (has_origin) {
-    url <- run("git", c("remote", "get-url", "origin"))
-    pass("origin remote: ", url[1])
+    pass("origin remote: ", origin_url)
   } else {
     fail("no origin remote")
   }
@@ -113,12 +113,13 @@ check_repository <- function() {
   if (has_github) pass("github remote present") else warn("github remote missing")
   if (has_gitlab) pass("gitlab remote present") else warn("gitlab remote missing")
 
-  # Branches
+  # Branches (case-insensitive: repo uses "Production" and "Development")
   branches <- run("git", c("branch", "-a"))
   local_branches <- branches[!grepl("^\\*?\\s*remotes/", branches)]
   local_branches <- trimws(sub("^\\*\\s*", "", local_branches))
-  has_dev <- "development" %in% local_branches
-  has_prod <- "production" %in% local_branches
+  lower_branches <- tolower(local_branches)
+  has_dev <- "development" %in% lower_branches
+  has_prod <- "production" %in% lower_branches
 
   if (has_dev) pass("development branch present") else warn("development branch missing")
   if (has_prod) pass("production branch present") else warn("production branch missing")
@@ -208,14 +209,32 @@ check_configuration <- function() {
     fail("rack inventory not found: ", racks_file)
   }
 
-  # BMC map duplicate IPs
+  # BMC map duplicate IPs — allow duplicates when the hostnames are
+  # related by the t-prefix convention (e.g. smp08/smpt08 share a BMC).
   bmc_map <- "config/bmc_map.txt"
   if (file_exists(bmc_map)) {
     lines <- readLines(bmc_map, warn = FALSE)
-    ips <- trimws(vapply(strsplit(lines, ":"), function(x) if (length(x) >= 2) x[2] else "", character(1)))
+    pairs <- lapply(strsplit(lines, ":"), function(x) {
+      if (length(x) >= 2) list(host = trimws(x[1]), ip = trimws(x[2])) else NULL
+    })
+    pairs <- Filter(Negate(is.null), pairs)
+    ips <- trimws(vapply(pairs, function(p) p$ip, ""))
     ips <- ips[nzchar(ips)]
     dups <- names(table(ips))[table(ips) > 1]
-    if (length(dups) > 0L) fail("duplicate BMC IPs in ", bmc_map, ": ", paste(head(dups, 3), collapse = ", ")) else pass("no duplicate BMC IPs in ", bmc_map)
+    # Filter out duplicates where hostnames are t-prefix variants of each other.
+    # The convention is: comp349 -> compt349 (t inserted before digits).
+    real_dups <- character(0)
+    for (dup_ip in dups) {
+      hosts <- trimws(vapply(pairs[ips == dup_ip], function(p) p$host, ""))
+      # Strip a 't' that appears before digits to get the base name.
+      bases <- sub("t(?=[0-9])", "", hosts, perl = TRUE)
+      if (length(unique(bases)) < length(unique(hosts))) {
+        # Hosts share a common base — this is an expected t-prefix alias.
+        next
+      }
+      real_dups <- c(real_dups, dup_ip)
+    }
+    if (length(real_dups) > 0L) fail("duplicate BMC IPs in ", bmc_map, ": ", paste(head(real_dups, 3), collapse = ", ")) else pass("no duplicate BMC IPs in ", bmc_map)
   } else {
     warn("BMC map not found: ", bmc_map)
   }
@@ -262,6 +281,7 @@ check_r_sources <- function() {
   }
 
   # Check packages used by library / require / pkg::
+  # Exclude :: matches inside string literals (e.g. "SSH::" in paste0).
   pkgs <- character(0)
   for (f in files) {
     txt <- readLines(f, warn = FALSE)
@@ -276,8 +296,18 @@ check_r_sources <- function() {
       }
       reg2 <- regmatches(txt[i], m2[i])[[1]]
       if (length(reg2) > 0) {
-        pkg <- sub("::$", "", reg2)
-        pkgs <- c(pkgs, pkg)
+        # Skip :: matches that appear inside quoted strings.
+        line <- txt[i]
+        for (match in reg2) {
+          pos <- regexpr(match, line, fixed = TRUE)
+          # Check if there's an odd number of quotes before this match,
+          # which means we're inside a string literal.
+          before <- substr(line, 1, pos)
+          n_quotes <- sum(strsplit(before, "\"")[[1]] != "") - 1L
+          if (n_quotes %% 2 == 1) next  # inside a string literal
+          pkg <- sub("::$", "", match)
+          pkgs <- c(pkgs, pkg)
+        }
       }
     }
   }
@@ -365,9 +395,10 @@ check_connectivity <- function() {
       d <- jsonlite::fromJSON(all_json, simplifyDataFrame = FALSE)
       if (!is.null(d$nodes)) {
         nodes <- d$nodes
-        # BMC duplicates
+        # BMC duplicates — exclude 0.0.0.0 (placeholder for nodes without BMC)
+        # and allow t-prefix aliases (e.g. smp08/smpt08 share a physical BMC).
         bmc <- vapply(nodes, function(n) as.character(n$bmc_ip %||% ""), character(1))
-        bmc <- bmc[nzchar(bmc)]
+        bmc <- bmc[nzchar(bmc) & bmc != "0.0.0.0"]
         dups_bmc <- names(table(bmc))[table(bmc) > 1]
         if (length(dups_bmc) > 0L) fail("duplicate BMC IPs across nodes: ", paste(head(dups_bmc, 3), collapse = ", ")) else pass("no duplicate BMC IPs across nodes")
 

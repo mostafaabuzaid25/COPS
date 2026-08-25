@@ -22,7 +22,7 @@ KSL_COLLECTION_FILE <- "/etc/ksl-hpc-ops/collection/merged/all.json"
 # In-memory cache keyed on mtime to avoid re-parsing the same JSON.
 # Caches the PARSED object, not just the text, so repeated reads within the
 # same mtime window return instantly without re-parsing.
-KSL_CACHE_LAST <- list(path = NULL, mtime = NULL, data = NULL)
+KSL_CACHE_LAST <- list(path = NULL, mtime = NULL, size = NULL, data = NULL)
 
 #' Ensure the cache directory exists.
 ksl_cache_init <- function() {
@@ -40,10 +40,13 @@ ksl_cache_read <- function() {
     path <- if (file.exists(KSL_COLLECTION_FILE)) KSL_COLLECTION_FILE else KSL_CACHE_FILE
     if (!file.exists(path)) return(NULL)
     info <- file.info(path)
-    # Return cached parsed object if mtime is unchanged.
+    # Return cached parsed object if mtime and size are unchanged.
+    # Checking both mtime and size guards against atomic-replace edge cases
+    # where a temp file is renamed onto the target within the same second.
     if (identical(KSL_CACHE_LAST$path, path) &&
         !is.null(KSL_CACHE_LAST$mtime) &&
         KSL_CACHE_LAST$mtime == info$mtime &&
+        identical(KSL_CACHE_LAST$size, info$size) &&
         !is.null(KSL_CACHE_LAST$data)) {
       return(KSL_CACHE_LAST$data)
     }
@@ -65,6 +68,7 @@ ksl_cache_read <- function() {
     if (!is.null(data)) {
       KSL_CACHE_LAST$path <<- path
       KSL_CACHE_LAST$mtime <<- info$mtime
+      KSL_CACHE_LAST$size <<- info$size
       KSL_CACHE_LAST$data <<- data
     }
     data
