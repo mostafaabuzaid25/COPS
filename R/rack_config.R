@@ -42,10 +42,10 @@ ksl_rack_text <- function(x, default = "") {
 # the BMC fetcher, and the commissioning flow.  The CSV is the source of truth.
 # Fetched-only fields (lanplus/inband/user_fb/pass_fb) are NOT in this file;
 # they live in per-node JSON under /etc/ksl-hpc/nodes.
-KSL_INVENTORY_HEADER <- "hostname,rack,ru,height,cluster,high_bw,low_bw,type,bmc_ip,bmc_user,bmc_check"
+KSL_INVENTORY_HEADER <- "hostname,rack,ru,height,cluster,high_bw,low_bw,ssh_host,type,bmc_ip,bmc_user,bmc_check"
 KSL_INVENTORY_COLUMNS <- unlist(strsplit(KSL_INVENTORY_HEADER, ","))
 KSL_INVENTORY_DISPLAY <- c("HOSTNAME", "RACK", "RU", "HEIGHT", "CLUSTER",
-                           "HIGH-BW", "LOW-BW", "TYPE", "BMC IP",
+                           "HIGH-BW", "LOW-BW", "SSH-HOST", "TYPE", "BMC IP",
                            "BMC USER", "BMC Check")
 
 ksl_inventory_frame <- function(path) {
@@ -64,16 +64,18 @@ ksl_inventory_frame <- function(path) {
 
 ksl_inventory_write <- function(frame, path) {
   if (is.null(frame)) return(FALSE)
+  frame <- as.data.frame(frame, stringsAsFactors = FALSE, check.names = FALSE)
+  for (col in KSL_INVENTORY_COLUMNS) if (!(col %in% names(frame))) frame[[col]] <- ""
+  frame <- frame[, KSL_INVENTORY_COLUMNS, drop = FALSE]
   tmp <- tempfile(pattern = ".racks.", tmpdir = dirname(path))
   on.exit(unlink(tmp), add = TRUE)
-  write.csv(frame[, KSL_INVENTORY_COLUMNS, drop = FALSE], tmp,
-            row.names = FALSE, quote = FALSE, na = "")
+  write.csv(frame, tmp, row.names = FALSE, quote = FALSE, na = "")
   file.rename(tmp, path)
 }
 
 ksl_inventory_match <- function(frame, node) {
   if (is.null(frame) || !nrow(frame) || is.null(node) || !nzchar(node)) return(logical(nrow(frame)))
-  (frame$hostname == node) | (frame$high_bw == node) | (frame$low_bw == node)
+  (frame$hostname == node) | (frame$high_bw == node) | (frame$low_bw == node) | (frame$ssh_host == node)
 }
 
 #' Derive the internal rack kind from the human-friendly type and hostname.
