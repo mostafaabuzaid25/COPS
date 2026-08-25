@@ -260,14 +260,6 @@ ksl_detail_cpu <- function(d, node = NULL, telemetry = NULL, history = NULL) {
       shiny::div(class = "ksl-topo-summary-label", "Health"))
   )
 
-  heatmap <- if (!is.null(pkg) && length(pkg$cores) > 0) {
-    shiny::div(class = "ksl-topo-heatmap-wrap",
-               shiny::div(class = "ksl-topo-section-title", "Per-core utilization"),
-               ksl_cpu_heatmap_svg(pkg$cores))
-  } else {
-    shiny::div(class = "ksl-empty", "Live per-core data unavailable")
-  }
-
   identity <- ksl_section("Identity",
     ksl_kv("Socket", ksl_or_dash(d$socket)),
     ksl_kv("Manufacturer", ksl_or_dash(d$manufacturer)),
@@ -330,7 +322,6 @@ ksl_detail_cpu <- function(d, node = NULL, telemetry = NULL, history = NULL) {
   shiny::tagList(
     summary,
     ksl_section("Source", ksl_kv("Data source", ksl_topo_source_tag(d$source))),
-    heatmap,
     identity,
     topology_sec,
     clock,
