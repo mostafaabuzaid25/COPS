@@ -528,7 +528,8 @@ ksl_collect_nodes <- function(racks = NULL) {
     low_bw <- if ("low_bw" %in% names(servers)) ksl_clean_scalar(servers$low_bw[i]) else ""
     if (!nzchar(low_bw)) low_bw <- ksl_legacy_name(host)
     if (!nzchar(bmc_ip)) bmc_ip <- ksl_resolve_bmc_ip(host, low_bw)
-    ssh_target <- if ("high_bw" %in% names(servers)) ksl_clean_scalar(servers$high_bw[i]) else ""
+    ssh_target <- if ("ssh_host" %in% names(servers)) ksl_clean_scalar(servers$ssh_host[i]) else ""
+    if (!nzchar(ssh_target)) ssh_target <- if ("high_bw" %in% names(servers)) ksl_clean_scalar(servers$high_bw[i]) else ""
     if (!nzchar(ssh_target)) ssh_target <- host
     cluster <- ksl_node_cluster(host, node_clusters, racks = servers)
     ssh_head <- if (!is.null(cluster)) ksl_cluster_head_node(cluster, clusters_cfg) else ""
@@ -1469,7 +1470,8 @@ ksl_validate_powered_on_ssh <- function(servers, workers = 32L) {
     ipmi <- ksl_ipmi_for_node(host)
     power <- if (is.null(ipmi) || is.null(ipmi$power)) "unknown" else as.character(ipmi$power)[1]
     if (!power %in% c("on", "bmc_unreachable", "unknown")) next
-    target <- if ("high_bw" %in% names(servers)) ksl_clean_scalar(servers$high_bw[i]) else ""
+    target <- if ("ssh_host" %in% names(servers)) ksl_clean_scalar(servers$ssh_host[i]) else ""
+    if (!nzchar(target)) target <- if ("high_bw" %in% names(servers)) ksl_clean_scalar(servers$high_bw[i]) else ""
     if (!nzchar(target)) target <- host
     rows[[length(rows) + 1]] <- list(host = host, target = target)
   }
@@ -1617,7 +1619,8 @@ ksl_collect_ssh <- function(racks = NULL) {
       rec$state <- if (identical(power, "bmc_unreachable")) "failed" else "missing"
       unknown_skip_count <- unknown_skip_count + 1
     } else {
-      ssh_target <- if ("high_bw" %in% names(servers)) ksl_clean_scalar(servers$high_bw[i]) else ""
+      ssh_target <- if ("ssh_host" %in% names(servers)) ksl_clean_scalar(servers$ssh_host[i]) else ""
+      if (!nzchar(ssh_target)) ssh_target <- if ("high_bw" %in% names(servers)) ksl_clean_scalar(servers$high_bw[i]) else ""
       if (!nzchar(ssh_target)) ssh_target <- hostname
       # Basic reachability was validated for the complete powered-on set before
       # this telemetry loop began.
@@ -3044,6 +3047,7 @@ ksl_merge_collection <- function() {
       cluster = if ("cluster" %in% names(racks)) ksl_clean_scalar(racks$cluster[i]) else "",
       high_bw = if ("high_bw" %in% names(racks)) ksl_clean_scalar(racks$high_bw[i]) else "",
       low_bw = if ("low_bw" %in% names(racks)) ksl_clean_scalar(racks$low_bw[i]) else "",
+      ssh_host = if ("ssh_host" %in% names(racks)) ksl_clean_scalar(racks$ssh_host[i]) else "",
       bmc_ip = if ("bmc_ip" %in% names(racks)) ksl_clean_scalar(racks$bmc_ip[i]) else "",
       bmc_user = if ("bmc_user" %in% names(racks)) ksl_clean_scalar(racks$bmc_user[i]) else "",
       power = "unknown",
