@@ -78,6 +78,367 @@ ksl_network_main_ui <- function() {
   )
 }
 
+# ---------------------------------------------------------------------------
+# Helpers for the redesigned topology infographic
+# ---------------------------------------------------------------------------
+
+ksl_net_findings_map <- function(model) {
+  out <- list()
+  if (is.null(model$findings) || length(model$findings) == 0) return(out)
+  for (f in model$findings) {
+    if (is.null(f) || !is.list(f)) next
+    level <- tolower(ksl_net_or(f$level, "info"))
+    matched <- FALSE
+    # Direct CIDR match (e.g. MTU findings)
+    if (nzchar(ksl_net_or(f$subnet, ""))) {
+      key <- f$subnet
+      if (is.null(out[[key]])) out[[key]] <- list(critical = 0L, warning = 0L, info = 0L)
+      out[[key]][[level]] <- out[[key]][[level]] + 1L
+      matched <- TRUE
+    }
+    # Duplicate IP match by CIDR containment
+    if (!matched && nzchar(ksl_net_or(f$ip, ""))) {
+      for (key in names(model$subnets)) {
+        s <- model$subnets[[key]]
+        if (identical(s$family, "ipv4") && ksl_cidr_contains(key, f$ip)) {
+          if (is.null(out[[key]])) out[[key]] <- list(critical = 0L, warning = 0L, info = 0L)
+          out[[key]][[level]] <- out[[key]][[level]] + 1L
+          matched <- TRUE
+          break
+        }
+      }
+    }
+    # Interface-level match by hostname + interface
+    if (!matched && nzchar(ksl_net_or(f$node, "")) && nzchar(ksl_net_or(f$interface, ""))) {
+      for (key in names(model$subnets)) {
+        s <- model$subnets[[key]]
+        for (i in s$interfaces) {
+          if (identical(ksl_net_or(i$hostname, ""), f$node) &&
+              identical(ksl_net_or(i$interface, ""), f$interface)) {
+            if (is.null(out[[key]])) out[[key]] <- list(critical = 0L, warning = 0L, info = 0L)
+            out[[key]][[level]] <- out[[key]][[level]] + 1L
+            matched <- TRUE
+            break
+          }
+        }
+        if (matched) break
+      }
+    }
+  }
+  out
+}
+
+ksl_net_status <- function(findings, zone_name) {
+  c <- findings$critical %||% 0L
+  w <- findings$warning %||% 0L
+  i <- findings$info %||% 0L
+  if (c > 0)       return(list(text = "Critical", kind = "bad", color = "#F03E3E"))
+  if (w > 0)       return(list(text = "Warning", kind = "warn", color = "#F5A300"))
+  if (i > 0)       return(list(text = "Info", kind = "neutral", color = "#4DABF7"))
+  if (zone_name == "unknown") return(list(text = "Classification Required", kind = "warn", color = "#F5A300"))
+  return(list(text = "Healthy", kind = "good", color = "#2FB344"))
+}
+
+ksl_net_format_cidr <- function(s) {
+  if (identical(s$family, "ipv6")) return(s$cidr)
+  if (nzchar(ksl_net_or(s$network, ""))) paste0(s$network, "/", s$prefix) else s$cidr
+}
+
+# ---------------------------------------------------------------------------
+# Render the network infographic as a wide, interactive SVG + HTML card map.
+# ---------------------------------------------------------------------------
+
+ksl_network_infographic_ui <- function(model) {
+  if (is.null(model) || length(model$subnets) == 0) return(div(class = "ksl-empty", "No subnets discovered."))
+
+  findings_map <- ksl_net_findings_map(model)
+
+  zones <- list(
+    management = list(name = "management", label = "Management", color = "#3fb950", subnets = list()),
+    hpc = list(name = "hpc", label = "HPC / Compute", color = "#58a6ff", subnets = list()),
+    storage = list(name = "storage", label = "Storage", color = "#f0883e", subnets = list()),
+    bmc = list(name = "bmc", label = "BMC / OOB", color = "#a371f7", subnets = list()),
+    private = list(name = "private", label = "Internal / Private", color = "#9fcff0", subnets = list()),
+    unknown = list(name = "unknown", label = "Unknown", color = "#8b949e", subnets = list())
+  )
+
+  for (key in names(model$subnets)) {
+    s <- model$subnets[[key]]
+    g <- tolower(ksl_network_group(s$classification))
+    if (is.null(zones[[g]])) g <- "unknown"
+    zones[[g]]$subnets[[length(zones[[g]]$subnets) + 1L]] <- s
+  }
+
+  for (nm in names(zones)) {
+    z <- zones[[nm]]
+    # sort subnets by descending node count so big networks appear first
+    if (length(z$subnets) > 1) {
+      z$subnets <- z$subnets[order(vapply(z$subnets, function(s) s$node_count, 0L), decreasing = TRUE)]
+    }
+    z$nodes <- sum(vapply(z$subnets, function(s) s$node_count, 0L))
+    z$count <- length(z$subnets)
+    z$findings <- list(critical = 0L, warning = 0L, info = 0L)
+    for (s in z$subnets) {
+      fm <- findings_map[[s$cidr]] %||% list(critical = 0L, warning = 0L, info = 0L)
+      for (lvl in names(z$findings)) z$findings[[lvl]] <- z$findings[[lvl]] + fm[[lvl]]
+    }
+    z$status <- ksl_net_status(z$findings, nm)
+    zones[[nm]] <- z
+  }
+
+  # Drop empty non-unknown zones; always keep unknown if it has rows
+  zone_list <- list()
+  for (nm in c("management", "hpc", "storage", "bmc", "private", "unknown")) {
+    if (length(zones[[nm]]$subnets) > 0 || identical(nm, "unknown")) {
+      if (length(zones[[nm]]$subnets) > 0) zone_list[[length(zone_list) + 1L]] <- zones[[nm]]
+    }
+  }
+
+  n <- max(1, length(zone_list))
+  card_w <- 280
+  gap_x <- 32
+  margin_x <- 40
+  svg_w <- max(960, 2 * margin_x + n * card_w + (n - 1) * gap_x)
+  root_x <- svg_w / 2
+  root_y <- 70
+  card_y <- 180
+  header_h <- 120
+  row_h <- 28
+  pad_b <- 12
+
+  heights <- vapply(zone_list, function(z) header_h + length(z$subnets) * row_h + pad_b, 0L)
+  max_card_h <- max(heights)
+  svg_h <- max(600, card_y + max_card_h + 40)
+
+  # Connectors from root to each domain
+  connectors <- lapply(seq_along(zone_list), function(idx) {
+    z <- zone_list[[idx]]
+    x <- margin_x + (idx - 1) * (card_w + gap_x) + card_w / 2
+    tags$path(d = sprintf("M %d %d V %d H %d V %d", root_x, root_y + 15, card_y - 30, x, card_y),
+              fill = "none", stroke = z$color, "stroke-width" = 2.5,
+              "stroke-linecap" = "round")
+  })
+
+  # Domain cards as foreignObjects with real HTML
+  cards <- lapply(seq_along(zone_list), function(idx) {
+    z <- zone_list[[idx]]
+    x <- margin_x + (idx - 1) * (card_w + gap_x)
+    h <- header_h + length(z$subnets) * row_h + pad_b
+
+    frows <- lapply(z$subnets, function(s) {
+      cidr <- ksl_net_format_cidr(s)
+      full <- cidr
+      show <- if (nchar(cidr) > 26) paste0(substr(cidr, 1, 23), "...") else cidr
+      density <- if (identical(s$family, "ipv4") && is.finite(s$usable_hosts) && s$usable_hosts > 0) {
+        sprintf("%s/%s (%.1f%%)", s$node_count, s$usable_hosts, 100 * s$node_count / s$usable_hosts)
+      } else NULL
+      title <- if (!is.null(density)) paste0(full, " — ", density, " discovered") else full
+      tags$div(class = "ksl-net-subnet",
+        `data-cidr` = s$cidr,
+        title = title,
+        onclick = sprintf("Shiny.setInputValue('network_subnet_click', %s, {priority:'event'});",
+                          jsonlite::toJSON(s$cidr, auto_unbox = TRUE)),
+        tags$div(class = "ksl-net-subnet-main",
+          tags$span(class = "ksl-net-cidr", show),
+          if (!is.null(density)) tags$span(class = "ksl-net-density", density)
+        ),
+        tags$span(class = "ksl-net-subnet-count", as.character(s$node_count))
+      )
+    })
+
+    if (length(frows) == 0) {
+      frows <- list(tags$div(class = "ksl-net-subnet-empty", "No subnets"))
+      h <- 140
+    }
+
+    status_dot <- tags$span(class = paste("ksl-net-status-dot", "ksl-net-status-", z$status$kind), "")
+    find_badge <- if (z$findings$critical + z$findings$warning + z$findings$info > 0) {
+      tags$span(class = "ksl-net-findings",
+        if (z$findings$critical > 0) tags$span(class = "ksl-net-finding-bad", as.character(z$findings$critical)) else NULL,
+        if (z$findings$warning > 0) tags$span(class = "ksl-net-finding-warn", as.character(z$findings$warning)) else NULL
+      )
+    } else NULL
+
+    body <- tags$div(class = "ksl-net-card",
+      style = sprintf("border-top: 4px solid %s; border-left: 4px solid %s;", z$color, z$color),
+      tags$div(class = "ksl-net-header",
+        tags$span(class = "ksl-net-title", z$label),
+        tags$span(class = "ksl-net-status", status_dot, z$status$text, find_badge)
+      ),
+      tags$div(class = "ksl-net-metrics",
+        tags$div(class = "ksl-net-metric",
+          tags$div(class = "ksl-net-metric-value", as.character(z$nodes)),
+          tags$div(class = "ksl-net-metric-label", if (z$nodes == 1) "Node" else "Nodes")
+        ),
+        tags$div(class = "ksl-net-metric",
+          tags$div(class = "ksl-net-metric-value", as.character(z$count)),
+          tags$div(class = "ksl-net-metric-label", if (z$count == 1) "Subnet" else "Subnets")
+        ),
+        if (!is.null(find_badge)) tags$div(class = "ksl-net-metric",
+          tags$div(class = "ksl-net-metric-value",
+            as.character(z$findings$critical + z$findings$warning + z$findings$info)),
+          tags$div(class = "ksl-net-metric-label", "Findings")
+        ) else NULL
+      ),
+      do.call(tags$div, c(list(class = "ksl-net-subnets"), frows))
+    )
+
+    tags$g(class = "ksl-net-domain", `data-zone` = z$name,
+      tags$rect(x = x, y = card_y, width = card_w, height = h,
+                fill = z$color, opacity = 0.06, stroke = z$color,
+                rx = 8, "stroke-width" = 1.5),
+      tags$foreignObject(x = x, y = card_y, width = card_w, height = h,
+        tags$body(xmlns = "http://www.w3.org/1999/xhtml",
+          body
+        )
+      )
+    )
+  })
+
+  # Root COPS node
+  root_card <- tags$g(class = "ksl-net-root",
+    tags$foreignObject(x = root_x - 90, y = 10, width = 180, height = 60,
+      tags$body(xmlns = "http://www.w3.org/1999/xhtml",
+        tags$div(class = "ksl-net-root-card",
+          tags$div(class = "ksl-net-root-title", "COPS"),
+          tags$div(class = "ksl-net-root-subtitle", "Network Discovery")
+        )
+      )
+    )
+  )
+
+  # Controls
+  controls <- div(class = "ksl-net-controls",
+    tags$button(class = "btn btn-sm btn-default", onclick = "kslNetZoom(1.1);", "+", title = "Zoom in"),
+    tags$button(class = "btn btn-sm btn-default", onclick = "kslNetZoom(0.9);", "-", title = "Zoom out"),
+    tags$button(class = "btn btn-sm btn-default", onclick = "kslNetReset();", "Fit", title = "Reset zoom"),
+    tags$button(class = "btn btn-sm btn-default", onclick = "kslNetExpandAll();", "Expand", title = "Not yet implemented")
+  )
+
+  svg <- tags$div(class = "ksl-net-topology-wrap", id = "ksl-net-topo-wrap",
+    style = "overflow: auto; width: 100%; max-height: 85vh;",
+    tags$svg(id = "ksl-net-topo-svg", width = "100%", height = as.character(svg_h),
+             viewBox = paste(0, 0, svg_w, svg_h), preserveAspectRatio = "xMidYMid meet",
+             `aria-label` = "COPS network topology diagram",
+             tags$defs(
+               tags$filter(id = "ksl-net-glow", x = "-20%", y = "-20%", width = "140%", height = "140%",
+                 tags$feGaussianBlur(stdDeviation = 2.5, result = "blur"),
+                 tags$feComposite(`in` = "SourceGraphic", in2 = "blur", operator = "over")
+               )
+             ),
+             tags$rect(x = 0, y = 0, width = svg_w, height = svg_h, fill = "#0d1117", rx = 6),
+             root_card,
+             do.call(tags$g, c(list(class = "ksl-net-connectors"), connectors)),
+             do.call(tags$g, c(list(class = "ksl-net-cards"), cards))
+    )
+  )
+
+  js <- tags$script(HTML("
+    function kslNetZoom(factor) {
+      var wrap = document.getElementById('ksl-net-topo-wrap');
+      var svg = document.getElementById('ksl-net-topo-svg');
+      if (!wrap || !svg) return;
+      var current = parseFloat(wrap.dataset.scale || '1');
+      current = Math.max(0.5, Math.min(2.5, current * factor));
+      wrap.dataset.scale = current;
+      wrap.style.transform = 'scale(' + current + ')';
+      wrap.style.transformOrigin = 'top center';
+      // expand container so the scaled SVG is scrollable
+      wrap.parentElement.style.minWidth = (svg.clientWidth * current) + 'px';
+    }
+    function kslNetReset() {
+      var wrap = document.getElementById('ksl-net-topo-wrap');
+      if (!wrap) return;
+      wrap.dataset.scale = '1';
+      wrap.style.transform = 'scale(1)';
+      wrap.parentElement.style.minWidth = '';
+    }
+    function kslNetExpandAll() { }
+    // Reset zoom when tab becomes visible to avoid stale transforms
+    $(document).on('shiny:value', function(event) {
+      if (event && event.name === 'network_infographic') kslNetReset();
+    });
+  "))
+
+  tagList(
+    div(class = "ksl-net-topology-legend",
+      tags$span(class = "ksl-net-legend-dot", style = "background:#3fb950;"), "Management",
+      tags$span(class = "ksl-net-legend-dot", style = "background:#58a6ff;"), "HPC",
+      tags$span(class = "ksl-net-legend-dot", style = "background:#f0883e;"), "Storage",
+      tags$span(class = "ksl-net-legend-dot", style = "background:#a371f7;"), "BMC",
+      tags$span(class = "ksl-net-legend-dot", style = "background:#9fcff0;"), "Private",
+      tags$span(class = "ksl-net-legend-dot", style = "background:#8b949e;"), "Unknown"
+    ),
+    div(class = "ksl-net-topology-frame", style = "position: relative; width: 100%;",
+      controls,
+      svg
+    ),
+    js
+  )
+}
+
+#' Modal detail panel for a selected subnet.
+ksl_network_subnet_detail_ui <- function(s) {
+  if (is.null(s)) return(div(class = "ksl-empty", "No subnet selected."))
+
+  density <- if (identical(s$family, "ipv4") && is.finite(s$usable_hosts) && s$usable_hosts > 0) {
+    sprintf("%d discovered / %d usable (%.2f%%)", s$node_count, s$usable_hosts, 100 * s$node_count / s$usable_hosts)
+  } else "n/a (IPv6 / no capacity data)"
+
+  unique_hosts <- unique(vapply(s$interfaces, function(i) ksl_net_or(i$hostname, ""), character(1)))
+
+  top_rows <- lapply(head(s$interfaces, 15), function(i) {
+    tags$div(class = "ksl-net-detail-row",
+      tags$span(class = "ksl-net-detail-host", ksl_net_or(i$hostname, "")),
+      tags$span(class = "ksl-net-detail-iface", ksl_net_or(i$interface, "")),
+      tags$span(class = "ksl-net-detail-mac", ksl_net_or(i$mac, "")),
+      tags$span(class = "ksl-net-detail-state", ksl_net_or(i$state, "")),
+      tags$span(class = "ksl-net-detail-ipv4", paste(i$ipv4, collapse = ", "))
+    )
+  })
+
+  tagList(
+    div(class = "ksl-net-detail-summary",
+      div(class = "ksl-net-detail-block",
+        div(class = "ksl-net-detail-label", "CIDR"),
+        div(class = "ksl-net-detail-value ksl-net-mono", s$cidr)
+      ),
+      div(class = "ksl-net-detail-block",
+        div(class = "ksl-net-detail-label", "Family"),
+        div(class = "ksl-net-detail-value", s$family)
+      ),
+      div(class = "ksl-net-detail-block",
+        div(class = "ksl-net-detail-label", "Classification"),
+        div(class = "ksl-net-detail-value", s$classification)
+      ),
+      div(class = "ksl-net-detail-block",
+        div(class = "ksl-net-detail-label", "Nodes"),
+        div(class = "ksl-net-detail-value", as.character(s$node_count))
+      ),
+      div(class = "ksl-net-detail-block",
+        div(class = "ksl-net-detail-label", "Interfaces"),
+        div(class = "ksl-net-detail-value", as.character(s$interface_count))
+      ),
+      div(class = "ksl-net-detail-block",
+        div(class = "ksl-net-detail-label", "Discovered density"),
+        div(class = "ksl-net-detail-value", density)
+      ),
+      if (nzchar(ksl_net_or(s$gateway, ""))) div(class = "ksl-net-detail-block",
+        div(class = "ksl-net-detail-label", "Gateway"),
+        div(class = "ksl-net-detail-value ksl-net-mono", s$gateway)
+      ) else NULL,
+      if (is.finite(s$vlan %||% NA)) div(class = "ksl-net-detail-block",
+        div(class = "ksl-net-detail-label", "VLAN"),
+        div(class = "ksl-net-detail-value", as.character(s$vlan))
+      ) else NULL
+    ),
+    div(class = "ksl-net-detail-section", "Hosts on this subnet"),
+    div(class = "ksl-net-host-list", paste(unique_hosts, collapse = ", ")),
+    div(class = "ksl-net-detail-section", "Top interfaces"),
+    do.call(tags$div, c(list(class = "ksl-net-detail-table"), top_rows))
+  )
+}
+
 #' Render the visNetwork topology widget.
 ksl_network_vis <- function(model) {
   if (is.null(model)) return(NULL)
@@ -117,60 +478,6 @@ ksl_network_vis <- function(model) {
                            collapse = TRUE) |>
     visNetwork::visInteraction(hover = TRUE, zoomView = TRUE, dragView = TRUE) |>
     visNetwork::visLegend(zoom = TRUE, position = "right")
-}
-
-#' Render the network infographic as a simple SVG zone map.
-ksl_network_infographic_ui <- function(model) {
-  if (is.null(model) || length(model$subnets) == 0) return(div(class = "ksl-empty", "No subnets discovered."))
-
-  zones <- list(
-    management = list(label = "Management", color = "#3fb950", subnets = list()),
-    hpc = list(label = "HPC / Compute", color = "#58a6ff", subnets = list()),
-    storage = list(label = "Storage", color = "#f0883e", subnets = list()),
-    bmc = list(label = "BMC / OOB", color = "#a371f7", subnets = list()),
-    private = list(label = "Internal / Private", color = "#9fcff0", subnets = list()),
-    unknown = list(label = "Unknown", color = "#8b949e", subnets = list())
-  )
-
-  for (key in names(model$subnets)) {
-    s <- model$subnets[[key]]
-    g <- tolower(ksl_network_group(s$classification))
-    if (is.null(zones[[g]])) g <- "unknown"
-    zones[[g]]$subnets[[length(zones[[g]]$subnets) + 1L]] <- s
-  }
-
-  y <- 20
-  svg_items <- list()
-  svg_items[[length(svg_items) + 1L]] <- shiny::tags$rect(x = 0, y = 0, width = 880, height = 480, fill = "#0d1117", rx = 4)
-  svg_items[[length(svg_items) + 1L]] <- shiny::tags$text(x = 440, y = 30, fill = "#8b949e", "font-size" = "14", "font-family" = "monospace", "text-anchor" = "middle", "DATA CENTER NETWORK")
-  svg_items[[length(svg_items) + 1L]] <- shiny::tags$rect(x = 420, y = 50, width = 120, height = 40, fill = "#30363d", stroke = "#8b949e", rx = 4)
-  svg_items[[length(svg_items) + 1L]] <- shiny::tags$text(x = 480, y = 75, fill = "#ffffff", "font-size" = "12", "font-family" = "monospace", "text-anchor" = "middle", "COPS")
-
-  x <- 40
-  for (nm in names(zones)) {
-    z <- zones[[nm]]
-    count <- length(z$subnets)
-    if (count == 0 && nm != "unknown") next
-    height <- max(80, 40 + count * 22)
-    nodes <- sum(vapply(z$subnets, function(s) s$node_count, integer(1)))
-    svg_items[[length(svg_items) + 1L]] <- shiny::tags$line(x1 = 480, y1 = 90, x2 = x + 60, y2 = 130, stroke = z$color, "stroke-width" = 2)
-    svg_items[[length(svg_items) + 1L]] <- shiny::tags$rect(x = x, y = 130, width = 160, height = height, fill = z$color, opacity = 0.15, stroke = z$color, rx = 4)
-    svg_items[[length(svg_items) + 1L]] <- shiny::tags$text(x = x + 80, y = 155, fill = z$color, "font-size" = "12", "font-family" = "monospace", "font-weight" = "bold", "text-anchor" = "middle", z$label)
-    svg_items[[length(svg_items) + 1L]] <- shiny::tags$text(x = x + 80, y = 175, fill = "#8b949e", "font-size" = "10", "font-family" = "monospace", "text-anchor" = "middle", sprintf("%d subnet%s  %d node%s", count, if (count == 1) "" else "s", nodes, if (nodes == 1) "" else "s"))
-    yy <- 200
-    for (s in z$subnets) {
-      txt <- if (nzchar(s$network)) paste0(s$network, "/", s$prefix) else s$cidr
-      svg_items[[length(svg_items) + 1L]] <- shiny::tags$text(x = x + 10, y = yy, fill = "#c9d1d9", "font-size" = "9", "font-family" = "monospace", txt)
-      svg_items[[length(svg_items) + 1L]] <- shiny::tags$text(x = x + 150, y = yy, fill = "#8b949e", "font-size" = "9", "font-family" = "monospace", "text-anchor" = "end", as.character(s$node_count))
-      yy <- yy + 20
-      if (yy > 130 + height - 15) break
-    }
-    x <- x + 180
-  }
-
-  shiny::tags$svg(width = "100%", height = "480px", viewBox = "0 0 880 480",
-           style = "border: 1px solid var(--ksl-border); border-radius: 4px;",
-           svg_items)
 }
 
 #' Render a list of findings with level badges.

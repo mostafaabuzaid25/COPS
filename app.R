@@ -5861,6 +5861,21 @@ server <- function(input, output, session) {
     ksl_network_findings_ui(network_model())
   })
 
+  observeEvent(input$network_subnet_click, {
+    m <- network_model()
+    if (is.null(m) || is.null(input$network_subnet_click) ||
+        !nzchar(as.character(input$network_subnet_click))) return()
+    s <- m$subnets[[as.character(input$network_subnet_click)]]
+    if (is.null(s)) return()
+    showModal(modalDialog(
+      title = paste("Subnet:", s$cidr),
+      size = "l",
+      ksl_network_subnet_detail_ui(s),
+      easyClose = TRUE,
+      footer = modalButton("Close")
+    ))
+  })
+
   output$network_download_csv <- downloadHandler(
     filename = function() sprintf("cops-network-%s.csv", format(Sys.time(), "%Y%m%d_%H%M%S")),
     content = function(file) {
