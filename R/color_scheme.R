@@ -86,6 +86,9 @@ KSL_METRIC_THEME_CHOICES <- list(
     "Mako-like"  = "mako_like",
     "Batlow"     = "batlow",
     "Lajolla"    = "lajolla",
+    "RAG"        = "rag",
+    "Green-Red"  = "green_red",
+    "YlOrRd"     = "ylorrd",
     "Grayscale"  = "grayscale",
     "Custom"     = "custom"
   ),
@@ -95,6 +98,9 @@ KSL_METRIC_THEME_CHOICES <- list(
     "Inferno"   = "inferno",
     "Magma"     = "magma",
     "Batlow"    = "batlow",
+    "RAG"       = "rag",
+    "Green-Red" = "green_red",
+    "YlOrRd"    = "ylorrd",
     "Custom"    = "custom"
   ),
   temperature = c(
@@ -382,6 +388,9 @@ ksl_metric_palette <- function(mode, theme, n = 9) {
     tokyo           = safe(scico(n, palette = "tokyo")),
     heat            = safe(sequential_hcl(n, palette = "Heat")),
     sequential_blue = safe(sequential_hcl(n, palette = "Blues 2")),
+    rag             = safe(grDevices::colorRampPalette(c("#2ecc71", "#f1c40f", "#e74c3c"))(n)),
+    green_red       = safe(grDevices::colorRampPalette(c("#2ecc71", "#e74c3c"))(n)),
+    ylorrd          = safe(grDevices::colorRampPalette(c("#ffffcc", "#feb24c", "#f03b20"))(n)),
     safe(viridis(n))
   )
 

@@ -8,9 +8,6 @@
 library(jsonlite)
 library(data.table)
 
-if (!exists("ksl_report_lifecycle", mode = "function")) source("R/report_lifecycle.R")
-if (!exists("ksl_report_analytics", mode = "function")) source("R/report_analytics.R")
-
 # Safe extraction helpers -----------------------------------------------------
 ksl_rd_or <- function(x, default = NA) {
   if (is.null(x) || length(x) == 0L) return(as.character(default))
