@@ -4,14 +4,6 @@
 # then process the outbox with the configured transport (sendmail/SMTP).
 # All delivery is audited.
 
-# Strip CR/LF from email addresses to prevent header injection.
-ksl_sanitize_recipient <- function(x) {
-  if (is.null(x) || length(x) == 0) return("")
-  x <- as.character(x)
-  x <- gsub("[\r\n]", "", x)
-  trimws(x)
-}
-
 ksl_notify_queue_event <- function(ev, con = NULL) {
   if (is.null(ev) || !ksl_notify_enabled()) return(NULL)
 
@@ -76,12 +68,16 @@ ksl_notify_process_outbox <- function(limit = 50, con = NULL) {
   for (i in seq_len(nrow(pending))) {
     row <- pending[i, , drop = FALSE]
     if (identical(Sys.getenv("KSL_ENV"), "development") && !nzchar(Sys.getenv("COPS_DEV_SEND_EMAIL", ""))) {
-      # Development dry-run unless explicitly enabled.
-      ksl_notify_record_attempt(row$message_id, "SUPPRESSED",
-        error = "Development environment: email suppressed unless COPS_DEV_SEND_EMAIL is set",
-        transport = "dry-run", con = con)
-      ksl_notify_update_message(row$message_id, "SUPPRESSED", error = "dry-run", transport = "dry-run", con = con)
-      next
+      # Development dry-run unless explicitly enabled, EXCEPT for the
+      # administrator "Send test mail" message so the transport can be
+      # verified in the dev environment.
+      if (!identical(row$template, "test_email")) {
+        ksl_notify_record_attempt(row$message_id, "SUPPRESSED",
+          error = "Development environment: email suppressed unless COPS_DEV_SEND_EMAIL is set",
+          transport = "dry-run", con = con)
+        ksl_notify_update_message(row$message_id, "SUPPRESSED", error = "dry-run", transport = "dry-run", con = con)
+        next
+      }
     }
 
     if (!isTRUE(mail$ready)) {

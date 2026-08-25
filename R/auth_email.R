@@ -1,6 +1,12 @@
 # R/auth_email.R — Send COPS authentication/notification emails via the
 # shared template and transport pipeline.
 
+if (!exists("ksl_sanitize_recipient", mode = "function")) {
+  .utils_path <- "R/utils.R"
+  if (!file.exists(.utils_path)) .utils_path <- "/opt/ksl-hpc-ops/R/utils.R"
+  source(.utils_path)
+}
+
 ksl_institutional_email_for <- function(username) {
   test_addr <- Sys.getenv("COPS_TEST_EMAIL", "")
   if (nzchar(test_addr)) return(test_addr)
@@ -52,6 +58,20 @@ ksl_send_email <- function(to, subject, body, from = NULL) {
 
 ksl_send_email_sendmail <- function(to, from, subject, body, sendmail_path) {
   if (is.null(sendmail_path) || !nzchar(sendmail_path)) sendmail_path <- "/usr/sbin/sendmail"
+
+  # Strip CR/LF from headers to prevent email header injection.
+  to <- ksl_sanitize_recipient(to)
+  from <- ksl_sanitize_recipient(from)
+  subject <- gsub("[\r\n]", "", as.character(subject))
+
+  # The sendmail -f argument needs the bare envelope sender, not the
+  # display name.  If from is "COPS <cops@case.edu>", extract cops@case.edu.
+  from_bare <- if (grepl("<.*@.*>", from, perl = TRUE)) {
+    sub("^.*<", "", sub(">.*$", "", from))
+  } else {
+    from
+  }
+
   msg <- c(
     paste0("To: ", to),
     paste0("From: ", from),
@@ -61,12 +81,8 @@ ksl_send_email_sendmail <- function(to, from, subject, body, sendmail_path) {
     body
   )
 
-  tmp <- tempfile("cops-mail-")
-  on.exit(unlink(tmp), add = TRUE)
-  writeLines(msg, tmp, useBytes = TRUE)
-
-  res <- ksl_safe_process_run(sendmail_path, c("-f", from, "-t", "-i"),
-    stdin = paste(readLines(tmp, warn = FALSE), collapse = "\n"), timeout = 30)
+  res <- ksl_safe_process_run(sendmail_path, c("-f", from_bare, "-t", "-i"),
+    stdin = paste(msg, collapse = "\n"), timeout = 30)
   ok <- res$status == 0
   ksl_auth_audit_log(if(ok) "EMAIL_SENT" else "EMAIL_FAILED",
                      target_user = to, result = if(ok) "success" else res$stderr)
@@ -75,13 +91,10 @@ ksl_send_email_sendmail <- function(to, from, subject, body, sendmail_path) {
 
 ksl_send_email_mailx <- function(to, from, subject, body, mailx_path) {
   if (is.null(mailx_path) || !nzchar(mailx_path)) return(FALSE)
-  tmp <- tempfile("cops-mail-")
-  on.exit(unlink(tmp), add = TRUE)
-  writeLines(body, tmp, useBytes = TRUE)
   tryCatch({
     res <- ksl_safe_process_run(mailx_path,
-      c("-s", subject, "-r", from, "-t", to, "<", tmp),
-      timeout = 30)
+      c("-s", subject, "-r", from, "-t", to),
+      timeout = 30, stdin = body)
     ok <- res$status == 0
     ksl_auth_audit_log(if(ok) "EMAIL_SENT" else "EMAIL_FAILED",
                        target_user = to, result = if(ok) "success" else res$stderr)

@@ -33,6 +33,7 @@ source("R/auth_totp.R")
 source("R/auth_totp_db.R")
 source("R/auth_sessions.R")
 source("R/auth_audit.R")
+source("R/utils.R")
 source("R/auth_access.R")
 source("R/auth_permissions.R")
 source("R/mail_discovery.R")
@@ -70,7 +71,6 @@ COPS_VERSION <- tryCatch({
   if (nzchar(v)) v else "1.0.0"
 }, error = function(e) "1.0.0")
 
-source("R/utils.R")
 source("R/recommendations.R")
 source("R/report.R")
 source("R/report_ui.R")
