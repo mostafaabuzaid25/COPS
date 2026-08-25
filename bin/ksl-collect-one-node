@@ -293,8 +293,6 @@ def main():
         rec["ssh"]["stdout_b64"] = b64(ssh_out)
         rec["ssh"]["stderr_b64"] = b64(ssh_err)
         rec["ssh"]["fallback"] = fallback
-        if power in ("unknown", "bmc_unreachable") and not (ssh_rc == 0 and re.search(r"\S", ssh_out)):
-            rec["ssh"]["ssh_status"] = "not_attempted_power_unknown"
     else:
         rec["ssh"]["ssh_status"] = "not_attempted_powered_off"
 

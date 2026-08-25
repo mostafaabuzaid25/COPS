@@ -33,9 +33,14 @@ ksl_metric_span <- function(m, unit = NULL, digits = 1, na_text = "no data") {
     "powered_off"           = "powered off",
     "bmc_unreachable"       = "BMC unreachable",
     "ssh_unreachable"       = "SSH unreachable",
+    "unreachable"           = "unreachable",
     "authentication_failed" = "SSH auth failed",
     "host_key_error"        = "SSH host key error",
     "timeout"               = "timed out",
+    "connection_refused"    = "SSH refused",
+    "network_unreachable"   = "network unreachable",
+    "dns_failure"           = "DNS failure",
+    "service_error"         = "SSH service error",
     "driver_error"          = "driver error",
     status)
   detail <- if (!is.null(m$detail)) m$detail else NULL

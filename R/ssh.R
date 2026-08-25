@@ -310,3 +310,98 @@ exec_single_node <- function(host, command, timeout = 30, tty = FALSE) {
   args <- c(args, host, command)
   exec_local("ssh", args, timeout = timeout)
 }
+
+#' Run a focused, safe SSH reachability diagnostic from the COPS management node.
+#'
+#' Returns a list distinguishing DNS resolution, TCP/22, SSH handshake,
+#' authentication and a simple command.  No credentials are logged.
+#'
+#' @param target     hostname or high-bandwidth target to test
+#' @param timeout    connection/command timeout in seconds
+#' @return list with diagnostic fields
+ksl_test_ssh <- function(target, timeout = 15) {
+  out <- list(
+    target = target,
+    resolved_ip = NA_character_,
+    dns_status = "unknown",
+    tcp_status = "unknown",
+    tcp_port_reachable = FALSE,
+    ssh_service_reachable = FALSE,
+    ssh_authenticated = FALSE,
+    ssh_command_usable = FALSE,
+    ssh_status = "unknown",
+    latency_ms = NA_real_,
+    stdout = "",
+    stderr = "",
+    error_category = ""
+  )
+
+  if (!nzchar(target)) {
+    out$dns_status <- "no_target"
+    out$ssh_status <- "dns_failure"
+    return(out)
+  }
+
+  # --- DNS resolution --------------------------------------------------------
+  dns <- exec_local("getent", c("ahosts", target), timeout = 10)
+  if (dns$status == 0 && nzchar(dns$stdout)) {
+    first <- strsplit(trimws(dns$stdout), "\n")[[1L]][1L]
+    parts <- strsplit(first, "[[:space:]]+")[[1L]]
+    out$resolved_ip <- if (length(parts) >= 1) parts[1L] else NA_character_
+    out$dns_status <- "ok"
+  } else {
+    out$dns_status <- "failed"
+    out$ssh_status <- "dns_failure"
+    out$stderr <- dns$stderr
+    out$error_category <- "dns_failure"
+    return(out)
+  }
+
+  # --- TCP port 22 probe -----------------------------------------------------
+  # Prefer bash /dev/tcp (no nc dependency) for a lightweight connect test.
+  tcp_script <- sprintf("timeout 3 bash -c '</dev/tcp/%s/22' && echo OPEN || echo CLOSED", shQuote(target))
+  tcp <- exec_local_bash(tcp_script, timeout = max(5, timeout))
+  tcp_out <- trimws(tcp$stdout)
+  if (grepl("OPEN", tcp_out, fixed = TRUE)) {
+    out$tcp_status <- "open"
+    out$tcp_port_reachable <- TRUE
+    out$ssh_service_reachable <- TRUE
+  } else {
+    out$tcp_status <- "closed_or_filtered"
+    out$stderr <- paste(out$stderr, tcp$stderr, sep = "\n")
+    # Probe result alone is inconclusive for SSH status; continue to SSH probe
+    # so the actual ssh error is captured (refused, timeout, no route, ...).
+  }
+
+  # --- SSH handshake / auth / command ----------------------------------------
+  t0 <- Sys.time()
+  ssh_res <- exec_single_node(target, "hostname", timeout = timeout)
+  out$latency_ms <- as.numeric(difftime(Sys.time(), t0, units = "secs")) * 1000
+  out$stdout <- ssh_res$stdout
+  out$stderr <- ssh_res$stderr
+
+  err <- tolower(ssh_res$stderr)
+  if (ssh_res$status == 0) {
+    out$ssh_service_reachable <- TRUE
+    out$ssh_authenticated <- TRUE
+    out$ssh_command_usable <- TRUE
+    out$ssh_status <- "reachable"
+    out$error_category <- ""
+    if (nzchar(ssh_res$stdout)) {
+      out$hostname_reported <- trimws(ssh_res$stdout)
+    }
+  } else if (grepl("permission denied|authentication failed|no supported authentication", err)) {
+    out$ssh_service_reachable <- TRUE
+    out$ssh_status <- "authentication_failed"
+    out$error_category <- "authentication_failed"
+  } else if (grepl("host key verification failed|remote host identification has changed", err)) {
+    out$ssh_service_reachable <- TRUE
+    out$ssh_status <- "host_key_error"
+    out$error_category <- "host_key_error"
+  } else {
+    out$ssh_status <- ksl_classify_ssh_error(ssh_res$status, ssh_res$stderr)
+    out$error_category <- out$ssh_status
+  }
+
+  out
+}

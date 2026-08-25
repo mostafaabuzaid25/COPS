@@ -30,8 +30,9 @@ if (is.na(KSL_MAX_AGE_SECONDS) || KSL_MAX_AGE_SECONDS < 1) KSL_MAX_AGE_SECONDS <
 
 KSL_SOURCE_STATES <- c("collected", "missing", "failed", "not_configured")
 KSL_POWER_STATES <- c("on", "off", "unknown", "bmc_unreachable")
-KSL_SSH_STATES <- c("reachable", "authentication_failed", "timeout",
-                    "host_key_error", "unreachable",
+KSL_SSH_STATES <- c("reachable", "authentication_failed", "host_key_error",
+                    "timeout", "connection_refused", "network_unreachable",
+                    "dns_failure", "service_error", "unreachable",
                     "not_attempted_powered_off", "not_attempted_power_unknown")
 
 ksl_source_max_age <- function(source) {
@@ -449,27 +450,38 @@ ksl_process_raw_node_file <- function(path, profile_users = NULL) {
   } else if (identical(ssh_rec$ssh_status, "timeout")) {
     final_state <- "timeout"
     final_message <- "SSH timeout"
-  } else if (identical(ssh_rec$ssh_status, "unreachable") ||
-             identical(ssh_rec$ssh_status, "not_attempted_power_unknown")) {
+  } else if (identical(ssh_rec$ssh_status, "unreachable")) {
     final_state <- "unreachable"
     final_message <- "Node unreachable"
+  } else if (identical(ssh_rec$ssh_status, "not_attempted_power_unknown")) {
+    final_state <- "unreachable"
+    final_message <- "BMC power unknown, SSH not attempted"
   } else if (identical(ssh_rec$ssh_status, "authentication_failed")) {
     final_state <- "failed"
     final_message <- "SSH authentication failed"
   } else if (identical(ssh_rec$ssh_status, "host_key_error")) {
     final_state <- "failed"
     final_message <- "SSH host key error"
+  } else if (identical(ssh_rec$ssh_status, "connection_refused")) {
+    final_state <- "failed"
+    final_message <- "SSH connection refused"
+  } else if (identical(ssh_rec$ssh_status, "network_unreachable")) {
+    final_state <- "unreachable"
+    final_message <- "Network unreachable"
+  } else if (identical(ssh_rec$ssh_status, "dns_failure")) {
+    final_state <- "failed"
+    final_message <- "DNS resolution failed"
+  } else if (identical(ssh_rec$ssh_status, "service_error")) {
+    final_state <- "failed"
+    final_message <- "SSH service error"
   } else if (nzchar(final_message)) {
     final_state <- "failed"
   } else {
     final_message <- "SSH failed"
   }
 
-  if ((identical(power, "bmc_unreachable") || identical(power, "unknown")) &&
-      !identical(final_state, "completed")) {
-    final_state <- "unreachable"
-    final_message <- if (identical(power, "bmc_unreachable")) "BMC unreachable" else "BMC power unknown"
-  }
+  # Do not let a BMC failure override a successful or partially successful SSH
+  # probe.  The final_state has already been derived from the actual SSH result.
 
   list(host = host, state = final_state, message = final_message)
 }
@@ -1199,16 +1211,21 @@ ksl_ipmi_for_node <- function(hostname) {
 
 ksl_classify_ssh_error <- function(status, err) {
   err <- tolower(err)
-  if (grepl("permission denied|authentication failed|no supported authentication", err)) return("authentication_failed")
+  if (grepl("permission denied|authentication failed|no supported authentication|auth", err)) return("authentication_failed")
   if (grepl("host key verification failed|remote host identification has changed|host key", err)) return("host_key_error")
+  if (grepl("name or service not known|could not resolve hostname|dns|name resolution|temporary failure in name resolution|nxdomain|nodename nor servname provided|no such host is known", err)) return("dns_failure")
+  if (grepl("no route to host|network is unreachable|no route|destination net unreachable|destination host unreachable", err)) return("network_unreachable")
+  if (grepl("connection refused", err)) return("connection_refused")
   if (grepl("connection timed out|operation timed out|timeout", err)) return("timeout")
   if (status == 255) {
-    if (grepl("no route", err)) return("unreachable")
-    if (grepl("connection refused", err)) return("unreachable")
+    if (grepl("no route", err)) return("network_unreachable")
+    if (grepl("connection refused", err)) return("connection_refused")
     return("unreachable")
   }
-  if (grepl("no route|unreachable|refused", err)) return("unreachable")
-  "unreachable"
+  if (grepl("no route|network is unreachable", err)) return("network_unreachable")
+  if (grepl("connection refused", err)) return("connection_refused")
+  if (grepl("unreachable", err)) return("unreachable")
+  "service_error"
 }
 
 # Node dependency bootstrap. Runs at the start of every SSH probe, detects the
@@ -1391,13 +1408,13 @@ KSL_SSH_PROBE <- paste(
   'printf "___NET_NEIGH___\\n"; command -v ip >/dev/null 2>&1 && { ip -j neigh 2>/dev/null; } || true;',
   'printf "___NET_BRIDGE___\\n"; command -v bridge >/dev/null 2>&1 && { bridge -j link 2>/dev/null; printf -- "---\\n"; bridge -j vlan 2>/dev/null; } || true;',
   'printf "___NET_BONDING___\\n"; if [ -d /proc/net/bonding ]; then for f in /proc/net/bonding/*; do printf -- "=== %s ===\\n" "$(basename "$f")"; cat "$f" 2>/dev/null; done; fi;',
-  'printf "___NET_NMCLI___\\n"; command -v nmcli >/dev/null 2>&1 && nmcli -t -f GENERAL.DEVICE,GENERAL.TYPE,GENERAL.HWADDR,IP4.ADDRESS,IP4.GATEWAY,GENERAL.MTU,802-3-ETHERNET.SPEED device show 2>/dev/null || true;',
+  'printf "___NET_NMCLI___\\n"; if command -v nmcli >/dev/null 2>&1; then ( command -v timeout >/dev/null 2>&1 && timeout 10 nmcli -t -f GENERAL.DEVICE,GENERAL.TYPE,GENERAL.HWADDR,IP4.ADDRESS,IP4.GATEWAY,GENERAL.MTU,802-3-ETHERNET.SPEED device show 2>/dev/null ) || nmcli -t -f GENERAL.DEVICE,GENERAL.TYPE,GENERAL.HWADDR,IP4.ADDRESS,IP4.GATEWAY,GENERAL.MTU,802-3-ETHERNET.SPEED device show 2>/dev/null; fi || true;',
   'printf "___NET_RESOLV___\\n"; cat /etc/resolv.conf 2>/dev/null || true;',
   'printf "___NET_HOSTNAME_FQDN___\\n"; hostname -f 2>/dev/null || true;',
-  'printf "___NET_LLDP___\\n"; command -v lldpcli >/dev/null 2>&1 && lldpcli show neighbors -f json 2>/dev/null || true;',
-  'printf "___NET_ETHTOOL___\\n"; if command -v ethtool >/dev/null 2>&1; then for i in $(ls /sys/class/net 2>/dev/null | grep -v "^lo$"); do printf -- "=== %s ===\\n" "$i"; ethtool -i "$i" 2>/dev/null; printf -- "---\\n"; ethtool "$i" 2>/dev/null; done; fi;',
-  'printf "___NET_ETHTOOL_STATS___\\n"; if command -v ethtool >/dev/null 2>&1; then for i in $(ls /sys/class/net 2>/dev/null | grep -v "^lo$"); do printf "=== %s ===\\n" "$i"; ethtool -S "$i" 2>/dev/null; done; fi;',
-  'printf "___SENSORS___\\n"; if command -v sensors >/dev/null 2>&1; then sensors 2>/dev/null; fi;',
+  'printf "___NET_LLDP___\\n"; if command -v lldpcli >/dev/null 2>&1; then ( command -v timeout >/dev/null 2>&1 && timeout 10 lldpcli show neighbors -f json 2>/dev/null ) || lldpcli show neighbors -f json 2>/dev/null; fi || true;',
+  'printf "___NET_ETHTOOL___\\n"; if command -v ethtool >/dev/null 2>&1; then for i in $(ls /sys/class/net 2>/dev/null | grep -v "^lo$"); do printf -- "=== %s ===\\n" "$i"; ( command -v timeout >/dev/null 2>&1 && timeout 5 ethtool -i "$i" 2>/dev/null ) || ethtool -i "$i" 2>/dev/null; printf -- "---\\n"; ( command -v timeout >/dev/null 2>&1 && timeout 5 ethtool "$i" 2>/dev/null ) || ethtool "$i" 2>/dev/null; done; fi;',
+  'printf "___NET_ETHTOOL_STATS___\\n"; if command -v ethtool >/dev/null 2>&1; then for i in $(ls /sys/class/net 2>/dev/null | grep -v "^lo$"); do printf "=== %s ===\\n" "$i"; ( command -v timeout >/dev/null 2>&1 && timeout 5 ethtool -S "$i" 2>/dev/null | head -n 50 ) || ethtool -S "$i" 2>/dev/null | head -n 50; done; fi;',
+  'printf "___SENSORS___\\n"; if command -v sensors >/dev/null 2>&1; then ( command -v timeout >/dev/null 2>&1 && timeout 15 sensors 2>/dev/null ) || sensors 2>/dev/null; fi;',
   'printf "___MDSTAT___\\n"; cat /proc/mdstat 2>/dev/null;',
   'printf "__KSL_DETAIL__\\n"; for f in sys_vendor product_name product_serial bios_version board_name board_serial; do printf "%s=" "$f"; cat /sys/class/dmi/id/$f 2>/dev/null; done',
   'printf "kernel="; uname -r 2>/dev/null',
@@ -1680,6 +1697,18 @@ ksl_collect_ssh <- function(racks = NULL) {
     } else if (identical(rec$ssh_status, "host_key_error")) {
       ssh_final_state <- "failed"
       ssh_final_msg <- "SSH host key error"
+    } else if (identical(rec$ssh_status, "connection_refused")) {
+      ssh_final_state <- "failed"
+      ssh_final_msg <- "SSH connection refused"
+    } else if (identical(rec$ssh_status, "network_unreachable")) {
+      ssh_final_state <- "unreachable"
+      ssh_final_msg <- "Network unreachable"
+    } else if (identical(rec$ssh_status, "dns_failure")) {
+      ssh_final_state <- "failed"
+      ssh_final_msg <- "DNS resolution failed"
+    } else if (identical(rec$ssh_status, "service_error")) {
+      ssh_final_state <- "failed"
+      ssh_final_msg <- "SSH service error"
     } else if (identical(rec$ssh_status, "not_attempted_powered_off")) {
       ssh_final_state <- "completed"
       ssh_final_msg <- "SSH skipped: powered off"
@@ -3147,10 +3176,11 @@ ksl_merge_collection <- function() {
       collected_at = slurm$collected_at,
       source_state = merged$sources$slurm$state)
     merged$jobs <- if (!is.null(slurm$jobs)) slurm$jobs else list()
-    merged$health <- list(state = if (identical(merged$power, "off")) "OFF"
+    merged$health <- list(state = if (identical(merged$ssh_status, "reachable")) "HEALTHY"
+      else if (identical(merged$power, "off")) "OFF"
       else if (identical(merged$power, "bmc_unreachable")) "BMC UNAVAILABLE"
-      else if (identical(merged$power, "on") && !identical(merged$ssh_status, "reachable")) "SSH UNAVAILABLE"
-      else if (identical(merged$power, "on")) "HEALTHY" else "UNKNOWN")
+      else if (identical(merged$power, "on")) "SSH UNAVAILABLE"
+      else "UNKNOWN")
     power_mode_status <- if (identical(merged$power, "bmc_unreachable")) "bmc_unreachable"
       else if (merged$power %in% c("on", "off")) "ok" else "not_collected"
     merged$modes <- list(
