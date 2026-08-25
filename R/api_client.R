@@ -57,6 +57,15 @@ ksl_load_clusters <- function() {
     )
   )
   if (!nzchar(path) || !file.exists(path)) return(defaults)
+  # mtime-based cache: avoid re-reading and re-parsing the JSON on every
+  # call. ksl_load_clusters() is called 20+ times per reactive cycle.
+  info <- file.info(path)
+  if (identical(KSL_CLUSTERS_CACHE$path, path) &&
+      !is.null(KSL_CLUSTERS_CACHE$mtime) &&
+      KSL_CLUSTERS_CACHE$mtime == info$mtime &&
+      !is.null(KSL_CLUSTERS_CACHE$data)) {
+    return(KSL_CLUSTERS_CACHE$data)
+  }
   tryCatch({
     json <- jsonlite::fromJSON(readLines(path, warn = FALSE), simplifyVector = FALSE)
     if (is.null(json$clusters)) json$clusters <- list()
@@ -71,9 +80,15 @@ ksl_load_clusters <- function() {
     if (is.null(json$colors$hardware)) json$colors$hardware <- defaults$colors$hardware
     if (is.null(json$colors$cluster_palette)) json$colors$cluster_palette <- defaults$colors$cluster_palette
     if (is.null(json$colors$hardware_graph)) json$colors$hardware_graph <- defaults$colors$hardware_graph
+    KSL_CLUSTERS_CACHE$path <<- path
+    KSL_CLUSTERS_CACHE$mtime <<- info$mtime
+    KSL_CLUSTERS_CACHE$data <<- json
     json
   }, error = function(e) defaults)
 }
+
+# In-memory cache for ksl_load_clusters keyed on file mtime.
+KSL_CLUSTERS_CACHE <- list(path = NULL, mtime = NULL, data = NULL)
 
 KSL_CLUSTERS_CFG <- ksl_load_clusters()
 
