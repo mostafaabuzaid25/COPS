@@ -15,8 +15,8 @@ Environment=COPS_SUPERUSERS=root,mxa1026
 # COPS master key is read from /etc/cops-auth/master.key (root 0600) by default.
 # The old shared password file is no longer used.
 # R is installed via EPEL / RHEL AppStream on hpcmgmt1 (RHEL 8.10).
-# COPS binds to loopback ONLY.  Browser access goes through the kslpower
-# frontend (http://kslpower.utech.case.edu:3838/) over the reverse SSH tunnel
+# COPS binds to loopback ONLY.  Browser access goes through the cops
+# frontend (http://cops.case.edu:3838/) over the reverse SSH tunnel
 # established by ksl-hpc-ops-tunnel.service.  Never bind 0.0.0.0 here.
 ExecStart=/usr/bin/R -e 'shiny::runApp("/opt/ksl-hpc-ops", host="127.0.0.1", port=3838)'
 Restart=on-failure
