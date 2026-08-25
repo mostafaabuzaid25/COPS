@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# cops-gitlab-preflight — preflight checks for GitLab CE on kslpower.
+# cops-gitlab-preflight — preflight checks for GitLab CE on cops.
 #
 # This script is read-only. It never installs or reconfigures anything.
 # Run it before attempting a GitLab installation to ensure COPS ports are
@@ -8,7 +8,7 @@
 
 set -uo pipefail
 
-HOST="${KSLP_HOST:-root@kslpower.utech.cwru.edu}"
+HOST="${KSLP_HOST:-root@cops.case.edu}"
 KEY="${KSLP_KEY:-/root/.ssh/id_ed25519}"
 COPS_PORTS=(3838 6080)
 GITLAB_PORTS=(80 443 8020 2222 5050)
@@ -30,18 +30,18 @@ echo "=== COPS GitLab preflight ==="
 echo "Target: $HOST"
 echo ""
 
-# Can we SSH to kslpower?
+# Can we SSH to cops?
 if ssh -i "$KEY" -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new "$HOST" 'hostname' >/dev/null 2>&1; then
-  check PASS "SSH to kslpower is reachable"
+  check PASS "SSH to cops is reachable"
 else
-  check FAIL "SSH to kslpower is not reachable"
+  check FAIL "SSH to cops is not reachable"
   echo "Aborting further checks."
   exit 1
 fi
 
 # OS
 OS=$(ssh -i "$KEY" -o BatchMode=yes -o ConnectTimeout=10 "$HOST" 'cat /etc/os-release | grep -E "^(PRETTY_NAME|VERSION_ID)"')
-check PASS "kslpower OS: $(echo "$OS" | head -1)"
+check PASS "cops OS: $(echo "$OS" | head -1)"
 
 # Memory
 MEM=$(ssh -i "$KEY" -o BatchMode=yes -o ConnectTimeout=10 "$HOST" 'free -m | awk "/^Mem:/ {print \$7}"')
@@ -70,7 +70,7 @@ for p in "${COPS_PORTS[@]}"; do
   fi
 done
 if $COPS_OK; then
-  check PASS "COPS ports 3838 and 6080 are present on kslpower"
+  check PASS "COPS ports 3838 and 6080 are present on cops"
 fi
 
 # GitLab candidate ports
@@ -84,9 +84,9 @@ done
 
 # Internet
 if ssh -i "$KEY" -o BatchMode=yes -o ConnectTimeout=10 "$HOST" 'curl -sI https://packages.gitlab.com/install/repository/ubuntu 2>/dev/null | head -1 | grep -q "HTTP"'; then
-  check PASS "kslpower can reach GitLab package repository"
+  check PASS "cops can reach GitLab package repository"
 else
-  check FAIL "kslpower cannot reach GitLab package repository"
+  check FAIL "cops cannot reach GitLab package repository"
 fi
 
 echo ""

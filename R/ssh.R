@@ -19,7 +19,7 @@ requireNamespace("ssh", quietly = TRUE)
 
 # Default private key search order.  We allow the caller to override.
 # id_rsa is the established hpcmgmt1 -> head/compute key.  Keep it first so
-# a newly-generated id_ed25519 (e.g. for kslpower) does not break Slurm/SSH
+# a newly-generated id_ed25519 (e.g. for cops) does not break Slurm/SSH
 # collection until it is also authorized on the cluster nodes.
 KSL_DEFAULT_SSH_KEYS <- c(
   path.expand("~/.ssh/id_rsa"),
