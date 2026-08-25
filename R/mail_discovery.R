@@ -16,14 +16,20 @@ ksl_command_exists <- function(cmd) {
 
 #' Discover the available mail transport.
 ksl_discover_mail <- function() {
+  smtp_host <- Sys.getenv("COPS_SMTP_HOST", "")
+  smtp_configured <- nzchar(smtp_host)
+
   result <- list(
     sendmail_path = NULL,
     mail_cmd_path = NULL,
     mailx_cmd_path = NULL,
     snail_cmd_path = NULL,
     msmtp_cmd_path = NULL,
-    postfix = list(active = FALSE, enabled = FALSE, version = ""),
-    transport = "disabled",
+    smtp_configured = smtp_configured,
+    smtp_host = smtp_host,
+    smtp_port = Sys.getenv("COPS_SMTP_PORT", "587"),
+    transport = "unavailable",
+    send_capable = FALSE,
     ready = FALSE,
     reason = "No mail transport discovered",
     read_only = TRUE
@@ -51,34 +57,35 @@ ksl_discover_mail <- function() {
   }
 
   # Postfix status via systemctl (read-only)
-  active <- tryCatch({
+  postfix_active <- tryCatch({
     res <- processx::run("systemctl", c("is-active", "postfix"), error_on_status = FALSE, timeout = 5)
     res$status == 0
   }, error = function(e) FALSE)
-  enabled <- tryCatch({
+  postfix_enabled <- tryCatch({
     res <- processx::run("systemctl", c("is-enabled", "postfix"), error_on_status = FALSE, timeout = 5)
     res$status == 0
   }, error = function(e) FALSE)
-  version <- ""
-  if (ksl_command_exists("postconf")) {
-    version <- tryCatch({
-      res <- processx::run("postconf", c("-d", "mail_version"), error_on_status = FALSE, timeout = 5)
-      if (res$status == 0) trimws(res$stdout) else ""
-    }, error = function(e) "")
-  }
-  result$postfix <- list(active = active, enabled = enabled, version = version)
+  result$postfix_active <- postfix_active
+  result$postfix_enabled <- postfix_enabled
 
   # Determine preferred transport
   if (!is.null(result$sendmail_path)) {
     result$transport <- "local_sendmail"
     result$ready <- TRUE
+    result$send_capable <- TRUE
     result$reason <- "sendmail interface available"
+  } else if (smtp_configured) {
+    result$transport <- "smtp"
+    result$ready <- TRUE
+    result$send_capable <- TRUE
+    result$reason <- paste0("SMTP configured to ", smtp_host)
   } else if (!is.null(result$mailx_cmd_path) || !is.null(result$mail_cmd_path) || !is.null(result$snail_cmd_path)) {
     result$transport <- "local_mua"
     result$ready <- TRUE
+    result$send_capable <- TRUE
     result$reason <- "local mail command available"
   } else {
-    result$reason <- "No sendmail or mail command available; enrollment email disabled"
+    result$reason <- "No sendmail, configured SMTP, or mail command available"
   }
 
   result

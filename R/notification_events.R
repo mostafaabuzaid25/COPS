@@ -1,0 +1,78 @@
+# R/notification_events.R — normalized event creation and fingerprinting
+
+ksl_notify_event <- function(event_type, category, severity, status,
+                              summary, details = NULL, hostname = NULL,
+                              cluster = NULL, rack = NULL, component = NULL,
+                              source = NULL, previous_value = NULL,
+                              current_value = NULL, recommendation = NULL,
+                              snapshot_timestamp = NULL, metadata = NULL) {
+  if (is.null(severity) || !severity %in% c("INFO","WARNING","HIGH","CRITICAL")) severity <- "INFO"
+  if (is.null(status) || !status %in% c("OPEN","ACKNOWLEDGED","RECOVERED","SUPPRESSED")) status <- "OPEN"
+  if (is.null(summary)) summary <- ""
+  if (is.null(details)) details <- ""
+
+  fingerprint <- paste(c(category, event_type, tolower(hostname), tolower(component)), collapse = "::")
+  fingerprint <- digest::digest(fingerprint, "sha1", serialize = FALSE)
+
+  list(
+    event_id = NULL,
+    event_type = event_type,
+    category = category,
+    severity = severity,
+    status = status,
+    hostname = hostname,
+    cluster = cluster,
+    rack = rack,
+    component = component,
+    source = source,
+    summary = summary,
+    details = details,
+    first_seen = NULL,
+    last_seen = NULL,
+    resolved_at = NULL,
+    previous_value = previous_value,
+    current_value = current_value,
+    recommendation = recommendation,
+    fingerprint = fingerprint,
+    occurrence_count = 1,
+    snapshot_timestamp = snapshot_timestamp,
+    metadata = metadata %||% list()
+  )
+}
+
+ksl_notify_event_recovery <- function(fingerprint, summary, con = NULL) {
+  close_con <- is.null(con)
+  con <- if (is.null(con)) ksl_notify_db() else con
+  on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
+
+  now <- format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")
+  ev <- DBI::dbGetQuery(con,
+    "SELECT * FROM events WHERE fingerprint = ? AND status IN ('OPEN','ACKNOWLEDGED') LIMIT 1",
+    params = list(fingerprint))
+  if (nrow(ev) == 0) return(NULL)
+
+  list(
+    event_id = ev$event_id[1],
+    event_type = "RECOVERY",
+    category = ev$category[1],
+    severity = "INFO",
+    status = "RECOVERED",
+    hostname = ev$hostname[1],
+    cluster = ev$cluster[1],
+    rack = ev$rack[1],
+    component = ev$component[1],
+    source = ev$source[1],
+    summary = summary,
+    details = paste("Condition cleared. Original:", ev$summary[1]),
+    first_seen = ev$first_seen[1],
+    last_seen = ev$last_seen[1],
+    resolved_at = now,
+    previous_value = ev$current_value[1],
+    current_value = NULL,
+    recommendation = "No action required.",
+    fingerprint = fingerprint,
+    occurrence_count = ev$occurrence_count[1],
+    snapshot_timestamp = now,
+    metadata = list()
+  )
+}

@@ -397,7 +397,8 @@ check_connectivity <- function() {
 check_documentation <- function() {
   cat("\n--- Documentation ---\n")
   docs <- c("README.md", "CHANGELOG.md", "AGENTS.md", "HANDOVER.md",
-            "docs/user-guide.md", "docs/network-topology.md", "docs/collectors.md")
+            "docs/user-guide.md", "docs/network-topology.md", "docs/collectors.md",
+            "docs/notifications.md")
   for (d in docs) {
     if (file_exists(d)) pass("documentation exists: ", d) else warn("documentation missing: ", d)
   }

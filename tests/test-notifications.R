@@ -1,0 +1,113 @@
+# tests/test-notifications.R — unit tests for the notification subsystem
+
+suppressPackageStartupMessages({
+  library(shiny)
+  source("R/api_client.R")
+  source("R/auth.R")
+  source("R/auth_config.R")
+  source("R/auth_identity.R")
+  source("R/auth_storage.R")
+  source("R/auth_audit.R")
+  source("R/mail_discovery.R")
+  source("R/auth_email.R")
+  source("R/notification_config.R")
+  source("R/notification_store.R")
+  source("R/notification_events.R")
+  source("R/notification_rules.R")
+  source("R/notification_templates.R")
+  source("R/notification_delivery.R")
+})
+
+# Use an isolated database file for tests and force development-suppress.
+Sys.setenv(KSL_ENV = "development")
+ksl_load_notification_config()
+
+test_db <- tempfile("cops-notify-test-", fileext = ".sqlite")
+ksl_notification_db_path <- function() test_db
+
+cleanup <- function() {
+  if (file.exists(test_db)) try(unlink(test_db), silent = TRUE)
+}
+
+cleanup()
+
+fail <- function(msg) stop(msg, call. = FALSE)
+
+# 1. Config loads and returns sane defaults
+ksl_load_notification_config()
+if (!ksl_notify_enabled()) fail("notifications should be enabled by default")
+if (KSL_NOTIFICATION_CFG$test_recipient != "mxa1026@case.edu") fail("unexpected test recipient")
+
+# 2. Mail discovery returns a known transport
+mail <- ksl_discover_mail()
+if (!is.list(mail)) fail("ksl_discover_mail should return a list")
+if (!is.logical(mail$send_capable)) fail("send_capable must be logical")
+if (nzchar(mail$reason) == 0) fail("reason must be non-empty")
+
+# 3. Database initializes and schema exists
+ksl_notify_init_db()
+con <- ksl_notify_db()
+on.exit(DBI::dbDisconnect(con), add = TRUE)
+
+tables <- DBI::dbListTables(con)
+for (t in c("events", "outbox", "delivery_attempts", "suppression", "report_runs")) {
+  if (!t %in% tables) fail(paste("missing table:", t))
+}
+
+# 4. Event creation and fingerprinting
+ev <- ksl_notify_event(
+  event_type = "SSH_UNREACHABLE", category = "SSH", severity = "HIGH", status = "OPEN",
+  summary = "gput041 is SSH unreachable", details = "timeout", hostname = "gput041",
+  current_value = "timeout", recommendation = "Check SSH"
+)
+if (is.null(ev$fingerprint) || !nzchar(ev$fingerprint)) fail("fingerprint not generated")
+
+# 5. Event deduplication in the database
+stored <- ksl_notify_store_event(ev, con)
+if (!is.null(stored$updated) && stored$updated) fail("first insert should not return updated")
+
+ev2 <- ev
+ev2$current_value <- "timeout again"
+stored2 <- ksl_notify_store_event(ev2, con)
+if (is.null(stored2$updated)) fail("duplicate fingerprint should update existing event")
+
+# 6. Recovery event generation
+DBI::dbDisconnect(con)
+con <- ksl_notify_db()
+on.exit(DBI::dbDisconnect(con), add = TRUE)
+rec <- ksl_notify_event_recovery(ev$fingerprint, "gput041 SSH reachable again", con)
+if (is.null(rec) || rec$status != "RECOVERED") fail("recovery event not generated")
+
+# 7. Template rendering with variable substitution and no missing leakage
+data <- list(username = "mxa1026", enrollment_code = "123456", expires_minutes = 10)
+rendered <- ksl_notification_render("enrollment_token", data)
+if (!grepl("123456", rendered$text, fixed = TRUE)) fail("enrollment_code not rendered")
+if (!grepl("mxa1026", rendered$text, fixed = TRUE)) fail("username not rendered")
+if (!grepl("10 minutes", rendered$text, fixed = TRUE)) fail("expires_minutes not rendered")
+
+# 8. Header-injection / CR/LF protection
+bad <- ksl_escape_subject("Bad\r\nSubject")
+if (grepl("[\r\n]", bad)) fail("CR/LF not stripped from subject")
+
+# 9. Queue a message
+DBI::dbDisconnect(con)
+con <- ksl_notify_db()
+on.exit(DBI::dbDisconnect(con), add = TRUE)
+
+msg_id <- ksl_notify_queue("mxa1026@case.edu", "enrollment_token",
+  "COPS Authenticator Enrollment Code",
+  "Your code is 123456", con = con)
+if (is.null(msg_id) || !nzchar(msg_id)) fail("message not queued")
+
+pending <- ksl_notify_outbox_pending(limit = 10, con = con)
+if (nrow(pending) == 0 || pending$recipient[1] != "mxa1026@case.edu") fail("pending message not found")
+
+# 10. Dev transport suppression by default
+ksl_notify_process_outbox(limit = 10, con = con)
+status <- DBI::dbGetQuery(con, "SELECT status FROM outbox WHERE message_id = ?", params = list(msg_id))$status
+if (length(status) == 0) fail("outbox message not found after processing")
+if (status[1] != "SUPPRESSED") fail(paste("development email should be suppressed; got:", status[1]))
+
+DBI::dbDisconnect(con)
+cleanup()
+cat("notification tests: OK\n")
