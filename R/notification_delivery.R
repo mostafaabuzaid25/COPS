@@ -87,16 +87,15 @@ ksl_notify_process_outbox <- function(limit = 50, con = NULL) {
       next
     }
 
+    # Always prefer sendmail when it is available; only fall back to
+    # configured SMTP if sendmail is not present.
     transport <- mail$transport
     res <- FALSE
     err <- NULL
-    if (identical(transport, "local_sendmail")) {
+    if (!is.null(mail$sendmail_path) && nzchar(mail$sendmail_path)) {
       res <- ksl_send_email_sendmail(row$recipient, from, row$subject, row$body_text, mail$sendmail_path)
       if (!res) err <- "sendmail returned non-zero"
-    } else if (identical(transport, "local_mua")) {
-      res <- ksl_send_email_mailx(row$recipient, from, row$subject, row$body_text,
-                                   mail$mailx_cmd_path %||% mail$mail_cmd_path %||% mail$snail_cmd_path)
-      if (!res) err <- "mail command returned non-zero"
+      transport <- "local_sendmail"
     } else if (nzchar(Sys.getenv("COPS_SMTP_HOST", ""))) {
       res <- ksl_send_email_smtp(row$recipient, from, row$subject, row$body_text)
       if (!res) err <- "SMTP send failed"
