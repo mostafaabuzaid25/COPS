@@ -1,0 +1,27 @@
+#!/usr/bin/env Rscript
+# COPS lightweight cron runner.
+# Intended to be invoked once per minute from a systemd timer.
+
+suppressPackageStartupMessages(library(shiny))
+
+source("R/notification_config.R")
+source("R/notification_cron.R")
+
+ksl_load_cron_jobs()
+
+if (length(KSL_CRON_JOBS) == 0) {
+  cat("No cron jobs configured\n")
+  q("no", status = 0)
+}
+
+res <- ksl_cron_run(dry_run = FALSE)
+if (length(res) == 0) {
+  cat("No cron jobs due\n")
+} else {
+  cat("Ran", length(res), "cron job(s)\n")
+  for (nm in names(res)) {
+    r <- res[[nm]]
+    cat(" ", nm, "=>", "status", r$status, "\n")
+    if (nzchar(r$stderr)) cat("   ", r$stderr, "\n")
+  }
+}

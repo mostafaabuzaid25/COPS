@@ -10,6 +10,7 @@ config/fetch_status.json
 config/fetch_progress_summary.json
 config/*.bak
 config/*.orig
+config/cron-jobs.yml
 
 # Credentials and secrets — NEVER commit
 *.secret

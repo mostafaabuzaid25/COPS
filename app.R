@@ -82,6 +82,7 @@ source("R/notification_delivery.R")
 source("R/notification_engine.R")
 source("R/notification_digest.R")
 source("R/notification_ui.R")
+source("R/notification_cron.R")
 
 # --- UI ---------------------------------------------------------------------
 
@@ -2940,6 +2941,7 @@ server <- function(input, output, session) {
 
   # Notification configuration and persistent store.
   ksl_load_notification_config()
+  ksl_load_cron_jobs()
   ksl_notify_init_db()
 
   # Trigger used to re-render the colour settings UI after theme/reset changes
@@ -3097,6 +3099,7 @@ server <- function(input, output, session) {
         tabPanel("Auth Status", ksl_auth_config_ui()),
         tabPanel("Users & Access", ksl_user_access_ui()),
         tabPanel("Notifications", ksl_notify_config_ui()),
+        tabPanel("Cron Jobs", ksl_cron_config_ui()),
         tabPanel("Infrastructure", tagList(
           # --- Step 1: Out-of-Band IPMI ---
           ksl_section("Step 1: Out-of-Band IPMI",
@@ -3648,6 +3651,93 @@ server <- function(input, output, session) {
     weekly <- ksl_notify_weekly_report(send = FALSE)
     showNotification(sprintf("Weekly report dry-run: %d Critical, %d High, %d Recovered",
       weekly$critical, weekly$high, weekly$recovered), type = "message", duration = 6)
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$cfg_notify_save, {
+    if (!ksl_guard(authenticated, session_role, "admin", session)) return()
+
+    # Update the global in-memory config from the form inputs.
+    KSL_NOTIFICATION_CFG$enabled <<- isTRUE(input$cfg_notify_enabled)
+    KSL_NOTIFICATION_CFG$test_recipient <<- as.character(input$cfg_notify_test_recipient)[1]
+
+    for (rule in names(KSL_NOTIFICATION_CFG$rules)) {
+      val <- input[[paste0("cfg_notify_rule_", rule)]]
+      if (!is.null(val)) KSL_NOTIFICATION_CFG$rules[[rule]]$enabled <<- isTRUE(val)
+    }
+
+    for (group in names(KSL_NOTIFICATION_CFG$groups)) {
+      enabled <- input[[paste0("cfg_notify_group_", group, "_enabled")]]
+      raw <- input[[paste0("cfg_notify_group_", group, "_recipients")]]
+      recipients <- if (!is.null(raw) && nzchar(raw)) {
+        v <- unlist(strsplit(raw, "\n", fixed = TRUE))
+        v <- trimws(v)
+        v <- v[nzchar(v)]
+        as.list(v)
+      } else {
+        list()
+      }
+      KSL_NOTIFICATION_CFG$groups[[group]]$enabled <<- isTRUE(enabled)
+      KSL_NOTIFICATION_CFG$groups[[group]]$recipients <<- recipients
+    }
+
+    if (ksl_save_notification_config(KSL_NOTIFICATION_CFG)) {
+      config_reload(config_reload() + 1)
+      showNotification("Notification settings saved", type = "message", duration = 3)
+      ksl_audit_log("notification_config_save", actor = session_role(),
+                    session_id = session_id, result = "success")
+    } else {
+      showNotification("Failed to save notification settings", type = "error", duration = 5)
+    }
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$cfg_cron_add, {
+    if (!ksl_guard(authenticated, session_role, "admin", session)) return()
+    name <- trimws(input$cfg_cron_name)
+    if (!nzchar(name)) {
+      showNotification("Cron job name is required", type = "error", duration = 3)
+      return()
+    }
+    if (name %in% names(KSL_CRON_JOBS)) {
+      showNotification("A cron job with that name already exists", type = "error", duration = 3)
+      return()
+    }
+    cmd <- as.character(input$cfg_cron_command)[1]
+    minute <- trimws(input$cfg_cron_minute)
+    hour <- trimws(input$cfg_cron_hour)
+    dow <- trimws(input$cfg_cron_dow)
+    valid <- function(x) x == "*" || !is.na(suppressWarnings(as.integer(x)))
+    if (!all(vapply(c(minute, hour, dow), valid, logical(1)))) {
+      showNotification("Schedule fields must be * or an integer", type = "error", duration = 3)
+      return()
+    }
+    KSL_CRON_JOBS[[name]] <<- list(
+      enabled = TRUE,
+      command = cmd,
+      schedule = list(minute = minute, hour = hour, dow = dow)
+    )
+    if (ksl_save_cron_jobs(KSL_CRON_JOBS)) {
+      config_reload(config_reload() + 1)
+      showNotification("Cron job added", type = "message", duration = 3)
+      ksl_audit_log("cron_job_add", actor = session_role(),
+                    session_id = session_id, result = "success", target = name)
+    } else {
+      showNotification("Failed to save cron job", type = "error", duration = 3)
+    }
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$cfg_cron_delete, {
+    if (!ksl_guard(authenticated, session_role, "admin", session)) return()
+    name <- as.character(input$cfg_cron_delete_name)[1]
+    if (!nzchar(name) || !(name %in% names(KSL_CRON_JOBS))) return()
+    KSL_CRON_JOBS[[name]] <<- NULL
+    if (ksl_save_cron_jobs(KSL_CRON_JOBS)) {
+      config_reload(config_reload() + 1)
+      showNotification("Cron job deleted", type = "message", duration = 3)
+      ksl_audit_log("cron_job_delete", actor = session_role(),
+                    session_id = session_id, result = "success", target = name)
+    } else {
+      showNotification("Failed to delete cron job", type = "error", duration = 3)
+    }
   }, ignoreInit = TRUE)
 
   output$inventory_view <- renderUI({
