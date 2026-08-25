@@ -66,8 +66,7 @@ ksl_rule_server <- function(input, output, session, rules_trigger, view_data, se
         "SELECT status, current_value FROM notification_rule_events WHERE rule_id = ? AND test_mode = 0 ORDER BY triggered_at DESC LIMIT 10",
         params = list(id))
       out <- DBI::dbGetQuery(con,
-        "SELECT status FROM outbox WHERE template = 'rule_alert' AND event_id LIKE 'EVR%' ORDER BY created_at DESC LIMIT 1",
-        params = list())
+        "SELECT status FROM outbox WHERE template = 'rule_alert' AND event_id LIKE 'EVR%' ORDER BY created_at DESC LIMIT 1")
       df$ConditionStatus[i] <- ksl_rule_condition_status(NULL, events)
       df$EmailStatus[i] <- ksl_rule_email_status(out)
     }
@@ -85,7 +84,7 @@ ksl_rule_server <- function(input, output, session, rules_trigger, view_data, se
     rules_trigger()
     data <- view_data()
     if (is.null(data) || is.null(data$nodes)) return(NULL)
-    reg <- ksl_metric_registry(data)
+    reg <- ksl_metric_registry_df(data)
     search <- tolower(ksl_or_dash(input$metric_explorer_search, ""))
     if (nzchar(search)) {
       reg <- reg[grepl(search, tolower(paste(reg$metric_id, reg$display_name, reg$category, reg$component, sep = " "))), ]
