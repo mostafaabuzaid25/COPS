@@ -29,8 +29,8 @@ ksl_notify_config_ui <- function() {
           ksl_ds_kv("Send capable", if (mail$ready) "YES" else "NO"),
           ksl_ds_kv("Reason", mail$reason),
           ksl_ds_kv("Sendmail path", ksl_or_dash(mail$sendmail_path)),
-          ksl_ds_kv("Postfix active", if (mail$postfix$active) "YES" else "NO"),
-          ksl_ds_kv("Postfix enabled", if (mail$postfix$enabled) "YES" else "NO"),
+          ksl_ds_kv("Postfix active", if (mail$postfix_active) "YES" else "NO"),
+          ksl_ds_kv("Postfix enabled", if (mail$postfix_enabled) "YES" else "NO"),
           ksl_ds_kv("Database", db_status)
         )
       )
