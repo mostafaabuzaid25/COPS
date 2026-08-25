@@ -3634,7 +3634,7 @@ server <- function(input, output, session) {
     ksl_notify_process_outbox(con = con)
     showNotification("Test email queued for mxa1026@case.edu", type = "message", duration = 3)
     ksl_audit_log("notification_test", result = "queued", actor = session_role(),
-                  session_id = session_id, target_user = to)
+                  session_id = session_id, target = to)
   }, ignoreInit = TRUE)
 
   observeEvent(input$cfg_notify_process, {
