@@ -18,10 +18,13 @@ ksl_load_master_key <- function(allow_test_gen = FALSE) {
 
   if (!file.exists(path)) {
     if (isTRUE(allow_test_gen)) {
-      # In testing, generate a deterministic-ephemeral key in temp.
+      # In testing, generate an ephemeral key in a temp file with 0600 perms.
       # NEVER use this for production.
       key <- sodium::random(32)
-      Sys.setenv(COPS_MASTER_KEY = sodium::bin2hex(key))
+      tmp_dir <- dirname(path)
+      if (!dir.exists(tmp_dir)) dir.create(tmp_dir, recursive = TRUE, mode = "0700")
+      writeLines(sodium::bin2hex(key), path)
+      Sys.chmod(path, mode = "0600")
       return(key)
     }
     stop(sprintf("Master key not found: %s", path))
@@ -40,7 +43,9 @@ ksl_load_master_key <- function(allow_test_gen = FALSE) {
   })
 }
 
-#' Load master key from env var or file.
+#' Load master key from file. The env var fallback is kept only for
+#' backward compatibility with existing test harnesses that set
+#' COPS_MASTER_KEY directly; production always reads from the file.
 ksl_master_key <- function(allow_test_gen = FALSE) {
   env <- Sys.getenv("COPS_MASTER_KEY", "")
   if (nzchar(env)) {

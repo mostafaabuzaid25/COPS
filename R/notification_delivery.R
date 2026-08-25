@@ -4,6 +4,14 @@
 # then process the outbox with the configured transport (sendmail/SMTP).
 # All delivery is audited.
 
+# Strip CR/LF from email addresses to prevent header injection.
+ksl_sanitize_recipient <- function(x) {
+  if (is.null(x) || length(x) == 0) return("")
+  x <- as.character(x)
+  x <- gsub("[\r\n]", "", x)
+  trimws(x)
+}
+
 ksl_notify_queue_event <- function(ev, con = NULL) {
   if (is.null(ev) || !ksl_notify_enabled()) return(NULL)
 
@@ -23,6 +31,7 @@ ksl_notify_queue_event <- function(ev, con = NULL) {
 
   msg_ids <- character(0)
   for (recipient in rule$groups) {
+    recipient <- ksl_sanitize_recipient(recipient)
     if (!nzchar(recipient)) next
     msg_id <- ksl_notify_queue(recipient, template, subject, rendered$text,
                                body_html = rendered$html, event_id = ev$event_id, con = con)
@@ -114,12 +123,9 @@ ksl_notify_process_outbox <- function(limit = 50, con = NULL) {
 
 ksl_send_email_mailx <- function(to, from, subject, body, mailx_path) {
   if (is.null(mailx_path) || !nzchar(mailx_path)) return(FALSE)
-  tmp <- tempfile("cops-mail-")
-  on.exit(unlink(tmp), add = TRUE)
-  writeLines(body, tmp, useBytes = TRUE)
   tryCatch({
-    res <- ksl_safe_process_run(mailx_path, c("-s", subject, "-r", from, to, "<", tmp),
-      timeout = KSL_NOTIFICATION_CFG$delivery$timeout_s)
+    res <- ksl_safe_process_run(mailx_path, c("-s", subject, "-r", from, to),
+      timeout = KSL_NOTIFICATION_CFG$delivery$timeout_s, stdin = body)
     res$status == 0
   }, error = function(e) {
     FALSE

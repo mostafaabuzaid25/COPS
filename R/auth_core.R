@@ -4,6 +4,25 @@
 
 library(DBI)
 
+#' Constant-time string comparison to prevent timing attacks.
+#' Compares two character strings in constant time regardless of content.
+ksl_constant_time_eq <- function(a, b) {
+  if (is.null(a) || is.null(b)) return(FALSE)
+  a <- as.character(a)
+  b <- as.character(b)
+  if (length(a) != 1 || length(b) != 1) return(FALSE)
+  if (nchar(a) != nchar(b)) return(FALSE)
+  # XOR each character; if all zeros, strings are equal.
+  chars_a <- utf8ToInt(a)
+  chars_b <- utf8ToInt(b)
+  if (length(chars_a) != length(chars_b)) return(FALSE)
+  result <- 0L
+  for (i in seq_along(chars_a)) {
+    result <- bitwOr(result, bitwXor(chars_a[i], chars_b[i]))
+  }
+  result == 0L
+}
+
 #' Initialise the auth database on app start.
 ksl_auth_bootstrap_admins <- function() {
   admins <- Sys.getenv("COPS_BOOTSTRAP_ADMINS", "root")
@@ -19,10 +38,11 @@ ksl_auth_bootstrap_admins <- function() {
 
 ksl_auth_init <- function() {
   ksl_auth_init_db()
-  if (!nzchar(Sys.getenv("COPS_MASTER_KEY", ""))) {
-    k <- ksl_load_master_key(allow_test_gen = TRUE)
-    Sys.setenv(COPS_MASTER_KEY = sodium::bin2hex(k))
-  }
+  # Load the master key from the secure file. Do NOT store it in an
+  # environment variable — env vars are visible via /proc/<pid>/environ.
+  # The key is loaded on demand by ksl_load_master_key() from
+  # /etc/cops-auth/master.key (mode 0600, root only).
+  ksl_load_master_key(allow_test_gen = TRUE)
   ksl_auth_bootstrap_admins()
   TRUE
 }
@@ -56,14 +76,14 @@ ksl_auth_login <- function(username, totp_code, source_ip = "", user_agent = "")
   if (state != "ALLOWED") {
     ksl_auth_audit_log("USER_ACCESS_DENIED", target_user = u, result = state,
                        source_ip = source_ip)
-    return("COPS access not available for this account")
+    return("Authentication failed")
   }
 
   # 5. TOTP
   if (!ksl_totp_is_enrolled(u)) {
     ksl_auth_audit_log("LOGIN_FAILURE", target_user = u, result = "totp_not_enrolled",
                        source_ip = source_ip)
-    return("No authenticator enrolled. Request enrollment.")
+    return("Authentication failed")
   }
 
   if (!ksl_totp_verify_user(u, totp_code)) {
