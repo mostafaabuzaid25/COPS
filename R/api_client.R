@@ -221,9 +221,10 @@ ksl_save_clusters <- function(cfg) {
   # Reload into the global
   KSL_CLUSTERS_CFG <<- ksl_load_clusters()
   ksl_refresh_color_globals(KSL_CLUSTERS_CFG)
+  slurm_clusters <- Filter(function(c) tolower(c$kind %||% "slurm") == "slurm", KSL_CLUSTERS_CFG$clusters)
   KSL_SLURM_HEADS <<- setNames(
-    sapply(KSL_CLUSTERS_CFG$clusters, function(c) c$head_node),
-    sapply(KSL_CLUSTERS_CFG$clusters, function(c) c$name)
+    sapply(slurm_clusters, function(c) c$head_node),
+    sapply(slurm_clusters, function(c) c$name)
   )
   KSL_CLUSTER_NAMES <<- setNames(
     sapply(KSL_CLUSTERS_CFG$clusters, function(c) c$name),
