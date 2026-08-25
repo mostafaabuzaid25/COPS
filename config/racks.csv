@@ -200,7 +200,6 @@ hpcdata1,KH10,9,1,,hpcdata1,hpcdata1,CPU,192.168.191.213,root,lanplus
 wmaster,KH10,8,1,markov2,wmaster,wmaster,CPU,192.168.191.220,root,lanplus
 hpc4,KH10,4,1,,hpc4,hpc4,CPU,192.168.191.221,root,lanplus
 hpc3,KH10,3,1,,hpc3,hpc3,CPU,192.168.191.229,root,lanplus
-xmaster,KH10,1,1,,xmaster,xmaster,CPU,192.168.191.227,root,lanplus
 sirena-master02,KH11,38,1,,sirena-master02,sirena-master02,CPU,,,-
 sirena-master01,KH11,37,1,,sirena-master01,sirena-master01,CPU,,,-
 sirena,KH11,36,1,,sirena,sirena,CPU,,,-
@@ -483,7 +482,6 @@ comp251,KH06,36,1,smaster2,compt251,comp251,CPU,192.168.177.152,root,lanplus
 hpctransfer1,KH10,26,1,smaster2,hpctransfer1,hpctransfer1,HEADNODE,,,-
 comp272,KH05,21,1,smaster2,compt272,comp272,CPU,192.168.177.173,root,unknown
 ondemand01,KH10,24,1,unassigned,ondemand01,ondemand01,HEADNODE,192.168.191.204,root,lanplus
-smaster,KH10,2,1,unassigned,smaster,smaster,HEADNODE,,,-
 classc028,KH19,28,1,markov3,classct028,classc028,CPU,192.168.186.38,root,lanplus
 classc027,KH19,27,1,markov3,classct027,classc027,CPU,192.168.186.37,root,lanplus
 gpu031,KH13,24,2,smaster2,gput031,gpu031,GPU,192.168.180.40,root,unknown
@@ -511,3 +509,5 @@ cradle3213,KH15,15,2,unassigned,cradle3213t,cradle3213,GPU,192.168.188.113,root,
 nautilusg02,KH16,23,2,unassigned,nautilusg02,nautilusg02,GPU,drac-nautilusg02,root,-
 comp293,KH21,3,1,smaster2,compt293,drac-comp293,CPU,,root,unknown
 cradle3208,KH15,25,2,unassigned,cradle3208t,cradle3208,GPU,192.168.188.108,root,lanplus
+smaster,KH10,2,1,unassigned,smaster,smaster,HEADNODE,,,-
+xmaster,KH10,1,1,unassigned,xmaster,xmaster,HEADNODE,192.168.191.227,root,lanplus
