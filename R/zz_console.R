@@ -44,7 +44,7 @@ ksl_console_start <- function(node, type = "kvm") {
   cat(res$token, "\n", sep = "",
       file = KSL_CONSOLE_TOKEN_FILE, append = TRUE)
 
-  host <- "kslpower.utech.case.edu"
+  host <- "cops.case.edu"
   viewer_url <- paste0(
     "http://", host, ":3838/kvm/vnc.html",
     "?host=", host,
