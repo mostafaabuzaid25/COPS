@@ -62,6 +62,14 @@ expect_equal(ksl_classify_ssh_error(255, "Host key verification failed"),
              "host_key_error", "SSH host-key classification")
 expect_equal(ksl_classify_ssh_error(255, "Connection timed out"), "timeout",
              "SSH timeout classification")
+expect_equal(ksl_classify_ssh_error(255, "Connection refused"), "connection_refused",
+             "SSH connection refused classification")
+expect_equal(ksl_classify_ssh_error(255, "No route to host"), "network_unreachable",
+             "SSH network unreachable classification")
+expect_equal(ksl_classify_ssh_error(255, "Could not resolve hostname"), "dns_failure",
+             "SSH DNS failure classification")
+expect_equal(ksl_classify_ssh_error(1, "some other ssh error"), "service_error",
+             "SSH generic service error classification")
 expect(!is.na(ksl_parse_timestamp("2026-08-19T04:57:45Z")), "ISO timestamp parser")
 expect_equal(ksl_legacy_name("compt356"), "comp356", "infix Slurm name conversion")
 expect_equal(ksl_legacy_name("classc022t"), "classc022", "trailing Slurm name conversion")
@@ -157,6 +165,8 @@ merged <- jsonlite::fromJSON(file.path(KSL_MERGED_DIR, "all.json"), simplifyVect
 expect_equal(merged$nodes$node_off$bmc$power_state, "off", "merged power-off state")
 expect_equal(merged$nodes$node_off$ssh$status, "not_attempted_powered_off", "merged powered-off SSH state")
 expect_equal(merged$nodes$node_bmc$bmc$power_state, "bmc_unreachable", "merged BMC failure")
+expect_equal(merged$nodes$node_bmc$health$state, "HEALTHY", "BMC unreachable but SSH reachable is healthy")
+expect_equal(merged$nodes$node_bmc$ssh$status, "reachable", "BMC unreachable does not override SSH reachable")
 expect_equal(merged$nodes$node_on$health$state, "SSH UNAVAILABLE", "power-on plus SSH failure")
 expect_equal(merged$nodes$node_off$modes$power_state$label, "off", "Rack View power label")
 

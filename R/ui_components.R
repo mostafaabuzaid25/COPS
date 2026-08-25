@@ -6,11 +6,22 @@
 # ---------------------------------------------------------------------------
 ksl_short_status <- function(status, max_len = 20) {
   if (is.null(status) || !nzchar(as.character(status))) return("\u2014")
-  s <- gsub("_", " ", as.character(status))
-  if (grepl("not attempted", s, ignore.case = TRUE)) return("NOT ATTEMPTED")
-  if (grepl("^auth", s, ignore.case = TRUE)) return("AUTH FAILED")
-  if (nchar(s) > max_len) return(paste0(substring(toupper(s), 1, max_len - 1), "\u2026"))
-  toupper(s)
+  s <- tolower(as.character(status))
+  label <- switch(s,
+    "reachable" = "SSH ACTIVE",
+    "authentication_failed" = "AUTH FAILED",
+    "host_key_error" = "HOST KEY",
+    "timeout" = "SSH TIMEOUT",
+    "connection_refused" = "SSH REFUSED",
+    "network_unreachable" = "NET UNREACHABLE",
+    "dns_failure" = "DNS FAIL",
+    "service_error" = "SSH SERVICE ERROR",
+    "unreachable" = "UNREACHABLE",
+    "not_attempted_powered_off" = "POWERED OFF",
+    "not_attempted_power_unknown" = "NOT ATTEMPTED",
+    toupper(gsub("_", " ", as.character(status))))
+  if (nchar(label) > max_len) return(paste0(substring(label, 1, max_len - 1), "\u2026"))
+  label
 }
 
 ksl_ds_na <- function(x, na = "\u2014") {
@@ -27,13 +38,16 @@ ksl_ds_state_kind <- function(state) {
   if (is.null(state) || !nzchar(as.character(state))) return("unknown")
   s <- tolower(as.character(state))
   if (s %in% c("collected", "done", "completed", "ok", "healthy", "reachable",
-               "on", "idle", "up")) return("good")
+               "on", "idle", "up", "ssh active")) return("good")
   if (s %in% c("warning", "degraded", "mixed", "warn", "drain", "draining",
                "drained", "planned", "reserved")) return("warn")
   if (s %in% c("failed", "bad", "critical", "unhealthy", "unreachable",
                "down", "off", "dead")) return("bad")
   if (s %in% c("missing", "unknown", "not collected", "na")) return("unknown")
   if (s %in% c("not_attempted_powered_off", "not_attempted_power_unknown")) return("off")
+  if (s %in% c("authentication_failed", "host_key_error", "timeout",
+               "connection_refused", "network_unreachable", "dns_failure",
+               "service_error")) return("warn")
   "neutral"
 }
 
