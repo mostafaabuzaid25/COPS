@@ -16,7 +16,7 @@
 operations dashboard for an out-of-band managed data center with multiple
 Slurm clusters.
 
-**Official user endpoint: `http://kslpower.utech.case.edu:3838/`**
+**Official user endpoint: `http://cops.case.edu:3838/`**
 
 ### Architecture
 
@@ -50,7 +50,7 @@ hpcmgmt1 127.0.0.1:3838            <- Application / Operations Layer
 |---|---|
 | Shiny owner | `ksl-hpc-ops-shiny.service` on hpcmgmt1, binds `127.0.0.1:3838` only |
 | Tunnel owner | `ksl-hpc-ops-tunnel.service` on hpcmgmt1, `Restart=always` |
-| Tunnel direction | initiated by hpcmgmt1 toward kslpower (`root@kslpower.utech.cwru.edu`, same host as `.case.edu`) |
+| Tunnel direction | initiated by hpcmgmt1 toward kslpower (`root@cops.case.edu`, same host as `.case.edu`) |
 | SSH trust | `hpcmgmt1 -> kslpower` only; the COPS `root@kslpower` key was REMOVED from hpcmgmt1's authorized_keys (2026-08-20) |
 | Tunnel key restrictions | `no-agent-forwarding,no-X11-forwarding` on kslpower's authorized_keys entry |
 | kslpower role | browser access only — NO collectors, NO infrastructure commands, NOT a jump host |
@@ -65,7 +65,7 @@ curl -I http://127.0.0.1:3838/             # 200
 systemctl status ksl-hpc-ops-shiny ksl-hpc-ops-refresh ksl-hpc-ops-tunnel
 
 # anywhere
-curl -I http://kslpower.utech.case.edu:3838/   # 200 (WebSocket upgrade -> 101)
+curl -I http://cops.case.edu:3838/   # 200 (WebSocket upgrade -> 101)
 ```
 
 All collectors are independent (IPMI, SSH, Slurm).  Each writes to its own
@@ -315,7 +315,7 @@ journalctl -u ksl-hpc-ops-tunnel --no-pager -n 20
 # Frontend verification
 ss -lntp | grep ':3838'                        # 127.0.0.1:3838 only on hpcmgmt1
 curl -I http://127.0.0.1:3838/                 # 200 locally
-curl -I http://kslpower.utech.case.edu:3838/   # 200 through the frontend
+curl -I http://cops.case.edu:3838/   # 200 through the frontend
 ```
 
 ---
@@ -332,7 +332,7 @@ interpreter, not only on hpcmgmt1's newer Python.
 ## 6. Completed Work (current state)
 
 ### Frontend / Access layer (2026-08-20)
-- `kslpower` is the official COPS frontend: `http://kslpower.utech.case.edu:3838/`.
+- `kslpower` is the official COPS frontend: `http://cops.case.edu:3838/`.
 - Shiny on hpcmgmt1 binds `127.0.0.1:3838` only; hpcmgmt1 nginx exposure
   removed (service stopped/disabled, conf renamed `.disabled`).
 - Reverse tunnel `ksl-hpc-ops-tunnel.service` initiated by hpcmgmt1
@@ -618,7 +618,7 @@ FAIL item:
 ### Contacts / topology
 
 - Management node: `hpcmgmt1`
-- Frontend host: `kslpower.utech.case.edu:3838`
+- Frontend host: `cops.case.edu:3838`
 - Reverse tunnel: `kslpower:3837` -> `hpcmgmt1:3838`
 - Websockify: `kslpower:6080` -> `hpcmgmt1:6080`
 

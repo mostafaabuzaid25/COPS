@@ -4,7 +4,7 @@
 
 > A centralized operations platform for HPC and GPU clusters, combining out-of-band management, hardware monitoring, Slurm integration, GPU telemetry, rack visualization, and administrative tooling in a single interface.
 
-**Official frontend:** `http://kslpower.utech.case.edu:3838/`
+**Official frontend:** `http://cops.case.edu:3838/`
 
 | Layer | Host | Role |
 |---|---|---|
@@ -307,7 +307,7 @@ ss -lntp | grep ':3838'          # must show 127.0.0.1:3838 only
 curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:3838/
 
 # Official frontend through kslpower
-curl -s -o /dev/null -w "%{http_code}" http://kslpower.utech.case.edu:3838/
+curl -s -o /dev/null -w "%{http_code}" http://cops.case.edu:3838/
 ```
 
 > **Detailed installation guide:** [`docs/installation.md`](docs/installation.md)
@@ -322,7 +322,7 @@ KSL_RACKS=config/racks.csv \
 ```
 
 Production browser access is only through
-`http://kslpower.utech.case.edu:3838/` — never an hpcmgmt1 address.
+`http://cops.case.edu:3838/` — never an hpcmgmt1 address.
 
 ## Configuration
 

@@ -44,7 +44,7 @@ your work.
 
 COPS uses Linux identity + TOTP (RFC 6238) for authentication.
 
-1. Open the official frontend at `http://kslpower.utech.case.edu:3838/`.
+1. Open the official frontend at `http://cops.case.edu:3838/`.
 2. Enter your **Linux username** (for example, `mxa1026`) and the current
    6-digit TOTP code.
 3. On first access, an administrator must have set your state to `ALLOWED` in
@@ -620,7 +620,7 @@ Never expose the development server directly.
 Production access is only through the official frontend:
 
 ```text
-http://kslpower.utech.case.edu:3838/
+http://cops.case.edu:3838/
 ```
 
 The stack is:
