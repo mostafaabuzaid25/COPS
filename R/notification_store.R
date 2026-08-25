@@ -72,6 +72,7 @@ ksl_notify_init_db <- function(con = NULL) {
       message_id    TEXT PRIMARY KEY,
       event_id      TEXT,
       template      TEXT NOT NULL,
+      test_mode     INTEGER DEFAULT 0,
       recipient     TEXT NOT NULL,
       subject       TEXT NOT NULL,
       body_text     TEXT,
@@ -180,6 +181,7 @@ ksl_notify_init_db <- function(con = NULL) {
       last_seen      TEXT,
       resolved_at    TEXT,
       occurrence_count INTEGER DEFAULT 1,
+      test_mode      INTEGER DEFAULT 0,
       metadata       TEXT
     )",
     "CREATE INDEX IF NOT EXISTS idx_rule_events_rule ON notification_rule_events(rule_id)"
@@ -191,8 +193,10 @@ ksl_notify_init_db <- function(con = NULL) {
 
   # --- Migrations: add columns that were missing in older databases ---
   migrate <- c(
+    "ALTER TABLE outbox ADD COLUMN test_mode INTEGER DEFAULT 0",
     "ALTER TABLE notification_rule_events ADD COLUMN last_seen TEXT",
-    "ALTER TABLE notification_rule_events ADD COLUMN occurrence_count INTEGER DEFAULT 1"
+    "ALTER TABLE notification_rule_events ADD COLUMN occurrence_count INTEGER DEFAULT 1",
+    "ALTER TABLE notification_rule_events ADD COLUMN test_mode INTEGER DEFAULT 0"
   )
   for (sql in migrate) {
     tryCatch(DBI::dbExecute(con, sql), error = function(e) NULL)
@@ -268,7 +272,7 @@ ksl_notify_resolve_event <- function(fingerprint, con = NULL) {
 }
 
 ksl_notify_queue <- function(recipient, template, subject, body_text, body_html = NULL,
-                             event_id = NULL, con = NULL) {
+                             event_id = NULL, test_mode = FALSE, con = NULL) {
   close_con <- is.null(con)
   con <- if (is.null(con)) ksl_notify_db() else con
   on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
@@ -276,12 +280,12 @@ ksl_notify_queue <- function(recipient, template, subject, body_text, body_html 
   msg_id <- paste0("MSG", format(Sys.time(), "%Y%m%d%H%M%OS3"), "-", paste0(sample(c(letters, 0:9), 8, TRUE), collapse = ""))
   now <- format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")
   DBI::dbExecute(con,
-    "INSERT INTO outbox (message_id, event_id, template, recipient, subject, body_text, body_html,
-        created_at, status) VALUES (?,?,?,?,?,?,?,?,?)",
+    "INSERT INTO outbox (message_id, event_id, template, test_mode, recipient, subject, body_text, body_html,
+        created_at, status) VALUES (?,?,?,?,?,?,?,?,?,?)",
     params = list(
-      msg_id, ksl_na_text(event_id), ksl_na_text(template), ksl_na_text(recipient),
-      ksl_na_text(subject), ksl_na_text(body_text), ksl_na_text(body_html %||% NA_character_),
-      now, "PENDING"))
+      msg_id, ksl_na_text(event_id), ksl_na_text(template), as.integer(isTRUE(test_mode)),
+      ksl_na_text(recipient), ksl_na_text(subject), ksl_na_text(body_text),
+      ksl_na_text(body_html %||% NA_character_), now, "PENDING"))
   msg_id
 }
 
