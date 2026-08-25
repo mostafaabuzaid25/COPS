@@ -1,0 +1,108 @@
+# COPS notification configuration.
+# COPS observes and uses existing mail infrastructure. It does not install,
+# configure, restart, or modify the host mail service.
+
+enabled: true
+test_recipient: "mxa1026@case.edu"
+
+branding:
+  from_name: "COPS Cluster Operations"
+  from_address: "cops@case.edu"
+
+mail:
+  discovery_enabled: true
+  prefer_local_sendmail: true
+  allow_configured_smtp: true
+  dev_tag: "[COPS DEV]"
+
+rules:
+  critical_alerts:
+    enabled: true
+    immediate: true
+  high_alerts:
+    enabled: true
+    immediate: true
+  warning_digest:
+    enabled: true
+    immediate: false
+  recovery_alerts:
+    enabled: true
+    immediate: true
+  sel_alerts:
+    enabled: true
+    immediate: true
+  slurm_alerts:
+    enabled: true
+    immediate: true
+  hardware_alerts:
+    enabled: true
+    immediate: true
+  security_alerts:
+    enabled: true
+    immediate: true
+  collection_alerts:
+    enabled: true
+    immediate: true
+  daily_digest:
+    enabled: false
+    hour: 7
+    minute: 0
+  weekly_report:
+    enabled: true
+    dow: 1
+    hour: 8
+    minute: 0
+
+thresholds:
+  filesystem_warning: 80
+  filesystem_high: 90
+  filesystem_critical: 95
+  cpu_temp_warning: 75
+  cpu_temp_critical: 85
+  gpu_temp_warning: 80
+  gpu_temp_critical: 90
+  inlet_temp_warning: 30
+  inlet_temp_critical: 40
+  memory_warning: 85
+  memory_critical: 95
+  collection_stale_min: 15
+
+cooldowns:
+  open:
+    seconds: 300
+    max_immediate: 3
+  recovery:
+    seconds: 0
+  repeat_interval:
+    minutes: 60
+
+groups:
+  administrators:
+    enabled: true
+    recipients:
+      - "mxa1026@case.edu"
+  operators:
+    enabled: false
+    recipients: []
+  hardware:
+    enabled: false
+    recipients: []
+  slurm:
+    enabled: false
+    recipients: []
+  security:
+    enabled: true
+    recipients:
+      - "mxa1026@case.edu"
+  weekly_reports:
+    enabled: true
+    recipients:
+      - "mxa1026@case.edu"
+
+delivery:
+  max_retries: 3
+  retry_minutes:
+    - 5
+    - 15
+    - 30
+  timeout_s: 30

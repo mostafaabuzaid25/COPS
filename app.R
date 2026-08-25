@@ -73,6 +73,15 @@ COPS_VERSION <- tryCatch({
 source("R/recommendations.R")
 source("R/report.R")
 source("R/report_ui.R")
+source("R/notification_config.R")
+source("R/notification_store.R")
+source("R/notification_events.R")
+source("R/notification_rules.R")
+source("R/notification_templates.R")
+source("R/notification_delivery.R")
+source("R/notification_engine.R")
+source("R/notification_digest.R")
+source("R/notification_ui.R")
 
 # --- UI ---------------------------------------------------------------------
 
@@ -2929,6 +2938,10 @@ server <- function(input, output, session) {
   # Live color-scheme state for the settings page (themes + preview colours).
   cfg_color_state <- do.call(reactiveValues, ksl_load_color_scheme(KSL_CLUSTERS_CFG))
 
+  # Notification configuration and persistent store.
+  ksl_load_notification_config()
+  ksl_notify_init_db()
+
   # Trigger used to re-render the colour settings UI after theme/reset changes
   # without disturbing manual colour edits.
   cfg_color_preview_trigger <- reactiveVal(0)
@@ -3083,6 +3096,7 @@ server <- function(input, output, session) {
       tabsetPanel(id = "config_tabs", type = "tabs",
         tabPanel("Auth Status", ksl_auth_config_ui()),
         tabPanel("Users & Access", ksl_user_access_ui()),
+        tabPanel("Notifications", ksl_notify_config_ui()),
         tabPanel("Infrastructure", tagList(
           # --- Step 1: Out-of-Band IPMI ---
           ksl_section("Step 1: Out-of-Band IPMI",
@@ -3601,6 +3615,39 @@ server <- function(input, output, session) {
     } else {
       showNotification("Failed to reset color scheme", type = "error", duration = 5)
     }
+  }, ignoreInit = TRUE)
+
+  # --- Notification controls -------------------------------------------------
+  observeEvent(input$cfg_notify_test, {
+    if (!ksl_guard(authenticated, session_role, "admin", session)) return()
+    con <- ksl_notify_db()
+    on.exit(DBI::dbDisconnect(con), add = TRUE)
+    ksl_notify_init_db(con)
+    to <- KSL_NOTIFICATION_CFG$test_recipient
+    dev_tag <- ksl_notify_dev_tag()
+    subject <- paste0(dev_tag, if (nzchar(dev_tag)) " " else "", "COPS administrator test email")
+    body <- paste("This is a test message from the COPS notification system.",
+                  "Transport:", ksl_discover_mail()$transport,
+                  "Recipient:", to,
+                  "COPS Cluster Operations", sep = "\n")
+    ksl_notify_queue(to, "test_email", subject, body, con = con)
+    ksl_notify_process_outbox(con = con)
+    showNotification("Test email queued for mxa1026@case.edu", type = "message", duration = 3)
+    ksl_audit_log("notification_test", result = "queued", actor = session_role(),
+                  session_id = session_id, target_user = to)
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$cfg_notify_process, {
+    if (!ksl_guard(authenticated, session_role, "admin", session)) return()
+    ksl_notify_process_outbox(limit = 100)
+    showNotification("Outbox processed", type = "message", duration = 3)
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$cfg_notify_weekly, {
+    if (!ksl_guard(authenticated, session_role, "admin", session)) return()
+    weekly <- ksl_notify_weekly_report(send = FALSE)
+    showNotification(sprintf("Weekly report dry-run: %d Critical, %d High, %d Recovered",
+      weekly$critical, weekly$high, weekly$recovered), type = "message", duration = 6)
   }, ignoreInit = TRUE)
 
   output$inventory_view <- renderUI({

@@ -1,0 +1,114 @@
+#!/usr/bin/env Rscript
+# bin/cops-notify — operational notification CLI
+
+suppressPackageStartupMessages({
+  source("R/api_client.R")
+  source("R/auth.R")
+  source("R/auth_email.R")
+  source("R/mail_discovery.R")
+  source("R/notification_config.R")
+  source("R/notification_store.R")
+  source("R/notification_events.R")
+  source("R/notification_rules.R")
+  source("R/notification_templates.R")
+  source("R/notification_delivery.R")
+  source("R/notification_engine.R")
+  source("R/notification_digest.R")
+})
+
+args <- commandArgs(trailingOnly = TRUE)
+if (length(args) == 0) {
+  cat("Usage: cops-notify <status|process|events|pending|failed|retry <msg>|test [--to addr]|weekly-report [--dry-run] [--send]>\n")
+  quit(status = 1)
+}
+
+cmd <- args[1]
+
+ksl_load_notification_config()
+ksl_notify_init_db()
+con <- ksl_notify_db()
+
+status <- tryCatch({
+  if (cmd == "status") {
+    mail <- ksl_discover_mail()
+    cat("Transport:       ", mail$transport, "\n")
+    cat("Send capable:    ", if (mail$send_capable) "YES" else "NO", "\n")
+    cat("Reason:          ", mail$reason, "\n")
+    cat("Sendmail path:   ", if (is.null(mail$sendmail_path) || !nzchar(mail$sendmail_path)) "—" else mail$sendmail_path, "\n")
+    cat("Postfix active:  ", if (mail$postfix_active) "YES" else "NO", "\n")
+    cat("Postfix enabled: ", if (mail$postfix_enabled) "YES" else "NO", "\n")
+    cat("SMTP configured: ", if (mail$smtp_configured) "YES" else "NO", "\n")
+
+    pending <- as.integer(DBI::dbGetQuery(con, "SELECT count(*) FROM outbox WHERE status IN ('PENDING','RETRY')")[[1]])
+    failed <- as.integer(DBI::dbGetQuery(con, "SELECT count(*) FROM outbox WHERE status = 'FAILED'")[[1]])
+    open <- as.integer(DBI::dbGetQuery(con, "SELECT count(*) FROM events WHERE status IN ('OPEN','ACKNOWLEDGED')")[[1]])
+    cat("Pending:         ", pending, "\n")
+    cat("Failed:          ", failed, "\n")
+    cat("Open events:     ", open, "\n")
+    0
+  } else if (cmd == "process") {
+    ksl_notify_process_outbox(limit = 200, con = con)
+    cat("Outbox processed\n")
+    0
+  } else if (cmd == "events") {
+    n <- as.integer(DBI::dbGetQuery(con, "SELECT count(*) FROM events")[[1]])
+    cat("Total events:", n, "\n")
+    0
+  } else if (cmd == "pending") {
+    df <- DBI::dbGetQuery(con, "SELECT message_id, recipient, subject, attempt_count, status FROM outbox WHERE status IN ('PENDING','RETRY')")
+    print(df)
+    0
+  } else if (cmd == "failed") {
+    df <- DBI::dbGetQuery(con, "SELECT message_id, recipient, subject, attempt_count, error_summary FROM outbox WHERE status = 'FAILED'")
+    print(df)
+    0
+  } else if (cmd == "retry") {
+    if (length(args) < 2) {
+      cat("Usage: cops-notify retry <message-id>\n")
+      1
+    } else {
+      DBI::dbExecute(con, "UPDATE outbox SET status = 'RETRY' WHERE message_id = ? AND status = 'FAILED'",
+        params = list(args[2]))
+      cat("Message queued for retry\n")
+      0
+    }
+  } else if (cmd == "test") {
+    to <- KSL_NOTIFICATION_CFG$test_recipient
+    if (length(args) >= 3 && args[2] == "--to") to <- args[3]
+    if (to != "mxa1026@case.edu") {
+      cat("Only mxa1026@case.edu is authorized for test email.\n")
+      1
+    } else {
+      dev_tag <- ksl_notify_dev_tag()
+      subject <- paste0(dev_tag, if (nzchar(dev_tag)) " " else "", "COPS administrator test email")
+      body <- paste("This is a test message from the COPS notification system.",
+                    "Transport:", ksl_discover_mail()$transport,
+                    "Recipient:", to,
+                    "COPS Cluster Operations", sep = "\n")
+      ksl_notify_queue(to, "test_email", subject, body, con = con)
+      ksl_notify_process_outbox(con = con)
+      cat("Test email queued/attempted for", to, "\n")
+      0
+    }
+  } else if (cmd == "weekly-report") {
+    send <- any(args == "--send")
+    dry <- any(args == "--dry-run") || !send
+    weekly <- ksl_notify_weekly_report(send = send)
+    if (dry) {
+      cat("Weekly report dry-run:\n")
+      str(weekly)
+    } else {
+      cat("Weekly report queued.\n")
+    }
+    0
+  } else {
+    cat("Unknown command:", cmd, "\n")
+    1
+  }
+}, error = function(e) {
+  cat("Error:", conditionMessage(e), "\n")
+  2
+})
+
+DBI::dbDisconnect(con)
+quit(status = status)

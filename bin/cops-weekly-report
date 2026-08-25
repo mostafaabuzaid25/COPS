@@ -1,0 +1,30 @@
+#!/usr/bin/env Rscript
+# bin/cops-weekly-report — generate and optionally send the weekly report
+
+suppressPackageStartupMessages({
+  source("R/api_client.R")
+  source("R/auth.R")
+  source("R/mail_discovery.R")
+  source("R/notification_config.R")
+  source("R/notification_store.R")
+  source("R/notification_events.R")
+  source("R/notification_rules.R")
+  source("R/notification_templates.R")
+  source("R/notification_delivery.R")
+  source("R/notification_digest.R")
+})
+
+args <- commandArgs(trailingOnly = TRUE)
+send <- "--send" %in% args
+dry <- "--dry-run" %in% args
+
+ksl_load_notification_config()
+ksl_notify_init_db()
+weekly <- ksl_notify_weekly_report(send = send)
+
+if (dry || !send) {
+  cat("Weekly report dry-run:\n")
+  str(weekly)
+} else {
+  cat("Weekly report sent/queued.\n")
+}
