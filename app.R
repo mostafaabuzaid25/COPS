@@ -2962,24 +2962,16 @@ server <- function(input, output, session) {
 
   # --- config page ----------------------------------------------------------
 
-  # Build inventory export text from current racks.csv + bmc_map.txt + node_hosts.json
+  # Build inventory export text from current racks.csv + bmc_map.txt + snapshot
   inventory_export_text <- reactive({
     config_reload()  # refresh when config changes
     layout_trigger()  # refresh when rack layout changes
     racks_path <- ksl_racks_path()
     if (!file.exists(racks_path)) return("")
-    # Load per-node JSON files from /etc/ksl-hpc/nodes
-    nodes_dir <- "/etc/ksl-hpc/nodes"
-    node_hosts <- list()
-    if (dir.exists(nodes_dir)) {
-      tryCatch({
-        node_files <- list.files(nodes_dir, pattern = "\\.json$", full.names = TRUE)
-        for (fp in node_files) {
-          key <- tools::file_path_sans_ext(basename(fp))
-          node_hosts[[key]] <- jsonlite::fromJSON(fp, simplifyDataFrame = FALSE)
-        }
-      }, error = function(e) {})
-    }
+    # Use the merged snapshot nodes (already in memory) instead of reading
+    # individual per-node JSON files from disk.
+    snap <- isolate(raw_snapshot())
+    node_hosts <- if (!is.null(snap) && !is.null(snap$nodes)) snap$nodes else list()
     # Load BMC map
     bmc_path <- file.path(getwd(), "config", "bmc_map.txt")
     bmc_map <- list()
@@ -4440,18 +4432,13 @@ server <- function(input, output, session) {
     racks_path <- ksl_racks_path()
     if (!file.exists(racks_path)) return(NULL)
 
-    # Enrichment sources — per-node JSON files in /etc/ksl-hpc-ops/collection/nodes
-    nodes_dir <- "/etc/ksl-hpc-ops/collection/nodes"
-    node_hosts <- list()
-    if (dir.exists(nodes_dir)) {
-      tryCatch({
-        node_files <- list.files(nodes_dir, pattern = "\\.json$", full.names = TRUE)
-        for (fp in node_files) {
-          key <- tools::file_path_sans_ext(basename(fp))
-          node_hosts[[key]] <- jsonlite::fromJSON(fp, simplifyDataFrame = FALSE)
-        }
-      }, error = function(e) {})
-    }
+    # Enrichment: use the merged snapshot nodes (already in memory via
+    # raw_snapshot) instead of reading 575 individual JSON files from
+    # /etc/ksl-hpc-ops/collection/nodes/. The snapshot contains the same
+    # high_bw, low_bw, ssh_host, ipmi_ip, bmc_user, bmc_check fields.
+    snap <- isolate(raw_snapshot())
+    node_hosts <- if (!is.null(snap) && !is.null(snap$nodes)) snap$nodes else list()
+
     bmc_path <- file.path(getwd(), "config", "bmc_map.txt")
     bmc_map <- list()
     if (file.exists(bmc_path)) {
