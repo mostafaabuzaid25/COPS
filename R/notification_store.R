@@ -110,7 +110,77 @@ ksl_notify_init_db <- function(con = NULL) {
       sent_to       TEXT,
       status        TEXT,
       error_summary TEXT
-    )"
+    )",
+
+    "CREATE TABLE IF NOT EXISTS notification_rules (
+      rule_id        TEXT PRIMARY KEY,
+      name           TEXT NOT NULL,
+      description    TEXT,
+      enabled        INTEGER DEFAULT 1,
+      is_builtin     INTEGER DEFAULT 0,
+      metric         TEXT NOT NULL,
+      metric_source  TEXT,
+      operator       TEXT NOT NULL,
+      threshold      TEXT,
+      threshold2     TEXT,
+      duration       INTEGER DEFAULT 0,
+      scope_type     TEXT,
+      scope_value    TEXT,
+      severity       TEXT NOT NULL,
+      notification_type TEXT,
+      recipient_group TEXT,
+      subject_template TEXT NOT NULL,
+      body_template    TEXT NOT NULL,
+      recovery_enabled INTEGER DEFAULT 0,
+      recovery_operator TEXT,
+      recovery_threshold TEXT,
+      recovery_subject_template TEXT,
+      recovery_body_template    TEXT,
+      cooldown_seconds INTEGER DEFAULT 0,
+      repeat_interval  INTEGER DEFAULT 0,
+      schedule         TEXT,
+      logical_type     TEXT DEFAULT 'basic',
+      conditions       TEXT,
+      created_at       TEXT NOT NULL,
+      created_by       TEXT,
+      updated_at       TEXT,
+      updated_by       TEXT,
+      last_triggered   TEXT,
+      trigger_count    INTEGER DEFAULT 0,
+      deleted_at       TEXT
+    )",
+    "CREATE INDEX IF NOT EXISTS idx_rules_enabled ON notification_rules(enabled, deleted_at)",
+
+    "CREATE TABLE IF NOT EXISTS notification_rule_state (
+      rule_id        TEXT NOT NULL,
+      hostname       TEXT,
+      triggered_at   TEXT,
+      recovered_at   TEXT,
+      last_value     TEXT,
+      last_evaluated TEXT,
+      fingerprint    TEXT,
+      severity       TEXT,
+      PRIMARY KEY (rule_id, hostname)
+    )",
+    "CREATE INDEX IF NOT EXISTS idx_rule_state_rule ON notification_rule_state(rule_id)",
+
+    "CREATE TABLE IF NOT EXISTS notification_rule_events (
+      event_id       TEXT PRIMARY KEY,
+      rule_id        TEXT NOT NULL,
+      hostname       TEXT,
+      event_type     TEXT NOT NULL,
+      severity       TEXT NOT NULL,
+      status         TEXT NOT NULL,
+      summary        TEXT,
+      details        TEXT,
+      current_value  TEXT,
+      previous_value TEXT,
+      threshold      TEXT,
+      triggered_at   TEXT NOT NULL,
+      resolved_at    TEXT,
+      metadata       TEXT
+    )",
+    "CREATE INDEX IF NOT EXISTS idx_rule_events_rule ON notification_rule_events(rule_id)"
   )
 
   for (sql in schema) {

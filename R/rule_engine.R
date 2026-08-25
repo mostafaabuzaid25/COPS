@@ -1,0 +1,708 @@
+# =============================================================================
+# rule_engine.R — Advanced Rule-Based Notification Creator
+#
+# Extends the existing COPS notification system with user-defined rules
+# evaluated against the cached snapshot.  Uses the same outbox, delivery,
+# audit, and event tables as the rest of the notification pipeline.
+# =============================================================================
+
+if (!exists("ksl_safe_or", mode = "function")) {
+  .utils_path <- "R/utils.R"
+  if (!file.exists(.utils_path)) .utils_path <- "/opt/ksl-hpc-ops/R/utils.R"
+  source(.utils_path)
+}
+
+# -----------------------------------------------------------------------------
+# Rule CRUD
+# -----------------------------------------------------------------------------
+
+ksl_rule_id_new <- function() {
+  paste0("RULE", format(Sys.time(), "%Y%m%d%H%M%OS3"), "-",
+         paste0(sample(c(letters, 0:9), 8, TRUE), collapse = ""))
+}
+
+#' List all non-deleted rules.
+ksl_rules_list <- function(con = NULL) {
+  close_con <- is.null(con)
+  con <- if (is.null(con)) ksl_notify_db() else con
+  on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
+
+  DBI::dbGetQuery(con,
+    "SELECT * FROM notification_rules WHERE deleted_at IS NULL ORDER BY name")
+}
+
+#' Get a single rule.
+ksl_rule_get <- function(rule_id, con = NULL) {
+  close_con <- is.null(con)
+  con <- if (is.null(con)) ksl_notify_db() else con
+  on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
+
+  row <- DBI::dbGetQuery(con,
+    "SELECT * FROM notification_rules WHERE rule_id = ? AND deleted_at IS NULL",
+    params = list(rule_id))
+  if (nrow(row) == 0) return(NULL)
+  as.list(row[1, , drop = FALSE])
+}
+
+#' Upsert a rule.
+ksl_rule_save <- function(rule, con = NULL, actor = "system") {
+  close_con <- is.null(con)
+  con <- if (is.null(con)) ksl_notify_db() else con
+  on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
+
+  now <- format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")
+  if (is.null(rule$rule_id) || !nzchar(rule$rule_id)) {
+    rule$rule_id <- ksl_rule_id_new()
+    rule$created_at <- now
+    rule$created_by <- actor
+  } else {
+    existing <- ksl_rule_get(rule$rule_id, con)
+    if (is.null(existing)) stop("Rule not found: ", rule$rule_id)
+    rule$created_at <- existing$created_at
+    rule$created_by <- existing$created_by
+  }
+  rule$updated_at <- now
+  rule$updated_by <- actor
+
+  cols <- c("rule_id", "name", "description", "enabled", "is_builtin",
+            "metric", "metric_source", "operator", "threshold", "threshold2",
+            "duration", "scope_type", "scope_value", "severity", "notification_type",
+            "recipient_group", "subject_template", "body_template",
+            "recovery_enabled", "recovery_operator", "recovery_threshold",
+            "recovery_subject_template", "recovery_body_template",
+            "cooldown_seconds", "repeat_interval", "schedule",
+            "logical_type", "conditions",
+            "created_at", "created_by", "updated_at", "updated_by",
+            "last_triggered", "trigger_count", "deleted_at")
+  for (col in cols) if (is.null(rule[[col]])) rule[[col]] <- NA_character_
+  rule$enabled <- as.integer(isTRUE(rule$enabled))
+  rule$is_builtin <- as.integer(isTRUE(rule$is_builtin))
+  rule$recovery_enabled <- as.integer(isTRUE(rule$recovery_enabled))
+  rule$duration <- as.integer(suppressWarnings(as.numeric(rule$duration %||% 0)))
+  rule$cooldown_seconds <- as.integer(suppressWarnings(as.numeric(rule$cooldown_seconds %||% 0)))
+  rule$repeat_interval <- as.integer(suppressWarnings(as.numeric(rule$repeat_interval %||% 0)))
+  rule$trigger_count <- as.integer(suppressWarnings(as.numeric(rule$trigger_count %||% 0)))
+
+  DBI::dbExecute(con,
+    "INSERT OR REPLACE INTO notification_rules (
+      rule_id, name, description, enabled, is_builtin, metric, metric_source,
+      operator, threshold, threshold2, duration, scope_type, scope_value,
+      severity, notification_type, recipient_group, subject_template, body_template,
+      recovery_enabled, recovery_operator, recovery_threshold,
+      recovery_subject_template, recovery_body_template,
+      cooldown_seconds, repeat_interval, schedule, logical_type, conditions,
+      created_at, created_by, updated_at, updated_by, last_triggered, trigger_count, deleted_at
+    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+    params = list(
+      ksl_na_text(rule$rule_id), ksl_na_text(rule$name), ksl_na_text(rule$description),
+      rule$enabled, rule$is_builtin,
+      ksl_na_text(rule$metric), ksl_na_text(rule$metric_source),
+      ksl_na_text(rule$operator), ksl_na_text(rule$threshold), ksl_na_text(rule$threshold2),
+      rule$duration, ksl_na_text(rule$scope_type), ksl_na_text(rule$scope_value),
+      ksl_na_text(rule$severity), ksl_na_text(rule$notification_type),
+      ksl_na_text(rule$recipient_group), ksl_na_text(rule$subject_template), ksl_na_text(rule$body_template),
+      rule$recovery_enabled, ksl_na_text(rule$recovery_operator), ksl_na_text(rule$recovery_threshold),
+      ksl_na_text(rule$recovery_subject_template), ksl_na_text(rule$recovery_body_template),
+      rule$cooldown_seconds, rule$repeat_interval, ksl_na_text(rule$schedule),
+      ksl_na_text(rule$logical_type), ksl_na_text(rule$conditions),
+      ksl_na_text(rule$created_at), ksl_na_text(rule$created_by),
+      ksl_na_text(rule$updated_at), ksl_na_text(rule$updated_by),
+      ksl_na_text(rule$last_triggered), rule$trigger_count, ksl_na_text(rule$deleted_at)))
+
+  ksl_rule_get(rule$rule_id, con)
+}
+
+#' Soft-delete a rule.
+ksl_rule_delete <- function(rule_id, con = NULL, actor = "system") {
+  close_con <- is.null(con)
+  con <- if (is.null(con)) ksl_notify_db() else con
+  on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
+
+  now <- format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")
+  DBI::dbExecute(con,
+    "UPDATE notification_rules SET deleted_at = ?, updated_at = ?, updated_by = ? WHERE rule_id = ?",
+    params = list(now, now, actor, rule_id))
+}
+
+#' Duplicate a rule.
+ksl_rule_duplicate <- function(rule_id, con = NULL, actor = "system") {
+  r <- ksl_rule_get(rule_id, con)
+  if (is.null(r)) stop("Rule not found: ", rule_id)
+  r$rule_id <- NULL
+  r$name <- paste0(r$name, " (copy)")
+  r$trigger_count <- 0
+  r$last_triggered <- NA_character_
+  ksl_rule_save(r, con, actor)
+}
+
+#' Import a rule from a list.
+ksl_rule_import <- function(rule, con = NULL, actor = "system") {
+  rule$rule_id <- NULL
+  rule$trigger_count <- 0
+  rule$last_triggered <- NA_character_
+  ksl_rule_save(rule, con, actor)
+}
+
+#' Export a rule to a list.
+ksl_rule_export <- function(rule_id, con = NULL) {
+  r <- ksl_rule_get(rule_id, con)
+  if (is.null(r)) return(NULL)
+  # Never export internal IDs or mutable counters.
+  r$rule_id <- NULL
+  r$created_at <- NULL
+  r$created_by <- NULL
+  r$updated_at <- NULL
+  r$updated_by <- NULL
+  r$last_triggered <- NULL
+  r$trigger_count <- NULL
+  r$deleted_at <- NULL
+  as.list(r)
+}
+
+# -----------------------------------------------------------------------------
+# Metric definitions and extraction
+# -----------------------------------------------------------------------------
+
+KSL_RULE_METRICS <- list(
+  list(id = "cpu_temp_max_c",   label = "CPU Temperature (max)",  unit = "°C",  category = "Temperature", path = c("bmc", "cpu_temp_max_c", "value")),
+  list(id = "inlet_temp_c",     label = "Inlet Temperature",        unit = "°C",  category = "Temperature", path = c("bmc", "inlet_temp_c", "value")),
+  list(id = "power_w",          label = "Node Power",               unit = "W",   category = "Power",       path = c("bmc", "power_w", "value")),
+  list(id = "cpu_pct",          label = "CPU Utilization",          unit = "%",   category = "CPU",         path = c("os", "cpu_pct", "value")),
+  list(id = "memory_pct",       label = "Memory Utilization",       unit = "%",   category = "Memory",      path = c("os", "memory_pct", "value")),
+  list(id = "load_1",           label = "Load Average (1m)",        unit = "",    category = "CPU",         path = c("os", "load_1")),
+  list(id = "ssh_status",       label = "SSH Status",               unit = "",    category = "Availability",path = c("ssh_status")),
+  list(id = "bmc_status",       label = "BMC Status",               unit = "",    category = "Availability",path = c("bmc", "status")),
+  list(id = "power_state",      label = "Power State",              unit = "",    category = "Availability",path = c("power")),
+  list(id = "slurm_state",      label = "Slurm State",              unit = "",    category = "Slurm",       path = c("slurm", "state")),
+  list(id = "snapshot_age_min", label = "Snapshot Age",             unit = "min", category = "Collection",  path = NULL)
+)
+
+ksl_rule_metric_names <- function() {
+  vapply(KSL_RULE_METRICS, function(m) m$id, "")
+}
+
+ksl_rule_metric_def <- function(metric_id) {
+  for (m in KSL_RULE_METRICS) if (identical(m$id, metric_id)) return(m)
+  NULL
+}
+
+#' Extract a scalar metric value from a node snapshot.
+ksl_rule_extract_metric <- function(node, metric_id, nodes = NULL, meta = NULL) {
+  def <- ksl_rule_metric_def(metric_id)
+  if (is.null(def)) return(list(value = NA, raw = NA, unit = "", status = "unknown"))
+
+  if (identical(metric_id, "snapshot_age_min")) {
+    if (is.null(meta) || is.null(meta$generated_at)) {
+      return(list(value = NA, raw = NA, unit = "min", status = "not_collected"))
+    }
+    ts <- tryCatch(as.POSIXct(meta$generated_at, tz = "UTC"), error = function(e) NULL)
+    if (is.null(ts)) return(list(value = NA, raw = NA, unit = "min", status = "not_collected"))
+    age <- as.numeric(difftime(Sys.time(), ts, units = "mins"))
+    return(list(value = age, raw = age, unit = "min", status = "ok"))
+  }
+
+  # Walk the path, selecting scalar/list values safely.
+  val <- node
+  for (p in def$path) {
+    if (is.null(val)) break
+    if (is.list(val) && !is.null(val[[p]])) {
+      val <- val[[p]]
+    } else if (is.character(val) && length(val) == 1) {
+      val <- val
+    } else {
+      val <- NULL
+      break
+    }
+  }
+
+  # If the result is a structured object {value, unit, status}, extract value.
+  if (is.list(val) && !is.null(val$value)) {
+    unit <- if (!is.null(val$unit)) as.character(val$unit) else def$unit
+    raw <- as.numeric(suppressWarnings(as.character(val$value)))
+    if (is.na(raw)) raw <- as.character(val$value)
+    status <- if (!is.null(val$status)) as.character(val$status) else "ok"
+    return(list(value = raw, raw = as.character(val$value), unit = unit, status = status))
+  }
+
+  # If the result is a string state, return it as text.
+  if (is.character(val) || is.numeric(val) || is.integer(val) || is.logical(val)) {
+    raw <- as.character(val)
+    num <- suppressWarnings(as.numeric(raw))
+    return(list(value = if (!is.na(num)) num else raw, raw = raw, unit = def$unit, status = "ok"))
+  }
+
+  list(value = NA, raw = NA, unit = def$unit, status = "not_collected")
+}
+
+#' Determine whether a node matches the rule scope.
+ksl_rule_node_in_scope <- function(node, rule, nodes = NULL) {
+  st <- ksl_or_dash(rule$scope_type, "all")
+  sv <- ksl_or_dash(rule$scope_value, "")
+
+  if (!nzchar(st) || identical(st, "all") || identical(st, "all_infrastructure")) return(TRUE)
+  if (identical(st, "node") && nzchar(sv)) return(identical(as.character(node$node), sv))
+  if (identical(st, "nodes")) {
+    targets <- strsplit(sv, ",", fixed = TRUE)[[1]]
+    return(as.character(node$node) %in% trimws(targets))
+  }
+  if (identical(st, "cluster")) return(identical(as.character(node$cluster), sv))
+  if (identical(st, "clusters")) {
+    targets <- strsplit(sv, ",", fixed = TRUE)[[1]]
+    return(as.character(node$cluster) %in% trimws(targets))
+  }
+  if (identical(st, "rack")) return(identical(as.character(node$rack), sv))
+  if (identical(st, "node_type")) return(identical(as.character(node$type), sv))
+  if (identical(st, "has_gpu")) return(isTRUE(node$has_gpu))
+  if (identical(st, "cpu_nodes")) return(identical(as.character(node$type), "CPU"))
+  if (identical(st, "gpu_nodes")) return(identical(as.character(node$type), "GPU"))
+  TRUE
+}
+
+# -----------------------------------------------------------------------------
+# Condition evaluation
+# -----------------------------------------------------------------------------
+
+ksl_rule_eval_condition <- function(value, operator, threshold, threshold2 = NULL) {
+  if (is.na(value) && !operator %in% c("equals", "does_not_equal")) return(FALSE)
+
+  num <- suppressWarnings(as.numeric(value))
+  thr <- suppressWarnings(as.numeric(threshold))
+
+  switch(operator,
+    ">"  = !is.na(num) && !is.na(thr) && num > thr,
+    ">=" = !is.na(num) && !is.na(thr) && num >= thr,
+    "<"  = !is.na(num) && !is.na(thr) && num < thr,
+    "<=" = !is.na(num) && !is.na(thr) && num <= thr,
+    "="  = !is.na(num) && !is.na(thr) && num == thr,
+    "==" = !is.na(num) && !is.na(thr) && num == thr,
+    "!=" = !is.na(num) && !is.na(thr) && num != thr,
+    "between" = {
+      thr2 <- suppressWarnings(as.numeric(threshold2))
+      !is.na(num) && !is.na(thr) && !is.na(thr2) && num >= thr && num <= thr2
+    },
+    "outside" = {
+      thr2 <- suppressWarnings(as.numeric(threshold2))
+      !is.na(num) && !is.na(thr) && !is.na(thr2) && (num < thr || num > thr2)
+    },
+    "equals" = identical(as.character(value), as.character(threshold)),
+    "does_not_equal" = !identical(as.character(value), as.character(threshold)),
+    "contains" = grepl(as.character(threshold), as.character(value), fixed = TRUE),
+    "does_not_contain" = !grepl(as.character(threshold), as.character(value), fixed = TRUE),
+    "becomes_unavailable" = !is.na(value) && !identical(as.character(value), "reachable") && !identical(as.character(value), "ok"),
+    "remains_unavailable" = !is.na(value) && !identical(as.character(value), "reachable") && !identical(as.character(value), "ok"),
+    "recovers" = identical(as.character(value), "reachable") || identical(as.character(value), "ok"),
+    "changes_to" = identical(as.character(value), as.character(threshold)),
+    "changes_from" = identical(as.character(value), as.character(threshold)),
+    FALSE)
+}
+
+# -----------------------------------------------------------------------------
+# Rule evaluation against the snapshot
+# -----------------------------------------------------------------------------
+
+ksl_rule_eval <- function(rule, data, con = NULL) {
+  if (!isTRUE(as.integer(rule$enabled) == 1)) return(invisible(NULL))
+
+  close_con <- is.null(con)
+  con <- if (is.null(con)) ksl_notify_db() else con
+  on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
+
+  nodes <- if (is.null(data$nodes)) list() else data$nodes
+  meta <- if (is.null(data$meta)) list() else data$meta
+  now <- Sys.time()
+  now_str <- format(now, "%Y-%m-%dT%H:%M:%S%z")
+
+  for (hostname in names(nodes)) {
+    node <- nodes[[hostname]]
+    if (!ksl_rule_node_in_scope(node, rule, nodes)) next
+
+    m <- ksl_rule_extract_metric(node, rule$metric, nodes, meta)
+    val <- m$value
+    raw <- m$raw
+    unit <- m$unit
+
+    triggered <- ksl_rule_eval_condition(val, rule$operator, rule$threshold, rule$threshold2)
+    if (is.na(triggered)) triggered <- FALSE
+
+    state <- ksl_rule_get_state(rule$rule_id, hostname, con)
+    fingerprint <- digest::digest(paste(rule$rule_id, hostname), "sha1", serialize = FALSE)
+
+    # Track first trigger time for duration.
+    if (triggered) {
+      if (is.null(state) || !nzchar(as.character(state$triggered_at))) {
+        ksl_rule_set_state(rule$rule_id, hostname, list(
+          triggered_at = now_str, last_value = raw, last_evaluated = now_str,
+          fingerprint = fingerprint, severity = rule$severity), con)
+        next  # need duration to pass before firing
+      }
+
+      triggered_at <- tryCatch(as.POSIXct(as.character(state$triggered_at), tz = "UTC"), error = function(e) now)
+      dur_sec <- as.numeric(rule$duration %||% 0)
+      elapsed <- as.numeric(difftime(now, triggered_at, units = "secs"))
+
+      if (dur_sec > 0 && elapsed < dur_sec) {
+        # Still within the required duration; update last value.
+        ksl_rule_set_state(rule$rule_id, hostname, list(
+          triggered_at = as.character(state$triggered_at),
+          last_value = raw, last_evaluated = now_str,
+          fingerprint = fingerprint, severity = rule$severity), con)
+        next
+      }
+
+      # Firing the rule.
+      ksl_rule_set_state(rule$rule_id, hostname, list(
+        triggered_at = as.character(state$triggered_at),
+        last_value = raw, last_evaluated = now_str,
+        fingerprint = fingerprint, severity = rule$severity), con)
+
+      # Create event.
+      ksl_rule_create_event(rule, node, hostname, val, raw, unit, fingerprint, now_str, con)
+
+    } else {
+      # Not triggered — check recovery.
+      if (!is.null(state) && nzchar(as.character(state$triggered_at))) {
+        rec_enabled <- isTRUE(as.integer(rule$recovery_enabled) == 1)
+        if (rec_enabled && !nzchar(as.character(rule$recovery_threshold))) {
+          # Default recovery: condition is no longer true.
+          ksl_rule_resolve(rule$rule_id, hostname, now_str, con)
+        } else if (rec_enabled && nzchar(as.character(rule$recovery_threshold))) {
+          rec_met <- ksl_rule_eval_condition(val, rule$recovery_operator %||% "<", rule$recovery_threshold)
+          if (rec_met) ksl_rule_resolve(rule$rule_id, hostname, now_str, con)
+        }
+      }
+      ksl_rule_set_state(rule$rule_id, hostname, list(
+        triggered_at = NULL,
+        last_value = raw, last_evaluated = now_str,
+        fingerprint = fingerprint, severity = rule$severity), con)
+    }
+  }
+
+  invisible(NULL)
+}
+
+#' Evaluate all enabled rules against a snapshot.
+ksl_rules_evaluate <- function(data, con = NULL) {
+  rules <- ksl_rules_list(con)
+  if (nrow(rules) == 0) return(invisible(NULL))
+  for (i in seq_len(nrow(rules))) {
+    rule <- as.list(rules[i, , drop = FALSE])
+    tryCatch(ksl_rule_eval(rule, data, con), error = function(e) {
+      warning("Rule ", rule$rule_id, " failed to evaluate: ", conditionMessage(e))
+    })
+  }
+  invisible(NULL)
+}
+
+# -----------------------------------------------------------------------------
+# Rule state helpers
+# -----------------------------------------------------------------------------
+
+ksl_rule_get_state <- function(rule_id, hostname, con = NULL) {
+  close_con <- is.null(con)
+  con <- if (is.null(con)) ksl_notify_db() else con
+  on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
+
+  row <- DBI::dbGetQuery(con,
+    "SELECT * FROM notification_rule_state WHERE rule_id = ? AND hostname = ?",
+    params = list(rule_id, hostname))
+  if (nrow(row) == 0) return(NULL)
+  as.list(row[1, , drop = FALSE])
+}
+
+ksl_rule_set_state <- function(rule_id, hostname, state, con = NULL) {
+  close_con <- is.null(con)
+  con <- if (is.null(con)) ksl_notify_db() else con
+  on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
+
+  now <- format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")
+  triggered_at <- ksl_na_text(state$triggered_at)
+  DBI::dbExecute(con,
+    "INSERT OR REPLACE INTO notification_rule_state (rule_id, hostname, triggered_at, recovered_at, last_value, last_evaluated, fingerprint, severity)
+     VALUES (?,?,?,?,?,?,?,?)",
+    params = list(rule_id, hostname, triggered_at, ksl_na_text(state$recovered_at),
+                  ksl_na_text(state$last_value), ksl_na_text(state$last_evaluated %||% now),
+                  ksl_na_text(state$fingerprint), ksl_na_text(state$severity)))
+}
+
+ksl_rule_resolve <- function(rule_id, hostname, now_str, con = NULL) {
+  close_con <- is.null(con)
+  con <- if (is.null(con)) ksl_notify_db() else con
+  on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
+
+  rule <- ksl_rule_get(rule_id, con)
+  state <- ksl_rule_get_state(rule_id, hostname, con)
+  if (is.null(rule) || is.null(state)) return(invisible(NULL))
+
+  # Resolve any open rule event.
+  DBI::dbExecute(con,
+    "UPDATE notification_rule_events SET status = 'RECOVERED', resolved_at = ?
+     WHERE rule_id = ? AND hostname = ? AND status IN ('OPEN','ACKNOWLEDGED')",
+    params = list(now_str, rule_id, hostname))
+
+  # Queue recovery message if enabled.
+  if (isTRUE(as.integer(rule$recovery_enabled) == 1)) {
+    ksl_rule_queue_recovery(rule, hostname, state, con)
+  }
+
+  # Clear state.
+  ksl_rule_set_state(rule_id, hostname, list(
+    triggered_at = NULL, recovered_at = now_str, last_value = state$last_value,
+    last_evaluated = now_str, fingerprint = state$fingerprint, severity = rule$severity), con)
+}
+
+# -----------------------------------------------------------------------------
+# Event creation and queuing
+# -----------------------------------------------------------------------------
+
+ksl_rule_fingerprint <- function(rule_id, hostname) {
+  digest::digest(paste(rule_id, hostname), "sha1", serialize = FALSE)
+}
+
+ksl_rule_create_event <- function(rule, node, hostname, val, raw, unit, fingerprint, now_str, con = NULL) {
+  close_con <- is.null(con)
+  con <- if (is.null(con)) ksl_notify_db() else con
+  on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
+
+  # Deduplicate: if an open event already exists for this rule/host, just update.
+  existing <- DBI::dbGetQuery(con,
+    "SELECT event_id, status, occurrence_count FROM notification_rule_events
+     WHERE rule_id = ? AND hostname = ? AND status IN ('OPEN','ACKNOWLEDGED')",
+    params = list(rule$rule_id, hostname))
+
+  if (nrow(existing) > 0) {
+    DBI::dbExecute(con,
+      "UPDATE notification_rule_events SET last_seen = ?, current_value = ?,
+         occurrence_count = occurrence_count + 1
+       WHERE rule_id = ? AND hostname = ? AND status IN ('OPEN','ACKNOWLEDGED')",
+      params = list(now_str, ksl_na_text(raw), rule$rule_id, hostname))
+    return(invisible(NULL))
+  }
+
+  event_id <- paste0("EVR", format(Sys.time(), "%Y%m%d%H%M%OS3"), "-",
+                     paste0(sample(c(letters, 0:9), 8, TRUE), collapse = ""))
+  summary <- ksl_rule_render_text(rule$subject_template, rule, node, hostname, val, raw, unit, "")
+  details <- ksl_rule_render_text(rule$body_template, rule, node, hostname, val, raw, unit, "")
+
+  DBI::dbExecute(con,
+    "INSERT INTO notification_rule_events (
+      event_id, rule_id, hostname, event_type, severity, status, summary, details,
+      current_value, previous_value, threshold, triggered_at, metadata
+    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+    params = list(
+      event_id, rule$rule_id, hostname, ksl_na_text(rule$metric),
+      ksl_na_text(rule$severity), "OPEN",
+      ksl_na_text(summary), ksl_na_text(details),
+      ksl_na_text(raw), "", ksl_na_text(rule$threshold),
+      now_str, ""))
+
+  # Update rule counter.
+  DBI::dbExecute(con,
+    "UPDATE notification_rules SET last_triggered = ?, trigger_count = trigger_count + 1 WHERE rule_id = ?",
+    params = list(now_str, rule$rule_id))
+
+  # Queue to outbox.
+  ksl_rule_queue_email(rule, hostname, val, raw, unit, summary, details, con)
+}
+
+ksl_rule_queue_email <- function(rule, hostname, val, raw, unit, subject, body, con = NULL) {
+  close_con <- is.null(con)
+  con <- if (is.null(con)) ksl_notify_db() else con
+  on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
+
+  recipients <- ksl_rule_recipients(rule)
+  for (recipient in recipients) {
+    recipient <- ksl_sanitize_recipient(recipient)
+    if (!nzchar(recipient)) next
+    ksl_notify_queue(recipient, "rule_alert", subject, body, con = con)
+  }
+}
+
+ksl_rule_queue_recovery <- function(rule, hostname, state, con = NULL) {
+  close_con <- is.null(con)
+  con <- if (is.null(con)) ksl_notify_db() else con
+  on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
+
+  # Fetch a representative node for rendering.
+  node <- list(hostname = hostname)
+  subject <- if (nzchar(as.character(rule$recovery_subject_template %||% ""))) {
+    ksl_rule_render_text(rule$recovery_subject_template, rule, node, hostname, "", state$last_value, "", "RECOVERED")
+  } else {
+    paste0("[COPS][RECOVERED] ", hostname, " — ", rule$name)
+  }
+  body <- if (nzchar(as.character(rule$recovery_body_template %||% ""))) {
+    ksl_rule_render_text(rule$recovery_body_template, rule, node, hostname, "", state$last_value, "", "RECOVERED")
+  } else {
+    paste0("Rule '", rule$name, "' recovered on ", hostname, ".")
+  }
+
+  recipients <- ksl_rule_recipients(rule)
+  for (recipient in recipients) {
+    recipient <- ksl_sanitize_recipient(recipient)
+    if (!nzchar(recipient)) next
+    ksl_notify_queue(recipient, "rule_recovery", subject, body, con = con)
+  }
+}
+
+ksl_rule_recipients <- function(rule) {
+  cfg <- KSL_NOTIFICATION_CFG
+  group <- ksl_or_dash(rule$recipient_group, "administrators")
+  recipients <- character(0)
+  if (!is.null(cfg$groups[[group]])) {
+    recipients <- cfg$groups[[group]]$recipients
+  }
+  if (length(recipients) == 0 && !is.null(cfg$groups$administrators)) {
+    recipients <- cfg$groups$administrators$recipients
+  }
+  unique(as.character(unlist(recipients)))
+}
+
+# -----------------------------------------------------------------------------
+# Template rendering
+# -----------------------------------------------------------------------------
+
+ksl_rule_render_text <- function(template, rule, node, hostname, val, raw, unit, status = "") {
+  if (is.null(template) || !nzchar(template)) return("")
+  text <- template
+  text <- gsub("\\{\\{rule_name\\}\\}", ksl_or_dash(rule$name, ""), text, fixed = FALSE)
+  text <- gsub("\\{\\{severity\\}\\}", ksl_or_dash(rule$severity, ""), text, fixed = FALSE)
+  text <- gsub("\\{\\{hostname\\}\\}", ksl_or_dash(hostname, ""), text, fixed = FALSE)
+  text <- gsub("\\{\\{cluster\\}\\}", ksl_or_dash(node$cluster, ""), text, fixed = FALSE)
+  text <- gsub("\\{\\{rack\\}\\}", ksl_or_dash(node$rack, ""), text, fixed = FALSE)
+  text <- gsub("\\{\\{component\\}\\}", ksl_or_dash(rule$metric, ""), text, fixed = FALSE)
+  text <- gsub("\\{\\{metric\\}\\}", ksl_or_dash(rule$metric, ""), text, fixed = FALSE)
+  text <- gsub("\\{\\{current_value\\}\\}", ksl_or_dash(raw, ""), text, fixed = FALSE)
+  text <- gsub("\\{\\{previous_value\\}\\}", "", text, fixed = FALSE)
+  text <- gsub("\\{\\{threshold\\}\\}", ksl_or_dash(rule$threshold, ""), text, fixed = FALSE)
+  text <- gsub("\\{\\{duration\\}\\}", ksl_or_dash(rule$duration, ""), text, fixed = FALSE)
+  text <- gsub("\\{\\{timestamp\\}\\}", format(Sys.time(), "%Y-%m-%d %H:%M:%S"), text, fixed = FALSE)
+  text <- gsub("\\{\\{event_id\\}\\}", ksl_or_dash(status, ""), text, fixed = FALSE)
+  text <- gsub("\\{\\{recommendation\\}\\}", "", text, fixed = FALSE)
+  text <- gsub("\\{\\{unit\\}\\}", ksl_or_dash(unit, ""), text, fixed = FALSE)
+  text <- gsub("\\{\\{bmc_ip\\}\\}", ksl_or_dash(node$bmc_ip, ""), text, fixed = FALSE)
+  text <- gsub("\\{\\{slurm_state\\}\\}", ksl_or_dash(node$slurm$state, ""), text, fixed = FALSE)
+  text <- gsub("\\{\\{delta\\}\\}", "", text, fixed = FALSE)
+  text <- gsub("\\{\\{window\\}\\}", "", text, fixed = FALSE)
+  text <- gsub("\\{\\{status\\}\\}", ksl_or_dash(status, ""), text, fixed = FALSE)
+  text <- gsub("\\{\\{occurrence_count\\}\\}", "", text, fixed = FALSE)
+  text <- gsub("\\{\\{first_seen\\}\\}", "", text, fixed = FALSE)
+  text <- gsub("\\{\\{last_seen\\}\\}", "", text, fixed = FALSE)
+  text <- gsub("\\{\\{resolved_at\\}\\}", "", text, fixed = FALSE)
+  ksl_escape_subject(text)
+}
+
+# -----------------------------------------------------------------------------
+# Test rule
+# -----------------------------------------------------------------------------
+
+#' Create a synthetic event for a rule and send it through the real pipeline.
+#' Returns the queued message id or NULL.
+ksl_rule_test <- function(rule_id, con = NULL, test_recipient = "mxa1026@case.edu") {
+  close_con <- is.null(con)
+  con <- if (is.null(con)) ksl_notify_db() else con
+  on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
+
+  rule <- ksl_rule_get(rule_id, con)
+  if (is.null(rule)) stop("Rule not found: ", rule_id)
+
+  # Build a synthetic node for the selected scope, or use a generic one.
+  hostname <- "test-node"
+  if (nzchar(as.character(rule$scope_value %||% ""))) {
+    first <- trimws(strsplit(as.character(rule$scope_value), ",", fixed = TRUE)[[1]])[1]
+    if (nzchar(first)) hostname <- first
+  }
+
+  # Synthetic current value: threshold + small overage for numeric thresholds.
+  raw <- "87"
+  val <- 87
+  thr <- suppressWarnings(as.numeric(rule$threshold))
+  if (!is.na(thr)) {
+    raw <- as.character(thr + 2)
+    val <- thr + 2
+  }
+  unit <- ksl_or_dash(ksl_rule_metric_def(rule$metric)$unit, "")
+
+  node <- list(
+    node = hostname,
+    hostname = hostname,
+    cluster = ksl_or_dash(rule$scope_value, "pioneer"),
+    rack = "KH00",
+    bmc_ip = "10.0.0.1",
+    type = "GPU",
+    has_gpu = TRUE,
+    slurm = list(state = "IDLE"))
+
+  subject <- ksl_rule_render_text(rule$subject_template, rule, node, hostname, val, raw, unit, "")
+  body <- ksl_rule_render_text(rule$body_template, rule, node, hostname, val, raw, unit, "")
+  if (!nzchar(subject)) subject <- paste0("[COPS][", rule$severity, "] ", hostname, " — ", rule$name)
+  if (!nzchar(body)) body <- paste0("Rule '", rule$name, "' triggered on ", hostname, ".")
+
+  msg_id <- ksl_notify_queue(test_recipient, "rule_test", subject, body, con = con)
+  ksl_notify_process_outbox(con = con)
+
+  ksl_auth_audit_log("RULE_TESTED", actor = "admin", target_user = test_recipient,
+                     reason = rule$rule_id, result = msg_id)
+
+  list(msg_id = msg_id, recipient = test_recipient, subject = subject, body = body)
+}
+
+# -----------------------------------------------------------------------------
+# JSON import/export
+# -----------------------------------------------------------------------------
+
+ksl_rule_to_json <- function(rule_id, con = NULL) {
+  r <- ksl_rule_export(rule_id, con)
+  if (is.null(r)) return(NULL)
+  jsonlite::toJSON(r, pretty = TRUE, auto_unbox = TRUE, na = "null")
+}
+
+ksl_rule_from_json <- function(text, con = NULL, actor = "system") {
+  obj <- tryCatch(jsonlite::fromJSON(text, simplifyVector = FALSE), error = function(e) stop("Invalid JSON"))
+  ksl_rule_import(obj, con, actor)
+}
+
+# -----------------------------------------------------------------------------
+# Default rule factory
+# -----------------------------------------------------------------------------
+
+ksl_rule_default <- function(name = "New Rule", metric = "cpu_temp_max_c") {
+  def <- ksl_rule_metric_def(metric)
+  unit <- if (!is.null(def)) def$unit else ""
+  list(
+    rule_id = NULL,
+    name = name,
+    description = "",
+    enabled = TRUE,
+    is_builtin = FALSE,
+    metric = metric,
+    metric_source = "",
+    operator = ">=",
+    threshold = "85",
+    threshold2 = "",
+    duration = 0,
+    scope_type = "all",
+    scope_value = "",
+    severity = "CRITICAL",
+    notification_type = "ALERT",
+    recipient_group = "hardware",
+    subject_template = paste0("[COPS][{{severity}}] {{hostname}} — {{metric}} {{current_value}}", unit),
+    body_template = paste0(
+      "COPS detected a condition on {{hostname}}.\n\n",
+      "Metric: {{metric}}\n",
+      "Current value: {{current_value}} {{unit}}\n",
+      "Threshold: {{threshold}} {{unit}}\n",
+      "Cluster: {{cluster}}\n",
+      "Rack: {{rack}}\n",
+      "Detected: {{timestamp}}\n",
+      "Rule: {{rule_name}}\n"),
+    recovery_enabled = FALSE,
+    recovery_operator = "<=",
+    recovery_threshold = "",
+    recovery_subject_template = "",
+    recovery_body_template = "",
+    cooldown_seconds = 0,
+    repeat_interval = 0,
+    schedule = "",
+    logical_type = "basic",
+    conditions = ""
+  )
+}
