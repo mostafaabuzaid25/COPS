@@ -528,3 +528,346 @@
 .ksl-topo-dimm-cell text {
   pointer-events: none;
 }
+
+/* ---------------------------------------------------------------------------
+ * Redesigned network topology infographic
+ * --------------------------------------------------------------------------- */
+
+.ksl-net-topology-frame {
+  background: #0d1117;
+  border: 1px solid var(--ksl-border);
+  border-radius: 8px;
+  overflow: hidden;
+  padding: 10px 0 0 0;
+  margin-top: 12px;
+}
+
+.ksl-net-topology-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 8px 0;
+  font-size: 0.75rem;
+  color: var(--ksl-text);
+  align-items: center;
+}
+
+.ksl-net-legend-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  margin-right: 4px;
+}
+
+.ksl-net-controls {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  z-index: 5;
+  display: flex;
+  gap: 6px;
+}
+
+.ksl-net-controls .btn {
+  padding: 3px 8px;
+  font-size: 0.78rem;
+  line-height: 1.2;
+}
+
+.ksl-net-topology-wrap {
+  transform-origin: top center;
+  transition: transform 0.2s ease;
+  background: #0d1117;
+}
+
+.ksl-net-topology-wrap svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  min-height: 600px;
+}
+
+.ksl-net-root-card {
+  background: #30363d;
+  border: 1px solid #8b949e;
+  border-radius: 8px;
+  padding: 8px 12px;
+  text-align: center;
+  color: #ffffff;
+  height: 100%;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.ksl-net-root-title {
+  font-weight: 700;
+  font-size: 0.95rem;
+  letter-spacing: 0.5px;
+}
+
+.ksl-net-root-subtitle {
+  font-size: 0.7rem;
+  color: #8b949e;
+}
+
+.ksl-net-card {
+  background: #161b22;
+  border-radius: 8px;
+  padding: 12px;
+  height: 100%;
+  box-sizing: border-box;
+  color: #c9d1d9;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+}
+
+.ksl-net-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #30363d;
+}
+
+.ksl-net-title {
+  font-weight: 700;
+  font-size: 0.95rem;
+  color: #ffffff;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+
+.ksl-net-status {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.72rem;
+  white-space: nowrap;
+  color: #c9d1d9;
+}
+
+.ksl-net-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+  background: #8b949e;
+}
+
+.ksl-net-status-good .ksl-net-status-dot { background: #2FB344; }
+.ksl-net-status-warn .ksl-net-status-dot { background: #F5A300; }
+.ksl-net-status-bad  .ksl-net-status-dot { background: #F03E3E; }
+
+.ksl-net-findings {
+  display: flex;
+  gap: 3px;
+  margin-left: 4px;
+}
+
+.ksl-net-finding-bad,
+.ksl-net-finding-warn {
+  display: inline-block;
+  min-width: 16px;
+  text-align: center;
+  border-radius: 8px;
+  padding: 1px 4px;
+  font-size: 0.65rem;
+  font-weight: 700;
+  color: #fff;
+}
+
+.ksl-net-finding-bad { background: #F03E3E; }
+.ksl-net-finding-warn { background: #F5A300; color: #000; }
+
+.ksl-net-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.ksl-net-metric {
+  background: #0d1117;
+  border-radius: 6px;
+  padding: 8px 4px;
+  text-align: center;
+  border: 1px solid #30363d;
+}
+
+.ksl-net-metric-value {
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: #ffffff;
+  line-height: 1.1;
+}
+
+.ksl-net-metric-label {
+  font-size: 0.65rem;
+  color: #8b949e;
+  text-transform: uppercase;
+  margin-top: 3px;
+}
+
+.ksl-net-subnets {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-y: auto;
+  flex: 1 1 auto;
+}
+
+.ksl-net-subnet {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  background: #0d1117;
+  border: 1px solid #21262d;
+  border-radius: 5px;
+  padding: 5px 8px;
+  font-size: 0.78rem;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+  min-height: 22px;
+}
+
+.ksl-net-subnet:hover {
+  background: #1f242c;
+  border-color: #58a6ff;
+}
+
+.ksl-net-subnet-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+
+.ksl-net-cidr {
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+  color: #c9d1d9;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ksl-net-density {
+  font-size: 0.68rem;
+  color: #8b949e;
+}
+
+.ksl-net-subnet-count {
+  font-weight: 700;
+  color: #ffffff;
+  white-space: nowrap;
+  min-width: 26px;
+  text-align: right;
+}
+
+.ksl-net-subnet-empty {
+  color: #8b949e;
+  font-size: 0.8rem;
+  font-style: italic;
+  padding: 8px;
+  text-align: center;
+}
+
+.ksl-net-detail-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.ksl-net-detail-block {
+  background: #161b22;
+  border: 1px solid #30363d;
+  border-radius: 6px;
+  padding: 8px;
+}
+
+.ksl-net-detail-label {
+  font-size: 0.7rem;
+  color: #8b949e;
+  text-transform: uppercase;
+  margin-bottom: 3px;
+}
+
+.ksl-net-detail-value {
+  font-size: 0.85rem;
+  color: #c9d1d9;
+  word-break: break-word;
+}
+
+.ksl-net-mono {
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+}
+
+.ksl-net-detail-section {
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: #ffffff;
+  margin: 12px 0 6px;
+  border-bottom: 1px solid #30363d;
+  padding-bottom: 4px;
+}
+
+.ksl-net-host-list {
+  background: #161b22;
+  border: 1px solid #30363d;
+  border-radius: 6px;
+  padding: 8px;
+  font-size: 0.8rem;
+  color: #c9d1d9;
+  max-height: 120px;
+  overflow-y: auto;
+}
+
+.ksl-net-detail-table {
+  display: flex;
+  flex-direction: column;
+  background: #161b22;
+  border: 1px solid #30363d;
+  border-radius: 6px;
+  overflow: hidden;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.ksl-net-detail-row {
+  display: grid;
+  grid-template-columns: 1.2fr 0.9fr 1fr 0.7fr 1.3fr;
+  gap: 8px;
+  padding: 6px 8px;
+  border-bottom: 1px solid #21262d;
+  font-size: 0.78rem;
+  color: #c9d1d9;
+}
+
+.ksl-net-detail-row:last-child {
+  border-bottom: none;
+}
+
+.ksl-net-detail-row span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ksl-net-connectors path {
+  pointer-events: none;
+}
+
+.ksl-net-cards foreignObject body {
+  margin: 0;
+  padding: 0;
+}
