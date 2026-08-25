@@ -939,6 +939,7 @@ server <- function(input, output, session) {
   output$rack_view <- renderUI({
     config_reload()  # refresh when cluster colors are edited
     layout_trigger()  # refresh when the rack layout is edited
+    cfg_color_preview_trigger()  # refresh when live colour theme changes
     data <- view_data()
     if (is.null(data)) {
       return(div(class = "ksl-empty",
@@ -3452,16 +3453,34 @@ server <- function(input, output, session) {
       observeEvent(input[[ksl_cfg_theme_input_id(sec)]], {
         theme <- input[[ksl_cfg_theme_input_id(sec)]]
         if (is.null(theme) || !nzchar(theme)) return()
+
+        current <- isolate(cfg_color_state[[sec]]$theme)
+        if (identical(theme, current)) {
+          ksl_theme_log("theme dropdown ignored for ", sec, " (already ", theme, ")")
+          return()
+        }
+
         defaults <- as.list(ksl_section_defaults(sec))
-        saved <- as.list(isolate(cfg_color_state[[sec]]$colors))
         if (identical(theme, "custom")) {
-          # keep the current colours but mark the section custom
+          # Custom means "keep the currently displayed UI colours".
+          # This is reached either when the user picks Custom explicitly or
+          # when the JavaScript colour-input handler switches the dropdown to
+          # Custom after a manual edit.
           cfg_color_state[[sec]]$theme <- "custom"
+          cfg_color_state[[sec]]$colors <- ksl_cfg_color_values(sec, defaults)
+          ksl_theme_log("set section ", sec, " to Custom from inputs")
         } else {
-          new <- ksl_categorical_palette(sec, theme, saved)
+          # Apply a predefined preset.  Saved colours are intentionally ignored
+          # so the theme always wins over any previous custom palette.
+          new <- ksl_categorical_palette(sec, theme, NULL)
           cfg_color_state[[sec]]$theme <- theme
           cfg_color_state[[sec]]$colors <- as.list(new)[names(defaults)]
+          ksl_theme_log("applied theme ", theme, " to section ", sec)
         }
+
+        # Push the live palette into the runtime globals so the rack, node
+        # drawer and topology update immediately.
+        ksl_refresh_color_globals(list(color_scheme = reactiveValuesToList(cfg_color_state)))
         cfg_color_preview_trigger(cfg_color_preview_trigger() + 1)
       }, ignoreInit = TRUE)
     })
@@ -3474,7 +3493,13 @@ server <- function(input, output, session) {
       observeEvent(input[[ksl_cfg_metric_theme_id(m)]], {
         theme <- input[[ksl_cfg_metric_theme_id(m)]]
         if (is.null(theme) || !nzchar(theme)) return()
+
+        current <- isolate(cfg_color_state$metrics[[m]]$theme)
+        if (identical(theme, current)) return()
+
         cfg_color_state$metrics[[m]]$theme <- theme
+        ksl_theme_log("applied metric theme ", theme, " to ", m)
+        ksl_refresh_color_globals(list(color_scheme = reactiveValuesToList(cfg_color_state)))
         cfg_color_preview_trigger(cfg_color_preview_trigger() + 1)
       }, ignoreInit = TRUE)
     })
@@ -3492,6 +3517,8 @@ server <- function(input, output, session) {
       observeEvent(input[[ksl_cfg_reset_section_id(sec)]], {
         cfg_color_state[[sec]]$theme <- default_theme
         cfg_color_state[[sec]]$colors <- as.list(defaults)
+        ksl_theme_log("reset section ", sec, " to default theme ", default_theme)
+        ksl_refresh_color_globals(list(color_scheme = reactiveValuesToList(cfg_color_state)))
         cfg_color_preview_trigger(cfg_color_preview_trigger() + 1)
       }, ignoreInit = TRUE)
     })
@@ -3505,40 +3532,11 @@ server <- function(input, output, session) {
                          temperature = "lajolla", power = "batlow")[[m]]
       observeEvent(input[[ksl_cfg_reset_metric_id(m)]], {
         cfg_color_state$metrics[[m]]$theme <- default_theme
+        ksl_theme_log("reset metric ", m, " to default theme ", default_theme)
+        ksl_refresh_color_globals(list(color_scheme = reactiveValuesToList(cfg_color_state)))
         cfg_color_preview_trigger(cfg_color_preview_trigger() + 1)
       }, ignoreInit = TRUE)
     })
-  })
-
-  # Watch for manual colour edits and flip the theme dropdown to Custom when
-  # the current values no longer match the selected preset.
-  observe({
-    for (sec in c("slurm", "health", "node_types")) {
-      theme <- isolate(cfg_color_state[[sec]]$theme)
-      if (identical(theme, "custom")) next
-      saved <- as.list(isolate(cfg_color_state[[sec]]$colors))
-      defaults <- ksl_section_defaults(sec)
-      palette <- ksl_categorical_palette(sec, theme, saved)
-      palette <- palette[names(defaults)]
-      any_diff <- FALSE
-      for (state in names(palette)) {
-        id <- ksl_color_input_id(sec, state)
-        hex <- input[[paste0(id, "_hex")]]
-        col <- input[[id]]
-        val <- if (!is.null(hex) && length(hex) > 0 && nzchar(trimws(as.character(hex[1])))) as.character(hex[1]) else if (!is.null(col) && length(col) > 0) as.character(col[1]) else palette[[state]]
-        val <- toupper(trimws(val))
-        if (length(val) == 0 || is.na(val)) val <- palette[[state]]
-        if (!identical(val, toupper(palette[[state]]))) {
-          any_diff <- TRUE
-          break
-        }
-      }
-      if (any_diff) {
-        cfg_color_state[[sec]]$theme <- "custom"
-        cfg_color_state[[sec]]$colors <- ksl_cfg_color_values(sec, defaults)
-        updateSelectInput(session, ksl_cfg_theme_input_id(sec), selected = "custom")
-      }
-    }
   })
 
   # --- Save / Global reset -----------------------------------------------------
@@ -3553,13 +3551,17 @@ server <- function(input, output, session) {
     )
 
     # Merge the current UI values into the live state.
-    # Use cfg_color_state as the source of truth for themes because manual
-    # colour edits set the section to 'custom' via updateSelectInput, which
-    # may not yet be reflected in the Shiny input object at the moment Save
-    # is clicked.
+    # For predefined themes we keep the exact generated palette (the theme is
+    # authoritative).  For custom themes we re-read the colour inputs so any
+    # last-second edits are captured.
     for (sec in names(defaults)) {
-      cfg_color_state[[sec]]$theme <- isolate(cfg_color_state[[sec]]$theme)
-      cfg_color_state[[sec]]$colors <- ksl_cfg_color_values(sec, defaults[[sec]])
+      current_theme <- isolate(cfg_color_state[[sec]]$theme)
+      cfg_color_state[[sec]]$theme <- current_theme
+      cfg_color_state[[sec]]$colors <- if (identical(current_theme, "custom")) {
+        ksl_cfg_color_values(sec, defaults[[sec]])
+      } else {
+        as.list(isolate(cfg_color_state[[sec]]$colors))
+      }
     }
 
     for (m in KSL_METRIC_MODES) {
@@ -3587,6 +3589,8 @@ server <- function(input, output, session) {
     cfg_color_state$health     <- defaults$health
     cfg_color_state$node_types <- defaults$node_types
     cfg_color_state$metrics    <- defaults$metrics
+    ksl_theme_log("global reset to default color scheme")
+    ksl_refresh_color_globals(list(color_scheme = reactiveValuesToList(cfg_color_state)))
     cfg_color_preview_trigger(cfg_color_preview_trigger() + 1)
 
     cfg <- ksl_load_clusters()

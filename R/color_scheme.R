@@ -286,6 +286,11 @@ ksl_semantic_family_palette <- function(theme) {
 
 ksl_categorical_palette <- function(section, theme, current = NULL) {
   defaults <- ksl_section_defaults(section)
+  # Node types have their own palette engine (qualitative HCL) and must not
+  # be routed through the semantic family expansion meant for Slurm/Health.
+  if (identical(section, "node_types")) {
+    return(ksl_node_type_palette(theme, current))
+  }
   if (identical(theme, "cops_default")) return(defaults)
   if (identical(theme, "custom")) {
     if (!is.null(current) && length(current) > 0) {
@@ -578,6 +583,17 @@ ksl_refresh_color_globals <- function(cfg) {
   # clear the metric cache so palette changes take effect immediately
   rm(list = ls(envir = KSL_METRIC_PALETTE_CACHE), envir = KSL_METRIC_PALETTE_CACHE)
   invisible(scheme)
+}
+
+# --- Debug logging -----------------------------------------------------------
+#
+# Theme state changes are hard to trace because they cross Shiny reactive
+# values, the colour engine, the browser DOM and JavaScript custom message
+# handlers.  Set options(cops.debug.theme = TRUE) to see the flow.
+ksl_theme_log <- function(...) {
+  if (isTRUE(getOption("cops.debug.theme"))) {
+    message(paste0("[COPS][theme] ", ...))
+  }
 }
 
 # --- Global runtime colour state ---------------------------------------------
