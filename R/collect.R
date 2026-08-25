@@ -1378,7 +1378,10 @@ KSL_NODE_DEPS_PROBE <- paste(
   '    }',
   '  fi',
   '}',
-  'ksl_ensure_node_deps',
+  '# Dependency auto-install is opt-in: set KSL_INSTALL_NODE_DEPS=1 on the',
+  '# collector to enable.  Every probe command already guards with command -v,',
+  '# so missing tools are silently skipped rather than blocking collection.',
+  'if [ "${KSL_INSTALL_NODE_DEPS:-0}" = "1" ]; then ksl_ensure_node_deps; fi',
   sep = "\n"
 )
 
