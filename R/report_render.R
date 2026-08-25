@@ -18,6 +18,15 @@ ksl_report_render <- function(data, output_file = NULL, version = "1.0.0") {
   out_dir <- dirname(output_file)
   if (!dir.exists(out_dir)) dir.create(out_dir, recursive = TRUE, mode = "0700")
 
+  # Check that Quarto is installed before attempting to render.
+  quarto_ok <- tryCatch(
+    suppressWarnings(system2("quarto", "--version", stdout = TRUE, stderr = FALSE)) != "",
+    error = function(e) FALSE)
+  if (!quarto_ok) {
+    warning("Quarto is not installed or not in PATH. Install Quarto to generate reports.")
+    return(invisible(NULL))
+  }
+
   generated_at <- format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
 
   src_qmd <- file.path("/opt/ksl-hpc-ops", "reports", "datacenter_report.qmd")
