@@ -10,8 +10,7 @@ WorkingDirectory=/opt/ksl-hpc-ops
 Environment=KSL_CLUSTERS_CONFIG=/etc/ksl-hpc/clusters/clusters.json
 Environment=KSL_RACKS=/opt/ksl-hpc-ops/config/racks.csv
 Environment=KSL_BMC_CREDS=/etc/ksl-hpc/bmc_creds.json
-Environment=COPS_BOOTSTRAP_ADMINS=root,mxa1026
-Environment=COPS_SUPERUSERS=root,mxa1026
+# Admin/superuser values are read from config/site.yml by ksl_site().
 # COPS master key is read from /etc/cops-auth/master.key (root 0600) by default.
 # The old shared password file is no longer used.
 # R is installed via EPEL / RHEL AppStream on hpcmgmt1 (RHEL 8.10).

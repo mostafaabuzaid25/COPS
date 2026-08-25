@@ -215,7 +215,7 @@ ksl_rule_test_modal <- function() {
       h4("Test Result"),
       verbatimTextOutput("rule_test_result_modal"),
       hr(),
-      p(strong("Test recipient: "), "mxa1026@case.edu"),
+      p(strong("Test recipient: "), ksl_site()$admin_email),
       p("The test event has been passed through the real notification pipeline.")
     )
   )

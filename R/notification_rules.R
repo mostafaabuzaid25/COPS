@@ -67,7 +67,7 @@ ksl_notify_recipient_groups <- function(ev, rule_name) {
 
   # Development always tags and only sends to configured dev groups if any.
   if (identical(Sys.getenv("KSL_ENV"), "development")) {
-    if (length(enabled) == 0) enabled <- c("mxa1026@case.edu")
+    if (length(enabled) == 0) enabled <- c(ksl_site()$admin_email)
   }
 
   unique(as.character(unlist(enabled)))

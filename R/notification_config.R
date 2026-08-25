@@ -71,17 +71,37 @@ ksl_notify_log <- function(...) {
 
 ksl_load_notification_config <- function() {
   path <- file.path(getwd(), "config", "notifications.yml")
+  defaults <- KSL_NOTIFICATION_DEFAULTS
+
+  # Apply site/deployment overrides.
+  if (exists("ksl_site")) {
+    site <- ksl_site()
+    site_cfg <- list(
+      test_recipient = site$admin_email,
+      branding = list(
+        from_name = site$from_name,
+        from_address = site$from_address
+      ),
+      groups = list(
+        administrators = list(recipients = as.list(site$admin_email)),
+        security       = list(recipients = as.list(site$admin_email)),
+        weekly_reports = list(recipients = as.list(site$admin_email))
+      )
+    )
+    defaults <- ksl_merge_config(defaults, site_cfg)
+  }
+
   if (file.exists(path)) {
     tryCatch({
       y <- yaml::read_yaml(path)
       if (is.list(y) && length(y) > 0) {
-        KSL_NOTIFICATION_CFG <<- ksl_merge_config(KSL_NOTIFICATION_DEFAULTS, y)
+        KSL_NOTIFICATION_CFG <<- ksl_merge_config(defaults, y)
       }
     }, error = function(e) {
       message("[COPS][notification] failed to load config/notifications.yml: ", conditionMessage(e))
     })
   } else {
-    KSL_NOTIFICATION_CFG <<- KSL_NOTIFICATION_DEFAULTS
+    KSL_NOTIFICATION_CFG <<- defaults
   }
   KSL_NOTIFICATION_CFG
 }

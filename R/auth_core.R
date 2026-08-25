@@ -25,7 +25,8 @@ ksl_constant_time_eq <- function(a, b) {
 
 #' Initialise the auth database on app start.
 ksl_auth_bootstrap_admins <- function() {
-  admins <- Sys.getenv("COPS_BOOTSTRAP_ADMINS", "root")
+  admins <- Sys.getenv("COPS_BOOTSTRAP_ADMINS",
+                       if (exists("ksl_site")) ksl_site()$bootstrap_admins else "root")
   for (u in unlist(strsplit(admins, "[,[:space:]]+"))) {
     u <- ksl_validate_username(u)
     if (!is.null(u) && ksl_server_user_exists(u)) {

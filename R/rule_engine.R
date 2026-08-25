@@ -454,7 +454,7 @@ ksl_rule_queue_email <- function(rule, hostname, val, raw, unit, subject, body, 
   if (isTRUE(test_mode)) {
     # Test messages are always sent to the authorized test recipient,
     # never to the rule's production recipients.
-    recipients <- "mxa1026@case.edu"
+    recipients <- ksl_site()$admin_email
   } else {
     recipients <- ksl_rule_recipients(rule)
   }
@@ -636,7 +636,7 @@ ksl_rule_set_metric <- function(node, metric, value) {
   node
 }
 
-ksl_rule_test <- function(rule_id, con = NULL, test_recipient = "mxa1026@case.edu") {
+ksl_rule_test <- function(rule_id, con = NULL, test_recipient = ksl_site()$admin_email) {
   close_con <- is.null(con)
   con <- if (is.null(con)) ksl_notify_db() else con
   on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
