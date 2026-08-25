@@ -84,6 +84,9 @@ source("R/notification_engine.R")
 source("R/notification_digest.R")
 source("R/notification_ui.R")
 source("R/notification_cron.R")
+source("R/rule_engine.R")
+source("R/rule_ui.R")
+source("R/rule_server.R")
 
 # --- UI ---------------------------------------------------------------------
 
@@ -253,6 +256,7 @@ server <- function(input, output, session) {
   enroll_secret_rv <- reactiveVal(NULL)
   reset_user_rv    <- reactiveVal(NULL)
   reset_secret_rv  <- reactiveVal(NULL)
+  rules_trigger    <- reactiveVal(0)
 
   output$login_page <- renderUI({
     if (isTRUE(authenticated())) return(NULL)
@@ -603,6 +607,9 @@ server <- function(input, output, session) {
     }
     data
   })
+
+  #' Start the rule-based notification engine.
+  ksl_rule_server(input, output, session, rules_trigger, view_data, session_role)
 
   #' Normalized network topology model derived from view_data.
   network_model <- reactive({

@@ -92,7 +92,7 @@ ksl_rule_save <- function(rule, con = NULL, actor = "system") {
       recovery_subject_template, recovery_body_template,
       cooldown_seconds, repeat_interval, schedule, logical_type, conditions,
       created_at, created_by, updated_at, updated_by, last_triggered, trigger_count, deleted_at
-    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
     params = list(
       ksl_na_text(rule$rule_id), ksl_na_text(rule$name), ksl_na_text(rule$description),
       rule$enabled, rule$is_builtin,
@@ -164,8 +164,8 @@ ksl_rule_export <- function(rule_id, con = NULL) {
 # -----------------------------------------------------------------------------
 
 KSL_RULE_METRICS <- list(
-  list(id = "cpu_temp_max_c",   label = "CPU Temperature (max)",  unit = "°C",  category = "Temperature", path = c("bmc", "cpu_temp_max_c", "value")),
-  list(id = "inlet_temp_c",     label = "Inlet Temperature",        unit = "°C",  category = "Temperature", path = c("bmc", "inlet_temp_c", "value")),
+  list(id = "cpu_temp_max_c",   label = "CPU Temperature (max)",  unit = "C",   category = "Temperature", path = c("bmc", "cpu_temp_max_c", "value")),
+  list(id = "inlet_temp_c",     label = "Inlet Temperature",        unit = "C",   category = "Temperature", path = c("bmc", "inlet_temp_c", "value")),
   list(id = "power_w",          label = "Node Power",               unit = "W",   category = "Power",       path = c("bmc", "power_w", "value")),
   list(id = "cpu_pct",          label = "CPU Utilization",          unit = "%",   category = "CPU",         path = c("os", "cpu_pct", "value")),
   list(id = "memory_pct",       label = "Memory Utilization",       unit = "%",   category = "Memory",      path = c("os", "memory_pct", "value")),
@@ -486,14 +486,14 @@ ksl_rule_create_event <- function(rule, node, hostname, val, raw, unit, fingerpr
   DBI::dbExecute(con,
     "INSERT INTO notification_rule_events (
       event_id, rule_id, hostname, event_type, severity, status, summary, details,
-      current_value, previous_value, threshold, triggered_at, metadata
-    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+      current_value, previous_value, threshold, triggered_at, last_seen, occurrence_count, metadata
+    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
     params = list(
       event_id, rule$rule_id, hostname, ksl_na_text(rule$metric),
       ksl_na_text(rule$severity), "OPEN",
       ksl_na_text(summary), ksl_na_text(details),
       ksl_na_text(raw), "", ksl_na_text(rule$threshold),
-      now_str, ""))
+      now_str, now_str, 1L, ""))
 
   # Update rule counter.
   DBI::dbExecute(con,
@@ -684,7 +684,9 @@ ksl_rule_default <- function(name = "New Rule", metric = "cpu_temp_max_c") {
     severity = "CRITICAL",
     notification_type = "ALERT",
     recipient_group = "hardware",
-    subject_template = paste0("[COPS][{{severity}}] {{hostname}} — {{metric}} {{current_value}}", unit),
+    # Use plain 'C'/'W'/'%' units to avoid Postfix SMTPUTF8 bounce on
+    # older relays that do not advertise SMTPUTF8.
+    subject_template = "[COPS][{{severity}}] {{hostname}} — {{metric}} {{current_value}}",
     body_template = paste0(
       "COPS detected a condition on {{hostname}}.\n\n",
       "Metric: {{metric}}\n",
@@ -694,6 +696,7 @@ ksl_rule_default <- function(name = "New Rule", metric = "cpu_temp_max_c") {
       "Rack: {{rack}}\n",
       "Detected: {{timestamp}}\n",
       "Rule: {{rule_name}}\n"),
+
     recovery_enabled = FALSE,
     recovery_operator = "<=",
     recovery_threshold = "",

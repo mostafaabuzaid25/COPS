@@ -25,6 +25,32 @@ ksl_sanitize_recipient <- function(x) {
   trimws(x)
 }
 
+#' Coerce x to string with a fallback for NULL/NA/empty values.
+ksl_or_dash <- function(x, dash = "") {
+  if (is.null(x) || length(x) == 0) return(as.character(dash))
+  v <- as.character(x[1L])
+  if (is.na(v) || !nzchar(v)) as.character(dash) else v
+}
+
+#' Escape a subject line by removing CR/LF.
+ksl_escape_subject <- function(x) {
+  if (is.null(x)) return("")
+  x <- as.character(x)
+  x <- gsub("[\r\n]", "", x)
+  x
+}
+
+#' Escape HTML special characters for safe rendering.
+ksl_escape_html <- function(x) {
+  if (is.null(x) || length(x) == 0) return("")
+  x <- as.character(x)
+  x <- gsub("&", "&amp;", x, fixed = TRUE)
+  x <- gsub("<", "&lt;", x, fixed = TRUE)
+  x <- gsub(">", "&gt;", x, fixed = TRUE)
+  x <- gsub('"', "&quot;", x, fixed = TRUE)
+  x
+}
+
 #' Safe numeric extraction: return default for NULL/empty/NA/non-finite.
 ksl_safe_num <- function(x, default = NA_real_) {
   if (is.null(x)) return(default)

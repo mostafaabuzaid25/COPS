@@ -177,7 +177,9 @@ ksl_notify_init_db <- function(con = NULL) {
       previous_value TEXT,
       threshold      TEXT,
       triggered_at   TEXT NOT NULL,
+      last_seen      TEXT,
       resolved_at    TEXT,
+      occurrence_count INTEGER DEFAULT 1,
       metadata       TEXT
     )",
     "CREATE INDEX IF NOT EXISTS idx_rule_events_rule ON notification_rule_events(rule_id)"
@@ -186,6 +188,16 @@ ksl_notify_init_db <- function(con = NULL) {
   for (sql in schema) {
     DBI::dbExecute(con, sql)
   }
+
+  # --- Migrations: add columns that were missing in older databases ---
+  migrate <- c(
+    "ALTER TABLE notification_rule_events ADD COLUMN last_seen TEXT",
+    "ALTER TABLE notification_rule_events ADD COLUMN occurrence_count INTEGER DEFAULT 1"
+  )
+  for (sql in migrate) {
+    tryCatch(DBI::dbExecute(con, sql), error = function(e) NULL)
+  }
+
   invisible(con)
 }
 
