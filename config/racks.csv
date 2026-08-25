@@ -497,7 +497,7 @@ gpu031,KH13,24,2,smaster2,gput031,gpu031,GPU,192.168.180.40,root,unknown
 aiscii01,KH00,8,6,smaster2,aisciit01,drac-aiscii01,GPU,192.168.182.13,root,lanplus
 aiscii02,KH00,16,6,smaster2,aisciit02,aiscii02,GPU,192.168.182.14,root,lanplus
 aiscii04,KH02,16,6,smaster2,aisciit04,aiscii04,GPU,192.168.182.16,root,lanplus
-aiscii03,KH02,8,6,smaster2,aisciit03,aiscii03,GPU,192.168.182.15,root,bmc_unreachable
+aiscii03,KH02,8,6,smaster2,aisciit03,aiscii03,GPU,192.168.182.15,root,lanplus
 aisc04,KH04,24,6,smaster2,aisct04,aisc04,GPU,192.168.183.17,admin,lanplus
 aisc02,KH04,12,6,smaster2,aisct02,aisc02,GPU,192.168.183.15,admin,lanplus
 aisc03,KH04,18,6,smaster2,aisct03,aisc03,GPU,192.168.183.16,admin,lanplus
