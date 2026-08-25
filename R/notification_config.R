@@ -86,6 +86,18 @@ ksl_load_notification_config <- function() {
   KSL_NOTIFICATION_CFG
 }
 
+ksl_save_notification_config <- function(cfg) {
+  path <- file.path(getwd(), "config", "notifications.yml")
+  tryCatch({
+    yaml::write_yaml(cfg, path)
+    KSL_NOTIFICATION_CFG <<- cfg
+    TRUE
+  }, error = function(e) {
+    message("[COPS][notification] failed to save config/notifications.yml: ", conditionMessage(e))
+    FALSE
+  })
+}
+
 ksl_merge_config <- function(base, override) {
   if (!is.list(override) || length(override) == 0) return(base)
   res <- base

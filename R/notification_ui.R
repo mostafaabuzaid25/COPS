@@ -19,6 +19,35 @@ ksl_notify_config_ui <- function() {
     )
   }, error = function(e) c(0,0,0))
 
+  group_items <- lapply(names(KSL_NOTIFICATION_CFG$groups), function(nm) {
+    g <- KSL_NOTIFICATION_CFG$groups[[nm]]
+    enabled_id <- paste0("cfg_notify_group_", nm, "_enabled")
+    recipients_id <- paste0("cfg_notify_group_", nm, "_recipients")
+    enabled <- isTRUE(g$enabled)
+    recipients <- if (is.list(g$recipients) && length(g$recipients) > 0) {
+      paste(unlist(g$recipients), collapse = "\n")
+    } else if (is.character(g$recipients)) {
+      paste(g$recipients, collapse = "\n")
+    } else {
+      ""
+    }
+    div(class = "ksl-ds-form-row",
+      checkboxInput(enabled_id, label = paste("Enable", nm), value = enabled),
+      textAreaInput(recipients_id, label = paste("Recipients (", nm, ")"),
+        value = recipients, rows = 3, resize = "vertical",
+        placeholder = "one email per line")
+    )
+  })
+
+  rule_items <- lapply(names(KSL_NOTIFICATION_CFG$rules), function(nm) {
+    r <- KSL_NOTIFICATION_CFG$rules[[nm]]
+    id <- paste0("cfg_notify_rule_", nm)
+    div(class = "ksl-ds-form-row",
+      checkboxInput(id, label = gsub("_", " ", nm, fixed = TRUE),
+        value = isTRUE(r$enabled))
+    )
+  })
+
   tagList(
     h4("Notification System"),
     div(class = "ksl-ds-card compact",
@@ -46,6 +75,22 @@ ksl_notify_config_ui <- function() {
           ksl_ds_kv("Open events", pending[3]),
           ksl_ds_kv("Test recipient", KSL_NOTIFICATION_CFG$test_recipient)
         )
+      )
+    ),
+    br(),
+    div(class = "ksl-ds-card compact",
+      div(class = "ksl-ds-card-header", "Settings"),
+      div(class = "ksl-ds-card-body",
+        checkboxInput("cfg_notify_enabled", "Enable notifications", value = ksl_notify_enabled()),
+        textInput("cfg_notify_test_recipient", "Test recipient",
+                  value = KSL_NOTIFICATION_CFG$test_recipient),
+        h5("Rules"),
+        div(class = "ksl-ds-form-col", rule_items),
+        h5("Recipient groups"),
+        div(class = "ksl-ds-form-col", group_items),
+        br(),
+        actionButton("cfg_notify_save", "Save Notification Settings",
+                     icon = icon("save"), class = "ksl-ds-btn ksl-ds-btn-primary")
       )
     ),
     br(),
