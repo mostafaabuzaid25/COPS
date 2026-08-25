@@ -50,6 +50,8 @@ run_fast_cycle() {
   echo "$(date -Iseconds) [ksl-refresh] fast Slurm/jobs cycle starting"
   if "$BASE/bin/ksl-collect" --slurm --force; then
     echo "$(date -Iseconds) [ksl-refresh] fast cycle complete"
+    # Process any pending rule/notification outbox items after each refresh.
+    "$BASE/bin/cops-notify" process || true
   else
     rc=$?
     echo "$(date -Iseconds) [ksl-refresh] fast cycle failed (status $rc)" >&2
@@ -72,6 +74,7 @@ run_fast_cycle() {
     if "$BASE/bin/ksl-collect" --ipmi --ssh --force; then
       LAST_FULL=$now
       echo "$(date -Iseconds) [ksl-refresh] full cycle complete"
+      "$BASE/bin/cops-notify" process || true
     fi
   fi
 }

@@ -17,13 +17,94 @@ ksl_rule_manager_ui <- function() {
           )
       ),
       div(class = "ksl-ds-card-body",
-        DT::dataTableOutput("rule_table")
+        p(class = "ksl-muted", "Select a rule to view state, delivery history, and actions."),
+        DT::dataTableOutput("rule_table"),
+        hr(),
+        uiOutput("rule_detail_panel")
+      )
+    ),
+    br(),
+    div(class = "ksl-ds-card compact",
+      div(class = "ksl-ds-card-header", "Metric Explorer"),
+      div(class = "ksl-ds-card-body",
+        p(class = "ksl-muted", "Browse metrics currently exposed by the rule system."),
+        textInput("metric_explorer_search", "Search metrics", value = "", width = "300px"),
+        DT::dataTableOutput("metric_explorer_table")
       )
     ),
     br(),
     uiOutput("rule_editor_modal_container"),
     uiOutput("rule_test_modal_container"),
     uiOutput("rule_import_modal_container")
+  )
+}
+
+#' Rule detail panel with status and actions.
+ksl_rule_detail_ui <- function(rule, state, events, outbox, can_admin = TRUE) {
+  if (is.null(rule)) {
+    return(div(class = "ksl-muted", "Select a rule from the table to see details."))
+  }
+
+  enabled <- isTRUE(as.integer(rule$enabled) == 1)
+  cond_status <- ksl_rule_condition_status(state, events)
+  email_status <- ksl_rule_email_status(outbox)
+  last_ev <- ksl_or_dash(rule$last_triggered, "Never")
+  last_email <- if (nrow(outbox) > 0) outbox$sent_at[1] else "Never"
+  if (!nzchar(last_email) || is.na(last_email)) last_email <- "Never"
+
+  action_btn <- if (enabled) {
+    actionButton("rule_toggle", "Disable Rule", icon = icon("pause"),
+                 class = "ksl-ds-btn ksl-ds-btn-outline")
+  } else {
+    actionButton("rule_toggle", "Enable Rule", icon = icon("play"),
+                 class = "ksl-ds-btn ksl-ds-btn-outline")
+  }
+
+  body <- if (can_admin) tagList(
+    div(class = "ksl-ds-flex-row",
+      actionButton("rule_test", "Test Rule", icon = icon("vial"),
+                   class = "ksl-ds-btn ksl-ds-btn-primary"),
+      actionButton("rule_edit", "Edit Rule", icon = icon("edit"),
+                   class = "ksl-ds-btn ksl-ds-btn-outline"),
+      actionButton("rule_duplicate", "Duplicate", icon = icon("copy"),
+                   class = "ksl-ds-btn ksl-ds-btn-outline"),
+      action_btn,
+      actionButton("rule_delete", "Delete Rule", icon = icon("trash"),
+                   class = "ksl-ds-btn ksl-ds-btn-danger")
+    ),
+    br(),
+    h5("Rule State"),
+    ksl_ds_dl(
+      ksl_ds_kv("Rule", rule$name),
+      ksl_ds_kv("Enabled", if (enabled) "Yes" else "No"),
+      ksl_ds_kv("Condition", cond_status),
+      ksl_ds_kv("Email", email_status),
+      ksl_ds_kv("Last triggered", last_ev),
+      ksl_ds_kv("Last email", last_email)
+    ),
+    h5("Latest Events"),
+    if (nrow(events) == 0) {
+      div(class = "ksl-muted", "No events yet.")
+    } else {
+      DT::datatable(events[, c("event_id", "hostname", "status", "current_value", "triggered_at", "resolved_at")],
+                    rownames = FALSE, options = list(dom = "t", scrollX = TRUE, pageLength = 5))
+    },
+    h5("Latest Deliveries"),
+    if (nrow(outbox) == 0) {
+      div(class = "ksl-muted", "No deliveries yet.")
+    } else {
+      DT::datatable(outbox[, c("message_id", "recipient", "subject", "status", "transport", "attempt_count", "sent_at", "error_summary")],
+                    rownames = FALSE, options = list(dom = "t", scrollX = TRUE, pageLength = 5))
+    },
+    h5("Test Result"),
+    verbatimTextOutput("rule_test_result")
+  ) else {
+    div(class = "ksl-muted", "You do not have permission to manage rules.")
+  }
+
+  div(class = "ksl-ds-card compact",
+    div(class = "ksl-ds-card-header", "Rule Detail"),
+    div(class = "ksl-ds-card-body", body)
   )
 }
 
@@ -45,8 +126,8 @@ ksl_rule_editor_modal <- function() {
 
       h5("Condition"),
       div(class = "ksl-ds-form-row",
-        selectInput("rule_metric", "Metric", choices = ksl_rule_metric_choices(), width = "220px"),
-        selectInput("rule_operator", "Operator", choices = ksl_rule_operator_choices(), width = "140px"),
+        selectInput("rule_metric", "Metric", choices = c("Loading..." = ""), width = "320px"),
+        selectInput("rule_operator", "Operator", choices = ksl_rule_operator_choices(), width = "160px"),
         textInput("rule_threshold", "Threshold", value = "", width = "120px"),
         conditionalPanel(
           condition = "input.rule_operator == 'between' || input.rule_operator == 'outside'",
@@ -73,7 +154,7 @@ ksl_rule_editor_modal <- function() {
                                 "Multiple clusters" = "clusters", "Specific node" = "node",
                                 "Multiple nodes" = "nodes", "Rack" = "rack",
                                 "Node type" = "node_type", "CPU nodes" = "cpu_nodes",
-                                "GPU nodes" = "gpu_nodes", "GPU nodes" = "has_gpu"),
+                                "GPU nodes" = "gpu_nodes", "Has GPU" = "has_gpu"),
                     width = "200px"),
         textInput("rule_scope_value", "Scope value", value = "", width = "300px",
                   placeholder = "e.g. pioneer, gput041, KH27")
@@ -121,25 +202,21 @@ ksl_rule_editor_modal <- function() {
   )
 }
 
-#' Test rule preview modal.
+#' Test rule preview/result modal.
 ksl_rule_test_modal <- function() {
   modalDialog(
     title = "Test Rule",
     size = "m",
     easyClose = TRUE,
     footer = tagList(
-      modalButton("Cancel"),
-      actionButton("rule_test_send", "Send Test", icon = icon("envelope"),
-                   class = "ksl-ds-btn ksl-ds-btn-primary")
+      modalButton("Close")
     ),
     div(class = "ksl-ds-form",
-      p("This will create a synthetic event for this rule and send it through the real notification pipeline."),
-      p(strong("Test recipient: "), "mxa1026@case.edu"),
+      h4("Test Result"),
+      verbatimTextOutput("rule_test_result_modal"),
       hr(),
-      h5("Preview"),
-      textOutput("rule_test_subject"),
-      verbatimTextOutput("rule_test_body"),
-      div(style = "display:none;", textInput("rule_test_id", label = NULL, value = ""))
+      p(strong("Test recipient: "), "mxa1026@case.edu"),
+      p("The test event has been passed through the real notification pipeline.")
     )
   )
 }
@@ -161,11 +238,18 @@ ksl_rule_import_modal <- function() {
 }
 
 # Choice helpers for UI inputs
-ksl_rule_metric_choices <- function() {
-  setNames(
-    vapply(KSL_RULE_METRICS, function(m) m$id, ""),
-    vapply(KSL_RULE_METRICS, function(m) paste0(m$label, " (", m$category, ")"), "")
-  )
+ksl_rule_metric_choices <- function(metrics = KSL_RULE_METRICS) {
+  cats <- unique(vapply(metrics, function(m) m$category, ""))
+  opts <- list()
+  for (c in cats) {
+    ms <- Filter(function(m) identical(m$category, c), metrics)
+    setNames(
+      vapply(ms, function(m) m$id, ""),
+      vapply(ms, function(m) m$label, "")
+    ) -> .tmp
+    opts[[c]] <- .tmp
+  }
+  opts
 }
 
 ksl_rule_operator_choices <- function() {

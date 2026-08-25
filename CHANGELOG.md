@@ -36,6 +36,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   notification databases.
 - Added automated tests in `tests/test-rule-engine.R`.
 
+#### Rule system hardening
+- Fixed rule email not being delivered: `ksl-refresh` now runs
+  `cops-notify process` after each collection cycle so rule outbox
+  messages are actually sent through the configured transport.
+- Replaced the fragile per-row JavaScript action buttons with a robust
+  selection + action panel (Test Rule, Edit, Duplicate, Enable/Disable,
+  Delete with confirmation). Disabled rules are visually marked and
+  remain testable; deletion is a soft delete that preserves events and
+  delivery history.
+- Added explicit condition and email status columns plus a detail panel
+  showing rule state, latest events, and latest outbox deliveries with
+  transport, attempts, and errors.
+- Reworked `Test Rule` to use the real rule evaluator with a synthetic
+  matching node, create a `test_mode` event, render the configured
+  templates, and pass the message through the real outbox/mail
+  pipeline, forced to `mxa1026@case.edu`. Added `test_mode` columns to
+  `outbox` and `notification_rule_events` and suppressed test messages
+  from production recipient groups.
+- Added `R/metric_registry.R` with a metadata-driven metric catalog.
+  The registry includes CPU, memory, GPU, storage, filesystem,
+  network, BMC sensors, power/PSU, SEL, availability, and Slurm
+  metrics, plus a `Metric Explorer` panel for browsing live values.
+
 #### Bug fixes
 - Fixed inventory UI crash caused by `ssh_host` schema mismatch between
   `R/rack_config.R` (11 columns) and `R/inventory_validator.R` (12

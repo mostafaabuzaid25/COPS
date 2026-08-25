@@ -12,6 +12,7 @@ source("R/auth_config.R")
 source("R/auth_storage.R")
 source("R/auth.R")
 source("R/auth_audit.R")
+source("R/metric_registry.R")
 source("R/rule_engine.R")
 
 # Use temporary databases for tests.
