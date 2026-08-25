@@ -1459,6 +1459,7 @@ ksl_node_drawer <- function(node) {
     tabPanel("Overview",    ksl_tab_overview(node)),
     tabPanel("Topology",    ksl_tab_topology(node)),
     tabPanel("Slurm",       ksl_tab_slurm(node)),
+    tabPanel("Hardware Group", ksl_tab_hardware_group(node)),
     tabPanel("Jobs",        ksl_tab_jobs(node)),
     tabPanel("SEL",         ksl_tab_sel(node)),
     tabPanel("BIOS/Hardware", ksl_tab_bios(node)),
@@ -1468,5 +1469,36 @@ ksl_node_drawer <- function(node) {
     ksl_node_header(node),
     div(class = "ksl-ds-tabs",
       do.call(tabsetPanel, c(list(id = "node_tabs", type = "tabs"), tabs)))
+  )
+}
+
+#' Hardware group tab for non-Slurm node groups.
+ksl_tab_hardware_group <- function(node) {
+  if (is.null(node$cluster) || !nzchar(as.character(node$cluster))) {
+    return(div(class = "ksl-ds-empty", "No hardware group assigned."))
+  }
+  cfg <- ksl_load_clusters()
+  cl <- NULL
+  for (c in cfg$clusters) {
+    if (!is.null(c$name) && tolower(c$name) == tolower(as.character(node$cluster))) {
+      cl <- c
+      break
+    }
+  }
+  if (is.null(cl) || !isTRUE(tolower(cl$kind %||% "slurm") == "none")) {
+    return(div(class = "ksl-ds-empty", "This node is not in a hardware group."))
+  }
+  color <- cl$color %||% "#2F6E8F"
+  tagList(
+    div(class = "ksl-ds-section",
+      h4(cl$public_name %||% cl$name),
+      p(strong("Group type: "), "Hardware (non-Slurm)"),
+      p(strong("SSH username: "), ksl_or_dash(cl$ssh_username, "—")),
+      p(strong("Node naming: "),
+        sprintf("%s[number]%s", cl$naming$before %||% "", cl$naming$after %||% "")),
+      div(class = "ksl-color-swatch",
+          style = sprintf("display:inline-block; width:40px; height:24px; background:%s; border:1px solid #555; border-radius:3px;", color)),
+      p(class = "ksl-muted", "This group is polled directly via SSH from hpcmgmt1.")
+    )
   )
 }

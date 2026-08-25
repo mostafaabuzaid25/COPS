@@ -3068,13 +3068,17 @@ server <- function(input, output, session) {
     config_reload()
     cfg <- ksl_load_clusters()
 
-    # Configured cluster rows
+    # Configured cluster / hardware group rows
     cluster_rows <- lapply(cfg$clusters, function(cl) {
       cl_color <- if (!is.null(cl$color) && is.character(cl$color) && length(cl$color) > 0 && nzchar(cl$color[1])) cl$color[1] else "#4A5160"
+      kind <- tolower(cl$kind %||% "slurm")
+      type_label <- if (kind == "none") "Hardware" else "Slurm"
+      head_label <- if (kind == "none") "—" else cl$head_node %||% "—"
       tags$tr(
         tags$td(span(class = "ksl-cluster-name", cl$public_name)),
         tags$td(class = "ksl-muted", cl$name),
-        tags$td(cl$head_node),
+        tags$td(type_label),
+        tags$td(head_label),
         tags$td(span(class = "ksl-color-swatch",
                      style = sprintf("display:inline-block; width:28px; height:18px; background:%s; border:1px solid #555; border-radius:3px; vertical-align:middle; box-shadow: 0 0 4px %s55;", cl_color, cl_color))),
         tags$td(
@@ -3089,9 +3093,9 @@ server <- function(input, output, session) {
 
     if (length(cluster_rows) == 0) {
       cluster_rows <- list(tags$tr(
-        tags$td(colspan = 5, class = "ksl-muted",
+        tags$td(colspan = 6, class = "ksl-muted",
                 style = "text-align:center; padding:16px;",
-                "No clusters configured. Click Add Cluster to get started.")))
+                "No hardware chassis groups configured. Click Add Group to get started.")))
     }
 
     tagList(
@@ -3123,17 +3127,18 @@ server <- function(input, output, session) {
             br()
           ),
 
-          # --- Step 2: Clusters ---
-          ksl_section("Step 2: Clusters",
+          # --- Step 2: Hardware Chassis Groups ---
+          ksl_section("Step 2: Hardware Chassis Groups",
             tags$table(class = "ksl-table",
               tags$thead(tags$tr(
-                tags$th("Display Name"), tags$th("Cluster Name (polled)"),
-                tags$th("Head Node"), tags$th("Color"), tags$th("Actions"))),
+                tags$th("Display Name"), tags$th("Group Name"),
+                tags$th("Type"), tags$th("Head / Access"),
+                tags$th("Color"), tags$th("Actions"))),
               tags$tbody(cluster_rows)
             ),
             br(),
             div(class = "ksl-toolbar-left",
-              actionButton("cfg_add_cluster", "Add Cluster",
+              actionButton("cfg_add_cluster", "Add Group",
                            class = "btn btn-sm btn-success"),
               actionButton("cfg_initiate", "FETCH DATA",
                            icon = icon("sync"), class = "btn btn-sm btn-primary")
@@ -3789,23 +3794,29 @@ server <- function(input, output, session) {
 
   observeEvent(input$cfg_add_cluster, {
     showModal(modalDialog(
-      title = "Add Cluster",
+      title = "Add Hardware Chassis Group",
       size = "s",
       easyClose = TRUE,
       tagList(
         textInput("cfg_cluster_public", "Display name",
-                  placeholder = "e.g. Pioneer", width = "240px"),
-        textInput("cfg_cluster_head", "Head node hostname",
-                  placeholder = "e.g. hpcmaster1", width = "240px"),
+                  placeholder = "e.g. Pioneer or Rack-A-Chassis", width = "240px"),
+        selectInput("cfg_cluster_kind", "Group type",
+                    choices = c("Slurm" = "slurm", "None (hardware)" = "none"),
+                    selected = "slurm", width = "240px"),
+        conditionalPanel(
+          condition = "input.cfg_cluster_kind == 'slurm'",
+          textInput("cfg_cluster_head", "Head node hostname",
+                    placeholder = "e.g. hpcmaster1", width = "240px")
+        ),
         textInput("cfg_cluster_ssh_user", "SSH username",
                   placeholder = "e.g. root (set up passwordless SSH manually)", width = "240px"),
         div(class = "form-group",
           tags$label(`for` = "cfg_cluster_color", "Cluster color"),
           tags$input(id = "cfg_cluster_color", type = "color", value = "#2F6E8F",
-                     class = "ksl-native-color", title = "Choose cluster color",
+                     class = "ksl-native-color", title = "Choose group color",
                      oninput = "$('#cfg_cluster_color_hex').val(this.value.toUpperCase()).trigger('change');"),
           textInput("cfg_cluster_color_hex", NULL, value = "#2F6E8F", width = "120px"),
-          div(class = "ksl-muted", "Custom color used by rack badges and cluster indicators.")
+          div(class = "ksl-muted", "Custom color used by rack badges and group indicators.")
         ),
         div(class = "form-group",
           tags$label("Node naming convention"),
@@ -3815,10 +3826,16 @@ server <- function(input, output, session) {
           textInput("cfg_cluster_naming_after", "Text after number",
                     value = "", width = "100px")
         ),
-        div(class = "ksl-muted",
-            "Enter a Slurm head node hostname. The app will SSH to it and discover the cluster name via scontrol/sinfo. ",
-            "Set up passwordless SSH to the head node manually before adding. ",
-            "For the OOB management node (hpcmgmt1), use the Out-of-Band IPMI section below.")
+        conditionalPanel(
+          condition = "input.cfg_cluster_kind == 'slurm'",
+          div(class = "ksl-muted",
+              "The app will SSH to the head node and discover the Slurm cluster name via scontrol/sinfo. ")
+        ),
+        conditionalPanel(
+          condition = "input.cfg_cluster_kind != 'slurm'",
+          div(class = "ksl-muted",
+              "Nodes in this hardware group must be reachable from hpcmgmt1 via SSH using the naming convention above. ")
+        )
       ),
       footer = tagList(
         modalButton("Cancel"),
@@ -3830,7 +3847,8 @@ server <- function(input, output, session) {
   observeEvent(input$cfg_cluster_save, {
     if (!ksl_guard(authenticated, session_role, "admin", session)) return()
     public <- trimws(input$cfg_cluster_public)
-    head <- tolower(trimws(input$cfg_cluster_head))
+    kind <- tolower(input$cfg_cluster_kind %||% "slurm")
+    head <- tolower(trimws(input$cfg_cluster_head %||% ""))
     ssh_user <- trimws(input$cfg_cluster_ssh_user)
     cluster_color <- toupper(trimws(ksl_or_dash(input$cfg_cluster_color_hex, "#2F6E8F")))
     if (!grepl("^#[0-9A-F]{6}$", cluster_color)) cluster_color <- "#2F6E8F"
@@ -3838,55 +3856,63 @@ server <- function(input, output, session) {
       showNotification("Display name is required", type = "error")
       return()
     }
-    if (!nzchar(head)) {
-      showNotification("Head node hostname is required", type = "error")
+    if (kind == "slurm" && !nzchar(head)) {
+      showNotification("Head node hostname is required for Slurm groups", type = "error")
       return()
     }
 
-    # Build SSH target with username if provided.
-    # Passwordless SSH must be set up manually before adding a cluster.
-    ssh_target <- head
-    if (nzchar(ssh_user)) {
-      ssh_target <- paste0(ssh_user, "@", head)
-    }
+    cfg <- ksl_load_clusters()
+    name <- NULL
+    if (kind == "slurm") {
+      # Build SSH target with username if provided.
+      # Passwordless SSH must be set up manually before adding a cluster.
+      ssh_target <- head
+      if (nzchar(ssh_user)) {
+        ssh_target <- paste0(ssh_user, "@", head)
+      }
 
-    # Discover the Slurm cluster name via SSH.
-    showNotification(sprintf("Discovering Slurm cluster on %s...", head),
-                     type = "message", duration = 3)
-    name <- tryCatch(
-      system2("ssh", c("-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
-                        ssh_target,
-                        "scontrol show config 2>/dev/null | grep -i ^ClusterName | awk '{print $3}'"),
-              stdout = TRUE, stderr = TRUE, timeout = 15),
-      error = function(e) character(0)
-    )
-    # Fallback: parse slurm.conf directly
-    if (is.null(name) || length(name) == 0 || !nzchar(name[1])) {
+      # Discover the Slurm cluster name via SSH.
+      showNotification(sprintf("Discovering Slurm cluster on %s...", head),
+                       type = "message", duration = 3)
       name <- tryCatch(
         system2("ssh", c("-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
                           ssh_target,
-                          "grep -rm1 ^ClusterName /etc/slurm/slurm.conf /etc/slurm/slurm.conf.d/ 2>/dev/null | head -1 | cut -d= -f2 | tr -d [:space:]"),
+                          "scontrol show config 2>/dev/null | grep -i ^ClusterName | awk '{print $3}'"),
                 stdout = TRUE, stderr = TRUE, timeout = 15),
         error = function(e) character(0)
       )
+      # Fallback: parse slurm.conf directly
+      if (is.null(name) || length(name) == 0 || !nzchar(name[1])) {
+        name <- tryCatch(
+          system2("ssh", c("-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+                            ssh_target,
+                            "grep -rm1 ^ClusterName /etc/slurm/slurm.conf /etc/slurm/slurm.conf.d/ 2>/dev/null | head -1 | cut -d= -f2 | tr -d [:space:]"),
+                  stdout = TRUE, stderr = TRUE, timeout = 15),
+          error = function(e) character(0)
+        )
+      }
+      if (is.null(name) || length(name) == 0 || !nzchar(name[1])) {
+        showNotification(sprintf("No Slurm cluster found on %s. Add Slurm head nodes only. OOB management node is configured separately in the Out-of-Band IPMI section.", head),
+                         type = "error", duration = 8)
+        return()
+      }
+      name <- name[1]
+    } else {
+      # Hardware group: use the public name as the internal key
+      name <- public
     }
-    if (is.null(name) || length(name) == 0 || !nzchar(name[1])) {
-      showNotification(sprintf("No Slurm cluster found on %s. Add Slurm head nodes only. OOB management node is configured separately in the Out-of-Band IPMI section.", head),
-                       type = "error", duration = 8)
-      return()
-    }
-    name <- name[1]
-    cfg <- ksl_load_clusters()
-    # Case-insensitive duplicate check: "Bioneer" and "bioneer" are the same cluster
+
+    # Case-insensitive duplicate check
     if (ksl_cluster_exists(name, cfg)) {
-      showNotification(sprintf("Cluster '%s' already configured (case-insensitive match)", name),
+      showNotification(sprintf("Group '%s' already configured (case-insensitive match)", name),
                        type = "error", duration = 5)
       return()
     }
     cfg$clusters <- c(cfg$clusters, list(list(
       name = name,
       public_name = public,
-      head_node = head,
+      kind = kind,
+      head_node = if (kind == "slurm") head else "",
       ssh_username = ssh_user,
       slurm_partitions = list(),
       color = cluster_color,
@@ -3900,8 +3926,8 @@ server <- function(input, output, session) {
     config_reload(config_reload() + 1)
     ksl_audit_log("cluster_add", target = name, reason = public,
                   result = "success", actor = "user", session_id = session_id)
-    showNotification(sprintf("Added cluster '%s' (display: %s, head: %s) — click Initiate to start polling.",
-                             name, public, head),
+    showNotification(sprintf("Added %s '%s' (display: %s).",
+                             if (kind == "slurm") "cluster" else "hardware group", name, public),
                      type = "message", duration = 5)
   })
 
@@ -3915,16 +3941,22 @@ server <- function(input, output, session) {
         btn <- paste0("cfg_edit_", cl_name)
         observeEvent(input[[btn]], {
           showModal(modalDialog(
-            title = sprintf("Edit Cluster: %s", cl$public_name),
+            title = sprintf("Edit Group: %s", cl$public_name),
             size = "s",
             easyClose = TRUE,
             tagList(
               div(class = "ksl-muted",
-                  sprintf("Cluster name (from polling): %s", cl_name)),
+                  sprintf("Group name: %s", cl_name)),
               textInput("cfg_edit_public", "Display name (front end)",
                         value = cl$public_name, width = "200px"),
-              textInput("cfg_edit_head", "Head node hostname",
-                        value = cl$head_node, width = "200px"),
+              selectInput("cfg_edit_kind", "Group type",
+                          choices = c("Slurm" = "slurm", "None (hardware)" = "none"),
+                          selected = tolower(cl$kind %||% "slurm"), width = "200px"),
+              conditionalPanel(
+                condition = "input.cfg_edit_kind == 'slurm'",
+                textInput("cfg_edit_head", "Head node hostname",
+                          value = cl$head_node %||% "", width = "200px")
+              ),
               textInput("cfg_edit_ssh_user", "SSH username",
                         value = if (!is.null(cl$ssh_username)) cl$ssh_username else "",
                         width = "200px"),
@@ -3968,32 +4000,42 @@ server <- function(input, output, session) {
     if (!ksl_guard(authenticated, session_role, "admin", session)) return()
     old_name <- session$userData$cfg_editing
     new_public <- trimws(input$cfg_edit_public)
-    new_head <- tolower(trimws(input$cfg_edit_head))
+    new_kind <- tolower(input$cfg_edit_kind %||% "slurm")
+    new_head <- tolower(trimws(input$cfg_edit_head %||% ""))
     new_ssh_user <- trimws(input$cfg_edit_ssh_user)
     new_color <- toupper(trimws(ksl_or_dash(input$cfg_edit_color_hex, "#2F6E8F")))
     if (!grepl("^#[0-9A-F]{6}$", new_color)) {
-      showNotification("Choose a valid cluster color", type = "error")
+      showNotification("Choose a valid group color", type = "error")
       return()
     }
     if (!nzchar(new_public)) {
       showNotification("Display name is required", type = "error")
       return()
     }
-    if (!nzchar(new_head)) {
-      showNotification("Head node hostname is required", type = "error")
+    if (new_kind == "slurm" && !nzchar(new_head)) {
+      showNotification("Head node hostname is required for Slurm groups", type = "error")
       return()
     }
     cfg <- ksl_load_clusters()
     for (i in seq_along(cfg$clusters)) {
       if (ksl_cluster_identity(cfg$clusters[[i]]$name) == ksl_cluster_identity(old_name)) {
         cfg$clusters[[i]]$public_name <- new_public
-        cfg$clusters[[i]]$head_node <- new_head
+        cfg$clusters[[i]]$kind <- new_kind
+        if (new_kind == "slurm") {
+          cfg$clusters[[i]]$head_node <- new_head
+        } else {
+          cfg$clusters[[i]]$head_node <- ""
+        }
         cfg$clusters[[i]]$ssh_username <- new_ssh_user
         cfg$clusters[[i]]$color <- new_color
         cfg$clusters[[i]]$naming <- list(
           before = as.character(trimws(input$cfg_edit_naming_before)),
           after = as.character(trimws(input$cfg_edit_naming_after))
         )
+        if (new_kind == "none") {
+          # For hardware groups the internal key follows the public name
+          cfg$clusters[[i]]$name <- new_public
+        }
         break
       }
     }
@@ -4002,7 +4044,8 @@ server <- function(input, output, session) {
     config_reload(config_reload() + 1)
     ksl_audit_log("cluster_edit", target = old_name, reason = new_public,
                   result = "success", actor = "user", session_id = session_id)
-    showNotification(sprintf("Updated cluster '%s' (display: %s)", old_name, new_public),
+    showNotification(sprintf("Updated %s '%s' (display: %s)",
+                             if (new_kind == "slurm") "cluster" else "group", old_name, new_public),
                      type = "message", duration = 3)
   })
 
