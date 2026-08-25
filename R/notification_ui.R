@@ -101,6 +101,8 @@ ksl_notify_config_ui <- function() {
                    class = "ksl-ds-btn ksl-ds-btn-outline"),
       actionButton("cfg_notify_weekly", "Generate Weekly Report (dry-run)",
                    icon = icon("file-alt"), class = "ksl-ds-btn ksl-ds-btn-outline")
-    )
+    ),
+    br(),
+    ksl_rule_manager_ui()
   )
 }

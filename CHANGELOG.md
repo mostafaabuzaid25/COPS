@@ -23,6 +23,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Replaced 575-file per-node JSON reads in inventory UI with the
   already-parsed merged snapshot from `raw_snapshot()`.
 
+#### Rule-Based Notification Creator
+- Added an advanced rule builder to `Config > Notifications > Rules`.
+  Administrators can now create custom notification rules with
+  configurable metric, condition, threshold, duration, scope, severity,
+  editable email subject/body, recovery with hysteresis, cooldown, and
+  per-rule `Test Rule` that sends through the real mail pipeline.
+- Added rule evaluation engine (`R/rule_engine.R`, `R/rule_server.R`,
+  `R/rule_ui.R`) using the existing snapshot, outbox, and delivery path.
+- Added `notification_rules`, `notification_rule_state`, and
+  `notification_rule_events` tables with migration for existing
+  notification databases.
+- Added automated tests in `tests/test-rule-engine.R`.
+
 #### Bug fixes
 - Fixed inventory UI crash caused by `ssh_host` schema mismatch between
   `R/rack_config.R` (11 columns) and `R/inventory_validator.R` (12

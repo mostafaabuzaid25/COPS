@@ -184,24 +184,6 @@ KSL_NOTIFICATION_TEMPLATES <- list(
   )
 )
 
-ksl_escape_subject <- function(x) {
-  if (is.null(x)) return("")
-  x <- as.character(x)
-  # Strip CR/LF to prevent header injection.
-  x <- gsub("[\r\n]", "", x)
-  x
-}
-
-ksl_escape_html <- function(x) {
-  if (is.null(x) || length(x) == 0) return("")
-  x <- as.character(x)
-  x <- gsub("&", "&amp;", x, fixed = TRUE)
-  x <- gsub("<", "&lt;", x, fixed = TRUE)
-  x <- gsub(">", "&gt;", x, fixed = TRUE)
-  x <- gsub('"', "&quot;", x, fixed = TRUE)
-  x
-}
-
 ksl_render_template <- function(template, data) {
   if (is.character(template) && length(template) == 1) {
     tmpl <- template
