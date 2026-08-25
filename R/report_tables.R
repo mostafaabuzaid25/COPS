@@ -5,15 +5,8 @@ library(DT)
 library(htmltools)
 
 .ksl_table_theme <- function() {
-  reactable::reactableTheme(
-    backgroundColor = "#1E2125",
-    borderColor = "#3A3F44",
-    borderWidth = "1px",
-    highlightColor = "#2C3136",
-    color = "#EAEAEA",
-    pageButtonHoverStyle = list(backgroundColor = "#3A3F44"),
-    pageButtonActiveStyle = list(backgroundColor = "#3A3F44")
-  )
+  # Default light theme that follows the active Quarto/Bootswatch theme.
+  reactable::reactableTheme()
 }
 
 .ksl_table_caption <- function(text) {
@@ -40,7 +33,7 @@ ksl_table_racks <- function(rack_dt, caption = NULL) {
   d$ssh_pct <- round(d$ssh_pct, 1)
   d$bmc_pct <- round(d$bmc_pct, 1)
   tbl <- reactable(d, searchable = TRUE, filterable = TRUE, sortable = TRUE,
-            pagination = TRUE, defaultPageSize = 10,
+            pagination = TRUE, defaultPageSize = 5,
             columns = list(
               rack = colDef(name = "Rack", minWidth = 60),
               devices = colDef(name = "Devices", minWidth = 70),
@@ -64,7 +57,7 @@ ksl_table_clusters <- function(cluster_dt, caption = NULL) {
   d <- as.data.frame(cluster_dt[, .(cluster, devices, online, ssh_ok, bmc_ok, cpu_cores, memory_total_gb,
                                      gpu_count, rec_count, rec_critical)])
   tbl <- reactable(d, searchable = TRUE, filterable = TRUE, sortable = TRUE,
-            pagination = TRUE, defaultPageSize = 10,
+            pagination = TRUE, defaultPageSize = 5,
             columns = list(
               cluster = colDef(name = "Cluster", minWidth = 80),
               devices = colDef(name = "Devices", minWidth = 70),
@@ -89,7 +82,7 @@ ksl_table_inventory <- function(nodes_dt, caption = NULL) {
   d$ssh_reachable <- ifelse(d$ssh_reachable, "Yes", "No")
   d$bmc_reachable <- ifelse(d$bmc_reachable, "Yes", "No")
   tbl <- reactable(d, searchable = TRUE, filterable = TRUE, sortable = TRUE,
-            pagination = TRUE, defaultPageSize = 20,
+            pagination = TRUE, defaultPageSize = 5,
             columns = list(
               hostname = colDef(name = "Hostname", minWidth = 120),
               rack = colDef(name = "Rack", minWidth = 60),
@@ -118,7 +111,7 @@ ksl_table_recommendations <- function(recs_dt, caption = NULL) {
   d <- as.data.frame(recs_dt[, .(severity, category, hostname, finding, evidence, recommendation)])
   d$severity <- as.character(d$severity)
   tbl <- reactable(d, searchable = TRUE, filterable = TRUE, sortable = TRUE,
-            pagination = TRUE, defaultPageSize = 20,
+            pagination = TRUE, defaultPageSize = 5,
             columns = list(
               severity = colDef(name = "Severity", minWidth = 80,
                                 style = function(value) list(color = switch(value,
@@ -141,7 +134,7 @@ ksl_table_recommendations <- function(recs_dt, caption = NULL) {
 
 ksl_table_coverage <- function(coverage, caption = NULL) {
   d <- as.data.frame(coverage[, .(field, total, present, pct)])
-  tbl <- reactable(d, searchable = TRUE, sortable = TRUE, pagination = TRUE, defaultPageSize = 25,
+  tbl <- reactable(d, searchable = TRUE, sortable = TRUE, pagination = TRUE, defaultPageSize = 5,
             columns = list(
               field = colDef(name = "Field", minWidth = 140),
               total = colDef(name = "Total", minWidth = 70),

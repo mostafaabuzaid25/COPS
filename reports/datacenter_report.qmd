@@ -4,13 +4,15 @@ subtitle: "Cluster Operations Platform & Services"
 format:
   html:
     theme:
-      - darkly
-      - styles/cops-report.scss
+      - cosmo
+      - styles/cops-report-cosmo.scss
     toc: true
     toc-title: "Contents"
     toc-location: left
+    number-sections: true
     page-layout: full
     self-contained: true
+    df-print: paged
     code-tools: false
     code-fold: false
 params:
