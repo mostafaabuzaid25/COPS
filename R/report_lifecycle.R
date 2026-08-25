@@ -8,19 +8,16 @@ library(data.table)
 # Uses OS/SSH-collected data first, then BMC/IPMI as a supplement.
 # Every score and metric is explained and labelled as measured/estimated.
 
-# Safe extraction helpers -----------------------------------------------------
-
-ksl_lc_or <- function(x, default = NA_character_) {
-  if (is.null(x) || length(x) == 0L) return(as.character(default))
-  v <- as.character(x[1L])
-  if (is.na(v) || !nzchar(v)) as.character(default) else v
+if (!exists("ksl_safe_or", mode = "function")) {
+  .utils_path <- "R/utils.R"
+  if (!file.exists(.utils_path)) .utils_path <- "/opt/ksl-hpc-ops/R/utils.R"
+  source(.utils_path)
 }
 
-ksl_lc_num <- function(x, default = NA_real_) {
-  if (is.null(x)) return(default)
-  v <- suppressWarnings(as.numeric(x[1L]))
-  if (length(v) == 0L || is.na(v) || !is.finite(v)) default else v
-}
+# Safe extraction helpers (delegate to shared utils.R) ------------------------
+
+ksl_lc_or <- function(x, default = NA_character_) ksl_safe_or(x, default)
+ksl_lc_num <- function(x, default = NA_real_) ksl_safe_num(x, default)
 
 ksl_lc_clean_text <- function(x) {
   x <- as.character(x)

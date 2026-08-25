@@ -70,6 +70,7 @@ COPS_VERSION <- tryCatch({
   if (nzchar(v)) v else "1.0.0"
 }, error = function(e) "1.0.0")
 
+source("R/utils.R")
 source("R/recommendations.R")
 source("R/report.R")
 source("R/report_ui.R")
