@@ -269,7 +269,6 @@ rc-vh-p-02,KH14,20,1,,rc-vh-p-02,rc-vh-p-02,CPU,,,-
 rc-vh-p-01,KH14,18,1,,rc-vh-p-01,rc-vh-p-01,CPU,,,-
 smp07,KH14,16,1,,smpt07,smp07,SMP,192.168.176.7,root,lanplus
 gpu069,KH14,12,2,smaster2,gput069,gpu069,GPU,192.168.180.78,root,lanplus
-hpc6,KH14,9,1,smaster2,hpc6,hpc6,CPU,192.168.191.216,root,lanplus
 cradle3201,KH15,35,1,,cradle3201t,cradle3201,GPU,192.168.188.101,root,unknown
 cradle3202,KH15,34,1,,cradle3202t,cradle3202,GPU,192.168.188.102,root,unknown
 cradle3203,KH15,33,1,,cradle3203t,cradle3203,GPU,192.168.188.103,root,unknown
@@ -282,8 +281,6 @@ gpu042,KH16,11,2,smaster2,gput042,gpu042,GPU,192.168.180.51,root,lanplus
 gpu041,KH16,9,2,smaster2,gput041,gpu041,GPU,192.168.180.50,root,lanplus
 gpu040,KH16,7,2,smaster2,gput040,gpu040,GPU,192.168.180.49,root,lanplus
 gpu039,KH16,5,2,smaster2,gput039,gpu039,GPU,192.168.180.48,root,lanplus
-dtn2,KH16,3,1,smaster2,dtn2t,dtn2,CPU,192.168.191.219,root,lanplus
-dtn3,KH16,2,1,smaster2,dtn3t,dtn3,CPU,192.168.191.218,root,lanplus
 smp12,KH17,31,1,smaster2,smpt12,smp12,SMP,192.168.183.22,root,lanplus
 smp11,KH17,30,1,smaster2,smpt11,smp11,SMP,192.168.183.21,root,lanplus
 smp10,KH17,29,1,smaster2,smpt10,smp10,SMP,192.168.183.20,root,lanplus
@@ -426,7 +423,6 @@ rdsredhen02,KH22,36,4,,rdsredhen02,rdsredhen02,RDS,,,-
 rds-genetics03,KH22,32,4,,rds-genetics03,rds-genetics03,RDS,,,-
 rdscxy56701,KH22,28,4,,rdscxy56701,rdscxy56701,RDS,,,-
 rdstxl8001,KH22,24,4,,rdstxl8001,rdstxl8001,RDS,,,-
-nautilusg02,KH16,23,2,,nautilusg02,nautilusg02,CPU,drac-nautilusg02,root,-
 class05,KH17,10,2,markov2,classt05,class05,GPU,192.168.180.205,root,lanplus
 comp358,KH03,23,1,smaster2,compt358,comp358,CPU,192.168.178.18,root,lanplus
 comp359,KH03,24,1,smaster2,compt359,comp359,CPU,192.168.178.19,root,lanplus
@@ -511,3 +507,7 @@ pdu-kh01-u02,KH01,2,2,unassigned,pdu-kh01-u02,pdu-kh01-u02,PDU,,,-
 nautilusg01,KH16,21,2,unassigned,nautilusg01,nautilusg01,GPU,,,-
 as14,KH09,21,4,unassigned,as14,as14,RDS,,,-
 aiscii05,KH02,22,6,smaster2,aisciit05,aiscii05,GPU,192.168.182.17,root,lanplus
+hpc6,KH14,9,1,smaster2,hpc6,hpc6,HEADNODE,192.168.191.216,root,lanplus
+dtn2,KH16,3,1,DTN,dtn2t,dtn2,CPU,192.168.191.219,root,lanplus
+dtn3,KH16,2,1,DTN,dtn3t,dtn3,CPU,192.168.191.218,root,lanplus
+nautilusg02,KH16,23,2,unassigned,nautilusg02,nautilusg02,GPU,drac-nautilusg02,root,-

@@ -38,6 +38,8 @@ repo <- params$repo_path
 tryCatch({
   source(file.path(repo, "R", "recommendations.R"))
 }, error = function(e) warning("recommendations.R not loaded: ", conditionMessage(e)))
+source(file.path(repo, "R", "report_lifecycle.R"))
+source(file.path(repo, "R", "report_analytics.R"))
 source(file.path(repo, "R", "report_data.R"))
 source(file.path(repo, "R", "report_metrics.R"))
 source(file.path(repo, "R", "report_plots.R"))
