@@ -36,17 +36,14 @@ ksl_send_email <- function(to, subject, body, from = NULL) {
     return(FALSE)
   }
 
+  # Always prefer sendmail if it is available and working.  Only fall back
+  # to a configured SMTP relay when no sendmail interface is present.
   ksl_auth_audit_log("EMAIL_SEND_ATTEMPT", target_user = to, result = mail$transport)
 
-  if (mail$transport == "local_sendmail") {
+  if (!is.null(mail$sendmail_path) && nzchar(mail$sendmail_path)) {
     return(ksl_send_email_sendmail(to, from, subject, body, mail$sendmail_path))
   }
 
-  if (mail$transport == "local_mua") {
-    return(ksl_send_email_mailx(to, from, subject, body, mail$mailx_cmd_path %||% mail$mail_cmd_path %||% mail$snail_cmd_path))
-  }
-
-  # Fall back to configured SMTP.
   host <- Sys.getenv("COPS_SMTP_HOST", "")
   if (nzchar(host)) {
     return(ksl_send_email_smtp(to, from, subject, body))
