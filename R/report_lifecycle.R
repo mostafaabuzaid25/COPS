@@ -122,7 +122,7 @@ ksl_lc_extract_df <- function(data, nodes_dt = NULL) {
 
   rows <- lapply(names(nodes), function(nm) {
     nd <- nodes[[nm]]
-    inv <- if (is.null(nd$ssh) || is.null(nd$ssh$inventory)) list() else nd$ssh$inventory
+    inv <- if (is.null(nd$inventory)) list() else nd$inventory
     os <- if (is.null(nd$os)) list() else nd$os
     bmc <- if (is.null(nd$bmc)) list() else nd$bmc
 

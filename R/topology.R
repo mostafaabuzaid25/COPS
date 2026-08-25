@@ -1289,7 +1289,7 @@ ksl_component_detail <- function(c) {
 }
 
 ksl_tab_topology <- function(node, telemetry = NULL) {
-  has_data <- !is.null(node) && (!is.null(node$hardware) || !is.null(node$inventory) || !is.null(node$ssh$inventory))
+  has_data <- !is.null(node) && (!is.null(node$hardware) || !is.null(node$inventory))
   if (!has_data) {
     return(shiny::div(class = "ksl-empty",
                       shiny::strong("No hardware data for topology.")))

@@ -19,8 +19,10 @@ KSL_CACHE_DIR <- "/var/cache/ksl-hpc-ops"
 KSL_CACHE_FILE <- file.path(KSL_CACHE_DIR, "snapshot.json")
 KSL_COLLECTION_FILE <- "/etc/ksl-hpc-ops/collection/merged/all.json"
 
-# In-memory cache keyed on mtime to avoid re-parsing the same 2 MB JSON.
-KSL_CACHE_LAST <- list(path = NULL, mtime = NULL, data = NULL, text = NULL)
+# In-memory cache keyed on mtime to avoid re-parsing the same JSON.
+# Caches the PARSED object, not just the text, so repeated reads within the
+# same mtime window return instantly without re-parsing.
+KSL_CACHE_LAST <- list(path = NULL, mtime = NULL, data = NULL)
 
 #' Ensure the cache directory exists.
 ksl_cache_init <- function() {
@@ -31,38 +33,41 @@ ksl_cache_init <- function() {
 
 #' Read the cached snapshot. Returns NULL if no cache or unreadable.
 #' Extracts the `data` payload from the backend envelope.  Cached by mtime
-#' so repeated reads (e.g. every 3s in the poller) do not re-parse JSON.
+#' so repeated reads (e.g. every 1s in the poller) do not re-parse JSON.
 ksl_cache_read <- function() {
   tryCatch({
     # Prefer the new collection merge file, fall back to the legacy snapshot.
     path <- if (file.exists(KSL_COLLECTION_FILE)) KSL_COLLECTION_FILE else KSL_CACHE_FILE
     if (!file.exists(path)) return(NULL)
     info <- file.info(path)
+    # Return cached parsed object if mtime is unchanged.
     if (identical(KSL_CACHE_LAST$path, path) &&
         !is.null(KSL_CACHE_LAST$mtime) &&
         KSL_CACHE_LAST$mtime == info$mtime &&
-        !is.null(KSL_CACHE_LAST$text)) {
-      json <- KSL_CACHE_LAST$text
-    } else {
-      json <- readLines(path, warn = FALSE)
-      if (length(json) == 0) return(NULL)
-      KSL_CACHE_LAST$path <<- path
-      KSL_CACHE_LAST$mtime <<- info$mtime
-      KSL_CACHE_LAST$text <<- json
+        !is.null(KSL_CACHE_LAST$data)) {
+      return(KSL_CACHE_LAST$data)
     }
+    json <- readLines(path, warn = FALSE)
+    if (length(json) == 0) return(NULL)
     envelope <- jsonlite::fromJSON(paste(json, collapse = "\n"),
                                    simplifyVector = FALSE,
                                    simplifyDataFrame = FALSE,
                                    simplifyMatrix = FALSE)
     # The legacy cache stores {ok, command, data, error}.  The new collection
     # file stores {nodes, generated_at}, which we treat as the data payload.
-    if (isTRUE(envelope$ok)) return(envelope$data)
-    if (is.list(envelope$nodes)) return(list(
-      nodes = envelope$nodes,
-      meta = if (is.list(envelope$meta)) envelope$meta else list(),
-      generated_at = envelope$generated_at
-    ))
-    NULL
+    data <- if (isTRUE(envelope$ok)) envelope$data
+            else if (is.list(envelope$nodes)) list(
+              nodes = envelope$nodes,
+              meta = if (is.list(envelope$meta)) envelope$meta else list(),
+              generated_at = envelope$generated_at
+            )
+            else NULL
+    if (!is.null(data)) {
+      KSL_CACHE_LAST$path <<- path
+      KSL_CACHE_LAST$mtime <<- info$mtime
+      KSL_CACHE_LAST$data <<- data
+    }
+    data
   }, error = function(e) NULL)
 }
 

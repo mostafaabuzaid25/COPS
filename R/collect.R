@@ -2244,8 +2244,7 @@ ksl_parse_ssh_inventory <- function(txt) {
   net_resolv <- ksl_inv_sub(txt, "___NET_RESOLV___", "___NET_HOSTNAME_FQDN___")
   net_fqdn <- ksl_inv_sub(txt, "___NET_HOSTNAME_FQDN___", "___NET_LLDP___")
   net_lldp <- ksl_inv_sub(txt, "___NET_LLDP___", "___NET_ETHTOOL___")
-  net_ethtool <- ksl_inv_sub(txt, "___NET_ETHTOOL___", "___NET_ETHTOOL_STATS___")
-  ethtool_stats <- ksl_inv_sub(txt, "___NET_ETHTOOL_STATS___", "___SENSORS___")
+  net_ethtool <- ksl_inv_sub(txt, "___NET_ETHTOOL___", "___SENSORS___")
   sensors_txt <- ksl_inv_sub(txt, "___SENSORS___", "___MDSTAT___")
   mdstat <- ksl_inv_sub(txt, "___MDSTAT___", "__KSL_DETAIL__")
 
@@ -2578,7 +2577,7 @@ ksl_parse_ssh_inventory <- function(txt) {
   list(system = system, processors = processors, memory = memory,
        pcie = pcie, drives = drives, nics = nics,
        network = network,
-       ethtool_stats = ethtool_stats, sensors = sensors_txt,
+       sensors = sensors_txt,
        mdstat = mdstat, raid_arrays = ksl_parse_mdstat(mdstat),
        source = "ssh")
 }
@@ -2893,7 +2892,15 @@ ksl_read_ipmi <- function(hostname) {
 ksl_read_ssh <- function(hostname) {
   f <- file.path(KSL_SSH_DIR, paste0(hostname, ".json"))
   if (!file.exists(f)) return(NULL)
-  tryCatch(jsonlite::fromJSON(f, simplifyVector = FALSE), error = function(e) NULL)
+  tryCatch({
+    data <- jsonlite::fromJSON(f, simplifyVector = FALSE)
+    # Strip ethtool_stats from legacy collection files.  This field is a raw
+    # text dump of `ethtool -S` that was never parsed or consumed by any UI
+    # or report, yet it accounted for ~1.8 MB per node (up to 70% of the
+    # merged snapshot size on GPU nodes with many VFs).
+    if (!is.null(data$inventory$ethtool_stats)) data$inventory$ethtool_stats <- NULL
+    data
+  }, error = function(e) NULL)
 }
 
 ksl_read_slurm <- function(hostname) {
@@ -3151,8 +3158,7 @@ ksl_merge_collection <- function() {
     merged$ssh <- list(
       state = merged$sources$ssh$state,
       status = merged$ssh_status,
-      collected_at = merged$sources$ssh$collected_at,
-      inventory = if (is.null(merged$inventory)) list() else merged$inventory
+      collected_at = merged$sources$ssh$collected_at
     )
     # Rack colour needs to know about DRAIN/DRAINING/DRAINED flags, so the
     # displayed state includes those suffixes.  The base state is kept

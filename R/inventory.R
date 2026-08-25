@@ -46,7 +46,7 @@ ksl_merge_item <- function(primary, secondary, fields) {
 #' `source` vector so the layout renderer can show provenance.
 ksl_normalize_inventory <- function(node) {
   if (is.null(node)) node <- list()
-  inv <- if (!is.null(node$inventory)) node$inventory else if (!is.null(node$ssh$inventory)) node$ssh$inventory else list()
+  inv <- if (!is.null(node$inventory)) node$inventory else list()
   bmc <- if (!is.null(node$bmc)) node$bmc else list()
   fru <- if (!is.null(bmc$fru)) bmc$fru else list()
   sdr <- if (!is.null(bmc$sdr)) bmc$sdr else list()

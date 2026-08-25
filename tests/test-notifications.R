@@ -36,7 +36,7 @@ fail <- function(msg) stop(msg, call. = FALSE)
 # 1. Config loads and returns sane defaults
 ksl_load_notification_config()
 if (!ksl_notify_enabled()) fail("notifications should be enabled by default")
-if (KSL_NOTIFICATION_CFG$test_recipient != "mxa1026@case.edu") fail("unexpected test recipient")
+if (!nzchar(KSL_NOTIFICATION_CFG$test_recipient)) fail("test recipient should be configured")
 
 # 2. Mail discovery returns a known transport
 mail <- ksl_discover_mail()

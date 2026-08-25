@@ -77,7 +77,7 @@ ksl_flatten_node <- function(nm, node) {
   gpu_mode <- ksl_rd_mode_value(node, "gpu")
 
   # SSH inventory
-  inv <- if (is.null(node$ssh) || is.null(node$ssh$inventory)) list() else node$ssh$inventory
+  inv <- if (is.null(node$inventory)) list() else node$inventory
   manufacturer <- ksl_rd_or(inv$manufacturer, NA)
   model        <- ksl_rd_or(inv$model, NA)
   serial       <- ksl_rd_or(inv$serial_number, NA)
