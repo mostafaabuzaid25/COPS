@@ -5,7 +5,7 @@
 > verbal context from prior sessions. Read `/opt/ksl-hpc-ops/AGENTS.md` for
 > operational constraints before making changes.
 
-**Last updated:** 2026-08-20 (rev 5)
+**Last updated:** 2026-08-24 (rev 6)
 **State:** kslpower frontend + hpcmgmt1 application/operations — production
 
 ---
