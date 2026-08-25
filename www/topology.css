@@ -752,7 +752,7 @@
 }
 
 .ksl-net-cidr {
-  font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+  font-family: ui-monospace, Consolas, "Liberation Mono", Menlo, monospace;
   color: #c9d1d9;
   white-space: nowrap;
   overflow: hidden;
@@ -808,7 +808,7 @@
 }
 
 .ksl-net-mono {
-  font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+  font-family: ui-monospace, Consolas, "Liberation Mono", Menlo, monospace;
 }
 
 .ksl-net-detail-section {
