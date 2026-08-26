@@ -17,6 +17,10 @@ suppressPackageStartupMessages({
   if (requireNamespace("yaml", quietly = TRUE)) library(yaml)
 })
 
+# Load site topology so checks can follow config/site.yml instead of hard-coded paths.
+source("R/site.R")
+site <- ksl_site()
+
 # ---------------------------------------------------------------------------
 # Result tracking
 # ---------------------------------------------------------------------------
@@ -140,7 +144,7 @@ check_security <- function() {
   pass("no obvious hardcoded secrets in tracked files")
 
   # Credential paths
-  cred_path <- Sys.getenv("KSL_BMC_CREDS", "/etc/ksl-hpc/bmc_creds.json")
+  cred_path <- if (!is.null(site$bmc_creds_file) && nzchar(as.character(site$bmc_creds_file[1]))) as.character(site$bmc_creds_file[1]) else Sys.getenv("KSL_BMC_CREDS", "/etc/ksl-hpc/bmc_creds.json")
   if (file_exists(cred_path)) {
     perms <- stat_perms(cred_path)
     if (grepl("^6", perms)) pass("BMC credentials readable by owner only (", cred_path, " => ", perms, ")") else warn("BMC credentials may be world/group readable: ", perms)
@@ -148,7 +152,7 @@ check_security <- function() {
     warn("BMC credentials file not found: ", cred_path)
   }
 
-  master_key <- "/etc/cops-auth/master.key"
+  master_key <- if (!is.null(site$master_key) && nzchar(as.character(site$master_key[1]))) as.character(site$master_key[1]) else "/etc/cops-auth/master.key"
   if (file_exists(master_key)) {
     perms <- stat_perms(master_key)
     if (grepl("^6", perms)) pass("master key readable by owner only (", master_key, " => ", perms, ")") else fail("master key is not 0600: ", perms)
@@ -156,7 +160,7 @@ check_security <- function() {
     warn("master key not found: ", master_key)
   }
 
-  auth_db <- Sys.getenv("COPS_AUTH_DB", "/var/lib/cops-auth/auth.sqlite")
+  auth_db <- if (!is.null(site$auth_db) && nzchar(as.character(site$auth_db[1]))) as.character(site$auth_db[1]) else Sys.getenv("COPS_AUTH_DB", "/var/lib/cops-auth/auth.sqlite")
   if (file_exists(auth_db)) {
     perms <- stat_perms(auth_db)
     if (grepl("^6", perms)) pass("auth DB readable by owner only (", perms, ")") else warn("auth DB may be world/group readable: ", perms)
@@ -168,7 +172,7 @@ check_security <- function() {
 check_configuration <- function() {
   cat("\n--- Configuration ---\n")
 
-  clusters_file <- Sys.getenv("KSL_CLUSTERS_CONFIG", "/etc/ksl-hpc/clusters/clusters.json")
+  clusters_file <- if (!is.null(site$clusters_config) && nzchar(as.character(site$clusters_config[1]))) as.character(site$clusters_config[1]) else Sys.getenv("KSL_CLUSTERS_CONFIG", "/etc/ksl-hpc/clusters/clusters.json")
   if (!file_exists(clusters_file)) clusters_file <- "config/clusters.json"
   if (file_exists(clusters_file)) {
     tryCatch({
@@ -211,7 +215,7 @@ check_configuration <- function() {
 
   # BMC map duplicate IPs — allow duplicates when the hostnames are
   # related by the t-prefix convention (e.g. smp08/smpt08 share a BMC).
-  bmc_map <- "config/bmc_map.txt"
+  bmc_map <- if (!is.null(site$bmc_map_file) && nzchar(as.character(site$bmc_map_file[1]))) as.character(site$bmc_map_file[1]) else "config/bmc_map.txt"
   if (file_exists(bmc_map)) {
     lines <- readLines(bmc_map, warn = FALSE)
     pairs <- lapply(strsplit(lines, ":"), function(x) {
@@ -243,14 +247,14 @@ check_configuration <- function() {
 check_directories <- function() {
   cat("\n--- Directories ---\n")
   paths <- c(
-    "/opt/ksl-hpc-ops",
-    "/etc/ksl-hpc-ops",
-    "/etc/ksl-hpc-ops/collection",
-    "/var/cache/ksl-hpc-ops",
-    "/var/log/ksl-hpc-ops",
-    "/var/lib/cops-auth",
-    "/var/lib/cops-auth/control",
-    "/var/lib/cops/sel-archive"
+    if (!is.null(site$app_dir) && nzchar(as.character(site$app_dir[1]))) as.character(site$app_dir[1]) else "/opt/ksl-hpc-ops",
+    if (!is.null(site$collection_dir) && nzchar(as.character(site$collection_dir[1]))) dirname(as.character(site$collection_dir[1])) else "/etc/ksl-hpc-ops",
+    if (!is.null(site$collection_dir) && nzchar(as.character(site$collection_dir[1]))) as.character(site$collection_dir[1]) else "/etc/ksl-hpc-ops/collection",
+    if (!is.null(site$cache_dir) && nzchar(as.character(site$cache_dir[1]))) as.character(site$cache_dir[1]) else "/var/cache/ksl-hpc-ops",
+    if (!is.null(site$log_dir) && nzchar(as.character(site$log_dir[1]))) as.character(site$log_dir[1]) else "/var/log/ksl-hpc-ops",
+    if (!is.null(site$auth_db) && nzchar(as.character(site$auth_db[1]))) dirname(as.character(site$auth_db[1])) else "/var/lib/cops-auth",
+    if (!is.null(site$auth_db) && nzchar(as.character(site$auth_db[1]))) file.path(dirname(as.character(site$auth_db[1])), "control") else "/var/lib/cops-auth/control",
+    if (!is.null(site$sel_archive_dir) && nzchar(as.character(site$sel_archive_dir[1]))) as.character(site$sel_archive_dir[1]) else "/var/lib/cops/sel-archive"
   )
   for (p in paths) {
     if (file_exists(p)) pass("directory exists: ", p) else warn("directory missing: ", p)
@@ -337,8 +341,8 @@ check_ports <- function() {
 check_connectivity <- function() {
   cat("\n--- Collector connectivity (cached) ---\n")
 
-  all_json <- "/etc/ksl-hpc-ops/collection/merged/all.json"
-  state_dir <- "/etc/ksl-hpc-ops/collection/state"
+  all_json <- if (!is.null(site$collection_merged_file) && nzchar(as.character(site$collection_merged_file[1]))) as.character(site$collection_merged_file[1]) else "/etc/ksl-hpc-ops/collection/merged/all.json"
+  state_dir <- if (!is.null(site$collection_dir) && nzchar(as.character(site$collection_dir[1]))) file.path(as.character(site$collection_dir[1]), "state") else "/etc/ksl-hpc-ops/collection/state"
 
   # SSH
   ssh_state <- file.path(state_dir, "ssh.json")
@@ -437,7 +441,8 @@ check_documentation <- function() {
 
 check_health <- function() {
   cat("\n--- Application health ---\n")
-  http <- run("curl", c("-s", "-o", "/dev/null", "-w", "%{http_code}", "http://127.0.0.1:3838/"))
+  url <- paste0("http://", if (!is.null(site$fnd) && nzchar(as.character(site$fnd[1]))) as.character(site$fnd[1]) else "127.0.0.1", ":", if (!is.null(site$fnd_port) && !is.na(site$fnd_port[1])) as.integer(site$fnd_port[1]) else 3838, "/")
+  http <- run("curl", c("-s", "-o", "/dev/null", "-w", "%{http_code}", url))
   if (length(http) > 0L && trimws(http[1]) == "200") pass("production COPS returns HTTP 200") else fail("production COPS did not return HTTP 200")
 }
 
