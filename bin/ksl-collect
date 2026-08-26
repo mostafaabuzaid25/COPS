@@ -6,8 +6,8 @@
 #   ksl-collect --all
 #   ksl-collect --slurm-only      (if cluster just added)
 #
-# Data lands in /etc/ksl-hpc-ops/collection/{ipmi,ssh,slurm}/
-# and is merged into /etc/ksl-hpc-ops/collection/nodes/ and merged/all.json.
+# Data lands in <collection_dir>/{ipmi,ssh,slurm}/
+# and is merged into <collection_dir>/nodes/ and merged/all.json.
 
 args <- commandArgs(trailingOnly = TRUE)
 
@@ -16,6 +16,7 @@ script_path <- if (length(file_arg)) sub("^--file=", "", file_arg[1]) else file.
 base <- dirname(dirname(normalizePath(script_path, mustWork = FALSE)))
 Sys.setenv(KSL_BASE = base)
 
+source(file.path(base, "R", "site.R"))
 source(file.path(base, "R", "api_client.R"))
 source(file.path(base, "R", "ssh.R"))
 source(file.path(base, "R", "collect.R"))

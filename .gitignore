@@ -33,3 +33,7 @@ config/*secret*
 # OS artifacts
 .DS_Store
 Thumbs.db
+
+# Python cache
+__pycache__/
+*.pyc

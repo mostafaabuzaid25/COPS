@@ -32,7 +32,7 @@ ksl_load_auth <- function() {
 
   # Try auth file if env not set
   if (!nzchar(pwd)) {
-    auth_file <- Sys.getenv("KSL_APP_PASSWORD_FILE", "/etc/ksl-hpc/auth.json")
+    auth_file <- Sys.getenv("KSL_APP_PASSWORD_FILE", if (exists("ksl_site")) ksl_site()$auth_legacy_password_file else "/etc/ksl-hpc/auth.json")
     if (file.exists(auth_file)) {
       tryCatch({
         auth <- jsonlite::fromJSON(readLines(auth_file, warn = FALSE),
@@ -203,7 +203,7 @@ ksl_audit_log <- function(action, target = "", cluster = "", reason = "",
                           result = "", actor = "session",
                           session_id = "") {
   log_file <- Sys.getenv("KSL_AUDIT_LOG",
-                         "/var/log/ksl-hpc-ops/audit.log")
+                         if (exists("ksl_site")) ksl_site()$audit_log else "/var/log/ksl-hpc-ops/audit.log")
   log_dir <- dirname(log_file)
   if (!dir.exists(log_dir)) {
     tryCatch(dir.create(log_dir, recursive = TRUE, showWarnings = FALSE),

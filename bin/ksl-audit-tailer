@@ -18,8 +18,8 @@ import sys
 import time
 
 KSL_AUDIT_LOG = os.environ.get(
-    "KSL_AUDIT_LOG",
-    "/var/log/ksl-hpc-ops/audit.log"
+    "COPS_AUDIT_LOG",
+    os.environ.get("KSL_AUDIT_LOG", "/var/log/ksl-hpc-ops/audit.log")
 )
 
 
