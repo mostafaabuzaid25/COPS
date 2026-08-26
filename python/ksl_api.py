@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """COPS — Cluster Operations Platform & Services API.
 
-Serves data that was collected into /etc/ksl-hpc so the Shiny frontend can
-read it via KSL_API_BASE or fallback to direct filesystem reads.
+Serves data that was collected into COPS_DATA_DIR so the Shiny frontend can
+read it via COPS_API_BASE or fallback to direct filesystem reads.
 """
 
 import json
@@ -12,7 +12,7 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
 
-KSL_DIR = Path("/etc/ksl-hpc")
+KSL_DIR = Path(os.environ.get("COPS_DATA_DIR", os.environ.get("KSL_DIR", "/etc/ksl-hpc")))
 
 app = FastAPI(title="KSL HPC API")
 

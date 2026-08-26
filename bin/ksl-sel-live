@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# ksl-sel-live — collect SEL from all nodes live via local pdsh on hpcmgmt1
+# ksl-sel-live — collect SEL from all nodes live via local pdsh on the management node
 # and update the snapshot in-place.  Only runs ipmitool sel elist (one pdsh
 # command per cluster's node list), parses the results, and patches the SEL
 # fields in the existing snapshot — no full power/SDR/FRU/OS/GPU collection.
@@ -8,16 +8,18 @@
 # Usage: ksl-sel-live [--clear]
 #   --clear  Clear SEL on all nodes first, then re-collect.
 #
-# Architecture: hpcmgmt1 -> pdsh -> compute nodes -> ipmitool sel elist
+# Architecture: COPS_MGMT -> pdsh -> compute nodes -> ipmitool sel elist
 # (in-band IPMI via the running OS).  This is the only way to reach SEL on
 # nodes whose BMC subnets are not directly routable.  Powered-off nodes are
 # skipped because pdsh cannot reach them.
 
 set -euo pipefail
 
-COLLECTION_DIR="/etc/ksl-hpc-ops/collection"
-SNAPSHOT="${COLLECTION_DIR}/merged/all.json"
-CLUSTERS_JSON="${KSL_CLUSTERS_CONFIG:-/etc/ksl-hpc/clusters/clusters.json}"
+COLLECTION_DIR="${COPS_COLLECTION_DIR:-${KSL_COLLECTION_DIR:-/etc/ksl-hpc-ops/collection}}"
+SNAPSHOT="${COPS_COLLECTION_FILE:-${KSL_COLLECTION_FILE:-${COLLECTION_DIR}/merged/all.json}}"
+CLUSTERS_JSON="${COPS_CLUSTERS_CONFIG:-${KSL_CLUSTERS_CONFIG:-/etc/ksl-hpc/clusters/clusters.json}}"
+APP_DIR="${COPS_APP_DIR:-/opt/ksl-hpc-ops}"
+SEL_ARCHIVE_DIR="${COPS_SEL_ARCHIVE_DIR:-${KSL_SEL_ARCHIVE_DIR:-/var/lib/cops/sel-archive}}"
 
 CLEAR=""
 if [ "${1:-}" = "--clear" ]; then
@@ -41,7 +43,7 @@ mkdir -p "$SEL_TMP"
 # Archive SEL before any clear so events are preserved.
 if [ -n "$CLEAR" ]; then
   echo "[ksl-sel-live] Archiving SEL before clear..."
-  /opt/ksl-hpc-ops/bin/cops-sel-archive --snapshot "$SNAPSHOT" --dest "/var/lib/cops/sel-archive" || {
+  "${APP_DIR}/bin/cops-sel-archive" --snapshot "$SNAPSHOT" --dest "$SEL_ARCHIVE_DIR" || {
     echo "[ksl-sel-live] SEL archive failed, aborting clear" >&2
     exit 1
   }

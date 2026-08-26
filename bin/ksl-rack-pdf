@@ -11,7 +11,9 @@ set -euo pipefail
 
 MODE="${1:-slurm}"
 OUTPUT="${2:-/tmp/ksl_rack_layout.pdf}"
-BASE_URL="http://127.0.0.1:3838"
+SHINY_HOST="${COPS_SHINY_HOST:-127.0.0.1}"
+SHINY_PORT="${COPS_SHINY_PORT:-3838}"
+BASE_URL="http://${SHINY_HOST}:${SHINY_PORT}"
 
 # Step 1: Fetch the Shiny page and extract the rack HTML for each page.
 # We use wkhtmltopdf with a custom JavaScript that:
@@ -23,7 +25,7 @@ BASE_URL="http://127.0.0.1:3838"
 STAMP=$(date +%Y%m%d_%H%M%S)
 HTML_FILE="/tmp/ksl_rack_capture_${STAMP}.html"
 
-cat > "$HTML_FILE" << 'HTMLEOF'
+cat > "$HTML_FILE" <<HTMLEOF
 <!DOCTYPE html>
 <html>
 <head>
@@ -41,7 +43,7 @@ body { margin: 0; padding: 0; background: #0d1117; }
 </head>
 <body>
 <div id="capture"></div>
-<iframe id="shiny" src="http://127.0.0.1:3838/" style="position:absolute;left:-9999px;top:0;width:1600px;height:900px;border:0;"></iframe>
+<iframe id="shiny" src="$BASE_URL/" style="position:absolute;left:-9999px;top:0;width:1600px;height:900px;border:0;"></iframe>
 <script>
 var rackPages = [];
 var currentPage = 1;

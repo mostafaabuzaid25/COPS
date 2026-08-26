@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-MODE_FILE="/var/lib/cops-auth/control/auth-mode.json"
+MODE_FILE="${COPS_AUTH_MODE_FILE:-/var/lib/cops-auth/control/auth-mode.json}"
 MODE_DIR="$(dirname "$MODE_FILE")"
 
 usage() {
