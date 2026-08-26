@@ -2,6 +2,7 @@
 
 suppressPackageStartupMessages({
   library(shiny)
+  source("R/site.R")
   source("R/api_client.R")
   source("R/auth.R")
   source("R/auth_config.R")
@@ -20,6 +21,8 @@ suppressPackageStartupMessages({
 
 # Use an isolated database file for tests and force development-suppress.
 Sys.setenv(KSL_ENV = "development")
+test_email <- ksl_site()$admin_email
+test_username <- "testuser"
 ksl_load_notification_config()
 
 test_db <- tempfile("cops-notify-test-", fileext = ".sqlite")
@@ -79,10 +82,10 @@ rec <- ksl_notify_event_recovery(ev$fingerprint, "gput041 SSH reachable again", 
 if (is.null(rec) || rec$status != "RECOVERED") fail("recovery event not generated")
 
 # 7. Template rendering with variable substitution and no missing leakage
-data <- list(username = "mxa1026", enrollment_code = "123456", expires_minutes = 10)
+data <- list(username = "test_username", enrollment_code = "123456", expires_minutes = 10)
 rendered <- ksl_notification_render("enrollment_token", data)
 if (!grepl("123456", rendered$text, fixed = TRUE)) fail("enrollment_code not rendered")
-if (!grepl("mxa1026", rendered$text, fixed = TRUE)) fail("username not rendered")
+if (!grepl("test_username", rendered$text, fixed = TRUE)) fail("username not rendered")
 if (!grepl("10 minutes", rendered$text, fixed = TRUE)) fail("expires_minutes not rendered")
 
 # 8. Header-injection / CR/LF protection
@@ -94,13 +97,13 @@ DBI::dbDisconnect(con)
 con <- ksl_notify_db()
 on.exit(DBI::dbDisconnect(con), add = TRUE)
 
-msg_id <- ksl_notify_queue("mxa1026@case.edu", "enrollment_token",
+msg_id <- ksl_notify_queue("test_email", "enrollment_token",
   "COPS Authenticator Enrollment Code",
   "Your code is 123456", con = con)
 if (is.null(msg_id) || !nzchar(msg_id)) fail("message not queued")
 
 pending <- ksl_notify_outbox_pending(limit = 10, con = con)
-if (nrow(pending) == 0 || pending$recipient[1] != "mxa1026@case.edu") fail("pending message not found")
+if (nrow(pending) == 0 || pending$recipient[1] != "test_email") fail("pending message not found")
 
 # 10. Dev transport suppression by default
 ksl_notify_process_outbox(limit = 10, con = con)

@@ -8,10 +8,10 @@
 #     receives already-normalized objects.
 #   * Shiny NEVER runs scontrol / pdsh / ipmitool itself, and is never the
 #     privileged execution engine (rule 56.10).
-#   * COPS runs on hpcmgmt1, which has direct BMC subnet access and can
+#   * COPS runs on the COPS management node, which has direct BMC subnet access and can
 #     reach compute nodes and Slurm head nodes.  IPMI runs via local
 #     ipmitool; node telemetry via local pdsh/ssh; Slurm via SSH to
-#     configured head nodes (markov01, hpc11, hpcmaster1).
+#     configured head nodes (configured head nodes).
 #
 # Security notes:
 #   * Commands are built as argument VECTORS for system2(), never as shell
@@ -258,7 +258,7 @@ ksl_save_clusters <- function(cfg) {
   TRUE
 }
 
-#' Set up passwordless SSH from hpcmgmt1 to a head node.
+#' Set up passwordless SSH from the COPS management node to a head node.
 #'
 #' Generates an SSH key pair locally (if none exists), then uses
 #' sshpass to copy the public key to the remote host. After this,
@@ -272,7 +272,7 @@ ksl_setup_passwordless_ssh <- function(host, username, password) {
     return(list(ok = FALSE, msg = "Missing host, username, or password"))
   }
 
-  # Ensure we have an SSH key on hpcmgmt1
+  # Ensure we have an SSH key on the COPS management node
   key_file <- "~/.ssh/id_ed25519"
   key_expanded <- path.expand(key_file)
   if (!file.exists(key_expanded)) {
@@ -354,7 +354,7 @@ ksl_valid_jobid <- function(jobid) {
 
 # --- IPMI power control (single-node) ---------------------------------------
 #
-# Runs ipmitool lanplus to a single BMC locally on hpcmgmt1.  hpcmgmt1 has
+# Runs ipmitool lanplus to a single BMC locally on the COPS management node.  the COPS management node has
 # direct BMC subnet access, so no jumphost or SSH-to-self is needed.
 # Only whitelisted chassis power subcommands are accepted, and the node name
 # is validated before ipmitool runs.  This is intentionally narrow: it is
@@ -370,7 +370,7 @@ KSL_POWER_COMMANDS <- c("on" = "Power on", "off" = "Power off",
 # breaks features, so all conversion goes through these helpers:
 #
 #   Slurm name   compt349   snapshot keys, scontrol, sinfo, pdsh targets
-#   legacy name  comp349    rack CSV, bmc_map.txt on hpcmgmt1
+#   legacy name  comp349    rack CSV, bmc_map.txt on the COPS management node
 #
 # The only difference is a 't' inserted before the trailing digits.  Earlier
 # code appended 't' to prefixes that already ended in one, producing names
@@ -646,7 +646,7 @@ ksl_ipmi_power <- function(node, cmd) {
                                  cmd, node, st_label)))
   }
 
-  # IPMI runs locally on hpcmgmt1 — no SSH-to-self, no jumphost.
+  # IPMI runs locally on the COPS management node — no SSH-to-self, no jumphost.
   timeout <- KSL_CONFIG$ssh_timeout
 
   # Map power commands to ipmitool chassis power commands
@@ -691,7 +691,7 @@ ksl_ipmi_power <- function(node, cmd) {
     "echo \"$out\"")
   script <- sprintf(script, creds_file, bmc_key, bmc_key, bmc_map, bmc_key, ipmi_cmd)
 
-  # Run ipmitool locally on hpcmgmt1.  A temporary script avoids R's
+  # Run ipmitool locally on the COPS management node.  A temporary script avoids R's
   # shQuote() mangling the multi-line bash/python string.
   tf <- tempfile("ksl_ipmi_", fileext = ".sh")
   writeLines(script, tf)
@@ -709,7 +709,7 @@ ksl_ipmi_power <- function(node, cmd) {
 
 # --- SOL console (Serial-over-LAN) -----------------------------------------
 #
-# Spawns a per-node tmux session on hpcmgmt1 running ipmitool sol activate
+# Spawns a per-node tmux session on the COPS management node running ipmitool sol activate
 # directly (local execution — no SSH-to-self).  The BMC credential is loaded
 # from the configured root-only file and passed to ipmitool through
 # IPMI_PASSWORD and -E, never via -P.  This keeps the secret out of the local
@@ -737,7 +737,7 @@ ksl_b64 <- function(s) {
 #' Run a bash command on a remote host via SSH with base64 transport.
 #'
 #' Used for genuine remote SSH targets (e.g. Slurm head nodes).  Local
-#' commands on hpcmgmt1 use exec_local / exec_local_bash instead.
+#' commands on the COPS management node use exec_local / exec_local_bash instead.
 #'
 #' @param host    SSH host
 #' @param cmd     Bash script string to execute on the remote host
@@ -779,7 +779,7 @@ ksl_ssh_term_session_name <- function(node) {
 
 #' Start a detached SSH terminal session in tmux.
 #'
-#' SSHes from hpcmgmt1 directly to the target node, giving the operator an
+#' SSHes from the COPS management node directly to the target node, giving the operator an
 #' interactive shell.  Like SOL, the tmux session is keyed on the node name
 #' (Proxmox-style detachable).  Closing the browser does NOT kill the session;
 #' only ksl_ssh_term_stop() tears it down.
@@ -812,7 +812,7 @@ ksl_ssh_term_start <- function(node) {
     return(list(ok = FALSE, error = "Cannot resolve SSH target"))
   }
 
-  # Direct SSH from hpcmgmt1 to the node with a PTY.
+  # Direct SSH from the COPS management node to the node with a PTY.
   # StrictHostKeyChecking=accept-new auto-accepts the compute node's host key
   # on first connection (private network) but still rejects CHANGED keys for
   # known hosts.  This is NOT the same as StrictHostKeyChecking=no, which
@@ -901,7 +901,7 @@ ksl_sol_session_name <- function(node) {
   paste0("ksl-sol-", node)
 }
 
-#' Build the local bash command that runs ipmitool sol on hpcmgmt1.
+#' Build the local bash command that runs ipmitool sol on the COPS management node.
 #'
 #' For `op = "activate"` the command first deactivates any existing SOL session
 #' on the BMC, sleeps briefly, then activates.  This makes the Connect button
@@ -915,11 +915,11 @@ ksl_sol_session_name <- function(node) {
 ksl_sol_remote_command <- function(node, op = "activate") {
   cfg <- ksl_load_clusters()
   bmc_key <- ksl_legacy_name(node)
-  creds_file <- if (!is.null(cfg$ipmi$creds_file)) cfg$ipmi$creds_file else if (exists("ksl_site")) ksl_site()$bmc_creds_file else "/etc/ksl-hpc/bmc_creds.json"
-  bmc_map <- if (!is.null(cfg$bmc_map_file)) cfg$bmc_map_file else "/opt/ksl-hpc-ops/config/bmc_map.txt"
+  creds_file <- if (!is.null(cfg$ipmi$creds_file) && nzchar(cfg$ipmi$creds_file)) cfg$ipmi$creds_file else if (exists("ksl_site")) ksl_site()$bmc_creds_file else "/etc/ksl-hpc/bmc_creds.json"
+  bmc_map <- if (!is.null(cfg$bmc_map_file) && nzchar(cfg$bmc_map_file)) cfg$bmc_map_file else if (exists("ksl_site")) ksl_site()$bmc_map_file else "/opt/ksl-hpc-ops/config/bmc_map.txt"
 
   # The bash script. Python reads the root-only credential file locally on
-  # hpcmgmt1; the password is then exported for ipmitool -E.
+  # the COPS management node; the password is then exported for ipmitool -E.
   # For "activate", prepend a deactivate+sleep to make it idempotent.
   prefix <- if (op == "activate") {
     "/usr/bin/ipmitool -I lanplus -H \"$BMC\" -U \"$USER\" -E -N 10 -R 2 sol deactivate 2>/dev/null; sleep 1; "
@@ -971,7 +971,7 @@ ksl_sol_start <- function(node, token = NULL) {
   }
 
   # Build the idempotent activate command (deactivate first, then activate).
-  # ipmitool runs locally on hpcmgmt1 — no SSH hop.
+  # ipmitool runs locally on the COPS management node — no SSH hop.
   local_cmd <- ksl_sol_remote_command(node, "activate")
   # Write the script to a temp file and execute it with `bash <tmpfile>`.
   # This is critical: if we piped the script to `bash` via stdin, ipmitool
@@ -1145,14 +1145,14 @@ ksl_extract_json <- function(lines) {
   paste(lines[(start + 1):(end - 1)], collapse = "\n")
 }
 
-#' Run the collector locally on hpcmgmt1.
+#' Run the collector locally on the COPS management node.
 #'
 #' The rack layout is NOT passed to the backend: it is loaded locally by
 #' rack_config.R and merged into the snapshot in app.R.  This keeps the rack
-#' file on hpcmgmt1 without writing anything to the Slurm head nodes.
+#' file on the COPS management node without writing anything to the Slurm head nodes.
 ksl_transport_ssh <- function(args) {
-  # The collector runs locally on hpcmgmt1 and dispatches to markov01,
-  # hpc11, and hpcmaster1 for Slurm, and to BMCs/compute nodes directly.
+  # The collector runs locally on the COPS management node and dispatches to
+  # configured head nodes for Slurm, and to BMCs/compute nodes directly.
   collector <- KSL_CONFIG$collector
   collector_args <- vapply(args, shQuote, character(1), USE.NAMES = FALSE)
   out <- suppressWarnings(system2(collector, args = collector_args,
@@ -1340,7 +1340,7 @@ ksl_sel_async_start <- function(node, timeout = 15) {
   out <- paste0(base, ".out")
   err <- paste0(base, ".err")
   pidfile <- paste0(base, ".pid")
-  # Run the collector directly on hpcmgmt1; it dispatches internally.
+  # Run the collector directly on the COPS management node; it dispatches internally.
   cmd <- sprintf("%s sel %s --no-cache", shQuote(KSL_CONFIG$collector), shQuote(node))
   if (!ksl_start_background(cmd, out, err, pidfile)) return(NULL)
   list(node = node, out = out, err = err, pidfile = pidfile,

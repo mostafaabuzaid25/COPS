@@ -12,9 +12,10 @@ ksl_auth_config_path <- function() {
 #' Load COPS authentication configuration with safe defaults.
 ksl_auth_config <- function() {
   path <- ksl_auth_config_path()
+  site <- if (exists("ksl_site")) ksl_site() else list()
   defaults <- list(
     auth = list(
-      institutional_domain = "case.edu",
+      institutional_domain = if (!is.null(site$institutional_domain) && nzchar(as.character(site$institutional_domain[1]))) as.character(site$institutional_domain[1]) else "case.edu",
       access_policy = list(
         mode = "approval_required",
         default_state = "PENDING"
@@ -47,11 +48,14 @@ ksl_auth_config <- function() {
         allow_configured_smtp = TRUE
       ),
       storage = list(
-        sqlite_path = "/var/lib/cops-auth/auth.sqlite",
-        master_key_path = "/etc/cops-auth/master.key"
+        sqlite_path = if (!is.null(site$auth_db) && nzchar(as.character(site$auth_db[1]))) as.character(site$auth_db[1]) else "/var/lib/cops-auth/auth.sqlite",
+        master_key_path = if (!is.null(site$master_key) && nzchar(as.character(site$master_key[1]))) as.character(site$master_key[1]) else "/etc/cops-auth/master.key"
       ),
       maintenance = list(
-        control_file = "/var/lib/cops-auth/control/auth-mode.json"
+        control_file = if (!is.null(site$auth_mode_file) && nzchar(as.character(site$auth_mode_file[1]))) as.character(site$auth_mode_file[1]) else "/var/lib/cops-auth/control/auth-mode.json"
+      ),
+      permissions = list(
+        superusers = unlist(strsplit(if (!is.null(site$superusers) && nzchar(as.character(site$superusers[1]))) as.character(site$superusers[1]) else "root,mxa1026", "[,[:space:]]+"))
       ),
       rate_limit = list(
         login_window_seconds = 300,

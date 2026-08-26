@@ -11,7 +11,8 @@ ksl_institutional_email_for <- function(username) {
   test_addr <- Sys.getenv("COPS_TEST_EMAIL", "")
   if (nzchar(test_addr)) return(test_addr)
 
-  domain <- ksl_auth_cfg("institutional_domain") %||% "case.edu"
+  domain <- ksl_auth_cfg("institutional_domain") %||%
+            if (exists("ksl_site") && !is.null(ksl_site()$institutional_domain) && nzchar(as.character(ksl_site()$institutional_domain[1]))) as.character(ksl_site()$institutional_domain[1]) else "case.edu"
   u <- ksl_validate_username(username)
   if (is.null(u)) return(NULL)
   paste0(u, "@", domain)

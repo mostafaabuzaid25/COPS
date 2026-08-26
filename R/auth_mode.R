@@ -16,7 +16,8 @@ library(openssl)
 ksl_auth_mode_file <- function() {
   env <- Sys.getenv("COPS_AUTH_MODE_FILE", "")
   if (nzchar(env)) return(env)
-  ksl_auth_cfg("maintenance", "control_file") %||% "/var/lib/cops-auth/control/auth-mode.json"
+  ksl_auth_cfg("maintenance", "control_file") %||%
+    if (exists("ksl_site") && !is.null(ksl_site()$auth_mode_file) && nzchar(as.character(ksl_site()$auth_mode_file[1]))) as.character(ksl_site()$auth_mode_file[1]) else "/var/lib/cops-auth/control/auth-mode.json"
 }
 
 #' Return current mode: NORMAL, MAINTENANCE, or LOCKDOWN on any problem.

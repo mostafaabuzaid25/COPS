@@ -9,7 +9,8 @@
 library(sodium)
 
 ksl_master_key_path <- function() {
-  ksl_auth_cfg("storage", "master_key_path") %||% "/etc/cops-auth/master.key"
+  ksl_auth_cfg("storage", "master_key_path") %||%
+    if (exists("ksl_site") && !is.null(ksl_site()$master_key) && nzchar(as.character(ksl_site()$master_key[1]))) as.character(ksl_site()$master_key[1]) else "/etc/cops-auth/master.key"
 }
 
 #' Read the master key from a root-only file. Generates one in test mode only.

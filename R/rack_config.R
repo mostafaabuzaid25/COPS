@@ -1,8 +1,8 @@
 # =============================================================================
-# rack_config.R — local rack layout loading (hpcmgmt1)
+# rack_config.R — local rack layout loading (the COPS management node)
 # =============================================================================
 #
-# The rack CSV lives on hpcmgmt1 alongside the application and collectors.
+# The rack CSV lives on the COPS management node alongside the application and collectors.
 # The frontend loads the layout locally and merges it with the backend's
 # telemetry.  This is architecturally sound because the rack layout is
 # static configuration, NOT infrastructure output — it does not come from

@@ -507,7 +507,7 @@ server <- function(input, output, session) {
   rack_one_row <- reactiveVal(FALSE)
 
   # --- Cache-first polling -------------------------------------------------
-  # The full-cluster snapshot takes ~23s on hpcmaster1.  A background script
+  # The full-cluster snapshot takes ~23s on a configured head node.  A background script
   # (bin/ksl-refresh) fetches it periodically and writes to a local JSON file.
   # The Shiny app reads that file on a short timer — never blocking on SSH.
 
@@ -2469,7 +2469,7 @@ server <- function(input, output, session) {
     )
   })
 
-  # --- node power control (IPMI via hpcmgmt1) ------------------------------
+  # --- node power control (IPMI via the COPS management node) ------------------------------
 
   # --- Consol: power and maintenance actions (in-tab confirmation) ----------
 
@@ -4310,7 +4310,7 @@ server <- function(input, output, session) {
       return()
     }
 
-    # --- Step 4: Test IPMI lanplus locally (hpcmgmt1 -> ipmitool -> BMC) ---
+    # --- Step 4: Test IPMI lanplus locally (the COPS management node -> ipmitool -> BMC) ---
     initiate_step_update("ipmi_test", "running")
     bmc_map_path <- file.path(getwd(), "config", "bmc_map.txt")
     bmc_test_ip <- ""
@@ -5410,7 +5410,7 @@ server <- function(input, output, session) {
     writeLines(node_ip_pairs, tmp_nodes)
     on.exit(unlink(tmp_nodes), add = TRUE)
 
-    # Local script reads credentials on hpcmgmt1 and passes them through
+    # Local script reads credentials on the COPS management node and passes them through
     # IPMI_PASSWORD/-E. The Shiny process never receives a secret.
     # Runs ipmitool in parallel (xargs -P 100), outputs "node|ip|OK|detail"
     # Pulls: chassis power status + SDR temperature + SEL count
@@ -5439,7 +5439,7 @@ server <- function(input, output, session) {
     )
 
     result <- tryCatch({
-      # Run the script locally on hpcmgmt1.
+      # Run the script locally on the COPS management node.
       out <- system2("bash", c("-c", shQuote(local_script)), stdin = tmp_nodes,
                      stdout = TRUE, stderr = TRUE, timeout = 600)
       paste(out, collapse = "\n")
@@ -5738,7 +5738,7 @@ server <- function(input, output, session) {
       return()
     }
     if (credentials_changed) {
-      # Write the credential file locally on hpcmgmt1.
+      # Write the credential file locally on the COPS management node.
       valid_ids <- vapply(profiles, function(x) x$id, "")
       node_credentials <- saved$node_credentials
       if (is.null(node_credentials)) node_credentials <- list()
@@ -5812,7 +5812,7 @@ server <- function(input, output, session) {
       ipmi_test_result(list(ok = FALSE, text = "No configured BMC"))
       return()
     }
-    # Run ipmitool locally on hpcmgmt1.
+    # Run ipmitool locally on the COPS management node.
     res <- exec_local_bash(ksl_ipmi_cmd(bmc_ip, KSL_BMC_CREDS,
                                         "chassis power status"))
     power <- ksl_ipmi_power_state(res$stdout, res$stderr)

@@ -154,7 +154,8 @@ ksl_notify_group <- function(name) {
 }
 
 ksl_notify_from <- function() {
-  domain <- ksl_auth_cfg("institutional_domain") %||% "case.edu"
+  domain <- ksl_auth_cfg("institutional_domain") %||%
+            if (exists("ksl_site") && !is.null(ksl_site()$institutional_domain) && nzchar(as.character(ksl_site()$institutional_domain[1]))) as.character(ksl_site()$institutional_domain[1]) else "case.edu"
   paste0(KSL_NOTIFICATION_CFG$branding$from_name, " <",
          KSL_NOTIFICATION_CFG$branding$from_address, ">")
 }

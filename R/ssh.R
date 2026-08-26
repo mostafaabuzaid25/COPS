@@ -1,12 +1,11 @@
 # R/ssh.R — execution layer for the COPS local-first architecture
 #
-# COPS runs on hpcmgmt1, which has direct access to BMC subnets, compute
+# COPS runs on the COPS management node, which has direct access to BMC subnets, compute
 # nodes, and cluster head nodes.  Execution is split into three categories:
 #
 #   LOCAL EXECUTION      — ipmitool, tmux, local files/cache (system2)
 #   NODE FANOUT          — pdsh / xargs -P to many compute nodes at once
-#   CLUSTER REMOTE       — ssh to a Slurm head node (markov01, hpc11,
-#                          hpcmaster1) for scheduler commands
+#   CLUSTER REMOTE       — ssh to a Slurm head node (configured head nodes) for scheduler commands
 #
 # The R 'ssh' package is used ONLY for true remote cluster/head-node
 # sessions.  Local commands use system2() with argument vectors.  The
@@ -18,7 +17,7 @@
 requireNamespace("ssh", quietly = TRUE)
 
 # Default private key search order.  We allow the caller to override.
-# id_rsa is the established hpcmgmt1 -> head/compute key.  Keep it first so
+# id_rsa is the established the COPS management node -> head/compute key.  Keep it first so
 # a newly-generated id_ed25519 (e.g. for cops) does not break Slurm/SSH
 # collection until it is also authorized on the cluster nodes.
 KSL_DEFAULT_SSH_KEYS <- c(
@@ -44,7 +43,7 @@ ksl_ssh_hostspec <- function(host, user = "root") {
 }
 
 # --- CLUSTER REMOTE EXECUTION ----------------------------------------------
-# Used for Slurm head-node sessions only (markov01, hpc11, hpcmaster1).
+# Used for Slurm head-node sessions only (configured head nodes).
 
 #' Connect to a cluster login / head node.
 #'
@@ -193,7 +192,7 @@ disconnect_remote <- function(session) {
 
 # --- LOCAL EXECUTION -------------------------------------------------------
 # ipmitool, tmux, local file operations, and local helper scripts all run
-# directly on hpcmgmt1 via system2().  No SSH-to-self.
+# directly on the COPS management node via system2().  No SSH-to-self.
 
 #' Execute a command locally and return a structured result.
 #'
@@ -251,14 +250,14 @@ exec_local_bash <- function(script, timeout = NULL, env = NULL) {
 }
 
 # --- NODE FANOUT -----------------------------------------------------------
-# pdsh and xargs -P are both available locally on hpcmgmt1.  The collectors
+# pdsh and xargs -P are both available locally on the COPS management node.  The collectors
 # use xargs -P for IPMI (one ipmitool per BMC) and pdsh/ssh for compute-node
 # telemetry.  These wrappers keep the fanout logic in one place.
 
 #' Run a static command against a list of compute nodes via pdsh.
 #'
 #' pdsh is the preferred scalable fanout for compute-node commands on
-#' hpcmgmt1.  One failed node does not fail the batch — pdsh reports
+#' the COPS management node.  One failed node does not fail the batch — pdsh reports
 #' per-node exit codes in its output.
 #'
 #' @param hosts    character vector of node names (Slurm form)
