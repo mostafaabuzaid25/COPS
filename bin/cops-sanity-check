@@ -217,7 +217,7 @@ check_configuration <- function() {
     }
   }
 
-  racks_file <- Sys.getenv("KSL_RACKS", "config/racks.csv")
+  racks_file <- if (!is.null(site$racks_file) && nzchar(as.character(site$racks_file[1]))) as.character(site$racks_file[1]) else Sys.getenv("COPS_RACKS_FILE", Sys.getenv("KSL_RACKS", "config/racks.csv"))
   if (file_exists(racks_file)) {
     tryCatch({
       racks <- read.csv(racks_file, stringsAsFactors = FALSE, check.names = FALSE, colClasses = "character")
