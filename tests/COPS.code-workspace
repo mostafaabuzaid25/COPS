@@ -1,0 +1,11 @@
+{
+	"folders": [
+		{
+			"path": ".."
+		}
+	],
+	"settings": {
+		"r.lsp.promptToInstall": false
+	},
+	"workbenchMode": "windsurf-agent-window"
+}

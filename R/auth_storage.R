@@ -22,11 +22,14 @@ library(RSQLite)
 # -----------------------------------------------------------------------------
 
 cops_auth_db_path <- function() {
+  # Environment override (used by tests) takes precedence.
+  env <- Sys.getenv("COPS_AUTH_DB", "")
+  if (nzchar(env)) return(env)
   if (exists("cops_site")) {
     site <- cops_site()
     if (!is.null(site$auth_db) && nzchar(as.character(site$auth_db[1]))) return(as.character(site$auth_db[1]))
   }
-  Sys.getenv("COPS_AUTH_DB", "/var/lib/cops-auth/auth.sqlite")
+  "/var/lib/cops-auth/auth.sqlite"
 }
 
 cops_auth_db_dir <- function() {
@@ -124,6 +127,23 @@ cops_auth_schema <- function() {
     )",
     "CREATE INDEX IF NOT EXISTS idx_user_capabilities_user ON user_capabilities(username)",
     "CREATE INDEX IF NOT EXISTS idx_user_capabilities_cap ON user_capabilities(capability)",
+
+    "CREATE TABLE IF NOT EXISTS invitations (
+      invitation_id TEXT PRIMARY KEY,
+      code_hash TEXT NOT NULL,
+      type TEXT NOT NULL,
+      target TEXT NOT NULL,
+      role TEXT,
+      created_by TEXT,
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+      expires_at TEXT,
+      max_uses INTEGER DEFAULT 1,
+      use_count INTEGER DEFAULT 0,
+      status TEXT DEFAULT 'ACTIVE',
+      revoked_at TEXT
+    )",
+    "CREATE INDEX IF NOT EXISTS idx_invitations_hash ON invitations(code_hash)",
+    "CREATE INDEX IF NOT EXISTS idx_invitations_target ON invitations(target, status)",
     "CREATE TABLE IF NOT EXISTS audit_log (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       timestamp TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
@@ -160,7 +180,7 @@ cops_auth_init_db <- function() {
 cops_auth_reset_db <- function() {
   con <- cops_auth_db()
   on.exit(cops_auth_db_close(con))
-  for (t in c("_schema_version", "audit_log", "auth_sessions", "enrollment_tokens", "totp_users", "user_access", "user_capabilities")) {
+  for (t in c("_schema_version", "audit_log", "auth_sessions", "enrollment_tokens", "totp_users", "user_access", "user_capabilities", "invitations")) {
     tryCatch(dbExecute(con, sprintf("DROP TABLE IF EXISTS %s", t)), error = function(e) NULL)
   }
   cops_auth_init_db()
