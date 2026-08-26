@@ -7,9 +7,8 @@ Wants=network-online.target
 Type=simple
 User=root
 WorkingDirectory=/opt/ksl-hpc-ops
-Environment=KSL_CLUSTERS_CONFIG=/etc/ksl-hpc/clusters/clusters.json
-Environment=KSL_RACKS=/opt/ksl-hpc-ops/config/racks.csv
-Environment=KSL_BMC_CREDS=/etc/ksl-hpc/bmc_creds.json
+# Override in /etc/cops/cops.env for a different site.
+EnvironmentFile=-/etc/cops/cops.env
 Environment=KSL_REFRESH_INTERVAL=20
 Environment=KSL_FULL_REFRESH_INTERVAL=900
 ExecStart=/opt/ksl-hpc-ops/bin/ksl-refresh

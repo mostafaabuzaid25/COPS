@@ -1,24 +1,24 @@
 #!/bin/bash
-# ksl-refresh — single ordered refresh loop for hpcmgmt1.
+# ksl-refresh — single ordered refresh loop for the management node.
 # Slurm/jobs refresh frequently; the slower IPMI-gated SSH sweep runs on its
 # own cadence. Both paths use the same atomic merge and collection lock.
-# All collectors run locally on hpcmgmt1: ipmitool to BMCs, pdsh/ssh to
-# compute nodes, and SSH to Slurm head nodes (markov01, hpc11, hpcmaster1).
+# All collectors run locally on COPS_MGMT: ipmitool to BMCs, pdsh/ssh to
+# compute nodes, and SSH to configured Slurm head nodes.
 
 set -uo pipefail
 
-BASE="/opt/ksl-hpc-ops"
+BASE="${COPS_APP_DIR:-/opt/ksl-hpc-ops}"
 INTERVAL="${1:-${KSL_REFRESH_INTERVAL:-20}}"
 FULL_INTERVAL="${KSL_FULL_REFRESH_INTERVAL:-600}"
-CYCLE_MIN_FILE="/etc/ksl-hpc-ops/collection/cycle_min"
+CYCLE_MIN_FILE="${COPS_IPMI_CYCLE_FILE:-/etc/ksl-hpc-ops/collection/cycle_min}"
 if [ -f "$CYCLE_MIN_FILE" ]; then
   cycle_min=$(cat "$CYCLE_MIN_FILE" | tr -d '[:space:]')
   if [[ "$cycle_min" =~ ^[0-9]+$ ]] && [ "$cycle_min" -ge 1 ]; then
     FULL_INTERVAL=$((cycle_min * 60))
   fi
 fi
-LOCK_FILE="/run/ksl-hpc-ops-refresh.lock"
-INTERACTIVE_REQUEST="/run/ksl-hpc-ops-interactive-request"
+LOCK_FILE="${COPS_REFRESH_LOCK:-/run/ksl-hpc-ops-refresh.lock}"
+INTERACTIVE_REQUEST="${COPS_INTERACTIVE_REQUEST:-/run/ksl-hpc-ops-interactive-request}"
 
 if ! [[ "$INTERVAL" =~ ^[0-9]+$ ]] || [ "$INTERVAL" -lt 5 ]; then
   INTERVAL=60
@@ -38,7 +38,7 @@ run_fast_cycle() {
     echo "$(date -Iseconds) [ksl-refresh] skipped: collection already running"
     return 0
   fi
-  collection_lock="/etc/ksl-hpc-ops/collection/.collect.lock"
+  collection_lock="${COPS_COLLECTION_LOCK:-/etc/ksl-hpc-ops/collection/.collect.lock}"
   if [ -d "$collection_lock" ]; then
     owner=$(cat "$collection_lock/pid" 2>/dev/null || true)
     if [ -n "$owner" ] && kill -0 "$owner" 2>/dev/null; then
@@ -58,7 +58,7 @@ run_fast_cycle() {
   fi
   now=$(date +%s)
   if [ $((now - LAST_FULL)) -ge "$FULL_INTERVAL" ]; then
-    ipmi_state="/etc/ksl-hpc-ops/collection/state/ipmi.json"
+    ipmi_state="${COPS_IPMI_STATE:-/etc/ksl-hpc-ops/collection/state/ipmi.json}"
     # An interactive fetch may have refreshed BMC/SSH data since this daemon's
     # last scheduled sweep. Avoid an immediate second pass that needlessly
     # loads controllers and can trigger temporary session/rate limits.
