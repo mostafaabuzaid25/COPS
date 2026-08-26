@@ -65,6 +65,18 @@ cops_send_email_sendmail <- function(to, from, subject, body, sendmail_path) {
   from <- cops_sanitize_recipient(from)
   subject <- gsub("[\r\n]", "", as.character(subject))
 
+  # Downgrade to plain ASCII so legacy relays that do not advertise SMTPUTF8
+  # will not bounce the message.  Any remaining non-ASCII characters are
+  # replaced with a transliterated approximation rather than stripped.
+  to_ascii <- function(x) {
+    tryCatch(iconv(as.character(x), to = "ASCII//TRANSLIT", sub = "?"),
+             error = function(e) as.character(x))
+  }
+  to      <- to_ascii(to)
+  from    <- to_ascii(from)
+  subject <- to_ascii(subject)
+  body    <- to_ascii(body)
+
   # The sendmail -f argument needs the bare envelope sender, not the
   # display name.  If from is "COPS <cops@example.edu>", extract cops@example.edu.
   from_bare <- if (grepl("<.*@.*>", from, perl = TRUE)) {

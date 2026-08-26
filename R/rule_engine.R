@@ -276,8 +276,13 @@ cops_rule_eval <- function(rule, data, con = NULL) {
     triggered <- cops_rule_eval_condition(val, rule$operator, rule$threshold, rule$threshold2)
     if (is.na(triggered)) triggered <- FALSE
 
+    fingerprint <- cops_rule_fingerprint(rule, hostname)
     state <- cops_rule_get_state(rule$rule_id, hostname, con)
-    fingerprint <- digest::digest(paste(rule$rule_id, hostname), "sha1", serialize = FALSE)
+    if (!is.null(state) && !identical(as.character(state$fingerprint), fingerprint)) {
+      # Rule condition changed since this state was recorded. Reset state so
+      # old triggered_at values do not cause false recoveries.
+      state <- NULL
+    }
 
     # Track first trigger time for duration.
     if (triggered) {
@@ -420,8 +425,22 @@ cops_rule_resolve <- function(rule_id, hostname, now_str, con = NULL) {
 # Event creation and queuing
 # -----------------------------------------------------------------------------
 
-cops_rule_fingerprint <- function(rule_id, hostname) {
-  digest::digest(paste(rule_id, hostname), "sha1", serialize = FALSE)
+cops_rule_fingerprint <- function(rule, hostname) {
+  # Include the rule condition in the fingerprint so that changes to the
+  # threshold, operator, metric, scope, etc. invalidate stale state and
+  # prevent a flood of false recoveries when a rule is re-enabled or edited.
+  parts <- c(
+    rule$rule_id, hostname,
+    cops_or_dash(rule$metric, ""),
+    cops_or_dash(rule$operator, ""),
+    cops_or_dash(rule$threshold, ""),
+    cops_or_dash(rule$threshold2, ""),
+    cops_or_dash(rule$scope_type, ""),
+    cops_or_dash(rule$scope_value, ""),
+    cops_or_dash(rule$duration, ""),
+    cops_or_dash(rule$severity, "")
+  )
+  digest::digest(paste(parts, collapse = "|"), "sha1", serialize = FALSE)
 }
 
 cops_rule_create_event <- function(rule, node, hostname, val, raw, unit, fingerprint, now_str, test_mode = FALSE, con = NULL) {
@@ -450,7 +469,7 @@ cops_rule_create_event <- function(rule, node, hostname, val, raw, unit, fingerp
   event_id <- paste0("EVR", format(Sys.time(), "%Y%m%d%H%M%OS3"), "-",
                      paste0(sample(c(letters, 0:9), 8, TRUE), collapse = ""))
   summary <- cops_rule_render_text(rule$subject_template, rule, node, hostname, val, raw, unit, "")
-  details <- cops_rule_render_text(rule$body_template, rule, node, hostname, val, raw, unit, "")
+  details <- cops_rule_render_text(rule$body_template, rule, node, hostname, val, raw, unit, "", escape = FALSE)
 
   DBI::dbExecute(con,
     "INSERT INTO notification_rule_events (
@@ -498,15 +517,19 @@ cops_rule_queue_recovery <- function(rule, hostname, state, con = NULL) {
   con <- if (is.null(con)) cops_notify_db() else con
   on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
 
+  # Resolve the unit for the rule metric so recovery templates can use it.
+  def <- cops_rule_metric_def(rule$metric)
+  unit <- if (!is.null(def) && !is.null(def$unit)) def$unit else ""
+
   # Fetch a representative node for rendering.
   node <- list(hostname = hostname)
   subject <- if (nzchar(as.character(rule$recovery_subject_template %||% ""))) {
-    cops_rule_render_text(rule$recovery_subject_template, rule, node, hostname, "", state$last_value, "", "RECOVERED")
+    cops_rule_render_text(rule$recovery_subject_template, rule, node, hostname, "", state$last_value, unit, "RECOVERED")
   } else {
-    paste0("[COPS][RECOVERED] ", hostname, " — ", rule$name)
+    paste0("[COPS][RECOVERED] ", hostname, " - ", rule$name)
   }
   body <- if (nzchar(as.character(rule$recovery_body_template %||% ""))) {
-    cops_rule_render_text(rule$recovery_body_template, rule, node, hostname, "", state$last_value, "", "RECOVERED")
+    cops_rule_render_text(rule$recovery_body_template, rule, node, hostname, "", state$last_value, unit, "RECOVERED", escape = FALSE)
   } else {
     paste0("Rule '", rule$name, "' recovered on ", hostname, ".")
   }
@@ -623,7 +646,7 @@ cops_rule_recipients <- function(rule, validate = FALSE) {
 # Template rendering
 # -----------------------------------------------------------------------------
 
-cops_rule_render_text <- function(template, rule, node, hostname, val, raw, unit, status = "") {
+cops_rule_render_text <- function(template, rule, node, hostname, val, raw, unit, status = "", escape = TRUE) {
   if (is.null(template) || !nzchar(template)) return("")
   text <- template
   text <- gsub("\\{\\{rule_name\\}\\}", cops_or_dash(rule$name, ""), text, fixed = FALSE)
@@ -650,7 +673,8 @@ cops_rule_render_text <- function(template, rule, node, hostname, val, raw, unit
   text <- gsub("\\{\\{first_seen\\}\\}", "", text, fixed = FALSE)
   text <- gsub("\\{\\{last_seen\\}\\}", "", text, fixed = FALSE)
   text <- gsub("\\{\\{resolved_at\\}\\}", "", text, fixed = FALSE)
-  cops_escape_subject(text)
+  if (isTRUE(escape)) text <- cops_escape_subject(text)
+  text
 }
 
 # -----------------------------------------------------------------------------
@@ -660,23 +684,39 @@ cops_rule_render_text <- function(template, rule, node, hostname, val, raw, unit
 #' Create a synthetic event for a rule and send it through the real pipeline.
 #' Returns the queued message id or NULL.
 cops_rule_synthetic_node <- function(rule) {
-  # Base synthetic node. Hostname and cluster are chosen from scope when
-  # possible so that the synthetic node passes cops_rule_node_in_scope.
+  # Base synthetic node. Hostname, cluster, rack and type are chosen from the
+  # rule scope so the node passes cops_rule_node_in_scope for the selected
+  # scope type.
+  st <- cops_or_dash(rule$scope_type, "all")
+  sv <- cops_or_dash(rule$scope_value, "")
+  first <- if (nzchar(sv)) trimws(strsplit(sv, ",", fixed = TRUE)[[1]])[1] else ""
+
   hostname <- "test-node"
   cluster  <- "pioneer"
-  if (nzchar(as.character(rule$scope_value %||% ""))) {
-    first <- trimws(strsplit(as.character(rule$scope_value), ",", fixed = TRUE)[[1]])[1]
-    if (nzchar(first)) {
-      if (rule$scope_type %in% c("node", "nodes"))     hostname <- first
-      else if (rule$scope_type %in% c("cluster", "clusters")) cluster <- first
-    }
+  rack     <- "KH00"
+  ntype    <- "CPU"
+  has_gpu  <- FALSE
+
+  if (nzchar(first)) {
+    if (st %in% c("node", "nodes"))       hostname <- first
+    if (st %in% c("cluster", "clusters")) cluster  <- first
+    if (identical(st, "rack"))            rack     <- first
   }
 
-  rack  <- "KH00"
-  ntype <- "CPU"
-  has_gpu <- FALSE
-  if (identical(rule$scope_type, "gpu_nodes")) { ntype <- "GPU"; has_gpu <- TRUE }
-  if (identical(rule$scope_type, "has_gpu"))   { ntype <- "GPU"; has_gpu <- TRUE }
+  if (identical(st, "gpu_nodes") || identical(st, "has_gpu") ||
+      (identical(st, "node_type") && tolower(first) == "gpu")) {
+    ntype   <- "GPU"
+    has_gpu <- TRUE
+  }
+  if (identical(st, "node_type") && tolower(first) == "cpu") {
+    ntype <- "CPU"
+    has_gpu <- FALSE
+  }
+
+  # Ensure the metric being tested has a sane container in the synthetic node
+  # before we force a value.  This prevents per-component metrics from being
+  # skipped because the container is missing.
+  def <- cops_rule_metric_def(rule$metric)
 
   node <- list(
     node = hostname,
@@ -739,10 +779,17 @@ cops_rule_set_metric <- function(node, metric, value) {
   def <- cops_rule_metric_def(metric)
   if (is.null(def) || is.null(def$path)) return(node)
 
+  path <- def$path
+  n <- length(path)
+  # Ensure parent containers exist so the final value can be assigned.
+  for (i in seq_len(n - 1)) {
+    if (is.null(node[[path[i]]])) node[[path[i]]] <- list()
+  }
+
   # Build and evaluate an assignment expression so the root node is modified
   # in place: node[[p1]][[p2]]...[[pN]] <- as.character(value)
   expr <- quote(node)
-  for (p in def$path) {
+  for (p in path) {
     expr <- substitute(e[[p]], list(e = expr, p = p))
   }
   val <- as.character(value)
@@ -793,6 +840,24 @@ cops_rule_trigger <- function(rule_id, con = NULL) {
     ))
   }
 
+  # Check that the rule resolves to at least one valid recipient before
+  # creating a synthetic event, otherwise the trigger will silently do nothing.
+  recipients <- cops_rule_recipients(rule)
+  if (length(recipients) == 0 || all(!nzchar(recipients))) {
+    return(list(
+      rule_id = rule_id,
+      event_id = NA_character_,
+      msg_id = NA_character_,
+      recipient = NA_character_,
+      subject = NA_character_,
+      body = NA_character_,
+      status = "NO_RECIPIENTS",
+      transport = NA_character_,
+      error = paste0("Rule recipient group '", cops_or_dash(rule$recipient_group, ""),
+                     "' has no valid recipients. Add an address to the group or choose another group.")
+    ))
+  }
+
   node <- cops_rule_synthetic_node(rule)
   data <- list(
     nodes = list(trigger_node = node),
@@ -805,26 +870,62 @@ cops_rule_trigger <- function(rule_id, con = NULL) {
   # Process the outbox immediately so the admin sees the result.
   cops_notify_process_outbox(con = con)
 
+  # Look for the event and outbox record created by this trigger.  The
+  # synthetic hostname is either the first scope value or "test-node".
+  synthetic_hostname <- node$hostname
+  ev <- DBI::dbGetQuery(con,
+    "SELECT event_id, status, current_value, summary
+     FROM notification_rule_events
+     WHERE rule_id = ? AND hostname = ? AND test_mode = 0
+     ORDER BY triggered_at DESC LIMIT 1",
+    params = list(rule$rule_id, synthetic_hostname))
+
   # Find the queued alert message for this rule.
   msg <- DBI::dbGetQuery(con,
     "SELECT message_id, event_id, recipient, subject, body_text, status, error_summary, transport
      FROM outbox WHERE template = 'rule_alert' AND event_id LIKE 'EVR%' ORDER BY created_at DESC LIMIT 1")
 
-  cops_auth_audit_log("RULE_TRIGGERED", actor = "admin", target_user = paste(rule$recipient_group, collapse = ","),
+  cops_auth_audit_log("RULE_TRIGGERED", actor = "admin", target_user = paste(recipients, collapse = ","),
                      reason = rule$rule_id,
-                     result = if (nrow(msg) > 0) msg$status[1] else "none")
+                     result = if (nrow(msg) > 0) msg$status[1] else if (nrow(ev) > 0) "event_created" else "condition_not_met")
 
-  list(
-    rule_id = rule_id,
-    event_id = if (nrow(msg) > 0) msg$event_id[1] else NA_character_,
-    msg_id = if (nrow(msg) > 0) msg$message_id[1] else NA_character_,
-    recipient = if (nrow(msg) > 0) msg$recipient[1] else NA_character_,
-    subject = if (nrow(msg) > 0) msg$subject[1] else NA_character_,
-    body = if (nrow(msg) > 0) msg$body_text[1] else NA_character_,
-    status = if (nrow(msg) > 0) msg$status[1] else "NO_MESSAGE",
-    transport = if (nrow(msg) > 0) msg$transport[1] else NA_character_,
-    error = if (nrow(msg) > 0) msg$error_summary[1] else NA_character_
-  )
+  if (nrow(msg) > 0) {
+    list(
+      rule_id = rule_id,
+      event_id = msg$event_id[1],
+      msg_id = msg$message_id[1],
+      recipient = msg$recipient[1],
+      subject = msg$subject[1],
+      body = msg$body_text[1],
+      status = msg$status[1],
+      transport = msg$transport[1],
+      error = msg$error_summary[1]
+    )
+  } else if (nrow(ev) > 0) {
+    list(
+      rule_id = rule_id,
+      event_id = ev$event_id[1],
+      msg_id = NA_character_,
+      recipient = paste(recipients, collapse = ", "),
+      subject = NA_character_,
+      body = NA_character_,
+      status = "NO_MESSAGE",
+      transport = NA_character_,
+      error = "Rule condition was met and an event was created, but no outbox message was queued. Check that the recipient group has valid, non-empty addresses and that the notification pipeline is enabled."
+    )
+  } else {
+    list(
+      rule_id = rule_id,
+      event_id = NA_character_,
+      msg_id = NA_character_,
+      recipient = paste(recipients, collapse = ", "),
+      subject = NA_character_,
+      body = NA_character_,
+      status = "CONDITION_NOT_MET",
+      transport = NA_character_,
+      error = "The synthetic node did not satisfy the rule condition. This usually means the rule scope or threshold does not match a generated trigger value."
+    )
+  }
 }
 
 cops_rule_test <- function(rule_id, con = NULL, test_recipient = cops_site()$admin_email) {
@@ -927,24 +1028,32 @@ cops_rule_default <- function(name = "New Rule", metric = "cpu_temp_max_c") {
     severity = "CRITICAL",
     notification_type = "ALERT",
     recipient_group = "hardware",
-    # Use plain 'C'/'W'/'%' units to avoid Postfix SMTPUTF8 bounce on
-    # older relays that do not advertise SMTPUTF8.
-    subject_template = "[COPS][{{severity}}] {{hostname}} — {{metric}} {{current_value}}",
+    # Use plain ASCII text only (hyphen instead of em-dash, no degree sign)
+    # to avoid Postfix SMTPUTF8 bounce on relays that do not advertise SMTPUTF8.
+    subject_template = "[COPS][{{severity}}] {{hostname}} - {{metric}} {{current_value}} {{unit}}",
     body_template = paste0(
       "COPS detected a condition on {{hostname}}.\n\n",
-      "Metric: {{metric}}\n",
-      "Current value: {{current_value}} {{unit}}\n",
+      "Rule:      {{rule_name}}\n",
+      "Severity:  {{severity}}\n",
+      "Metric:    {{metric}}\n",
+      "Value:     {{current_value}} {{unit}}\n",
       "Threshold: {{threshold}} {{unit}}\n",
-      "Cluster: {{cluster}}\n",
-      "Rack: {{rack}}\n",
-      "Detected: {{timestamp}}\n",
-      "Rule: {{rule_name}}\n"),
+      "Cluster:   {{cluster}}\n",
+      "Rack:      {{rack}}\n",
+      "Detected:  {{timestamp}}\n"),
 
     recovery_enabled = FALSE,
     recovery_operator = "<=",
     recovery_threshold = "",
-    recovery_subject_template = "",
-    recovery_body_template = "",
+    recovery_subject_template = "[COPS][RECOVERED] {{hostname}} - {{rule_name}}",
+    recovery_body_template = paste0(
+      "The condition that triggered rule '{{rule_name}}' has recovered on {{hostname}}.\n\n",
+      "Metric:    {{metric}}\n",
+      "Value:     {{current_value}} {{unit}}\n",
+      "Threshold: {{threshold}} {{unit}}\n",
+      "Cluster:   {{cluster}}\n",
+      "Rack:      {{rack}}\n",
+      "Recovered: {{timestamp}}\n"),
     cooldown_seconds = 0,
     repeat_interval = 0,
     schedule = "",

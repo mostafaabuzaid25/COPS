@@ -1,7 +1,8 @@
 enabled: yes
+test_recipient: mxa1026@case.edu
 branding:
   from_name: COPS Cluster Operations
-  from_address: cops@example.edu
+  from_address: cops@case.edu
 mail:
   discovery_enabled: yes
   prefer_local_sendmail: yes
@@ -69,27 +70,27 @@ groups:
   administrators:
     enabled: yes
     recipients:
-    - admin@example.edu
+    - mxa1026@case.edu
   operators:
     enabled: yes
     recipients:
-    - admin@example.edu
+    - mxa1026@case.edu
   hardware:
     enabled: yes
     recipients:
-    - admin@example.edu
+    - mxa1026@case.edu
   slurm:
     enabled: yes
     recipients:
-    - admin@example.edu
+    - mxa1026@case.edu
   security:
     enabled: yes
     recipients:
-    - admin@example.edu
+    - mxa1026@case.edu
   weekly_reports:
     enabled: yes
     recipients:
-    - admin@example.edu
+    - mxa1026@case.edu
 delivery:
   max_retries: 3
   retry_minutes:

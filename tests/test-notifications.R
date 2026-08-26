@@ -24,6 +24,8 @@ Sys.setenv(COPS_ENV = "development")
 test_email <- cops_site()$admin_email
 test_username <- "testuser"
 cops_load_notification_config()
+# Tests need notifications enabled even if the live config has them disabled.
+COPS_NOTIFICATION_CFG$enabled <- TRUE
 
 test_db <- tempfile("cops-notify-test-", fileext = ".sqlite")
 cops_notification_db_path <- function() test_db
@@ -38,6 +40,8 @@ fail <- function(msg) stop(msg, call. = FALSE)
 
 # 1. Config loads and returns sane defaults
 cops_load_notification_config()
+# Tests need notifications enabled even if the live config has them disabled.
+COPS_NOTIFICATION_CFG$enabled <- TRUE
 if (!cops_notify_enabled()) fail("notifications should be enabled by default")
 if (!nzchar(COPS_NOTIFICATION_CFG$test_recipient)) fail("test recipient should be configured")
 

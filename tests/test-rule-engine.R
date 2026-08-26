@@ -4,6 +4,8 @@ source("R/utils.R")
 source("R/site.R")
 source("R/notification_config.R")
 cfg <- cops_load_notification_config()
+# Tests need notifications enabled even if the live config has them disabled.
+COPS_NOTIFICATION_CFG$enabled <- TRUE
 source("R/notification_store.R")
 source("R/notification_delivery.R")
 source("R/mail_discovery.R")
