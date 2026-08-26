@@ -2,6 +2,7 @@
 # bin/cops-notify — operational notification CLI
 
 suppressPackageStartupMessages({
+  source("R/site.R")
   source("R/api_client.R")
   source("R/auth.R")
   source("R/auth_email.R")

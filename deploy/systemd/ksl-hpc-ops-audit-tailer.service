@@ -5,8 +5,9 @@ After=network.target
 
 [Service]
 Type=simple
-ExecStartPre=/bin/mkdir -p /var/log/ksl-hpc-ops
-ExecStartPre=/bin/touch /var/log/ksl-hpc-ops/audit.log
+# Override COPS_AUDIT_LOG in /etc/cops/cops.env.
+EnvironmentFile=-/etc/cops/cops.env
+ExecStartPre=/bin/sh -c 'mkdir -p "$(dirname "${COPS_AUDIT_LOG:-/var/log/ksl-hpc-ops/audit.log}")" && touch "${COPS_AUDIT_LOG:-/var/log/ksl-hpc-ops/audit.log}"'
 ExecStart=/opt/ksl-hpc-ops/bin/ksl-audit-tailer
 ExecStopPost=/bin/bash -c 'logger -t ksl-audit "audit tailer stopped"'
 SyslogIdentifier=ksl-audit

@@ -4,6 +4,7 @@
 
 suppressPackageStartupMessages(library(shiny))
 
+source("R/site.R")
 source("R/notification_config.R")
 source("R/notification_cron.R")
 

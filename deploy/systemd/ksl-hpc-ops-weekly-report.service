@@ -7,7 +7,6 @@ Wants=network-online.target
 Type=oneshot
 User=root
 WorkingDirectory=/opt/ksl-hpc-ops
-Environment=KSL_CLUSTERS_CONFIG=/etc/ksl-hpc/clusters/clusters.json
-Environment=KSL_RACKS=/opt/ksl-hpc-ops/config/racks.csv
-Environment=KSL_BMC_CREDS=/etc/ksl-hpc/bmc_creds.json
+# Override paths in /etc/cops/cops.env.
+EnvironmentFile=-/etc/cops/cops.env
 ExecStart=/opt/ksl-hpc-ops/bin/cops-weekly-report --send

@@ -5,6 +5,9 @@
 mgmt: "hpcmgmt1"
 fnd: "cops.case.edu"
 fnd_port: 3838
+shiny_port: 3838
+websockify_port: 6080
+tunnel_port: 3837
 ssh_user: "root"
 admin_email: "mxa1026@case.edu"
 from_name: "COPS Cluster Operations"
@@ -17,6 +20,8 @@ racks_file: "/opt/ksl-hpc-ops/config/racks.csv"
 bmc_map_file: "/opt/ksl-hpc-ops/config/bmc_map.txt"
 master_key: "/etc/cops-auth/master.key"
 auth_db: "/var/lib/cops-auth/auth.sqlite"
+auth_legacy_password_file: "/etc/ksl-hpc/auth.json"
+audit_log: "/var/log/ksl-hpc-ops/audit.log"
 sel_archive_dir: "/var/lib/cops/sel-archive"
 app_dir: "/opt/ksl-hpc-ops"
 cache_dir: "/var/cache/ksl-hpc-ops"
