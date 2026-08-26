@@ -152,12 +152,12 @@ cops_main_app_ui <- function() {
 
     uiOutput("global_alerts"),
     uiOutput("loading_overlay"),
+    uiOutput("global_cluster_indicator"),
 
     tabsetPanel(id = "main_nav", type = "tabs",
 
     # Racks is the default operational view (rule 52).
     tabPanel("Racks",
-      uiOutput("global_cluster_indicator"),
       div(class = "cops-ds-toolbar",
         div(class = "cops-ds-toolbar-group",
           actionButton("rack_prev", label = NULL, icon = icon("chevron-left"),
@@ -205,7 +205,7 @@ cops_main_app_ui <- function() {
 
     tabPanel("Jobs",
       div(style = "padding: 12px 14px;",
-        uiOutput("global_cluster_indicator"),
+
         uiOutput("jobs_summary"),
         DT::DTOutput("jobs_table")
       )
@@ -213,7 +213,7 @@ cops_main_app_ui <- function() {
 
     tabPanel("Hardware Issues",
       div(style = "padding: 12px 14px;",
-        uiOutput("global_cluster_indicator"),
+
         uiOutput("issues_view"))
     ),
 
@@ -3081,40 +3081,10 @@ server <- function(input, output, session) {
     paste(exported, collapse = "\n")
   })
 
+  # Config page shell is rendered once.  Dynamic subsections are separate
+  # uiOutputs with their own reactive dependencies so the active tab, open
+  # modals, and form state survive cluster/IPMI changes.
   output$config_view <- renderUI({
-    config_reload()
-    cfg <- cops_load_clusters()
-
-    # Configured cluster / hardware group rows
-    cluster_rows <- lapply(cfg$clusters, function(cl) {
-      cl_color <- if (!is.null(cl$color) && is.character(cl$color) && length(cl$color) > 0 && nzchar(cl$color[1])) cl$color[1] else "#4A5160"
-      kind <- tolower(cl$kind %||% "slurm")
-      type_label <- if (kind == "none") "Bare Metal" else "Slurm"
-      head_label <- if (kind == "none") "—" else cl$head_node %||% "—"
-      tags$tr(
-        tags$td(span(class = "cops-cluster-name", cl$public_name)),
-        tags$td(class = "cops-muted", cl$name),
-        tags$td(type_label),
-        tags$td(head_label),
-        tags$td(span(class = "cops-color-swatch",
-                     style = sprintf("display:inline-block; width:28px; height:18px; background:%s; border:1px solid #555; border-radius:3px; vertical-align:middle; box-shadow: 0 0 4px %s55;", cl_color, cl_color))),
-        tags$td(
-          actionButton(paste0("cfg_edit_", cl$name), "Edit",
-                       class = "btn btn-xs btn-default"),
-          " ",
-          actionButton(paste0("cfg_remove_", cl$name), "Remove",
-                       class = "btn btn-xs btn-danger")
-        )
-      )
-    })
-
-    if (length(cluster_rows) == 0) {
-      cluster_rows <- list(tags$tr(
-        tags$td(colspan = 6, class = "cops-muted",
-                style = "text-align:center; padding:16px;",
-                "No hardware chassis groups configured. Click Add Group to get started.")))
-    }
-
     tagList(
       tabsetPanel(id = "config_tabs", type = "tabs",
         tabPanel("Auth Status", cops_auth_config_ui()),
@@ -3122,37 +3092,10 @@ server <- function(input, output, session) {
         tabPanel("Notifications", cops_notify_config_ui()),
         tabPanel("Cron Jobs", cops_cron_config_ui()),
         tabPanel("Infrastructure", tagList(
-          # --- Step 1: Out-of-Band IPMI ---
-          cops_section("Step 1: Out-of-Band IPMI",
-            div(class = "cops-muted",
-                paste0("ipmitool runs locally on ", cops_site()$mgmt, " (direct BMC subnet access)")),
-            br(),
-            cops_kv("IPMI execution",
-              tagList(strong("local (this host)"),
-                div(class = "cops-muted",
-                  paste0(cops_site()$mgmt, " has direct bare-metal ipmitool access to BMC subnets. "),
-                  "ipmitool runs directly on this host; no jumphost or SSH-to-self."))),
-            cops_kv("Interface", cfg$ipmi$interface),
-            cops_kv("Credentials file", cfg$ipmi$creds_file),
-            cops_kv("Timeout", sprintf("%ss", cfg$ipmi$timeout_s)),
-            cops_kv("Parallel workers", cfg$ipmi$max_workers),
-            cops_kv("BMC map file", cfg$bmc_map_file),
-            br(),
-            actionButton("cfg_edit_ipmi", "Edit IPMI Settings",
-                         class = "btn btn-sm btn-default"),
-            uiOutput("cfg_ipmi_form"),
-            br()
-          ),
-
-          # --- Step 2: Hardware Chassis Groups ---
+          uiOutput("cfg_ipmi_summary"),
+          br(),
           cops_section("Step 2: Hardware Chassis Groups",
-            tags$table(class = "cops-table",
-              tags$thead(tags$tr(
-                tags$th("Display Name"), tags$th("Group Name"),
-                tags$th("Type"), tags$th("Head / Access"),
-                tags$th("Color"), tags$th("Actions"))),
-              tags$tbody(cluster_rows)
-            ),
+            uiOutput("cfg_cluster_table"),
             br(),
             div(class = "cops-toolbar-left",
               actionButton("cfg_add_cluster", "Add Group",
@@ -3184,6 +3127,77 @@ server <- function(input, output, session) {
           )
         )
       )
+    )
+  })
+
+  # Dynamic IPMI summary (updates when config changes but does not rebuild tabs)
+  output$cfg_ipmi_summary <- renderUI({
+    config_reload()
+    cfg <- cops_load_clusters()
+    tagList(
+      cops_section("Step 1: Out-of-Band IPMI",
+        div(class = "cops-muted",
+            paste0("ipmitool runs locally on ", cops_site()$mgmt, " (direct BMC subnet access)")),
+        br(),
+        cops_kv("IPMI execution",
+          tagList(strong("local (this host)"),
+            div(class = "cops-muted",
+              paste0(cops_site()$mgmt, " has direct bare-metal ipmitool access to BMC subnets. "),
+              "ipmitool runs directly on this host; no jumphost or SSH-to-self."))),
+        cops_kv("Interface", cfg$ipmi$interface),
+        cops_kv("Credentials file", cfg$ipmi$creds_file),
+        cops_kv("Timeout", sprintf("%ss", cfg$ipmi$timeout_s)),
+        cops_kv("Parallel workers", cfg$ipmi$max_workers),
+        cops_kv("BMC map file", cfg$bmc_map_file),
+        br(),
+        actionButton("cfg_edit_ipmi", "Edit IPMI Settings",
+                     class = "btn btn-sm btn-default"),
+        uiOutput("cfg_ipmi_form"),
+        br()
+      )
+    )
+  })
+
+  # Dynamic cluster table (updates when cluster list changes)
+  output$cfg_cluster_table <- renderUI({
+    config_reload()
+    cfg <- cops_load_clusters()
+
+    cluster_rows <- lapply(cfg$clusters, function(cl) {
+      cl_color <- if (!is.null(cl$color) && is.character(cl$color) && length(cl$color) > 0 && nzchar(cl$color[1])) cl$color[1] else "#4A5160"
+      kind <- tolower(cl$kind %||% "slurm")
+      type_label <- if (kind == "none") "Bare Metal" else "Slurm"
+      head_label <- if (kind == "none") "—" else cl$head_node %||% "—"
+      tags$tr(
+        tags$td(span(class = "cops-cluster-name", cl$public_name)),
+        tags$td(class = "cops-muted", cl$name),
+        tags$td(type_label),
+        tags$td(head_label),
+        tags$td(span(class = "cops-color-swatch",
+                     style = sprintf("display:inline-block; width:28px; height:18px; background:%s; border:1px solid #555; border-radius:3px; vertical-align:middle; box-shadow: 0 0 4px %s55;", cl_color, cl_color))),
+        tags$td(
+          actionButton(paste0("cfg_edit_", cl$name), "Edit",
+                       class = "btn btn-xs btn-default"),
+          " ",
+          actionButton(paste0("cfg_remove_", cl$name), "Remove",
+                       class = "btn btn-xs btn-danger")
+        )
+      )
+    })
+
+    if (length(cluster_rows) == 0) {
+      cluster_rows <- list(tags$tr(
+        tags$td(colspan = 6, class = "cops-muted",
+                style = "text-align:center; padding:16px;",
+                "No hardware chassis groups configured. Click Add Group to get started.")))
+    }
+
+    tags$table(class = "cops-table",
+      tags$thead(tags$tr(
+        tags$th("Display Name"), tags$th("Group Name"),
+        tags$th("Type"), tags$th("Head / Access"),
+        tags$th("Color"), tags$th("Actions"))),
+      tags$tbody(cluster_rows)
     )
   })
 
@@ -3807,6 +3821,13 @@ server <- function(input, output, session) {
     )
   })
 
+  # Placeholder for optional inline group form; the Add path currently uses a
+  # modal, and the Config shell is now stable so the modal is not dismissed
+  # by background config reloads.
+  output$cfg_cluster_form <- renderUI({
+    NULL
+  })
+
   # --- Config: add/edit cluster ---------------------------------------------
 
   observeEvent(input$cfg_add_cluster, {
@@ -3839,7 +3860,7 @@ server <- function(input, output, session) {
           tags$label("Node naming convention"),
           div(class = "cops-muted", "e.g. comp[ t ][number] or comp[number][ t ]"),
           textInput("cfg_cluster_naming_before", "Text before number",
-                    value = "t", width = "100px"),
+                    value = "", width = "100px"),
           textInput("cfg_cluster_naming_after", "Text after number",
                     value = "", width = "100px")
         ),
@@ -3856,9 +3877,23 @@ server <- function(input, output, session) {
       ),
       footer = tagList(
         modalButton("Cancel"),
-        actionButton("cfg_cluster_save", "Add", class = "btn btn-success")
+        uiOutput("cfg_cluster_save_btn")
       )
     ))
+  })
+
+  output$cfg_cluster_save_btn <- renderUI({
+    public <- trimws(cops_or_dash(input$cfg_cluster_public, ""))
+    kind <- tolower(cops_or_dash(input$cfg_cluster_kind, "slurm"))
+    head <- tolower(trimws(cops_or_dash(input$cfg_cluster_head, "")))
+    color <- toupper(trimws(cops_or_dash(input$cfg_cluster_color_hex, "#2F6E8F")))
+    valid <- nzchar(public) &&
+      (kind != "slurm" || nzchar(head)) &&
+      grepl("^#[0-9A-F]{6}$", color)
+    if (!valid) {
+      return(HTML('<button type="button" class="btn btn-success" disabled title="Fill the required fields to enable">Add</button>'))
+    }
+    actionButton("cfg_cluster_save", "Add", class = "btn btn-success")
   })
 
   observeEvent(input$cfg_cluster_save, {
@@ -3949,43 +3984,61 @@ server <- function(input, output, session) {
   })
 
   # Edit cluster (per-cluster edit buttons)
+  # Observers are tracked in an environment so clusters can be added/removed
+  # without piling up duplicate observers, and each observer captures its
+  # own cluster via a local binding (not the shared for-loop variable).
+  .cfg_edit_observers <- new.env(parent = emptyenv())
   observe({
     config_reload()  # re-register buttons after config changes
     cfg <- cops_load_clusters()
-    for (cl in cfg$clusters) {
-      local({
-        cl_name <- cl$name
-        btn <- paste0("cfg_edit_", cl_name)
-        observeEvent(input[[btn]], {
+    wanted <- vapply(cfg$clusters, function(c) cops_cluster_identity(c$name), "")
+    current <- ls(.cfg_edit_observers, all.names = TRUE)
+
+    # Destroy stale observers for removed clusters
+    for (key in current) {
+      if (!key %in% wanted) {
+        .cfg_edit_observers[[key]]$destroy()
+        rm(list = key, envir = .cfg_edit_observers)
+      }
+    }
+
+    # Create new observers for added clusters
+    lapply(cfg$clusters, function(cl) {
+      key <- cops_cluster_identity(cl$name)
+      if (key %in% ls(.cfg_edit_observers, all.names = TRUE)) return(NULL)
+      cl_local <- cl
+      cl_name <- cl_local$name
+      btn <- paste0("cfg_edit_", cl_name)
+      obs <- observeEvent(input[[btn]], {
           showModal(modalDialog(
-            title = sprintf("Edit Group: %s", cl$public_name),
+            title = sprintf("Edit Group: %s", cl_local$public_name),
             size = "s",
             easyClose = TRUE,
             tagList(
               div(class = "cops-muted",
                   sprintf("Group name: %s", cl_name)),
               textInput("cfg_edit_public", "Display name (front end)",
-                        value = cl$public_name, width = "200px"),
+                        value = cl_local$public_name, width = "200px"),
               selectInput("cfg_edit_kind", "Group type",
                           choices = c("Slurm" = "slurm", "Bare Metal" = "none"),
-                          selected = tolower(cl$kind %||% "slurm"), width = "200px"),
+                          selected = tolower(cl_local$kind %||% "slurm"), width = "200px"),
               conditionalPanel(
                 condition = "input.cfg_edit_kind == 'slurm'",
                 textInput("cfg_edit_head", "Head node hostname",
-                          value = cl$head_node %||% "", width = "200px")
+                          value = cl_local$head_node %||% "", width = "200px")
               ),
               textInput("cfg_edit_ssh_user", "SSH username",
-                        value = if (!is.null(cl$ssh_username)) cl$ssh_username else "",
+                        value = if (!is.null(cl_local$ssh_username)) cl_local$ssh_username else "",
                         width = "200px"),
               div(class = "form-group",
                 tags$label(`for` = "cfg_edit_color", "Cluster color"),
                 div(class = "cops-color-picker",
                   tags$input(id = "cfg_edit_color", type = "color",
-                    value = if (!is.null(cl$color) && is.character(cl$color) && length(cl$color) > 0 && nzchar(cl$color[1])) cl$color[1] else "#2F6E8F",
+                    value = if (!is.null(cl_local$color) && is.character(cl_local$color) && length(cl_local$color) > 0 && nzchar(cl_local$color[1])) cl_local$color[1] else "#2F6E8F",
                     class = "cops-native-color", title = "Choose cluster color",
                     oninput = "$('#cfg_edit_color_hex').val(this.value.toUpperCase()).trigger('change');"),
                   textInput("cfg_edit_color_hex", NULL,
-                    value = if (!is.null(cl$color) && is.character(cl$color) && length(cl$color) > 0 && nzchar(cl$color[1])) toupper(cl$color[1]) else "#2F6E8F",
+                    value = if (!is.null(cl_local$color) && is.character(cl_local$color) && length(cl_local$color) > 0 && nzchar(cl_local$color[1])) toupper(cl_local$color[1]) else "#2F6E8F",
                     width = "120px"),
                   span(class = "cops-muted", "Applied immediately after Save.")
                 )
@@ -3994,23 +4047,38 @@ server <- function(input, output, session) {
                 tags$label("Node naming convention"),
                 div(class = "cops-muted", "e.g. comp[ t ][number] or comp[number][ t ]"),
                 textInput("cfg_edit_naming_before", "Text before number",
-                          value = if (!is.null(cl$naming) && !is.null(cl$naming$before)) cl$naming$before else if (!is.null(cl$naming) && !is.null(cl$naming$insert)) cl$naming$insert else if (!is.null(cl$naming) && identical(cl$naming$mode, "insert_t")) "t" else "",
+                          value = if (!is.null(cl_local$naming) && !is.null(cl_local$naming$before)) cl_local$naming$before else if (!is.null(cl_local$naming) && !is.null(cl_local$naming$insert)) cl_local$naming$insert else if (!is.null(cl_local$naming) && identical(cl_local$naming$mode, "insert_t")) "t" else "",
                           width = "100px"),
                 textInput("cfg_edit_naming_after", "Text after number",
-                          value = if (!is.null(cl$naming) && !is.null(cl$naming$after)) cl$naming$after else "",
+                          value = if (!is.null(cl_local$naming) && !is.null(cl_local$naming$after)) cl_local$naming$after else "",
                           width = "100px")
               ),
             ),
             footer = tagList(
               modalButton("Cancel"),
-              actionButton("cfg_edit_save", "Save", class = "btn btn-success")
+              uiOutput("cfg_edit_save_btn")
             )
           ))
           # Store the original name for the save handler
           session$userData$cfg_editing <- cl_name
-        })
-      })
+      }, ignoreInit = TRUE)
+      .cfg_edit_observers[[key]] <- obs
+      NULL
+    })
+  })
+
+  output$cfg_edit_save_btn <- renderUI({
+    public <- trimws(cops_or_dash(input$cfg_edit_public, ""))
+    kind <- tolower(cops_or_dash(input$cfg_edit_kind, "slurm"))
+    head <- tolower(trimws(cops_or_dash(input$cfg_edit_head, "")))
+    color <- toupper(trimws(cops_or_dash(input$cfg_edit_color_hex, "#2F6E8F")))
+    valid <- nzchar(public) &&
+      (kind != "slurm" || nzchar(head)) &&
+      grepl("^#[0-9A-F]{6}$", color)
+    if (!valid) {
+      return(HTML('<button type="button" class="btn btn-success" disabled title="Fill the required fields to enable">Save</button>'))
     }
+    actionButton("cfg_edit_save", "Save", class = "btn btn-success")
   })
 
   observeEvent(input$cfg_edit_save, {
@@ -4067,14 +4135,25 @@ server <- function(input, output, session) {
   })
 
   # Remove cluster
+  .cfg_remove_observers <- new.env(parent = emptyenv())
   observe({
     config_reload()  # re-register buttons after config changes
     cfg <- cops_load_clusters()
-    for (cl in cfg$clusters) {
-      local({
-        cl_name <- cl$name
-        btn <- paste0("cfg_remove_", cl_name)
-        observeEvent(input[[btn]], {
+    wanted <- vapply(cfg$clusters, function(c) cops_cluster_identity(c$name), "")
+    current <- ls(.cfg_remove_observers, all.names = TRUE)
+    for (key in current) {
+      if (!key %in% wanted) {
+        .cfg_remove_observers[[key]]$destroy()
+        rm(list = key, envir = .cfg_remove_observers)
+      }
+    }
+    lapply(cfg$clusters, function(cl) {
+      key <- cops_cluster_identity(cl$name)
+      if (key %in% ls(.cfg_remove_observers, all.names = TRUE)) return(NULL)
+      cl_local <- cl
+      cl_name <- cl_local$name
+      btn <- paste0("cfg_remove_", cl_name)
+      obs <- observeEvent(input[[btn]], {
           showModal(modalDialog(
             title = sprintf("Remove cluster '%s'?", cl_name),
             div(class = "cops-commission-error",
@@ -4088,9 +4167,10 @@ server <- function(input, output, session) {
             easyClose = TRUE
           ))
           session$userData$cfg_removing <- cl_name
-        })
-      })
-    }
+      }, ignoreInit = TRUE)
+      .cfg_remove_observers[[key]] <- obs
+      NULL
+    })
   })
 
   observeEvent(input$cfg_remove_confirm, {

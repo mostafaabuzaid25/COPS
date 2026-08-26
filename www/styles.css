@@ -527,13 +527,13 @@ body {
 .cops-meter-scale { color: var(--cops-text-mute); font-size: 9px; text-transform: uppercase; }
 .cops-meter-track {
   height: 8px; overflow: hidden; border-radius: 5px;
-  background: #242c39; border: 1px solid #343e4d;
+  background: var(--cops-bg-2); border: 1px solid var(--cops-border-2);
 }
 .cops-meter-fill { height: 100%; min-width: 2px; border-radius: 4px; transition: width .25s ease; }
-.cops-meter-good { background: linear-gradient(90deg, #31844b, #55bd70); }
-.cops-meter-warn { background: linear-gradient(90deg, #b78021, #e7b84b); }
-.cops-meter-bad { background: linear-gradient(90deg, #b74444, #ed6b6b); }
-.cops-meter-activity { background: linear-gradient(90deg, #1779aa, #45b9ea); }
+.cops-meter-good { background: var(--cops-good); }
+.cops-meter-warn { background: var(--cops-warn); }
+.cops-meter-bad { background: var(--cops-bad); }
+.cops-meter-activity { background: var(--cops-accent); }
 
 /* --- GPU metric cards and progress bars ----------------------------------- */
 .cops-gpu-card-grid {
@@ -609,8 +609,8 @@ body {
   position: relative;
   height: 20px;
   border-radius: 4px;
-  background: #242c39;
-  border: 1px solid #343e4d;
+  background: var(--cops-bg-2);
+  border: 1px solid var(--cops-border-2);
   overflow: hidden;
   width: 100%;
   box-sizing: border-box;
@@ -842,7 +842,7 @@ body {
 }
 .cops-cpu-die-bar {
   position: relative; height: 14px; border-radius: 3px;
-  background: #242c39; border: 1px solid #343e4d; overflow: hidden;
+  background: var(--cops-bg-2); border: 1px solid var(--cops-border-2); overflow: hidden;
   display: flex; align-items: center;
 }
 .cops-cpu-die-bar-fill {

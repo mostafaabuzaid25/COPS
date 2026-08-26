@@ -309,10 +309,11 @@ cops_network_infographic_ui <- function(model) {
 
   # Controls
   controls <- div(class = "cops-net-controls",
-    tags$button(class = "btn btn-sm btn-default", onclick = "kslNetZoom(1.1);", "+", title = "Zoom in"),
-    tags$button(class = "btn btn-sm btn-default", onclick = "kslNetZoom(0.9);", "-", title = "Zoom out"),
-    tags$button(class = "btn btn-sm btn-default", onclick = "kslNetReset();", "Fit", title = "Reset zoom"),
-    tags$button(class = "btn btn-sm btn-default", onclick = "kslNetExpandAll();", "Expand", title = "Not yet implemented")
+    tags$button(class = "btn btn-sm btn-default", onclick = "copsNetZoom(1.1);", "+", title = "Zoom in"),
+    tags$button(class = "btn btn-sm btn-default", onclick = "copsNetZoom(0.9);", "-", title = "Zoom out"),
+    tags$button(class = "btn btn-sm btn-default", onclick = "copsNetReset();", "Fit", title = "Reset zoom"),
+    tags$button(class = "btn btn-sm btn-default", onclick = "copsNetExpandAll();",
+                "Expand", title = "Expand is not yet implemented", disabled = "disabled")
   )
 
   svg <- tags$div(class = "cops-net-topology-wrap", id = "cops-net-topo-wrap",
@@ -334,7 +335,7 @@ cops_network_infographic_ui <- function(model) {
   )
 
   js <- tags$script(HTML("
-    function kslNetZoom(factor) {
+    function copsNetZoom(factor) {
       var wrap = document.getElementById('cops-net-topo-wrap');
       var svg = document.getElementById('cops-net-topo-svg');
       if (!wrap || !svg) return;
@@ -346,17 +347,17 @@ cops_network_infographic_ui <- function(model) {
       // expand container so the scaled SVG is scrollable
       wrap.parentElement.style.minWidth = (svg.clientWidth * current) + 'px';
     }
-    function kslNetReset() {
+    function copsNetReset() {
       var wrap = document.getElementById('cops-net-topo-wrap');
       if (!wrap) return;
       wrap.dataset.scale = '1';
       wrap.style.transform = 'scale(1)';
       wrap.parentElement.style.minWidth = '';
     }
-    function kslNetExpandAll() { }
+    function copsNetExpandAll() { }
     // Reset zoom when tab becomes visible to avoid stale transforms
     $(document).on('shiny:value', function(event) {
-      if (event && event.name === 'network_infographic') kslNetReset();
+      if (event && event.name === 'network_infographic') copsNetReset();
     });
   "))
 
