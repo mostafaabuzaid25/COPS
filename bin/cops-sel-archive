@@ -3,7 +3,7 @@
 # cops-sel-archive — archive IPMI SEL records before an SEL clear.
 #
 # Reads the current COPS snapshot and writes each node's SEL raw text and
-# parsed JSON to /var/lib/cops/sel-archive/<hostname>/<timestamp>/
+# parsed JSON to <archive_dir>/<hostname>/<timestamp>/
 # (or to a timestamped sub-directory under the path given by --dest).
 #
 # Returns 0 on success and prints a summary. Returns 1 if any node failed
@@ -79,9 +79,15 @@ def archive_node(hostname, sel, dest_dir, ts):
 
 def main():
     parser = argparse.ArgumentParser(description="Archive SEL records before clear")
-    parser.add_argument("--snapshot", default="/etc/ksl-hpc-ops/collection/merged/all.json",
+    parser.add_argument("--snapshot",
+                        default=os.environ.get("COPS_COLLECTION_FILE",
+                                               os.environ.get("KSL_COLLECTION_FILE",
+                                                              "/etc/ksl-hpc-ops/collection/merged/all.json")),
                         help="Path to COPS snapshot")
-    parser.add_argument("--dest", default="/var/lib/cops/sel-archive",
+    parser.add_argument("--dest",
+                        default=os.environ.get("COPS_SEL_ARCHIVE_DIR",
+                                               os.environ.get("KSL_SEL_ARCHIVE_DIR",
+                                                              "/var/lib/cops/sel-archive")),
                         help="Archive root directory")
     parser.add_argument("--ts", default=None,
                         help="Timestamp sub-directory (default: UTC ISO 8601)")

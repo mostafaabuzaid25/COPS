@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """COPS — Cluster Operations Platform & Services collector.
 
-Runs from kslpower, dispatches SSH commands to hpcmgmt1 (IPMI) and to
-cluster login nodes (SLURM), then writes normalized JSON into the
-shared /etc/ksl-hpc tree.
+Runs from the frontend, dispatches SSH commands to the management node (IPMI)
+and to cluster login nodes (SLURM), then writes normalized JSON into the
+shared COPS data tree.
 """
 
 import argparse
@@ -15,14 +15,14 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
-KSL_DIR = Path("/etc/ksl-hpc")
+KSL_DIR = Path(os.environ.get("COPS_DATA_DIR", os.environ.get("KSL_DIR", "/etc/ksl-hpc")))
 NODES_DIR = KSL_DIR / "nodes"
 CLUSTERS_DIR = KSL_DIR / "clusters"
 SLURM_DIR = KSL_DIR / "slurm"
 AGENTS_DIR = Path.home() / ".agent" / "ksl-hpc"
 
-OOB_HOST = os.environ.get("KSL_OOB_HOST", "hpcmgmt1")
-SLURM_USER = os.environ.get("KSL_SLURM_USER", "mxa1026@pioneer.case.edu")
+OOB_HOST = os.environ.get("COPS_MGMT", os.environ.get("KSL_OOB_HOST", "hpcmgmt1"))
+SLURM_USER = os.environ.get("COPS_SLURM_USER", os.environ.get("KSL_SLURM_USER", "mxa1026@pioneer.case.edu"))
 SSH_TIMEOUT = int(os.environ.get("KSL_SSH_TIMEOUT", "30"))
 
 

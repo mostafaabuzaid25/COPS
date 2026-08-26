@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# cops-gitlab-preflight — preflight checks for GitLab CE on cops.
+# COPS GitLab preflight — preflight checks for GitLab CE on the COPS frontend.
 #
 # This script is read-only. It never installs or reconfigures anything.
 # Run it before attempting a GitLab installation to ensure COPS ports are
@@ -8,9 +8,12 @@
 
 set -uo pipefail
 
-HOST="${KSLP_HOST:-root@cops.case.edu}"
-KEY="${KSLP_KEY:-/root/.ssh/id_ed25519}"
-COPS_PORTS=(3838 6080)
+HOST="${COPS_FND:-cops.case.edu}"
+HOST="root@${HOST#root@}"
+KEY="${COPS_TUNNEL_KEY:-/root/.ssh/id_ed25519}"
+SHINY_PORT="${COPS_SHINY_PORT:-3838}"
+WEBSOCKIFY_PORT="${COPS_WEBSOCKIFY_PORT:-6080}"
+COPS_PORTS=("$SHINY_PORT" "$WEBSOCKIFY_PORT")
 GITLAB_PORTS=(80 443 8020 2222 5050)
 
 PASS=0
@@ -30,18 +33,18 @@ echo "=== COPS GitLab preflight ==="
 echo "Target: $HOST"
 echo ""
 
-# Can we SSH to cops?
+# Can we SSH to COPS frontend?
 if ssh -i "$KEY" -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new "$HOST" 'hostname' >/dev/null 2>&1; then
-  check PASS "SSH to cops is reachable"
+  check PASS "SSH to COPS frontend is reachable"
 else
-  check FAIL "SSH to cops is not reachable"
+  check FAIL "SSH to COPS frontend is not reachable"
   echo "Aborting further checks."
   exit 1
 fi
 
 # OS
 OS=$(ssh -i "$KEY" -o BatchMode=yes -o ConnectTimeout=10 "$HOST" 'cat /etc/os-release | grep -E "^(PRETTY_NAME|VERSION_ID)"')
-check PASS "cops OS: $(echo "$OS" | head -1)"
+check PASS "$HOST OS: $(echo "$OS" | head -1)"
 
 # Memory
 MEM=$(ssh -i "$KEY" -o BatchMode=yes -o ConnectTimeout=10 "$HOST" 'free -m | awk "/^Mem:/ {print \$7}"')
@@ -70,7 +73,7 @@ for p in "${COPS_PORTS[@]}"; do
   fi
 done
 if $COPS_OK; then
-  check PASS "COPS ports 3838 and 6080 are present on cops"
+  check PASS "COPS ports $SHINY_PORT and $WEBSOCKIFY_PORT are present on $HOST"
 fi
 
 # GitLab candidate ports
@@ -84,9 +87,9 @@ done
 
 # Internet
 if ssh -i "$KEY" -o BatchMode=yes -o ConnectTimeout=10 "$HOST" 'curl -sI https://packages.gitlab.com/install/repository/ubuntu 2>/dev/null | head -1 | grep -q "HTTP"'; then
-  check PASS "cops can reach GitLab package repository"
+  check PASS "$HOST can reach GitLab package repository"
 else
-  check FAIL "cops cannot reach GitLab package repository"
+  check FAIL "$HOST cannot reach GitLab package repository"
 fi
 
 echo ""
