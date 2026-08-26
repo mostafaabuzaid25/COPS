@@ -365,8 +365,13 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
     }
   )
 
-  # --- Update rule evaluation when snapshot changes ---
+  # --- Rule evaluation throttling ---
+  # The rule engine used to run on every snapshot update, which could create
+  # hundreds of alert/recovery emails per minute when a rule matched many
+  # nodes.  Run it at most once per minute per session instead.
+  rule_eval_timer <- reactiveTimer(60000, session)
   observe({
+    rule_eval_timer()
     data <- view_data()
     if (is.null(data) || !cops_notify_enabled()) return()
     con <- cops_notify_db()

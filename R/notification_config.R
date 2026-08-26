@@ -140,26 +140,28 @@ cops_load_notification_config <- function() {
     })
   }
 
-  # Site/deployment values override config/notifications.yml defaults.
+  # Site/deployment values are used as fallback defaults only when the config
+  # file does not already provide a value.  This preserves user edits made in
+  # the Notifications UI across restarts.
   if (exists("cops_site")) {
     site <- cops_site()
     if (!is.null(site$admin_email) && nzchar(as.character(site$admin_email[1]))) {
-      site_cfg <- list(
-        test_recipient = site$admin_email,
-        branding = list(
-          from_name = site$from_name,
-          from_address = site$from_address
-        ),
-        groups = list(
-          administrators = list(recipients = as.list(site$admin_email)),
-          operators      = list(recipients = as.list(site$admin_email)),
-          hardware       = list(recipients = as.list(site$admin_email)),
-          slurm          = list(recipients = as.list(site$admin_email)),
-          security       = list(recipients = as.list(site$admin_email)),
-          weekly_reports = list(recipients = as.list(site$admin_email))
-        )
-      )
-      defaults <- cops_merge_config(defaults, site_cfg)
+      if (is.null(defaults$test_recipient) || !nzchar(as.character(defaults$test_recipient)[1])) {
+        defaults$test_recipient <- as.character(site$admin_email)[1]
+      }
+      for (g in c("administrators", "operators", "hardware", "slurm", "security", "weekly_reports")) {
+        existing <- defaults$groups[[g]]$recipients
+        if (is.null(existing) || length(existing) == 0 ||
+            all(!nzchar(as.character(unlist(existing))))) {
+          defaults$groups[[g]]$recipients <- as.list(site$admin_email)
+        }
+      }
+      if (is.null(defaults$branding$from_name) || !nzchar(as.character(defaults$branding$from_name)[1])) {
+        defaults$branding$from_name <- site$from_name
+      }
+      if (is.null(defaults$branding$from_address) || !nzchar(as.character(defaults$branding$from_address)[1])) {
+        defaults$branding$from_address <- site$from_address
+      }
     }
   }
 
