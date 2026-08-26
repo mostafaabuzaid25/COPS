@@ -126,3 +126,73 @@ cops_cache_refresh_now <- function(mode = "fast") {
             wait = FALSE)
   }
 }
+
+# =============================================================================
+# Safe in-memory cache for read-only app metadata
+# =============================================================================
+#
+# Use this only for expensive, read-only lookups whose source rarely changes
+# (config files, permission maps, metric registries).  The cache is keyed on
+# both the logical key and a file mtime / version token so stale data is never
+# returned.  Any writer MUST call cops_app_cache_invalidate() to clear the
+# relevant key immediately after mutation.
+#
+# Data that must NOT be cached here:
+#   - session tokens, user session state, current node state
+#   - live sensor values, triggered events, notification outbox
+#   - authorization decisions that can change between requests
+
+COPS_APP_CACHE <- new.env(parent = emptyenv())
+
+#' Safe app cache read.
+#'
+#' @param key      Logical cache key.
+#' @param version  Version token (e.g. file mtime or hash). If NULL, current
+#'   version is read from COPS_APP_CACHE[[key]]$version.
+#' @return Cached value or NULL if missing / version mismatch.
+cops_app_cache_get <- function(key, version = NULL) {
+  if (!exists(key, envir = COPS_APP_CACHE)) return(NULL)
+  entry <- COPS_APP_CACHE[[key]]
+  if (!is.null(version) && !identical(entry$version, version)) return(NULL)
+  if (is.null(version) && !is.null(entry$version)) return(NULL)
+  entry$value
+}
+
+#' Safe app cache write.
+#'
+#' @param key      Logical cache key.
+#' @param value    Value to cache.
+#' @param version  Version token; the cache entry is only valid for callers
+#'   that pass the same version, or for callers that do not specify one.
+#'   A NULL version means "use current entry version".
+cops_app_cache_set <- function(key, value, version = NULL) {
+  COPS_APP_CACHE[[key]] <- list(value = value, version = version, time = Sys.time())
+  invisible(value)
+}
+
+#' Invalidate one or all app cache entries.
+#'
+#' @param key  Logical key. If missing or NULL, the entire cache is cleared.
+cops_app_cache_invalidate <- function(key = NULL) {
+  if (is.null(key)) {
+    rm(list = ls(COPS_APP_CACHE, all.names = TRUE), envir = COPS_APP_CACHE)
+  } else if (exists(key, envir = COPS_APP_CACHE)) {
+    rm(list = key, envir = COPS_APP_CACHE)
+  }
+  invisible(NULL)
+}
+
+#' Cache a static file-backed value.
+#'
+#' @param key      Logical key.
+#' @param path     File path to use for mtime-based invalidation.
+#' @param reader   Function to call when cache miss.
+cops_app_cache_file <- function(key, path, reader) {
+  mtime <- if (file.exists(path)) as.numeric(file.info(path)["mtime"]) else NULL
+  value <- cops_app_cache_get(key, mtime)
+  if (is.null(value)) {
+    value <- reader(path)
+    cops_app_cache_set(key, value, mtime)
+  }
+  value
+}

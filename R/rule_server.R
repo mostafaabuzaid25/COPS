@@ -6,6 +6,13 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
   rule_testing <- reactiveVal(NULL)
   rule_test_result <- reactiveVal(NULL)
   selected_rule_id <- reactiveVal(NULL)
+  rule_name_user_edited <- reactiveVal(FALSE)
+
+  # --- Helper: show a modal, first removing any existing modal. ---
+  show_rule_modal <- function(modal) {
+    removeModal(session = session)
+    showModal(modal, session = session)
+  }
 
   # --- Rule table with statuses ---
   output$rule_table <- DT::renderDT({
@@ -36,15 +43,9 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
 
     for (i in seq_len(nrow(rules))) {
       id <- rules$rule_id[i]
-      state <- cops_rule_get_state(id, "_any", con)  # no aggregate state yet, so show latest
-      # Aggregate open/recovered events for this rule.
-      events <- DBI::dbGetQuery(con,
-        "SELECT status, current_value FROM notification_rule_events WHERE rule_id = ? AND test_mode = 0 ORDER BY triggered_at DESC LIMIT 10",
-        params = list(id))
-      out <- DBI::dbGetQuery(con,
-        "SELECT status FROM outbox WHERE template = 'rule_alert' AND event_id LIKE 'EVR%' ORDER BY created_at DESC LIMIT 1")
-      df$ConditionStatus[i] <- cops_rule_condition_status(NULL, events)
-      df$EmailStatus[i] <- cops_rule_email_status(out)
+      status <- cops_rule_status(id, con)
+      df$ConditionStatus[i] <- status$cond_status
+      df$EmailStatus[i] <- status$email_status
     }
 
     DT::datatable(df, rownames = FALSE, selection = "single", escape = FALSE,
@@ -69,21 +70,54 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
                   rownames = FALSE, options = list(dom = "tip", pageLength = 15, scrollX = TRUE))
   })
 
-  # --- Modal containers ---
-  output$rule_editor_modal_container <- renderUI({
-    if (is.null(rule_editing())) return(NULL)
-    cops_rule_editor_modal()
+  # --- Rule editor modal title ---
+  output$rule_editor_title <- renderUI({
+    r <- rule_editing()
+    if (is.null(r)) return(NULL)
+    if (nzchar(cops_or_dash(r$rule_id, ""))) {
+      h4(paste("Edit Rule:", r$name))
+    } else {
+      h4("Create Rule")
+    }
   })
 
-  output$rule_test_modal_container <- renderUI({
-    if (is.null(rule_testing())) return(NULL)
-    cops_rule_test_modal()
+  # --- Suggested rule name based on condition/scope. ---
+  rule_auto_name <- reactive({
+    r <- rule_editing()
+    if (is.null(r)) return("")
+    metric <- cops_or_dash(input$rule_metric, r$metric)
+    operator <- cops_or_dash(input$rule_operator, r$operator)
+    threshold <- cops_or_dash(input$rule_threshold, r$threshold)
+    threshold2 <- cops_or_dash(input$rule_threshold2, r$threshold2)
+    scope_type <- cops_or_dash(input$rule_scope_type, r$scope_type)
+    scope_value <- cops_or_dash(input$rule_scope_value, r$scope_value)
+    cops_rule_suggested_name(list(
+      metric = metric, operator = operator, threshold = threshold,
+      threshold2 = threshold2, scope_type = scope_type, scope_value = scope_value
+    ))
   })
 
-  output$rule_import_modal_container <- renderUI({
-    if (!isTRUE(input$rule_import)) return(NULL)
-    cops_rule_import_modal()
+  # Apply the suggested name when the condition/scope changes, unless the user
+  # has edited the rule name field.
+  observeEvent(rule_auto_name(), {
+    if (is.null(rule_editing())) return()
+    if (rule_name_user_edited()) return()
+    auto <- rule_auto_name()
+    if (!nzchar(auto)) return()
+    if (!identical(cops_or_dash(input$rule_name, ""), auto)) {
+      updateTextInput(session, "rule_name", value = auto)
+    }
   })
+
+  # Track when the user manually edits the rule name.
+  observeEvent(input$rule_name, {
+    if (is.null(rule_editing())) return()
+    if (rule_name_user_edited()) return()
+    # Compare to the current auto-suggested name without creating a dependency.
+    if (!identical(cops_or_dash(input$rule_name, ""), isolate(rule_auto_name()))) {
+      rule_name_user_edited(TRUE)
+    }
+  }, ignoreInit = TRUE)
 
   # --- Row selection drives detail panel ---
   observeEvent(input$rule_table_rows_selected, {
@@ -102,12 +136,12 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
   output$rule_detail_panel <- renderUI({
     rules_trigger()
     id <- selected_rule_id()
-    if (is.null(id)) return(cops_rule_detail_ui(NULL, NULL, data.frame(), data.frame()))
+    if (is.null(id)) return(cops_rule_detail_ui(NULL, "—", "—", data.frame(), data.frame()))
 
     con <- cops_notify_db()
     on.exit(DBI::dbDisconnect(con), add = TRUE)
     rule <- cops_rule_get(id, con)
-    if (is.null(rule)) return(cops_rule_detail_ui(NULL, NULL, data.frame(), data.frame()))
+    if (is.null(rule)) return(cops_rule_detail_ui(NULL, "—", "—", data.frame(), data.frame()))
 
     events <- DBI::dbGetQuery(con,
       "SELECT event_id, hostname, status, current_value, triggered_at, resolved_at
@@ -115,12 +149,12 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
       params = list(id))
     outbox <- DBI::dbGetQuery(con,
       "SELECT message_id, recipient, subject, status, transport, attempt_count, sent_at, error_summary
-       FROM outbox WHERE template IN ('rule_alert','rule_test') AND event_id IN (
+       FROM outbox WHERE template IN ('rule_alert','rule_test','rule_recovery') AND event_id IN (
          SELECT event_id FROM notification_rule_events WHERE rule_id = ?
        ) ORDER BY created_at DESC LIMIT 5",
       params = list(id))
-    state <- cops_rule_get_state(id, cops_or_dash(events$hostname[1], "_any"), con)
-    cops_rule_detail_ui(rule, state, events, outbox)
+    status <- cops_rule_status(id, con)
+    cops_rule_detail_ui(rule, status$cond_status, status$email_status, events, outbox)
   })
 
   output$rule_test_result <- renderText({
@@ -154,8 +188,11 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
   observeEvent(input$rule_create, {
     con <- cops_notify_db()
     on.exit(DBI::dbDisconnect(con), add = TRUE)
-    rule_editing(cops_rule_default("New Rule"))
-    showModal(cops_rule_editor_modal())
+    r <- cops_rule_default("New Rule")
+    r$name <- cops_rule_suggested_name(r)
+    rule_name_user_edited(FALSE)
+    rule_editing(r)
+    show_rule_modal(cops_rule_editor_modal())
     data <- view_data()
     update_rule_editor_inputs(session, rule_editing(), data)
   })
@@ -168,8 +205,9 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
     on.exit(DBI::dbDisconnect(con), add = TRUE)
     rule <- cops_rule_get(id, con)
     if (!is.null(rule)) {
+      rule_name_user_edited(TRUE)
       rule_editing(rule)
-      showModal(cops_rule_editor_modal())
+      show_rule_modal(cops_rule_editor_modal())
       data <- view_data()
       update_rule_editor_inputs(session, rule, data)
     }
@@ -210,7 +248,7 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
   observeEvent(input$rule_delete, {
     id <- selected_rule_id()
     if (is.null(id)) return()
-    showModal(modalDialog(
+    show_rule_modal(modalDialog(
       title = "Delete Rule",
       p("Delete this rule? Historical events and delivery records will be preserved."),
       footer = tagList(
@@ -244,7 +282,7 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
     })
     rule_test_result(res)
     rule_testing(id)
-    showModal(cops_rule_test_modal())
+    show_rule_modal(cops_rule_test_modal())
     rules_trigger(rules_trigger() + 1)
   })
 
@@ -267,7 +305,12 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
       return()
     }
 
-    recipients <- cops_rule_recipients(rule)
+    recipients_check <- cops_rule_recipients(rule, validate = TRUE)
+    recipients <- recipients_check$recipients
+    if (length(recipients_check$invalid) > 0) {
+      showNotification(paste0("Invalid recipient address(es): ", paste(recipients_check$invalid, collapse = ", ")),
+                       type = "warning", duration = 7)
+    }
     if (length(recipients) == 0 || all(!nzchar(recipients))) {
       showNotification("No valid recipients configured for this group. Delivery will fail.", type = "warning", duration = 5)
     }
@@ -281,13 +324,14 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
     saved <- cops_rule_save(rule, con, actor = session_role())
     removeModal()
     rule_editing(NULL)
+    rule_name_user_edited(FALSE)
     rules_trigger(rules_trigger() + 1)
     showNotification(paste0("Rule saved: ", saved$name), type = "message", duration = 3)
   })
 
   # --- Import rule ---
   observeEvent(input$rule_import, {
-    showModal(cops_rule_import_modal())
+    show_rule_modal(cops_rule_import_modal())
   })
 
   observeEvent(input$rule_import_save, {

@@ -103,6 +103,61 @@ cops_notify_config_ui <- function() {
                    icon = icon("file-alt"), class = "cops-ds-btn cops-ds-btn-outline")
     ),
     br(),
-    cops_rule_manager_ui()
+    cops_rule_manager_ui(),
+
+    # Client-side validation for recipient group addresses and test recipient.
+    tags$style(HTML(".cops-is-invalid { border: 2px solid #a94442 !important; }")),
+    tags$script(HTML("(function() {
+      var emailRe = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$/;
+      function validateList(el) {
+        var lines = (el.value || '').split('\\n');
+        var bad = false;
+        for (var i = 0; i < lines.length; i++) {
+          var line = lines[i].trim();
+          if (line && !emailRe.test(line)) { bad = true; break; }
+        }
+        if (bad) {
+          el.classList.add('cops-is-invalid');
+          el.title = 'One or more lines is not a valid email address';
+        } else {
+          el.classList.remove('cops-is-invalid');
+          el.title = '';
+        }
+      }
+      function validateOne(el) {
+        var v = (el.value || '').trim();
+        if (v && !emailRe.test(v)) {
+          el.classList.add('cops-is-invalid');
+          el.title = 'Invalid email address';
+        } else {
+          el.classList.remove('cops-is-invalid');
+          el.title = '';
+        }
+      }
+      document.addEventListener('input', function(e) {
+        if (!e.target) return;
+        var id = e.target.id || '';
+        if (id.indexOf('cfg_notify_group_') === 0 && id.indexOf('_recipients', id.length - 11) !== -1) {
+          validateList(e.target);
+        } else if (id === 'cfg_notify_test_recipient') {
+          validateOne(e.target);
+        }
+      }, true);
+      document.addEventListener('blur', function(e) {
+        if (!e.target) return;
+        var id = e.target.id || '';
+        if (id.indexOf('cfg_notify_group_') === 0 && id.indexOf('_recipients', id.length - 11) !== -1) {
+          validateList(e.target);
+        } else if (id === 'cfg_notify_test_recipient') {
+          validateOne(e.target);
+        }
+      }, true);
+      setTimeout(function() {
+        var i, t = document.querySelectorAll(\"textarea[id^='cfg_notify_group_'][id$='_recipients']\");
+        for (i = 0; i < t.length; i++) validateList(t[i]);
+        var r = document.getElementById('cfg_notify_test_recipient');
+        if (r) validateOne(r);
+      }, 0);
+    })();"))
   )
 }

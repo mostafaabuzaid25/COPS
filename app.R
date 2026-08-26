@@ -47,6 +47,7 @@ source("R/auth_mode.R")
 source("R/auth_core.R")
 source("R/auth_ui.R")
 source("R/cache.R")
+source("R/observability.R")
 source("R/color_scheme.R")
 source("R/ui_components.R")
 source("R/rack_config.R")
@@ -172,6 +173,10 @@ cops_main_app_ui <- function() {
           actionButton("rack_rows", "1 ROW", class = "cops-ds-btn cops-ds-btn-outline")
         ),
         div(class = "cops-ds-toolbar-spacer"),
+        div(class = "cops-ds-toolbar-group",
+          tags$label(`for` = "rack_search", class = "sr-only", "Search racks"),
+          textInput("rack_search", NULL, value = "", width = "180px",
+                    placeholder = "Find rack or node...")),
         div(class = "cops-ds-toolbar-group",
           actionButton("rack_add_btn", "ADD RACK",
                        icon = icon("plus"), class = "cops-ds-btn cops-ds-btn-outline"),
@@ -512,6 +517,8 @@ server <- function(input, output, session) {
   # The Shiny app reads that file on a short timer — never blocking on SSH.
 
   cops_cache_init()
+  cops_diag_init()
+  cops_diag_log("startup", "session_init", "Shiny session server starting", "INFO")
   cops_cache_start_refresh(15)  # fast loop interval
 
   # The raw backend payload (before rack merge). Seeded from disk cache so
@@ -552,6 +559,9 @@ server <- function(input, output, session) {
       raw_snapshot(data)
       cache_mtime(info$mtime)
       snapshot_hash(new_hash)
+      cops_diag_log("startup", "snapshot_loaded",
+                    sprintf("Loaded %d nodes from snapshot", length(data$nodes)), "INFO",
+                    list(node_count = length(data$nodes), mtime = as.character(info$mtime)))
       if (isTRUE(refresh_in_progress())) refresh_in_progress(FALSE)
     }
   })
@@ -973,6 +983,23 @@ server <- function(input, output, session) {
         "No racks configured. Apply inventory data in the Config > Inventory section."))
     }
     racks <- names(data$racks)
+
+    # --- Rack / node search -----------------------------------------------
+    search <- tolower(trimws(cops_or_dash(input$rack_search, "")))
+    if (nzchar(search) && length(racks) > 0) {
+      rack_match <- grepl(search, tolower(racks))
+      node_match <- vapply(racks, function(rn) {
+        r <- data$racks[[rn]]
+        hosts <- vapply(r$slots, function(s) tolower(cops_or_dash(s$device, "")), "")
+        any(grepl(search, hosts))
+      }, logical(1))
+      racks <- racks[rack_match | node_match]
+      if (length(racks) == 0) {
+        return(div(class = "cops-empty",
+          sprintf('No racks or nodes match "%s".', input$rack_search)))
+      }
+    }
+
     n <- length(racks)
     total_pages <- ceiling(n / rack_page_size())
     p <- min(rack_page(), total_pages)
@@ -5016,6 +5043,15 @@ server <- function(input, output, session) {
     is.null(raw_snapshot())
   })
 
+  # Stream the last diagnostic messages into the startup preloader.
+  diag_poll <- reactivePoll(1000, session,
+    checkFunc = function() {
+      if (!file.exists(COPS_DIAG_LOG)) return(0)
+      as.numeric(file.info(COPS_DIAG_LOG)["mtime"])
+    },
+    valueFunc = function() cops_diag_read(20L)
+  )
+
   output$loading_overlay <- renderUI({
     if (!isTRUE(loading())) return(NULL)
 
@@ -5032,7 +5068,20 @@ server <- function(input, output, session) {
                     span(class = "cops-login-slot"),
                     span(class = "cops-login-led"))),
             div(class = "cops-loading-boot-title", "COPS"),
-            div(class = "cops-loading-boot-status", "Loading COPS...")))
+            uiOutput("loading_boot_log")))
+  })
+
+  output$loading_boot_log <- renderUI({
+    logs <- diag_poll()
+    if (nrow(logs) == 0) {
+      return(div(class = "cops-loading-boot-status", "Loading COPS..."))
+    }
+    div(class = "cops-loading-boot-log",
+      lapply(seq_len(nrow(logs)), function(i) {
+        div(class = paste0("cops-loading-log-line cops-loading-log-", tolower(logs$level[i])),
+            logs$message[i])
+      })
+    )
   })
 
   # Page size selector

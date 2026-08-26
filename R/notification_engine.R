@@ -4,6 +4,10 @@
 # normalized, de-duplicated events for the notification pipeline.
 
 cops_notify_process_snapshot <- function(current, previous = NULL) {
+  if (!cops_notify_enabled()) {
+    cops_notify_suppress_audit("SNAPSHOT_PROCESS_SUPPRESSED", reason = "notifications_disabled")
+    return(NULL)
+  }
   if (is.null(current) || is.null(current$nodes)) return(NULL)
   if (is.null(previous)) previous <- cops_notify_load_previous_snapshot()
 

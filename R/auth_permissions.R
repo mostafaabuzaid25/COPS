@@ -4,6 +4,13 @@
 
 library(DBI)
 
+# Ensure safe app cache helpers are available when this module is loaded
+# outside of the full Shiny source order (e.g. tests or direct source).
+if (!exists("cops_app_cache_file", mode = "function")) {
+  cache_path <- if (file.exists("R/cache.R")) "R/cache.R" else file.path("..", "R", "cache.R")
+  source(cache_path)
+}
+
 #' Default permission mapping. Admins can override via config/permissions.yml.
 cops_default_permission_map <- function() {
   list(
@@ -29,12 +36,15 @@ cops_default_permission_map <- function() {
 cops_permission_map <- function() {
   path <- file.path("config", "permissions.yml")
   if (file.exists(path)) {
-    tryCatch({
-      cfg <- config::get(file = path)
-      if (!is.null(cfg$permissions)) return(cfg$permissions)
-    }, error = function(e) {
-      warning("Failed to load config/permissions.yml: ", conditionMessage(e))
-    })
+    return(cops_app_cache_file("permissions_map", path, function(p) {
+      tryCatch({
+        cfg <- config::get(file = p)
+        if (!is.null(cfg$permissions)) return(cfg$permissions)
+      }, error = function(e) {
+        warning("Failed to load config/permissions.yml: ", conditionMessage(e))
+      })
+      cops_default_permission_map()
+    }))
   }
   cops_default_permission_map()
 }
