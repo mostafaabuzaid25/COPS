@@ -49,8 +49,8 @@ bin/cops-weekly-report --dry-run
 
 Persistent state lives in SQLite:
 
-- Production: `/var/lib/cops/notifications.sqlite`
-- Development: `/var/lib/cops/notifications-dev.sqlite`
+- Production: `<COPS_LIB_DIR>/notifications.sqlite`
+- Development: `<COPS_LIB_DIR>/notifications-dev.sqlite`
 
 Tables:
 

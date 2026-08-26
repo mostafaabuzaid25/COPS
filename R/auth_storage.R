@@ -9,7 +9,7 @@
 #   * auth_sessions
 #   * audit_log
 #
-# Location: /var/lib/cops-auth/auth.sqlite  (production)
+# Location: <COPS_AUTH_DB> (production)
 # or a test path set by COPS_AUTH_DB env var.
 #
 # No passwords, secrets, or plaintext tokens are stored.

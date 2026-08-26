@@ -102,7 +102,7 @@
   <!-- Phase 4: Cache -->
   <rect x="300" y="400" width="300" height="50" rx="8" fill="#1a2332" stroke="#343e4d" stroke-width="2"/>
   <text x="450" y="422" text-anchor="middle" fill="#c9d1d9" font-size="13" font-weight="700">4 · Cached Snapshot</text>
-  <text x="450" y="440" text-anchor="middle" fill="#8b949e" font-size="9">/etc/ksl-hpc-ops/collection/merged/all.json</text>
+  <text x="450" y="440" text-anchor="middle" fill="#8b949e" font-size="9">&lt;COPS_COLLECTION_FILE&gt;</text>
 
   <!-- Arrow down -->
   <line x1="450" y1="450" x2="450" y2="470" stroke="#58a6ff" stroke-width="2" marker-end="url(#arr)"/>

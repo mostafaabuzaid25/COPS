@@ -12,7 +12,7 @@ if (length(args) == 0L || !nzchar(args[1])) {
   stop("Usage: ksl-refresh-node <hostname>")
 }
 host <- trimws(args[1])
-base <- Sys.getenv("KSL_BASE", "/opt/ksl-hpc-ops")
+base <- Sys.getenv("COPS_APP_DIR", Sys.getenv("KSL_BASE", "/opt/ksl-hpc-ops"))
 setwd(base)
 source(file.path(base, "R", "api_client.R"))
 source(file.path(base, "R", "ssh.R"))
