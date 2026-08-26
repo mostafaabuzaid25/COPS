@@ -202,8 +202,9 @@ ksl_valid_ip <- function(ip) {
 ksl_audit_log <- function(action, target = "", cluster = "", reason = "",
                           result = "", actor = "session",
                           session_id = "") {
-  log_file <- Sys.getenv("KSL_AUDIT_LOG",
-                         if (exists("ksl_site")) ksl_site()$audit_log else "/var/log/ksl-hpc-ops/audit.log")
+  log_file <- Sys.getenv("COPS_AUDIT_LOG",
+                         Sys.getenv("KSL_AUDIT_LOG",
+                                    if (exists("ksl_site")) ksl_site()$audit_log else "/var/log/ksl-hpc-ops/audit.log"))
   log_dir <- dirname(log_file)
   if (!dir.exists(log_dir)) {
     tryCatch(dir.create(log_dir, recursive = TRUE, showWarnings = FALSE),

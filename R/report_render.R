@@ -29,10 +29,11 @@ ksl_report_render <- function(data, output_file = NULL, version = "1.0.0") {
 
   generated_at <- format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
 
-  src_qmd <- file.path("/opt/ksl-hpc-ops", "reports", "datacenter_report.qmd")
+  app_dir <- if (exists("ksl_site")) ksl_site()$app_dir else Sys.getenv("COPS_APP_DIR", "/opt/ksl-hpc-ops")
+  src_qmd <- file.path(app_dir, "reports", "datacenter_report.qmd")
   if (!file.exists(src_qmd)) stop("Report template not found: ", src_qmd)
 
-  repo <- "/opt/ksl-hpc-ops"
+  repo <- app_dir
 
   # Write snapshot to a temp JSON file that the .qmd can read via params.
   tmp_json <- file.path(out_dir,

@@ -25,14 +25,21 @@ site <- if (exists("ksl_site")) ksl_site() else list()
 cluster_file <- if (!is.null(site$clusters_config) && nzchar(as.character(site$clusters_config[1]))) {
   as.character(site$clusters_config[1])
 } else {
-  Sys.getenv("KSL_CLUSTERS_CONFIG", "/etc/ksl-hpc/clusters/clusters.json")
+  Sys.getenv("COPS_CLUSTERS_CONFIG",
+             Sys.getenv("KSL_CLUSTERS_CONFIG", "/etc/ksl-hpc/clusters/clusters.json"))
 }
+default_app_dir <- Sys.getenv("COPS_APP_DIR", "/opt/ksl-hpc-ops")
 KSL_CONFIG <- list(
-  collector    = Sys.getenv("KSL_COLLECTOR", "/opt/ksl-hpc-api/bin/ksl-collect"),
-  racks_file   = Sys.getenv("KSL_RACKS", "/opt/ksl-hpc-ops/config/racks.csv"),
-  ssh_timeout  = as.numeric(Sys.getenv("KSL_SSH_TIMEOUT", "180")),
+  collector    = Sys.getenv("COPS_COLLECTOR",
+                            Sys.getenv("KSL_COLLECTOR",
+                                       file.path(default_app_dir, "bin", "ksl-collect"))),
+  racks_file   = Sys.getenv("COPS_RACKS_FILE",
+                            Sys.getenv("KSL_RACKS", file.path(default_app_dir, "config", "racks.csv"))),
+  ssh_timeout  = as.numeric(Sys.getenv("COPS_SSH_TIMEOUT",
+                                       Sys.getenv("KSL_SSH_TIMEOUT", "180"))),
   # Phase 6 switch: set KSL_API_BASE to move to the FastAPI transport.
-  api_base     = Sys.getenv("KSL_API_BASE", "http://127.0.0.1:8000"),
+  api_base     = Sys.getenv("COPS_API_BASE",
+                            Sys.getenv("KSL_API_BASE", "http://127.0.0.1:8000")),
   # Global cluster config (editable from the Config page)
   clusters_file = cluster_file
 )
@@ -53,7 +60,7 @@ ksl_load_clusters <- function() {
       collection_cycle_min = 10
     ),
     ssh = list(max_workers = 32),
-    bmc_map_file = "/opt/ksl-hpc-ops/config/bmc_map.txt",
+    bmc_map_file = if (!is.null(site$bmc_map_file) && nzchar(as.character(site$bmc_map_file[1]))) as.character(site$bmc_map_file[1]) else Sys.getenv("COPS_BMC_MAP_FILE", "/opt/ksl-hpc-ops/config/bmc_map.txt"),
     colors = list(
       slurm = list(),
       health = list(),
@@ -670,7 +677,7 @@ ksl_ipmi_power <- function(node, cmd) {
   creds_file <- KSL_CLUSTERS_CFG$ipmi$creds_file
   if (!nzchar(creds_file)) creds_file <- if (exists("ksl_site")) ksl_site()$bmc_creds_file else "/etc/ksl-hpc/bmc_creds.json"
   bmc_map <- if (!is.null(KSL_CLUSTERS_CFG$bmc_map_file))
-    KSL_CLUSTERS_CFG$bmc_map_file else "/opt/ksl-hpc-ops/config/bmc_map.txt"
+    KSL_CLUSTERS_CFG$bmc_map_file else if (!is.null(site$bmc_map_file) && nzchar(as.character(site$bmc_map_file[1]))) as.character(site$bmc_map_file[1]) else Sys.getenv("COPS_BMC_MAP_FILE", "/opt/ksl-hpc-ops/config/bmc_map.txt")
 
   script <- paste0(
     "cred_out=$(python3 -c $'import json\n", "c = json.load(open(\"%s\"))\n",
@@ -916,7 +923,7 @@ ksl_sol_remote_command <- function(node, op = "activate") {
   cfg <- ksl_load_clusters()
   bmc_key <- ksl_legacy_name(node)
   creds_file <- if (!is.null(cfg$ipmi$creds_file) && nzchar(cfg$ipmi$creds_file)) cfg$ipmi$creds_file else if (exists("ksl_site")) ksl_site()$bmc_creds_file else "/etc/ksl-hpc/bmc_creds.json"
-  bmc_map <- if (!is.null(cfg$bmc_map_file) && nzchar(cfg$bmc_map_file)) cfg$bmc_map_file else if (exists("ksl_site")) ksl_site()$bmc_map_file else "/opt/ksl-hpc-ops/config/bmc_map.txt"
+  bmc_map <- if (!is.null(cfg$bmc_map_file) && nzchar(cfg$bmc_map_file)) cfg$bmc_map_file else if (exists("ksl_site")) ksl_site()$bmc_map_file else Sys.getenv("COPS_BMC_MAP_FILE", "/opt/ksl-hpc-ops/config/bmc_map.txt")
 
   # The bash script. Python reads the root-only credential file locally on
   # the COPS management node; the password is then exported for ipmitool -E.
@@ -1398,7 +1405,8 @@ ksl_refresh_node_async_start <- function(node, timeout = 360) {
   out <- paste0(base, ".out")
   err <- paste0(base, ".err")
   pidfile <- paste0(base, ".pid")
-  base_dir <- Sys.getenv("KSL_BASE", "/opt/ksl-hpc-ops")
+  base_dir <- Sys.getenv("COPS_APP_DIR",
+                          Sys.getenv("KSL_BASE", "/opt/ksl-hpc-ops"))
   script <- file.path(base_dir, "bin", "ksl-refresh-node")
   cmd <- sprintf("%s %s", shQuote(script), shQuote(node))
   if (!ksl_start_background(cmd, out, err, pidfile)) return(NULL)

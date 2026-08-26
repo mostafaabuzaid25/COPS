@@ -3,7 +3,10 @@
 
 if (!exists("ksl_sanitize_recipient", mode = "function")) {
   .utils_path <- "R/utils.R"
-  if (!file.exists(.utils_path)) .utils_path <- "/opt/ksl-hpc-ops/R/utils.R"
+  if (!file.exists(.utils_path)) {
+    .app_dir <- Sys.getenv("COPS_APP_DIR", "/opt/ksl-hpc-ops")
+    .utils_path <- file.path(.app_dir, "R", "utils.R")
+  }
   source(.utils_path)
 }
 

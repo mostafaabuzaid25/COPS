@@ -19,7 +19,7 @@ params:
   data_path: ""
   version: "1.0.0"
   generated_at: ""
-  repo_path: "/opt/ksl-hpc-ops"
+  repo_path: "<COPS_APP_DIR>"
 ---
 
 ```{r setup, include=FALSE}
@@ -250,7 +250,7 @@ ksl_table_lifecycle_nodes(rp$nodes_dt,
 
 # Methodology
 
-- **Data sources:** Cached COPS merged snapshot (`/etc/ksl-hpc-ops/collection/merged/all.json`), IPMI, SSH, Slurm.
+- **Data sources:** Cached COPS merged snapshot (`<COPS_COLLECTION_FILE>`), IPMI, SSH, Slurm.
 - **Report generated at:** `r Sys.time()`
 - **Health score formula:** `r health$formula`
 - **Missing data handling:** Missing or uncollected values are recorded as `NA` and reported explicitly; coverage percentages are shown for transparency.

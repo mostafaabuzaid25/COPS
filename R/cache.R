@@ -2,13 +2,13 @@
 # cache.R — local snapshot cache on the COPS management node
 # =============================================================================
 #
-# COPS runs on the COPS management node, which is the single application, collection, cache,
+# COPS runs on the management node (<COPS_MGMT>), which is the single application, collection, cache,
 # IPMI, node-management, and orchestration host.  The IPMI collector runs
 # local ipmitool to BMCs; the SSH collector fans out local pdsh/ssh to
 # compute nodes; the Slurm collector SSHes to configured head nodes
 # (configured head nodes).  All collectors write under
-# /etc/ksl-hpc-ops/collection/ and the merge engine produces
-# /etc/ksl-hpc-ops/collection/merged/all.json.  A background script
+# <COPS_COLLECTION_DIR>/ and the merge engine produces
+# <COPS_COLLECTION_FILE>.  A background script
 # (bin/ksl-refresh) runs frequently: collect, merge, and write the snapshot.
 # The Shiny app polls this file for instant updates.
 #
@@ -16,9 +16,9 @@
 # merge can re-run against the latest rack CSV.
 
 site <- if (exists("ksl_site")) ksl_site() else list()
-KSL_CACHE_DIR <- if (!is.null(site$cache_dir) && nzchar(as.character(site$cache_dir[1]))) as.character(site$cache_dir[1]) else "/var/cache/ksl-hpc-ops"
+KSL_CACHE_DIR <- if (!is.null(site$cache_dir) && nzchar(as.character(site$cache_dir[1]))) as.character(site$cache_dir[1]) else Sys.getenv("COPS_CACHE_DIR", "/var/cache/ksl-hpc-ops")
 KSL_CACHE_FILE <- file.path(KSL_CACHE_DIR, "snapshot.json")
-KSL_COLLECTION_FILE <- if (!is.null(site$collection_merged_file) && nzchar(as.character(site$collection_merged_file[1]))) as.character(site$collection_merged_file[1]) else "/etc/ksl-hpc-ops/collection/merged/all.json"
+KSL_COLLECTION_FILE <- if (!is.null(site$collection_merged_file) && nzchar(as.character(site$collection_merged_file[1]))) as.character(site$collection_merged_file[1]) else Sys.getenv("COPS_COLLECTION_FILE", "/etc/ksl-hpc-ops/collection/merged/all.json")
 
 # In-memory cache keyed on mtime to avoid re-parsing the same JSON.
 # Caches the PARSED object, not just the text, so repeated reads within the

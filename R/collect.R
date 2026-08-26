@@ -16,15 +16,18 @@
 library(jsonlite)
 
 site <- if (exists("ksl_site")) ksl_site() else list()
-KSL_COLLECTION_DIR <- if (!is.null(site$collection_dir) && nzchar(as.character(site$collection_dir[1]))) as.character(site$collection_dir[1]) else Sys.getenv("KSL_COLLECTION_DIR", "/etc/ksl-hpc-ops/collection")
+KSL_COLLECTION_DIR <- if (!is.null(site$collection_dir) && nzchar(as.character(site$collection_dir[1]))) as.character(site$collection_dir[1]) else Sys.getenv("COPS_COLLECTION_DIR",
+                                                                                                                                                            Sys.getenv("KSL_COLLECTION_DIR", "/etc/ksl-hpc-ops/collection"))
 KSL_STATE_DIR <- file.path(KSL_COLLECTION_DIR, "state")
 KSL_IPMI_DIR <- file.path(KSL_COLLECTION_DIR, "ipmi")
 KSL_SSH_DIR <- file.path(KSL_COLLECTION_DIR, "ssh")
 KSL_SLURM_DIR <- file.path(KSL_COLLECTION_DIR, "slurm")
 KSL_NODES_DIR <- file.path(KSL_COLLECTION_DIR, "nodes")
 KSL_MERGED_DIR <- file.path(KSL_COLLECTION_DIR, "merged")
-KSL_RACKS_PATH <- Sys.getenv("KSL_RACKS", "/opt/ksl-hpc-ops/config/racks.csv")
-KSL_BMC_CREDS <- if (!is.null(site$bmc_creds_file) && nzchar(as.character(site$bmc_creds_file[1]))) as.character(site$bmc_creds_file[1]) else Sys.getenv("KSL_BMC_CREDS", "/etc/ksl-hpc/bmc_creds.json")
+KSL_RACKS_PATH <- Sys.getenv("COPS_RACKS_FILE",
+                             Sys.getenv("KSL_RACKS", "/opt/ksl-hpc-ops/config/racks.csv"))
+KSL_BMC_CREDS <- if (!is.null(site$bmc_creds_file) && nzchar(as.character(site$bmc_creds_file[1]))) as.character(site$bmc_creds_file[1]) else Sys.getenv("COPS_BMC_CREDS_FILE",
+                                                                                                                                                          Sys.getenv("KSL_BMC_CREDS", "/etc/ksl-hpc/bmc_creds.json"))
 
 KSL_MAX_AGE_SECONDS <- suppressWarnings(as.numeric(Sys.getenv("KSL_COLLECTION_MAX_AGE_SECONDS", "300")))
 if (is.na(KSL_MAX_AGE_SECONDS) || KSL_MAX_AGE_SECONDS < 1) KSL_MAX_AGE_SECONDS <- 300
@@ -947,7 +950,7 @@ ksl_worker_count <- function(kind = c("ipmi", "ssh"), cfg = NULL) {
 ksl_resolve_bmc_ip <- function(hostname, low_bw = NULL) {
   if (is.null(low_bw) || !nzchar(low_bw)) low_bw <- ksl_legacy_name(hostname)
   cfg <- ksl_load_clusters()
-  bmc_map <- if (!is.null(cfg$bmc_map_file) && nzchar(cfg$bmc_map_file)) cfg$bmc_map_file else if (exists("ksl_site")) ksl_site()$bmc_map_file else "/opt/ksl-hpc-ops/config/bmc_map.txt"
+  bmc_map <- if (!is.null(cfg$bmc_map_file) && nzchar(cfg$bmc_map_file)) cfg$bmc_map_file else if (exists("ksl_site")) ksl_site()$bmc_map_file else Sys.getenv("COPS_BMC_MAP_FILE", "/opt/ksl-hpc-ops/config/bmc_map.txt")
   if (file.exists(bmc_map)) {
     for (line in readLines(bmc_map, warn = FALSE)) {
       line <- trimws(line)
@@ -3024,7 +3027,7 @@ ksl_build_slurm_index <- function() {
   index
 }
 
-#' Merge per-source node data into one node record and write to /etc/ksl-hpc-ops/collection/nodes.
+#' Merge per-source node data into one node record and write to <COPS_COLLECTION_DIR>/nodes.
 ksl_merge_collection <- function() {
   ksl_ensure_collection_dirs()
   ksl_write_source_state("merge", "running", message = "merging sources")

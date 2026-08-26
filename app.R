@@ -1520,10 +1520,11 @@ server <- function(input, output, session) {
 
   ksl_telemetry_start <- function(target, user = "root") {
     if (is.null(target) || !nzchar(target)) return(NULL)
-    expr <- 'setwd("/opt/ksl-hpc-ops"); source("R/ssh.R"); source("R/collect.R"); source("R/telemetry.R"); args <- commandArgs(TRUE); raw <- ksl_telemetry_fetch_cpu(args[1], user = if (length(args) > 1) args[2] else "root", timeout = 15); if (is.null(raw)) raw <- ""; cat(raw, "\n", sep = "")'
+    app_dir <- ksl_site()$app_dir
+    expr <- paste0('setwd("', app_dir, '"); source("R/ssh.R"); source("R/collect.R"); source("R/telemetry.R"); args <- commandArgs(TRUE); raw <- ksl_telemetry_fetch_cpu(args[1], user = if (length(args) > 1) args[2] else "root", timeout = 15); if (is.null(raw)) raw <- ""; cat(raw, "\n", sep = "")')
     proc <- tryCatch(
       processx::process$new("Rscript", c("--vanilla", "-e", expr, target, user),
-                            wd = "/opt/ksl-hpc-ops", supervise = TRUE,
+                            wd = app_dir, supervise = TRUE,
                             stdout = "|", stderr = "|"),
       error = function(e) NULL
     )
@@ -2426,7 +2427,8 @@ server <- function(input, output, session) {
     out_file <- file.path(tempdir(), sprintf("ksl-issues-%s.out", stamp))
     err_file <- file.path(tempdir(), sprintf("ksl-issues-%s.err", stamp))
     pidfile <- file.path(tempdir(), sprintf("ksl-issues-%s.pid", stamp))
-    cmd <- sprintf("%s %s", shQuote("/opt/ksl-hpc-ops/bin/ksl-sel-live"), args)
+    app_dir <- ksl_site()$app_dir
+    cmd <- sprintf("%s %s", shQuote(file.path(app_dir, "bin", "ksl-sel-live")), args)
     if (!ksl_start_background(cmd, out_file, err_file, pidfile)) {
       issues_job_status("Failed to start SEL collection")
       return()
@@ -4447,7 +4449,7 @@ server <- function(input, output, session) {
 
     # Enrichment: use the merged snapshot nodes (already in memory via
     # raw_snapshot) instead of reading 575 individual JSON files from
-    # /etc/ksl-hpc-ops/collection/nodes/. The snapshot contains the same
+    # <COPS_COLLECTION_DIR>/nodes/. The snapshot contains the same
     # high_bw, low_bw, ssh_host, ipmi_ip, bmc_user, bmc_check fields.
     snap <- isolate(raw_snapshot())
     node_hosts <- if (!is.null(snap) && !is.null(snap$nodes)) snap$nodes else list()

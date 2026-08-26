@@ -3,7 +3,7 @@
 # =============================================================================
 #
 # The mode is read from a root-owned JSON file:
-#   /var/lib/cops-auth/control/auth-mode.json
+#   <COPS_AUTH_MODE_FILE>
 # Shiny reads only. Only root (via bin/cops-authctl) may write.
 #
 # Break-glass recovery uses a long secret and maintenance TOTP stored in the

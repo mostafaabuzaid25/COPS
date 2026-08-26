@@ -158,7 +158,7 @@ def collect_slurm(cluster_name="pioneer"):
 
 def main():
     parser = argparse.ArgumentParser(description="KSL data collector")
-    parser.add_argument("--racks", default="/opt/ksl-hpc-ops/config/racks.csv")
+    parser.add_argument("--racks", default=os.environ.get("COPS_RACKS_FILE", "/opt/ksl-hpc-ops/config/racks.csv"))
     parser.add_argument("--creds", default="/etc/ksl-hpc/bmc_creds.json")
     parser.add_argument("--slurm", action="store_true", help="Collect SLURM data")
     parser.add_argument("--ipmi", action="store_true", help="Collect IPMI data")
