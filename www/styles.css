@@ -15,6 +15,7 @@
 
 :root {
   --cops-bg:        #12151c;
+  --cops-bg-1:      var(--cops-bg);
   --cops-bg-2:      #181c25;
   --cops-bg-3:      #1e2430;
   --cops-bg-4:      #232936;
@@ -2067,7 +2068,7 @@ hr { border-color: var(--cops-border); }
   inset: 0 auto 0 0;
   width: 0;
   border-radius: 7px;
-  animation: kslLoginServerLoad 1.55s cubic-bezier(.35,.05,.25,1) infinite;
+  animation: copsLoginServerLoad 1.55s cubic-bezier(.35,.05,.25,1) infinite;
 }
 
 .cops-login-server-red .cops-login-server-fill {
@@ -2165,7 +2166,7 @@ hr { border-color: var(--cops-border); }
   transform: translateY(0);
 }
 
-@keyframes kslLoginServerLoad {
+@keyframes copsLoginServerLoad {
   0%   { width: 0; opacity: .72; }
   45%  { width: 100%; opacity: 1; }
   72%  { width: 100%; opacity: 1; }

@@ -176,17 +176,17 @@ expect_equal(merged$nodes$node_off$modes$power_state$label, "off", "Rack View po
 # parsed probe must cover every section without a second round trip.
 probe_out <- paste(
   "Warning! This is a private system.",   # login banner must be ignored
-  "__KSL_HOST__", "compt900",
-  "__KSL_OS__", 'ID="rhel"', 'VERSION_ID="8.10"', " 10:11:12 up 5 days,  3:02,  1 user",
-  "__KSL_HW__", "40", "---",
+  "__COPS_HOST__", "compt900",
+  "__COPS_OS__", 'ID="rhel"', 'VERSION_ID="8.10"', " 10:11:12 up 5 days,  3:02,  1 user",
+  "__COPS_HW__", "40", "---",
   "              total        used        free      shared  buff/cache   available",
   "Mem:         191996        8123      175000         912        8873      181000",
   "---", "0.15 0.10 0.05 1/900 12345",
-  "__KSL_FS__",
+  "__COPS_FS__",
   "Filesystem      Size  Used Avail Use% Mounted on",
   "/dev/sda2        50G   12G   38G  24% /",
-  "__KSL_GPU__",
-  "__KSL_DETAIL__", "sys_vendor=Dell Inc.", "product_name=PowerEdge R640",
+  "__COPS_GPU__",
+  "__COPS_DETAIL__", "sys_vendor=Dell Inc.", "product_name=PowerEdge R640",
   "SERVICES", "NETWORK", "lo   UNKNOWN   127.0.0.1/8",
   sep = "\n")
 parts <- cops_parse_probe_sections(probe_out)
@@ -214,13 +214,13 @@ expect_equal(detail_hw$manufacturer, "Dell Inc.", "manufacturer parsed from deta
 # prefixed differently; every form must group under the right target so one
 # node's failure text never contaminates another node's telemetry.
 grouped <- cops_group_pdsh_lines(paste(
-  "node1: __KSL_HOST__",
+  "node1: __COPS_HOST__",
   "node1: node1",
   "node2: Permission denied (publickey).",
   "pdsh@test-mgmt: node2: ssh exited with exit code 255",
   "pdsh@test-mgmt: node3: connect: No route to host",
   sep = "\n"))
-expect_equal(grouped$node1, c("__KSL_HOST__", "node1"), "pdsh stdout grouped per target")
+expect_equal(grouped$node1, c("__COPS_HOST__", "node1"), "pdsh stdout grouped per target")
 expect_equal(grouped$node2, c("Permission denied (publickey).", "ssh exited with exit code 255"),
              "pdsh error lines grouped under the failing target")
 expect_equal(grouped$node3, "connect: No route to host", "pdsh transport error grouped")
@@ -229,10 +229,10 @@ expect_equal(cops_classify_ssh_error(255L, paste(grouped$node2, collapse = "\n")
 
 # One bad host among many: only the failed host lacks the marker; the batch
 # result still contains the good host's full telemetry.
-mixed <- cops_group_pdsh_lines("good1: __KSL_HOST__\ngood1: compt900\nbad1: Connection timed out")
-expect(grepl("__KSL_HOST__", paste(mixed$good1, collapse = "\n"), fixed = TRUE),
+mixed <- cops_group_pdsh_lines("good1: __COPS_HOST__\ngood1: compt900\nbad1: Connection timed out")
+expect(grepl("__COPS_HOST__", paste(mixed$good1, collapse = "\n"), fixed = TRUE),
        "good host keeps markers when another host fails")
-expect(!grepl("__KSL_HOST__", paste(mixed$bad1, collapse = "\n"), fixed = TRUE),
+expect(!grepl("__COPS_HOST__", paste(mixed$bad1, collapse = "\n"), fixed = TRUE),
        "failed host has no markers and keeps its error text")
 
 # --- Slurm effective display state -------------------------------------------
@@ -302,13 +302,13 @@ ethtool_txt <- paste(
   "Settings for ens2f0np0:", "\tSpeed: 25000Mb/s", "\tDuplex: Full", "\tLink detected: yes",
   sep = "\n")
 probe <- paste(
-  "__KSL_HOST__", "host",
+  "__COPS_HOST__", "host",
   "___NET_ADDR___", "eno1=00:11:22:33:44:55", "ens2f0np0=00:11:22:33:44:66",
   "___NET_LINK___", "eno1               UP", "ens2f0np0          UP",
   "___NET_IP___", ip_txt,
   "___NET_ROUTE___", rt_txt,
   "___NET_ETHTOOL___", ethtool_txt,
-  "__KSL_DETAIL__", sep = "\n")
+  "__COPS_DETAIL__", sep = "\n")
 inv <- cops_parse_ssh_inventory(probe)
 expect_equal(length(inv$nics), 2L, "probe yields two nics")
 expect_equal(inv$nics[[1]]$name, "eno1", "first nic name")

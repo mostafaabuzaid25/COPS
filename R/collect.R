@@ -412,7 +412,7 @@ cops_process_raw_node_file <- function(path, profile_users = NULL) {
     ssh_rec$reachable <- FALSE
     ssh_rec$ssh_status <- "not_attempted_power_unknown"
     ssh_rec$state <- "failed"
-  } else if (ssh_status == 0L && grepl("__KSL_HOST__", ssh_stdout, fixed = TRUE)) {
+  } else if (ssh_status == 0L && grepl("__COPS_HOST__", ssh_stdout, fixed = TRUE)) {
     sections <- cops_parse_probe_sections(ssh_stdout)
     reported <- if (!is.null(sections) && nzchar(sections$host)) trimws(sections$host) else cops_clean_scalar(ssh_raw$target)
     if (!nzchar(reported)) reported <- cops_clean_scalar(ssh_raw$target)
@@ -1395,12 +1395,12 @@ COPS_NODE_DEPS_PROBE <- paste(
 # Kept as a static constant: never interpolate untrusted input into it.
 COPS_SSH_PROBE <- paste(
   COPS_NODE_DEPS_PROBE,
-  'printf "__KSL_HOST__\\n"; hostname 2>/dev/null',
-  'printf "__KSL_OS__\\n"; cat /etc/os-release 2>/dev/null; uptime 2>/dev/null',
-  'printf "__KSL_HW__\\n"; nproc 2>/dev/null; printf "%s\\n" "---"; free -m 2>/dev/null; printf "%s\\n" "---"; cat /proc/loadavg 2>/dev/null',
-  'printf "__KSL_FS__\\n"; df -h -x tmpfs -x devtmpfs 2>/dev/null | head -20',
-  'printf "__KSL_GPU__\\n"; command -v nvidia-smi >/dev/null 2>&1 && { nvidia-smi 2>/dev/null | grep -m1 Driver.Version; nvidia-smi --query-gpu=index,name,uuid,pci.bus_id,driver_version,temperature.gpu,utilization.gpu,utilization.memory,memory.total,memory.used,power.draw,power.limit,fan.speed,clocks.current.graphics,clocks.current.memory,pstate --format=csv,noheader,nounits 2>/dev/null; }',
-  'printf "__KSL_INVENTORY__\\n";',
+  'printf "__COPS_HOST__\\n"; hostname 2>/dev/null',
+  'printf "__COPS_OS__\\n"; cat /etc/os-release 2>/dev/null; uptime 2>/dev/null',
+  'printf "__COPS_HW__\\n"; nproc 2>/dev/null; printf "%s\\n" "---"; free -m 2>/dev/null; printf "%s\\n" "---"; cat /proc/loadavg 2>/dev/null',
+  'printf "__COPS_FS__\\n"; df -h -x tmpfs -x devtmpfs 2>/dev/null | head -20',
+  'printf "__COPS_GPU__\\n"; command -v nvidia-smi >/dev/null 2>&1 && { nvidia-smi 2>/dev/null | grep -m1 Driver.Version; nvidia-smi --query-gpu=index,name,uuid,pci.bus_id,driver_version,temperature.gpu,utilization.gpu,utilization.memory,memory.total,memory.used,power.draw,power.limit,fan.speed,clocks.current.graphics,clocks.current.memory,pstate --format=csv,noheader,nounits 2>/dev/null; }',
+  'printf "__COPS_INVENTORY__\\n";',
   'printf "___LSCPU___\\n"; command -v lscpu >/dev/null 2>&1 && lscpu 2>/dev/null;',
   'printf "___DMIDECODE_CPU___\\n"; command -v dmidecode >/dev/null 2>&1 && dmidecode -t 4 2>/dev/null;',
   'printf "___DMIDECODE_CACHE___\\n"; command -v dmidecode >/dev/null 2>&1 && dmidecode -t 7 2>/dev/null;',
@@ -1424,7 +1424,7 @@ COPS_SSH_PROBE <- paste(
   'printf "___NET_ETHTOOL_STATS___\\n"; if command -v ethtool >/dev/null 2>&1; then for i in $(ls /sys/class/net 2>/dev/null | grep -v "^lo$"); do printf "=== %s ===\\n" "$i"; ( command -v timeout >/dev/null 2>&1 && timeout 5 ethtool -S "$i" 2>/dev/null | head -n 50 ) || ethtool -S "$i" 2>/dev/null | head -n 50; done; fi;',
   'printf "___SENSORS___\\n"; if command -v sensors >/dev/null 2>&1; then ( command -v timeout >/dev/null 2>&1 && timeout 15 sensors 2>/dev/null ) || sensors 2>/dev/null; fi;',
   'printf "___MDSTAT___\\n"; cat /proc/mdstat 2>/dev/null;',
-  'printf "__KSL_DETAIL__\\n"; for f in sys_vendor product_name product_serial bios_version board_name board_serial; do printf "%s=" "$f"; cat /sys/class/dmi/id/$f 2>/dev/null; done',
+  'printf "__COPS_DETAIL__\\n"; for f in sys_vendor product_name product_serial bios_version board_name board_serial; do printf "%s=" "$f"; cat /sys/class/dmi/id/$f 2>/dev/null; done',
   'printf "kernel="; uname -r 2>/dev/null',
   'printf "SERVICES\\n"; command -v systemctl >/dev/null 2>&1 && systemctl --failed --no-legend --plain 2>/dev/null | head -20',
   'printf "NETWORK\\n"; command -v ip >/dev/null 2>&1 && ip -brief address 2>/dev/null',
@@ -1513,7 +1513,7 @@ cops_validate_powered_on_ssh <- function(servers, workers = 32L) {
       next
     }
     raw <- paste(by_target[[target]], collapse = "\n")
-    if (!grepl("__KSL_HOST__", raw, fixed = TRUE)) {
+    if (!grepl("__COPS_HOST__", raw, fixed = TRUE)) {
       found[[host]] <- list(target = target, status = 255L, stdout = "",
                             stderr = raw, probe = NULL)
       next
@@ -1740,7 +1740,7 @@ cops_collect_ssh <- function(racks = NULL) {
 
 cops_parse_probe_sections <- function(txt) {
   names <- c("host", "os", "hw", "fs", "gpu", "inventory", "detail")
-  markers <- paste0("__KSL_", toupper(names), "__")
+  markers <- paste0("__COPS_", toupper(names), "__")
   out <- setNames(as.list(rep("", length(names))), names)
   for (i in seq_along(names)) {
     start <- regexpr(markers[i], txt, fixed = TRUE)[1]
@@ -2227,7 +2227,7 @@ cops_parse_ssh_inventory <- function(txt) {
                     "___NET_BRIDGE___", "___NET_BONDING___", "___NET_NMCLI___",
                     "___NET_RESOLV___", "___NET_HOSTNAME_FQDN___", "___NET_LLDP___",
                     "___NET_ETHTOOL___", "___NET_ETHTOOL_STATS___",
-                    "___SENSORS___", "___MDSTAT___", "__KSL_DETAIL__")
+                    "___SENSORS___", "___MDSTAT___", "__COPS_DETAIL__")
 
   lscpu <- cops_inv_sub(txt, "___LSCPU___", next_markers[next_markers != "___LSCPU___"])
   dmi_cpu <- cops_inv_sub(txt, "___DMIDECODE_CPU___", next_markers[next_markers != "___DMIDECODE_CPU___"])
@@ -2250,7 +2250,7 @@ cops_parse_ssh_inventory <- function(txt) {
   net_lldp <- cops_inv_sub(txt, "___NET_LLDP___", "___NET_ETHTOOL___")
   net_ethtool <- cops_inv_sub(txt, "___NET_ETHTOOL___", "___SENSORS___")
   sensors_txt <- cops_inv_sub(txt, "___SENSORS___", "___MDSTAT___")
-  mdstat <- cops_inv_sub(txt, "___MDSTAT___", "__KSL_DETAIL__")
+  mdstat <- cops_inv_sub(txt, "___MDSTAT___", "__COPS_DETAIL__")
 
   # --- system (DMI types 0-3) ---
   system <- list()

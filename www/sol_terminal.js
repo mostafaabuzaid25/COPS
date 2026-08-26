@@ -20,7 +20,7 @@
 (function () {
   "use strict";
 
-  var kslSolWindow = null;
+  var copsSolWindow = null;
 
   function buildSolHtml(node) {
     return [
@@ -140,21 +140,21 @@
     "menubar=no,toolbar=no,location=no,status=no";
 
   Shiny.addCustomMessageHandler("open_sol_window", function(node) {
-    if (!kslSolWindow || kslSolWindow.closed) kslSolWindow = window.open("", "cops-sol-" + node, popupFeatures);
-    if (!kslSolWindow) {
+    if (!copsSolWindow || copsSolWindow.closed) copsSolWindow = window.open("", "cops-sol-" + node, popupFeatures);
+    if (!copsSolWindow) {
       alert("Pop-up blocked. Please allow pop-ups for this site to open the SOL console.");
       return;
     }
-    kslSolWindow.name = "cops-sol-" + node;
-    kslSolWindow.document.open();
-    kslSolWindow.document.write(buildSolHtml(node));
-    kslSolWindow.document.close();
-    kslSolWindow.focus();
+    copsSolWindow.name = "cops-sol-" + node;
+    copsSolWindow.document.open();
+    copsSolWindow.document.write(buildSolHtml(node));
+    copsSolWindow.document.close();
+    copsSolWindow.focus();
   });
 
   Shiny.addCustomMessageHandler("sol_update", function(text) {
-    if (kslSolWindow && !kslSolWindow.closed) {
-      var term = kslSolWindow.document.getElementById("sol-term");
+    if (copsSolWindow && !copsSolWindow.closed) {
+      var term = copsSolWindow.document.getElementById("sol-term");
       if (term) {
         term.textContent = text || "";
         term.scrollTop = term.scrollHeight;
@@ -163,17 +163,17 @@
   });
 
   Shiny.addCustomMessageHandler("sol_close_window", function(msg) {
-    if (kslSolWindow && !kslSolWindow.closed) {
-      try { kslSolWindow.close(); } catch (e) {}
+    if (copsSolWindow && !copsSolWindow.closed) {
+      try { copsSolWindow.close(); } catch (e) {}
     }
-    kslSolWindow = null;
+    copsSolWindow = null;
   });
 
   // ===========================================================================
   // SSH Terminal pop-up (same detachable pattern as SOL)
   // ===========================================================================
 
-  var kslSshWindow = null;
+  var copsSshWindow = null;
 
   function buildSshHtml(node) {
     return [
@@ -257,21 +257,21 @@
   }
 
   Shiny.addCustomMessageHandler("open_ssh_window", function(node) {
-    if (!kslSshWindow || kslSshWindow.closed) kslSshWindow = window.open("", "cops-ssh-" + node, popupFeatures);
-    if (!kslSshWindow) {
+    if (!copsSshWindow || copsSshWindow.closed) copsSshWindow = window.open("", "cops-ssh-" + node, popupFeatures);
+    if (!copsSshWindow) {
       alert("Pop-up blocked. Please allow pop-ups for this site to open the SSH terminal.");
       return;
     }
-    kslSshWindow.name = "cops-ssh-" + node;
-    kslSshWindow.document.open();
-    kslSshWindow.document.write(buildSshHtml(node));
-    kslSshWindow.document.close();
-    kslSshWindow.focus();
+    copsSshWindow.name = "cops-ssh-" + node;
+    copsSshWindow.document.open();
+    copsSshWindow.document.write(buildSshHtml(node));
+    copsSshWindow.document.close();
+    copsSshWindow.focus();
   });
 
   Shiny.addCustomMessageHandler("ssh_update", function(text) {
-    if (kslSshWindow && !kslSshWindow.closed) {
-      var term = kslSshWindow.document.getElementById("sol-term");
+    if (copsSshWindow && !copsSshWindow.closed) {
+      var term = copsSshWindow.document.getElementById("sol-term");
       if (term) {
         term.textContent = text || "";
         term.scrollTop = term.scrollHeight;
@@ -280,10 +280,10 @@
   });
 
   Shiny.addCustomMessageHandler("ssh_close_window", function(msg) {
-    if (kslSshWindow && !kslSshWindow.closed) {
-      try { kslSshWindow.close(); } catch (e) {}
+    if (copsSshWindow && !copsSshWindow.closed) {
+      try { copsSshWindow.close(); } catch (e) {}
     }
-    kslSshWindow = null;
+    copsSshWindow = null;
   });
 
   function buildConsoleHtml(msg) {
@@ -313,19 +313,19 @@
       '</head><body>',
       '  <div class="cops-console-toolbar">',
       '    <span class="cops-console-title">' + ctype + ' — ' + node + '</span>',
-      '    <button class="cops-console-btn success" onclick="kslPower(\'on\')">Power ON</button>',
-      '    <button class="cops-console-btn danger" onclick="kslPower(\'off\')">Power OFF</button>',
-      '    <button class="cops-console-btn warning" onclick="kslPower(\'reset\')">Reset</button>',
-      '    <button class="cops-console-btn danger" onclick="kslDisconnect()">Disconnect</button>',
+      '    <button class="cops-console-btn success" onclick="copsPower(\'on\')">Power ON</button>',
+      '    <button class="cops-console-btn danger" onclick="copsPower(\'off\')">Power OFF</button>',
+      '    <button class="cops-console-btn warning" onclick="copsPower(\'reset\')">Reset</button>',
+      '    <button class="cops-console-btn danger" onclick="copsDisconnect()">Disconnect</button>',
       '  </div>',
       '  <div class="cops-console-view"><iframe src="' + url + '"></iframe></div>',
       '  <script>',
       '    var seq = 0;',
-      '    function kslPower(cmd) {',
+      '    function copsPower(cmd) {',
       '      seq++;',
       '      try { window.opener.Shiny.setInputValue("console_popup_power", "' + node + '|" + cmd + "|' + ct + '|" + seq, {priority: "event"}); } catch(e) {}',
       '    }',
-      '    function kslDisconnect() {',
+      '    function copsDisconnect() {',
       '      seq++;',
       '      try { window.opener.Shiny.setInputValue("console_popup_disconnect", "' + node + '|' + ct + '|" + seq, {priority: "event"}); } catch(e) {}',
       '      setTimeout(function() { window.close(); }, 300);',
@@ -352,11 +352,11 @@
   });
 
   window.addEventListener("beforeunload", function() {
-    if (kslSolWindow && !kslSolWindow.closed) {
-      try { kslSolWindow.close(); } catch (e) {}
+    if (copsSolWindow && !copsSolWindow.closed) {
+      try { copsSolWindow.close(); } catch (e) {}
     }
-    if (kslSshWindow && !kslSshWindow.closed) {
-      try { kslSshWindow.close(); } catch (e) {}
+    if (copsSshWindow && !copsSshWindow.closed) {
+      try { copsSshWindow.close(); } catch (e) {}
     }
   });
 })();

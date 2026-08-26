@@ -28,13 +28,11 @@
   --cops-disabled:    #6F7D90;
 
   /* Map to existing cops variables so legacy classes keep working */
-  --cops-bg:           var(--cops-bg);
+  --cops-bg-1:         var(--cops-bg);
   --cops-bg-2:         var(--cops-surface);
   --cops-bg-3:         var(--cops-elevated);
   --cops-bg-4:         #1f2b3a;
-  --cops-border:       var(--cops-border);
   --cops-border-2:     #3a4b5f;
-  --cops-text:         var(--cops-text);
   --cops-text-dim:     var(--cops-muted);
   --cops-text-mute:    var(--cops-disabled);
   --cops-accent:       var(--cops-active);
