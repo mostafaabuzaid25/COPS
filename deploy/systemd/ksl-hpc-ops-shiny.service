@@ -6,8 +6,6 @@ Wants=network-online.target
 [Service]
 Type=simple
 User=root
-WorkingDirectory=/opt/ksl-hpc-ops
-Environment=COPS_APP_DIR=/opt/ksl-hpc-ops
 Environment=COPS_SHINY_HOST=127.0.0.1
 Environment=COPS_SHINY_PORT=3838
 # Override these in /etc/cops/cops.env for a different site.
@@ -18,7 +16,7 @@ EnvironmentFile=-/etc/cops/cops.env
 # COPS binds to loopback ONLY.  Browser access goes through the frontend
 # (see COPS_FND in /etc/cops/cops.env) over the reverse SSH tunnel
 # established by ksl-hpc-ops-tunnel.service.  Never bind 0.0.0.0 here.
-ExecStart=/opt/ksl-hpc-ops/bin/cops-shiny-start
+ExecStart=/bin/bash -c 'exec ${COPS_APP_DIR}/bin/cops-shiny-start'
 Restart=on-failure
 RestartSec=5
 

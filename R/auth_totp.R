@@ -60,7 +60,7 @@ ksl_totp_current <- function(secret) {
 #' Generate a QR code SVG for provisioning.
 ksl_totp_qr_svg <- function(username, secret, issuer = "COPS") {
   domain <- ksl_auth_cfg("institutional_domain") %||%
-            if (exists("ksl_site") && !is.null(ksl_site()$institutional_domain) && nzchar(as.character(ksl_site()$institutional_domain[1]))) as.character(ksl_site()$institutional_domain[1]) else "case.edu"
+            if (exists("ksl_site") && !is.null(ksl_site()$institutional_domain) && nzchar(as.character(ksl_site()$institutional_domain[1]))) as.character(ksl_site()$institutional_domain[1]) else "example.edu"
   label <- paste0(username, "@", domain)
   t <- ksl_totp_object(secret)
   uri <- t$provisioning_uri(label, issuer = issuer)

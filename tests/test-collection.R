@@ -284,15 +284,15 @@ expect_equal(wrote_forced, TRUE, "forced progress update always writes")
 expect_equal(ksl_read_source_states()$throttletest$state, "done", "final progress state persisted")
 
 # --- Network address / route parsing -----------------------------------------
-ip_txt <- '[{"ifname":"eno1","address":"00:11:22:33:44:55","operstate":"UP","flags":["UP"],"mtu":1500,"addr_info":[{"family":"inet","local":"192.168.1.10","prefixlen":24}]},{"ifname":"ens2f0np0","address":"00:11:22:33:44:66","operstate":"UP","flags":["UP"],"mtu":9000,"addr_info":[{"family":"inet","local":"10.0.0.5","prefixlen":24}]}]'
-rt_txt <- '[{"dst":"default","gateway":"192.168.1.1","dev":"eno1","metric":100},{"dst":"10.0.0.0/24","dev":"ens2f0np0","prefsrc":"10.0.0.5"}]'
+ip_txt <- '[{"ifname":"eno1","address":"00:11:22:33:44:55","operstate":"UP","flags":["UP"],"mtu":1500,"addr_info":[{"family":"inet","local":"10.0.0.10","prefixlen":24}]},{"ifname":"ens2f0np0","address":"00:11:22:33:44:66","operstate":"UP","flags":["UP"],"mtu":9000,"addr_info":[{"family":"inet","local":"10.0.0.5","prefixlen":24}]}]'
+rt_txt <- '[{"dst":"default","gateway":"10.0.0.1","dev":"eno1","metric":100},{"dst":"10.0.0.0/24","dev":"ens2f0np0","prefsrc":"10.0.0.5"}]'
 ip <- ksl_parse_net_ip(ip_txt)
 expect_equal(length(ip), 2L, "ip -j addr parsed two interfaces")
-expect_equal(ip$eno1$ipv4[1], "192.168.1.10/24", "eno1 IPv4 with prefix")
+expect_equal(ip$eno1$ipv4[1], "10.0.0.10/24", "eno1 IPv4 with prefix")
 expect_equal(ip$ens2f0np0$mtu, 9000, "ens2f0np0 MTU parsed")
 rt <- ksl_parse_net_route(rt_txt)
 expect_equal(rt$default_dev, "eno1", "default route device")
-expect_equal(rt$default_gateway, "192.168.1.1", "default gateway")
+expect_equal(rt$default_gateway, "10.0.0.1", "default gateway")
 expect_equal(rt$routes$ens2f0np0[[1]]$dst, "10.0.0.0/24", "per-device subnet route")
 
 ethtool_txt <- paste(
@@ -312,8 +312,8 @@ probe <- paste(
 inv <- ksl_parse_ssh_inventory(probe)
 expect_equal(length(inv$nics), 2L, "probe yields two nics")
 expect_equal(inv$nics[[1]]$name, "eno1", "first nic name")
-expect_equal(inv$nics[[1]]$ipv4, "192.168.1.10/24", "first nic IPv4")
-expect_equal(inv$nics[[1]]$gateway, "192.168.1.1", "first nic gateway")
+expect_equal(inv$nics[[1]]$ipv4, "10.0.0.10/24", "first nic IPv4")
+expect_equal(inv$nics[[1]]$gateway, "10.0.0.1", "first nic gateway")
 expect_equal(inv$nics[[1]]$is_uplink, TRUE, "eno1 is uplink")
 expect_equal(inv$nics[[2]]$is_uplink, FALSE, "ens2f0np0 is not uplink")
 expect_equal(inv$nics[[2]]$speed, 25000, "ethtool speed parsed as Mbps")

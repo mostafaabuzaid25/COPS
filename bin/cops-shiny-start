@@ -5,7 +5,7 @@
 
 set -e
 
-APP_DIR="${COPS_APP_DIR:-/opt/ksl-hpc-ops}"
+APP_DIR="${COPS_APP_DIR:-$(dirname "$(dirname "$0")")}"
 HOST="${COPS_SHINY_HOST:-127.0.0.1}"
 PORT="${COPS_SHINY_PORT:-3838}"
 

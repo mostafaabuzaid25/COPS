@@ -6,17 +6,13 @@ Wants=network-online.target
 [Service]
 Type=simple
 User=root
-WorkingDirectory=/opt/ksl-hpc-ops
-Environment=KSL_CLUSTERS_CONFIG=/etc/ksl-hpc/clusters/clusters.json
-Environment=KSL_RACKS=/opt/ksl-hpc-ops/config/racks.csv
-Environment=KSL_BMC_CREDS=/etc/ksl-hpc/bmc_creds.json
-Environment=COPS_BOOTSTRAP_ADMINS=root,mxa1026
-Environment=COPS_SUPERUSERS=root,mxa1026
+WorkingDirectory=${COPS_APP_DIR}
+# Load production site settings, then override the few dev-only values below.
+EnvironmentFile=-/etc/cops/cops.env
 Environment=KSL_ENV=development
+Environment=COPS_SHINY_PORT=3839
 Environment=COPS_AUTH_DB=/var/lib/cops-auth/auth-dev.sqlite
-# COPS master key is read from /etc/cops-auth/master.key (root 0600) by default.
-# This dev instance is isolated from production on port 3839.
-ExecStart=/usr/bin/R -e 'shiny::runApp("/opt/ksl-hpc-ops", host="127.0.0.1", port=3839)'
+ExecStart=/bin/bash -c 'exec ${COPS_APP_DIR}/bin/cops-shiny-start'
 Restart=on-failure
 RestartSec=5
 

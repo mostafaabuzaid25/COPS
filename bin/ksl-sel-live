@@ -51,7 +51,7 @@ fi
 
 # Collect SEL from each cluster in parallel.
 # Node lists come from the head node's sinfo, but pdsh runs LOCALLY on
-# hpcmgmt1 to reach the compute nodes directly.
+# the COPS management node to reach the compute nodes directly.
 PIDS=""
 while read -r cluster head; do
   [ -z "$head" ] && continue

@@ -44,8 +44,8 @@ your work.
 
 COPS uses Linux identity + TOTP (RFC 6238) for authentication.
 
-1. Open the official frontend at `http://cops.case.edu:3838/`.
-2. Enter your **Linux username** (for example, `mxa1026`) and the current
+1. Open the official frontend at `http://<COPS_FND>:<COPS_SHINY_PORT>/`.
+2. Enter your **Linux username** (for example, `testuser`) and the current
    6-digit TOTP code.
 3. On first access, an administrator must have set your state to `ALLOWED` in
    the **Users & Access** tab.
@@ -55,7 +55,7 @@ COPS uses Linux identity + TOTP (RFC 6238) for authentication.
 1. Ask an admin to add you on **Config > Users & Access**.
 2. From the login screen, choose **Set up authenticator**.
 3. Enter your Linux username. COPS will email a short enrollment token to
-   `username@case.edu`.
+   `username@<COPS_INSTITUTIONAL_DOMAIN>`.
 4. Enter the enrollment token, scan the QR code with your authenticator app,
    then confirm the first 6-digit code.
 
@@ -156,12 +156,12 @@ For more detail, see:
 
 The physical rack layout is defined in the rack inventory CSV. The live path is
 controlled by the `KSL_RACKS` environment variable (default:
-`/opt/ksl-hpc-ops/config/racks.csv`).
+`<COPS_RACKS_FILE>`).
 
 ```csv
 hostname,rack,ru,height,cluster,high_bw,low_bw,type,bmc_ip,bmc_user,bmc_check
-comp349,KH20,22,2,markov,compt349,comp349,GPU,192.168.180.72,root,yes
-node002,KH20,20,1,markov03,node002t,node002,CPU,192.168.177.201,root,yes
+cpu-legacy-01,KH20,22,2,cluster-a,cpu-node-01,cpu-legacy-01,GPU,<BMC-IP>,root,yes
+cpu-node-02,KH20,20,1,cluster-b,cpu-node-02t,cpu-node-02,CPU,<BMC-IP>,root,yes
 ```
 
 #### Required columns
@@ -204,11 +204,11 @@ section in the UI:
 #### BMC map (`config/bmc_map.txt`)
 
 This file maps **legacy** hostnames to BMC IP addresses. It is keyed by the
-legacy name (e.g., `comp349`), not the Slurm name (`compt349`).
+legacy name (e.g., `cpu-legacy-01`), not the Slurm name (`cpu-node-01`).
 
 ```text
-comp349:192.168.180.72
-comp350:192.168.180.73
+cpu-legacy-01:<BMC-IP>
+cpu-node-02:<BMC-IP>
 ```
 
 The map is used for:
@@ -222,7 +222,7 @@ The map is used for:
 BMC credentials live in a root-only file outside the repository.
 
 ```bash
-/etc/ksl-hpc/bmc_creds.json   # default
+<COPS_BMC_CREDS_FILE>   # default
 ```
 
 Requirements:
@@ -238,7 +238,7 @@ use `ipmitool -P`, because it exposes the password in `ps`.
 ### SSH Setup and Management Node Responsibilities
 
 COPS runs all collection and control commands from the management host
-`hpcmgmt1`. `hpcmgmt1` must be able to reach:
+`<COPS_MGMT>`. `<COPS_MGMT>` must be able to reach:
 
 - **BMC subnets** for local `ipmitool -I lanplus`.
 - **Compute nodes** via `ssh`/`pdsh`.
@@ -246,45 +246,44 @@ COPS runs all collection and control commands from the management host
 
 #### Required SSH keys
 
-Generate a dedicated key on `hpcmgmt1`:
+Generate a dedicated key on `<COPS_MGMT>`:
 
 ```bash
 ssh-keygen -t ed25519 -f ~/.ssh/id_cops -N ""
-ssh-copy-id -i ~/.ssh/id_cops.pub root@markov01
-ssh-copy-id -i ~/.ssh/id_cops.pub root@hpc11
-ssh-copy-id -i ~/.ssh/id_cops.pub root@hpcmaster1
+# Repeat for each configured head node
+ssh-copy-id -i ~/.ssh/id_cops.pub root@<COPS_SLURM_HEAD_EXAMPLE>
 ```
 
 For compute nodes, COPS uses `StrictHostKeyChecking=accept-new` so reimaged
-nodes are re-enrolled automatically. `hpcmgmt1` pre-cleans stale host keys
+nodes are re-enrolled automatically. `<COPS_MGMT>` pre-cleans stale host keys
 before each SSH sweep.
 
 #### Management node responsibilities
 
 | Service | Responsibility |
 |---|---|
-| `ksl-hpc-ops-shiny.service` | Runs the Shiny app bound to `127.0.0.1:3838`. |
+| `ksl-hpc-ops-shiny.service` | Runs the Shiny app bound to `127.0.0.1:<COPS_SHINY_PORT>`. |
 | `ksl-hpc-ops-refresh.service` | Background collection loop (`bin/ksl-refresh`). |
-| `ksl-hpc-ops-tunnel.service` | Reverse SSH tunnel to `kslpower`. |
+| `ksl-hpc-ops-tunnel.service` | Reverse SSH tunnel to `<COPS_FND>`. |
 | `ksl-hpc-ops-websockify.service` | NoVNC/WebSocket proxy for detachable consoles. |
 | `ksl-hpc-ops-audit-tailer.service` | Formats the audit log into the journal. |
 
-The frontend `kslpower` only runs nginx and the tunnel endpoint; it does **not**
+The frontend `<COPS_FND>` only runs nginx and the tunnel endpoint; it does **not**
 run collectors, hold credentials, or act as a jump host.
 
 ### Slurm Configuration
 
 The live cluster configuration is at the path set by `KSL_CLUSTERS_CONFIG`
-(default: `/etc/ksl-hpc/clusters/clusters.json`). The repo file at
+(default: `<COPS_CLUSTERS_CONFIG>`). The repo file at
 `config/clusters.json` is a template.
 
 ```json
 {
   "clusters": [
     {
-      "name": "markov",
-      "public_name": "MARKOV",
-      "head_node": "markov01",
+      "name": "cluster-a",
+      "public_name": "Cluster A",
+      "head_node": "<COPS_SLURM_HEAD_EXAMPLE>",
       "ssh_user": "root",
       "scheduler": "slurm",
       "enabled": true,
@@ -292,7 +291,7 @@ The live cluster configuration is at the path set by `KSL_CLUSTERS_CONFIG`
     }
   ],
   "ipmi": {
-    "creds_file": "/etc/ksl-hpc/bmc_creds.json",
+    "creds_file": "<COPS_BMC_CREDS_FILE>",
     "interface": "lanplus",
     "timeout_s": 10,
     "max_workers": 64
@@ -300,7 +299,7 @@ The live cluster configuration is at the path set by `KSL_CLUSTERS_CONFIG`
   "ssh": {
     "max_workers": 64
   },
-  "bmc_map_file": "/opt/ksl-hpc-ops/config/bmc_map.txt"
+  "bmc_map_file": "<COPS_BMC_MAP_FILE>"
 }
 ```
 
@@ -311,7 +310,7 @@ Clusters**. Changes take effect on the next collection cycle.
 
 Authentication behavior is controlled by `config/auth.yml` and the capability
 map in `config/permissions.yml`. Runtime secrets live outside git under
-`/etc/cops-auth/` and `/var/lib/cops-auth/`.
+`<COPS_MASTER_KEY>` directory and `<COPS_AUTH_DB>` directory.
 
 #### Key files
 
@@ -319,9 +318,9 @@ map in `config/permissions.yml`. Runtime secrets live outside git under
 |---|---|
 | `config/auth.yml` | Domain, TOTP settings, session timeouts, storage paths, superuser list. |
 | `config/permissions.yml` | Maps Linux groups to COPS capabilities. |
-| `/etc/cops-auth/master.key` | libsodium master key for encrypting TOTP secrets. Mode `0600`. |
-| `/var/lib/cops-auth/auth.sqlite` | User access, TOTP, sessions, enrollment tokens, audit log. |
-| `/var/lib/cops-auth/control/auth-mode.json` | Auth mode: `NORMAL` or `MAINTENANCE`. |
+| `<COPS_MASTER_KEY>` | libsodium master key for encrypting TOTP secrets. Mode `0600`. |
+| `<COPS_AUTH_DB>` | User access, TOTP, sessions, enrollment tokens, audit log. |
+| `<COPS_AUTH_MODE_FILE>` | Auth mode: `NORMAL` or `MAINTENANCE`. |
 
 #### Bootstrap superusers
 
@@ -330,13 +329,13 @@ The `superusers` list in `config/auth.yml` grants admin access immediately:
 ```yaml
 permissions:
   superusers:
-    - mxa1026
+    - testuser
 ```
 
 You can also seed allowed users at first start with the environment variable:
 
 ```bash
-COPS_BOOTSTRAP_ADMINS=root,mxa1026
+COPS_BOOTSTRAP_ADMINS=root,testuser
 ```
 
 #### Maintenance mode
@@ -344,8 +343,8 @@ COPS_BOOTSTRAP_ADMINS=root,mxa1026
 To lock out normal users during identity-provider work:
 
 ```bash
-sudo /opt/ksl-hpc-ops/bin/cops-authctl maintenance --reason "SSSD upgrade" --expires-in 60m
-sudo /opt/ksl-hpc-ops/bin/cops-authctl normal --reason "SSSD upgrade complete"
+sudo <COPS_APP_DIR>/bin/cops-authctl maintenance --reason "SSSD upgrade" --expires-in 60m
+sudo <COPS_APP_DIR>/bin/cops-authctl normal --reason "SSSD upgrade complete"
 ```
 
 Invalid or unreadable auth control files put the app into `LOCKDOWN`.
@@ -370,7 +369,7 @@ visibility alone is not authorization.
 security, configuration, services, ports, and connectivity.
 
 ```bash
-cd /opt/ksl-hpc-ops
+cd <COPS_APP_DIR>
 ./bin/cops-sanity-check
 ```
 
@@ -407,23 +406,23 @@ are not starved.
 Use `bin/ksl-collect` for one-shot or targeted collection:
 
 ```bash
-/opt/ksl-hpc-ops/bin/ksl-collect --all --force
-/opt/ksl-hpc-ops/bin/ksl-collect --slurm --force
-/opt/ksl-hpc-ops/bin/ksl-collect --ipmi --ssh --force
+<COPS_APP_DIR>/bin/ksl-collect --all --force
+<COPS_APP_DIR>/bin/ksl-collect --slurm --force
+<COPS_APP_DIR>/bin/ksl-collect --ipmi --ssh --force
 ```
 
 Collection sources:
 
 | Source | Path | Output |
 |---|---|---|
-| IPMI | `hpcmgmt1` → local `ipmitool -I lanplus` | `/etc/ksl-hpc-ops/collection/ipmi/` |
-| SSH | `hpcmgmt1` → `pdsh`/`ssh` | `/etc/ksl-hpc-ops/collection/ssh/` |
-| Slurm | `hpcmgmt1` → SSH → head node | `/etc/ksl-hpc-ops/collection/slurm/<cluster>/` |
+| IPMI | `<COPS_MGMT>` → local `ipmitool -I lanplus` | `<COPS_COLLECTION_DIR>/ipmi/` |
+| SSH | `<COPS_MGMT>` → `pdsh`/`ssh` | `<COPS_COLLECTION_DIR>/ssh/` |
+| Slurm | `<COPS_MGMT>` → SSH → head node | `<COPS_COLLECTION_DIR>/slurm/<cluster>/` |
 
 After collection, `ksl_merge_collection()` produces:
 
-- `/etc/ksl-hpc-ops/collection/nodes/<hostname>.json`
-- `/etc/ksl-hpc-ops/collection/merged/all.json`
+- `<COPS_COLLECTION_DIR>/nodes/<hostname>.json`
+- `<COPS_COLLECTION_FILE>`
 
 The Shiny frontend only reads the merged cache and never runs infrastructure
 commands directly.
@@ -438,10 +437,10 @@ The intended archive/clear workflow is:
 
 1. **Collect** the current SEL for the node(s) you intend to clear.
    - Use the **Refresh** button in the node drawer's SEL tab, or
-   - Run `/opt/ksl-hpc-ops/bin/ksl-sel-live` to update the entire snapshot.
+   - Run `<COPS_APP_DIR>/bin/ksl-sel-live` to update the entire snapshot.
 2. **Archive** the SEL before clearing.
    - `bin/cops-sel-archive` will write a timestamped JSON copy to
-     `/var/lib/cops/sel-archive/<node>_YYYYMMDD_HHMMSS.json`.
+     `<COPS_SEL_ARCHIVE_DIR>/<node>_YYYYMMDD_HHMMSS.json`.
 3. **Clear** the SEL.
    - Admin users can click **Clear SEL** in the node drawer, or
    - Run `bin/ksl-sel-live --clear` to clear SEL across all reachable nodes
@@ -449,7 +448,7 @@ The intended archive/clear workflow is:
 4. **Verify** the archive exists and the snapshot shows zero new events.
 
 > Clearing SEL is destructive. Always archive first. The archive directory
-> `/var/lib/cops/sel-archive` is already created by deployment and is checked
+> `<COPS_SEL_ARCHIVE_DIR>` is already created by deployment and is checked
 > by `bin/cops-sanity-check`.
 
 ### Backup, Restore, Upgrade, and Troubleshooting
@@ -459,21 +458,21 @@ The intended archive/clear workflow is:
 Back up these items regularly:
 
 ```text
-/etc/ksl-hpc-ops/collection/        # current snapshot and per-source data
-/etc/ksl-hpc/clusters/clusters.json # live cluster config
-/opt/ksl-hpc-ops/config/racks.csv   # rack layout
-/opt/ksl-hpc-ops/config/bmc_map.txt # BMC host map
-/etc/ksl-hpc/bmc_creds.json         # BMC credentials (root-only)
-/etc/cops-auth/master.key           # TOTP encryption key (root-only)
-/var/lib/cops-auth/auth.sqlite      # user access, TOTP, sessions, audit log
-/var/lib/cops-auth/control/         # auth mode control files
-/var/log/ksl-hpc-ops/audit.log      # audit trail
+<COPS_COLLECTION_DIR>/        # current snapshot and per-source data
+<COPS_CLUSTERS_CONFIG> # live cluster config
+<COPS_RACKS_FILE>   # rack layout
+<COPS_BMC_MAP_FILE> # BMC host map
+<COPS_BMC_CREDS_FILE>         # BMC credentials (root-only)
+<COPS_MASTER_KEY>           # TOTP encryption key (root-only)
+<COPS_AUTH_DB>      # user access, TOTP, sessions, audit log
+<COPS_AUTH_MODE_FILE> directory/         # auth mode control files
+<COPS_AUDIT_LOG>      # audit trail
 ```
 
 A minimal restore is:
 
 1. Restore the application code from git.
-2. Restore `/etc/ksl-hpc-ops/collection/merged/all.json` or trigger a fresh
+2. Restore `<COPS_COLLECTION_FILE>` or trigger a fresh
    collection.
 3. Restore credentials, auth DB, and master key.
 4. Restart services:
@@ -496,10 +495,10 @@ sudo systemctl restart ksl-hpc-ops-shiny ksl-hpc-ops-refresh \
 
 | Symptom | Action |
 |---|---|
-| All nodes show `bmc_unreachable` | Check `/etc/ksl-hpc/bmc_creds.json` and network reachability from `hpcmgmt1`. |
+| All nodes show `bmc_unreachable` | Check `<COPS_BMC_CREDS_FILE>` and network reachability from `<COPS_MGMT>`. |
 | SSH reachable count drops | Verify `~/.ssh/id_cops` is still authorized on compute nodes; check `known_hosts`. |
 | Slurm tab empty | Verify `clusters.json`, SSH to head nodes, and `slurmctld` status. |
-| Console tokens fail | Check `/etc/ksl-hpc-ops/console-tokens` and SHM limits (`ipcs -m`). |
+| Console tokens fail | Check `<COPS_CONSOLE_TOKEN_FILE>` and SHM limits (`ipcs -m`). |
 
 For more troubleshooting guidance, see [`docs/troubleshooting.md`](troubleshooting.md).
 
@@ -510,7 +509,7 @@ For more troubleshooting guidance, see [`docs/troubleshooting.md`](troubleshooti
 ### Repository Layout
 
 ```text
-/opt/ksl-hpc-ops/
+<COPS_APP_DIR>/
 ├── app.R                  # Shiny entry point
 ├── R/                     # Backend logic and UI modules
 │   ├── api_client.R       # IPMI, Slurm, SOL, SSH terminal, name resolution
@@ -564,7 +563,7 @@ For more troubleshooting guidance, see [`docs/troubleshooting.md`](troubleshooti
 Before starting the app or committing, parse every R source file:
 
 ```bash
-cd /opt/ksl-hpc-ops
+cd <COPS_APP_DIR>
 for f in R/*.R app.R; do
   Rscript -e "invisible(parse('$f'))"
 done
@@ -573,7 +572,7 @@ done
 #### Collection regression tests
 
 ```bash
-cd /opt/ksl-hpc-ops
+cd <COPS_APP_DIR>
 Rscript tests/test-collection.R
 ```
 
@@ -598,18 +597,18 @@ Run all of the above in CI before merging to `master`.
 
 #### Development
 
-Run the app on `hpcmgmt1` bound to loopback only:
+Run the app on `<COPS_MGMT>` bound to loopback only:
 
 ```bash
-cd /opt/ksl-hpc-ops
+cd <COPS_APP_DIR>
 KSL_RACKS=config/racks.csv \
-  R -e 'shiny::runApp(".", host="127.0.0.1", port=3838)'
+  R -e 'shiny::runApp(".", host="127.0.0.1", port=<COPS_SHINY_PORT>)'
 ```
 
 Then tunnel or browse locally:
 
 ```bash
-ssh -L 3838:127.0.0.1:3838 hpcmgmt1
+ssh -L <COPS_SHINY_PORT>:127.0.0.1:<COPS_SHINY_PORT> <COPS_MGMT>
 ```
 
 Development defaults often run unauthenticated or with `KSL_APP_ROLE=admin`.
@@ -620,19 +619,19 @@ Never expose the development server directly.
 Production access is only through the official frontend:
 
 ```text
-http://cops.case.edu:3838/
+http://<COPS_FND>:<COPS_SHINY_PORT>/
 ```
 
 The stack is:
 
 ```text
-User -> kslpower:3838 (nginx)
-       -> 127.0.0.1:3837 (reverse SSH tunnel from hpcmgmt1)
-       -> hpcmgmt1:127.0.0.1:3838 (Shiny)
+User -> <COPS_FND>:<COPS_SHINY_PORT> (nginx)
+       -> 127.0.0.1:<COPS_TUNNEL_HTTP_REMOTE_PORT> (reverse SSH tunnel from <COPS_MGMT>)
+       -> <COPS_MGMT>:127.0.0.1:<COPS_SHINY_PORT> (Shiny)
 ```
 
-`hpcmgmt1` Shiny binds `127.0.0.1:3838` only. Direct browser access to
-`hpcmgmt1` is disabled.
+`<COPS_MGMT>` Shiny binds `127.0.0.1:<COPS_SHINY_PORT>` only. Direct browser access to
+`<COPS_MGMT>` is disabled.
 
 ### Git Workflow
 
@@ -642,7 +641,7 @@ Use three primary branches:
 |---|---|
 | `master` | Stable, tested code. Pull requests target this branch. |
 | `development` | Integration branch for features before production. |
-| `production` | What is deployed on `hpcmgmt1`. May lag behind `master`. |
+| `production` | What is deployed on `<COPS_MGMT>`. May lag behind `master`. |
 
 Typical flow:
 
@@ -711,17 +710,17 @@ git checkout -b hotfix/short-description
 2. Make the minimal fix and update `CHANGELOG.md`.
 3. Run syntax checks, `tests/test-collection.R`, and `bin/cops-sanity-check`.
 4. Open pull requests to both `master` and `production`.
-5. After merge, deploy to `hpcmgmt1` and restart services.
+5. After merge, deploy to `<COPS_MGMT>` and restart services.
 
 #### Rollback
 
 If a release breaks production:
 
 1. Identify the last known-good commit on `production`.
-2. Reset or revert on `hpcmgmt1`:
+2. Reset or revert on `<COPS_MGMT>`:
 
 ```bash
-cd /opt/ksl-hpc-ops
+cd <COPS_APP_DIR>
 sudo systemctl stop ksl-hpc-ops-shiny ksl-hpc-ops-refresh
 git fetch origin
 git reset --hard origin/production   # or a specific tag

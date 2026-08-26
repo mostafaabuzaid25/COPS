@@ -345,8 +345,8 @@ ksl_build_local_rack_slots <- function(rack_entry) {
 ksl_merge_local_racks <- function(data, local_layout) {
   if (!local_layout$configured) return(data)
 
-  # Rack CSVs are maintained with legacy names (comp349) while snapshot keys
-  # are Slurm names (compt349).  Build the reverse map once so both rack
+  # Rack CSVs are maintained with legacy names (node01) while snapshot keys
+  # are Slurm names (nodet01).  Build the reverse map once so both rack
   # lookups and the unracked calculation agree on identity.
   slurm_to_legacy <- list()
   for (node_name in names(data$nodes)) {

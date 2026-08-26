@@ -45,9 +45,9 @@
     "Infra": "#999999"
   },
   "clusters": {
-    "Pioneer": "#A6C8FF",
-    "Markov03": "#FFD19A",
-    "Markov02": "#D7A9E3"
+    "Cluster A": "#A6C8FF",
+    "Cluster B": "#FFD19A",
+    "Cluster C": "#D7A9E3"
   },
   "continuous": {
     "viridis_5": [

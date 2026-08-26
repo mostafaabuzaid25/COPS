@@ -8,17 +8,17 @@ All infrastructure communication uses **passwordless SSH keys**. No passwords
 are passed on the command line or stored in source code.
 
 ```
-hpcmgmt1 (app + collection + IPMI host)
+<COPS_MGMT> (app + collection + IPMI host)
   ├── local ipmitool -I lanplus → BMCs
   ├── local pdsh / ssh → compute nodes
-  └── ssh key → Slurm head nodes (markov01 / hpc11 / hpcmaster1)
+  └── ssh key → Slurm head nodes (configured head nodes)
         └── sinfo / scontrol / squeue
 ```
 
 ### Key properties
 
 - **Pre-shared keys only** — `~/.ssh/id_ed25519` (or `id_rsa` / `id_ecdsa`)
-  on hpcmgmt1, deployed via `ssh-copy-id`
+  on <COPS_MGMT>, deployed via `ssh-copy-id`
 - **`StrictHostKeyChecking` is never disabled** — host keys are accepted
   with `accept-new` on first connection, then pinned
 - **BatchMode=yes** for all collection SSH — no interactive prompts
@@ -30,11 +30,11 @@ hpcmgmt1 (app + collection + IPMI host)
 
 ### Direct BMC access
 
-hpcmgmt1 has direct access to BMC subnets. IPMI commands run locally:
+<COPS_MGMT> has direct access to BMC subnets. IPMI commands run locally:
 
-- IPMI commands: hpcmgmt1 → local `ipmitool -I lanplus -H <BMC>`
-- SSH telemetry: hpcmgmt1 → local `pdsh`/`ssh <compute_node>`
-- SOL console: hpcmgmt1 → local `ipmitool sol activate`
+- IPMI commands: <COPS_MGMT> → local `ipmitool -I lanplus -H <BMC>`
+- SSH telemetry: <COPS_MGMT> → local `pdsh`/`ssh <compute_node>`
+- SOL console: <COPS_MGMT> → local `ipmitool sol activate`
 
 ## BMC credential protection
 
@@ -43,14 +43,14 @@ of protection ensure they never leak:
 
 ### Storage
 
-- Credentials live in a **root-only file** on hpcmgmt1
-  (`/etc/ksl-hpc/bmc_creds.json`, mode `0600`), outside git
+- Credentials live in a **root-only file** on <COPS_MGMT>
+  (`<COPS_BMC_CREDS_FILE>`, mode `0600`), outside git
 - The file is referenced by path from `clusters.json` — the password itself
   is never in the config
 
 ### Transport
 
-- hpcmgmt1 reads the credential file with Python (`json.load`)
+- <COPS_MGMT> reads the credential file with Python (`json.load`)
 - The password is exported as `IPMI_PASSWORD` environment variable
 - `ipmitool` reads it with `-E` (environment)
 - **Never `-P`** — that puts the secret in the process list (`ps` visible)
@@ -66,7 +66,7 @@ of protection ensure they never leak:
 | Command-line arguments | No |
 | Audit logs | No |
 | Collection JSON records | No |
-| Environment variables on hpcmgmt1 | No (only transiently for `ipmitool -E`) |
+| Environment variables on <COPS_MGMT> | No (only transiently for `ipmitool -E`) |
 
 ## Authorization roles
 
@@ -96,13 +96,13 @@ The guard checks:
 
 ### Role assignment
 
-- `KSL_APP_PASSWORD` env var or `/etc/ksl-hpc/auth.json` `role` field
+- `KSL_APP_PASSWORD` env var or `<COPS_AUTH_LEGACY_PASSWORD_FILE>` `role` field
 - Default: `admin` (single-user deployment backward compatibility)
 - Multi-user: set `KSL_APP_ROLE` or `auth.json` roles
 
 ## Authentication
 
-- Password loaded from `KSL_APP_PASSWORD` env var or `/etc/ksl-hpc/auth.json`
+- Password loaded from `KSL_APP_PASSWORD` env var or `<COPS_AUTH_LEGACY_PASSWORD_FILE>`
   (root-only, mode `0600`)
 - **No hardcoded credentials** in source code
 - Password comparison uses `digest::digest()` (SHA-256) for constant-time
@@ -113,7 +113,7 @@ The guard checks:
 ## Audit logging
 
 All state-changing operations are logged to
-`/var/log/ksl-hpc-ops/audit.log`:
+`<COPS_AUDIT_LOG>`:
 
 ```json
 {
@@ -121,7 +121,7 @@ All state-changing operations are logged to
   "session_id": "s123456789",
   "actor": "user",
   "action": "power",
-  "target": "compt349",
+  "target": "cpu-node-01",
   "cluster": "pioneer",
   "reason": "off",
   "result": "initiated"

@@ -8,13 +8,13 @@ This document is a reverse-engineered reference of the COPS (Cluster Operations 
 
 ## 1. Executive Summary
 
-COPS is a single-host R/Shiny operations dashboard that runs on `hpcmgmt1` and is exposed to browsers through an nginx reverse proxy on `kslpower`. It collects telemetry from HPC compute nodes using three independent sources:
+COPS is a single-host R/Shiny operations dashboard that runs on `<COPS_MGMT>` and is exposed to browsers through an nginx reverse proxy on `<COPS_FND>`. It collects telemetry from HPC compute nodes using three independent sources:
 
 - **IPMI/BMC** — power state, sensors, FRU, SEL, MC info via local `ipmitool`.
 - **SSH/pdsh** — OS, CPU, memory, GPU, filesystem, network, block-device inventory from powered-on nodes.
 - **Slurm** — scheduler state, job queues, and node allocation from cluster head nodes.
 
-The three source streams are merged into a canonical per-node JSON model, stored in `/etc/ksl-hpc-ops/collection/`, and rendered in a browser as rack views, a node drawer, and operational actions (power, drain/resume, serial consoles, iDRAC).
+The three source streams are merged into a canonical per-node JSON model, stored in `<COPS_COLLECTION_DIR>/`, and rendered in a browser as rack views, a node drawer, and operational actions (power, drain/resume, serial consoles, iDRAC).
 
 ---
 
@@ -34,22 +34,22 @@ COPS lets HPC operators:
 
 ```mermaid
 flowchart LR
-    Browser -->|http://kslpower:3838| kslpower[kslpower nginx]
-    kslpower -->|127.0.0.1:3837| Tunnel[reverse SSH tunnel]
-    Tunnel -->|127.0.0.1:3838| hpcmgmt1[hpcmgmt1 Shiny]
-    hpcmgmt1 -->|local| ipmitool[ipmitool to BMCs]
-    hpcmgmt1 -->|pdsh/ssh| Nodes[compute nodes]
-    hpcmgmt1 -->|ssh| SlurmHeads[markov01 / hpc11 / hpcmaster1]
-    hpcmgmt1 -->|127.0.0.1:6080| noVNC[noVNC / websockify]
+    Browser -->|http://<COPS_FND>:<COPS_SHINY_PORT>| <COPS_FND>[COPS frontend nginx]
+    <COPS_FND> -->|127.0.0.1:<COPS_TUNNEL_HTTP_REMOTE_PORT>| Tunnel[reverse SSH tunnel]
+    Tunnel -->|127.0.0.1:<COPS_SHINY_PORT>| <COPS_MGMT>[COPS Shiny]
+    <COPS_MGMT> -->|local| ipmitool[ipmitool to BMCs]
+    <COPS_MGMT> -->|pdsh/ssh| Nodes[compute nodes]
+    <COPS_MGMT> -->|ssh| SlurmHeads[configured head nodes]
+    <COPS_MGMT> -->|127.0.0.1:<COPS_WEBSOCKIFY_PORT>| noVNC[noVNC / websockify]
 ```
 
 | Host | Role | Trust direction | Key files |
 |------|------|-----------------|-----------|
-| `kslpower` | Browser-facing nginx on port 3838; also terminates noVNC websocket path. | Inbound only; outbound SSH not required. | `deploy/systemd/ksl-hpc-ops-tunnel.service` (originates from hpcmgmt1) |
-| `hpcmgmt1` | Shiny app, collectors, cache, merge engine, console sessions. | Initiates reverse SSH tunnel to kslpower. Runs `ipmitool` locally, SSH/pdsh to nodes, SSH to Slurm heads. | `/opt/ksl-hpc-ops`, `/etc/ksl-hpc-ops/collection`, `/etc/ksl-hpc/bmc_creds.json` |
-| BMCs | IPMI RMCP+ (`lanplus`) | hpcmgmt1 connects to BMC IPs from `config/bmc_map.txt`. | `/etc/ksl-hpc/bmc_creds.json` |
-| Compute nodes | SSH/pdsh target for inventory. | hpcmgmt1 has SSH key; `StrictHostKeyChecking=accept-new`. | `~/.ssh/id_rsa`, `id_ed25519`, `id_ecdsa` |
-| Slurm head nodes | SSH target for `sinfo`, `scontrol`, `squeue`, `sacct`. | hpcmgmt1 SSH key trusted by head nodes. | `config/clusters.json` |
+| `<COPS_FND>` | Browser-facing nginx on port <COPS_SHINY_PORT>; also terminates noVNC websocket path. | Inbound only; outbound SSH not required. | `deploy/systemd/ksl-hpc-ops-tunnel.service` (originates from <COPS_MGMT>) |
+| `<COPS_MGMT>` | Shiny app, collectors, cache, merge engine, console sessions. | Initiates reverse SSH tunnel to <COPS_FND>. Runs `ipmitool` locally, SSH/pdsh to nodes, SSH to Slurm heads. | `<COPS_APP_DIR>`, `<COPS_COLLECTION_DIR>`, `<COPS_BMC_CREDS_FILE>` |
+| BMCs | IPMI RMCP+ (`lanplus`) | <COPS_MGMT> connects to BMC IPs from `config/bmc_map.txt`. | `<COPS_BMC_CREDS_FILE>` |
+| Compute nodes | SSH/pdsh target for inventory. | <COPS_MGMT> has SSH key; `StrictHostKeyChecking=accept-new`. | `~/.ssh/id_rsa`, `id_ed25519`, `id_ecdsa` |
+| Slurm head nodes | SSH target for `sinfo`, `scontrol`, `squeue`, `sacct`. | <COPS_MGMT> SSH key trusted by head nodes. | `config/clusters.json` |
 
 ---
 
@@ -87,10 +87,10 @@ flowchart LR
 
 ## 5. Startup Sequence
 
-1. `systemctl start ksl-hpc-ops-shiny.service` runs `R -e 'shiny::runApp(..., host="127.0.0.1", port=3838)'`.
+1. `systemctl start ksl-hpc-ops-shiny.service` runs `R -e 'shiny::runApp(..., host="127.0.0.1", port=<COPS_SHINY_PORT>)'`.
 2. `app.R` loads `shiny`, `jsonlite`, `digest`, sources all `R/*.R`.
-3. `ksl_load_auth()` reads `KSL_APP_PASSWORD`/`KSL_APP_PASSWORD_FILE` or `/etc/ksl-hpc/auth.json`.
-4. `ksl_cache_init()` ensures `/var/cache/ksl-hpc-ops` exists.
+3. `ksl_load_auth()` reads `KSL_APP_PASSWORD`/`KSL_APP_PASSWORD_FILE` or `<COPS_AUTH_LEGACY_PASSWORD_FILE>`.
+4. `ksl_cache_init()` ensures `<COPS_CACHE_DIR>` exists.
 5. `ksl_cache_start_refresh(15)` starts `bin/ksl-refresh` if not running.
 6. The user logs in via `output$login_page`; `authenticated` becomes `TRUE`.
 7. `output$main_app` renders the rack view; `raw_snapshot` polls `merged/all.json` every 1 s.
@@ -185,13 +185,13 @@ Atomic writes use `ksl_write_json_atomic()`: write to a temp file in the same di
 
 | Path | Purpose |
 |------|---------|
-| `/etc/ksl-hpc-ops/collection/ipmi/<host>.json` | Last IPMI record. |
-| `/etc/ksl-hpc-ops/collection/ssh/<host>.json` | Last SSH record. |
-| `/etc/ksl-hpc-ops/collection/slurm/<cluster>/<node>.json` | Slurm `scontrol`/`sinfo`/`squeue`/`sacct` blocks. |
-| `/etc/ksl-hpc-ops/collection/nodes/<host>.json` | Per-node merged record. |
-| `/etc/ksl-hpc-ops/collection/merged/all.json` | Full merged snapshot consumed by Shiny. |
-| `/etc/ksl-hpc-ops/collection/state/<source>.json` | State/progress for each collector. |
-| `/var/cache/ksl-hpc-ops/snapshot.json` | Legacy cache fallback. |
+| `<COPS_COLLECTION_DIR>/ipmi/<host>.json` | Last IPMI record. |
+| `<COPS_COLLECTION_DIR>/ssh/<host>.json` | Last SSH record. |
+| `<COPS_COLLECTION_DIR>/slurm/<cluster>/<node>.json` | Slurm `scontrol`/`sinfo`/`squeue`/`sacct` blocks. |
+| `<COPS_COLLECTION_DIR>/nodes/<host>.json` | Per-node merged record. |
+| `<COPS_COLLECTION_FILE>` | Full merged snapshot consumed by Shiny. |
+| `<COPS_COLLECTION_DIR>/state/<source>.json` | State/progress for each collector. |
+| `<COPS_CACHE_DIR>/snapshot.json` | Legacy cache fallback. |
 
 Stale handling: `ksl_record_state()` compares `collected_at` to `max_age` (default `KSL_STALE_SECONDS`). UI uses `ksl_inventory_status()` and `look$stale` to gray out stale slots.
 
@@ -259,7 +259,7 @@ The current sensor dashboard lives in `R/topology.R` (`ksl_tab_sensors()` ~1044)
 
 1. `KSL_APP_PASSWORD` env var.
 2. `KSL_APP_PASSWORD_FILE` env var.
-3. `/etc/ksl-hpc/auth.json`.
+3. `<COPS_AUTH_LEGACY_PASSWORD_FILE>`.
 4. Falls back to unconfigured dev mode (warning, `role = "viewer"`).
 
 Login in `app.R` ~193 uses SHA-256 comparison of the password. `session_role` is set at session start.
@@ -295,7 +295,7 @@ Because `ksl_guard()` is bypassed, in practice any authenticated user can reach 
 
 ### noVNC / iDRAC / KVM
 
-- `ksl_console_start()` (R/zz_console.R ~13) writes a token to `/etc/ksl-hpc-ops/console-tokens`.
+- `ksl_console_start()` (R/zz_console.R ~13) writes a token to `<COPS_CONSOLE_TOKEN_FILE>`.
 - `ksl_console_start_x_session()` launches Xvfb, xterm, x11vnc on a random high port.
 - `ksl_console_start_x_session_idrac()` launches Chromium in kiosk mode against the iDRAC web UI.
 - `www/sol_terminal.js` opens a `noVNC/vnc.html` window with `path=kvm/websockify?token=<session_id>`.
@@ -309,8 +309,8 @@ Because `ksl_guard()` is bypassed, in practice any authenticated user can reach 
 | `config/clusters.json` | JSON | Admin | `ksl_load_clusters()`, collectors, UI | `clusters[].head_node`, `ipmi.creds_file`, `ssh.max_workers`, `bmc_map_file`. |
 | `config/racks.csv` | CSV | Admin/merge engine | `ksl_read_inventory()`, rack view, merge | Columns: `hostname`/`device`, `rack`, `ru`, `height`, `cluster`, `high_bw`, `low_bw`, `type`, `bmc_ip`, `bmc_user`, `bmc_check`. |
 | `config/bmc_map.txt` | `node:bmc_ip` | Admin | `ksl_resolve_bmc_ip()` | Legacy-name keys. |
-| `/etc/ksl-hpc/bmc_creds.json` | JSON | Admin | `ksl_bmc_profile_reader()`, `ksl_ipmi_power()` | Root-only. Per-node `node_credentials` map. |
-| `/etc/ksl-hpc/auth.json` | JSON | Admin | `ksl_load_auth()` | Root-only. `password`, `role`. |
+| `<COPS_BMC_CREDS_FILE>` | JSON | Admin | `ksl_bmc_profile_reader()`, `ksl_ipmi_power()` | Root-only. Per-node `node_credentials` map. |
+| `<COPS_AUTH_LEGACY_PASSWORD_FILE>` | JSON | Admin | `ksl_load_auth()` | Root-only. `password`, `role`. |
 | `config/fetch_status.json` | JSON | `ksl-fetch-missing`, `ksl-refresh` | UI progress panel | State, current, total, message. |
 
 **Precedence:**
@@ -322,8 +322,8 @@ Because `ksl_guard()` is bypassed, in practice any authenticated user can reach 
 
 ## 20. Deployment
 
-- `ksl-hpc-ops-shiny.service`: run Shiny on `127.0.0.1:3838` as root, environment variables point to config/credentials.
-- `ksl-hpc-ops-tunnel.service`: hpcmgmt1 `ssh -NT -R 127.0.0.1:3837:127.0.0.1:3838 -R 127.0.0.1:6080:127.0.0.1:6080 root@kslpower`.
+- `ksl-hpc-ops-shiny.service`: run Shiny on `127.0.0.1:<COPS_SHINY_PORT>` as root, environment variables point to config/credentials.
+- `ksl-hpc-ops-tunnel.service`: <COPS_MGMT> `ssh -NT -R 127.0.0.1:<COPS_TUNNEL_HTTP_REMOTE_PORT>:127.0.0.1:<COPS_SHINY_PORT> -R 127.0.0.1:<COPS_WEBSOCKIFY_PORT>:127.0.0.1:<COPS_WEBSOCKIFY_PORT> root@<COPS_FND>`.
 - `ksl-hpc-ops-refresh.service`: runs `bin/ksl-refresh` daemon.
 - `ksl-hpc-ops-websockify.service`: noVNC/websockify for console VNC traffic.
 
@@ -517,8 +517,8 @@ Because `ksl_guard()` is bypassed, in practice any authenticated user can reach 
 - SSH keys: pre-shared; no passwords in code.
 - Node/power command validation: `ksl_valid_node()` and `ksl_valid_hostname()` reject shell metacharacters.
 - Action gating: `ksl_node_power_control_allowed()` prevents power actions on non-drained nodes with jobs.
-- Reverse tunnel: hpcmgmt1 initiates to kslpower; kslpower has no SSH trust to hpcmgmt1.
-- Shiny binds `127.0.0.1:3838` only.
+- Reverse tunnel: <COPS_MGMT> initiates to <COPS_FND>; <COPS_FND> has no SSH trust to <COPS_MGMT>.
+- Shiny binds `127.0.0.1:<COPS_SHINY_PORT>` only.
 - **Weakness:** `ksl_guard()` role bypass (P0); `ksl_ssh_bash()` constructs a remote shell string from base64 (safer but still shell); `ksl_ipmi_power()` writes a multi-line bash script to a temp file and executes it.
 
 ---
@@ -549,6 +549,6 @@ Because `ksl_guard()` is bypassed, in practice any authenticated user can reach 
 
 1. **Test failure:** run `Rscript tests/test-collection.R`; if it fails at `ksl_parse_ssh_inventory`, the probe `inventory` section is missing.
 2. **No rack data:** check `KSL_RACKS` env var and `config/racks.csv`; run `ksl_load_local_racks()` in R.
-3. **Stuck collection:** check `/etc/ksl-hpc-ops/collection/.collect.lock` and stale PID.
+3. **Stuck collection:** check `<COPS_COLLECTION_DIR>/.collect.lock` and stale PID.
 4. **Empty node drawer:** verify `collection/merged/all.json` exists and has node key matching rack CSV name.
 5. **Console not loading:** verify `ksl-hpc-ops-websockify.service` and `console-tokens` file.

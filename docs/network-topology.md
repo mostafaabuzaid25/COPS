@@ -171,4 +171,4 @@ BMC network configuration changes
 - `Rscript --vanilla -e 'res <- parse("R/network_ui.R"); cat("network_ui.R parses OK\n")'`
 - `Rscript --vanilla -e 'res <- parse("app.R"); cat("app.R parses OK\n")'`
 - `Rscript --vanilla tests/test-collection.R`
-- Live single-node validation on `comp349`/`compt349` with `bin/ksl-collect-one-node`.
+- Live single-node validation on `cpu-legacy-01`/`cpu-node-01` with `bin/ksl-collect-one-node`.

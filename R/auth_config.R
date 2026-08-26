@@ -15,7 +15,7 @@ ksl_auth_config <- function() {
   site <- if (exists("ksl_site")) ksl_site() else list()
   defaults <- list(
     auth = list(
-      institutional_domain = if (!is.null(site$institutional_domain) && nzchar(as.character(site$institutional_domain[1]))) as.character(site$institutional_domain[1]) else "case.edu",
+      institutional_domain = if (!is.null(site$institutional_domain) && nzchar(as.character(site$institutional_domain[1]))) as.character(site$institutional_domain[1]) else "example.edu",
       access_policy = list(
         mode = "approval_required",
         default_state = "PENDING"
@@ -55,7 +55,7 @@ ksl_auth_config <- function() {
         control_file = if (!is.null(site$auth_mode_file) && nzchar(as.character(site$auth_mode_file[1]))) as.character(site$auth_mode_file[1]) else "/var/lib/cops-auth/control/auth-mode.json"
       ),
       permissions = list(
-        superusers = unlist(strsplit(if (!is.null(site$superusers) && nzchar(as.character(site$superusers[1]))) as.character(site$superusers[1]) else "root,mxa1026", "[,[:space:]]+"))
+        superusers = unlist(strsplit(if (!is.null(site$superusers) && nzchar(as.character(site$superusers[1]))) as.character(site$superusers[1]) else "root,admin", "[,[:space:]]+"))
       ),
       rate_limit = list(
         login_window_seconds = 300,

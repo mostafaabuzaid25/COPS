@@ -52,7 +52,7 @@
 
   <rect x="50" y="190" width="400" height="120" rx="8" fill="#0d1117" stroke="#21262d"/>
   <text x="70" y="212" fill="#e7b84b" font-size="11" font-weight="700">BMC Credentials</text>
-  <text x="70" y="230" fill="#c9d1d9" font-size="9">▸ Stored in root-only file on hpcmgmt1</text>
+  <text x="70" y="230" fill="#c9d1d9" font-size="9">▸ Stored in root-only file on <COPS_MGMT></text>
   <text x="70" y="245" fill="#c9d1d9" font-size="9">▸ Never in source, logs, browser, or Git</text>
   <text x="70" y="260" fill="#c9d1d9" font-size="9">▸ Passed via IPMI_PASSWORD env + ipmitool -E</text>
   <text x="70" y="275" fill="#ed6b6b" font-size="9" font-weight="600">✗ Never -P (visible in ps)</text>
@@ -105,7 +105,7 @@
   <!-- Audit logging -->
   <text x="50" y="445" fill="#8b949e" font-size="11" font-weight="700">AUDIT LOGGING</text>
   <rect x="50" y="455" width="800" height="50" rx="8" fill="#0d1117" stroke="#21262d"/>
-  <text x="70" y="475" fill="#c9d1d9" font-size="9">▸ /var/log/ksl-hpc-ops/audit.log</text>
+  <text x="70" y="475" fill="#c9d1d9" font-size="9">▸ <COPS_AUDIT_LOG></text>
   <text x="70" y="490" fill="#c9d1d9" font-size="9">▸ Records: power on/off/reset · drain/resume · SEL clear · SSH/SOL connect/disconnect</text>
   <text x="70" y="500" fill="#8b949e" font-size="8">Never logs passwords or secrets · Records actor, target, result, session ID</text>
   <text x="450" y="475" fill="#c9d1d9" font-size="9">▸ ksl_guard() on EVERY mutation handler</text>

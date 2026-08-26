@@ -36,7 +36,7 @@
 </defs>
 
 <rect width="260" height="220" class="bg"/>
-<g id="bmc-1" data-component="bmc" data-name="BMC / iDRAC" data-ip="192.168.1.50" data-health="ok">
+<g id="bmc-1" data-component="bmc" data-name="BMC / iDRAC" data-ip="10.0.0.1" data-health="ok">
   <rect x="44" y="62" width="172" height="86" rx="14" class="bmc"/>
   <rect x="68" y="84" width="50" height="40" rx="6" fill="#fff1f2" stroke="#db2777" stroke-width="2"/>
   <circle cx="170" cy="104" r="8" class="status-ok"/>

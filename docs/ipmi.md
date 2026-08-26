@@ -7,7 +7,7 @@
 IPMI collection provides out-of-band hardware telemetry: power state, sensor
 readings, system event log, field replaceable unit data, and management
 controller info. All commands run via `ipmitool -I lanplus` locally on
-hpcmgmt1, fanned out with `xargs -P`.
+<COPS_MGMT>, fanned out with `xargs -P`.
 
 ## Collection phases
 
@@ -62,8 +62,8 @@ tab refresh button.
 
 ### Storage
 
-BMC credentials live in a **root-only file** on hpcmgmt1
-(`/etc/ksl-hpc/bmc_creds.json`, mode `0600`), outside git. The file is
+BMC credentials live in a **root-only file** on <COPS_MGMT>
+(`<COPS_BMC_CREDS_FILE>`, mode `0600`), outside git. The file is
 referenced by path from `clusters.json` (`ipmi.creds_file`).
 
 ### Transport
@@ -71,7 +71,7 @@ referenced by path from `clusters.json` (`ipmi.creds_file`).
 The password **never** enters an R object, command argument, source record,
 or log. `ipmitool` receives it only through:
 
-1. hpcmgmt1 reads the credential file with Python (`json.load`)
+1. <COPS_MGMT> reads the credential file with Python (`json.load`)
 2. The password is exported as `IPMI_PASSWORD` environment variable
 3. `ipmitool` reads it with `-E` (environment)
 
@@ -110,21 +110,21 @@ if the affinity is lost.
 
 ### Out-of-band (OOB)
 
-The primary path: `ipmitool -I lanplus -H <BMC_IP>` run locally on hpcmgmt1.
+The primary path: `ipmitool -I lanplus -H <BMC_IP>` run locally on <COPS_MGMT>.
 This works for powered-on **and** powered-off nodes, and supports SOL console.
 
 ### In-band
 
 When in-band IPMI via `pdsh` is used as a fallback, it:
 
-- Runs `ipmitool` on the compute node itself (via local pdsh from hpcmgmt1)
+- Runs `ipmitool` on the compute node itself (via local pdsh from <COPS_MGMT>)
 - Requires a running OS — **cannot** serve powered-off nodes or SOL console
 - Is tagged `source=ipmi_inband`, `access=in_band`, with a `limitation` string
 
 ## Power control
 
 Single-node power control (`ksl_ipmi_power()`) runs `ipmitool chassis power
-<on|off|reset|status>` locally on hpcmgmt1. The BMC IP is resolved from
+<on|off|reset|status>` locally on <COPS_MGMT>. The BMC IP is resolved from
 `bmc_map.txt` using the **legacy** node name.
 
 ### Drain interlock
@@ -156,11 +156,11 @@ both in the UI and in `ksl_ipmi_power()`.
 
 ```mermaid
 sequenceDiagram
-    participant K as hpcmgmt1
+    participant K as <COPS_MGMT>
     participant B as BMC / iDRAC
     participant C as Cache
 
-    K->>K: Read /etc/ksl-hpc/bmc_creds.json (root-only)
+    K->>K: Read <COPS_BMC_CREDS_FILE> (root-only)
     K->>K: Export IPMI_PASSWORD
     par Parallel (24 workers)
         K->>B: ipmitool -I lanplus -E chassis power status
@@ -181,13 +181,13 @@ sequenceDiagram
     participant U as User (Admin)
     participant S as Shiny Server
     participant T as tmux (ksl-sol-{node})
-    participant H as hpcmgmt1 (local)
+    participant H as <COPS_MGMT> (local)
     participant B as BMC
 
     U->>S: Click "Open Console"
     S->>S: ksl_guard(admin)
     S->>T: tmux new-session (if not exists)
-    T->>H: local ipmitool on hpcmgmt1
+    T->>H: local ipmitool on <COPS_MGMT>
     H->>H: Export IPMI_PASSWORD
     H->>B: ipmitool -I lanplus -E sol deactivate
     H->>B: ipmitool -I lanplus -E sol activate

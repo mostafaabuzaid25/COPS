@@ -104,7 +104,7 @@
   <g id="dimm-b3" data-component="memory" data-size="64GB" data-health="ok"><rect x="980" y="500" width="22" height="170" rx="5" class="mem"/><text x="991" y="690" text-anchor="middle" class="tiny">B3</text></g>
   <g id="dimm-b4" data-component="memory" data-size="64GB" data-health="ok"><rect x="1010" y="500" width="22" height="170" rx="5" class="mem"/><text x="1021" y="690" text-anchor="middle" class="tiny">B4</text></g>
 
-  <g id="bmc-1" data-component="bmc" data-ip="192.168.1.50" data-health="ok">
+  <g id="bmc-1" data-component="bmc" data-ip="10.0.0.1" data-health="ok">
     <rect x="805" y="682" width="120" height="34" rx="9" class="bmc"/>
     <text x="865" y="704" text-anchor="middle" class="small">BMC / iDRAC</text>
   </g>

@@ -369,14 +369,14 @@ KSL_POWER_COMMANDS <- c("on" = "Power on", "off" = "Power off",
 # Three name forms coexist in this environment and confusing them silently
 # breaks features, so all conversion goes through these helpers:
 #
-#   Slurm name   compt349   snapshot keys, scontrol, sinfo, pdsh targets
-#   legacy name  comp349    rack CSV, bmc_map.txt on the COPS management node
+#   Slurm name   nodet01    snapshot keys, scontrol, sinfo, pdsh targets
+#   legacy name  node01     rack CSV, bmc_map.txt on the COPS management node
 #
 # The only difference is a 't' inserted before the trailing digits.  Earlier
 # code appended 't' to prefixes that already ended in one, producing names
 # like `gputt063`, so the transform is now guarded in both directions.
 
-#' Convert a legacy/base name to its Slurm form (comp349 -> compt349).
+#' Convert a legacy/base name to its Slurm form (node01 -> nodet01).
 #' Names that are already in Slurm form are returned unchanged.
 ksl_slurm_name <- function(node) {
   if (is.null(node) || !nzchar(node)) return(node)
@@ -385,19 +385,19 @@ ksl_slurm_name <- function(node) {
   prefix <- m[2]
   rest <- m[3]
   # Already a Slurm name (prefix ends in 't'): inserting another would give
-  # gput063 -> gputt063, which matches nothing.
+  # gpunode01 -> gpunodett01, which matches nothing.
   if (grepl("t$", prefix)) return(node)
   paste0(prefix, "t", rest)
 }
 
-#' Convert a Slurm name to its legacy form (compt349 -> comp349).
+#' Convert a Slurm name to its legacy form (nodet01 -> node01).
 #' Names with no 't' before the digits are returned unchanged.
 ksl_legacy_name <- function(node) {
   if (is.null(node) || !nzchar(node)) return(node)
   m <- regmatches(node, regexec("^([a-zA-Z]+)t([0-9].*)$", node, perl = TRUE))[[1]]
   if (length(m) == 3) return(paste0(m[2], m[3]))
-  # Markov03 uses a second convention with the marker after the numeric
-  # suffix (classc022t -> classc022, class19t -> class19).
+  # Some clusters use a second convention with the marker after the numeric
+  # suffix (node001t -> node001, node19t -> node19).
   m <- regmatches(node, regexec("^([a-zA-Z]+[0-9]+)t$", node, perl = TRUE))[[1]]
   if (length(m) == 2) return(m[2])
   node
@@ -423,7 +423,7 @@ ksl_apply_naming <- function(node, naming) {
   # Legacy mode-based fallback
   mode <- naming$mode
   if (is.null(mode) || mode == "insert_t") {
-    # Default: insert "t" before numeric suffix (Pioneer behavior)
+    # Default: insert "t" before numeric suffix (cluster-a behavior)
     return(ksl_slurm_name(node))
   }
   if (mode == "same") {
@@ -660,8 +660,8 @@ ksl_ipmi_power <- function(node, cmd) {
 
   # Read BMC IP from the bmc_map file, then run ipmitool locally.
   #
-  # bmc_map.txt is keyed by LEGACY names (comp349), while the snapshot and
-  # this function's caller use Slurm names (compt349).  Looking up the
+  # bmc_map.txt is keyed by LEGACY names (node01), while the snapshot and
+  # this function's caller use Slurm names (nodet01).  Looking up the
   # Slurm name finds nothing and every power action fails.
   # The password is exported as IPMI_PASSWORD and passed with -E rather
   # than -P, because -P puts the secret in the process list where any
@@ -797,7 +797,7 @@ ksl_ssh_term_start <- function(node) {
   # Resolve the SSH target from the merged cache.  high_bw is the actual
   # Slurm/scheduling host name (and for head/infrastructure nodes it is
   # usually the same as the host name).  Do not use ksl_slurm_name(), which
-  # blindly appends a 't' and breaks names like gput063 -> gputt063.
+  # blindly appends a 't' and breaks names like gpunode01 -> gpunodett01.
   data <- ksl_cache_read()
   if (is.null(data) || is.null(data$nodes)) {
     return(list(ok = FALSE, error = "Node cache not available"))

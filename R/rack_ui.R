@@ -377,8 +377,8 @@ ksl_render_slot <- function(slot, nodes, mode, rack_name = "") {
 
   # --- server ---
   device_name <- if (!is.null(slot$device) && is.character(slot$device) && length(slot$device) == 1) slot$device else ""
-  # Rack CSVs use legacy names (comp349) while snapshot keys are Slurm names
-  # (compt349); resolve so slots render live data instead of looking empty.
+  # Rack CSVs use legacy names (node01) while snapshot keys are Slurm names
+  # (nodet01); resolve so slots render live data instead of looking empty.
   resolved_name <- ksl_resolve_node(device_name, nodes)
   node <- if (!is.null(resolved_name)) nodes[[resolved_name]] else NULL
   mode_value <- if (identical(mode, "bare_metal") && !is.null(node)) {

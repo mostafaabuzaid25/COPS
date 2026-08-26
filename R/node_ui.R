@@ -1315,8 +1315,8 @@ ksl_rack_choices <- function(layout) {
 }
 
 ksl_commission_modal <- function(rack, ru, height, rack_choices = character(0)) {
-  # Cluster dropdown: labels are display names (e.g. "Pioneer"), values are
-  # internal names (e.g. "smaster2").  This ensures the CSV stores the
+  # Cluster dropdown: labels are display names (e.g. "Cluster A"), values are
+  # internal names (e.g. "cluster-a").  This ensures the CSV stores the
   # internal cluster name, not the display name.
   cluster_opts <- c("unassigned" = "unassigned",
                     setNames(unname(KSL_CLUSTER_NAMES), names(KSL_CLUSTER_NAMES)))
@@ -1365,8 +1365,8 @@ ksl_edit_ru_modal <- function(node, rack, ru, height, kind = "server", cluster =
   } else {
     "gpu"
   }
-  # Cluster dropdown: labels are display names (e.g. "Pioneer"), values are
-  # internal names (e.g. "smaster2").  If the existing CSV value is a display
+  # Cluster dropdown: labels are display names (e.g. "Cluster A"), values are
+  # internal names (e.g. "cluster-a").  If the existing CSV value is a display
   # name (from the previous bug), resolve it to the internal name so the
   # dropdown selects correctly.
   cluster_opts <- c("unassigned" = "unassigned",

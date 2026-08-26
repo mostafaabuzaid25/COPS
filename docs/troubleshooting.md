@@ -20,7 +20,7 @@ expand.
 **Causes & solutions:**
 
 1. **Wrong credential profile.** The credential file
-   (`/etc/ksl-hpc/bmc_creds.json` on hpcmgmt1) may not contain a profile
+   (`<COPS_BMC_CREDS_FILE>` on <COPS_MGMT>) may not contain a profile
    that matches the BMC. Add the correct username/password pair and rerun
    collection.
 
@@ -39,7 +39,7 @@ expand.
 
 **Verify:**
 ```bash
-# On hpcmgmt1, test a single BMC manually
+# On <COPS_MGMT>, test a single BMC manually
 IPMI_PASSWORD=<password> ipmitool -I lanplus -H <bmc_ip> -U <user> -E chassis power status
 ```
 
@@ -57,21 +57,21 @@ IPMI_PASSWORD=<password> ipmitool -I lanplus -H <bmc_ip> -U <user> -E chassis po
 
 **Causes & solutions:**
 
-1. **SSH key not deployed.** hpcmgmt1's SSH key must be authorized on
+1. **SSH key not deployed.** <COPS_MGMT>'s SSH key must be authorized on
    each compute node. Verify with:
    ```bash
    ssh -o BatchMode=yes -o ConnectTimeout=10 <compute_node> echo OK
    ```
 
 2. **Firewall blocking SSH.** Check iptables/firewalld on the compute node
-   and any network firewalls between hpcmgmt1 and the compute subnet.
+   and any network firewalls between <COPS_MGMT> and the compute subnet.
 
 3. **sshd not running.** The node may be powered on but booting, or sshd
    may have crashed. Check via IPMI SOL console or the BMC web UI.
 
 4. **Host key changed.** If the node was reimaged, its host key changed.
    This reports as `host_key_error`, not `unreachable`. Remove the old key
-   from hpcmgmt1's `known_hosts` or use `StrictHostKeyChecking=accept-new`.
+   from <COPS_MGMT>'s `known_hosts` or use `StrictHostKeyChecking=accept-new`.
 
 5. **SSH banner interference.** Some clusters emit a login banner on both
    stdout and stderr. COPS parses only `#K|` sentinel lines from the probe,
@@ -93,14 +93,14 @@ though clusters are configured in `clusters.json`.
 **Causes & solutions:**
 
 1. **Wrong config path.** The live config is at `KSL_CLUSTERS_CONFIG`
-   (default: `/etc/ksl-hpc/clusters/clusters.json`). The repo's
+   (default: `<COPS_CLUSTERS_CONFIG>`). The repo's
    `config/clusters.json` is only a template. Verify:
    ```bash
    echo $KSL_CLUSTERS_CONFIG
-   cat /etc/ksl-hpc/clusters/clusters.json | python3 -m json.tool
+   cat <COPS_CLUSTERS_CONFIG> | python3 -m json.tool
    ```
 
-2. **Cannot SSH to head node.** hpcmgmt1 must have passwordless SSH
+2. **Cannot SSH to head node.** <COPS_MGMT> must have passwordless SSH
    to the cluster's `head_node` / `login_node`. Test:
    ```bash
    ssh -o BatchMode=yes root@<head_node> sinfo -V
@@ -127,22 +127,22 @@ though clusters are configured in `clusters.json`.
 <summary>Power control fails with "BMC IP not found for &lt;node&gt;"</summary>
 
 **Symptom:** Clicking Power ON/OFF in the node drawer returns "BMC IP not
-found for comp349".
+found for cpu-legacy-01".
 
 **Cause:** The `bmc_map.txt` file is keyed by **legacy** node names (e.g.
-`comp349`), not Slurm names (`compt349`). Power control converts to the
+`cpu-legacy-01`), not Slurm names (`cpu-node-01`). Power control converts to the
 legacy name with `ksl_legacy_name()` before looking up the BMC IP.
 
 **Solutions:**
 
 1. **Missing entry in bmc_map.txt.** Add the node's legacy name and BMC IP:
    ```
-   comp349:10.0.0.49
+   cpu-legacy-01:<node-management-IP>
    ```
 
 2. **Name form mismatch.** Verify the legacy name is correct. The
    difference from the Slurm name is a `t` before the trailing digits:
-   `compt349` (Slurm) → `comp349` (legacy). Do not hand-roll the regex —
+   `cpu-node-01` (Slurm) → `cpu-legacy-01` (legacy). Do not hand-roll the regex —
    use `ksl_legacy_name()`.
 
 3. **bmc_map_file path wrong.** Check `clusters.json`:
@@ -243,15 +243,15 @@ stale data.
 2. **Collection lock stuck.** A previous collection run may have crashed
    without releasing the lock:
    ```bash
-   ls /etc/ksl-hpc-ops/collection/.collect.lock
+   ls <COPS_COLLECTION_DIR>/.collect.lock
    ```
    If the directory exists and the PID in `.collect.lock/pid` is not
    running, remove it:
    ```bash
-   rm -r /etc/ksl-hpc-ops/collection/.collect.lock
+   rm -r <COPS_COLLECTION_DIR>/.collect.lock
    ```
 
-3. **Slurm head node unreachable.** Check SSH from hpcmgmt1 to the head node:
+3. **Slurm head node unreachable.** Check SSH from <COPS_MGMT> to the head node:
    ```bash
    ssh -o BatchMode=yes root@<head_node> echo OK
    ```

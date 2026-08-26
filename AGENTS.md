@@ -38,7 +38,7 @@ systemctl is-active ksl-hpc-ops-shiny ksl-hpc-ops-websockify ksl-hpc-ops-refresh
 - Service: `ksl-hpc-ops-audit-tailer.service`
 - Unit path: `/etc/systemd/system/ksl-hpc-ops-audit-tailer.service`
 - Script: `bin/ksl-audit-tailer`
-- Reads: `/var/log/ksl-hpc-ops/audit.log`
+- Reads: `<COPS_AUDIT_LOG>`
 - Emits formatted lines to stdout/journal with `SyslogIdentifier=ksl-audit`
 
 ```bash
@@ -59,7 +59,7 @@ journalctl -u ksl-hpc-ops-websockify -f
 
 - `x11vnc` is invoked with `-onetile` in `R/zz_console.R` to limit MIT-SHM segment use.
 - If many console sessions fail to start, check `ipcs -m` for SHM exhaustion; `kernel.shmmni` defaults to 4096.
-- Console tokens live in `/etc/ksl-hpc-ops/console-tokens`.
+- Console tokens live in `<COPS_CONSOLE_TOKEN_FILE>`.
 
 ## Git
 

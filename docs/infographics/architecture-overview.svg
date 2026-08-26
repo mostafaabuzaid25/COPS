@@ -50,7 +50,7 @@
   <!-- COPS Application Host -->
   <rect x="30" y="180" width="240" height="160" rx="10" fill="url(#copsGrad)" stroke="#45b9ea" stroke-width="2" filter="url(#glow)"/>
   <text x="150" y="210" text-anchor="middle" fill="#45b9ea" font-size="14" font-weight="700">COPS App Host</text>
-  <text x="150" y="228" text-anchor="middle" fill="#a0aab8" font-size="11">hpcmgmt1 · R/Shiny · :3838</text>
+  <text x="150" y="228" text-anchor="middle" fill="#a0aab8" font-size="11"><COPS_MGMT> · R/Shiny · :<COPS_SHINY_PORT></text>
   <rect x="50" y="245" width="200" height="28" rx="4" fill="#0d1117" stroke="#2a3a4e"/>
   <text x="150" y="263" text-anchor="middle" fill="#c9d1d9" font-size="10">📊 Rack View · Node Viewer</text>
   <rect x="50" y="278" width="200" height="28" rx="4" fill="#0d1117" stroke="#2a3a4e"/>
@@ -61,7 +61,7 @@
   <!-- OOB Management Host -->
   <rect x="340" y="80" width="220" height="140" rx="10" fill="url(#oobGrad)" stroke="#e7b84b" stroke-width="2"/>
   <text x="450" y="110" text-anchor="middle" fill="#e7b84b" font-size="14" font-weight="700">OOB Management Host</text>
-  <text x="450" y="128" text-anchor="middle" fill="#a0aab8" font-size="11">hpcmgmt1 · IPMI/SSH relay</text>
+  <text x="450" y="128" text-anchor="middle" fill="#a0aab8" font-size="11"><COPS_MGMT> · IPMI/SSH relay</text>
   <rect x="360" y="145" width="180" height="24" rx="4" fill="#0d1117" stroke="#4a3a1e"/>
   <text x="450" y="161" text-anchor="middle" fill="#c9d1d9" font-size="10">ipmitool -I lanplus → BMC</text>
   <rect x="360" y="173" width="180" height="24" rx="4" fill="#0d1117" stroke="#4a3a1e"/>
@@ -72,7 +72,7 @@
   <!-- Slurm Login Node -->
   <rect x="340" y="300" width="220" height="120" rx="10" fill="url(#slurmGrad)" stroke="#3fb950" stroke-width="2"/>
   <text x="450" y="330" text-anchor="middle" fill="#3fb950" font-size="14" font-weight="700">Slurm Login / Head Node</text>
-  <text x="450" y="348" text-anchor="middle" fill="#a0aab8" font-size="11">pioneer.case.edu · class-login</text>
+  <text x="450" y="348" text-anchor="middle" fill="#a0aab8" font-size="11"><COPS_SLURM_HEAD_EXAMPLE> · cluster-login</text>
   <rect x="360" y="365" width="180" height="24" rx="4" fill="#0d1117" stroke="#2b5b2b"/>
   <text x="450" y="381" text-anchor="middle" fill="#c9d1d9" font-size="10">sinfo · scontrol · squeue</text>
   <rect x="360" y="393" width="180" height="20" rx="4" fill="#1a2332" stroke="#2b5b2b"/>

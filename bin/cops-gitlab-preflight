@@ -8,9 +8,9 @@
 
 set -uo pipefail
 
-HOST="${COPS_FND:-cops.case.edu}"
+HOST="${COPS_FND:-cops.example.edu}"
 HOST="root@${HOST#root@}"
-KEY="${COPS_TUNNEL_KEY:-/root/.ssh/id_ed25519}"
+KEY="${COPS_TUNNEL_KEY:-$HOME/.ssh/id_ed25519}"
 SHINY_PORT="${COPS_SHINY_PORT:-3838}"
 WEBSOCKIFY_PORT="${COPS_WEBSOCKIFY_PORT:-6080}"
 COPS_PORTS=("$SHINY_PORT" "$WEBSOCKIFY_PORT")

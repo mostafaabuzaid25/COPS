@@ -13,11 +13,9 @@ Wants=network-online.target
 [Service]
 Type=simple
 User=root
-WorkingDirectory=/root
-Environment=COPS_FND=cops.case.edu
 # Override the values below in /etc/cops/cops.env.
 EnvironmentFile=-/etc/cops/cops.env
-ExecStart=/opt/ksl-hpc-ops/bin/cops-tunnel-start
+ExecStart=/bin/bash -c 'exec ${COPS_APP_DIR}/bin/cops-tunnel-start'
 Restart=always
 RestartSec=10
 

@@ -1,6 +1,9 @@
 #!/usr/bin/env Rscript
 # bin/cops-weekly-report — generate and optionally send the weekly report
 
+app_dir <- Sys.getenv("COPS_APP_DIR", ".")
+if (nzchar(app_dir) && dir.exists(app_dir)) setwd(app_dir)
+
 suppressPackageStartupMessages({
   source("R/site.R")
   source("R/api_client.R")

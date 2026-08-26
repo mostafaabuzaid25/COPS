@@ -27,11 +27,11 @@ in the outbox until a transport appears.
 
 ## Test email
 
-The only authorized test recipient during development is `mxa1026@case.edu`.
+The only authorized test recipient during development is `<COPS_ADMIN_EMAIL>`.
 Use the **Send Test Email** button in **Config > Notifications** or the CLI:
 
 ```bash
-bin/cops-notify test --to mxa1026@case.edu
+bin/cops-notify test --to <COPS_ADMIN_EMAIL>
 ```
 
 ## CLI

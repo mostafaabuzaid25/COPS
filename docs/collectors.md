@@ -11,19 +11,19 @@ overwritten.
 
 | Collector | SSH path | Tool | Stores to | State file |
 |---|---|---|---|---|
-| **IPMI** | hpcmgmt1 → local `ipmitool` → BMC | `ipmitool -I lanplus` | `collection/ipmi/<host>.json` | `collection/state/ipmi.json` |
-| **SSH** | hpcmgmt1 → local `pdsh`/`ssh` → compute node | `ssh` + static probe | `collection/ssh/<host>.json` | `collection/state/ssh.json` |
-| **Slurm** | hpcmgmt1 → SSH → head node | `sinfo` / `scontrol` / `squeue` | `collection/slurm/<cluster>/slurm.json` | `collection/state/slurm.json` |
+| **IPMI** | <COPS_MGMT> → local `ipmitool` → BMC | `ipmitool -I lanplus` | `collection/ipmi/<host>.json` | `collection/state/ipmi.json` |
+| **SSH** | <COPS_MGMT> → local `pdsh`/`ssh` → compute node | `ssh` + static probe | `collection/ssh/<host>.json` | `collection/state/ssh.json` |
+| **Slurm** | <COPS_MGMT> → SSH → head node | `sinfo` / `scontrol` / `squeue` | `collection/slurm/<cluster>/slurm.json` | `collection/state/slurm.json` |
 
 ## IPMI collector
 
 ### Path
 
 ```
-hpcmgmt1 --local ipmitool -I lanplus--> <BMC IP>
+<COPS_MGMT> --local ipmitool -I lanplus--> <BMC IP>
 ```
 
-`ipmitool` commands fan out locally on hpcmgmt1 using `xargs -P`. hpcmgmt1
+`ipmitool` commands fan out locally on <COPS_MGMT> using `xargs -P`. <COPS_MGMT>
 has direct access to BMC subnets.
 
 ### What it collects
@@ -38,7 +38,7 @@ has direct access to BMC subnets.
 
 ### Parallelism
 
-`xargs -P <max_workers>` locally on hpcmgmt1. Default: 24 parallel `ipmitool`
+`xargs -P <max_workers>` locally on <COPS_MGMT>. Default: 24 parallel `ipmitool`
 targets. Configured via `ipmi.max_workers` in `clusters.json`.
 
 ### Performance
@@ -72,10 +72,10 @@ diminishing returns above ~24.
 ### Path
 
 ```
-hpcmgmt1 --local pdsh / ssh--> <compute node>
+<COPS_MGMT> --local pdsh / ssh--> <compute node>
 ```
 
-hpcmgmt1 connects directly to each compute node via local `pdsh`/`ssh`.
+<COPS_MGMT> connects directly to each compute node via local `pdsh`/`ssh`.
 Only nodes with IPMI `power=on` are targeted.
 
 ### What it collects
@@ -104,7 +104,7 @@ double SSH cost and restore the old serial loop (~20–40 min at scale).
 
 ### Parallelism
 
-`xargs -P <max_workers>` locally on hpcmgmt1. Default: 32 parallel SSH sessions.
+`xargs -P <max_workers>` locally on <COPS_MGMT>. Default: 32 parallel SSH sessions.
 Configured via `ssh.max_workers` in `clusters.json`.
 
 ### Performance
@@ -136,10 +136,10 @@ error classification.
 ### Path
 
 ```
-hpcmgmt1 --R ssh--> <cluster head node> --sinfo/scontrol/squeue-->
+<COPS_MGMT> --R ssh--> <cluster head node> --sinfo/scontrol/squeue-->
 ```
 
-hpcmgmt1 connects via the R `ssh` package to each configured cluster's head
+<COPS_MGMT> connects via the R `ssh` package to each configured cluster's head
 node. This path is independent of the local IPMI/SSH collectors.
 
 ### What it collects
@@ -154,7 +154,7 @@ node. This path is independent of the local IPMI/SSH collectors.
 
 Slurm collection is per-cluster (one SSH session per head node). Multiple
 clusters are collected sequentially. The Slurm text parser
-(`ksl_build_slurm_index()`) runs locally on hpcmgmt1 and indexes all
+(`ksl_build_slurm_index()`) runs locally on <COPS_MGMT> and indexes all
 nodes/jobs in a single pass over the `scontrol` output.
 
 ### Performance
@@ -206,7 +206,7 @@ window in the merged record's `sources` field.
 
 ```mermaid
 sequenceDiagram
-    participant K as hpcmgmt1
+    participant K as <COPS_MGMT>
     participant W as xargs Workers
     participant T as Targets (BMC/Nodes)
 

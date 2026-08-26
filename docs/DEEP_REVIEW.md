@@ -1,6 +1,6 @@
 # COPS — Deep Review Report
 
-**Scope:** source, configuration, scripts, deployment, tests, and runtime behavior of `/opt/ksl-hpc-ops`.
+**Scope:** source, configuration, scripts, deployment, tests, and runtime behavior of `<COPS_APP_DIR>`.
 **Date:** 2026-08-21.
 
 ---
@@ -135,13 +135,13 @@
 | Severity | High |
 | File | `R/zz_console.R` |
 | Function | `ksl_console_start_ssh()` |
-| Evidence | `R/zz_console.R:91` does `host <- ksl_slurm_name(node)`; this can produce names like `gputt063` for GPU nodes and break SSH. The correct target is `high_bw` from the merged cache. |
+| Evidence | `R/zz_console.R:91` does `host <- ksl_slurm_name(node)`; this can produce names like `gpu-node-01t` for GPU nodes and break SSH. The correct target is `high_bw` from the merged cache. |
 | Observed | SSH console may fail for names already in Slurm form. |
 | Expected | Use `ksl_resolve_node()` + `node$high_bw` like `ksl_ssh_term_start()`. |
 | Root cause | Reusing the fragile `t`-insertion name function. |
 | Recommended fix | Resolve from `ksl_cache_read()` and use `high_bw` or legacy hostname. |
 | Regression risk | Low. |
-| Required tests | Open SSH console for `comp350`, `aiscii04`, `gput033`. |
+| Required tests | Open SSH console for `cpu-node-02`, `aiscii04`, `gput033`. |
 
 ---
 

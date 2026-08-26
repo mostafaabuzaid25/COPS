@@ -2,11 +2,11 @@
 
 > **Read this first.** This document is the authoritative handover for any AI
 > agent continuing work on the KSL HPC Operations Dashboard. It supersedes
-> verbal context from prior sessions. Read `/opt/ksl-hpc-ops/AGENTS.md` for
+> verbal context from prior sessions. Read `<COPS_APP_DIR>/AGENTS.md` for
 > operational constraints before making changes.
 
 **Last updated:** 2026-08-24 (rev 6)
-**State:** kslpower frontend + hpcmgmt1 application/operations — production
+**State:** <COPS_FND> frontend + <COPS_MGMT> application/operations — production
 
 ---
 
@@ -16,7 +16,7 @@
 operations dashboard for an out-of-band managed data center with multiple
 Slurm clusters.
 
-**Official user endpoint: `http://cops.case.edu:3838/`**
+**Official user endpoint: `http://<COPS_FND>:<COPS_SHINY_PORT>/`**
 
 ### Architecture
 
@@ -24,23 +24,23 @@ Slurm clusters.
 Browser
    |
    v
-kslpower:3838                      <- Frontend / Access Layer (nginx)
-   |  proxies to 127.0.0.1:3837
+<COPS_FND>:<COPS_SHINY_PORT>                      <- Frontend / Access Layer (nginx)
+   |  proxies to 127.0.0.1:<COPS_TUNNEL_HTTP_REMOTE_PORT>
    |  (sshd reverse-forward)
    |
-   |  reverse SSH tunnel, initiated BY hpcmgmt1
-   |  (ksl-hpc-ops-tunnel.service: -R 127.0.0.1:3837:127.0.0.1:3838)
+   |  reverse SSH tunnel, initiated BY <COPS_MGMT>
+   |  (ksl-hpc-ops-tunnel.service: -R 127.0.0.1:<COPS_TUNNEL_HTTP_REMOTE_PORT>:127.0.0.1:<COPS_SHINY_PORT>)
    v
-hpcmgmt1 127.0.0.1:3838            <- Application / Operations Layer
+<COPS_MGMT> 127.0.0.1:<COPS_SHINY_PORT>            <- Application / Operations Layer
   COPS Shiny (loopback ONLY, ksl-hpc-ops-shiny.service)
      |
-     | reads cached node data from /etc/ksl-hpc-ops/collection/
+     | reads cached node data from <COPS_COLLECTION_DIR>/
      |
      +-- local ipmitool -I lanplus --> BMC
      |
      +-- local pdsh --> target compute nodes
      |
-     +-- SSH --> Slurm head nodes (markov01 / hpc11 / hpcmaster1)
+     +-- SSH --> Slurm head nodes (configured head nodes)
                        +-- sinfo/scontrol/squeue/sacct
 ```
 
@@ -48,42 +48,42 @@ hpcmgmt1 127.0.0.1:3838            <- Application / Operations Layer
 
 | Item | Value |
 |---|---|
-| Shiny owner | `ksl-hpc-ops-shiny.service` on hpcmgmt1, binds `127.0.0.1:3838` only |
-| Tunnel owner | `ksl-hpc-ops-tunnel.service` on hpcmgmt1, `Restart=always` |
-| Tunnel direction | initiated by hpcmgmt1 toward kslpower (`root@cops.case.edu`, same host as `.case.edu`) |
-| SSH trust | `hpcmgmt1 -> kslpower` only; the COPS `root@kslpower` key was REMOVED from hpcmgmt1's authorized_keys (2026-08-20) |
-| Tunnel key restrictions | `no-agent-forwarding,no-X11-forwarding` on kslpower's authorized_keys entry |
-| kslpower role | browser access only — NO collectors, NO infrastructure commands, NOT a jump host |
-| hpcmgmt1 direct exposure | NONE (nginx on hpcmgmt1 stopped/disabled; conf at `/etc/nginx/conf.d/ksl-hpc-ops.conf.disabled`) |
+| Shiny owner | `ksl-hpc-ops-shiny.service` on <COPS_MGMT>, binds `127.0.0.1:<COPS_SHINY_PORT>` only |
+| Tunnel owner | `ksl-hpc-ops-tunnel.service` on <COPS_MGMT>, `Restart=always` |
+| Tunnel direction | initiated by <COPS_MGMT> toward <COPS_FND> (`root@<COPS_FND>`, same host as `<COPS_FND>`) |
+| SSH trust | `<COPS_MGMT> -> <COPS_FND>` only; the COPS `root@<COPS_FND>` key was REMOVED from <COPS_MGMT>'s authorized_keys (2026-08-20) |
+| Tunnel key restrictions | `no-agent-forwarding,no-X11-forwarding` on <COPS_FND>'s authorized_keys entry |
+| <COPS_FND> role | browser access only — NO collectors, NO infrastructure commands, NOT a jump host |
+| <COPS_MGMT> direct exposure | NONE (nginx on <COPS_MGMT> stopped/disabled; conf at `/etc/nginx/conf.d/ksl-hpc-ops.conf.disabled`) |
 
 **Frontend verification:**
 
 ```bash
-# hpcmgmt1
-ss -lntp | grep ':3838'                    # 127.0.0.1:3838 only
-curl -I http://127.0.0.1:3838/             # 200
+# <COPS_MGMT>
+ss -lntp | grep ':<COPS_SHINY_PORT>'                    # 127.0.0.1:<COPS_SHINY_PORT> only
+curl -I http://127.0.0.1:<COPS_SHINY_PORT>/             # 200
 systemctl status ksl-hpc-ops-shiny ksl-hpc-ops-refresh ksl-hpc-ops-tunnel
 
 # anywhere
-curl -I http://cops.case.edu:3838/   # 200 (WebSocket upgrade -> 101)
+curl -I http://<COPS_FND>:<COPS_SHINY_PORT>/   # 200 (WebSocket upgrade -> 101)
 ```
 
 All collectors are independent (IPMI, SSH, Slurm).  Each writes to its own
-directory under `/etc/ksl-hpc-ops/collection/` and has its own state file.
+directory under `<COPS_COLLECTION_DIR>/` and has its own state file.
 The merge engine combines the per-source files into
-`/etc/ksl-hpc-ops/collection/nodes/<hostname>.json` and a combined
-`/etc/ksl-hpc-ops/collection/merged/all.json`.
+`<COPS_COLLECTION_DIR>/nodes/<hostname>.json` and a combined
+`<COPS_COLLECTION_FILE>`.
 
 **Key invariant:** Shiny never runs infrastructure commands and never parses
 raw tool output. It reads the merged cache. Collection is driven from
-`hpcmgmt1` using local `ipmitool`, local `pdsh`/`ssh`, and the R `ssh` package
+`<COPS_MGMT>` using local `ipmitool`, local `pdsh`/`ssh`, and the R `ssh` package
 for Slurm head nodes.
 
 ### Throughput
 
-Collection is parallel on hpcmgmt1 (`xargs -P` for IPMI, native `pdsh` for
+Collection is parallel on <COPS_MGMT> (`xargs -P` for IPMI, native `pdsh` for
 node SSH). R never issues one remote command per node in a loop. Tuned in the
-**live** config `/etc/ksl-hpc/clusters/clusters.json` — not the repo template:
+**live** config `<COPS_CLUSTERS_CONFIG>` — not the repo template:
 
 * `ipmi.max_workers` (default 64)
 * `ssh.max_workers` (default 64)
@@ -100,7 +100,7 @@ per-node telemetry round trip.
 ### Mandatory collection sequence
 
 1. Fan out `ipmitool -I lanplus ... chassis power status` locally on
-   `hpcmgmt1` to every configured BMC and finish the inventory-wide
+   `<COPS_MGMT>` to every configured BMC and finish the inventory-wide
    classification.
 2. Classify power as `on`, `off`, `unknown`, or `bmc_unreachable`.
 3. Build the SSH target set from `power=on` PLUS `power=bmc_unreachable` and
@@ -117,8 +117,8 @@ The current inventory has 352 rows with configured BMC IPv4 addresses. Rack
 objects historically labeled CPU but lacking a BMC address are excluded from
 the collector target list. The UI still retains those rows as layout objects.
 
-BMC credentials are read locally on `hpcmgmt1` from
-`/etc/ksl-hpc/bmc_creds.json` (mode 0600). The password is exported only to
+BMC credentials are read locally on `<COPS_MGMT>` from
+`<COPS_BMC_CREDS_FILE>` (mode 0600). The password is exported only to
 `ipmitool -E`; it does not enter R memory, argv, source JSON, or logs.
 
 Regression command: `Rscript tests/test-collection.R`.
@@ -131,24 +131,24 @@ collects, merges, and writes the snapshot periodically.
 
 | Host | Role | OS | Notes |
 |---|---|---|---|
-| `hpcmgmt1` | Single application, collection, cache, IPMI, node-management, and orchestration host | RHEL 8.10, R 4.3.3 | Runs the Shiny frontend, all collectors, the merge engine, tmux/SOL consoles, and the cache. Has direct BMC subnet access, compute-node SSH access, and SSH to Slurm head nodes. |
-| `markov01` | MARKOV Slurm head node | — | Passwordless SSH from hpcmgmt1 for sinfo/scontrol/squeue/sacct. |
-| `hpc11` | MARKOV03 Slurm head node | — | Passwordless SSH from hpcmgmt1 for sinfo/scontrol/squeue/sacct. |
-| `hpcmaster1` | PIONEER Slurm head node | RHEL 8.10, Python **3.6.8** | Passwordless SSH from hpcmgmt1. **Write policy: read-only commands OK; any file write/install/config change requires explicit user approval.** |
+| `<COPS_MGMT>` | Single application, collection, cache, IPMI, node-management, and orchestration host | RHEL 8.10, R 4.3.3 | Runs the Shiny frontend, all collectors, the merge engine, tmux/SOL consoles, and the cache. Has direct BMC subnet access, compute-node SSH access, and SSH to Slurm head nodes. |
+| `<COPS_SLURM_HEAD_EXAMPLE>` | Cluster A Slurm head node | — | Passwordless SSH from <COPS_MGMT> for sinfo/scontrol/squeue/sacct. |
+| `<COPS_SLURM_HEAD_EXAMPLE>` | Cluster B Slurm head node | — | Passwordless SSH from <COPS_MGMT> for sinfo/scontrol/squeue/sacct. |
+| `<COPS_SLURM_HEAD_EXAMPLE>` | Cluster C Slurm head node | RHEL 8.10, Python **3.6.8** | Passwordless SSH from <COPS_MGMT>. **Write policy: read-only commands OK; any file write/install/config change requires explicit user approval.** |
 
 ### Cluster configuration
 
-`/opt/ksl-hpc-ops/config/clusters.json` (template) — live config at
-`/etc/ksl-hpc/clusters/clusters.json`:
+`<COPS_APP_DIR>/config/clusters.json` (template) — live config at
+`<COPS_CLUSTERS_CONFIG>`:
 
 | Internal name | Display name | Head node |
 |---|---|---|
-| `markov2` | `MARKOV` | `markov01` |
-| `markov3` | `MARKOV03` | `hpc11` |
-| `smaster2` | `PIONEER` | `hpcmaster1` |
+| `cluster-a` | `Cluster A` | `<COPS_SLURM_HEAD_EXAMPLE>` |
+| `cluster-b` | `Cluster B` | `<COPS_SLURM_HEAD_EXAMPLE>` |
+| `cluster-c` | `Cluster C` | `<COPS_SLURM_HEAD_EXAMPLE>` |
 
-Credentials file: `/etc/ksl-hpc/bmc_creds.json` (root-only, never expose)
-BMC map: `/opt/ksl-hpc-ops/config/bmc_map.txt`
+Credentials file: `<COPS_BMC_CREDS_FILE>` (root-only, never expose)
+BMC map: `<COPS_BMC_MAP_FILE>`
 
 ### Cluster facts
 
@@ -169,16 +169,16 @@ BMC map: `/opt/ksl-hpc-ops/config/bmc_map.txt`
 
 | Path | Purpose |
 |---|---|
-| `/opt/ksl-hpc-ops/app.R` | Main Shiny app (2870 lines). Server logic, observeEvents, modal dialogs. |
-| `/opt/ksl-hpc-ops/R/node_ui.R` | Node drawer with tabs (Overview, Slurm, Jobs, Sensors, SEL, BIOS, Console, GPU). 926 lines. |
-| `/opt/ksl-hpc-ops/R/rack_ui.R` | Rack grid rendering, slot appearance, tooltips. 450 lines. |
-| `/opt/ksl-hpc-ops/R/rack_config.R` | Rack CSV loading and config UI. |
-| `/opt/ksl-hpc-ops/R/rack_pdf.R` | PDF export of rack layouts. |
-| `/opt/ksl-hpc-ops/R/api_client.R` | API client functions, name resolution (`ksl_resolve_node`, `ksl_slurm_name`, `ksl_legacy_name`). |
-| `/opt/ksl-hpc-ops/R/cache.R` | Cache read/write helpers. |
-| `/opt/ksl-hpc-ops/www/styles.css` | All CSS (1003 lines). Rack slot styles around lines 243-315. |
-| `/opt/ksl-hpc-ops/app.js` | Custom JavaScript. |
-| `/opt/ksl-hpc-ops/index.html` | HTML template. |
+| `<COPS_APP_DIR>/app.R` | Main Shiny app (2870 lines). Server logic, observeEvents, modal dialogs. |
+| `<COPS_APP_DIR>/R/node_ui.R` | Node drawer with tabs (Overview, Slurm, Jobs, Sensors, SEL, BIOS, Console, GPU). 926 lines. |
+| `<COPS_APP_DIR>/R/rack_ui.R` | Rack grid rendering, slot appearance, tooltips. 450 lines. |
+| `<COPS_APP_DIR>/R/rack_config.R` | Rack CSV loading and config UI. |
+| `<COPS_APP_DIR>/R/rack_pdf.R` | PDF export of rack layouts. |
+| `<COPS_APP_DIR>/R/api_client.R` | API client functions, name resolution (`ksl_resolve_node`, `ksl_slurm_name`, `ksl_legacy_name`). |
+| `<COPS_APP_DIR>/R/cache.R` | Cache read/write helpers. |
+| `<COPS_APP_DIR>/www/styles.css` | All CSS (1003 lines). Rack slot styles around lines 243-315. |
+| `<COPS_APP_DIR>/app.js` | Custom JavaScript. |
+| `<COPS_APP_DIR>/index.html` | HTML template. |
 
 ### Collectors (R — the Python `/opt/ksl-hpc-api` tree is RETIRED)
 
@@ -188,19 +188,19 @@ part of the production path; do not modify it or reference it in new work.
 
 | Path | Purpose |
 |---|---|
-| `/opt/ksl-hpc-ops/R/collect.R` | IPMI/SSH/Slurm collectors, probe, parsers, merge engine. |
-| `/opt/ksl-hpc-ops/R/ssh.R` | `exec_local`, `exec_local_bash`, `exec_pdsh`, single-node SSH helpers. |
-| `/opt/ksl-hpc-ops/bin/ksl-collect` | Collector dispatcher (`--ipmi --ssh --slurm --all --force`). |
-| `/opt/ksl-hpc-ops/bin/ksl-refresh` | systemd-managed refresh loop (fast Slurm cycle + full sweep). |
-| `/opt/ksl-hpc-ops/tests/test-collection.R` | Collection regression tests (must stay green). |
+| `<COPS_APP_DIR>/R/collect.R` | IPMI/SSH/Slurm collectors, probe, parsers, merge engine. |
+| `<COPS_APP_DIR>/R/ssh.R` | `exec_local`, `exec_local_bash`, `exec_pdsh`, single-node SSH helpers. |
+| `<COPS_APP_DIR>/bin/ksl-collect` | Collector dispatcher (`--ipmi --ssh --slurm --all --force`). |
+| `<COPS_APP_DIR>/bin/ksl-refresh` | systemd-managed refresh loop (fast Slurm cycle + full sweep). |
+| `<COPS_APP_DIR>/tests/test-collection.R` | Collection regression tests (must stay green). |
 
-### Services (hpcmgmt1)
+### Services (<COPS_MGMT>)
 
 | Service | Status | Port |
 |---|---|---|
-| `ksl-hpc-ops-shiny.service` | active | `127.0.0.1:3838` (loopback ONLY) |
+| `ksl-hpc-ops-shiny.service` | active | `127.0.0.1:<COPS_SHINY_PORT>` (loopback ONLY) |
 | `ksl-hpc-ops-refresh.service` | active | — (background collector loop) |
-| `ksl-hpc-ops-tunnel.service` | active | reverse `-R 127.0.0.1:3837:127.0.0.1:3838` to kslpower |
+| `ksl-hpc-ops-tunnel.service` | active | reverse `-R 127.0.0.1:<COPS_TUNNEL_HTTP_REMOTE_PORT>:127.0.0.1:<COPS_SHINY_PORT>` to <COPS_FND> |
 
 systemd unit files are in `deploy/systemd/` in the repo.
 
@@ -208,23 +208,23 @@ systemd unit files are in `deploy/systemd/` in the repo.
 
 | Path | Purpose |
 |---|---|
-| `/etc/ksl-hpc/clusters/clusters.json` | **LIVE** cluster definitions, IPMI/SSH worker config (`KSL_CLUSTERS_CONFIG`). |
-| `/opt/ksl-hpc-ops/config/clusters.json` | Repo template only — editing it does not change runtime. |
-| `/opt/ksl-hpc-ops/config/bmc_map.txt` | Node → BMC IP mapping (legacy names). |
-| `/opt/ksl-hpc-ops/config/racks.csv` | Operator-supplied rack layout. |
-| `/etc/ksl-hpc/bmc_creds.json` | BMC credentials (root-only, 0600). |
-| `/etc/ksl-hpc/auth.json` | App password file (`KSL_APP_PASSWORD_FILE`). |
+| `<COPS_CLUSTERS_CONFIG>` | **LIVE** cluster definitions, IPMI/SSH worker config (`KSL_CLUSTERS_CONFIG`). |
+| `<COPS_APP_DIR>/config/clusters.json` | Repo template only — editing it does not change runtime. |
+| `<COPS_BMC_MAP_FILE>` | Node → BMC IP mapping (legacy names). |
+| `<COPS_RACKS_FILE>` | Operator-supplied rack layout. |
+| `<COPS_BMC_CREDS_FILE>` | BMC credentials (root-only, 0600). |
+| `<COPS_AUTH_LEGACY_PASSWORD_FILE>` | App password file (`KSL_APP_PASSWORD_FILE`). |
 
 ### Cache (live collection tree)
 
 | Path | Purpose |
 |---|---|
-| `/etc/ksl-hpc-ops/collection/ipmi/` | Per-node IPMI records. |
-| `/etc/ksl-hpc-ops/collection/ssh/` | Per-node SSH/telemetry records. |
-| `/etc/ksl-hpc-ops/collection/slurm/<cluster>/` | Per-cluster Slurm records. |
-| `/etc/ksl-hpc-ops/collection/nodes/<hostname>.json` | Merged per-node records. |
-| `/etc/ksl-hpc-ops/collection/merged/all.json` | Combined snapshot read by Shiny. |
-| `/etc/ksl-hpc-ops/collection/state/{ipmi,ssh,slurm}.json` | Collector state/progress (counts, durations). |
+| `<COPS_COLLECTION_DIR>/ipmi/` | Per-node IPMI records. |
+| `<COPS_COLLECTION_DIR>/ssh/` | Per-node SSH/telemetry records. |
+| `<COPS_COLLECTION_DIR>/slurm/<cluster>/` | Per-cluster Slurm records. |
+| `<COPS_COLLECTION_DIR>/nodes/<hostname>.json` | Merged per-node records. |
+| `<COPS_COLLECTION_FILE>` | Combined snapshot read by Shiny. |
+| `<COPS_COLLECTION_DIR>/state/{ipmi,ssh,slurm}.json` | Collector state/progress (counts, durations). |
 
 ---
 
@@ -293,16 +293,16 @@ Each node in `snapshot.json → data.nodes` has:
 
 ```bash
 # Collection regression tests (must stay green)
-cd /opt/ksl-hpc-ops && Rscript tests/test-collection.R
+cd <COPS_APP_DIR> && Rscript tests/test-collection.R
 
 # R syntax check before running the app
-cd /opt/ksl-hpc-ops && for f in R/*.R app.R; do Rscript -e "invisible(parse('$f'))"; done
+cd <COPS_APP_DIR> && for f in R/*.R app.R; do Rscript -e "invisible(parse('$f'))"; done
 
 # One-shot collection
-/opt/ksl-hpc-ops/bin/ksl-collect --all --force
+<COPS_APP_DIR>/bin/ksl-collect --all --force
 
 # Run frontend (debug, loopback only)
-cd /opt/ksl-hpc-ops && R -e 'shiny::runApp(".", host="127.0.0.1", port=3838)'
+cd <COPS_APP_DIR> && R -e 'shiny::runApp(".", host="127.0.0.1", port=<COPS_SHINY_PORT>)'
 
 # Restart services
 systemctl restart ksl-hpc-ops-shiny ksl-hpc-ops-refresh ksl-hpc-ops-tunnel
@@ -313,36 +313,36 @@ journalctl -u ksl-hpc-ops-refresh --no-pager -n 50
 journalctl -u ksl-hpc-ops-tunnel --no-pager -n 20
 
 # Frontend verification
-ss -lntp | grep ':3838'                        # 127.0.0.1:3838 only on hpcmgmt1
-curl -I http://127.0.0.1:3838/                 # 200 locally
-curl -I http://cops.case.edu:3838/   # 200 through the frontend
+ss -lntp | grep ':<COPS_SHINY_PORT>'                        # 127.0.0.1:<COPS_SHINY_PORT> only on <COPS_MGMT>
+curl -I http://127.0.0.1:<COPS_SHINY_PORT>/                 # 200 locally
+curl -I http://<COPS_FND>:<COPS_SHINY_PORT>/   # 200 through the frontend
 ```
 
 ---
 
 ## 5. Python Constraint
 
-hpcmaster1 has **Python 3.6.8**. No dataclasses, no walrus operator, no
+<COPS_SLURM_HEAD_EXAMPLE> has **Python 3.6.8**. No dataclasses, no walrus operator, no
 f-string `=`. Use `subprocess.Popen(...).communicate(timeout=)`, not
-`subprocess.run(capture_output=True)`. Test collector changes on hpcmaster1's
-interpreter, not only on hpcmgmt1's newer Python.
+`subprocess.run(capture_output=True)`. Test collector changes on <COPS_SLURM_HEAD_EXAMPLE>'s
+interpreter, not only on <COPS_MGMT>'s newer Python.
 
 ---
 
 ## 6. Completed Work (current state)
 
 ### Frontend / Access layer (2026-08-20)
-- `kslpower` is the official COPS frontend: `http://cops.case.edu:3838/`.
-- Shiny on hpcmgmt1 binds `127.0.0.1:3838` only; hpcmgmt1 nginx exposure
+- `<COPS_FND>` is the official COPS frontend: `http://<COPS_FND>:<COPS_SHINY_PORT>/`.
+- Shiny on <COPS_MGMT> binds `127.0.0.1:<COPS_SHINY_PORT>` only; <COPS_MGMT> nginx exposure
   removed (service stopped/disabled, conf renamed `.disabled`).
-- Reverse tunnel `ksl-hpc-ops-tunnel.service` initiated by hpcmgmt1
-  (`-R 127.0.0.1:3837:127.0.0.1:3838`), `Restart=always`, verified restart
+- Reverse tunnel `ksl-hpc-ops-tunnel.service` initiated by <COPS_MGMT>
+  (`-R 127.0.0.1:<COPS_TUNNEL_HTTP_REMOTE_PORT>:127.0.0.1:<COPS_SHINY_PORT>`), `Restart=always`, verified restart
   recovery and WebSocket 101 end-to-end.
-- COPS `root@kslpower` key removed from hpcmgmt1 authorized_keys (backup
+- COPS `root@<COPS_FND>` key removed from <COPS_MGMT> authorized_keys (backup
   kept: `/root/.ssh/authorized_keys.bak-*`); verified key auth is now denied.
-- Tunnel key on kslpower restricted: `no-agent-forwarding,no-X11-forwarding`.
+- Tunnel key on <COPS_FND> restricted: `no-agent-forwarding,no-X11-forwarding`.
 
-### Collection (R, all local on hpcmgmt1)
+### Collection (R, all local on <COPS_MGMT>)
 - IPMI-first hard gate: power discovery for all configured BMCs before SSH;
   `off` → `not_attempted_powered_off`, unknown/BMC failure →
   `not_attempted_power_unknown`.
@@ -362,7 +362,7 @@ interpreter, not only on hpcmgmt1's newer Python.
 ### UI
 - Rack slots: body background = node hardware type colour; Slurm/health/power
   state shown as a coloured badge (single effective state, e.g.
-  `MIXED+DRAIN` → `DRAIN`, `DOWN+DRAIN` → `DOWN`); cluster badge like PIONEER.
+  `MIXED+DRAIN` → `DRAIN`, `DOWN+DRAIN` → `DOWN`); cluster badge like Cluster C.
 - Global Slurm palette `KSL_SLURM_COLOURS` + `ksl_slurm_lookup()` /
   `ksl_slurm_color()` used by rack and node UI.
 
@@ -376,7 +376,7 @@ occurrences in journal; `NRestarts=0`).  Root causes were fixed in the node
 drawer/console rework (tab restore feedback loop, SOL/tmux tryCatch).
 
 ### Bug 2: IPMI collection (RESOLVED)
-IPMI runs locally on hpcmgmt1 with `ipmitool -I lanplus` and `-E`; the old
+IPMI runs locally on <COPS_MGMT> with `ipmitool -I lanplus` and `-E`; the old
 split topology is gone.
 
 ### Bug 3: system2 timeout with wait=FALSE (RESOLVED 2026-08-20)
@@ -397,7 +397,7 @@ supported").  Timeout is now applied only when `wait=TRUE`.
    MITM window is accepted; revisit if node keys become centrally managed.
 3. **`/opt/ksl-hpc-api` (retired Python tree)** still exists on disk; remove
    once nothing external references it.
-4. **hpcmaster1 write policy** unchanged: read-only scheduler commands only,
+4. **<COPS_SLURM_HEAD_EXAMPLE> write policy** unchanged: read-only scheduler commands only,
    file writes need explicit approval.
 
 ---
@@ -429,13 +429,13 @@ supported").  Timeout is now applied only when `wait=TRUE`.
 
     | Form | Example | Used by |
     |---|---|---|
-    | Slurm | `compt349` | snapshot keys, `scontrol`, `sinfo`, pdsh targets |
-    | legacy | `comp349` | rack CSV, `bmc_map.txt` on hpcmgmt1 |
+    | Slurm | `cpu-node-01` | snapshot keys, `scontrol`, `sinfo`, pdsh targets |
+    | legacy | `cpu-legacy-01` | rack CSV, `bmc_map.txt` on <COPS_MGMT> |
 
     The difference is a `t` before the trailing digits. Always convert with
     `ksl_slurm_name()` / `ksl_legacy_name()` and resolve snapshot lookups
     with `ksl_resolve_node()` (all in `R/api_client.R`). Never hand-roll the
-    regex: appending `t` unconditionally yields `gput063` → `gputt063`,
+    regex: appending `t` unconditionally yields `gpu-node-01` → `gpu-node-01t`,
     which matches nothing. Power control must use the **legacy** name; Slurm
     actions the **Slurm** name.
 
@@ -454,24 +454,24 @@ supported").  Timeout is now applied only when `wait=TRUE`.
 - Unimplemented features say "NOT ENABLED" explicitly; no placeholder that
   pretends to work.
 - User-configured display names must be rendered exactly as entered,
-  including case (e.g. `MARKOV`).
+  including case (e.g. `Cluster A`).
 - A fresh installation starts empty.
 - Applying inventory overwrites rack inventory rather than appending
   duplicate records.
 - Rack coloring and legends accurately reflect cluster assignments.
-- Management hosts (`hpcmgmt1`) must not be represented as
+- Management hosts (`<COPS_MGMT>`) must not be represented as
   Slurm clusters.
 
 ---
 
 ## 11. BMC / Out-of-Band Notes
 
-BMC subnets (`192.168.176.0/20`, e.g. `192.168.180.72`, `192.168.177.201`)
-are directly routable from `hpcmgmt1`, which runs `ipmitool -I lanplus`
+BMC subnets (`<BMC-subnet>`, e.g. `<BMC-IP>`, `<BMC-IP>`)
+are directly routable from `<COPS_MGMT>`, which runs `ipmitool -I lanplus`
 locally to every BMC.
 
 Current state:
-- OOB via local `ipmitool -I lanplus` on `hpcmgmt1` is the primary path for
+- OOB via local `ipmitool -I lanplus` on `<COPS_MGMT>` is the primary path for
   power discovery, detailed IPMI telemetry, SOL console, and single-node
   power actions.
 - In-band IPMI via pdsh works but needs a running OS. It cannot serve
@@ -480,7 +480,7 @@ Current state:
   string.
 
 Credentials policy:
-- Root-only file on hpcmgmt1 outside git, referenced by name.
+- Root-only file on <COPS_MGMT> outside git, referenced by name.
 - Passed via `IPMI_PASSWORD` env var + `ipmitool -E`.
 - **Never** `-P` on a command line (visible in `ps`).
 - Never in Shiny, git, the rack CSV, or any browser response.
@@ -542,7 +542,7 @@ The prior conversation worked on:
 3. Removing the sensor "Unit" column and converting MB to GB.
 4. Improving inline number/unit formatting.
 5. Fixing rack-view text spacing (node name and cluster text were
-   concatenated as `classct006MARKOV02`).
+   concatenated as `classct006ClusterA02`).
 
 The rack text spacing fix added `gap: 6px` to `.ksl-slot` in CSS. The cluster
 tag is hidden in rack view via `display: none`. The user then reported that
@@ -555,7 +555,7 @@ OOB node instead of in-band for all collection.
 
 ### Current baseline
 
-- Repository: `/opt/ksl-hpc-ops`
+- Repository: `<COPS_APP_DIR>`
 - Remote: `https://github.com/mostafaabuzaid25/ksl-hpc-ops.git`
 - Branches created: `development`, `production`
 - Starting commit: `6bd8a37` (Replace visNetwork graph with infographic in Topology tab)
@@ -572,8 +572,8 @@ OOB node instead of in-band for all collection.
 - `docs/user-guide.md` — operator/administrator/developer guide.
 - `deploy/systemd/ksl-hpc-ops-shiny-dev.service` — isolated dev on `127.0.0.1:3839`.
 - `CHANGELOG.md`, `README.md`, `AGENTS.md` updated.
-- `/var/lib/cops-auth/auth.sqlite` tightened to `0600`.
-- `/var/lib/cops/sel-archive` created.
+- `<COPS_AUTH_DB>` tightened to `0600`.
+- `<COPS_SEL_ARCHIVE_DIR>` created.
 
 ### `bin/cops-sanity-check` results
 
@@ -587,47 +587,47 @@ OOB node instead of in-band for all collection.
 
 WARN items:
 - `github` and `gitlab` named Git remotes are not configured.
-- Duplicate OS IPs: `129.22.100.180`, `169.254.1.2` (observed in the merged snapshot).
+- Duplicate OS IPs: `<duplicate-IP-1>`, `<duplicate-IP-2>` (observed in the merged snapshot).
 
 FAIL item:
-- Duplicate BMC IPs in `config/bmc_map.txt`: `192.168.180.208`, `192.168.183.18`.
+- Duplicate BMC IPs in `config/bmc_map.txt`: `<BMC-IP>`, `<BMC-IP>`.
   These are live config data and require operator review before editing.
 
 ### Runtime services
 
 | Service | Status | Port |
 |---------|--------|------|
-| `ksl-hpc-ops-shiny`       | active | 127.0.0.1:3838 |
+| `ksl-hpc-ops-shiny`       | active | 127.0.0.1:<COPS_SHINY_PORT> |
 | `ksl-hpc-ops-shiny-dev`   | active | 127.0.0.1:3839 |
 | `ksl-hpc-ops-refresh`     | active | — |
 | `ksl-hpc-ops-tunnel`      | active | — |
-| `ksl-hpc-ops-websockify`  | active | 127.0.0.1:6080 |
+| `ksl-hpc-ops-websockify`  | active | 127.0.0.1:<COPS_WEBSOCKIFY_PORT> |
 
 ### Outstanding work
 
 - Push `development` and `production` branches to GitHub/GitLab (requires a
   configured SSH deploy key or token — the local `id_ed25519` is not
   authorized for `git@github.com`).
-- GitLab CE preflight and installation on `kslpower` (preflight command
+- GitLab CE preflight and installation on `<COPS_FND>` (preflight command
   succeeded; install not started to avoid port conflicts with COPS until
   explicit configuration is set).
-- Deep test campaign on `comp349` for report export, SEL workflow, and
+- Deep test campaign on `cpu-legacy-01` for report export, SEL workflow, and
   development/prod isolation.
 - Resolve duplicate BMC IPs in `config/bmc_map.txt`.
 
 ### Contacts / topology
 
-- Management node: `hpcmgmt1`
-- Frontend host: `cops.case.edu:3838`
-- Reverse tunnel: `kslpower:3837` -> `hpcmgmt1:3838`
-- Websockify: `kslpower:6080` -> `hpcmgmt1:6080`
+- Management node: `<COPS_MGMT>`
+- Frontend host: `<COPS_FND>:<COPS_SHINY_PORT>`
+- Reverse tunnel: `<COPS_FND>:<COPS_TUNNEL_HTTP_REMOTE_PORT>` -> `<COPS_MGMT>:<COPS_SHINY_PORT>`
+- Websockify: `<COPS_FND>:<COPS_WEBSOCKIFY_PORT>` -> `<COPS_MGMT>:<COPS_WEBSOCKIFY_PORT>`
 
 ## 14. Quick Start for the Next Agent
 
-1. Read this document and `/opt/ksl-hpc-ops/AGENTS.md`.
+1. Read this document and `<COPS_APP_DIR>/AGENTS.md`.
 2. Run verification:
    ```bash
-   cd /opt/ksl-hpc-ops && for f in R/*.R app.R; do Rscript -e "invisible(parse('$f'))"; done
+   cd <COPS_APP_DIR> && for f in R/*.R app.R; do Rscript -e "invisible(parse('$f'))"; done
    ./bin/cops-sanity-check
    ```
 3. Restart production if needed:
@@ -635,5 +635,5 @@ FAIL item:
    systemctl restart ksl-hpc-ops-shiny ksl-hpc-ops-websockify
    systemctl is-active ksl-hpc-ops-shiny ksl-hpc-ops-websockify ksl-hpc-ops-refresh
    ```
-4. Do NOT commit unless the user asks. Do NOT deploy to `hpcmaster1` without
+4. Do NOT commit unless the user asks. Do NOT deploy to `<COPS_SLURM_HEAD_EXAMPLE>` without
    approval.

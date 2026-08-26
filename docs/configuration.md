@@ -9,7 +9,7 @@ root-only files outside the repository.
 ## clusters.json
 
 The live config file is at the path specified by `KSL_CLUSTERS_CONFIG`
-(default: `/etc/ksl-hpc/clusters/clusters.json`). The repo's
+(default: `<COPS_CLUSTERS_CONFIG>`). The repo's
 `config/clusters.json` is only a template.
 
 ### Structure
@@ -27,7 +27,7 @@ The live config file is at the path specified by `KSL_CLUSTERS_CONFIG`
     }
   ],
   "ipmi": {
-    "creds_file": "/etc/ksl-hpc/bmc_creds.json",
+    "creds_file": "<COPS_BMC_CREDS_FILE>",
     "interface": "lanplus",
     "fallback_inband": false,
     "timeout_s": 10,
@@ -36,7 +36,7 @@ The live config file is at the path specified by `KSL_CLUSTERS_CONFIG`
   "ssh": {
     "max_workers": 32
   },
-  "bmc_map_file": "/opt/ksl-hpc-ops/config/bmc_map.txt"
+  "bmc_map_file": "<COPS_BMC_MAP_FILE>"
 }
 ```
 
@@ -55,7 +55,7 @@ The live config file is at the path specified by `KSL_CLUSTERS_CONFIG`
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `creds_file` | string | `/etc/ksl-hpc/bmc_creds.json` | Path to BMC credential file on hpcmgmt1 |
+| `creds_file` | string | `<COPS_BMC_CREDS_FILE>` | Path to BMC credential file on <COPS_MGMT> |
 | `interface` | string | `lanplus` | IPMI interface type |
 | `fallback_inband` | boolean | `false` | Fall back to in-band IPMI via pdsh |
 | `timeout_s` | integer | `10` | Per-BMC IPMI timeout in seconds |
@@ -75,7 +75,7 @@ The live config file is at the path specified by `KSL_CLUSTERS_CONFIG`
 
 Path to the legacy-name → BMC IP mapping file. Used for power control and SOL
 console to resolve BMC addresses. Keyed by **legacy** node names (e.g.
-`comp349`), not Slurm names (`compt349`).
+`cpu-legacy-01`), not Slurm names (`cpu-node-01`).
 
 ## racks.csv
 
@@ -88,7 +88,7 @@ this file must be supplied by operators.
 ```csv
 hostname,rack,ru,height,cluster,high_bw,low_bw,type,bmc_ip,bmc_user,bmc_check
 node001,KH20,42,2,cluster-a,node001t,node001,GPU,10.0.0.1,root,-
-node002,KH20,40,1,cluster-a,node002t,node002,CPU,10.0.0.2,root,-
+cpu-node-02,KH20,40,1,cluster-a,cpu-node-02t,cpu-node-02,CPU,10.0.0.2,root,-
 switch01,KH20,41,1,,switch01,switch01,SWITCH,,,-
 ```
 
@@ -110,8 +110,8 @@ switch01,KH20,41,1,,switch01,switch01,SWITCH,,,-
 
 ### Rules
 
-- `hostname` for server-type rows is the **legacy** name (e.g. `comp349`).
-  Slurm uses a different form (`compt349`); conversion is handled by
+- `hostname` for server-type rows is the **legacy** name (e.g. `cpu-legacy-01`).
+  Slurm uses a different form (`cpu-node-01`); conversion is handled by
   `ksl_slurm_name()` / `ksl_legacy_name()`.
 - `height` matters: an R760xa is 2U. Without it the drawing invents empty
   slots that do not exist in the room.
@@ -125,16 +125,16 @@ switch01,KH20,41,1,,switch01,switch01,SWITCH,,,-
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `KSL_RACKS` | `/opt/ksl-hpc-ops/config/racks.csv` | Path to the rack layout CSV |
-| `KSL_CLUSTERS_CONFIG` | `/etc/ksl-hpc/clusters/clusters.json` | Path to the live cluster config |
-| `KSL_APP_PASSWORD` | *(empty)* | App login password. If unset, falls back to `/etc/ksl-hpc/auth.json`. If neither is set, runs in unauthenticated dev mode. |
+| `KSL_RACKS` | `<COPS_RACKS_FILE>` | Path to the rack layout CSV |
+| `KSL_CLUSTERS_CONFIG` | `<COPS_CLUSTERS_CONFIG>` | Path to the live cluster config |
+| `KSL_APP_PASSWORD` | *(empty)* | App login password. If unset, falls back to `<COPS_AUTH_LEGACY_PASSWORD_FILE>`. If neither is set, runs in unauthenticated dev mode. |
 | `KSL_APP_ROLE` | `admin` | Default role for the session (`viewer`, `operator`, `admin`) |
 | `KSL_POLL_MS` | `2000` | Shiny UI cache poll interval in milliseconds |
 | `KSL_SSH_TIMEOUT` | `180` | Backend SSH command timeout in seconds |
 | `KSL_COLLECTOR` | `/opt/ksl-hpc-api/bin/ksl-collect` | Collector script path |
 | `KSL_API_BASE` | *(empty)* | Phase 6 FastAPI base URL (unused in current architecture) |
-| `KSL_CACHE_DIR` | `/var/cache/ksl-hpc-ops` | Legacy compatibility cache directory |
-| `KSL_AUDIT_LOG` | `/var/log/ksl-hpc-ops/audit.log` | Audit log file path |
+| `KSL_CACHE_DIR` | `<COPS_CACHE_DIR>` | Legacy compatibility cache directory |
+| `KSL_AUDIT_LOG` | `<COPS_AUDIT_LOG>` | Audit log file path |
 | `KSL_REFRESH_INTERVAL` | `20` | Background refresh loop interval in seconds |
 | `KSL_FULL_REFRESH_INTERVAL` | `900` | Full IPMI/SSH sweep interval in seconds |
 
@@ -151,7 +151,7 @@ is relabelled `STALE` (value retained, not zeroed).
 
 ## auth.json (optional)
 
-If `KSL_APP_PASSWORD` is not set, the app reads `/etc/ksl-hpc/auth.json`
+If `KSL_APP_PASSWORD` is not set, the app reads `<COPS_AUTH_LEGACY_PASSWORD_FILE>`
 (mode `0600`, root-only):
 
 ```json

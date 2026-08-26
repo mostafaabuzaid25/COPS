@@ -5,7 +5,7 @@
 ## Repository layout
 
 ```
-/opt/ksl-hpc-ops/          # Shiny frontend (source of truth)
+<COPS_APP_DIR>/          # Shiny frontend (source of truth)
 ├── app.R                  # Shiny entry point
 ├── R/                     # Backend logic
 │   ├── api_client.R       # Backend interface, power control, SOL, SSH terminal
@@ -34,7 +34,7 @@
 Run before starting the app to catch parse errors:
 
 ```bash
-cd /opt/ksl-hpc-ops
+cd <COPS_APP_DIR>
 for f in R/*.R app.R; do Rscript -e "invisible(parse('$f'))"; done
 ```
 
@@ -43,7 +43,7 @@ for f in R/*.R app.R; do Rscript -e "invisible(parse('$f'))"; done
 ### R regression test
 
 ```bash
-cd /opt/ksl-hpc-ops
+cd <COPS_APP_DIR>
 Rscript tests/test-collection.R
 ```
 
@@ -53,7 +53,7 @@ power-gated SSH, independent sources, and merge correctness.
 ### Python tests (legacy collector)
 
 The legacy collector compatibility package lives at `/opt/ksl-hpc-api` on
-hpcmgmt1. Its tests use captured real output from the cluster:
+<COPS_MGMT>. Its tests use captured real output from the cluster:
 
 ```bash
 cd /opt/ksl-hpc-api
@@ -66,32 +66,32 @@ failure, broken NVIDIA driver, missing `nvidia-smi`, missing DCGM, disabled
 sensors, stale telemetry, malformed rack rows, and command-injection
 attempts.
 
-> **Test on hpcmaster1's interpreter, not only hpcmgmt1's.** hpcmaster1 has
-> Python 3.6.8, which is much older than hpcmgmt1's newer Python. Code that
+> **Test on <COPS_SLURM_HEAD_EXAMPLE>'s interpreter, not only <COPS_MGMT>'s.** <COPS_SLURM_HEAD_EXAMPLE> has
+> Python 3.6.8, which is much older than <COPS_MGMT>'s newer Python. Code that
 > works on newer Python may fail on 3.6 (see Python constraint below).
 
 ### Backend self-check
 
 ```bash
-ssh hpcmaster1 /opt/ksl-hpc-api/bin/ksl-collect health --pretty
+ssh <COPS_SLURM_HEAD_EXAMPLE> /opt/ksl-hpc-api/bin/ksl-collect health --pretty
 ```
 
 ## Running the frontend
 
 ```bash
-cd /opt/ksl-hpc-ops
+cd <COPS_APP_DIR>
 KSL_RACKS=/opt/ksl-hpc-api/config/racks.example.csv \
-  R -e 'shiny::runApp(".", host="127.0.0.1", port=3838)'
+  R -e 'shiny::runApp(".", host="127.0.0.1", port=<COPS_SHINY_PORT>)'
 ```
 
-Then browse to `http://localhost:3838`.
+Then browse to `http://localhost:<COPS_SHINY_PORT>`.
 
 > The example racks CSV is for development only. Its RU positions are
 > invented. Never use it in production.
 
-## Python 3.6 constraint on hpcmaster1
+## Python 3.6 constraint on <COPS_SLURM_HEAD_EXAMPLE>
 
-hpcmaster1 ships **Python 3.6.8**. This constrains the legacy collector code:
+<COPS_SLURM_HEAD_EXAMPLE> ships **Python 3.6.8**. This constrains the legacy collector code:
 
 | Feature | Available? | Alternative |
 |---|---|---|
@@ -101,15 +101,15 @@ hpcmaster1 ships **Python 3.6.8**. This constrains the legacy collector code:
 | `subprocess.run(capture_output=True)` | No | `subprocess.Popen(...).communicate(timeout=)` |
 | `subprocess.run(timeout=)` | Yes (3.5+) | — |
 
-Always test collector changes on hpcmaster1's interpreter, not only on
-hpcmgmt1's newer Python.
+Always test collector changes on <COPS_SLURM_HEAD_EXAMPLE>'s interpreter, not only on
+<COPS_MGMT>'s newer Python.
 
-## Deployment to hpcmaster1
+## Deployment to <COPS_SLURM_HEAD_EXAMPLE>
 
-The legacy collector package is developed in `/opt/ksl-hpc-api` on hpcmgmt1
-(source of truth). Deployment to hpcmaster1 requires explicit user approval:
+The legacy collector package is developed in `/opt/ksl-hpc-api` on <COPS_MGMT>
+(source of truth). Deployment to <COPS_SLURM_HEAD_EXAMPLE> requires explicit user approval:
 
-> **hpcmaster1 write policy:** read-only commands are fine; any file write,
+> **<COPS_SLURM_HEAD_EXAMPLE> write policy:** read-only commands are fine; any file write,
 > install, or config change requires explicit user approval first.
 
 ## AGENTS.md conventions
@@ -121,10 +121,10 @@ changing collectors or adding UI. Key conventions:
 
 | Host | Role | Write policy |
 |---|---|---|
-| `hpcmgmt1` | Single application, collection, cache, IPMI, and orchestration host | Full access |
-| `hpcmaster1` | PIONEER Slurm head node (legacy Python API host) | Read-only; writes need approval |
-| `markov01` | MARKOV Slurm head node | Read-only; writes need approval |
-| `hpc11` | MARKOV03 Slurm head node | Read-only; writes need approval |
+| `<COPS_MGMT>` | Single application, collection, cache, IPMI, and orchestration host | Full access |
+| `<COPS_SLURM_HEAD_EXAMPLE>` | Cluster C Slurm head node (legacy Python API host) | Read-only; writes need approval |
+| `<COPS_SLURM_HEAD_EXAMPLE>` | Cluster A Slurm head node | Read-only; writes need approval |
+| `<COPS_SLURM_HEAD_EXAMPLE>` | Cluster B Slurm head node | Read-only; writes need approval |
 
 ### Collection rules
 
