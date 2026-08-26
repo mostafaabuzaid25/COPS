@@ -2988,7 +2988,7 @@ server <- function(input, output, session) {
     snap <- isolate(raw_snapshot())
     node_hosts <- if (!is.null(snap) && !is.null(snap$nodes)) snap$nodes else list()
     # Load BMC map
-    bmc_path <- file.path(getwd(), "config", "bmc_map.txt")
+    bmc_path <- cops_bmc_map_path()
     bmc_map <- list()
     if (file.exists(bmc_path)) {
       for (bl in readLines(bmc_path, warn = FALSE)) {
@@ -4314,7 +4314,7 @@ server <- function(input, output, session) {
 
     # --- Step 4: Test IPMI lanplus locally (the COPS management node -> ipmitool -> BMC) ---
     initiate_step_update("ipmi_test", "running")
-    bmc_map_path <- file.path(getwd(), "config", "bmc_map.txt")
+    bmc_map_path <- cops_bmc_map_path()
     bmc_test_ip <- ""
     if (file.exists(bmc_map_path)) {
       for (bl in readLines(bmc_map_path, warn = FALSE)) {
@@ -4411,8 +4411,24 @@ server <- function(input, output, session) {
 
   # Get the rack CSV path
   cops_racks_path <- function() {
-    p <- Sys.getenv("COPS_RACKS", "")
+    if (exists("COPS_CONFIG") && !is.null(COPS_CONFIG$racks_file) && nzchar(COPS_CONFIG$racks_file)) {
+      return(COPS_CONFIG$racks_file)
+    }
+    p <- Sys.getenv("COPS_RACKS_FILE",
+                    Sys.getenv("COPS_RACKS", ""))
     if (!nzchar(p)) p <- file.path(getwd(), "config", "racks.csv")
+    p
+  }
+
+  # Get the BMC map path
+  cops_bmc_map_path <- function() {
+    s <- if (exists("cops_site")) cops_site() else list()
+    p <- if (!is.null(s$bmc_map_file) && nzchar(as.character(s$bmc_map_file[1]))) {
+      as.character(s$bmc_map_file[1])
+    } else {
+      Sys.getenv("COPS_BMC_MAP_FILE",
+                 Sys.getenv("COPS_BMC_MAP", cops_bmc_map_path()))
+    }
     p
   }
 
@@ -4454,7 +4470,7 @@ server <- function(input, output, session) {
     snap <- isolate(raw_snapshot())
     node_hosts <- if (!is.null(snap) && !is.null(snap$nodes)) snap$nodes else list()
 
-    bmc_path <- file.path(getwd(), "config", "bmc_map.txt")
+    bmc_path <- cops_bmc_map_path()
     bmc_map <- list()
     if (file.exists(bmc_path)) {
       for (bl in readLines(bmc_path, warn = FALSE)) {
@@ -5316,7 +5332,7 @@ server <- function(input, output, session) {
     file.rename(tmp, racks_path)
     on.exit(NULL, add = TRUE)  # cancel tmp unlink now that it is the live file
     # Update BMC map with new entries (merge with existing)
-    bmc_path <- file.path(getwd(), "config", "bmc_map.txt")
+    bmc_path <- cops_bmc_map_path()
     if (length(bmc_entries) > 0) {
       existing_bmc <- character(0)
       existing_names <- character(0)
@@ -5355,7 +5371,7 @@ server <- function(input, output, session) {
     # Wipe the rack CSV completely — canonical header only, no devices
     writeLines(COPS_INVENTORY_HEADER, racks_path)
     # Clear the BMC map too
-    bmc_path <- file.path(getwd(), "config", "bmc_map.txt")
+    bmc_path <- cops_bmc_map_path()
     if (file.exists(bmc_path)) writeLines(character(0), bmc_path)
     # Clear the text area
     updateTextAreaInput(session, "cfg_inventory_bulk", value = "")
