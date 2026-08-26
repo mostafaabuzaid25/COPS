@@ -300,7 +300,7 @@ ksl_console_cleanup <- function() {
   if (!file.exists(ksl_site()$console_token_file)) return(invisible(NULL))
   lines <- readLines(ksl_site()$console_token_file)
   if (length(lines) == 0) return(invisible(NULL))
-  # Each token line looks like: type_node_178424_123456: 192.168.x.y:5901
+  # Each token line looks like: type_node_178424_123456: <console-host>:5901
   ts <- sapply(strsplit(sapply(strsplit(lines, ":"), "[", 1), "_"), function(x) {
     t <- x[length(x) - 1]
     if (length(t) == 0) return(NA_real_)
@@ -318,7 +318,7 @@ ksl_console_cleanup <- function() {
 
 #' Best-effort kill of Xvfb/x11vnc/xterm for a token line.
 ksl_console_kill_processes <- function(token_line) {
-  # token_line: "session_id: target"  e.g. "sol_comp349_...: 127.0.0.1:5901"
+  # token_line: "session_id: target"  e.g. "sol_node01_...: 127.0.0.1:5901"
   target <- sub("^[^:]*:\\s*", "", token_line)
   if (!nzchar(target)) return(invisible(NULL))
   port <- sub(".*:", "", target)

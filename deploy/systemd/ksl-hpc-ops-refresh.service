@@ -6,12 +6,11 @@ Wants=network-online.target
 [Service]
 Type=simple
 User=root
-WorkingDirectory=/opt/ksl-hpc-ops
 # Override in /etc/cops/cops.env for a different site.
 EnvironmentFile=-/etc/cops/cops.env
 Environment=KSL_REFRESH_INTERVAL=20
 Environment=KSL_FULL_REFRESH_INTERVAL=900
-ExecStart=/opt/ksl-hpc-ops/bin/ksl-refresh
+ExecStart=/bin/bash -c 'exec ${COPS_APP_DIR}/bin/ksl-refresh'
 Restart=on-failure
 RestartSec=10
 

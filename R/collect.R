@@ -942,7 +942,7 @@ ksl_worker_count <- function(kind = c("ipmi", "ssh"), cfg = NULL) {
 
 #' Resolve a BMC IP for a node from the bmc_map file or inventory.
 #'
-#' bmc_map.txt is keyed by LEGACY names (comp349).  Falls back to the node
+#' bmc_map.txt is keyed by LEGACY names (node01).  Falls back to the node
 #' hosts JSON if the map has no entry.  Returns "" when no IP is found.
 ksl_resolve_bmc_ip <- function(hostname, low_bw = NULL) {
   if (is.null(low_bw) || !nzchar(low_bw)) low_bw <- ksl_legacy_name(hostname)

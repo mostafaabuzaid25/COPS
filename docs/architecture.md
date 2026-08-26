@@ -3,21 +3,21 @@
 > [← Back to README](../README.md)
 
 COPS — Cluster Operations Platform & Services uses a **three-layer
-architecture**: `kslpower` is the Frontend / Access Layer, `hpcmgmt1` is the
+architecture**: `<COPS_FND>` is the Frontend / Access Layer, `<COPS_MGMT>` is the
 Application / Operations / Collection Layer, and the BMCs, compute nodes, and
 Slurm heads are the Managed Infrastructure Layer.  The frontend reads only a
 local merged snapshot, and all infrastructure commands run locally on
-hpcmgmt1 or via SSH to Slurm head nodes.  `kslpower` adds **no collection
+<COPS_MGMT> or via SSH to Slurm head nodes.  `<COPS_FND>` adds **no collection
 hop** — it only terminates browser traffic.
 
 ```text
-Presentation / Access          kslpower
+Presentation / Access          <COPS_FND>
         |
-Application / Operations       hpcmgmt1 (COPS Shiny, actions, consoles)
+Application / Operations       <COPS_MGMT> (COPS Shiny, actions, consoles)
         |
 Collection                     ipmitool / pdsh / SSH collectors
         |
-Normalization / Cache          /etc/ksl-hpc-ops/collection/ + merge
+Normalization / Cache          <COPS_COLLECTION_DIR>/ + merge
         |
 Managed Infrastructure         BMCs, compute nodes, Slurm heads
 ```
@@ -27,14 +27,14 @@ Managed Infrastructure         BMCs, compute nodes, Slurm heads
 ```mermaid
 graph TD
     Browser["Browser (operator)"]
-    Front["kslpower — Frontend / Access Layer<br/>nginx :3838 → 127.0.0.1:3837"]
-    AppHost["hpcmgmt1 — Application / Operations Layer<br/>COPS Shiny 127.0.0.1:3838 (loopback ONLY)<br/>RHEL 8.10, R 4.3.3"]
+    Front["<COPS_FND> — Frontend / Access Layer<br/>nginx :<COPS_SHINY_PORT> → 127.0.0.1:<COPS_TUNNEL_HTTP_REMOTE_PORT>"]
+    AppHost["<COPS_MGMT> — Application / Operations Layer<br/>COPS Shiny 127.0.0.1:<COPS_SHINY_PORT> (loopback ONLY)<br/>RHEL 8.10, R 4.3.3"]
     BMC["BMC / IPMI<br/>lanplus per-node"]
-    HeadNode["Slurm Head Nodes<br/>markov01 / hpc11 / hpcmaster1<br/>sinfo / scontrol / squeue"]
+    HeadNode["Slurm Head Nodes<br/>configured head nodes<br/>sinfo / scontrol / squeue"]
     Compute["Compute Nodes<br/>pdsh telemetry + nvidia-smi"]
 
-    Browser -->|HTTP :3838| Front
-    Front -->|reverse SSH tunnel, initiated by hpcmgmt1| AppHost
+    Browser -->|HTTP :<COPS_SHINY_PORT>| Front
+    Front -->|reverse SSH tunnel, initiated by <COPS_MGMT>| AppHost
     AppHost -->|local ipmitool -I lanplus| BMC
     AppHost -->|local pdsh| Compute
     AppHost -->|SSH| HeadNode
@@ -47,9 +47,9 @@ graph TD
        +-------------+-------------+
        |                           |
  Frontend Access               Application
-    kslpower                    hpcmgmt1
+    <COPS_FND>                    <COPS_MGMT>
        |                           |
-Browser :3838 -- SSH tunnel --> localhost:3838
+Browser :<COPS_SHINY_PORT> -- SSH tunnel --> localhost:<COPS_SHINY_PORT>
                                    |
                          +---------+---------+
                          |         |         |
@@ -63,39 +63,39 @@ Browser :3838 -- SSH tunnel --> localhost:3838
 
 | Layer | Host | Role |
 |---|---|---|
-| **Frontend / Access** | kslpower (Ubuntu) | Browser-facing TCP `:3838` (nginx), SSH reverse-tunnel termination on `127.0.0.1:3837`. Runs NO collectors, NO infrastructure commands, is NOT a compute jump host. |
-| **Application / Operations / Collection** | hpcmgmt1 (RHEL 8.10) | Runs the Shiny frontend on `127.0.0.1:3838` ONLY, orchestrates collection, reads/writes the local merged snapshot. Direct access to BMC subnets for local `ipmitool`, local `pdsh` to compute nodes, SSH to Slurm head nodes, tmux/SOL consoles, audit log. |
-| **Slurm head nodes** | markov01, hpc11, hpcmaster1 | Receive SSH commands from hpcmgmt1. Run `sinfo`, `scontrol`, `squeue` for scheduler data. |
-| **BMC / compute** | Per-node BMCs and OS instances | IPMI RMCP+ for power/SDR/FRU/SEL (via local `ipmitool` on hpcmgmt1); pdsh/SSH for OS telemetry, hardware inventory, and `nvidia-smi`. |
+| **Frontend / Access** | <COPS_FND> (Ubuntu) | Browser-facing TCP `:<COPS_SHINY_PORT>` (nginx), SSH reverse-tunnel termination on `127.0.0.1:<COPS_TUNNEL_HTTP_REMOTE_PORT>`. Runs NO collectors, NO infrastructure commands, is NOT a compute jump host. |
+| **Application / Operations / Collection** | <COPS_MGMT> (RHEL 8.10) | Runs the Shiny frontend on `127.0.0.1:<COPS_SHINY_PORT>` ONLY, orchestrates collection, reads/writes the local merged snapshot. Direct access to BMC subnets for local `ipmitool`, local `pdsh` to compute nodes, SSH to Slurm head nodes, tmux/SOL consoles, audit log. |
+| **Slurm head nodes** | <COPS_SLURM_HEAD_EXAMPLE>, <COPS_SLURM_HEAD_EXAMPLE>, <COPS_SLURM_HEAD_EXAMPLE> | Receive SSH commands from <COPS_MGMT>. Run `sinfo`, `scontrol`, `squeue` for scheduler data. |
+| **BMC / compute** | Per-node BMCs and OS instances | IPMI RMCP+ for power/SDR/FRU/SEL (via local `ipmitool` on <COPS_MGMT>); pdsh/SSH for OS telemetry, hardware inventory, and `nvidia-smi`. |
 
 The Slurm head node for each cluster is configuration-driven:
-MARKOV → markov01, MARKOV03 → hpc11, PIONEER → hpcmaster1.
+Cluster A → <COPS_SLURM_HEAD_EXAMPLE>, Cluster B → <COPS_SLURM_HEAD_EXAMPLE>, Cluster C → <COPS_SLURM_HEAD_EXAMPLE>.
 
 ## Deployment and remote access
 
 The Shiny application runs as a `systemd` service (`ksl-hpc-ops-shiny`) on
-`hpcmgmt1`, bound to `127.0.0.1:3838` **only**.  There is no direct browser
-exposure of hpcmgmt1: no `0.0.0.0` binding, no hpcmgmt1 nginx vhost (the old
+`<COPS_MGMT>`, bound to `127.0.0.1:<COPS_SHINY_PORT>` **only**.  There is no direct browser
+exposure of <COPS_MGMT>: no `0.0.0.0` binding, no <COPS_MGMT> nginx vhost (the old
 proxy conf is disabled), no routable listener.
 
-Remote access is exclusively through `kslpower`:
+Remote access is exclusively through `<COPS_FND>`:
 
-1. `ksl-hpc-ops-tunnel.service` on **hpcmgmt1** initiates a reverse SSH
-   tunnel to kslpower: `-R 127.0.0.1:3837:127.0.0.1:3838`
+1. `ksl-hpc-ops-tunnel.service` on **<COPS_MGMT>** initiates a reverse SSH
+   tunnel to <COPS_FND>: `-R 127.0.0.1:<COPS_TUNNEL_HTTP_REMOTE_PORT>:127.0.0.1:<COPS_SHINY_PORT>`
    (`BatchMode`, `ExitOnForwardFailure`, `ServerAliveInterval=30`,
    `Restart=always`).
-2. `nginx` on **kslpower** listens on `:3838` and proxies to
-   `127.0.0.1:3837` with WebSocket `Upgrade` headers.
+2. `nginx` on **<COPS_FND>** listens on `:<COPS_SHINY_PORT>` and proxies to
+   `127.0.0.1:<COPS_TUNNEL_HTTP_REMOTE_PORT>` with WebSocket `Upgrade` headers.
 3. Operators browse:
 
 ```text
-http://kslpower.utech.case.edu:3838/
+http://<COPS_FND>:<COPS_SHINY_PORT>/
 ```
 
-The end-to-end path contains no `hpcmgmt1` URL — the only link is the SSH
-tunnel, initiated by hpcmgmt1.  SSH trust direction is `hpcmgmt1 → kslpower`
-only; COPS-specific passwordless access from kslpower to hpcmgmt1 was removed.
-The tunnel key's authorized_keys entry on kslpower carries
+The end-to-end path contains no `<COPS_MGMT>` URL — the only link is the SSH
+tunnel, initiated by <COPS_MGMT>.  SSH trust direction is `<COPS_MGMT> → <COPS_FND>`
+only; COPS-specific passwordless access from <COPS_FND> to <COPS_MGMT> was removed.
+The tunnel key's authorized_keys entry on <COPS_FND> carries
 `no-agent-forwarding,no-X11-forwarding`.
 
 The collection refresh loop (`ksl-hpc-ops-refresh.service`) also runs under
@@ -104,17 +104,17 @@ The collection refresh loop (`ksl-hpc-ops-refresh.service`) also runs under
 **Verification:**
 
 ```bash
-# hpcmgmt1
+# <COPS_MGMT>
 systemctl status ksl-hpc-ops-shiny ksl-hpc-ops-refresh ksl-hpc-ops-tunnel
-ss -lntp | grep ':3838'            # must show 127.0.0.1:3838 only
-curl -I http://127.0.0.1:3838/     # 200
+ss -lntp | grep ':<COPS_SHINY_PORT>'            # must show 127.0.0.1:<COPS_SHINY_PORT> only
+curl -I http://127.0.0.1:<COPS_SHINY_PORT>/     # 200
 
-# kslpower
-ss -lntp | grep -E ':3838|:3837'   # nginx :3838, sshd 127.0.0.1:3837
-curl -I http://127.0.0.1:3838/     # 200
+# <COPS_FND>
+ss -lntp | grep -E ':<COPS_SHINY_PORT>|:<COPS_TUNNEL_HTTP_REMOTE_PORT>'   # nginx :<COPS_SHINY_PORT>, sshd 127.0.0.1:<COPS_TUNNEL_HTTP_REMOTE_PORT>
+curl -I http://127.0.0.1:<COPS_SHINY_PORT>/     # 200
 
 # anywhere
-curl -I http://kslpower.utech.case.edu:3838/   # 200
+curl -I http://<COPS_FND>:<COPS_SHINY_PORT>/   # 200
 ```
 
 ## Data source separation
@@ -125,9 +125,9 @@ and previously collected data is never overwritten by a failed run.
 
 | Collector | Path | Stores to | State file |
 |---|---|---|---|
-| **IPMI** | hpcmgmt1 → local `ipmitool -I lanplus <BMC>` | `collection/ipmi/<hostname>.json` | `collection/state/ipmi.json` |
-| **SSH** | hpcmgmt1 → local `pdsh`/`ssh <target>` | `collection/ssh/<hostname>.json` | `collection/state/ssh.json` |
-| **Slurm** | hpcmgmt1 → SSH → head node → `sinfo`/`scontrol`/`squeue` | `collection/slurm/<cluster>/slurm.json` | `collection/state/slurm.json` |
+| **IPMI** | <COPS_MGMT> → local `ipmitool -I lanplus <BMC>` | `collection/ipmi/<hostname>.json` | `collection/state/ipmi.json` |
+| **SSH** | <COPS_MGMT> → local `pdsh`/`ssh <target>` | `collection/ssh/<hostname>.json` | `collection/state/ssh.json` |
+| **Slurm** | <COPS_MGMT> → SSH → head node → `sinfo`/`scontrol`/`squeue` | `collection/slurm/<cluster>/slurm.json` | `collection/state/slurm.json` |
 
 After any combination of collectors finishes, the merge engine
 (`ksl_merge_collection()`) combines per-source node files into:
@@ -161,7 +161,7 @@ It reads the merged snapshot from disk on a 2-second poll timer:
 
 ## Key invariants
 
-- hpcmgmt1 has direct access to BMC subnets and runs `ipmitool` locally.
+- <COPS_MGMT> has direct access to BMC subnets and runs `ipmitool` locally.
 - The frontend reads only the local cache; it never blocks on SSH.
 - IPMI, SSH, and Slurm are independent — a failure in one must not stop the
   others.
@@ -196,8 +196,8 @@ sequenceDiagram
     U->>S: Click "Open SSH Terminal"
     S->>S: ksl_guard(admin)
     S->>S: Resolve node Slurm name
-    S->>T: tmux new-session "ssh -tt compt349"
-    T->>N: SSH connect (local from hpcmgmt1)
+    S->>T: tmux new-session "ssh -tt cpu-node-01"
+    T->>N: SSH connect (local from <COPS_MGMT>)
     N-->>T: Shell prompt
 
     loop Every 500ms

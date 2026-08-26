@@ -6,19 +6,19 @@
 # variables.
 
 KSL_SITE_DEFAULTS <- list(
-  mgmt = Sys.getenv("COPS_MGMT", "hpcmgmt1"),
-  fnd  = Sys.getenv("COPS_FND", "cops.case.edu"),
+  mgmt = Sys.getenv("COPS_MGMT", "cops-mgmt"),
+  fnd  = Sys.getenv("COPS_FND", "cops.example.edu"),
   fnd_port = as.integer(Sys.getenv("COPS_FND_PORT", "3838")),
   shiny_port = as.integer(Sys.getenv("COPS_SHINY_PORT", "3838")),
   websockify_port = as.integer(Sys.getenv("COPS_WEBSOCKIFY_PORT", "6080")),
   tunnel_port = as.integer(Sys.getenv("COPS_TUNNEL_PORT", "3837")),
   ssh_user = Sys.getenv("COPS_SSH_USER", "root"),
-  admin_email = Sys.getenv("COPS_ADMIN_EMAIL", "mxa1026@case.edu"),
-  institutional_domain = Sys.getenv("COPS_INSTITUTIONAL_DOMAIN", "case.edu"),
+  admin_email = Sys.getenv("COPS_ADMIN_EMAIL", "admin@example.edu"),
+  institutional_domain = Sys.getenv("COPS_INSTITUTIONAL_DOMAIN", "example.edu"),
   from_name = Sys.getenv("COPS_FROM_NAME", "COPS Cluster Operations"),
-  from_address = Sys.getenv("COPS_FROM_ADDRESS", "cops@case.edu"),
-  superusers = Sys.getenv("COPS_SUPERUSERS", "root,mxa1026"),
-  bootstrap_admins = Sys.getenv("COPS_BOOTSTRAP_ADMINS", "root,mxa1026"),
+  from_address = Sys.getenv("COPS_FROM_ADDRESS", "cops@example.edu"),
+  superusers = Sys.getenv("COPS_SUPERUSERS", "root,admin"),
+  bootstrap_admins = Sys.getenv("COPS_BOOTSTRAP_ADMINS", "root,admin"),
   clusters_config = Sys.getenv("KSL_CLUSTERS_CONFIG", "/etc/ksl-hpc/clusters/clusters.json"),
   bmc_creds_file = Sys.getenv("KSL_BMC_CREDS", "/etc/ksl-hpc/bmc_creds.json"),
   racks_file = Sys.getenv("KSL_RACKS", "/opt/ksl-hpc-ops/config/racks.csv"),
@@ -41,7 +41,7 @@ KSL_SITE_DEFAULTS <- list(
   reports_dir = Sys.getenv("COPS_REPORTS_DIR", ""),
   notify_snapshot = Sys.getenv("COPS_NOTIFY_SNAPSHOT", ""),
   ipmi_cycle_file = Sys.getenv("COPS_IPMI_CYCLE_FILE", "/etc/ksl-hpc-ops/collection/cycle_min"),
-  slurm_head_example = Sys.getenv("COPS_SLURM_HEAD_EXAMPLE", "hpcmaster1"),
+  slurm_head_example = Sys.getenv("COPS_SLURM_HEAD_EXAMPLE", "cluster-head"),
   lib_dir = Sys.getenv("COPS_LIB_DIR", "/var/lib/cops")
 )
 
@@ -117,9 +117,7 @@ ksl_site <- function() {
     !is.null(v) && nzchar(as.character(v))
   }, logical(1))]
 
-  if (length(env) > 0) cfg <- ksl_merge_site(cfg, env)
-
-  # config/site.yml can be used for persistent per-deployment values.
+  # config/site.yml provides the base deployment configuration.
   path <- file.path(getwd(), "config", "site.yml")
   if (file.exists(path)) {
     tryCatch({
@@ -129,6 +127,9 @@ ksl_site <- function() {
       message("[COPS][site] failed to load config/site.yml: ", conditionMessage(e))
     })
   }
+
+  # Environment variables override site.yml for ops/runtime reconfiguration.
+  if (length(env) > 0) cfg <- ksl_merge_site(cfg, env)
 
   # Derive cache-derived paths when not explicitly configured.
   if (!nzchar(as.character(cfg$refresh_log))) cfg$refresh_log <- file.path(cfg$cache_dir, "refresh.log")

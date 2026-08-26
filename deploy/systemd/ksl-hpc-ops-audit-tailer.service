@@ -7,8 +7,8 @@ After=network.target
 Type=simple
 # Override COPS_AUDIT_LOG in /etc/cops/cops.env.
 EnvironmentFile=-/etc/cops/cops.env
-ExecStartPre=/bin/sh -c 'mkdir -p "$(dirname "${COPS_AUDIT_LOG:-/var/log/ksl-hpc-ops/audit.log}")" && touch "${COPS_AUDIT_LOG:-/var/log/ksl-hpc-ops/audit.log}"'
-ExecStart=/opt/ksl-hpc-ops/bin/ksl-audit-tailer
+ExecStartPre=/bin/sh -c 'mkdir -p "$(dirname "${COPS_AUDIT_LOG}")" && touch "${COPS_AUDIT_LOG}"'
+ExecStart=/bin/bash -c 'exec ${COPS_APP_DIR}/bin/ksl-audit-tailer'
 ExecStopPost=/bin/bash -c 'logger -t ksl-audit "audit tailer stopped"'
 SyslogIdentifier=ksl-audit
 Restart=always

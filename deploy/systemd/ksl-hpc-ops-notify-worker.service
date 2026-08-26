@@ -6,7 +6,6 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 User=root
-WorkingDirectory=/opt/ksl-hpc-ops
 # Override paths in /etc/cops/cops.env.
 EnvironmentFile=-/etc/cops/cops.env
-ExecStart=/opt/ksl-hpc-ops/bin/cops-notify process
+ExecStart=/bin/bash -c 'exec ${COPS_APP_DIR}/bin/cops-notify process'

@@ -250,12 +250,12 @@ ksl_inventory_hostname_check <- function(hostname, high_bw, low_bw, type) {
   }
   # Flag if high_bw is present and hostname == low_bw, but high_bw does not
   # look like a valid high-bandwidth variant of low_bw.  Accept either
-  # prefix+t+number (compt349) or base+t appended at the end (nodet).
+  # prefix+t+number (nodet01) or base+t appended at the end (nodet).
   if (nzchar(hi) && nzchar(lo) && h == lo && hi != lo &&
       grepl("^([a-z]+)([0-9]+)$", lo, perl = TRUE) &&
       !ksl_inventory_is_infra(type)) {
     expected_hi <- c(
-      sub("([0-9]+)", "t\\1", lo, perl = TRUE),  # compt349 style
+      sub("([0-9]+)", "t\\1", lo, perl = TRUE),  # nodet01 style
       sub("^([a-z]+)([0-9]+)$", "\\1t\\2", lo, perl = TRUE),  # nodet style
       paste0(lo, "t")  # alternate append style
     )

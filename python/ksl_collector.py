@@ -21,8 +21,12 @@ CLUSTERS_DIR = KSL_DIR / "clusters"
 SLURM_DIR = KSL_DIR / "slurm"
 AGENTS_DIR = Path.home() / ".agent" / "ksl-hpc"
 
-OOB_HOST = os.environ.get("COPS_MGMT", os.environ.get("KSL_OOB_HOST", "hpcmgmt1"))
-SLURM_USER = os.environ.get("COPS_SLURM_USER", os.environ.get("KSL_SLURM_USER", "mxa1026@pioneer.case.edu"))
+_COPS_SSH_USER = os.environ.get("COPS_SSH_USER", os.environ.get("KSL_SSH_USER", "root"))
+_COPS_SLURM_HEAD = os.environ.get("COPS_SLURM_HEAD_EXAMPLE", os.environ.get("KSL_SLURM_HEAD", "cluster-head"))
+OOB_HOST = os.environ.get("COPS_MGMT", os.environ.get("KSL_OOB_HOST", "cops-mgmt"))
+SLURM_USER = os.environ.get("COPS_SLURM_USER",
+                            os.environ.get("KSL_SLURM_USER",
+                                           f"{_COPS_SSH_USER}@{_COPS_SLURM_HEAD}"))
 SSH_TIMEOUT = int(os.environ.get("KSL_SSH_TIMEOUT", "30"))
 
 

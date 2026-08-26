@@ -27,10 +27,10 @@ ksl_notify_init_db(con)
 # Minimal node for evaluation.
 make_node <- function(cpu_temp = 69, ssh = "reachable", bmc = "reachable") {
   list(
-    node = "comp349",
-    hostname = "comp349",
-    cluster = "pioneer",
-    rack = "KH27",
+    node = "node01",
+    hostname = "node01",
+    cluster = "cluster1",
+    rack = "RACK-01",
     type = "CPU",
     has_gpu = FALSE,
     ssh_status = ssh,
@@ -48,7 +48,7 @@ make_node <- function(cpu_temp = 69, ssh = "reachable", bmc = "reachable") {
 cat("rule CRUD: ")
 r <- ksl_rule_default("CPU Hot")
 r$threshold <- "85"
-r$scope_value <- "pioneer"
+r$scope_value <- "cluster1"
 r$duration <- 0
 r$recovery_enabled <- TRUE
 r$recovery_threshold <- "80"
@@ -80,14 +80,14 @@ stopifnot(!is.null(imp$rule_id), imp$name == "CPU Hot", imp$trigger_count == 0)
 cat("OK\n")
 
 cat("rule below threshold: ")
-data <- list(nodes = list(comp349 = make_node(69)), meta = list(generated_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")))
+data <- list(nodes = list(node01 = make_node(69)), meta = list(generated_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")))
 ksl_rules_evaluate(data, con)
 nev <- DBI::dbGetQuery(con, "SELECT count(*) FROM notification_rule_events")
 stopifnot(nev[[1]] == 0)
 cat("OK\n")
 
 cat("rule above threshold: ")
-data <- list(nodes = list(comp349 = make_node(87)), meta = list(generated_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")))
+data <- list(nodes = list(node01 = make_node(87)), meta = list(generated_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")))
 ksl_rules_evaluate(data, con)
 ev <- DBI::dbGetQuery(con, "SELECT * FROM notification_rule_events")
 stopifnot(nrow(ev) == 1, ev$current_value == "87", ev$severity == "CRITICAL")
@@ -100,7 +100,7 @@ stopifnot(nrow(ev) == 1, ev$occurrence_count == 2)
 cat("OK\n")
 
 cat("rule recovery: ")
-data <- list(nodes = list(comp349 = make_node(65)), meta = list(generated_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")))
+data <- list(nodes = list(node01 = make_node(65)), meta = list(generated_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")))
 ksl_rules_evaluate(data, con)
 ev <- DBI::dbGetQuery(con, "SELECT * FROM notification_rule_events")
 stopifnot(ev$status == "RECOVERED", !is.na(ev$resolved_at))
@@ -117,8 +117,8 @@ stopifnot(res$recipient == ksl_site()$admin_email, nzchar(res$subject), nzchar(r
 cat("OK\n")
 
 cat("rule state threshold: ")
-s <- ksl_rule_get_state(rule$rule_id, "comp349", con)
-stopifnot(!is.null(s), s$hostname == "comp349")
+s <- ksl_rule_get_state(rule$rule_id, "node01", con)
+stopifnot(!is.null(s), s$hostname == "node01")
 cat("OK\n")
 
 cat("header injection protection: ")

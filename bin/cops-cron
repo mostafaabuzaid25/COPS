@@ -2,6 +2,9 @@
 # COPS lightweight cron runner.
 # Intended to be invoked once per minute from a systemd timer.
 
+app_dir <- Sys.getenv("COPS_APP_DIR", ".")
+if (nzchar(app_dir) && dir.exists(app_dir)) setwd(app_dir)
+
 suppressPackageStartupMessages(library(shiny))
 
 source("R/site.R")

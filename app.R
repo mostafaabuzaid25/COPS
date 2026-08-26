@@ -1378,8 +1378,8 @@ server <- function(input, output, session) {
     if (!ksl_guard(authenticated, session_role, "admin", session)) return()
     data <- view_data()
     slot <- find_node_rack_slot(data, node)
-    # Also try legacy name lookup — rack CSV uses legacy names (comp349)
-    # while the snapshot uses Slurm names (compt349)
+    # Also try legacy name lookup — rack CSV uses legacy names (node01)
+    # while the snapshot uses Slurm names (nodet01)
     legacy_node <- ksl_legacy_name(node)
     slot_legacy <- find_node_rack_slot(data, legacy_node)
     rack_file <- KSL_CONFIG$racks_file
@@ -3814,7 +3814,7 @@ server <- function(input, output, session) {
       easyClose = TRUE,
       tagList(
         textInput("cfg_cluster_public", "Display name",
-                  placeholder = "e.g. Pioneer or Rack-A-Chassis", width = "240px"),
+                  placeholder = "e.g. Cluster A or Rack-A-Chassis", width = "240px"),
         selectInput("cfg_cluster_kind", "Group type",
                     choices = c("Slurm" = "slurm", "Bare Metal" = "none"),
                     selected = "slurm", width = "240px"),
@@ -4695,16 +4695,16 @@ server <- function(input, output, session) {
           "Enter the inventory row below. Fields: HOSTNAME, RACK, RU, HEIGHT, CLUSTER, HIGH-BW, LOW-BW, SSH-HOST, TYPE, BMC IP, BMC USER, BMC Check."),
       br(),
       textInput("inv_form_hostname", "Hostname", value = "",
-                placeholder = "e.g. compt349"),
-      textInput("inv_form_rack", "Rack", value = "", placeholder = "e.g. KH03"),
+                placeholder = "e.g. node01"),
+      textInput("inv_form_rack", "Rack", value = "", placeholder = "e.g. RACK-01"),
       textInput("inv_form_ru", "RU", value = "", placeholder = "e.g. 36"),
       textInput("inv_form_height", "Height (U)", value = "", placeholder = "e.g. 1"),
-      textInput("inv_form_cluster", "Cluster", value = "", placeholder = "e.g. PIONEER"),
-      textInput("inv_form_high_bw", "High-BW", value = "", placeholder = "e.g. compt349"),
-      textInput("inv_form_low_bw", "Low-BW", value = "", placeholder = "e.g. comp349"),
-      textInput("inv_form_ssh_host", "SSH Host", value = "", placeholder = "e.g. compt349 / comp349"),
+      textInput("inv_form_cluster", "Cluster", value = "", placeholder = "e.g. CLUSTER1"),
+      textInput("inv_form_high_bw", "High-BW", value = "", placeholder = "e.g. node01"),
+      textInput("inv_form_low_bw", "Low-BW", value = "", placeholder = "e.g. node01"),
+      textInput("inv_form_ssh_host", "SSH Host", value = "", placeholder = "e.g. node01"),
       textInput("inv_form_type", "Type", value = "", placeholder = "e.g. CPU"),
-      textInput("inv_form_bmc_ip", "BMC IP", value = "", placeholder = "e.g. 192.168.1.10"),
+      textInput("inv_form_bmc_ip", "BMC IP", value = "", placeholder = "e.g. 10.0.0.1"),
       textInput("inv_form_bmc_user", "BMC User", value = "", placeholder = "e.g. root"),
       textInput("inv_form_bmc_check", "BMC Check", value = "", placeholder = "e.g. lanplus / OK / FAIL")
     ))
@@ -4744,7 +4744,7 @@ server <- function(input, output, session) {
       div(class = "ksl-inventory-headers",
         paste(KSL_INVENTORY_DISPLAY, collapse = " | ")),
       div(class = "ksl-inventory-example",
-        "compt349,KH03,24,1,PIONEER,compt349,comp349,CPU,192.168.177.228,root,—"),
+        "node01,RACK-01,24,1,CLUSTER1,node01,node01,CPU,10.0.0.1,root,—"),
       br(),
       div(class = "ksl-muted",
           "Fields are comma-separated. HOSTNAME, RACK and RU are required. ",
@@ -4752,7 +4752,7 @@ server <- function(input, output, session) {
       br(),
       textAreaInput("inv_bulk_text", NULL,
         value = current_text, rows = 20, width = "100%",
-        placeholder = "compt349,KH03,24,1,PIONEER,compt349,comp349,CPU,192.168.177.228,root,—")
+        placeholder = "node01,RACK-01,24,1,CLUSTER1,node01,node01,CPU,10.0.0.1,root,—")
     ))
   })
 

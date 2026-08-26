@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# ksl-sync — DEPRECATED.  No-op in the hpcmgmt1 single-host architecture.
+# ksl-sync — DEPRECATED.  No-op in the COPS management single-host architecture.
 #
-# The old split topology synced /etc/ksl-hpc between kslpower and hpcmgmt1
-# via rsync.  COPS now runs entirely on hpcmgmt1, so there is nothing to
+# The old split topology synced /etc/ksl-hpc between the frontend and the
+# management node via rsync.  COPS now runs entirely on the management node, so there is nothing to
 # sync.  This script is retained only so existing cron/systemd references
 # do not break; it exits 0 immediately.
 #

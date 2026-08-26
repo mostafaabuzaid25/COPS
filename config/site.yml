@@ -2,19 +2,19 @@
 # These values are loaded by ksl_site() in R/site.R.
 # Override by editing this file or exporting COPS_* / KSL_* environment variables.
 
-mgmt: "hpcmgmt1"
-fnd: "cops.case.edu"
+mgmt: "cops-mgmt"
+fnd: "cops.example.edu"
 fnd_port: 3838
 shiny_port: 3838
 websockify_port: 6080
 tunnel_port: 3837
 ssh_user: "root"
-admin_email: "mxa1026@case.edu"
-institutional_domain: "case.edu"
+admin_email: "admin@example.edu"
+institutional_domain: "example.edu"
 from_name: "COPS Cluster Operations"
-from_address: "cops@case.edu"
-superusers: "root,mxa1026"
-bootstrap_admins: "root,mxa1026"
+from_address: "cops@example.edu"
+superusers: "root,admin"
+bootstrap_admins: "root,admin"
 clusters_config: "/etc/ksl-hpc/clusters/clusters.json"
 bmc_creds_file: "/etc/ksl-hpc/bmc_creds.json"
 racks_file: "/opt/ksl-hpc-ops/config/racks.csv"
@@ -37,5 +37,5 @@ refresh_log: "/var/cache/ksl-hpc-ops/refresh.log"
 reports_dir: "/var/cache/ksl-hpc-ops/reports"
 notify_snapshot: "/var/cache/ksl-hpc-ops/notify-prev-snapshot.rds"
 ipmi_cycle_file: "/etc/ksl-hpc-ops/collection/cycle_min"
-slurm_head_example: "hpcmaster1"
+slurm_head_example: "cluster-head"
 lib_dir: "/var/lib/cops"

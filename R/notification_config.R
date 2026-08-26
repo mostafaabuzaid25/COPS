@@ -2,9 +2,9 @@
 # One shared source of truth for rules, groups, thresholds and scheduling.
 
 site <- if (exists("ksl_site")) ksl_site() else list()
-admin_email <- if (!is.null(site$admin_email) && nzchar(as.character(site$admin_email[1]))) as.character(site$admin_email[1]) else "mxa1026@case.edu"
+admin_email <- if (!is.null(site$admin_email) && nzchar(as.character(site$admin_email[1]))) as.character(site$admin_email[1]) else "admin@example.edu"
 from_name <- if (!is.null(site$from_name) && nzchar(as.character(site$from_name[1]))) as.character(site$from_name[1]) else "COPS Cluster Operations"
-from_address <- if (!is.null(site$from_address) && nzchar(as.character(site$from_address[1]))) as.character(site$from_address[1]) else "cops@case.edu"
+from_address <- if (!is.null(site$from_address) && nzchar(as.character(site$from_address[1]))) as.character(site$from_address[1]) else "cops@example.edu"
 
 KSL_NOTIFICATION_DEFAULTS <- list(
   enabled = TRUE,
@@ -78,36 +78,41 @@ ksl_load_notification_config <- function() {
   path <- file.path(getwd(), "config", "notifications.yml")
   defaults <- KSL_NOTIFICATION_DEFAULTS
 
-  # Apply site/deployment overrides.
-  if (exists("ksl_site")) {
-    site <- ksl_site()
-    site_cfg <- list(
-      test_recipient = site$admin_email,
-      branding = list(
-        from_name = site$from_name,
-        from_address = site$from_address
-      ),
-      groups = list(
-        administrators = list(recipients = as.list(site$admin_email)),
-        security       = list(recipients = as.list(site$admin_email)),
-        weekly_reports = list(recipients = as.list(site$admin_email))
-      )
-    )
-    defaults <- ksl_merge_config(defaults, site_cfg)
-  }
-
   if (file.exists(path)) {
     tryCatch({
       y <- yaml::read_yaml(path)
       if (is.list(y) && length(y) > 0) {
-        KSL_NOTIFICATION_CFG <<- ksl_merge_config(defaults, y)
+        defaults <- ksl_merge_config(defaults, y)
       }
     }, error = function(e) {
       message("[COPS][notification] failed to load config/notifications.yml: ", conditionMessage(e))
     })
-  } else {
-    KSL_NOTIFICATION_CFG <<- defaults
   }
+
+  # Site/deployment values override config/notifications.yml defaults.
+  if (exists("ksl_site")) {
+    site <- ksl_site()
+    if (!is.null(site$admin_email) && nzchar(as.character(site$admin_email[1]))) {
+      site_cfg <- list(
+        test_recipient = site$admin_email,
+        branding = list(
+          from_name = site$from_name,
+          from_address = site$from_address
+        ),
+        groups = list(
+          administrators = list(recipients = as.list(site$admin_email)),
+          operators      = list(recipients = as.list(site$admin_email)),
+          hardware       = list(recipients = as.list(site$admin_email)),
+          slurm          = list(recipients = as.list(site$admin_email)),
+          security       = list(recipients = as.list(site$admin_email)),
+          weekly_reports = list(recipients = as.list(site$admin_email))
+        )
+      )
+      defaults <- ksl_merge_config(defaults, site_cfg)
+    }
+  }
+
+  KSL_NOTIFICATION_CFG <<- defaults
   KSL_NOTIFICATION_CFG
 }
 
@@ -155,7 +160,7 @@ ksl_notify_group <- function(name) {
 
 ksl_notify_from <- function() {
   domain <- ksl_auth_cfg("institutional_domain") %||%
-            if (exists("ksl_site") && !is.null(ksl_site()$institutional_domain) && nzchar(as.character(ksl_site()$institutional_domain[1]))) as.character(ksl_site()$institutional_domain[1]) else "case.edu"
+            if (exists("ksl_site") && !is.null(ksl_site()$institutional_domain) && nzchar(as.character(ksl_site()$institutional_domain[1]))) as.character(ksl_site()$institutional_domain[1]) else "example.edu"
   paste0(KSL_NOTIFICATION_CFG$branding$from_name, " <",
          KSL_NOTIFICATION_CFG$branding$from_address, ">")
 }

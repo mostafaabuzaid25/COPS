@@ -9,8 +9,8 @@ User=root
 WorkingDirectory=/root
 # Override COPS_CONSOLE_TOKEN_FILE and COPS_WEBSOCKIFY_PORT in /etc/cops/cops.env.
 EnvironmentFile=-/etc/cops/cops.env
-ExecStartPre=/bin/sh -c 'mkdir -p "$(dirname "${COPS_CONSOLE_TOKEN_FILE:-/etc/ksl-hpc-ops/console-tokens}")" && touch "${COPS_CONSOLE_TOKEN_FILE:-/etc/ksl-hpc-ops/console-tokens}"'
-ExecStart=/bin/sh -c 'exec /usr/bin/websockify --web /usr/share/novnc --token-plugin TokenFile --token-source "${COPS_CONSOLE_TOKEN_FILE:-/etc/ksl-hpc-ops/console-tokens}" 127.0.0.1:${COPS_WEBSOCKIFY_PORT:-6080}'
+ExecStartPre=/bin/sh -c 'mkdir -p "$(dirname "${COPS_CONSOLE_TOKEN_FILE}")" && touch "${COPS_CONSOLE_TOKEN_FILE}"'
+ExecStart=/bin/sh -c 'exec /usr/bin/websockify --web /usr/share/novnc --token-plugin TokenFile --token-source "${COPS_CONSOLE_TOKEN_FILE}" 127.0.0.1:${COPS_WEBSOCKIFY_PORT}'
 Restart=always
 RestartSec=5
 

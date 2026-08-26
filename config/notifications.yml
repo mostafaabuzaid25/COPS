@@ -1,58 +1,49 @@
-# COPS notification configuration.
-# COPS observes and uses existing mail infrastructure. It does not install,
-# configure, restart, or modify the host mail service.
-
-enabled: true
-test_recipient: "mxa1026@case.edu"
-
+enabled: yes
 branding:
-  from_name: "COPS Cluster Operations"
-  from_address: "cops@case.edu"
-
+  from_name: COPS Cluster Operations
+  from_address: cops@example.edu
 mail:
-  discovery_enabled: true
-  prefer_local_sendmail: true
-  allow_configured_smtp: true
-  dev_tag: "[COPS DEV]"
-
+  discovery_enabled: yes
+  prefer_local_sendmail: yes
+  allow_configured_smtp: yes
+  dev_tag: '[COPS DEV]'
 rules:
   critical_alerts:
-    enabled: true
-    immediate: true
+    enabled: yes
+    immediate: yes
   high_alerts:
-    enabled: true
-    immediate: true
+    enabled: yes
+    immediate: yes
   warning_digest:
-    enabled: true
-    immediate: false
+    enabled: yes
+    immediate: no
   recovery_alerts:
-    enabled: true
-    immediate: true
+    enabled: yes
+    immediate: yes
   sel_alerts:
-    enabled: true
-    immediate: true
+    enabled: yes
+    immediate: yes
   slurm_alerts:
-    enabled: true
-    immediate: true
+    enabled: yes
+    immediate: yes
   hardware_alerts:
-    enabled: true
-    immediate: true
+    enabled: yes
+    immediate: yes
   security_alerts:
-    enabled: true
-    immediate: true
+    enabled: yes
+    immediate: yes
   collection_alerts:
-    enabled: true
-    immediate: true
+    enabled: yes
+    immediate: yes
   daily_digest:
-    enabled: false
+    enabled: yes
     hour: 7
     minute: 0
   weekly_report:
-    enabled: true
+    enabled: yes
     dow: 1
     hour: 8
     minute: 0
-
 thresholds:
   filesystem_warning: 80
   filesystem_high: 90
@@ -66,7 +57,6 @@ thresholds:
   memory_warning: 85
   memory_critical: 95
   collection_stale_min: 15
-
 cooldowns:
   open:
     seconds: 300
@@ -75,34 +65,35 @@ cooldowns:
     seconds: 0
   repeat_interval:
     minutes: 60
-
 groups:
   administrators:
-    enabled: true
+    enabled: yes
     recipients:
-      - "mxa1026@case.edu"
+    - admin@example.edu
   operators:
-    enabled: false
-    recipients: []
+    enabled: yes
+    recipients:
+    - admin@example.edu
   hardware:
-    enabled: false
-    recipients: []
+    enabled: yes
+    recipients:
+    - admin@example.edu
   slurm:
-    enabled: false
-    recipients: []
+    enabled: yes
+    recipients:
+    - admin@example.edu
   security:
-    enabled: true
+    enabled: yes
     recipients:
-      - "mxa1026@case.edu"
+    - admin@example.edu
   weekly_reports:
-    enabled: true
+    enabled: yes
     recipients:
-      - "mxa1026@case.edu"
-
+    - admin@example.edu
 delivery:
   max_retries: 3
   retry_minutes:
-    - 5
-    - 15
-    - 30
+  - 5
+  - 15
+  - 30
   timeout_s: 30

@@ -51,7 +51,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Reworked `Test Rule` to use the real rule evaluator with a synthetic
   matching node, create a `test_mode` event, render the configured
   templates, and pass the message through the real outbox/mail
-  pipeline, forced to `mxa1026@case.edu`. Added `test_mode` columns to
+  pipeline, forced to `<COPS_ADMIN_EMAIL>`. Added `test_mode` columns to
   `outbox` and `notification_rule_events` and suppressed test messages
   from production recipient groups.
 - Added `R/metric_registry.R` with a metadata-driven metric catalog.
@@ -72,7 +72,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   delivery impossible. Now uses the `stdin` parameter.
 - Fixed SQLite concurrent write risk: changed `BEGIN TRANSACTION` to
   `BEGIN IMMEDIATE` in `ksl_notify_process_snapshot`.
-- Fixed stale notification test expecting old `mxa1026@case.edu`
+- Fixed stale notification test expecting old `<COPS_ADMIN_EMAIL>`
   recipient instead of the configured `son.of.abuzaid@gmail.com`.
 
 #### Security
@@ -80,7 +80,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to prevent timing attacks on enrollment token verification.
 - Removed master key from environment variable. `ksl_auth_init()` no
   longer calls `Sys.setenv(COPS_MASTER_KEY=...)`. The key is loaded
-  on demand from `/etc/cops-auth/master.key` (mode 0600).
+  on demand from `<COPS_MASTER_KEY>` (mode 0600).
 - Standardized login error messages to "Authentication failed" to
   prevent username/account enumeration.
 - Added `ksl_sanitize_recipient()` to strip CR/LF from email addresses,
@@ -98,7 +98,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 #### Sanity checker fixes
 - BMC map duplicate IP check now understands the t-prefix convention
-  (comp349/compt349 share a physical BMC).
+  (cpu-legacy-01/cpu-node-01 share a physical BMC).
 - Cross-node BMC duplicate check excludes 0.0.0.0 placeholder.
 - R package dependency check excludes `::` matches inside string
   literals (was matching "SSH::" and "BMC::" in notification
@@ -116,7 +116,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   SEL, and recommendations.
 - Added `R/sel_library.R` for offline SEL interpretation.
 - Added `bin/cops-sel-archive` and wired it into `bin/ksl-sel-live` so SEL events are
-  archived to `/var/lib/cops/sel-archive/<hostname>/<timestamp>/` before any clear.
+  archived to `<COPS_SEL_ARCHIVE_DIR>/<hostname>/<timestamp>/` before any clear.
 - Added `R/docs_ui.R` and a **Config > Documentation** tab for local, offline docs.
 - Added `docs/user-guide.md` role-based operator/administrator/developer guide.
 - Added `deploy/systemd/ksl-hpc-ops-shiny-dev.service` for an isolated development
@@ -143,7 +143,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `nmcli -t device show`, `/etc/resolv.conf`, `hostname -f`, and `lldpcli show neighbors -f json`.
 - Extended `ksl_parse_ssh_inventory()` and `ksl_merge_collection()` to store a new `network` record and enrich `nics` with `link_type`, `parent`, `master`, `vlan_id`, `bridge`, `bond`, `bond_slaves`, `lldp`, DNS, and FQDN.
 - Added `library(visNetwork)` and `library(ipaddress)` to `app.R` and wired the new tab into the main `tabsetPanel`.
-- Validated `app.R parses OK`, `tests/test-collection.R`, and single-node collection on `comp349`/`compt349`.
+- Validated `app.R parses OK`, `tests/test-collection.R`, and single-node collection on `cpu-legacy-01`/`cpu-node-01`.
 
 ### Live CPU telemetry and topology detail callouts (2026-08-23)
 
@@ -221,7 +221,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `ksl_ipmi_power()` permits power actions for them.
 - `R/api_client.R` `ksl_ssh_term_start()` now uses the merged cache `high_bw`
   as the SSH target instead of blindly calling `ksl_slurm_name()`.  This fixes
-  `markov01` → `markovt01` and `gput063` → `gputt063` mismatches.  It also
+  `<COPS_SLURM_HEAD_EXAMPLE>` → `cluster-at01` and `gpu-node-01` → `gpu-node-01t` mismatches.  It also
   waits 1.5 s after creating the tmux session and fails fast if the SSH
   session has already exited, so the pop-up does not stay blank.
 - `app.R` `input$sol_open_ssh` closes the pending SSH terminal pop-up on start
@@ -274,7 +274,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   compound states such as `MIXED+DRAIN`, `IDLE+DRAIN`, and `ALLOCATED+DRAIN`.
   `DOWN` and `FAIL/FAILING` keep precedence, and the `DRAIN` flag is dropped
   from the rendered label so the rack view and node badges show one effective
-  state.  Verified against `siall` output from `hpcmaster1` and `hpc11`:
+  state.  Verified against `siall` output from `<COPS_SLURM_HEAD_EXAMPLE>` and `<COPS_SLURM_HEAD_EXAMPLE>`:
   `aiscii01` is now `DRAINING` in the merged cache.
 
 ### Inventory cache synchronization (2026-08-20)
@@ -283,7 +283,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cluster/status only to all non-secret routing and BMC identity facts:
   `cluster`, `high_bw`, `low_bw`, `bmc_ip`, the **actual matched profile
   username**, and `bmc_check`. Passwords and profile IDs remain exclusively
-  in `/etc/ksl-hpc/bmc_creds.json` and never enter inventory/cache/browser
+  in `<COPS_BMC_CREDS_FILE>` and never enter inventory/cache/browser
   data.
 - IPMI collection resolves the successful credential profile to its username
   in one password-free helper call, so inventory now records `admin` for
@@ -326,29 +326,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Frontend / Access Architecture (2026-08-20)
 
-- Established `kslpower` as the official COPS Frontend / Access Layer and
-  `http://kslpower.utech.case.edu:3838/` as the official COPS endpoint.
-- Documented the three-layer architecture (kslpower frontend → hpcmgmt1
+- Established `<COPS_FND>` as the official COPS Frontend / Access Layer and
+  `http://<COPS_FND>:<COPS_SHINY_PORT>/` as the official COPS endpoint.
+- Documented the three-layer architecture (<COPS_FND> frontend → <COPS_MGMT>
   application/operations → managed infrastructure) in README, HANDOVER,
   AGENTS, and `docs/architecture.md`.
-- Restricted the COPS Shiny listener on `hpcmgmt1` to `127.0.0.1:3838`
-  (was `0.0.0.0:3838`); verified with `ss -lntp`.
-- Removed direct COPS browser exposure on hpcmgmt1: the local nginx proxy on
+- Restricted the COPS Shiny listener on `<COPS_MGMT>` to `127.0.0.1:<COPS_SHINY_PORT>`
+  (was `0.0.0.0:<COPS_SHINY_PORT>`); verified with `ss -lntp`.
+- Removed direct COPS browser exposure on <COPS_MGMT>: the local nginx proxy on
   port 80 was stopped and disabled (conf kept as
   `/etc/nginx/conf.d/ksl-hpc-ops.conf.disabled`).
-- The reverse SSH tunnel remains initiated by `hpcmgmt1` toward `kslpower`
+- The reverse SSH tunnel remains initiated by `<COPS_MGMT>` toward `<COPS_FND>`
   (`ksl-hpc-ops-tunnel.service`); the remote forward now binds
-  `127.0.0.1:3837` on kslpower (was `0.0.0.0:3837`), so the raw tunnel port
-  is no longer publicly reachable — only nginx `:3838` is.
+  `127.0.0.1:<COPS_TUNNEL_HTTP_REMOTE_PORT>` on <COPS_FND> (was `0.0.0.0:<COPS_TUNNEL_HTTP_REMOTE_PORT>`), so the raw tunnel port
+  is no longer publicly reachable — only nginx `:<COPS_SHINY_PORT>` is.
 - Added `deploy/systemd/ksl-hpc-ops-tunnel.service` to the repository.
-- Removed the obsolete COPS passwordless `kslpower -> hpcmgmt1` SSH key from
-  hpcmgmt1's `authorized_keys` (verified key auth now denied; timestamped
-  backup kept). Trust direction is `hpcmgmt1 -> kslpower` only.
-- Restricted the tunnel key on kslpower with
+- Removed the obsolete COPS passwordless `<COPS_FND> -> <COPS_MGMT>` SSH key from
+  <COPS_MGMT>'s `authorized_keys` (verified key auth now denied; timestamped
+  backup kept). Trust direction is `<COPS_MGMT> -> <COPS_FND>` only.
+- Restricted the tunnel key on <COPS_FND> with
   `no-agent-forwarding,no-X11-forwarding`; verified the tunnel restarts and
   the endpoint (HTTP 200) and WebSocket upgrade (101) still work end-to-end.
 - Kept IPMI, pdsh, Slurm, cache, merge, tmux, and SOL operations on
-  `hpcmgmt1`; kslpower runs no collectors and is not a jump host.
+  `<COPS_MGMT>`; <COPS_FND> runs no collectors and is not a jump host.
 
 ### Collection hardening (2026-08-20)
 
@@ -392,11 +392,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **SSH terminal connection** — three bugs prevented the SSH terminal from
   working:
   - Wrong route: SSH terminal went through the Slurm head node via ProxyJump.
-    Corrected to go through `hpcmgmt1` (OOB host), matching the SSH collector
-    and SOL console topology: `kslpower → hpcmgmt1 → compute node`.
+    Corrected to go through `<COPS_MGMT>` (OOB host), matching the SSH collector
+    and SOL console topology: `<COPS_FND> → <COPS_MGMT> → compute node`.
   - No ProxyJump: the original command `ssh head_node compute_node` ran
     `compute_node` as a command on the head node instead of a second SSH hop.
-    Fixed with `-J` (ProxyJump) through `hpcmgmt1`.
+    Fixed with `-J` (ProxyJump) through `<COPS_MGMT>`.
   - `bash -c` quoting: wrapping the SSH command in `bash -c '...'` caused shell
     quoting issues that killed the tmux session immediately. Fixed by passing
     the SSH command directly to `tmux new-session`.
@@ -426,12 +426,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Nginx + systemd deployment on hpcmgmt1** — Shiny and refresh loop managed
+- **Nginx + systemd deployment on <COPS_MGMT>** — Shiny and refresh loop managed
   by `systemd`, exposed on port 80 behind `nginx` with WebSocket support.
-- **SSH remote tunnel to kslpower** — persistent `ssh -R` tunnel managed by
-  `ksl-hpc-ops-tunnel.service`; `kslpower.utech.case.edu:3838` proxies to
-  hpcmgmt1 Shiny with no `hpcmgmt` URL in the end-to-end browser path.
-- **In-band SSH fallback through Slurm head nodes** — when direct hpcmgmt1 →
+- **SSH remote tunnel to <COPS_FND>** — persistent `ssh -R` tunnel managed by
+  `ksl-hpc-ops-tunnel.service`; `<COPS_FND>:<COPS_SHINY_PORT>` proxies to
+  <COPS_MGMT> Shiny with no `hpcmgmt` URL in the end-to-end browser path.
+- **In-band SSH fallback through Slurm head nodes** — when direct <COPS_MGMT> →
   compute-node SSH fails, `ksl_collect_ssh()` retries through the node's
   cluster head node using the cached Slurm `scontrol` node-to-cluster map.
 - **SSH banner and host-key warning suppression** — `connect_remote()` sinks
@@ -534,7 +534,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Drain-aware power control** — IPMI power actions are interlocked behind
   Slurm DRAIN state to prevent scheduling disruption.
 - **Audit logging** — all state-changing operations logged to
-  `/var/log/ksl-hpc-ops/audit.log` without exposing secrets.
+  `<COPS_AUDIT_LOG>` without exposing secrets.
 - **Role-based authorization** — viewer (read-only), operator (drain/resume),
   admin (power, SEL, config) enforced server-side on every mutation handler.
 - **Rack inventory CSV** — operator-supplied rack layout with commission,
@@ -584,13 +584,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cluster name via `scontrol show config` through SSH.
 - **Cluster color auto-assignment** — before/after naming convention for
   node name normalization.
-- **OOB management node support** — `hpcmgmt1` recognized as OOB host, not a
+- **OOB management node support** — `<COPS_MGMT>` recognized as OOB host, not a
   cluster. Empty cluster config = no data (no silent fallback to defaults).
 - **Inventory bulk input** — auto-populate text area with current data on
   page load; CSV export with all fields.
 - **IPMI Test All** — parallel lanplus test (`-P 100`, 5s timeout); results
   grouped by power state (ON/OFF/FAILED) and node ranges in OK/FAIL tables.
-- **Cluster display names** — preserved capitalization (Pioneer, not PIONEER);
+- **Cluster display names** — preserved capitalization (Cluster C, not Cluster C);
   used in dropdown, cluster mode, inventory, and rack color coding.
 - **Config page layout** — rearranged: Inventory → OOB IPMI → Clusters.
 - **Page flash fix** — content hash + smoother polling.

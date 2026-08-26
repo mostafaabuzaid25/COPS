@@ -1,6 +1,9 @@
 #!/usr/bin/env Rscript
 # bin/cops-notify — operational notification CLI
 
+app_dir <- Sys.getenv("COPS_APP_DIR", ".")
+if (nzchar(app_dir) && dir.exists(app_dir)) setwd(app_dir)
+
 suppressPackageStartupMessages({
   source("R/site.R")
   source("R/api_client.R")
@@ -76,8 +79,8 @@ status <- tryCatch({
   } else if (cmd == "test") {
     to <- KSL_NOTIFICATION_CFG$test_recipient
     if (length(args) >= 3 && args[2] == "--to") to <- args[3]
-    if (to != "mxa1026@case.edu") {
-      cat("Only mxa1026@case.edu is authorized for test email.\n")
+    if (to != KSL_NOTIFICATION_CFG$test_recipient) {
+      cat("Only", KSL_NOTIFICATION_CFG$test_recipient, "is authorized for test email.\n")
       1
     } else {
       dev_tag <- ksl_notify_dev_tag()

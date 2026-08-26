@@ -12,6 +12,29 @@
 
 options(no.readline = TRUE, width = 200)
 
+app_dir <- Sys.getenv("COPS_APP_DIR", ".")
+if (nzchar(app_dir) && dir.exists(app_dir)) setwd(app_dir)
+
+# Load the deployment environment file if it exists, so environment overrides
+# are available before ksl_site() reads config/site.yml.
+env_file <- "/etc/cops/cops.env"
+if (file.exists(env_file)) {
+  tryCatch({
+    for (line in readLines(env_file, warn = FALSE)) {
+      line <- trimws(line)
+      if (line == "" || startsWith(line, "#")) next
+      m <- regexec("^([A-Za-z_][A-Za-z0-9_]*)\\s*=\\s*(.*)$", line)
+      if (length(m[[1]]) >= 3) {
+        mlen <- attr(m[[1]], "match.length")
+        key <- substr(line, m[[1]][2], m[[1]][2] + mlen[2] - 1)
+        val <- substr(line, m[[1]][3], m[[1]][3] + mlen[3] - 1)
+        val <- gsub("^\"|'\"$|^'|'$", "", val)
+        if (!nzchar(Sys.getenv(key))) do.call(Sys.setenv, stats::setNames(list(val), key))
+      }
+    }
+  }, error = function(e) NULL)
+}
+
 suppressPackageStartupMessages({
   if (requireNamespace("jsonlite", quietly = TRUE)) library(jsonlite)
   if (requireNamespace("yaml", quietly = TRUE)) library(yaml)
@@ -226,7 +249,7 @@ check_configuration <- function() {
     ips <- ips[nzchar(ips)]
     dups <- names(table(ips))[table(ips) > 1]
     # Filter out duplicates where hostnames are t-prefix variants of each other.
-    # The convention is: comp349 -> compt349 (t inserted before digits).
+    # The convention is: node01 -> nodet01 (t inserted before digits).
     real_dups <- character(0)
     for (dup_ip in dups) {
       hosts <- trimws(vapply(pairs[ips == dup_ip], function(p) p$host, ""))

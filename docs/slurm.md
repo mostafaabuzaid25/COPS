@@ -4,7 +4,7 @@
 
 ## Overview
 
-COPS integrates with Slurm by SSHing from hpcmgmt1 to each configured cluster's
+COPS integrates with Slurm by SSHing from <COPS_MGMT> to each configured cluster's
 head node and running text-based scheduler commands. Slurm 25.05.3 has no JSON
 serializer plugin (`--json` fails), so **text parsing is mandatory**.
 
@@ -25,7 +25,7 @@ lines). Each block is parsed for:
 
 | Field | scontrol key | Example |
 |---|---|---|
-| Node name | `NodeName` | `compt349` |
+| Node name | `NodeName` | `cpu-node-01` |
 | State | `State` | `IDLE+DRAIN` |
 | Reason | `Reason` | `maintenance [admin@2025-01-15T12:00:00]` |
 | CPU allocated | `CPUAlloc` | `0` |
@@ -124,7 +124,7 @@ Slurm/Jobs tabs show "No cluster registered."
 
 ### Audit logging
 
-All drain/resume actions are logged to `/var/log/ksl-hpc-ops/audit.log` with
+All drain/resume actions are logged to `<COPS_AUDIT_LOG>` with
 timestamp, actor, action, target, reason, and result.
 
 ## Node name duality
@@ -133,13 +133,13 @@ Node names exist in two forms and mixing them silently breaks features:
 
 | Form | Example | Used by |
 |---|---|---|
-| Slurm | `compt349` | Snapshot keys, `scontrol`, `sinfo`, pdsh targets |
-| Legacy | `comp349` | Rack CSV, `bmc_map.txt` |
+| Slurm | `cpu-node-01` | Snapshot keys, `scontrol`, `sinfo`, pdsh targets |
+| Legacy | `cpu-legacy-01` | Rack CSV, `bmc_map.txt` |
 
 The difference is a `t` before the trailing digits. Always convert with
 `ksl_slurm_name()` / `ksl_legacy_name()` and resolve snapshot lookups with
 `ksl_resolve_node()`. Never hand-roll the regex — appending `t`
-unconditionally yields `gput063` → `gputt063`, which matches nothing.
+unconditionally yields `gpu-node-01` → `gpu-node-01t`, which matches nothing.
 
 ## Related documentation
 

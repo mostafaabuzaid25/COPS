@@ -12,7 +12,7 @@ ksl_institutional_email_for <- function(username) {
   if (nzchar(test_addr)) return(test_addr)
 
   domain <- ksl_auth_cfg("institutional_domain") %||%
-            if (exists("ksl_site") && !is.null(ksl_site()$institutional_domain) && nzchar(as.character(ksl_site()$institutional_domain[1]))) as.character(ksl_site()$institutional_domain[1]) else "case.edu"
+            if (exists("ksl_site") && !is.null(ksl_site()$institutional_domain) && nzchar(as.character(ksl_site()$institutional_domain[1]))) as.character(ksl_site()$institutional_domain[1]) else "example.edu"
   u <- ksl_validate_username(username)
   if (is.null(u)) return(NULL)
   paste0(u, "@", domain)
@@ -63,7 +63,7 @@ ksl_send_email_sendmail <- function(to, from, subject, body, sendmail_path) {
   subject <- gsub("[\r\n]", "", as.character(subject))
 
   # The sendmail -f argument needs the bare envelope sender, not the
-  # display name.  If from is "COPS <cops@case.edu>", extract cops@case.edu.
+  # display name.  If from is "COPS <cops@example.edu>", extract cops@example.edu.
   from_bare <- if (grepl("<.*@.*>", from, perl = TRUE)) {
     sub("^.*<", "", sub(">.*$", "", from))
   } else {

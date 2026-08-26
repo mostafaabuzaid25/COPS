@@ -4,27 +4,27 @@
 
 > A centralized operations platform for HPC and GPU clusters, combining out-of-band management, hardware monitoring, Slurm integration, GPU telemetry, rack visualization, and administrative tooling in a single interface.
 
-**Official frontend:** `http://cops.case.edu:3838/`
+**Official frontend:** `http://<COPS_FND>:<COPS_SHINY_PORT>/`
 
 | Layer | Host | Role |
 |---|---|---|
-| Frontend / Access | `kslpower` | Browser-facing TCP `:3838`, reverse-tunnel termination |
-| Application / Operations | `hpcmgmt1` | COPS Shiny (`127.0.0.1:3838`), collection, cache, merge, IPMI, tmux/SOL, actions |
+| Frontend / Access | `<COPS_FND>` | Browser-facing TCP `:<COPS_SHINY_PORT>`, reverse-tunnel termination |
+| Application / Operations | `<COPS_MGMT>` | COPS Shiny (`127.0.0.1:<COPS_SHINY_PORT>`), collection, cache, merge, IPMI, tmux/SOL, actions |
 | Managed Infrastructure | BMCs, compute nodes, Slurm heads | `ipmitool`, `pdsh`, SSH targets |
 
 ```text
 Users
   ^
   |  
-kslpower:3838  (nginx)
+<COPS_FND>:<COPS_SHINY_PORT>  (nginx)
   |
-  | reverse SSH tunnel (initiated by hpcmgmt1)
+  | reverse SSH tunnel (initiated by <COPS_MGMT>)
   ^
-hpcmgmt1:127.0.0.1:3838  (COPS Shiny)
+<COPS_MGMT>:127.0.0.1:<COPS_SHINY_PORT>  (COPS Shiny)
   |
   +-- ipmitool -> BMCs
   +-- pdsh     -> compute nodes
-  +-- SSH      -> Slurm heads (markov01 / hpc11 / hpcmaster1)
+  +-- SSH      -> Slurm heads (configured head nodes)
 ```
 
 [![Version](https://img.shields.io/badge/version-1.0.0-3fb950?style=flat-square)](VERSION)
@@ -124,8 +124,8 @@ authentication, and development procedures.
 
 ```mermaid
 flowchart TD
-    COPS[COPS Host<br/>hpcmgmt1 — R/Shiny + collection + IPMI]
-    LOGIN[Slurm Head Nodes<br/>markov01 / hpc11 / hpcmaster1]
+    COPS[COPS Host<br/><COPS_MGMT> — R/Shiny + collection + IPMI]
+    LOGIN[Slurm Head Nodes<br/>configured head nodes]
     NODE[Compute / GPU Nodes]
     BMC[BMC / iDRAC / IPMI]
 
@@ -144,7 +144,7 @@ blocks the others, and previously collected data is never overwritten.
 
 #### Out-of-Band Data
 
-Collected independently through IPMI/BMC via local `ipmitool` on hpcmgmt1:
+Collected independently through IPMI/BMC via local `ipmitool` on <COPS_MGMT>:
 
 - Power status (on/off/unknown)
 - SDR sensors (temperatures, fans, voltages, power consumption)
@@ -201,7 +201,7 @@ flowchart TD
 ### Collection Sequence
 
 1. **Load configured inventory** from `config/racks.csv` and `config/clusters.json`
-2. **Query BMC/IPMI first** — parallel `ipmitool` fan-out locally on hpcmgmt1
+2. **Query BMC/IPMI first** — parallel `ipmitool` fan-out locally on <COPS_MGMT>
 3. **Determine power state** for each node (on/off/unknown)
 4. **Store and display** out-of-band information
 5. **Attempt SSH validation** only against powered-on nodes
@@ -222,7 +222,7 @@ full-sweep collection when only one source needs refreshing.
 
 ## Requirements
 
-### Application, Collection & IPMI Host (hpcmgmt1)
+### Application, Collection & IPMI Host (<COPS_MGMT>)
 
 | Requirement | Version | Notes |
 |---|---|---|
@@ -231,7 +231,7 @@ full-sweep collection when only one source needs refreshing.
 | R packages | shiny, jsonlite, digest, DT, later, ssh, htmltools | |
 | System packages | ipmitool, pdsh, tmux, ssh | |
 | Network | Public NIC; direct access to BMC subnets; SSH to Slurm head nodes | |
-| BMC credentials | Root-only file at `/etc/ksl-hpc/bmc_creds.json` | Mode `0600` |
+| BMC credentials | Root-only file at `<COPS_BMC_CREDS_FILE>` | Mode `0600` |
 
 ### Slurm Head Nodes
 
@@ -239,13 +239,13 @@ full-sweep collection when only one source needs refreshing.
 |---|---|---|
 | Slurm | 25.05+ | Text parsing (no JSON plugin) |
 | CLI tools | sinfo, scontrol, squeue | |
-| SSH | Passwordless key from hpcmgmt1 | |
+| SSH | Passwordless key from <COPS_MGMT> | |
 
 > **Detailed installation guide:** [`docs/installation.md`](docs/installation.md)
 
 ## Installation
 
-### 1. Install R and packages (hpcmgmt1)
+### 1. Install R and packages (<COPS_MGMT>)
 
 ```bash
 # RHEL 8.10
@@ -264,8 +264,8 @@ dnf install -y ipmitool pdsh tmux openssh-clients
 ### 3. Deploy the application
 
 ```bash
-git clone https://github.com/mostafaabuzaid25/ksl-hpc-ops.git /opt/ksl-hpc-ops
-cd /opt/ksl-hpc-ops
+git clone https://github.com/mostafaabuzaid25/ksl-hpc-ops.git <COPS_APP_DIR>
+cd <COPS_APP_DIR>
 ```
 
 ### 4. Configure
@@ -282,11 +282,10 @@ cp config/racks.csv config/racks.csv.example
 ### 5. Set up SSH keys
 
 ```bash
-# Passwordless SSH from hpcmgmt1 to Slurm head nodes
+# Passwordless SSH from <COPS_MGMT> to Slurm head nodes
 ssh-keygen -t ed25519 -f ~/.ssh/id_cops
-ssh-copy-id -i ~/.ssh/id_cops.pub root@markov01
-ssh-copy-id -i ~/.ssh/id_cops.pub root@hpc11
-ssh-copy-id -i ~/.ssh/id_cops.pub root@hpcmaster1
+# Repeat for each configured head node
+ssh-copy-id -i ~/.ssh/id_cops.pub root@<COPS_SLURM_HEAD_EXAMPLE>
 ```
 
 ### 6. Install systemd services
@@ -302,12 +301,12 @@ systemctl enable --now ksl-hpc-ops-shiny ksl-hpc-ops-refresh ksl-hpc-ops-tunnel
 ### 7. Verify
 
 ```bash
-# hpcmgmt1: loopback-only Shiny listener
-ss -lntp | grep ':3838'          # must show 127.0.0.1:3838 only
-curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:3838/
+# <COPS_MGMT>: loopback-only Shiny listener
+ss -lntp | grep ':<COPS_SHINY_PORT>'          # must show 127.0.0.1:<COPS_SHINY_PORT> only
+curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:<COPS_SHINY_PORT>/
 
-# Official frontend through kslpower
-curl -s -o /dev/null -w "%{http_code}" http://cops.case.edu:3838/
+# Official frontend through <COPS_FND>
+curl -s -o /dev/null -w "%{http_code}" http://<COPS_FND>:<COPS_SHINY_PORT>/
 ```
 
 > **Detailed installation guide:** [`docs/installation.md`](docs/installation.md)
@@ -316,13 +315,13 @@ curl -s -o /dev/null -w "%{http_code}" http://cops.case.edu:3838/
 
 ```bash
 # Run the frontend directly (development, loopback only)
-cd /opt/ksl-hpc-ops
+cd <COPS_APP_DIR>
 KSL_RACKS=config/racks.csv \
-  R -e 'shiny::runApp(".", host="127.0.0.1", port=3838)'
+  R -e 'shiny::runApp(".", host="127.0.0.1", port=<COPS_SHINY_PORT>)'
 ```
 
 Production browser access is only through
-`http://cops.case.edu:3838/` — never an hpcmgmt1 address.
+`http://<COPS_FND>:<COPS_SHINY_PORT>/` — never an <COPS_MGMT> address.
 
 ## Configuration
 
@@ -335,7 +334,7 @@ Production browser access is only through
 | `KSL_APP_PASSWORD` | *(none)* | Application login password |
 | `KSL_POLL_MS` | `2000` | UI poll interval (ms) |
 | `KSL_SSH_TIMEOUT` | `30` | SSH timeout (seconds) |
-| `KSL_CACHE_DIR` | `/var/cache/ksl-hpc-ops` | Local compatibility cache |
+| `KSL_CACHE_DIR` | `<COPS_CACHE_DIR>` | Local compatibility cache |
 
 ### Cluster Configuration (`clusters.json`)
 
@@ -343,14 +342,14 @@ Production browser access is only through
 {
   "clusters": [
     {
-      "name": "smaster2",
-      "public_name": "PIONEER",
-      "head_node": "hpcmaster1",
+      "name": "cluster-c",
+      "public_name": "Cluster C",
+      "head_node": "<COPS_SLURM_HEAD_EXAMPLE>",
       "color": "#3fb950"
     }
   ],
   "ipmi": {
-    "creds_file": "/etc/ksl-hpc/bmc_creds.json",
+    "creds_file": "<COPS_BMC_CREDS_FILE>",
     "interface": "lanplus",
     "timeout_s": 10,
     "max_workers": 24
@@ -358,7 +357,7 @@ Production browser access is only through
   "ssh": {
     "max_workers": 32
   },
-  "bmc_map_file": "/opt/ksl-hpc-ops/config/bmc_map.txt"
+  "bmc_map_file": "<COPS_BMC_MAP_FILE>"
 }
 ```
 
@@ -366,15 +365,15 @@ Production browser access is only through
 
 ```csv
 hostname,rack,ru,height,cluster,high_bw,low_bw,type,bmc_ip,bmc_user,bmc_check
-gput063,KH20,22,2,smaster2,yes,no,gpu,192.168.180.72,root,yes
-compt349,KH20,20,1,smaster2,no,no,cpu,192.168.177.201,root,yes
+gpu-node-01,KH20,22,2,cluster-c,yes,no,gpu,<BMC-IP>,root,yes
+cpu-node-01,KH20,20,1,cluster-c,no,no,cpu,<BMC-IP>,root,yes
 ```
 
 > **Detailed configuration reference:** [`docs/configuration.md`](docs/configuration.md)
 
 ## Out-of-Band Management
 
-OOB collection runs locally on hpcmgmt1 using `ipmitool -I lanplus`.
+OOB collection runs locally on <COPS_MGMT> using `ipmitool -I lanplus`.
 
 ### Collected Data
 
@@ -388,7 +387,7 @@ OOB collection runs locally on hpcmgmt1 using `ipmitool -I lanplus`.
 
 ### Credential Handling
 
-- BMC credentials stored in root-only file (`0600`) on hpcmgmt1
+- BMC credentials stored in root-only file (`0600`) on <COPS_MGMT>
 - Passwords passed via `IPMI_PASSWORD` env + `ipmitool -E`
 - **Never** use `-P` (visible in `ps`)
 - Credentials never enter R objects, source code, logs, or browser responses
@@ -427,8 +426,8 @@ Two naming forms exist and must not be mixed:
 
 | Form | Example | Used by |
 |---|---|---|
-| Slurm | `compt349` | Snapshot keys, `scontrol`, `sinfo` |
-| Legacy | `comp349` | Rack CSV, `bmc_map.txt`, IPMI power control |
+| Slurm | `cpu-node-01` | Snapshot keys, `scontrol`, `sinfo` |
+| Legacy | `cpu-legacy-01` | Rack CSV, `bmc_map.txt`, IPMI power control |
 
 Use `ksl_slurm_name()` / `ksl_legacy_name()` for conversion.
 
@@ -560,9 +559,9 @@ GPU tests can be initiated from the GPU tab for powered-on GPU nodes:
 
 | Collector | Path | Stores to | State File |
 |---|---|---|---|
-| IPMI | `hpcmgmt1 → local ipmitool` | `collection/ipmi/` | `collection/state/ipmi.json` |
-| SSH | `hpcmgmt1 → local pdsh/ssh <node>` | `collection/ssh/` | `collection/state/ssh.json` |
-| Slurm | `hpcmgmt1 → SSH → head node → sinfo/scontrol` | `collection/slurm/<cluster>/` | `collection/state/slurm.json` |
+| IPMI | `<COPS_MGMT> → local ipmitool` | `collection/ipmi/` | `collection/state/ipmi.json` |
+| SSH | `<COPS_MGMT> → local pdsh/ssh <node>` | `collection/ssh/` | `collection/state/ssh.json` |
+| Slurm | `<COPS_MGMT> → SSH → head node → sinfo/scontrol` | `collection/slurm/<cluster>/` | `collection/state/slurm.json` |
 
 ### Performance
 
@@ -576,9 +575,9 @@ GPU tests can be initiated from the GPU tab for powered-on GPU nodes:
 
 ## Caching
 
-- Per-source records stored under `/etc/ksl-hpc-ops/collection/`
-- Merged snapshot at `/etc/ksl-hpc-ops/collection/merged/all.json`
-- Per-node merged files at `/etc/ksl-hpc-ops/collection/nodes/<hostname>.json`
+- Per-source records stored under `<COPS_COLLECTION_DIR>/`
+- Merged snapshot at `<COPS_COLLECTION_FILE>`
+- Per-node merged files at `<COPS_COLLECTION_DIR>/nodes/<hostname>.json`
 - Atomic file replacement prevents partial reads
 - Stale data is retained but relabelled `STALE` with age
 
@@ -586,7 +585,7 @@ GPU tests can be initiated from the GPU tab for powered-on GPU nodes:
 
 | Log | Location | Content |
 |---|---|---|
-| Audit | `/var/log/ksl-hpc-ops/audit.log` | All state-changing operations |
+| Audit | `<COPS_AUDIT_LOG>` | All state-changing operations |
 | Shiny | `journalctl -u ksl-shiny` | Application errors and warnings |
 | Refresh | `journalctl -u ksl-refresh` | Collection cycle logs |
 | Collector | `config/fetch_status.log` | Fetch Missing Data status |
@@ -605,17 +604,17 @@ GPU tests can be initiated from the GPU tab for powered-on GPU nodes:
 
 ### SSH Topology
 
-- Passwordless SSH keys from hpcmgmt1 to Slurm head nodes
+- Passwordless SSH keys from <COPS_MGMT> to Slurm head nodes
 - `StrictHostKeyChecking` is never disabled
-- hpcmgmt1 has direct access to BMC subnets for local `ipmitool`
-- Frontend trust direction is `hpcmgmt1 -> kslpower` only (reverse tunnel);
-  kslpower has no COPS passwordless access to hpcmgmt1
-- The tunnel key on kslpower is restricted with
+- <COPS_MGMT> has direct access to BMC subnets for local `ipmitool`
+- Frontend trust direction is `<COPS_MGMT> -> <COPS_FND>` only (reverse tunnel);
+  <COPS_FND> has no COPS passwordless access to <COPS_MGMT>
+- The tunnel key on <COPS_FND> is restricted with
   `no-agent-forwarding,no-X11-forwarding`
 
 ### Credential Protection
 
-- BMC credentials in root-only file (`0600`) on hpcmgmt1
+- BMC credentials in root-only file (`0600`) on <COPS_MGMT>
 - `IPMI_PASSWORD` env + `-E` — never `-P` (visible in `ps`)
 - `sshpass -e` — never `-p` (command line)
 - No credentials in source, logs, browser responses, or git
@@ -638,7 +637,7 @@ UI visibility is **not** authorization.
 <details>
 <summary>IPMI authentication failure</summary>
 
-Verify BMC credentials in `/etc/ksl-hpc/bmc_creds.json` on hpcmgmt1. Test
+Verify BMC credentials in `<COPS_BMC_CREDS_FILE>` on <COPS_MGMT>. Test
 manually:
 
 ```bash
@@ -650,7 +649,7 @@ IPMI_PASSWORD=<your-password> ipmitool -I lanplus -H <bmc-ip> -U root -E chassis
 <details>
 <summary>SSH connection refused</summary>
 
-Verify passwordless SSH from hpcmgmt1 to compute nodes and Slurm head nodes:
+Verify passwordless SSH from <COPS_MGMT> to compute nodes and Slurm head nodes:
 
 ```bash
 ssh -o BatchMode=yes -o ConnectTimeout=10 <compute_node> echo ok
@@ -735,14 +734,14 @@ COPS/
 ### Syntax Check
 
 ```bash
-cd /opt/ksl-hpc-ops
+cd <COPS_APP_DIR>
 for f in R/*.R app.R; do Rscript -e "invisible(parse('$f'))"; done
 ```
 
 ### Collection Tests
 
 ```bash
-cd /opt/ksl-hpc-ops
+cd <COPS_APP_DIR>
 Rscript tests/test-collection.R
 ```
 
@@ -769,7 +768,7 @@ See [`CHANGELOG.md`](CHANGELOG.md) for the full release history.
 ## Known Limitations
 
 - **Slurm 25.05 has no JSON serializer** — text parsing is mandatory
-- **hpcmaster1 has Python 3.6.8** — limits modern FastAPI adoption
+- **<COPS_SLURM_HEAD_EXAMPLE> has Python 3.6.8** — limits modern FastAPI adoption
 - **No rack/RU auto-discovery** — rack layout must be operator-supplied
 - **Per-core CPU utilization not collected** — CPU diagram reflects overall load
 - **Redfish blocked** on BMC routing; IPMI lanplus is the primary path

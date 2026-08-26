@@ -8,7 +8,7 @@ that render inline in GitHub Markdown and any modern browser.
 | Infographic | Description | Used In |
 |---|---|---|
 | [feature-overview.svg](feature-overview.svg) | 3x3 feature card grid with scale and tech stack | `README.md` |
-| [architecture-overview.svg](architecture-overview.svg) | Single-host topology: hpcmgmt1 → BMC/Compute/Slurm | `README.md`, `docs/architecture.md` |
+| [architecture-overview.svg](architecture-overview.svg) | Single-host topology: <COPS_MGMT> → BMC/Compute/Slurm | `README.md`, `docs/architecture.md` |
 | [data-flow.svg](data-flow.svg) | Parallel collection → atomic merge → cache → render | `README.md`, `docs/data-flow.md` |
 | [rack-node-ui.svg](rack-node-ui.svg) | Rack view slots + node drawer tabs with CPU diagram | `README.md`, `docs/node-viewer.md` |
 | [gpu-monitoring.svg](gpu-monitoring.svg) | GPU PCB cards, progress bars, dynamic badge states | `README.md`, `docs/gpu.md` |

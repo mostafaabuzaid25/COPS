@@ -73,9 +73,9 @@ Hardware rendering rule:
 - Keep the node/card background neutral (#121923 or #192330).
 
 CLUSTER LABEL PALETTE - INTENTIONALLY SOFT
-- Pioneer: #A6C8FF
-- Markov03: #FFD19A
-- Markov02: #D7A9E3
+- Cluster A: #A6C8FF
+- Cluster B: #FFD19A
+- Cluster C: #D7A9E3
 
 Cluster rendering rule:
 - Use an outlined badge, dot, or muted text accent.
@@ -101,7 +101,7 @@ Neutral dark card background.
 - Hardware: small colored edge/dot + type text.
 - Cluster: soft outlined badge.
 - Secondary telemetry: muted text.
-This prevents GPU/IDLE, CPU/ALLOCATED/Pioneer, Switch/MIXED, Storage/FAILING, PDU/DRAINED, and similar color collisions.
+This prevents GPU/IDLE, CPU/ALLOCATED/Cluster-A, Switch/MIXED, Storage/FAILING, PDU/DRAINED, and similar color collisions.
 
 CONTROL COLORS
 - Primary action: Active Blue #3B82F6 with white text.

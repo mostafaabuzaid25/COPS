@@ -27,55 +27,55 @@
 
   <!-- Rack name -->
   <rect x="70" y="100" width="100" height="20" rx="3" fill="#0d1117" stroke="#343e4d"/>
-  <text x="120" y="114" text-anchor="middle" fill="#c9d1d9" font-size="10" font-weight="600">KH01</text>
+  <text x="120" y="114" text-anchor="middle" fill="#c9d1d9" font-size="10" font-weight="600">RACK-01</text>
   <text x="180" y="114" fill="#8b949e" font-size="9">42U · 20 nodes</text>
 
   <!-- Rack slots -->
   <!-- GPU node (2U) -->
   <rect x="70" y="130" width="340" height="28" rx="3" fill="#2b5c3a" stroke="#3fb950" stroke-width="1.5"/>
-  <text x="85" y="148" fill="#fff" font-size="10" font-weight="700">gput063</text>
+  <text x="85" y="148" fill="#fff" font-size="10" font-weight="700">gpu-node-01</text>
   <text x="200" y="148" fill="#8ede9f" font-size="9">GPU · IDLE</text>
   <rect x="340" y="134" width="55" height="20" rx="3" fill="#102844" stroke="#1e4970"/>
-  <text x="367" y="148" text-anchor="middle" fill="#6fb3e8" font-size="8" font-weight="700">Pioneer</text>
+  <text x="367" y="148" text-anchor="middle" fill="#6fb3e8" font-size="8" font-weight="700">Cluster A</text>
 
   <!-- CPU node (1U) busy -->
   <rect x="70" y="162" width="340" height="16" rx="3" fill="#6b5520" stroke="#e7b84b" stroke-width="1.5"/>
-  <text x="85" y="174" fill="#fff" font-size="9" font-weight="700">compt349</text>
+  <text x="85" y="174" fill="#fff" font-size="9" font-weight="700">node01</text>
   <text x="200" y="174" fill="#f0cf87" font-size="8">CPU · MIXED</text>
   <rect x="340" y="164" width="55" height="12" rx="2" fill="#102844" stroke="#1e4970"/>
-  <text x="367" y="173" text-anchor="middle" fill="#6fb3e8" font-size="7" font-weight="700">Pioneer</text>
+  <text x="367" y="173" text-anchor="middle" fill="#6fb3e8" font-size="7" font-weight="700">Cluster A</text>
 
   <!-- CPU node (1U) idle -->
   <rect x="70" y="182" width="340" height="16" rx="3" fill="#2b5c3a" stroke="#3fb950" stroke-width="1"/>
-  <text x="85" y="194" fill="#c9d1d9" font-size="9">compt350</text>
+  <text x="85" y="194" fill="#c9d1d9" font-size="9">node02</text>
   <text x="200" y="194" fill="#8ede9f" font-size="8">CPU · IDLE</text>
   <rect x="340" y="184" width="55" height="12" rx="2" fill="#102844" stroke="#1e4970"/>
-  <text x="367" y="193" text-anchor="middle" fill="#6fb3e8" font-size="7" font-weight="700">Pioneer</text>
+  <text x="367" y="193" text-anchor="middle" fill="#6fb3e8" font-size="7" font-weight="700">Cluster A</text>
 
   <!-- Drained node -->
   <rect x="70" y="202" width="340" height="16" rx="3" fill="#6b2a2a" stroke="#ed6b6b" stroke-width="1.5" stroke-dasharray="4,2"/>
-  <text x="85" y="214" fill="#fff" font-size="9" font-weight="700">compt351</text>
+  <text x="85" y="214" fill="#fff" font-size="9" font-weight="700">node03</text>
   <text x="200" y="214" fill="#f3a0a0" font-size="8">CPU · DRAIN</text>
   <rect x="340" y="204" width="55" height="12" rx="2" fill="#102844" stroke="#1e4970"/>
-  <text x="367" y="213" text-anchor="middle" fill="#6fb3e8" font-size="7" font-weight="700">Pioneer</text>
+  <text x="367" y="213" text-anchor="middle" fill="#6fb3e8" font-size="7" font-weight="700">Cluster A</text>
 
   <!-- Down node -->
   <rect x="70" y="222" width="340" height="16" rx="3" fill="#331616" stroke="#6b2a2a" stroke-width="1.5"/>
-  <text x="85" y="234" fill="#f3a0a0" font-size="9" font-weight="700">compt352</text>
+  <text x="85" y="234" fill="#f3a0a0" font-size="9" font-weight="700">node04</text>
   <text x="200" y="234" fill="#ed6b6b" font-size="8">CPU · DOWN</text>
   <rect x="340" y="224" width="55" height="12" rx="2" fill="#102844" stroke="#1e4970"/>
-  <text x="367" y="233" text-anchor="middle" fill="#6fb3e8" font-size="7" font-weight="700">Pioneer</text>
+  <text x="367" y="233" text-anchor="middle" fill="#6fb3e8" font-size="7" font-weight="700">Cluster A</text>
 
   <!-- Powered off -->
   <rect x="70" y="242" width="340" height="16" rx="3" fill="#1a1a2e" stroke="#39414f" stroke-width="1" stroke-dasharray="3,2"/>
-  <text x="85" y="254" fill="#a0aab8" font-size="9">compt353</text>
+  <text x="85" y="254" fill="#a0aab8" font-size="9">node05</text>
   <text x="200" y="254" fill="#6b7280" font-size="8">CPU · OFF</text>
   <rect x="340" y="244" width="55" height="12" rx="2" fill="#102844" stroke="#1e4970"/>
-  <text x="367" y="253" text-anchor="middle" fill="#6fb3e8" font-size="7" font-weight="700">Pioneer</text>
+  <text x="367" y="253" text-anchor="middle" fill="#6fb3e8" font-size="7" font-weight="700">Cluster A</text>
 
   <!-- Infrastructure -->
   <rect x="70" y="262" width="340" height="16" rx="3" fill="#232936" stroke="#39414f" stroke-width="1" stroke-dasharray="2,2"/>
-  <text x="85" y="274" fill="#a0aab8" font-size="9">dtn1</text>
+  <text x="85" y="274" fill="#a0aab8" font-size="9">infra-01</text>
   <text x="200" y="274" fill="#6b7280" font-size="8">DTN · INFRA</text>
 
   <!-- Empty slots -->
@@ -100,11 +100,11 @@
 
   <text x="70" y="380" fill="#8b949e" font-size="9" font-weight="700">CLUSTER COLORS</text>
   <rect x="70" y="388" width="50" height="14" rx="2" fill="#102844" stroke="#1e4970"/>
-  <text x="95" y="398" text-anchor="middle" fill="#6fb3e8" font-size="7" font-weight="700">Pioneer</text>
+  <text x="95" y="398" text-anchor="middle" fill="#6fb3e8" font-size="7" font-weight="700">Cluster A</text>
   <rect x="130" y="388" width="50" height="14" rx="2" fill="#33290f" stroke="#6b5520"/>
-  <text x="155" y="398" text-anchor="middle" fill="#f0cf87" font-size="7" font-weight="700">Markov02</text>
+  <text x="155" y="398" text-anchor="middle" fill="#f0cf87" font-size="7" font-weight="700">Cluster B</text>
   <rect x="190" y="388" width="50" height="14" rx="2" fill="#16351f" stroke="#2b5c3a"/>
-  <text x="215" y="398" text-anchor="middle" fill="#8ede9f" font-size="7" font-weight="700">Markov03</text>
+  <text x="215" y="398" text-anchor="middle" fill="#8ede9f" font-size="7" font-weight="700">Cluster C</text>
 
   <text x="70" y="425" fill="#8b949e" font-size="8">● Click any slot → opens Node Drawer</text>
   <text x="70" y="440" fill="#8b949e" font-size="8">● Color = cluster · State = text label</text>
@@ -117,8 +117,8 @@
 
   <!-- Header -->
   <rect x="490" y="100" width="360" height="50" rx="4" fill="#1a2332" stroke="#343e4d"/>
-  <text x="510" y="120" fill="#f0f6fc" font-size="13" font-weight="700">compt349</text>
-  <text x="510" y="135" fill="#8b949e" font-size="9">KH01 / U34 (1U) · CPU node</text>
+  <text x="510" y="120" fill="#f0f6fc" font-size="13" font-weight="700">node01</text>
+  <text x="510" y="135" fill="#8b949e" font-size="9">RACK-01 / U34 (1U) · CPU node</text>
   <rect x="510" y="140" width="50" height="16" rx="2" fill="#16351f" stroke="#2b5c3a"/>
   <text x="535" y="151" text-anchor="middle" fill="#8ede9f" font-size="7" font-weight="700">POWER ON</text>
   <rect x="565" y="140" width="40" height="16" rx="2" fill="#6b5520" stroke="#e7b84b"/>
@@ -126,7 +126,7 @@
   <rect x="610" y="140" width="35" height="16" rx="2" fill="#1b2634" stroke="#2e4a63"/>
   <text x="627" y="151" text-anchor="middle" fill="#9fcff0" font-size="7" font-weight="700">SSH OK</text>
   <rect x="650" y="140" width="55" height="16" rx="2" fill="#102844" stroke="#1e4970"/>
-  <text x="677" y="151" text-anchor="middle" fill="#6fb3e8" font-size="7" font-weight="700">Pioneer</text>
+  <text x="677" y="151" text-anchor="middle" fill="#6fb3e8" font-size="7" font-weight="700">Cluster A</text>
 
   <!-- Tabs -->
   <rect x="490" y="160" width="55" height="22" rx="3" fill="#1b4d6b" stroke="#45b9ea"/>
@@ -185,7 +185,7 @@
   <text x="510" y="362" fill="#a0aab8" font-size="9" font-weight="600">Slurm state</text>
   <text x="620" y="362" fill="#f0cf87" font-size="9">MIXED · 2 jobs running</text>
   <text x="510" y="377" fill="#a0aab8" font-size="9" font-weight="600">BMC</text>
-  <text x="620" y="377" fill="#9fcff0" font-size="9">192.168.177.141 · ON</text>
+  <text x="620" y="377" fill="#9fcff0" font-size="9">10.0.0.1 · ON</text>
 
   <!-- Console section -->
   <rect x="510" y="390" width="320" height="50" rx="4" fill="#1a2332" stroke="#343e4d"/>
