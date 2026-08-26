@@ -113,6 +113,17 @@ cops_auth_schema <- function() {
       revoked_at TEXT
     )",
     "CREATE INDEX IF NOT EXISTS idx_auth_sessions_user ON auth_sessions(username, status)",
+
+    "CREATE TABLE IF NOT EXISTS user_capabilities (
+      username TEXT NOT NULL,
+      capability TEXT NOT NULL,
+      granted_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+      granted_by TEXT,
+      reason TEXT,
+      PRIMARY KEY (username, capability)
+    )",
+    "CREATE INDEX IF NOT EXISTS idx_user_capabilities_user ON user_capabilities(username)",
+    "CREATE INDEX IF NOT EXISTS idx_user_capabilities_cap ON user_capabilities(capability)",
     "CREATE TABLE IF NOT EXISTS audit_log (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       timestamp TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
@@ -149,7 +160,7 @@ cops_auth_init_db <- function() {
 cops_auth_reset_db <- function() {
   con <- cops_auth_db()
   on.exit(cops_auth_db_close(con))
-  for (t in c("_schema_version", "audit_log", "auth_sessions", "enrollment_tokens", "totp_users", "user_access")) {
+  for (t in c("_schema_version", "audit_log", "auth_sessions", "enrollment_tokens", "totp_users", "user_access", "user_capabilities")) {
     tryCatch(dbExecute(con, sprintf("DROP TABLE IF EXISTS %s", t)), error = function(e) NULL)
   }
   cops_auth_init_db()

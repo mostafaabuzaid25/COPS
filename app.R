@@ -3116,6 +3116,7 @@ server <- function(input, output, session) {
       tabsetPanel(id = "config_tabs", type = "tabs",
         tabPanel("Auth Status", cops_auth_config_ui()),
         tabPanel("Users & Access", cops_user_access_ui()),
+        tabPanel("COPS Permissions", cops_user_permissions_ui()),
         tabPanel("Notifications", cops_notify_config_ui()),
         tabPanel("Cron Jobs", cops_cron_config_ui()),
         tabPanel("Infrastructure", tagList(
@@ -3367,6 +3368,96 @@ server <- function(input, output, session) {
     cops_session_revoke_all_user(u, "admin_ui")
     showNotification(paste("Revoked sessions for", u), type = "message", session = session)
     auth_user_detail_rv(NULL)
+  })
+
+  # --- COPS User Permissions editor -----------------------------------------
+
+  perm_refresh <- reactiveVal(0L)
+
+  observe({
+    updateSelectizeInput(session, "perm_capabilities",
+                         choices = cops_all_capabilities(),
+                         selected = character(0))
+  })
+
+  output$perm_user_effective <- renderUI({
+    if (!isTRUE(authenticated()) || !cops_user_has_capability(session_user(), "auth:users:manage")) {
+      return(div(class = "cops-muted", "You do not have permission to manage COPS user permissions."))
+    }
+    u <- cops_or_dash(input$perm_user_name, "")
+    if (!nzchar(u)) return(div(class = "cops-muted", "Type a username to see their effective capabilities."))
+    if (!cops_server_user_exists(u)) return(div(class = "cops-login-error", "Linux user not found"))
+
+    caps <- cops_user_capabilities(u)
+    extra <- cops_user_extra_capabilities(u)
+    if (length(caps) == 1 && caps == "*") {
+      return(div(strong("Effective: "), span(class = "cops-badge-ok", "Full admin")))
+    }
+    tagList(
+      div(strong("Effective capabilities: "),
+          if (length(caps) > 0) paste(caps, collapse = ", ") else "None"),
+      div(strong("Application-only (extra): "),
+          if (length(extra) > 0) paste(extra, collapse = ", ") else "None")
+    )
+  })
+
+  output$perm_user_table <- DT::renderDT({
+    if (!isTRUE(authenticated()) || !cops_user_has_capability(session_user(), "auth:users:view")) return(NULL)
+    perm_refresh()
+    q <- cops_or_dash(input$perm_search, "")
+    df <- cops_user_capabilities_list(q, limit = 200L)
+    if (nrow(df) == 0) df <- data.frame(username = character(), capability = character(),
+                                         granted_by = character(), reason = character(),
+                                         stringsAsFactors = FALSE)
+    DT::datatable(df[, c("username", "capability", "granted_by", "granted_at", "reason"), drop = FALSE],
+                  rownames = FALSE, options = list(pageLength = 15, order = list(list(0, "asc"))))
+  })
+
+  observeEvent(input$perm_grant, {
+    if (!isTRUE(authenticated()) || !cops_user_has_capability(session_user(), "auth:users:manage")) {
+      showNotification("You do not have permission to manage COPS user permissions.", type = "error", session = session)
+      return()
+    }
+    u <- cops_validate_username(input$perm_user_name)
+    if (is.null(u)) {
+      showNotification("Enter a valid Linux username", type = "error", session = session)
+      return()
+    }
+    if (!cops_server_user_exists(u)) {
+      showNotification("Linux user does not exist", type = "error", session = session)
+      return()
+    }
+    caps <- input$perm_capabilities
+    if (is.null(caps)) caps <- character(0)
+    reason <- cops_or_dash(input$perm_reason, "")
+    tryCatch({
+      cops_user_capabilities_set(u, caps, actor = session_user(), reason = reason)
+      showNotification(paste("Updated permissions for", u), type = "message", session = session)
+      perm_refresh(perm_refresh() + 1L)
+      updateTextInput(session, "perm_user_name", value = u)
+    }, error = function(e) {
+      showNotification(conditionMessage(e), type = "error", session = session)
+    })
+  })
+
+  observeEvent(input$perm_clear, {
+    if (!isTRUE(authenticated()) || !cops_user_has_capability(session_user(), "auth:users:manage")) {
+      showNotification("You do not have permission to manage COPS user permissions.", type = "error", session = session)
+      return()
+    }
+    u <- cops_validate_username(input$perm_user_name)
+    if (is.null(u)) {
+      showNotification("Enter a valid Linux username", type = "error", session = session)
+      return()
+    }
+    tryCatch({
+      cops_user_capabilities_set(u, character(0), actor = session_user(), reason = "Clear all extra COPS permissions")
+      updateSelectizeInput(session, "perm_capabilities", selected = character(0))
+      showNotification(paste("Cleared application permissions for", u), type = "message", session = session)
+      perm_refresh(perm_refresh() + 1L)
+    }, error = function(e) {
+      showNotification(conditionMessage(e), type = "error", session = session)
+    })
   })
 
   # --- Color scheme editor ---------------------------------------------------
