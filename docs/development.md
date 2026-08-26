@@ -52,11 +52,11 @@ power-gated SSH, independent sources, and merge correctness.
 
 ### Python tests (legacy collector)
 
-The legacy collector compatibility package lives at `/opt/ksl-hpc-api` on
+The legacy collector compatibility package lives at `<COPS_APP_DIR>` on
 <COPS_MGMT>. Its tests use captured real output from the cluster:
 
 ```bash
-cd /opt/ksl-hpc-api
+cd <COPS_APP_DIR>
 python3 -m unittest discover -s tests -q
 ```
 
@@ -73,14 +73,14 @@ attempts.
 ### Backend self-check
 
 ```bash
-ssh <COPS_SLURM_HEAD_EXAMPLE> /opt/ksl-hpc-api/bin/ksl-collect health --pretty
+ssh <COPS_SLURM_HEAD_EXAMPLE> <COPS_APP_DIR>/bin/ksl-collect health --pretty
 ```
 
 ## Running the frontend
 
 ```bash
 cd <COPS_APP_DIR>
-KSL_RACKS=/opt/ksl-hpc-api/config/racks.example.csv \
+KSL_RACKS=<COPS_APP_DIR>/config/racks.example.csv \
   R -e 'shiny::runApp(".", host="127.0.0.1", port=<COPS_SHINY_PORT>)'
 ```
 
@@ -106,7 +106,7 @@ Always test collector changes on <COPS_SLURM_HEAD_EXAMPLE>'s interpreter, not on
 
 ## Deployment to <COPS_SLURM_HEAD_EXAMPLE>
 
-The legacy collector package is developed in `/opt/ksl-hpc-api` on <COPS_MGMT>
+The legacy collector package is developed in `<COPS_APP_DIR>` on <COPS_MGMT>
 (source of truth). Deployment to <COPS_SLURM_HEAD_EXAMPLE> requires explicit user approval:
 
 > **<COPS_SLURM_HEAD_EXAMPLE> write policy:** read-only commands are fine; any file write,

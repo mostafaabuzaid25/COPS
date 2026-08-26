@@ -131,7 +131,7 @@ switch01,KH20,41,1,,switch01,switch01,SWITCH,,,-
 | `KSL_APP_ROLE` | `admin` | Default role for the session (`viewer`, `operator`, `admin`) |
 | `KSL_POLL_MS` | `2000` | Shiny UI cache poll interval in milliseconds |
 | `KSL_SSH_TIMEOUT` | `180` | Backend SSH command timeout in seconds |
-| `KSL_COLLECTOR` | `/opt/ksl-hpc-api/bin/ksl-collect` | Collector script path |
+| `KSL_COLLECTOR` | `<COPS_APP_DIR>/bin/ksl-collect` | Legacy collector script path (use `COPS_COLLECTOR` preferentially) |
 | `KSL_API_BASE` | *(empty)* | Phase 6 FastAPI base URL (unused in current architecture) |
 | `KSL_CACHE_DIR` | `<COPS_CACHE_DIR>` | Legacy compatibility cache directory |
 | `KSL_AUDIT_LOG` | `<COPS_AUDIT_LOG>` | Audit log file path |
