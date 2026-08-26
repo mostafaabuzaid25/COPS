@@ -15,19 +15,19 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
-KSL_DIR = Path(os.environ.get("COPS_DATA_DIR", os.environ.get("KSL_DIR", "/etc/ksl-hpc")))
-NODES_DIR = KSL_DIR / "nodes"
-CLUSTERS_DIR = KSL_DIR / "clusters"
-SLURM_DIR = KSL_DIR / "slurm"
-AGENTS_DIR = Path.home() / ".agent" / "ksl-hpc"
+COPS_DIR = Path(os.environ.get("COPS_DATA_DIR", os.environ.get("COPS_DIR", "/etc/cops-hpc")))
+NODES_DIR = COPS_DIR / "nodes"
+CLUSTERS_DIR = COPS_DIR / "clusters"
+SLURM_DIR = COPS_DIR / "slurm"
+AGENTS_DIR = Path.home() / ".agent" / "cops-hpc"
 
-_COPS_SSH_USER = os.environ.get("COPS_SSH_USER", os.environ.get("KSL_SSH_USER", "root"))
-_COPS_SLURM_HEAD = os.environ.get("COPS_SLURM_HEAD_EXAMPLE", os.environ.get("KSL_SLURM_HEAD", "cluster-head"))
-OOB_HOST = os.environ.get("COPS_MGMT", os.environ.get("KSL_OOB_HOST", "cops-mgmt"))
+_COPS_SSH_USER = os.environ.get("COPS_SSH_USER", os.environ.get("COPS_SSH_USER", "root"))
+_COPS_SLURM_HEAD = os.environ.get("COPS_SLURM_HEAD_EXAMPLE", os.environ.get("COPS_SLURM_HEAD", "cluster-head"))
+OOB_HOST = os.environ.get("COPS_MGMT", os.environ.get("COPS_OOB_HOST", "cops-mgmt"))
 SLURM_USER = os.environ.get("COPS_SLURM_USER",
-                            os.environ.get("KSL_SLURM_USER",
+                            os.environ.get("COPS_SLURM_USER",
                                            f"{_COPS_SSH_USER}@{_COPS_SLURM_HEAD}"))
-SSH_TIMEOUT = int(os.environ.get("KSL_SSH_TIMEOUT", "30"))
+SSH_TIMEOUT = int(os.environ.get("COPS_SSH_TIMEOUT", "30"))
 
 
 def _ssh_cmd(host, remote_cmd, timeout=SSH_TIMEOUT):
@@ -157,9 +157,9 @@ def collect_slurm(cluster_name="pioneer"):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="KSL data collector")
-    parser.add_argument("--racks", default=os.environ.get("COPS_RACKS_FILE", "/opt/ksl-hpc-ops/config/racks.csv"))
-    parser.add_argument("--creds", default="/etc/ksl-hpc/bmc_creds.json")
+    parser = argparse.ArgumentParser(description="COPS data collector")
+    parser.add_argument("--racks", default=os.environ.get("COPS_RACKS_FILE", "/opt/COPS/config/racks.csv"))
+    parser.add_argument("--creds", default="/etc/cops-hpc/bmc_creds.json")
     parser.add_argument("--slurm", action="store_true", help="Collect SLURM data")
     parser.add_argument("--ipmi", action="store_true", help="Collect IPMI data")
     parser.add_argument("--cluster", default="pioneer")

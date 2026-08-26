@@ -13,16 +13,16 @@ library(DBI)
 library(jsonlite)
 library(openssl)
 
-ksl_auth_mode_file <- function() {
+cops_auth_mode_file <- function() {
   env <- Sys.getenv("COPS_AUTH_MODE_FILE", "")
   if (nzchar(env)) return(env)
-  ksl_auth_cfg("maintenance", "control_file") %||%
-    if (exists("ksl_site") && !is.null(ksl_site()$auth_mode_file) && nzchar(as.character(ksl_site()$auth_mode_file[1]))) as.character(ksl_site()$auth_mode_file[1]) else "/var/lib/cops-auth/control/auth-mode.json"
+  cops_auth_cfg("maintenance", "control_file") %||%
+    if (exists("cops_site") && !is.null(cops_site()$auth_mode_file) && nzchar(as.character(cops_site()$auth_mode_file[1]))) as.character(cops_site()$auth_mode_file[1]) else "/var/lib/cops-auth/control/auth-mode.json"
 }
 
 #' Return current mode: NORMAL, MAINTENANCE, or LOCKDOWN on any problem.
-ksl_auth_mode <- function() {
-  path <- ksl_auth_mode_file()
+cops_auth_mode <- function() {
+  path <- cops_auth_mode_file()
   if (!file.exists(path)) {
     # No mode file: fail open only for bootstrap/dev, but default to NORMAL.
     return("NORMAL")
@@ -43,18 +43,18 @@ ksl_auth_mode <- function() {
 }
 
 #' Is the system currently in maintenance mode?
-ksl_auth_maintenance <- function() {
-  identical(ksl_auth_mode(), "MAINTENANCE")
+cops_auth_maintenance <- function() {
+  identical(cops_auth_mode(), "MAINTENANCE")
 }
 
 #' Is the system in lockdown?
-ksl_auth_lockdown <- function() {
-  identical(ksl_auth_mode(), "LOCKDOWN")
+cops_auth_lockdown <- function() {
+  identical(cops_auth_mode(), "LOCKDOWN")
 }
 
 #' Check global state before authentication. Returns allowed mode or stops.
-ksl_auth_check_mode <- function(operation = "login") {
-  mode <- ksl_auth_mode()
+cops_auth_check_mode <- function(operation = "login") {
+  mode <- cops_auth_mode()
   if (mode == "LOCKDOWN") stop("Authentication system in lockdown")
   if (mode == "MAINTENANCE" && operation %in% c("login", "enrollment", "reset")) {
     stop("Authentication disabled for maintenance")
@@ -66,7 +66,7 @@ ksl_auth_check_mode <- function(operation = "login") {
 # Break-glass
 # -----------------------------------------------------------------------------
 
-ksl_breakglass_secret <- function() {
+cops_breakglass_secret <- function() {
   env <- Sys.getenv("COPS_BREAKGLASS_SECRET", "")
   if (!nzchar(env)) {
     # For testing, allow a deterministic in-memory secret. Production must set env.
@@ -79,14 +79,14 @@ ksl_breakglass_secret <- function() {
 }
 
 #' Validate break-glass recovery credentials.
-ksl_breakglass_validate <- function(secret, totp_code = "") {
-  if (ksl_auth_mode() != "MAINTENANCE") return(FALSE)
-  if (!identical(as.character(secret), ksl_breakglass_secret())) return(FALSE)
+cops_breakglass_validate <- function(secret, totp_code = "") {
+  if (cops_auth_mode() != "MAINTENANCE") return(FALSE)
+  if (!identical(as.character(secret), cops_breakglass_secret())) return(FALSE)
 
   # Optional maintenance TOTP
   bt <- Sys.getenv("COPS_BREAKGLASS_TOTP", "")
   if (nzchar(bt)) {
-    ok <- ksl_totp_verify(bt, totp_code, NA)
+    ok <- cops_totp_verify(bt, totp_code, NA)
     if (is.na(ok)) return(FALSE)
   }
 

@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# ksl-rack-pdf — capture the Shiny rack layout as a PDF by rendering
+# cops-rack-pdf — capture the Shiny rack layout as a PDF by rendering
 # all racks on a single tall page and printing it with wkhtmltopdf.
 #
 # The Shiny app paginates racks (9 per page).  This script injects
@@ -10,7 +10,7 @@
 set -euo pipefail
 
 MODE="${1:-slurm}"
-OUTPUT="${2:-/tmp/ksl_rack_layout.pdf}"
+OUTPUT="${2:-/tmp/cops_rack_layout.pdf}"
 SHINY_HOST="${COPS_SHINY_HOST:-127.0.0.1}"
 SHINY_PORT="${COPS_SHINY_PORT:-3838}"
 BASE_URL="http://${SHINY_HOST}:${SHINY_PORT}"
@@ -23,7 +23,7 @@ BASE_URL="http://${SHINY_HOST}:${SHINY_PORT}"
 #   4. Writes the combined HTML to a div
 
 STAMP=$(date +%Y%m%d_%H%M%S)
-HTML_FILE="/tmp/ksl_rack_capture_${STAMP}.html"
+HTML_FILE="/tmp/cops_rack_capture_${STAMP}.html"
 
 cat > "$HTML_FILE" <<HTMLEOF
 <!DOCTYPE html>
@@ -32,7 +32,7 @@ cat > "$HTML_FILE" <<HTMLEOF
 <meta charset="utf-8">
 <style>
 body { margin: 0; padding: 0; background: #0d1117; }
-.ksl-rack-grid {
+.cops-rack-grid {
   display: grid;
   grid-template-columns: repeat(5, 1fr);
   gap: 12px;
@@ -84,9 +84,9 @@ function collectPage(doc, page) {
   }
 
   // Collect the rack grid HTML
-  var grid = rackView.querySelector('.ksl-rack-grid');
+  var grid = rackView.querySelector('.cops-rack-grid');
   if (grid) {
-    var racks = grid.querySelectorAll('.ksl-rack-wrap');
+    var racks = grid.querySelectorAll('.cops-rack-wrap');
     for (var i = 0; i < racks.length; i++) {
       collected.push(racks[i].outerHTML);
     }
@@ -105,7 +105,7 @@ function collectPage(doc, page) {
 
 function renderAll() {
   var capture = document.getElementById('capture');
-  var html = '<div class="ksl-rack-grid">';
+  var html = '<div class="cops-rack-grid">';
   for (var i = 0; i < collected.length; i++) {
     html += collected[i];
   }
@@ -119,7 +119,7 @@ function renderAll() {
 </html>
 HTMLEOF
 
-echo "[ksl-rack-pdf] Capturing Shiny rack layout (mode: $MODE)..."
+echo "[cops-rack-pdf] Capturing Shiny rack layout (mode: $MODE)..."
 
 # Step 2: Use wkhtmltopdf to render the capture page
 # The JavaScript delay gives time for the iframe to load and collect all pages
@@ -142,8 +142,8 @@ rm -f "$HTML_FILE"
 if [ -f "$OUTPUT" ]; then
   PAGES=$(file "$OUTPUT" | grep -oP '\d+(?= page)' || echo "?")
   SIZE=$(stat -c%s "$OUTPUT" 2>/dev/null || stat -f%z "$OUTPUT" 2>/dev/null)
-  echo "[ksl-rack-pdf] Done: $OUTPUT ($PAGES pages, ${SIZE} bytes)"
+  echo "[cops-rack-pdf] Done: $OUTPUT ($PAGES pages, ${SIZE} bytes)"
 else
-  echo "[ksl-rack-pdf] ERROR: PDF was not created"
+  echo "[cops-rack-pdf] ERROR: PDF was not created"
   exit 1
 fi

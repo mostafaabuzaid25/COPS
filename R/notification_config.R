@@ -1,12 +1,12 @@
 # R/notification_config.R — central notification configuration
 # One shared source of truth for rules, groups, thresholds and scheduling.
 
-site <- if (exists("ksl_site")) ksl_site() else list()
+site <- if (exists("cops_site")) cops_site() else list()
 admin_email <- if (!is.null(site$admin_email) && nzchar(as.character(site$admin_email[1]))) as.character(site$admin_email[1]) else "admin@example.edu"
 from_name <- if (!is.null(site$from_name) && nzchar(as.character(site$from_name[1]))) as.character(site$from_name[1]) else "COPS Cluster Operations"
 from_address <- if (!is.null(site$from_address) && nzchar(as.character(site$from_address[1]))) as.character(site$from_address[1]) else "cops@example.edu"
 
-KSL_NOTIFICATION_DEFAULTS <- list(
+COPS_NOTIFICATION_DEFAULTS <- list(
   enabled = TRUE,
   test_recipient = admin_email,
   branding = list(
@@ -66,23 +66,23 @@ KSL_NOTIFICATION_DEFAULTS <- list(
   )
 )
 
-KSL_NOTIFICATION_CFG <- KSL_NOTIFICATION_DEFAULTS
+COPS_NOTIFICATION_CFG <- COPS_NOTIFICATION_DEFAULTS
 
-ksl_notify_log <- function(...) {
+cops_notify_log <- function(...) {
   if (isTRUE(getOption("cops.debug.notify"))) {
     message(paste0("[COPS][notify] ", ...))
   }
 }
 
-ksl_load_notification_config <- function() {
+cops_load_notification_config <- function() {
   path <- file.path(getwd(), "config", "notifications.yml")
-  defaults <- KSL_NOTIFICATION_DEFAULTS
+  defaults <- COPS_NOTIFICATION_DEFAULTS
 
   if (file.exists(path)) {
     tryCatch({
       y <- yaml::read_yaml(path)
       if (is.list(y) && length(y) > 0) {
-        defaults <- ksl_merge_config(defaults, y)
+        defaults <- cops_merge_config(defaults, y)
       }
     }, error = function(e) {
       message("[COPS][notification] failed to load config/notifications.yml: ", conditionMessage(e))
@@ -90,8 +90,8 @@ ksl_load_notification_config <- function() {
   }
 
   # Site/deployment values override config/notifications.yml defaults.
-  if (exists("ksl_site")) {
-    site <- ksl_site()
+  if (exists("cops_site")) {
+    site <- cops_site()
     if (!is.null(site$admin_email) && nzchar(as.character(site$admin_email[1]))) {
       site_cfg <- list(
         test_recipient = site$admin_email,
@@ -108,19 +108,19 @@ ksl_load_notification_config <- function() {
           weekly_reports = list(recipients = as.list(site$admin_email))
         )
       )
-      defaults <- ksl_merge_config(defaults, site_cfg)
+      defaults <- cops_merge_config(defaults, site_cfg)
     }
   }
 
-  KSL_NOTIFICATION_CFG <<- defaults
-  KSL_NOTIFICATION_CFG
+  COPS_NOTIFICATION_CFG <<- defaults
+  COPS_NOTIFICATION_CFG
 }
 
-ksl_save_notification_config <- function(cfg) {
+cops_save_notification_config <- function(cfg) {
   path <- file.path(getwd(), "config", "notifications.yml")
   tryCatch({
     yaml::write_yaml(cfg, path)
-    KSL_NOTIFICATION_CFG <<- cfg
+    COPS_NOTIFICATION_CFG <<- cfg
     TRUE
   }, error = function(e) {
     message("[COPS][notification] failed to save config/notifications.yml: ", conditionMessage(e))
@@ -128,12 +128,12 @@ ksl_save_notification_config <- function(cfg) {
   })
 }
 
-ksl_merge_config <- function(base, override) {
+cops_merge_config <- function(base, override) {
   if (!is.list(override) || length(override) == 0) return(base)
   res <- base
   for (nm in names(override)) {
     if (nm %in% names(res) && is.list(res[[nm]]) && is.list(override[[nm]]) && !is.null(names(override[[nm]]))) {
-      res[[nm]] <- ksl_merge_config(res[[nm]], override[[nm]])
+      res[[nm]] <- cops_merge_config(res[[nm]], override[[nm]])
     } else {
       res[[nm]] <- override[[nm]]
     }
@@ -141,30 +141,30 @@ ksl_merge_config <- function(base, override) {
   res
 }
 
-ksl_notify_enabled <- function() {
-  isTRUE(KSL_NOTIFICATION_CFG$enabled)
+cops_notify_enabled <- function() {
+  isTRUE(COPS_NOTIFICATION_CFG$enabled)
 }
 
-ksl_notify_rule <- function(name) {
-  r <- KSL_NOTIFICATION_CFG$rules[[name]]
+cops_notify_rule <- function(name) {
+  r <- COPS_NOTIFICATION_CFG$rules[[name]]
   if (is.null(r)) list(enabled = FALSE, immediate = FALSE) else r
 }
 
-ksl_notify_threshold <- function(name) {
-  KSL_NOTIFICATION_CFG$thresholds[[name]]
+cops_notify_threshold <- function(name) {
+  COPS_NOTIFICATION_CFG$thresholds[[name]]
 }
 
-ksl_notify_group <- function(name) {
-  KSL_NOTIFICATION_CFG$groups[[name]]
+cops_notify_group <- function(name) {
+  COPS_NOTIFICATION_CFG$groups[[name]]
 }
 
-ksl_notify_from <- function() {
-  domain <- ksl_auth_cfg("institutional_domain") %||%
-            if (exists("ksl_site") && !is.null(ksl_site()$institutional_domain) && nzchar(as.character(ksl_site()$institutional_domain[1]))) as.character(ksl_site()$institutional_domain[1]) else "example.edu"
-  paste0(KSL_NOTIFICATION_CFG$branding$from_name, " <",
-         KSL_NOTIFICATION_CFG$branding$from_address, ">")
+cops_notify_from <- function() {
+  domain <- cops_auth_cfg("institutional_domain") %||%
+            if (exists("cops_site") && !is.null(cops_site()$institutional_domain) && nzchar(as.character(cops_site()$institutional_domain[1]))) as.character(cops_site()$institutional_domain[1]) else "example.edu"
+  paste0(COPS_NOTIFICATION_CFG$branding$from_name, " <",
+         COPS_NOTIFICATION_CFG$branding$from_address, ">")
 }
 
-ksl_notify_dev_tag <- function() {
-  if (identical(Sys.getenv("KSL_ENV"), "development")) KSL_NOTIFICATION_CFG$mail$dev_tag else ""
+cops_notify_dev_tag <- function() {
+  if (identical(Sys.getenv("COPS_ENV"), "development")) COPS_NOTIFICATION_CFG$mail$dev_tag else ""
 }

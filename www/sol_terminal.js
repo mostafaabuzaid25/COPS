@@ -140,12 +140,12 @@
     "menubar=no,toolbar=no,location=no,status=no";
 
   Shiny.addCustomMessageHandler("open_sol_window", function(node) {
-    if (!kslSolWindow || kslSolWindow.closed) kslSolWindow = window.open("", "ksl-sol-" + node, popupFeatures);
+    if (!kslSolWindow || kslSolWindow.closed) kslSolWindow = window.open("", "cops-sol-" + node, popupFeatures);
     if (!kslSolWindow) {
       alert("Pop-up blocked. Please allow pop-ups for this site to open the SOL console.");
       return;
     }
-    kslSolWindow.name = "ksl-sol-" + node;
+    kslSolWindow.name = "cops-sol-" + node;
     kslSolWindow.document.open();
     kslSolWindow.document.write(buildSolHtml(node));
     kslSolWindow.document.close();
@@ -257,12 +257,12 @@
   }
 
   Shiny.addCustomMessageHandler("open_ssh_window", function(node) {
-    if (!kslSshWindow || kslSshWindow.closed) kslSshWindow = window.open("", "ksl-ssh-" + node, popupFeatures);
+    if (!kslSshWindow || kslSshWindow.closed) kslSshWindow = window.open("", "cops-ssh-" + node, popupFeatures);
     if (!kslSshWindow) {
       alert("Pop-up blocked. Please allow pop-ups for this site to open the SSH terminal.");
       return;
     }
-    kslSshWindow.name = "ksl-ssh-" + node;
+    kslSshWindow.name = "cops-ssh-" + node;
     kslSshWindow.document.open();
     kslSshWindow.document.write(buildSshHtml(node));
     kslSshWindow.document.close();
@@ -300,25 +300,25 @@
       '  * { box-sizing: border-box; margin: 0; padding: 0; }',
       '  html, body { height: 100%; overflow: hidden; }',
       '  body { display: flex; flex-direction: column; background: #0d1117; color: #c9d1d9; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }',
-      '  .ksl-console-toolbar { background: #161b22; border-bottom: 1px solid #30363d; padding: 6px 12px; display: flex; align-items: center; gap: 10px; flex-shrink: 0; }',
-      '  .ksl-console-title { font-size: 14px; font-weight: 600; margin-right: auto; }',
-      '  .ksl-console-btn { background: #21262d; border: 1px solid #30363d; border-radius: 4px; color: #c9d1d9; padding: 5px 10px; font-size: 12px; cursor: pointer; }',
-      '  .ksl-console-btn:hover { background: #30363d; }',
-      '  .ksl-console-btn.success { color: #3fb950; }',
-      '  .ksl-console-btn.warning { color: #f0883e; }',
-      '  .ksl-console-btn.danger { color: #f85149; }',
-      '  .ksl-console-view { flex: 1; overflow: hidden; }',
-      '  .ksl-console-view iframe { width: 100%; height: 100%; border: none; }',
+      '  .cops-console-toolbar { background: #161b22; border-bottom: 1px solid #30363d; padding: 6px 12px; display: flex; align-items: center; gap: 10px; flex-shrink: 0; }',
+      '  .cops-console-title { font-size: 14px; font-weight: 600; margin-right: auto; }',
+      '  .cops-console-btn { background: #21262d; border: 1px solid #30363d; border-radius: 4px; color: #c9d1d9; padding: 5px 10px; font-size: 12px; cursor: pointer; }',
+      '  .cops-console-btn:hover { background: #30363d; }',
+      '  .cops-console-btn.success { color: #3fb950; }',
+      '  .cops-console-btn.warning { color: #f0883e; }',
+      '  .cops-console-btn.danger { color: #f85149; }',
+      '  .cops-console-view { flex: 1; overflow: hidden; }',
+      '  .cops-console-view iframe { width: 100%; height: 100%; border: none; }',
       '</style>',
       '</head><body>',
-      '  <div class="ksl-console-toolbar">',
-      '    <span class="ksl-console-title">' + ctype + ' — ' + node + '</span>',
-      '    <button class="ksl-console-btn success" onclick="kslPower(\'on\')">Power ON</button>',
-      '    <button class="ksl-console-btn danger" onclick="kslPower(\'off\')">Power OFF</button>',
-      '    <button class="ksl-console-btn warning" onclick="kslPower(\'reset\')">Reset</button>',
-      '    <button class="ksl-console-btn danger" onclick="kslDisconnect()">Disconnect</button>',
+      '  <div class="cops-console-toolbar">',
+      '    <span class="cops-console-title">' + ctype + ' — ' + node + '</span>',
+      '    <button class="cops-console-btn success" onclick="kslPower(\'on\')">Power ON</button>',
+      '    <button class="cops-console-btn danger" onclick="kslPower(\'off\')">Power OFF</button>',
+      '    <button class="cops-console-btn warning" onclick="kslPower(\'reset\')">Reset</button>',
+      '    <button class="cops-console-btn danger" onclick="kslDisconnect()">Disconnect</button>',
       '  </div>',
-      '  <div class="ksl-console-view"><iframe src="' + url + '"></iframe></div>',
+      '  <div class="cops-console-view"><iframe src="' + url + '"></iframe></div>',
       '  <script>',
       '    var seq = 0;',
       '    function kslPower(cmd) {',
@@ -337,7 +337,7 @@
 
   Shiny.addCustomMessageHandler("open_console_window", function(msg) {
     var ctype = (msg.console_type || "Console").toUpperCase();
-    var name = "ksl-" + ctype.toLowerCase() + "-" + (msg.node || "node");
+    var name = "cops-" + ctype.toLowerCase() + "-" + (msg.node || "node");
     var w = window.open("", name,
       "width=1280,height=800,resizable=yes,scrollbars=yes,menubar=no,toolbar=no,location=no,status=no");
     if (!w) {

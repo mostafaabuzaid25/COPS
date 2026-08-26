@@ -7,10 +7,10 @@
 # when the required evidence is present in the cached data.
 # =============================================================================
 
-if (!exists("ksl_safe_or", mode = "function")) {
+if (!exists("cops_safe_or", mode = "function")) {
   .utils_path <- "R/utils.R"
   if (!file.exists(.utils_path)) {
-    .app_dir <- Sys.getenv("COPS_APP_DIR", "/opt/ksl-hpc-ops")
+    .app_dir <- Sys.getenv("COPS_APP_DIR", "/opt/COPS")
     .utils_path <- file.path(.app_dir, "R", "utils.R")
   }
   source(.utils_path)
@@ -20,17 +20,17 @@ if (!exists("ksl_safe_or", mode = "function")) {
 # Safe value extraction helpers (delegate to shared utils.R)
 # ---------------------------------------------------------------------------
 
-ksl_rec_or <- function(x, default = NA_character_) ksl_safe_or(x, default)
-ksl_rec_num <- function(x, default = NA_real_) ksl_safe_num(x, default)
+cops_rec_or <- function(x, default = NA_character_) cops_safe_or(x, default)
+cops_rec_num <- function(x, default = NA_real_) cops_safe_num(x, default)
 
-ksl_rec_to_char <- function(x) {
+cops_rec_to_char <- function(x) {
   if (is.null(x)) return("")
   if (length(x) == 1 && is.atomic(x)) return(trimws(as.character(x)))
   paste(capture.output(print(x)), collapse = "; ")
 }
 
 # Best-effort ISO 8601 timestamp for a node.
-ksl_rec_ts <- function(node) {
+cops_rec_ts <- function(node) {
   ts <- NA_character_
   candidates <- list(
     node$collected_at,
@@ -40,7 +40,7 @@ ksl_rec_ts <- function(node) {
     if (!is.null(node$sources)) node$sources$slurm$collected_at else NULL
   )
   for (cand in candidates) {
-    v <- ksl_rec_or(cand, NA_character_)
+    v <- cops_rec_or(cand, NA_character_)
     if (!is.na(v)) { ts <- v; break }
   }
   if (is.na(ts)) ts <- format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
@@ -48,7 +48,7 @@ ksl_rec_ts <- function(node) {
 }
 
 # Recommendation constructor.
-ksl_rec_make <- function(severity, category, hostname, finding,
+cops_rec_make <- function(severity, category, hostname, finding,
                          evidence, recommendation, source, timestamp) {
   list(
     severity = severity,
@@ -66,63 +66,63 @@ ksl_rec_make <- function(severity, category, hostname, finding,
 # Individual recommendation rules (all snapshot-only, no collection)
 # ---------------------------------------------------------------------------
 
-ksl_rec_power_off <- function(data) {
+cops_rec_power_off <- function(data) {
   out <- list()
   if (is.null(data$nodes)) return(out)
   for (nm in names(data$nodes)) {
     node <- data$nodes[[nm]]
-    pwr <- tolower(ksl_rec_or(node$power, ""))
+    pwr <- tolower(cops_rec_or(node$power, ""))
     if (pwr == "" && !is.null(node$bmc) && !is.null(node$bmc$power_state)) {
-      pwr <- tolower(ksl_rec_or(node$bmc$power_state, ""))
+      pwr <- tolower(cops_rec_or(node$bmc$power_state, ""))
     }
     if (identical(pwr, "off")) {
-      out[[length(out) + 1L]] <- ksl_rec_make(
+      out[[length(out) + 1L]] <- cops_rec_make(
         severity = "CRITICAL",
         category = "power",
         hostname = nm,
         finding = "Node is powered off",
-        evidence = sprintf("power=%s", ksl_rec_or(node$power, ksl_rec_or(node$bmc$power_state, "off"))),
+        evidence = sprintf("power=%s", cops_rec_or(node$power, cops_rec_or(node$bmc$power_state, "off"))),
         recommendation = "Verify intended power state; if unexpected, check BMC, PDU, and power cables.",
         source = if (!is.null(node$bmc$power_state)) "bmc" else "ssh",
-        timestamp = ksl_rec_ts(node)
+        timestamp = cops_rec_ts(node)
       )
     }
   }
   out
 }
 
-ksl_rec_ssh_unreachable_power_on <- function(data) {
+cops_rec_ssh_unreachable_power_on <- function(data) {
   out <- list()
   if (is.null(data$nodes)) return(out)
   for (nm in names(data$nodes)) {
     node <- data$nodes[[nm]]
-    ssh <- tolower(ksl_rec_or(node$ssh_status, ""))
+    ssh <- tolower(cops_rec_or(node$ssh_status, ""))
     if (ssh == "") {
-      ssh <- tolower(ksl_rec_or(if (!is.null(node$ssh)) node$ssh$status else NULL, ""))
+      ssh <- tolower(cops_rec_or(if (!is.null(node$ssh)) node$ssh$status else NULL, ""))
     }
     if (!identical(ssh, "unreachable")) next
 
-    pwr <- tolower(ksl_rec_or(node$power, ""))
+    pwr <- tolower(cops_rec_or(node$power, ""))
     if (pwr == "" && !is.null(node$bmc) && !is.null(node$bmc$power_state)) {
-      pwr <- tolower(ksl_rec_or(node$bmc$power_state, ""))
+      pwr <- tolower(cops_rec_or(node$bmc$power_state, ""))
     }
     if (!identical(pwr, "on")) next
 
-    out[[length(out) + 1L]] <- ksl_rec_make(
+    out[[length(out) + 1L]] <- cops_rec_make(
       severity = "CRITICAL",
       category = "network",
       hostname = nm,
       finding = "SSH unreachable while node reports power on",
-      evidence = sprintf("power=%s ssh_status=%s", ksl_rec_or(node$power, ksl_rec_or(node$bmc$power_state, "on")), ksl_rec_or(node$ssh_status, "unreachable")),
+      evidence = sprintf("power=%s ssh_status=%s", cops_rec_or(node$power, cops_rec_or(node$bmc$power_state, "on")), cops_rec_or(node$ssh_status, "unreachable")),
       recommendation = "Check network connectivity, host OS health, and firewall rules; consider a BMC console or power cycle if safe.",
       source = "ssh",
-      timestamp = ksl_rec_ts(node)
+      timestamp = cops_rec_ts(node)
     )
   }
   out
 }
 
-ksl_rec_filesystem_high <- function(data) {
+cops_rec_filesystem_high <- function(data) {
   out <- list()
   if (is.null(data$nodes)) return(out)
   for (nm in names(data$nodes)) {
@@ -130,20 +130,20 @@ ksl_rec_filesystem_high <- function(data) {
     fs <- node$filesystems
     if (is.null(fs) || length(fs) == 0) next
     for (f in fs) {
-      pct <- ksl_rec_num(gsub("%", "", ksl_rec_or(f$percent, "0")), 0)
+      pct <- cops_rec_num(gsub("%", "", cops_rec_or(f$percent, "0")), 0)
       if (is.finite(pct) && pct > 90) {
-        out[[length(out) + 1L]] <- ksl_rec_make(
+        out[[length(out) + 1L]] <- cops_rec_make(
           severity = "HIGH",
           category = "storage",
           hostname = nm,
-          finding = sprintf("Filesystem usage above 90%% on %s", ksl_rec_or(f$mount, "unknown")),
+          finding = sprintf("Filesystem usage above 90%% on %s", cops_rec_or(f$mount, "unknown")),
           evidence = sprintf("mount=%s size=%s used=%s avail=%s percent=%s%%",
-                              ksl_rec_or(f$mount, ""), ksl_rec_or(f$size, ""),
-                              ksl_rec_or(f$used, ""), ksl_rec_or(f$avail, ""),
-                              ksl_rec_or(f$percent, "")),
+                              cops_rec_or(f$mount, ""), cops_rec_or(f$size, ""),
+                              cops_rec_or(f$used, ""), cops_rec_or(f$avail, ""),
+                              cops_rec_or(f$percent, "")),
           recommendation = "Free space or expand the filesystem; investigate large consumers.",
           source = "ssh",
-          timestamp = ksl_rec_ts(node)
+          timestamp = cops_rec_ts(node)
         )
       }
     }
@@ -151,7 +151,7 @@ ksl_rec_filesystem_high <- function(data) {
   out
 }
 
-ksl_rec_temperature_high <- function(data) {
+cops_rec_temperature_high <- function(data) {
   out <- list()
   if (is.null(data$nodes)) return(out)
   for (nm in names(data$nodes)) {
@@ -160,15 +160,15 @@ ksl_rec_temperature_high <- function(data) {
     # CPU temperature — prefer BMC aggregate, fall back to per-socket max
     cpu_temp <- NA_real_
     if (!is.null(node$bmc) && !is.null(node$bmc$cpu_temp_max_c)) {
-      cpu_temp <- ksl_rec_num(node$bmc$cpu_temp_max_c, NA_real_)
+      cpu_temp <- cops_rec_num(node$bmc$cpu_temp_max_c, NA_real_)
     }
     if (is.na(cpu_temp) && !is.null(node$bmc$temperatures)) {
-      vals <- unlist(lapply(node$bmc$temperatures, function(t) ksl_rec_num(t$value_c, NA_real_)))
+      vals <- unlist(lapply(node$bmc$temperatures, function(t) cops_rec_num(t$value_c, NA_real_)))
       vals <- vals[is.finite(vals)]
       if (length(vals) > 0) cpu_temp <- max(vals)
     }
     if (is.finite(cpu_temp) && cpu_temp > 90) {
-      out[[length(out) + 1L]] <- ksl_rec_make(
+      out[[length(out) + 1L]] <- cops_rec_make(
         severity = "HIGH",
         category = "thermal",
         hostname = nm,
@@ -176,7 +176,7 @@ ksl_rec_temperature_high <- function(data) {
         evidence = sprintf("cpu_temp_max_c=%.1f C", cpu_temp),
         recommendation = "Inspect cooling, inlet airflow, and fan health; consider workload throttling or maintenance.",
         source = "bmc",
-        timestamp = ksl_rec_ts(node)
+        timestamp = cops_rec_ts(node)
       )
     }
 
@@ -184,20 +184,20 @@ ksl_rec_temperature_high <- function(data) {
     if (isTRUE(node$has_gpu) && !is.null(node$gpu) && length(node$gpu$devices) > 0) {
       for (i in seq_along(node$gpu$devices)) {
         g <- node$gpu$devices[[i]]
-        t <- ksl_rec_num(g$temperature_c, NA_real_)
+        t <- cops_rec_num(g$temperature_c, NA_real_)
         if (is.finite(t) && t > 90) {
-          out[[length(out) + 1L]] <- ksl_rec_make(
+          out[[length(out) + 1L]] <- cops_rec_make(
             severity = "HIGH",
             category = "thermal",
             hostname = nm,
             finding = sprintf("GPU %s temperature %.1f C exceeds 90 C",
-                              ksl_rec_or(g$index, as.character(i)), t),
+                              cops_rec_or(g$index, as.character(i)), t),
             evidence = sprintf("gpu_index=%s temperature_c=%.1f C model=%s",
-                                ksl_rec_or(g$index, as.character(i)), t,
-                                ksl_rec_or(g$name, "")),
+                                cops_rec_or(g$index, as.character(i)), t,
+                                cops_rec_or(g$name, "")),
             recommendation = "Inspect GPU cooling and workload; verify fan/ducting if clustered.",
             source = "ssh",
-            timestamp = ksl_rec_ts(node)
+            timestamp = cops_rec_ts(node)
           )
         }
       }
@@ -206,68 +206,68 @@ ksl_rec_temperature_high <- function(data) {
   out
 }
 
-ksl_rec_bmc_unreachable_ssh_ok <- function(data) {
+cops_rec_bmc_unreachable_ssh_ok <- function(data) {
   out <- list()
   if (is.null(data$nodes)) return(out)
   for (nm in names(data$nodes)) {
     node <- data$nodes[[nm]]
-    ssh <- tolower(ksl_rec_or(node$ssh_status, ""))
-    if (ssh == "") ssh <- tolower(ksl_rec_or(if (!is.null(node$ssh)) node$ssh$status else NULL, ""))
+    ssh <- tolower(cops_rec_or(node$ssh_status, ""))
+    if (ssh == "") ssh <- tolower(cops_rec_or(if (!is.null(node$ssh)) node$ssh$status else NULL, ""))
     if (!identical(ssh, "reachable")) next
 
     bmc_status <- ""
     if (!is.null(node$bmc) && !is.null(node$bmc$status)) {
-      bmc_status <- tolower(ksl_rec_or(node$bmc$status, ""))
+      bmc_status <- tolower(cops_rec_or(node$bmc$status, ""))
     }
     # Also accept IPMI source reporting missing/failed as BMC unreachable.
     ipmi_state <- ""
     if (!is.null(node$sources) && !is.null(node$sources$ipmi) && !is.null(node$sources$ipmi$state)) {
-      ipmi_state <- tolower(ksl_rec_or(node$sources$ipmi$state, ""))
+      ipmi_state <- tolower(cops_rec_or(node$sources$ipmi$state, ""))
     }
     if (identical(bmc_status, "bmc_unreachable") || identical(ipmi_state, "failed") || identical(ipmi_state, "missing")) {
-      out[[length(out) + 1L]] <- ksl_rec_make(
+      out[[length(out) + 1L]] <- cops_rec_make(
         severity = if (identical(bmc_status, "bmc_unreachable")) "HIGH" else "MEDIUM",
         category = "BMC",
         hostname = nm,
         finding = "BMC unreachable while SSH works",
         evidence = sprintf("ssh_status=%s bmc.status=%s ipmi.state=%s bmc_ip=%s",
-                            ksl_rec_or(node$ssh_status, ksl_rec_or(node$ssh$status, "")),
-                            ksl_rec_or(node$bmc$status, ""),
-                            ksl_rec_or(node$sources$ipmi$state, ""),
-                            ksl_rec_or(node$bmc_ip, "")),
+                            cops_rec_or(node$ssh_status, cops_rec_or(node$ssh$status, "")),
+                            cops_rec_or(node$bmc$status, ""),
+                            cops_rec_or(node$sources$ipmi$state, ""),
+                            cops_rec_or(node$bmc_ip, "")),
         recommendation = "Check BMC network path, credentials, and BMC firmware; confirm dedicated / shared NIC configuration.",
         source = "bmc",
-        timestamp = ksl_rec_ts(node)
+        timestamp = cops_rec_ts(node)
       )
     }
   }
   out
 }
 
-ksl_rec_slurm_state_down_drain <- function(data) {
+cops_rec_slurm_state_down_drain <- function(data) {
   out <- list()
   if (is.null(data$nodes)) return(out)
   for (nm in names(data$nodes)) {
     node <- data$nodes[[nm]]
     if (is.null(node$slurm) || is.null(node$slurm$state)) next
-    st <- toupper(ksl_rec_or(node$slurm$state, ""))
+    st <- toupper(cops_rec_or(node$slurm$state, ""))
     if (!grepl("DOWN|DRAIN|DRAINING", st)) next
     sev <- if (grepl("DOWN", st)) "HIGH" else "MEDIUM"
-    out[[length(out) + 1L]] <- ksl_rec_make(
+    out[[length(out) + 1L]] <- cops_rec_make(
       severity = sev,
       category = "Slurm",
       hostname = nm,
       finding = sprintf("Slurm state is %s", st),
-      evidence = sprintf("slurm_state=%s reason=%s", st, ksl_rec_or(node$slurm$reason, "none")),
+      evidence = sprintf("slurm_state=%s reason=%s", st, cops_rec_or(node$slurm$reason, "none")),
       recommendation = "Review Slurm reason and node health; resume once the underlying issue is resolved.",
       source = "slurm",
-      timestamp = ksl_rec_ts(node)
+      timestamp = cops_rec_ts(node)
     )
   }
   out
 }
 
-ksl_rec_fan_not_ok <- function(data) {
+cops_rec_fan_not_ok <- function(data) {
   out <- list()
   if (is.null(data$nodes)) return(out)
   for (nm in names(data$nodes)) {
@@ -278,17 +278,17 @@ ksl_rec_fan_not_ok <- function(data) {
     fans <- node$bmc$fans
     if (!is.null(fans) && length(fans) > 0) {
       for (f in fans) {
-        rpm <- ksl_rec_num(f$rpm, NA_real_)
+        rpm <- cops_rec_num(f$rpm, NA_real_)
         if (is.finite(rpm) && rpm <= 0) {
-          out[[length(out) + 1L]] <- ksl_rec_make(
+          out[[length(out) + 1L]] <- cops_rec_make(
             severity = "MEDIUM",
             category = "fan",
             hostname = nm,
-            finding = sprintf("Fan %s reports zero or no RPM", ksl_rec_or(f$name, "unknown")),
-            evidence = sprintf("fan=%s rpm=%s", ksl_rec_or(f$name, ""), ksl_rec_or(f$rpm, "")),
+            finding = sprintf("Fan %s reports zero or no RPM", cops_rec_or(f$name, "unknown")),
+            evidence = sprintf("fan=%s rpm=%s", cops_rec_or(f$name, ""), cops_rec_or(f$rpm, "")),
             recommendation = "Inspect fan hardware, cabling, and BMC sensor thresholds; replace if failed.",
             source = "bmc",
-            timestamp = ksl_rec_ts(node)
+            timestamp = cops_rec_ts(node)
           )
         }
       }
@@ -297,9 +297,9 @@ ksl_rec_fan_not_ok <- function(data) {
     # Fall back to parsing SDR raw text for fan rows not ending in 'ok'.
     raw <- ""
     if (!is.null(node$bmc$sdr) && !is.null(node$bmc$sdr$raw)) {
-      raw <- ksl_rec_or(node$bmc$sdr$raw, "")
+      raw <- cops_rec_or(node$bmc$sdr$raw, "")
     } else if (!is.null(node$bmc$sensors) && !is.null(node$bmc$sensors$raw)) {
-      raw <- ksl_rec_or(node$bmc$sensors$raw, "")
+      raw <- cops_rec_or(node$bmc$sensors$raw, "")
     }
     if (!nzchar(raw)) next
 
@@ -312,7 +312,7 @@ ksl_rec_fan_not_ok <- function(data) {
       status <- tolower(trimws(parts[length(parts)]))
       if (status != "" && !identical(status, "ok")) {
         fan_name <- trimws(parts[1])
-        out[[length(out) + 1L]] <- ksl_rec_make(
+        out[[length(out) + 1L]] <- cops_rec_make(
           severity = "MEDIUM",
           category = "fan",
           hostname = nm,
@@ -320,7 +320,7 @@ ksl_rec_fan_not_ok <- function(data) {
           evidence = sprintf("sdr_line=%s", l),
           recommendation = "Inspect fan hardware, cabling, and BMC sensor thresholds; replace if failed.",
           source = "bmc",
-          timestamp = ksl_rec_ts(node)
+          timestamp = cops_rec_ts(node)
         )
       }
     }
@@ -328,14 +328,14 @@ ksl_rec_fan_not_ok <- function(data) {
   out
 }
 
-ksl_rec_missing_bmc_ip <- function(data) {
+cops_rec_missing_bmc_ip <- function(data) {
   out <- list()
   if (is.null(data$nodes)) return(out)
   for (nm in names(data$nodes)) {
     node <- data$nodes[[nm]]
-    bmc_ip <- ksl_rec_or(node$bmc_ip, "")
+    bmc_ip <- cops_rec_or(node$bmc_ip, "")
     if (!nzchar(bmc_ip)) {
-      out[[length(out) + 1L]] <- ksl_rec_make(
+      out[[length(out) + 1L]] <- cops_rec_make(
         severity = "LOW",
         category = "BMC",
         hostname = nm,
@@ -343,14 +343,14 @@ ksl_rec_missing_bmc_ip <- function(data) {
         evidence = "bmc_ip is empty or absent",
         recommendation = "Register the BMC IP in racks.csv or node configuration.",
         source = "config",
-        timestamp = ksl_rec_ts(node)
+        timestamp = cops_rec_ts(node)
       )
     }
   }
   out
 }
 
-ksl_rec_missing_serial_model <- function(data) {
+cops_rec_missing_serial_model <- function(data) {
   out <- list()
   if (is.null(data$nodes)) return(out)
   for (nm in names(data$nodes)) {
@@ -358,13 +358,13 @@ ksl_rec_missing_serial_model <- function(data) {
     hw <- if (!is.null(node$hardware)) node$hardware else list()
     inv <- if (!is.null(node$inventory) && !is.null(node$inventory$system)) node$inventory$system else list()
 
-    serial <- ksl_rec_or(hw$serial, ksl_rec_or(inv$serial, ""))
-    model <- ksl_rec_or(hw$model, ksl_rec_or(inv$product_name, ""))
+    serial <- cops_rec_or(hw$serial, cops_rec_or(inv$serial, ""))
+    model <- cops_rec_or(hw$model, cops_rec_or(inv$product_name, ""))
 
     if (!nzchar(serial) || !nzchar(model)) {
       missing <- c(if (!nzchar(serial)) "serial" else NULL,
                    if (!nzchar(model)) "model" else NULL)
-      out[[length(out) + 1L]] <- ksl_rec_make(
+      out[[length(out) + 1L]] <- cops_rec_make(
         severity = "LOW",
         category = "data_quality",
         hostname = nm,
@@ -372,7 +372,7 @@ ksl_rec_missing_serial_model <- function(data) {
         evidence = sprintf("serial=%s model=%s", if (nzchar(serial)) serial else "MISSING", if (nzchar(model)) model else "MISSING"),
         recommendation = "Re-run SSH inventory collection or check DMI / FRU data source.",
         source = "inventory",
-        timestamp = ksl_rec_ts(node)
+        timestamp = cops_rec_ts(node)
       )
     }
   }
@@ -388,19 +388,19 @@ ksl_rec_missing_serial_model <- function(data) {
 #' Each recommendation is a named list with:
 #'   severity, category, hostname, finding, evidence, recommendation,
 #'   source, timestamp.
-ksl_recommendations_build <- function(data) {
+cops_recommendations_build <- function(data) {
   if (is.null(data) || is.null(data$nodes)) return(list())
 
   recs <- c(
-    ksl_rec_power_off(data),
-    ksl_rec_ssh_unreachable_power_on(data),
-    ksl_rec_filesystem_high(data),
-    ksl_rec_temperature_high(data),
-    ksl_rec_bmc_unreachable_ssh_ok(data),
-    ksl_rec_slurm_state_down_drain(data),
-    ksl_rec_fan_not_ok(data),
-    ksl_rec_missing_bmc_ip(data),
-    ksl_rec_missing_serial_model(data)
+    cops_rec_power_off(data),
+    cops_rec_ssh_unreachable_power_on(data),
+    cops_rec_filesystem_high(data),
+    cops_rec_temperature_high(data),
+    cops_rec_bmc_unreachable_ssh_ok(data),
+    cops_rec_slurm_state_down_drain(data),
+    cops_rec_fan_not_ok(data),
+    cops_rec_missing_bmc_ip(data),
+    cops_rec_missing_serial_model(data)
   )
 
   # Sort by severity, then hostname.  Severity order is defined explicitly.
@@ -408,7 +408,7 @@ ksl_recommendations_build <- function(data) {
   if (length(recs) > 0) {
     sev <- sapply(recs, function(r) match(r$severity, sev_order))
     sev[is.na(sev)] <- length(sev_order) + 1L
-    host <- sapply(recs, function(r) ksl_rec_or(r$hostname, ""))
+    host <- sapply(recs, function(r) cops_rec_or(r$hostname, ""))
     ord <- order(sev, host, method = "radix")
     recs <- recs[ord]
   }
@@ -416,7 +416,7 @@ ksl_recommendations_build <- function(data) {
 }
 
 #' Convert recommendations to a plain data frame.
-ksl_recommendations_table <- function(recommendations) {
+cops_recommendations_table <- function(recommendations) {
   if (length(recommendations) == 0) {
     return(data.frame(
       severity = character(0), category = character(0), hostname = character(0),
@@ -426,21 +426,21 @@ ksl_recommendations_table <- function(recommendations) {
     ))
   }
   data.frame(
-    severity = sapply(recommendations, function(r) ksl_rec_or(r$severity, "")),
-    category = sapply(recommendations, function(r) ksl_rec_or(r$category, "")),
-    hostname = sapply(recommendations, function(r) ksl_rec_or(r$hostname, "")),
-    finding = sapply(recommendations, function(r) ksl_rec_or(r$finding, "")),
-    evidence = sapply(recommendations, function(r) ksl_rec_to_char(r$evidence)),
-    recommendation = sapply(recommendations, function(r) ksl_rec_or(r$recommendation, "")),
-    source = sapply(recommendations, function(r) ksl_rec_or(r$source, "")),
-    timestamp = sapply(recommendations, function(r) ksl_rec_or(r$timestamp, "")),
+    severity = sapply(recommendations, function(r) cops_rec_or(r$severity, "")),
+    category = sapply(recommendations, function(r) cops_rec_or(r$category, "")),
+    hostname = sapply(recommendations, function(r) cops_rec_or(r$hostname, "")),
+    finding = sapply(recommendations, function(r) cops_rec_or(r$finding, "")),
+    evidence = sapply(recommendations, function(r) cops_rec_to_char(r$evidence)),
+    recommendation = sapply(recommendations, function(r) cops_rec_or(r$recommendation, "")),
+    source = sapply(recommendations, function(r) cops_rec_or(r$source, "")),
+    timestamp = sapply(recommendations, function(r) cops_rec_or(r$timestamp, "")),
     stringsAsFactors = FALSE,
     check.names = FALSE
   )
 }
 
 # Simple HTML escaping.
-ksl_rec_escape <- function(x) {
+cops_rec_escape <- function(x) {
   x <- as.character(x)
   x <- gsub("&", "&amp;", x, fixed = TRUE)
   x <- gsub("<", "&lt;", x, fixed = TRUE)
@@ -451,10 +451,10 @@ ksl_rec_escape <- function(x) {
 }
 
 #' Render recommendations as a single HTML string.
-ksl_recommendations_html <- function(recommendations) {
-  df <- ksl_recommendations_table(recommendations)
+cops_recommendations_html <- function(recommendations) {
+  df <- cops_recommendations_table(recommendations)
   if (nrow(df) == 0) {
-    return("<p class='ksl-report-empty'>No recommendations generated from current snapshot.</p>")
+    return("<p class='cops-report-empty'>No recommendations generated from current snapshot.</p>")
   }
 
   sev_colors <- c(
@@ -472,18 +472,18 @@ ksl_recommendations_html <- function(recommendations) {
     rows[i] <- sprintf(
       "<tr><td><span style='color:%s; font-weight:bold;'>%s</span></td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>",
       color,
-      ksl_rec_escape(sev),
-      ksl_rec_escape(df$category[i]),
-      ksl_rec_escape(df$hostname[i]),
-      ksl_rec_escape(df$finding[i]),
-      ksl_rec_escape(df$evidence[i]),
-      ksl_rec_escape(df$recommendation[i]),
-      ksl_rec_escape(df$source[i])
+      cops_rec_escape(sev),
+      cops_rec_escape(df$category[i]),
+      cops_rec_escape(df$hostname[i]),
+      cops_rec_escape(df$finding[i]),
+      cops_rec_escape(df$evidence[i]),
+      cops_rec_escape(df$recommendation[i]),
+      cops_rec_escape(df$source[i])
     )
   }
 
   paste0(
-    "<table class='ksl-report-table'><thead><tr>",
+    "<table class='cops-report-table'><thead><tr>",
     "<th>Severity</th><th>Category</th><th>Hostname</th><th>Finding</th>",
     "<th>Evidence</th><th>Recommendation</th><th>Source</th>",
     "</tr></thead><tbody>",

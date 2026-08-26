@@ -92,11 +92,11 @@ though clusters are configured in `clusters.json`.
 
 **Causes & solutions:**
 
-1. **Wrong config path.** The live config is at `KSL_CLUSTERS_CONFIG`
+1. **Wrong config path.** The live config is at `COPS_CLUSTERS_CONFIG`
    (default: `<COPS_CLUSTERS_CONFIG>`). The repo's
    `config/clusters.json` is only a template. Verify:
    ```bash
-   echo $KSL_CLUSTERS_CONFIG
+   echo $COPS_CLUSTERS_CONFIG
    cat <COPS_CLUSTERS_CONFIG> | python3 -m json.tool
    ```
 
@@ -131,7 +131,7 @@ found for cpu-legacy-01".
 
 **Cause:** The `bmc_map.txt` file is keyed by **legacy** node names (e.g.
 `cpu-legacy-01`), not Slurm names (`cpu-node-01`). Power control converts to the
-legacy name with `ksl_legacy_name()` before looking up the BMC IP.
+legacy name with `cops_legacy_name()` before looking up the BMC IP.
 
 **Solutions:**
 
@@ -143,7 +143,7 @@ legacy name with `ksl_legacy_name()` before looking up the BMC IP.
 2. **Name form mismatch.** Verify the legacy name is correct. The
    difference from the Slurm name is a `t` before the trailing digits:
    `cpu-node-01` (Slurm) → `cpu-legacy-01` (legacy). Do not hand-roll the regex —
-   use `ksl_legacy_name()`.
+   use `cops_legacy_name()`.
 
 3. **bmc_map_file path wrong.** Check `clusters.json`:
    `bmc_map_file` should point to the correct file path.
@@ -214,9 +214,9 @@ only one active SOL payload at a time.
 3. **Stale tmux session.** If a previous COPS session left a tmux session
    running, it may still hold the SOL payload. Check:
    ```bash
-   tmux ls | grep ksl-sol
+   tmux ls | grep cops-sol
    ```
-   Kill stale sessions with `tmux kill-session -t ksl-sol-<node>`.
+   Kill stale sessions with `tmux kill-session -t cops-sol-<node>`.
 
 </details>
 
@@ -232,10 +232,10 @@ stale data.
 
 **Causes & solutions:**
 
-1. **Background refresh not running.** Check if `bin/ksl-refresh` is
+1. **Background refresh not running.** Check if `bin/cops-refresh` is
    running:
    ```bash
-   pgrep -f ksl-refresh
+   pgrep -f cops-refresh
    ```
    If not, click the "Refresh" button in the app bar (requires operator
    role) or restart the Shiny app.
@@ -290,7 +290,7 @@ SNAPSHOT" instead of telemetry.
    `racks.csv` using the "Remove" button in the drawer.
 
 4. **Name form mismatch.** The rack CSV uses legacy names; the snapshot
-   uses Slurm names. COPS resolves both forms with `ksl_resolve_node()`.
+   uses Slurm names. COPS resolves both forms with `cops_resolve_node()`.
    If the node exists in neither form, it won't appear in the snapshot.
    Verify the rack CSV `hostname` column matches the legacy name.
 

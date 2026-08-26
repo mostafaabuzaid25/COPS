@@ -1,20 +1,20 @@
 #!/usr/bin/env Rscript
-# bin/ksl-validate-inventory — canonical inventory CSV validator
+# bin/cops-validate-inventory — canonical inventory CSV validator
 #
-# Usage: ksl-validate-inventory [PATH]
+# Usage: cops-validate-inventory [PATH]
 #
 # Does not require SSH, IPMI, Slurm, or network access.
 
 args <- commandArgs(trailingOnly = TRUE)
 path <- if (length(args) >= 1) args[1] else "config/racks.csv"
 
-base <- Sys.getenv("KSL_BASE", getwd())
+base <- Sys.getenv("COPS_BASE", getwd())
 if (!file.exists(path)) path <- file.path(base, path)
 
 suppressPackageStartupMessages(source(file.path(base, "R", "inventory_validator.R")))
 
-result <- ksl_inventory_validate(path)
-cat(ksl_inventory_validate_report(result, path), "\n")
+result <- cops_inventory_validate(path)
+cat(cops_inventory_validate_report(result, path), "\n")
 
 # Exit codes: 0 = valid, 1 = warnings only, 2 = errors
 if (result$summary$errors > 0) {

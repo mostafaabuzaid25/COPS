@@ -1,25 +1,25 @@
 # R/notification_store.R — persistent notification SQLite store
 #
 # Stores events, outbox, delivery attempts, suppression and report runs.
-# Production and development databases are isolated by KSL_ENV.
+# Production and development databases are isolated by COPS_ENV.
 
-ksl_notification_db_dir <- function() {
-  site <- if (exists("ksl_site")) ksl_site() else list()
+cops_notification_db_dir <- function() {
+  site <- if (exists("cops_site")) cops_site() else list()
   if (!is.null(site$lib_dir) && nzchar(as.character(site$lib_dir[1]))) as.character(site$lib_dir[1]) else "/var/lib/cops"
 }
 
-ksl_notification_db_path <- function() {
-  base <- ksl_notification_db_dir()
+cops_notification_db_path <- function() {
+  base <- cops_notification_db_dir()
   if (!dir.exists(base)) dir.create(base, recursive = TRUE, mode = "0700")
-  if (identical(Sys.getenv("KSL_ENV"), "development")) {
+  if (identical(Sys.getenv("COPS_ENV"), "development")) {
     file.path(base, "notifications-dev.sqlite")
   } else {
     file.path(base, "notifications.sqlite")
   }
 }
 
-ksl_notify_db <- function() {
-  path <- ksl_notification_db_path()
+cops_notify_db <- function() {
+  path <- cops_notification_db_path()
   if (!requireNamespace("RSQLite", quietly = TRUE)) {
     stop("RSQLite is required for the notification database")
   }
@@ -30,9 +30,9 @@ ksl_notify_db <- function() {
   con
 }
 
-ksl_notify_init_db <- function(con = NULL) {
+cops_notify_init_db <- function(con = NULL) {
   close_con <- is.null(con)
-  con <- if (is.null(con)) ksl_notify_db() else con
+  con <- if (is.null(con)) cops_notify_db() else con
   on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
 
   schema <- c(
@@ -202,9 +202,9 @@ ksl_notify_init_db <- function(con = NULL) {
   invisible(con)
 }
 
-ksl_notify_event_exists <- function(fingerprint, con = NULL) {
+cops_notify_event_exists <- function(fingerprint, con = NULL) {
   close_con <- is.null(con)
-  con <- if (is.null(con)) ksl_notify_db() else con
+  con <- if (is.null(con)) cops_notify_db() else con
   on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
 
   rows <- DBI::dbGetQuery(con,
@@ -214,15 +214,15 @@ ksl_notify_event_exists <- function(fingerprint, con = NULL) {
   as.list(rows[1, , drop = FALSE])
 }
 
-ksl_na_text <- function(x) if (is.null(x) || length(x) == 0) NA_character_ else as.character(x)[1]
+cops_na_text <- function(x) if (is.null(x) || length(x) == 0) NA_character_ else as.character(x)[1]
 
-ksl_notify_store_event <- function(ev, con = NULL) {
+cops_notify_store_event <- function(ev, con = NULL) {
   close_con <- is.null(con)
-  con <- if (is.null(con)) ksl_notify_db() else con
+  con <- if (is.null(con)) cops_notify_db() else con
   on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
 
   now <- format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")
-  existing <- ksl_notify_event_exists(ev$fingerprint, con)
+  existing <- cops_notify_event_exists(ev$fingerprint, con)
 
   if (is.null(existing)) {
     ev$event_id <- ev$event_id %||% paste0("EV", format(Sys.time(), "%Y%m%d%H%M%OS3"), "-", paste0(sample(c(letters, 0:9), 8, TRUE), collapse = ""))
@@ -237,14 +237,14 @@ ksl_notify_store_event <- function(ev, con = NULL) {
         recommendation, fingerprint, occurrence_count, snapshot_timestamp, metadata)
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
       params = list(
-        ksl_na_text(ev$event_id), ksl_na_text(ev$event_type), ksl_na_text(ev$category),
-        ksl_na_text(ev$severity), ksl_na_text(ev$status), ksl_na_text(ev$hostname),
-        ksl_na_text(ev$cluster), ksl_na_text(ev$rack), ksl_na_text(ev$component),
-        ksl_na_text(ev$source), ksl_na_text(ev$summary), ksl_na_text(ev$details),
-        ksl_na_text(ev$first_seen), ksl_na_text(ev$last_seen), ksl_na_text(ev$resolved_at),
-        ksl_na_text(ev$previous_value), ksl_na_text(ev$current_value), ksl_na_text(ev$recommendation),
-        ksl_na_text(ev$fingerprint), ksl_na_text(ev$occurrence_count), ksl_na_text(ev$snapshot_timestamp),
-        ksl_na_text(ev$metadata)))
+        cops_na_text(ev$event_id), cops_na_text(ev$event_type), cops_na_text(ev$category),
+        cops_na_text(ev$severity), cops_na_text(ev$status), cops_na_text(ev$hostname),
+        cops_na_text(ev$cluster), cops_na_text(ev$rack), cops_na_text(ev$component),
+        cops_na_text(ev$source), cops_na_text(ev$summary), cops_na_text(ev$details),
+        cops_na_text(ev$first_seen), cops_na_text(ev$last_seen), cops_na_text(ev$resolved_at),
+        cops_na_text(ev$previous_value), cops_na_text(ev$current_value), cops_na_text(ev$recommendation),
+        cops_na_text(ev$fingerprint), cops_na_text(ev$occurrence_count), cops_na_text(ev$snapshot_timestamp),
+        cops_na_text(ev$metadata)))
     return(ev)
   }
 
@@ -252,13 +252,13 @@ ksl_notify_store_event <- function(ev, con = NULL) {
   DBI::dbExecute(con,
     "UPDATE events SET last_seen = ?, current_value = ?, occurrence_count = occurrence_count + 1, snapshot_timestamp = ?
      WHERE fingerprint = ? AND status IN ('OPEN','ACKNOWLEDGED')",
-    params = list(now, ksl_na_text(ev$current_value %||% ev$details), ksl_na_text(ev$snapshot_timestamp), ksl_na_text(ev$fingerprint)))
+    params = list(now, cops_na_text(ev$current_value %||% ev$details), cops_na_text(ev$snapshot_timestamp), cops_na_text(ev$fingerprint)))
   c(existing, list(updated = TRUE))
 }
 
-ksl_notify_resolve_event <- function(fingerprint, con = NULL) {
+cops_notify_resolve_event <- function(fingerprint, con = NULL) {
   close_con <- is.null(con)
-  con <- if (is.null(con)) ksl_notify_db() else con
+  con <- if (is.null(con)) cops_notify_db() else con
   on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
 
   now <- format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")
@@ -268,10 +268,10 @@ ksl_notify_resolve_event <- function(fingerprint, con = NULL) {
     params = list(now, fingerprint))
 }
 
-ksl_notify_queue <- function(recipient, template, subject, body_text, body_html = NULL,
+cops_notify_queue <- function(recipient, template, subject, body_text, body_html = NULL,
                              event_id = NULL, test_mode = FALSE, con = NULL) {
   close_con <- is.null(con)
-  con <- if (is.null(con)) ksl_notify_db() else con
+  con <- if (is.null(con)) cops_notify_db() else con
   on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
 
   msg_id <- paste0("MSG", format(Sys.time(), "%Y%m%d%H%M%OS3"), "-", paste0(sample(c(letters, 0:9), 8, TRUE), collapse = ""))
@@ -280,26 +280,26 @@ ksl_notify_queue <- function(recipient, template, subject, body_text, body_html 
     "INSERT INTO outbox (message_id, event_id, template, test_mode, recipient, subject, body_text, body_html,
         created_at, status) VALUES (?,?,?,?,?,?,?,?,?,?)",
     params = list(
-      msg_id, ksl_na_text(event_id), ksl_na_text(template), as.integer(isTRUE(test_mode)),
-      ksl_na_text(recipient), ksl_na_text(subject), ksl_na_text(body_text),
-      ksl_na_text(body_html %||% NA_character_), now, "PENDING"))
+      msg_id, cops_na_text(event_id), cops_na_text(template), as.integer(isTRUE(test_mode)),
+      cops_na_text(recipient), cops_na_text(subject), cops_na_text(body_text),
+      cops_na_text(body_html %||% NA_character_), now, "PENDING"))
   msg_id
 }
 
-ksl_notify_outbox_pending <- function(limit = 50, con = NULL) {
+cops_notify_outbox_pending <- function(limit = 50, con = NULL) {
   close_con <- is.null(con)
-  con <- if (is.null(con)) ksl_notify_db() else con
+  con <- if (is.null(con)) cops_notify_db() else con
   on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
 
   DBI::dbGetQuery(con,
     "SELECT * FROM outbox WHERE status IN ('PENDING','RETRY') AND (attempt_count < ?)
      ORDER BY created_at ASC LIMIT ?",
-    params = list(KSL_NOTIFICATION_CFG$delivery$max_retries, limit))
+    params = list(COPS_NOTIFICATION_CFG$delivery$max_retries, limit))
 }
 
-ksl_notify_update_message <- function(msg_id, status, error = NULL, transport = NULL, con = NULL) {
+cops_notify_update_message <- function(msg_id, status, error = NULL, transport = NULL, con = NULL) {
   close_con <- is.null(con)
-  con <- if (is.null(con)) ksl_notify_db() else con
+  con <- if (is.null(con)) cops_notify_db() else con
   on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
 
   now <- format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")
@@ -307,18 +307,18 @@ ksl_notify_update_message <- function(msg_id, status, error = NULL, transport = 
     DBI::dbExecute(con,
       "UPDATE outbox SET status = ?, sent_at = ?, transport = ?, error_summary = ?
        WHERE message_id = ?",
-      params = list(ksl_na_text(status), now, ksl_na_text(transport), ksl_na_text(error), ksl_na_text(msg_id)))
+      params = list(cops_na_text(status), now, cops_na_text(transport), cops_na_text(error), cops_na_text(msg_id)))
   } else {
     DBI::dbExecute(con,
       "UPDATE outbox SET status = ?, last_attempt_at = ?, attempt_count = attempt_count + 1,
         error_summary = ?, transport = ? WHERE message_id = ?",
-      params = list(ksl_na_text(status), now, ksl_na_text(error), ksl_na_text(transport), ksl_na_text(msg_id)))
+      params = list(cops_na_text(status), now, cops_na_text(error), cops_na_text(transport), cops_na_text(msg_id)))
   }
 }
 
-ksl_notify_record_attempt <- function(msg_id, status, error = NULL, transport = NULL, con = NULL) {
+cops_notify_record_attempt <- function(msg_id, status, error = NULL, transport = NULL, con = NULL) {
   close_con <- is.null(con)
-  con <- if (is.null(con)) ksl_notify_db() else con
+  con <- if (is.null(con)) cops_notify_db() else con
   on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
 
   attempt_id <- paste0("ATT", format(Sys.time(), "%Y%m%d%H%M%OS3"), "-", paste0(sample(c(letters, 0:9), 8, TRUE), collapse = ""))
@@ -326,6 +326,6 @@ ksl_notify_record_attempt <- function(msg_id, status, error = NULL, transport = 
     "INSERT INTO delivery_attempts (attempt_id, message_id, attempted_at, status, error_summary, transport)
      VALUES (?,?,?,?,?,?)",
     params = list(
-      attempt_id, ksl_na_text(msg_id), format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"),
-      ksl_na_text(status), ksl_na_text(error), ksl_na_text(transport)))
+      attempt_id, cops_na_text(msg_id), format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"),
+      cops_na_text(status), cops_na_text(error), cops_na_text(transport)))
 }

@@ -27,12 +27,12 @@ graph LR
 
 #### 1. Load inventory
 
-`ksl_read_inventory()` reads `racks.csv` and filters to server-type rows
+`cops_read_inventory()` reads `racks.csv` and filters to server-type rows
 with a valid BMC IP. This defines the collection target set.
 
 #### 2. IPMI power discovery
 
-`ksl_discover_ipmi_power()` fans out `ipmitool chassis power status` to every
+`cops_discover_ipmi_power()` fans out `ipmitool chassis power status` to every
 BMC in the inventory via `xargs -P` locally on <COPS_MGMT>. Each BMC is tried with
 configured credential profiles until one succeeds; the matching profile ID is
 remembered for subsequent telemetry.
@@ -54,7 +54,7 @@ that an OS is available.
 
 #### 4. SSH validation (powered-on only)
 
-`ksl_validate_powered_on_ssh()` opens a single SSH session per powered-on
+`cops_validate_powered_on_ssh()` opens a single SSH session per powered-on
 node. That session **both** proves reachability and returns all telemetry in
 one round trip — no second session is opened.
 
@@ -74,7 +74,7 @@ one round trip — no second session is opened.
 
 #### 5. OS / hardware telemetry
 
-The SSH probe (`KSL_SSH_PROBE`) is a static, base64-encoded script that
+The SSH probe (`COPS_SSH_PROBE`) is a static, base64-encoded script that
 collects in a single session:
 
 - Hostname verification
@@ -94,7 +94,7 @@ normally.
 
 #### 7. Slurm collection (independent)
 
-`ksl_collect_slurm()` SSHes to each configured cluster's head node and runs:
+`cops_collect_slurm()` SSHes to each configured cluster's head node and runs:
 
 - `sinfo -N -l -r` — node list with long format
 - `scontrol show nodes` — detailed node state, resources, GRES
@@ -106,7 +106,7 @@ Slurm collection is independent of IPMI/SSH and runs on its own fast cadence.
 
 #### 8. Merge
 
-`ksl_merge_collection()` combines per-source records into a single normalized
+`cops_merge_collection()` combines per-source records into a single normalized
 node record. For each node in the inventory:
 
 1. Start from rack CSV fields (hostname, rack, RU, type, cluster, BMC IP)
@@ -129,13 +129,13 @@ identical data.
 #### 10. Render
 
 Shiny merges the cached snapshot with the local rack layout
-(`ksl_merge_local_racks()`) and renders the Racks, Slurm, Jobs, Hardware
+(`cops_merge_local_racks()`) and renders the Racks, Slurm, Jobs, Hardware
 Issues, and Config tabs. The node drawer is rendered on demand when a node
 is clicked.
 
 ## Fetch Missing Data
 
-The **Fetch Missing Data** button triggers `bin/ksl-fetch-missing`, which
+The **Fetch Missing Data** button triggers `bin/cops-fetch-missing`, which
 checks the per-source state files and only runs collectors whose data is
 missing or stale.
 
@@ -144,7 +144,7 @@ missing or stale.
 1. Read state files from `collection/state/{ipmi,ssh,slurm}.json`
 2. For each source, check if `state == "done"` and `updated_at` is within
    the staleness window
-3. Run only the stale/missing sources via `ksl_collect_all(sources = ...)`
+3. Run only the stale/missing sources via `cops_collect_all(sources = ...)`
 4. The dispatcher enforces the dependency graph: requesting SSH implicitly
    requires a fresh IPMI pass (power=on is the gate)
 5. Merge and update the snapshot
@@ -162,16 +162,16 @@ missing or stale.
 ### Concurrency
 
 A lock directory (`collection/.collect.lock`) prevents overlapping
-collection runs. If a run is already in progress, `ksl-fetch-missing` waits
+collection runs. If a run is already in progress, `cops-fetch-missing` waits
 up to 30 seconds for it to finish rather than starting a duplicate.
 
 ## Background refresh loop
 
-`bin/ksl-refresh` runs as a background daemon (started by Shiny on first
+`bin/cops-refresh` runs as a background daemon (started by Shiny on first
 load):
 
-- **Fast cycle** (~20 s): Slurm/jobs only via `ksl-collect --slurm --force`
-- **Full cycle** (~15 min): IPMI + SSH via `ksl-collect --ipmi --ssh --force`
+- **Fast cycle** (~20 s): Slurm/jobs only via `cops-collect --slurm --force`
+- **Full cycle** (~15 min): IPMI + SSH via `cops-collect --ipmi --ssh --force`
 - Interactive requests (manual refresh, Fetch Missing Data) are deferred to
   avoid lock contention with the background loop
 

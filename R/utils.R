@@ -3,12 +3,12 @@
 #
 # These helpers normalize the NULL/empty/list/value patterns that appear
 # throughout the COPS snapshot. Each report module previously defined its
-# own copy (ksl_rep_or, ksl_rd_or, ksl_lc_or, ksl_rec_or). They now
+# own copy (cops_rep_or, cops_rd_or, cops_lc_or, cops_rec_or). They now
 # delegate to these shared implementations.
 # =============================================================================
 
 #' Safe string extraction: return default for NULL/empty/NA.
-ksl_safe_or <- function(x, default = NA_character_) {
+cops_safe_or <- function(x, default = NA_character_) {
   if (is.null(x) || length(x) == 0L) return(as.character(default))
   if (is.list(x) && !is.null(x$value)) x <- x$value
   if (is.list(x)) x <- unlist(x, use.names = FALSE)
@@ -18,7 +18,7 @@ ksl_safe_or <- function(x, default = NA_character_) {
 
 #' Strip CR/LF from email addresses and free-form text to prevent
 #' email header injection.
-ksl_sanitize_recipient <- function(x) {
+cops_sanitize_recipient <- function(x) {
   if (is.null(x) || length(x) == 0) return("")
   x <- as.character(x)
   x <- gsub("[\r\n]", "", x)
@@ -26,14 +26,14 @@ ksl_sanitize_recipient <- function(x) {
 }
 
 #' Coerce x to string with a fallback for NULL/NA/empty values.
-ksl_or_dash <- function(x, dash = "") {
+cops_or_dash <- function(x, dash = "") {
   if (is.null(x) || length(x) == 0) return(as.character(dash))
   v <- as.character(x[1L])
   if (is.na(v) || !nzchar(v)) as.character(dash) else v
 }
 
 #' Escape a subject line by removing CR/LF.
-ksl_escape_subject <- function(x) {
+cops_escape_subject <- function(x) {
   if (is.null(x)) return("")
   x <- as.character(x)
   x <- gsub("[\r\n]", "", x)
@@ -41,7 +41,7 @@ ksl_escape_subject <- function(x) {
 }
 
 #' Escape HTML special characters for safe rendering.
-ksl_escape_html <- function(x) {
+cops_escape_html <- function(x) {
   if (is.null(x) || length(x) == 0) return("")
   x <- as.character(x)
   x <- gsub("&", "&amp;", x, fixed = TRUE)
@@ -52,7 +52,7 @@ ksl_escape_html <- function(x) {
 }
 
 #' Safe numeric extraction: return default for NULL/empty/NA/non-finite.
-ksl_safe_num <- function(x, default = NA_real_) {
+cops_safe_num <- function(x, default = NA_real_) {
   if (is.null(x)) return(default)
   if (is.list(x) && !is.null(x$value)) x <- x$value
   if (is.list(x)) x <- unlist(x, use.names = FALSE)

@@ -20,7 +20,7 @@ requireNamespace("ssh", quietly = TRUE)
 # id_rsa is the established the COPS management node -> head/compute key.  Keep it first so
 # a newly-generated id_ed25519 (e.g. for cops) does not break Slurm/SSH
 # collection until it is also authorized on the cluster nodes.
-KSL_DEFAULT_SSH_KEYS <- c(
+COPS_DEFAULT_SSH_KEYS <- c(
   path.expand("~/.ssh/id_rsa"),
   path.expand("~/.ssh/id_ed25519"),
   path.expand("~/.ssh/id_ecdsa")
@@ -28,15 +28,15 @@ KSL_DEFAULT_SSH_KEYS <- c(
 
 #' Find a usable private key on disk.
 #' Returns the first key that exists, or character(0).
-ksl_default_ssh_key <- function() {
-  for (k in KSL_DEFAULT_SSH_KEYS) {
+cops_default_ssh_key <- function() {
+  for (k in COPS_DEFAULT_SSH_KEYS) {
     if (file.exists(k)) return(k)
   }
   character(0)
 }
 
 #' Build a host spec string for ssh::ssh_connect.
-ksl_ssh_hostspec <- function(host, user = "root") {
+cops_ssh_hostspec <- function(host, user = "root") {
   if (grepl("@", host, fixed = TRUE)) return(host)
   if (!nzchar(user)) user <- "root"
   sprintf("%s@%s", user, host)
@@ -68,12 +68,12 @@ connect_cluster <- function(host, user = "root", keyfile = NULL) {
 #' @param timeout  connect timeout in seconds
 #' @return         ssh session object or NULL
 connect_remote <- function(host, user = "root", keyfile = NULL) {
-  if (is.null(keyfile) || !nzchar(keyfile)) keyfile <- ksl_default_ssh_key()
+  if (is.null(keyfile) || !nzchar(keyfile)) keyfile <- cops_default_ssh_key()
   if (length(keyfile) == 0) {
-    warning("No SSH private key found; tried: ", paste(KSL_DEFAULT_SSH_KEYS, collapse = ", "))
+    warning("No SSH private key found; tried: ", paste(COPS_DEFAULT_SSH_KEYS, collapse = ", "))
     return(NULL)
   }
-  spec <- ksl_ssh_hostspec(host, user)
+  spec <- cops_ssh_hostspec(host, user)
   tryCatch({
     # The remote sshd sends a banner to stdout, and libssh prints host-key
     # warnings to the message stream.  Neither can be quieted by the package
@@ -114,7 +114,7 @@ check_ssh <- connect_remote
 #'                 ssh package does not expose a per-command timeout, so
 #'                 commands should set their own internal timeouts)
 #' @return         list(status, stdout, stderr)
-KSL_SSH_BANNER_KEYWORDS <- c("Warning!", "This is a private system",
+COPS_SSH_BANNER_KEYWORDS <- c("Warning!", "This is a private system",
                              "Unauthorized access", "By continuing",
                              "Acceptable Use", "criminal prosecution",
                              "disciplinary action")
@@ -122,7 +122,7 @@ KSL_SSH_BANNER_KEYWORDS <- c("Warning!", "This is a private system",
 #' Strip SSH login banners from command output.  The banner is sent by the
 #' remote sshd before the command starts; it is not part of the command's
 #' stderr.  We remove the entire banner block so it does not pollute stdout.
-ksl_strip_ssh_banner <- function(text) {
+cops_strip_ssh_banner <- function(text) {
   if (is.null(text) || !nzchar(text)) return(text)
   lines <- strsplit(text, "\n")[[1]]
   n <- length(lines)
@@ -147,7 +147,7 @@ ksl_strip_ssh_banner <- function(text) {
       }
       # Validate that the block looks like a banner.
       has_banner_text <- any(vapply(banner_content, function(ln) {
-        any(vapply(KSL_SSH_BANNER_KEYWORDS, function(kw) grepl(kw, ln, fixed = TRUE), logical(1)))
+        any(vapply(COPS_SSH_BANNER_KEYWORDS, function(kw) grepl(kw, ln, fixed = TRUE), logical(1)))
       }, logical(1)))
       all_blank <- all(vapply(banner_content, function(ln) !nzchar(trimws(ln)), logical(1)))
       if (has_banner_text || all_blank) {
@@ -169,7 +169,7 @@ exec_remote <- function(session, command, timeout = NULL) {
     out <- ssh::ssh_exec_internal(session, command = command, error = FALSE)
     list(
       status = as.integer(out$status),
-      stdout = if (length(out$stdout) > 0) ksl_strip_ssh_banner(rawToChar(out$stdout)) else "",
+      stdout = if (length(out$stdout) > 0) cops_strip_ssh_banner(rawToChar(out$stdout)) else "",
       stderr = if (length(out$stderr) > 0) rawToChar(out$stderr) else ""
     )
   }, error = function(e) {
@@ -318,7 +318,7 @@ exec_single_node <- function(host, command, timeout = 30, tty = FALSE) {
 #' @param target     hostname or high-bandwidth target to test
 #' @param timeout    connection/command timeout in seconds
 #' @return list with diagnostic fields
-ksl_test_ssh <- function(target, timeout = 15) {
+cops_test_ssh <- function(target, timeout = 15) {
   out <- list(
     target = target,
     resolved_ip = NA_character_,
@@ -398,7 +398,7 @@ ksl_test_ssh <- function(target, timeout = 15) {
     out$ssh_status <- "host_key_error"
     out$error_category <- "host_key_error"
   } else {
-    out$ssh_status <- ksl_classify_ssh_error(ssh_res$status, ssh_res$stderr)
+    out$ssh_status <- cops_classify_ssh_error(ssh_res$status, ssh_res$stderr)
     out$error_category <- out$ssh_status
   }
 

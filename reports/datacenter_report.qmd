@@ -47,9 +47,9 @@ source(file.path(repo, "R", "report_tables.R"))
 
 # Load data
 data <- jsonlite::fromJSON(params$data_path, simplifyDataFrame = FALSE)
-rp <- ksl_report_prepare(data, version = params$version, generated_at = params$generated_at)
-kpi <- ksl_report_kpis(rp)
-findings <- ksl_report_findings(rp)
+rp <- cops_report_prepare(data, version = params$version, generated_at = params$generated_at)
+kpi <- cops_report_kpis(rp)
+findings <- cops_report_findings(rp)
 health <- findings$health
 ```
 
@@ -141,20 +141,20 @@ browsable(
 
 ```{r rec-severity}
 #| fig-cap: "Figure 1. Recommendation severity distribution across the managed fleet."
-ksl_plot_rec_severity(rp$recs_dt)
+cops_plot_rec_severity(rp$recs_dt)
 ```
 
 ## By Rack
 
 ```{r rec-rack}
 #| fig-cap: "Figure 2. Recommendation count by rack, split by severity."
-ksl_plot_rec_by_rack(rp$rack_dt)
+cops_plot_rec_by_rack(rp$rack_dt)
 ```
 
 ## Detailed Recommendations
 
 ```{r rec-table}
-ksl_table_recommendations(rp$recs_dt,
+cops_table_recommendations(rp$recs_dt,
   caption = "Table 1. All active recommendations, with searchable and sortable columns.")
 ```
 
@@ -164,13 +164,13 @@ ksl_table_recommendations(rp$recs_dt,
 
 ```{r rack-heatmap}
 #| fig-cap: "Figure 3. Rack reachability heatmap: online, SSH, and BMC coverage."
-ksl_plot_rack_heatmap(rp$rack_dt)
+cops_plot_rack_heatmap(rp$rack_dt)
 ```
 
 ## Rack Summary
 
 ```{r rack-table}
-ksl_table_racks(rp$rack_dt,
+cops_table_racks(rp$rack_dt,
   caption = "Table 2. Rack-level summary of devices, connectivity, and recommendations.")
 ```
 
@@ -178,13 +178,13 @@ ksl_table_racks(rp$rack_dt,
 
 ```{r cluster-plot}
 #| fig-cap: "Figure 4. Device counts and online nodes by cluster."
-ksl_plot_cluster_summary(rp$cluster_dt)
+cops_plot_cluster_summary(rp$cluster_dt)
 ```
 
 ## Cluster Details
 
 ```{r cluster-table}
-ksl_table_clusters(rp$cluster_dt,
+cops_table_clusters(rp$cluster_dt,
   caption = "Table 3. Cluster-level summary of capacity, connectivity, and attention items.")
 ```
 
@@ -192,20 +192,20 @@ ksl_table_clusters(rp$cluster_dt,
 
 ```{r type-dist}
 #| fig-cap: "Figure 5. Managed device type distribution."
-ksl_plot_type_distribution(rp$nodes_dt)
+cops_plot_type_distribution(rp$nodes_dt)
 ```
 
 # Reachability & Connectivity
 
 ```{r coverage-plot}
 #| fig-cap: "Figure 6. Data collection coverage by field, with low-coverage fields highlighted."
-ksl_plot_coverage(rp$coverage)
+cops_plot_coverage(rp$coverage)
 ```
 
 ## Coverage Details
 
 ```{r coverage-table}
-ksl_table_coverage(rp$coverage,
+cops_table_coverage(rp$coverage,
   caption = "Table 4. Per-field collection coverage counts and percentages.")
 ```
 
@@ -214,14 +214,14 @@ ksl_table_coverage(rp$coverage,
 This section highlights which COPS collection paths successfully provided each data type. Low percentages indicate collection gaps, not necessarily infrastructure problems.
 
 ```{r coverage-repeat}
-ksl_table_coverage(rp$coverage,
+cops_table_coverage(rp$coverage,
   caption = "Table 5. Same coverage data, repeated for the Data Quality section.")
 ```
 
 # Detailed Inventory
 
 ```{r inventory-table}
-ksl_table_inventory(rp$nodes_dt,
+cops_table_inventory(rp$nodes_dt,
   caption = "Table 6. Detailed, searchable per-node inventory and status.")
 ```
 
@@ -230,7 +230,7 @@ ksl_table_inventory(rp$nodes_dt,
 ## Lifecycle Classification Summary
 
 ```{r lifecycle-summary}
-ksl_table_lifecycle_summary(rp$nodes_dt,
+cops_table_lifecycle_summary(rp$nodes_dt,
   caption = "Table 7. Distribution of lifecycle retirement classifications across the fleet.")
 ```
 
@@ -238,13 +238,13 @@ ksl_table_lifecycle_summary(rp$nodes_dt,
 
 ```{r lifecycle-priority}
 #| fig-cap: "Figure 7. Retirement priority matrix: utilization versus lifecycle risk."
-ksl_plot_lifecycle_priority(rp$nodes_dt)
+cops_plot_lifecycle_priority(rp$nodes_dt)
 ```
 
 ## Retirement Scored Nodes
 
 ```{r lifecycle-nodes}
-ksl_table_lifecycle_nodes(rp$nodes_dt,
+cops_table_lifecycle_nodes(rp$nodes_dt,
   caption = "Table 8. Searchable node explorer with retirement score, class, and confidence.")
 ```
 

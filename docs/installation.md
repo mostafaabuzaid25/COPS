@@ -95,22 +95,22 @@ The systemd unit files are provided in `deploy/systemd/` in the repository.
 Copy them to the systemd directory:
 
 ```bash
-cp deploy/systemd/ksl-hpc-ops-shiny.service /etc/systemd/system/
-cp deploy/systemd/ksl-hpc-ops-refresh.service /etc/systemd/system/
-cp deploy/systemd/ksl-hpc-ops-tunnel.service /etc/systemd/system/
+cp deploy/systemd/cops-hpc-ops-shiny.service /etc/systemd/system/
+cp deploy/systemd/cops-hpc-ops-refresh.service /etc/systemd/system/
+cp deploy/systemd/cops-hpc-ops-tunnel.service /etc/systemd/system/
 systemctl daemon-reload
-systemctl enable --now ksl-hpc-ops-shiny ksl-hpc-ops-refresh ksl-hpc-ops-tunnel
+systemctl enable --now cops-hpc-ops-shiny cops-hpc-ops-refresh cops-hpc-ops-tunnel
 ```
 
 The Shiny unit binds **loopback only** (`host='127.0.0.1'`).  Do not change it
 to `0.0.0.0`: browser access goes exclusively through the <COPS_FND> frontend.
 
-The background refresh loop (`ksl-hpc-ops-refresh.service`) runs
-`bin/ksl-refresh` as a separate systemd unit.
+The background refresh loop (`cops-hpc-ops-refresh.service`) runs
+`bin/cops-refresh` as a separate systemd unit.
 
 ### Frontend tunnel (<COPS_FND>)
 
-`ksl-hpc-ops-tunnel.service` on <COPS_MGMT> initiates the reverse SSH tunnel:
+`cops-hpc-ops-tunnel.service` on <COPS_MGMT> initiates the reverse SSH tunnel:
 
 ```text
 -R 127.0.0.1:<COPS_TUNNEL_HTTP_REMOTE_PORT>:127.0.0.1:<COPS_SHINY_PORT>  root@<COPS_FND>
@@ -130,7 +130,7 @@ Verification:
 
 ```bash
 # <COPS_MGMT>
-systemctl status ksl-hpc-ops-shiny ksl-hpc-ops-refresh ksl-hpc-ops-tunnel
+systemctl status cops-hpc-ops-shiny cops-hpc-ops-refresh cops-hpc-ops-tunnel
 ss -lntp | grep ':<COPS_SHINY_PORT>'          # 127.0.0.1:<COPS_SHINY_PORT> only
 curl -I http://127.0.0.1:<COPS_SHINY_PORT>/   # 200
 
@@ -147,7 +147,7 @@ curl -I http://<COPS_FND>:<COPS_SHINY_PORT>/   # 200
 <COPS_APP_DIR>/                 # Application source (this repo)
 ├── app.R                         # Shiny entry point
 ├── R/                            # Backend logic
-├── bin/                          # CLI scripts (ksl-refresh, ksl-fetch-missing, etc.)
+├── bin/                          # CLI scripts (cops-refresh, cops-fetch-missing, etc.)
 ├── config/                       # Template config (not used at runtime)
 │   ├── clusters.json             # Template cluster config
 │   ├── racks.csv                 # Operator-supplied rack layout
@@ -175,7 +175,7 @@ curl -I http://<COPS_FND>:<COPS_SHINY_PORT>/   # 200
 ```
 
 > **Important:** The live config is `<COPS_CLUSTERS_CONFIG>`
-> (set via `KSL_CLUSTERS_CONFIG`). The repo's `config/clusters.json` is only
+> (set via `COPS_CLUSTERS_CONFIG`). The repo's `config/clusters.json` is only
 > a template — editing it does not change runtime behaviour.
 
 ## Related documentation

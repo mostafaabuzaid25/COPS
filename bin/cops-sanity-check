@@ -16,7 +16,7 @@ app_dir <- Sys.getenv("COPS_APP_DIR", ".")
 if (nzchar(app_dir) && dir.exists(app_dir)) setwd(app_dir)
 
 # Load the deployment environment file if it exists, so environment overrides
-# are available before ksl_site() reads config/site.yml.
+# are available before cops_site() reads config/site.yml.
 env_file <- "/etc/cops/cops.env"
 if (file.exists(env_file)) {
   tryCatch({
@@ -42,7 +42,7 @@ suppressPackageStartupMessages({
 
 # Load site topology so checks can follow config/site.yml instead of hard-coded paths.
 source("R/site.R")
-site <- ksl_site()
+site <- cops_site()
 
 # ---------------------------------------------------------------------------
 # Result tracking
@@ -167,7 +167,7 @@ check_security <- function() {
   pass("no obvious hardcoded secrets in tracked files")
 
   # Credential paths
-  cred_path <- if (!is.null(site$bmc_creds_file) && nzchar(as.character(site$bmc_creds_file[1]))) as.character(site$bmc_creds_file[1]) else Sys.getenv("KSL_BMC_CREDS", "/etc/ksl-hpc/bmc_creds.json")
+  cred_path <- if (!is.null(site$bmc_creds_file) && nzchar(as.character(site$bmc_creds_file[1]))) as.character(site$bmc_creds_file[1]) else Sys.getenv("COPS_BMC_CREDS", "/etc/cops-hpc/bmc_creds.json")
   if (file_exists(cred_path)) {
     perms <- stat_perms(cred_path)
     if (grepl("^6", perms)) pass("BMC credentials readable by owner only (", cred_path, " => ", perms, ")") else warn("BMC credentials may be world/group readable: ", perms)
@@ -195,7 +195,7 @@ check_security <- function() {
 check_configuration <- function() {
   cat("\n--- Configuration ---\n")
 
-  clusters_file <- if (!is.null(site$clusters_config) && nzchar(as.character(site$clusters_config[1]))) as.character(site$clusters_config[1]) else Sys.getenv("KSL_CLUSTERS_CONFIG", "/etc/ksl-hpc/clusters/clusters.json")
+  clusters_file <- if (!is.null(site$clusters_config) && nzchar(as.character(site$clusters_config[1]))) as.character(site$clusters_config[1]) else Sys.getenv("COPS_CLUSTERS_CONFIG", "/etc/cops-hpc/clusters/clusters.json")
   if (!file_exists(clusters_file)) clusters_file <- "config/clusters.json"
   if (file_exists(clusters_file)) {
     tryCatch({
@@ -217,7 +217,7 @@ check_configuration <- function() {
     }
   }
 
-  racks_file <- if (!is.null(site$racks_file) && nzchar(as.character(site$racks_file[1]))) as.character(site$racks_file[1]) else Sys.getenv("COPS_RACKS_FILE", Sys.getenv("KSL_RACKS", "config/racks.csv"))
+  racks_file <- if (!is.null(site$racks_file) && nzchar(as.character(site$racks_file[1]))) as.character(site$racks_file[1]) else Sys.getenv("COPS_RACKS_FILE", Sys.getenv("COPS_RACKS", "config/racks.csv"))
   if (file_exists(racks_file)) {
     tryCatch({
       racks <- read.csv(racks_file, stringsAsFactors = FALSE, check.names = FALSE, colClasses = "character")
@@ -270,11 +270,11 @@ check_configuration <- function() {
 check_directories <- function() {
   cat("\n--- Directories ---\n")
   paths <- c(
-    if (!is.null(site$app_dir) && nzchar(as.character(site$app_dir[1]))) as.character(site$app_dir[1]) else "/opt/ksl-hpc-ops",
-    if (!is.null(site$collection_dir) && nzchar(as.character(site$collection_dir[1]))) dirname(as.character(site$collection_dir[1])) else "/etc/ksl-hpc-ops",
-    if (!is.null(site$collection_dir) && nzchar(as.character(site$collection_dir[1]))) as.character(site$collection_dir[1]) else "/etc/ksl-hpc-ops/collection",
-    if (!is.null(site$cache_dir) && nzchar(as.character(site$cache_dir[1]))) as.character(site$cache_dir[1]) else "/var/cache/ksl-hpc-ops",
-    if (!is.null(site$log_dir) && nzchar(as.character(site$log_dir[1]))) as.character(site$log_dir[1]) else "/var/log/ksl-hpc-ops",
+    if (!is.null(site$app_dir) && nzchar(as.character(site$app_dir[1]))) as.character(site$app_dir[1]) else "/opt/COPS",
+    if (!is.null(site$collection_dir) && nzchar(as.character(site$collection_dir[1]))) dirname(as.character(site$collection_dir[1])) else "/etc/cops-hpc-ops",
+    if (!is.null(site$collection_dir) && nzchar(as.character(site$collection_dir[1]))) as.character(site$collection_dir[1]) else "/etc/cops-hpc-ops/collection",
+    if (!is.null(site$cache_dir) && nzchar(as.character(site$cache_dir[1]))) as.character(site$cache_dir[1]) else "/var/cache/cops-hpc-ops",
+    if (!is.null(site$log_dir) && nzchar(as.character(site$log_dir[1]))) as.character(site$log_dir[1]) else "/var/log/cops-hpc-ops",
     if (!is.null(site$auth_db) && nzchar(as.character(site$auth_db[1]))) dirname(as.character(site$auth_db[1])) else "/var/lib/cops-auth",
     if (!is.null(site$auth_db) && nzchar(as.character(site$auth_db[1]))) file.path(dirname(as.character(site$auth_db[1])), "control") else "/var/lib/cops-auth/control",
     if (!is.null(site$sel_archive_dir) && nzchar(as.character(site$sel_archive_dir[1]))) as.character(site$sel_archive_dir[1]) else "/var/lib/cops/sel-archive"
@@ -346,7 +346,7 @@ check_r_sources <- function() {
 
 check_services <- function() {
   cat("\n--- Services ---\n")
-  for (svc in c("ksl-hpc-ops-shiny", "ksl-hpc-ops-refresh", "ksl-hpc-ops-websockify", "ksl-hpc-ops-tunnel")) {
+  for (svc in c("cops-hpc-ops-shiny", "cops-hpc-ops-refresh", "cops-hpc-ops-websockify", "cops-hpc-ops-tunnel")) {
     out <- run("systemctl", c("is-active", svc))
     if (length(out) > 0L && trimws(out[1]) == "active") pass("service active: ", svc) else warn("service not active: ", svc)
   }
@@ -364,8 +364,8 @@ check_ports <- function() {
 check_connectivity <- function() {
   cat("\n--- Collector connectivity (cached) ---\n")
 
-  all_json <- if (!is.null(site$collection_merged_file) && nzchar(as.character(site$collection_merged_file[1]))) as.character(site$collection_merged_file[1]) else "/etc/ksl-hpc-ops/collection/merged/all.json"
-  state_dir <- if (!is.null(site$collection_dir) && nzchar(as.character(site$collection_dir[1]))) file.path(as.character(site$collection_dir[1]), "state") else "/etc/ksl-hpc-ops/collection/state"
+  all_json <- if (!is.null(site$collection_merged_file) && nzchar(as.character(site$collection_merged_file[1]))) as.character(site$collection_merged_file[1]) else "/etc/cops-hpc-ops/collection/merged/all.json"
+  state_dir <- if (!is.null(site$collection_dir) && nzchar(as.character(site$collection_dir[1]))) file.path(as.character(site$collection_dir[1]), "state") else "/etc/cops-hpc-ops/collection/state"
 
   # SSH
   ssh_state <- file.path(state_dir, "ssh.json")

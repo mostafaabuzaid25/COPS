@@ -10,7 +10,7 @@
    ========================================================================== */
 
 /* --------------------------------------------------------------------------
-   1. Brand/UI tokens (override --ksl-* variables where practical)
+   1. Brand/UI tokens (override --cops-* variables where practical)
    -------------------------------------------------------------------------- */
 :root {
   --cops-carbon:      #101418;
@@ -27,136 +27,136 @@
   --cops-muted:       #9AA9BC;
   --cops-disabled:    #6F7D90;
 
-  /* Map to existing ksl variables so legacy classes keep working */
-  --ksl-bg:           var(--cops-bg);
-  --ksl-bg-2:         var(--cops-surface);
-  --ksl-bg-3:         var(--cops-elevated);
-  --ksl-bg-4:         #1f2b3a;
-  --ksl-border:       var(--cops-border);
-  --ksl-border-2:     #3a4b5f;
-  --ksl-text:         var(--cops-text);
-  --ksl-text-dim:     var(--cops-muted);
-  --ksl-text-mute:    var(--cops-disabled);
-  --ksl-accent:       var(--cops-active);
-  --ksl-accent-dim:   #2b6fc7;
+  /* Map to existing cops variables so legacy classes keep working */
+  --cops-bg:           var(--cops-bg);
+  --cops-bg-2:         var(--cops-surface);
+  --cops-bg-3:         var(--cops-elevated);
+  --cops-bg-4:         #1f2b3a;
+  --cops-border:       var(--cops-border);
+  --cops-border-2:     #3a4b5f;
+  --cops-text:         var(--cops-text);
+  --cops-text-dim:     var(--cops-muted);
+  --cops-text-mute:    var(--cops-disabled);
+  --cops-accent:       var(--cops-active);
+  --cops-accent-dim:   #2b6fc7;
 
   /* Categorical status: green / amber / red */
-  --ksl-good:         #2FB344;
-  --ksl-warn:         #F5A300;
-  --ksl-bad:          #F03E3E;
+  --cops-good:         #2FB344;
+  --cops-warn:         #F5A300;
+  --cops-bad:          #F03E3E;
 }
 
 /* --------------------------------------------------------------------------
    Typography (use system/installed fonts; binaries not distributed)
    -------------------------------------------------------------------------- */
 h1, h2, h3, h4, h5, h6,
-.ksl-section-title,
-.ksl-login-boot-title,
-.ksl-loading-boot-title,
-.ksl-sensor-section-title,
-.ksl-hw-title,
-.ksl-rack-name {
+.cops-section-title,
+.cops-login-boot-title,
+.cops-loading-boot-title,
+.cops-sensor-section-title,
+.cops-hw-title,
+.cops-rack-name {
   font-family: "Orbitron", "Rajdhani", "Inter", system-ui, sans-serif;
   font-weight: 700;
 }
 
-.ksl-mono, .ksl-slot-name, .ksl-slot-value,
-.ksl-drawer-title, .ksl-drawer-sub, .ksl-pill,
-.ksl-login-boot-status, .ksl-loading-boot-status,
-.ksl-fetch-msg, .ksl-fetch-node, .ksl-fetch-time,
-.ksl-topo-value {
+.cops-mono, .cops-slot-name, .cops-slot-value,
+.cops-drawer-title, .cops-drawer-sub, .cops-pill,
+.cops-login-boot-status, .cops-loading-boot-status,
+.cops-fetch-msg, .cops-fetch-node, .cops-fetch-time,
+.cops-topo-value {
   font-family: "JetBrains Mono", "Consolas", "Menlo", monospace;
 }
 
 /* --------------------------------------------------------------------------
    2. App chrome
    -------------------------------------------------------------------------- */
-.ksl-appbar {
+.cops-appbar {
   background: var(--cops-surface);
   border-bottom: 1px solid var(--cops-border);
 }
 
-.ksl-appbar-title {
+.cops-appbar-title {
   display: flex;
   align-items: center;
   gap: 10px;
 }
 
-.ksl-appbar-logo {
+.cops-appbar-logo {
   height: 28px;
   width: auto;
   display: inline-block;
 }
 
-.ksl-login-card {
+.cops-login-card {
   background: var(--cops-surface);
   border: 1px solid var(--cops-border);
   box-shadow: 0 0 30px rgba(0,0,0,0.45);
 }
 
-.ksl-login-logo {
+.cops-login-logo {
   height: 72px;
   width: auto;
   margin-bottom: 12px;
   display: block;
 }
 
-.ksl-login-title {
+.cops-login-title {
   color: var(--cops-text);
 }
 
-.ksl-login-title span {
+.cops-login-title span {
   color: var(--cops-active);
 }
 
 /* --------------------------------------------------------------------------
    3. Status pills — use brand semantic colours
    -------------------------------------------------------------------------- */
-.ksl-pill {
+.cops-pill {
   border-radius: 2px;
   font-weight: 700;
   letter-spacing: 0.04em;
 }
 
-.ksl-pill-good    { background: rgba(47,179,68,0.12); color: #6ee787; border-color: rgba(47,179,68,0.35); }
-.ksl-pill-warn    { background: rgba(245,163,0,0.12); color: #fcd34d; border-color: rgba(245,163,0,0.35); }
-.ksl-pill-bad     { background: rgba(240,62,62,0.12); color: #fca5a5; border-color: rgba(240,62,62,0.35); }
-.ksl-pill-muted   { background: var(--cops-elevated); color: var(--cops-muted); border-color: var(--cops-border); }
-.ksl-pill-neutral { background: transparent; color: var(--cops-muted); border-color: var(--cops-border); }
+.cops-pill-good    { background: rgba(47,179,68,0.12); color: #6ee787; border-color: rgba(47,179,68,0.35); }
+.cops-pill-warn    { background: rgba(245,163,0,0.12); color: #fcd34d; border-color: rgba(245,163,0,0.35); }
+.cops-pill-bad     { background: rgba(240,62,62,0.12); color: #fca5a5; border-color: rgba(240,62,62,0.35); }
+.cops-pill-muted   { background: var(--cops-elevated); color: var(--cops-muted); border-color: var(--cops-border); }
+.cops-pill-neutral { background: transparent; color: var(--cops-muted); border-color: var(--cops-border); }
 
 /* --------------------------------------------------------------------------
    4. Rack slots — hardware type is a left border, not a full fill
    -------------------------------------------------------------------------- */
-.ksl-slot {
+.cops-slot {
   background: var(--cops-surface) !important;
   border: 1px solid var(--cops-border) !important;
   border-left-width: 4px !important;
 }
 
-.ksl-slot-server:hover {
+.cops-slot-server:hover {
   filter: brightness(1.1);
   border-color: var(--cops-active) !important;
   outline-color: var(--cops-active);
 }
 
 /* The inline style from R now sets border-left-color to the hardware type. */
-.ksl-slot-server { border-left-style: solid; }
+.cops-slot-server { border-left-style: solid; }
 
 /* Infrastructure keeps a muted fill so it does not fight server slots. */
-.ksl-slot-infra {
+.cops-slot-infra {
   background: var(--cops-elevated) !important;
   color: var(--cops-muted);
   border-left: 4px solid #6F7D90 !important;
 }
 
-.ksl-slot-empty {
+.cops-slot-empty {
   background: repeating-linear-gradient(45deg, #0f151b, #0f151b 4px,
                                         #141b23 4px, #141b23 8px) !important;
   border-color: var(--cops-border) !important;
   color: var(--cops-muted);
 }
 
-.ksl-slot-nodata {
+.cops-slot-nodata {
   background: repeating-linear-gradient(45deg, #18202a, #18202a 5px,
                                         #1e2734 5px, #1e2734 10px) !important;
   color: var(--cops-muted);
@@ -166,7 +166,7 @@ h1, h2, h3, h4, h5, h6,
 /* --------------------------------------------------------------------------
    5. Rack slot state badge (strongest colour)
    -------------------------------------------------------------------------- */
-.ksl-slot-state {
+.cops-slot-state {
   border-radius: 2px;
   font-weight: 800;
 }
@@ -174,15 +174,15 @@ h1, h2, h3, h4, h5, h6,
 /* --------------------------------------------------------------------------
    6. Cluster badge — soft outlined, not filled
    -------------------------------------------------------------------------- */
-.ksl-slot-badge {
+.cops-slot-badge {
   border-radius: 2px;
   font-weight: 600;
   padding: 1px 5px;
 }
 
 /* State labels are the strongest colour and must be filled. */
-.ksl-slot-state.ksl-slot-badge,
-.ksl-slot-state {
+.cops-slot-state.cops-slot-badge,
+.cops-slot-state {
   color: #fff !important;
   font-weight: 800;
 }
@@ -218,14 +218,14 @@ h1, h2, h3, h4, h5, h6,
 /* Warning: amber border/text. */
 .btn-warning, .btn-warning:focus {
   background: transparent !important;
-  color: var(--ksl-warn) !important;
-  border-color: var(--ksl-warn) !important;
+  color: var(--cops-warn) !important;
+  border-color: var(--cops-warn) !important;
 }
 
 .btn-warning:hover, .btn-warning.active {
-  background: var(--ksl-warn) !important;
+  background: var(--cops-warn) !important;
   color: #0b1017 !important;
-  border-color: var(--ksl-warn) !important;
+  border-color: var(--cops-warn) !important;
 }
 
 .btn-success:hover, .btn-info:hover, .btn-default:hover {
@@ -257,38 +257,38 @@ h1, h2, h3, h4, h5, h6,
 /* --------------------------------------------------------------------------
    9. Sensor cards
    -------------------------------------------------------------------------- */
-.ksl-sensors {
+.cops-sensors {
   color: var(--cops-text);
 }
 
-.ksl-sensor-card {
+.cops-sensor-card {
   background: var(--cops-surface);
   border: 1px solid var(--cops-border);
   border-radius: 4px;
 }
 
-.ksl-sensor-section-title {
+.cops-sensor-section-title {
   color: var(--cops-muted);
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.05em;
 }
 
-.ksl-temp-track,
-.ksl-hw-bar-outer,
-.ksl-gauge track {
+.cops-temp-track,
+.cops-hw-bar-outer,
+.cops-gauge track {
   background: var(--cops-elevated);
 }
 
 /* --------------------------------------------------------------------------
    10. Tables and forms
    -------------------------------------------------------------------------- */
-.ksl-table th,
-.ksl-table td {
+.cops-table th,
+.cops-table td {
   border-color: var(--cops-border);
 }
 
-.ksl-section-title {
+.cops-section-title {
   color: var(--cops-muted);
   border-bottom: 1px solid var(--cops-border);
 }

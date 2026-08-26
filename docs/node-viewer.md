@@ -146,7 +146,7 @@ console, and power control:
 
 > The drain interlock is a **hard safety rule**. Power-cycling a node with
 > active Slurm jobs is prevented by construction, both in the UI and in
-> `ksl_ipmi_power()`.
+> `cops_ipmi_power()`.
 
 ## Node not in snapshot
 
@@ -187,7 +187,7 @@ sequenceDiagram
     C-->>S: Node snapshot
     S->>S: isolate({ current_node, node_data, sel_data })
     S->>B: showModal(uiOutput("node_drawer_live"))
-    S->>B: renderUI → ksl_node_drawer(snapshot)
+    S->>B: renderUI → cops_node_drawer(snapshot)
     B->>U: Drawer rendered (stable)
     Note over S,B: No re-render on cache poll<br/>Snapshot captured at click time
 ```
@@ -198,18 +198,18 @@ sequenceDiagram
 sequenceDiagram
     participant U as User
     participant S as Shiny Server
-    participant G as ksl_guard()
+    participant G as cops_guard()
     participant I as IPMI (via OOB)
     participant A as Audit Log
 
     U->>S: Click "Power OFF"
-    S->>G: ksl_guard(auth, role="admin")
+    S->>G: cops_guard(auth, role="admin")
     G-->>S: Authorized
     S->>S: Check Slurm DRAIN state
     alt Node is DRAINED
         S->>S: Show confirmation dialog
         U->>S: Confirm
-        S->>I: ksl_ipmi_power(node, "off")
+        S->>I: cops_ipmi_power(node, "off")
         I-->>S: Result
         S->>A: Log power_off, node, result
         S-->>U: Action output

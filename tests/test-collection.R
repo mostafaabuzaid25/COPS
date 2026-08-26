@@ -1,11 +1,11 @@
 #!/usr/bin/env Rscript
 
 repo <- getwd()
-tmp <- tempfile("ksl-collection-test-")
+tmp <- tempfile("cops-collection-test-")
 dir.create(tmp, recursive = TRUE)
-Sys.setenv(KSL_COLLECTION_DIR = file.path(tmp, "collection"),
-           KSL_RACKS = file.path(tmp, "racks.csv"),
-           KSL_BMC_CREDS = "/etc/ksl-hpc/bmc_creds.json")
+Sys.setenv(COPS_COLLECTION_DIR = file.path(tmp, "collection"),
+           COPS_RACKS = file.path(tmp, "racks.csv"),
+           COPS_BMC_CREDS = "/etc/cops-hpc/bmc_creds.json")
 
 source(file.path(repo, "R", "site.R"))
 source(file.path(repo, "R", "api_client.R"))
@@ -18,16 +18,16 @@ expect_equal <- function(actual, expected, message) {
                                          ", expected ", deparse(expected), call. = FALSE)
 }
 
-expect_equal(ksl_ipmi_power_state("Chassis Power is on", ""), "on", "IPMI on parser")
-expect_equal(ksl_ipmi_power_state("Chassis Power is off", ""), "off", "IPMI off parser")
-expect_equal(ksl_ipmi_power_state("", "Unable to establish IPMI v2 / RMCP+ session"),
+expect_equal(cops_ipmi_power_state("Chassis Power is on", ""), "on", "IPMI on parser")
+expect_equal(cops_ipmi_power_state("Chassis Power is off", ""), "off", "IPMI off parser")
+expect_equal(cops_ipmi_power_state("", "Unable to establish IPMI v2 / RMCP+ session"),
              "bmc_unreachable", "IPMI unreachable parser")
-fans <- ksl_ipmi_fans("Fan1A | 19800 RPM | ok\nFan1A Status | 0x00 | ok\nInlet Temp | 24 C | ok")
+fans <- cops_ipmi_fans("Fan1A | 19800 RPM | ok\nFan1A Status | 0x00 | ok\nInlet Temp | 24 C | ok")
 expect_equal(length(fans), 1L, "SDR fan parser must ignore non-RPM status records")
 expect_equal(fans[[1]]$rpm, 19800, "SDR fan RPM parser")
-temps_sensor <- ksl_ipmi_temperatures("Inlet Temp       | 24.000     | degrees C  | ok    | ...")
+temps_sensor <- cops_ipmi_temperatures("Inlet Temp       | 24.000     | degrees C  | ok    | ...")
 expect_equal(temps_sensor[[1]]$value, 24, "sensor-list temperature format")
-temps_sdr <- ksl_ipmi_temperatures(paste(
+temps_sdr <- cops_ipmi_temperatures(paste(
   "Inlet Temp       | 04h | ok  |  7.1 | 23 degrees C",
   "Temp             | 0Eh | ok  |  3.1 | 70 degrees C",
   "Exhaust Temp     | 01h | ns  |  7.1 | No Reading", sep = "\n"))
@@ -38,7 +38,7 @@ gpu_probe <- paste(
   "| NVIDIA-SMI 570.211.01 Driver Version: 570.211.01 CUDA Version: 12.8 |",
   "0, NVIDIA H200, GPU-test, 00000000:19:00.0, 570.211.01, 73, 94, 32, 143771, 53037, 552.64, 700.00, [N/A], 1980, 3201, P0",
   sep = "\n")
-gpu_parsed <- ksl_parse_nvidia_smi(gpu_probe)
+gpu_parsed <- cops_parse_nvidia_smi(gpu_probe)
 expect(isTRUE(gpu_parsed$present), "full NVIDIA telemetry parser must detect GPU")
 expect_equal(gpu_parsed$driver_version, "570.211.01", "NVIDIA driver parser")
 expect_equal(gpu_parsed$cuda_version, "12.8", "CUDA version parser")
@@ -47,50 +47,50 @@ expect_equal(gpu_parsed$gpus[[1]]$memory_used_mb, 53037, "GPU memory parser")
 expect_equal(gpu_parsed$gpus[[1]]$power_limit_w, 700, "GPU power limit parser")
 expect_equal(gpu_parsed$gpus[[1]]$clock_gr_mhz, 1980, "GPU clock parser")
 expect_equal(gpu_parsed$gpus[[1]]$pstate, "P0", "GPU pstate parser")
-profile_reader <- ksl_bmc_profile_reader("/protected/bmc.json")
+profile_reader <- cops_bmc_profile_reader("/protected/bmc.json")
 expect(grepl("node_credentials", profile_reader, fixed = TRUE),
        "BMC profile reader must prioritize remembered per-node credentials")
 expect(grepl("profiles", profile_reader, fixed = TRUE),
        "BMC profile reader must support ordered credential profiles")
-profile_cmd <- ksl_ipmi_cmd("10.0.0.1", "/protected/bmc.json", "chassis power status", "node1")
+profile_cmd <- cops_ipmi_cmd("10.0.0.1", "/protected/bmc.json", "chassis power status", "node1")
 expect(grepl("while IFS='|'", profile_cmd, fixed = TRUE),
        "IPMI command must try credential profiles")
 expect(grepl("network is unreachable", profile_cmd, fixed = TRUE),
        "IPMI command must stop profile retries for transport failures")
-expect_equal(ksl_classify_ssh_error(255, "Permission denied (publickey)"),
+expect_equal(cops_classify_ssh_error(255, "Permission denied (publickey)"),
              "authentication_failed", "SSH auth classification must precede generic 255")
-expect_equal(ksl_classify_ssh_error(255, "Host key verification failed"),
+expect_equal(cops_classify_ssh_error(255, "Host key verification failed"),
              "host_key_error", "SSH host-key classification")
-expect_equal(ksl_classify_ssh_error(255, "Connection timed out"), "timeout",
+expect_equal(cops_classify_ssh_error(255, "Connection timed out"), "timeout",
              "SSH timeout classification")
-expect_equal(ksl_classify_ssh_error(255, "Connection refused"), "connection_refused",
+expect_equal(cops_classify_ssh_error(255, "Connection refused"), "connection_refused",
              "SSH connection refused classification")
-expect_equal(ksl_classify_ssh_error(255, "No route to host"), "network_unreachable",
+expect_equal(cops_classify_ssh_error(255, "No route to host"), "network_unreachable",
              "SSH network unreachable classification")
-expect_equal(ksl_classify_ssh_error(255, "Could not resolve hostname"), "dns_failure",
+expect_equal(cops_classify_ssh_error(255, "Could not resolve hostname"), "dns_failure",
              "SSH DNS failure classification")
-expect_equal(ksl_classify_ssh_error(1, "some other ssh error"), "service_error",
+expect_equal(cops_classify_ssh_error(1, "some other ssh error"), "service_error",
              "SSH generic service error classification")
-expect(!is.na(ksl_parse_timestamp("2026-08-19T04:57:45Z")), "ISO timestamp parser")
-expect_equal(ksl_legacy_name("compt356"), "comp356", "infix Slurm name conversion")
-expect_equal(ksl_legacy_name("classc022t"), "classc022", "trailing Slurm name conversion")
-expect_equal(ksl_legacy_name("class19t"), "class19", "trailing GPU name conversion")
-expect_equal(ksl_slurm_display_state("IDLE+DYNAMIC_NORM"), "IDLE",
+expect(!is.na(cops_parse_timestamp("2026-08-19T04:57:45Z")), "ISO timestamp parser")
+expect_equal(cops_legacy_name("compt356"), "comp356", "infix Slurm name conversion")
+expect_equal(cops_legacy_name("classc022t"), "classc022", "trailing Slurm name conversion")
+expect_equal(cops_legacy_name("class19t"), "class19", "trailing GPU name conversion")
+expect_equal(cops_slurm_display_state("IDLE+DYNAMIC_NORM"), "IDLE",
              "dynamic registration metadata must not pollute displayed Slurm state")
-os <- ksl_parse_os_release('NAME="Red Hat Enterprise Linux"\nID="rhel"\nVERSION_ID="8.10"')
+os <- cops_parse_os_release('NAME="Red Hat Enterprise Linux"\nID="rhel"\nVERSION_ID="8.10"')
 expect_equal(os$name, "rhel", "OS ID parser must find non-leading ID")
 expect_equal(os$version, "8.10", "OS version parser must find non-leading VERSION_ID")
 source(file.path(repo, "R", "rack_config.R"))
-expect_equal(ksl_kind_from_type("CPU", "cable-management-kh10-u39"),
+expect_equal(cops_kind_from_type("CPU", "cable-management-kh10-u39"),
              "infrastructure", "rack furniture classification")
 helper_path <- file.path(tmp, "inventory-helper.csv")
 helper <- data.frame(hostname = "comp1", rack = "T", ru = "1", height = "1",
   cluster = "test", high_bw = "compt1", low_bw = "comp1", type = "CPU",
   bmc_ip = "10.0.0.1", bmc_user = "root", bmc_check = "lanplus",
   stringsAsFactors = FALSE)
-expect(ksl_inventory_write(helper, helper_path), "canonical inventory atomic write")
-helper_read <- ksl_inventory_frame(helper_path)
-expect_equal(which(ksl_inventory_match(helper_read, "compt1")), 1L,
+expect(cops_inventory_write(helper, helper_path), "canonical inventory atomic write")
+helper_read <- cops_inventory_frame(helper_path)
+expect_equal(which(cops_inventory_match(helper_read, "compt1")), 1L,
              "inventory aliases must resolve to canonical row")
 
 # Latest merged cache facts synchronize back to the canonical inventory CSV.
@@ -98,16 +98,16 @@ expect_equal(which(ksl_inventory_match(helper_read, "compt1")), 1L,
 cache_facts <- list(comp1 = list(
   cluster = "test-live", high_bw = "compt1", low_bw = "comp1",
   bmc_ip = "10.0.0.9", bmc_user = "admin", bmc_check = "lanplus"))
-expect(ksl_update_inventory_facts(helper_read, cache_facts, helper_path),
+expect(cops_update_inventory_facts(helper_read, cache_facts, helper_path),
        "inventory facts update must succeed")
-helper_updated <- ksl_inventory_frame(helper_path)
+helper_updated <- cops_inventory_frame(helper_path)
 expect_equal(helper_updated$cluster[1], "test-live", "inventory cluster synced from cache")
 expect_equal(helper_updated$bmc_ip[1], "10.0.0.9", "inventory BMC IP synced from cache")
 expect_equal(helper_updated$bmc_user[1], "admin", "inventory matched BMC username synced from cache")
 expect_equal(helper_updated$bmc_check[1], "lanplus", "inventory BMC check synced from cache")
 expect_equal(helper_updated$high_bw[1], "compt1", "inventory high-BW host synced from cache")
 expect(!"password" %in% names(helper_updated), "inventory must never contain BMC passwords")
-expect_equal(ksl_update_inventory_facts(helper_updated, cache_facts, helper_path), FALSE,
+expect_equal(cops_update_inventory_facts(helper_updated, cache_facts, helper_path), FALSE,
              "unchanged cache facts must not rewrite inventory")
 
 inventory <- data.frame(
@@ -118,13 +118,13 @@ inventory <- data.frame(
   type = "cpu", bmc_ip = c("10.0.0.1", "10.0.0.2", "10.0.0.3", "10.0.0.4"),
   bmc_user = "root", bmc_check = "", stringsAsFactors = FALSE)
 
-ksl_ensure_collection_dirs()
+cops_ensure_collection_dirs()
 for (i in seq_len(nrow(inventory))) {
   power <- c("on", "off", "bmc_unreachable", "unknown")[i]
   state <- if (power %in% c("on", "off")) "collected" else "failed"
-  ksl_write_json_atomic(list(hostname = inventory$hostname[i], power = power,
-                             state = state, collected_at = ksl_timestamp()),
-                        file.path(KSL_IPMI_DIR, paste0(inventory$hostname[i], ".json")))
+  cops_write_json_atomic(list(hostname = inventory$hostname[i], power = power,
+                             state = state, collected_at = cops_timestamp()),
+                        file.path(COPS_IPMI_DIR, paste0(inventory$hostname[i], ".json")))
 }
 
 commands <- character(0)
@@ -132,7 +132,7 @@ exec_local_bash <- function(script, timeout = NULL, env = NULL) {
   commands <<- c(commands, script)
   stop("Local command was attempted for a node outside the SSH-eligible set: ", script)
 }
-ksl_validate_powered_on_ssh <- function(servers, workers = 20L) {
+cops_validate_powered_on_ssh <- function(servers, workers = 20L) {
   commands <<- c(commands, "validate")
   # node_on: powered on but key rejected.  node_bmc: BMC unreachable yet the
   # OS is up and SSH succeeds — a broken BMC must not hide a running node.
@@ -147,8 +147,8 @@ ksl_validate_powered_on_ssh <- function(servers, workers = 20L) {
                                     detail = "sys_vendor=Dell Inc.\nkernel=5.14.0-570.el9.x86_64")))
 }
 
-ksl_collect_ssh(inventory)
-records <- lapply(inventory$hostname, ksl_read_ssh)
+cops_collect_ssh(inventory)
+records <- lapply(inventory$hostname, cops_read_ssh)
 names(records) <- inventory$hostname
 expect_equal(records$node_on$ssh_status, "authentication_failed", "powered-on SSH failure")
 expect_equal(records$node_on$power, "on", "SSH failure must not overwrite power")
@@ -160,9 +160,9 @@ expect_equal(records$node_unknown$ssh_status, "not_attempted_power_unknown", "un
 expect_equal(commands, "validate", "validation runs once for the eligible set")
 
 # Verify merge preserves independent source states and emits the frontend shape.
-write.csv(inventory, Sys.getenv("KSL_RACKS"), row.names = FALSE, quote = FALSE)
-ksl_merge_collection()
-merged <- jsonlite::fromJSON(file.path(KSL_MERGED_DIR, "all.json"), simplifyVector = FALSE)
+write.csv(inventory, Sys.getenv("COPS_RACKS"), row.names = FALSE, quote = FALSE)
+cops_merge_collection()
+merged <- jsonlite::fromJSON(file.path(COPS_MERGED_DIR, "all.json"), simplifyVector = FALSE)
 expect_equal(merged$nodes$node_off$bmc$power_state, "off", "merged power-off state")
 expect_equal(merged$nodes$node_off$ssh$status, "not_attempted_powered_off", "merged powered-off SSH state")
 expect_equal(merged$nodes$node_bmc$bmc$power_state, "bmc_unreachable", "merged BMC failure")
@@ -189,23 +189,23 @@ probe_out <- paste(
   "__KSL_DETAIL__", "sys_vendor=Dell Inc.", "product_name=PowerEdge R640",
   "SERVICES", "NETWORK", "lo   UNKNOWN   127.0.0.1/8",
   sep = "\n")
-parts <- ksl_parse_probe_sections(probe_out)
+parts <- cops_parse_probe_sections(probe_out)
 expect_equal(trimws(parts$host), "compt900", "probe host section")
-expect_equal(ksl_parse_os_release(parts$os)$name, "rhel", "probe OS id")
-expect_equal(ksl_parse_os_release(parts$os)$version, "8.10", "probe OS version")
-expect_equal(ksl_parse_ssh_hardware(parts$hw)$cpu_cores, 40L, "probe CPU cores")
-expect_equal(length(ksl_parse_filesystems(parts$fs)), 1L, "probe filesystem rows")
-expect_equal(ksl_parse_nvidia_smi(parts$gpu)$present, FALSE, "probe reports no GPU on CPU node")
+expect_equal(cops_parse_os_release(parts$os)$name, "rhel", "probe OS id")
+expect_equal(cops_parse_os_release(parts$os)$version, "8.10", "probe OS version")
+expect_equal(cops_parse_ssh_hardware(parts$hw)$cpu_cores, 40L, "probe CPU cores")
+expect_equal(length(cops_parse_filesystems(parts$fs)), 1L, "probe filesystem rows")
+expect_equal(cops_parse_nvidia_smi(parts$gpu)$present, FALSE, "probe reports no GPU on CPU node")
 expect_equal(grepl("PowerEdge R640", parts$detail), TRUE, "probe detail section")
 
 # A banner-only response must not be mistaken for telemetry.
-empty <- ksl_parse_probe_sections("Warning! banner only, no markers")
+empty <- cops_parse_probe_sections("Warning! banner only, no markers")
 expect_equal(empty$host, "", "probe without markers yields no host")
-expect_equal(ksl_parse_os_release(empty$os)$name, "unknown", "probe without markers yields unknown OS")
+expect_equal(cops_parse_os_release(empty$os)$name, "unknown", "probe without markers yields unknown OS")
 
 # Kernel version is collected via the DETAIL section (uname -r) and must
 # surface as hardware$kernel for the UI.
-detail_hw <- ksl_parse_node_detail("sys_vendor=Dell Inc.\nproduct_name=PowerEdge R640\nkernel=4.18.0-553.el8_10.x86_64")
+detail_hw <- cops_parse_node_detail("sys_vendor=Dell Inc.\nproduct_name=PowerEdge R640\nkernel=4.18.0-553.el8_10.x86_64")
 expect_equal(detail_hw$kernel, "4.18.0-553.el8_10.x86_64", "kernel parsed from detail section")
 expect_equal(detail_hw$manufacturer, "Dell Inc.", "manufacturer parsed from detail section")
 
@@ -213,7 +213,7 @@ expect_equal(detail_hw$manufacturer, "Dell Inc.", "manufacturer parsed from deta
 # Remote stdout, remote stderr, and pdsh's own transport errors are all
 # prefixed differently; every form must group under the right target so one
 # node's failure text never contaminates another node's telemetry.
-grouped <- ksl_group_pdsh_lines(paste(
+grouped <- cops_group_pdsh_lines(paste(
   "node1: __KSL_HOST__",
   "node1: node1",
   "node2: Permission denied (publickey).",
@@ -224,12 +224,12 @@ expect_equal(grouped$node1, c("__KSL_HOST__", "node1"), "pdsh stdout grouped per
 expect_equal(grouped$node2, c("Permission denied (publickey).", "ssh exited with exit code 255"),
              "pdsh error lines grouped under the failing target")
 expect_equal(grouped$node3, "connect: No route to host", "pdsh transport error grouped")
-expect_equal(ksl_classify_ssh_error(255L, paste(grouped$node2, collapse = "\n")),
+expect_equal(cops_classify_ssh_error(255L, paste(grouped$node2, collapse = "\n")),
              "authentication_failed", "grouped error text classifies correctly")
 
 # One bad host among many: only the failed host lacks the marker; the batch
 # result still contains the good host's full telemetry.
-mixed <- ksl_group_pdsh_lines("good1: __KSL_HOST__\ngood1: compt900\nbad1: Connection timed out")
+mixed <- cops_group_pdsh_lines("good1: __KSL_HOST__\ngood1: compt900\nbad1: Connection timed out")
 expect(grepl("__KSL_HOST__", paste(mixed$good1, collapse = "\n"), fixed = TRUE),
        "good host keeps markers when another host fails")
 expect(!grepl("__KSL_HOST__", paste(mixed$bad1, collapse = "\n"), fixed = TRUE),
@@ -243,54 +243,54 @@ suppressMessages({
   source(file.path(repo, "R", "color_scheme.R"))
   source(file.path(repo, "R", "rack_ui.R"))
 })
-expect_equal(ksl_slurm_lookup("MIXED+DRAIN"), "DRAIN", "MIXED+DRAIN shows DRAIN")
-expect_equal(ksl_slurm_lookup("DOWN+DRAIN"), "DOWN", "DOWN wins over DRAIN")
-expect_equal(ksl_slurm_lookup("IDLE+DRAINED"), "DRAINED", "IDLE+DRAINED shows DRAINED")
-expect_equal(ksl_slurm_lookup("MIXED+RESERVED"), "RESERVED", "MIXED+RESERVED shows RESERVED")
-expect_equal(ksl_slurm_lookup("MIXED"), "MIXED", "MIXED passes through")
-expect_equal(ksl_slurm_lookup("MIXED+PLANNED"), "PLANNED", "MIXED+PLANNED shows PLANNED")
-expect_equal(ksl_slurm_lookup("MIXED-"), "PLANNED", "MIXED- planned state is PLANNED")
-expect_equal(ksl_slurm_abbreviate("MIXED"), "MXD", "MIXED abbreviates to MXD")
-expect_equal(ksl_slurm_abbreviate("PLANNED"), "PLN", "PLANNED abbreviates to PLN")
-expect_equal(ksl_slurm_lookup("ALLOCATED"), "ALLOCATED", "simple state passes through")
-expect_equal(ksl_slurm_lookup(""), "UNKNOWN", "empty state maps to UNKNOWN")
-expect_equal(ksl_slurm_lookup("FAILING"), "FAILING", "FAILING is distinct from FAIL")
-expect(nzchar(ksl_slurm_color("DOWN+DRAIN")), "effective state colour resolves")
+expect_equal(cops_slurm_lookup("MIXED+DRAIN"), "DRAIN", "MIXED+DRAIN shows DRAIN")
+expect_equal(cops_slurm_lookup("DOWN+DRAIN"), "DOWN", "DOWN wins over DRAIN")
+expect_equal(cops_slurm_lookup("IDLE+DRAINED"), "DRAINED", "IDLE+DRAINED shows DRAINED")
+expect_equal(cops_slurm_lookup("MIXED+RESERVED"), "RESERVED", "MIXED+RESERVED shows RESERVED")
+expect_equal(cops_slurm_lookup("MIXED"), "MIXED", "MIXED passes through")
+expect_equal(cops_slurm_lookup("MIXED+PLANNED"), "PLANNED", "MIXED+PLANNED shows PLANNED")
+expect_equal(cops_slurm_lookup("MIXED-"), "PLANNED", "MIXED- planned state is PLANNED")
+expect_equal(cops_slurm_abbreviate("MIXED"), "MXD", "MIXED abbreviates to MXD")
+expect_equal(cops_slurm_abbreviate("PLANNED"), "PLN", "PLANNED abbreviates to PLN")
+expect_equal(cops_slurm_lookup("ALLOCATED"), "ALLOCATED", "simple state passes through")
+expect_equal(cops_slurm_lookup(""), "UNKNOWN", "empty state maps to UNKNOWN")
+expect_equal(cops_slurm_lookup("FAILING"), "FAILING", "FAILING is distinct from FAIL")
+expect(nzchar(cops_slurm_color("DOWN+DRAIN")), "effective state colour resolves")
 
 # --- Collector fan-out tuning ----------------------------------------------
 # IPMI and SSH must be independently tunable, and unset/invalid values must
 # fall back to safe defaults rather than 1 or NA.
-expect_equal(ksl_worker_count("ipmi", list(ipmi = list(max_workers = 40))), 40L, "ipmi workers honoured")
-expect_equal(ksl_worker_count("ssh", list(ssh = list(max_workers = 64))), 64L, "ssh workers honoured")
-expect_equal(ksl_worker_count("ipmi", list()), 24L, "ipmi worker default")
-expect_equal(ksl_worker_count("ssh", list()), 32L, "ssh worker default")
-expect_equal(ksl_worker_count("ssh", list(ipmi = list(max_workers = 10))), 32L,
+expect_equal(cops_worker_count("ipmi", list(ipmi = list(max_workers = 40))), 40L, "ipmi workers honoured")
+expect_equal(cops_worker_count("ssh", list(ssh = list(max_workers = 64))), 64L, "ssh workers honoured")
+expect_equal(cops_worker_count("ipmi", list()), 24L, "ipmi worker default")
+expect_equal(cops_worker_count("ssh", list()), 32L, "ssh worker default")
+expect_equal(cops_worker_count("ssh", list(ipmi = list(max_workers = 10))), 32L,
              "legacy low ipmi setting must not throttle SSH")
-expect_equal(ksl_worker_count("ssh", list(ipmi = list(max_workers = 64))), 64L,
+expect_equal(cops_worker_count("ssh", list(ipmi = list(max_workers = 64))), 64L,
              "raised ipmi setting is inherited by SSH")
-expect_equal(ksl_worker_count("ipmi", list(ipmi = list(max_workers = "bogus"))), 24L,
+expect_equal(cops_worker_count("ipmi", list(ipmi = list(max_workers = "bogus"))), 24L,
              "invalid worker value falls back to default")
-expect_equal(ksl_worker_count("ipmi", list(ipmi = list(max_workers = 9999))), 128L,
+expect_equal(cops_worker_count("ipmi", list(ipmi = list(max_workers = 9999))), 128L,
              "worker count is capped")
 
 # --- Progress throttling ---------------------------------------------------
 # Per-node loops must not perform one atomic file write per node, but a forced
 # write (loop end) must always land.
-ksl_write_source_progress("throttletest", "running", current = 1, total = 10, force = TRUE)
-wrote_second <- ksl_write_source_progress("throttletest", "running", current = 2, total = 10)
+cops_write_source_progress("throttletest", "running", current = 1, total = 10, force = TRUE)
+wrote_second <- cops_write_source_progress("throttletest", "running", current = 2, total = 10)
 expect_equal(wrote_second, FALSE, "rapid progress updates are throttled")
-wrote_forced <- ksl_write_source_progress("throttletest", "done", current = 10, total = 10, force = TRUE)
+wrote_forced <- cops_write_source_progress("throttletest", "done", current = 10, total = 10, force = TRUE)
 expect_equal(wrote_forced, TRUE, "forced progress update always writes")
-expect_equal(ksl_read_source_states()$throttletest$state, "done", "final progress state persisted")
+expect_equal(cops_read_source_states()$throttletest$state, "done", "final progress state persisted")
 
 # --- Network address / route parsing -----------------------------------------
 ip_txt <- '[{"ifname":"eno1","address":"00:11:22:33:44:55","operstate":"UP","flags":["UP"],"mtu":1500,"addr_info":[{"family":"inet","local":"10.0.0.10","prefixlen":24}]},{"ifname":"ens2f0np0","address":"00:11:22:33:44:66","operstate":"UP","flags":["UP"],"mtu":9000,"addr_info":[{"family":"inet","local":"10.0.0.5","prefixlen":24}]}]'
 rt_txt <- '[{"dst":"default","gateway":"10.0.0.1","dev":"eno1","metric":100},{"dst":"10.0.0.0/24","dev":"ens2f0np0","prefsrc":"10.0.0.5"}]'
-ip <- ksl_parse_net_ip(ip_txt)
+ip <- cops_parse_net_ip(ip_txt)
 expect_equal(length(ip), 2L, "ip -j addr parsed two interfaces")
 expect_equal(ip$eno1$ipv4[1], "10.0.0.10/24", "eno1 IPv4 with prefix")
 expect_equal(ip$ens2f0np0$mtu, 9000, "ens2f0np0 MTU parsed")
-rt <- ksl_parse_net_route(rt_txt)
+rt <- cops_parse_net_route(rt_txt)
 expect_equal(rt$default_dev, "eno1", "default route device")
 expect_equal(rt$default_gateway, "10.0.0.1", "default gateway")
 expect_equal(rt$routes$ens2f0np0[[1]]$dst, "10.0.0.0/24", "per-device subnet route")
@@ -309,7 +309,7 @@ probe <- paste(
   "___NET_ROUTE___", rt_txt,
   "___NET_ETHTOOL___", ethtool_txt,
   "__KSL_DETAIL__", sep = "\n")
-inv <- ksl_parse_ssh_inventory(probe)
+inv <- cops_parse_ssh_inventory(probe)
 expect_equal(length(inv$nics), 2L, "probe yields two nics")
 expect_equal(inv$nics[[1]]$name, "eno1", "first nic name")
 expect_equal(inv$nics[[1]]$ipv4, "10.0.0.10/24", "first nic IPv4")
@@ -322,32 +322,32 @@ expect_equal(inv$nics[[2]]$duplex, "Full", "ethtool duplex parsed")
 
 # --- Color scheme registry / persistence -------------------------------------
 test_cfg_file <- file.path(tmp, "color-scheme.json")
-KSL_CONFIG$clusters_file <- test_cfg_file
-base <- ksl_load_clusters()
-scheme <- ksl_default_color_scheme()
+COPS_CONFIG$clusters_file <- test_cfg_file
+base <- cops_load_clusters()
+scheme <- cops_default_color_scheme()
 scheme$slurm$theme <- "dark3"
-scheme$slurm$colors <- as.list(ksl_categorical_palette("slurm", "dark3", scheme$slurm$colors))
+scheme$slurm$colors <- as.list(cops_categorical_palette("slurm", "dark3", scheme$slurm$colors))
 scheme$metrics$cpu$theme <- "plasma"
-base <- ksl_save_color_scheme(base, scheme)
-ksl_save_clusters(base)
-reloaded <- ksl_load_clusters()
+base <- cops_save_color_scheme(base, scheme)
+cops_save_clusters(base)
+reloaded <- cops_load_clusters()
 expect_equal(reloaded$color_scheme$metrics$cpu$theme, "plasma", "metric theme persisted")
 expect_equal(reloaded$color_scheme$slurm$theme, "dark3", "categorical theme persisted")
 
 # Default slurm colour lookup still resolves compound states.
-expect_equal(ksl_slurm_color("MIXED+DRAIN"), KSL_SLURM_COLOURS[["DRAIN"]],
+expect_equal(cops_slurm_color("MIXED+DRAIN"), COPS_SLURM_COLOURS[["DRAIN"]],
              "compound Slurm state uses effective state colour")
 
 # Continuous metric palette returns a valid hex for each mode.
-for (m in KSL_METRIC_MODES) {
-  expect_equal(grepl("^#[0-9A-F]{6}$", ksl_metric_color(m, 0.5)), TRUE,
+for (m in COPS_METRIC_MODES) {
+  expect_equal(grepl("^#[0-9A-F]{6}$", cops_metric_color(m, 0.5)), TRUE,
                paste("metric color for", m, "is a hex"))
 }
 
 # Power-state colours remain readable hex values across themes.
 for (theme in c("batlow", "viridis", "plasma", "lajolla", "sequential_blue")) {
-  KSL_CLUSTERS_CFG$color_scheme$metrics$power$theme <- theme
-  expect_equal(grepl("^#[0-9A-F]{6}$", ksl_power_state_color("on")), TRUE,
+  COPS_CLUSTERS_CFG$color_scheme$metrics$power$theme <- theme
+  expect_equal(grepl("^#[0-9A-F]{6}$", cops_power_state_color("on")), TRUE,
                paste("power on colour for", theme, "is a hex"))
 }
 

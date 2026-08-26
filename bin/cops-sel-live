@@ -1,11 +1,11 @@
 #!/bin/bash
 #
-# ksl-sel-live — collect SEL from all nodes live via local pdsh on the management node
+# cops-sel-live — collect SEL from all nodes live via local pdsh on the management node
 # and update the snapshot in-place.  Only runs ipmitool sel elist (one pdsh
 # command per cluster's node list), parses the results, and patches the SEL
 # fields in the existing snapshot — no full power/SDR/FRU/OS/GPU collection.
 #
-# Usage: ksl-sel-live [--clear]
+# Usage: cops-sel-live [--clear]
 #   --clear  Clear SEL on all nodes first, then re-collect.
 #
 # Architecture: COPS_MGMT -> pdsh -> compute nodes -> ipmitool sel elist
@@ -15,18 +15,18 @@
 
 set -euo pipefail
 
-COLLECTION_DIR="${COPS_COLLECTION_DIR:-${KSL_COLLECTION_DIR:-/etc/ksl-hpc-ops/collection}}"
-SNAPSHOT="${COPS_COLLECTION_FILE:-${KSL_COLLECTION_FILE:-${COLLECTION_DIR}/merged/all.json}}"
-CLUSTERS_JSON="${COPS_CLUSTERS_CONFIG:-${KSL_CLUSTERS_CONFIG:-/etc/ksl-hpc/clusters/clusters.json}}"
-APP_DIR="${COPS_APP_DIR:-/opt/ksl-hpc-ops}"
-SEL_ARCHIVE_DIR="${COPS_SEL_ARCHIVE_DIR:-${KSL_SEL_ARCHIVE_DIR:-/var/lib/cops/sel-archive}}"
+COLLECTION_DIR="${COPS_COLLECTION_DIR:-${COPS_COLLECTION_DIR:-/etc/cops-hpc-ops/collection}}"
+SNAPSHOT="${COPS_COLLECTION_FILE:-${COPS_COLLECTION_FILE:-${COLLECTION_DIR}/merged/all.json}}"
+CLUSTERS_JSON="${COPS_CLUSTERS_CONFIG:-${COPS_CLUSTERS_CONFIG:-/etc/cops-hpc/clusters/clusters.json}}"
+APP_DIR="${COPS_APP_DIR:-/opt/COPS}"
+SEL_ARCHIVE_DIR="${COPS_SEL_ARCHIVE_DIR:-${COPS_SEL_ARCHIVE_DIR:-/var/lib/cops/sel-archive}}"
 
 CLEAR=""
 if [ "${1:-}" = "--clear" ]; then
   CLEAR="1"
 fi
 
-echo "[ksl-sel-live] Starting live SEL collection${CLEAR:+ with clear}..."
+echo "[cops-sel-live] Starting live SEL collection${CLEAR:+ with clear}..."
 
 # Read cluster head nodes from config
 HEADS=$(python3 -c "
@@ -37,14 +37,14 @@ for cl in c.get('clusters', []):
         print(cl['name'], cl['head_node'])
 ")
 
-SEL_TMP="/tmp/ksl_sel_live_$$"
+SEL_TMP="/tmp/cops_sel_live_$$"
 mkdir -p "$SEL_TMP"
 
 # Archive SEL before any clear so events are preserved.
 if [ -n "$CLEAR" ]; then
-  echo "[ksl-sel-live] Archiving SEL before clear..."
+  echo "[cops-sel-live] Archiving SEL before clear..."
   "${APP_DIR}/bin/cops-sel-archive" --snapshot "$SNAPSHOT" --dest "$SEL_ARCHIVE_DIR" || {
-    echo "[ksl-sel-live] SEL archive failed, aborting clear" >&2
+    echo "[cops-sel-live] SEL archive failed, aborting clear" >&2
     exit 1
   }
 fi
@@ -56,25 +56,25 @@ PIDS=""
 while read -r cluster head; do
   [ -z "$head" ] && continue
   (
-    echo "[ksl-sel-live] $cluster: getting node list from $head..."
+    echo "[cops-sel-live] $cluster: getting node list from $head..."
     NODES=$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$head" \
       "sinfo -h -o '%n' 2>/dev/null" 2>/dev/null | tr '\n' ',' | sed 's/,$//')
     if [ -z "$NODES" ]; then
-      echo "[ksl-sel-live] $cluster: no nodes found, skipping"
+      echo "[cops-sel-live] $cluster: no nodes found, skipping"
       exit 0
     fi
-    echo "[ksl-sel-live] $cluster: $(echo "$NODES" | tr ',' '\n' | wc -l) nodes"
+    echo "[cops-sel-live] $cluster: $(echo "$NODES" | tr ',' '\n' | wc -l) nodes"
 
     if [ -n "$CLEAR" ]; then
-      echo "[ksl-sel-live] $cluster: clearing SEL on all nodes..."
+      echo "[cops-sel-live] $cluster: clearing SEL on all nodes..."
       pdsh -b -w "$NODES" -f 32 -t 10 -u 30 'ipmitool sel clear 2>/dev/null' 2>/dev/null || true
       sleep 1
     fi
 
-    echo "[ksl-sel-live] $cluster: collecting SEL via local pdsh..."
+    echo "[cops-sel-live] $cluster: collecting SEL via local pdsh..."
     pdsh -b -w "$NODES" -f 32 -t 10 -u 30 'ipmitool sel elist 2>/dev/null' 2>/dev/null > \
       "$SEL_TMP/${cluster}.txt"
-    echo "[ksl-sel-live] $cluster: $(wc -l < "$SEL_TMP/${cluster}.txt") lines"
+    echo "[cops-sel-live] $cluster: $(wc -l < "$SEL_TMP/${cluster}.txt") lines"
   ) &
   PIDS="$PIDS $!"
 done <<< "$HEADS"
@@ -85,7 +85,7 @@ for pid in $PIDS; do
 done
 
 # Patch the snapshot's SEL fields with the freshly collected data
-echo "[ksl-sel-live] Patching snapshot with live SEL data..."
+echo "[cops-sel-live] Patching snapshot with live SEL data..."
 python3 - "$SEL_TMP" "$SNAPSHOT" <<'PYEOF'
 import json, os, re, sys, datetime
 
@@ -200,10 +200,10 @@ for node_name, events in parsed.items():
 with open(snapshot_path, 'w') as f:
     json.dump(snapshot, f, indent=2)
 
-print(f"[ksl-sel-live] Patched {patched} nodes with live SEL data ({sum(len(e) for e in parsed.values())} total events)")
+print(f"[cops-sel-live] Patched {patched} nodes with live SEL data ({sum(len(e) for e in parsed.values())} total events)")
 PYEOF
 
 # Cleanup
 rm -rf "$SEL_TMP"
 
-echo "[ksl-sel-live] Done. Snapshot updated with live SEL data."
+echo "[cops-sel-live] Done. Snapshot updated with live SEL data."

@@ -8,14 +8,14 @@
 library(processx)
 
 #' Check if a command exists on PATH and is executable.
-ksl_command_exists <- function(cmd) {
+cops_command_exists <- function(cmd) {
   if (grepl("/", cmd, fixed = TRUE)) return(file.exists(cmd) && file.access(cmd, 1) == 0)
   res <- processx::run("command", c("-v", cmd), error_on_status = FALSE, timeout = 5)
   res$status == 0 && nzchar(res$stdout)
 }
 
 #' Discover the available mail transport.
-ksl_discover_mail <- function() {
+cops_discover_mail <- function() {
   smtp_host <- Sys.getenv("COPS_SMTP_HOST", "")
   smtp_configured <- nzchar(smtp_host)
 
@@ -35,15 +35,15 @@ ksl_discover_mail <- function() {
     read_only = TRUE
   )
 
-  if (ksl_command_exists("/usr/sbin/sendmail")) {
+  if (cops_command_exists("/usr/sbin/sendmail")) {
     result$sendmail_path <- "/usr/sbin/sendmail"
-  } else if (ksl_command_exists("sendmail")) {
+  } else if (cops_command_exists("sendmail")) {
     res <- processx::run("command", c("-v", "sendmail"), error_on_status = FALSE, timeout = 5)
     if (res$status == 0) result$sendmail_path <- trimws(res$stdout)
   }
 
   for (cmd in c("mail", "mailx", "s-nail", "msmtp")) {
-    exists <- ksl_command_exists(cmd)
+    exists <- cops_command_exists(cmd)
     if (exists) {
       res <- processx::run("command", c("-v", cmd), error_on_status = FALSE, timeout = 5)
       path <- if (res$status == 0) trimws(res$stdout) else cmd
@@ -92,7 +92,7 @@ ksl_discover_mail <- function() {
 }
 
 #' Check whether COPS can send email with the current infrastructure.
-ksl_mail_available <- function() {
-  d <- ksl_discover_mail()
+cops_mail_available <- function() {
+  d <- cops_discover_mail()
   isTRUE(d$ready)
 }

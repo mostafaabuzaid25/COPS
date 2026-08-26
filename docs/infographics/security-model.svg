@@ -108,7 +108,7 @@
   <text x="70" y="475" fill="#c9d1d9" font-size="9">▸ <COPS_AUDIT_LOG></text>
   <text x="70" y="490" fill="#c9d1d9" font-size="9">▸ Records: power on/off/reset · drain/resume · SEL clear · SSH/SOL connect/disconnect</text>
   <text x="70" y="500" fill="#8b949e" font-size="8">Never logs passwords or secrets · Records actor, target, result, session ID</text>
-  <text x="450" y="475" fill="#c9d1d9" font-size="9">▸ ksl_guard() on EVERY mutation handler</text>
+  <text x="450" y="475" fill="#c9d1d9" font-size="9">▸ cops_guard() on EVERY mutation handler</text>
   <text x="450" y="490" fill="#c9d1d9" font-size="9">▸ UI visibility is NOT authorization</text>
   <text x="450" y="500" fill="#ed6b6b" font-size="8" font-weight="600">Server-side enforcement is mandatory</text>
 </svg>

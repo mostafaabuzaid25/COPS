@@ -11,7 +11,7 @@ Slurm's `Gres` advertises GPUs.
 
 ## Collection
 
-The SSH probe (`KSL_SSH_PROBE`) includes:
+The SSH probe (`COPS_SSH_PROBE`) includes:
 
 ```bash
 nvidia-smi --query-gpu=index,name,uuid,pci.bus_id,driver_version,\
@@ -20,7 +20,7 @@ power.draw,power.limit,fan.speed,clocks.current.graphics,clocks.current.memory,\
 pstate --format=csv,noheader,nounits
 ```
 
-Output is parsed by `ksl_parse_nvidia_smi()` into a structured GPU record.
+Output is parsed by `cops_parse_nvidia_smi()` into a structured GPU record.
 
 ## Per-GPU metrics
 

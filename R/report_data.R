@@ -8,110 +8,110 @@
 library(jsonlite)
 library(data.table)
 
-if (!exists("ksl_safe_or", mode = "function")) {
+if (!exists("cops_safe_or", mode = "function")) {
   .utils_path <- "R/utils.R"
   if (!file.exists(.utils_path)) {
-    .app_dir <- Sys.getenv("COPS_APP_DIR", "/opt/ksl-hpc-ops")
+    .app_dir <- Sys.getenv("COPS_APP_DIR", "/opt/COPS")
     .utils_path <- file.path(.app_dir, "R", "utils.R")
   }
   source(.utils_path)
 }
 
 # Safe extraction helpers (delegate to shared utils.R) ------------------------
-ksl_rd_or <- function(x, default = NA) ksl_safe_or(x, default)
-ksl_rd_num <- function(x, default = NA_real_) ksl_safe_num(x, default)
+cops_rd_or <- function(x, default = NA) cops_safe_or(x, default)
+cops_rd_num <- function(x, default = NA_real_) cops_safe_num(x, default)
 
-ksl_rd_mode_value <- function(node, mode) {
+cops_rd_mode_value <- function(node, mode) {
   m <- node$modes[[mode]]
   if (is.null(m)) return(list(value = NA, status = "not_collected", label = "Unknown"))
   list(
-    value = ksl_rd_or(m$value, NA),
-    status = ksl_rd_or(m$status, "not_collected"),
-    label = ksl_rd_or(m$label, "Unknown")
+    value = cops_rd_or(m$value, NA),
+    status = cops_rd_or(m$status, "not_collected"),
+    label = cops_rd_or(m$label, "Unknown")
   )
 }
 
-ksl_rd_sensor_num <- function(sensor) {
+cops_rd_sensor_num <- function(sensor) {
   if (is.null(sensor) || is.null(sensor$value) || length(sensor$value) == 0L) return(NA_real_)
   v <- suppressWarnings(as.numeric(sensor$value[1L]))
   if (is.na(v) || !is.finite(v)) NA_real_ else v
 }
 
-ksl_rd_sensor_status <- function(sensor) {
+cops_rd_sensor_status <- function(sensor) {
   if (is.null(sensor) || is.null(sensor$status)) return("not_collected")
   as.character(sensor$status[1L])
 }
 
 # max/mean that return NA when no non-missing values
-ksl_safe_max <- function(x) {
+cops_safe_max <- function(x) {
   x <- x[!is.na(x) & is.finite(x)]
   if (length(x) == 0L) NA_real_ else max(x)
 }
 
-ksl_safe_mean <- function(x) {
+cops_safe_mean <- function(x) {
   x <- x[!is.na(x) & is.finite(x)]
   if (length(x) == 0L) NA_real_ else mean(x)
 }
 
 # Flatten one node -----------------------------------------------------------
-ksl_flatten_node <- function(nm, node) {
+cops_flatten_node <- function(nm, node) {
   # Power
-  power <- tolower(ksl_rd_or(node$power, "unknown"))
+  power <- tolower(cops_rd_or(node$power, "unknown"))
   if (power == "unknown" && !is.null(node$bmc) && !is.null(node$bmc$power_state)) {
-    power <- tolower(ksl_rd_or(node$bmc$power_state, "unknown"))
+    power <- tolower(cops_rd_or(node$bmc$power_state, "unknown"))
   }
 
   # SSH / BMC reachability
-  ssh_status <- tolower(ksl_rd_or(node$ssh_status, "unknown"))
+  ssh_status <- tolower(cops_rd_or(node$ssh_status, "unknown"))
   ssh_reachable <- identical(ssh_status, "reachable") || identical(ssh_status, "ok")
 
-  bmc_status <- if (is.null(node$bmc)) "missing" else tolower(ksl_rd_or(node$bmc$status, "missing"))
+  bmc_status <- if (is.null(node$bmc)) "missing" else tolower(cops_rd_or(node$bmc$status, "missing"))
   bmc_reachable <- !bmc_status %in% c("missing", "unreachable")
 
   # Modes
-  pwr_mode <- ksl_rd_mode_value(node, "power_state")
-  hlt_mode <- ksl_rd_mode_value(node, "health")
-  tmp_mode <- ksl_rd_mode_value(node, "temperature")
-  pwr_mode_num <- ksl_rd_mode_value(node, "power")
-  cpu_mode <- ksl_rd_mode_value(node, "cpu")
-  gpu_mode <- ksl_rd_mode_value(node, "gpu")
+  pwr_mode <- cops_rd_mode_value(node, "power_state")
+  hlt_mode <- cops_rd_mode_value(node, "health")
+  tmp_mode <- cops_rd_mode_value(node, "temperature")
+  pwr_mode_num <- cops_rd_mode_value(node, "power")
+  cpu_mode <- cops_rd_mode_value(node, "cpu")
+  gpu_mode <- cops_rd_mode_value(node, "gpu")
 
   # SSH inventory
   inv <- if (is.null(node$inventory)) list() else node$inventory
-  manufacturer <- ksl_rd_or(inv$manufacturer, NA)
-  model        <- ksl_rd_or(inv$model, NA)
-  serial       <- ksl_rd_or(inv$serial_number, NA)
-  cpu_model    <- ksl_rd_or(inv$cpu$model, NA)
-  cpu_cores    <- ksl_rd_num(inv$cpu$total_cores, NA)
-  memory_total_mb <- ksl_rd_num(inv$memory$total_mb, NA)
-  dimm_count   <- ksl_rd_num(inv$memory$dimm_count, NA)
-  gpu_count    <- ksl_rd_num(inv$gpu$count, NA)
+  manufacturer <- cops_rd_or(inv$manufacturer, NA)
+  model        <- cops_rd_or(inv$model, NA)
+  serial       <- cops_rd_or(inv$serial_number, NA)
+  cpu_model    <- cops_rd_or(inv$cpu$model, NA)
+  cpu_cores    <- cops_rd_num(inv$cpu$total_cores, NA)
+  memory_total_mb <- cops_rd_num(inv$memory$total_mb, NA)
+  dimm_count   <- cops_rd_num(inv$memory$dimm_count, NA)
+  gpu_count    <- cops_rd_num(inv$gpu$count, NA)
   gpu_models   <- if (is.null(inv$gpu$models) || length(inv$gpu$models) == 0L) NA_character_ else paste(unlist(inv$gpu$models), collapse = ", ")
 
   # BMC sensors
-  pwr_w <- ksl_rd_sensor_num(if (is.null(node$bmc)) NULL else node$bmc$power_w)
-  in_tmp <- ksl_rd_sensor_num(if (is.null(node$bmc)) NULL else node$bmc$inlet_temp_c)
-  cpu_tmp <- ksl_rd_sensor_num(if (is.null(node$bmc)) NULL else node$bmc$cpu_temp_max_c)
+  pwr_w <- cops_rd_sensor_num(if (is.null(node$bmc)) NULL else node$bmc$power_w)
+  in_tmp <- cops_rd_sensor_num(if (is.null(node$bmc)) NULL else node$bmc$inlet_temp_c)
+  cpu_tmp <- cops_rd_sensor_num(if (is.null(node$bmc)) NULL else node$bmc$cpu_temp_max_c)
 
   # OS telemetry
   os <- if (is.null(node$os)) list() else node$os
-  cpu_pct <- if (is.null(os$cpu_pct$value)) NA_real_ else ksl_rd_num(os$cpu_pct$value)
-  mem_pct <- if (is.null(os$memory_pct$value)) NA_real_ else ksl_rd_num(os$memory_pct$value)
+  cpu_pct <- if (is.null(os$cpu_pct$value)) NA_real_ else cops_rd_num(os$cpu_pct$value)
+  mem_pct <- if (is.null(os$memory_pct$value)) NA_real_ else cops_rd_num(os$memory_pct$value)
 
   # Slurm
-  slurm_state <- if (is.null(node$slurm)) "UNKNOWN" else ksl_rd_or(node$slurm$state, "UNKNOWN")
+  slurm_state <- if (is.null(node$slurm)) "UNKNOWN" else cops_rd_or(node$slurm$state, "UNKNOWN")
 
-  # Recommendations and SEL (later added by ksl_report_prepare)
+  # Recommendations and SEL (later added by cops_report_prepare)
   list(
     hostname = nm,
-    node = ksl_rd_or(node$node, nm),
-    rack = ksl_rd_or(node$rack, NA),
-    ru = ksl_rd_or(node$ru, NA),
-    height = ksl_rd_or(node$height, NA),
-    type = ksl_rd_or(node$type, "unknown"),
-    cluster = if (nzchar(ksl_rd_or(node$cluster, ""))) ksl_rd_or(node$cluster, NA) else NA,
-    high_bw = ksl_rd_or(node$high_bw, NA),
-    low_bw = ksl_rd_or(node$low_bw, NA),
+    node = cops_rd_or(node$node, nm),
+    rack = cops_rd_or(node$rack, NA),
+    ru = cops_rd_or(node$ru, NA),
+    height = cops_rd_or(node$height, NA),
+    type = cops_rd_or(node$type, "unknown"),
+    cluster = if (nzchar(cops_rd_or(node$cluster, ""))) cops_rd_or(node$cluster, NA) else NA,
+    high_bw = cops_rd_or(node$high_bw, NA),
+    low_bw = cops_rd_or(node$low_bw, NA),
     power_state = power,
     power_state_label = pwr_mode$label,
     health_state = hlt_mode$label,
@@ -120,8 +120,8 @@ ksl_flatten_node <- function(nm, node) {
     bmc_status = bmc_status,
     bmc_reachable = bmc_reachable,
     slurm_state = slurm_state,
-    bmc_ip = if (is.null(node$bmc)) "" else ksl_rd_or(node$bmc$bmc_ip, ""),
-    bmc_power_state = if (is.null(node$bmc)) "unknown" else ksl_rd_or(node$bmc$power_state, "unknown"),
+    bmc_ip = if (is.null(node$bmc)) "" else cops_rd_or(node$bmc$bmc_ip, ""),
+    bmc_power_state = if (is.null(node$bmc)) "unknown" else cops_rd_or(node$bmc$power_state, "unknown"),
     cpu_pct = cpu_pct,
     memory_pct = mem_pct,
     cpu_temp_c = cpu_tmp,
@@ -140,23 +140,23 @@ ksl_flatten_node <- function(nm, node) {
     dimm_count = dimm_count,
     gpu_count = gpu_count,
     gpu_models = gpu_models,
-    collection_status = ksl_rd_or(node$sources$ipmi$state, "missing"),
-    collected_at = ksl_rd_or(node$collected_at, NA)
+    collection_status = cops_rd_or(node$sources$ipmi$state, "missing"),
+    collected_at = cops_rd_or(node$collected_at, NA)
   )
 }
 
 # Main data preparation -------------------------------------------------------
-ksl_report_prepare <- function(data, version = "1.0.0", generated_at = NULL) {
+cops_report_prepare <- function(data, version = "1.0.0", generated_at = NULL) {
   nodes <- if (is.null(data$nodes)) list() else data$nodes
   meta <- if (is.null(data$meta)) list() else data$meta
 
   if (is.null(generated_at)) generated_at <- if (is.null(meta$generated_at)) format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC") else meta$generated_at
 
-  nodes_list <- lapply(names(nodes), function(nm) ksl_flatten_node(nm, nodes[[nm]]))
+  nodes_list <- lapply(names(nodes), function(nm) cops_flatten_node(nm, nodes[[nm]]))
   nodes_dt <- rbindlist(nodes_list, fill = TRUE, use.names = TRUE)
 
   # Recommendations
-  recs <- tryCatch(ksl_recommendations_build(data), error = function(e) list())
+  recs <- tryCatch(cops_recommendations_build(data), error = function(e) list())
   if (length(recs) > 0L) {
     recs_dt <- rbindlist(lapply(recs, as.list), fill = TRUE, use.names = TRUE)
     recs_dt$severity <- factor(toupper(recs_dt$severity), levels = c("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFORMATIONAL"))
@@ -195,8 +195,8 @@ ksl_report_prepare <- function(data, version = "1.0.0", generated_at = NULL) {
     rec_high = sum(rec_high, na.rm = TRUE),
     rec_medium = sum(rec_medium, na.rm = TRUE),
     rec_low = sum(rec_low, na.rm = TRUE),
-    avg_power = ksl_safe_mean(power_w),
-    max_cpu_temp = ksl_safe_max(cpu_temp_c),
+    avg_power = cops_safe_mean(power_w),
+    max_cpu_temp = cops_safe_max(cpu_temp_c),
     nodes = paste(hostname, collapse = ", ")
   ), by = rack]
   rack_dt[, `:=`(
@@ -259,15 +259,15 @@ ksl_report_prepare <- function(data, version = "1.0.0", generated_at = NULL) {
   coverage[, pct := round(100 * present / pmax(total, 1), 1)]
 
   # Lifecycle scoring and analytics
-  nodes_dt <- ksl_report_lifecycle(data, nodes_dt)
-  analytics <- ksl_report_analytics(list(nodes_dt = nodes_dt))
+  nodes_dt <- cops_report_lifecycle(data, nodes_dt)
+  analytics <- cops_report_analytics(list(nodes_dt = nodes_dt))
   if (!is.null(analytics)) nodes_dt <- analytics$nodes_dt
 
   list(
     version = version,
     generated_at = generated_at,
-    data_generated_at = ksl_rd_or(meta$generated_at, generated_at),
-    environment = ksl_rd_or(Sys.getenv("KSL_ENV", "production"), "production"),
+    data_generated_at = cops_rd_or(meta$generated_at, generated_at),
+    environment = cops_rd_or(Sys.getenv("COPS_ENV", "production"), "production"),
     node_count = nrow(nodes_dt),
     rack_count = nrow(rack_dt),
     cluster_count = nrow(cluster_dt),

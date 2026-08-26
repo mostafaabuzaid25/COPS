@@ -1,7 +1,7 @@
 # R/notification_rules.R — notification rule matcher and routing
 
-ksl_notify_rule_match <- function(ev) {
-  if (!ksl_notify_enabled()) return(NULL)
+cops_notify_rule_match <- function(ev) {
+  if (!cops_notify_enabled()) return(NULL)
 
   rule_name <- switch(ev$category,
     "AUTH"      = "security_alerts",
@@ -22,14 +22,14 @@ ksl_notify_rule_match <- function(ev) {
     "collection_alerts"
   )
 
-  rule <- ksl_notify_rule(rule_name)
+  rule <- cops_notify_rule(rule_name)
   if (!isTRUE(rule$enabled)) return(NULL)
 
   # Severity-based policy.
   immediate <- isTRUE(rule$immediate) || ev$severity %in% c("HIGH","CRITICAL")
 
   # Suppression check.
-  con <- ksl_notify_db()
+  con <- cops_notify_db()
   on.exit(DBI::dbDisconnect(con), add = TRUE)
   sup <- DBI::dbGetQuery(con,
     "SELECT * FROM suppression WHERE fingerprint = ? AND (until IS NULL OR until > ?)",
@@ -39,13 +39,13 @@ ksl_notify_rule_match <- function(ev) {
   list(
     rule = rule_name,
     immediate = immediate,
-    groups = ksl_notify_recipient_groups(ev, rule_name)
+    groups = cops_notify_recipient_groups(ev, rule_name)
   )
 }
 
-ksl_notify_recipient_groups <- function(ev, rule_name) {
+cops_notify_recipient_groups <- function(ev, rule_name) {
   # Start with groups enabled in config for this rule.
-  groups <- KSL_NOTIFICATION_CFG$groups
+  groups <- COPS_NOTIFICATION_CFG$groups
   enabled <- list()
 
   if (rule_name %in% c("security_alerts")) {
@@ -66,8 +66,8 @@ ksl_notify_recipient_groups <- function(ev, rule_name) {
   }
 
   # Development always tags and only sends to configured dev groups if any.
-  if (identical(Sys.getenv("KSL_ENV"), "development")) {
-    if (length(enabled) == 0) enabled <- c(ksl_site()$admin_email)
+  if (identical(Sys.getenv("COPS_ENV"), "development")) {
+    if (length(enabled) == 0) enabled <- c(cops_site()$admin_email)
   }
 
   unique(as.character(unlist(enabled)))

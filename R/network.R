@@ -10,14 +10,14 @@
 # Safe helpers
 # ---------------------------------------------------------------------------
 
-ksl_net_or <- function(x, default = "") {
+cops_net_or <- function(x, default = "") {
   if (is.null(x) || length(x) == 0) return(default)
   if (is.list(x) && !is.null(x$value)) x <- x$value
   v <- trimws(as.character(x[1]))
   if (is.na(v) || !nzchar(v)) default else v
 }
 
-ksl_net_num <- function(x, default = NA_real_) {
+cops_net_num <- function(x, default = NA_real_) {
   if (is.null(x)) return(default)
   v <- suppressWarnings(as.numeric(x[1]))
   if (length(v) == 0 || is.na(v)) default else v
@@ -27,17 +27,17 @@ ksl_net_num <- function(x, default = NA_real_) {
 # CIDR / subnet math
 # ---------------------------------------------------------------------------
 
-ksl_ipaddress_available <- function() {
+cops_ipaddress_available <- function() {
   requireNamespace("ipaddress", quietly = TRUE)
 }
 
-ksl_ipv4_to_int <- function(ip) {
+cops_ipv4_to_int <- function(ip) {
   parts <- as.integer(strsplit(ip, ".", fixed = TRUE)[[1]])
   if (length(parts) != 4 || any(is.na(parts))) return(NA_real_)
   sum(parts * c(256^3, 256^2, 256, 1))
 }
 
-ksl_int_to_ipv4 <- function(n) {
+cops_int_to_ipv4 <- function(n) {
   if (!is.finite(n)) return("")
   paste(
     bitwShiftR(n, 24) %% 256,
@@ -48,28 +48,28 @@ ksl_int_to_ipv4 <- function(n) {
   )
 }
 
-ksl_ipv4_subnet <- function(ip, prefix) {
-  n <- ksl_ipv4_to_int(ip)
+cops_ipv4_subnet <- function(ip, prefix) {
+  n <- cops_ipv4_to_int(ip)
   if (!is.finite(n) || prefix < 0 || prefix > 32) return(NULL)
   mask <- if (prefix == 0) 0 else bitwShiftL((2^32 - 1), 32 - prefix)
   net <- bitwAnd(n, mask)
   bcast <- bitwOr(net, bitwXor(mask, 2^32 - 1))
   list(
-    network = ksl_int_to_ipv4(net),
-    broadcast = ksl_int_to_ipv4(bcast),
-    netmask = ksl_int_to_ipv4(mask),
-    first = if (prefix >= 31) ksl_int_to_ipv4(net) else ksl_int_to_ipv4(net + 1),
-    last = if (prefix >= 31) ksl_int_to_ipv4(bcast) else ksl_int_to_ipv4(bcast - 1),
+    network = cops_int_to_ipv4(net),
+    broadcast = cops_int_to_ipv4(bcast),
+    netmask = cops_int_to_ipv4(mask),
+    first = if (prefix >= 31) cops_int_to_ipv4(net) else cops_int_to_ipv4(net + 1),
+    last = if (prefix >= 31) cops_int_to_ipv4(bcast) else cops_int_to_ipv4(bcast - 1),
     num = if (prefix == 32) 1 else 2^(32 - prefix),
     usable = if (prefix >= 31) as.integer(2^(32 - prefix)) else as.integer(max(0, 2^(32 - prefix) - 2))
   )
 }
 
-ksl_cidr_parse <- function(cidr) {
+cops_cidr_parse <- function(cidr) {
   if (!is.character(cidr) || length(cidr) == 0 || !nzchar(cidr)) return(NULL)
   if (!grepl("/", cidr, fixed = TRUE)) return(NULL)
 
-  if (ksl_ipaddress_available()) {
+  if (cops_ipaddress_available()) {
     out <- tryCatch({
       net <- ipaddress::ip_network(cidr, strict = FALSE)
       pl <- ipaddress::prefix_length(net)
@@ -95,7 +95,7 @@ ksl_cidr_parse <- function(cidr) {
   m <- regmatches(cidr, regexec("^([0-9.]+)/(\\d+)$", cidr))[[1]]
   if (length(m) != 3) return(NULL)
   prefix <- suppressWarnings(as.integer(m[3]))
-  s <- ksl_ipv4_subnet(m[2], prefix)
+  s <- cops_ipv4_subnet(m[2], prefix)
   if (is.null(s)) return(NULL)
   list(
     cidr = paste0(s$network, "/", prefix),
@@ -111,9 +111,9 @@ ksl_cidr_parse <- function(cidr) {
   )
 }
 
-ksl_cidr_contains <- function(cidr, ip) {
+cops_cidr_contains <- function(cidr, ip) {
   if (!nzchar(cidr) || !nzchar(ip)) return(NA)
-  if (ksl_ipaddress_available()) {
+  if (cops_ipaddress_available()) {
     tryCatch({
       net <- ipaddress::ip_network(cidr, strict = FALSE)
       addr <- ipaddress::ip_address(ip)
@@ -122,7 +122,7 @@ ksl_cidr_contains <- function(cidr, ip) {
   } else {
     m <- regmatches(cidr, regexec("^([0-9.]+)/(\\d+)$", cidr))[[1]]
     if (length(m) != 3) return(NA)
-    s <- ksl_ipv4_subnet(ip, as.integer(m[3]))
+    s <- cops_ipv4_subnet(ip, as.integer(m[3]))
     if (is.null(s)) return(NA)
     identical(s$network, m[2])
   }
@@ -132,12 +132,12 @@ ksl_cidr_contains <- function(cidr, ip) {
 # Interface classification
 # ---------------------------------------------------------------------------
 
-ksl_interface_classification <- function(iface, node) {
-  nm <- tolower(ksl_net_or(iface$name, ""))
-  link_type <- tolower(ksl_net_or(iface$link_type, ""))
-  master <- tolower(ksl_net_or(iface$master, ""))
+cops_interface_classification <- function(iface, node) {
+  nm <- tolower(cops_net_or(iface$name, ""))
+  link_type <- tolower(cops_net_or(iface$link_type, ""))
+  master <- tolower(cops_net_or(iface$master, ""))
   ipv4 <- if (!is.null(iface$ipv4)) iface$ipv4 else character(0)
-  bmc_ip <- ksl_net_or(node$bmc_ip, "")
+  bmc_ip <- cops_net_or(node$bmc_ip, "")
 
   if (identical(nm, "lo")) return("Loopback")
   if (identical(link_type, "loopback")) return("Loopback")
@@ -153,7 +153,7 @@ ksl_interface_classification <- function(iface, node) {
   if (grepl("br[0-9]|bridge", nm, perl = TRUE)) return("Bridge")
   if (grepl("\\.[0-9]+$", nm, perl = TRUE)) return("VLAN")
   if (grepl("(ipmi|idrac|ilo|imm|bmc|oob|mgmt|management|em[0-9])", nm, perl = TRUE)) return("Management")
-  if (nzchar(bmc_ip) && any(vapply(ipv4, function(c) ksl_cidr_contains(c, bmc_ip), logical(1)))) return("BMC / OOB")
+  if (nzchar(bmc_ip) && any(vapply(ipv4, function(c) cops_cidr_contains(c, bmc_ip), logical(1)))) return("BMC / OOB")
   if (grepl("(storage|iscsi|ceph|nfs|data)", nm, perl = TRUE)) return("Storage")
   if (grepl("(eno|enp|ens|eth|ib)", nm, perl = TRUE)) {
     if (isTRUE(iface$is_uplink)) return("Production / HPC")
@@ -166,12 +166,12 @@ ksl_interface_classification <- function(iface, node) {
 # Normalize a single node into flat interface records.
 # ---------------------------------------------------------------------------
 
-ksl_node_interfaces <- function(node) {
-  hostname <- ksl_net_or(node$hostname, "")
-  cluster <- ksl_net_or(node$cluster, "")
-  rack <- ksl_net_or(node$rack, "")
-  node_type <- ksl_net_or(node$type, "")
-  bmc_ip <- ksl_net_or(node$bmc_ip, "")
+cops_node_interfaces <- function(node) {
+  hostname <- cops_net_or(node$hostname, "")
+  cluster <- cops_net_or(node$cluster, "")
+  rack <- cops_net_or(node$rack, "")
+  node_type <- cops_net_or(node$type, "")
+  bmc_ip <- cops_net_or(node$bmc_ip, "")
 
   inv <- if (!is.null(node$inventory)) node$inventory else list()
   nics <- if (!is.null(inv$nics)) inv$nics else list()
@@ -184,35 +184,35 @@ ksl_node_interfaces <- function(node) {
 
     ipv4 <- if (!is.null(nic$ipv4)) as.character(nic$ipv4) else character(0)
     ipv6 <- if (!is.null(nic$ipv6)) as.character(nic$ipv6) else character(0)
-    classification <- ksl_interface_classification(nic, node)
+    classification <- cops_interface_classification(nic, node)
 
     out[[length(out) + 1L]] <- list(
       hostname = hostname,
       cluster = cluster,
       rack = rack,
       node_type = node_type,
-      interface = ksl_net_or(nic$name, ""),
-      mac = ksl_net_or(nic$mac, ""),
-      state = tolower(ksl_net_or(nic$state, "")),
-      speed = ksl_net_num(nic$speed, NA_real_),
-      mtu = ksl_net_num(nic$mtu, NA_real_),
-      driver = ksl_net_or(nic$driver, ""),
-      bus_info = ksl_net_or(nic$bus_info, ""),
-      model = ksl_net_or(nic$model, ""),
-      vendor = ksl_net_or(nic$vendor, ""),
-      duplex = ksl_net_or(nic$duplex, ""),
+      interface = cops_net_or(nic$name, ""),
+      mac = cops_net_or(nic$mac, ""),
+      state = tolower(cops_net_or(nic$state, "")),
+      speed = cops_net_num(nic$speed, NA_real_),
+      mtu = cops_net_num(nic$mtu, NA_real_),
+      driver = cops_net_or(nic$driver, ""),
+      bus_info = cops_net_or(nic$bus_info, ""),
+      model = cops_net_or(nic$model, ""),
+      vendor = cops_net_or(nic$vendor, ""),
+      duplex = cops_net_or(nic$duplex, ""),
       link_detected = if (!is.null(nic$link_detected)) as.logical(nic$link_detected) else NA,
       ipv4 = ipv4,
       ipv6 = ipv6,
-      gateway = ksl_net_or(nic$gateway, ""),
+      gateway = cops_net_or(nic$gateway, ""),
       is_uplink = isTRUE(nic$is_uplink),
       bmc_ip = bmc_ip,
       classification = classification,
-      source = ksl_net_or(nic$source, "ssh"),
+      source = cops_net_or(nic$source, "ssh"),
       vlan = if (!is.null(nic$vlan_id) && !is.na(nic$vlan_id)) suppressWarnings(as.integer(nic$vlan_id)) else NA_integer_,
-      bond = ksl_net_or(nic$bond, ""),
+      bond = cops_net_or(nic$bond, ""),
       bond_slaves = if (!is.null(nic$bond_slaves)) as.character(nic$bond_slaves) else character(),
-      bridge = ksl_net_or(nic$bridge, ksl_net_or(nic$master, "")),
+      bridge = cops_net_or(nic$bridge, cops_net_or(nic$master, "")),
       raw = nic
     )
   }
@@ -223,7 +223,7 @@ ksl_node_interfaces <- function(node) {
 # Build the network model from the COPS data snapshot.
 # ---------------------------------------------------------------------------
 
-ksl_network_build <- function(data) {
+cops_network_build <- function(data) {
   if (is.null(data) || !is.list(data$nodes) || length(data$nodes) == 0) return(NULL)
 
   nodes <- data$nodes
@@ -238,17 +238,17 @@ ksl_network_build <- function(data) {
   for (name in node_names) {
     node <- nodes[[name]]
     if (is.null(node)) next
-    if (identical(ksl_net_or(node$ssh_status, ""), "reachable")) reachable <- reachable + 1L
+    if (identical(cops_net_or(node$ssh_status, ""), "reachable")) reachable <- reachable + 1L
 
-    ifaces <- ksl_node_interfaces(node)
-    node_bmc_ip <- if (length(ifaces) > 0) ifaces[[1]]$bmc_ip else ksl_net_or(node$bmc_ip, "")
+    ifaces <- cops_node_interfaces(node)
+    node_bmc_ip <- if (length(ifaces) > 0) ifaces[[1]]$bmc_ip else cops_net_or(node$bmc_ip, "")
 
     for (iface in ifaces) {
       all_interfaces[[length(all_interfaces) + 1L]] <- iface
 
       for (cidr in iface$ipv4) {
         if (!nzchar(cidr) || !grepl("/", cidr, fixed = TRUE)) next
-        info <- ksl_cidr_parse(cidr)
+        info <- cops_cidr_parse(cidr)
         if (is.null(info)) next
         key <- info$cidr
         if (is.null(all_subnets[[key]])) {
@@ -270,7 +270,7 @@ ksl_network_build <- function(data) {
           )
         }
         all_subnets[[key]]$interfaces[[length(all_subnets[[key]]$interfaces) + 1L]] <- iface
-        if (nzchar(iface$gateway) && ksl_cidr_contains(key, iface$gateway)) all_subnets[[key]]$gateway <- iface$gateway
+        if (nzchar(iface$gateway) && cops_cidr_contains(key, iface$gateway)) all_subnets[[key]]$gateway <- iface$gateway
       }
 
       for (cidr in iface$ipv6) {
@@ -338,12 +338,12 @@ ksl_network_build <- function(data) {
     all_subnets[[key]]$interface_count <- length(s$interfaces)
   }
 
-  ifaces_df <- ksl_interfaces_to_df(all_interfaces)
+  ifaces_df <- cops_interfaces_to_df(all_interfaces)
   routes_df <- if (length(all_routes) > 0) do.call(rbind, lapply(all_routes, as.data.frame, stringsAsFactors = FALSE)) else data.frame()
-  bmc_df <- ksl_bmc_to_df(all_bmc)
-  subnets_df <- ksl_subnets_to_df(all_subnets)
+  bmc_df <- cops_bmc_to_df(all_bmc)
+  subnets_df <- cops_subnets_to_df(all_subnets)
 
-  findings <- ksl_network_findings(nodes, all_interfaces, all_subnets)
+  findings <- cops_network_findings(nodes, all_interfaces, all_subnets)
 
   model <- list(
     generated_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
@@ -376,7 +376,7 @@ ksl_network_build <- function(data) {
   model
 }
 
-ksl_interfaces_to_df <- function(ifaces) {
+cops_interfaces_to_df <- function(ifaces) {
   if (length(ifaces) == 0) return(data.frame())
   rows <- lapply(ifaces, function(i) {
     speed_label <- if (!is.null(i$speed) && length(i$speed) == 1 && is.finite(i$speed)) paste0(i$speed, " Mb/s") else "Unknown"
@@ -399,7 +399,7 @@ ksl_interfaces_to_df <- function(ifaces) {
       MAC = i$mac,
       IPv4 = paste(i$ipv4, collapse = ", "),
       Prefix = prefix,
-      Subnet = if (length(i$ipv4) > 0) { info <- ksl_cidr_parse(i$ipv4[1]); if (!is.null(info)) info$network else "" } else "",
+      Subnet = if (length(i$ipv4) > 0) { info <- cops_cidr_parse(i$ipv4[1]); if (!is.null(info)) info$network else "" } else "",
       IPv6 = paste(i$ipv6, collapse = ", "),
       VLAN = vlan,
       Bond = if (nzchar(i$bond)) paste(c(i$bond, if (length(i$bond_slaves) > 0) paste0("(", paste(i$bond_slaves, collapse = ","), ")")), collapse = " ") else "",
@@ -414,7 +414,7 @@ ksl_interfaces_to_df <- function(ifaces) {
   do.call(rbind, rows)
 }
 
-ksl_subnets_to_df <- function(subnets) {
+cops_subnets_to_df <- function(subnets) {
   if (length(subnets) == 0) return(data.frame())
   rows <- lapply(subnets, function(s) {
     data.frame(
@@ -435,7 +435,7 @@ ksl_subnets_to_df <- function(subnets) {
   do.call(rbind, rows)
 }
 
-ksl_bmc_to_df <- function(bmc_nets) {
+cops_bmc_to_df <- function(bmc_nets) {
   if (length(bmc_nets) == 0) return(data.frame())
   rows <- list()
   for (bn in bmc_nets) {
@@ -460,7 +460,7 @@ ksl_bmc_to_df <- function(bmc_nets) {
 # Network health / findings
 # ---------------------------------------------------------------------------
 
-ksl_network_findings <- function(nodes, interfaces, subnets) {
+cops_network_findings <- function(nodes, interfaces, subnets) {
   findings <- list()
 
   ip_map <- list()
@@ -571,7 +571,7 @@ ksl_network_findings <- function(nodes, interfaces, subnets) {
   for (name in names(nodes)) {
     node <- nodes[[name]]
     if (is.null(node)) next
-    ifaces <- ksl_node_interfaces(node)
+    ifaces <- cops_node_interfaces(node)
     has_uplink <- any(vapply(ifaces, function(i) i$is_uplink, logical(1)))
     has_ip <- any(vapply(ifaces, function(i) length(i$ipv4) > 0, logical(1)))
     if (has_ip && !has_uplink) {
@@ -588,7 +588,7 @@ ksl_network_findings <- function(nodes, interfaces, subnets) {
   for (name in names(nodes)) {
     node <- nodes[[name]]
     if (is.null(node)) next
-    if (!nzchar(ksl_net_or(node$bmc_ip, ""))) {
+    if (!nzchar(cops_net_or(node$bmc_ip, ""))) {
       findings[[length(findings) + 1L]] <- list(
         level = "info",
         category = "Missing BMC",
@@ -602,10 +602,10 @@ ksl_network_findings <- function(nodes, interfaces, subnets) {
   for (name in names(nodes)) {
     node <- nodes[[name]]
     if (is.null(node)) next
-    ifaces <- ksl_node_interfaces(node)
+    ifaces <- cops_node_interfaces(node)
     non_lo <- Filter(function(i) i$interface != "lo", ifaces)
     subnets_reached <- unique(unlist(lapply(non_lo, function(i) {
-      vapply(i$ipv4, function(c) { info <- ksl_cidr_parse(c); if (is.null(info)) "" else info$cidr }, character(1))
+      vapply(i$ipv4, function(c) { info <- cops_cidr_parse(c); if (is.null(info)) "" else info$cidr }, character(1))
     })))
     subnets_reached <- subnets_reached[nzchar(subnets_reached)]
     if (length(subnets_reached) > 1) {
@@ -626,7 +626,7 @@ ksl_network_findings <- function(nodes, interfaces, subnets) {
 # visNetwork graph preparation
 # ---------------------------------------------------------------------------
 
-ksl_network_nodes_edges <- function(model) {
+cops_network_nodes_edges <- function(model) {
   if (is.null(model) || length(model$subnets) == 0) return(NULL)
 
   vis_nodes <- data.frame(
@@ -664,7 +664,7 @@ ksl_network_nodes_edges <- function(model) {
     s <- model$subnets[[key]]
     sid <- paste0("net:", key)
     lab <- if (nzchar(s$network)) paste0(s$network, "/", s$prefix) else s$cidr
-    group <- ksl_network_group(s$classification)
+    group <- cops_network_group(s$classification)
     vis_nodes <- rbind(vis_nodes, data.frame(
       id = sid,
       label = lab,
@@ -679,7 +679,7 @@ ksl_network_nodes_edges <- function(model) {
       to = sid,
       label = "",
       title = "",
-      color = ksl_network_color(group, alpha = 0.5),
+      color = cops_network_color(group, alpha = 0.5),
       arrows = "to",
       stringsAsFactors = FALSE
     ))
@@ -704,7 +704,7 @@ ksl_network_nodes_edges <- function(model) {
         to = nid,
         label = i$interface,
         title = sprintf("%s<br>%s<br>%s", i$interface, paste(i$ipv4, collapse = "<br>"), i$mac),
-        color = ksl_network_color(group, alpha = 0.7),
+        color = cops_network_color(group, alpha = 0.7),
         arrows = "",
         stringsAsFactors = FALSE
       ))
@@ -714,7 +714,7 @@ ksl_network_nodes_edges <- function(model) {
   list(nodes = vis_nodes, edges = vis_edges)
 }
 
-ksl_network_group <- function(classification) {
+cops_network_group <- function(classification) {
   switch(tolower(classification),
          "management" = "management",
          "bmc / oob" = "bmc",
@@ -729,7 +729,7 @@ ksl_network_group <- function(classification) {
          "unknown")
 }
 
-ksl_network_color <- function(group, alpha = 1) {
+cops_network_color <- function(group, alpha = 1) {
   base <- switch(group,
                  management = "#3fb950",
                  bmc = "#a371f7",
@@ -756,7 +756,7 @@ ksl_network_color <- function(group, alpha = 1) {
 # Text report
 # ---------------------------------------------------------------------------
 
-ksl_network_report <- function(model) {
+cops_network_report <- function(model) {
   if (is.null(model)) return("No network data available.")
   lines <- c(
     "COPS Network Topology Report",
@@ -776,7 +776,7 @@ ksl_network_report <- function(model) {
     lines <- c(lines, "", "Findings", paste(rep("-", 40), collapse = ""))
     for (f in model$findings) {
       lines <- c(lines, sprintf("[%s] %s", toupper(f$level), f$message))
-      if (nzchar(ksl_net_or(f$recommendation, ""))) lines <- c(lines, sprintf("  Recommendation: %s", f$recommendation))
+      if (nzchar(cops_net_or(f$recommendation, ""))) lines <- c(lines, sprintf("  Recommendation: %s", f$recommendation))
     }
   }
   paste(lines, collapse = "\n")

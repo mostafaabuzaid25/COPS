@@ -15,38 +15,38 @@
 
 library(jsonlite)
 
-site <- if (exists("ksl_site")) ksl_site() else list()
-KSL_COLLECTION_DIR <- if (!is.null(site$collection_dir) && nzchar(as.character(site$collection_dir[1]))) as.character(site$collection_dir[1]) else Sys.getenv("COPS_COLLECTION_DIR",
-                                                                                                                                                            Sys.getenv("KSL_COLLECTION_DIR", "/etc/ksl-hpc-ops/collection"))
-KSL_STATE_DIR <- file.path(KSL_COLLECTION_DIR, "state")
-KSL_IPMI_DIR <- file.path(KSL_COLLECTION_DIR, "ipmi")
-KSL_SSH_DIR <- file.path(KSL_COLLECTION_DIR, "ssh")
-KSL_SLURM_DIR <- file.path(KSL_COLLECTION_DIR, "slurm")
-KSL_NODES_DIR <- file.path(KSL_COLLECTION_DIR, "nodes")
-KSL_MERGED_DIR <- file.path(KSL_COLLECTION_DIR, "merged")
-KSL_RACKS_PATH <- Sys.getenv("COPS_RACKS_FILE",
-                             Sys.getenv("KSL_RACKS", "/opt/ksl-hpc-ops/config/racks.csv"))
-KSL_BMC_CREDS <- if (!is.null(site$bmc_creds_file) && nzchar(as.character(site$bmc_creds_file[1]))) as.character(site$bmc_creds_file[1]) else Sys.getenv("COPS_BMC_CREDS_FILE",
-                                                                                                                                                          Sys.getenv("KSL_BMC_CREDS", "/etc/ksl-hpc/bmc_creds.json"))
+site <- if (exists("cops_site")) cops_site() else list()
+COPS_COLLECTION_DIR <- if (!is.null(site$collection_dir) && nzchar(as.character(site$collection_dir[1]))) as.character(site$collection_dir[1]) else Sys.getenv("COPS_COLLECTION_DIR",
+                                                                                                                                                            Sys.getenv("COPS_COLLECTION_DIR", "/etc/cops-hpc-ops/collection"))
+COPS_STATE_DIR <- file.path(COPS_COLLECTION_DIR, "state")
+COPS_IPMI_DIR <- file.path(COPS_COLLECTION_DIR, "ipmi")
+COPS_SSH_DIR <- file.path(COPS_COLLECTION_DIR, "ssh")
+COPS_SLURM_DIR <- file.path(COPS_COLLECTION_DIR, "slurm")
+COPS_NODES_DIR <- file.path(COPS_COLLECTION_DIR, "nodes")
+COPS_MERGED_DIR <- file.path(COPS_COLLECTION_DIR, "merged")
+COPS_RACKS_PATH <- Sys.getenv("COPS_RACKS_FILE",
+                             Sys.getenv("COPS_RACKS", "/opt/COPS/config/racks.csv"))
+COPS_BMC_CREDS <- if (!is.null(site$bmc_creds_file) && nzchar(as.character(site$bmc_creds_file[1]))) as.character(site$bmc_creds_file[1]) else Sys.getenv("COPS_BMC_CREDS_FILE",
+                                                                                                                                                          Sys.getenv("COPS_BMC_CREDS", "/etc/cops-hpc/bmc_creds.json"))
 
-KSL_MAX_AGE_SECONDS <- suppressWarnings(as.numeric(Sys.getenv("KSL_COLLECTION_MAX_AGE_SECONDS", "300")))
-if (is.na(KSL_MAX_AGE_SECONDS) || KSL_MAX_AGE_SECONDS < 1) KSL_MAX_AGE_SECONDS <- 300
+COPS_MAX_AGE_SECONDS <- suppressWarnings(as.numeric(Sys.getenv("COPS_COLLECTION_MAX_AGE_SECONDS", "300")))
+if (is.na(COPS_MAX_AGE_SECONDS) || COPS_MAX_AGE_SECONDS < 1) COPS_MAX_AGE_SECONDS <- 300
 
-KSL_SOURCE_STATES <- c("collected", "missing", "failed", "not_configured")
-KSL_POWER_STATES <- c("on", "off", "unknown", "bmc_unreachable")
-KSL_SSH_STATES <- c("reachable", "authentication_failed", "host_key_error",
+COPS_SOURCE_STATES <- c("collected", "missing", "failed", "not_configured")
+COPS_POWER_STATES <- c("on", "off", "unknown", "bmc_unreachable")
+COPS_SSH_STATES <- c("reachable", "authentication_failed", "host_key_error",
                     "timeout", "connection_refused", "network_unreachable",
                     "dns_failure", "service_error", "unreachable",
                     "not_attempted_powered_off", "not_attempted_power_unknown")
 
-ksl_source_max_age <- function(source) {
+cops_source_max_age <- function(source) {
   # IPMI/SSH run on the 15-minute full sweep. Their freshness window must be
   # longer than that cadence or healthy live records appear STALE between runs.
   # Slurm runs on the fast cycle (~20s) but a 3-cluster collection takes ~30s,
   # so the window must be at least 2x that to avoid gaps between cycles.
   defaults <- c(ipmi = 1200, ssh = 1200, slurm = 120)
-  fallback <- if (source %in% names(defaults)) defaults[[source]] else KSL_MAX_AGE_SECONDS
-  value <- suppressWarnings(as.numeric(Sys.getenv(paste0("KSL_", toupper(source), "_MAX_AGE_SECONDS"),
+  fallback <- if (source %in% names(defaults)) defaults[[source]] else COPS_MAX_AGE_SECONDS
+  value <- suppressWarnings(as.numeric(Sys.getenv(paste0("COPS_", toupper(source), "_MAX_AGE_SECONDS"),
                                                    as.character(fallback))))
   if (is.na(value) || value < 1) fallback else value
 }
@@ -55,14 +55,14 @@ ksl_source_max_age <- function(source) {
 # Directory helpers
 # ---------------------------------------------------------------------------
 
-ksl_ensure_collection_dirs <- function() {
-  for (d in c(KSL_COLLECTION_DIR, KSL_STATE_DIR, KSL_IPMI_DIR, KSL_SSH_DIR,
-               KSL_SLURM_DIR, KSL_NODES_DIR, KSL_MERGED_DIR)) {
+cops_ensure_collection_dirs <- function() {
+  for (d in c(COPS_COLLECTION_DIR, COPS_STATE_DIR, COPS_IPMI_DIR, COPS_SSH_DIR,
+               COPS_SLURM_DIR, COPS_NODES_DIR, COPS_MERGED_DIR)) {
     dir.create(d, showWarnings = FALSE, recursive = TRUE)
   }
 }
 
-ksl_write_json_atomic <- function(value, path) {
+cops_write_json_atomic <- function(value, path) {
   dir.create(dirname(path), showWarnings = FALSE, recursive = TRUE)
   tmp <- tempfile(pattern = paste0(".", basename(path), "."), tmpdir = dirname(path))
   on.exit(unlink(tmp), add = TRUE)
@@ -73,7 +73,7 @@ ksl_write_json_atomic <- function(value, path) {
 
 #' Atomically write pre-serialized JSON text (used where the caller already
 #' holds the serialized form and re-serializing would double the cost).
-ksl_write_text_atomic <- function(text, path) {
+cops_write_text_atomic <- function(text, path) {
   dir.create(dirname(path), showWarnings = FALSE, recursive = TRUE)
   tmp <- tempfile(pattern = paste0(".", basename(path), "."), tmpdir = dirname(path))
   on.exit(unlink(tmp), add = TRUE)
@@ -82,14 +82,14 @@ ksl_write_text_atomic <- function(text, path) {
   invisible(path)
 }
 
-ksl_timestamp <- function() format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+cops_timestamp <- function() format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
 
-ksl_parse_timestamp <- function(x) {
+cops_parse_timestamp <- function(x) {
   if (is.null(x) || !nzchar(x)) return(as.POSIXct(NA))
   as.POSIXct(sub("Z$", "", x), format = "%Y-%m-%dT%H:%M:%S", tz = "UTC")
 }
 
-ksl_record_state <- function(record, max_age = KSL_MAX_AGE_SECONDS) {
+cops_record_state <- function(record, max_age = COPS_MAX_AGE_SECONDS) {
   if (is.null(record)) return("missing")
   state <- if (is.null(record$state)) "missing" else as.character(record$state)[1]
   if (identical(state, "failed")) return("failed")
@@ -100,10 +100,10 @@ ksl_record_state <- function(record, max_age = KSL_MAX_AGE_SECONDS) {
 # Source-state tracking
 # ---------------------------------------------------------------------------
 
-ksl_write_source_state <- function(source, state, current = 0, total = 0,
+cops_write_source_state <- function(source, state, current = 0, total = 0,
                                    nodes = 0, message = "") {
-  ksl_ensure_collection_dirs()
-  path <- file.path(KSL_STATE_DIR, paste0(source, ".json"))
+  cops_ensure_collection_dirs()
+  path <- file.path(COPS_STATE_DIR, paste0(source, ".json"))
   status <- list(
     source = source,
     state = state,
@@ -111,34 +111,34 @@ ksl_write_source_state <- function(source, state, current = 0, total = 0,
     total = total,
     nodes = nodes,
     message = message,
-    updated_at = ksl_timestamp()
+    updated_at = cops_timestamp()
   )
-  ksl_write_json_atomic(status, path)
+  cops_write_json_atomic(status, path)
 }
 
 # Per-node loops call this hundreds of times.  Writing every call turns a fast
 # in-memory pass into hundreds of atomic file replacements, so throttle to a
 # UI-relevant cadence.  The final call of a loop must pass force = TRUE.
-KSL_PROGRESS_MIN_INTERVAL <- 0.35
-.ksl_progress_last <- new.env(parent = emptyenv())
+COPS_PROGRESS_MIN_INTERVAL <- 0.35
+.cops_progress_last <- new.env(parent = emptyenv())
 
-ksl_write_source_progress <- function(source, state, current = 0, total = 0,
+cops_write_source_progress <- function(source, state, current = 0, total = 0,
                                       nodes = 0, message = "", force = FALSE) {
   now <- as.numeric(Sys.time())
-  last <- .ksl_progress_last[[source]]
-  if (!force && !is.null(last) && (now - last) < KSL_PROGRESS_MIN_INTERVAL) {
+  last <- .cops_progress_last[[source]]
+  if (!force && !is.null(last) && (now - last) < COPS_PROGRESS_MIN_INTERVAL) {
     return(invisible(FALSE))
   }
-  .ksl_progress_last[[source]] <- now
-  ksl_write_source_state(source, state, current = current, total = total,
+  .cops_progress_last[[source]] <- now
+  cops_write_source_state(source, state, current = current, total = total,
                          nodes = nodes, message = message)
   invisible(TRUE)
 }
 
-ksl_read_source_states <- function() {
+cops_read_source_states <- function() {
   states <- list()
-  if (!dir.exists(KSL_STATE_DIR)) return(states)
-  for (f in list.files(KSL_STATE_DIR, pattern = "\\.json$", full.names = TRUE)) {
+  if (!dir.exists(COPS_STATE_DIR)) return(states)
+  for (f in list.files(COPS_STATE_DIR, pattern = "\\.json$", full.names = TRUE)) {
     key <- tools::file_path_sans_ext(basename(f))
     states[[key]] <- tryCatch(jsonlite::fromJSON(f, simplifyVector = FALSE),
                               error = function(e) list(state = "unknown"))
@@ -146,14 +146,14 @@ ksl_read_source_states <- function() {
   states
 }
 
-ksl_source_needs_refresh <- function(source, max_age = KSL_MAX_AGE_SECONDS) {
-  states <- ksl_read_source_states()
+cops_source_needs_refresh <- function(source, max_age = COPS_MAX_AGE_SECONDS) {
+  states <- cops_read_source_states()
   st <- states[[source]]
   if (is.null(st) || is.null(st$state)) return(TRUE)
   if (identical(st$state, "not_configured")) return(FALSE)
   if (!st$state %in% c("done", "collected")) return(TRUE)
   if (is.null(st$updated_at)) return(TRUE)
-  age <- as.numeric(difftime(Sys.time(), ksl_parse_timestamp(st$updated_at), units = "secs"))
+  age <- as.numeric(difftime(Sys.time(), cops_parse_timestamp(st$updated_at), units = "secs"))
   if (is.na(age)) return(TRUE)
   age > max_age
 }
@@ -162,95 +162,95 @@ ksl_source_needs_refresh <- function(source, max_age = KSL_MAX_AGE_SECONDS) {
 # Live fetch-progress tracking (one-button "FETCH DATA" UI)
 # ---------------------------------------------------------------------------
 
-KSL_FETCH_PROGRESS_MIN_INTERVAL <- 0.35
-.ksl_fetch_progress <- new.env(parent = emptyenv())
+COPS_FETCH_PROGRESS_MIN_INTERVAL <- 0.35
+.cops_fetch_progress <- new.env(parent = emptyenv())
 
-ksl_fetch_progress_path <- function(name) {
-  dir <- .ksl_fetch_progress$dir
+cops_fetch_progress_path <- function(name) {
+  dir <- .cops_fetch_progress$dir
   if (is.null(dir) || !nzchar(dir)) dir <- getwd()
   file.path(dir, "config", name)
 }
 
-ksl_fetch_progress_init <- function(targets, dir = NULL, source = "all", phase = "pending") {
+cops_fetch_progress_init <- function(targets, dir = NULL, source = "all", phase = "pending") {
   if (is.null(targets) || length(targets) == 0) return(invisible(NULL))
-  .ksl_fetch_progress$enabled <- TRUE
-  .ksl_fetch_progress$dir <- if (is.null(dir)) file.path(getwd(), "config") else dir
-  .ksl_fetch_progress$source <- source
-  .ksl_fetch_progress$phase <- phase
-  .ksl_fetch_progress$state <- "running"
-  .ksl_fetch_progress$total <- length(targets)
-  .ksl_fetch_progress$targets <- as.character(targets)
-  .ksl_fetch_progress$nodes <- new.env(parent = emptyenv())
-  .ksl_fetch_progress$events <- list()
-  .ksl_fetch_progress$last_write <- NULL
-  .ksl_fetch_progress$latest <- list(node = "", message = "")
-  .ksl_fetch_progress$message <- ""
-  for (nm in .ksl_fetch_progress$targets) {
+  .cops_fetch_progress$enabled <- TRUE
+  .cops_fetch_progress$dir <- if (is.null(dir)) file.path(getwd(), "config") else dir
+  .cops_fetch_progress$source <- source
+  .cops_fetch_progress$phase <- phase
+  .cops_fetch_progress$state <- "running"
+  .cops_fetch_progress$total <- length(targets)
+  .cops_fetch_progress$targets <- as.character(targets)
+  .cops_fetch_progress$nodes <- new.env(parent = emptyenv())
+  .cops_fetch_progress$events <- list()
+  .cops_fetch_progress$last_write <- NULL
+  .cops_fetch_progress$latest <- list(node = "", message = "")
+  .cops_fetch_progress$message <- ""
+  for (nm in .cops_fetch_progress$targets) {
     if (nzchar(nm)) {
-      .ksl_fetch_progress$nodes[[nm]] <- list(state = "pending", message = "", ts = ksl_timestamp())
+      .cops_fetch_progress$nodes[[nm]] <- list(state = "pending", message = "", ts = cops_timestamp())
     }
   }
-  ksl_fetch_progress_write(force = TRUE)
+  cops_fetch_progress_write(force = TRUE)
   invisible(NULL)
 }
 
-ksl_fetch_progress_set_phase <- function(phase, source = NULL) {
-  if (is.null(.ksl_fetch_progress$enabled) || !.ksl_fetch_progress$enabled) return(invisible(NULL))
-  if (!is.null(source)) .ksl_fetch_progress$source <- source
-  .ksl_fetch_progress$phase <- phase
-  ksl_fetch_progress_write(force = TRUE)
+cops_fetch_progress_set_phase <- function(phase, source = NULL) {
+  if (is.null(.cops_fetch_progress$enabled) || !.cops_fetch_progress$enabled) return(invisible(NULL))
+  if (!is.null(source)) .cops_fetch_progress$source <- source
+  .cops_fetch_progress$phase <- phase
+  cops_fetch_progress_write(force = TRUE)
   invisible(NULL)
 }
 
-ksl_fetch_progress_update <- function(node = NULL, nodes = NULL, state, message = "", phase = NULL, force = FALSE) {
-  if (is.null(.ksl_fetch_progress$enabled) || !.ksl_fetch_progress$enabled) return(invisible(NULL))
-  if (!is.null(phase)) .ksl_fetch_progress$phase <- phase
-  now <- ksl_timestamp()
+cops_fetch_progress_update <- function(node = NULL, nodes = NULL, state, message = "", phase = NULL, force = FALSE) {
+  if (is.null(.cops_fetch_progress$enabled) || !.cops_fetch_progress$enabled) return(invisible(NULL))
+  if (!is.null(phase)) .cops_fetch_progress$phase <- phase
+  now <- cops_timestamp()
   nms <- if (!is.null(nodes)) as.character(nodes) else if (!is.null(node) && nzchar(as.character(node))) as.character(node) else NULL
   if (is.null(nms) || length(nms) == 0) return(invisible(NULL))
   for (nm in nms) {
     if (!nzchar(nm)) next
-    .ksl_fetch_progress$nodes[[nm]] <- list(state = state, message = message, ts = now)
-    .ksl_fetch_progress$events[[length(.ksl_fetch_progress$events) + 1]] <- list(
+    .cops_fetch_progress$nodes[[nm]] <- list(state = state, message = message, ts = now)
+    .cops_fetch_progress$events[[length(.cops_fetch_progress$events) + 1]] <- list(
       ts = now, node = nm, state = state, message = message)
   }
-  .ksl_fetch_progress$latest <- list(
+  .cops_fetch_progress$latest <- list(
     node = nms[[length(nms)]],
     state = state,
     message = if (nzchar(message)) message else state
   )
-  ev <- .ksl_fetch_progress$events
+  ev <- .cops_fetch_progress$events
   if (length(ev) > 200) ev <- ev[(length(ev) - 199):length(ev)]
-  .ksl_fetch_progress$events <- ev
-  ksl_fetch_progress_write(force = force)
+  .cops_fetch_progress$events <- ev
+  cops_fetch_progress_write(force = force)
   invisible(NULL)
 }
 
-ksl_fetch_progress_done <- function(state = "done", message = "") {
-  if (is.null(.ksl_fetch_progress$enabled) || !.ksl_fetch_progress$enabled) return(invisible(NULL))
-  .ksl_fetch_progress$state <- state
-  .ksl_fetch_progress$message <- message
-  ksl_fetch_progress_write(force = TRUE)
-  .ksl_fetch_progress$enabled <- FALSE
+cops_fetch_progress_done <- function(state = "done", message = "") {
+  if (is.null(.cops_fetch_progress$enabled) || !.cops_fetch_progress$enabled) return(invisible(NULL))
+  .cops_fetch_progress$state <- state
+  .cops_fetch_progress$message <- message
+  cops_fetch_progress_write(force = TRUE)
+  .cops_fetch_progress$enabled <- FALSE
   invisible(NULL)
 }
 
-ksl_fetch_progress_write <- function(force = FALSE) {
+cops_fetch_progress_write <- function(force = FALSE) {
   now <- as.numeric(Sys.time())
   if (!force) {
-    last <- .ksl_fetch_progress$last_write
-    if (!is.null(last) && (now - last) < KSL_FETCH_PROGRESS_MIN_INTERVAL) {
+    last <- .cops_fetch_progress$last_write
+    if (!is.null(last) && (now - last) < COPS_FETCH_PROGRESS_MIN_INTERVAL) {
       return(invisible(FALSE))
     }
   }
-  .ksl_fetch_progress$last_write <- now
+  .cops_fetch_progress$last_write <- now
 
   node_states <- list()
   active <- character(0)
   counts <- list(completed = 0, failed = 0, timeout = 0, unreachable = 0)
-  nms <- ls(.ksl_fetch_progress$nodes)
+  nms <- ls(.cops_fetch_progress$nodes)
   for (nm in nms) {
-    rec <- .ksl_fetch_progress$nodes[[nm]]
+    rec <- .cops_fetch_progress$nodes[[nm]]
     node_states[[nm]] <- rec
     if (rec$state %in% c("collecting", "connecting", "queued")) {
       active <- c(active, nm)
@@ -267,21 +267,21 @@ ksl_fetch_progress_write <- function(force = FALSE) {
   finished <- counts$completed + counts$failed + counts$timeout + counts$unreachable
 
   summary <- list(
-    state = if (is.null(.ksl_fetch_progress$state)) "running" else .ksl_fetch_progress$state,
-    source = .ksl_fetch_progress$source,
-    phase = .ksl_fetch_progress$phase,
-    total = .ksl_fetch_progress$total,
+    state = if (is.null(.cops_fetch_progress$state)) "running" else .cops_fetch_progress$state,
+    source = .cops_fetch_progress$source,
+    phase = .cops_fetch_progress$phase,
+    total = .cops_fetch_progress$total,
     finished = finished,
     counts = counts,
     active = active,
-    pending = .ksl_fetch_progress$total - finished,
-    latest = .ksl_fetch_progress$latest,
-    events = tail(.ksl_fetch_progress$events, 20),
+    pending = .cops_fetch_progress$total - finished,
+    latest = .cops_fetch_progress$latest,
+    events = tail(.cops_fetch_progress$events, 20),
     active = active,
-    message = .ksl_fetch_progress$message,
+    message = .cops_fetch_progress$message,
     updated_at = now
   )
-  ksl_write_json_atomic(summary, ksl_fetch_progress_path("fetch_progress_summary.json"))
+  cops_write_json_atomic(summary, cops_fetch_progress_path("fetch_progress_summary.json"))
   invisible(TRUE)
 }
 
@@ -289,7 +289,7 @@ ksl_fetch_progress_write <- function(force = FALSE) {
 # Single-node collector (raw result processor + GNU Parallel orchestration)
 # ---------------------------------------------------------------------------
 
-ksl_process_raw_node_file <- function(path, profile_users = NULL) {
+cops_process_raw_node_file <- function(path, profile_users = NULL) {
   raw <- tryCatch(jsonlite::fromJSON(path, simplifyVector = FALSE),
                   error = function(e) NULL)
   if (is.null(raw)) {
@@ -297,19 +297,19 @@ ksl_process_raw_node_file <- function(path, profile_users = NULL) {
                 state = "failed", message = "corrupt raw node file"))
   }
 
-  host <- ksl_clean_scalar(raw$hostname)
+  host <- cops_clean_scalar(raw$hostname)
   ipmi_raw <- if (!is.null(raw$ipmi)) raw$ipmi else list()
   ssh_raw <- if (!is.null(raw$ssh)) raw$ssh else list()
 
-  creds <- ksl_bmc_creds()
+  creds <- cops_bmc_creds()
   if (is.null(profile_users)) {
-    profile_users <- if (file.exists(creds$path)) ksl_bmc_profile_usernames(creds$path) else character(0)
+    profile_users <- if (file.exists(creds$path)) cops_bmc_profile_usernames(creds$path) else character(0)
   }
 
   # ----- IPMI record ---------------------------------------------------------
-  bmc_ip <- ksl_clean_scalar(ipmi_raw$bmc_ip)
-  profile_id <- ksl_clean_scalar(ipmi_raw$credential_profile)
-  power <- ksl_clean_scalar(ipmi_raw$power)
+  bmc_ip <- cops_clean_scalar(ipmi_raw$bmc_ip)
+  profile_id <- cops_clean_scalar(ipmi_raw$credential_profile)
+  power <- cops_clean_scalar(ipmi_raw$power)
   if (!nzchar(power)) power <- "unknown"
 
   bmc_user <- if (nzchar(profile_id) && profile_id %in% names(profile_users)) {
@@ -330,7 +330,7 @@ ksl_process_raw_node_file <- function(path, profile_users = NULL) {
     bmc_ip = bmc_ip,
     bmc_user = bmc_user,
     power = power,
-    collected_at = ksl_clean_scalar(raw$collected_at),
+    collected_at = cops_clean_scalar(raw$collected_at),
     state = "unknown"
   )
 
@@ -356,17 +356,17 @@ ksl_process_raw_node_file <- function(path, profile_users = NULL) {
 
       ipmi_rec$sdr <- list(
         status = as.integer(ipmi_raw$sdr_status),
-        summary = ksl_ipmi_sensor_summary(sdr_raw),
+        summary = cops_ipmi_sensor_summary(sdr_raw),
         raw = sdr_raw,
-        fans = ksl_ipmi_fans(sdr_raw))
+        fans = cops_ipmi_fans(sdr_raw))
       ipmi_rec$sensors <- list(
         status = as.integer(ipmi_raw$sensors_status),
         raw = sensors_raw,
-        temperatures = ksl_ipmi_temperatures(sensors_raw))
+        temperatures = cops_ipmi_temperatures(sensors_raw))
       ipmi_rec$fru <- list(
         status = as.integer(ipmi_raw$fru_status),
         raw = fru_raw,
-        product_name = ksl_first_match("Product Name\\s*:\\s*(.+)", fru_raw, ""))
+        product_name = cops_first_match("Product Name\\s*:\\s*(.+)", fru_raw, ""))
       sel_lines <- if (nzchar(sel_raw)) strsplit(sel_raw, "\n", fixed = TRUE)[[1]] else character(0)
       ipmi_rec$sel <- list(
         status = as.integer(ipmi_raw$sel_status),
@@ -377,20 +377,20 @@ ksl_process_raw_node_file <- function(path, profile_users = NULL) {
       ipmi_rec$mc_info <- list(
         status = as.integer(ipmi_raw$mc_info_status),
         raw = mc_raw,
-        manufacturer = ksl_first_match("Manufacturer Name\\s*:\\s*(.+)", mc_raw, ""),
-        fw = ksl_first_match("FW Revision\\s*:\\s*(.+)", mc_raw, ""))
+        manufacturer = cops_first_match("Manufacturer Name\\s*:\\s*(.+)", mc_raw, ""),
+        fw = cops_first_match("FW Revision\\s*:\\s*(.+)", mc_raw, ""))
     } else {
       ipmi_rec$state <- "failed"
       ipmi_rec$bmc_check <- power
     }
   }
 
-  ksl_write_json_atomic(ipmi_rec, file.path(KSL_IPMI_DIR, paste0(host, ".json")))
+  cops_write_json_atomic(ipmi_rec, file.path(COPS_IPMI_DIR, paste0(host, ".json")))
 
   # ----- SSH record ----------------------------------------------------------
   ssh_rec <- list(
     hostname = host,
-    collected_at = ksl_clean_scalar(raw$collected_at),
+    collected_at = cops_clean_scalar(raw$collected_at),
     state = "unknown",
     ssh_status = "unknown",
     power = power
@@ -413,18 +413,18 @@ ksl_process_raw_node_file <- function(path, profile_users = NULL) {
     ssh_rec$ssh_status <- "not_attempted_power_unknown"
     ssh_rec$state <- "failed"
   } else if (ssh_status == 0L && grepl("__KSL_HOST__", ssh_stdout, fixed = TRUE)) {
-    sections <- ksl_parse_probe_sections(ssh_stdout)
-    reported <- if (!is.null(sections) && nzchar(sections$host)) trimws(sections$host) else ksl_clean_scalar(ssh_raw$target)
-    if (!nzchar(reported)) reported <- ksl_clean_scalar(ssh_raw$target)
+    sections <- cops_parse_probe_sections(ssh_stdout)
+    reported <- if (!is.null(sections) && nzchar(sections$host)) trimws(sections$host) else cops_clean_scalar(ssh_raw$target)
+    if (!nzchar(reported)) reported <- cops_clean_scalar(ssh_raw$target)
     ssh_rec$reachable <- TRUE
     ssh_rec$ssh_status <- "reachable"
     ssh_rec$hostname_reported <- reported
-    ssh_rec$os <- ksl_parse_os_release(sections$os)
-    ssh_rec$uptime <- ksl_first_match("up ([^,]+)", sections$os, "")
-    ssh_rec$hardware <- ksl_parse_ssh_hardware(sections$hw)
-    ssh_rec$filesystems <- ksl_parse_filesystems(sections$fs)
-    ssh_rec$gpu <- ksl_parse_nvidia_smi(sections$gpu)
-    ssh_rec$inventory <- ksl_parse_ssh_inventory(sections$inventory)
+    ssh_rec$os <- cops_parse_os_release(sections$os)
+    ssh_rec$uptime <- cops_first_match("up ([^,]+)", sections$os, "")
+    ssh_rec$hardware <- cops_parse_ssh_hardware(sections$hw)
+    ssh_rec$filesystems <- cops_parse_filesystems(sections$fs)
+    ssh_rec$gpu <- cops_parse_nvidia_smi(sections$gpu)
+    ssh_rec$inventory <- cops_parse_ssh_inventory(sections$inventory)
     ssh_rec$node_telemetry <- list(status = 0L, raw = sections$detail)
     ssh_rec$state <- "collected"
   } else if (ssh_status == 0L) {
@@ -434,12 +434,12 @@ ksl_process_raw_node_file <- function(path, profile_users = NULL) {
     ssh_rec$state <- "failed"
   } else {
     ssh_rec$reachable <- FALSE
-    ssh_rec$ssh_status <- ksl_classify_ssh_error(ssh_status, ssh_stderr)
+    ssh_rec$ssh_status <- cops_classify_ssh_error(ssh_status, ssh_stderr)
     if (nzchar(ssh_stderr)) ssh_rec$ssh_error <- ssh_stderr
     ssh_rec$state <- "failed"
   }
 
-  ksl_write_json_atomic(ssh_rec, file.path(KSL_SSH_DIR, paste0(host, ".json")))
+  cops_write_json_atomic(ssh_rec, file.path(COPS_SSH_DIR, paste0(host, ".json")))
 
   # ----- live progress state -------------------------------------------------
   final_state <- "failed"
@@ -490,84 +490,84 @@ ksl_process_raw_node_file <- function(path, profile_users = NULL) {
   list(host = host, state = final_state, message = final_message)
 }
 
-ksl_collect_nodes <- function(racks = NULL) {
-  ksl_ensure_collection_dirs()
-  raw_dir <- file.path(KSL_COLLECTION_DIR, "raw")
+cops_collect_nodes <- function(racks = NULL) {
+  cops_ensure_collection_dirs()
+  raw_dir <- file.path(COPS_COLLECTION_DIR, "raw")
   dir.create(raw_dir, showWarnings = FALSE, recursive = TRUE)
   # Raw files are transient per-run intermediates.
   old_raw <- list.files(raw_dir, pattern = "\\.json$", full.names = TRUE)
   if (length(old_raw) > 0) file.remove(old_raw)
 
-  creds <- ksl_bmc_creds()
+  creds <- cops_bmc_creds()
   if (!file.exists(creds$path)) {
-    ksl_write_source_state("ipmi", "failed", message = "BMC credential file unavailable")
-    ksl_write_source_state("ssh", "failed", message = "BMC credential file unavailable")
+    cops_write_source_state("ipmi", "failed", message = "BMC credential file unavailable")
+    cops_write_source_state("ssh", "failed", message = "BMC credential file unavailable")
     return(invisible(NULL))
   }
-  profile_users <- ksl_bmc_profile_usernames(creds$path)
+  profile_users <- cops_bmc_profile_usernames(creds$path)
 
-  if (is.null(racks)) racks <- ksl_read_inventory()
-  servers <- ksl_inventory_servers(racks)
+  if (is.null(racks)) racks <- cops_read_inventory()
+  servers <- cops_inventory_servers(racks)
   total <- nrow(servers)
   if (total == 0) {
-    ksl_write_source_state("ipmi", "done", total = 0, nodes = 0,
+    cops_write_source_state("ipmi", "done", total = 0, nodes = 0,
                            message = "no servers in inventory")
-    ksl_write_source_state("ssh", "done", total = 0, nodes = 0,
+    cops_write_source_state("ssh", "done", total = 0, nodes = 0,
                            message = "no servers in inventory")
     return(invisible(NULL))
   }
 
-  cfg <- ksl_load_clusters()
-  workers <- ksl_worker_count("ipmi", cfg)
-  node_clusters <- ksl_slurm_node_clusters()
+  cfg <- cops_load_clusters()
+  workers <- cops_worker_count("ipmi", cfg)
+  node_clusters <- cops_slurm_node_clusters()
   clusters_cfg <- cfg
 
-  tsv <- tempfile("ksl-collect-input-", fileext = ".tsv")
+  tsv <- tempfile("cops-collect-input-", fileext = ".tsv")
   con <- file(tsv, "w")
   targets <- character(total)
   for (i in seq_len(total)) {
-    host <- ksl_clean_scalar(servers$hostname[i])
+    host <- cops_clean_scalar(servers$hostname[i])
     targets[i] <- host
-    bmc_ip <- if ("bmc_ip" %in% names(servers)) ksl_clean_scalar(servers$bmc_ip[i]) else ""
-    low_bw <- if ("low_bw" %in% names(servers)) ksl_clean_scalar(servers$low_bw[i]) else ""
-    if (!nzchar(low_bw)) low_bw <- ksl_legacy_name(host)
-    if (!nzchar(bmc_ip)) bmc_ip <- ksl_resolve_bmc_ip(host, low_bw)
-    ssh_target <- if ("ssh_host" %in% names(servers)) ksl_clean_scalar(servers$ssh_host[i]) else ""
-    if (!nzchar(ssh_target)) ssh_target <- if ("high_bw" %in% names(servers)) ksl_clean_scalar(servers$high_bw[i]) else ""
+    bmc_ip <- if ("bmc_ip" %in% names(servers)) cops_clean_scalar(servers$bmc_ip[i]) else ""
+    low_bw <- if ("low_bw" %in% names(servers)) cops_clean_scalar(servers$low_bw[i]) else ""
+    if (!nzchar(low_bw)) low_bw <- cops_legacy_name(host)
+    if (!nzchar(bmc_ip)) bmc_ip <- cops_resolve_bmc_ip(host, low_bw)
+    ssh_target <- if ("ssh_host" %in% names(servers)) cops_clean_scalar(servers$ssh_host[i]) else ""
+    if (!nzchar(ssh_target)) ssh_target <- if ("high_bw" %in% names(servers)) cops_clean_scalar(servers$high_bw[i]) else ""
     if (!nzchar(ssh_target)) ssh_target <- host
-    cluster <- ksl_node_cluster(host, node_clusters, racks = servers)
-    ssh_head <- if (!is.null(cluster)) ksl_cluster_head_node(cluster, clusters_cfg) else ""
+    cluster <- cops_node_cluster(host, node_clusters, racks = servers)
+    ssh_head <- if (!is.null(cluster)) cops_cluster_head_node(cluster, clusters_cfg) else ""
     if (is.null(ssh_head)) ssh_head <- ""
-    node_type <- if ("type" %in% names(servers)) ksl_clean_scalar(servers$type[i]) else "cpu"
+    node_type <- if ("type" %in% names(servers)) cops_clean_scalar(servers$type[i]) else "cpu"
     writeLines(paste(c(host, bmc_ip, ssh_target, ssh_head, node_type), collapse = "\t"), con)
   }
   close(con)
 
-  ksl_fetch_progress_set_phase("Node collection (IPMI + SSH)", source = "all")
-  ksl_fetch_progress_update(nodes = targets, state = "pending",
+  cops_fetch_progress_set_phase("Node collection (IPMI + SSH)", source = "all")
+  cops_fetch_progress_update(nodes = targets, state = "pending",
                             message = "Waiting for collector", force = TRUE)
 
   # Make live progress updates more responsive during the fan-out.
-  old_fetch_interval <- KSL_FETCH_PROGRESS_MIN_INTERVAL
-  KSL_FETCH_PROGRESS_MIN_INTERVAL <<- 0.05
-  on.exit({ KSL_FETCH_PROGRESS_MIN_INTERVAL <<- old_fetch_interval }, add = TRUE)
+  old_fetch_interval <- COPS_FETCH_PROGRESS_MIN_INTERVAL
+  COPS_FETCH_PROGRESS_MIN_INTERVAL <<- 0.05
+  on.exit({ COPS_FETCH_PROGRESS_MIN_INTERVAL <<- old_fetch_interval }, add = TRUE)
 
-  probe_b64 <- gsub("\n", "", jsonlite::base64_enc(charToRaw(KSL_SSH_PROBE)), fixed = TRUE)
-  joblog <- tempfile("ksl-parallel-joblog-")
-  parallel_tmp <- file.path(tempdir(), "ksl-parallel-tmp")
+  probe_b64 <- gsub("\n", "", jsonlite::base64_enc(charToRaw(COPS_SSH_PROBE)), fixed = TRUE)
+  joblog <- tempfile("cops-parallel-joblog-")
+  parallel_tmp <- file.path(tempdir(), "cops-parallel-tmp")
   dir.create(parallel_tmp, showWarnings = FALSE, recursive = TRUE)
-  worker <- file.path(Sys.getenv("KSL_BASE", getwd()), "bin", "ksl-collect-one-node")
+  worker <- file.path(Sys.getenv("COPS_BASE", getwd()), "bin", "cops-collect-one-node")
 
   script <- sprintf(
-    "KSL_BMC_CREDS=%s KSL_COLLECTION_DIR=%s KSL_SSH_PROBE_B64=%s /usr/bin/parallel --colsep '\\t' --jobs %d --joblog %s --tmpdir %s -a %s %s {1} {2} {3} {4} {5}",
-    shQuote(KSL_BMC_CREDS), shQuote(KSL_COLLECTION_DIR), shQuote(probe_b64),
+    "COPS_BMC_CREDS=%s COPS_COLLECTION_DIR=%s COPS_SSH_PROBE_B64=%s /usr/bin/parallel --colsep '\\t' --jobs %d --joblog %s --tmpdir %s -a %s %s {1} {2} {3} {4} {5}",
+    shQuote(COPS_BMC_CREDS), shQuote(COPS_COLLECTION_DIR), shQuote(probe_b64),
     as.integer(workers), shQuote(joblog), shQuote(parallel_tmp), shQuote(tsv), shQuote(worker))
 
   t0 <- Sys.time()
   timeout_secs <- max(600L, total * 60L)
-  env <- c("KSL_BMC_CREDS" = KSL_BMC_CREDS,
-           "KSL_COLLECTION_DIR" = KSL_COLLECTION_DIR,
-           "KSL_SSH_PROBE_B64" = probe_b64)
+  env <- c("COPS_BMC_CREDS" = COPS_BMC_CREDS,
+           "COPS_COLLECTION_DIR" = COPS_COLLECTION_DIR,
+           "COPS_SSH_PROBE_B64" = probe_b64)
 
   job <- parallel::mcparallel(exec_local_bash(script, env = env))
 
@@ -575,7 +575,7 @@ ksl_collect_nodes <- function(racks = NULL) {
   started_known <- character(0)
   while (is.null(suppressWarnings(parallel::mccollect(job, wait = FALSE, timeout = 0)))) {
     if (as.numeric(difftime(Sys.time(), t0, units = "secs")) > timeout_secs) {
-      warning("ksl_collect_nodes: timeout waiting for parallel")
+      warning("cops_collect_nodes: timeout waiting for parallel")
       break
     }
 
@@ -585,7 +585,7 @@ ksl_collect_nodes <- function(racks = NULL) {
       for (f in started_new) {
         marker <- tryCatch(jsonlite::fromJSON(f, simplifyVector = FALSE), error = function(e) NULL)
         if (!is.null(marker) && !is.null(marker$hostname)) {
-          ksl_fetch_progress_update(node = ksl_clean_scalar(marker$hostname),
+          cops_fetch_progress_update(node = cops_clean_scalar(marker$hostname),
                                     state = "connecting",
                                     message = "Collector started")
         }
@@ -598,8 +598,8 @@ ksl_collect_nodes <- function(racks = NULL) {
     json_new <- setdiff(json_files, json_known)
     if (length(json_new) > 0) {
       for (f in json_new) {
-        res <- ksl_process_raw_node_file(f, profile_users)
-        ksl_fetch_progress_update(node = res$host, state = res$state,
+        res <- cops_process_raw_node_file(f, profile_users)
+        cops_fetch_progress_update(node = res$host, state = res$state,
                                   message = res$message, force = TRUE)
         file.remove(f)
         json_known <- c(json_known, f)
@@ -614,7 +614,7 @@ ksl_collect_nodes <- function(racks = NULL) {
   for (f in started_new) {
     marker <- tryCatch(jsonlite::fromJSON(f, simplifyVector = FALSE), error = function(e) NULL)
     if (!is.null(marker) && !is.null(marker$hostname)) {
-      ksl_fetch_progress_update(node = ksl_clean_scalar(marker$hostname),
+      cops_fetch_progress_update(node = cops_clean_scalar(marker$hostname),
                                 state = "connecting",
                                 message = "Collector started")
     }
@@ -625,8 +625,8 @@ ksl_collect_nodes <- function(racks = NULL) {
   json_files <- list.files(raw_dir, pattern = "\\.json$", full.names = TRUE)
   json_new <- setdiff(json_files, json_known)
   for (f in json_new) {
-    res <- ksl_process_raw_node_file(f, profile_users)
-    ksl_fetch_progress_update(node = res$host, state = res$state,
+    res <- cops_process_raw_node_file(f, profile_users)
+    cops_fetch_progress_update(node = res$host, state = res$state,
                               message = res$message, force = TRUE)
     file.remove(f)
     json_known <- c(json_known, f)
@@ -635,21 +635,21 @@ ksl_collect_nodes <- function(racks = NULL) {
   result <- suppressWarnings(parallel::mccollect(job, wait = TRUE, timeout = 30))
   if (!is.null(result) && is.list(result) && length(result) > 0 &&
       is.list(result[[1L]]) && !is.null(result[[1L]]$status) && result[[1L]]$status != 0) {
-    warning("ksl_collect_nodes: parallel command failed: ", ksl_or_dash(result[[1L]]$stderr))
+    warning("cops_collect_nodes: parallel command failed: ", cops_or_dash(result[[1L]]$stderr))
   }
 
   terminal <- c("completed", "failed", "timeout", "unreachable")
   for (h in targets) {
-    rec <- .ksl_fetch_progress$nodes[[h]]
+    rec <- .cops_fetch_progress$nodes[[h]]
     if (is.null(rec) || !(rec$state %in% terminal)) {
-      ksl_fetch_progress_update(node = h, state = "failed",
+      cops_fetch_progress_update(node = h, state = "failed",
                                 message = "Worker did not complete", force = TRUE)
     }
   }
 
-  ksl_write_source_state("ipmi", "done", current = total, total = total, nodes = total,
+  cops_write_source_state("ipmi", "done", current = total, total = total, nodes = total,
                          message = "single-node collection complete")
-  ksl_write_source_state("ssh", "done", current = total, total = total, nodes = total,
+  cops_write_source_state("ssh", "done", current = total, total = total, nodes = total,
                          message = "single-node collection complete")
 
   invisible(NULL)
@@ -659,7 +659,7 @@ ksl_collect_nodes <- function(racks = NULL) {
 # Inventory helpers
 # ---------------------------------------------------------------------------
 
-ksl_read_inventory <- function(path = KSL_RACKS_PATH) {
+cops_read_inventory <- function(path = COPS_RACKS_PATH) {
   if (!file.exists(path)) return(NULL)
   df <- tryCatch(
     read.csv(path, stringsAsFactors = FALSE, strip.white = TRUE,
@@ -683,24 +683,24 @@ ksl_read_inventory <- function(path = KSL_RACKS_PATH) {
   df
 }
 
-ksl_clean_scalar <- function(x, default = "") {
+cops_clean_scalar <- function(x, default = "") {
   if (is.null(x) || length(x) == 0 || is.na(x[1])) return(default)
   out <- trimws(as.character(x[1]))
   if (!nzchar(out) || toupper(out) == "NA") default else out
 }
 
-# Local fallbacks so collect.R can run standalone (bin/ksl-collect) while
+# Local fallbacks so collect.R can run standalone (bin/cops-collect) while
 # still using the same names as inventory.R when sourced through app.R.
-if (!exists("ksl_or_empty", mode = "function")) {
-  ksl_or_empty <- function(x, default = "") {
+if (!exists("cops_or_empty", mode = "function")) {
+  cops_or_empty <- function(x, default = "") {
     if (is.null(x) || length(x) == 0) return(default)
     if (is.list(x) && !is.null(x$value)) x <- x$value
     if (length(x) == 0 || is.na(x[1])) return(default)
     as.character(x[1])
   }
 }
-if (!exists("ksl_or_num", mode = "function")) {
-  ksl_or_num <- function(x, default = NA_real_) {
+if (!exists("cops_or_num", mode = "function")) {
+  cops_or_num <- function(x, default = NA_real_) {
     if (is.null(x) || length(x) == 0) return(default)
     if (is.list(x) && !is.null(x$value)) x <- x$value
     v <- suppressWarnings(as.numeric(x[1]))
@@ -708,10 +708,10 @@ if (!exists("ksl_or_num", mode = "function")) {
   }
 }
 
-ksl_inventory_servers <- function(df) {
+cops_inventory_servers <- function(df) {
   if (is.null(df)) return(character(0))
   type <- if ("type" %in% names(df)) tolower(df$type) else ""
-  bmc <- if ("bmc_ip" %in% names(df)) vapply(df$bmc_ip, ksl_clean_scalar, "") else rep("", nrow(df))
+  bmc <- if ("bmc_ip" %in% names(df)) vapply(df$bmc_ip, cops_clean_scalar, "") else rep("", nrow(df))
   # A configured BMC address defines collection inventory.  This avoids
   # treating rack furniture historically mislabeled CPU (cable-management,
   # KVMs, fibre panels) as servers while still including all real node types.
@@ -724,22 +724,22 @@ ksl_inventory_servers <- function(df) {
 # BMC credentials
 # ---------------------------------------------------------------------------
 
-ksl_bmc_creds <- function() {
+cops_bmc_creds <- function() {
   # The collector only needs the path.  ipmitool reads the root-only
   # credential file locally on the COPS management node and exports IPMI_PASSWORD immediately
   # before exec'ing.  The password therefore never appears in an argv,
   # collector record, log, or R object.
-  list(path = KSL_BMC_CREDS, username = "root")
+  list(path = COPS_BMC_CREDS, username = "root")
 }
 
 # Print ordered profiles as id|base64(user)|base64(password). The preferred
 # per-node profile is emitted first. This Python runs locally on the COPS management node;
 # passwords never enter R, argv, logs, or frontend JSON.
-ksl_bmc_profile_reader <- function(creds_file) {
+cops_bmc_profile_reader <- function(creds_file) {
   paste0(
     "import os,json,base64; c=json.load(open(", shQuote(creds_file), ")); ",
     "p=c.get('profiles') or [{'id':'default','username':c.get('username','root'),'password':c.get('password','')}]; ",
-    "want=(c.get('node_credentials') or {}).get(os.environ.get('KSL_NODE','')); ",
+    "want=(c.get('node_credentials') or {}).get(os.environ.get('COPS_NODE','')); ",
     "p=sorted(p,key=lambda x:0 if x.get('id')==want else 1); ",
     "[(print(str(x.get('id','default'))+'|'+base64.b64encode(str(x.get('username','root')).encode()).decode()+'|'+base64.b64encode(str(x.get('password','')).encode()).decode())) for x in p if str(x.get('password',''))]"
   )
@@ -748,7 +748,7 @@ ksl_bmc_profile_reader <- function(creds_file) {
 # Resolve all profile ids to usernames in one call without loading passwords
 # into R.  The Python helper prints only id|base64(username); passwords stay in
 # the root-only file and never enter cache/inventory/browser data.
-ksl_bmc_profile_usernames <- function(creds_file) {
+cops_bmc_profile_usernames <- function(creds_file) {
   if (!file.exists(creds_file)) return(character(0))
   py <- paste0(
     "import json,sys,base64; c=json.load(open(sys.argv[1])); ",
@@ -766,7 +766,7 @@ ksl_bmc_profile_usernames <- function(creds_file) {
   users
 }
 
-ksl_remember_bmc_profiles <- function(power_results, creds_file) {
+cops_remember_bmc_profiles <- function(power_results, creds_file) {
   matched <- lapply(power_results, function(x) x$credential_profile)
   matched <- matched[vapply(matched, function(x) length(x) == 1 && nzchar(x), logical(1))]
   if (!length(matched)) return(invisible(TRUE))
@@ -789,7 +789,7 @@ ksl_remember_bmc_profiles <- function(power_results, creds_file) {
 # IPMI collector
 # ---------------------------------------------------------------------------
 
-ksl_ipmi_power_state <- function(out, err) {
+cops_ipmi_power_state <- function(out, err) {
   txt <- tolower(trimws(paste(out, err, collapse = " ")))
   if (grepl("power is on", txt)) return("on")
   if (grepl("power is off", txt)) return("off")
@@ -799,31 +799,31 @@ ksl_ipmi_power_state <- function(out, err) {
   "unknown"
 }
 
-ksl_ipmi_cmd <- function(bmc_ip, creds_file, subcmd, hostname = "") {
-  py <- ksl_bmc_profile_reader(creds_file)
+cops_ipmi_cmd <- function(bmc_ip, creds_file, subcmd, hostname = "") {
+  py <- cops_bmc_profile_reader(creds_file)
   sprintf(paste(
-    "set +e; KSL_NODE=%s; export KSL_NODE; _ksl_profiles=$(/usr/bin/python3 -c %s); _ksl_rc=1;",
+    "set +e; COPS_NODE=%s; export COPS_NODE; _ksl_profiles=$(/usr/bin/python3 -c %s); _ksl_rc=1;",
     "while IFS='|' read -r _ksl_id _ksl_u64 _ksl_p64; do",
     "IPMI_USER=$(printf '%%s' \"$_ksl_u64\" | base64 -d); IPMI_PASSWORD=$(printf '%%s' \"$_ksl_p64\" | base64 -d); export IPMI_PASSWORD;",
     "_ksl_out=$(/usr/bin/timeout 35 /usr/bin/ipmitool -I lanplus -H %s -U \"$IPMI_USER\" -E -N 10 -R 2 -C 17 %s 2>&1); _ksl_rc=$?; printf '%%s\\n' \"$_ksl_out\";",
     # "Unable to establish IPMI session" is also emitted for bad passwords by
     # several BMC vendors, so it must not be classified as a transport failure.
-    "[ $_ksl_rc -eq 0 ] && exit 0; [ $_ksl_rc -eq 124 ] && break; printf '%%s' \"$_ksl_out\" | grep -Eqi 'timed? out|no route|could not open socket|connection refused|network is unreachable' && break; done <<KSL_PROFILES",
-    "$_ksl_profiles", "KSL_PROFILES", "exit $_ksl_rc", sep = "\n"
+    "[ $_ksl_rc -eq 0 ] && exit 0; [ $_ksl_rc -eq 124 ] && break; printf '%%s' \"$_ksl_out\" | grep -Eqi 'timed? out|no route|could not open socket|connection refused|network is unreachable' && break; done <<COPS_PROFILES",
+    "$_ksl_profiles", "COPS_PROFILES", "exit $_ksl_rc", sep = "\n"
   ), shQuote(hostname), shQuote(py), shQuote(bmc_ip), subcmd)
 }
 
-ksl_discover_ipmi_power <- function(servers, creds_file, workers = 10L) {
+cops_discover_ipmi_power <- function(servers, creds_file, workers = 10L) {
   rows <- vapply(seq_len(nrow(servers)), function(i) {
-    paste(ksl_clean_scalar(servers$hostname[i]), ksl_clean_scalar(servers$bmc_ip[i]))
+    paste(cops_clean_scalar(servers$hostname[i]), cops_clean_scalar(servers$bmc_ip[i]))
   }, "")
   rows <- rows[nzchar(rows) & grepl(" [0-9.]+$", rows)]
   if (length(rows) == 0) return(list())
   workers <- max(1L, min(100L, as.integer(workers)))
-  py <- ksl_bmc_profile_reader(creds_file)
+  py <- cops_bmc_profile_reader(creds_file)
   worker <- paste(
-    "host=$1; ip=$2; KSL_NODE=$host; export KSL_NODE;",
-    "profiles=$(/usr/bin/python3 -c \"$KSL_CREDS_PY\"); rc=1; matched=; out=;",
+    "host=$1; ip=$2; COPS_NODE=$host; export COPS_NODE;",
+    "profiles=$(/usr/bin/python3 -c \"$COPS_CREDS_PY\"); rc=1; matched=; out=;",
     "while IFS='|' read -r cid u64 p64; do",
     "[ -n \"$p64\" ] || continue; IPMI_USER=$(printf '%s' \"$u64\" | base64 -d);",
     "IPMI_PASSWORD=$(printf '%s' \"$p64\" | base64 -d); export IPMI_PASSWORD;",
@@ -832,51 +832,51 @@ ksl_discover_ipmi_power <- function(servers, creds_file, workers = 10L) {
     # A different password cannot repair a dead network path. Avoid multiplying
     # the timeout by the number of configured profiles for unreachable BMCs.
     "[ $rc -eq 124 ] && break; printf '%s' \"$out\" | grep -Eqi 'timed? out|no route|could not open socket|connection refused|network is unreachable' && break;",
-    "done <<KSL_PROFILES", "$profiles", "KSL_PROFILES",
-    "enc=$(printf '%s' \"$out\" | base64 -w0); printf '%s|%s|%s|%s|%s|KSL_END\\n' \"$host\" \"$ip\" \"$rc\" \"$matched\" \"$enc\"",
+    "done <<COPS_PROFILES", "$profiles", "COPS_PROFILES",
+    "enc=$(printf '%s' \"$out\" | base64 -w0); printf '%s|%s|%s|%s|%s|COPS_END\\n' \"$host\" \"$ip\" \"$rc\" \"$matched\" \"$enc\"",
     sep = "\n"
   )
   cmd <- sprintf(paste(
-    "KSL_CREDS_PY=%s; export KSL_CREDS_PY;",
-    "cat <<'KSL_IPMI_TARGETS' | xargs -r -P %d -n 2 sh -c %s _",
-    "%s", "KSL_IPMI_TARGETS", sep = "\n"
+    "COPS_CREDS_PY=%s; export COPS_CREDS_PY;",
+    "cat <<'COPS_IPMI_TARGETS' | xargs -r -P %d -n 2 sh -c %s _",
+    "%s", "COPS_IPMI_TARGETS", sep = "\n"
   ), shQuote(py), workers, shQuote(worker), paste(rows, collapse = "\n"))
   res <- exec_local_bash(cmd)
   found <- list()
   for (line in strsplit(res$stdout, "\n", fixed = TRUE)[[1]]) {
     fields <- strsplit(line, "|", fixed = TRUE)[[1]]
-    if (length(fields) != 6 || fields[6] != "KSL_END") next
+    if (length(fields) != 6 || fields[6] != "COPS_END") next
     raw <- tryCatch(rawToChar(jsonlite::base64_dec(fields[5])), error = function(e) "")
     found[[fields[1]]] <- list(ip = fields[2], status = suppressWarnings(as.integer(fields[3])),
                                stdout = raw, stderr = if (fields[3] == "0") "" else raw,
-                               power = ksl_ipmi_power_state(raw, ""),
+                               power = cops_ipmi_power_state(raw, ""),
                                credential_profile = fields[4])
   }
   found
 }
 
-ksl_collect_ipmi_details <- function(servers, power_results, creds_file, workers = 10L) {
+cops_collect_ipmi_details <- function(servers, power_results, creds_file, workers = 10L) {
   eligible <- vapply(seq_len(nrow(servers)), function(i) {
-    host <- ksl_clean_scalar(servers$hostname[i])
+    host <- cops_clean_scalar(servers$hostname[i])
     !is.null(power_results[[host]]) && power_results[[host]]$power %in% c("on", "off")
   }, logical(1))
   servers <- servers[eligible, , drop = FALSE]
   if (nrow(servers) == 0) return(list())
   rows <- vapply(seq_len(nrow(servers)), function(i) {
-    host <- ksl_clean_scalar(servers$hostname[i])
-    paste(host, ksl_clean_scalar(servers$bmc_ip[i]),
-          ksl_clean_scalar(power_results[[host]]$credential_profile))
+    host <- cops_clean_scalar(servers$hostname[i])
+    paste(host, cops_clean_scalar(servers$bmc_ip[i]),
+          cops_clean_scalar(power_results[[host]]$credential_profile))
   }, "")
   workers <- max(1L, min(100L, as.integer(workers)))
-  py <- ksl_bmc_profile_reader(creds_file)
+  py <- cops_bmc_profile_reader(creds_file)
   worker <- paste(
-    "host=$1; ip=$2; cid=$3; KSL_NODE=$host; export KSL_NODE;",
-    "profiles=$(/usr/bin/python3 -c \"$KSL_CREDS_PY\");",
+    "host=$1; ip=$2; cid=$3; COPS_NODE=$host; export COPS_NODE;",
+    "profiles=$(/usr/bin/python3 -c \"$COPS_CREDS_PY\");",
     "line=$(printf '%s\\n' \"$profiles\" | awk -F'|' -v id=\"$cid\" '$1==id {print; exit}');",
     "[ -n \"$line\" ] || line=$(printf '%s\\n' \"$profiles\" | sed -n '1p');",
     "u64=$(printf '%s' \"$line\" | cut -d'|' -f2); p64=$(printf '%s' \"$line\" | cut -d'|' -f3);",
     "IPMI_USER=$(printf '%s' \"$u64\" | base64 -d); IPMI_PASSWORD=$(printf '%s' \"$p64\" | base64 -d); export IPMI_PASSWORD;",
-    "exec >\"$KSL_IPMI_TMP/$host\"; run_ipmi() {",
+    "exec >\"$COPS_IPMI_TMP/$host\"; run_ipmi() {",
     "out=$(/usr/bin/timeout 35 /usr/bin/ipmitool -I lanplus -H \"$ip\" -U \"$IPMI_USER\" -E -N 10 -R 2 -C 17 \"$@\" 2>&1);",
     "printf '%s' \"$out\" | base64 -w0; };",
     # `sdr type temperature` replaces the historical `sensor list`: it returns
@@ -887,33 +887,33 @@ ksl_collect_ipmi_details <- function(servers, power_results, creds_file, workers
     # Bounded SEL: aged Dell BMCs hold thousands of entries and a full elist
     # dominates the per-node cost.  The node drawer loads full SEL on demand via
     # the dedicated SEL path, so the bulk pass only needs recent events.
-    "run_ipmi sel elist last 50; printf '|'; run_ipmi mc info; printf '|KSL_END\\n'"
+    "run_ipmi sel elist last 50; printf '|'; run_ipmi mc info; printf '|COPS_END\\n'"
   )
   cmd <- sprintf(paste(
-    "KSL_CREDS_PY=%s; KSL_IPMI_TMP=$(mktemp -d); trap 'rm -rf \"$KSL_IPMI_TMP\"' EXIT; export KSL_CREDS_PY KSL_IPMI_TMP;",
-    "cat <<'KSL_IPMI_TARGETS' | xargs -r -P %d -n 3 sh -c %s _",
-    "%s", "KSL_IPMI_TARGETS", "cat \"$KSL_IPMI_TMP\"/*", sep = "\n"
+    "COPS_CREDS_PY=%s; COPS_IPMI_TMP=$(mktemp -d); trap 'rm -rf \"$COPS_IPMI_TMP\"' EXIT; export COPS_CREDS_PY COPS_IPMI_TMP;",
+    "cat <<'COPS_IPMI_TARGETS' | xargs -r -P %d -n 3 sh -c %s _",
+    "%s", "COPS_IPMI_TARGETS", "cat \"$COPS_IPMI_TMP\"/*", sep = "\n"
   ), shQuote(py), workers, shQuote(worker), paste(rows, collapse = "\n"))
   res <- exec_local_bash(cmd)
   decode <- function(x) tryCatch(rawToChar(jsonlite::base64_dec(x)), error = function(e) "")
   found <- list()
   for (line in strsplit(res$stdout, "\n", fixed = TRUE)[[1]]) {
     fields <- strsplit(line, "|", fixed = TRUE)[[1]]
-    if (length(fields) != 8 || fields[8] != "KSL_END") next
+    if (length(fields) != 8 || fields[8] != "COPS_END") next
     raw <- lapply(fields[3:7], decode)
     found[[fields[1]]] <- list(
-      sdr = list(status = 0L, summary = ksl_ipmi_sensor_summary(raw[[1]]), raw = raw[[1]],
-                 fans = ksl_ipmi_fans(raw[[1]])),
-      sensors = list(status = 0L, raw = raw[[2]], temperatures = ksl_ipmi_temperatures(raw[[2]])),
-      fru = list(status = 0L, raw = raw[[3]], product_name = ksl_first_match("Product Name\\s*:\\s*(.+)", raw[[3]], "")),
+      sdr = list(status = 0L, summary = cops_ipmi_sensor_summary(raw[[1]]), raw = raw[[1]],
+                 fans = cops_ipmi_fans(raw[[1]])),
+      sensors = list(status = 0L, raw = raw[[2]], temperatures = cops_ipmi_temperatures(raw[[2]])),
+      fru = list(status = 0L, raw = raw[[3]], product_name = cops_first_match("Product Name\\s*:\\s*(.+)", raw[[3]], "")),
       # `count` is the recent-window size, not the lifetime total: the bulk pass
       # requests only the last 50 entries.  Flagged so no consumer reports it as
       # a complete SEL depth.
       sel = list(status = 0L, raw = raw[[4]], bounded = TRUE, window = 50L,
                  count = length(grep("\\|", strsplit(raw[[4]], "\\n")[[1]]))),
       mc_info = list(status = 0L, raw = raw[[5]],
-                     manufacturer = ksl_first_match("Manufacturer Name\\s*:\\s*(.+)", raw[[5]], ""),
-                     fw = ksl_first_match("FW Revision\\s*:\\s*(.+)", raw[[5]], "")))
+                     manufacturer = cops_first_match("Manufacturer Name\\s*:\\s*(.+)", raw[[5]], ""),
+                     fw = cops_first_match("FW Revision\\s*:\\s*(.+)", raw[[5]], "")))
   }
   found
 }
@@ -924,9 +924,9 @@ ksl_collect_ipmi_details <- function(servers, power_results, creds_file, workers
 #' and rate-limited, while sshd on a compute node is cheap.  They therefore get
 #' independent knobs.  Existing `ipmi.max_workers` config keeps working; the SSH
 #' fan-out falls back to it only when no dedicated value is set.
-ksl_worker_count <- function(kind = c("ipmi", "ssh"), cfg = NULL) {
+cops_worker_count <- function(kind = c("ipmi", "ssh"), cfg = NULL) {
   kind <- match.arg(kind)
-  if (is.null(cfg)) cfg <- ksl_load_clusters()
+  if (is.null(cfg)) cfg <- cops_load_clusters()
   defaults <- list(ipmi = 24L, ssh = 32L)
   raw <- if (identical(kind, "ssh")) {
     if (!is.null(cfg$ssh$max_workers)) cfg$ssh$max_workers else NULL
@@ -947,10 +947,10 @@ ksl_worker_count <- function(kind = c("ipmi", "ssh"), cfg = NULL) {
 #'
 #' bmc_map.txt is keyed by LEGACY names (node01).  Falls back to the node
 #' hosts JSON if the map has no entry.  Returns "" when no IP is found.
-ksl_resolve_bmc_ip <- function(hostname, low_bw = NULL) {
-  if (is.null(low_bw) || !nzchar(low_bw)) low_bw <- ksl_legacy_name(hostname)
-  cfg <- ksl_load_clusters()
-  bmc_map <- if (!is.null(cfg$bmc_map_file) && nzchar(cfg$bmc_map_file)) cfg$bmc_map_file else if (exists("ksl_site")) ksl_site()$bmc_map_file else Sys.getenv("COPS_BMC_MAP_FILE", "/opt/ksl-hpc-ops/config/bmc_map.txt")
+cops_resolve_bmc_ip <- function(hostname, low_bw = NULL) {
+  if (is.null(low_bw) || !nzchar(low_bw)) low_bw <- cops_legacy_name(hostname)
+  cfg <- cops_load_clusters()
+  bmc_map <- if (!is.null(cfg$bmc_map_file) && nzchar(cfg$bmc_map_file)) cfg$bmc_map_file else if (exists("cops_site")) cops_site()$bmc_map_file else Sys.getenv("COPS_BMC_MAP_FILE", "/opt/COPS/config/bmc_map.txt")
   if (file.exists(bmc_map)) {
     for (line in readLines(bmc_map, warn = FALSE)) {
       line <- trimws(line)
@@ -965,65 +965,65 @@ ksl_resolve_bmc_ip <- function(hostname, low_bw = NULL) {
   ""
 }
 
-ksl_collect_ipmi <- function(racks = NULL) {
-  ksl_ensure_collection_dirs()
+cops_collect_ipmi <- function(racks = NULL) {
+  cops_ensure_collection_dirs()
   t0 <- Sys.time()
-  ksl_write_source_state("ipmi", "running", current = 0, total = 0,
+  cops_write_source_state("ipmi", "running", current = 0, total = 0,
                          message = "starting local IPMI power discovery")
 
-  creds <- ksl_bmc_creds()
+  creds <- cops_bmc_creds()
   if (!file.exists(creds$path)) {
-    ksl_write_source_state("ipmi", "failed", message = "BMC credential file unavailable")
+    cops_write_source_state("ipmi", "failed", message = "BMC credential file unavailable")
     return(invisible(NULL))
   }
-  profile_users <- ksl_bmc_profile_usernames(creds$path)
+  profile_users <- cops_bmc_profile_usernames(creds$path)
 
-  if (is.null(racks)) racks <- ksl_read_inventory()
-  servers <- ksl_inventory_servers(racks)
+  if (is.null(racks)) racks <- cops_read_inventory()
+  servers <- cops_inventory_servers(racks)
   total <- nrow(servers)
   if (total == 0) {
-    ksl_write_source_state("ipmi", "done", total = 0, nodes = 0,
+    cops_write_source_state("ipmi", "done", total = 0, nodes = 0,
                            message = "no servers in inventory")
     return(invisible(NULL))
   }
 
-  all_hosts <- vapply(seq_len(total), function(i) ksl_clean_scalar(servers$hostname[i]), "")
+  all_hosts <- vapply(seq_len(total), function(i) cops_clean_scalar(servers$hostname[i]), "")
   all_hosts <- all_hosts[nzchar(all_hosts)]
-  ksl_fetch_progress_set_phase("IPMI power discovery", source = "ipmi")
-  ksl_fetch_progress_update(nodes = all_hosts, state = "collecting",
+  cops_fetch_progress_set_phase("IPMI power discovery", source = "ipmi")
+  cops_fetch_progress_update(nodes = all_hosts, state = "collecting",
                             message = "Discovering BMC power", force = TRUE)
 
   on_count <- 0
   off_count <- 0
   unreachable_count <- 0
 
-  cfg <- ksl_load_clusters()
-  workers <- ksl_worker_count("ipmi", cfg)
-  ksl_write_source_state("ipmi", "running", current = 0, total = total, nodes = 0,
+  cfg <- cops_load_clusters()
+  workers <- cops_worker_count("ipmi", cfg)
+  cops_write_source_state("ipmi", "running", current = 0, total = total, nodes = 0,
                          message = sprintf("power discovery across %d BMCs (%d parallel)",
                                            total, workers))
   # Complete power discovery for the entire configured BMC inventory before
   # any detailed telemetry or any later SSH validation begins.
-  power_results <- ksl_discover_ipmi_power(servers, creds$path, workers)
-  if (!ksl_remember_bmc_profiles(power_results, creds$path)) {
+  power_results <- cops_discover_ipmi_power(servers, creds$path, workers)
+  if (!cops_remember_bmc_profiles(power_results, creds$path)) {
     warning("BMC power discovery succeeded but profile affinity could not be saved")
   }
   power_values <- vapply(power_results, function(x) x$power, "")
-  ksl_write_source_state("ipmi", "running", current = 0, total = total,
+  cops_write_source_state("ipmi", "running", current = 0, total = total,
                          nodes = length(power_results),
                          message = sprintf("power discovery complete: %d on, %d off, %d BMC unreachable/unknown; collecting BMC telemetry",
                            sum(power_values == "on"), sum(power_values == "off"),
                            sum(!power_values %in% c("on", "off"))))
-  detail_results <- ksl_collect_ipmi_details(servers, power_results, creds$path, workers)
+  detail_results <- cops_collect_ipmi_details(servers, power_results, creds$path, workers)
 
   for (i in seq_len(total)) {
-    hostname <- ksl_clean_scalar(servers$hostname[i])
+    hostname <- cops_clean_scalar(servers$hostname[i])
     if (!nzchar(hostname)) next
 
-    ksl_write_source_progress("ipmi", "running", current = i, total = total,
+    cops_write_source_progress("ipmi", "running", current = i, total = total,
                               nodes = 0, message = sprintf("recording %s", hostname))
 
-    ksl_fetch_progress_update(node = hostname, state = "collecting",
+    cops_fetch_progress_update(node = hostname, state = "collecting",
                               message = "Collecting BMC telemetry")
 
     rec <- list(
@@ -1033,14 +1033,14 @@ ksl_collect_ipmi <- function(racks = NULL) {
       # when power discovery authenticates successfully.
       bmc_user = creds$username,
       power = "unknown",
-      collected_at = ksl_timestamp(),
+      collected_at = cops_timestamp(),
       state = "unknown"
     )
 
-    bmc_ip <- if ("bmc_ip" %in% names(servers)) ksl_clean_scalar(servers$bmc_ip[i]) else ""
-    low_bw <- if ("low_bw" %in% names(servers)) ksl_clean_scalar(servers$low_bw[i]) else ""
-    if (!nzchar(low_bw)) low_bw <- ksl_legacy_name(hostname)
-    if (!nzchar(bmc_ip)) bmc_ip <- ksl_resolve_bmc_ip(hostname, low_bw)
+    bmc_ip <- if ("bmc_ip" %in% names(servers)) cops_clean_scalar(servers$bmc_ip[i]) else ""
+    low_bw <- if ("low_bw" %in% names(servers)) cops_clean_scalar(servers$low_bw[i]) else ""
+    if (!nzchar(low_bw)) low_bw <- cops_legacy_name(hostname)
+    if (!nzchar(bmc_ip)) bmc_ip <- cops_resolve_bmc_ip(hostname, low_bw)
 
     rec$bmc_ip <- bmc_ip
 
@@ -1086,8 +1086,8 @@ ksl_collect_ipmi <- function(racks = NULL) {
       }
     }
 
-    ipmi_file <- file.path(KSL_IPMI_DIR, paste0(hostname, ".json"))
-    ksl_write_json_atomic(rec, ipmi_file)
+    ipmi_file <- file.path(COPS_IPMI_DIR, paste0(hostname, ".json"))
+    cops_write_json_atomic(rec, ipmi_file)
 
     ipmi_final_state <- if (identical(rec$state, "collected")) "completed" else "unreachable"
     ipmi_final_msg <- if (identical(rec$power, "on")) {
@@ -1099,11 +1099,11 @@ ksl_collect_ipmi <- function(racks = NULL) {
     } else {
       rec$power
     }
-    ksl_fetch_progress_update(node = hostname, state = ipmi_final_state,
+    cops_fetch_progress_update(node = hostname, state = ipmi_final_state,
                               message = ipmi_final_msg)
   }
 
-  ksl_write_source_state("ipmi", "done", current = total, total = total,
+  cops_write_source_state("ipmi", "done", current = total, total = total,
                          nodes = on_count,
                          message = sprintf("%d on, %d off, %d bmc_unreachable in %.1fs",
                                            on_count, off_count, unreachable_count,
@@ -1111,42 +1111,42 @@ ksl_collect_ipmi <- function(racks = NULL) {
   invisible(NULL)
 }
 
-ksl_ipmi_sdr <- function(bmc_ip, creds) {
+cops_ipmi_sdr <- function(bmc_ip, creds) {
   if (!nzchar(bmc_ip)) return(list())
-  res <- exec_local_bash(ksl_ipmi_cmd(bmc_ip, creds$path, "sdr list"))
-  list(status = res$status, summary = ksl_ipmi_sensor_summary(res$stdout), raw = res$stdout)
+  res <- exec_local_bash(cops_ipmi_cmd(bmc_ip, creds$path, "sdr list"))
+  list(status = res$status, summary = cops_ipmi_sensor_summary(res$stdout), raw = res$stdout)
 }
 
-ksl_ipmi_sensors <- function(bmc_ip, creds) {
+cops_ipmi_sensors <- function(bmc_ip, creds) {
   if (!nzchar(bmc_ip)) return(list())
-  res <- exec_local_bash(ksl_ipmi_cmd(bmc_ip, creds$path, "sdr type temperature"))
+  res <- exec_local_bash(cops_ipmi_cmd(bmc_ip, creds$path, "sdr type temperature"))
   list(status = res$status, raw = res$stdout,
-       temperatures = ksl_ipmi_temperatures(res$stdout))
+       temperatures = cops_ipmi_temperatures(res$stdout))
 }
 
-ksl_ipmi_fru <- function(bmc_ip, creds) {
+cops_ipmi_fru <- function(bmc_ip, creds) {
   if (!nzchar(bmc_ip)) return(list())
-  res <- exec_local_bash(ksl_ipmi_cmd(bmc_ip, creds$path, "fru print 0"))
+  res <- exec_local_bash(cops_ipmi_cmd(bmc_ip, creds$path, "fru print 0"))
   list(status = res$status, raw = res$stdout,
-       product_name = ksl_first_match("Product Name\\s*:\\s*(.+)", res$stdout, ""))
+       product_name = cops_first_match("Product Name\\s*:\\s*(.+)", res$stdout, ""))
 }
 
-ksl_ipmi_sel <- function(bmc_ip, creds) {
+cops_ipmi_sel <- function(bmc_ip, creds) {
   if (!nzchar(bmc_ip)) return(list())
-  res <- exec_local_bash(ksl_ipmi_cmd(bmc_ip, creds$path, "sel elist"))
+  res <- exec_local_bash(cops_ipmi_cmd(bmc_ip, creds$path, "sel elist"))
   list(status = res$status, raw = res$stdout,
        count = length(grep("\\|", unlist(strsplit(res$stdout, "\\n")))))
 }
 
-ksl_ipmi_mc_info <- function(bmc_ip, creds) {
+cops_ipmi_mc_info <- function(bmc_ip, creds) {
   if (!nzchar(bmc_ip)) return(list())
-  res <- exec_local_bash(ksl_ipmi_cmd(bmc_ip, creds$path, "mc info"))
+  res <- exec_local_bash(cops_ipmi_cmd(bmc_ip, creds$path, "mc info"))
   list(status = res$status, raw = res$stdout,
-       manufacturer = ksl_first_match("Manufacturer Name\\s*:\\s*(.+)", res$stdout, ""),
-       fw = ksl_first_match("FW Revision\\s*:\\s*(.+)", res$stdout, ""))
+       manufacturer = cops_first_match("Manufacturer Name\\s*:\\s*(.+)", res$stdout, ""),
+       fw = cops_first_match("FW Revision\\s*:\\s*(.+)", res$stdout, ""))
 }
 
-ksl_ipmi_sensor_summary <- function(txt) {
+cops_ipmi_sensor_summary <- function(txt) {
   if (!nzchar(txt)) return(list())
   lines <- strsplit(txt, "\n")[[1]]
   lines <- trimws(lines[nzchar(lines)])
@@ -1158,7 +1158,7 @@ ksl_ipmi_sensor_summary <- function(txt) {
   )
 }
 
-ksl_ipmi_temperatures <- function(txt) {
+cops_ipmi_temperatures <- function(txt) {
   # Accepts BOTH reading formats:
   #   sensor list          : "Inlet Temp | 24.000     | degrees C | ok | ..."
   #   sdr type temperature : "Inlet Temp | 04h | ok  |  7.1 | 24 degrees C"
@@ -1178,7 +1178,7 @@ ksl_ipmi_temperatures <- function(txt) {
         deg <- grep("degrees", fields, value = TRUE)
         if (length(deg)) deg[1] else ""
       } else fields[2]
-      val <- ksl_first_match("(-?\\d+(?:\\.\\d+)?)", reading, "")
+      val <- cops_first_match("(-?\\d+(?:\\.\\d+)?)", reading, "")
       if (nzchar(val)) {
         name <- fields[1]
         temps[[length(temps) + 1]] <- list(name = name, value = as.numeric(val))
@@ -1188,7 +1188,7 @@ ksl_ipmi_temperatures <- function(txt) {
   temps
 }
 
-ksl_ipmi_fans <- function(txt) {
+cops_ipmi_fans <- function(txt) {
   if (!nzchar(txt)) return(list())
   lines <- trimws(strsplit(txt, "\n", fixed = TRUE)[[1]])
   fans <- list()
@@ -1196,7 +1196,7 @@ ksl_ipmi_fans <- function(txt) {
     fields <- trimws(strsplit(line, "|", fixed = TRUE)[[1]])
     if (length(fields) < 2 || !grepl("fan", fields[1], ignore.case = TRUE) ||
         !grepl("rpm", fields[2], ignore.case = TRUE)) next
-    rpm <- suppressWarnings(as.numeric(ksl_first_match("([0-9]+(?:\\.[0-9]+)?)", fields[2], "")))
+    rpm <- suppressWarnings(as.numeric(cops_first_match("([0-9]+(?:\\.[0-9]+)?)", fields[2], "")))
     if (is.finite(rpm)) fans[[length(fans) + 1L]] <- list(name = fields[1], rpm = rpm)
   }
   fans
@@ -1207,14 +1207,14 @@ ksl_ipmi_fans <- function(txt) {
 # ---------------------------------------------------------------------------
 
 #' Read existing IPMI result to decide whether to attempt SSH.
-ksl_ipmi_for_node <- function(hostname) {
-  ipmi_file <- file.path(KSL_IPMI_DIR, paste0(hostname, ".json"))
+cops_ipmi_for_node <- function(hostname) {
+  ipmi_file <- file.path(COPS_IPMI_DIR, paste0(hostname, ".json"))
   if (!file.exists(ipmi_file)) return(NULL)
   tryCatch(jsonlite::fromJSON(ipmi_file, simplifyVector = FALSE),
            error = function(e) NULL)
 }
 
-ksl_classify_ssh_error <- function(status, err) {
+cops_classify_ssh_error <- function(status, err) {
   err <- tolower(err)
   if (grepl("permission denied|authentication failed|no supported authentication|auth", err)) return("authentication_failed")
   if (grepl("host key verification failed|remote host identification has changed|host key", err)) return("host_key_error")
@@ -1237,8 +1237,8 @@ ksl_classify_ssh_error <- function(status, err) {
 # OS brand (and hardware vendor), and installs any missing packages required by
 # the rest of the probe. Missing tools are silently ignored if the package
 # manager cannot reach them; the rest of the probe continues.
-KSL_NODE_DEPS_PROBE <- paste(
-  'ksl_ensure_node_deps() {',
+COPS_NODE_DEPS_PROBE <- paste(
+  'cops_ensure_node_deps() {',
   '  export PATH=/usr/local/bin:/usr/bin:/usr/local/sbin:/usr/sbin:/bin:/sbin',
   '  export HOME=${HOME:-/root}',
   '  export DEBIAN_FRONTEND=noninteractive',
@@ -1256,7 +1256,7 @@ KSL_NODE_DEPS_PROBE <- paste(
   '    ID_LIKE=$(grep "^ID_LIKE=" /etc/os-release | cut -d= -f2 | tr -d \'"\' | head -1)',
   '  fi',
   '  MISSING=""',
-  '  ksl_add_missing() {',
+  '  cops_add_missing() {',
   '    _cmd="$1"',
   '    shift',
   '    command -v "$_cmd" >/dev/null 2>&1 && return 0',
@@ -1267,94 +1267,94 @@ KSL_NODE_DEPS_PROBE <- paste(
   '  }',
   '  case "$ID" in',
   '    rhel|centos|rocky|almalinux|ol|fedora|amzn)',
-  '      ksl_add_missing dmidecode dmidecode',
-  '      ksl_add_missing lscpu util-linux',
-  '      ksl_add_missing lsblk util-linux',
-  '      ksl_add_missing lspci pciutils',
-  '      ksl_add_missing ip iproute',
-  '      ksl_add_missing ethtool ethtool',
-  '      ksl_add_missing sensors lm_sensors',
-  '      ksl_add_missing smartctl smartmontools',
-  '      ksl_add_missing nvme nvme-cli',
-  '      ksl_add_missing mdadm mdadm',
-  '      ksl_add_missing lshw lshw',
-  '      ksl_add_missing cpupower kernel-tools',
-  '      ksl_add_missing turbostat kernel-tools',
+  '      cops_add_missing dmidecode dmidecode',
+  '      cops_add_missing lscpu util-linux',
+  '      cops_add_missing lsblk util-linux',
+  '      cops_add_missing lspci pciutils',
+  '      cops_add_missing ip iproute',
+  '      cops_add_missing ethtool ethtool',
+  '      cops_add_missing sensors lm_sensors',
+  '      cops_add_missing smartctl smartmontools',
+  '      cops_add_missing nvme nvme-cli',
+  '      cops_add_missing mdadm mdadm',
+  '      cops_add_missing lshw lshw',
+  '      cops_add_missing cpupower kernel-tools',
+  '      cops_add_missing turbostat kernel-tools',
   '      ;;',
   '    debian|ubuntu|linuxmint|pop)',
-  '      ksl_add_missing dmidecode dmidecode',
-  '      ksl_add_missing lscpu util-linux',
-  '      ksl_add_missing lsblk util-linux',
-  '      ksl_add_missing lspci pciutils',
-  '      ksl_add_missing ip iproute2',
-  '      ksl_add_missing ethtool ethtool',
-  '      ksl_add_missing sensors lm-sensors',
-  '      ksl_add_missing smartctl smartmontools',
-  '      ksl_add_missing nvme nvme-cli',
-  '      ksl_add_missing mdadm mdadm',
-  '      ksl_add_missing lshw lshw',
-  '      ksl_add_missing cpupower linux-tools-common',
-  '      ksl_add_missing turbostat linux-tools-common',
+  '      cops_add_missing dmidecode dmidecode',
+  '      cops_add_missing lscpu util-linux',
+  '      cops_add_missing lsblk util-linux',
+  '      cops_add_missing lspci pciutils',
+  '      cops_add_missing ip iproute2',
+  '      cops_add_missing ethtool ethtool',
+  '      cops_add_missing sensors lm-sensors',
+  '      cops_add_missing smartctl smartmontools',
+  '      cops_add_missing nvme nvme-cli',
+  '      cops_add_missing mdadm mdadm',
+  '      cops_add_missing lshw lshw',
+  '      cops_add_missing cpupower linux-tools-common',
+  '      cops_add_missing turbostat linux-tools-common',
   '      ;;',
   '    sles|opensuse-leap|opensuse-tumbleweed)',
-  '      ksl_add_missing dmidecode dmidecode',
-  '      ksl_add_missing lscpu util-linux',
-  '      ksl_add_missing lsblk util-linux',
-  '      ksl_add_missing lspci pciutils',
-  '      ksl_add_missing ip iproute2',
-  '      ksl_add_missing ethtool ethtool',
-  '      ksl_add_missing sensors sensors',
-  '      ksl_add_missing smartctl smartmontools',
-  '      ksl_add_missing nvme nvme-cli',
-  '      ksl_add_missing mdadm mdadm',
-  '      ksl_add_missing lshw lshw',
+  '      cops_add_missing dmidecode dmidecode',
+  '      cops_add_missing lscpu util-linux',
+  '      cops_add_missing lsblk util-linux',
+  '      cops_add_missing lspci pciutils',
+  '      cops_add_missing ip iproute2',
+  '      cops_add_missing ethtool ethtool',
+  '      cops_add_missing sensors sensors',
+  '      cops_add_missing smartctl smartmontools',
+  '      cops_add_missing nvme nvme-cli',
+  '      cops_add_missing mdadm mdadm',
+  '      cops_add_missing lshw lshw',
   '      ;;',
   '    *)',
   '      case "$ID_LIKE" in',
   '        *rhel*)',
-  '          ksl_add_missing dmidecode dmidecode',
-  '          ksl_add_missing lscpu util-linux',
-  '          ksl_add_missing lsblk util-linux',
-  '          ksl_add_missing lspci pciutils',
-  '          ksl_add_missing ip iproute',
-  '          ksl_add_missing ethtool ethtool',
-  '          ksl_add_missing sensors lm_sensors',
-  '          ksl_add_missing smartctl smartmontools',
-  '          ksl_add_missing nvme nvme-cli',
-  '          ksl_add_missing mdadm mdadm',
-  '          ksl_add_missing lshw lshw',
-  '          ksl_add_missing cpupower kernel-tools',
-  '          ksl_add_missing turbostat kernel-tools',
+  '          cops_add_missing dmidecode dmidecode',
+  '          cops_add_missing lscpu util-linux',
+  '          cops_add_missing lsblk util-linux',
+  '          cops_add_missing lspci pciutils',
+  '          cops_add_missing ip iproute',
+  '          cops_add_missing ethtool ethtool',
+  '          cops_add_missing sensors lm_sensors',
+  '          cops_add_missing smartctl smartmontools',
+  '          cops_add_missing nvme nvme-cli',
+  '          cops_add_missing mdadm mdadm',
+  '          cops_add_missing lshw lshw',
+  '          cops_add_missing cpupower kernel-tools',
+  '          cops_add_missing turbostat kernel-tools',
   '          ;;',
   '        *debian*)',
-  '          ksl_add_missing dmidecode dmidecode',
-  '          ksl_add_missing lscpu util-linux',
-  '          ksl_add_missing lsblk util-linux',
-  '          ksl_add_missing lspci pciutils',
-  '          ksl_add_missing ip iproute2',
-  '          ksl_add_missing ethtool ethtool',
-  '          ksl_add_missing sensors lm-sensors',
-  '          ksl_add_missing smartctl smartmontools',
-  '          ksl_add_missing nvme nvme-cli',
-  '          ksl_add_missing mdadm mdadm',
-  '          ksl_add_missing lshw lshw',
-  '          ksl_add_missing cpupower linux-tools-common',
-  '          ksl_add_missing turbostat linux-tools-common',
+  '          cops_add_missing dmidecode dmidecode',
+  '          cops_add_missing lscpu util-linux',
+  '          cops_add_missing lsblk util-linux',
+  '          cops_add_missing lspci pciutils',
+  '          cops_add_missing ip iproute2',
+  '          cops_add_missing ethtool ethtool',
+  '          cops_add_missing sensors lm-sensors',
+  '          cops_add_missing smartctl smartmontools',
+  '          cops_add_missing nvme nvme-cli',
+  '          cops_add_missing mdadm mdadm',
+  '          cops_add_missing lshw lshw',
+  '          cops_add_missing cpupower linux-tools-common',
+  '          cops_add_missing turbostat linux-tools-common',
   '          ;;',
   '        *)',
-  '          ksl_add_missing dmidecode dmidecode',
-  '          ksl_add_missing lscpu util-linux',
-  '          ksl_add_missing lsblk util-linux',
-  '          ksl_add_missing lspci pciutils',
-  '          ksl_add_missing ip iproute iproute2',
-  '          ksl_add_missing ethtool ethtool',
-  '          ksl_add_missing sensors lm_sensors lm-sensors',
-  '          ksl_add_missing smartctl smartmontools',
-  '          ksl_add_missing nvme nvme-cli',
-  '          ksl_add_missing mdadm mdadm',
-  '          ksl_add_missing lshw lshw',
-  '          ksl_add_missing cpupower kernel-tools linux-tools-common',
-  '          ksl_add_missing turbostat kernel-tools linux-tools-common',
+  '          cops_add_missing dmidecode dmidecode',
+  '          cops_add_missing lscpu util-linux',
+  '          cops_add_missing lsblk util-linux',
+  '          cops_add_missing lspci pciutils',
+  '          cops_add_missing ip iproute iproute2',
+  '          cops_add_missing ethtool ethtool',
+  '          cops_add_missing sensors lm_sensors lm-sensors',
+  '          cops_add_missing smartctl smartmontools',
+  '          cops_add_missing nvme nvme-cli',
+  '          cops_add_missing mdadm mdadm',
+  '          cops_add_missing lshw lshw',
+  '          cops_add_missing cpupower kernel-tools linux-tools-common',
+  '          cops_add_missing turbostat kernel-tools linux-tools-common',
   '          ;;',
   '      esac',
   '      ;;',
@@ -1365,14 +1365,14 @@ KSL_NODE_DEPS_PROBE <- paste(
   '  fi',
   '  case "$SYS_VENDOR" in',
   '    *[Dd]ell*)',
-  '      ksl_add_missing omreport srvadmin-omacore srvadmin-all',
-  '      ksl_add_missing perccli perccli',
+  '      cops_add_missing omreport srvadmin-omacore srvadmin-all',
+  '      cops_add_missing perccli perccli',
   '      ;;',
   '    *[Hh]ewlett*[Pp]ackard*|*HP*|*HPE*)',
-  '      ksl_add_missing ssacli ssacli hpssacli',
+  '      cops_add_missing ssacli ssacli hpssacli',
   '      ;;',
   '    *[Ss]upermicro*)',
-  '      ksl_add_missing sum sum',
+  '      cops_add_missing sum sum',
   '      ;;',
   '  esac',
   '  if [ -n "$MISSING" ]; then',
@@ -1383,18 +1383,18 @@ KSL_NODE_DEPS_PROBE <- paste(
   '    }',
   '  fi',
   '}',
-  '# Dependency auto-install is opt-in: set KSL_INSTALL_NODE_DEPS=1 on the',
+  '# Dependency auto-install is opt-in: set COPS_INSTALL_NODE_DEPS=1 on the',
   '# collector to enable.  Every probe command already guards with command -v,',
   '# so missing tools are silently skipped rather than blocking collection.',
-  'if [ "${KSL_INSTALL_NODE_DEPS:-0}" = "1" ]; then ksl_ensure_node_deps; fi',
+  'if [ "${COPS_INSTALL_NODE_DEPS:-0}" = "1" ]; then cops_ensure_node_deps; fi',
   sep = "\n"
 )
 
 # Remote node probe. Emitted once per node inside a single SSH session so that
 # reachability and every telemetry section are collected in one round trip.
 # Kept as a static constant: never interpolate untrusted input into it.
-KSL_SSH_PROBE <- paste(
-  KSL_NODE_DEPS_PROBE,
+COPS_SSH_PROBE <- paste(
+  COPS_NODE_DEPS_PROBE,
   'printf "__KSL_HOST__\\n"; hostname 2>/dev/null',
   'printf "__KSL_OS__\\n"; cat /etc/os-release 2>/dev/null; uptime 2>/dev/null',
   'printf "__KSL_HW__\\n"; nproc 2>/dev/null; printf "%s\\n" "---"; free -m 2>/dev/null; printf "%s\\n" "---"; cat /proc/loadavg 2>/dev/null',
@@ -1438,7 +1438,7 @@ KSL_SSH_PROBE <- paste(
 #' Both forms are folded into the target's group so a failed node keeps its
 #' error text (Permission denied, exit codes, ...) for classification, and a
 #' node's telemetry never mixes with another node's.
-ksl_group_pdsh_lines <- function(stdout) {
+cops_group_pdsh_lines <- function(stdout) {
   by_target <- list()
   for (line in strsplit(stdout, "\n", fixed = TRUE)[[1]]) {
     if (!nzchar(line)) next
@@ -1467,15 +1467,15 @@ ksl_group_pdsh_lines <- function(stdout) {
 #' SSH handshakes instead of 2N serial ones.
 #'
 #' @return named list per host: list(target, status, stdout, stderr, probe)
-ksl_validate_powered_on_ssh <- function(servers, workers = 32L) {
+cops_validate_powered_on_ssh <- function(servers, workers = 32L) {
   rows <- list()
   for (i in seq_len(nrow(servers))) {
-    host <- ksl_clean_scalar(servers$hostname[i])
-    ipmi <- ksl_ipmi_for_node(host)
+    host <- cops_clean_scalar(servers$hostname[i])
+    ipmi <- cops_ipmi_for_node(host)
     power <- if (is.null(ipmi) || is.null(ipmi$power)) "unknown" else as.character(ipmi$power)[1]
     if (!power %in% c("on", "bmc_unreachable", "unknown")) next
-    target <- if ("ssh_host" %in% names(servers)) ksl_clean_scalar(servers$ssh_host[i]) else ""
-    if (!nzchar(target)) target <- if ("high_bw" %in% names(servers)) ksl_clean_scalar(servers$high_bw[i]) else ""
+    target <- if ("ssh_host" %in% names(servers)) cops_clean_scalar(servers$ssh_host[i]) else ""
+    if (!nzchar(target)) target <- if ("high_bw" %in% names(servers)) cops_clean_scalar(servers$high_bw[i]) else ""
     if (!nzchar(target)) target <- host
     rows[[length(rows) + 1]] <- list(host = host, target = target)
   }
@@ -1483,14 +1483,14 @@ ksl_validate_powered_on_ssh <- function(servers, workers = 32L) {
   workers <- max(1L, min(128L, as.integer(workers)))
 
   # base64 keeps the probe free of quoting hazards across the SSH hop.
-  probe_b64 <- gsub("\n", "", jsonlite::base64_enc(charToRaw(KSL_SSH_PROBE)), fixed = TRUE)
+  probe_b64 <- gsub("\n", "", jsonlite::base64_enc(charToRaw(COPS_SSH_PROBE)), fixed = TRUE)
   targets <- vapply(rows, function(r) r$target, character(1))
   target_to_host <- setNames(vapply(rows, function(r) r$host, character(1)), targets)
 
   # Pre-clean known_hosts for all powered-on targets so reimaged nodes can be
   # re-enrolled without operator intervention.  StrictHostKeyChecking=accept-new
   # then accepts the new key for first-seen hosts and rejects changed ones.
-  pre_clean <- paste0("for KSL_T in ", paste(shQuote(unique(targets)), collapse = " "), "; do ssh-keygen -R \"$KSL_T\" >/dev/null 2>&1; done")
+  pre_clean <- paste0("for COPS_T in ", paste(shQuote(unique(targets)), collapse = " "), "; do ssh-keygen -R \"$COPS_T\" >/dev/null 2>&1; done")
   exec_local_bash(pre_clean)
 
   # Run the probe in one pdsh fanout.  Redirect remote stderr to /dev/null so
@@ -1500,7 +1500,7 @@ ksl_validate_powered_on_ssh <- function(servers, workers = 32L) {
   res <- exec_pdsh(unique(targets), command, fanout = workers,
                    command_timeout = 240, connect_timeout = 10)
 
-  by_target <- ksl_group_pdsh_lines(res$stdout)
+  by_target <- cops_group_pdsh_lines(res$stdout)
 
   found <- list()
   for (row in rows) {
@@ -1518,7 +1518,7 @@ ksl_validate_powered_on_ssh <- function(servers, workers = 32L) {
                             stderr = raw, probe = NULL)
       next
     }
-    sections <- ksl_parse_probe_sections(raw)
+    sections <- cops_parse_probe_sections(raw)
     reported <- if (!is.null(sections)) trimws(sections$host) else ""
     if (!nzchar(reported)) reported <- target
     found[[host]] <- list(target = target, status = 0L, stdout = reported,
@@ -1531,9 +1531,9 @@ ksl_validate_powered_on_ssh <- function(servers, workers = 32L) {
 #' Try to reach a node through its Slurm head node.
 #' Used when direct the COPS management node -> node SSH fails.  The head node must itself
 #' be able to SSH (or pdsh) to the target.
-ksl_try_inband_ssh <- function(target, head) {
+cops_try_inband_ssh <- function(target, head) {
   if (is.null(head) || !nzchar(head)) return(NULL)
-  probe_b64 <- gsub("\n", "", jsonlite::base64_enc(charToRaw(KSL_SSH_PROBE)), fixed = TRUE)
+  probe_b64 <- gsub("\n", "", jsonlite::base64_enc(charToRaw(COPS_SSH_PROBE)), fixed = TRUE)
   inner <- sprintf("printf '%s' '%s' | base64 -d | /bin/sh", "%s", probe_b64)
   # Clear any old key for the target on the head node, then SSH to it.
   head_cmd <- sprintf(
@@ -1546,7 +1546,7 @@ ksl_try_inband_ssh <- function(target, head) {
   )
   probe <- exec_local_bash(outer, timeout = 240)
   if (probe$status == 0) {
-    sections <- ksl_parse_probe_sections(probe$stdout)
+    sections <- cops_parse_probe_sections(probe$stdout)
     list(status = 0L, stdout = if (!is.null(sections)) trimws(sections$host) else "",
          stderr = "", probe = sections)
   } else {
@@ -1554,54 +1554,54 @@ ksl_try_inband_ssh <- function(target, head) {
   }
 }
 
-ksl_collect_ssh <- function(racks = NULL) {
-  ksl_ensure_collection_dirs()
+cops_collect_ssh <- function(racks = NULL) {
+  cops_ensure_collection_dirs()
   t0 <- Sys.time()
-  ksl_write_source_state("ssh", "running", current = 0, total = 0,
+  cops_write_source_state("ssh", "running", current = 0, total = 0,
                          message = "starting local SSH node validation")
 
-  if (is.null(racks)) racks <- ksl_read_inventory()
-  servers <- ksl_inventory_servers(racks)
+  if (is.null(racks)) racks <- cops_read_inventory()
+  servers <- cops_inventory_servers(racks)
   total <- nrow(servers)
   if (total == 0) {
-    ksl_write_source_state("ssh", "done", total = 0, nodes = 0,
+    cops_write_source_state("ssh", "done", total = 0, nodes = 0,
                            message = "no servers in inventory")
     return(invisible(NULL))
   }
 
-  ksl_fetch_progress_set_phase("SSH node validation", source = "ssh")
+  cops_fetch_progress_set_phase("SSH node validation", source = "ssh")
 
   reachable_count <- 0
   skipped_count <- 0
   unknown_skip_count <- 0
   failed_count <- 0
-  cfg <- ksl_load_clusters()
-  workers <- ksl_worker_count("ssh", cfg)
-  ksl_write_source_state("ssh", "running", current = 0, total = total, nodes = 0,
+  cfg <- cops_load_clusters()
+  workers <- cops_worker_count("ssh", cfg)
+  cops_write_source_state("ssh", "running", current = 0, total = total, nodes = 0,
                          message = sprintf("validating and probing powered-on nodes (%d parallel)",
                                            workers))
-  validations <- ksl_validate_powered_on_ssh(servers, workers)
+  validations <- cops_validate_powered_on_ssh(servers, workers)
 
   # In-band fallback for direct SSH failures.  Uses the cached Slurm scontrol
   # data to map a node to its cluster/head node, then retries the probe
   # through the head node (the COPS management node -> head -> node).
-  node_clusters <- ksl_slurm_node_clusters()
-  clusters_cfg <- ksl_load_clusters()
+  node_clusters <- cops_slurm_node_clusters()
+  clusters_cfg <- cops_load_clusters()
 
   for (i in seq_len(total)) {
-    hostname <- ksl_clean_scalar(servers$hostname[i])
+    hostname <- cops_clean_scalar(servers$hostname[i])
     if (!nzchar(hostname)) next
 
-    ksl_write_source_progress("ssh", "running", current = i, total = total,
+    cops_write_source_progress("ssh", "running", current = i, total = total,
                               nodes = reachable_count,
                               message = sprintf("recording %s", hostname))
 
-    ksl_fetch_progress_update(node = hostname, state = "collecting",
+    cops_fetch_progress_update(node = hostname, state = "collecting",
                               message = "Collecting node telemetry")
 
     rec <- list(
       hostname = hostname,
-      collected_at = ksl_timestamp(),
+      collected_at = cops_timestamp(),
       state = "unknown",
       ssh_status = "unknown"
     )
@@ -1611,7 +1611,7 @@ ksl_collect_ssh <- function(racks = NULL) {
     # a broken or misconfigured BMC (wrong IPMI credentials, dead iDRAC) must
     # not hide a running node from OS collection.  SSH success never rewrites
     # the power state — the IPMI record stays authoritative for power.
-    ipmi <- ksl_ipmi_for_node(hostname)
+    ipmi <- cops_ipmi_for_node(hostname)
     power <- if (is.null(ipmi) || is.null(ipmi$power)) "unknown" else as.character(ipmi$power)[1]
     rec$power <- power
     if (identical(power, "off")) {
@@ -1623,8 +1623,8 @@ ksl_collect_ssh <- function(racks = NULL) {
       rec$state <- if (identical(power, "bmc_unreachable")) "failed" else "missing"
       unknown_skip_count <- unknown_skip_count + 1
     } else {
-      ssh_target <- if ("ssh_host" %in% names(servers)) ksl_clean_scalar(servers$ssh_host[i]) else ""
-      if (!nzchar(ssh_target)) ssh_target <- if ("high_bw" %in% names(servers)) ksl_clean_scalar(servers$high_bw[i]) else ""
+      ssh_target <- if ("ssh_host" %in% names(servers)) cops_clean_scalar(servers$ssh_host[i]) else ""
+      if (!nzchar(ssh_target)) ssh_target <- if ("high_bw" %in% names(servers)) cops_clean_scalar(servers$high_bw[i]) else ""
       if (!nzchar(ssh_target)) ssh_target <- hostname
       # Basic reachability was validated for the complete powered-on set before
       # this telemetry loop began.
@@ -1638,10 +1638,10 @@ ksl_collect_ssh <- function(racks = NULL) {
       # the node is off — retrying each one serially through a head node would
       # add ConnectTimeout seconds per dead node to every sweep.
       if (identical(power, "on") && !(res$status == 0 && grepl("\\S", res$stdout))) {
-        cluster <- ksl_node_cluster(hostname, node_clusters, racks = servers)
-        head <- if (!is.null(cluster)) ksl_cluster_head_node(cluster, clusters_cfg) else NULL
+        cluster <- cops_node_cluster(hostname, node_clusters, racks = servers)
+        head <- if (!is.null(cluster)) cops_cluster_head_node(cluster, clusters_cfg) else NULL
         if (!is.null(head) && nzchar(head)) {
-          retry <- ksl_try_inband_ssh(ssh_target, head)
+          retry <- cops_try_inband_ssh(ssh_target, head)
           if (!is.null(retry) && retry$status == 0 && grepl("\\S", retry$stdout)) {
             res <- retry
           }
@@ -1659,36 +1659,36 @@ ksl_collect_ssh <- function(racks = NULL) {
         parts <- res$probe
         probe_status <- 0L
         if (is.null(parts)) {
-          probe_b64 <- gsub("\n", "", jsonlite::base64_enc(charToRaw(KSL_SSH_PROBE)), fixed = TRUE)
+          probe_b64 <- gsub("\n", "", jsonlite::base64_enc(charToRaw(COPS_SSH_PROBE)), fixed = TRUE)
           probe_cmd <- sprintf(
             "ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new %s %s",
             shQuote(ssh_target),
             shQuote(sprintf("printf '%%s' '%s' | base64 -d | /bin/sh", probe_b64)))
           probe <- exec_local_bash(probe_cmd, timeout = 240)
-          parts <- ksl_parse_probe_sections(probe$stdout)
+          parts <- cops_parse_probe_sections(probe$stdout)
           probe_status <- probe$status
         }
-        rec$os <- ksl_parse_os_release(parts$os)
-        rec$uptime <- ksl_first_match("up ([^,]+)", parts$os, "")
-        rec$hardware <- ksl_parse_ssh_hardware(parts$hw)
-        rec$filesystems <- ksl_parse_filesystems(parts$fs)
-        rec$gpu <- ksl_parse_nvidia_smi(parts$gpu)
-        rec$inventory <- ksl_parse_ssh_inventory(parts$inventory)
+        rec$os <- cops_parse_os_release(parts$os)
+        rec$uptime <- cops_first_match("up ([^,]+)", parts$os, "")
+        rec$hardware <- cops_parse_ssh_hardware(parts$hw)
+        rec$filesystems <- cops_parse_filesystems(parts$fs)
+        rec$gpu <- cops_parse_nvidia_smi(parts$gpu)
+        rec$inventory <- cops_parse_ssh_inventory(parts$inventory)
         rec$node_telemetry <- list(status = probe_status, raw = parts$detail)
 
         rec$state <- "collected"
         reachable_count <- reachable_count + 1
       } else {
         rec$reachable <- FALSE
-        rec$ssh_status <- ksl_classify_ssh_error(res$status, res$stderr)
+        rec$ssh_status <- cops_classify_ssh_error(res$status, res$stderr)
         rec$state <- "failed"
         rec$ssh_error <- res$stderr
         failed_count <- failed_count + 1
       }
     }
 
-    ssh_file <- file.path(KSL_SSH_DIR, paste0(hostname, ".json"))
-    ksl_write_json_atomic(rec, ssh_file)
+    ssh_file <- file.path(COPS_SSH_DIR, paste0(hostname, ".json"))
+    cops_write_json_atomic(rec, ssh_file)
 
     ssh_final_state <- "failed"
     ssh_final_msg <- if (nzchar(rec$ssh_status)) rec$ssh_status else "SSH failed"
@@ -1726,11 +1726,11 @@ ksl_collect_ssh <- function(racks = NULL) {
       ssh_final_state <- "unreachable"
       ssh_final_msg <- "SSH skipped: power unknown"
     }
-    ksl_fetch_progress_update(node = hostname, state = ssh_final_state,
+    cops_fetch_progress_update(node = hostname, state = ssh_final_state,
                               message = ssh_final_msg)
   }
 
-  ksl_write_source_state("ssh", "done", current = total, total = total,
+  cops_write_source_state("ssh", "done", current = total, total = total,
                          nodes = reachable_count,
                          message = sprintf("%d reachable, %d powered off, %d power unknown/BMC unreachable, %d SSH failed in %.1fs",
                                            reachable_count, skipped_count, unknown_skip_count, failed_count,
@@ -1738,7 +1738,7 @@ ksl_collect_ssh <- function(racks = NULL) {
   invisible(NULL)
 }
 
-ksl_parse_probe_sections <- function(txt) {
+cops_parse_probe_sections <- function(txt) {
   names <- c("host", "os", "hw", "fs", "gpu", "inventory", "detail")
   markers <- paste0("__KSL_", toupper(names), "__")
   out <- setNames(as.list(rep("", length(names))), names)
@@ -1755,14 +1755,14 @@ ksl_parse_probe_sections <- function(txt) {
   out
 }
 
-ksl_parse_os_release <- function(txt) {
+cops_parse_os_release <- function(txt) {
   if (!nzchar(txt)) return(list(name = "unknown", version = "unknown"))
-  id <- ksl_first_match('(?:^|\\n)ID="?([^"\\n]+)"?', txt, "unknown")
-  version <- ksl_first_match('(?:^|\\n)VERSION_ID="?([^"\\n]+)"?', txt, "unknown")
+  id <- cops_first_match('(?:^|\\n)ID="?([^"\\n]+)"?', txt, "unknown")
+  version <- cops_first_match('(?:^|\\n)VERSION_ID="?([^"\\n]+)"?', txt, "unknown")
   list(name = id, version = version, raw = trimws(txt))
 }
 
-ksl_parse_ssh_hardware <- function(txt) {
+cops_parse_ssh_hardware <- function(txt) {
   parts <- strsplit(txt, "---", fixed = TRUE)[[1]]
   cpu_cores <- suppressWarnings(tryCatch(as.integer(trimws(parts[1])), error = function(e) NA))
   free_lines <- if (length(parts) >= 2) unlist(strsplit(parts[2], "\n")) else character(0)
@@ -1781,8 +1781,8 @@ ksl_parse_ssh_hardware <- function(txt) {
        loadavg = load)
 }
 
-ksl_parse_node_detail <- function(txt) {
-  field <- function(name) ksl_first_match(paste0("(?m)^", name, "=([^\\n]*)"), txt, "")
+cops_parse_node_detail <- function(txt) {
+  field <- function(name) cops_first_match(paste0("(?m)^", name, "=([^\\n]*)"), txt, "")
   list(manufacturer = field("sys_vendor"), model = field("product_name"),
        serial = field("product_serial"), bios_version = field("bios_version"),
        board = field("board_name"), board_serial = field("board_serial"),
@@ -1790,24 +1790,24 @@ ksl_parse_node_detail <- function(txt) {
 }
 
 #' Build a handle -> installed size map from dmidecode -t 7 cache records.
-ksl_parse_dmi_cache <- function(txt) {
+cops_parse_dmi_cache <- function(txt) {
   out <- list()
   if (!nzchar(txt)) return(out)
   blocks <- strsplit(txt, "(?m)^Handle", perl = TRUE)[[1]]
   for (b in blocks) {
     if (!nzchar(trimws(b))) next
-    handle <- ksl_first_match("^\\s*0x([0-9A-Fa-f]+)", b, "")
+    handle <- cops_first_match("^\\s*0x([0-9A-Fa-f]+)", b, "")
     if (!nzchar(handle)) next
     handle <- paste0("0x", tolower(handle))
-    level <- ksl_first_match("Level\\s+([0-9])", b, "")
-    installed <- ksl_inv_value(strsplit(b, "\n")[[1]], "Installed Size")
+    level <- cops_first_match("Level\\s+([0-9])", b, "")
+    installed <- cops_inv_value(strsplit(b, "\n")[[1]], "Installed Size")
     if (nzchar(installed)) out[[handle]] <- installed
   }
   out
 }
 
 #' Parse /proc/mdstat into a list of arrays.
-ksl_parse_mdstat <- function(txt) {
+cops_parse_mdstat <- function(txt) {
   out <- list()
   if (!nzchar(txt)) return(out)
   lines <- strsplit(txt, "\n", fixed = TRUE)[[1]]
@@ -1836,7 +1836,7 @@ ksl_parse_mdstat <- function(txt) {
 }
 
 # Extract an inventory subsection between marker headers.
-ksl_inv_sub <- function(txt, start_marker, end_markers) {
+cops_inv_sub <- function(txt, start_marker, end_markers) {
   s <- regexpr(start_marker, txt, fixed = TRUE)[1]
   if (s < 0) return("")
   from <- s + nchar(start_marker)
@@ -1851,20 +1851,20 @@ ksl_inv_sub <- function(txt, start_marker, end_markers) {
   trimws(substr(txt, from, to))
 }
 
-ksl_inv_value <- function(lines, key, default = "") {
+cops_inv_value <- function(lines, key, default = "") {
   pat <- paste0("^\\s*\\Q", key, "\\E\\s*[:=]\\s*")
   m <- grep(pat, lines, value = TRUE, perl = TRUE)
   if (length(m) == 0) return(default)
   sub(paste0("^\\s*\\Q", key, "\\E\\s*[:=]\\s*"), "", trimws(m[1]), perl = TRUE)
 }
 
-ksl_inv_mhz <- function(s) {
+cops_inv_mhz <- function(s) {
   if (!nzchar(s)) return(NA_real_)
   v <- suppressWarnings(as.numeric(gsub("[^0-9.]", "", s)))
   if (length(v) == 0 || is.na(v)) NA_real_ else v
 }
 
-ksl_size_to_gb <- function(s) {
+cops_size_to_gb <- function(s) {
   if (!nzchar(s)) return(NA_real_)
   s <- gsub(",", "", s)
   m <- regmatches(s, regexec("^([0-9.]+)\\s*([KMGTPE]?)B?$", s, perl = TRUE))[[1]]
@@ -1876,7 +1876,7 @@ ksl_size_to_gb <- function(s) {
   n * mult
 }
 
-ksl_inv_mb <- function(s) {
+cops_inv_mb <- function(s) {
   if (!nzchar(s) || grepl("No Module|Not Installed|none", s, ignore.case = TRUE)) return(NA_real_)
   # Strip commas, take first number, assume MB unless it contains GB.
   n <- suppressWarnings(as.numeric(gsub("[^0-9.]", "", s)))
@@ -1887,7 +1887,7 @@ ksl_inv_mb <- function(s) {
 
 # Parse `ip -j address` (or `ip -brief address` fallback) into an ifname-keyed
 # list of link state and IP addresses. Loopback is deliberately dropped.
-ksl_parse_net_ip <- function(txt) {
+cops_parse_net_ip <- function(txt) {
   out <- list()
   if (!nzchar(txt)) return(out)
   txt <- trimws(txt)
@@ -1902,17 +1902,17 @@ ksl_parse_net_ip <- function(txt) {
   j <- tryCatch(jsonlite::fromJSON(txt, simplifyDataFrame = FALSE), error = function(e) NULL)
   if (is.list(j) && length(j) > 0 && is.list(j[[1]]) && !is.null(j[[1]]$ifname)) {
     for (iface in j) {
-      nm <- ksl_or_empty(iface$ifname, "")
+      nm <- cops_or_empty(iface$ifname, "")
       if (!nzchar(nm) || identical(nm, "lo")) next
       up <- is.character(iface$flags) && "UP" %in% iface$flags
-      state <- ksl_or_empty(iface$operstate, if (up) "UP" else "UNKNOWN")
+      state <- cops_or_empty(iface$operstate, if (up) "UP" else "UNKNOWN")
       ipv4 <- character()
       ipv6 <- character()
       if (is.list(iface$addr_info)) {
         for (a in iface$addr_info) {
-          fam <- ksl_or_empty(a$family, "")
-          local <- ksl_or_empty(a$local, "")
-          plen <- ksl_or_num(a$prefixlen, NA_real_)
+          fam <- cops_or_empty(a$family, "")
+          local <- cops_or_empty(a$local, "")
+          plen <- cops_or_num(a$prefixlen, NA_real_)
           if (!nzchar(local) || identical(local, "127.0.0.1")) next
           cidr <- if (is.finite(plen)) paste0(local, "/", plen) else local
           if (identical(fam, "inet")) {
@@ -1924,9 +1924,9 @@ ksl_parse_net_ip <- function(txt) {
           }
         }
       }
-      out[[nm]] <- list(name = nm, mac = ksl_or_empty(iface$address, ""),
+      out[[nm]] <- list(name = nm, mac = cops_or_empty(iface$address, ""),
                         state = state, ipv4 = ipv4, ipv6 = ipv6,
-                        mtu = ksl_or_num(iface$mtu, NA_real_))
+                        mtu = cops_or_num(iface$mtu, NA_real_))
     }
     return(out)
   }
@@ -1948,7 +1948,7 @@ ksl_parse_net_ip <- function(txt) {
 
 # Parse `ip -j route` (or `ip route` fallback) and return the default gateway
 # device/gateway plus per-device subnets.
-ksl_parse_net_route <- function(txt) {
+cops_parse_net_route <- function(txt) {
   out <- list(default_dev = "", default_gateway = "", routes = list())
   if (!nzchar(txt)) return(out)
   txt <- trimws(txt)
@@ -1964,21 +1964,21 @@ ksl_parse_net_route <- function(txt) {
   if (is.list(j) && length(j) > 0 && is.list(j[[1]]) && !is.null(j[[1]]$dst)) {
     best_metric <- Inf
     for (r in j) {
-      dev <- ksl_or_empty(r$dev, "")
+      dev <- cops_or_empty(r$dev, "")
       if (identical(dev, "lo")) next
-      dst <- ksl_or_empty(r$dst, "")
+      dst <- cops_or_empty(r$dst, "")
       if (identical(dst, "default")) {
-        metric <- ksl_or_num(r$metric, Inf)
+        metric <- cops_or_num(r$metric, Inf)
         if (metric < best_metric) {
           best_metric <- metric
           out$default_dev <- dev
-          out$default_gateway <- ksl_or_empty(r$gateway, "")
+          out$default_gateway <- cops_or_empty(r$gateway, "")
         }
       } else if (grepl("/", dst, fixed = TRUE)) {
         if (is.null(out$routes[[dev]])) out$routes[[dev]] <- list()
         out$routes[[dev]][[length(out$routes[[dev]]) + 1L]] <- list(
-          dst = dst, gateway = ksl_or_empty(r$gateway, ""),
-          prefsrc = ksl_or_empty(r$prefsrc, ""))
+          dst = dst, gateway = cops_or_empty(r$gateway, ""),
+          prefsrc = cops_or_empty(r$prefsrc, ""))
       }
     }
     return(out)
@@ -1991,7 +1991,7 @@ ksl_parse_net_route <- function(txt) {
     if (length(m) == 3) {
       dev <- m[3]
       if (identical(dev, "lo")) next
-      metric <- ksl_or_num(
+      metric <- cops_or_num(
         regmatches(l, regexec("\\smetric\\s+([0-9]+)", l))[[1]][2], Inf)
       if (metric < best_metric) {
         best_metric <- metric
@@ -2013,7 +2013,7 @@ ksl_parse_net_route <- function(txt) {
 }
 
 # Parse `ethtool -i` and `ethtool` output for each interface.
-ksl_parse_net_ethtool <- function(txt) {
+cops_parse_net_ethtool <- function(txt) {
   out <- list()
   if (!nzchar(txt)) return(out)
   pat <- "(?m)^===\\s+(.+?)\\s+===[\\r\\n]+([\\s\\S]*?)(?=(?:^===\\s+.+?\\s+===)|\\Z)"
@@ -2071,7 +2071,7 @@ ksl_parse_net_ethtool <- function(txt) {
 }
 
 # Parse `ip -j -d link show` and return interface details.
-ksl_parse_net_link_json <- function(txt) {
+cops_parse_net_link_json <- function(txt) {
   out <- list()
   if (!nzchar(txt)) return(out)
   txt <- trimws(txt)
@@ -2086,7 +2086,7 @@ ksl_parse_net_link_json <- function(txt) {
   j <- tryCatch(jsonlite::fromJSON(txt, simplifyDataFrame = FALSE), error = function(e) NULL)
   if (!is.list(j) || length(j) == 0) return(out)
   for (iface in j) {
-    nm <- ksl_or_empty(iface$ifname, "")
+    nm <- cops_or_empty(iface$ifname, "")
     if (!nzchar(nm) || identical(nm, "lo")) next
     link_type <- ""
     parent <- ""
@@ -2094,8 +2094,8 @@ ksl_parse_net_link_json <- function(txt) {
     vlan_id <- NA_integer_
     linkinfo <- if (!is.null(iface$linkinfo)) iface$linkinfo else list()
     if (!is.null(linkinfo$info_kind)) link_type <- linkinfo$info_kind
-    if (!is.null(iface$link)) parent <- ksl_or_empty(iface$link, "")
-    if (!is.null(iface$master)) master <- ksl_or_empty(iface$master, "")
+    if (!is.null(iface$link)) parent <- cops_or_empty(iface$link, "")
+    if (!is.null(iface$master)) master <- cops_or_empty(iface$master, "")
     if (identical(link_type, "vlan") && !is.null(linkinfo$info_data$vid)) {
       vlan_id <- suppressWarnings(as.integer(linkinfo$info_data$vid))
     }
@@ -2110,19 +2110,19 @@ ksl_parse_net_link_json <- function(txt) {
       parent = parent,
       master = master,
       vlan_id = if (is.finite(vlan_id)) vlan_id else NA_integer_,
-      broadcast = ksl_or_empty(iface$broadcast, ""),
-      qdisc = ksl_or_empty(iface$qdisc, ""),
-      promiscuity = ksl_or_num(iface$promiscuity, NA_real_),
-      allmulti = ksl_or_num(iface$allmulti, NA_real_),
-      min_mtu = ksl_or_num(iface$min_mtu, NA_real_),
-      max_mtu = ksl_or_num(iface$max_mtu, NA_real_)
+      broadcast = cops_or_empty(iface$broadcast, ""),
+      qdisc = cops_or_empty(iface$qdisc, ""),
+      promiscuity = cops_or_num(iface$promiscuity, NA_real_),
+      allmulti = cops_or_num(iface$allmulti, NA_real_),
+      min_mtu = cops_or_num(iface$min_mtu, NA_real_),
+      max_mtu = cops_or_num(iface$max_mtu, NA_real_)
     )
   }
   out
 }
 
 # Parse `bridge -j link` and `bridge -j vlan` output.
-ksl_parse_net_bridge <- function(txt) {
+cops_parse_net_bridge <- function(txt) {
   out <- list(members = list(), vlans = list())
   if (!nzchar(txt)) return(out)
   parts <- strsplit(txt, "(?m)^---\\s*$", perl = TRUE)[[1]]
@@ -2140,17 +2140,17 @@ ksl_parse_net_bridge <- function(txt) {
     j <- tryCatch(jsonlite::fromJSON(p, simplifyDataFrame = FALSE), error = function(e) NULL)
     if (!is.list(j) || length(j) == 0) next
     for (rec in j) {
-      nm <- ksl_or_empty(rec$ifname, "")
+      nm <- cops_or_empty(rec$ifname, "")
       if (!nzchar(nm)) next
-      if (i == 1) out$members[[nm]] <- list(ifname = nm, master = ksl_or_empty(rec$master, ""), state = ksl_or_empty(rec$state, ""))
-      else out$vlans[[nm]] <- list(ifname = nm, vlan = ksl_or_num(rec$vlan, NA_real_))
+      if (i == 1) out$members[[nm]] <- list(ifname = nm, master = cops_or_empty(rec$master, ""), state = cops_or_empty(rec$state, ""))
+      else out$vlans[[nm]] <- list(ifname = nm, vlan = cops_or_num(rec$vlan, NA_real_))
     }
   }
   out
 }
 
 # Parse `/proc/net/bonding/*` output.
-ksl_parse_net_bonding <- function(txt) {
+cops_parse_net_bonding <- function(txt) {
   out <- list()
   if (!nzchar(txt)) return(out)
   blocks <- strsplit(txt, "(?m)^===\\s+(.+?)\\s+===", perl = TRUE)[[1]]
@@ -2178,7 +2178,7 @@ ksl_parse_net_bonding <- function(txt) {
 }
 
 # Parse `/etc/resolv.conf` into a list of DNS servers and search domains.
-ksl_parse_net_resolv <- function(txt) {
+cops_parse_net_resolv <- function(txt) {
   out <- list(dns = character(), search = character())
   if (!nzchar(txt)) return(out)
   for (l in trimws(strsplit(txt, "\n")[[1]])) {
@@ -2192,7 +2192,7 @@ ksl_parse_net_resolv <- function(txt) {
 }
 
 # Parse `lldpcli show neighbors -f json` output.
-ksl_parse_net_lldp <- function(txt) {
+cops_parse_net_lldp <- function(txt) {
   out <- list()
   if (!nzchar(txt)) return(out)
   j <- tryCatch(jsonlite::fromJSON(txt, simplifyDataFrame = FALSE), error = function(e) NULL)
@@ -2202,7 +2202,7 @@ ksl_parse_net_lldp <- function(txt) {
     entry <- j$lldp[[iface]]
     if (!is.null(entry$chassis)) {
       for (ch in names(entry$chassis)) {
-        nbr <- list(local_if = iface, remote_system = ch, age = ksl_or_empty(entry$age, ""))
+        nbr <- list(local_if = iface, remote_system = ch, age = cops_or_empty(entry$age, ""))
         chrec <- entry$chassis[[ch]]
         if (!is.null(chrec$id) && !is.null(chrec$id$type)) nbr$chassis_id <- chrec$id$type
         if (!is.null(entry$port) && !is.null(entry$port$id)) nbr$port_id <- entry$port$id$value
@@ -2214,7 +2214,7 @@ ksl_parse_net_lldp <- function(txt) {
   out
 }
 
-ksl_parse_ssh_inventory <- function(txt) {
+cops_parse_ssh_inventory <- function(txt) {
   if (is.null(txt) || !nzchar(as.character(txt)[1])) {
     return(list(system = list(), processors = list(), memory = list(),
                 pcie = list(), drives = list(), nics = list(), source = "ssh"))
@@ -2229,28 +2229,28 @@ ksl_parse_ssh_inventory <- function(txt) {
                     "___NET_ETHTOOL___", "___NET_ETHTOOL_STATS___",
                     "___SENSORS___", "___MDSTAT___", "__KSL_DETAIL__")
 
-  lscpu <- ksl_inv_sub(txt, "___LSCPU___", next_markers[next_markers != "___LSCPU___"])
-  dmi_cpu <- ksl_inv_sub(txt, "___DMIDECODE_CPU___", next_markers[next_markers != "___DMIDECODE_CPU___"])
-  dmi_cache <- ksl_inv_sub(txt, "___DMIDECODE_CACHE___", next_markers[next_markers != "___DMIDECODE_CACHE___"])
-  dmi_mem <- ksl_inv_sub(txt, "___DMIDECODE_MEM___", next_markers[next_markers != "___DMIDECODE_MEM___"])
-  dmi_sys <- ksl_inv_sub(txt, "___DMIDECODE_SYSTEM___", next_markers[next_markers != "___DMIDECODE_SYSTEM___"])
-  lspci <- ksl_inv_sub(txt, "___LSPCI___", next_markers[next_markers != "___LSPCI___"])
-  lsblk <- ksl_inv_sub(txt, "___LSBLK___", next_markers[next_markers != "___LSBLK___"])
-  net_addr <- ksl_inv_sub(txt, "___NET_ADDR___", "___NET_LINK___")
-  net_link <- ksl_inv_sub(txt, "___NET_LINK___", "___NET_IP___")
-  net_ip <- ksl_inv_sub(txt, "___NET_IP___", "___NET_ROUTE___")
-  net_route <- ksl_inv_sub(txt, "___NET_ROUTE___", "___NET_LINK_JSON___")
-  net_link_json <- ksl_inv_sub(txt, "___NET_LINK_JSON___", "___NET_NEIGH___")
-  net_neigh <- ksl_inv_sub(txt, "___NET_NEIGH___", "___NET_BRIDGE___")
-  net_bridge <- ksl_inv_sub(txt, "___NET_BRIDGE___", "___NET_BONDING___")
-  net_bonding <- ksl_inv_sub(txt, "___NET_BONDING___", "___NET_NMCLI___")
-  net_nmcli <- ksl_inv_sub(txt, "___NET_NMCLI___", "___NET_RESOLV___")
-  net_resolv <- ksl_inv_sub(txt, "___NET_RESOLV___", "___NET_HOSTNAME_FQDN___")
-  net_fqdn <- ksl_inv_sub(txt, "___NET_HOSTNAME_FQDN___", "___NET_LLDP___")
-  net_lldp <- ksl_inv_sub(txt, "___NET_LLDP___", "___NET_ETHTOOL___")
-  net_ethtool <- ksl_inv_sub(txt, "___NET_ETHTOOL___", "___SENSORS___")
-  sensors_txt <- ksl_inv_sub(txt, "___SENSORS___", "___MDSTAT___")
-  mdstat <- ksl_inv_sub(txt, "___MDSTAT___", "__KSL_DETAIL__")
+  lscpu <- cops_inv_sub(txt, "___LSCPU___", next_markers[next_markers != "___LSCPU___"])
+  dmi_cpu <- cops_inv_sub(txt, "___DMIDECODE_CPU___", next_markers[next_markers != "___DMIDECODE_CPU___"])
+  dmi_cache <- cops_inv_sub(txt, "___DMIDECODE_CACHE___", next_markers[next_markers != "___DMIDECODE_CACHE___"])
+  dmi_mem <- cops_inv_sub(txt, "___DMIDECODE_MEM___", next_markers[next_markers != "___DMIDECODE_MEM___"])
+  dmi_sys <- cops_inv_sub(txt, "___DMIDECODE_SYSTEM___", next_markers[next_markers != "___DMIDECODE_SYSTEM___"])
+  lspci <- cops_inv_sub(txt, "___LSPCI___", next_markers[next_markers != "___LSPCI___"])
+  lsblk <- cops_inv_sub(txt, "___LSBLK___", next_markers[next_markers != "___LSBLK___"])
+  net_addr <- cops_inv_sub(txt, "___NET_ADDR___", "___NET_LINK___")
+  net_link <- cops_inv_sub(txt, "___NET_LINK___", "___NET_IP___")
+  net_ip <- cops_inv_sub(txt, "___NET_IP___", "___NET_ROUTE___")
+  net_route <- cops_inv_sub(txt, "___NET_ROUTE___", "___NET_LINK_JSON___")
+  net_link_json <- cops_inv_sub(txt, "___NET_LINK_JSON___", "___NET_NEIGH___")
+  net_neigh <- cops_inv_sub(txt, "___NET_NEIGH___", "___NET_BRIDGE___")
+  net_bridge <- cops_inv_sub(txt, "___NET_BRIDGE___", "___NET_BONDING___")
+  net_bonding <- cops_inv_sub(txt, "___NET_BONDING___", "___NET_NMCLI___")
+  net_nmcli <- cops_inv_sub(txt, "___NET_NMCLI___", "___NET_RESOLV___")
+  net_resolv <- cops_inv_sub(txt, "___NET_RESOLV___", "___NET_HOSTNAME_FQDN___")
+  net_fqdn <- cops_inv_sub(txt, "___NET_HOSTNAME_FQDN___", "___NET_LLDP___")
+  net_lldp <- cops_inv_sub(txt, "___NET_LLDP___", "___NET_ETHTOOL___")
+  net_ethtool <- cops_inv_sub(txt, "___NET_ETHTOOL___", "___SENSORS___")
+  sensors_txt <- cops_inv_sub(txt, "___SENSORS___", "___MDSTAT___")
+  mdstat <- cops_inv_sub(txt, "___MDSTAT___", "__KSL_DETAIL__")
 
   # --- system (DMI types 0-3) ---
   system <- list()
@@ -2262,31 +2262,31 @@ ksl_parse_ssh_inventory <- function(txt) {
       b_lines <- trimws(b_lines)
       hdr <- paste(b_lines, collapse = " ")
       if (grepl("BIOS Information", hdr, ignore.case = TRUE)) {
-        system$bios_vendor <- ksl_inv_value(b_lines, "Vendor")
-        system$bios_version <- ksl_inv_value(b_lines, "Version")
-        system$bios_release_date <- ksl_inv_value(b_lines, "Release Date")
+        system$bios_vendor <- cops_inv_value(b_lines, "Vendor")
+        system$bios_version <- cops_inv_value(b_lines, "Version")
+        system$bios_release_date <- cops_inv_value(b_lines, "Release Date")
       } else if (grepl("System Information", hdr, ignore.case = TRUE)) {
-        system$manufacturer <- ksl_inv_value(b_lines, "Manufacturer")
-        system$product_name <- ksl_inv_value(b_lines, "Product Name")
-        system$version <- ksl_inv_value(b_lines, "Version")
-        system$serial <- ksl_inv_value(b_lines, "Serial Number")
-        system$uuid <- ksl_inv_value(b_lines, "UUID")
-        system$sku <- ksl_inv_value(b_lines, "SKU Number")
-        system$family <- ksl_inv_value(b_lines, "Family")
+        system$manufacturer <- cops_inv_value(b_lines, "Manufacturer")
+        system$product_name <- cops_inv_value(b_lines, "Product Name")
+        system$version <- cops_inv_value(b_lines, "Version")
+        system$serial <- cops_inv_value(b_lines, "Serial Number")
+        system$uuid <- cops_inv_value(b_lines, "UUID")
+        system$sku <- cops_inv_value(b_lines, "SKU Number")
+        system$family <- cops_inv_value(b_lines, "Family")
       } else if (grepl("Base Board Information", hdr, ignore.case = TRUE)) {
-        system$baseboard_manufacturer <- ksl_inv_value(b_lines, "Manufacturer")
-        system$baseboard_product <- ksl_inv_value(b_lines, "Product Name")
-        system$baseboard_serial <- ksl_inv_value(b_lines, "Serial Number")
+        system$baseboard_manufacturer <- cops_inv_value(b_lines, "Manufacturer")
+        system$baseboard_product <- cops_inv_value(b_lines, "Product Name")
+        system$baseboard_serial <- cops_inv_value(b_lines, "Serial Number")
       } else if (grepl("Chassis Information", hdr, ignore.case = TRUE)) {
-        system$chassis_manufacturer <- ksl_inv_value(b_lines, "Manufacturer")
-        system$chassis_type <- ksl_inv_value(b_lines, "Type")
-        system$chassis_serial <- ksl_inv_value(b_lines, "Serial Number")
+        system$chassis_manufacturer <- cops_inv_value(b_lines, "Manufacturer")
+        system$chassis_type <- cops_inv_value(b_lines, "Type")
+        system$chassis_serial <- cops_inv_value(b_lines, "Serial Number")
       }
     }
   }
 
   # --- processors (DMI type 4) ---
-  cache_by_handle <- ksl_parse_dmi_cache(dmi_cache)
+  cache_by_handle <- cops_parse_dmi_cache(dmi_cache)
   processors <- list()
   if (nzchar(dmi_cpu)) {
     blocks <- strsplit(dmi_cpu, "(?m)^Handle", perl = TRUE)[[1]]
@@ -2294,38 +2294,38 @@ ksl_parse_ssh_inventory <- function(txt) {
       lines <- strsplit(b, "\n")[[1]]
       lines <- trimws(lines)
       if (length(lines) < 2) next
-      socket <- ksl_inv_value(lines, "Socket Designation")
+      socket <- cops_inv_value(lines, "Socket Designation")
       if (!nzchar(socket)) next
-      status <- ksl_inv_value(lines, "Status")
+      status <- cops_inv_value(lines, "Status")
       if (grepl("Unpopulated|Disabled|Not", status, ignore.case = TRUE)) next
-      l1h <- tolower(ksl_inv_value(lines, "L1 Cache Handle"))
-      l2h <- tolower(ksl_inv_value(lines, "L2 Cache Handle"))
-      l3h <- tolower(ksl_inv_value(lines, "L3 Cache Handle"))
+      l1h <- tolower(cops_inv_value(lines, "L1 Cache Handle"))
+      l2h <- tolower(cops_inv_value(lines, "L2 Cache Handle"))
+      l3h <- tolower(cops_inv_value(lines, "L3 Cache Handle"))
       processors[[length(processors) + 1L]] <- list(
         socket = socket,
-        manufacturer = ksl_inv_value(lines, "Manufacturer"),
-        model = ksl_inv_value(lines, "Version"),
-        family = ksl_inv_value(lines, "Family"),
-        physical_cores = suppressWarnings(as.integer(ksl_inv_value(lines, "Core Count"))),
-        threads = suppressWarnings(as.integer(ksl_inv_value(lines, "Thread Count"))),
-        max_mhz = ksl_inv_mhz(ksl_inv_value(lines, "Max Speed")),
-        current_mhz = ksl_inv_mhz(ksl_inv_value(lines, "Current Speed")),
-        microcode = ksl_inv_value(lines, "ID"),
-        signature = ksl_inv_value(lines, "Signature"),
-        voltage = ksl_inv_value(lines, "Voltage"),
-        cache_l1 = if (nzchar(l1h)) ksl_or_empty(cache_by_handle[[l1h]]) else "",
-        cache_l2 = if (nzchar(l2h)) ksl_or_empty(cache_by_handle[[l2h]]) else "",
-        cache_l3 = if (nzchar(l3h)) ksl_or_empty(cache_by_handle[[l3h]]) else ""
+        manufacturer = cops_inv_value(lines, "Manufacturer"),
+        model = cops_inv_value(lines, "Version"),
+        family = cops_inv_value(lines, "Family"),
+        physical_cores = suppressWarnings(as.integer(cops_inv_value(lines, "Core Count"))),
+        threads = suppressWarnings(as.integer(cops_inv_value(lines, "Thread Count"))),
+        max_mhz = cops_inv_mhz(cops_inv_value(lines, "Max Speed")),
+        current_mhz = cops_inv_mhz(cops_inv_value(lines, "Current Speed")),
+        microcode = cops_inv_value(lines, "ID"),
+        signature = cops_inv_value(lines, "Signature"),
+        voltage = cops_inv_value(lines, "Voltage"),
+        cache_l1 = if (nzchar(l1h)) cops_or_empty(cache_by_handle[[l1h]]) else "",
+        cache_l2 = if (nzchar(l2h)) cops_or_empty(cache_by_handle[[l2h]]) else "",
+        cache_l3 = if (nzchar(l3h)) cops_or_empty(cache_by_handle[[l3h]]) else ""
       )
     }
   }
   # If DMI yielded processors but lscpu has Architecture, patch it in.
   if (length(processors) > 0 && nzchar(lscpu)) {
     lsc <- strsplit(lscpu, "\n")[[1]]
-    arch <- ksl_inv_value(lsc, "Architecture")
+    arch <- cops_inv_value(lsc, "Architecture")
     if (nzchar(arch)) {
       for (i in seq_along(processors)) {
-        if (!nzchar(ksl_or_empty(processors[[i]]$architecture))) processors[[i]]$architecture <- arch
+        if (!nzchar(cops_or_empty(processors[[i]]$architecture))) processors[[i]]$architecture <- arch
       }
     }
   }
@@ -2333,26 +2333,26 @@ ksl_parse_ssh_inventory <- function(txt) {
   # Fallback to lscpu summary if DMI CPU is empty.
   if (length(processors) == 0 && nzchar(lscpu)) {
     lsc <- strsplit(lscpu, "\n")[[1]]
-    arch <- ksl_inv_value(lsc, "Architecture")
-    mdl <- ksl_inv_value(lsc, "Model name")
-    cores <- suppressWarnings(as.integer(ksl_inv_value(lsc, "CPU(s)")))
-    if (is.na(cores)) cores <- suppressWarnings(as.integer(ksl_inv_value(lsc, "Core(s) per socket"))) *
-      suppressWarnings(as.integer(ksl_inv_value(lsc, "Socket(s)")))
-    sockets <- suppressWarnings(as.integer(ksl_inv_value(lsc, "Socket(s)")))
+    arch <- cops_inv_value(lsc, "Architecture")
+    mdl <- cops_inv_value(lsc, "Model name")
+    cores <- suppressWarnings(as.integer(cops_inv_value(lsc, "CPU(s)")))
+    if (is.na(cores)) cores <- suppressWarnings(as.integer(cops_inv_value(lsc, "Core(s) per socket"))) *
+      suppressWarnings(as.integer(cops_inv_value(lsc, "Socket(s)")))
+    sockets <- suppressWarnings(as.integer(cops_inv_value(lsc, "Socket(s)")))
     if (is.na(sockets)) sockets <- 1L
-    threads <- suppressWarnings(as.integer(ksl_inv_value(lsc, "Thread(s) per core")))
+    threads <- suppressWarnings(as.integer(cops_inv_value(lsc, "Thread(s) per core")))
     if (is.na(threads)) threads <- 1L
-    speed <- ksl_inv_mhz(ksl_inv_value(lsc, "CPU MHz"))
+    speed <- cops_inv_mhz(cops_inv_value(lsc, "CPU MHz"))
     processors[[1L]] <- list(socket = "CPU0", manufacturer = "",
                              architecture = arch,
                              model = mdl, family = "",
                              physical_cores = if (is.na(cores)) 1L else cores,
                              threads = if (is.na(threads)) 1L else threads,
                              max_mhz = speed, current_mhz = speed,
-                             cache_l1d = ksl_inv_value(lsc, "L1d cache"),
-                             cache_l1i = ksl_inv_value(lsc, "L1i cache"),
-                             cache_l2 = ksl_inv_value(lsc, "L2 cache"),
-                             cache_l3 = ksl_inv_value(lsc, "L3 cache"))
+                             cache_l1d = cops_inv_value(lsc, "L1d cache"),
+                             cache_l1i = cops_inv_value(lsc, "L1i cache"),
+                             cache_l2 = cops_inv_value(lsc, "L2 cache"),
+                             cache_l3 = cops_inv_value(lsc, "L3 cache"))
   }
 
   # --- memory (DMI type 17) ---
@@ -2363,26 +2363,26 @@ ksl_parse_ssh_inventory <- function(txt) {
       lines <- strsplit(b, "\n")[[1]]
       lines <- trimws(lines)
       if (length(lines) < 2) next
-      size <- ksl_inv_value(lines, "Size")
-      locator <- ksl_inv_value(lines, "Locator")
+      size <- cops_inv_value(lines, "Size")
+      locator <- cops_inv_value(lines, "Locator")
       if (!nzchar(size) && !nzchar(locator)) next
       populated <- nzchar(size) && !grepl("No Module|Not Installed|none", size, ignore.case = TRUE)
-      total_width <- suppressWarnings(as.integer(ksl_inv_mhz(ksl_inv_value(lines, "Total Width"))))
-      data_width <- suppressWarnings(as.integer(ksl_inv_mhz(ksl_inv_value(lines, "Data Width"))))
+      total_width <- suppressWarnings(as.integer(cops_inv_mhz(cops_inv_value(lines, "Total Width"))))
+      data_width <- suppressWarnings(as.integer(cops_inv_mhz(cops_inv_value(lines, "Data Width"))))
       has_ecc <- if (is.finite(total_width) && is.finite(data_width) && total_width > data_width) TRUE else NA
       memory[[length(memory) + 1L]] <- list(
-        locator = ksl_inv_value(lines, "Locator"),
-        bank = ksl_inv_value(lines, "Bank Locator"),
-        manufacturer = ksl_inv_value(lines, "Manufacturer"),
-        part_number = ksl_inv_value(lines, "Part Number"),
-        serial = ksl_inv_value(lines, "Serial Number"),
-        size = ksl_inv_mb(size),
-        speed = ksl_inv_mhz(ksl_inv_value(lines, "Speed")),
-        configured_speed = ksl_inv_mhz(ksl_inv_value(lines, "Configured Memory Speed")),
-        configured_voltage = ksl_inv_value(lines, "Configured Voltage"),
-        rank = ksl_inv_value(lines, "Rank"),
-        form_factor = ksl_inv_value(lines, "Form Factor"),
-        type = ksl_inv_value(lines, "Type"),
+        locator = cops_inv_value(lines, "Locator"),
+        bank = cops_inv_value(lines, "Bank Locator"),
+        manufacturer = cops_inv_value(lines, "Manufacturer"),
+        part_number = cops_inv_value(lines, "Part Number"),
+        serial = cops_inv_value(lines, "Serial Number"),
+        size = cops_inv_mb(size),
+        speed = cops_inv_mhz(cops_inv_value(lines, "Speed")),
+        configured_speed = cops_inv_mhz(cops_inv_value(lines, "Configured Memory Speed")),
+        configured_voltage = cops_inv_value(lines, "Configured Voltage"),
+        rank = cops_inv_value(lines, "Rank"),
+        form_factor = cops_inv_value(lines, "Form Factor"),
+        type = cops_inv_value(lines, "Type"),
         total_width = total_width,
         data_width = data_width,
         ecc = has_ecc,
@@ -2414,7 +2414,7 @@ ksl_parse_ssh_inventory <- function(txt) {
   }
 
   # --- drives ---
-  ksl_lsblk_drive <- function(d) {
+  cops_lsblk_drive <- function(d) {
     name <- as.character(if (!is.null(d$name)) d$name else "")
     sz <- as.character(if (!is.null(d$size)) d$size else "")
     model <- trimws(as.character(if (!is.null(d$model)) d$model else ""))
@@ -2426,7 +2426,7 @@ ksl_parse_ssh_inventory <- function(txt) {
     vendor <- as.character(if (!is.null(d$vendor)) d$vendor else "")
     media <- if (identical(type, "rom")) "CD/DVD" else if (identical(tran, "nvme")) "NVMe" else if (identical(tran, "ata")) "SATA" else if (isTRUE(rota == 0)) "SSD" else if (isTRUE(rota == 1)) "HDD" else "Unknown"
     protocol <- if (identical(tran, "nvme")) "NVMe" else if (identical(tran, "sas")) "SAS" else if (identical(tran, "ata")) "SATA" else if (identical(tran, "usb")) "USB" else toupper(tran)
-    list(name = name, size = sz, size_gb = ksl_size_to_gb(sz),
+    list(name = name, size = sz, size_gb = cops_size_to_gb(sz),
          model = model, type = type, state = state,
          media = media, protocol = protocol, serial = serial,
          vendor = vendor, rota = rota, tran = tran)
@@ -2440,7 +2440,7 @@ ksl_parse_ssh_inventory <- function(txt) {
         devs <- if (!is.null(j$blockdevices)) j$blockdevices else list()
         for (d in devs) {
           if (identical(as.character(d$type), "disk")) {
-            drives[[length(drives) + 1L]] <- ksl_lsblk_drive(d)
+            drives[[length(drives) + 1L]] <- cops_lsblk_drive(d)
           }
         }
       }, error = function(e) NULL)
@@ -2457,7 +2457,7 @@ ksl_parse_ssh_inventory <- function(txt) {
         model <- if (length(f) >= 5) f[5] else ""
         state <- if (length(f) >= 6) f[6] else ""
         drives[[length(drives) + 1L]] <- list(name = name, size = size,
-                                              size_gb = ksl_size_to_gb(size),
+                                              size_gb = cops_size_to_gb(size),
                                               type = type, model = model,
                                               state = state, media = "Unknown",
                                               protocol = "Unknown", serial = "",
@@ -2498,15 +2498,15 @@ ksl_parse_ssh_inventory <- function(txt) {
     }
   }
 
-  ip_info <- ksl_parse_net_ip(net_ip)
-  route_info <- ksl_parse_net_route(net_route)
-  ethtool_info <- ksl_parse_net_ethtool(net_ethtool)
-  link_json <- ksl_parse_net_link_json(net_link_json)
-  bridge_info <- ksl_parse_net_bridge(net_bridge)
-  bonding_info <- ksl_parse_net_bonding(net_bonding)
-  lldp_info <- ksl_parse_net_lldp(net_lldp)
-  resolv <- ksl_parse_net_resolv(net_resolv)
-  fqdn <- ksl_or_empty(net_fqdn, "")
+  ip_info <- cops_parse_net_ip(net_ip)
+  route_info <- cops_parse_net_route(net_route)
+  ethtool_info <- cops_parse_net_ethtool(net_ethtool)
+  link_json <- cops_parse_net_link_json(net_link_json)
+  bridge_info <- cops_parse_net_bridge(net_bridge)
+  bonding_info <- cops_parse_net_bonding(net_bonding)
+  lldp_info <- cops_parse_net_lldp(net_lldp)
+  resolv <- cops_parse_net_resolv(net_resolv)
+  fqdn <- cops_or_empty(net_fqdn, "")
   network <- list(
     fqdn = fqdn,
     dns = resolv$dns,
@@ -2582,11 +2582,11 @@ ksl_parse_ssh_inventory <- function(txt) {
        pcie = pcie, drives = drives, nics = nics,
        network = network,
        sensors = sensors_txt,
-       mdstat = mdstat, raid_arrays = ksl_parse_mdstat(mdstat),
+       mdstat = mdstat, raid_arrays = cops_parse_mdstat(mdstat),
        source = "ssh")
 }
 
-ksl_parse_filesystems <- function(txt) {
+cops_parse_filesystems <- function(txt) {
   lines <- strsplit(txt, "\n")[[1]]
   if (length(lines) < 2) return(list())
   lines <- trimws(lines)
@@ -2601,13 +2601,13 @@ ksl_parse_filesystems <- function(txt) {
   out
 }
 
-ksl_parse_nvidia_smi <- function(txt) {
+cops_parse_nvidia_smi <- function(txt) {
   if (!nzchar(txt)) return(list(present = FALSE))
   lines <- strsplit(txt, "\n")[[1]]
   lines <- trimws(lines[nzchar(lines)])
   header <- grep("Driver Version", lines, value = TRUE, fixed = TRUE)
-  driver <- if (length(header)) ksl_first_match("Driver Version:[[:space:]]*([^[:space:]|]+)", header[1], "") else ""
-  cuda <- if (length(header)) ksl_first_match("CUDA Version:[[:space:]]*([^[:space:]|]+)", header[1], "") else ""
+  driver <- if (length(header)) cops_first_match("Driver Version:[[:space:]]*([^[:space:]|]+)", header[1], "") else ""
+  cuda <- if (length(header)) cops_first_match("CUDA Version:[[:space:]]*([^[:space:]|]+)", header[1], "") else ""
   lines <- lines[!grepl("Driver Version", lines, fixed = TRUE)]
   gpus <- list()
   for (l in lines) {
@@ -2647,7 +2647,7 @@ ksl_parse_nvidia_smi <- function(txt) {
        cuda_version = if (nzchar(cuda)) cuda else NULL)
 }
 
-ksl_first_match <- function(pattern, txt, default = "") {
+cops_first_match <- function(pattern, txt, default = "") {
   if (!nzchar(txt)) return(default)
   m <- regmatches(txt, regexpr(pattern, txt, perl = TRUE))
   if (length(m) == 0 || length(m[[1]]) == 0) return(default)
@@ -2663,19 +2663,19 @@ ksl_first_match <- function(pattern, txt, default = "") {
 #' Collect Slurm data from a single cluster.  Designed to run in its own
 #' process (parallel::mclapply) so each cluster gets an independent SSH
 #' session without forking an existing libssh handle.
-ksl_collect_one_slurm_cluster <- function(cl, i, total, keyfile = NULL) {
+cops_collect_one_slurm_cluster <- function(cl, i, total, keyfile = NULL) {
   name <- cl$name
   login <- if (!is.null(cl$login_node)) cl$login_node else if (!is.null(cl$head_node)) cl$head_node else name
   user <- if (!is.null(cl$ssh_user)) cl$ssh_user else if (!is.null(cl$ssh_username)) cl$ssh_username else "root"
-  out_dir <- file.path(KSL_SLURM_DIR, name)
+  out_dir <- file.path(COPS_SLURM_DIR, name)
   dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
 
-  ksl_write_source_state("slurm", "running", current = i, total = total,
+  cops_write_source_state("slurm", "running", current = i, total = total,
                          message = sprintf("collecting %s from %s", name, login))
 
   session <- connect_cluster(login, user = user, keyfile = keyfile)
   if (is.null(session)) {
-    ksl_write_source_state("slurm", "failed", current = i, total = total,
+    cops_write_source_state("slurm", "failed", current = i, total = total,
                            message = sprintf("cannot SSH to %s", login))
     return(invisible(NULL))
   }
@@ -2684,34 +2684,34 @@ ksl_collect_one_slurm_cluster <- function(cl, i, total, keyfile = NULL) {
   # Batch all scheduler commands in one SSH session to avoid repeated round trips.
   # Each command is wrapped in a delimiter so we can split the outputs locally.
   combined <- exec_remote(session, paste0(
-    "echo '---KSL_SINFO_START---'; ",
+    "echo '---COPS_SINFO_START---'; ",
     "sinfo -N -l -r; ",
-    "echo '---KSL_SINFO_END---'; ",
-    "echo '---KSL_SCONTROL_START---'; ",
+    "echo '---COPS_SINFO_END---'; ",
+    "echo '---COPS_SCONTROL_START---'; ",
     "scontrol show nodes; ",
-    "echo '---KSL_SCONTROL_END---'; ",
-    "echo '---KSL_SQUEUE_START---'; ",
+    "echo '---COPS_SCONTROL_END---'; ",
+    "echo '---COPS_SQUEUE_START---'; ",
     "squeue -h -a -t RUNNING,COMPLETING -o '%i|%u|%a|%j|%T|%M|%l|%L|%C|%P|%b|%N' | ",
     "while IFS='|' read -r jid usr acct jname state runtime timelimit timeleft cpus part gres nodes; do ",
     "scontrol show hostnames \"$nodes\" 2>/dev/null | while read -r node; do ",
     "printf '%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\\n' ",
     "\"$jid\" \"$usr\" \"$acct\" \"$jname\" \"$state\" \"$runtime\" \"$timelimit\" \"$timeleft\" \"$cpus\" \"$part\" \"$gres\" \"$node\"; ",
     "done; done; ",
-    "echo '---KSL_SQUEUE_END---'; ",
-    "echo '---KSL_SACCT_START---'; ",
+    "echo '---COPS_SQUEUE_END---'; ",
+    "echo '---COPS_SACCT_START---'; ",
     "sacct -X -S now-1day --state=RUNNING,PENDING,COMPLETING -n -P 2>/dev/null; ",
     "echo '---KGL_SACCT_END---'; ",
-    "echo '---KSL_PARTITIONS_START---'; ",
+    "echo '---COPS_PARTITIONS_START---'; ",
     "scontrol show partition; ",
-    "echo '---KSL_PARTITIONS_END---'"))
+    "echo '---COPS_PARTITIONS_END---'"))
 
-  pieces <- ksl_split_delimited_output(combined$stdout)
+  pieces <- cops_split_delimited_output(combined$stdout)
 
   rec <- list(
     cluster = name,
     display_name = if (!is.null(cl$public_name)) cl$public_name else name,
     login_node = login,
-    collected_at = ksl_timestamp(),
+    collected_at = cops_timestamp(),
     state = if (combined$status == 0) "collected" else "failed",
     sinfo       = list(status = combined$status, stdout = pieces$sinfo,       stderr = "", stderr_class = ""),
     scontrol    = list(status = combined$status, stdout = pieces$scontrol,    stderr = "", stderr_class = ""),
@@ -2720,20 +2720,20 @@ ksl_collect_one_slurm_cluster <- function(cl, i, total, keyfile = NULL) {
     partitions  = list(status = combined$status, stdout = pieces$partitions,  stderr = "", stderr_class = "")
   )
 
-  ksl_write_json_atomic(rec, file.path(out_dir, "slurm.json"))
+  cops_write_json_atomic(rec, file.path(out_dir, "slurm.json"))
   disconnect_remote(session)
   invisible(NULL)
 }
 
 #' Split the batched Slurm output into the original command sections.
-ksl_split_delimited_output <- function(text) {
+cops_split_delimited_output <- function(text) {
   if (is.null(text)) text <- ""
   full <- paste(text, collapse = "\n")
   pieces <- list(sinfo = "", scontrol = "", squeue = "", sacct = "", partitions = "")
   # Use a tolerant extractor: find each section and copy to next delimiter.
-  labels <- c("sinfo" = "KSL_SINFO", "scontrol" = "KSL_SCONTROL",
-              "squeue" = "KSL_SQUEUE", "sacct" = "KGL_SACCT",
-              "partitions" = "KSL_PARTITIONS")
+  labels <- c("sinfo" = "COPS_SINFO", "scontrol" = "COPS_SCONTROL",
+              "squeue" = "COPS_SQUEUE", "sacct" = "KGL_SACCT",
+              "partitions" = "COPS_PARTITIONS")
   parts <- character(0)
   starts <- integer(0)
   for (label in labels) {
@@ -2762,13 +2762,13 @@ ksl_split_delimited_output <- function(text) {
   pieces
 }
 
-ksl_collect_slurm <- function(clusters = NULL, keyfile = NULL) {
-  ksl_ensure_collection_dirs()
+cops_collect_slurm <- function(clusters = NULL, keyfile = NULL) {
+  cops_ensure_collection_dirs()
   t0 <- Sys.time()
 
-  if (is.null(clusters)) clusters <- ksl_load_clusters()
+  if (is.null(clusters)) clusters <- cops_load_clusters()
   if (is.null(clusters$clusters) || length(clusters$clusters) == 0) {
-    ksl_write_source_state("slurm", "not_configured", message = "no clusters configured")
+    cops_write_source_state("slurm", "not_configured", message = "no clusters configured")
     return(invisible(NULL))
   }
 
@@ -2776,37 +2776,37 @@ ksl_collect_slurm <- function(clusters = NULL, keyfile = NULL) {
   # Run each cluster in a separate process so SSH sessions are created after
   # the fork and never shared.  Use min(3, total) cores since each cluster is
   # one SSH session and we do not want to oversubscribe the network path.
-  ksl_write_source_state("slurm", "running", current = 1, total = total,
+  cops_write_source_state("slurm", "running", current = 1, total = total,
                          message = sprintf("collecting %d clusters in parallel", total))
   cores <- min(total, 3L)
   if (cores < 2L) {
     for (i in seq_len(total)) {
-      ksl_collect_one_slurm_cluster(clusters$clusters[[i]], i, total, keyfile)
+      cops_collect_one_slurm_cluster(clusters$clusters[[i]], i, total, keyfile)
     }
   } else {
     parallel::mclapply(seq_len(total),
-                       function(i) ksl_collect_one_slurm_cluster(clusters$clusters[[i]], i, total, keyfile),
+                       function(i) cops_collect_one_slurm_cluster(clusters$clusters[[i]], i, total, keyfile),
                        mc.cores = cores, mc.preschedule = FALSE)
   }
 
-  ksl_write_source_state("slurm", "done", current = total, total = total,
+  cops_write_source_state("slurm", "done", current = total, total = total,
                          message = sprintf("%d clusters in %.1fs", total,
                                            as.numeric(difftime(Sys.time(), t0, units = "secs"))))
   invisible(NULL)
 }
 
-ksl_slurm_clusters_from_cache <- function() {
-  files <- list.files(KSL_SLURM_DIR, pattern = "slurm\\.json$", recursive = TRUE,
+cops_slurm_clusters_from_cache <- function() {
+  files <- list.files(COPS_SLURM_DIR, pattern = "slurm\\.json$", recursive = TRUE,
                       full.names = TRUE)
   found <- list()
   for (f in files) {
     rec <- tryCatch(jsonlite::fromJSON(f, simplifyVector = FALSE), error = function(e) NULL)
-    if (is.null(rec) || !nzchar(ksl_clean_scalar(rec$cluster)) ||
-        !nzchar(ksl_clean_scalar(rec$login_node))) next
+    if (is.null(rec) || !nzchar(cops_clean_scalar(rec$cluster)) ||
+        !nzchar(cops_clean_scalar(rec$login_node))) next
     found[[length(found) + 1L]] <- list(
-      name = ksl_clean_scalar(rec$cluster),
-      public_name = ksl_clean_scalar(rec$display_name, ksl_clean_scalar(rec$cluster)),
-      login_node = ksl_clean_scalar(rec$login_node), ssh_user = "root")
+      name = cops_clean_scalar(rec$cluster),
+      public_name = cops_clean_scalar(rec$display_name, cops_clean_scalar(rec$cluster)),
+      login_node = cops_clean_scalar(rec$login_node), ssh_user = "root")
   }
   list(clusters = found)
 }
@@ -2815,21 +2815,21 @@ ksl_slurm_clusters_from_cache <- function() {
 #' Each slurm.json file belongs to one cluster; its scontrol block lists
 #' all node names in that cluster.  Used for the in-band SSH fallback:
 #' if direct the COPS management node -> node SSH fails, try the COPS management node -> head_node -> node.
-ksl_slurm_node_clusters <- function() {
-  files <- list.files(KSL_SLURM_DIR, pattern = "slurm\\.json$", recursive = TRUE,
+cops_slurm_node_clusters <- function() {
+  files <- list.files(COPS_SLURM_DIR, pattern = "slurm\\.json$", recursive = TRUE,
                       full.names = TRUE)
   mapping <- list()
   for (f in files) {
     rec <- tryCatch(jsonlite::fromJSON(f, simplifyVector = FALSE), error = function(e) NULL)
-    if (is.null(rec) || !nzchar(ksl_clean_scalar(rec$cluster))) next
-    cluster <- ksl_clean_scalar(rec$cluster)
+    if (is.null(rec) || !nzchar(cops_clean_scalar(rec$cluster))) next
+    cluster <- cops_clean_scalar(rec$cluster)
     sctl <- if (!is.null(rec$scontrol)) rec$scontrol$stdout else ""
     if (!nzchar(sctl)) next
     # scontrol show nodes uses "NodeName=..." at the start of each block.
     nodes <- regmatches(sctl, gregexpr("(?m)^NodeName=([^[:space:]]+)", sctl, perl = TRUE))[[1]]
     nodes <- gsub("^NodeName=", "", nodes)
     for (n in nodes) {
-      n <- ksl_clean_scalar(n)
+      n <- cops_clean_scalar(n)
       if (nzchar(n)) mapping[[n]] <- cluster
     }
   }
@@ -2840,9 +2840,9 @@ ksl_slurm_node_clusters <- function() {
 #'
 #' Tries the cached node->cluster map, then the inventory cluster column,
 #' then falls back to matching the node prefix heuristically.
-ksl_node_cluster <- function(hostname, node_clusters = NULL, racks = NULL) {
-  slurm <- ksl_slurm_name(hostname)
-  legacy <- ksl_legacy_name(hostname)
+cops_node_cluster <- function(hostname, node_clusters = NULL, racks = NULL) {
+  slurm <- cops_slurm_name(hostname)
+  legacy <- cops_legacy_name(hostname)
 
   # Cached Slurm mapping is authoritative.
   if (!is.null(node_clusters) && length(node_clusters) > 0) {
@@ -2855,7 +2855,7 @@ ksl_node_cluster <- function(hostname, node_clusters = NULL, racks = NULL) {
   if (!is.null(racks) && is.data.frame(racks) && "cluster" %in% names(racks)) {
     matches <- which(tolower(racks$hostname) %in% tolower(c(slurm, legacy, hostname)))
     if (length(matches) > 0) {
-      cl <- ksl_clean_scalar(racks$cluster[matches[1]])
+      cl <- cops_clean_scalar(racks$cluster[matches[1]])
       if (nzchar(cl)) return(cl)
     }
   }
@@ -2871,13 +2871,13 @@ ksl_node_cluster <- function(hostname, node_clusters = NULL, racks = NULL) {
 }
 
 #' Resolve a cluster name to its configured head/Slurm node.
-ksl_cluster_head_node <- function(cluster_name, clusters = ksl_load_clusters()) {
+cops_cluster_head_node <- function(cluster_name, clusters = cops_load_clusters()) {
   if (is.null(cluster_name) || !nzchar(cluster_name)) return(NULL)
   if (is.null(clusters$clusters)) return(NULL)
   for (cl in clusters$clusters) {
-    if (tolower(ksl_clean_scalar(cl$name)) == tolower(cluster_name) ||
-        tolower(ksl_clean_scalar(cl$public_name)) == tolower(cluster_name)) {
-      return(ksl_clean_scalar(cl$login_node, ksl_clean_scalar(cl$head_node, cl$name)))
+    if (tolower(cops_clean_scalar(cl$name)) == tolower(cluster_name) ||
+        tolower(cops_clean_scalar(cl$public_name)) == tolower(cluster_name)) {
+      return(cops_clean_scalar(cl$login_node, cops_clean_scalar(cl$head_node, cl$name)))
     }
   }
   NULL
@@ -2887,14 +2887,14 @@ ksl_cluster_head_node <- function(cluster_name, clusters = ksl_load_clusters()) 
 # Merge engine
 # ---------------------------------------------------------------------------
 
-ksl_read_ipmi <- function(hostname) {
-  f <- file.path(KSL_IPMI_DIR, paste0(hostname, ".json"))
+cops_read_ipmi <- function(hostname) {
+  f <- file.path(COPS_IPMI_DIR, paste0(hostname, ".json"))
   if (!file.exists(f)) return(NULL)
   tryCatch(jsonlite::fromJSON(f, simplifyVector = FALSE), error = function(e) NULL)
 }
 
-ksl_read_ssh <- function(hostname) {
-  f <- file.path(KSL_SSH_DIR, paste0(hostname, ".json"))
+cops_read_ssh <- function(hostname) {
+  f <- file.path(COPS_SSH_DIR, paste0(hostname, ".json"))
   if (!file.exists(f)) return(NULL)
   tryCatch({
     data <- jsonlite::fromJSON(f, simplifyVector = FALSE)
@@ -2907,10 +2907,10 @@ ksl_read_ssh <- function(hostname) {
   }, error = function(e) NULL)
 }
 
-ksl_read_slurm <- function(hostname) {
-  files <- list.files(KSL_SLURM_DIR, pattern = "slurm\\.json$", recursive = TRUE,
+cops_read_slurm <- function(hostname) {
+  files <- list.files(COPS_SLURM_DIR, pattern = "slurm\\.json$", recursive = TRUE,
                       full.names = TRUE)
-  candidates <- unique(c(hostname, ksl_slurm_name(hostname), ksl_legacy_name(hostname)))
+  candidates <- unique(c(hostname, cops_slurm_name(hostname), cops_legacy_name(hostname)))
   for (f in files) {
     cluster <- tryCatch(jsonlite::fromJSON(f, simplifyVector = FALSE), error = function(e) NULL)
     if (is.null(cluster) || is.null(cluster$scontrol$stdout)) next
@@ -2919,10 +2919,10 @@ ksl_read_slurm <- function(hostname) {
     # every NodeName into "odeName" and preventing all inventory matches.
     blocks <- strsplit(cluster$scontrol$stdout, "\\n[[:space:]]*\\n", perl = TRUE)[[1]]
     for (block in blocks) {
-      name <- ksl_first_match("NodeName=([^[:space:]]+)", block, "")
+      name <- cops_first_match("NodeName=([^[:space:]]+)", block, "")
       if (!name %in% candidates) next
-      state <- ksl_first_match("State=([^[:space:]]+)", block, "UNKNOWN")
-      reason <- ksl_first_match("Reason=([^\\n]+)", block, "")
+      state <- cops_first_match("State=([^[:space:]]+)", block, "UNKNOWN")
+      reason <- cops_first_match("Reason=([^\\n]+)", block, "")
       return(list(state = "collected", status = "ok", node_state = state,
                   reason = reason, cluster = cluster$cluster,
                   collected_at = cluster$collected_at, raw = block))
@@ -2931,20 +2931,20 @@ ksl_read_slurm <- function(hostname) {
   NULL
 }
 
-ksl_slurm_field <- function(name, block, default = "") {
-  ksl_first_match(paste0("(?:^|[[:space:]])", name, "=([^[:space:]]+)"), block, default)
+cops_slurm_field <- function(name, block, default = "") {
+  cops_first_match(paste0("(?:^|[[:space:]])", name, "=([^[:space:]]+)"), block, default)
 }
 
-ksl_slurm_display_state <- function(state) {
-  state <- toupper(ksl_clean_scalar(state, "UNKNOWN"))
+cops_slurm_display_state <- function(state) {
+  state <- toupper(cops_clean_scalar(state, "UNKNOWN"))
   sub("[+~-].*$", "", state)
 }
 
 # Read every cluster snapshot once and index all nodes/jobs. The previous
 # implementation reparsed multi-megabyte scontrol output for every inventory
 # row, making each merge and therefore each drawer update unnecessarily slow.
-ksl_build_slurm_index <- function() {
-  files <- list.files(KSL_SLURM_DIR, pattern = "slurm\\.json$", recursive = TRUE,
+cops_build_slurm_index <- function() {
+  files <- list.files(COPS_SLURM_DIR, pattern = "slurm\\.json$", recursive = TRUE,
                       full.names = TRUE)
   index <- list()
   for (f in files) {
@@ -2975,13 +2975,13 @@ ksl_build_slurm_index <- function() {
     }
     blocks <- strsplit(cluster$scontrol$stdout, "\\n[[:space:]]*\\n", perl = TRUE)[[1]]
     for (block in blocks) {
-      name <- ksl_first_match("NodeName=([^[:space:]]+)", block, "")
+      name <- cops_first_match("NodeName=([^[:space:]]+)", block, "")
       if (!nzchar(name)) next
-      state <- ksl_slurm_field("State", block, "UNKNOWN")
-      gres <- ksl_slurm_field("Gres", block, "")
-      gpu_total <- suppressWarnings(as.integer(ksl_first_match("gpu:([0-9]+)", gres, NA_character_)))
-      alloc_tres <- ksl_slurm_field("AllocTRES", block, "")
-      gpu_allocated <- suppressWarnings(as.integer(ksl_first_match("gres/gpu=([0-9]+)", alloc_tres, NA_character_)))
+      state <- cops_slurm_field("State", block, "UNKNOWN")
+      gres <- cops_slurm_field("Gres", block, "")
+      gpu_total <- suppressWarnings(as.integer(cops_first_match("gpu:([0-9]+)", gres, NA_character_)))
+      alloc_tres <- cops_slurm_field("AllocTRES", block, "")
+      gpu_allocated <- suppressWarnings(as.integer(cops_first_match("gres/gpu=([0-9]+)", alloc_tres, NA_character_)))
       jobs <- jobs_by_node[[name]]
       users <- if (length(jobs)) unique(vapply(jobs, function(j) j$user, "")) else character(0)
       state_parts <- strsplit(state, "[+~-]", perl = TRUE)[[1]]
@@ -2989,7 +2989,7 @@ ksl_build_slurm_index <- function() {
       # DYNAMIC_NORM is node-registration metadata, not an operational state.
       # Keep meaningful flags for diagnostics but present IDLE+DYNAMIC_NORM as IDLE.
       state_flags <- state_flags[!state_flags %in% c("DYNAMIC_NORM")]
-      display_state <- ksl_slurm_display_state(state)
+      display_state <- cops_slurm_display_state(state)
       # scontrol reports the desired drain state with a base such as MIXED,
       # IDLE, or ALLOCATED (e.g. "MIXED+DRAIN"), but sinfo shows the effective
       # long state: "draining" while jobs are still running and "drained" once
@@ -3000,67 +3000,67 @@ ksl_build_slurm_index <- function() {
         # Drop the DRAIN flag so the rendered label is one effective state.
         state_flags <- state_flags[!grepl("DRAIN", state_flags)]
       }
-      reason <- ksl_first_match("Reason=([^\n]+)", block, "")
-      reason_set_by <- ksl_first_match("\\[([^@]+)@[^]]+\\]", reason, "")
-      reason_set_at <- ksl_first_match("\\[[^@]+@([^]]+)\\]", reason, "")
+      reason <- cops_first_match("Reason=([^\n]+)", block, "")
+      reason_set_by <- cops_first_match("\\[([^@]+)@[^]]+\\]", reason, "")
+      reason_set_at <- cops_first_match("\\[[^@]+@([^]]+)\\]", reason, "")
       rec <- list(state = "collected", status = "ok", node_state = display_state,
                   state_raw = state, state_base = display_state,
                   state_flags = state_flags, reason = reason,
                   reason_set_by = reason_set_by, reason_set_at = reason_set_at,
                   safe_for_maintenance = grepl("DRAIN", state) && length(jobs) == 0,
                   cluster = cluster$cluster, collected_at = cluster$collected_at,
-                  cpu_allocated = suppressWarnings(as.integer(ksl_slurm_field("CPUAlloc", block, NA_character_))),
-                  cpu_total = suppressWarnings(as.integer(ksl_slurm_field("CPUTot", block, NA_character_))),
-                  cpu_load = suppressWarnings(as.numeric(ksl_slurm_field("CPULoad", block, NA_character_))),
-                  memory_allocated_mb = suppressWarnings(as.numeric(ksl_slurm_field("AllocMem", block, NA_character_))),
-                  memory_total_mb = suppressWarnings(as.numeric(ksl_slurm_field("RealMemory", block, NA_character_))),
-                  memory_free_mb = suppressWarnings(as.numeric(ksl_slurm_field("FreeMem", block, NA_character_))),
+                  cpu_allocated = suppressWarnings(as.integer(cops_slurm_field("CPUAlloc", block, NA_character_))),
+                  cpu_total = suppressWarnings(as.integer(cops_slurm_field("CPUTot", block, NA_character_))),
+                  cpu_load = suppressWarnings(as.numeric(cops_slurm_field("CPULoad", block, NA_character_))),
+                  memory_allocated_mb = suppressWarnings(as.numeric(cops_slurm_field("AllocMem", block, NA_character_))),
+                  memory_total_mb = suppressWarnings(as.numeric(cops_slurm_field("RealMemory", block, NA_character_))),
+                  memory_free_mb = suppressWarnings(as.numeric(cops_slurm_field("FreeMem", block, NA_character_))),
                   gres = gres, gpu_total = gpu_total, gpu_allocated = gpu_allocated,
-                  partitions = strsplit(ksl_slurm_field("Partitions", block, ""), ",", fixed = TRUE)[[1]],
-                  slurm_version = ksl_slurm_field("Version", block, ""),
-                  boot_time = ksl_slurm_field("BootTime", block, ""),
-                  slurmd_start_time = ksl_slurm_field("SlurmdStartTime", block, ""),
+                  partitions = strsplit(cops_slurm_field("Partitions", block, ""), ",", fixed = TRUE)[[1]],
+                  slurm_version = cops_slurm_field("Version", block, ""),
+                  boot_time = cops_slurm_field("BootTime", block, ""),
+                  slurmd_start_time = cops_slurm_field("SlurmdStartTime", block, ""),
                   active_jobs = length(jobs), users = users, jobs = jobs, raw = block)
-      for (key in unique(c(name, ksl_legacy_name(name), ksl_slurm_name(name)))) index[[key]] <- rec
+      for (key in unique(c(name, cops_legacy_name(name), cops_slurm_name(name)))) index[[key]] <- rec
     }
   }
   index
 }
 
 #' Merge per-source node data into one node record and write to <COPS_COLLECTION_DIR>/nodes.
-ksl_merge_collection <- function() {
-  ksl_ensure_collection_dirs()
-  ksl_write_source_state("merge", "running", message = "merging sources")
+cops_merge_collection <- function() {
+  cops_ensure_collection_dirs()
+  cops_write_source_state("merge", "running", message = "merging sources")
 
-  racks <- ksl_read_inventory()
+  racks <- cops_read_inventory()
   if (is.null(racks)) return(invisible(NULL))
-  slurm_index <- ksl_build_slurm_index()
+  slurm_index <- cops_build_slurm_index()
   # Hoisted out of the per-node loop: reading/parsing clusters.json once per
   # node (500+ times) dominated merge time.
-  slurm_configured <- length(ksl_load_clusters()$clusters) > 0
+  slurm_configured <- length(cops_load_clusters()$clusters) > 0
 
   all_nodes <- list()
   node_jsons <- list()
   for (i in seq_len(nrow(racks))) {
-    hostname <- ksl_clean_scalar(racks$hostname[i])
+    hostname <- cops_clean_scalar(racks$hostname[i])
     if (!nzchar(hostname)) next
 
-    ipmi <- ksl_read_ipmi(hostname)
-    ssh <- ksl_read_ssh(hostname)
+    ipmi <- cops_read_ipmi(hostname)
+    ssh <- cops_read_ssh(hostname)
     slurm <- slurm_index[[hostname]]
 
     # Start from rack inventory fields.
     merged <- list(
       hostname = hostname,
-      rack = if ("rack" %in% names(racks)) ksl_clean_scalar(racks$rack[i]) else "",
-      ru = if ("ru" %in% names(racks)) ksl_clean_scalar(racks$ru[i]) else "",
-      type = if ("type" %in% names(racks)) toupper(ksl_clean_scalar(racks$type[i])) else "",
-      cluster = if ("cluster" %in% names(racks)) ksl_clean_scalar(racks$cluster[i]) else "",
-      high_bw = if ("high_bw" %in% names(racks)) ksl_clean_scalar(racks$high_bw[i]) else "",
-      low_bw = if ("low_bw" %in% names(racks)) ksl_clean_scalar(racks$low_bw[i]) else "",
-      ssh_host = if ("ssh_host" %in% names(racks)) ksl_clean_scalar(racks$ssh_host[i]) else "",
-      bmc_ip = if ("bmc_ip" %in% names(racks)) ksl_clean_scalar(racks$bmc_ip[i]) else "",
-      bmc_user = if ("bmc_user" %in% names(racks)) ksl_clean_scalar(racks$bmc_user[i]) else "",
+      rack = if ("rack" %in% names(racks)) cops_clean_scalar(racks$rack[i]) else "",
+      ru = if ("ru" %in% names(racks)) cops_clean_scalar(racks$ru[i]) else "",
+      type = if ("type" %in% names(racks)) toupper(cops_clean_scalar(racks$type[i])) else "",
+      cluster = if ("cluster" %in% names(racks)) cops_clean_scalar(racks$cluster[i]) else "",
+      high_bw = if ("high_bw" %in% names(racks)) cops_clean_scalar(racks$high_bw[i]) else "",
+      low_bw = if ("low_bw" %in% names(racks)) cops_clean_scalar(racks$low_bw[i]) else "",
+      ssh_host = if ("ssh_host" %in% names(racks)) cops_clean_scalar(racks$ssh_host[i]) else "",
+      bmc_ip = if ("bmc_ip" %in% names(racks)) cops_clean_scalar(racks$bmc_ip[i]) else "",
+      bmc_user = if ("bmc_user" %in% names(racks)) cops_clean_scalar(racks$bmc_user[i]) else "",
       power = "unknown",
       ssh_status = "not_attempted_power_unknown",
       sources = list(
@@ -3073,7 +3073,7 @@ ksl_merge_collection <- function() {
     # IPMI layer (authoritative for power state).
     if (!is.null(ipmi) && !is.null(ipmi$state)) {
       merged$sources$ipmi <- list(
-        state = ksl_record_state(ipmi, ksl_source_max_age("ipmi")),
+        state = cops_record_state(ipmi, cops_source_max_age("ipmi")),
         bmc_check = ipmi$bmc_check,
         bmc_ip = ipmi$bmc_ip,
         bmc_user = ipmi$bmc_user,
@@ -3098,7 +3098,7 @@ ksl_merge_collection <- function() {
     # SSH layer.
     if (!is.null(ssh) && !is.null(ssh$state)) {
       merged$sources$ssh <- list(
-        state = ksl_record_state(ssh, ksl_source_max_age("ssh")),
+        state = cops_record_state(ssh, cops_source_max_age("ssh")),
         status = ssh$ssh_status,
         os = if (!is.null(ssh$os)) ssh$os else list(),
         hardware = if (!is.null(ssh$hardware)) ssh$hardware else list(),
@@ -3109,7 +3109,7 @@ ksl_merge_collection <- function() {
       if (!is.null(ssh$os) && length(ssh$os) > 0) merged$os <- ssh$os
       if (!is.null(ssh$hardware) && length(ssh$hardware) > 0) merged$hardware <- ssh$hardware
       if (!is.null(ssh$node_telemetry$raw)) {
-        detail_hw <- ksl_parse_node_detail(ssh$node_telemetry$raw)
+        detail_hw <- cops_parse_node_detail(ssh$node_telemetry$raw)
         if (is.null(merged$hardware)) merged$hardware <- list()
         for (field in names(detail_hw)) if (nzchar(detail_hw[[field]])) merged$hardware[[field]] <- detail_hw[[field]]
       }
@@ -3126,10 +3126,10 @@ ksl_merge_collection <- function() {
 
     # Slurm layer (placeholder; real parser will fold cluster data by hostname).
     if (!is.null(slurm) && !is.null(slurm$state)) {
-      merged$sources$slurm <- list(state = ksl_record_state(slurm, ksl_source_max_age("slurm")), data = slurm,
+      merged$sources$slurm <- list(state = cops_record_state(slurm, cops_source_max_age("slurm")), data = slurm,
                                    collected_at = slurm$collected_at)
-      if (!is.null(slurm$cluster) && nzchar(ksl_clean_scalar(slurm$cluster))) {
-        merged$cluster <- ksl_clean_scalar(slurm$cluster)
+      if (!is.null(slurm$cluster) && nzchar(cops_clean_scalar(slurm$cluster))) {
+        merged$cluster <- cops_clean_scalar(slurm$cluster)
       }
     }
 
@@ -3137,7 +3137,7 @@ ksl_merge_collection <- function() {
     # above, while exposing the established bmc/ssh/slurm/modes shape expected
     # by Rack View and Node Viewer.
     merged$node <- hostname
-    merged$collected_at <- ksl_timestamp()
+    merged$collected_at <- cops_timestamp()
     merged$bmc <- list(
       status = if (identical(merged$sources$ipmi$state, "collected")) "ok" else merged$sources$ipmi$state,
       power_state = merged$power,
@@ -3153,7 +3153,7 @@ ksl_merge_collection <- function() {
     if (!is.null(merged$sdr)) merged$bmc$sdr <- merged$sdr
     if (!is.null(merged$sdr)) {
       merged$bmc$fans <- if (!is.null(merged$sdr$fans)) merged$sdr$fans
-        else ksl_ipmi_fans(ksl_clean_scalar(merged$sdr$raw))
+        else cops_ipmi_fans(cops_clean_scalar(merged$sdr$raw))
     }
     if (!is.null(merged$fru)) merged$bmc$fru <- merged$fru
     if (!is.null(merged$sel)) merged$bmc$sel <- merged$sel
@@ -3241,7 +3241,7 @@ ksl_merge_collection <- function() {
     metric_number <- function(x) suppressWarnings(as.numeric(gsub("[^0-9.-]", "", as.character(x)[1])))
     temps <- if (!is.null(merged$sensors$temperatures)) merged$sensors$temperatures else list()
     temp_values <- if (length(temps)) suppressWarnings(vapply(temps, function(x) as.numeric(x$value), 0)) else numeric(0)
-    temp_names <- if (length(temps)) tolower(vapply(temps, function(x) ksl_clean_scalar(x$name), "")) else character(0)
+    temp_names <- if (length(temps)) tolower(vapply(temps, function(x) cops_clean_scalar(x$name), "")) else character(0)
     pick_temp <- function(pattern) {
       hit <- which(grepl(pattern, temp_names) & is.finite(temp_values))
       if (length(hit)) temp_values[hit[1]] else NA_real_
@@ -3259,11 +3259,11 @@ ksl_merge_collection <- function() {
     }
     cpu_temp_max <- if (length(cpu_hits)) max(temp_values[cpu_hits]) else NA_real_
     sdr_raw <- if (!is.null(merged$sdr$raw)) merged$sdr$raw else ""
-    power_txt <- ksl_first_match("(?i)(?:Pwr Consumption|Power|Watts)[^\\n|]*\\|[[:space:]]*([0-9.]+)[[:space:]]*(?:Watts|W)", sdr_raw, "")
+    power_txt <- cops_first_match("(?i)(?:Pwr Consumption|Power|Watts)[^\\n|]*\\|[[:space:]]*([0-9.]+)[[:space:]]*(?:Watts|W)", sdr_raw, "")
     server_power <- suppressWarnings(as.numeric(power_txt))
-    cpu_txt <- ksl_first_match("(?im)^CPU Usage[^\\n|]*\\|[[:space:]]*([0-9.]+)[[:space:]]*(?:percent|%)", sdr_raw, "")
+    cpu_txt <- cops_first_match("(?im)^CPU Usage[^\\n|]*\\|[[:space:]]*([0-9.]+)[[:space:]]*(?:percent|%)", sdr_raw, "")
     cpu_pct <- suppressWarnings(as.numeric(cpu_txt))
-    mem_txt <- ksl_first_match("(?im)^MEM Usage[^\\n|]*\\|[[:space:]]*([0-9.]+)[[:space:]]*(?:percent|%)", sdr_raw, "")
+    mem_txt <- cops_first_match("(?im)^MEM Usage[^\\n|]*\\|[[:space:]]*([0-9.]+)[[:space:]]*(?:percent|%)", sdr_raw, "")
     mem_pct <- suppressWarnings(as.numeric(mem_txt))
     gpu_devices <- if (!is.null(merged$gpu$devices)) merged$gpu$devices else list()
     gpu_util <- if (length(gpu_devices)) {
@@ -3284,7 +3284,7 @@ ksl_merge_collection <- function() {
       else if (is.finite(hw_total) && is.finite(hw_available_raw)) max(0, hw_total - hw_available_raw)
       else NA_real_
     hw_cores <- metric_number(merged$hardware$cpu_cores)
-    load_fields <- strsplit(ksl_clean_scalar(merged$hardware$loadavg), "[[:space:]]+")[[1]]
+    load_fields <- strsplit(cops_clean_scalar(merged$hardware$loadavg), "[[:space:]]+")[[1]]
     load_values <- suppressWarnings(as.numeric(head(load_fields, 3)))
     merged$os$memory_total_mb <- if (is.finite(hw_total)) list(value = hw_total, status = "ok", unit = "MB") else list(status = "not_collected")
     merged$os$memory_available_mb <- if (is.finite(hw_available)) list(value = hw_available, status = "ok", unit = "MB") else list(status = "not_collected")
@@ -3322,13 +3322,13 @@ ksl_merge_collection <- function() {
     node_json <- jsonlite::toJSON(merged, auto_unbox = TRUE, pretty = TRUE,
                                   null = "null", na = "null")
     node_jsons[[hostname]] <- node_json
-    node_file <- file.path(KSL_NODES_DIR, paste0(hostname, ".json"))
-    ksl_write_text_atomic(node_json, node_file)
+    node_file <- file.path(COPS_NODES_DIR, paste0(hostname, ".json"))
+    cops_write_text_atomic(node_json, node_file)
   }
 
   # Write the full merged snapshot by splicing the already-serialized node
   # records (identical output shape to toJSON on the full list).
-  ts <- ksl_timestamp()
+  ts <- cops_timestamp()
   node_entries <- vapply(names(node_jsons), function(h) {
     sprintf("%s: %s", jsonlite::toJSON(h, auto_unbox = TRUE), node_jsons[[h]])
   }, character(1))
@@ -3338,10 +3338,10 @@ ksl_merge_collection <- function() {
     ",\n\"meta\": ", jsonlite::toJSON(list(node_count = length(node_jsons), generated_at = ts),
                                       auto_unbox = TRUE),
     "\n}")
-  ksl_write_text_atomic(snapshot, file.path(KSL_MERGED_DIR, "all.json"))
+  cops_write_text_atomic(snapshot, file.path(COPS_MERGED_DIR, "all.json"))
 
-  ksl_write_source_state("merge", "done", nodes = length(all_nodes), message = "complete")
-  ksl_update_inventory_facts(racks, all_nodes)
+  cops_write_source_state("merge", "done", nodes = length(all_nodes), message = "complete")
+  cops_update_inventory_facts(racks, all_nodes)
   invisible(NULL)
 }
 
@@ -3349,8 +3349,8 @@ ksl_merge_collection <- function() {
 # power and telemetry remain in the collection cache. This makes a fast
 # IPMI/Slurm pass immediately useful to later runs and to inventory exports.
 # Synchronize only non-secret identity/routing facts; passwords and profile ids
-# remain exclusively in /etc/ksl-hpc/bmc_creds.json.
-ksl_update_inventory_facts <- function(racks, nodes, path = KSL_RACKS_PATH) {
+# remain exclusively in /etc/cops-hpc/bmc_creds.json.
+cops_update_inventory_facts <- function(racks, nodes, path = COPS_RACKS_PATH) {
   if (is.null(racks) || nrow(racks) == 0 || !length(nodes)) return(invisible(FALSE))
   inventory_lock <- paste0(path, ".update.lock")
   if (!dir.create(inventory_lock, showWarnings = FALSE)) return(invisible(FALSE))
@@ -3367,7 +3367,7 @@ ksl_update_inventory_facts <- function(racks, nodes, path = KSL_RACKS_PATH) {
     if (!column %in% names(racks)) racks[[column]] <- ""
   }
   for (i in seq_len(nrow(racks))) {
-    hostname <- ksl_clean_scalar(racks$hostname[i])
+    hostname <- cops_clean_scalar(racks$hostname[i])
     node <- nodes[[hostname]]
     if (is.null(node)) next
     facts <- list(
@@ -3379,7 +3379,7 @@ ksl_update_inventory_facts <- function(racks, nodes, path = KSL_RACKS_PATH) {
       bmc_check = node$bmc_check
     )
     for (column in names(facts)) {
-      value <- ksl_clean_scalar(facts[[column]])
+      value <- cops_clean_scalar(facts[[column]])
       if (nzchar(value)) racks[[column]][i] <- value
     }
   }
@@ -3407,9 +3407,9 @@ ksl_update_inventory_facts <- function(racks, nodes, path = KSL_RACKS_PATH) {
 #' @param sources  character vector with any of c("ipmi", "ssh", "slurm");
 #'                 if NULL, all three are attempted.
 #' @param force    if TRUE, recollect even when a source is fresh.
-ksl_collect_all <- function(sources = NULL, force = FALSE) {
-  ksl_ensure_collection_dirs()
-  lock_dir <- file.path(KSL_COLLECTION_DIR, ".collect.lock")
+cops_collect_all <- function(sources = NULL, force = FALSE) {
+  cops_ensure_collection_dirs()
+  lock_dir <- file.path(COPS_COLLECTION_DIR, ".collect.lock")
   if (!dir.create(lock_dir, showWarnings = FALSE)) {
     owner_file <- file.path(lock_dir, "pid")
     owner <- suppressWarnings(as.integer(if (file.exists(owner_file))
@@ -3428,42 +3428,42 @@ ksl_collect_all <- function(sources = NULL, force = FALSE) {
   on.exit(unlink(lock_dir, recursive = TRUE), add = TRUE)
   if (is.null(sources)) sources <- c("ipmi", "ssh", "slurm")
 
-  racks <- ksl_read_inventory()
-  clusters <- ksl_load_clusters()
+  racks <- cops_read_inventory()
+  clusters <- cops_load_clusters()
   if (is.null(clusters$clusters) || length(clusters$clusters) == 0) {
-    clusters <- ksl_slurm_clusters_from_cache()
+    clusters <- cops_slurm_clusters_from_cache()
   }
 
   # IPMI is the authority for power state; requesting SSH implicitly requires
   # a fresh IPMI discovery pass even when the caller says "ssh-only".
-  use_node_collector <- identical(Sys.getenv("KSL_NODE_COLLECTOR", "1"), "1")
+  use_node_collector <- identical(Sys.getenv("COPS_NODE_COLLECTOR", "1"), "1")
   if (use_node_collector && "ipmi" %in% sources && "ssh" %in% sources) {
-    if (force || ksl_source_needs_refresh("ipmi", ksl_source_max_age("ipmi")) ||
-        ksl_source_needs_refresh("ssh", ksl_source_max_age("ssh"))) {
-      ksl_collect_nodes(racks)
+    if (force || cops_source_needs_refresh("ipmi", cops_source_max_age("ipmi")) ||
+        cops_source_needs_refresh("ssh", cops_source_max_age("ssh"))) {
+      cops_collect_nodes(racks)
     }
   } else {
     need_ipmi <- "ipmi" %in% sources || "ssh" %in% sources
     if (need_ipmi) {
-      if (force || ksl_source_needs_refresh("ipmi", ksl_source_max_age("ipmi"))) {
-        ksl_collect_ipmi(racks)
+      if (force || cops_source_needs_refresh("ipmi", cops_source_max_age("ipmi"))) {
+        cops_collect_ipmi(racks)
       }
     }
 
     # SSH only for powered-on nodes.
     if ("ssh" %in% sources) {
-      if (force || ksl_source_needs_refresh("ssh", ksl_source_max_age("ssh"))) {
-        ksl_collect_ssh(racks)
+      if (force || cops_source_needs_refresh("ssh", cops_source_max_age("ssh"))) {
+        cops_collect_ssh(racks)
       }
     }
   }
 
   # Slurm, independent.
   if ("slurm" %in% sources) {
-    if (force || ksl_source_needs_refresh("slurm", ksl_source_max_age("slurm"))) {
-      ksl_collect_slurm(clusters)
+    if (force || cops_source_needs_refresh("slurm", cops_source_max_age("slurm"))) {
+      cops_collect_slurm(clusters)
     }
   }
 
-  ksl_merge_collection()
+  cops_merge_collection()
 }

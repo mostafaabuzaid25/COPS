@@ -6,26 +6,26 @@ library(DBI)
 
 #' Get the COPS access state for a user, creating the row if necessary.
 #' Returns one of: PENDING, ALLOWED, BANNED, or "NO_LINUX" if no Linux user.
-ksl_user_access_state <- function(username, actor = "system", ensure = TRUE) {
-  u <- ksl_normalise_username(username)
+cops_user_access_state <- function(username, actor = "system", ensure = TRUE) {
+  u <- cops_normalise_username(username)
   if (is.null(u)) return("NO_LINUX")
 
-  exists <- ksl_server_user_exists(u)
+  exists <- cops_server_user_exists(u)
   if (!isTRUE(exists)) return("NO_LINUX")
 
-  con <- ksl_auth_db()
-  on.exit(ksl_auth_db_close(con))
+  con <- cops_auth_db()
+  on.exit(cops_auth_db_close(con))
 
   row <- dbGetQuery(con, "SELECT * FROM user_access WHERE username = :u", list(u = u))
 
   if (nrow(row) == 0) {
-    if (!isTRUE(ensure)) return(ksl_default_access_state())
+    if (!isTRUE(ensure)) return(cops_default_access_state())
 
-    default <- ksl_default_access_state()
+    default <- cops_default_access_state()
     dbExecute(con,
       "INSERT INTO user_access (username, state, created_by, updated_by, previous_state) VALUES (:u, :s, :c, :c, '')",
       list(u = u, s = default, c = actor))
-    ksl_auth_audit_log("USER_ACCESS_CREATED", actor = actor, target_user = u, result = default)
+    cops_auth_audit_log("USER_ACCESS_CREATED", actor = actor, target_user = u, result = default)
     return(default)
   }
 
@@ -33,27 +33,27 @@ ksl_user_access_state <- function(username, actor = "system", ensure = TRUE) {
 }
 
 #' Set the access state for a user. Requires manager permission (checked by caller).
-ksl_user_access_set <- function(username, state, actor = "", reason = "") {
-  u <- ksl_normalise_username(username)
+cops_user_access_set <- function(username, state, actor = "", reason = "") {
+  u <- cops_normalise_username(username)
   if (is.null(u)) stop("Invalid username")
   state <- toupper(state)
   if (!state %in% c("PENDING", "ALLOWED", "BANNED")) stop("Invalid access state")
 
-  exists <- ksl_server_user_exists(u)
+  exists <- cops_server_user_exists(u)
   if (!isTRUE(exists)) stop("Linux user does not exist")
 
-  con <- ksl_auth_db()
-  on.exit(ksl_auth_db_close(con))
+  con <- cops_auth_db()
+  on.exit(cops_auth_db_close(con))
 
   row <- dbGetQuery(con, "SELECT * FROM user_access WHERE username = :u", list(u = u))
   if (nrow(row) == 0) {
     dbExecute(con,
       "INSERT INTO user_access (username, state, created_by, updated_by, reason, previous_state) VALUES (:u, :s, :c, :c, :r, '')",
       list(u = u, s = state, c = actor, r = reason))
-    ksl_auth_audit_log("USER_ACCESS_CREATED", actor = actor, target_user = u, result = state, reason = reason)
+    cops_auth_audit_log("USER_ACCESS_CREATED", actor = actor, target_user = u, result = state, reason = reason)
   } else {
     prev <- as.character(row$state[1])
-    now <- ksl_ts()
+    now <- cops_ts()
     extras <- list()
     if (state == "ALLOWED") {
       extras$allowed_at <- now
@@ -70,7 +70,7 @@ ksl_user_access_set <- function(username, state, actor = "", reason = "") {
            ab = extras$allowed_by %||% row$allowed_by %||% NA,
            ba = extras$banned_at %||% row$banned_at %||% NA,
            bb = extras$banned_by %||% row$banned_by %||% NA))
-    ksl_auth_audit_log(
+    cops_auth_audit_log(
       if (state == "BANNED") "USER_BANNED" else if (state == "ALLOWED") "USER_ALLOWED" else "USER_UNBANNED",
       actor = actor, target_user = u, result = state, reason = reason,
       metadata = list(previous_state = prev)
@@ -79,32 +79,32 @@ ksl_user_access_set <- function(username, state, actor = "", reason = "") {
 
   # If banning, immediately revoke all sessions
   if (state == "BANNED") {
-    ksl_session_revoke_all_user(u, reason = reason)
+    cops_session_revoke_all_user(u, reason = reason)
   }
 
   state
 }
 
 #' Ban a user with reason.
-ksl_user_ban <- function(username, actor = "", reason = "") {
+cops_user_ban <- function(username, actor = "", reason = "") {
   if (!nzchar(reason)) stop("A reason is required to ban a user")
-  ksl_user_access_set(username, "BANNED", actor = actor, reason = reason)
+  cops_user_access_set(username, "BANNED", actor = actor, reason = reason)
 }
 
 #' Allow a user.
-ksl_user_allow <- function(username, actor = "", reason = "") {
-  ksl_user_access_set(username, "ALLOWED", actor = actor, reason = reason)
+cops_user_allow <- function(username, actor = "", reason = "") {
+  cops_user_access_set(username, "ALLOWED", actor = actor, reason = reason)
 }
 
 #' Default access state from configuration.
-ksl_default_access_state <- function() {
-  toupper(ksl_auth_cfg("access_policy", "default_state") %||% "PENDING")
+cops_default_access_state <- function() {
+  toupper(cops_auth_cfg("access_policy", "default_state") %||% "PENDING")
 }
 
 #' List user access rows with optional search.
-ksl_user_access_search <- function(query = "", limit = 100L) {
-  con <- ksl_auth_db()
-  on.exit(ksl_auth_db_close(con))
+cops_user_access_search <- function(query = "", limit = 100L) {
+  con <- cops_auth_db()
+  on.exit(cops_auth_db_close(con))
 
   sql <- "SELECT * FROM user_access"
   params <- list()

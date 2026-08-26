@@ -1,33 +1,33 @@
 # R/rule_ui.R — UI for the advanced Rule-Based Notification Creator
 
 #' Rule manager card embedded inside Config > Notifications.
-ksl_rule_manager_ui <- function() {
+cops_rule_manager_ui <- function() {
   tagList(
     h4("Notification Rules"),
-    div(class = "ksl-ds-card compact",
-      div(class = "ksl-ds-card-header",
+    div(class = "cops-ds-card compact",
+      div(class = "cops-ds-card-header",
           "Custom Rules",
-          div(class = "ksl-ds-flex-row",
+          div(class = "cops-ds-flex-row",
             actionButton("rule_create", "Create Rule", icon = icon("plus"),
-                         class = "ksl-ds-btn ksl-ds-btn-sm ksl-ds-btn-primary"),
+                         class = "cops-ds-btn cops-ds-btn-sm cops-ds-btn-primary"),
             actionButton("rule_import", "Import Rule", icon = icon("file-import"),
-                         class = "ksl-ds-btn ksl-ds-btn-sm ksl-ds-btn-outline"),
+                         class = "cops-ds-btn cops-ds-btn-sm cops-ds-btn-outline"),
             downloadButton("rule_export_all", "Export All",
-                           class = "ksl-ds-btn ksl-ds-btn-sm ksl-ds-btn-outline")
+                           class = "cops-ds-btn cops-ds-btn-sm cops-ds-btn-outline")
           )
       ),
-      div(class = "ksl-ds-card-body",
-        p(class = "ksl-muted", "Select a rule to view state, delivery history, and actions."),
+      div(class = "cops-ds-card-body",
+        p(class = "cops-muted", "Select a rule to view state, delivery history, and actions."),
         DT::dataTableOutput("rule_table"),
         hr(),
         uiOutput("rule_detail_panel")
       )
     ),
     br(),
-    div(class = "ksl-ds-card compact",
-      div(class = "ksl-ds-card-header", "Metric Explorer"),
-      div(class = "ksl-ds-card-body",
-        p(class = "ksl-muted", "Browse metrics currently exposed by the rule system."),
+    div(class = "cops-ds-card compact",
+      div(class = "cops-ds-card-header", "Metric Explorer"),
+      div(class = "cops-ds-card-body",
+        p(class = "cops-muted", "Browse metrics currently exposed by the rule system."),
         textInput("metric_explorer_search", "Search metrics", value = "", width = "300px"),
         DT::dataTableOutput("metric_explorer_table")
       )
@@ -40,58 +40,58 @@ ksl_rule_manager_ui <- function() {
 }
 
 #' Rule detail panel with status and actions.
-ksl_rule_detail_ui <- function(rule, state, events, outbox, can_admin = TRUE) {
+cops_rule_detail_ui <- function(rule, state, events, outbox, can_admin = TRUE) {
   if (is.null(rule)) {
-    return(div(class = "ksl-muted", "Select a rule from the table to see details."))
+    return(div(class = "cops-muted", "Select a rule from the table to see details."))
   }
 
   enabled <- isTRUE(as.integer(rule$enabled) == 1)
-  cond_status <- ksl_rule_condition_status(state, events)
-  email_status <- ksl_rule_email_status(outbox)
-  last_ev <- ksl_or_dash(rule$last_triggered, "Never")
+  cond_status <- cops_rule_condition_status(state, events)
+  email_status <- cops_rule_email_status(outbox)
+  last_ev <- cops_or_dash(rule$last_triggered, "Never")
   last_email <- if (nrow(outbox) > 0) outbox$sent_at[1] else "Never"
   if (!nzchar(last_email) || is.na(last_email)) last_email <- "Never"
 
   action_btn <- if (enabled) {
     actionButton("rule_toggle", "Disable Rule", icon = icon("pause"),
-                 class = "ksl-ds-btn ksl-ds-btn-outline")
+                 class = "cops-ds-btn cops-ds-btn-outline")
   } else {
     actionButton("rule_toggle", "Enable Rule", icon = icon("play"),
-                 class = "ksl-ds-btn ksl-ds-btn-outline")
+                 class = "cops-ds-btn cops-ds-btn-outline")
   }
 
   body <- if (can_admin) tagList(
-    div(class = "ksl-ds-flex-row",
+    div(class = "cops-ds-flex-row",
       actionButton("rule_test", "Test Rule", icon = icon("vial"),
-                   class = "ksl-ds-btn ksl-ds-btn-primary"),
+                   class = "cops-ds-btn cops-ds-btn-primary"),
       actionButton("rule_edit", "Edit Rule", icon = icon("edit"),
-                   class = "ksl-ds-btn ksl-ds-btn-outline"),
+                   class = "cops-ds-btn cops-ds-btn-outline"),
       actionButton("rule_duplicate", "Duplicate", icon = icon("copy"),
-                   class = "ksl-ds-btn ksl-ds-btn-outline"),
+                   class = "cops-ds-btn cops-ds-btn-outline"),
       action_btn,
       actionButton("rule_delete", "Delete Rule", icon = icon("trash"),
-                   class = "ksl-ds-btn ksl-ds-btn-danger")
+                   class = "cops-ds-btn cops-ds-btn-danger")
     ),
     br(),
     h5("Rule State"),
-    ksl_ds_dl(
-      ksl_ds_kv("Rule", rule$name),
-      ksl_ds_kv("Enabled", if (enabled) "Yes" else "No"),
-      ksl_ds_kv("Condition", cond_status),
-      ksl_ds_kv("Email", email_status),
-      ksl_ds_kv("Last triggered", last_ev),
-      ksl_ds_kv("Last email", last_email)
+    cops_ds_dl(
+      cops_ds_kv("Rule", rule$name),
+      cops_ds_kv("Enabled", if (enabled) "Yes" else "No"),
+      cops_ds_kv("Condition", cond_status),
+      cops_ds_kv("Email", email_status),
+      cops_ds_kv("Last triggered", last_ev),
+      cops_ds_kv("Last email", last_email)
     ),
     h5("Latest Events"),
     if (nrow(events) == 0) {
-      div(class = "ksl-muted", "No events yet.")
+      div(class = "cops-muted", "No events yet.")
     } else {
       DT::datatable(events[, c("event_id", "hostname", "status", "current_value", "triggered_at", "resolved_at")],
                     rownames = FALSE, options = list(dom = "t", scrollX = TRUE, pageLength = 5))
     },
     h5("Latest Deliveries"),
     if (nrow(outbox) == 0) {
-      div(class = "ksl-muted", "No deliveries yet.")
+      div(class = "cops-muted", "No deliveries yet.")
     } else {
       DT::datatable(outbox[, c("message_id", "recipient", "subject", "status", "transport", "attempt_count", "sent_at", "error_summary")],
                     rownames = FALSE, options = list(dom = "t", scrollX = TRUE, pageLength = 5))
@@ -99,17 +99,17 @@ ksl_rule_detail_ui <- function(rule, state, events, outbox, can_admin = TRUE) {
     h5("Test Result"),
     verbatimTextOutput("rule_test_result")
   ) else {
-    div(class = "ksl-muted", "You do not have permission to manage rules.")
+    div(class = "cops-muted", "You do not have permission to manage rules.")
   }
 
-  div(class = "ksl-ds-card compact",
-    div(class = "ksl-ds-card-header", "Rule Detail"),
-    div(class = "ksl-ds-card-body", body)
+  div(class = "cops-ds-card compact",
+    div(class = "cops-ds-card-header", "Rule Detail"),
+    div(class = "cops-ds-card-body", body)
   )
 }
 
 #' Rule editor modal UI.
-ksl_rule_editor_modal <- function() {
+cops_rule_editor_modal <- function() {
   modalDialog(
     title = uiOutput("rule_editor_title"),
     size = "l",
@@ -117,17 +117,17 @@ ksl_rule_editor_modal <- function() {
     footer = tagList(
       modalButton("Cancel"),
       actionButton("rule_save", "Save Rule", icon = icon("save"),
-                   class = "ksl-ds-btn ksl-ds-btn-primary")
+                   class = "cops-ds-btn cops-ds-btn-primary")
     ),
-    div(class = "ksl-ds-form",
+    div(class = "cops-ds-form",
       textInput("rule_name", "Rule Name", value = "", width = "100%"),
       textAreaInput("rule_description", "Description", value = "", rows = 2, resize = "vertical"),
       checkboxInput("rule_enabled", "Enabled", value = TRUE),
 
       h5("Condition"),
-      div(class = "ksl-ds-form-row",
+      div(class = "cops-ds-form-row",
         selectInput("rule_metric", "Metric", choices = c("Loading..." = ""), width = "320px"),
-        selectInput("rule_operator", "Operator", choices = ksl_rule_operator_choices(), width = "160px"),
+        selectInput("rule_operator", "Operator", choices = cops_rule_operator_choices(), width = "160px"),
         textInput("rule_threshold", "Threshold", value = "", width = "120px"),
         conditionalPanel(
           condition = "input.rule_operator == 'between' || input.rule_operator == 'outside'",
@@ -135,7 +135,7 @@ ksl_rule_editor_modal <- function() {
         )
       ),
 
-      div(class = "ksl-ds-form-row",
+      div(class = "cops-ds-form-row",
         selectInput("rule_duration", "Duration",
                     choices = c("Immediate" = "0", "30 seconds" = "30", "1 minute" = "60",
                                 "5 minutes" = "300", "10 minutes" = "600", "15 minutes" = "900",
@@ -148,7 +148,7 @@ ksl_rule_editor_modal <- function() {
       ),
 
       h5("Scope"),
-      div(class = "ksl-ds-form-row",
+      div(class = "cops-ds-form-row",
         selectInput("rule_scope_type", "Scope",
                     choices = c("All infrastructure" = "all", "Specific cluster" = "cluster",
                                 "Multiple clusters" = "clusters", "Specific node" = "node",
@@ -161,12 +161,12 @@ ksl_rule_editor_modal <- function() {
       ),
 
       h5("Notification"),
-      div(class = "ksl-ds-form-row",
+      div(class = "cops-ds-form-row",
         selectInput("rule_severity", "Severity",
                     choices = c("INFO", "WARNING", "HIGH", "CRITICAL", "SECURITY", "MAINTENANCE"),
                     width = "140px"),
         selectInput("rule_recipient_group", "Recipient group",
-                    choices = ksl_rule_recipient_choices(), width = "220px")
+                    choices = cops_rule_recipient_choices(), width = "220px")
       ),
 
       h5("Email"),
@@ -177,7 +177,7 @@ ksl_rule_editor_modal <- function() {
       checkboxInput("rule_recovery_enabled", "Send recovery notification", value = FALSE),
       conditionalPanel(
         condition = "input.rule_recovery_enabled == true",
-        div(class = "ksl-ds-form-row",
+        div(class = "cops-ds-form-row",
           selectInput("rule_recovery_operator", "Recovery operator",
                       choices = c("<" = "<", "<=" = "<=", "=" = "=", ">" = ">", ">=" = ">=", "!=" = "!="), width = "140px"),
           textInput("rule_recovery_threshold", "Recovery threshold", value = "", width = "120px")
@@ -203,7 +203,7 @@ ksl_rule_editor_modal <- function() {
 }
 
 #' Test rule preview/result modal.
-ksl_rule_test_modal <- function() {
+cops_rule_test_modal <- function() {
   modalDialog(
     title = "Test Rule",
     size = "m",
@@ -211,18 +211,18 @@ ksl_rule_test_modal <- function() {
     footer = tagList(
       modalButton("Close")
     ),
-    div(class = "ksl-ds-form",
+    div(class = "cops-ds-form",
       h4("Test Result"),
       verbatimTextOutput("rule_test_result_modal"),
       hr(),
-      p(strong("Test recipient: "), ksl_site()$admin_email),
+      p(strong("Test recipient: "), cops_site()$admin_email),
       p("The test event has been passed through the real notification pipeline.")
     )
   )
 }
 
 #' Import rule modal.
-ksl_rule_import_modal <- function() {
+cops_rule_import_modal <- function() {
   modalDialog(
     title = "Import Rule",
     size = "m",
@@ -230,7 +230,7 @@ ksl_rule_import_modal <- function() {
     footer = tagList(
       modalButton("Cancel"),
       actionButton("rule_import_save", "Import", icon = icon("file-import"),
-                   class = "ksl-ds-btn ksl-ds-btn-primary")
+                   class = "cops-ds-btn cops-ds-btn-primary")
     ),
     fileInput("rule_import_file", "Rule JSON file", accept = c("application/json", ".json")),
     textAreaInput("rule_import_json", "Or paste JSON here", value = "", rows = 8, resize = "vertical")
@@ -238,7 +238,7 @@ ksl_rule_import_modal <- function() {
 }
 
 # Choice helpers for UI inputs
-ksl_rule_metric_choices <- function(metrics = KSL_RULE_METRICS) {
+cops_rule_metric_choices <- function(metrics = COPS_RULE_METRICS) {
   cats <- unique(vapply(metrics, function(m) m$category, ""))
   opts <- list()
   for (c in cats) {
@@ -252,7 +252,7 @@ ksl_rule_metric_choices <- function(metrics = KSL_RULE_METRICS) {
   opts
 }
 
-ksl_rule_operator_choices <- function() {
+cops_rule_operator_choices <- function() {
   c(
     ">" = ">",
     ">=" = ">=",
@@ -274,7 +274,7 @@ ksl_rule_operator_choices <- function() {
   )
 }
 
-ksl_rule_recipient_choices <- function() {
-  groups <- names(KSL_NOTIFICATION_CFG$groups)
+cops_rule_recipient_choices <- function() {
+  groups <- names(COPS_NOTIFICATION_CFG$groups)
   setNames(groups, paste0("Group: ", groups))
 }

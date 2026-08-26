@@ -22,9 +22,9 @@ args <- commandArgs(trailingOnly = TRUE)
 send <- "--send" %in% args
 dry <- "--dry-run" %in% args
 
-ksl_load_notification_config()
-ksl_notify_init_db()
-weekly <- ksl_notify_weekly_report(send = send)
+cops_load_notification_config()
+cops_notify_init_db()
+weekly <- cops_notify_weekly_report(send = send)
 
 if (dry || !send) {
   cat("Weekly report dry-run:\n")

@@ -3,7 +3,7 @@
 # ---------------------------------------------------------------------------
 # Executive KPIs
 # ---------------------------------------------------------------------------
-ksl_report_kpis <- function(rp) {
+cops_report_kpis <- function(rp) {
   n <- max(rp$node_count, 1L)
   dt <- rp$nodes_dt
 
@@ -55,7 +55,7 @@ ksl_report_kpis <- function(rp) {
 # ---------------------------------------------------------------------------
 # Health score (0-100) with documented formula
 # ---------------------------------------------------------------------------
-ksl_report_health_score <- function(rp) {
+cops_report_health_score <- function(rp) {
   n <- max(rp$node_count, 1L)
   dt <- rp$nodes_dt
 
@@ -117,12 +117,12 @@ ksl_report_health_score <- function(rp) {
 # ---------------------------------------------------------------------------
 # Key findings (auto-generated, not hard-coded)
 # ---------------------------------------------------------------------------
-ksl_report_findings <- function(rp) {
+cops_report_findings <- function(rp) {
   findings <- character()
   n <- max(rp$node_count, 1L)
   dt <- rp$nodes_dt
-  kpi <- ksl_report_kpis(rp)
-  health <- ksl_report_health_score(rp)
+  kpi <- cops_report_kpis(rp)
+  health <- cops_report_health_score(rp)
 
   findings <- c(findings,
     sprintf("%s of %s managed devices are currently online (%.1f%%).",

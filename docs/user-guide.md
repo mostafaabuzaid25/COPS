@@ -139,9 +139,9 @@ COPS can produce two kinds of reports from the current snapshot:
 | Login rejected with "invalid TOTP" | Clock skew on your device; re-enroll if needed. |
 | Blank rack view or "Rack layout not configured" | Verify `config/racks.csv` exists and has the required columns. |
 | Node shows "NOT IN SNAPSHOT" | The node may be powered off, BMC unreachable, or removed from Slurm. See `docs/troubleshooting.md`. |
-| "STALE" badge in the app bar | `ksl-hpc-ops-refresh.service` may be stopped or a collector may be stuck. Check `journalctl -u ksl-hpc-ops-refresh`. |
+| "STALE" badge in the app bar | `cops-hpc-ops-refresh.service` may be stopped or a collector may be stuck. Check `journalctl -u cops-hpc-ops-refresh`. |
 | GPU tab missing on a GPU node | Node may be powered off, SSH unreachable, or Slurm `Gres` does not advertise GPUs. |
-| SEL shows old events | Click **Refresh** in the SEL tab to pull a fresh bounded window, or ask an admin to run `bin/ksl-sel-live`. |
+| SEL shows old events | Click **Refresh** in the SEL tab to pull a fresh bounded window, or ask an admin to run `bin/cops-sel-live`. |
 
 For more detail, see:
 
@@ -155,7 +155,7 @@ For more detail, see:
 ### Rack Configuration
 
 The physical rack layout is defined in the rack inventory CSV. The live path is
-controlled by the `KSL_RACKS` environment variable (default:
+controlled by the `COPS_RACKS` environment variable (default:
 `<COPS_RACKS_FILE>`).
 
 ```csv
@@ -217,7 +217,7 @@ The map is used for:
 - SOL console activation
 - BMC credential profile lookup during collection
 
-#### BMC credentials (`KSL_BMC_CREDS`)
+#### BMC credentials (`COPS_BMC_CREDS`)
 
 BMC credentials live in a root-only file outside the repository.
 
@@ -262,18 +262,18 @@ before each SSH sweep.
 
 | Service | Responsibility |
 |---|---|
-| `ksl-hpc-ops-shiny.service` | Runs the Shiny app bound to `127.0.0.1:<COPS_SHINY_PORT>`. |
-| `ksl-hpc-ops-refresh.service` | Background collection loop (`bin/ksl-refresh`). |
-| `ksl-hpc-ops-tunnel.service` | Reverse SSH tunnel to `<COPS_FND>`. |
-| `ksl-hpc-ops-websockify.service` | NoVNC/WebSocket proxy for detachable consoles. |
-| `ksl-hpc-ops-audit-tailer.service` | Formats the audit log into the journal. |
+| `cops-hpc-ops-shiny.service` | Runs the Shiny app bound to `127.0.0.1:<COPS_SHINY_PORT>`. |
+| `cops-hpc-ops-refresh.service` | Background collection loop (`bin/cops-refresh`). |
+| `cops-hpc-ops-tunnel.service` | Reverse SSH tunnel to `<COPS_FND>`. |
+| `cops-hpc-ops-websockify.service` | NoVNC/WebSocket proxy for detachable consoles. |
+| `cops-hpc-ops-audit-tailer.service` | Formats the audit log into the journal. |
 
 The frontend `<COPS_FND>` only runs nginx and the tunnel endpoint; it does **not**
 run collectors, hold credentials, or act as a jump host.
 
 ### Slurm Configuration
 
-The live cluster configuration is at the path set by `KSL_CLUSTERS_CONFIG`
+The live cluster configuration is at the path set by `COPS_CLUSTERS_CONFIG`
 (default: `<COPS_CLUSTERS_CONFIG>`). The repo file at
 `config/clusters.json` is a template.
 
@@ -386,29 +386,29 @@ also referenced in `AGENTS.md`.
 
 ### Collection Cycle
 
-The collection pipeline is driven by `bin/ksl-refresh` and `bin/ksl-collect`.
+The collection pipeline is driven by `bin/cops-refresh` and `bin/cops-collect`.
 
-#### `ksl-refresh`
+#### `cops-refresh`
 
-`bin/ksl-refresh` is the background loop run by `ksl-hpc-ops-refresh.service`.
+`bin/cops-refresh` is the background loop run by `cops-hpc-ops-refresh.service`.
 It performs two cycles:
 
-1. **Fast cycle** — Slurm/jobs collection every `KSL_REFRESH_INTERVAL` seconds
+1. **Fast cycle** — Slurm/jobs collection every `COPS_REFRESH_INTERVAL` seconds
    (default 20).
-2. **Full cycle** — IPMI + SSH collection every `KSL_FULL_REFRESH_INTERVAL`
+2. **Full cycle** — IPMI + SSH collection every `COPS_FULL_REFRESH_INTERVAL`
    seconds (default 900).
 
 The loop uses `flock` and respects interactive requests so user-triggered fetches
 are not starved.
 
-#### `ksl-collect`
+#### `cops-collect`
 
-Use `bin/ksl-collect` for one-shot or targeted collection:
+Use `bin/cops-collect` for one-shot or targeted collection:
 
 ```bash
-<COPS_APP_DIR>/bin/ksl-collect --all --force
-<COPS_APP_DIR>/bin/ksl-collect --slurm --force
-<COPS_APP_DIR>/bin/ksl-collect --ipmi --ssh --force
+<COPS_APP_DIR>/bin/cops-collect --all --force
+<COPS_APP_DIR>/bin/cops-collect --slurm --force
+<COPS_APP_DIR>/bin/cops-collect --ipmi --ssh --force
 ```
 
 Collection sources:
@@ -419,7 +419,7 @@ Collection sources:
 | SSH | `<COPS_MGMT>` → `pdsh`/`ssh` | `<COPS_COLLECTION_DIR>/ssh/` |
 | Slurm | `<COPS_MGMT>` → SSH → head node | `<COPS_COLLECTION_DIR>/slurm/<cluster>/` |
 
-After collection, `ksl_merge_collection()` produces:
+After collection, `cops_merge_collection()` produces:
 
 - `<COPS_COLLECTION_DIR>/nodes/<hostname>.json`
 - `<COPS_COLLECTION_FILE>`
@@ -430,20 +430,20 @@ commands directly.
 ### SEL Archive and Clear Workflow
 
 > `bin/cops-sel-archive` is **not yet present**. The workflow below documents
-> the intended procedure once it is added; until then, use `bin/ksl-sel-live`
+> the intended procedure once it is added; until then, use `bin/cops-sel-live`
 > for live SEL collection and clear the SEL manually through the UI or `pdsh`.
 
 The intended archive/clear workflow is:
 
 1. **Collect** the current SEL for the node(s) you intend to clear.
    - Use the **Refresh** button in the node drawer's SEL tab, or
-   - Run `<COPS_APP_DIR>/bin/ksl-sel-live` to update the entire snapshot.
+   - Run `<COPS_APP_DIR>/bin/cops-sel-live` to update the entire snapshot.
 2. **Archive** the SEL before clearing.
    - `bin/cops-sel-archive` will write a timestamped JSON copy to
      `<COPS_SEL_ARCHIVE_DIR>/<node>_YYYYMMDD_HHMMSS.json`.
 3. **Clear** the SEL.
    - Admin users can click **Clear SEL** in the node drawer, or
-   - Run `bin/ksl-sel-live --clear` to clear SEL across all reachable nodes
+   - Run `bin/cops-sel-live --clear` to clear SEL across all reachable nodes
      and then recollect.
 4. **Verify** the archive exists and the snapshot shows zero new events.
 
@@ -478,8 +478,8 @@ A minimal restore is:
 4. Restart services:
 
 ```bash
-sudo systemctl restart ksl-hpc-ops-shiny ksl-hpc-ops-refresh \
-                       ksl-hpc-ops-websockify ksl-hpc-ops-tunnel
+sudo systemctl restart cops-hpc-ops-shiny cops-hpc-ops-refresh \
+                       cops-hpc-ops-websockify cops-hpc-ops-tunnel
 ```
 
 #### Upgrade
@@ -531,11 +531,11 @@ For more troubleshooting guidance, see [`docs/troubleshooting.md`](troubleshooti
 ├── bin/                   # CLI scripts and daemons
 │   ├── cops-authctl       # Auth mode control (root only)
 │   ├── cops-sanity-check  # Repository and runtime health checker
-│   ├── ksl-collect        # Collection dispatcher
-│   ├── ksl-collect-one-node
-│   ├── ksl-fetch-missing  # Fetch Missing Data orchestrator
-│   ├── ksl-refresh        # Background refresh loop
-│   ├── ksl-sel-live       # Live SEL collection and clear
+│   ├── cops-collect        # Collection dispatcher
+│   ├── cops-collect-one-node
+│   ├── cops-fetch-missing  # Fetch Missing Data orchestrator
+│   ├── cops-refresh        # Background refresh loop
+│   ├── cops-sel-live       # Live SEL collection and clear
 │   └── ...
 ├── config/                # Template configuration
 │   ├── auth.yml
@@ -601,7 +601,7 @@ Run the app on `<COPS_MGMT>` bound to loopback only:
 
 ```bash
 cd <COPS_APP_DIR>
-KSL_RACKS=config/racks.csv \
+COPS_RACKS=config/racks.csv \
   R -e 'shiny::runApp(".", host="127.0.0.1", port=<COPS_SHINY_PORT>)'
 ```
 
@@ -611,7 +611,7 @@ Then tunnel or browse locally:
 ssh -L <COPS_SHINY_PORT>:127.0.0.1:<COPS_SHINY_PORT> <COPS_MGMT>
 ```
 
-Development defaults often run unauthenticated or with `KSL_APP_ROLE=admin`.
+Development defaults often run unauthenticated or with `COPS_APP_ROLE=admin`.
 Never expose the development server directly.
 
 #### Production
@@ -661,8 +661,8 @@ The repository is intended to live on both GitHub and GitLab as a mirrored
 setup. The local clone should have both remotes configured:
 
 ```bash
-git remote add github https://github.com/mostafaabuzaid25/ksl-hpc-ops.git
-git remote add gitlab https://gitlab.example.com/ksl/ksl-hpc-ops.git
+git remote add github https://github.com/mostafaabuzaid25/cops-hpc-ops.git
+git remote add gitlab https://gitlab.example.com/cops/cops-hpc-ops.git
 ```
 
 `bin/cops-sanity-check` checks for the presence of `github` and `gitlab`
@@ -684,13 +684,13 @@ The **Config > Documentation** tab renders markdown files listed in
 
 1. Add the Markdown file under `docs/` (or the repo root for top-level files
    like `CHANGELOG.md`).
-2. Open `R/docs_ui.R` and add an entry to `ksl_docs_list()`:
+2. Open `R/docs_ui.R` and add an entry to `cops_docs_list()`:
 
 ```r
 list(id = "my-doc", title = "My Document", path = "docs/my-doc.md")
 ```
 
-3. Ensure the file exists at runtime; `ksl_docs_list()` filters out missing
+3. Ensure the file exists at runtime; `cops_docs_list()` filters out missing
    files.
 4. Restart the Shiny app so the new list is loaded.
 
@@ -721,13 +721,13 @@ If a release breaks production:
 
 ```bash
 cd <COPS_APP_DIR>
-sudo systemctl stop ksl-hpc-ops-shiny ksl-hpc-ops-refresh
+sudo systemctl stop cops-hpc-ops-shiny cops-hpc-ops-refresh
 git fetch origin
 git reset --hard origin/production   # or a specific tag
 for f in R/*.R app.R; do Rscript -e "invisible(parse('$f'))"; done
 Rscript tests/test-collection.R
-sudo systemctl start ksl-hpc-ops-shiny ksl-hpc-ops-refresh \
-                     ksl-hpc-ops-websockify ksl-hpc-ops-tunnel
+sudo systemctl start cops-hpc-ops-shiny cops-hpc-ops-refresh \
+                     cops-hpc-ops-websockify cops-hpc-ops-tunnel
 ```
 
 3. Verify the frontend and run `bin/cops-sanity-check`.

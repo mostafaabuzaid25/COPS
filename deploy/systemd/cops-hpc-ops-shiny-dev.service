@@ -9,7 +9,7 @@ User=root
 WorkingDirectory=${COPS_APP_DIR}
 # Load production site settings, then override the few dev-only values below.
 EnvironmentFile=-/etc/cops/cops.env
-Environment=KSL_ENV=development
+Environment=COPS_ENV=development
 Environment=COPS_SHINY_PORT=3839
 Environment=COPS_AUTH_DB=/var/lib/cops-auth/auth-dev.sqlite
 ExecStart=/bin/bash -c 'exec ${COPS_APP_DIR}/bin/cops-shiny-start'

@@ -5,7 +5,7 @@
 library(DBI)
 
 #' Default permission mapping. Admins can override via config/permissions.yml.
-ksl_default_permission_map <- function() {
+cops_default_permission_map <- function() {
   list(
     "cops-viewer" = c("dashboard:view", "racks:view", "nodes:view",
                       "sensors:view", "inventory:view"),
@@ -26,7 +26,7 @@ ksl_default_permission_map <- function() {
 }
 
 #' Load permission mapping from config/permissions.yml or use defaults.
-ksl_permission_map <- function() {
+cops_permission_map <- function() {
   path <- file.path("config", "permissions.yml")
   if (file.exists(path)) {
     tryCatch({
@@ -36,33 +36,33 @@ ksl_permission_map <- function() {
       warning("Failed to load config/permissions.yml: ", conditionMessage(e))
     })
   }
-  ksl_default_permission_map()
+  cops_default_permission_map()
 }
 
 #' Resolve a user's capabilities from their Linux groups.
 #' Returns a sorted vector of unique capability strings.
 #' Return the configured per-user superusers (always "*").
-ksl_superusers <- function() {
+cops_superusers <- function() {
   env <- Sys.getenv("COPS_SUPERUSERS",
-                    if (exists("ksl_site")) ksl_site()$superusers else "")
-  cfg <- ksl_auth_cfg("permissions", "superusers") %||% character(0)
+                    if (exists("cops_site")) cops_site()$superusers else "")
+  cfg <- cops_auth_cfg("permissions", "superusers") %||% character(0)
   c(
     unlist(strsplit(env, "[,[:space:]]+"), use.names = FALSE),
     as.character(cfg)
   )
 }
 
-ksl_user_capabilities <- function(username) {
-  u <- ksl_normalise_username(username)
+cops_user_capabilities <- function(username) {
+  u <- cops_normalise_username(username)
   if (is.null(u)) return(character(0))
 
   # Per-user superuser override
-  if (u %in% ksl_superusers()) return("*")
+  if (u %in% cops_superusers()) return("*")
 
-  groups <- ksl_get_server_groups(u)
+  groups <- cops_get_server_groups(u)
   if (length(groups) == 0) return(character(0))
 
-  pmap <- ksl_permission_map()
+  pmap <- cops_permission_map()
   caps <- character(0)
 
   for (g in groups) {
@@ -80,14 +80,14 @@ ksl_user_capabilities <- function(username) {
 
 #' Check whether a user has a specific capability.
 #' Always FALSE if BANNED (caller should check access state first).
-ksl_user_has_capability <- function(username, capability) {
-  caps <- ksl_user_capabilities(username)
+cops_user_has_capability <- function(username, capability) {
+  caps <- cops_user_capabilities(username)
   if (length(caps) == 1 && caps == "*") return(TRUE)
   capability %in% caps
 }
 
-#' Backward-compatible role-to-capability shim for existing ksl_guard calls.
-ksl_role_capabilities <- function(role) {
+#' Backward-compatible role-to-capability shim for existing cops_guard calls.
+cops_role_capabilities <- function(role) {
   switch(tolower(role),
     "admin" = "*",
     "operator" = c("dashboard:view", "racks:view", "nodes:view",
@@ -99,8 +99,8 @@ ksl_role_capabilities <- function(role) {
 }
 
 #' Check if a user is authorized for a capability, including admin fallback.
-ksl_authorize <- function(username, capability) {
-  caps <- ksl_user_capabilities(username)
+cops_authorize <- function(username, capability) {
+  caps <- cops_user_capabilities(username)
   if (length(caps) == 1 && caps == "*") return(TRUE)
   if (length(capability) == 1) return(capability %in% caps)
   any(capability %in% caps)

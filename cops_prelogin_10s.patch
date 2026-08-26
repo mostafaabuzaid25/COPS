@@ -4,57 +4,57 @@ diff --git a/app.R b/app.R
 @@
    output$login_page <- renderUI({
      if (isTRUE(authenticated())) return(NULL)
-     div(class = "ksl-login-overlay",
+     div(class = "cops-login-overlay",
 +      div(
-+        id = "ksl_login_boot",
-+        class = "ksl-login-boot",
++        id = "cops_login_boot",
++        class = "cops-login-boot",
 +        div(
-+          class = "ksl-login-brand-mark",
-+          div(class = "ksl-login-rack-rail"),
++          class = "cops-login-brand-mark",
++          div(class = "cops-login-rack-rail"),
 +          div(
-+            class = "ksl-login-server ksl-login-server-red",
-+            div(class = "ksl-login-server-fill"),
-+            span(class = "ksl-login-slot"),
-+            span(class = "ksl-login-led")
++            class = "cops-login-server cops-login-server-red",
++            div(class = "cops-login-server-fill"),
++            span(class = "cops-login-slot"),
++            span(class = "cops-login-led")
 +          ),
 +          div(
-+            class = "ksl-login-server ksl-login-server-blue",
-+            div(class = "ksl-login-server-fill"),
-+            span(class = "ksl-login-slot"),
-+            span(class = "ksl-login-led")
++            class = "cops-login-server cops-login-server-blue",
++            div(class = "cops-login-server-fill"),
++            span(class = "cops-login-slot"),
++            span(class = "cops-login-led")
 +          )
 +        ),
-+        div(class = "ksl-login-boot-title", "COPS"),
-+        div(class = "ksl-login-boot-sub",
++        div(class = "cops-login-boot-title", "COPS"),
++        div(class = "cops-login-boot-sub",
 +            "Cluster Operations Platform & Services"),
-+        div(id = "ksl_login_boot_status",
-+            class = "ksl-login-boot-status",
++        div(id = "cops_login_boot_status",
++            class = "cops-login-boot-status",
 +            "Preparing secure login · 10s")
 +      ),
-       div(class = "ksl-login-card",
-         div(class = "ksl-login-title", HTML(sprintf("COPS <span>v%s</span>", COPS_VERSION))),
-         div(class = "ksl-login-sub", "Cluster Operations Platform & Services"),
-         div(class = "ksl-login-form",
+       div(class = "cops-login-card",
+         div(class = "cops-login-title", HTML(sprintf("COPS <span>v%s</span>", COPS_VERSION))),
+         div(class = "cops-login-sub", "Cluster Operations Platform & Services"),
+         div(class = "cops-login-form",
 @@
              });
            ")),
-           uiOutput("ksl_login_error")
+           uiOutput("cops_login_error")
          )
 -      )
 +      ),
 +      tags$script(HTML("
 +        (function() {
-+          var overlay = document.querySelector('.ksl-login-overlay');
++          var overlay = document.querySelector('.cops-login-overlay');
 +          if (!overlay || overlay.dataset.bootInitialized === '1') return;
 +          overlay.dataset.bootInitialized = '1';
 +
-+          var boot = document.getElementById('ksl_login_boot');
-+          var card = overlay.querySelector('.ksl-login-card');
-+          var status = document.getElementById('ksl_login_boot_status');
++          var boot = document.getElementById('cops_login_boot');
++          var card = overlay.querySelector('.cops-login-card');
++          var status = document.getElementById('cops_login_boot_status');
 +          var seconds = 10;
 +
 +          if (!boot || !card) return;
-+          card.classList.add('ksl-login-card-delayed');
++          card.classList.add('cops-login-card-delayed');
 +
 +          var timer = window.setInterval(function() {
 +            seconds -= 1;
@@ -66,13 +66,13 @@ diff --git a/app.R b/app.R
 +
 +            window.clearInterval(timer);
 +            if (status) status.textContent = 'Secure login ready';
-+            boot.classList.add('ksl-login-boot-done');
-+            card.classList.remove('ksl-login-card-delayed');
-+            card.classList.add('ksl-login-card-ready');
++            boot.classList.add('cops-login-boot-done');
++            card.classList.remove('cops-login-card-delayed');
++            card.classList.add('cops-login-card-ready');
 +
 +            window.setTimeout(function() {
 +              boot.setAttribute('aria-hidden', 'true');
-+              var pwd = document.getElementById('ksl_login_password');
++              var pwd = document.getElementById('cops_login_password');
 +              if (pwd) pwd.focus();
 +            }, 320);
 +          }, 1000);
@@ -86,7 +86,7 @@ diff --git a/www/styles.css b/www/styles.css
 @@
 +/* --- branded 10-second pre-login boot ---------------------------------- */
 +
-+.ksl-login-overlay {
++.cops-login-overlay {
 +  position: fixed;
 +  inset: 0;
 +  z-index: 5000;
@@ -97,7 +97,7 @@ diff --git a/www/styles.css b/www/styles.css
 +  background: #0b1017;
 +}
 +
-+.ksl-login-boot {
++.cops-login-boot {
 +  position: absolute;
 +  left: 50%;
 +  top: 50%;
@@ -109,14 +109,14 @@ diff --git a/www/styles.css b/www/styles.css
 +  transition: opacity 280ms ease, transform 280ms ease, visibility 280ms ease;
 +}
 +
-+.ksl-login-boot-done {
++.cops-login-boot-done {
 +  opacity: 0;
 +  visibility: hidden;
 +  transform: translate(-50%, calc(-50% - 8px));
 +  pointer-events: none;
 +}
 +
-+.ksl-login-brand-mark {
++.cops-login-brand-mark {
 +  position: relative;
 +  width: 122px;
 +  height: 76px;
@@ -124,7 +124,7 @@ diff --git a/www/styles.css b/www/styles.css
 +  padding-left: 13px;
 +}
 +
-+.ksl-login-rack-rail {
++.cops-login-rack-rail {
 +  position: absolute;
 +  left: 0;
 +  top: 0;
@@ -134,7 +134,7 @@ diff --git a/www/styles.css b/www/styles.css
 +  background: #f4f7fb;
 +}
 +
-+.ksl-login-server {
++.cops-login-server {
 +  position: relative;
 +  height: 30px;
 +  margin-bottom: 12px;
@@ -144,9 +144,9 @@ diff --git a/www/styles.css b/www/styles.css
 +  background: #18202b;
 +}
 +
-+.ksl-login-server:last-child { margin-bottom: 0; }
++.cops-login-server:last-child { margin-bottom: 0; }
 +
-+.ksl-login-server-fill {
++.cops-login-server-fill {
 +  position: absolute;
 +  inset: 0 auto 0 0;
 +  width: 0;
@@ -154,16 +154,16 @@ diff --git a/www/styles.css b/www/styles.css
 +  animation: kslLoginServerLoad 1.55s cubic-bezier(.35,.05,.25,1) infinite;
 +}
 +
-+.ksl-login-server-red .ksl-login-server-fill {
++.cops-login-server-red .cops-login-server-fill {
 +  background: #d9252a;
 +}
 +
-+.ksl-login-server-blue .ksl-login-server-fill {
++.cops-login-server-blue .cops-login-server-fill {
 +  background: #155eef;
 +  animation-delay: .34s;
 +}
 +
-+.ksl-login-slot {
++.cops-login-slot {
 +  position: absolute;
 +  z-index: 2;
 +  left: 12px;
@@ -175,7 +175,7 @@ diff --git a/www/styles.css b/www/styles.css
 +  box-shadow: 0 7px 0 #fff;
 +}
 +
-+.ksl-login-led {
++.cops-login-led {
 +  position: absolute;
 +  z-index: 2;
 +  right: 13px;
@@ -187,14 +187,14 @@ diff --git a/www/styles.css b/www/styles.css
 +  box-shadow: -16px 0 0 #fff;
 +}
 +
-+.ksl-login-boot-title {
++.cops-login-boot-title {
 +  color: #f4f7fb;
 +  font-size: 24px;
 +  font-weight: 900;
 +  letter-spacing: .12em;
 +}
 +
-+.ksl-login-boot-sub {
++.cops-login-boot-sub {
 +  margin-top: 8px;
 +  color: #9aa9bc;
 +  font-size: 11px;
@@ -202,29 +202,29 @@ diff --git a/www/styles.css b/www/styles.css
 +  letter-spacing: .04em;
 +}
 +
-+.ksl-login-boot-status {
++.cops-login-boot-status {
 +  margin-top: 16px;
 +  color: #6ea8fe;
-+  font-family: var(--ksl-mono);
++  font-family: var(--cops-mono);
 +  font-size: 10px;
 +  font-weight: 700;
 +  letter-spacing: .04em;
 +}
 +
-+.ksl-login-card {
++.cops-login-card {
 +  position: relative;
 +  z-index: 2;
 +  transition: opacity 300ms ease, transform 300ms ease;
 +}
 +
-+.ksl-login-card-delayed {
++.cops-login-card-delayed {
 +  opacity: 0;
 +  visibility: hidden;
 +  transform: translateY(10px);
 +  pointer-events: none;
 +}
 +
-+.ksl-login-card-ready {
++.cops-login-card-ready {
 +  opacity: 1;
 +  visibility: visible;
 +  transform: translateY(0);
@@ -238,11 +238,11 @@ diff --git a/www/styles.css b/www/styles.css
 +}
 +
 +@media (prefers-reduced-motion: reduce) {
-+  .ksl-login-boot,
-+  .ksl-login-card {
++  .cops-login-boot,
++  .cops-login-card {
 +    transition: none;
 +  }
-+  .ksl-login-server-fill {
++  .cops-login-server-fill {
 +    width: 100%;
 +    animation: none;
 +  }

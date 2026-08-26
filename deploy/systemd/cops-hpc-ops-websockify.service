@@ -1,5 +1,5 @@
 [Unit]
-Description=KSL HPC Operations noVNC/websockify token gateway
+Description=COPS HPC Operations noVNC/websockify token gateway
 After=network-online.target
 Wants=network-online.target
 

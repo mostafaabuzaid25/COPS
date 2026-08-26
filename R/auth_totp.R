@@ -8,10 +8,10 @@
 library(otp)
 library(qrcode)
 
-KSL_BASE32_ALPHABET <- c(LETTERS, "2", "3", "4", "5", "6", "7")
+COPS_BASE32_ALPHABET <- c(LETTERS, "2", "3", "4", "5", "6", "7")
 
 #' Base32-encode raw bytes (RFC 4648, no padding).
-ksl_base32_encode <- function(raw) {
+cops_base32_encode <- function(raw) {
   if (length(raw) == 0) return("")
   bits <- unlist(lapply(as.integer(raw), function(x) {
     as.integer(intToBits(x)[1:8])
@@ -24,45 +24,45 @@ ksl_base32_encode <- function(raw) {
   for (i in seq_along(out)) {
     chunk <- bits[(i - 1) * 5 + 1:5]
     val <- sum(chunk * 2^(4:0))
-    out[i] <- KSL_BASE32_ALPHABET[val + 1]
+    out[i] <- COPS_BASE32_ALPHABET[val + 1]
   }
   paste(out, collapse = "")
 }
 
 #' Default TOTP parameters from configuration.
-ksl_totp_defaults <- function() {
+cops_totp_defaults <- function() {
   list(
-    digits = as.integer(ksl_auth_cfg("totp", "digits") %||% 6L),
-    period = as.integer(ksl_auth_cfg("totp", "period_seconds") %||% 30L),
-    algo   = ksl_auth_cfg("totp", "algorithm") %||% "sha1",
-    skew   = as.integer(ksl_auth_cfg("totp", "allowed_skew_steps") %||% 1L)
+    digits = as.integer(cops_auth_cfg("totp", "digits") %||% 6L),
+    period = as.integer(cops_auth_cfg("totp", "period_seconds") %||% 30L),
+    algo   = cops_auth_cfg("totp", "algorithm") %||% "sha1",
+    skew   = as.integer(cops_auth_cfg("totp", "allowed_skew_steps") %||% 1L)
   )
 }
 
 #' Generate a new base32 TOTP secret.
-ksl_totp_generate_secret <- function() {
+cops_totp_generate_secret <- function() {
   raw <- sodium::random(20)
-  ksl_base32_encode(raw)
+  cops_base32_encode(raw)
 }
 
 #' Create an otp::TOTP object from a base32 secret.
-ksl_totp_object <- function(secret) {
-  d <- ksl_totp_defaults()
+cops_totp_object <- function(secret) {
+  d <- cops_totp_defaults()
   otp::TOTP$new(secret, digits = d$digits, period = d$period, algorithm = d$algo)
 }
 
 #' Generate the current TOTP code for a secret.
-ksl_totp_current <- function(secret) {
-  t <- ksl_totp_object(secret)
+cops_totp_current <- function(secret) {
+  t <- cops_totp_object(secret)
   t$now()
 }
 
 #' Generate a QR code SVG for provisioning.
-ksl_totp_qr_svg <- function(username, secret, issuer = "COPS") {
-  domain <- ksl_auth_cfg("institutional_domain") %||%
-            if (exists("ksl_site") && !is.null(ksl_site()$institutional_domain) && nzchar(as.character(ksl_site()$institutional_domain[1]))) as.character(ksl_site()$institutional_domain[1]) else "example.edu"
+cops_totp_qr_svg <- function(username, secret, issuer = "COPS") {
+  domain <- cops_auth_cfg("institutional_domain") %||%
+            if (exists("cops_site") && !is.null(cops_site()$institutional_domain) && nzchar(as.character(cops_site()$institutional_domain[1]))) as.character(cops_site()$institutional_domain[1]) else "example.edu"
   label <- paste0(username, "@", domain)
-  t <- ksl_totp_object(secret)
+  t <- cops_totp_object(secret)
   uri <- t$provisioning_uri(label, issuer = issuer)
   qr <- qrcode::qr_code(uri, ecl = "M")
   tmp <- tempfile("cops-qr-", fileext = ".svg")
@@ -74,14 +74,14 @@ ksl_totp_qr_svg <- function(username, secret, issuer = "COPS") {
 }
 
 #' Verify a TOTP code. Returns time step on success, NA on failure.
-ksl_totp_verify <- function(secret, code, last_accepted_step = NA_integer_) {
-  t <- ksl_totp_object(secret)
+cops_totp_verify <- function(secret, code, last_accepted_step = NA_integer_) {
+  t <- cops_totp_object(secret)
   now <- Sys.time()
-  for (i in (-ksl_totp_defaults()$skew):ksl_totp_defaults()$skew) {
-    candidate_time <- now + i * ksl_totp_defaults()$period
+  for (i in (-cops_totp_defaults()$skew):cops_totp_defaults()$skew) {
+    candidate_time <- now + i * cops_totp_defaults()$period
     res <- t$verify(code, candidate_time, behind = 0L)
     if (!is.null(res)) {
-      step <- as.integer(as.numeric(res) / ksl_totp_defaults()$period)
+      step <- as.integer(as.numeric(res) / cops_totp_defaults()$period)
       if (!is.na(last_accepted_step) && step == last_accepted_step) {
         # Exact same time step used again — reject replay.
         return(NA_integer_)

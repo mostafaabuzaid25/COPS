@@ -5,7 +5,7 @@
 
 # Local knowledge base: ordered from most specific to most general.
 # Each entry is a named list with pattern matching rules and an explanation.
-ksl_sel_knowledge <- list(
+cops_sel_knowledge <- list(
   # Thermal / fan events
   list(sensor = "Fan",            match = "^Fan .* (ok|non-critical|critical)",            severity = "Warning", explanation = "A cooling fan is reporting a non-ok status. Verify fan speed, inspect for obstructions, and check BMC thermal margin."),
   list(sensor = "Temp",           match = ".*upper critical going high",                  severity = "Critical", explanation = "A temperature sensor crossed its upper critical threshold. Verify airflow, clean heatsinks, and consider reducing workload."),
@@ -47,7 +47,7 @@ ksl_sel_knowledge <- list(
 #'
 #' Returns a named list with:
 #'   sensor, description, state, severity, explanation, action
-ksl_sel_lookup <- function(sensor, description, state) {
+cops_sel_lookup <- function(sensor, description, state) {
   if (is.null(sensor)) sensor <- ""
   if (is.null(description)) description <- ""
   if (is.null(state)) state <- ""
@@ -58,7 +58,7 @@ ksl_sel_lookup <- function(sensor, description, state) {
 
   text <- paste(sensor, description, state, collapse = " ")
 
-  for (rule in ksl_sel_knowledge) {
+  for (rule in cops_sel_knowledge) {
     if (grepl(rule$sensor, sensor, perl = TRUE, ignore.case = TRUE) &&
         grepl(rule$match, text, perl = TRUE, ignore.case = TRUE)) {
       return(list(
@@ -84,20 +84,20 @@ ksl_sel_lookup <- function(sensor, description, state) {
 }
 
 #' Determine SEL severity from sensor, description, and state.
-ksl_sel_severity <- function(sensor, description, state) {
-  ksl_sel_lookup(sensor, description, state)$severity
+cops_sel_severity <- function(sensor, description, state) {
+  cops_sel_lookup(sensor, description, state)$severity
 }
 
 #' Apply the SEL library to a list of raw SEL events.
 #'
 #' Each event is a list/row with record_id, timestamp, sensor, description, state.
 #' Returns the events with added `severity` and `explanation` fields.
-ksl_sel_enrich <- function(events) {
+cops_sel_enrich <- function(events) {
   if (is.data.frame(events)) {
     events$severity <- NA_character_
     events$explanation <- NA_character_
     for (i in seq_len(nrow(events))) {
-      info <- ksl_sel_lookup(events$sensor[i], events$description[i], events$state[i])
+      info <- cops_sel_lookup(events$sensor[i], events$description[i], events$state[i])
       events$severity[i] <- info$severity
       events$explanation[i] <- info$explanation
     }
@@ -105,7 +105,7 @@ ksl_sel_enrich <- function(events) {
   }
 
   lapply(events, function(e) {
-    info <- ksl_sel_lookup(e$sensor, e$description, e$state)
+    info <- cops_sel_lookup(e$sensor, e$description, e$state)
     e$severity <- info$severity
     e$explanation <- info$explanation
     e

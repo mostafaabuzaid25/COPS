@@ -1,6 +1,6 @@
 [Unit]
-Description=KSL HPC Operations Audit Log Tailer
-Documentation=https://github.com/ksl-hpc-ops/cops
+Description=COPS HPC Operations Audit Log Tailer
+Documentation=https://github.com/cops-hpc-ops/cops
 After=network.target
 
 [Service]
@@ -8,9 +8,9 @@ Type=simple
 # Override COPS_AUDIT_LOG in /etc/cops/cops.env.
 EnvironmentFile=-/etc/cops/cops.env
 ExecStartPre=/bin/sh -c 'mkdir -p "$(dirname "${COPS_AUDIT_LOG}")" && touch "${COPS_AUDIT_LOG}"'
-ExecStart=/bin/bash -c 'exec ${COPS_APP_DIR}/bin/ksl-audit-tailer'
-ExecStopPost=/bin/bash -c 'logger -t ksl-audit "audit tailer stopped"'
-SyslogIdentifier=ksl-audit
+ExecStart=/bin/bash -c 'exec ${COPS_APP_DIR}/bin/cops-audit-tailer'
+ExecStopPost=/bin/bash -c 'logger -t cops-audit "audit tailer stopped"'
+SyslogIdentifier=cops-audit
 Restart=always
 RestartSec=5
 

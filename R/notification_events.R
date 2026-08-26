@@ -1,6 +1,6 @@
 # R/notification_events.R — normalized event creation and fingerprinting
 
-ksl_notify_event <- function(event_type, category, severity, status,
+cops_notify_event <- function(event_type, category, severity, status,
                               summary, details = NULL, hostname = NULL,
                               cluster = NULL, rack = NULL, component = NULL,
                               source = NULL, previous_value = NULL,
@@ -40,9 +40,9 @@ ksl_notify_event <- function(event_type, category, severity, status,
   )
 }
 
-ksl_notify_event_recovery <- function(fingerprint, summary, con = NULL) {
+cops_notify_event_recovery <- function(fingerprint, summary, con = NULL) {
   close_con <- is.null(con)
-  con <- if (is.null(con)) ksl_notify_db() else con
+  con <- if (is.null(con)) cops_notify_db() else con
   on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
 
   now <- format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")

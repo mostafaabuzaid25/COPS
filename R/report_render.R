@@ -8,9 +8,9 @@ library(jsonlite)
 #' @param output_file Destination HTML file path.
 #' @param version COPS version string.
 #' @return The output file path on success, or NULL on failure (invisibly).
-ksl_report_render <- function(data, output_file = NULL, version = "1.0.0") {
+cops_report_render <- function(data, output_file = NULL, version = "1.0.0") {
   if (is.null(output_file)) {
-    output_file <- file.path(ksl_site()$reports_dir,
+    output_file <- file.path(cops_site()$reports_dir,
                              paste0("COPS_Data_Center_Report_",
                                     format(Sys.time(), "%Y-%m-%d_%H%M%S"),
                                     ".html"))
@@ -29,7 +29,7 @@ ksl_report_render <- function(data, output_file = NULL, version = "1.0.0") {
 
   generated_at <- format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
 
-  app_dir <- if (exists("ksl_site")) ksl_site()$app_dir else Sys.getenv("COPS_APP_DIR", "/opt/ksl-hpc-ops")
+  app_dir <- if (exists("cops_site")) cops_site()$app_dir else Sys.getenv("COPS_APP_DIR", "/opt/COPS")
   src_qmd <- file.path(app_dir, "reports", "datacenter_report.qmd")
   if (!file.exists(src_qmd)) stop("Report template not found: ", src_qmd)
 

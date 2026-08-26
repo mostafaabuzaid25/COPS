@@ -81,12 +81,12 @@ def main():
     parser = argparse.ArgumentParser(description="Archive SEL records before clear")
     parser.add_argument("--snapshot",
                         default=os.environ.get("COPS_COLLECTION_FILE",
-                                               os.environ.get("KSL_COLLECTION_FILE",
-                                                              "/etc/ksl-hpc-ops/collection/merged/all.json")),
+                                               os.environ.get("COPS_COLLECTION_FILE",
+                                                              "/etc/cops-hpc-ops/collection/merged/all.json")),
                         help="Path to COPS snapshot")
     parser.add_argument("--dest",
                         default=os.environ.get("COPS_SEL_ARCHIVE_DIR",
-                                               os.environ.get("KSL_SEL_ARCHIVE_DIR",
+                                               os.environ.get("COPS_SEL_ARCHIVE_DIR",
                                                               "/var/lib/cops/sel-archive")),
                         help="Archive root directory")
     parser.add_argument("--ts", default=None,

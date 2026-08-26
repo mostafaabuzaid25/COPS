@@ -1,5 +1,5 @@
 #!/usr/bin/env Rscript
-# ksl-fetch-missing — one-button FETCH DATA for OOB IPMI + SSH + Slurm.
+# cops-fetch-missing — one-button FETCH DATA for OOB IPMI + SSH + Slurm.
 #
 # Triggered by the Config "FETCH DATA" button. The flow is:
 #   1. IPMI test to a single configured BMC (merged "Test Connection")
@@ -12,8 +12,8 @@ library(jsonlite)
 
 args <- commandArgs(trailingOnly = TRUE)
 
-base <- Sys.getenv("COPS_APP_DIR", "/opt/ksl-hpc-ops")
-Sys.setenv(KSL_BASE = base)
+base <- Sys.getenv("COPS_APP_DIR", "/opt/COPS")
+Sys.setenv(COPS_BASE = base)
 if (nzchar(base) && dir.exists(base)) setwd(base)
 source(file.path(base, "R", "api_client.R"))
 source(file.path(base, "R", "ssh.R"))
@@ -33,7 +33,7 @@ write_status <- function(state, current, total, nodes, message) {
     current = current,
     nodes = nodes,
     state = state,
-    source = "ksl-fetch-missing",
+    source = "cops-fetch-missing",
     message = message,
     updated_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%S")
   )
@@ -42,7 +42,7 @@ write_status <- function(state, current, total, nodes, message) {
   file.rename(tmp, status)
 }
 
-fetch_lock <- "/run/ksl-fetch-missing.lock"
+fetch_lock <- "/run/cops-fetch-missing.lock"
 if (!dir.create(fetch_lock, showWarnings = FALSE)) {
   owner_file <- file.path(fetch_lock, "pid")
   owner <- suppressWarnings(as.integer(if (file.exists(owner_file))
@@ -81,14 +81,14 @@ if (length(sources) == 0) sources <- c("ipmi", "ssh", "slurm")
 force <- !"--no-force" %in% args
 
 # Count inventory nodes for progress.
-racks <- ksl_read_inventory()
-servers <- ksl_inventory_servers(racks)
+racks <- cops_read_inventory()
+servers <- cops_inventory_servers(racks)
 server_count <- if (is.data.frame(servers)) nrow(servers) else 0
 targets <- if (is.data.frame(servers)) as.character(servers$hostname) else character(0)
-if (length(targets) > 0) ksl_fetch_progress_init(targets, dir = base, source = "all", phase = "Starting")
-clusters <- ksl_load_clusters()
+if (length(targets) > 0) cops_fetch_progress_init(targets, dir = base, source = "all", phase = "Starting")
+clusters <- cops_load_clusters()
 if (is.null(clusters$clusters) || length(clusters$clusters) == 0)
-  clusters <- ksl_slurm_clusters_from_cache()
+  clusters <- cops_slurm_clusters_from_cache()
 cluster_count <- if (is.null(clusters$clusters)) 0 else length(clusters$clusters)
 
 write_log("Sources:", paste(sources, collapse = ", "))
@@ -96,19 +96,19 @@ write_log("Inventory servers:", server_count)
 write_log("Configured clusters:", cluster_count)
 
 # --- Step 1: IPMI connection test (merged "Test Connection") ---
-cfg <- ksl_load_clusters()
+cfg <- cops_load_clusters()
 creds_file <- if (!is.null(cfg$ipmi) && !is.null(cfg$ipmi$creds_file) &&
-                  nzchar(cfg$ipmi$creds_file)) cfg$ipmi$creds_file else KSL_BMC_CREDS
+                  nzchar(cfg$ipmi$creds_file)) cfg$ipmi$creds_file else COPS_BMC_CREDS
 
 test_bmc <- if (is.data.frame(servers) && nrow(servers) > 0)
-  ksl_clean_scalar(servers$bmc_ip[1]) else ""
+  cops_clean_scalar(servers$bmc_ip[1]) else ""
 
 if (nzchar(test_bmc)) {
   write_status("running", 0, length(sources), server_count,
                sprintf("Testing IPMI to %s", test_bmc))
   write_log(sprintf("IPMI test BMC: %s", test_bmc))
-  res <- exec_local_bash(ksl_ipmi_cmd(test_bmc, creds_file, "chassis power status"))
-  power <- ksl_ipmi_power_state(res$stdout, res$stderr)
+  res <- exec_local_bash(cops_ipmi_cmd(test_bmc, creds_file, "chassis power status"))
+  power <- cops_ipmi_power_state(res$stdout, res$stderr)
   if (power %in% c("on", "off")) {
     write_log(sprintf("IPMI test OK: %s is %s", test_bmc, power))
     write_status("running", 0, length(sources), server_count,
@@ -152,7 +152,7 @@ for (src in sources) {
   result <- NULL
   for (attempt in 1:30) {
     result <- tryCatch({
-      ksl_collect_all(sources = src, force = force)
+      cops_collect_all(sources = src, force = force)
       NULL
     }, error = function(e) conditionMessage(e))
     if (is.null(result)) break
@@ -186,7 +186,7 @@ if (sink_message) sink(type = "message")
 
 if (success) {
   updated_nodes <- server_count
-  merged_path <- file.path(KSL_MERGED_DIR, "all.json")
+  merged_path <- file.path(COPS_MERGED_DIR, "all.json")
   if (file.exists(merged_path)) {
     merged <- tryCatch(jsonlite::fromJSON(merged_path, simplifyVector = FALSE),
                        error = function(e) NULL)
@@ -195,11 +195,11 @@ if (success) {
   write_log("FETCH DATA finished")
   write_status("done", completed, length(sources), updated_nodes,
                sprintf("Updated %d nodes", updated_nodes))
-  ksl_fetch_progress_done("done", sprintf("FETCH DATA complete — %d nodes updated", updated_nodes))
+  cops_fetch_progress_done("done", sprintf("FETCH DATA complete — %d nodes updated", updated_nodes))
 } else {
   write_log("FETCH DATA failed:", last_error)
   write_status("failed", completed, length(sources), server_count, last_error)
-  ksl_fetch_progress_done("failed", last_error)
+  cops_fetch_progress_done("failed", last_error)
   unlink(fetch_lock, recursive = TRUE)
   quit(status = 1)
 }

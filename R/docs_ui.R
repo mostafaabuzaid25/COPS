@@ -4,7 +4,7 @@
 # without internet access.
 
 #' Return the list of documentation files exposed in the Config tab.
-ksl_docs_list <- function() {
+cops_docs_list <- function() {
   base <- list(
     list(id = "readme",         title = "README",             path = "README.md"),
     list(id = "changelog",      title = "Changelog",          path = "CHANGELOG.md"),
@@ -24,22 +24,22 @@ ksl_docs_list <- function() {
 }
 
 #' UI for the Config > Documentation tab.
-ksl_docs_ui <- function() {
-  docs <- ksl_docs_list()
+cops_docs_ui <- function() {
+  docs <- cops_docs_list()
 
   if (length(docs) == 0L) {
-    return(div(class = "ksl-empty", "No documentation files found."))
+    return(div(class = "cops-empty", "No documentation files found."))
   }
 
   choices <- vapply(docs, function(d) d$path, character(1))
   names(choices) <- vapply(docs, function(d) d$title, character(1))
 
   tagList(
-    ksl_section("COPS Documentation",
-      div(class = "ksl-muted", "Select a document and click View to read it in a modal. All files are local to this COPS deployment."),
+    cops_section("COPS Documentation",
+      div(class = "cops-muted", "Select a document and click View to read it in a modal. All files are local to this COPS deployment."),
       br(),
-      div(class = "ksl-toolbar",
-        div(class = "ksl-toolbar-left",
+      div(class = "cops-toolbar",
+        div(class = "cops-toolbar-left",
           selectInput("docs_select", NULL, choices = choices, width = "300px"),
           actionButton("docs_open", "View", icon = icon("book"), class = "btn btn-sm btn-primary")
         )
@@ -49,9 +49,9 @@ ksl_docs_ui <- function() {
 }
 
 #' Render a documentation file to HTML for the modal.
-ksl_doc_reader <- function(path) {
+cops_doc_reader <- function(path) {
   if (is.null(path) || !nzchar(path) || !file.exists(path)) {
-    return(div(class = "ksl-empty", "Documentation file not found."))
+    return(div(class = "cops-empty", "Documentation file not found."))
   }
 
   md <- tryCatch(paste(readLines(path, warn = FALSE), collapse = "\n"),
@@ -64,7 +64,7 @@ ksl_doc_reader <- function(path) {
     html <- "<p>Empty documentation file.</p>"
   }
 
-  div(class = "ksl-doc-modal",
+  div(class = "cops-doc-modal",
     style = "max-height: 70vh; overflow-y: auto; padding-right: 12px;",
     HTML(html)
   )

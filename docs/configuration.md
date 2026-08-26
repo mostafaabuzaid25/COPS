@@ -8,7 +8,7 @@ root-only files outside the repository.
 
 ## clusters.json
 
-The live config file is at the path specified by `KSL_CLUSTERS_CONFIG`
+The live config file is at the path specified by `COPS_CLUSTERS_CONFIG`
 (default: `<COPS_CLUSTERS_CONFIG>`). The repo's
 `config/clusters.json` is only a template.
 
@@ -112,7 +112,7 @@ switch01,KH20,41,1,,switch01,switch01,SWITCH,,,-
 
 - `hostname` for server-type rows is the **legacy** name (e.g. `cpu-legacy-01`).
   Slurm uses a different form (`cpu-node-01`); conversion is handled by
-  `ksl_slurm_name()` / `ksl_legacy_name()`.
+  `cops_slurm_name()` / `cops_legacy_name()`.
 - `height` matters: an R760xa is 2U. Without it the drawing invents empty
   slots that do not exist in the room.
 - A row with a valid `bmc_ip` and type `cpu`/`gpu`/`smp`/`headnode` is
@@ -125,18 +125,18 @@ switch01,KH20,41,1,,switch01,switch01,SWITCH,,,-
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `KSL_RACKS` | `<COPS_RACKS_FILE>` | Path to the rack layout CSV |
-| `KSL_CLUSTERS_CONFIG` | `<COPS_CLUSTERS_CONFIG>` | Path to the live cluster config |
-| `KSL_APP_PASSWORD` | *(empty)* | App login password. If unset, falls back to `<COPS_AUTH_LEGACY_PASSWORD_FILE>`. If neither is set, runs in unauthenticated dev mode. |
-| `KSL_APP_ROLE` | `admin` | Default role for the session (`viewer`, `operator`, `admin`) |
-| `KSL_POLL_MS` | `2000` | Shiny UI cache poll interval in milliseconds |
-| `KSL_SSH_TIMEOUT` | `180` | Backend SSH command timeout in seconds |
-| `KSL_COLLECTOR` | `<COPS_APP_DIR>/bin/ksl-collect` | Legacy collector script path (use `COPS_COLLECTOR` preferentially) |
-| `KSL_API_BASE` | *(empty)* | Phase 6 FastAPI base URL (unused in current architecture) |
-| `KSL_CACHE_DIR` | `<COPS_CACHE_DIR>` | Legacy compatibility cache directory |
-| `KSL_AUDIT_LOG` | `<COPS_AUDIT_LOG>` | Audit log file path |
-| `KSL_REFRESH_INTERVAL` | `20` | Background refresh loop interval in seconds |
-| `KSL_FULL_REFRESH_INTERVAL` | `900` | Full IPMI/SSH sweep interval in seconds |
+| `COPS_RACKS` | `<COPS_RACKS_FILE>` | Path to the rack layout CSV |
+| `COPS_CLUSTERS_CONFIG` | `<COPS_CLUSTERS_CONFIG>` | Path to the live cluster config |
+| `COPS_APP_PASSWORD` | *(empty)* | App login password. If unset, falls back to `<COPS_AUTH_LEGACY_PASSWORD_FILE>`. If neither is set, runs in unauthenticated dev mode. |
+| `COPS_APP_ROLE` | `admin` | Default role for the session (`viewer`, `operator`, `admin`) |
+| `COPS_POLL_MS` | `2000` | Shiny UI cache poll interval in milliseconds |
+| `COPS_SSH_TIMEOUT` | `180` | Backend SSH command timeout in seconds |
+| `COPS_COLLECTOR` | `<COPS_APP_DIR>/bin/cops-collect` | Legacy collector script path (use `COPS_COLLECTOR` preferentially) |
+| `COPS_API_BASE` | *(empty)* | Phase 6 FastAPI base URL (unused in current architecture) |
+| `COPS_CACHE_DIR` | `<COPS_CACHE_DIR>` | Legacy compatibility cache directory |
+| `COPS_AUDIT_LOG` | `<COPS_AUDIT_LOG>` | Audit log file path |
+| `COPS_REFRESH_INTERVAL` | `20` | Background refresh loop interval in seconds |
+| `COPS_FULL_REFRESH_INTERVAL` | `900` | Full IPMI/SSH sweep interval in seconds |
 
 ### Staleness windows
 
@@ -145,13 +145,13 @@ is relabelled `STALE` (value retained, not zeroed).
 
 | Source | Default window | Env override |
 |---|---|---|
-| IPMI | 1200 s (20 min) | `KSL_IPMI_STALE_SECONDS` |
-| SSH | 1200 s (20 min) | `KSL_SSH_STALE_SECONDS` |
-| Slurm | 60 s (1 min) | `KSL_SLURM_STALE_SECONDS` |
+| IPMI | 1200 s (20 min) | `COPS_IPMI_STALE_SECONDS` |
+| SSH | 1200 s (20 min) | `COPS_SSH_STALE_SECONDS` |
+| Slurm | 60 s (1 min) | `COPS_SLURM_STALE_SECONDS` |
 
 ## auth.json (optional)
 
-If `KSL_APP_PASSWORD` is not set, the app reads `<COPS_AUTH_LEGACY_PASSWORD_FILE>`
+If `COPS_APP_PASSWORD` is not set, the app reads `<COPS_AUTH_LEGACY_PASSWORD_FILE>`
 (mode `0600`, root-only):
 
 ```json

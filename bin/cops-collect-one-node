@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-ksl-collect-one-node: single-node COPS collector.
+cops-collect-one-node: single-node COPS collector.
 Runs one inventory node end-to-end (IPMI power, IPMI details, SSH probe).
 Called by GNU Parallel from R. Writes a single raw JSON file to
 <collection_dir>/raw/<host>.json for the parent R process to parse and
@@ -17,12 +17,12 @@ import tempfile
 import time
 from datetime import datetime, timezone
 
-KSL_BMC_CREDS = os.environ.get("COPS_BMC_CREDS_FILE",
-                                os.environ.get("KSL_BMC_CREDS", "/etc/ksl-hpc/bmc_creds.json"))
-KSL_COLLECTION_DIR = os.environ.get("COPS_COLLECTION_DIR",
-                                     os.environ.get("KSL_COLLECTION_DIR", "/etc/ksl-hpc-ops/collection"))
-KSL_SSH_PROBE_B64 = os.environ.get("COPS_SSH_PROBE_B64",
-                                    os.environ.get("KSL_SSH_PROBE_B64", ""))
+COPS_BMC_CREDS = os.environ.get("COPS_BMC_CREDS_FILE",
+                                os.environ.get("COPS_BMC_CREDS", "/etc/cops-hpc/bmc_creds.json"))
+COPS_COLLECTION_DIR = os.environ.get("COPS_COLLECTION_DIR",
+                                     os.environ.get("COPS_COLLECTION_DIR", "/etc/cops-hpc-ops/collection"))
+COPS_SSH_PROBE_B64 = os.environ.get("COPS_SSH_PROBE_B64",
+                                    os.environ.get("COPS_SSH_PROBE_B64", ""))
 
 IPMI_TIMEOUT = 35
 SSH_TIMEOUT = 240
@@ -63,9 +63,9 @@ def get_profiles(creds_file, node):
         return []
     code = """
 import json, os, base64
-c=json.load(open(os.environ['KSL_BMC_CREDS']))
+c=json.load(open(os.environ['COPS_BMC_CREDS']))
 p=c.get('profiles') or [{'id':'default','username':c.get('username','root'),'password':c.get('password','')}]
-want=(c.get('node_credentials') or {}).get(os.environ.get('KSL_NODE',''),'')
+want=(c.get('node_credentials') or {}).get(os.environ.get('COPS_NODE',''),'')
 out=[]
 for prof in p:
     if want and prof.get('id')==want:
@@ -79,8 +79,8 @@ for prof in out:
     print('%s|%s|%s' % (uid, base64.b64encode(u.encode()).decode(), base64.b64encode(pwd.encode()).decode()))
 """
     e = os.environ.copy()
-    e["KSL_BMC_CREDS"] = creds_file
-    e["KSL_NODE"] = node
+    e["COPS_BMC_CREDS"] = creds_file
+    e["COPS_NODE"] = node
     rc, out, err = run([sys.executable, "-c", code], env=e, timeout=10)
     if rc != 0:
         return []
@@ -102,7 +102,7 @@ for prof in out:
 
 
 def ipmi_power_state(stdout, stderr, rc):
-    """Reproduce ksl_ipmi_power_state in python."""
+    """Reproduce cops_ipmi_power_state in python."""
     text = (stdout + "\n" + stderr).lower()
     if "chassis power is on" in text:
         return "on"
@@ -171,9 +171,9 @@ def run_ssh_probe(target, head="", original=""):
         if t and t != target:
             subprocess.run(["ssh-keygen", "-R", t], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     subprocess.run(["ssh-keygen", "-R", target], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    probe = base64.b64decode(KSL_SSH_PROBE_B64) if KSL_SSH_PROBE_B64 else None
+    probe = base64.b64decode(COPS_SSH_PROBE_B64) if COPS_SSH_PROBE_B64 else None
     if not probe:
-        return 255, "", "KSL_SSH_PROBE_B64 not set", False, target
+        return 255, "", "COPS_SSH_PROBE_B64 not set", False, target
 
     def _direct(host):
         return [
@@ -226,11 +226,11 @@ def run_ssh_probe(target, head="", original=""):
 
 def main():
     if len(sys.argv) < 6:
-        print("usage: ksl-collect-one-node <host> <bmc_ip> <ssh_target> <ssh_head> <type>", file=sys.stderr)
+        print("usage: cops-collect-one-node <host> <bmc_ip> <ssh_target> <ssh_head> <type>", file=sys.stderr)
         sys.exit(2)
     host, bmc_ip, ssh_target, ssh_head, node_type = sys.argv[1:6]
 
-    raw_dir = os.path.join(KSL_COLLECTION_DIR, "raw")
+    raw_dir = os.path.join(COPS_COLLECTION_DIR, "raw")
     os.makedirs(raw_dir, exist_ok=True)
 
     # Emit a started marker so the parent can move the node from pending to
@@ -270,7 +270,7 @@ def main():
         },
     }
 
-    profiles = get_profiles(KSL_BMC_CREDS, host)
+    profiles = get_profiles(COPS_BMC_CREDS, host)
     prof, p_rc, p_out, p_err = discover_power(bmc_ip, profiles)
     rec["ipmi"]["power"] = ipmi_power_state(p_out, p_err, p_rc)
     rec["ipmi"]["power_status"] = p_rc

@@ -5,14 +5,14 @@
 # Loads config/auth.yml (if present) with safe defaults.
 # No secrets are stored here.
 
-ksl_auth_config_path <- function() {
+cops_auth_config_path <- function() {
   file.path("config", "auth.yml")
 }
 
 #' Load COPS authentication configuration with safe defaults.
-ksl_auth_config <- function() {
-  path <- ksl_auth_config_path()
-  site <- if (exists("ksl_site")) ksl_site() else list()
+cops_auth_config <- function() {
+  path <- cops_auth_config_path()
+  site <- if (exists("cops_site")) cops_site() else list()
   defaults <- list(
     auth = list(
       institutional_domain = if (!is.null(site$institutional_domain) && nzchar(as.character(site$institutional_domain[1]))) as.character(site$institutional_domain[1]) else "example.edu",
@@ -88,8 +88,8 @@ ksl_auth_config <- function() {
 }
 
 #' Convenience accessors.
-ksl_auth_cfg <- function(...) {
-  cfg <- ksl_auth_config()
+cops_auth_cfg <- function(...) {
+  cfg <- cops_auth_config()
   v <- cfg$auth
   for (k in c(...)) {
     if (is.null(v)) return(NULL)

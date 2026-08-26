@@ -8,10 +8,10 @@ library(data.table)
 # Uses OS/SSH-collected data first, then BMC/IPMI as a supplement.
 # Every score and metric is explained and labelled as measured/estimated.
 
-if (!exists("ksl_safe_or", mode = "function")) {
+if (!exists("cops_safe_or", mode = "function")) {
   .utils_path <- "R/utils.R"
   if (!file.exists(.utils_path)) {
-    .app_dir <- Sys.getenv("COPS_APP_DIR", "/opt/ksl-hpc-ops")
+    .app_dir <- Sys.getenv("COPS_APP_DIR", "/opt/COPS")
     .utils_path <- file.path(.app_dir, "R", "utils.R")
   }
   source(.utils_path)
@@ -19,23 +19,23 @@ if (!exists("ksl_safe_or", mode = "function")) {
 
 # Safe extraction helpers (delegate to shared utils.R) ------------------------
 
-ksl_lc_or <- function(x, default = NA_character_) ksl_safe_or(x, default)
-ksl_lc_num <- function(x, default = NA_real_) ksl_safe_num(x, default)
+cops_lc_or <- function(x, default = NA_character_) cops_safe_or(x, default)
+cops_lc_num <- function(x, default = NA_real_) cops_safe_num(x, default)
 
-ksl_lc_clean_text <- function(x) {
+cops_lc_clean_text <- function(x) {
   x <- as.character(x)
   x[is.na(x)] <- "NA"
   x
 }
 
-ksl_lc_clamp <- function(x, min_value = 0, max_value = 100) {
+cops_lc_clamp <- function(x, min_value = 0, max_value = 100) {
   pmax(min_value, pmin(max_value, x, na.rm = TRUE))
 }
 
 # Model/score look-ups --------------------------------------------------------
 
-ksl_lc_score_gpu_model <- function(model) {
-  model <- toupper(ksl_lc_clean_text(model))
+cops_lc_score_gpu_model <- function(model) {
+  model <- toupper(cops_lc_clean_text(model))
   score <- ifelse(grepl("L40S", model), 100,
            ifelse(grepl("A40", model), 85,
            ifelse(grepl("V100", model), 70,
@@ -45,8 +45,8 @@ ksl_lc_score_gpu_model <- function(model) {
   as.numeric(score)
 }
 
-ksl_lc_gpu_gflops_lookup <- function(model) {
-  model <- toupper(ksl_lc_clean_text(model))
+cops_lc_gpu_gflops_lookup <- function(model) {
+  model <- toupper(cops_lc_clean_text(model))
   gflops <- ifelse(grepl("L40S", model), 91600,
             ifelse(grepl("A40", model), 37400,
             ifelse(grepl("V100", model), 15700,
@@ -56,8 +56,8 @@ ksl_lc_gpu_gflops_lookup <- function(model) {
   as.numeric(gflops)
 }
 
-ksl_lc_score_cpu_model <- function(model) {
-  model <- toupper(ksl_lc_clean_text(model))
+cops_lc_score_cpu_model <- function(model) {
+  model <- toupper(cops_lc_clean_text(model))
   score <- ifelse(grepl("GOLD 5418", model), 100,
            ifelse(grepl("EPYC 7502", model), 85,
            ifelse(grepl("GOLD 6226", model), 75,
@@ -65,9 +65,9 @@ ksl_lc_score_cpu_model <- function(model) {
   as.numeric(score)
 }
 
-ksl_lc_score_os_support <- function(os, kernel) {
-  os <- toupper(ksl_lc_clean_text(os))
-  kernel <- ksl_lc_clean_text(kernel)
+cops_lc_score_os_support <- function(os, kernel) {
+  os <- toupper(cops_lc_clean_text(os))
+  kernel <- cops_lc_clean_text(kernel)
   os_score <- ifelse(grepl("RED HAT ENTERPRISE LINUX 9", os), 100,
               ifelse(grepl("RED HAT ENTERPRISE LINUX 8", os), 75,
               ifelse(grepl("RED HAT ENTERPRISE LINUX 7", os), 40, 50)))
@@ -77,8 +77,8 @@ ksl_lc_score_os_support <- function(os, kernel) {
   (os_score + kernel_score) / 2
 }
 
-ksl_lc_score_bios_age <- function(bios_date, fallback_generation_score) {
-  bios_date <- ksl_lc_clean_text(bios_date)
+cops_lc_score_bios_age <- function(bios_date, fallback_generation_score) {
+  bios_date <- cops_lc_clean_text(bios_date)
   parsed_date <- suppressWarnings(as.Date(bios_date, format = "%m/%d/%Y"))
   current_date <- Sys.Date()
   age_years <- suppressWarnings(
@@ -103,7 +103,7 @@ ksl_lc_score_bios_age <- function(bios_date, fallback_generation_score) {
 
 # Lifecycle extraction --------------------------------------------------------
 
-ksl_lc_extract_df <- function(data, nodes_dt = NULL) {
+cops_lc_extract_df <- function(data, nodes_dt = NULL) {
   nodes <- if (is.null(data$nodes)) list() else data$nodes
   if (length(nodes) == 0L) {
     return(data.table(
@@ -134,28 +134,28 @@ ksl_lc_extract_df <- function(data, nodes_dt = NULL) {
     }
     gpu_model <- if (length(gpu_models) > 0L) gpu_models[1] else NA_character_
 
-    cpu_model <- ksl_lc_or(inv$system$cpu_model,
-                           ksl_lc_or(inv$processors[[1]]$version, ""))
+    cpu_model <- cops_lc_or(inv$system$cpu_model,
+                           cops_lc_or(inv$processors[[1]]$version, ""))
 
-    os_name <- ksl_lc_or(os$pretty_name, ksl_lc_or(os$name, ""))
-    kernel <- ksl_lc_or(os$kernel, "")
-    bios_date <- ksl_lc_or(inv$bios$date, "")
+    os_name <- cops_lc_or(os$pretty_name, cops_lc_or(os$name, ""))
+    kernel <- cops_lc_or(os$kernel, "")
+    bios_date <- cops_lc_or(inv$bios$date, "")
 
-    slurm_state <- ksl_lc_or(nd$slurm$state, "UNKNOWN")
+    slurm_state <- cops_lc_or(nd$slurm$state, "UNKNOWN")
 
-    total_mem_mb <- ksl_lc_num(inv$memory$total_mb, 0)
+    total_mem_mb <- cops_lc_num(inv$memory$total_mb, 0)
     mem_gb <- if (total_mem_mb > 0) total_mem_mb / 1024 else 0
 
-    cpu_cores <- ksl_lc_num(inv$cpu$total_cores, 0)
-    cpu_sockets <- ksl_lc_num(inv$system$cpu_sockets, 1)
+    cpu_cores <- cops_lc_num(inv$cpu$total_cores, 0)
+    cpu_sockets <- cops_lc_num(inv$system$cpu_sockets, 1)
     cpu_cores_per_socket <- if (cpu_sockets > 0) cpu_cores / cpu_sockets else cpu_cores
-    cpu_threads <- ksl_lc_num(inv$system$cpu_threads, cpu_cores)
+    cpu_threads <- cops_lc_num(inv$system$cpu_threads, cpu_cores)
 
-    gpu_count <- ksl_lc_num(inv$gpu$count, 0)
+    gpu_count <- cops_lc_num(inv$gpu$count, 0)
 
-    total_power_w <- ksl_lc_num(bmc$power_w$value, ksl_lc_num(nd$power_w, 0))
-    gpu_power_w <- ksl_lc_num(bmc$gpu_power_w$value, 0)
-    gpu_power_limit_w <- ksl_lc_num(bmc$gpu_power_limit_w$value, 0)
+    total_power_w <- cops_lc_num(bmc$power_w$value, cops_lc_num(nd$power_w, 0))
+    gpu_power_w <- cops_lc_num(bmc$gpu_power_w$value, 0)
+    gpu_power_limit_w <- cops_lc_num(bmc$gpu_power_limit_w$value, 0)
 
     list(
       hostname = nm,
@@ -165,27 +165,27 @@ ksl_lc_extract_df <- function(data, nodes_dt = NULL) {
       kernel = kernel,
       bios_date = bios_date,
       slurm_state = slurm_state,
-      uptime_days = ksl_lc_num(os$uptime_days, 0),
+      uptime_days = cops_lc_num(os$uptime_days, 0),
       cpu_sockets = cpu_sockets,
       cpu_cores_per_socket = cpu_cores_per_socket,
       cpu_threads = cpu_threads,
       mem_gb = mem_gb,
-      load_1min = ksl_lc_num(os$load_1min, 0),
-      cpu_util_now_pct = ksl_lc_num(os$cpu_pct$value, 0),
-      root_used_pct = ksl_lc_num(nd$filesystems[[1]]$used_percent, 0),
+      load_1min = cops_lc_num(os$load_1min, 0),
+      cpu_util_now_pct = cops_lc_num(os$cpu_pct$value, 0),
+      root_used_pct = cops_lc_num(nd$filesystems[[1]]$used_percent, 0),
       gpu_count = gpu_count,
-      gpu_util_pct = ksl_lc_num(os$gpu_pct$value, 0),
+      gpu_util_pct = cops_lc_num(os$gpu_pct$value, 0),
       gpu_power_w = gpu_power_w,
       gpu_power_limit_w = gpu_power_limit_w,
       total_power_w = total_power_w,
-      system_failed_units = ksl_lc_num(os$failed_units, 0),
-      journal_errors_24h = ksl_lc_num(os$journal_errors_24h, 0),
-      slurm_cpu_alloc = ksl_lc_num(nd$slurm$cpu_allocated, 0),
-      slurm_cpu_total = ksl_lc_num(nd$slurm$cpu_total, 0),
-      slurm_cpu_load = ksl_lc_num(nd$slurm$cpu_load, 0),
-      slurm_real_mem_mb = ksl_lc_num(nd$slurm$memory_total_mb, 0),
-      slurm_alloc_mem_mb = ksl_lc_num(nd$slurm$memory_allocated_mb, 0),
-      slurm_free_mem_mb = ksl_lc_num(nd$slurm$memory_free_mb, 0)
+      system_failed_units = cops_lc_num(os$failed_units, 0),
+      journal_errors_24h = cops_lc_num(os$journal_errors_24h, 0),
+      slurm_cpu_alloc = cops_lc_num(nd$slurm$cpu_allocated, 0),
+      slurm_cpu_total = cops_lc_num(nd$slurm$cpu_total, 0),
+      slurm_cpu_load = cops_lc_num(nd$slurm$cpu_load, 0),
+      slurm_real_mem_mb = cops_lc_num(nd$slurm$memory_total_mb, 0),
+      slurm_alloc_mem_mb = cops_lc_num(nd$slurm$memory_allocated_mb, 0),
+      slurm_free_mem_mb = cops_lc_num(nd$slurm$memory_free_mb, 0)
     )
   })
 
@@ -194,18 +194,18 @@ ksl_lc_extract_df <- function(data, nodes_dt = NULL) {
 
 # Scoring ----------------------------------------------------------------------
 
-ksl_lc_score <- function(df) {
+cops_lc_score <- function(df) {
   df$gpu_model <- as.character(df$gpu_model)
   df$cpu_model <- as.character(df$cpu_model)
 
-  df$gpu_score <- ksl_lc_score_gpu_model(df$gpu_model)
-  df$cpu_score <- ksl_lc_score_cpu_model(df$cpu_model)
+  df$gpu_score <- cops_lc_score_gpu_model(df$gpu_model)
+  df$cpu_score <- cops_lc_score_cpu_model(df$cpu_model)
 
-  df$hardware_capability_score <- ksl_lc_clamp(
+  df$hardware_capability_score <- cops_lc_clamp(
     (0.70 * df$gpu_score) + (0.30 * df$cpu_score)
   )
 
-  df$gpu_gflops_each <- ksl_lc_gpu_gflops_lookup(df$gpu_model)
+  df$gpu_gflops_each <- cops_lc_gpu_gflops_lookup(df$gpu_model)
   df$gpu_count <- ifelse(is.na(df$gpu_count), 0, df$gpu_count)
   df$total_gpu_gflops <- ifelse(df$gpu_count > 0, df$gpu_gflops_each * df$gpu_count, 0)
 
@@ -239,26 +239,26 @@ ksl_lc_score <- function(df) {
 
   df$compute_per_watt_score <- ifelse(
     !is.na(df$compute_per_watt),
-    ksl_lc_clamp((df$compute_per_watt / max_cpw) * 100),
+    cops_lc_clamp((df$compute_per_watt / max_cpw) * 100),
     0
   )
 
   failed <- ifelse(is.na(df$system_failed_units), 0, df$system_failed_units)
   jerr <- ifelse(is.na(df$journal_errors_24h), 0, df$journal_errors_24h)
-  df$reliability_score <- ksl_lc_clamp(
+  df$reliability_score <- cops_lc_clamp(
     100 - (failed * 8) - (log10(jerr + 1) * 20)
   )
 
-  df$support_score <- ksl_lc_clamp(
-    ksl_lc_score_os_support(df$os, df$kernel)
+  df$support_score <- cops_lc_clamp(
+    cops_lc_score_os_support(df$os, df$kernel)
   )
 
   generation_fallback <- (0.60 * df$gpu_score) + (0.40 * df$cpu_score)
-  df$age_score <- ksl_lc_clamp(
-    ksl_lc_score_bios_age(df$bios_date, generation_fallback)
+  df$age_score <- cops_lc_clamp(
+    cops_lc_score_bios_age(df$bios_date, generation_fallback)
   )
 
-  state <- toupper(ksl_lc_clean_text(df$slurm_state))
+  state <- toupper(cops_lc_clean_text(df$slurm_state))
   df$state_penalty <- ifelse(
     grepl("INVALID|DOWN", state), 10,
     ifelse(
@@ -276,7 +276,7 @@ ksl_lc_score <- function(df) {
     state_penalty
   )
 
-  df$evaluation_score <- round(ksl_lc_clamp(df$evaluation_score), 1)
+  df$evaluation_score <- round(cops_lc_clamp(df$evaluation_score), 1)
 
   df$decision <- ifelse(
     df$evaluation_score >= 60,
@@ -387,9 +387,9 @@ ksl_lc_score <- function(df) {
 
 # Main entry point --------------------------------------------------------------
 
-ksl_report_lifecycle <- function(data, nodes_dt = NULL) {
-  lc <- ksl_lc_extract_df(data, nodes_dt)
-  lc <- ksl_lc_score(lc)
+cops_report_lifecycle <- function(data, nodes_dt = NULL) {
+  lc <- cops_lc_extract_df(data, nodes_dt)
+  lc <- cops_lc_score(lc)
   keep <- lc[, c("hostname", "gpu_model", "cpu_model", "gpu_score", "cpu_score",
                  "hardware_capability_score", "total_compute_gflops", "compute_per_watt",
                  "compute_per_watt_score", "reliability_score", "support_score", "age_score",

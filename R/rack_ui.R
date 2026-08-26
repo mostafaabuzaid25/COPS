@@ -30,11 +30,11 @@ RACK_MODE_LABELS <- c(
 #' Get the color for a cluster by its name (internal or display).
 #' Reads user-configured colors from clusters.json first, then falls back
 #' to the default palette, then to a hash-based color for unknown clusters.
-ksl_cluster_cfg_by_name <- function(cluster_name, cfg = NULL) {
+cops_cluster_cfg_by_name <- function(cluster_name, cfg = NULL) {
   if (is.null(cluster_name) || length(cluster_name) == 0) return(NULL)
   cluster_name <- as.character(cluster_name[1])
   if (is.na(cluster_name) || !nzchar(cluster_name)) return(NULL)
-  if (is.null(cfg)) cfg <- KSL_CLUSTERS_CFG
+  if (is.null(cfg)) cfg <- COPS_CLUSTERS_CFG
   id <- tolower(cluster_name)
   for (cl in cfg$clusters) {
     if (!is.null(cl$name) && tolower(cl$name) == id) return(cl)
@@ -42,14 +42,14 @@ ksl_cluster_cfg_by_name <- function(cluster_name, cfg = NULL) {
   NULL
 }
 
-ksl_cluster_color <- function(cluster_name, cfg = NULL) {
+cops_cluster_color <- function(cluster_name, cfg = NULL) {
   if (is.null(cluster_name) || length(cluster_name) == 0) return("#6b7280")
   cluster_name <- as.character(cluster_name[1])
   if (is.na(cluster_name) || !nzchar(cluster_name) ||
       tolower(cluster_name) == "unassigned") return("#6b7280")
   # Case-insensitive lookup in user-configured clusters.json ONLY.
   # No hardcoded palette. No hash fallback. Config is the single source.
-  if (is.null(cfg)) cfg <- KSL_CLUSTERS_CFG
+  if (is.null(cfg)) cfg <- COPS_CLUSTERS_CFG
   id <- tolower(cluster_name)
   if (!is.null(cfg$clusters)) {
     for (cl in cfg$clusters) {
@@ -67,24 +67,24 @@ ksl_cluster_color <- function(cluster_name, cfg = NULL) {
       if (is.null(cl$color)) "" else as.character(cl$color)[1]
     }, "")
   } else character(0)
-  available <- setdiff(KSL_CLUSTER_PALETTE, used)
+  available <- setdiff(COPS_CLUSTER_PALETTE, used)
   if (length(available) > 0) return(available[1])
-  KSL_CLUSTER_PALETTE[(sum(utf8ToInt(id)) %% length(KSL_CLUSTER_PALETTE)) + 1L]
+  COPS_CLUSTER_PALETTE[(sum(utf8ToInt(id)) %% length(COPS_CLUSTER_PALETTE)) + 1L]
 }
 
 #' Get the color for a node type (gpu, cpu, headnode, storage, etc.).
 #' Used for the left border bar on rack slots.
-ksl_type_color <- function(node_type) {
-  if (is.null(node_type) || length(node_type) == 0) return(KSL_TYPE_COLOURS[["unknown"]])
+cops_type_color <- function(node_type) {
+  if (is.null(node_type) || length(node_type) == 0) return(COPS_TYPE_COLOURS[["unknown"]])
   node_type <- as.character(node_type[1])
-  if (is.na(node_type) || !nzchar(node_type)) return(KSL_TYPE_COLOURS[["unknown"]])
+  if (is.na(node_type) || !nzchar(node_type)) return(COPS_TYPE_COLOURS[["unknown"]])
   t <- tolower(node_type)
-  if (t %in% names(KSL_TYPE_COLOURS)) return(KSL_TYPE_COLOURS[[t]])
-  KSL_TYPE_COLOURS[["unknown"]]
+  if (t %in% names(COPS_TYPE_COLOURS)) return(COPS_TYPE_COLOURS[[t]])
+  COPS_TYPE_COLOURS[["unknown"]]
 }
 
 #' Darken a hex colour by multiplying each channel by factor (0..1).
-ksl_darken_colour <- function(col, factor = 0.7) {
+cops_darken_colour <- function(col, factor = 0.7) {
   rgb <- tryCatch(col2rgb(col, alpha = FALSE), error = function(e) NULL)
   if (is.null(rgb)) return(col)
   rgb <- as.integer(pmin(255, pmax(0, rgb * factor)))
@@ -94,13 +94,13 @@ ksl_darken_colour <- function(col, factor = 0.7) {
 # Continuous metric and Slurm colours are now in R/color_scheme.R
 
 #' Slurm state colours. Text is always shown alongside (rule 15).
-KSL_SLURM_COLOURS <- ksl_load_named_colors("slurm", KSL_SLURM_DEFAULTS)
+COPS_SLURM_COLOURS <- cops_load_named_colors("slurm", COPS_SLURM_DEFAULTS)
 
 #' Resolve a compound Slurm state label to the single state that should drive
 #' colour and short text.  DOWN and FAIL/FAILING take precedence, then drain,
 #' then RESERVE/PLANNED, then the base.  This means MIXED+DRAIN -> DRAIN and
 #' DOWN+DRAIN -> DOWN, so the visible label is one state, not base+flag.
-ksl_slurm_lookup <- function(label) {
+cops_slurm_lookup <- function(label) {
   if (is.null(label) || !nzchar(as.character(label))) return("UNKNOWN")
   upper <- toupper(as.character(label))
   if (grepl("DOWN", upper)) return("DOWN")
@@ -113,19 +113,19 @@ ksl_slurm_lookup <- function(label) {
   if (grepl("RESERVED", upper)) return("RESERVED")
   if (grepl("^MIXED-", upper)) return("PLANNED")
   base <- toupper(gsub("[+*].*$", "", label))
-  if (nzchar(base) && base %in% names(KSL_SLURM_COLOURS)) return(base)
+  if (nzchar(base) && base %in% names(COPS_SLURM_COLOURS)) return(base)
   flag <- toupper(gsub("[+*].*$", "", gsub("^[^+]*\\+", "", label)))
-  if (nzchar(flag) && flag %in% names(KSL_SLURM_COLOURS)) return(flag)
+  if (nzchar(flag) && flag %in% names(COPS_SLURM_COLOURS)) return(flag)
   "UNKNOWN"
 }
 
 #' Colour for a compound Slurm state (global palette used by rack and node UI).
-ksl_slurm_color <- function(label) {
-  KSL_SLURM_COLOURS[[ksl_slurm_lookup(label)]]
+cops_slurm_color <- function(label) {
+  COPS_SLURM_COLOURS[[cops_slurm_lookup(label)]]
 }
 
 #' 3-letter abbreviations for the rack/state pills so long labels fit in slots.
-KSL_SLURM_ABBREVIATIONS <- list(
+COPS_SLURM_ABBREVIATIONS <- list(
   IDLE = "IDL", MIXED = "MXD", "MIXED-" = "PLN", PLANNED = "PLN",
   ALLOCATED = "ALC",
   DRAIN = "DRN", DRAINING = "DRG", DRAINED = "DRD",
@@ -135,10 +135,10 @@ KSL_SLURM_ABBREVIATIONS <- list(
   OFF = "OFF", "NO DATA" = "N/D"
 )
 
-ksl_slurm_abbreviate <- function(state) {
+cops_slurm_abbreviate <- function(state) {
   if (is.null(state) || !nzchar(as.character(state))) return("UNK")
   key <- toupper(as.character(state))
-  ab <- KSL_SLURM_ABBREVIATIONS[[key]]
+  ab <- COPS_SLURM_ABBREVIATIONS[[key]]
   if (!is.null(ab)) return(ab)
   toupper(substr(key, 1, 3))
 }
@@ -147,12 +147,12 @@ ksl_slurm_abbreviate <- function(state) {
 
 #' Upper bounds for the continuous scales. Configurable rather than magic
 #' numbers scattered through the drawing code.
-KSL_SCALE_MAX <- list(temperature = 45, power = 2000, cpu = 100, gpu = 100)
+COPS_SCALE_MAX <- list(temperature = 45, power = 2000, cpu = 100, gpu = 100)
 
 #' Pick a protocol badge for an uncollected slot.
 #' Returns SSH if the node is SSH-reachable, BMC if the BMC has a
 #' known power state, otherwise OFF.
-ksl_slot_protocol_badge <- function(node) {
+cops_slot_protocol_badge <- function(node) {
   if (is.null(node) || !is.list(node)) return("OFF")
 
   ssh <- node$ssh
@@ -174,7 +174,7 @@ ksl_slot_protocol_badge <- function(node) {
 }
 
 #' Resolve a slot's fill colour and display text from the backend mode value.
-ksl_slot_appearance <- function(mode_value, mode, node = NULL) {
+cops_slot_appearance <- function(mode_value, mode, node = NULL) {
   if (is.null(mode_value) || !is.list(mode_value)) {
     return(list(colour = "#3a4150", text = "NO DATA", unavailable = TRUE))
   }
@@ -205,7 +205,7 @@ ksl_slot_appearance <- function(mode_value, mode, node = NULL) {
       "timeout"               = "TIMEOUT",
       "driver_error"          = "GPU DRIVER ERR",
       "bmc_unreachable"       = "BMC UNREACHABLE",
-      "not_collected"         = ksl_slot_protocol_badge(node),
+      "not_collected"         = cops_slot_protocol_badge(node),
       toupper(status))
     return(list(colour = "#343b48", text = text, unavailable = TRUE))
   }
@@ -214,33 +214,33 @@ ksl_slot_appearance <- function(mode_value, mode, node = NULL) {
     if (is.null(node) || is.null(node$cluster) || !nzchar(as.character(node$cluster))) {
       return(list(colour = "#6b7280", text = "—", unavailable = TRUE))
     }
-    cl <- ksl_cluster_cfg_by_name(node$cluster)
+    cl <- cops_cluster_cfg_by_name(node$cluster)
     if (is.null(cl) || tolower(cl$kind %||% "slurm") == "slurm") {
       return(list(colour = "#6b7280", text = "—", unavailable = TRUE))
     }
-    colour <- ksl_cluster_color(node$cluster)
-    text <- ksl_cluster_display(node$cluster)
+    colour <- cops_cluster_color(node$cluster)
+    text <- cops_cluster_display(node$cluster)
     if (!nzchar(text)) text <- "—"
     return(list(colour = colour, text = text, unavailable = FALSE))
   }
   if (identical(mode, "slurm")) {
     # Show one state, not base+flag.  The effective state (DOWN, DRAIN, etc.)
     # drives both the colour and the text, so MIXED+DRAIN renders as DRAIN.
-    lookup <- ksl_slurm_lookup(label)
-    colour <- ksl_slurm_color(label)
-    return(list(colour = colour, text = ksl_slurm_abbreviate(lookup), unavailable = FALSE))
+    lookup <- cops_slurm_lookup(label)
+    colour <- cops_slurm_color(label)
+    return(list(colour = colour, text = cops_slurm_abbreviate(lookup), unavailable = FALSE))
   }
   if (identical(mode, "health")) {
-    colour <- KSL_HEALTH_COLOURS[["UNKNOWN"]]
-    if (nzchar(label) && (label %in% names(KSL_HEALTH_COLOURS))) {
-      colour <- KSL_HEALTH_COLOURS[[label]]
+    colour <- COPS_HEALTH_COLOURS[["UNKNOWN"]]
+    if (nzchar(label) && (label %in% names(COPS_HEALTH_COLOURS))) {
+      colour <- COPS_HEALTH_COLOURS[[label]]
     }
     return(list(colour = colour, text = if (nzchar(label)) label else "UNKNOWN",
                 unavailable = FALSE))
   }
   if (identical(mode, "power_state")) {
     pst <- tolower(label)
-    colour <- ksl_power_state_color(pst)
+    colour <- cops_power_state_color(pst)
     return(list(colour = colour, text = toupper(label), unavailable = (pst == "off"),
                 off = (pst == "off")))
   }
@@ -249,19 +249,19 @@ ksl_slot_appearance <- function(mode_value, mode, node = NULL) {
     return(list(colour = "#343b48", text = if (nzchar(label)) label else "N/A",
                 unavailable = TRUE))
   }
-  maxv <- KSL_SCALE_MAX[[mode]]
+  maxv <- COPS_SCALE_MAX[[mode]]
   if (is.null(maxv)) maxv <- 100
   minv <- if (identical(mode, "temperature")) 18 else 0
   frac <- (value - minv) / (maxv - minv)
-  list(colour = ksl_metric_color(mode, frac), text = label, unavailable = FALSE)
+  list(colour = cops_metric_color(mode, frac), text = label, unavailable = FALSE)
 }
 
 # --- rendering --------------------------------------------------------------
 
-KSL_UNIT_PX <- 17  # pixel height of one rack unit
+COPS_UNIT_PX <- 17  # pixel height of one rack unit
 
 #' Escape a string for safe inclusion in a JS string literal.
-ksl_js_string <- function(x) {
+cops_js_string <- function(x) {
   x <- gsub("\\\\", "\\\\\\\\", as.character(x))
   x <- gsub("'", "\\\\'", x)
   gsub("[\r\n]", "", x)
@@ -272,33 +272,33 @@ ksl_js_string <- function(x) {
 #' @param rack   Backend rack object (slots, height, power_w, ...).
 #' @param nodes  Named list of normalized node objects.
 #' @param mode   Active rack mode.
-ksl_render_rack <- function(rack, nodes, mode = "slurm") {
-  if (is.null(rack)) return(div(class = "ksl-empty", "No rack selected"))
+cops_render_rack <- function(rack, nodes, mode = "slurm") {
+  if (is.null(rack)) return(div(class = "cops-empty", "No rack selected"))
   slots <- rack$slots
   if (is.null(slots) || length(slots) == 0) {
-    return(div(class = "ksl-empty", "Rack has no configured units"))
+    return(div(class = "cops-empty", "Rack has no configured units"))
   }
 
   rows <- lapply(slots, function(slot) {
     # Non-origin rows of a multi-RU device are skipped: the origin row is
     # drawn tall enough to cover them.
     if (!isTRUE(slot$is_origin)) return(NULL)
-    ksl_render_slot(slot, nodes, mode, rack$rack)
+    cops_render_slot(slot, nodes, mode, rack$rack)
   })
   rows <- Filter(Negate(is.null), rows)
 
-  div(class = "ksl-rack-wrap",
-    div(class = "ksl-rack-header",
-      div(class = "ksl-rack-name",
-          title = ksl_rack_summary_text(rack),
+  div(class = "cops-rack-wrap",
+    div(class = "cops-rack-header",
+      div(class = "cops-rack-name",
+          title = cops_rack_summary_text(rack),
           rack$rack),
-      div(class = "ksl-rack-info-btn",
-          title = ksl_rack_summary_text(rack),
-          onclick = "var m=this.parentNode.querySelector('.ksl-rack-meta'); m.classList.toggle('ksl-rack-meta-show'); return false;",
+      div(class = "cops-rack-info-btn",
+          title = cops_rack_summary_text(rack),
+          onclick = "var m=this.parentNode.querySelector('.cops-rack-meta'); m.classList.toggle('cops-rack-meta-show'); return false;",
           "\u24d8")
     ),
-    div(class = "ksl-rack-meta", ksl_rack_summary_text(rack)),
-    div(class = "ksl-rack", rows)
+    div(class = "cops-rack-meta", cops_rack_summary_text(rack)),
+    div(class = "cops-rack", rows)
   )
 }
 
@@ -306,7 +306,7 @@ ksl_render_rack <- function(rack, nodes, mode = "slurm") {
 #'
 #' Coverage matters: "12.8 kW" from 3 of 13 servers is not the rack total, and
 #' presenting it as such would mislead capacity decisions (rules 12, 45).
-ksl_rack_summary_text <- function(rack) {
+cops_rack_summary_text <- function(rack) {
   parts <- c(sprintf("%s servers", if (is.null(rack$server_count)) "?" else rack$server_count))
   if (!is.null(rack$power_w) && is.numeric(rack$power_w)) {
     txt <- sprintf("%.2f kW", rack$power_w / 1000)
@@ -324,20 +324,20 @@ ksl_rack_summary_text <- function(rack) {
   paste(parts, collapse = "  \u00b7  ")
 }
 
-ksl_render_slot <- function(slot, nodes, mode, rack_name = "") {
+cops_render_slot <- function(slot, nodes, mode, rack_name = "") {
   ru     <- slot$ru
   height <- if (is.null(slot$height)) 1 else slot$height
-  style  <- sprintf("height:%dpx;", height * KSL_UNIT_PX)
+  style  <- sprintf("height:%dpx;", height * COPS_UNIT_PX)
   bottom <- ru - height + 1
   ru_numbers <- ru:bottom
   ru_labels <- lapply(ru_numbers, function(u) span(sprintf("U%02d", u)))
 
   # --- empty unit ---
   if (identical(slot$kind, "empty")) {
-    payload <- sprintf("%s|%d|%d", ksl_js_string(rack_name), ru, height)
-    return(div(class = "ksl-ru",
-      div(class = "ksl-ru-label", ru_labels),
-      div(class = "ksl-slot ksl-slot-empty",
+    payload <- sprintf("%s|%d|%d", cops_js_string(rack_name), ru, height)
+    return(div(class = "cops-ru",
+      div(class = "cops-ru-label", ru_labels),
+      div(class = "cops-slot cops-slot-empty",
           style = style,
           title = "Click to commission this unit",
           onclick = sprintf("Shiny.setInputValue('rack_commission','%s',{priority:'event'}); return false;", payload),
@@ -347,29 +347,29 @@ ksl_render_slot <- function(slot, nodes, mode, rack_name = "") {
 
   # --- infrastructure: visually distinct but still clickable for editing ---
   if (!isTRUE(slot$is_server)) {
-    kindclass <- paste0("ksl-slot-", slot$kind)
+    kindclass <- paste0("cops-slot-", slot$kind)
     device_name <- if (!is.null(slot$device) && is.character(slot$device) && length(slot$device) == 1) slot$device else ""
-    cluster_disp <- if (ksl_cluster_exists(slot$cluster)) ksl_cluster_display(slot$cluster) else ""
-    cc_infra <- ksl_cluster_color(slot$cluster)
+    cluster_disp <- if (cops_cluster_exists(slot$cluster)) cops_cluster_display(slot$cluster) else ""
+    cc_infra <- cops_cluster_color(slot$cluster)
     cluster_tag <- if (nzchar(cluster_disp) && !is.null(slot$cluster) &&
                        nzchar(slot$cluster) && slot$cluster != "unassigned") {
-      bg <- ksl_darken_colour(cc_infra)
-      span(class = "ksl-slot-badge",
+      bg <- cops_darken_colour(cc_infra)
+      span(class = "cops-slot-badge",
            style = sprintf("color:#fff;background:%s;border:1px solid %s;", bg, bg),
            cluster_disp)
     } else NULL
-    type_colour <- ksl_type_color(slot$kind)
+    type_colour <- cops_type_color(slot$kind)
     # Infrastructure type is shown by a coloured left border and a coloured
     # node-name pill; the type label itself is removed to avoid duplication.
     infra_style <- sprintf("%s border-left: 4px solid %s;", style, type_colour)
     name_style <- sprintf("color:#fff;background:%s;padding:1px 5px;border-radius:2px;text-shadow:none;min-width:0;width:fit-content;max-width:100%%;flex:0 1 auto;", type_colour)
-    return(div(class = "ksl-ru",
-      div(class = "ksl-ru-label", ru_labels),
-      div(class = paste("ksl-slot ksl-slot-infra", kindclass), style = infra_style,
+    return(div(class = "cops-ru",
+      div(class = "cops-ru-label", ru_labels),
+      div(class = paste("cops-slot cops-slot-infra", kindclass), style = infra_style,
         onclick = if (nzchar(device_name))
           sprintf("Shiny.setInputValue('node_click', '%s', {priority:'event'});",
-                  ksl_js_string(device_name)) else NULL,
-        div(class = "ksl-slot-name", style = name_style, slot$device),
+                  cops_js_string(device_name)) else NULL,
+        div(class = "cops-slot-name", style = name_style, slot$device),
         cluster_tag
       )
     ))
@@ -379,7 +379,7 @@ ksl_render_slot <- function(slot, nodes, mode, rack_name = "") {
   device_name <- if (!is.null(slot$device) && is.character(slot$device) && length(slot$device) == 1) slot$device else ""
   # Rack CSVs use legacy names (node01) while snapshot keys are Slurm names
   # (nodet01); resolve so slots render live data instead of looking empty.
-  resolved_name <- ksl_resolve_node(device_name, nodes)
+  resolved_name <- cops_resolve_node(device_name, nodes)
   node <- if (!is.null(resolved_name)) nodes[[resolved_name]] else NULL
   mode_value <- if (identical(mode, "bare_metal") && !is.null(node)) {
     list(value = NULL, status = "ok",
@@ -388,57 +388,57 @@ ksl_render_slot <- function(slot, nodes, mode, rack_name = "") {
   } else if (!is.null(node) && is.list(node$modes) && (mode %in% names(node$modes))) {
     node$modes[[mode]]
   } else NULL
-  look <- ksl_slot_appearance(mode_value, mode, node)
+  look <- cops_slot_appearance(mode_value, mode, node)
 
-  classes <- c("ksl-slot", "ksl-slot-server")
-  if (identical(slot$kind, "headnode")) classes <- c(classes, "ksl-slot-headnode")
-  if (isTRUE(look$unavailable)) classes <- c(classes, "ksl-slot-nodata")
-  if (is.null(node))            classes <- c(classes, "ksl-slot-unknown")
+  classes <- c("cops-slot", "cops-slot-server")
+  if (identical(slot$kind, "headnode")) classes <- c(classes, "cops-slot-headnode")
+  if (isTRUE(look$unavailable)) classes <- c(classes, "cops-slot-nodata")
+  if (is.null(node))            classes <- c(classes, "cops-slot-unknown")
 
-  subtitle <- ksl_slot_subtitle(node, mode)
+  subtitle <- cops_slot_subtitle(node, mode)
   # Cluster badge: small colored label, NOT a slot background or border
-  cluster_disp <- if (ksl_cluster_exists(slot$cluster)) ksl_cluster_display(slot$cluster) else ""
-  cc <- ksl_cluster_color(slot$cluster)
+  cluster_disp <- if (cops_cluster_exists(slot$cluster)) cops_cluster_display(slot$cluster) else ""
+  cc <- cops_cluster_color(slot$cluster)
   cluster_badge <- if (nzchar(cluster_disp) && !is.null(slot$cluster) &&
                        nzchar(slot$cluster) && slot$cluster != "unassigned") {
-    bg <- ksl_darken_colour(cc)
-    span(class = "ksl-slot-badge",
+    bg <- cops_darken_colour(cc)
+    span(class = "cops-slot-badge",
          style = sprintf("color:#fff;background:%s;border:1px solid %s;", bg, bg),
          cluster_disp)
   } else NULL
   node_type <- if (!is.null(node) && !is.null(node$type)) node$type else slot$node_class
-  type_colour <- ksl_type_color(node_type)
+  type_colour <- cops_type_color(node_type)
   # Hardware type is shown as a 4px left border (brand rule).  The node name
   # itself is white text inside a coloured pill so it is readable and the type
   # is instantly recognisable, like the Slurm state badge.
   slot_style <- sprintf("%s border-left-color:%s !important;", style, type_colour)
   name_style <- sprintf("color:#fff;background:%s;padding:1px 5px;border-radius:2px;text-shadow:none;min-width:0;width:fit-content;max-width:100%%;flex:0 1 auto;", type_colour)
 
-  div(class = "ksl-ru",
-    div(class = "ksl-ru-label", ru_labels),
+  div(class = "cops-ru",
+    div(class = "cops-ru-label", ru_labels),
     div(
       class = paste(classes, collapse = " "),
       style = slot_style,
-      title = ksl_slot_tooltip(device_name, node, mode_value),
+      title = cops_slot_tooltip(device_name, node, mode_value),
       onclick = sprintf("Shiny.setInputValue('node_click', '%s', {priority:'event'});",
-                        ksl_js_string(device_name)),
-      div(class = "ksl-slot-name", style = name_style, device_name),
-      div(class = "ksl-slot-value",
-          span(class = "ksl-slot-badge ksl-slot-state",
+                        cops_js_string(device_name)),
+      div(class = "cops-slot-name", style = name_style, device_name),
+      div(class = "cops-slot-value",
+          span(class = "cops-slot-badge cops-slot-state",
                style = sprintf("color:#fff;background:%s;border:1px solid %s;max-width:100%%;overflow:hidden;text-overflow:ellipsis;", look$colour, look$colour),
                look$text)),
-      if (nzchar(subtitle)) div(class = "ksl-slot-sub", subtitle) else NULL,
+      if (nzchar(subtitle)) div(class = "cops-slot-sub", subtitle) else NULL,
       cluster_badge
     )
   )
 }
 
 #' Secondary line: context that helps without cluttering (job count, GPU count).
-ksl_slot_subtitle <- function(node, mode) {
+cops_slot_subtitle <- function(node, mode) {
   if (is.null(node)) return("")
   if (identical(mode, "power_state")) {
-    power <- tolower(ksl_or_dash(node$bmc$power_state, "unknown"))
-    ssh_status <- ksl_or_dash(node$ssh$status, "not_attempted_power_unknown")
+    power <- tolower(cops_or_dash(node$bmc$power_state, "unknown"))
+    ssh_status <- cops_or_dash(node$ssh$status, "not_attempted_power_unknown")
     if (identical(power, "on") && !identical(ssh_status, "reachable")) {
       return(paste("SSH", toupper(gsub("^ssh_|_", " ", ssh_status))))
     }
@@ -467,13 +467,13 @@ ksl_slot_subtitle <- function(node, mode) {
 }
 
 #' Hover tooltip: value provenance and timestamp (rule 44).
-ksl_slot_tooltip <- function(device, node, mode_value) {
+cops_slot_tooltip <- function(device, node, mode_value) {
   if (is.null(node)) return(sprintf("%s — no telemetry", device))
   bits <- c(device)
   if (!is.null(node$type)) bits <- c(bits, sprintf("type: %s", node$type))
   if (!is.null(node$slurm$state)) {
     st <- node$slurm$state
-    base <- ksl_or_dash(node$slurm$state_base, st)
+    base <- cops_or_dash(node$slurm$state_base, st)
     bits <- c(bits, sprintf("Slurm: %s (base: %s)", st, base))
     if (!is.null(node$slurm$state_flags) && length(node$slurm$state_flags) > 0) {
       bits <- c(bits, sprintf("flags: %s", paste(node$slurm$state_flags, collapse = ", ")))
@@ -501,20 +501,20 @@ ksl_slot_tooltip <- function(device, node, mode_value) {
 
 #' Legend for the active mode. Explicitly names the metric being shown so
 #' inlet temperature is never confused with GPU temperature (rule 11).
-ksl_render_legend <- function(mode) {
+cops_render_legend <- function(mode) {
   if (mode %in% c("slurm", "health", "power_state")) {
     pal <- switch(mode,
-      slurm       = KSL_SLURM_COLOURS,
-      health      = KSL_HEALTH_COLOURS,
+      slurm       = COPS_SLURM_COLOURS,
+      health      = COPS_HEALTH_COLOURS,
       power_state = c(ON = "#2E7D4F", OFF = "#1a1d24", UNKNOWN = "#4A5160"),
-      KSL_SLURM_COLOURS)
+      COPS_SLURM_COLOURS)
     items <- lapply(names(pal), function(state) {
-      div(class = "ksl-legend-item",
-        span(class = "ksl-legend-swatch",
+      div(class = "cops-legend-item",
+        span(class = "cops-legend-swatch",
              style = sprintf("background:%s;", pal[[state]])),
         span(state))
     })
-    return(div(class = "ksl-legend", items))
+    return(div(class = "cops-legend", items))
   }
 
   unit_text <- switch(mode,
@@ -523,22 +523,22 @@ ksl_render_legend <- function(mode) {
     cpu         = "CPU utilization from /proc/stat via xdsh. Powered-off nodes show OFF.",
     gpu         = "Mean GPU utilization from nvidia-smi. CPU nodes show CPU NODE. Off nodes show OFF.",
     "")
-  maxv <- KSL_SCALE_MAX[[mode]]
+  maxv <- COPS_SCALE_MAX[[mode]]
   if (is.null(maxv) || length(maxv) != 1 || !is.numeric(maxv)) return(NULL)
   minv <- if (identical(mode, "temperature")) 18 else 0
   ticks <- seq(minv, maxv, length.out = 5)
   swatches <- lapply(ticks, function(v) {
     frac <- (v - minv) / (maxv - minv)
-    div(class = "ksl-legend-item",
-      span(class = "ksl-legend-swatch",
-           style = sprintf("background:%s;", ksl_metric_color(mode, frac))),
+    div(class = "cops-legend-item",
+      span(class = "cops-legend-swatch",
+           style = sprintf("background:%s;", cops_metric_color(mode, frac))),
       span(sprintf("%g", round(v))))
   })
-  div(class = "ksl-legend",
-    div(class = "ksl-legend-scale", swatches),
-    div(class = "ksl-legend-note", unit_text),
-    div(class = "ksl-legend-item",
-      span(class = "ksl-legend-swatch ksl-legend-nodata"),
+  div(class = "cops-legend",
+    div(class = "cops-legend-scale", swatches),
+    div(class = "cops-legend-note", unit_text),
+    div(class = "cops-legend-item",
+      span(class = "cops-legend-swatch cops-legend-nodata"),
       span("no data / not applicable"))
   )
 }
