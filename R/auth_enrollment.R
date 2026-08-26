@@ -161,12 +161,12 @@ cops_validate_group_name <- function(group) {
 
 #' Create a user invitation. Allows the user, creates an enrollment token,
 #' and records the invitation.
-cops_invitation_create_user <- function(username, actor = "") {
+cops_invitation_create_user <- function(username, actor = "", reason = "invitation") {
   u <- cops_normalise_username(username)
   if (is.null(u)) stop("Invalid username")
   if (!cops_server_user_exists(u)) stop("Linux user does not exist")
 
-  cops_user_allow(u, actor = actor, reason = "invitation")
+  cops_user_allow(u, actor = actor, reason = reason)
 
   token <- cops_enrollment_token_create(u, purpose = "enrollment", actor = actor)
 
@@ -251,7 +251,7 @@ cops_invitation_list <- function(query = "", limit = 100L) {
     sql <- paste(sql, "WHERE type LIKE :q OR target LIKE :q OR role LIKE :q OR status LIKE :q")
     params$q <- paste0("%", q, "%")
   }
-  sql <- paste(sql, "ORDER BY created_at DESC LIMIT :lim")
+  sql <- paste(sql, "ORDER BY created_at DESC, rowid DESC LIMIT :lim")
   params$lim <- as.integer(limit)
 
   dbGetQuery(con, sql, params)
@@ -312,7 +312,7 @@ cops_invitation_redeem <- function(username, code, actor = "") {
   on.exit(cops_auth_db_close(con))
 
   row <- dbGetQuery(con,
-    "SELECT * FROM invitations WHERE code_hash = :h AND status = 'ACTIVE' ORDER BY created_at DESC LIMIT 1",
+    "SELECT * FROM invitations WHERE code_hash = :h AND status = 'ACTIVE' ORDER BY created_at DESC, rowid DESC LIMIT 1",
     list(h = code_hash))
   if (nrow(row) == 0 || !cops_constant_time_eq(code_hash, as.character(row$code_hash[1]))) {
     cops_auth_audit_log("INVITATION_REDEEM", actor = actor, target_user = u,

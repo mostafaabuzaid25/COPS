@@ -10,6 +10,7 @@ source("R/auth_sessions.R")
 source("R/auth_audit.R")
 source("R/auth_permissions.R")
 source("R/auth_access.R")
+source("R/auth_core.R")
 source("R/auth_enrollment.R")
 
 # Use a throw-away auth database so this test does not affect production data.
