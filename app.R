@@ -23,6 +23,9 @@ options(error = function() {
   cat("\n")
 })
 
+# Load site topology first so every supporting R/ file can use ksl_site().
+source("R/site.R")
+
 source("R/api_client.R")
 source("R/auth.R")
 source("R/auth_storage.R")
@@ -34,7 +37,6 @@ source("R/auth_totp_db.R")
 source("R/auth_sessions.R")
 source("R/auth_audit.R")
 source("R/utils.R")
-source("R/site.R")
 source("R/auth_access.R")
 source("R/auth_permissions.R")
 source("R/mail_discovery.R")
@@ -2996,7 +2998,7 @@ server <- function(input, output, session) {
     }
     # Default BMC user from configured credentials
     cfg <- ksl_load_clusters()
-    creds_file <- if (!is.null(cfg$ipmi) && !is.null(cfg$ipmi$creds_file)) cfg$ipmi$creds_file else "/etc/ksl-hpc/bmc_creds.json"
+    creds_file <- if (!is.null(cfg$ipmi) && !is.null(cfg$ipmi$creds_file)) cfg$ipmi$creds_file else KSL_BMC_CREDS
     bmc_user_default <- if (file.exists(creds_file)) {
       tryCatch({
         c <- jsonlite::fromJSON(creds_file, simplifyVector = FALSE)
@@ -3121,12 +3123,12 @@ server <- function(input, output, session) {
           # --- Step 1: Out-of-Band IPMI ---
           ksl_section("Step 1: Out-of-Band IPMI",
             div(class = "ksl-muted",
-                "ipmitool runs locally on hpcmgmt1 (direct BMC subnet access)"),
+                paste0("ipmitool runs locally on ", ksl_site()$mgmt, " (direct BMC subnet access)")),
             br(),
             ksl_kv("IPMI execution",
               tagList(strong("local (this host)"),
                 div(class = "ksl-muted",
-                  "hpcmgmt1 has direct bare-metal ipmitool access to BMC subnets. ",
+                  paste0(ksl_site()$mgmt, " has direct bare-metal ipmitool access to BMC subnets. "),
                   "ipmitool runs directly on this host; no jumphost or SSH-to-self."))),
             ksl_kv("Interface", cfg$ipmi$interface),
             ksl_kv("Credentials file", cfg$ipmi$creds_file),
@@ -3653,7 +3655,7 @@ server <- function(input, output, session) {
                   "COPS Cluster Operations", sep = "\n")
     ksl_notify_queue(to, "test_email", subject, body, con = con)
     ksl_notify_process_outbox(con = con)
-    showNotification("Test email queued for mxa1026@case.edu", type = "message", duration = 3)
+    showNotification(paste0("Test email queued for ", ksl_site()$admin_email), type = "message", duration = 3)
     ksl_audit_log("notification_test", result = "queued", actor = session_role(),
                   session_id = session_id, target = to)
   }, ignoreInit = TRUE)
@@ -3819,7 +3821,7 @@ server <- function(input, output, session) {
         conditionalPanel(
           condition = "input.cfg_cluster_kind == 'slurm'",
           textInput("cfg_cluster_head", "Head node hostname",
-                    placeholder = "e.g. hpcmaster1", width = "240px")
+                    placeholder = paste0("e.g. ", ksl_site()$slurm_head_example), width = "240px")
         ),
         textInput("cfg_cluster_ssh_user", "SSH username",
                   placeholder = "e.g. root (set up passwordless SSH manually)", width = "240px"),
@@ -3847,7 +3849,7 @@ server <- function(input, output, session) {
         conditionalPanel(
           condition = "input.cfg_cluster_kind != 'slurm'",
           div(class = "ksl-muted",
-              "Nodes in this hardware group must be reachable from hpcmgmt1 via SSH using the naming convention above. ")
+              paste0("Nodes in this hardware group must be reachable from ", ksl_site()$mgmt, " via SSH using the naming convention above. "))
         )
       ),
       footer = tagList(
@@ -4099,7 +4101,7 @@ server <- function(input, output, session) {
     removeModal()
     config_reload(config_reload() + 1)
     # Clean up cached Slurm data for this cluster so it disappears immediately
-    collection_dir <- "/var/cache/ksl-hpc-ops/collection"
+    collection_dir <- file.path(ksl_site()$cache_dir, "collection")
     tryCatch({
       # Remove cluster file (try exact name, then case-insensitive search)
       cl_file <- file.path(collection_dir, "cluster", paste0(cl_name, ".json"))
@@ -4325,7 +4327,7 @@ server <- function(input, output, session) {
     }
     if (nzchar(bmc_test_ip)) {
       creds_file <- cfg$ipmi$creds_file
-      if (!nzchar(creds_file)) creds_file <- "/etc/ksl-hpc/bmc_creds.json"
+      if (!nzchar(creds_file)) creds_file <- KSL_BMC_CREDS
       ipmi_res <- exec_local_bash(ksl_ipmi_cmd(bmc_test_ip, creds_file,
                                                "chassis power status"))
       power_state <- ksl_ipmi_power_state(ipmi_res$stdout, ipmi_res$stderr)
@@ -4461,7 +4463,7 @@ server <- function(input, output, session) {
       }
     }
     cfg <- ksl_load_clusters()
-    creds_file <- if (!is.null(cfg$ipmi) && !is.null(cfg$ipmi$creds_file)) cfg$ipmi$creds_file else "/etc/ksl-hpc/bmc_creds.json"
+    creds_file <- if (!is.null(cfg$ipmi) && !is.null(cfg$ipmi$creds_file)) cfg$ipmi$creds_file else KSL_BMC_CREDS
     bmc_user <- if (file.exists(creds_file)) {
       tryCatch({
         c <- jsonlite::fromJSON(creds_file, simplifyVector = FALSE)
@@ -5396,7 +5398,7 @@ server <- function(input, output, session) {
                      type = "message", duration = 5)
 
     creds_file <- KSL_CLUSTERS_CFG$ipmi$creds_file
-    if (!nzchar(creds_file)) creds_file <- "/etc/ksl-hpc/bmc_creds.json"
+    if (!nzchar(creds_file)) creds_file <- KSL_BMC_CREDS
 
     # Build a list of node:ip pairs for the local script
     node_ip_pairs <- sapply(names(test_nodes), function(nm) {
@@ -5638,7 +5640,7 @@ server <- function(input, output, session) {
     cfg <- ksl_load_clusters()
     ipmi <- cfg$ipmi
     creds_file <- if (is.null(ipmi$creds_file) || !nzchar(ipmi$creds_file))
-      "/etc/ksl-hpc/bmc_creds.json" else ipmi$creds_file
+      KSL_BMC_CREDS else ipmi$creds_file
     saved <- tryCatch(jsonlite::fromJSON(creds_file, simplifyVector = FALSE),
                       error = function(e) list())
     profiles <- saved$profiles
@@ -5659,7 +5661,7 @@ server <- function(input, output, session) {
       easyClose = TRUE,
       tagList(
         div(class = "ksl-muted",
-            "IPMI runs locally on hpcmgmt1 via ipmitool. No jumphost or SSH-to-self."),
+            paste0("IPMI runs locally on ", ksl_site()$mgmt, " via ipmitool. No jumphost or SSH-to-self.")),
         textInput("cfg_ipmi_interface", "Interface",
                   value = ipmi$interface, width = "120px"),
         div(class = "ksl-section-title", "BMC credential profiles (tried in order)"),
@@ -5705,7 +5707,7 @@ server <- function(input, output, session) {
     cfg$ipmi$max_workers <- as.integer(input$cfg_ipmi_workers)
     cfg$ipmi$collection_cycle_min <- as.integer(input$cfg_ipmi_cycle_min)
     creds_file <- cfg$ipmi$creds_file
-    if (!nzchar(creds_file)) creds_file <- "/etc/ksl-hpc/bmc_creds.json"
+    if (!nzchar(creds_file)) creds_file <- KSL_BMC_CREDS
     saved <- tryCatch(jsonlite::fromJSON(creds_file, simplifyVector = FALSE),
                       error = function(e) list())
     old_profiles <- saved$profiles
@@ -5777,7 +5779,7 @@ server <- function(input, output, session) {
                     actor = "user", session_id = session_id)
     }
     ksl_save_clusters(cfg)
-    cycle_file <- "/etc/ksl-hpc-ops/collection/cycle_min"
+    cycle_file <- ksl_site()$ipmi_cycle_file
     cycle_dir <- dirname(cycle_file)
     if (!dir.exists(cycle_dir)) dir.create(cycle_dir, recursive = TRUE, mode = "0700")
     cycle_min <- as.integer(input$cfg_ipmi_cycle_min)

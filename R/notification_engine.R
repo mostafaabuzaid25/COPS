@@ -41,12 +41,12 @@ ksl_notify_process_snapshot <- function(current, previous = NULL) {
 }
 
 ksl_notify_load_previous_snapshot <- function() {
-  path <- file.path("/var/cache/ksl-hpc-ops", "notify-prev-snapshot.rds")
+  path <- ksl_site()$notify_snapshot
   if (file.exists(path)) tryCatch(readRDS(path), error = function(e) NULL) else NULL
 }
 
 ksl_notify_save_current_snapshot <- function(current) {
-  path <- file.path("/var/cache/ksl-hpc-ops", "notify-prev-snapshot.rds")
+  path <- ksl_site()$notify_snapshot
   if (!dir.exists(dirname(path))) dir.create(dirname(path), recursive = TRUE, mode = "0700")
   saveRDS(current, path)
 }

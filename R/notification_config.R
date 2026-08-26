@@ -1,12 +1,17 @@
 # R/notification_config.R — central notification configuration
 # One shared source of truth for rules, groups, thresholds and scheduling.
 
+site <- if (exists("ksl_site")) ksl_site() else list()
+admin_email <- if (!is.null(site$admin_email) && nzchar(as.character(site$admin_email[1]))) as.character(site$admin_email[1]) else "mxa1026@case.edu"
+from_name <- if (!is.null(site$from_name) && nzchar(as.character(site$from_name[1]))) as.character(site$from_name[1]) else "COPS Cluster Operations"
+from_address <- if (!is.null(site$from_address) && nzchar(as.character(site$from_address[1]))) as.character(site$from_address[1]) else "cops@case.edu"
+
 KSL_NOTIFICATION_DEFAULTS <- list(
   enabled = TRUE,
-  test_recipient = "mxa1026@case.edu",
+  test_recipient = admin_email,
   branding = list(
-    from_name = "COPS Cluster Operations",
-    from_address = "cops@case.edu"
+    from_name = from_name,
+    from_address = from_address
   ),
   mail = list(
     discovery_enabled = TRUE,
@@ -47,12 +52,12 @@ KSL_NOTIFICATION_DEFAULTS <- list(
     repeat_interval = list(minutes = 60)
   ),
   groups = list(
-    administrators = list(enabled = TRUE, recipients = list("mxa1026@case.edu")),
+    administrators = list(enabled = TRUE, recipients = as.list(admin_email)),
     operators      = list(enabled = FALSE, recipients = list()),
     hardware       = list(enabled = FALSE, recipients = list()),
     slurm          = list(enabled = FALSE, recipients = list()),
-    security       = list(enabled = TRUE,  recipients = list("mxa1026@case.edu")),
-    weekly_reports = list(enabled = TRUE,  recipients = list("mxa1026@case.edu"))
+    security       = list(enabled = TRUE,  recipients = as.list(admin_email)),
+    weekly_reports = list(enabled = TRUE,  recipients = as.list(admin_email))
   ),
   delivery = list(
     max_retries = 3,

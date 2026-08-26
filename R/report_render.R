@@ -10,7 +10,7 @@ library(jsonlite)
 #' @return The output file path on success, or NULL on failure (invisibly).
 ksl_report_render <- function(data, output_file = NULL, version = "1.0.0") {
   if (is.null(output_file)) {
-    output_file <- file.path("/var/cache/ksl-hpc-ops/reports",
+    output_file <- file.path(ksl_site()$reports_dir,
                              paste0("COPS_Data_Center_Report_",
                                     format(Sys.time(), "%Y-%m-%d_%H%M%S"),
                                     ".html"))

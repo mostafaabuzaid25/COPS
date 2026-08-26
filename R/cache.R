@@ -15,9 +15,10 @@
 # The cache stores the raw backend payload (before local rack merge) so the
 # merge can re-run against the latest rack CSV.
 
-KSL_CACHE_DIR <- "/var/cache/ksl-hpc-ops"
+site <- if (exists("ksl_site")) ksl_site() else list()
+KSL_CACHE_DIR <- if (!is.null(site$cache_dir) && nzchar(as.character(site$cache_dir[1]))) as.character(site$cache_dir[1]) else "/var/cache/ksl-hpc-ops"
 KSL_CACHE_FILE <- file.path(KSL_CACHE_DIR, "snapshot.json")
-KSL_COLLECTION_FILE <- "/etc/ksl-hpc-ops/collection/merged/all.json"
+KSL_COLLECTION_FILE <- if (!is.null(site$collection_merged_file) && nzchar(as.character(site$collection_merged_file[1]))) as.character(site$collection_merged_file[1]) else "/etc/ksl-hpc-ops/collection/merged/all.json"
 
 # In-memory cache keyed on mtime to avoid re-parsing the same JSON.
 # Caches the PARSED object, not just the text, so repeated reads within the
@@ -114,14 +115,14 @@ ksl_cache_refresh_now <- function(mode = "fast") {
   if (!file.exists(script)) return()
   if (mode == "full") {
     system2(script, "once",
-            stdout = "/var/cache/ksl-hpc-ops/refresh.log",
-            stderr = "/var/cache/ksl-hpc-ops/refresh.log",
+            stdout = ksl_site()$refresh_log,
+            stderr = ksl_site()$refresh_log,
             wait = FALSE)
   } else {
     # Fast: Slurm only.  Do not wait for the slow IPMI/SSH sweep.
     system2(script, c("--slurm", "--force"),
-            stdout = "/var/cache/ksl-hpc-ops/refresh.log",
-            stderr = "/var/cache/ksl-hpc-ops/refresh.log",
+            stdout = ksl_site()$refresh_log,
+            stderr = ksl_site()$refresh_log,
             wait = FALSE)
   }
 }

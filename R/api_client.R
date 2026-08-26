@@ -21,6 +21,12 @@
 #   * StrictHostKeyChecking is never disabled (rule 47).  Compute-node SSH
 #     uses accept-new (auto-enrol first key, reject changed keys).
 
+site <- if (exists("ksl_site")) ksl_site() else list()
+cluster_file <- if (!is.null(site$clusters_config) && nzchar(as.character(site$clusters_config[1]))) {
+  as.character(site$clusters_config[1])
+} else {
+  Sys.getenv("KSL_CLUSTERS_CONFIG", "/etc/ksl-hpc/clusters/clusters.json")
+}
 KSL_CONFIG <- list(
   collector    = Sys.getenv("KSL_COLLECTOR", "/opt/ksl-hpc-api/bin/ksl-collect"),
   racks_file   = Sys.getenv("KSL_RACKS", "/opt/ksl-hpc-ops/config/racks.csv"),
@@ -28,19 +34,19 @@ KSL_CONFIG <- list(
   # Phase 6 switch: set KSL_API_BASE to move to the FastAPI transport.
   api_base     = Sys.getenv("KSL_API_BASE", "http://127.0.0.1:8000"),
   # Global cluster config (editable from the Config page)
-  clusters_file = Sys.getenv("KSL_CLUSTERS_CONFIG",
-                             "/etc/ksl-hpc/clusters/clusters.json")
+  clusters_file = cluster_file
 )
 
 # Load cluster configuration from JSON. Falls back to hardcoded defaults
 # if the file is missing or unreadable.
 ksl_load_clusters <- function() {
   path <- KSL_CONFIG$clusters_file
+  site <- if (exists("ksl_site")) ksl_site() else list()
   defaults <- list(
     clusters = list(),
     ipmi = list(
       execution = "local",
-      creds_file = "/etc/ksl-hpc/bmc_creds.json",
+      creds_file = if (!is.null(site$bmc_creds_file) && nzchar(as.character(site$bmc_creds_file[1]))) as.character(site$bmc_creds_file[1]) else "/etc/ksl-hpc/bmc_creds.json",
       interface = "lanplus",
       timeout_s = 10,
       max_workers = 24,
@@ -662,7 +668,7 @@ ksl_ipmi_power <- function(node, cmd) {
   # local user can read it with `ps`.
   bmc_key <- ksl_legacy_name(node)
   creds_file <- KSL_CLUSTERS_CFG$ipmi$creds_file
-  if (!nzchar(creds_file)) creds_file <- "/etc/ksl-hpc/bmc_creds.json"
+  if (!nzchar(creds_file)) creds_file <- if (exists("ksl_site")) ksl_site()$bmc_creds_file else "/etc/ksl-hpc/bmc_creds.json"
   bmc_map <- if (!is.null(KSL_CLUSTERS_CFG$bmc_map_file))
     KSL_CLUSTERS_CFG$bmc_map_file else "/opt/ksl-hpc-ops/config/bmc_map.txt"
 
@@ -909,7 +915,7 @@ ksl_sol_session_name <- function(node) {
 ksl_sol_remote_command <- function(node, op = "activate") {
   cfg <- ksl_load_clusters()
   bmc_key <- ksl_legacy_name(node)
-  creds_file <- if (!is.null(cfg$ipmi$creds_file)) cfg$ipmi$creds_file else "/etc/ksl-hpc/bmc_creds.json"
+  creds_file <- if (!is.null(cfg$ipmi$creds_file)) cfg$ipmi$creds_file else if (exists("ksl_site")) ksl_site()$bmc_creds_file else "/etc/ksl-hpc/bmc_creds.json"
   bmc_map <- if (!is.null(cfg$bmc_map_file)) cfg$bmc_map_file else "/opt/ksl-hpc-ops/config/bmc_map.txt"
 
   # The bash script. Python reads the root-only credential file locally on

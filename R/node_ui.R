@@ -1503,7 +1503,7 @@ ksl_tab_hardware_group <- function(node) {
         sprintf("%s[number]%s", cl$naming$before %||% "", cl$naming$after %||% "")),
       div(class = "ksl-color-swatch",
           style = sprintf("display:inline-block; width:40px; height:24px; background:%s; border:1px solid #555; border-radius:3px;", color)),
-      p(class = "ksl-muted", "This group is polled directly via SSH from hpcmgmt1.")
+      p(class = "ksl-muted", paste0("This group is polled directly via SSH from ", ksl_site()$mgmt, "."))
     )
   )
 }

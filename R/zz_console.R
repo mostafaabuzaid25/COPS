@@ -1,6 +1,3 @@
-KSL_CONSOLE_TOKEN_FILE <- "/etc/ksl-hpc-ops/console-tokens"
-KSL_CONSOLE_TTL <- 3600
-
 #' Start a COPS console session for a node.
 #'
 #' Supported types:
@@ -31,7 +28,7 @@ ksl_console_start <- function(node, type = "kvm") {
     sample.int(1e6, 1)
   )
 
-  dir.create(dirname(KSL_CONSOLE_TOKEN_FILE), showWarnings = FALSE, recursive = TRUE)
+  dir.create(dirname(ksl_site()$console_token_file), showWarnings = FALSE, recursive = TRUE)
 
   res <- switch(
     type,
@@ -42,7 +39,7 @@ ksl_console_start <- function(node, type = "kvm") {
   )
 
   cat(res$token, "\n", sep = "",
-      file = KSL_CONSOLE_TOKEN_FILE, append = TRUE)
+      file = ksl_site()$console_token_file, append = TRUE)
 
   site <- ksl_site()
   host <- site$fnd
@@ -65,7 +62,7 @@ ksl_console_start <- function(node, type = "kvm") {
     node = node,
     console_type = type,
     target = res$target,
-    expires_at = as.character(Sys.time() + KSL_CONSOLE_TTL)
+    expires_at = as.character(Sys.time() + ksl_site()$console_ttl)
   )
 }
 
@@ -122,7 +119,7 @@ ksl_console_start_x_session <- function(session_id, term, term_args) {
   res <- ksl_console_find_resources()
   display <- res$display
   port <- res$port
-  log_dir <- "/var/log/ksl-hpc-ops"
+  log_dir <- ksl_site()$console_log_dir
   dir.create(log_dir, showWarnings = FALSE, recursive = TRUE)
 
   dpy <- paste0(":", display)
@@ -175,7 +172,7 @@ ksl_console_start_x_session_idrac <- function(session_id, bmc_ip) {
   res <- ksl_console_find_resources()
   display <- res$display
   port <- res$port
-  log_dir <- "/var/log/ksl-hpc-ops"
+  log_dir <- ksl_site()$console_log_dir
   dir.create(log_dir, showWarnings = FALSE, recursive = TRUE)
 
   dpy <- paste0(":", display)
@@ -253,11 +250,11 @@ ksl_console_find_resources <- function() {
 
 #' Remove all token file entries for a node.
 ksl_console_remove_by_node <- function(node) {
-  if (!file.exists(KSL_CONSOLE_TOKEN_FILE)) return(invisible(NULL))
-  lines <- readLines(KSL_CONSOLE_TOKEN_FILE)
+  if (!file.exists(ksl_site()$console_token_file)) return(invisible(NULL))
+  lines <- readLines(ksl_site()$console_token_file)
   keep <- !grepl(node, lines, fixed = TRUE)
   removed <- lines[!keep]
-  writeLines(lines[keep], KSL_CONSOLE_TOKEN_FILE)
+  writeLines(lines[keep], ksl_site()$console_token_file)
   for (ln in removed) {
     ksl_console_kill_processes(ln)
   }
@@ -268,16 +265,16 @@ ksl_console_remove_by_node <- function(node) {
 #' This lets different console types for the same node (KVM, SOL, SSH, iDRAC)
 #' remain open while only a same-type re-click replaces an existing session.
 ksl_console_remove_by_node_and_type <- function(node, type) {
-  if (!file.exists(KSL_CONSOLE_TOKEN_FILE)) return(invisible(NULL))
+  if (!file.exists(ksl_site()$console_token_file)) return(invisible(NULL))
   if (!is.character(node) || length(node) == 0 || !nzchar(node)) return(invisible(NULL))
   if (!is.character(type) || length(type) == 0 || !nzchar(type)) return(invisible(NULL))
   node_key <- gsub("[^A-Za-z0-9]", "-", node)
   pattern <- paste0("^", type, "_", node_key, "_")
-  lines <- readLines(KSL_CONSOLE_TOKEN_FILE)
+  lines <- readLines(ksl_site()$console_token_file)
   removed <- grepl(pattern, lines, perl = TRUE)
   if (!any(removed)) return(invisible(NULL))
   to_kill <- lines[removed]
-  writeLines(lines[!removed], KSL_CONSOLE_TOKEN_FILE)
+  writeLines(lines[!removed], ksl_site()$console_token_file)
   for (ln in to_kill) {
     ksl_console_kill_processes(ln)
   }
@@ -286,11 +283,11 @@ ksl_console_remove_by_node_and_type <- function(node, type) {
 
 #' Stop a console session by session_id.
 ksl_console_stop <- function(session_id) {
-  if (!file.exists(KSL_CONSOLE_TOKEN_FILE)) return(invisible(NULL))
-  lines <- readLines(KSL_CONSOLE_TOKEN_FILE)
+  if (!file.exists(ksl_site()$console_token_file)) return(invisible(NULL))
+  lines <- readLines(ksl_site()$console_token_file)
   keep <- !grepl(paste0("^", gsub("([.^$|+?()\\[\\]{*\\}])", "\\\\\\1", session_id), ":"), lines)
   removed <- lines[!keep]
-  writeLines(lines[keep], KSL_CONSOLE_TOKEN_FILE)
+  writeLines(lines[keep], ksl_site()$console_token_file)
   # Clean up the x11vnc/Xvfb/xterm for removed x/sol/ssh sessions.
   for (ln in removed) {
     ksl_console_kill_processes(ln)
@@ -300,8 +297,8 @@ ksl_console_stop <- function(session_id) {
 
 #' Remove expired console tokens and clean up their processes.
 ksl_console_cleanup <- function() {
-  if (!file.exists(KSL_CONSOLE_TOKEN_FILE)) return(invisible(NULL))
-  lines <- readLines(KSL_CONSOLE_TOKEN_FILE)
+  if (!file.exists(ksl_site()$console_token_file)) return(invisible(NULL))
+  lines <- readLines(ksl_site()$console_token_file)
   if (length(lines) == 0) return(invisible(NULL))
   # Each token line looks like: type_node_178424_123456: 192.168.x.y:5901
   ts <- sapply(strsplit(sapply(strsplit(lines, ":"), "[", 1), "_"), function(x) {
@@ -309,10 +306,10 @@ ksl_console_cleanup <- function() {
     if (length(t) == 0) return(NA_real_)
     suppressWarnings(as.numeric(t) / 1e6)
   })
-  cutoff <- as.numeric(Sys.time()) - KSL_CONSOLE_TTL
+  cutoff <- as.numeric(Sys.time()) - ksl_site()$console_ttl
   keep <- sapply(ts, function(x) !is.na(x) && x >= cutoff)
   removed <- lines[!keep]
-  writeLines(lines[keep], KSL_CONSOLE_TOKEN_FILE)
+  writeLines(lines[keep], ksl_site()$console_token_file)
   for (ln in removed) {
     ksl_console_kill_processes(ln)
   }

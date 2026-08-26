@@ -15,7 +15,8 @@
 
 library(jsonlite)
 
-KSL_COLLECTION_DIR <- Sys.getenv("KSL_COLLECTION_DIR", "/etc/ksl-hpc-ops/collection")
+site <- if (exists("ksl_site")) ksl_site() else list()
+KSL_COLLECTION_DIR <- if (!is.null(site$collection_dir) && nzchar(as.character(site$collection_dir[1]))) as.character(site$collection_dir[1]) else Sys.getenv("KSL_COLLECTION_DIR", "/etc/ksl-hpc-ops/collection")
 KSL_STATE_DIR <- file.path(KSL_COLLECTION_DIR, "state")
 KSL_IPMI_DIR <- file.path(KSL_COLLECTION_DIR, "ipmi")
 KSL_SSH_DIR <- file.path(KSL_COLLECTION_DIR, "ssh")
@@ -23,7 +24,7 @@ KSL_SLURM_DIR <- file.path(KSL_COLLECTION_DIR, "slurm")
 KSL_NODES_DIR <- file.path(KSL_COLLECTION_DIR, "nodes")
 KSL_MERGED_DIR <- file.path(KSL_COLLECTION_DIR, "merged")
 KSL_RACKS_PATH <- Sys.getenv("KSL_RACKS", "/opt/ksl-hpc-ops/config/racks.csv")
-KSL_BMC_CREDS <- Sys.getenv("KSL_BMC_CREDS", "/etc/ksl-hpc/bmc_creds.json")
+KSL_BMC_CREDS <- if (!is.null(site$bmc_creds_file) && nzchar(as.character(site$bmc_creds_file[1]))) as.character(site$bmc_creds_file[1]) else Sys.getenv("KSL_BMC_CREDS", "/etc/ksl-hpc/bmc_creds.json")
 
 KSL_MAX_AGE_SECONDS <- suppressWarnings(as.numeric(Sys.getenv("KSL_COLLECTION_MAX_AGE_SECONDS", "300")))
 if (is.na(KSL_MAX_AGE_SECONDS) || KSL_MAX_AGE_SECONDS < 1) KSL_MAX_AGE_SECONDS <- 300
