@@ -339,8 +339,12 @@ cops_render_slot <- function(slot, nodes, mode, rack_name = "") {
       div(class = "cops-ru-label", ru_labels),
       div(class = "cops-slot cops-slot-empty",
           style = style,
-          title = "Click to commission this unit",
+          role = "button",
+          tabindex = "0",
+          `aria-label` = sprintf("Commission unit U%02d", ru),
+          title = "Click to commission this unit (press Enter)",
           onclick = sprintf("Shiny.setInputValue('rack_commission','%s',{priority:'event'}); return false;", payload),
+          onkeydown = "if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}",
           icon("plus"))
     ))
   }
@@ -366,9 +370,13 @@ cops_render_slot <- function(slot, nodes, mode, rack_name = "") {
     return(div(class = "cops-ru",
       div(class = "cops-ru-label", ru_labels),
       div(class = paste("cops-slot cops-slot-infra", kindclass), style = infra_style,
+        role = if (nzchar(device_name)) "button" else NULL,
+        tabindex = if (nzchar(device_name)) "0" else NULL,
+        `aria-label` = if (nzchar(device_name)) sprintf("%s %s", slot$kind, device_name) else NULL,
         onclick = if (nzchar(device_name))
           sprintf("Shiny.setInputValue('node_click', '%s', {priority:'event'});",
                   cops_js_string(device_name)) else NULL,
+        onkeydown = if (nzchar(device_name)) "if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" else NULL,
         div(class = "cops-slot-name", style = name_style, slot$device),
         cluster_tag
       )
@@ -419,9 +427,13 @@ cops_render_slot <- function(slot, nodes, mode, rack_name = "") {
     div(
       class = paste(classes, collapse = " "),
       style = slot_style,
+      role = "button",
+      tabindex = "0",
+      `aria-label` = cops_slot_tooltip(device_name, node, mode_value),
       title = cops_slot_tooltip(device_name, node, mode_value),
       onclick = sprintf("Shiny.setInputValue('node_click', '%s', {priority:'event'});",
                         cops_js_string(device_name)),
+      onkeydown = "if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}",
       div(class = "cops-slot-name", style = name_style, device_name),
       div(class = "cops-slot-value",
           span(class = "cops-slot-badge cops-slot-state",
