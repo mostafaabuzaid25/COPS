@@ -42,6 +42,13 @@
   --cops-good:         #2FB344;
   --cops-warn:         #F5A300;
   --cops-bad:          #F03E3E;
+
+  /* Map design-system progress-bar tokens to the active COPS schema so
+     node-drawer bars follow theme changes instead of hard-coded defaults. */
+  --cops-ds-good:      var(--cops-good);
+  --cops-ds-warn:      var(--cops-warn);
+  --cops-ds-bad:       var(--cops-bad);
+  --cops-ds-info:      var(--cops-accent);
 }
 
 /* --------------------------------------------------------------------------

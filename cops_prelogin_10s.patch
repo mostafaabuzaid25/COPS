@@ -151,7 +151,7 @@ diff --git a/www/styles.css b/www/styles.css
 +  inset: 0 auto 0 0;
 +  width: 0;
 +  border-radius: 7px;
-+  animation: kslLoginServerLoad 1.55s cubic-bezier(.35,.05,.25,1) infinite;
++  animation: copsLoginServerLoad 1.55s cubic-bezier(.35,.05,.25,1) infinite;
 +}
 +
 +.cops-login-server-red .cops-login-server-fill {
@@ -230,7 +230,7 @@ diff --git a/www/styles.css b/www/styles.css
 +  transform: translateY(0);
 +}
 +
-+@keyframes kslLoginServerLoad {
++@keyframes copsLoginServerLoad {
 +  0%   { width: 0; opacity: .72; }
 +  45%  { width: 100%; opacity: 1; }
 +  72%  { width: 100%; opacity: 1; }

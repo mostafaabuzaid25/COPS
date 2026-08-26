@@ -1318,8 +1318,8 @@ cops_tab_topology <- function(node, telemetry = NULL) {
                shiny::uiOutput("cops_topo_callout")),
              shiny::tags$script(shiny::HTML("
                (function() {
-                 if (window.__kslTopologyClickBound) return;
-                 window.__kslTopologyClickBound = true;
+                 if (window.__copsTopologyClickBound) return;
+                 window.__copsTopologyClickBound = true;
                  document.addEventListener('click', function(e) {
                    var el = e.target.closest && e.target.closest('.cops-topo-component');
                    if (!el) return;
