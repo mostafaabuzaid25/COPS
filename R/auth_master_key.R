@@ -50,6 +50,11 @@ ksl_load_master_key <- function(allow_test_gen = FALSE) {
 ksl_master_key <- function(allow_test_gen = FALSE) {
   env <- Sys.getenv("COPS_MASTER_KEY", "")
   if (nzchar(env)) {
+    if (file.exists(env)) {
+      # COPS_MASTER_KEY is a file path: read the hex key from it.
+      return(ksl_load_master_key(allow_test_gen = allow_test_gen))
+    }
+    # COPS_MASTER_KEY is the raw hex key (test harness fallback only).
     return(sodium::hex2bin(env))
   }
   ksl_load_master_key(allow_test_gen = allow_test_gen)
