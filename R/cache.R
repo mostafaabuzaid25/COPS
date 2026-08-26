@@ -1,12 +1,12 @@
 # =============================================================================
-# cache.R — local snapshot cache on hpcmgmt1
+# cache.R — local snapshot cache on the COPS management node
 # =============================================================================
 #
-# COPS runs on hpcmgmt1, which is the single application, collection, cache,
+# COPS runs on the COPS management node, which is the single application, collection, cache,
 # IPMI, node-management, and orchestration host.  The IPMI collector runs
 # local ipmitool to BMCs; the SSH collector fans out local pdsh/ssh to
 # compute nodes; the Slurm collector SSHes to configured head nodes
-# (markov01, hpc11, hpcmaster1).  All collectors write under
+# (configured head nodes).  All collectors write under
 # /etc/ksl-hpc-ops/collection/ and the merge engine produces
 # /etc/ksl-hpc-ops/collection/merged/all.json.  A background script
 # (bin/ksl-refresh) runs frequently: collect, merge, and write the snapshot.

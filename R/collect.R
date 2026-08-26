@@ -1,9 +1,9 @@
 # R/collect.R — three independent collectors: IPMI, SSH, Slurm
 #
-# COPS runs on hpcmgmt1, which has direct BMC subnet access and can reach
+# COPS runs on the COPS management node, which has direct BMC subnet access and can reach
 # compute nodes and Slurm head nodes.  IPMI runs via local ipmitool; node
 # telemetry runs via local pdsh/xargs fanout to compute nodes; Slurm runs
-# via SSH to configured head nodes (markov01, hpc11, hpcmaster1).
+# via SSH to configured head nodes (configured head nodes).
 #
 # Collection order and rules:
 #   1. IPMI first (power-state discovery) — local ipmitool to each BMC.
@@ -723,14 +723,14 @@ ksl_inventory_servers <- function(df) {
 
 ksl_bmc_creds <- function() {
   # The collector only needs the path.  ipmitool reads the root-only
-  # credential file locally on hpcmgmt1 and exports IPMI_PASSWORD immediately
+  # credential file locally on the COPS management node and exports IPMI_PASSWORD immediately
   # before exec'ing.  The password therefore never appears in an argv,
   # collector record, log, or R object.
   list(path = KSL_BMC_CREDS, username = "root")
 }
 
 # Print ordered profiles as id|base64(user)|base64(password). The preferred
-# per-node profile is emitted first. This Python runs locally on hpcmgmt1;
+# per-node profile is emitted first. This Python runs locally on the COPS management node;
 # passwords never enter R, argv, logs, or frontend JSON.
 ksl_bmc_profile_reader <- function(creds_file) {
   paste0(
@@ -775,7 +775,7 @@ ksl_remember_bmc_profiles <- function(power_results, creds_file) {
     "fd,t=tempfile.mkstemp(prefix='.bmc-creds.',dir=d); f=os.fdopen(fd,'w'); ",
     "json.dump(c,f,indent=2); f.write('\\n'); f.close(); os.chmod(t,0o600); os.rename(t,p)"
   )
-  # Run locally on hpcmgmt1 — the credential file lives here.
+  # Run locally on the COPS management node — the credential file lives here.
   res <- exec_local_bash(sprintf("/usr/bin/python3 -c %s %s %s",
                                   shQuote(py), shQuote(creds_file), shQuote(payload)))
   if (res$status != 0) return(invisible(FALSE))
@@ -947,7 +947,7 @@ ksl_worker_count <- function(kind = c("ipmi", "ssh"), cfg = NULL) {
 ksl_resolve_bmc_ip <- function(hostname, low_bw = NULL) {
   if (is.null(low_bw) || !nzchar(low_bw)) low_bw <- ksl_legacy_name(hostname)
   cfg <- ksl_load_clusters()
-  bmc_map <- if (!is.null(cfg$bmc_map_file)) cfg$bmc_map_file else "/opt/ksl-hpc-ops/config/bmc_map.txt"
+  bmc_map <- if (!is.null(cfg$bmc_map_file) && nzchar(cfg$bmc_map_file)) cfg$bmc_map_file else if (exists("ksl_site")) ksl_site()$bmc_map_file else "/opt/ksl-hpc-ops/config/bmc_map.txt"
   if (file.exists(bmc_map)) {
     for (line in readLines(bmc_map, warn = FALSE)) {
       line <- trimws(line)
@@ -1452,7 +1452,7 @@ ksl_group_pdsh_lines <- function(stdout) {
 }
 
 #' Validate SSH and collect node telemetry for the SSH-eligible set in ONE
-#' parallel pass run locally on hpcmgmt1.
+#' parallel pass run locally on the COPS management node.
 #'
 #' Eligible nodes are power=on PLUS power=bmc_unreachable/unknown: a broken or
 #' misconfigured BMC (e.g. wrong IPMI credentials) must not hide a running
@@ -1526,7 +1526,7 @@ ksl_validate_powered_on_ssh <- function(servers, workers = 32L) {
 
 
 #' Try to reach a node through its Slurm head node.
-#' Used when direct hpcmgmt1 -> node SSH fails.  The head node must itself
+#' Used when direct the COPS management node -> node SSH fails.  The head node must itself
 #' be able to SSH (or pdsh) to the target.
 ksl_try_inband_ssh <- function(target, head) {
   if (is.null(head) || !nzchar(head)) return(NULL)
@@ -1581,7 +1581,7 @@ ksl_collect_ssh <- function(racks = NULL) {
 
   # In-band fallback for direct SSH failures.  Uses the cached Slurm scontrol
   # data to map a node to its cluster/head node, then retries the probe
-  # through the head node (hpcmgmt1 -> head -> node).
+  # through the head node (the COPS management node -> head -> node).
   node_clusters <- ksl_slurm_node_clusters()
   clusters_cfg <- ksl_load_clusters()
 
@@ -1628,7 +1628,7 @@ ksl_collect_ssh <- function(racks = NULL) {
       res <- validations[[hostname]]
       if (is.null(res)) res <- list(status = 255L, stdout = "", stderr = "SSH validation result missing")
 
-      # In-band Slurm fallback: direct hpcmgmt1 -> node failed, try via head.
+      # In-band Slurm fallback: direct the COPS management node -> node failed, try via head.
       # Only for power=on nodes: the BMC proved an OS should be running, so a
       # routing/key problem on the direct path is worth one serial retry.  For
       # bmc_unreachable/unknown nodes a direct SSH failure almost always means
@@ -2811,7 +2811,7 @@ ksl_slurm_clusters_from_cache <- function() {
 #' Build a node -> cluster_name map from cached Slurm scontrol output.
 #' Each slurm.json file belongs to one cluster; its scontrol block lists
 #' all node names in that cluster.  Used for the in-band SSH fallback:
-#' if direct hpcmgmt1 -> node SSH fails, try hpcmgmt1 -> head_node -> node.
+#' if direct the COPS management node -> node SSH fails, try the COPS management node -> head_node -> node.
 ksl_slurm_node_clusters <- function() {
   files <- list.files(KSL_SLURM_DIR, pattern = "slurm\\.json$", recursive = TRUE,
                       full.names = TRUE)

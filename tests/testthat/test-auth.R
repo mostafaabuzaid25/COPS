@@ -30,7 +30,7 @@ test_that("username validation rejects dangerous input", {
   expect_null(ksl_validate_username(";rm -rf"))
   expect_null(ksl_validate_username("user|other"))
   expect_null(ksl_validate_username("$(whoami)"))
-  expect_equal(ksl_validate_username("  MX8n26  "), "mx8n26")
+  expect_equal(ksl_validate_username("  TESTuser  "), "testuser")
 })
 
 test_that("root is a valid Linux user", {

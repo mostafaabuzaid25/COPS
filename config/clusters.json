@@ -1,27 +1,27 @@
 {
   "clusters": [
     {
-      "name": "markov",
-      "public_name": "MARKOV",
-      "head_node": "markov01",
+      "name": "cluster1",
+      "public_name": "CLUSTER1",
+      "head_node": "cluster1-head-01",
       "ssh_user": "root",
       "scheduler": "slurm",
       "enabled": true,
       "color": "#A6C8FF"
     },
     {
-      "name": "markov03",
-      "public_name": "MARKOV03",
-      "head_node": "hpc11",
+      "name": "cluster2",
+      "public_name": "CLUSTER2",
+      "head_node": "cluster2-head-01",
       "ssh_user": "root",
       "scheduler": "slurm",
       "enabled": true,
       "color": "#FFD19A"
     },
     {
-      "name": "pioneer",
-      "public_name": "PIONEER",
-      "head_node": "hpcmaster1",
+      "name": "cluster3",
+      "public_name": "CLUSTER3",
+      "head_node": "cluster3-head-01",
       "ssh_user": "root",
       "scheduler": "slurm",
       "enabled": true,
@@ -30,7 +30,7 @@
   ],
   "ipmi": {
     "execution": "local",
-    "creds_file": "/etc/ksl-hpc/bmc_creds.json",
+    "creds_file": "",
     "interface": "lanplus",
     "timeout_s": 10,
     "max_workers": 64
@@ -38,7 +38,7 @@
   "ssh": {
     "max_workers": 64
   },
-  "bmc_map_file": "/opt/ksl-hpc-ops/config/bmc_map.txt",
+  "bmc_map_file": "",
   "colors": {
     "slurm": {
       "IDLE": "#2FB344",

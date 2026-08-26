@@ -17,9 +17,12 @@ import tempfile
 import time
 from datetime import datetime, timezone
 
-KSL_BMC_CREDS = os.environ.get("KSL_BMC_CREDS", "/etc/ksl-hpc/bmc_creds.json")
-KSL_COLLECTION_DIR = os.environ.get("KSL_COLLECTION_DIR", "/etc/ksl-hpc-ops/collection")
-KSL_SSH_PROBE_B64 = os.environ.get("KSL_SSH_PROBE_B64", "")
+KSL_BMC_CREDS = os.environ.get("COPS_BMC_CREDS_FILE",
+                                os.environ.get("KSL_BMC_CREDS", "/etc/ksl-hpc/bmc_creds.json"))
+KSL_COLLECTION_DIR = os.environ.get("COPS_COLLECTION_DIR",
+                                     os.environ.get("KSL_COLLECTION_DIR", "/etc/ksl-hpc-ops/collection"))
+KSL_SSH_PROBE_B64 = os.environ.get("COPS_SSH_PROBE_B64",
+                                    os.environ.get("KSL_SSH_PROBE_B64", ""))
 
 IPMI_TIMEOUT = 35
 SSH_TIMEOUT = 240

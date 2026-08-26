@@ -113,7 +113,7 @@ cat("OK\n")
 
 cat("rule test: ")
 res <- ksl_rule_test(rule$rule_id, con)
-stopifnot(res$recipient == "mxa1026@case.edu", nzchar(res$subject), nzchar(res$body))
+stopifnot(res$recipient == ksl_site()$admin_email, nzchar(res$subject), nzchar(res$body))
 cat("OK\n")
 
 cat("rule state threshold: ")

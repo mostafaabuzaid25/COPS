@@ -7,6 +7,7 @@ Sys.setenv(KSL_COLLECTION_DIR = file.path(tmp, "collection"),
            KSL_RACKS = file.path(tmp, "racks.csv"),
            KSL_BMC_CREDS = "/etc/ksl-hpc/bmc_creds.json")
 
+source(file.path(repo, "R", "site.R"))
 source(file.path(repo, "R", "api_client.R"))
 source(file.path(repo, "R", "ssh.R"))
 source(file.path(repo, "R", "collect.R"))
@@ -216,8 +217,8 @@ grouped <- ksl_group_pdsh_lines(paste(
   "node1: __KSL_HOST__",
   "node1: node1",
   "node2: Permission denied (publickey).",
-  "pdsh@hpcmgmt1: node2: ssh exited with exit code 255",
-  "pdsh@hpcmgmt1: node3: connect: No route to host",
+  "pdsh@test-mgmt: node2: ssh exited with exit code 255",
+  "pdsh@test-mgmt: node3: connect: No route to host",
   sep = "\n"))
 expect_equal(grouped$node1, c("__KSL_HOST__", "node1"), "pdsh stdout grouped per target")
 expect_equal(grouped$node2, c("Permission denied (publickey).", "ssh exited with exit code 255"),
