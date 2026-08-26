@@ -53,6 +53,9 @@ cops_rule_save <- function(rule, con = NULL, actor = "system") {
   con <- if (is.null(con)) cops_notify_db() else con
   on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
 
+  v <- cops_rule_validate(rule, con)
+  if (!isTRUE(v)) stop(v)
+
   now <- format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")
   if (is.null(rule$rule_id) || !nzchar(rule$rule_id)) {
     rule$rule_id <- cops_rule_id_new()
@@ -78,9 +81,9 @@ cops_rule_save <- function(rule, con = NULL, actor = "system") {
             "created_at", "created_by", "updated_at", "updated_by",
             "last_triggered", "trigger_count", "deleted_at")
   for (col in cols) if (is.null(rule[[col]])) rule[[col]] <- NA_character_
-  rule$enabled <- as.integer(isTRUE(rule$enabled))
-  rule$is_builtin <- as.integer(isTRUE(rule$is_builtin))
-  rule$recovery_enabled <- as.integer(isTRUE(rule$recovery_enabled))
+  rule$enabled <- as.integer(isTRUE(as.logical(rule$enabled) == TRUE))
+  rule$is_builtin <- as.integer(isTRUE(as.logical(rule$is_builtin) == TRUE))
+  rule$recovery_enabled <- as.integer(isTRUE(as.logical(rule$recovery_enabled) == TRUE))
   rule$duration <- as.integer(suppressWarnings(as.numeric(rule$duration %||% 0)))
   rule$cooldown_seconds <- as.integer(suppressWarnings(as.numeric(rule$cooldown_seconds %||% 0)))
   rule$repeat_interval <- as.integer(suppressWarnings(as.numeric(rule$repeat_interval %||% 0)))
@@ -140,9 +143,22 @@ cops_rule_duplicate <- function(rule_id, con = NULL, actor = "system") {
 
 #' Import a rule from a list.
 cops_rule_import <- function(rule, con = NULL, actor = "system") {
+  close_con <- is.null(con)
+  con <- if (is.null(con)) cops_notify_db() else con
+  on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
+
   rule$rule_id <- NULL
   rule$trigger_count <- 0
   rule$last_triggered <- NA_character_
+
+  # Re-importing a rule with the same name updates the existing rule rather
+  # than creating a duplicate.
+  existing <- tryCatch(cops_rules_list(con), error = function(e) NULL)
+  if (!is.null(existing) && nzchar(cops_or_dash(rule$name, ""))) {
+    rows <- existing[existing$name == rule$name, , drop = FALSE]
+    if (nrow(rows) > 0) rule$rule_id <- rows$rule_id[1]
+  }
+
   cops_rule_save(rule, con, actor)
 }
 
@@ -413,18 +429,21 @@ cops_rule_create_event <- function(rule, node, hostname, val, raw, unit, fingerp
   con <- if (is.null(con)) cops_notify_db() else con
   on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
 
-  # Deduplicate: if an open event already exists for this rule/host, just update.
+  # Deduplicate: if an open event already exists for this rule/host and
+  # test/production mode, just update.  Test events must never suppress
+  # production events.
+  test_mode_i <- as.integer(isTRUE(test_mode))
   existing <- DBI::dbGetQuery(con,
     "SELECT event_id, status, occurrence_count FROM notification_rule_events
-     WHERE rule_id = ? AND hostname = ? AND status IN ('OPEN','ACKNOWLEDGED')",
-    params = list(rule$rule_id, hostname))
+     WHERE rule_id = ? AND hostname = ? AND test_mode = ? AND status IN ('OPEN','ACKNOWLEDGED')",
+    params = list(rule$rule_id, hostname, test_mode_i))
 
   if (nrow(existing) > 0) {
     DBI::dbExecute(con,
       "UPDATE notification_rule_events SET last_seen = ?, current_value = ?,
          occurrence_count = occurrence_count + 1
-       WHERE rule_id = ? AND hostname = ? AND status IN ('OPEN','ACKNOWLEDGED')",
-      params = list(now_str, cops_na_text(raw), rule$rule_id, hostname))
+       WHERE rule_id = ? AND hostname = ? AND test_mode = ? AND status IN ('OPEN','ACKNOWLEDGED')",
+      params = list(now_str, cops_na_text(raw), rule$rule_id, hostname, test_mode_i))
     return(invisible(NULL))
   }
 
@@ -498,6 +517,79 @@ cops_rule_queue_recovery <- function(rule, hostname, state, con = NULL) {
     if (!nzchar(recipient)) next
     cops_notify_queue(recipient, "rule_recovery", subject, body, con = con)
   }
+}
+
+cops_rule_validate <- function(rule, con = NULL) {
+  errors <- character(0)
+
+  if (is.null(rule) || !is.list(rule)) return("Invalid rule object")
+
+  name <- trimws(cops_or_dash(rule$name, ""))
+  if (!nzchar(name)) errors <- c(errors, "Rule name is required")
+  if (nchar(name) > 200) errors <- c(errors, "Rule name must be 200 characters or fewer")
+
+  metric <- cops_or_dash(rule$metric, "")
+  if (!nzchar(metric)) errors <- c(errors, "Metric is required")
+
+  op <- cops_or_dash(rule$operator, "")
+  if (!nzchar(op)) errors <- c(errors, "Operator is required")
+
+  needs_threshold <- !op %in% c("becomes_unavailable", "remains_unavailable", "recovers")
+  threshold <- cops_or_dash(rule$threshold, "")
+  if (needs_threshold) {
+    if (!nzchar(threshold)) {
+      errors <- c(errors, "Threshold is required for this operator")
+    } else if (!op %in% c("equals", "does_not_equal", "contains", "does_not_contain",
+                           "changes_to", "changes_from") &&
+               is.na(suppressWarnings(as.numeric(threshold)))) {
+      errors <- c(errors, "Threshold must be numeric for this operator")
+    }
+  }
+
+  if (op %in% c("between", "outside")) {
+    t2 <- cops_or_dash(rule$threshold2, "")
+    if (!nzchar(t2) || is.na(suppressWarnings(as.numeric(t2)))) {
+      errors <- c(errors, "Threshold 2 is required for the selected operator")
+    }
+  }
+
+  st <- cops_or_dash(rule$scope_type, "all")
+  if (!nzchar(st)) errors <- c(errors, "Scope type is required")
+  needs_scope <- st %in% c("node", "nodes", "cluster", "clusters", "rack", "node_type")
+  sv <- cops_or_dash(rule$scope_value, "")
+  if (needs_scope && !nzchar(sv)) {
+    errors <- c(errors, "Scope value is required for the selected scope")
+  }
+
+  severity <- cops_or_dash(rule$severity, "")
+  if (!nzchar(severity)) errors <- c(errors, "Severity is required")
+
+  rg <- cops_or_dash(rule$recipient_group, "")
+  if (!nzchar(rg)) errors <- c(errors, "Recipient group is required")
+
+  dur <- suppressWarnings(as.integer(cops_or_dash(rule$duration, 0)))
+  if (is.na(dur) || dur < 0) errors <- c(errors, "Duration must be a non-negative integer")
+
+  cd <- suppressWarnings(as.integer(cops_or_dash(rule$cooldown_seconds, 0)))
+  if (is.na(cd) || cd < 0) errors <- c(errors, "Cooldown must be a non-negative integer")
+
+  # Uniqueness check for new rules or renames.
+  close_con <- is.null(con)
+  con <- if (is.null(con)) cops_notify_db() else con
+  on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
+  existing <- tryCatch(cops_rules_list(con), error = function(e) NULL)
+  if (!is.null(existing) && nzchar(name)) {
+    others <- existing[existing$name == name, , drop = FALSE]
+    if (nrow(others) > 0) {
+      if (is.null(rule$rule_id) || !nzchar(rule$rule_id) ||
+          any(others$rule_id != rule$rule_id)) {
+        errors <- c(errors, "A rule with this name already exists")
+      }
+    }
+  }
+
+  if (length(errors) > 0) return(paste(errors, collapse = "; "))
+  invisible(TRUE)
 }
 
 cops_rule_recipients <- function(rule, validate = FALSE) {
@@ -658,6 +750,83 @@ cops_rule_set_metric <- function(node, metric, value) {
   node
 }
 
+#' Trigger a rule deliberately using a synthetic node that satisfies the
+#' condition.  This runs the real rule evaluator and queues the alert using
+#' the rule's own configured recipients and templates (not a hard-coded test
+#' recipient).  Returns the outbox record for the triggered message.
+cops_rule_trigger <- function(rule_id, con = NULL) {
+  if (!cops_notify_enabled()) {
+    cops_notify_audit_log("RULE_TRIGGER_SUPPRESSED", reason = rule_id, result = "notifications_disabled")
+    return(list(
+      rule_id = rule_id,
+      event_id = NA_character_,
+      msg_id = NA_character_,
+      recipient = NA_character_,
+      subject = NA_character_,
+      body = NA_character_,
+      status = "NOTIFICATIONS_DISABLED",
+      transport = NA_character_,
+      error = "Notifications are disabled."
+    ))
+  }
+
+  close_con <- is.null(con)
+  con <- if (is.null(con)) cops_notify_db() else con
+  on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
+
+  rule <- cops_rule_get(rule_id, con)
+  if (is.null(rule)) stop("Rule not found: ", rule_id)
+
+  # Do not silently trigger a disabled rule; the caller should decide whether
+  # to allow an administrative force-trigger, but the default is safe.
+  if (!isTRUE(as.integer(rule$enabled) == 1)) {
+    return(list(
+      rule_id = rule_id,
+      event_id = NA_character_,
+      msg_id = NA_character_,
+      recipient = NA_character_,
+      subject = NA_character_,
+      body = NA_character_,
+      status = "RULE_DISABLED",
+      transport = NA_character_,
+      error = "Rule is not enabled."
+    ))
+  }
+
+  node <- cops_rule_synthetic_node(rule)
+  data <- list(
+    nodes = list(trigger_node = node),
+    meta = list(test_mode = FALSE, trigger_mode = TRUE, generated_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"))
+  )
+
+  # Run the real rule evaluator; this creates a real event and queues it.
+  cops_rule_eval(rule, data, con)
+
+  # Process the outbox immediately so the admin sees the result.
+  cops_notify_process_outbox(con = con)
+
+  # Find the queued alert message for this rule.
+  msg <- DBI::dbGetQuery(con,
+    "SELECT message_id, event_id, recipient, subject, body_text, status, error_summary, transport
+     FROM outbox WHERE template = 'rule_alert' AND event_id LIKE 'EVR%' ORDER BY created_at DESC LIMIT 1")
+
+  cops_auth_audit_log("RULE_TRIGGERED", actor = "admin", target_user = paste(rule$recipient_group, collapse = ","),
+                     reason = rule$rule_id,
+                     result = if (nrow(msg) > 0) msg$status[1] else "none")
+
+  list(
+    rule_id = rule_id,
+    event_id = if (nrow(msg) > 0) msg$event_id[1] else NA_character_,
+    msg_id = if (nrow(msg) > 0) msg$message_id[1] else NA_character_,
+    recipient = if (nrow(msg) > 0) msg$recipient[1] else NA_character_,
+    subject = if (nrow(msg) > 0) msg$subject[1] else NA_character_,
+    body = if (nrow(msg) > 0) msg$body_text[1] else NA_character_,
+    status = if (nrow(msg) > 0) msg$status[1] else "NO_MESSAGE",
+    transport = if (nrow(msg) > 0) msg$transport[1] else NA_character_,
+    error = if (nrow(msg) > 0) msg$error_summary[1] else NA_character_
+  )
+}
+
 cops_rule_test <- function(rule_id, con = NULL, test_recipient = cops_site()$admin_email) {
   if (!cops_notify_enabled()) {
     cops_notify_audit_log("RULE_TEST_SUPPRESSED", reason = rule_id, result = "notifications_disabled")
@@ -745,7 +914,7 @@ cops_rule_default <- function(name = "New Rule", metric = "cpu_temp_max_c") {
     rule_id = NULL,
     name = name,
     description = "",
-    enabled = TRUE,
+    enabled = FALSE,
     is_builtin = FALSE,
     metric = metric,
     metric_source = "",

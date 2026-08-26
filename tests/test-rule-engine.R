@@ -47,6 +47,7 @@ make_node <- function(cpu_temp = 69, ssh = "reachable", bmc = "reachable") {
 
 cat("rule CRUD: ")
 r <- cops_rule_default("CPU Hot")
+r$enabled <- TRUE
 r$threshold <- "85"
 r$scope_value <- "cluster1"
 r$duration <- 0
@@ -114,6 +115,21 @@ cat("OK\n")
 cat("rule test: ")
 res <- cops_rule_test(rule$rule_id, con)
 stopifnot(res$recipient == cops_site()$admin_email, nzchar(res$subject), nzchar(res$body))
+cat("OK\n")
+
+cat("rule trigger uses rule recipients: ")
+COPS_NOTIFICATION_CFG$groups$hardware$recipients <- list("hw-group@example.edu")
+res <- cops_rule_trigger(rule$rule_id, con)
+stopifnot(grepl("hw-group@example.edu", res$recipient))
+stopifnot(nzchar(res$subject), nzchar(res$body))
+cat("OK\n")
+
+cat("rule trigger disabled when notifications off: ")
+old_enabled <- COPS_NOTIFICATION_CFG$enabled
+COPS_NOTIFICATION_CFG$enabled <- FALSE
+res <- cops_rule_trigger(rule$rule_id, con)
+stopifnot(identical(res$status, "NOTIFICATIONS_DISABLED"))
+COPS_NOTIFICATION_CFG$enabled <- old_enabled
 cat("OK\n")
 
 cat("rule state threshold: ")

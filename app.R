@@ -3144,8 +3144,6 @@ server <- function(input, output, session) {
       tabsetPanel(id = "config_tabs", type = "tabs",
         tabPanel("Auth Status", cops_auth_config_ui()),
         tabPanel("Users & Access", cops_user_access_ui()),
-        tabPanel("COPS Permissions", cops_user_permissions_ui()),
-        tabPanel("Invitations", cops_invitations_ui()),
         tabPanel("Notifications", cops_notify_config_ui()),
         tabPanel("Cron Jobs", cops_cron_config_ui()),
         tabPanel("Infrastructure", tagList(
@@ -3407,6 +3405,10 @@ server <- function(input, output, session) {
     updateSelectizeInput(session, "perm_capabilities",
                          choices = cops_all_capabilities(),
                          selected = character(0))
+    updateSelectizeInput(session, "perm_user_name",
+                         choices = cops_linux_user_choices(),
+                         selected = character(0),
+                         options = list(placeholder = "Choose a Linux user...", create = FALSE))
   })
 
   output$perm_user_effective <- renderUI({
@@ -3414,7 +3416,7 @@ server <- function(input, output, session) {
       return(div(class = "cops-muted", "You do not have permission to manage COPS user permissions."))
     }
     u <- cops_or_dash(input$perm_user_name, "")
-    if (!nzchar(u)) return(div(class = "cops-muted", "Type a username to see their effective capabilities."))
+    if (!nzchar(u)) return(div(class = "cops-muted", "Select a Linux user to see their effective capabilities."))
     if (!cops_server_user_exists(u)) return(div(class = "cops-login-error", "Linux user not found"))
 
     caps <- cops_user_capabilities(u)
@@ -4129,7 +4131,8 @@ server <- function(input, output, session) {
           tags$label("Node naming convention"),
           div(class = "cops-muted", "e.g. comp[ t ][number] or comp[number][ t ]"),
           textInput("cfg_cluster_naming_before", "Text before number",
-                    value = "", width = "100px"),
+                    value = "", width = "100px",
+                    placeholder = "e.g. comp"),
           textInput("cfg_cluster_naming_after", "Text after number",
                     value = "", width = "100px")
         ),
@@ -4316,7 +4319,7 @@ server <- function(input, output, session) {
                 tags$label("Node naming convention"),
                 div(class = "cops-muted", "e.g. comp[ t ][number] or comp[number][ t ]"),
                 textInput("cfg_edit_naming_before", "Text before number",
-                          value = if (!is.null(cl_local$naming) && !is.null(cl_local$naming$before)) cl_local$naming$before else if (!is.null(cl_local$naming) && !is.null(cl_local$naming$insert)) cl_local$naming$insert else if (!is.null(cl_local$naming) && identical(cl_local$naming$mode, "insert_t")) "t" else "",
+                          value = if (!is.null(cl_local$naming) && !is.null(cl_local$naming$before)) cl_local$naming$before else "",
                           width = "100px"),
                 textInput("cfg_edit_naming_after", "Text after number",
                           value = if (!is.null(cl_local$naming) && !is.null(cl_local$naming$after)) cl_local$naming$after else "",

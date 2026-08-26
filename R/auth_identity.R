@@ -104,3 +104,41 @@ cops_get_server_groups <- function(username, refresh = FALSE) {
   g <- g[nzchar(g)]
   unique(tolower(g))
 }
+
+#' List Linux usernames from getent passwd.
+#'
+#' By default returns users with UID >= COPS_MIN_USER_UID (1000) plus any
+#' users explicitly matching a supplied search prefix.  This keeps the list
+#' manageable while still allowing system accounts to be selected when an
+#' administrator starts typing a known username.
+cops_linux_users <- function(prefix = "", min_uid = as.integer(Sys.getenv("COPS_MIN_USER_UID", 0))) {
+  res <- cops_safe_process_run(cops_getent_path(), "passwd", timeout = 10)
+  if (res$status != 0 || !nzchar(res$stdout)) return(character(0))
+
+  lines <- strsplit(res$stdout, "\n", fixed = FALSE)[[1]]
+  users <- character(0)
+  prefix <- tolower(trimws(prefix))
+
+  for (line in lines) {
+    line <- trimws(line)
+    if (!nzchar(line)) next
+    parts <- strsplit(line, ":", fixed = TRUE)[[1]]
+    if (length(parts) < 3) next
+    user <- parts[1]
+    uid <- suppressWarnings(as.integer(parts[3]))
+    if (is.na(uid)) next
+
+    include <- uid >= min_uid ||
+               (nzchar(prefix) && startsWith(tolower(user), prefix))
+    if (include) users <- c(users, user)
+  }
+
+  sort(unique(users))
+}
+
+#' Return named choices for a Linux-user dropdown, optionally filtered.
+cops_linux_user_choices <- function(prefix = "", min_uid = 0L) {
+  users <- cops_linux_users(prefix, min_uid)
+  if (length(users) == 0) return(setNames(character(0), character(0)))
+  setNames(users, users)
+}
