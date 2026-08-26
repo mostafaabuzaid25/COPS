@@ -38,6 +38,14 @@ cops_login_ui <- function() {
         actionLink("cops_enroll_start", "Request access"),
         br(),
         actionLink("cops_reset_start", "Lost authenticator? Reset")
+      ),
+      hr(),
+      h4("Redeem invitation"),
+      div(class = "cops-login-form",
+        textInput("cops_invite_username", "Username", placeholder = "Linux username"),
+        textInput("cops_invite_code", "Invitation code", placeholder = "XXXX-XXXX-XXXX-XXXX"),
+        actionButton("cops_invite_redeem", "Redeem", class = "btn btn-primary btn-block"),
+        uiOutput("cops_invite_result")
       )
     ),
     # localStorage reader / writer
@@ -243,5 +251,33 @@ cops_auth_config_ui <- function() {
     h4("Audit Log"),
     uiOutput("auth_audit_filters"),
     DT::DTOutput("auth_audit_table")
+  )
+}
+
+#' Admin "Invitations" page.
+cops_invitations_ui <- function() {
+  div(class = "cops-auth-admin",
+    h3("Invitations"),
+    div(class = "cops-ds-form",
+      selectInput("invite_type", "Type", choices = c("user", "group")),
+      textInput("invite_target", "Target", value = "", width = "300px",
+                placeholder = "Linux username or group name"),
+      selectInput("invite_role", "Role hint", choices = c("viewer", "operator", "admin")),
+      numericInput("invite_max_uses", "Max uses (group only)", value = 10, min = 1, step = 1),
+      numericInput("invite_expiry_minutes", "Expiry minutes", value = 60, min = 5, step = 5),
+      textInput("invite_reason", "Reason", value = "", width = "100%",
+                placeholder = "Why is this invitation being created?"),
+      div(class = "cops-ds-flex-row",
+        actionButton("invite_create", "Create Invitation",
+                     class = "cops-ds-btn cops-ds-btn-primary")
+      )
+    ),
+    uiOutput("invite_code_display"),
+    hr(),
+    div(class = "cops-toolbar",
+      actionButton("invite_revoke", "Revoke Selected",
+                   class = "btn btn-sm btn-warning")
+    ),
+    DT::DTOutput("invitations_table")
   )
 }

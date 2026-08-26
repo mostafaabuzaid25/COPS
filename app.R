@@ -506,6 +506,34 @@ server <- function(input, output, session) {
     }
   }, ignoreInit = TRUE)
 
+  # --- Redeem invitation ----------------------------------------------------
+
+  observeEvent(input$cops_invite_redeem, {
+    u <- cops_validate_username(input$cops_invite_username)
+    code <- cops_or_dash(input$cops_invite_code, "")
+    if (is.null(u)) {
+      output$cops_invite_result <- renderUI(div(class = "cops-login-error", "Invalid username"))
+      return()
+    }
+    if (!nzchar(code)) {
+      output$cops_invite_result <- renderUI(div(class = "cops-login-error", "Enter an invitation code"))
+      return()
+    }
+    res <- tryCatch(
+      cops_invitation_redeem(u, code, actor = u),
+      error = function(e) conditionMessage(e)
+    )
+    if (is.character(res) && grepl("^[0-9A-Z]{8}-[0-9A-Z]{8}-[0-9A-Z]{8}-[0-9A-Z]{8}$", res)) {
+      output$cops_invite_result <- renderUI(div(class = "cops-login-success",
+        "Invitation accepted. An enrollment code was sent to ", cops_institutional_email_for(u), "."))
+      updateTextInput(session, "cops_invite_code", value = "")
+    } else if (identical(res, FALSE)) {
+      output$cops_invite_result <- renderUI(div(class = "cops-login-error", "Invalid or expired invitation code"))
+    } else {
+      output$cops_invite_result <- renderUI(div(class = "cops-login-error", if (is.character(res)) res else "Redemption failed"))
+    }
+  }, ignoreInit = TRUE)
+
   rack_mode <- reactiveVal("slurm")
   rack_page <- reactiveVal(1)
   rack_page_size <- reactiveVal(12)
@@ -3117,6 +3145,7 @@ server <- function(input, output, session) {
         tabPanel("Auth Status", cops_auth_config_ui()),
         tabPanel("Users & Access", cops_user_access_ui()),
         tabPanel("COPS Permissions", cops_user_permissions_ui()),
+        tabPanel("Invitations", cops_invitations_ui()),
         tabPanel("Notifications", cops_notify_config_ui()),
         tabPanel("Cron Jobs", cops_cron_config_ui()),
         tabPanel("Infrastructure", tagList(
@@ -3457,6 +3486,128 @@ server <- function(input, output, session) {
       perm_refresh(perm_refresh() + 1L)
     }, error = function(e) {
       showNotification(conditionMessage(e), type = "error", session = session)
+    })
+  })
+
+  # --- Invitations ----------------------------------------------------------
+
+  invitations_refresh <- reactiveVal(0L)
+  invite_code_display <- reactiveVal(NULL)
+
+  output$invite_code_display <- renderUI({
+    code <- invite_code_display()
+    if (is.null(code)) return(NULL)
+    div(class = "cops-ds-alert cops-ds-alert-info",
+      p(strong("Invitation code created. Copy it now — it will not be shown again.")),
+      code(code),
+      p(class = "cops-muted", "For user invitations the code is also emailed. For group invitations, share this code with the group members."))
+  })
+
+  output$invitations_table <- DT::renderDT({
+    if (!isTRUE(authenticated()) || !cops_user_has_capability(session_user(), "auth:enrollment")) return(NULL)
+    invitations_refresh()
+    df <- cops_invitation_list(input$invite_search, limit = 100L)
+    if (nrow(df) == 0) df <- data.frame(
+      invitation_id = character(), type = character(), target = character(),
+      role = character(), created_by = character(), created_at = character(),
+      expires_at = character(), max_uses = integer(), use_count = integer(),
+      status = character(), stringsAsFactors = FALSE)
+    DT::datatable(df[, c("invitation_id", "type", "target", "role", "created_by",
+                         "created_at", "expires_at", "max_uses", "use_count", "status"),
+                      drop = FALSE],
+                  rownames = FALSE, selection = "single",
+                  options = list(pageLength = 10, order = list(list(5, "desc"))))
+  })
+
+  observeEvent(input$invite_create, {
+    if (!isTRUE(authenticated()) || !cops_user_has_capability(session_user(), "auth:enrollment")) {
+      showNotification("You do not have permission to create invitations.", type = "error", session = session)
+      return()
+    }
+    type <- cops_or_dash(input$invite_type, "")
+    target <- cops_or_dash(input$invite_target, "")
+    reason <- cops_or_dash(input$invite_reason, "")
+    actor <- session_user()
+    tryCatch({
+      if (type == "user") {
+        u <- cops_validate_username(target)
+        if (is.null(u)) stop("Enter a valid Linux username")
+        if (!cops_server_user_exists(u)) stop("Linux user does not exist")
+        token <- cops_invitation_create_user(u, actor = actor, reason = reason)
+        invite_code_display(token)
+      } else if (type == "group") {
+        role <- cops_or_dash(input$invite_role, "viewer")
+        max_uses <- as.integer(input$invite_max_uses)
+        if (is.na(max_uses) || max_uses < 1) stop("Max uses must be at least 1")
+        expiry <- as.integer(input$invite_expiry_minutes)
+        if (is.na(expiry) || expiry < 1) stop("Expiry must be at least 1 minute")
+        token <- cops_invitation_create_group(target, role = role, max_uses = max_uses,
+                                              expiry_minutes = expiry, actor = actor)
+        invite_code_display(token)
+      } else {
+        stop("Invalid invitation type")
+      }
+      invitations_refresh(invitations_refresh() + 1L)
+      showNotification("Invitation created", type = "message", session = session)
+    }, error = function(e) {
+      showNotification(conditionMessage(e), type = "error", session = session)
+    })
+  })
+
+  observeEvent(input$invite_revoke, {
+    if (!isTRUE(authenticated()) || !cops_user_has_capability(session_user(), "auth:enrollment")) {
+      showNotification("You do not have permission to revoke invitations.", type = "error", session = session)
+      return()
+    }
+    idx <- input$invitations_table_rows_selected
+    df <- cops_invitation_list(limit = 100L)
+    if (is.null(idx) || length(idx) == 0 || idx > nrow(df)) {
+      showNotification("Select an invitation to revoke", type = "warning", session = session)
+      return()
+    }
+    id <- df$invitation_id[idx]
+    tryCatch({
+      cops_invitation_revoke(id, actor = session_user())
+      invitations_refresh(invitations_refresh() + 1L)
+      showNotification("Invitation revoked", type = "message", session = session)
+    }, error = function(e) {
+      showNotification(conditionMessage(e), type = "error", session = session)
+    })
+  })
+
+  output$cops_invite_result <- renderUI({
+    r <- cops_invite_result_rv()
+    if (is.null(r)) return(NULL)
+    if (isTRUE(r$success)) {
+      div(class = "cops-ds-alert cops-ds-alert-info",
+          "Invitation redeemed. Check your email for the enrollment token.")
+    } else {
+      div(class = "cops-ds-alert cops-ds-alert-danger", r$message)
+    }
+  })
+
+  cops_invite_result_rv <- reactiveVal(NULL)
+
+  observeEvent(input$cops_invite_redeem, {
+    u <- cops_validate_username(input$cops_invite_username)
+    code <- cops_or_dash(input$cops_invite_code, "")
+    if (is.null(u)) {
+      cops_invite_result_rv(list(success = FALSE, message = "Enter a valid Linux username"))
+      return()
+    }
+    if (!nzchar(trimws(code))) {
+      cops_invite_result_rv(list(success = FALSE, message = "Enter an invitation code"))
+      return()
+    }
+    tryCatch({
+      token <- cops_invitation_redeem(u, code, actor = u)
+      if (is.character(token) && nzchar(token)) {
+        cops_invite_result_rv(list(success = TRUE))
+      } else {
+        cops_invite_result_rv(list(success = FALSE, message = "Could not redeem invitation. The code may be invalid, expired, or already used."))
+      }
+    }, error = function(e) {
+      cops_invite_result_rv(list(success = FALSE, message = conditionMessage(e)))
     })
   })
 
