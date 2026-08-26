@@ -28,7 +28,7 @@ Users
 ```
 
 [![Version](https://img.shields.io/badge/version-1.0.0-3fb950?style=flat-square)](VERSION)
-[![Release](https://img.shields.io/badge/release-v1.0-3fb950?style=flat-square)](https://github.com/mostafaabuzaid25/ksl-hpc-ops/releases)
+[![Release](https://img.shields.io/badge/release-v1.0-3fb950?style=flat-square)](https://github.com/mostafaabuzaid25/cops-hpc-ops/releases)
 [![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](#license)
 [![Platform](https://img.shields.io/badge/platform-Linux-6c757d?style=flat-square)](#requirements)
 [![R](https://img.shields.io/badge/R-4.3.3+-276dc3?style=flat-square)](#requirements)
@@ -264,7 +264,7 @@ dnf install -y ipmitool pdsh tmux openssh-clients
 ### 3. Deploy the application
 
 ```bash
-git clone https://github.com/mostafaabuzaid25/ksl-hpc-ops.git <COPS_APP_DIR>
+git clone https://github.com/mostafaabuzaid25/cops-hpc-ops.git <COPS_APP_DIR>
 cd <COPS_APP_DIR>
 ```
 
@@ -291,11 +291,11 @@ ssh-copy-id -i ~/.ssh/id_cops.pub root@<COPS_SLURM_HEAD_EXAMPLE>
 ### 6. Install systemd services
 
 ```bash
-cp deploy/systemd/ksl-hpc-ops-shiny.service /etc/systemd/system/
-cp deploy/systemd/ksl-hpc-ops-refresh.service /etc/systemd/system/
-cp deploy/systemd/ksl-hpc-ops-tunnel.service /etc/systemd/system/
+cp deploy/systemd/cops-hpc-ops-shiny.service /etc/systemd/system/
+cp deploy/systemd/cops-hpc-ops-refresh.service /etc/systemd/system/
+cp deploy/systemd/cops-hpc-ops-tunnel.service /etc/systemd/system/
 systemctl daemon-reload
-systemctl enable --now ksl-hpc-ops-shiny ksl-hpc-ops-refresh ksl-hpc-ops-tunnel
+systemctl enable --now cops-hpc-ops-shiny cops-hpc-ops-refresh cops-hpc-ops-tunnel
 ```
 
 ### 7. Verify
@@ -316,7 +316,7 @@ curl -s -o /dev/null -w "%{http_code}" http://<COPS_FND>:<COPS_SHINY_PORT>/
 ```bash
 # Run the frontend directly (development, loopback only)
 cd <COPS_APP_DIR>
-KSL_RACKS=config/racks.csv \
+COPS_RACKS=config/racks.csv \
   R -e 'shiny::runApp(".", host="127.0.0.1", port=<COPS_SHINY_PORT>)'
 ```
 
@@ -329,12 +329,12 @@ Production browser access is only through
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `KSL_RACKS` | `config/racks.csv` | Rack inventory CSV path |
-| `KSL_CLUSTERS_CONFIG` | `config/clusters.json` | Cluster configuration path |
-| `KSL_APP_PASSWORD` | *(none)* | Application login password |
-| `KSL_POLL_MS` | `2000` | UI poll interval (ms) |
-| `KSL_SSH_TIMEOUT` | `30` | SSH timeout (seconds) |
-| `KSL_CACHE_DIR` | `<COPS_CACHE_DIR>` | Local compatibility cache |
+| `COPS_RACKS` | `config/racks.csv` | Rack inventory CSV path |
+| `COPS_CLUSTERS_CONFIG` | `config/clusters.json` | Cluster configuration path |
+| `COPS_APP_PASSWORD` | *(none)* | Application login password |
+| `COPS_POLL_MS` | `2000` | UI poll interval (ms) |
+| `COPS_SSH_TIMEOUT` | `30` | SSH timeout (seconds) |
+| `COPS_CACHE_DIR` | `<COPS_CACHE_DIR>` | Local compatibility cache |
 
 ### Cluster Configuration (`clusters.json`)
 
@@ -429,7 +429,7 @@ Two naming forms exist and must not be mixed:
 | Slurm | `cpu-node-01` | Snapshot keys, `scontrol`, `sinfo` |
 | Legacy | `cpu-legacy-01` | Rack CSV, `bmc_map.txt`, IPMI power control |
 
-Use `ksl_slurm_name()` / `ksl_legacy_name()` for conversion.
+Use `cops_slurm_name()` / `cops_legacy_name()` for conversion.
 
 > **Detailed Slurm documentation:** [`docs/slurm.md`](docs/slurm.md)
 
@@ -586,8 +586,8 @@ GPU tests can be initiated from the GPU tab for powered-on GPU nodes:
 | Log | Location | Content |
 |---|---|---|
 | Audit | `<COPS_AUDIT_LOG>` | All state-changing operations |
-| Shiny | `journalctl -u ksl-shiny` | Application errors and warnings |
-| Refresh | `journalctl -u ksl-refresh` | Collection cycle logs |
+| Shiny | `journalctl -u cops-shiny` | Application errors and warnings |
+| Refresh | `journalctl -u cops-refresh` | Collection cycle logs |
 | Collector | `config/fetch_status.log` | Fetch Missing Data status |
 
 ### Output Conventions
@@ -627,7 +627,7 @@ GPU tests can be initiated from the GPU tab for powered-on GPU nodes:
 | **Operator** | Refresh, drain/resume nodes |
 | **Admin** | Power control, SEL clear, cluster config, rack inventory |
 
-Authorization is enforced server-side on every mutation handler via `ksl_guard()`.
+Authorization is enforced server-side on every mutation handler via `cops_guard()`.
 UI visibility is **not** authorization.
 
 > **Detailed security documentation:** [`docs/security.md`](docs/security.md)
@@ -678,7 +678,7 @@ GPU telemetry requires the node to be powered on and SSH-reachable. Verify
 
 The SOL console deactivates before activating for idempotent reconnects. If a
 stale session persists, use the Disconnect button or kill the tmux session:
-`tmux kill-session -t ksl-sol-<node>`
+`tmux kill-session -t cops-sol-<node>`
 
 </details>
 
@@ -706,13 +706,13 @@ COPS/
 │   ├── rack_pdf.R             # Rack PDF export
 │   └── ssh.R                  # Managed SSH connections
 ├── bin/
-│   ├── ksl-collect            # Collection entry point
-│   ├── ksl-refresh            # Refresh daemon
-│   ├── ksl-fetch-missing      # Fetch Missing Data workflow
-│   ├── ksl-sel-live           # Live SEL collection
-│   ├── ksl-console-attach     # SOL console attach helper
-│   ├── ksl-parse-hosts        # Host file parser
-│   ├── ksl-rack-pdf           # Rack PDF generator
+│   ├── cops-collect            # Collection entry point
+│   ├── cops-refresh            # Refresh daemon
+│   ├── cops-fetch-missing      # Fetch Missing Data workflow
+│   ├── cops-sel-live           # Live SEL collection
+│   ├── cops-console-attach     # SOL console attach helper
+│   ├── cops-parse-hosts        # Host file parser
+│   ├── cops-rack-pdf           # Rack PDF generator
 │   └── ...
 ├── config/
 │   ├── clusters.json          # Cluster configuration template

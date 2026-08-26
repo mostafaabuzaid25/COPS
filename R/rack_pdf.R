@@ -26,7 +26,7 @@ KSAL_PDF <- list(
   slot_border = "#000000"
 )
 
-# Slurm state colors (from rack_ui.R KSL_SLURM_COLOURS)
+# Slurm state colors (from rack_ui.R COPS_SLURM_COLOURS)
 KSAL_PDF_SLURM_COLORS <- list(
   IDLE       = "#2E7D4F",
   MIXED      = "#2F6E8F",
@@ -50,12 +50,12 @@ KSAL_PDF_GRID_COLS <- 5
 PAGE_W <- 11
 PAGE_H <- 8.5
 
-ksl_pdf_build_slots <- function(csv_path) {
-  layout <- ksl_load_local_racks(csv_path)
+cops_pdf_build_slots <- function(csv_path) {
+  layout <- cops_load_local_racks(csv_path)
   racks <- list()
   for (rack_name in names(layout$racks)) {
     entry <- layout$racks[[rack_name]]
-    slots <- ksl_build_local_rack_slots(entry)
+    slots <- cops_build_local_rack_slots(entry)
     racks[[rack_name]] <- list(
       rack = rack_name,
       height = entry$height,
@@ -68,7 +68,7 @@ ksl_pdf_build_slots <- function(csv_path) {
 }
 
 # Draw the color legend at the bottom of the page, adapted to the mode
-ksl_pdf_draw_legend <- function(x, y, w, mode) {
+cops_pdf_draw_legend <- function(x, y, w, mode) {
   discrete_modes <- c("slurm", "health", "power_state")
 
   if (mode %in% discrete_modes) {
@@ -107,7 +107,7 @@ ksl_pdf_draw_legend <- function(x, y, w, mode) {
     }
   } else {
     # Continuous heat scale legend (temperature, power, cpu, gpu)
-    maxv <- KSL_SCALE_MAX[[mode]]
+    maxv <- COPS_SCALE_MAX[[mode]]
     if (is.null(maxv)) maxv <- 100
     minv <- if (identical(mode, "temperature")) 18 else 0
 
@@ -137,7 +137,7 @@ ksl_pdf_draw_legend <- function(x, y, w, mode) {
     for (i in seq_len(n)) {
       v <- ticks[i]
       frac <- (v - minv) / (maxv - minv)
-      col <- ksl_metric_color(mode, frac)
+      col <- cops_metric_color(mode, frac)
       ix <- x + label_w + (i - 1) * item_w
 
       grid.rect(x = unit(ix, "inches"), y = unit(y, "inches"),
@@ -167,7 +167,7 @@ ksl_pdf_draw_legend <- function(x, y, w, mode) {
 
 # Draw a single rack at position (x, y) with given width and height in inches.
 # Origin (0,0) is bottom-left of the page. The rack is drawn top-down from y.
-ksl_pdf_draw_rack <- function(rack, x, y, w, h, nodes, mode) {
+cops_pdf_draw_rack <- function(rack, x, y, w, h, nodes, mode) {
   slots <- rack$slots
   if (is.null(slots)) slots <- list()
   height <- rack$height
@@ -288,12 +288,12 @@ ksl_pdf_draw_rack <- function(rack, x, y, w, h, nodes, mode) {
     } else {
       # Server: resolve node and use Slurm state color + text
       resolved <- if (nzchar(device)) tryCatch(
-        ksl_resolve_node(device, nodes), error = function(e) NULL) else NULL
+        cops_resolve_node(device, nodes), error = function(e) NULL) else NULL
       node <- if (!is.null(resolved)) nodes[[resolved]] else NULL
       mv <- if (!is.null(node) && is.list(node$modes) && mode %in% names(node$modes))
         node$modes[[mode]] else NULL
       look <- if (!is.null(mv)) tryCatch(
-        ksl_slot_appearance(mv, mode, node), error = function(e) NULL) else NULL
+        cops_slot_appearance(mv, mode, node), error = function(e) NULL) else NULL
 
       if (!is.null(look)) {
         fill <- look$colour
@@ -348,7 +348,7 @@ ksl_pdf_draw_rack <- function(rack, x, y, w, h, nodes, mode) {
 }
 
 # Draw one page
-ksl_pdf_draw_page <- function(page_racks, page_num, total_pages, nodes, mode) {
+cops_pdf_draw_page <- function(page_racks, page_num, total_pages, nodes, mode) {
   grid.newpage()
   grid.rect(gp = gpar(col = NA, fill = KSAL_PDF$page_bg))
 
@@ -375,7 +375,7 @@ ksl_pdf_draw_page <- function(page_racks, page_num, total_pages, nodes, mode) {
   rack_h <- cell_h - gap
 
   # Title bar
-  grid.text("KSL HPC Operations Console - Rack Layout",
+  grid.text("COPS HPC Operations Console - Rack Layout",
     x = unit(margin, "inches"),
     y = unit(PAGE_H - margin - title_h / 2, "inches"),
     just = c("left", "centre"),
@@ -404,7 +404,7 @@ ksl_pdf_draw_page <- function(page_racks, page_num, total_pages, nodes, mode) {
     rack_x <- cell_x + gap / 2
     rack_y_top <- cell_y_top - gap / 2
 
-    ksl_pdf_draw_rack(page_racks[[i]], rack_x, rack_y_top, rack_w, rack_h, nodes, mode)
+    cops_pdf_draw_rack(page_racks[[i]], rack_x, rack_y_top, rack_w, rack_h, nodes, mode)
   }
 
   # Legend separator line
@@ -414,10 +414,10 @@ ksl_pdf_draw_page <- function(page_racks, page_num, total_pages, nodes, mode) {
              gp = gpar(col = KSAL_PDF$rack_border, lwd = 0.3))
 
   # Color legend (adapted to mode)
-  ksl_pdf_draw_legend(margin, legend_y, avail_w, mode)
+  cops_pdf_draw_legend(margin, legend_y, avail_w, mode)
 
   # Footer
-  grid.text(sprintf("Generated %s  -  KSL HPC Operations Console",
+  grid.text(sprintf("Generated %s  -  COPS HPC Operations Console",
             format(Sys.time(), "%Y-%m-%d %H:%M")),
     x = unit(margin, "inches"),
     y = unit(margin / 2, "inches"),
@@ -426,8 +426,8 @@ ksl_pdf_draw_page <- function(page_racks, page_num, total_pages, nodes, mode) {
 }
 
 # Main export function
-ksl_export_racks_pdf <- function(data, mode, output_file) {
-  csv_path <- KSL_CONFIG$racks_file
+cops_export_racks_pdf <- function(data, mode, output_file) {
+  csv_path <- COPS_CONFIG$racks_file
   if (!nzchar(csv_path) || !file.exists(csv_path)) {
     csv_path <- file.path(getwd(), "config", "racks.csv")
   }
@@ -435,7 +435,7 @@ ksl_export_racks_pdf <- function(data, mode, output_file) {
     stop("Racks CSV file not found")
   }
 
-  racks <- ksl_pdf_build_slots(csv_path)
+  racks <- cops_pdf_build_slots(csv_path)
   if (length(racks) == 0) {
     stop("No racks found in CSV: ", csv_path)
   }
@@ -451,7 +451,7 @@ ksl_export_racks_pdf <- function(data, mode, output_file) {
     lo <- (page - 1) * KSAL_PDF_RACKS_PER_PAGE + 1
     hi <- min(page * KSAL_PDF_RACKS_PER_PAGE, total_racks)
     page_racks <- racks[lo:hi]
-    ksl_pdf_draw_page(page_racks, page, total_pages, data$nodes, mode)
+    cops_pdf_draw_page(page_racks, page, total_pages, data$nodes, mode)
   }
 
   invisible(output_file)
@@ -472,7 +472,7 @@ KSAL_BW <- list(
 )
 
 # Draw a single rack in B/W
-ksl_pdf_bw_draw_rack <- function(rack, x, y, w, h, nodes, mode) {
+cops_pdf_bw_draw_rack <- function(rack, x, y, w, h, nodes, mode) {
   slots <- rack$slots
   if (is.null(slots)) slots <- list()
   height <- rack$height
@@ -569,12 +569,12 @@ ksl_pdf_bw_draw_rack <- function(rack, x, y, w, h, nodes, mode) {
     } else {
       # Server: thin border, no fill, device name + state text
       resolved <- if (nzchar(device)) tryCatch(
-        ksl_resolve_node(device, nodes), error = function(e) NULL) else NULL
+        cops_resolve_node(device, nodes), error = function(e) NULL) else NULL
       node <- if (!is.null(resolved)) nodes[[resolved]] else NULL
       mv <- if (!is.null(node) && is.list(node$modes) && mode %in% names(node$modes))
         node$modes[[mode]] else NULL
       look <- if (!is.null(mv)) tryCatch(
-        ksl_slot_appearance(mv, mode, node), error = function(e) NULL) else NULL
+        cops_slot_appearance(mv, mode, node), error = function(e) NULL) else NULL
 
       state_text <- if (!is.null(look) && !is.null(look$text)) look$text else "NO DATA"
 
@@ -607,7 +607,7 @@ ksl_pdf_bw_draw_rack <- function(rack, x, y, w, h, nodes, mode) {
 }
 
 # B/W legend — text only, no color swatches
-ksl_pdf_bw_draw_legend <- function(x, y, w, mode) {
+cops_pdf_bw_draw_legend <- function(x, y, w, mode) {
   discrete_modes <- c("slurm", "health", "power_state")
 
   if (mode %in% discrete_modes) {
@@ -635,7 +635,7 @@ ksl_pdf_bw_draw_legend <- function(x, y, w, mode) {
                   col = KSAL_BW$text))
     }
   } else {
-    maxv <- KSL_SCALE_MAX[[mode]]
+    maxv <- COPS_SCALE_MAX[[mode]]
     if (is.null(maxv)) maxv <- 100
     minv <- if (identical(mode, "temperature")) 18 else 0
     label_text <- switch(mode,
@@ -667,7 +667,7 @@ ksl_pdf_bw_draw_legend <- function(x, y, w, mode) {
 }
 
 # B/W page
-ksl_pdf_bw_draw_page <- function(page_racks, page_num, total_pages, nodes, mode) {
+cops_pdf_bw_draw_page <- function(page_racks, page_num, total_pages, nodes, mode) {
   grid.newpage()
 
   n <- length(page_racks)
@@ -687,7 +687,7 @@ ksl_pdf_bw_draw_page <- function(page_racks, page_num, total_pages, nodes, mode)
   rack_h <- cell_h - gap
 
   # Title
-  grid.text("KSL HPC Operations Console - Rack Layout",
+  grid.text("COPS HPC Operations Console - Rack Layout",
     x = unit(margin, "inches"),
     y = unit(PAGE_H - margin - title_h / 2, "inches"),
     just = c("left", "centre"),
@@ -713,7 +713,7 @@ ksl_pdf_bw_draw_page <- function(page_racks, page_num, total_pages, nodes, mode)
     cell_y_top <- content_top - (row_idx - 1) * cell_h
     rack_x <- cell_x + gap / 2
     rack_y_top <- cell_y_top - gap / 2
-    ksl_pdf_bw_draw_rack(page_racks[[i]], rack_x, rack_y_top, rack_w, rack_h,
+    cops_pdf_bw_draw_rack(page_racks[[i]], rack_x, rack_y_top, rack_w, rack_h,
                          nodes, mode)
   }
 
@@ -722,10 +722,10 @@ ksl_pdf_bw_draw_page <- function(page_racks, page_num, total_pages, nodes, mode)
   grid.lines(x = unit(c(margin, PAGE_W - margin), "inches"),
              y = unit(legend_y + legend_h - 0.02, "inches"),
              gp = gpar(col = KSAL_BW$border, lwd = 0.3))
-  ksl_pdf_bw_draw_legend(margin, legend_y, avail_w, mode)
+  cops_pdf_bw_draw_legend(margin, legend_y, avail_w, mode)
 
   # Footer
-  grid.text(sprintf("Generated %s  -  KSL HPC Operations Console",
+  grid.text(sprintf("Generated %s  -  COPS HPC Operations Console",
             format(Sys.time(), "%Y-%m-%d %H:%M")),
     x = unit(margin, "inches"),
     y = unit(margin / 2, "inches"),
@@ -734,8 +734,8 @@ ksl_pdf_bw_draw_page <- function(page_racks, page_num, total_pages, nodes, mode)
 }
 
 # Main B/W export function
-ksl_export_racks_pdf_bw <- function(data, mode, output_file) {
-  csv_path <- KSL_CONFIG$racks_file
+cops_export_racks_pdf_bw <- function(data, mode, output_file) {
+  csv_path <- COPS_CONFIG$racks_file
   if (!nzchar(csv_path) || !file.exists(csv_path)) {
     csv_path <- file.path(getwd(), "config", "racks.csv")
   }
@@ -743,7 +743,7 @@ ksl_export_racks_pdf_bw <- function(data, mode, output_file) {
     stop("Racks CSV file not found")
   }
 
-  racks <- ksl_pdf_build_slots(csv_path)
+  racks <- cops_pdf_build_slots(csv_path)
   if (length(racks) == 0) {
     stop("No racks found in CSV: ", csv_path)
   }
@@ -759,7 +759,7 @@ ksl_export_racks_pdf_bw <- function(data, mode, output_file) {
     lo <- (page - 1) * KSAL_PDF_RACKS_PER_PAGE + 1
     hi <- min(page * KSAL_PDF_RACKS_PER_PAGE, total_racks)
     page_racks <- racks[lo:hi]
-    ksl_pdf_bw_draw_page(page_racks, page, total_pages, data$nodes, mode)
+    cops_pdf_bw_draw_page(page_racks, page, total_pages, data$nodes, mode)
   }
 
   invisible(output_file)

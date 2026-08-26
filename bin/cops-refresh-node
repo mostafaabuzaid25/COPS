@@ -1,0 +1,69 @@
+#!/usr/bin/env Rscript
+# cops-refresh-node — refresh one node and re-merge the snapshot.
+#
+# Usage: cops-refresh-node <hostname>
+#
+# Looks up the node in racks.csv, runs bin/cops-collect-one-node with the
+# correct 5 positional arguments, processes the resulting raw file, and
+# re-runs cops_merge_collection() so the merged all.json reflects the new data.
+
+args <- commandArgs(trailingOnly = TRUE)
+if (length(args) == 0L || !nzchar(args[1])) {
+  stop("Usage: cops-refresh-node <hostname>")
+}
+host <- trimws(args[1])
+base <- Sys.getenv("COPS_APP_DIR", Sys.getenv("COPS_BASE", "/opt/COPS"))
+setwd(base)
+source(file.path(base, "R", "api_client.R"))
+source(file.path(base, "R", "ssh.R"))
+source(file.path(base, "R", "inventory.R"))
+source(file.path(base, "R", "collect.R"))
+
+cops_ensure_collection_dirs()
+raw_dir <- file.path(COPS_COLLECTION_DIR, "raw")
+raw_file <- file.path(raw_dir, paste0(host, ".json"))
+if (file.exists(raw_file)) file.remove(raw_file)
+started_file <- file.path(raw_dir, paste0(host, ".started"))
+if (file.exists(started_file)) file.remove(started_file)
+
+racks <- cops_read_inventory()
+servers <- cops_inventory_servers(racks)
+idx <- which(servers$hostname == host)
+if (length(idx) == 0L) {
+  stop(sprintf("host %s not found in rack inventory", host))
+}
+i <- idx[1L]
+
+bmc_ip <- if ("bmc_ip" %in% names(servers)) cops_clean_scalar(servers$bmc_ip[i]) else ""
+low_bw <- if ("low_bw" %in% names(servers)) cops_clean_scalar(servers$low_bw[i]) else ""
+if (!nzchar(low_bw)) low_bw <- cops_legacy_name(host)
+if (!nzchar(bmc_ip)) bmc_ip <- cops_resolve_bmc_ip(host, low_bw)
+ssh_target <- if ("high_bw" %in% names(servers)) cops_clean_scalar(servers$high_bw[i]) else ""
+if (!nzchar(ssh_target)) ssh_target <- host
+cluster <- cops_node_cluster(host, cops_slurm_node_clusters(), racks = servers)
+ssh_head <- if (!is.null(cluster)) cops_cluster_head_node(cluster, cops_load_clusters()) else ""
+if (is.null(ssh_head)) ssh_head <- ""
+node_type <- if ("type" %in% names(servers)) cops_clean_scalar(servers$type[i]) else "cpu"
+
+cmd <- file.path(base, "bin", "cops-collect-one-node")
+probe_b64 <- gsub("\n", "", jsonlite::base64_enc(charToRaw(COPS_SSH_PROBE)), fixed = TRUE)
+full_cmd <- sprintf(
+  "COPS_BMC_CREDS=%s COPS_COLLECTION_DIR=%s COPS_SSH_PROBE_B64=%s %s %s %s %s %s %s",
+  shQuote(COPS_BMC_CREDS), shQuote(COPS_COLLECTION_DIR), shQuote(probe_b64),
+  shQuote(cmd), shQuote(host), shQuote(bmc_ip), shQuote(ssh_target), shQuote(ssh_head), shQuote(node_type))
+rc <- system(full_cmd, wait = TRUE)
+if (rc != 0L) {
+  stop(sprintf("cops-collect-one-node failed for %s (rc=%d)", host, rc))
+}
+if (!file.exists(raw_file)) {
+  stop(sprintf("cops-collect-one-node produced no raw output for %s", host))
+}
+
+res <- cops_process_raw_node_file(raw_file)
+if (file.exists(raw_file)) file.remove(raw_file)
+if (res$state == "failed") {
+  stop(sprintf("processing raw file for %s failed: %s", host, res$message))
+}
+
+cops_merge_collection()
+cat(sprintf("%s refreshed\n", host))

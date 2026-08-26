@@ -5,7 +5,7 @@
 # source edits.  Override them via config/site.yml or COPS_* environment
 # variables.
 
-KSL_SITE_DEFAULTS <- list(
+COPS_SITE_DEFAULTS <- list(
   mgmt = Sys.getenv("COPS_MGMT", "cops-mgmt"),
   fnd  = Sys.getenv("COPS_FND", "cops.example.edu"),
   fnd_port = as.integer(Sys.getenv("COPS_FND_PORT", "3838")),
@@ -20,47 +20,47 @@ KSL_SITE_DEFAULTS <- list(
   superusers = Sys.getenv("COPS_SUPERUSERS", "root,admin"),
   bootstrap_admins = Sys.getenv("COPS_BOOTSTRAP_ADMINS", "root,admin"),
   clusters_config = Sys.getenv("COPS_CLUSTERS_CONFIG",
-                               Sys.getenv("KSL_CLUSTERS_CONFIG", "/etc/ksl-hpc/clusters/clusters.json")),
+                               Sys.getenv("COPS_CLUSTERS_CONFIG", "/etc/cops-hpc/clusters/clusters.json")),
   bmc_creds_file = Sys.getenv("COPS_BMC_CREDS_FILE",
-                              Sys.getenv("KSL_BMC_CREDS", "/etc/ksl-hpc/bmc_creds.json")),
+                              Sys.getenv("COPS_BMC_CREDS", "/etc/cops-hpc/bmc_creds.json")),
   racks_file = Sys.getenv("COPS_RACKS_FILE",
-                          Sys.getenv("KSL_RACKS", file.path(Sys.getenv("COPS_APP_DIR", "/opt/ksl-hpc-ops"), "config", "racks.csv"))),
+                          Sys.getenv("COPS_RACKS", file.path(Sys.getenv("COPS_APP_DIR", "/opt/COPS"), "config", "racks.csv"))),
   bmc_map_file = Sys.getenv("COPS_BMC_MAP_FILE",
-                            Sys.getenv("KSL_BMC_MAP", file.path(Sys.getenv("COPS_APP_DIR", "/opt/ksl-hpc-ops"), "config", "bmc_map.txt"))),
+                            Sys.getenv("COPS_BMC_MAP", file.path(Sys.getenv("COPS_APP_DIR", "/opt/COPS"), "config", "bmc_map.txt"))),
   master_key = Sys.getenv("COPS_MASTER_KEY", "/etc/cops-auth/master.key"),
   auth_db = Sys.getenv("COPS_AUTH_DB", "/var/lib/cops-auth/auth.sqlite"),
   auth_mode_file = Sys.getenv("COPS_AUTH_MODE_FILE", "/var/lib/cops-auth/control/auth-mode.json"),
-  auth_legacy_password_file = Sys.getenv("COPS_AUTH_LEGACY_PASSWORD_FILE", "/etc/ksl-hpc/auth.json"),
-  audit_log = Sys.getenv("COPS_AUDIT_LOG", "/var/log/ksl-hpc-ops/audit.log"),
+  auth_legacy_password_file = Sys.getenv("COPS_AUTH_LEGACY_PASSWORD_FILE", "/etc/cops-hpc/auth.json"),
+  audit_log = Sys.getenv("COPS_AUDIT_LOG", "/var/log/cops-hpc-ops/audit.log"),
   sel_archive_dir = Sys.getenv("COPS_SEL_ARCHIVE_DIR", "/var/lib/cops/sel-archive"),
-  app_dir = Sys.getenv("COPS_APP_DIR", "/opt/ksl-hpc-ops"),
+  app_dir = Sys.getenv("COPS_APP_DIR", "/opt/COPS"),
   cache_dir = Sys.getenv("COPS_CACHE_DIR",
-                         Sys.getenv("KSL_CACHE_DIR", "/var/cache/ksl-hpc-ops")),
+                         Sys.getenv("COPS_CACHE_DIR", "/var/cache/cops-hpc-ops")),
   collection_dir = Sys.getenv("COPS_COLLECTION_DIR",
-                              Sys.getenv("KSL_COLLECTION_DIR", "/etc/ksl-hpc-ops/collection")),
+                              Sys.getenv("COPS_COLLECTION_DIR", "/etc/cops-hpc-ops/collection")),
   collection_merged_file = Sys.getenv("COPS_COLLECTION_FILE",
-                                      Sys.getenv("KSL_COLLECTION_FILE", "/etc/ksl-hpc-ops/collection/merged/all.json")),
-  log_dir = Sys.getenv("COPS_LOG_DIR", "/var/log/ksl-hpc-ops"),
-  console_token_file = Sys.getenv("COPS_CONSOLE_TOKEN_FILE", "/etc/ksl-hpc-ops/console-tokens"),
+                                      Sys.getenv("COPS_COLLECTION_FILE", "/etc/cops-hpc-ops/collection/merged/all.json")),
+  log_dir = Sys.getenv("COPS_LOG_DIR", "/var/log/cops-hpc-ops"),
+  console_token_file = Sys.getenv("COPS_CONSOLE_TOKEN_FILE", "/etc/cops-hpc-ops/console-tokens"),
   console_ttl = as.integer(Sys.getenv("COPS_CONSOLE_TTL", "3600")),
-  console_log_dir = Sys.getenv("COPS_CONSOLE_LOG_DIR", "/var/log/ksl-hpc-ops"),
+  console_log_dir = Sys.getenv("COPS_CONSOLE_LOG_DIR", "/var/log/cops-hpc-ops"),
   refresh_log = Sys.getenv("COPS_REFRESH_LOG", ""),
   reports_dir = Sys.getenv("COPS_REPORTS_DIR", ""),
   notify_snapshot = Sys.getenv("COPS_NOTIFY_SNAPSHOT", ""),
-  ipmi_cycle_file = Sys.getenv("COPS_IPMI_CYCLE_FILE", "/etc/ksl-hpc-ops/collection/cycle_min"),
+  ipmi_cycle_file = Sys.getenv("COPS_IPMI_CYCLE_FILE", "/etc/cops-hpc-ops/collection/cycle_min"),
   slurm_head_example = Sys.getenv("COPS_SLURM_HEAD_EXAMPLE", "cluster-head"),
   lib_dir = Sys.getenv("COPS_LIB_DIR", "/var/lib/cops")
 )
 
-KSL_SITE <- KSL_SITE_DEFAULTS
+COPS_SITE <- COPS_SITE_DEFAULTS
 
-ksl_merge_site <- function(base, override) {
+cops_merge_site <- function(base, override) {
   if (!is.list(override) || length(override) == 0) return(base)
   res <- base
   for (nm in names(override)) {
     if (nm %in% names(res) && is.list(res[[nm]]) && is.list(override[[nm]]) &&
         !is.null(names(override[[nm]]))) {
-      res[[nm]] <- ksl_merge_site(res[[nm]], override[[nm]])
+      res[[nm]] <- cops_merge_site(res[[nm]], override[[nm]])
     } else {
       res[[nm]] <- override[[nm]]
     }
@@ -68,13 +68,13 @@ ksl_merge_site <- function(base, override) {
   res
 }
 
-ksl_site <- function() {
-  if (exists("KSL_SITE", envir = .GlobalEnv)) {
-    cached <- get("KSL_SITE", envir = .GlobalEnv)
+cops_site <- function() {
+  if (exists("COPS_SITE", envir = .GlobalEnv)) {
+    cached <- get("COPS_SITE", envir = .GlobalEnv)
     if (!is.null(cached) && is.list(cached)) return(cached)
   }
 
-  cfg <- KSL_SITE_DEFAULTS
+  cfg <- COPS_SITE_DEFAULTS
 
   # Environment variables override defaults.
   env <- list(
@@ -129,20 +129,20 @@ ksl_site <- function() {
   if (file.exists(path)) {
     tryCatch({
       y <- yaml::read_yaml(path)
-      if (is.list(y) && length(y) > 0) cfg <- ksl_merge_site(cfg, y)
+      if (is.list(y) && length(y) > 0) cfg <- cops_merge_site(cfg, y)
     }, error = function(e) {
       message("[COPS][site] failed to load config/site.yml: ", conditionMessage(e))
     })
   }
 
   # Environment variables override site.yml for ops/runtime reconfiguration.
-  if (length(env) > 0) cfg <- ksl_merge_site(cfg, env)
+  if (length(env) > 0) cfg <- cops_merge_site(cfg, env)
 
   # Derive cache-derived paths when not explicitly configured.
   if (!nzchar(as.character(cfg$refresh_log))) cfg$refresh_log <- file.path(cfg$cache_dir, "refresh.log")
   if (!nzchar(as.character(cfg$reports_dir))) cfg$reports_dir <- file.path(cfg$cache_dir, "reports")
   if (!nzchar(as.character(cfg$notify_snapshot))) cfg$notify_snapshot <- file.path(cfg$cache_dir, "notify-prev-snapshot.rds")
 
-  assign("KSL_SITE", cfg, envir = .GlobalEnv)
+  assign("COPS_SITE", cfg, envir = .GlobalEnv)
   cfg
 }

@@ -124,7 +124,7 @@ Clicking any rack slot opens the **node drawer** (see
 `Shiny.setInputValue('node_click', ...)`, which triggers the drawer modal.
 
 Rack clicks carry the rack-CSV (legacy) name; snapshot keys are Slurm names.
-The drawer resolves the name with `ksl_resolve_node()` before loading data.
+The drawer resolves the name with `cops_resolve_node()` before loading data.
 
 ## Pagination
 
@@ -143,7 +143,7 @@ The toolbar includes two PDF export buttons:
 | Export PDF | Color rack layout with mode coloring |
 | Export B/W | Black-and-white layout for printing |
 
-Both use `ksl_export_racks_pdf()` / `ksl_export_racks_pdf_bw()` in
+Both use `cops_export_racks_pdf()` / `cops_export_racks_pdf_bw()` in
 `R/rack_pdf.R`.
 
 ## Related documentation

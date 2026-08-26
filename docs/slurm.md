@@ -12,9 +12,9 @@ serializer plugin (`--json` fails), so **text parsing is mandatory**.
 
 | Command | Purpose | Parsed by |
 |---|---|---|
-| `sinfo -N -l -r` | Node list with long format | `ksl_build_slurm_index()` |
-| `scontrol show nodes` | Detailed per-node state, resources, GRES | `ksl_build_slurm_index()` |
-| `squeue -h -a -t RUNNING,COMPLETING` | Running/completing jobs, expanded per-node | `ksl_build_slurm_index()` |
+| `sinfo -N -l -r` | Node list with long format | `cops_build_slurm_index()` |
+| `scontrol show nodes` | Detailed per-node state, resources, GRES | `cops_build_slurm_index()` |
+| `squeue -h -a -t RUNNING,COMPLETING` | Running/completing jobs, expanded per-node | `cops_build_slurm_index()` |
 | `sacct -X -S now-1day` | Recent job history (last 24 hours) | Stored raw |
 | `scontrol show partition` | Partition configuration | Stored raw |
 
@@ -74,7 +74,7 @@ state, runtime, time limit, time left, CPUs, partition, GRES, nodelist).
 > **last** in the squeue format and split with a bounded maxsplit so
 > embedded delimiters cannot corrupt parsing.
 
-Each job placement is indexed by node name in `ksl_build_slurm_index()` and
+Each job placement is indexed by node name in `cops_build_slurm_index()` and
 attached to the node's merged record as `node$jobs`.
 
 ## GRES / GPU allocation
@@ -114,8 +114,8 @@ Slurm/Jobs tabs show "No cluster registered."
 
 ### Validation
 
-- Node names are validated by `ksl_valid_node()` (allowlist + trusted inventory)
-- Drain reasons are validated by `ksl_valid_drain_reason()` — shell
+- Node names are validated by `cops_valid_node()` (allowlist + trusted inventory)
+- Drain reasons are validated by `cops_valid_drain_reason()` — shell
   metacharacters (`;$\|&<>!\"'{}()[]`) and control characters are rejected
 - Commands use `scontrol` with `shQuote()` for the reason, not shell string
   interpolation
@@ -137,8 +137,8 @@ Node names exist in two forms and mixing them silently breaks features:
 | Legacy | `cpu-legacy-01` | Rack CSV, `bmc_map.txt` |
 
 The difference is a `t` before the trailing digits. Always convert with
-`ksl_slurm_name()` / `ksl_legacy_name()` and resolve snapshot lookups with
-`ksl_resolve_node()`. Never hand-roll the regex — appending `t`
+`cops_slurm_name()` / `cops_legacy_name()` and resolve snapshot lookups with
+`cops_resolve_node()`. Never hand-roll the regex — appending `t`
 unconditionally yields `gpu-node-01` → `gpu-node-01t`, which matches nothing.
 
 ## Related documentation

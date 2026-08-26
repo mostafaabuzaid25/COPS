@@ -13,7 +13,7 @@ library(scico)
 
 # --- Categorical defaults (kept as named character vectors) ------------------
 
-KSL_SLURM_DEFAULTS <- c(
+COPS_SLURM_DEFAULTS <- c(
   IDLE = "#2FB344",
   MIXED = "#12B8A6",
   "MIXED-" = "#748FFC",
@@ -31,7 +31,7 @@ KSL_SLURM_DEFAULTS <- c(
   "NOT COLLECTED" = "#AAB4C2"
 )
 
-KSL_HEALTH_DEFAULTS <- c(
+COPS_HEALTH_DEFAULTS <- c(
   HEALTHY = "#2FB344", WARNING = "#F5A300", CRITICAL = "#F03E3E",
   OFF = "#121923",
   "SSH UNAVAILABLE" = "#9C36B5", "BMC UNAVAILABLE" = "#4DABF7",
@@ -39,7 +39,7 @@ KSL_HEALTH_DEFAULTS <- c(
   UNKNOWN = "#6F7D90"
 )
 
-KSL_TYPE_DEFAULTS <- c(
+COPS_TYPE_DEFAULTS <- c(
   gpu            = "#009E73",
   cpu            = "#0072B2",
   smp            = "#0072B2",
@@ -56,17 +56,17 @@ KSL_TYPE_DEFAULTS <- c(
 
 # --- Configuration key aliases -----------------------------------------------
 
-KSL_COLOR_SECTION_KEY <- list(
+COPS_COLOR_SECTION_KEY <- list(
   slurm      = "slurm",
   health     = "health",
   node_types = "hardware"   # legacy key used in older `colors$hardware`
 )
 
-KSL_METRIC_MODES <- c("cpu", "gpu", "temperature", "power")
+COPS_METRIC_MODES <- c("cpu", "gpu", "temperature", "power")
 
 # --- Theme choices -----------------------------------------------------------
 
-KSL_CATEGORICAL_THEME_CHOICES <- c(
+COPS_CATEGORICAL_THEME_CHOICES <- c(
   "COPS Default"    = "cops_default",
   "Semantic Dark"   = "semantic_dark",
   "Dark 3"          = "dark3",
@@ -79,7 +79,7 @@ KSL_CATEGORICAL_THEME_CHOICES <- c(
   "Custom"          = "custom"
 )
 
-KSL_METRIC_THEME_CHOICES <- list(
+COPS_METRIC_THEME_CHOICES <- list(
   cpu = c(
     "Viridis"    = "viridis",
     "Cividis"    = "cividis",
@@ -123,13 +123,13 @@ KSL_METRIC_THEME_CHOICES <- list(
 
 # --- Defaults and recommended starting points --------------------------------
 
-ksl_default_color_scheme <- function() {
+cops_default_color_scheme <- function() {
   list(
-    slurm = list(theme = "cops_default", colors = as.list(KSL_SLURM_DEFAULTS)),
+    slurm = list(theme = "cops_default", colors = as.list(COPS_SLURM_DEFAULTS)),
     health = list(theme = "semantic_dark",
-                  colors = as.list(ksl_categorical_palette("health", "semantic_dark", NULL))),
+                  colors = as.list(cops_categorical_palette("health", "semantic_dark", NULL))),
     node_types = list(theme = "dark3",
-                      colors = as.list(ksl_node_type_palette("dark3", NULL))),
+                      colors = as.list(cops_node_type_palette("dark3", NULL))),
     metrics = list(
       cpu         = list(theme = "viridis", colors = list()),
       gpu         = list(theme = "plasma", colors = list()),
@@ -141,11 +141,11 @@ ksl_default_color_scheme <- function() {
 
 # --- Section defaults --------------------------------------------------------
 
-ksl_section_defaults <- function(section) {
+cops_section_defaults <- function(section) {
   switch(section,
-         slurm      = KSL_SLURM_DEFAULTS,
-         health     = KSL_HEALTH_DEFAULTS,
-         node_types = KSL_TYPE_DEFAULTS,
+         slurm      = COPS_SLURM_DEFAULTS,
+         health     = COPS_HEALTH_DEFAULTS,
+         node_types = COPS_TYPE_DEFAULTS,
              stop("Unknown color section: ", section))
 }
 
@@ -155,7 +155,7 @@ ksl_section_defaults <- function(section) {
 # a colour to each family, then expands the family colour to every state in
 # that family.
 
-KSL_SEMANTIC_HUES <- c(
+COPS_SEMANTIC_HUES <- c(
   green  = 130,
   blue   = 240,
   cyan   = 185,
@@ -166,7 +166,7 @@ KSL_SEMANTIC_HUES <- c(
   gray   = 0
 )
 
-KSL_SLURM_SEMANTIC <- list(
+COPS_SLURM_SEMANTIC <- list(
   green  = c("IDLE"),
   blue   = c("MIXED", "ALLOCATED"),
   cyan   = c("COMPLETING"),
@@ -177,7 +177,7 @@ KSL_SLURM_SEMANTIC <- list(
   gray   = c("UNKNOWN", "NOT COLLECTED")
 )
 
-KSL_HEALTH_SEMANTIC <- list(
+COPS_HEALTH_SEMANTIC <- list(
   green  = c("HEALTHY"),
   blue   = c("BMC UNAVAILABLE"),
   cyan   = character(0),
@@ -191,10 +191,10 @@ KSL_HEALTH_SEMANTIC <- list(
 # --- Theme HCL parameters ----------------------------------------------------
 #
 # For each categorical theme (except the fixed ones) we specify how the
-# semantic-family HCL colours are built.  `h` is taken from KSL_SEMANTIC_HUES.
+# semantic-family HCL colours are built.  `h` is taken from COPS_SEMANTIC_HUES.
 # `c` and `l` can be scalars or named vectors per family.
 
-KSL_CATEGORICAL_THEME_PARAMS <- list(
+COPS_CATEGORICAL_THEME_PARAMS <- list(
   semantic_dark = list(
     c = 55,
     l = 40
@@ -236,7 +236,7 @@ KSL_CATEGORICAL_THEME_PARAMS <- list(
 )
 
 # Map the user-visible theme keys to colorspace qualitative palette names.
-KSL_NODE_TYPE_COLORSPACE_PALS <- c(
+COPS_NODE_TYPE_COLORSPACE_PALS <- c(
   dark3   = "Dark 3",
   harmonic= "Harmonic",
   dynamic = "Dynamic",
@@ -246,18 +246,18 @@ KSL_NODE_TYPE_COLORSPACE_PALS <- c(
 
 # --- Build a semantic family palette -----------------------------------------
 
-ksl_semantic_family_palette <- function(theme) {
+cops_semantic_family_palette <- function(theme) {
   if (identical(theme, "cops_default")) return(NULL)  # use fixed defaults
   if (identical(theme, "custom"))       return(NULL)
 
-  params <- KSL_CATEGORICAL_THEME_PARAMS[[theme]]
+  params <- COPS_CATEGORICAL_THEME_PARAMS[[theme]]
   if (is.null(params)) {
     warning("Unknown categorical theme '", theme, "'; using cops_default")
     return(NULL)
   }
 
-  families <- names(KSL_SEMANTIC_HUES)
-  h <- if (!is.null(params$h)) params$h else KSL_SEMANTIC_HUES
+  families <- names(COPS_SEMANTIC_HUES)
+  h <- if (!is.null(params$h)) params$h else COPS_SEMANTIC_HUES
   if (length(h) == 1) h <- setNames(rep(h, length(families)), families)
   h <- h[families]
 
@@ -290,12 +290,12 @@ ksl_semantic_family_palette <- function(theme) {
 
 # --- Expand family palette to a full section color map -----------------------
 
-ksl_categorical_palette <- function(section, theme, current = NULL) {
-  defaults <- ksl_section_defaults(section)
+cops_categorical_palette <- function(section, theme, current = NULL) {
+  defaults <- cops_section_defaults(section)
   # Node types have their own palette engine (qualitative HCL) and must not
   # be routed through the semantic family expansion meant for Slurm/Health.
   if (identical(section, "node_types")) {
-    return(ksl_node_type_palette(theme, current))
+    return(cops_node_type_palette(theme, current))
   }
   if (identical(theme, "cops_default")) return(defaults)
   if (identical(theme, "custom")) {
@@ -308,8 +308,8 @@ ksl_categorical_palette <- function(section, theme, current = NULL) {
     return(defaults)
   }
 
-  mapping <- if (identical(section, "slurm")) KSL_SLURM_SEMANTIC else KSL_HEALTH_SEMANTIC
-  family_cols <- ksl_semantic_family_palette(theme)
+  mapping <- if (identical(section, "slurm")) COPS_SLURM_SEMANTIC else COPS_HEALTH_SEMANTIC
+  family_cols <- cops_semantic_family_palette(theme)
   if (is.null(family_cols)) return(defaults)
 
   res <- defaults
@@ -324,8 +324,8 @@ ksl_categorical_palette <- function(section, theme, current = NULL) {
 
 # --- Node type palette -------------------------------------------------------
 
-ksl_node_type_palette <- function(theme, current = NULL) {
-  defaults <- KSL_TYPE_DEFAULTS
+cops_node_type_palette <- function(theme, current = NULL) {
+  defaults <- COPS_TYPE_DEFAULTS
   if (identical(theme, "cops_default")) return(defaults)
   if (identical(theme, "custom")) {
     if (!is.null(current) && length(current) > 0) {
@@ -337,7 +337,7 @@ ksl_node_type_palette <- function(theme, current = NULL) {
   }
 
   n <- length(defaults)
-  pal <- KSL_NODE_TYPE_COLORSPACE_PALS[theme]
+  pal <- COPS_NODE_TYPE_COLORSPACE_PALS[theme]
   if (!is.na(pal) && !is.null(pal)) {
     cols <- tryCatch(
       qualitative_hcl(n, palette = as.character(pal)),
@@ -362,7 +362,7 @@ ksl_node_type_palette <- function(theme, current = NULL) {
 
 # --- Metric palettes ---------------------------------------------------------
 
-ksl_metric_palette <- function(mode, theme, n = 9) {
+cops_metric_palette <- function(mode, theme, n = 9) {
   if (n < 2) n <- 2
   safe <- function(x) {
     tryCatch(as.character(x), error = function(e) rep("#6F7D90", n))
@@ -371,7 +371,7 @@ ksl_metric_palette <- function(mode, theme, n = 9) {
   if (identical(theme, "custom")) {
     # Custom continuous palettes are not editable in the first release;
     # fall back to the current default for that mode.
-    theme <- KSL_METRIC_THEME_CHOICES[[mode]][[1]]
+    theme <- COPS_METRIC_THEME_CHOICES[[mode]][[1]]
     if (is.null(theme)) theme <- "viridis"
   }
 
@@ -399,31 +399,31 @@ ksl_metric_palette <- function(mode, theme, n = 9) {
 }
 
 # Metric palette cache: key is "mode/theme" so re-renders are cheap.
-KSL_METRIC_PALETTE_CACHE <- new.env(parent = emptyenv())
+COPS_METRIC_PALETTE_CACHE <- new.env(parent = emptyenv())
 
-ksl_metric_palette_cached <- function(mode, theme, n = 9) {
+cops_metric_palette_cached <- function(mode, theme, n = 9) {
   key <- paste(mode, theme, n, sep = "/")
-  if (!exists(key, envir = KSL_METRIC_PALETTE_CACHE)) {
-    assign(key, ksl_metric_palette(mode, theme, n), envir = KSL_METRIC_PALETTE_CACHE)
+  if (!exists(key, envir = COPS_METRIC_PALETTE_CACHE)) {
+    assign(key, cops_metric_palette(mode, theme, n), envir = COPS_METRIC_PALETTE_CACHE)
   }
-  get(key, envir = KSL_METRIC_PALETTE_CACHE)
+  get(key, envir = COPS_METRIC_PALETTE_CACHE)
 }
 
-ksl_metric_theme_current <- function(mode, cfg = KSL_CLUSTERS_CFG) {
+cops_metric_theme_current <- function(mode, cfg = COPS_CLUSTERS_CFG) {
   theme <- tryCatch(
     cfg$color_scheme$metrics[[mode]]$theme,
     error = function(e) NULL
   )
   if (!is.null(theme) && nzchar(theme)) return(theme)
-  KSL_METRIC_THEME_CHOICES[[mode]][[1]]
+  COPS_METRIC_THEME_CHOICES[[mode]][[1]]
 }
 
 #' Interpolate a colour along a continuous metric palette for a given mode.
-ksl_metric_color <- function(mode, fraction) {
+cops_metric_color <- function(mode, fraction) {
   if (!is.finite(fraction)) return("#6F7D90")
   fraction <- max(0, min(1, fraction))
-  theme <- ksl_metric_theme_current(mode)
-  stops <- ksl_metric_palette_cached(mode, theme, n = 9)
+  theme <- cops_metric_theme_current(mode)
+  stops <- cops_metric_palette_cached(mode, theme, n = 9)
   n <- length(stops)
   # Find the surrounding stop pair and linearly interpolate in RGB.
   pos <- fraction * (n - 1)
@@ -438,17 +438,17 @@ ksl_metric_color <- function(mode, fraction) {
 }
 
 #' Backwards-compatible heat colour alias.  Uses the temperature palette.
-ksl_heat_colour <- function(fraction) {
-  ksl_metric_color("temperature", fraction)
+cops_heat_colour <- function(fraction) {
+  cops_metric_color("temperature", fraction)
 }
 
 #' Colour for a BMC power-state label (on / off / unknown).
 #' Derives the colour from the selected Power metric palette while keeping
 #' the label text readable.
-ksl_power_state_color <- function(pst) {
+cops_power_state_color <- function(pst) {
   pst <- tolower(as.character(pst)[1])
   frac <- if (pst == "on") 0.85 else if (pst == "off") 0.0 else 0.45
-  col <- ksl_metric_color("power", frac)
+  col <- cops_metric_color("power", frac)
   rgb <- col2rgb(col)
   # White text is used on the slot, so keep background luminance readable.
   lum <- as.numeric(c(0.299, 0.587, 0.114) %*% rgb)
@@ -465,7 +465,7 @@ ksl_power_state_color <- function(pst) {
 # --- Load / save / migrate colour scheme -------------------------------------
 
 #' Normalize a list to a named character vector.
-ksl_colors_as_vector <- function(x) {
+cops_colors_as_vector <- function(x) {
   if (is.null(x) || length(x) == 0) return(NULL)
   vals <- as.character(unlist(x, use.names = FALSE))
   nms <- if (!is.null(names(x))) names(x) else as.character(seq_along(x))
@@ -474,8 +474,8 @@ ksl_colors_as_vector <- function(x) {
 }
 
 #' Load the full color scheme.  Migrates old `colors$slurm/health/hardware`.
-ksl_load_color_scheme <- function(cfg) {
-  defaults <- ksl_default_color_scheme()
+cops_load_color_scheme <- function(cfg) {
+  defaults <- cops_default_color_scheme()
   if (is.null(cfg) || !is.list(cfg)) return(defaults)
 
   scheme <- cfg$color_scheme
@@ -500,7 +500,7 @@ ksl_load_color_scheme <- function(cfg) {
       }
     }
     # Ensure every default state has a value.
-    full <- as.list(ksl_section_defaults(sec))
+    full <- as.list(cops_section_defaults(sec))
     for (nm in names(full)) {
       if (is.null(sec_scheme$colors[[nm]])) sec_scheme$colors[[nm]] <- full[[nm]]
     }
@@ -508,12 +508,12 @@ ksl_load_color_scheme <- function(cfg) {
     # Detect whether the saved colours are still the exact preset; if not,
     # mark the section as Custom.
     preset <- if (identical(sec, "node_types")) {
-      ksl_node_type_palette(sec_scheme$theme, sec_scheme$colors)
+      cops_node_type_palette(sec_scheme$theme, sec_scheme$colors)
     } else {
-      ksl_categorical_palette(sec, sec_scheme$theme, sec_scheme$colors)
+      cops_categorical_palette(sec, sec_scheme$theme, sec_scheme$colors)
     }
-    preset_vec <- ksl_colors_as_vector(preset)
-    current_vec <- ksl_colors_as_vector(sec_scheme$colors)
+    preset_vec <- cops_colors_as_vector(preset)
+    current_vec <- cops_colors_as_vector(sec_scheme$colors)
     if (!identical(current_vec[names(preset_vec)], preset_vec)) {
       sec_scheme$theme <- "custom"
     }
@@ -523,7 +523,7 @@ ksl_load_color_scheme <- function(cfg) {
 
   # Metric sections
   if (is.null(scheme$metrics)) scheme$metrics <- defaults$metrics
-  for (mode in KSL_METRIC_MODES) {
+  for (mode in COPS_METRIC_MODES) {
     if (is.null(scheme$metrics[[mode]]) || !is.list(scheme$metrics[[mode]])) {
       scheme$metrics[[mode]] <- defaults$metrics[[mode]]
     }
@@ -540,7 +540,7 @@ ksl_load_color_scheme <- function(cfg) {
 }
 
 #' Merge user overrides into the default colour vector.
-ksl_load_named_colors <- function(section, defaults, cfg = KSL_CLUSTERS_CFG) {
+cops_load_named_colors <- function(section, defaults, cfg = COPS_CLUSTERS_CFG) {
   if (!is.null(cfg$color_scheme)) {
     key <- if (identical(section, "hardware")) "node_types" else section
     stored <- tryCatch(cfg$color_scheme[[key]]$colors, error = function(e) NULL)
@@ -569,7 +569,7 @@ ksl_load_named_colors <- function(section, defaults, cfg = KSL_CLUSTERS_CFG) {
 
 #' Save the color scheme into the cluster config.  Keeps old keys out of the
 #' way by moving all colour data into `cfg$color_scheme`.
-ksl_save_color_scheme <- function(cfg, scheme) {
+cops_save_color_scheme <- function(cfg, scheme) {
   if (is.null(cfg) || !is.list(cfg)) cfg <- list()
   cfg$color_scheme <- scheme
   # Remove the old flat keys so the new structure is the single source.
@@ -582,15 +582,15 @@ ksl_save_color_scheme <- function(cfg, scheme) {
 }
 
 #' Refresh the runtime colour globals after a config load/save.
-ksl_refresh_color_globals <- function(cfg) {
-  scheme <- ksl_load_color_scheme(cfg)
-  KSL_COLOR_SCHEME <<- scheme
-  KSL_SLURM_COLOURS    <<- ksl_load_named_colors("slurm", KSL_SLURM_DEFAULTS, cfg)
-  KSL_HEALTH_COLOURS   <<- ksl_load_named_colors("health", KSL_HEALTH_DEFAULTS, cfg)
-  KSL_TYPE_COLOURS     <<- ksl_load_named_colors("hardware", KSL_TYPE_DEFAULTS, cfg)
-  KSL_METRIC_THEMES    <<- scheme$metrics
+cops_refresh_color_globals <- function(cfg) {
+  scheme <- cops_load_color_scheme(cfg)
+  COPS_COLOR_SCHEME <<- scheme
+  COPS_SLURM_COLOURS    <<- cops_load_named_colors("slurm", COPS_SLURM_DEFAULTS, cfg)
+  COPS_HEALTH_COLOURS   <<- cops_load_named_colors("health", COPS_HEALTH_DEFAULTS, cfg)
+  COPS_TYPE_COLOURS     <<- cops_load_named_colors("hardware", COPS_TYPE_DEFAULTS, cfg)
+  COPS_METRIC_THEMES    <<- scheme$metrics
   # clear the metric cache so palette changes take effect immediately
-  rm(list = ls(envir = KSL_METRIC_PALETTE_CACHE), envir = KSL_METRIC_PALETTE_CACHE)
+  rm(list = ls(envir = COPS_METRIC_PALETTE_CACHE), envir = COPS_METRIC_PALETTE_CACHE)
   invisible(scheme)
 }
 
@@ -599,7 +599,7 @@ ksl_refresh_color_globals <- function(cfg) {
 # Theme state changes are hard to trace because they cross Shiny reactive
 # values, the colour engine, the browser DOM and JavaScript custom message
 # handlers.  Set options(cops.debug.theme = TRUE) to see the flow.
-ksl_theme_log <- function(...) {
+cops_theme_log <- function(...) {
   if (isTRUE(getOption("cops.debug.theme"))) {
     message(paste0("[COPS][theme] ", ...))
   }
@@ -607,8 +607,8 @@ ksl_theme_log <- function(...) {
 
 # --- Global runtime colour state ---------------------------------------------
 
-KSL_COLOR_SCHEME <- ksl_load_color_scheme(KSL_CLUSTERS_CFG)
-KSL_SLURM_COLOURS    <- ksl_load_named_colors("slurm", KSL_SLURM_DEFAULTS, KSL_CLUSTERS_CFG)
-KSL_HEALTH_COLOURS   <- ksl_load_named_colors("health", KSL_HEALTH_DEFAULTS, KSL_CLUSTERS_CFG)
-KSL_TYPE_COLOURS     <- ksl_load_named_colors("hardware", KSL_TYPE_DEFAULTS, KSL_CLUSTERS_CFG)
-KSL_METRIC_THEMES    <- KSL_COLOR_SCHEME$metrics
+COPS_COLOR_SCHEME <- cops_load_color_scheme(COPS_CLUSTERS_CFG)
+COPS_SLURM_COLOURS    <- cops_load_named_colors("slurm", COPS_SLURM_DEFAULTS, COPS_CLUSTERS_CFG)
+COPS_HEALTH_COLOURS   <- cops_load_named_colors("health", COPS_HEALTH_DEFAULTS, COPS_CLUSTERS_CFG)
+COPS_TYPE_COLOURS     <- cops_load_named_colors("hardware", COPS_TYPE_DEFAULTS, COPS_CLUSTERS_CFG)
+COPS_METRIC_THEMES    <- COPS_COLOR_SCHEME$metrics

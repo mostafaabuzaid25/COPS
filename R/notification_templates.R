@@ -3,7 +3,7 @@
 # Supports variable substitution, HTML/plain text, optional values,
 # and safe escaping.  Uses {{var}} tokens.
 
-KSL_NOTIFICATION_TEMPLATES <- list(
+COPS_NOTIFICATION_TEMPLATES <- list(
   access_approved = list(
     subject = "COPS Access Approved",
     text = paste(
@@ -184,7 +184,7 @@ KSL_NOTIFICATION_TEMPLATES <- list(
   )
 )
 
-ksl_render_template <- function(template, data) {
+cops_render_template <- function(template, data) {
   if (is.character(template) && length(template) == 1) {
     tmpl <- template
   } else if (is.list(template) && !is.null(template$text)) {
@@ -211,9 +211,9 @@ ksl_render_template <- function(template, data) {
   text
 }
 
-ksl_notification_render <- function(template, data, html = FALSE) {
+cops_notification_render <- function(template, data, html = FALSE) {
   if (is.character(template) && length(template) == 1) {
-    tmpl <- KSL_NOTIFICATION_TEMPLATES[[template]]
+    tmpl <- COPS_NOTIFICATION_TEMPLATES[[template]]
   } else {
     tmpl <- template
   }
@@ -223,14 +223,14 @@ ksl_notification_render <- function(template, data, html = FALSE) {
   if (isTRUE(html)) {
     for (nm in names(safe_data)) {
       if (is.character(safe_data[[nm]])) {
-        safe_data[[nm]] <- ksl_escape_html(safe_data[[nm]])
+        safe_data[[nm]] <- cops_escape_html(safe_data[[nm]])
       }
     }
   }
 
   list(
-    subject = ksl_escape_subject(ksl_render_template(tmpl$subject, safe_data)),
-    text = ksl_render_template(tmpl$text, safe_data),
-    html = if (isTRUE(html) && !is.null(tmpl$html)) ksl_render_template(tmpl$html, safe_data) else NULL
+    subject = cops_escape_subject(cops_render_template(tmpl$subject, safe_data)),
+    text = cops_render_template(tmpl$text, safe_data),
+    html = if (isTRUE(html) && !is.null(tmpl$html)) cops_render_template(tmpl$html, safe_data) else NULL
   )
 }

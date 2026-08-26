@@ -2,10 +2,10 @@
  * COPS topology tab styles — dark server chassis dashboard
  * --------------------------------------------------------------------------- */
 
-.ksl-topology-panel {
-  background: var(--ksl-bg);
-  color: var(--ksl-text);
-  border: 1px solid var(--ksl-border);
+.cops-topology-panel {
+  background: var(--cops-bg);
+  color: var(--cops-text);
+  border: 1px solid var(--cops-border);
   border-radius: 12px;
   padding: 12px;
   height: 85vh;
@@ -13,51 +13,51 @@
   overflow: hidden;
 }
 
-.ksl-topology {
+.cops-topology {
   width: 100%;
   height: 100%;
 }
 
-.ksl-topology svg {
+.cops-topology svg {
   display: block;
   width: 100%;
   height: 100%;
   border-radius: 6px;
-  background: var(--ksl-bg);
+  background: var(--cops-bg);
 }
 
-.ksl-topology text {
+.cops-topology text {
   pointer-events: none;
 }
 
-.ksl-topology-chassis {
+.cops-topology-chassis {
   filter: drop-shadow(0 0 10px rgba(0, 0, 0, 0.7));
 }
 
-.ksl-topo-zone rect,
-.ksl-topo-zone circle,
-.ksl-topo-zone path {
+.cops-topo-zone rect,
+.cops-topo-zone circle,
+.cops-topo-zone path {
   filter: drop-shadow(1px 1px 2px rgba(0, 0, 0, 0.4));
 }
 
-.ksl-topo-label {
+.cops-topo-label {
   font-family: sans-serif;
-  fill: var(--ksl-text-mute);
+  fill: var(--cops-text-mute);
   text-anchor: middle;
   dominant-baseline: middle;
 }
 
-.ksl-topo-value {
+.cops-topo-value {
   font-family: sans-serif;
-  fill: var(--ksl-text);
+  fill: var(--cops-text);
   text-anchor: middle;
   dominant-baseline: middle;
   font-weight: bold;
 }
 
-.ksl-topo-gauge-label {
+.cops-topo-gauge-label {
   font-family: sans-serif;
-  fill: var(--ksl-text-mute);
+  fill: var(--cops-text-mute);
   text-anchor: middle;
   dominant-baseline: middle;
   font-size: 10px;
@@ -65,38 +65,38 @@
   letter-spacing: 0.5px;
 }
 
-.ksl-topo-cpu-core {
+.cops-topo-cpu-core {
   stroke-width: 0.5px;
 }
 
-.ksl-topology svg {
+.cops-topology svg {
   display: block;
   width: 100%;
   height: 100%;
   border-radius: 6px;
-  background: var(--ksl-bg);
+  background: var(--cops-bg);
 }
 
-.ksl-topo-component {
+.cops-topo-component {
   cursor: pointer;
   transition: transform 0.18s ease;
   transform-origin: center;
   transform-box: fill-box;
 }
 
-.ksl-topo-component:hover {
+.cops-topo-component:hover {
   transform: scale(1.12);
   filter: drop-shadow(0 0 8px rgba(59, 130, 246, 0.5));
 }
 
-.ksl-topo-component text {
+.cops-topo-component text {
   pointer-events: none;
 }
 
-.ksl-topology-panel {
-  background: var(--ksl-bg);
-  color: var(--ksl-text);
-  border: 1px solid var(--ksl-border);
+.cops-topology-panel {
+  background: var(--cops-bg);
+  color: var(--cops-text);
+  border: 1px solid var(--cops-border);
   border-radius: 12px;
   padding: 12px;
   height: 85vh;
@@ -108,33 +108,33 @@
  * Full-screen topology workspace
  * --------------------------------------------------------------------------- */
 
-.ksl-topology-fullscreen {
+.cops-topology-fullscreen {
   display: flex;
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  background: var(--ksl-bg);
+  background: var(--cops-bg);
 }
 
-.ksl-topology-header {
+.cops-topology-header {
   padding: 6px 16px;
-  border-bottom: 1px solid var(--ksl-border);
-  background: var(--ksl-bg-3);
+  border-bottom: 1px solid var(--cops-border);
+  background: var(--cops-bg-3);
 }
 
-.ksl-topology-title {
-  color: var(--ksl-text);
+.cops-topology-title {
+  color: var(--cops-text);
   font-size: 1.1rem;
   display: block;
 }
 
-.ksl-topology-subtitle {
-  color: var(--ksl-text-mute);
+.cops-topology-subtitle {
+  color: var(--cops-text-mute);
   font-size: 0.8rem;
   margin-top: 2px;
 }
 
-.ksl-topology-canvas {
+.cops-topology-canvas {
   flex: 1 1 auto;
   min-height: 0;
   width: 100%;
@@ -143,7 +143,7 @@
   box-sizing: border-box;
 }
 
-.ksl-topology-canvas-wrap {
+.cops-topology-canvas-wrap {
   position: relative;
   flex: 1 1 auto;
   min-height: 0;
@@ -153,120 +153,120 @@
   box-sizing: border-box;
 }
 
-.ksl-topology-callout {
+.cops-topology-callout {
   position: absolute;
   top: 0;
   left: 0;
   right: 0;
   bottom: 0;
-  background: var(--ksl-bg);
+  background: var(--cops-bg);
   padding: 16px;
   overflow-y: auto;
   z-index: 10;
 }
 
-.ksl-topology-callout-header {
+.cops-topology-callout-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   margin-bottom: 12px;
   padding-bottom: 8px;
-  border-bottom: 1px solid var(--ksl-border);
+  border-bottom: 1px solid var(--cops-border);
 }
 
-.modal-dialog.ksl-topology-fullscreen {
+.modal-dialog.cops-topology-fullscreen {
   width: 98vw !important;
   max-width: 98vw !important;
   height: 96vh;
   margin: 2vh auto;
 }
 
-.modal-dialog.ksl-topology-fullscreen .modal-content {
+.modal-dialog.cops-topology-fullscreen .modal-content {
   display: flex;
   flex-direction: column;
   height: 100%;
-  background: var(--ksl-bg);
-  border: 1px solid var(--ksl-border);
+  background: var(--cops-bg);
+  border: 1px solid var(--cops-border);
 }
 
-.modal-dialog.ksl-topology-fullscreen .modal-body {
+.modal-dialog.cops-topology-fullscreen .modal-body {
   flex: 1 1 auto;
   overflow: hidden;
   padding: 0;
-  background: var(--ksl-bg);
+  background: var(--cops-bg);
 }
 
-.modal-dialog.ksl-topology-fullscreen .modal-header,
-.modal-dialog.ksl-topology-fullscreen .modal-footer {
-  border-color: var(--ksl-border);
-  background: var(--ksl-bg-3);
+.modal-dialog.cops-topology-fullscreen .modal-header,
+.modal-dialog.cops-topology-fullscreen .modal-footer {
+  border-color: var(--cops-border);
+  background: var(--cops-bg-3);
 }
 
 /* ---------------------------------------------------------------------------
  * Sensor dashboard tab
  * --------------------------------------------------------------------------- */
 
-.ksl-sensors {
-  background: var(--ksl-bg);
-  color: var(--ksl-text);
+.cops-sensors {
+  background: var(--cops-bg);
+  color: var(--cops-text);
   padding: 16px;
   min-height: 400px;
 }
 
-.ksl-sensor-section {
+.cops-sensor-section {
   margin-bottom: 24px;
 }
 
-.ksl-sensor-section-title {
+.cops-sensor-section-title {
   font-size: 1rem;
   font-weight: 600;
-  color: var(--ksl-text);
+  color: var(--cops-text);
   margin-bottom: 10px;
   text-transform: uppercase;
   letter-spacing: 0.05em;
 }
 
-.ksl-sensor-grid {
+.cops-sensor-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
   gap: 12px;
 }
 
-.ksl-sensor-card {
-  background: var(--ksl-bg-3);
-  border: 1px solid var(--ksl-border);
+.cops-sensor-card {
+  background: var(--cops-bg-3);
+  border: 1px solid var(--cops-border);
   border-radius: 10px;
   padding: 8px;
   text-align: center;
 }
 
-.ksl-sensor-status {
+.cops-sensor-status {
   font-size: 0.7rem;
-  color: var(--ksl-text-mute);
+  color: var(--cops-text-mute);
   margin-top: 4px;
 }
 
-.ksl-sensor-metric {
+.cops-sensor-metric {
   font-size: 0.8rem;
-  color: var(--ksl-text-mute);
+  color: var(--cops-text-mute);
   text-transform: uppercase;
 }
 
-.ksl-sensor-value {
+.cops-sensor-value {
   font-size: 1.5rem;
   font-weight: 700;
-  color: var(--ksl-text);
+  color: var(--cops-text);
 }
 
-.ksl-sensor-temps {
+.cops-sensor-temps {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
   gap: 16px;
 }
 
-.ksl-temp {
-  background: var(--ksl-bg-3);
-  border: 1px solid var(--ksl-border);
+.cops-temp {
+  background: var(--cops-bg-3);
+  border: 1px solid var(--cops-border);
   border-radius: 10px;
   padding: 10px;
   display: flex;
@@ -275,9 +275,9 @@
   height: 220px;
 }
 
-.ksl-temp-label {
+.cops-temp-label {
   font-size: 0.75rem;
-  color: var(--ksl-text);
+  color: var(--cops-text);
   text-align: center;
   margin-bottom: 8px;
   height: 2.4em;
@@ -285,17 +285,17 @@
   overflow: hidden;
 }
 
-.ksl-temp-track {
+.cops-temp-track {
   position: relative;
   width: 24px;
   height: 140px;
-  background: var(--ksl-bg-4);
+  background: var(--cops-bg-4);
   border-radius: 12px;
   overflow: hidden;
-  border: 1px solid var(--ksl-border);
+  border: 1px solid var(--cops-border);
 }
 
-.ksl-temp-fill {
+.cops-temp-fill {
   position: absolute;
   bottom: 0;
   left: 0;
@@ -304,56 +304,56 @@
   transition: height 0.3s ease, background-color 0.3s ease;
 }
 
-.ksl-temp-ticks {
+.cops-temp-ticks {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   height: 140px;
   margin-top: 6px;
   font-size: 0.65rem;
-  color: var(--ksl-text-mute);
+  color: var(--cops-text-mute);
 }
 
-.ksl-hw-graph {
-  background: var(--ksl-bg-3);
-  border: 1px solid var(--ksl-border);
+.cops-hw-graph {
+  background: var(--cops-bg-3);
+  border: 1px solid var(--cops-border);
   border-radius: 10px;
   padding: 14px;
   margin-top: 8px;
 }
 
-.ksl-hw-title {
+.cops-hw-title {
   font-size: 0.9rem;
   font-weight: 600;
   margin-bottom: 10px;
-  color: var(--ksl-text);
+  color: var(--cops-text);
 }
 
-.ksl-hw-row {
+.cops-hw-row {
   display: flex;
   align-items: center;
   margin-bottom: 8px;
 }
 
-.ksl-hw-label {
+.cops-hw-label {
   width: 80px;
   font-size: 0.75rem;
-  color: var(--ksl-text-mute);
+  color: var(--cops-text-mute);
   text-transform: uppercase;
 }
 
-.ksl-hw-bar-outer {
+.cops-hw-bar-outer {
   flex: 1;
-  background: var(--ksl-bg-4);
+  background: var(--cops-bg-4);
   border-radius: 6px;
   height: 22px;
   overflow: hidden;
 }
 
-.ksl-hw-bar {
+.cops-hw-bar {
   height: 100%;
-  background: var(--ksl-good);
-  color: var(--ksl-bg);
+  background: var(--cops-good);
+  color: var(--cops-bg);
   font-size: 0.75rem;
   font-weight: 700;
   line-height: 22px;
@@ -367,31 +367,31 @@
  * Uplink NIC animation (non-color-only signal)
  * --------------------------------------------------------------------------- */
 
-.ksl-topo-nic-uplink .ksl-topology-chassis {
-  animation: ksl-uplink-pulse 1.4s ease-in-out infinite;
+.cops-topo-nic-uplink .cops-topology-chassis {
+  animation: cops-uplink-pulse 1.4s ease-in-out infinite;
 }
 
-@keyframes ksl-uplink-pulse {
+@keyframes cops-uplink-pulse {
   0%, 100% { stroke: #3fb950; stroke-opacity: 1; filter: drop-shadow(0 0 2px #3fb950); }
   50% { stroke: #9be9a8; stroke-opacity: 0.6; filter: drop-shadow(0 0 6px #3fb950); }
 }
 
-.ksl-topology-zoom {
+.cops-topology-zoom {
   height: 300px;
   min-height: 300px;
-  background: var(--ksl-bg-3);
-  border: 1px solid var(--ksl-border);
+  background: var(--cops-bg-3);
+  border: 1px solid var(--cops-border);
   border-radius: 8px;
   padding: 12px;
 }
 
-.ksl-topology-zoom .ksl-topology-zoom-svg {
+.cops-topology-zoom .cops-topology-zoom-svg {
   display: block;
   width: 100%;
   height: 100%;
 }
 
-.ksl-topology-detail {
+.cops-topology-detail {
   max-height: 400px;
   overflow-y: auto;
   padding-right: 8px;
@@ -401,97 +401,97 @@
  * Detail callout panels
  * --------------------------------------------------------------------------- */
 
-.ksl-topo-summary {
+.cops-topo-summary {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(80px, 1fr));
   gap: 8px;
   margin: 0 0 12px 0;
 }
 
-.ksl-topo-summary-item {
-  background: var(--ksl-bg-3);
-  border: 1px solid var(--ksl-border);
+.cops-topo-summary-item {
+  background: var(--cops-bg-3);
+  border: 1px solid var(--cops-border);
   border-radius: 8px;
   padding: 8px 6px;
   text-align: center;
 }
 
-.ksl-topo-summary-value {
+.cops-topo-summary-value {
   font-size: 1rem;
   font-weight: 700;
-  color: var(--ksl-text);
+  color: var(--cops-text);
   line-height: 1.2;
   min-height: 1.2em;
 }
 
-.ksl-topo-summary-label {
+.cops-topo-summary-label {
   font-size: 0.65rem;
-  color: var(--ksl-text-mute);
+  color: var(--cops-text-mute);
   text-transform: uppercase;
   margin-top: 3px;
 }
 
-.ksl-topo-section-title {
+.cops-topo-section-title {
   font-size: 0.8rem;
   font-weight: 600;
-  color: var(--ksl-text);
+  color: var(--cops-text);
   margin: 10px 0 6px 0;
   text-transform: uppercase;
   letter-spacing: 0.5px;
 }
 
-.ksl-topo-heatmap-wrap {
-  background: var(--ksl-bg-3);
-  border: 1px solid var(--ksl-border);
+.cops-topo-heatmap-wrap {
+  background: var(--cops-bg-3);
+  border: 1px solid var(--cops-border);
   border-radius: 8px;
   padding: 10px;
   margin: 0 0 12px 0;
 }
 
-.ksl-topo-heatmap-wrap .ksl-topo-section-title {
+.cops-topo-heatmap-wrap .cops-topo-section-title {
   margin-top: 0;
 }
 
-.ksl-cpu-heatmap {
+.cops-cpu-heatmap {
   display: block;
   width: 100%;
   height: auto;
   max-height: 220px;
 }
 
-.ksl-topo-heat-cell rect {
+.cops-topo-heat-cell rect {
   stroke-width: 1px;
 }
 
-.ksl-topo-table {
+.cops-topo-table {
   display: flex;
   flex-direction: column;
-  background: var(--ksl-bg-3);
-  border: 1px solid var(--ksl-border);
+  background: var(--cops-bg-3);
+  border: 1px solid var(--cops-border);
   border-radius: 8px;
   overflow: hidden;
   margin: 8px 0;
 }
 
-.ksl-topo-table-row {
+.cops-topo-table-row {
   display: flex;
-  border-bottom: 1px solid var(--ksl-border);
+  border-bottom: 1px solid var(--cops-border);
   font-size: 0.78rem;
 }
 
-.ksl-topo-table-row:last-child {
+.cops-topo-table-row:last-child {
   border-bottom: none;
 }
 
-.ksl-topo-table-head {
-  background: var(--ksl-bg-4);
+.cops-topo-table-head {
+  background: var(--cops-bg-4);
   font-weight: 600;
-  color: var(--ksl-text-mute);
+  color: var(--cops-text-mute);
   text-transform: uppercase;
   font-size: 0.65rem;
 }
 
-.ksl-topo-table-cell {
+.cops-topo-table-cell {
   flex: 1;
   padding: 5px 6px;
   overflow: hidden;
@@ -499,33 +499,33 @@
   white-space: nowrap;
 }
 
-.ksl-topo-health {
+.cops-topo-health {
   margin: 8px 0;
 }
 
-.ksl-sparkline {
-  background: var(--ksl-bg-3);
-  border: 1px solid var(--ksl-border);
+.cops-sparkline {
+  background: var(--cops-bg-3);
+  border: 1px solid var(--cops-border);
   border-radius: 6px;
   padding: 4px;
   height: 70px;
 }
 
-.ksl-topo-mini-chart {
+.cops-topo-mini-chart {
   margin: 4px 0 10px 0;
 }
 
-.ksl-topo-mini-chart > div:first-child {
+.cops-topo-mini-chart > div:first-child {
   font-size: 0.7rem;
-  color: var(--ksl-text-mute);
+  color: var(--cops-text-mute);
   margin-bottom: 3px;
 }
 
-.ksl-topo-dimm-cell rect {
+.cops-topo-dimm-cell rect {
   stroke-width: 1px;
 }
 
-.ksl-topo-dimm-cell text {
+.cops-topo-dimm-cell text {
   pointer-events: none;
 }
 
@@ -533,26 +533,26 @@
  * Redesigned network topology infographic
  * --------------------------------------------------------------------------- */
 
-.ksl-net-topology-frame {
+.cops-net-topology-frame {
   background: #0d1117;
-  border: 1px solid var(--ksl-border);
+  border: 1px solid var(--cops-border);
   border-radius: 8px;
   overflow: hidden;
   padding: 10px 0 0 0;
   margin-top: 12px;
 }
 
-.ksl-net-topology-legend {
+.cops-net-topology-legend {
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
   margin: 8px 0;
   font-size: 0.75rem;
-  color: var(--ksl-text);
+  color: var(--cops-text);
   align-items: center;
 }
 
-.ksl-net-legend-dot {
+.cops-net-legend-dot {
   display: inline-block;
   width: 10px;
   height: 10px;
@@ -560,7 +560,7 @@
   margin-right: 4px;
 }
 
-.ksl-net-controls {
+.cops-net-controls {
   position: absolute;
   top: 10px;
   right: 12px;
@@ -569,26 +569,26 @@
   gap: 6px;
 }
 
-.ksl-net-controls .btn {
+.cops-net-controls .btn {
   padding: 3px 8px;
   font-size: 0.78rem;
   line-height: 1.2;
 }
 
-.ksl-net-topology-wrap {
+.cops-net-topology-wrap {
   transform-origin: top center;
   transition: transform 0.2s ease;
   background: #0d1117;
 }
 
-.ksl-net-topology-wrap svg {
+.cops-net-topology-wrap svg {
   display: block;
   width: 100%;
   height: auto;
   min-height: 600px;
 }
 
-.ksl-net-root-card {
+.cops-net-root-card {
   background: #30363d;
   border: 1px solid #8b949e;
   border-radius: 8px;
@@ -602,18 +602,18 @@
   justify-content: center;
 }
 
-.ksl-net-root-title {
+.cops-net-root-title {
   font-weight: 700;
   font-size: 0.95rem;
   letter-spacing: 0.5px;
 }
 
-.ksl-net-root-subtitle {
+.cops-net-root-subtitle {
   font-size: 0.7rem;
   color: #8b949e;
 }
 
-.ksl-net-card {
+.cops-net-card {
   background: #161b22;
   border-radius: 8px;
   padding: 12px;
@@ -626,7 +626,7 @@
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
 }
 
-.ksl-net-header {
+.cops-net-header {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
@@ -636,7 +636,7 @@
   border-bottom: 1px solid #30363d;
 }
 
-.ksl-net-title {
+.cops-net-title {
   font-weight: 700;
   font-size: 0.95rem;
   color: #ffffff;
@@ -644,7 +644,7 @@
   letter-spacing: 0.4px;
 }
 
-.ksl-net-status {
+.cops-net-status {
   display: flex;
   align-items: center;
   gap: 5px;
@@ -653,7 +653,7 @@
   color: #c9d1d9;
 }
 
-.ksl-net-status-dot {
+.cops-net-status-dot {
   width: 8px;
   height: 8px;
   border-radius: 50%;
@@ -661,18 +661,18 @@
   background: #8b949e;
 }
 
-.ksl-net-status-good .ksl-net-status-dot { background: #2FB344; }
-.ksl-net-status-warn .ksl-net-status-dot { background: #F5A300; }
-.ksl-net-status-bad  .ksl-net-status-dot { background: #F03E3E; }
+.cops-net-status-good .cops-net-status-dot { background: #2FB344; }
+.cops-net-status-warn .cops-net-status-dot { background: #F5A300; }
+.cops-net-status-bad  .cops-net-status-dot { background: #F03E3E; }
 
-.ksl-net-findings {
+.cops-net-findings {
   display: flex;
   gap: 3px;
   margin-left: 4px;
 }
 
-.ksl-net-finding-bad,
-.ksl-net-finding-warn {
+.cops-net-finding-bad,
+.cops-net-finding-warn {
   display: inline-block;
   min-width: 16px;
   text-align: center;
@@ -683,17 +683,17 @@
   color: #fff;
 }
 
-.ksl-net-finding-bad { background: #F03E3E; }
-.ksl-net-finding-warn { background: #F5A300; color: #000; }
+.cops-net-finding-bad { background: #F03E3E; }
+.cops-net-finding-warn { background: #F5A300; color: #000; }
 
-.ksl-net-metrics {
+.cops-net-metrics {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 8px;
   margin-bottom: 12px;
 }
 
-.ksl-net-metric {
+.cops-net-metric {
   background: #0d1117;
   border-radius: 6px;
   padding: 8px 4px;
@@ -701,21 +701,21 @@
   border: 1px solid #30363d;
 }
 
-.ksl-net-metric-value {
+.cops-net-metric-value {
   font-size: 1.15rem;
   font-weight: 700;
   color: #ffffff;
   line-height: 1.1;
 }
 
-.ksl-net-metric-label {
+.cops-net-metric-label {
   font-size: 0.65rem;
   color: #8b949e;
   text-transform: uppercase;
   margin-top: 3px;
 }
 
-.ksl-net-subnets {
+.cops-net-subnets {
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -723,7 +723,7 @@
   flex: 1 1 auto;
 }
 
-.ksl-net-subnet {
+.cops-net-subnet {
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -738,12 +738,12 @@
   min-height: 22px;
 }
 
-.ksl-net-subnet:hover {
+.cops-net-subnet:hover {
   background: #1f242c;
   border-color: #58a6ff;
 }
 
-.ksl-net-subnet-main {
+.cops-net-subnet-main {
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -751,7 +751,7 @@
   overflow: hidden;
 }
 
-.ksl-net-cidr {
+.cops-net-cidr {
   font-family: ui-monospace, Consolas, "Liberation Mono", Menlo, monospace;
   color: #c9d1d9;
   white-space: nowrap;
@@ -759,12 +759,12 @@
   text-overflow: ellipsis;
 }
 
-.ksl-net-density {
+.cops-net-density {
   font-size: 0.68rem;
   color: #8b949e;
 }
 
-.ksl-net-subnet-count {
+.cops-net-subnet-count {
   font-weight: 700;
   color: #ffffff;
   white-space: nowrap;
@@ -772,7 +772,7 @@
   text-align: right;
 }
 
-.ksl-net-subnet-empty {
+.cops-net-subnet-empty {
   color: #8b949e;
   font-size: 0.8rem;
   font-style: italic;
@@ -780,38 +780,38 @@
   text-align: center;
 }
 
-.ksl-net-detail-summary {
+.cops-net-detail-summary {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
   gap: 10px;
   margin-bottom: 16px;
 }
 
-.ksl-net-detail-block {
+.cops-net-detail-block {
   background: #161b22;
   border: 1px solid #30363d;
   border-radius: 6px;
   padding: 8px;
 }
 
-.ksl-net-detail-label {
+.cops-net-detail-label {
   font-size: 0.7rem;
   color: #8b949e;
   text-transform: uppercase;
   margin-bottom: 3px;
 }
 
-.ksl-net-detail-value {
+.cops-net-detail-value {
   font-size: 0.85rem;
   color: #c9d1d9;
   word-break: break-word;
 }
 
-.ksl-net-mono {
+.cops-net-mono {
   font-family: ui-monospace, Consolas, "Liberation Mono", Menlo, monospace;
 }
 
-.ksl-net-detail-section {
+.cops-net-detail-section {
   font-size: 0.8rem;
   font-weight: 700;
   text-transform: uppercase;
@@ -821,7 +821,7 @@
   padding-bottom: 4px;
 }
 
-.ksl-net-host-list {
+.cops-net-host-list {
   background: #161b22;
   border: 1px solid #30363d;
   border-radius: 6px;
@@ -832,7 +832,7 @@
   overflow-y: auto;
 }
 
-.ksl-net-detail-table {
+.cops-net-detail-table {
   display: flex;
   flex-direction: column;
   background: #161b22;
@@ -843,7 +843,7 @@
   overflow-y: auto;
 }
 
-.ksl-net-detail-row {
+.cops-net-detail-row {
   display: grid;
   grid-template-columns: 1.2fr 0.9fr 1fr 0.7fr 1.3fr;
   gap: 8px;
@@ -853,21 +853,21 @@
   color: #c9d1d9;
 }
 
-.ksl-net-detail-row:last-child {
+.cops-net-detail-row:last-child {
   border-bottom: none;
 }
 
-.ksl-net-detail-row span {
+.cops-net-detail-row span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.ksl-net-connectors path {
+.cops-net-connectors path {
   pointer-events: none;
 }
 
-.ksl-net-cards foreignObject body {
+.cops-net-cards foreignObject body {
   margin: 0;
   padding: 0;
 }

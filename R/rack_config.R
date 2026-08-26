@@ -18,7 +18,7 @@ RACK_DEFAULT_HEIGHT <- 42
 
 #' Sort key that orders rack names by the first numeric run (low to high).
 #' KH04, KH09, KH10, KH11, KH26 rather than KH04, KH09, KH10, KH11, KH26.
-ksl_rack_sort_key <- function(name) {
+cops_rack_sort_key <- function(name) {
   x <- as.character(name)
   m <- regmatches(x, regexec("^(.*?)(\\d+)", x, perl = TRUE))[[1]]
   if (length(m) < 3) {
@@ -32,7 +32,7 @@ ksl_rack_sort_key <- function(name) {
   sprintf("%s%010d", text, num)
 }
 
-ksl_rack_text <- function(x, default = "") {
+cops_rack_text <- function(x, default = "") {
   if (is.null(x) || length(x) == 0 || is.na(x[1])) return(default)
   out <- trimws(as.character(x[1]))
   if (!nzchar(out) || toupper(out) == "NA") default else out
@@ -41,46 +41,46 @@ ksl_rack_text <- function(x, default = "") {
 # Single canonical inventory CSV schema used by the frontend, the rack loader,
 # the BMC fetcher, and the commissioning flow.  The CSV is the source of truth.
 # Fetched-only fields (lanplus/inband/user_fb/pass_fb) are NOT in this file;
-# they live in per-node JSON under /etc/ksl-hpc/nodes.
-KSL_INVENTORY_HEADER <- "hostname,rack,ru,height,cluster,high_bw,low_bw,ssh_host,type,bmc_ip,bmc_user,bmc_check"
-KSL_INVENTORY_COLUMNS <- unlist(strsplit(KSL_INVENTORY_HEADER, ","))
-KSL_INVENTORY_DISPLAY <- c("HOSTNAME", "RACK", "RU", "HEIGHT", "CLUSTER",
+# they live in per-node JSON under /etc/cops-hpc/nodes.
+COPS_INVENTORY_HEADER <- "hostname,rack,ru,height,cluster,high_bw,low_bw,ssh_host,type,bmc_ip,bmc_user,bmc_check"
+COPS_INVENTORY_COLUMNS <- unlist(strsplit(COPS_INVENTORY_HEADER, ","))
+COPS_INVENTORY_DISPLAY <- c("HOSTNAME", "RACK", "RU", "HEIGHT", "CLUSTER",
                            "HIGH-BW", "LOW-BW", "SSH-HOST", "TYPE", "BMC IP",
                            "BMC USER", "BMC Check")
 
-ksl_inventory_frame <- function(path) {
+cops_inventory_frame <- function(path) {
   if (!nzchar(path) || !file.exists(path)) {
-    return(as.data.frame(setNames(replicate(length(KSL_INVENTORY_COLUMNS),
-      character(0), simplify = FALSE), KSL_INVENTORY_COLUMNS), stringsAsFactors = FALSE))
+    return(as.data.frame(setNames(replicate(length(COPS_INVENTORY_COLUMNS),
+      character(0), simplify = FALSE), COPS_INVENTORY_COLUMNS), stringsAsFactors = FALSE))
   }
   frame <- tryCatch(read.csv(path, stringsAsFactors = FALSE,
                              colClasses = "character", check.names = FALSE),
                     error = function(e) NULL)
   if (is.null(frame)) return(NULL)
   if (!"hostname" %in% names(frame) && "device" %in% names(frame)) frame$hostname <- frame$device
-  for (column in KSL_INVENTORY_COLUMNS) if (!column %in% names(frame)) frame[[column]] <- ""
-  frame[, KSL_INVENTORY_COLUMNS, drop = FALSE]
+  for (column in COPS_INVENTORY_COLUMNS) if (!column %in% names(frame)) frame[[column]] <- ""
+  frame[, COPS_INVENTORY_COLUMNS, drop = FALSE]
 }
 
-ksl_inventory_write <- function(frame, path) {
+cops_inventory_write <- function(frame, path) {
   if (is.null(frame)) return(FALSE)
   frame <- as.data.frame(frame, stringsAsFactors = FALSE, check.names = FALSE)
-  for (col in KSL_INVENTORY_COLUMNS) if (!(col %in% names(frame))) frame[[col]] <- ""
-  frame <- frame[, KSL_INVENTORY_COLUMNS, drop = FALSE]
+  for (col in COPS_INVENTORY_COLUMNS) if (!(col %in% names(frame))) frame[[col]] <- ""
+  frame <- frame[, COPS_INVENTORY_COLUMNS, drop = FALSE]
   tmp <- tempfile(pattern = ".racks.", tmpdir = dirname(path))
   on.exit(unlink(tmp), add = TRUE)
   write.csv(frame, tmp, row.names = FALSE, quote = FALSE, na = "")
   file.rename(tmp, path)
 }
 
-ksl_inventory_match <- function(frame, node) {
+cops_inventory_match <- function(frame, node) {
   if (is.null(frame) || !nrow(frame) || is.null(node) || !nzchar(node)) return(logical(nrow(frame)))
   (frame$hostname == node) | (frame$high_bw == node) | (frame$low_bw == node) | (frame$ssh_host == node)
 }
 
 #' Derive the internal rack kind from the human-friendly type and hostname.
 #' Canonical files may omit kind (it is redundant with type).
-ksl_kind_from_type <- function(type, device) {
+cops_kind_from_type <- function(type, device) {
   dev <- tolower(trimws(as.character(device[1])))
   tp  <- tolower(trimws(as.character(type[1])))
   if (is.na(dev)) dev <- ""
@@ -109,7 +109,7 @@ ksl_kind_from_type <- function(type, device) {
 #'                 $server_count, $used_units, $free_units
 #'   device_rack - named list: device_name -> list(rack, ru, height)
 #'   issues      - character vector of problems
-ksl_load_local_racks <- function(path) {
+cops_load_local_racks <- function(path) {
   if (!nzchar(path) || !file.exists(path)) {
     return(list(configured = FALSE, path = path, racks = list(),
                 device_rack = list(), issues = character(0)))
@@ -147,7 +147,7 @@ ksl_load_local_racks <- function(path) {
   # If only one is present, derive the other.  node_class comes from type.
   if ("type" %in% names(parsed) && !("kind" %in% names(parsed))) {
     parsed$kind <- apply(parsed[, c("type", "device")], 1,
-                         function(x) ksl_kind_from_type(x[1], x[2]))
+                         function(x) cops_kind_from_type(x[1], x[2]))
   }
   if ("type" %in% names(parsed) && !("node_class" %in% names(parsed))) {
     parsed$node_class <- tolower(trimws(parsed$type))
@@ -189,10 +189,10 @@ ksl_load_local_racks <- function(path) {
   seen_keys <- character(0)  # dedup: rack|ru|device
 
   for (i in seq_len(nrow(parsed))) {
-    rack <- ksl_rack_text(parsed$rack[i])
+    rack <- cops_rack_text(parsed$rack[i])
     ru <- as.integer(parsed$ru[i])
-    device <- ksl_rack_text(parsed$device[i])
-    kind <- tolower(ksl_rack_text(parsed$kind[i], "unknown"))
+    device <- cops_rack_text(parsed$device[i])
+    kind <- tolower(cops_rack_text(parsed$kind[i], "unknown"))
     height <- as.integer(parsed$height[i])
     if (is.na(height) || height < 1) height <- 1
     line_no <- if (is.null(parsed$line_no)) i else as.integer(parsed$line_no[i])
@@ -253,8 +253,8 @@ ksl_load_local_racks <- function(path) {
 
     dev <- list(device = device, ru = ru, height = height,
                 kind = kind, is_server = is_server,
-                cluster = ksl_rack_text(parsed$cluster[i]),
-                node_class = tolower(ksl_rack_text(parsed$node_class[i])))
+                cluster = cops_rack_text(parsed$cluster[i]),
+                node_class = tolower(cops_rack_text(parsed$node_class[i])))
 
     if (is.null(racks[[rack]])) {
       racks[[rack]] <- list(rack = rack, height = RACK_DEFAULT_HEIGHT,
@@ -273,8 +273,8 @@ ksl_load_local_racks <- function(path) {
       seen_servers <- c(seen_servers, device)
       device_rack[[device]] <- list(
         rack = rack, ru = ru, height = height,
-        cluster = ksl_rack_text(parsed$cluster[i]),
-        node_class = tolower(ksl_rack_text(parsed$node_class[i])))
+        cluster = cops_rack_text(parsed$cluster[i]),
+        node_class = tolower(cops_rack_text(parsed$node_class[i])))
     }
   }
 
@@ -301,7 +301,7 @@ ksl_load_local_racks <- function(path) {
 
   # Sort racks by the numeric value in their names, low to high.
   if (length(racks) > 0) {
-    ord <- order(sapply(racks, function(r) ksl_rack_sort_key(r$rack)))
+    ord <- order(sapply(racks, function(r) cops_rack_sort_key(r$rack)))
     racks <- racks[ord]
   }
 
@@ -313,7 +313,7 @@ ksl_load_local_racks <- function(path) {
 #'
 #' Mirrors Python's build_rack_view: every RU is represented, multi-RU devices
 #' are marked so the frontend draws one tall box.
-ksl_build_local_rack_slots <- function(rack_entry) {
+cops_build_local_rack_slots <- function(rack_entry) {
   height <- rack_entry$height
   units <- rack_entry$units
   slots <- list()
@@ -338,11 +338,11 @@ ksl_build_local_rack_slots <- function(rack_entry) {
 #' Merge local rack layout into the backend's cluster snapshot.
 #'
 #' This adds/overwrites:
-#'   data$racks      - rack objects with slots, ready for ksl_render_rack
+#'   data$racks      - rack objects with slots, ready for cops_render_rack
 #'   data$unracked   - node names not in the rack layout
 #'   data$meta$layout_configured, layout_path
 #'   node$location   - for each racked node
-ksl_merge_local_racks <- function(data, local_layout) {
+cops_merge_local_racks <- function(data, local_layout) {
   if (!local_layout$configured) return(data)
 
   # Rack CSVs are maintained with legacy names (node01) while snapshot keys
@@ -350,7 +350,7 @@ ksl_merge_local_racks <- function(data, local_layout) {
   # lookups and the unracked calculation agree on identity.
   slurm_to_legacy <- list()
   for (node_name in names(data$nodes)) {
-    legacy <- ksl_legacy_name(node_name)
+    legacy <- cops_legacy_name(node_name)
     if (!identical(legacy, node_name)) slurm_to_legacy[[node_name]] <- legacy
   }
 
@@ -358,7 +358,7 @@ ksl_merge_local_racks <- function(data, local_layout) {
   rack_views <- list()
   for (rack_name in names(local_layout$racks)) {
     entry <- local_layout$racks[[rack_name]]
-    slots <- ksl_build_local_rack_slots(entry)
+    slots <- cops_build_local_rack_slots(entry)
 
     # Compute rack power from node data
     power_w <- 0
@@ -366,7 +366,7 @@ ksl_merge_local_racks <- function(data, local_layout) {
     power_missing <- 0
     for (slot in slots) {
       if (slot$is_server && !is.null(slot$device)) {
-        resolved <- ksl_resolve_node(slot$device, data$nodes)
+        resolved <- cops_resolve_node(slot$device, data$nodes)
         node <- if (!is.null(resolved)) data$nodes[[resolved]] else NULL
         if (!is.null(node)) {
           pw <- node$bmc$power_w
@@ -399,7 +399,7 @@ ksl_merge_local_racks <- function(data, local_layout) {
 
   # Ensure rack views are always rendered in human-numeric order (KH01, KH02, ..., KH10).
   if (length(data$racks) > 0) {
-    ord <- order(sapply(data$racks, function(r) ksl_rack_sort_key(r$rack)))
+    ord <- order(sapply(data$racks, function(r) cops_rack_sort_key(r$rack)))
     data$racks <- data$racks[ord]
   }
 
@@ -470,7 +470,7 @@ ksl_merge_local_racks <- function(data, local_layout) {
 #'
 #' Returns a character vector of data rows, empty when there are none, so
 #' callers can iterate over values instead of computing index ranges.
-ksl_csv_data_rows <- function(lines, header) {
+cops_csv_data_rows <- function(lines, header) {
   if (length(lines) <= header) return(character(0))
   lines[(header + 1):length(lines)]
 }

@@ -7,7 +7,7 @@
 #'
 #' Returns a list with session_id, viewer_url, node, console_type, target,
 #' and expires_at.
-ksl_console_start <- function(node, type = "kvm") {
+cops_console_start <- function(node, type = "kvm") {
   if (!is.character(node) || !nzchar(node)) {
     stop("Invalid node name")
   }
@@ -18,8 +18,8 @@ ksl_console_start <- function(node, type = "kvm") {
   # Different console types for the same node can coexist (KVM + SOL + SSH +
   # iDRAC).  Clean up any expired tokens, then replace only a previous session
   # of the same type; other open sessions keep running.
-  ksl_console_cleanup()
-  ksl_console_remove_by_node_and_type(node, type)
+  cops_console_cleanup()
+  cops_console_remove_by_node_and_type(node, type)
 
   session_id <- paste0(
     type, "_",
@@ -28,20 +28,20 @@ ksl_console_start <- function(node, type = "kvm") {
     sample.int(1e6, 1)
   )
 
-  dir.create(dirname(ksl_site()$console_token_file), showWarnings = FALSE, recursive = TRUE)
+  dir.create(dirname(cops_site()$console_token_file), showWarnings = FALSE, recursive = TRUE)
 
   res <- switch(
     type,
-    kvm = ksl_console_start_kvm(node, session_id),
-    sol = ksl_console_start_sol(node, session_id),
-    ssh = ksl_console_start_ssh(node, session_id),
-    idrac = ksl_console_start_idrac(node, session_id)
+    kvm = cops_console_start_kvm(node, session_id),
+    sol = cops_console_start_sol(node, session_id),
+    ssh = cops_console_start_ssh(node, session_id),
+    idrac = cops_console_start_idrac(node, session_id)
   )
 
   cat(res$token, "\n", sep = "",
-      file = ksl_site()$console_token_file, append = TRUE)
+      file = cops_site()$console_token_file, append = TRUE)
 
-  site <- ksl_site()
+  site <- cops_site()
   host <- site$fnd
   port <- as.integer(site$fnd_port)
   viewer_url <- paste0(
@@ -62,14 +62,14 @@ ksl_console_start <- function(node, type = "kvm") {
     node = node,
     console_type = type,
     target = res$target,
-    expires_at = as.character(Sys.time() + ksl_site()$console_ttl)
+    expires_at = as.character(Sys.time() + cops_site()$console_ttl)
   )
 }
 
-ksl_console_start_kvm <- function(node, session_id) {
-  data <- ksl_cache_read()
+cops_console_start_kvm <- function(node, session_id) {
+  data <- cops_cache_read()
   n <- if (!is.null(data) && !is.null(data$nodes)) data$nodes[[node]] else NULL
-  bmc_ip <- if (!is.null(n)) ksl_or_dash(n$bmc_ip, "") else ""
+  bmc_ip <- if (!is.null(n)) cops_or_dash(n$bmc_ip, "") else ""
   if (!nzchar(bmc_ip)) {
     stop("BMC IP not known for node ", node)
   }
@@ -77,49 +77,49 @@ ksl_console_start_kvm <- function(node, session_id) {
        target = paste0(bmc_ip, ":5901"))
 }
 
-ksl_console_start_sol <- function(node, session_id) {
-  sol <- ksl_sol_start(node)
+cops_console_start_sol <- function(node, session_id) {
+  sol <- cops_sol_start(node)
   if (!isTRUE(sol$ok)) {
     stop(if (!is.null(sol$error)) sol$error else "SOL session failed to start")
   }
-  tmux_session <- ksl_sol_session_name(node)
-  res <- ksl_console_start_x_session(session_id, "xterm",
+  tmux_session <- cops_sol_session_name(node)
+  res <- cops_console_start_x_session(session_id, "xterm",
                                      c("-e", "tmux", "attach", "-t", tmux_session))
   res$target <- paste0("sol:", node)
   res
 }
 
-ksl_console_start_ssh <- function(node, session_id) {
-  host <- ksl_slurm_name(node)
+cops_console_start_ssh <- function(node, session_id) {
+  host <- cops_slurm_name(node)
   if (!nzchar(host)) {
     stop("SSH host not known for node ", node)
   }
-  res <- ksl_console_start_x_session(session_id, "xterm",
+  res <- cops_console_start_x_session(session_id, "xterm",
                                      c("-e", "ssh", host, "-t", "/bin/bash"))
   res$target <- paste0("ssh:", host)
   res
 }
 
-ksl_console_start_idrac <- function(node, session_id) {
-  data <- ksl_cache_read()
+cops_console_start_idrac <- function(node, session_id) {
+  data <- cops_cache_read()
   n <- if (!is.null(data) && !is.null(data$nodes)) data$nodes[[node]] else NULL
-  bmc_ip <- if (!is.null(n)) ksl_or_dash(n$bmc_ip, "") else ""
+  bmc_ip <- if (!is.null(n)) cops_or_dash(n$bmc_ip, "") else ""
   if (!nzchar(bmc_ip)) {
     stop("BMC IP not known for node ", node)
   }
-  res <- ksl_console_start_x_session_idrac(session_id, bmc_ip)
+  res <- cops_console_start_x_session_idrac(session_id, bmc_ip)
   res$target <- paste0("idrac:", bmc_ip)
   res
 }
 
 #' Allocate a virtual display + VNC port, start Xvfb/x11vnc/xterm.
 #' Returns a list with token and target.
-ksl_console_start_x_session <- function(session_id, term, term_args) {
+cops_console_start_x_session <- function(session_id, term, term_args) {
   # Find a free port and an unused Xvfb display number.
-  res <- ksl_console_find_resources()
+  res <- cops_console_find_resources()
   display <- res$display
   port <- res$port
-  log_dir <- ksl_site()$console_log_dir
+  log_dir <- cops_site()$console_log_dir
   dir.create(log_dir, showWarnings = FALSE, recursive = TRUE)
 
   dpy <- paste0(":", display)
@@ -168,11 +168,11 @@ ksl_console_start_x_session <- function(session_id, term, term_args) {
 }
 
 #' Allocate a 1920x1080 display for Chromium + x11vnc (iDRAC web UI).
-ksl_console_start_x_session_idrac <- function(session_id, bmc_ip) {
-  res <- ksl_console_find_resources()
+cops_console_start_x_session_idrac <- function(session_id, bmc_ip) {
+  res <- cops_console_find_resources()
   display <- res$display
   port <- res$port
-  log_dir <- ksl_site()$console_log_dir
+  log_dir <- cops_site()$console_log_dir
   dir.create(log_dir, showWarnings = FALSE, recursive = TRUE)
 
   dpy <- paste0(":", display)
@@ -229,7 +229,7 @@ ksl_console_start_x_session_idrac <- function(session_id, bmc_ip) {
 }
 
 #' Find an unused Xvfb display number and a free TCP port.
-ksl_console_find_resources <- function() {
+cops_console_find_resources <- function() {
   for (i in 1:100) {
     display <- sample(100:999, 1)
     # Xvfb :<display> listens on 6000 + display (port 6000 is not used).
@@ -249,14 +249,14 @@ ksl_console_find_resources <- function() {
 }
 
 #' Remove all token file entries for a node.
-ksl_console_remove_by_node <- function(node) {
-  if (!file.exists(ksl_site()$console_token_file)) return(invisible(NULL))
-  lines <- readLines(ksl_site()$console_token_file)
+cops_console_remove_by_node <- function(node) {
+  if (!file.exists(cops_site()$console_token_file)) return(invisible(NULL))
+  lines <- readLines(cops_site()$console_token_file)
   keep <- !grepl(node, lines, fixed = TRUE)
   removed <- lines[!keep]
-  writeLines(lines[keep], ksl_site()$console_token_file)
+  writeLines(lines[keep], cops_site()$console_token_file)
   for (ln in removed) {
-    ksl_console_kill_processes(ln)
+    cops_console_kill_processes(ln)
   }
   invisible(NULL)
 }
@@ -264,41 +264,41 @@ ksl_console_remove_by_node <- function(node) {
 #' Remove token file entries for a specific node and console type.
 #' This lets different console types for the same node (KVM, SOL, SSH, iDRAC)
 #' remain open while only a same-type re-click replaces an existing session.
-ksl_console_remove_by_node_and_type <- function(node, type) {
-  if (!file.exists(ksl_site()$console_token_file)) return(invisible(NULL))
+cops_console_remove_by_node_and_type <- function(node, type) {
+  if (!file.exists(cops_site()$console_token_file)) return(invisible(NULL))
   if (!is.character(node) || length(node) == 0 || !nzchar(node)) return(invisible(NULL))
   if (!is.character(type) || length(type) == 0 || !nzchar(type)) return(invisible(NULL))
   node_key <- gsub("[^A-Za-z0-9]", "-", node)
   pattern <- paste0("^", type, "_", node_key, "_")
-  lines <- readLines(ksl_site()$console_token_file)
+  lines <- readLines(cops_site()$console_token_file)
   removed <- grepl(pattern, lines, perl = TRUE)
   if (!any(removed)) return(invisible(NULL))
   to_kill <- lines[removed]
-  writeLines(lines[!removed], ksl_site()$console_token_file)
+  writeLines(lines[!removed], cops_site()$console_token_file)
   for (ln in to_kill) {
-    ksl_console_kill_processes(ln)
+    cops_console_kill_processes(ln)
   }
   invisible(NULL)
 }
 
 #' Stop a console session by session_id.
-ksl_console_stop <- function(session_id) {
-  if (!file.exists(ksl_site()$console_token_file)) return(invisible(NULL))
-  lines <- readLines(ksl_site()$console_token_file)
+cops_console_stop <- function(session_id) {
+  if (!file.exists(cops_site()$console_token_file)) return(invisible(NULL))
+  lines <- readLines(cops_site()$console_token_file)
   keep <- !grepl(paste0("^", gsub("([.^$|+?()\\[\\]{*\\}])", "\\\\\\1", session_id), ":"), lines)
   removed <- lines[!keep]
-  writeLines(lines[keep], ksl_site()$console_token_file)
+  writeLines(lines[keep], cops_site()$console_token_file)
   # Clean up the x11vnc/Xvfb/xterm for removed x/sol/ssh sessions.
   for (ln in removed) {
-    ksl_console_kill_processes(ln)
+    cops_console_kill_processes(ln)
   }
   invisible(NULL)
 }
 
 #' Remove expired console tokens and clean up their processes.
-ksl_console_cleanup <- function() {
-  if (!file.exists(ksl_site()$console_token_file)) return(invisible(NULL))
-  lines <- readLines(ksl_site()$console_token_file)
+cops_console_cleanup <- function() {
+  if (!file.exists(cops_site()$console_token_file)) return(invisible(NULL))
+  lines <- readLines(cops_site()$console_token_file)
   if (length(lines) == 0) return(invisible(NULL))
   # Each token line looks like: type_node_178424_123456: <console-host>:5901
   ts <- sapply(strsplit(sapply(strsplit(lines, ":"), "[", 1), "_"), function(x) {
@@ -306,18 +306,18 @@ ksl_console_cleanup <- function() {
     if (length(t) == 0) return(NA_real_)
     suppressWarnings(as.numeric(t) / 1e6)
   })
-  cutoff <- as.numeric(Sys.time()) - ksl_site()$console_ttl
+  cutoff <- as.numeric(Sys.time()) - cops_site()$console_ttl
   keep <- sapply(ts, function(x) !is.na(x) && x >= cutoff)
   removed <- lines[!keep]
-  writeLines(lines[keep], ksl_site()$console_token_file)
+  writeLines(lines[keep], cops_site()$console_token_file)
   for (ln in removed) {
-    ksl_console_kill_processes(ln)
+    cops_console_kill_processes(ln)
   }
   invisible(NULL)
 }
 
 #' Best-effort kill of Xvfb/x11vnc/xterm for a token line.
-ksl_console_kill_processes <- function(token_line) {
+cops_console_kill_processes <- function(token_line) {
   # token_line: "session_id: target"  e.g. "sol_node01_...: 127.0.0.1:5901"
   target <- sub("^[^:]*:\\s*", "", token_line)
   if (!nzchar(target)) return(invisible(NULL))

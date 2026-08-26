@@ -1,16 +1,16 @@
 # R/notification_ui.R — Config > Notifications UI
 
-ksl_notify_config_ui <- function() {
-  mail <- ksl_discover_mail()
+cops_notify_config_ui <- function() {
+  mail <- cops_discover_mail()
   db_status <- tryCatch({
-    con <- ksl_notify_db()
+    con <- cops_notify_db()
     on.exit(DBI::dbDisconnect(con), add = TRUE)
-    ksl_notify_init_db(con)
+    cops_notify_init_db(con)
     "OK"
   }, error = function(e) conditionMessage(e))
 
   pending <- tryCatch({
-    con <- ksl_notify_db()
+    con <- cops_notify_db()
     on.exit(DBI::dbDisconnect(con), add = TRUE)
     c(
       as.integer(DBI::dbGetQuery(con, "SELECT count(*) FROM outbox WHERE status IN ('PENDING','RETRY')")[[1]]),
@@ -19,8 +19,8 @@ ksl_notify_config_ui <- function() {
     )
   }, error = function(e) c(0,0,0))
 
-  group_items <- lapply(names(KSL_NOTIFICATION_CFG$groups), function(nm) {
-    g <- KSL_NOTIFICATION_CFG$groups[[nm]]
+  group_items <- lapply(names(COPS_NOTIFICATION_CFG$groups), function(nm) {
+    g <- COPS_NOTIFICATION_CFG$groups[[nm]]
     enabled_id <- paste0("cfg_notify_group_", nm, "_enabled")
     recipients_id <- paste0("cfg_notify_group_", nm, "_recipients")
     enabled <- isTRUE(g$enabled)
@@ -31,7 +31,7 @@ ksl_notify_config_ui <- function() {
     } else {
       ""
     }
-    div(class = "ksl-ds-form-row",
+    div(class = "cops-ds-form-row",
       checkboxInput(enabled_id, label = paste("Enable", nm), value = enabled),
       textAreaInput(recipients_id, label = paste("Recipients (", nm, ")"),
         value = recipients, rows = 3, resize = "vertical",
@@ -39,10 +39,10 @@ ksl_notify_config_ui <- function() {
     )
   })
 
-  rule_items <- lapply(names(KSL_NOTIFICATION_CFG$rules), function(nm) {
-    r <- KSL_NOTIFICATION_CFG$rules[[nm]]
+  rule_items <- lapply(names(COPS_NOTIFICATION_CFG$rules), function(nm) {
+    r <- COPS_NOTIFICATION_CFG$rules[[nm]]
     id <- paste0("cfg_notify_rule_", nm)
-    div(class = "ksl-ds-form-row",
+    div(class = "cops-ds-form-row",
       checkboxInput(id, label = gsub("_", " ", nm, fixed = TRUE),
         value = isTRUE(r$enabled))
     )
@@ -50,59 +50,59 @@ ksl_notify_config_ui <- function() {
 
   tagList(
     h4("Notification System"),
-    div(class = "ksl-ds-card compact",
-      div(class = "ksl-ds-card-header", "Mail Status"),
-      div(class = "ksl-ds-card-body",
-        ksl_ds_dl(
-          ksl_ds_kv("Transport", mail$transport),
-          ksl_ds_kv("Send capable", if (mail$ready) "YES" else "NO"),
-          ksl_ds_kv("Reason", mail$reason),
-          ksl_ds_kv("Sendmail path", ksl_or_dash(mail$sendmail_path)),
-          ksl_ds_kv("Postfix active", if (mail$postfix_active) "YES" else "NO"),
-          ksl_ds_kv("Postfix enabled", if (mail$postfix_enabled) "YES" else "NO"),
-          ksl_ds_kv("Database", db_status)
+    div(class = "cops-ds-card compact",
+      div(class = "cops-ds-card-header", "Mail Status"),
+      div(class = "cops-ds-card-body",
+        cops_ds_dl(
+          cops_ds_kv("Transport", mail$transport),
+          cops_ds_kv("Send capable", if (mail$ready) "YES" else "NO"),
+          cops_ds_kv("Reason", mail$reason),
+          cops_ds_kv("Sendmail path", cops_or_dash(mail$sendmail_path)),
+          cops_ds_kv("Postfix active", if (mail$postfix_active) "YES" else "NO"),
+          cops_ds_kv("Postfix enabled", if (mail$postfix_enabled) "YES" else "NO"),
+          cops_ds_kv("Database", db_status)
         )
       )
     ),
     br(),
-    div(class = "ksl-ds-card compact",
-      div(class = "ksl-ds-card-header", "Engine Status"),
-      div(class = "ksl-ds-card-body",
-        ksl_ds_dl(
-          ksl_ds_kv("Enabled", if (ksl_notify_enabled()) "YES" else "NO"),
-          ksl_ds_kv("Pending", pending[1]),
-          ksl_ds_kv("Failed", pending[2]),
-          ksl_ds_kv("Open events", pending[3]),
-          ksl_ds_kv("Test recipient", KSL_NOTIFICATION_CFG$test_recipient)
+    div(class = "cops-ds-card compact",
+      div(class = "cops-ds-card-header", "Engine Status"),
+      div(class = "cops-ds-card-body",
+        cops_ds_dl(
+          cops_ds_kv("Enabled", if (cops_notify_enabled()) "YES" else "NO"),
+          cops_ds_kv("Pending", pending[1]),
+          cops_ds_kv("Failed", pending[2]),
+          cops_ds_kv("Open events", pending[3]),
+          cops_ds_kv("Test recipient", COPS_NOTIFICATION_CFG$test_recipient)
         )
       )
     ),
     br(),
-    div(class = "ksl-ds-card compact",
-      div(class = "ksl-ds-card-header", "Settings"),
-      div(class = "ksl-ds-card-body",
-        checkboxInput("cfg_notify_enabled", "Enable notifications", value = ksl_notify_enabled()),
+    div(class = "cops-ds-card compact",
+      div(class = "cops-ds-card-header", "Settings"),
+      div(class = "cops-ds-card-body",
+        checkboxInput("cfg_notify_enabled", "Enable notifications", value = cops_notify_enabled()),
         textInput("cfg_notify_test_recipient", "Test recipient",
-                  value = KSL_NOTIFICATION_CFG$test_recipient),
+                  value = COPS_NOTIFICATION_CFG$test_recipient),
         h5("Rules"),
-        div(class = "ksl-ds-form-col", rule_items),
+        div(class = "cops-ds-form-col", rule_items),
         h5("Recipient groups"),
-        div(class = "ksl-ds-form-col", group_items),
+        div(class = "cops-ds-form-col", group_items),
         br(),
         actionButton("cfg_notify_save", "Save Notification Settings",
-                     icon = icon("save"), class = "ksl-ds-btn ksl-ds-btn-primary")
+                     icon = icon("save"), class = "cops-ds-btn cops-ds-btn-primary")
       )
     ),
     br(),
-    div(class = "ksl-ds-flex-row",
+    div(class = "cops-ds-flex-row",
       actionButton("cfg_notify_test", "Send Test Email", icon = icon("envelope"),
-                   class = "ksl-ds-btn ksl-ds-btn-outline"),
+                   class = "cops-ds-btn cops-ds-btn-outline"),
       actionButton("cfg_notify_process", "Process Outbox", icon = icon("play"),
-                   class = "ksl-ds-btn ksl-ds-btn-outline"),
+                   class = "cops-ds-btn cops-ds-btn-outline"),
       actionButton("cfg_notify_weekly", "Generate Weekly Report (dry-run)",
-                   icon = icon("file-alt"), class = "ksl-ds-btn ksl-ds-btn-outline")
+                   icon = icon("file-alt"), class = "cops-ds-btn cops-ds-btn-outline")
     ),
     br(),
-    ksl_rule_manager_ui()
+    cops_rule_manager_ui()
   )
 }

@@ -8,11 +8,11 @@
 library(DBI)
 
 #' Write a security audit entry.
-ksl_auth_audit_log <- function(event, actor = "", target_user = "", result = "",
+cops_auth_audit_log <- function(event, actor = "", target_user = "", result = "",
                                 source_ip = "", session_id = "", reason = "",
                                 metadata = list()) {
-  con <- ksl_auth_db()
-  on.exit(ksl_auth_db_close(con))
+  con <- cops_auth_db()
+  on.exit(cops_auth_db_close(con))
 
   if (is.null(actor) || length(actor) != 1) actor <- ""
   if (is.null(event) || length(event) != 1) event <- ""
@@ -30,7 +30,7 @@ ksl_auth_audit_log <- function(event, actor = "", target_user = "", result = "",
   )
 
   # Also legacy audit file for operational visibility
-  ksl_audit_log(
+  cops_audit_log(
     action = event,
     target = target_user,
     reason = reason,
@@ -43,15 +43,15 @@ ksl_auth_audit_log <- function(event, actor = "", target_user = "", result = "",
 }
 
 #' Query audit log with optional filters.
-ksl_auth_audit_query <- function(target_user = NULL, event = NULL, limit = 1000) {
-  con <- ksl_auth_db()
-  on.exit(ksl_auth_db_close(con))
+cops_auth_audit_query <- function(target_user = NULL, event = NULL, limit = 1000) {
+  con <- cops_auth_db()
+  on.exit(cops_auth_db_close(con))
 
   where <- character(0)
   params <- list()
   if (!is.null(target_user) && nzchar(target_user)) {
     where <- c(where, "target_user = :u")
-    params$u <- ksl_normalise_username(target_user)
+    params$u <- cops_normalise_username(target_user)
   }
   if (!is.null(event) && nzchar(event)) {
     where <- c(where, "event = :e")

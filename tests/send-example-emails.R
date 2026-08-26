@@ -11,7 +11,7 @@ cat("Test email recipient:", Sys.getenv("COPS_TEST_EMAIL"), "\n")
 r_dir <- if (file.exists(file.path("R", "auth.R"))) "R" else if (file.exists(file.path("..", "R", "auth.R"))) file.path("..", "R") else "R"
 
 source(file.path(r_dir, "site.R"))
-test_email <- Sys.getenv("COPS_TEST_EMAIL", ksl_site()$admin_email)
+test_email <- Sys.getenv("COPS_TEST_EMAIL", cops_site()$admin_email)
 Sys.setenv(COPS_TEST_EMAIL = test_email)
 test_username <- Sys.getenv("COPS_TEST_USERNAME", "testuser")
 
@@ -33,16 +33,16 @@ source(file.path(r_dir, "mail_discovery.R"))
 source(file.path(r_dir, "auth_email.R"))
 source(file.path(r_dir, "auth_core.R"))
 
-if (!ksl_mail_available()) {
+if (!cops_mail_available()) {
   cat("ERROR: COPS mail transport is not available.\n")
   quit(status = 1)
 }
 
 results <- list(
-  pending   = ksl_send_access_pending_email("test_username"),
-  approved  = ksl_send_access_approved_email("test_username"),
-  enrollment = ksl_send_enrollment_token("test_username", "ABCD-EFGH-IJKL-MNOP", 10),
-  reset     = ksl_send_reset_token("test_username", "1234-5678-9012-3456", 10)
+  pending   = cops_send_access_pending_email("test_username"),
+  approved  = cops_send_access_approved_email("test_username"),
+  enrollment = cops_send_enrollment_token("test_username", "ABCD-EFGH-IJKL-MNOP", 10),
+  reset     = cops_send_reset_token("test_username", "1234-5678-9012-3456", 10)
 )
 
 cat("\nResults:\n")

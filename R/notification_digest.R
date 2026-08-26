@@ -1,8 +1,8 @@
 # R/notification_digest.R — daily digest and weekly report
 
-ksl_notify_weekly_report <- function(send = FALSE) {
-  ksl_notify_init_db()
-  con <- ksl_notify_db()
+cops_notify_weekly_report <- function(send = FALSE) {
+  cops_notify_init_db()
+  con <- cops_notify_db()
   on.exit(DBI::dbDisconnect(con), add = TRUE)
 
   # Load last 7 days of event activity.
@@ -48,25 +48,25 @@ ksl_notify_weekly_report <- function(send = FALSE) {
       sep = "\n"
     )
 
-    recipients <- ksl_notify_group("weekly_reports")$recipients
-    if (length(recipients) == 0) recipients <- c(ksl_site()$admin_email)
-    dev_tag <- ksl_notify_dev_tag()
+    recipients <- cops_notify_group("weekly_reports")$recipients
+    if (length(recipients) == 0) recipients <- c(cops_site()$admin_email)
+    dev_tag <- cops_notify_dev_tag()
     subject <- paste0(dev_tag, if (nzchar(dev_tag)) " " else "",
                       "[COPS] Weekly Data Center Operations Report — ",
                       weekly$week_start, " to ", weekly$week_end)
     for (r in recipients) {
-      msg <- ksl_notify_queue(r, "weekly_report", subject, body, con = con)
-      ksl_notify_log("queued weekly report to ", r, " msg=", msg)
+      msg <- cops_notify_queue(r, "weekly_report", subject, body, con = con)
+      cops_notify_log("queued weekly report to ", r, " msg=", msg)
     }
-    ksl_notify_process_outbox(con = con)
+    cops_notify_process_outbox(con = con)
   }
 
   invisible(weekly)
 }
 
-ksl_notify_daily_digest <- function(send = FALSE) {
-  ksl_notify_init_db()
-  con <- ksl_notify_db()
+cops_notify_daily_digest <- function(send = FALSE) {
+  cops_notify_init_db()
+  con <- cops_notify_db()
   on.exit(DBI::dbDisconnect(con), add = TRUE)
 
   today <- as.character(Sys.Date())
@@ -95,16 +95,16 @@ ksl_notify_daily_digest <- function(send = FALSE) {
       "COPS Cluster Operations",
       sep = "\n"
     )
-    recipients <- ksl_notify_group("operators")$recipients
-    if (length(recipients) == 0) recipients <- ksl_notify_group("administrators")$recipients
-    if (length(recipients) == 0) recipients <- c(ksl_site()$admin_email)
-    dev_tag <- ksl_notify_dev_tag()
+    recipients <- cops_notify_group("operators")$recipients
+    if (length(recipients) == 0) recipients <- cops_notify_group("administrators")$recipients
+    if (length(recipients) == 0) recipients <- c(cops_site()$admin_email)
+    dev_tag <- cops_notify_dev_tag()
     subject <- paste0(dev_tag, if (nzchar(dev_tag)) " " else "",
                       "[COPS] Daily Operations Summary — ", today)
     for (r in recipients) {
-      ksl_notify_queue(r, "daily_digest", subject, body, con = con)
+      cops_notify_queue(r, "daily_digest", subject, body, con = con)
     }
-    ksl_notify_process_outbox(con = con)
+    cops_notify_process_outbox(con = con)
   }
 
   invisible(digest)

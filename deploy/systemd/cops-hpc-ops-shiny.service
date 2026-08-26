@@ -1,5 +1,5 @@
 [Unit]
-Description=KSL HPC Operations Dashboard (Shiny)
+Description=COPS HPC Operations Dashboard (Shiny)
 After=network-online.target
 Wants=network-online.target
 
@@ -10,12 +10,12 @@ Environment=COPS_SHINY_HOST=127.0.0.1
 Environment=COPS_SHINY_PORT=3838
 # Override these in /etc/cops/cops.env for a different site.
 EnvironmentFile=-/etc/cops/cops.env
-# Admin/superuser values are read from config/site.yml by ksl_site().
+# Admin/superuser values are read from config/site.yml by cops_site().
 # COPS master key is read from /etc/cops-auth/master.key (root 0600) by default.
 # The old shared password file is no longer used.
 # COPS binds to loopback ONLY.  Browser access goes through the frontend
 # (see COPS_FND in /etc/cops/cops.env) over the reverse SSH tunnel
-# established by ksl-hpc-ops-tunnel.service.  Never bind 0.0.0.0 here.
+# established by cops-hpc-ops-tunnel.service.  Never bind 0.0.0.0 here.
 ExecStart=/bin/bash -c 'exec ${COPS_APP_DIR}/bin/cops-shiny-start'
 Restart=on-failure
 RestartSec=5

@@ -13,7 +13,7 @@ controller info. All commands run via `ipmitool -I lanplus` locally on
 
 ### Phase 1: Power discovery
 
-`ksl_discover_ipmi_power()` runs `ipmitool chassis power status` against every
+`cops_discover_ipmi_power()` runs `ipmitool chassis power status` against every
 BMC in the inventory. Each BMC is tried with configured credential profiles
 until one succeeds. The matching profile ID is stored for subsequent
 telemetry passes.
@@ -29,7 +29,7 @@ Power states:
 
 ### Phase 2: Detailed telemetry
 
-`ksl_collect_ipmi_details()` runs for nodes with `power=on` or `power=off`
+`cops_collect_ipmi_details()` runs for nodes with `power=on` or `power=off`
 only. Each node gets five `ipmitool` subcommands in a single worker:
 
 | Command | Data collected |
@@ -43,7 +43,7 @@ only. Each node gets five `ipmitool` subcommands in a single worker:
 > **Both `sdr list` and `sdr type temperature` are collected on purpose.**
 > `sdr list` (value+unit in field 2) feeds the fan parser and the
 > power/CPU/memory regexes. `sdr type temperature` feeds
-> `ksl_ipmi_temperatures()`, which parses both the historical `sensor list`
+> `cops_ipmi_temperatures()`, which parses both the historical `sensor list`
 > format and the sdr-type format. Do not reintroduce `sensor list` in the
 > bulk pass — it walks the full sensor repository and costs ~16 s per node on
 > iDRAC7/8-era BMCs versus ~2 s for the per-type walk.
@@ -92,7 +92,7 @@ user can read it with `ps`.
 
 The credential file supports multiple profiles (username/password pairs).
 Power discovery tries each profile until one succeeds and stores the matching
-profile ID per node (`ksl_remember_bmc_profiles()`). Subsequent telemetry
+profile ID per node (`cops_remember_bmc_profiles()`). Subsequent telemetry
 passes use the remembered profile first, falling back to the first profile
 if the affinity is lost.
 
@@ -123,7 +123,7 @@ When in-band IPMI via `pdsh` is used as a fallback, it:
 
 ## Power control
 
-Single-node power control (`ksl_ipmi_power()`) runs `ipmitool chassis power
+Single-node power control (`cops_ipmi_power()`) runs `ipmitool chassis power
 <on|off|reset|status>` locally on <COPS_MGMT>. The BMC IP is resolved from
 `bmc_map.txt` using the **legacy** node name.
 
@@ -132,7 +132,7 @@ Single-node power control (`ksl_ipmi_power()`) runs `ipmitool chassis power
 State-changing power commands (`on`, `off`, `reset`) are only permitted when
 Slurm has intentionally removed the node from scheduling (DRAIN/DRAINED/
 DRAINING base state or +DRAIN flag). This is a hard safety rule enforced
-both in the UI and in `ksl_ipmi_power()`.
+both in the UI and in `cops_ipmi_power()`.
 
 | Slurm state | Power control |
 |---|---|
@@ -170,7 +170,7 @@ sequenceDiagram
     end
     B-->>K: Power / SDR / SEL / FRU data
     K->>C: Write to collection/ipmi/<node>.json
-    K->>K: ksl_merge_collection()
+    K->>K: cops_merge_collection()
     K->>C: Write merged snapshot
 ```
 
@@ -180,12 +180,12 @@ sequenceDiagram
 sequenceDiagram
     participant U as User (Admin)
     participant S as Shiny Server
-    participant T as tmux (ksl-sol-{node})
+    participant T as tmux (cops-sol-{node})
     participant H as <COPS_MGMT> (local)
     participant B as BMC
 
     U->>S: Click "Open Console"
-    S->>S: ksl_guard(admin)
+    S->>S: cops_guard(admin)
     S->>T: tmux new-session (if not exists)
     T->>H: local ipmitool on <COPS_MGMT>
     H->>H: Export IPMI_PASSWORD

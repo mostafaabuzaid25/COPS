@@ -81,7 +81,7 @@ Only nodes with IPMI `power=on` are targeted.
 ### What it collects
 
 A single SSH session per node runs a static, base64-encoded probe
-(`KSL_SSH_PROBE`) that collects:
+(`COPS_SSH_PROBE`) that collects:
 
 - Hostname verification
 - OS release information
@@ -98,7 +98,7 @@ A single SSH session per node runs a static, base64-encoded probe
 
 ### Key invariant: one session per node
 
-`ksl_validate_powered_on_ssh()` proves reachability **and** returns telemetry
+`cops_validate_powered_on_ssh()` proves reachability **and** returns telemetry
 in a single SSH session. Reintroducing a separate telemetry round trip would
 double SSH cost and restore the old serial loop (~20–40 min at scale).
 
@@ -154,7 +154,7 @@ node. This path is independent of the local IPMI/SSH collectors.
 
 Slurm collection is per-cluster (one SSH session per head node). Multiple
 clusters are collected sequentially. The Slurm text parser
-(`ksl_build_slurm_index()`) runs locally on <COPS_MGMT> and indexes all
+(`cops_build_slurm_index()`) runs locally on <COPS_MGMT> and indexes all
 nodes/jobs in a single pass over the `scontrol` output.
 
 ### Performance
@@ -164,7 +164,7 @@ nodes/jobs in a single pass over the `scontrol` output.
 | Single cluster (205 nodes) | ~1–2 s per SSH round trip |
 | Parse + index | <1 s |
 
-Slurm runs on a fast cadence (~20 s) via `bin/ksl-refresh`, independent of the
+Slurm runs on a fast cadence (~20 s) via `bin/cops-refresh`, independent of the
 slower IPMI/SSH full sweep.
 
 ### State file
@@ -174,14 +174,14 @@ when no clusters are configured.
 
 ## Progress tracking
 
-Per-node loops call `ksl_write_source_progress()` at a throttled ~350 ms
-cadence (not `ksl_write_source_state()`, which would perform one atomic file
+Per-node loops call `cops_write_source_progress()` at a throttled ~350 ms
+cadence (not `cops_write_source_state()`, which would perform one atomic file
 replacement per node). The final call of each loop passes `force = TRUE` to
 ensure the completed state is written.
 
 ## Merge
 
-After any combination of collectors finishes, `ksl_merge_collection()` reads
+After any combination of collectors finishes, `cops_merge_collection()` reads
 all per-source node files and produces:
 
 - `collection/nodes/<hostname>.json` — one merged record per node
@@ -220,6 +220,6 @@ sequenceDiagram
     end
     T-->>W: Results
     W-->>K: JSON per-node
-    K->>K: ksl_merge_collection()
+    K->>K: cops_merge_collection()
     Note over K: Per-source state files updated<br/>Progress throttled at 350ms
 ```

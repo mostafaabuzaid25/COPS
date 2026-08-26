@@ -18,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reduction, 86% JSON parse time reduction: 5.17s → 0.70s).
 - Cached parsed snapshot object in `R/cache.R` keyed on mtime+size,
   eliminating redundant JSON parsing on every 1-second poll.
-- Cached `ksl_load_clusters()` by file mtime in `R/api_client.R`,
+- Cached `cops_load_clusters()` by file mtime in `R/api_client.R`,
   eliminating 23+ redundant JSON reads per reactive cycle.
 - Replaced 575-file per-node JSON reads in inventory UI with the
   already-parsed merged snapshot from `raw_snapshot()`.
@@ -37,7 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added automated tests in `tests/test-rule-engine.R`.
 
 #### Rule system hardening
-- Fixed rule email not being delivered: `ksl-refresh` now runs
+- Fixed rule email not being delivered: `cops-refresh` now runs
   `cops-notify process` after each collection cycle so rule outbox
   messages are actually sent through the configured transport.
 - Replaced the fragile per-row JavaScript action buttons with a robust
@@ -65,36 +65,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   columns). `nzchar(NULL)` returned `logical(0)`, crashing `if`.
 - Fixed notification recovery events not being stored in the database.
   Recovery events were created but never persisted via
-  `ksl_notify_store_event`, so the events table never showed them as
+  `cops_notify_store_event`, so the events table never showed them as
   resolved.
-- Fixed `ksl_send_email_mailx`: the `"<"` argument was rejected by
-  `ksl_safe_process_run`'s shell metacharacter guard, making mailx
+- Fixed `cops_send_email_mailx`: the `"<"` argument was rejected by
+  `cops_safe_process_run`'s shell metacharacter guard, making mailx
   delivery impossible. Now uses the `stdin` parameter.
 - Fixed SQLite concurrent write risk: changed `BEGIN TRANSACTION` to
-  `BEGIN IMMEDIATE` in `ksl_notify_process_snapshot`.
+  `BEGIN IMMEDIATE` in `cops_notify_process_snapshot`.
 - Fixed stale notification test expecting old `<COPS_ADMIN_EMAIL>`
   recipient instead of the configured `son.of.abuzaid@gmail.com`.
 
 #### Security
-- Added `ksl_constant_time_eq()` for constant-time token comparison
+- Added `cops_constant_time_eq()` for constant-time token comparison
   to prevent timing attacks on enrollment token verification.
-- Removed master key from environment variable. `ksl_auth_init()` no
+- Removed master key from environment variable. `cops_auth_init()` no
   longer calls `Sys.setenv(COPS_MASTER_KEY=...)`. The key is loaded
   on demand from `<COPS_MASTER_KEY>` (mode 0600).
 - Standardized login error messages to "Authentication failed" to
   prevent username/account enumeration.
-- Added `ksl_sanitize_recipient()` to strip CR/LF from email addresses,
+- Added `cops_sanitize_recipient()` to strip CR/LF from email addresses,
   preventing email header injection in notification delivery.
 
 #### Refactoring
 - Removed 430 lines of dead report code from `R/report.R`
-  (`ksl_report_build`, `ksl_report_html`, and all section builders).
+  (`cops_report_build`, `cops_report_html`, and all section builders).
   These were superseded by the Quarto-based report pipeline.
-- Added Quarto installation check in `ksl_report_render()` before
+- Added Quarto installation check in `cops_report_render()` before
   attempting to render.
 - Consolidated 4 duplicate safe extraction helper implementations
-  (`ksl_rep_or`, `ksl_rd_or`, `ksl_lc_or`, `ksl_rec_or`) into shared
-  `R/utils.R` with `ksl_safe_or()` and `ksl_safe_num()`.
+  (`cops_rep_or`, `cops_rd_or`, `cops_lc_or`, `cops_rec_or`) into shared
+  `R/utils.R` with `cops_safe_or()` and `cops_safe_num()`.
 
 #### Sanity checker fixes
 - BMC map duplicate IP check now understands the t-prefix convention
@@ -115,11 +115,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with executive summary, inventory, CPU, memory, GPU, storage, network, BMC, Slurm,
   SEL, and recommendations.
 - Added `R/sel_library.R` for offline SEL interpretation.
-- Added `bin/cops-sel-archive` and wired it into `bin/ksl-sel-live` so SEL events are
+- Added `bin/cops-sel-archive` and wired it into `bin/cops-sel-live` so SEL events are
   archived to `<COPS_SEL_ARCHIVE_DIR>/<hostname>/<timestamp>/` before any clear.
 - Added `R/docs_ui.R` and a **Config > Documentation** tab for local, offline docs.
 - Added `docs/user-guide.md` role-based operator/administrator/developer guide.
-- Added `deploy/systemd/ksl-hpc-ops-shiny-dev.service` for an isolated development
+- Added `deploy/systemd/cops-hpc-ops-shiny-dev.service` for an isolated development
   instance on `127.0.0.1:3839`.
 - Created `development` and `production` Git branches.
 
@@ -138,10 +138,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Toolbar with search, subnet, node, and classification filters plus CSV/JSON/Report downloads.
   - Sub-tabs: interactive topology, SVG network infographic, Subnets, Interfaces, Routes, BMC, and Health/Findings tables.
   - Tables use `DT` with sorting, search, filtering, and CSV export.
-- Extended `KSL_SSH_PROBE` in `R/collect.R` to collect:
+- Extended `COPS_SSH_PROBE` in `R/collect.R` to collect:
   - `ip -j -d link`, `ip -j neigh`, `bridge -j link/vlan`, `/proc/net/bonding/*`,
     `nmcli -t device show`, `/etc/resolv.conf`, `hostname -f`, and `lldpcli show neighbors -f json`.
-- Extended `ksl_parse_ssh_inventory()` and `ksl_merge_collection()` to store a new `network` record and enrich `nics` with `link_type`, `parent`, `master`, `vlan_id`, `bridge`, `bond`, `bond_slaves`, `lldp`, DNS, and FQDN.
+- Extended `cops_parse_ssh_inventory()` and `cops_merge_collection()` to store a new `network` record and enrich `nics` with `link_type`, `parent`, `master`, `vlan_id`, `bridge`, `bond`, `bond_slaves`, `lldp`, DNS, and FQDN.
 - Added `library(visNetwork)` and `library(ipaddress)` to `app.R` and wired the new tab into the main `tabsetPanel`.
 - Validated `app.R parses OK`, `tests/test-collection.R`, and single-node collection on `cpu-legacy-01`/`cpu-node-01`.
 
@@ -170,7 +170,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Node dependency bootstrap (2026-08-24)
 
-- `KSL_SSH_PROBE` now starts with `KSL_NODE_DEPS_PROBE`.
+- `COPS_SSH_PROBE` now starts with `COPS_NODE_DEPS_PROBE`.
 - The bootstrap detects the OS brand from `/etc/os-release` and the hardware vendor
   from DMI, then uses the local package manager to install missing tools.
 - Tools covered: `dmidecode`, `lscpu`, `lsblk`, `lspci`, `ip`, `ethtool`, `sensors`,
@@ -183,26 +183,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Richer SSH inventory probe and parser (2026-08-23)
 
-- Extended `KSL_SSH_PROBE` in `R/collect.R`:
+- Extended `COPS_SSH_PROBE` in `R/collect.R`:
   - `dmidecode -t 7` (cache sizes), `lsblk -J -O` (drive model, serial, media, protocol),
     `ethtool -S` per interface, `sensors` (best-effort), and `/proc/mdstat`.
-- Fixed `ksl_inv_sub()` to stop one character before the next marker, preventing
+- Fixed `cops_inv_sub()` to stop one character before the next marker, preventing
   JSON parse failures on `lsblk` output.
-- `ksl_parse_ssh_inventory()` now extracts:
+- `cops_parse_ssh_inventory()` now extracts:
   - CPU: microcode, signature, voltage, and L1/L2/L3 cache from DMI.
   - Memory: serial, rank, form factor, configured speed/voltage, and ECC.
   - Drives: size in GB, model, serial, media type (HDD/SSD/NVMe), protocol (SATA/SAS/NVMe).
   - RAID: list of `md` arrays, levels, member devices.
-- `ksl_normalize_inventory()` passes these through and `ksl_detail_*()` renderers now
+- `cops_normalize_inventory()` passes these through and `cops_detail_*()` renderers now
   display the richer fields.
 
 ### SOL / Open Console (2026-08-20)
 
-- `R/api_client.R` `ksl_sol_start()` now waits 1 s after creating the tmux
+- `R/api_client.R` `cops_sol_start()` now waits 1 s after creating the tmux
   session and re-checks `tmux has-session`; if `ipmitool sol activate` exits
   immediately because the BMC is unreachable or the credentials are wrong the
   function fails fast instead of opening a dead pop-up.
-- `R/api_client.R` `ksl_sol_stop()` now sends the `~.` escape sequence to the
+- `R/api_client.R` `cops_sol_stop()` now sends the `~.` escape sequence to the
   running `ipmitool sol` process inside the tmux pane.  `~.` makes `ipmitool`
   exit the SOL session and sends the BMC a Deactivate Payload command, so the
   serial port is freed without needing a second IPMI session.  The tmux
@@ -212,15 +212,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Head/infrastructure node UI (2026-08-20)
 
-- `R/api_client.R` `ksl_is_head_node()` checks `clusters.json` for configured
+- `R/api_client.R` `cops_is_head_node()` checks `clusters.json` for configured
   `head_node` and `login_node` hosts.
 - `R/node_ui.R` no longer renders the **Drain node** / **Resume node** buttons
-  for head/infrastructure nodes, and `ksl_node_power_control_allowed()` allows
+  for head/infrastructure nodes, and `cops_node_power_control_allowed()` allows
   IPMI power control for those nodes regardless of Slurm state.
-- `R/api_client.R` `ksl_slurm_maintain()` rejects drain/resume on head nodes
-  and `ksl_ipmi_power()` permits power actions for them.
-- `R/api_client.R` `ksl_ssh_term_start()` now uses the merged cache `high_bw`
-  as the SSH target instead of blindly calling `ksl_slurm_name()`.  This fixes
+- `R/api_client.R` `cops_slurm_maintain()` rejects drain/resume on head nodes
+  and `cops_ipmi_power()` permits power actions for them.
+- `R/api_client.R` `cops_ssh_term_start()` now uses the merged cache `high_bw`
+  as the SSH target instead of blindly calling `cops_slurm_name()`.  This fixes
   `<COPS_SLURM_HEAD_EXAMPLE>` → `cluster-at01` and `gpu-node-01` → `gpu-node-01t` mismatches.  It also
   waits 1.5 s after creating the tmux session and fails fast if the SSH
   session has already exited, so the pop-up does not stay blank.
@@ -229,7 +229,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Add-rack crash (2026-08-20)
 
-- `R/rack_config.R` `ksl_kind_from_type()` now treats `NA` type or device
+- `R/rack_config.R` `cops_kind_from_type()` now treats `NA` type or device
   values as empty strings, so `inv_frame` and rack loading no longer error
   on placeholder/blank inventory rows.
 - `app.R` `inv_frame()` coalesces all `NA` CSV cells to empty strings after
@@ -238,15 +238,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Rack type colours (2026-08-20)
 
-- `R/rack_ui.R` `KSL_TYPE_COLOURS` now includes `smp`, `rds`, and `custom`.
-- `R/rack_ui.R` `ksl_ru_device()` now uses `slot$node_class` as the type-colour
+- `R/rack_ui.R` `COPS_TYPE_COLOURS` now includes `smp`, `rds`, and `custom`.
+- `R/rack_ui.R` `cops_ru_device()` now uses `slot$node_class` as the type-colour
   fallback when a cache node is not available, instead of `slot$kind` which
   collapses CPU, GPU, and SMP to generic `server`.
 - `R/rack_ui.R` slot body background is now `!important` so the hardware-type
-  colour remains visible even when the `ksl-slot-nodata` hatching class is
+  colour remains visible even when the `cops-slot-nodata` hatching class is
   applied (e.g. `ondemand01` as a head node without live Slurm data).
 - `app.R` rack type legend now includes `SMP`.
-- `R/rack_ui.R` `ksl_slot_appearance()` now shows a protocol badge for
+- `R/rack_ui.R` `cops_slot_appearance()` now shows a protocol badge for
   `not_collected` metrics: `[SSH]` when the node is SSH-reachable, `[BMC]`
   when the BMC has a known power state, and `[OFFLINE]` otherwise, replacing
   the generic `NOT COLLECTED` text.
@@ -255,7 +255,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `app.R` Config page now has a single **FETCH DATA** button in place of
   `Initiate`, `Fetch Missing Data`, and `Test Connection`.
-- `bin/ksl-fetch-missing` now accepts `-v` / `-vv` and runs the merged flow:
+- `bin/cops-fetch-missing` now accepts `-v` / `-vv` and runs the merged flow:
   IPMI test to one BMC, then IPMI, SSH, and Slurm collection in that order,
   writing per-source status to `config/fetch_status.json` and detailed `-vv`
   output to `config/fetch_status.log`.
@@ -279,7 +279,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Inventory cache synchronization (2026-08-20)
 
-- Expanded post-merge `ksl_update_inventory_facts()` synchronization from
+- Expanded post-merge `cops_update_inventory_facts()` synchronization from
   cluster/status only to all non-secret routing and BMC identity facts:
   `cluster`, `high_bw`, `low_bw`, `bmc_ip`, the **actual matched profile
   username**, and `bmc_check`. Passwords and profile IDs remain exclusively
@@ -309,7 +309,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **IPMI detail pass ~29% faster** (138.5 s → 99.4 s for 346 BMCs): replaced
   the `sensor list` full-repository walk (~16 s on iDRAC7/8) with
   `sdr type temperature` (~2 s), and raised `ipmi.max_workers` 24 → 64.
-  `ksl_ipmi_temperatures()` now parses both output formats and skips
+  `cops_ipmi_temperatures()` now parses both output formats and skips
   no-reading/disabled rows.
 - **Merge ~40% faster** (17.3 s → 10.3 s): each node record is serialized
   once and the JSON string is reused for both `nodes/<host>.json` and the
@@ -335,12 +335,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (was `0.0.0.0:<COPS_SHINY_PORT>`); verified with `ss -lntp`.
 - Removed direct COPS browser exposure on <COPS_MGMT>: the local nginx proxy on
   port 80 was stopped and disabled (conf kept as
-  `/etc/nginx/conf.d/ksl-hpc-ops.conf.disabled`).
+  `/etc/nginx/conf.d/cops-hpc-ops.conf.disabled`).
 - The reverse SSH tunnel remains initiated by `<COPS_MGMT>` toward `<COPS_FND>`
-  (`ksl-hpc-ops-tunnel.service`); the remote forward now binds
+  (`cops-hpc-ops-tunnel.service`); the remote forward now binds
   `127.0.0.1:<COPS_TUNNEL_HTTP_REMOTE_PORT>` on <COPS_FND> (was `0.0.0.0:<COPS_TUNNEL_HTTP_REMOTE_PORT>`), so the raw tunnel port
   is no longer publicly reachable — only nginx `:<COPS_SHINY_PORT>` is.
-- Added `deploy/systemd/ksl-hpc-ops-tunnel.service` to the repository.
+- Added `deploy/systemd/cops-hpc-ops-tunnel.service` to the repository.
 - Removed the obsolete COPS passwordless `<COPS_FND> -> <COPS_MGMT>` SSH key from
   <COPS_MGMT>'s `authorized_keys` (verified key auth now denied; timestamped
   backup kept). Trust direction is `<COPS_MGMT> -> <COPS_FND>` only.
@@ -358,7 +358,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Optional tools guarded**: `nvidia-smi`, `systemctl`, and `ip` in the SSH
   probe are wrapped in `command -v` checks so minimal images degrade
   gracefully instead of emitting errors.
-- **Per-target pdsh grouping** (`ksl_group_pdsh_lines()`): remote stdout,
+- **Per-target pdsh grouping** (`cops_group_pdsh_lines()`): remote stdout,
   remote stderr, and pdsh transport errors (`pdsh@host: target: ...`) are all
   folded into the correct target's record, so per-node failures keep their
   error text for classification (authentication_failed, timeout,
@@ -429,10 +429,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Nginx + systemd deployment on <COPS_MGMT>** — Shiny and refresh loop managed
   by `systemd`, exposed on port 80 behind `nginx` with WebSocket support.
 - **SSH remote tunnel to <COPS_FND>** — persistent `ssh -R` tunnel managed by
-  `ksl-hpc-ops-tunnel.service`; `<COPS_FND>:<COPS_SHINY_PORT>` proxies to
+  `cops-hpc-ops-tunnel.service`; `<COPS_FND>:<COPS_SHINY_PORT>` proxies to
   <COPS_MGMT> Shiny with no `hpcmgmt` URL in the end-to-end browser path.
 - **In-band SSH fallback through Slurm head nodes** — when direct <COPS_MGMT> →
-  compute-node SSH fails, `ksl_collect_ssh()` retries through the node's
+  compute-node SSH fails, `cops_collect_ssh()` retries through the node's
   cluster head node using the cached Slurm `scontrol` node-to-cluster map.
 - **SSH banner and host-key warning suppression** — `connect_remote()` sinks
   stdout/stderr during `ssh_connect()` to prevent CWRU banners and changed-key
@@ -440,19 +440,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Rack-view DRAIN/DRAINING/DRAINED colour** — `modes$slurm$label` now
   includes the `+DRAIN` flag; `R/rack_ui.R` already mapped the variant to the
   maintenance colour `#8A6D1F`.
-- **SSH `id_rsa` key priority** — `KSL_DEFAULT_SSH_KEYS` order changed so
+- **SSH `id_rsa` key priority** — `COPS_DEFAULT_SSH_KEYS` order changed so
   the established `id_rsa` is used before a newly-generated `id_ed25519` for
   head-node authentication.
 
 ### Changed
 
-- **Slurm collection parallelism and batching** — `ksl_collect_slurm()` now
+- **Slurm collection parallelism and batching** — `cops_collect_slurm()` now
   runs the three clusters in parallel with `parallel::mclapply` and batches
   all five scheduler commands into one SSH session per cluster, reducing
   collection time from tens of seconds to ~2.5 s.
 - **Slurm freshness window** — raised to 120 s so healthy Slurm records are
   not marked stale between fast refresh cycles.
-- **SSH known_hosts pre-clean** — `ksl_validate_powered_on_ssh()` removes
+- **SSH known_hosts pre-clean** — `cops_validate_powered_on_ssh()` removes
   stale keys for the full powered-on target set before the parallel fanout
   instead of per-node, eliminating file-lock contention and 4–5 minute sweeps.
 
@@ -477,7 +477,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **SSH terminal** — detachable SSH terminal pop-up for interactive shell
   access to compute nodes via ProxyJump through cluster head node.
 - **Detachable SOL console** — Proxmox-style Serial-over-LAN terminal in a
-  pop-up window, backed by node-keyed tmux sessions (`ksl-sol-{node}`).
+  pop-up window, backed by node-keyed tmux sessions (`cops-sol-{node}`).
   - SOL deactivation before activation (dedup)
   - `IPMI_PASSWORD` env + `-E`, never `-P`
   - Node-keyed tmux sessions survive browser closure
@@ -488,8 +488,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **IPMI-first collection architecture** — strict power-based SSH targeting:
   IPMI power discovery → power classification → SSH only for `power=on` →
   independent Slurm → merge. Unknown/BMC-unreachable never enters SSH target set.
-- **R-based collector orchestrators** — `bin/ksl-collect` and
-  `bin/ksl-fetch-missing` rewritten as modular R collectors with IPMI/SSH/Slurm
+- **R-based collector orchestrators** — `bin/cops-collect` and
+  `bin/cops-fetch-missing` rewritten as modular R collectors with IPMI/SSH/Slurm
   sources and independent state files.
 - **Collection performance optimizations**:
   - One SSH session per node (single-session probe + telemetry)
@@ -528,7 +528,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Out-of-band configuration** — BMC credential profiles with root-only
   storage, `IPMI_PASSWORD` env + `-E` usage, and never `-P` exposure.
 - **Data caching and refresh tooling** — atomic merged snapshots, independent
-  collector state files, and `bin/ksl-refresh` daemon.
+  collector state files, and `bin/cops-refresh` daemon.
 - **Fetch Missing Data workflow** — selectively runs only the collectors whose
   data is missing or stale.
 - **Drain-aware power control** — IPMI power actions are interlocked behind
@@ -568,7 +568,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - BMC credentials stored in root-only file on OOB host, never in source,
   logs, command-line arguments, or browser responses.
 - `ipmitool` uses `IPMI_PASSWORD` env + `-E`; `sshpass` uses `-e`.
-- Drain reasons validated against shell metacharacters via `ksl_valid_drain_reason()`.
+- Drain reasons validated against shell metacharacters via `cops_valid_drain_reason()`.
 - Node names validated by allowlist and trusted inventory before use.
 - Authentication enforced server-side; UI visibility is not authorization.
 - Audit logging records all mutations without exposing passwords or secrets.

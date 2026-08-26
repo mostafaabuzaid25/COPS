@@ -73,14 +73,14 @@ Cluster A → <COPS_SLURM_HEAD_EXAMPLE>, Cluster B → <COPS_SLURM_HEAD_EXAMPLE>
 
 ## Deployment and remote access
 
-The Shiny application runs as a `systemd` service (`ksl-hpc-ops-shiny`) on
+The Shiny application runs as a `systemd` service (`cops-hpc-ops-shiny`) on
 `<COPS_MGMT>`, bound to `127.0.0.1:<COPS_SHINY_PORT>` **only**.  There is no direct browser
 exposure of <COPS_MGMT>: no `0.0.0.0` binding, no <COPS_MGMT> nginx vhost (the old
 proxy conf is disabled), no routable listener.
 
 Remote access is exclusively through `<COPS_FND>`:
 
-1. `ksl-hpc-ops-tunnel.service` on **<COPS_MGMT>** initiates a reverse SSH
+1. `cops-hpc-ops-tunnel.service` on **<COPS_MGMT>** initiates a reverse SSH
    tunnel to <COPS_FND>: `-R 127.0.0.1:<COPS_TUNNEL_HTTP_REMOTE_PORT>:127.0.0.1:<COPS_SHINY_PORT>`
    (`BatchMode`, `ExitOnForwardFailure`, `ServerAliveInterval=30`,
    `Restart=always`).
@@ -98,14 +98,14 @@ only; COPS-specific passwordless access from <COPS_FND> to <COPS_MGMT> was remov
 The tunnel key's authorized_keys entry on <COPS_FND> carries
 `no-agent-forwarding,no-X11-forwarding`.
 
-The collection refresh loop (`ksl-hpc-ops-refresh.service`) also runs under
+The collection refresh loop (`cops-hpc-ops-refresh.service`) also runs under
 `systemd`, collecting Slurm every ~20 s and IPMI+SSH+Slurm every ~15 min.
 
 **Verification:**
 
 ```bash
 # <COPS_MGMT>
-systemctl status ksl-hpc-ops-shiny ksl-hpc-ops-refresh ksl-hpc-ops-tunnel
+systemctl status cops-hpc-ops-shiny cops-hpc-ops-refresh cops-hpc-ops-tunnel
 ss -lntp | grep ':<COPS_SHINY_PORT>'            # must show 127.0.0.1:<COPS_SHINY_PORT> only
 curl -I http://127.0.0.1:<COPS_SHINY_PORT>/     # 200
 
@@ -130,7 +130,7 @@ and previously collected data is never overwritten by a failed run.
 | **Slurm** | <COPS_MGMT> → SSH → head node → `sinfo`/`scontrol`/`squeue` | `collection/slurm/<cluster>/slurm.json` | `collection/state/slurm.json` |
 
 After any combination of collectors finishes, the merge engine
-(`ksl_merge_collection()`) combines per-source node files into:
+(`cops_merge_collection()`) combines per-source node files into:
 
 - `collection/nodes/<hostname>.json` — one merged record per node
 - `collection/merged/all.json` — combined snapshot consumed by Shiny
@@ -151,7 +151,7 @@ After any combination of collectors finishes, the merge engine
 The Shiny frontend **never executes infrastructure commands while rendering**.
 It reads the merged snapshot from disk on a 2-second poll timer:
 
-1. `bin/ksl-refresh` runs in the background, collecting and merging on a
+1. `bin/cops-refresh` runs in the background, collecting and merging on a
    configurable cadence (fast Slurm cycle ~20 s, full IPMI/SSH cycle ~15 min).
 2. The merged snapshot is written atomically to
    `collection/merged/all.json`.
@@ -190,11 +190,11 @@ It reads the merged snapshot from disk on a 2-second poll timer:
 sequenceDiagram
     participant U as User (Admin)
     participant S as Shiny Server
-    participant T as tmux (ksl-ssh-{node})
+    participant T as tmux (cops-ssh-{node})
     participant N as Compute Node
 
     U->>S: Click "Open SSH Terminal"
-    S->>S: ksl_guard(admin)
+    S->>S: cops_guard(admin)
     S->>S: Resolve node Slurm name
     S->>T: tmux new-session "ssh -tt cpu-node-01"
     T->>N: SSH connect (local from <COPS_MGMT>)

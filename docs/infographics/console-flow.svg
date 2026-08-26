@@ -38,7 +38,7 @@
 
   <rect x="380" y="85" width="120" height="50" rx="6" fill="#4a2b5b" stroke="#bc8cff" stroke-width="2"/>
   <text x="440" y="105" text-anchor="middle" fill="#bc8cff" font-size="10" font-weight="700">tmux session</text>
-  <text x="440" y="120" text-anchor="middle" fill="#a0aab8" font-size="8">ksl-sol-{node}</text>
+  <text x="440" y="120" text-anchor="middle" fill="#a0aab8" font-size="8">cops-sol-{node}</text>
 
   <line x1="500" y1="110" x2="540" y2="110" stroke="#58a6ff" stroke-width="2" marker-end="url(#arr)"/>
 
@@ -69,13 +69,13 @@
 
   <rect x="215" y="235" width="120" height="50" rx="6" fill="#1a2332" stroke="#343e4d" stroke-width="2"/>
   <text x="275" y="255" text-anchor="middle" fill="#c9d1d9" font-size="10" font-weight="700">Shiny Server</text>
-  <text x="275" y="270" text-anchor="middle" fill="#a0aab8" font-size="8">ksl_ssh_term_start</text>
+  <text x="275" y="270" text-anchor="middle" fill="#a0aab8" font-size="8">cops_ssh_term_start</text>
 
   <line x1="335" y1="260" x2="375" y2="260" stroke="#58a6ff" stroke-width="2" marker-end="url(#arr)"/>
 
   <rect x="380" y="235" width="120" height="50" rx="6" fill="#4a2b5b" stroke="#bc8cff" stroke-width="2"/>
   <text x="440" y="255" text-anchor="middle" fill="#bc8cff" font-size="10" font-weight="700">tmux session</text>
-  <text x="440" y="270" text-anchor="middle" fill="#a0aab8" font-size="8">ksl-ssh-{node}</text>
+  <text x="440" y="270" text-anchor="middle" fill="#a0aab8" font-size="8">cops-ssh-{node}</text>
 
   <line x1="500" y1="260" x2="540" y2="260" stroke="#3fb950" stroke-width="2" marker-end="url(#arrG)"/>
 

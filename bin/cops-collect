@@ -1,10 +1,10 @@
 #!/usr/bin/env Rscript
-# ksl-collect — independent IPMI / SSH / Slurm collector dispatcher
+# cops-collect — independent IPMI / SSH / Slurm collector dispatcher
 #
 # Usage:
-#   ksl-collect --ipmi --ssh --slurm
-#   ksl-collect --all
-#   ksl-collect --slurm-only      (if cluster just added)
+#   cops-collect --ipmi --ssh --slurm
+#   cops-collect --all
+#   cops-collect --slurm-only      (if cluster just added)
 #
 # Data lands in <collection_dir>/{ipmi,ssh,slurm}/
 # and is merged into <collection_dir>/nodes/ and merged/all.json.
@@ -12,9 +12,9 @@
 args <- commandArgs(trailingOnly = TRUE)
 
 file_arg <- grep("^--file=", commandArgs(FALSE), value = TRUE)
-script_path <- if (length(file_arg)) sub("^--file=", "", file_arg[1]) else file.path(getwd(), "bin", "ksl-collect")
+script_path <- if (length(file_arg)) sub("^--file=", "", file_arg[1]) else file.path(getwd(), "bin", "cops-collect")
 base <- dirname(dirname(normalizePath(script_path, mustWork = FALSE)))
-Sys.setenv(KSL_BASE = base)
+Sys.setenv(COPS_BASE = base)
 
 source(file.path(base, "R", "site.R"))
 source(file.path(base, "R", "api_client.R"))
@@ -38,4 +38,4 @@ if (length(sources) == 0) sources <- c("ipmi", "ssh", "slurm")
 
 force <- "--force" %in% args
 
-ksl_collect_all(sources = sources, force = force)
+cops_collect_all(sources = sources, force = force)

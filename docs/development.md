@@ -18,10 +18,10 @@
 │   ├── rack_pdf.R         # PDF export for rack layouts
 │   └── ssh.R              # Managed SSH connections (R ssh package)
 ├── bin/                   # CLI scripts
-│   ├── ksl-refresh        # Background refresh loop
-│   ├── ksl-fetch-missing  # Fetch Missing Data orchestrator
-│   ├── ksl-collect        # Collection dispatcher
-│   ├── ksl-sel-live       # Live SEL collection across all nodes
+│   ├── cops-refresh        # Background refresh loop
+│   ├── cops-fetch-missing  # Fetch Missing Data orchestrator
+│   ├── cops-collect        # Collection dispatcher
+│   ├── cops-sel-live       # Live SEL collection across all nodes
 │   └── ...
 ├── config/                # Template config (not used at runtime)
 ├── docs/                  # This documentation
@@ -73,14 +73,14 @@ attempts.
 ### Backend self-check
 
 ```bash
-ssh <COPS_SLURM_HEAD_EXAMPLE> <COPS_APP_DIR>/bin/ksl-collect health --pretty
+ssh <COPS_SLURM_HEAD_EXAMPLE> <COPS_APP_DIR>/bin/cops-collect health --pretty
 ```
 
 ## Running the frontend
 
 ```bash
 cd <COPS_APP_DIR>
-KSL_RACKS=<COPS_APP_DIR>/config/racks.example.csv \
+COPS_RACKS=<COPS_APP_DIR>/config/racks.example.csv \
   R -e 'shiny::runApp(".", host="127.0.0.1", port=<COPS_SHINY_PORT>)'
 ```
 
@@ -164,7 +164,7 @@ that were debugged and fixed. Do not reintroduce them. Key ones:
 6. Every Dell node has ≥1 SEL entry — don't warn on count alone
 7. `DOWN+DRAIN` exists — DOWN wins for display
 8. Job names contain `,` and `|` — keep `%j` last in squeue format
-9. `ksl_or_dash()` returns character — use `%s`, never `%d`
+9. `cops_or_dash()` returns character — use `%s`, never `%d`
 10. `ipmitool fru` returns many FRU devices — only ID 0 is the server
 11. Node names exist in two forms (Slurm vs legacy) — always convert with helpers
 

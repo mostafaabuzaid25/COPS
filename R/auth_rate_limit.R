@@ -7,9 +7,9 @@
 
 library(DBI)
 
-ksl_rate_limit_check <- function(key, max_attempts, window_seconds) {
-  con <- ksl_auth_db()
-  on.exit(ksl_auth_db_close(con))
+cops_rate_limit_check <- function(key, max_attempts, window_seconds) {
+  con <- cops_auth_db()
+  on.exit(cops_auth_db_close(con))
 
   now <- as.numeric(Sys.time())
   window_start <- now - window_seconds
@@ -39,16 +39,16 @@ ksl_rate_limit_check <- function(key, max_attempts, window_seconds) {
   list(allowed = TRUE, remaining = as.integer(max_attempts - count - 1))
 }
 
-ksl_rate_limit_login <- function(username, ip = "") {
-  cfg <- ksl_auth_cfg("rate_limit")
+cops_rate_limit_login <- function(username, ip = "") {
+  cfg <- cops_auth_cfg("rate_limit")
   win <- as.numeric(cfg$login_window_seconds %||% 300)
   max <- as.numeric(cfg$login_max_attempts %||% 10)
-  ksl_rate_limit_check(paste0("login:", tolower(username), ":", ip), max, win)
+  cops_rate_limit_check(paste0("login:", tolower(username), ":", ip), max, win)
 }
 
-ksl_rate_limit_enrollment <- function(ip = "") {
-  cfg <- ksl_auth_cfg("rate_limit")
+cops_rate_limit_enrollment <- function(ip = "") {
+  cfg <- cops_auth_cfg("rate_limit")
   win <- as.numeric(cfg$token_window_seconds %||% 600)
   max <- as.numeric(cfg$token_max_attempts %||% 20)
-  ksl_rate_limit_check(paste0("enroll:", ip), max, win)
+  cops_rate_limit_check(paste0("enroll:", ip), max, win)
 }

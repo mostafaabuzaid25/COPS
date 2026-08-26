@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Tail the KSL audit log and emit formatted lines to stdout (journal).
+"""Tail the COPS audit log and emit formatted lines to stdout (journal).
 
-Systemd will tag these with SyslogIdentifier=ksl-audit, so an operator or
+Systemd will tag these with SyslogIdentifier=cops-audit, so an operator or
 agent can follow session activity with:
 
-    journalctl -t ksl-audit -f
-    journalctl -t ksl-audit SESSION=s123456
+    journalctl -t cops-audit -f
+    journalctl -t cops-audit SESSION=s123456
 
 The tailer starts at the current end of the file and handles rotation by
 reopening when the inode changes.  Each audit record is emitted as a single
@@ -17,10 +17,10 @@ import os
 import sys
 import time
 
-KSL_AUDIT_LOG = os.environ.get(
+COPS_AUDIT_LOG = os.environ.get(
     "COPS_AUDIT_LOG",
     os.environ.get("COPS_AUDIT_LOG",
-                   os.environ.get("KSL_AUDIT_LOG", "/var/log/ksl-hpc-ops/audit.log"))
+                   os.environ.get("COPS_AUDIT_LOG", "/var/log/cops-hpc-ops/audit.log"))
 )
 
 
@@ -94,4 +94,4 @@ def _follow(path: str) -> None:
 
 
 if __name__ == "__main__":
-    _follow(KSL_AUDIT_LOG)
+    _follow(COPS_AUDIT_LOG)

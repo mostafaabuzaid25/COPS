@@ -8,14 +8,14 @@ library(data.table)
 
 `%||%` <- function(x, y) if (is.null(x) || length(x) == 0) y else x
 
-ksl_an_numeric <- function(x) {
+cops_an_numeric <- function(x) {
   x <- suppressWarnings(as.numeric(x))
   x[is.infinite(x)] <- NA_real_
   x
 }
 
-ksl_an_stats <- function(x) {
-  x <- ksl_an_numeric(x)
+cops_an_stats <- function(x) {
+  x <- cops_an_numeric(x)
   x <- x[!is.na(x)]
   if (length(x) == 0L) {
     return(list(n = 0L, mean = NA, median = NA, min = NA, max = NA,
@@ -53,8 +53,8 @@ ksl_an_stats <- function(x) {
 }
 
 # Calculate peer percentiles within a cohort column.
-ksl_an_peer_percentile <- function(x, cohort) {
-  x <- ksl_an_numeric(x)
+cops_an_peer_percentile <- function(x, cohort) {
+  x <- cops_an_numeric(x)
   if (length(x) == 0L) return(numeric())
   out <- rep(NA_real_, length(x))
   for (c in unique(cohort)) {
@@ -71,10 +71,10 @@ ksl_an_peer_percentile <- function(x, cohort) {
 }
 
 # Pareto analysis: which items account for top fraction of a metric.
-ksl_an_pareto <- function(d, by, metric, top = 0.20) {
+cops_an_pareto <- function(d, by, metric, top = 0.20) {
   if (nrow(d) == 0L || !(by %in% names(d)) || !(metric %in% names(d))) return(NULL)
   d <- as.data.table(d)
-  d[[metric]] <- ksl_an_numeric(d[[metric]])
+  d[[metric]] <- cops_an_numeric(d[[metric]])
   agg <- d[, .(value = sum(get(metric), na.rm = TRUE)), by = by]
   agg <- agg[order(-value)]
   agg[, cum := cumsum(value)]
@@ -84,10 +84,10 @@ ksl_an_pareto <- function(d, by, metric, top = 0.20) {
 }
 
 # Robust outlier detection using MAD and percentile thresholds.
-ksl_an_outliers <- function(d, col, by = NULL) {
+cops_an_outliers <- function(d, col, by = NULL) {
   if (nrow(d) == 0L || !(col %in% names(d))) return(NULL)
   d <- as.data.table(copy(d))
-  d[[col]] <- ksl_an_numeric(d[[col]])
+  d[[col]] <- cops_an_numeric(d[[col]])
   d$outlier_group <- if (is.null(by) || !(by %in% names(d))) "all" else as.character(d[[by]])
   d$outlier_flag <- "none"
   d$outlier_level <- "informational"
@@ -117,7 +117,7 @@ ksl_an_outliers <- function(d, col, by = NULL) {
 }
 
 # Correlation matrix for key numeric fields.
-ksl_an_correlation <- function(d, method = "spearman") {
+cops_an_correlation <- function(d, method = "spearman") {
   if (nrow(d) == 0L) return(NULL)
   num_cols <- names(d)[sapply(d, is.numeric)]
   nums <- d[, .SD, .SDcols = num_cols]
@@ -132,43 +132,43 @@ ksl_an_correlation <- function(d, method = "spearman") {
 
 # High-level report analytics entry point -------------------------------------
 
-ksl_report_analytics <- function(rp) {
+cops_report_analytics <- function(rp) {
   if (is.null(rp) || !is.data.frame(rp$nodes_dt)) return(NULL)
   d <- as.data.table(rp$nodes_dt)
 
   # Descriptive stats for major metrics
   stats <- list(
-    cpu_util = ksl_an_stats(d$cpu_pct),
-    memory_util = ksl_an_stats(d$memory_pct),
-    power = ksl_an_stats(d$power_w),
-    cpu_temp = ksl_an_stats(d$cpu_temp_c),
-    inlet_temp = ksl_an_stats(d$inlet_temp_c),
-    evaluation_score = ksl_an_stats(d$evaluation_score),
-    compute_per_watt = ksl_an_stats(d$compute_per_watt)
+    cpu_util = cops_an_stats(d$cpu_pct),
+    memory_util = cops_an_stats(d$memory_pct),
+    power = cops_an_stats(d$power_w),
+    cpu_temp = cops_an_stats(d$cpu_temp_c),
+    inlet_temp = cops_an_stats(d$inlet_temp_c),
+    evaluation_score = cops_an_stats(d$evaluation_score),
+    compute_per_watt = cops_an_stats(d$compute_per_watt)
   )
 
   # Peer percentiles
-  d$cpu_temp_percentile <- ksl_an_peer_percentile(d$cpu_temp_c, d$type)
-  d$power_percentile <- ksl_an_peer_percentile(d$power_w, d$type)
-  d$compute_per_watt_percentile <- ksl_an_peer_percentile(d$compute_per_watt, d$type)
-  d$reliability_percentile <- ksl_an_peer_percentile(d$reliability_score, d$type)
+  d$cpu_temp_percentile <- cops_an_peer_percentile(d$cpu_temp_c, d$type)
+  d$power_percentile <- cops_an_peer_percentile(d$power_w, d$type)
+  d$compute_per_watt_percentile <- cops_an_peer_percentile(d$compute_per_watt, d$type)
+  d$reliability_percentile <- cops_an_peer_percentile(d$reliability_score, d$type)
 
   # Pareto analyses
   pareto <- list(
-    power_by_node = ksl_an_pareto(d, "hostname", "power_w"),
-    errors_by_node = ksl_an_pareto(d, "hostname", "journal_errors_24h"),
-    compute_by_node = ksl_an_pareto(d, "hostname", "total_compute_gflops")
+    power_by_node = cops_an_pareto(d, "hostname", "power_w"),
+    errors_by_node = cops_an_pareto(d, "hostname", "journal_errors_24h"),
+    compute_by_node = cops_an_pareto(d, "hostname", "total_compute_gflops")
   )
 
   # Outliers
   outliers <- list(
-    power = ksl_an_outliers(d, "power_w", "cluster"),
-    cpu_temp = ksl_an_outliers(d, "cpu_temp_c", "cluster"),
-    cpu_util = ksl_an_outliers(d, "cpu_pct", "cluster")
+    power = cops_an_outliers(d, "power_w", "cluster"),
+    cpu_temp = cops_an_outliers(d, "cpu_temp_c", "cluster"),
+    cpu_util = cops_an_outliers(d, "cpu_pct", "cluster")
   )
 
   # Correlations
-  corr <- ksl_an_correlation(d[, .(cpu_pct, memory_pct, power_w, cpu_temp_c,
+  corr <- cops_an_correlation(d[, .(cpu_pct, memory_pct, power_w, cpu_temp_c,
                                    inlet_temp_c, age_score, evaluation_score,
                                    reliability_score, compute_per_watt)])
 

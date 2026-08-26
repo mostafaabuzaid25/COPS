@@ -1,7 +1,7 @@
-# KSL HPC Operations Dashboard — AI Agent Handover
+# COPS HPC Operations Dashboard — AI Agent Handover
 
 > **Read this first.** This document is the authoritative handover for any AI
-> agent continuing work on the KSL HPC Operations Dashboard. It supersedes
+> agent continuing work on the COPS HPC Operations Dashboard. It supersedes
 > verbal context from prior sessions. Read `<COPS_APP_DIR>/AGENTS.md` for
 > operational constraints before making changes.
 
@@ -29,10 +29,10 @@ Browser
    |  (sshd reverse-forward)
    |
    |  reverse SSH tunnel, initiated BY <COPS_MGMT>
-   |  (ksl-hpc-ops-tunnel.service: -R 127.0.0.1:<COPS_TUNNEL_HTTP_REMOTE_PORT>:127.0.0.1:<COPS_SHINY_PORT>)
+   |  (cops-hpc-ops-tunnel.service: -R 127.0.0.1:<COPS_TUNNEL_HTTP_REMOTE_PORT>:127.0.0.1:<COPS_SHINY_PORT>)
    v
 <COPS_MGMT> 127.0.0.1:<COPS_SHINY_PORT>            <- Application / Operations Layer
-  COPS Shiny (loopback ONLY, ksl-hpc-ops-shiny.service)
+  COPS Shiny (loopback ONLY, cops-hpc-ops-shiny.service)
      |
      | reads cached node data from <COPS_COLLECTION_DIR>/
      |
@@ -48,13 +48,13 @@ Browser
 
 | Item | Value |
 |---|---|
-| Shiny owner | `ksl-hpc-ops-shiny.service` on <COPS_MGMT>, binds `127.0.0.1:<COPS_SHINY_PORT>` only |
-| Tunnel owner | `ksl-hpc-ops-tunnel.service` on <COPS_MGMT>, `Restart=always` |
+| Shiny owner | `cops-hpc-ops-shiny.service` on <COPS_MGMT>, binds `127.0.0.1:<COPS_SHINY_PORT>` only |
+| Tunnel owner | `cops-hpc-ops-tunnel.service` on <COPS_MGMT>, `Restart=always` |
 | Tunnel direction | initiated by <COPS_MGMT> toward <COPS_FND> (`root@<COPS_FND>`, same host as `<COPS_FND>`) |
 | SSH trust | `<COPS_MGMT> -> <COPS_FND>` only; the COPS `root@<COPS_FND>` key was REMOVED from <COPS_MGMT>'s authorized_keys (2026-08-20) |
 | Tunnel key restrictions | `no-agent-forwarding,no-X11-forwarding` on <COPS_FND>'s authorized_keys entry |
 | <COPS_FND> role | browser access only — NO collectors, NO infrastructure commands, NOT a jump host |
-| <COPS_MGMT> direct exposure | NONE (nginx on <COPS_MGMT> stopped/disabled; conf at `/etc/nginx/conf.d/ksl-hpc-ops.conf.disabled`) |
+| <COPS_MGMT> direct exposure | NONE (nginx on <COPS_MGMT> stopped/disabled; conf at `/etc/nginx/conf.d/cops-hpc-ops.conf.disabled`) |
 
 **Frontend verification:**
 
@@ -62,7 +62,7 @@ Browser
 # <COPS_MGMT>
 ss -lntp | grep ':<COPS_SHINY_PORT>'                    # 127.0.0.1:<COPS_SHINY_PORT> only
 curl -I http://127.0.0.1:<COPS_SHINY_PORT>/             # 200
-systemctl status ksl-hpc-ops-shiny ksl-hpc-ops-refresh ksl-hpc-ops-tunnel
+systemctl status cops-hpc-ops-shiny cops-hpc-ops-refresh cops-hpc-ops-tunnel
 
 # anywhere
 curl -I http://<COPS_FND>:<COPS_SHINY_PORT>/   # 200 (WebSocket upgrade -> 101)
@@ -174,7 +174,7 @@ BMC map: `<COPS_BMC_MAP_FILE>`
 | `<COPS_APP_DIR>/R/rack_ui.R` | Rack grid rendering, slot appearance, tooltips. 450 lines. |
 | `<COPS_APP_DIR>/R/rack_config.R` | Rack CSV loading and config UI. |
 | `<COPS_APP_DIR>/R/rack_pdf.R` | PDF export of rack layouts. |
-| `<COPS_APP_DIR>/R/api_client.R` | API client functions, name resolution (`ksl_resolve_node`, `ksl_slurm_name`, `ksl_legacy_name`). |
+| `<COPS_APP_DIR>/R/api_client.R` | API client functions, name resolution (`cops_resolve_node`, `cops_slurm_name`, `cops_legacy_name`). |
 | `<COPS_APP_DIR>/R/cache.R` | Cache read/write helpers. |
 | `<COPS_APP_DIR>/www/styles.css` | All CSS (1003 lines). Rack slot styles around lines 243-315. |
 | `<COPS_APP_DIR>/app.js` | Custom JavaScript. |
@@ -190,17 +190,17 @@ part of the production path; do not modify it or reference it in new work.
 |---|---|
 | `<COPS_APP_DIR>/R/collect.R` | IPMI/SSH/Slurm collectors, probe, parsers, merge engine. |
 | `<COPS_APP_DIR>/R/ssh.R` | `exec_local`, `exec_local_bash`, `exec_pdsh`, single-node SSH helpers. |
-| `<COPS_APP_DIR>/bin/ksl-collect` | Collector dispatcher (`--ipmi --ssh --slurm --all --force`). |
-| `<COPS_APP_DIR>/bin/ksl-refresh` | systemd-managed refresh loop (fast Slurm cycle + full sweep). |
+| `<COPS_APP_DIR>/bin/cops-collect` | Collector dispatcher (`--ipmi --ssh --slurm --all --force`). |
+| `<COPS_APP_DIR>/bin/cops-refresh` | systemd-managed refresh loop (fast Slurm cycle + full sweep). |
 | `<COPS_APP_DIR>/tests/test-collection.R` | Collection regression tests (must stay green). |
 
 ### Services (<COPS_MGMT>)
 
 | Service | Status | Port |
 |---|---|---|
-| `ksl-hpc-ops-shiny.service` | active | `127.0.0.1:<COPS_SHINY_PORT>` (loopback ONLY) |
-| `ksl-hpc-ops-refresh.service` | active | — (background collector loop) |
-| `ksl-hpc-ops-tunnel.service` | active | reverse `-R 127.0.0.1:<COPS_TUNNEL_HTTP_REMOTE_PORT>:127.0.0.1:<COPS_SHINY_PORT>` to <COPS_FND> |
+| `cops-hpc-ops-shiny.service` | active | `127.0.0.1:<COPS_SHINY_PORT>` (loopback ONLY) |
+| `cops-hpc-ops-refresh.service` | active | — (background collector loop) |
+| `cops-hpc-ops-tunnel.service` | active | reverse `-R 127.0.0.1:<COPS_TUNNEL_HTTP_REMOTE_PORT>:127.0.0.1:<COPS_SHINY_PORT>` to <COPS_FND> |
 
 systemd unit files are in `deploy/systemd/` in the repo.
 
@@ -208,12 +208,12 @@ systemd unit files are in `deploy/systemd/` in the repo.
 
 | Path | Purpose |
 |---|---|
-| `<COPS_CLUSTERS_CONFIG>` | **LIVE** cluster definitions, IPMI/SSH worker config (`KSL_CLUSTERS_CONFIG`). |
+| `<COPS_CLUSTERS_CONFIG>` | **LIVE** cluster definitions, IPMI/SSH worker config (`COPS_CLUSTERS_CONFIG`). |
 | `<COPS_APP_DIR>/config/clusters.json` | Repo template only — editing it does not change runtime. |
 | `<COPS_BMC_MAP_FILE>` | Node → BMC IP mapping (legacy names). |
 | `<COPS_RACKS_FILE>` | Operator-supplied rack layout. |
 | `<COPS_BMC_CREDS_FILE>` | BMC credentials (root-only, 0600). |
-| `<COPS_AUTH_LEGACY_PASSWORD_FILE>` | App password file (`KSL_APP_PASSWORD_FILE`). |
+| `<COPS_AUTH_LEGACY_PASSWORD_FILE>` | App password file (`COPS_APP_PASSWORD_FILE`). |
 
 ### Cache (live collection tree)
 
@@ -268,7 +268,7 @@ Statuses include: `ok`, `stale`, `not_collected`, `powered_off`,
 `host_key_error`, `timeout`, `driver_error`, `unsupported`.
 
 **Critical:** Missing telemetry is `null` + status, never `0`. The R function
-`ksl_metric_span()` handles all these statuses for display.
+`cops_metric_span()` handles all these statuses for display.
 
 ### Node record (snapshot)
 
@@ -299,18 +299,18 @@ cd <COPS_APP_DIR> && Rscript tests/test-collection.R
 cd <COPS_APP_DIR> && for f in R/*.R app.R; do Rscript -e "invisible(parse('$f'))"; done
 
 # One-shot collection
-<COPS_APP_DIR>/bin/ksl-collect --all --force
+<COPS_APP_DIR>/bin/cops-collect --all --force
 
 # Run frontend (debug, loopback only)
 cd <COPS_APP_DIR> && R -e 'shiny::runApp(".", host="127.0.0.1", port=<COPS_SHINY_PORT>)'
 
 # Restart services
-systemctl restart ksl-hpc-ops-shiny ksl-hpc-ops-refresh ksl-hpc-ops-tunnel
+systemctl restart cops-hpc-ops-shiny cops-hpc-ops-refresh cops-hpc-ops-tunnel
 
 # Check logs
-journalctl -u ksl-hpc-ops-shiny --no-pager -n 100
-journalctl -u ksl-hpc-ops-refresh --no-pager -n 50
-journalctl -u ksl-hpc-ops-tunnel --no-pager -n 20
+journalctl -u cops-hpc-ops-shiny --no-pager -n 100
+journalctl -u cops-hpc-ops-refresh --no-pager -n 50
+journalctl -u cops-hpc-ops-tunnel --no-pager -n 20
 
 # Frontend verification
 ss -lntp | grep ':<COPS_SHINY_PORT>'                        # 127.0.0.1:<COPS_SHINY_PORT> only on <COPS_MGMT>
@@ -335,7 +335,7 @@ interpreter, not only on <COPS_MGMT>'s newer Python.
 - `<COPS_FND>` is the official COPS frontend: `http://<COPS_FND>:<COPS_SHINY_PORT>/`.
 - Shiny on <COPS_MGMT> binds `127.0.0.1:<COPS_SHINY_PORT>` only; <COPS_MGMT> nginx exposure
   removed (service stopped/disabled, conf renamed `.disabled`).
-- Reverse tunnel `ksl-hpc-ops-tunnel.service` initiated by <COPS_MGMT>
+- Reverse tunnel `cops-hpc-ops-tunnel.service` initiated by <COPS_MGMT>
   (`-R 127.0.0.1:<COPS_TUNNEL_HTTP_REMOTE_PORT>:127.0.0.1:<COPS_SHINY_PORT>`), `Restart=always`, verified restart
   recovery and WebSocket 101 end-to-end.
 - COPS `root@<COPS_FND>` key removed from <COPS_MGMT> authorized_keys (backup
@@ -349,7 +349,7 @@ interpreter, not only on <COPS_MGMT>'s newer Python.
 - Single-pass SSH probe via native `pdsh` fanout: one session per powered-on
   node returns reachability AND all telemetry sections
   (`__KSL_HOST__/__KSL_OS__/__KSL_HW__/__KSL_FS__/__KSL_GPU__/__KSL_DETAIL__`).
-- Per-target pdsh grouping (`ksl_group_pdsh_lines`) keeps each node's error
+- Per-target pdsh grouping (`cops_group_pdsh_lines`) keeps each node's error
   text for classification (authentication_failed, timeout, unreachable, ...);
   one failed node never fails the batch.
 - In-band fallback through the node's Slurm head when direct SSH fails.
@@ -363,8 +363,8 @@ interpreter, not only on <COPS_MGMT>'s newer Python.
 - Rack slots: body background = node hardware type colour; Slurm/health/power
   state shown as a coloured badge (single effective state, e.g.
   `MIXED+DRAIN` → `DRAIN`, `DOWN+DRAIN` → `DOWN`); cluster badge like Cluster C.
-- Global Slurm palette `KSL_SLURM_COLOURS` + `ksl_slurm_lookup()` /
-  `ksl_slurm_color()` used by rack and node UI.
+- Global Slurm palette `COPS_SLURM_COLOURS` + `cops_slurm_lookup()` /
+  `cops_slurm_color()` used by rack and node UI.
 
 ---
 
@@ -419,7 +419,7 @@ supported").  Timeout is now applied only when `wait=TRUE`.
 7. **`DOWN+DRAIN` exists.** DOWN wins for display.
 8. **Job names contain `,` and may contain `|`.** Keep `%j` last in the
    squeue format and split with a bounded maxsplit.
-9. **R: `ksl_or_dash()` returns a character.** Use `%s`, never `%d`, with it.
+9. **R: `cops_or_dash()` returns a character.** Use `%s`, never `%d`, with it.
 10. **`ipmitool fru` returns many FRU devices** (system board, PSUs,
     backplanes, NICs, RAID). Only `Builtin FRU Device (ID 0)` is the server.
     Parsing all sections and letting the last win reports a NIC as the node
@@ -433,8 +433,8 @@ supported").  Timeout is now applied only when `wait=TRUE`.
     | legacy | `cpu-legacy-01` | rack CSV, `bmc_map.txt` on <COPS_MGMT> |
 
     The difference is a `t` before the trailing digits. Always convert with
-    `ksl_slurm_name()` / `ksl_legacy_name()` and resolve snapshot lookups
-    with `ksl_resolve_node()` (all in `R/api_client.R`). Never hand-roll the
+    `cops_slurm_name()` / `cops_legacy_name()` and resolve snapshot lookups
+    with `cops_resolve_node()` (all in `R/api_client.R`). Never hand-roll the
     regex: appending `t` unconditionally yields `gpu-node-01` → `gpu-node-01t`,
     which matches nothing. Power control must use the **legacy** name; Slurm
     actions the **Slurm** name.
@@ -496,18 +496,18 @@ development only. The app never silently falls back to the example. Set
 
 ### Rack slot rendering
 
-In `R/rack_ui.R`, `ksl_render_slot()` renders server and infrastructure slots:
-- `.ksl-slot-name` — device/node name
-- `.ksl-slot-value` — active mode value
-- `.ksl-slot-sub` — optional subtitle (job count, GPU count)
-- `.ksl-slot-cluster` — cluster display name (hidden in rack grid via CSS)
+In `R/rack_ui.R`, `cops_render_slot()` renders server and infrastructure slots:
+- `.cops-slot-name` — device/node name
+- `.cops-slot-value` — active mode value
+- `.cops-slot-sub` — optional subtitle (job count, GPU count)
+- `.cops-slot-cluster` — cluster display name (hidden in rack grid via CSS)
 
 **Color scheme (two independent signals):**
-- **Left border (3px solid):** node TYPE via `ksl_type_color()`.
+- **Left border (3px solid):** node TYPE via `cops_type_color()`.
   Colors: gpu=#10b981 (green), cpu=#3b82f6 (blue), headnode=#c9a227 (gold),
   storage=#8b5cf6 (purple), network/switch=#4a7fa8 (steel), pdu=#a16207 (brown),
   infrastructure=#6b7280 (gray).
-- **Right border (4px solid):** CLUSTER via `ksl_cluster_color()`.
+- **Right border (4px solid):** CLUSTER via `cops_cluster_color()`.
   User-configurable per cluster via Config > Edit Cluster (color picker).
 - **Background:** mode colour (temperature/power/CPU/GPU/Slurm/health).
 - **Slurm + Nodes tabs:** Cluster column cell highlighted with cluster color
@@ -516,20 +516,20 @@ In `R/rack_ui.R`, `ksl_render_slot()` renders server and infrastructure slots:
 **Config:**
 - Cluster colors are user-configurable via the Config > Edit Cluster modal
   (HTML5 color picker). Stored as `color` field in `clusters.json`.
-- `ksl_cluster_color()` checks user config first, then
-  `KSL_CLUSTER_COLOURS_DEFAULT`, then hash-based fallback.
+- `cops_cluster_color()` checks user config first, then
+  `COPS_CLUSTER_COLOURS_DEFAULT`, then hash-based fallback.
 
 **Legends:**
-- Type legend (`.ksl-type-legend`) and cluster legend (`.ksl-cluster-legend`)
+- Type legend (`.cops-type-legend`) and cluster legend (`.cops-cluster-legend`)
   are rendered above the rack grid in `app.R` `output$rack_view`.
 
 CSS in `www/styles.css`:
-- `.ksl-slot` (line 243): flex row with `gap: 6px`.
-- `.ksl-slot-name` (line 293): monospace, bold, 11px, min-width 70px.
-- `.ksl-slot-value` (line 299): monospace, 11px, flex 1 1 auto.
-- `.ksl-slot-cluster` (line 309): monospace, 8px, hidden in rack grid.
-- `.ksl-slot-infra` (line 261): no longer has hardcoded border-left; set inline.
-- `.ksl-type-legend`, `.ksl-cluster-legend`, `.ksl-color-picker`: new styles
+- `.cops-slot` (line 243): flex row with `gap: 6px`.
+- `.cops-slot-name` (line 293): monospace, bold, 11px, min-width 70px.
+- `.cops-slot-value` (line 299): monospace, 11px, flex 1 1 auto.
+- `.cops-slot-cluster` (line 309): monospace, 8px, hidden in rack grid.
+- `.cops-slot-infra` (line 261): no longer has hardcoded border-left; set inline.
+- `.cops-type-legend`, `.cops-cluster-legend`, `.cops-color-picker`: new styles
   at end of file.
 
 ---
@@ -544,7 +544,7 @@ The prior conversation worked on:
 5. Fixing rack-view text spacing (node name and cluster text were
    concatenated as `classct006ClusterA02`).
 
-The rack text spacing fix added `gap: 6px` to `.ksl-slot` in CSS. The cluster
+The rack text spacing fix added `gap: 6px` to `.cops-slot` in CSS. The cluster
 tag is hidden in rack view via `display: none`. The user then reported that
 clicking nodes crashes the app, and requested that IPMI use lanplus from the
 OOB node instead of in-band for all collection.
@@ -556,7 +556,7 @@ OOB node instead of in-band for all collection.
 ### Current baseline
 
 - Repository: `<COPS_APP_DIR>`
-- Remote: `https://github.com/mostafaabuzaid25/ksl-hpc-ops.git`
+- Remote: `https://github.com/mostafaabuzaid25/cops-hpc-ops.git`
 - Branches created: `development`, `production`
 - Starting commit: `6bd8a37` (Replace visNetwork graph with infographic in Topology tab)
 - Final commit: `ef6dd21` (Update CHANGELOG and harden auth DB permissions)
@@ -566,11 +566,11 @@ OOB node instead of in-band for all collection.
 - `bin/cops-sanity-check` — PASS/WARN/FAIL runtime validator.
 - `R/recommendations.R` — evidence-backed recommendation engine.
 - `R/report.R`, `R/report_ui.R` — Data Center Report HTML export.
-- `R/sel_library.R`, `bin/cops-sel-archive`, updated `bin/ksl-sel-live` —
+- `R/sel_library.R`, `bin/cops-sel-archive`, updated `bin/cops-sel-live` —
   SEL interpretation and safe archive-before-clear.
 - `R/docs_ui.R` — Config > Documentation tab.
 - `docs/user-guide.md` — operator/administrator/developer guide.
-- `deploy/systemd/ksl-hpc-ops-shiny-dev.service` — isolated dev on `127.0.0.1:3839`.
+- `deploy/systemd/cops-hpc-ops-shiny-dev.service` — isolated dev on `127.0.0.1:3839`.
 - `CHANGELOG.md`, `README.md`, `AGENTS.md` updated.
 - `<COPS_AUTH_DB>` tightened to `0600`.
 - `<COPS_SEL_ARCHIVE_DIR>` created.
@@ -597,11 +597,11 @@ FAIL item:
 
 | Service | Status | Port |
 |---------|--------|------|
-| `ksl-hpc-ops-shiny`       | active | 127.0.0.1:<COPS_SHINY_PORT> |
-| `ksl-hpc-ops-shiny-dev`   | active | 127.0.0.1:3839 |
-| `ksl-hpc-ops-refresh`     | active | — |
-| `ksl-hpc-ops-tunnel`      | active | — |
-| `ksl-hpc-ops-websockify`  | active | 127.0.0.1:<COPS_WEBSOCKIFY_PORT> |
+| `cops-hpc-ops-shiny`       | active | 127.0.0.1:<COPS_SHINY_PORT> |
+| `cops-hpc-ops-shiny-dev`   | active | 127.0.0.1:3839 |
+| `cops-hpc-ops-refresh`     | active | — |
+| `cops-hpc-ops-tunnel`      | active | — |
+| `cops-hpc-ops-websockify`  | active | 127.0.0.1:<COPS_WEBSOCKIFY_PORT> |
 
 ### Outstanding work
 
@@ -632,8 +632,8 @@ FAIL item:
    ```
 3. Restart production if needed:
    ```bash
-   systemctl restart ksl-hpc-ops-shiny ksl-hpc-ops-websockify
-   systemctl is-active ksl-hpc-ops-shiny ksl-hpc-ops-websockify ksl-hpc-ops-refresh
+   systemctl restart cops-hpc-ops-shiny cops-hpc-ops-websockify
+   systemctl is-active cops-hpc-ops-shiny cops-hpc-ops-websockify cops-hpc-ops-refresh
    ```
 4. Do NOT commit unless the user asks. Do NOT deploy to `<COPS_SLURM_HEAD_EXAMPLE>` without
    approval.

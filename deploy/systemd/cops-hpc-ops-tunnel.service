@@ -1,5 +1,5 @@
 [Unit]
-Description=KSL HPC Operations SSH tunnel to frontend
+Description=COPS HPC Operations SSH tunnel to frontend
 # COPS frontend path: Browser -> COPS_FND:COPS_FND_PORT (nginx) -> 127.0.0.1:COPS_TUNNEL_HTTP_REMOTE_PORT
 # (sshd reverse forward, this tunnel) -> COPS_MGMT 127.0.0.1:COPS_TUNNEL_HTTP_LOCAL_PORT (Shiny).
 # An additional reverse forward for noVNC/websockify is also established:

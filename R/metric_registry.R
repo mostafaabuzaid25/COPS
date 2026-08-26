@@ -6,7 +6,7 @@
 
 # Hardcoded base metrics for structural fields and common derived values.
 # These are always available and have well-known snapshot paths.
-KSL_RULE_METRICS <- list(
+COPS_RULE_METRICS <- list(
   list(id = "cpu_temp_max_c",   label = "CPU Temperature (max)",  unit = "C",   category = "Temperature", path = c("bmc", "cpu_temp_max_c", "value"), data_type = "numeric"),
   list(id = "inlet_temp_c",     label = "Inlet Temperature",        unit = "C",   category = "Temperature", path = c("bmc", "inlet_temp_c", "value"), data_type = "numeric"),
   list(id = "power_w",          label = "Node Power",               unit = "W",   category = "Power",       path = c("bmc", "power_w", "value"), data_type = "numeric"),
@@ -35,11 +35,11 @@ KSL_RULE_METRICS <- list(
 )
 
 #' Build a complete metric registry from a COPS snapshot.
-#' Returns a list of metric definitions (same shape as KSL_RULE_METRICS).
-ksl_metric_registry <- function(data) {
-  if (is.null(data) || is.null(data$nodes)) return(KSL_RULE_METRICS)
+#' Returns a list of metric definitions (same shape as COPS_RULE_METRICS).
+cops_metric_registry <- function(data) {
+  if (is.null(data) || is.null(data$nodes)) return(COPS_RULE_METRICS)
 
-  reg <- KSL_RULE_METRICS
+  reg <- COPS_RULE_METRICS
   seen <- vapply(reg, function(m) m$id, "")
   nodes <- data$nodes
 
@@ -52,13 +52,13 @@ ksl_metric_registry <- function(data) {
       if (!is.null(node$bmc$sensors$temperatures)) {
         for (s in node$bmc$sensors$temperatures) {
           if (is.list(s) && !is.null(s$name)) {
-            mid <- ksl_metric_id("bmc.sensor.", s$name)
+            mid <- cops_metric_id("bmc.sensor.", s$name)
             if (!(mid %in% seen)) {
               seen <- c(seen, mid)
               reg <- c(reg, list(list(
                 id = mid,
                 label = paste0("BMC Sensor: ", s$name),
-                unit = ksl_or_dash(s$unit, "C"),
+                unit = cops_or_dash(s$unit, "C"),
                 category = "Temperature",
                 path = c("bmc", "sensors", "temperatures", s$name, "value"),
                 data_type = "numeric",
@@ -71,13 +71,13 @@ ksl_metric_registry <- function(data) {
       if (!is.null(node$bmc$sensors$voltage)) {
         for (s in node$bmc$sensors$voltage) {
           if (is.list(s) && !is.null(s$name)) {
-            mid <- ksl_metric_id("bmc.voltage.", s$name)
+            mid <- cops_metric_id("bmc.voltage.", s$name)
             if (!(mid %in% seen)) {
               seen <- c(seen, mid)
               reg <- c(reg, list(list(
                 id = mid,
                 label = paste0("BMC Voltage: ", s$name),
-                unit = ksl_or_dash(s$unit, "V"),
+                unit = cops_or_dash(s$unit, "V"),
                 category = "Voltage",
                 path = c("bmc", "sensors", "voltage", s$name, "value"),
                 data_type = "numeric",
@@ -90,13 +90,13 @@ ksl_metric_registry <- function(data) {
       if (!is.null(node$bmc$sensors$fans)) {
         for (s in node$bmc$sensors$fans) {
           if (is.list(s) && !is.null(s$name)) {
-            mid <- ksl_metric_id("bmc.fan.", s$name)
+            mid <- cops_metric_id("bmc.fan.", s$name)
             if (!(mid %in% seen)) {
               seen <- c(seen, mid)
               reg <- c(reg, list(list(
                 id = mid,
                 label = paste0("BMC Fan: ", s$name),
-                unit = ksl_or_dash(s$unit, "RPM"),
+                unit = cops_or_dash(s$unit, "RPM"),
                 category = "Fan",
                 path = c("bmc", "sensors", "fans", s$name, "value"),
                 data_type = "numeric",
@@ -112,7 +112,7 @@ ksl_metric_registry <- function(data) {
     if (!is.null(node$filesystems) && is.list(node$filesystems)) {
       for (fs in node$filesystems) {
         if (is.list(fs) && !is.null(fs$mountpoint)) {
-          mid <- ksl_metric_id("fs.used_pct.", fs$mountpoint)
+          mid <- cops_metric_id("fs.used_pct.", fs$mountpoint)
           if (!(mid %in% seen)) {
             seen <- c(seen, mid)
             reg <- c(reg, list(list(
@@ -183,8 +183,8 @@ ksl_metric_registry <- function(data) {
 }
 
 #' Build a long-form metric data frame from a snapshot.
-ksl_metric_registry_df <- function(data) {
-  reg <- ksl_metric_registry(data)
+cops_metric_registry_df <- function(data) {
+  reg <- cops_metric_registry(data)
   nodes <- if (is.null(data$nodes)) list() else data$nodes
   now <- format(Sys.time(), "%Y-%m-%d %H:%M:%S")
   rows <- list()
@@ -192,14 +192,14 @@ ksl_metric_registry_df <- function(data) {
   for (hostname in names(nodes)) {
     node <- nodes[[hostname]]
     for (m in reg) {
-      v <- ksl_rule_extract_metric(node, m$id, nodes, data$meta, reg)
+      v <- cops_rule_extract_metric(node, m$id, nodes, data$meta, reg)
       if (is.null(v$raw) || is.na(v$raw)) next
       rows <- c(rows, list(data.frame(
         metric_id = m$id,
         display_name = m$label,
         category = m$category,
         source = paste(m$path, collapse = "."),
-        component = ksl_or_dash(m$per_component, ""),
+        component = cops_or_dash(m$per_component, ""),
         value = v$raw,
         unit = v$unit,
         hostname = hostname,
@@ -220,7 +220,7 @@ ksl_metric_registry_df <- function(data) {
 }
 
 #' Stable, filesystem-friendly metric id from a prefix and label.
-ksl_metric_id <- function(prefix, label) {
+cops_metric_id <- function(prefix, label) {
   safe <- gsub("[^A-Za-z0-9_-]", "_", as.character(label))
   safe <- gsub("__+", "_", safe)
   safe <- gsub("^_+|_+$", "", safe)
@@ -228,15 +228,15 @@ ksl_metric_id <- function(prefix, label) {
 }
 
 #' Look up a metric definition in a registry (or the global fallback).
-ksl_rule_metric_def <- function(metric_id, reg = KSL_RULE_METRICS) {
+cops_rule_metric_def <- function(metric_id, reg = COPS_RULE_METRICS) {
   for (m in reg) if (identical(m$id, metric_id)) return(m)
-  for (m in KSL_RULE_METRICS) if (identical(m$id, metric_id)) return(m)
+  for (m in COPS_RULE_METRICS) if (identical(m$id, metric_id)) return(m)
   NULL
 }
 
 #' Extract a scalar metric value from a node snapshot.
-ksl_rule_extract_metric <- function(node, metric_id, nodes = NULL, meta = NULL, reg = KSL_RULE_METRICS) {
-  def <- ksl_rule_metric_def(metric_id, reg)
+cops_rule_extract_metric <- function(node, metric_id, nodes = NULL, meta = NULL, reg = COPS_RULE_METRICS) {
+  def <- cops_rule_metric_def(metric_id, reg)
   if (is.null(def)) return(list(value = NA, raw = NA, unit = "", status = "unknown"))
 
   if (identical(metric_id, "snapshot_age_min")) {
@@ -284,7 +284,7 @@ ksl_rule_extract_metric <- function(node, metric_id, nodes = NULL, meta = NULL, 
 }
 
 #' Flatten registry into grouped selectInput choices.
-ksl_rule_metric_choices <- function(reg = KSL_RULE_METRICS) {
+cops_rule_metric_choices <- function(reg = COPS_RULE_METRICS) {
   cats <- unique(vapply(reg, function(m) m$category %||% "General", ""))
   opts <- list()
   for (c in cats) {

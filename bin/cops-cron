@@ -11,14 +11,14 @@ source("R/site.R")
 source("R/notification_config.R")
 source("R/notification_cron.R")
 
-ksl_load_cron_jobs()
+cops_load_cron_jobs()
 
-if (length(KSL_CRON_JOBS) == 0) {
+if (length(COPS_CRON_JOBS) == 0) {
   cat("No cron jobs configured\n")
   q("no", status = 0)
 }
 
-res <- ksl_cron_run(dry_run = FALSE)
+res <- cops_cron_run(dry_run = FALSE)
 if (length(res) == 0) {
   cat("No cron jobs due\n")
 } else {

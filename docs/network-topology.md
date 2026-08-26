@@ -8,9 +8,9 @@ COPS: SSH/OS data first, BMC/IPMI second, configuration/inventory as fallback.
 
 ```text
 SSH / OS
-   ↓  (KSL_SSH_PROBE, ip/ethtool/bridge/bonding/nmcli/resolv.conf/hostname/lldp)
+   ↓  (COPS_SSH_PROBE, ip/ethtool/bridge/bonding/nmcli/resolv.conf/hostname/lldp)
 Network Collector
-   ↓  (ksl_parse_ssh_inventory, R/network.R)
+   ↓  (cops_parse_ssh_inventory, R/network.R)
 Normalization
    ↓  (CIDR parsing, interface classification, route/gateway/VLAN/BMC/LLDP normalization)
 Subnet / Interface / Route Model
@@ -171,4 +171,4 @@ BMC network configuration changes
 - `Rscript --vanilla -e 'res <- parse("R/network_ui.R"); cat("network_ui.R parses OK\n")'`
 - `Rscript --vanilla -e 'res <- parse("app.R"); cat("app.R parses OK\n")'`
 - `Rscript --vanilla tests/test-collection.R`
-- Live single-node validation on `cpu-legacy-01`/`cpu-node-01` with `bin/ksl-collect-one-node`.
+- Live single-node validation on `cpu-legacy-01`/`cpu-node-01` with `bin/cops-collect-one-node`.

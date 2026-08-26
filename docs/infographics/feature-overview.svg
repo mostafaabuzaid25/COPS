@@ -80,7 +80,7 @@
   <rect x="30" y="350" width="270" height="28" rx="8" fill="#33290f"/>
   <text x="165" y="368" text-anchor="middle" fill="#f0cf87" font-size="12" font-weight="700">🛡️ Security</text>
   <text x="50" y="395" fill="#c9d1d9" font-size="9">▸ Role-based access (viewer/operator/admin)</text>
-  <text x="50" y="410" fill="#c9d1d9" font-size="9">▸ ksl_guard() on every mutation</text>
+  <text x="50" y="410" fill="#c9d1d9" font-size="9">▸ cops_guard() on every mutation</text>
   <text x="50" y="425" fill="#c9d1d9" font-size="9">▸ Audit logging to &lt;COPS_LOG_DIR&gt;/</text>
   <text x="50" y="440" fill="#c9d1d9" font-size="9">▸ No hardcoded credentials</text>
   <text x="50" y="455" fill="#c9d1d9" font-size="9">▸ Drain interlock on power control</text>

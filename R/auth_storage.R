@@ -21,21 +21,21 @@ library(RSQLite)
 # Paths and key helper
 # -----------------------------------------------------------------------------
 
-ksl_auth_db_path <- function() {
-  if (exists("ksl_site")) {
-    site <- ksl_site()
+cops_auth_db_path <- function() {
+  if (exists("cops_site")) {
+    site <- cops_site()
     if (!is.null(site$auth_db) && nzchar(as.character(site$auth_db[1]))) return(as.character(site$auth_db[1]))
   }
   Sys.getenv("COPS_AUTH_DB", "/var/lib/cops-auth/auth.sqlite")
 }
 
-ksl_auth_db_dir <- function() {
-  dirname(ksl_auth_db_path())
+cops_auth_db_dir <- function() {
+  dirname(cops_auth_db_path())
 }
 
 #' Ensure the database directory exists. Returns the path.
-ksl_ensure_auth_db_dir <- function() {
-  d <- ksl_auth_db_dir()
+cops_ensure_auth_db_dir <- function() {
+  d <- cops_auth_db_dir()
   if (!dir.exists(d)) {
     dir.create(d, recursive = TRUE, showWarnings = FALSE, mode = "0750")
   }
@@ -43,13 +43,13 @@ ksl_ensure_auth_db_dir <- function() {
 }
 
 #' Open the SQLite database. Creates the file on first use.
-ksl_auth_db <- function() {
-  ksl_ensure_auth_db_dir()
-  dbConnect(RSQLite::SQLite(), ksl_auth_db_path())
+cops_auth_db <- function() {
+  cops_ensure_auth_db_dir()
+  dbConnect(RSQLite::SQLite(), cops_auth_db_path())
 }
 
 #' Close a database connection safely.
-ksl_auth_db_close <- function(con) {
+cops_auth_db_close <- function(con) {
   tryCatch(dbDisconnect(con), error = function(e) NULL)
 }
 
@@ -57,7 +57,7 @@ ksl_auth_db_close <- function(con) {
 # Schema creation / migration
 # -----------------------------------------------------------------------------
 
-ksl_auth_schema <- function() {
+cops_auth_schema <- function() {
   c(
     "CREATE TABLE IF NOT EXISTS user_access (
       username TEXT PRIMARY KEY,
@@ -131,10 +131,10 @@ ksl_auth_schema <- function() {
 }
 
 #' Create tables if missing. Safe to call on every app startup.
-ksl_auth_init_db <- function() {
-  con <- ksl_auth_db()
-  on.exit(ksl_auth_db_close(con))
-  for (stmt in ksl_auth_schema()) {
+cops_auth_init_db <- function() {
+  con <- cops_auth_db()
+  on.exit(cops_auth_db_close(con))
+  for (stmt in cops_auth_schema()) {
     dbExecute(con, stmt)
   }
   # Schema version marker (kept in a simple singleton table)
@@ -146,11 +146,11 @@ ksl_auth_init_db <- function() {
 }
 
 #' Reset the database (used in tests only).
-ksl_auth_reset_db <- function() {
-  con <- ksl_auth_db()
-  on.exit(ksl_auth_db_close(con))
+cops_auth_reset_db <- function() {
+  con <- cops_auth_db()
+  on.exit(cops_auth_db_close(con))
   for (t in c("_schema_version", "audit_log", "auth_sessions", "enrollment_tokens", "totp_users", "user_access")) {
     tryCatch(dbExecute(con, sprintf("DROP TABLE IF EXISTS %s", t)), error = function(e) NULL)
   }
-  ksl_auth_init_db()
+  cops_auth_init_db()
 }

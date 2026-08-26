@@ -16,12 +16,12 @@
 # ---------------------------------------------------------------------------
 
 #' Return a reachable SSH target for a node record.
-ksl_telemetry_target <- function(node) {
+cops_telemetry_target <- function(node) {
   if (is.null(node)) return(NULL)
-  target <- ksl_or_empty(node$low_bw, "")
-  if (!nzchar(target)) target <- ksl_or_empty(node$high_bw, "")
-  if (!nzchar(target)) target <- ksl_or_empty(node$hostname, "")
-  if (!nzchar(target)) target <- ksl_or_empty(node$node, "")
+  target <- cops_or_empty(node$low_bw, "")
+  if (!nzchar(target)) target <- cops_or_empty(node$high_bw, "")
+  if (!nzchar(target)) target <- cops_or_empty(node$hostname, "")
+  if (!nzchar(target)) target <- cops_or_empty(node$node, "")
   if (!nzchar(target)) return(NULL)
   target
 }
@@ -30,7 +30,7 @@ ksl_telemetry_target <- function(node) {
 # CPU telemetry: /proc/stat sampling with 1-second delta
 # ---------------------------------------------------------------------------
 
-KSL_TELEMETRY_CPU_SCRIPT <- paste(
+COPS_TELEMETRY_CPU_SCRIPT <- paste(
   "export PATH=/usr/local/bin:/usr/bin:/usr/local/sbin:/usr/sbin:/bin:/sbin",
   "echo '___KSL_CPUSTAT1___'",
   "cat /proc/stat",
@@ -71,12 +71,12 @@ KSL_TELEMETRY_CPU_SCRIPT <- paste(
 #'                        ssh session object.  When a session is passed, it is
 #'                        reused and left open; otherwise a temporary session is
 #'                        opened and closed.
-ksl_telemetry_fetch_cpu <- function(node_or_target, user = "root", timeout = 15) {
+cops_telemetry_fetch_cpu <- function(node_or_target, user = "root", timeout = 15) {
   session <- if (inherits(node_or_target, "ssh_session")) {
     node_or_target
   } else {
     target <- if (is.list(node_or_target) && !is.null(node_or_target$hostname)) {
-      ksl_telemetry_target(node_or_target)
+      cops_telemetry_target(node_or_target)
     } else {
       as.character(node_or_target)[1]
     }
@@ -85,22 +85,22 @@ ksl_telemetry_fetch_cpu <- function(node_or_target, user = "root", timeout = 15)
   }
   if (is.null(session)) return(NULL)
   if (!inherits(node_or_target, "ssh_session")) on.exit(disconnect_remote(session), add = TRUE)
-  res <- exec_remote(session, KSL_TELEMETRY_CPU_SCRIPT, timeout = timeout)
+  res <- exec_remote(session, COPS_TELEMETRY_CPU_SCRIPT, timeout = timeout)
   if (res$status != 0L) return(NULL)
   res$stdout
 }
 
 #' Parse two /proc/stat snapshots into per-logical/per-physical CPU telemetry.
-ksl_telemetry_parse_cpu <- function(text, node = NULL, previous = NULL) {
+cops_telemetry_parse_cpu <- function(text, node = NULL, previous = NULL) {
   if (is.null(text) || !nzchar(text)) return(NULL)
 
-  parts <- ksl_telemetry_split_sections(text, c(
+  parts <- cops_telemetry_split_sections(text, c(
     "___KSL_CPUSTAT1___", "___KSL_CPUFREQ___",
     "___KSL_CPUTOPO___", "___KSL_CPUSTAT2___"
   ))
 
-  stat1 <- ksl_parse_proc_stat(parts[["___KSL_CPUSTAT1___"]])
-  stat2 <- ksl_parse_proc_stat(parts[["___KSL_CPUSTAT2___"]])
+  stat1 <- cops_parse_proc_stat(parts[["___KSL_CPUSTAT1___"]])
+  stat2 <- cops_parse_proc_stat(parts[["___KSL_CPUSTAT2___"]])
 
   # Compute per-logical utilization between the two snapshots.
   usage <- list()
@@ -120,8 +120,8 @@ ksl_telemetry_parse_cpu <- function(text, node = NULL, previous = NULL) {
     }
   }
 
-  freq <- ksl_parse_cpu_freq(parts[["___KSL_CPUFREQ___"]])
-  topo <- ksl_parse_cpu_topo(parts[["___KSL_CPUTOPO___"]])
+  freq <- cops_parse_cpu_freq(parts[["___KSL_CPUFREQ___"]])
+  topo <- cops_parse_cpu_topo(parts[["___KSL_CPUTOPO___"]])
 
   # Map logical -> physical core.
   physical <- list()
@@ -142,7 +142,7 @@ ksl_telemetry_parse_cpu <- function(text, node = NULL, previous = NULL) {
     physical[[key]]$logical_ids <- c(physical[[key]]$logical_ids, t$id)
     u <- usage[[paste0("cpu", t$id)]]
     if (!is.null(u)) physical[[key]]$usage_pct <- c(physical[[key]]$usage_pct, u)
-    physical[[key]]$freq_mhz <- c(physical[[key]]$freq_mhz, ksl_or_num(freq[[as.character(t$id)]], NA_real_))
+    physical[[key]]$freq_mhz <- c(physical[[key]]$freq_mhz, cops_or_num(freq[[as.character(t$id)]], NA_real_))
     if (!t$online) physical[[key]]$online <- FALSE
   }
 
@@ -186,8 +186,8 @@ ksl_telemetry_parse_cpu <- function(text, node = NULL, previous = NULL) {
     pkg$freq_mhz <- if (length(pkg$freq_mhz) > 0) {
       mean(pkg$freq_mhz, na.rm = TRUE)
     } else NA_real_
-    pkg$temp_c <- ksl_telemetry_cpu_package_temp(node, pkg$package_id)
-    pkg$power_w <- ksl_telemetry_cpu_package_power(node, pkg$package_id)
+    pkg$temp_c <- cops_telemetry_cpu_package_temp(node, pkg$package_id)
+    pkg$power_w <- cops_telemetry_cpu_package_power(node, pkg$package_id)
     package_list[[length(package_list) + 1L]] <- pkg
   }
 
@@ -225,7 +225,7 @@ ksl_telemetry_parse_cpu <- function(text, node = NULL, previous = NULL) {
 
   # Append to history if previous telemetry exists.
   if (!is.null(previous) && !is.null(previous$cpu)) {
-    out$history <- ksl_telemetry_history(previous$history, previous$cpu, out, "cpu")
+    out$history <- cops_telemetry_history(previous$history, previous$cpu, out, "cpu")
   } else {
     out$history <- list(
       package_util_pct = c(),
@@ -236,10 +236,10 @@ ksl_telemetry_parse_cpu <- function(text, node = NULL, previous = NULL) {
   }
   # Append current package 0 (or the first package) metrics to history.
   first_pkg <- if (length(package_list) > 0) package_list[[1L]] else list()
-  out$history$package_util_pct <- c(out$history$package_util_pct, ksl_or_num(first_pkg$usage_pct, NA_real_))
-  out$history$package_freq_mhz <- c(out$history$package_freq_mhz, ksl_or_num(first_pkg$freq_mhz, NA_real_))
-  out$history$package_temp_c <- c(out$history$package_temp_c, ksl_or_num(first_pkg$temp_c, NA_real_))
-  out$history$package_power_w <- c(out$history$package_power_w, ksl_or_num(first_pkg$power_w, NA_real_))
+  out$history$package_util_pct <- c(out$history$package_util_pct, cops_or_num(first_pkg$usage_pct, NA_real_))
+  out$history$package_freq_mhz <- c(out$history$package_freq_mhz, cops_or_num(first_pkg$freq_mhz, NA_real_))
+  out$history$package_temp_c <- c(out$history$package_temp_c, cops_or_num(first_pkg$temp_c, NA_real_))
+  out$history$package_power_w <- c(out$history$package_power_w, cops_or_num(first_pkg$power_w, NA_real_))
   # Keep a bounded window.
   for (nm in names(out$history)) {
     v <- out$history[[nm]]
@@ -251,7 +251,7 @@ ksl_telemetry_parse_cpu <- function(text, node = NULL, previous = NULL) {
 }
 
 #' Parse the ethtool -S output keyed by interface.
-ksl_parse_nic_stats <- function(txt) {
+cops_parse_nic_stats <- function(txt) {
   out <- list()
   if (!nzchar(txt)) return(out)
   current <- NULL
@@ -277,45 +277,45 @@ ksl_parse_nic_stats <- function(txt) {
 }
 
 #' Compute live NIC rates from two ethtool -S snapshots.
-ksl_telemetry_parse_nic <- function(text, interval = 1) {
+cops_telemetry_parse_nic <- function(text, interval = 1) {
   if (is.null(text) || !nzchar(text)) return(NULL)
-  parts <- ksl_telemetry_split_sections(text, c(
+  parts <- cops_telemetry_split_sections(text, c(
     "___KSL_CPUSTAT1___", "___KSL_CPUFREQ___", "___KSL_CPUTOPO___",
     "___KSL_NIC1___", "___KSL_CPUSTAT2___", "___KSL_NIC2___"
   ))
-  n1 <- ksl_parse_nic_stats(parts[["___KSL_NIC1___"]])
-  n2 <- ksl_parse_nic_stats(parts[["___KSL_NIC2___"]])
+  n1 <- cops_parse_nic_stats(parts[["___KSL_NIC1___"]])
+  n2 <- cops_parse_nic_stats(parts[["___KSL_NIC2___"]])
   if (length(n1) == 0 && length(n2) == 0) return(NULL)
   out <- list()
   for (nm in unique(c(names(n1), names(n2)))) {
     a <- if (!is.null(n1[[nm]])) n1[[nm]] else list()
     b <- if (!is.null(n2[[nm]])) n2[[nm]] else list()
-    rx_b <- ksl_or_num(b$rx_bytes, NA) - ksl_or_num(a$rx_bytes, 0)
-    tx_b <- ksl_or_num(b$tx_bytes, NA) - ksl_or_num(a$tx_bytes, 0)
-    rx_p <- ksl_or_num(b$rx_packets, NA) - ksl_or_num(a$rx_packets, 0)
-    tx_p <- ksl_or_num(b$tx_packets, NA) - ksl_or_num(a$tx_packets, 0)
+    rx_b <- cops_or_num(b$rx_bytes, NA) - cops_or_num(a$rx_bytes, 0)
+    tx_b <- cops_or_num(b$tx_bytes, NA) - cops_or_num(a$tx_bytes, 0)
+    rx_p <- cops_or_num(b$rx_packets, NA) - cops_or_num(a$rx_packets, 0)
+    tx_p <- cops_or_num(b$tx_packets, NA) - cops_or_num(a$tx_packets, 0)
     out[[nm]] <- list(
       rx_rate_mbps = if (is.finite(rx_b) && rx_b >= 0) (rx_b * 8) / 1e6 / interval else NA_real_,
       tx_rate_mbps = if (is.finite(tx_b) && tx_b >= 0) (tx_b * 8) / 1e6 / interval else NA_real_,
       rx_pps = if (is.finite(rx_p) && rx_p >= 0) rx_p / interval else NA_real_,
       tx_pps = if (is.finite(tx_p) && tx_p >= 0) tx_p / interval else NA_real_,
-      rx_errors = ksl_or_num(b$rx_errors, 0),
-      tx_errors = ksl_or_num(b$tx_errors, 0)
+      rx_errors = cops_or_num(b$rx_errors, 0),
+      tx_errors = cops_or_num(b$tx_errors, 0)
     )
   }
   out
 }
 
 #' Parse a combined CPU + NIC telemetry probe.
-ksl_telemetry_parse <- function(text, node = NULL, previous = NULL) {
+cops_telemetry_parse <- function(text, node = NULL, previous = NULL) {
   list(
-    cpu = ksl_telemetry_parse_cpu(text, node, if (!is.null(previous)) previous$cpu else NULL),
-    nics = ksl_telemetry_parse_nic(text)
+    cpu = cops_telemetry_parse_cpu(text, node, if (!is.null(previous)) previous$cpu else NULL),
+    nics = cops_telemetry_parse_nic(text)
   )
 }
 
 #' Split a telemetry probe output into named sections between fixed markers.
-ksl_telemetry_split_sections <- function(text, markers) {
+cops_telemetry_split_sections <- function(text, markers) {
   text <- trimws(text)
   out <- list()
   for (i in seq_along(markers)) {
@@ -342,7 +342,7 @@ ksl_telemetry_split_sections <- function(text, markers) {
 }
 
 #' Parse the aggregate + per-CPU lines of /proc/stat.
-ksl_parse_proc_stat <- function(txt) {
+cops_parse_proc_stat <- function(txt) {
   out <- list(total = NULL, cpus = list())
   if (!nzchar(txt)) return(out)
   for (l in strsplit(txt, "\n", fixed = TRUE)[[1]]) {
@@ -363,7 +363,7 @@ ksl_parse_proc_stat <- function(txt) {
 }
 
 #' Parse scaling_cur_freq output: id -> MHz.
-ksl_parse_cpu_freq <- function(txt) {
+cops_parse_cpu_freq <- function(txt) {
   out <- list()
   if (!nzchar(txt)) return(out)
   for (l in strsplit(txt, "\n", fixed = TRUE)[[1]]) {
@@ -378,7 +378,7 @@ ksl_parse_cpu_freq <- function(txt) {
 }
 
 #' Parse CPU topology: logical id -> package, core, siblings, online.
-ksl_parse_cpu_topo <- function(txt) {
+cops_parse_cpu_topo <- function(txt) {
   out <- list(logical = list())
   if (!nzchar(txt)) return(out)
   for (l in strsplit(txt, "\n", fixed = TRUE)[[1]]) {
@@ -400,25 +400,25 @@ ksl_parse_cpu_topo <- function(txt) {
 }
 
 #' Find a package-level temperature from BMC sensors.
-ksl_telemetry_cpu_package_temp <- function(node, package_id) {
+cops_telemetry_cpu_package_temp <- function(node, package_id) {
   if (is.null(node) || is.null(node$bmc) || is.null(node$bmc$temperatures)) return(NA_real_)
   for (t in node$bmc$temperatures) {
-    nm <- tolower(ksl_or_empty(t$name, ""))
+    nm <- tolower(cops_or_empty(t$name, ""))
     if (nm == "") next
     if (grepl(paste0("cpu", package_id), nm, fixed = TRUE) ||
         grepl(paste0("package", package_id), nm, fixed = TRUE) ||
         grepl(paste0("cpu temp", package_id), nm, fixed = TRUE)) {
-      if (is.finite(ksl_or_num(t$value_c, NA_real_))) return(ksl_or_num(t$value_c, NA_real_))
-      return(ksl_or_num(t$value, NA_real_))
+      if (is.finite(cops_or_num(t$value_c, NA_real_))) return(cops_or_num(t$value_c, NA_real_))
+      return(cops_or_num(t$value, NA_real_))
     }
   }
-  ksl_or_num(node$bmc$cpu_temp_max_c, NA_real_)
+  cops_or_num(node$bmc$cpu_temp_max_c, NA_real_)
 }
 
 #' Find a package-level power from BMC sensors.
-ksl_telemetry_cpu_package_power <- function(node, package_id) {
+cops_telemetry_cpu_package_power <- function(node, package_id) {
   if (is.null(node) || is.null(node$bmc)) return(NA_real_)
-  p <- ksl_or_num(node$bmc$power_w, NA_real_)
+  p <- cops_or_num(node$bmc$power_w, NA_real_)
   if (is.finite(p) && !is.null(node$inventory$processors) &&
       length(node$inventory$processors) > 0) {
     # We do not have per-package power, so divide by socket count.
@@ -428,7 +428,7 @@ ksl_telemetry_cpu_package_power <- function(node, package_id) {
 }
 
 #' Carry forward telemetry history when a new sample arrives.
-ksl_telemetry_history <- function(history, old, new, kind) {
+cops_telemetry_history <- function(history, old, new, kind) {
   if (is.null(history)) {
     history <- list()
   }

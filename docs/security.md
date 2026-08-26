@@ -85,7 +85,7 @@ unless the session is authenticated and authorized.
 Every `observeEvent` that mutates state calls:
 
 ```r
-ksl_guard(authenticated, session_role, required_role, session)
+cops_guard(authenticated, session_role, required_role, session)
 ```
 
 If the guard fails, a notification is shown and the handler returns early.
@@ -96,13 +96,13 @@ The guard checks:
 
 ### Role assignment
 
-- `KSL_APP_PASSWORD` env var or `<COPS_AUTH_LEGACY_PASSWORD_FILE>` `role` field
+- `COPS_APP_PASSWORD` env var or `<COPS_AUTH_LEGACY_PASSWORD_FILE>` `role` field
 - Default: `admin` (single-user deployment backward compatibility)
-- Multi-user: set `KSL_APP_ROLE` or `auth.json` roles
+- Multi-user: set `COPS_APP_ROLE` or `auth.json` roles
 
 ## Authentication
 
-- Password loaded from `KSL_APP_PASSWORD` env var or `<COPS_AUTH_LEGACY_PASSWORD_FILE>`
+- Password loaded from `COPS_APP_PASSWORD` env var or `<COPS_AUTH_LEGACY_PASSWORD_FILE>`
   (root-only, mode `0600`)
 - **No hardcoded credentials** in source code
 - Password comparison uses `digest::digest()` (SHA-256) for constant-time
@@ -147,9 +147,9 @@ places**:
 
 1. **UI** — the Maintenance tab shows locked buttons when the node is not
    in a DRAIN state
-2. **`ksl_node_power_control_allowed()`** — checks Slurm state before
+2. **`cops_node_power_control_allowed()`** — checks Slurm state before
    rendering power buttons
-3. **`ksl_ipmi_power()`** — re-checks Slurm state from the cache before
+3. **`cops_ipmi_power()`** — re-checks Slurm state from the cache before
    executing the `ipmitool` command
 
 This defense-in-depth approach ensures that even if the UI is bypassed, the
@@ -162,13 +162,13 @@ before any command execution:
 
 | Validation | Function | Rules |
 |---|---|---|
-| Hostname | `ksl_valid_hostname()` | RFC 1123: letters, digits, dots, hyphens; no leading dash; max 253 chars |
-| Node name | `ksl_valid_node()` / `ksl_valid_node_name()` | Letters, digits, hyphens, underscores; no leading dash; max 63 chars |
-| Drain reason | `ksl_valid_drain_reason()` | No shell metacharacters (`;$\|&<>!\"'{}()[]`); no control chars; max 128 chars |
-| Rack name | `ksl_valid_rack_name()` | Letters, digits, hyphens, underscores; max 32 chars |
-| Color | `ksl_valid_color()` | `#RRGGBB` hex format only |
-| IP address | `ksl_valid_ip()` | Valid IPv4 (0–255 per octet) |
-| Job ID | `ksl_valid_jobid()` | Numeric with optional array suffix |
+| Hostname | `cops_valid_hostname()` | RFC 1123: letters, digits, dots, hyphens; no leading dash; max 253 chars |
+| Node name | `cops_valid_node()` / `cops_valid_node_name()` | Letters, digits, hyphens, underscores; no leading dash; max 63 chars |
+| Drain reason | `cops_valid_drain_reason()` | No shell metacharacters (`;$\|&<>!\"'{}()[]`); no control chars; max 128 chars |
+| Rack name | `cops_valid_rack_name()` | Letters, digits, hyphens, underscores; max 32 chars |
+| Color | `cops_valid_color()` | `#RRGGBB` hex format only |
+| IP address | `cops_valid_ip()` | Valid IPv4 (0–255 per octet) |
+| Job ID | `cops_valid_jobid()` | Numeric with optional array suffix |
 
 All commands are built as **argv vectors** (`system2()`), never as shell
 strings (`sprintf()`). This makes shell injection impossible by construction.
@@ -202,12 +202,12 @@ strings (`sprintf()`). This makes shell injection impossible by construction.
 sequenceDiagram
     participant U as User
     participant S as Shiny Server
-    participant G as ksl_guard()
+    participant G as cops_guard()
     participant A as Audit Log
     participant I as Infrastructure
 
     U->>S: Click action button (power/drain/config)
-    S->>G: ksl_guard(authenticated, session_role, required_role)
+    S->>G: cops_guard(authenticated, session_role, required_role)
     alt Authorized
         G-->>S: Pass
         S->>I: Execute action (IPMI/Slurm/Config)

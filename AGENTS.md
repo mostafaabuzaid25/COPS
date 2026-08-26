@@ -29,30 +29,30 @@ Exit codes:
 ## Services
 
 ```bash
-sudo systemctl restart ksl-hpc-ops-shiny ksl-hpc-ops-websockify
-systemctl is-active ksl-hpc-ops-shiny ksl-hpc-ops-websockify ksl-hpc-ops-refresh ksl-hpc-ops-audit-tailer
+sudo systemctl restart cops-hpc-ops-shiny cops-hpc-ops-websockify
+systemctl is-active cops-hpc-ops-shiny cops-hpc-ops-websockify cops-hpc-ops-refresh cops-hpc-ops-audit-tailer
 ```
 
 ## Audit log tailer
 
-- Service: `ksl-hpc-ops-audit-tailer.service`
-- Unit path: `/etc/systemd/system/ksl-hpc-ops-audit-tailer.service`
-- Script: `bin/ksl-audit-tailer`
+- Service: `cops-hpc-ops-audit-tailer.service`
+- Unit path: `/etc/systemd/system/cops-hpc-ops-audit-tailer.service`
+- Script: `bin/cops-audit-tailer`
 - Reads: `<COPS_AUDIT_LOG>`
-- Emits formatted lines to stdout/journal with `SyslogIdentifier=ksl-audit`
+- Emits formatted lines to stdout/journal with `SyslogIdentifier=cops-audit`
 
 ```bash
-journalctl -t ksl-audit -f                        # follow audit log live
-journalctl -t ksl-audit SESSION=<session_id>      # filter by session
-journalctl -t ksl-audit _AUDIT_ACTION=login       # filter by action (if structured logging is enabled)
+journalctl -t cops-audit -f                        # follow audit log live
+journalctl -t cops-audit SESSION=<session_id>      # filter by session
+journalctl -t cops-audit _AUDIT_ACTION=login       # filter by action (if structured logging is enabled)
 ```
 
 ## Logs
 
 ```bash
-journalctl -u ksl-hpc-ops-shiny -f
-journalctl -u ksl-hpc-ops-refresh -f
-journalctl -u ksl-hpc-ops-websockify -f
+journalctl -u cops-hpc-ops-shiny -f
+journalctl -u cops-hpc-ops-refresh -f
+journalctl -u cops-hpc-ops-websockify -f
 ```
 
 ## Console / SHM

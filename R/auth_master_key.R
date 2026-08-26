@@ -8,14 +8,14 @@
 
 library(sodium)
 
-ksl_master_key_path <- function() {
-  ksl_auth_cfg("storage", "master_key_path") %||%
-    if (exists("ksl_site") && !is.null(ksl_site()$master_key) && nzchar(as.character(ksl_site()$master_key[1]))) as.character(ksl_site()$master_key[1]) else "/etc/cops-auth/master.key"
+cops_master_key_path <- function() {
+  cops_auth_cfg("storage", "master_key_path") %||%
+    if (exists("cops_site") && !is.null(cops_site()$master_key) && nzchar(as.character(cops_site()$master_key[1]))) as.character(cops_site()$master_key[1]) else "/etc/cops-auth/master.key"
 }
 
 #' Read the master key from a root-only file. Generates one in test mode only.
-ksl_load_master_key <- function(allow_test_gen = FALSE) {
-  path <- ksl_master_key_path()
+cops_load_master_key <- function(allow_test_gen = FALSE) {
+  path <- cops_master_key_path()
 
   if (!file.exists(path)) {
     if (isTRUE(allow_test_gen)) {
@@ -47,21 +47,21 @@ ksl_load_master_key <- function(allow_test_gen = FALSE) {
 #' Load master key from file. The env var fallback is kept only for
 #' backward compatibility with existing test harnesses that set
 #' COPS_MASTER_KEY directly; production always reads from the file.
-ksl_master_key <- function(allow_test_gen = FALSE) {
+cops_master_key <- function(allow_test_gen = FALSE) {
   env <- Sys.getenv("COPS_MASTER_KEY", "")
   if (nzchar(env)) {
     if (file.exists(env)) {
       # COPS_MASTER_KEY is a file path: read the hex key from it.
-      return(ksl_load_master_key(allow_test_gen = allow_test_gen))
+      return(cops_load_master_key(allow_test_gen = allow_test_gen))
     }
     # COPS_MASTER_KEY is the raw hex key (test harness fallback only).
     return(sodium::hex2bin(env))
   }
-  ksl_load_master_key(allow_test_gen = allow_test_gen)
+  cops_load_master_key(allow_test_gen = allow_test_gen)
 }
 
 #' Encrypt a plaintext secret (character or raw) into a hex ciphertext.
-ksl_encrypt_secret <- function(plaintext, key = ksl_master_key()) {
+cops_encrypt_secret <- function(plaintext, key = cops_master_key()) {
   if (is.character(plaintext)) plaintext <- charToRaw(plaintext)
   nonce <- sodium::random(24)
   cipher <- sodium::data_encrypt(plaintext, key, nonce = nonce)
@@ -69,7 +69,7 @@ ksl_encrypt_secret <- function(plaintext, key = ksl_master_key()) {
 }
 
 #' Decrypt a ciphertext (raw with prepended nonce) back to plaintext raw.
-ksl_decrypt_secret <- function(ciphertext, key = ksl_master_key()) {
+cops_decrypt_secret <- function(ciphertext, key = cops_master_key()) {
   if (length(ciphertext) <= 24) stop("Invalid ciphertext")
   nonce <- ciphertext[1:24]
   cipher <- ciphertext[-(1:24)]

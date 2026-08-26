@@ -13,7 +13,7 @@ import sys
 import json
 
 HOSTS_FILE = "/root/hosts"
-BMC_MAP_FILE = os.environ.get("COPS_BMC_MAP_FILE", "/opt/ksl-hpc-ops/config/bmc_map.txt")
+BMC_MAP_FILE = os.environ.get("COPS_BMC_MAP_FILE", "/opt/COPS/config/bmc_map.txt")
 
 def parse_hosts(path):
     """Parse /root/hosts and return:
