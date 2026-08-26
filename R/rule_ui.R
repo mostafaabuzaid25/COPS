@@ -57,7 +57,7 @@ cops_rule_detail_ui <- function(rule, cond_status, email_status, events, outbox,
 
   body <- if (can_admin) tagList(
     div(class = "cops-ds-flex-row",
-      actionButton("rule_test", "Test Rule", icon = icon("vial"),
+      actionButton("rule_trigger", "Trigger Rule", icon = icon("bolt"),
                    class = "cops-ds-btn cops-ds-btn-primary"),
       actionButton("rule_edit", "Edit Rule", icon = icon("edit"),
                    class = "cops-ds-btn cops-ds-btn-outline"),
@@ -91,8 +91,8 @@ cops_rule_detail_ui <- function(rule, cond_status, email_status, events, outbox,
       DT::datatable(outbox[, c("message_id", "recipient", "subject", "status", "transport", "attempt_count", "sent_at", "error_summary")],
                     rownames = FALSE, options = list(dom = "t", scrollX = TRUE, pageLength = 5))
     },
-    h5("Test Result"),
-    verbatimTextOutput("rule_test_result")
+    h5("Trigger Result"),
+    verbatimTextOutput("rule_trigger_result")
   ) else {
     div(class = "cops-muted", "You do not have permission to manage rules.")
   }
@@ -117,7 +117,7 @@ cops_rule_editor_modal <- function() {
     div(class = "cops-ds-form",
       textInput("rule_name", "Rule Name", value = "", width = "100%"),
       textAreaInput("rule_description", "Description", value = "", rows = 2, resize = "vertical"),
-      checkboxInput("rule_enabled", "Enabled", value = TRUE),
+      checkboxInput("rule_enabled", "Enabled", value = FALSE),
 
       h5("Condition"),
       div(class = "cops-ds-form-row",
@@ -198,20 +198,19 @@ cops_rule_editor_modal <- function() {
 }
 
 #' Test rule preview/result modal.
-cops_rule_test_modal <- function() {
+cops_rule_trigger_modal <- function() {
   modalDialog(
-    title = "Test Rule",
+    title = "Trigger Rule",
     size = "m",
     easyClose = TRUE,
     footer = tagList(
       modalButton("Close")
     ),
     div(class = "cops-ds-form",
-      h4("Test Result"),
-      verbatimTextOutput("rule_test_result_modal"),
+      h4("Trigger Result"),
+      verbatimTextOutput("rule_trigger_result_modal"),
       hr(),
-      p(strong("Test recipient: "), cops_site()$admin_email),
-      p("The test event has been passed through the real notification pipeline.")
+      p("The rule has been exercised through the real notification pipeline using the rule's configured recipients.")
     )
   )
 }

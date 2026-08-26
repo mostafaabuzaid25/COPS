@@ -4,7 +4,7 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
 
   rule_editing <- reactiveVal(NULL)
   rule_testing <- reactiveVal(NULL)
-  rule_test_result <- reactiveVal(NULL)
+  rule_trigger_result <- reactiveVal(NULL)
   selected_rule_id <- reactiveVal(NULL)
   rule_name_user_edited <- reactiveVal(FALSE)
 
@@ -157,9 +157,9 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
     cops_rule_detail_ui(rule, status$cond_status, status$email_status, events, outbox)
   })
 
-  output$rule_test_result <- renderText({
-    res <- rule_test_result()
-    if (is.null(res)) return("Click Test Rule to see delivery result.")
+  output$rule_trigger_result <- renderText({
+    res <- rule_trigger_result()
+    if (is.null(res)) return("Click Trigger Rule to see delivery result.")
     paste0(
       "Status: ", res$status, "\n",
       "Message ID: ", res$msg_id, "\n",
@@ -170,9 +170,9 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
     )
   })
 
-  output$rule_test_result_modal <- renderText({
-    res <- rule_test_result()
-    if (is.null(res)) return("No test result yet.")
+  output$rule_trigger_result_modal <- renderText({
+    res <- rule_trigger_result()
+    if (is.null(res)) return("No trigger result yet.")
     paste0(
       "Status: ", res$status, "\n",
       "Message ID: ", res$msg_id, "\n",
@@ -271,18 +271,18 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
     showNotification("Rule deleted. Events and delivery history preserved.", type = "message", duration = 3)
   })
 
-  # --- Test rule ---
-  observeEvent(input$rule_test, {
+  # --- Trigger rule ---
+  observeEvent(input$rule_trigger, {
     id <- selected_rule_id()
     if (is.null(id)) return()
     con <- cops_notify_db()
     on.exit(DBI::dbDisconnect(con), add = TRUE)
-    res <- tryCatch(cops_rule_test(id, con), error = function(e) {
+    res <- tryCatch(cops_rule_trigger(id, con), error = function(e) {
       list(status = "ERROR", error = conditionMessage(e), subject = "", recipient = "")
     })
-    rule_test_result(res)
+    rule_trigger_result(res)
     rule_testing(id)
-    show_rule_modal(cops_rule_test_modal())
+    show_rule_modal(cops_rule_trigger_modal())
     rules_trigger(rules_trigger() + 1)
   })
 
@@ -292,16 +292,9 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
     con <- cops_notify_db()
     on.exit(DBI::dbDisconnect(con), add = TRUE)
 
-    if (!nzchar(rule$name)) {
-      showNotification("Rule name is required", type = "error", duration = 5)
-      return()
-    }
-    if (!nzchar(rule$metric)) {
-      showNotification("Metric is required", type = "error", duration = 5)
-      return()
-    }
-    if (!nzchar(rule$threshold) && !rule$operator %in% c("becomes_unavailable", "remains_unavailable", "recovers")) {
-      showNotification("Threshold is required for this operator", type = "error", duration = 5)
+    v <- cops_rule_validate(rule, con)
+    if (!isTRUE(v)) {
+      showNotification(paste("Rule validation failed:", v), type = "error", duration = 7)
       return()
     }
 
