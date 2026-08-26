@@ -68,10 +68,61 @@ COPS_NOTIFICATION_DEFAULTS <- list(
 
 COPS_NOTIFICATION_CFG <- COPS_NOTIFICATION_DEFAULTS
 
+COPS_EMAIL_REGEX <- "^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$"
+
+COPS_NOTIFY_SUPPRESS_LOG_TIME <- list(
+  rules = 0,
+  test = 0,
+  outbox = 0,
+  snapshot = 0
+)
+
+#' Validate a single email address with a basic RFC-style regex.
+cops_email_valid <- function(x) {
+  if (is.null(x) || length(x) == 0) return(FALSE)
+  v <- as.character(x)[1]
+  v <- trimws(v)
+  if (!nzchar(v)) return(FALSE)
+  grepl(COPS_EMAIL_REGEX, v)
+}
+
 cops_notify_log <- function(...) {
   if (isTRUE(getOption("cops.debug.notify"))) {
     message(paste0("[COPS][notify] ", ...))
   }
+}
+
+#' Write a notification audit entry, falling back to the legacy audit log
+#' when the auth audit table is not available (e.g. in the CLI).
+cops_notify_audit_log <- function(event, reason = "", result = "") {
+  tryCatch({
+    if (exists("cops_auth_audit_log", mode = "function")) {
+      cops_auth_audit_log(event, actor = "system", reason = reason,
+                          result = result)
+      return(invisible(TRUE))
+    }
+  }, error = function(e) NULL)
+
+  tryCatch({
+    if (exists("cops_audit_log", mode = "function")) {
+      cops_audit_log(action = event, reason = reason, result = result,
+                     actor = "system")
+      return(invisible(TRUE))
+    }
+  }, error = function(e) NULL)
+
+  invisible(NULL)
+}
+
+#' Rate-limited audit log for background suppression events so the audit trail
+#' is not flooded when notifications are left disabled.
+cops_notify_suppress_audit <- function(event, reason = "") {
+  now <- as.numeric(Sys.time())
+  last <- COPS_NOTIFY_SUPPRESS_LOG_TIME[[event]] %||% 0
+  if (now - last < 300) return(invisible(NULL))  # 5 minute throttle
+  COPS_NOTIFY_SUPPRESS_LOG_TIME[[event]] <<- now
+  cops_notify_audit_log(event, reason = reason, result = "notifications_disabled")
+  invisible(NULL)
 }
 
 cops_load_notification_config <- function() {
@@ -117,6 +168,30 @@ cops_load_notification_config <- function() {
 }
 
 cops_save_notification_config <- function(cfg) {
+  # Validate and filter recipient groups.  Malformed raw addresses are rejected
+  # (dropped) and the valid remainder is saved.
+  for (group in names(cfg$groups)) {
+    recipients <- cfg$groups[[group]]$recipients
+    if (!is.null(recipients) && length(recipients) > 0) {
+      recipients <- as.character(unlist(recipients))
+      recipients <- trimws(recipients)
+      recipients <- recipients[nzchar(recipients)]
+      valid <- vapply(recipients, cops_email_valid, logical(1))
+      if (any(!valid)) {
+        warning("[COPS][notification] invalid address(es) in group '", group,
+                "' removed: ", paste(recipients[!valid], collapse = ", "))
+      }
+      cfg$groups[[group]]$recipients <- as.list(recipients[valid])
+    }
+  }
+
+  test <- as.character(cfg$test_recipient)[1]
+  if (!is.null(test) && nzchar(test) && !cops_email_valid(test)) {
+    warning("[COPS][notification] invalid test recipient '", test,
+            "'; using default")
+    cfg$test_recipient <- COPS_NOTIFICATION_DEFAULTS$test_recipient
+  }
+
   path <- file.path(getwd(), "config", "notifications.yml")
   tryCatch({
     yaml::write_yaml(cfg, path)

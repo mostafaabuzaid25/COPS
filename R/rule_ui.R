@@ -32,22 +32,17 @@ cops_rule_manager_ui <- function() {
         DT::dataTableOutput("metric_explorer_table")
       )
     ),
-    br(),
-    uiOutput("rule_editor_modal_container"),
-    uiOutput("rule_test_modal_container"),
-    uiOutput("rule_import_modal_container")
+    br()
   )
 }
 
 #' Rule detail panel with status and actions.
-cops_rule_detail_ui <- function(rule, state, events, outbox, can_admin = TRUE) {
+cops_rule_detail_ui <- function(rule, cond_status, email_status, events, outbox, can_admin = TRUE) {
   if (is.null(rule)) {
     return(div(class = "cops-muted", "Select a rule from the table to see details."))
   }
 
   enabled <- isTRUE(as.integer(rule$enabled) == 1)
-  cond_status <- cops_rule_condition_status(state, events)
-  email_status <- cops_rule_email_status(outbox)
   last_ev <- cops_or_dash(rule$last_triggered, "Never")
   last_email <- if (nrow(outbox) > 0) outbox$sent_at[1] else "Never"
   if (!nzchar(last_email) || is.na(last_email)) last_email <- "Never"

@@ -2236,6 +2236,23 @@ hr { border-color: var(--cops-border); }
   font-weight: 700;
   letter-spacing: .04em;
 }
+.cops-loading-boot-log {
+  margin-top: 20px;
+  max-height: 220px;
+  overflow-y: auto;
+  text-align: left;
+  background: rgba(11,16,23,0.9);
+  border: 1px solid var(--cops-border-2);
+  border-radius: 4px;
+  padding: 12px;
+  font-family: var(--cops-mono);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.cops-loading-log-line { padding: 2px 0; }
+.cops-loading-log-info  { color: #6ea8fe; }
+.cops-loading-log-warn  { color: var(--cops-warn); }
+.cops-loading-log-error { color: var(--cops-bad); }
 
 .cops-loading-boot-sub {
   margin-top: 10px;

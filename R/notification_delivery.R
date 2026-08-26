@@ -53,7 +53,10 @@ cops_notify_template_for <- function(ev) {
 }
 
 cops_notify_process_outbox <- function(limit = 50, con = NULL) {
-  if (!cops_notify_enabled()) return(NULL)
+  if (!cops_notify_enabled()) {
+    cops_notify_suppress_audit("OUTBOX_SUPPRESSED", reason = "notifications_disabled")
+    return(NULL)
+  }
 
   close_con <- is.null(con)
   con <- if (is.null(con)) cops_notify_db() else con

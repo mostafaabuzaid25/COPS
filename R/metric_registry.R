@@ -4,6 +4,13 @@
 # COPS snapshot.  Preserves the raw snapshot schema and only adds a normalized
 # view on top.
 
+# Standalone rule-engine tests do not load the full Shiny stack; make sure
+# the safe app cache helpers are available.
+if (!exists("cops_app_cache_get", mode = "function")) {
+  cache_path <- if (file.exists("R/cache.R")) "R/cache.R" else file.path("..", "R", "cache.R")
+  source(cache_path)
+}
+
 # Hardcoded base metrics for structural fields and common derived values.
 # These are always available and have well-known snapshot paths.
 COPS_RULE_METRICS <- list(
@@ -38,6 +45,13 @@ COPS_RULE_METRICS <- list(
 #' Returns a list of metric definitions (same shape as COPS_RULE_METRICS).
 cops_metric_registry <- function(data) {
   if (is.null(data) || is.null(data$nodes)) return(COPS_RULE_METRICS)
+
+  # Cache the expensive per-snapshot build by snapshot timestamp. This is
+  # read-only data: the registry for a given snapshot never changes.
+  version <- cops_or_dash(data$meta$generated_at, "")
+  if (!nzchar(version)) version <- paste0("n_", length(data$nodes))
+  cached <- cops_app_cache_get("metric_registry", version)
+  if (!is.null(cached)) return(cached)
 
   reg <- COPS_RULE_METRICS
   seen <- vapply(reg, function(m) m$id, "")
@@ -179,6 +193,7 @@ cops_metric_registry <- function(data) {
     }
   }
 
+  cops_app_cache_set("metric_registry", reg, version)
   reg
 }
 
@@ -186,6 +201,14 @@ cops_metric_registry <- function(data) {
 cops_metric_registry_df <- function(data) {
   reg <- cops_metric_registry(data)
   nodes <- if (is.null(data$nodes)) list() else data$nodes
+
+  # Cache the long-form data frame by snapshot timestamp; it is read-only for a
+  # given snapshot. The value columns will only change when the snapshot changes.
+  version <- cops_or_dash(data$meta$generated_at, "")
+  if (!nzchar(version)) version <- paste0("n_", length(nodes))
+  cached <- cops_app_cache_get("metric_registry_df", version)
+  if (!is.null(cached)) return(cached)
+
   now <- format(Sys.time(), "%Y-%m-%d %H:%M:%S")
   rows <- list()
 
@@ -216,7 +239,9 @@ cops_metric_registry_df <- function(data) {
     stringsAsFactors = FALSE
   ))
 
-  do.call(rbind, rows)
+  df <- do.call(rbind, rows)
+  cops_app_cache_set("metric_registry_df", df, version)
+  df
 }
 
 #' Stable, filesystem-friendly metric id from a prefix and label.

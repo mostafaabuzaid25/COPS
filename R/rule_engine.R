@@ -322,6 +322,11 @@ cops_rule_eval <- function(rule, data, con = NULL) {
 
 #' Evaluate all enabled rules against a snapshot.
 cops_rules_evaluate <- function(data, con = NULL) {
+  if (!cops_notify_enabled()) {
+    cops_notify_suppress_audit("RULES_EVAL_SUPPRESSED", reason = "notifications_disabled")
+    return(invisible(NULL))
+  }
+
   rules <- cops_rules_list(con)
   if (nrow(rules) == 0) return(invisible(NULL))
 
@@ -495,7 +500,7 @@ cops_rule_queue_recovery <- function(rule, hostname, state, con = NULL) {
   }
 }
 
-cops_rule_recipients <- function(rule) {
+cops_rule_recipients <- function(rule, validate = FALSE) {
   cfg <- COPS_NOTIFICATION_CFG
   group <- cops_or_dash(rule$recipient_group, "administrators")
   recipients <- character(0)
@@ -505,7 +510,21 @@ cops_rule_recipients <- function(rule) {
   if (length(recipients) == 0 && !is.null(cfg$groups$administrators)) {
     recipients <- cfg$groups$administrators$recipients
   }
-  unique(as.character(unlist(recipients)))
+  recipients <- unique(as.character(unlist(recipients)))
+  recipients <- trimws(recipients)
+  recipients <- recipients[nzchar(recipients)]
+
+  if (validate && length(recipients) > 0) {
+    valid <- vapply(recipients, cops_email_valid, logical(1))
+    invalid <- recipients[!valid]
+    if (length(invalid) > 0) {
+      warning("Invalid rule recipient address(es) for group '", group, "': ",
+              paste(invalid, collapse = ", "))
+    }
+    return(list(recipients = recipients, valid = valid, invalid = invalid))
+  }
+
+  recipients
 }
 
 # -----------------------------------------------------------------------------
@@ -640,6 +659,21 @@ cops_rule_set_metric <- function(node, metric, value) {
 }
 
 cops_rule_test <- function(rule_id, con = NULL, test_recipient = cops_site()$admin_email) {
+  if (!cops_notify_enabled()) {
+    cops_notify_audit_log("RULE_TEST_SUPPRESSED", reason = rule_id, result = "notifications_disabled")
+    return(list(
+      rule_id = rule_id,
+      event_id = NA_character_,
+      msg_id = NA_character_,
+      recipient = test_recipient,
+      subject = NA_character_,
+      body = NA_character_,
+      status = "NOTIFICATIONS_DISABLED",
+      transport = NA_character_,
+      error = "Notifications are disabled."
+    ))
+  }
+
   close_con <- is.null(con)
   con <- if (is.null(con)) cops_notify_db() else con
   on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
@@ -771,4 +805,75 @@ cops_rule_email_status <- function(outbox) {
   if (latest == "SUPPRESSED") return("Suppressed")
   if (latest == "FAILED") return("Failed")
   latest
+}
+
+#' Unified rule status for table and detail panel.
+cops_rule_status <- function(rule_id, con = NULL) {
+  close_con <- is.null(con)
+  con <- if (is.null(con)) cops_notify_db() else con
+  on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
+
+  events <- DBI::dbGetQuery(con,
+    "SELECT event_id, status, current_value, triggered_at, resolved_at
+     FROM notification_rule_events
+     WHERE rule_id = ? AND test_mode = 0
+     ORDER BY triggered_at DESC LIMIT 10",
+    params = list(rule_id))
+
+  state <- DBI::dbGetQuery(con,
+    "SELECT triggered_at, last_value, last_evaluated, fingerprint, severity
+     FROM notification_rule_state
+     WHERE rule_id = ?
+     ORDER BY last_evaluated DESC LIMIT 1",
+    params = list(rule_id))
+  state <- if (nrow(state) > 0) as.list(state[1, , drop = FALSE]) else NULL
+
+  out <- DBI::dbGetQuery(con,
+    "SELECT status FROM outbox
+     WHERE template IN ('rule_alert','rule_test','rule_recovery')
+       AND event_id IN (
+         SELECT event_id FROM notification_rule_events WHERE rule_id = ?
+       )
+     ORDER BY created_at DESC LIMIT 1",
+    params = list(rule_id))
+
+  list(
+    cond_status = cops_rule_condition_status(state, events),
+    email_status = cops_rule_email_status(out)
+  )
+}
+
+#' Build a short, human-readable rule name from condition/scope.
+cops_rule_suggested_name <- function(rule, metrics = COPS_RULE_METRICS) {
+  metric <- cops_or_dash(rule$metric, "")
+  def <- cops_rule_metric_def(metric, metrics)
+  metric_label <- if (!is.null(def) && !is.null(def$label) && nzchar(def$label)) def$label else metric
+
+  operator <- cops_or_dash(rule$operator, "")
+  threshold <- cops_or_dash(rule$threshold, "")
+  threshold2 <- cops_or_dash(rule$threshold2, "")
+  st <- cops_or_dash(rule$scope_type, "all")
+  sv <- cops_or_dash(rule$scope_value, "")
+
+  scope_label <- if (identical(st, "all") || !nzchar(st)) {
+    "all"
+  } else if (nzchar(sv)) {
+    paste0(st, ": ", sv)
+  } else {
+    st
+  }
+
+  if (operator %in% c("between", "outside") && nzchar(threshold2)) {
+    threshold <- paste(threshold, threshold2, sep = " - ")
+  }
+
+  name <- if (operator %in% c("becomes_unavailable", "remains_unavailable", "recovers")) {
+    paste(metric_label, operator, paste0("(", scope_label, ")"))
+  } else {
+    if (!nzchar(threshold)) threshold <- "?"
+    paste(metric_label, operator, threshold, paste0("(", scope_label, ")"))
+  }
+
+  if (nchar(name) > 120) name <- substr(name, 1, 120)
+  name
 }
