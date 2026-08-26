@@ -7,17 +7,18 @@ Wants=network-online.target
 Type=simple
 User=root
 WorkingDirectory=/opt/ksl-hpc-ops
-Environment=KSL_CLUSTERS_CONFIG=/etc/ksl-hpc/clusters/clusters.json
-Environment=KSL_RACKS=/opt/ksl-hpc-ops/config/racks.csv
-Environment=KSL_BMC_CREDS=/etc/ksl-hpc/bmc_creds.json
+Environment=COPS_APP_DIR=/opt/ksl-hpc-ops
+Environment=COPS_SHINY_HOST=127.0.0.1
+Environment=COPS_SHINY_PORT=3838
+# Override these in /etc/cops/cops.env for a different site.
+EnvironmentFile=-/etc/cops/cops.env
 # Admin/superuser values are read from config/site.yml by ksl_site().
 # COPS master key is read from /etc/cops-auth/master.key (root 0600) by default.
 # The old shared password file is no longer used.
-# R is installed via EPEL / RHEL AppStream on hpcmgmt1 (RHEL 8.10).
-# COPS binds to loopback ONLY.  Browser access goes through the cops
-# frontend (http://cops.case.edu:3838/) over the reverse SSH tunnel
+# COPS binds to loopback ONLY.  Browser access goes through the frontend
+# (see COPS_FND in /etc/cops/cops.env) over the reverse SSH tunnel
 # established by ksl-hpc-ops-tunnel.service.  Never bind 0.0.0.0 here.
-ExecStart=/usr/bin/R -e 'shiny::runApp("/opt/ksl-hpc-ops", host="127.0.0.1", port=3838)'
+ExecStart=/opt/ksl-hpc-ops/bin/cops-shiny-start
 Restart=on-failure
 RestartSec=5
 
