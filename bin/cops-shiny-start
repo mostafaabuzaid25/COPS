@@ -1,0 +1,19 @@
+#!/bin/bash
+# cops-shiny-start — wrapper to launch the COPS Shiny app.
+# All site-specific values default to the current deployment and can be
+# overridden via /etc/cops/cops.env or Environment= lines in the unit.
+
+set -e
+
+APP_DIR="${COPS_APP_DIR:-/opt/ksl-hpc-ops}"
+HOST="${COPS_SHINY_HOST:-127.0.0.1}"
+PORT="${COPS_SHINY_PORT:-3838}"
+
+# Ensure a local-only bind and never fall back to 0.0.0.0.
+if [ "$HOST" = "0.0.0.0" ]; then
+  echo "cops-shiny-start: refusing to bind 0.0.0.0" >&2
+  exit 1
+fi
+
+cd "$APP_DIR"
+exec /usr/bin/R -e "shiny::runApp('$APP_DIR', host='$HOST', port=as.integer('$PORT'))"

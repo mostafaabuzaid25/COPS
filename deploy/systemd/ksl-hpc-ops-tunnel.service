@@ -1,12 +1,12 @@
 [Unit]
-Description=KSL HPC Operations SSH tunnel to cops
-# COPS frontend path: Browser -> cops:3838 (nginx) -> 127.0.0.1:3837
-# (sshd reverse forward, this tunnel) -> hpcmgmt1 127.0.0.1:3838 (Shiny).
+Description=KSL HPC Operations SSH tunnel to frontend
+# COPS frontend path: Browser -> COPS_FND:COPS_FND_PORT (nginx) -> 127.0.0.1:COPS_TUNNEL_HTTP_REMOTE_PORT
+# (sshd reverse forward, this tunnel) -> COPS_MGMT 127.0.0.1:COPS_TUNNEL_HTTP_LOCAL_PORT (Shiny).
 # An additional reverse forward for noVNC/websockify is also established:
-# cops 127.0.0.1:6080 -> hpcmgmt1 127.0.0.1:6080.
-# The tunnel is initiated FROM hpcmgmt1 TOWARD cops; cops needs no
-# SSH access to hpcmgmt1.  The forwards bind loopback on cops so the raw
-# tunnel ports are never publicly reachable — only nginx :3838 is.
+# COPS_FND 127.0.0.1:COPS_TUNNEL_VNC_REMOTE_PORT -> COPS_MGMT 127.0.0.1:COPS_TUNNEL_VNC_LOCAL_PORT.
+# The tunnel is initiated FROM the management node TOWARD the frontend; the frontend needs no
+# SSH access to the management node.  The forwards bind loopback on the frontend so the raw
+# tunnel ports are never publicly reachable — only nginx :COPS_FND_PORT is.
 After=network-online.target
 Wants=network-online.target
 
@@ -14,7 +14,10 @@ Wants=network-online.target
 Type=simple
 User=root
 WorkingDirectory=/root
-ExecStart=/usr/bin/ssh -NT -i /root/.ssh/id_ed25519 -o BatchMode=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ExitOnForwardFailure=yes -o StrictHostKeyChecking=accept-new -R 127.0.0.1:3837:127.0.0.1:3838 -R 127.0.0.1:6080:127.0.0.1:6080 root@cops.case.edu
+Environment=COPS_FND=cops.case.edu
+# Override the values below in /etc/cops/cops.env.
+EnvironmentFile=-/etc/cops/cops.env
+ExecStart=/opt/ksl-hpc-ops/bin/cops-tunnel-start
 Restart=always
 RestartSec=10
 
