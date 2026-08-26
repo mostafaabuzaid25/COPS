@@ -4,11 +4,8 @@
 # Production and development databases are isolated by KSL_ENV.
 
 ksl_notification_db_dir <- function() {
-  if (identical(Sys.getenv("KSL_ENV"), "development")) {
-    "/var/lib/cops"
-  } else {
-    "/var/lib/cops"
-  }
+  site <- if (exists("ksl_site")) ksl_site() else list()
+  if (!is.null(site$lib_dir) && nzchar(as.character(site$lib_dir[1]))) as.character(site$lib_dir[1]) else "/var/lib/cops"
 }
 
 ksl_notification_db_path <- function() {

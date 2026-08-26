@@ -1,14 +1,29 @@
 # Site / deployment topology for COPS.
 # These values are loaded by ksl_site() in R/site.R.
-# Override by editing this file or exporting COPS_* environment variables.
+# Override by editing this file or exporting COPS_* / KSL_* environment variables.
 
 mgmt: "hpcmgmt1"
 fnd: "cops.case.edu"
 fnd_port: 3838
+ssh_user: "root"
 admin_email: "mxa1026@case.edu"
 from_name: "COPS Cluster Operations"
 from_address: "cops@case.edu"
 superusers: "root,mxa1026"
 bootstrap_admins: "root,mxa1026"
+clusters_config: "/etc/ksl-hpc/clusters/clusters.json"
+bmc_creds_file: "/etc/ksl-hpc/bmc_creds.json"
+auth_db: "/var/lib/cops-auth/auth.sqlite"
+cache_dir: "/var/cache/ksl-hpc-ops"
+collection_dir: "/etc/ksl-hpc-ops/collection"
+collection_merged_file: "/etc/ksl-hpc-ops/collection/merged/all.json"
+log_dir: "/var/log/ksl-hpc-ops"
 console_token_file: "/etc/ksl-hpc-ops/console-tokens"
 console_ttl: 3600
+console_log_dir: "/var/log/ksl-hpc-ops"
+refresh_log: "/var/cache/ksl-hpc-ops/refresh.log"
+reports_dir: "/var/cache/ksl-hpc-ops/reports"
+notify_snapshot: "/var/cache/ksl-hpc-ops/notify-prev-snapshot.rds"
+ipmi_cycle_file: "/etc/ksl-hpc-ops/collection/cycle_min"
+slurm_head_example: "hpcmaster1"
+lib_dir: "/var/lib/cops"

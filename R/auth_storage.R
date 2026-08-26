@@ -22,6 +22,10 @@ library(RSQLite)
 # -----------------------------------------------------------------------------
 
 ksl_auth_db_path <- function() {
+  if (exists("ksl_site")) {
+    site <- ksl_site()
+    if (!is.null(site$auth_db) && nzchar(as.character(site$auth_db[1]))) return(as.character(site$auth_db[1]))
+  }
   Sys.getenv("COPS_AUTH_DB", "/var/lib/cops-auth/auth.sqlite")
 }
 

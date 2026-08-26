@@ -6,16 +6,31 @@
 # variables.
 
 KSL_SITE_DEFAULTS <- list(
-  mgmt = "hpcmgmt1",
-  fnd  = "cops.case.edu",
-  fnd_port = 3838,
-  admin_email = "mxa1026@case.edu",
-  from_name = "COPS Cluster Operations",
-  from_address = "cops@case.edu",
-  superusers = "root,mxa1026",
-  bootstrap_admins = "root,mxa1026",
-  console_token_file = "/etc/ksl-hpc-ops/console-tokens",
-  console_ttl = 3600
+  mgmt = Sys.getenv("COPS_MGMT", "hpcmgmt1"),
+  fnd  = Sys.getenv("COPS_FND", "cops.case.edu"),
+  fnd_port = as.integer(Sys.getenv("COPS_FND_PORT", "3838")),
+  ssh_user = Sys.getenv("COPS_SSH_USER", "root"),
+  admin_email = Sys.getenv("COPS_ADMIN_EMAIL", "mxa1026@case.edu"),
+  from_name = Sys.getenv("COPS_FROM_NAME", "COPS Cluster Operations"),
+  from_address = Sys.getenv("COPS_FROM_ADDRESS", "cops@case.edu"),
+  superusers = Sys.getenv("COPS_SUPERUSERS", "root,mxa1026"),
+  bootstrap_admins = Sys.getenv("COPS_BOOTSTRAP_ADMINS", "root,mxa1026"),
+  clusters_config = Sys.getenv("KSL_CLUSTERS_CONFIG", "/etc/ksl-hpc/clusters/clusters.json"),
+  bmc_creds_file = Sys.getenv("KSL_BMC_CREDS", "/etc/ksl-hpc/bmc_creds.json"),
+  auth_db = Sys.getenv("COPS_AUTH_DB", "/var/lib/cops-auth/auth.sqlite"),
+  cache_dir = Sys.getenv("KSL_CACHE_DIR", "/var/cache/ksl-hpc-ops"),
+  collection_dir = Sys.getenv("KSL_COLLECTION_DIR", "/etc/ksl-hpc-ops/collection"),
+  collection_merged_file = Sys.getenv("KSL_COLLECTION_FILE", "/etc/ksl-hpc-ops/collection/merged/all.json"),
+  log_dir = Sys.getenv("COPS_LOG_DIR", "/var/log/ksl-hpc-ops"),
+  console_token_file = Sys.getenv("COPS_CONSOLE_TOKEN_FILE", "/etc/ksl-hpc-ops/console-tokens"),
+  console_ttl = as.integer(Sys.getenv("COPS_CONSOLE_TTL", "3600")),
+  console_log_dir = Sys.getenv("COPS_CONSOLE_LOG_DIR", "/var/log/ksl-hpc-ops"),
+  refresh_log = Sys.getenv("COPS_REFRESH_LOG", ""),
+  reports_dir = Sys.getenv("COPS_REPORTS_DIR", ""),
+  notify_snapshot = Sys.getenv("COPS_NOTIFY_SNAPSHOT", ""),
+  ipmi_cycle_file = Sys.getenv("COPS_IPMI_CYCLE_FILE", "/etc/ksl-hpc-ops/collection/cycle_min"),
+  slurm_head_example = Sys.getenv("COPS_SLURM_HEAD_EXAMPLE", "hpcmaster1"),
+  lib_dir = Sys.getenv("COPS_LIB_DIR", "/var/lib/cops")
 )
 
 KSL_SITE <- KSL_SITE_DEFAULTS
@@ -47,13 +62,28 @@ ksl_site <- function() {
     mgmt = Sys.getenv("COPS_MGMT", ""),
     fnd  = Sys.getenv("COPS_FND", ""),
     fnd_port = as.integer(Sys.getenv("COPS_FND_PORT", "0")),
+    ssh_user = Sys.getenv("COPS_SSH_USER", ""),
     admin_email = Sys.getenv("COPS_ADMIN_EMAIL", ""),
     from_name = Sys.getenv("COPS_FROM_NAME", ""),
     from_address = Sys.getenv("COPS_FROM_ADDRESS", ""),
     superusers = Sys.getenv("COPS_SUPERUSERS", ""),
     bootstrap_admins = Sys.getenv("COPS_BOOTSTRAP_ADMINS", ""),
+    clusters_config = Sys.getenv("COPS_CLUSTERS_CONFIG", ""),
+    bmc_creds_file = Sys.getenv("COPS_BMC_CREDS_FILE", ""),
+    auth_db = Sys.getenv("COPS_AUTH_DB", ""),
+    cache_dir = Sys.getenv("COPS_CACHE_DIR", ""),
+    collection_dir = Sys.getenv("COPS_COLLECTION_DIR", ""),
+    collection_merged_file = Sys.getenv("COPS_COLLECTION_FILE", ""),
+    log_dir = Sys.getenv("COPS_LOG_DIR", ""),
     console_token_file = Sys.getenv("COPS_CONSOLE_TOKEN_FILE", ""),
-    console_ttl = as.integer(Sys.getenv("COPS_CONSOLE_TTL", "0"))
+    console_ttl = as.integer(Sys.getenv("COPS_CONSOLE_TTL", "0")),
+    console_log_dir = Sys.getenv("COPS_CONSOLE_LOG_DIR", ""),
+    refresh_log = Sys.getenv("COPS_REFRESH_LOG", ""),
+    reports_dir = Sys.getenv("COPS_REPORTS_DIR", ""),
+    notify_snapshot = Sys.getenv("COPS_NOTIFY_SNAPSHOT", ""),
+    ipmi_cycle_file = Sys.getenv("COPS_IPMI_CYCLE_FILE", ""),
+    slurm_head_example = Sys.getenv("COPS_SLURM_HEAD_EXAMPLE", ""),
+    lib_dir = Sys.getenv("COPS_LIB_DIR", "")
   )
 
   # Drop empty env values so they don't overwrite defaults.
@@ -75,6 +105,11 @@ ksl_site <- function() {
       message("[COPS][site] failed to load config/site.yml: ", conditionMessage(e))
     })
   }
+
+  # Derive cache-derived paths when not explicitly configured.
+  if (!nzchar(as.character(cfg$refresh_log))) cfg$refresh_log <- file.path(cfg$cache_dir, "refresh.log")
+  if (!nzchar(as.character(cfg$reports_dir))) cfg$reports_dir <- file.path(cfg$cache_dir, "reports")
+  if (!nzchar(as.character(cfg$notify_snapshot))) cfg$notify_snapshot <- file.path(cfg$cache_dir, "notify-prev-snapshot.rds")
 
   assign("KSL_SITE", cfg, envir = .GlobalEnv)
   cfg
