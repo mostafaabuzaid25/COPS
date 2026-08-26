@@ -115,3 +115,121 @@ cops_authorize <- function(username, capability) {
   if (length(capability) == 1) return(capability %in% caps)
   any(capability %in% caps)
 }
+
+#' Return the complete set of known COPS capability strings.
+#' Derived from the default permission map, the config file mapping, and
+#' the role capability shim so the permission editor always stays in sync.
+cops_all_capabilities <- function() {
+  pmap <- cops_permission_map()
+  vals <- unlist(pmap, use.names = FALSE)
+  vals <- as.character(vals)
+  vals <- vals[vals != "*"]
+  role_caps <- c(cops_role_capabilities("admin"), cops_role_capabilities("operator"))
+  all <- sort(unique(c(vals, role_caps)))
+  all[nzchar(all)]
+}
+
+#' List per-user COPS application capabilities persisted in the auth DB.
+cops_user_extra_capabilities <- function(username, con = NULL) {
+  u <- cops_normalise_username(username)
+  if (is.null(u)) return(character(0))
+  close_con <- is.null(con)
+  con <- if (close_con) cops_auth_db() else con
+  on.exit(if (close_con) cops_auth_db_close(con), add = TRUE)
+
+  rows <- DBI::dbGetQuery(con,
+    "SELECT capability FROM user_capabilities WHERE username = :u ORDER BY capability",
+    list(u = u))
+  if (nrow(rows) == 0) return(character(0))
+  as.character(rows$capability)
+}
+
+#' Return all effective capabilities for a user: Linux group-derived
+#' capabilities plus application-level per-user capabilities.
+cops_user_capabilities <- function(username) {
+  u <- cops_normalise_username(username)
+  if (is.null(u)) return(character(0))
+
+  # Per-user superuser override
+  if (u %in% cops_superusers()) return("*")
+
+  groups <- cops_get_server_groups(u)
+  con <- cops_auth_db()
+  on.exit(cops_auth_db_close(con))
+
+  extra <- cops_user_extra_capabilities(u, con)
+
+  if (length(groups) == 0) return(extra)
+
+  pmap <- cops_permission_map()
+  caps <- character(0)
+
+  for (g in groups) {
+    if (g %in% names(pmap)) {
+      entry <- pmap[[g]]
+      if (length(entry) == 1 && as.character(entry) == "*") {
+        return("*")
+      }
+      caps <- c(caps, as.character(entry))
+    }
+  }
+
+  sort(unique(c(caps, extra)))
+}
+
+#' Set the per-user COPS application capabilities.
+#' Replaces the existing extra capabilities for the user with the supplied
+#' vector. Requires auth:users:manage capability to be enforced by the caller.
+cops_user_capabilities_set <- function(username, capabilities, actor = "", reason = "") {
+  u <- cops_normalise_username(username)
+  if (is.null(u)) stop("Invalid username")
+  if (!cops_server_user_exists(u)) stop("Linux user does not exist")
+
+  con <- cops_auth_db()
+  on.exit(cops_auth_db_close(con))
+
+  DBI::dbBegin(con)
+  tryCatch({
+    DBI::dbExecute(con, "DELETE FROM user_capabilities WHERE username = :u", list(u = u))
+
+    capabilities <- as.character(capabilities)
+    capabilities <- unique(trimws(capabilities[nzchar(capabilities)]))
+    now <- cops_ts()
+
+    if (length(capabilities) > 0) {
+      for (cap in capabilities) {
+        DBI::dbExecute(con,
+          "INSERT INTO user_capabilities (username, capability, granted_at, granted_by, reason)
+           VALUES (:u, :c, :t, :a, :r)",
+          list(u = u, c = cap, t = now, a = actor, r = reason))
+      }
+    }
+
+    DBI::dbCommit(con)
+  }, error = function(e) {
+    DBI::dbRollback(con)
+    stop(e)
+  })
+
+  cops_auth_audit_log("USER_PERMISSIONS_UPDATED", actor = actor, target_user = u,
+                      result = paste(capabilities, collapse = ","),
+                      reason = reason,
+                      metadata = list(capabilities = capabilities))
+  invisible(TRUE)
+}
+
+#' List all per-user capability grants with optional username filter.
+cops_user_capabilities_list <- function(query = "", limit = 200L) {
+  con <- cops_auth_db()
+  on.exit(cops_auth_db_close(con))
+
+  sql <- "SELECT * FROM user_capabilities"
+  params <- list()
+  if (nzchar(query)) {
+    sql <- paste(sql, "WHERE username LIKE :q OR capability LIKE :q")
+    params$q <- paste0("%", tolower(query), "%")
+  }
+  sql <- paste(sql, "ORDER BY username, capability LIMIT :lim")
+  params$lim <- as.integer(limit)
+  DBI::dbGetQuery(con, sql, params)
+}

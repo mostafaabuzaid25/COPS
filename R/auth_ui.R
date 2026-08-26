@@ -185,6 +185,47 @@ cops_user_access_ui <- function() {
 }
 
 #' Authentication configuration summary page.
+cops_user_permissions_ui <- function() {
+  div(class = "cops-auth-admin",
+    h3("COPS User Permissions"),
+    p(class = "cops-muted", "Grant COPS capabilities to a user without changing their Linux group membership."),
+    div(class = "cops-ds-form",
+      div(class = "cops-ds-form-row",
+        div(class = "cops-ds-form-col",
+          textInput("perm_user_name", "Username", value = "", width = "300px",
+                    placeholder = "Existing Linux username")
+        ),
+        div(class = "cops-ds-form-col",
+          uiOutput("perm_user_effective")
+        )
+      ),
+      div(class = "cops-ds-form-row",
+        div(class = "cops-ds-form-col",
+          selectizeInput("perm_capabilities", "Extra COPS capabilities",
+                         choices = NULL, multiple = TRUE,
+                         options = list(placeholder = "Search capabilities..."),
+                         width = "100%")
+        )
+      ),
+      textInput("perm_reason", "Reason", value = "", width = "100%",
+                placeholder = "Why are these permissions being granted?"),
+      div(class = "cops-ds-flex-row",
+        actionButton("perm_grant", "Grant / Update", icon = icon("save"),
+                     class = "cops-ds-btn cops-ds-btn-primary"),
+        actionButton("perm_clear", "Clear Extra Permissions", icon = icon("eraser"),
+                     class = "cops-ds-btn cops-ds-btn-outline-danger")
+      )
+    ),
+    hr(),
+    h4("Current Application Grants"),
+    div(class = "cops-toolbar",
+      textInput("perm_search", "Search grants", value = "", width = "220px",
+                placeholder = "username or capability")
+    ),
+    DT::DTOutput("perm_user_table")
+  )
+}
+
 cops_auth_config_ui <- function() {
   div(class = "cops-auth-admin",
     h3("Authentication"),
