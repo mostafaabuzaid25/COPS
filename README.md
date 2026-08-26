@@ -748,7 +748,7 @@ Rscript tests/test-collection.R
 ### Python Tests
 
 ```bash
-cd /opt/ksl-hpc-api
+cd <COPS_APP_DIR>
 python3 -m unittest discover -s tests -v
 ```
 

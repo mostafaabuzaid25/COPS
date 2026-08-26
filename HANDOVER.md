@@ -180,10 +180,10 @@ BMC map: `<COPS_BMC_MAP_FILE>`
 | `<COPS_APP_DIR>/app.js` | Custom JavaScript. |
 | `<COPS_APP_DIR>/index.html` | HTML template. |
 
-### Collectors (R — the Python `/opt/ksl-hpc-api` tree is RETIRED)
+### Collectors (R — the historical Python backend is RETIRED)
 
 The collectors were migrated from the historical Python backend into R inside
-this repository.  `/opt/ksl-hpc-api` may still exist on disk but is no longer
+this repository.  Any retired Python tree still on disk is no longer
 part of the production path; do not modify it or reference it in new work.
 
 | Path | Purpose |
@@ -395,7 +395,7 @@ supported").  Timeout is now applied only when `wait=TRUE`.
    known_hosts entry before `accept-new` re-enrols it, so reimaged nodes never
    need operator action.  On this private management network the residual
    MITM window is accepted; revisit if node keys become centrally managed.
-3. **`/opt/ksl-hpc-api` (retired Python tree)** still exists on disk; remove
+3. **Retired Python backend tree** still exists on disk; remove
    once nothing external references it.
 4. **<COPS_SLURM_HEAD_EXAMPLE> write policy** unchanged: read-only scheduler commands only,
    file writes need explicit approval.
