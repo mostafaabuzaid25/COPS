@@ -140,7 +140,7 @@ cops_reset_ui <- function() {
   div(class = "cops-login-overlay",
     div(class = "cops-login-card",
       div(class = "cops-login-title", "Reset authenticator"),
-      div(class = "cops-login-sub", "Request a reset code sent to your Case email."),
+      div(class = "cops-login-sub", "Request a reset code sent to your institutional email."),
       textInput("cops_reset_username", "Username", placeholder = "Linux username"),
       actionButton("cops_reset_request", "Send Reset Code", class = "btn btn-primary btn-block"),
       uiOutput("cops_reset_status"),

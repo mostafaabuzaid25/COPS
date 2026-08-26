@@ -71,7 +71,7 @@
 | Severity | High |
 | File | `R/collect.R` |
 | Function | `cops_parse_ssh_inventory()` |
-| Evidence | `R/collect.R:1606` uses `if (!nzchar(txt))`. When the probe has no `__KSL_INVENTORY__` section, `txt` is `NULL`; `nzchar(NULL)` returns `logical(0)` causing `Error in if (!nzchar(txt)) : argument is of length zero`. |
+| Evidence | `R/collect.R:1606` uses `if (!nzchar(txt))`. When the probe has no `__COPS_INVENTORY__` section, `txt` is `NULL`; `nzchar(NULL)` returns `logical(0)` causing `Error in if (!nzchar(txt)) : argument is of length zero`. |
 | Observed | `Rscript tests/test-collection.R` fails at `cops_collect_ssh()` with that exact error. |
 | Expected | Function should return the empty inventory list for missing/NULL/empty input. |
 | Root cause | Missing null guard. |

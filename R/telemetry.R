@@ -32,13 +32,13 @@ cops_telemetry_target <- function(node) {
 
 COPS_TELEMETRY_CPU_SCRIPT <- paste(
   "export PATH=/usr/local/bin:/usr/bin:/usr/local/sbin:/usr/sbin:/bin:/sbin",
-  "echo '___KSL_CPUSTAT1___'",
+  "echo '___COPS_CPUSTAT1___'",
   "cat /proc/stat",
-  "echo '___KSL_CPUFREQ___'",
+  "echo '___COPS_CPUFREQ___'",
   "for f in /sys/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_cur_freq; do",
   "  [ -f \"$f\" ] && echo \"$f $(cat \"$f\" 2>/dev/null)\"",
   "done",
-  "echo '___KSL_CPUTOPO___'",
+  "echo '___COPS_CPUTOPO___'",
   "for c in /sys/devices/system/cpu/cpu[0-9]*; do",
   "  [ -d \"$c\" ] || continue",
   "  id=$(basename \"$c\")",
@@ -49,15 +49,15 @@ COPS_TELEMETRY_CPU_SCRIPT <- paste(
   "  [ -z \"$online\" ] && online=1",
   "  printf '%s core=%s pkg=%s sib=%s online=%s\\n' \"$id\" \"$core\" \"$pkg\" \"$sib\" \"$online\"",
   "done",
-  "echo '___KSL_NIC1___'",
+  "echo '___COPS_NIC1___'",
   "for i in $(ls /sys/class/net 2>/dev/null | grep -v '^lo$'); do",
   "  printf '=== %s ===\\n' \"$i\"",
   "  ethtool -S \"$i\" 2>/dev/null | grep -E '^[[:space:]]*(rx_packets|rx_bytes|tx_packets|tx_bytes|rx_errors|tx_errors):' || true",
   "done",
   "sleep 1",
-  "echo '___KSL_CPUSTAT2___'",
+  "echo '___COPS_CPUSTAT2___'",
   "cat /proc/stat",
-  "echo '___KSL_NIC2___'",
+  "echo '___COPS_NIC2___'",
   "for i in $(ls /sys/class/net 2>/dev/null | grep -v '^lo$'); do",
   "  printf '=== %s ===\\n' \"$i\"",
   "  ethtool -S \"$i\" 2>/dev/null | grep -E '^[[:space:]]*(rx_packets|rx_bytes|tx_packets|tx_bytes|rx_errors|tx_errors):' || true",
@@ -95,12 +95,12 @@ cops_telemetry_parse_cpu <- function(text, node = NULL, previous = NULL) {
   if (is.null(text) || !nzchar(text)) return(NULL)
 
   parts <- cops_telemetry_split_sections(text, c(
-    "___KSL_CPUSTAT1___", "___KSL_CPUFREQ___",
-    "___KSL_CPUTOPO___", "___KSL_CPUSTAT2___"
+    "___COPS_CPUSTAT1___", "___COPS_CPUFREQ___",
+    "___COPS_CPUTOPO___", "___COPS_CPUSTAT2___"
   ))
 
-  stat1 <- cops_parse_proc_stat(parts[["___KSL_CPUSTAT1___"]])
-  stat2 <- cops_parse_proc_stat(parts[["___KSL_CPUSTAT2___"]])
+  stat1 <- cops_parse_proc_stat(parts[["___COPS_CPUSTAT1___"]])
+  stat2 <- cops_parse_proc_stat(parts[["___COPS_CPUSTAT2___"]])
 
   # Compute per-logical utilization between the two snapshots.
   usage <- list()
@@ -120,8 +120,8 @@ cops_telemetry_parse_cpu <- function(text, node = NULL, previous = NULL) {
     }
   }
 
-  freq <- cops_parse_cpu_freq(parts[["___KSL_CPUFREQ___"]])
-  topo <- cops_parse_cpu_topo(parts[["___KSL_CPUTOPO___"]])
+  freq <- cops_parse_cpu_freq(parts[["___COPS_CPUFREQ___"]])
+  topo <- cops_parse_cpu_topo(parts[["___COPS_CPUTOPO___"]])
 
   # Map logical -> physical core.
   physical <- list()
@@ -280,11 +280,11 @@ cops_parse_nic_stats <- function(txt) {
 cops_telemetry_parse_nic <- function(text, interval = 1) {
   if (is.null(text) || !nzchar(text)) return(NULL)
   parts <- cops_telemetry_split_sections(text, c(
-    "___KSL_CPUSTAT1___", "___KSL_CPUFREQ___", "___KSL_CPUTOPO___",
-    "___KSL_NIC1___", "___KSL_CPUSTAT2___", "___KSL_NIC2___"
+    "___COPS_CPUSTAT1___", "___COPS_CPUFREQ___", "___COPS_CPUTOPO___",
+    "___COPS_NIC1___", "___COPS_CPUSTAT2___", "___COPS_NIC2___"
   ))
-  n1 <- cops_parse_nic_stats(parts[["___KSL_NIC1___"]])
-  n2 <- cops_parse_nic_stats(parts[["___KSL_NIC2___"]])
+  n1 <- cops_parse_nic_stats(parts[["___COPS_NIC1___"]])
+  n2 <- cops_parse_nic_stats(parts[["___COPS_NIC2___"]])
   if (length(n1) == 0 && length(n2) == 0) return(NULL)
   out <- list()
   for (nm in unique(c(names(n1), names(n2)))) {

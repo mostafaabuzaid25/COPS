@@ -108,20 +108,20 @@ ui <- fluidPage(
     tags$meta(name = "viewport", content = "width=device-width, initial-scale=1"),
     tags$script(HTML("
       // Native color input binding so palette edits are reported to Shiny.
-      var kslColorInputBinding = $.extend(new Shiny.InputBinding(), {
+      var copsColorInputBinding = $.extend(new Shiny.InputBinding(), {
         find: function(scope) { return $(scope).find('input.cops-native-color[type=\"color\"]'); },
         getValue: function(el) { return $(el).val(); },
         setValue: function(el, value) { $(el).val(value); },
         subscribe: function(el, callback) {
-          $(el).on('input.kslColor change.kslColor', function() { callback(false); });
+          $(el).on('input.copsColor change.copsColor', function() { callback(false); });
         },
-        unsubscribe: function(el) { $(el).off('.kslColor'); },
+        unsubscribe: function(el) { $(el).off('.copsColor'); },
         receiveMessage: function(el, data) {
           if (data && data.hasOwnProperty('value')) { $(el).val(data.value); }
           $(el).trigger('change');
         }
       });
-      Shiny.inputBindings.register(kslColorInputBinding, 'cops.color');
+      Shiny.inputBindings.register(copsColorInputBinding, 'cops.color');
     ")),
     tags$script(src = paste0("sol_terminal.js?v=", as.integer(file.info("www/sol_terminal.js")$mtime)))
   ),

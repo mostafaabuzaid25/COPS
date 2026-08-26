@@ -348,7 +348,7 @@ interpreter, not only on <COPS_MGMT>'s newer Python.
   `not_attempted_power_unknown`.
 - Single-pass SSH probe via native `pdsh` fanout: one session per powered-on
   node returns reachability AND all telemetry sections
-  (`__KSL_HOST__/__KSL_OS__/__KSL_HW__/__KSL_FS__/__KSL_GPU__/__KSL_DETAIL__`).
+  (`__COPS_HOST__/__COPS_OS__/__COPS_HW__/__COPS_FS__/__COPS_GPU__/__COPS_DETAIL__`).
 - Per-target pdsh grouping (`cops_group_pdsh_lines`) keeps each node's error
   text for classification (authentication_failed, timeout, unreachable, ...);
   one failed node never fails the batch.
