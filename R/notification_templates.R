@@ -11,8 +11,8 @@ COPS_NOTIFICATION_TEMPLATES <- list(
       "",
       "Your COPS access request has been approved.",
       "",
-      "A separate email with your one-time enrollment code and authenticator setup instructions has been sent.",
-      "If you do not see it, check your spam or junk folder or request another code from the COPS login page after the resend cooldown expires.",
+      "Go to the COPS login page, click \"Request access\" and enter your username to complete authenticator setup.",
+      "No invitation code is needed.",
       "",
       "COPS Cluster Operations",
       sep = "\n"

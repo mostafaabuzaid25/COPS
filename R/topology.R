@@ -350,8 +350,7 @@ cops_cpu_heatmap_g <- function(cores, x, y, w, h, mode = "cpu") {
     children[[length(children) + 1L]] <- shiny::tags$g(class = "cops-topo-heat-cell",
       shiny::tags$title(tooltip),
       cops_rect(cx, cy, cell, cell, rx = 3, fill = fill, stroke = stroke, stroke_width = 1),
-      if (cell >= 16) cops_text(cx + cell / 2, cy + cell / 2 - 4, cops_or_dash(c$core_id, "?"), size = sprintf("%dpx", max(8, round(cell * 0.3))), fill = text_col, weight = "bold") else NULL,
-      if (cell >= 16 && is.finite(c$usage_pct)) cops_text(cx + cell / 2, cy + cell / 2 + 7, paste0(round(c$usage_pct), "%"), size = sprintf("%dpx", max(7, round(cell * 0.22))), fill = text_col) else NULL
+      if (cell >= 10 && is.finite(c$usage_pct)) cops_text(cx + cell / 2, cy + cell / 2 + 3, paste0(round(c$usage_pct), "%"), size = sprintf("%dpx", max(7, round(cell * 0.25))), fill = text_col, weight = "bold") else NULL
     )
   }
 
@@ -364,7 +363,8 @@ cops_cpu_block <- function(x, y, w, h, idx, temp, util_pct, model, cores, pkg = 
   util_color <- cops_cpu_util_color(util_pct)
   temp_str <- if (is.finite(temp)) paste0(round(temp), "°C") else "--"
   util_str <- if (is.finite(util_pct)) paste0(round(util_pct), "%") else "--"
-  model_str <- cops_topology_or(model, "")
+  model_str <- cops_cpu_clean_model(cops_topology_or(model, ""))
+  model_freq <- cops_cpu_model_freq(cops_topology_or(model, ""))
   header_h <- 22
   header_y <- y + header_h / 2
   heat_h <- h - header_h - 12
@@ -386,8 +386,11 @@ cops_cpu_block <- function(x, y, w, h, idx, temp, util_pct, model, cores, pkg = 
              anchor = "end"),
     cops_text(x + w / 2, header_y, paste0("CPU", idx), size = "11px",
              fill = "#c9d1d9", weight = "bold"),
-    if (nzchar(model_str)) cops_text(x + w / 2, y + h - 8, model_str,
-                                    size = "8px", fill = "#8b949e") else NULL,
+    if (nzchar(model_str)) cops_text(x + w / 2, y + h - 20, model_str,
+                                    size = "8px", fill = "#c9d1d9", weight = "bold") else NULL,
+    if (nzchar(model_str)) cops_text(x + w / 2, y + h - 8,
+             paste0("CPU", idx, if (is.na(model_freq)) "" else paste0(" · ", model_freq)),
+             size = "8px", fill = "#8b949e") else NULL,
     shiny::tags$g(transform = sprintf("translate(%s, %s)", x, y), heat)
   )
   do.call(shiny::tags$g, c(list(class = "cops-topo-zone"), children))
