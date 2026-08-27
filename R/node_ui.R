@@ -1459,7 +1459,7 @@ cops_node_header <- function(node) {
 }
 
 #' Full node drawer with tabs (rule 17, plus Console listed as Phase 6).
-cops_node_drawer <- function(node, telemetry = NULL) {
+cops_node_drawer <- function(node, telemetry = NULL, selected_tab = "Overview") {
   tabs <- list(
     tabPanel("Overview",    cops_tab_overview(node)),
     tabPanel("Topology",    cops_tab_topology(node, telemetry)),
@@ -1473,7 +1473,7 @@ cops_node_drawer <- function(node, telemetry = NULL) {
   tagList(
     cops_node_header(node),
     div(class = "cops-ds-tabs",
-      do.call(tabsetPanel, c(list(id = "node_tabs", type = "tabs"), tabs)))
+      do.call(tabsetPanel, c(list(id = "node_tabs", type = "tabs", selected = selected_tab), tabs)))
   )
 }
 

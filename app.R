@@ -1525,7 +1525,7 @@ server <- function(input, output, session) {
     node_name <- current_node()
     nd <- node_data()
     if (is.null(node_name) || is.null(nd)) return(NULL)
-    cops_node_drawer(nd, topo_telemetry())
+    cops_node_drawer(nd, topo_telemetry(), selected_tab = isolate(node_active_tab()))
   })
 
   output$cops_topology_main <- renderUI({
@@ -1710,6 +1710,12 @@ server <- function(input, output, session) {
       showModal(modalDialog(title = "Invalid node", easyClose = TRUE,
         div(class = "cops-banner cops-banner-bad", "Rejected invalid node name.")))
       return()
+    }
+    flow_target <- input$cops_network_flow_node_target
+    if (!is.null(flow_target) &&
+        identical(tolower(cops_or_dash(flow_target$hostname, "")), tolower(node_name))) {
+      network_flow_node_target(flow_target)
+      node_active_tab("Topology")
     }
     sel_data(NULL)
     sel_loading(FALSE)

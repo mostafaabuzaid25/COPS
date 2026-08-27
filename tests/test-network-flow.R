@@ -109,6 +109,13 @@ mock_layout <- list(components = list(
 ))
 expect(identical(cops_topology_nic_component(mock_layout, "ENO1")$label, "eno1"),
        "drawer routing must resolve NIC components case-insensitively")
+drawer_html <- as.character(cops_node_drawer(list(
+  node = "test01", cluster = "test", rack = "", ru = NA,
+  health = list(state = "unknown"), slurm = list(), ssh = list(), bmc = list(),
+  inventory = list(), jobs = list()
+), selected_tab = "Topology"))
+expect(grepl('<li class="active">[[:space:]]*<a[^>]+data-value="Topology"', drawer_html),
+       "network drawer must render with Topology selected initially")
 
 flow_js <- paste(readLines("www/network-topology.js", warn = FALSE), collapse = "\n")
 expect(grepl("cops_network_flow_node_target", flow_js, fixed = TRUE),
