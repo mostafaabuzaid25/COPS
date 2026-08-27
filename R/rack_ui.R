@@ -359,7 +359,7 @@ cops_render_slot <- function(slot, nodes, mode, rack_name = "") {
                        nzchar(slot$cluster) && slot$cluster != "unassigned") {
       bg <- cops_darken_colour(cc_infra)
       span(class = "cops-slot-badge",
-           style = sprintf("color:#e0e0e0;background:%s;border:1px solid %s;", bg, bg),
+           style = sprintf("color:var(--cops-rack-text);background:%s;border:1px solid %s;", bg, bg),
            cluster_disp)
     } else NULL
     type_colour <- cops_type_color(slot$kind)
@@ -411,7 +411,7 @@ cops_render_slot <- function(slot, nodes, mode, rack_name = "") {
                        nzchar(slot$cluster) && slot$cluster != "unassigned") {
     bg <- cops_darken_colour(cc)
     span(class = "cops-slot-badge",
-         style = sprintf("color:#e0e0e0;background:%s;border:1px solid %s;", bg, bg),
+         style = sprintf("color:var(--cops-rack-text);background:%s;border:1px solid %s;", bg, bg),
          cluster_disp)
   } else NULL
   node_type <- if (!is.null(node) && !is.null(node$type)) node$type else slot$node_class
@@ -437,7 +437,7 @@ cops_render_slot <- function(slot, nodes, mode, rack_name = "") {
       div(class = "cops-slot-name", style = name_style, device_name),
       div(class = "cops-slot-value",
           span(class = "cops-slot-badge cops-slot-state",
-               style = sprintf("color:#e0e0e0;background:%s;border:1px solid %s;max-width:100%%;overflow:hidden;text-overflow:ellipsis;", look$colour, look$colour),
+               style = sprintf("color:var(--cops-rack-text);background:%s;border:1px solid %s;max-width:100%%;overflow:hidden;text-overflow:ellipsis;", look$colour, look$colour),
                look$text)),
       if (nzchar(subtitle)) div(class = "cops-slot-sub", subtitle) else NULL,
       cluster_badge
