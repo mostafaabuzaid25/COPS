@@ -116,6 +116,9 @@ cops_progress_metric <- function(m, unit = "percent", max_value = 100,
   tone <- if (identical(palette, "activity")) "activity" else if (pct >= 90) {
     "bad"
   } else if (pct >= 75) "warn" else "good"
+  fill_col <- if (!identical(palette, "activity")) cops_bar_color(pct / 100) else NULL
+  fill_style <- sprintf("width: %.1f%%;", pct)
+  if (!is.null(fill_col)) fill_style <- paste0(fill_style, " background:", fill_col, ";")
   div(class = "cops-meter",
     div(class = "cops-meter-head",
       span(class = "cops-meter-value", cops_fmt_num(value, unit, digits)),
@@ -124,7 +127,7 @@ cops_progress_metric <- function(m, unit = "percent", max_value = 100,
         `aria-valuenow` = round(value, digits), `aria-valuemin` = 0,
         `aria-valuemax` = max_value,
       div(class = paste("cops-meter-fill", paste0("cops-meter-", tone)),
-          style = sprintf("width: %.1f%%", pct))))
+          style = fill_style)))
 }
 
 cops_reading_kind <- function(value, warn, bad) {
@@ -149,7 +152,7 @@ cops_fan_gauge <- function(fan, scale_max = 24000) {
 }
 
 cops_progress_pair <- function(value, total, unit = NULL, digits = 0,
-                              palette = "activity") {
+                              palette = "load") {
   value_n <- suppressWarnings(as.numeric(value)[1])
   total_n <- suppressWarnings(as.numeric(total)[1])
   if (!is.finite(value_n) || !is.finite(total_n) || total_n <= 0)
@@ -308,12 +311,12 @@ cops_tab_overview <- function(node) {
         cops_ds_kv("GPU count", cops_ds_default(gpu$count)),
         cops_ds_kv("GPU model", cops_ds_default(gpu$model)),
         cops_ds_kv("Utilization",
-          cops_ds_progress(cops_metric_value(gpu$utilization_pct), max_value = 100, unit = "percent")),
+          cops_ds_progress(cops_metric_value(gpu$utilization_pct), max_value = 100, unit = "percent", mode = "gpu")),
         cops_ds_kv("Temperature (max)",
           cops_ds_progress(suppressWarnings(as.numeric(gpu$temperature_max_c)[1]),
-                          max_value = 100, unit = "C")),
+                          max_value = 100, unit = "C", mode = "temperature")),
         cops_ds_kv("Power (total)",
-          cops_ds_progress(cops_metric_value(gpu$power_total_w), max_value = 5000, unit = "W"))
+          cops_ds_progress(cops_metric_value(gpu$power_total_w), max_value = 5000, unit = "W", mode = "power"))
       )
     )
   } else NULL
@@ -338,9 +341,9 @@ cops_tab_overview <- function(node) {
   utilization_card <- cops_ds_card(title = "Utilization", compact = TRUE,
     cops_ds_dl(
       cops_ds_kv("CPU usage",
-        cops_ds_progress(cops_metric_value(os$cpu_pct), max_value = 100, unit = "percent", kind = "good")),
+        cops_ds_progress(cops_metric_value(os$cpu_pct), max_value = 100, unit = "percent", mode = "cpu")),
       cops_ds_kv("Memory usage",
-        cops_ds_progress(cops_metric_value(os$memory_pct), max_value = 100, unit = "percent", kind = "info")),
+        cops_ds_progress(cops_metric_value(os$memory_pct), max_value = 100, unit = "percent", mode = "memory")),
       cops_ds_kv("Total RAM", cops_metric_span(os$memory_total_mb, digits = 0)),
       cops_ds_kv("Available RAM", cops_metric_span(os$memory_available_mb, digits = 0)),
       cops_ds_kv("CPU cores", cops_metric_span(os$ncpu, digits = 0)),
@@ -357,7 +360,7 @@ cops_tab_overview <- function(node) {
   power_card <- cops_ds_card(title = "Power", compact = TRUE,
     cops_ds_dl(
       cops_ds_kv("Server power",
-        cops_ds_progress(cops_metric_value(bmc$power_w), max_value = 5000, unit = "W", kind = "good")),
+        cops_ds_progress(cops_metric_value(bmc$power_w), max_value = 5000, unit = "W", mode = "power")),
       cops_ds_kv("Power state", cops_or_dash(bmc$power_state))
     )
   )
@@ -365,9 +368,9 @@ cops_tab_overview <- function(node) {
   thermal_card <- cops_ds_card(title = "Thermal", compact = TRUE,
     cops_ds_dl(
       cops_ds_kv("Inlet temperature",
-        cops_ds_progress(cops_metric_value(bmc$inlet_temp_c), max_value = 50, unit = "C", kind = "good")),
+        cops_ds_progress(cops_metric_value(bmc$inlet_temp_c), max_value = 50, unit = "C", mode = "temperature")),
       cops_ds_kv("CPU temp (max)",
-        cops_ds_progress(cops_metric_value(bmc$cpu_temp_max_c), max_value = 100, unit = "C", kind = "good"))
+        cops_ds_progress(cops_metric_value(bmc$cpu_temp_max_c), max_value = 100, unit = "C", mode = "temperature"))
     )
   )
 
@@ -538,8 +541,15 @@ cops_gpu_bar <- function(label, value, max_value = 100, unit = "percent",
   tone <- if (identical(palette, "activity")) "activity" else if (pct >= 90) {
     "bad"
   } else if (pct >= 75) "warn" else "good"
+  fill_col <- if (identical(palette, "load")) {
+    cops_bar_color(pct / 100)
+  } else if (identical(palette, "activity")) {
+    "var(--cops-ds-accent)"
+  } else NULL
   val_text <- cops_fmt_num(value, unit, digits)
   max_text <- cops_fmt_num(max_value, unit, 0)
+  fill_style <- sprintf("width: %.1f%%;", pct)
+  if (!is.null(fill_col)) fill_style <- paste0(fill_style, " background:", fill_col, ";")
   div(class = "cops-gpu-metric",
     div(class = "cops-gpu-metric-head",
       span(class = "cops-gpu-metric-label", label),
@@ -548,7 +558,7 @@ cops_gpu_bar <- function(label, value, max_value = 100, unit = "percent",
         `aria-valuenow` = round(value, digits), `aria-valuemin` = 0,
         `aria-valuemax` = max_value,
       div(class = paste("cops-gpu-bar-fill", paste0("cops-meter-", tone)),
-          style = sprintf("width: %.1f%%", pct)),
+          style = fill_style),
       span(class = "cops-gpu-bar-text", val_text),
       span(class = "cops-gpu-bar-max", max_text)))
 }
@@ -566,13 +576,20 @@ cops_gpu_bar_inline <- function(value, max_value = 100, unit = "percent",
   tone <- if (identical(palette, "activity")) "activity" else if (pct >= 90) {
     "bad"
   } else if (pct >= 75) "warn" else "good"
+  fill_col <- if (identical(palette, "load")) {
+    cops_bar_color(pct / 100)
+  } else if (identical(palette, "activity")) {
+    "var(--cops-ds-accent)"
+  } else NULL
   val_text <- cops_fmt_num(value, unit, digits)
   max_text <- cops_fmt_num(max_value, unit, 0)
+  fill_style <- sprintf("width: %.1f%%;", pct)
+  if (!is.null(fill_col)) fill_style <- paste0(fill_style, " background:", fill_col, ";")
   div(class = "cops-gpu-bar-track", role = "progressbar",
       `aria-valuenow` = round(value, digits), `aria-valuemin` = 0,
       `aria-valuemax` = max_value,
     div(class = paste("cops-gpu-bar-fill", paste0("cops-meter-", tone)),
-        style = sprintf("width: %.1f%%", pct)),
+        style = fill_style),
     span(class = "cops-gpu-bar-text", val_text),
     span(class = "cops-gpu-bar-max", max_text))
 }
@@ -718,7 +735,7 @@ cops_cpu_diagram <- function(node) {
         # Utilization bar at bottom of die
         div(class = "cops-cpu-die-bar",
           div(class = paste("cops-cpu-die-bar-fill", paste0("cops-meter-", core_tone)),
-              style = sprintf("width: %.1f%%", util_pct)),
+              style = sprintf("width: %.1f%%; background:%s;", util_pct, cops_bar_color(util_pct / 100))),
           span(class = "cops-cpu-die-bar-text",
                if (is.finite(cpu_pct)) sprintf("%.1f%%", cpu_pct) else "--"))
       )
@@ -831,7 +848,7 @@ cops_tab_gpu <- function(node) {
       cops_gpu_diagram(d, util, mem_util, temp, fan, power, power_limit,
                       mem_used, mem_total, pstate),
       div(class = "cops-gpu-card-body",
-        cops_gpu_bar("Utilization", util, 100, "percent", 0, "activity",
+        cops_gpu_bar("Utilization", util, 100, "percent", 0, "load",
                     badge = if (is.finite(util)) sprintf("%s%%", round(util)) else NULL,
                     badge_kind = if (is.finite(util)) {
                       if (util >= 90) "warn" else if (util > 0) "good" else "muted"
@@ -842,7 +859,7 @@ cops_tab_gpu <- function(node) {
                     badge = temp_badge$text, badge_kind = temp_badge$kind),
         cops_gpu_bar("Power", power,
                     if (is.finite(power_limit) && power_limit > 0) power_limit else 500,
-                    "W", 0, "activity",
+                    "W", 0, "load",
                     badge = power_badge$text, badge_kind = power_badge$kind),
         cops_gpu_bar("Fan Speed", fan, 100, "percent", 0, "activity",
                     badge = if (is.finite(fan)) sprintf("%s%%", round(fan)) else NULL,
@@ -899,7 +916,7 @@ cops_tab_gpu <- function(node) {
                     cops_reading_kind(agg_temp_max, 70, 85) else "muted"),
       cops_gpu_bar("Total Power", agg_power,
                   if (is.finite(agg_power) && agg_power > 0) max(agg_power * 1.2, 5000) else 5000,
-                  "W", 0, "activity",
+                  "W", 0, "load",
                   badge = if (is.finite(agg_power)) sprintf("%sW", round(agg_power)) else NULL,
                   badge_kind = "neutral")
     )

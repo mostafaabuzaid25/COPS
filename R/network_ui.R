@@ -307,7 +307,7 @@ cops_network_infographic_legacy_ui <- function(model) {
                  tags$feComposite(`in` = "SourceGraphic", in2 = "blur", operator = "over")
                )
              ),
-             tags$rect(x = 0, y = 0, width = svg_w, height = svg_h, fill = "#0d1117", rx = 6),
+             tags$rect(x = 0, y = 0, width = svg_w, height = svg_h, fill = "var(--cops-net-bg)", rx = 6),
              root_card,
              do.call(tags$g, c(list(class = "cops-net-connectors"), connectors)),
              do.call(tags$g, c(list(class = "cops-net-cards"), cards))

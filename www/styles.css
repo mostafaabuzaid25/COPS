@@ -521,10 +521,12 @@ body {
 .cops-meter { width: min(360px, 100%); min-width: 150px; }
 .cops-meter-head {
   display: flex; justify-content: space-between; align-items: baseline;
+  gap: 6px;
   margin-bottom: 4px; font-family: var(--cops-mono);
+  min-width: 0;
 }
-.cops-meter-value { color: var(--cops-text); font-weight: 700; }
-.cops-meter-scale { color: var(--cops-text-mute); font-size: 9px; text-transform: uppercase; }
+.cops-meter-value { color: var(--cops-text); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.cops-meter-scale { color: var(--cops-text-mute); font-size: 9px; text-transform: uppercase; white-space: nowrap; flex: 0 0 auto; }
 .cops-meter-track {
   height: 8px; overflow: hidden; border-radius: 5px;
   background: var(--cops-bg-2); border: 1px solid var(--cops-border-2);
@@ -630,8 +632,8 @@ body {
   left: 7px;
   transform: translateY(-50%);
   font: 700 10px var(--cops-mono);
-  color: #fff;
-  text-shadow: 0 1px 2px rgba(0,0,0,0.95), 0 0 4px rgba(0,0,0,0.6);
+  color: var(--cops-contrast);
+  text-shadow: 0 1px 1px rgba(0,0,0,0.25);
   white-space: nowrap;
   pointer-events: none;
   z-index: 2;
@@ -657,7 +659,7 @@ body {
 }
 /* Empty/no-data bar */
 .cops-gpu-bar-empty {
-  background: #1a2030;
+  background: var(--cops-bg-3);
   border-style: dashed;
 }
 .cops-gpu-bar-text-muted {

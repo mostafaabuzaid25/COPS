@@ -24,7 +24,7 @@ cops_brand_color <- function(manufacturer, model = "") {
   if (grepl("supermicro", man) || grepl("supermicro|ssg-", mod)) return("#00A651")
   if (grepl("nvidia", man) || grepl("dgx", mod))     return("#76B900")
   if (grepl("asustek|asus", man) || grepl("esc4000", mod)) return("#00539B")
-  "#6c757d"
+  "var(--cops-topo-muted)"
 }
 
 cops_u_height <- function(model) {
@@ -96,23 +96,23 @@ cops_fan_groups <- function(fans) {
 # ---------------------------------------------------------------------------
 
 cops_temp_color <- function(c) {
-  if (!is.finite(c)) return("#6c757d")
-  if (c >= 85) "#f85149" else if (c >= 70) "#f0883e" else "#3fb950"
+  if (!is.finite(c)) return("var(--cops-topo-muted)")
+  if (c >= 85) "var(--cops-bad)" else if (c >= 70) "var(--cops-warn)" else "var(--cops-good)"
 }
 
 cops_fan_color <- function(rpm) {
-  if (!is.finite(rpm)) return("#6c757d")
-  if (rpm >= 14000) "#f85149" else if (rpm >= 10000) "#f0883e" else "#58a6ff"
+  if (!is.finite(rpm)) return("var(--cops-topo-muted)")
+  if (rpm >= 14000) "var(--cops-bad)" else if (rpm >= 10000) "var(--cops-warn)" else "var(--cops-info)"
 }
 
 cops_mem_color <- function(gb) {
-  if (!is.finite(gb)) return("#6c757d")
-  if (gb >= 900) "#f0883e" else "#a371f7"
+  if (!is.finite(gb)) return("var(--cops-topo-muted)")
+  if (gb >= 900) "var(--cops-warn)" else "var(--cops-info)"
 }
 
 cops_cpu_util_color <- function(pct) {
-  if (!is.finite(pct)) return("#6c757d")
-  if (pct >= 90) "#f85149" else if (pct >= 50) "#f0883e" else "#3fb950"
+  if (!is.finite(pct)) return("var(--cops-topo-muted)")
+  if (pct >= 90) "var(--cops-bad)" else if (pct >= 50) "var(--cops-warn)" else "var(--cops-good)"
 }
 
 # ---------------------------------------------------------------------------
@@ -196,13 +196,41 @@ cops_get_temp_values <- function(bmc) {
 # SVG primitives
 # ---------------------------------------------------------------------------
 
+cops_svg_truncate <- function(label, max_chars = 24) {
+  if (is.null(label) || !nzchar(label)) return("")
+  label <- as.character(label)[1]
+  if (nchar(label) <= max_chars) return(label)
+  paste0(substr(label, 1, max_chars - 1), "\u2026")
+}
+
 cops_text <- function(x, y, label, size = "10px", fill = "var(--cops-text)",
-                     anchor = "middle", weight = "normal", class = NULL) {
+                     anchor = "middle", weight = "normal", class = NULL,
+                     max_width = NULL) {
+  label <- as.character(label)[1]
+  text_length <- NULL
+  if (nzchar(label) && !is.null(max_width)) {
+    # Estimate avg char width in px from font-size string.
+    px <- suppressWarnings(as.numeric(gsub("[^0-9.\\-]", "", size)))
+    if (!is.na(px) && px > 0) {
+      max_chars <- max(2, floor(as.numeric(max_width) / (px * 0.55)))
+      label <- cops_svg_truncate(label, max_chars)
+      # If a short (possibly truncated) label still looks too wide, scale it to fit.
+      est_width <- nchar(label) * px * 0.55
+      if (est_width > as.numeric(max_width) && nchar(label) <= 8) {
+        text_length <- as.numeric(max_width)
+      }
+    }
+  }
+  if (!nzchar(label)) return(NULL)
   args <- list(x = x, y = y, fill = fill, "font-size" = size,
                "font-weight" = weight, "text-anchor" = anchor,
                "dominant-baseline" = "middle", "font-family" = "sans-serif",
                label)
   if (!is.null(class)) args <- c(list(class = class), args)
+  if (!is.null(text_length)) {
+    args <- c(args, list("textLength" = sprintf("%.1fpx", text_length),
+                         "lengthAdjust" = "spacingAndGlyphs"))
+  }
   do.call(shiny::tags$text, args)
 }
 
@@ -249,9 +277,9 @@ cops_gauge <- function(cx, cy, r, value, max, label, color, unit = "") {
                                    "stroke-linecap" = "round") else NULL,
     shiny::tags$circle(cx = cx, cy = cy, r = 4, fill = color),
     cops_text(cx, cy + r * 0.25, v_str, size = "17px", fill = color,
-             weight = "bold", class = "cops-topo-value"),
+             weight = "bold", class = "cops-topo-value", max_width = 2 * r - 10),
     cops_text(cx, cy - r - 16, label, size = "10px", fill = "var(--cops-text-mute)",
-             class = "cops-topo-gauge-label")
+             class = "cops-topo-gauge-label", max_width = 2 * r - 10)
   )
 }
 
@@ -286,7 +314,7 @@ cops_cpu_core_grid <- function(x, y, w, h, cores, util_pct, temp_c) {
   sx <- x + (w - grid_w) / 2
   sy <- y
 
-  fill <- cops_cpu_util_color(util_pct)
+  fill <- cops_bar_color(util_pct / 100)
   stroke <- cops_temp_color(temp_c)
   children <- list()
 
@@ -327,11 +355,11 @@ cops_cpu_heatmap_g <- function(cores, x, y, w, h, mode = "cpu") {
     cy <- oy + row * (cell + pad)
     fill <- if (isTRUE(c$online)) {
       if (is.finite(c$usage_pct)) {
-        tryCatch(cops_metric_color(mode, c$usage_pct / 100), error = function(e) "#3fb950")
-      } else "#30363d"
-    } else "#161b22"
-    stroke <- if (isTRUE(c$online)) "#8b949e" else "#f85149"
-    text_col <- if (isTRUE(c$online) && is.finite(c$usage_pct) && c$usage_pct > 60) "#0d1117" else "#c9d1d9"
+        tryCatch(cops_bar_color(c$usage_pct / 100), error = function(e) "var(--cops-good)")
+      } else "var(--cops-net-border)"
+    } else "var(--cops-net-surface)"
+    stroke <- if (isTRUE(c$online)) "var(--cops-net-text-dim)" else "var(--cops-bad)"
+    text_col <- if (isTRUE(c$online) && is.finite(c$usage_pct) && c$usage_pct > 60) "var(--cops-text-invert)" else "var(--cops-contrast)"
 
     logical_ids <- if (length(c$logical_ids) > 0) paste(c$logical_ids, collapse = ", ") else "none"
     tooltip <- sprintf("Physical Core %s\nLogical CPUs: %s\nUsage: %s\nFreq: %s\nOnline: %s",
@@ -344,7 +372,7 @@ cops_cpu_heatmap_g <- function(cores, x, y, w, h, mode = "cpu") {
     children[[length(children) + 1L]] <- shiny::tags$g(class = "cops-topo-heat-cell",
       shiny::tags$title(tooltip),
       cops_rect(cx, cy, cell, cell, rx = 3, fill = fill, stroke = stroke, stroke_width = 1),
-      if (cell >= 10 && is.finite(c$usage_pct)) cops_text(cx + cell / 2, cy + cell / 2 + 3, paste0(round(c$usage_pct), "%"), size = sprintf("%dpx", max(7, round(cell * 0.25))), fill = text_col, weight = "bold") else NULL
+      if (cell >= 14 && is.finite(c$usage_pct)) cops_text(cx + cell / 2, cy + cell / 2 + 3, paste0(round(c$usage_pct), "%"), size = sprintf("%dpx", max(7, round(cell * 0.25))), fill = text_col, weight = "bold", max_width = cell - 2) else NULL
     )
   }
 
@@ -354,7 +382,7 @@ cops_cpu_heatmap_g <- function(cores, x, y, w, h, mode = "cpu") {
 
 cops_cpu_block <- function(x, y, w, h, idx, temp, util_pct, model, cores, pkg = NULL) {
   color <- cops_temp_color(temp)
-  util_color <- cops_cpu_util_color(util_pct)
+  util_color <- cops_bar_color(util_pct / 100)
   temp_str <- if (is.finite(temp)) paste0(round(temp), "°C") else "--"
   util_str <- if (is.finite(util_pct)) paste0(round(util_pct), "%") else "--"
   model_str <- cops_cpu_clean_model(cops_topology_or(model, ""))
@@ -370,21 +398,23 @@ cops_cpu_block <- function(x, y, w, h, idx, temp, util_pct, model, cores, pkg = 
   }
 
   children <- list(
-    cops_rect(x, y, w, h, rx = 6, fill = "#21262d", stroke = color,
+    cops_rect(x, y, w, h, rx = 6, fill = "var(--cops-topo-surface)", stroke = color,
              stroke_width = 2, class = "cops-topology-chassis"),
-    cops_rect(x + 2, y + 2, w - 4, header_h - 4, rx = 3, fill = "#0d1117",
+    cops_rect(x + 2, y + 2, w - 4, header_h - 4, rx = 3, fill = "var(--cops-topo-inset)",
              stroke = "none"),
     cops_text(x + 8, header_y, util_str, size = "9px", fill = util_color,
-             anchor = "start", weight = "bold"),
+             anchor = "start", weight = "bold", max_width = w / 3 - 4),
     cops_text(x + w - 8, header_y, temp_str, size = "9px", fill = color,
-             anchor = "end"),
+             anchor = "end", max_width = w / 3 - 4),
     cops_text(x + w / 2, header_y, paste0("CPU", idx), size = "11px",
-             fill = "#c9d1d9", weight = "bold"),
+             fill = "var(--cops-contrast)", weight = "bold"),
     if (nzchar(model_str)) cops_text(x + w / 2, y + h - 20, model_str,
-                                    size = "8px", fill = "#c9d1d9", weight = "bold") else NULL,
+                                    size = "8px", fill = "var(--cops-topo-text)",
+                                    weight = "bold", max_width = w - 8) else NULL,
     if (nzchar(model_str)) cops_text(x + w / 2, y + h - 8,
              paste0("CPU", idx, if (is.na(model_freq)) "" else paste0(" · ", model_freq)),
-             size = "8px", fill = "#8b949e") else NULL,
+             size = "8px", fill = "var(--cops-topo-text-dim)",
+             max_width = w - 8) else NULL,
     shiny::tags$g(transform = sprintf("translate(%s, %s)", x, y), heat)
   )
   do.call(shiny::tags$g, c(list(class = "cops-topo-zone"), children))
@@ -409,10 +439,10 @@ cops_dimm_bank <- function(x, y, w, h, count, temp = NA_real_) {
   slot_h <- (h - 2 * pad - 20) / rows - 2
 
   children <- list(
-    cops_rect(x, y, w, h, rx = 6, fill = "#21262d", stroke = "#30363d",
+    cops_rect(x, y, w, h, rx = 6, fill = "var(--cops-topo-surface)", stroke = "var(--cops-topo-border)",
              stroke_width = 1, class = "cops-topology-chassis"),
     cops_text(x + w / 2, y + h - 8, paste0("DIMMs (", count, ")"),
-             size = "9px", fill = "#8b949e")
+             size = "9px", fill = "var(--cops-topo-text-dim)")
   )
   if (is.finite(temp)) {
     children[[length(children) + 1L]] <- cops_text(
@@ -428,7 +458,7 @@ cops_dimm_bank <- function(x, y, w, h, count, temp = NA_real_) {
     children[[length(children) + 1L]] <- shiny::tags$rect(
       x = sx + c * (slot_w + 2), y = sy + r * (slot_h + 2),
       width = slot_w, height = slot_h, rx = 1,
-      fill = "#6c757d", stroke = "#30363d", "stroke-width" = 1)
+      fill = "var(--cops-topo-muted)", stroke = "var(--cops-topo-border)", "stroke-width" = 1)
   }
   do.call(shiny::tags$g, c(list(class = "cops-topo-zone"), children))
 }
@@ -441,14 +471,15 @@ cops_gpu_block <- function(x, y, w, h, idx, temp, fans = 3) {
   header_y <- y + header_h / 2
   ix <- x + w / 2
   children <- list(
-    cops_rect(x, y, w, h, rx = 6, fill = "#21262d", stroke = color,
+    cops_rect(x, y, w, h, rx = 6, fill = "var(--cops-topo-surface)", stroke = color,
              stroke_width = 1.5, class = "cops-topology-chassis"),
-    cops_rect(x + 2, y + 2, w - 4, header_h - 4, rx = 3, fill = "#0d1117",
+    cops_rect(x + 2, y + 2, w - 4, header_h - 4, rx = 3, fill = "var(--cops-topo-inset)",
              stroke = "none"),
     cops_text(x + 8, header_y, paste0("GPU", idx), size = "10px",
-             fill = "#c9d1d9", weight = "bold", anchor = "start"),
+             fill = "var(--cops-contrast)", weight = "bold", anchor = "start",
+             max_width = w / 2 - 8),
     cops_text(x + w - 8, header_y, val_str, size = "9px", fill = color,
-             anchor = "end")
+             anchor = "end", max_width = w / 2 - 8)
   )
   fan_y <- y + header_h + 12
   fan_space <- (w - 20) / max(fans, 1)
@@ -457,14 +488,14 @@ cops_gpu_block <- function(x, y, w, h, idx, temp, fans = 3) {
     cx <- x + 10 + (i - 1) * fan_space + fan_space / 2
     cy <- fan_y
     children[[length(children) + 1L]] <- shiny::tags$circle(
-      cx = cx, cy = cy, r = fr, fill = "#30363d", stroke = "#8b949e",
+      cx = cx, cy = cy, r = fr, fill = "var(--cops-topo-border)", stroke = "var(--cops-topo-text-dim)",
       "stroke-width" = 1)
     children[[length(children) + 1L]] <- shiny::tags$line(
       x1 = cx - fr, y1 = cy, x2 = cx + fr, y2 = cy,
-      stroke = "#0d1117", "stroke-width" = 1)
+      stroke = "var(--cops-topo-inset)", "stroke-width" = 1)
     children[[length(children) + 1L]] <- shiny::tags$line(
       x1 = cx, y1 = cy - fr, x2 = cx, y2 = cy + fr,
-      stroke = "#0d1117", "stroke-width" = 1)
+      stroke = "var(--cops-topo-inset)", "stroke-width" = 1)
   }
   do.call(shiny::tags$g, c(list(class = "cops-topo-zone"), children))
 }
@@ -473,26 +504,27 @@ cops_fan_item <- function(x, y, w, h, idx, rpm) {
   color <- cops_fan_color(rpm)
   val <- if (is.finite(rpm)) round(rpm) else NA
   val_str <- if (is.finite(val)) paste0("FAN", idx, " ", val, " RPM") else paste0("FAN", idx, " N/A")
+  val_str <- cops_svg_truncate(val_str, max(8, floor(w / 6)))
   header_h <- 14
   r <- min((h - header_h - 16) / 2, w / 2 - 8, 14)
   pct <- if (is.finite(rpm)) min(rpm / 16000, 1) else 0
   bar_w <- (w - 16) * pct
   ix <- x + w / 2
   children <- list(
-    cops_rect(x, y, w, h, rx = 4, fill = "#21262d", stroke = "#30363d",
+    cops_rect(x, y, w, h, rx = 4, fill = "var(--cops-topo-surface)", stroke = "var(--cops-topo-border)",
              stroke_width = 1, class = "cops-topology-chassis"),
     cops_text(ix, y + header_h / 2, val_str, size = "7px", fill = color,
-             class = "cops-topo-label"),
+             class = "cops-topo-label", max_width = w - 6),
     if (r > 0) shiny::tags$circle(cx = ix, cy = y + header_h + 6 + r, r = r, fill = color,
-                                  stroke = "#8b949e", "stroke-width" = 1) else NULL,
+                                  stroke = "var(--cops-topo-text-dim)", "stroke-width" = 1) else NULL,
     if (r > 0) shiny::tags$line(
       x1 = ix - r + 2, y1 = y + header_h + 6 + r, x2 = ix + r - 2, y2 = y + header_h + 6 + r,
-      stroke = "#0d1117", "stroke-width" = 2) else NULL,
+      stroke = "var(--cops-topo-inset)", "stroke-width" = 2) else NULL,
     if (r > 0) shiny::tags$line(
       x1 = ix, y1 = y + header_h + 6 + 2, x2 = ix, y2 = y + header_h + 6 + 2 * r - 2,
-      stroke = "#0d1117", "stroke-width" = 2) else NULL,
+      stroke = "var(--cops-topo-inset)", "stroke-width" = 2) else NULL,
     shiny::tags$rect(x = x + 8, y = y + h - 8, width = w - 16, height = 4,
-                     rx = 2, fill = "#30363d"),
+                     rx = 2, fill = "var(--cops-topo-border)"),
     if (bar_w > 0.5) shiny::tags$rect(x = x + 8, y = y + h - 8, width = bar_w,
                                       height = 4, rx = 2, fill = color) else NULL
   )
@@ -501,7 +533,7 @@ cops_fan_item <- function(x, y, w, h, idx, rpm) {
 
 cops_psu_block <- function(x, y, w, h, idx, power_w, voltage_v) {
   active <- is.finite(power_w) && power_w > 0.1
-  color <- if (active) "#3fb950" else "#6c757d"
+  color <- if (active) "var(--cops-good)" else "var(--cops-topo-muted)"
   p <- if (is.finite(power_w)) round(power_w) else NA
   p_str <- if (is.finite(p)) paste0(p, "W") else "--"
   v <- if (is.finite(voltage_v)) round(voltage_v, 1) else NA
@@ -518,19 +550,20 @@ cops_psu_block <- function(x, y, w, h, idx, power_w, voltage_v) {
                  " L", ix - 3, ",", bolt_y + 4,
                  " L", ix + 2, ",", bolt_y + 4, " Z")
   children <- list(
-    cops_rect(x, y, w, h, rx = 6, fill = "#21262d", stroke = color,
+    cops_rect(x, y, w, h, rx = 6, fill = "var(--cops-topo-surface)", stroke = color,
              stroke_width = 1.5, class = "cops-topology-chassis"),
-    cops_rect(x + 2, y + 2, w - 4, header_h - 4, rx = 3, fill = "#0d1117",
+    cops_rect(x + 2, y + 2, w - 4, header_h - 4, rx = 3, fill = "var(--cops-topo-inset)",
              stroke = "none"),
     cops_text(ix, y + header_h / 2, paste0("PSU", idx), size = "10px",
-             fill = "#c9d1d9", weight = "bold", class = "cops-topo-label"),
+             fill = "var(--cops-topo-text)", weight = "bold", class = "cops-topo-label",
+             max_width = w - 8),
     shiny::tags$path(d = bolt, fill = color),
-    cops_text(ix, y + h - 26, p_str, size = "11px", fill = "#c9d1d9",
-             weight = "bold", class = "cops-topo-value"),
+    cops_text(ix, y + h - 26, p_str, size = "11px", fill = "var(--cops-topo-text)",
+             weight = "bold", class = "cops-topo-value", max_width = w - 8),
     cops_text(ix, y + h - 12, paste0("Input: ", v_str), size = "8px",
-             fill = "#8b949e", class = "cops-topo-label"),
+             fill = "var(--cops-topo-text-dim)", class = "cops-topo-label", max_width = w - 8),
     shiny::tags$rect(x = x + 10, y = y + h - 6, width = w - 20, height = 5,
-                     rx = 2, fill = "#30363d"),
+                     rx = 2, fill = "var(--cops-topo-border)"),
     if (bar_w > 0.5) shiny::tags$rect(x = x + 10, y = y + h - 6, width = bar_w,
                                       height = 5, rx = 2, fill = color) else NULL
   )
@@ -548,12 +581,13 @@ cops_drive_bay <- function(x, y, w, h, count) {
   if (dh < 8) dh <- 8
 
   children <- list(
-    cops_rect(x, y, w, h, rx = 6, fill = "#21262d", stroke = "#30363d",
+    cops_rect(x, y, w, h, rx = 6, fill = "var(--cops-topo-surface)", stroke = "var(--cops-topo-border)",
              stroke_width = 1, class = "cops-topology-chassis"),
-    cops_rect(x + 2, y + 2, w - 4, header_h - 4, rx = 3, fill = "#0d1117",
+    cops_rect(x + 2, y + 2, w - 4, header_h - 4, rx = 3, fill = "var(--cops-topo-inset)",
              stroke = "none"),
     cops_text(x + w / 2, y + header_h / 2, paste0("DRIVES (", count, ")"),
-             size = "9px", fill = "#8b949e")
+             size = "9px", fill = "var(--cops-topo-text-dim)",
+             max_width = w - 8)
   )
   sx <- x + pad + (w - 2 * pad - cols * (dw + 4) + 4) / 2
   sy <- y + header_h + 3
@@ -563,10 +597,11 @@ cops_drive_bay <- function(x, y, w, h, count) {
     cx <- sx + c * (dw + 4)
     cy <- sy + r * (dh + 4)
     children <- c(children, list(
-      cops_rect(cx, cy, dw, dh, rx = 2, fill = "#30363d", stroke = "#8b949e",
+      cops_rect(cx, cy, dw, dh, rx = 2, fill = "var(--cops-topo-border)", stroke = "var(--cops-topo-text-dim)",
                stroke_width = 1),
       cops_text(cx + dw / 2, cy + dh / 2, as.character(i), size = "8px",
-               fill = "#c9d1d9")
+               fill = "var(--cops-topo-text)",
+               max_width = dw - 4)
     ))
   }
   do.call(shiny::tags$g, c(list(class = "cops-topo-zone"), children))
@@ -576,16 +611,16 @@ cops_airflow <- function(x, y, w) {
   x2 <- x + w
   children <- list(
     shiny::tags$line(x1 = x, y1 = y, x2 = x2, y2 = y,
-                     stroke = "#58a6ff", "stroke-width" = 2,
+                     stroke = "var(--cops-info)", "stroke-width" = 2,
                      "stroke-linecap" = "round"),
     shiny::tags$path(d = sprintf("M %s %s L %s %s L %s %s Z", x2, y - 5, x2 + 8, y, x2, y + 5),
-                     fill = "#58a6ff", stroke = "none"),
-    cops_text(x + w / 2, y - 10, "Airflow", size = "9px", fill = "#58a6ff",
-             weight = "bold"),
-    cops_text(x + 6, y + 12, "FRONT / INTAKE", size = "7px", fill = "#8b949e",
-             anchor = "start"),
-    cops_text(x2 - 6, y + 12, "REAR / EXHAUST", size = "7px", fill = "#8b949e",
-             anchor = "end")
+                     fill = "var(--cops-info)", stroke = "none"),
+    cops_text(x + w / 2, y - 10, "Airflow", size = "9px", fill = "var(--cops-info)",
+             weight = "bold", max_width = w - 8),
+    cops_text(x + 6, y + 12, "FRONT / INTAKE", size = "7px", fill = "var(--cops-topo-text-dim)",
+             anchor = "start", max_width = w / 2 - 10),
+    cops_text(x2 - 6, y + 12, "REAR / EXHAUST", size = "7px", fill = "var(--cops-topo-text-dim)",
+             anchor = "end", max_width = w / 2 - 10)
   )
   do.call(shiny::tags$g, c(list(class = "cops-topo-airflow"), children))
 }
@@ -685,13 +720,14 @@ cops_dimm_socket <- function(x, y, w, h, dimms, label = "") {
   if (slot_h < 8) slot_h <- 8
 
   children <- list(
-    cops_rect(x, y, w, h, rx = 6, fill = "#21262d", stroke = "#30363d",
+    cops_rect(x, y, w, h, rx = 6, fill = "var(--cops-topo-surface)", stroke = "var(--cops-topo-border)",
              stroke_width = 1, class = "cops-topology-chassis"),
-    cops_rect(x + 2, y + 2, w - 4, header_h - 4, rx = 3, fill = "#0d1117",
+    cops_rect(x + 2, y + 2, w - 4, header_h - 4, rx = 3, fill = "var(--cops-topo-inset)",
              stroke = "none"),
     cops_text(x + w / 2, y + header_h / 2,
              if (nzchar(label)) label else paste0("DIMMs (", count, ")"),
-             size = "9px", fill = "#8b949e")
+             size = "9px", fill = "var(--cops-topo-text-dim)",
+             max_width = w - 8)
   )
 
   sx <- x + pad + (w - 2 * pad - cols * (slot_w + 2) + 2) / 2
@@ -700,18 +736,19 @@ cops_dimm_socket <- function(x, y, w, h, dimms, label = "") {
     r <- (i - 1L) %/% cols
     c <- (i - 1L) %% cols
     d <- dimms[[i]]
-    fill <- if (isTRUE(d$populated)) "#a371f7" else if (is.na(d$populated)) "#6c757d" else "#30363d"
+    fill <- if (isTRUE(d$populated)) "var(--cops-info)" else if (is.na(d$populated)) "var(--cops-topo-muted)" else "var(--cops-topo-border)"
     children[[length(children) + 1L]] <- shiny::tags$rect(
       x = sx + c * (slot_w + 2), y = sy + r * (slot_h + 2),
       width = slot_w, height = slot_h, rx = 1,
-      fill = fill, stroke = "#30363d", "stroke-width" = 1)
+      fill = fill, stroke = "var(--cops-topo-border)", "stroke-width" = 1)
     if (isTRUE(d$populated) && slot_h >= 10 && is.finite(cops_or_num(d$size, 0))) {
       children[[length(children) + 1L]] <- cops_text(
         sx + c * (slot_w + 2) + slot_w / 2,
         sy + r * (slot_h + 2) + slot_h / 2,
         as.character(round(cops_or_num(d$size, 0) / 1024, 1)),
         size = sprintf("%dpx", max(6L, round(slot_h * 0.4))),
-        fill = "#0d1117", weight = "bold")
+        fill = "var(--cops-topo-inset)", weight = "bold",
+        max_width = slot_w - 2)
     }
   }
   do.call(shiny::tags$g, c(list(class = "cops-topo-zone"), children))
@@ -731,49 +768,53 @@ cops_nic_card <- function(x, y, w, h, idx, nic) {
   } else toupper(state)
   header_h <- 18
   header_y <- y + header_h / 2
-  stroke_col <- if (is_up) "#3fb950" else "#30363d"
+  stroke_col <- if (is_up) "var(--cops-good)" else "var(--cops-topo-border)"
   stroke_w <- if (is_up) 2 else 1
   cls <- if (is_up) "cops-topo-zone cops-topo-nic-uplink" else "cops-topo-zone"
 
   children <- list(
-    cops_rect(x, y, w, h, rx = 4, fill = "#21262d", stroke = stroke_col,
+    cops_rect(x, y, w, h, rx = 4, fill = "var(--cops-topo-surface)", stroke = stroke_col,
              stroke_width = stroke_w, class = "cops-topology-chassis"),
-    cops_rect(x + 2, y + 2, w - 4, header_h - 4, rx = 3, fill = "#0d1117",
+    cops_rect(x + 2, y + 2, w - 4, header_h - 4, rx = 3, fill = "var(--cops-topo-inset)",
              stroke = "none"),
     cops_text(x + 6, header_y, paste0("NIC", idx), size = "9px",
-             fill = "#58a6ff", weight = "bold", anchor = "start"),
+             fill = "var(--cops-info)", weight = "bold", anchor = "start"),
     if (is_up) cops_text(x + w - 6, header_y, "●", size = "10px",
-                        fill = "#3fb950", anchor = "end") else NULL,
+                        fill = "var(--cops-good)", anchor = "end") else NULL,
     cops_text(x + w - 6 - (if (is_up) 10 else 0), header_y,
              if (is_up) "UPLINK" else speed_str, size = "8px",
-             fill = if (is_up) "#3fb950" else "#6c757d", anchor = "end"),
+             fill = if (is_up) "var(--cops-good)" else "var(--cops-topo-muted)", anchor = "end"),
     cops_text(x + w / 2, y + header_h + 8,
              if (nzchar(name)) name else "unknown", size = "8px",
-             fill = "#8b949e"),
+             fill = "var(--cops-topo-text-dim)", max_width = w - 8),
     cops_text(x + w / 2, y + header_h + 18,
              if (nzchar(ip)) ip else "no IP", size = "7px",
-             fill = "#c9d1d9"),
+             fill = "var(--cops-topo-text)", max_width = w - 8),
     if (nzchar(subnet) && !identical(subnet, ip)) cops_text(
       x + w / 2, y + header_h + 28, subnet, size = "7px",
-      fill = "#8b949e") else NULL,
+      fill = "var(--cops-topo-text-dim)", max_width = w - 8) else NULL,
     if (nzchar(gateway)) cops_text(
       x + w / 2, y + header_h + (if (nzchar(subnet) && !identical(subnet, ip)) 38 else 28),
-      paste0("GW ", gateway), size = "7px", fill = "#58a6ff") else NULL
+      paste0("GW ", gateway), size = "7px", fill = "var(--cops-info)",
+      max_width = w - 8) else NULL
   )
   do.call(shiny::tags$g, c(list(class = cls), children))
 }
 
 cops_pcie_card <- function(x, y, w, h, idx, p) {
   children <- list(
-    cops_rect(x, y, w, h, rx = 4, fill = "#21262d", stroke = "#30363d",
+    cops_rect(x, y, w, h, rx = 4, fill = "var(--cops-topo-surface)", stroke = "var(--cops-topo-border)",
              stroke_width = 1, class = "cops-topo-zone"),
     cops_text(x + w / 2, y + h / 2 - 6,
              cops_vendor_short(cops_or_empty(p$vendor)),
-             size = "9px", fill = "#c9d1d9", weight = "bold"),
+             size = "9px", fill = "var(--cops-topo-text)", weight = "bold",
+             max_width = w - 8),
     cops_text(x + w / 2, y + h / 2 + 8, cops_or_empty(p$class),
-             size = "8px", fill = "#8b949e"),
+             size = "8px", fill = "var(--cops-topo-text-dim)",
+             max_width = w - 8),
     cops_text(x + w / 2, y + h / 2 + 18, cops_or_empty(p$pci_address),
-             size = "7px", fill = "#6c757d")
+             size = "7px", fill = "var(--cops-topo-muted)",
+             max_width = w - 8)
   )
   do.call(shiny::tags$g, c(list(class = "cops-topo-zone"), children))
 }
@@ -812,7 +853,7 @@ cops_nic_tooltip <- function(n) {
 
 cops_build_layout <- function(node, telemetry = NULL) {
   if (is.null(node)) {
-    return(list(W = 1000, H = 650, brand = "#6c757d", model = "unknown",
+    return(list(W = 1000, H = 650, brand = "var(--cops-topo-muted)", model = "unknown",
                 components = list()))
   }
   inv <- cops_normalize_inventory(node)
@@ -1067,13 +1108,13 @@ cops_build_layout <- function(node, telemetry = NULL) {
          data = sys_info,
          tooltip = paste(model_label, u, "U chassis"),
          children = cops_rect(0, 0, W, H, rx = 0,
-                             fill = "#0d1117", stroke = "none")),
+                             fill = "var(--cops-topo-inset)", stroke = "none")),
     list(x = ch_x, y = ch_y, w = ch_w, h = ch_h, type = "chassis",
          label = model_label, idx = 0,
          data = sys_info,
          tooltip = paste(model_label, u, "U chassis"),
          children = cops_rect(ch_x, ch_y, ch_w, ch_h, rx = 12,
-                             fill = "#0d1117", stroke = brand,
+                             fill = "var(--cops-topo-inset)", stroke = brand,
                              stroke_width = 3, class = "cops-topology-chassis")),
     list(x = W / 2 - 150, y = 18, w = 300, h = 40, type = "title",
          label = model_label, idx = 0,
@@ -1081,12 +1122,12 @@ cops_build_layout <- function(node, telemetry = NULL) {
          tooltip = model_label,
          children = shiny::tagList(
            cops_text(W / 2, 30, toupper(model_label), size = "15px",
-                    fill = "#c9d1d9", weight = "bold"),
+                    fill = "var(--cops-topo-text)", weight = "bold", max_width = W - 20),
            cops_text(W / 2, 48,
                     paste0("U", u, " · ", n_cpu, " CPU", if (n_cpu > 1L) "s" else "",
                            if (n_dimm > 0) paste0(" · ", n_dimm, " DIMM") else "",
                            if (n_gpu > 0) paste0(" · ", n_gpu, " GPU") else ""),
-                    size = "9px", fill = "#8b949e")
+                    size = "9px", fill = "var(--cops-topo-text-dim)", max_width = W - 20)
          )),
     list(x = ch_x + 120, y = ch_y + 20, w = ch_w - 240, h = 20, type = "airflow",
          label = "Airflow", idx = 0,
@@ -1426,7 +1467,7 @@ cops_hardware_graph <- function(inv) {
         shiny::div(class = "cops-hw-label", name),
         shiny::div(class = "cops-hw-bar-outer",
           shiny::div(class = "cops-hw-bar",
-                     style = sprintf("width:%.0f%%;background-color:%s;color:#0b1017;", pct * 100, color), n)))
+                     style = sprintf("width:%.0f%%;background-color:%s;color:var(--cops-text-invert);", pct * 100, color), n)))
     }))
 }
 
