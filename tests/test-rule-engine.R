@@ -98,20 +98,41 @@ cat("rule above threshold: ")
 data <- list(nodes = list(node01 = make_node(87)), meta = list(generated_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")))
 cops_rules_evaluate(data, con)
 ev <- DBI::dbGetQuery(con, "SELECT * FROM notification_rule_events")
-stopifnot(nrow(ev) == 1, ev$current_value == "87", ev$severity == "CRITICAL")
+tr <- DBI::dbGetQuery(con, "SELECT * FROM notification_rule_transitions WHERE rule_id = ?", params = list(rule$rule_id))
+stopifnot(nrow(ev) == 0, nrow(tr) == 1, tr$transition == "TRIGGERED", tr$status == "PENDING")
 cat("OK\n")
 
-cat("rule deduplication: ")
+cat("five-minute scope table: ")
+cops_rules_flush_batches(con, rule_id = rule$rule_id, force = TRUE)
+ev <- DBI::dbGetQuery(con, "SELECT * FROM notification_rule_events WHERE rule_id = ?", params = list(rule$rule_id))
+stopifnot(nrow(ev) == 1, ev$severity == "CRITICAL",
+          grepl("Triggered at", ev$details, fixed = TRUE),
+          grepl("Recovered at", ev$details, fixed = TRUE),
+          grepl("node01", ev$details, fixed = TRUE))
+html_msg <- DBI::dbGetQuery(con,
+  "SELECT body_html FROM outbox WHERE event_id = ? LIMIT 1", params = list(ev$event_id[1]))$body_html[1]
+stopifnot(nzchar(html_msg), grepl("class=\"cops-table\"", html_msg, fixed = TRUE),
+          grepl("data-label=\"Triggered at\"", html_msg, fixed = TRUE),
+          grepl("data-label=\"Recovered at\"", html_msg, fixed = TRUE),
+          grepl("@media only screen", html_msg, fixed = TRUE))
+cat("OK\n")
+
+cat("rule transition deduplication: ")
 cops_rules_evaluate(data, con)
-ev <- DBI::dbGetQuery(con, "SELECT * FROM notification_rule_events")
-stopifnot(nrow(ev) == 1, ev$occurrence_count == 2)
+tr <- DBI::dbGetQuery(con, "SELECT * FROM notification_rule_transitions WHERE rule_id = ?", params = list(rule$rule_id))
+stopifnot(nrow(tr) == 1)
 cat("OK\n")
 
-cat("rule recovery: ")
+cat("recovery batch retains both timestamps: ")
 data <- list(nodes = list(node01 = make_node(65)), meta = list(generated_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")))
 cops_rules_evaluate(data, con)
-ev <- DBI::dbGetQuery(con, "SELECT * FROM notification_rule_events")
-stopifnot(ev$status == "RECOVERED", !is.na(ev$resolved_at))
+cops_rules_flush_batches(con, rule_id = rule$rule_id, force = TRUE)
+ev <- DBI::dbGetQuery(con, "SELECT * FROM notification_rule_events WHERE rule_id = ? ORDER BY rowid DESC", params = list(rule$rule_id))
+incident <- DBI::dbGetQuery(con, "SELECT * FROM notification_rule_transitions WHERE rule_id = ?", params = list(rule$rule_id))
+incident_row <- cops_rule_batch_rows(incident)
+stopifnot(nrow(ev) == 2, ev$status[1] == "RECOVERED", !is.na(ev$resolved_at[1]),
+          grepl("node01", ev$details[1], fixed = TRUE),
+          incident_row$`Triggered at`[1] != "-", incident_row$`Recovered at`[1] != "-")
 cat("OK\n")
 
 cat("outbox queued: ")
@@ -151,6 +172,25 @@ reset_state <- cops_rule_get_state(persist$rule_id, "node01", con)
 stopifnot(!nzchar(cops_or_dash(reset_state$triggered_at, "")))
 cat("OK\n")
 
+cat("multi-node scope is one batch table: ")
+scope_rule <- cops_rule_default("Scope batch")
+scope_rule$enabled <- TRUE
+scope_rule$duration <- 0
+scope_rule$threshold <- "85"
+scope_rule$recipient_group <- "hardware"
+scope_rule <- cops_rule_save(scope_rule, con, "tester")
+scope_data <- list(nodes = list(node01 = make_node(91), node02 = make_node(92)), meta = list())
+cops_rules_evaluate(scope_data, con)
+scope_data$nodes$node01 <- make_node(70)
+cops_rules_evaluate(scope_data, con)
+batches <- cops_rules_flush_batches(con, rule_id = scope_rule$rule_id, force = TRUE)
+stopifnot(length(batches) == 1, nrow(batches[[1]]$rows) == 2,
+          sum(batches[[1]]$rows$State == "RECOVERED") == 1,
+          sum(batches[[1]]$rows$State == "TRIGGERED") == 1,
+          all(batches[[1]]$rows$`Triggered at` != "-"),
+          batches[[1]]$rows$`Recovered at`[batches[[1]]$rows$State == "RECOVERED"] != "-")
+cat("OK\n")
+
 cat("rule test: ")
 res <- cops_rule_test(rule$rule_id, con)
 stopifnot(res$recipient == cops_site()$admin_email, nzchar(res$subject), nzchar(res$body))
@@ -179,6 +219,17 @@ cat("OK\n")
 cat("header injection protection: ")
 bad_subject <- cops_rule_render_text("{{hostname}}\r\nbad", rule, list(hostname = "x"), "x", 1, "1", "", "")
 stopifnot(!grepl("\r", bad_subject) && !grepl("\n", bad_subject))
+cat("OK\n")
+
+cat("multipart HTML email fallback: ")
+mime <- cops_email_mime_message("ops@example.edu", "COPS <cops@example.edu>",
+  "Scope report", "Plain fallback", "<html><body><table><tr><td>node01</td></tr></table></body></html>",
+  boundary = "COPS_TEST_BOUNDARY")
+stopifnot(grepl("multipart/alternative", mime, fixed = TRUE),
+          grepl("Content-Type: text/plain", mime, fixed = TRUE),
+          grepl("Content-Type: text/html", mime, fixed = TRUE),
+          grepl("Plain fallback", mime, fixed = TRUE),
+          grepl("COPS_TEST_BOUNDARY--", mime, fixed = TRUE))
 cat("OK\n")
 
 DBI::dbDisconnect(con)

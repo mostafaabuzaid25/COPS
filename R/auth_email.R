@@ -57,25 +57,54 @@ cops_send_email <- function(to, subject, body, from = NULL) {
   FALSE
 }
 
-cops_send_email_sendmail <- function(to, from, subject, body, sendmail_path) {
+cops_email_ascii <- function(x) {
+  tryCatch(iconv(as.character(x), to = "ASCII//TRANSLIT", sub = "?"),
+           error = function(e) as.character(x))
+}
+
+#' Build a standards-compliant sendmail message. When HTML is present, retain
+#' a plain-text alternative for clients and security gateways that strip HTML.
+cops_email_mime_message <- function(to, from, subject, body, body_html = NULL,
+                                    boundary = NULL) {
+  to <- cops_email_ascii(cops_sanitize_recipient(to))
+  from <- cops_email_ascii(cops_sanitize_recipient(from))
+  subject <- cops_email_ascii(gsub("[\r\n]", "", as.character(subject)))
+  body <- cops_email_ascii(body)
+  html <- cops_email_ascii(cops_or_dash(body_html, ""))
+  headers <- c(paste0("To: ", to), paste0("From: ", from),
+               paste0("Subject: ", subject), "MIME-Version: 1.0")
+  if (!nzchar(html)) {
+    return(paste(c(headers, "Content-Type: text/plain; charset=utf-8",
+                   "Content-Transfer-Encoding: 8bit", "", body), collapse = "\n"))
+  }
+  if (is.null(boundary) || !nzchar(boundary)) {
+    boundary <- paste0("COPS_ALT_", format(Sys.time(), "%Y%m%d%H%M%OS3"), "_",
+                       paste0(sample(c(letters, 0:9), 12, TRUE), collapse = ""))
+  }
+  paste(c(
+    headers,
+    paste0("Content-Type: multipart/alternative; boundary=\"", boundary, "\""),
+    "",
+    paste0("--", boundary),
+    "Content-Type: text/plain; charset=utf-8",
+    "Content-Transfer-Encoding: 8bit",
+    "", body,
+    paste0("--", boundary),
+    "Content-Type: text/html; charset=utf-8",
+    "Content-Transfer-Encoding: 8bit",
+    "", html,
+    paste0("--", boundary, "--"), ""
+  ), collapse = "\n")
+}
+
+cops_send_email_sendmail <- function(to, from, subject, body, sendmail_path,
+                                     body_html = NULL) {
   if (is.null(sendmail_path) || !nzchar(sendmail_path)) sendmail_path <- "/usr/sbin/sendmail"
 
-  # Strip CR/LF from headers to prevent email header injection.
-  to <- cops_sanitize_recipient(to)
-  from <- cops_sanitize_recipient(from)
-  subject <- gsub("[\r\n]", "", as.character(subject))
-
-  # Downgrade to plain ASCII so legacy relays that do not advertise SMTPUTF8
-  # will not bounce the message.  Any remaining non-ASCII characters are
-  # replaced with a transliterated approximation rather than stripped.
-  to_ascii <- function(x) {
-    tryCatch(iconv(as.character(x), to = "ASCII//TRANSLIT", sub = "?"),
-             error = function(e) as.character(x))
-  }
-  to      <- to_ascii(to)
-  from    <- to_ascii(from)
-  subject <- to_ascii(subject)
-  body    <- to_ascii(body)
+  # Strip CR/LF from envelope/header values and downgrade to ASCII for legacy
+  # relays that do not advertise SMTPUTF8.
+  to <- cops_email_ascii(cops_sanitize_recipient(to))
+  from <- cops_email_ascii(cops_sanitize_recipient(from))
 
   # The sendmail -f argument needs the bare envelope sender, not the
   # display name.  If from is "COPS <cops@example.edu>", extract cops@example.edu.
@@ -85,17 +114,10 @@ cops_send_email_sendmail <- function(to, from, subject, body, sendmail_path) {
     from
   }
 
-  msg <- c(
-    paste0("To: ", to),
-    paste0("From: ", from),
-    paste0("Subject: ", subject),
-    "Content-Type: text/plain; charset=utf-8",
-    "",
-    body
-  )
+  msg <- cops_email_mime_message(to, from, subject, body, body_html)
 
   res <- cops_safe_process_run(sendmail_path, c("-f", from_bare, "-t", "-i"),
-    stdin = paste(msg, collapse = "\n"), timeout = 30)
+    stdin = msg, timeout = 30)
   ok <- res$status == 0
   cops_auth_audit_log(if(ok) "EMAIL_SENT" else "EMAIL_FAILED",
                      target_user = to, result = if(ok) "success" else res$stderr)
@@ -118,7 +140,7 @@ cops_send_email_mailx <- function(to, from, subject, body, mailx_path) {
   })
 }
 
-cops_send_email_smtp <- function(to, from, subject, body) {
+cops_send_email_smtp <- function(to, from, subject, body, body_html = NULL) {
   if (!requireNamespace("blastula", quietly = TRUE)) {
     cops_auth_audit_log("EMAIL_FAILED", target_user = to, result = "blastula_unavailable")
     return(FALSE)
@@ -130,7 +152,7 @@ cops_send_email_smtp <- function(to, from, subject, body) {
   pass <- Sys.getenv("COPS_SMTP_PASSWORD", "")
 
   email <- blastula::compose_email(
-    body = blastula::md(body),
+    body = if (nzchar(cops_or_dash(body_html, ""))) body_html else blastula::md(body),
     footer = blastula::md("COPS Cluster Operations")
   )
 

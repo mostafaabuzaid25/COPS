@@ -142,6 +142,7 @@ cops_notify_init_db <- function(con = NULL) {
       recovery_body_template    TEXT,
       cooldown_seconds INTEGER DEFAULT 0,
       repeat_interval  INTEGER DEFAULT 0,
+      batch_window_seconds INTEGER DEFAULT 300,
       schedule         TEXT,
       logical_type     TEXT DEFAULT 'basic',
       conditions       TEXT,
@@ -164,6 +165,8 @@ cops_notify_init_db <- function(con = NULL) {
       last_evaluated TEXT,
       fingerprint    TEXT,
       severity       TEXT,
+      active         INTEGER DEFAULT 0,
+      active_incident_id TEXT,
       PRIMARY KEY (rule_id, hostname)
     )",
     "CREATE INDEX IF NOT EXISTS idx_rule_state_rule ON notification_rule_state(rule_id)",
@@ -188,6 +191,25 @@ cops_notify_init_db <- function(con = NULL) {
       metadata       TEXT
     )",
     "CREATE INDEX IF NOT EXISTS idx_rule_events_rule ON notification_rule_events(rule_id)"
+    ,
+    "CREATE TABLE IF NOT EXISTS notification_rule_transitions (
+      transition_id TEXT PRIMARY KEY,
+      incident_id   TEXT NOT NULL,
+      rule_id       TEXT NOT NULL,
+      hostname      TEXT NOT NULL,
+      transition    TEXT NOT NULL,
+      observed_at   TEXT NOT NULL,
+      observed_epoch INTEGER NOT NULL,
+      current_value TEXT,
+      unit          TEXT,
+      cluster       TEXT,
+      rack          TEXT,
+      test_mode     INTEGER DEFAULT 0,
+      status        TEXT DEFAULT 'PENDING',
+      batch_id      TEXT
+    )",
+    "CREATE INDEX IF NOT EXISTS idx_rule_transitions_pending
+       ON notification_rule_transitions(status, rule_id, observed_epoch)"
   )
 
   for (sql in schema) {
@@ -199,7 +221,10 @@ cops_notify_init_db <- function(con = NULL) {
     "ALTER TABLE outbox ADD COLUMN test_mode INTEGER DEFAULT 0",
     "ALTER TABLE notification_rule_events ADD COLUMN last_seen TEXT",
     "ALTER TABLE notification_rule_events ADD COLUMN occurrence_count INTEGER DEFAULT 1",
-    "ALTER TABLE notification_rule_events ADD COLUMN test_mode INTEGER DEFAULT 0"
+    "ALTER TABLE notification_rule_events ADD COLUMN test_mode INTEGER DEFAULT 0",
+    "ALTER TABLE notification_rules ADD COLUMN batch_window_seconds INTEGER DEFAULT 300",
+    "ALTER TABLE notification_rule_state ADD COLUMN active INTEGER DEFAULT 0",
+    "ALTER TABLE notification_rule_state ADD COLUMN active_incident_id TEXT"
   )
   for (sql in migrate) {
     tryCatch(DBI::dbExecute(con, sql), error = function(e) NULL)
