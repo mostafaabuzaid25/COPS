@@ -4039,10 +4039,25 @@ server <- function(input, output, session) {
                   "Transport:", cops_discover_mail()$transport,
                   "Recipient:", to,
                   "COPS Cluster Operations", sep = "\n")
-    cops_notify_queue(to, "test_email", subject, body, con = con)
+    body_html <- paste0(
+      "<!doctype html><html><body style=\"margin:0;background:#f1f5f9;font-family:Arial,sans-serif\">",
+      "<div style=\"max-width:640px;margin:24px auto;background:#fff;border:1px solid #dbe3ee;border-radius:12px;overflow:hidden\">",
+      "<div style=\"padding:20px 24px;background:#0f172a;color:#fff;font-size:20px;font-weight:700\">COPS email test</div>",
+      "<div style=\"padding:24px;color:#0f172a\"><p style=\"margin-top:0\">The COPS notification pipeline successfully rendered this HTML message.</p>",
+      "<table style=\"width:100%;border-collapse:collapse\"><tr><td style=\"padding:9px;border:1px solid #e2e8f0;font-weight:700\">Transport</td><td style=\"padding:9px;border:1px solid #e2e8f0\">Local sendmail</td></tr>",
+      "<tr><td style=\"padding:9px;border:1px solid #e2e8f0;font-weight:700\">Recipient</td><td style=\"padding:9px;border:1px solid #e2e8f0\">", cops_escape_html(to), "</td></tr></table>",
+      "</div></div></body></html>")
+    msg_id <- cops_notify_queue(to, "test_email", subject, body,
+      body_html = body_html, con = con)
     cops_notify_process_outbox(con = con)
-    showNotification(paste0("Test email queued for ", cops_site()$admin_email), type = "message", duration = 3)
-    cops_audit_log("notification_test", result = "queued", actor = session_role(),
+    result <- DBI::dbGetQuery(con,
+      "SELECT status, error_summary FROM outbox WHERE message_id = ?", params = list(msg_id))
+    status <- if (nrow(result)) result$status[1] else "UNKNOWN"
+    detail <- if (nrow(result)) cops_or_dash(result$error_summary[1], "") else ""
+    showNotification(paste0("Test email ", tolower(status), " for ", to,
+      if (nzchar(detail)) paste0(": ", detail) else ""),
+      type = if (identical(status, "SENT")) "message" else "warning", duration = 7)
+    cops_audit_log("notification_test", result = status, actor = session_role(),
                   session_id = session_id, target = to)
   }, ignoreInit = TRUE)
 
@@ -4062,20 +4077,22 @@ server <- function(input, output, session) {
   observeEvent(input$cfg_notify_save, {
     if (!cops_guard(authenticated, session_role, "admin", session)) return()
 
-    # Update the global in-memory config from the form inputs.
-    COPS_NOTIFICATION_CFG$enabled <<- isTRUE(input$cfg_notify_enabled)
-    COPS_NOTIFICATION_CFG$test_recipient <<- as.character(input$cfg_notify_test_recipient)[1]
-    COPS_NOTIFICATION_CFG$delivery$max_per_recipient_per_hour <<-
-      max(1L, as.integer(input$cfg_notify_max_per_hour %||% 12L))
-    COPS_NOTIFICATION_CFG$delivery$max_pending_per_recipient <<-
-      max(1L, as.integer(input$cfg_notify_max_pending %||% 5L))
+    # Build a candidate copy so a failed validation cannot corrupt the active
+    # in-memory configuration.
+    new_cfg <- COPS_NOTIFICATION_CFG
+    new_cfg$enabled <- isTRUE(input$cfg_notify_enabled)
+    new_cfg$test_recipient <- as.character(input$cfg_notify_test_recipient)[1]
+    new_cfg$delivery$max_per_recipient_per_hour <-
+      max(1L, as.integer(input$cfg_notify_max_per_hour %||% 60L))
+    new_cfg$delivery$max_pending_per_recipient <-
+      max(1L, as.integer(input$cfg_notify_max_pending %||% 25L))
 
-    for (rule in names(COPS_NOTIFICATION_CFG$rules)) {
+    for (rule in names(new_cfg$rules)) {
       val <- input[[paste0("cfg_notify_rule_", rule)]]
-      if (!is.null(val)) COPS_NOTIFICATION_CFG$rules[[rule]]$enabled <<- isTRUE(val)
+      if (!is.null(val)) new_cfg$rules[[rule]]$enabled <- isTRUE(val)
     }
 
-    for (group in names(COPS_NOTIFICATION_CFG$groups)) {
+    for (group in names(new_cfg$groups)) {
       enabled <- input[[paste0("cfg_notify_group_", group, "_enabled")]]
       raw <- input[[paste0("cfg_notify_group_", group, "_recipients")]]
       recipients <- if (!is.null(raw) && nzchar(raw)) {
@@ -4086,11 +4103,11 @@ server <- function(input, output, session) {
       } else {
         list()
       }
-      COPS_NOTIFICATION_CFG$groups[[group]]$enabled <<- isTRUE(enabled)
-      COPS_NOTIFICATION_CFG$groups[[group]]$recipients <<- recipients
+      new_cfg$groups[[group]]$enabled <- isTRUE(enabled)
+      new_cfg$groups[[group]]$recipients <- recipients
     }
 
-    if (cops_save_notification_config(COPS_NOTIFICATION_CFG)) {
+    if (cops_save_notification_config(new_cfg)) {
       config_reload(config_reload() + 1)
       showNotification("Notification settings saved", type = "message", duration = 3)
       cops_audit_log("notification_config_save", actor = session_role(),

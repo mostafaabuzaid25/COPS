@@ -62,6 +62,7 @@ status <- tryCatch({
     snapshot <- cops_cache_read()
     if (is.null(snapshot) || is.null(snapshot$nodes)) stop("No readable COPS snapshot is available")
     rules <- cops_rules_list(con)
+    rules <- rules[rules$enabled == 1L, , drop = FALSE]
     DBI::dbExecute(con, "BEGIN IMMEDIATE")
     eval_error <- NULL
     tryCatch({

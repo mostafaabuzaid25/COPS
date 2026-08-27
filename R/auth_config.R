@@ -43,9 +43,7 @@ cops_auth_config <- function() {
         absolute_timeout_hours = 8
       ),
       mail = list(
-        discovery_enabled = TRUE,
-        prefer_local_sendmail = TRUE,
-        allow_configured_smtp = TRUE
+        sendmail_path = "/usr/sbin/sendmail"
       ),
       storage = list(
         sqlite_path = if (!is.null(site$auth_db) && nzchar(as.character(site$auth_db[1]))) as.character(site$auth_db[1]) else "/var/lib/cops-auth/auth.sqlite",

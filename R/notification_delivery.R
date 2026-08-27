@@ -142,14 +142,3 @@ cops_notify_process_outbox <- function(limit = 50, con = NULL) {
 
   invisible(pending)
 }
-
-cops_send_email_mailx <- function(to, from, subject, body, mailx_path) {
-  if (is.null(mailx_path) || !nzchar(mailx_path)) return(FALSE)
-  tryCatch({
-    res <- cops_safe_process_run(mailx_path, c("-s", subject, "-r", from, to),
-      timeout = COPS_NOTIFICATION_CFG$delivery$timeout_s, stdin = body)
-    res$status == 0
-  }, error = function(e) {
-    FALSE
-  })
-}

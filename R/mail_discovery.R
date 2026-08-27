@@ -28,7 +28,6 @@ cops_discover_mail <- function() {
   result <- list(
     sendmail_path = NULL,
     configured_path = configured,
-    smtp_configured = FALSE,
     transport = "unavailable",
     send_capable = FALSE,
     ready = FALSE,
@@ -38,9 +37,6 @@ cops_discover_mail <- function() {
 
   if (cops_command_exists(configured)) {
     result$sendmail_path <- configured
-  } else if (cops_command_exists("sendmail")) {
-    res <- processx::run("command", c("-v", "sendmail"), error_on_status = FALSE, timeout = 5)
-    if (res$status == 0) result$sendmail_path <- trimws(res$stdout)
   }
 
   # Postfix status via systemctl (read-only)
