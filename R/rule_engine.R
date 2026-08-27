@@ -300,6 +300,10 @@ cops_rule_eval <- function(rule, data, con = NULL) {
   reg <- if (is.null(meta$metric_registry)) cops_metric_registry(data) else meta$metric_registry
   now <- Sys.time()
   now_str <- format(now, "%Y-%m-%dT%H:%M:%S%z")
+  open_before <- DBI::dbGetQuery(con,
+    "SELECT count(*) AS n FROM notification_rule_events
+     WHERE rule_id = ? AND test_mode = ? AND status IN ('OPEN','ACKNOWLEDGED')",
+    params = list(rule$rule_id, as.integer(isTRUE(rule$test_mode))))$n[1] > 0
 
   for (hostname in names(nodes)) {
     node <- nodes[[hostname]]
@@ -334,7 +338,8 @@ cops_rule_eval <- function(rule, data, con = NULL) {
                       fingerprint = fingerprint, severity = rule$severity)
       }
 
-      triggered_at <- tryCatch(as.POSIXct(as.character(state$triggered_at), tz = "UTC"), error = function(e) now)
+      triggered_at <- cops_notify_parse_time(state$triggered_at)
+      if (is.na(triggered_at)) triggered_at <- now
       dur_sec <- as.numeric(rule$duration %||% 0)
       elapsed <- as.numeric(difftime(now, triggered_at, units = "secs"))
 
@@ -358,7 +363,7 @@ cops_rule_eval <- function(rule, data, con = NULL) {
 
     } else {
       # Not triggered — check recovery.
-      if (!is.null(state) && nzchar(as.character(state$triggered_at))) {
+      if (!is.null(state) && nzchar(as.character(state$triggered_at)) && open_before) {
         rec_enabled <- isTRUE(as.integer(rule$recovery_enabled) == 1)
         if (rec_enabled && !nzchar(as.character(rule$recovery_threshold))) {
           # Default recovery: condition is no longer true.
@@ -450,7 +455,8 @@ cops_rule_send_grouped_alert <- function(rule, nodes, now_str, con = NULL) {
   for (recipient in recipients) {
     recipient <- cops_sanitize_recipient(recipient)
     if (!nzchar(recipient)) next
-    cops_notify_queue(recipient, template, subject, body, con = con)
+    cops_notify_queue(recipient, template, subject, body, event_id = event_id,
+                      test_mode = test_mode, con = con)
   }
   invisible(NULL)
 }
@@ -495,7 +501,8 @@ cops_rule_send_grouped_recovery <- function(rule, nodes, now_str, con = NULL) {
   for (recipient in recipients) {
     recipient <- cops_sanitize_recipient(recipient)
     if (!nzchar(recipient)) next
-    cops_notify_queue(recipient, "rule_recovery", subject, body, con = con)
+    cops_notify_queue(recipient, "rule_recovery", subject, body,
+                      event_id = event_id, con = con)
   }
   invisible(NULL)
 }
@@ -512,9 +519,14 @@ cops_rules_evaluate_grouped <- function(rule, data, con = NULL) {
   reg <- if (is.null(meta$metric_registry)) cops_metric_registry(data) else meta$metric_registry
   now <- Sys.time()
   now_str <- format(now, "%Y-%m-%dT%H:%M:%S%z")
+  open_before <- DBI::dbGetQuery(con,
+    "SELECT count(*) AS n FROM notification_rule_events
+     WHERE rule_id = ? AND test_mode = ? AND status IN ('OPEN','ACKNOWLEDGED')",
+    params = list(rule$rule_id, as.integer(isTRUE(rule$test_mode))))$n[1] > 0
 
   triggered_nodes <- list()
   recovered_nodes <- list()
+  evaluated_nodes <- 0L
 
   for (hostname in names(nodes)) {
     node <- nodes[[hostname]]
@@ -526,6 +538,7 @@ cops_rules_evaluate_grouped <- function(rule, data, con = NULL) {
     raw <- m$raw
     unit <- m$unit
     if (is.na(val)) next
+    evaluated_nodes <- evaluated_nodes + 1L
 
     triggered <- cops_rule_eval_condition(val, rule$operator, rule$threshold, rule$threshold2)
     if (is.na(triggered)) triggered <- FALSE
@@ -548,7 +561,8 @@ cops_rules_evaluate_grouped <- function(rule, data, con = NULL) {
                       fingerprint = fingerprint, severity = rule$severity)
       }
 
-      triggered_at <- tryCatch(as.POSIXct(as.character(state$triggered_at), tz = "UTC"), error = function(e) now)
+      triggered_at <- cops_notify_parse_time(state$triggered_at)
+      if (is.na(triggered_at)) triggered_at <- now
       dur_sec <- as.numeric(rule$duration %||% 0)
       elapsed <- as.numeric(difftime(now, triggered_at, units = "secs"))
       if (dur_sec > 0 && elapsed < dur_sec) {
@@ -567,7 +581,7 @@ cops_rules_evaluate_grouped <- function(rule, data, con = NULL) {
       triggered_nodes[[length(triggered_nodes) + 1]] <- list(
         hostname = hostname, node = node, val = val, raw = raw, unit = unit)
     } else {
-      if (!is.null(state) && nzchar(as.character(state$triggered_at))) {
+      if (!is.null(state) && nzchar(as.character(state$triggered_at)) && open_before) {
         rec_enabled <- isTRUE(as.integer(rule$recovery_enabled) == 1)
         rec_met <- if (rec_enabled && nzchar(as.character(rule$recovery_threshold))) {
           cops_rule_eval_condition(val, rule$recovery_operator %||% "<", rule$recovery_threshold)
@@ -582,13 +596,23 @@ cops_rules_evaluate_grouped <- function(rule, data, con = NULL) {
           cops_rule_set_state(rule$rule_id, hostname, list(
             triggered_at = NULL, recovered_at = now_str, last_value = raw,
             last_evaluated = now_str, fingerprint = fingerprint, severity = rule$severity), con)
-        } else {
+        } else if (rec_enabled) {
           cops_rule_set_state(rule$rule_id, hostname, list(
             triggered_at = as.character(state$triggered_at),
             last_value = raw, last_evaluated = now_str,
             fingerprint = fingerprint, severity = rule$severity), con)
+        } else {
+          # A false sample resets the persistence window. Without this, a
+          # five-minute rule could accumulate unrelated true samples across
+          # hours and fire immediately after a later brief spike.
+          cops_rule_set_state(rule$rule_id, hostname, list(
+            triggered_at = NULL, recovered_at = now_str, last_value = raw,
+            last_evaluated = now_str, fingerprint = fingerprint,
+            severity = rule$severity), con)
         }
       } else {
+        # No open incident means this was only a pending persistence window;
+        # any false evaluation must restart that window from zero.
         cops_rule_set_state(rule$rule_id, hostname, list(
           triggered_at = NULL, last_value = raw, last_evaluated = now_str,
           fingerprint = fingerprint, severity = rule$severity), con)
@@ -608,8 +632,8 @@ cops_rules_evaluate_grouped <- function(rule, data, con = NULL) {
       cooldown <- as.numeric(rule$cooldown_seconds %||% 0)
       can_alert <- TRUE
       if (cooldown > 0 && !is.na(rule$last_triggered) && nzchar(as.character(rule$last_triggered))) {
-        last <- tryCatch(as.POSIXct(as.character(rule$last_triggered), tz = "UTC"),
-                         error = function(e) now - cooldown - 1)
+        last <- cops_notify_parse_time(rule$last_triggered)
+        if (is.na(last)) last <- now - cooldown - 1
         if (as.numeric(difftime(now, last, units = "secs")) < cooldown) {
           can_alert <- FALSE
         }
@@ -638,6 +662,17 @@ cops_rules_evaluate_grouped <- function(rule, data, con = NULL) {
     }
   }
 
+  # Recovery email is optional, but event lifecycle recovery is not. Close a
+  # rule-level event silently once all evaluated nodes are healthy so a future
+  # incident can alert again after its configured cooldown.
+  if (evaluated_nodes > 0 && length(triggered_nodes) == 0 &&
+      !isTRUE(as.integer(rule$recovery_enabled) == 1)) {
+    DBI::dbExecute(con,
+      "UPDATE notification_rule_events SET status = 'RECOVERED', resolved_at = ?
+       WHERE rule_id = ? AND test_mode = 0 AND status IN ('OPEN','ACKNOWLEDGED')",
+      params = list(now_str, rule$rule_id))
+  }
+
   invisible(NULL)
 }
 
@@ -655,13 +690,16 @@ cops_rules_evaluate <- function(data, con = NULL) {
   if (is.null(data$meta)) data$meta <- list()
   data$meta$metric_registry <- cops_metric_registry(data)
 
+  errors <- character(0)
   for (i in seq_len(nrow(rules))) {
     rule <- as.list(rules[i, , drop = FALSE])
     tryCatch(cops_rules_evaluate_grouped(rule, data, con), error = function(e) {
-      warning("Rule ", rule$rule_id, " failed to evaluate: ", conditionMessage(e))
+      detail <- paste0("Rule ", rule$rule_id, " failed to evaluate: ", conditionMessage(e))
+      errors <<- c(errors, detail)
+      warning(detail)
     })
   }
-  invisible(NULL)
+  invisible(errors)
 }
 
 # -----------------------------------------------------------------------------

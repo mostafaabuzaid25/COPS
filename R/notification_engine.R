@@ -126,7 +126,9 @@ cops_notify_diff_collection <- function(curr, prev, con) {
   ts <- format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")
 
   # Snapshot age.
-  age_min <- as.numeric(difftime(Sys.time(), as.POSIXct(curr$generated_at %||% Sys.time(), tz = "UTC"), units = "mins"))
+  generated <- cops_notify_parse_time(curr$generated_at %||% Sys.time())
+  if (is.na(generated)) generated <- Sys.time()
+  age_min <- as.numeric(difftime(Sys.time(), generated, units = "mins"))
   if (is.finite(age_min) && age_min > cops_notify_threshold("collection_stale_min")) {
     events <- c(events, list(cops_notify_event(
       event_type = "SNAPSHOT_STALE", category = "COLLECTION", severity = "WARNING", status = "OPEN",

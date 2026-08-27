@@ -131,7 +131,7 @@ cops_rule_editor_modal <- function() {
       ),
 
       div(class = "cops-ds-form-row",
-        selectInput("rule_duration", "Duration",
+        selectInput("rule_duration", "Condition must stay true for",
                     choices = c("Immediate" = "0", "30 seconds" = "30", "1 minute" = "60",
                                 "5 minutes" = "300", "10 minutes" = "600", "15 minutes" = "900",
                                 "30 minutes" = "1800", "1 hour" = "3600", "Custom" = "custom"),
@@ -181,9 +181,12 @@ cops_rule_editor_modal <- function() {
         textAreaInput("rule_recovery_body", "Recovery body", value = "", rows = 4, resize = "vertical", width = "100%")
       ),
 
-      h5("Cooldown"),
-      selectInput("rule_cooldown", "Cooldown",
-                  choices = c("No repeat" = "0", "5 minutes" = "300", "15 minutes" = "900",
+      div(class = "cops-muted",
+          "This is a persistence window, not an email schedule. A 5-minute value sends once only after the condition remains true for 5 minutes."),
+
+      h5("Flood protection"),
+      selectInput("rule_cooldown", "Minimum time before re-alerting after recovery",
+                  choices = c("No extra delay" = "0", "5 minutes" = "300", "15 minutes" = "900",
                               "30 minutes" = "1800", "1 hour" = "3600", "4 hours" = "14400",
                               "12 hours" = "43200", "24 hours" = "86400", "Custom" = "custom"),
                   width = "180px"),
@@ -191,6 +194,8 @@ cops_rule_editor_modal <- function() {
         condition = "input.rule_cooldown == 'custom'",
         numericInput("rule_cooldown_custom", "Custom cooldown (seconds)", value = 300, min = 0, width = "180px")
       ),
+      div(class = "cops-muted",
+          "While an alert remains open, COPS sends no repeat emails. Recovery and a new trigger are required before another alert."),
 
       div(style = "display:none;", textInput("rule_id_edit", label = NULL, value = ""))
     )

@@ -24,6 +24,13 @@ in the outbox until a transport appears.
 - Recipient groups and rules
 - Severity and threshold settings
 - Daily/weekly report schedules
+- Per-recipient hourly and pending-message safety caps
+
+In a rule, **Condition must stay true for** is a persistence window. For
+example, five minutes means the condition is checked each minute and must
+remain true for five continuous minutes before one alert is sent. It does not
+mean "send every five minutes." Open incidents do not repeat. The re-alert
+cooldown applies only after recovery and a later new incident.
 
 ## Test email
 
@@ -39,6 +46,7 @@ bin/cops-notify test --to <COPS_ADMIN_EMAIL>
 ```bash
 bin/cops-notify status
 bin/cops-notify process
+bin/cops-notify evaluate
 bin/cops-notify test
 bin/cops-notify weekly-report --dry-run
 bin/cops-notify weekly-report --send
@@ -66,6 +74,9 @@ Tables:
 COPS snapshot
    |
    v
+Single system notification worker (once per minute)
+   |
+   v
 Previous snapshot vs current snapshot
    |
    v
@@ -83,6 +94,18 @@ Discovered mail transport
    v
 Delivery history / audit
 ```
+
+Rule evaluation is deliberately not performed by Shiny browser sessions.
+Enable the worker timer so rules continue to run when nobody has the UI open
+and multiple users cannot evaluate the same incident concurrently:
+
+```bash
+systemctl enable --now cops-hpc-ops-notify-worker.timer
+systemctl status cops-hpc-ops-notify-worker.timer
+```
+
+The worker heartbeat, transport readiness, queued/failed/suppressed totals,
+and recent delivery activity are shown in **Config > Notifications**.
 
 ## Security
 
