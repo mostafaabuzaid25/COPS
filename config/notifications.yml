@@ -4,9 +4,7 @@ branding:
   from_name: COPS Cluster Operations
   from_address: cops@case.edu
 mail:
-  discovery_enabled: yes
-  prefer_local_sendmail: yes
-  allow_configured_smtp: yes
+  sendmail_path: /usr/sbin/sendmail
   dev_tag: '[COPS DEV]'
 rules:
   critical_alerts:
@@ -98,3 +96,5 @@ delivery:
   - 15
   - 30
   timeout_s: 30
+  max_per_recipient_per_hour: 60
+  max_pending_per_recipient: 25

@@ -14,20 +14,21 @@ cops_command_exists <- function(cmd) {
   res$status == 0 && nzchar(res$stdout)
 }
 
-#' Discover the available mail transport.
+#' Discover the local sendmail interface. COPS intentionally has one mail
+#' transport so delivery behavior is deterministic and no SMTP credentials are
+#' stored in the application.
 cops_discover_mail <- function() {
-  smtp_host <- Sys.getenv("COPS_SMTP_HOST", "")
-  smtp_configured <- nzchar(smtp_host)
+  configured <- Sys.getenv("COPS_SENDMAIL_PATH", "")
+  if (!nzchar(configured) && exists("COPS_NOTIFICATION_CFG") &&
+      !is.null(COPS_NOTIFICATION_CFG$mail$sendmail_path)) {
+    configured <- as.character(COPS_NOTIFICATION_CFG$mail$sendmail_path)[1]
+  }
+  if (!nzchar(configured)) configured <- "/usr/sbin/sendmail"
 
   result <- list(
     sendmail_path = NULL,
-    mail_cmd_path = NULL,
-    mailx_cmd_path = NULL,
-    snail_cmd_path = NULL,
-    msmtp_cmd_path = NULL,
-    smtp_configured = smtp_configured,
-    smtp_host = smtp_host,
-    smtp_port = Sys.getenv("COPS_SMTP_PORT", "587"),
+    configured_path = configured,
+    smtp_configured = FALSE,
     transport = "unavailable",
     send_capable = FALSE,
     ready = FALSE,
@@ -35,25 +36,11 @@ cops_discover_mail <- function() {
     read_only = TRUE
   )
 
-  if (cops_command_exists("/usr/sbin/sendmail")) {
-    result$sendmail_path <- "/usr/sbin/sendmail"
+  if (cops_command_exists(configured)) {
+    result$sendmail_path <- configured
   } else if (cops_command_exists("sendmail")) {
     res <- processx::run("command", c("-v", "sendmail"), error_on_status = FALSE, timeout = 5)
     if (res$status == 0) result$sendmail_path <- trimws(res$stdout)
-  }
-
-  for (cmd in c("mail", "mailx", "s-nail", "msmtp")) {
-    exists <- cops_command_exists(cmd)
-    if (exists) {
-      res <- processx::run("command", c("-v", cmd), error_on_status = FALSE, timeout = 5)
-      path <- if (res$status == 0) trimws(res$stdout) else cmd
-      switch(cmd,
-        "mail"    = result$mail_cmd_path <- path,
-        "mailx"   = result$mailx_cmd_path <- path,
-        "s-nail"  = result$snail_cmd_path <- path,
-        "msmtp"   = result$msmtp_cmd_path <- path
-      )
-    }
   }
 
   # Postfix status via systemctl (read-only)
@@ -68,24 +55,14 @@ cops_discover_mail <- function() {
   result$postfix_active <- postfix_active
   result$postfix_enabled <- postfix_enabled
 
-  # Determine preferred transport
+  # The application has no fallback transport by design.
   if (!is.null(result$sendmail_path)) {
     result$transport <- "local_sendmail"
     result$ready <- TRUE
     result$send_capable <- TRUE
     result$reason <- "sendmail interface available"
-  } else if (smtp_configured) {
-    result$transport <- "smtp"
-    result$ready <- TRUE
-    result$send_capable <- TRUE
-    result$reason <- paste0("SMTP configured to ", smtp_host)
-  } else if (!is.null(result$mailx_cmd_path) || !is.null(result$mail_cmd_path) || !is.null(result$snail_cmd_path)) {
-    result$transport <- "local_mua"
-    result$ready <- TRUE
-    result$send_capable <- TRUE
-    result$reason <- "local mail command available"
   } else {
-    result$reason <- "No sendmail, configured SMTP, or mail command available"
+    result$reason <- paste0("Configured sendmail interface is unavailable: ", configured)
   }
 
   result

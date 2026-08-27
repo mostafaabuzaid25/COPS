@@ -14,9 +14,7 @@ COPS_NOTIFICATION_DEFAULTS <- list(
     from_address = from_address
   ),
   mail = list(
-    discovery_enabled = TRUE,
-    prefer_local_sendmail = TRUE,
-    allow_configured_smtp = TRUE,
+    sendmail_path = "/usr/sbin/sendmail",
     dev_tag = "[COPS DEV]"
   ),
   rules = list(
@@ -65,8 +63,8 @@ COPS_NOTIFICATION_DEFAULTS <- list(
     timeout_s = 30,
     # Hard safety rails. Test messages bypass these limits so transport
     # diagnostics remain available to administrators.
-    max_per_recipient_per_hour = 12,
-    max_pending_per_recipient = 5
+    max_per_recipient_per_hour = 60,
+    max_pending_per_recipient = 25
   )
 )
 

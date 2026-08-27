@@ -48,7 +48,6 @@ status <- tryCatch({
     cat("Sendmail path:   ", if (is.null(mail$sendmail_path) || !nzchar(mail$sendmail_path)) "—" else mail$sendmail_path, "\n")
     cat("Postfix active:  ", if (mail$postfix_active) "YES" else "NO", "\n")
     cat("Postfix enabled: ", if (mail$postfix_enabled) "YES" else "NO", "\n")
-    cat("SMTP configured: ", if (mail$smtp_configured) "YES" else "NO", "\n")
 
     pending <- as.integer(DBI::dbGetQuery(con, "SELECT count(*) FROM outbox WHERE status IN ('PENDING','RETRY')")[[1]])
     failed <- as.integer(DBI::dbGetQuery(con, "SELECT count(*) FROM outbox WHERE status = 'FAILED'")[[1]])
