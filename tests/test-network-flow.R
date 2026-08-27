@@ -121,6 +121,8 @@ expect(grepl("Cluster: ", flow_js, fixed = TRUE),
        "every flow node must display its cluster label")
 expect(grepl("hardwareDetails.querySelectorAll", flow_js, fixed = TRUE),
        "opening a hardware group must reveal its cluster node branches")
+expect(grepl("button, summary, a, input, select, textarea", flow_js, fixed = TRUE),
+       "viewport panning must not intercept hardware or cluster expansion controls")
 
 cat(sprintf("network flow tests: OK (model %.3fs, flow median %.3fs, shell %.3fs, payload %d bytes)\n",
             model_time, stats::median(warm_times), shell_time,
