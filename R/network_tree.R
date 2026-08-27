@@ -690,13 +690,29 @@ cops_network_flow_model <- function(model) {
     nodes_by_subnet[[cidr]] <- if (nrow(host_rows) == 0L) list() else lapply(seq_len(nrow(host_rows)), function(idx) {
       row <- host_rows[idx, , drop = FALSE]
       node <- model$tree_index$nodes[[row$host_id]]
+      iface_indexes <- model$host_to_ifaces[[row$host]] %||% integer(0)
+      host_ifaces <- Filter(Negate(is.null), lapply(iface_indexes, function(i) model$interfaces[[i]]))
+      subnet_ifaces <- Filter(function(iface) {
+        key <- paste0(cops_net_or(iface$hostname, ""), ":", cops_net_or(iface$interface, ""))
+        cidr %in% (model$hostiface_to_subnets[[key]] %||% character(0))
+      }, host_ifaces)
+      iface_names <- sort(unique(vapply(subnet_ifaces, function(iface) cops_net_or(iface$interface, ""), character(1))))
+      iface_names <- iface_names[nzchar(iface_names)]
+      addresses <- unique(unlist(lapply(subnet_ifaces, function(iface) {
+        values <- c(iface$ipv4 %||% character(0), iface$ipv6 %||% character(0))
+        values[vapply(values, function(value) identical(cops_tree_cidr_key(value), cidr), logical(1))]
+      }), use.names = FALSE))
+      hardware_group <- if (length(host_ifaces) > 0L) toupper(cops_net_or(host_ifaces[[1]]$node_type, "")) else ""
+      if (!nzchar(hardware_group)) hardware_group <- "UNSPECIFIED"
       list(
         id = row$host_id,
         hostname = row$host,
         cluster = if (identical(row$cluster, "_none_")) "" else row$cluster,
+        hardware_group = hardware_group,
         interface_count = node$count %||% 0L,
-        interfaces = "",
-        addresses = "",
+        primary_interface = if (length(iface_names) > 0L) iface_names[1] else "",
+        interfaces = paste(iface_names, collapse = ", "),
+        addresses = paste(addresses, collapse = ", "),
         findings = cops_tree_findings_badge(node$findings)
       )
     })
