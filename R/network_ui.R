@@ -68,8 +68,8 @@ cops_network_toolbar_ui <- function(model) {
 
 #' Main body with tabset of topology, infographic, tables and health.
 cops_network_main_ui <- function() {
-  tabsetPanel(id = "network_tabs", type = "tabs",
-    tabPanel("Tree", uiOutput("network_tree")),
+  tabsetPanel(id = "network_tabs", type = "tabs", selected = "Topology",
+    tabPanel("Topology", uiOutput("network_infographic")),
     tabPanel("Subnets", DT::DTOutput("network_subnets_table")),
     tabPanel("Interfaces", DT::DTOutput("network_interfaces_table")),
     tabPanel("Routes", DT::DTOutput("network_routes_table")),
@@ -128,7 +128,7 @@ cops_net_format_cidr <- function(s) {
 # Render the network infographic as a wide, interactive SVG + HTML card map.
 # ---------------------------------------------------------------------------
 
-cops_network_infographic_ui <- function(model) {
+cops_network_infographic_legacy_ui <- function(model) {
   if (is.null(model) || length(model$subnets) == 0) return(div(class = "cops-empty", "No subnets discovered."))
 
   findings_map <- cops_net_findings_map(model)
@@ -355,6 +355,34 @@ cops_network_infographic_ui <- function(model) {
       svg
     ),
     js
+  )
+}
+
+cops_network_infographic_ui <- function() {
+  tagList(
+    div(class = "cops-net-topology-legend",
+      tags$span(class = "cops-net-legend-dot", style = "background:#3fb950;"), "Management",
+      tags$span(class = "cops-net-legend-dot", style = "background:#58a6ff;"), "HPC / Compute",
+      tags$span(class = "cops-net-legend-dot", style = "background:#f0883e;"), "Storage",
+      tags$span(class = "cops-net-legend-dot", style = "background:#a371f7;"), "BMC / OOB",
+      tags$span(class = "cops-net-legend-dot", style = "background:#9fcff0;"), "Internal / Private",
+      tags$span(class = "cops-net-legend-dot", style = "background:#8b949e;"), "Unknown"
+    ),
+    div(class = "cops-net-flow-frame", id = "cops-net-flow-frame",
+      div(class = "cops-net-controls",
+        tags$button(type = "button", class = "btn btn-sm btn-default", onclick = "copsFlowZoom(1.1);", "+", title = "Zoom in"),
+        tags$button(type = "button", class = "btn btn-sm btn-default", onclick = "copsFlowZoom(0.9);", "-", title = "Zoom out"),
+        tags$button(type = "button", class = "btn btn-sm btn-default", onclick = "copsFlowFit();", "Fit", title = "Fit topology")
+      ),
+      div(class = "cops-net-flow-viewport", id = "cops-net-flow-viewport", tabindex = "0",
+        div(class = "cops-net-flow-stage", id = "cops-net-flow-stage",
+          tags$svg(class = "cops-net-flow-connectors", id = "cops-net-flow-connectors", `aria-hidden` = "true"),
+          div(class = "cops-net-root-card cops-net-flow-root", id = "cops-net-flow-root"),
+          div(class = "cops-net-flow-domains", id = "cops-net-flow-domains")
+        )
+      ),
+      div(class = "cops-net-flow-status", id = "cops-net-flow-status", role = "status", `aria-live` = "polite")
+    )
   )
 }
 

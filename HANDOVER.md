@@ -640,39 +640,43 @@ FAIL item:
 
 ---
 
-## Network Topology Refactor (2026-08-27)
+## Network Topology NOC Flow (2026-08-27)
 
-### Files added / changed
+### Files changed
 
-- `R/network.R` — CIDR parse/containment memoization (`COPS_CIDR_CACHE`), vectorized interface table, refactored findings using the flattened interface list.
-- `R/network_tree.R` — new: stable tree IDs, `tree_index`, lazy child lookup, search, detail helpers.
-- `R/network_ui.R` — new tree container and detail panel; the first Network tab is now the tree.
-- `www/network-topology.js` — new: client-side lazy tree, expand/collapse, search, selection, toolbar.
-- `www/network-topology.css` — new: tree and detail panel styling.
-- `app.R` — `network_model` is `bindCache()`'d on snapshot hash + layout trigger; debounced `network_search`; custom message observers for tree expand/search/select/expand-all.
+- `R/network.R` — retains CIDR memoization/vectorized model and adds separate model/flow structural fingerprints; rack-only edits cannot rebuild the flow.
+- `R/network_tree.R` — retains stable tree/search infrastructure and adds flow rows, aligned search paths, compact flow projection, focus, and lazy subnet-node lookup.
+- `R/network_ui.R` — first sub-tab is `Topology`; active rendering uses a fixed NOC flow shell while the historical SVG renderer is retained for comparison.
+- `www/network-topology.js` — retains internal tree support and adds mounted flow rendering, orthogonal connectors, expansion, search/filter emphasis, zoom/pan, and navigation persistence.
+- `www/network-topology.css` — retains tree styles and adds COPS NOC flow/domain/subnet/node styling.
+- `app.R` — uses `NETWORK_MODEL_CACHE` and `NETWORK_FLOW_CACHE` with separate structural keys and sends compact flow/focus/lazy-node messages.
 
 ### Behavior
 
-- Network Topology now renders a progressive tree: zone → cluster → subnet → host → interface → IP.
-- Only one level of children is sent to the browser at a time, with stable IDs and a client-side DOM cache.
-- Search filters hostnames, IPs, CIDRs, MACs, and classifications with a 250 ms debounce.
-- Selecting a node shows a detail panel with counts, CIDR, gateway, VLAN, MAC, MTU, speed, and findings.
-- A breadcrumb above the tree shows the full selected path.
-- Zoom with `Ctrl`+mouse wheel; pan with the panel scrollbars. **Reset view** restores zoom and reloads the root.
-- Expansion state and selection survive snapshot refresh and switching to another main tab and back.
-- The Subnets, Interfaces, Routes, BMC, and Health sub-tabs and CSV/JSON/Report downloads remain unchanged.
+- Network Topology renders COPS root → network domains → subnet rows, with nodes loaded when a subnet `+` is selected.
+- Selecting the subnet body opens the existing detail modal.
+- Search matches hostname, IP, MAC, and CIDR after a 250 ms debounce; dropdown filters emphasize matching paths.
+- Zoom, fit, pointer/scroll pan, expansions, and flow selection remain client-side.
+- Repeated structural fingerprints are ignored, so telemetry polling does not replace the flow DOM or reset its viewport.
+- `main_nav` and `network_tabs` are persisted independently and restored after UI/auth reconstruction.
+- Subnets, Interfaces, Routes, BMC, Health/Findings, CSV, JSON, and Report behavior remains unchanged.
 
 ### Performance (512-node production snapshot)
 
-| Metric | Before | After |
-|---|---|---|
-| `cops_network_build()` | ~6.4 s | ~3.5–4.5 s |
-| `cops_network_infographic_ui()` | ~15.9 s | no longer on critical path; tree is ~0 s per level |
-| Initial tree payload | N/A (full SVG/HTML) | ~1 KB root + ~1.5 KB per child level |
+| Metric | Historical Flow | Tree | Optimized Flow |
+|---|---:|---:|---:|
+| Normalized model build | 6.788 s | 4.550 s | 4.550 s (shared) |
+| Topology model creation | 17.233 s | 1.027 s | 0.053 s warm |
+| Initial topology render | ~17.471 s server path | 0.010 s server prep | 0.023 s prep; 0.026 s browser DOM |
+| Search | nested/full scan | <0.001 s | 0.001 s |
+| Filter | nested/full scan | N/A | <0.001 s |
+| Subnet detail | 0.037 s | 0.037 s | 0.037 s |
+
+The optimized initial payload is about 4.5 KB and excludes lazy node children.
 
 ### Verification
 
-- All R source files parse.
-- `tests/test-*.R` pass.
-- `./bin/cops-sanity-check` passes with only pre-existing warnings (uncommitted changes, missing `production` branch, duplicate OS IPs).
-- Smoke test: `cops_cache_read()` → `cops_network_build()` → `cops_network_tree_root()` → `cops_network_tree_children()` successfully reaches IP leaves.
+- All changed R sources and `app.R` parse.
+- `tests/test-network-tree.R` passes on the 512-node snapshot.
+- `tests/test-network-flow.R` validates fingerprint stability, payload size, lazy expansion, search/filter behavior, tab naming, and performance.
+- `node --check www/network-topology.js` passes.

@@ -135,34 +135,39 @@ is clicked.
 
 #### 11. Network model cache
 
-The Network Topology tab uses a dedicated `network_model` reactive:
+The Network Topology tab uses separate normalized-model and flow-model caches:
 
 ```text
 view_data()
-    ↓
-cops_network_build()
-    ↓
-NETWORK_MODEL_CACHE (cachem::cache_mem, keyed by snapshot hash + layout trigger)
-    ↓
-tree_index / indexes / findings / subnets_df / interfaces_df / routes_df / bmc_df
-    ↓
-Client-side tree (lazy), tables, downloads, report
+    ├── model fingerprint changed → cops_network_build() → NETWORK_MODEL_CACHE
+    └── flow fingerprint changed  → cops_network_flow_model() → NETWORK_FLOW_CACHE
+                                      ↓
+                         Mounted NOC flow + table data
+
+unchanged fingerprint → no cache invalidation or flow DOM replacement
 ```
 
-`cops_network_build()` runs once per actual snapshot/layout change, not on
-every poll. It builds fast lookup indexes and a flat `tree_index` for the
-progressive tree, then precomputes `findings_by_subnet` / `findings_by_host` /
-`findings_by_iface` so the UI never repeats expensive CIDR or nested scans.
+The model key projects node identity, cluster/rack/type, BMC address, SSH
+reachability, and NIC inventory. The flow key omits rack/type/reachability fields
+that do not affect the flow. CPU, memory, GPU, Slurm, fan, and temperature
+updates therefore rebuild neither model nor flow. The
+normalized model retains CIDR memoization, vectorized tables, flat tree/search
+indexes, and precomputed `findings_by_subnet` / `findings_by_host` /
+`findings_by_iface`.
 
-#### 12. Network tree render
+#### 12. Network flow render
 
-The Network Topology tree tab is rendered client-side:
+The first Network sub-tab is the client-rendered NOC flow:
 
-- `R/network_tree.R` builds `tree_index` with stable IDs (`zone/.../cluster/.../subnet/.../host/.../iface/.../ip/...`).
-- `www/network-topology.js` requests one level of children at a time via `Shiny.setInputValue('cops_network_tree_expand', id)`.
-- The server returns JSON children; the DOM is appended incrementally.
-- The **Search** box debounces at 250 ms and the server returns matching IDs; the client expands ancestors and highlights matches.
-- Selecting a node requests `cops_network_tree_select`; the server renders the detail panel.
+- The initial message contains only the COPS root and compact domain/subnet
+  summaries; node/interface details are excluded.
+- Expanding a subnet requests its stable-ID node children with
+  `cops_network_flow_expand` and appends them without replacing the canvas.
+- Search is debounced at 250 ms and uses aligned tree search/CIDR/host indexes.
+- Filter messages emphasize matching domains, subnets, and nodes without model
+  recomputation.
+- Client state preserves zoom, pan, expanded subnets, `main_nav`, and
+  `network_tabs`; repeated fingerprints are ignored.
 
 ## Fetch Missing Data
 

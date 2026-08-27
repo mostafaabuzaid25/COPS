@@ -246,3 +246,238 @@
   word-break: break-word;
   font-family: var(--cops-ds-mono);
 }
+
+.cops-net-flow-frame {
+  position: relative;
+  width: 100%;
+  min-height: 560px;
+  margin-top: 12px;
+  overflow: hidden;
+  background: #0d1117;
+  border: 1px solid var(--cops-ds-border);
+  border-radius: var(--cops-ds-radius-lg);
+}
+
+.cops-net-flow-viewport {
+  width: 100%;
+  min-height: 540px;
+  max-height: 78vh;
+  overflow: auto;
+  cursor: grab;
+  overscroll-behavior: contain;
+}
+
+.cops-net-flow-viewport.cops-net-flow-panning {
+  cursor: grabbing;
+  user-select: none;
+}
+
+.cops-net-flow-stage {
+  position: relative;
+  min-width: max-content;
+  min-height: 520px;
+  padding: 28px 38px 42px;
+  transform-origin: top left;
+  box-sizing: border-box;
+}
+
+.cops-net-flow-connectors {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.cops-net-flow-connectors path {
+  fill: none;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.86;
+}
+
+.cops-net-flow-root {
+  position: relative;
+  z-index: 2;
+  width: 180px;
+  height: 60px;
+  margin: 0 auto 108px;
+}
+
+.cops-net-flow-domains {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 300px;
+  gap: 32px;
+  align-items: start;
+}
+
+.cops-net-flow-domain {
+  width: 300px;
+  min-height: 230px;
+  height: auto;
+  border-top: 4px solid var(--cops-net-domain-color);
+  border-left: 4px solid var(--cops-net-domain-color);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35), 0 0 0 1px color-mix(in srgb, var(--cops-net-domain-color) 35%, transparent);
+  transition: opacity 0.14s ease, filter 0.14s ease;
+}
+
+.cops-net-flow-domain > .cops-net-subnets {
+  overflow: visible;
+}
+
+.cops-net-flow-subnet {
+  border-radius: 5px;
+  transition: opacity 0.14s ease, outline-color 0.14s ease;
+}
+
+.cops-net-flow-subnet-row {
+  padding-left: 5px;
+}
+
+.cops-net-flow-toggle {
+  flex: 0 0 20px;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid #30363d;
+  border-radius: 4px;
+  background: #161b22;
+  color: #c9d1d9;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.cops-net-flow-toggle:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.cops-net-flow-detail {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+
+.cops-net-flow-detail:focus,
+.cops-net-flow-toggle:focus {
+  outline: 2px solid #58a6ff;
+  outline-offset: 1px;
+}
+
+.cops-net-flow-node-list {
+  display: none;
+  margin: 3px 0 7px 14px;
+  padding-left: 9px;
+  border-left: 2px solid #30363d;
+  color: #8b949e;
+  font-size: 0.72rem;
+}
+
+.cops-net-flow-expanded > .cops-net-flow-node-list {
+  display: block;
+}
+
+.cops-net-flow-node {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 5px 4px;
+  border-bottom: 1px solid #21262d;
+  transition: background 0.12s ease;
+}
+
+.cops-net-flow-node:last-child {
+  border-bottom: 0;
+}
+
+.cops-net-flow-node-main {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-direction: column;
+}
+
+.cops-net-flow-node-name {
+  overflow: hidden;
+  color: #c9d1d9;
+  font-family: ui-monospace, Consolas, "Liberation Mono", Menlo, monospace;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cops-net-flow-node-meta {
+  overflow: hidden;
+  color: #8b949e;
+  font-size: 0.66rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cops-net-flow-node-count {
+  flex: 0 0 auto;
+  color: #8b949e;
+  white-space: nowrap;
+}
+
+.cops-net-finding-info {
+  display: inline-block;
+  min-width: 16px;
+  padding: 1px 4px;
+  border-radius: 8px;
+  background: #4dabf7;
+  color: #fff;
+  font-size: 0.65rem;
+  font-weight: 700;
+  text-align: center;
+}
+
+.cops-net-flow-filtering .cops-net-flow-domain:not(.cops-net-flow-match),
+.cops-net-flow-filtering .cops-net-flow-subnet:not(.cops-net-flow-match) {
+  opacity: 0.18;
+  filter: grayscale(0.8);
+}
+
+.cops-net-flow-filtering .cops-net-flow-subnet.cops-net-flow-match {
+  outline: 1px solid #58a6ff;
+  outline-offset: 1px;
+}
+
+.cops-net-flow-node-match {
+  background: rgba(88, 166, 255, 0.18);
+  box-shadow: inset 2px 0 #58a6ff;
+}
+
+.cops-net-flow-status {
+  position: absolute;
+  right: 12px;
+  bottom: 7px;
+  z-index: 4;
+  color: #8b949e;
+  font-size: 0.68rem;
+  pointer-events: none;
+}
+
+@media (max-width: 900px) {
+  .cops-net-flow-stage {
+    padding-right: 22px;
+    padding-left: 22px;
+  }
+
+  .cops-net-flow-domains {
+    grid-auto-columns: 280px;
+    gap: 24px;
+  }
+
+  .cops-net-flow-domain {
+    width: 280px;
+  }
+}

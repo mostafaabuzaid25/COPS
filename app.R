@@ -84,6 +84,11 @@ NETWORK_MODEL_CACHE <- cachem::cache_mem(
   max_age = 3600,
   evict = "lru"
 )
+NETWORK_FLOW_CACHE <- cachem::cache_mem(
+  max_size = 16 * 1024 * 1024,
+  max_age = 3600,
+  evict = "lru"
+)
 
 source("R/recommendations.R")
 source("R/report.R")
@@ -242,7 +247,7 @@ cops_main_app_ui <- function() {
       div(style = "padding: 12px 14px;",
         uiOutput("network_overview"),
         uiOutput("network_toolbar"),
-        uiOutput("network_main")
+        cops_network_main_ui()
       )
     ),
 
@@ -640,13 +645,27 @@ server <- function(input, output, session) {
 
   #' Normalized network topology model derived from view_data.
   #'
-  #' Cache key is the snapshot content hash plus the rack layout trigger so
-  #' that the model rebuilds only when the snapshot or racks.csv actually
-  #' change. The cache is bounded and LRU-evicted.
+  #' Cache key is a network-only structural fingerprint so unrelated telemetry
+  #' updates do not invalidate the model. The cache is bounded and LRU-evicted.
+  network_structure_id <- reactiveVal(isolate(cops_network_snapshot_id(view_data())))
+  network_flow_structure_id <- reactiveVal(isolate(cops_network_flow_snapshot_id(view_data())))
+  observeEvent(view_data(), {
+    data <- view_data()
+    next_id <- cops_network_snapshot_id(data)
+    next_flow_id <- cops_network_flow_snapshot_id(data)
+    if (!identical(next_id, isolate(network_structure_id()))) network_structure_id(next_id)
+    if (!identical(next_flow_id, isolate(network_flow_structure_id()))) network_flow_structure_id(next_flow_id)
+  }, ignoreNULL = FALSE)
+
   network_model <- reactive({
     cops_network_build(view_data())
   }) |>
-    bindCache(snapshot_hash(), layout_trigger(), cache = NETWORK_MODEL_CACHE)
+    bindCache(network_structure_id(), cache = NETWORK_MODEL_CACHE)
+
+  network_flow_model <- reactive({
+    cops_network_flow_model(network_model())
+  }) |>
+    bindCache(network_flow_structure_id(), cache = NETWORK_FLOW_CACHE)
 
   # --- app bar / alerts ----------------------------------------------------
 
@@ -6262,6 +6281,43 @@ server <- function(input, output, session) {
   output$network_overview <- renderUI({ cops_network_overview_ui(network_model()) })
   output$network_toolbar <- renderUI({ cops_network_toolbar_ui(network_model()) })
   output$network_main <- renderUI({ cops_network_main_ui() })
+  output$network_infographic <- renderUI({ cops_network_infographic_ui() })
+
+  network_search <- debounce(reactive(input$network_search), 250)
+
+  observeEvent(list(authenticated(), network_flow_structure_id()), {
+    req(isTRUE(authenticated()))
+    session$sendCustomMessage("cops:flow-model", cops_network_flow_payload(network_flow_model()))
+  }, ignoreNULL = TRUE)
+
+  network_flow_focus <- reactive({
+    req(isTRUE(authenticated()))
+    cops_network_flow_focus(
+      network_flow_model(),
+      network_search(),
+      input$network_filter_subnet,
+      input$network_filter_node,
+      input$network_filter_class
+    )
+  })
+
+  observeEvent(network_flow_focus(), {
+    session$sendCustomMessage("cops:flow-focus", network_flow_focus())
+  }, ignoreNULL = FALSE)
+
+  observeEvent(input$cops_network_flow_expand, {
+    req(isTRUE(authenticated()))
+    flow <- network_flow_model()
+    cidr <- as.character(input$cops_network_flow_expand)
+    req(flow, nzchar(cidr))
+    session$sendCustomMessage("cops:flow-nodes", list(
+      fingerprint = flow$fingerprint,
+      cidr = cidr,
+      nodes = cops_network_flow_nodes(flow, cidr)
+    ))
+  }, ignoreNULL = TRUE)
+
+  outputOptions(output, "network_infographic", suspendWhenHidden = FALSE)
 
   output$network_tree <- renderUI({
     req(input$main_nav == "Network Topology")
@@ -6312,8 +6368,6 @@ server <- function(input, output, session) {
 
   # Debounce free-text search so every keystroke does not force a full table
   # scan and reactive invalidation.
-  network_search <- debounce(reactive(input$network_search), 250)
-
   output$network_interfaces_table <- DT::renderDT({
     m <- network_model()
     if (is.null(m) || is.null(m$interfaces_df) || nrow(m$interfaces_df) == 0) return(DT::datatable(data.frame()))

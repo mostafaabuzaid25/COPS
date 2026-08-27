@@ -10,28 +10,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Network Topology performance refactor and interactive tree (2026-08-27)
+### Network Topology performance architecture and NOC flow (2026-08-27)
 
 #### Performance
 - Added bounded CIDR parse / containment memoization cache in `R/network.R` (`COPS_CIDR_CACHE`, `cops_cidr_cache_reset`).
-- Vectorized `cops_interfaces_to_df()` and replaced row-by-row `rbind` with pre-allocated columns.
-- Refactored `cops_network_findings()` to use the flattened `interfaces` list and precomputed host/subnet maps instead of re-calling `cops_node_interfaces()` and re-parsing CIDRs per node.
-- Precomputed `findings_by_subnet` / `findings_by_host` / `findings_by_iface` in `cops_network_build()` so UI rendering no longer repeats nested scans.
-- Wrapped `network_model` in `app.R` with `shiny::bindCache(snapshot_hash(), layout_trigger())` backed by `NETWORK_MODEL_CACHE` (`cachem::cache_mem`, 64 MB, 1 h LRU).
-- Debounced `network_search` to 250 ms to avoid a full row scan on every keystroke.
+- Vectorized `cops_interfaces_to_df()` and retained precomputed host/interface/subnet and findings indexes.
+- Added model and flow structural fingerprints (`cops_network_snapshot_id()`, `cops_network_flow_snapshot_id()`) so unrelated telemetry never invalidates topology and rack-only edits do not rebuild the flow.
+- `NETWORK_MODEL_CACHE` stores the normalized model and `NETWORK_FLOW_CACHE` stores the lightweight domain/subnet projection.
+- Added search-aligned CIDR/host indexes and `tree_index$flow_rows`, avoiding interface scans during flow creation and interaction.
+- Debounced `network_search` to 250 ms.
 
-#### Interactive Network Topology tree
-- Added `R/network_tree.R` with stable IDs, a flat `tree_index`, lazy child lookup, debounced search, and detail helpers.
-- Added `www/network-topology.js` and `www/network-topology.css` for a client-side, progressively expandable tree.
-- Network Topology now shows: zone → cluster → subnet → host → interface → IP, with expand/collapse, search, selection, detail panel, and a breadcrumb path.
-- Only visible tree levels are sent from the server; expansion state and selection survive snapshot refresh and tab switches.
-- Zoom with `Ctrl`+mouse wheel; the panel scrollbars provide pan. **Reset view** restores zoom and reloads the root.
-- Toolbar: Expand all (capped at 5000 nodes), Collapse all, Reset view, Find.
+#### NOC-style Topology flow
+- Restored `Topology` as the first Network sub-tab; the Tree is no longer exposed as the primary presentation.
+- Reused the approved COPS root, orthogonal connectors, network-domain cards, health state, node/subnet/finding counts, color legend, and clickable subnet rows.
+- Added lazy subnet-to-node expansion using stable IDs and compact custom Shiny messages.
+- Added fast hostname/IP/MAC/CIDR search and subnet/node/class emphasis without network recomputation.
+- Added client-side zoom, fit, pointer/scroll pan, expansion preservation, and repeat-fingerprint suppression.
+- Persisted `main_nav` and `network_tabs` independently in browser storage.
+- Kept Subnets, Interfaces, Routes, BMC, Health/Findings, downloads, and subnet detail behavior intact.
 
 #### Verification
-- `cops_network_build()` on the 512-node production snapshot dropped from ~6.4 s to ~3.5–4.5 s.
-- The previous ~15.9 s `cops_network_infographic_ui()` bottleneck is no longer on the critical path.
-- All `tests/test-*.R` pass; `./bin/cops-sanity-check` reports only pre-existing warnings.
+- 512-node snapshot: normalized model ~4.55 s, warm flow projection ~53 ms, initial shell/payload preparation ~23 ms, representative 4-domain/12-subnet Chromium DOM render ~26 ms, search ~1 ms, payload ~4.5 KB.
+- Historical nested findings/NOC rendering measured ~17.47 s; the optimized flow does not execute that path.
+- `tests/test-network-tree.R` and `tests/test-network-flow.R` pass.
 
 ### Engineering audit and hardening pass (2026-08-24)
 
