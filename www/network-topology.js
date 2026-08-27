@@ -853,7 +853,9 @@
       zoom(event.deltaY > 0 ? 0.9 : 1.1);
     }, {passive: false});
     viewport.addEventListener('pointerdown', function(event) {
-      if (event.button !== 0 || event.target.closest('button')) return;
+      // Expansion rows use native <summary> controls. Never capture their
+      // pointer for canvas panning or the click will not toggle <details>.
+      if (event.button !== 0 || event.target.closest('button, summary, a, input, select, textarea')) return;
       state.drag = {x: event.clientX, y: event.clientY, left: viewport.scrollLeft, top: viewport.scrollTop};
       viewport.setPointerCapture(event.pointerId);
       viewport.classList.add('cops-net-flow-panning');
