@@ -359,14 +359,14 @@ cops_render_slot <- function(slot, nodes, mode, rack_name = "") {
                        nzchar(slot$cluster) && slot$cluster != "unassigned") {
       bg <- cops_darken_colour(cc_infra)
       span(class = "cops-slot-badge",
-           style = sprintf("color:#fff;background:%s;border:1px solid %s;", bg, bg),
+           style = sprintf("color:var(--cops-rack-text);background:%s;border:1px solid %s;", bg, bg),
            cluster_disp)
     } else NULL
     type_colour <- cops_type_color(slot$kind)
     # Infrastructure type is shown by a coloured left border and a coloured
     # node-name pill; the type label itself is removed to avoid duplication.
     infra_style <- sprintf("%s border-left: 4px solid %s;", style, type_colour)
-    name_style <- sprintf("color:#fff;background:%s;padding:1px 5px;border-radius:2px;text-shadow:none;min-width:0;width:fit-content;max-width:100%%;flex:0 1 auto;", type_colour)
+    name_style <- sprintf("color:var(--cops-rack-text);background:%s;padding:1px 5px;border-radius:2px;text-shadow:none;min-width:0;width:fit-content;max-width:100%%;flex:0 1 auto;", type_colour)
     return(div(class = "cops-ru",
       div(class = "cops-ru-label", ru_labels),
       div(class = paste("cops-slot cops-slot-infra", kindclass), style = infra_style,
@@ -411,7 +411,7 @@ cops_render_slot <- function(slot, nodes, mode, rack_name = "") {
                        nzchar(slot$cluster) && slot$cluster != "unassigned") {
     bg <- cops_darken_colour(cc)
     span(class = "cops-slot-badge",
-         style = sprintf("color:#fff;background:%s;border:1px solid %s;", bg, bg),
+         style = sprintf("color:var(--cops-rack-text);background:%s;border:1px solid %s;", bg, bg),
          cluster_disp)
   } else NULL
   node_type <- if (!is.null(node) && !is.null(node$type)) node$type else slot$node_class
@@ -420,7 +420,7 @@ cops_render_slot <- function(slot, nodes, mode, rack_name = "") {
   # itself is white text inside a coloured pill so it is readable and the type
   # is instantly recognisable, like the Slurm state badge.
   slot_style <- sprintf("%s border-left-color:%s !important;", style, type_colour)
-  name_style <- sprintf("color:#fff;background:%s;padding:1px 5px;border-radius:2px;text-shadow:none;min-width:0;width:fit-content;max-width:100%%;flex:0 1 auto;", type_colour)
+  name_style <- sprintf("color:var(--cops-rack-text);background:%s;padding:1px 5px;border-radius:2px;text-shadow:none;min-width:0;width:fit-content;max-width:100%%;flex:0 1 auto;", type_colour)
 
   div(class = "cops-ru",
     div(class = "cops-ru-label", ru_labels),
@@ -437,7 +437,7 @@ cops_render_slot <- function(slot, nodes, mode, rack_name = "") {
       div(class = "cops-slot-name", style = name_style, device_name),
       div(class = "cops-slot-value",
           span(class = "cops-slot-badge cops-slot-state",
-               style = sprintf("color:#fff;background:%s;border:1px solid %s;max-width:100%%;overflow:hidden;text-overflow:ellipsis;", look$colour, look$colour),
+               style = sprintf("color:var(--cops-rack-text);background:%s;border:1px solid %s;max-width:100%%;overflow:hidden;text-overflow:ellipsis;", look$colour, look$colour),
                look$text)),
       if (nzchar(subtitle)) div(class = "cops-slot-sub", subtitle) else NULL,
       cluster_badge
