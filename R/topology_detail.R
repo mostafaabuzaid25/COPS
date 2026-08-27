@@ -96,11 +96,11 @@ cops_sparkline_svg <- function(values, mode = "cpu", width = 280, height = 60, m
     return(shiny::tags$svg(viewBox = paste("0 0", width, height),
                            width = "100%", height = "100%",
                            class = "cops-sparkline",
-                           cops_text(width / 2, height / 2, "No data", size = "10px", fill = "#8b949e")))
+                           cops_text(width / 2, height / 2, "No data", size = "10px", fill = "var(--cops-topo-text-dim)")))
   }
   d <- paste0("M", pts[[1]]$x, ",", pts[[1]]$y,
               paste(vapply(pts[-1], function(p) paste0(" L", p$x, ",", p$y), character(1)), collapse = ""))
-  stroke <- tryCatch(cops_metric_color(mode, if (is.null(max)) 1 else max(0, min(1, mean(v, na.rm = TRUE) / max))), error = function(e) "#58a6ff")
+  stroke <- tryCatch(cops_bar_color(if (is.null(max)) 1 else max(0, min(1, mean(v, na.rm = TRUE) / max))), error = function(e) "var(--cops-info)")
   shiny::tags$svg(viewBox = paste("0 0", width, height),
                   width = "100%", height = "100%",
                   class = "cops-sparkline",
@@ -150,11 +150,11 @@ cops_cpu_heatmap_svg <- function(cores, width = 400, height = 220) {
     y <- oy + row * (cell + pad)
     fill <- if (isTRUE(c$online)) {
       if (is.finite(c$usage_pct)) {
-        tryCatch(cops_metric_color("cpu", c$usage_pct / 100), error = function(e) "#3fb950")
-      } else "#30363d"
-    } else "#161b22"
-    stroke <- if (isTRUE(c$online)) "#8b949e" else "#f85149"
-    text_col <- if (isTRUE(c$online) && is.finite(c$usage_pct) && c$usage_pct > 60) "#0b0b0b" else "#c9d1d9"
+        tryCatch(cops_bar_color(c$usage_pct / 100), error = function(e) "var(--cops-good)")
+      } else "var(--cops-topo-border)"
+    } else "var(--cops-topo-surface)"
+    stroke <- if (isTRUE(c$online)) "var(--cops-topo-text-dim)" else "var(--cops-bad)"
+    text_col <- if (isTRUE(c$online) && is.finite(c$usage_pct) && c$usage_pct > 60) "var(--cops-text-invert)" else "var(--cops-contrast)"
 
     tooltip <- sprintf("Physical Core %s\nLogical CPUs: %s\nUsage: %s\nFreq: %s\nOnline: %s",
                        cops_or_dash(c$core_id, "?"),
@@ -166,7 +166,7 @@ cops_cpu_heatmap_svg <- function(cores, width = 400, height = 220) {
     children[[length(children) + 1L]] <- shiny::tags$g(class = "cops-topo-heat-cell",
       shiny::tags$title(tooltip),
       cops_rect(x, y, cell, cell, rx = 3, fill = fill, stroke = stroke, stroke_width = 1),
-      if (cell >= 10 && is.finite(c$usage_pct)) cops_text(x + cell / 2, y + cell / 2 + 3, paste0(round(c$usage_pct), "%"), size = sprintf("%dpx", max(7, round(cell * 0.25))), fill = text_col, weight = "bold") else NULL
+      if (cell >= 14 && is.finite(c$usage_pct)) cops_text(x + cell / 2, y + cell / 2 + 3, paste0(round(c$usage_pct), "%"), size = sprintf("%dpx", max(7, round(cell * 0.25))), fill = text_col, weight = "bold", max_width = cell - 2) else NULL
     )
   }
   do.call(shiny::tags$svg, c(list(viewBox = paste("0 0", width, height),

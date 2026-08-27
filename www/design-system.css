@@ -191,13 +191,14 @@
 .cops-ds-progress-text {
   position: absolute; top: 0; left: 0; right: 0; bottom: 0;
   display: flex; align-items: center; justify-content: space-between;
+  gap: 6px;
   padding: 0 var(--cops-ds-space-3);
   font-size: 10px; font-family: var(--cops-ds-mono);
   color: var(--cops-ds-text);
   text-shadow: 0 1px 1px rgba(0,0,0,0.5);
 }
-.cops-ds-progress-label { font-weight: 600; }
-.cops-ds-progress-cap   { color: var(--cops-ds-text-mute); }
+.cops-ds-progress-label { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.cops-ds-progress-cap   { color: var(--cops-ds-text-mute); white-space: nowrap; flex: 0 0 auto; }
 
 /* ==========================================================================
    Empty / missing / alert

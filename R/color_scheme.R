@@ -437,6 +437,25 @@ cops_metric_color <- function(mode, fraction) {
   sprintf("#%02X%02X%02X", rgb[1,1], rgb[2,1], rgb[3,1])
 }
 
+COPS_BAR_PALETTE <- grDevices::colorRampPalette(c("#2ecc71", "#f1c40f", "#e74c3c"))(9)
+
+#' Green-yellow-red colour for load/temperature/power bars.
+#' Fraction in [0, 1] (0 = green, 1 = red).
+cops_bar_color <- function(fraction) {
+  if (!is.finite(fraction)) return("#6F7D90")
+  fraction <- max(0, min(1, fraction))
+  n <- length(COPS_BAR_PALETTE)
+  pos <- fraction * (n - 1)
+  i <- floor(pos) + 1
+  if (i >= n) return(COPS_BAR_PALETTE[n])
+  if (i < 1) return(COPS_BAR_PALETTE[1])
+  t <- pos - (i - 1)
+  low <- col2rgb(COPS_BAR_PALETTE[i])
+  hi  <- col2rgb(COPS_BAR_PALETTE[i + 1])
+  rgb <- round(low + t * (hi - low))
+  sprintf("#%02X%02X%02X", rgb[1,1], rgb[2,1], rgb[3,1])
+}
+
 #' Backwards-compatible heat colour alias.  Uses the temperature palette.
 cops_heat_colour <- function(fraction) {
   cops_metric_color("temperature", fraction)

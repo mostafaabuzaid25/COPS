@@ -121,6 +121,8 @@ ui <- fluidPage(
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("topology.css?v=", as.integer(file.info("www/topology.css")$mtime))),
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("network-topology.css?v=", as.integer(file.info("www/network-topology.css")$mtime))),
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("brand/cops-brand.css?v=", as.integer(file.info("www/brand/cops-brand.css")$mtime))),
+    tags$link(rel = "stylesheet", type = "text/css", href = paste0("theme.css?v=", as.integer(file.info("www/theme.css")$mtime))),
+    tags$script(src = paste0("theme.js?v=", as.integer(file.info("www/theme.js")$mtime))),
     tags$meta(name = "viewport", content = "width=device-width, initial-scale=1"),
     tags$script(HTML("
       // Native color input binding so palette edits are reported to Shiny.
@@ -161,6 +163,8 @@ cops_main_app_ui <- function() {
       div(class = "cops-appbar-meta",
         uiOutput("cache_badge", inline = TRUE),
         cops_report_button(),
+        actionButton("cops-theme-toggle", label = NULL, icon = icon("adjust"),
+                     title = "Toggle light/dark theme", class = "btn btn-sm"),
         actionButton("refresh", "Refresh (Slurm)", class = "btn btn-sm"),
         actionButton("refresh_full", "Full Refresh", class = "btn btn-sm"),
         actionButton("logout_btn", "Logout", class = "btn btn-sm")

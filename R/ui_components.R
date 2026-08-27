@@ -133,7 +133,7 @@ cops_ds_kpi_grid <- function(...) div(class = "cops-ds-kpi-grid", ...)
 # Progress
 # ---------------------------------------------------------------------------
 cops_ds_progress <- function(value, max_value = 100, unit = "percent", kind = "good",
-                            digits = 1, label = NULL, cap = NULL) {
+                            digits = 1, label = NULL, cap = NULL, mode = NULL) {
   v <- suppressWarnings(as.numeric(value))
   if (length(v) == 0 || is.na(v) || !is.finite(v)) {
     return(span(class = "cops-ds-na", "not collected"))
@@ -157,8 +157,14 @@ cops_ds_progress <- function(value, max_value = 100, unit = "percent", kind = "g
   if (is.null(cap)) {
     cap <- if (unit == "percent") "OF 100%" else paste("/", round(m, 1), unit)
   }
+  fill <- if (!is.null(mode) && mode %in% c("cpu", "temperature", "power", "gpu", "memory")) {
+    paste0("background:", cops_bar_color(pct / 100), ";")
+  } else if (!is.null(mode) && mode == "activity") {
+    "background:var(--cops-ds-accent);"
+  } else ""
   div(class = paste("cops-ds-progress", kind),
-    div(class = "cops-ds-progress-bar", style = sprintf("width:%.2f%%;", pct)),
+    div(class = "cops-ds-progress-bar",
+        style = sprintf("width:%.2f%%; %s", pct, fill)),
     div(class = "cops-ds-progress-text",
         span(class = "cops-ds-progress-label", label),
         span(class = "cops-ds-progress-cap", cap))
