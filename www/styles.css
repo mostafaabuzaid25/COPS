@@ -1200,14 +1200,14 @@ hr { border-color: var(--cops-border); }
 
 .cops-slot-empty {
   cursor: pointer;
-  color: var(--cops-text-dim);
+  color: #f0f0f0;
   display: flex;
   align-items: center;
   justify-content: center;
 }
 .cops-slot-empty:hover {
-  background: repeating-linear-gradient(45deg, #1b2028, #1b2028 4px,
-                                        #1f2530 4px, #1f2530 8px);
+  background: repeating-linear-gradient(45deg, var(--cops-rack-empty-2), var(--cops-rack-empty-2) 4px,
+                                        var(--cops-rack-empty-1) 4px, var(--cops-rack-empty-1) 8px) !important;
   color: var(--cops-accent);
 }
 
@@ -1653,8 +1653,16 @@ hr { border-color: var(--cops-border); }
 }
 .cops-color-swatch {
   display: inline-block;
+  border: 1px solid var(--cops-border-3) !important;
+  border-radius: 3px;
 }
-.cops-color-section { margin-bottom: 18px; }
+.cops-color-section {
+  background: var(--cops-surface);
+  border: 1px solid var(--cops-border);
+  border-radius: 4px;
+  padding: 10px 12px;
+  margin-bottom: 18px;
+}
 .cops-color-section-head {
   display: flex; align-items: center; justify-content: space-between;
   gap: 12px; flex-wrap: wrap;
@@ -1689,7 +1697,7 @@ hr { border-color: var(--cops-border); }
 .cops-color-row {
   display: flex; align-items: center; gap: 8px;
   padding: 4px 8px;
-  background: #131a24; border: 1px solid var(--cops-border); border-radius: 3px;
+  background: var(--cops-bg-3); border: 1px solid var(--cops-border); border-radius: 3px;
   font-size: 11px;
 }
 .cops-color-row-label {
@@ -1699,6 +1707,12 @@ hr { border-color: var(--cops-border); }
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--cops-text-dim);
+}
+.cops-color-hex {
+  background: var(--cops-bg-3);
+  color: var(--cops-text);
+  border: 1px solid var(--cops-border-2);
+  border-radius: 3px;
 }
 .cops-metric-preview {
   width: 100%;
@@ -1710,8 +1724,8 @@ hr { border-color: var(--cops-border); }
   transform: translateY(-50%);
   font-size: 10px;
   font-weight: 700;
-  color: var(--cops-text);
-  text-shadow: 0 1px 2px rgba(0,0,0,0.9);
+  color: var(--cops-contrast);
+  text-shadow: none;
 }
 .cops-metric-preview-0 { left: 8px; }
 .cops-metric-preview-100 { right: 8px; }
