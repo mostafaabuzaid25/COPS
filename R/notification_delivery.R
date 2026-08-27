@@ -112,7 +112,9 @@ cops_notify_process_outbox <- function(limit = 50, con = NULL) {
     if (res) {
       cops_notify_update_message(row$message_id, "SENT", transport = transport, con = con)
     } else {
-      cops_notify_update_message(row$message_id, "RETRY", error = err, transport = transport, con = con)
+      next_attempt <- as.integer(row$attempt_count) + 1L
+      final_status <- if (next_attempt >= as.integer(COPS_NOTIFICATION_CFG$delivery$max_retries)) "FAILED" else "RETRY"
+      cops_notify_update_message(row$message_id, final_status, error = err, transport = transport, con = con)
     }
   }
 

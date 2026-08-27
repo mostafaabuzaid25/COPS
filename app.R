@@ -4061,6 +4061,10 @@ server <- function(input, output, session) {
     # Update the global in-memory config from the form inputs.
     COPS_NOTIFICATION_CFG$enabled <<- isTRUE(input$cfg_notify_enabled)
     COPS_NOTIFICATION_CFG$test_recipient <<- as.character(input$cfg_notify_test_recipient)[1]
+    COPS_NOTIFICATION_CFG$delivery$max_per_recipient_per_hour <<-
+      max(1L, as.integer(input$cfg_notify_max_per_hour %||% 12L))
+    COPS_NOTIFICATION_CFG$delivery$max_pending_per_recipient <<-
+      max(1L, as.integer(input$cfg_notify_max_pending %||% 5L))
 
     for (rule in names(COPS_NOTIFICATION_CFG$rules)) {
       val <- input[[paste0("cfg_notify_rule_", rule)]]

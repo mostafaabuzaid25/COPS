@@ -26,6 +26,11 @@ cops_auth_init_db()
 con <- DBI::dbConnect(RSQLite::SQLite(), tmp_db)
 cops_notify_init_db(con)
 
+cat("notification timestamp parsing: ")
+stamp <- format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")
+stopifnot(abs(as.numeric(difftime(Sys.time(), cops_notify_parse_time(stamp), units = "secs"))) < 2)
+cat("OK\n")
+
 # Minimal node for evaluation.
 make_node <- function(cpu_temp = 69, ssh = "reachable", bmc = "reachable") {
   list(
@@ -112,6 +117,38 @@ cat("OK\n")
 cat("outbox queued: ")
 out <- DBI::dbGetQuery(con, "SELECT count(*) FROM outbox WHERE template = 'rule_alert'")
 stopifnot(out[[1]] >= 1)
+cat("OK\n")
+
+cat("outbox event association: ")
+linked <- DBI::dbGetQuery(con,
+  "SELECT count(*) AS n FROM outbox WHERE template = 'rule_alert' AND event_id IS NOT NULL")
+stopifnot(linked$n[1] >= 1)
+cat("OK\n")
+
+cat("recipient flood cap: ")
+old_cap <- COPS_NOTIFICATION_CFG$delivery$max_per_recipient_per_hour
+COPS_NOTIFICATION_CFG$delivery$max_per_recipient_per_hour <- 1
+invisible(cops_notify_queue("cap@example.edu", "rule_alert", "one", "one", con = con))
+invisible(cops_notify_queue("cap@example.edu", "rule_alert", "two", "two", con = con))
+cap_rows <- DBI::dbGetQuery(con,
+  "SELECT status FROM outbox WHERE recipient = 'cap@example.edu' ORDER BY created_at")
+stopifnot(identical(cap_rows$status, c("PENDING", "SUPPRESSED")))
+COPS_NOTIFICATION_CFG$delivery$max_per_recipient_per_hour <- old_cap
+cat("OK\n")
+
+cat("duration requires continuous condition: ")
+persist <- cops_rule_default("CPU persistence")
+persist$enabled <- TRUE
+persist$duration <- 300
+persist$threshold <- "85"
+persist$recipient_group <- "hardware"
+persist <- cops_rule_save(persist, con, "tester")
+cops_rules_evaluate(list(nodes = list(node01 = make_node(90)), meta = list()), con)
+pending_state <- cops_rule_get_state(persist$rule_id, "node01", con)
+stopifnot(nzchar(cops_or_dash(pending_state$triggered_at, "")))
+cops_rules_evaluate(list(nodes = list(node01 = make_node(70)), meta = list()), con)
+reset_state <- cops_rule_get_state(persist$rule_id, "node01", con)
+stopifnot(!nzchar(cops_or_dash(reset_state$triggered_at, "")))
 cat("OK\n")
 
 cat("rule test: ")

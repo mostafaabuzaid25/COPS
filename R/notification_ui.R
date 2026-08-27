@@ -2,22 +2,32 @@
 
 cops_notify_config_ui <- function() {
   mail <- cops_discover_mail()
-  db_status <- tryCatch({
+  worker <- cops_notify_worker_status_read()
+  db_status <- tryCatch(local({
     con <- cops_notify_db()
-    on.exit(DBI::dbDisconnect(con), add = TRUE)
+    on.exit(DBI::dbDisconnect(con))
     cops_notify_init_db(con)
     "OK"
-  }, error = function(e) conditionMessage(e))
+  }), error = function(e) conditionMessage(e))
 
-  pending <- tryCatch({
+  delivery <- tryCatch(local({
     con <- cops_notify_db()
-    on.exit(DBI::dbDisconnect(con), add = TRUE)
-    c(
-      as.integer(DBI::dbGetQuery(con, "SELECT count(*) FROM outbox WHERE status IN ('PENDING','RETRY')")[[1]]),
-      as.integer(DBI::dbGetQuery(con, "SELECT count(*) FROM outbox WHERE status = 'FAILED'")[[1]]),
-      as.integer(DBI::dbGetQuery(con, "SELECT count(*) FROM events WHERE status IN ('OPEN','ACKNOWLEDGED')")[[1]])
-    )
-  }, error = function(e) c(0,0,0))
+    on.exit(DBI::dbDisconnect(con))
+    counts <- DBI::dbGetQuery(con,
+      "SELECT
+         coalesce(sum(CASE WHEN status IN ('PENDING','RETRY') THEN 1 ELSE 0 END),0) AS pending,
+         coalesce(sum(CASE WHEN status = 'FAILED' THEN 1 ELSE 0 END),0) AS failed,
+         coalesce(sum(CASE WHEN status = 'SUPPRESSED' THEN 1 ELSE 0 END),0) AS suppressed,
+         coalesce(sum(CASE WHEN status = 'SENT' THEN 1 ELSE 0 END),0) AS sent
+       FROM outbox")
+    recent <- DBI::dbGetQuery(con,
+      "SELECT created_at, template, status, transport, error_summary
+       FROM outbox ORDER BY created_at DESC LIMIT 8")
+    list(counts = counts, recent = recent)
+  }), error = function(e) list(
+    counts = data.frame(pending = 0, failed = 0, suppressed = 0, sent = 0),
+    recent = data.frame()))
+  counts <- delivery$counts[1, , drop = FALSE]
 
   group_items <- lapply(names(COPS_NOTIFICATION_CFG$groups), function(nm) {
     g <- COPS_NOTIFICATION_CFG$groups[[nm]]
@@ -50,6 +60,22 @@ cops_notify_config_ui <- function() {
 
   tagList(
     h4("Notification System"),
+    cops_ds_kpi_grid(
+      cops_ds_kpi("Rule worker", worker$status,
+                  if (isTRUE(worker$healthy)) "Runs centrally every minute" else worker$detail,
+                  if (isTRUE(worker$healthy)) "gap" else "bad"),
+      cops_ds_kpi("Mail transport", if (mail$ready) "READY" else "NOT READY",
+                  mail$transport, if (mail$ready) "gap" else "bad"),
+      cops_ds_kpi("Queued", counts$pending, "Pending and retry", if (counts$pending > 0) "warn" else "gap"),
+      cops_ds_kpi("Failed", counts$failed, "Needs attention", if (counts$failed > 0) "bad" else "gap"),
+      cops_ds_kpi("Suppressed", counts$suppressed, "Flood protection", "info"),
+      cops_ds_kpi("Sent", counts$sent, "Recorded deliveries", "gap")
+    ),
+    br(),
+    if (!isTRUE(worker$healthy)) div(class = "cops-banner cops-banner-warn",
+      icon("exclamation-triangle"),
+      " Scheduled rule evaluation is not healthy. Rules do not depend on an open browser; enable the COPS notification worker timer."),
+    if (!isTRUE(worker$healthy)) br(),
     div(class = "cops-ds-card compact",
       div(class = "cops-ds-card-header", "Mail Status"),
       div(class = "cops-ds-card-body",
@@ -70,9 +96,9 @@ cops_notify_config_ui <- function() {
       div(class = "cops-ds-card-body",
         cops_ds_dl(
           cops_ds_kv("Enabled", if (cops_notify_enabled()) "YES" else "NO"),
-          cops_ds_kv("Pending", pending[1]),
-          cops_ds_kv("Failed", pending[2]),
-          cops_ds_kv("Open events", pending[3]),
+          cops_ds_kv("Worker last check", cops_or_dash(worker$checked_at, "Never")),
+          cops_ds_kv("Worker detail", cops_or_dash(worker$detail)),
+          cops_ds_kv("Rules evaluated", cops_or_dash(worker$rules, "0")),
           cops_ds_kv("Test recipient", COPS_NOTIFICATION_CFG$test_recipient)
         )
       )
@@ -84,6 +110,17 @@ cops_notify_config_ui <- function() {
         checkboxInput("cfg_notify_enabled", "Enable notifications", value = cops_notify_enabled()),
         textInput("cfg_notify_test_recipient", "Test recipient",
                   value = COPS_NOTIFICATION_CFG$test_recipient),
+        h5("Flood protection and retries"),
+        div(class = "cops-ds-form-row",
+          numericInput("cfg_notify_max_per_hour", "Maximum emails per recipient / hour",
+                       value = COPS_NOTIFICATION_CFG$delivery$max_per_recipient_per_hour %||% 12,
+                       min = 1, max = 1000, step = 1, width = "260px"),
+          numericInput("cfg_notify_max_pending", "Maximum queued per recipient",
+                       value = COPS_NOTIFICATION_CFG$delivery$max_pending_per_recipient %||% 5,
+                       min = 1, max = 1000, step = 1, width = "240px")
+        ),
+        div(class = "cops-muted",
+            "Open rule events send once, not every evaluation. Failed delivery retries wait 5, 15, then 30 minutes. Test mail bypasses the flood cap."),
         h5("Rules"),
         div(class = "cops-ds-form-col", rule_items),
         h5("Recipient groups"),
@@ -101,6 +138,24 @@ cops_notify_config_ui <- function() {
                    class = "cops-ds-btn cops-ds-btn-outline"),
       actionButton("cfg_notify_weekly", "Generate Weekly Report (dry-run)",
                    icon = icon("file-alt"), class = "cops-ds-btn cops-ds-btn-outline")
+    ),
+    br(),
+    div(class = "cops-ds-card compact",
+      div(class = "cops-ds-card-header", "Recent Delivery Activity"),
+      div(class = "cops-ds-card-body",
+        if (nrow(delivery$recent) == 0) div(class = "cops-muted", "No delivery activity recorded.") else
+          tags$table(class = "table table-condensed cops-ds-table",
+            tags$thead(tags$tr(lapply(c("Time", "Type", "Status", "Transport", "Detail"), tags$th))),
+            tags$tbody(lapply(seq_len(nrow(delivery$recent)), function(i) {
+              row <- delivery$recent[i, , drop = FALSE]
+              tags$tr(
+                tags$td(cops_or_dash(row$created_at)), tags$td(cops_or_dash(row$template)),
+                tags$td(cops_ds_pill_state(row$status)), tags$td(cops_or_dash(row$transport)),
+                tags$td(cops_or_dash(row$error_summary))
+              )
+            }))
+          )
+      )
     ),
     br(),
     cops_rule_manager_ui(),

@@ -24,6 +24,12 @@ cops_notify_db <- function() {
     stop("RSQLite is required for the notification database")
   }
   con <- DBI::dbConnect(RSQLite::SQLite(), path)
+  # Multiple Shiny sessions and the background worker may read the same store.
+  # WAL keeps readers from blocking the writer; busy_timeout converts brief
+  # contention into a wait instead of dropping a rule evaluation.
+  DBI::dbExecute(con, "PRAGMA busy_timeout = 15000")
+  tryCatch(DBI::dbExecute(con, "PRAGMA journal_mode = WAL"), error = function(e) NULL)
+  DBI::dbExecute(con, "PRAGMA synchronous = NORMAL")
   if (Sys.info()["sysname"] == "Linux") {
     Sys.chmod(path, mode = "0600")
   }
@@ -276,13 +282,35 @@ cops_notify_queue <- function(recipient, template, subject, body_text, body_html
 
   msg_id <- paste0("MSG", format(Sys.time(), "%Y%m%d%H%M%OS3"), "-", paste0(sample(c(letters, 0:9), 8, TRUE), collapse = ""))
   now <- format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")
+  status <- "PENDING"
+  error_summary <- NA_character_
+
+  # Avoid a mail storm if several rules flap together. Tests are explicitly
+  # requested by an administrator and remain exempt from this production cap.
+  if (!isTRUE(test_mode) && !identical(template, "test_email")) {
+    max_hour <- suppressWarnings(as.integer(COPS_NOTIFICATION_CFG$delivery$max_per_recipient_per_hour %||% 12L))
+    max_pending <- suppressWarnings(as.integer(COPS_NOTIFICATION_CFG$delivery$max_pending_per_recipient %||% 5L))
+    since <- format(Sys.time() - 3600, "%Y-%m-%dT%H:%M:%S%z")
+    sent_recent <- DBI::dbGetQuery(con,
+      "SELECT count(*) AS n FROM outbox WHERE recipient = ? AND test_mode = 0
+       AND created_at >= ? AND status IN ('PENDING','RETRY','SENT')",
+      params = list(recipient, since))$n[1]
+    pending <- DBI::dbGetQuery(con,
+      "SELECT count(*) AS n FROM outbox WHERE recipient = ? AND test_mode = 0
+       AND status IN ('PENDING','RETRY')", params = list(recipient))$n[1]
+    if ((!is.na(max_hour) && max_hour > 0 && sent_recent >= max_hour) ||
+        (!is.na(max_pending) && max_pending > 0 && pending >= max_pending)) {
+      status <- "SUPPRESSED"
+      error_summary <- if (pending >= max_pending) "recipient pending-message safety cap" else "recipient hourly safety cap"
+    }
+  }
   DBI::dbExecute(con,
     "INSERT INTO outbox (message_id, event_id, template, test_mode, recipient, subject, body_text, body_html,
-        created_at, status) VALUES (?,?,?,?,?,?,?,?,?,?)",
+        created_at, status, error_summary) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
     params = list(
       msg_id, cops_na_text(event_id), cops_na_text(template), as.integer(isTRUE(test_mode)),
       cops_na_text(recipient), cops_na_text(subject), cops_na_text(body_text),
-      cops_na_text(body_html %||% NA_character_), now, "PENDING"))
+      cops_na_text(body_html %||% NA_character_), now, status, cops_na_text(error_summary)))
   msg_id
 }
 
@@ -291,10 +319,20 @@ cops_notify_outbox_pending <- function(limit = 50, con = NULL) {
   con <- if (is.null(con)) cops_notify_db() else con
   on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
 
-  DBI::dbGetQuery(con,
+  rows <- DBI::dbGetQuery(con,
     "SELECT * FROM outbox WHERE status IN ('PENDING','RETRY') AND (attempt_count < ?)
      ORDER BY created_at ASC LIMIT ?",
-    params = list(COPS_NOTIFICATION_CFG$delivery$max_retries, limit))
+    params = list(COPS_NOTIFICATION_CFG$delivery$max_retries, max(as.integer(limit) * 4L, as.integer(limit))))
+  if (nrow(rows) == 0) return(rows)
+  retry_minutes <- as.numeric(unlist(COPS_NOTIFICATION_CFG$delivery$retry_minutes %||% c(5, 15, 30)))
+  due <- vapply(seq_len(nrow(rows)), function(i) {
+    if (identical(rows$status[i], "PENDING") || rows$attempt_count[i] <= 0) return(TRUE)
+    attempted <- cops_notify_parse_time(rows$last_attempt_at[i])
+    if (is.na(attempted)) return(TRUE)
+    delay <- retry_minutes[pmin(rows$attempt_count[i], length(retry_minutes))]
+    is.na(delay) || as.numeric(difftime(Sys.time(), attempted, units = "mins")) >= delay
+  }, logical(1))
+  head(rows[due, , drop = FALSE], as.integer(limit))
 }
 
 cops_notify_update_message <- function(msg_id, status, error = NULL, transport = NULL, con = NULL) {

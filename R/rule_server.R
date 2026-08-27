@@ -365,19 +365,22 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
     }
   )
 
-  # --- Rule evaluation throttling ---
-  # The rule engine used to run on every snapshot update, which could create
-  # hundreds of alert/recovery emails per minute when a rule matched many
-  # nodes.  Run it at most once per minute per session instead.
-  rule_eval_timer <- reactiveTimer(60000, session)
-  observe({
-    rule_eval_timer()
-    data <- view_data()
-    if (is.null(data) || !cops_notify_enabled()) return()
-    con <- cops_notify_db()
-    on.exit(DBI::dbDisconnect(con), add = TRUE)
-    cops_rules_evaluate(data, con)
-  })
+  # Automatic evaluation is owned by the single system notification worker.
+  # Evaluating here once per browser session caused duplicate/recovery floods,
+  # SQLite lock errors, and meant rules stopped when nobody had the UI open.
+  # A development-only escape hatch is retained for installations without
+  # systemd; production must use bin/cops-notify process on a one-minute timer.
+  if (identical(Sys.getenv("COPS_RULE_EVAL_IN_SHINY", "0"), "1")) {
+    rule_eval_timer <- reactiveTimer(60000, session)
+    observe({
+      rule_eval_timer()
+      data <- view_data()
+      if (is.null(data) || !cops_notify_enabled()) return()
+      con <- cops_notify_db()
+      on.exit(DBI::dbDisconnect(con), add = TRUE)
+      cops_rules_evaluate(data, con)
+    })
+  }
 
   invisible(NULL)
 }

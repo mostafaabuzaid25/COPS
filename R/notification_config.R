@@ -62,7 +62,11 @@ COPS_NOTIFICATION_DEFAULTS <- list(
   delivery = list(
     max_retries = 3,
     retry_minutes = c(5, 15, 30),
-    timeout_s = 30
+    timeout_s = 30,
+    # Hard safety rails. Test messages bypass these limits so transport
+    # diagnostics remain available to administrators.
+    max_per_recipient_per_hour = 12,
+    max_pending_per_recipient = 5
   )
 )
 
@@ -244,4 +248,69 @@ cops_notify_from <- function() {
 
 cops_notify_dev_tag <- function() {
   if (identical(Sys.getenv("COPS_ENV"), "development")) COPS_NOTIFICATION_CFG$mail$dev_tag else ""
+}
+
+#' Parse COPS ISO timestamps without silently discarding their time component.
+#' Base as.POSIXct() without an explicit format interprets strings such as
+#' 2026-08-27T14:51:57-0400 as midnight, breaking durations and cooldowns.
+cops_notify_parse_time <- function(x, tz = "UTC") {
+  if (inherits(x, "POSIXt")) return(as.POSIXct(x, tz = tz))
+  if (is.null(x) || length(x) == 0 || is.na(x[1]) || !nzchar(as.character(x[1]))) {
+    return(as.POSIXct(NA, tz = tz))
+  }
+  value <- as.character(x[1])
+  formats <- c("%Y-%m-%dT%H:%M:%S%z", "%Y-%m-%dT%H:%M:%OS%z",
+               "%Y-%m-%dT%H:%M:%SZ", "%Y-%m-%d %H:%M:%S")
+  for (fmt in formats) {
+    parsed <- suppressWarnings(as.POSIXct(value, format = fmt, tz = tz))
+    if (!is.na(parsed)) return(parsed)
+  }
+  as.POSIXct(NA, tz = tz)
+}
+
+#' Persistent heartbeat written by the system notification worker.
+cops_notify_worker_status_path <- function() {
+  name <- if (identical(Sys.getenv("COPS_ENV"), "development")) {
+    "notification-worker-status-dev.rds"
+  } else {
+    "notification-worker-status.rds"
+  }
+  file.path(cops_notification_db_dir(), name)
+}
+
+cops_notify_worker_status_write <- function(status, detail = "", rules = 0L,
+                                            queued = 0L, sent = 0L) {
+  path <- cops_notify_worker_status_path()
+  if (!dir.exists(dirname(path))) dir.create(dirname(path), recursive = TRUE, mode = "0700")
+  value <- list(
+    status = as.character(status)[1], detail = as.character(detail)[1],
+    checked_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"),
+    rules = as.integer(rules), queued = as.integer(queued), sent = as.integer(sent)
+  )
+  tmp <- tempfile("notification-worker-", tmpdir = dirname(path))
+  saveRDS(value, tmp)
+  Sys.chmod(tmp, mode = "0600")
+  if (!file.rename(tmp, path)) {
+    unlink(tmp)
+    return(FALSE)
+  }
+  TRUE
+}
+
+cops_notify_worker_status_read <- function(stale_after = 180) {
+  path <- cops_notify_worker_status_path()
+  value <- if (file.exists(path)) tryCatch(readRDS(path), error = function(e) NULL) else NULL
+  if (is.null(value)) {
+    return(list(status = "NOT RUNNING", detail = "No worker heartbeat has been recorded.",
+                checked_at = NA_character_, age_seconds = Inf, healthy = FALSE))
+  }
+  checked <- cops_notify_parse_time(value$checked_at)
+  age <- if (is.na(checked)) Inf else as.numeric(difftime(Sys.time(), checked, units = "secs"))
+  value$age_seconds <- age
+  value$healthy <- identical(value$status, "OK") && is.finite(age) && age <= stale_after
+  if (!value$healthy && is.finite(age) && age > stale_after) {
+    value$status <- "STALE"
+    value$detail <- paste0("Last worker run was ", round(age / 60), " minutes ago.")
+  }
+  value
 }

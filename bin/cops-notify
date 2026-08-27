@@ -22,17 +22,20 @@ suppressPackageStartupMessages({
   source("R/notification_delivery.R")
   source("R/notification_engine.R")
   source("R/notification_digest.R")
+  source("R/cache.R")
+  source("R/metric_registry.R")
+  source("R/rule_engine.R")
 })
 
 args <- commandArgs(trailingOnly = TRUE)
 if (length(args) == 0) {
-  cat("Usage: cops-notify <status|process|events|pending|failed|retry <msg>|test [--to addr]|weekly-report [--dry-run] [--send]>\n")
+  cat("Usage: cops-notify <status|process|evaluate|events|pending|failed|retry <msg>|test [--to addr]|weekly-report [--dry-run] [--send]>\n")
   quit(status = 1)
 }
 
 cmd <- args[1]
 
-cops_load_notification_config()
+invisible(cops_load_notification_config())
 cops_notify_init_db()
 con <- cops_notify_db()
 
@@ -54,9 +57,34 @@ status <- tryCatch({
     cat("Failed:          ", failed, "\n")
     cat("Open events:     ", open, "\n")
     0
-  } else if (cmd == "process") {
-    cops_notify_process_outbox(limit = 200, con = con)
-    cat("Outbox processed\n")
+  } else if (cmd %in% c("process", "evaluate")) {
+    before <- DBI::dbGetQuery(con,
+      "SELECT count(*) AS queued, coalesce(sum(CASE WHEN status = 'SENT' THEN 1 ELSE 0 END),0) AS sent FROM outbox")
+    snapshot <- cops_cache_read()
+    if (is.null(snapshot) || is.null(snapshot$nodes)) stop("No readable COPS snapshot is available")
+    rules <- cops_rules_list(con)
+    DBI::dbExecute(con, "BEGIN IMMEDIATE")
+    eval_error <- NULL
+    tryCatch({
+      eval_errors <- suppressWarnings(cops_rules_evaluate(snapshot, con))
+      DBI::dbCommit(con)
+    }, error = function(e) {
+      try(DBI::dbRollback(con), silent = TRUE)
+      eval_error <<- conditionMessage(e)
+    })
+    if (!is.null(eval_error)) stop(eval_error)
+    if (cmd == "process") cops_notify_process_outbox(limit = 200, con = con)
+    after <- DBI::dbGetQuery(con,
+      "SELECT count(*) AS queued, coalesce(sum(CASE WHEN status = 'SENT' THEN 1 ELSE 0 END),0) AS sent FROM outbox")
+    new_queued <- as.integer(after$queued[1] - before$queued[1])
+    new_sent <- as.integer(after$sent[1] - before$sent[1])
+    worker_state <- if (length(eval_errors) > 0) "DEGRADED" else "OK"
+    worker_detail <- if (length(eval_errors) > 0) paste(unique(eval_errors), collapse = "; ") else
+      paste0(length(snapshot$nodes), " nodes evaluated")
+    cops_notify_worker_status_write(worker_state, worker_detail,
+                                    rules = nrow(rules), queued = new_queued, sent = new_sent)
+    cat("Rules evaluated:", nrow(rules), " Snapshot nodes:", length(snapshot$nodes),
+        " Queued:", new_queued, " Sent:", new_sent, "\n")
     0
   } else if (cmd == "events") {
     n <- as.integer(DBI::dbGetQuery(con, "SELECT count(*) FROM events")[[1]])
@@ -114,6 +142,9 @@ status <- tryCatch({
     1
   }
 }, error = function(e) {
+  if (cmd %in% c("process", "evaluate")) {
+    try(cops_notify_worker_status_write("ERROR", conditionMessage(e)), silent = TRUE)
+  }
   cat("Error:", conditionMessage(e), "\n")
   2
 })
