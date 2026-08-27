@@ -1,0 +1,248 @@
+/* -----------------------------------------------------------------------------
+ * network-topology.css — styles for the progressive network topology tree
+ * ---------------------------------------------------------------------------- */
+
+.cops-network-tree-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px 0;
+  padding: 8px 10px;
+  background: var(--cops-ds-surface);
+  border: 1px solid var(--cops-ds-border);
+  border-radius: var(--cops-ds-radius-lg);
+}
+
+.cops-network-tree-breadcrumb {
+  font-size: 0.8rem;
+  color: var(--cops-ds-text-dim);
+  min-height: 1.2em;
+  margin-bottom: 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cops-network-tree-layout {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+}
+
+.cops-network-tree-panel {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-height: 70vh;
+  overflow: auto;
+  background: var(--cops-ds-surface);
+  border: 1px solid var(--cops-ds-border);
+  border-radius: var(--cops-ds-radius-lg);
+  padding: 10px;
+}
+
+.cops-network-tree-detail {
+  flex: 0 0 340px;
+  width: 340px;
+  max-width: 100%;
+  background: var(--cops-ds-surface);
+  border: 1px solid var(--cops-ds-border);
+  border-radius: var(--cops-ds-radius-lg);
+  padding: 14px;
+}
+
+@media (max-width: 900px) {
+  .cops-network-tree-layout {
+    flex-direction: column;
+  }
+  .cops-network-tree-detail {
+    flex: 1 1 auto;
+    width: 100%;
+  }
+  .cops-network-tree-panel {
+    max-height: 55vh;
+  }
+}
+
+.cops-tree,
+.cops-tree-children {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.cops-tree-children {
+  padding-left: 18px;
+}
+
+.cops-tree-node {
+  margin: 0;
+  padding: 0;
+}
+
+.cops-tree-node-content {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px;
+  border-radius: var(--cops-ds-radius-md);
+  cursor: default;
+  min-width: 0;
+  transition: background-color 0.12s ease;
+}
+
+.cops-tree-node-content:hover {
+  background: var(--cops-ds-surface-hover);
+}
+
+.cops-tree-toggle,
+.cops-tree-toggle-spacer {
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: monospace;
+  font-size: 0.85rem;
+  line-height: 1;
+  color: var(--cops-ds-text-dim);
+  user-select: none;
+}
+
+.cops-tree-toggle {
+  cursor: pointer;
+  border-radius: var(--cops-ds-radius-sm);
+}
+
+.cops-tree-toggle:hover {
+  color: var(--cops-ds-text);
+  background: var(--cops-ds-raised);
+}
+
+.cops-tree-icon {
+  flex: 0 0 14px;
+  font-size: 0.75rem;
+  text-align: center;
+  user-select: none;
+}
+
+.cops-tree-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 0.82rem;
+  color: var(--cops-ds-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  font-family: var(--cops-ds-mono);
+}
+
+.cops-tree-count {
+  flex: 0 0 auto;
+  font-size: 0.7rem;
+  color: var(--cops-ds-text-mute);
+  background: var(--cops-ds-surface-2);
+  border-radius: 10px;
+  padding: 1px 6px;
+}
+
+.cops-tree-findings {
+  display: flex;
+  gap: 3px;
+  flex: 0 0 auto;
+}
+
+.cops-tree-finding {
+  min-width: 16px;
+  text-align: center;
+  border-radius: 8px;
+  padding: 1px 4px;
+  font-size: 0.65rem;
+  font-weight: 700;
+  color: #fff;
+}
+
+.cops-tree-finding-bad { background: var(--cops-ds-bad); }
+.cops-tree-finding-warn { background: var(--cops-ds-warn); color: #000; }
+.cops-tree-finding-info { background: var(--cops-ds-info); }
+
+.cops-tree-node.cops-tree-loading > .cops-tree-node-content::after {
+  content: "…";
+  color: var(--cops-ds-text-mute);
+  font-size: 0.75rem;
+  margin-left: 4px;
+}
+
+.cops-tree-node.cops-tree-selected > .cops-tree-node-content {
+  background: var(--cops-ds-raised);
+  outline: 1px solid var(--cops-ds-border-3);
+}
+
+.cops-tree-label.cops-tree-match {
+  background: rgba(90, 176, 232, 0.25);
+  border-radius: var(--cops-ds-radius-sm);
+  padding: 0 4px;
+}
+
+.cops-tree-children {
+  display: none;
+}
+
+.cops-tree-node.cops-tree-expanded > .cops-tree-children {
+  display: block;
+}
+
+/* Detail panel */
+.cops-tree-detail-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--cops-ds-border);
+}
+
+.cops-tree-detail-title {
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--cops-ds-text);
+  word-break: break-word;
+  font-family: var(--cops-ds-mono);
+}
+
+.cops-tree-detail-badges {
+  display: flex;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.cops-tree-detail-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cops-tree-detail-row {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+
+.cops-tree-detail-key {
+  flex: 0 0 100px;
+  font-size: 0.7rem;
+  color: var(--cops-ds-text-mute);
+  text-transform: uppercase;
+  padding-top: 2px;
+}
+
+.cops-tree-detail-val {
+  flex: 1 1 auto;
+  font-size: 0.82rem;
+  color: var(--cops-ds-text);
+  word-break: break-word;
+  font-family: var(--cops-ds-mono);
+}

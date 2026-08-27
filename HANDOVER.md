@@ -637,3 +637,42 @@ FAIL item:
    ```
 4. Do NOT commit unless the user asks. Do NOT deploy to `<COPS_SLURM_HEAD_EXAMPLE>` without
    approval.
+
+---
+
+## Network Topology Refactor (2026-08-27)
+
+### Files added / changed
+
+- `R/network.R` — CIDR parse/containment memoization (`COPS_CIDR_CACHE`), vectorized interface table, refactored findings using the flattened interface list.
+- `R/network_tree.R` — new: stable tree IDs, `tree_index`, lazy child lookup, search, detail helpers.
+- `R/network_ui.R` — new tree container and detail panel; the first Network tab is now the tree.
+- `www/network-topology.js` — new: client-side lazy tree, expand/collapse, search, selection, toolbar.
+- `www/network-topology.css` — new: tree and detail panel styling.
+- `app.R` — `network_model` is `bindCache()`'d on snapshot hash + layout trigger; debounced `network_search`; custom message observers for tree expand/search/select/expand-all.
+
+### Behavior
+
+- Network Topology now renders a progressive tree: zone → cluster → subnet → host → interface → IP.
+- Only one level of children is sent to the browser at a time, with stable IDs and a client-side DOM cache.
+- Search filters hostnames, IPs, CIDRs, MACs, and classifications with a 250 ms debounce.
+- Selecting a node shows a detail panel with counts, CIDR, gateway, VLAN, MAC, MTU, speed, and findings.
+- A breadcrumb above the tree shows the full selected path.
+- Zoom with `Ctrl`+mouse wheel; pan with the panel scrollbars. **Reset view** restores zoom and reloads the root.
+- Expansion state and selection survive snapshot refresh and switching to another main tab and back.
+- The Subnets, Interfaces, Routes, BMC, and Health sub-tabs and CSV/JSON/Report downloads remain unchanged.
+
+### Performance (512-node production snapshot)
+
+| Metric | Before | After |
+|---|---|---|
+| `cops_network_build()` | ~6.4 s | ~3.5–4.5 s |
+| `cops_network_infographic_ui()` | ~15.9 s | no longer on critical path; tree is ~0 s per level |
+| Initial tree payload | N/A (full SVG/HTML) | ~1 KB root + ~1.5 KB per child level |
+
+### Verification
+
+- All R source files parse.
+- `tests/test-*.R` pass.
+- `./bin/cops-sanity-check` passes with only pre-existing warnings (uncommitted changes, missing `production` branch, duplicate OS IPs).
+- Smoke test: `cops_cache_read()` → `cops_network_build()` → `cops_network_tree_root()` → `cops_network_tree_children()` successfully reaches IP leaves.

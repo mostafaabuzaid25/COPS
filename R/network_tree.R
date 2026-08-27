@@ -1,0 +1,622 @@
+# =============================================================================
+# network_tree.R — progressively expandable network topology tree
+#
+# Stable IDs, server-side tree index, search, and detail helpers for the
+# COPS Network Topology tab.  The tree is rendered lazily by the client: the
+# server returns one level of children at a time via custom Shiny messages.
+# =============================================================================
+
+# ---------------------------------------------------------------------------
+# Tree ID encoding / decoding helpers
+# ---------------------------------------------------------------------------
+
+cops_tree_url_encode <- function(x) {
+  x <- as.character(x)
+  x <- vapply(x, function(v) if (nzchar(v)) v else "_none_", character(1))
+  URLencode(x, reserved = TRUE)
+}
+
+cops_tree_url_decode <- function(x) {
+  if (identical(x, "_none_")) "" else URLdecode(x)
+}
+
+# Fallback null-coalescing operator.  Redefining it is harmless.
+`%||%` <- function(a, b) if (is.null(a)) b else a
+
+# Return the "network-class" group for a subnet / interface classification.
+# Mirrors cops_network_group() but returns a URL-safe, lower-case token.
+cops_tree_group <- function(classification) {
+  g <- cops_network_group(classification)
+  if (is.null(g) || !nzchar(g)) g <- "unknown"
+  tolower(g)
+}
+
+# Zone label and colour map.  Kept in sync with cops_network_color().
+cops_tree_zone_label <- function(zone) {
+  switch(zone,
+    management = "Management",
+    bmc        = "BMC / OOB",
+    hpc        = "HPC / Compute",
+    storage    = "Storage",
+    private    = "Internal / Private",
+    bond       = "Bond / Team",
+    bridge     = "Bridge",
+    vlan       = "VLAN",
+    loopback   = "Loopback",
+    unknown    = "Unknown",
+    tools::toTitleCase(zone))
+}
+
+cops_tree_zone_color <- function(zone) {
+  cops_network_color(zone, alpha = 1)
+}
+
+# Convert an arbitrary IPv4/IPv6 CIDR string into the normalised CIDR key that
+# is used in model$subnets and model$cidr_cache.
+cops_tree_cidr_key <- function(cidr) {
+  if (!is.character(cidr) || length(cidr) == 0 || !nzchar(cidr)) return(NA_character_)
+  if (grepl(":", cidr, fixed = TRUE)) {
+    return(cidr)
+  }
+  info <- cops_cidr_parse(cidr)
+  if (is.null(info) || is.null(info$cidr)) return(NA_character_)
+  info$cidr
+}
+
+# ---------------------------------------------------------------------------
+# Build one row per (zone, cluster, subnet, host, interface, ip) path.
+# ---------------------------------------------------------------------------
+
+cops_tree_match_ip_raws <- function(iface, cidr_key) {
+  out <- character(0)
+  # IPv4: compare the normalised CIDR key.
+  for (c in iface$ipv4) {
+    if (!nzchar(c)) next
+    if (identical(cops_tree_cidr_key(c), cidr_key)) out <- c(out, c)
+  }
+  # IPv6: raw CIDR is the key.
+  for (c in iface$ipv6) {
+    if (!nzchar(c)) next
+    if (identical(c, cidr_key)) out <- c(out, c)
+  }
+  if (length(out) == 0) out <- cidr_key
+  out
+}
+
+cops_network_tree_rows <- function(model) {
+  if (is.null(model) || length(model$interfaces) == 0) return(NULL)
+
+  rows <- list()
+  n <- 0L
+
+  for (idx in seq_along(model$interfaces)) {
+    iface <- model$interfaces[[idx]]
+    if (is.null(iface)) next
+    host <- cops_net_or(iface$hostname, "")
+    if (!nzchar(host)) next
+    cluster <- cops_net_or(iface$cluster, "")
+    if (!nzchar(cluster)) cluster <- "_none_"
+    ifname <- cops_net_or(iface$interface, "")
+    if (!nzchar(ifname)) next
+
+    hif_key <- paste0(host, ":", ifname)
+    cidr_keys <- model$hostiface_to_subnets[[hif_key]]
+    if (is.null(cidr_keys) || length(cidr_keys) == 0) next
+
+    # Each interface can have multiple addresses per subnet (IPv4 aliases).
+    for (cidr_key in unique(cidr_keys)) {
+      if (!nzchar(cidr_key)) next
+      subnet <- model$subnets[[cidr_key]]
+      if (is.null(subnet)) next
+
+      zone <- cops_tree_group(subnet$classification)
+      ip_raws <- cops_tree_match_ip_raws(iface, cidr_key)
+      if (length(ip_raws) == 0) ip_raws <- cidr_key
+
+      for (ip_raw in ip_raws) {
+        if (!nzchar(ip_raw)) next
+        n <- n + 1L
+        rows[[n]] <- data.frame(
+          zone    = zone,
+          cluster = cluster,
+          cidr    = cidr_key,
+          host    = host,
+          iface   = ifname,
+          ip_raw  = ip_raw,
+          stringsAsFactors = FALSE,
+          check.names = FALSE
+        )
+      }
+    }
+  }
+
+  if (n == 0L) return(NULL)
+  do.call(rbind, rows)
+}
+
+# ---------------------------------------------------------------------------
+# Helpers to compute per-node metadata
+# ---------------------------------------------------------------------------
+
+cops_tree_findings_total <- function(findings_map, keys) {
+  out <- list(critical = 0L, warning = 0L, info = 0L)
+  if (length(keys) == 0) return(out)
+  for (k in keys) {
+    f <- findings_map[[k]]
+    if (is.null(f)) next
+    for (lvl in names(out)) {
+      v <- f[[lvl]]
+      if (!is.null(v)) out[[lvl]] <- out[[lvl]] + as.integer(v)
+    }
+  }
+  out
+}
+
+cops_tree_findings_badge <- function(f) {
+  if (is.null(f)) return(list(critical = 0L, warning = 0L, info = 0L))
+  list(
+    critical = as.integer(if (is.null(f$critical)) 0L else f$critical),
+    warning  = as.integer(if (is.null(f$warning)) 0L else f$warning),
+    info     = as.integer(if (is.null(f$info)) 0L else f$info)
+  )
+}
+
+# ---------------------------------------------------------------------------
+# Construct the flat tree index: children, node metadata, and search tokens.
+# ---------------------------------------------------------------------------
+
+cops_network_tree_index <- function(model) {
+  if (is.null(model)) return(NULL)
+
+  rows <- cops_network_tree_rows(model)
+  if (is.null(rows) || nrow(rows) == 0) return(NULL)
+
+  # Build deterministic IDs for every level.
+  rows$zone_id    <- paste0("zone/", rows$zone)
+  rows$cluster_id <- paste0(rows$zone_id, "/cluster/", cops_tree_url_encode(rows$cluster))
+  rows$subnet_id  <- paste0(rows$cluster_id, "/subnet/", cops_tree_url_encode(rows$cidr))
+  rows$host_id    <- paste0(rows$subnet_id, "/host/", cops_tree_url_encode(rows$host))
+  rows$iface_id   <- paste0(rows$host_id, "/iface/", cops_tree_url_encode(rows$iface))
+  rows$ip_id      <- paste0(rows$iface_id, "/ip/", cops_tree_url_encode(rows$ip_raw))
+
+  # ---- parent -> child id map ---------------------------------------------
+  add_children <- function(children, rows, parent_col, child_col) {
+    pairs <- rows[, c(parent_col, child_col)]
+    pairs <- pairs[!duplicated(pairs), , drop = FALSE]
+    if (nrow(pairs) == 0) return(children)
+    by_parent <- split(pairs[[child_col]], pairs[[parent_col]])
+    for (nm in names(by_parent)) {
+      vals <- unique(by_parent[[nm]])
+      # keep a stable order (alphabetical)
+      children[[nm]] <- sort(vals)
+    }
+    children
+  }
+
+  children <- list()
+  children <- add_children(children, rows, "zone_id",    "cluster_id")
+  children <- add_children(children, rows, "cluster_id", "subnet_id")
+  children <- add_children(children, rows, "subnet_id",  "host_id")
+  children <- add_children(children, rows, "host_id",    "iface_id")
+  children <- add_children(children, rows, "iface_id",   "ip_id")
+
+  # ---- node metadata -------------------------------------------------------
+  nodes <- list()
+
+  # zone nodes
+  zone_u <- unique(rows[, c("zone", "zone_id"), drop = FALSE])
+  for (i in seq_len(nrow(zone_u))) {
+    z     <- zone_u$zone[i]
+    zid   <- zone_u$zone_id[i]
+    zrows <- rows[rows$zone_id == zid, , drop = FALSE]
+    cidrs <- unique(zrows$cidr)
+    find  <- cops_tree_findings_total(model$findings_by_subnet, cidrs)
+    nodes[[zid]] <- list(
+      id          = zid,
+      type        = "zone",
+      label       = cops_tree_zone_label(z),
+      group       = z,
+      color       = cops_tree_zone_color(z),
+      count       = length(unique(zrows$cluster)),
+      n_cluster   = length(unique(zrows$cluster)),
+      n_subnet    = length(cidrs),
+      n_host      = length(unique(zrows$host)),
+      n_iface     = length(unique(zrows$iface)),
+      n_ip        = length(unique(zrows$ip_raw)),
+      findings    = cops_tree_findings_badge(find)
+    )
+  }
+
+  # cluster nodes
+  cl_u <- unique(rows[, c("zone", "zone_id", "cluster", "cluster_id"), drop = FALSE])
+  for (i in seq_len(nrow(cl_u))) {
+    cid   <- cl_u$cluster_id[i]
+    crows <- rows[rows$cluster_id == cid, , drop = FALSE]
+    cidrs <- unique(crows$cidr)
+    find  <- cops_tree_findings_total(model$findings_by_subnet, cidrs)
+    cl    <- cl_u$cluster[i]
+    nodes[[cid]] <- list(
+      id          = cid,
+      type        = "cluster",
+      label       = if (identical(cl, "_none_")) "(no cluster)" else cl,
+      cluster     = if (identical(cl, "_none_")) "" else cl,
+      group       = cl_u$zone[i],
+      color       = cops_tree_zone_color(cl_u$zone[i]),
+      count       = length(cidrs),
+      n_subnet    = length(cidrs),
+      n_host      = length(unique(crows$host)),
+      n_iface     = length(unique(crows$iface)),
+      n_ip        = length(unique(crows$ip_raw)),
+      findings    = cops_tree_findings_badge(find)
+    )
+  }
+
+  # subnet nodes
+  sn_u <- unique(rows[, c("zone_id", "cluster_id", "cidr", "subnet_id"), drop = FALSE])
+  for (i in seq_len(nrow(sn_u))) {
+    sid   <- sn_u$subnet_id[i]
+    cidr  <- sn_u$cidr[i]
+    srows <- rows[rows$subnet_id == sid, , drop = FALSE]
+    subnet <- model$subnets[[cidr]]
+    if (is.null(subnet)) next
+    find  <- cops_tree_findings_badge(model$findings_by_subnet[[cidr]])
+    label <- if (identical(subnet$family, "ipv6")) cidr else {
+      if (nzchar(cops_net_or(subnet$network, ""))) paste0(subnet$network, "/", subnet$prefix) else cidr
+    }
+    group <- cops_tree_group(subnet$classification)
+    nodes[[sid]] <- list(
+      id          = sid,
+      type        = "subnet",
+      label       = label,
+      cidr        = cidr,
+      group       = group,
+      color       = cops_tree_zone_color(group),
+      count       = subnet$node_count,
+      n_iface     = subnet$interface_count,
+      classification = subnet$classification,
+      findings    = find
+    )
+  }
+
+  # host nodes
+  host_u <- unique(rows[, c("cluster_id", "subnet_id", "host", "host_id"), drop = FALSE])
+  for (i in seq_len(nrow(host_u))) {
+    hid   <- host_u$host_id[i]
+    host  <- host_u$host[i]
+    hrows <- rows[rows$host_id == hid, , drop = FALSE]
+    find  <- cops_tree_findings_badge(model$findings_by_host[[host]])
+    nodes[[hid]] <- list(
+      id          = hid,
+      type        = "host",
+      label       = host,
+      hostname    = host,
+      count       = length(unique(hrows$iface)),
+      color       = NULL,
+      findings    = find
+    )
+  }
+
+  # interface nodes
+  iface_u <- unique(rows[, c("host_id", "iface", "iface_id"), drop = FALSE])
+  for (i in seq_len(nrow(iface_u))) {
+    iid     <- iface_u$iface_id[i]
+    ifname  <- iface_u$iface[i]
+    host    <- cops_tree_url_decode(strsplit(iface_u$host_id[i], "/", fixed = TRUE)[[1]][8])
+    hif_key <- paste0(host, ":", ifname)
+    ifaces  <- model$host_to_ifaces[[host]]
+    iface   <- NULL
+    if (!is.null(ifaces)) {
+      for (idx in ifaces) {
+        cand <- model$interfaces[[idx]]
+        if (!is.null(cand) && identical(cand$interface, ifname)) {
+          iface <- cand
+          break
+        }
+      }
+    }
+    find    <- cops_tree_findings_badge(model$findings_by_iface[[hif_key]])
+    irows   <- rows[rows$iface_id == iid, , drop = FALSE]
+    nodes[[iid]] <- list(
+      id          = iid,
+      type        = "interface",
+      label       = ifname,
+      interface   = ifname,
+      hostname    = host,
+      count       = length(unique(irows$ip_raw)),
+      mac         = if (is.null(iface)) "" else cops_net_or(iface$mac, ""),
+      state       = if (is.null(iface)) "" else cops_net_or(iface$state, ""),
+      classification = if (is.null(iface)) "" else cops_net_or(iface$classification, ""),
+      findings    = find
+    )
+  }
+
+  # IP leaf nodes
+  ip_u <- unique(rows[, c("iface_id", "ip_raw", "ip_id"), drop = FALSE])
+  ip_u$host  <- rows$host[match(ip_u$ip_id, rows$ip_id)]
+  ip_u$iface <- rows$iface[match(ip_u$ip_id, rows$ip_id)]
+  for (i in seq_len(nrow(ip_u))) {
+    ipid   <- ip_u$ip_id[i]
+    ip_raw <- ip_u$ip_raw[i]
+    nodes[[ipid]] <- list(
+      id          = ipid,
+      type        = "ip",
+      label       = ip_raw,
+      cidr        = ip_raw,
+      hostname    = ip_u$host[i],
+      interface   = ip_u$iface[i],
+      color       = NULL
+    )
+  }
+
+  # ---- search index --------------------------------------------------------
+  search_ids    <- character(0)
+  search_tokens <- character(0)
+  all_ids <- names(nodes)
+  if (length(all_ids) > 0) {
+    search_ids    <- all_ids
+    search_tokens <- vapply(all_ids, function(id) {
+      n <- nodes[[id]]
+      toks <- c(n$label, n$type, n$group, n$cluster, n$hostname, n$interface, n$mac, n$cidr, n$classification)
+      toks <- toks[!is.null(toks)]
+      toks <- toks[nzchar(as.character(toks))]
+      paste(tolower(toks), collapse = " ")
+    }, character(1))
+  }
+
+  list(
+    root         = sort(unique(rows$zone_id)),
+    children     = children,
+    nodes        = nodes,
+    search_ids    = search_ids,
+    search_tokens = search_tokens
+  )
+}
+
+# Build the index once and cache it in the model.
+cops_tree_ensure_index <- function(model) {
+  if (is.null(model)) return(NULL)
+  if (!is.null(model$tree_index)) return(model$tree_index)
+  model$tree_index <- cops_network_tree_index(model)
+  model$tree_index
+}
+
+# ---------------------------------------------------------------------------
+# Public tree API
+# ---------------------------------------------------------------------------
+
+# Return the top-level zone nodes.
+cops_network_tree_root <- function(model) {
+  index <- cops_tree_ensure_index(model)
+  if (is.null(index)) return(list())
+  lapply(index$root, function(id) {
+    n <- index$nodes[[id]]
+    if (is.null(n)) return(NULL)
+    n$hasChildren <- length(index$children[[id]]) > 0
+    n
+  })
+}
+
+# Return the child nodes for a given stable node ID.
+cops_network_tree_children <- function(model, id) {
+  index <- cops_tree_ensure_index(model)
+  if (is.null(index)) return(list())
+  id <- as.character(id)
+  if (length(id) == 0) id <- ""
+  if (isTRUE(!nzchar(id[1]))) {
+    child_ids <- index$root
+  } else {
+    child_ids <- index$children[[id[1]]]
+    if (is.null(child_ids)) return(list())
+  }
+  kids <- lapply(child_ids, function(cid) {
+    n <- index$nodes[[cid]]
+    if (is.null(n)) return(NULL)
+    n$hasChildren <- length(index$children[[cid]]) > 0
+    n
+  })
+  kids[!vapply(kids, is.null, logical(1))]
+}
+
+# Search across hostnames, IPs, and CIDRs.  Returns a character vector of
+# matching node IDs; empty query returns the root list.
+cops_network_tree_search <- function(model, query) {
+  index <- cops_tree_ensure_index(model)
+  if (is.null(index)) return(character())
+  if (is.null(query)) query <- ""
+  query <- as.character(query)
+  if (length(query) == 0) query <- ""
+  if (isTRUE(!nzchar(query[1]))) return(index$root)
+  q <- tolower(query[1])
+  hits <- grepl(q, index$search_tokens, fixed = TRUE)
+  unique(index$search_ids[hits])
+}
+
+# Recursively build a full nested tree (used by the "expand all" button).
+# The recursion is bounded by max_nodes to avoid massive payloads.
+cops_network_tree_full <- function(model, id = "", max_nodes = 5000L, visited = NULL) {
+  if (is.null(visited)) visited <- new.env(parent = emptyenv())
+  if (isTRUE(visited[["__count__"]] >= max_nodes)) return(NULL)
+
+  children <- cops_network_tree_children(model, id)
+  if (length(children) == 0) return(list())
+
+  out <- list()
+  for (ch in children) {
+    n <- if (is.null(visited[["__count__"]])) 0L else visited[["__count__"]]
+    if (n >= max_nodes) break
+    visited[["__count__"]] <- n + 1L
+    kid <- ch
+    sub <- cops_network_tree_full(model, ch$id, max_nodes = max_nodes, visited = visited)
+    if (length(sub) > 0) kid$children <- sub
+    out[[length(out) + 1L]] <- kid
+  }
+  out
+}
+
+# ---------------------------------------------------------------------------
+# Detail panel helper
+# ---------------------------------------------------------------------------
+
+cops_tree_parse_id <- function(id) {
+  if (is.null(id)) id <- ""
+  id <- as.character(id)
+  if (length(id) == 0) id <- ""
+  if (isTRUE(!nzchar(id[1]))) return(list(type = "root"))
+  parts <- strsplit(id[1], "/", fixed = TRUE)[[1]]
+  if (length(parts) %% 2 != 0) return(list(type = "unknown", parts = parts))
+  keys <- parts[seq(1, length(parts), 2)]
+  vals <- parts[seq(2, length(parts), 2)]
+  names(vals) <- keys
+  vals <- vapply(vals, cops_tree_url_decode, character(1))
+  list(type = tail(keys, 1), values = vals)
+}
+
+cops_tree_detail <- function(label, value, title = NULL) {
+  list(label = label, value = as.character(value), title = title)
+}
+
+# Extract a single decoded value from a parsed ID without retaining its name.
+cops_tree_id_value <- function(vals, key) {
+  unname(as.character(vals[key]))
+}
+
+cops_network_tree_node_detail <- function(model, id) {
+  index <- cops_tree_ensure_index(model)
+  parsed <- cops_tree_parse_id(id)
+  type <- parsed$type
+  vals <- parsed$values
+
+  title <- id
+  fields <- list()
+  findings <- list(critical = 0L, warning = 0L, info = 0L)
+
+  if (identical(type, "zone")) {
+    zid <- id
+    n <- if (!is.null(index)) index$nodes[[zid]] else NULL
+    zone <- cops_tree_id_value(vals, "zone")
+    title <- paste("Zone:", cops_tree_zone_label(zone))
+    if (!is.null(n)) {
+      fields <- list(
+        Name = n$label,
+        Clusters = as.character(n$n_cluster),
+        Subnets  = as.character(n$n_subnet),
+        Hosts    = as.character(n$n_host),
+        Interfaces = as.character(n$n_iface),
+        IPs      = as.character(n$n_ip)
+      )
+      findings <- n$findings
+    }
+  } else if (identical(type, "cluster")) {
+    cid <- id
+    n <- if (!is.null(index)) index$nodes[[cid]] else NULL
+    cl <- cops_tree_id_value(vals, "cluster")
+    title <- paste("Cluster:", if (identical(cl, "_none_") || !nzchar(cl)) "(no cluster)" else cl)
+    if (!is.null(n)) {
+      fields <- list(
+        Cluster = n$label,
+        Subnets = as.character(n$n_subnet),
+        Hosts   = as.character(n$n_host),
+        Interfaces = as.character(n$n_iface),
+        IPs     = as.character(n$n_ip)
+      )
+      findings <- n$findings
+    }
+  } else if (identical(type, "subnet")) {
+    cidr <- cops_tree_id_value(vals, "subnet")
+    s <- if (!is.null(cidr) && nzchar(cidr)) model$subnets[[cidr]] else NULL
+    title <- paste("Subnet:", cidr)
+    if (!is.null(s)) {
+      density <- if (identical(s$family, "ipv4") && is.finite(s$usable_hosts) && s$usable_hosts > 0) {
+        sprintf("%d / %d (%.2f%%)", s$node_count, s$usable_hosts, 100 * s$node_count / s$usable_hosts)
+      } else "n/a"
+      fields <- list(
+        CIDR = s$cidr,
+        Network = cops_net_or(s$network, ""),
+        Prefix = as.character(s$prefix),
+        Family = s$family,
+        Classification = s$classification,
+        Gateway = cops_net_or(s$gateway, ""),
+        VLAN = if (is.finite(s$vlan %||% NA)) as.character(s$vlan) else "",
+        Nodes = as.character(s$node_count),
+        Interfaces = as.character(s$interface_count),
+        Density = density
+      )
+      findings <- cops_tree_findings_badge(model$findings_by_subnet[[cidr]])
+      if (length(s$interfaces) > 0) {
+        hosts <- unique(vapply(s$interfaces, function(i) cops_net_or(i$hostname, ""), character(1)))
+        fields$Hosts <- paste(hosts, collapse = ", ")
+      }
+    }
+  } else if (identical(type, "host")) {
+    host <- cops_tree_id_value(vals, "host")
+    title <- paste("Host:", host)
+    fields$Hostname <- host
+    idxs <- model$host_to_ifaces[[host]]
+    if (!is.null(idxs)) {
+      ifaces <- model$interfaces[idxs]
+      ifaces <- ifaces[!vapply(ifaces, is.null, logical(1))]
+      clusters <- unique(vapply(ifaces, function(i) cops_net_or(i$cluster, ""), character(1)))
+      fields$Cluster <- paste(clusters[nzchar(clusters)], collapse = ", ")
+      fields$Interfaces <- as.character(length(ifaces))
+      fields$IPs <- paste(unique(unlist(lapply(ifaces, function(i) c(i$ipv4, i$ipv6)))),
+                          collapse = ", ")
+      fields$MACs <- paste(unique(vapply(ifaces, function(i) cops_net_or(i$mac, ""), character(1))),
+                           collapse = ", ")
+    }
+    findings <- cops_tree_findings_badge(model$findings_by_host[[host]])
+  } else if (identical(type, "interface")) {
+    host <- cops_tree_id_value(vals, "host")
+    ifname <- cops_tree_id_value(vals, "iface")
+    title <- paste("Interface:", host, "/", ifname)
+    fields$Hostname <- host
+    fields$Interface <- ifname
+    iface <- NULL
+    idxs <- model$host_to_ifaces[[host]]
+    if (!is.null(idxs)) {
+      for (idx in idxs) {
+        cand <- model$interfaces[[idx]]
+        if (!is.null(cand) && identical(cand$interface, ifname)) {
+          iface <- cand
+          break
+        }
+      }
+    }
+    if (!is.null(iface)) {
+      fields$MAC <- cops_net_or(iface$mac, "")
+      fields$State <- cops_net_or(iface$state, "")
+      fields$Classification <- cops_net_or(iface$classification, "")
+      fields$Speed <- if (is.finite(iface$speed %||% NA)) paste(iface$speed, "Mb/s") else "Unknown"
+      fields$MTU <- if (is.finite(iface$mtu %||% NA)) as.character(iface$mtu) else ""
+      fields$Driver <- cops_net_or(iface$driver, "")
+      fields$Gateway <- cops_net_or(iface$gateway, "")
+      fields$Uplink <- if (isTRUE(iface$is_uplink)) "Yes" else "No"
+      if (length(iface$ipv4) > 0) fields$`IPv4 addresses` <- paste(iface$ipv4, collapse = ", ")
+      if (length(iface$ipv6) > 0) fields$`IPv6 addresses` <- paste(iface$ipv6, collapse = ", ")
+      findings <- cops_tree_findings_badge(model$findings_by_iface[[paste0(host, ":", ifname)]])
+    }
+  } else if (identical(type, "ip")) {
+    ip <- cops_tree_id_value(vals, "ip")
+    host <- cops_tree_id_value(vals, "host")
+    ifname <- cops_tree_id_value(vals, "iface")
+    title <- paste("IP:", ip)
+    fields$Address <- ip
+    fields$Hostname <- host
+    fields$Interface <- ifname
+    cidr_key <- cops_tree_cidr_key(ip)
+    if (nzchar(cidr_key)) {
+      s <- model$subnets[[cidr_key]]
+      if (!is.null(s)) {
+        fields$Subnet <- s$cidr
+        fields$Classification <- s$classification
+      }
+    }
+  }
+
+  list(
+    id       = id,
+    type     = type,
+    title    = title,
+    fields   = fields,
+    findings = findings
+  )
+}

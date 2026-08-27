@@ -10,6 +10,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Network Topology performance refactor and interactive tree (2026-08-27)
+
+#### Performance
+- Added bounded CIDR parse / containment memoization cache in `R/network.R` (`COPS_CIDR_CACHE`, `cops_cidr_cache_reset`).
+- Vectorized `cops_interfaces_to_df()` and replaced row-by-row `rbind` with pre-allocated columns.
+- Refactored `cops_network_findings()` to use the flattened `interfaces` list and precomputed host/subnet maps instead of re-calling `cops_node_interfaces()` and re-parsing CIDRs per node.
+- Precomputed `findings_by_subnet` / `findings_by_host` / `findings_by_iface` in `cops_network_build()` so UI rendering no longer repeats nested scans.
+- Wrapped `network_model` in `app.R` with `shiny::bindCache(snapshot_hash(), layout_trigger())` backed by `NETWORK_MODEL_CACHE` (`cachem::cache_mem`, 64 MB, 1 h LRU).
+- Debounced `network_search` to 250 ms to avoid a full row scan on every keystroke.
+
+#### Interactive Network Topology tree
+- Added `R/network_tree.R` with stable IDs, a flat `tree_index`, lazy child lookup, debounced search, and detail helpers.
+- Added `www/network-topology.js` and `www/network-topology.css` for a client-side, progressively expandable tree.
+- Network Topology now shows: zone → cluster → subnet → host → interface → IP, with expand/collapse, search, selection, detail panel, and a breadcrumb path.
+- Only visible tree levels are sent from the server; expansion state and selection survive snapshot refresh and tab switches.
+- Zoom with `Ctrl`+mouse wheel; the panel scrollbars provide pan. **Reset view** restores zoom and reloads the root.
+- Toolbar: Expand all (capped at 5000 nodes), Collapse all, Reset view, Find.
+
+#### Verification
+- `cops_network_build()` on the 512-node production snapshot dropped from ~6.4 s to ~3.5–4.5 s.
+- The previous ~15.9 s `cops_network_infographic_ui()` bottleneck is no longer on the critical path.
+- All `tests/test-*.R` pass; `./bin/cops-sanity-check` reports only pre-existing warnings.
+
 ### Engineering audit and hardening pass (2026-08-24)
 
 #### Performance

@@ -69,7 +69,7 @@ cops_network_toolbar_ui <- function(model) {
 #' Main body with tabset of topology, infographic, tables and health.
 cops_network_main_ui <- function() {
   tabsetPanel(id = "network_tabs", type = "tabs",
-    tabPanel("Topology", uiOutput("network_infographic")),
+    tabPanel("Tree", uiOutput("network_tree")),
     tabPanel("Subnets", DT::DTOutput("network_subnets_table")),
     tabPanel("Interfaces", DT::DTOutput("network_interfaces_table")),
     tabPanel("Routes", DT::DTOutput("network_routes_table")),
@@ -83,49 +83,29 @@ cops_network_main_ui <- function() {
 # ---------------------------------------------------------------------------
 
 cops_net_findings_map <- function(model) {
-  out <- list()
-  if (is.null(model$findings) || length(model$findings) == 0) return(out)
-  for (f in model$findings) {
-    if (is.null(f) || !is.list(f)) next
-    level <- tolower(cops_net_or(f$level, "info"))
-    matched <- FALSE
-    # Direct CIDR match (e.g. MTU findings)
-    if (nzchar(cops_net_or(f$subnet, ""))) {
-      key <- f$subnet
-      if (is.null(out[[key]])) out[[key]] <- list(critical = 0L, warning = 0L, info = 0L)
-      out[[key]][[level]] <- out[[key]][[level]] + 1L
-      matched <- TRUE
-    }
-    # Duplicate IP match by CIDR containment
-    if (!matched && nzchar(cops_net_or(f$ip, ""))) {
-      for (key in names(model$subnets)) {
-        s <- model$subnets[[key]]
-        if (identical(s$family, "ipv4") && cops_cidr_contains(key, f$ip)) {
-          if (is.null(out[[key]])) out[[key]] <- list(critical = 0L, warning = 0L, info = 0L)
-          out[[key]][[level]] <- out[[key]][[level]] + 1L
-          matched <- TRUE
-          break
-        }
+  # The model now carries a precomputed, O(1) findings map. Use it if available.
+  if (!is.null(model$findings_by_subnet)) return(model$findings_by_subnet)
+
+  # Fallback for older models without the precomputed map: build a minimal map
+  # from the indexed maps (first subnet per IP / host:interface only).
+  if (!is.null(model$findings) && length(model$findings) > 0) {
+    idx <- list(ip_to_first_subnet = list(), hostiface_to_first_subnet = list())
+    if (!is.null(model$ip_to_subnets)) {
+      for (ip in names(model$ip_to_subnets)) {
+        vals <- model$ip_to_subnets[[ip]]
+        if (length(vals) > 0) idx$ip_to_first_subnet[[ip]] <- vals[1]
       }
     }
-    # Interface-level match by hostname + interface
-    if (!matched && nzchar(cops_net_or(f$node, "")) && nzchar(cops_net_or(f$interface, ""))) {
-      for (key in names(model$subnets)) {
-        s <- model$subnets[[key]]
-        for (i in s$interfaces) {
-          if (identical(cops_net_or(i$hostname, ""), f$node) &&
-              identical(cops_net_or(i$interface, ""), f$interface)) {
-            if (is.null(out[[key]])) out[[key]] <- list(critical = 0L, warning = 0L, info = 0L)
-            out[[key]][[level]] <- out[[key]][[level]] + 1L
-            matched <- TRUE
-            break
-          }
-        }
-        if (matched) break
+    if (!is.null(model$hostiface_to_subnets)) {
+      for (hif in names(model$hostiface_to_subnets)) {
+        vals <- model$hostiface_to_subnets[[hif]]
+        if (length(vals) > 0) idx$hostiface_to_first_subnet[[hif]] <- vals[1]
       }
     }
+    return(cops_network_findings_index(model$findings, idx)$by_subnet)
   }
-  out
+
+  list()
 }
 
 cops_net_status <- function(findings, zone_name) {
@@ -498,4 +478,69 @@ cops_network_findings_ui <- function(model) {
     )
   })
   do.call(tagList, items)
+}
+
+# ---------------------------------------------------------------------------
+# Client-side progressive network topology tree
+# ---------------------------------------------------------------------------
+
+#' Tree container with toolbar and detail panel.
+cops_network_tree_ui <- function(model = NULL) {
+  if (is.null(model) || is.null(model$tree_index)) {
+    return(div(class = "cops-empty", "No network data. Run a full refresh to discover interfaces."))
+  }
+
+  tagList(
+    div(class = "cops-network-tree-toolbar",
+      tags$button(class = "btn btn-sm btn-default", onclick = "copsTreeExpandAll();", "Expand all"),
+      tags$button(class = "btn btn-sm btn-default", onclick = "copsTreeCollapseAll();", "Collapse all"),
+      tags$button(class = "btn btn-sm btn-default", onclick = "copsTreeResetView();", "Reset view"),
+      tags$button(class = "btn btn-sm btn-default", onclick = "copsTreeDoSearch();", "Find")
+    ),
+    div(class = "cops-network-tree-breadcrumb", id = "cops-network-tree-breadcrumb", "Select a node for details"),
+    div(class = "cops-network-tree-layout",
+      div(class = "cops-network-tree-panel",
+        div(class = "cops-tree", id = "cops-network-tree", role = "tree", `aria-label` = "Network topology tree")
+      ),
+      div(class = "cops-network-tree-detail",
+        uiOutput("network_tree_detail")
+      )
+    )
+  )
+}
+
+#' Render the selected node detail panel.
+cops_network_tree_detail_ui <- function(detail) {
+  if (is.null(detail) || is.null(detail$fields) || length(detail$fields) == 0) {
+    return(div(class = "cops-empty", "Select a node in the tree to see details."))
+  }
+
+  level_kind <- function(l) switch(l, critical = "bad", warning = "warn", info = "neutral", "neutral")
+
+  finding_badges <- NULL
+  if (is.list(detail$findings)) {
+    f <- detail$findings
+    if (sum(f$critical, f$warning, f$info, na.rm = TRUE) > 0) {
+      finding_badges <- div(class = "cops-tree-detail-badges",
+        if (f$critical > 0) cops_pill(as.character(f$critical), "bad") else NULL,
+        if (f$warning > 0) cops_pill(as.character(f$warning), "warn") else NULL,
+        if (f$info > 0) cops_pill(as.character(f$info), "neutral") else NULL
+      )
+    }
+  }
+
+  rows <- lapply(names(detail$fields), function(k) {
+    div(class = "cops-tree-detail-row",
+      div(class = "cops-tree-detail-key", k),
+      div(class = "cops-tree-detail-val", as.character(detail$fields[[k]]))
+    )
+  })
+
+  div(class = "cops-tree-detail",
+    div(class = "cops-tree-detail-header",
+      div(class = "cops-tree-detail-title", detail$title),
+      finding_badges
+    ),
+    div(class = "cops-tree-detail-body", do.call(tagList, rows))
+  )
 }

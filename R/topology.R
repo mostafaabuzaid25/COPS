@@ -299,12 +299,6 @@ cops_cpu_core_grid <- function(x, y, w, h, cores, util_pct, temp_c) {
       x = cx, y = cy, width = cell, height = cell, rx = 1,
       fill = fill, stroke = stroke, "stroke-width" = 0.5,
       class = "cops-topo-cpu-core")
-    if (cell >= 10) {
-      children[[length(children) + 1L]] <- cops_text(
-        cx + cell / 2, cy + cell / 2, as.character(i),
-        size = sprintf("%dpx", max(7, round(cell * 0.45))),
-        fill = "#0d1117", weight = "bold")
-    }
   }
   do.call(shiny::tags$g, c(list(class = "cops-topo-cpu-grid"), children))
 }
