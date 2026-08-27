@@ -81,20 +81,20 @@
   --cops-topo-text-dim:    #8b949e;
   --cops-topo-muted:       #6c757d;
 
-  /* Rack view — dark grey scale (chassis lighter than slots) */
-  --cops-rack-bg:          #3a3a3a;
-  --cops-rack-border:      #5a5a5a;
-  --cops-rack-inner:       #4a4a4a;
-  --cops-rack-slot-bg:     #2d2d2d;
-  --cops-rack-slot-border: #3f3f3f;
-  --cops-rack-infra-bg:    #404040;
-  --cops-rack-empty-1:     #3a3a3a;
-  --cops-rack-empty-2:     #2d2d2d;
-  --cops-rack-nodata-1:    #1f1f1f;
-  --cops-rack-nodata-2:    #2a2a2a;
-  --cops-rack-text:        #f0f0f0;
-  --cops-rack-text-dim:    #b0b0b0;
-  --cops-rack-text-mute:   #808080;
+  /* Rack view — light grey / dark text on a dark app */
+  --cops-rack-bg:          #d6d6d6;
+  --cops-rack-border:      #b0b0b0;
+  --cops-rack-inner:       #c0c0c0;
+  --cops-rack-slot-bg:     #a0a0a0;
+  --cops-rack-slot-border: #808080;
+  --cops-rack-infra-bg:    #b0b0b0;
+  --cops-rack-empty-1:     #e0e0e0;
+  --cops-rack-empty-2:     #d0d0d0;
+  --cops-rack-nodata-1:    #808080;
+  --cops-rack-nodata-2:    #909090;
+  --cops-rack-text:        #1f2328;
+  --cops-rack-text-dim:    #4b5563;
+  --cops-rack-text-mute:   #6b7280;
 }
 
 /* Light theme ------------------------------------------------------------- */
@@ -153,17 +153,17 @@ html[data-theme="light"] {
   --cops-topo-text-dim:    #4b5563;
   --cops-topo-muted:       #6b7280;
 
-  /* Rack view — light grey scale (chassis lighter than slots) */
-  --cops-rack-bg:          #e8e8e8;
-  --cops-rack-border:      #9e9e9e;
-  --cops-rack-inner:       #c0c0c0;
-  --cops-rack-slot-bg:     #d6d6d6;
-  --cops-rack-slot-border: #b0b0b0;
+  /* Rack view — lighter grey / dark text on a light app */
+  --cops-rack-bg:          #e0e0e0;
+  --cops-rack-border:      #c0c0c0;
+  --cops-rack-inner:       #d0d0d0;
+  --cops-rack-slot-bg:     #b0b0b0;
+  --cops-rack-slot-border: #9e9e9e;
   --cops-rack-infra-bg:    #c0c0c0;
-  --cops-rack-empty-1:     #e8e8e8;
-  --cops-rack-empty-2:     #d0d0d0;
-  --cops-rack-nodata-1:    #b0b0b0;
-  --cops-rack-nodata-2:    #c0c0c0;
+  --cops-rack-empty-1:     #f0f0f0;
+  --cops-rack-empty-2:     #e0e0e0;
+  --cops-rack-nodata-1:    #9e9e9e;
+  --cops-rack-nodata-2:    #b0b0b0;
   --cops-rack-text:        #1f2328;
   --cops-rack-text-dim:    #4b5563;
   --cops-rack-text-mute:   #6b7280;
