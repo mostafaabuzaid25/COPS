@@ -1200,7 +1200,7 @@ hr { border-color: var(--cops-border); }
 
 .cops-slot-empty {
   cursor: pointer;
-  color: #f0f0f0;
+  color: var(--cops-rack-text);
   display: flex;
   align-items: center;
   justify-content: center;
