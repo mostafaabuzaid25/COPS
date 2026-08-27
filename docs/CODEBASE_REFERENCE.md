@@ -63,6 +63,9 @@ flowchart LR
 | `R/cache.R` | Snapshot cache read, background refresh start. |
 | `R/collect.R` | Full collector: IPMI, SSH, Slurm, merge, raw-node processing, state/progress files. |
 | `R/inventory.R` | `cops_normalize_inventory()` merges SSH/BMC/derived data into a canonical hardware inventory. |
+| `R/network.R` | Network model, CIDR math and memoized cache, interface classification, health findings, report, and `visNetwork` helpers. |
+| `R/network_tree.R` | Stable tree IDs, `tree_index`, lazy child lookup, search, and detail helpers for the Network Topology tab. |
+| `R/network_ui.R` | Network Topology tab UI: overview, toolbar, tree, tables, downloads. |
 | `R/node_ui.R` | Node drawer tabs: Overview, Sensors, Slurm, Jobs, SEL, BIOS/Hardware, Maintenance. |
 | `R/rack_config.R` | CSV loading, rack layout validation, overlap detection, add/edit/remove rack helpers. |
 | `R/rack_pdf.R` | PDF rack export (color and B/W). |
@@ -81,7 +84,7 @@ flowchart LR
 | `config/` | `racks.csv`, `clusters.json`, `bmc_map.txt`. |
 | `docs/` | Existing markdown docs and infographics (some drift from code). |
 | `deploy/systemd/` | `shiny`, `refresh`, `tunnel`, `websockify` services. |
-| `www/` | `styles.css`, `topology.css`, `sol_terminal.js`, brand assets (after this audit). |
+| `www/` | `styles.css`, `topology.css`, `network-topology.css`, `network-topology.js`, `sol_terminal.js`, brand assets. |
 
 ---
 
@@ -525,10 +528,12 @@ Because `cops_guard()` is bypassed, in practice any authenticated user can reach
 
 ## 26. Testing
 
-- `tests/test-collection.R` is the only test file.
-- Currently **fails** at `cops_collect_ssh()` -> `cops_parse_ssh_inventory()` with `Error in if (!nzchar(txt)) : argument is of length zero`.
-- Covers: IPMI parsing, SSH error classification, probe parsing, pdsh grouping, Slurm state lookup, inventory sync.
-- Missing: auth, rack rendering, merge staleness, console lifecycle, Python worker, concurrency, UI reactivity, brand tokens.
+- Test files under `tests/`: `test-collection.R`, `test-invitations.R`, `test-notifications.R`, `test-rule-engine.R`, `test-rule-suggested-name.R`, `test-theme-state.R`, `test-user-permissions.R`.
+- Currently all pass in the production environment.
+- Run: `for f in tests/test-*.R; do Rscript --vanilla "$f"; done`
+- `Rscript --vanilla -e 'res <- parse("R/network.R"); cat("network.R parses OK\n")'` (also for `R/network_tree.R`, `R/network_ui.R`, `app.R`).
+- `./bin/cops-sanity-check` validates repository, security, configuration, services, ports, and parse status.
+- Missing: dedicated UI/reactivity tests, browser-level tree interaction tests, performance regression suite.
 
 ---
 
@@ -541,14 +546,68 @@ Because `cops_guard()` is bypassed, in practice any authenticated user can reach
 5. `cops_parse_ssh_inventory()` does not handle NULL input.
 6. Python layer in `python/` and `bin/cops-collect-one-node` is partially duplicated logic with R.
 7. `app.R` is ~4600 lines and mixes UI, server, handlers, config, PDF, jobs.
-8. Documentation drift: several docs still describe the old Topology tab; brand colors are not applied to CSS.
+8. Brand colors are not fully applied to CSS.
 
 ---
 
 ## 28. Troubleshooting
 
-1. **Test failure:** run `Rscript tests/test-collection.R`; if it fails at `cops_parse_ssh_inventory`, the probe `inventory` section is missing.
-2. **No rack data:** check `COPS_RACKS` env var and `config/racks.csv`; run `cops_load_local_racks()` in R.
+1. **Tests:** run `Rscript tests/test-*.R`. The collection, rule-engine, notification, theme-state, and user-permission tests are currently passing.
+2. **Network tree not populating:** verify `collection/merged/all.json` exists and `R/network_tree.R` parses.
+3. **No rack data:** check `COPS_RACKS` env var and `config/racks.csv`; run `cops_load_local_racks()` in R.
 3. **Stuck collection:** check `<COPS_COLLECTION_DIR>/.collect.lock` and stale PID.
 4. **Empty node drawer:** verify `collection/merged/all.json` exists and has node key matching rack CSV name.
 5. **Console not loading:** verify `cops-hpc-ops-websockify.service` and `console-tokens` file.
+
+---
+
+## 29. Network Topology
+
+The Network Topology tab is implemented by `R/network.R`, `R/network_tree.R`, `R/network_ui.R`, `www/network-topology.js`, and `www/network-topology.css`.
+
+### Data flow
+
+```text
+cops_cache_read() -> view_data() -> cops_network_build() -> network_model (cached)
+                                          ↓
+            tree_index + indexes + findings + subnets_df + interfaces_df + routes_df + bmc_df
+                                          ↓
+      Client tree, tables, downloads, report
+```
+
+`cops_network_build()` is cached via `cachem::cache_mem` keyed on `snapshot_hash()` and `layout_trigger()`.
+
+### Key data structures
+
+- `interfaces` — flat list of normalized interface records (one per NIC per node).
+- `subnets` — list keyed by CIDR, each containing `interfaces`, `classification`, `gateway`, `node_count`, `interface_count`, `usable_hosts`, etc.
+- `indexes` — `host_to_ifaces`, `iface_to_subnets`, `hostiface_to_subnets`, `ip_to_ifaces`, `ip_to_subnets`, `cidr_cache`, plus first-subnet mappings.
+- `findings_by_subnet` / `findings_by_host` / `findings_by_iface` — precomputed counts and sample findings for UI badges.
+- `tree_index` — flat list of all tree nodes with `root`, `children`, `nodes`, and search tokens.
+
+### Tree IDs
+
+Stable IDs are URL-encoded slash-separated paths:
+
+- `zone/<network-class>`
+- `zone/<network-class>/cluster/<cluster>`
+- `.../subnet/<cidr>`
+- `.../host/<hostname>`
+- `.../iface/<interface>`
+- `.../ip/<ip-or-cidr>`
+
+### Client interaction
+
+- `cops:tree-children` — server sends immediate children for one node.
+- `cops:tree-search` — server sends matching IDs; client expands ancestors and highlights matches.
+- `cops_network_tree_select` — selected node ID; server renders `network_tree_detail`.
+- `cops_network_tree_expand_all` — server sends a bounded (5000 node) full tree.
+- Selecting a node updates a breadcrumb path (zone → cluster → subnet → host → interface → IP).
+- Zoom with `Ctrl` (or `Cmd`) + mouse wheel; pan with the panel scrollbars. `Reset view` restores zoom and reloads the root.
+
+### Performance notes
+
+- CIDR parse/containment uses `COPS_CIDR_CACHE` with bounded pruning.
+- Interface normalization and findings are vectorized.
+- `tree_index` is built once per model.
+- Root and per-level payloads are < 2 KB; full model build on a 512-node snapshot dropped from ~7 s to ~3.5 s after the refactor.

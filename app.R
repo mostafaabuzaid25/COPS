@@ -63,6 +63,7 @@ source("R/zz_console.R")
 source("R/telemetry.R")
 source("R/network.R")
 source("R/network_ui.R")
+source("R/network_tree.R")
 source("R/docs_ui.R")
 source("R/sel_library.R")
 
@@ -75,6 +76,14 @@ COPS_VERSION <- tryCatch({
   v <- trimws(readLines("VERSION", n = 1, warn = FALSE))
   if (nzchar(v)) v else "1.0.0"
 }, error = function(e) "1.0.0")
+
+# Bounded, time-limited cache for the network topology model. Shared across
+# sessions; invalidated by the snapshot content hash and rack layout edits.
+NETWORK_MODEL_CACHE <- cachem::cache_mem(
+  max_size = 64 * 1024 * 1024,
+  max_age = 3600,
+  evict = "lru"
+)
 
 source("R/recommendations.R")
 source("R/report.R")
@@ -105,6 +114,7 @@ ui <- fluidPage(
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("design-system.css?v=", format(Sys.time(), "%s"))),
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("styles.css?v=", format(Sys.time(), "%s"))),
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("topology.css?v=", as.integer(file.info("www/topology.css")$mtime))),
+    tags$link(rel = "stylesheet", type = "text/css", href = paste0("network-topology.css?v=", as.integer(file.info("www/network-topology.css")$mtime))),
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("brand/cops-brand.css?v=", as.integer(file.info("www/brand/cops-brand.css")$mtime))),
     tags$meta(name = "viewport", content = "width=device-width, initial-scale=1"),
     tags$script(HTML("
@@ -124,7 +134,8 @@ ui <- fluidPage(
       });
       Shiny.inputBindings.register(copsColorInputBinding, 'cops.color');
     ")),
-    tags$script(src = paste0("sol_terminal.js?v=", as.integer(file.info("www/sol_terminal.js")$mtime)))
+    tags$script(src = paste0("sol_terminal.js?v=", as.integer(file.info("www/sol_terminal.js")$mtime))),
+    tags$script(src = paste0("network-topology.js?v=", as.integer(file.info("www/network-topology.js")$mtime)))
   ),
 
   # --- Login layer (shown until authenticated) ---
@@ -628,9 +639,14 @@ server <- function(input, output, session) {
   cops_rule_server(input, output, session, rules_trigger, view_data, session_role)
 
   #' Normalized network topology model derived from view_data.
+  #'
+  #' Cache key is the snapshot content hash plus the rack layout trigger so
+  #' that the model rebuilds only when the snapshot or racks.csv actually
+  #' change. The cache is bounded and LRU-evicted.
   network_model <- reactive({
     cops_network_build(view_data())
-  })
+  }) |>
+    bindCache(snapshot_hash(), layout_trigger(), cache = NETWORK_MODEL_CACHE)
 
   # --- app bar / alerts ----------------------------------------------------
 
@@ -6247,8 +6263,44 @@ server <- function(input, output, session) {
   output$network_toolbar <- renderUI({ cops_network_toolbar_ui(network_model()) })
   output$network_main <- renderUI({ cops_network_main_ui() })
 
-  output$network_infographic <- renderUI({
-    cops_network_infographic_ui(network_model())
+  output$network_tree <- renderUI({
+    req(input$main_nav == "Network Topology")
+    cops_network_tree_ui(network_model())
+  })
+
+  output$network_tree_detail <- renderUI({
+    req(input$main_nav == "Network Topology", input$cops_network_tree_select)
+    m <- network_model()
+    id <- as.character(input$cops_network_tree_select)
+    if (is.null(m) || !nzchar(id)) return(NULL)
+    detail <- cops_network_tree_node_detail(m, id)
+    cops_network_tree_detail_ui(detail)
+  })
+
+  outputOptions(output, "network_tree", suspendWhenHidden = TRUE)
+  outputOptions(output, "network_tree_detail", suspendWhenHidden = TRUE)
+
+  observeEvent(input$cops_network_tree_expand, {
+    m <- network_model()
+    req(m, input$main_nav == "Network Topology")
+    id <- as.character(input$cops_network_tree_expand)
+    children <- if (!nzchar(id)) cops_network_tree_root(m) else cops_network_tree_children(m, id)
+    session$sendCustomMessage("cops:tree-children", list(id = id, children = children))
+  }, ignoreNULL = TRUE)
+
+  observeEvent(input$cops_network_tree_search, {
+    m <- network_model()
+    req(m, input$main_nav == "Network Topology")
+    q <- as.character(input$cops_network_tree_search)
+    ids <- cops_network_tree_search(m, q)
+    session$sendCustomMessage("cops:tree-search", list(query = q, ids = ids))
+  }, ignoreNULL = FALSE, ignoreInit = TRUE)
+
+  observeEvent(input$cops_network_tree_expand_all, {
+    m <- network_model()
+    req(m, input$main_nav == "Network Topology")
+    full <- cops_network_tree_full(m)
+    session$sendCustomMessage("cops:tree-children", list(id = "", children = full))
   })
 
   output$network_subnets_table <- DT::renderDT({
@@ -6258,12 +6310,17 @@ server <- function(input, output, session) {
                   options = list(pageLength = 25, scrollX = TRUE, order = list(list(0, "asc"))))
   })
 
+  # Debounce free-text search so every keystroke does not force a full table
+  # scan and reactive invalidation.
+  network_search <- debounce(reactive(input$network_search), 250)
+
   output$network_interfaces_table <- DT::renderDT({
     m <- network_model()
     if (is.null(m) || is.null(m$interfaces_df) || nrow(m$interfaces_df) == 0) return(DT::datatable(data.frame()))
     df <- m$interfaces_df
-    if (!is.null(input$network_search) && nzchar(input$network_search)) {
-      q <- tolower(input$network_search)
+    q <- network_search()
+    if (!is.null(q) && nzchar(q)) {
+      q <- tolower(q)
       keep <- vapply(seq_len(nrow(df)), function(i) {
         any(vapply(df[i, , drop = FALSE], function(x) grepl(q, tolower(as.character(x)), fixed = TRUE), logical(1)))
       }, logical(1))

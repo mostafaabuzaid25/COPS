@@ -106,7 +106,7 @@ authentication, and development procedures.
 | Feature | Description |
 |---|---|
 | **Rack View** | 42U physical rack layout with clickable nodes, cluster color badges, power/Slurm state indicators |
-| **Network Topology** | Real OS-discovered network topology with subnet dashboards, `visNetwork` graph, interface health, and data-driven infographic |
+| **Network Topology** | Real OS-discovered network topology with progressive zone→cluster→subnet→host→interface→IP tree, subnet dashboards, interface health, search, and data-driven exports |
 | **Node Viewer** | Tabbed drawer: Overview, Slurm, Jobs, Sensors, SEL, BIOS/Hardware, Maintenance, GPU |
 | **GPU Monitoring** | Per-GPU card diagrams, progress bars, dynamic badges, aggregate metrics |
 | **IPMI Collection** | Power state, SDR sensors, SEL events, FRU inventory, MC info via `ipmitool` |
@@ -513,7 +513,7 @@ flowchart TD
     B --> C[Normalize & Parse]
     C --> D[Subnet / Interface / Route Model]
     D --> E[Topology Engine]
-    E --> F[Dashboards, Infographic, Report]
+    E --> F[Progressive Tree, Tables, Report]
 ```
 
 ### Collection Priority
@@ -527,11 +527,11 @@ Network data is assembled using the same source order as the rest of COPS:
 ### What is Shown
 
 - **Overview cards** — total/reachable nodes, interfaces, IP addresses, subnets, VLANs, gateways, bonds, error counts.
-- **Interactive `visNetwork` topology** — managed hosts, subnet objects, gateways, LLDP neighbors. Edges represent interface-subnet, gateway, ARP, and LLDP relationships.
+- **Progressive network tree** — client-side, lazily loaded tree from zone → cluster → subnet → host → interface → IP. Expansion state, search, and selection survive snapshot refresh and tab switches.
 - **Subnet dashboard** — CIDR, address count, discovered hosts, gateways, VLANs, utilization, mixed-MTU warnings.
 - **Interface / link dashboard** — classification, state, speed/duplex, MTU, IPs, VLAN, bond/team, bridge, driver, errors.
-- **Network infographic** — logical tier view generated from real discovered subnets.
 - **Tables and exports** — subnets, interfaces, IPs, routes, gateways, VLANs, BMC, neighbors, LLDP, health findings, and a full text network report.
+- **Model cache and indexes** — `cops_network_build()` is cached per snapshot hash plus rack layout; CIDR parse/containment is memoized; findings are precomputed.
 
 ### Provenance
 

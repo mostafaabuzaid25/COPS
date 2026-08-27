@@ -65,10 +65,56 @@ cops_ipv4_subnet <- function(ip, prefix) {
   )
 }
 
+# ---------------------------------------------------------------------------
+# CIDR parse / containment memoization cache
+# ---------------------------------------------------------------------------
+
+COPS_CIDR_CACHE <- new.env(parent = emptyenv())
+COPS_CIDR_CACHE$.__parse_count <- 0L
+COPS_CIDR_CACHE$.__contains_count <- 0L
+COPS_CIDR_PARSE_MAX <- 5000L
+COPS_CIDR_CONTAINS_MAX <- 25000L
+
+#' Reset the CIDR cache. Called at the start of every network model build
+#' so memory stays bounded and stale data is never reused between snapshots.
+cops_cidr_cache_reset <- function() {
+  rm(list = ls(COPS_CIDR_CACHE, all.names = TRUE), envir = COPS_CIDR_CACHE)
+  COPS_CIDR_CACHE$.__parse_count <- 0L
+  COPS_CIDR_CACHE$.__contains_count <- 0L
+  invisible(NULL)
+}
+
+cops_cidr_cache_prune <- function(what) {
+  all_keys <- ls(COPS_CIDR_CACHE, all.names = TRUE)
+  meta <- all_keys[substr(all_keys, 1, 3) == "__.__"]
+  data <- setdiff(all_keys, meta)
+  if (length(data) == 0) return(invisible(NULL))
+  # Remove oldest 20% of data keys deterministically.
+  drop_n <- max(1L, as.integer(length(data) * 0.2))
+  rm(list = head(data, drop_n), envir = COPS_CIDR_CACHE)
+  invisible(NULL)
+}
+
+cops_cidr_cache_contains_key <- function(cidr, ip) {
+  paste0(cidr, "\n", ip)
+}
+
 cops_cidr_parse <- function(cidr) {
   if (!is.character(cidr) || length(cidr) == 0 || !nzchar(cidr)) return(NULL)
   if (!grepl("/", cidr, fixed = TRUE)) return(NULL)
 
+  if (exists(cidr, envir = COPS_CIDR_CACHE, inherits = FALSE)) {
+    cached <- COPS_CIDR_CACHE[[cidr]]
+    if (is.list(cached) && !is.null(cached$cidr)) return(cached)
+    if (identical(cached, NA)) return(NULL)
+  }
+
+  if (COPS_CIDR_CACHE$.__parse_count > COPS_CIDR_PARSE_MAX) {
+    cops_cidr_cache_prune("parse")
+    COPS_CIDR_CACHE$.__parse_count <- as.integer(length(ls(COPS_CIDR_CACHE, all.names = TRUE)))
+  }
+
+  out <- NULL
   if (cops_ipaddress_available()) {
     out <- tryCatch({
       net <- ipaddress::ip_network(cidr, strict = FALSE)
@@ -89,43 +135,72 @@ cops_cidr_parse <- function(cidr) {
         usable_hosts = max(0L, usable)
       )
     }, error = function(e) NULL)
-    if (!is.null(out)) return(out)
   }
 
-  m <- regmatches(cidr, regexec("^([0-9.]+)/(\\d+)$", cidr))[[1]]
-  if (length(m) != 3) return(NULL)
-  prefix <- suppressWarnings(as.integer(m[3]))
-  s <- cops_ipv4_subnet(m[2], prefix)
-  if (is.null(s)) return(NULL)
-  list(
-    cidr = paste0(s$network, "/", prefix),
-    family = "ipv4",
-    prefix = prefix,
-    network = s$network,
-    broadcast = s$broadcast,
-    netmask = s$netmask,
-    first_usable = s$first,
-    last_usable = s$last,
-    num_addresses = s$num,
-    usable_hosts = s$usable
-  )
+  if (is.null(out)) {
+    m <- regmatches(cidr, regexec("^([0-9.]+)/(\\d+)$", cidr))[[1]]
+    if (length(m) == 3) {
+      prefix <- suppressWarnings(as.integer(m[3]))
+      s <- cops_ipv4_subnet(m[2], prefix)
+      if (!is.null(s)) {
+        out <- list(
+          cidr = paste0(s$network, "/", prefix),
+          family = "ipv4",
+          prefix = prefix,
+          network = s$network,
+          broadcast = s$broadcast,
+          netmask = s$netmask,
+          first_usable = s$first,
+          last_usable = s$last,
+          num_addresses = s$num,
+          usable_hosts = s$usable
+        )
+      }
+    }
+  }
+
+  if (is.null(out)) {
+    COPS_CIDR_CACHE[[cidr]] <- NA
+  } else {
+    COPS_CIDR_CACHE[[cidr]] <- out
+    COPS_CIDR_CACHE$.__parse_count <- COPS_CIDR_CACHE$.__parse_count + 1L
+  }
+  out
 }
 
 cops_cidr_contains <- function(cidr, ip) {
-  if (!nzchar(cidr) || !nzchar(ip)) return(NA)
+  if (!is.character(cidr) || length(cidr) == 0 || !nzchar(cidr) ||
+      !is.character(ip) || length(ip) == 0 || !nzchar(ip)) return(NA)
+
+  key <- cops_cidr_cache_contains_key(cidr, ip)
+  if (exists(key, envir = COPS_CIDR_CACHE, inherits = FALSE)) {
+    cached <- COPS_CIDR_CACHE[[key]]
+    if (!is.null(cached) && is.logical(cached)) return(cached)
+  }
+
+  if (COPS_CIDR_CACHE$.__contains_count > COPS_CIDR_CONTAINS_MAX) {
+    cops_cidr_cache_prune("contains")
+    COPS_CIDR_CACHE$.__contains_count <- as.integer(length(ls(COPS_CIDR_CACHE, all.names = TRUE)))
+  }
+
+  res <- NA
   if (cops_ipaddress_available()) {
-    tryCatch({
+    res <- tryCatch({
       net <- ipaddress::ip_network(cidr, strict = FALSE)
       addr <- ipaddress::ip_address(ip)
       as.logical(ipaddress::is_within(addr, net))
     }, error = function(e) NA)
   } else {
     m <- regmatches(cidr, regexec("^([0-9.]+)/(\\d+)$", cidr))[[1]]
-    if (length(m) != 3) return(NA)
-    s <- cops_ipv4_subnet(ip, as.integer(m[3]))
-    if (is.null(s)) return(NA)
-    identical(s$network, m[2])
+    if (length(m) == 3) {
+      s <- cops_ipv4_subnet(ip, as.integer(m[3]))
+      if (!is.null(s)) res <- identical(s$network, m[2])
+    }
   }
+
+  COPS_CIDR_CACHE[[key]] <- res
+  COPS_CIDR_CACHE$.__contains_count <- COPS_CIDR_CACHE$.__contains_count + 1L
+  res
 }
 
 # ---------------------------------------------------------------------------
@@ -220,11 +295,168 @@ cops_node_interfaces <- function(node) {
 }
 
 # ---------------------------------------------------------------------------
+# Index helpers
+# ---------------------------------------------------------------------------
+
+#' Build fast lookup indexes over the flattened interface list.
+cops_network_build_indexes <- function(interfaces, subnets) {
+  indexes <- list(
+    host_to_ifaces = list(),
+    iface_to_subnets = list(),
+    hostiface_to_subnets = list(),
+    ip_to_ifaces = list(),
+    ip_to_subnets = list(),
+    cidr_cache = list(),
+    host_to_subnets = list(),
+    ip_to_first_subnet = list(),
+    hostiface_to_first_subnet = list()
+  )
+
+  for (idx in seq_along(interfaces)) {
+    i <- interfaces[[idx]]
+    host <- i$hostname
+
+    if (nzchar(host)) {
+      indexes$host_to_ifaces[[host]] <- c(indexes$host_to_ifaces[[host]], idx)
+    }
+
+    cidr_list <- character(0)
+    host_ipv4_subnets <- character(0)
+    for (cidr in i$ipv4) {
+      if (!nzchar(cidr) || !grepl("/", cidr, fixed = TRUE)) next
+      info <- cops_cidr_parse(cidr)
+      if (is.null(info)) next
+      cidr_key <- info$cidr
+      cidr_list <- c(cidr_list, cidr_key)
+      host_ipv4_subnets <- c(host_ipv4_subnets, cidr_key)
+      indexes$cidr_cache[[cidr_key]] <- info
+      ip <- sub("/.*", "", cidr)
+      if (nzchar(ip)) {
+        indexes$ip_to_ifaces[[ip]] <- c(indexes$ip_to_ifaces[[ip]], idx)
+        indexes$ip_to_subnets[[ip]] <- c(indexes$ip_to_subnets[[ip]], cidr_key)
+      }
+    }
+
+    for (cidr in i$ipv6) {
+      if (!nzchar(cidr) || !grepl("/", cidr, fixed = TRUE)) next
+      cidr_key <- cidr
+      cidr_list <- c(cidr_list, cidr_key)
+      ip <- sub("/.*", "", cidr)
+      if (nzchar(ip)) {
+        indexes$ip_to_ifaces[[ip]] <- c(indexes$ip_to_ifaces[[ip]], idx)
+        indexes$ip_to_subnets[[ip]] <- c(indexes$ip_to_subnets[[ip]], cidr_key)
+      }
+    }
+
+    indexes$iface_to_subnets[[as.character(idx)]] <- cidr_list
+    hif_key <- paste0(i$hostname, ":", i$interface)
+    indexes$hostiface_to_subnets[[hif_key]] <- cidr_list
+    if (nzchar(host)) {
+      indexes$host_to_subnets[[host]] <- c(indexes$host_to_subnets[[host]], host_ipv4_subnets)
+    }
+  }
+
+  # Preserve all_subnets order for first-match mappings used by the findings map.
+  for (key in names(subnets)) {
+    s <- subnets[[key]]
+    for (iface in s$interfaces) {
+      hif_key <- paste0(iface$hostname, ":", iface$interface)
+      if (is.null(indexes$hostiface_to_first_subnet[[hif_key]])) {
+        indexes$hostiface_to_first_subnet[[hif_key]] <- key
+      }
+      for (cidr in iface$ipv4) {
+        ip <- sub("/.*", "", cidr)
+        if (nzchar(ip) && is.null(indexes$ip_to_first_subnet[[ip]])) {
+          indexes$ip_to_first_subnet[[ip]] <- key
+        }
+      }
+    }
+  }
+
+  for (h in names(indexes$host_to_subnets)) {
+    vals <- indexes$host_to_subnets[[h]]
+    indexes$host_to_subnets[[h]] <- unique(vals)
+  }
+  for (ip in names(indexes$ip_to_subnets)) {
+    vals <- indexes$ip_to_subnets[[ip]]
+    indexes$ip_to_subnets[[ip]] <- unique(vals)
+  }
+
+  indexes
+}
+
+#' Precompute findings counts keyed by CIDR, host, and interface.
+cops_network_findings_index <- function(findings, indexes) {
+  empty <- function() list(critical = 0L, warning = 0L, info = 0L, items = list())
+
+  by_subnet <- list()
+  by_host <- list()
+  by_iface <- list()
+
+  for (f in findings) {
+    if (is.null(f) || !is.list(f)) next
+    level <- tolower(cops_net_or(f$level, "info"))
+    if (!level %in% c("critical", "warning", "info")) level <- "info"
+
+    # host / interface may contain multiple values for aggregated findings
+    hosts <- if (nzchar(cops_net_or(f$node, ""))) {
+      unique(unlist(strsplit(f$node, "[,;]", perl = TRUE)))
+    } else character(0)
+    hosts <- trimws(hosts)
+    hosts <- hosts[nzchar(hosts)]
+
+    ifaces <- if (nzchar(cops_net_or(f$interface, ""))) {
+      unlist(strsplit(f$interface, ";", fixed = TRUE))
+    } else character(0)
+    ifaces <- trimws(ifaces)
+
+    # update by_host
+    for (h in hosts) {
+      if (is.null(by_host[[h]])) by_host[[h]] <- empty()
+      by_host[[h]][[level]] <- by_host[[h]][[level]] + 1L
+      n <- length(by_host[[h]]$items)
+      if (n < 10) by_host[[h]]$items[[n + 1L]] <- f
+    }
+
+    # update by_iface
+    if (length(hosts) == 1 && length(ifaces) == 1) {
+      hif_key <- paste0(hosts[1], ":", ifaces[1])
+      if (is.null(by_iface[[hif_key]])) by_iface[[hif_key]] <- empty()
+      by_iface[[hif_key]][[level]] <- by_iface[[hif_key]][[level]] + 1L
+      n <- length(by_iface[[hif_key]]$items)
+      if (n < 10) by_iface[[hif_key]]$items[[n + 1L]] <- f
+    }
+
+    # determine CIDR for by_subnet
+    cidr <- NULL
+    if (nzchar(cops_net_or(f$subnet, ""))) {
+      cidr <- f$subnet
+    } else if (nzchar(cops_net_or(f$ip, ""))) {
+      cidr <- indexes$ip_to_first_subnet[[f$ip]]
+    }
+    if (is.null(cidr) && length(hosts) == 1 && length(ifaces) == 1) {
+      cidr <- indexes$hostiface_to_first_subnet[[paste0(hosts[1], ":", ifaces[1])]]
+    }
+
+    if (!is.null(cidr)) {
+      if (is.null(by_subnet[[cidr]])) by_subnet[[cidr]] <- empty()
+      by_subnet[[cidr]][[level]] <- by_subnet[[cidr]][[level]] + 1L
+      n <- length(by_subnet[[cidr]]$items)
+      if (n < 10) by_subnet[[cidr]]$items[[n + 1L]] <- f
+    }
+  }
+
+  list(by_subnet = by_subnet, by_host = by_host, by_iface = by_iface)
+}
+
+# ---------------------------------------------------------------------------
 # Build the network model from the COPS data snapshot.
 # ---------------------------------------------------------------------------
 
 cops_network_build <- function(data) {
   if (is.null(data) || !is.list(data$nodes) || length(data$nodes) == 0) return(NULL)
+
+  cops_cidr_cache_reset()
 
   nodes <- data$nodes
   node_names <- names(nodes)
@@ -343,7 +575,11 @@ cops_network_build <- function(data) {
   bmc_df <- cops_bmc_to_df(all_bmc)
   subnets_df <- cops_subnets_to_df(all_subnets)
 
-  findings <- cops_network_findings(nodes, all_interfaces, all_subnets)
+  indexes <- cops_network_build_indexes(all_interfaces, all_subnets)
+
+  findings <- cops_network_findings(nodes, all_interfaces, all_subnets, indexes)
+
+  findings_index <- cops_network_findings_index(findings, indexes)
 
   model <- list(
     generated_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
@@ -371,47 +607,78 @@ cops_network_build <- function(data) {
       discovered = reachable,
       total = length(node_names),
       percent = if (length(node_names) > 0) round(100 * reachable / length(node_names), 1) else 0
-    )
+    ),
+    host_to_ifaces = indexes$host_to_ifaces,
+    iface_to_subnets = indexes$iface_to_subnets,
+    hostiface_to_subnets = indexes$hostiface_to_subnets,
+    ip_to_ifaces = indexes$ip_to_ifaces,
+    ip_to_subnets = indexes$ip_to_subnets,
+    cidr_cache = indexes$cidr_cache,
+    findings_by_subnet = findings_index$by_subnet,
+    findings_by_host = findings_index$by_host,
+    findings_by_iface = findings_index$by_iface
   )
+  model$tree_index <- cops_network_tree_index(model)
   model
 }
 
 cops_interfaces_to_df <- function(ifaces) {
   if (length(ifaces) == 0) return(data.frame())
-  rows <- lapply(ifaces, function(i) {
-    speed_label <- if (!is.null(i$speed) && length(i$speed) == 1 && is.finite(i$speed)) paste0(i$speed, " Mb/s") else "Unknown"
-    mtu <- if (!is.null(i$mtu) && length(i$mtu) == 1 && is.finite(i$mtu)) as.integer(i$mtu) else NA_integer_
-    vlan <- if (!is.null(i$vlan) && length(i$vlan) == 1 && is.finite(i$vlan)) as.integer(i$vlan) else NA_integer_
-    prefix <- ""
-    if (length(i$ipv4) > 0) {
-      m <- regmatches(i$ipv4[1], regexec("/(\\d+)$", i$ipv4[1]))[[1]]
-      if (length(m) >= 2) prefix <- m[2]
-    }
-    data.frame(
-      Hostname = i$hostname,
-      Cluster = i$cluster,
-      Rack = i$rack,
-      Interface = i$interface,
-      Type = i$classification,
-      State = i$state,
-      Speed = speed_label,
-      MTU = mtu,
-      MAC = i$mac,
-      IPv4 = paste(i$ipv4, collapse = ", "),
-      Prefix = prefix,
-      Subnet = if (length(i$ipv4) > 0) { info <- cops_cidr_parse(i$ipv4[1]); if (!is.null(info)) info$network else "" } else "",
-      IPv6 = paste(i$ipv6, collapse = ", "),
-      VLAN = vlan,
-      Bond = if (nzchar(i$bond)) paste(c(i$bond, if (length(i$bond_slaves) > 0) paste0("(", paste(i$bond_slaves, collapse = ","), ")")), collapse = " ") else "",
-      Bridge = i$bridge,
-      Driver = i$driver,
-      Gateway = i$gateway,
-      Uplink = i$is_uplink,
-      stringsAsFactors = FALSE,
-      check.names = FALSE
-    )
-  })
-  do.call(rbind, rows)
+  n <- length(ifaces)
+
+  speed_label <- vapply(ifaces, function(i) {
+    if (!is.null(i$speed) && length(i$speed) == 1 && is.finite(i$speed)) paste0(i$speed, " Mb/s") else "Unknown"
+  }, character(1))
+  mtu <- vapply(ifaces, function(i) {
+    if (!is.null(i$mtu) && length(i$mtu) == 1 && is.finite(i$mtu)) as.integer(i$mtu) else NA_integer_
+  }, integer(1))
+  vlan <- vapply(ifaces, function(i) {
+    if (!is.null(i$vlan) && length(i$vlan) == 1 && is.finite(i$vlan)) as.integer(i$vlan) else NA_integer_
+  }, integer(1))
+  first_ipv4 <- vapply(ifaces, function(i) if (length(i$ipv4) > 0) as.character(i$ipv4[1]) else "", character(1))
+
+  prefix <- vapply(first_ipv4, function(c) {
+    if (!nzchar(c)) return("")
+    m <- regmatches(c, regexec("/(\\d+)$", c))[[1]]
+    if (length(m) >= 2) m[2] else ""
+  }, character(1))
+
+  subnet <- vapply(first_ipv4, function(c) {
+    if (!nzchar(c)) return("")
+    info <- cops_cidr_parse(c)
+    if (!is.null(info)) info$network else ""
+  }, character(1))
+
+  bond_str <- vapply(ifaces, function(i) {
+    if (nzchar(i$bond)) {
+      slaves <- if (length(i$bond_slaves) > 0) paste0("(", paste(i$bond_slaves, collapse = ","), ")") else ""
+      paste(c(i$bond, slaves), collapse = " ")
+    } else ""
+  }, character(1))
+
+  data.frame(
+    Hostname = vapply(ifaces, function(i) i$hostname, character(1)),
+    Cluster = vapply(ifaces, function(i) i$cluster, character(1)),
+    Rack = vapply(ifaces, function(i) i$rack, character(1)),
+    Interface = vapply(ifaces, function(i) i$interface, character(1)),
+    Type = vapply(ifaces, function(i) i$classification, character(1)),
+    State = vapply(ifaces, function(i) i$state, character(1)),
+    Speed = speed_label,
+    MTU = mtu,
+    MAC = vapply(ifaces, function(i) i$mac, character(1)),
+    IPv4 = vapply(ifaces, function(i) paste(i$ipv4, collapse = ", "), character(1)),
+    Prefix = prefix,
+    Subnet = subnet,
+    IPv6 = vapply(ifaces, function(i) paste(i$ipv6, collapse = ", "), character(1)),
+    VLAN = vlan,
+    Bond = bond_str,
+    Bridge = vapply(ifaces, function(i) i$bridge, character(1)),
+    Driver = vapply(ifaces, function(i) i$driver, character(1)),
+    Gateway = vapply(ifaces, function(i) i$gateway, character(1)),
+    Uplink = vapply(ifaces, function(i) isTRUE(i$is_uplink), logical(1)),
+    stringsAsFactors = FALSE,
+    check.names = FALSE
+  )
 }
 
 cops_subnets_to_df <- function(subnets) {
@@ -460,8 +727,11 @@ cops_bmc_to_df <- function(bmc_nets) {
 # Network health / findings
 # ---------------------------------------------------------------------------
 
-cops_network_findings <- function(nodes, interfaces, subnets) {
+cops_network_findings <- function(nodes, interfaces, subnets, indexes = NULL) {
   findings <- list()
+
+  host_to_ifaces <- if (!is.null(indexes) && !is.null(indexes$host_to_ifaces)) indexes$host_to_ifaces else list()
+  host_to_subnets <- if (!is.null(indexes) && !is.null(indexes$host_to_subnets)) indexes$host_to_subnets else list()
 
   ip_map <- list()
   for (i in interfaces) {
@@ -533,12 +803,12 @@ cops_network_findings <- function(nodes, interfaces, subnets) {
         recommendation <- "Verify uplink connection and switch port state."
       } else if (has_ip || tolower(i$classification) %in% c("bond / team", "bridge")) {
         level <- "warning"
-        category <- "Interface Down"
+        category = "Interface Down"
         message <- sprintf("%s:%s is %s", i$hostname, i$interface, i$state)
         recommendation <- "Investigate interface configuration."
       } else {
         level <- "info"
-        category <- "Unused Interface"
+        category = "Unused Interface"
         message <- sprintf("%s:%s is %s and has no configured IP", i$hostname, i$interface, i$state)
         recommendation <- "No action required unless this interface should be active."
       }
@@ -571,7 +841,10 @@ cops_network_findings <- function(nodes, interfaces, subnets) {
   for (name in names(nodes)) {
     node <- nodes[[name]]
     if (is.null(node)) next
-    ifaces <- cops_node_interfaces(node)
+    idxs <- host_to_ifaces[[name]]
+    if (is.null(idxs) || length(idxs) == 0) next
+    ifaces <- interfaces[idxs]
+    ifaces <- ifaces[!vapply(ifaces, is.null, logical(1))]
     has_uplink <- any(vapply(ifaces, function(i) i$is_uplink, logical(1)))
     has_ip <- any(vapply(ifaces, function(i) length(i$ipv4) > 0, logical(1)))
     if (has_ip && !has_uplink) {
@@ -602,12 +875,20 @@ cops_network_findings <- function(nodes, interfaces, subnets) {
   for (name in names(nodes)) {
     node <- nodes[[name]]
     if (is.null(node)) next
-    ifaces <- cops_node_interfaces(node)
-    non_lo <- Filter(function(i) i$interface != "lo", ifaces)
-    subnets_reached <- unique(unlist(lapply(non_lo, function(i) {
-      vapply(i$ipv4, function(c) { info <- cops_cidr_parse(c); if (is.null(info)) "" else info$cidr }, character(1))
-    })))
-    subnets_reached <- subnets_reached[nzchar(subnets_reached)]
+    subnets_reached <- if (!is.null(host_to_subnets[[name]])) as.character(host_to_subnets[[name]]) else {
+      # Fallback: compute from the interface list without re-running
+      # cops_node_interfaces() for every node.
+      idxs <- host_to_ifaces[[name]]
+      if (is.null(idxs) || length(idxs) == 0) character(0) else {
+        ifaces <- interfaces[idxs]
+        ifaces <- ifaces[!vapply(ifaces, is.null, logical(1))]
+        cids <- unique(unlist(lapply(ifaces, function(i) {
+          vapply(i$ipv4, function(c) { info <- cops_cidr_parse(c); if (is.null(info)) "" else info$cidr }, character(1))
+        })))
+        cids <- cids[nzchar(cids)]
+        cids
+      }
+    }
     if (length(subnets_reached) > 1) {
       findings[[length(findings) + 1L]] <- list(
         level = "info",
@@ -629,26 +910,7 @@ cops_network_findings <- function(nodes, interfaces, subnets) {
 cops_network_nodes_edges <- function(model) {
   if (is.null(model) || length(model$subnets) == 0) return(NULL)
 
-  vis_nodes <- data.frame(
-    id = character(0),
-    label = character(0),
-    group = character(0),
-    title = character(0),
-    value = numeric(0),
-    shape = character(0),
-    stringsAsFactors = FALSE
-  )
-  vis_edges <- data.frame(
-    from = character(0),
-    to = character(0),
-    label = character(0),
-    title = character(0),
-    color = character(0),
-    arrows = character(0),
-    stringsAsFactors = FALSE
-  )
-
-  vis_nodes <- rbind(vis_nodes, data.frame(
+  node_rows <- list(data.frame(
     id = "__root__",
     label = "Data Center",
     group = "root",
@@ -657,15 +919,15 @@ cops_network_nodes_edges <- function(model) {
     shape = "box",
     stringsAsFactors = FALSE
   ))
-
-  seen_nodes <- character(0)
+  edge_rows <- list()
+  seen_nodes <- new.env(parent = emptyenv())
 
   for (key in names(model$subnets)) {
     s <- model$subnets[[key]]
     sid <- paste0("net:", key)
     lab <- if (nzchar(s$network)) paste0(s$network, "/", s$prefix) else s$cidr
     group <- cops_network_group(s$classification)
-    vis_nodes <- rbind(vis_nodes, data.frame(
+    node_rows[[length(node_rows) + 1L]] <- data.frame(
       id = sid,
       label = lab,
       group = group,
@@ -673,8 +935,8 @@ cops_network_nodes_edges <- function(model) {
       value = sqrt(max(1, s$interface_count)),
       shape = "dot",
       stringsAsFactors = FALSE
-    ))
-    vis_edges <- rbind(vis_edges, data.frame(
+    )
+    edge_rows[[length(edge_rows) + 1L]] <- data.frame(
       from = "__root__",
       to = sid,
       label = "",
@@ -682,13 +944,14 @@ cops_network_nodes_edges <- function(model) {
       color = cops_network_color(group, alpha = 0.5),
       arrows = "to",
       stringsAsFactors = FALSE
-    ))
+    )
 
     for (i in s$interfaces) {
       nid <- paste0("node:", i$hostname)
-      if (!nid %in% seen_nodes) {
+      if (is.null(seen_nodes[[nid]])) {
+        seen_nodes[[nid]] <- TRUE
         node_group <- if (i$node_type %in% c("GPU", "gpu")) "gpu" else "cpu"
-        vis_nodes <- rbind(vis_nodes, data.frame(
+        node_rows[[length(node_rows) + 1L]] <- data.frame(
           id = nid,
           label = i$hostname,
           group = node_group,
@@ -696,10 +959,9 @@ cops_network_nodes_edges <- function(model) {
           value = 2,
           shape = "box",
           stringsAsFactors = FALSE
-        ))
-        seen_nodes <- c(seen_nodes, nid)
+        )
       }
-      vis_edges <- rbind(vis_edges, data.frame(
+      edge_rows[[length(edge_rows) + 1L]] <- data.frame(
         from = sid,
         to = nid,
         label = i$interface,
@@ -707,10 +969,14 @@ cops_network_nodes_edges <- function(model) {
         color = cops_network_color(group, alpha = 0.7),
         arrows = "",
         stringsAsFactors = FALSE
-      ))
+      )
     }
   }
 
+  vis_nodes <- if (length(node_rows) > 0) do.call(rbind, node_rows) else data.frame()
+  vis_edges <- if (length(edge_rows) > 0) do.call(rbind, edge_rows) else data.frame()
+  rownames(vis_nodes) <- NULL
+  rownames(vis_edges) <- NULL
   list(nodes = vis_nodes, edges = vis_edges)
 }
 

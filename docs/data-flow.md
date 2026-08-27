@@ -121,7 +121,7 @@ Then write the combined snapshot to `collection/merged/all.json`.
 
 #### 9. Cache
 
-The merged snapshot is the cache. Shiny reads it on a 2-second poll timer,
+The merged snapshot is the cache. Shiny reads it on a 1-second poll timer,
 checking mtime and size to avoid unnecessary re-parsing. A content hash
 (`xxhash64`) prevents redundant re-renders when the file is rewritten with
 identical data.
@@ -132,6 +132,37 @@ Shiny merges the cached snapshot with the local rack layout
 (`cops_merge_local_racks()`) and renders the Racks, Slurm, Jobs, Hardware
 Issues, and Config tabs. The node drawer is rendered on demand when a node
 is clicked.
+
+#### 11. Network model cache
+
+The Network Topology tab uses a dedicated `network_model` reactive:
+
+```text
+view_data()
+    ↓
+cops_network_build()
+    ↓
+NETWORK_MODEL_CACHE (cachem::cache_mem, keyed by snapshot hash + layout trigger)
+    ↓
+tree_index / indexes / findings / subnets_df / interfaces_df / routes_df / bmc_df
+    ↓
+Client-side tree (lazy), tables, downloads, report
+```
+
+`cops_network_build()` runs once per actual snapshot/layout change, not on
+every poll. It builds fast lookup indexes and a flat `tree_index` for the
+progressive tree, then precomputes `findings_by_subnet` / `findings_by_host` /
+`findings_by_iface` so the UI never repeats expensive CIDR or nested scans.
+
+#### 12. Network tree render
+
+The Network Topology tree tab is rendered client-side:
+
+- `R/network_tree.R` builds `tree_index` with stable IDs (`zone/.../cluster/.../subnet/.../host/.../iface/.../ip/...`).
+- `www/network-topology.js` requests one level of children at a time via `Shiny.setInputValue('cops_network_tree_expand', id)`.
+- The server returns JSON children; the DOM is appended incrementally.
+- The **Search** box debounces at 250 ms and the server returns matching IDs; the client expands ancestors and highlights matches.
+- Selecting a node requests `cops_network_tree_select`; the server renders the detail panel.
 
 ## Fetch Missing Data
 

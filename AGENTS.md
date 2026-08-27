@@ -8,8 +8,11 @@ Useful commands and runtime details discovered while working on this repo.
 Rscript --vanilla -e 'res <- parse("app.R"); cat("app.R parses OK\n")'
 Rscript --vanilla tests/test-collection.R   # expected: collection architecture tests: OK
 Rscript --vanilla tests/test-rule-engine.R  # expected: rule engine tests: OK
+Rscript --vanilla tests/test-network-tree.R  # expected: network tree tests: OK
 Rscript --vanilla -e 'res <- parse("R/network.R"); cat("network.R parses OK\n")'
+Rscript --vanilla -e 'res <- parse("R/network_tree.R"); cat("network_tree.R parses OK\n")'
 Rscript --vanilla -e 'res <- parse("R/network_ui.R"); cat("network_ui.R parses OK\n")'
+node --check www/network-topology.js
 ```
 
 ### Sanity check

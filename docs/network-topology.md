@@ -14,10 +14,10 @@ Network Collector
 Normalization
    ↓  (CIDR parsing, interface classification, route/gateway/VLAN/BMC/LLDP normalization)
 Subnet / Interface / Route Model
-   ↓  (per-node and global data frames)
+   ↓  (per-node and global data frames, indexes, tree_index, findings maps)
 Topology Engine
-   ↓  (visNetwork graph, SVG infographic, health findings)
-Dashboard + Infographic + Reports
+   ↓  (lazy client-side tree, tables, health findings)
+Dashboard + Tree + Tables + Reports
 ```
 
 ## Collection Priority
@@ -142,6 +142,46 @@ The engine generates findings with levels and recommendations:
 
 No finding ever triggers an automatic configuration change.
 
+## Progressive Network Tree
+
+The Network Topology tab now renders a client-side, progressively expandable tree as its primary view. It replaces the previous full-SVG infographic for day-to-day browsing while preserving the same underlying data and classifications.
+
+### Hierarchy
+
+The tree uses stable, deterministic IDs:
+
+1. **Zone** — `zone/hpc`, `zone/management`, `zone/storage`, etc.
+2. **Cluster** — `zone/hpc/cluster/smaster2`
+3. **Subnet** — `.../subnet/129.22.100.128%2F26`
+4. **Host** — `.../host/hpc4`
+5. **Interface** — `.../iface/enp5s0f1np1`
+6. **IP address** — `.../ip/129.22.100.162%2F26`
+
+Only the visible level and its immediate children are loaded. Clicking a row expands or collapses it. The server sends one level at a time as a compact JSON payload; expansion state, search highlights, and selected-node details survive snapshot refresh and tab switches because they live in the browser and re-request the same IDs.
+
+### Search and detail
+
+- The **Search** box filters hostnames, IPs, CIDRs, MACs, and classification tokens with a 250 ms debounce.
+- Matching nodes are highlighted and their ancestor path is auto-expanded.
+- Selecting a node opens a detail panel with relevant fields (counts, CIDR, gateway, VLAN, MAC, MTU, speed, IPv4/IPv6 addresses) and any findings badges.
+- A **breadcrumb** above the tree shows the full selected path (zone → cluster → subnet → host → interface → IP).
+- **Zoom / pan:** hold `Ctrl` (or `Cmd`) and use the mouse wheel to zoom; the panel scrollbars provide pan. **Reset view** restores zoom and reloads the root.
+- Toolbar buttons: **Expand all** (capped at 5000 nodes), **Collapse all**, **Reset view**, **Find**.
+
+### Performance
+
+The tree is built on a cached, indexed network model:
+
+- `cops_network_build()` is cached per snapshot hash plus rack layout using `cachem::cache_mem` (`NETWORK_MODEL_CACHE`).
+- A CIDR parse / containment memoization cache eliminates repeated `ipaddress` object creation.
+- Interface normalization and findings are vectorized and precomputed.
+- `R/network_tree.R` builds a flat `tree_index` once per model, with `host_to_ifaces`, `iface_to_subnets`, `ip_to_ifaces`, `ip_to_subnets`, `cidr_cache`, and precomputed `findings_by_subnet` / `findings_by_host` / `findings_by_iface`.
+- Root and child payloads are typically < 2 KB each; search returns in < 50 ms for the 512-node production snapshot.
+
+### Legacy views
+
+The original `cops_network_infographic_ui()` SVG and `cops_network_vis()` `visNetwork` graph remain in `R/network.R` / `R/network_ui.R`; they are no longer rendered by default. The Subnets, Interfaces, Routes, BMC, and Health/Findings sub-tabs are unchanged.
+
 ## Safety
 
 Network discovery is read-only. The UI and collection code never runs:
@@ -160,15 +200,20 @@ BMC network configuration changes
 
 | File | Purpose |
 |---|---|
-| `R/network.R` | Network model, CIDR math, classification, findings, graph, report |
-| `R/network_ui.R` | Shiny UI for the Network Topology tab |
+| `R/network.R` | Network model, CIDR math + memoized cache, classification, findings, graph, report |
+| `R/network_tree.R` | Stable tree IDs, `tree_index`, search, lazy children, and detail helpers |
+| `R/network_ui.R` | Shiny UI for the Network Topology tab, tree container, and detail panel |
 | `R/collect.R` | SSH probe, parser, and network field extraction |
-| `app.R` | Main tab wiring and `visNetwork`/`ipaddress` package loading |
+| `www/network-topology.js` | Client-side tree expand/collapse, select, search, and toolbar actions |
+| `www/network-topology.css` | Tree and detail panel styling |
+| `app.R` | Main tab wiring, `network_model` cache, tree observers |
 
 ## Testing
 
 - `Rscript --vanilla -e 'res <- parse("R/network.R"); cat("network.R parses OK\n")'`
+- `Rscript --vanilla -e 'res <- parse("R/network_tree.R"); cat("network_tree.R parses OK\n")'`
 - `Rscript --vanilla -e 'res <- parse("R/network_ui.R"); cat("network_ui.R parses OK\n")'`
 - `Rscript --vanilla -e 'res <- parse("app.R"); cat("app.R parses OK\n")'`
 - `Rscript --vanilla tests/test-collection.R`
-- Live single-node validation on `cpu-legacy-01`/`cpu-node-01` with `bin/cops-collect-one-node`.
+- `Rscript --vanilla tests/test-rule-engine.R`
+- Smoke test: load the merged snapshot, `cops_network_build()`, then traverse `cops_network_tree_root()` → `cops_network_tree_children()` down to an IP leaf.

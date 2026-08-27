@@ -138,7 +138,7 @@ check_repository <- function() {
   }
 
   if (has_github) pass("github remote present") else warn("github remote missing")
-  if (has_gitlab) pass("gitlab remote present") else warn("gitlab remote missing")
+  if (has_gitlab) pass("gitlab remote present") else skip("gitlab remote not configured (GitHub only)")
 
   # Branches (case-insensitive: repo uses "Production" and "Development")
   branches <- run("git", c("branch", "-a"))
