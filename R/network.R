@@ -475,7 +475,9 @@ cops_network_snapshot_id <- function(data, include_layout = TRUE) {
       hostname = node$hostname,
       cluster = node$cluster,
       rack = if (isTRUE(include_layout)) node$rack else NULL,
-      type = if (isTRUE(include_layout)) node$type else NULL,
+      # Hardware type is part of the flow hierarchy even when rack placement
+      # and reachability are intentionally excluded from its fingerprint.
+      type = node$type,
       bmc_ip = node$bmc_ip,
       ssh_status = if (isTRUE(include_layout)) node$ssh_status else NULL,
       nics = nics

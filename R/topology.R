@@ -1128,6 +1128,21 @@ cops_server_svg <- function(layout) {
             comps))
 }
 
+#' Resolve the NIC component used when the network flow opens node topology.
+#' Kept as a pure helper so drawer routing can be regression-tested without a
+#' live Shiny session.
+cops_topology_nic_component <- function(layout, interface_name) {
+  if (is.null(layout) || !nzchar(cops_or_empty(interface_name, ""))) return(NULL)
+  components <- layout$components
+  if (is.null(components) || length(components) == 0L) return(NULL)
+  match_index <- which(vapply(components, function(component) {
+    if (is.null(component) || !identical(component$type, "nic")) return(FALSE)
+    label <- cops_or_empty(component$label, cops_or_empty(component$data$name, ""))
+    identical(tolower(label), tolower(interface_name))
+  }, logical(1)))
+  if (length(match_index) == 0L) NULL else components[[match_index[1]]]
+}
+
 cops_component_svg <- function(c) {
   if (is.null(c) || is.null(c$children)) {
     return(shiny::tags$svg())

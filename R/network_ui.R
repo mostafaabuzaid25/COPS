@@ -394,7 +394,30 @@ cops_network_subnet_detail_ui <- function(s) {
     sprintf("%d discovered / %d usable (%.2f%%)", s$node_count, s$usable_hosts, 100 * s$node_count / s$usable_hosts)
   } else "n/a (IPv6 / no capacity data)"
 
-  unique_hosts <- unique(vapply(s$interfaces, function(i) cops_net_or(i$hostname, ""), character(1)))
+  interfaces_by_host <- split(s$interfaces, vapply(s$interfaces, function(i) cops_net_or(i$hostname, "Unknown"), character(1)))
+  interfaces_by_host <- interfaces_by_host[order(tolower(names(interfaces_by_host)))]
+  host_rows <- lapply(names(interfaces_by_host), function(hostname) {
+    ifaces <- interfaces_by_host[[hostname]]
+    clusters <- sort(unique(vapply(ifaces, function(i) cops_net_or(i$cluster, "Unassigned"), character(1))))
+    hardware <- sort(unique(toupper(vapply(ifaces, function(i) cops_net_or(i$node_type, "Unspecified"), character(1)))))
+    interface_names <- sort(unique(vapply(ifaces, function(i) cops_net_or(i$interface, ""), character(1))))
+    interface_names <- interface_names[nzchar(interface_names)]
+    addresses <- unique(unlist(lapply(ifaces, function(i) c(i$ipv4 %||% character(0), i$ipv6 %||% character(0))), use.names = FALSE))
+    tags$div(class = "cops-net-detail-row cops-net-detail-host-row", role = "row",
+      tags$button(type = "button", class = "cops-net-detail-host cops-net-detail-host-link",
+        onclick = sprintf("Shiny.setInputValue('node_click', %s, {priority:'event'});",
+                          jsonlite::toJSON(hostname, auto_unbox = TRUE)), hostname),
+      tags$span(class = "cops-net-detail-cluster", paste(clusters[nzchar(clusters)], collapse = ", ")),
+      tags$span(class = "cops-net-detail-hardware", paste(hardware[nzchar(hardware)], collapse = ", ")),
+      tags$span(class = "cops-net-detail-iface", paste(interface_names, collapse = ", ")),
+      tags$span(class = "cops-net-detail-ipv4", paste(addresses, collapse = ", "))
+    )
+  })
+
+  detail_header <- function(labels, extra_class = "") {
+    do.call(tags$div, c(list(class = paste("cops-net-detail-row cops-net-detail-header-row", extra_class), role = "row"),
+      lapply(labels, function(label) tags$span(role = "columnheader", label))))
+  }
 
   top_rows <- lapply(head(s$interfaces, 15), function(i) {
     tags$div(class = "cops-net-detail-row",
@@ -441,10 +464,14 @@ cops_network_subnet_detail_ui <- function(s) {
         div(class = "cops-net-detail-value", as.character(s$vlan))
       ) else NULL
     ),
-    div(class = "cops-net-detail-section", "Hosts on this subnet"),
-    div(class = "cops-net-host-list", paste(unique_hosts, collapse = ", ")),
+    div(class = "cops-net-detail-section", sprintf("Nodes (%d)", length(host_rows))),
+    do.call(tags$div, c(list(class = "cops-net-detail-table cops-net-detail-host-table", role = "table"),
+      list(detail_header(c("Node", "Cluster", "Hardware", "Interfaces", "Addresses"), "cops-net-detail-host-row")),
+      unname(host_rows))),
     div(class = "cops-net-detail-section", "Top interfaces"),
-    do.call(tags$div, c(list(class = "cops-net-detail-table"), top_rows))
+    do.call(tags$div, c(list(class = "cops-net-detail-table", role = "table"),
+      list(detail_header(c("Node", "Interface", "MAC", "State", "IPv4"))),
+      top_rows))
   )
 }
 

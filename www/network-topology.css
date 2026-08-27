@@ -366,10 +366,24 @@
 }
 
 .cops-net-flow-detail:focus,
-.cops-net-flow-toggle:focus {
+.cops-net-flow-toggle:focus,
+.cops-net-flow-info:focus {
   outline: 2px solid #58a6ff;
   outline-offset: 1px;
 }
+
+.cops-net-flow-info {
+  flex: 0 0 auto;
+  padding: 2px 5px;
+  color: #79c0ff;
+  background: transparent;
+  border: 1px solid #30363d;
+  border-radius: 4px;
+  font-size: 0.58rem;
+  font-weight: 700;
+}
+
+.cops-net-flow-info:hover { color: #fff; border-color: #58a6ff; }
 
 .cops-net-flow-node-list {
   display: none;

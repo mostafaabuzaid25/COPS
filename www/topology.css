@@ -870,6 +870,43 @@
   color: #c9d1d9;
 }
 
+.cops-net-detail-header-row {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  color: #8b949e;
+  background: #20262e;
+  border-bottom: 1px solid #3a4551;
+  font-size: 0.67rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.cops-net-detail-host-row {
+  grid-template-columns: 1fr 0.85fr 0.8fr 1.2fr 1.5fr;
+}
+
+.cops-net-detail-host-link {
+  overflow: hidden;
+  padding: 0;
+  color: #79c0ff;
+  font-family: ui-monospace, Consolas, "Liberation Mono", Menlo, monospace;
+  font-size: inherit;
+  font-weight: 700;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
+.cops-net-detail-host-link:hover,
+.cops-net-detail-host-link:focus-visible { color: #fff; text-decoration: underline; outline: none; }
+
+.cops-net-detail-host-table { max-height: 340px; }
+
 .cops-net-detail-row:last-child {
   border-bottom: none;
 }

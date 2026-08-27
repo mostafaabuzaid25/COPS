@@ -637,15 +637,24 @@
     var detail = element('button', 'cops-net-subnet-main cops-net-flow-detail');
     detail.type = 'button';
     detail.title = subnet.cidr + (subnet.density ? ' — ' + subnet.density + ' discovered' : '');
+    detail.setAttribute('aria-label', 'Expand hardware groups and clusters for ' + subnet.label);
     detail.appendChild(element('span', 'cops-net-cidr', subnet.label));
     if (subnet.density) detail.appendChild(element('span', 'cops-net-density', subnet.density));
     detail.addEventListener('click', function() {
+      toggleSubnet(subnet.cidr);
+    });
+    row.appendChild(detail);
+    row.appendChild(element('span', 'cops-net-subnet-count', subnet.node_count));
+    var info = element('button', 'cops-net-flow-info', 'Details');
+    info.type = 'button';
+    info.setAttribute('aria-label', 'Open details for subnet ' + subnet.label);
+    info.addEventListener('click', function(event) {
+      event.stopPropagation();
       if (typeof Shiny !== 'undefined') {
         Shiny.setInputValue('network_subnet_click', subnet.cidr, {priority: 'event'});
       }
     });
-    row.appendChild(detail);
-    row.appendChild(element('span', 'cops-net-subnet-count', subnet.node_count));
+    row.appendChild(info);
     row.appendChild(findingsBadges(subnet.findings));
     wrap.appendChild(row);
 

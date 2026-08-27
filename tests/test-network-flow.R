@@ -33,6 +33,10 @@ first_name <- names(telemetry_snapshot$nodes)[1]
 telemetry_snapshot$nodes[[first_name]]$cpu_usage <- runif(1)
 expect(identical(structure_id, cops_network_snapshot_id(telemetry_snapshot)),
        "unrelated telemetry must not change the network structural fingerprint")
+hardware_snapshot <- unserialize(serialize(snapshot, NULL))
+hardware_snapshot$nodes[[first_name]]$type <- paste0(cops_net_or(hardware_snapshot$nodes[[first_name]]$type, "cpu"), "-changed")
+expect(!identical(flow_structure_id, cops_network_flow_snapshot_id(hardware_snapshot)),
+       "hardware-type changes must refresh the hardware-group flow hierarchy")
 
 network_snapshot <- unserialize(serialize(snapshot, NULL))
 nic_node <- names(Filter(function(node) is.list(node$inventory$nics) && length(node$inventory$nics) > 0L,
@@ -66,6 +70,12 @@ expect(!is.na(first_cidr), "at least one subnet must contain nodes")
 nodes_time <- system.time(nodes <- cops_network_flow_nodes(flow, first_cidr))[["elapsed"]]
 expect_lt(nodes_time, 0.1, "subnet child lookup should complete in under 100 ms")
 expect(length(nodes) > 0L, "subnet expansion must return nodes")
+expect(all(vapply(nodes, function(node) nzchar(node$hardware_group), logical(1))),
+       "lazy node payload must include a hardware group")
+expect(any(vapply(nodes, function(node) nzchar(node$primary_interface), logical(1))),
+       "lazy node payload must include an interface target")
+expect(!any(vapply(nodes, function(node) identical(node$cluster, "unassigned"), logical(1))),
+       "unassigned cluster labels must be normalized into one group")
 
 hostname <- nodes[[1]]$hostname
 search_time <- system.time(focus <- cops_network_flow_focus(flow, hostname))[["elapsed"]]
@@ -85,6 +95,28 @@ expect(!grepl(">Tree<", main_html, fixed = TRUE), "Tree must not be exposed as a
 shell_time <- system.time(shell_html <- as.character(cops_network_infographic_ui()))[["elapsed"]]
 expect_lt(shell_time, 0.1, "flow shell creation should complete in under 100 ms")
 expect(grepl("cops-net-flow-stage", shell_html, fixed = TRUE), "flow shell must contain the NOC stage")
+
+subnet_html <- as.character(cops_network_subnet_detail_ui(model$subnets[[first_cidr]]))
+expect(!grepl("Hosts on this subnet", subnet_html, fixed = TRUE),
+       "subnet detail must not contain the old host text block")
+expect(grepl("Nodes (", subnet_html, fixed = TRUE), "subnet detail must contain the node table")
+expect(grepl("Hardware", subnet_html, fixed = TRUE), "node table must include hardware")
+expect(grepl("node_click", subnet_html, fixed = TRUE), "node table rows must open the node drawer")
+
+mock_layout <- list(components = list(
+  list(type = "cpu", label = "CPU0", data = list()),
+  list(type = "nic", label = "eno1", data = list(name = "eno1"))
+))
+expect(identical(cops_topology_nic_component(mock_layout, "ENO1")$label, "eno1"),
+       "drawer routing must resolve NIC components case-insensitively")
+
+flow_js <- paste(readLines("www/network-topology.js", warn = FALSE), collapse = "\n")
+expect(grepl("cops_network_flow_node_target", flow_js, fixed = TRUE),
+       "flow node clicks must set the drawer topology target")
+expect(grepl("Expand hardware groups and clusters", flow_js, fixed = TRUE),
+       "clicking a subnet must expand its hardware and cluster branches")
+expect(grepl("network_subnet_click", flow_js, fixed = TRUE),
+       "subnet details must remain available separately")
 
 cat(sprintf("network flow tests: OK (model %.3fs, flow median %.3fs, shell %.3fs, payload %d bytes)\n",
             model_time, stats::median(warm_times), shell_time,
