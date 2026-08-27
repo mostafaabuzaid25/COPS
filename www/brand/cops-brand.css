@@ -140,7 +140,8 @@ h1, h2, h3, h4, h5, h6,
 }
 
 .cops-slot-server:hover {
-  filter: brightness(1.1);
+  filter: none;
+  background: var(--cops-rack-slot-border);
   border-color: var(--cops-active) !important;
   outline-color: var(--cops-active);
 }
