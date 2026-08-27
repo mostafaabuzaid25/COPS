@@ -163,11 +163,13 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
     if (is.null(rule)) return(cops_rule_detail_ui(NULL, "—", "—", data.frame(), data.frame()))
 
     events <- DBI::dbGetQuery(con,
-      "SELECT event_id, hostname, status, current_value, triggered_at, resolved_at
+      "SELECT event_id, status, current_value, triggered_at, resolved_at,
+              occurrence_count, metadata
        FROM notification_rule_events WHERE rule_id = ? AND test_mode = 0 ORDER BY triggered_at DESC LIMIT 5",
       params = list(id))
     outbox <- DBI::dbGetQuery(con,
-      "SELECT message_id, recipient, subject, status, transport, attempt_count, sent_at, error_summary
+      "SELECT message_id, recipient, subject, status, transport, attempt_count,
+              created_at, sent_at, error_summary
        FROM outbox WHERE template IN ('rule_alert','rule_test','rule_recovery') AND event_id IN (
          SELECT event_id FROM notification_rule_events WHERE rule_id = ?
        ) ORDER BY created_at DESC LIMIT 5",
