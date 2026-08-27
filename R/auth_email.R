@@ -40,17 +40,11 @@ cops_send_email <- function(to, subject, body, from = NULL) {
     return(FALSE)
   }
 
-  # Always prefer sendmail if it is available and working.  Only fall back
-  # to a configured SMTP relay when no sendmail interface is present.
+  # COPS uses the server's local sendmail interface exclusively.
   cops_auth_audit_log("EMAIL_SEND_ATTEMPT", target_user = to, result = mail$transport)
 
   if (!is.null(mail$sendmail_path) && nzchar(mail$sendmail_path)) {
     return(cops_send_email_sendmail(to, from, subject, body, mail$sendmail_path))
-  }
-
-  host <- Sys.getenv("COPS_SMTP_HOST", "")
-  if (nzchar(host)) {
-    return(cops_send_email_smtp(to, from, subject, body))
   }
 
   cops_auth_audit_log("EMAIL_FAILED", target_user = to, result = "no_transport")
@@ -65,14 +59,23 @@ cops_email_ascii <- function(x) {
 #' Build a standards-compliant sendmail message. When HTML is present, retain
 #' a plain-text alternative for clients and security gateways that strip HTML.
 cops_email_mime_message <- function(to, from, subject, body, body_html = NULL,
-                                    boundary = NULL) {
+                                    boundary = NULL, message_id = NULL) {
   to <- cops_email_ascii(cops_sanitize_recipient(to))
   from <- cops_email_ascii(cops_sanitize_recipient(from))
   subject <- cops_email_ascii(gsub("[\r\n]", "", as.character(subject)))
   body <- cops_email_ascii(body)
   html <- cops_email_ascii(cops_or_dash(body_html, ""))
+  if (is.null(message_id) || !nzchar(message_id)) {
+    host <- gsub("[^A-Za-z0-9.-]", "", cops_or_dash(Sys.info()[["nodename"]], "localhost"))
+    message_id <- paste0("<", format(Sys.time(), "%Y%m%d%H%M%OS3"), ".",
+      paste0(sample(c(letters, 0:9), 12, TRUE), collapse = ""), "@", host, ">")
+  }
   headers <- c(paste0("To: ", to), paste0("From: ", from),
-               paste0("Subject: ", subject), "MIME-Version: 1.0")
+               paste0("Subject: ", subject),
+               paste0("Date: ", format(Sys.time(), "%a, %d %b %Y %H:%M:%S %z")),
+               paste0("Message-ID: ", message_id),
+               "Auto-Submitted: auto-generated", "X-Auto-Response-Suppress: All",
+               "MIME-Version: 1.0")
   if (!nzchar(html)) {
     return(paste(c(headers, "Content-Type: text/plain; charset=utf-8",
                    "Content-Transfer-Encoding: 8bit", "", body), collapse = "\n"))
@@ -97,8 +100,8 @@ cops_email_mime_message <- function(to, from, subject, body, body_html = NULL,
   ), collapse = "\n")
 }
 
-cops_send_email_sendmail <- function(to, from, subject, body, sendmail_path,
-                                     body_html = NULL) {
+cops_send_email_sendmail_result <- function(to, from, subject, body, sendmail_path,
+                                            body_html = NULL, message_id = NULL) {
   if (is.null(sendmail_path) || !nzchar(sendmail_path)) sendmail_path <- "/usr/sbin/sendmail"
 
   # Strip CR/LF from envelope/header values and downgrade to ASCII for legacy
@@ -114,14 +117,25 @@ cops_send_email_sendmail <- function(to, from, subject, body, sendmail_path,
     from
   }
 
-  msg <- cops_email_mime_message(to, from, subject, body, body_html)
+  msg <- cops_email_mime_message(to, from, subject, body, body_html,
+                                 message_id = message_id)
 
-  res <- cops_safe_process_run(sendmail_path, c("-f", from_bare, "-t", "-i"),
-    stdin = msg, timeout = 30)
-  ok <- res$status == 0
+  res <- tryCatch(cops_safe_process_run(sendmail_path,
+      c("-f", from_bare, "-t", "-oi"), stdin = msg,
+      timeout = COPS_NOTIFICATION_CFG$delivery$timeout_s %||% 30),
+    error = function(e) list(status = 255L, stdout = "", stderr = conditionMessage(e)))
+  ok <- identical(as.integer(res$status), 0L)
+  response <- trimws(paste(cops_or_dash(res$stdout, ""), cops_or_dash(res$stderr, "")))
   cops_auth_audit_log(if(ok) "EMAIL_SENT" else "EMAIL_FAILED",
-                     target_user = to, result = if(ok) "success" else res$stderr)
-  ok
+                     target_user = to, result = if(ok) "accepted_by_sendmail" else response)
+  list(ok = ok, exit_code = as.integer(res$status), response = response,
+       transport = "local_sendmail", transport_id = cops_or_dash(message_id, ""))
+}
+
+cops_send_email_sendmail <- function(to, from, subject, body, sendmail_path,
+                                     body_html = NULL) {
+  isTRUE(cops_send_email_sendmail_result(to, from, subject, body, sendmail_path,
+                                         body_html = body_html)$ok)
 }
 
 cops_send_email_mailx <- function(to, from, subject, body, mailx_path) {

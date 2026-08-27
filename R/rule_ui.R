@@ -74,6 +74,9 @@ cops_rule_detail_ui <- function(rule, cond_status, email_status, events, outbox,
       cops_ds_kv("Enabled", if (enabled) "Yes" else "No"),
       cops_ds_kv("Condition", cond_status),
       cops_ds_kv("Email", email_status),
+      cops_ds_kv("Evaluation health", cops_or_dash(rule$evaluation_status, "NEVER")),
+      cops_ds_kv("Metric coverage", paste0(as.integer(rule$metric_count %||% 0), " / ", as.integer(rule$scope_count %||% 0), " scoped nodes")),
+      cops_ds_kv("Health detail", cops_or_dash(rule$evaluation_detail, "Not evaluated yet.")),
       cops_ds_kv("Scope table interval", paste0(as.integer(rule$batch_window_seconds %||% 300) / 60, " minutes")),
       cops_ds_kv("Last triggered", last_ev),
       cops_ds_kv("Last email", last_email)
@@ -130,6 +133,7 @@ cops_rule_editor_modal <- function() {
           textInput("rule_threshold2", "Threshold 2", value = "", width = "120px")
         )
       ),
+      uiOutput("rule_metric_health"),
 
       div(class = "cops-ds-form-row",
         selectInput("rule_duration", "Condition must stay true for",
@@ -181,8 +185,8 @@ cops_rule_editor_modal <- function() {
       ),
 
       h5("Email"),
-      textInput("rule_subject", "Subject", value = "", width = "100%"),
-      textAreaInput("rule_body", "Body", value = "", rows = 8, resize = "vertical", width = "100%"),
+      div(class = "cops-muted",
+          "COPS sends one responsive HTML scope table per completed window, with a plain-text fallback. The subject includes triggered and recovered counts."),
 
       h5("Recovery"),
       div(class = "cops-muted",
@@ -194,9 +198,7 @@ cops_rule_editor_modal <- function() {
           selectInput("rule_recovery_operator", "Recovery operator",
                       choices = c("<" = "<", "<=" = "<=", "=" = "=", ">" = ">", ">=" = ">=", "!=" = "!="), width = "140px"),
           textInput("rule_recovery_threshold", "Recovery threshold", value = "", width = "120px")
-        ),
-        textInput("rule_recovery_subject", "Recovery subject", value = "", width = "100%"),
-        textAreaInput("rule_recovery_body", "Recovery body", value = "", rows = 4, resize = "vertical", width = "100%")
+        )
       ),
 
       div(class = "cops-muted",

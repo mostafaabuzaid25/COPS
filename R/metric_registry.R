@@ -28,12 +28,14 @@ COPS_RULE_METRICS <- list(
   list(id = "power_state",      label = "Power State",              unit = "",    category = "Availability",path = c("power"), data_type = "state"),
   list(id = "slurm_state",      label = "Slurm State",              unit = "",    category = "Slurm",       path = c("slurm", "state"), data_type = "state"),
   list(id = "snapshot_age_min", label = "Snapshot Age",             unit = "min", category = "Collection",  path = NULL, data_type = "numeric"),
-  list(id = "filesystem_used_pct", label = "Filesystem Utilization", unit = "%", category = "Storage", path = c("filesystems", "used_pct"), data_type = "numeric", per_component = "mountpoint"),
+  list(id = "filesystem_used_pct", label = "Filesystem Utilization (max)", unit = "%", category = "Storage", path = NULL, data_type = "numeric", extractor = "filesystem_max", per_component = "mount"),
   list(id = "disk_health",      label = "Disk Health",              unit = "",    category = "Storage", path = c("storage", "health"), data_type = "state"),
-  list(id = "gpu_temp",         label = "GPU Temperature",          unit = "C",   category = "GPU", path = c("gpu", "temperature"), data_type = "numeric", per_component = "gpu_id"),
-  list(id = "gpu_util",         label = "GPU Utilization",          unit = "%",   category = "GPU", path = c("gpu", "utilization"), data_type = "numeric", per_component = "gpu_id"),
-  list(id = "gpu_mem_util",     label = "GPU Memory Utilization",   unit = "%",   category = "GPU", path = c("gpu", "memory_util"), data_type = "numeric", per_component = "gpu_id"),
-  list(id = "gpu_power",        label = "GPU Power",                unit = "W",   category = "GPU", path = c("gpu", "power"), data_type = "numeric", per_component = "gpu_id"),
+  # GPU aggregate fields are normalized by collect.R. Keep these definitions in
+  # lock-step with that schema; rules must never guess at legacy field names.
+  list(id = "gpu_temp",         label = "GPU Temperature (max)",    unit = "C",   category = "GPU", path = c("gpu", "temperature_max_c"), data_type = "numeric"),
+  list(id = "gpu_util",         label = "GPU Utilization (max)",    unit = "%",   category = "GPU", path = c("gpu", "utilization_max_pct"), data_type = "numeric"),
+  list(id = "gpu_mem_util",     label = "GPU Memory Utilization (max)", unit = "%", category = "GPU", path = NULL, data_type = "numeric", extractor = "gpu_memory_max"),
+  list(id = "gpu_power",        label = "GPU Power (total)",        unit = "W",   category = "GPU", path = c("gpu", "power_total_w"), data_type = "numeric"),
   list(id = "dimm_temp",        label = "DIMM Temperature",         unit = "C",   category = "Memory", path = c("memory", "dimm_temp"), data_type = "numeric", per_component = "dimm_label"),
   list(id = "sel_count",        label = "SEL Count",                unit = "",    category = "SEL", path = c("bmc", "sel", "count"), data_type = "numeric"),
   list(id = "interface_state",  label = "Interface State",          unit = "",    category = "Network", path = c("network", "interface_state"), data_type = "state", per_component = "interface"),
@@ -122,45 +124,63 @@ cops_metric_registry <- function(data) {
       }
     }
 
-    # Filesystem per-mountpoint.
+    # Filesystem per-mountpoint. The collector emits `mount` and a percentage
+    # string such as "31%"; do not manufacture paths that do not exist.
     if (!is.null(node$filesystems) && is.list(node$filesystems)) {
       for (fs in node$filesystems) {
-        if (is.list(fs) && !is.null(fs$mountpoint)) {
-          mid <- cops_metric_id("fs.used_pct.", fs$mountpoint)
+        mount <- cops_or_dash(fs$mount, fs$mountpoint %||% "")
+        if (is.list(fs) && nzchar(mount)) {
+          mid <- cops_metric_id("fs.used_pct.", mount)
           if (!(mid %in% seen)) {
             seen <- c(seen, mid)
             reg <- c(reg, list(list(
               id = mid,
-              label = paste0("FS: ", fs$mountpoint, " used %"),
+              label = paste0("Filesystem ", mount, " used"),
               unit = "%",
               category = "Storage",
-              path = c("filesystems", fs$mountpoint, "used_pct"),
+              path = NULL,
+              extractor = "filesystem_mount",
+              component = mount,
               data_type = "numeric",
-              per_component = fs$mountpoint
+              per_component = mount
             )))
           }
         }
       }
     }
 
-    # GPU per-gpu.
-    if (!is.null(node$gpu) && is.list(node$gpu) && length(node$gpu) > 0) {
-      for (gname in names(node$gpu)) {
-        g <- node$gpu[[gname]]
+    # GPU per-device metrics. Devices live below gpu$devices and are indexed;
+    # the previous registry iterated aggregate fields and therefore exposed
+    # choices that could never return data.
+    devices <- node$gpu$devices %||% list()
+    if (is.list(devices) && length(devices) > 0) {
+      for (g in devices) {
         if (!is.list(g)) next
-        for (field in c("temperature", "utilization", "memory_util", "power")) {
-          mid <- paste0("gpu.", field, ".", gname)
+        gindex <- cops_or_dash(g$index, "")
+        if (!nzchar(gindex)) next
+        fields <- c(
+          temperature_c = "temperature",
+          utilization_pct = "utilization",
+          utilization_memory_pct = "memory_utilization",
+          power_w = "power"
+        )
+        for (field in names(fields)) {
+          mid <- paste0("gpu.", fields[[field]], ".", gindex)
           if (!(mid %in% seen) && !is.null(g[[field]])) {
             seen <- c(seen, mid)
-            unit <- switch(field, temperature = "C", utilization = "%", memory_util = "%", power = "W", "")
+            unit <- switch(field, temperature_c = "C", utilization_pct = "%",
+                           utilization_memory_pct = "%", power_w = "W", "")
             reg <- c(reg, list(list(
               id = mid,
-              label = paste0("GPU ", gname, " ", field),
+              label = paste0("GPU ", gindex, " ", gsub("_", " ", fields[[field]])),
               unit = unit,
               category = "GPU",
-              path = c("gpu", gname, field),
+              path = NULL,
+              extractor = "gpu_device",
+              component = gindex,
+              field = field,
               data_type = "numeric",
-              per_component = gname
+              per_component = paste0("GPU ", gindex)
             )))
           }
         }
@@ -259,10 +279,58 @@ cops_rule_metric_def <- function(metric_id, reg = COPS_RULE_METRICS) {
   NULL
 }
 
+#' Extract metrics whose values are stored in collector arrays rather than at a
+#' single path. Every result is scalar so one node always produces one rule row.
+cops_rule_extract_special <- function(node, def) {
+  kind <- cops_or_dash(def$extractor, "")
+  numeric_value <- function(x) {
+    if (is.null(x) || length(x) == 0) return(NA_real_)
+    suppressWarnings(as.numeric(gsub("%", "", as.character(x[1]), fixed = TRUE)))
+  }
+  result <- function(value) {
+    value <- suppressWarnings(as.numeric(value)[1])
+    if (!is.finite(value)) {
+      list(value = NA_real_, raw = NA_character_, unit = def$unit, status = "not_collected")
+    } else {
+      list(value = value, raw = as.character(value), unit = def$unit, status = "ok")
+    }
+  }
+
+  if (identical(kind, "gpu_memory_max")) {
+    devices <- node$gpu$devices %||% list()
+    values <- vapply(devices, function(g) numeric_value(g$utilization_memory_pct), numeric(1))
+    return(result(if (any(is.finite(values))) max(values[is.finite(values)]) else NA_real_))
+  }
+  if (identical(kind, "gpu_device")) {
+    devices <- node$gpu$devices %||% list()
+    wanted <- cops_or_dash(def$component, "")
+    matched <- Filter(function(g) identical(cops_or_dash(g$index, ""), wanted), devices)
+    if (length(matched) == 0) return(result(NA_real_))
+    return(result(numeric_value(matched[[1]][[def$field]])))
+  }
+  if (identical(kind, "filesystem_max")) {
+    filesystems <- node$filesystems %||% list()
+    values <- vapply(filesystems, function(fs) numeric_value(fs$percent %||% fs$used_pct), numeric(1))
+    return(result(if (any(is.finite(values))) max(values[is.finite(values)]) else NA_real_))
+  }
+  if (identical(kind, "filesystem_mount")) {
+    filesystems <- node$filesystems %||% list()
+    wanted <- cops_or_dash(def$component, "")
+    matched <- Filter(function(fs) identical(cops_or_dash(fs$mount, fs$mountpoint %||% ""), wanted), filesystems)
+    if (length(matched) == 0) return(result(NA_real_))
+    return(result(numeric_value(matched[[1]]$percent %||% matched[[1]]$used_pct)))
+  }
+  result(NA_real_)
+}
+
 #' Extract a scalar metric value from a node snapshot.
 cops_rule_extract_metric <- function(node, metric_id, nodes = NULL, meta = NULL, reg = COPS_RULE_METRICS) {
   def <- cops_rule_metric_def(metric_id, reg)
   if (is.null(def)) return(list(value = NA, raw = NA, unit = "", status = "unknown"))
+
+  if (nzchar(cops_or_dash(def$extractor, ""))) {
+    return(cops_rule_extract_special(node, def))
+  }
 
   if (identical(metric_id, "snapshot_age_min")) {
     if (is.null(meta) || is.null(meta$generated_at)) {
@@ -277,7 +345,7 @@ cops_rule_extract_metric <- function(node, metric_id, nodes = NULL, meta = NULL,
   # Walk the path.  If a path segment is a component dimension and is found
   # as a named child, descend; otherwise return the named field if it exists.
   val <- node
-  for (p in def$path) {
+  for (p in def$path %||% character()) {
     if (is.null(val)) break
     if (is.list(val) && !is.null(val[[p]])) {
       val <- val[[p]]
@@ -300,7 +368,7 @@ cops_rule_extract_metric <- function(node, metric_id, nodes = NULL, meta = NULL,
 
   # If the result is a string/numeric, return it.
   if (is.character(val) || is.numeric(val) || is.integer(val) || is.logical(val)) {
-    raw <- as.character(val)
+    raw <- as.character(val[1])
     num <- suppressWarnings(as.numeric(raw))
     return(list(value = if (!is.na(num)) num else raw, raw = raw, unit = def$unit, status = "ok"))
   }

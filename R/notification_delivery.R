@@ -1,7 +1,7 @@
 # R/notification_delivery.R — central notification delivery pipeline
 #
 # Provides one shared mail path: queue messages into the SQLite outbox,
-# then process the outbox with the configured transport (sendmail/SMTP).
+# then process the outbox through the server's local sendmail interface.
 # All delivery is audited.
 
 cops_notify_queue_event <- function(ev, con = NULL) {
@@ -62,6 +62,15 @@ cops_notify_process_outbox <- function(limit = 50, con = NULL) {
   con <- if (is.null(con)) cops_notify_db() else con
   on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
 
+  # Recover an abandoned claim after a worker crash. A healthy sendmail call is
+  # bounded by timeout_s, so ten minutes is safely beyond a normal submission.
+  stale_before <- format(Sys.time() - 600, "%Y-%m-%dT%H:%M:%S%z")
+  DBI::dbExecute(con,
+    "UPDATE outbox SET status = 'RETRY', error_summary = 'Recovered stale delivery claim',
+       next_attempt_at = ?
+     WHERE status = 'SENDING' AND last_attempt_at < ?",
+    params = list(format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"), stale_before))
+
   pending <- cops_notify_outbox_pending(limit, con)
   if (nrow(pending) == 0) return(invisible(data.frame()))
 
@@ -70,6 +79,13 @@ cops_notify_process_outbox <- function(limit = 50, con = NULL) {
 
   for (i in seq_len(nrow(pending))) {
     row <- pending[i, , drop = FALSE]
+    claimed_at <- format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")
+    claimed <- DBI::dbExecute(con,
+      "UPDATE outbox SET status = 'SENDING', last_attempt_at = ?
+       WHERE message_id = ? AND status IN ('PENDING','RETRY')",
+      params = list(claimed_at, row$message_id))
+    if (claimed != 1L) next
+
     if (identical(Sys.getenv("COPS_ENV"), "development") && !nzchar(Sys.getenv("COPS_DEV_SEND_EMAIL", ""))) {
       # Development dry-run unless explicitly enabled, EXCEPT for the
       # administrator "Send test mail" message so the transport can be
@@ -90,35 +106,37 @@ cops_notify_process_outbox <- function(limit = 50, con = NULL) {
       next
     }
 
-    # Always prefer sendmail when it is available; only fall back to
-    # configured SMTP if sendmail is not present.
-    transport <- mail$transport
-    res <- FALSE
+    transport <- "local_sendmail"
+    accepted <- FALSE
     err <- NULL
+    exit_code <- NA_integer_
+    response <- ""
+    transport_id <- paste0("<", row$message_id, "@cops.local>")
     html <- cops_or_dash(row$body_html, "")
     if (!is.null(mail$sendmail_path) && nzchar(mail$sendmail_path)) {
-      res <- cops_send_email_sendmail(row$recipient, from, row$subject,
-                                      row$body_text, mail$sendmail_path,
-                                      body_html = html)
-      if (!res) err <- "sendmail returned non-zero"
-      transport <- "local_sendmail"
-    } else if (nzchar(Sys.getenv("COPS_SMTP_HOST", ""))) {
-      res <- cops_send_email_smtp(row$recipient, from, row$subject,
-                                  row$body_text, body_html = html)
-      if (!res) err <- "SMTP send failed"
-      transport <- "smtp"
+      result <- cops_send_email_sendmail_result(
+        row$recipient, from, row$subject, row$body_text, mail$sendmail_path,
+        body_html = html, message_id = transport_id)
+      accepted <- isTRUE(result$ok)
+      exit_code <- result$exit_code
+      response <- cops_or_dash(result$response, "")
+      if (!accepted) err <- if (nzchar(response)) response else
+        paste0("sendmail exited with status ", exit_code)
     } else {
-      err <- "No usable transport"
+      err <- mail$reason %||% "Local sendmail is unavailable"
     }
 
-    cops_notify_record_attempt(row$message_id, if(res) "SENT" else "FAILED",
-      error = err, transport = transport, con = con)
-    if (res) {
-      cops_notify_update_message(row$message_id, "SENT", transport = transport, con = con)
+    cops_notify_record_attempt(row$message_id, if(accepted) "ACCEPTED" else "FAILED",
+      error = err, transport = transport, exit_code = exit_code,
+      response = response, con = con)
+    if (accepted) {
+      cops_notify_update_message(row$message_id, "SENT", transport = transport,
+        transport_id = transport_id, con = con)
     } else {
       next_attempt <- as.integer(row$attempt_count) + 1L
       final_status <- if (next_attempt >= as.integer(COPS_NOTIFICATION_CFG$delivery$max_retries)) "FAILED" else "RETRY"
-      cops_notify_update_message(row$message_id, final_status, error = err, transport = transport, con = con)
+      cops_notify_update_message(row$message_id, final_status, error = err,
+        transport = transport, transport_id = transport_id, con = con)
     }
   }
 

@@ -22,7 +22,7 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
     rules <- cops_rules_list(con)
     if (nrow(rules) == 0) return(DT::datatable(data.frame(
       Rule = character(0), Scope = character(0), Condition = character(0),
-      Type = character(0), Enabled = character(0), ConditionStatus = character(0),
+      Type = character(0), Enabled = character(0), Health = character(0), ConditionStatus = character(0),
       EmailStatus = character(0), `Last Triggered` = character(0),
       rule_id = character(0)
     ), rownames = FALSE, selection = "single", options = list(dom = "tip", pageLength = 10)))
@@ -33,6 +33,8 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
       Condition = paste0(rules$metric, " ", rules$operator, " ", rules$threshold),
       Type = rules$severity,
       Enabled = ifelse(rules$enabled == 1, "Yes", "No"),
+      Health = ifelse(is.na(rules$evaluation_status) | !nzchar(rules$evaluation_status),
+                      "NEVER", rules$evaluation_status),
       ConditionStatus = character(nrow(rules)),
       EmailStatus = character(nrow(rules)),
       `Last Triggered` = cops_or_dash(rules$last_triggered, "Never"),
@@ -51,7 +53,7 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
     DT::datatable(df, rownames = FALSE, selection = "single", escape = FALSE,
                   options = list(dom = "tip", pageLength = 10, scrollX = TRUE,
                                  columnDefs = list(
-                                   list(targets = 8, visible = FALSE),
+                                   list(targets = 9, visible = FALSE),
                                    list(targets = 0, title = "Rule")
                                  )))
   })
@@ -79,6 +81,22 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
     } else {
       h4("Create Rule")
     }
+  })
+
+  output$rule_metric_health <- renderUI({
+    rule <- rule_editing()
+    data <- view_data()
+    if (is.null(rule) || is.null(data) || is.null(data$nodes)) {
+      return(div(class = "cops-muted", "Metric coverage is unavailable until a snapshot is loaded."))
+    }
+    rule$metric <- cops_or_dash(input$rule_metric, rule$metric)
+    rule$scope_type <- cops_or_dash(input$rule_scope_type, rule$scope_type)
+    rule$scope_value <- cops_or_dash(input$rule_scope_value, rule$scope_value)
+    health <- cops_rule_metric_health(rule, data)
+    cls <- if (isTRUE(health$valid)) "cops-banner cops-banner-info" else "cops-banner cops-banner-warn"
+    div(class = cls,
+      strong(paste0("Metric coverage: ", health$metric_count, " / ", health$scope_count, " nodes")),
+      span(paste0(" — ", health$detail)))
   })
 
   # --- Suggested rule name based on condition/scope. ---
@@ -222,6 +240,16 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
     rule <- cops_rule_get(id, con)
     if (is.null(rule)) return()
     new_enabled <- as.integer(!isTRUE(as.integer(rule$enabled) == 1))
+    if (new_enabled == 1L) {
+      rule$enabled <- TRUE
+      validation <- cops_rule_validate(rule, con)
+      if (!isTRUE(validation)) {
+        showNotification(paste("Rule cannot be enabled:", validation), type = "error", duration = 8)
+        return()
+      }
+    } else {
+      cops_rule_cleanup(id, con)
+    }
     DBI::dbExecute(con,
       "UPDATE notification_rules SET enabled = ?, updated_at = ?, updated_by = ? WHERE rule_id = ?",
       params = list(new_enabled, format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"), session_role(), id))
@@ -473,13 +501,15 @@ collect_rule_from_input <- function(input) {
     scope_value = input$rule_scope_value,
     severity = input$rule_severity,
     recipient_group = input$rule_recipient_group,
-    subject_template = input$rule_subject,
-    body_template = input$rule_body,
+    # Rule mail uses the fixed, tested scope-table renderer. These columns stay
+    # populated for backward-compatible imports and database constraints.
+    subject_template = "[COPS][{{severity}}] {{rule_name}}",
+    body_template = "Five-minute rule activity table",
     recovery_enabled = input$rule_recovery_enabled,
     recovery_operator = input$rule_recovery_operator,
     recovery_threshold = input$rule_recovery_threshold,
-    recovery_subject_template = input$rule_recovery_subject,
-    recovery_body_template = input$rule_recovery_body,
+    recovery_subject_template = "[COPS][RECOVERED] {{rule_name}}",
+    recovery_body_template = "Recovery is included in the next rule activity table.",
     cooldown_seconds = cooldown
   )
 }
