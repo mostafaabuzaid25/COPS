@@ -470,6 +470,8 @@
     fingerprint: null,
     scale: 1,
     expanded: {},
+    expandedHardware: {},
+    expandedClusters: {},
     nodes: {},
     focus: {active: false, domains: [], subnets: [], nodes: {}},
     renderTimer: null,
@@ -516,17 +518,72 @@
       holder.appendChild(element('div', 'cops-net-subnet-empty', 'No discovered nodes'));
       return;
     }
-    var fragment = document.createDocumentFragment();
+    var grouped = {};
     nodes.forEach(function(node) {
-      var row = element('div', 'cops-net-flow-node');
-      row.dataset.nodeId = node.id;
-      var main = element('div', 'cops-net-flow-node-main');
-      main.appendChild(element('span', 'cops-net-flow-node-name', node.hostname));
-      main.appendChild(element('span', 'cops-net-flow-node-meta', [node.cluster, node.interfaces, node.addresses].filter(Boolean).join(' · ')));
-      row.appendChild(main);
-      row.appendChild(element('span', 'cops-net-flow-node-count', node.interface_count + (node.interface_count === 1 ? ' iface' : ' ifaces')));
-      row.appendChild(findingsBadges(node.findings));
-      fragment.appendChild(row);
+      var hardware = node.hardware_group || 'UNSPECIFIED';
+      var cluster = node.cluster || 'Unassigned';
+      if (!grouped[hardware]) grouped[hardware] = {};
+      if (!grouped[hardware][cluster]) grouped[hardware][cluster] = [];
+      grouped[hardware][cluster].push(node);
+    });
+    var fragment = document.createDocumentFragment();
+    Object.keys(grouped).sort().forEach(function(hardware) {
+      var hardwareKey = cidr + '\n' + hardware;
+      var hardwareDetails = element('details', 'cops-net-flow-hardware-group');
+      hardwareDetails.dataset.hardware = hardware;
+      hardwareDetails.open = state.expandedHardware[hardwareKey] === true;
+      var hardwareCount = Object.keys(grouped[hardware]).reduce(function(total, cluster) {
+        return total + grouped[hardware][cluster].length;
+      }, 0);
+      var hardwareSummary = element('summary', 'cops-net-flow-branch-summary');
+      hardwareSummary.appendChild(element('span', 'cops-net-flow-branch-icon', 'HW'));
+      hardwareSummary.appendChild(element('span', 'cops-net-flow-branch-name', hardware));
+      hardwareSummary.appendChild(element('span', 'cops-net-flow-branch-count', hardwareCount + (hardwareCount === 1 ? ' node' : ' nodes')));
+      hardwareDetails.appendChild(hardwareSummary);
+      hardwareDetails.addEventListener('toggle', function() { state.expandedHardware[hardwareKey] = hardwareDetails.open; scheduleConnectors(); });
+
+      Object.keys(grouped[hardware]).sort().forEach(function(cluster) {
+        var clusterKey = hardwareKey + '\n' + cluster;
+        var clusterDetails = element('details', 'cops-net-flow-cluster-group');
+        clusterDetails.dataset.cluster = cluster;
+        clusterDetails.open = state.expandedClusters[clusterKey] === true;
+        var clusterSummary = element('summary', 'cops-net-flow-branch-summary cops-net-flow-cluster-summary');
+        clusterSummary.appendChild(element('span', 'cops-net-flow-branch-icon', 'CL'));
+        clusterSummary.appendChild(element('span', 'cops-net-flow-branch-name', cluster));
+        clusterSummary.appendChild(element('span', 'cops-net-flow-branch-count', grouped[hardware][cluster].length));
+        clusterDetails.appendChild(clusterSummary);
+        clusterDetails.addEventListener('toggle', function() { state.expandedClusters[clusterKey] = clusterDetails.open; scheduleConnectors(); });
+
+        grouped[hardware][cluster].sort(function(a, b) { return a.hostname.localeCompare(b.hostname); }).forEach(function(node) {
+          var row = element('button', 'cops-net-flow-node');
+          row.type = 'button';
+          row.dataset.nodeId = node.id;
+          row.dataset.hostname = node.hostname;
+          row.dataset.interface = node.primary_interface || '';
+          row.setAttribute('aria-label', 'Open ' + node.hostname + ' topology interface details');
+          var main = element('span', 'cops-net-flow-node-main');
+          main.appendChild(element('span', 'cops-net-flow-node-name', node.hostname));
+          main.appendChild(element('span', 'cops-net-flow-node-meta', [node.interfaces, node.addresses].filter(Boolean).join(' · ')));
+          row.appendChild(main);
+          row.appendChild(element('span', 'cops-net-flow-node-count', node.interface_count + (node.interface_count === 1 ? ' iface' : ' ifaces')));
+          row.appendChild(findingsBadges(node.findings));
+          row.addEventListener('click', function() {
+            if (typeof Shiny === 'undefined') return;
+            Shiny.setInputValue('cops_network_flow_node_target', {
+              hostname: node.hostname,
+              interface: node.primary_interface || '',
+              cidr: cidr,
+              nonce: Date.now()
+            }, {priority: 'event'});
+            window.setTimeout(function() {
+              Shiny.setInputValue('node_click', node.hostname, {priority: 'event'});
+            }, 0);
+          });
+          clusterDetails.appendChild(row);
+        });
+        hardwareDetails.appendChild(clusterDetails);
+      });
+      fragment.appendChild(hardwareDetails);
     });
     holder.appendChild(fragment);
     applyFocus();
@@ -723,7 +780,14 @@
     var nodeIds = [];
     Object.keys(nodeMap).forEach(function(cidr) { nodeIds = nodeIds.concat(nodeMap[cidr] || []); });
     Array.prototype.forEach.call(frame.querySelectorAll('.cops-net-flow-node'), function(row) {
-      row.classList.toggle('cops-net-flow-node-match', nodeIds.indexOf(row.dataset.nodeId) >= 0);
+      var matches = nodeIds.indexOf(row.dataset.nodeId) >= 0;
+      row.classList.toggle('cops-net-flow-node-match', matches);
+      if (matches) {
+        var cluster = row.closest('.cops-net-flow-cluster-group');
+        var hardware = row.closest('.cops-net-flow-hardware-group');
+        if (cluster) cluster.open = true;
+        if (hardware) hardware.open = true;
+      }
     });
   }
 
