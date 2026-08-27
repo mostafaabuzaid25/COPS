@@ -96,6 +96,19 @@ cops_user_allow <- function(username, actor = "", reason = "") {
   cops_user_access_set(username, "ALLOWED", actor = actor, reason = reason)
 }
 
+#' Remove a user from COPS access management.
+cops_user_remove <- function(username, actor = "", reason = "") {
+  u <- cops_normalise_username(username)
+  if (is.null(u)) stop("Invalid username")
+  con <- cops_auth_db()
+  on.exit(cops_auth_db_close(con))
+  DBI::dbExecute(con, "DELETE FROM user_access WHERE username = ?", params = list(u))
+  DBI::dbExecute(con, "DELETE FROM user_capabilities WHERE username = ?", params = list(u))
+  DBI::dbExecute(con, "DELETE FROM invitations WHERE target = ? AND type = 'user'", params = list(u))
+  cops_auth_audit_log("USER_REMOVED", actor = actor, target_user = u, result = "success", reason = reason)
+  invisible(TRUE)
+}
+
 #' Default access state from configuration.
 cops_default_access_state <- function() {
   toupper(cops_auth_cfg("access_policy", "default_state") %||% "PENDING")

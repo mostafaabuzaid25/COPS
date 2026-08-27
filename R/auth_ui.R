@@ -39,14 +39,6 @@ cops_login_ui <- function() {
         br(),
         actionLink("cops_reset_start", "Lost authenticator? Reset")
       ),
-      hr(),
-      h4("Redeem invitation"),
-      div(class = "cops-login-form",
-        textInput("cops_invite_username", "Username", placeholder = "Linux username"),
-        textInput("cops_invite_code", "Invitation code", placeholder = "XXXX-XXXX-XXXX-XXXX"),
-        actionButton("cops_invite_redeem", "Redeem", class = "btn btn-primary btn-block"),
-        uiOutput("cops_invite_result")
-      )
     ),
     # localStorage reader / writer
     tags$script(HTML("
@@ -115,9 +107,9 @@ cops_enroll_ui <- function() {
   div(class = "cops-login-overlay",
     div(class = "cops-login-card",
       div(class = "cops-login-title", "Request access"),
-      div(class = "cops-login-sub", "Enter your Linux username. If already approved, an enrollment code will be sent to your email."),
+      div(class = "cops-login-sub", "Enter your Linux username. If already approved, you can complete authenticator setup immediately. Otherwise an administrator will review your request."),
       textInput("cops_enroll_username", "Username", placeholder = "Linux username"),
-      actionButton("cops_enroll_request", "Send Code", class = "btn btn-primary btn-block"),
+      actionButton("cops_enroll_request", "Request access", class = "btn btn-primary btn-block"),
       uiOutput("cops_enroll_status"),
       br(),
       actionLink("cops_back_to_login", "Back to sign in")
@@ -133,7 +125,10 @@ cops_enroll_setup_ui <- function(secret = "", qr_svg = "") {
       p("Open your authenticator app and scan this code."),
       HTML(qr_svg),
       p("Or enter this secret manually: ", strong(secret)),
-      textInput("cops_enroll_token", "Enrollment Code", placeholder = "From your email"),
+      p("Your enrollment request is approved. Enter the 6-digit code from your authenticator app."),
+      div(style = "display:none;",
+        textInput("cops_enroll_token", "Enrollment Code", value = "", placeholder = "")
+      ),
       textInput("cops_enroll_verify", "Authenticator Code", placeholder = "6-digit code"),
       actionButton("cops_enroll_confirm", "Complete Setup", class = "btn btn-primary btn-block"),
       uiOutput("cops_enroll_setup_status"),
@@ -183,86 +178,22 @@ cops_user_access_ui <- function() {
     p(class = "cops-muted",
       "Manage COPS access, application permissions, and enrollment invitations. Linux accounts and groups are never modified from this panel."),
 
-    # Section: User directory -------------------------------------------------
-    h4("User Directory"),
+    # Section: Add / find Linux user -------------------------------------------
+    h4("Add Linux User to COPS"),
     div(class = "cops-toolbar",
-      textInput("auth_user_search", "Search", placeholder = "username prefix", width = "180px"),
-      actionButton("auth_user_search_btn", "Search", class = "btn btn-sm"),
+      textInput("auth_add_user", "Linux username", value = "", width = "220px",
+                placeholder = "Type a Linux username"),
+      actionButton("auth_user_add", "Add / Invite", class = "btn btn-sm btn-primary"),
+      textInput("auth_user_search", "Search existing users", value = "", width = "180px",
+                placeholder = "username"),
+      selectInput("auth_user_filter_state", "State filter", width = "140px",
+                  choices = c("All" = "all", "PENDING" = "PENDING", "ALLOWED" = "ALLOWED", "BANNED" = "BANNED")),
       actionButton("auth_user_refresh", "Refresh", class = "btn btn-sm")
     ),
     DT::DTOutput("auth_user_table"),
     hr(),
     h4("Selected User"),
-    uiOutput("auth_user_detail"),
-
-    hr(),
-    # Section: COPS application permissions -----------------------------------
-    h4("COPS Application Permissions"),
-    p(class = "cops-muted",
-      "Grant COPS capabilities to an existing Linux user. This changes COPS authorization only and does not modify Linux groups or passwords."),
-    div(class = "cops-ds-form",
-      div(class = "cops-ds-form-row",
-        div(class = "cops-ds-form-col",
-          selectizeInput("perm_user_name", "Linux user",
-                         choices = NULL,
-                         options = list(placeholder = "Choose a Linux user...", create = FALSE),
-                         width = "300px")
-        ),
-        div(class = "cops-ds-form-col",
-          uiOutput("perm_user_effective")
-        )
-      ),
-      div(class = "cops-ds-form-row",
-        div(class = "cops-ds-form-col",
-          selectizeInput("perm_capabilities", "Extra COPS capabilities",
-                         choices = NULL, multiple = TRUE,
-                         options = list(placeholder = "Search capabilities...", create = FALSE),
-                         width = "100%")
-        )
-      ),
-      textInput("perm_reason", "Reason", value = "", width = "100%",
-                placeholder = "Why are these permissions being granted?"),
-      div(class = "cops-ds-flex-row",
-        actionButton("perm_grant", "Grant / Update", icon = icon("save"),
-                     class = "cops-ds-btn cops-ds-btn-primary"),
-        actionButton("perm_clear", "Clear Extra Permissions", icon = icon("eraser"),
-                     class = "cops-ds-btn cops-ds-btn-outline-danger")
-      )
-    ),
-    hr(),
-    h4("Current Application Grants"),
-    div(class = "cops-toolbar",
-      textInput("perm_search", "Search grants", value = "", width = "220px",
-                placeholder = "username or capability")
-    ),
-    DT::DTOutput("perm_user_table"),
-
-    hr(),
-    # Section: Invitations ----------------------------------------------------
-    h4("Enrollment Invitations"),
-    p(class = "cops-muted",
-      "Invite an existing Linux user or group to enroll in COPS."),
-    div(class = "cops-ds-form",
-      selectInput("invite_type", "Type", choices = c("user", "group")),
-      textInput("invite_target", "Target", value = "", width = "300px",
-                placeholder = "Linux username or group name"),
-      selectInput("invite_role", "Role hint", choices = c("viewer", "operator", "admin")),
-      numericInput("invite_max_uses", "Max uses (group only)", value = 10, min = 1, step = 1),
-      numericInput("invite_expiry_minutes", "Expiry minutes", value = 60, min = 5, step = 5),
-      textInput("invite_reason", "Reason", value = "", width = "100%",
-                placeholder = "Why is this invitation being created?"),
-      div(class = "cops-ds-flex-row",
-        actionButton("invite_create", "Create Invitation",
-                     class = "cops-ds-btn cops-ds-btn-primary")
-      )
-    ),
-    uiOutput("invite_code_display"),
-    hr(),
-    div(class = "cops-toolbar",
-      actionButton("invite_revoke", "Revoke Selected",
-                   class = "btn btn-sm btn-warning")
-    ),
-    DT::DTOutput("invitations_table")
+    uiOutput("auth_user_detail")
   )
 }
 

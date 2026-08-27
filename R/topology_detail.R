@@ -166,8 +166,7 @@ cops_cpu_heatmap_svg <- function(cores, width = 400, height = 220) {
     children[[length(children) + 1L]] <- shiny::tags$g(class = "cops-topo-heat-cell",
       shiny::tags$title(tooltip),
       cops_rect(x, y, cell, cell, rx = 3, fill = fill, stroke = stroke, stroke_width = 1),
-      if (cell >= 16) cops_text(x + cell / 2, y + cell / 2 - 5, cops_or_dash(c$core_id, "?"), size = sprintf("%dpx", max(8, round(cell * 0.3))), fill = text_col, weight = "bold") else NULL,
-      if (cell >= 16 && is.finite(c$usage_pct)) cops_text(x + cell / 2, y + cell / 2 + 8, paste0(round(c$usage_pct), "%"), size = sprintf("%dpx", max(7, round(cell * 0.22))), fill = text_col) else NULL
+      if (cell >= 10 && is.finite(c$usage_pct)) cops_text(x + cell / 2, y + cell / 2 + 3, paste0(round(c$usage_pct), "%"), size = sprintf("%dpx", max(7, round(cell * 0.25))), fill = text_col, weight = "bold") else NULL
     )
   }
   do.call(shiny::tags$svg, c(list(viewBox = paste("0 0", width, height),
@@ -260,7 +259,7 @@ cops_detail_cpu <- function(d, node = NULL, telemetry = NULL, history = NULL) {
       shiny::div(class = "cops-topo-summary-label", "Health"))
   )
 
-  identity <- cops_section("Identity",
+  identity_col <- shiny::div(class = "cops-detail-col",
     cops_kv("Socket", cops_or_dash(d$socket)),
     cops_kv("Manufacturer", cops_or_dash(d$manufacturer)),
     cops_kv("Model", cops_or_dash(cops_cpu_clean_model(d$model))),
@@ -269,28 +268,19 @@ cops_detail_cpu <- function(d, node = NULL, telemetry = NULL, history = NULL) {
     cops_kv("Microcode", cops_or_dash(d$microcode))
   )
 
-  topology_sec <- cops_section("Topology",
+  data_col <- shiny::div(class = "cops-detail-col",
     cops_kv("Physical cores", cops_or_dash(physical)),
     cops_kv("Logical CPUs", cops_or_dash(threads)),
     cops_kv("Threads per core", if (is.finite(physical) && physical > 0) cops_or_dash(threads / physical) else "Unknown"),
-    cops_kv("Hyper-Threading / SMT", if (isTRUE(smt)) "Enabled" else if (isFALSE(smt)) "Disabled" else "Unknown")
-  )
-
-  clock <- cops_section("Clock",
-    cops_kv("Current average frequency", cops_topo_value(pkg_freq, "MHz", 0)),
+    cops_kv("Hyper-Threading / SMT", if (isTRUE(smt)) "Enabled" else if (isFALSE(smt)) "Disabled" else "Unknown"),
+    cops_kv("Current avg frequency", cops_topo_value(pkg_freq, "MHz", 0)),
     cops_kv("Base frequency", cops_topo_value(base_mhz, "MHz", 0)),
     cops_kv("Max frequency", cops_topo_value(d$max_mhz, "MHz", 0)),
-    cops_kv("Scaling governor", cops_or_dash(d$scaling_governor))
-  )
-
-  cache <- cops_section("Cache",
+    cops_kv("Scaling governor", cops_or_dash(d$scaling_governor)),
     cops_kv("L1d", cops_or_dash(cops_or_empty(d$cache_l1d, d$cache_l1))),
     cops_kv("L1i", cops_or_dash(cops_or_empty(d$cache_l1i, d$cache_l1))),
     cops_kv("L2", cops_or_dash(d$cache_l2)),
-    cops_kv("L3", cops_or_dash(d$cache_l3))
-  )
-
-  thermal <- cops_section("Thermal / Power",
+    cops_kv("L3", cops_or_dash(d$cache_l3)),
     cops_kv("Package temperature", cops_topo_value(pkg_temp, "C", 0)),
     cops_kv("Package power", cops_topo_value(pkg_power, "W", 0)),
     cops_kv("Thermal throttle state", cops_or_dash(d$thermal_throttle, "Unknown"))
@@ -322,11 +312,12 @@ cops_detail_cpu <- function(d, node = NULL, telemetry = NULL, history = NULL) {
   shiny::tagList(
     summary,
     cops_section("Source", cops_kv("Data source", cops_topo_source_tag(d$source))),
-    identity,
-    topology_sec,
-    clock,
-    cache,
-    thermal,
+    shiny::div(class = "cops-topo-identity-row",
+      shiny::fluidRow(
+        shiny::column(6, identity_col),
+        shiny::column(6, data_col)
+      )
+    ),
     if (length(health) > 0) cops_section("Health checks", cops_topo_health_list(health)) else NULL,
     history_panels
   )
@@ -340,7 +331,17 @@ cops_cpu_clean_model <- function(model) {
   m <- gsub("(?i)Intel\\s*\\(R\\)\\s*", "", m, perl = TRUE)
   m <- gsub("(?i)AMD\\s*\\(R\\)\\s*", "", m, perl = TRUE)
   m <- gsub("(?i)Advanced Micro Devices,\\s*Inc\\.", "AMD", m, perl = TRUE)
+  m <- gsub("(?i)\\bCPU\\b\\s*", "", m, perl = TRUE)
+  m <- gsub("(?i)\\s*@\\s*[0-9.]+\\s*(GHz|MHz)", "", m, perl = TRUE)
   trimws(m)
+}
+
+#' Extract the clock speed (e.g. "2.20 GHz") from a CPU model string.
+cops_cpu_model_freq <- function(model) {
+  m <- cops_or_empty(model, "")
+  m <- regmatches(m, regexpr("[0-9.]+\\s*(GHz|MHz)", m, ignore.case = TRUE))
+  if (length(m) == 0 || !nzchar(m[1])) return(NA_character_)
+  m[1]
 }
 
 # ---------------------------------------------------------------------------

@@ -419,12 +419,13 @@ server <- function(input, output, session) {
     )
     if (identical(res, "PENDING_APPROVAL")) {
       output$cops_enroll_status <- renderUI(div(class = "cops-login-success",
-        "Access request received. A pending-approval email was sent to ", cops_institutional_email_for(u), "."))
+        "Access request received. An administrator will review it."))
     } else if (is.character(res) && grepl("^[0-9A-Z]{8}-[0-9A-Z]{8}-[0-9A-Z]{8}-[0-9A-Z]{8}$", res)) {
       output$cops_enroll_status <- renderUI(div(class = "cops-login-success",
-        "An enrollment code was sent to ", cops_institutional_email_for(u), "."))
+        "Access approved. Complete authenticator setup below."))
       enroll_user_rv(u)
       enroll_secret_rv(cops_totp_generate_secret())
+      updateTextInput(session, "cops_enroll_token", value = res)
       login_page_state("enroll_setup")
     } else {
       output$cops_enroll_status <- renderUI(div(class = "cops-login-error", res))
@@ -503,34 +504,6 @@ server <- function(input, output, session) {
       login_page_state("login")
     } else {
       output$cops_reset_setup_status <- renderUI(div(class = "cops-login-error", res))
-    }
-  }, ignoreInit = TRUE)
-
-  # --- Redeem invitation ----------------------------------------------------
-
-  observeEvent(input$cops_invite_redeem, {
-    u <- cops_validate_username(input$cops_invite_username)
-    code <- cops_or_dash(input$cops_invite_code, "")
-    if (is.null(u)) {
-      output$cops_invite_result <- renderUI(div(class = "cops-login-error", "Invalid username"))
-      return()
-    }
-    if (!nzchar(code)) {
-      output$cops_invite_result <- renderUI(div(class = "cops-login-error", "Enter an invitation code"))
-      return()
-    }
-    res <- tryCatch(
-      cops_invitation_redeem(u, code, actor = u),
-      error = function(e) conditionMessage(e)
-    )
-    if (is.character(res) && grepl("^[0-9A-Z]{8}-[0-9A-Z]{8}-[0-9A-Z]{8}-[0-9A-Z]{8}$", res)) {
-      output$cops_invite_result <- renderUI(div(class = "cops-login-success",
-        "Invitation accepted. An enrollment code was sent to ", cops_institutional_email_for(u), "."))
-      updateTextInput(session, "cops_invite_code", value = "")
-    } else if (identical(res, FALSE)) {
-      output$cops_invite_result <- renderUI(div(class = "cops-login-error", "Invalid or expired invitation code"))
-    } else {
-      output$cops_invite_result <- renderUI(div(class = "cops-login-error", if (is.character(res)) res else "Redemption failed"))
     }
   }, ignoreInit = TRUE)
 
@@ -3299,21 +3272,67 @@ server <- function(input, output, session) {
   # --- Users & Access admin --------------------------------------------------
 
   auth_user_search_rv <- reactiveVal("")
+  auth_user_filter_state_rv <- reactiveVal("all")
   auth_user_detail_rv <- reactiveVal(NULL)
+  auth_user_table_refresh <- reactiveVal(0L)
 
-  observeEvent(input$auth_user_search_btn, {
+
+  observeEvent(input$auth_user_add, {
+    if (!isTRUE(authenticated()) || !cops_user_has_capability(session_user(), "auth:users:manage")) {
+      showNotification("No permission to manage users", type = "error", session = session)
+      return()
+    }
+    u <- cops_validate_username(input$auth_add_user)
+    if (is.null(u)) {
+      showNotification("Invalid username", type = "error", session = session)
+      return()
+    }
+    if (!cops_server_user_exists(u)) {
+      showNotification("Linux user not found", type = "error", session = session)
+      return()
+    }
+    state <- cops_user_access_state(u, ensure = TRUE)
+    tryCatch({
+      if (state == "ALLOWED") {
+        showNotification(paste(u, "is already allowed"), type = "message", session = session)
+      } else {
+        cops_user_allow(u, actor = session_user(), reason = "admin invite")
+        cops_send_access_approved_email(u)
+        showNotification(paste("Allowed and notified", u), type = "message", session = session)
+      }
+      auth_user_table_refresh(auth_user_table_refresh() + 1L)
+      auth_user_detail_rv(NULL)
+    }, error = function(e) {
+      showNotification(conditionMessage(e), type = "error", session = session)
+    })
+  })
+
+  observeEvent(input$auth_user_search, {
     auth_user_search_rv(input$auth_user_search)
+  })
+  observeEvent(input$auth_user_filter_state, {
+    auth_user_filter_state_rv(input$auth_user_filter_state)
   })
   observeEvent(input$auth_user_refresh, {
     auth_user_search_rv(input$auth_user_search)
+    auth_user_filter_state_rv(input$auth_user_filter_state)
+    auth_user_table_refresh(auth_user_table_refresh() + 1L)
   })
 
   output$auth_user_table <- DT::renderDT({
     if (!isTRUE(authenticated()) || !cops_user_has_capability(session_user(), "auth:users:view")) return(NULL)
-    q <- isolate(auth_user_search_rv())
+    auth_user_table_refresh()
+    q <- cops_or_dash(auth_user_search_rv(), "")
+    f <- cops_or_dash(auth_user_filter_state_rv(), "all")
     df <- cops_user_access_search(q, limit = 100L)
-    if (nrow(df) == 0) df <- data.frame(username = character(), state = character(),
-                                         updated_at = character(), stringsAsFactors = FALSE)
+    if (nrow(df) == 0) {
+      df <- data.frame(username = character(), state = character(),
+                       updated_at = character(), updated_by = character(),
+                       stringsAsFactors = FALSE)
+    }
+    if (f != "all" && "state" %in% names(df) && nrow(df) > 0) {
+      df <- df[df$state == f, , drop = FALSE]
+    }
     DT::datatable(df[, c("username", "state", "updated_at", "updated_by"), drop = FALSE],
                   selection = "single", options = list(pageLength = 10))
   })
@@ -3321,6 +3340,10 @@ server <- function(input, output, session) {
   observeEvent(input$auth_user_table_rows_selected, {
     if (!isTRUE(authenticated())) return()
     df <- cops_user_access_search(isolate(auth_user_search_rv()), limit = 100L)
+    f <- isolate(auth_user_filter_state_rv())
+    if (f != "all" && "state" %in% names(df) && nrow(df) > 0) {
+      df <- df[df$state == f, , drop = FALSE]
+    }
     idx <- input$auth_user_table_rows_selected
     if (length(idx) == 1 && idx <= nrow(df)) {
       auth_user_detail_rv(as.list(df[idx, ]))
@@ -3337,6 +3360,8 @@ server <- function(input, output, session) {
     state <- cops_user_access_state(u)
     groups <- paste(cops_get_server_groups(u), collapse = ", ")
     sessions <- cops_session_count(u)
+    extra_caps <- cops_user_extra_capabilities(u)
+    all_caps <- cops_all_capabilities()
 
     tagList(
       h4(u),
@@ -3346,35 +3371,36 @@ server <- function(input, output, session) {
       p(strong("Active Sessions: "), sessions),
       if (cops_user_has_capability(session_user(), "auth:users:manage")) {
         tagList(
+          hr(),
+          checkboxGroupInput("auth_user_caps", "COPS capabilities (extra)",
+                             choices = all_caps, selected = extra_caps, inline = TRUE),
           textInput("auth_user_reason", "Reason", value = "", placeholder = "Reason for change"),
-          if (state != "ALLOWED") actionButton("auth_user_allow", "Allow User", class = "btn btn-success") else NULL,
-          if (state != "BANNED") actionButton("auth_user_ban",   "Ban User",   class = "btn btn-danger") else NULL,
-          actionButton("auth_user_revoke", "Revoke All Sessions", class = "btn btn-warning")
+          div(class = "cops-ds-flex-row",
+            actionButton("auth_user_invite", if (state == "ALLOWED") "Re-invite" else "Invite / Allow", class = "btn btn-success"),
+            actionButton("auth_user_ban", "Ban", class = "btn btn-danger"),
+            actionButton("auth_user_remove", "Remove", class = "btn btn-warning"),
+            actionButton("auth_user_revoke", "Revoke Sessions", class = "btn btn-secondary")
+          )
         )
       } else NULL
     )
   })
 
-  observeEvent(input$auth_user_allow, {
+  observeEvent(input$auth_user_invite, {
     if (!isTRUE(authenticated()) || !cops_user_has_capability(session_user(), "auth:users:manage")) return()
     d <- auth_user_detail_rv()
     req(d)
     u <- as.character(d$username)
-    cops_user_allow(u, actor = session_user(), reason = input$auth_user_reason)
-    if (cops_server_user_exists(u) && !cops_totp_is_enrolled(u)) {
-      token <- tryCatch(
-        cops_enrollment_token_create(u, purpose = "enrollment", actor = session_user()),
-        error = function(e) NULL
-      )
-      if (!is.null(token)) {
-        showNotification(paste("Allowed", u, "and sent enrollment email"), type = "message", session = session)
-      } else {
-        showNotification(paste("Allowed", u, "but enrollment email failed"), type = "warning", session = session)
-      }
-    } else {
-      showNotification(paste("Allowed", u), type = "message", session = session)
-    }
-    auth_user_detail_rv(NULL)
+    reason <- cops_or_dash(input$auth_user_reason, "admin invite")
+    tryCatch({
+      cops_user_allow(u, actor = session_user(), reason = reason)
+      cops_send_access_approved_email(u)
+      showNotification(paste("Allowed and notified", u), type = "message", session = session)
+      auth_user_detail_rv(NULL)
+      auth_user_table_refresh(auth_user_table_refresh() + 1L)
+    }, error = function(e) {
+      showNotification(conditionMessage(e), type = "error", session = session)
+    })
   })
 
   observeEvent(input$auth_user_ban, {
@@ -3382,9 +3408,31 @@ server <- function(input, output, session) {
     d <- auth_user_detail_rv()
     req(d)
     u <- as.character(d$username)
-    cops_user_ban(u, actor = session_user(), reason = input$auth_user_reason)
-    showNotification(paste("Banned", u, "and revoked sessions"), type = "message", session = session)
-    auth_user_detail_rv(NULL)
+    reason <- cops_or_dash(input$auth_user_reason, "admin invite")
+    tryCatch({
+      cops_user_ban(u, actor = session_user(), reason = reason)
+      showNotification(paste("Banned", u, "and revoked sessions"), type = "message", session = session)
+      auth_user_detail_rv(NULL)
+      auth_user_table_refresh(auth_user_table_refresh() + 1L)
+    }, error = function(e) {
+      showNotification(conditionMessage(e), type = "error", session = session)
+    })
+  })
+
+  observeEvent(input$auth_user_remove, {
+    if (!isTRUE(authenticated()) || !cops_user_has_capability(session_user(), "auth:users:manage")) return()
+    d <- auth_user_detail_rv()
+    req(d)
+    u <- as.character(d$username)
+    reason <- cops_or_dash(input$auth_user_reason, "admin remove")
+    tryCatch({
+      cops_user_remove(u, actor = session_user(), reason = reason)
+      showNotification(paste("Removed", u, "from COPS access"), type = "message", session = session)
+      auth_user_detail_rv(NULL)
+      auth_user_table_refresh(auth_user_table_refresh() + 1L)
+    }, error = function(e) {
+      showNotification(conditionMessage(e), type = "error", session = session)
+    })
   })
 
   observeEvent(input$auth_user_revoke, {
@@ -3394,7 +3442,23 @@ server <- function(input, output, session) {
     u <- as.character(d$username)
     cops_session_revoke_all_user(u, "admin_ui")
     showNotification(paste("Revoked sessions for", u), type = "message", session = session)
-    auth_user_detail_rv(NULL)
+  })
+
+  observeEvent(input$auth_user_caps, {
+    if (!isTRUE(authenticated()) || !cops_user_has_capability(session_user(), "auth:users:manage")) return()
+    d <- auth_user_detail_rv()
+    req(d)
+    u <- as.character(d$username)
+    reason <- cops_or_dash(input$auth_user_reason, "admin permission change")
+    tryCatch({
+      caps <- input$auth_user_caps
+      if (is.null(caps)) caps <- character(0)
+      cops_user_capabilities_set(u, caps, actor = session_user(), reason = reason)
+      showNotification(paste("Updated capabilities for", u), type = "message", session = session)
+      auth_user_table_refresh(auth_user_table_refresh() + 1L)
+    }, error = function(e) {
+      showNotification(conditionMessage(e), type = "error", session = session)
+    })
   })
 
   # --- COPS User Permissions editor -----------------------------------------
@@ -3577,41 +3641,7 @@ server <- function(input, output, session) {
     })
   })
 
-  output$cops_invite_result <- renderUI({
-    r <- cops_invite_result_rv()
-    if (is.null(r)) return(NULL)
-    if (isTRUE(r$success)) {
-      div(class = "cops-ds-alert cops-ds-alert-info",
-          "Invitation redeemed. Check your email for the enrollment token.")
-    } else {
-      div(class = "cops-ds-alert cops-ds-alert-danger", r$message)
-    }
-  })
 
-  cops_invite_result_rv <- reactiveVal(NULL)
-
-  observeEvent(input$cops_invite_redeem, {
-    u <- cops_validate_username(input$cops_invite_username)
-    code <- cops_or_dash(input$cops_invite_code, "")
-    if (is.null(u)) {
-      cops_invite_result_rv(list(success = FALSE, message = "Enter a valid Linux username"))
-      return()
-    }
-    if (!nzchar(trimws(code))) {
-      cops_invite_result_rv(list(success = FALSE, message = "Enter an invitation code"))
-      return()
-    }
-    tryCatch({
-      token <- cops_invitation_redeem(u, code, actor = u)
-      if (is.character(token) && nzchar(token)) {
-        cops_invite_result_rv(list(success = TRUE))
-      } else {
-        cops_invite_result_rv(list(success = FALSE, message = "Could not redeem invitation. The code may be invalid, expired, or already used."))
-      }
-    }, error = function(e) {
-      cops_invite_result_rv(list(success = FALSE, message = conditionMessage(e)))
-    })
-  })
 
   # --- Color scheme editor ---------------------------------------------------
 

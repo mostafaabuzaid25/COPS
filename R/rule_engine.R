@@ -47,6 +47,36 @@ cops_rule_get <- function(rule_id, con = NULL) {
   as.list(row[1, , drop = FALSE])
 }
 
+cops_rule_cleanup <- function(rule_id, con = NULL) {
+  close_con <- is.null(con)
+  con <- if (is.null(con)) cops_notify_db() else con
+  on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
+
+  # Cancel any open events for this rule so they cannot generate
+  # further alert or recovery notifications.
+  now <- format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")
+  DBI::dbExecute(con,
+    "UPDATE notification_rule_events SET status = 'CANCELLED', resolved_at = ?
+     WHERE rule_id = ? AND status IN ('OPEN','ACKNOWLEDGED')",
+    params = list(now, rule_id))
+
+  # Remove any queued (pending or retry) alert/recovery outbox messages
+  # associated with this rule, even if the event was already resolved.
+  DBI::dbExecute(con,
+    "DELETE FROM outbox WHERE template IN ('rule_alert','rule_recovery')
+       AND status IN ('PENDING','RETRY')
+       AND event_id IN (SELECT event_id FROM notification_rule_events WHERE rule_id = ?)",
+    params = list(rule_id))
+
+  # Clear per-node state so a disabled rule cannot cause a flood of
+  # recovery messages if it is later re-enabled.
+  DBI::dbExecute(con,
+    "DELETE FROM notification_rule_state WHERE rule_id = ?",
+    params = list(rule_id))
+
+  invisible(NULL)
+}
+
 #' Upsert a rule.
 cops_rule_save <- function(rule, con = NULL, actor = "system") {
   close_con <- is.null(con)
@@ -66,6 +96,10 @@ cops_rule_save <- function(rule, con = NULL, actor = "system") {
     if (is.null(existing)) stop("Rule not found: ", rule$rule_id)
     rule$created_at <- existing$created_at
     rule$created_by <- existing$created_by
+    # If the rule is being switched off, stop all in-flight notifications.
+    if (isTRUE(as.integer(existing$enabled) == 1) && !isTRUE(as.integer(rule$enabled) == 1)) {
+      cops_rule_cleanup(rule$rule_id, con)
+    }
   }
   rule$updated_at <- now
   rule$updated_by <- actor
@@ -123,6 +157,9 @@ cops_rule_delete <- function(rule_id, con = NULL, actor = "system") {
   close_con <- is.null(con)
   con <- if (is.null(con)) cops_notify_db() else con
   on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
+
+  # Stop any queued/outstanding notifications for this rule before deleting.
+  cops_rule_cleanup(rule_id, con)
 
   now <- format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")
   DBI::dbExecute(con,
@@ -341,6 +378,269 @@ cops_rule_eval <- function(rule, data, con = NULL) {
   invisible(NULL)
 }
 
+cops_rule_grouped_table <- function(rows, title, rule) {
+  if (length(rows) == 0) return("")
+  df <- data.frame(
+    Hostname = vapply(rows, function(x) as.character(x$hostname), ""),
+    Value    = vapply(rows, function(x) paste0(as.character(x$raw), " ", as.character(x$unit)), ""),
+    Threshold= vapply(rows, function(x) paste0(as.character(cops_or_dash(rule$threshold, "")), " ", as.character(x$unit)), ""),
+    Cluster  = vapply(rows, function(x) as.character(cops_or_dash(x$node$cluster, "-")), ""),
+    Rack     = vapply(rows, function(x) as.character(cops_or_dash(x$node$rack, "-")), ""),
+    stringsAsFactors = FALSE
+  )
+  cols <- names(df)
+  widths <- pmax(nchar(cols), vapply(df, function(x) max(nchar(as.character(x))), integer(1)))
+  fmt <- paste(sprintf("%%-%ds", widths), collapse = " | ")
+  sep <- paste(rep("-", sum(widths) + 3 * (length(cols) - 1)), collapse = "")
+  header <- do.call(sprintf, c(list(fmt), as.list(cols)))
+  subsep <- paste(vapply(widths, function(w) paste(rep("-", w), collapse = ""), ""), collapse = "-+-")
+  lines <- c(title, "", header, subsep,
+             sapply(seq_len(nrow(df)), function(i) do.call(sprintf, c(list(fmt), as.list(df[i, ])))))
+  paste(lines, collapse = "\n")
+}
+
+cops_rule_send_grouped_alert <- function(rule, nodes, now_str, con = NULL) {
+  close_con <- is.null(con)
+  con <- if (is.null(con)) cops_notify_db() else con
+  on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
+
+  test_mode <- isTRUE(rule$test_mode)
+  n <- length(nodes)
+  severity <- cops_or_dash(rule$severity, "CRITICAL")
+  subject <- paste0("[COPS][", severity, "] ", n, " node", if (n > 1) "s" else "", ": ", rule$name)
+  unit <- if (length(nodes) > 0) nodes[[1]]$unit else ""
+  threshold_str <- paste0(cops_or_dash(rule$threshold, ""), " ", unit)
+  current_value <- as.character(max(suppressWarnings(as.numeric(sapply(nodes, `[[`, "raw"))), na.rm = TRUE))
+
+  body <- paste(c(
+    paste0("Rule '", rule$name, "' is triggered on ", n, " node", if (n > 1) "s" else "", "."),
+    "",
+    paste0("Metric:    ", cops_or_dash(rule$metric, "-")),
+    paste0("Operator:  ", cops_or_dash(rule$operator, "-")),
+    paste0("Threshold: ", threshold_str),
+    "",
+    cops_rule_grouped_table(nodes, "Triggered nodes", rule)
+  ), collapse = "\n")
+
+  event_id <- paste0("EVR", format(Sys.time(), "%Y%m%d%H%M%OS3"), "-",
+                     paste0(sample(c(letters, 0:9), 8, TRUE), collapse = ""))
+  DBI::dbExecute(con,
+    "INSERT INTO notification_rule_events (
+      event_id, rule_id, hostname, event_type, severity, status, summary, details,
+      current_value, previous_value, threshold, triggered_at, resolved_at, last_seen, occurrence_count, test_mode, metadata
+    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+    params = list(
+      event_id, rule$rule_id, "", cops_na_text(rule$metric),
+      cops_na_text(rule$severity), "OPEN",
+      cops_na_text(subject), cops_na_text(body),
+      cops_na_text(current_value), "", cops_na_text(rule$threshold),
+      now_str, cops_na_text(NA), now_str, 1L, if (test_mode) 1L else 0L, ""))
+
+  DBI::dbExecute(con,
+    "UPDATE notification_rules SET last_triggered = ?, trigger_count = trigger_count + 1 WHERE rule_id = ?",
+    params = list(now_str, rule$rule_id))
+
+  if (test_mode) {
+    recipients <- as.character(rule$test_recipient %||% cops_site()$admin_email)
+    template <- "rule_test"
+  } else {
+    recipients <- cops_rule_recipients(rule)
+    template <- "rule_alert"
+  }
+  for (recipient in recipients) {
+    recipient <- cops_sanitize_recipient(recipient)
+    if (!nzchar(recipient)) next
+    cops_notify_queue(recipient, template, subject, body, con = con)
+  }
+  invisible(NULL)
+}
+
+cops_rule_send_grouped_recovery <- function(rule, nodes, now_str, con = NULL) {
+  close_con <- is.null(con)
+  con <- if (is.null(con)) cops_notify_db() else con
+  on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
+
+  n <- length(nodes)
+  subject <- paste0("[COPS][RECOVERED] ", n, " node", if (n > 1) "s" else "", ": ", rule$name)
+
+  # Close any open rule-level event before recording recovery.
+  DBI::dbExecute(con,
+    "UPDATE notification_rule_events SET status = 'RECOVERED', resolved_at = ?
+     WHERE rule_id = ? AND test_mode = ? AND status IN ('OPEN','ACKNOWLEDGED')",
+    params = list(now_str, rule$rule_id, 0L))
+
+  body <- paste(c(
+    paste0("Rule '", rule$name, "' has recovered on ", n, " node", if (n > 1) "s" else "", "."),
+    "",
+    paste0("Metric: ", cops_or_dash(rule$metric, "-")),
+    "",
+    cops_rule_grouped_table(nodes, "Recovered nodes", rule)
+  ), collapse = "\n")
+
+  event_id <- paste0("EVR", format(Sys.time(), "%Y%m%d%H%M%OS3"), "-",
+                     paste0(sample(c(letters, 0:9), 8, TRUE), collapse = ""))
+  DBI::dbExecute(con,
+    "INSERT INTO notification_rule_events (
+      event_id, rule_id, hostname, event_type, severity, status, summary, details,
+      current_value, previous_value, threshold, triggered_at, resolved_at, last_seen, occurrence_count, test_mode, metadata
+    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+    params = list(
+      event_id, rule$rule_id, "", cops_na_text(rule$metric),
+      cops_na_text(rule$severity), "RECOVERED",
+      cops_na_text(subject), cops_na_text(body),
+      "", "", cops_na_text(rule$threshold),
+      now_str, now_str, now_str, 1L, 0L, ""))
+
+  recipients <- cops_rule_recipients(rule)
+  for (recipient in recipients) {
+    recipient <- cops_sanitize_recipient(recipient)
+    if (!nzchar(recipient)) next
+    cops_notify_queue(recipient, "rule_recovery", subject, body, con = con)
+  }
+  invisible(NULL)
+}
+
+cops_rules_evaluate_grouped <- function(rule, data, con = NULL) {
+  if (!isTRUE(as.integer(rule$enabled) == 1)) return(invisible(NULL))
+
+  close_con <- is.null(con)
+  con <- if (is.null(con)) cops_notify_db() else con
+  on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
+
+  nodes <- if (is.null(data$nodes)) list() else data$nodes
+  meta <- if (is.null(data$meta)) list() else data$meta
+  reg <- if (is.null(meta$metric_registry)) cops_metric_registry(data) else meta$metric_registry
+  now <- Sys.time()
+  now_str <- format(now, "%Y-%m-%dT%H:%M:%S%z")
+
+  triggered_nodes <- list()
+  recovered_nodes <- list()
+
+  for (hostname in names(nodes)) {
+    node <- nodes[[hostname]]
+    if (!cops_rule_node_in_scope(node, rule, nodes)) next
+
+    m <- cops_rule_extract_metric(node, rule$metric, nodes, meta, reg)
+    if (is.null(m)) next
+    val <- m$value
+    raw <- m$raw
+    unit <- m$unit
+    if (is.na(val)) next
+
+    triggered <- cops_rule_eval_condition(val, rule$operator, rule$threshold, rule$threshold2)
+    if (is.na(triggered)) triggered <- FALSE
+
+    fingerprint <- cops_rule_fingerprint(rule, hostname)
+    state <- cops_rule_get_state(rule$rule_id, hostname, con)
+    if (!is.null(state) && !identical(as.character(state$fingerprint), fingerprint)) {
+      state <- NULL
+    }
+
+    if (triggered) {
+      if (is.null(state) || !nzchar(as.character(state$triggered_at))) {
+        cops_rule_set_state(rule$rule_id, hostname, list(
+          triggered_at = now_str, last_value = raw, last_evaluated = now_str,
+          fingerprint = fingerprint, severity = rule$severity), con)
+        if (as.numeric(rule$duration %||% 0) > 0) {
+          next
+        }
+        state <- list(triggered_at = now_str, last_value = raw, last_evaluated = now_str,
+                      fingerprint = fingerprint, severity = rule$severity)
+      }
+
+      triggered_at <- tryCatch(as.POSIXct(as.character(state$triggered_at), tz = "UTC"), error = function(e) now)
+      dur_sec <- as.numeric(rule$duration %||% 0)
+      elapsed <- as.numeric(difftime(now, triggered_at, units = "secs"))
+      if (dur_sec > 0 && elapsed < dur_sec) {
+        cops_rule_set_state(rule$rule_id, hostname, list(
+          triggered_at = as.character(state$triggered_at),
+          last_value = raw, last_evaluated = now_str,
+          fingerprint = fingerprint, severity = rule$severity), con)
+        next
+      }
+
+      cops_rule_set_state(rule$rule_id, hostname, list(
+        triggered_at = as.character(state$triggered_at),
+        last_value = raw, last_evaluated = now_str,
+        fingerprint = fingerprint, severity = rule$severity), con)
+
+      triggered_nodes[[length(triggered_nodes) + 1]] <- list(
+        hostname = hostname, node = node, val = val, raw = raw, unit = unit)
+    } else {
+      if (!is.null(state) && nzchar(as.character(state$triggered_at))) {
+        rec_enabled <- isTRUE(as.integer(rule$recovery_enabled) == 1)
+        rec_met <- if (rec_enabled && nzchar(as.character(rule$recovery_threshold))) {
+          cops_rule_eval_condition(val, rule$recovery_operator %||% "<", rule$recovery_threshold)
+        } else if (rec_enabled) {
+          TRUE
+        } else {
+          FALSE
+        }
+        if (rec_met) {
+          recovered_nodes[[length(recovered_nodes) + 1]] <- list(
+            hostname = hostname, node = node, val = val, raw = raw, unit = unit)
+          cops_rule_set_state(rule$rule_id, hostname, list(
+            triggered_at = NULL, recovered_at = now_str, last_value = raw,
+            last_evaluated = now_str, fingerprint = fingerprint, severity = rule$severity), con)
+        } else {
+          cops_rule_set_state(rule$rule_id, hostname, list(
+            triggered_at = as.character(state$triggered_at),
+            last_value = raw, last_evaluated = now_str,
+            fingerprint = fingerprint, severity = rule$severity), con)
+        }
+      } else {
+        cops_rule_set_state(rule$rule_id, hostname, list(
+          triggered_at = NULL, last_value = raw, last_evaluated = now_str,
+          fingerprint = fingerprint, severity = rule$severity), con)
+      }
+    }
+  }
+
+  # Open or update the single grouped alert event for this rule.
+  if (length(triggered_nodes) > 0) {
+    existing <- DBI::dbGetQuery(con,
+      "SELECT event_id, status, occurrence_count FROM notification_rule_events
+       WHERE rule_id = ? AND test_mode = ? AND status IN ('OPEN','ACKNOWLEDGED')",
+      params = list(rule$rule_id, 0L))
+    if (nrow(existing) == 0) {
+      # Cooldown: do not open a new alert until the configured number of
+      # seconds has passed since the last trigger of this rule.
+      cooldown <- as.numeric(rule$cooldown_seconds %||% 0)
+      can_alert <- TRUE
+      if (cooldown > 0 && !is.na(rule$last_triggered) && nzchar(as.character(rule$last_triggered))) {
+        last <- tryCatch(as.POSIXct(as.character(rule$last_triggered), tz = "UTC"),
+                         error = function(e) now - cooldown - 1)
+        if (as.numeric(difftime(now, last, units = "secs")) < cooldown) {
+          can_alert <- FALSE
+        }
+      }
+      if (can_alert) {
+        cops_rule_send_grouped_alert(rule, triggered_nodes, now_str, con)
+      }
+    } else {
+      DBI::dbExecute(con,
+        "UPDATE notification_rule_events SET last_seen = ?, current_value = ?,
+           occurrence_count = occurrence_count + 1
+         WHERE rule_id = ? AND test_mode = ? AND status IN ('OPEN','ACKNOWLEDGED')",
+        params = list(now_str, cops_na_text(rule$threshold), rule$rule_id, 0L))
+    }
+  }
+
+  # Send a grouped recovery only when there are no remaining triggered nodes
+  # and an open event exists for the rule.
+  if (length(recovered_nodes) > 0 && length(triggered_nodes) == 0) {
+    existing_open <- DBI::dbGetQuery(con,
+      "SELECT event_id FROM notification_rule_events
+       WHERE rule_id = ? AND test_mode = ? AND status IN ('OPEN','ACKNOWLEDGED')",
+      params = list(rule$rule_id, 0L))
+    if (nrow(existing_open) > 0 && isTRUE(as.integer(rule$recovery_enabled) == 1)) {
+      cops_rule_send_grouped_recovery(rule, recovered_nodes, now_str, con)
+    }
+  }
+
+  invisible(NULL)
+}
+
 #' Evaluate all enabled rules against a snapshot.
 cops_rules_evaluate <- function(data, con = NULL) {
   if (!cops_notify_enabled()) {
@@ -357,7 +657,7 @@ cops_rules_evaluate <- function(data, con = NULL) {
 
   for (i in seq_len(nrow(rules))) {
     rule <- as.list(rules[i, , drop = FALSE])
-    tryCatch(cops_rule_eval(rule, data, con), error = function(e) {
+    tryCatch(cops_rules_evaluate_grouped(rule, data, con), error = function(e) {
       warning("Rule ", rule$rule_id, " failed to evaluate: ", conditionMessage(e))
     })
   }
@@ -864,26 +1164,27 @@ cops_rule_trigger <- function(rule_id, con = NULL) {
     meta = list(test_mode = FALSE, trigger_mode = TRUE, generated_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"))
   )
 
-  # Run the real rule evaluator; this creates a real event and queues it.
-  cops_rule_eval(rule, data, con)
+  # Run the grouped rule evaluator so the alert is a table even for one node.
+  cops_rules_evaluate_grouped(rule, data, con)
 
   # Process the outbox immediately so the admin sees the result.
   cops_notify_process_outbox(con = con)
 
-  # Look for the event and outbox record created by this trigger.  The
-  # synthetic hostname is either the first scope value or "test-node".
-  synthetic_hostname <- node$hostname
+  # Look for the event and outbox record created by this trigger.
   ev <- DBI::dbGetQuery(con,
     "SELECT event_id, status, current_value, summary
      FROM notification_rule_events
-     WHERE rule_id = ? AND hostname = ? AND test_mode = 0
+     WHERE rule_id = ? AND test_mode = 0
      ORDER BY triggered_at DESC LIMIT 1",
-    params = list(rule$rule_id, synthetic_hostname))
+    params = list(rule$rule_id))
 
   # Find the queued alert message for this rule.
   msg <- DBI::dbGetQuery(con,
     "SELECT message_id, event_id, recipient, subject, body_text, status, error_summary, transport
-     FROM outbox WHERE template = 'rule_alert' AND event_id LIKE 'EVR%' ORDER BY created_at DESC LIMIT 1")
+     FROM outbox WHERE template = 'rule_alert'
+       AND event_id IN (SELECT event_id FROM notification_rule_events WHERE rule_id = ?)
+     ORDER BY created_at DESC LIMIT 1",
+    params = list(rule$rule_id))
 
   cops_auth_audit_log("RULE_TRIGGERED", actor = "admin", target_user = paste(recipients, collapse = ","),
                      reason = rule$rule_id,
@@ -961,8 +1262,8 @@ cops_rule_test <- function(rule_id, con = NULL, test_recipient = cops_site()$adm
     meta = list(test_mode = TRUE, generated_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"))
   )
 
-  # Run the actual rule evaluator; this creates a test event and queues it.
-  cops_rule_eval(rule, data, con)
+  # Run the grouped rule evaluator so the test alert is also a table.
+  cops_rules_evaluate_grouped(rule, data, con)
 
   # Process the outbox immediately so the admin sees the result.
   cops_notify_process_outbox(con = con)
@@ -970,7 +1271,10 @@ cops_rule_test <- function(rule_id, con = NULL, test_recipient = cops_site()$adm
   # Find the queued test message for this rule.
   msg <- DBI::dbGetQuery(con,
     "SELECT message_id, event_id, recipient, subject, body_text, status, error_summary, transport
-     FROM outbox WHERE template = 'rule_test' AND event_id LIKE 'EVR%' ORDER BY created_at DESC LIMIT 1")
+     FROM outbox WHERE template = 'rule_test'
+       AND event_id IN (SELECT event_id FROM notification_rule_events WHERE rule_id = ?)
+     ORDER BY created_at DESC LIMIT 1",
+    params = list(rule$rule_id))
 
   cops_auth_audit_log("RULE_TESTED", actor = "admin", target_user = test_recipient,
                      reason = rule$rule_id,

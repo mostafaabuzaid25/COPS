@@ -230,8 +230,11 @@ cops_auth_server_init <- function(input, output, session, env) {
     req(cops_user_has_capability(session_user(), "auth:users:view"))
     q <- isolate(auth_user_search_rv())
     df <- cops_user_access_search(q, limit = 100L)
-    if (nrow(df) == 0) df <- data.frame(username = character(), state = character(),
-                                         updated_at = character(), stringsAsFactors = FALSE)
+    if (nrow(df) == 0) {
+      df <- data.frame(username = character(), state = character(),
+                       updated_at = character(), updated_by = character(),
+                       stringsAsFactors = FALSE)
+    }
     DT::datatable(df[, c("username", "state", "updated_at", "updated_by")],
                   selection = "single", options = list(pageLength = 10))
   })

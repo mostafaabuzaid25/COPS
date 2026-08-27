@@ -168,9 +168,11 @@ cops_auth_request_enrollment <- function(username, purpose = "enrollment", sourc
     return("Request recorded; mail not sent")
   }
 
-  # Allowed enrollment/reset: create and email a one-time token.
+  # Allowed enrollment/reset: create a one-time token.  For the request flow
+  # the token is returned to the UI and not emailed (the user is already on
+  # the enrollment page).  Reset and invitations still email the token.
   tryCatch({
-    token <- cops_enrollment_token_create(u, purpose = purpose, actor = u)
+    token <- cops_enrollment_token_create(u, purpose = purpose, actor = u, send_email = (purpose == "reset"))
     token
   }, error = function(e) {
     as.character(conditionMessage(e))

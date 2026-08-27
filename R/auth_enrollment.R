@@ -20,7 +20,7 @@ cops_enrollment_token_parse <- function(token) {
 }
 
 #' Create a new enrollment or reset token for a user.
-cops_enrollment_token_create <- function(username, purpose = "enrollment", actor = "") {
+cops_enrollment_token_create <- function(username, purpose = "enrollment", actor = "", send_email = TRUE) {
   u <- cops_normalise_username(username)
   if (is.null(u)) stop("Invalid username")
 
@@ -31,7 +31,7 @@ cops_enrollment_token_create <- function(username, purpose = "enrollment", actor
     stop("User is not allowed to enroll")
   }
 
-  if (!cops_mail_available()) {
+  if (isTRUE(send_email) && !cops_mail_available()) {
     cops_auth_audit_log("ENROLLMENT_REQUEST", actor = actor, target_user = u,
                        result = "denied", reason = "mail_unavailable")
     stop("Mail transport not available")
@@ -63,22 +63,27 @@ cops_enrollment_token_create <- function(username, purpose = "enrollment", actor
     list(i = id, u = u, p = purpose, h = token_hash, c = cops_ts(now), e = cops_ts(exp), m = max_attempts)
   )
 
-  cops_auth_audit_log("ENROLLMENT_EMAIL_SENT", actor = actor, target_user = u,
-                     result = "success", reason = purpose)
+  if (isTRUE(send_email)) {
+    cops_auth_audit_log("ENROLLMENT_EMAIL_SENT", actor = actor, target_user = u,
+                       result = "success", reason = purpose)
 
-  # Send email
-  sent <- if (purpose == "reset") {
-    cops_send_reset_token(u, token, exp_min)
+    # Send email
+    sent <- if (purpose == "reset") {
+      cops_send_reset_token(u, token, exp_min)
+    } else {
+      cops_send_enrollment_token(u, token, exp_min)
+    }
+
+    if (!sent) {
+      dbExecute(con, "UPDATE enrollment_tokens SET status = 'LOCKED', locked_at = :t WHERE id = :i",
+                list(t = cops_ts(), i = id))
+      cops_auth_audit_log("ENROLLMENT_EMAIL_FAILED", actor = actor, target_user = u,
+                         result = "failure", reason = purpose)
+      stop("Failed to send enrollment email")
+    }
   } else {
-    cops_send_enrollment_token(u, token, exp_min)
-  }
-
-  if (!sent) {
-    dbExecute(con, "UPDATE enrollment_tokens SET status = 'LOCKED', locked_at = :t WHERE id = :i",
-              list(t = cops_ts(), i = id))
-    cops_auth_audit_log("ENROLLMENT_EMAIL_FAILED", actor = actor, target_user = u,
-                       result = "failure", reason = purpose)
-    stop("Failed to send enrollment email")
+    cops_auth_audit_log("ENROLLMENT_TOKEN_CREATED", actor = actor, target_user = u,
+                       result = "success", reason = purpose)
   }
 
   # Return plaintext token to caller exactly once
