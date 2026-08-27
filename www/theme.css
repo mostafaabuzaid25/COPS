@@ -160,8 +160,8 @@ html[data-theme="light"] {
   --cops-rack-slot-bg:     #d6d6d6;
   --cops-rack-slot-border: #b0b0b0;
   --cops-rack-infra-bg:    #c0c0c0;
-  --cops-rack-empty-1:     #4a4a4a;
-  --cops-rack-empty-2:     #3a3a3a;
+  --cops-rack-empty-1:     #f0f0f0;
+  --cops-rack-empty-2:     #e0e0e0;
   --cops-rack-nodata-1:    #b0b0b0;
   --cops-rack-nodata-2:    #c0c0c0;
   --cops-rack-text:        #1f2328;
@@ -286,3 +286,30 @@ html[data-theme="light"] .well { background: var(--cops-bg-2); border-color: var
 html[data-theme="light"] ::-webkit-scrollbar-track { background: var(--cops-bg-2); }
 html[data-theme="light"] ::-webkit-scrollbar-thumb { background: var(--cops-border-2); }
 html[data-theme="light"] ::-webkit-scrollbar-thumb:hover { background: var(--cops-text-dim); }
+
+/* Rack empty units — explicit light fill so the variable is not lost to cache order */
+html[data-theme="light"] .cops-slot-empty,
+html[data-theme="light"] .cops-slot-empty:hover {
+  background: repeating-linear-gradient(45deg, #f0f0f0, #f0f0f0 4px, #e0e0e0 4px, #e0e0e0 8px) !important;
+  color: var(--cops-rack-text-mute);
+}
+
+/* Rack slot fills — explicit to avoid variable caching issues in light theme */
+html[data-theme="light"] .cops-slot {
+  background: #d6d6d6;
+  border-color: #b0b0b0;
+}
+html[data-theme="light"] .cops-slot-infra,
+html[data-theme="light"] .cops-slot-infra:hover {
+  background: #c0c0c0 !important;
+  border-color: #b0b0b0 !important;
+}
+html[data-theme="light"] .cops-slot-nodata,
+html[data-theme="light"] .cops-slot-nodata:hover {
+  background: repeating-linear-gradient(45deg, #b0b0b0, #b0b0b0 5px, #c0c0c0 5px, #c0c0c0 10px) !important;
+  color: var(--cops-rack-text-dim);
+}
+html[data-theme="light"] .cops-slot-server:hover {
+  filter: none;
+  background: #b0b0b0;
+}
