@@ -380,7 +380,7 @@ cops_network_tree_index <- function(model) {
     search_tokens = search_tokens,
     search_cidrs  = unname(cidr_by_id[search_ids]),
     search_hosts  = unname(host_by_id[search_ids]),
-    flow_rows     = unique(rows[, c("zone", "cidr", "host", "host_id", "cluster"), drop = FALSE])
+    flow_rows     = unique(rows[, c("zone", "cidr", "host", "host_id", "cluster", "iface", "ip_raw"), drop = FALSE])
   )
 }
 
@@ -675,6 +675,13 @@ cops_network_flow_model <- function(model) {
   }
   nodes_by_subnet <- list()
   subnet_tokens <- setNames(character(length(model$subnets)), names(model$subnets))
+  host_hardware <- character(0)
+  for (iface in model$interfaces) {
+    host <- cops_net_or(iface$hostname, "")
+    if (!nzchar(host) || host %in% names(host_hardware)) next
+    hardware <- toupper(cops_net_or(iface$node_type, ""))
+    host_hardware[[host]] <- if (nzchar(hardware)) hardware else "UNSPECIFIED"
+  }
 
   for (cidr in names(model$subnets)) {
     subnet <- model$subnets[[cidr]]
@@ -690,29 +697,13 @@ cops_network_flow_model <- function(model) {
     nodes_by_subnet[[cidr]] <- if (nrow(host_rows) == 0L) list() else lapply(seq_len(nrow(host_rows)), function(idx) {
       row <- host_rows[idx, , drop = FALSE]
       node <- model$tree_index$nodes[[row$host_id]]
-      iface_indexes <- model$host_to_ifaces[[row$host]] %||% integer(0)
-      host_ifaces <- Filter(Negate(is.null), lapply(iface_indexes, function(i) model$interfaces[[i]]))
-      subnet_ifaces <- Filter(function(iface) {
-        key <- paste0(cops_net_or(iface$hostname, ""), ":", cops_net_or(iface$interface, ""))
-        cidr %in% (model$hostiface_to_subnets[[key]] %||% character(0))
-      }, host_ifaces)
-      iface_names <- sort(unique(vapply(subnet_ifaces, function(iface) cops_net_or(iface$interface, ""), character(1))))
-      iface_names <- iface_names[nzchar(iface_names)]
-      addresses <- unique(unlist(lapply(subnet_ifaces, function(iface) {
-        values <- c(iface$ipv4 %||% character(0), iface$ipv6 %||% character(0))
-        values[vapply(values, function(value) identical(cops_tree_cidr_key(value), cidr), logical(1))]
-      }), use.names = FALSE))
-      hardware_group <- if (length(host_ifaces) > 0L) toupper(cops_net_or(host_ifaces[[1]]$node_type, "")) else ""
-      if (!nzchar(hardware_group)) hardware_group <- "UNSPECIFIED"
+      cluster <- if (identical(row$cluster, "_none_")) "" else row$cluster
+      if (!nzchar(cluster) || identical(tolower(cluster), "unassigned")) cluster <- "Unassigned"
       list(
         id = row$host_id,
         hostname = row$host,
-        cluster = if (identical(row$cluster, "_none_")) "" else row$cluster,
-        hardware_group = hardware_group,
+        cluster = cluster,
         interface_count = node$count %||% 0L,
-        primary_interface = if (length(iface_names) > 0L) iface_names[1] else "",
-        interfaces = paste(iface_names, collapse = ", "),
-        addresses = paste(addresses, collapse = ", "),
         findings = cops_tree_findings_badge(node$findings)
       )
     })
@@ -763,6 +754,8 @@ cops_network_flow_model <- function(model) {
     root = list(id = "flow/root", label = "COPS", subtitle = "Network Discovery"),
     domains = domains,
     nodes_by_subnet = nodes_by_subnet,
+    rows_by_subnet = rows_by_subnet,
+    host_hardware = host_hardware,
     host_to_subnets = host_to_subnets,
     host_cidr_to_id = host_cidr_to_id,
     subnet_tokens = subnet_tokens,
@@ -780,7 +773,20 @@ cops_network_flow_payload <- function(flow) {
 
 cops_network_flow_nodes <- function(flow, cidr) {
   if (is.null(flow) || is.null(cidr) || !nzchar(cidr)) return(list())
-  flow$nodes_by_subnet[[cidr]] %||% list()
+  nodes <- flow$nodes_by_subnet[[cidr]] %||% list()
+  rows <- flow$rows_by_subnet[[cidr]]
+  if (length(nodes) == 0L || is.null(rows) || nrow(rows) == 0L) return(nodes)
+  rows_by_host <- split(seq_len(nrow(rows)), rows$host)
+  lapply(nodes, function(node) {
+    node_rows <- rows[rows_by_host[[node$hostname]], , drop = FALSE]
+    iface_names <- sort(unique(node_rows$iface[nzchar(node_rows$iface)]))
+    addresses <- sort(unique(node_rows$ip_raw[nzchar(node_rows$ip_raw)]))
+    node$hardware_group <- flow$host_hardware[[node$hostname]] %||% "UNSPECIFIED"
+    node$primary_interface <- if (length(iface_names) > 0L) iface_names[1] else ""
+    node$interfaces <- paste(iface_names, collapse = ", ")
+    node$addresses <- paste(addresses, collapse = ", ")
+    node
+  })
 }
 
 cops_network_flow_focus <- function(flow, query = "", subnet = "", node = "", classification = "") {

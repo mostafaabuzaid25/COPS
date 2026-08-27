@@ -1510,6 +1510,16 @@ server <- function(input, output, session) {
   topo_selected <- reactiveVal(NULL)
   topo_telemetry <- reactiveVal(NULL)
   topo_proc <- reactiveVal(NULL)
+  network_flow_node_target <- reactiveVal(NULL)
+
+  observeEvent(input$cops_network_flow_node_target, {
+    target <- input$cops_network_flow_node_target
+    if (is.null(target) || !nzchar(cops_or_dash(target$hostname, ""))) return()
+    network_flow_node_target(target)
+    # Set this before node_data changes so the drawer's existing restoration
+    # observer opens directly on Topology instead of briefly showing Overview.
+    node_active_tab("Topology")
+  }, ignoreInit = TRUE, ignoreNULL = TRUE)
 
   output$node_drawer_live <- renderUI({
     node_name <- current_node()
@@ -1565,9 +1575,23 @@ server <- function(input, output, session) {
     topo_selected(comp)
   }, ignoreInit = TRUE, ignoreNULL = TRUE)
 
-  # Clear the topology callout when a different node is opened.
+  # A node selected from the network flow opens directly on the matching NIC
+  # component detail. Other node entry points retain the normal clean topology.
   observeEvent(node_data(), {
-    topo_selected(NULL)
+    target <- isolate(network_flow_node_target())
+    nd <- node_data()
+    if (is.null(target) || is.null(nd)) {
+      topo_selected(NULL)
+      return()
+    }
+    interface_name <- cops_or_dash(target$interface, "")
+    layout <- cops_build_layout(nd, topo_telemetry())
+    topo_selected(cops_topology_nic_component(layout, interface_name))
+    node_active_tab("Topology")
+    session$onFlushed(function() {
+      shiny::updateTabsetPanel(session, "node_tabs", selected = "Topology")
+    }, once = TRUE)
+    network_flow_node_target(NULL)
   }, ignoreNULL = TRUE)
 
   observeEvent(input$cops_topo_callout_close, {
