@@ -117,6 +117,10 @@ expect(grepl("Expand hardware groups and clusters", flow_js, fixed = TRUE),
        "clicking a subnet must expand its hardware and cluster branches")
 expect(grepl("network_subnet_click", flow_js, fixed = TRUE),
        "subnet details must remain available separately")
+expect(grepl("Cluster: ", flow_js, fixed = TRUE),
+       "every flow node must display its cluster label")
+expect(grepl("hardwareDetails.querySelectorAll", flow_js, fixed = TRUE),
+       "opening a hardware group must reveal its cluster node branches")
 
 cat(sprintf("network flow tests: OK (model %.3fs, flow median %.3fs, shell %.3fs, payload %d bytes)\n",
             model_time, stats::median(warm_times), shell_time,
