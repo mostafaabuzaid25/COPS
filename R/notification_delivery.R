@@ -95,12 +95,16 @@ cops_notify_process_outbox <- function(limit = 50, con = NULL) {
     transport <- mail$transport
     res <- FALSE
     err <- NULL
+    html <- cops_or_dash(row$body_html, "")
     if (!is.null(mail$sendmail_path) && nzchar(mail$sendmail_path)) {
-      res <- cops_send_email_sendmail(row$recipient, from, row$subject, row$body_text, mail$sendmail_path)
+      res <- cops_send_email_sendmail(row$recipient, from, row$subject,
+                                      row$body_text, mail$sendmail_path,
+                                      body_html = html)
       if (!res) err <- "sendmail returned non-zero"
       transport <- "local_sendmail"
     } else if (nzchar(Sys.getenv("COPS_SMTP_HOST", ""))) {
-      res <- cops_send_email_smtp(row$recipient, from, row$subject, row$body_text)
+      res <- cops_send_email_smtp(row$recipient, from, row$subject,
+                                  row$body_text, body_html = html)
       if (!res) err <- "SMTP send failed"
       transport <- "smtp"
     } else {

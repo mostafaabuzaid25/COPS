@@ -74,6 +74,7 @@ cops_rule_detail_ui <- function(rule, cond_status, email_status, events, outbox,
       cops_ds_kv("Enabled", if (enabled) "Yes" else "No"),
       cops_ds_kv("Condition", cond_status),
       cops_ds_kv("Email", email_status),
+      cops_ds_kv("Scope table interval", paste0(as.integer(rule$batch_window_seconds %||% 300) / 60, " minutes")),
       cops_ds_kv("Last triggered", last_ev),
       cops_ds_kv("Last email", last_email)
     ),
@@ -141,6 +142,21 @@ cops_rule_editor_modal <- function() {
           numericInput("rule_duration_custom", "Custom duration (seconds)", value = 300, min = 0, width = "180px")
         )
       ),
+      div(class = "cops-ds-form-row",
+        selectInput("rule_batch_window", "Send scope table every",
+                    choices = c("1 minute" = "60", "5 minutes" = "300",
+                                "10 minutes" = "600", "15 minutes" = "900",
+                                "30 minutes" = "1800", "1 hour" = "3600",
+                                "Custom" = "custom"),
+                    selected = "300", width = "200px"),
+        conditionalPanel(
+          condition = "input.rule_batch_window == 'custom'",
+          numericInput("rule_batch_window_custom", "Custom batch window (seconds)",
+                       value = 300, min = 60, width = "220px")
+        )
+      ),
+      div(class = "cops-muted",
+          "All triggered and recovered nodes in this interval are combined into one scope table. A one-node result is still sent as a table."),
 
       h5("Scope"),
       div(class = "cops-ds-form-row",
@@ -169,7 +185,9 @@ cops_rule_editor_modal <- function() {
       textAreaInput("rule_body", "Body", value = "", rows = 8, resize = "vertical", width = "100%"),
 
       h5("Recovery"),
-      checkboxInput("rule_recovery_enabled", "Send recovery notification", value = FALSE),
+      div(class = "cops-muted",
+          "Recoveries are always included in the next scope table with both timestamps."),
+      checkboxInput("rule_recovery_enabled", "Use a custom recovery threshold (hysteresis)", value = FALSE),
       conditionalPanel(
         condition = "input.rule_recovery_enabled == true",
         div(class = "cops-ds-form-row",
@@ -182,7 +200,7 @@ cops_rule_editor_modal <- function() {
       ),
 
       div(class = "cops-muted",
-          "This is a persistence window, not an email schedule. A 5-minute value sends once only after the condition remains true for 5 minutes."),
+          "Condition persistence and email batching are independent. Use Immediate above if every transition should enter the next five-minute table."),
 
       h5("Flood protection"),
       selectInput("rule_cooldown", "Minimum time before re-alerting after recovery",

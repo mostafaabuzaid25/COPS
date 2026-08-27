@@ -74,6 +74,11 @@ cops_rule_cleanup <- function(rule_id, con = NULL) {
     "DELETE FROM notification_rule_state WHERE rule_id = ?",
     params = list(rule_id))
 
+  DBI::dbExecute(con,
+    "UPDATE notification_rule_transitions SET status = 'CANCELLED'
+     WHERE rule_id = ? AND status = 'PENDING'",
+    params = list(rule_id))
+
   invisible(NULL)
 }
 
@@ -111,6 +116,7 @@ cops_rule_save <- function(rule, con = NULL, actor = "system") {
             "recovery_enabled", "recovery_operator", "recovery_threshold",
             "recovery_subject_template", "recovery_body_template",
             "cooldown_seconds", "repeat_interval", "schedule",
+            "batch_window_seconds",
             "logical_type", "conditions",
             "created_at", "created_by", "updated_at", "updated_by",
             "last_triggered", "trigger_count", "deleted_at")
@@ -121,6 +127,7 @@ cops_rule_save <- function(rule, con = NULL, actor = "system") {
   rule$duration <- as.integer(suppressWarnings(as.numeric(rule$duration %||% 0)))
   rule$cooldown_seconds <- as.integer(suppressWarnings(as.numeric(rule$cooldown_seconds %||% 0)))
   rule$repeat_interval <- as.integer(suppressWarnings(as.numeric(rule$repeat_interval %||% 0)))
+  rule$batch_window_seconds <- as.integer(suppressWarnings(as.numeric(rule$batch_window_seconds %||% 300)))
   rule$trigger_count <- as.integer(suppressWarnings(as.numeric(rule$trigger_count %||% 0)))
 
   DBI::dbExecute(con,
@@ -130,9 +137,9 @@ cops_rule_save <- function(rule, con = NULL, actor = "system") {
       severity, notification_type, recipient_group, subject_template, body_template,
       recovery_enabled, recovery_operator, recovery_threshold,
       recovery_subject_template, recovery_body_template,
-      cooldown_seconds, repeat_interval, schedule, logical_type, conditions,
+      cooldown_seconds, repeat_interval, schedule, batch_window_seconds, logical_type, conditions,
       created_at, created_by, updated_at, updated_by, last_triggered, trigger_count, deleted_at
-    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
     params = list(
       cops_na_text(rule$rule_id), cops_na_text(rule$name), cops_na_text(rule$description),
       rule$enabled, rule$is_builtin,
@@ -143,7 +150,7 @@ cops_rule_save <- function(rule, con = NULL, actor = "system") {
       cops_na_text(rule$recipient_group), cops_na_text(rule$subject_template), cops_na_text(rule$body_template),
       rule$recovery_enabled, cops_na_text(rule$recovery_operator), cops_na_text(rule$recovery_threshold),
       cops_na_text(rule$recovery_subject_template), cops_na_text(rule$recovery_body_template),
-      rule$cooldown_seconds, rule$repeat_interval, cops_na_text(rule$schedule),
+      rule$cooldown_seconds, rule$repeat_interval, cops_na_text(rule$schedule), rule$batch_window_seconds,
       cops_na_text(rule$logical_type), cops_na_text(rule$conditions),
       cops_na_text(rule$created_at), cops_na_text(rule$created_by),
       cops_na_text(rule$updated_at), cops_na_text(rule$updated_by),
@@ -676,6 +683,300 @@ cops_rules_evaluate_grouped <- function(rule, data, con = NULL) {
   invisible(NULL)
 }
 
+# -----------------------------------------------------------------------------
+# Five-minute scope batching
+# -----------------------------------------------------------------------------
+
+cops_rule_transition_id <- function(prefix) {
+  paste0(prefix, format(Sys.time(), "%Y%m%d%H%M%OS3"), "-",
+         paste0(sample(c(letters, 0:9), 8, TRUE), collapse = ""))
+}
+
+cops_rule_transition_add <- function(rule, hostname, node, transition, value,
+                                     unit, incident_id, test_mode = FALSE,
+                                     now = Sys.time(), con = NULL) {
+  close_con <- is.null(con)
+  con <- if (is.null(con)) cops_notify_db() else con
+  on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
+  transition_id <- cops_rule_transition_id("TRN")
+  DBI::dbExecute(con,
+    "INSERT INTO notification_rule_transitions (
+       transition_id, incident_id, rule_id, hostname, transition,
+       observed_at, observed_epoch, current_value, unit, cluster, rack,
+       test_mode, status
+     ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+    params = list(
+      transition_id, incident_id, rule$rule_id, hostname, transition,
+      format(now, "%Y-%m-%dT%H:%M:%S%z"), as.integer(as.numeric(now)),
+      cops_na_text(value), cops_na_text(unit),
+      cops_na_text(node$cluster), cops_na_text(node$rack),
+      as.integer(isTRUE(test_mode)), "PENDING"))
+  transition_id
+}
+
+#' Evaluate one rule and collect only node state transitions. Email is handled
+#' separately by cops_rules_flush_batches() at fixed wall-clock boundaries.
+cops_rules_collect_grouped <- function(rule, data, con = NULL) {
+  if (!isTRUE(as.integer(rule$enabled) == 1)) return(invisible(NULL))
+  close_con <- is.null(con)
+  con <- if (is.null(con)) cops_notify_db() else con
+  on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
+
+  nodes <- data$nodes %||% list()
+  meta <- data$meta %||% list()
+  test_mode <- isTRUE(meta$test_mode) || isTRUE(rule$test_mode)
+  reg <- meta$metric_registry %||% cops_metric_registry(data)
+  now <- Sys.time()
+  now_str <- format(now, "%Y-%m-%dT%H:%M:%S%z")
+
+  for (hostname in names(nodes)) {
+    node <- nodes[[hostname]]
+    if (!cops_rule_node_in_scope(node, rule, nodes)) next
+    metric <- cops_rule_extract_metric(node, rule$metric, nodes, meta, reg)
+    if (is.null(metric) || is.na(metric$value)) next
+
+    fingerprint <- cops_rule_fingerprint(rule, hostname)
+    state <- cops_rule_get_state(rule$rule_id, hostname, con)
+    if (!is.null(state) && !identical(as.character(state$fingerprint), fingerprint)) state <- NULL
+    active <- !is.null(state) && isTRUE(as.integer(state$active %||% 0) == 1L)
+    triggered <- cops_rule_eval_condition(metric$value, rule$operator,
+                                          rule$threshold, rule$threshold2)
+    if (is.na(triggered)) triggered <- FALSE
+
+    if (triggered) {
+      condition_since <- if (!is.null(state)) cops_notify_parse_time(state$triggered_at) else as.POSIXct(NA)
+      if (is.na(condition_since)) condition_since <- now
+      recovered_at <- if (!is.null(state)) cops_notify_parse_time(state$recovered_at) else as.POSIXct(NA)
+      cooldown_done <- is.na(recovered_at) ||
+        as.numeric(difftime(now, recovered_at, units = "secs")) >=
+          as.numeric(rule$cooldown_seconds %||% 0)
+      if (!active && cooldown_done &&
+          as.numeric(difftime(now, condition_since, units = "secs")) >=
+            as.numeric(rule$duration %||% 0)) {
+        incident_id <- cops_rule_transition_id("INC")
+        cops_rule_transition_add(rule, hostname, node, "TRIGGERED", metric$raw,
+                                 metric$unit, incident_id, test_mode, now, con)
+        active <- TRUE
+      } else {
+        incident_id <- if (active) cops_or_dash(state$active_incident_id, "") else ""
+      }
+      cops_rule_set_state(rule$rule_id, hostname, list(
+        triggered_at = format(condition_since, "%Y-%m-%dT%H:%M:%S%z"),
+        recovered_at = NULL, last_value = metric$raw, last_evaluated = now_str,
+        fingerprint = fingerprint, severity = rule$severity, active = active,
+        active_incident_id = incident_id), con)
+    } else if (active) {
+      # A custom recovery threshold provides hysteresis. Otherwise the node is
+      # recovered as soon as the trigger condition becomes false.
+      recovery_met <- if (isTRUE(as.integer(rule$recovery_enabled %||% 0) == 1L) &&
+                                 nzchar(cops_or_dash(rule$recovery_threshold, ""))) {
+        isTRUE(cops_rule_eval_condition(metric$value,
+          rule$recovery_operator %||% "<", rule$recovery_threshold))
+      } else TRUE
+      if (recovery_met) {
+        incident_id <- cops_or_dash(state$active_incident_id, "")
+        if (!nzchar(incident_id)) incident_id <- cops_rule_transition_id("INC")
+        cops_rule_transition_add(rule, hostname, node, "RECOVERED", metric$raw,
+                                 metric$unit, incident_id, test_mode, now, con)
+        cops_rule_set_state(rule$rule_id, hostname, list(
+          triggered_at = NULL, recovered_at = now_str, last_value = metric$raw,
+          last_evaluated = now_str, fingerprint = fingerprint,
+          severity = rule$severity, active = FALSE,
+          active_incident_id = NULL), con)
+      } else {
+        cops_rule_set_state(rule$rule_id, hostname, list(
+          triggered_at = state$triggered_at, recovered_at = NULL,
+          last_value = metric$raw, last_evaluated = now_str,
+          fingerprint = fingerprint, severity = rule$severity, active = TRUE,
+          active_incident_id = state$active_incident_id), con)
+      }
+    } else {
+      # False samples reset a not-yet-qualified persistence window.
+      cops_rule_set_state(rule$rule_id, hostname, list(
+        triggered_at = NULL,
+        recovered_at = if (!is.null(state)) state$recovered_at else NULL,
+        last_value = metric$raw,
+        last_evaluated = now_str, fingerprint = fingerprint,
+        severity = rule$severity, active = FALSE,
+        active_incident_id = NULL), con)
+    }
+  }
+  invisible(NULL)
+}
+
+cops_rule_batch_rows <- function(transitions) {
+  display_time <- function(x) {
+    parsed <- cops_notify_parse_time(x)
+    if (is.na(parsed)) return("-")
+    format(parsed, "%b %d, %Y %I:%M:%S %p %Z")
+  }
+  incidents <- unique(transitions$incident_id)
+  rows <- lapply(incidents, function(id) {
+    x <- transitions[transitions$incident_id == id, , drop = FALSE]
+    trigger <- x[x$transition == "TRIGGERED", , drop = FALSE]
+    recovery <- x[x$transition == "RECOVERED", , drop = FALSE]
+    latest <- x[which.max(x$observed_epoch), , drop = FALSE]
+    data.frame(
+      Hostname = latest$hostname[1],
+      Value = paste(trimws(paste(cops_or_dash(latest$current_value[1], "-"),
+                                 cops_or_dash(latest$unit[1], "")))),
+      Cluster = cops_or_dash(latest$cluster[1], "-"),
+      Rack = cops_or_dash(latest$rack[1], "-"),
+      `Triggered at` = if (nrow(trigger)) display_time(trigger$observed_at[1]) else "-",
+      `Recovered at` = if (nrow(recovery)) display_time(recovery$observed_at[nrow(recovery)]) else "-",
+      State = if (nrow(recovery)) "RECOVERED" else "TRIGGERED",
+      stringsAsFactors = FALSE, check.names = FALSE)
+  })
+  do.call(rbind, rows)
+}
+
+cops_rule_batch_table_html <- function(rows, rule, start_text, end_text) {
+  esc <- function(x) cops_escape_html(cops_or_dash(x, "-"))
+  time_html <- function(x) {
+    value <- cops_or_dash(x, "-")
+    if (identical(value, "-")) return("-")
+    date <- sub("^(.+ [0-9]{4}) ([0-9]{2}:.+)$", "\\1", value)
+    clock <- sub("^(.+ [0-9]{4}) ([0-9]{2}:.+)$", "\\2", value)
+    if (identical(date, value)) return(esc(value))
+    paste0(esc(date), "<br><span style=\"color:#64748b\">", esc(clock), "</span>")
+  }
+  state_color <- function(state) if (identical(state, "RECOVERED")) "#15803d" else "#b91c1c"
+  state_bg <- function(state) if (identical(state, "RECOVERED")) "#dcfce7" else "#fee2e2"
+  row_html <- vapply(seq_len(nrow(rows)), function(i) {
+    x <- rows[i, , drop = FALSE]
+    bg <- if (i %% 2L == 0L) "#f8fafc" else "#ffffff"
+    cells <- c(
+      paste0("<td data-label=\"Hostname\" style=\"padding:10px 7px;border-bottom:1px solid #e2e8f0;font-weight:700;color:#0f172a;white-space:nowrap\">", esc(x$Hostname), "</td>"),
+      paste0("<td data-label=\"Value\" style=\"padding:10px 7px;border-bottom:1px solid #e2e8f0;color:#0f172a;white-space:nowrap\">", esc(x$Value), "</td>"),
+      paste0("<td data-label=\"Cluster\" style=\"padding:10px 7px;border-bottom:1px solid #e2e8f0;color:#334155;white-space:nowrap\">", esc(x$Cluster), "</td>"),
+      paste0("<td data-label=\"Rack\" style=\"padding:10px 7px;border-bottom:1px solid #e2e8f0;color:#334155;white-space:nowrap\">", esc(x$Rack), "</td>"),
+      paste0("<td data-label=\"Triggered at\" style=\"padding:10px 7px;border-bottom:1px solid #e2e8f0;color:#334155;white-space:nowrap;font-size:11px;line-height:1.45\">", time_html(x$`Triggered at`), "</td>"),
+      paste0("<td data-label=\"Recovered at\" style=\"padding:10px 7px;border-bottom:1px solid #e2e8f0;color:#334155;white-space:nowrap;font-size:11px;line-height:1.45\">", time_html(x$`Recovered at`), "</td>"),
+      paste0("<td data-label=\"State\" style=\"padding:10px 7px;border-bottom:1px solid #e2e8f0;white-space:nowrap\"><span style=\"display:inline-block;padding:4px 7px;border-radius:999px;background:", state_bg(x$State), ";color:", state_color(x$State), ";font-size:10px;font-weight:700;letter-spacing:.03em\">", esc(x$State), "</span></td>")
+    )
+    paste0("<tr style=\"background:", bg, "\">", paste(cells, collapse = ""), "</tr>")
+  }, "")
+  scope <- paste0(cops_or_dash(rule$scope_type, "all"),
+    if (nzchar(cops_or_dash(rule$scope_value, ""))) paste0(" (", rule$scope_value, ")") else "")
+  paste0(
+    "<!doctype html><html><head><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">",
+    "<style>@media only screen and (max-width:720px){.cops-wrap{padding:8px!important}.cops-table thead{display:none!important}.cops-table,.cops-table tbody,.cops-table tr,.cops-table td{display:block!important;width:100%!important;box-sizing:border-box}.cops-table tr{margin:0 0 12px;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden}.cops-table td{display:flex!important;justify-content:space-between;gap:16px;white-space:normal!important;text-align:right}.cops-table td:before{content:attr(data-label);font-weight:700;color:#64748b;text-align:left}.cops-table td:last-child{border-bottom:0}}</style></head>",
+    "<body style=\"margin:0;background:#f1f5f9;font-family:Arial,Helvetica,sans-serif;color:#0f172a\">",
+    "<div class=\"cops-wrap\" style=\"padding:24px 12px\"><div style=\"max-width:1100px;margin:0 auto;background:#ffffff;border:1px solid #dbe3ee;border-radius:12px;overflow:hidden;box-shadow:0 2px 8px rgba(15,23,42,.08)\">",
+    "<div style=\"background:#0f172a;padding:20px 24px;border-left:5px solid #ef4444\"><div style=\"font-size:12px;font-weight:700;letter-spacing:.12em;color:#93c5fd\">COPS &middot; RULE SCOPE REPORT</div><div style=\"margin-top:7px;font-size:21px;font-weight:700;color:#ffffff\">", esc(rule$name), "</div></div>",
+    "<div style=\"padding:20px 24px\"><table role=\"presentation\" style=\"width:100%;border-collapse:collapse;margin-bottom:18px\"><tr>",
+    "<td style=\"padding:10px 12px;background:#f8fafc;border:1px solid #e2e8f0\"><div style=\"font-size:10px;color:#64748b;text-transform:uppercase;letter-spacing:.08em\">Scope</div><div style=\"margin-top:4px;font-weight:700\">", esc(scope), "</div></td>",
+    "<td style=\"padding:10px 12px;background:#f8fafc;border:1px solid #e2e8f0\"><div style=\"font-size:10px;color:#64748b;text-transform:uppercase;letter-spacing:.08em\">Window</div><div style=\"margin-top:4px;font-weight:700\">", esc(start_text), " &ndash; ", esc(end_text), "</div></td>",
+    "<td style=\"padding:10px 12px;background:#f8fafc;border:1px solid #e2e8f0\"><div style=\"font-size:10px;color:#64748b;text-transform:uppercase;letter-spacing:.08em\">Changes</div><div style=\"margin-top:4px;font-size:20px;font-weight:700\">", nrow(rows), "</div></td></tr></table>",
+    "<div style=\"overflow-x:auto\"><table class=\"cops-table\" role=\"table\" style=\"width:100%;border-collapse:separate;border-spacing:0;border:1px solid #cbd5e1;border-radius:8px;overflow:hidden;font-size:13px\"><thead><tr style=\"background:#e2e8f0\">",
+    paste0("<th style=\"padding:9px 7px;text-align:left;font-size:10px;text-transform:uppercase;color:#475569;white-space:nowrap\">", c("Hostname", "Value", "Cluster", "Rack", "Triggered at", "Recovered at", "State"), "</th>", collapse = ""),
+    "</tr></thead><tbody>", paste(row_html, collapse = ""), "</tbody></table></div>",
+    "<div style=\"margin-top:16px;font-size:11px;color:#64748b\">Only nodes that triggered or recovered during this batch are shown. Times use the COPS server timezone.</div>",
+    "</div></div></div></body></html>")
+}
+
+cops_rule_batch_table_text <- function(rows) {
+  widths <- pmax(nchar(names(rows)), vapply(rows, function(x) max(nchar(as.character(x))), integer(1)))
+  fmt <- paste(sprintf("%%-%ds", widths), collapse = " | ")
+  header <- do.call(sprintf, c(list(fmt), as.list(names(rows))))
+  separator <- paste(vapply(widths, function(w) paste(rep("-", w), collapse = ""), ""), collapse = "-+-")
+  values <- vapply(seq_len(nrow(rows)), function(i) {
+    do.call(sprintf, c(list(fmt), as.list(rows[i, , drop = FALSE])))
+  }, "")
+  paste(c(header, separator, values), collapse = "\n")
+}
+
+#' Send each completed per-rule wall-clock batch. A recovery in a later batch
+#' is joined back to its original incident so both timestamps remain visible.
+cops_rules_flush_batches <- function(con = NULL, rule_id = NULL,
+                                     test_mode = FALSE, force = FALSE,
+                                     now = Sys.time()) {
+  close_con <- is.null(con)
+  con <- if (is.null(con)) cops_notify_db() else con
+  on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
+  rules <- cops_rules_list(con)
+  if (!is.null(rule_id)) rules <- rules[rules$rule_id == rule_id, , drop = FALSE]
+  results <- list()
+
+  for (i in seq_len(nrow(rules))) {
+    rule <- as.list(rules[i, , drop = FALSE])
+    window <- max(60L, as.integer(rule$batch_window_seconds %||% 300L))
+    pending <- DBI::dbGetQuery(con,
+      "SELECT * FROM notification_rule_transitions
+       WHERE rule_id = ? AND test_mode = ? AND status = 'PENDING'
+       ORDER BY observed_epoch, hostname",
+      params = list(rule$rule_id, as.integer(isTRUE(test_mode))))
+    if (nrow(pending) == 0) next
+    pending$window_start <- floor(pending$observed_epoch / window) * window
+    due_starts <- unique(pending$window_start[
+      isTRUE(force) | (pending$window_start + window <= as.integer(as.numeric(now)))])
+    for (start in due_starts) {
+      selected <- pending[pending$window_start == start, , drop = FALSE]
+      if (nrow(selected) == 0) next
+      end <- start + window
+      all_transitions <- DBI::dbGetQuery(con,
+        "SELECT * FROM notification_rule_transitions
+         WHERE rule_id = ? AND test_mode = ? ORDER BY observed_epoch",
+        params = list(rule$rule_id, as.integer(isTRUE(test_mode))))
+      incident_transitions <- all_transitions[
+        all_transitions$incident_id %in% selected$incident_id &
+          all_transitions$observed_epoch < end, , drop = FALSE]
+      rows <- cops_rule_batch_rows(incident_transitions)
+      start_text <- format(as.POSIXct(start, origin = "1970-01-01"), "%b %d, %Y %I:%M %p %Z")
+      end_text <- format(as.POSIXct(end, origin = "1970-01-01"), "%b %d, %Y %I:%M %p %Z")
+      subject <- paste0("[COPS][", cops_or_dash(rule$severity, "ALERT"), "] ",
+                        rule$name, " - ", nrow(rows), " scope row",
+                        if (nrow(rows) == 1) "" else "s")
+      body <- paste0(
+        "Rule: ", rule$name, "\n",
+        "Scope: ", cops_or_dash(rule$scope_type, "all"),
+        if (nzchar(cops_or_dash(rule$scope_value, ""))) paste0(" (", rule$scope_value, ")") else "", "\n",
+        "Batch window: ", start_text, " through ", end_text, "\n\n",
+        cops_rule_batch_table_text(rows))
+      body_html <- cops_rule_batch_table_html(rows, rule, start_text, end_text)
+      event_id <- cops_rule_transition_id("EVB")
+      event_status <- if (all(rows$State == "RECOVERED")) "RECOVERED" else "OPEN"
+      DBI::dbExecute(con,
+        "INSERT INTO notification_rule_events (
+          event_id, rule_id, hostname, event_type, severity, status, summary,
+          details, current_value, previous_value, threshold, triggered_at,
+          resolved_at, last_seen, occurrence_count, test_mode, metadata
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        params = list(event_id, rule$rule_id, "", cops_na_text(rule$metric),
+          cops_na_text(rule$severity), event_status, subject, body,
+          paste(rows$State, collapse = ","), "", cops_na_text(rule$threshold),
+          format(now, "%Y-%m-%dT%H:%M:%S%z"),
+          if (event_status == "RECOVERED") format(now, "%Y-%m-%dT%H:%M:%S%z") else NA_character_,
+          format(now, "%Y-%m-%dT%H:%M:%S%z"), nrow(rows),
+          as.integer(isTRUE(test_mode)),
+          as.character(jsonlite::toJSON(list(window_start = start_text, window_end = end_text), auto_unbox = TRUE))))
+      recipients <- if (isTRUE(test_mode)) {
+        as.character(rule$test_recipient %||% cops_site()$admin_email)
+      } else cops_rule_recipients(rule)
+      message_ids <- character()
+      for (recipient in recipients) {
+        recipient <- cops_sanitize_recipient(recipient)
+        if (!nzchar(recipient)) next
+        message_ids <- c(message_ids, cops_notify_queue(
+          recipient, if (isTRUE(test_mode)) "rule_test" else "rule_alert",
+          subject, body, body_html = body_html, event_id = event_id,
+          test_mode = test_mode, con = con))
+      }
+      placeholders <- paste(rep("?", nrow(selected)), collapse = ",")
+      DBI::dbExecute(con,
+        paste0("UPDATE notification_rule_transitions SET status = 'BATCHED', batch_id = ? WHERE transition_id IN (", placeholders, ")"),
+        params = c(list(event_id), as.list(selected$transition_id)))
+      DBI::dbExecute(con,
+        "UPDATE notification_rules SET last_triggered = ?, trigger_count = trigger_count + ? WHERE rule_id = ?",
+        params = list(format(now, "%Y-%m-%dT%H:%M:%S%z"),
+                      sum(selected$transition == "TRIGGERED"), rule$rule_id))
+      results[[length(results) + 1L]] <- list(event_id = event_id,
+        message_ids = message_ids, rows = rows, window_start = start, window_end = end)
+    }
+  }
+  invisible(results)
+}
+
 #' Evaluate all enabled rules against a snapshot.
 cops_rules_evaluate <- function(data, con = NULL) {
   if (!cops_notify_enabled()) {
@@ -693,12 +994,17 @@ cops_rules_evaluate <- function(data, con = NULL) {
   errors <- character(0)
   for (i in seq_len(nrow(rules))) {
     rule <- as.list(rules[i, , drop = FALSE])
-    tryCatch(cops_rules_evaluate_grouped(rule, data, con), error = function(e) {
+    tryCatch(cops_rules_collect_grouped(rule, data, con), error = function(e) {
       detail <- paste0("Rule ", rule$rule_id, " failed to evaluate: ", conditionMessage(e))
       errors <<- c(errors, detail)
       warning(detail)
     })
   }
+  tryCatch(cops_rules_flush_batches(con = con), error = function(e) {
+    detail <- paste0("Rule batch delivery failed: ", conditionMessage(e))
+    errors <<- c(errors, detail)
+    warning(detail)
+  })
   invisible(errors)
 }
 
@@ -726,11 +1032,13 @@ cops_rule_set_state <- function(rule_id, hostname, state, con = NULL) {
   now <- format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")
   triggered_at <- cops_na_text(state$triggered_at)
   DBI::dbExecute(con,
-    "INSERT OR REPLACE INTO notification_rule_state (rule_id, hostname, triggered_at, recovered_at, last_value, last_evaluated, fingerprint, severity)
-     VALUES (?,?,?,?,?,?,?,?)",
+    "INSERT OR REPLACE INTO notification_rule_state (rule_id, hostname, triggered_at, recovered_at, last_value, last_evaluated, fingerprint, severity, active, active_incident_id)
+     VALUES (?,?,?,?,?,?,?,?,?,?)",
     params = list(rule_id, hostname, triggered_at, cops_na_text(state$recovered_at),
                   cops_na_text(state$last_value), cops_na_text(state$last_evaluated %||% now),
-                  cops_na_text(state$fingerprint), cops_na_text(state$severity)))
+                  cops_na_text(state$fingerprint), cops_na_text(state$severity),
+                  as.integer(isTRUE(as.integer(state$active %||% 0) == 1L)),
+                  cops_na_text(state$active_incident_id)))
 }
 
 cops_rule_resolve <- function(rule_id, hostname, now_str, con = NULL) {
@@ -933,6 +1241,9 @@ cops_rule_validate <- function(rule, con = NULL) {
 
   cd <- suppressWarnings(as.integer(cops_or_dash(rule$cooldown_seconds, 0)))
   if (is.na(cd) || cd < 0) errors <- c(errors, "Cooldown must be a non-negative integer")
+
+  batch <- suppressWarnings(as.integer(cops_or_dash(rule$batch_window_seconds, 300)))
+  if (is.na(batch) || batch < 60) errors <- c(errors, "Batch window must be at least 60 seconds")
 
   # Uniqueness check for new rules or renames.
   close_con <- is.null(con)
@@ -1202,8 +1513,12 @@ cops_rule_trigger <- function(rule_id, con = NULL) {
     meta = list(test_mode = FALSE, trigger_mode = TRUE, generated_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"))
   )
 
-  # Run the grouped rule evaluator so the alert is a table even for one node.
-  cops_rules_evaluate_grouped(rule, data, con)
+  # Administrative triggers bypass persistence and the wall-clock wait, but
+  # still exercise the same transition ledger and scope-table renderer.
+  rule$duration <- 0L
+  cops_rules_collect_grouped(rule, data, con)
+  cops_rules_flush_batches(con, rule_id = rule$rule_id, test_mode = FALSE,
+                           force = TRUE)
 
   # Process the outbox immediately so the admin sees the result.
   cops_notify_process_outbox(con = con)
@@ -1300,8 +1615,10 @@ cops_rule_test <- function(rule_id, con = NULL, test_recipient = cops_site()$adm
     meta = list(test_mode = TRUE, generated_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"))
   )
 
-  # Run the grouped rule evaluator so the test alert is also a table.
-  cops_rules_evaluate_grouped(rule, data, con)
+  rule$duration <- 0L
+  cops_rules_collect_grouped(rule, data, con)
+  cops_rules_flush_batches(con, rule_id = rule$rule_id, test_mode = TRUE,
+                           force = TRUE)
 
   # Process the outbox immediately so the admin sees the result.
   cops_notify_process_outbox(con = con)
@@ -1398,6 +1715,7 @@ cops_rule_default <- function(name = "New Rule", metric = "cpu_temp_max_c") {
       "Recovered: {{timestamp}}\n"),
     cooldown_seconds = 0,
     repeat_interval = 0,
+    batch_window_seconds = 300,
     schedule = "",
     logical_type = "basic",
     conditions = ""
@@ -1457,9 +1775,15 @@ cops_rule_status <- function(rule_id, con = NULL) {
      ORDER BY created_at DESC LIMIT 1",
     params = list(rule_id))
 
+  pending_batch <- DBI::dbGetQuery(con,
+    "SELECT count(*) AS n FROM notification_rule_transitions
+     WHERE rule_id = ? AND status = 'PENDING' AND test_mode = 0",
+    params = list(rule_id))$n[1]
+
   list(
     cond_status = cops_rule_condition_status(state, events),
-    email_status = cops_rule_email_status(out)
+    email_status = if (pending_batch > 0) paste0("Batching (", pending_batch, " change",
+      if (pending_batch == 1) "" else "s", ")") else cops_rule_email_status(out)
   )
 }
 

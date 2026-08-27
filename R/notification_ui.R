@@ -18,14 +18,15 @@ cops_notify_config_ui <- function() {
          coalesce(sum(CASE WHEN status IN ('PENDING','RETRY') THEN 1 ELSE 0 END),0) AS pending,
          coalesce(sum(CASE WHEN status = 'FAILED' THEN 1 ELSE 0 END),0) AS failed,
          coalesce(sum(CASE WHEN status = 'SUPPRESSED' THEN 1 ELSE 0 END),0) AS suppressed,
-         coalesce(sum(CASE WHEN status = 'SENT' THEN 1 ELSE 0 END),0) AS sent
+         coalesce(sum(CASE WHEN status = 'SENT' THEN 1 ELSE 0 END),0) AS sent,
+         (SELECT count(*) FROM notification_rule_transitions WHERE status = 'PENDING') AS scope_pending
        FROM outbox")
     recent <- DBI::dbGetQuery(con,
       "SELECT created_at, template, status, transport, error_summary
        FROM outbox ORDER BY created_at DESC LIMIT 8")
     list(counts = counts, recent = recent)
   }), error = function(e) list(
-    counts = data.frame(pending = 0, failed = 0, suppressed = 0, sent = 0),
+    counts = data.frame(pending = 0, failed = 0, suppressed = 0, sent = 0, scope_pending = 0),
     recent = data.frame()))
   counts <- delivery$counts[1, , drop = FALSE]
 
@@ -67,6 +68,7 @@ cops_notify_config_ui <- function() {
       cops_ds_kpi("Mail transport", if (mail$ready) "READY" else "NOT READY",
                   mail$transport, if (mail$ready) "gap" else "bad"),
       cops_ds_kpi("Queued", counts$pending, "Pending and retry", if (counts$pending > 0) "warn" else "gap"),
+      cops_ds_kpi("Scope changes", counts$scope_pending, "Waiting for batch boundary", if (counts$scope_pending > 0) "info" else "gap"),
       cops_ds_kpi("Failed", counts$failed, "Needs attention", if (counts$failed > 0) "bad" else "gap"),
       cops_ds_kpi("Suppressed", counts$suppressed, "Flood protection", "info"),
       cops_ds_kpi("Sent", counts$sent, "Recorded deliveries", "gap")
@@ -120,7 +122,7 @@ cops_notify_config_ui <- function() {
                        min = 1, max = 1000, step = 1, width = "240px")
         ),
         div(class = "cops-muted",
-            "Open rule events send once, not every evaluation. Failed delivery retries wait 5, 15, then 30 minutes. Test mail bypasses the flood cap."),
+            "Only batch windows containing triggered or recovered nodes send mail. Failed delivery retries wait 5, 15, then 30 minutes. Test mail bypasses the flood cap."),
         h5("Rules"),
         div(class = "cops-ds-form-col", rule_items),
         h5("Recipient groups"),

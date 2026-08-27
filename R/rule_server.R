@@ -409,6 +409,14 @@ update_rule_editor_inputs <- function(session, rule, data = NULL) {
     updateNumericInput(session, "rule_duration_custom", value = dur)
   }
 
+  batch <- as.integer(rule$batch_window_seconds %||% 300)
+  if (batch %in% c(60, 300, 600, 900, 1800, 3600)) {
+    updateSelectInput(session, "rule_batch_window", selected = as.character(batch))
+  } else {
+    updateSelectInput(session, "rule_batch_window", selected = "custom")
+    updateNumericInput(session, "rule_batch_window_custom", value = max(60, batch))
+  }
+
   updateSelectInput(session, "rule_scope_type", selected = cops_or_dash(rule$scope_type, "all"))
   updateTextInput(session, "rule_scope_value", value = cops_or_dash(rule$scope_value, ""))
   updateSelectInput(session, "rule_severity", selected = cops_or_dash(rule$severity, "CRITICAL"))
@@ -444,6 +452,11 @@ collect_rule_from_input <- function(input) {
   } else {
     input$rule_cooldown
   }
+  batch_window <- if (identical(input$rule_batch_window, "custom")) {
+    as.character(input$rule_batch_window_custom)
+  } else {
+    input$rule_batch_window
+  }
 
   list(
     rule_id = cops_or_dash(input$rule_id_edit, ""),
@@ -455,6 +468,7 @@ collect_rule_from_input <- function(input) {
     threshold = input$rule_threshold,
     threshold2 = input$rule_threshold2,
     duration = duration,
+    batch_window_seconds = batch_window,
     scope_type = input$rule_scope_type,
     scope_value = input$rule_scope_value,
     severity = input$rule_severity,

@@ -26,11 +26,23 @@ in the outbox until a transport appears.
 - Daily/weekly report schedules
 - Per-recipient hourly and pending-message safety caps
 
-In a rule, **Condition must stay true for** is a persistence window. For
-example, five minutes means the condition is checked each minute and must
-remain true for five continuous minutes before one alert is sent. It does not
-mean "send every five minutes." Open incidents do not repeat. The re-alert
-cooldown applies only after recovery and a later new incident.
+Rules have two independent time controls:
+
+- **Condition must stay true for** is an optional persistence filter.
+- **Send scope table every** is the batching interval (five minutes by
+  default).
+
+Every worker evaluation records node transitions. At each completed batch
+boundary, COPS sends one table per rule containing all nodes in that rule's
+scope that triggered or recovered during the interval. The table is used even
+when only one node changed. **Triggered at** and **Recovered at** are separate
+columns; a recovery in a later batch retains the incident's original trigger
+time. Empty windows do not send mail. The re-alert cooldown applies only after
+recovery and a later new incident.
+
+Scope reports use multipart email: a responsive HTML table for modern clients
+and a plain-text fallback. In narrow reading panes, rows become labeled cards
+so timestamps and state remain readable without columns running together.
 
 ## Test email
 
