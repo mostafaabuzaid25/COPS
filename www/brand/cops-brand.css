@@ -133,9 +133,10 @@ h1, h2, h3, h4, h5, h6,
    4. Rack slots — hardware type is a left border, not a full fill
    -------------------------------------------------------------------------- */
 .cops-slot {
-  background: var(--cops-surface) !important;
-  border: 1px solid var(--cops-border) !important;
-  border-left-width: 4px !important;
+  background: var(--cops-rack-slot-bg);
+  border: 1px solid var(--cops-rack-slot-border);
+  border-left-width: 4px;
+  color: var(--cops-rack-text);
 }
 
 .cops-slot-server:hover {
@@ -149,9 +150,9 @@ h1, h2, h3, h4, h5, h6,
 
 /* Infrastructure keeps a muted fill so it does not fight server slots. */
 .cops-slot-infra {
-  background: var(--cops-elevated) !important;
-  color: var(--cops-muted);
-  border-left: 4px solid #6F7D90 !important;
+  background: var(--cops-rack-infra-bg);
+  color: var(--cops-rack-text-dim);
+  border-left: 4px solid var(--cops-rack-text-mute);
 }
 
 .cops-slot-empty {
