@@ -23,9 +23,6 @@ cops_net_num <- function(x, default = NA_real_) {
   if (length(v) == 0 || is.na(v)) default else v
 }
 
-# Null-coalescing operator.  Redefining it is harmless; other modules use it too.
-`%||%` <- function(a, b) if (is.null(a) || length(a) == 0) b else a
-
 # ---------------------------------------------------------------------------
 # CIDR / subnet math
 # ---------------------------------------------------------------------------
