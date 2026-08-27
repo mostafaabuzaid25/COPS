@@ -495,6 +495,22 @@
   white-space: nowrap;
 }
 
+.cops-net-flow-node-cluster {
+  width: fit-content;
+  max-width: 100%;
+  margin-top: 2px;
+  overflow: hidden;
+  padding: 1px 5px;
+  color: #79c0ff;
+  background: rgba(88, 166, 255, 0.12);
+  border: 1px solid rgba(88, 166, 255, 0.3);
+  border-radius: 8px;
+  font-size: 0.58rem;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .cops-net-flow-node-meta {
   overflow: hidden;
   color: #8b949e;

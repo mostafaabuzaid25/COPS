@@ -540,7 +540,18 @@
       hardwareSummary.appendChild(element('span', 'cops-net-flow-branch-name', hardware));
       hardwareSummary.appendChild(element('span', 'cops-net-flow-branch-count', hardwareCount + (hardwareCount === 1 ? ' node' : ' nodes')));
       hardwareDetails.appendChild(hardwareSummary);
-      hardwareDetails.addEventListener('toggle', function() { state.expandedHardware[hardwareKey] = hardwareDetails.open; scheduleConnectors(); });
+      hardwareDetails.addEventListener('toggle', function() {
+        state.expandedHardware[hardwareKey] = hardwareDetails.open;
+        // A hardware group is an operational shortcut: opening it reveals
+        // every cluster and its node rows without requiring a second click.
+        if (hardwareDetails.open) {
+          Array.prototype.forEach.call(hardwareDetails.querySelectorAll('.cops-net-flow-cluster-group'), function(clusterDetails) {
+            clusterDetails.open = true;
+            state.expandedClusters[hardwareKey + '\n' + clusterDetails.dataset.cluster] = true;
+          });
+        }
+        scheduleConnectors();
+      });
 
       Object.keys(grouped[hardware]).sort().forEach(function(cluster) {
         var clusterKey = hardwareKey + '\n' + cluster;
@@ -563,6 +574,7 @@
           row.setAttribute('aria-label', 'Open ' + node.hostname + ' topology interface details');
           var main = element('span', 'cops-net-flow-node-main');
           main.appendChild(element('span', 'cops-net-flow-node-name', node.hostname));
+          main.appendChild(element('span', 'cops-net-flow-node-cluster', 'Cluster: ' + cluster));
           main.appendChild(element('span', 'cops-net-flow-node-meta', [node.interfaces, node.addresses].filter(Boolean).join(' · ')));
           row.appendChild(main);
           row.appendChild(element('span', 'cops-net-flow-node-count', node.interface_count + (node.interface_count === 1 ? ' iface' : ' ifaces')));
