@@ -568,46 +568,52 @@ The Network Topology tab is implemented by `R/network.R`, `R/network_tree.R`, `R
 ### Data flow
 
 ```text
-cops_cache_read() -> view_data() -> cops_network_build() -> network_model (cached)
-                                          ↓
-            tree_index + indexes + findings + subnets_df + interfaces_df + routes_df + bmc_df
-                                          ↓
-      Client tree, tables, downloads, report
+cops_cache_read() -> view_data()
+                         ├── model structural key -> cops_network_build() -> NETWORK_MODEL_CACHE
+                         └── flow structural key  -> cops_network_flow_model() -> NETWORK_FLOW_CACHE
+                                                        ↓
+                                      Mounted NOC flow + unchanged table tabs
 ```
 
-`cops_network_build()` is cached via `cachem::cache_mem` keyed on `snapshot_hash()` and `layout_trigger()`.
+Both structural keys exclude CPU/GPU/memory/job/temperature/fan data. The flow
+key also excludes rack-only fields, so normal polling and layout edits cannot
+replace the flow DOM unnecessarily.
 
 ### Key data structures
 
 - `interfaces` — flat list of normalized interface records (one per NIC per node).
-- `subnets` — list keyed by CIDR, each containing `interfaces`, `classification`, `gateway`, `node_count`, `interface_count`, `usable_hosts`, etc.
-- `indexes` — `host_to_ifaces`, `iface_to_subnets`, `hostiface_to_subnets`, `ip_to_ifaces`, `ip_to_subnets`, `cidr_cache`, plus first-subnet mappings.
-- `findings_by_subnet` / `findings_by_host` / `findings_by_iface` — precomputed counts and sample findings for UI badges.
-- `tree_index` — flat list of all tree nodes with `root`, `children`, `nodes`, and search tokens.
-
-### Tree IDs
-
-Stable IDs are URL-encoded slash-separated paths:
-
-- `zone/<network-class>`
-- `zone/<network-class>/cluster/<cluster>`
-- `.../subnet/<cidr>`
-- `.../host/<hostname>`
-- `.../iface/<interface>`
-- `.../ip/<ip-or-cidr>`
+- `subnets` — CIDR-keyed subnet records with classification, gateway, counts,
+  capacity, and interface membership.
+- `indexes` — `host_to_ifaces`, `iface_to_subnets`, `hostiface_to_subnets`,
+  `ip_to_ifaces`, `ip_to_subnets`, `cidr_cache`, plus first-subnet mappings.
+- `findings_by_subnet` / `findings_by_host` / `findings_by_iface` — precomputed
+  counts and finding samples.
+- `tree_index` — retained stable IDs, child/search indexes, `flow_rows`, and
+  search-aligned CIDR/host vectors.
+- `network_flow_model` — compact domains/subnets plus lazy `nodes_by_subnet`;
+  the initial browser payload excludes node children.
 
 ### Client interaction
 
-- `cops:tree-children` — server sends immediate children for one node.
-- `cops:tree-search` — server sends matching IDs; client expands ancestors and highlights matches.
-- `cops_network_tree_select` — selected node ID; server renders `network_tree_detail`.
-- `cops_network_tree_expand_all` — server sends a bounded (5000 node) full tree.
-- Selecting a node updates a breadcrumb path (zone → cluster → subnet → host → interface → IP).
-- Zoom with `Ctrl` (or `Cmd`) + mouse wheel; pan with the panel scrollbars. `Reset view` restores zoom and reloads the root.
+- `cops:flow-model` sends the root and domain/subnet summaries only when the
+  structural fingerprint changes.
+- `cops_network_flow_expand` requests one subnet's node children;
+  `cops:flow-nodes` appends them in place.
+- `cops:flow-focus` emphasizes search/filter results without rebuilding the
+  flow model.
+- Subnet body selection opens the existing detail modal; the `+` control
+  expands its nodes inline.
+- Zoom buttons, `Ctrl`/`Cmd` wheel, Fit, pointer drag, and scrollbars control the
+  mounted canvas.
+- `main_nav` and `network_tabs` are persisted separately in browser storage and
+  restored after authentication/UI reconstruction.
 
 ### Performance notes
 
 - CIDR parse/containment uses `COPS_CIDR_CACHE` with bounded pruning.
-- Interface normalization and findings are vectorized.
-- `tree_index` is built once per model.
-- Root and per-level payloads are < 2 KB; full model build on a 512-node snapshot dropped from ~7 s to ~3.5 s after the refactor.
+- Interface normalization and findings remain vectorized and indexed.
+- On the 512-node snapshot: network build ~4.55 s, warm flow projection ~53 ms,
+  initial shell/payload preparation ~23 ms, representative Chromium DOM render
+  ~26 ms, search ~1 ms, payload ~4.5 KB.
+- The historical nested findings/infographic path measured ~17.47 s on the same
+  snapshot and is not used by the active Topology tab.

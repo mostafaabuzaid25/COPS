@@ -106,7 +106,7 @@ authentication, and development procedures.
 | Feature | Description |
 |---|---|
 | **Rack View** | 42U physical rack layout with clickable nodes, cluster color badges, power/Slurm state indicators |
-| **Network Topology** | Real OS-discovered network topology with progressive zone→cluster→subnet→host→interface→IP tree, subnet dashboards, interface health, search, and data-driven exports |
+| **Network Topology** | Real OS-discovered NOC flow from COPS to network domains, expandable subnet/node paths, subnet dashboards, interface health, search, and data-driven exports |
 | **Node Viewer** | Tabbed drawer: Overview, Slurm, Jobs, Sensors, SEL, BIOS/Hardware, Maintenance, GPU |
 | **GPU Monitoring** | Per-GPU card diagrams, progress bars, dynamic badges, aggregate metrics |
 | **IPMI Collection** | Power state, SDR sensors, SEL events, FRU inventory, MC info via `ipmitool` |
@@ -513,7 +513,7 @@ flowchart TD
     B --> C[Normalize & Parse]
     C --> D[Subnet / Interface / Route Model]
     D --> E[Topology Engine]
-    E --> F[Progressive Tree, Tables, Report]
+    E --> F[NOC Flow, Tables, Report]
 ```
 
 ### Collection Priority
@@ -527,7 +527,7 @@ Network data is assembled using the same source order as the rest of COPS:
 ### What is Shown
 
 - **Overview cards** — total/reachable nodes, interfaces, IP addresses, subnets, VLANs, gateways, bonds, error counts.
-- **Progressive network tree** — client-side, lazily loaded tree from zone → cluster → subnet → host → interface → IP. Expansion state, search, and selection survive snapshot refresh and tab switches.
+- **NOC network flow** — mounted client-side flow from COPS → network domain → subnet, with lazy subnet-to-node expansion. Zoom, pan, expansion, search emphasis, and both navigation levels survive telemetry refresh and tab switches.
 - **Subnet dashboard** — CIDR, address count, discovered hosts, gateways, VLANs, utilization, mixed-MTU warnings.
 - **Interface / link dashboard** — classification, state, speed/duplex, MTU, IPs, VLAN, bond/team, bridge, driver, errors.
 - **Tables and exports** — subnets, interfaces, IPs, routes, gateways, VLANs, BMC, neighbors, LLDP, health findings, and a full text network report.

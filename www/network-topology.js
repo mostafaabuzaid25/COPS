@@ -456,7 +456,428 @@
   // Search as the user types (debounced).
   var searchTimer = null;
   $(document).on('keyup', '#network_search', function() {
+    if (!document.getElementById(TREE_ID)) return;
     if (searchTimer) clearTimeout(searchTimer);
     searchTimer = setTimeout(copsTreeDoSearch, 250);
+  });
+})();
+
+(function() {
+  "use strict";
+
+  var state = {
+    model: null,
+    fingerprint: null,
+    scale: 1,
+    expanded: {},
+    nodes: {},
+    focus: {active: false, domains: [], subnets: [], nodes: {}},
+    renderTimer: null,
+    resizeObserver: null,
+    drag: null
+  };
+
+  function escapeSelector(value) {
+    if (window.CSS && typeof window.CSS.escape === 'function') return window.CSS.escape(value);
+    return String(value).replace(/[^a-zA-Z0-9_-]/g, function(character) {
+      return '\\' + character.charCodeAt(0).toString(16) + ' ';
+    });
+  }
+
+  function element(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) node.className = className;
+    if (typeof text !== 'undefined' && text !== null) node.textContent = text;
+    return node;
+  }
+
+  function findingsBadges(findings) {
+    var wrap = element('span', 'cops-net-findings');
+    findings = findings || {};
+    if (findings.critical > 0) wrap.appendChild(element('span', 'cops-net-finding-bad', findings.critical));
+    if (findings.warning > 0) wrap.appendChild(element('span', 'cops-net-finding-warn', findings.warning));
+    if (findings.info > 0) wrap.appendChild(element('span', 'cops-net-finding-info', findings.info));
+    return wrap;
+  }
+
+  function metric(value, label) {
+    var box = element('div', 'cops-net-metric');
+    box.appendChild(element('div', 'cops-net-metric-value', value));
+    box.appendChild(element('div', 'cops-net-metric-label', label));
+    return box;
+  }
+
+  function renderNodes(cidr) {
+    var holder = document.querySelector('.cops-net-flow-node-list[data-cidr="' + escapeSelector(cidr) + '"]');
+    if (!holder) return;
+    holder.textContent = '';
+    var nodes = state.nodes[cidr] || [];
+    if (!nodes.length) {
+      holder.appendChild(element('div', 'cops-net-subnet-empty', 'No discovered nodes'));
+      return;
+    }
+    var fragment = document.createDocumentFragment();
+    nodes.forEach(function(node) {
+      var row = element('div', 'cops-net-flow-node');
+      row.dataset.nodeId = node.id;
+      var main = element('div', 'cops-net-flow-node-main');
+      main.appendChild(element('span', 'cops-net-flow-node-name', node.hostname));
+      main.appendChild(element('span', 'cops-net-flow-node-meta', [node.cluster, node.interfaces, node.addresses].filter(Boolean).join(' · ')));
+      row.appendChild(main);
+      row.appendChild(element('span', 'cops-net-flow-node-count', node.interface_count + (node.interface_count === 1 ? ' iface' : ' ifaces')));
+      row.appendChild(findingsBadges(node.findings));
+      fragment.appendChild(row);
+    });
+    holder.appendChild(fragment);
+    applyFocus();
+    scheduleConnectors();
+  }
+
+  function requestNodes(cidr) {
+    if (state.nodes.hasOwnProperty(cidr)) {
+      renderNodes(cidr);
+      return;
+    }
+    var holder = document.querySelector('.cops-net-flow-node-list[data-cidr="' + escapeSelector(cidr) + '"]');
+    if (holder) holder.textContent = 'Loading nodes…';
+    if (typeof Shiny !== 'undefined') {
+      Shiny.setInputValue('cops_network_flow_expand', cidr, {priority: 'event'});
+    }
+  }
+
+  function toggleSubnet(cidr, forceOpen) {
+    var subnet = document.querySelector('.cops-net-flow-subnet[data-cidr="' + escapeSelector(cidr) + '"]');
+    if (!subnet) return;
+    var wasOpen = subnet.classList.contains('cops-net-flow-expanded');
+    var open = typeof forceOpen === 'boolean' ? forceOpen : !wasOpen;
+    subnet.classList.toggle('cops-net-flow-expanded', open);
+    state.expanded[cidr] = open;
+    var toggle = subnet.querySelector('.cops-net-flow-toggle');
+    if (toggle) {
+      toggle.textContent = open ? '−' : '+';
+      toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+    }
+    if (open && (!wasOpen || !state.nodes.hasOwnProperty(cidr))) requestNodes(cidr);
+    scheduleConnectors();
+  }
+
+  function subnetElement(subnet) {
+    var wrap = element('div', 'cops-net-flow-subnet');
+    wrap.dataset.cidr = subnet.cidr;
+
+    var row = element('div', 'cops-net-subnet cops-net-flow-subnet-row');
+    var toggle = element('button', 'cops-net-flow-toggle', '+');
+    toggle.type = 'button';
+    toggle.disabled = subnet.hasChildren !== true;
+    toggle.setAttribute('aria-label', 'Expand nodes for ' + subnet.label);
+    toggle.setAttribute('aria-expanded', 'false');
+    toggle.addEventListener('click', function(event) {
+      event.stopPropagation();
+      toggleSubnet(subnet.cidr);
+    });
+    row.appendChild(toggle);
+
+    var detail = element('button', 'cops-net-subnet-main cops-net-flow-detail');
+    detail.type = 'button';
+    detail.title = subnet.cidr + (subnet.density ? ' — ' + subnet.density + ' discovered' : '');
+    detail.appendChild(element('span', 'cops-net-cidr', subnet.label));
+    if (subnet.density) detail.appendChild(element('span', 'cops-net-density', subnet.density));
+    detail.addEventListener('click', function() {
+      if (typeof Shiny !== 'undefined') {
+        Shiny.setInputValue('network_subnet_click', subnet.cidr, {priority: 'event'});
+      }
+    });
+    row.appendChild(detail);
+    row.appendChild(element('span', 'cops-net-subnet-count', subnet.node_count));
+    row.appendChild(findingsBadges(subnet.findings));
+    wrap.appendChild(row);
+
+    var nodes = element('div', 'cops-net-flow-node-list');
+    nodes.dataset.cidr = subnet.cidr;
+    wrap.appendChild(nodes);
+    return wrap;
+  }
+
+  function domainElement(domain) {
+    var card = element('section', 'cops-net-card cops-net-flow-domain');
+    card.dataset.domain = domain.group;
+    card.style.setProperty('--cops-net-domain-color', domain.color);
+
+    var header = element('div', 'cops-net-header');
+    header.appendChild(element('span', 'cops-net-title', domain.label));
+    var status = element('span', 'cops-net-status cops-net-status-' + domain.status.kind);
+    status.appendChild(element('span', 'cops-net-status-dot'));
+    status.appendChild(document.createTextNode(domain.status.text));
+    status.appendChild(findingsBadges(domain.findings));
+    header.appendChild(status);
+    card.appendChild(header);
+
+    var metrics = element('div', 'cops-net-metrics');
+    metrics.appendChild(metric(domain.node_count, domain.node_count === 1 ? 'Node' : 'Nodes'));
+    metrics.appendChild(metric(domain.subnet_count, domain.subnet_count === 1 ? 'Subnet' : 'Subnets'));
+    var totalFindings = (domain.findings.critical || 0) + (domain.findings.warning || 0) + (domain.findings.info || 0);
+    metrics.appendChild(metric(totalFindings, 'Findings'));
+    card.appendChild(metrics);
+
+    var subnets = element('div', 'cops-net-subnets');
+    (domain.subnets || []).forEach(function(subnet) { subnets.appendChild(subnetElement(subnet)); });
+    card.appendChild(subnets);
+    return card;
+  }
+
+  function renderFlow(model) {
+    state.model = model;
+    var root = document.getElementById('cops-net-flow-root');
+    var domains = document.getElementById('cops-net-flow-domains');
+    if (!root || !domains || !model) return;
+    if (state.fingerprint === model.fingerprint && domains.children.length > 0) {
+      applyFocus();
+      scheduleConnectors();
+      return;
+    }
+
+    var started = performance.now();
+    var viewport = document.getElementById('cops-net-flow-viewport');
+    var scrollLeft = viewport ? viewport.scrollLeft : 0;
+    var scrollTop = viewport ? viewport.scrollTop : 0;
+    state.fingerprint = model.fingerprint;
+    state.nodes = {};
+    root.textContent = '';
+    root.appendChild(element('div', 'cops-net-root-title', model.root.label));
+    root.appendChild(element('div', 'cops-net-root-subtitle', model.root.subtitle));
+    domains.textContent = '';
+    (model.domains || []).forEach(function(domain) { domains.appendChild(domainElement(domain)); });
+
+    Object.keys(state.expanded).forEach(function(cidr) {
+      if (state.expanded[cidr]) toggleSubnet(cidr, true);
+    });
+    applyScale();
+    applyFocus();
+    requestAnimationFrame(function() {
+      drawConnectors();
+      if (viewport) {
+        viewport.scrollLeft = scrollLeft;
+        viewport.scrollTop = scrollTop;
+      }
+      var elapsed = performance.now() - started;
+      var status = document.getElementById('cops-net-flow-status');
+      if (status) status.textContent = model.domains.length + ' network domains rendered in ' + elapsed.toFixed(1) + ' ms';
+      if (typeof Shiny !== 'undefined') {
+        Shiny.setInputValue('cops_network_flow_render_ms', elapsed, {priority: 'event'});
+      }
+    });
+  }
+
+  function drawConnectors() {
+    var stage = document.getElementById('cops-net-flow-stage');
+    var svg = document.getElementById('cops-net-flow-connectors');
+    var root = document.getElementById('cops-net-flow-root');
+    if (!stage || !svg || !root) return;
+    var stageRect = stage.getBoundingClientRect();
+    var rootRect = root.getBoundingClientRect();
+    if (stageRect.width === 0 || rootRect.width === 0 || rootRect.height === 0) return;
+    var width = stage.scrollWidth;
+    var height = stage.scrollHeight;
+    svg.setAttribute('viewBox', '0 0 ' + width + ' ' + height);
+    svg.setAttribute('width', width);
+    svg.setAttribute('height', height);
+    svg.textContent = '';
+    var rootX = (rootRect.left - stageRect.left) / state.scale + rootRect.width / state.scale / 2;
+    var rootY = (rootRect.bottom - stageRect.top) / state.scale;
+    var cards = stage.querySelectorAll('.cops-net-flow-domain');
+    Array.prototype.forEach.call(cards, function(card) {
+      var rect = card.getBoundingClientRect();
+      var x = (rect.left - stageRect.left) / state.scale + rect.width / state.scale / 2;
+      var y = (rect.top - stageRect.top) / state.scale;
+      var middle = rootY + Math.max(28, (y - rootY) * 0.48);
+      var path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.setAttribute('d', 'M ' + rootX + ' ' + rootY + ' V ' + middle + ' H ' + x + ' V ' + y);
+      var color = getComputedStyle(card).getPropertyValue('--cops-net-domain-color').trim() || '#8b949e';
+      path.setAttribute('stroke', color);
+      svg.appendChild(path);
+    });
+  }
+
+  function scheduleConnectors() {
+    if (state.renderTimer) cancelAnimationFrame(state.renderTimer);
+    state.renderTimer = requestAnimationFrame(drawConnectors);
+  }
+
+  function applyFocus() {
+    var frame = document.getElementById('cops-net-flow-frame');
+    if (!frame) return;
+    var focus = state.focus || {active: false, domains: [], subnets: [], nodes: {}};
+    frame.classList.toggle('cops-net-flow-filtering', focus.active === true);
+    var domains = focus.domains || [];
+    Array.prototype.forEach.call(frame.querySelectorAll('.cops-net-flow-domain'), function(card) {
+      card.classList.toggle('cops-net-flow-match', !focus.active || domains.indexOf(card.dataset.domain) >= 0);
+    });
+    var subnets = focus.subnets || [];
+    Array.prototype.forEach.call(frame.querySelectorAll('.cops-net-flow-subnet'), function(row) {
+      row.classList.toggle('cops-net-flow-match', !focus.active || subnets.indexOf(row.dataset.cidr) >= 0);
+    });
+    var nodeMap = focus.nodes || {};
+    Object.keys(nodeMap).forEach(function(cidr) {
+      toggleSubnet(cidr, true);
+    });
+    var nodeIds = [];
+    Object.keys(nodeMap).forEach(function(cidr) { nodeIds = nodeIds.concat(nodeMap[cidr] || []); });
+    Array.prototype.forEach.call(frame.querySelectorAll('.cops-net-flow-node'), function(row) {
+      row.classList.toggle('cops-net-flow-node-match', nodeIds.indexOf(row.dataset.nodeId) >= 0);
+    });
+  }
+
+  function applyScale() {
+    var stage = document.getElementById('cops-net-flow-stage');
+    if (!stage) return;
+    stage.style.transform = 'scale(' + state.scale + ')';
+    stage.style.marginBottom = ((state.scale - 1) * stage.scrollHeight) + 'px';
+    stage.style.marginRight = ((state.scale - 1) * stage.scrollWidth) + 'px';
+    scheduleConnectors();
+  }
+
+  function zoom(factor) {
+    state.scale = Math.max(0.45, Math.min(2.5, state.scale * factor));
+    applyScale();
+  }
+
+  function fit() {
+    var viewport = document.getElementById('cops-net-flow-viewport');
+    var stage = document.getElementById('cops-net-flow-stage');
+    if (!viewport || !stage) return;
+    state.scale = Math.max(0.45, Math.min(1, (viewport.clientWidth - 24) / Math.max(stage.scrollWidth, 1)));
+    viewport.scrollLeft = 0;
+    viewport.scrollTop = 0;
+    applyScale();
+  }
+
+  function bindViewport() {
+    var viewport = document.getElementById('cops-net-flow-viewport');
+    if (!viewport || viewport.dataset.flowBound === 'true') return;
+    viewport.dataset.flowBound = 'true';
+    if (typeof ResizeObserver === 'function') {
+      if (state.resizeObserver) state.resizeObserver.disconnect();
+      state.resizeObserver = new ResizeObserver(scheduleConnectors);
+      state.resizeObserver.observe(viewport);
+      var stage = document.getElementById('cops-net-flow-stage');
+      if (stage) state.resizeObserver.observe(stage);
+    }
+    viewport.addEventListener('wheel', function(event) {
+      if (!event.ctrlKey && !event.metaKey) return;
+      event.preventDefault();
+      zoom(event.deltaY > 0 ? 0.9 : 1.1);
+    }, {passive: false});
+    viewport.addEventListener('pointerdown', function(event) {
+      if (event.button !== 0 || event.target.closest('button')) return;
+      state.drag = {x: event.clientX, y: event.clientY, left: viewport.scrollLeft, top: viewport.scrollTop};
+      viewport.setPointerCapture(event.pointerId);
+      viewport.classList.add('cops-net-flow-panning');
+    });
+    viewport.addEventListener('pointermove', function(event) {
+      if (!state.drag) return;
+      viewport.scrollLeft = state.drag.left - (event.clientX - state.drag.x);
+      viewport.scrollTop = state.drag.top - (event.clientY - state.drag.y);
+    });
+    viewport.addEventListener('pointerup', function() {
+      state.drag = null;
+      viewport.classList.remove('cops-net-flow-panning');
+    });
+  }
+
+  function bindFlow() {
+    bindViewport();
+    if (state.model) renderFlow(state.model);
+  }
+
+  if (typeof Shiny !== 'undefined' && Shiny.addCustomMessageHandler) {
+    Shiny.addCustomMessageHandler('cops:flow-model', function(message) {
+      state.model = message;
+      bindFlow();
+    });
+    Shiny.addCustomMessageHandler('cops:flow-nodes', function(message) {
+      if (message.fingerprint && message.fingerprint !== state.fingerprint) return;
+      state.nodes[message.cidr] = message.nodes || [];
+      renderNodes(message.cidr);
+    });
+    Shiny.addCustomMessageHandler('cops:flow-focus', function(message) {
+      state.focus = message || {active: false, domains: [], subnets: [], nodes: {}};
+      applyFocus();
+    });
+  }
+
+  $(document).on('shiny:value', function(event) {
+    if (event && (event.name === 'network_infographic' || event.name === 'main_app')) {
+      requestAnimationFrame(bindFlow);
+    }
+  });
+  $(document).on('shown.bs.tab', '#main_nav a[data-toggle="tab"], #network_tabs a[data-toggle="tab"]', function() {
+    requestAnimationFrame(function() {
+      bindFlow();
+      requestAnimationFrame(scheduleConnectors);
+    });
+  });
+  window.addEventListener('resize', scheduleConnectors);
+  window.copsFlowZoom = zoom;
+  window.copsFlowFit = fit;
+})();
+
+(function() {
+  "use strict";
+
+  var key = 'cops.navigation.v1';
+
+  function readState() {
+    try {
+      return JSON.parse(window.localStorage.getItem(key) || '{}');
+    } catch (error) {
+      return {};
+    }
+  }
+
+  function writeState(state) {
+    try {
+      window.localStorage.setItem(key, JSON.stringify(state));
+    } catch (error) {
+      return;
+    }
+  }
+
+  function restoreOne(id, value) {
+    if (!value) return true;
+    var $tabs = $('#' + id);
+    if (!$tabs.length) return false;
+    var $target = $tabs.find('a[data-value="' + String(value).replace(/"/g, '\\"') + '"]');
+    if (!$target.length) return false;
+    if (!$target.parent().hasClass('active')) $target.tab('show');
+    return true;
+  }
+
+  function restoreNavigation(attempt) {
+    var saved = readState();
+    var mainReady = restoreOne('main_nav', saved.main_nav);
+    var networkReady = restoreOne('network_tabs', saved.network_tabs);
+    attempt = attempt || 0;
+    if ((!mainReady || !networkReady) && attempt < 20) {
+      window.setTimeout(function() { restoreNavigation(attempt + 1); }, 50);
+    }
+  }
+
+  $(document).on('shown.bs.tab', '#main_nav a[data-toggle="tab"], #network_tabs a[data-toggle="tab"]', function(event) {
+    var $tabs = $(event.target).closest('.shiny-tab-input');
+    var id = $tabs.attr('id');
+    if (id !== 'main_nav' && id !== 'network_tabs') return;
+    var saved = readState();
+    saved[id] = $(event.target).attr('data-value');
+    writeState(saved);
+  });
+
+  $(document).on('shiny:connected', function() {
+    window.setTimeout(restoreNavigation, 50);
+  });
+
+  $(document).on('shiny:value', function(event) {
+    if (event && (event.name === 'main_app' || event.name === 'network_main')) {
+      window.setTimeout(restoreNavigation, 50);
+    }
   });
 })();

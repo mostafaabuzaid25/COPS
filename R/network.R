@@ -453,6 +453,41 @@ cops_network_findings_index <- function(findings, indexes) {
 # Build the network model from the COPS data snapshot.
 # ---------------------------------------------------------------------------
 
+cops_network_snapshot_id <- function(data, include_layout = TRUE) {
+  if (is.null(data) || !is.list(data$nodes) || length(data$nodes) == 0L) return("network-empty")
+  node_names <- sort(names(data$nodes))
+  projected <- lapply(node_names, function(name) {
+    node <- data$nodes[[name]]
+    inventory <- if (is.list(node$inventory)) node$inventory else list()
+    nics <- if (is.list(inventory$nics)) inventory$nics else list()
+    nics <- lapply(nics, function(nic) {
+      for (field in c("ipv4", "ipv6", "bond_slaves")) {
+        if (!is.null(nic[[field]])) nic[[field]] <- sort(as.character(nic[[field]]))
+      }
+      nic
+    })
+    if (length(nics) > 1L) {
+      nic_names <- vapply(nics, function(nic) cops_net_or(nic$name, ""), character(1))
+      nics <- nics[order(nic_names)]
+    }
+    list(
+      key = name,
+      hostname = node$hostname,
+      cluster = node$cluster,
+      rack = if (isTRUE(include_layout)) node$rack else NULL,
+      type = if (isTRUE(include_layout)) node$type else NULL,
+      bmc_ip = node$bmc_ip,
+      ssh_status = if (isTRUE(include_layout)) node$ssh_status else NULL,
+      nics = nics
+    )
+  })
+  digest::digest(projected, algo = "xxhash64")
+}
+
+cops_network_flow_snapshot_id <- function(data) {
+  cops_network_snapshot_id(data, include_layout = FALSE)
+}
+
 cops_network_build <- function(data) {
   if (is.null(data) || !is.list(data$nodes) || length(data$nodes) == 0) return(NULL)
 

@@ -363,12 +363,24 @@ cops_network_tree_index <- function(model) {
     }, character(1))
   }
 
+  path_ids <- c(rows$subnet_id, rows$host_id, rows$iface_id, rows$ip_id)
+  path_cidrs <- rep(rows$cidr, 4L)
+  keep_paths <- !duplicated(path_ids)
+  cidr_by_id <- setNames(path_cidrs[keep_paths], path_ids[keep_paths])
+  host_ids <- c(rows$host_id, rows$iface_id, rows$ip_id)
+  host_values <- rep(rows$host, 3L)
+  keep_hosts <- !duplicated(host_ids)
+  host_by_id <- setNames(host_values[keep_hosts], host_ids[keep_hosts])
+
   list(
-    root         = sort(unique(rows$zone_id)),
-    children     = children,
-    nodes        = nodes,
+    root          = sort(unique(rows$zone_id)),
+    children      = children,
+    nodes         = nodes,
     search_ids    = search_ids,
-    search_tokens = search_tokens
+    search_tokens = search_tokens,
+    search_cidrs  = unname(cidr_by_id[search_ids]),
+    search_hosts  = unname(host_by_id[search_ids]),
+    flow_rows     = unique(rows[, c("zone", "cidr", "host", "host_id", "cluster"), drop = FALSE])
   )
 }
 
@@ -619,4 +631,206 @@ cops_network_tree_node_detail <- function(model, id) {
     fields   = fields,
     findings = findings
   )
+}
+
+cops_flow_findings_add <- function(total, value) {
+  value <- cops_tree_findings_badge(value)
+  for (level in names(total)) total[[level]] <- total[[level]] + value[[level]]
+  total
+}
+
+cops_flow_status <- function(findings, group) {
+  if (findings$critical > 0L) return(list(text = "Critical", kind = "bad"))
+  if (findings$warning > 0L) return(list(text = "Warning", kind = "warn"))
+  if (findings$info > 0L) return(list(text = "Info", kind = "neutral"))
+  if (identical(group, "unknown")) return(list(text = "Classification Required", kind = "warn"))
+  list(text = "Healthy", kind = "good")
+}
+
+cops_network_flow_model <- function(model) {
+  if (is.null(model) || length(model$subnets) == 0L || is.null(model$tree_index)) return(NULL)
+
+  groups <- c("management", "hpc", "storage", "bmc", "private", "bond", "bridge", "vlan", "unknown")
+  domains <- setNames(lapply(groups, function(group) list(
+    id = paste0("flow/domain/", group),
+    group = group,
+    label = cops_tree_zone_label(group),
+    color = cops_tree_zone_color(group),
+    subnets = list(),
+    hosts = character(0),
+    findings = list(critical = 0L, warning = 0L, info = 0L)
+  )), groups)
+
+  flow_rows <- model$tree_index$flow_rows
+  rows_by_subnet <- if (is.null(flow_rows) || nrow(flow_rows) == 0L) list() else split(flow_rows, flow_rows$cidr)
+  host_subnet_pairs <- if (is.null(flow_rows) || nrow(flow_rows) == 0L) {
+    data.frame(host = character(), cidr = character())
+  } else {
+    unique(flow_rows[, c("host", "cidr"), drop = FALSE])
+  }
+  host_to_subnets <- if (nrow(host_subnet_pairs) == 0L) list() else split(host_subnet_pairs$cidr, host_subnet_pairs$host)
+  host_cidr_to_id <- if (is.null(flow_rows) || nrow(flow_rows) == 0L) character(0) else {
+    host_rows <- unique(flow_rows[, c("host", "cidr", "host_id"), drop = FALSE])
+    setNames(host_rows$host_id, paste(host_rows$cidr, host_rows$host, sep = "\n"))
+  }
+  nodes_by_subnet <- list()
+  subnet_tokens <- setNames(character(length(model$subnets)), names(model$subnets))
+
+  for (cidr in names(model$subnets)) {
+    subnet <- model$subnets[[cidr]]
+    group <- cops_tree_group(subnet$classification)
+    if (!(group %in% groups)) group <- "unknown"
+    finding <- cops_tree_findings_badge(model$findings_by_subnet[[cidr]])
+    subnet_rows <- rows_by_subnet[[cidr]]
+    if (is.null(subnet_rows)) subnet_rows <- data.frame()
+    hosts <- if (nrow(subnet_rows) == 0L) character(0) else sort(unique(subnet_rows$host))
+    host_rows <- if (nrow(subnet_rows) == 0L) subnet_rows else {
+      subnet_rows[!duplicated(subnet_rows$host_id), , drop = FALSE]
+    }
+    nodes_by_subnet[[cidr]] <- if (nrow(host_rows) == 0L) list() else lapply(seq_len(nrow(host_rows)), function(idx) {
+      row <- host_rows[idx, , drop = FALSE]
+      node <- model$tree_index$nodes[[row$host_id]]
+      list(
+        id = row$host_id,
+        hostname = row$host,
+        cluster = if (identical(row$cluster, "_none_")) "" else row$cluster,
+        interface_count = node$count %||% 0L,
+        interfaces = "",
+        addresses = "",
+        findings = cops_tree_findings_badge(node$findings)
+      )
+    })
+
+    density <- ""
+    if (identical(subnet$family, "ipv4") && is.finite(subnet$usable_hosts) && subnet$usable_hosts > 0) {
+      density <- sprintf("%d/%d (%.1f%%)", subnet$node_count, subnet$usable_hosts,
+                         100 * subnet$node_count / subnet$usable_hosts)
+    }
+    label <- if (identical(subnet$family, "ipv6")) subnet$cidr else {
+      if (nzchar(cops_net_or(subnet$network, ""))) paste0(subnet$network, "/", subnet$prefix) else subnet$cidr
+    }
+    item <- list(
+      id = paste0("flow/subnet/", cops_tree_url_encode(cidr)),
+      cidr = cidr,
+      label = label,
+      family = subnet$family,
+      classification = subnet$classification,
+      node_count = subnet$node_count,
+      interface_count = subnet$interface_count,
+      density = density,
+      findings = finding,
+      hasChildren = length(nodes_by_subnet[[cidr]]) > 0L
+    )
+    domains[[group]]$subnets[[length(domains[[group]]$subnets) + 1L]] <- item
+    domains[[group]]$hosts <- unique(c(domains[[group]]$hosts, hosts))
+    domains[[group]]$findings <- cops_flow_findings_add(domains[[group]]$findings, finding)
+    subnet_tokens[[cidr]] <- tolower(paste(cidr, label, subnet$network, subnet$gateway,
+                                           subnet$classification, group))
+  }
+
+  domains <- Filter(function(domain) length(domain$subnets) > 0L, domains)
+  domains <- lapply(domains, function(domain) {
+    if (length(domain$subnets) > 1L) {
+      counts <- vapply(domain$subnets, function(subnet) subnet$node_count, integer(1))
+      domain$subnets <- domain$subnets[order(counts, decreasing = TRUE)]
+    }
+    domain$node_count <- length(domain$hosts)
+    domain$subnet_count <- length(domain$subnets)
+    domain$status <- cops_flow_status(domain$findings, domain$group)
+    domain$hosts <- NULL
+    domain
+  })
+
+  fingerprint <- digest::digest(list(domains, flow_rows), algo = "xxhash64")
+  list(
+    fingerprint = fingerprint,
+    root = list(id = "flow/root", label = "COPS", subtitle = "Network Discovery"),
+    domains = domains,
+    nodes_by_subnet = nodes_by_subnet,
+    host_to_subnets = host_to_subnets,
+    host_cidr_to_id = host_cidr_to_id,
+    subnet_tokens = subnet_tokens,
+    search_ids = model$tree_index$search_ids,
+    search_tokens = model$tree_index$search_tokens,
+    search_cidrs = model$tree_index$search_cidrs,
+    search_hosts = model$tree_index$search_hosts
+  )
+}
+
+cops_network_flow_payload <- function(flow) {
+  if (is.null(flow)) return(NULL)
+  list(fingerprint = flow$fingerprint, root = flow$root, domains = unname(flow$domains))
+}
+
+cops_network_flow_nodes <- function(flow, cidr) {
+  if (is.null(flow) || is.null(cidr) || !nzchar(cidr)) return(list())
+  flow$nodes_by_subnet[[cidr]] %||% list()
+}
+
+cops_network_flow_focus <- function(flow, query = "", subnet = "", node = "", classification = "") {
+  if (is.null(flow)) return(list(active = FALSE, domains = character(), subnets = character(), nodes = list()))
+  all_cidrs <- names(flow$subnet_tokens)
+  selected <- all_cidrs
+  active <- FALSE
+  matched_nodes <- list()
+
+  query <- trimws(tolower(cops_net_or(query, "")))
+  if (nzchar(query)) {
+    active <- TRUE
+    subnet_hits <- all_cidrs[grepl(query, flow$subnet_tokens, fixed = TRUE)]
+    search_hits <- grepl(query, flow$search_tokens, fixed = TRUE)
+    hit_cidrs <- flow$search_cidrs[search_hits]
+    hit_hosts <- flow$search_hosts[search_hits]
+    valid_paths <- !is.na(hit_cidrs) & nzchar(hit_cidrs)
+    selected <- union(subnet_hits, unique(hit_cidrs[valid_paths]))
+    valid_hosts <- valid_paths & !is.na(hit_hosts) & nzchar(hit_hosts)
+    if (any(valid_hosts)) {
+      keys <- paste(hit_cidrs[valid_hosts], hit_hosts[valid_hosts], sep = "\n")
+      ids <- unname(flow$host_cidr_to_id[keys])
+      keep <- !is.na(ids) & nzchar(ids)
+      if (any(keep)) matched_nodes <- split(ids[keep], hit_cidrs[valid_hosts][keep])
+      if (length(unique(ids[keep])) > 100L) matched_nodes <- list()
+    }
+    domain_hits <- names(Filter(function(domain) {
+      grepl(query, tolower(paste(domain$label, domain$group)), fixed = TRUE)
+    }, flow$domains))
+    if (length(domain_hits) > 0L) {
+      selected <- union(selected, unlist(lapply(flow$domains[domain_hits], function(domain) {
+        vapply(domain$subnets, function(item) item$cidr, character(1))
+      }), use.names = FALSE))
+    }
+  }
+
+  subnet <- cops_net_or(subnet, "")
+  if (nzchar(subnet)) {
+    active <- TRUE
+    selected <- intersect(selected, subnet)
+  }
+
+  node <- cops_net_or(node, "")
+  if (nzchar(node)) {
+    active <- TRUE
+    node_cidrs <- flow$host_to_subnets[[node]] %||% character(0)
+    selected <- intersect(selected, node_cidrs)
+    keys <- paste(selected, node, sep = "\n")
+    ids <- unname(flow$host_cidr_to_id[keys])
+    keep <- !is.na(ids) & nzchar(ids)
+    if (any(keep)) matched_nodes <- split(ids[keep], selected[keep])
+  }
+
+  classification <- cops_net_or(classification, "")
+  if (nzchar(classification)) {
+    active <- TRUE
+    group <- cops_tree_group(classification)
+    class_cidrs <- if (is.null(flow$domains[[group]])) character(0) else {
+      vapply(flow$domains[[group]]$subnets, function(item) item$cidr, character(1))
+    }
+    selected <- intersect(selected, class_cidrs)
+  }
+
+  domain_ids <- names(Filter(function(domain) {
+    any(vapply(domain$subnets, function(item) item$cidr %in% selected, logical(1)))
+  }, flow$domains))
+  if (length(matched_nodes) > 0L) matched_nodes <- matched_nodes[names(matched_nodes) %in% selected]
+  list(active = active, domains = domain_ids, subnets = unname(selected), nodes = matched_nodes)
 }
