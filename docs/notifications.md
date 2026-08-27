@@ -1,20 +1,17 @@
 # COPS Notifications
 
-COPS provides a single shared notification platform for authentication,
+COPS provides one email-only notification platform for authentication,
 access, infrastructure, and operational alerts. It does **not** install,
-configure, restart, or modify the host mail service. It only discovers and
-uses the existing mail transport.
+configure, restart, or modify the host mail service. It submits messages to
+the existing local `sendmail` interface.
 
-## Supported transports
+## Transport
 
-COPS looks for one of the following, in order of preference:
-
-1. Local `sendmail` interface (`/usr/sbin/sendmail`)
-2. Configured SMTP via environment variables (`COPS_SMTP_HOST`, `COPS_SMTP_PORT`, `COPS_SMTP_USER`, `COPS_SMTP_PASSWORD`)
-3. Local mail user agent (`mail`, `mailx`, `s-nail`)
-
-If none is available, the system reports the condition and stores notifications
-in the outbox until a transport appears.
+COPS uses only the local `sendmail` interface (`/usr/sbin/sendmail` by
+default). The path can be changed with `mail.sendmail_path` in
+`config/notifications.yml` or `COPS_SENDMAIL_PATH`. If it is unavailable,
+messages remain in the durable outbox and retry on schedule. COPS records local
+sendmail acceptance; final relay delivery remains visible in the host mail log.
 
 ## Configuration
 
@@ -39,6 +36,12 @@ when only one node changed. **Triggered at** and **Recovered at** are separate
 columns; a recovery in a later batch retains the incident's original trigger
 time. Empty windows do not send mail. The re-alert cooldown applies only after
 recovery and a later new incident.
+
+Before evaluation, COPS validates that the metric exists, the scope matches at
+least one node, telemetry is available inside that scope, and the selected
+recipient group is enabled with valid addresses. Rule health and metric
+coverage are displayed in the configuration page instead of silently skipping
+bad rules.
 
 Scope reports use multipart email: a responsive HTML table for modern clients
 and a plain-text fallback. In narrow reading panes, rows become labeled cards
@@ -77,6 +80,9 @@ Tables:
 - `events` — normalized alert events
 - `outbox` — pending/retrying/sent/failed messages
 - `delivery_attempts` — audit trail per attempt
+- `notification_rules` — rule definitions and latest evaluation health
+- `notification_rule_state` — persistent per-node incident state
+- `notification_rule_transitions` — trigger/recovery ledger used for batching
 - `suppression` — active suppression rules
 - `report_runs` — digest/report run history
 
@@ -92,16 +98,19 @@ Single system notification worker (once per minute)
 Previous snapshot vs current snapshot
    |
    v
-Normalized event
+Metric/scope validation
    |
    v
-Rule engine / deduplication
+Persistent per-node state and transition ledger
    |
    v
-Persistent outbox
+Five-minute per-rule batch + idempotency key
    |
    v
-Discovered mail transport
+Persistent outbox and atomic delivery claim
+   |
+   v
+Local sendmail
    |
    v
 Delivery history / audit
@@ -116,12 +125,12 @@ systemctl enable --now cops-hpc-ops-notify-worker.timer
 systemctl status cops-hpc-ops-notify-worker.timer
 ```
 
-The worker heartbeat, transport readiness, queued/failed/suppressed totals,
-and recent delivery activity are shown in **Config > Notifications**.
+The worker heartbeat, sendmail readiness, metric coverage, queued/retrying/
+failed totals, and delivery history are shown in **Config > Notifications**.
 
 ## Security
 
-- No BMC, SSH, SMTP, or TOTP secrets are stored in rendered email history.
+- No BMC, SSH, mail, or TOTP secrets are stored in rendered email history.
 - Subjects are stripped of CR/LF to prevent header injection.
 - HTML bodies are escaped when HTML output is produced.
 - The SQLite database is created with `0600` permissions.

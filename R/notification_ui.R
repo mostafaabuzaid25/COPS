@@ -15,18 +15,22 @@ cops_notify_config_ui <- function() {
     on.exit(DBI::dbDisconnect(con))
     counts <- DBI::dbGetQuery(con,
       "SELECT
-         coalesce(sum(CASE WHEN status IN ('PENDING','RETRY') THEN 1 ELSE 0 END),0) AS pending,
+         coalesce(sum(CASE WHEN status = 'PENDING' THEN 1 ELSE 0 END),0) AS pending,
+         coalesce(sum(CASE WHEN status = 'RETRY' THEN 1 ELSE 0 END),0) AS retrying,
+         coalesce(sum(CASE WHEN status = 'SENDING' THEN 1 ELSE 0 END),0) AS sending,
          coalesce(sum(CASE WHEN status = 'FAILED' THEN 1 ELSE 0 END),0) AS failed,
          coalesce(sum(CASE WHEN status = 'SUPPRESSED' THEN 1 ELSE 0 END),0) AS suppressed,
          coalesce(sum(CASE WHEN status = 'SENT' THEN 1 ELSE 0 END),0) AS sent,
          (SELECT count(*) FROM notification_rule_transitions WHERE status = 'PENDING') AS scope_pending
        FROM outbox")
     recent <- DBI::dbGetQuery(con,
-      "SELECT created_at, template, status, transport, error_summary
-       FROM outbox ORDER BY created_at DESC LIMIT 8")
+      "SELECT created_at, recipient, subject, status, transport, attempt_count,
+              next_attempt_at, sent_at, error_summary
+       FROM outbox ORDER BY created_at DESC LIMIT 25")
     list(counts = counts, recent = recent)
   }), error = function(e) list(
-    counts = data.frame(pending = 0, failed = 0, suppressed = 0, sent = 0, scope_pending = 0),
+    counts = data.frame(pending = 0, retrying = 0, sending = 0, failed = 0,
+                        suppressed = 0, sent = 0, scope_pending = 0),
     recent = data.frame()))
   counts <- delivery$counts[1, , drop = FALSE]
 
@@ -60,18 +64,22 @@ cops_notify_config_ui <- function() {
   })
 
   tagList(
-    h4("Notification System"),
+    h4("Email Notifications"),
+    p(class = "cops-muted",
+      "COPS evaluates rules centrally, batches node transitions by wall-clock window, and submits email through the server's local sendmail queue."),
     cops_ds_kpi_grid(
       cops_ds_kpi("Rule worker", worker$status,
                   if (isTRUE(worker$healthy)) "Runs centrally every minute" else worker$detail,
                   if (isTRUE(worker$healthy)) "gap" else "bad"),
-      cops_ds_kpi("Mail transport", if (mail$ready) "READY" else "NOT READY",
-                  mail$transport, if (mail$ready) "gap" else "bad"),
-      cops_ds_kpi("Queued", counts$pending, "Pending and retry", if (counts$pending > 0) "warn" else "gap"),
+      cops_ds_kpi("Sendmail", if (mail$ready) "READY" else "NOT READY",
+                  mail$reason, if (mail$ready) "gap" else "bad"),
+      cops_ds_kpi("Queued", counts$pending + counts$retrying + counts$sending,
+                  paste0(counts$retrying, " retrying"),
+                  if (counts$pending + counts$retrying + counts$sending > 0) "warn" else "gap"),
       cops_ds_kpi("Scope changes", counts$scope_pending, "Waiting for batch boundary", if (counts$scope_pending > 0) "info" else "gap"),
       cops_ds_kpi("Failed", counts$failed, "Needs attention", if (counts$failed > 0) "bad" else "gap"),
       cops_ds_kpi("Suppressed", counts$suppressed, "Flood protection", "info"),
-      cops_ds_kpi("Sent", counts$sent, "Recorded deliveries", "gap")
+      cops_ds_kpi("Accepted", counts$sent, "Accepted by local sendmail", "gap")
     ),
     br(),
     if (!isTRUE(worker$healthy)) div(class = "cops-banner cops-banner-warn",
@@ -79,10 +87,10 @@ cops_notify_config_ui <- function() {
       " Scheduled rule evaluation is not healthy. Rules do not depend on an open browser; enable the COPS notification worker timer."),
     if (!isTRUE(worker$healthy)) br(),
     div(class = "cops-ds-card compact",
-      div(class = "cops-ds-card-header", "Mail Status"),
+      div(class = "cops-ds-card-header", "Local Mail Transport"),
       div(class = "cops-ds-card-body",
         cops_ds_dl(
-          cops_ds_kv("Transport", mail$transport),
+          cops_ds_kv("Transport", "Local sendmail only"),
           cops_ds_kv("Send capable", if (mail$ready) "YES" else "NO"),
           cops_ds_kv("Reason", mail$reason),
           cops_ds_kv("Sendmail path", cops_or_dash(mail$sendmail_path)),
@@ -115,15 +123,15 @@ cops_notify_config_ui <- function() {
         h5("Flood protection and retries"),
         div(class = "cops-ds-form-row",
           numericInput("cfg_notify_max_per_hour", "Maximum emails per recipient / hour",
-                       value = COPS_NOTIFICATION_CFG$delivery$max_per_recipient_per_hour %||% 12,
+                       value = COPS_NOTIFICATION_CFG$delivery$max_per_recipient_per_hour %||% 60,
                        min = 1, max = 1000, step = 1, width = "260px"),
           numericInput("cfg_notify_max_pending", "Maximum queued per recipient",
-                       value = COPS_NOTIFICATION_CFG$delivery$max_pending_per_recipient %||% 5,
+                       value = COPS_NOTIFICATION_CFG$delivery$max_pending_per_recipient %||% 25,
                        min = 1, max = 1000, step = 1, width = "240px")
         ),
         div(class = "cops-muted",
-            "Only batch windows containing triggered or recovered nodes send mail. Failed delivery retries wait 5, 15, then 30 minutes. Test mail bypasses the flood cap."),
-        h5("Rules"),
+            "Only windows containing a trigger or recovery send mail. Each rule and recipient gets at most one message per window. Failed sendmail submissions retry after 5, 15, then 30 minutes."),
+        h5("Built-in event feeds"),
         div(class = "cops-ds-form-col", rule_items),
         h5("Recipient groups"),
         div(class = "cops-ds-form-col", group_items),
@@ -143,16 +151,18 @@ cops_notify_config_ui <- function() {
     ),
     br(),
     div(class = "cops-ds-card compact",
-      div(class = "cops-ds-card-header", "Recent Delivery Activity"),
+      div(class = "cops-ds-card-header", "Delivery History"),
       div(class = "cops-ds-card-body",
         if (nrow(delivery$recent) == 0) div(class = "cops-muted", "No delivery activity recorded.") else
           tags$table(class = "table table-condensed cops-ds-table",
-            tags$thead(tags$tr(lapply(c("Time", "Type", "Status", "Transport", "Detail"), tags$th))),
+            tags$thead(tags$tr(lapply(c("Queued", "Recipient", "Subject", "Status", "Attempts", "Accepted / next retry", "Detail"), tags$th))),
             tags$tbody(lapply(seq_len(nrow(delivery$recent)), function(i) {
               row <- delivery$recent[i, , drop = FALSE]
               tags$tr(
-                tags$td(cops_or_dash(row$created_at)), tags$td(cops_or_dash(row$template)),
-                tags$td(cops_ds_pill_state(row$status)), tags$td(cops_or_dash(row$transport)),
+                tags$td(cops_or_dash(row$created_at)), tags$td(cops_or_dash(row$recipient)),
+                tags$td(cops_or_dash(row$subject)), tags$td(cops_ds_pill_state(row$status)),
+                tags$td(cops_or_dash(row$attempt_count, "0")),
+                tags$td(if (identical(row$status, "SENT")) cops_or_dash(row$sent_at) else cops_or_dash(row$next_attempt_at)),
                 tags$td(cops_or_dash(row$error_summary))
               )
             }))

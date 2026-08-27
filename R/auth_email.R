@@ -56,6 +56,20 @@ cops_email_ascii <- function(x) {
            error = function(e) as.character(x))
 }
 
+# Encode MIME bodies instead of submitting arbitrarily long 8-bit lines to the
+# local MTA. RFC 5322 limits a message line to 998 characters; a scope-table
+# HTML document can easily exceed 20 KB on one generated line. Some relays fold
+# such a line in the middle of a tag, which causes Outlook to display raw HTML.
+cops_email_base64_lines <- function(x, width = 76L) {
+  value <- enc2utf8(paste(as.character(x), collapse = ""))
+  encoded <- as.character(openssl::base64_encode(charToRaw(value)))
+  if (!nzchar(encoded)) return("")
+  width <- max(4L, as.integer(width))
+  starts <- seq.int(1L, nchar(encoded), by = width)
+  paste(substring(encoded, starts, pmin(starts + width - 1L, nchar(encoded))),
+        collapse = "\r\n")
+}
+
 #' Build a standards-compliant sendmail message. When HTML is present, retain
 #' a plain-text alternative for clients and security gateways that strip HTML.
 cops_email_mime_message <- function(to, from, subject, body, body_html = NULL,
@@ -63,8 +77,8 @@ cops_email_mime_message <- function(to, from, subject, body, body_html = NULL,
   to <- cops_email_ascii(cops_sanitize_recipient(to))
   from <- cops_email_ascii(cops_sanitize_recipient(from))
   subject <- cops_email_ascii(gsub("[\r\n]", "", as.character(subject)))
-  body <- cops_email_ascii(body)
-  html <- cops_email_ascii(cops_or_dash(body_html, ""))
+  body <- enc2utf8(as.character(body))
+  html <- enc2utf8(cops_or_dash(body_html, ""))
   if (is.null(message_id) || !nzchar(message_id)) {
     host <- gsub("[^A-Za-z0-9.-]", "", cops_or_dash(Sys.info()[["nodename"]], "localhost"))
     message_id <- paste0("<", format(Sys.time(), "%Y%m%d%H%M%OS3"), ".",
@@ -78,7 +92,8 @@ cops_email_mime_message <- function(to, from, subject, body, body_html = NULL,
                "MIME-Version: 1.0")
   if (!nzchar(html)) {
     return(paste(c(headers, "Content-Type: text/plain; charset=utf-8",
-                   "Content-Transfer-Encoding: 8bit", "", body), collapse = "\n"))
+                   "Content-Transfer-Encoding: base64", "",
+                   cops_email_base64_lines(body), ""), collapse = "\r\n"))
   }
   if (is.null(boundary) || !nzchar(boundary)) {
     boundary <- paste0("COPS_ALT_", format(Sys.time(), "%Y%m%d%H%M%OS3"), "_",
@@ -90,14 +105,14 @@ cops_email_mime_message <- function(to, from, subject, body, body_html = NULL,
     "",
     paste0("--", boundary),
     "Content-Type: text/plain; charset=utf-8",
-    "Content-Transfer-Encoding: 8bit",
-    "", body,
+    "Content-Transfer-Encoding: base64",
+    "", cops_email_base64_lines(body),
     paste0("--", boundary),
     "Content-Type: text/html; charset=utf-8",
-    "Content-Transfer-Encoding: 8bit",
-    "", html,
+    "Content-Transfer-Encoding: base64",
+    "", cops_email_base64_lines(html),
     paste0("--", boundary, "--"), ""
-  ), collapse = "\n")
+  ), collapse = "\r\n")
 }
 
 cops_send_email_sendmail_result <- function(to, from, subject, body, sendmail_path,
@@ -136,60 +151,6 @@ cops_send_email_sendmail <- function(to, from, subject, body, sendmail_path,
                                      body_html = NULL) {
   isTRUE(cops_send_email_sendmail_result(to, from, subject, body, sendmail_path,
                                          body_html = body_html)$ok)
-}
-
-cops_send_email_mailx <- function(to, from, subject, body, mailx_path) {
-  if (is.null(mailx_path) || !nzchar(mailx_path)) return(FALSE)
-  tryCatch({
-    res <- cops_safe_process_run(mailx_path,
-      c("-s", subject, "-r", from, "-t", to),
-      timeout = 30, stdin = body)
-    ok <- res$status == 0
-    cops_auth_audit_log(if(ok) "EMAIL_SENT" else "EMAIL_FAILED",
-                       target_user = to, result = if(ok) "success" else res$stderr)
-    ok
-  }, error = function(e) {
-    cops_auth_audit_log("EMAIL_FAILED", target_user = to, result = conditionMessage(e))
-    FALSE
-  })
-}
-
-cops_send_email_smtp <- function(to, from, subject, body, body_html = NULL) {
-  if (!requireNamespace("blastula", quietly = TRUE)) {
-    cops_auth_audit_log("EMAIL_FAILED", target_user = to, result = "blastula_unavailable")
-    return(FALSE)
-  }
-
-  host <- Sys.getenv("COPS_SMTP_HOST")
-  port <- as.integer(Sys.getenv("COPS_SMTP_PORT", "587"))
-  user <- Sys.getenv("COPS_SMTP_USER", "")
-  pass <- Sys.getenv("COPS_SMTP_PASSWORD", "")
-
-  email <- blastula::compose_email(
-    body = if (nzchar(cops_or_dash(body_html, ""))) body_html else blastula::md(body),
-    footer = blastula::md("COPS Cluster Operations")
-  )
-
-  tryCatch({
-    blastula::smtp_send(
-      email = email,
-      to = to,
-      from = from,
-      subject = subject,
-      credentials = blastula::creds(
-        host = host,
-        port = port,
-        username = user,
-        password = pass,
-        use_ssl = TRUE
-      )
-    )
-    cops_auth_audit_log("EMAIL_SENT", target_user = to, result = "success")
-    TRUE
-  }, error = function(e) {
-    cops_auth_audit_log("EMAIL_FAILED", target_user = to, result = conditionMessage(e))
-    FALSE
-  })
 }
 
 cops_send_enrollment_token <- function(username, token, expiry_min = 10) {

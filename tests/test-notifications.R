@@ -101,13 +101,13 @@ DBI::dbDisconnect(con)
 con <- cops_notify_db()
 on.exit(DBI::dbDisconnect(con), add = TRUE)
 
-msg_id <- cops_notify_queue("test_email", "enrollment_token",
+msg_id <- cops_notify_queue("test@example.edu", "enrollment_token",
   "COPS Authenticator Enrollment Code",
   "Your code is 123456", con = con)
 if (is.null(msg_id) || !nzchar(msg_id)) fail("message not queued")
 
 pending <- cops_notify_outbox_pending(limit = 10, con = con)
-if (nrow(pending) == 0 || pending$recipient[1] != "test_email") fail("pending message not found")
+if (nrow(pending) == 0 || pending$recipient[1] != "test@example.edu") fail("pending message not found")
 
 # 10. Dev transport suppression by default
 cops_notify_process_outbox(limit = 10, con = con)

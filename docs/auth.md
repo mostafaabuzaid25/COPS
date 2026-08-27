@@ -84,7 +84,7 @@ Invalid or unreadable control file causes `LOCKDOWN`.
 
 ## Mail
 
-COPS discovers the existing mail transport (`sendmail`, `mailx`, `Postfix`) and uses it read-only. It never installs, configures, restarts, or modifies any mail service.
+COPS submits authentication email through the server's local `sendmail` interface. It never installs, configures, restarts, or modifies the host mail service.
 
 ## Capabilities
 

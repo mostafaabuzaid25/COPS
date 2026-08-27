@@ -27,9 +27,7 @@ default:
       absolute_timeout_hours: 8
 
     mail:
-      discovery_enabled: true
-      prefer_local_sendmail: true
-      allow_configured_smtp: true
+      sendmail_path: /usr/sbin/sendmail
 
     rate_limit:
       login_window_seconds: 300

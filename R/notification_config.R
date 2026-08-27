@@ -190,10 +190,42 @@ cops_save_notification_config <- function(cfg) {
   }
 
   test <- as.character(cfg$test_recipient)[1]
-  if (!is.null(test) && nzchar(test) && !cops_email_valid(test)) {
-    warning("[COPS][notification] invalid test recipient '", test,
-            "'; using default")
-    cfg$test_recipient <- COPS_NOTIFICATION_DEFAULTS$test_recipient
+  if (is.null(test) || !nzchar(test) || !cops_email_valid(test)) {
+    warning("[COPS][notification] a valid test recipient is required")
+    return(FALSE)
+  }
+  from <- cops_or_dash(cfg$branding$from_address, "")
+  if (!cops_email_valid(from)) {
+    warning("[COPS][notification] a valid From address is required")
+    return(FALSE)
+  }
+  sendmail_path <- cops_or_dash(cfg$mail$sendmail_path, "/usr/sbin/sendmail")
+  if (!nzchar(sendmail_path) || !grepl("^/", sendmail_path)) {
+    warning("[COPS][notification] sendmail_path must be an absolute path")
+    return(FALSE)
+  }
+
+  # Do not allow a global settings edit to strand an enabled custom rule with
+  # nowhere to send. This is checked again by the worker at evaluation time.
+  if (isTRUE(cfg$enabled) && exists("cops_rules_list", mode = "function")) {
+    enabled_rules <- tryCatch({
+      rules <- cops_rules_list()
+      rules[rules$enabled == 1L, , drop = FALSE]
+    }, error = function(e) NULL)
+    if (!is.null(enabled_rules) && nrow(enabled_rules) > 0) {
+      for (group_name in unique(enabled_rules$recipient_group)) {
+        group <- cfg$groups[[group_name]]
+        addresses <- if (is.null(group)) character() else
+          trimws(as.character(unlist(group$recipients %||% list())))
+        addresses <- addresses[nzchar(addresses)]
+        if (is.null(group) || !isTRUE(group$enabled) || length(addresses) == 0 ||
+            !all(vapply(addresses, cops_email_valid, logical(1)))) {
+          warning("[COPS][notification] enabled rules require an enabled recipient group with valid addresses: ",
+                  group_name)
+          return(FALSE)
+        }
+      }
+    }
   }
 
   path <- file.path(getwd(), "config", "notifications.yml")

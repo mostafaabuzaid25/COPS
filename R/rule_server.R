@@ -37,7 +37,8 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
                       "NEVER", rules$evaluation_status),
       ConditionStatus = character(nrow(rules)),
       EmailStatus = character(nrow(rules)),
-      `Last Triggered` = cops_or_dash(rules$last_triggered, "Never"),
+      `Last Triggered` = ifelse(is.na(rules$last_triggered) | !nzchar(rules$last_triggered),
+                                "Never", rules$last_triggered),
       rule_id = rules$rule_id,
       stringsAsFactors = FALSE,
       check.names = FALSE
@@ -223,7 +224,9 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
     on.exit(DBI::dbDisconnect(con), add = TRUE)
     rule <- cops_rule_get(id, con)
     if (!is.null(rule)) {
-      rule_name_user_edited(TRUE)
+      generated_name <- cops_rule_name_is_generated(rule)
+      if (generated_name) rule$name <- cops_rule_suggested_name(rule)
+      rule_name_user_edited(!generated_name)
       rule_editing(rule)
       show_rule_modal(cops_rule_editor_modal())
       data <- view_data()
@@ -418,6 +421,10 @@ update_rule_editor_inputs <- function(session, rule, data = NULL) {
   metrics <- COPS_RULE_METRICS
   if (!is.null(data) && !is.null(data$nodes)) {
     metrics <- cops_metric_registry(data)
+    available <- tryCatch(unique(cops_metric_registry_df(data)$metric_id),
+                          error = function(e) character())
+    selected <- cops_or_dash(rule$metric, "")
+    metrics <- Filter(function(metric) metric$id %in% c(available, selected), metrics)
   }
   choices <- cops_rule_metric_choices(metrics)
   updateSelectInput(session, "rule_metric", choices = choices, selected = cops_or_dash(rule$metric, ""))

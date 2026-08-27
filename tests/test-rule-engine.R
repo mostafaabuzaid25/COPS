@@ -2,6 +2,8 @@
 
 source("R/utils.R")
 source("R/site.R")
+Sys.setenv(COPS_ENV = "development")
+Sys.unsetenv("COPS_DEV_SEND_EMAIL")
 source("R/notification_config.R")
 cfg <- cops_load_notification_config()
 # Tests need notifications enabled even if the live config has them disabled.
@@ -111,10 +113,19 @@ stopifnot(nrow(ev) == 1, ev$severity == "CRITICAL",
           grepl("node01", ev$details, fixed = TRUE))
 html_msg <- DBI::dbGetQuery(con,
   "SELECT body_html FROM outbox WHERE event_id = ? LIMIT 1", params = list(ev$event_id[1]))$body_html[1]
+text_msg <- DBI::dbGetQuery(con,
+  "SELECT body_text FROM outbox WHERE event_id = ? LIMIT 1", params = list(ev$event_id[1]))$body_text[1]
+batch_subject <- DBI::dbGetQuery(con,
+  "SELECT subject FROM outbox WHERE event_id = ? LIMIT 1", params = list(ev$event_id[1]))$subject[1]
 stopifnot(nzchar(html_msg), grepl("class=\"cops-table\"", html_msg, fixed = TRUE),
           grepl("data-label=\"Triggered at\"", html_msg, fixed = TRUE),
           grepl("data-label=\"Recovered at\"", html_msg, fixed = TRUE),
-          grepl("@media only screen", html_msg, fixed = TRUE))
+          grepl("@media only screen", html_msg, fixed = TRUE),
+          grepl("Triggered</div>", html_msg, fixed = TRUE),
+          grepl("Recovered</div>", html_msg, fixed = TRUE),
+          grepl("Condition: CPU Temperature (max) >= 85", text_msg, fixed = TRUE),
+          grepl("CPU Temperature (max) >= 85", batch_subject, fixed = TRUE),
+          grepl("1 triggered, 0 recovered", batch_subject, fixed = TRUE))
 cat("OK\n")
 
 cat("rule transition deduplication: ")
@@ -132,7 +143,8 @@ incident <- DBI::dbGetQuery(con, "SELECT * FROM notification_rule_transitions WH
 incident_row <- cops_rule_batch_rows(incident)
 stopifnot(nrow(ev) == 2, ev$status[1] == "RECOVERED", !is.na(ev$resolved_at[1]),
           grepl("node01", ev$details[1], fixed = TRUE),
-          incident_row$`Triggered at`[1] != "-", incident_row$`Recovered at`[1] != "-")
+          incident_row$`Triggered at`[1] != "-", incident_row$`Recovered at`[1] != "-",
+          grepl("0 triggered, 1 recovered", ev$summary[1], fixed = TRUE))
 cat("OK\n")
 
 cat("outbox queued: ")
@@ -222,14 +234,91 @@ stopifnot(!grepl("\r", bad_subject) && !grepl("\n", bad_subject))
 cat("OK\n")
 
 cat("multipart HTML email fallback: ")
+plain_part <- "Plain fallback"
+html_part <- "<html><body><table><tr><td>node01</td></tr></table></body></html>"
 mime <- cops_email_mime_message("ops@example.edu", "COPS <cops@example.edu>",
-  "Scope report", "Plain fallback", "<html><body><table><tr><td>node01</td></tr></table></body></html>",
+  "Scope report", plain_part, html_part,
   boundary = "COPS_TEST_BOUNDARY")
+mime_lines <- strsplit(mime, "\r\n", fixed = TRUE)[[1]]
+encoded_parts <- regmatches(mime,
+  gregexpr("(?s)Content-Transfer-Encoding: base64\\r\\n\\r\\n(.*?)\\r\\n--COPS_TEST_BOUNDARY", mime, perl = TRUE))[[1]]
+decode_part <- function(x) {
+  payload <- sub("(?s)^.*?\\r\\n\\r\\n", "", x, perl = TRUE)
+  payload <- sub("\\r\\n--COPS_TEST_BOUNDARY$", "", payload, perl = TRUE)
+  rawToChar(openssl::base64_decode(gsub("\\r\\n", "", payload, fixed = TRUE)))
+}
 stopifnot(grepl("multipart/alternative", mime, fixed = TRUE),
           grepl("Content-Type: text/plain", mime, fixed = TRUE),
           grepl("Content-Type: text/html", mime, fixed = TRUE),
-          grepl("Plain fallback", mime, fixed = TRUE),
-          grepl("COPS_TEST_BOUNDARY--", mime, fixed = TRUE))
+          length(encoded_parts) == 2,
+          identical(decode_part(encoded_parts[1]), plain_part),
+          identical(decode_part(encoded_parts[2]), html_part),
+          max(nchar(mime_lines, type = "bytes")) <= 998,
+          grepl("Content-Transfer-Encoding: base64", mime, fixed = TRUE),
+          grepl("COPS_TEST_BOUNDARY--", mime, fixed = TRUE),
+          grepl("Message-ID:", mime, fixed = TRUE),
+          grepl("Auto-Submitted: auto-generated", mime, fixed = TRUE))
+cat("OK\n")
+
+cat("GPU normalized metrics: ")
+gpu_node <- make_node(69)
+gpu_node$has_gpu <- TRUE
+gpu_node$type <- "GPU"
+gpu_node$gpu <- list(
+  devices = list(
+    list(index = 0, temperature_c = 72, utilization_pct = 80,
+         utilization_memory_pct = 61, power_w = 220),
+    list(index = 1, temperature_c = 88, utilization_pct = 95,
+         utilization_memory_pct = 84, power_w = 240)),
+  temperature_max_c = 88, utilization_max_pct = 95, power_total_w = 460)
+stopifnot(cops_rule_extract_metric(gpu_node, "gpu_temp")$value == 88,
+          cops_rule_extract_metric(gpu_node, "gpu_util")$value == 95,
+          cops_rule_extract_metric(gpu_node, "gpu_mem_util")$value == 84,
+          cops_rule_extract_metric(gpu_node, "gpu_power")$value == 460)
+gpu_rule <- cops_rule_default("GPU hot", "gpu_temp")
+gpu_rule$enabled <- TRUE
+gpu_rule$scope_type <- "has_gpu"
+gpu_health <- cops_rule_metric_health(gpu_rule,
+  list(nodes = list(gpu01 = gpu_node), meta = list()))
+stopifnot(gpu_health$valid, gpu_health$scope_count == 1,
+          gpu_health$metric_count == 1, gpu_health$status == "OK")
+cat("OK\n")
+
+cat("outbox idempotency key: ")
+first_msg <- cops_notify_queue("dedupe@example.edu", "rule_alert", "one", "one",
+  dedupe_key = "rule|window|dedupe@example.edu", test_mode = TRUE, con = con)
+second_msg <- cops_notify_queue("dedupe@example.edu", "rule_alert", "one", "one",
+  dedupe_key = "rule|window|dedupe@example.edu", test_mode = TRUE, con = con)
+dedupe_count <- DBI::dbGetQuery(con,
+  "SELECT count(*) AS n FROM outbox WHERE dedupe_key = 'rule|window|dedupe@example.edu'")$n[1]
+stopifnot(identical(first_msg, second_msg), dedupe_count == 1)
+cat("OK\n")
+
+cat("sendmail structured acceptance: ")
+original_run <- cops_safe_process_run
+cops_safe_process_run <- function(...) list(status = 0L, stdout = "queued", stderr = "")
+send_result <- cops_send_email_sendmail_result("ops@example.edu",
+  "COPS <cops@example.edu>", "test", "plain", "/usr/sbin/sendmail",
+  body_html = "<p>html</p>", message_id = "<test@cops.local>")
+cops_safe_process_run <- original_run
+stopifnot(send_result$ok, send_result$exit_code == 0L,
+          send_result$transport == "local_sendmail",
+          send_result$transport_id == "<test@cops.local>")
+cat("OK\n")
+
+cat("durable retry scheduling: ")
+original_run <- cops_safe_process_run
+cops_safe_process_run <- function(...) list(status = 75L, stdout = "", stderr = "temporary failure")
+retry_msg <- cops_notify_queue("retry@example.edu", "test_email", "retry", "plain",
+  test_mode = TRUE, dedupe_key = "retry-test", con = con)
+cops_notify_process_outbox(limit = 20, con = con)
+cops_safe_process_run <- original_run
+retry_row <- DBI::dbGetQuery(con,
+  "SELECT status, attempt_count, next_attempt_at, error_summary FROM outbox WHERE message_id = ?",
+  params = list(retry_msg))
+stopifnot(retry_row$status == "RETRY", retry_row$attempt_count == 1,
+          nzchar(retry_row$next_attempt_at),
+          grepl("temporary failure", retry_row$error_summary, fixed = TRUE))
 cat("OK\n")
 
 DBI::dbDisconnect(con)
