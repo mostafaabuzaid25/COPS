@@ -1,5 +1,101 @@
 # R/rule_ui.R — UI for the advanced Rule-Based Notification Creator
 
+cops_rule_history_time <- function(value, include_date = TRUE) {
+  value <- cops_or_dash(value, "")
+  if (!nzchar(value) || identical(value, "Never")) return("Never")
+  display_tz <- Sys.timezone()
+  if (is.na(display_tz) || !nzchar(display_tz)) display_tz <- "UTC"
+  parsed <- cops_notify_parse_time(value)
+  if (is.na(parsed)) {
+    # Base R does not support %Z while parsing. Batch metadata already uses the
+    # server timezone, so remove its display abbreviation before conversion.
+    parse_value <- sub(" [A-Z]{2,5}$", "", value)
+    for (fmt in c("%b %d, %Y %I:%M %p", "%Y-%m-%d %H:%M:%S")) {
+      parsed <- suppressWarnings(as.POSIXct(parse_value, format = fmt, tz = display_tz))
+      if (!is.na(parsed)) break
+    }
+  }
+  if (is.na(parsed)) return(value)
+  result <- format(parsed,
+    if (include_date) "%b %d, %Y %I:%M %p %Z" else "%I:%M %p %Z",
+    tz = display_tz)
+  sub("(^| )0([0-9]):", "\\1\\2:", result, perl = TRUE)
+}
+
+cops_rule_history_meta <- function(value) {
+  value <- cops_or_dash(value, "")
+  if (!nzchar(value)) return(list())
+  tryCatch(jsonlite::fromJSON(value, simplifyVector = TRUE),
+           error = function(e) list())
+}
+
+cops_rule_history_window <- function(meta, fallback) {
+  start <- cops_or_dash(meta$window_start, "")
+  end <- cops_or_dash(meta$window_end, "")
+  if (!nzchar(start) || !nzchar(end)) return(cops_rule_history_time(fallback))
+  start_text <- cops_rule_history_time(start)
+  end_text <- cops_rule_history_time(end)
+  start_date <- sub(" [0-9]{1,2}:[0-9]{2} [AP]M [A-Z]+$", "", start_text)
+  end_date <- sub(" [0-9]{1,2}:[0-9]{2} [AP]M [A-Z]+$", "", end_text)
+  if (identical(start_date, end_date)) {
+    return(paste(start_text, "–", cops_rule_history_time(end, include_date = FALSE)))
+  }
+  paste(start_text, "–", end_text)
+}
+
+cops_rule_history_id <- function(value) {
+  value <- cops_or_dash(value, "-")
+  if (nchar(value) <= 18L) return(value)
+  paste0(substr(value, 1L, 4L), "…", substr(value, nchar(value) - 7L, nchar(value)))
+}
+
+cops_rule_event_history <- function(events) {
+  if (is.null(events) || nrow(events) == 0) return(data.frame())
+  rows <- lapply(seq_len(nrow(events)), function(i) {
+    event <- events[i, , drop = FALSE]
+    meta <- cops_rule_history_meta(event$metadata[1])
+    states <- trimws(strsplit(cops_or_dash(event$current_value[1], ""), ",", fixed = TRUE)[[1]])
+    states <- states[nzchar(states)]
+    triggered <- suppressWarnings(as.integer(meta$triggered %||% sum(states == "TRIGGERED")))
+    recovered <- suppressWarnings(as.integer(meta$recovered %||% sum(states == "RECOVERED")))
+    hosts <- suppressWarnings(as.integer(event$occurrence_count[1] %||% length(states)))
+    if (is.na(triggered)) triggered <- 0L
+    if (is.na(recovered)) recovered <- 0L
+    if (is.na(hosts)) hosts <- max(1L, triggered + recovered)
+    state <- switch(toupper(cops_or_dash(event$status[1], "-")),
+      OPEN = "Active", RECOVERED = "Recovered", CANCELLED = "Cancelled",
+      ACKNOWLEDGED = "Acknowledged", cops_or_dash(event$status[1], "-"))
+    data.frame(
+      `Batch ID` = cops_rule_history_id(event$event_id[1]),
+      Window = cops_rule_history_window(meta, event$triggered_at[1]),
+      Hosts = hosts,
+      Triggered = triggered,
+      Recovered = recovered,
+      State = state,
+      stringsAsFactors = FALSE, check.names = FALSE)
+  })
+  do.call(rbind, rows)
+}
+
+cops_rule_delivery_history <- function(outbox) {
+  if (is.null(outbox) || nrow(outbox) == 0) return(data.frame())
+  data.frame(
+    `Message ID` = vapply(outbox$message_id, cops_rule_history_id, ""),
+    `Sent at` = vapply(seq_len(nrow(outbox)), function(i) {
+      sent <- cops_or_dash(outbox$sent_at[i], "")
+      cops_rule_history_time(if (nzchar(sent)) sent else outbox$created_at[i])
+    }, ""),
+    Result = vapply(outbox$status, function(x) {
+      value <- cops_or_dash(x, "-")
+      if (identical(value, "-")) value else tools::toTitleCase(tolower(value))
+    }, ""),
+    Attempts = as.integer(outbox$attempt_count %||% 0L),
+    Recipient = vapply(outbox$recipient, cops_or_dash, "", dash = "-"),
+    Subject = vapply(outbox$subject, cops_or_dash, "", dash = "-"),
+    Error = vapply(outbox$error_summary, cops_or_dash, "", dash = "-"),
+    stringsAsFactors = FALSE, check.names = FALSE)
+}
+
 #' Rule manager card embedded inside Config > Notifications.
 cops_rule_manager_ui <- function() {
   tagList(
@@ -46,6 +142,10 @@ cops_rule_detail_ui <- function(rule, cond_status, email_status, events, outbox,
   last_ev <- cops_or_dash(rule$last_triggered, "Never")
   last_email <- if (nrow(outbox) > 0) outbox$sent_at[1] else "Never"
   if (!nzchar(last_email) || is.na(last_email)) last_email <- "Never"
+  last_ev <- cops_rule_history_time(last_ev)
+  last_email <- cops_rule_history_time(last_email)
+  event_history <- cops_rule_event_history(events)
+  delivery_history <- cops_rule_delivery_history(outbox)
 
   action_btn <- if (enabled) {
     actionButton("rule_toggle", "Disable Rule", icon = icon("pause"),
@@ -72,7 +172,8 @@ cops_rule_detail_ui <- function(rule, cond_status, email_status, events, outbox,
     cops_ds_dl(
       cops_ds_kv("Rule", rule$name),
       cops_ds_kv("Enabled", if (enabled) "Yes" else "No"),
-      cops_ds_kv("Condition", cond_status),
+      cops_ds_kv("Definition", cops_rule_suggested_name(rule)),
+      cops_ds_kv("Runtime state", cond_status),
       cops_ds_kv("Email", email_status),
       cops_ds_kv("Evaluation health", cops_or_dash(rule$evaluation_status, "NEVER")),
       cops_ds_kv("Metric coverage", paste0(as.integer(rule$metric_count %||% 0), " / ", as.integer(rule$scope_count %||% 0), " scoped nodes")),
@@ -81,19 +182,27 @@ cops_rule_detail_ui <- function(rule, cond_status, email_status, events, outbox,
       cops_ds_kv("Last triggered", last_ev),
       cops_ds_kv("Last email", last_email)
     ),
-    h5("Latest Events"),
-    if (nrow(events) == 0) {
-      div(class = "cops-muted", "No events yet.")
+    h5("Recent Activity Batches"),
+    if (nrow(event_history) == 0) {
+      div(class = "cops-muted", "No activity batches yet.")
     } else {
-      DT::datatable(events[, c("event_id", "hostname", "status", "current_value", "triggered_at", "resolved_at")],
-                    rownames = FALSE, options = list(dom = "t", scrollX = TRUE, pageLength = 5))
+      DT::datatable(event_history, rownames = FALSE, class = "compact stripe",
+        extensions = "Responsive",
+        options = list(dom = "t", responsive = TRUE, ordering = FALSE,
+                       autoWidth = FALSE, pageLength = 5))
     },
-    h5("Latest Deliveries"),
-    if (nrow(outbox) == 0) {
+    h5("Recent Email Deliveries"),
+    if (nrow(delivery_history) == 0) {
       div(class = "cops-muted", "No deliveries yet.")
     } else {
-      DT::datatable(outbox[, c("message_id", "recipient", "subject", "status", "transport", "attempt_count", "sent_at", "error_summary")],
-                    rownames = FALSE, options = list(dom = "t", scrollX = TRUE, pageLength = 5))
+      tagList(
+        DT::datatable(delivery_history, rownames = FALSE, class = "compact stripe",
+          extensions = "Responsive",
+          options = list(dom = "t", responsive = TRUE, ordering = FALSE,
+                         autoWidth = FALSE, pageLength = 5)),
+        div(class = "cops-muted", style = "margin-top:6px",
+            "Subjects are preserved exactly as originally sent for audit history.")
+      )
     },
     h5("Trigger Result"),
     verbatimTextOutput("rule_trigger_result")

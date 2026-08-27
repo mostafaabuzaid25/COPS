@@ -6,12 +6,29 @@ source("R/site.R")
 source("R/notification_config.R")
 source("R/metric_registry.R")
 source("R/rule_engine.R")
+source("R/rule_ui.R")
 
 cat("suggested name basic: ")
 r <- list(metric = "cpu_temp_max_c", operator = ">=", threshold = "85",
           threshold2 = "", scope_type = "all", scope_value = "")
 n <- cops_rule_suggested_name(r)
 stopifnot(grepl("CPU Temperature", n), grepl(">= 85", n), grepl("\\(all\\)", n))
+cat("OK\n")
+
+cat("batch history presentation: ")
+event_rows <- data.frame(
+  event_id = "EVB-b1426dd8d5a25d00310d2fcaff05378d",
+  status = "OPEN",
+  current_value = paste(rep("TRIGGERED", 16), collapse = ","),
+  triggered_at = "2026-08-27T19:45:09-0400",
+  resolved_at = NA_character_, occurrence_count = 16L,
+  metadata = '{"window_start":"Aug 27, 2026 07:40 PM EDT","window_end":"Aug 27, 2026 07:45 PM EDT","triggered":16,"recovered":0}',
+  stringsAsFactors = FALSE)
+history <- cops_rule_event_history(event_rows)
+stopifnot(nrow(history) == 1, history$Hosts == 16L, history$Triggered == 16L,
+          history$Recovered == 0L, history$State == "Active",
+          !grepl("TRIGGERED,TRIGGERED", paste(history, collapse = ""), fixed = TRUE),
+          grepl("EDT", history$Window, fixed = TRUE))
 cat("OK\n")
 
 cat("generated name detection: ")
