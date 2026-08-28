@@ -2278,9 +2278,9 @@ hr { border-color: var(--cops-border); }
   left: 50%;
   top: 50%;
   width: min(460px, calc(100vw - 32px));
-  transform: translate(-50%, -48%) scale(.98);
+  transform: translate(-50%, -50%) scale(1);
   text-align: center;
-  opacity: 0;
+  opacity: 1;
   visibility: visible;
   transition: opacity 260ms ease, transform 520ms cubic-bezier(.2,.8,.2,1), visibility 260ms ease;
 }
