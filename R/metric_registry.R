@@ -48,7 +48,10 @@ COPS_RULE_METRICS <- list(
 # sensor, NIC, filesystem, and GPU device across the data center.
 COPS_RULE_OVERVIEW_METRIC_GROUPS <- list(
   "Availability & Collection" = c(
-    "ssh_status", "bmc_status", "power_state", "slurm_state", "snapshot_age_min"
+    "ssh_status", "bmc_status", "power_state", "snapshot_age_min"
+  ),
+  "Slurm" = c(
+    "slurm_state"
   ),
   "Thermal & Power" = c(
     "cpu_temp_max_c", "inlet_temp_c", "power_w"

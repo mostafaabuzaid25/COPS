@@ -262,21 +262,21 @@ cops_rule_node_in_scope <- function(node, rule, nodes = NULL) {
   sv <- cops_or_dash(rule$scope_value, "")
 
   if (!nzchar(st) || identical(st, "all") || identical(st, "all_infrastructure")) return(TRUE)
-  if (identical(st, "node") && nzchar(sv)) return(identical(as.character(node$node), sv))
+  if (identical(st, "node") && nzchar(sv)) return(tolower(as.character(node$node)) == tolower(sv))
   if (identical(st, "nodes")) {
-    targets <- strsplit(sv, ",", fixed = TRUE)[[1]]
-    return(as.character(node$node) %in% trimws(targets))
+    targets <- tolower(trimws(strsplit(sv, ",", fixed = TRUE)[[1]]))
+    return(tolower(as.character(node$node)) %in% targets)
   }
-  if (identical(st, "cluster")) return(identical(as.character(node$cluster), sv))
+  if (identical(st, "cluster")) return(tolower(as.character(node$cluster)) == tolower(sv))
   if (identical(st, "clusters")) {
-    targets <- strsplit(sv, ",", fixed = TRUE)[[1]]
-    return(as.character(node$cluster) %in% trimws(targets))
+    targets <- tolower(trimws(strsplit(sv, ",", fixed = TRUE)[[1]]))
+    return(tolower(as.character(node$cluster)) %in% targets)
   }
-  if (identical(st, "rack")) return(identical(as.character(node$rack), sv))
-  if (identical(st, "node_type")) return(identical(as.character(node$type), sv))
+  if (identical(st, "rack")) return(tolower(as.character(node$rack)) == tolower(sv))
+  if (identical(st, "node_type")) return(tolower(as.character(node$type)) == tolower(sv))
   if (identical(st, "has_gpu")) return(isTRUE(node$has_gpu))
-  if (identical(st, "cpu_nodes")) return(identical(as.character(node$type), "CPU"))
-  if (identical(st, "gpu_nodes")) return(identical(as.character(node$type), "GPU"))
+  if (identical(st, "cpu_nodes")) return(tolower(as.character(node$type)) == "cpu")
+  if (identical(st, "gpu_nodes")) return(tolower(as.character(node$type)) == "gpu")
   TRUE
 }
 
@@ -2115,6 +2115,32 @@ cops_rule_suggested_name <- function(rule, metrics = COPS_RULE_METRICS) {
                 cops_rule_condition_label(rule), sep = " | ")
   if (nchar(name) > 120) name <- substr(name, 1, 120)
   name
+}
+
+#' Human-readable rule description auto-fill text.
+cops_rule_suggested_description <- function(rule, metrics = COPS_RULE_METRICS) {
+  metric <- cops_or_dash(rule$metric, "")
+  def <- cops_rule_metric_def(metric, metrics)
+  metric_label <- if (!is.null(def) && !is.null(def$label) && nzchar(def$label)) def$label else metric
+  cond <- cops_rule_condition_label(rule)
+  scope <- cops_rule_scope_label(rule)
+  duration <- suppressWarnings(as.integer(cops_or_dash(rule$duration, 0)))
+  if (is.na(duration) || duration < 0) duration <- 0L
+  batch <- suppressWarnings(as.integer(cops_or_dash(rule$batch_window_seconds, 300)))
+  if (is.na(batch) || batch <= 0) batch <- 300L
+  severity <- cops_or_dash(rule$severity, "INFO")
+  recipient <- cops_or_dash(rule$recipient_group, "hardware")
+
+  time_phrase <- if (duration > 0L) paste(" for at least", duration, "seconds") else " immediately"
+  batch_mins <- round(batch / 60)
+  batch_phrase <- if (batch_mins == 1L) "1 minute" else paste(batch_mins, "minutes")
+
+  s1 <- paste("This rule monitors", metric_label, "across", scope, ".")
+  s2 <- paste("It triggers when", metric_label, cond, time_phrase, ".")
+  s3 <- paste("Send", severity, "notifications to the", recipient, "group every", batch_phrase, ".")
+  desc <- paste(s1, s2, s3, sep = "\n")
+  if (nchar(desc) > 360) desc <- paste0(substr(desc, 1, 357), "...")
+  desc
 }
 
 #' Bring stored names into line with their executable definitions.
