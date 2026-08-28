@@ -108,6 +108,18 @@ source("R/rule_engine.R")
 source("R/rule_ui.R")
 source("R/rule_server.R")
 
+# Initialize notification configuration and schema once for the Shiny process.
+# The previous per-session migration made every new browser wait on the same
+# SQLite DDL work even though the background worker already uses this schema.
+tryCatch({
+  cops_load_notification_config()
+  cops_load_cron_jobs()
+  cops_notify_init_db()
+  cops_rules_sync_generated_names(actor = "app_startup")
+}, error = function(e) {
+  warning("COPS notification startup initialization failed: ", conditionMessage(e))
+})
+
 # --- UI ---------------------------------------------------------------------
 
 ui <- fluidPage(
@@ -331,6 +343,7 @@ server <- function(input, output, session) {
   reset_user_rv    <- reactiveVal(NULL)
   reset_secret_rv  <- reactiveVal(NULL)
   rules_trigger    <- reactiveVal(0)
+  notify_ui_trigger <- reactiveVal(0)
 
   output$login_page <- renderUI({
     if (isTRUE(authenticated())) return(NULL)
@@ -690,6 +703,7 @@ server <- function(input, output, session) {
 
   #' Start the rule-based notification engine.
   cops_rule_server(input, output, session, rules_trigger, view_data, session_role)
+  cops_notify_config_server(input, output, session, notify_ui_trigger)
 
   #' Normalized network topology model derived from view_data.
   #'
@@ -3112,11 +3126,6 @@ server <- function(input, output, session) {
   # Live color-scheme state for the settings page (themes + preview colours).
   cfg_color_state <- do.call(reactiveValues, cops_load_color_scheme(COPS_CLUSTERS_CFG))
 
-  # Notification configuration and persistent store.
-  cops_load_notification_config()
-  cops_load_cron_jobs()
-  cops_notify_init_db()
-
   # Trigger used to re-render the colour settings UI after theme/reset changes
   # without disturbing manual colour edits.
   cfg_color_preview_trigger <- reactiveVal(0)
@@ -4112,12 +4121,14 @@ server <- function(input, output, session) {
       type = if (identical(status, "SENT")) "message" else "warning", duration = 7)
     cops_audit_log("notification_test", result = status, actor = session_role(),
                   session_id = session_id, target = to)
+    notify_ui_trigger(isolate(notify_ui_trigger()) + 1L)
   }, ignoreInit = TRUE)
 
   observeEvent(input$cfg_notify_process, {
     if (!cops_guard(authenticated, session_role, "admin", session)) return()
     cops_notify_process_outbox(limit = 100)
     showNotification("Outbox processed", type = "message", duration = 3)
+    notify_ui_trigger(isolate(notify_ui_trigger()) + 1L)
   }, ignoreInit = TRUE)
 
   observeEvent(input$cfg_notify_weekly, {
@@ -4162,6 +4173,7 @@ server <- function(input, output, session) {
 
     if (cops_save_notification_config(new_cfg)) {
       config_reload(config_reload() + 1)
+      notify_ui_trigger(isolate(notify_ui_trigger()) + 1L)
       showNotification("Notification settings saved", type = "message", duration = 3)
       cops_audit_log("notification_config_save", actor = session_role(),
                     session_id = session_id, result = "success")

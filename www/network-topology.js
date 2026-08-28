@@ -468,7 +468,7 @@
   var state = {
     model: null,
     fingerprint: null,
-    scale: 1.15,
+    scale: 1,
     expanded: {},
     expandedHardware: {},
     expandedClusters: {},
@@ -721,8 +721,10 @@
     state.fingerprint = model.fingerprint;
     state.nodes = {};
     root.textContent = '';
-    root.appendChild(element('div', 'cops-net-root-title', model.root.label));
-    root.appendChild(element('div', 'cops-net-root-subtitle', model.root.subtitle));
+    var identity = element('div', 'cops-net-root-identity');
+    identity.appendChild(element('div', 'cops-net-root-title', model.root.label));
+    identity.appendChild(element('div', 'cops-net-root-subtitle', model.root.subtitle));
+    root.appendChild(identity);
     if (Array.isArray(model.summary) && model.summary.length > 0) {
       var stats = element('div', 'cops-net-root-stats');
       model.summary.forEach(function(stat) {
@@ -734,6 +736,7 @@
       root.appendChild(stats);
     }
     domains.textContent = '';
+    domains.style.setProperty('--cops-net-domain-count', Math.max(1, (model.domains || []).length));
     (model.domains || []).forEach(function(domain) { domains.appendChild(domainElement(domain)); });
 
     Object.keys(state.expanded).forEach(function(cidr) {
@@ -840,7 +843,9 @@
     var viewport = document.getElementById('cops-net-flow-viewport');
     var stage = document.getElementById('cops-net-flow-stage');
     if (!viewport || !stage) return;
-    state.scale = Math.max(0.8, Math.min(1.25, (viewport.clientWidth - 24) / Math.max(stage.scrollWidth, 1)));
+    // The stage is responsive at scale 1. Fit is therefore a deterministic
+    // reset that cannot accumulate transformed margins or widen the page.
+    state.scale = 1;
     viewport.scrollLeft = 0;
     viewport.scrollTop = 0;
     applyScale();

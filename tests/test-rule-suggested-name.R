@@ -1,6 +1,7 @@
-# tests/test-rule-suggested-name.R — Regression tests for rule name prefill
+# tests/test-rule-suggested-name.R — Regression tests for generated rule names
 # and notification email validation.
 
+suppressPackageStartupMessages(library(shiny))
 source("R/utils.R")
 source("R/site.R")
 source("R/notification_config.R")
@@ -12,7 +13,7 @@ cat("suggested name basic: ")
 r <- list(metric = "cpu_temp_max_c", operator = ">=", threshold = "85",
           threshold2 = "", scope_type = "all", scope_value = "")
 n <- cops_rule_suggested_name(r)
-stopifnot(grepl("CPU Temperature", n), grepl(">= 85", n), grepl("\\(all\\)", n))
+stopifnot(identical(n, "CPU Temperature (max) | All infrastructure | >= 85"))
 cat("OK\n")
 
 cat("batch history presentation: ")
@@ -32,8 +33,11 @@ stopifnot(nrow(history) == 1, history$Hosts == 16L, history$Triggered == 16L,
 cat("OK\n")
 
 cat("generated name detection: ")
-generated <- list(name = "GPU Temperature (max) > 85 (all)", metric = "gpu_temp")
-custom <- list(name = "GPU burn-in warning", metric = "gpu_temp")
+generated <- list(metric = "gpu_temp", operator = ">", threshold = "85",
+                  threshold2 = "", scope_type = "all", scope_value = "")
+generated$name <- cops_rule_suggested_name(generated)
+custom <- generated
+custom$name <- "GPU burn-in warning"
 stopifnot(cops_rule_name_is_generated(generated), !cops_rule_name_is_generated(custom))
 cat("OK\n")
 
@@ -42,14 +46,40 @@ r <- list(metric = "bmc_status", operator = "becomes_unavailable",
           threshold = "", threshold2 = "", scope_type = "cluster",
           scope_value = "pioneer")
 n <- cops_rule_suggested_name(r)
-stopifnot(grepl("BMC Status becomes_unavailable", n), grepl("cluster: pioneer", n))
+stopifnot(identical(n, "BMC Status | Cluster pioneer | becomes unavailable"))
 cat("OK\n")
 
 cat("suggested name between: ")
 r <- list(metric = "gpu_temp", operator = "between", threshold = "70",
           threshold2 = "85", scope_type = "all", scope_value = "")
 n <- cops_rule_suggested_name(r)
-stopifnot(grepl("70 - 85", n))
+stopifnot(identical(n, "GPU Temperature (max) | All infrastructure | between 70 and 85"))
+cat("OK\n")
+
+cat("curated overview metrics: ")
+choices <- cops_rule_overview_metric_choices()
+ids <- unname(unlist(choices, use.names = FALSE))
+stopifnot(length(ids) <= 20, all(c("ssh_status", "cpu_temp_max_c", "power_w",
+  "memory_pct", "gpu_temp", "filesystem_used_pct", "sel_count") %in% ids),
+  !"disk_health" %in% ids, !"interface_state" %in% ids)
+cat("OK\n")
+
+cat("rule name is not fillable: ")
+editor_markup <- as.character(cops_rule_editor_modal())
+stopifnot(grepl('id="rule_name_preview"', editor_markup, fixed = TRUE),
+          !grepl('id="rule_name"', editor_markup, fixed = TRUE),
+          grepl("Generated automatically from metric, scope, and condition.",
+                editor_markup, fixed = TRUE))
+cat("OK\n")
+
+cat("operators match metric type: ")
+numeric_ops <- unname(cops_rule_operator_choices("cpu_pct"))
+ssh_ops <- unname(cops_rule_operator_choices("ssh_status"))
+slurm_ops <- unname(cops_rule_operator_choices("slurm_state"))
+stopifnot(">=" %in% numeric_ops, !"equals" %in% numeric_ops,
+          "becomes_unavailable" %in% ssh_ops,
+          !"becomes_unavailable" %in% slurm_ops,
+          "equals" %in% slurm_ops)
 cat("OK\n")
 
 cat("email valid: ")

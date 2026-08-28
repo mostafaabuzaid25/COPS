@@ -565,7 +565,7 @@
   gap: 12px;
   margin: 8px 0;
   font-size: 0.75rem;
-  color: var(--cops-text);
+  color: var(--cops-net-text);
   align-items: center;
 }
 
@@ -611,7 +611,7 @@
   border-radius: 8px;
   padding: 8px 12px;
   text-align: center;
-  color: var(--cops-contrast);
+  color: var(--cops-net-text);
   height: 100%;
   box-sizing: border-box;
   display: flex;
@@ -628,12 +628,6 @@
 .cops-net-root-subtitle {
   font-size: 0.7rem;
   color: var(--cops-net-text-dim);
-}
-
-.cops-net-flow-root .cops-net-root-card {
-  height: auto;
-  min-height: 80px;
-  padding: 14px 18px;
 }
 
 .cops-net-root-stats {
@@ -676,7 +670,7 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 4px 12px var(--cops-net-shadow);
 }
 
 .cops-net-header {
@@ -694,7 +688,7 @@
 .cops-net-title {
   font-weight: 700;
   font-size: 0.95rem;
-  color: var(--cops-contrast);
+  color: var(--cops-net-text);
   text-transform: uppercase;
   letter-spacing: 0.4px;
   white-space: nowrap;
@@ -766,7 +760,7 @@
 .cops-net-metric-value {
   font-size: 1.15rem;
   font-weight: 700;
-  color: var(--cops-contrast);
+  color: var(--cops-net-text);
   line-height: 1.1;
 }
 
@@ -834,7 +828,7 @@
 
 .cops-net-subnet-count {
   font-weight: 700;
-  color: var(--cops-contrast);
+  color: var(--cops-net-text);
   white-space: nowrap;
   min-width: 26px;
   text-align: right;

@@ -23,6 +23,23 @@ sendmail acceptance; final relay delivery remains visible in the host mail log.
 - Daily/weekly report schedules
 - Per-recipient hourly and pending-message safety caps
 
+The **Config > Notifications** workspace is divided into focused sections:
+
+- **Overview** — worker and sendmail health, queue/batch counts, and operator actions
+- **Rules** — custom rule list, health, activity batches, and delivery history
+- **Deliveries** — filterable outbox audit with exact subjects and retry details
+- **Settings & Routing** — global flood limits, built-in feeds, and recipient groups
+- **Metric Explorer** — telemetry available for building rules
+
+Only the active section loads its operational data. Opening Config does not
+run database migrations, query delivery history, or scan the metric registry.
+
+Rule names are not user-entered. COPS derives each name in **metric | scope |
+condition** order and refreshes stored names when definitions change. The rule
+editor offers a fast 18-metric operational catalog covering availability,
+collection, thermal, power, workload, memory, GPU, storage, and SEL data. The
+full dynamic sensor registry remains available in Metric Explorer.
+
 Rules have two independent time controls:
 
 - **Condition must stay true for** is an optional persistence filter.

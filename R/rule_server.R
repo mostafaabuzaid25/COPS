@@ -6,7 +6,6 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
   rule_testing <- reactiveVal(NULL)
   rule_trigger_result <- reactiveVal(NULL)
   selected_rule_id <- reactiveVal(NULL)
-  rule_name_user_edited <- reactiveVal(FALSE)
 
   # --- Helper: show a modal, first removing any existing modal. ---
   show_rule_modal <- function(modal) {
@@ -16,13 +15,15 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
 
   # --- Rule table with statuses ---
   output$rule_table <- DT::renderDT({
+    req(identical(input$config_tabs, "Notifications"),
+        identical(input$notify_section, "rules"))
     rules_trigger()
     con <- cops_notify_db()
     on.exit(DBI::dbDisconnect(con), add = TRUE)
     rules <- cops_rules_list(con)
     if (nrow(rules) == 0) return(DT::datatable(data.frame(
       Rule = character(0), Scope = character(0), Condition = character(0),
-      Type = character(0), Enabled = character(0), Health = character(0), ConditionStatus = character(0),
+      Type = character(0), Enabled = character(0), Health = character(0), Coverage = character(0), ConditionStatus = character(0),
       EmailStatus = character(0), `Last Triggered` = character(0),
       rule_id = character(0)
     ), rownames = FALSE, selection = "single", options = list(dom = "tip", pageLength = 10)))
@@ -35,6 +36,7 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
       Enabled = ifelse(rules$enabled == 1, "Yes", "No"),
       Health = ifelse(is.na(rules$evaluation_status) | !nzchar(rules$evaluation_status),
                       "NEVER", rules$evaluation_status),
+      Coverage = paste0(as.integer(rules$metric_count), " / ", as.integer(rules$scope_count)),
       ConditionStatus = character(nrow(rules)),
       EmailStatus = character(nrow(rules)),
       `Last Triggered` = ifelse(is.na(rules$last_triggered) | !nzchar(rules$last_triggered),
@@ -57,13 +59,15 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
     DT::datatable(df, rownames = FALSE, selection = "single", escape = FALSE,
                   options = list(dom = "tip", pageLength = 10, scrollX = TRUE,
                                  columnDefs = list(
-                                   list(targets = 9, visible = FALSE),
+                                   list(targets = 10, visible = FALSE),
                                    list(targets = 0, title = "Rule")
                                  )))
   }, server = FALSE)
 
   # --- Metric Explorer ---
   output$metric_explorer_table <- DT::renderDT({
+    req(identical(input$config_tabs, "Notifications"),
+        identical(input$notify_section, "metrics"))
     rules_trigger()
     data <- view_data()
     if (is.null(data) || is.null(data$nodes)) return(NULL)
@@ -96,7 +100,9 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
     rule$metric <- cops_or_dash(input$rule_metric, rule$metric)
     rule$scope_type <- cops_or_dash(input$rule_scope_type, rule$scope_type)
     rule$scope_value <- cops_or_dash(input$rule_scope_value, rule$scope_value)
-    health <- cops_rule_metric_health(rule, data)
+    base_metric <- !is.null(cops_rule_metric_def(rule$metric, COPS_RULE_METRICS))
+    registry <- if (base_metric) COPS_RULE_METRICS else cops_metric_registry(data)
+    health <- cops_rule_metric_health(rule, data, registry)
     cls <- if (isTRUE(health$valid)) "cops-banner cops-banner-info" else "cops-banner cops-banner-warn"
     div(class = cls,
       strong(paste0("Metric coverage: ", health$metric_count, " / ", health$scope_count, " nodes")),
@@ -119,26 +125,21 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
     ))
   })
 
-  # Apply the suggested name when the condition/scope changes, unless the user
-  # has edited the rule name field.
-  observeEvent(rule_auto_name(), {
-    if (is.null(rule_editing())) return()
-    if (rule_name_user_edited()) return()
-    auto <- rule_auto_name()
-    if (!nzchar(auto)) return()
-    if (!identical(cops_or_dash(input$rule_name, ""), auto)) {
-      updateTextInput(session, "rule_name", value = auto)
-    }
+  output$rule_name_preview <- renderUI({
+    name <- rule_auto_name()
+    div(class = "cops-rule-name-preview", cops_or_dash(name, "Select a metric and condition"))
   })
 
-  # Track when the user manually edits the rule name.
-  observeEvent(input$rule_name, {
-    if (is.null(rule_editing())) return()
-    if (rule_name_user_edited()) return()
-    # Compare to the current auto-suggested name without creating a dependency.
-    if (!identical(cops_or_dash(input$rule_name, ""), isolate(rule_auto_name()))) {
-      rule_name_user_edited(TRUE)
-    }
+  observeEvent(input$rule_metric, {
+    metric <- cops_or_dash(input$rule_metric, "")
+    choices <- cops_rule_operator_choices(metric)
+    current <- cops_or_dash(input$rule_operator, "")
+    values <- unname(choices)
+    selected <- if (current %in% values) current else if (
+      !is.null(cops_rule_metric_def(metric, COPS_RULE_METRICS)) &&
+      identical(cops_rule_metric_def(metric, COPS_RULE_METRICS)$data_type, "state")
+    ) "equals" else ">="
+    updateSelectInput(session, "rule_operator", choices = choices, selected = selected)
   }, ignoreInit = TRUE)
 
   # --- Row selection drives detail panel ---
@@ -156,6 +157,8 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
 
   # --- Detail panel ---
   output$rule_detail_panel <- renderUI({
+    req(identical(input$config_tabs, "Notifications"),
+        identical(input$notify_section, "rules"))
     rules_trigger()
     id <- selected_rule_id()
     if (is.null(id)) return(cops_rule_detail_ui(NULL, "—", "—", data.frame(), data.frame()))
@@ -180,6 +183,10 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
     status <- cops_rule_status(id, con)
     cops_rule_detail_ui(rule, status$cond_status, status$email_status, events, outbox)
   })
+
+  outputOptions(output, "rule_table", suspendWhenHidden = TRUE)
+  outputOptions(output, "rule_detail_panel", suspendWhenHidden = TRUE)
+  outputOptions(output, "metric_explorer_table", suspendWhenHidden = TRUE)
 
   output$rule_trigger_result <- renderText({
     res <- rule_trigger_result()
@@ -213,8 +220,6 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
     con <- cops_notify_db()
     on.exit(DBI::dbDisconnect(con), add = TRUE)
     r <- cops_rule_default("New Rule")
-    r$name <- cops_rule_suggested_name(r)
-    rule_name_user_edited(FALSE)
     rule_editing(r)
     show_rule_modal(cops_rule_editor_modal())
     data <- view_data()
@@ -229,9 +234,7 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
     on.exit(DBI::dbDisconnect(con), add = TRUE)
     rule <- cops_rule_get(id, con)
     if (!is.null(rule)) {
-      generated_name <- cops_rule_name_is_generated(rule)
-      if (generated_name) rule$name <- cops_rule_suggested_name(rule)
-      rule_name_user_edited(!generated_name)
+      rule$name <- cops_rule_suggested_name(rule)
       rule_editing(rule)
       show_rule_modal(cops_rule_editor_modal())
       data <- view_data()
@@ -353,7 +356,6 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
     saved <- cops_rule_save(rule, con, actor = session_role())
     removeModal()
     rule_editing(NULL)
-    rule_name_user_edited(FALSE)
     rules_trigger(rules_trigger() + 1)
     showNotification(paste0("Rule saved: ", saved$name), type = "message", duration = 3)
   })
@@ -421,20 +423,20 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
   invisible(NULL)
 }
 
-# Helper: update editor inputs from rule object, populating metric list from current snapshot.
+# Helper: update editor inputs from a rule object. The editor uses the small,
+# static overview catalog; the full dynamic registry is intentionally not built
+# while opening a modal.
 update_rule_editor_inputs <- function(session, rule, data = NULL) {
-  metrics <- COPS_RULE_METRICS
   selected <- cops_or_dash(rule$metric, "")
-  if (!is.null(data) && !is.null(data$nodes)) {
-    metrics <- cops_metric_registry(data)
-  }
-  choices <- cops_rule_metric_choices(metrics, data = data, top_n = 50, selected = selected)
+  choices <- cops_rule_overview_metric_choices(selected)
   updateSelectInput(session, "rule_metric", choices = choices, selected = selected)
 
-  updateTextInput(session, "rule_name", value = cops_or_dash(rule$name, ""))
   updateTextAreaInput(session, "rule_description", value = cops_or_dash(rule$description, ""))
   updateCheckboxInput(session, "rule_enabled", value = isTRUE(as.integer(rule$enabled) == 1))
-  updateSelectInput(session, "rule_operator", selected = cops_or_dash(rule$operator, ">="))
+  operator <- cops_or_dash(rule$operator, ">=")
+  operator_choices <- cops_rule_operator_choices(selected)
+  if (!(operator %in% unname(operator_choices))) operator <- unname(operator_choices)[1]
+  updateSelectInput(session, "rule_operator", choices = operator_choices, selected = operator)
   updateTextInput(session, "rule_threshold", value = cops_or_dash(rule$threshold, ""))
   updateTextInput(session, "rule_threshold2", value = cops_or_dash(rule$threshold2, ""))
 
@@ -495,9 +497,9 @@ collect_rule_from_input <- function(input) {
     input$rule_batch_window
   }
 
-  list(
+  rule <- list(
     rule_id = cops_or_dash(input$rule_id_edit, ""),
-    name = input$rule_name,
+    name = "",
     description = input$rule_description,
     enabled = input$rule_enabled,
     metric = input$rule_metric,
@@ -521,4 +523,6 @@ collect_rule_from_input <- function(input) {
     recovery_body_template = "Recovery is included in the next rule activity table.",
     cooldown_seconds = cooldown
   )
+  rule$name <- cops_rule_suggested_name(rule)
+  rule
 }

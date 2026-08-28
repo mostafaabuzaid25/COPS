@@ -32,16 +32,12 @@ cops_rule_definition_signature <- function(rule) {
   digest::digest(paste(values, collapse = "|"), "sha1", serialize = FALSE)
 }
 
-# Generated names begin with the registered metric label and end with the
-# generated scope marker. This lets condition edits keep system-created names
-# truthful without overwriting concise custom names such as "GPU burn-in".
+# Rule names are system-owned. They are a stable rendering of metric, scope,
+# and condition, so the table and email subject can never drift from what the
+# worker actually evaluates.
 cops_rule_name_is_generated <- function(rule, metrics = COPS_RULE_METRICS) {
   name <- cops_or_dash(rule$name, "")
-  metric <- cops_or_dash(rule$metric, "")
-  def <- cops_rule_metric_def(metric, metrics)
-  label <- if (!is.null(def) && nzchar(cops_or_dash(def$label, ""))) def$label else metric
-  nzchar(label) && startsWith(name, paste0(label, " ")) &&
-    grepl(" \\([^()]+\\)$", name)
+  identical(name, cops_rule_suggested_name(rule, metrics))
 }
 
 #' List all non-deleted rules.
@@ -108,6 +104,7 @@ cops_rule_save <- function(rule, con = NULL, actor = "system") {
   con <- if (is.null(con)) cops_notify_db() else con
   on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
 
+  rule$name <- cops_rule_suggested_name(rule)
   v <- cops_rule_validate(rule, con)
   if (!isTRUE(v)) stop(v)
 
@@ -119,10 +116,6 @@ cops_rule_save <- function(rule, con = NULL, actor = "system") {
   } else {
     existing <- cops_rule_get(rule$rule_id, con)
     if (is.null(existing)) stop("Rule not found: ", rule$rule_id)
-    if (identical(cops_or_dash(rule$name, ""), cops_or_dash(existing$name, "")) &&
-        cops_rule_name_is_generated(existing)) {
-      rule$name <- cops_rule_suggested_name(rule)
-    }
     rule$created_at <- existing$created_at
     rule$created_by <- existing$created_by
     # If the rule is being switched off, stop all in-flight notifications.
@@ -208,7 +201,9 @@ cops_rule_duplicate <- function(rule_id, con = NULL, actor = "system") {
   r <- cops_rule_get(rule_id, con)
   if (is.null(r)) stop("Rule not found: ", rule_id)
   r$rule_id <- NULL
-  r$name <- paste0(r$name, " (copy)")
+  # A duplicate has the same derived name until its condition changes. Keep it
+  # disabled so it cannot double-send while an administrator edits it via API.
+  r$enabled <- FALSE
   r$trigger_count <- 0
   r$last_triggered <- NA_character_
   cops_rule_save(r, con, actor)
@@ -223,13 +218,17 @@ cops_rule_import <- function(rule, con = NULL, actor = "system") {
   rule$rule_id <- NULL
   rule$trigger_count <- 0
   rule$last_triggered <- NA_character_
+  rule$name <- cops_rule_suggested_name(rule)
 
-  # Re-importing a rule with the same name updates the existing rule rather
-  # than creating a duplicate.
+  # Re-importing the same executable definition updates it. Names are derived
+  # display values and are not identifiers.
   existing <- tryCatch(cops_rules_list(con), error = function(e) NULL)
-  if (!is.null(existing) && nzchar(cops_or_dash(rule$name, ""))) {
-    rows <- existing[existing$name == rule$name, , drop = FALSE]
-    if (nrow(rows) > 0) rule$rule_id <- rows$rule_id[1]
+  if (!is.null(existing) && nrow(existing) > 0) {
+    signature <- cops_rule_definition_signature(rule)
+    matches <- vapply(seq_len(nrow(existing)), function(i) {
+      identical(cops_rule_definition_signature(as.list(existing[i, , drop = FALSE])), signature)
+    }, logical(1))
+    if (any(matches)) rule$rule_id <- existing$rule_id[which(matches)[1]]
   }
 
   cops_rule_save(rule, con, actor)
@@ -1112,6 +1111,7 @@ cops_rules_evaluate <- function(data, con = NULL) {
     return(invisible(NULL))
   }
 
+  cops_rules_sync_generated_names(con)
   rules <- cops_rules_list(con)
   rules <- rules[rules$enabled == 1L, , drop = FALSE]
   if (nrow(rules) == 0) return(invisible(NULL))
@@ -1134,6 +1134,9 @@ cops_rules_evaluate <- function(data, con = NULL) {
     }, error = function(e) {
       detail <- paste0("Rule ", rule$rule_id, " failed to evaluate: ", conditionMessage(e))
       errors <<- c(errors, detail)
+      try(cops_rule_store_health(rule$rule_id, list(
+        status = "ERROR", valid = FALSE, scope_count = 0L,
+        metric_count = 0L, detail = detail), con), silent = TRUE)
       warning(detail)
     })
   }
@@ -1351,6 +1354,20 @@ cops_rule_validate <- function(rule, con = NULL) {
 
   op <- cops_or_dash(rule$operator, "")
   if (!nzchar(op)) errors <- c(errors, "Operator is required")
+  if (!is.null(cops_rule_metric_def(metric, registry))) {
+    definition <- cops_rule_metric_def(metric, registry)
+    data_type <- cops_or_dash(definition$data_type, "numeric")
+    numeric_ops <- c(">", ">=", "<", "<=", "=", "==", "!=", "between", "outside")
+    state_ops <- c("equals", "does_not_equal", "changes_to", "changes_from")
+    if (metric %in% c("ssh_status", "bmc_status")) {
+      state_ops <- c(state_ops, "becomes_unavailable", "remains_unavailable", "recovers")
+    }
+    allowed <- if (identical(data_type, "state")) state_ops else numeric_ops
+    if (nzchar(op) && !(op %in% allowed)) {
+      errors <- c(errors, paste0("Operator '", op, "' is not valid for ",
+        cops_or_dash(definition$label, metric)))
+    }
+  }
 
   needs_threshold <- !op %in% c("becomes_unavailable", "remains_unavailable", "recovers")
   threshold <- cops_or_dash(rule$threshold, "")
@@ -1413,21 +1430,6 @@ cops_rule_validate <- function(rule, con = NULL) {
       !is.null(cops_rule_metric_def(metric, registry))) {
     health <- cops_rule_metric_health(rule, snapshot, registry)
     if (!isTRUE(health$valid)) errors <- c(errors, health$detail)
-  }
-
-  # Uniqueness check for new rules or renames.
-  close_con <- is.null(con)
-  con <- if (is.null(con)) cops_notify_db() else con
-  on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
-  existing <- tryCatch(cops_rules_list(con), error = function(e) NULL)
-  if (!is.null(existing) && nzchar(name)) {
-    others <- existing[existing$name == name, , drop = FALSE]
-    if (nrow(others) > 0) {
-      if (is.null(rule$rule_id) || !nzchar(rule$rule_id) ||
-          any(others$rule_id != rule$rule_id)) {
-        errors <- c(errors, "A rule with this name already exists")
-      }
-    }
   }
 
   if (length(errors) > 0) return(paste(errors, collapse = "; "))
@@ -1837,7 +1839,7 @@ cops_rule_from_json <- function(text, con = NULL, actor = "system") {
 cops_rule_default <- function(name = "New Rule", metric = "cpu_temp_max_c") {
   def <- cops_rule_metric_def(metric)
   unit <- if (!is.null(def)) def$unit else ""
-  list(
+  rule <- list(
     rule_id = NULL,
     name = name,
     description = "",
@@ -1887,6 +1889,8 @@ cops_rule_default <- function(name = "New Rule", metric = "cpu_temp_max_c") {
     logical_type = "basic",
     conditions = ""
   )
+  rule$name <- cops_rule_suggested_name(rule)
+  rule
 }
 
 #' Status helpers used by rule table and detail panel.
@@ -2058,37 +2062,79 @@ cops_rules_status_bulk <- function(rule_ids, con = NULL) {
   result
 }
 
-#' Build a short, human-readable rule name from condition/scope.
+#' Human-readable scope used by generated rule names.
+cops_rule_scope_label <- function(rule) {
+  scope_type <- cops_or_dash(rule$scope_type, "all")
+  scope_value <- cops_or_dash(rule$scope_value, "")
+  switch(scope_type,
+    all = "All infrastructure",
+    all_infrastructure = "All infrastructure",
+    node = paste("Node", scope_value),
+    nodes = paste("Nodes", scope_value),
+    cluster = paste("Cluster", scope_value),
+    clusters = paste("Clusters", scope_value),
+    rack = paste("Rack", scope_value),
+    node_type = paste("Type", scope_value),
+    cpu_nodes = "CPU nodes",
+    gpu_nodes = "GPU nodes",
+    has_gpu = "GPU-capable nodes",
+    if (nzchar(scope_value)) paste(scope_type, scope_value) else scope_type
+  )
+}
+
+#' Human-readable condition used by generated rule names.
+cops_rule_condition_label <- function(rule) {
+  operator <- cops_or_dash(rule$operator, "")
+  threshold <- cops_or_dash(rule$threshold, "")
+  threshold2 <- cops_or_dash(rule$threshold2, "")
+  operator_label <- switch(operator,
+    becomes_unavailable = "becomes unavailable",
+    remains_unavailable = "remains unavailable",
+    does_not_equal = "does not equal",
+    does_not_contain = "does not contain",
+    changes_to = "changes to",
+    changes_from = "changes from",
+    operator
+  )
+  if (operator %in% c("becomes_unavailable", "remains_unavailable", "recovers")) {
+    return(operator_label)
+  }
+  if (operator %in% c("between", "outside") && nzchar(threshold2)) {
+    return(paste(operator_label, threshold, "and", threshold2))
+  }
+  if (!nzchar(threshold)) threshold <- "?"
+  paste(operator_label, threshold)
+}
+
+#' Build a stable rule name in metric -> scope -> condition order.
 cops_rule_suggested_name <- function(rule, metrics = COPS_RULE_METRICS) {
   metric <- cops_or_dash(rule$metric, "")
   def <- cops_rule_metric_def(metric, metrics)
   metric_label <- if (!is.null(def) && !is.null(def$label) && nzchar(def$label)) def$label else metric
-
-  operator <- cops_or_dash(rule$operator, "")
-  threshold <- cops_or_dash(rule$threshold, "")
-  threshold2 <- cops_or_dash(rule$threshold2, "")
-  st <- cops_or_dash(rule$scope_type, "all")
-  sv <- cops_or_dash(rule$scope_value, "")
-
-  scope_label <- if (identical(st, "all") || !nzchar(st)) {
-    "all"
-  } else if (nzchar(sv)) {
-    paste0(st, ": ", sv)
-  } else {
-    st
-  }
-
-  if (operator %in% c("between", "outside") && nzchar(threshold2)) {
-    threshold <- paste(threshold, threshold2, sep = " - ")
-  }
-
-  name <- if (operator %in% c("becomes_unavailable", "remains_unavailable", "recovers")) {
-    paste(metric_label, operator, paste0("(", scope_label, ")"))
-  } else {
-    if (!nzchar(threshold)) threshold <- "?"
-    paste(metric_label, operator, threshold, paste0("(", scope_label, ")"))
-  }
-
+  name <- paste(metric_label, cops_rule_scope_label(rule),
+                cops_rule_condition_label(rule), sep = " | ")
   if (nchar(name) > 120) name <- substr(name, 1, 120)
   name
+}
+
+#' Bring stored names into line with their executable definitions.
+cops_rules_sync_generated_names <- function(con = NULL, actor = "system") {
+  close_con <- is.null(con)
+  con <- if (is.null(con)) cops_notify_db() else con
+  on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
+  rules <- cops_rules_list(con)
+  if (nrow(rules) == 0) return(invisible(0L))
+  changed <- 0L
+  now <- format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")
+  for (i in seq_len(nrow(rules))) {
+    rule <- as.list(rules[i, , drop = FALSE])
+    generated <- cops_rule_suggested_name(rule)
+    if (!identical(cops_or_dash(rule$name, ""), generated)) {
+      DBI::dbExecute(con,
+        "UPDATE notification_rules SET name = ?, updated_at = ?, updated_by = ? WHERE rule_id = ?",
+        params = list(generated, now, actor, rule$rule_id))
+      changed <- changed + 1L
+    }
+  }
+  invisible(changed)
 }

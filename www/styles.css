@@ -1997,6 +1997,197 @@ hr { border-color: var(--cops-border); }
 .cops-state-warn { color: #f59e0b; }
 
 /* ==========================================================================
+   Config > Notifications — sectioned, lazy operations workspace
+   ========================================================================== */
+
+.cops-notify-shell {
+  min-width: 0;
+}
+
+.cops-notify-titlebar,
+.cops-notify-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.cops-notify-titlebar {
+  padding: 2px 2px 12px;
+}
+
+.cops-notify-titlebar h4,
+.cops-notify-heading h4 {
+  margin: 0 0 4px;
+}
+
+.cops-notify-titlebar p,
+.cops-notify-heading p {
+  margin: 0;
+}
+
+.cops-notify-shell > .tabbable > .nav-tabs {
+  position: sticky;
+  top: 52px;
+  z-index: 20;
+  margin: 0 -14px 16px;
+  padding: 0 14px;
+  background: var(--cops-bg-2);
+}
+
+.cops-notify-shell > .tabbable > .tab-content {
+  min-height: 260px;
+}
+
+.cops-notify-shell .cops-ds-kpi-grid {
+  margin: 16px 0;
+}
+
+.cops-notify-overview-grid,
+.cops-notify-settings-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin: 14px 0;
+}
+
+.cops-notify-actions {
+  margin-top: 14px;
+}
+
+.cops-notify-filterbar {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+  padding: 12px;
+  background: var(--cops-bg-2);
+  border: 1px solid var(--cops-border);
+  border-radius: 4px;
+}
+
+.cops-notify-filterbar .form-group {
+  margin-bottom: 0;
+}
+
+.cops-notify-filterbar .btn {
+  margin-bottom: 0;
+}
+
+.cops-notify-routing-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.cops-notify-routing-group {
+  min-width: 0;
+  background: var(--cops-bg-3);
+  border: 1px solid var(--cops-border);
+  border-radius: 4px;
+}
+
+.cops-notify-routing-group[open] {
+  border-color: var(--cops-accent-dim);
+}
+
+.cops-notify-routing-group summary {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 12px;
+  cursor: pointer;
+  list-style: none;
+  text-transform: capitalize;
+}
+
+.cops-notify-routing-group summary::-webkit-details-marker {
+  display: none;
+}
+
+.cops-notify-routing-group summary::before {
+  content: "+";
+  color: var(--cops-accent);
+  font-family: var(--cops-mono);
+  font-weight: 700;
+}
+
+.cops-notify-routing-group[open] summary::before {
+  content: "−";
+}
+
+.cops-notify-routing-name {
+  margin-right: auto;
+  font-weight: 600;
+  color: var(--cops-text);
+}
+
+.cops-notify-routing-body {
+  padding: 0 12px 12px 34px;
+  border-top: 1px solid var(--cops-border);
+}
+
+.cops-notify-feed-grid .checkbox {
+  margin-top: 6px;
+  margin-bottom: 10px;
+  text-transform: capitalize;
+}
+
+.cops-notify-delivery-table {
+  table-layout: auto;
+  min-width: 980px;
+  margin-bottom: 0;
+}
+
+.cops-notify-delivery-table th {
+  white-space: nowrap;
+}
+
+.cops-rule-name-block {
+  margin-bottom: 16px;
+}
+
+.cops-rule-name-preview {
+  min-height: 38px;
+  padding: 9px 11px;
+  color: var(--cops-text);
+  background: var(--cops-bg-3);
+  border: 1px solid var(--cops-border-2);
+  border-left: 3px solid var(--cops-accent);
+  border-radius: 3px;
+  font-family: var(--cops-mono);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.cops-notify-subject {
+  min-width: 260px;
+  max-width: 520px;
+  white-space: normal !important;
+  word-break: break-word;
+}
+
+.cops-notify-error {
+  max-width: 340px;
+  white-space: normal !important;
+  word-break: break-word;
+}
+
+@media (max-width: 900px) {
+  .cops-notify-overview-grid,
+  .cops-notify-settings-grid,
+  .cops-notify-routing-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .cops-notify-titlebar,
+  .cops-notify-heading {
+    flex-direction: column;
+  }
+}
+
+/* ==========================================================================
    Brief branded login splash — replaces the old timed preloader
    ========================================================================== */
 
