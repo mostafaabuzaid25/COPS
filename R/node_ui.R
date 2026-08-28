@@ -1478,14 +1478,13 @@ cops_node_header <- function(node) {
 #' Full node drawer with tabs (rule 17, plus Console listed as Phase 6).
 cops_node_drawer <- function(node, telemetry = NULL, selected_tab = "Overview") {
   tabs <- list(
-    tabPanel("Overview",    cops_tab_overview(node)),
-    tabPanel("Topology",    cops_tab_topology(node, telemetry)),
-    tabPanel("Slurm",       cops_tab_slurm(node)),
-    tabPanel("Hardware Group", cops_tab_hardware_group(node)),
-    tabPanel("Jobs",        cops_tab_jobs(node)),
-    tabPanel("SEL",         cops_tab_sel(node)),
-    tabPanel("BIOS/Hardware", cops_tab_bios(node)),
-    tabPanel("Maintenance", cops_tab_console(node))
+    tabPanel("Overview",       cops_tab_overview(node)),
+    tabPanel("Topology",       cops_tab_topology(node, telemetry)),
+    tabPanel("Cluster / Groups", cops_tab_slurm(node)),
+    tabPanel("Jobs",           cops_tab_jobs(node)),
+    tabPanel("SEL",            cops_tab_sel(node)),
+    tabPanel("BIOS/Hardware",  cops_tab_bios(node)),
+    tabPanel("Maintenance",    cops_tab_console(node))
   )
   tagList(
     cops_node_header(node),

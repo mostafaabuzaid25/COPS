@@ -218,6 +218,9 @@ ui <- fluidPage(
     })();
   )---")),
 
+  # --- Hidden session token input (always present for token restore) ---
+  cops_auth_token_ui(),
+
   # --- Login layer (shown until authenticated) ---
   uiOutput("login_page"),
 
@@ -346,6 +349,8 @@ server <- function(input, output, session) {
   })
 
   authenticated  <- reactiveVal(FALSE)
+  auth_ready     <- reactiveVal(FALSE)
+  auth_ready_tick <- reactiveVal(0L)
   session_user   <- reactiveVal(NULL)
   session_token  <- reactiveVal(NULL)
   session_capabilities <- reactiveVal(character(0))
@@ -362,6 +367,7 @@ server <- function(input, output, session) {
   notify_ui_trigger <- reactiveVal(0)
 
   output$login_page <- renderUI({
+    if (!isTRUE(auth_ready())) return(NULL)
     if (isTRUE(authenticated())) return(NULL)
     page <- login_page_state()
     ui <- switch(page,
@@ -395,6 +401,7 @@ server <- function(input, output, session) {
   })
 
   output$main_app <- renderUI({
+    if (!isTRUE(auth_ready())) return(NULL)
     if (!isTRUE(authenticated())) return(NULL)
     ui <- cops_main_app_ui()
     session$sendCustomMessage("cops:ui-ready", list(authenticated = TRUE))
@@ -403,6 +410,7 @@ server <- function(input, output, session) {
 
   # Session token persistence via localStorage
   observeEvent(input$cops_session_token, {
+    on.exit(auth_ready(TRUE), add = TRUE)
     tok <- input$cops_session_token
     if (!is.character(tok) || !nzchar(tok)) {
       session_token(NULL)
@@ -434,6 +442,20 @@ server <- function(input, output, session) {
     session_token(tok); session_user(u); session_capabilities(caps)
     session_role(cops_capabilities_to_role(caps))
     authenticated(TRUE)
+  })
+
+  # If the browser does not send a session token quickly, un-block the UI anyway.
+  observe({
+    if (isTRUE(auth_ready())) return()
+    isolate({
+      tick <- auth_ready_tick()
+      if (tick < 2L) {
+        auth_ready_tick(tick + 1L)
+        invalidateLater(1500, session)
+      } else {
+        auth_ready(TRUE)
+      }
+    })
   })
 
   # Refresh auth mode periodically

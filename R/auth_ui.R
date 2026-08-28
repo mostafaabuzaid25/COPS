@@ -2,28 +2,12 @@
 # auth_ui.R — Shiny UI pieces for the new COPS auth system
 # =============================================================================
 
-#' Login page UI.
-cops_login_ui <- function() {
-  div(class = "cops-login-overlay", style = "background:#ffffff;",
-    div(class = "cops-login-card",
-      tags$img(src = paste0("brand/logos/svg/cops-mark-light.svg?v=",
-                             as.integer(file.info("www/brand/logos/svg/cops-mark-light.svg")$mtime)),
-               class = "cops-login-logo", alt = "COPS"),
-      div(class = "cops-login-title", "COPS"),
-      div(class = "cops-login-sub", "Sign in with your Linux username and authenticator"),
-      div(class = "cops-login-form",
-        textInput("cops_login_username", "Username", placeholder = "Linux username"),
-        textInput("cops_login_totp", "Authenticator Code", placeholder = "6-digit code"),
-        actionButton("cops_login_btn", "Sign In", class = "btn btn-primary btn-block"),
-        div(style = "display:none;", textInput("cops_session_token", "", value = "")),
-        uiOutput("cops_login_error"),
-        br(),
-        actionLink("cops_enroll_start", "Request access"),
-        br(),
-        actionLink("cops_reset_start", "Lost authenticator? Reset")
-      ),
-    ),
-    # localStorage reader / writer
+#' Hidden session-token input and localStorage reader/writer.
+#' Placed outside the login overlay so the browser can send a stored token
+#' before the login UI is rendered.
+cops_auth_token_ui <- function() {
+  tagList(
+    div(style = "display:none;", textInput("cops_session_token", "", value = "")),
     tags$script(HTML("
       Shiny.addCustomMessageHandler('cops_auth_token', function(message) {
         if (message && message.token) {
@@ -42,6 +26,29 @@ cops_login_ui <- function() {
         }
       })();
     "))
+  )
+}
+
+#' Login page UI.
+cops_login_ui <- function() {
+  div(class = "cops-login-overlay", style = "background:#ffffff;",
+    div(class = "cops-login-card",
+      tags$img(src = paste0("brand/logos/svg/cops-mark-light.svg?v=",
+                             as.integer(file.info("www/brand/logos/svg/cops-mark-light.svg")$mtime)),
+               class = "cops-login-logo", alt = "COPS"),
+      div(class = "cops-login-title", "COPS"),
+      div(class = "cops-login-sub", "Sign in with your Linux username and authenticator"),
+      div(class = "cops-login-form",
+        textInput("cops_login_username", "Username", placeholder = "Linux username"),
+        textInput("cops_login_totp", "Authenticator Code", placeholder = "6-digit code"),
+        actionButton("cops_login_btn", "Sign In", class = "btn btn-primary btn-block"),
+        uiOutput("cops_login_error"),
+        br(),
+        actionLink("cops_enroll_start", "Request access"),
+        br(),
+        actionLink("cops_reset_start", "Lost authenticator? Reset")
+      ),
+    )
   )
 }
 
