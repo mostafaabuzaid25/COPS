@@ -43,6 +43,46 @@ COPS_RULE_METRICS <- list(
   list(id = "psu_power",        label = "PSU Power",                unit = "W",   category = "Power", path = c("bmc", "psu", "power"), data_type = "numeric", per_component = "psu_id")
 )
 
+# Fast, high-signal catalog for the rule editor. The complete dynamic registry
+# remains available in Metric Explorer, but opening a rule must not scan every
+# sensor, NIC, filesystem, and GPU device across the data center.
+COPS_RULE_OVERVIEW_METRIC_GROUPS <- list(
+  "Availability & Collection" = c(
+    "ssh_status", "bmc_status", "power_state", "slurm_state", "snapshot_age_min"
+  ),
+  "Thermal & Power" = c(
+    "cpu_temp_max_c", "inlet_temp_c", "power_w"
+  ),
+  "Workload & Capacity" = c(
+    "cpu_pct", "memory_pct", "memory_available_mb", "load_1"
+  ),
+  "GPU" = c(
+    "gpu_temp", "gpu_util", "gpu_mem_util", "gpu_power"
+  ),
+  "Storage & Hardware" = c(
+    "filesystem_used_pct", "sel_count"
+  )
+)
+
+cops_rule_overview_metric_choices <- function(selected = NULL) {
+  by_id <- setNames(COPS_RULE_METRICS,
+                    vapply(COPS_RULE_METRICS, function(metric) metric$id, ""))
+  choices <- lapply(COPS_RULE_OVERVIEW_METRIC_GROUPS, function(ids) {
+    ids <- ids[ids %in% names(by_id)]
+    setNames(ids, vapply(ids, function(id) by_id[[id]]$label, ""))
+  })
+  choices <- choices[lengths(choices) > 0]
+
+  selected <- cops_or_dash(selected, "")
+  included <- unname(unlist(choices, use.names = FALSE))
+  if (nzchar(selected) && !(selected %in% included)) {
+    definition <- cops_rule_metric_def(selected, COPS_RULE_METRICS)
+    label <- if (is.null(definition)) selected else definition$label
+    choices <- c(list("Existing Rule Metric" = setNames(selected, label)), choices)
+  }
+  choices
+}
+
 #' Build a complete metric registry from a COPS snapshot.
 #' Returns a list of metric definitions (same shape as COPS_RULE_METRICS).
 cops_metric_registry <- function(data) {

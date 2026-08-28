@@ -96,8 +96,8 @@ cops_rule_delivery_history <- function(outbox) {
     stringsAsFactors = FALSE, check.names = FALSE)
 }
 
-#' Rule manager card embedded inside Config > Notifications.
-cops_rule_manager_ui <- function() {
+#' Rule list embedded inside Config > Notifications > Rules.
+cops_rule_list_ui <- function() {
   tagList(
     h4("Notification Rules"),
     div(class = "cops-ds-card compact",
@@ -119,7 +119,14 @@ cops_rule_manager_ui <- function() {
         uiOutput("rule_detail_panel")
       )
     ),
-    br(),
+    br()
+  )
+}
+
+#' Metric explorer embedded inside Config > Notifications > Metric Explorer.
+cops_metric_explorer_ui <- function() {
+  tagList(
+    h4("Metric Explorer"),
     div(class = "cops-ds-card compact",
       div(class = "cops-ds-card-header", "Metric Explorer"),
       div(class = "cops-ds-card-body",
@@ -130,6 +137,11 @@ cops_rule_manager_ui <- function() {
     ),
     br()
   )
+}
+
+#' Compatibility wrapper for callers that still need both rule panels.
+cops_rule_manager_ui <- function() {
+  tagList(cops_rule_list_ui(), cops_metric_explorer_ui())
 }
 
 #' Rule detail panel with status and actions.
@@ -160,8 +172,6 @@ cops_rule_detail_ui <- function(rule, cond_status, email_status, events, outbox,
       actionButton("rule_trigger", "Trigger Rule", icon = icon("bolt"),
                    class = "cops-ds-btn cops-ds-btn-primary"),
       actionButton("rule_edit", "Edit Rule", icon = icon("edit"),
-                   class = "cops-ds-btn cops-ds-btn-outline"),
-      actionButton("rule_duplicate", "Duplicate", icon = icon("copy"),
                    class = "cops-ds-btn cops-ds-btn-outline"),
       action_btn,
       actionButton("rule_delete", "Delete Rule", icon = icon("trash"),
@@ -228,20 +238,29 @@ cops_rule_editor_modal <- function() {
                    class = "cops-ds-btn cops-ds-btn-primary")
     ),
     div(class = "cops-ds-form",
-      textInput("rule_name", "Rule Name", value = "", width = "100%"),
+      div(class = "cops-rule-name-block",
+        div(class = "control-label", "Rule name"),
+        uiOutput("rule_name_preview"),
+        div(class = "cops-muted",
+            "Generated automatically from metric, scope, and condition.")),
       textAreaInput("rule_description", "Description", value = "", rows = 2, resize = "vertical"),
       checkboxInput("rule_enabled", "Enabled", value = FALSE),
 
       h5("Condition"),
       div(class = "cops-ds-form-row",
-        selectInput("rule_metric", "Metric", choices = c("Loading..." = ""), width = "320px"),
-        selectInput("rule_operator", "Operator", choices = cops_rule_operator_choices(), width = "160px"),
+        selectInput("rule_metric", "Metric (data-center overview)",
+                    choices = cops_rule_overview_metric_choices(), width = "340px",
+                    selectize = FALSE),
+        selectInput("rule_operator", "Operator",
+                    choices = cops_rule_operator_choices("cpu_temp_max_c"), width = "180px"),
         textInput("rule_threshold", "Threshold", value = "", width = "120px"),
         conditionalPanel(
           condition = "input.rule_operator == 'between' || input.rule_operator == 'outside'",
           textInput("rule_threshold2", "Threshold 2", value = "", width = "120px")
         )
       ),
+      div(class = "cops-muted",
+          "This list contains the most useful availability, thermal, power, capacity, GPU, storage, and collection metrics. Use Metric Explorer for the full sensor catalog."),
       uiOutput("rule_metric_health"),
 
       div(class = "cops-ds-form-row",
@@ -368,16 +387,7 @@ cops_rule_import_modal <- function() {
 # Choice helpers for UI inputs
 cops_rule_metric_choices <- function(metrics = COPS_RULE_METRICS, data = NULL,
                                      top_n = NULL, selected = NULL) {
-  if (!is.null(data) && !is.null(data$nodes) && !is.null(top_n) && top_n > 0) {
-    df <- tryCatch(cops_metric_registry_df(data), error = function(e) NULL)
-    if (!is.null(df) && nrow(df) > 0) {
-      cnt <- sort(table(df$metric_id), decreasing = TRUE)
-      keep <- names(head(cnt, as.integer(top_n)))
-      sel <- cops_or_dash(selected, "")
-      if (nzchar(sel)) keep <- union(keep, sel)
-      metrics <- Filter(function(m) m$id %in% keep, metrics)
-    }
-  }
+  if (!is.null(top_n)) return(cops_rule_overview_metric_choices(selected))
   cats <- unique(vapply(metrics, function(m) cops_or_dash(m$category, "General"), ""))
   opts <- list()
   for (c in cats) {
@@ -392,26 +402,27 @@ cops_rule_metric_choices <- function(metrics = COPS_RULE_METRICS, data = NULL,
   opts
 }
 
-cops_rule_operator_choices <- function() {
-  c(
-    ">" = ">",
-    ">=" = ">=",
-    "<" = "<",
-    "<=" = "<=",
-    "=" = "=",
-    "!=" = "!=",
-    "between" = "between",
-    "outside range" = "outside",
-    "equals" = "equals",
-    "does not equal" = "does_not_equal",
-    "contains" = "contains",
-    "does not contain" = "does_not_contain",
-    "becomes unavailable" = "becomes_unavailable",
-    "remains unavailable" = "remains_unavailable",
-    "recovers" = "recovers",
-    "changes to" = "changes_to",
-    "changes from" = "changes_from"
+cops_rule_operator_choices <- function(metric = NULL) {
+  numeric_choices <- c(
+    ">" = ">", ">=" = ">=", "<" = "<", "<=" = "<=",
+    "=" = "=", "!=" = "!=", "between" = "between",
+    "outside range" = "outside"
   )
+  state_choices <- c(
+    "equals" = "equals", "does not equal" = "does_not_equal",
+    "changes to" = "changes_to", "changes from" = "changes_from"
+  )
+  if (cops_or_dash(metric, "") %in% c("ssh_status", "bmc_status")) {
+    state_choices <- c(state_choices,
+      "becomes unavailable" = "becomes_unavailable",
+      "remains unavailable" = "remains_unavailable",
+      "recovers" = "recovers")
+  }
+  definition <- cops_rule_metric_def(cops_or_dash(metric, ""), COPS_RULE_METRICS)
+  if (is.null(definition)) return(c(numeric_choices, state_choices))
+  if (identical(cops_or_dash(definition$data_type, "numeric"), "state")) {
+    state_choices
+  } else numeric_choices
 }
 
 cops_rule_recipient_choices <- function() {

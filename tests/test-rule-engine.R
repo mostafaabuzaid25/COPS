@@ -63,7 +63,8 @@ r$duration <- 0
 r$recovery_enabled <- TRUE
 r$recovery_threshold <- "80"
 rule <- cops_rule_save(r, con, "tester")
-stopifnot(!is.null(rule$rule_id), rule$name == "CPU Hot")
+stopifnot(!is.null(rule$rule_id),
+          rule$name == "CPU Temperature (max) | All infrastructure | >= 85")
 cat("OK\n")
 
 cat("rule list: ")
@@ -71,22 +72,19 @@ rules <- cops_rules_list(con)
 stopifnot(nrow(rules) == 1)
 cat("OK\n")
 
-cat("rule duplicate: ")
+cat("duplicate retains derived name and is disabled: ")
 dup <- cops_rule_duplicate(rule$rule_id, con, "tester")
-stopifnot(grepl("\\(copy\\)$", dup$name))
-cat("OK\n")
-
-cat("rule delete: ")
+stopifnot(identical(dup$name, rule$name), dup$enabled == 0L)
 cops_rule_delete(dup$rule_id, con, "tester")
-rules <- cops_rules_list(con)
-stopifnot(nrow(rules) == 1)
 cat("OK\n")
 
 cat("rule export/import: ")
 js <- cops_rule_to_json(rule$rule_id, con)
 stopifnot(nzchar(js))
 imp <- cops_rule_from_json(js, con, "tester")
-stopifnot(!is.null(imp$rule_id), imp$name == "CPU Hot", imp$trigger_count == 0)
+stopifnot(!is.null(imp$rule_id),
+          imp$name == "CPU Temperature (max) | All infrastructure | >= 85",
+          imp$trigger_count == 0)
 cat("OK\n")
 
 cat("rule below threshold: ")
@@ -123,8 +121,8 @@ stopifnot(nzchar(html_msg), grepl("class=\"cops-table\"", html_msg, fixed = TRUE
           grepl("@media only screen", html_msg, fixed = TRUE),
           grepl("Triggered</div>", html_msg, fixed = TRUE),
           grepl("Recovered</div>", html_msg, fixed = TRUE),
-          grepl("Condition: CPU Temperature (max) >= 85", text_msg, fixed = TRUE),
-          grepl("CPU Temperature (max) >= 85", batch_subject, fixed = TRUE),
+          grepl("Condition: CPU Temperature (max) | All infrastructure | >= 85", text_msg, fixed = TRUE),
+          grepl("CPU Temperature (max) | All infrastructure | >= 85", batch_subject, fixed = TRUE),
           grepl("1 triggered, 0 recovered", batch_subject, fixed = TRUE))
 cat("OK\n")
 
@@ -226,6 +224,30 @@ cat("OK\n")
 cat("rule state threshold: ")
 s <- cops_rule_get_state(rule$rule_id, "node01", con)
 stopifnot(!is.null(s), s$hostname == "node01")
+cat("OK\n")
+
+cat("missing collection does not create false recovery: ")
+missing_rule <- cops_rule_default(metric = "cpu_temp_max_c")
+missing_rule$enabled <- FALSE
+missing_rule$scope_type <- "node"
+missing_rule$scope_value <- "node-missing"
+missing_rule$recipient_group <- "hardware"
+missing_rule <- cops_rule_save(missing_rule, con, "tester")
+missing_rule$enabled <- 1L
+hot <- make_node(90)
+hot$node <- hot$hostname <- "node-missing"
+cops_rules_collect_grouped(missing_rule,
+  list(nodes = list(`node-missing` = hot), meta = list()), con)
+uncollected <- hot
+uncollected$bmc$cpu_temp_max_c <- list(status = "not_collected")
+cops_rules_collect_grouped(missing_rule,
+  list(nodes = list(`node-missing` = uncollected), meta = list()), con)
+missing_state <- cops_rule_get_state(missing_rule$rule_id, "node-missing", con)
+missing_transitions <- DBI::dbGetQuery(con,
+  "SELECT transition FROM notification_rule_transitions WHERE rule_id = ?",
+  params = list(missing_rule$rule_id))
+stopifnot(missing_state$active == 1L,
+          identical(missing_transitions$transition, "TRIGGERED"))
 cat("OK\n")
 
 cat("header injection protection: ")

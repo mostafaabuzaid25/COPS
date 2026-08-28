@@ -96,6 +96,14 @@ shell_time <- system.time(shell_html <- as.character(cops_network_infographic_ui
 expect_lt(shell_time, 0.1, "flow shell creation should complete in under 100 ms")
 expect(grepl("cops-net-flow-stage", shell_html, fixed = TRUE), "flow shell must contain the NOC stage")
 
+flow_css <- paste(readLines("www/network-topology.css", warn = FALSE), collapse = "\n")
+expect(!grepl("min-width: max-content", flow_css, fixed = TRUE),
+       "flow stage must not force document-level horizontal overflow")
+expect(grepl("--cops-net-domain-count", flow_css, fixed = TRUE),
+       "flow domains must use the responsive domain-count grid")
+expect(grepl("cops-net-root-card.cops-net-flow-root", flow_css, fixed = TRUE),
+       "network discovery must use the compact summary layout")
+
 subnet_html <- as.character(cops_network_subnet_detail_ui(model$subnets[[first_cidr]]))
 expect(!grepl("Hosts on this subnet", subnet_html, fixed = TRUE),
        "subnet detail must not contain the old host text block")
@@ -130,6 +138,10 @@ expect(grepl("hardwareDetails.querySelectorAll", flow_js, fixed = TRUE),
        "opening a hardware group must reveal its cluster node branches")
 expect(grepl("button, summary, a, input, select, textarea", flow_js, fixed = TRUE),
        "viewport panning must not intercept hardware or cluster expansion controls")
+expect(grepl("scale: 1,", flow_js, fixed = TRUE),
+       "responsive topology must start at page-fitting scale")
+expect(grepl("cops-net-root-identity", flow_js, fixed = TRUE),
+       "network discovery title and counters must be organized separately")
 
 cat(sprintf("network flow tests: OK (model %.3fs, flow median %.3fs, shell %.3fs, payload %d bytes)\n",
             model_time, stats::median(warm_times), shell_time,
