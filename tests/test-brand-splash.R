@@ -4,9 +4,14 @@ suppressPackageStartupMessages(library(shiny))
 source("R/auth_ui.R")
 
 html <- htmltools::renderTags(cops_login_ui())$html
+app_source <- paste(readLines("app.R", warn = FALSE), collapse = "\n")
 stopifnot(
-  grepl("cops-mark-animated.svg", html, fixed = TRUE),
-  grepl("cops-brand-splash", html, fixed = TRUE),
+  grepl("id = \"cops_initial_splash\"", app_source, fixed = TRUE),
+  grepl("cops-mark-animated.svg", app_source, fixed = TRUE),
+  grepl("shiny:connected", app_source, fixed = TRUE),
+  grepl("html,body{margin:0;background:#0b1017", app_source, fixed = TRUE),
+  !grepl("cops-brand-splash", html, fixed = TRUE),
+  !grepl("cops-login-card-waiting", html, fixed = TRUE),
   !grepl("cops_login_boot", html, fixed = TRUE),
   !grepl("Preparing secure login", html, fixed = TRUE),
   !grepl("10s", html, fixed = TRUE)

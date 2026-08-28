@@ -2011,6 +2011,23 @@ hr { border-color: var(--cops-border); }
   background: #0b1017;
 }
 
+.cops-initial-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  overflow: hidden;
+  background: #0b1017;
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 300ms ease, visibility 300ms ease;
+}
+
+.cops-initial-splash-done {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
 .cops-brand-splash {
   position: absolute;
   left: 50%;
@@ -2065,20 +2082,8 @@ hr { border-color: var(--cops-border); }
   transition: opacity 300ms ease, transform 300ms ease;
 }
 
-.cops-login-card-waiting {
-  opacity: 0;
-  visibility: hidden;
-  transform: translateY(10px);
-  pointer-events: none;
-}
-
-.cops-login-card-ready {
-  opacity: 1;
-  visibility: visible;
-  transform: translateY(0);
-}
-
 @media (prefers-reduced-motion: reduce) {
+  .cops-initial-splash,
   .cops-brand-splash,
   .cops-login-card {
     transition: none;
