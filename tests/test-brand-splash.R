@@ -4,6 +4,7 @@ suppressPackageStartupMessages(library(shiny))
 source("R/auth_ui.R")
 
 html <- htmltools::renderTags(cops_login_ui())$html
+token_html <- htmltools::renderTags(cops_auth_token_ui())$html
 app_source <- paste(readLines("app.R", warn = FALSE), collapse = "\n")
 stopifnot(
   grepl("id = \"cops_initial_splash\"", app_source, fixed = TRUE),
@@ -16,7 +17,11 @@ stopifnot(
   !grepl("cops-login-card-waiting", html, fixed = TRUE),
   !grepl("cops_login_boot", html, fixed = TRUE),
   !grepl("Preparing secure login", html, fixed = TRUE),
-  !grepl("10s", html, fixed = TRUE)
+  !grepl("10s", html, fixed = TRUE),
+  grepl("setToken(t)", token_html, fixed = TRUE),
+  grepl("localStorage.getItem('cops_session_token') || ''", token_html, fixed = TRUE),
+  grepl("session$onFlushed(function()", app_source, fixed = TRUE),
+  grepl("auth_ready(TRUE)", app_source, fixed = TRUE)
 )
 
 logo_paths <- c(

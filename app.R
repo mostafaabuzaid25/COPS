@@ -93,6 +93,7 @@ NETWORK_FLOW_CACHE <- cachem::cache_mem(
 
 source("R/recommendations.R")
 source("R/report.R")
+source("R/network_report.R")
 source("R/report_ui.R")
 source("R/notification_config.R")
 source("R/notification_store.R")
@@ -354,7 +355,6 @@ server <- function(input, output, session) {
 
   authenticated  <- reactiveVal(FALSE)
   auth_ready     <- reactiveVal(FALSE)
-  auth_ready_tick <- reactiveVal(0L)
   session_user   <- reactiveVal(NULL)
   session_token  <- reactiveVal(NULL)
   session_capabilities <- reactiveVal(character(0))
@@ -449,21 +449,16 @@ server <- function(input, output, session) {
     authenticated(TRUE)
   }, ignoreInit = TRUE)
 
-  # If the browser does not send a session token quickly, un-block the UI anyway.
-  # This sets auth_ready after a short timeout so the login form always appears,
-  # even if the token observer is slow to complete or its change event is missed.
-  observe({
-    if (isTRUE(auth_ready())) return()
-    isolate({
-      tick <- auth_ready_tick()
-      if (tick == 0L) {
-        auth_ready_tick(1L)
-        invalidateLater(1200, session)
-      } else if (tick == 1L) {
+  # A browser normally reports its saved-token state immediately after Shiny
+  # initializes. Keep a server fallback so blocked localStorage or an extension
+  # can never leave both login_page and main_app empty.
+  session$onFlushed(function() {
+    later::later(function() {
+      if (!isTRUE(session$isClosed()) && !isTRUE(isolate(auth_ready()))) {
         auth_ready(TRUE)
       }
-    })
-  })
+    }, delay = 1.5)
+  }, once = TRUE)
 
   # Refresh auth mode periodically
   auth_mode_timer <- reactiveTimer(15000)
@@ -6675,10 +6670,11 @@ server <- function(input, output, session) {
   )
 
   output$network_download_report <- downloadHandler(
-    filename = function() sprintf("cops-network-report-%s.txt", format(Sys.time(), "%Y%m%d_%H%M%S")),
+    filename = function() sprintf("cops-network-report-%s.html", format(Sys.time(), "%Y%m%d_%H%M%S")),
     content = function(file) {
-      writeLines(cops_network_report(network_model()), file)
-    }
+      cops_network_report_render(network_model(), file, COPS_VERSION)
+    },
+    contentType = "text/html"
   )
 
   # --- Config > Documentation -----------------------------------------------

@@ -1,0 +1,72 @@
+:root {
+  --cops-navy: #0a304e;
+  --cops-blue: #2166d1;
+  --cops-cyan: #53a8e2;
+  --cops-red: #c91f37;
+  --cops-green: #18864b;
+  --cops-amber: #b56b00;
+  --cops-ink: #172334;
+  --cops-muted: #687789;
+  --cops-line: #d7e0e9;
+  --cops-pale: #f4f7fa;
+}
+
+body { color: var(--cops-ink); font-size: 15px; line-height: 1.55; }
+h1, h2, h3 { color: var(--cops-navy); letter-spacing: -0.01em; }
+h1 { border-bottom: 3px solid var(--cops-blue); padding-bottom: 0.35rem; }
+h2 { margin-top: 2.2rem; }
+a { color: var(--cops-blue); }
+.report-brand { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 16px 20px; margin: 0 0 22px; color: white; background: linear-gradient(110deg, var(--cops-navy), #0e416b 68%, #164f81); border-left: 6px solid var(--cops-red); border-radius: 6px; }
+.report-brand .brand-lockup { display: flex; align-items: center; gap: 12px; }
+.report-brand .server-logo { display: grid; gap: 3px; width: 34px; }
+.report-brand .server-logo span { height: 10px; border-radius: 2px; background: var(--cops-blue); position: relative; }
+.report-brand .server-logo span:first-child { background: var(--cops-red); }
+.report-brand .server-logo span::after { content: "••"; color: white; position: absolute; right: 4px; top: -5px; letter-spacing: 2px; }
+.report-brand strong { display: block; font-size: 18px; letter-spacing: 0.08em; }
+.report-brand small { display: block; color: #c8d9eb; }
+.report-brand .partner { text-align: right; font-weight: 700; letter-spacing: 0.06em; }
+.report-meta { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 18px; }
+.report-meta .badge { background: #edf3f9; border: 1px solid var(--cops-line); border-radius: 14px; color: var(--cops-navy); padding: 5px 10px; font-size: 12px; }
+.value-grid { display: grid; grid-template-columns: repeat(4, minmax(135px, 1fr)); gap: 10px; margin: 14px 0 20px; }
+.value-box { background: var(--cops-pale); border: 1px solid var(--cops-line); border-top: 4px solid var(--cops-blue); border-radius: 5px; padding: 13px 14px; }
+.value-box .value { color: var(--cops-navy); font-size: 24px; font-weight: 750; line-height: 1.15; }
+.value-box .label { color: var(--cops-muted); font-size: 11px; margin-top: 5px; text-transform: uppercase; letter-spacing: 0.07em; }
+.callout { border-left: 4px solid var(--cops-blue); background: #edf5ff; padding: 12px 15px; margin: 14px 0; }
+.callout.warning { border-left-color: var(--cops-amber); background: #fff8e8; }
+.callout.critical { border-left-color: var(--cops-red); background: #fff0f2; }
+.callout strong { color: var(--cops-navy); }
+.architecture-flow { display: grid; grid-template-columns: minmax(180px, 1fr) 48px minmax(220px, 1.15fr) 48px minmax(180px, 1fr); align-items: center; gap: 8px; margin: 18px 0 10px; }
+.arch-column { display: grid; gap: 8px; }
+.arch-node { display: flex; flex-direction: column; padding: 12px 14px; border: 1px solid var(--cops-line); border-radius: 6px; background: white; box-shadow: 0 2px 7px rgba(10,48,78,.07); }
+.arch-node strong { color: var(--cops-navy); }
+.arch-node span { color: var(--cops-muted); font-size: 12px; }
+.arch-node.primary { background: var(--cops-navy); border-color: var(--cops-navy); }
+.arch-node.primary strong { color: white; }
+.arch-node.primary span { color: #c8d9eb; }
+.arch-arrow { color: var(--cops-blue); font-size: 30px; text-align: center; }
+.table-caption { color: var(--cops-muted); font-size: 13px; margin: 8px 0 5px; }
+.report-table-wrap { overflow-x: auto; border: 1px solid var(--cops-line); border-radius: 4px; margin-bottom: 6px; }
+.report-table { width: 100%; margin: 0 !important; font-size: 12px; }
+.report-table thead th { background: #e6edf5; color: var(--cops-navy); border-bottom: 2px solid #b7c5d4; white-space: nowrap; }
+.report-table tbody tr:nth-child(even) { background: #f7f9fb; }
+.report-table td, .report-table th { padding: 6px 8px !important; vertical-align: top; }
+.table-note { color: var(--cops-muted); font-size: 12px; font-style: italic; margin-bottom: 16px; }
+.report-empty { color: var(--cops-muted); border: 1px dashed var(--cops-line); padding: 12px; }
+.method-card { background: var(--cops-pale); border: 1px solid var(--cops-line); border-radius: 5px; padding: 12px 15px; margin: 10px 0; }
+.net-report-flow { margin: 18px 0 8px; }
+.net-report-root { width: min(420px, 88%); margin: 0 auto; padding: 13px 18px; color: white; background: var(--cops-navy); border-radius: 6px; text-align: center; box-shadow: 0 3px 10px rgba(10,48,78,.14); }
+.net-report-root strong, .net-report-root span { display: block; }
+.net-report-root span { color: #c8d9eb; font-size: 12px; margin-top: 3px; }
+.net-report-connector { height: 26px; width: 2px; margin: 0 auto; background: var(--cops-blue); }
+.net-report-domain-grid { display: grid; grid-template-columns: repeat(3, minmax(210px, 1fr)); gap: 12px; position: relative; }
+.net-report-domain { border: 1px solid var(--cops-line); border-top: 4px solid var(--cops-blue); border-radius: 6px; padding: 12px; background: white; box-shadow: 0 2px 7px rgba(10,48,78,.07); }
+.net-report-domain-title { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; color: var(--cops-navy); font-weight: 750; }
+.net-report-domain-title span { color: var(--cops-muted); font-size: 11px; white-space: nowrap; }
+.net-report-domain-metrics { color: var(--cops-muted); font-size: 11px; margin: 4px 0 9px; }
+.net-report-subnets { display: grid; gap: 5px; }
+.net-report-subnet { display: flex; justify-content: space-between; gap: 8px; padding: 6px 7px; background: var(--cops-pale); border: 1px solid #e5ebf1; border-radius: 4px; font-size: 11px; }
+.net-report-subnet strong { color: #25364a; }
+.net-report-subnet span { color: var(--cops-muted); text-align: right; }
+@media (max-width: 900px) { .value-grid { grid-template-columns: repeat(2, minmax(130px, 1fr)); } .architecture-flow { grid-template-columns: 1fr; } .arch-arrow { transform: rotate(90deg); } }
+@media (max-width: 900px) { .net-report-domain-grid { grid-template-columns: 1fr; } }
+@media print { body { font-size: 11px; } .tocify { display: none; } .report-table-wrap { overflow: visible; } .report-brand, .value-box, .arch-node { break-inside: avoid; } }

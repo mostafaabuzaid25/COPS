@@ -1,80 +1,64 @@
-# report_render.R — render the COPS Data Center Report from a cached snapshot
+# report_render.R — render the self-contained R Markdown technical report
 
 library(jsonlite)
 
-#' Render the Data Center Report to a timestamped HTML file.
-#'
-#' @param data COPS snapshot list (nodes, meta).
-#' @param output_file Destination HTML file path.
-#' @param version COPS version string.
-#' @return The output file path on success, or NULL on failure (invisibly).
 cops_report_render <- function(data, output_file = NULL, version = "1.0.0") {
-  if (is.null(output_file)) {
-    output_file <- file.path(cops_site()$reports_dir,
-                             paste0("COPS_Data_Center_Report_",
-                                    format(Sys.time(), "%Y-%m-%d_%H%M%S"),
-                                    ".html"))
-  }
-  out_dir <- dirname(output_file)
-  if (!dir.exists(out_dir)) dir.create(out_dir, recursive = TRUE, mode = "0700")
+  app_dir <- if (exists("cops_site", mode = "function")) {
+    cops_site()$app_dir
+  } else Sys.getenv("COPS_APP_DIR", "/opt/COPS")
 
-  # Check that Quarto is installed before attempting to render.
-  quarto_ok <- tryCatch(
-    suppressWarnings(system2("quarto", "--version", stdout = TRUE, stderr = FALSE)) != "",
-    error = function(e) FALSE)
-  if (!quarto_ok) {
-    warning("Quarto is not installed or not in PATH. Install Quarto to generate reports.")
+  if (is.null(output_file)) {
+    reports_dir <- if (exists("cops_site", mode = "function")) cops_site()$reports_dir else file.path(tempdir(), "cops-reports")
+    if (is.null(reports_dir) || !length(reports_dir) || !nzchar(reports_dir)) {
+      reports_dir <- Sys.getenv("COPS_REPORTS_DIR", "/var/cache/cops-hpc-ops/reports")
+    }
+    output_file <- file.path(reports_dir,
+      paste0("COPS_Data_Center_Report_", format(Sys.time(), "%Y-%m-%d_%H%M%S"), ".html"))
+  }
+  output_file <- normalizePath(output_file, mustWork = FALSE)
+  output_dir <- dirname(output_file)
+  if (!dir.exists(output_dir)) dir.create(output_dir, recursive = TRUE, mode = "0700")
+
+  if (!requireNamespace("rmarkdown", quietly = TRUE)) {
+    warning("The rmarkdown package is required to generate the data center report.")
+    return(invisible(NULL))
+  }
+
+  template <- file.path(app_dir, "reports", "datacenter_report.Rmd")
+  if (!file.exists(template)) stop("Report template not found: ", template)
+
+  if (!rmarkdown::pandoc_available()) {
+    bundled_pandoc <- "/opt/quarto-1.10.18/bin/tools/x86_64/pandoc"
+    if (file.exists(bundled_pandoc)) Sys.setenv(RSTUDIO_PANDOC = dirname(bundled_pandoc))
+  }
+  if (!rmarkdown::pandoc_available()) {
+    warning("Pandoc is unavailable; the data center report cannot be rendered.")
     return(invisible(NULL))
   }
 
   generated_at <- format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+  snapshot_file <- tempfile("cops-report-snapshot-", tmpdir = output_dir, fileext = ".json")
+  jsonlite::write_json(data, snapshot_file, auto_unbox = TRUE, null = "null", na = "null", pretty = FALSE)
+  Sys.chmod(snapshot_file, "0600")
+  on.exit(unlink(snapshot_file, force = TRUE), add = TRUE)
 
-  app_dir <- if (exists("cops_site")) cops_site()$app_dir else Sys.getenv("COPS_APP_DIR", "/opt/COPS")
-  src_qmd <- file.path(app_dir, "reports", "datacenter_report.qmd")
-  if (!file.exists(src_qmd)) stop("Report template not found: ", src_qmd)
-
-  repo <- app_dir
-
-  # Write snapshot to a temp JSON file that the .qmd can read via params.
-  tmp_json <- file.path(out_dir,
-                        paste0("cops-report-data-", format(Sys.time(), "%Y%m%d%H%M%S"), ".json"))
-  writeLines(jsonlite::toJSON(data, auto_unbox = TRUE, null = "null"),
-             tmp_json, useBytes = TRUE)
-  Sys.chmod(tmp_json, mode = "0600")
-  on.exit(unlink(tmp_json, force = TRUE), add = TRUE)
-
-  # Render to the reports/ directory; Quarto requires output names without paths.
-  output_name <- basename(output_file)
-  out_qmd_dir <- file.path(repo, "reports")
-
-  ok <- tryCatch({
-    cmd <- paste0("cd ", shQuote(out_qmd_dir),
-                  " && quarto render ", shQuote("datacenter_report.qmd"),
-                  " --to html -o ", shQuote(output_name),
-                  " -P data_path:", shQuote(tmp_json),
-                  " -P version:", shQuote(version),
-                  " -P generated_at:", shQuote(generated_at),
-                  " -P repo_path:", shQuote(repo))
-    rc <- system(cmd, intern = FALSE, wait = TRUE)
-    rendered <- file.path(out_qmd_dir, output_name)
-    if (rc == 0 && file.exists(rendered)) {
-      if (!identical(normalizePath(rendered), normalizePath(output_file))) {
-        file.copy(rendered, output_file, overwrite = TRUE)
-        unlink(rendered, force = TRUE)
-      }
-      file.exists(output_file)
-    } else {
-      FALSE
-    }
-  }, error = function(e) {
-    warning("Quarto render failed: ", conditionMessage(e))
-    FALSE
+  rendered <- tryCatch({
+    rmarkdown::render(
+      input = template,
+      output_file = basename(output_file),
+      output_dir = output_dir,
+      params = list(data_path = snapshot_file, version = version,
+                    generated_at = generated_at, repo_path = app_dir),
+      envir = new.env(parent = globalenv()),
+      quiet = TRUE,
+      clean = TRUE
+    )
+  }, error = function(error) {
+    warning("Data center report render failed: ", conditionMessage(error))
+    NULL
   })
 
-  if (ok) {
-    Sys.chmod(output_file, mode = "0644")
-    invisible(output_file)
-  } else {
-    invisible(NULL)
-  }
+  if (is.null(rendered) || !file.exists(output_file)) return(invisible(NULL))
+  Sys.chmod(output_file, "0644")
+  invisible(output_file)
 }

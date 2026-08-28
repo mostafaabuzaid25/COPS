@@ -60,7 +60,7 @@ cops_network_toolbar_ui <- function(model) {
     div(class = "cops-toolbar-right",
       downloadButton("network_download_csv", "CSV", class = "btn btn-sm btn-default"),
       downloadButton("network_download_json", "JSON", class = "btn btn-sm btn-default"),
-      downloadButton("network_download_report", "Report", class = "btn btn-sm btn-default")
+      downloadButton("network_download_report", "HTML Report", class = "btn btn-sm btn-default")
     )
   )
 }

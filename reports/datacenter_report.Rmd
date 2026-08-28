@@ -1,0 +1,311 @@
+---
+title: "COPS Data Center Technical Assessment"
+subtitle: "Fleet architecture, cluster capacity, operational telemetry and server lifecycle decision support"
+output:
+  html_document:
+    theme: cosmo
+    toc: true
+    toc_float: true
+    number_sections: true
+    self_contained: true
+    css: styles/cops-report-rmd.css
+params:
+  data_path: ""
+  version: "1.0.0"
+  generated_at: ""
+  repo_path: "/opt/COPS"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE, warning = FALSE, message = FALSE,
+                      fig.width = 9, fig.height = 4.8, dpi = 120,
+                      out.width = "96%", fig.align = "center")
+library(jsonlite)
+library(data.table)
+library(ggplot2)
+library(htmltools)
+library(knitr)
+
+repo <- params$repo_path
+source(file.path(repo, "R", "utils.R"))
+source(file.path(repo, "R", "recommendations.R"))
+source(file.path(repo, "R", "report_lifecycle.R"))
+source(file.path(repo, "R", "report_analytics.R"))
+source(file.path(repo, "R", "report_data.R"))
+source(file.path(repo, "R", "report_metrics.R"))
+source(file.path(repo, "R", "report_plots.R"))
+source(file.path(repo, "R", "report_tables.R"))
+
+snapshot <- jsonlite::fromJSON(params$data_path, simplifyDataFrame = FALSE)
+rp <- cops_report_prepare(snapshot, version = params$version, generated_at = params$generated_at)
+kpi <- cops_report_kpis(rp)
+finding_set <- cops_report_findings(rp)
+health <- finding_set$health
+server <- rp$nodes_dt[retirement_eligible == TRUE]
+
+fmt_n <- function(x) format(round(x), big.mark = ",", scientific = FALSE)
+fmt_pct <- function(x) ifelse(is.finite(x), sprintf("%.1f%%", x), "not observed")
+value_box <- function(value, label) div(class = "value-box", div(class = "value", value), div(class = "label", label))
+```
+
+```{r brand}
+browsable(div(class = "report-brand",
+  div(class = "brand-lockup",
+      div(class = "server-logo", span(), span()),
+      div(strong("COPS"), tags$small("Cluster Operations Platform & Services"))),
+  div(class = "partner", "CWRU", tags$br(), "RCCI")
+))
+browsable(div(class = "report-meta",
+  span(class = "badge", paste("Report generated", rp$generated_at)),
+  span(class = "badge", paste("Snapshot generated", rp$data_generated_at)),
+  span(class = "badge", paste("COPS", rp$version)),
+  span(class = "badge", paste(rp$environment, "environment"))
+))
+```
+
+# Technical summary
+
+```{r summary-values}
+browsable(div(class = "value-grid",
+  value_box(fmt_n(kpi$total_managed), "Managed assets"),
+  value_box(fmt_n(kpi$servers), "Server-class assets"),
+  value_box(fmt_n(kpi$racks), "Racks"),
+  value_box(fmt_n(kpi$clusters), "Assignment groups"),
+  value_box(fmt_n(kpi$cpu_cores), "Observed CPU cores"),
+  value_box(sprintf("%.1f TB", kpi$memory_tb), "Observed memory"),
+  value_box(fmt_n(kpi$gpu_count), "Observed GPUs"),
+  value_box(fmt_pct(kpi$ssh_reachable_pct), "Server SSH reachability")
+))
+```
+
+The current COPS snapshot describes **`r fmt_n(kpi$total_managed)` managed assets** across **`r kpi$racks` racks**. The decision cohort contains **`r fmt_n(kpi$servers)` server-class assets**; the remaining **`r fmt_n(kpi$infrastructure)` records** are switches, PDUs or other infrastructure and are deliberately excluded from the retirement model. Inventory records with observed values sum to **`r fmt_n(kpi$cpu_cores)` CPU cores, `r sprintf("%.1f", kpi$memory_tb)` TB RAM and `r fmt_n(kpi$gpu_count)` GPUs**.
+
+The main operating constraint is evidence coverage, not an automatically inferred shortage of capacity. SSH currently reaches **`r kpi$ssh_reachable` servers (`r fmt_pct(kpi$ssh_reachable_pct)`)** and BMC reaches **`r kpi$bmc_reachable` (`r fmt_pct(kpi$bmc_reachable_pct)`)**. Hardware identity coverage is incomplete, and the source contains only a current cross-section—not the warranty, maintenance-cost, incident-history and 90-day utilization evidence required to approve retirement.
+
+```{r summary-callout}
+browsable(div(class = "callout warning",
+  strong("Decision boundary. "),
+  sprintf("The lifecycle model assessed %s servers, identified %s for lifecycle review and %s for remediation before a lifecycle decision, while %s remain insufficient evidence. These are triage outcomes, not retirement approvals.",
+          kpi$assessed, kpi$lifecycle_review + kpi$retirement_review, kpi$remediate_first, kpi$insufficient)
+))
+```
+
+## Key findings
+
+```{r findings}
+tags$ul(lapply(finding_set$findings, tags$li))
+```
+
+# Fleet architecture and scope
+
+```{r architecture}
+cops_report_architecture_ui(rp)
+```
+
+The diagram shows the report's data lineage. IPMI/BMC, SSH inventory and Slurm observations are merged into one COPS snapshot, then summarized at fleet, rack and assignment-group level. A missing value remains missing throughout the pipeline; it is not silently changed to zero. This matters most in the lifecycle screen, where incomplete assets receive an “Insufficient Evidence” result.
+
+```{r type-composition, fig.height=4.2}
+cops_plot_type_distribution(rp$nodes_dt)
+```
+
+Server lifecycle screening covers CPU, GPU, SMP, head/access and RDS server types. Infrastructure records remain visible in fleet totals and the inventory appendix but are not treated as servers. This prevents switches and PDUs from appearing as low-capability retirement candidates.
+
+# Cluster and assignment-group profile
+
+```{r cluster-availability, fig.height=4.4}
+cops_plot_cluster_summary(rp$cluster_dt)
+```
+
+Power status is an observation from collection, not an uptime service-level metric. “Not on / unknown” combines explicit off states with missing status so the chart does not overstate confirmed outages. Assignment groups are taken from COPS cluster configuration; “Not assigned” identifies server records without a usable assignment.
+
+```{r cluster-table}
+cops_table_clusters(rp$cluster_dt,
+  "Table 1. Server capacity and collection reachability by assignment group. Capacity sums exclude missing values.")
+```
+
+```{r cluster-capacity, fig.height=7.0}
+cops_plot_cluster_capacity(rp$cluster_dt)
+```
+
+The three capacity panels use different axes. They describe where observed CPU, memory and accelerator capacity is concentrated; they do not establish whether the capacity is adequate for future demand. Capacity planning needs queued-demand, scheduler-efficiency and growth data in addition to this inventory census.
+
+# Operational cross-section
+
+## Descriptive statistics
+
+```{r telemetry-intervals, fig.height=4.5}
+cops_plot_descriptive_intervals(rp$analytics$descriptive_dt)
+```
+
+The dot is the observed median, the thick interval is the interquartile range, and the thin interval is a nonparametric bootstrap interval for the snapshot median. Because servers are strongly right-skewed at the collection instant, medians and quartiles are more representative than means alone. The bootstrap interval describes resampling uncertainty within this cross-section; it is not a time-series forecast.
+
+```{r descriptive-table}
+cops_table_descriptive(rp$analytics$descriptive_dt,
+  "Table 2. Cross-sectional descriptive statistics for server telemetry. Missing counts use the full server cohort as denominator.")
+```
+
+```{r cluster-telemetry, fig.height=7.2}
+cops_plot_cluster_telemetry(rp$nodes_dt)
+```
+
+These boxplots compare distributions only where an assignment group has at least five observed records. Differences can reflect hardware mix, workload placement, collection timing or missingness. They should guide follow-up analysis, not be interpreted as causal cluster effects.
+
+## Exploratory inference
+
+```{r inference-table}
+cops_table_inference(rp$analytics,
+  "Table 3. Exploratory Kruskal–Wallis cluster comparisons and Spearman rank associations. P-values use Benjamini–Hochberg adjustment within each test family.")
+```
+
+`r rp$analytics$inference_scope` Kruskal–Wallis effect sizes summarize how much rank separation is associated with assignment group in the observed cross-section. Spearman coefficients describe monotonic co-movement, not causation. Statistical significance is secondary to coverage, effect size and operational context because this is a managed-fleet census rather than a random sample from a larger population.
+
+# Findings and reachability
+
+```{r rec-severity, fig.height=3.8}
+cops_plot_rec_severity(rp$recs_dt)
+```
+
+Recommendations are generated only when the current snapshot contains the required evidence. Counts should be read as observed actionable conditions, not proof that unobserved assets are healthy. The detailed evidence and remediation text is preserved in Table 4.
+
+```{r rec-rack, fig.height=4.8}
+cops_plot_rec_by_rack(rp$rack_dt)
+```
+
+Rack concentration helps sequence physical investigation: clusters of related findings can indicate shared power, network or cooling paths. A rack with few findings may also have weak collection coverage, so this view should be read alongside the reachability heatmap.
+
+```{r rack-heatmap, fig.height=7.0}
+cops_plot_rack_heatmap(rp$rack_dt)
+```
+
+Each cell is the fraction of managed rack records with an observed on state or successful collection path. Low SSH or BMC reachability directly reduces inventory and lifecycle confidence and is therefore a collection-remediation priority.
+
+```{r recommendations-table}
+cops_table_recommendations(rp$recs_dt,
+  "Table 4. Active evidence-backed recommendations, ordered by severity.", max_rows = 35)
+```
+
+# Server lifecycle and retirement assessment
+
+## Decision model
+
+The lifecycle score is an evidence-weighted **retention score** from 0 to 100; higher values support retention. It combines relative capability (25%), current operational condition (30%), broad OS-platform currency (15%), BIOS release-date proxy (10%), current Slurm allocation (10%) and a capacity-per-current-watt proxy (10%). When a component is missing, its weight is redistributed across observed components rather than replaced with zero.
+
+```{r lifecycle-class, fig.height=4.4}
+cops_plot_lifecycle_classes(rp$nodes_dt)
+```
+
+“Insufficient Evidence” is intentionally separate from a low score. “Remediate Before Lifecycle Decision” means an operating problem must be investigated before lifecycle economics are considered. “Lifecycle Review” and “Retirement Review” are queues for human validation, not directives to decommission equipment.
+
+```{r lifecycle-summary-table}
+cops_table_lifecycle_summary(rp$nodes_dt,
+  "Table 5. Distribution of lifecycle screening outcomes for server-class assets only.")
+```
+
+```{r lifecycle-priority, fig.height=5.2}
+cops_plot_lifecycle_priority(rp$nodes_dt)
+```
+
+The scatterplot makes the model's point-in-time nature visible. Low current allocation can raise a review question, but it contributes only 10% of the main score and cannot independently justify retirement. Shapes indicate whether the screen remains in the same score band under lifecycle-heavy and operations-heavy alternative weights.
+
+```{r lifecycle-candidates}
+cops_table_lifecycle_candidates(rp$nodes_dt,
+  "Table 6. Servers routed to lifecycle review, retirement review or remediation. Score range spans the tested weight scenarios.")
+```
+
+## Required retirement validation
+
+Before any retirement approval, join each candidate to at least 90 days of hourly utilization and Slurm history, incident and maintenance records, purchase date, warranty or support entitlement, application dependency/criticality, replacement cost and local energy rates. Validate that work can be absorbed elsewhere, document a rollback path and obtain the relevant service-owner approval. BIOS release date is only a firmware-date proxy; it is not the server manufacture or purchase date.
+
+# Data quality and collection coverage
+
+```{r coverage-plot, fig.height=6.2}
+cops_plot_coverage(rp$coverage)
+```
+
+Every bar shows its denominator. Location and type use all managed assets, while hardware and telemetry fields use only the server cohort. Low coverage is a report limitation and an operating result in its own right because missing identity, power or utilization data prevents confident lifecycle decisions.
+
+```{r coverage-table}
+cops_table_coverage(rp$coverage,
+  "Table 7. Field-level evidence coverage with explicit cohort denominators.")
+```
+
+```{r quality-table}
+cops_table_quality(rp$quality,
+  "Table 8. Data-quality findings, decision impact and recommended remediation.")
+```
+
+# Scope, data and metric definitions
+
+- **Snapshot scope:** the cached COPS merged collection supplied to the renderer; `r rp$node_count` unique hostname records were analyzed.
+- **Server cohort:** types CPU, GPU, SMP, HEADNODE and RDS. All other types are infrastructure for lifecycle purposes.
+- **Assignment group:** the configured `cluster` value; absent values are reported as “Not assigned.” It may represent a Slurm cluster or a bare-metal operational group.
+- **Reachability:** successful state from the corresponding SSH or BMC collector in the snapshot.
+- **Observed capacity:** sum of positive inventory values. Missing values are excluded and coverage is disclosed.
+- **Current utilization:** the instantaneous OS/GPU percentage stored in the merged snapshot, not a historical average.
+- **Scheduler allocation:** allocated Slurm CPU percentage, or GPU percentage for GPU nodes when available.
+- **Lifecycle score:** a transparent decision-support screen relative to peers in this fleet. It is not predicted failure probability, remaining useful life or a causal estimate of savings.
+
+# Methodology
+
+<div class="method-card">
+<strong>Descriptive layer.</strong> Counts and sums describe the full managed snapshot. Continuous telemetry is summarized using observed count, missing count, mean, standard deviation, median, quartiles, 5th and 95th percentiles, range, and a 500-resample percentile bootstrap interval for the snapshot median.
+</div>
+
+<div class="method-card">
+<strong>Exploratory inferential layer.</strong> Assignment groups with at least five observations are compared using Kruskal–Wallis rank tests with effect sizes. Selected telemetry pairs use Spearman rank correlation. Benjamini–Hochberg adjustment limits false discoveries within each family. These methods identify patterns for investigation; they do not estimate causal effects or future performance.
+</div>
+
+<div class="method-card">
+<strong>Lifecycle layer.</strong> Capability and capacity-per-watt proxies are percentile-ranked within hardware type so dissimilar server classes are not directly compared. The primary weighting is tested against lifecycle-heavy and operations-heavy alternatives. Records below 45% evidence completeness are “Insufficient Evidence,” and infrastructure is “Not Assessed.” Confidence is capped at Moderate because commercial and longitudinal evidence is absent.
+</div>
+
+For OS-platform currency, the report uses only the observed major version as a broad proxy. Red Hat documents a phase-based lifecycle for RHEL releases and warns that products beyond their supported lifecycle may not receive updates; actual entitlement and support status must be verified in the organization's subscription records ([Red Hat lifecycle policy](https://access.redhat.com/support/policy/updates/errata), [Red Hat security-update policy](https://access.redhat.com/security/lifecycle-security-update-policy)). The capacity-per-current-watt proxy supports relative triage only; the U.S. Department of Energy recommends evaluating server efficiency as useful work per energy and considering consolidation where utilization evidence supports it ([DOE data center design guide](https://www.energy.gov/sites/default/files/2024-07/best-practice-guide-data-center-design_0.pdf)).
+
+# Limitations, uncertainty and robustness
+
+1. The source is a single, asynchronous merged snapshot. Collection timestamps can differ across SSH, IPMI and Slurm, and no temporal trend can be estimated.
+2. Missing data are not random: unreachable or powered-off nodes are more likely to lack inventory and telemetry. Fleet summaries therefore describe observed values and may not represent missing nodes.
+3. The report contains no purchase price, energy tariff, warranty, contract, maintenance labor, failure history, service criticality or dependency map. Financial savings and remaining useful life are not estimated.
+4. Current utilization cannot distinguish an idle instant from persistent underuse. The lifecycle screen gives utilization a limited weight and exposes alternate-weight sensitivity.
+5. Platform currency is a broad OS-major proxy, not a subscription or vulnerability audit. BIOS date is not hardware age.
+6. Associations and group differences are exploratory. Workload placement, hardware generation and collection coverage are plausible confounders.
+
+# Recommended next steps
+
+1. **Repair evidence coverage first:** restore SSH/BMC collection for missing server inventory and resolve “Not assigned” server records.
+2. **Create a 90-day decision dataset:** retain hourly CPU, memory, GPU, power, Slurm allocation/queue and incident history with stable host identifiers.
+3. **Join commercial context:** purchase date, warranty/support end, maintenance cost, replacement quote, energy tariff and service owner.
+4. **Validate review candidates:** check application dependencies, migration capacity, scheduler demand and maintenance history; require owner sign-off before change.
+5. **Rerun sensitivity and economics:** calculate scenario-specific energy and maintenance savings only after workload-equivalent capacity and local costs are known.
+6. **Institutionalize the report:** render on a controlled cadence, version the snapshot and scoring policy, and compare movement over time rather than treating one report as a forecast.
+
+# Further questions
+
+- Which assignment groups correspond to production services, research projects and temporary or test environments?
+- What are the warranty/support dates and annual maintenance costs for lifecycle-review servers?
+- Which workloads have hard dependencies on GPU generation, CPU instruction set, local storage or interconnect topology?
+- Can COPS retain hourly node telemetry and scheduler demand for at least 90 days with stable data-quality checks?
+- What utilization, reliability and support thresholds should RCCI governance require before a server enters a retirement business case?
+
+# Appendices
+
+## Rack summary
+
+```{r rack-table}
+cops_table_racks(rp$rack_dt,
+  "Appendix Table A1. Rack-level asset, capacity, reachability and finding summary.")
+```
+
+## Lifecycle node register
+
+```{r lifecycle-register}
+cops_table_lifecycle_nodes(rp$nodes_dt,
+  "Appendix Table A2. Lifecycle screening register, ordered by review priority.", max_rows = 150)
+```
+
+## Managed inventory
+
+```{r inventory-register}
+cops_table_inventory(rp$nodes_dt,
+  "Appendix Table A3. Complete managed inventory as represented in the report snapshot.")
+```

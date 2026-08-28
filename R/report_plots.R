@@ -1,179 +1,197 @@
-# report_plots.R — interactive plotly charts for the Data Center Report
+# report_plots.R — print-safe figures and architecture diagram
 
-library(plotly)
 library(ggplot2)
+library(data.table)
+library(htmltools)
 
-# Consistent COPS semantic palette
-.cops_report_palette <- list(
-  critical = "#E74C3C",
-  high = "#E67E22",
-  medium = "#F1C40F",
-  low = "#3498DB",
-  info = "#7F8C8D",
-  healthy = "#2ECC71",
-  warning = "#F1C40F",
-  unknown = "#95A5A6",
-  text = "#EAEAEA",
-  grid = "#3A3F44"
+.cops_report_colors <- c(
+  navy = "#0A304E", blue = "#2166D1", cyan = "#53A8E2", green = "#18864B",
+  amber = "#B56B00", red = "#C91F37", gray = "#687789", light = "#E8EEF5"
 )
 
-cops_rep_theme <- function(plt) {
-  plt +
-    theme_minimal() +
+cops_rep_theme <- function(base_size = 11) {
+  theme_minimal(base_size = base_size) +
     theme(
-      plot.background = element_rect(fill = "#1E2125", colour = NA),
-      panel.background = element_rect(fill = "#252A2E", colour = NA),
-      panel.grid.major = element_line(colour = .cops_report_palette$grid, size = 0.2),
+      plot.title = element_text(face = "bold", colour = .cops_report_colors[["navy"]], size = base_size + 3),
+      plot.subtitle = element_text(colour = .cops_report_colors[["gray"]], size = base_size),
+      axis.title = element_text(colour = "#25364A"),
+      axis.text = element_text(colour = "#25364A"),
       panel.grid.minor = element_blank(),
-      text = element_text(colour = .cops_report_palette$text),
-      axis.text = element_text(colour = .cops_report_palette$text),
-      axis.title = element_text(colour = .cops_report_palette$text),
-      legend.text = element_text(colour = .cops_report_palette$text),
-      legend.title = element_text(colour = .cops_report_palette$text),
-      plot.title = element_text(colour = .cops_report_palette$text, size = 14, face = "bold"),
-      plot.subtitle = element_text(colour = .cops_report_palette$text, size = 10)
+      panel.grid.major.y = element_blank(),
+      legend.position = "bottom",
+      plot.caption = element_text(hjust = 0, colour = .cops_report_colors[["gray"]])
     )
+}
+
+cops_plot_empty <- function(title, detail = "No observed records for this view.") {
+  ggplot() + annotate("text", x = 0, y = 0, label = detail, colour = .cops_report_colors[["gray"]]) +
+    xlim(-1, 1) + ylim(-1, 1) + labs(title = title) + theme_void() +
+    theme(plot.title = element_text(face = "bold", colour = .cops_report_colors[["navy"]]))
 }
 
 cops_plot_rec_severity <- function(recs_dt) {
-  if (nrow(recs_dt) == 0) return(plotly::plot_ly(type = "bar") %>% layout(title = "No recommendations"))
-  counts <- recs_dt[, .(n = .N), by = severity][order(-n)]
-  counts$color <- c("CRITICAL" = .cops_report_palette$critical,
-                    "HIGH" = .cops_report_palette$high,
-                    "MEDIUM" = .cops_report_palette$medium,
-                    "LOW" = .cops_report_palette$low,
-                    "INFORMATIONAL" = .cops_report_palette$info)[as.character(counts$severity)]
-  plot_ly(counts, x = ~severity, y = ~n, type = "bar",
-          marker = list(color = ~color), text = ~n, textposition = "outside") %>%
-    layout(title = "Recommendation Severity",
-           xaxis = list(title = "", color = .cops_report_palette$text),
-           yaxis = list(title = "Count", color = .cops_report_palette$text),
-           paper_bgcolor = "#1E2125", plot_bgcolor = "#252A2E",
-           font = list(color = .cops_report_palette$text),
-           margin = list(t = 40))
+  if (!nrow(recs_dt)) return(cops_plot_empty("Active recommendations"))
+  d <- recs_dt[, .N, by = .(severity = as.character(severity))]
+  levels <- c("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFORMATIONAL")
+  d[, severity := factor(severity, levels = rev(levels))]
+  colors <- c(CRITICAL = .cops_report_colors[["red"]], HIGH = "#E66A30", MEDIUM = .cops_report_colors[["amber"]],
+              LOW = .cops_report_colors[["blue"]], INFORMATIONAL = .cops_report_colors[["gray"]])
+  ggplot(d, aes(N, severity, fill = severity)) + geom_col(width = 0.66, show.legend = FALSE) +
+    geom_text(aes(label = N), hjust = -0.15, size = 3.5) +
+    scale_fill_manual(values = colors, drop = FALSE) + scale_x_continuous(expand = expansion(mult = c(0, 0.12))) +
+    labs(title = "Active recommendation severity", subtitle = sprintf("%s observed recommendations in the merged snapshot", sum(d$N)),
+         x = "Recommendations", y = NULL) + cops_rep_theme()
 }
 
-cops_plot_rec_by_rack <- function(rack_dt, top = 15) {
-  if (nrow(rack_dt) == 0) return(plotly::plot_ly(type = "bar") %>% layout(title = "No rack data"))
-  d <- rack_dt[order(-rec_critical, -rec_count)][seq_len(min(top, .N))]
-  d$rack <- factor(d$rack, levels = d$rack[order(d$rec_critical + d$rec_high)])
-  plot_ly(d, y = ~rack, x = ~rec_critical, type = "bar", name = "Critical",
-          marker = list(color = .cops_report_palette$critical),
-          text = ~rec_critical, textposition = "inside") %>%
-    add_trace(x = ~rec_high, name = "High", marker = list(color = .cops_report_palette$high),
-              text = ~rec_high, textposition = "inside") %>%
-    add_trace(x = ~rec_medium + rec_low, name = "Other", marker = list(color = .cops_report_palette$low),
-              text = ~rec_medium + rec_low, textposition = "inside") %>%
-    layout(barmode = "stack",
-           title = "Recommendations by Rack",
-           xaxis = list(title = "Recommendations", color = .cops_report_palette$text),
-           yaxis = list(title = "", color = .cops_report_palette$text),
-           paper_bgcolor = "#1E2125", plot_bgcolor = "#252A2E",
-           font = list(color = .cops_report_palette$text),
-           margin = list(t = 40),
-           legend = list(orientation = "h", y = -0.15))
+cops_plot_rec_by_rack <- function(rack_dt, top = 15L) {
+  if (!nrow(rack_dt)) return(cops_plot_empty("Recommendations by rack"))
+  d <- copy(rack_dt)[order(-rec_count)][seq_len(min(.N, top))]
+  long <- melt(d, id.vars = "rack", measure.vars = c("rec_critical", "rec_high", "rec_medium", "rec_low"),
+               variable.name = "severity", value.name = "count")
+  long[, rack := factor(rack, levels = rev(d$rack))]
+  long[, severity := factor(severity, levels = c("rec_low", "rec_medium", "rec_high", "rec_critical"),
+                            labels = c("Low", "Medium", "High", "Critical"))]
+  ggplot(long, aes(count, rack, fill = severity)) + geom_col(width = 0.7) +
+    scale_fill_manual(values = c(Low = .cops_report_colors[["blue"]], Medium = .cops_report_colors[["amber"]],
+                                 High = "#E66A30", Critical = .cops_report_colors[["red"]])) +
+    labs(title = "Recommendation concentration by rack", subtitle = sprintf("Top %s racks by total active findings", nrow(d)),
+         x = "Recommendations", y = NULL, fill = "Severity") + cops_rep_theme()
 }
 
 cops_plot_rack_heatmap <- function(rack_dt) {
-  if (nrow(rack_dt) == 0) return(plotly::plot_ly(type = "heatmap") %>% layout(title = "No rack data"))
-  d <- rack_dt[order(rack)]
-  # Normalize each metric to 0-100 for heatmap
-  d$online_s <- round(d$online_pct, 1)
-  d$ssh_s <- round(d$ssh_pct, 1)
-  d$bmc_s <- round(d$bmc_pct, 1)
-
-  mat <- as.matrix(d[, .(online_s, ssh_s, bmc_s)])
-  rownames(mat) <- d$rack
-  colnames(mat) <- c("Online %", "SSH %", "BMC %")
-
-  plot_ly(z = mat, x = colnames(mat), y = rownames(mat), type = "heatmap",
-          colors = c("#E74C3C", "#F1C40F", "#2ECC71"),
-          colorbar = list(title = "%", tickfont = list(color = .cops_report_palette$text))) %>%
-    layout(title = "Rack Reachability Heatmap",
-           xaxis = list(title = "", color = .cops_report_palette$text),
-           yaxis = list(title = "", color = .cops_report_palette$text),
-           paper_bgcolor = "#1E2125", plot_bgcolor = "#252A2E",
-           font = list(color = .cops_report_palette$text),
-           margin = list(t = 40))
+  if (!nrow(rack_dt)) return(cops_plot_empty("Rack reachability"))
+  long <- melt(rack_dt, id.vars = "rack", measure.vars = c("online_pct", "ssh_pct", "bmc_pct"),
+               variable.name = "path", value.name = "percent")
+  long[, path := factor(path, levels = c("online_pct", "ssh_pct", "bmc_pct"),
+                        labels = c("Power on", "SSH", "BMC"))]
+  ggplot(long, aes(path, factor(rack), fill = percent)) + geom_tile(colour = "white", linewidth = 0.4) +
+    geom_text(aes(label = sprintf("%.0f", percent)), size = 2.7) +
+    scale_fill_gradient2(low = "#F3B5BE", mid = "#FFF1C2", high = "#BDE7CE", midpoint = 70,
+                         limits = c(0, 100), na.value = "#E5EAF0") +
+    labs(title = "Rack-level collection reachability", subtitle = "Percent of managed assets in each rack; power is an observed state, not service availability",
+         x = NULL, y = "Rack", fill = "%") + cops_rep_theme(10)
 }
 
 cops_plot_type_distribution <- function(nodes_dt) {
-  if (nrow(nodes_dt) == 0) return(plotly::plot_ly(type = "pie") %>% layout(title = "No data"))
-  counts <- nodes_dt[, .(n = .N), by = type][order(-n)]
-  plot_ly(counts, labels = ~type, values = ~n, type = "pie",
-          hole = 0.4, marker = list(colors = RColorBrewer::brewer.pal(min(8, max(1, nrow(counts))), "Set2"))) %>%
-    layout(title = "Device Type Distribution",
-           paper_bgcolor = "#1E2125", plot_bgcolor = "#252A2E",
-           font = list(color = .cops_report_palette$text),
-           margin = list(t = 40),
-           showlegend = TRUE,
-           legend = list(orientation = "v", x = 1, y = 0.5))
+  if (!nrow(nodes_dt)) return(cops_plot_empty("Managed asset composition"))
+  d <- nodes_dt[, .N, by = type][order(N)]
+  d[, type := factor(type, levels = type)]
+  ggplot(d, aes(N, type, fill = type %in% c("CPU", "GPU", "SMP", "HEADNODE", "RDS"))) +
+    geom_col(width = 0.68, show.legend = FALSE) + geom_text(aes(label = N), hjust = -0.15, size = 3.3) +
+    scale_fill_manual(values = c(`TRUE` = .cops_report_colors[["blue"]], `FALSE` = .cops_report_colors[["gray"]])) +
+    scale_x_continuous(expand = expansion(mult = c(0, 0.12))) +
+    labs(title = "Managed asset composition", subtitle = sprintf("%s assets; blue denotes server-class types included in lifecycle screening", nrow(nodes_dt)),
+         x = "Assets", y = NULL) + cops_rep_theme()
 }
 
 cops_plot_cluster_summary <- function(cluster_dt) {
-  if (nrow(cluster_dt) == 0) return(plotly::plot_ly(type = "bar") %>% layout(title = "No cluster data"))
-  d <- cluster_dt[order(-devices)]
-  plot_ly(d, x = ~cluster, y = ~devices, type = "bar", name = "Devices",
-          marker = list(color = .cops_report_palette$healthy),
-          text = ~devices, textposition = "outside") %>%
-    add_trace(y = ~online, name = "Online", marker = list(color = .cops_report_palette$low),
-              text = ~online, textposition = "outside") %>%
-    layout(barmode = "group",
-           title = "Cluster Device Counts",
-           xaxis = list(title = "", color = .cops_report_palette$text),
-           yaxis = list(title = "Nodes", color = .cops_report_palette$text),
-           paper_bgcolor = "#1E2125", plot_bgcolor = "#252A2E",
-           font = list(color = .cops_report_palette$text),
-           margin = list(t = 40),
-           legend = list(orientation = "h", y = -0.15))
+  if (!nrow(cluster_dt)) return(cops_plot_empty("Server availability by assignment group"))
+  d <- copy(cluster_dt)[order(servers)]
+  d[, offline_or_unknown := pmax(servers - online, 0)]
+  long <- melt(d, id.vars = "cluster", measure.vars = c("online", "offline_or_unknown"),
+               variable.name = "state", value.name = "servers")
+  long[, cluster := factor(cluster, levels = d$cluster)]
+  long[, state := factor(state, levels = c("offline_or_unknown", "online"), labels = c("Not on / unknown", "On"))]
+  ggplot(long, aes(servers, cluster, fill = state)) + geom_col(width = 0.68) +
+    scale_fill_manual(values = c("On" = .cops_report_colors[["green"]], "Not on / unknown" = .cops_report_colors[["gray"]])) +
+    labs(title = "Server power observation by assignment group", subtitle = "Counts include explicit off states and missing/unknown power observations",
+         x = "Server assets", y = NULL, fill = NULL) + cops_rep_theme()
 }
 
 cops_plot_coverage <- function(coverage) {
-  d <- coverage[order(pct)]
-  d$color <- ifelse(d$pct >= 90, .cops_report_palette$healthy,
-             ifelse(d$pct >= 50, .cops_report_palette$warning,
-                    .cops_report_palette$critical))
-  plot_ly(d, x = ~pct, y = ~field, type = "bar", orientation = "h",
-          marker = list(color = ~color), text = ~paste0(pct, "%"), textposition = "outside") %>%
-    layout(title = "Data Collection Coverage",
-           xaxis = list(title = "Coverage %", range = c(0, 105), color = .cops_report_palette$text),
-           yaxis = list(title = "", color = .cops_report_palette$text),
-           paper_bgcolor = "#1E2125", plot_bgcolor = "#252A2E",
-           font = list(color = .cops_report_palette$text),
-           margin = list(t = 40, l = 160))
+  if (!nrow(coverage)) return(cops_plot_empty("Data coverage"))
+  d <- copy(coverage)[order(pct)]
+  d[, field := factor(field, levels = field)]
+  d[, band := cut(pct, breaks = c(-Inf, 59.999, 79.999, Inf), labels = c("Below 60%", "60–79%", "80%+"))]
+  ggplot(d, aes(pct, field, fill = band)) + geom_col(width = 0.68) +
+    geom_text(aes(label = sprintf("%d/%d", present, total)), hjust = -0.08, size = 3) +
+    scale_fill_manual(values = c("Below 60%" = .cops_report_colors[["red"]], "60–79%" = .cops_report_colors[["amber"]],
+                                 "80%+" = .cops_report_colors[["green"]])) +
+    scale_x_continuous(limits = c(0, 110), breaks = c(0, 25, 50, 75, 100)) +
+    labs(title = "Inventory and telemetry coverage", subtitle = "Denominators differ by cohort and are shown on every bar",
+         x = "Coverage (%)", y = NULL, fill = "Coverage") + cops_rep_theme(10)
+}
+
+cops_plot_cluster_capacity <- function(cluster_dt) {
+  if (!nrow(cluster_dt)) return(cops_plot_empty("Observed capacity by assignment group"))
+  long <- melt(copy(cluster_dt), id.vars = "cluster", measure.vars = c("cpu_cores", "memory_total_gb", "gpu_count"),
+               variable.name = "capacity", value.name = "value")
+  long[, capacity := factor(capacity, levels = c("cpu_cores", "memory_total_gb", "gpu_count"),
+                            labels = c("CPU cores", "Memory (GB)", "GPUs"))]
+  ggplot(long, aes(value, reorder(cluster, value), fill = capacity)) + geom_col(show.legend = FALSE, width = 0.67) +
+    facet_wrap(~capacity, scales = "free_x", ncol = 1) +
+    scale_fill_manual(values = c("CPU cores" = .cops_report_colors[["blue"]], "Memory (GB)" = .cops_report_colors[["cyan"]],
+                                 "GPUs" = .cops_report_colors[["red"]])) +
+    labs(title = "Observed server capacity by assignment group", subtitle = "Sums exclude missing inventory values; read each panel on its own scale",
+         x = "Observed capacity", y = NULL) + cops_rep_theme(10)
+}
+
+cops_plot_cluster_telemetry <- function(nodes_dt) {
+  d <- nodes_dt[retirement_eligible == TRUE]
+  long <- melt(d, id.vars = c("hostname", "cluster"), measure.vars = c("cpu_pct", "memory_pct", "allocation_pct"),
+               variable.name = "metric", value.name = "percent", na.rm = TRUE)
+  counts <- long[, .N, by = .(cluster, metric)]
+  keep <- counts[N >= 5, unique(cluster)]
+  long <- long[cluster %in% keep]
+  if (!nrow(long)) return(cops_plot_empty("Cross-sectional telemetry by assignment group"))
+  long[, metric := factor(metric, levels = c("cpu_pct", "memory_pct", "allocation_pct"),
+                          labels = c("CPU utilization", "Memory utilization", "Scheduler allocation"))]
+  ggplot(long, aes(reorder(cluster, percent, median, na.rm = TRUE), percent, fill = metric)) +
+    geom_boxplot(outlier.alpha = 0.25, linewidth = 0.35) + coord_flip() +
+    facet_wrap(~metric, ncol = 1) + scale_fill_manual(values = c("CPU utilization" = .cops_report_colors[["blue"]],
+      "Memory utilization" = .cops_report_colors[["cyan"]], "Scheduler allocation" = .cops_report_colors[["amber"]]), guide = "none") +
+    labs(title = "Cross-sectional server telemetry", subtitle = "Groups with at least five observations; boxes show median and interquartile range",
+         x = NULL, y = "Percent") + cops_rep_theme(10)
+}
+
+cops_plot_lifecycle_classes <- function(nodes_dt) {
+  d <- nodes_dt[retirement_eligible == TRUE, .N, by = retirement_class][order(N)]
+  if (!nrow(d)) return(cops_plot_empty("Lifecycle screening result"))
+  colors <- c("Retain" = .cops_report_colors[["green"]], "Retain / Monitor" = .cops_report_colors[["blue"]],
+              "Lifecycle Review" = .cops_report_colors[["amber"]], "Retirement Review" = .cops_report_colors[["red"]],
+              "Remediate Before Lifecycle Decision" = "#E66A30", "Insufficient Evidence" = .cops_report_colors[["gray"]])
+  d[, retirement_class := factor(retirement_class, levels = retirement_class)]
+  ggplot(d, aes(N, retirement_class, fill = retirement_class)) + geom_col(width = 0.66, show.legend = FALSE) +
+    geom_text(aes(label = N), hjust = -0.15, size = 3.3) + scale_fill_manual(values = colors) +
+    scale_x_continuous(expand = expansion(mult = c(0, 0.14))) +
+    labs(title = "Lifecycle decision-support screen", subtitle = "Classification is conservative; incomplete records are not scored as retirement candidates",
+         x = "Server assets", y = NULL) + cops_rep_theme()
 }
 
 cops_plot_lifecycle_priority <- function(nodes_dt) {
-  if (nrow(nodes_dt) == 0) return(plotly::plot_ly() %>% layout(title = "No data"))
-  d <- as.data.frame(nodes_dt)
-  d$util_score <- cops_an_numeric(d$cpu_pct)
-  d$risk_score <- cops_an_numeric(100 - d$evaluation_score)
-  d$power <- cops_an_numeric(d$power_w)
-  d$hostname <- d$hostname
-  d$retirement_class <- d$retirement_class
-  d <- d[!is.na(d$util_score) & !is.na(d$risk_score), ]
-  if (nrow(d) == 0) return(plotly::plot_ly() %>% layout(title = "No scored nodes"))
+  d <- nodes_dt[retirement_eligible == TRUE & is.finite(evaluation_score) & is.finite(allocation_pct)]
+  if (!nrow(d)) return(cops_plot_empty("Lifecycle score and scheduler allocation"))
+  ggplot(d, aes(allocation_pct, evaluation_score, colour = retirement_class, shape = sensitivity_stable)) +
+    geom_point(alpha = 0.72, size = 2.1) +
+    geom_hline(yintercept = c(45, 60, 75), linetype = "dashed", colour = "#B8C1CC", linewidth = 0.35) +
+    scale_colour_manual(values = c("Retain" = .cops_report_colors[["green"]], "Retain / Monitor" = .cops_report_colors[["blue"]],
+      "Lifecycle Review" = .cops_report_colors[["amber"]], "Retirement Review" = .cops_report_colors[["red"]],
+      "Remediate Before Lifecycle Decision" = "#E66A30", "Insufficient Evidence" = .cops_report_colors[["gray"]])) +
+    labs(title = "Lifecycle score versus current scheduler allocation", subtitle = sprintf("%s server observations with both fields; allocation is a point-in-time measure", nrow(d)),
+         x = "Scheduler allocation in snapshot (%)", y = "Evidence-weighted retention score", colour = "Screen", shape = "Weight sensitivity") +
+    cops_rep_theme(10)
+}
 
-  class_colors <- c(
-    "Retain" = "#10b981", "Monitor" = "#3b82f6",
-    "Optimize" = "#f59e0b", "Consolidation Candidate" = "#f97316",
-    "Plan Replacement" = "#dc2626", "High Retirement Priority" = "#991b1b"
-  )
-  d$color <- class_colors[d$retirement_class]
-  d$color[is.na(d$color)] <- "#6b7280"
+cops_plot_descriptive_intervals <- function(descriptive_dt) {
+  d <- descriptive_dt[is.finite(median)]
+  if (!nrow(d)) return(cops_plot_empty("Observed telemetry medians"))
+  d[, metric := factor(metric, levels = rev(metric))]
+  ggplot(d, aes(median, metric)) + geom_errorbarh(aes(xmin = q1, xmax = q3), height = 0.22,
+                                                  colour = .cops_report_colors[["cyan"]], linewidth = 2.2) +
+    geom_errorbarh(aes(xmin = median_ci_low, xmax = median_ci_high), height = 0.12,
+                   colour = .cops_report_colors[["navy"]], linewidth = 0.8) +
+    geom_point(colour = .cops_report_colors[["red"]], size = 2.5) +
+    labs(title = "Observed telemetry distribution summaries", subtitle = "Dot: median; thick line: interquartile range; thin line: bootstrap interval for the snapshot median",
+         x = "Metric value (units differ by row)", y = NULL) + cops_rep_theme(10)
+}
 
-  plot_ly(d, x = ~util_score, y = ~risk_score, type = "scatter", mode = "markers",
-          marker = list(size = ~pmin(pmax(power / 10, 8), 40), color = ~color, opacity = 0.8),
-          text = ~paste("Host:", hostname, "<br>Class:", retirement_class, "<br>Power:", power, "W"),
-          hoverinfo = "text") %>%
-    layout(
-      title = "Retirement Priority Matrix",
-      xaxis = list(title = "Utilization (CPU %)", range = c(0, 100)),
-      yaxis = list(title = "Lifecycle Risk (100 - Score)", range = c(0, 100)),
-      shapes = list(
-        list(type = "line", x0 = 50, x1 = 50, y0 = 0, y1 = 100, line = list(color = "#9ca3af", dash = "dash")),
-        list(type = "line", x0 = 0, x1 = 100, y0 = 50, y1 = 50, line = list(color = "#9ca3af", dash = "dash"))
-      ),
-      margin = list(t = 40)
-    )
+cops_report_architecture_ui <- function(rp) {
+  node <- function(title, detail, class = "") div(class = paste("arch-node", class), strong(title), span(detail))
+  browsable(div(class = "architecture-flow",
+    div(class = "arch-column", node("IPMI / BMC", "power · thermals · SEL"), node("SSH inventory", "hardware · OS · utilization"), node("Slurm", "state · allocation · jobs")),
+    div(class = "arch-arrow", HTML("&#8594;")),
+    div(class = "arch-column", node("COPS merged snapshot", sprintf("%s assets · generated %s", rp$node_count, rp$data_generated_at), "primary")),
+    div(class = "arch-arrow", HTML("&#8594;")),
+    div(class = "arch-column", node("Fleet and cluster profile", "capacity · reachability · findings"), node("Lifecycle screen", "evidence · sensitivity · confidence"))
+  ))
 }
