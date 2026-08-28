@@ -294,7 +294,7 @@ cops_main_app_ui <- function() {
       uiOutput("rack_view")
     ),
 
-    tabPanel("Slurm",
+    tabPanel("CLUSTERS", value = "Slurm",
       div(style = "padding: 12px 14px;",
         uiOutput("slurm_cluster_indicator"),
         div(class = "cops-toolbar",
