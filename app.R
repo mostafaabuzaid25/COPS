@@ -323,11 +323,6 @@ cops_main_app_ui <- function() {
         uiOutput("issues_view"))
     ),
 
-    tabPanel("Inventory",
-      div(style = "padding: 12px 14px;",
-        uiOutput("inventory_view"))
-    ),
-
     tabPanel("Network Topology",
       div(style = "padding: 12px 14px;",
         uiOutput("network_toolbar"),
@@ -3343,6 +3338,7 @@ server <- function(input, output, session) {
   output$config_view <- renderUI({
     tagList(
       tabsetPanel(id = "config_tabs", type = "tabs",
+        tabPanel("Inventory", uiOutput("inventory_view")),
         tabPanel("Auth Status", cops_auth_config_ui()),
         tabPanel("Users & Access", cops_user_access_ui()),
         tabPanel("Notifications", cops_notify_config_ui()),
