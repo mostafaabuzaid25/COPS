@@ -9,21 +9,34 @@ cops_auth_token_ui <- function() {
   tagList(
     div(style = "display:none;", textInput("cops_session_token", "", value = "")),
     tags$script(HTML("
-      Shiny.addCustomMessageHandler('cops_auth_token', function(message) {
-        if (message && message.token) {
-          localStorage.setItem('cops_session_token', message.token);
-          $('#cops_session_token').val(message.token).trigger('input');
-        }
-      });
-      Shiny.addCustomMessageHandler('cops_auth_clear', function(message) {
-        localStorage.removeItem('cops_session_token');
-        $('#cops_session_token').val('').trigger('input');
-      });
       (function() {
-        var t = localStorage.getItem('cops_session_token');
-        if (t) {
-          $('#cops_session_token').val(t).trigger('input');
-        }
+        var setToken = function(t) {
+          if (typeof Shiny !== 'undefined' && Shiny.setInputValue) {
+            Shiny.setInputValue('cops_session_token', t || '', {priority: 'event'});
+          } else {
+            $('#cops_session_token').val(t || '').trigger('input');
+          }
+        };
+        Shiny.addCustomMessageHandler('cops_auth_token', function(message) {
+          if (message && message.token) {
+            localStorage.setItem('cops_session_token', message.token);
+            setToken(message.token);
+          }
+        });
+        Shiny.addCustomMessageHandler('cops_auth_clear', function(message) {
+          localStorage.removeItem('cops_session_token');
+          setToken('');
+        });
+        (function() {
+          var t = localStorage.getItem('cops_session_token');
+          if (t) {
+            if (typeof Shiny !== 'undefined' && Shiny.setInputValue) {
+              setToken(t);
+            } else {
+              $(document).one('shiny:sessioninitialized', function() { setToken(t); });
+            }
+          }
+        })();
       })();
     "))
   )
