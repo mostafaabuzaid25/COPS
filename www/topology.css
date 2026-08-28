@@ -57,6 +57,17 @@
   font-weight: bold;
 }
 
+.cops-psu-lcd {
+  fill: #0a0f14;
+  stroke: var(--cops-topo-border);
+}
+
+text.cops-psu-digital {
+  font-family: 'SFMono-Regular', 'Consolas', 'Liberation Mono', Menlo, 'Courier New', monospace !important;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 0 3px rgba(57, 255, 65, 0.6);
+}
+
 .cops-topo-gauge-label {
   font-family: sans-serif;
   fill: var(--cops-text-mute);

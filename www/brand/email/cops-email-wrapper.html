@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+<title>COPS Notification</title>
+<style>
+  body { margin:0; padding:0; background:#0B1017; }
+  table { border-collapse: collapse; mso-table-lspace: 0pt; mso-table-rspace: 0pt; }
+  img { -ms-interpolation-mode: bicubic; border:0; outline:none; text-decoration:none; }
+  .email-wrapper { width: 100%; max-width: 640px; background:#0B1017; color:#F4F7FB; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; line-height:1.45; }
+  .email-header { background:#0B1F3A; padding:24px; text-align:center; }
+  .email-header img { height:40px; width:auto; }
+  .email-body { padding:32px; }
+  .email-title { font-size:22px; font-weight:700; color:#F4F7FB; margin:0 0 12px; }
+  .email-subtitle { font-size:14px; color:#9AA9BC; margin:0 0 24px; }
+  .email-section { background:#121923; border:1px solid #2B394A; border-radius:8px; padding:20px; margin:16px 0; }
+  .email-section h2 { font-size:16px; color:#F4F7FB; margin:0 0 12px; }
+  .email-p { color:#9AA9BC; margin:0 0 14px; }
+  .email-p strong { color:#F4F7FB; }
+  .email-code { display:inline-block; background:#0B1017; border:1px solid #155EEF; border-radius:6px; color:#F4F7FB; font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, "Courier New", monospace; font-size:24px; letter-spacing:2px; padding:12px 20px; margin:8px 0; }
+  .email-button { display:inline-block; background:#D9252A; color:#FFFFFF; text-decoration:none; border-radius:6px; padding:12px 24px; font-weight:600; }
+  .email-footer { padding:24px; text-align:center; color:#6F7D90; font-size:12px; }
+  .email-metric { font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, "Courier New", monospace; color:#F4F7FB; font-weight:600; }
+  .email-alert-critical { border-left: 4px solid #F03E3E; }
+  .email-alert-warning { border-left: 4px solid #FFD43B; }
+  .email-alert-good { border-left: 4px solid #2FB344; }
+  .email-list { padding-left: 18px; color:#9AA9BC; }
+  .email-list li { margin-bottom: 6px; }
+</style>
+</head>
+<body style="margin:0; padding:0; background:#0B1017;">
+<table role="presentation" class="email-wrapper" width="100%" cellpadding="0" cellspacing="0" border="0" align="center">
+  <tr>
+    <td class="email-header" style="background:#0B1F3A; padding:24px; text-align:center;">
+      <img src="https://cops.case.edu/brand/logos/svg/cops-mark-light.svg" alt="COPS" width="40" height="40" style="height:40px; width:auto;">
+    </td>
+  </tr>
+  <tr>
+    <td class="email-body" style="padding:32px;">
+      {{body}}
+    </td>
+  </tr>
+  <tr>
+    <td class="email-footer" style="padding:24px; text-align:center; color:#6F7D90; font-size:12px;">
+      COPS Cluster Operations Platform &amp; Services<br>
+      Sent from the COPS HPC Operations dashboard.
+    </td>
+  </tr>
+</table>
+</body>
+</html>

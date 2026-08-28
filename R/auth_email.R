@@ -25,7 +25,7 @@ cops_institutional_email_for <- function(username) {
 #' Returns TRUE on accepted delivery, FALSE otherwise.
 #' Audits using the notification delivery pipeline and does not claim
 #' success before the transport accepts the message.
-cops_send_email <- function(to, subject, body, from = NULL) {
+cops_send_email <- function(to, subject, body, from = NULL, body_html = NULL) {
   if (is.null(to) || !nzchar(to)) {
     cops_auth_audit_log("EMAIL_FAILED", target_user = to, result = "no_recipient")
     return(FALSE)
@@ -44,7 +44,8 @@ cops_send_email <- function(to, subject, body, from = NULL) {
   cops_auth_audit_log("EMAIL_SEND_ATTEMPT", target_user = to, result = mail$transport)
 
   if (!is.null(mail$sendmail_path) && nzchar(mail$sendmail_path)) {
-    return(cops_send_email_sendmail(to, from, subject, body, mail$sendmail_path))
+    return(cops_send_email_sendmail(to, from, subject, body, mail$sendmail_path,
+                                    body_html = body_html))
   }
 
   cops_auth_audit_log("EMAIL_FAILED", target_user = to, result = "no_transport")
@@ -160,8 +161,8 @@ cops_send_enrollment_token <- function(username, token, expiry_min = 10) {
     username = username,
     enrollment_code = token,
     expires_minutes = expiry_min
-  ))
-  cops_send_email(email, rendered$subject, rendered$text)
+  ), html = TRUE)
+  cops_send_email(email, rendered$subject, rendered$text, body_html = rendered$html)
 }
 
 cops_send_reset_token <- function(username, token, expiry_min = 10) {
@@ -171,28 +172,22 @@ cops_send_reset_token <- function(username, token, expiry_min = 10) {
     username = username,
     reset_code = token,
     expires_minutes = expiry_min
-  ))
-  cops_send_email(email, rendered$subject, rendered$text)
+  ), html = TRUE)
+  cops_send_email(email, rendered$subject, rendered$text, body_html = rendered$html)
 }
 
 cops_send_access_pending_email <- function(username) {
   email <- cops_institutional_email_for(username)
   if (is.null(email)) return(FALSE)
-  rendered <- cops_notification_render("access_approved", list(username = username))
-  # Pending notification is intentionally generic.
-  body <- paste0("Hello ", username, ",\n\n",
-    "Your COPS access request has been received and is pending administrator approval.\n\n",
-    "You will receive another email once your request has been reviewed.\n",
-    "If you were not expecting this, no action is needed.\n\n",
-    "COPS Cluster Operations\n")
-  cops_send_email(email, "COPS access request pending", body)
+  rendered <- cops_notification_render("access_pending", list(username = username), html = TRUE)
+  cops_send_email(email, rendered$subject, rendered$text, body_html = rendered$html)
 }
 
 cops_send_access_approved_email <- function(username) {
   email <- cops_institutional_email_for(username)
   if (is.null(email)) return(FALSE)
-  rendered <- cops_notification_render("access_approved", list(username = username))
-  cops_send_email(email, rendered$subject, rendered$text)
+  rendered <- cops_notification_render("access_approved", list(username = username), html = TRUE)
+  cops_send_email(email, rendered$subject, rendered$text, body_html = rendered$html)
 }
 
 cops_send_enrollment_completed_email <- function(username, timestamp) {
@@ -201,6 +196,6 @@ cops_send_enrollment_completed_email <- function(username, timestamp) {
   rendered <- cops_notification_render("enrollment_completed", list(
     username = username,
     timestamp = timestamp
-  ))
-  cops_send_email(email, rendered$subject, rendered$text)
+  ), html = TRUE)
+  cops_send_email(email, rendered$subject, rendered$text, body_html = rendered$html)
 }

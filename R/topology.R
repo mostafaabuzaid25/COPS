@@ -1070,13 +1070,16 @@ cops_build_layout <- function(node, telemetry = NULL) {
     p <- inv$psus[[i]]
     pw <- cops_or_num(p$power_w, NA_real_)
     pv <- cops_or_num(p$voltage_v, NA_real_)
+    pc <- cops_or_num(p$current_a, NA_real_)
     components[[length(components) + 1L]] <- list(
       x = psu_start_x + (i - 1L) * (psu_w_max + 15), y = psu_y, w = psu_w_max, h = psu_h,
       type = "psu", label = paste0("PSU", i), idx = i,
       data = p,
-      tooltip = paste0("PSU", i, " ", if (is.finite(pw)) paste0(pw, "W") else ""),
+      tooltip = paste0("PSU", i,
+        if (is.finite(pc) && is.finite(pv)) sprintf(" %.1fV %.2fA", pv, pc)
+        else if (is.finite(pw)) paste0(" ", pw, "W") else ""),
       children = cops_psu_block(psu_start_x + (i - 1L) * (psu_w_max + 15), psu_y,
-                               psu_w_max, psu_h, i, pw, pv))
+                               psu_w_max, psu_h, i, pw, pv, pc))
   }
 
   fan_top <- top_y

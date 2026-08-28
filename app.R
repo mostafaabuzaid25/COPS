@@ -2821,6 +2821,31 @@ server <- function(input, output, session) {
         nd$slurm$state <- if (action == "drain") "draining" else "resuming"
         node_data(nd)
       }
+
+      if (isTRUE(input$maint_notify)) {
+        old_state <- cops_or_dash(node$slurm$state, "")
+        new_state <- toupper(action)
+        tryCatch({
+          ev <- cops_notify_event(
+            event_type = "SLURM_MAINTAIN",
+            category = "MAINT",
+            severity = if (action == "drain") "WARNING" else "INFO",
+            status = "OPEN",
+            summary = paste0(node$hostname, " ", action, "ed"),
+            details = reason,
+            hostname = node$hostname,
+            cluster = cops_or_dash(node$cluster, ""),
+            previous_value = old_state,
+            current_value = new_state,
+            recommendation = if (action == "drain") "Review Slurm state and drain reason." else "Node has resumed scheduling.",
+            snapshot_timestamp = format(Sys.time(), "%Y-%m-%d %H:%M:%S %Z")
+          )
+          cops_notify_queue_event(ev)
+          cops_notify_process_outbox(limit = 5)
+        }, error = function(e) {
+          cops_notify_log("maintenance notify failed: ", conditionMessage(e))
+        })
+      }
     }
   }
 
