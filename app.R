@@ -450,12 +450,10 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   # If the browser does not send a session token quickly, un-block the UI anyway.
-  # This only sets auth_ready when no token is in localStorage, so a stored
-  # valid token keeps the splash up until validation finishes.
+  # This sets auth_ready after a short timeout so the login form always appears,
+  # even if the token observer is slow to complete or its change event is missed.
   observe({
     if (isTRUE(auth_ready())) return()
-    tok <- cops_or_dash(input$cops_session_token, "")
-    if (!identical(tok, "")) return()
     isolate({
       tick <- auth_ready_tick()
       if (tick == 0L) {
