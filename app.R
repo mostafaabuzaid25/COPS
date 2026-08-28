@@ -186,9 +186,11 @@ ui <- fluidPage(
       var mark = shell.querySelector('.cops-brand-splash');
       var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       var finished = false;
+      var debounce = null;
 
       function reveal() {
         if (finished) return;
+        if (debounce) { window.clearTimeout(debounce); debounce = null; }
         finished = true;
         if (mark) mark.classList.add('cops-brand-splash-done');
         shell.classList.add('cops-initial-splash-done');
@@ -200,7 +202,18 @@ ui <- fluidPage(
         }, reduced ? 0 : 320);
       }
 
-      $(document).one('shiny:sessioninitialized', reveal);
+      if (typeof Shiny !== 'undefined' && Shiny.addCustomMessageHandler) {
+        Shiny.addCustomMessageHandler('cops:ui-ready', function(msg) {
+          if (finished) return;
+          if (msg && msg.authenticated) {
+            if (debounce) { window.clearTimeout(debounce); debounce = null; }
+            reveal();
+          } else {
+            if (debounce) window.clearTimeout(debounce);
+            debounce = window.setTimeout(reveal, 800);
+          }
+        });
+      }
       window.setTimeout(reveal, 15000);
     })();
   )---")),
@@ -351,7 +364,7 @@ server <- function(input, output, session) {
   output$login_page <- renderUI({
     if (isTRUE(authenticated())) return(NULL)
     page <- login_page_state()
-    switch(page,
+    ui <- switch(page,
       "login" = cops_login_ui(),
       "enroll" = cops_enroll_ui(),
       "enroll_setup" = {
@@ -359,9 +372,10 @@ server <- function(input, output, session) {
         sec <- enroll_secret_rv()
         if (is.null(u) || is.null(sec)) {
           login_page_state("enroll")
-          return(cops_enroll_ui())
+          cops_enroll_ui()
+        } else {
+          cops_enroll_setup_ui(secret = sec, qr_svg = cops_totp_qr_svg(u, sec))
         }
-        cops_enroll_setup_ui(secret = sec, qr_svg = cops_totp_qr_svg(u, sec))
       },
       "reset" = cops_reset_ui(),
       "reset_setup" = {
@@ -369,17 +383,22 @@ server <- function(input, output, session) {
         sec <- reset_secret_rv()
         if (is.null(u) || is.null(sec)) {
           login_page_state("reset")
-          return(cops_reset_ui())
+          cops_reset_ui()
+        } else {
+          cops_reset_setup_ui(secret = sec, qr_svg = cops_totp_qr_svg(u, sec))
         }
-        cops_reset_setup_ui(secret = sec, qr_svg = cops_totp_qr_svg(u, sec))
       },
       cops_login_ui()
     )
+    session$sendCustomMessage("cops:ui-ready", list(authenticated = FALSE))
+    ui
   })
 
   output$main_app <- renderUI({
     if (!isTRUE(authenticated())) return(NULL)
-    cops_main_app_ui()
+    ui <- cops_main_app_ui()
+    session$sendCustomMessage("cops:ui-ready", list(authenticated = TRUE))
+    ui
   })
 
   # Session token persistence via localStorage
@@ -748,7 +767,11 @@ server <- function(input, output, session) {
     }
     age <- round(as.numeric(difftime(Sys.time(), mtime, units = "secs")))
     if (age < 20) {
-      span(class = "cops-refresh-badge", "LIVE", spinner)
+      span(class = "cops-refresh-badge",
+        tags$img(src = paste0("brand/logos/svg/cops-mark-animated.svg?v=",
+                              as.integer(file.info("www/brand/logos/svg/cops-mark-animated.svg")$mtime)),
+                 class = "cops-refresh-badge-mark", alt = ""),
+        spinner)
     } else if (age < 60) {
       span(class = "cops-refresh-badge", sprintf("%ds", age), spinner)
     } else {
@@ -1299,7 +1322,7 @@ server <- function(input, output, session) {
       generated <- cops_generate_names(base)
       row <- data.frame(hostname = base, rack = rack, ru = as.character(ru),
         height = as.character(height), cluster = cluster,
-        high_bw = generated$slurm, low_bw = generated$ipmi,
+        high_bw = generated$slurm, low_bw = generated$ipmi, ssh_host = "",
         type = toupper(node_class), bmc_ip = "", bmc_user = "", bmc_check = "",
         stringsAsFactors = FALSE)
       inventory <- rbind(inventory, row)
@@ -1472,6 +1495,7 @@ server <- function(input, output, session) {
       height = as.character(new_height), cluster = new_cluster,
       high_bw = if (!is.null(existing) && identical(new_name, old_name)) existing$high_bw else generated$slurm,
       low_bw = if (!is.null(existing) && identical(new_name, old_name)) existing$low_bw else generated$ipmi,
+      ssh_host = if (!is.null(existing) && identical(new_name, old_name)) existing$ssh_host else "",
       type = toupper(new_type),
       bmc_ip = if (!is.null(existing)) existing$bmc_ip else "",
       bmc_user = if (!is.null(existing)) existing$bmc_user else "",

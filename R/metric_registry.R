@@ -64,7 +64,7 @@ COPS_RULE_OVERVIEW_METRIC_GROUPS <- list(
   )
 )
 
-cops_rule_overview_metric_choices <- function(selected = NULL) {
+cops_rule_overview_metric_choices <- function(selected = NULL, selected_label = NULL) {
   by_id <- setNames(COPS_RULE_METRICS,
                     vapply(COPS_RULE_METRICS, function(metric) metric$id, ""))
   choices <- lapply(COPS_RULE_OVERVIEW_METRIC_GROUPS, function(ids) {
@@ -75,10 +75,21 @@ cops_rule_overview_metric_choices <- function(selected = NULL) {
 
   selected <- cops_or_dash(selected, "")
   included <- unname(unlist(choices, use.names = FALSE))
-  if (nzchar(selected) && !(selected %in% included)) {
-    definition <- cops_rule_metric_def(selected, COPS_RULE_METRICS)
-    label <- if (is.null(definition)) selected else definition$label
-    choices <- c(list("Existing Rule Metric" = setNames(selected, label)), choices)
+  if (nzchar(selected)) {
+    if (selected %in% included) {
+      if (nzchar(cops_or_dash(selected_label, ""))) {
+        for (g in names(choices)) {
+          if (selected %in% choices[[g]]) {
+            names(choices[[g]])[choices[[g]] == selected] <- selected_label
+            break
+          }
+        }
+      }
+    } else {
+      definition <- cops_rule_metric_def(selected, COPS_RULE_METRICS)
+      label <- if (nzchar(cops_or_dash(selected_label, ""))) selected_label else if (is.null(definition)) selected else definition$label
+      choices <- c(list("Existing Rule Metric" = setNames(selected, label)), choices)
+    }
   }
   choices
 }

@@ -81,7 +81,7 @@ body {
 .cops-appbar {
   display: flex; align-items: center; gap: 18px;
   padding: 10px 18px;
-  background: linear-gradient(180deg, #1b212c 0%, #161a23 100%);
+  background: var(--cops-surface);
   border-bottom: 1px solid var(--cops-border);
   position: sticky; top: 0; z-index: 1000;
 }
@@ -98,7 +98,7 @@ body {
 .cops-appbar-meta .control-label { display: none; }
 .cops-appbar-meta .selectize-control { min-width: 160px; }
 .cops-appbar-meta .selectize-input {
-  background: #232936 !important;
+  background: var(--cops-elevated) !important;
   border: 1px solid var(--cops-border) !important;
   color: var(--cops-text) !important;
   font-size: 12px;
@@ -106,7 +106,7 @@ body {
   min-height: 28px;
 }
 .cops-appbar-meta .selectize-dropdown {
-  background: #1b212c;
+  background: var(--cops-bg-2);
   border: 1px solid var(--cops-border);
   color: var(--cops-text);
   font-size: 12px;
@@ -911,6 +911,12 @@ body {
   background: #1b2634; color: #9fcff0; border: 1px solid #2e4a63;
   font-family: var(--cops-mono); font-size: 9px; letter-spacing: 0.08em;
 }
+.cops-refresh-badge-mark {
+  display: inline-block;
+  height: 14px;
+  width: auto;
+  vertical-align: middle;
+}
 /* Unavailable values are visually distinct from real ones */
 .cops-na {
   font-family: var(--cops-mono); font-size: 12px; color: var(--cops-text-mute);
@@ -1131,6 +1137,13 @@ table.dataTable thead .sorting_desc:after {
                  border: 1px solid var(--cops-border-2); }
 .modal-header, .modal-footer { border-color: var(--cops-border); }
 .modal-body { max-height: 80vh; overflow-y: auto; }
+
+.modal-backdrop,
+.modal-backdrop.in,
+.modal-backdrop.show {
+  background: var(--cops-bg-1) !important;
+  opacity: .45 !important;
+}
 
 /* Wider node drawer modals (Shiny size = xl -> modal-xl). */
 .modal-xl, .modal-lg { width: 92vw; max-width: 1400px; }
@@ -2146,6 +2159,14 @@ hr { border-color: var(--cops-border); }
 
 .cops-rule-name-block {
   margin-bottom: 16px;
+}
+
+.cops-rule-condition-text {
+  margin-top: 8px;
+  color: var(--cops-text-dim);
+  font-size: 0.85em;
+  font-weight: 500;
+  line-height: 1.35;
 }
 
 .cops-rule-name-preview {
