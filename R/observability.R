@@ -4,7 +4,7 @@
 #
 # This is NOT an audit trail (see R/auth_audit.R for security/authorization
 # events).  It is a lightweight, defensive log for startup and runtime
-# diagnostics that can be surfaced to the admin console and startup preloader.
+# diagnostics that can be surfaced in the admin console and service logs.
 #
 # All events are written to a single JSON line file under the COPS log
 # directory.  Sensitive data must never be logged here.

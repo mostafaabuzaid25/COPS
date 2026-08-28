@@ -5,27 +5,10 @@
 #' Login page UI.
 cops_login_ui <- function() {
   div(class = "cops-login-overlay",
-    div(
-      id = "cops_login_boot",
-      class = "cops-login-boot",
-      div(class = "cops-login-brand-mark",
-          div(class = "cops-login-rack-rail"),
-          div(class = "cops-login-server cops-login-server-red",
-              div(class = "cops-login-server-fill"),
-              span(class = "cops-login-slot"), span(class = "cops-login-led")),
-          div(class = "cops-login-server cops-login-server-blue",
-              div(class = "cops-login-server-fill"),
-              span(class = "cops-login-slot"), span(class = "cops-login-led"))
-      ),
-      div(class = "cops-login-boot-title", "COPS"),
-      div(class = "cops-login-boot-sub", "Cluster Operations Platform & Services"),
-      div(id = "cops_login_boot_status", class = "cops-login-boot-status",
-          "Preparing secure login \u00b7 10s"),
-      div(class = "cops-login-boot-progress",
-          div(id = "cops_login_boot_bar", class = "cops-login-boot-progress-bar"))
-    ),
     div(class = "cops-login-card",
-      tags$img(src = "brand/logos/svg/cops-mark-light.svg", class = "cops-login-logo", alt = "COPS"),
+      tags$img(src = paste0("brand/logos/svg/cops-mark-light.svg?v=",
+                             as.integer(file.info("www/brand/logos/svg/cops-mark-light.svg")$mtime)),
+               class = "cops-login-logo", alt = "COPS"),
       div(class = "cops-login-title", "COPS"),
       div(class = "cops-login-sub", "Sign in with your Linux username and authenticator"),
       div(class = "cops-login-form",
@@ -58,47 +41,7 @@ cops_login_ui <- function() {
           $('#cops_session_token').val(t).trigger('input');
         }
       })();
-    ")),
-    # 10-second branded pre-login boot screen
-    tags$script(HTML(r"---(
-      (function() {
-        if (window.__copsPreloaderShown) return;
-        window.__copsPreloaderShown = true;
-
-        var overlay = document.querySelector('.cops-login-overlay');
-        if (!overlay) return;
-
-        var boot = document.getElementById('cops_login_boot');
-        var card = overlay.querySelector('.cops-login-card');
-        var status = document.getElementById('cops_login_boot_status');
-        var bar = document.getElementById('cops_login_boot_bar');
-        var seconds = 10;
-
-        if (!boot || !card) return;
-        card.classList.add('cops-login-card-delayed');
-
-        var step = 100 / seconds;
-        var timer = window.setInterval(function() {
-          seconds -= 1;
-          if (seconds > 0) {
-            if (status) status.textContent = 'Preparing secure login \u00b7 ' + seconds + 's';
-            if (bar) bar.style.width = ((10 - seconds) * step) + '%';
-            return;
-          }
-          window.clearInterval(timer);
-          if (status) status.textContent = 'Secure login ready';
-          if (bar) bar.style.width = '100%';
-          boot.classList.add('cops-login-boot-done');
-          card.classList.remove('cops-login-card-delayed');
-          card.classList.add('cops-login-card-ready');
-          window.setTimeout(function() {
-            boot.setAttribute('aria-hidden', 'true');
-            var u = document.getElementById('cops_login_username');
-            if (u) u.focus();
-          }, 320);
-        }, 1000);
-      })();
-    )---"))
+    "))
   )
 }
 

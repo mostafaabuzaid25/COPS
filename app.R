@@ -113,7 +113,10 @@ source("R/rule_server.R")
 ui <- fluidPage(
   title = "COPS — Cluster Operations Platform & Services",
   tags$head(
-    tags$link(rel = "icon", type = "image/svg+xml", href = "brand/favicon/favicon.svg"),
+    # Prevent a light browser canvas before external styles and Shiny outputs
+    # arrive. The static splash below is present in the first HTML response.
+    tags$style(HTML("html,body{margin:0;background:#0b1017;color:#f4f7fb}")),
+    tags$link(rel = "icon", type = "image/svg+xml", href = paste0("brand/favicon/favicon.svg?v=", as.integer(file.info("www/brand/favicon/favicon.svg")$mtime))),
     tags$link(rel = "icon", type = "image/x-icon", href = "favicon.ico"),
     tags$link(rel = "apple-touch-icon", href = "brand/favicon/apple-touch-icon.png"),
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("design-system.css?v=", format(Sys.time(), "%s"))),
@@ -145,6 +148,52 @@ ui <- fluidPage(
     tags$script(src = paste0("network-topology.js?v=", as.integer(file.info("www/network-topology.js")$mtime)))
   ),
 
+  # First-paint splash: covers the browser while Shiny establishes its initial
+  # connection, then reveals either the login page or a restored session.
+  div(
+    id = "cops_initial_splash",
+    class = "cops-initial-splash",
+    role = "status",
+    `aria-label` = "Opening COPS",
+    div(class = "cops-brand-splash cops-brand-splash-active",
+      tags$img(src = paste0("brand/logos/svg/cops-mark-animated.svg?v=",
+                             as.integer(file.info("www/brand/logos/svg/cops-mark-animated.svg")$mtime)),
+               class = "cops-brand-splash-mark", alt = ""),
+      div(class = "cops-brand-splash-title", "COPS"),
+      div(class = "cops-brand-splash-sub", "Cluster Operations Platform & Services")
+    )
+  ),
+  tags$script(HTML(r"---(
+    (function() {
+      var shell = document.getElementById('cops_initial_splash');
+      if (!shell) return;
+      var mark = shell.querySelector('.cops-brand-splash');
+      var started = Date.now();
+      var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      var minimum = reduced ? 120 : 1650;
+      var finished = false;
+
+      function reveal() {
+        if (finished) return;
+        finished = true;
+        var wait = Math.max(0, minimum - (Date.now() - started));
+        window.setTimeout(function() {
+          if (mark) mark.classList.add('cops-brand-splash-done');
+          shell.classList.add('cops-initial-splash-done');
+          shell.setAttribute('aria-hidden', 'true');
+          window.setTimeout(function() {
+            if (shell.parentNode) shell.parentNode.removeChild(shell);
+            var username = document.getElementById('cops_login_username');
+            if (username) username.focus();
+          }, reduced ? 0 : 320);
+        }, wait);
+      }
+
+      $(document).one('shiny:connected', reveal);
+      window.setTimeout(reveal, 8000);
+    })();
+  )---")),
+
   # --- Login layer (shown until authenticated) ---
   uiOutput("login_page"),
 
@@ -157,7 +206,8 @@ cops_main_app_ui <- function() {
   tagList(
     div(class = "cops-appbar",
       div(class = "cops-appbar-title",
-        tags$img(src = "brand/logos/svg/cops-mark-light.svg", class = "cops-appbar-logo", alt = "COPS"),
+        tags$img(src = paste0("brand/logos/svg/cops-mark-light.svg?v=", as.integer(file.info("www/brand/logos/svg/cops-mark-light.svg")$mtime)),
+                 class = "cops-appbar-logo", alt = "COPS"),
         span("COPS")
       ),
       div(class = "cops-appbar-meta",
@@ -172,7 +222,6 @@ cops_main_app_ui <- function() {
     ),
 
     uiOutput("global_alerts"),
-    uiOutput("loading_overlay"),
     uiOutput("global_cluster_indicator"),
 
     tabsetPanel(id = "main_nav", type = "tabs",
@@ -678,7 +727,7 @@ server <- function(input, output, session) {
     mtime <- cache_mtime()
     if (is.null(mtime)) return(NULL)
     if (isTRUE(refreshing)) {
-      return(span(class = "cops-refresh-preloader", span(class = "cops-spinner")))
+      return(span(class = "cops-refresh-badge", "SYNC"))
     }
     age <- round(as.numeric(difftime(Sys.time(), mtime, units = "secs")))
     if (age < 20) {
@@ -5400,53 +5449,6 @@ server <- function(input, output, session) {
 
   output$cfg_fetch_progress <- renderUI({
     cops_fetch_progress_ui(fetch_progress())
-  })
-
-  # --- Full-screen loading overlay for initial load and refresh -------------
-  loading <- reactive({
-    if (!isTRUE(authenticated())) return(FALSE)
-    is.null(raw_snapshot())
-  })
-
-  # Stream the last diagnostic messages into the startup preloader.
-  diag_poll <- reactivePoll(1000, session,
-    checkFunc = function() {
-      if (!file.exists(COPS_DIAG_LOG)) return(0)
-      as.numeric(file.info(COPS_DIAG_LOG)["mtime"])
-    },
-    valueFunc = function() cops_diag_read(20L)
-  )
-
-  output$loading_overlay <- renderUI({
-    if (!isTRUE(loading())) return(NULL)
-
-    div(class = "cops-loading-overlay",
-        div(class = "cops-loading-boot",
-            div(class = "cops-loading-brand-mark",
-                div(class = "cops-login-rack-rail"),
-                div(class = "cops-login-server cops-login-server-red",
-                    div(class = "cops-login-server-fill"),
-                    span(class = "cops-login-slot"),
-                    span(class = "cops-login-led")),
-                div(class = "cops-login-server cops-login-server-blue",
-                    div(class = "cops-login-server-fill"),
-                    span(class = "cops-login-slot"),
-                    span(class = "cops-login-led"))),
-            div(class = "cops-loading-boot-title", "COPS"),
-            uiOutput("loading_boot_log")))
-  })
-
-  output$loading_boot_log <- renderUI({
-    logs <- diag_poll()
-    if (nrow(logs) == 0) {
-      return(div(class = "cops-loading-boot-status", "Loading COPS..."))
-    }
-    div(class = "cops-loading-boot-log",
-      lapply(seq_len(nrow(logs)), function(i) {
-        div(class = paste0("cops-loading-log-line cops-loading-log-", tolower(logs$level[i])),
-            logs$message[i])
-      })
-    )
   })
 
   # Page size selector

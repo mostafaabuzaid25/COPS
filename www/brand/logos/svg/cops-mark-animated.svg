@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="420" height="320" viewBox="0 0 420 320">
+  <style>
+    .server-red { animation: server-red-in .72s cubic-bezier(.2,.8,.2,1) both; transform-origin:center; }
+    .server-blue { animation: server-blue-in .72s .16s cubic-bezier(.2,.8,.2,1) both; transform-origin:center; }
+    .details-red { animation: details-in .32s .54s ease-out both; }
+    .details-blue { animation: details-in .32s .72s ease-out both; }
+    .led-a { animation: led-pulse 1.2s .82s ease-in-out infinite; }
+    .led-b { animation: led-pulse 1.2s 1.02s ease-in-out infinite; }
+    @keyframes server-red-in { from { opacity:0; transform:translateY(-26px) scale(.94); } to { opacity:1; transform:none; } }
+    @keyframes server-blue-in { from { opacity:0; transform:translateY(26px) scale(.94); } to { opacity:1; transform:none; } }
+    @keyframes details-in { from { opacity:0; } to { opacity:1; } }
+    @keyframes led-pulse { 0%,100% { opacity:.45; } 50% { opacity:1; } }
+    @media (prefers-reduced-motion: reduce) { * { animation:none!important; } }
+  </style>
+  <g class="server-red"><rect x="5" y="5" width="410" height="140" rx="20" fill="#D9252A"/></g>
+  <g class="server-blue"><rect x="5" y="175" width="410" height="140" rx="20" fill="#155EEF"/></g>
+  <g class="details-red" fill="#F4F7FB">
+    <rect x="45" y="51" width="72" height="14" rx="7"/><rect x="45" y="80" width="72" height="14" rx="7"/>
+    <circle class="led-a" cx="301" cy="75" r="18"/><circle class="led-b" cx="362" cy="75" r="18" fill="none" stroke="#F4F7FB" stroke-width="9"/>
+  </g>
+  <g class="details-blue" fill="#F4F7FB">
+    <rect x="45" y="221" width="72" height="14" rx="7"/><rect x="45" y="250" width="72" height="14" rx="7"/>
+    <circle class="led-b" cx="301" cy="245" r="18"/><circle class="led-a" cx="362" cy="245" r="18" fill="none" stroke="#F4F7FB" stroke-width="9"/>
+  </g>
+</svg>

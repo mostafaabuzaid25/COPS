@@ -56,8 +56,7 @@
    -------------------------------------------------------------------------- */
 h1, h2, h3, h4, h5, h6,
 .cops-section-title,
-.cops-login-boot-title,
-.cops-loading-boot-title,
+.cops-brand-splash-title,
 .cops-sensor-section-title,
 .cops-hw-title,
 .cops-rack-name {
@@ -67,7 +66,6 @@ h1, h2, h3, h4, h5, h6,
 
 .cops-mono, .cops-slot-name, .cops-slot-value,
 .cops-drawer-title, .cops-drawer-sub, .cops-pill,
-.cops-login-boot-status, .cops-loading-boot-status,
 .cops-fetch-msg, .cops-fetch-node, .cops-fetch-time,
 .cops-topo-value {
   font-family: "JetBrains Mono", "Consolas", "Menlo", monospace;
