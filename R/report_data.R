@@ -135,7 +135,7 @@ cops_flatten_node <- function(hostname, node) {
   processor <- cops_rd_processor_summary(inventory, hardware)
   gpu <- cops_rd_gpu_summary(node)
   type <- toupper(cops_rd_first_text(node$type, "UNKNOWN"))
-  server_types <- c("CPU", "GPU", "SMP", "HEADNODE", "RDS")
+  server_types <- c("CPU", "GPU", "SMP", "HEADNODE", "STORAGE", "RDS")
   cluster_raw <- cops_rd_text(node$cluster)
   ssh_status <- tolower(cops_rd_first_text(node[["ssh_status"]], ssh$status, "unknown"))
   bmc_status <- tolower(cops_rd_first_text(bmc$status, "missing"))
