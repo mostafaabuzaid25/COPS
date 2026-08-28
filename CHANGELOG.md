@@ -10,6 +10,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Action-triggered notifications, branded email, and UI cleanup (2026-08-28)
+
+#### Notifications
+- Added branded HTML email templates with a shared responsive wrapper:
+  `enrollment-token`, `reset-token`, `access-approved`, `access-pending`,
+  `enrollment-completed`, `critical-alert`, `recovery`, `sel-alert`,
+  `slurm-alert`, `maintenance-alert`, `power-alert`, `audit-alert`,
+  `daily-digest`, and `weekly-digest`.
+- Added `maintenance_actions`, `power_actions`, and `audit_alerts` notification
+  rules in `R/notification_config.R`, `R/notification_rules.R`, and
+  `config/notifications.yml`.
+- Maintenance actions (Slurm drain/resume) now emit a `maintenance_alert`
+  through the normal event/outbox path when the `maintenance_actions` rule is
+  enabled.
+- Power actions (IPMI ON/OFF/Reset and console-popup power) now emit a
+  `power_alert` when the `power_actions` rule is enabled.
+- All audit actions logged through `cops_audit_log()` can emit an `audit_alert`
+  when `audit_alerts` is enabled. Login/logout, rule triggers, and mail
+  transport events are excluded to avoid noise and duplicates.
+- `cops_notify_rule_match()` routes `MAINT`, `POWER`, and `AUDIT` categories to
+  their dedicated rules and recipient groups (administrators, operators,
+  slurm/hardware/security as appropriate).
+- `cops_notify_template_for()` maps the new categories to their branded
+  templates; `R/zzz_brand_email.R` loads the HTML and provides text fallbacks.
+- Notification rules can be enabled or disabled through **Config > Notifications
+  > Settings & Routing > Built-in Event Feeds**, and saving writes a validated
+  copy back to `config/notifications.yml`.
+
+#### Metric registry
+- Trimmed `cops_rule_metric_choices()` to the top 50 most-collected metrics
+  while preserving selected metrics outside the standard list.
+
+#### UI cleanup
+- Removed live per-second counters from the collection progress panel:
+  `cops_fetch_freshness`, `cops_fetch_elapsed`, and the `updateClock()`
+  `setInterval` in `www/fetch-progress.js`.
+- Removed the sensor `cops_fmt_age()` "Xs ago" display from the node drawer.
+- Removed the top-bar `cache_badge` seconds/minutes-since-refresh counter; it
+  now shows the COPS animated mark only.
+
+#### Verification
+- Added `R/fetch_progress_ui.R` and `www/fetch-progress.js` syntax checks to
+  the standard verification list.
+- `Rscript --vanilla tests/test-rule-engine.R` and `tests/test-notifications.R`
+  pass.
+
 ### Network Topology performance architecture and NOC flow (2026-08-27)
 
 #### Performance

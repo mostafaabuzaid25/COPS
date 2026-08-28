@@ -1,6 +1,6 @@
 # COPS — Codebase Reference
 
-**Version:** 1.1 (generated from source audit, 2026-08-21)
+**Version:** 1.2 (generated from source audit, 2026-08-28)
 
 This document is a reverse-engineered reference of the COPS (Cluster Operations Platform & Services) application as it exists today. It is based on the actual source files, configuration, scripts, deployment units, and runtime behavior, not on existing documentation.
 
@@ -14,7 +14,7 @@ COPS is a single-host R/Shiny operations dashboard that runs on `<COPS_MGMT>` an
 - **SSH/pdsh** — OS, CPU, memory, GPU, filesystem, network, block-device inventory from powered-on nodes.
 - **Slurm** — scheduler state, job queues, and node allocation from cluster head nodes.
 
-The three source streams are merged into a canonical per-node JSON model, stored in `<COPS_COLLECTION_DIR>/`, and rendered in a browser as rack views, a node drawer, and operational actions (power, drain/resume, serial consoles, iDRAC).
+The three source streams are merged into a canonical per-node JSON model, stored in `<COPS_COLLECTION_DIR>/`, and rendered in a browser as rack views, a node drawer, and operational actions (power, drain/resume, serial consoles, iDRAC). Action and alert emails are rendered from branded HTML templates and sent through the local `sendmail` interface via a durable outbox.
 
 ---
 
@@ -59,18 +59,27 @@ flowchart LR
 |------|----------------|
 | `app.R` | Shiny UI/server, session state, polling, modals, action handlers, rack/slurm/jobs/config views. |
 | `R/api_client.R` | Cluster config, node-name conversion, power/maintenance action wrappers, SSH/SOL console, transport abstraction, API-ish endpoints. |
-| `R/auth.R` | Credential/role loading, `cops_guard`, input validators. |
+| `R/auth.R` | Credential/role loading, `cops_audit_log`, `cops_guard`, input validators. |
 | `R/cache.R` | Snapshot cache read, background refresh start. |
+|| `R/auth_audit.R`, `R/auth_email.R`, `R/auth_enrollment.R`, `R/auth_permissions.R` | Authentication DB, audit, branded email, TOTP enrollment, access/capabilities. |
+|| `R/cache.R` | Snapshot cache read, background refresh start. |
 | `R/collect.R` | Full collector: IPMI, SSH, Slurm, merge, raw-node processing, state/progress files. |
 | `R/inventory.R` | `cops_normalize_inventory()` merges SSH/BMC/derived data into a canonical hardware inventory. |
 | `R/network.R` | Network model, CIDR math and memoized cache, interface classification, health findings, report, and `visNetwork` helpers. |
 | `R/network_tree.R` | Stable tree IDs, `tree_index`, lazy child lookup, search, and detail helpers for the Network Topology tab. |
 | `R/network_ui.R` | Network Topology tab UI: overview, toolbar, tree, tables, downloads. |
-| `R/node_ui.R` | Node drawer tabs: Overview, Sensors, Slurm, Jobs, SEL, BIOS/Hardware, Maintenance. |
+| `R/node_ui.R` | Node drawer tabs: Overview, CPU, Memory, GPU, Network, Sensors, SEL, BIOS/Hardware, Maintenance, Console. |
 | `R/rack_config.R` | CSV loading, rack layout validation, overlap detection, add/edit/remove rack helpers. |
 | `R/rack_pdf.R` | PDF rack export (color and B/W). |
 | `R/rack_ui.R` | Rack rendering, slot appearance, color/state mapping, tooltips, legend. |
 | `R/ssh.R` | `ssh` package remote sessions, local/pdsh command execution, banner stripping. |
+|| `R/metric_registry.R` | Metadata-driven sensor/metric catalog and rule metric choices. |
+|| `R/rule_engine.R`, `R/rule_ui.R`, `R/rule_server.R` | Custom notification rule engine, editor, and server handlers. |
+|| `R/notification_config.R`, `R/notification_rules.R`, `R/notification_delivery.R`, `R/notification_engine.R` | Notification config, rule routing, delivery, outbox processing. |
+|| `R/notification_ui.R` | Config > Notifications tab UI. |
+|| `R/zzz_brand_email.R` | Branded HTML email template loading and fallback. |
+|| `R/fetch_progress_ui.R` | Collection progress panel with live log/stream. |
+|| `R/ssh.R` | `ssh` package remote sessions, local/pdsh command execution, banner stripping. |
 | `R/topology.R` | SVG helpers, sensor dashboard (`cops_tab_sensors`), legacy topology layout (now mostly dead). |
 | `R/zz_console.R` | Console token manager, Xvfb/x11vnc/xterm launcher for VNC/iDRAC/SSH/SOL. |
 | `bin/cops-collect` | CLI dispatcher for `cops_collect_all()`. |
@@ -273,7 +282,7 @@ Login in `app.R` ~193 uses SHA-256 comparison of the password. `session_role` is
 
 Roles: `viewer`, `operator`, `admin`.
 
-`cops_guard()` (R/auth.R ~95) currently only checks `authenticated`; it does **not** enforce the required role (the role check is commented/bypassed as "DEV ONLY"). `cops_require_role()` exists for future strict enforcement.
+`cops_guard()` (R/auth.R ~95) checks `authenticated` and then calls `cops_require_role()`. It rejects unauthorized requests with an error notification. `cops_require_role()` enforces a role hierarchy (`viewer` < `operator` < `admin`).
 
 Server-side enforcement is visible in `app.R`:
 - `refresh` requires `operator`.
@@ -482,7 +491,7 @@ Because `cops_guard()` is bypassed, in practice any authenticated user can reach
 - **Inputs:** `authenticated`, `current_role`, `required`, `session`
 - **Outputs:** TRUE/FALSE
 - **Side effects:** `showNotification()` on auth failure.
-- **Security note:** Does **not** enforce role (P0).
+- **Security note:** Enforces role through `cops_require_role()`.
 
 ---
 
@@ -510,7 +519,7 @@ Because `cops_guard()` is bypassed, in practice any authenticated user can reach
 | Slurm head down | Source state `failed`; old data kept. | `cops_collect_slurm()` ~1993. |
 | Cache malformed | `cops_cache_read()` returns NULL; rack view falls back to CSV. | `R/cache.R` ~35. |
 | Lock present | `cops_collect_all()` stops with "collection already running". | `R/collect.R` ~2629. |
-| `cops_parse_ssh_inventory()` called with NULL | `Error in if (!nzchar(txt))` (test failure, P1/P2). | `R/collect.R` ~1606. |
+| `cops_parse_ssh_inventory()` called with NULL/empty | Returns an empty inventory structure; no error. | `R/collect.R` ~2434. | | `Error in if (!nzchar(txt))` (test failure, P1/P2). | `R/collect.R` ~1606. |
 
 ---
 
@@ -522,7 +531,7 @@ Because `cops_guard()` is bypassed, in practice any authenticated user can reach
 - Action gating: `cops_node_power_control_allowed()` prevents power actions on non-drained nodes with jobs.
 - Reverse tunnel: <COPS_MGMT> initiates to <COPS_FND>; <COPS_FND> has no SSH trust to <COPS_MGMT>.
 - Shiny binds `127.0.0.1:<COPS_SHINY_PORT>` only.
-- **Weakness:** `cops_guard()` role bypass (P0); `cops_ssh_bash()` constructs a remote shell string from base64 (safer but still shell); `cops_ipmi_power()` writes a multi-line bash script to a temp file and executes it.
+- **Weakness:** `cops_ssh_bash()` constructs a remote shell string from base64 (safer but still shell); `cops_ipmi_power()` writes a multi-line bash script to a temp file and executes it. `cops_guard()` role enforcement is now active.
 
 ---
 
@@ -540,12 +549,12 @@ Because `cops_guard()` is bypassed, in practice any authenticated user can reach
 ## 27. Known Technical Debt
 
 1. `R/topology.R` still named "topology" but now only contains sensor-dashboard and dead SVG layout code.
-2. `cops_guard()` does not enforce roles.
+2. `cops_guard()` now enforces roles; call sites should be audited to ensure `current_role` is always passed.
 3. `cops_normalize_inventory()` falls back to model-derived counts (PSU, DIMM, drive) and may present placeholders as data.
 4. `cops_collect_ssh()` and `cops_process_raw_node_file()` have duplicate probe parsing logic.
-5. `cops_parse_ssh_inventory()` does not handle NULL input.
+5. `cops_parse_ssh_inventory()` handles NULL/empty input as of 2026-08-21.
 6. Python layer in `python/` and `bin/cops-collect-one-node` is partially duplicated logic with R.
-7. `app.R` is ~4600 lines and mixes UI, server, handlers, config, PDF, jobs.
+7. `app.R` is large and mixes UI, server, handlers, config, PDF, jobs.
 8. Brand colors are not fully applied to CSS.
 
 ---
@@ -557,6 +566,39 @@ Because `cops_guard()` is bypassed, in practice any authenticated user can reach
 3. **No rack data:** check `COPS_RACKS` env var and `config/racks.csv`; run `cops_load_local_racks()` in R.
 3. **Stuck collection:** check `<COPS_COLLECTION_DIR>/.collect.lock` and stale PID.
 4. **Empty node drawer:** verify `collection/merged/all.json` exists and has node key matching rack CSV name.
+
+---
+
+## 29. Notifications and Action-Triggered Email
+
+COPS sends branded HTML/plain-text email through the local `sendmail` interface.
+
+- Configuration: `config/notifications.yml` loaded by `R/notification_config.R`.
+- Outbox and delivery: `R/notification_delivery.R`, `R/notification_engine.R`,
+  `R/notification_rules.R`, plus `bin/cops-notify process`.
+- Event routing:
+  - `MAINT` (drain/resume) → `maintenance_actions` rule →
+    `www/brand/email/maintenance-alert.html`
+  - `POWER` (IPMI ON/OFF/Reset) → `power_actions` rule →
+    `www/brand/email/power-alert.html`
+  - `AUDIT` (state-changing actions) → `audit_alerts` rule →
+    `www/brand/email/audit-alert.html`
+- `cops_audit_log()` (R/auth.R) records every action; it queues an `AUDIT` event
+  when `audit_alerts` is enabled, except for login/logout, rule triggers, and
+  mail transport events.
+- `app.R` calls `cops_notify_process_outbox()` immediately after a successful
+  maintenance or power action so confirmation email is sent without waiting for
+  the next refresh cycle.
+- Branded templates include enrollment, reset, access, critical, recovery, SEL,
+  Slurm, maintenance, power, audit, daily digest, and weekly report.
+
+---
+
+## 30. UI Counter Removal
+
+Live per-second counters were removed from the collection progress panel,
+node sensor freshness line, and the top-bar cache-refresh badge. The remaining
+indicators are static or periodic status markers.
 5. **Console not loading:** verify `cops-hpc-ops-websockify.service` and `console-tokens` file.
 
 ---

@@ -1,7 +1,7 @@
 # COPS — Deep Review Report
 
 **Scope:** source, configuration, scripts, deployment, tests, and runtime behavior of `<COPS_APP_DIR>`.
-**Date:** 2026-08-21.
+**Date:** 2026-08-28.
 
 ---
 
