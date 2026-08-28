@@ -16,6 +16,7 @@ cops_notify_rule_match <- function(ev) {
     "POWER"     = "hardware_alerts",
     "STORAGE"   = "hardware_alerts",
     "SLURM"     = "slurm_alerts",
+    "MAINT"     = "maintenance_actions",
     "COLLECTION"= "collection_alerts",
     "RECOVERY"  = "recovery_alerts",
     "REPORT"    = NULL,
@@ -54,6 +55,10 @@ cops_notify_recipient_groups <- function(ev, rule_name) {
   } else if (rule_name %in% c("slurm_alerts")) {
     if (isTRUE(groups$administrators$enabled)) enabled <- c(enabled, groups$administrators$recipients)
     if (isTRUE(groups$slurm$enabled))          enabled <- c(enabled, groups$slurm$recipients)
+  } else if (rule_name %in% c("maintenance_actions")) {
+    if (isTRUE(groups$administrators$enabled)) enabled <- c(enabled, groups$administrators$recipients)
+    if (isTRUE(groups$slurm$enabled))          enabled <- c(enabled, groups$slurm$recipients)
+    if (isTRUE(groups$operators$enabled))      enabled <- c(enabled, groups$operators$recipients)
   } else if (rule_name %in% c("sel_alerts", "hardware_alerts")) {
     if (isTRUE(groups$administrators$enabled)) enabled <- c(enabled, groups$administrators$recipients)
     if (isTRUE(groups$hardware$enabled))       enabled <- c(enabled, groups$hardware$recipients)

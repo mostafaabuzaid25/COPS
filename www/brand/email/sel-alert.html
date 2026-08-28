@@ -1,0 +1,12 @@
+<h1 class="email-title" style="font-size:22px; font-weight:700; color:#F4F7FB; margin:0 0 12px;">BMC SEL event</h1>
+
+<div class="email-section email-alert-critical" style="background:#121923; border:1px solid #2B394A; border-left:4px solid #F03E3E; border-radius:8px; padding:20px; margin:16px 0;">
+  <h2 style="font-size:16px; color:#F4F7FB; margin:0 0 12px;">[{{severity}}] {{hostname}}</h2>
+  <p class="email-p" style="color:#9AA9BC; margin:0 0 14px;"><strong style="color:#F4F7FB;">BMC IP:</strong> {{bmc_ip}}<br>
+  <strong style="color:#F4F7FB;">Event timestamp:</strong> {{event_timestamp}}<br>
+  <strong style="color:#F4F7FB;">Affected component:</strong> {{component}}</p>
+  <p class="email-p" style="color:#9AA9BC; margin:0 0 14px;"><strong style="color:#F4F7FB;">SEL raw event:</strong> {{sel_raw}}</p>
+  <p class="email-p" style="color:#9AA9BC; margin:0 0 14px;"><strong style="color:#F4F7FB;">Explanation:</strong> {{sel_explanation}}</p>
+  <p class="email-p" style="color:#9AA9BC; margin:0 0 14px;"><strong style="color:#F4F7FB;">Recommended action:</strong> {{recommendation}}</p>
+  <p class="email-p" style="color:#9AA9BC; margin:0; font-size:12px;">Event ID: {{event_id}}</p>
+</div>

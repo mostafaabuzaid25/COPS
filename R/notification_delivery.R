@@ -17,7 +17,7 @@ cops_notify_queue_event <- function(ev, con = NULL) {
   template <- cops_notify_template_for(ev)
   if (is.null(template)) return(NULL)
 
-  rendered <- cops_notification_render(template, ev, html = FALSE)
+  rendered <- cops_notification_render(template, ev, html = TRUE)
   dev_tag <- cops_notify_dev_tag()
   subject <- paste0(dev_tag, if (nzchar(dev_tag)) " " else "", rendered$subject)
 
@@ -47,6 +47,8 @@ cops_notify_template_for <- function(ev) {
     "sel_alert"
   } else if (ev$category == "SLURM") {
     "slurm_alert"
+  } else if (ev$category == "MAINT") {
+    "maintenance_alert"
   } else {
     "critical_alert"
   }

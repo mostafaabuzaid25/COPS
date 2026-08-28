@@ -24,6 +24,7 @@ COPS_NOTIFICATION_DEFAULTS <- list(
     recovery_alerts   = list(enabled = TRUE, immediate = TRUE),
     sel_alerts        = list(enabled = TRUE, immediate = TRUE),
     slurm_alerts      = list(enabled = TRUE, immediate = TRUE),
+    maintenance_actions = list(enabled = TRUE, immediate = TRUE),
     hardware_alerts   = list(enabled = TRUE, immediate = TRUE),
     security_alerts   = list(enabled = TRUE, immediate = TRUE),
     collection_alerts = list(enabled = TRUE, immediate = TRUE),

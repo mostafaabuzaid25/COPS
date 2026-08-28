@@ -25,6 +25,9 @@ rules:
   slurm_alerts:
     enabled: yes
     immediate: yes
+  maintenance_actions:
+    enabled: yes
+    immediate: yes
   hardware_alerts:
     enabled: yes
     immediate: yes
@@ -96,5 +99,5 @@ delivery:
   - 15
   - 30
   timeout_s: 30
-  max_per_recipient_per_hour: 60
-  max_pending_per_recipient: 25
+  max_per_recipient_per_hour: 200
+  max_pending_per_recipient: 250
