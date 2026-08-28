@@ -100,24 +100,13 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
     rule$metric <- cops_or_dash(input$rule_metric, rule$metric)
     rule$scope_type <- cops_or_dash(input$rule_scope_type, rule$scope_type)
     rule$scope_value <- cops_or_dash(input$rule_scope_value, rule$scope_value)
-    rule$operator <- cops_or_dash(input$rule_operator, rule$operator)
-    rule$threshold <- cops_or_dash(input$rule_threshold, rule$threshold)
-    rule$threshold2 <- cops_or_dash(input$rule_threshold2, rule$threshold2)
-    duration <- suppressWarnings(as.integer(cops_or_dash(input$rule_duration, rule$duration)))
-    rule$duration <- if (is.na(duration)) 0L else duration
     base_metric <- !is.null(cops_rule_metric_def(rule$metric, COPS_RULE_METRICS))
     registry <- if (base_metric) COPS_RULE_METRICS else cops_metric_registry(data)
     health <- cops_rule_metric_health(rule, data, registry)
     cls <- if (isTRUE(health$valid)) "cops-banner cops-banner-info" else "cops-banner cops-banner-warn"
-    def <- cops_rule_metric_def(rule$metric, registry)
-    metric_label <- if (!is.null(def) && nzchar(def$label)) def$label else rule$metric
-    condition_text <- paste(metric_label, cops_rule_condition_label(rule),
-                            cops_rule_scope_label(rule))
-    if (isTRUE(rule$duration > 0)) condition_text <- paste(condition_text, "for at least", rule$duration, "seconds")
     div(class = cls,
       strong(paste0("Metric coverage: ", health$metric_count, " / ", health$scope_count, " nodes")),
-      span(paste0(" — ", health$detail)),
-      div(class = "cops-rule-condition-text", condition_text))
+      span(paste0(" — ", health$detail)))
   })
 
   # --- Suggested rule name based on condition/scope. ---
@@ -134,6 +123,44 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
       metric = metric, operator = operator, threshold = threshold,
       threshold2 = threshold2, scope_type = scope_type, scope_value = scope_value
     ))
+  })
+
+  rule_auto_description <- reactive({
+    r <- rule_editing()
+    if (is.null(r)) return("")
+    metric <- cops_or_dash(input$rule_metric, r$metric)
+    operator <- cops_or_dash(input$rule_operator, r$operator)
+    threshold <- cops_or_dash(input$rule_threshold, r$threshold)
+    threshold2 <- cops_or_dash(input$rule_threshold2, r$threshold2)
+    scope_type <- cops_or_dash(input$rule_scope_type, r$scope_type)
+    scope_value <- cops_or_dash(input$rule_scope_value, r$scope_value)
+    duration <- suppressWarnings(as.integer(cops_or_dash(input$rule_duration, r$duration)))
+    if (is.na(duration)) duration <- 0L
+    def <- cops_rule_metric_def(metric, COPS_RULE_METRICS)
+    metric_label <- if (!is.null(def) && nzchar(def$label)) def$label else metric
+    cond <- cops_rule_condition_label(list(
+      operator = operator, threshold = threshold, threshold2 = threshold2
+    ))
+    scope <- cops_rule_scope_label(list(scope_type = scope_type, scope_value = scope_value))
+    desc <- paste("Alert when", metric_label, cond, "for", scope)
+    if (duration > 0L) desc <- paste0(desc, ", sustained for at least ", duration, " seconds")
+    desc <- paste0(desc, ".")
+    desc <- cops_or_dash(desc, "")
+    if (nchar(desc) > 240) desc <- paste0(substr(desc, 1, 237), "...")
+    desc
+  })
+
+  rule_prev_auto_desc <- reactiveVal("")
+
+  observeEvent(rule_auto_description(), {
+    desc <- cops_or_dash(rule_auto_description(), "")
+    if (!nzchar(desc)) return()
+    current <- cops_or_dash(isolate(input$rule_description), "")
+    prev <- cops_or_dash(isolate(rule_prev_auto_desc()), "")
+    if (!nzchar(current) || identical(current, prev)) {
+      rule_prev_auto_desc(desc)
+      updateTextAreaInput(session, "rule_description", value = desc)
+    }
   })
 
   output$rule_name_preview <- renderUI({

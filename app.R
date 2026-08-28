@@ -3519,19 +3519,33 @@ server <- function(input, output, session) {
     groups <- paste(cops_get_server_groups(u), collapse = ", ")
     sessions <- cops_session_count(u)
     extra_caps <- cops_user_extra_capabilities(u)
-    all_caps <- cops_all_capabilities()
+    all_caps <- sort(cops_all_capabilities())
+
+    choice_names <- lapply(all_caps, function(cap) {
+      prefix <- sub(":.*$", "", cap)
+      suffix <- sub("^[^:]*:", "", cap)
+      HTML(paste0("<span class='cops-capability-prefix'>", prefix, "</span>", suffix))
+    })
 
     tagList(
-      h4(u),
-      p(strong("Linux account: "), if (exists) "Found" else "Not found"),
-      p(strong("COPS Access: "), state),
-      p(strong("Groups: "), if (nzchar(groups)) groups else "-"),
-      p(strong("Active Sessions: "), sessions),
+      div(class = "cops-user-detail",
+        h4(u),
+        div(class = "cops-user-info",
+          p(strong("Linux account: "), if (exists) "Found" else "Not found"),
+          p(strong("COPS Access: "), state),
+          p(strong("Groups: "), if (nzchar(groups)) groups else "-"),
+          p(strong("Active Sessions: "), sessions)
+        )
+      ),
       if (cops_user_has_capability(session_user(), "auth:users:manage")) {
         tagList(
           hr(),
-          checkboxGroupInput("auth_user_caps", "COPS capabilities (extra)",
-                             choices = all_caps, selected = extra_caps, inline = TRUE),
+          h5("COPS capabilities (extra)"),
+          div(class = "cops-capability-grid",
+            checkboxGroupInput("auth_user_caps", NULL,
+                               choiceNames = choice_names, choiceValues = all_caps,
+                               selected = extra_caps, inline = TRUE)
+          ),
           textInput("auth_user_reason", "Reason", value = "", placeholder = "Reason for change"),
           div(class = "cops-ds-flex-row",
             actionButton("auth_user_invite", if (state == "ALLOWED") "Re-invite" else "Invite / Allow", class = "btn btn-success"),

@@ -2301,3 +2301,71 @@ hr { border-color: var(--cops-border); }
     transition: none;
   }
 }
+
+/* ==========================================================================
+   User detail / capabilities
+   ========================================================================== */
+
+.cops-user-detail {
+  padding: 14px 16px;
+  background: var(--cops-bg-2);
+  border: 1px solid var(--cops-border);
+  border-radius: 8px;
+}
+
+.cops-user-info {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 6px 24px;
+  margin-top: 8px;
+}
+
+.cops-user-info p {
+  margin: 0;
+  color: var(--cops-text);
+  font-size: 0.95rem;
+}
+
+.cops-capability-grid {
+  margin: 10px 0 16px;
+}
+
+.cops-capability-grid .shiny-options-group {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px 18px;
+}
+
+.cops-capability-grid .checkbox-inline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 7px 10px;
+  background: var(--cops-surface);
+  border: 1px solid var(--cops-border);
+  border-radius: 5px;
+  color: var(--cops-text);
+  font-size: 0.96rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cops-capability-grid .checkbox-inline input {
+  flex: 0 0 auto;
+}
+
+.cops-capability-prefix {
+  display: inline-block;
+  padding: 2px 6px;
+  margin-right: 6px;
+  background: var(--cops-info);
+  color: var(--cops-text-invert);
+  border-radius: 4px;
+  font-family: var(--cops-mono);
+  font-size: 0.78em;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
