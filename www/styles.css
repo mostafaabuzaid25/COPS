@@ -1443,7 +1443,7 @@ hr { border-color: var(--cops-border); }
 /* --- Login page ---------------------------------------------------------- */
 .cops-login-overlay {
   position: fixed; top: 0; left: 0; right: 0; bottom: 0;
-  background: var(--cops-bg-1);
+  background: #ffffff;
   display: flex; align-items: center; justify-content: center;
   z-index: 9999;
 }
@@ -1501,7 +1501,7 @@ hr { border-color: var(--cops-border); }
   background: #00b3ff;
 }
 .cops-login-error {
-  color: #f3a0a0;
+  color: var(--cops-bad);
   font-size: 12px;
   margin-top: 10px;
 }
@@ -2016,7 +2016,7 @@ hr { border-color: var(--cops-border); }
   inset: 0;
   z-index: 10000;
   overflow: hidden;
-  background: #0b1017;
+  background: #ffffff;
   opacity: 1;
   visibility: visible;
   transition: opacity 300ms ease, visibility 300ms ease;
@@ -2062,7 +2062,7 @@ hr { border-color: var(--cops-border); }
 }
 
 .cops-brand-splash-title {
-  color: #f4f7fb;
+  color: #1f2328;
   font-size: 48px;
   font-weight: 900;
   letter-spacing: .12em;
@@ -2070,7 +2070,7 @@ hr { border-color: var(--cops-border); }
 
 .cops-brand-splash-sub {
   margin-top: 10px;
-  color: #9aa9bc;
+  color: #4b5563;
   font-size: 12px;
   font-weight: 600;
   letter-spacing: .04em;

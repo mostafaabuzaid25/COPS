@@ -100,7 +100,7 @@ h1, h2, h3, h4, h5, h6,
 .cops-login-logo {
   height: 72px;
   width: auto;
-  margin-bottom: 12px;
+  margin: 0 auto 12px;
   display: block;
 }
 

@@ -92,6 +92,7 @@ cops_notify_init_db <- function(con = NULL) {
       next_attempt_at TEXT
     )",
     "CREATE INDEX IF NOT EXISTS idx_outbox_status ON outbox(status)",
+    "CREATE INDEX IF NOT EXISTS idx_outbox_event_id ON outbox(event_id)",
 
     "CREATE TABLE IF NOT EXISTS delivery_attempts (
       attempt_id    TEXT PRIMARY KEY,

@@ -1131,9 +1131,9 @@ cops_ipmi_fru <- function(bmc_ip, creds) {
        product_name = cops_first_match("Product Name\\s*:\\s*(.+)", res$stdout, ""))
 }
 
-cops_ipmi_sel <- function(bmc_ip, creds) {
+cops_ipmi_sel <- function(bmc_ip, creds, hostname = "") {
   if (!nzchar(bmc_ip)) return(list())
-  res <- exec_local_bash(cops_ipmi_cmd(bmc_ip, creds$path, "sel elist"))
+  res <- exec_local_bash(cops_ipmi_cmd(bmc_ip, creds$path, "sel elist", hostname))
   list(status = res$status, raw = res$stdout,
        count = length(grep("\\|", unlist(strsplit(res$stdout, "\\n")))))
 }
@@ -3466,4 +3466,160 @@ cops_collect_all <- function(sources = NULL, force = FALSE) {
   }
 
   cops_merge_collection()
+}
+
+# ---------------------------------------------------------------------------
+# Per-node SEL commands (used by bin/cops-collect sel ...)
+# ---------------------------------------------------------------------------
+
+#' Resolve a node's BMC details from the canonical inventory.
+cops_node_bmc_info <- function(node) {
+  node <- cops_valid_node(node)
+  if (is.null(node)) return(NULL)
+  racks <- cops_read_inventory()
+  if (is.null(racks)) return(NULL)
+  servers <- cops_inventory_servers(racks)
+  if (nrow(servers) == 0L) return(NULL)
+  match <- servers$hostname == node
+  if ("high_bw" %in% names(servers)) match <- match | servers$high_bw == node
+  if ("low_bw" %in% names(servers))  match <- match | servers$low_bw == node
+  if ("ssh_host" %in% names(servers)) match <- match | servers$ssh_host == node
+  if (!any(match)) return(NULL)
+  i <- which(match)[1L]
+  bmc_ip <- if ("bmc_ip" %in% names(servers)) cops_clean_scalar(servers$bmc_ip[i]) else ""
+  low_bw <- if ("low_bw" %in% names(servers)) cops_clean_scalar(servers$low_bw[i]) else ""
+  if (!nzchar(low_bw)) low_bw <- cops_legacy_name(node)
+  if (!nzchar(bmc_ip)) bmc_ip <- cops_resolve_bmc_ip(node, low_bw)
+  list(hostname = node, bmc_ip = bmc_ip, low_bw = low_bw)
+}
+
+#' Return a cached SEL envelope from the merged snapshot, or NULL if missing.
+cops_cached_sel <- function(node) {
+  path <- file.path(COPS_MERGED_DIR, "all.json")
+  if (!file.exists(path)) return(NULL)
+  snap <- tryCatch(jsonlite::fromJSON(path, simplifyVector = FALSE),
+                   error = function(e) NULL)
+  if (is.null(snap) || is.null(snap$nodes) || is.null(snap$nodes[[node]]$sel))
+    return(NULL)
+  sel <- snap$nodes[[node]]$sel
+  events <- if (!is.null(sel$events) && length(sel$events) > 0) sel$events
+            else cops_parse_sel_raw(sel$raw)
+  list(ok = TRUE, data = list(
+    status = if (is.null(sel$status)) "ok" else sel$status,
+    events = events,
+    entries = if (is.null(sel$entries)) length(events) else sel$entries,
+    source = cops_or_dash(sel$source, "snapshot"),
+    collected_at = cops_or_dash(sel$collected_at, ""),
+    cached = TRUE
+  ))
+}
+
+#' Collect SEL for a single node out-of-band via the BMC.
+#'
+#' If use_cache is TRUE, the merged snapshot is consulted first.
+#' Returns the same envelope expected by cops_sel_async_parse().
+cops_collect_sel <- function(node, use_cache = TRUE) {
+  node <- cops_valid_node(node)
+  if (is.null(node)) return(cops_error("invalid_request", "Invalid node name"))
+
+  if (isTRUE(use_cache)) {
+    cached <- cops_cached_sel(node)
+    if (!is.null(cached)) return(cached)
+  }
+
+  info <- cops_node_bmc_info(node)
+  if (is.null(info)) return(cops_error("not_found", "Node not found in inventory"))
+  if (!nzchar(info$bmc_ip))
+    return(cops_error("not_found", "BMC IP not found for node"))
+
+  creds <- cops_bmc_creds()
+  if (!file.exists(creds$path))
+    return(cops_error("backend_unreachable", "BMC credential file unavailable"))
+
+  res <- cops_ipmi_sel(info$bmc_ip, creds, info$hostname)
+  if (res$status != 0L) {
+    detail <- cops_first_meaningful(c(res$raw, res$stderr))
+    if (identical(res$status, 124L)) {
+      return(cops_error("timeout", "SEL collection timed out",
+                        "BMC did not respond within 35 seconds."))
+    }
+    return(cops_error("backend_unreachable", "SEL collection failed", detail))
+  }
+  events <- cops_parse_sel_raw(res$raw)
+  crit <- sum(vapply(events, function(e) identical(e$severity, "Critical"), logical(1)))
+  warn <- sum(vapply(events, function(e) identical(e$severity, "Warning"), logical(1)))
+  list(ok = TRUE, data = list(
+    status = "ok",
+    events = events,
+    entries = if (res$count > 0L && length(events) == 0L) res$count else length(events),
+    source = "ipmi_oob",
+    collected_at = cops_timestamp(),
+    critical = crit,
+    warning = warn
+  ))
+}
+
+#' Clear SEL for a single node, then re-collect it.
+cops_collect_sel_clear <- function(node) {
+  node <- cops_valid_node(node)
+  if (is.null(node)) return(cops_error("invalid_request", "Invalid node name"))
+
+  info <- cops_node_bmc_info(node)
+  if (is.null(info)) return(cops_error("not_found", "Node not found in inventory"))
+  if (!nzchar(info$bmc_ip))
+    return(cops_error("not_found", "BMC IP not found for node"))
+
+  creds <- cops_bmc_creds()
+  if (!file.exists(creds$path))
+    return(cops_error("backend_unreachable", "BMC credential file unavailable"))
+
+  clear_res <- exec_local_bash(cops_ipmi_cmd(info$bmc_ip, creds$path, "sel clear", info$hostname))
+  if (clear_res$status != 0L) {
+    detail <- cops_first_meaningful(c(clear_res$stdout, clear_res$stderr))
+    return(cops_error("command_failed", "SEL clear failed", detail))
+  }
+
+  cops_collect_sel(node, use_cache = FALSE)
+}
+
+#' Format a list of SEL events as a CSV string.
+cops_sel_events_csv <- function(events) {
+  csv_escape <- function(x) {
+    x <- gsub('"', '""', x, fixed = TRUE)
+    if (grepl('[,\r\n"]', x)) x <- paste0('"', x, '"')
+    x
+  }
+  header <- "Severity,Time,Sensor,Description,State,Record ID"
+  if (length(events) == 0L) return(paste0(header, "\n"))
+  rows <- vapply(events, function(e) {
+    paste(csv_escape(cops_or_dash(e$severity, "")),
+          csv_escape(cops_or_dash(e$timestamp, "")),
+          csv_escape(cops_or_dash(e$sensor, "")),
+          csv_escape(cops_or_dash(e$description, "")),
+          csv_escape(cops_or_dash(e$state, "")),
+          csv_escape(cops_or_dash(e$record_id, "")),
+          sep = ",")
+  }, character(1))
+  paste0(header, "\n", paste(rows, collapse = "\n"), "\n")
+}
+
+#' Export a node's SEL as CSV.
+#'
+#' Uses the merged snapshot by default; with --no-cache it collects live.
+cops_collect_sel_export <- function(node, use_cache = TRUE) {
+  node <- cops_valid_node(node)
+  if (is.null(node)) return(cops_error("invalid_request", "Invalid node name"))
+
+  if (isTRUE(use_cache)) {
+    cached <- cops_cached_sel(node)
+    if (!is.null(cached) && isTRUE(cached$ok)) {
+      return(list(ok = TRUE, data = list(
+        csv = cops_sel_events_csv(cached$data$events)
+      )))
+    }
+  }
+
+  res <- cops_collect_sel(node, use_cache = FALSE)
+  if (!isTRUE(res$ok)) return(res)
+  list(ok = TRUE, data = list(csv = cops_sel_events_csv(res$data$events)))
 }

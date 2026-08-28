@@ -227,8 +227,8 @@ cops_interface_classification <- function(iface, node) {
   if (grepl("bond|team", nm, perl = TRUE)) return("Bond / Team")
   if (grepl("br[0-9]|bridge", nm, perl = TRUE)) return("Bridge")
   if (grepl("\\.[0-9]+$", nm, perl = TRUE)) return("VLAN")
-  if (grepl("(ipmi|idrac|ilo|imm|bmc|oob|mgmt|management|em[0-9])", nm, perl = TRUE)) return("Management")
   if (nzchar(bmc_ip) && any(vapply(ipv4, function(c) cops_cidr_contains(c, bmc_ip), logical(1)))) return("BMC / OOB")
+  if (grepl("(ipmi|idrac|ilo|imm|bmc|oob|mgmt|management|em[0-9])", nm, perl = TRUE)) return("Management")
   if (grepl("(storage|iscsi|ceph|nfs|data)", nm, perl = TRUE)) return("Storage")
   if (grepl("(eno|enp|ens|eth|ib)", nm, perl = TRUE)) {
     if (isTRUE(iface$is_uplink)) return("Production / HPC")

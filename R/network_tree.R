@@ -751,6 +751,18 @@ cops_network_flow_model <- function(model) {
   fingerprint <- digest::digest(list(domains, flow_rows), algo = "xxhash64")
   list(
     fingerprint = fingerprint,
+    summary = list(
+      list(label = "Nodes", value = as.character(model$node_count)),
+      list(label = "Reachable", value = sprintf("%d / %d (%.1f%%)", model$coverage$discovered, model$coverage$total, model$coverage$percent)),
+      list(label = "Subnets", value = as.character(model$subnet_count)),
+      list(label = "Interfaces", value = as.character(model$total_interfaces)),
+      list(label = "Active", value = as.character(model$active_interfaces)),
+      list(label = "IPv4", value = as.character(model$ipv4_count)),
+      list(label = "IPv6", value = as.character(model$ipv6_count)),
+      list(label = "VLANs", value = as.character(sum(!is.na(vapply(model$interfaces, function(i) i$vlan, integer(1)))))),
+      list(label = "Bonds", value = as.character(model$bond_count)),
+      list(label = "BMC Nets", value = as.character(model$bmc_network_count))
+    ),
     root = list(id = "flow/root", label = "COPS", subtitle = "Network Discovery"),
     domains = domains,
     nodes_by_subnet = nodes_by_subnet,
@@ -768,7 +780,7 @@ cops_network_flow_model <- function(model) {
 
 cops_network_flow_payload <- function(flow) {
   if (is.null(flow)) return(NULL)
-  list(fingerprint = flow$fingerprint, root = flow$root, domains = unname(flow$domains))
+  list(fingerprint = flow$fingerprint, summary = flow$summary, root = flow$root, domains = unname(flow$domains))
 }
 
 cops_network_flow_nodes <- function(flow, cidr) {

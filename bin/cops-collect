@@ -1,10 +1,13 @@
 #!/usr/bin/env Rscript
-# cops-collect — independent IPMI / SSH / Slurm collector dispatcher
+# cops-collect — independent IPMI / SSH / Slurm / SEL collector dispatcher
 #
 # Usage:
 #   cops-collect --ipmi --ssh --slurm
 #   cops-collect --all
 #   cops-collect --slurm-only      (if cluster just added)
+#   cops-collect sel <node> [--no-cache]
+#   cops-collect sel-clear <node>
+#   cops-collect sel-export <node> [--no-cache]
 #
 # Data lands in <collection_dir>/{ipmi,ssh,slurm}/
 # and is merged into <collection_dir>/nodes/ and merged/all.json.
@@ -17,9 +20,27 @@ base <- dirname(dirname(normalizePath(script_path, mustWork = FALSE)))
 Sys.setenv(COPS_BASE = base)
 
 source(file.path(base, "R", "site.R"))
+source(file.path(base, "R", "utils.R"))
 source(file.path(base, "R", "api_client.R"))
 source(file.path(base, "R", "ssh.R"))
 source(file.path(base, "R", "collect.R"))
+
+# --- API-style subcommands ---------------------------------------------------
+if (length(args) > 0 && args[1] %in% c("sel", "sel-clear", "sel-export")) {
+  node <- if (length(args) > 1) cops_valid_node(args[2]) else NULL
+  if (is.null(node)) stop("Usage: cops-collect ", args[1], " <node>")
+  use_cache <- !("--no-cache" %in% args)
+  result <- if (args[1] == "sel") {
+    cops_collect_sel(node, use_cache)
+  } else if (args[1] == "sel-clear") {
+    cops_collect_sel_clear(node)
+  } else {
+    cops_collect_sel_export(node, use_cache)
+  }
+  out <- jsonlite::toJSON(result, auto_unbox = TRUE, pretty = FALSE, null = "null")
+  cat(JSON_BEGIN, "\n", out, "\n", JSON_END, "\n", sep = "")
+  quit(save = "no", status = if (isTRUE(result$ok)) 0L else 1L)
+}
 
 run_ipmi <- "--ipmi" %in% args || "--all" %in% args
 run_ssh <- "--ssh" %in% args || "--all" %in% args

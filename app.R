@@ -115,7 +115,8 @@ ui <- fluidPage(
   tags$head(
     # Prevent a light browser canvas before external styles and Shiny outputs
     # arrive. The static splash below is present in the first HTML response.
-    tags$style(HTML("html,body{margin:0;background:#0b1017;color:#f4f7fb}")),
+    tags$style(HTML("html,body{margin:0;background:#ffffff;color:#1f2328}")),
+    tags$script(HTML("document.documentElement.setAttribute('data-theme','light');")),
     tags$link(rel = "icon", type = "image/svg+xml", href = paste0("brand/favicon/favicon.svg?v=", as.integer(file.info("www/brand/favicon/favicon.svg")$mtime))),
     tags$link(rel = "icon", type = "image/x-icon", href = "favicon.ico"),
     tags$link(rel = "apple-touch-icon", href = "brand/favicon/apple-touch-icon.png"),
@@ -168,29 +169,24 @@ ui <- fluidPage(
       var shell = document.getElementById('cops_initial_splash');
       if (!shell) return;
       var mark = shell.querySelector('.cops-brand-splash');
-      var started = Date.now();
       var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      var minimum = reduced ? 120 : 1650;
       var finished = false;
 
       function reveal() {
         if (finished) return;
         finished = true;
-        var wait = Math.max(0, minimum - (Date.now() - started));
+        if (mark) mark.classList.add('cops-brand-splash-done');
+        shell.classList.add('cops-initial-splash-done');
+        shell.setAttribute('aria-hidden', 'true');
         window.setTimeout(function() {
-          if (mark) mark.classList.add('cops-brand-splash-done');
-          shell.classList.add('cops-initial-splash-done');
-          shell.setAttribute('aria-hidden', 'true');
-          window.setTimeout(function() {
-            if (shell.parentNode) shell.parentNode.removeChild(shell);
-            var username = document.getElementById('cops_login_username');
-            if (username) username.focus();
-          }, reduced ? 0 : 320);
-        }, wait);
+          if (shell.parentNode) shell.parentNode.removeChild(shell);
+          var username = document.getElementById('cops_login_username');
+          if (username) username.focus();
+        }, reduced ? 0 : 320);
       }
 
-      $(document).one('shiny:connected', reveal);
-      window.setTimeout(reveal, 8000);
+      $(document).one('shiny:sessioninitialized', reveal);
+      window.setTimeout(reveal, 15000);
     })();
   )---")),
 
@@ -298,7 +294,6 @@ cops_main_app_ui <- function() {
 
     tabPanel("Network Topology",
       div(style = "padding: 12px 14px;",
-        uiOutput("network_overview"),
         uiOutput("network_toolbar"),
         cops_network_main_ui()
       )
@@ -726,17 +721,22 @@ server <- function(input, output, session) {
     refreshing <- refresh_in_progress()
     mtime <- cache_mtime()
     if (is.null(mtime)) return(NULL)
+    issues_running <- !is.null(issues_job_pidfile()) && nzchar(issues_job_pidfile())
+    spinner <- if (isTRUE(issues_running))
+      tags$span(class = "cops-ds-spinner info",
+                style = "margin-left: 6px; width: 12px; height: 12px;")
+    else NULL
     if (isTRUE(refreshing)) {
-      return(span(class = "cops-refresh-badge", "SYNC"))
+      return(span(class = "cops-refresh-badge", "SYNC", spinner))
     }
     age <- round(as.numeric(difftime(Sys.time(), mtime, units = "secs")))
     if (age < 20) {
-      span(class = "cops-refresh-badge", "LIVE")
+      span(class = "cops-refresh-badge", "LIVE", spinner)
     } else if (age < 60) {
-      span(class = "cops-refresh-badge", sprintf("%ds", age))
+      span(class = "cops-refresh-badge", sprintf("%ds", age), spinner)
     } else {
       mins <- floor(age / 60)
-      span(class = "cops-refresh-badge", sprintf("%dm ago", mins))
+      span(class = "cops-refresh-badge", sprintf("%dm ago", mins), spinner)
     }
   })
 
@@ -2560,7 +2560,11 @@ server <- function(input, output, session) {
   output$issues_action_status <- renderUI({
     input$issues_refresh_btn
     input$issues_clear_btn
+    pid <- issues_job_pidfile()
     s <- issues_job_status()
+    if (!is.null(pid) && nzchar(pid)) {
+      return(NULL)
+    }
     if (nzchar(s)) {
       cls <- if (grepl("^Done", s)) "cops-ok" else "cops-note"
       div(class = cls, icon("circle-info"), sprintf(" %s", s))
@@ -2580,7 +2584,7 @@ server <- function(input, output, session) {
       return()
     }
     issues_job_pidfile(pidfile)
-    issues_job_status(label)
+    issues_job_status("")
   }
 
   observeEvent(input$issues_refresh_btn, {
@@ -6335,7 +6339,6 @@ server <- function(input, output, session) {
 
   # --- Network Topology tab -------------------------------------------------
 
-  output$network_overview <- renderUI({ cops_network_overview_ui(network_model()) })
   output$network_toolbar <- renderUI({ cops_network_toolbar_ui(network_model()) })
   output$network_main <- renderUI({ cops_network_main_ui() })
   output$network_infographic <- renderUI({ cops_network_infographic_ui() })
