@@ -6707,6 +6707,14 @@ server <- function(input, output, session) {
     contentType = "text/html"
   )
 
+  output$export_report_pdf_btn <- downloadHandler(
+    filename = function() sprintf("cops-data-center-report-%s.pdf", format(Sys.time(), "%Y%m%d_%H%M%S")),
+    content = function(file) {
+      cops_report_pdf_download(file)
+    },
+    contentType = "application/pdf"
+  )
+
 }
 
 
@@ -6729,5 +6737,8 @@ cops_metric_text <- function(m, digits = 1) {
   switch(status, "unsupported" = "n/a", "not_collected" = "\u2014",
          toupper(gsub("_", " ", status)))
 }
+
+# Serve the pre-warmed reports as static assets so users can open or share URLs.
+addResourcePath("reports", cops_site()$reports_dir)
 
 shinyApp(ui, server)
