@@ -330,6 +330,20 @@
   text-align: left;
 }
 
+.cops-net-flow-root .cops-net-root-stats {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 0;
+}
+
+.cops-net-flow-root .cops-net-root-stat {
+  min-width: 0;
+  padding: 5px 4px;
+  background: var(--cops-net-bg);
+  border: 1px solid var(--cops-net-border);
+  border-radius: 5px;
+}
+
 .cops-net-flow-domains {
   position: relative;
   z-index: 2;
@@ -651,7 +665,7 @@
     text-align: center;
   }
 
-  .cops-net-root-stats {
+  .cops-net-flow-root .cops-net-root-stats {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
