@@ -630,6 +630,42 @@
   color: var(--cops-net-text-dim);
 }
 
+.cops-net-flow-root .cops-net-root-card {
+  height: auto;
+  min-height: 80px;
+  padding: 14px 18px;
+}
+
+.cops-net-root-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(90px, 1fr));
+  gap: 8px 16px;
+  margin-top: 12px;
+  width: 100%;
+}
+
+.cops-net-root-stat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+.cops-net-root-stat-value {
+  font-weight: 700;
+  font-size: 0.9rem;
+  line-height: 1.1;
+}
+
+.cops-net-root-stat-label {
+  font-size: 0.58rem;
+  color: var(--cops-net-text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+  margin-top: 2px;
+}
+
 .cops-net-card {
   background: var(--cops-net-surface);
   border-radius: 8px;
@@ -781,6 +817,7 @@
 
 .cops-net-cidr {
   font-family: ui-monospace, Consolas, "Liberation Mono", Menlo, monospace;
+  font-size: 0.95rem;
   color: var(--cops-net-text);
   white-space: nowrap;
   overflow: hidden;
@@ -788,7 +825,7 @@
 }
 
 .cops-net-density {
-  font-size: 0.68rem;
+  font-size: 0.78rem;
   color: var(--cops-net-text-dim);
   white-space: nowrap;
   overflow: hidden;

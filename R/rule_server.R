@@ -44,11 +44,14 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
       check.names = FALSE
     )
 
+    statuses <- cops_rules_status_bulk(rules$rule_id, con)
     for (i in seq_len(nrow(rules))) {
       id <- rules$rule_id[i]
-      status <- cops_rule_status(id, con)
-      df$ConditionStatus[i] <- status$cond_status
-      df$EmailStatus[i] <- status$email_status
+      s <- statuses[statuses$rule_id == id, , drop = FALSE]
+      if (nrow(s) > 0) {
+        df$ConditionStatus[i] <- s$cond_status[1]
+        df$EmailStatus[i] <- s$email_status[1]
+      }
     }
 
     DT::datatable(df, rownames = FALSE, selection = "single", escape = FALSE,
@@ -57,7 +60,7 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
                                    list(targets = 9, visible = FALSE),
                                    list(targets = 0, title = "Rule")
                                  )))
-  })
+  }, server = FALSE)
 
   # --- Metric Explorer ---
   output$metric_explorer_table <- DT::renderDT({
@@ -421,15 +424,12 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
 # Helper: update editor inputs from rule object, populating metric list from current snapshot.
 update_rule_editor_inputs <- function(session, rule, data = NULL) {
   metrics <- COPS_RULE_METRICS
+  selected <- cops_or_dash(rule$metric, "")
   if (!is.null(data) && !is.null(data$nodes)) {
     metrics <- cops_metric_registry(data)
-    available <- tryCatch(unique(cops_metric_registry_df(data)$metric_id),
-                          error = function(e) character())
-    selected <- cops_or_dash(rule$metric, "")
-    metrics <- Filter(function(metric) metric$id %in% c(available, selected), metrics)
   }
-  choices <- cops_rule_metric_choices(metrics)
-  updateSelectInput(session, "rule_metric", choices = choices, selected = cops_or_dash(rule$metric, ""))
+  choices <- cops_rule_metric_choices(metrics, data = data, top_n = 50, selected = selected)
+  updateSelectInput(session, "rule_metric", choices = choices, selected = selected)
 
   updateTextInput(session, "rule_name", value = cops_or_dash(rule$name, ""))
   updateTextAreaInput(session, "rule_description", value = cops_or_dash(rule$description, ""))

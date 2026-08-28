@@ -468,7 +468,7 @@
   var state = {
     model: null,
     fingerprint: null,
-    scale: 1,
+    scale: 1.15,
     expanded: {},
     expandedHardware: {},
     expandedClusters: {},
@@ -723,6 +723,16 @@
     root.textContent = '';
     root.appendChild(element('div', 'cops-net-root-title', model.root.label));
     root.appendChild(element('div', 'cops-net-root-subtitle', model.root.subtitle));
+    if (Array.isArray(model.summary) && model.summary.length > 0) {
+      var stats = element('div', 'cops-net-root-stats');
+      model.summary.forEach(function(stat) {
+        var s = element('div', 'cops-net-root-stat');
+        s.appendChild(element('div', 'cops-net-root-stat-value', stat.value));
+        s.appendChild(element('div', 'cops-net-root-stat-label', stat.label));
+        stats.appendChild(s);
+      });
+      root.appendChild(stats);
+    }
     domains.textContent = '';
     (model.domains || []).forEach(function(domain) { domains.appendChild(domainElement(domain)); });
 
@@ -822,7 +832,7 @@
   }
 
   function zoom(factor) {
-    state.scale = Math.max(0.45, Math.min(2.5, state.scale * factor));
+    state.scale = Math.max(0.8, Math.min(2.5, state.scale * factor));
     applyScale();
   }
 
@@ -830,7 +840,7 @@
     var viewport = document.getElementById('cops-net-flow-viewport');
     var stage = document.getElementById('cops-net-flow-stage');
     if (!viewport || !stage) return;
-    state.scale = Math.max(0.45, Math.min(1, (viewport.clientWidth - 24) / Math.max(stage.scrollWidth, 1)));
+    state.scale = Math.max(0.8, Math.min(1.25, (viewport.clientWidth - 24) / Math.max(stage.scrollWidth, 1)));
     viewport.scrollLeft = 0;
     viewport.scrollTop = 0;
     applyScale();

@@ -252,7 +252,6 @@
   width: 100%;
   min-height: 560px;
   margin-top: 12px;
-  overflow: hidden;
   background: var(--cops-net-bg);
   border: 1px solid var(--cops-ds-border);
   border-radius: var(--cops-ds-radius-lg);
@@ -261,10 +260,6 @@
 .cops-net-flow-viewport {
   width: 100%;
   min-height: 540px;
-  max-height: 78vh;
-  overflow: auto;
-  cursor: grab;
-  overscroll-behavior: contain;
 }
 
 .cops-net-flow-viewport.cops-net-flow-panning {
@@ -276,7 +271,7 @@
   position: relative;
   min-width: max-content;
   min-height: 520px;
-  padding: 28px 38px 42px;
+  padding: 20px 0 30px;
   transform-origin: top left;
   box-sizing: border-box;
 }
@@ -300,9 +295,9 @@
 .cops-net-flow-root {
   position: relative;
   z-index: 2;
-  width: 180px;
-  height: 60px;
-  margin: 0 auto 108px;
+  width: 100%;
+  height: auto;
+  margin: 0 0 48px 0;
 }
 
 .cops-net-flow-domains {
@@ -311,7 +306,7 @@
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: 300px;
-  gap: 32px;
+  gap: 20px;
   align-items: start;
 }
 

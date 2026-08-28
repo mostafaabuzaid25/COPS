@@ -5,7 +5,6 @@
 #' Full tab UI for the Network Topology page.
 cops_network_tab <- function() {
   div(style = "padding: 12px 14px;",
-    uiOutput("network_overview"),
     uiOutput("network_toolbar"),
     uiOutput("network_main")
   )

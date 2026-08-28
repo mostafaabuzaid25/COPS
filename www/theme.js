@@ -4,15 +4,14 @@
   var key = 'cops-theme';
 
   function applyTheme(theme) {
-    if (!theme) theme = 'dark';
+    if (!theme) theme = 'light';
     root.setAttribute('data-theme', theme);
     try { localStorage.setItem(key, theme); } catch (e) {}
     updateToggleLabel(theme);
   }
 
   function currentTheme() {
-    return root.getAttribute('data-theme') ||
-      (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+    return root.getAttribute('data-theme') || 'light';
   }
 
   function updateToggleLabel(theme) {
@@ -41,9 +40,7 @@
   }
 
   // Initialise on load.
-  var stored = null;
-  try { stored = localStorage.getItem(key); } catch (e) {}
-  var initial = stored || (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+  var initial = root.getAttribute('data-theme') || 'light';
   applyTheme(initial);
 
   // Bind the toggle button whenever it appears.

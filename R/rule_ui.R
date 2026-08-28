@@ -366,15 +366,27 @@ cops_rule_import_modal <- function() {
 }
 
 # Choice helpers for UI inputs
-cops_rule_metric_choices <- function(metrics = COPS_RULE_METRICS) {
-  cats <- unique(vapply(metrics, function(m) m$category, ""))
+cops_rule_metric_choices <- function(metrics = COPS_RULE_METRICS, data = NULL,
+                                     top_n = NULL, selected = NULL) {
+  if (!is.null(data) && !is.null(data$nodes) && !is.null(top_n) && top_n > 0) {
+    df <- tryCatch(cops_metric_registry_df(data), error = function(e) NULL)
+    if (!is.null(df) && nrow(df) > 0) {
+      cnt <- sort(table(df$metric_id), decreasing = TRUE)
+      keep <- names(head(cnt, as.integer(top_n)))
+      sel <- cops_or_dash(selected, "")
+      if (nzchar(sel)) keep <- union(keep, sel)
+      metrics <- Filter(function(m) m$id %in% keep, metrics)
+    }
+  }
+  cats <- unique(vapply(metrics, function(m) cops_or_dash(m$category, "General"), ""))
   opts <- list()
   for (c in cats) {
-    ms <- Filter(function(m) identical(m$category, c), metrics)
-    setNames(
+    ms <- Filter(function(m) identical(cops_or_dash(m$category, "General"), c), metrics)
+    if (length(ms) == 0) next
+    .tmp <- setNames(
       vapply(ms, function(m) m$id, ""),
       vapply(ms, function(m) m$label, "")
-    ) -> .tmp
+    )
     opts[[c]] <- .tmp
   }
   opts

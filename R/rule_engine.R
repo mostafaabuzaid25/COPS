@@ -840,6 +840,21 @@ cops_rules_collect_grouped <- function(rule, data, con = NULL) {
       } else {
         incident_id <- if (active) cops_or_dash(state$active_incident_id, "") else ""
       }
+
+      # If the condition stays active across a batch window, record a kept-alive
+      # transition so that the next completed window sends a follow-up email.
+      if (active && nzchar(incident_id) && !is.null(state) && nzchar(state$last_evaluated)) {
+        window <- as.integer(rule$batch_window_seconds %||% 300L)
+        if (window > 0L) {
+          last_eval <- cops_notify_parse_time(state$last_evaluated)
+          if (!is.na(last_eval) &&
+              floor(as.numeric(now) / window) > floor(as.numeric(last_eval) / window)) {
+            cops_rule_transition_add(rule, hostname, node, "TRIGGERED", metric$raw,
+                                     metric$unit, incident_id, test_mode, now, con)
+          }
+        }
+      }
+
       cops_rule_set_state(rule$rule_id, hostname, list(
         triggered_at = format(condition_since, "%Y-%m-%dT%H:%M:%S%z"),
         recovered_at = NULL, last_value = metric$raw, last_evaluated = now_str,
@@ -1956,6 +1971,91 @@ cops_rule_status <- function(rule_id, con = NULL) {
     metric_count = as.integer(rule_health$metric_count %||% 0),
     last_evaluated = cops_or_dash(rule_health$last_evaluated, "Never")
   )
+}
+
+#' Bulk status for the rules table: one query per table, not one per rule.
+cops_rules_status_bulk <- function(rule_ids, con = NULL) {
+  close_con <- is.null(con)
+  con <- if (is.null(con)) cops_notify_db() else con
+  on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
+
+  if (length(rule_ids) == 0) {
+    return(data.frame(
+      rule_id = character(0), cond_status = character(0), email_status = character(0),
+      evaluation_status = character(0), evaluation_detail = character(0),
+      scope_count = integer(0), metric_count = integer(0), last_evaluated = character(0),
+      stringsAsFactors = FALSE))
+  }
+  placeholders <- paste(rep("?", length(rule_ids)), collapse = ",")
+  params <- as.list(rule_ids)
+
+  state <- DBI::dbGetQuery(con,
+    sprintf("SELECT rule_id,
+      coalesce(sum(CASE WHEN active = 1 THEN 1 ELSE 0 END),0) AS active_count,
+      coalesce(sum(CASE WHEN active = 0 AND triggered_at IS NOT NULL AND triggered_at != '' THEN 1 ELSE 0 END),0) AS pending_count
+      FROM notification_rule_state WHERE rule_id IN (%s) GROUP BY rule_id", placeholders),
+    params = params)
+
+  health <- DBI::dbGetQuery(con,
+    sprintf("SELECT rule_id, evaluation_status, evaluation_detail, scope_count, metric_count, last_evaluated
+      FROM notification_rules WHERE rule_id IN (%s)", placeholders),
+    params = params)
+
+  pending <- DBI::dbGetQuery(con,
+    sprintf("SELECT rule_id, count(*) AS n FROM notification_rule_transitions
+      WHERE rule_id IN (%s) AND status = 'PENDING' AND test_mode = 0 GROUP BY rule_id", placeholders),
+    params = params)
+
+  out <- DBI::dbGetQuery(con,
+    sprintf("SELECT e.rule_id, o.status, o.created_at FROM outbox o
+      JOIN notification_rule_events e ON o.event_id = e.event_id
+      WHERE e.rule_id IN (%s) AND o.template IN ('rule_alert','rule_test','rule_recovery')
+        AND e.test_mode = 0 ORDER BY e.rule_id, o.created_at DESC", placeholders),
+    params = params)
+
+  result <- data.frame(
+    rule_id = rule_ids,
+    cond_status = "Healthy",
+    email_status = "Not Required",
+    evaluation_status = "NEVER",
+    evaluation_detail = "Not evaluated yet.",
+    scope_count = 0L,
+    metric_count = 0L,
+    last_evaluated = "Never",
+    stringsAsFactors = FALSE
+  )
+
+  for (i in seq_len(nrow(result))) {
+    id <- result$rule_id[i]
+    s <- if (nrow(state) > 0) state[state$rule_id == id, , drop = FALSE] else NULL
+    if (!is.null(s) && nrow(s) > 0) {
+      ac <- as.integer(s$active_count[1])
+      pc <- as.integer(s$pending_count[1])
+      if (ac > 0) {
+        result$cond_status[i] <- paste0("Triggered (", ac, " node", if (ac == 1) "" else "s", ")")
+      } else if (pc > 0) {
+        result$cond_status[i] <- paste0("Pending duration (", pc, " node", if (pc == 1) "" else "s", ")")
+      }
+    }
+    h <- if (nrow(health) > 0) health[health$rule_id == id, , drop = FALSE] else NULL
+    if (!is.null(h) && nrow(h) > 0) {
+      result$evaluation_status[i] <- cops_or_dash(h$evaluation_status[1], "NEVER")
+      result$evaluation_detail[i] <- cops_or_dash(h$evaluation_detail[1], "Not evaluated yet.")
+      result$scope_count[i] <- as.integer(h$scope_count[1] %||% 0)
+      result$metric_count[i] <- as.integer(h$metric_count[1] %||% 0)
+      result$last_evaluated[i] <- cops_or_dash(h$last_evaluated[1], "Never")
+    }
+    p <- if (nrow(pending) > 0) pending$n[pending$rule_id == id] else integer(0)
+    if (length(p) > 0 && p[1] > 0) {
+      result$email_status[i] <- paste0("Batching (", p[1], " change", if (p[1] == 1) "" else "s", ")")
+    } else {
+      o <- if (nrow(out) > 0) out[out$rule_id == id, , drop = FALSE] else NULL
+      if (!is.null(o) && nrow(o) > 0) {
+        result$email_status[i] <- cops_rule_email_status(o)
+      }
+    }
+  }
+  result
 }
 
 #' Build a short, human-readable rule name from condition/scope.

@@ -8,6 +8,7 @@ Sys.setenv(COPS_COLLECTION_DIR = file.path(tmp, "collection"),
            COPS_BMC_CREDS = "/etc/cops-hpc/bmc_creds.json")
 
 source(file.path(repo, "R", "site.R"))
+source(file.path(repo, "R", "utils.R"))
 source(file.path(repo, "R", "api_client.R"))
 source(file.path(repo, "R", "ssh.R"))
 source(file.path(repo, "R", "collect.R"))
@@ -350,6 +351,34 @@ for (theme in c("batlow", "viridis", "plasma", "lajolla", "sequential_blue")) {
   expect_equal(grepl("^#[0-9A-F]{6}$", cops_power_state_color("on")), TRUE,
                paste("power on colour for", theme, "is a hex"))
 }
+
+# --- Per-node SEL helpers ---------------------------------------------------
+info <- cops_node_bmc_info("node_on")
+expect(!is.null(info), "cops_node_bmc_info resolves a node from inventory")
+expect_equal(info$hostname, "node_on", "cops_node_bmc_info hostname")
+expect_equal(info$bmc_ip, "10.0.0.1", "cops_node_bmc_info bmc_ip")
+expect(is.null(cops_node_bmc_info("nonexistent")),
+       "cops_node_bmc_info returns NULL for unknown node")
+
+csv <- cops_sel_events_csv(list(
+  list(record_id = "1", severity = "Info", timestamp = "01/01/2020 00:00:00",
+       sensor = "Temp", description = "x,y", state = "Asserted")))
+expect(grepl('Info,01/01/2020 00:00:00,Temp,"x,y",Asserted,1', csv, fixed = TRUE),
+       "cops_sel_events_csv escapes commas and quotes")
+
+cops_write_json_atomic(list(nodes = list(node_on = list(sel = list(
+  status = "ok", entries = 1, events = list(list(
+    record_id = "1", severity = "Info", timestamp = "2020-01-01 00:00:00",
+    sensor = "Temp", description = "ok", state = "Asserted")),
+  source = "snapshot", collected_at = "2020-01-01T00:00:00Z")))),
+  file.path(COPS_MERGED_DIR, "all.json"))
+
+cached <- cops_collect_sel("node_on", use_cache = TRUE)
+expect(isTRUE(cached$ok), "cops_collect_sel returns cached SEL")
+expect_equal(length(cached$data$events), 1L, "cached SEL has one event")
+
+missing <- cops_collect_sel("notthere", use_cache = TRUE)
+expect(!isTRUE(missing$ok), "cops_collect_sel reports not_found for missing node")
 
 unlink(tmp, recursive = TRUE)
 cat("collection architecture tests: OK\n")
