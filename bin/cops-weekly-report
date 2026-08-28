@@ -14,6 +14,7 @@ suppressPackageStartupMessages({
   source("R/notification_events.R")
   source("R/notification_rules.R")
   source("R/notification_templates.R")
+  source("R/zzz_brand_email.R")
   source("R/notification_delivery.R")
   source("R/notification_digest.R")
 })

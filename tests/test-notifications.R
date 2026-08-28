@@ -16,6 +16,7 @@ suppressPackageStartupMessages({
   source("R/notification_events.R")
   source("R/notification_rules.R")
   source("R/notification_templates.R")
+  source("R/zzz_brand_email.R")
   source("R/notification_delivery.R")
 })
 
@@ -91,6 +92,9 @@ rendered <- cops_notification_render("enrollment_token", data)
 if (!grepl("123456", rendered$text, fixed = TRUE)) fail("enrollment_code not rendered")
 if (!grepl("test_username", rendered$text, fixed = TRUE)) fail("username not rendered")
 if (!grepl("10 minutes", rendered$text, fixed = TRUE)) fail("expires_minutes not rendered")
+rendered_html <- cops_notification_render("enrollment_token", data, html = TRUE)$html
+if (!grepl("Case Western Reserve University", rendered_html, fixed = TRUE)) fail("CWRU email brand missing")
+if (!grepl("[RCCI]", rendered_html, fixed = TRUE)) fail("RCCI email brand missing")
 
 # 8. Header-injection / CR/LF protection
 bad <- cops_escape_subject("Bad\r\nSubject")

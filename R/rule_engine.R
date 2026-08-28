@@ -953,25 +953,21 @@ cops_rule_batch_table_html <- function(rows, rule, start_text, end_text,
     x <- rows[i, , drop = FALSE]
     bg <- if (i %% 2L == 0L) "#f8fafc" else "#ffffff"
     cells <- c(
-      paste0("<td data-label=\"Hostname\" style=\"padding:9px 6px;border-bottom:1px solid #e2e8f0;font-weight:700;color:#0f172a;overflow-wrap:anywhere\">", esc(x$Hostname), "</td>"),
-      paste0("<td data-label=\"Value\" style=\"padding:9px 6px;border-bottom:1px solid #e2e8f0;color:#0f172a\">", esc(x$Value), "</td>"),
-      paste0("<td data-label=\"Cluster\" style=\"padding:9px 6px;border-bottom:1px solid #e2e8f0;color:#334155;overflow-wrap:anywhere\">", esc(x$Cluster), "</td>"),
-      paste0("<td data-label=\"Rack\" style=\"padding:9px 6px;border-bottom:1px solid #e2e8f0;color:#334155;overflow-wrap:anywhere\">", esc(x$Rack), "</td>"),
-      paste0("<td data-label=\"Triggered at\" style=\"padding:9px 6px;border-bottom:1px solid #e2e8f0;color:#334155;font-size:10px;line-height:1.4\">", time_html(x$`Triggered at`), "</td>"),
-      paste0("<td data-label=\"Recovered at\" style=\"padding:9px 6px;border-bottom:1px solid #e2e8f0;color:#334155;font-size:10px;line-height:1.4\">", time_html(x$`Recovered at`), "</td>"),
-      paste0("<td data-label=\"State\" style=\"padding:9px 5px;border-bottom:1px solid #e2e8f0;white-space:nowrap\"><span style=\"display:inline-block;padding:3px 5px;border-radius:999px;background:", state_bg(x$State), ";color:", state_color(x$State), ";font-size:9px;font-weight:700;letter-spacing:.02em\">", esc(x$State), "</span></td>")
+      paste0("<td data-label=\"Hostname\" style=\"padding:9px 6px;border-bottom:1px solid #e2e8f0;font-weight:700;color:#0f172a;overflow-wrap:anywhere\"><span class=\"cops-cell-value\">", esc(x$Hostname), "</span></td>"),
+      paste0("<td data-label=\"Value\" style=\"padding:9px 6px;border-bottom:1px solid #e2e8f0;color:#0f172a\"><span class=\"cops-cell-value\">", esc(x$Value), "</span></td>"),
+      paste0("<td data-label=\"Cluster\" style=\"padding:9px 6px;border-bottom:1px solid #e2e8f0;color:#334155;overflow-wrap:anywhere\"><span class=\"cops-cell-value\">", esc(x$Cluster), "</span></td>"),
+      paste0("<td data-label=\"Rack\" style=\"padding:9px 6px;border-bottom:1px solid #e2e8f0;color:#334155;overflow-wrap:anywhere\"><span class=\"cops-cell-value\">", esc(x$Rack), "</span></td>"),
+      paste0("<td data-label=\"Triggered at\" style=\"padding:9px 6px;border-bottom:1px solid #e2e8f0;color:#334155;font-size:10px;line-height:1.4\"><span class=\"cops-cell-value\">", time_html(x$`Triggered at`), "</span></td>"),
+      paste0("<td data-label=\"Recovered at\" style=\"padding:9px 6px;border-bottom:1px solid #e2e8f0;color:#334155;font-size:10px;line-height:1.4\"><span class=\"cops-cell-value\">", time_html(x$`Recovered at`), "</span></td>"),
+      paste0("<td data-label=\"State\" style=\"padding:9px 5px;border-bottom:1px solid #e2e8f0;white-space:nowrap\"><span class=\"cops-cell-value\" style=\"display:inline-block;padding:3px 5px;border-radius:999px;background:", state_bg(x$State), ";color:", state_color(x$State), ";font-size:9px;font-weight:700;letter-spacing:.02em\">", esc(x$State), "</span></td>")
     )
     paste0("<tr style=\"background:", bg, "\">", paste(cells, collapse = ""), "</tr>")
   }, "")
   scope <- paste0(cops_or_dash(rule$scope_type, "all"),
     if (nzchar(cops_or_dash(rule$scope_value, ""))) paste0(" (", rule$scope_value, ")") else "")
-  paste0(
-    "<!doctype html><html><head><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">",
-    "<style>@media only screen and (max-width:720px){.cops-wrap{padding:8px!important}.cops-table thead{display:none!important}.cops-table,.cops-table tbody,.cops-table tr,.cops-table td{display:block!important;width:100%!important;box-sizing:border-box}.cops-table tr{margin:0 0 12px;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden}.cops-table td{display:flex!important;justify-content:space-between;gap:16px;white-space:normal!important;text-align:right}.cops-table td:before{content:attr(data-label);font-weight:700;color:#64748b;text-align:left}.cops-table td:last-child{border-bottom:0}}</style></head>",
-    "<body style=\"margin:0;background:#f1f5f9;font-family:Arial,Helvetica,sans-serif;color:#0f172a\">",
-    "<div class=\"cops-wrap\" style=\"padding:24px 12px\"><div style=\"max-width:900px;margin:0 auto;background:#ffffff;border:1px solid #dbe3ee;border-radius:12px;overflow:hidden;box-shadow:0 2px 8px rgba(15,23,42,.08)\">",
+  content <- paste0(
     "<div style=\"background:#0f172a;padding:20px 24px;border-left:5px solid ", severity_color, "\"><div style=\"font-size:12px;font-weight:700;letter-spacing:.12em;color:#93c5fd\">COPS &middot; FIVE-MINUTE RULE ACTIVITY</div><div style=\"margin-top:7px;font-size:21px;font-weight:700;color:#ffffff\">", esc(condition_name), "</div>", custom_rule_caption, "</div>",
-    "<div style=\"padding:20px 24px\"><table role=\"presentation\" style=\"width:100%;border-collapse:collapse;margin-bottom:18px\"><tr>",
+    "<div style=\"padding:20px 24px\"><table class=\"cops-summary\" role=\"presentation\" style=\"width:100%;border-collapse:collapse;margin-bottom:18px\"><tr>",
     "<td style=\"padding:10px 12px;background:#f8fafc;border:1px solid #e2e8f0\"><div style=\"font-size:10px;color:#64748b;text-transform:uppercase;letter-spacing:.08em\">Scope</div><div style=\"margin-top:4px;font-weight:700\">", esc(scope), "</div></td>",
     "<td style=\"padding:10px 12px;background:#f8fafc;border:1px solid #e2e8f0\"><div style=\"font-size:10px;color:#64748b;text-transform:uppercase;letter-spacing:.08em\">Window</div><div style=\"margin-top:4px;font-weight:700\">", esc(start_text), " &ndash; ", esc(end_text), "</div></td>",
     "<td style=\"padding:10px 12px;background:#fff7ed;border:1px solid #fed7aa\"><div style=\"font-size:10px;color:#9a3412;text-transform:uppercase;letter-spacing:.08em\">Triggered</div><div style=\"margin-top:4px;font-size:20px;font-weight:700;color:#c2410c\">", triggered_count, "</div></td>",
@@ -980,7 +976,15 @@ cops_rule_batch_table_html <- function(rows, rule, start_text, end_text,
     paste0("<th width=\"", c("14%", "9%", "13%", "8%", "21%", "21%", "14%"), "\" style=\"padding:8px 6px;text-align:left;font-size:9px;text-transform:uppercase;color:#475569;overflow-wrap:anywhere\">", c("Hostname", "Value", "Cluster", "Rack", "Triggered at", "Recovered at", "State"), "</th>", collapse = ""),
     "</tr></thead><tbody>", paste(row_html, collapse = ""), "</tbody></table></div>",
     "<div style=\"margin-top:16px;font-size:11px;color:#64748b\">Only nodes that triggered or recovered during this batch are shown. Times use the COPS server timezone.</div>",
-    "</div></div></div></body></html>")
+    "</div>")
+  preheader <- paste0(condition_name, ": ", triggered_count,
+                      " triggered, ", recovered_count, " recovered")
+  if (exists("cops_email_html_wrap", mode = "function")) {
+    return(cops_email_html_wrap(content, max_width = 960L, preheader = preheader))
+  }
+  paste0("<!doctype html><html><body style=\"margin:0;background:#edf2f7;font-family:Arial,Helvetica,sans-serif\">",
+         "<div style=\"max-width:960px;margin:24px auto;background:#fff;border:1px solid #dbe3ee\">",
+         content, "</div></body></html>")
 }
 
 cops_rule_batch_table_text <- function(rows) {

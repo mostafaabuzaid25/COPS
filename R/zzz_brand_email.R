@@ -5,13 +5,24 @@
 # resulting html field to COPS_NOTIFICATION_TEMPLATES so
 # cops_notification_render(..., html = TRUE) returns branded HTML.
 
-cops_email_html_wrap <- function(body_html) {
+cops_email_html_wrap <- function(body_html, max_width = 680L,
+                                 preheader = "COPS operational notification") {
   wrapper_path <- file.path(Sys.getenv("COPS_APP_DIR", "/opt/COPS"), "www", "brand", "email", "cops-email-wrapper.html")
   if (!file.exists(wrapper_path)) {
     warning("Brand email wrapper not found: ", wrapper_path)
     return(body_html)
   }
   wrapper <- paste(readLines(wrapper_path, warn = FALSE), collapse = "\n")
+  preheader <- gsub("[\r\n]+", " ", as.character(preheader)[1])
+  if (exists("cops_escape_html", mode = "function")) {
+    preheader <- cops_escape_html(preheader)
+  } else {
+    preheader <- gsub("&", "&amp;", preheader, fixed = TRUE)
+    preheader <- gsub("<", "&lt;", preheader, fixed = TRUE)
+    preheader <- gsub(">", "&gt;", preheader, fixed = TRUE)
+  }
+  wrapper <- gsub("{{max_width}}", as.character(max(560L, as.integer(max_width)[1])), wrapper, fixed = TRUE)
+  wrapper <- gsub("{{preheader}}", preheader, wrapper, fixed = TRUE)
   gsub("{{body}}", body_html, wrapper, fixed = TRUE)
 }
 

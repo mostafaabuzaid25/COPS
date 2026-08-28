@@ -99,6 +99,7 @@ source("R/notification_store.R")
 source("R/notification_events.R")
 source("R/notification_rules.R")
 source("R/notification_templates.R")
+source("R/zzz_brand_email.R")
 source("R/notification_delivery.R")
 source("R/notification_engine.R")
 source("R/notification_digest.R")
@@ -4216,14 +4217,14 @@ server <- function(input, output, session) {
                   "Transport:", cops_discover_mail()$transport,
                   "Recipient:", to,
                   "COPS Cluster Operations", sep = "\n")
-    body_html <- paste0(
-      "<!doctype html><html><body style=\"margin:0;background:#f1f5f9;font-family:Arial,sans-serif\">",
-      "<div style=\"max-width:640px;margin:24px auto;background:#fff;border:1px solid #dbe3ee;border-radius:12px;overflow:hidden\">",
-      "<div style=\"padding:20px 24px;background:#0f172a;color:#fff;font-size:20px;font-weight:700\">COPS email test</div>",
-      "<div style=\"padding:24px;color:#0f172a\"><p style=\"margin-top:0\">The COPS notification pipeline successfully rendered this HTML message.</p>",
+    test_content <- paste0(
+      "<div style=\"padding:20px 24px;background:#0f172a;border-left:5px solid #155eef;color:#fff;font-size:20px;font-weight:700\">COPS email test</div>",
+      "<div style=\"padding:24px 0 0;color:#0f172a\"><p style=\"margin-top:0\">The COPS notification pipeline successfully rendered this branded HTML message.</p>",
       "<table style=\"width:100%;border-collapse:collapse\"><tr><td style=\"padding:9px;border:1px solid #e2e8f0;font-weight:700\">Transport</td><td style=\"padding:9px;border:1px solid #e2e8f0\">Local sendmail</td></tr>",
       "<tr><td style=\"padding:9px;border:1px solid #e2e8f0;font-weight:700\">Recipient</td><td style=\"padding:9px;border:1px solid #e2e8f0\">", cops_escape_html(to), "</td></tr></table>",
-      "</div></div></body></html>")
+      "</div>")
+    body_html <- cops_email_html_wrap(test_content, max_width = 680L,
+                                      preheader = "COPS notification delivery test")
     msg_id <- cops_notify_queue(to, "test_email", subject, body,
       body_html = body_html, con = con)
     cops_notify_process_outbox(con = con)
