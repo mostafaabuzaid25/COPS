@@ -1443,13 +1443,15 @@ cops_node_header <- function(node) {
   loc <- if (is.null(loc_info$rack)) "unracked"
          else sprintf("%s / U%s", loc_info$rack, loc_info$rack_unit)
   cluster <- cops_cluster_display(cops_or_dash(node$cluster, ""))
+  cluster_raw <- cops_or_dash(node$cluster, "")
+  cluster_color <- if (cops_cluster_exists(cluster_raw)) cops_cluster_color(cluster_raw) else "#6f7b90"
   pw <- cops_power_label(node)
   slurm_state <- cops_or_dash(cops_slurm_lookup(node$slurm$state), "\u2014")
 
   div(class = "cops-ds-drawer-head",
     div(class = "cops-ds-drawer-title",
       node$node,
-      if (nzchar(cluster)) span(style = "font-size:12px;color:#6f7b90;margin-left:8px;", cluster) else NULL,
+      if (nzchar(cluster)) span(style = sprintf("font-size:12px;color:%s;margin-left:8px;", cluster_color), cluster) else NULL,
       div(class = "cops-ds-drawer-sub", loc)
     ),
     div(class = "cops-ds-flex-row cops-ds-drawer-badges",

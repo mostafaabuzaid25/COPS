@@ -531,17 +531,19 @@ cops_fan_item <- function(x, y, w, h, idx, rpm) {
   do.call(shiny::tags$g, c(list(class = "cops-topo-zone"), children))
 }
 
-cops_psu_block <- function(x, y, w, h, idx, power_w, voltage_v) {
+cops_psu_block <- function(x, y, w, h, idx, power_w, voltage_v, current_a = NA_real_) {
   active <- is.finite(power_w) && power_w > 0.1
   color <- if (active) "var(--cops-good)" else "var(--cops-topo-muted)"
-  p <- if (is.finite(power_w)) round(power_w) else NA
-  p_str <- if (is.finite(p)) paste0(p, "W") else "--"
   v <- if (is.finite(voltage_v)) round(voltage_v, 1) else NA
-  v_str <- if (is.finite(v)) paste0(v, "V") else "--"
+  v_str <- if (is.finite(v)) sprintf("%.1fV", v) else "--"
+  a <- if (is.finite(current_a)) round(current_a, 2) else NA
+  a_str <- if (is.finite(a)) sprintf("%.2fA", a) else "--"
   pct <- if (is.finite(power_w)) min(power_w / 1500, 1) else 0
   bar_w <- (w - 20) * pct
   ix <- x + w / 2
   header_h <- 18
+  lcd_y <- y + header_h + 4
+  lcd_h <- h - header_h - 10
   bolt_y <- y + header_h + (h - header_h) / 2
   bolt <- paste0("M", ix - 4, ",", bolt_y - 10,
                  " L", ix + 4, ",", bolt_y,
@@ -557,11 +559,13 @@ cops_psu_block <- function(x, y, w, h, idx, power_w, voltage_v) {
     cops_text(ix, y + header_h / 2, paste0("PSU", idx), size = "10px",
              fill = "var(--cops-topo-text)", weight = "bold", class = "cops-topo-label",
              max_width = w - 8),
+    cops_rect(x + 4, lcd_y, w - 8, lcd_h, rx = 3, fill = "#0a0f14",
+             stroke = "var(--cops-topo-border)", class = "cops-psu-lcd"),
     shiny::tags$path(d = bolt, fill = color),
-    cops_text(x + 10, y + h - 26, p_str, size = "11px", fill = "var(--cops-topo-text)",
-             weight = "bold", class = "cops-topo-value", anchor = "start"),
-    cops_text(x + 10, y + h - 12, v_str, size = "11px",
-             fill = "var(--cops-topo-text)", weight = "bold", class = "cops-topo-value", anchor = "start"),
+    cops_text(x + 12, y + h - 26, v_str, size = "12px", fill = "#39ff41",
+             weight = "bold", class = "cops-psu-digital", anchor = "start"),
+    cops_text(x + 12, y + h - 12, a_str, size = "12px", fill = "#39ff41",
+             weight = "bold", class = "cops-psu-digital", anchor = "start"),
     shiny::tags$rect(x = x + 10, y = y + h - 6, width = w - 20, height = 5,
                      rx = 2, fill = "var(--cops-topo-border)"),
     if (bar_w > 0.5) shiny::tags$rect(x = x + 10, y = y + h - 6, width = bar_w,

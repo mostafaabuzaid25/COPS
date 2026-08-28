@@ -2183,6 +2183,9 @@ server <- function(input, output, session) {
     dt <- DT::formatStyle(dt, "SSH",
       color = DT::styleEqual(c("\u2713 OK", "\u2717 Failed"), c("#10b981", "#ef4444")),
       fontWeight = "bold")
+    dt <- DT::formatStyle(dt, "Cluster",
+      color = DT::styleEqual(names(cluster_colors), cluster_colors),
+      fontWeight = "bold")
     dt
   })
 
@@ -2330,7 +2333,7 @@ server <- function(input, output, session) {
            cops_cluster_color(cl$name)
     div(class = "cops-cluster-line",
         style = sprintf("border-top: 2px solid %s; background: %s20;", cc, cc),
-        span(class = "cops-cluster-line-name", cl$public_name))
+        span(class = "cops-cluster-line-name", style = sprintf("color:%s;", cc), cl$public_name))
   })
 
   # --- Slurm tab: cluster name + color dot indicator (no thick line) -------
@@ -2354,7 +2357,7 @@ server <- function(input, output, session) {
       div(class = "cops-slurm-cluster-indicator",
         span(class = "cops-cluster-dot",
              style = sprintf("background:%s;border:2px solid %s;", cc, cc)),
-        span(class = "cops-cluster-indicator-name", cl$public_name),
+        span(class = "cops-cluster-indicator-name", style = sprintf("color:%s;", cc), cl$public_name),
         span(class = "cops-cluster-indicator-meta", cl$head_node)))
   })
 
@@ -3307,7 +3310,7 @@ server <- function(input, output, session) {
         tabPanel("Infrastructure", tagList(
           uiOutput("cfg_ipmi_summary"),
           br(),
-          cops_section("Step 2: Hardware Chassis Groups",
+          cops_section("Hardware Chassis Groups",
             uiOutput("cfg_cluster_table"),
             br(),
             div(class = "cops-toolbar-left",
@@ -3348,7 +3351,7 @@ server <- function(input, output, session) {
     config_reload()
     cfg <- cops_load_clusters()
     tagList(
-      cops_section("Step 1: Out-of-Band IPMI",
+      cops_section("Out-of-Band IPMI",
         div(class = "cops-muted",
             paste0("ipmitool runs locally on ", cops_site()$mgmt, " (direct BMC subnet access)")),
         br(),
