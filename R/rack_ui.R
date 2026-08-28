@@ -20,7 +20,6 @@ RACK_MODE_LABELS <- c(
   cpu          = "CPU",
   gpu          = "GPU",
   slurm        = "CLUSTERS STATE",
-  bare_metal   = "Bare Metal",
   health       = "Health",
   power_state  = "Power State"
 )
