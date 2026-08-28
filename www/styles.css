@@ -2182,6 +2182,24 @@ hr { border-color: var(--cops-border); }
   line-height: 18px;
 }
 
+.cops-rule-description-block {
+  margin-bottom: 14px;
+}
+
+.cops-rule-description-preview {
+  min-height: 38px;
+  padding: 10px 12px;
+  color: var(--cops-text);
+  background: var(--cops-bg-3);
+  border: 1px solid var(--cops-border-2);
+  border-left: 3px solid var(--cops-info);
+  border-radius: 3px;
+  font-size: 13px;
+  line-height: 1.5;
+  word-wrap: break-word;
+  white-space: pre-line;
+}
+
 .cops-notify-subject {
   min-width: 260px;
   max-width: 520px;
@@ -2193,6 +2211,22 @@ hr { border-color: var(--cops-border); }
   max-width: 340px;
   white-space: normal !important;
   word-break: break-word;
+}
+
+.cops-rule-metric-health,
+.cops-rule-metric-health-warn {
+  padding: 8px 12px;
+  margin: 10px 0 4px;
+  border-left: 3px solid var(--cops-info);
+  border-radius: 3px;
+  background: var(--cops-surface);
+  color: var(--cops-text);
+  font-size: 12px;
+}
+
+.cops-rule-metric-health-warn {
+  border-left-color: var(--cops-warn);
+  background: var(--cops-surface);
 }
 
 @media (max-width: 900px) {

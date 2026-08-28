@@ -6,6 +6,7 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
   rule_testing <- reactiveVal(NULL)
   rule_trigger_result <- reactiveVal(NULL)
   selected_rule_id <- reactiveVal(NULL)
+  rule_save_last <- reactiveVal(Sys.time() - 1)
 
   # --- Helper: show a modal, first removing any existing modal. ---
   show_rule_modal <- function(modal) {
@@ -103,7 +104,7 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
     base_metric <- !is.null(cops_rule_metric_def(rule$metric, COPS_RULE_METRICS))
     registry <- if (base_metric) COPS_RULE_METRICS else cops_metric_registry(data)
     health <- cops_rule_metric_health(rule, data, registry)
-    cls <- if (isTRUE(health$valid)) "cops-banner cops-banner-info" else "cops-banner cops-banner-warn"
+    cls <- if (isTRUE(health$valid)) "cops-rule-metric-health" else "cops-rule-metric-health-warn"
     div(class = cls,
       strong(paste0("Metric coverage: ", health$metric_count, " / ", health$scope_count, " nodes")),
       span(paste0(" — ", health$detail)))
@@ -125,6 +126,11 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
     ))
   })
 
+  output$rule_name_preview <- renderUI({
+    name <- rule_auto_name()
+    div(class = "cops-rule-name-preview", cops_or_dash(name, "Select a metric and condition"))
+  })
+
   rule_auto_description <- reactive({
     r <- rule_editing()
     if (is.null(r)) return("")
@@ -136,46 +142,25 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
     scope_value <- cops_or_dash(input$rule_scope_value, r$scope_value)
     duration <- suppressWarnings(as.integer(cops_or_dash(input$rule_duration, r$duration)))
     if (is.na(duration)) duration <- 0L
-    def <- cops_rule_metric_def(metric, COPS_RULE_METRICS)
-    metric_label <- if (!is.null(def) && nzchar(def$label)) def$label else metric
-    cond <- cops_rule_condition_label(list(
-      operator = operator, threshold = threshold, threshold2 = threshold2
-    ))
-    scope <- cops_rule_scope_label(list(scope_type = scope_type, scope_value = scope_value))
-    desc <- paste("Alert when", metric_label, cond, "for", scope)
-    if (duration > 0L) desc <- paste0(desc, ", sustained for at least ", duration, " seconds")
-    desc <- paste0(desc, ".")
-    desc <- cops_or_dash(desc, "")
-    if (nchar(desc) > 240) desc <- paste0(substr(desc, 1, 237), "...")
-    desc
-  })
-
-  rule_prev_auto_desc <- reactiveVal("")
-
-  observeEvent(rule_auto_description(), {
-    desc <- cops_or_dash(rule_auto_description(), "")
-    if (!nzchar(desc)) return()
-    current <- cops_or_dash(isolate(input$rule_description), "")
-    prev <- cops_or_dash(isolate(rule_prev_auto_desc()), "")
-    if (!nzchar(current) || identical(current, prev)) {
-      rule_prev_auto_desc(desc)
-      updateTextAreaInput(session, "rule_description", value = desc)
+    batch_window <- if (identical(input$rule_batch_window, "custom")) {
+      as.character(cops_or_dash(input$rule_batch_window_custom, r$batch_window_seconds))
+    } else {
+      cops_or_dash(input$rule_batch_window, r$batch_window_seconds)
     }
+    batch <- suppressWarnings(as.integer(cops_or_dash(batch_window, 300)))
+    if (is.na(batch) || batch <= 0) batch <- 300L
+    cops_rule_suggested_description(list(
+      metric = metric, operator = operator, threshold = threshold,
+      threshold2 = threshold2, scope_type = scope_type, scope_value = scope_value,
+      duration = duration, batch_window_seconds = batch,
+      severity = cops_or_dash(input$rule_severity, r$severity),
+      recipient_group = cops_or_dash(input$rule_recipient_group, r$recipient_group)
+    ))
   })
 
-  output$rule_name_preview <- renderUI({
-    name <- rule_auto_name()
-    div(class = "cops-rule-name-preview", cops_or_dash(name, "Select a metric and condition"))
-  })
-
-  # --- Metric dropdown selected label mirrors the generated rule name. ---
-  observe({
-    r <- rule_editing()
-    if (is.null(r)) return()
-    metric <- cops_or_dash(input$rule_metric, r$metric)
-    if (!nzchar(metric)) return()
-    choices <- cops_rule_overview_metric_choices(selected = metric, selected_label = rule_auto_name())
-    updateSelectInput(session, "rule_metric", choices = choices, selected = metric)
+  output$rule_description_preview <- renderUI({
+    desc <- rule_auto_description()
+    div(class = "cops-rule-description-preview", cops_or_dash(desc, "Select a metric and condition"))
   })
 
   observeEvent(input$rule_metric, {
@@ -373,8 +358,10 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
     rules_trigger(rules_trigger() + 1)
   })
 
-  # --- Save rule ---
+  # --- Save rule (debounced to ignore rapid double-clicks) ---
   observeEvent(input$rule_save, {
+    if (as.numeric(difftime(Sys.time(), rule_save_last(), units = "secs")) < 1) return()
+    rule_save_last(Sys.time())
     rule <- collect_rule_from_input(input)
     con <- cops_notify_db()
     on.exit(DBI::dbDisconnect(con), add = TRUE)
@@ -479,7 +466,6 @@ update_rule_editor_inputs <- function(session, rule, data = NULL) {
   choices <- cops_rule_overview_metric_choices(selected)
   updateSelectInput(session, "rule_metric", choices = choices, selected = selected)
 
-  updateTextAreaInput(session, "rule_description", value = cops_or_dash(rule$description, ""))
   updateCheckboxInput(session, "rule_enabled", value = isTRUE(as.integer(rule$enabled) == 1))
   operator <- cops_or_dash(rule$operator, ">=")
   operator_choices <- cops_rule_operator_choices(selected)
@@ -548,7 +534,7 @@ collect_rule_from_input <- function(input) {
   rule <- list(
     rule_id = cops_or_dash(input$rule_id_edit, ""),
     name = "",
-    description = input$rule_description,
+    description = "",
     enabled = input$rule_enabled,
     metric = input$rule_metric,
     operator = input$rule_operator,
@@ -572,5 +558,6 @@ collect_rule_from_input <- function(input) {
     cooldown_seconds = cooldown
   )
   rule$name <- cops_rule_suggested_name(rule)
+  rule$description <- cops_rule_suggested_description(rule)
   rule
 }

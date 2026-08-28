@@ -243,7 +243,11 @@ cops_rule_editor_modal <- function() {
         uiOutput("rule_name_preview"),
         div(class = "cops-muted",
             "Generated automatically from metric, scope, and condition.")),
-      textAreaInput("rule_description", "Description", value = "", rows = 2, resize = "vertical"),
+      div(class = "cops-rule-description-block",
+        div(class = "control-label", "Description"),
+        uiOutput("rule_description_preview"),
+        div(class = "cops-muted",
+            "Generated automatically when the metric or condition changes.")),
       checkboxInput("rule_enabled", "Enabled", value = FALSE),
 
       h5("Condition"),
@@ -311,6 +315,8 @@ cops_rule_editor_modal <- function() {
         selectInput("rule_recipient_group", "Recipient group",
                     choices = cops_rule_recipient_choices(), width = "220px")
       ),
+      div(class = "cops-muted",
+          "INFO: awareness, WARNING: investigate, HIGH: urgent, CRITICAL: immediate action, SECURITY: access/security, MAINTENANCE: planned work."),
 
       h5("Email"),
       div(class = "cops-muted",
