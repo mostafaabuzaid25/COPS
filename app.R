@@ -1305,6 +1305,7 @@ server <- function(input, output, session) {
       "pdu" = "pdu",
       "network" = "network",
       "rds" = "storage",
+      "storage" = "storage",
       "infrastructure" = "infrastructure",
       "server")  # gpu, cpu, smp, custom -> server
     node_class <- node_type
@@ -1429,7 +1430,7 @@ server <- function(input, output, session) {
       else if (identical(slot$kind, "switch")) "switch"
       else if (identical(slot$kind, "pdu")) "pdu"
       else if (identical(slot$kind, "network")) "network"
-      else if (identical(slot$kind, "storage")) "rds"
+      else if (identical(slot$kind, "storage")) "storage"
       else if (identical(slot$kind, "infrastructure")) "infrastructure"
       else if (nzchar(slot$node_class)) "custom"
       else "gpu"
@@ -3279,7 +3280,7 @@ server <- function(input, output, session) {
       if (kind == "headnode") dev_type <- "HEADNODE"
       else if (kind == "switch" || kind == "network") dev_type <- "SWITCH"
       else if (kind == "pdu") dev_type <- "PDU"
-      else if (kind == "storage") dev_type <- "RDS"
+      else if (kind == "storage") dev_type <- "STORAGE"
       else if (kind == "infrastructure") dev_type <- "INFRA"
       else if (kind == "server") {
         if (grepl("gput|dgxt|aisct|aisciit|cradle", device, ignore.case = TRUE)) dev_type <- "GPU"
@@ -5171,7 +5172,7 @@ server <- function(input, output, session) {
         if (kind == "headnode") dev_type <- "HEADNODE"
         else if (kind %in% c("switch", "network")) dev_type <- "SWITCH"
         else if (kind == "pdu") dev_type <- "PDU"
-        else if (kind == "storage") dev_type <- "RDS"
+        else if (kind == "storage") dev_type <- "STORAGE"
         else if (kind == "infrastructure") dev_type <- "INFRA"
         else if (kind == "server") {
           if (grepl("gput|dgxt|aisct|aisciit|cradle", hostname, ignore.case = TRUE)) dev_type <- "GPU"

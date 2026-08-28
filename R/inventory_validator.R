@@ -27,7 +27,7 @@ COPS_INVENTORY_DISPLAY <- c(
 )
 
 COPS_INVENTORY_TYPES <- c(
-  "CPU", "GPU", "SMP", "RDS", "HEADNODE", "SWITCH", "PDU", "INFRASTRUCTURE"
+  "CPU", "GPU", "SMP", "STORAGE", "RDS", "HEADNODE", "SWITCH", "PDU", "INFRASTRUCTURE"
 )
 
 COPS_BMC_STATES <- c("lanplus", "unknown", "bmc_unreachable", "-")
@@ -119,7 +119,7 @@ cops_inventory_is_managed <- function(type) {
 }
 
 cops_inventory_is_infra <- function(type) {
-  tolower(type) %in% c("switch", "pdu", "infrastructure", "rds")
+  tolower(type) %in% c("switch", "pdu", "infrastructure", "rds", "storage")
 }
 
 cops_validate_ipv4 <- function(ip) {

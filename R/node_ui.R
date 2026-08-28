@@ -1321,7 +1321,7 @@ COPS_TYPE_CHOICES <- c(
   "HEADNODE" = "headnode",
   "SWITCH" = "switch",
   "PDU" = "pdu",
-  "RDS" = "rds",
+  "STORAGE" = "storage",
   "Other (custom)" = "custom")
 
 # Build rack name choices from the loaded layout.
@@ -1374,7 +1374,7 @@ cops_edit_ru_modal <- function(node, rack, ru, height, kind = "server", cluster 
   } else if (identical(kind, "network")) {
     "network"
   } else if (identical(kind, "storage")) {
-    "rds"
+    "storage"
   } else if (identical(kind, "infrastructure")) {
     "infrastructure"
   } else if (nzchar(node_class)) {

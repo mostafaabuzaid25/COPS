@@ -76,7 +76,7 @@ cops_plot_type_distribution <- function(nodes_dt) {
   if (!nrow(nodes_dt)) return(cops_plot_empty("Managed asset composition"))
   d <- nodes_dt[, .N, by = type][order(N)]
   d[, type := factor(type, levels = type)]
-  ggplot(d, aes(N, type, fill = type %in% c("CPU", "GPU", "SMP", "HEADNODE", "RDS"))) +
+  ggplot(d, aes(N, type, fill = type %in% c("CPU", "GPU", "SMP", "HEADNODE", "STORAGE", "RDS"))) +
     geom_col(width = 0.68, show.legend = FALSE) + geom_text(aes(label = N), hjust = -0.15, size = 3.3) +
     scale_fill_manual(values = c(`TRUE` = .cops_report_colors[["blue"]], `FALSE` = .cops_report_colors[["gray"]])) +
     scale_x_continuous(expand = expansion(mult = c(0, 0.12))) +
