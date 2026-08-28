@@ -6672,7 +6672,9 @@ server <- function(input, output, session) {
   output$network_download_report <- downloadHandler(
     filename = function() sprintf("cops-network-report-%s.html", format(Sys.time(), "%Y%m%d_%H%M%S")),
     content = function(file) {
-      cops_network_report_download(network_model(), file, COPS_VERSION)
+      cache_file <- cops_network_report_latest_path()
+      model <- if (cops_network_report_html_valid(cache_file)) NULL else network_model()
+      cops_network_report_download(model, file, COPS_VERSION, cache_file = cache_file)
     },
     contentType = "text/html"
   )
@@ -6698,7 +6700,9 @@ server <- function(input, output, session) {
   output$export_report_btn <- downloadHandler(
     filename = function() sprintf("cops-data-center-report-%s.html", format(Sys.time(), "%Y%m%d_%H%M%S")),
     content = function(file) {
-      cops_report_download(view_data(), file, COPS_VERSION)
+      cache_file <- cops_report_latest_path()
+      data <- if (cops_report_html_valid(cache_file)) NULL else view_data()
+      cops_report_download(data, file, COPS_VERSION, cache_file = cache_file)
     },
     contentType = "text/html"
   )

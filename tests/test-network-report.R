@@ -74,8 +74,9 @@ assert(grepl("authoritative IPAM", rmd, fixed = TRUE), "address-density limitati
 app <- paste(readLines("app.R", warn = FALSE), collapse = "\n")
 assert(grepl('cops-network-report-%s.html', app, fixed = TRUE), "network download is not HTML")
 assert(grepl('contentType = "text/html"', app, fixed = TRUE), "network download MIME type is wrong")
-assert(grepl("cops_network_report_download(network_model()", app, fixed = TRUE),
+assert(grepl("cops_network_report_download(", app, fixed = TRUE),
        "network download does not invoke the report downloader")
+assert(grepl("network_model()", app, fixed = TRUE), "network download does not read the network model")
 ui <- paste(readLines("R/network_ui.R", warn = FALSE), collapse = "\n")
 assert(grepl('"HTML Report"', ui, fixed = TRUE), "network toolbar does not label the HTML report")
 
