@@ -115,7 +115,7 @@ cops_inventory_header_kind <- function(line) {
 # --- low-level helpers -------------------------------------------------------
 
 cops_inventory_is_managed <- function(type) {
-  tolower(type) %in% c("cpu", "gpu", "smp", "headnode")
+  tolower(type) %in% c("cpu", "gpu", "smp", "headnode", "rds", "storage")
 }
 
 cops_inventory_is_infra <- function(type) {

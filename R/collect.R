@@ -914,7 +914,7 @@ cops_inventory_servers <- function(df) {
   # treating rack furniture historically mislabeled CPU (cable-management,
   # KVMs, fibre panels) as servers while still including all real node types.
   valid_bmc <- grepl("^([0-9]{1,3}\\.){3}[0-9]{1,3}$", bmc)
-  keep <- type %in% c("cpu", "gpu", "smp", "headnode") & valid_bmc
+  keep <- type %in% c("cpu", "gpu", "smp", "headnode", "rds", "storage") & valid_bmc
   df[keep, , drop = FALSE]
 }
 
