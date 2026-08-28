@@ -29,7 +29,7 @@ COPS_BRAND_EMAIL_TEMPLATES <- c(
   "access_approved", "access_pending", "enrollment_token", "reset_token",
   "enrollment_completed", "critical_alert", "recovery",
   "sel_alert", "slurm_alert", "maintenance_alert",
-  "daily_digest", "weekly_digest"
+  "power_alert", "audit_alert", "daily_digest", "weekly_digest"
 )
 
 if (exists("COPS_NOTIFICATION_TEMPLATES")) {
@@ -112,6 +112,49 @@ if (exists("COPS_NOTIFICATION_TEMPLATES")) {
       "Reason: {{details}}",
       "",
       "Recommendation: {{recommendation}}",
+      "",
+      "Timestamp: {{snapshot_timestamp}}",
+      "",
+      "Open https://cops.case.edu for full details.",
+      "",
+      "COPS Cluster Operations",
+      sep = "\n"
+    )
+  }
+
+  if (is.null(COPS_NOTIFICATION_TEMPLATES[["power_alert"]]$subject)) {
+    COPS_NOTIFICATION_TEMPLATES[["power_alert"]]$subject <- "COPS Power: {{summary}}"
+    COPS_NOTIFICATION_TEMPLATES[["power_alert"]]$text <- paste(
+      "Power control action: {{summary}}",
+      "",
+      "Hostname: {{hostname}}",
+      "Cluster: {{cluster}}",
+      "Previous state: {{previous_value}}",
+      "Target state: {{current_value}}",
+      "Output: {{details}}",
+      "",
+      "Recommendation: {{recommendation}}",
+      "",
+      "Timestamp: {{snapshot_timestamp}}",
+      "",
+      "Open https://cops.case.edu for full details.",
+      "",
+      "COPS Cluster Operations",
+      sep = "\n"
+    )
+  }
+
+  if (is.null(COPS_NOTIFICATION_TEMPLATES[["audit_alert"]]$subject)) {
+    COPS_NOTIFICATION_TEMPLATES[["audit_alert"]]$subject <- "COPS Audit: {{summary}}"
+    COPS_NOTIFICATION_TEMPLATES[["audit_alert"]]$text <- paste(
+      "Audit event: {{summary}}",
+      "",
+      "Action: {{event_type}}",
+      "Actor: {{source}}",
+      "Target: {{hostname}}",
+      "Cluster: {{cluster}}",
+      "Result: {{details}}",
+      "Reason: {{recommendation}}",
       "",
       "Timestamp: {{snapshot_timestamp}}",
       "",

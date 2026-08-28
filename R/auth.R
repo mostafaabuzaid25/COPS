@@ -201,7 +201,7 @@ cops_valid_ip <- function(ip) {
 #' Never logs passwords, tokens, or credential values.
 cops_audit_log <- function(action, target = "", cluster = "", reason = "",
                           result = "", actor = "session",
-                          session_id = "") {
+                          session_id = "", email = TRUE) {
   log_file <- Sys.getenv("COPS_AUDIT_LOG",
                          Sys.getenv("COPS_AUDIT_LOG",
                                     if (exists("cops_site")) cops_site()$audit_log else "/var/log/cops-hpc-ops/audit.log"))
@@ -226,4 +226,30 @@ cops_audit_log <- function(action, target = "", cluster = "", reason = "",
     on.exit(close(con))
     writeLines(entry, con)
   }, error = function(e) NULL)
+
+  # Queue an audit notification for operational/security-relevant actions.
+  # Login/logout, email transport, rule triggers, and explicit opt-outs are
+  # excluded to avoid noise and duplicates.
+  if (isTRUE(email) && isTRUE(cops_notify_enabled()) &&
+      isTRUE(cops_notify_rule("audit_alerts")$enabled)) {
+    if (!(action %in% c("login", "logout", "RULE_TRIGGERED")) &&
+        substr(action, 1L, 5L) != "EMAIL") {
+      tryCatch({
+        ev <- cops_notify_event(
+          event_type = action,
+          category = "AUDIT",
+          severity = if (result %in% c("failed", "denied")) "WARNING" else "INFO",
+          status = "OPEN",
+          summary = paste0(action, " — ", target),
+          details = result,
+          hostname = target,
+          cluster = cluster,
+          source = actor,
+          recommendation = reason,
+          snapshot_timestamp = format(Sys.time(), "%Y-%m-%d %H:%M:%S %Z")
+        )
+        cops_notify_queue_event(ev)
+      }, error = function(e) NULL)
+    }
+  }
 }

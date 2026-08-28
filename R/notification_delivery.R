@@ -49,6 +49,10 @@ cops_notify_template_for <- function(ev) {
     "slurm_alert"
   } else if (ev$category == "MAINT") {
     "maintenance_alert"
+  } else if (ev$category == "POWER") {
+    "power_alert"
+  } else if (ev$category == "AUDIT") {
+    "audit_alert"
   } else {
     "critical_alert"
   }

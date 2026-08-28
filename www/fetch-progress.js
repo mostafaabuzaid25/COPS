@@ -125,20 +125,6 @@
     });
   }
 
-  function updateClock() {
-    if (!model) return;
-    var elapsed = number(model.elapsed_seconds, 0);
-    if (model.state === "running" || model.state === "waiting") {
-      var started = Date.parse(model.started_at || "");
-      if (!Number.isNaN(started)) elapsed = Math.max(elapsed, (Date.now() - started) / 1000);
-    }
-    text("cops_fetch_elapsed", duration(elapsed));
-    var updated = Date.parse(model.updated_at || "");
-    var age = Number.isNaN(updated) ? 0 : Math.max(0, Math.floor((Date.now() - updated) / 1000));
-    text("cops_fetch_freshness", terminal(model.state) ? "Final update " + (age < 2 ? "just now" : age + "s ago") :
-      "Streaming · " + (age < 2 ? "live" : age + "s ago"));
-  }
-
   function render() {
     var panel = byId("cops_fetch_stream");
     if (!panel || !model) return;
@@ -188,7 +174,6 @@
     var latest = model.latest || {};
     var latestText = model.message || (latest.node ? latest.node + " · " + (latest.message || latest.state || "updated") : "Collector ready");
     text("cops_fetch_latest", latestText);
-    updateClock();
 
     var button = byId("cfg_initiate");
     if (button) {
@@ -209,5 +194,4 @@
   $(document).on("shiny:value", function(event) {
     if (event && event.name === "cfg_fetch_progress") requestAnimationFrame(render);
   });
-  window.setInterval(updateClock, 1000);
 })();

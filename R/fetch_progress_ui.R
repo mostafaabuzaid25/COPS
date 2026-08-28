@@ -29,8 +29,7 @@ cops_fetch_progress_shell_ui <- function() {
         shiny::tags$h3(id = "cops_fetch_title", "Preparing data collection"),
         shiny::tags$p(id = "cops_fetch_phase", "Waiting for collector activity")),
       shiny::tags$div(class = "cops-fetch-header-meta",
-        shiny::tags$span(id = "cops_fetch_state", class = "cops-fetch-state", "Idle"),
-        shiny::tags$span(id = "cops_fetch_elapsed", class = "cops-fetch-elapsed", "00:00"))
+        shiny::tags$span(id = "cops_fetch_state", class = "cops-fetch-state", "Idle"))
     ),
     shiny::tags$div(class = "cops-fetch-progress-head",
       shiny::tags$span("Fleet progress"),
@@ -69,7 +68,6 @@ cops_fetch_progress_shell_ui <- function() {
           role = "log", `aria-live` = "polite", `aria-relevant` = "additions",
           shiny::tags$div(class = "cops-fetch-empty", "Events will appear here")))) ,
     shiny::tags$footer(class = "cops-fetch-footer",
-      shiny::tags$span(id = "cops_fetch_latest", "Ready"),
-      shiny::tags$span(id = "cops_fetch_freshness", "Not started"))
+      shiny::tags$span(id = "cops_fetch_latest", "Ready"))
   )
 }

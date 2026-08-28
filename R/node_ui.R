@@ -976,7 +976,7 @@ cops_tab_sensors <- function(node) {
   freshness <- div(class = "cops-sensor-freshness",
     cops_pill(if (fresh) "LIVE" else "STALE", if (fresh) "good" else "warn"),
     span(class = "cops-muted", if (is.finite(age_s))
-      sprintf(" collected %s · %s", cops_fmt_age(max(0, age_s)), collected)
+      sprintf(" collected · %s", collected)
       else " collection time unavailable"))
 
   tagList(
@@ -1191,9 +1191,6 @@ cops_tab_console <- function(node) {
         if (!is_head) tagList(
           cops_control_row("Drain reason",
             textInput("drain_reason", label = NULL, value = "maintenance", width = "300px")),
-          cops_control_row("Email on drain/resume",
-            checkboxInput("maint_notify", label = NULL,
-                          value = isTRUE(cops_notify_rule("maintenance_actions")$enabled))),
           cops_control_actions(
             actionButton("maint_drain", "Drain node",
                          class = "btn btn-sm btn-warning"),
@@ -1291,9 +1288,6 @@ cops_tab_power <- function(node) {
       cops_kv("Current Slurm state", cops_or_dash(st)),
       cops_kv("Reason", cops_or_dash(slurm$reason)),
       if (!is_head) tagList(
-        cops_kv("Email on drain/resume",
-          checkboxInput("maint_notify", label = NULL,
-                        value = isTRUE(cops_notify_rule("maintenance_actions")$enabled))),
         actionButton("maint_drain", "Drain node",
                      class = "btn btn-sm btn-warning"),
         actionButton("maint_resume", "Resume node",

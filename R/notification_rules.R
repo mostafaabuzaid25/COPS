@@ -13,11 +13,12 @@ cops_notify_rule_match <- function(ev) {
     "CPU"       = "hardware_alerts",
     "MEMORY"    = "hardware_alerts",
     "GPU"       = "hardware_alerts",
-    "POWER"     = "hardware_alerts",
+    "POWER"     = "power_actions",
     "STORAGE"   = "hardware_alerts",
     "SLURM"     = "slurm_alerts",
     "MAINT"     = "maintenance_actions",
     "COLLECTION"= "collection_alerts",
+    "AUDIT"     = "audit_alerts",
     "RECOVERY"  = "recovery_alerts",
     "REPORT"    = NULL,
     "collection_alerts"
@@ -59,11 +60,19 @@ cops_notify_recipient_groups <- function(ev, rule_name) {
     if (isTRUE(groups$administrators$enabled)) enabled <- c(enabled, groups$administrators$recipients)
     if (isTRUE(groups$slurm$enabled))          enabled <- c(enabled, groups$slurm$recipients)
     if (isTRUE(groups$operators$enabled))      enabled <- c(enabled, groups$operators$recipients)
+  } else if (rule_name %in% c("power_actions")) {
+    if (isTRUE(groups$administrators$enabled)) enabled <- c(enabled, groups$administrators$recipients)
+    if (isTRUE(groups$hardware$enabled))       enabled <- c(enabled, groups$hardware$recipients)
+    if (isTRUE(groups$operators$enabled))      enabled <- c(enabled, groups$operators$recipients)
   } else if (rule_name %in% c("sel_alerts", "hardware_alerts")) {
     if (isTRUE(groups$administrators$enabled)) enabled <- c(enabled, groups$administrators$recipients)
     if (isTRUE(groups$hardware$enabled))       enabled <- c(enabled, groups$hardware$recipients)
   } else if (rule_name %in% c("collection_alerts")) {
     if (isTRUE(groups$administrators$enabled)) enabled <- c(enabled, groups$administrators$recipients)
+    if (isTRUE(groups$operators$enabled))      enabled <- c(enabled, groups$operators$recipients)
+  } else if (rule_name %in% c("audit_alerts")) {
+    if (isTRUE(groups$administrators$enabled)) enabled <- c(enabled, groups$administrators$recipients)
+    if (isTRUE(groups$security$enabled))       enabled <- c(enabled, groups$security$recipients)
     if (isTRUE(groups$operators$enabled))      enabled <- c(enabled, groups$operators$recipients)
   } else {
     if (isTRUE(groups$administrators$enabled)) enabled <- c(enabled, groups$administrators$recipients)
