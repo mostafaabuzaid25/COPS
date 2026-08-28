@@ -408,7 +408,8 @@ server <- function(input, output, session) {
     ui
   })
 
-  # Session token persistence via localStorage
+  # Session token persistence via localStorage (ignore the empty initial value;
+  # the token is sent from the browser after the page is fully loaded).
   observeEvent(input$cops_session_token, {
     on.exit(auth_ready(TRUE), add = TRUE)
     tok <- input$cops_session_token
@@ -442,17 +443,21 @@ server <- function(input, output, session) {
     session_token(tok); session_user(u); session_capabilities(caps)
     session_role(cops_capabilities_to_role(caps))
     authenticated(TRUE)
-  })
+  }, ignoreInit = TRUE)
 
   # If the browser does not send a session token quickly, un-block the UI anyway.
+  # This only sets auth_ready when no token is in localStorage, so a stored
+  # valid token keeps the splash up until validation finishes.
   observe({
     if (isTRUE(auth_ready())) return()
+    tok <- cops_or_dash(input$cops_session_token, "")
+    if (!identical(tok, "")) return()
     isolate({
       tick <- auth_ready_tick()
-      if (tick < 2L) {
-        auth_ready_tick(tick + 1L)
-        invalidateLater(1500, session)
-      } else {
+      if (tick == 0L) {
+        auth_ready_tick(1L)
+        invalidateLater(1200, session)
+      } else if (tick == 1L) {
         auth_ready(TRUE)
       }
     })
