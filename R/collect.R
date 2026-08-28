@@ -245,7 +245,8 @@ cops_fetch_progress_set_state <- function(state = "running", message = "") {
 }
 
 cops_fetch_progress_update <- function(node = NULL, nodes = NULL, state, message = "",
-                                       phase = NULL, force = FALSE, record_events = TRUE) {
+                                       phase = NULL, force = (state %in% c("collecting", "connecting", "queued")),
+                                       record_events = TRUE) {
   if (is.null(.cops_fetch_progress$enabled) || !.cops_fetch_progress$enabled) return(invisible(NULL))
   if (!is.null(phase)) .cops_fetch_progress$phase <- phase
   now <- cops_timestamp()
@@ -332,7 +333,7 @@ cops_fetch_progress_snapshot <- function(now = as.numeric(Sys.time())) {
     total = .cops_fetch_progress$total,
     finished = finished,
     counts = c(counts, list(active = length(active), pending = pending)),
-    active = active,
+    active = as.list(active),
     pending = pending,
     latest = .cops_fetch_progress$latest,
     events = tail(.cops_fetch_progress$events, 30L),

@@ -4,7 +4,7 @@
 
 #' Login page UI.
 cops_login_ui <- function() {
-  div(class = "cops-login-overlay",
+  div(class = "cops-login-overlay", style = "background:#ffffff;",
     div(class = "cops-login-card",
       tags$img(src = paste0("brand/logos/svg/cops-mark-light.svg?v=",
                              as.integer(file.info("www/brand/logos/svg/cops-mark-light.svg")$mtime)),
@@ -47,7 +47,7 @@ cops_login_ui <- function() {
 
 #' Enrollment request UI (step 1: username, email confirmation).
 cops_enroll_ui <- function() {
-  div(class = "cops-login-overlay",
+  div(class = "cops-login-overlay", style = "background:#ffffff;",
     div(class = "cops-login-card",
       div(class = "cops-login-title", "Request access"),
       div(class = "cops-login-sub", "Enter your Linux username. If already approved, you can complete authenticator setup immediately. Otherwise an administrator will review your request."),
@@ -62,7 +62,7 @@ cops_enroll_ui <- function() {
 
 #' Enrollment verify + QR UI (step 2: code, secret, QR).
 cops_enroll_setup_ui <- function(secret = "", qr_svg = "") {
-  div(class = "cops-login-overlay",
+  div(class = "cops-login-overlay", style = "background:#ffffff;",
     div(class = "cops-login-card",
       div(class = "cops-login-title", "Scan QR code"),
       p("Open your authenticator app and scan this code."),
@@ -83,7 +83,7 @@ cops_enroll_setup_ui <- function(secret = "", qr_svg = "") {
 
 #' Reset flow UI.
 cops_reset_ui <- function() {
-  div(class = "cops-login-overlay",
+  div(class = "cops-login-overlay", style = "background:#ffffff;",
     div(class = "cops-login-card",
       div(class = "cops-login-title", "Reset authenticator"),
       div(class = "cops-login-sub", "Request a reset code sent to your institutional email."),
@@ -98,7 +98,7 @@ cops_reset_ui <- function() {
 
 #' Reset setup UI.
 cops_reset_setup_ui <- function(secret = "", qr_svg = "") {
-  div(class = "cops-login-overlay",
+  div(class = "cops-login-overlay", style = "background:#ffffff;",
     div(class = "cops-login-card",
       div(class = "cops-login-title", "Set up new authenticator"),
       p("Scan this QR with your new authenticator app."),

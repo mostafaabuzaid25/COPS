@@ -100,13 +100,24 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
     rule$metric <- cops_or_dash(input$rule_metric, rule$metric)
     rule$scope_type <- cops_or_dash(input$rule_scope_type, rule$scope_type)
     rule$scope_value <- cops_or_dash(input$rule_scope_value, rule$scope_value)
+    rule$operator <- cops_or_dash(input$rule_operator, rule$operator)
+    rule$threshold <- cops_or_dash(input$rule_threshold, rule$threshold)
+    rule$threshold2 <- cops_or_dash(input$rule_threshold2, rule$threshold2)
+    duration <- suppressWarnings(as.integer(cops_or_dash(input$rule_duration, rule$duration)))
+    rule$duration <- if (is.na(duration)) 0L else duration
     base_metric <- !is.null(cops_rule_metric_def(rule$metric, COPS_RULE_METRICS))
     registry <- if (base_metric) COPS_RULE_METRICS else cops_metric_registry(data)
     health <- cops_rule_metric_health(rule, data, registry)
     cls <- if (isTRUE(health$valid)) "cops-banner cops-banner-info" else "cops-banner cops-banner-warn"
+    def <- cops_rule_metric_def(rule$metric, registry)
+    metric_label <- if (!is.null(def) && nzchar(def$label)) def$label else rule$metric
+    condition_text <- paste(metric_label, cops_rule_condition_label(rule),
+                            cops_rule_scope_label(rule))
+    if (isTRUE(rule$duration > 0)) condition_text <- paste(condition_text, "for at least", rule$duration, "seconds")
     div(class = cls,
       strong(paste0("Metric coverage: ", health$metric_count, " / ", health$scope_count, " nodes")),
-      span(paste0(" — ", health$detail)))
+      span(paste0(" — ", health$detail)),
+      div(class = "cops-rule-condition-text", condition_text))
   })
 
   # --- Suggested rule name based on condition/scope. ---
@@ -128,6 +139,16 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
   output$rule_name_preview <- renderUI({
     name <- rule_auto_name()
     div(class = "cops-rule-name-preview", cops_or_dash(name, "Select a metric and condition"))
+  })
+
+  # --- Metric dropdown selected label mirrors the generated rule name. ---
+  observe({
+    r <- rule_editing()
+    if (is.null(r)) return()
+    metric <- cops_or_dash(input$rule_metric, r$metric)
+    if (!nzchar(metric)) return()
+    choices <- cops_rule_overview_metric_choices(selected = metric, selected_label = rule_auto_name())
+    updateSelectInput(session, "rule_metric", choices = choices, selected = metric)
   })
 
   observeEvent(input$rule_metric, {
