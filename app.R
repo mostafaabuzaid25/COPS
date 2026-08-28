@@ -790,14 +790,13 @@ server <- function(input, output, session) {
       tags$span(class = "cops-ds-spinner info",
                 style = "margin-left: 6px; width: 12px; height: 12px;")
     else NULL
-    if (isTRUE(refreshing)) {
-      return(span(class = "cops-refresh-badge", "SYNC", spinner))
-    }
-    span(class = "cops-refresh-badge",
-      tags$img(src = paste0("brand/logos/svg/cops-mark-animated.svg?v=",
-                            as.integer(file.info("www/brand/logos/svg/cops-mark-animated.svg")$mtime)),
-               class = "cops-refresh-badge-mark", alt = ""),
-      spinner)
+    state <- if (isTRUE(refreshing)) "SYNC" else "LIVE"
+    span(
+      class = paste("cops-refresh-badge", if (isTRUE(refreshing)) "is-sync" else "is-live"),
+      title = if (isTRUE(refreshing)) "Synchronizing the data snapshot" else "Live data snapshot",
+      state,
+      spinner
+    )
   })
 
   output$global_alerts <- renderUI({

@@ -81,23 +81,23 @@ groups:
   operators:
     enabled: yes
     recipients:
-    - mxa1026@case.edu
+    - hpc-admin@case.edu
   hardware:
     enabled: yes
     recipients:
-    - mxa1026@case.edu
+    - hpc-admin@case.edu
   slurm:
     enabled: yes
     recipients:
-    - mxa1026@case.edu
+    - hpc-admin@case.edu
   security:
     enabled: yes
     recipients:
-    - mxa1026@case.edu
+    - hpc-admin@case.edu
   weekly_reports:
     enabled: yes
     recipients:
-    - mxa1026@case.edu
+    - hpc-admin@case.edu
 delivery:
   max_retries: 3
   retry_minutes:
