@@ -364,3 +364,64 @@ cops_network_report_render <- function(model, output_file = NULL, version = "1.0
   Sys.chmod(output_file, "0644")
   invisible(output_file)
 }
+
+# ---------------------------------------------------------------------------
+# Cached network report download
+#
+# The network HTML report is pre-rendered after each full collection so the
+# browser download only has to copy the already-finished file, just like the
+# data-center report.  Staged rendering + an atomic rename keeps readers from
+# ever seeing a partially knitted document.
+# ---------------------------------------------------------------------------
+
+cops_network_report_latest_path <- function() {
+  reports_dir <- if (exists("cops_site", mode = "function")) cops_site()$reports_dir else ""
+  if (is.null(reports_dir) || !length(reports_dir) || !nzchar(reports_dir)) {
+    reports_dir <- Sys.getenv("COPS_REPORTS_DIR", "/var/cache/cops-hpc-ops/reports")
+  }
+  if (!dir.exists(reports_dir)) dir.create(reports_dir, recursive = TRUE, mode = "0700")
+  file.path(reports_dir, "COPS_Network_Report_Latest.html")
+}
+
+cops_network_report_html_valid <- function(path, min_bytes = 1024L) {
+  if (is.null(path) || !length(path) || !file.exists(path)) return(FALSE)
+  size <- suppressWarnings(file.info(path)$size[1L])
+  if (!is.finite(size) || size < min_bytes) return(FALSE)
+  prefix <- tryCatch(paste(readLines(path, n = 12L, warn = FALSE), collapse = "\n"),
+                     error = function(error) "")
+  grepl("<!DOCTYPE html|<html", prefix, ignore.case = TRUE)
+}
+
+cops_network_report_publish_latest <- function(model, version = "1.0.0", latest_file = NULL) {
+  if (is.null(latest_file)) latest_file <- cops_network_report_latest_path()
+  latest_file <- normalizePath(latest_file, mustWork = FALSE)
+  output_dir <- dirname(latest_file)
+  if (!dir.exists(output_dir)) dir.create(output_dir, recursive = TRUE, mode = "0700")
+  staging <- tempfile("cops-network-latest-", tmpdir = output_dir, fileext = ".html")
+  on.exit(if (file.exists(staging)) unlink(staging, force = TRUE), add = TRUE)
+  rendered <- cops_network_report_render(model, staging, version)
+  if (is.null(rendered) || !cops_network_report_html_valid(staging)) {
+    stop("Network report pre-render did not produce a complete HTML document")
+  }
+  published <- file.rename(staging, latest_file)
+  if (!isTRUE(published)) {
+    published <- file.copy(staging, latest_file, overwrite = TRUE, copy.mode = TRUE)
+  }
+  if (!isTRUE(published) || !cops_network_report_html_valid(latest_file)) {
+    stop("Could not publish the latest network report")
+  }
+  Sys.chmod(latest_file, "0644")
+  invisible(latest_file)
+}
+
+cops_network_report_download <- function(model, file, version = "1.0.0", cache_file = NULL) {
+  if (is.null(cache_file)) cache_file <- cops_network_report_latest_path()
+  if (!cops_network_report_html_valid(cache_file)) {
+    cache_file <- cops_network_report_publish_latest(model, version, cache_file)
+  }
+  copied <- file.copy(cache_file, file, overwrite = TRUE, copy.mode = TRUE)
+  if (!isTRUE(copied) || !cops_network_report_html_valid(file)) {
+    stop("The cached network report could not be copied to the download")
+  }
+  invisible(file)
+}
