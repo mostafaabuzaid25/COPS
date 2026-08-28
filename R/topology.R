@@ -55,16 +55,56 @@ cops_sdr_numeric <- function(raw, pattern, default = NA_real_) {
   if (length(v) && is.finite(v)) v else default
 }
 
+cops_sdr_health <- function(raw, pattern, default = "") {
+  if (is.null(raw) || !nzchar(as.character(raw[1]))) return(default)
+  lines <- strsplit(as.character(raw[1]), "\n", fixed = TRUE)[[1]]
+  hits <- grep(pattern, lines, perl = TRUE, value = TRUE)
+  if (length(hits) == 0) return(default)
+  parts <- trimws(strsplit(hits[1], "\\|", perl = TRUE)[[1]])
+  if (length(parts) < 3L || !nzchar(parts[3])) default else tolower(parts[3])
+}
+
+cops_psu_health <- function(statuses) {
+  statuses <- tolower(trimws(statuses[nzchar(statuses)]))
+  if (length(statuses) == 0L) return("unknown")
+  if (any(grepl("^(cr|nr)$|critical|non-recoverable|fail|fault", statuses))) return("critical")
+  if (any(grepl("^(nc|lnc|unc)$|warn|degrad", statuses))) return("warning")
+  if (any(statuses %in% c("ok", "healthy", "normal"))) return("ok")
+  statuses[[1L]]
+}
+
 cops_psu_info <- function(sdr_raw) {
   psus <- list()
-  for (i in 1:6) {
+  for (i in 1:12) {
+    # Dell/iDRAC exposes 1-based Current/Voltage sensors. NVIDIA DGX A100
+    # exposes 0-based PWR_PSU/TEMP_PSU/STATUS_PSU sensors instead.
+    sensor_idx <- i - 1L
     cur <- cops_sdr_numeric(sdr_raw, paste0("^Current ", i, "\\s*\\|"))
-    if (!is.finite(cur)) break
     vol <- cops_sdr_numeric(sdr_raw, paste0("^Voltage ", i, "\\s*\\|"))
-    pwr <- if (is.finite(cur) && is.finite(vol)) cur * vol else NA_real_
-    psus[[i]] <- list(current_a = cur, voltage_v = vol, power_w = pwr)
+    pwr <- cops_sdr_numeric(sdr_raw, paste0("^PWR_PSU", sensor_idx, "\\s*\\|"))
+    temp <- cops_sdr_numeric(sdr_raw, paste0("^TEMP_PSU", sensor_idx, "\\s*\\|"))
+    if (!is.finite(pwr) && is.finite(cur) && is.finite(vol)) pwr <- cur * vol
+
+    statuses <- c(
+      cops_sdr_health(sdr_raw, paste0("^Current ", i, "\\s*\\|")),
+      cops_sdr_health(sdr_raw, paste0("^Voltage ", i, "\\s*\\|")),
+      cops_sdr_health(sdr_raw, paste0("^PWR_PSU", sensor_idx, "\\s*\\|")),
+      cops_sdr_health(sdr_raw, paste0("^TEMP_PSU", sensor_idx, "\\s*\\|")),
+      cops_sdr_health(sdr_raw, paste0("^STATUS_PSU", sensor_idx, "\\s*\\|")))
+    present <- any(is.finite(c(cur, vol, pwr, temp))) || any(nzchar(statuses))
+    if (!present) break
+    health <- cops_psu_health(statuses)
+    state <- if (identical(health, "critical")) "fault"
+      else if (is.finite(pwr) && pwr > 0.1) "online"
+      else if (is.finite(pwr)) "standby" else "unknown"
+    psus[[i]] <- list(
+      current_a = cur, voltage_v = vol, power_w = pwr,
+      temperature_c = temp, health = health, state = state, present = TRUE)
   }
-  if (length(psus) == 0) psus <- list(list(current_a = NA_real_, voltage_v = NA_real_, power_w = NA_real_))
+  if (length(psus) == 0) psus <- list(list(
+    current_a = NA_real_, voltage_v = NA_real_, power_w = NA_real_,
+    temperature_c = NA_real_, health = "unknown", state = "unknown",
+    present = NA))
   psus
 }
 
@@ -531,13 +571,25 @@ cops_fan_item <- function(x, y, w, h, idx, rpm) {
   do.call(shiny::tags$g, c(list(class = "cops-topo-zone"), children))
 }
 
-cops_psu_block <- function(x, y, w, h, idx, power_w, voltage_v, current_a = NA_real_) {
+cops_psu_block <- function(x, y, w, h, idx, power_w, voltage_v,
+                           current_a = NA_real_, temperature_c = NA_real_,
+                           health = "unknown") {
   active <- is.finite(power_w) && power_w > 0.1
-  color <- if (active) "var(--cops-good)" else "var(--cops-topo-muted)"
+  health_key <- tolower(cops_topology_or(health, "unknown"))
+  critical <- grepl("critical|fail|fault|^cr$|non-recoverable", health_key)
+  warning <- grepl("warn|degrad|^nc$", health_key)
+  color <- if (critical) "var(--cops-bad)"
+    else if (warning) "var(--cops-warn)"
+    else if (active) "var(--cops-good)" else "var(--cops-topo-muted)"
   v <- if (is.finite(voltage_v)) round(voltage_v, 1) else NA
-  v_str <- if (is.finite(v)) sprintf("%.1fV", v) else "--"
   a <- if (is.finite(current_a)) round(current_a, 2) else NA
-  a_str <- if (is.finite(a)) sprintf("%.2fA", a) else "--"
+  t <- if (is.finite(temperature_c)) round(temperature_c) else NA
+  primary <- if (is.finite(power_w)) sprintf("%.0fW", power_w)
+    else if (is.finite(v)) sprintf("%.1fV", v) else "--"
+  secondary <- if (is.finite(t)) sprintf("%dC", as.integer(t))
+    else if (is.finite(v) && is.finite(a)) sprintf("%.0fV %.1fA", v, a)
+    else if (is.finite(a)) sprintf("%.2fA", a)
+    else if (health_key != "unknown") toupper(health_key) else "--"
   pct <- if (is.finite(power_w)) min(power_w / 1500, 1) else 0
   bar_w <- (w - 20) * pct
   ix <- x + w / 2
@@ -562,9 +614,9 @@ cops_psu_block <- function(x, y, w, h, idx, power_w, voltage_v, current_a = NA_r
     cops_rect(x + 4, lcd_y, w - 8, lcd_h, rx = 3, fill = "#0a0f14",
              stroke = "var(--cops-topo-border)", class = "cops-psu-lcd"),
     shiny::tags$path(d = bolt, fill = color),
-    cops_text(x + 12, y + h - 26, v_str, size = "12px", fill = "#39ff41",
+    cops_text(x + 12, y + h - 26, primary, size = "12px", fill = "#39ff41",
              weight = "bold", class = "cops-psu-digital", anchor = "start"),
-    cops_text(x + 12, y + h - 12, a_str, size = "12px", fill = "#39ff41",
+    cops_text(x + 12, y + h - 12, secondary, size = "12px", fill = "#39ff41",
              weight = "bold", class = "cops-psu-digital", anchor = "start"),
     shiny::tags$rect(x = x + 10, y = y + h - 6, width = w - 20, height = 5,
                      rx = 2, fill = "var(--cops-topo-border)"),
@@ -655,7 +707,8 @@ cops_server_counts <- function(node) {
   n_psu <- length(psu_info)
 
   # Fallback to model defaults when SDR has no live PSU data.
-  if (n_psu == 1L && is.na(psu_info[[1L]]$current_a) && is.na(psu_info[[1L]]$voltage_v)) {
+  if (n_psu == 1L && is.na(psu_info[[1L]]$current_a) &&
+      is.na(psu_info[[1L]]$voltage_v) && is.na(psu_info[[1L]]$power_w)) {
     n_psu <- if (grepl("xe9680|dgxa100|dgx", m)) 6L
              else if (grepl("esc4000", m)) 4L
              else if (grepl("r430|r440|r450|r550|r650|r660|r760|r730|r740|r740xd|r750|r7525", m)) 2L
@@ -1071,15 +1124,20 @@ cops_build_layout <- function(node, telemetry = NULL) {
     pw <- cops_or_num(p$power_w, NA_real_)
     pv <- cops_or_num(p$voltage_v, NA_real_)
     pc <- cops_or_num(p$current_a, NA_real_)
+    pt <- cops_or_num(p$temperature_c, NA_real_)
+    ph <- cops_topology_or(p$health, "unknown")
     components[[length(components) + 1L]] <- list(
       x = psu_start_x + (i - 1L) * (psu_w_max + 15), y = psu_y, w = psu_w_max, h = psu_h,
       type = "psu", label = paste0("PSU", i), idx = i,
       data = p,
       tooltip = paste0("PSU", i,
-        if (is.finite(pc) && is.finite(pv)) sprintf(" %.1fV %.2fA", pv, pc)
-        else if (is.finite(pw)) paste0(" ", pw, "W") else ""),
+        if (is.finite(pw)) paste0(" ", round(pw), "W") else "",
+        if (is.finite(pv)) paste0(" ", round(pv, 1), "V") else "",
+        if (is.finite(pc)) paste0(" ", round(pc, 2), "A") else "",
+        if (is.finite(pt)) paste0(" ", round(pt), "C") else "",
+        if (nzchar(ph) && ph != "unknown") paste0(" · ", toupper(ph)) else ""),
       children = cops_psu_block(psu_start_x + (i - 1L) * (psu_w_max + 15), psu_y,
-                               psu_w_max, psu_h, i, pw, pv, pc))
+                               psu_w_max, psu_h, i, pw, pv, pc, pt, ph))
   }
 
   fan_top <- top_y

@@ -3,6 +3,7 @@
 
   var model = null;
   var feedFingerprint = "";
+  var splashRunId = "";
 
   function byId(id) { return document.getElementById(id); }
   function number(value, fallback) {
@@ -134,6 +135,15 @@
     panel.classList.remove("is-idle", "is-running", "is-waiting", "is-done", "is-failed");
     panel.classList.add("is-" + state);
     panel.dataset.runId = model.run_id || "";
+
+    var runId = model.run_id || "";
+    var splash = byId("cops_fetch_splash_mark");
+    if (splash && runId && runId !== splashRunId) {
+      var baseSrc = splash.dataset.baseSrc || splash.getAttribute("src").replace(/([?&])run=[^&]*/g, "");
+      splash.dataset.baseSrc = baseSrc;
+      splash.setAttribute("src", baseSrc + (baseSrc.indexOf("?") >= 0 ? "&" : "?") + "run=" + encodeURIComponent(runId));
+      splashRunId = runId;
+    }
 
     var total = Math.max(0, number(model.total, 0));
     var finished = Math.min(total, Math.max(0, number(model.finished, 0)));

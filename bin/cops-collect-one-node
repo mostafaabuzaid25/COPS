@@ -121,6 +121,11 @@ def run_ipmitool(bmc_ip, user, pwd, *args, **kwargs):
 
 
 def discover_power(bmc_ip, profiles):
+    # Empty/placeholder addresses are inventory facts, not network targets.
+    # Avoid spending a full ipmitool timeout on them; SSH telemetry can still
+    # proceed and may discover useful in-band data for the node.
+    if not bmc_ip or bmc_ip in {"0.0.0.0", "::", "-"}:
+        return None, 255, "", "no usable BMC IP"
     rc, out, err = 255, "", "no BMC credential profiles"
     for prof in profiles:
         rc, out, err = run_ipmitool(bmc_ip, prof["user"], prof["pass"], "chassis", "power", "status")

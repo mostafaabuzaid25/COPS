@@ -22,8 +22,12 @@ cops_fetch_progress_shell_ui <- function() {
     role = "region", `aria-label` = "Data collection progress",
     shiny::tags$header(
       class = "cops-fetch-header",
-      shiny::tags$div(class = "cops-fetch-orbit", `aria-hidden` = "true",
-        shiny::tags$span(class = "cops-fetch-orbit-core")),
+      shiny::tags$div(class = "cops-fetch-splash", `aria-hidden` = "true",
+        shiny::tags$img(
+          id = "cops_fetch_splash_mark",
+          src = paste0("brand/logos/svg/cops-mark-animated.svg?v=",
+                       as.integer(file.info("www/brand/logos/svg/cops-mark-animated.svg")$mtime)),
+          class = "cops-fetch-splash-mark", alt = "")),
       shiny::tags$div(class = "cops-fetch-heading",
         shiny::tags$div(class = "cops-fetch-eyebrow", "Live collection pipeline"),
         shiny::tags$h3(id = "cops_fetch_title", "Preparing data collection"),

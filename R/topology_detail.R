@@ -563,6 +563,8 @@ cops_detail_psu <- function(d, node = NULL, telemetry = NULL, history = NULL) {
   load_pct <- if (is.finite(pw) && is.finite(rated) && rated > 0) 100 * pw / rated else NA_real_
   voltage <- cops_or_num(d$voltage_v, NA)
   current <- cops_or_num(d$current_a, NA)
+  temperature <- cops_or_num(d$temperature_c, NA)
+  sensor_health <- tolower(cops_or_dash(d$health, "unknown"))
 
   # Peer context.
   peers <- do.call(shiny::tagList, lapply(all, function(p) {
@@ -581,8 +583,15 @@ cops_detail_psu <- function(d, node = NULL, telemetry = NULL, history = NULL) {
   }
 
   health <- list()
-  health[[length(health) + 1L]] <- cops_topo_check("AC input present", is.finite(voltage) && voltage > 0)
+  if (is.finite(voltage)) {
+    health[[length(health) + 1L]] <- cops_topo_check("AC input present", voltage > 0)
+  }
   health[[length(health) + 1L]] <- cops_topo_check("PSU output healthy", is.finite(pw) && pw > 0)
+  if (sensor_health != "unknown") {
+    health[[length(health) + 1L]] <- cops_topo_check(
+      "BMC sensor health", sensor_health %in% c("ok", "healthy", "normal"),
+      toupper(sensor_health))
+  }
   if (is.finite(rated) && is.finite(pw)) {
     health[[length(health) + 1L]] <- cops_topo_check("Load within capacity", pw <= rated, paste0(round(pw), " / ", round(rated), " W"))
   }
@@ -617,6 +626,7 @@ cops_detail_psu <- function(d, node = NULL, telemetry = NULL, history = NULL) {
     cops_kv("Presence", if (isTRUE(d$present)) "Present" else if (isFALSE(d$present)) "Absent" else "Unknown"),
     cops_kv("State", cops_or_dash(d$state)),
     cops_kv("Health", cops_or_dash(d$health)),
+    cops_kv("Temperature", cops_topo_value(temperature, "C", 0)),
     cops_kv("Manufacturer", cops_or_dash(d$manufacturer)),
     cops_kv("Model", cops_or_dash(d$model)),
     cops_kv("Serial", cops_or_dash(d$serial))

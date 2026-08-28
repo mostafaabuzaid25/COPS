@@ -25,40 +25,34 @@
   background: linear-gradient(110deg, color-mix(in srgb, var(--cops-fetch-state) 12%, transparent), transparent 48%), var(--cops-bg-2);
   border-bottom: 1px solid var(--cops-border);
 }
-.cops-fetch-orbit {
+.cops-fetch-splash {
   position: relative;
-  width: 38px;
-  height: 38px;
-  border: 1px solid color-mix(in srgb, var(--cops-fetch-state) 42%, var(--cops-border));
-  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 44px;
 }
-.cops-fetch-orbit::before,
-.cops-fetch-orbit::after {
+.cops-fetch-splash::after {
   position: absolute;
-  inset: 5px;
+  inset: 7px 4px;
+  z-index: 0;
   content: "";
-  border: 1px dashed color-mix(in srgb, var(--cops-fetch-state) 62%, transparent);
+  background: color-mix(in srgb, var(--cops-fetch-state) 22%, transparent);
   border-radius: 50%;
-  animation: cops-fetch-orbit 3.2s linear infinite;
+  filter: blur(10px);
+  animation: cops-fetch-splash-glow 1.8s ease-in-out infinite alternate;
 }
-.cops-fetch-orbit::after {
-  inset: -3px 16px;
-  border-style: solid;
-  animation-duration: 1.8s;
-  animation-direction: reverse;
+.cops-fetch-splash-mark {
+  position: relative;
+  z-index: 1;
+  display: block;
+  width: 48px;
+  height: auto;
+  filter: drop-shadow(0 5px 8px color-mix(in srgb, var(--cops-bg) 45%, transparent));
 }
-.cops-fetch-orbit-core {
-  position: absolute;
-  inset: 13px;
-  background: var(--cops-fetch-state);
-  border-radius: 50%;
-  box-shadow: 0 0 14px color-mix(in srgb, var(--cops-fetch-state) 75%, transparent);
-}
-.cops-fetch-panel.is-done .cops-fetch-orbit::before,
-.cops-fetch-panel.is-done .cops-fetch-orbit::after,
-.cops-fetch-panel.is-failed .cops-fetch-orbit::before,
-.cops-fetch-panel.is-failed .cops-fetch-orbit::after { animation: none; }
-@keyframes cops-fetch-orbit { to { transform: rotate(360deg); } }
+.cops-fetch-panel.is-done .cops-fetch-splash::after,
+.cops-fetch-panel.is-failed .cops-fetch-splash::after { animation: none; }
+@keyframes cops-fetch-splash-glow { to { opacity: 0.35; transform: scale(1.1); } }
 
 .cops-fetch-heading { min-width: 0; }
 .cops-fetch-eyebrow {

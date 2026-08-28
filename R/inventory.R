@@ -238,13 +238,23 @@ cops_normalize_inventory <- function(node) {
   # --- PSUs ------------------------------------------------------------------
   psu_info <- cops_psu_info(if (!is.null(sdr$raw)) sdr$raw else "")
   psus <- list()
-  if (length(psu_info) > 0 && (is.finite(psu_info[[1L]]$current_a) || is.finite(psu_info[[1L]]$voltage_v))) {
+  psu_live <- length(psu_info) > 0 && any(vapply(psu_info, function(p) {
+    any(is.finite(c(cops_or_num(p$current_a, NA_real_),
+                    cops_or_num(p$voltage_v, NA_real_),
+                    cops_or_num(p$power_w, NA_real_),
+                    cops_or_num(p$temperature_c, NA_real_))))
+  }, logical(1)))
+  if (psu_live) {
     for (i in seq_along(psu_info)) {
       p <- psu_info[[i]]
       psus[[i]] <- list(index = i,
                         current_a = cops_or_num(p$current_a, NA_real_),
                         voltage_v = cops_or_num(p$voltage_v, NA_real_),
                         power_w = cops_or_num(p$power_w, NA_real_),
+                        temperature_c = cops_or_num(p$temperature_c, NA_real_),
+                        health = cops_or_empty(p$health, "unknown"),
+                        state = cops_or_empty(p$state, "unknown"),
+                        present = if (is.null(p$present)) NA else isTRUE(p$present),
                         source = "bmc")
     }
   }
@@ -256,7 +266,9 @@ cops_normalize_inventory <- function(node) {
     else if (grepl("r430|r440|r450|r550|r650|r660|r760|r730|r740|r740xd|r750|r7525", m)) n <- 2L
     for (i in seq_len(n)) {
       psus[[i]] <- list(index = i, current_a = NA_real_, voltage_v = NA_real_,
-                        power_w = NA_real_, source = "derived")
+                        power_w = NA_real_, temperature_c = NA_real_,
+                        health = "unknown", state = "unknown", present = NA,
+                        source = "derived")
     }
   }
 
@@ -394,7 +406,11 @@ cops_or_empty <- function(x, default = "") {
 
 cops_or_num <- function(x, default = NA_real_) {
   if (is.null(x) || length(x) == 0) return(default)
-  if (is.list(x) && !is.null(x$value)) x <- x$value
+  if (is.list(x)) {
+    value <- x[["value", exact = TRUE]]
+    if (is.null(value)) return(default)
+    x <- value
+  }
   v <- suppressWarnings(as.numeric(x[1]))
   if (length(v) == 0 || is.na(v)) default else v
 }

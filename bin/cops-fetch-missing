@@ -12,6 +12,16 @@ base <- Sys.getenv("COPS_APP_DIR", "/opt/COPS")
 Sys.setenv(COPS_BASE = base)
 if (nzchar(base) && dir.exists(base)) setwd(base)
 
+# Interactive administrators do not inherit the systemd EnvironmentFile.
+# Prefer the canonical deployed inventory when no explicit inventory path was
+# supplied, so a command-line fetch cannot accidentally merge the repository's
+# five-row sample inventory into the live cache.
+if (!nzchar(Sys.getenv("COPS_RACKS_FILE")) &&
+    !nzchar(Sys.getenv("COPS_RACKS")) &&
+    file.exists("/etc/cops-hpc-ops/racks.csv")) {
+  Sys.setenv(COPS_RACKS_FILE = "/etc/cops-hpc-ops/racks.csv")
+}
+
 source(file.path(base, "R", "api_client.R"))
 source(file.path(base, "R", "ssh.R"))
 source(file.path(base, "R", "collect.R"))
