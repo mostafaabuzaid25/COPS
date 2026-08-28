@@ -41,7 +41,7 @@ rules:
     enabled: yes
     immediate: yes
   audit_alerts:
-    enabled: yes
+    enabled: no
     immediate: yes
   daily_digest:
     enabled: yes

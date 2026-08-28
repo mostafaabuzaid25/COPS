@@ -30,8 +30,13 @@ source(file.path(r_dir, "auth_rate_limit.R"))
 source(file.path(r_dir, "auth_mode.R"))
 source(file.path(r_dir, "auth_enrollment.R"))
 source(file.path(r_dir, "mail_discovery.R"))
+source(file.path(r_dir, "notification_config.R"))
+source(file.path(r_dir, "notification_templates.R"))
+source(file.path(r_dir, "zzz_brand_email.R"))
 source(file.path(r_dir, "auth_email.R"))
 source(file.path(r_dir, "auth_core.R"))
+
+cops_load_notification_config()
 
 if (!cops_mail_available()) {
   cat("ERROR: COPS mail transport is not available.\n")

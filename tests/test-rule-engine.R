@@ -17,6 +17,7 @@ source("R/auth_config.R")
 source("R/auth_storage.R")
 source("R/auth.R")
 source("R/auth_audit.R")
+source("R/zzz_brand_email.R")
 source("R/metric_registry.R")
 source("R/rule_engine.R")
 
@@ -116,6 +117,8 @@ text_msg <- DBI::dbGetQuery(con,
 batch_subject <- DBI::dbGetQuery(con,
   "SELECT subject FROM outbox WHERE event_id = ? LIMIT 1", params = list(ev$event_id[1]))$subject[1]
 stopifnot(nzchar(html_msg), grepl("class=\"cops-table\"", html_msg, fixed = TRUE),
+          grepl("Case Western Reserve University", html_msg, fixed = TRUE),
+          grepl("[RCCI]", html_msg, fixed = TRUE),
           grepl("data-label=\"Triggered at\"", html_msg, fixed = TRUE),
           grepl("data-label=\"Recovered at\"", html_msg, fixed = TRUE),
           grepl("@media only screen", html_msg, fixed = TRUE),
