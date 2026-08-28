@@ -5,7 +5,7 @@
 > verbal context from prior sessions. Read `<COPS_APP_DIR>/AGENTS.md` for
 > operational constraints before making changes.
 
-**Last updated:** 2026-08-24 (rev 6)
+**Last updated:** 2026-08-28 (rev 7)
 **State:** <COPS_FND> frontend + <COPS_MGMT> application/operations — production
 
 ---
@@ -680,3 +680,47 @@ The optimized initial payload is about 4.5 KB and excludes lazy node children.
 - `tests/test-network-tree.R` passes on the 512-node snapshot.
 - `tests/test-network-flow.R` validates fingerprint stability, payload size, lazy expansion, search/filter behavior, tab naming, and performance.
 - `node --check www/network-topology.js` passes.
+
+## Notification and action-triggered email (2026-08-28)
+
+### Files changed
+
+- `R/notification_config.R`, `config/notifications.yml` — added `maintenance_actions`,
+  `power_actions`, and `audit_alerts` rules.
+- `R/notification_rules.R` — routes `MAINT`, `POWER`, and `AUDIT` events to the
+  dedicated rules and appropriate recipient groups.
+- `R/notification_delivery.R` — maps the new categories to their branded templates.
+- `R/zzz_brand_email.R` and `www/brand/email/*.html` — branded HTML and plain-text
+  fallbacks for `maintenance-alert`, `power-alert`, and `audit-alert`.
+- `app.R` — `do_maintain()` and `do_power()` create/queue `MAINT`/`POWER` events
+  and process the outbox immediately on success.
+- `R/auth.R` — `cops_audit_log()` gains an `email` parameter and can queue
+  `AUDIT` events for state-changing actions (excluding login/logout, rule
+  triggers, and mail transport).
+- `R/node_ui.R` — removed the sensor "Xs ago" freshness display.
+- `R/fetch_progress_ui.R` and `www/fetch-progress.js` — removed the live
+  per-second `cops_fetch_freshness` and `cops_fetch_elapsed` counters from the
+  collection progress panel.
+- `app.R` — removed the top-bar `cache_badge` seconds/minutes-since-refresh
+  counter; it now shows the animated COPS mark only.
+
+### Behavior
+
+- Maintenance (drain/resume) and IPMI power (ON/OFF/Reset) actions emit branded
+  emails immediately when their respective rules are enabled.
+- `cops_audit_log()` emits an `audit_alert` for most state-changing actions
+  (rule CRUD, cluster edits, SEL clear, SOL/SSH/KVM/iDRAC, user access, etc.),
+  routed to administrators, security, and operators.
+- All action emails share the existing outbox/retry/audit pipeline and are
+  visible in **Config > Notifications > Deliveries**.
+- Live per-second counters are no longer rendered in the collection progress
+  panel, node sensor freshness, or the top-bar refresh badge.
+
+### Verification
+
+- `app.R`, `R/notification_config.R`, `R/notification_rules.R`,
+  `R/notification_delivery.R`, `R/notification_engine.R`, `R/zzz_brand_email.R`,
+  `R/node_ui.R`, and `R/fetch_progress_ui.R` parse.
+- `node --check www/fetch-progress.js` passes.
+- `tests/test-rule-engine.R` and `tests/test-notifications.R` pass.
+- `cops-hpc-ops-shiny` and `cops-hpc-ops-websockify` were restarted.

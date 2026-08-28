@@ -34,6 +34,33 @@ The **Config > Notifications** workspace is divided into focused sections:
 Only the active section loads its operational data. Opening Config does not
 run database migrations, query delivery history, or scan the metric registry.
 
+## Built-in event feeds
+
+In addition to custom metric rules, COPS ships with built-in event-driven
+notification rules. These are toggled in **Config > Notifications > Settings &
+Routing > Built-in Event Feeds**:
+
+| Feed | Category | Trigger | Default recipients |
+|---|---|---|---|
+| `critical_alerts` | `CRITICAL` | Snapshot-inferred critical infrastructure events | Administrators, operators |
+| `high_alerts` | `HIGH` | High-severity infrastructure events | Administrators, operators |
+| `warning_digest` | `WARNING` | Warning events batched for digest | Administrators, operators |
+| `recovery_alerts` | `RECOVERY` | Node/component recovery | Administrators, operators |
+| `sel_alerts` | `SEL` | BMC SEL events | Administrators, hardware |
+| `slurm_alerts` | `SLURM` | Slurm node state transitions | Administrators, slurm |
+| `maintenance_actions` | `MAINT` | Explicit drain/resume action in node drawer | Administrators, operators, slurm |
+| `power_actions` | `POWER` | Explicit IPMI power ON/OFF/Reset action | Administrators, hardware, operators |
+| `audit_alerts` | `AUDIT` | State-changing audit events | Administrators, security, operators |
+| `hardware_alerts` | `HARDWARE` | Hardware sensor alerts | Administrators, hardware |
+| `security_alerts` | `SECURITY` | Security events | Administrators, security |
+| `collection_alerts` | `COLLECTION` | Collection health issues | Administrators, operators |
+
+Action events (maintenance, power) always run through the normal event store,
+rule matching, and outbox flow. They appear in **Deliveries** like any other
+notification and respect per-recipient hourly/pending caps. The `audit_alerts`
+rule is fired from `cops_audit_log()` and deliberately excludes login/logout,
+rule triggers, and mail transport events to avoid noise.
+
 Rule names are not user-entered. COPS derives each name in **metric | scope |
 condition** order and refreshes stored names when definitions change. The rule
 editor offers a fast 18-metric operational catalog covering availability,
@@ -144,6 +171,50 @@ systemctl status cops-hpc-ops-notify-worker.timer
 
 The worker heartbeat, sendmail readiness, metric coverage, queued/retrying/
 failed totals, and delivery history are shown in **Config > Notifications**.
+
+## Branded email templates
+
+COPS renders multipart/alternative email (plain text + HTML) for every
+notification. HTML is built from a shared branded wrapper
+(`www/brand/email/cops-email-wrapper.html`) and a per-template body fragment.
+The current template set is:
+
+- `enrollment-token`
+- `reset-token`
+- `access-approved` / `access-pending`
+- `enrollment-completed`
+- `critical-alert`
+- `recovery`
+- `sel-alert`
+- `slurm-alert`
+- `maintenance-alert`
+- `power-alert`
+- `audit-alert`
+- `daily-digest`
+- `weekly-digest`
+
+Templates are loaded at startup by `R/zzz_brand_email.R`, which also provides a
+plain-text fallback for each when a branded HTML fragment is missing or
+disabled. Dynamic values are escaped before rendering; subjects are stripped of
+CR/LF to prevent header injection.
+
+## Action email flow
+
+When an operator triggers a maintenance or power action, the handler:
+
+1. Validates authorization and node safety (Slurm drain interlock, head-node
+   checks, etc.).
+2. Runs the command (`cops_slurm_maintain()` or `cops_ipmi_power()`).
+3. On success, calls `cops_notify_event()` with category `MAINT` or `POWER`,
+   queues it with `cops_notify_queue_event()`, and processes the outbox so the
+   message is submitted to sendmail immediately.
+4. `cops_audit_log()` separately records the action; when `audit_alerts` is
+   enabled it also queues an `AUDIT` event, except for actions that already have
+   a dedicated email or for high-frequency/noisy events (login/logout, rule
+   triggers, mail transport).
+
+Both paths use the same outbox, retry, and delivery-audit infrastructure as
+rule-based alerts.
 
 ## Security
 

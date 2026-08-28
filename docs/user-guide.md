@@ -23,6 +23,7 @@ your work.
   - [SSH Setup and Management Node Responsibilities](#ssh-setup-and-management-node-responsibilities)
   - [Slurm Configuration](#slurm-configuration)
   - [Authentication and Superuser Configuration](#authentication-and-superuser-configuration)
+  - [Notifications and Action Email](#notifications-and-action-email)
   - [Sanity Checker](#sanity-checker)
   - [Collection Cycle](#collection-cycle)
   - [SEL Archive and Clear Workflow](#sel-archive-and-clear-workflow)
@@ -115,6 +116,18 @@ The topology detail callout renders a live per-physical-core heat map. Colors
 show utilization; values are sampled over two one-second `/proc/stat` snapshots
 on the target node. SMT threads are aggregated to the physical core. Core
 frequency and package temperature are shown alongside the map.
+
+#### Maintenance, Power, and Audit Email
+
+When you successfully drain, resume, or power-cycle a node, COPS can send a
+branded email for each action. Whether these emails are sent is controlled by
+the `maintenance_actions`, `power_actions`, and `audit_alerts` rules in
+**Config > Notifications > Settings & Routing**. All action emails use the same
+outbox, retry, and delivery history as rule-based alerts.
+
+Audit events such as SEL clear, SOL/SSH/KVM/iDRAC access, cluster edits, rule
+CRUD, and user access changes also generate `audit_alert` emails when that rule
+is enabled.
 
 ### Report Generation
 
@@ -362,6 +375,41 @@ Invalid or unreadable auth control files put the app into `LOCKDOWN`.
 
 The effective role is derived from the user's Linux group membership; UI
 visibility alone is not authorization.
+
+### Notifications and Action Email
+
+COPS sends email through the host's local `sendmail` interface. The active
+configuration is `config/notifications.yml`, which is loaded when Shiny starts.
+
+Administrators control which events generate mail from **Config > Notifications
+> Settings & Routing**:
+
+- **Built-in Event Feeds** — toggle each rule (`maintenance_actions`,
+  `power_actions`, `audit_alerts`, `critical_alerts`, `slurm_alerts`, etc.).
+- **Recipient Routing** — enable groups (administrators, operators, hardware,
+  slurm, security) and edit their email addresses.
+- **General & Flood Protection** — global on/off switch, test recipient, and
+  per-recipient hourly/pending caps.
+
+When an operator drains/resumes a node or powers it on/off/reset, COPS creates
+an event, matches the corresponding rule, renders a branded HTML/plain-text
+email, and queues it in the outbox. `cops-refresh` runs `cops-notify process`
+after each collection cycle, and `do_maintain()` / `do_power()` also process
+the outbox immediately after a successful action so the email is sent without
+waiting for the next cycle.
+
+Audit events logged through `cops_audit_log()` (rule CRUD, cluster edits,
+SEL clear, SOL/SSH/KVM/iDRAC, user access, etc.) can also generate
+`audit_alert` emails. Login/logout, rule triggers, and mail transport events
+are intentionally excluded.
+
+Troubleshooting:
+
+- Check **Config > Notifications > Deliveries** for message status, retry
+  count, and error summary.
+- Check `journalctl -u cops-hpc-ops-refresh -f` for outbox processing.
+- Use `bin/cops-notify process` to force an outbox run.
+- Use `bin/cops-notify test --to <email>` to verify sendmail transport.
 
 ### Sanity Checker
 

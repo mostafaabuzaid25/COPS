@@ -111,11 +111,13 @@ authentication, and development procedures.
 | **GPU Monitoring** | Per-GPU card diagrams, progress bars, dynamic badges, aggregate metrics |
 | **IPMI Collection** | Power state, SDR sensors, SEL events, FRU inventory, MC info via `ipmitool` |
 | **Slurm Integration** | `sinfo`/`scontrol`/`squeue` parsing for node state, jobs, allocations, GRES |
-| **Power Control** | IPMI power on/off/reset with drain-aware safety interlock |
+| **Power Control** | IPMI power on/off/reset with drain-aware safety interlock and configurable email confirmation |
+| **Slurm Maintenance** | Drain/resume nodes with configurable email confirmation |
 | **SOL Console** | Detachable Serial-over-LAN terminal in a pop-up window (tmux-backed) |
 | **SSH Terminal** | Detachable interactive SSH terminal to compute nodes |
 | **Cluster Config** | Add/edit/remove Slurm clusters with display names and color identity |
-| **Audit Logging** | All state-changing operations logged with actor, action, target, result |
+| **Audit Logging** | All state-changing operations logged with actor, action, target, result; optional email to administrators/security |
+| **Branded Notifications** | Rule-gated HTML/plain-text email for alerts, digests, maintenance, power, and audit events |
 | **Role-Based Access** | Viewer (read-only), operator (drain/resume), admin (power/config) |
 
 ## Architecture

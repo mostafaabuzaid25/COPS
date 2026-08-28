@@ -1,6 +1,6 @@
 # COPS — Improvement Plan
 
-**Date:** 2026-08-21.
+**Date:** 2026-08-28.
 
 ---
 
@@ -14,6 +14,7 @@
 - **Dependencies:** None.
 - **Risk:** Low-medium if existing call sites do not pass `current_role`.
 - **Validation:** Test login as viewer/operator/admin and attempt protected actions; expect failures for insufficient roles.
+- **Status:** Completed. `cops_guard()` now calls `cops_require_role()` and rejects unauthorized requests.
 - **Rollback:** Revert `cops_guard()`.
 
 ### Task 0.2: Harden `cops_ipmi_power()` credential handling
@@ -37,7 +38,8 @@
 - **Reason:** P1-001. Tests fail and real nodes without inventory section crash.
 - **Dependencies:** None.
 - **Risk:** Low.
-- **Validation:** `Rscript tests/test-collection.R` passes.
+- **Validation:** `Rscript tests/test-collection.R` passes; `cops_parse_ssh_inventory()` returns empty inventory for NULL/empty input.
+- **Status:** Completed.
 - **Rollback:** One-line guard.
 
 ### Task 1.2: Distinguish live inventory from derived capacity

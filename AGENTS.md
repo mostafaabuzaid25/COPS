@@ -13,7 +13,16 @@ Rscript --vanilla tests/test-network-flow.R  # expected: network flow tests: OK
 Rscript --vanilla -e 'res <- parse("R/network.R"); cat("network.R parses OK\n")'
 Rscript --vanilla -e 'res <- parse("R/network_tree.R"); cat("network_tree.R parses OK\n")'
 Rscript --vanilla -e 'res <- parse("R/network_ui.R"); cat("network_ui.R parses OK\n")'
+Rscript --vanilla -e 'res <- parse("R/notification_config.R"); cat("notification_config.R parses OK\n")'
+Rscript --vanilla -e 'res <- parse("R/notification_rules.R"); cat("notification_rules.R parses OK\n")'
+Rscript --vanilla -e 'res <- parse("R/notification_delivery.R"); cat("notification_delivery.R parses OK\n")'
+Rscript --vanilla -e 'res <- parse("R/notification_engine.R"); cat("notification_engine.R parses OK\n")'
+Rscript --vanilla -e 'res <- parse("R/zzz_brand_email.R"); cat("zzz_brand_email.R parses OK\n")'
+Rscript --vanilla -e 'res <- parse("R/fetch_progress_ui.R"); cat("fetch_progress_ui.R parses OK\n")'
+Rscript --vanilla tests/test-rule-engine.R
+Rscript --vanilla tests/test-notifications.R
 node --check www/network-topology.js
+node --check www/fetch-progress.js
 ```
 
 ### Sanity check
@@ -58,6 +67,21 @@ journalctl -u cops-hpc-ops-shiny -f
 journalctl -u cops-hpc-ops-refresh -f
 journalctl -u cops-hpc-ops-websockify -f
 ```
+
+## Notifications
+
+- Active config is `config/notifications.yml`. It is loaded by
+  `cops_load_notification_config()` before any mail is sent.
+- Built-in event rules are rendered in **Config > Notifications > Settings &
+  Routing > Built-in Event Feeds**. Toggling a rule updates
+  `config/notifications.yml` via `cops_save_notification_config()`.
+- `maintenance_actions`, `power_actions`, and `audit_alerts` are the newest
+  action-driven rules. They gate email for drain/resume, IPMI power, and
+  `cops_audit_log()` events.
+- Branded HTML templates live under `www/brand/email/` and are registered in
+  `R/zzz_brand_email.R`.
+- The outbox is processed by `bin/cops-notify process`, called from
+  `bin/cops-refresh` after each collection cycle.
 
 ## Console / SHM
 
