@@ -179,6 +179,93 @@ cops_fetch_process_active <- function(lock_dir = "/run/cops-fetch-missing.lock")
   !is.na(owner) && file.exists(file.path("/proc", as.character(owner)))
 }
 
+cops_fetch_progress_reconcile <- function(
+    progress,
+    progress_path = file.path(getwd(), "config", "fetch_progress_summary.json"),
+    status_path = file.path(getwd(), "config", "fetch_status.json"),
+    snapshot_path = file.path(COPS_MERGED_DIR, "all.json"),
+    lock_dir = "/run/cops-fetch-missing.lock",
+    stale_after = 15,
+    now = Sys.time(),
+    persist = TRUE) {
+  if (is.null(progress)) return(NULL)
+  state <- cops_clean_scalar(progress$state, "running")
+  if (state %in% c("done", "failed") || cops_fetch_process_active(lock_dir)) return(progress)
+
+  updated_epoch <- suppressWarnings(as.numeric(progress$updated_epoch)[1])
+  if (!is.finite(updated_epoch)) {
+    updated_time <- cops_parse_timestamp(cops_clean_scalar(progress$updated_at))
+    updated_epoch <- suppressWarnings(as.numeric(updated_time))
+  }
+  age <- if (is.finite(updated_epoch)) as.numeric(now) - updated_epoch else Inf
+  if (is.finite(age) && age < stale_after) return(progress)
+
+  total <- suppressWarnings(as.integer(progress$total)[1])
+  finished <- suppressWarnings(as.integer(progress$finished)[1])
+  if (is.na(total)) total <- 0L
+  if (is.na(finished)) finished <- 0L
+  started <- cops_parse_timestamp(cops_clean_scalar(progress$started_at))
+  snapshot_info <- if (file.exists(snapshot_path)) file.info(snapshot_path) else NULL
+  snapshot_fresh <- !is.null(snapshot_info) && !is.na(snapshot_info$mtime) &&
+    (is.na(started) || snapshot_info$mtime >= started)
+  complete <- total > 0L && finished >= total && snapshot_fresh
+  message <- if (complete) {
+    "Collection complete — latest data-center snapshot is available"
+  } else {
+    "Collection process stopped before the snapshot completed"
+  }
+
+  progress$state <- if (complete) "done" else "failed"
+  progress$phase <- if (complete) "Collection complete" else "Collection interrupted"
+  progress$phase_key <- "complete"
+  progress$phase_index <- 5L
+  progress$active <- list()
+  progress$pending <- max(0L, total - finished)
+  if (is.null(progress$counts)) progress$counts <- list()
+  progress$counts$active <- 0L
+  progress$counts$pending <- progress$pending
+  progress$eta_seconds <- NULL
+  progress$message <- message
+  progress$updated_at <- format(now, "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+  progress$updated_epoch <- as.numeric(now)
+  events <- if (is.null(progress$events)) list() else progress$events
+  events[[length(events) + 1L]] <- list(
+    ts = progress$updated_at, node = "Pipeline",
+    state = if (complete) "completed" else "failed", message = message)
+  progress$events <- tail(events, 30L)
+
+  owner_file <- file.path(lock_dir, "pid")
+  owner <- suppressWarnings(as.integer(if (file.exists(owner_file)) {
+    readLines(owner_file, n = 1, warn = FALSE)
+  } else NA_character_))
+  if (dir.exists(lock_dir) && (is.na(owner) || !file.exists(file.path("/proc", as.character(owner))))) {
+    unlink(lock_dir, recursive = TRUE)
+  }
+
+  if (isTRUE(persist)) {
+    cops_write_text_atomic(
+      jsonlite::toJSON(progress, auto_unbox = TRUE, null = "null", na = "null"),
+      progress_path)
+    status <- if (file.exists(status_path)) {
+      tryCatch(jsonlite::fromJSON(status_path, simplifyVector = FALSE), error = function(e) list())
+    } else list()
+    snapshot_nodes <- if (snapshot_fresh) {
+      snapshot <- tryCatch(jsonlite::fromJSON(snapshot_path, simplifyVector = FALSE),
+                           error = function(e) NULL)
+      if (!is.null(snapshot$nodes)) length(snapshot$nodes) else total
+    } else total
+    status$state <- progress$state
+    status$phase <- "complete"
+    status$current <- if (complete) 5L else 0L
+    status$total <- 5L
+    status$nodes <- snapshot_nodes
+    status$message <- message
+    status$updated_at <- progress$updated_at
+    cops_write_json_atomic(status, status_path)
+  }
+  progress
+}
+
 cops_fetch_phase_key <- function(phase = "", source = "") {
   phase <- tolower(cops_clean_scalar(phase))
   source <- tolower(cops_clean_scalar(source))
@@ -567,6 +654,29 @@ cops_process_raw_node_file <- function(path, profile_users = NULL) {
   list(host = host, state = final_state, message = final_message)
 }
 
+cops_process_raw_node_batch <- function(paths, profile_users = NULL) {
+  if (length(paths) == 0L) return(list())
+  configured <- suppressWarnings(as.integer(Sys.getenv("COPS_RAW_PARSE_WORKERS", "8")))
+  if (is.na(configured) || configured < 1L) configured <- 1L
+  workers <- min(length(paths), configured, 16L)
+
+  process_one <- function(path) {
+    tryCatch(
+      cops_process_raw_node_file(path, profile_users),
+      error = function(e) list(
+        host = tools::file_path_sans_ext(basename(path)),
+        state = "failed",
+        message = paste("Result processing failed:", conditionMessage(e))))
+  }
+
+  # Fork only worthwhile batches. Small arrivals stay in-process so the
+  # 100 ms progress loop remains inexpensive, while large completed waves are
+  # decoded and written concurrently instead of becoming a serial tail.
+  if (workers < 2L || length(paths) < 4L) return(lapply(paths, process_one))
+  parallel::mclapply(paths, process_one, mc.cores = workers,
+                     mc.preschedule = TRUE, mc.silent = TRUE)
+}
+
 cops_collect_nodes <- function(racks = NULL) {
   cops_ensure_collection_dirs()
   raw_dir <- file.path(COPS_COLLECTION_DIR, "raw")
@@ -669,8 +779,10 @@ cops_collect_nodes <- function(racks = NULL) {
     json_files <- list.files(raw_dir, pattern = "\\.json$", full.names = TRUE)
     json_new <- setdiff(json_files, json_known)
     if (length(json_new) > 0) {
-      for (f in json_new) {
-        res <- cops_process_raw_node_file(f, profile_users)
+      results <- cops_process_raw_node_batch(json_new, profile_users)
+      for (i in seq_along(json_new)) {
+        f <- json_new[[i]]
+        res <- results[[i]]
         cops_fetch_progress_update(node = res$host, state = res$state,
                                   message = res$message)
         file.remove(f)
@@ -702,8 +814,10 @@ cops_collect_nodes <- function(racks = NULL) {
 
   json_files <- list.files(raw_dir, pattern = "\\.json$", full.names = TRUE)
   json_new <- setdiff(json_files, json_known)
-  for (f in json_new) {
-    res <- cops_process_raw_node_file(f, profile_users)
+  results <- cops_process_raw_node_batch(json_new, profile_users)
+  for (i in seq_along(json_new)) {
+    f <- json_new[[i]]
+    res <- results[[i]]
     cops_fetch_progress_update(node = res$host, state = res$state,
                               message = res$message)
     file.remove(f)
@@ -782,7 +896,11 @@ if (!exists("cops_or_empty", mode = "function")) {
 if (!exists("cops_or_num", mode = "function")) {
   cops_or_num <- function(x, default = NA_real_) {
     if (is.null(x) || length(x) == 0) return(default)
-    if (is.list(x) && !is.null(x$value)) x <- x$value
+    if (is.list(x)) {
+      value <- x[["value", exact = TRUE]]
+      if (is.null(value)) return(default)
+      x <- value
+    }
     v <- suppressWarnings(as.numeric(x[1]))
     if (length(v) == 0 || is.na(v)) default else v
   }
@@ -2223,8 +2341,26 @@ cops_parse_net_bridge <- function(txt) {
     for (rec in j) {
       nm <- cops_or_empty(rec$ifname, "")
       if (!nzchar(nm)) next
-      if (i == 1) out$members[[nm]] <- list(ifname = nm, master = cops_or_empty(rec$master, ""), state = cops_or_empty(rec$state, ""))
-      else out$vlans[[nm]] <- list(ifname = nm, vlan = cops_or_num(rec$vlan, NA_real_))
+      if (i == 1) {
+        out$members[[nm]] <- list(
+          ifname = nm,
+          master = cops_or_empty(rec[["master", exact = TRUE]], ""),
+          state = cops_or_empty(rec[["state", exact = TRUE]], ""))
+      } else {
+        # `bridge -j vlan` nests VLAN records below `vlans`. Using rec$vlan
+        # partially matched that list and attempted as.numeric(list(...)),
+        # aborting a whole fleet fetch on hosts with bridge VLANs.
+        vlan_records <- rec[["vlans", exact = TRUE]]
+        vlan_ids <- if (is.list(vlan_records)) {
+          vapply(vlan_records, function(vlan) {
+            cops_or_num(vlan[["vlan", exact = TRUE]], NA_real_)
+          }, numeric(1))
+        } else {
+          cops_or_num(rec[["vlan", exact = TRUE]], NA_real_)
+        }
+        vlan_ids <- vlan_ids[is.finite(vlan_ids)]
+        out$vlans[[nm]] <- list(ifname = nm, vlan = unname(vlan_ids))
+      }
     }
   }
   out

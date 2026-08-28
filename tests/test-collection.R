@@ -41,6 +41,38 @@ expect(!is.null(progress$eta_seconds), "progress snapshot exposes ETA after comp
 expect(file.exists(file.path(progress_root, "config", "fetch_progress_summary.json")),
        "progress summary uses the configured application root")
 
+# A service restart must not leave a 100% fetch permanently stuck at Snapshot.
+stale_root <- file.path(tmp, "stale-fetch")
+dir.create(file.path(stale_root, "config"), recursive = TRUE)
+stale_snapshot <- file.path(stale_root, "snapshot.json")
+cops_write_json_atomic(list(nodes = list(node1 = list(), node2 = list())), stale_snapshot)
+stale_lock <- file.path(stale_root, "fetch.lock")
+dir.create(stale_lock)
+writeLines("99999999", file.path(stale_lock, "pid"))
+stale <- list(
+  version = 2L, run_id = "stale-run", state = "running", phase = "Building snapshot",
+  phase_key = "merge", phase_index = 4L, phase_total = 5L,
+  total = 2L, finished = 2L,
+  counts = list(completed = 2L, failed = 0L, timeout = 0L, unreachable = 0L,
+                active = 0L, pending = 0L),
+  active = list(), pending = 0L, events = list(), message = "",
+  started_at = "2020-01-01T00:00:00Z", updated_at = "2020-01-01T00:00:10Z",
+  updated_epoch = 10)
+reconciled <- cops_fetch_progress_reconcile(
+  stale,
+  progress_path = file.path(stale_root, "config", "fetch_progress_summary.json"),
+  status_path = file.path(stale_root, "config", "fetch_status.json"),
+  snapshot_path = stale_snapshot,
+  lock_dir = stale_lock,
+  stale_after = 15,
+  now = as.POSIXct("2020-01-01T00:01:00Z", tz = "UTC"),
+  persist = TRUE)
+expect_equal(reconciled$state, "done", "stale completed fetch reconciles to done")
+expect_equal(reconciled$phase_index, 5L, "stale completed fetch advances to Complete")
+expect(!dir.exists(stale_lock), "stale fetch lock is removed")
+expect_equal(jsonlite::fromJSON(file.path(stale_root, "config", "fetch_status.json"))$state,
+             "done", "legacy fetch status is reconciled too")
+
 expect_equal(cops_ipmi_power_state("Chassis Power is on", ""), "on", "IPMI on parser")
 expect_equal(cops_ipmi_power_state("Chassis Power is off", ""), "off", "IPMI off parser")
 expect_equal(cops_ipmi_power_state("", "Unable to establish IPMI v2 / RMCP+ session"),
@@ -296,6 +328,30 @@ expect_equal(cops_worker_count("ipmi", list(ipmi = list(max_workers = "bogus")))
 expect_equal(cops_worker_count("ipmi", list(ipmi = list(max_workers = 9999))), 128L,
              "worker count is capped")
 
+# Only scheduler-backed groups belong in the Slurm fan-out. Bare-metal
+# hardware groups have no login node and previously consumed avoidable SSH/DNS
+# timeout slots during every fetch.
+slurm_groups <- cops_slurm_collection_groups(list(clusters = list(
+  list(name = "alpha", kind = "slurm", login_node = "alpha-head"),
+  list(name = "legacy", head_node = "legacy-head"),
+  list(name = "bare", kind = "none", login_node = ""),
+  list(name = "bare2", kind = "Bare Metal", head_node = "unused")
+)))
+expect_equal(length(slurm_groups), 2L, "scheduler fan-out excludes bare-metal groups")
+expect_equal(vapply(slurm_groups, function(x) x$name, character(1)), c("alpha", "legacy"),
+             "scheduler fan-out preserves configured scheduler groups")
+
+worker_source <- paste(readLines(file.path(repo, "bin", "cops-collect-one-node"), warn = FALSE),
+                       collapse = "\n")
+expect(grepl('bmc_ip in {"0.0.0.0", "::", "-"}', worker_source, fixed = TRUE),
+       "node worker skips invalid BMC placeholders without a network timeout")
+old_parse_workers <- Sys.getenv("COPS_RAW_PARSE_WORKERS", unset = NA_character_)
+Sys.setenv(COPS_RAW_PARSE_WORKERS = "4")
+expect_equal(length(cops_process_raw_node_batch(character(0))), 0L,
+             "empty raw result batches return immediately")
+if (is.na(old_parse_workers)) Sys.unsetenv("COPS_RAW_PARSE_WORKERS") else
+  Sys.setenv(COPS_RAW_PARSE_WORKERS = old_parse_workers)
+
 # --- Progress throttling ---------------------------------------------------
 # Per-node loops must not perform one atomic file write per node, but a forced
 # write (loop end) must always land.
@@ -317,6 +373,16 @@ rt <- cops_parse_net_route(rt_txt)
 expect_equal(rt$default_dev, "eno1", "default route device")
 expect_equal(rt$default_gateway, "10.0.0.1", "default gateway")
 expect_equal(rt$routes$ens2f0np0[[1]]$dst, "10.0.0.0/24", "per-device subnet route")
+
+bridge_txt <- paste(
+  '[{"ifindex":6,"ifname":"enp5s0f0","mtu":9000}]',
+  '[{"ifname":"virbr0","vlans":[{"vlan":1,"flags":["PVID"]},{"vlan":42}]}]',
+  sep = "\n---\n")
+bridge <- cops_parse_net_bridge(bridge_txt)
+expect_equal(bridge$vlans$virbr0$vlan, c(1, 42),
+             "nested bridge VLAN records parse without partial matching")
+expect_equal(cops_or_num(list(values = list(1)), 99), 99,
+             "numeric helper rejects unrelated nested list values")
 
 ethtool_txt <- paste(
   "=== eno1 ===", "driver: e1000e", "firmware-version: 0.6-4", "bus-info: 0000:00:1f.6", "---",

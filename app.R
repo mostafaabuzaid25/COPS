@@ -5466,12 +5466,23 @@ server <- function(input, output, session) {
       path <- file.path(getwd(), "config", "fetch_progress_summary.json")
       if (!file.exists(path)) return("missing")
       info <- file.info(path)
-      paste(format(info$mtime, "%Y%m%d%H%M%OS6"), info$size, sep = ":")
+      active <- cops_fetch_process_active()
+      state <- tryCatch({
+        fp <- jsonlite::fromJSON(path, simplifyVector = FALSE)
+        cops_clean_scalar(fp$state, "running")
+      }, error = function(e) "running")
+      # If an app/service restart kills a background fetch, keep polling long
+      # enough to reconcile the stale running record after its grace period.
+      stale_tick <- if (!active && !state %in% c("done", "failed")) {
+        floor(as.numeric(Sys.time()) / 5)
+      } else 0
+      paste(format(info$mtime, "%Y%m%d%H%M%OS6"), info$size, active, stale_tick, sep = ":")
     },
     valueFunc = function() {
       path <- file.path(getwd(), "config", "fetch_progress_summary.json")
       if (!file.exists(path)) return(NULL)
-      tryCatch(jsonlite::fromJSON(path, simplifyVector = FALSE), error = function(e) NULL)
+      progress <- tryCatch(jsonlite::fromJSON(path, simplifyVector = FALSE), error = function(e) NULL)
+      cops_fetch_progress_reconcile(progress, progress_path = path)
     })
 
   cops_fetch_progress_ui <- function(fp) {
