@@ -25,9 +25,11 @@ COPS_NOTIFICATION_DEFAULTS <- list(
     sel_alerts        = list(enabled = TRUE, immediate = TRUE),
     slurm_alerts      = list(enabled = TRUE, immediate = TRUE),
     maintenance_actions = list(enabled = TRUE, immediate = TRUE),
+    power_actions     = list(enabled = TRUE, immediate = TRUE),
     hardware_alerts   = list(enabled = TRUE, immediate = TRUE),
     security_alerts   = list(enabled = TRUE, immediate = TRUE),
     collection_alerts = list(enabled = TRUE, immediate = TRUE),
+    audit_alerts      = list(enabled = TRUE, immediate = TRUE),
     daily_digest      = list(enabled = FALSE, hour = 7, minute = 0),
     weekly_report     = list(enabled = TRUE, dow = 1, hour = 8, minute = 0)
   ),

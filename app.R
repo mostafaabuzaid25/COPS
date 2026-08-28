@@ -792,19 +792,11 @@ server <- function(input, output, session) {
     if (isTRUE(refreshing)) {
       return(span(class = "cops-refresh-badge", "SYNC", spinner))
     }
-    age <- round(as.numeric(difftime(Sys.time(), mtime, units = "secs")))
-    if (age < 20) {
-      span(class = "cops-refresh-badge",
-        tags$img(src = paste0("brand/logos/svg/cops-mark-animated.svg?v=",
-                              as.integer(file.info("www/brand/logos/svg/cops-mark-animated.svg")$mtime)),
-                 class = "cops-refresh-badge-mark", alt = ""),
-        spinner)
-    } else if (age < 60) {
-      span(class = "cops-refresh-badge", sprintf("%ds", age), spinner)
-    } else {
-      mins <- floor(age / 60)
-      span(class = "cops-refresh-badge", sprintf("%dm ago", mins), spinner)
-    }
+    span(class = "cops-refresh-badge",
+      tags$img(src = paste0("brand/logos/svg/cops-mark-animated.svg?v=",
+                            as.integer(file.info("www/brand/logos/svg/cops-mark-animated.svg")$mtime)),
+               class = "cops-refresh-badge-mark", alt = ""),
+      spinner)
   })
 
   output$global_alerts <- renderUI({
@@ -2764,7 +2756,7 @@ server <- function(input, output, session) {
       return()
     }
     cops_audit_log("power", target = node, reason = cmd, result = "initiated",
-                  actor = "user", session_id = session_id)
+                  actor = "user", session_id = session_id, email = FALSE)
     data <- cops_cache_read()
     n <- if (!is.null(data)) data$nodes[[node]] else NULL
     allowed <- if (!is.null(n)) cops_node_power_control_allowed(n) else cops_is_head_node(node)
@@ -2779,13 +2771,40 @@ server <- function(input, output, session) {
     on.exit(power_running(FALSE))
     res <- cops_ipmi_power(node, cmd)
     power_result(res)
+    # Avoid duplicate: the dedicated power_alert path below sends the email.
     # Optimistically update the drawer power state so the user sees the
     # expected state immediately, before the next collection refresh.
     if (res$ok) {
       nd <- node_data()
       if (!is.null(nd)) {
+        old_state <- cops_or_dash(nd$bmc$power_state, "unknown")
         nd$bmc$power_state <- if (cmd == "reset") "rebooting" else cmd
         node_data(nd)
+
+        if (isTRUE(cops_notify_rule("power_actions")$enabled)) {
+          new_state <- if (cmd == "reset") "rebooting" else cmd
+          tryCatch({
+            ev <- cops_notify_event(
+              event_type = "IPMI_POWER",
+              category = "POWER",
+              severity = "WARNING",
+              status = "OPEN",
+              summary = paste0("Power ", cmd, " on ", cops_or_dash(nd$hostname, node)),
+              details = cops_or_dash(res$output, ""),
+              hostname = cops_or_dash(nd$hostname, node),
+              cluster = cops_or_dash(nd$cluster, ""),
+              component = "IPMI",
+              previous_value = old_state,
+              current_value = new_state,
+              recommendation = "Verify node power state before further action.",
+              snapshot_timestamp = format(Sys.time(), "%Y-%m-%d %H:%M:%S %Z")
+            )
+            cops_notify_queue_event(ev)
+            cops_notify_process_outbox(limit = 5)
+          }, error = function(e) {
+            cops_notify_log("power notify failed: ", conditionMessage(e))
+          })
+        }
       }
     }
   }
@@ -2802,7 +2821,7 @@ server <- function(input, output, session) {
     }
     cops_audit_log("slurm_maintain", target = node, reason = action,
                   result = "initiated", actor = "user",
-                  session_id = session_id)
+                  session_id = session_id, email = FALSE)
     reason <- if (action == "drain") cops_or_dash(input$drain_reason, "") else ""
     if (action == "drain" && !nzchar(reason)) {
       maint_result(list(ok = FALSE, output = "A drain reason is required."))
@@ -2822,7 +2841,7 @@ server <- function(input, output, session) {
         nd$slurm$state <- if (action == "drain") "draining" else "resuming"
         node_data(nd)
 
-        if (isTRUE(input$maint_notify)) {
+        if (isTRUE(cops_notify_rule("maintenance_actions")$enabled)) {
           new_state <- toupper(action)
           tryCatch({
             ev <- cops_notify_event(

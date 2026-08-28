@@ -28,6 +28,9 @@ rules:
   maintenance_actions:
     enabled: yes
     immediate: yes
+  power_actions:
+    enabled: yes
+    immediate: yes
   hardware_alerts:
     enabled: yes
     immediate: yes
@@ -35,6 +38,9 @@ rules:
     enabled: yes
     immediate: yes
   collection_alerts:
+    enabled: yes
+    immediate: yes
+  audit_alerts:
     enabled: yes
     immediate: yes
   daily_digest:
