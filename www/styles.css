@@ -907,16 +907,15 @@ body {
   font-family: var(--cops-mono); font-size: 9px; letter-spacing: 0.08em;
 }
 .cops-refresh-badge {
-  margin-left: 7px; padding: 1px 6px; border-radius: 2px;
-  background: #1b2634; color: #9fcff0; border: 1px solid #2e4a63;
-  font-family: var(--cops-mono); font-size: 9px; letter-spacing: 0.08em;
+  display: inline-flex; align-items: center; gap: 5px;
+  margin-left: 7px; padding: 2px 7px; border-radius: 2px;
+  background: var(--cops-bg-2); color: var(--cops-text-dim);
+  border: 1px solid var(--cops-border-2);
+  font-family: var(--cops-mono); font-size: 9px; font-weight: 700;
+  line-height: 1; letter-spacing: 0.08em;
 }
-.cops-refresh-badge-mark {
-  display: inline-block;
-  height: 14px;
-  width: auto;
-  vertical-align: middle;
-}
+.cops-refresh-badge.is-live { color: var(--cops-good); border-color: var(--cops-good); }
+.cops-refresh-badge.is-sync { color: var(--cops-info); border-color: var(--cops-info); }
 /* Unavailable values are visually distinct from real ones */
 .cops-na {
   font-family: var(--cops-mono); font-size: 12px; color: var(--cops-text-mute);

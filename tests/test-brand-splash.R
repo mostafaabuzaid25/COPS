@@ -9,6 +9,8 @@ stopifnot(
   grepl("id = \"cops_initial_splash\"", app_source, fixed = TRUE),
   grepl("cops-mark-animated.svg", app_source, fixed = TRUE),
   grepl("cops:ui-ready", app_source, fixed = TRUE),
+  grepl('if (isTRUE(refreshing)) "SYNC" else "LIVE"', app_source, fixed = TRUE),
+  !grepl("cops-refresh-badge-mark", app_source, fixed = TRUE),
   grepl("html,body{margin:0;background:#ffffff", app_source, fixed = TRUE),
   !grepl("cops-brand-splash", html, fixed = TRUE),
   !grepl("cops-login-card-waiting", html, fixed = TRUE),
