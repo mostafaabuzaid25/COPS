@@ -1,207 +1,145 @@
 #!/usr/bin/env Rscript
-# cops-fetch-missing — one-button FETCH DATA for OOB IPMI + SSH + Slurm.
+# cops-fetch-missing — streamed one-button COPS data collection.
 #
-# Triggered by the Config "FETCH DATA" button. The flow is:
-#   1. IPMI test to a single configured BMC (merged "Test Connection")
-#   2. IPMI collection
-#   3. SSH collection for powered-on nodes
-#   4. Slurm collection
-# With -vv, all R output is captured to fetch_status.log for the UI progress bar.
+# A full run enters the collection dispatcher once. The dispatcher uses the
+# combined per-node BMC/SSH worker, runs Slurm concurrently, and publishes one
+# merged snapshot. Per-node failures remain visible without blocking the fleet.
 
-library(jsonlite)
+suppressPackageStartupMessages(library(jsonlite))
 
 args <- commandArgs(trailingOnly = TRUE)
-
 base <- Sys.getenv("COPS_APP_DIR", "/opt/COPS")
 Sys.setenv(COPS_BASE = base)
 if (nzchar(base) && dir.exists(base)) setwd(base)
+
 source(file.path(base, "R", "api_client.R"))
 source(file.path(base, "R", "ssh.R"))
 source(file.path(base, "R", "collect.R"))
 
-log <- file.path(base, "config", "fetch_status.log")
-status <- file.path(base, "config", "fetch_status.json")
+log_path <- file.path(base, "config", "fetch_status.log")
+status_path <- file.path(base, "config", "fetch_status.json")
+fetch_lock <- "/run/cops-fetch-missing.lock"
 
 write_log <- function(...) {
   line <- paste(..., collapse = " ")
-  cat(line, "\n", sep = "", file = log, append = TRUE)
+  cat(sprintf("[%s] %s\n", format(Sys.time(), "%H:%M:%S"), line),
+      file = log_path, append = TRUE)
 }
 
-write_status <- function(state, current, total, nodes, message) {
-  s <- list(
+write_status <- function(state, current, total, nodes, message, phase = "") {
+  cops_write_json_atomic(list(
     total = total,
     current = current,
     nodes = nodes,
     state = state,
     source = "cops-fetch-missing",
+    phase = phase,
     message = message,
-    updated_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%S")
-  )
-  tmp <- tempfile(pattern = ".fetch-status.", tmpdir = dirname(status))
-  writeLines(jsonlite::toJSON(s, auto_unbox = TRUE, pretty = TRUE), tmp)
-  file.rename(tmp, status)
+    updated_at = cops_timestamp()
+  ), status_path)
 }
 
-fetch_lock <- "/run/cops-fetch-missing.lock"
-if (!dir.create(fetch_lock, showWarnings = FALSE)) {
+fetch_lock_acquire <- function() {
+  if (dir.create(fetch_lock, showWarnings = FALSE)) return(TRUE)
   owner_file <- file.path(fetch_lock, "pid")
-  owner <- suppressWarnings(as.integer(if (file.exists(owner_file))
-    readLines(owner_file, n = 1, warn = FALSE) else NA_character_))
-  if (is.na(owner) || !file.exists(file.path("/proc", as.character(owner)))) {
-    unlink(fetch_lock, recursive = TRUE)
-    dir.create(fetch_lock, showWarnings = FALSE)
-  } else {
-    # Preserve the active run's progress. A second button click must not replace
-    # a healthy in-flight status with a false failure notification.
-    quit(status = 1)
-  }
-}
-writeLines(as.character(Sys.getpid()), file.path(fetch_lock, "pid"))
-
-# Clear log for this run.
-if (file.exists(log)) file.remove(log)
-write_log("FETCH DATA started")
-
-verbose <- 0
-if ("-vv" %in% args) {
-  verbose <- 2
-} else if ("-v" %in% args) {
-  verbose <- 1
+  owner <- suppressWarnings(as.integer(if (file.exists(owner_file)) {
+    readLines(owner_file, n = 1, warn = FALSE)
+  } else NA_character_))
+  if (!is.na(owner) && file.exists(file.path("/proc", as.character(owner)))) return(FALSE)
+  unlink(fetch_lock, recursive = TRUE)
+  dir.create(fetch_lock, showWarnings = FALSE)
 }
 
-sources <- character(0)
-if ("--ipmi" %in% args || "--all" %in% args) sources <- c(sources, "ipmi")
-if ("--ssh" %in% args || "--all" %in% args) sources <- c(sources, "ssh")
-if ("--slurm" %in% args || "--all" %in% args) sources <- c(sources, "slurm")
-if ("--ipmi-only" %in% args) sources <- "ipmi"
-if ("--ssh-only" %in% args) sources <- "ssh"
-if ("--slurm-only" %in% args) sources <- "slurm"
-if (length(sources) == 0) sources <- c("ipmi", "ssh", "slurm")
+run_fetch <- function() {
+  if (!fetch_lock_acquire()) return(2L)
+  writeLines(as.character(Sys.getpid()), file.path(fetch_lock, "pid"))
+  on.exit(unlink(fetch_lock, recursive = TRUE), add = TRUE)
 
-force <- !"--no-force" %in% args
+  if (file.exists(log_path)) file.remove(log_path)
+  write_log("FETCH DATA started")
 
-# Count inventory nodes for progress.
-racks <- cops_read_inventory()
-servers <- cops_inventory_servers(racks)
-server_count <- if (is.data.frame(servers)) nrow(servers) else 0
-targets <- if (is.data.frame(servers)) as.character(servers$hostname) else character(0)
-if (length(targets) > 0) cops_fetch_progress_init(targets, dir = base, source = "all", phase = "Starting")
-clusters <- cops_load_clusters()
-if (is.null(clusters$clusters) || length(clusters$clusters) == 0)
-  clusters <- cops_slurm_clusters_from_cache()
-cluster_count <- if (is.null(clusters$clusters)) 0 else length(clusters$clusters)
+  sources <- character(0)
+  if ("--ipmi" %in% args || "--all" %in% args) sources <- c(sources, "ipmi")
+  if ("--ssh" %in% args || "--all" %in% args) sources <- c(sources, "ssh")
+  if ("--slurm" %in% args || "--all" %in% args) sources <- c(sources, "slurm")
+  if ("--ipmi-only" %in% args) sources <- "ipmi"
+  if ("--ssh-only" %in% args) sources <- "ssh"
+  if ("--slurm-only" %in% args) sources <- "slurm"
+  if (length(sources) == 0L) sources <- c("ipmi", "ssh", "slurm")
+  sources <- unique(sources)
+  force <- !"--no-force" %in% args
 
-write_log("Sources:", paste(sources, collapse = ", "))
-write_log("Inventory servers:", server_count)
-write_log("Configured clusters:", cluster_count)
-
-# --- Step 1: IPMI connection test (merged "Test Connection") ---
-cfg <- cops_load_clusters()
-creds_file <- if (!is.null(cfg$ipmi) && !is.null(cfg$ipmi$creds_file) &&
-                  nzchar(cfg$ipmi$creds_file)) cfg$ipmi$creds_file else COPS_BMC_CREDS
-
-test_bmc <- if (is.data.frame(servers) && nrow(servers) > 0)
-  cops_clean_scalar(servers$bmc_ip[1]) else ""
-
-if (nzchar(test_bmc)) {
-  write_status("running", 0, length(sources), server_count,
-               sprintf("Testing IPMI to %s", test_bmc))
-  write_log(sprintf("IPMI test BMC: %s", test_bmc))
-  res <- exec_local_bash(cops_ipmi_cmd(test_bmc, creds_file, "chassis power status"))
-  power <- cops_ipmi_power_state(res$stdout, res$stderr)
-  if (power %in% c("on", "off")) {
-    write_log(sprintf("IPMI test OK: %s is %s", test_bmc, power))
-    write_status("running", 0, length(sources), server_count,
-                 sprintf("IPMI test OK on %s", test_bmc))
-  } else {
-    write_log(sprintf("IPMI test FAILED: %s", paste(c(res$stdout, res$stderr), collapse = "; ")))
-    write_status("failed", 0, length(sources), server_count,
-                 sprintf("IPMI test failed for %s", test_bmc))
-    unlink(fetch_lock, recursive = TRUE)
-    quit(status = 1)
+  racks <- cops_read_inventory()
+  servers <- cops_inventory_servers(racks)
+  targets <- if (is.data.frame(servers)) unique(as.character(servers$hostname)) else character(0)
+  targets <- targets[nzchar(targets)]
+  server_count <- length(targets)
+  if (server_count == 0L) {
+    write_log("No inventory servers found")
+    write_status("failed", 0L, 5L, 0L, "No inventory servers found", "prepare")
+    return(1L)
   }
-} else {
-  write_log("No configured BMC to test; continuing")
-  write_status("running", 0, length(sources), server_count,
-               "No BMC to test; starting collection")
-}
 
-completed <- 0
-success <- TRUE
-last_error <- ""
+  cops_fetch_progress_init(
+    targets, dir = base, source = "all",
+    phase = sprintf("Preparing %d inventory nodes", server_count))
+  write_status("running", 1L, 5L, server_count,
+               sprintf("Preparing %d inventory nodes", server_count), "prepare")
 
-# If -vv, capture all R output to the log so the UI shows per-node progress.
-sink_output <- FALSE
-sink_message <- FALSE
-if (verbose >= 2) {
-  if (sink.number("output") == 0) {
-    sink(log, append = TRUE, type = "output")
-    sink_output <- TRUE
-  }
-  if (sink.number("message") == 0) {
-    sink(log, append = TRUE, type = "message")
-    sink_message <- TRUE
-  }
-}
+  completed <- FALSE
+  failure_message <- "Collection process stopped unexpectedly"
+  on.exit({
+    if (!completed) {
+      write_log("FETCH DATA failed:", failure_message)
+      write_status("failed", 0L, 5L, server_count, failure_message, "complete")
+      cops_fetch_progress_done("failed", failure_message)
+    }
+  }, add = TRUE)
 
-for (src in sources) {
-  write_status("running", completed, length(sources), server_count,
-               sprintf("%s collection starting", toupper(src)))
-  write_log(sprintf("[%s] starting", toupper(src)))
+  clusters <- cops_load_clusters()
+  cluster_count <- if (is.null(clusters$clusters)) 0L else length(clusters$clusters)
+  write_log("Sources:", paste(sources, collapse = ", "))
+  write_log("Inventory servers:", server_count)
+  write_log("Configured groups:", cluster_count)
+  write_log("Mode: one dispatcher, combined BMC/SSH, concurrent scheduler")
 
+  started <- Sys.time()
   result <- NULL
-  for (attempt in 1:30) {
+  for (attempt in seq_len(60L)) {
+    cops_fetch_progress_set_state("running", "")
     result <- tryCatch({
-      cops_collect_all(sources = src, force = force)
+      cops_collect_all(sources = sources, force = force)
       NULL
     }, error = function(e) conditionMessage(e))
-    if (is.null(result)) break
-    if (grepl("collection already running", result, fixed = TRUE)) {
-      write_log(sprintf("[%s] waiting for active collection (attempt %d)", toupper(src), attempt))
-      write_status("waiting", completed, length(sources), server_count,
-                   sprintf("waiting for active %s collection (attempt %d)", toupper(src), attempt))
-      Sys.sleep(1)
-      next
-    }
-    break
+    if (is.null(result) || !grepl("collection already running", result, fixed = TRUE)) break
+    wait_message <- sprintf("Waiting for the active refresh (%d seconds)", attempt)
+    write_log(wait_message)
+    write_status("waiting", 1L, 5L, server_count, wait_message, "prepare")
+    cops_fetch_progress_set_phase(wait_message, source = "all", phase_key = "prepare")
+    cops_fetch_progress_set_state("waiting", wait_message)
+    Sys.sleep(1)
   }
 
-  if (is.null(result)) {
-    completed <- completed + 1
-    write_log(sprintf("[%s] complete", toupper(src)))
-    write_status("running", completed, length(sources), server_count,
-                 sprintf("%s complete", toupper(src)))
-  } else {
-    success <- FALSE
-    last_error <- result
-    write_log(sprintf("[%s] failed: %s", toupper(src), result))
-    write_status("failed", completed, length(sources), server_count,
-                 sprintf("%s failed: %s", toupper(src), result))
-    break
+  if (!is.null(result)) {
+    failure_message <- result
+    return(1L)
   }
-}
 
-if (sink_output) sink(type = "output")
-if (sink_message) sink(type = "message")
-
-if (success) {
-  updated_nodes <- server_count
   merged_path <- file.path(COPS_MERGED_DIR, "all.json")
-  if (file.exists(merged_path)) {
-    merged <- tryCatch(jsonlite::fromJSON(merged_path, simplifyVector = FALSE),
-                       error = function(e) NULL)
-    if (!is.null(merged$nodes)) updated_nodes <- length(merged$nodes)
-  }
-  write_log("FETCH DATA finished")
-  write_status("done", completed, length(sources), updated_nodes,
-               sprintf("Updated %d nodes", updated_nodes))
-  cops_fetch_progress_done("done", sprintf("FETCH DATA complete — %d nodes updated", updated_nodes))
-} else {
-  write_log("FETCH DATA failed:", last_error)
-  write_status("failed", completed, length(sources), server_count, last_error)
-  cops_fetch_progress_done("failed", last_error)
-  unlink(fetch_lock, recursive = TRUE)
-  quit(status = 1)
+  merged <- if (file.exists(merged_path)) {
+    tryCatch(jsonlite::fromJSON(merged_path, simplifyVector = FALSE), error = function(e) NULL)
+  } else NULL
+  updated_nodes <- if (!is.null(merged$nodes)) length(merged$nodes) else server_count
+  elapsed <- as.numeric(difftime(Sys.time(), started, units = "secs"))
+  message <- sprintf("Updated %d nodes in %s", updated_nodes,
+                     if (elapsed < 60) sprintf("%.1f seconds", elapsed) else sprintf("%.1f minutes", elapsed / 60))
+
+  write_log("FETCH DATA complete:", message)
+  write_status("done", 5L, 5L, updated_nodes, message, "complete")
+  cops_fetch_progress_done("done", message)
+  completed <- TRUE
+  0L
 }
 
-unlink(fetch_lock, recursive = TRUE)
+status <- run_fetch()
+quit(status = status, save = "no")

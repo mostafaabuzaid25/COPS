@@ -886,7 +886,16 @@
     });
   }
 
+  function sizeFrameToViewport() {
+    var frame = document.getElementById('cops-net-flow-frame');
+    if (!frame) return;
+    var top = Math.max(0, frame.getBoundingClientRect().top);
+    var available = Math.max(540, window.innerHeight - top - 12);
+    frame.style.setProperty('--cops-net-flow-height', available + 'px');
+  }
+
   function bindFlow() {
+    sizeFrameToViewport();
     bindViewport();
     if (state.model) renderFlow(state.model);
   }
@@ -918,7 +927,10 @@
       requestAnimationFrame(scheduleConnectors);
     });
   });
-  window.addEventListener('resize', scheduleConnectors);
+  window.addEventListener('resize', function() {
+    sizeFrameToViewport();
+    scheduleConnectors();
+  });
   window.copsFlowZoom = zoom;
   window.copsFlowFit = fit;
 })();

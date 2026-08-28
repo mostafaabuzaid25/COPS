@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 COPS_BMC_CREDS = os.environ.get("COPS_BMC_CREDS_FILE",
@@ -61,44 +62,24 @@ def get_profiles(creds_file, node):
     """Return list of {id, user, pass} using the same logic as the R profile reader."""
     if not os.path.exists(creds_file):
         return []
-    code = """
-import json, os, base64
-c=json.load(open(os.environ['COPS_BMC_CREDS']))
-p=c.get('profiles') or [{'id':'default','username':c.get('username','root'),'password':c.get('password','')}]
-want=(c.get('node_credentials') or {}).get(os.environ.get('COPS_NODE',''),'')
-out=[]
-for prof in p:
-    if want and prof.get('id')==want:
-        out.insert(0, prof)
-    else:
-        out.append(prof)
-for prof in out:
-    uid=prof.get('id','default')
-    u=prof.get('username','root')
-    pwd=prof.get('password','')
-    print('%s|%s|%s' % (uid, base64.b64encode(u.encode()).decode(), base64.b64encode(pwd.encode()).decode()))
-"""
-    e = os.environ.copy()
-    e["COPS_BMC_CREDS"] = creds_file
-    e["COPS_NODE"] = node
-    rc, out, err = run([sys.executable, "-c", code], env=e, timeout=10)
-    if rc != 0:
+    try:
+        with open(creds_file, "r", encoding="utf-8") as handle:
+            config = json.load(handle)
+    except (OSError, ValueError, TypeError):
         return []
-    profiles = []
-    for line in out.strip().split("\n"):
-        if not line:
-            continue
-        parts = line.split("|", 2)
-        if len(parts) != 3:
-            continue
-        uid, u_b64, p_b64 = parts
-        try:
-            user = base64.b64decode(u_b64).decode("utf-8")
-            pwd = base64.b64decode(p_b64).decode("utf-8")
-        except Exception:
-            continue
-        profiles.append({"id": uid, "user": user, "pass": pwd})
-    return profiles
+
+    configured = config.get("profiles") or [{
+        "id": "default",
+        "username": config.get("username", "root"),
+        "password": config.get("password", ""),
+    }]
+    preferred = (config.get("node_credentials") or {}).get(node, "")
+    ordered = sorted(configured, key=lambda profile: 0 if preferred and profile.get("id") == preferred else 1)
+    return [{
+        "id": str(profile.get("id", "default")),
+        "user": str(profile.get("username", "root")),
+        "pass": str(profile.get("password", "")),
+    } for profile in ordered]
 
 
 def ipmi_power_state(stdout, stderr, rc):
@@ -140,6 +121,7 @@ def run_ipmitool(bmc_ip, user, pwd, *args, **kwargs):
 
 
 def discover_power(bmc_ip, profiles):
+    rc, out, err = 255, "", "no BMC credential profiles"
     for prof in profiles:
         rc, out, err = run_ipmitool(bmc_ip, prof["user"], prof["pass"], "chassis", "power", "status")
         if rc == 0:
@@ -280,16 +262,32 @@ def main():
         rec["ipmi"]["credential_profile"] = prof["id"]
 
     power = rec["ipmi"]["power"]
-    if power in ("on", "off") and prof:
-        details = collect_ipmi_details(bmc_ip, prof)
+    details = None
+    ssh_result = None
+    # Once power discovery is complete, detailed BMC commands and the single
+    # OS telemetry session are independent. Run those two lanes together so a
+    # slow BMC does not hold SSH behind it; BMC concurrency per fleet worker is
+    # unchanged because collect_ipmi_details itself remains serial.
+    if power == "on" and prof:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            details_future = pool.submit(collect_ipmi_details, bmc_ip, prof)
+            ssh_future = pool.submit(run_ssh_probe, ssh_target, ssh_head if ssh_head else "", host)
+            details = details_future.result()
+            ssh_result = ssh_future.result()
+    else:
+        if power == "off" and prof:
+            details = collect_ipmi_details(bmc_ip, prof)
+        if power != "off":
+            ssh_result = run_ssh_probe(ssh_target, ssh_head if ssh_head else "", host)
+
+    if details is not None:
         for key, val in details.items():
             rec["ipmi"]["%s_status" % key] = val["status"]
             rec["ipmi"]["%s_stdout_b64" % key] = b64(val["stdout"])
             rec["ipmi"]["%s_stderr_b64" % key] = b64(val["stderr"])
 
-    if power != "off":
-        ssh_rc, ssh_out, ssh_err, fallback, used_target = run_ssh_probe(
-            ssh_target, ssh_head if ssh_head else "", host)
+    if ssh_result is not None:
+        ssh_rc, ssh_out, ssh_err, fallback, used_target = ssh_result
         rec["ssh"]["skipped"] = False
         rec["ssh"]["status"] = ssh_rc
         rec["ssh"]["target"] = used_target

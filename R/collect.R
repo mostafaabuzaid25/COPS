@@ -162,7 +162,8 @@ cops_source_needs_refresh <- function(source, max_age = COPS_MAX_AGE_SECONDS) {
 # Live fetch-progress tracking (one-button "FETCH DATA" UI)
 # ---------------------------------------------------------------------------
 
-COPS_FETCH_PROGRESS_MIN_INTERVAL <- 0.35
+COPS_FETCH_PROGRESS_MIN_INTERVAL <- 0.15
+COPS_FETCH_PROGRESS_EVENT_LIMIT <- 60L
 .cops_fetch_progress <- new.env(parent = emptyenv())
 
 cops_fetch_progress_path <- function(name) {
@@ -171,18 +172,43 @@ cops_fetch_progress_path <- function(name) {
   file.path(dir, "config", name)
 }
 
+cops_fetch_process_active <- function(lock_dir = "/run/cops-fetch-missing.lock") {
+  owner_file <- file.path(lock_dir, "pid")
+  if (!dir.exists(lock_dir) || !file.exists(owner_file)) return(FALSE)
+  owner <- suppressWarnings(as.integer(readLines(owner_file, n = 1, warn = FALSE)))
+  !is.na(owner) && file.exists(file.path("/proc", as.character(owner)))
+}
+
+cops_fetch_phase_key <- function(phase = "", source = "") {
+  phase <- tolower(cops_clean_scalar(phase))
+  source <- tolower(cops_clean_scalar(source))
+  if (grepl("complete|finished|done", phase)) return("complete")
+  if (grepl("merge|snapshot", phase)) return("merge")
+  if (source == "slurm" || grepl("slurm|scheduler", phase)) return("scheduler")
+  if (source %in% c("ipmi", "ssh", "nodes") || grepl("node|ipmi|ssh|bmc|oob", phase)) return("nodes")
+  "prepare"
+}
+
 cops_fetch_progress_init <- function(targets, dir = NULL, source = "all", phase = "pending") {
   if (is.null(targets) || length(targets) == 0) return(invisible(NULL))
+  targets <- unique(as.character(targets))
+  targets <- targets[nzchar(targets)]
+  if (length(targets) == 0) return(invisible(NULL))
+  now <- as.numeric(Sys.time())
   .cops_fetch_progress$enabled <- TRUE
-  .cops_fetch_progress$dir <- if (is.null(dir)) file.path(getwd(), "config") else dir
+  .cops_fetch_progress$dir <- if (is.null(dir)) getwd() else dir
+  .cops_fetch_progress$run_id <- paste0(format(Sys.time(), "%Y%m%dT%H%M%OS3"), "-", Sys.getpid())
   .cops_fetch_progress$source <- source
   .cops_fetch_progress$phase <- phase
+  .cops_fetch_progress$phase_key <- cops_fetch_phase_key(phase, source)
   .cops_fetch_progress$state <- "running"
   .cops_fetch_progress$total <- length(targets)
-  .cops_fetch_progress$targets <- as.character(targets)
+  .cops_fetch_progress$targets <- targets
   .cops_fetch_progress$nodes <- new.env(parent = emptyenv())
   .cops_fetch_progress$events <- list()
   .cops_fetch_progress$last_write <- NULL
+  .cops_fetch_progress$started_epoch <- now
+  .cops_fetch_progress$started_at <- cops_timestamp()
   .cops_fetch_progress$latest <- list(node = "", message = "")
   .cops_fetch_progress$message <- ""
   for (nm in .cops_fetch_progress$targets) {
@@ -194,35 +220,62 @@ cops_fetch_progress_init <- function(targets, dir = NULL, source = "all", phase 
   invisible(NULL)
 }
 
-cops_fetch_progress_set_phase <- function(phase, source = NULL) {
+cops_fetch_progress_set_phase <- function(phase, source = NULL, phase_key = NULL) {
   if (is.null(.cops_fetch_progress$enabled) || !.cops_fetch_progress$enabled) return(invisible(NULL))
   if (!is.null(source)) .cops_fetch_progress$source <- source
+  previous <- .cops_fetch_progress$phase
   .cops_fetch_progress$phase <- phase
+  .cops_fetch_progress$phase_key <- if (is.null(phase_key)) {
+    cops_fetch_phase_key(phase, .cops_fetch_progress$source)
+  } else phase_key
+  if (!identical(previous, phase)) {
+    .cops_fetch_progress$events[[length(.cops_fetch_progress$events) + 1L]] <- list(
+      ts = cops_timestamp(), node = "Pipeline", state = "phase", message = phase)
+  }
   cops_fetch_progress_write(force = TRUE)
   invisible(NULL)
 }
 
-cops_fetch_progress_update <- function(node = NULL, nodes = NULL, state, message = "", phase = NULL, force = FALSE) {
+cops_fetch_progress_set_state <- function(state = "running", message = "") {
+  if (is.null(.cops_fetch_progress$enabled) || !.cops_fetch_progress$enabled) return(invisible(NULL))
+  .cops_fetch_progress$state <- state
+  .cops_fetch_progress$message <- message
+  cops_fetch_progress_write(force = TRUE)
+  invisible(NULL)
+}
+
+cops_fetch_progress_update <- function(node = NULL, nodes = NULL, state, message = "",
+                                       phase = NULL, force = FALSE, record_events = TRUE) {
   if (is.null(.cops_fetch_progress$enabled) || !.cops_fetch_progress$enabled) return(invisible(NULL))
   if (!is.null(phase)) .cops_fetch_progress$phase <- phase
   now <- cops_timestamp()
   nms <- if (!is.null(nodes)) as.character(nodes) else if (!is.null(node) && nzchar(as.character(node))) as.character(node) else NULL
   if (is.null(nms) || length(nms) == 0) return(invisible(NULL))
+  changed <- character(0)
   for (nm in nms) {
     if (!nzchar(nm)) next
+    old <- .cops_fetch_progress$nodes[[nm]]
+    if (!is.null(old) && identical(old$state, state) && identical(old$message, message)) next
     .cops_fetch_progress$nodes[[nm]] <- list(state = state, message = message, ts = now)
-    .cops_fetch_progress$events[[length(.cops_fetch_progress$events) + 1]] <- list(
-      ts = now, node = nm, state = state, message = message)
+    changed <- c(changed, nm)
+    if (isTRUE(record_events)) {
+      .cops_fetch_progress$events[[length(.cops_fetch_progress$events) + 1L]] <- list(
+        ts = now, node = nm, state = state, message = message)
+    }
   }
-  .cops_fetch_progress$latest <- list(
-    node = nms[[length(nms)]],
-    state = state,
-    message = if (nzchar(message)) message else state
-  )
+  if (length(changed) > 0) {
+    .cops_fetch_progress$latest <- list(
+      node = changed[[length(changed)]],
+      state = state,
+      message = if (nzchar(message)) message else state
+    )
+  }
   ev <- .cops_fetch_progress$events
-  if (length(ev) > 200) ev <- ev[(length(ev) - 199):length(ev)]
+  if (length(ev) > COPS_FETCH_PROGRESS_EVENT_LIMIT) {
+    ev <- tail(ev, COPS_FETCH_PROGRESS_EVENT_LIMIT)
+  }
   .cops_fetch_progress$events <- ev
-  cops_fetch_progress_write(force = force)
+  if (length(changed) > 0 || isTRUE(force)) cops_fetch_progress_write(force = force)
   invisible(NULL)
 }
 
@@ -230,9 +283,67 @@ cops_fetch_progress_done <- function(state = "done", message = "") {
   if (is.null(.cops_fetch_progress$enabled) || !.cops_fetch_progress$enabled) return(invisible(NULL))
   .cops_fetch_progress$state <- state
   .cops_fetch_progress$message <- message
+  .cops_fetch_progress$phase <- if (identical(state, "done")) "Collection complete" else "Collection stopped"
+  .cops_fetch_progress$phase_key <- "complete"
   cops_fetch_progress_write(force = TRUE)
   .cops_fetch_progress$enabled <- FALSE
   invisible(NULL)
+}
+
+cops_fetch_progress_snapshot <- function(now = as.numeric(Sys.time())) {
+  if (is.null(.cops_fetch_progress$nodes)) return(NULL)
+
+  active <- character(0)
+  counts <- list(completed = 0L, failed = 0L, timeout = 0L, unreachable = 0L)
+  nms <- ls(.cops_fetch_progress$nodes)
+  for (nm in nms) {
+    rec <- .cops_fetch_progress$nodes[[nm]]
+    if (rec$state %in% c("collecting", "connecting", "queued")) {
+      active <- c(active, nm)
+    } else if (rec$state == "completed") {
+      counts$completed <- counts$completed + 1L
+    } else if (rec$state == "failed") {
+      counts$failed <- counts$failed + 1L
+    } else if (rec$state == "timeout") {
+      counts$timeout <- counts$timeout + 1L
+    } else if (rec$state == "unreachable") {
+      counts$unreachable <- counts$unreachable + 1L
+    }
+  }
+
+  finished <- sum(unlist(counts), na.rm = TRUE)
+  pending <- max(0L, .cops_fetch_progress$total - finished - length(active))
+  started <- if (is.null(.cops_fetch_progress$started_epoch)) now else .cops_fetch_progress$started_epoch
+  elapsed <- max(0, now - started)
+  rate <- if (finished > 0L && elapsed > 0) finished / elapsed else 0
+  eta <- if (rate > 0 && (pending + length(active)) > 0L) (pending + length(active)) / rate else NULL
+  phase_order <- c(prepare = 1L, nodes = 2L, scheduler = 3L, merge = 4L, complete = 5L)
+  phase_key <- cops_clean_scalar(.cops_fetch_progress$phase_key, "prepare")
+
+  list(
+    version = 2L,
+    run_id = cops_clean_scalar(.cops_fetch_progress$run_id),
+    state = if (is.null(.cops_fetch_progress$state)) "running" else .cops_fetch_progress$state,
+    source = .cops_fetch_progress$source,
+    phase = .cops_fetch_progress$phase,
+    phase_key = phase_key,
+    phase_index = if (phase_key %in% names(phase_order)) unname(phase_order[[phase_key]]) else 1L,
+    phase_total = length(phase_order),
+    total = .cops_fetch_progress$total,
+    finished = finished,
+    counts = c(counts, list(active = length(active), pending = pending)),
+    active = active,
+    pending = pending,
+    latest = .cops_fetch_progress$latest,
+    events = tail(.cops_fetch_progress$events, 30L),
+    message = .cops_fetch_progress$message,
+    started_at = .cops_fetch_progress$started_at,
+    elapsed_seconds = round(elapsed, 1),
+    rate_per_second = round(rate, 3),
+    eta_seconds = if (is.null(eta)) NULL else round(eta),
+    updated_at = cops_timestamp(),
+    updated_epoch = now
+  )
 }
 
 cops_fetch_progress_write <- function(force = FALSE) {
@@ -244,44 +355,9 @@ cops_fetch_progress_write <- function(force = FALSE) {
     }
   }
   .cops_fetch_progress$last_write <- now
-
-  node_states <- list()
-  active <- character(0)
-  counts <- list(completed = 0, failed = 0, timeout = 0, unreachable = 0)
-  nms <- ls(.cops_fetch_progress$nodes)
-  for (nm in nms) {
-    rec <- .cops_fetch_progress$nodes[[nm]]
-    node_states[[nm]] <- rec
-    if (rec$state %in% c("collecting", "connecting", "queued")) {
-      active <- c(active, nm)
-    } else if (rec$state == "completed") {
-      counts$completed <- counts$completed + 1
-    } else if (rec$state == "failed") {
-      counts$failed <- counts$failed + 1
-    } else if (rec$state == "timeout") {
-      counts$timeout <- counts$timeout + 1
-    } else if (rec$state == "unreachable") {
-      counts$unreachable <- counts$unreachable + 1
-    }
-  }
-  finished <- counts$completed + counts$failed + counts$timeout + counts$unreachable
-
-  summary <- list(
-    state = if (is.null(.cops_fetch_progress$state)) "running" else .cops_fetch_progress$state,
-    source = .cops_fetch_progress$source,
-    phase = .cops_fetch_progress$phase,
-    total = .cops_fetch_progress$total,
-    finished = finished,
-    counts = counts,
-    active = active,
-    pending = .cops_fetch_progress$total - finished,
-    latest = .cops_fetch_progress$latest,
-    events = tail(.cops_fetch_progress$events, 20),
-    active = active,
-    message = .cops_fetch_progress$message,
-    updated_at = now
-  )
-  cops_write_json_atomic(summary, cops_fetch_progress_path("fetch_progress_summary.json"))
+  summary <- cops_fetch_progress_snapshot(now)
+  json <- jsonlite::toJSON(summary, auto_unbox = TRUE, null = "null", na = "null")
+  cops_write_text_atomic(json, cops_fetch_progress_path("fetch_progress_summary.json"))
   invisible(TRUE)
 }
 
@@ -543,14 +619,9 @@ cops_collect_nodes <- function(racks = NULL) {
   }
   close(con)
 
-  cops_fetch_progress_set_phase("Node collection (IPMI + SSH)", source = "all")
-  cops_fetch_progress_update(nodes = targets, state = "pending",
-                            message = "Waiting for collector", force = TRUE)
-
-  # Make live progress updates more responsive during the fan-out.
-  old_fetch_interval <- COPS_FETCH_PROGRESS_MIN_INTERVAL
-  COPS_FETCH_PROGRESS_MIN_INTERVAL <<- 0.05
-  on.exit({ COPS_FETCH_PROGRESS_MIN_INTERVAL <<- old_fetch_interval }, add = TRUE)
+  cops_fetch_progress_set_phase(
+    sprintf("Collecting BMC and operating-system data (%d workers)", workers),
+    source = "nodes", phase_key = "nodes")
 
   probe_b64 <- gsub("\n", "", jsonlite::base64_enc(charToRaw(COPS_SSH_PROBE)), fixed = TRUE)
   joblog <- tempfile("cops-parallel-joblog-")
@@ -600,13 +671,19 @@ cops_collect_nodes <- function(racks = NULL) {
       for (f in json_new) {
         res <- cops_process_raw_node_file(f, profile_users)
         cops_fetch_progress_update(node = res$host, state = res$state,
-                                  message = res$message, force = TRUE)
+                                  message = res$message)
         file.remove(f)
         json_known <- c(json_known, f)
       }
     }
 
-    Sys.sleep(0.05)
+    if (length(started_new) > 0 || length(json_new) > 0) {
+      # One atomic summary write per observed batch keeps the UI fluid without
+      # doing hundreds of forced JSON replacements during a fast fan-out.
+      cops_fetch_progress_write(force = TRUE)
+    }
+
+    Sys.sleep(0.1)
   }
 
   started_files <- list.files(raw_dir, pattern = "\\.started$", full.names = TRUE)
@@ -627,10 +704,11 @@ cops_collect_nodes <- function(racks = NULL) {
   for (f in json_new) {
     res <- cops_process_raw_node_file(f, profile_users)
     cops_fetch_progress_update(node = res$host, state = res$state,
-                              message = res$message, force = TRUE)
+                              message = res$message)
     file.remove(f)
     json_known <- c(json_known, f)
   }
+  if (length(started_new) > 0 || length(json_new) > 0) cops_fetch_progress_write(force = TRUE)
 
   result <- suppressWarnings(parallel::mccollect(job, wait = TRUE, timeout = 30))
   if (!is.null(result) && is.list(result) && length(result) > 0 &&
@@ -643,9 +721,10 @@ cops_collect_nodes <- function(racks = NULL) {
     rec <- .cops_fetch_progress$nodes[[h]]
     if (is.null(rec) || !(rec$state %in% terminal)) {
       cops_fetch_progress_update(node = h, state = "failed",
-                                message = "Worker did not complete", force = TRUE)
+                                message = "Worker did not complete")
     }
   }
+  cops_fetch_progress_write(force = TRUE)
 
   cops_write_source_state("ipmi", "done", current = total, total = total, nodes = total,
                          message = "single-node collection complete")
@@ -989,9 +1068,10 @@ cops_collect_ipmi <- function(racks = NULL) {
 
   all_hosts <- vapply(seq_len(total), function(i) cops_clean_scalar(servers$hostname[i]), "")
   all_hosts <- all_hosts[nzchar(all_hosts)]
-  cops_fetch_progress_set_phase("IPMI power discovery", source = "ipmi")
+  cops_fetch_progress_set_phase("Discovering BMC power state", source = "ipmi", phase_key = "nodes")
   cops_fetch_progress_update(nodes = all_hosts, state = "collecting",
-                            message = "Discovering BMC power", force = TRUE)
+                            message = "Discovering BMC power", force = TRUE,
+                            record_events = FALSE)
 
   on_count <- 0
   off_count <- 0
@@ -1569,7 +1649,7 @@ cops_collect_ssh <- function(racks = NULL) {
     return(invisible(NULL))
   }
 
-  cops_fetch_progress_set_phase("SSH node validation", source = "ssh")
+  cops_fetch_progress_set_phase("Collecting operating-system telemetry", source = "ssh", phase_key = "nodes")
 
   reachable_count <- 0
   skipped_count <- 0
@@ -3401,8 +3481,9 @@ cops_update_inventory_facts <- function(racks, nodes, path = COPS_RACKS_PATH) {
 
 #' Dispatch the three independent collectors and then merge.
 #'
-#' Always runs in the required order: IPMI first, SSH for powered-on nodes,
-#' Slurm independently.
+#' IPMI remains authoritative before per-node SSH. Slurm is independent and is
+#' launched concurrently with node collection when both are due, then all
+#' sources are joined before the single merged snapshot is published.
 #'
 #' @param sources  character vector with any of c("ipmi", "ssh", "slurm");
 #'                 if NULL, all three are attempted.
@@ -3434,37 +3515,63 @@ cops_collect_all <- function(sources = NULL, force = FALSE) {
     clusters <- cops_slurm_clusters_from_cache()
   }
 
+  ipmi_requested <- "ipmi" %in% sources || "ssh" %in% sources
+  ssh_requested <- "ssh" %in% sources
+  slurm_requested <- "slurm" %in% sources
+  ipmi_needed <- ipmi_requested &&
+    (force || cops_source_needs_refresh("ipmi", cops_source_max_age("ipmi")))
+  ssh_needed <- ssh_requested &&
+    (force || cops_source_needs_refresh("ssh", cops_source_max_age("ssh")))
+  slurm_needed <- slurm_requested &&
+    (force || cops_source_needs_refresh("slurm", cops_source_max_age("slurm")))
+
   # IPMI is the authority for power state; requesting SSH implicitly requires
   # a fresh IPMI discovery pass even when the caller says "ssh-only".
   use_node_collector <- identical(Sys.getenv("COPS_NODE_COLLECTOR", "1"), "1")
-  if (use_node_collector && "ipmi" %in% sources && "ssh" %in% sources) {
-    if (force || cops_source_needs_refresh("ipmi", cops_source_max_age("ipmi")) ||
-        cops_source_needs_refresh("ssh", cops_source_max_age("ssh"))) {
-      cops_collect_nodes(racks)
-    }
-  } else {
-    need_ipmi <- "ipmi" %in% sources || "ssh" %in% sources
-    if (need_ipmi) {
-      if (force || cops_source_needs_refresh("ipmi", cops_source_max_age("ipmi"))) {
-        cops_collect_ipmi(racks)
+  combined_nodes <- use_node_collector && "ipmi" %in% sources && "ssh" %in% sources &&
+    (ipmi_needed || ssh_needed)
+  node_work_needed <- combined_nodes || ipmi_needed || ssh_needed
+
+  # Scheduler queries use different hosts and files from node telemetry. Run
+  # them alongside the long BMC/SSH fan-out and reap them before merge. This
+  # removes the scheduler tail (about 20-30 seconds on the live deployment)
+  # without allowing concurrent writers to the merged snapshot.
+  slurm_job <- NULL
+  slurm_reaped <- FALSE
+  if (slurm_needed && node_work_needed) {
+    cops_fetch_progress_set_phase("Starting node and scheduler collectors", source = "all", phase_key = "nodes")
+    slurm_job <- parallel::mcparallel(cops_collect_slurm(clusters), silent = TRUE)
+    on.exit({
+      if (!slurm_reaped && !is.null(slurm_job)) {
+        suppressWarnings(parallel::mccollect(slurm_job, wait = TRUE))
       }
-    }
+    }, add = TRUE)
+  }
+
+  if (combined_nodes) {
+    cops_collect_nodes(racks)
+  } else {
+    if (ipmi_needed) cops_collect_ipmi(racks)
 
     # SSH only for powered-on nodes.
-    if ("ssh" %in% sources) {
-      if (force || cops_source_needs_refresh("ssh", cops_source_max_age("ssh"))) {
-        cops_collect_ssh(racks)
-      }
-    }
+    if (ssh_needed) cops_collect_ssh(racks)
   }
 
-  # Slurm, independent.
-  if ("slurm" %in% sources) {
-    if (force || cops_source_needs_refresh("slurm", cops_source_max_age("slurm"))) {
-      cops_collect_slurm(clusters)
+  if (!is.null(slurm_job)) {
+    cops_fetch_progress_set_phase("Finalizing scheduler data", source = "slurm", phase_key = "scheduler")
+    slurm_result <- suppressWarnings(parallel::mccollect(slurm_job, wait = TRUE))
+    slurm_reaped <- TRUE
+    child <- if (is.list(slurm_result) && length(slurm_result) > 0L) slurm_result[[1L]] else NULL
+    if (inherits(child, "try-error")) {
+      warning("Slurm collection process failed: ", as.character(child))
+      cops_write_source_state("slurm", "failed", message = as.character(child))
     }
+  } else if (slurm_needed) {
+    cops_fetch_progress_set_phase("Collecting scheduler data", source = "slurm", phase_key = "scheduler")
+    cops_collect_slurm(clusters)
   }
 
+  cops_fetch_progress_set_phase("Building merged data-center snapshot", source = "merge", phase_key = "merge")
   cops_merge_collection()
 }
 

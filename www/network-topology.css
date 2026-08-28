@@ -251,8 +251,8 @@
   position: relative;
   width: 100%;
   max-width: 100%;
-  height: max(540px, calc(100vh - 270px));
-  height: max(540px, calc(100dvh - 270px));
+  height: var(--cops-net-flow-height, max(540px, calc(100vh - 270px)));
+  height: var(--cops-net-flow-height, max(540px, calc(100dvh - 270px)));
   margin-top: 12px;
   overflow: hidden;
   background: var(--cops-net-bg);
@@ -639,8 +639,7 @@
 
 @media (max-width: 700px) {
   .cops-net-flow-frame {
-    height: max(500px, calc(100vh - 320px));
-    height: max(500px, calc(100dvh - 320px));
+    min-height: 500px;
   }
 
   .cops-net-flow-stage {
