@@ -172,7 +172,9 @@ ui <- fluidPage(
     class = "cops-initial-splash",
     role = "status",
     `aria-label` = "Opening COPS",
-    div(class = "cops-brand-splash cops-brand-splash-active",
+    # Inline opacity ensures the brand is visible even if styles.css fails to
+    # load or the browser has a stale cached version without the active class.
+    div(class = "cops-brand-splash cops-brand-splash-active", style = "opacity:1",
       tags$img(src = paste0("brand/logos/svg/cops-mark-animated.svg?v=",
                              as.integer(file.info("www/brand/logos/svg/cops-mark-animated.svg")$mtime)),
                class = "cops-brand-splash-mark", alt = ""),
@@ -215,7 +217,8 @@ ui <- fluidPage(
           }
         });
       }
-      window.setTimeout(reveal, 15000);
+      // Hard cap: if the server never sends cops:ui-ready, never trap the user.
+      window.setTimeout(reveal, 5000);
     })();
   )---")),
 
