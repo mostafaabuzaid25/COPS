@@ -19,6 +19,28 @@ expect_equal <- function(actual, expected, message) {
                                          ", expected ", deparse(expected), call. = FALSE)
 }
 
+# Progress snapshots are compact, deduplicated, and include the timing fields
+# consumed by the in-place browser renderer.
+progress_root <- file.path(tmp, "fetch-progress")
+dir.create(progress_root, recursive = TRUE)
+cops_fetch_progress_init(c("node1", "node2", "node3"), dir = progress_root,
+                         source = "all", phase = "Preparing nodes")
+cops_fetch_progress_update("node1", state = "connecting", message = "Collector started", force = TRUE)
+cops_fetch_progress_update("node1", state = "connecting", message = "Collector started", force = TRUE)
+cops_fetch_progress_update("node1", state = "completed", message = "BMC + SSH complete", force = TRUE)
+cops_fetch_progress_update("node2", state = "timeout", message = "SSH timeout", force = TRUE)
+cops_fetch_progress_set_phase("Collecting scheduler data", source = "slurm", phase_key = "scheduler")
+progress <- cops_fetch_progress_snapshot(.cops_fetch_progress$started_epoch + 10)
+expect_equal(progress$version, 2L, "stream progress schema version")
+expect_equal(progress$finished, 2L, "terminal node count")
+expect_equal(progress$pending, 1L, "remaining node count excludes terminal and active nodes")
+expect_equal(progress$phase_index, 3L, "scheduler phase index")
+expect_equal(length(progress$events), 4L, "duplicate worker events are suppressed")
+expect(progress$rate_per_second > 0, "progress snapshot exposes throughput")
+expect(!is.null(progress$eta_seconds), "progress snapshot exposes ETA after completions")
+expect(file.exists(file.path(progress_root, "config", "fetch_progress_summary.json")),
+       "progress summary uses the configured application root")
+
 expect_equal(cops_ipmi_power_state("Chassis Power is on", ""), "on", "IPMI on parser")
 expect_equal(cops_ipmi_power_state("Chassis Power is off", ""), "off", "IPMI off parser")
 expect_equal(cops_ipmi_power_state("", "Unable to establish IPMI v2 / RMCP+ session"),

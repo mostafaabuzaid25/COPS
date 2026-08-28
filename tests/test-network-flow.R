@@ -142,6 +142,8 @@ expect(grepl("scale: 1,", flow_js, fixed = TRUE),
        "responsive topology must start at page-fitting scale")
 expect(grepl("cops-net-root-identity", flow_js, fixed = TRUE),
        "network discovery title and counters must be organized separately")
+expect(grepl("window.innerHeight - top - 12", flow_js, fixed = TRUE),
+       "flow panel must size itself to the remaining browser viewport")
 
 cat(sprintf("network flow tests: OK (model %.3fs, flow median %.3fs, shell %.3fs, payload %d bytes)\n",
             model_time, stats::median(warm_times), shell_time,

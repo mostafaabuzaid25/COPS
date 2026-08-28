@@ -59,6 +59,7 @@ source("R/topology.R")
 source("R/topology_detail.R")
 source("R/ssh.R")
 source("R/collect.R")
+source("R/fetch_progress_ui.R")
 source("R/zz_console.R")
 source("R/telemetry.R")
 source("R/network.R")
@@ -134,6 +135,7 @@ ui <- fluidPage(
     tags$link(rel = "apple-touch-icon", href = "brand/favicon/apple-touch-icon.png"),
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("design-system.css?v=", format(Sys.time(), "%s"))),
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("styles.css?v=", format(Sys.time(), "%s"))),
+    tags$link(rel = "stylesheet", type = "text/css", href = paste0("fetch-progress.css?v=", as.integer(file.info("www/fetch-progress.css")$mtime))),
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("topology.css?v=", as.integer(file.info("www/topology.css")$mtime))),
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("network-topology.css?v=", as.integer(file.info("www/network-topology.css")$mtime))),
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("brand/cops-brand.css?v=", as.integer(file.info("www/brand/cops-brand.css")$mtime))),
@@ -158,7 +160,8 @@ ui <- fluidPage(
       Shiny.inputBindings.register(copsColorInputBinding, 'cops.color');
     ")),
     tags$script(src = paste0("sol_terminal.js?v=", as.integer(file.info("www/sol_terminal.js")$mtime))),
-    tags$script(src = paste0("network-topology.js?v=", as.integer(file.info("www/network-topology.js")$mtime)))
+    tags$script(src = paste0("network-topology.js?v=", as.integer(file.info("www/network-topology.js")$mtime))),
+    tags$script(src = paste0("fetch-progress.js?v=", as.integer(file.info("www/fetch-progress.js")$mtime)))
   ),
 
   # First-paint splash: covers the browser while Shiny establishes its initial
@@ -4726,8 +4729,8 @@ server <- function(input, output, session) {
 
   observeEvent(input$cfg_initiate, {
     if (!cops_guard(authenticated, session_role, "operator", session)) return()
-    if (initiate_running()) {
-      showNotification("Initiation already in progress", type = "warning")
+    if (initiate_running() || cops_fetch_process_active()) {
+      showNotification("FETCH DATA is already running", type = "warning")
       return()
     }
     if (FALSE) {
@@ -4932,14 +4935,16 @@ server <- function(input, output, session) {
       }
       stamp <- format(Sys.time(), "%Y%m%d_%H%M%OS3")
       base <- file.path(tempdir(), paste0("cops-fetch-", stamp))
+      initiate_running(TRUE)
       started <- cops_start_background(sprintf("Rscript %s --all -vv", shQuote(script)),
                                       paste0(base, ".out"), paste0(base, ".err"),
                                       paste0(base, ".pid"))
       if (!started) {
+        initiate_running(FALSE)
         showNotification("FETCH DATA could not start", type = "error", duration = 5)
         return()
       }
-      showNotification("FETCH DATA started — OOB IPMI test + collection + Slurm refresh running.",
+      showNotification("FETCH DATA started — BMC, operating-system, and scheduler collection is streaming below.",
                        type = "message", duration = 5)
     }
   }, ignoreInit = TRUE)
@@ -5319,6 +5324,10 @@ server <- function(input, output, session) {
 
   observeEvent(input$cfg_inv_fetch, {
     if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    if (initiate_running() || cops_fetch_process_active()) {
+      showNotification("FETCH DATA is already running", type = "warning")
+      return()
+    }
     script <- file.path(getwd(), "bin", "cops-fetch-missing")
     if (!file.exists(script)) {
       showNotification("Fetch script not found", type = "error", duration = 5)
@@ -5326,10 +5335,12 @@ server <- function(input, output, session) {
     }
     stamp <- format(Sys.time(), "%Y%m%d_%H%M%OS3")
     base <- file.path(tempdir(), paste0("cops-fetch-", stamp))
+    initiate_running(TRUE)
     started <- cops_start_background(sprintf("Rscript %s", shQuote(script)),
                                     paste0(base, ".out"), paste0(base, ".err"),
                                     paste0(base, ".pid"))
     if (!started) {
+      initiate_running(FALSE)
       showNotification("Fetch Missing Data could not start", type = "error", duration = 5)
       return()
     }
@@ -5338,10 +5349,12 @@ server <- function(input, output, session) {
   })
 
   # Poll per-node fetch progress summary
-  fetch_progress <- reactivePoll(300, session,
+  fetch_progress <- reactivePoll(180, session,
     checkFunc = function() {
       path <- file.path(getwd(), "config", "fetch_progress_summary.json")
-      if (file.exists(path)) as.integer(file.info(path)$mtime) else 0
+      if (!file.exists(path)) return("missing")
+      info <- file.info(path)
+      paste(format(info$mtime, "%Y%m%d%H%M%OS6"), info$size, sep = ":")
     },
     valueFunc = function() {
       path <- file.path(getwd(), "config", "fetch_progress_summary.json")
@@ -5464,7 +5477,15 @@ server <- function(input, output, session) {
   }
 
   output$cfg_fetch_progress <- renderUI({
-    cops_fetch_progress_ui(fetch_progress())
+    cops_fetch_progress_shell_ui()
+  })
+
+  observe({
+    fp <- fetch_progress()
+    if (is.null(fp)) return()
+    session$sendCustomMessage("cops:fetch-progress", fp)
+    state <- cops_clean_scalar(fp$state)
+    if (state %in% c("done", "failed")) initiate_running(FALSE)
   })
 
   # Page size selector
