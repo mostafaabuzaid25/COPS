@@ -6699,7 +6699,8 @@ server <- function(input, output, session) {
     filename = function() sprintf("cops-data-center-report-%s.html", format(Sys.time(), "%Y%m%d_%H%M%S")),
     content = function(file) {
       cops_report_download(view_data(), file, COPS_VERSION)
-    }
+    },
+    contentType = "text/html"
   )
 
 }

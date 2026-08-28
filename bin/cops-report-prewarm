@@ -1,0 +1,36 @@
+#!/bin/bash
+# cops-report-prewarm — atomically refresh the browser-ready data-center report.
+# Runs at low priority outside the ordered collection path so report rendering
+# never extends a collection cycle or blocks an interactive Shiny download.
+
+set -uo pipefail
+
+BASE="${COPS_APP_DIR:-/opt/COPS}"
+LOCK_FILE="${COPS_REPORT_PREWARM_LOCK:-/run/cops-report-prewarm.lock}"
+
+exec 9>"$LOCK_FILE"
+if ! flock -n 9; then
+  echo "$(date -Iseconds) [cops-report-prewarm] skipped: another render is active"
+  exit 0
+fi
+
+cd "$BASE" || exit 1
+exec nice -n 10 Rscript --vanilla - "$BASE" <<'RSCRIPT'
+args <- commandArgs(trailingOnly = TRUE)
+app_dir <- normalizePath(args[[1L]], mustWork = TRUE)
+setwd(app_dir)
+suppressPackageStartupMessages(library(shiny))
+for (source_file in sort(list.files("R", pattern = "[.]R$", full.names = TRUE))) source(source_file)
+
+snapshot <- cops_cache_read()
+if (is.null(snapshot) || is.null(snapshot$nodes) || !length(snapshot$nodes)) {
+  stop("No merged snapshot is available for report pre-rendering")
+}
+version <- trimws(readLines("VERSION", n = 1L, warn = FALSE))
+started <- Sys.time()
+published <- cops_report_publish_latest(snapshot, version)
+elapsed <- as.numeric(difftime(Sys.time(), started, units = "secs"))
+cat(sprintf("%s [cops-report-prewarm] published %s in %.1fs (%d bytes)\n",
+            format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"), published, elapsed,
+            file.info(published)$size))
+RSCRIPT
