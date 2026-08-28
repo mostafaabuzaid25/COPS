@@ -6672,7 +6672,7 @@ server <- function(input, output, session) {
   output$network_download_report <- downloadHandler(
     filename = function() sprintf("cops-network-report-%s.html", format(Sys.time(), "%Y%m%d_%H%M%S")),
     content = function(file) {
-      cops_network_report_render(network_model(), file, COPS_VERSION)
+      cops_network_report_download(network_model(), file, COPS_VERSION)
     },
     contentType = "text/html"
   )
