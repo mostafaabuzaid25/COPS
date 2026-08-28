@@ -637,11 +637,11 @@ cops_collect_nodes <- function(racks = NULL) {
 
   t0 <- Sys.time()
   timeout_secs <- max(600L, total * 60L)
-  env <- c("COPS_BMC_CREDS" = COPS_BMC_CREDS,
-           "COPS_COLLECTION_DIR" = COPS_COLLECTION_DIR,
-           "COPS_SSH_PROBE_B64" = probe_b64)
-
-  job <- parallel::mcparallel(exec_local_bash(script, env = env))
+  # The command already exports its worker environment using shell-quoted
+  # assignments.  Passing a named vector through system2(env=) drops the
+  # variable names and makes bash try to execute the first value as a command,
+  # causing every GNU Parallel job to disappear without a raw result.
+  job <- parallel::mcparallel(exec_local_bash(script))
 
   json_known <- character(0)
   started_known <- character(0)
@@ -2843,13 +2843,25 @@ cops_split_delimited_output <- function(text) {
   pieces
 }
 
+cops_slurm_collection_groups <- function(clusters) {
+  groups <- if (is.null(clusters$clusters)) list() else clusters$clusters
+  Filter(function(cluster) {
+    kind <- tolower(cops_clean_scalar(cluster$kind, "slurm"))
+    login <- cops_clean_scalar(
+      if (!is.null(cluster$login_node)) cluster$login_node else cluster$head_node)
+    !kind %in% c("none", "bare_metal", "bare metal", "baremetal") && nzchar(login)
+  }, groups)
+}
+
 cops_collect_slurm <- function(clusters = NULL, keyfile = NULL) {
   cops_ensure_collection_dirs()
   t0 <- Sys.time()
 
   if (is.null(clusters)) clusters <- cops_load_clusters()
-  if (is.null(clusters$clusters) || length(clusters$clusters) == 0) {
-    cops_write_source_state("slurm", "not_configured", message = "no clusters configured")
+  clusters$clusters <- cops_slurm_collection_groups(clusters)
+  if (length(clusters$clusters) == 0) {
+    cops_write_source_state("slurm", "not_configured",
+                           message = "no scheduler-backed groups configured")
     return(invisible(NULL))
   }
 
