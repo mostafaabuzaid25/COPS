@@ -28,13 +28,12 @@ cops_auth_token_ui <- function() {
           setToken('');
         });
         (function() {
-          var t = localStorage.getItem('cops_session_token');
-          if (t) {
-            if (typeof Shiny !== 'undefined') {
-              $(document).one('shiny:sessioninitialized', function() { setToken(t); });
-            } else {
-              setToken(t);
-            }
+          var t = '';
+          try { t = localStorage.getItem('cops_session_token') || ''; } catch (e) {}
+          if (typeof Shiny !== 'undefined') {
+            $(document).one('shiny:sessioninitialized', function() { setToken(t); });
+          } else {
+            setToken(t);
           }
         })();
       })();
@@ -60,7 +59,7 @@ cops_login_ui <- function() {
         actionLink("cops_enroll_start", "Request access"),
         br(),
         actionLink("cops_reset_start", "Lost authenticator? Reset")
-      ),
+      )
     )
   )
 }
