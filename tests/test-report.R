@@ -9,6 +9,8 @@ source("R/report_data.R")
 source("R/report_metrics.R")
 source("R/report_plots.R")
 source("R/report_tables.R")
+source("R/report_render.R")
+source("R/report.R")
 
 assert <- function(value, message) if (!isTRUE(value)) stop(message, call. = FALSE)
 
@@ -101,5 +103,18 @@ for (heading in c("# Technical summary", "# Fleet architecture and scope",
 }
 assert(grepl("not predicted failure probability", rmd, fixed = TRUE), "predictive limitation is missing")
 assert(grepl("90 days", rmd, fixed = TRUE), "retirement validation horizon is missing")
+
+cache_file <- tempfile(fileext = ".html")
+download_file <- tempfile(fileext = ".html")
+on.exit(unlink(c(cache_file, download_file), force = TRUE), add = TRUE)
+writeLines(c("<!DOCTYPE html>", "<html><body>", paste(rep("cached-report", 120), collapse = " "),
+             "</body></html>"), cache_file)
+assert(cops_report_html_valid(cache_file), "valid cached HTML was rejected")
+cops_report_download(snapshot, download_file, version = "test", cache_file = cache_file)
+assert(identical(unname(tools::md5sum(cache_file)), unname(tools::md5sum(download_file))),
+       "download handler did not copy the finished cached report")
+
+app <- paste(readLines("app.R", warn = FALSE), collapse = "\n")
+assert(grepl('contentType = "text/html"', app, fixed = TRUE), "report download MIME type is missing")
 
 cat("data center report tests: OK\n")

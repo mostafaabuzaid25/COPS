@@ -19,10 +19,20 @@ if [ -f "$CYCLE_MIN_FILE" ]; then
 fi
 LOCK_FILE="${COPS_REFRESH_LOCK:-/run/cops-hpc-ops-refresh.lock}"
 INTERACTIVE_REQUEST="${COPS_INTERACTIVE_REQUEST:-/run/cops-hpc-ops-interactive-request}"
+REPORT_PREWARM_LOG="${COPS_REPORT_PREWARM_LOG:-/var/log/cops-hpc-ops/report-prewarm.log}"
 
 if ! [[ "$INTERVAL" =~ ^[0-9]+$ ]] || [ "$INTERVAL" -lt 5 ]; then
   INTERVAL=60
 fi
+
+start_report_prewarm() {
+  if [ ! -x "$BASE/bin/cops-report-prewarm" ]; then
+    echo "$(date -Iseconds) [cops-refresh] report pre-render unavailable" >&2
+    return 0
+  fi
+  "$BASE/bin/cops-report-prewarm" >>"$REPORT_PREWARM_LOG" 2>&1 &
+  echo "$(date -Iseconds) [cops-refresh] report pre-render started in background"
+}
 
 LAST_FULL=$(date +%s)
 
@@ -75,6 +85,7 @@ run_fast_cycle() {
       LAST_FULL=$now
       echo "$(date -Iseconds) [cops-refresh] full cycle complete"
       "$BASE/bin/cops-notify" process || true
+      start_report_prewarm
     fi
   fi
 }

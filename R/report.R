@@ -17,6 +17,14 @@ if (!exists("cops_report_render", mode = "function")) {
 # File writers
 # -----------------------------------------------------------------------------
 
-cops_report_download <- function(data, file, version = "1.0.0") {
-  cops_report_render(data, file, version)
+cops_report_download <- function(data, file, version = "1.0.0", cache_file = NULL) {
+  if (is.null(cache_file)) cache_file <- cops_report_latest_path()
+  if (!cops_report_html_valid(cache_file)) {
+    cache_file <- cops_report_publish_latest(data, version, cache_file)
+  }
+  copied <- file.copy(cache_file, file, overwrite = TRUE, copy.mode = TRUE)
+  if (!isTRUE(copied) || !cops_report_html_valid(file)) {
+    stop("The cached data center report could not be copied to the download")
+  }
+  invisible(file)
 }

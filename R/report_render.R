@@ -62,3 +62,48 @@ cops_report_render <- function(data, output_file = NULL, version = "1.0.0") {
   Sys.chmod(output_file, "0644")
   invisible(output_file)
 }
+
+# The browser-facing download must not hold a Shiny HTTP request open while the
+# complete R Markdown document is knitted. A current report is published to a
+# stable cache path after full collection; the download handler only copies the
+# already-complete file. Publishing through a sibling staging file keeps readers
+# from ever seeing a partially rendered document.
+cops_report_latest_path <- function() {
+  reports_dir <- if (exists("cops_site", mode = "function")) cops_site()$reports_dir else ""
+  if (is.null(reports_dir) || !length(reports_dir) || !nzchar(reports_dir)) {
+    reports_dir <- Sys.getenv("COPS_REPORTS_DIR", "/var/cache/cops-hpc-ops/reports")
+  }
+  if (!dir.exists(reports_dir)) dir.create(reports_dir, recursive = TRUE, mode = "0700")
+  file.path(reports_dir, "COPS_Data_Center_Report_Latest.html")
+}
+
+cops_report_html_valid <- function(path, min_bytes = 1024L) {
+  if (is.null(path) || !length(path) || !file.exists(path)) return(FALSE)
+  size <- suppressWarnings(file.info(path)$size[1L])
+  if (!is.finite(size) || size < min_bytes) return(FALSE)
+  prefix <- tryCatch(paste(readLines(path, n = 12L, warn = FALSE), collapse = "\n"),
+                     error = function(error) "")
+  grepl("<!DOCTYPE html|<html", prefix, ignore.case = TRUE)
+}
+
+cops_report_publish_latest <- function(data, version = "1.0.0", latest_file = NULL) {
+  if (is.null(latest_file)) latest_file <- cops_report_latest_path()
+  latest_file <- normalizePath(latest_file, mustWork = FALSE)
+  output_dir <- dirname(latest_file)
+  if (!dir.exists(output_dir)) dir.create(output_dir, recursive = TRUE, mode = "0700")
+  staging <- tempfile("cops-datacenter-latest-", tmpdir = output_dir, fileext = ".html")
+  on.exit(if (file.exists(staging)) unlink(staging, force = TRUE), add = TRUE)
+  rendered <- cops_report_render(data, staging, version)
+  if (is.null(rendered) || !cops_report_html_valid(staging)) {
+    stop("Data center report pre-render did not produce a complete HTML document")
+  }
+  published <- file.rename(staging, latest_file)
+  if (!isTRUE(published)) {
+    published <- file.copy(staging, latest_file, overwrite = TRUE, copy.mode = TRUE)
+  }
+  if (!isTRUE(published) || !cops_report_html_valid(latest_file)) {
+    stop("Could not publish the latest data center report")
+  }
+  Sys.chmod(latest_file, "0644")
+  invisible(latest_file)
+}
