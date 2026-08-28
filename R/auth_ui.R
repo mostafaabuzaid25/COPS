@@ -30,10 +30,10 @@ cops_auth_token_ui <- function() {
         (function() {
           var t = localStorage.getItem('cops_session_token');
           if (t) {
-            if (typeof Shiny !== 'undefined' && Shiny.setInputValue) {
-              setToken(t);
-            } else {
+            if (typeof Shiny !== 'undefined') {
               $(document).one('shiny:sessioninitialized', function() { setToken(t); });
+            } else {
+              setToken(t);
             }
           }
         })();
