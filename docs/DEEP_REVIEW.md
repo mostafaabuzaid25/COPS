@@ -41,6 +41,7 @@
 | Recommended fix | Call `ipmitool` directly with `system2()` and a prepared env var `IPMI_PASSWORD`; resolve BMC IP in R and pass it as an argv element. |
 | Regression risk | Medium; requires careful IPMI testing. |
 | Required tests | Power actions for on/off/stat/reset on test node. |
+| Status | Fixed in `R/api_client.R`: `cops_ipmi_power()` now resolves the canonical snapshot key, looks up the BMC IP with `cops_resolve_bmc_ip()`, and reuses the collector's `cops_ipmi_cmd()` helper. No temporary bash script is written and the node name is never interpolated into shell code. |
 
 ### P0-003: `cops_ipmi_power()` runs `python3 -c` shell code that parses credentials
 
@@ -58,6 +59,7 @@
 | Recommended fix | Reuse `cops_bmc_profile_reader()` and a dedicated helper that exports `IPMI_PASSWORD` from base64 without passing it through R. |
 | Regression risk | Medium. |
 | Required tests | Power action with multi-profile credential file. |
+| Status | Fixed in `R/api_client.R`: same refactor as P0-002; credentials are resolved by the collector's shell-side `cops_bmc_profile_reader()` and `IPMI_PASSWORD` is exported in the shell without passing through an R string or temporary file. |
 
 ---
 
@@ -126,6 +128,7 @@
 | Recommended fix | Use `filelock` package or atomic `file.rename()` to a temp file. |
 | Regression risk | Medium. |
 | Required tests | Concurrent console start/stop. |
+| Status | Fixed in `R/zz_console.R`: added a re-entrant directory lock (`cops_console_token_lock()`) around all console token file read/modify/append operations in `cops_console_start()` and the cleanup/stop helpers. |
 
 ### P1-005: `cops_console_start_ssh()` uses `cops_slurm_name()` for host
 
@@ -142,6 +145,7 @@
 | Recommended fix | Resolve from `cops_cache_read()` and use `high_bw` or legacy hostname. |
 | Regression risk | Low. |
 | Required tests | Open SSH console for `cpu-node-02`, `aiscii04`, `gput033`. |
+| Status | Fixed in `R/zz_console.R`: `cops_console_start_ssh()` now resolves the node via `cops_resolve_node()` and uses `data$nodes[[key]]$high_bw` (falling back to the key itself) instead of `cops_slurm_name()`. |
 
 ---
 

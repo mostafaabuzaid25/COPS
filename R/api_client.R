@@ -637,24 +637,26 @@ cops_ipmi_power <- function(node, cmd) {
   if (is.null(node)) return(list(ok = FALSE, output = "Invalid node name"))
   if (!cmd %in% names(COPS_POWER_COMMANDS)) return(list(ok = FALSE, output = "Invalid power command"))
 
-  # Confirm the node is known before running any command
+  # Resolve the canonical snapshot key and confirm the node is known before
+  # running any command.  Slurm and legacy name forms are both accepted.
   data <- cops_cache_read()
-  if (is.null(data) || is.null(data$nodes) || is.null(data$nodes[[node]])) {
+  if (is.null(data) || is.null(data$nodes)) {
+    return(list(ok = FALSE, output = "Node cache not available"))
+  }
+  key <- cops_resolve_node(node, data$nodes)
+  if (is.null(key)) {
     return(list(ok = FALSE, output = "Node not in trusted inventory"))
   }
 
   # State-changing power commands are only permitted when the node is a
   # head/infrastructure host, is Slurm-drained, or has no running jobs.
-  if (cmd != "stat" && !cops_node_power_control_allowed(data$nodes[[node]])) {
-    st <- tolower(cops_or_dash(data$nodes[[node]]$slurm$state, ""))
+  if (cmd != "stat" && !cops_node_power_control_allowed(data$nodes[[key]])) {
+    st <- tolower(cops_or_dash(data$nodes[[key]]$slurm$state, ""))
     st_label <- if (nzchar(st)) st else "unknown"
     return(list(ok = FALSE,
                 output = sprintf("Power %s is not permitted for %s (Slurm state: %s). Only head/infrastructure nodes, Slurm-drained nodes, or nodes with no running jobs may be power-cycled.",
-                                 cmd, node, st_label)))
+                                 cmd, key, st_label)))
   }
-
-  # IPMI runs locally on the COPS management node — no SSH-to-self, no jumphost.
-  timeout <- COPS_CONFIG$ssh_timeout
 
   # Map power commands to ipmitool chassis power commands
   ipmi_cmd <- switch(cmd,
@@ -665,53 +667,33 @@ cops_ipmi_power <- function(node, cmd) {
     "cycle"  = "cycle",
     cmd)
 
-  # Read BMC IP from the bmc_map file, then run ipmitool locally.
-  #
-  # bmc_map.txt is keyed by LEGACY names (node01), while the snapshot and
-  # this function's caller use Slurm names (nodet01).  Looking up the
-  # Slurm name finds nothing and every power action fails.
-  # The password is exported as IPMI_PASSWORD and passed with -E rather
-  # than -P, because -P puts the secret in the process list where any
-  # local user can read it with `ps`.
-  bmc_key <- cops_legacy_name(node)
+  # Resolve the BMC IP from the canonical map.  The password is looked up by
+  # the same shell-side credential reader used by the collector; it is never
+  # interpolated into a temp script and never held in an R string.
+  bmc_ip <- cops_resolve_bmc_ip(key)
+  if (!nzchar(bmc_ip)) {
+    return(list(ok = FALSE, output = "BMC IP not found"))
+  }
+
   creds_file <- COPS_CLUSTERS_CFG$ipmi$creds_file
-  if (!nzchar(creds_file)) creds_file <- if (exists("cops_site")) cops_site()$bmc_creds_file else "/etc/cops-hpc/bmc_creds.json"
-  bmc_map <- if (!is.null(COPS_CLUSTERS_CFG$bmc_map_file))
-    COPS_CLUSTERS_CFG$bmc_map_file else if (!is.null(site$bmc_map_file) && nzchar(as.character(site$bmc_map_file[1]))) as.character(site$bmc_map_file[1]) else Sys.getenv("COPS_BMC_MAP_FILE", "/opt/COPS/config/bmc_map.txt")
+  if (!file.exists(creds_file)) {
+    return(list(ok = FALSE, output = "BMC credential file unavailable"))
+  }
 
-  script <- paste0(
-    "cred_out=$(python3 -c $'import json\n", "c = json.load(open(\"%s\"))\n",
-    "profile = c.get(\"node_credentials\", {}).get(\"%s\")\n",
-    "creds = c\n",
-    "for p in creds.get(\"profiles\", []):\n",
-    "    if p.get(\"id\") == profile:\n",
-    "        creds = p\n",
-    "        break\n",
-    "print(creds.get(\"username\", \"root\"))\n",
-    "print(creds.get(\"password\", \"\"))') && ",
-    "USER=$(echo \"$cred_out\" | sed -n '1p') && ",
-    "IPMI_PASSWORD=$(echo \"$cred_out\" | sed -n '2p') && export IPMI_PASSWORD && ",
-    "[ -z \"$USER\" ] && USER=root; ",
-    "BMC=$(grep '^%s:' %s | cut -d: -f2) && ",
-    "if [ -z \"$BMC\" ]; then echo 'BMC IP not found for %s'; exit 1; fi && ",
-    "out=$(/usr/bin/ipmitool -I lanplus -H \"$BMC\" -U \"$USER\" -E -N 10 -R 2 chassis power %s 2>&1); ",
-    "echo \"$out\"")
-  script <- sprintf(script, creds_file, bmc_key, bmc_key, bmc_map, bmc_key, ipmi_cmd)
-
-  # Run ipmitool locally on the COPS management node.  A temporary script avoids R's
-  # shQuote() mangling the multi-line bash/python string.
-  tf <- tempfile("cops_ipmi_", fileext = ".sh")
-  writeLines(script, tf)
-  on.exit(unlink(tf), add = TRUE)
-  raw <- system2("bash", tf,
-                 stdout = TRUE, stderr = TRUE, wait = TRUE, timeout = timeout)
-  status <- attr(raw, "status")
-  output <- paste(raw, collapse = "\n")
-  ok <- (is.null(status) || identical(as.integer(status), 0L)) &&
-        !grepl("error|fail|invalid|unable", output, ignore.case = TRUE)
+  # Reuse the collector's IPMI command builder: it tries configured profiles
+  # in order, exports IPMI_PASSWORD for ipmitool -E, and returns only stdout.
+  subcmd <- paste("chassis power", ipmi_cmd)
+  res <- exec_local_bash(cops_ipmi_cmd(bmc_ip, creds_file, subcmd, key),
+                         timeout = COPS_CONFIG$ssh_timeout)
+  output <- if (is.character(res$stdout) && length(res$stdout) > 0) res$stdout[1] else ""
+  if (is.character(res$stderr) && nzchar(res$stderr)) {
+    output <- paste(output, res$stderr, sep = if (nzchar(output)) "\n" else "")
+  }
+  ok <- res$status == 0L && !grepl("error|fail|invalid|unable", output, ignore.case = TRUE)
   list(ok = ok,
-       command = paste("ipmitool power", cmd, node),
-       output = output)
+       command = paste("ipmitool power", cmd, key),
+       output = output,
+       exit_code = res$status)
 }
 
 # --- SOL console (Serial-over-LAN) -----------------------------------------

@@ -229,8 +229,12 @@ cops_audit_log <- function(action, target = "", cluster = "", reason = "",
 
   # Queue an audit notification for operational/security-relevant actions.
   # Login/logout, email transport, rule triggers, and explicit opt-outs are
-  # excluded to avoid noise and duplicates.
-  if (isTRUE(email) && isTRUE(cops_notify_enabled()) &&
+  # excluded to avoid noise and duplicates.  Guard against the notification
+  # engine not being loaded in standalone scripts / tests.
+  if (isTRUE(email) &&
+      exists("cops_notify_enabled", mode = "function") &&
+      isTRUE(cops_notify_enabled()) &&
+      exists("cops_notify_rule", mode = "function") &&
       isTRUE(cops_notify_rule("audit_alerts")$enabled)) {
     if (!(action %in% c("login", "logout", "RULE_TRIGGERED")) &&
         substr(action, 1L, 5L) != "EMAIL") {

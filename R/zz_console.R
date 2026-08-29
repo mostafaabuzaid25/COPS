@@ -1,3 +1,49 @@
+#' Console token-file lock.
+#'
+#' The token file is shared by all Shiny workers.  A directory lock protects
+#' every read/modify/write sequence.  It is re-entrant within the same R
+#' process so cops_console_start() can call the cleanup helpers without
+#' deadlocking.
+.cops_console_token_lock <- new.env()
+.cops_console_token_lock$depth <- 0L
+.cops_console_token_lock$path <- NULL
+
+cops_console_token_lock <- function() {
+  if (.cops_console_token_lock$depth > 0L) {
+    .cops_console_token_lock$depth <- .cops_console_token_lock$depth + 1L
+    return(invisible(TRUE))
+  }
+  tok <- cops_site()$console_token_file
+  if (!nzchar(tok)) stop("Console token file path is not configured")
+  lock <- paste0(tok, ".lock")
+  if (!dir.create(lock, showWarnings = FALSE)) {
+    info <- file.info(lock)
+    age <- as.numeric(difftime(Sys.time(), info$mtime, units = "secs"))
+    if (!is.na(age) && age > 30) {
+      unlink(lock, recursive = TRUE)
+      if (!dir.create(lock, showWarnings = FALSE)) stop("Cannot lock console token file: ", lock)
+    } else {
+      stop("Console token file is locked by another process: ", lock)
+    }
+  }
+  .cops_console_token_lock$path <- lock
+  .cops_console_token_lock$depth <- 1L
+  invisible(TRUE)
+}
+
+cops_console_token_unlock <- function() {
+  if (.cops_console_token_lock$depth > 1L) {
+    .cops_console_token_lock$depth <- .cops_console_token_lock$depth - 1L
+    return(invisible(TRUE))
+  }
+  if (.cops_console_token_lock$depth == 1L && !is.null(.cops_console_token_lock$path)) {
+    unlink(.cops_console_token_lock$path, recursive = TRUE)
+  }
+  .cops_console_token_lock$depth <- 0L
+  .cops_console_token_lock$path <- NULL
+  invisible(TRUE)
+}
+
 #' Start a COPS console session for a node.
 #'
 #' Supported types:
@@ -15,6 +61,16 @@ cops_console_start <- function(node, type = "kvm") {
     stop("Console type '", type, "' is not supported")
   }
 
+  # Ensure the token directory exists before any locking or file writes.
+  dir.create(dirname(cops_site()$console_token_file), showWarnings = FALSE, recursive = TRUE)
+
+  # Serialize the entire read/cleanup/start/append sequence.  The lock is
+  # re-entrant so the cleanup helpers can also lock/unlock without
+  # deadlocking.  It is released when this function returns, even if an
+  # X session fails to start.
+  cops_console_token_lock()
+  on.exit(cops_console_token_unlock(), add = TRUE)
+
   # Different console types for the same node can coexist (KVM + SOL + SSH +
   # iDRAC).  Clean up any expired tokens, then replace only a previous session
   # of the same type; other open sessions keep running.
@@ -27,8 +83,6 @@ cops_console_start <- function(node, type = "kvm") {
     as.character(round(as.numeric(Sys.time()) * 1e6)), "_",
     sample.int(1e6, 1)
   )
-
-  dir.create(dirname(cops_site()$console_token_file), showWarnings = FALSE, recursive = TRUE)
 
   res <- switch(
     type,
@@ -89,7 +143,19 @@ cops_console_start_sol <- function(node, session_id) {
 }
 
 cops_console_start_ssh <- function(node, session_id) {
-  host <- cops_slurm_name(node)
+  # Resolve the SSH target from the merged cache the same way the dedicated
+  # SSH terminal does.  cops_slurm_name() inserts a 't' before digits and
+  # breaks names that are already in Slurm form (e.g. gputt063).
+  data <- cops_cache_read()
+  if (is.null(data) || is.null(data$nodes)) {
+    stop("Node cache not available for ", node)
+  }
+  key <- cops_resolve_node(node, data$nodes)
+  if (is.null(key)) {
+    stop("Node not in trusted inventory: ", node)
+  }
+  host <- cops_or_dash(data$nodes[[key]]$high_bw, "")
+  if (!nzchar(host)) host <- key
   if (!nzchar(host)) {
     stop("SSH host not known for node ", node)
   }
@@ -249,6 +315,8 @@ cops_console_find_resources <- function() {
 
 #' Remove all token file entries for a node.
 cops_console_remove_by_node <- function(node) {
+  cops_console_token_lock()
+  on.exit(cops_console_token_unlock(), add = TRUE)
   if (!file.exists(cops_site()$console_token_file)) return(invisible(NULL))
   lines <- readLines(cops_site()$console_token_file)
   keep <- !grepl(node, lines, fixed = TRUE)
@@ -264,6 +332,8 @@ cops_console_remove_by_node <- function(node) {
 #' This lets different console types for the same node (KVM, SOL, SSH, iDRAC)
 #' remain open while only a same-type re-click replaces an existing session.
 cops_console_remove_by_node_and_type <- function(node, type) {
+  cops_console_token_lock()
+  on.exit(cops_console_token_unlock(), add = TRUE)
   if (!file.exists(cops_site()$console_token_file)) return(invisible(NULL))
   if (!is.character(node) || length(node) == 0 || !nzchar(node)) return(invisible(NULL))
   if (!is.character(type) || length(type) == 0 || !nzchar(type)) return(invisible(NULL))
@@ -282,6 +352,8 @@ cops_console_remove_by_node_and_type <- function(node, type) {
 
 #' Stop a console session by session_id.
 cops_console_stop <- function(session_id) {
+  cops_console_token_lock()
+  on.exit(cops_console_token_unlock(), add = TRUE)
   if (!file.exists(cops_site()$console_token_file)) return(invisible(NULL))
   lines <- readLines(cops_site()$console_token_file)
   keep <- !grepl(paste0("^", gsub("([.^$|+?()\\[\\]{*\\}])", "\\\\\\1", session_id), ":"), lines)
@@ -296,6 +368,8 @@ cops_console_stop <- function(session_id) {
 
 #' Remove expired console tokens and clean up their processes.
 cops_console_cleanup <- function() {
+  cops_console_token_lock()
+  on.exit(cops_console_token_unlock(), add = TRUE)
   if (!file.exists(cops_site()$console_token_file)) return(invisible(NULL))
   lines <- readLines(cops_site()$console_token_file)
   if (length(lines) == 0) return(invisible(NULL))

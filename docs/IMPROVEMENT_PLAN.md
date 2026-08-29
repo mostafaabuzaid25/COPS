@@ -24,6 +24,7 @@
 - **Reason:** P0-002/P0-003. Script construction and credential extraction are fragile.
 - **Dependencies:** New or updated `cops_bmc_profile_for_node()` helper in `R/collect.R`.
 - **Risk:** Medium — power actions are destructive.
+- **Status:** Completed. `cops_ipmi_power()` now resolves the canonical snapshot key and BMC IP, then reuses the collector's `cops_ipmi_cmd()` helper. No temporary script is written and credentials are resolved shell-side by `cops_bmc_profile_reader()`.
 - **Validation:** Run `ipmitool chassis power status` for multiple nodes using test BMC; verify no password in `ps` or temp script.
 - **Rollback:** Revert to temp-script approach if direct `system2()` fails.
 
