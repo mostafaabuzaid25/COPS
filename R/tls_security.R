@@ -25,6 +25,12 @@ cops_tls_proxy_secret <- function() {
 
 cops_tls_root_public_key <- function(ca_path = Sys.getenv("SERVER_CA_CERT", "/opt/COPS/cops-root-ca.crt")) {
   if (!file.exists(ca_path)) return(NULL)
+  cert <- tryCatch(openssl::read_cert(ca_path), error = function(e) NULL)
+  if (is.null(cert)) return(NULL)
+  not_after <- cert$validity[2]
+  expires <- as.integer(as.POSIXct(sub(" GMT$", "", not_after),
+                                   format = "%b %d %H:%M:%S %Y", tz = "GMT"))
+  if (expires < as.integer(Sys.time())) return(NULL)
   pubkey_pem <- tryCatch(system2("openssl", c("x509", "-in", ca_path, "-pubkey", "-noout"),
                                  stdout = TRUE, stderr = TRUE), error = function(e) NULL)
   if (is.null(pubkey_pem) || length(pubkey_pem) == 0L) return(NULL)
@@ -344,13 +350,16 @@ cops_cert_gate_issue <- function(username) {
 
   cert <- tryCatch(openssl::read_cert(server_ca), error = function(e) NULL)
   if (is.null(cert)) return(list(error = "Cannot read the COPS root certificate."))
+  not_after <- cert$validity[2]
+  expires <- as.integer(as.POSIXct(sub(" GMT$", "", not_after),
+                                   format = "%b %d %H:%M:%S %Y", tz = "GMT"))
+  if (expires < as.integer(Sys.time())) {
+    return(list(error = "COPS root certificate has expired. Contact an administrator to renew it."))
+  }
   public_key <- cops_tls_root_public_key(server_ca)
   if (is.null(public_key) || !nzchar(public_key)) {
     return(list(error = "Cannot compute the public key from the COPS root certificate."))
   }
-  not_after <- cert$validity[2]
-  expires <- as.integer(as.POSIXct(sub(" GMT$", "", not_after),
-                                   format = "%b %d %H:%M:%S %Y", tz = "GMT"))
   app_dir <- Sys.getenv("COPS_APP_DIR", getwd())
   token_dir <- file.path(app_dir, "www", "cert-tokens")
   if (!dir.exists(token_dir)) dir.create(token_dir, recursive = TRUE, showWarnings = FALSE)
