@@ -42,7 +42,11 @@ cops_auth_token_ui <- function() {
 }
 
 #' Login page UI.
-cops_login_ui <- function() {
+#' The optional username is only a convenience from a TLS-verified enrollment;
+#' it never changes authentication or authorization requirements.
+cops_login_ui <- function(prefill_username = "") {
+  prefill_username <- cops_validate_username(prefill_username)
+  if (is.null(prefill_username)) prefill_username <- ""
   div(class = "cops-login-overlay", style = "background:#ffffff;",
     div(class = "cops-login-card",
       tags$img(src = paste0("brand/logos/svg/cops-mark-light.svg?v=",
@@ -51,7 +55,8 @@ cops_login_ui <- function() {
       div(class = "cops-login-title", "COPS"),
       div(class = "cops-login-sub", "Sign in with your Linux username and authenticator"),
       div(class = "cops-login-form",
-        textInput("cops_login_username", "Username", placeholder = "Linux username"),
+        textInput("cops_login_username", "Username", value = prefill_username,
+                  placeholder = "Linux username"),
         textInput("cops_login_totp", "Authenticator Code", placeholder = "6-digit code"),
         actionButton("cops_login_btn", "Sign In", class = "btn btn-primary btn-block"),
         uiOutput("cops_login_error"),

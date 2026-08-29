@@ -46,6 +46,7 @@ source("R/auth_rate_limit.R")
 source("R/auth_mode.R")
 source("R/auth_core.R")
 source("R/auth_ui.R")
+source("R/tls_security.R")
 source("R/cache.R")
 source("R/observability.R")
 source("R/color_scheme.R")
@@ -161,6 +162,10 @@ ui <- fluidPage(
         }
       });
       Shiny.inputBindings.register(copsColorInputBinding, 'cops.color');
+      Shiny.addCustomMessageHandler('cops:copy-text', function(message) {
+        if (!message || !message.text || !navigator.clipboard) return;
+        navigator.clipboard.writeText(message.text).catch(function() {});
+      });
     ")),
     tags$script(src = paste0("sol_terminal.js?v=", as.integer(file.info("www/sol_terminal.js")$mtime))),
     tags$script(src = paste0("network-topology.js?v=", as.integer(file.info("www/network-topology.js")$mtime))),
@@ -348,6 +353,9 @@ server <- function(input, output, session) {
   # --- Login layer (new Linux/TOTP auth) ------------------------------------
   # COPS authentication uses Linux/SSSD identity, local access policy,
   # institutional email TOTP enrollment, and Linux group capabilities.
+  secure_request <- isTRUE(cops_request_is_secure(session$request))
+  request_source_ip <- cops_request_source_ip(session$request)
+
   tryCatch(cops_auth_init(), error = function(e) {
     warning("COPS auth init failed: ", conditionMessage(e))
   })
@@ -371,13 +379,34 @@ server <- function(input, output, session) {
   report_assets_trigger <- reactiveVal(0)
   report_regeneration_state <- reactiveVal(list(status = "idle", message = ""))
   report_regeneration_proc <- reactiveVal(NULL)
+  tls_enrollment_token <- reactiveVal("")
+  tls_prefill_username <- reactiveVal("")
+
+  # Resolve the opaque bootstrap token only on a request that already crossed
+  # the authenticated local HTTPS proxy. The result pre-fills a username; it
+  # does not create a COPS session or bypass TOTP/access policy.
+  observeEvent(session$clientData$url_search, {
+    if (!secure_request) return()
+    token <- cops_enrollment_token_from_search(session$clientData$url_search)
+    if (!nzchar(token)) return()
+    username <- cops_enrollment_resolve(token)
+    if (!is.null(username)) {
+      tls_enrollment_token(token)
+      tls_prefill_username(username)
+      updateTextInput(session, "cops_login_username", value = username)
+    }
+  }, ignoreInit = FALSE, once = TRUE)
 
   output$login_page <- renderUI({
     if (!isTRUE(auth_ready())) return(NULL)
     if (isTRUE(authenticated())) return(NULL)
+    if (!secure_request) {
+      session$sendCustomMessage("cops:ui-ready", list(authenticated = FALSE))
+      return(cops_secure_access_required_ui())
+    }
     page <- login_page_state()
     ui <- switch(page,
-      "login" = cops_login_ui(),
+      "login" = cops_login_ui(tls_prefill_username()),
       "enroll" = cops_enroll_ui(),
       "enroll_setup" = {
         u <- enroll_user_rv()
@@ -400,7 +429,7 @@ server <- function(input, output, session) {
           cops_reset_setup_ui(secret = sec, qr_svg = cops_totp_qr_svg(u, sec))
         }
       },
-      cops_login_ui()
+      cops_login_ui(tls_prefill_username())
     )
     session$sendCustomMessage("cops:ui-ready", list(authenticated = FALSE))
     ui
@@ -408,6 +437,7 @@ server <- function(input, output, session) {
 
   output$main_app <- renderUI({
     if (!isTRUE(auth_ready())) return(NULL)
+    if (!secure_request) return(NULL)
     if (!isTRUE(authenticated())) return(NULL)
     ui <- cops_main_app_ui()
     session$sendCustomMessage("cops:ui-ready", list(authenticated = TRUE))
@@ -418,6 +448,12 @@ server <- function(input, output, session) {
   # the token is sent from the browser after the page is fully loaded).
   observeEvent(input$cops_session_token, {
     on.exit(auth_ready(TRUE), add = TRUE)
+    if (!secure_request) {
+      session$sendCustomMessage("cops_auth_clear", list())
+      session_token(NULL); session_user(NULL); session_capabilities(character(0))
+      session_role("viewer"); authenticated(FALSE)
+      return()
+    }
     tok <- input$cops_session_token
     if (!is.character(tok) || !nzchar(tok)) {
       session_token(NULL)
@@ -449,6 +485,8 @@ server <- function(input, output, session) {
     session_token(tok); session_user(u); session_capabilities(caps)
     session_role(cops_capabilities_to_role(caps))
     authenticated(TRUE)
+    enrollment <- isolate(tls_enrollment_token())
+    if (nzchar(enrollment)) cops_enrollment_mark_authenticated(enrollment, u)
   }, ignoreInit = TRUE)
 
   # A browser normally reports its saved-token state immediately after Shiny
@@ -478,6 +516,10 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$cops_login_btn, {
+    if (!secure_request) {
+      output$cops_login_error <- renderUI(div(class = "cops-login-error", "Secure HTTPS access is required"))
+      return()
+    }
     u <- cops_validate_username(input$cops_login_username)
     if (is.null(u)) {
       output$cops_login_error <- renderUI(div(class = "cops-login-error", "Invalid username"))
@@ -490,7 +532,7 @@ server <- function(input, output, session) {
     }
 
     res <- cops_auth_login(u, totp,
-                          source_ip = if (!is.null(session$request$REMOTE_ADDR)) as.character(session$request$REMOTE_ADDR)[1] else "",
+                          source_ip = request_source_ip,
                           user_agent = if (!is.null(session$request$HTTP_USER_AGENT)) as.character(session$request$HTTP_USER_AGENT)[1] else "")
 
     if (nchar(res) == 64 && grepl("^[a-f0-9]{64}$", res)) {
@@ -499,6 +541,8 @@ server <- function(input, output, session) {
       caps <- cops_user_capabilities(u)
       session_capabilities(caps); session_role(cops_capabilities_to_role(caps))
       authenticated(TRUE)
+      enrollment <- isolate(tls_enrollment_token())
+      if (nzchar(enrollment)) cops_enrollment_mark_authenticated(enrollment, u)
       output$cops_login_error <- renderUI(NULL)
       cops_audit_log("login", result = "success", actor = u, session_id = session_id)
     } else {
@@ -529,6 +573,7 @@ server <- function(input, output, session) {
   # --- Enrollment request ----------------------------------------------------
 
   observeEvent(input$cops_enroll_request, {
+    if (!secure_request) return()
     u <- cops_validate_username(input$cops_enroll_username)
     if (is.null(u)) {
       output$cops_enroll_status <- renderUI(div(class = "cops-login-error", "Invalid username"))
@@ -539,7 +584,7 @@ server <- function(input, output, session) {
       return()
     }
     res <- tryCatch(
-      cops_auth_request_enrollment(u, "enrollment", source_ip = if (!is.null(session$request$REMOTE_ADDR)) as.character(session$request$REMOTE_ADDR)[1] else ""),
+      cops_auth_request_enrollment(u, "enrollment", source_ip = request_source_ip),
       error = function(e) conditionMessage(e)
     )
     if (identical(res, "PENDING_APPROVAL")) {
@@ -560,6 +605,7 @@ server <- function(input, output, session) {
   # --- Enrollment complete ---------------------------------------------------
 
   observeEvent(input$cops_enroll_confirm, {
+    if (!secure_request) return()
     u <- enroll_user_rv()
     sec <- enroll_secret_rv()
     token <- cops_or_dash(input$cops_enroll_token, "")
@@ -570,7 +616,7 @@ server <- function(input, output, session) {
     }
     res <- tryCatch(
       cops_auth_complete_enrollment(u, token, sec, code,
-        source_ip = if (!is.null(session$request$REMOTE_ADDR)) as.character(session$request$REMOTE_ADDR)[1] else ""),
+        source_ip = request_source_ip),
       error = function(e) conditionMessage(e)
     )
     if (identical(res, "OK")) {
@@ -584,6 +630,7 @@ server <- function(input, output, session) {
   # --- Reset request ---------------------------------------------------------
 
   observeEvent(input$cops_reset_request, {
+    if (!secure_request) return()
     u <- cops_validate_username(input$cops_reset_username)
     if (is.null(u)) {
       output$cops_reset_status <- renderUI(div(class = "cops-login-error", "Invalid username"))
@@ -594,7 +641,7 @@ server <- function(input, output, session) {
       return()
     }
     res <- tryCatch(
-      cops_auth_request_enrollment(u, "reset", source_ip = if (!is.null(session$request$REMOTE_ADDR)) as.character(session$request$REMOTE_ADDR)[1] else ""),
+      cops_auth_request_enrollment(u, "reset", source_ip = request_source_ip),
       error = function(e) conditionMessage(e)
     )
     if (is.character(res) && grepl("^[0-9A-Z]{8}-[0-9A-Z]{8}-[0-9A-Z]{8}-[0-9A-Z]{8}$", res)) {
@@ -611,6 +658,7 @@ server <- function(input, output, session) {
   # --- Reset complete --------------------------------------------------------
 
   observeEvent(input$cops_reset_confirm, {
+    if (!secure_request) return()
     u <- reset_user_rv()
     sec <- reset_secret_rv()
     token <- cops_or_dash(input$cops_reset_token, "")
@@ -621,7 +669,7 @@ server <- function(input, output, session) {
     }
     res <- tryCatch(
       cops_auth_complete_reset(u, token, sec, code,
-        source_ip = if (!is.null(session$request$REMOTE_ADDR)) as.character(session$request$REMOTE_ADDR)[1] else ""),
+        source_ip = request_source_ip),
       error = function(e) conditionMessage(e)
     )
     if (identical(res, "OK")) {
@@ -3348,6 +3396,7 @@ server <- function(input, output, session) {
       tabsetPanel(id = "config_tabs", type = "tabs",
         tabPanel("Inventory", uiOutput("inventory_view")),
         tabPanel("Auth Status", cops_auth_config_ui()),
+        tabPanel("Security", cops_tls_security_ui()),
         tabPanel("Users & Access", cops_user_access_ui()),
         tabPanel("Notifications", cops_notify_config_ui()),
         tabPanel("Cron Jobs", cops_cron_config_ui()),
@@ -3462,6 +3511,64 @@ server <- function(input, output, session) {
   })
 
   # --- Auth & Users config outputs -------------------------------------------
+
+  tls_status_refresh <- reactiveVal(0L)
+  tls_test_message <- reactiveVal(NULL)
+
+  output$tls_status_view <- renderUI({
+    if (!isTRUE(authenticated())) return(NULL)
+    tls_status_refresh()
+    snapshot <- cops_tls_certificate_snapshot()
+    cops_tls_status_ui(snapshot, cops_tls_enrollment_summary())
+  })
+
+  observeEvent(input$tls_test, {
+    if (!isTRUE(authenticated()) ||
+        !cops_user_has_capability(session_user(), "auth:audit:view")) {
+      showNotification("No permission to inspect TLS status", type = "error", session = session)
+      return()
+    }
+    tls12 <- cops_tls_protocol_probe("tls1_2")
+    tls13 <- cops_tls_protocol_probe("tls1_3")
+    tls_test_message(list(tls12 = tls12, tls13 = tls13, tested_at = Sys.time()))
+    tls_status_refresh(tls_status_refresh() + 1L)
+  }, ignoreInit = TRUE)
+
+  output$tls_test_result <- renderUI({
+    result <- tls_test_message()
+    if (is.null(result)) return(NULL)
+    div(class = paste("cops-tls-probe", if (result$tls12 && result$tls13) "ok" else "warn"),
+      strong("Protocol probe: "),
+      span(paste0("TLS 1.2 ", if (result$tls12) "supported" else "failed", " · ",
+                  "TLS 1.3 ", if (result$tls13) "supported" else "failed", " · ",
+                  format(result$tested_at, "%Y-%m-%d %H:%M:%S %Z")))
+    )
+  })
+
+  observeEvent(input$tls_copy_fingerprint, {
+    if (!isTRUE(authenticated())) return()
+    fingerprint <- cops_tls_certificate_snapshot()$root_ca_sha256
+    if (!identical(fingerprint, "Unavailable")) {
+      session$sendCustomMessage("cops:copy-text", list(text = fingerprint))
+      showNotification("Public root CA fingerprint copied", type = "message", session = session)
+    } else {
+      showNotification("Public root CA fingerprint is unavailable", type = "warning", session = session)
+    }
+  }, ignoreInit = TRUE)
+
+  output$tls_enrollment_logs <- DT::renderDT({
+    if (!isTRUE(authenticated()) ||
+        !cops_user_has_capability(session_user(), "auth:audit:view")) return(NULL)
+    input$tls_logs_refresh
+    df <- cops_tls_enrollment_logs(200L)
+    if (nrow(df) == 0L) {
+      df <- data.frame(event_time = character(), event_type = character(),
+                       username = character(), source_ip = character(), detail = character(),
+                       stringsAsFactors = FALSE)
+    }
+    DT::datatable(df, rownames = FALSE, options = list(pageLength = 20,
+      order = list(list(0, "desc")), deferRender = TRUE, scrollX = TRUE))
+  })
 
   output$auth_status_summary <- renderUI({
     if (!isTRUE(authenticated())) return(NULL)
