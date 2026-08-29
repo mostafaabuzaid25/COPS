@@ -124,6 +124,8 @@ stopifnot(nzchar(html_msg), grepl("class=\"cops-table\"", html_msg, fixed = TRUE
           grepl("@media only screen", html_msg, fixed = TRUE),
           grepl("Triggered</div>", html_msg, fixed = TRUE),
           grepl("Recovered</div>", html_msg, fixed = TRUE),
+          grepl("This rule monitors CPU Temperature (max) across All infrastructure.", html_msg, fixed = TRUE),
+          !grepl("FIVE-MINUTE RULE ACTIVITY", html_msg, fixed = TRUE),
           grepl("Condition: CPU Temperature (max) | All infrastructure | >= 85", text_msg, fixed = TRUE),
           grepl("CPU Temperature (max) | All infrastructure | >= 85", batch_subject, fixed = TRUE),
           grepl("1 triggered, 0 recovered", batch_subject, fixed = TRUE))
