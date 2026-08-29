@@ -28,7 +28,7 @@ node --check www/fetch-progress.js
 ### Bootstrap tests
 
 ```bash
-.venv-bootstrap/bin/python -m unittest tests/bootstrap/test_bootstrap -v
+.venv-bootstrap/bin/python -m unittest tests.bootstrap.test_bootstrap -v
 ```
 
 ### Sanity check

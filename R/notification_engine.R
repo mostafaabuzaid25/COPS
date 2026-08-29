@@ -52,7 +52,16 @@ cops_notify_load_previous_snapshot <- function() {
 cops_notify_save_current_snapshot <- function(current) {
   path <- cops_site()$notify_snapshot
   if (!dir.exists(dirname(path))) dir.create(dirname(path), recursive = TRUE, mode = "0700")
-  saveRDS(current, path)
+  if (dir.exists(dirname(path))) Sys.chmod(dirname(path), "0700")
+  tmp <- tempfile("cops-notify-snapshot-", tmpdir = dirname(path))
+  saveRDS(current, tmp)
+  Sys.chmod(tmp, mode = "0600")
+  if (!file.rename(tmp, path)) {
+    unlink(tmp)
+    return(FALSE)
+  }
+  Sys.chmod(path, mode = "0600")
+  invisible(TRUE)
 }
 
 cops_notify_diff_nodes <- function(curr, prev, con) {

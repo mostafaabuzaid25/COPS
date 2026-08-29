@@ -16,12 +16,15 @@ cops_safe_or <- function(x, default = NA_character_) {
   if (is.na(v) || !nzchar(v)) as.character(default) else v
 }
 
-#' Strip CR/LF from email addresses and free-form text to prevent
-#' email header injection.
+#' Strip CR/LF and other control characters from email addresses and
+#' free-form text to prevent email header injection.  This intentionally
+#' preserves angle brackets because the From: field may be a formatted
+#' "Display Name <addr>" value; validate bare addresses with cops_email_valid().
 cops_sanitize_recipient <- function(x) {
   if (is.null(x) || length(x) == 0) return("")
   x <- as.character(x)
   x <- gsub("[\r\n]", "", x)
+  x <- gsub("[[:cntrl:]]", "", x)
   trimws(x)
 }
 
@@ -49,6 +52,32 @@ cops_escape_html <- function(x) {
   x <- gsub(">", "&gt;", x, fixed = TRUE)
   x <- gsub('"', "&quot;", x, fixed = TRUE)
   x
+}
+
+#' Return the canonical COPS reports directory, creating it with 0700 if needed.
+cops_report_root <- function() {
+  reports_dir <- if (exists("cops_site", mode = "function")) {
+    tryCatch(cops_site()$reports_dir, error = function(e) "")
+  } else ""
+  if (is.null(reports_dir) || !length(reports_dir) || !nzchar(reports_dir)) {
+    reports_dir <- Sys.getenv("COPS_REPORTS_DIR", "/var/cache/cops-hpc-ops/reports")
+  }
+  if (!dir.exists(reports_dir)) dir.create(reports_dir, recursive = TRUE, mode = "0700")
+  suppressWarnings(normalizePath(reports_dir, mustWork = FALSE))
+}
+
+#' Verify a file path is inside a given root directory after canonicalisation.
+#' Used to prevent reports, snapshots, or downloads from being written outside
+#' their intended cache directories.
+cops_path_is_under <- function(path, root) {
+  if (is.null(path) || length(path) == 0L || is.na(path[1L])) return(FALSE)
+  abs_path <- suppressWarnings(normalizePath(as.character(path)[1L], mustWork = FALSE))
+  if (is.na(abs_path) || !nzchar(abs_path)) return(FALSE)
+  if (is.null(root) || length(root) == 0L || is.na(root[1L])) return(FALSE)
+  abs_root <- suppressWarnings(normalizePath(as.character(root)[1L], mustWork = FALSE))
+  if (is.na(abs_root) || !nzchar(abs_root)) return(FALSE)
+  dir <- dirname(abs_path)
+  identical(dir, abs_root) || startsWith(dir, paste0(abs_root, .Platform$file.sep))
 }
 
 #' Safe numeric extraction: return default for NULL/empty/NA/non-finite.

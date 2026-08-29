@@ -26,8 +26,13 @@ cops_institutional_email_for <- function(username) {
 #' Audits using the notification delivery pipeline and does not claim
 #' success before the transport accepts the message.
 cops_send_email <- function(to, subject, body, from = NULL, body_html = NULL) {
-  if (is.null(to) || !nzchar(to)) {
+  to <- cops_sanitize_recipient(to)
+  if (!nzchar(to)) {
     cops_auth_audit_log("EMAIL_FAILED", target_user = to, result = "no_recipient")
+    return(FALSE)
+  }
+  if (!cops_email_valid(to)) {
+    cops_auth_audit_log("EMAIL_FAILED", target_user = to, result = "invalid_recipient")
     return(FALSE)
   }
 

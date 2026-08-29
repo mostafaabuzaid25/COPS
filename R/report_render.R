@@ -2,22 +2,28 @@
 
 library(jsonlite)
 
+if (!exists("cops_report_root", mode = "function")) {
+  source("R/utils.R")
+}
+
 cops_report_render <- function(data, output_file = NULL, version = "1.0.0") {
   app_dir <- if (exists("cops_site", mode = "function")) {
     cops_site()$app_dir
   } else Sys.getenv("COPS_APP_DIR", "/opt/COPS")
 
+  reports_dir <- cops_report_root()
   if (is.null(output_file)) {
-    reports_dir <- if (exists("cops_site", mode = "function")) cops_site()$reports_dir else file.path(tempdir(), "cops-reports")
-    if (is.null(reports_dir) || !length(reports_dir) || !nzchar(reports_dir)) {
-      reports_dir <- Sys.getenv("COPS_REPORTS_DIR", "/var/cache/cops-hpc-ops/reports")
-    }
     output_file <- file.path(reports_dir,
       paste0("COPS_Data_Center_Report_", format(Sys.time(), "%Y-%m-%d_%H%M%S"), ".html"))
   }
-  output_file <- normalizePath(output_file, mustWork = FALSE)
+  output_file <- suppressWarnings(normalizePath(as.character(output_file)[1L], mustWork = FALSE))
+  if (is.na(output_file) || !nzchar(output_file)) stop("Report output file path is invalid")
+  if (!cops_path_is_under(output_file, reports_dir) && !cops_path_is_under(output_file, tempdir())) {
+    stop("Report output file must be under the reports directory or a temporary directory")
+  }
   output_dir <- dirname(output_file)
   if (!dir.exists(output_dir)) dir.create(output_dir, recursive = TRUE, mode = "0700")
+  if (dir.exists(output_dir)) Sys.chmod(output_dir, "0700")
 
   if (!requireNamespace("rmarkdown", quietly = TRUE)) {
     warning("The rmarkdown package is required to generate the data center report.")
@@ -69,12 +75,7 @@ cops_report_render <- function(data, output_file = NULL, version = "1.0.0") {
 # already-complete file. Publishing through a sibling staging file keeps readers
 # from ever seeing a partially rendered document.
 cops_report_latest_path <- function() {
-  reports_dir <- if (exists("cops_site", mode = "function")) cops_site()$reports_dir else ""
-  if (is.null(reports_dir) || !length(reports_dir) || !nzchar(reports_dir)) {
-    reports_dir <- Sys.getenv("COPS_REPORTS_DIR", "/var/cache/cops-hpc-ops/reports")
-  }
-  if (!dir.exists(reports_dir)) dir.create(reports_dir, recursive = TRUE, mode = "0700")
-  file.path(reports_dir, "COPS_Data_Center_Report_Latest.html")
+  file.path(cops_report_root(), "COPS_Data_Center_Report_Latest.html")
 }
 
 cops_report_html_valid <- function(path, min_bytes = 1024L) {
@@ -88,9 +89,15 @@ cops_report_html_valid <- function(path, min_bytes = 1024L) {
 
 cops_report_publish_latest <- function(data, version = "1.0.0", latest_file = NULL) {
   if (is.null(latest_file)) latest_file <- cops_report_latest_path()
-  latest_file <- normalizePath(latest_file, mustWork = FALSE)
+  reports_dir <- cops_report_root()
+  latest_file <- suppressWarnings(normalizePath(as.character(latest_file)[1L], mustWork = FALSE))
+  if (is.na(latest_file) || !nzchar(latest_file)) stop("Report latest path is invalid")
+  if (!cops_path_is_under(latest_file, reports_dir) && !cops_path_is_under(latest_file, tempdir())) {
+    stop("Report latest path must be under the reports directory or a temporary directory")
+  }
   output_dir <- dirname(latest_file)
   if (!dir.exists(output_dir)) dir.create(output_dir, recursive = TRUE, mode = "0700")
+  if (dir.exists(output_dir)) Sys.chmod(output_dir, "0700")
   staging <- tempfile("cops-datacenter-latest-", tmpdir = output_dir, fileext = ".html")
   on.exit(if (file.exists(staging)) unlink(staging, force = TRUE), add = TRUE)
   rendered <- cops_report_render(data, staging, version)

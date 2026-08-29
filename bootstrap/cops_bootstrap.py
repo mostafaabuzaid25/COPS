@@ -559,38 +559,74 @@ def detect_platform(user_agent: str) -> tuple[str, str]:
     return selected_os, browser
 
 
-def safe_source_ip(request: Request) -> str:
-    peer = request.client.host if request.client else ""
-    if peer not in {"127.0.0.1", "::1"}:
-        return peer[:64]
-    forwarded = request.headers.get("x-forwarded-for", "").split(",", 1)[0].strip()
+def _is_loopback(host: str) -> bool:
+    """Return True if the supplied host string is a loopback address or localhost."""
+    if not host:
+        return False
+    if host in {"127.0.0.1", "::1", "::ffff:127.0.0.1", "localhost", "localhost.localdomain"}:
+        return True
     try:
-        return str(ipaddress.ip_address(forwarded)) if forwarded else peer
+        return ipaddress.ip_address(host).is_loopback
     except ValueError:
-        return peer
+        return host in {"localhost", "localhost.localdomain"}
+
+
+def safe_source_ip(request: Request, settings: Settings) -> str:
+    """Return the most trustworthy source IP for the request.
+
+    Only trust X-Forwarded-For when the request comes from a trusted loopback
+    proxy that supplied the shared secret and the expected hostname.  Without
+    those guarantees, fall back to the TCP peer so local clients cannot spoof
+    arbitrary source addresses for rate limiting or audit logs.
+    """
+    peer = request.client.host if request.client else ""
+    forwarded = request.headers.get("x-forwarded-for", "").split(",", 1)[0].strip()
+    if _is_loopback(peer) and trusted_proxy(request, settings) and forwarded:
+        try:
+            return str(ipaddress.ip_address(forwarded))
+        except ValueError:
+            pass
+    return peer[:64] if peer else ""
 
 
 def read_proxy_secret(settings: Settings) -> str:
     try:
-        value = settings.proxy_secret_file.read_text(encoding="utf-8").strip()
+        # Only the first line is the secret; ignore trailing whitespace/newlines.
+        value = settings.proxy_secret_file.read_text(encoding="utf-8").splitlines()[0].strip()
     except OSError:
         return ""
-    return value if len(value) >= 32 else ""
+    if len(value) < 32:
+        return ""
+    # Reject obvious placeholders and file-path-like values; a real shared
+    # secret should be a high-entropy string without paths or newlines.
+    if "CHANGE-ME" in value.upper() or value.lower() in {"default", "", "password", "secret"}:
+        return ""
+    if "/" in value or "\\" in value:
+        return ""
+    return value
 
 
-def trusted_https_proxy(request: Request, settings: Settings) -> bool:
+def trusted_proxy(request: Request, settings: Settings) -> bool:
+    """Verify the request came from the trusted nginx reverse proxy.
+
+    This checks the shared secret and the forwarded host.  It does not require
+    HTTPS because the same nginx vhost also proxies the intentional HTTP setup
+    flow.  Use trusted_https_proxy when the endpoint must be HTTPS.
+    """
     peer = request.client.host if request.client else ""
     expected = read_proxy_secret(settings)
     supplied = request.headers.get("x-cops-proxy-secret", "")
-    proto = request.headers.get("x-forwarded-proto", "").lower()
     forwarded_host = request.headers.get("x-forwarded-host", request.headers.get("host", "")).split(":", 1)[0].lower()
     return (
-        peer in {"127.0.0.1", "::1"}
+        _is_loopback(peer)
         and bool(expected)
         and hmac.compare_digest(expected, supplied)
-        and proto == "https"
         and forwarded_host == settings.hostname
     )
+
+
+def trusted_https_proxy(request: Request, settings: Settings) -> bool:
+    return trusted_proxy(request, settings) and request.headers.get("x-forwarded-proto", "").lower() == "https"
 
 
 def validate_username_syntax(value: str) -> str | None:
@@ -878,7 +914,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/setup/validate")
     async def validate(request: Request):
-        source_ip = safe_source_ip(request)
+        source_ip = safe_source_ip(request, settings)
         started = time.monotonic()
         body = await request.body()
         fields = parse_qs(body.decode("utf-8", "replace"), keep_blank_values=True)
@@ -906,7 +942,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/setup/enrollment")
     async def enrollment(request: Request, token: str = ""):
-        source_ip = safe_source_ip(request)
+        source_ip = safe_source_ip(request, settings)
         row = store.get(token, source_ip)
         if row is None:
             return invalid_enrollment_page(settings)
@@ -918,7 +954,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/setup/preferences")
     async def preferences(request: Request):
-        source_ip = safe_source_ip(request)
+        source_ip = safe_source_ip(request, settings)
         body = await request.body()
         fields = parse_qs(body.decode("utf-8", "replace"), keep_blank_values=True)
         token = fields.get("token", [""])[0]
@@ -931,11 +967,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     def track_ca_download(token: str, request: Request) -> None:
         if token:
-            store.advance(token, "CA_DOWNLOADED", safe_source_ip(request))
+            store.advance(token, "CA_DOWNLOADED", safe_source_ip(request, settings))
 
     def track_installer_download(token: str, request: Request) -> None:
         if token:
-            store.advance(token, "INSTALLER_DOWNLOADED", safe_source_ip(request))
+            store.advance(token, "INSTALLER_DOWNLOADED", safe_source_ip(request, settings))
 
     @app.get("/ca/cops-root-ca.crt")
     async def download_ca(request: Request, token: str = ""):
@@ -952,7 +988,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def download_ps1(request: Request, token: str = ""):
         if not settings.ca_certificate.is_file():
             return Response(status_code=503)
-        row = store.get(token, safe_source_ip(request))
+        row = store.get(token, safe_source_ip(request, settings))
         if row is None:
             return invalid_enrollment_page(settings)
         track_installer_download(token, request)
@@ -965,7 +1001,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def download_sh(request: Request, token: str = ""):
         if not settings.ca_certificate.is_file():
             return Response(status_code=503)
-        row = store.get(token, safe_source_ip(request))
+        row = store.get(token, safe_source_ip(request, settings))
         if row is None:
             return invalid_enrollment_page(settings)
         track_installer_download(token, request)
@@ -975,7 +1011,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return response
 
     async def validate_secure_enrollment_request(request: Request, token: str):
-        source_ip = safe_source_ip(request)
+        source_ip = safe_source_ip(request, settings)
         if not store.rate_allowed("security_check_ip", source_ip, 12, 300):
             store.event("tls_verification_failed", source_ip, detail="rate_limited")
             return None, None, page(settings, "Verification unavailable", "<section class=\"card\"><h1>Too many verification attempts</h1><p>Wait a few minutes and try again.</p></section>", 429)
@@ -1062,7 +1098,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/enrollment/complete")
     async def enrollment_complete(request: Request, t: str = ""):
-        source_ip = safe_source_ip(request)
+        source_ip = safe_source_ip(request, settings)
         if not trusted_https_proxy(request, settings):
             return page(settings, "HTTPS required", """
 <section class="card"><h1>Secure connection required</h1><p>This handoff is only available through the trusted HTTPS proxy.</p></section>""", 403)
@@ -1089,7 +1125,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         peer = request.client.host if request.client else ""
         expected = read_proxy_secret(settings)
         supplied = request.headers.get("x-cops-internal-secret", "")
-        return peer in {"127.0.0.1", "::1"} and bool(expected) and hmac.compare_digest(expected, supplied)
+        return _is_loopback(peer) and bool(expected) and hmac.compare_digest(expected, supplied)
 
     @app.get("/internal/status")
     async def internal_status(request: Request):

@@ -275,8 +275,14 @@ cops_notify_group <- function(name) {
 cops_notify_from <- function() {
   domain <- cops_auth_cfg("institutional_domain") %||%
             if (exists("cops_site") && !is.null(cops_site()$institutional_domain) && nzchar(as.character(cops_site()$institutional_domain[1]))) as.character(cops_site()$institutional_domain[1]) else "example.edu"
-  paste0(COPS_NOTIFICATION_CFG$branding$from_name, " <",
-         COPS_NOTIFICATION_CFG$branding$from_address, ">")
+  from_name <- as.character(COPS_NOTIFICATION_CFG$branding$from_name)[1]
+  from_name <- if (!is.null(from_name)) gsub("[[:cntrl:],;<>\"]", "", from_name) else ""
+  from_name <- trimws(from_name)
+  from_address <- cops_sanitize_recipient(as.character(COPS_NOTIFICATION_CFG$branding$from_address)[1])
+  if (!nzchar(from_name) || !nzchar(from_address) || !cops_email_valid(from_address)) {
+    return(paste0("COPS <cops@", domain, ">"))
+  }
+  paste0(from_name, " <", from_address, ">")
 }
 
 cops_notify_dev_tag <- function() {
