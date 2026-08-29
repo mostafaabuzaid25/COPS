@@ -1,0 +1,21 @@
+[Unit]
+Description=COPS HPC certificate onboarding bootstrap (loopback only)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+# The bootstrap must be able to read the public CA and proxy secrets.
+Environment=COPS_BOOTSTRAP_HOST=127.0.0.1
+Environment=COPS_BOOTSTRAP_PORT=8090
+# Override COPS_ values in /etc/cops/cops.env.
+EnvironmentFile=-/etc/cops/cops.env
+# Ensure the venv is created before starting; create it if missing.
+ExecStartPre=-/bin/bash -c 'cd ${COPS_APP_DIR} && test -x .venv-bootstrap/bin/uvicorn || (python3 -m venv .venv-bootstrap && .venv-bootstrap/bin/pip install -r bootstrap/requirements.txt)'
+ExecStart=/bin/bash -c 'exec ${COPS_APP_DIR}/bin/cops-bootstrap-start'
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

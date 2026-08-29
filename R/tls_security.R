@@ -76,6 +76,171 @@ cops_request_source_ip <- function(request) {
   if (isTRUE(valid)) candidate else substr(remote, 1L, 64L)
 }
 
+cops_device_enrollment_required <- function() {
+  # Administrators can set COPS_DEVICE_ENROLLMENT_REQUIRED=true to enforce the
+  # certificate-enrollment gate for every device.  Defaults to FALSE so managed
+  # devices with pre-deployed trust are not broken during rollout.
+  val <- tolower(trimws(Sys.getenv("COPS_DEVICE_ENROLLMENT_REQUIRED", "")))
+  if (val %in% c("true", "1", "yes")) return(TRUE)
+  cfg <- cops_auth_cfg("device_enrollment")
+  if (!is.null(cfg$required) && isTRUE(as.logical(cfg$required))) return(TRUE)
+  FALSE
+}
+
+cops_device_trust_cookie_value <- function(request) {
+  raw <- cops_tls_request_value(request, "HTTP_COOKIE")
+  if (!nzchar(raw)) return("")
+  parts <- strsplit(raw, ";", fixed = TRUE)[[1]]
+  for (part in parts) {
+    part <- trimws(part)
+    kv <- strsplit(part, "=", fixed = TRUE)[[1]]
+    if (length(kv) >= 2L && identical(kv[1], "cops_device_trust")) {
+      value <- utils::URLdecode(paste(kv[-1], collapse = "="))
+      if (grepl("^[A-Za-z0-9_-]{40,64}$", value)) return(value)
+    }
+  }
+  ""
+}
+
+cops_device_trust_hash <- function(token) {
+  digest::digest(token, algo = "sha256", serialize = FALSE)
+}
+
+cops_device_trust_verify <- function(raw_token, source_ip = "") {
+  if (!is.character(raw_token) || length(raw_token) != 1L ||
+      !grepl("^[A-Za-z0-9_-]{40,64}$", raw_token)) return(NULL)
+  path <- cops_enrollment_db_path()
+  if (!file.exists(path)) return(NULL)
+  con <- tryCatch(DBI::dbConnect(RSQLite::SQLite(), path), error = function(e) NULL)
+  if (is.null(con)) return(NULL)
+  on.exit(DBI::dbDisconnect(con), add = TRUE)
+  tryCatch({
+    now <- as.integer(Sys.time())
+    row <- DBI::dbGetQuery(con,
+      "SELECT trust_id, username, enrollment_id, created_at, expires_at, last_seen_at, source_ip, status " %+%
+        "FROM device_trust WHERE token_hash = :h AND status = 'ACTIVE'",
+      params = list(h = cops_device_trust_hash(raw_token)))
+    if (nrow(row) != 1L) return(NULL)
+    if (as.numeric(row$expires_at[1]) < now) {
+      DBI::dbExecute(con, "UPDATE device_trust SET status = 'EXPIRED' WHERE trust_id = :id",
+                     params = list(id = row$trust_id[1]))
+      return(NULL)
+    }
+    DBI::dbExecute(con, "UPDATE device_trust SET last_seen_at = :now WHERE trust_id = :id",
+                   params = list(now = now, id = row$trust_id[1]))
+    as.list(row[1, ])
+  }, error = function(e) NULL)
+}
+
+cops_device_trust_list <- function(limit = 1000L) {
+  path <- cops_enrollment_db_path()
+  if (!file.exists(path)) return(data.frame())
+  con <- tryCatch(DBI::dbConnect(RSQLite::SQLite(), path), error = function(e) NULL)
+  if (is.null(con)) return(data.frame())
+  on.exit(DBI::dbDisconnect(con), add = TRUE)
+  tryCatch(DBI::dbGetQuery(con,
+    "SELECT trust_id, username, enrollment_id, created_at, expires_at, last_seen_at, source_ip, status " %+%
+      "FROM device_trust ORDER BY last_seen_at DESC LIMIT :lim",
+    params = list(lim = as.integer(limit))),
+    error = function(e) data.frame())
+}
+
+cops_device_trust_revoke <- function(trust_id) {
+  path <- cops_enrollment_db_path()
+  if (!file.exists(path)) return(FALSE)
+  con <- tryCatch(DBI::dbConnect(RSQLite::SQLite(), path), error = function(e) NULL)
+  if (is.null(con)) return(FALSE)
+  on.exit(DBI::dbDisconnect(con), add = TRUE)
+  tryCatch({
+    n <- DBI::dbExecute(con,
+      "UPDATE device_trust SET status = 'REVOKED' WHERE trust_id = :id AND status = 'ACTIVE'",
+      params = list(id = as.character(trust_id)))
+    as.integer(n) == 1L
+  }, error = function(e) FALSE)
+}
+
+cops_enrollment_list <- function(limit = 1000L) {
+  path <- cops_enrollment_db_path()
+  if (!file.exists(path)) return(data.frame())
+  con <- tryCatch(DBI::dbConnect(RSQLite::SQLite(), path), error = function(e) NULL)
+  if (is.null(con)) return(data.frame())
+  on.exit(DBI::dbDisconnect(con), add = TRUE)
+  tryCatch(DBI::dbGetQuery(con,
+    "SELECT enrollment_id, username, status, detected_os, detected_browser, " %+%
+      "created_at, expires_at, ca_downloaded_at, tls_verified_at, authenticated_at " %+%
+      "FROM enrollments ORDER BY created_at DESC LIMIT :lim",
+    params = list(lim = as.integer(limit))),
+    error = function(e) data.frame())
+}
+
+cops_enrollment_revoke <- function(enrollment_id) {
+  path <- cops_enrollment_db_path()
+  if (!file.exists(path)) return(FALSE)
+  con <- tryCatch(DBI::dbConnect(RSQLite::SQLite(), path), error = function(e) NULL)
+  if (is.null(con)) return(FALSE)
+  on.exit(DBI::dbDisconnect(con), add = TRUE)
+  tryCatch({
+    n <- DBI::dbExecute(con,
+      "UPDATE enrollments SET status = 'REVOKED', revoked_at = :now " %+%
+        "WHERE enrollment_id = :id AND status NOT IN ('REVOKED','AUTHENTICATED')",
+      params = list(now = as.integer(Sys.time()), id = as.character(enrollment_id)))
+    as.integer(n) == 1L
+  }, error = function(e) FALSE)
+}
+
+cops_device_trust_mark_authenticated <- function(raw_token, username) {
+  if (!is.character(raw_token) || length(raw_token) != 1L ||
+      !grepl("^[A-Za-z0-9_-]{40,64}$", raw_token)) return(FALSE)
+  username <- cops_validate_username(username)
+  if (is.null(username)) return(FALSE)
+  path <- cops_enrollment_db_path()
+  if (!file.exists(path)) return(FALSE)
+  con <- tryCatch(DBI::dbConnect(RSQLite::SQLite(), path), error = function(e) NULL)
+  if (is.null(con)) return(FALSE)
+  on.exit(DBI::dbDisconnect(con), add = TRUE)
+  tryCatch({
+    now <- as.integer(Sys.time())
+    trust <- DBI::dbGetQuery(con,
+      "SELECT trust_id, enrollment_id, username FROM device_trust WHERE token_hash = :h AND status = 'ACTIVE'",
+      params = list(h = cops_device_trust_hash(raw_token)))
+    if (nrow(trust) != 1L || !identical(as.character(trust$username[1]), username)) return(FALSE)
+    enrollment_id <- as.character(trust$enrollment_id[1])
+    changed <- DBI::dbWithTransaction(con, {
+      n <- DBI::dbExecute(con,
+        "UPDATE enrollments SET status = 'AUTHENTICATED', authenticated_at = :now, completed_at = :now, last_seen_at = :now " %+%
+          "WHERE enrollment_id = :id AND username = :username AND status = 'AUTH_REQUIRED'",
+        params = list(now = now, id = enrollment_id, username = username))
+      if (n == 1L) {
+        DBI::dbExecute(con,
+          "INSERT INTO enrollment_events (enrollment_id, username, event_type, event_at, source_ip, detail) " %+%
+            "VALUES (:id, :username, 'authenticated', :now, '127.0.0.1', '')",
+          params = list(id = enrollment_id, username = username, now = now))
+      }
+      n
+    })
+    as.integer(changed) == 1L
+  }, error = function(e) FALSE)
+}
+
+cops_device_enrollment_required_ui <- function() {
+  host <- cops_tls_expected_host()
+  div(class = "cops-login-overlay cops-secure-required",
+    div(class = "cops-login-card cops-secure-required-card",
+      tags$img(src = "brand/logos/svg/cops-mark-light.svg",
+               class = "cops-login-logo", alt = "COPS"),
+      div(class = "cops-login-title", "COPS Login"),
+      div(class = "cops-login-sub",
+          "Secure device enrollment is required."),
+      div(class = "cops-tls-warning",
+          strong("Do not enter credentials or bypass a certificate warning."),
+          p("Authentication is unavailable until this device completes the approved certificate installation.")),
+      tags$a(class = "btn btn-primary btn-block",
+             href = paste0("http://", host, "/setup"), "Configure Secure Access"),
+      tags$p(class = "cops-muted", "Managed devices with a pre-deployed trust cookie can sign in directly.")
+    )
+  )
+}
+
 cops_secure_access_required_ui <- function() {
   host <- cops_tls_expected_host()
   div(class = "cops-login-overlay cops-secure-required",
@@ -108,6 +273,21 @@ cops_enrollment_token_from_search <- function(search) {
   for (part in parts) {
     pair <- strsplit(part, "=", fixed = TRUE)[[1]]
     if (length(pair) >= 2L && identical(utils::URLdecode(pair[1]), "enrollment")) {
+      token <- utils::URLdecode(paste(pair[-1], collapse = "="))
+      if (grepl("^[A-Za-z0-9_-]{40,64}$", token)) return(token)
+    }
+  }
+  ""
+}
+
+cops_transition_token_from_search <- function(search) {
+  if (is.null(search) || length(search) == 0L) return("")
+  query <- sub("^\\?", "", as.character(search[1]))
+  if (!nzchar(query)) return("")
+  parts <- strsplit(query, "&", fixed = TRUE)[[1]]
+  for (part in parts) {
+    pair <- strsplit(part, "=", fixed = TRUE)[[1]]
+    if (length(pair) >= 2L && identical(utils::URLdecode(pair[1]), "t")) {
       token <- utils::URLdecode(paste(pair[-1], collapse = "="))
       if (grepl("^[A-Za-z0-9_-]{40,64}$", token)) return(token)
     }
@@ -244,7 +424,7 @@ cops_tls_protocol_probe <- function(protocol = c("tls1_2", "tls1_3")) {
 }
 
 cops_tls_enrollment_summary <- function() {
-  empty <- list(total = 0L, verified = 0L, pending = 0L)
+  empty <- list(total = 0L, verified = 0L, pending = 0L, expired = 0L, failed = 0L)
   path <- cops_enrollment_db_path()
   if (!file.exists(path)) return(empty)
   con <- tryCatch(DBI::dbConnect(RSQLite::SQLite(), path), error = function(e) NULL)
@@ -254,9 +434,21 @@ cops_tls_enrollment_summary <- function() {
     df <- DBI::dbGetQuery(con, "SELECT status, COUNT(*) AS n FROM enrollments GROUP BY status")
     counts <- stats::setNames(as.integer(df$n), df$status)
     getn <- function(keys) sum(counts[intersect(keys, names(counts))], na.rm = TRUE)
-    list(total = sum(counts, na.rm = TRUE),
-         verified = getn(c("TLS_VERIFIED", "AUTH_REQUIRED", "AUTHENTICATED")),
-         pending = getn(c("USER_VERIFIED", "CA_DOWNLOADED", "TLS_VERIFIED", "AUTH_REQUIRED")))
+    today <- as.integer(Sys.time()) - 86400
+    recent <- DBI::dbGetQuery(con,
+      "SELECT event_type, COUNT(*) AS n FROM enrollment_events WHERE event_at >= :today GROUP BY event_type",
+      params = list(today = today))
+    rec_counts <- stats::setNames(as.integer(recent$n), recent$event_type)
+    list(
+      total = sum(counts, na.rm = TRUE),
+      verified = getn(c("TLS_VERIFIED", "DEVICE_VERIFIED", "AUTH_REQUIRED", "AUTHENTICATED")),
+      pending = getn(c("USER_VERIFIED", "CA_DOWNLOADED", "INSTALLER_DOWNLOADED")),
+      expired = getn(c("EXPIRED")),
+      failed = sum(as.integer(c(rec_counts["tls_verification_failed"], rec_counts["transition_token_invalid"])), na.rm = TRUE),
+      states = counts,
+      today_success = as.integer(rec_counts["transition_token_consumed"]) %cops_or% 0L,
+      today_failed = sum(as.integer(c(rec_counts["tls_verification_failed"], rec_counts["transition_token_invalid"])), na.rm = TRUE)
+    )
   }, error = function(e) empty)
 }
 
@@ -277,18 +469,29 @@ cops_tls_enrollment_logs <- function(limit = 100L) {
 cops_tls_security_ui <- function() {
   div(class = "cops-tls-admin",
     div(class = "cops-tls-admin-head",
-      div(h3("TLS / Certificates"),
-          p(class = "cops-muted", "Read-only HTTPS, certificate, and enrollment health. Private keys are never available in this interface.")),
+      div(h3("Device Enrollment"),
+          p(class = "cops-muted", "Certificate trust, device enrollment lifecycle, and COPS Root CA health. Private keys are never available in this interface.")),
       div(class = "cops-tls-admin-actions",
         actionButton("tls_test", "Test TLS", icon = icon("shield"), class = "btn btn-sm btn-primary"),
         tags$a(class = "btn btn-sm btn-default", href = "/ca/cops-root-ca.crt",
                download = "cops-root-ca.crt", icon("download"), " Public CA"),
         actionButton("tls_copy_fingerprint", "Copy Fingerprint", icon = icon("copy"), class = "btn btn-sm btn-default"),
-        actionButton("tls_logs_refresh", "Refresh Logs", icon = icon("refresh"), class = "btn btn-sm btn-default")
+        actionButton("tls_logs_refresh", "Refresh Logs", icon = icon("refresh"), class = "btn btn-sm btn-default"),
+        actionButton("tls_enrollment_refresh", "Refresh Enrollments", icon = icon("refresh"), class = "btn btn-sm btn-default"),
+        actionButton("tls_enrollment_revoke", "Revoke Pending Enrollment", icon = icon("ban"), class = "btn btn-sm btn-warning"),
+        actionButton("tls_device_trust_refresh", "Refresh Devices", icon = icon("refresh"), class = "btn btn-sm btn-default"),
+        actionButton("tls_device_trust_revoke", "Revoke Device Trust", icon = icon("ban"), class = "btn btn-sm btn-warning")
       )
     ),
     uiOutput("tls_status_view"),
     uiOutput("tls_test_result"),
+    hr(),
+    h4("Recent enrollments"),
+    DT::DTOutput("tls_enrollment_table"),
+    hr(),
+    h4("Trusted devices"),
+    DT::DTOutput("tls_device_trust_table"),
+    hr(),
     h4("Recent enrollment security events"),
     DT::DTOutput("tls_enrollment_logs")
   )
@@ -301,6 +504,7 @@ cops_tls_status_ui <- function(snapshot, enrollments) {
   healthy <- isTRUE(snapshot$https) && identical(snapshot$hostname, cops_tls_expected_host()) &&
     cops_tls_expected_host() %in% snapshot$san && !isTRUE(snapshot$self_signed) &&
     !is.na(snapshot$days_remaining) && snapshot$days_remaining > 0L
+  req <- cops_device_enrollment_required()
   div(
     class = "cops-tls-status-grid",
     div(class = paste("cops-tls-status-card", if (healthy) "ok" else "warn"),
@@ -310,8 +514,10 @@ cops_tls_status_ui <- function(snapshot, enrollments) {
         small(paste("SAN:", if (length(snapshot$san)) paste(snapshot$san, collapse = ", ") else "missing"))),
     div(class = "cops-tls-status-card", span("Certificate expiry"), strong(val(snapshot$expires)),
         small(if (is.na(snapshot$days_remaining)) "Days remaining unavailable" else paste(snapshot$days_remaining, "days remaining"))),
-    div(class = "cops-tls-status-card", span("Enrollment activity"), strong(enrollments$total),
-        small(paste(enrollments$verified, "verified ·", enrollments$pending, "pending"))),
+    div(class = "cops-tls-status-card", span("Enrollment gate"), strong(if (req) "Required" else "Permissive"),
+        small(if (req) "All new devices must complete certificate enrollment" else "Managed/pretrusted devices may sign in directly")),
+    div(class = "cops-tls-status-card", span("Today"), strong(enrollments$total),
+        small(paste(enrollments$today_success %||% 0L, "success ·", enrollments$pending %||% 0L, "pending ·", enrollments$today_failed %||% 0L, "failed"))),
     div(class = "cops-tls-status-card wide", span("Issuer"), strong(val(snapshot$issuer)),
         small(paste("Chain length:", snapshot$chain_length))),
     div(class = "cops-tls-status-card wide", span("Root CA SHA-256"),

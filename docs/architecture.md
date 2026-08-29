@@ -178,6 +178,44 @@ It reads the merged snapshot from disk on a 2-second poll timer:
 - [Collectors](collectors.md) — the three independent collectors in detail
 - [Security](security.md) — SSH topology, credential protection, authorization
 
+## Device certificate enrollment sequence
+
+```mermaid
+sequenceDiagram
+    participant D as Unmanaged device
+    participant N as Nginx (COPS_FND)
+    participant B as Bootstrap (127.0.0.1:8090)
+    participant S as Shiny (COPS_MGMT via tunnel)
+
+    D->>N: GET http://cops.case.edu/setup
+    N->>B: /setup
+    B-->>D: Secure setup page
+    D->>N: POST /setup/validate (username)
+    N->>B: /setup/validate
+    B->>B: getent passwd USER
+    B-->>D: Enrollment token + CA + installer
+    D->>D: Installer verifies CA fingerprint
+    D->>D: Installer installs CA into OS trust store
+    D->>N: POST https://cops.case.edu/api/enrollment/verify
+    N->>B: /api/enrollment/verify
+    B->>B: Validate token + trusted proxy context
+    B-->>D: Transition token / complete_url
+    D->>N: GET https://cops.case.edu/enrollment/complete?t=...
+    N->>B: /enrollment/complete
+    B->>B: Consume transition token
+    B->>B: Set cops_device_trust HttpOnly Secure cookie
+    B-->>D: Redirect to https://cops.case.edu/
+    D->>N: GET /
+    N->>S: Shiny app
+    S->>S: Verify cops_device_trust cookie
+    S-->>D: COPS login form (username + TOTP)
+    D->>S: TOTP
+    S-->>D: COPS dashboard
+```
+
+A managed/pretrusted device with a deployed `cops_device_trust` cookie skips
+the setup/installer flow and reaches the login form directly.
+
 ## Infographic
 
 ![Architecture Overview](infographics/architecture-overview.svg)

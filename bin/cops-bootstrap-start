@@ -1,0 +1,26 @@
+#!/bin/bash
+# cops-bootstrap-start — launch the COPS certificate onboarding service.
+# Binds to 127.0.0.1 only.  Never bind to a public interface.
+#
+# Override COPS_BOOTSTRAP_HOST, COPS_BOOTSTRAP_PORT, and other config in
+# /etc/cops/cops.env or via Environment= lines in the systemd unit.
+
+set -e
+
+APP_DIR="${COPS_APP_DIR:-$(dirname "$(dirname "$0")")}"
+HOST="${COPS_BOOTSTRAP_HOST:-127.0.0.1}"
+PORT="${COPS_BOOTSTRAP_PORT:-8090}"
+VENV="${COPS_BOOTSTRAP_VENV:-$APP_DIR/.venv-bootstrap}"
+
+if [ "$HOST" = "0.0.0.0" ]; then
+  echo "cops-bootstrap-start: refusing to bind 0.0.0.0" >&2
+  exit 1
+fi
+
+if [ ! -x "$VENV/bin/uvicorn" ]; then
+  echo "cops-bootstrap-start: virtualenv uvicorn not found at $VENV" >&2
+  exit 1
+fi
+
+exec "$VENV/bin/uvicorn" --app-dir "$APP_DIR" bootstrap.cops_bootstrap:app \
+  --host "$HOST" --port "$PORT" --no-server-header
