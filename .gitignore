@@ -19,6 +19,12 @@ config/cron-jobs.yml
 .env.*
 config/*credential*
 config/*secret*
+*.key
+*.csr
+*.p12
+*.pfx
+*.srl
+*.token
 
 # Runtime cache and temp files
 /var/cache/

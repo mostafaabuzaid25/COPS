@@ -70,6 +70,8 @@ cops_enrollment_token_create <- function(username, purpose = "enrollment", actor
     # Send email
     sent <- if (purpose == "reset") {
       cops_send_reset_token(u, token, exp_min)
+    } else if (purpose == "device_enrollment") {
+      cops_send_device_enrollment_token(u, token, exp_min)
     } else {
       cops_send_enrollment_token(u, token, exp_min)
     }

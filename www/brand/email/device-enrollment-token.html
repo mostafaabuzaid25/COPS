@@ -1,0 +1,14 @@
+<h1 class="email-title" style="font-size:22px; font-weight:700; color:#F4F7FB; margin:0 0 12px;">Authorize a COPS device</h1>
+<p class="email-p" style="color:#9AA9BC; margin:0 0 14px;">Hello <strong style="color:#F4F7FB;">{{username}}</strong>, use this short-lived code only on the trusted HTTPS COPS device-enrollment page.</p>
+
+<div class="email-section" style="background:#121923; border:1px solid #2B394A; border-radius:8px; padding:20px; margin:16px 0; text-align:center;">
+  <h2 style="font-size:16px; color:#F4F7FB; margin:0 0 12px;">Device enrollment code</h2>
+  <div class="email-code" style="display:inline-block; background:#0B1017; border:1px solid #155EEF; border-radius:6px; color:#F4F7FB; font-family:Consolas,monospace; font-size:22px; letter-spacing:2px; padding:12px 20px; margin:8px 0;">{{enrollment_code}}</div>
+  <p class="email-p" style="color:#9AA9BC; margin:8px 0 0;">Expires in <strong style="color:#F4F7FB;">{{expires_minutes}} minutes</strong>.</p>
+</div>
+
+<div class="email-section" style="background:#121923; border:1px solid #2B394A; border-radius:8px; padding:20px; margin:16px 0;">
+  <p class="email-p" style="color:#9AA9BC; margin:0;">This code authorizes one device certificate issuance. It does not authenticate a COPS user, replace TOTP, or grant a role.</p>
+</div>
+
+<p class="email-p" style="color:#9AA9BC; margin:0 0 14px;">If you did not request device enrollment, contact a COPS administrator immediately.</p>

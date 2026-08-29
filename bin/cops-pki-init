@@ -1,0 +1,6 @@
+#!/bin/bash
+# Explicit one-time PKI initialization. Existing files are never overwritten.
+set -euo pipefail
+APP_DIR="${COPS_APP_DIR:-$(dirname "$(dirname "$0")")}" 
+VENV="${COPS_BOOTSTRAP_VENV:-$APP_DIR/.venv-bootstrap}"
+exec "$VENV/bin/python" -m bootstrap.pki_init "$@"

@@ -42,6 +42,25 @@ COPS_NOTIFICATION_TEMPLATES <- list(
       sep = "\n"
     )
   ),
+  device_enrollment_token = list(
+    subject = "COPS Device Enrollment Code",
+    text = paste(
+      "Hello {{username}},",
+      "",
+      "A request was made to enroll a device for COPS mutual-TLS access.",
+      "",
+      "Device enrollment code: {{enrollment_code}}",
+      "Expires in: {{expires_minutes}} minutes",
+      "",
+      "Return to the trusted HTTPS COPS device-enrollment page and enter this code.",
+      "The code authorizes one device certificate issuance only. It does not sign you in to COPS.",
+      "",
+      "If you did not request this, contact a COPS administrator immediately.",
+      "",
+      "COPS Cluster Operations",
+      sep = "\n"
+    )
+  ),
   reset_token = list(
     subject = "COPS Authenticator Reset Code",
     text = paste(
