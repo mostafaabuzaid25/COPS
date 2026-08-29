@@ -67,8 +67,7 @@ cops_tls_request_proxy_authenticated <- function(request) {
 
 cops_request_is_secure <- function(request) {
   if (cops_tls_allow_insecure_development()) return(TRUE)
-  if (!cops_tls_request_from_loopback(request) ||
-      !cops_tls_request_proxy_authenticated(request)) return(FALSE)
+  if (!cops_tls_request_proxy_authenticated(request)) return(FALSE)
   proto <- tolower(trimws(cops_tls_request_value(request, "HTTP_X_FORWARDED_PROTO")))
   host <- tolower(trimws(cops_tls_request_value(
     request, "HTTP_X_FORWARDED_HOST", cops_tls_request_value(request, "HTTP_HOST"))))
@@ -78,8 +77,7 @@ cops_request_is_secure <- function(request) {
 
 cops_request_source_ip <- function(request) {
   remote <- cops_tls_request_value(request, "REMOTE_ADDR")
-  if (!cops_tls_request_from_loopback(request) ||
-      !cops_tls_request_proxy_authenticated(request)) return(substr(remote, 1L, 64L))
+  if (!cops_tls_request_proxy_authenticated(request)) return(substr(remote, 1L, 64L))
   candidate <- trimws(strsplit(cops_tls_request_value(request, "HTTP_X_FORWARDED_FOR"),
                                ",", fixed = TRUE)[[1]][1])
   valid <- tryCatch({ ipaddress::ip_address(candidate); TRUE }, error = function(e) FALSE)

@@ -36,7 +36,7 @@ request <- list(REMOTE_ADDR = "127.0.0.1", HTTP_X_COPS_PROXY_SECRET = proxy_secr
   HTTP_X_COPS_CLIENT_DN = "CN=device")
 
 # Client-supplied headers do not matter on a direct connection.
-forged <- request; forged$REMOTE_ADDR <- "192.0.2.44"
+forged <- request; forged$REMOTE_ADDR <- "192.0.2.44"; forged$HTTP_X_COPS_PROXY_SECRET <- "client-supplied-fake"
 stopifnot(!cops_request_is_secure(forged), !cops_mtls_context(forged)$valid)
 
 # Correct proxy secret, HTTPS host, SUCCESS metadata, and ACTIVE registry row are all required.
