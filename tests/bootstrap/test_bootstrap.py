@@ -252,6 +252,69 @@ class BootstrapTests(unittest.TestCase):
         )
         self.assertEqual(bad.status_code, 404)
 
+    def test_source_ip_spoofing_requires_proxy_secret(self):
+        """X-Forwarded-For must not be trusted unless the proxy secret is valid."""
+        with mock.patch("bootstrap.cops_bootstrap.linux_user_exists", return_value=True):
+            # Without the proxy secret, a forged X-Forwarded-For is ignored.
+            self.client.post(
+                "/setup/validate",
+                content="username=testspoof",
+                headers={"x-forwarded-for": "8.8.8.8"},
+            )
+            row = self.row()
+            self.assertEqual(row["source_ip"], "127.0.0.1")
+
+            # With a valid proxy secret, the forwarded address is accepted.
+            self.client.post(
+                "/setup/validate",
+                content="username=testtrusted",
+                headers={"x-cops-proxy-secret": "a" * 64,
+                         "x-forwarded-for": "9.9.9.9",
+                         "x-forwarded-host": "cops.case.edu"},
+            )
+            con = sqlite3.connect(self.settings.database)
+            con.row_factory = sqlite3.Row
+            try:
+                trusted = con.execute(
+                    "SELECT * FROM enrollments WHERE username=?",
+                    ("testtrusted",)
+                ).fetchone()
+            finally:
+                con.close()
+            self.assertIsNotNone(trusted)
+            self.assertEqual(trusted["source_ip"], "9.9.9.9")
+
+    def test_internal_endpoints_reject_non_loopback(self):
+        """Internal endpoints must be reachable only from loopback."""
+        external = TestClient(self.app, client=("10.0.0.1", 12345))
+        self.create_enrollment()
+        response = external.get(
+            "/internal/status",
+            headers={"x-cops-internal-secret": "a" * 64},
+        )
+        self.assertEqual(response.status_code, 404)
+
+    def test_placeholder_proxy_secret_is_rejected(self):
+        """Obvious placeholder proxy secrets must not be accepted as valid."""
+        placeholder = self.settings.proxy_secret_file.parent / "placeholder.secret"
+        placeholder.write_text("CHANGE-ME-IN-/etc/nginx/cops-proxy-secret", encoding="ascii")
+        bad_settings = Settings(
+            hostname="cops.case.edu",
+            database=self.settings.database,
+            ca_certificate=self.settings.ca_certificate,
+            proxy_secret_file=placeholder,
+            token_ttl_seconds=900,
+            getent_path="/usr/bin/getent",
+            brand_name="COPS Secure Access",
+        )
+        bad_app = create_app(bad_settings)
+        bad_client = TestClient(bad_app, client=("127.0.0.1", 55000))
+        response = bad_client.get(
+            "/internal/status",
+            headers={"x-cops-internal-secret": "CHANGE-ME-IN-/etc/nginx/cops-proxy-secret"},
+        )
+        self.assertEqual(response.status_code, 404)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -12,6 +12,9 @@ if (!exists("cops_sel_lookup", mode = "function")) {
 if (!exists("cops_report_render", mode = "function")) {
   source("R/report_render.R")
 }
+if (!exists("cops_report_root", mode = "function")) {
+  source("R/utils.R")
+}
 
 # -----------------------------------------------------------------------------
 # File writers
@@ -19,6 +22,15 @@ if (!exists("cops_report_render", mode = "function")) {
 
 cops_report_download <- function(data, file, version = "1.0.0", cache_file = NULL) {
   if (is.null(cache_file)) cache_file <- cops_report_latest_path()
+  reports_dir <- cops_report_root()
+  cache_file <- suppressWarnings(normalizePath(as.character(cache_file)[1L], mustWork = FALSE))
+  file <- suppressWarnings(normalizePath(as.character(file)[1L], mustWork = FALSE))
+  if (is.na(cache_file) || (!cops_path_is_under(cache_file, reports_dir) && !cops_path_is_under(cache_file, tempdir()))) {
+    stop("Report cache file must be under the reports directory or a temporary directory")
+  }
+  if (is.na(file) || (!cops_path_is_under(file, reports_dir) && !cops_path_is_under(file, tempdir()))) {
+    stop("Report download destination is outside the allowed directories")
+  }
   if (!cops_report_html_valid(cache_file)) {
     cache_file <- cops_report_publish_latest(data, version, cache_file)
   }
@@ -35,9 +47,18 @@ cops_report_pdf_latest_path <- function() {
 
 cops_report_pdf_publish_latest <- function(html_file, version = "1.0.0", latest_file = NULL) {
   if (is.null(latest_file)) latest_file <- cops_report_pdf_latest_path()
-  latest_file <- normalizePath(latest_file, mustWork = FALSE)
+  reports_dir <- cops_report_root()
+  latest_file <- suppressWarnings(normalizePath(as.character(latest_file)[1L], mustWork = FALSE))
+  html_file <- suppressWarnings(normalizePath(as.character(html_file)[1L], mustWork = FALSE))
+  if (is.na(latest_file) || (!cops_path_is_under(latest_file, reports_dir) && !cops_path_is_under(latest_file, tempdir()))) {
+    stop("PDF latest path must be under the reports directory or a temporary directory")
+  }
+  if (is.na(html_file) || (!cops_path_is_under(html_file, reports_dir) && !cops_path_is_under(html_file, tempdir()))) {
+    stop("HTML source for PDF conversion must be under the reports directory or a temporary directory")
+  }
   output_dir <- dirname(latest_file)
   if (!dir.exists(output_dir)) dir.create(output_dir, recursive = TRUE, mode = "0700")
+  if (dir.exists(output_dir)) Sys.chmod(output_dir, "0700")
   if (!file.exists(html_file)) stop("HTML report not found: ", html_file)
   if (!requireNamespace("rmarkdown", quietly = TRUE)) stop("The rmarkdown package is required")
   if (!rmarkdown::pandoc_available()) {
@@ -65,6 +86,15 @@ cops_report_pdf_publish_latest <- function(html_file, version = "1.0.0", latest_
 
 cops_report_pdf_download <- function(file, cache_file = NULL) {
   if (is.null(cache_file)) cache_file <- cops_report_pdf_latest_path()
+  reports_dir <- cops_report_root()
+  cache_file <- suppressWarnings(normalizePath(as.character(cache_file)[1L], mustWork = FALSE))
+  file <- suppressWarnings(normalizePath(as.character(file)[1L], mustWork = FALSE))
+  if (is.na(cache_file) || (!cops_path_is_under(cache_file, reports_dir) && !cops_path_is_under(cache_file, tempdir()))) {
+    stop("PDF cache file must be under the reports directory or a temporary directory")
+  }
+  if (is.na(file) || (!cops_path_is_under(file, reports_dir) && !cops_path_is_under(file, tempdir()))) {
+    stop("PDF download destination is outside the allowed directories")
+  }
   if (is.null(cache_file) || !length(cache_file) || !file.exists(cache_file)) {
     stop("Data center PDF is not available")
   }

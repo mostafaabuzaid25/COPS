@@ -277,7 +277,7 @@ cops_rule_node_in_scope <- function(node, rule, nodes = NULL) {
   if (identical(st, "has_gpu")) return(isTRUE(node$has_gpu))
   if (identical(st, "cpu_nodes")) return(tolower(as.character(node$type)) == "cpu")
   if (identical(st, "gpu_nodes")) return(tolower(as.character(node$type)) == "gpu")
-  TRUE
+  FALSE
 }
 
 #' Describe whether a rule can be evaluated against the current snapshot.
@@ -1398,7 +1398,12 @@ cops_rule_validate <- function(rule, con = NULL) {
   }
 
   st <- cops_or_dash(rule$scope_type, "all")
+  valid_scope_types <- c("all", "all_infrastructure", "node", "nodes", "cluster", "clusters",
+                         "rack", "node_type", "has_gpu", "cpu_nodes", "gpu_nodes")
   if (!nzchar(st)) errors <- c(errors, "Scope type is required")
+  if (nzchar(st) && !(st %in% valid_scope_types)) {
+    errors <- c(errors, paste0("Scope type is not valid: ", st))
+  }
   needs_scope <- st %in% c("node", "nodes", "cluster", "clusters", "rack", "node_type")
   sv <- cops_or_dash(rule$scope_value, "")
   if (needs_scope && !nzchar(sv)) {

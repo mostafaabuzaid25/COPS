@@ -2,6 +2,12 @@
 
 library(data.table)
 
+# Report path helpers live in R/utils.R; ensure they are available when this
+# file is sourced stand-alone (e.g. in the network report unit test).
+if (!exists("cops_report_root", mode = "function")) {
+  source("R/utils.R")
+}
+
 .cops_netrep_colors <- c(
   navy = "#0A304E", blue = "#2166D1", cyan = "#53A8E2", green = "#18864B",
   amber = "#B56B00", red = "#C91F37", gray = "#687789", light = "#E8EEF5"
@@ -452,17 +458,19 @@ cops_netrep_table_quality <- function(rp, caption = NULL) {
 cops_network_report_render <- function(model, output_file = NULL, version = "1.0.0") {
   app_dir <- if (exists("cops_site", mode = "function")) cops_site()$app_dir else Sys.getenv("COPS_APP_DIR", "/opt/COPS")
   if (is.null(app_dir) || !nzchar(app_dir)) app_dir <- Sys.getenv("COPS_APP_DIR", "/opt/COPS")
+  reports_dir <- cops_report_root()
   if (is.null(output_file)) {
-    reports_dir <- if (exists("cops_site", mode = "function")) cops_site()$reports_dir else ""
-    if (is.null(reports_dir) || !length(reports_dir) || !nzchar(reports_dir)) {
-      reports_dir <- Sys.getenv("COPS_REPORTS_DIR", "/var/cache/cops-hpc-ops/reports")
-    }
     output_file <- file.path(reports_dir,
       paste0("COPS_Network_Report_", format(Sys.time(), "%Y-%m-%d_%H%M%S"), ".html"))
   }
-  output_file <- normalizePath(output_file, mustWork = FALSE)
+  output_file <- suppressWarnings(normalizePath(as.character(output_file)[1L], mustWork = FALSE))
+  if (is.na(output_file) || !nzchar(output_file)) stop("Network report output file path is invalid")
+  if (!cops_path_is_under(output_file, reports_dir) && !cops_path_is_under(output_file, tempdir())) {
+    stop("Network report output file must be under the reports directory or a temporary directory")
+  }
   output_dir <- dirname(output_file)
   if (!dir.exists(output_dir)) dir.create(output_dir, recursive = TRUE, mode = "0700")
+  if (dir.exists(output_dir)) Sys.chmod(output_dir, "0700")
   if (!requireNamespace("rmarkdown", quietly = TRUE)) stop("The rmarkdown package is required")
   if (!rmarkdown::pandoc_available()) {
     bundled_pandoc <- "/opt/quarto-1.10.18/bin/tools/x86_64/pandoc"
@@ -498,12 +506,7 @@ cops_network_report_render <- function(model, output_file = NULL, version = "1.0
 # ---------------------------------------------------------------------------
 
 cops_network_report_latest_path <- function() {
-  reports_dir <- if (exists("cops_site", mode = "function")) cops_site()$reports_dir else ""
-  if (is.null(reports_dir) || !length(reports_dir) || !nzchar(reports_dir)) {
-    reports_dir <- Sys.getenv("COPS_REPORTS_DIR", "/var/cache/cops-hpc-ops/reports")
-  }
-  if (!dir.exists(reports_dir)) dir.create(reports_dir, recursive = TRUE, mode = "0700")
-  file.path(reports_dir, "COPS_Network_Report_Latest.html")
+  file.path(cops_report_root(), "COPS_Network_Report_Latest.html")
 }
 
 cops_network_report_pdf_latest_path <- function() {
@@ -512,9 +515,18 @@ cops_network_report_pdf_latest_path <- function() {
 
 cops_network_report_pdf_publish_latest <- function(html_file, latest_file = NULL) {
   if (is.null(latest_file)) latest_file <- cops_network_report_pdf_latest_path()
-  latest_file <- normalizePath(latest_file, mustWork = FALSE)
+  reports_dir <- cops_report_root()
+  latest_file <- suppressWarnings(normalizePath(as.character(latest_file)[1L], mustWork = FALSE))
+  html_file <- suppressWarnings(normalizePath(as.character(html_file)[1L], mustWork = FALSE))
+  if (is.na(latest_file) || (!cops_path_is_under(latest_file, reports_dir) && !cops_path_is_under(latest_file, tempdir()))) {
+    stop("Network PDF latest path must be under the reports directory or a temporary directory")
+  }
+  if (is.na(html_file) || (!cops_path_is_under(html_file, reports_dir) && !cops_path_is_under(html_file, tempdir()))) {
+    stop("Network HTML source for PDF conversion must be under the reports directory or a temporary directory")
+  }
   output_dir <- dirname(latest_file)
   if (!dir.exists(output_dir)) dir.create(output_dir, recursive = TRUE, mode = "0700")
+  if (dir.exists(output_dir)) Sys.chmod(output_dir, "0700")
   if (!file.exists(html_file)) stop("Network HTML report not found: ", html_file)
   if (!requireNamespace("rmarkdown", quietly = TRUE)) stop("The rmarkdown package is required")
   if (!rmarkdown::pandoc_available()) {
@@ -549,9 +561,14 @@ cops_network_report_html_valid <- function(path, min_bytes = 1024L) {
 
 cops_network_report_publish_latest <- function(model, version = "1.0.0", latest_file = NULL) {
   if (is.null(latest_file)) latest_file <- cops_network_report_latest_path()
-  latest_file <- normalizePath(latest_file, mustWork = FALSE)
+  reports_dir <- cops_report_root()
+  latest_file <- suppressWarnings(normalizePath(as.character(latest_file)[1L], mustWork = FALSE))
+  if (is.na(latest_file) || (!cops_path_is_under(latest_file, reports_dir) && !cops_path_is_under(latest_file, tempdir()))) {
+    stop("Network report latest path must be under the reports directory or a temporary directory")
+  }
   output_dir <- dirname(latest_file)
   if (!dir.exists(output_dir)) dir.create(output_dir, recursive = TRUE, mode = "0700")
+  if (dir.exists(output_dir)) Sys.chmod(output_dir, "0700")
   staging <- tempfile("cops-network-latest-", tmpdir = output_dir, fileext = ".html")
   on.exit(if (file.exists(staging)) unlink(staging, force = TRUE), add = TRUE)
   rendered <- cops_network_report_render(model, staging, version)
@@ -571,6 +588,15 @@ cops_network_report_publish_latest <- function(model, version = "1.0.0", latest_
 
 cops_network_report_download <- function(model, file, version = "1.0.0", cache_file = NULL) {
   if (is.null(cache_file)) cache_file <- cops_network_report_latest_path()
+  reports_dir <- cops_report_root()
+  cache_file <- suppressWarnings(normalizePath(as.character(cache_file)[1L], mustWork = FALSE))
+  file <- suppressWarnings(normalizePath(as.character(file)[1L], mustWork = FALSE))
+  if (is.na(cache_file) || (!cops_path_is_under(cache_file, reports_dir) && !cops_path_is_under(cache_file, tempdir()))) {
+    stop("Network report cache file must be under the reports directory or a temporary directory")
+  }
+  if (is.na(file) || (!cops_path_is_under(file, reports_dir) && !cops_path_is_under(file, tempdir()))) {
+    stop("Network report download destination is outside the allowed directories")
+  }
   if (!cops_network_report_html_valid(cache_file)) {
     cache_file <- cops_network_report_publish_latest(model, version, cache_file)
   }

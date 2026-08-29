@@ -22,6 +22,18 @@ cops_tls_proxy_secret <- function() {
   if (length(value) != 1L || nchar(value) < 32L) "" else value
 }
 
+#' Open the shared enrollment SQLite database with WAL and a busy timeout.
+#'
+#' The bootstrap service and the R code may access this database concurrently,
+#' so WAL mode and a short busy timeout are required to avoid SQLITE_BUSY
+#' errors and to prevent stale reads during updates.
+cops_enrollment_db_connect <- function(path) {
+  con <- cops_enrollment_db_connect(path)
+  DBI::dbExecute(con, "PRAGMA journal_mode=WAL")
+  DBI::dbExecute(con, "PRAGMA busy_timeout=3000")
+  con
+}
+
 cops_tls_allow_insecure_development <- function() {
   identical(tolower(Sys.getenv("COPS_ENV", "production")), "development") &&
     identical(tolower(Sys.getenv("COPS_ALLOW_INSECURE_DEV", "false")), "true")
@@ -111,7 +123,7 @@ cops_device_trust_verify <- function(raw_token, source_ip = "") {
       !grepl("^[A-Za-z0-9_-]{40,64}$", raw_token)) return(NULL)
   path <- cops_enrollment_db_path()
   if (!file.exists(path)) return(NULL)
-  con <- tryCatch(DBI::dbConnect(RSQLite::SQLite(), path), error = function(e) NULL)
+  con <- tryCatch(cops_enrollment_db_connect(path), error = function(e) NULL)
   if (is.null(con)) return(NULL)
   on.exit(DBI::dbDisconnect(con), add = TRUE)
   tryCatch({
@@ -122,11 +134,11 @@ cops_device_trust_verify <- function(raw_token, source_ip = "") {
       params = list(h = cops_device_trust_hash(raw_token)))
     if (nrow(row) != 1L) return(NULL)
     if (as.numeric(row$expires_at[1]) < now) {
-      DBI::dbExecute(con, "UPDATE device_trust SET status = 'EXPIRED' WHERE trust_id = :id",
+      DBI::dbExecute(con, "UPDATE device_trust SET status = 'EXPIRED' WHERE trust_id = :id AND status = 'ACTIVE'",
                      params = list(id = row$trust_id[1]))
       return(NULL)
     }
-    DBI::dbExecute(con, "UPDATE device_trust SET last_seen_at = :now WHERE trust_id = :id",
+    DBI::dbExecute(con, "UPDATE device_trust SET last_seen_at = :now WHERE trust_id = :id AND status = 'ACTIVE'",
                    params = list(now = now, id = row$trust_id[1]))
     as.list(row[1, ])
   }, error = function(e) NULL)
@@ -135,7 +147,7 @@ cops_device_trust_verify <- function(raw_token, source_ip = "") {
 cops_device_trust_list <- function(limit = 1000L) {
   path <- cops_enrollment_db_path()
   if (!file.exists(path)) return(data.frame())
-  con <- tryCatch(DBI::dbConnect(RSQLite::SQLite(), path), error = function(e) NULL)
+  con <- tryCatch(cops_enrollment_db_connect(path), error = function(e) NULL)
   if (is.null(con)) return(data.frame())
   on.exit(DBI::dbDisconnect(con), add = TRUE)
   tryCatch(DBI::dbGetQuery(con,
@@ -148,7 +160,7 @@ cops_device_trust_list <- function(limit = 1000L) {
 cops_device_trust_revoke <- function(trust_id) {
   path <- cops_enrollment_db_path()
   if (!file.exists(path)) return(FALSE)
-  con <- tryCatch(DBI::dbConnect(RSQLite::SQLite(), path), error = function(e) NULL)
+  con <- tryCatch(cops_enrollment_db_connect(path), error = function(e) NULL)
   if (is.null(con)) return(FALSE)
   on.exit(DBI::dbDisconnect(con), add = TRUE)
   tryCatch({
@@ -162,7 +174,7 @@ cops_device_trust_revoke <- function(trust_id) {
 cops_enrollment_list <- function(limit = 1000L) {
   path <- cops_enrollment_db_path()
   if (!file.exists(path)) return(data.frame())
-  con <- tryCatch(DBI::dbConnect(RSQLite::SQLite(), path), error = function(e) NULL)
+  con <- tryCatch(cops_enrollment_db_connect(path), error = function(e) NULL)
   if (is.null(con)) return(data.frame())
   on.exit(DBI::dbDisconnect(con), add = TRUE)
   tryCatch(DBI::dbGetQuery(con,
@@ -176,7 +188,7 @@ cops_enrollment_list <- function(limit = 1000L) {
 cops_enrollment_revoke <- function(enrollment_id) {
   path <- cops_enrollment_db_path()
   if (!file.exists(path)) return(FALSE)
-  con <- tryCatch(DBI::dbConnect(RSQLite::SQLite(), path), error = function(e) NULL)
+  con <- tryCatch(cops_enrollment_db_connect(path), error = function(e) NULL)
   if (is.null(con)) return(FALSE)
   on.exit(DBI::dbDisconnect(con), add = TRUE)
   tryCatch({
@@ -195,7 +207,7 @@ cops_device_trust_mark_authenticated <- function(raw_token, username) {
   if (is.null(username)) return(FALSE)
   path <- cops_enrollment_db_path()
   if (!file.exists(path)) return(FALSE)
-  con <- tryCatch(DBI::dbConnect(RSQLite::SQLite(), path), error = function(e) NULL)
+  con <- tryCatch(cops_enrollment_db_connect(path), error = function(e) NULL)
   if (is.null(con)) return(FALSE)
   on.exit(DBI::dbDisconnect(con), add = TRUE)
   tryCatch({
@@ -304,7 +316,7 @@ cops_enrollment_resolve <- function(token) {
       !grepl("^[A-Za-z0-9_-]{40,64}$", token)) return(NULL)
   path <- cops_enrollment_db_path()
   if (!file.exists(path)) return(NULL)
-  con <- tryCatch(DBI::dbConnect(RSQLite::SQLite(), path), error = function(e) NULL)
+  con <- tryCatch(cops_enrollment_db_connect(path), error = function(e) NULL)
   if (is.null(con)) return(NULL)
   on.exit(DBI::dbDisconnect(con), add = TRUE)
   tryCatch({
@@ -339,7 +351,7 @@ cops_enrollment_mark_authenticated <- function(token, username) {
   if (is.null(username)) return(FALSE)
   path <- cops_enrollment_db_path()
   if (!file.exists(path)) return(FALSE)
-  con <- tryCatch(DBI::dbConnect(RSQLite::SQLite(), path), error = function(e) NULL)
+  con <- tryCatch(cops_enrollment_db_connect(path), error = function(e) NULL)
   if (is.null(con)) return(FALSE)
   on.exit(DBI::dbDisconnect(con), add = TRUE)
   tryCatch({
@@ -427,7 +439,7 @@ cops_tls_enrollment_summary <- function() {
   empty <- list(total = 0L, verified = 0L, pending = 0L, expired = 0L, failed = 0L)
   path <- cops_enrollment_db_path()
   if (!file.exists(path)) return(empty)
-  con <- tryCatch(DBI::dbConnect(RSQLite::SQLite(), path), error = function(e) NULL)
+  con <- tryCatch(cops_enrollment_db_connect(path), error = function(e) NULL)
   if (is.null(con)) return(empty)
   on.exit(DBI::dbDisconnect(con), add = TRUE)
   tryCatch({
@@ -455,7 +467,7 @@ cops_tls_enrollment_summary <- function() {
 cops_tls_enrollment_logs <- function(limit = 100L) {
   path <- cops_enrollment_db_path()
   if (!file.exists(path)) return(data.frame())
-  con <- tryCatch(DBI::dbConnect(RSQLite::SQLite(), path), error = function(e) NULL)
+  con <- tryCatch(cops_enrollment_db_connect(path), error = function(e) NULL)
   if (is.null(con)) return(data.frame())
   on.exit(DBI::dbDisconnect(con), add = TRUE)
   tryCatch(DBI::dbGetQuery(con,
