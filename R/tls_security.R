@@ -193,8 +193,11 @@ cops_secure_access_required_ui <- function() {
       tags$img(src = "brand/logos/svg/cops-mark-light.svg", class = "cops-login-logo", alt = "COPS"),
       div(class = "cops-login-title", "Secure Access Required"),
       div(class = "cops-login-sub", "Authentication is unavailable outside the trusted HTTPS endpoint."),
-      div(class = "cops-tls-warning", strong("Do not enter credentials or bypass a certificate warning.")),
-      tags$a(class = "btn btn-primary btn-block", href = paste0("https://", host, "/"), "Open Secure COPS")
+      div(class = "cops-tls-warning",
+          strong("Do not enter credentials or bypass a certificate warning."),
+          p("First-time devices must install and verify the public COPS Root CA.")),
+      tags$a(class = "btn btn-primary btn-block", href = paste0("https://", host, "/setup"), "Configure Secure Access"),
+      tags$a(class = "cops-secure-setup-link", href = paste0("https://", host, "/"), "Open Secure COPS")
     )
   )
 }
@@ -314,6 +317,75 @@ cops_tls_protocol_probe <- function(protocol = c("tls1_2", "tls1_3")) {
     c("s_client", "-connect", paste0(host, ":443"), "-servername", host,
       paste0("-", protocol), "-brief"), timeout = 8, stdin = "\n")
   isTRUE(res$status == 0L) && grepl("Protocol version: TLSv1\\.[23]", paste(res$stdout, res$stderr))
+}
+
+cops_cert_download_code <- function() {
+  if (requireNamespace("sodium", quietly = TRUE)) {
+    sodium::bin2hex(sodium::random(16))
+  } else {
+    paste0(format(as.hexmode(sample(0:255, 16, replace = TRUE)), width = 2, upper.case = TRUE), collapse = "")
+  }
+}
+
+cops_cert_gate_issue <- function(username) {
+  u <- tryCatch(cops_validate_username(username), error = function(e) NULL)
+  if (is.null(u) || isTRUE(!cops_server_user_exists(u))) {
+    return(list(error = "Enter a valid Linux username."))
+  }
+  download_code <- cops_cert_download_code()
+  issue_bin <- Sys.getenv("COPS_CERT_ISSUE_BIN", file.path(getwd(), "bin", "cops-cert-issue"))
+  if (!file.exists(issue_bin)) return(list(error = "Certificate issue helper is not installed."))
+  res <- tryCatch(
+    system2(issue_bin, args = c(u, download_code), stdout = TRUE, stderr = TRUE),
+    error = function(e) character())
+  if (length(res) == 0L) return(list(error = "Certificate issue failed."))
+  out <- tryCatch(jsonlite::fromJSON(paste(res, collapse = "\n")), error = function(e) NULL)
+  if (is.null(out)) return(list(error = "Certificate issue returned invalid output."))
+  if (!is.null(out$error)) return(list(error = as.character(out$error)))
+  list(download_code = as.character(out$download_code),
+       install_code = as.character(out$install_code),
+       fingerprint = as.character(out$fingerprint),
+       bundle_path = as.character(out$bundle_path),
+       error = NULL)
+}
+
+cops_cert_gate_validate <- function(username, install_code) {
+  u <- tryCatch(cops_validate_username(username), error = function(e) NULL)
+  install_code <- toupper(trimws(gsub("[^0-9A-Fa-f]", "", as.character(install_code))))
+  if (is.null(u) || !nzchar(install_code)) return(list(valid = FALSE, error = "Invalid username or install code."))
+  path <- cops_device_registry_path()
+  if (!file.exists(path)) return(list(valid = FALSE, error = "Device registry is not available."))
+  con <- tryCatch(cops_device_db_connect(path), error = function(e) NULL)
+  if (is.null(con)) return(list(valid = FALSE, error = "Cannot open device registry."))
+  on.exit(DBI::dbDisconnect(con), add = TRUE)
+  now <- as.integer(Sys.time())
+  row <- DBI::dbGetQuery(con,
+    "SELECT device_id, certificate_serial, associated_username, expires_at, status FROM devices WHERE certificate_serial=:code AND associated_username=:username AND status='PENDING' AND expires_at>:now",
+    params = list(code = install_code, username = u, now = now))
+  if (nrow(row) != 1L) return(list(valid = FALSE, error = "Install code is unknown, expired, or already used."))
+  DBI::dbExecute(con,
+    "UPDATE devices SET status='ACTIVE', last_seen=:now WHERE device_id=:id",
+    params = list(now = now, id = as.character(row$device_id[1])))
+  list(valid = TRUE, error = NULL, device_id = as.character(row$device_id[1]), install_code = install_code)
+}
+
+cops_cert_gate_ui <- function(error = NULL) {
+  div(class = "cops-login-overlay cops-secure-required",
+    div(class = "cops-login-card cops-secure-required-card",
+      tags$img(src = "brand/logos/svg/cops-mark-light.svg", class = "cops-login-logo", alt = "COPS"),
+      div(class = "cops-login-title", "COPS Access Setup"),
+      div(class = "cops-login-sub", "Enter your Linux username to get a certificate download code."),
+      if (!is.null(error)) div(class = "cops-login-error", error),
+      div(class = "cops-login-form",
+        textInput("cops_cert_username", "Linux username"),
+        actionButton("cops_cert_issue", "Get Certificate Download Code", class = "btn btn-primary btn-block"),
+        uiOutput("cops_cert_download_code"),
+        textInput("cops_cert_install_code", "Install code from certificate", placeholder = "8-character code from cops-cert-install"),
+        actionButton("cops_cert_open", "Open COPS", class = "btn btn-primary btn-block"),
+        uiOutput("cops_cert_status")
+      )
+    )
+  )
 }
 
 cops_tls_security_ui <- function() {

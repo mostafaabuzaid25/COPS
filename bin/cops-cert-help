@@ -1,0 +1,27 @@
+#!/bin/bash
+# Help text for the COPS per-user device certificate flow.
+cat <<'EOF'
+COPS device certificate flow
+============================
+
+1. On the COPS sign-in screen, enter your Linux username and click
+   "Get Certificate Download Code".
+
+2. COPS shows a download code. Run this on your own machine:
+
+      cops-cert-install <download-code>
+
+   If your COPS host is not cops.case.edu, set it first:
+
+      COPS_HOST=my.cops.host cops-cert-install <download-code>
+
+3. The script downloads your certificate bundle to ~/.cops/cops-client.cert
+   and prints an 8-character INSTALL CODE from the certificate CN.
+
+4. Back in COPS, enter the INSTALL CODE and click "Open COPS".
+
+5. The gate opens and you can sign in with your Linux username and TOTP.
+
+You can set COPS_CERT_DIR to change where the cert bundle is saved
+(default: ~/.cops).
+EOF

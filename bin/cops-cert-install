@@ -1,0 +1,37 @@
+#!/bin/bash
+# Download and stage a COPS device certificate using a download code.
+set -euo pipefail
+
+HOST="${COPS_HOST:-$(cat /etc/cops/hostname 2>/dev/null || echo "cops.case.edu")}"
+CODE="${1:-}"
+
+if [ -z "$CODE" ]; then
+  echo "Usage: cops-cert-install <download-code>" >&2
+  echo "Run 'cops-cert-help' for the full flow." >&2
+  exit 1
+fi
+
+CERT_DIR="${COPS_CERT_DIR:-$HOME/.cops}"
+mkdir -p "$CERT_DIR"
+CERT_FILE="$CERT_DIR/cops-client.cert"
+URL="https://$HOST/cert-downloads/$CODE.cert"
+
+echo "Downloading certificate from $URL ..." >&2
+curl -sS -k -f -o "$CERT_FILE" "$URL" || {
+  echo "Download failed. Check the download code and that COPS_HOST is correct." >&2
+  exit 1
+}
+
+echo "Certificate saved to $CERT_FILE" >&2
+
+if command -v openssl >/dev/null 2>&1; then
+  INSTALL_CODE=$(openssl x509 -in "$CERT_FILE" -noout -subject -nameopt RFC2253 2>/dev/null |
+    sed -n 's/.*CN=\([A-F0-9]\{8\}\).*/\1/p')
+  if [ -n "$INSTALL_CODE" ]; then
+    echo "Install code: $INSTALL_CODE"
+  else
+    echo "Could not extract install code. Look for the 8-hex COMMON NAME in the certificate." >&2
+  fi
+else
+  echo "Install openssl to extract the install code automatically." >&2
+fi

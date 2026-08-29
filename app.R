@@ -353,7 +353,8 @@ server <- function(input, output, session) {
   # --- Login layer (new Linux/TOTP auth) ------------------------------------
   # COPS authentication uses Linux/SSSD identity, local access policy,
   # institutional email TOTP enrollment, and Linux group capabilities.
-  secure_request <- isTRUE(cops_request_is_secure(session$request))
+  # The legacy mTLS device-certificate gate is disabled; the new per-user
+  # certificate download flow controls access to the sign-in form.
   request_source_ip <- cops_request_source_ip(session$request)
 
   tryCatch(cops_auth_init(), error = function(e) {
@@ -379,26 +380,16 @@ server <- function(input, output, session) {
   report_assets_trigger <- reactiveVal(0)
   report_regeneration_state <- reactiveVal(list(status = "idle", message = ""))
   report_regeneration_proc <- reactiveVal(NULL)
-  mtls_context_rv <- reactiveVal(cops_mtls_context(session$request, mark_seen = TRUE))
+  cert_issued_rv   <- reactiveVal(NULL)
+  cert_validated   <- reactiveVal(FALSE)
   tls_prefill_username <- reactiveVal("")
-  initial_device <- isolate(mtls_context_rv())$registry
-  if (!is.null(initial_device) && isTRUE(isolate(mtls_context_rv())$valid)) {
-    # This is only a convenience hint. The user must still authenticate with
-    # TOTP and authorization is always recomputed from the Linux identity.
-    tls_prefill_username(as.character(initial_device$associated_username))
-  }
 
   output$login_page <- renderUI({
     if (!isTRUE(auth_ready())) return(NULL)
     if (isTRUE(authenticated())) return(NULL)
-    if (!secure_request) {
+    if (!isTRUE(cert_validated())) {
       session$sendCustomMessage("cops:ui-ready", list(authenticated = FALSE))
-      return(cops_secure_access_required_ui())
-    }
-    device_context <- mtls_context_rv()
-    if (!cops_mtls_access_allowed(device_context)) {
-      session$sendCustomMessage("cops:ui-ready", list(authenticated = FALSE))
-      return(cops_device_enrollment_required_ui(device_context))
+      return(cops_cert_gate_ui())
     }
     page <- login_page_state()
     ui <- switch(page,
@@ -433,8 +424,7 @@ server <- function(input, output, session) {
 
   output$main_app <- renderUI({
     if (!isTRUE(auth_ready())) return(NULL)
-    if (!secure_request || !cops_mtls_access_allowed(mtls_context_rv())) return(NULL)
-    if (!isTRUE(authenticated())) return(NULL)
+    if (!isTRUE(cert_validated()) || !isTRUE(authenticated())) return(NULL)
     ui <- cops_main_app_ui()
     session$sendCustomMessage("cops:ui-ready", list(authenticated = TRUE))
     ui
@@ -444,7 +434,7 @@ server <- function(input, output, session) {
   # the token is sent from the browser after the page is fully loaded).
   observeEvent(input$cops_session_token, {
     on.exit(auth_ready(TRUE), add = TRUE)
-    if (!secure_request || !cops_mtls_access_allowed(mtls_context_rv())) {
+    if (!isTRUE(cert_validated())) {
       session$sendCustomMessage("cops_auth_clear", list())
       session_token(NULL); session_user(NULL); session_capabilities(character(0))
       session_role("viewer"); authenticated(FALSE)
@@ -481,8 +471,6 @@ server <- function(input, output, session) {
     session_token(tok); session_user(u); session_capabilities(caps)
     session_role(cops_capabilities_to_role(caps))
     authenticated(TRUE)
-    cops_device_security_event("mtls_session_restored", isolate(mtls_context_rv()),
-                               username = u, source_ip = request_source_ip)
   }, ignoreInit = TRUE)
 
   # A browser normally reports its saved-token state immediately after Shiny
@@ -511,32 +499,13 @@ server <- function(input, output, session) {
     })
   })
 
-  # Re-check registry status for long-lived Shiny/WebSocket sessions. In
-  # enforced mode, disabling/revoking a device clears the user session within
-  # 30 seconds even if the browser connection remains open.
-  mtls_status_timer <- reactiveTimer(30000)
-  observe({
-    mtls_status_timer()
-    isolate({
-      context <- cops_mtls_context(session$request, mark_seen = TRUE)
-      mtls_context_rv(context)
-      if (identical(context$mode, "enforced") && !isTRUE(context$valid) &&
-          isTRUE(authenticated())) {
-        if (!is.null(session_token())) cops_session_revoke(session_token(), "device_certificate_inactive")
-        session$sendCustomMessage("cops_auth_clear", list())
-        cops_device_security_event("mtls_session_revoked", context,
-          username = cops_or_dash(session_user(), ""), source_ip = request_source_ip,
-          detail = cops_mtls_access_reason(context))
-        session_token(NULL); session_user(NULL); session_capabilities(character(0))
-        session_role("viewer"); authenticated(FALSE)
-      }
-    })
-  })
+  # Legacy mTLS registry re-check is disabled; certificate validation is now
+  # handled by the per-user download-code gate.
 
   observeEvent(input$cops_login_btn, {
-    if (!secure_request || !cops_mtls_access_allowed(mtls_context_rv())) {
+    if (!isTRUE(cert_validated())) {
       output$cops_login_error <- renderUI(div(class = "cops-login-error",
-        cops_mtls_access_reason(mtls_context_rv())))
+        "Complete certificate setup first."))
       return()
     }
     u <- cops_validate_username(input$cops_login_username)
@@ -560,8 +529,6 @@ server <- function(input, output, session) {
       caps <- cops_user_capabilities(u)
       session_capabilities(caps); session_role(cops_capabilities_to_role(caps))
       authenticated(TRUE)
-      cops_device_security_event("mtls_login_success", isolate(mtls_context_rv()),
-                                 username = u, source_ip = request_source_ip)
       output$cops_login_error <- renderUI(NULL)
       cops_audit_log("login", result = "success", actor = u, session_id = session_id)
     } else {
@@ -589,10 +556,49 @@ server <- function(input, output, session) {
   observeEvent(input$cops_back_to_login3, { login_page_state("login") })
   observeEvent(input$cops_back_to_login4, { login_page_state("reset") })
 
+  # --- Certificate download gate ---------------------------------------------
+
+  output$cops_cert_download_code <- renderUI({
+    res <- cert_issued_rv()
+    if (is.null(res) || !is.null(res$error)) return(NULL)
+    tagList(
+      div(class = "cops-login-success",
+          "Download code: ", strong(res$download_code)),
+      p(class = "cops-muted", "Run this on your own machine:"),
+      code(paste0("cops-cert-install ", res$download_code)),
+      p(class = "cops-muted", "Your install code is: ", strong(res$install_code))
+    )
+  })
+
+  observeEvent(input$cops_cert_issue, {
+    res <- cops_cert_gate_issue(input$cops_cert_username)
+    cert_issued_rv(res)
+    if (!is.null(res$error)) {
+      output$cops_cert_status <- renderUI(div(class = "cops-login-error", res$error))
+      return()
+    }
+    output$cops_cert_status <- renderUI(div(class = "cops-login-success",
+      "Certificate staged. Run the command above to download it."))
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$cops_cert_open, {
+    u <- tryCatch(cops_validate_username(input$cops_cert_username), error = function(e) NULL)
+    res <- cops_cert_gate_validate(input$cops_cert_username, input$cops_cert_install_code)
+    if (isTRUE(res$valid)) {
+      cert_validated(TRUE)
+      tls_prefill_username(u)
+      login_page_state("login")
+      output$cops_cert_status <- renderUI(div(class = "cops-login-success",
+        "Access confirmed. Sign in with your Linux username and TOTP."))
+    } else {
+      output$cops_cert_status <- renderUI(div(class = "cops-login-error", res$error))
+    }
+  }, ignoreInit = TRUE)
+
   # --- Enrollment request ----------------------------------------------------
 
   observeEvent(input$cops_enroll_request, {
-    if (!secure_request) return()
+    if (!isTRUE(cert_validated())) return()
     u <- cops_validate_username(input$cops_enroll_username)
     if (is.null(u)) {
       output$cops_enroll_status <- renderUI(div(class = "cops-login-error", "Invalid username"))
@@ -624,7 +630,7 @@ server <- function(input, output, session) {
   # --- Enrollment complete ---------------------------------------------------
 
   observeEvent(input$cops_enroll_confirm, {
-    if (!secure_request) return()
+    if (!isTRUE(cert_validated())) return()
     u <- enroll_user_rv()
     sec <- enroll_secret_rv()
     token <- cops_or_dash(input$cops_enroll_token, "")
@@ -649,7 +655,7 @@ server <- function(input, output, session) {
   # --- Reset request ---------------------------------------------------------
 
   observeEvent(input$cops_reset_request, {
-    if (!secure_request) return()
+    if (!isTRUE(cert_validated())) return()
     u <- cops_validate_username(input$cops_reset_username)
     if (is.null(u)) {
       output$cops_reset_status <- renderUI(div(class = "cops-login-error", "Invalid username"))
@@ -677,7 +683,7 @@ server <- function(input, output, session) {
   # --- Reset complete --------------------------------------------------------
 
   observeEvent(input$cops_reset_confirm, {
-    if (!secure_request) return()
+    if (!isTRUE(cert_validated())) return()
     u <- reset_user_rv()
     sec <- reset_secret_rv()
     token <- cops_or_dash(input$cops_reset_token, "")
