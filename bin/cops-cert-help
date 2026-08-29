@@ -7,38 +7,32 @@ COPS device certificate flow
 1. On the COPS sign-in screen, enter your Linux username and click
    "Send Certificate by Email".
 
-2. COPS emails your certificate bundle (.cert) and the cops-cert-install
-   helper script to your institutional address.
+2. COPS emails your certificate bundle (.cert) and the install scripts to your
+   institutional address.
 
-3. Save both attachments to a folder on your machine.
+3. Save the attachments to a folder on your machine.
 
-4. In that folder, run:
+4. Run the installer for your OS:
 
+   Linux / macOS / WSL:
       bash cops-cert-install <cert-bundle-file>
 
-   The script will install the bundle to ~/.cops/cops-client.cert and print
-   an 8-character CERTIFICATE VERIFY CODE from the certificate COMMON NAME.
-
-   Linux / WSL users can also pass a download code:
-
-      bash cops-cert-install <download-code>
-
-   macOS: the bundle is saved to ~/.cops/cops-client.cert. You may also import
-   it to your login keychain with:
-
+   macOS keychain import (optional):
       security add-certificates ~/.cops/cops-client.cert
 
-   Windows (without WSL): import the .cert bundle into certmgr.msc under
-   Personal, then run:
+   Windows (PowerShell):
+      powershell -ExecutionPolicy Bypass -File cops-cert-install.ps1 <cert-bundle-file>
 
-      openssl x509 -in <cert-bundle-file> -noout -subject -nameopt RFC2253
+   Windows (double-click via batch):
+      cops-cert-install.bat <cert-bundle-file>
 
-   The COMMON NAME is the 8-character certificate verify code.
+   The script will install the bundle and print an 8-character
+   CERTIFICATE VERIFY CODE from the certificate COMMON NAME.
 
 5. Back in COPS, enter the CERTIFICATE VERIFY CODE and click "Open COPS".
 
 6. The gate opens and you can sign in with your Linux username and TOTP.
 
-You can set COPS_CERT_DIR to change where the cert bundle is saved
-(default: ~/.cops).
+You can set COPS_CERT_DIR (or %COPS_CERT_DIR% on Windows) to change where the
+bundle is saved (default: ~/.cops or %USERPROFILE%\.cops).
 EOF

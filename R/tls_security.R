@@ -350,29 +350,32 @@ cops_cert_gate_issue <- function(username) {
   }
 
   bundle_path <- as.character(out$bundle_path)
-  install_bin <- file.path(Sys.getenv("COPS_APP_DIR", getwd()), "bin", "cops-cert-install")
-  help_bin <- file.path(Sys.getenv("COPS_APP_DIR", getwd()), "bin", "cops-cert-help")
-  attachments <- c(bundle_path, install_bin, help_bin)
+  app_dir <- Sys.getenv("COPS_APP_DIR", getwd())
+  install_bin <- file.path(app_dir, "bin", "cops-cert-install")
+  install_ps1 <- file.path(app_dir, "bin", "cops-cert-install.ps1")
+  install_bat <- file.path(app_dir, "bin", "cops-cert-install.bat")
+  help_bin <- file.path(app_dir, "bin", "cops-cert-help")
+  attachments <- c(bundle_path, install_bin, install_ps1, install_bat, help_bin)
   attachments <- attachments[file.exists(attachments)]
 
   email_body <- paste0(
     "Attached are:\n",
     "  - your COPS device certificate bundle (", basename(bundle_path), ")\n",
-    "  - the cops-cert-install helper script\n",
-    "  - the cops-cert-help quick reference\n\n",
+    "  - cops-cert-install (Linux / macOS / WSL bash)\n",
+    "  - cops-cert-install.ps1 (Windows PowerShell)\n",
+    "  - cops-cert-install.bat (Windows double-click)\n",
+    "  - cops-cert-help quick reference\n\n",
     "Install the certificate, then enter the 8-character verify code in the COPS gate.\n\n",
-    "Linux / WSL:\n",
+    "Linux / macOS / WSL:\n",
     "  bash cops-cert-install ", basename(bundle_path), "\n",
-    "The script will save the bundle and print the certificate verify code.\n\n",
-    "macOS:\n",
-    "  bash cops-cert-install ", basename(bundle_path), "\n",
-    "The bundle is saved to ~/.cops/cops-client.cert. You may also import it to your\n",
-    "login keychain: security add-certificates ~/.cops/cops-client.cert\n\n",
-    "Windows (without WSL):\n",
-    "  1. Save ", basename(bundle_path), " to a folder.\n",
-    "  2. Open certmgr.msc, import the certificate into Personal.\n",
-    "  3. Run: openssl x509 -in ", basename(bundle_path), " -noout -subject -nameopt RFC2253\n",
-    "     The CN value is the 8-character certificate verify code.\n\n",
+    "The bundle is saved to ~/.cops/cops-client.cert and the verify code is printed.\n\n",
+    "macOS keychain import (optional):\n",
+    "  security add-certificates ~/.cops/cops-client.cert\n\n",
+    "Windows (PowerShell):\n",
+    "  powershell -ExecutionPolicy Bypass -File cops-cert-install.ps1 ", basename(bundle_path), "\n",
+    "or, from a double-clickable batch file:\n",
+    "  cops-cert-install.bat ", basename(bundle_path), "\n",
+    "The bundle is saved to %USERPROFILE%\\.cops\\cops-client.cert and the verify code is printed.\n\n",
     "After installation, return to COPS and enter the certificate verify code."
   )
 
