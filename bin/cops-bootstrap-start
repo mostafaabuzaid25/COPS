@@ -23,4 +23,4 @@ if [ ! -x "$VENV/bin/uvicorn" ]; then
 fi
 
 exec "$VENV/bin/uvicorn" --app-dir "$APP_DIR" bootstrap.cops_bootstrap:app \
-  --host "$HOST" --port "$PORT" --no-server-header
+  --host "$HOST" --port "$PORT" --no-server-header --no-proxy-headers
