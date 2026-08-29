@@ -945,6 +945,11 @@ cops_rule_batch_table_html <- function(rows, rule, start_text, end_text,
     CRITICAL = "#dc2626", HIGH = "#ea580c", WARNING = "#d97706",
     SECURITY = "#7c3aed", MAINTENANCE = "#0284c7", "#2563eb")
   condition_name <- cops_rule_suggested_name(rule)
+  rule_description <- cops_or_dash(rule$description, "")
+  if (!nzchar(trimws(rule_description))) {
+    rule_description <- cops_rule_suggested_description(rule)
+  }
+  rule_description_html <- gsub("\n", "<br>", esc(rule_description), fixed = TRUE)
   custom_rule_caption <- if (!identical(cops_or_dash(rule$name, ""), condition_name)) {
     paste0("<div style=\"margin-top:6px;font-size:11px;color:#cbd5e1\">Rule name: ",
            esc(rule$name), "</div>")
@@ -966,7 +971,7 @@ cops_rule_batch_table_html <- function(rows, rule, start_text, end_text,
   scope <- paste0(cops_or_dash(rule$scope_type, "all"),
     if (nzchar(cops_or_dash(rule$scope_value, ""))) paste0(" (", rule$scope_value, ")") else "")
   content <- paste0(
-    "<div style=\"background:#0f172a;padding:20px 24px;border-left:5px solid ", severity_color, "\"><div style=\"font-size:12px;font-weight:700;letter-spacing:.12em;color:#93c5fd\">COPS &middot; FIVE-MINUTE RULE ACTIVITY</div><div style=\"margin-top:7px;font-size:21px;font-weight:700;color:#ffffff\">", esc(condition_name), "</div>", custom_rule_caption, "</div>",
+    "<div style=\"background:#0f172a;padding:20px 24px;border-left:5px solid ", severity_color, "\"><div style=\"font-size:12px;font-weight:600;line-height:1.5;color:#93c5fd\">", rule_description_html, "</div><div style=\"margin-top:9px;font-size:21px;font-weight:700;color:#ffffff\">", esc(condition_name), "</div>", custom_rule_caption, "</div>",
     "<div style=\"padding:20px 24px\"><table class=\"cops-summary\" role=\"presentation\" style=\"width:100%;border-collapse:collapse;margin-bottom:18px\"><tr>",
     "<td style=\"padding:10px 12px;background:#f8fafc;border:1px solid #e2e8f0\"><div style=\"font-size:10px;color:#64748b;text-transform:uppercase;letter-spacing:.08em\">Scope</div><div style=\"margin-top:4px;font-weight:700\">", esc(scope), "</div></td>",
     "<td style=\"padding:10px 12px;background:#f8fafc;border:1px solid #e2e8f0\"><div style=\"font-size:10px;color:#64748b;text-transform:uppercase;letter-spacing:.08em\">Window</div><div style=\"margin-top:4px;font-weight:700\">", esc(start_text), " &ndash; ", esc(end_text), "</div></td>",
@@ -2139,9 +2144,10 @@ cops_rule_suggested_description <- function(rule, metrics = COPS_RULE_METRICS) {
   batch_mins <- round(batch / 60)
   batch_phrase <- if (batch_mins == 1L) "1 minute" else paste(batch_mins, "minutes")
 
-  s1 <- paste("This rule monitors", metric_label, "across", scope, ".")
-  s2 <- paste("It triggers when", metric_label, cond, time_phrase, ".")
-  s3 <- paste("Send", severity, "notifications to the", recipient, "group every", batch_phrase, ".")
+  s1 <- paste0("This rule monitors ", metric_label, " across ", scope, ".")
+  s2 <- paste0("It triggers when ", metric_label, " ", cond, time_phrase, ".")
+  s3 <- paste0("Send ", severity, " notifications to the ", recipient,
+               " group every ", batch_phrase, ".")
   desc <- paste(s1, s2, s3, sep = "\n")
   if (nchar(desc) > 360) desc <- paste0(substr(desc, 1, 357), "...")
   desc

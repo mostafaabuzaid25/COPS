@@ -100,9 +100,14 @@ cops_reports_page_ui <- function() {
         p("Concise operational reports generated from the latest completed collection snapshot. ",
           "Open them in the browser for interactive review or download a portable copy.")
       ),
-      div(class = "cops-reports-refresh-note",
-        shiny::icon("sync-alt"),
-        div(tags$strong("Automatic publishing"), span("Updated after each full collection"))
+      div(class = "cops-reports-controls",
+        div(class = "cops-reports-refresh-note",
+          shiny::icon("sync-alt"),
+          div(tags$strong("Automatic publishing"), span("Updated after each full collection"))
+        ),
+        actionButton("regenerate_reports", "Regenerate Reports",
+          icon = shiny::icon("rotate"), class = "btn btn-primary cops-report-regenerate"),
+        uiOutput("reports_generation_status")
       )
     ),
     div(class = "cops-reports-grid",

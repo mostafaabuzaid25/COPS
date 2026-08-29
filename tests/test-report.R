@@ -145,6 +145,8 @@ assert(grepl('"COPS_Data_Center_Report_Latest.pdf"', report_ui, fixed = TRUE),
        "Report Center must expose the finished data center PDF")
 assert(grepl("cops_reports_page_ui", report_ui, fixed = TRUE),
        "central Report Center UI is missing")
+assert(grepl('actionButton("regenerate_reports"', report_ui, fixed = TRUE),
+       "Report Center must provide an explicit regeneration control")
 assert(!grepl('downloadButton("export_report_btn"', report_ui, fixed = TRUE),
        "data center HTML export must not depend on a Shiny session download binding")
 assert(!grepl("cops_report_button(),", app, fixed = TRUE),
@@ -154,5 +156,10 @@ reports_nav <- regexpr('tabPanel("REPORTS"', app, fixed = TRUE)[1L]
 config_nav <- regexpr('tabPanel("Config"', app, fixed = TRUE)[1L]
 assert(network_nav > 0L && network_nav < reports_nav && reports_nav < config_nav,
        "REPORTS tab must appear after Network Topology and before Config")
+assert(grepl('processx::process$new(script', app, fixed = TRUE),
+       "report regeneration must run outside the Shiny event loop")
+report_css <- paste(readLines("www/reports.css", warn = FALSE), collapse = "\n")
+assert(grepl("font-size: 0.96rem", report_css, fixed = TRUE),
+       "report highlight labels must use the larger readable font")
 
 cat("data center report tests: OK\n")

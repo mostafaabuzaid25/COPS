@@ -368,6 +368,9 @@ server <- function(input, output, session) {
   reset_secret_rv  <- reactiveVal(NULL)
   rules_trigger    <- reactiveVal(0)
   notify_ui_trigger <- reactiveVal(0)
+  report_assets_trigger <- reactiveVal(0)
+  report_regeneration_state <- reactiveVal(list(status = "idle", message = ""))
+  report_regeneration_proc <- reactiveVal(NULL)
 
   output$login_page <- renderUI({
     if (!isTRUE(auth_ready())) return(NULL)
@@ -6497,8 +6500,102 @@ server <- function(input, output, session) {
   output$network_infographic <- renderUI({ cops_network_infographic_ui() })
   output$reports_page <- renderUI({
     req(isTRUE(authenticated()))
+    report_assets_trigger()
     invalidateLater(30000, session)
     cops_reports_page_ui()
+  })
+
+  output$reports_generation_status <- renderUI({
+    state <- report_regeneration_state()
+    status <- cops_or_dash(state$status, "idle")
+    if (identical(status, "idle")) return(NULL)
+    icon_name <- switch(status,
+      running = "rotate", success = "check-circle",
+      warning = "circle-info", error = "triangle-exclamation", "circle-info")
+    icon_class <- if (identical(status, "running")) "fa-spin" else NULL
+    div(class = paste("cops-report-generation-status", paste0("is-", status)),
+      shiny::icon(icon_name, class = icon_class),
+      span(cops_or_dash(state$message, "Report status unavailable"))
+    )
+  })
+
+  observeEvent(input$regenerate_reports, {
+    req(isTRUE(authenticated()))
+    current <- report_regeneration_proc()
+    if (!is.null(current) && isTRUE(tryCatch(current$is_alive(), error = function(error) FALSE))) {
+      report_regeneration_state(list(
+        status = "running",
+        message = "Report generation is already running. Downloads remain available while it finishes.",
+        started_epoch = Sys.time()
+      ))
+      return()
+    }
+
+    script <- file.path(cops_site()$app_dir, "bin", "cops-report-prewarm")
+    if (!file.exists(script) || file.access(script, 1L) != 0L) {
+      report_regeneration_state(list(status = "error", message = "The report generator is unavailable."))
+      return()
+    }
+    proc <- tryCatch(
+      processx::process$new(script, wd = cops_site()$app_dir,
+        supervise = TRUE, stdout = "|", stderr = "2>&1"),
+      error = function(error) NULL
+    )
+    if (is.null(proc)) {
+      report_regeneration_state(list(status = "error", message = "Could not start report generation."))
+      return()
+    }
+    report_regeneration_proc(proc)
+    report_regeneration_state(list(
+      status = "running",
+      message = "Regenerating Data Center and Network reports in the background…",
+      started_epoch = Sys.time()
+    ))
+    cops_audit_log("report_regeneration", target = "datacenter,network",
+      result = "started", actor = cops_or_dash(session_user(), "user"),
+      session_id = session_id, email = FALSE)
+  }, ignoreInit = TRUE)
+
+  observe({
+    proc <- report_regeneration_proc()
+    if (is.null(proc)) return()
+    invalidateLater(1000, session)
+    state <- report_regeneration_state()
+    started <- state$started_epoch
+    if (!is.null(started) && is.finite(as.numeric(started)) &&
+        as.numeric(difftime(Sys.time(), started, units = "secs")) > 300) {
+      tryCatch(proc$kill(), error = function(error) NULL)
+      report_regeneration_proc(NULL)
+      report_regeneration_state(list(status = "error", message = "Report generation exceeded five minutes and was stopped."))
+      cops_audit_log("report_regeneration", target = "datacenter,network",
+        result = "timeout", actor = cops_or_dash(session_user(), "user"),
+        session_id = session_id, email = FALSE)
+      return()
+    }
+    if (isTRUE(tryCatch(proc$is_alive(), error = function(error) FALSE))) return()
+
+    output_text <- tryCatch(paste(proc$read_all_output_lines(), collapse = "\n"),
+                            error = function(error) "")
+    exit_status <- tryCatch(proc$get_exit_status(), error = function(error) NA_integer_)
+    report_regeneration_proc(NULL)
+    report_assets_trigger(report_assets_trigger() + 1L)
+    if (identical(exit_status, 0L) && grepl("skipped: another render is active", output_text, fixed = TRUE)) {
+      status <- "warning"
+      message <- "Another report generation is already running. Downloads remain available and the page will update automatically."
+      audit_result <- "already_running"
+    } else if (identical(exit_status, 0L)) {
+      status <- "success"
+      message <- paste("Both reports regenerated successfully at", format(Sys.time(), "%I:%M %p %Z"))
+      audit_result <- "success"
+    } else {
+      status <- "error"
+      message <- "Report generation failed. Existing report downloads are still available."
+      audit_result <- paste0("failed_", cops_or_dash(exit_status, "unknown"))
+    }
+    report_regeneration_state(list(status = status, message = message))
+    cops_audit_log("report_regeneration", target = "datacenter,network",
+      result = audit_result, actor = cops_or_dash(session_user(), "user"),
+      session_id = session_id, email = FALSE)
   })
 
   network_search <- debounce(reactive(input$network_search), 250)
