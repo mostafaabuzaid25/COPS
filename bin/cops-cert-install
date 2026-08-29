@@ -1,12 +1,14 @@
 #!/bin/bash
-# Download and stage a COPS device certificate using a download code.
+# Install a COPS device certificate and print its verify code.
+# Usage: cops-cert-install <download-code>
+#        cops-cert-install <cert-bundle-file>
 set -euo pipefail
 
-HOST="${COPS_HOST:-$(cat /etc/cops/hostname 2>/dev/null || echo "cops.case.edu")}"
-CODE="${1:-}"
+ARG="${1:-}"
 
-if [ -z "$CODE" ]; then
+if [ -z "$ARG" ]; then
   echo "Usage: cops-cert-install <download-code>" >&2
+  echo "       cops-cert-install <cert-bundle-file>" >&2
   echo "Run 'cops-cert-help' for the full flow." >&2
   exit 1
 fi
@@ -14,24 +16,32 @@ fi
 CERT_DIR="${COPS_CERT_DIR:-$HOME/.cops}"
 mkdir -p "$CERT_DIR"
 CERT_FILE="$CERT_DIR/cops-client.cert"
-URL="https://$HOST/cert-downloads/$CODE.cert"
 
-echo "Downloading certificate from $URL ..." >&2
-curl -sS -k -f -o "$CERT_FILE" "$URL" || {
-  echo "Download failed. Check the download code and that COPS_HOST is correct." >&2
-  exit 1
-}
+if [ -f "$ARG" ]; then
+  echo "Installing certificate bundle from $ARG ..." >&2
+  cp "$ARG" "$CERT_FILE"
+  chmod 600 "$CERT_FILE" 2>/dev/null || true
+else
+  HOST="${COPS_HOST:-$(cat /etc/cops/hostname 2>/dev/null || echo "cops.case.edu")}"
+  URL="https://$HOST/cert-downloads/$ARG.cert"
+  echo "Downloading certificate from $URL ..." >&2
+  curl -sS -k -f -o "$CERT_FILE" "$URL" || {
+    echo "Download failed. Check the download code or COPS_HOST." >&2
+    exit 1
+  }
+fi
 
 echo "Certificate saved to $CERT_FILE" >&2
 
-if command -v openssl >/dev/null 2>&1; then
-  VERIFY_CODE=$(openssl x509 -in "$CERT_FILE" -noout -subject -nameopt RFC2253 2>/dev/null |
-    sed -n 's/.*CN=\([A-F0-9]\{8\}\).*/\1/p')
-  if [ -n "$VERIFY_CODE" ]; then
-    echo "Certificate verify code: $VERIFY_CODE"
-  else
-    echo "Could not extract verify code. Look for the 8-hex COMMON NAME in the certificate." >&2
-  fi
-else
+if ! command -v openssl >/dev/null 2>&1; then
   echo "Install openssl to extract the verify code automatically." >&2
+  exit 0
+fi
+
+VERIFY_CODE=$(openssl x509 -in "$CERT_FILE" -noout -subject -nameopt RFC2253 2>/dev/null |
+  sed -n 's/.*CN=\([A-F0-9]\{8\}\).*/\1/p')
+if [ -n "$VERIFY_CODE" ]; then
+  echo "Certificate verify code: $VERIFY_CODE"
+else
+  echo "Could not extract verify code. Look for the 8-hex COMMON NAME in the certificate." >&2
 fi

@@ -5,21 +5,35 @@ COPS device certificate flow
 ============================
 
 1. On the COPS sign-in screen, enter your Linux username and click
-   "Send Download Code by Email".
+   "Send Certificate by Email".
 
-2. COPS emails a certificate download code to your institutional address.
+2. COPS emails your certificate bundle (.cert) and the cops-cert-install
+   helper script to your institutional address.
 
-3. On your own machine, run:
+3. Save both attachments to a folder on your machine.
 
-      cops-cert-install <download-code>
+4. In that folder, run:
 
-   If your COPS host is not cops.case.edu, set it first:
+      bash cops-cert-install <cert-bundle-file>
 
-      COPS_HOST=my.cops.host cops-cert-install <download-code>
+   The script will install the bundle to ~/.cops/cops-client.cert and print
+   an 8-character CERTIFICATE VERIFY CODE from the certificate COMMON NAME.
 
-4. The script downloads and installs your certificate bundle to
-   ~/.cops/cops-client.cert and prints an 8-character CERTIFICATE VERIFY CODE
-   from the certificate COMMON NAME.
+   Linux / WSL users can also pass a download code:
+
+      bash cops-cert-install <download-code>
+
+   macOS: the bundle is saved to ~/.cops/cops-client.cert. You may also import
+   it to your login keychain with:
+
+      security add-certificates ~/.cops/cops-client.cert
+
+   Windows (without WSL): import the .cert bundle into certmgr.msc under
+   Personal, then run:
+
+      openssl x509 -in <cert-bundle-file> -noout -subject -nameopt RFC2253
+
+   The COMMON NAME is the 8-character certificate verify code.
 
 5. Back in COPS, enter the CERTIFICATE VERIFY CODE and click "Open COPS".
 

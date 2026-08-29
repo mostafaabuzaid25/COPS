@@ -584,8 +584,8 @@ server <- function(input, output, session) {
       return()
     }
     output$cops_cert_download_code <- renderUI(div(class = "cops-login-success",
-      "A certificate download code has been sent to your institutional email. ",
-      "Run the cops-cert-install command from the email, then enter the verify code below."))
+      "The certificate bundle and install script have been sent to your institutional email. ",
+      "Run the attached cops-cert-install script on the attached .cert bundle, then enter the verify code below."))
     output$cops_cert_status <- renderUI(NULL)
   }, ignoreInit = TRUE)
 

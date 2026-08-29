@@ -346,23 +346,46 @@ cops_cert_gate_issue <- function(username) {
   email <- cops_institutional_email_for(u)
   if (is.null(email) || !nzchar(as.character(email))) {
     return(list(error = "Cannot determine your institutional email address.",
-                download_code = as.character(out$download_code), email_failed = TRUE))
+                bundle_path = as.character(out$bundle_path), email_failed = TRUE))
   }
 
+  bundle_path <- as.character(out$bundle_path)
+  install_bin <- file.path(Sys.getenv("COPS_APP_DIR", getwd()), "bin", "cops-cert-install")
+  help_bin <- file.path(Sys.getenv("COPS_APP_DIR", getwd()), "bin", "cops-cert-help")
+  attachments <- c(bundle_path, install_bin, help_bin)
+  attachments <- attachments[file.exists(attachments)]
+
   email_body <- paste0(
-    "Your COPS certificate download code is: ", as.character(out$download_code), "\n\n",
-    "Run this command on your own machine:\n",
-    "  cops-cert-install ", as.character(out$download_code), "\n\n",
-    "The script will download and install your certificate and print a ",
-    "certificate verify code. Enter that code in the COPS sign-in gate."
+    "Attached are:\n",
+    "  - your COPS device certificate bundle (", basename(bundle_path), ")\n",
+    "  - the cops-cert-install helper script\n",
+    "  - the cops-cert-help quick reference\n\n",
+    "Install the certificate, then enter the 8-character verify code in the COPS gate.\n\n",
+    "Linux / WSL:\n",
+    "  bash cops-cert-install ", basename(bundle_path), "\n",
+    "The script will save the bundle and print the certificate verify code.\n\n",
+    "macOS:\n",
+    "  bash cops-cert-install ", basename(bundle_path), "\n",
+    "The bundle is saved to ~/.cops/cops-client.cert. You may also import it to your\n",
+    "login keychain: security add-certificates ~/.cops/cops-client.cert\n\n",
+    "Windows (without WSL):\n",
+    "  1. Save ", basename(bundle_path), " to a folder.\n",
+    "  2. Open certmgr.msc, import the certificate into Personal.\n",
+    "  3. Run: openssl x509 -in ", basename(bundle_path), " -noout -subject -nameopt RFC2253\n",
+    "     The CN value is the 8-character certificate verify code.\n\n",
+    "After installation, return to COPS and enter the certificate verify code."
   )
-  sent <- tryCatch(cops_send_email(email, "COPS certificate download code", email_body),
+
+  sent <- tryCatch(cops_send_email(email, "COPS device certificate", email_body,
+                                   attachments = attachments),
                    error = function(e) FALSE)
   if (!isTRUE(sent)) {
-    return(list(error = "Could not send the download code by email.",
-                download_code = as.character(out$download_code), email_failed = TRUE))
+    return(list(error = "Could not send the certificate by email.",
+                download_code = as.character(out$download_code),
+                bundle_path = bundle_path, email_failed = TRUE))
   }
-  list(sent = TRUE, username = u, download_code = as.character(out$download_code), error = NULL)
+  list(sent = TRUE, username = u, download_code = as.character(out$download_code),
+       bundle_path = bundle_path, error = NULL)
 }
 
 cops_cert_gate_validate <- function(username, install_code) {
@@ -390,11 +413,11 @@ cops_cert_gate_ui <- function(error = NULL) {
     div(class = "cops-login-card cops-secure-required-card",
       tags$img(src = "brand/logos/svg/cops-mark-light.svg", class = "cops-login-logo", alt = "COPS"),
       div(class = "cops-login-title", "COPS Access Setup"),
-      div(class = "cops-login-sub", "Enter your Linux username and the certificate download code will be emailed to you."),
+      div(class = "cops-login-sub", "Enter your Linux username. Your certificate bundle and install script will be emailed to you."),
       if (!is.null(error)) div(class = "cops-login-error", error),
       div(class = "cops-login-form",
         textInput("cops_cert_username", "Linux username"),
-        actionButton("cops_cert_issue", "Send Download Code by Email", class = "btn btn-primary btn-block"),
+        actionButton("cops_cert_issue", "Send Certificate by Email", class = "btn btn-primary btn-block"),
         uiOutput("cops_cert_download_code"),
         textInput("cops_cert_install_code", "Certificate verify code", placeholder = "8-character code from cops-cert-install"),
         actionButton("cops_cert_open", "Open COPS", class = "btn btn-primary btn-block"),

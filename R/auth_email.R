@@ -25,7 +25,8 @@ cops_institutional_email_for <- function(username) {
 #' Returns TRUE on accepted delivery, FALSE otherwise.
 #' Audits using the notification delivery pipeline and does not claim
 #' success before the transport accepts the message.
-cops_send_email <- function(to, subject, body, from = NULL, body_html = NULL) {
+cops_send_email <- function(to, subject, body, from = NULL, body_html = NULL,
+                            attachments = NULL) {
   to <- cops_sanitize_recipient(to)
   if (!nzchar(to)) {
     cops_auth_audit_log("EMAIL_FAILED", target_user = to, result = "no_recipient")
@@ -50,7 +51,7 @@ cops_send_email <- function(to, subject, body, from = NULL, body_html = NULL) {
 
   if (!is.null(mail$sendmail_path) && nzchar(mail$sendmail_path)) {
     return(cops_send_email_sendmail(to, from, subject, body, mail$sendmail_path,
-                                    body_html = body_html))
+                                    body_html = body_html, attachments = attachments))
   }
 
   cops_auth_audit_log("EMAIL_FAILED", target_user = to, result = "no_transport")
@@ -78,13 +79,39 @@ cops_email_base64_lines <- function(x, width = 76L) {
 
 #' Build a standards-compliant sendmail message. When HTML is present, retain
 #' a plain-text alternative for clients and security gateways that strip HTML.
+cops_email_base64_bytes <- function(raw_value, width = 76L) {
+  encoded <- as.character(openssl::base64_encode(raw_value))
+  if (!nzchar(encoded)) return("")
+  width <- max(4L, as.integer(width))
+  starts <- seq.int(1L, nchar(encoded), by = width)
+  paste(substring(encoded, starts, pmin(starts + width - 1L, nchar(encoded))),
+        collapse = "\r\n")
+}
+
+cops_email_attachment_part <- function(path, boundary) {
+  if (!file.exists(path)) return(character())
+  size <- as.integer(file.info(path)$size)
+  raw <- readBin(path, "raw", n = size)
+  name <- basename(path)
+  c(paste0("--", boundary),
+    paste0("Content-Type: application/octet-stream; name=\"", name, "\""),
+    "Content-Transfer-Encoding: base64",
+    paste0("Content-Disposition: attachment; filename=\"", name, "\""),
+    "",
+    cops_email_base64_bytes(raw),
+    "")
+}
+
 cops_email_mime_message <- function(to, from, subject, body, body_html = NULL,
-                                    boundary = NULL, message_id = NULL) {
+                                    attachments = NULL, boundary = NULL,
+                                    message_id = NULL) {
   to <- cops_email_ascii(cops_sanitize_recipient(to))
   from <- cops_email_ascii(cops_sanitize_recipient(from))
   subject <- cops_email_ascii(gsub("[\r\n]", "", as.character(subject)))
   body <- enc2utf8(as.character(body))
   html <- enc2utf8(cops_or_dash(body_html, ""))
+  attachments <- as.character(unlist(attachments, use.names = FALSE))
+  attachments <- attachments[file.exists(attachments)]
   if (is.null(message_id) || !nzchar(message_id)) {
     host <- gsub("[^A-Za-z0-9.-]", "", cops_or_dash(Sys.info()[["nodename"]], "localhost"))
     message_id <- paste0("<", format(Sys.time(), "%Y%m%d%H%M%OS3"), ".",
@@ -96,33 +123,75 @@ cops_email_mime_message <- function(to, from, subject, body, body_html = NULL,
                paste0("Message-ID: ", message_id),
                "Auto-Submitted: auto-generated", "X-Auto-Response-Suppress: All",
                "MIME-Version: 1.0")
-  if (!nzchar(html)) {
-    return(paste(c(headers, "Content-Type: text/plain; charset=utf-8",
-                   "Content-Transfer-Encoding: base64", "",
-                   cops_email_base64_lines(body), ""), collapse = "\r\n"))
+
+  if (length(attachments) == 0L) {
+    if (!nzchar(html)) {
+      return(paste(c(headers, "Content-Type: text/plain; charset=utf-8",
+                     "Content-Transfer-Encoding: base64", "",
+                     cops_email_base64_lines(body), ""), collapse = "\r\n"))
+    }
+    if (is.null(boundary) || !nzchar(boundary)) {
+      boundary <- paste0("COPS_ALT_", format(Sys.time(), "%Y%m%d%H%M%OS3"), "_",
+                         paste0(sample(c(letters, 0:9), 12, TRUE), collapse = ""))
+    }
+    return(paste(c(
+      headers,
+      paste0("Content-Type: multipart/alternative; boundary=\"", boundary, "\""),
+      "",
+      paste0("--", boundary),
+      "Content-Type: text/plain; charset=utf-8",
+      "Content-Transfer-Encoding: base64",
+      "", cops_email_base64_lines(body),
+      paste0("--", boundary),
+      "Content-Type: text/html; charset=utf-8",
+      "Content-Transfer-Encoding: base64",
+      "", cops_email_base64_lines(html),
+      paste0("--", boundary, "--"), ""
+    ), collapse = "\r\n"))
   }
-  if (is.null(boundary) || !nzchar(boundary)) {
-    boundary <- paste0("COPS_ALT_", format(Sys.time(), "%Y%m%d%H%M%OS3"), "_",
-                       paste0(sample(c(letters, 0:9), 12, TRUE), collapse = ""))
+
+  mixed_boundary <- paste0("COPS_MIXED_", format(Sys.time(), "%Y%m%d%H%M%OS3"), "_",
+                           paste0(sample(c(letters, 0:9), 12, TRUE), collapse = ""))
+  alt_boundary <- if (is.null(boundary) || !nzchar(boundary)) {
+    paste0("COPS_ALT_", format(Sys.time(), "%Y%m%d%H%M%OS3"), "_",
+           paste0(sample(c(letters, 0:9), 12, TRUE), collapse = ""))
+  } else boundary
+
+  body_parts <- if (nzchar(html)) {
+    c(paste0("--", alt_boundary),
+      "Content-Type: text/plain; charset=utf-8",
+      "Content-Transfer-Encoding: base64",
+      "", cops_email_base64_lines(body),
+      paste0("--", alt_boundary),
+      "Content-Type: text/html; charset=utf-8",
+      "Content-Transfer-Encoding: base64",
+      "", cops_email_base64_lines(html),
+      paste0("--", alt_boundary, "--"), "")
+  } else {
+    c("Content-Type: text/plain; charset=utf-8",
+      "Content-Transfer-Encoding: base64",
+      "", cops_email_base64_lines(body), "")
   }
+
+  attachment_parts <- unlist(lapply(attachments, cops_email_attachment_part,
+                                    boundary = mixed_boundary), use.names = FALSE)
+
   paste(c(
     headers,
-    paste0("Content-Type: multipart/alternative; boundary=\"", boundary, "\""),
+    paste0("Content-Type: multipart/mixed; boundary=\"", mixed_boundary, "\""),
     "",
-    paste0("--", boundary),
-    "Content-Type: text/plain; charset=utf-8",
-    "Content-Transfer-Encoding: base64",
-    "", cops_email_base64_lines(body),
-    paste0("--", boundary),
-    "Content-Type: text/html; charset=utf-8",
-    "Content-Transfer-Encoding: base64",
-    "", cops_email_base64_lines(html),
-    paste0("--", boundary, "--"), ""
+    paste0("--", mixed_boundary),
+    if (nzchar(html)) paste0("Content-Type: multipart/alternative; boundary=\"", alt_boundary, "\"") else NULL,
+    if (nzchar(html)) "" else NULL,
+    body_parts,
+    attachment_parts,
+    paste0("--", mixed_boundary, "--"), ""
   ), collapse = "\r\n")
 }
 
 cops_send_email_sendmail_result <- function(to, from, subject, body, sendmail_path,
-                                            body_html = NULL, message_id = NULL) {
+                                            body_html = NULL, attachments = NULL,
+                                            message_id = NULL) {
   if (is.null(sendmail_path) || !nzchar(sendmail_path)) sendmail_path <- "/usr/sbin/sendmail"
 
   # Strip CR/LF from envelope/header values and downgrade to ASCII for legacy
@@ -139,6 +208,7 @@ cops_send_email_sendmail_result <- function(to, from, subject, body, sendmail_pa
   }
 
   msg <- cops_email_mime_message(to, from, subject, body, body_html,
+                                 attachments = attachments,
                                  message_id = message_id)
 
   res <- tryCatch(cops_safe_process_run(sendmail_path,
@@ -154,9 +224,10 @@ cops_send_email_sendmail_result <- function(to, from, subject, body, sendmail_pa
 }
 
 cops_send_email_sendmail <- function(to, from, subject, body, sendmail_path,
-                                     body_html = NULL) {
+                                     body_html = NULL, attachments = NULL) {
   isTRUE(cops_send_email_sendmail_result(to, from, subject, body, sendmail_path,
-                                         body_html = body_html)$ok)
+                                         body_html = body_html,
+                                         attachments = attachments)$ok)
 }
 
 cops_send_enrollment_token <- function(username, token, expiry_min = 10) {
