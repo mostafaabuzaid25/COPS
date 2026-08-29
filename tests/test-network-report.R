@@ -64,12 +64,30 @@ assert(grepl("COPS Network Discovery", as.character(cops_netrep_topology_ui(rp))
 rmd <- paste(readLines("reports/network_report.Rmd", warn = FALSE), collapse = "\n")
 for (heading in c("# Technical summary", "# Scope, cohort and metric definitions",
                   "# Methodology", "# Limitations, uncertainty and robustness",
-                  "# Recommended next steps", "# Further questions", "# Appendices")) {
+                  "# Recommended next steps", "# Further questions", "# Summary appendix")) {
   assert(grepl(heading, rmd, fixed = TRUE), paste("network report is missing", heading))
 }
 assert(grepl("no inferential, predictive or causal claims", rmd, fixed = TRUE),
        "network claim boundary is missing")
 assert(grepl("authoritative IPAM", rmd, fixed = TRUE), "address-density limitation is missing")
+assert(grepl("cops_netrep_table_finding_summary", rmd, fixed = TRUE),
+       "finding register was not replaced by a grouped summary")
+assert(grepl("cops_netrep_table_route_summary", rmd, fixed = TRUE),
+       "route register was not replaced by a grouped summary")
+assert(grepl("cops_netrep_table_bmc_summary", rmd, fixed = TRUE),
+       "BMC register was not replaced by a grouped summary")
+assert(grepl("cops_netrep_table_interface_intervals", rmd, fixed = TRUE),
+       "interface distribution summary is missing")
+assert(!grepl("cops_netrep_table_interfaces(rp", rmd, fixed = TRUE),
+       "complete interface register must not be embedded in the summary report")
+assert(nrow(rp$finding_summary) == 1L && rp$finding_summary$Findings[1L] == 1L,
+       "finding summary counts are wrong")
+assert(nrow(rp$route_summary) == 1L && rp$route_summary$Records[1L] == 2L,
+       "route-pattern summary counts are wrong")
+assert(any(rp$bmc_summary$Subnet == "Unassigned / placeholder"),
+       "placeholder BMC addresses are not grouped explicitly")
+assert(sum(rp$interface_intervals$Nodes) == 4L,
+       "interface-per-class interval denominator is wrong")
 
 app <- paste(readLines("app.R", warn = FALSE), collapse = "\n")
 assert(grepl('cops-network-report-%s.html', app, fixed = TRUE), "network download is not HTML")
@@ -78,12 +96,16 @@ assert(grepl("cops_network_report_download(", app, fixed = TRUE),
        "network download does not invoke the report downloader")
 assert(grepl("network_model()", app, fixed = TRUE), "network download does not read the network model")
 ui <- paste(readLines("R/network_ui.R", warn = FALSE), collapse = "\n")
-assert(grepl("HTML Report", ui, fixed = TRUE), "network toolbar does not label the HTML report")
-assert(grepl('href = "reports/COPS_Network_Report_Latest.html"', ui, fixed = TRUE),
-       "network HTML export must use the finished static report")
-assert(grepl('download = "COPS_Network_Report.html"', ui, fixed = TRUE),
-       "network HTML export must be a direct browser download")
+assert(!grepl("HTML Report", ui, fixed = TRUE),
+       "network report control must not remain in the Network Topology toolbar")
 assert(!grepl('downloadButton("network_download_report"', ui, fixed = TRUE),
        "network HTML export must not depend on a Shiny session download binding")
+report_ui <- paste(readLines("R/report_ui.R", warn = FALSE), collapse = "\n")
+assert(grepl('"COPS_Network_Report_Latest.html"', report_ui, fixed = TRUE),
+       "Report Center must expose the finished network HTML")
+assert(grepl('"COPS_Network_Report_Latest.pdf"', report_ui, fixed = TRUE),
+       "Report Center must expose the finished network PDF")
+assert(grepl("COPS_Network_Report_Latest.pdf", cops_network_report_pdf_latest_path(), fixed = TRUE),
+       "network PDF latest path is wrong")
 
 cat("network HTML report tests: OK\n")

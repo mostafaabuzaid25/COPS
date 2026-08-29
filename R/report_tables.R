@@ -61,6 +61,124 @@ cops_table_recommendations <- function(recs_dt, caption = NULL, max_rows = 100L)
   cops_table_html(d[order(order_levels)], caption, max_rows = max_rows)
 }
 
+cops_table_interval <- function(values, digits = 1) {
+  values <- suppressWarnings(as.numeric(values))
+  values <- values[is.finite(values)]
+  if (!length(values)) return("—")
+  q <- stats::quantile(values, c(0.25, 0.5, 0.75), na.rm = TRUE, names = FALSE)
+  format_value <- function(value) format(round(value, digits), nsmall = digits,
+                                          big.mark = ",", trim = TRUE, scientific = FALSE)
+  sprintf("%s [%s–%s]", format_value(q[2L]), format_value(q[1L]), format_value(q[3L]))
+}
+
+#' Recommendation roll-up for the management report. Exact host evidence
+#' remains in the operational findings view rather than being repeated here.
+cops_table_recommendation_summary <- function(recs_dt, caption = NULL) {
+  if (!nrow(recs_dt)) return(cops_table_html(data.table(), caption))
+  first_text <- function(values, default = "—") {
+    values <- trimws(as.character(values))
+    values <- values[!is.na(values) & nzchar(values)]
+    if (length(values)) values[1L] else default
+  }
+  d <- copy(as.data.table(recs_dt))
+  d[, Severity := toupper(as.character(severity))]
+  d[, Category := fifelse(is.na(category) | !nzchar(trimws(category)), "Uncategorized", trimws(category))]
+  d[, Hostname := fifelse(is.na(hostname), "", trimws(hostname))]
+  total <- nrow(d)
+  summary <- d[, .(
+    Findings = .N,
+    `Affected assets` = uniqueN(Hostname[nzchar(Hostname)]),
+    `Share %` = round(100 * .N / total, 1),
+    `Representative finding` = first_text(finding),
+    `Recommended action` = first_text(recommendation)
+  ), by = .(Severity, Category)]
+  summary[, severity_rank := match(Severity, c("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFORMATIONAL"))]
+  setorder(summary, severity_rank, -Findings, Category)
+  summary[, severity_rank := NULL]
+  cops_table_html(summary, caption)
+}
+
+#' Hardware cohort roll-up replacing the complete managed inventory register.
+cops_table_hardware_summary <- function(nodes_dt, caption = NULL) {
+  if (!nrow(nodes_dt)) return(cops_table_html(data.table(), caption))
+  d <- nodes_dt[, .(
+    Assets = .N,
+    `Server assets` = sum(retirement_eligible %in% TRUE),
+    Footprint = sprintf("%d racks · %d groups",
+                        uniqueN(rack[!is.na(rack) & nzchar(rack)]),
+                        uniqueN(cluster[!is.na(cluster) & nzchar(cluster)])),
+    `Power on / SSH %` = sprintf("%.1f / %.1f",
+      100 * mean(power_state == "on", na.rm = TRUE),
+      100 * mean(ssh_reachable %in% TRUE, na.rm = TRUE)),
+    `Observed capacity` = sprintf("%s cores · %.1f TB · %s GPUs",
+      format(sum(cpu_cores, na.rm = TRUE), big.mark = ",", scientific = FALSE),
+      sum(memory_total_mb, na.rm = TRUE) / 1024^2,
+      format(sum(gpu_count, na.rm = TRUE), big.mark = ",", scientific = FALSE)),
+    `Cores per asset, median [Q1–Q3]` = cops_table_interval(cpu_cores, 0),
+    `Memory GB per asset, median [Q1–Q3]` = cops_table_interval(memory_total_mb / 1024, 0)
+  ), by = .(`Hardware type` = type)]
+  cops_table_html(d[order(-Assets, `Hardware type`)], caption)
+}
+
+#' Distribution of rack-level totals. This retains the spread and outliers
+#' without printing one row for every rack.
+cops_table_rack_distribution <- function(rack_dt, caption = NULL) {
+  if (!nrow(rack_dt)) return(cops_table_html(data.table(), caption))
+  add_metric <- function(label, values, aggregate_value, suffix = "") {
+    values <- suppressWarnings(as.numeric(values))
+    observed <- values[is.finite(values)]
+    q <- if (length(observed)) stats::quantile(observed, c(0, .25, .5, .75, 1), names = FALSE) else rep(NA_real_, 5)
+    data.table(
+      Metric = label,
+      Racks = length(observed),
+      `Fleet total / weighted rate` = if (is.finite(aggregate_value)) paste0(round(aggregate_value, 1), suffix) else "—",
+      Minimum = q[1L], Q1 = q[2L], Median = q[3L], Q3 = q[4L], Maximum = q[5L]
+    )
+  }
+  weighted_rate <- function(numerator, denominator) {
+    denom <- sum(denominator, na.rm = TRUE)
+    if (denom > 0) 100 * sum(numerator, na.rm = TRUE) / denom else NA_real_
+  }
+  summary <- rbindlist(list(
+    add_metric("Managed assets per rack", rack_dt$devices, sum(rack_dt$devices, na.rm = TRUE)),
+    add_metric("Server assets per rack", rack_dt$servers, sum(rack_dt$servers, na.rm = TRUE)),
+    add_metric("CPU cores per rack", rack_dt$cpu_cores, sum(rack_dt$cpu_cores, na.rm = TRUE)),
+    add_metric("Memory GB per rack", rack_dt$memory_total_gb, sum(rack_dt$memory_total_gb, na.rm = TRUE)),
+    add_metric("GPUs per rack", rack_dt$gpu_count, sum(rack_dt$gpu_count, na.rm = TRUE)),
+    add_metric("Findings per rack", rack_dt$rec_count, sum(rack_dt$rec_count, na.rm = TRUE)),
+    add_metric("Power on rate", rack_dt$online_pct,
+               weighted_rate(rack_dt$online, rack_dt$devices), "%"),
+    add_metric("SSH reachability", rack_dt$ssh_pct,
+               weighted_rate(rack_dt$ssh_ok, rack_dt$devices), "%"),
+    add_metric("BMC reachability", rack_dt$bmc_pct,
+               weighted_rate(rack_dt$bmc_ok, rack_dt$devices), "%")
+  ), fill = TRUE)
+  cops_table_html(summary, caption)
+}
+
+#' Lifecycle outcome intervals replacing the complete per-node screen register.
+cops_table_lifecycle_intervals <- function(nodes_dt, caption = NULL) {
+  d <- nodes_dt[retirement_eligible %in% TRUE]
+  if (!nrow(d)) return(cops_table_html(data.table(), caption))
+  total <- nrow(d)
+  summary <- d[, .(
+    `Server assets` = .N,
+    `Cohort share %` = round(100 * .N / total, 1),
+    `Retention score, median [Q1–Q3]` = cops_table_interval(evaluation_score, 1),
+    `Evidence coverage, median [Q1–Q3]` = cops_table_interval(100 * evidence_completeness, 0),
+    `Allocation %, median [Q1–Q3]` = cops_table_interval(allocation_pct, 1),
+    `Dominant confidence` = {
+      values <- retirement_confidence[!is.na(retirement_confidence) & nzchar(retirement_confidence)]
+      if (length(values)) names(sort(table(values), decreasing = TRUE))[1L] else "—"
+    }
+  ), by = .(`Lifecycle outcome` = retirement_class)]
+  rank <- match(summary[["Lifecycle outcome"]], c(
+    "Retirement Review", "Lifecycle Review", "Remediate Before Lifecycle Decision",
+    "Insufficient Evidence", "Retain / Monitor", "Retain"
+  ))
+  cops_table_html(summary[order(rank, -`Server assets`)], caption)
+}
+
 cops_table_coverage <- function(coverage, caption = NULL) {
   d <- coverage[, .(Field = field, Cohort = cohort, Present = present, Total = total,
                     Missing = missing, `Coverage %` = pct)]

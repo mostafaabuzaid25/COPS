@@ -108,7 +108,7 @@ The diagram shows the report's data lineage. IPMI/BMC, SSH inventory and Slurm o
 cops_plot_type_distribution(rp$nodes_dt)
 ```
 
-Server lifecycle screening covers CPU, GPU, SMP, head/access and RDS server types. Infrastructure records remain visible in fleet totals and the inventory appendix but are not treated as servers. This prevents switches and PDUs from appearing as low-capability retirement candidates.
+Server lifecycle screening covers CPU, GPU, SMP, head/access and storage server types. Infrastructure records remain visible in fleet and hardware-cohort totals but are not treated as servers. This prevents switches and PDUs from appearing as low-capability retirement candidates.
 
 # Cluster and assignment-group profile
 
@@ -165,7 +165,7 @@ cops_table_inference(rp$analytics,
 cops_plot_rec_severity(rp$recs_dt)
 ```
 
-Recommendations are generated only when the current snapshot contains the required evidence. Counts should be read as observed actionable conditions, not proof that unobserved assets are healthy. The detailed evidence and remediation text is preserved in Table 4.
+Recommendations are generated only when the current snapshot contains the required evidence. Counts should be read as observed actionable conditions, not proof that unobserved assets are healthy. Table 4 groups repeated node-level conditions by severity and category; exact host evidence remains available in the COPS operational findings views.
 
 ```{r rec-rack, fig.height=4.8}
 cops_plot_rec_by_rack(rp$rack_dt)
@@ -180,8 +180,8 @@ cops_plot_rack_heatmap(rp$rack_dt)
 Each cell is the fraction of managed rack records with an observed on state or successful collection path. Low SSH or BMC reachability directly reduces inventory and lifecycle confidence and is therefore a collection-remediation priority.
 
 ```{r recommendations-table}
-cops_table_recommendations(rp$recs_dt,
-  "Table 4. Active evidence-backed recommendations, ordered by severity.", max_rows = 35)
+cops_table_recommendation_summary(rp$recs_dt,
+  "Table 4. Active recommendations summarized by severity and category. Share is calculated across all current finding rows.")
 ```
 
 # Server lifecycle and retirement assessment
@@ -237,7 +237,7 @@ cops_table_quality(rp$quality,
 # Scope, data and metric definitions
 
 - **Snapshot scope:** the cached COPS merged collection supplied to the renderer; `r rp$node_count` unique hostname records were analyzed.
-- **Server cohort:** types CPU, GPU, SMP, HEADNODE and RDS. All other types are infrastructure for lifecycle purposes.
+- **Server cohort:** types CPU, GPU, SMP, HEADNODE, STORAGE and legacy RDS. All other types are infrastructure for lifecycle purposes.
 - **Assignment group:** the configured `cluster` value; absent values are reported as “Not assigned.” It may represent a Slurm cluster or a bare-metal operational group.
 - **Reachability:** successful state from the corresponding SSH or BMC collector in the snapshot.
 - **Observed capacity:** sum of positive inventory values. Missing values are excluded and coverage is disclosed.
@@ -287,25 +287,27 @@ For OS-platform currency, the report uses only the observed major version as a b
 - Can COPS retain hourly node telemetry and scheduler demand for at least 90 days with stable data-quality checks?
 - What utilization, reliability and support thresholds should RCCI governance require before a server enters a retirement business case?
 
-# Appendices
+# Summary appendix
 
-## Rack summary
+The appendix deliberately uses grouped totals and distribution intervals. It avoids repeating the complete node register already available in COPS Inventory, while preserving cohort scale, central tendency and spread for management review.
+
+## Hardware cohort summary
+
+```{r hardware-summary}
+cops_table_hardware_summary(rp$nodes_dt,
+  "Appendix Table A1. Managed assets summarized by hardware type. Power on / SSH reports percentages; capacity reports observed sums; per-asset intervals show median [Q1–Q3].")
+```
+
+## Rack distribution intervals
 
 ```{r rack-table}
-cops_table_racks(rp$rack_dt,
-  "Appendix Table A1. Rack-level asset, capacity, reachability and finding summary.")
+cops_table_rack_distribution(rp$rack_dt,
+  "Appendix Table A2. Distribution of rack-level assets, capacity, findings and reachability. Rates report the fleet-weighted value plus rack quartiles.")
 ```
 
-## Lifecycle node register
+## Lifecycle outcome intervals
 
 ```{r lifecycle-register}
-cops_table_lifecycle_nodes(rp$nodes_dt,
-  "Appendix Table A2. Lifecycle screening register, ordered by review priority.", max_rows = 150)
-```
-
-## Managed inventory
-
-```{r inventory-register}
-cops_table_inventory(rp$nodes_dt,
-  "Appendix Table A3. Complete managed inventory as represented in the report snapshot.")
+cops_table_lifecycle_intervals(rp$nodes_dt,
+  "Appendix Table A3. Lifecycle outcomes with cohort share, retention-score, evidence and allocation intervals. Exact candidates requiring human review remain in Table 6.")
 ```

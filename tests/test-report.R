@@ -103,6 +103,28 @@ for (heading in c("# Technical summary", "# Fleet architecture and scope",
 }
 assert(grepl("not predicted failure probability", rmd, fixed = TRUE), "predictive limitation is missing")
 assert(grepl("90 days", rmd, fixed = TRUE), "retirement validation horizon is missing")
+assert(grepl("cops_table_recommendation_summary", rmd, fixed = TRUE),
+       "recommendation register was not replaced by a grouped summary")
+assert(grepl("cops_table_hardware_summary", rmd, fixed = TRUE),
+       "hardware cohort summary is missing")
+assert(grepl("cops_table_rack_distribution", rmd, fixed = TRUE),
+       "rack distribution intervals are missing")
+assert(grepl("cops_table_lifecycle_intervals", rmd, fixed = TRUE),
+       "lifecycle outcome intervals are missing")
+assert(!grepl("cops_table_inventory(rp$nodes_dt", rmd, fixed = TRUE),
+       "complete managed inventory must not be embedded in the summary report")
+assert(!grepl("cops_table_lifecycle_nodes(rp$nodes_dt", rmd, fixed = TRUE),
+       "complete lifecycle register must not be embedded in the summary report")
+
+recommendation_summary <- as.character(cops_table_recommendation_summary(rp$recs_dt))
+assert(grepl("Affected assets", recommendation_summary, fixed = TRUE),
+       "recommendation summary does not report affected assets")
+hardware_summary <- as.character(cops_table_hardware_summary(rp$nodes_dt))
+assert(grepl("Hardware type", hardware_summary, fixed = TRUE),
+       "hardware summary is missing its cohort key")
+rack_summary <- as.character(cops_table_rack_distribution(rp$rack_dt))
+assert(grepl("Fleet total / weighted rate", rack_summary, fixed = TRUE),
+       "rack summary is missing fleet-weighted rates")
 
 cache_file <- tempfile(fileext = ".html")
 download_file <- tempfile(fileext = ".html")
@@ -117,11 +139,20 @@ assert(identical(unname(tools::md5sum(cache_file)), unname(tools::md5sum(downloa
 app <- paste(readLines("app.R", warn = FALSE), collapse = "\n")
 assert(grepl('contentType = "text/html"', app, fixed = TRUE), "report download MIME type is missing")
 report_ui <- paste(readLines("R/report_ui.R", warn = FALSE), collapse = "\n")
-assert(grepl('href = "reports/COPS_Data_Center_Report_Latest.html"', report_ui, fixed = TRUE),
-       "data center HTML export must use the finished static report")
-assert(grepl('download = "COPS_Data_Center_Report.html"', report_ui, fixed = TRUE),
-       "data center HTML export must be a direct browser download")
+assert(grepl('"COPS_Data_Center_Report_Latest.html"', report_ui, fixed = TRUE),
+       "Report Center must use the finished static data center report")
+assert(grepl('"COPS_Data_Center_Report_Latest.pdf"', report_ui, fixed = TRUE),
+       "Report Center must expose the finished data center PDF")
+assert(grepl("cops_reports_page_ui", report_ui, fixed = TRUE),
+       "central Report Center UI is missing")
 assert(!grepl('downloadButton("export_report_btn"', report_ui, fixed = TRUE),
        "data center HTML export must not depend on a Shiny session download binding")
+assert(!grepl("cops_report_button(),", app, fixed = TRUE),
+       "report controls must not remain in the application header")
+network_nav <- regexpr('tabPanel("Network Topology"', app, fixed = TRUE)[1L]
+reports_nav <- regexpr('tabPanel("REPORTS"', app, fixed = TRUE)[1L]
+config_nav <- regexpr('tabPanel("Config"', app, fixed = TRUE)[1L]
+assert(network_nav > 0L && network_nav < reports_nav && reports_nav < config_nav,
+       "REPORTS tab must appear after Network Topology and before Config")
 
 cat("data center report tests: OK\n")

@@ -1,0 +1,197 @@
+/* Reports tab — theme-aware report library and direct cached-file actions. */
+
+.cops-reports-page {
+  padding: 18px;
+  color: var(--cops-text, #172235);
+}
+
+.cops-reports-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 28px;
+  padding: 24px 26px;
+  border: 1px solid var(--cops-border, #c8d3e0);
+  border-radius: 10px;
+  background:
+    linear-gradient(105deg, color-mix(in srgb, var(--cops-accent, #2166d1) 12%, transparent), transparent 58%),
+    var(--cops-surface, #ffffff);
+}
+
+.cops-reports-kicker,
+.cops-report-card-eyebrow {
+  color: var(--cops-accent, #2166d1);
+  font-size: 0.74rem;
+  font-weight: 800;
+  letter-spacing: 0.11em;
+}
+
+.cops-reports-hero h2 {
+  margin: 5px 0 6px;
+  font-size: clamp(1.55rem, 2vw, 2.1rem);
+  line-height: 1.15;
+}
+
+.cops-reports-hero p,
+.cops-report-card-header p {
+  max-width: 760px;
+  margin: 0;
+  color: var(--cops-text-dim, #5e6b7c);
+  line-height: 1.55;
+}
+
+.cops-reports-refresh-note {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 12px;
+  min-width: 235px;
+  padding: 13px 15px;
+  border: 1px solid color-mix(in srgb, var(--cops-accent, #2166d1) 30%, var(--cops-border, #c8d3e0));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--cops-accent, #2166d1) 7%, var(--cops-surface, #ffffff));
+}
+
+.cops-reports-refresh-note > i { color: var(--cops-accent, #2166d1); font-size: 1.2rem; }
+.cops-reports-refresh-note strong,
+.cops-reports-refresh-note span { display: block; }
+.cops-reports-refresh-note span { color: var(--cops-text-dim, #5e6b7c); font-size: 0.78rem; }
+
+.cops-reports-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 16px;
+}
+
+.cops-report-card {
+  overflow: hidden;
+  padding: 22px;
+  border: 1px solid var(--cops-border, #c8d3e0);
+  border-top: 4px solid var(--cops-accent, #2166d1);
+  border-radius: 10px;
+  background: var(--cops-surface, #ffffff);
+  box-shadow: 0 8px 22px color-mix(in srgb, #071426 9%, transparent);
+}
+
+.cops-report-card.is-network { border-top-color: #7c5ce6; }
+
+.cops-report-card-header {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.cops-report-card-icon {
+  display: grid;
+  width: 46px;
+  height: 46px;
+  place-items: center;
+  border-radius: 9px;
+  color: #ffffff;
+  background: var(--cops-accent, #2166d1);
+  font-size: 1.15rem;
+}
+
+.cops-report-card.is-network .cops-report-card-icon { background: #7c5ce6; }
+.cops-report-card h3 { margin: 4px 0 7px; font-size: 1.25rem; }
+
+.cops-report-highlights {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 18px 0;
+}
+
+.cops-report-highlights > div {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 50px;
+  padding: 9px 10px;
+  border: 1px solid var(--cops-border, #c8d3e0);
+  border-radius: 7px;
+  background: var(--cops-bg-2, #f5f7fa);
+  font-size: 0.8rem;
+  line-height: 1.3;
+}
+
+.cops-report-highlights i { color: #18864b; }
+
+.cops-report-formats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 13px;
+}
+
+.cops-report-format {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 11px;
+  border-radius: 6px;
+  background: var(--cops-bg-2, #f5f7fa);
+  color: var(--cops-text-dim, #5e6b7c);
+  font-size: 0.78rem;
+}
+
+.cops-report-format::before {
+  width: 7px;
+  height: 7px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: #b56b00;
+  content: "";
+}
+
+.cops-report-format.is-ready::before { background: #18864b; }
+.cops-report-format-name { margin-right: auto; font-weight: 700; color: var(--cops-text, #172235); }
+.cops-report-format-size { margin-left: 10px; }
+
+.cops-report-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.cops-report-card-actions .btn {
+  min-width: 122px;
+  border-color: var(--cops-border, #c8d3e0);
+}
+
+.cops-report-updated,
+.cops-reports-footnote {
+  color: var(--cops-text-dim, #5e6b7c);
+  font-size: 0.77rem;
+}
+
+.cops-report-updated {
+  margin-top: 15px;
+  padding-top: 12px;
+  border-top: 1px solid var(--cops-border, #c8d3e0);
+}
+
+.cops-report-updated i,
+.cops-reports-footnote i { margin-right: 6px; color: var(--cops-accent, #2166d1); }
+
+.cops-reports-footnote {
+  margin-top: 14px;
+  padding: 11px 13px;
+  border-left: 3px solid var(--cops-accent, #2166d1);
+  background: var(--cops-bg-2, #f5f7fa);
+}
+
+@media (max-width: 1100px) {
+  .cops-reports-grid { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 760px) {
+  .cops-reports-page { padding: 10px; }
+  .cops-reports-hero { align-items: stretch; flex-direction: column; padding: 18px; }
+  .cops-reports-refresh-note { min-width: 0; }
+  .cops-report-highlights { grid-template-columns: 1fr; }
+  .cops-report-formats { grid-template-columns: 1fr; }
+  .cops-report-card-actions .btn { flex: 1 1 45%; }
+}

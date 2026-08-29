@@ -12,12 +12,12 @@
 1. Technical summary and evidence boundary.
 2. Static topology flow from COPS discovery to network class and subnet.
 3. Scope, cohort and metric definitions.
-4. Subnet distribution and exact inventory.
+4. Subnet distribution and compact inventory.
 5. Interface state by network class and cluster/class matrix.
 6. Active findings and data-quality diagnostics.
 7. Routing and BMC observations.
 8. Methodology, limitations, recommendations and further questions.
-9. Complete interface, route and BMC audit appendices.
+9. Summary appendix: interface-per-node intervals and assignment-group network coverage; exact registers remain in COPS tables and exports.
 
 ## Visual map
 
@@ -26,7 +26,7 @@
 - Stacked bars: collected link state by network class.
 - Heatmap: interface-row concentration by assignment group and network class.
 - Severity bars: active model findings by severity.
-- Tables: exact class, subnet, finding, route, BMC, quality and interface evidence.
+- Tables: exact class/subnet totals plus grouped finding, route, BMC, interface-distribution and assignment-group evidence.
 
 ## Metric and modeling decisions
 
@@ -36,6 +36,8 @@
 - Discovered address density uses unique discovered nodes over usable IPv4 addresses. It is not authoritative allocation or utilization.
 - Blank and `0.0.0.0` BMC addresses are treated as data-quality gaps.
 - Findings remain evidence-backed diagnostics. Duplicate observations require validation against bonds, bridges, aliases and failover designs.
+- Repeated finding rows are grouped by severity/category, route rows by destination/gateway/protocol/scope, and BMC rows by subnet/gateway/vendor.
+- Long interface, route and BMC registers are intentionally not duplicated in the report; exact rows remain available through Network Topology and CSV/JSON exports.
 - All conclusions are descriptive or diagnostic; no inferential, predictive or causal network-performance claims are made.
 
 ## Omitted or deferred metrics

@@ -17,6 +17,16 @@ cops_netrep_text <- function(x, default = "") {
   if (is.na(value) || !nzchar(value)) default else value
 }
 
+cops_netrep_interval <- function(values, digits = 1) {
+  values <- suppressWarnings(as.numeric(values))
+  values <- values[is.finite(values)]
+  if (!length(values)) return("—")
+  q <- stats::quantile(values, c(0.25, 0.5, 0.75), na.rm = TRUE, names = FALSE)
+  format_value <- function(value) format(round(value, digits), nsmall = digits,
+                                          big.mark = ",", trim = TRUE, scientific = FALSE)
+  sprintf("%s [%s–%s]", format_value(q[2L]), format_value(q[1L]), format_value(q[3L]))
+}
+
 cops_netrep_empty_findings <- function() {
   data.table(Level = character(), Category = character(), Message = character(),
              Recommendation = character(), Node = character(), IP = character(), Interface = character())
@@ -113,9 +123,99 @@ cops_network_report_prepare <- function(model, version = "1.0.0", generated_at =
   routes <- as.data.table(copy(model$routes_df))
   if (!nrow(routes)) routes <- data.table(hostname = character(), destination = character(), gateway = character(),
                                           interface = character(), metric = numeric(), protocol = character(), scope = character())
+  for (column in c("hostname", "destination", "gateway", "interface", "protocol", "scope")) {
+    if (!(column %in% names(routes))) routes[, (column) := ""]
+    routes[, (column) := fifelse(is.na(get(column)) | !nzchar(trimws(as.character(get(column)))),
+                                  "Not reported", trimws(as.character(get(column))))]
+  }
+  if (!("metric" %in% names(routes))) routes[, metric := NA_real_]
+  routes[, metric := suppressWarnings(as.numeric(metric))]
+
   bmc <- as.data.table(copy(model$bmc_df))
   if (!nrow(bmc)) bmc <- data.table(Hostname = character(), `BMC IP` = character(), Subnet = character(),
                                     Gateway = character(), Vendor = character(), Reachability = character())
+  for (column in c("Hostname", "BMC IP", "Subnet", "Gateway", "Vendor", "Reachability")) {
+    if (!(column %in% names(bmc))) bmc[, (column) := ""]
+    set(bmc, which(is.na(bmc[[column]])), column, "")
+  }
+
+  finding_summary <- if (nrow(findings)) {
+    findings[, .(
+      Findings = .N,
+      `Affected nodes` = uniqueN(Node[nzchar(Node)]),
+      `Affected IPs` = uniqueN(IP[nzchar(IP)]),
+      `Representative evidence` = {
+        value <- Message[nzchar(Message)][1L]
+        if (!length(value) || is.na(value)) "—" else value
+      },
+      `Recommended action` = {
+        value <- Recommendation[nzchar(Recommendation)][1L]
+        if (!length(value) || is.na(value)) "—" else value
+      }
+    ), by = .(Level, Category)]
+  } else data.table(Level = character(), Category = character(), Findings = integer(),
+                    `Affected nodes` = integer(), `Affected IPs` = integer(),
+                    `Representative evidence` = character(), `Recommended action` = character())
+  if (nrow(finding_summary)) {
+    finding_summary[, rank := match(Level, c("CRITICAL", "WARNING", "INFO"))]
+    setorder(finding_summary, rank, -Findings, Category)
+    finding_summary[, rank := NULL]
+  }
+
+  route_summary <- if (nrow(routes)) {
+    routes[, .(
+      Records = .N,
+      Nodes = uniqueN(hostname[hostname != "Not reported"]),
+      Interfaces = uniqueN(interface[interface != "Not reported"]),
+      `Metric, median [Q1–Q3]` = cops_netrep_interval(metric, 0)
+    ), by = .(Destination = destination, Gateway = gateway, Protocol = protocol, Scope = scope)][order(-Records)]
+  } else data.table(Destination = character(), Gateway = character(), Protocol = character(), Scope = character(),
+                    Records = integer(), Nodes = integer(), Interfaces = integer(),
+                    `Metric, median [Q1–Q3]` = character())
+
+  bmc_summary <- if (nrow(bmc)) {
+    bmc[, `:=`(
+      SummarySubnet = fifelse(!nzchar(Subnet) | `BMC IP` %in% c("", "0.0.0.0"),
+                              "Unassigned / placeholder", Subnet),
+      SummaryGateway = fifelse(nzchar(Gateway), Gateway, "Not reported"),
+      SummaryVendor = fifelse(nzchar(Vendor), Vendor, "Not reported"),
+      ReachabilityGroup = fifelse(tolower(Reachability) %in% c("reachable", "up", "ok", "success"),
+                                  "Reachable", "Unreachable / unknown")
+    )]
+    bmc[, .(
+      Nodes = uniqueN(Hostname[nzchar(Hostname)]),
+      Reachable = sum(ReachabilityGroup == "Reachable"),
+      `Unreachable / unknown` = sum(ReachabilityGroup != "Reachable"),
+      `Reachability %` = round(100 * mean(ReachabilityGroup == "Reachable"), 1)
+    ), by = .(Subnet = SummarySubnet, Gateway = SummaryGateway, Vendor = SummaryVendor)][order(-Nodes)]
+  } else data.table(Subnet = character(), Gateway = character(), Vendor = character(), Nodes = integer(),
+                    Reachable = integer(), `Unreachable / unknown` = integer(), `Reachability %` = numeric())
+
+  per_node_interfaces <- interfaces[, .(
+    Interfaces = .N, Up = sum(StateGroup == "Up"), Down = sum(StateGroup == "Down")
+  ), by = .(Classification = Type, Hostname)]
+  interface_intervals <- if (nrow(per_node_interfaces)) {
+    per_node_interfaces[, .(
+      Nodes = .N,
+      `Total interfaces` = sum(Interfaces),
+      Minimum = as.numeric(min(Interfaces)),
+      Q1 = as.numeric(stats::quantile(Interfaces, 0.25, names = FALSE)),
+      Median = as.numeric(stats::median(Interfaces)),
+      Q3 = as.numeric(stats::quantile(Interfaces, 0.75, names = FALSE)),
+      Maximum = as.numeric(max(Interfaces)),
+      `Up %` = round(100 * sum(Up) / pmax(sum(Interfaces), 1), 1)
+    ), by = Classification][order(-Nodes)]
+  } else data.table(Classification = character(), Nodes = integer(), `Total interfaces` = integer(),
+                    Minimum = numeric(), Q1 = numeric(), Median = numeric(), Q3 = numeric(), Maximum = numeric(), `Up %` = numeric())
+
+  cluster_summary <- interfaces[, .(
+    Nodes = uniqueN(Hostname),
+    `Network classes` = uniqueN(Type),
+    Interfaces = .N,
+    Up = sum(StateGroup == "Up"),
+    Down = sum(StateGroup == "Down"),
+    `Up %` = round(100 * sum(StateGroup == "Up") / .N, 1)
+  ), by = .(`Assignment group` = Cluster)][order(-Nodes, `Assignment group`)]
 
   missing_nodes <- max(cops_netrep_num(model$coverage$total) - cops_netrep_num(model$coverage$discovered), 0)
   blank_mac <- sum(!nzchar(interfaces$MAC))
@@ -172,6 +272,9 @@ cops_network_report_prepare <- function(model, version = "1.0.0", generated_at =
     data_generated_at = cops_netrep_text(model$generated_at, generated_at),
     model = model, interfaces = interfaces, subnets = subnets, findings = findings,
     domains = domains, cluster_domain = cluster_domain, routes = routes, bmc = bmc,
+    finding_summary = finding_summary, route_summary = route_summary,
+    bmc_summary = bmc_summary, interface_intervals = interface_intervals,
+    cluster_summary = cluster_summary,
     quality = quality, key_findings = Filter(Negate(is.null), key_findings),
     metrics = list(
       configured_nodes = cops_netrep_num(model$coverage$total), discovered_nodes = cops_netrep_num(model$coverage$discovered),
@@ -307,6 +410,26 @@ cops_netrep_table_findings <- function(rp, caption = NULL, max_rows = 100L) {
   cops_table_html(rp$findings[order(rank)], caption, max_rows = max_rows)
 }
 
+cops_netrep_table_finding_summary <- function(rp, caption = NULL) {
+  cops_table_html(rp$finding_summary, caption)
+}
+
+cops_netrep_table_route_summary <- function(rp, caption = NULL) {
+  cops_table_html(rp$route_summary, caption)
+}
+
+cops_netrep_table_bmc_summary <- function(rp, caption = NULL) {
+  cops_table_html(rp$bmc_summary, caption)
+}
+
+cops_netrep_table_interface_intervals <- function(rp, caption = NULL) {
+  cops_table_html(rp$interface_intervals, caption)
+}
+
+cops_netrep_table_cluster_summary <- function(rp, caption = NULL) {
+  cops_table_html(rp$cluster_summary, caption)
+}
+
 cops_netrep_table_routes <- function(rp, caption = NULL, max_rows = 150L) {
   cops_table_html(rp$routes, caption, max_rows = max_rows)
 }
@@ -381,6 +504,38 @@ cops_network_report_latest_path <- function() {
   }
   if (!dir.exists(reports_dir)) dir.create(reports_dir, recursive = TRUE, mode = "0700")
   file.path(reports_dir, "COPS_Network_Report_Latest.html")
+}
+
+cops_network_report_pdf_latest_path <- function() {
+  file.path(dirname(cops_network_report_latest_path()), "COPS_Network_Report_Latest.pdf")
+}
+
+cops_network_report_pdf_publish_latest <- function(html_file, latest_file = NULL) {
+  if (is.null(latest_file)) latest_file <- cops_network_report_pdf_latest_path()
+  latest_file <- normalizePath(latest_file, mustWork = FALSE)
+  output_dir <- dirname(latest_file)
+  if (!dir.exists(output_dir)) dir.create(output_dir, recursive = TRUE, mode = "0700")
+  if (!file.exists(html_file)) stop("Network HTML report not found: ", html_file)
+  if (!requireNamespace("rmarkdown", quietly = TRUE)) stop("The rmarkdown package is required")
+  if (!rmarkdown::pandoc_available()) {
+    bundled_pandoc <- "/opt/quarto-1.10.18/bin/tools/x86_64/pandoc"
+    if (file.exists(bundled_pandoc)) Sys.setenv(RSTUDIO_PANDOC = dirname(bundled_pandoc))
+  }
+  if (!rmarkdown::pandoc_available()) stop("Pandoc is unavailable")
+  staging <- tempfile("cops-network-pdf-", tmpdir = output_dir, fileext = ".pdf")
+  on.exit(if (file.exists(staging)) unlink(staging, force = TRUE), add = TRUE)
+  rmarkdown::pandoc_convert(html_file, to = "pdf", output = staging,
+                            options = c("--pdf-engine=pdflatex", "--quiet"))
+  if (!file.exists(staging) || file.info(staging)$size < 1024) {
+    stop("Network PDF conversion did not produce a complete document")
+  }
+  published <- file.rename(staging, latest_file)
+  if (!isTRUE(published)) published <- file.copy(staging, latest_file, overwrite = TRUE, copy.mode = TRUE)
+  if (!isTRUE(published) || !file.exists(latest_file) || file.info(latest_file)$size < 1024) {
+    stop("Could not publish the latest network PDF")
+  }
+  Sys.chmod(latest_file, "0644")
+  invisible(latest_file)
 }
 
 cops_network_report_html_valid <- function(path, min_bytes = 1024L) {

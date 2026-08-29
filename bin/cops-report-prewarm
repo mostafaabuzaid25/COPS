@@ -48,4 +48,11 @@ network_elapsed <- as.numeric(difftime(Sys.time(), network_started, units = "sec
 cat(sprintf("%s [cops-report-prewarm] published %s in %.1fs (%d bytes)\n",
             format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"), network_published,
             network_elapsed, file.info(network_published)$size))
+
+network_pdf_started <- Sys.time()
+network_pdf_published <- cops_network_report_pdf_publish_latest(network_published)
+network_pdf_elapsed <- as.numeric(difftime(Sys.time(), network_pdf_started, units = "secs"))
+cat(sprintf("%s [cops-report-prewarm] published %s in %.1fs (%d bytes)\n",
+            format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"), network_pdf_published,
+            network_pdf_elapsed, file.info(network_pdf_published)$size))
 RSCRIPT
