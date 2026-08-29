@@ -453,6 +453,25 @@ cops_fetch_progress_write <- function(force = FALSE) {
 # Single-node collector (raw result processor + GNU Parallel orchestration)
 # ---------------------------------------------------------------------------
 
+#' Fill an SSH record from parsed probe sections.
+#'
+#' Used by both the raw-file processor and the legacy direct SSH collector so
+#' the two paths do not duplicate the same set of parser calls.
+cops_fill_ssh_record <- function(rec, sections, reported, status) {
+  rec$reachable <- TRUE
+  rec$ssh_status <- "reachable"
+  rec$state <- "collected"
+  rec$hostname_reported <- reported
+  rec$os <- cops_parse_os_release(sections$os)
+  rec$uptime <- cops_first_match("up ([^,]+)", sections$os, "")
+  rec$hardware <- cops_parse_ssh_hardware(sections$hw)
+  rec$filesystems <- cops_parse_filesystems(sections$fs)
+  rec$gpu <- cops_parse_nvidia_smi(sections$gpu)
+  rec$inventory <- cops_parse_ssh_inventory(sections$inventory)
+  rec$node_telemetry <- list(status = as.integer(status), raw = sections$detail)
+  rec
+}
+
 cops_process_raw_node_file <- function(path, profile_users = NULL) {
   raw <- tryCatch(jsonlite::fromJSON(path, simplifyVector = FALSE),
                   error = function(e) NULL)
@@ -580,17 +599,7 @@ cops_process_raw_node_file <- function(path, profile_users = NULL) {
     sections <- cops_parse_probe_sections(ssh_stdout)
     reported <- if (!is.null(sections) && nzchar(sections$host)) trimws(sections$host) else cops_clean_scalar(ssh_raw$target)
     if (!nzchar(reported)) reported <- cops_clean_scalar(ssh_raw$target)
-    ssh_rec$reachable <- TRUE
-    ssh_rec$ssh_status <- "reachable"
-    ssh_rec$hostname_reported <- reported
-    ssh_rec$os <- cops_parse_os_release(sections$os)
-    ssh_rec$uptime <- cops_first_match("up ([^,]+)", sections$os, "")
-    ssh_rec$hardware <- cops_parse_ssh_hardware(sections$hw)
-    ssh_rec$filesystems <- cops_parse_filesystems(sections$fs)
-    ssh_rec$gpu <- cops_parse_nvidia_smi(sections$gpu)
-    ssh_rec$inventory <- cops_parse_ssh_inventory(sections$inventory)
-    ssh_rec$node_telemetry <- list(status = 0L, raw = sections$detail)
-    ssh_rec$state <- "collected"
+    ssh_rec <- cops_fill_ssh_record(ssh_rec, sections, reported, 0L)
   } else if (ssh_status == 0L) {
     ssh_rec$reachable <- FALSE
     ssh_rec$ssh_status <- "unreachable"
@@ -735,23 +744,33 @@ cops_collect_nodes <- function(racks = NULL) {
     source = "nodes", phase_key = "nodes")
 
   probe_b64 <- gsub("\n", "", jsonlite::base64_enc(charToRaw(COPS_SSH_PROBE)), fixed = TRUE)
+  probe_b64_file <- tempfile("cops-ssh-probe-b64-")
+  writeLines(probe_b64, probe_b64_file)
+  on.exit(unlink(probe_b64_file), add = TRUE)
+
   joblog <- tempfile("cops-parallel-joblog-")
   parallel_tmp <- file.path(tempdir(), "cops-parallel-tmp")
   dir.create(parallel_tmp, showWarnings = FALSE, recursive = TRUE)
   worker <- file.path(Sys.getenv("COPS_BASE", getwd()), "bin", "cops-collect-one-node")
+  driver <- file.path(Sys.getenv("COPS_BASE", getwd()), "bin", "cops-collect-parallel")
 
-  script <- sprintf(
-    "COPS_BMC_CREDS=%s COPS_COLLECTION_DIR=%s COPS_SSH_PROBE_B64=%s /usr/bin/parallel --colsep '\\t' --jobs %d --joblog %s --tmpdir %s -a %s %s {1} {2} {3} {4} {5}",
-    shQuote(COPS_BMC_CREDS), shQuote(COPS_COLLECTION_DIR), shQuote(probe_b64),
-    as.integer(workers), shQuote(joblog), shQuote(parallel_tmp), shQuote(tsv), shQuote(worker))
+  # Build an argv-style command.  Each argument is shQuote'd so the single
+  # shell line only contains the wrapper invocation and quoted values.
+  cmd <- paste(
+    shQuote(driver),
+    shQuote(as.character(workers)),
+    shQuote(tsv),
+    shQuote(joblog),
+    shQuote(parallel_tmp),
+    shQuote(worker),
+    shQuote(COPS_BMC_CREDS),
+    shQuote(COPS_COLLECTION_DIR),
+    shQuote(probe_b64_file),
+    collapse = " ")
 
   t0 <- Sys.time()
   timeout_secs <- max(600L, total * 60L)
-  # The command already exports its worker environment using shell-quoted
-  # assignments.  Passing a named vector through system2(env=) drops the
-  # variable names and makes bash try to execute the first value as a command,
-  # causing every GNU Parallel job to disappear without a raw result.
-  job <- parallel::mcparallel(exec_local_bash(script))
+  job <- parallel::mcparallel(exec_local_bash(cmd))
 
   json_known <- character(0)
   started_known <- character(0)
@@ -1867,15 +1886,8 @@ cops_collect_ssh <- function(racks = NULL) {
           parts <- cops_parse_probe_sections(probe$stdout)
           probe_status <- probe$status
         }
-        rec$os <- cops_parse_os_release(parts$os)
-        rec$uptime <- cops_first_match("up ([^,]+)", parts$os, "")
-        rec$hardware <- cops_parse_ssh_hardware(parts$hw)
-        rec$filesystems <- cops_parse_filesystems(parts$fs)
-        rec$gpu <- cops_parse_nvidia_smi(parts$gpu)
-        rec$inventory <- cops_parse_ssh_inventory(parts$inventory)
-        rec$node_telemetry <- list(status = probe_status, raw = parts$detail)
+        rec <- cops_fill_ssh_record(rec, parts, rec$hostname_reported, probe_status)
 
-        rec$state <- "collected"
         reachable_count <- reachable_count + 1
       } else {
         rec$reachable <- FALSE
@@ -1923,7 +1935,7 @@ cops_collect_ssh <- function(racks = NULL) {
       ssh_final_msg <- "SSH skipped: powered off"
     } else if (identical(rec$ssh_status, "not_attempted_power_unknown")) {
       ssh_final_state <- "unreachable"
-      ssh_final_msg <- "SSH skipped: power unknown"
+      ssh_final_msg <- "SSH skipped: BMC power state unknown"
     }
     cops_fetch_progress_update(node = hostname, state = ssh_final_state,
                               message = ssh_final_msg)
@@ -1931,7 +1943,7 @@ cops_collect_ssh <- function(racks = NULL) {
 
   cops_write_source_state("ssh", "done", current = total, total = total,
                          nodes = reachable_count,
-                         message = sprintf("%d reachable, %d powered off, %d power unknown/BMC unreachable, %d SSH failed in %.1fs",
+                         message = sprintf("%d reachable, %d powered off, %d BMC power unknown/unreachable, %d SSH failed in %.1fs",
                                            reachable_count, skipped_count, unknown_skip_count, failed_count,
                                            as.numeric(difftime(Sys.time(), t0, units = "secs"))))
   invisible(NULL)

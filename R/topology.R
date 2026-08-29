@@ -925,6 +925,74 @@ cops_build_layout <- function(node, telemetry = NULL) {
   n_fan <- length(inv$fans)
   n_nics <- length(inv$nics)
 
+  # Build layout collections from live data when available; otherwise use
+  # derived capacity placeholders so the topology still renders a chassis.
+  cap <- inv$capacity
+  if (is.null(cap)) cap <- list()
+
+  layout_processors <- if (length(inv$processors) > 0) inv$processors else {
+    n <- as.integer(cops_or_num(cap$processors$count, 1L))
+    if (is.na(n) || n < 1L) n <- 1L
+    lapply(seq_len(n), function(i) list(
+      socket = sprintf("CPU%d", i - 1L),
+      manufacturer = "",
+      model = cops_or_empty(cap$processors$model, "CPU"),
+      family = "",
+      physical_cores = as.integer(cops_or_num(cap$processors$cores, 8L)),
+      threads = as.integer(cops_or_num(cap$processors$cores, 8L)),
+      max_mhz = NA_real_,
+      current_mhz = NA_real_,
+      source = "derived"))
+  }
+  layout_memory <- if (length(inv$memory) > 0) inv$memory else {
+    n <- as.integer(cops_or_num(cap$memory$count, 0L))
+    if (is.na(n) || n < 1L) n <- 0L
+    per <- cops_or_num(cap$memory$per_mb, NA_real_)
+    lapply(seq_len(n), function(i) list(
+      locator = sprintf("DIMM%d", i), bank = "", manufacturer = "", part_number = "",
+      size = per, speed = NA_real_, type = "", populated = NA,
+      source = "derived"))
+  }
+  layout_drives <- if (length(inv$drives) > 0) inv$drives else {
+    n <- as.integer(cops_or_num(cap$drives$count, 0L))
+    if (is.na(n) || n < 1L) n <- 0L
+    lapply(seq_len(n), function(i) list(
+      name = paste0("sd", letters[i]), size = "", model = "",
+      type = "disk", state = "", source = "derived"))
+  }
+  layout_psus <- if (length(inv$psus) > 0) inv$psus else {
+    n <- as.integer(cops_or_num(cap$psus$count, 0L))
+    if (is.na(n) || n < 1L) n <- 0L
+    lapply(seq_len(n), function(i) list(
+      index = i, current_a = NA_real_, voltage_v = NA_real_,
+      power_w = NA_real_, temperature_c = NA_real_,
+      health = "unknown", state = "unknown", present = NA,
+      source = "derived"))
+  }
+  layout_fans <- if (length(inv$fans) > 0) inv$fans else {
+    n <- as.integer(cops_or_num(cap$fans$count, 0L))
+    if (is.na(n) || n < 1L) n <- 0L
+    lapply(seq_len(n), function(i) list(
+      index = i, name = paste0("FAN", i), rpm = NA_real_,
+      source = "derived"))
+  }
+  layout_gpus <- if (length(inv$gpus) > 0) inv$gpus else {
+    n <- as.integer(cops_or_num(cap$gpus$count, 0L))
+    if (is.na(n) || n < 1L) n <- 0L
+    lapply(seq_len(n), function(i) list(
+      index = i, name = "", brand = "", pci = "", uuid = "",
+      temperature_c = NA_real_, utilization_pct = NA_real_,
+      power_w = NA_real_, power_limit_w = NA_real_,
+      memory_total_mb = NA_real_, source = "derived"))
+  }
+
+  n_cpu <- length(layout_processors)
+  n_dimm <- length(layout_memory)
+  n_drive <- length(layout_drives)
+  n_psu <- length(layout_psus)
+  n_fan <- length(layout_fans)
+  n_gpu <- length(layout_gpus)
+
   W <- if (n_gpu > 6L || n_psu > 4L || u >= 4L || n_nics > 16L) 1600L
        else if (u == 2L || n_gpu > 0L || n_dimm > 16L) 1200L
        else 1000L
@@ -998,7 +1066,7 @@ cops_build_layout <- function(node, telemetry = NULL) {
   components[[length(components) + 1L]] <- list(
     x = left_in, y = top_y, w = drive_bay_w, h = drive_bay_h,
     type = "drive", label = "Drives", idx = 0,
-    data = inv$drives,
+    data = layout_drives,
     tooltip = paste(n_drive, "drives"),
     children = cops_drive_bay(left_in, top_y, drive_bay_w, drive_bay_h, n_drive))
 
@@ -1007,7 +1075,7 @@ cops_build_layout <- function(node, telemetry = NULL) {
   for (i in seq_len(max(n_cpu, 1L))) {
     row <- (i - 1L) %/% per_row
     col <- (i - 1L) %% per_row
-    p <- inv$processors[[i]]
+    p <- layout_processors[[i]]
     cores <- as.integer(cops_or_num(p$physical_cores, 8))
     if (is.na(cores) || cores < 1) cores <- 8L
     dims <- cops_cpu_block_dims(cores)
@@ -1041,7 +1109,7 @@ cops_build_layout <- function(node, telemetry = NULL) {
       start <- (i - 1L) * per + 1L
       end <- min(i * per, n_dimm)
       if (start <= end) {
-        socket_dimms <- inv$memory[start:end]
+        socket_dimms <- layout_memory[start:end]
         dimm_x <- cpu_x + cpu_w + 12
         total_size <- sum(vapply(socket_dimms, function(d) cops_or_num(d$size, 0), numeric(1)))
         dimm_label <- if (is.finite(total_size) && total_size > 0) {
@@ -1073,7 +1141,7 @@ cops_build_layout <- function(node, telemetry = NULL) {
       col <- (i - 1L) %% per_row_gpu
       gx <- cpu_start_x + col * (gpu_w + gpu_gap)
       gy <- mid_y + row * (gpu_h + gpu_gap)
-      g <- inv$gpus[[i]]
+      g <- layout_gpus[[i]]
       gname <- cops_or_empty(g$name, paste0("GPU", i))
       gbrand <- cops_vendor_short(cops_or_empty(g$brand, ""))
       gpu_label <- if (nzchar(gbrand) && !identical(tolower(gbrand), tolower(gname))) {
@@ -1120,7 +1188,7 @@ cops_build_layout <- function(node, telemetry = NULL) {
   psu_total_w <- n_psu * psu_w_max + (n_psu - 1L) * 15
   psu_start_x <- cpu_start_x + (right_bound - 15 - cpu_start_x - psu_total_w) / 2
   for (i in seq_len(n_psu)) {
-    p <- inv$psus[[i]]
+    p <- layout_psus[[i]]
     pw <- cops_or_num(p$power_w, NA_real_)
     pv <- cops_or_num(p$voltage_v, NA_real_)
     pc <- cops_or_num(p$current_a, NA_real_)
@@ -1146,7 +1214,7 @@ cops_build_layout <- function(node, telemetry = NULL) {
   fan_h <- if (fan_n > 0) (fan_bottom - fan_top - (fan_n - 1L) * fan_gap) / fan_n else 0
   if (fan_h < 20) fan_h <- 20
   for (i in seq_len(n_fan)) {
-    f <- inv$fans[[i]]
+    f <- layout_fans[[i]]
     rpm <- cops_or_num(f$rpm, NA_real_)
     fy <- fan_top + (i - 1L) * (fan_h + fan_gap)
     flabel <- cops_or_empty(f$name, paste0("FAN", i))
@@ -1266,146 +1334,6 @@ cops_component_svg <- function(c) {
                   c$children)
 }
 
-cops_detail_airflow <- function() {
-  cops_section("Airflow", cops_kv("Direction", "Front intake → rear exhaust"))
-}
-
-cops_detail_chassis <- function(d) {
-  sys <- if (is.null(d$system)) list() else d$system
-  cops_section("Chassis",
-    cops_kv("Manufacturer", cops_or_dash(sys$manufacturer)),
-    cops_kv("Model", cops_or_dash(sys$product_name)),
-    cops_kv("Serial", cops_or_dash(sys$serial)),
-    cops_kv("Chassis", cops_or_dash(sys$chassis)),
-    cops_kv("U height", cops_or_dash(d$u)),
-    cops_kv("Power total", if (is.finite(d$power_total)) paste0(round(d$power_total), " W") else "--")
-  )
-}
-
-cops_detail_cpu <- function(d) {
-  temp <- cops_or_num(d$temperature_c, NA)
-  util <- cops_or_num(d$utilization_pct, NA)
-  cops_section("CPU",
-    cops_kv("Socket", cops_or_dash(d$socket)),
-    cops_kv("Model", cops_or_dash(d$model)),
-    cops_kv("Manufacturer", cops_or_dash(d$manufacturer)),
-    cops_kv("Family", cops_or_dash(d$family)),
-    cops_kv("Physical cores", cops_or_dash(d$physical_cores)),
-    cops_kv("Threads", cops_or_dash(d$threads)),
-    cops_kv("Max speed", if (is.finite(d$max_mhz)) paste0(d$max_mhz, " MHz") else "--"),
-    cops_kv("Current speed", if (is.finite(d$current_mhz)) paste0(d$current_mhz, " MHz") else "--"),
-    cops_kv("Temperature", if (is.finite(temp)) paste0(round(temp), "°C") else "--"),
-    cops_kv("Utilization", if (is.finite(util)) paste0(round(util), "%") else "--"),
-    cops_kv("Source", cops_or_dash(d$source))
-  )
-}
-
-cops_detail_dimm <- function(d) {
-  if (length(d) == 0) return(cops_section("DIMMs", "No DIMMs"))
-  rows <- lapply(seq_along(d), function(i) {
-    m <- d[[i]]
-    msize <- cops_or_num(m$size, NA_real_)
-    size <- if (isTRUE(m$populated) && is.finite(msize)) {
-      paste0(round(msize / 1024, 1), " GB")
-    } else if (is.na(m$populated)) {
-      "unknown"
-    } else {
-      "empty"
-    }
-    cops_kv(paste0("Slot ", cops_or_dash(m$locator, i)),
-           paste(size, cops_or_dash(m$type), cops_or_dash(m$manufacturer), cops_or_dash(m$part_number)))
-  })
-  cops_section("DIMMs", do.call(shiny::tagList, rows))
-}
-
-cops_detail_drive <- function(d) {
-  if (length(d) == 0) return(cops_section("Drives", "No drives"))
-  rows <- lapply(seq_along(d), function(i) {
-    drv <- d[[i]]
-    cops_kv(paste0("Drive ", i),
-           paste(cops_or_dash(drv$name), cops_or_dash(drv$model),
-                 cops_or_dash(drv$size), cops_or_dash(drv$type),
-                 cops_or_dash(drv$state)))
-  })
-  cops_section("Drives", do.call(shiny::tagList, rows))
-}
-
-cops_detail_gpu <- function(d) {
-  temp <- cops_or_num(d$temperature_c, NA)
-  util <- cops_or_num(d$utilization_pct, NA)
-  cops_section("GPU",
-    cops_kv("Name", cops_or_dash(d$name)),
-    cops_kv("Brand", cops_or_dash(d$brand)),
-    cops_kv("PCI", cops_or_dash(d$pci)),
-    cops_kv("UUID", cops_or_dash(d$uuid)),
-    cops_kv("Temperature", if (is.finite(temp)) paste0(round(temp), "°C") else "--"),
-    cops_kv("Utilization", if (is.finite(util)) paste0(round(util), "%") else "--"),
-    cops_kv("Power", if (is.finite(d$power_w)) paste0(d$power_w, " W") else "--"),
-    cops_kv("Power limit", if (is.finite(d$power_limit_w)) paste0(d$power_limit_w, " W") else "--"),
-    cops_kv("Memory", if (is.finite(d$memory_total_mb)) paste0(round(d$memory_total_mb / 1024, 1), " GB") else "--")
-  )
-}
-
-cops_detail_nic <- function(d) {
-  speed <- if (is.finite(d$speed)) {
-    if (d$speed >= 1000) paste0(d$speed / 1000, " Gb/s") else paste0(d$speed, " Mb/s")
-  } else "--"
-  cops_section("NIC",
-    cops_kv("Name", cops_or_dash(d$name)),
-    cops_kv("MAC", cops_or_dash(d$mac)),
-    cops_kv("Speed", speed),
-    cops_kv("Vendor", cops_or_dash(d$vendor)),
-    cops_kv("Model", cops_or_dash(d$model)),
-    cops_kv("Link state", cops_or_dash(d$link_state)),
-    cops_kv("IPv4", cops_or_dash(d$ipv4)),
-    cops_kv("Subnet", cops_or_dash(d$subnet)),
-    cops_kv("Gateway", cops_or_dash(d$gateway)),
-    cops_kv("MTU", cops_or_dash(d$mtu)),
-    cops_kv("Is uplink", if (isTRUE(d$is_uplink)) "yes" else "no"),
-    cops_kv("Driver", cops_or_dash(d$driver)),
-    cops_kv("Firmware", cops_or_dash(d$firmware_version)),
-    cops_kv("Bus", cops_or_dash(d$bus_info))
-  )
-}
-
-cops_detail_psu <- function(d) {
-  cops_section("PSU",
-    cops_kv("Index", cops_or_dash(d$index)),
-    cops_kv("Current", if (is.finite(d$current_a)) paste0(d$current_a, " A") else "--"),
-    cops_kv("Voltage", if (is.finite(d$voltage_v)) paste0(d$voltage_v, " V") else "--"),
-    cops_kv("Power", if (is.finite(d$power_w)) paste0(d$power_w, " W") else "--"),
-    cops_kv("Source", cops_or_dash(d$source))
-  )
-}
-
-cops_detail_fan <- function(d) {
-  rpm <- cops_or_num(d$rpm, NA)
-  cops_section("Fan",
-    cops_kv("Name", cops_or_dash(d$name)),
-    cops_kv("RPM", if (is.finite(rpm)) paste0(round(rpm), " RPM") else "--"),
-    cops_kv("Source", cops_or_dash(d$source))
-  )
-}
-
-cops_component_detail <- function(c) {
-  if (is.null(c) || is.null(c$type)) {
-    return(shiny::div(class = "cops-empty", "No details for this component."))
-  }
-  d <- if (is.null(c$data)) list() else c$data
-  switch(c$type,
-         chassis = cops_detail_chassis(d),
-         title = cops_detail_chassis(d),
-         airflow = cops_detail_airflow(),
-         cpu = cops_detail_cpu(d),
-         dimm = cops_detail_dimm(d),
-         drive = cops_detail_drive(d),
-         gpu = cops_detail_gpu(d),
-         nic = cops_detail_nic(d),
-         psu = cops_detail_psu(d),
-         fan = cops_detail_fan(d),
-         shiny::div(class = "cops-empty", "No details for this component."))
-}
-
 cops_tab_topology <- function(node, telemetry = NULL) {
   has_data <- !is.null(node) && (!is.null(node$hardware) || !is.null(node$inventory))
   if (!has_data) {
@@ -1413,14 +1341,21 @@ cops_tab_topology <- function(node, telemetry = NULL) {
                       shiny::strong("No hardware data for topology.")))
   }
   inv <- cops_normalize_inventory(node)
+  cap <- if (is.null(inv$capacity)) list() else inv$capacity
+  count_or_cap <- function(live, c) {
+    n <- length(live)
+    if (n > 0L) return(n)
+    n <- as.integer(cops_or_num(c$count, 0L))
+    if (n > 0L) paste0(n, "*") else 0L
+  }
   status_bar <- paste0(
-    "CPU: ", length(inv$processors),
-    " · DIMM: ", length(inv$memory),
-    " · FAN: ", length(inv$fans),
-    " · PSU: ", length(inv$psus),
-    " · DRIVES: ", length(inv$drives),
-    if (length(inv$gpus) > 0) paste0(" · GPU: ", length(inv$gpus)) else "",
-    if (length(inv$nics) > 0) paste0(" · NIC: ", length(inv$nics)) else "")
+    "CPU: ", count_or_cap(inv$processors, cap$processors),
+    " · DIMM: ", count_or_cap(inv$memory, cap$memory),
+    " · FAN: ", count_or_cap(inv$fans, cap$fans),
+    " · PSU: ", count_or_cap(inv$psus, cap$psus),
+    " · DRIVES: ", count_or_cap(inv$drives, cap$drives),
+    if (length(inv$gpus) > 0) paste0(" · GPU: ", length(inv$gpus)) else paste0(" · GPU: ", count_or_cap(inv$gpus, cap$gpus)),
+    if (length(inv$nics) > 0) paste0(" · NIC: ", length(inv$nics)) else paste0(" · NIC: ", count_or_cap(inv$nics, cap$nics)))
   sources <- "SSH"
   if (!is.null(node$bmc) && length(node$bmc) > 0) sources <- paste(sources, "+ BMC")
   if (!is.null(node$racadm) && length(node$racadm) > 0) sources <- paste(sources, "+ RACADM")
@@ -1451,139 +1386,4 @@ cops_tab_topology <- function(node, telemetry = NULL) {
                  });
                })();
              ")))
-}
-
-# ---------------------------------------------------------------------------
-# Sensor dashboard tab
-# ---------------------------------------------------------------------------
-
-cops_pct_color <- function(pct) {
-  if (!is.finite(pct)) return("#6F7D90")
-  # Continuous metrics use the selected temperature palette from the colour
-  # scheme configuration.
-  cops_metric_color("temperature", pct)
-}
-
-cops_gauge_svg <- function(value, max, label, unit = "") {
-  color <- cops_pct_color(value / max)
-  value <- if (is.finite(value)) as.numeric(value) else 0
-  max <- if (is.finite(max) && max > 0) as.numeric(max) else 1
-  shiny::tags$svg(viewBox = "0 0 120 80", width = "100%", height = "auto",
-                  preserveAspectRatio = "xMidYMid meet",
-                  xmlns = "http://www.w3.org/2000/svg",
-                  cops_gauge(60, 38, 30, value, max, label, color, unit))
-}
-
-cops_temp_bar <- function(value, max, label, status = NULL) {
-  v <- cops_or_num(value, NA)
-  m <- if (is.finite(max) && max > 0) as.numeric(max) else 100
-  pct <- if (is.finite(v)) max(0, min(v / m, 1)) else 0
-  color <- cops_pct_color(pct)
-  v_str <- if (is.finite(v)) paste0(round(v), "°C") else "--"
-  s <- if (!is.null(status) && nzchar(as.character(status))) paste0(" (", status, ")") else ""
-  shiny::div(class = "cops-temp",
-    shiny::div(class = "cops-temp-label", paste0(label, s, " — ", v_str)),
-    shiny::div(class = "cops-temp-track",
-      shiny::div(class = "cops-temp-fill", style = paste0("height:", round(pct * 100), "%; background-color:", color, ";"))),
-    shiny::div(class = "cops-temp-ticks",
-      lapply(seq(0, 100, 25), function(i) shiny::div(class = "cops-temp-tick", i))))
-}
-
-COPS_HW_TYPE_DEFAULTS <- c(
-  CPU = "#0072B2", DIMM = "#9C36B5", GPU = "#009E73",
-  NIC = "#56B4E9", FAN = "#3B82F6", PSU = "#F0E442",
-  DRIVE = "#CC79A7", PCIe = "#E69F00"
-)
-
-COPS_HW_TYPE_COLOURS <- local({
-  cfg <- COPS_CLUSTERS_CFG$colors$hardware_graph
-  if (is.null(cfg) || !is.list(cfg) || length(cfg) == 0) return(COPS_HW_TYPE_DEFAULTS)
-  res <- COPS_HW_TYPE_DEFAULTS
-  for (nm in names(cfg)) {
-    val <- cfg[[nm]]
-    if (is.character(val) && length(val) > 0 && nzchar(as.character(val)[1]))
-      res[[nm]] <- as.character(val)[1]
-  }
-  res
-})
-
-cops_hardware_graph <- function(inv) {
-  counts <- c(
-    CPU = length(inv$processors),
-    DIMM = length(inv$memory),
-    GPU = length(inv$gpus),
-    NIC = length(inv$nics),
-    FAN = length(inv$fans),
-    PSU = length(inv$psus),
-    DRIVE = length(inv$drives),
-    PCIe = length(inv$pcie)
-  )
-  counts <- counts[counts > 0]
-  if (length(counts) == 0) return(shiny::div(class = "cops-empty", "No hardware data"))
-  mx <- max(counts, 1)
-  shiny::div(class = "cops-hw-graph",
-    shiny::div(class = "cops-hw-title", "Hardware summary"),
-    lapply(names(counts), function(name) {
-      n <- counts[[name]]
-      pct <- n / mx
-      color <- COPS_HW_TYPE_COLOURS[[name]]
-      if (is.null(color)) color <- "var(--cops-good)"
-      shiny::div(class = "cops-hw-row",
-        shiny::div(class = "cops-hw-label", name),
-        shiny::div(class = "cops-hw-bar-outer",
-          shiny::div(class = "cops-hw-bar",
-                     style = sprintf("width:%.0f%%;background-color:%s;color:var(--cops-text-invert);", pct * 100, color), n)))
-    }))
-}
-
-cops_tab_sensors <- function(node) {
-  if (is.null(node)) return(shiny::div(class = "cops-empty", "No node data"))
-  inv <- cops_normalize_inventory(node)
-  bmc <- if (is.null(node$bmc)) list() else node$bmc
-
-  # Fans (RPM gauges)
-  fan_cards <- if (length(inv$fans) > 0) {
-    fan_max <- max(20000, max(vapply(inv$fans, function(f) cops_or_num(f$rpm, 0), numeric(1)), na.rm = TRUE))
-    lapply(seq_along(inv$fans), function(i) {
-      f <- inv$fans[[i]]
-      name <- cops_or_empty(f$name, paste0("FAN", i))
-      rpm <- cops_or_num(f$rpm, 0)
-      status <- cops_or_empty(f$status, "")
-      shiny::div(class = "cops-sensor-card",
-        cops_gauge_svg(rpm, fan_max, name, " RPM"),
-        shiny::div(class = "cops-sensor-status", toupper(status)))
-    })
-  } else {
-    list(shiny::div(class = "cops-empty", "No fan data"))
-  }
-
-  # Temperatures (thermometer bars)
-  temp_cards <- if (length(bmc$temperatures) > 0) {
-    tmax <- max(100, max(vapply(bmc$temperatures, function(t) cops_or_num(t$value_c, cops_or_num(t$value, 0)), numeric(1)), na.rm = TRUE))
-    lapply(bmc$temperatures, function(t) {
-      v <- cops_or_num(t$value_c, cops_or_num(t$value, 0))
-      cops_temp_bar(v, tmax, cops_or_empty(t$name, "Temp"), cops_or_empty(t$status, ""))
-    })
-  } else {
-    list(shiny::div(class = "cops-empty", "No temperature data"))
-  }
-
-  # Power (if present)
-  power_card <- NULL
-  if (is.finite(cops_or_num(bmc$power_total, NA))) {
-    p <- cops_or_num(bmc$power_total, 0)
-    power_card <- shiny::div(class = "cops-sensor-card cops-sensor-wide",
-      shiny::div(class = "cops-sensor-metric", "Total power"),
-      shiny::div(class = "cops-sensor-value", paste0(round(p), " W")))
-  }
-
-  shiny::div(class = "cops-sensors",
-    shiny::div(class = "cops-sensor-section",
-      shiny::div(class = "cops-sensor-section-title", "Fans"),
-      shiny::div(class = "cops-sensor-grid", fan_cards)),
-    if (length(temp_cards) > 0) shiny::div(class = "cops-sensor-section",
-      shiny::div(class = "cops-sensor-section-title", "Temperatures"),
-      shiny::div(class = "cops-sensor-temps", temp_cards)) else NULL,
-    if (!is.null(power_card)) power_card else NULL,
-    cops_hardware_graph(inv))
 }

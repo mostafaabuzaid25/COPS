@@ -721,7 +721,7 @@ COPS/
 │   ├── racks.csv              # Rack inventory (operator-supplied)
 │   └── bmc_map.txt            # BMC hostname/IP mapping
 ├── docs/                      # Detailed documentation (network-topology.md, node-viewer.md, ...)
-├── python/                    # Python collector compatibility layer
+├── archive/                   # Disconnected/legacy code (python collector stubs)
 ├── tests/
 │   └── test-collection.R      # Collection architecture tests
 ├── www/

@@ -89,7 +89,7 @@ flowchart LR
 | `bin/cops-console-attach` | Attach to a per-session tmux console. |
 | `bin/cops-rack-pdf` | CLI PDF export. |
 | `bin/cops-sel-live` / `bin/cops-sync` / `bin/cops-parse-hosts` | Utility scripts. |
-| `python/` | Legacy/disconnected Python collector (`cops_api.py`, `cops_collector.py`). Not referenced by current R flow. |
+| `archive/python/` | Archived legacy Python collector stubs. The active collector is `bin/cops-collect-one-node`. |
 | `config/` | `racks.csv`, `clusters.json`, `bmc_map.txt`. |
 | `docs/` | Existing markdown docs and infographics (some drift from code). |
 | `deploy/systemd/` | `shiny`, `refresh`, `tunnel`, `websockify` services. |

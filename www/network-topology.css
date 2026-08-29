@@ -668,3 +668,430 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* ---------------------------------------------------------------------------
+ * Redesigned network topology infographic
+ * --------------------------------------------------------------------------- */
+
+.cops-net-topology-frame {
+  background: var(--cops-net-bg);
+  border: 1px solid var(--cops-border);
+  border-radius: 8px;
+  overflow: hidden;
+  padding: 10px 0 0 0;
+  margin-top: 12px;
+}
+
+.cops-net-topology-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 8px 0;
+  font-size: 0.75rem;
+  color: var(--cops-net-text);
+  align-items: center;
+}
+
+.cops-net-legend-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  margin-right: 4px;
+}
+
+.cops-net-controls {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  z-index: 5;
+  display: flex;
+  gap: 6px;
+}
+
+.cops-net-controls .btn {
+  padding: 3px 8px;
+  font-size: 0.78rem;
+  line-height: 1.2;
+}
+
+.cops-net-topology-wrap {
+  transform-origin: top center;
+  transition: transform 0.2s ease;
+  background: var(--cops-net-bg);
+}
+
+.cops-net-topology-wrap svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  min-height: 600px;
+}
+
+.cops-net-root-card {
+  background: var(--cops-net-elevated);
+  border: 1px solid var(--cops-net-border);
+  border-radius: 8px;
+  padding: 8px 12px;
+  text-align: center;
+  color: var(--cops-net-text);
+  height: 100%;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.cops-net-root-title {
+  font-weight: 700;
+  font-size: 0.95rem;
+  letter-spacing: 0.5px;
+}
+
+.cops-net-root-subtitle {
+  font-size: 0.7rem;
+  color: var(--cops-net-text-dim);
+}
+
+.cops-net-root-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(90px, 1fr));
+  gap: 8px 16px;
+  margin-top: 12px;
+  width: 100%;
+}
+
+.cops-net-root-stat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+.cops-net-root-stat-value {
+  font-weight: 700;
+  font-size: 0.9rem;
+  line-height: 1.1;
+}
+
+.cops-net-root-stat-label {
+  font-size: 0.58rem;
+  color: var(--cops-net-text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+  margin-top: 2px;
+}
+
+.cops-net-card {
+  background: var(--cops-net-surface);
+  border-radius: 8px;
+  padding: 12px;
+  height: 100%;
+  box-sizing: border-box;
+  color: var(--cops-net-text);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: 0 4px 12px var(--cops-net-shadow);
+}
+
+.cops-net-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--cops-net-border);
+  min-width: 0;
+  overflow: hidden;
+}
+
+.cops-net-title {
+  font-weight: 700;
+  font-size: 0.95rem;
+  color: var(--cops-net-text);
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.cops-net-status {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.72rem;
+  white-space: nowrap;
+  color: var(--cops-net-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.cops-net-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+  background: var(--cops-net-text-dim);
+}
+
+.cops-net-status-good .cops-net-status-dot { background: var(--cops-good); }
+.cops-net-status-warn .cops-net-status-dot { background: var(--cops-warn); }
+.cops-net-status-bad  .cops-net-status-dot { background: var(--cops-bad); }
+
+.cops-net-findings {
+  display: flex;
+  gap: 3px;
+  margin-left: 4px;
+}
+
+.cops-net-finding-bad,
+.cops-net-finding-warn {
+  display: inline-block;
+  min-width: 16px;
+  text-align: center;
+  border-radius: 8px;
+  padding: 1px 4px;
+  font-size: 0.65rem;
+  font-weight: 700;
+  color: var(--cops-contrast);
+}
+
+.cops-net-finding-bad { background: var(--cops-bad); }
+.cops-net-finding-warn { background: var(--cops-warn); color: var(--cops-text-invert); }
+
+.cops-net-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.cops-net-metric {
+  background: var(--cops-net-bg);
+  border-radius: 6px;
+  padding: 8px 4px;
+  text-align: center;
+  border: 1px solid var(--cops-net-border);
+}
+
+.cops-net-metric-value {
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: var(--cops-net-text);
+  line-height: 1.1;
+}
+
+.cops-net-metric-label {
+  font-size: 0.65rem;
+  color: var(--cops-net-text-dim);
+  text-transform: uppercase;
+  margin-top: 3px;
+}
+
+.cops-net-subnets {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-y: auto;
+  flex: 1 1 auto;
+}
+
+.cops-net-subnet {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  background: var(--cops-net-bg);
+  border: 1px solid var(--cops-net-row);
+  border-radius: 5px;
+  padding: 5px 8px;
+  font-size: 0.78rem;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+  min-height: 22px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.cops-net-subnet:hover {
+  background: var(--cops-net-row);
+  border-color: var(--cops-info);
+}
+
+.cops-net-subnet-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+
+.cops-net-cidr {
+  font-family: ui-monospace, Consolas, "Liberation Mono", Menlo, monospace;
+  font-size: 0.95rem;
+  color: var(--cops-net-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cops-net-density {
+  font-size: 0.78rem;
+  color: var(--cops-net-text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cops-net-subnet-count {
+  font-weight: 700;
+  color: var(--cops-net-text);
+  white-space: nowrap;
+  min-width: 26px;
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cops-net-subnet-empty {
+  color: var(--cops-net-text-dim);
+  font-size: 0.8rem;
+  font-style: italic;
+  padding: 8px;
+  text-align: center;
+}
+
+.cops-net-detail-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.cops-net-detail-block {
+  background: var(--cops-net-surface);
+  border: 1px solid var(--cops-net-border);
+  border-radius: 6px;
+  padding: 8px;
+}
+
+.cops-net-detail-label {
+  font-size: 0.7rem;
+  color: var(--cops-net-text-dim);
+  text-transform: uppercase;
+  margin-bottom: 3px;
+}
+
+.cops-net-detail-value {
+  font-size: 0.85rem;
+  color: var(--cops-net-text);
+  word-break: break-word;
+}
+
+.cops-net-mono {
+  font-family: ui-monospace, Consolas, "Liberation Mono", Menlo, monospace;
+}
+
+.cops-net-detail-section {
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: var(--cops-contrast);
+  margin: 12px 0 6px;
+  border-bottom: 1px solid var(--cops-net-border);
+  padding-bottom: 4px;
+}
+
+.cops-net-host-list {
+  background: var(--cops-net-surface);
+  border: 1px solid var(--cops-net-border);
+  border-radius: 6px;
+  padding: 8px;
+  font-size: 0.8rem;
+  color: var(--cops-net-text);
+  max-height: 120px;
+  overflow-y: auto;
+}
+
+.cops-net-detail-table {
+  display: flex;
+  flex-direction: column;
+  background: var(--cops-net-surface);
+  border: 1px solid var(--cops-net-border);
+  border-radius: 6px;
+  overflow: hidden;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.cops-net-detail-row {
+  display: grid;
+  grid-template-columns: 1.2fr 0.9fr 1fr 0.7fr 1.3fr;
+  gap: 8px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--cops-net-row);
+  font-size: 0.78rem;
+  color: var(--cops-net-text);
+}
+
+.cops-net-detail-header-row {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  color: var(--cops-net-text-dim);
+  background: var(--cops-net-surface);
+  border-bottom: 1px solid var(--cops-net-border);
+  font-size: 0.67rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.cops-net-detail-host-row {
+  grid-template-columns: 1fr 0.85fr 0.8fr 1.2fr 1.5fr;
+}
+
+.cops-net-detail-host-link {
+  overflow: hidden;
+  padding: 0;
+  color: var(--cops-info);
+  font-family: ui-monospace, Consolas, "Liberation Mono", Menlo, monospace;
+  font-size: inherit;
+  font-weight: 700;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
+.cops-net-detail-host-link:hover,
+.cops-net-detail-host-link:focus-visible { color: var(--cops-contrast); text-decoration: underline; outline: none; }
+
+.cops-net-detail-host-table { max-height: 340px; }
+
+.cops-net-detail-row:last-child {
+  border-bottom: none;
+}
+
+.cops-net-detail-row span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cops-net-connectors path {
+  pointer-events: none;
+}
+
+.cops-net-cards foreignObject body {
+  margin: 0;
+  padding: 0;
+}

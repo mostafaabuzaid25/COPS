@@ -135,22 +135,6 @@ cops_reading_kind <- function(value, warn, bad) {
   if (value >= bad) "bad" else if (value >= warn) "warn" else "good"
 }
 
-# Compact radial instrument used for live fan RPM. RPM limits vary by server,
-# so the arc is a scale indicator, not a health assertion; zero is highlighted.
-cops_fan_gauge <- function(fan, scale_max = 24000) {
-  rpm <- suppressWarnings(as.numeric(fan$rpm)[1])
-  if (!length(rpm) || !is.finite(rpm)) rpm <- NA_real_
-  pct <- if (is.finite(rpm)) max(0, min(100, rpm / scale_max * 100)) else 0
-  kind <- if (!is.finite(rpm)) "muted" else if (rpm <= 0) "bad" else "activity"
-  div(class = "cops-gauge-card",
-    div(class = paste("cops-radial-gauge", paste0("cops-gauge-", kind)),
-        style = sprintf("--gauge-pct: %.1f", pct),
-      div(class = "cops-gauge-center",
-        span(class = "cops-gauge-value", if (is.finite(rpm)) format(round(rpm), big.mark = ",") else "—"),
-        span(class = "cops-gauge-unit", "RPM"))),
-    div(class = "cops-gauge-label", cops_or_dash(fan$name, "Fan")))
-}
-
 cops_progress_pair <- function(value, total, unit = NULL, digits = 0,
                               palette = "load") {
   value_n <- suppressWarnings(as.numeric(value)[1])
@@ -511,9 +495,7 @@ cops_tab_jobs <- function(node) {
   )
 }
 
-# --- tab: GPU ---------------------------------------------------------------
-
-#' A labeled progress bar with the numeric value rendered as an overlay on
+# --- tab: SEL / Hardware / placeholders ------------------------------------
 #' the track (not inside the fill), plus an optional status badge.
 #'
 #' This design ensures the value text is NEVER clipped regardless of fill
@@ -914,74 +896,6 @@ cops_tab_gpu <- function(node) {
                   badge = if (is.finite(agg_power)) sprintf("%sW", round(agg_power)) else NULL,
                   badge_kind = "neutral")
     )
-  )
-}
-
-# --- tab: Sensors -----------------------------------------------------------
-
-cops_tab_sensors <- function(node) {
-  bmc <- node$bmc
-  if (!cops_or_dash(bmc$status, "") %in% c("ok")) {
-    return(div(class = "cops-empty", tagList(
-      cops_pill(toupper(gsub("_", " ", cops_or_dash(bmc$status))),
-               cops_status_kind(bmc$status)), br(), br(),
-      span(class = "cops-muted", cops_or_dash(bmc$detail, "")))))
-  }
-  # Temperature sensors
-  temps <- bmc$temperatures
-  temp_rows <- Filter(Negate(is.null), lapply(temps, function(t) {
-    # Handle both "name" and legacy "sensor" key
-    sname <- cops_or_dash(t$name, cops_or_dash(t$sensor, "Unknown"))
-    value <- suppressWarnings(as.numeric(t$value_c)[1])
-    if (!length(value) || !is.finite(value)) return(NULL)
-    kind <- cops_reading_kind(value, warn = 40, bad = 70)
-    tags$tr(tags$td(sname),
-            tags$td(cops_pill(cops_fmt_num(value, "C", 0), kind)))
-  }))
-  # Fan sensors
-  fans <- bmc$fans
-  fan_gauges <- if (!is.null(fans) && length(fans) > 0) Filter(Negate(is.null),
-    lapply(fans, function(f) {
-      rpm <- suppressWarnings(as.numeric(f$rpm)[1])
-      if (!length(rpm) || !is.finite(rpm)) return(NULL)
-      cops_fan_gauge(f)
-    })) else NULL
-  # GPU temperatures (if GPU node)
-  gpu_temp_rows <- NULL
-  if (isTRUE(node$has_gpu) && !is.null(node$gpu$devices)) {
-    gpu_temp_rows <- lapply(node$gpu$devices, function(d) {
-      value <- suppressWarnings(as.numeric(d$temperature_c)[1])
-      if (length(value) && is.finite(value)) {
-        tags$tr(tags$td(sprintf("GPU %s (%s)", cops_or_dash(d$index), cops_or_dash(d$brand))),
-                tags$td(cops_pill(cops_fmt_num(value, "C", 0),
-                                 cops_reading_kind(value, 70, 85))))
-      } else NULL
-    })
-    gpu_temp_rows <- Filter(Negate(is.null), gpu_temp_rows)
-  }
-  all_temp_rows <- c(temp_rows, gpu_temp_rows)
-
-  collected <- cops_or_dash(bmc$collected_at, "")
-  collected_time <- suppressWarnings(as.POSIXct(collected,
-    format = "%Y-%m-%dT%H:%M:%OSZ", tz = "UTC"))
-  age_s <- if (length(collected_time) && !is.na(collected_time))
-    as.numeric(difftime(Sys.time(), collected_time, units = "secs")) else NA_real_
-  fresh <- is.finite(age_s) && age_s <= 900
-  freshness <- div(class = "cops-sensor-freshness",
-    cops_pill(if (fresh) "LIVE" else "STALE", if (fresh) "good" else "warn"),
-    span(class = "cops-muted", if (is.finite(age_s))
-      sprintf(" collected · %s", collected)
-      else " collection time unavailable"))
-
-  tagList(
-    freshness,
-    if (length(all_temp_rows) > 0) cops_section("Temperature sensors",
-        tags$table(class = "cops-table",
-          tags$thead(tags$tr(tags$th("Sensor"), tags$th("Reading"))),
-          tags$tbody(all_temp_rows))) else NULL,
-    if (!is.null(fan_gauges) && length(fan_gauges) > 0) cops_section("Fan sensors",
-        div(class = "cops-gauge-grid", fan_gauges)
-      ) else NULL
   )
 }
 

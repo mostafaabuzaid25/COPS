@@ -41,7 +41,7 @@ rules:
     enabled: yes
     immediate: yes
   audit_alerts:
-    enabled: no
+    enabled: yes
     immediate: yes
   daily_digest:
     enabled: yes
@@ -81,23 +81,23 @@ groups:
   operators:
     enabled: yes
     recipients:
-    - hpc-admin@case.edu
+    - mxa1026@case.edu
   hardware:
     enabled: yes
     recipients:
-    - hpc-admin@case.edu
+    - mxa1026@case.edu
   slurm:
     enabled: yes
     recipients:
-    - hpc-admin@case.edu
+    - mxa1026@case.edu
   security:
     enabled: yes
     recipients:
-    - hpc-admin@case.edu
+    - mxa1026@case.edu
   weekly_reports:
     enabled: yes
     recipients:
-    - hpc-admin@case.edu
+    - mxa1026@case.edu
 delivery:
   max_retries: 3
   retry_minutes:

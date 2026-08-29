@@ -18,7 +18,7 @@ cops_short_status <- function(status, max_len = 20) {
     "service_error" = "SSH SERVICE ERROR",
     "unreachable" = "UNREACHABLE",
     "not_attempted_powered_off" = "POWERED OFF",
-    "not_attempted_power_unknown" = "NOT ATTEMPTED",
+    "not_attempted_power_unknown" = "BMC POWER UNKNOWN",
     toupper(gsub("_", " ", as.character(status))))
   if (nchar(label) > max_len) return(paste0(substring(label, 1, max_len - 1), "\u2026"))
   label
@@ -44,7 +44,8 @@ cops_ds_state_kind <- function(state) {
   if (s %in% c("failed", "bad", "critical", "unhealthy", "unreachable",
                "down", "off", "dead")) return("bad")
   if (s %in% c("missing", "unknown", "not collected", "na")) return("unknown")
-  if (s %in% c("not_attempted_powered_off", "not_attempted_power_unknown")) return("off")
+  if (s %in% c("not_attempted_power_unknown")) return("unknown")
+  if (s %in% c("not_attempted_powered_off")) return("off")
   if (s %in% c("authentication_failed", "host_key_error", "timeout",
                "connection_refused", "network_unreachable", "dns_failure",
                "service_error")) return("warn")

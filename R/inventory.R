@@ -42,8 +42,9 @@ cops_merge_item <- function(primary, secondary, fields) {
 #' Build a normalized inventory model from any available sources.
 #'
 #' Merges SSH-collected inventory with BMC FRU/SDR and existing hardware/OS
-#' derived fields.  De-duplicates by socket/locator/pci/name and keeps a
-#' `source` vector so the layout renderer can show provenance.
+#' data.  Only real (live/BMC/SSH) items are returned in the component lists;
+#' model-derived capacity estimates are kept under `capacity` so the UI can
+#' render them separately and never present a model default as live telemetry.
 cops_normalize_inventory <- function(node) {
   if (is.null(node)) node <- list()
   inv <- if (!is.null(node$inventory)) node$inventory else list()
@@ -55,8 +56,18 @@ cops_normalize_inventory <- function(node) {
   gpu <- if (!is.null(node$gpu)) node$gpu else list()
   slurm <- if (!is.null(node$slurm)) node$slurm else list()
 
-  # Model-derived counts for fallbacks and verification
-  cts <- if (exists("cops_server_counts", mode = "function")) cops_server_counts(node) else list(dimms = 4L, fans = 6L, drives = 4L, gpus = 0L, cpus = 1L, psu_info = list())
+  # Model-derived counts are for capacity/capability only, never live data.
+  cts <- if (exists("cops_server_counts", mode = "function")) cops_server_counts(node) else list(dimms = 4L, fans = 6L, drives = 4L, gpus = 0L, cpus = 1L, psu_info = list(), n_fans = 6L, psus = 1L, cores_per_socket = 1L)
+  if (is.null(cts$dimms)) cts$dimms <- 4L
+  if (is.null(cts$n_fans)) cts$n_fans <- 6L
+  if (is.null(cts$drives)) cts$drives <- 4L
+  if (is.null(cts$gpus)) cts$gpus <- 0L
+  if (is.null(cts$cpus)) cts$cpus <- 1L
+  if (is.null(cts$psus)) cts$psus <- 1L
+  if (is.null(cts$cores_per_socket)) cts$cores_per_socket <- 1L
+
+  # Convenience container for derived capacity values.
+  capacity <- list()
 
   # --- system ---------------------------------------------------------------
   system <- list(
@@ -128,24 +139,19 @@ cops_normalize_inventory <- function(node) {
     }
   }
   if (length(processors) == 0) {
-    sockets <- suppressWarnings(as.integer(cops_or_num(hw$cpu_sockets, 1L)))
-    if (is.na(sockets) || sockets < 1) sockets <- 1L
-    ncpu <- cops_or_num(os$ncpu, cops_or_num(hw$cpu_cores, 1L))
-    if (is.na(ncpu) || ncpu < 1) ncpu <- 1L
-    cores_per <- as.integer(max(1, round(ncpu / sockets)))
-    for (i in seq_len(sockets)) {
-      processors[[i]] <- list(
-        socket = sprintf("CPU%d", i - 1L),
-        manufacturer = "",
-        model = cops_or_empty(hw$cpu_model, "CPU"),
-        family = "",
-        physical_cores = cores_per,
-        threads = cores_per,
-        max_mhz = NA_real_,
-        current_mhz = NA_real_,
-        source = "derived"
-      )
-    }
+    capacity$processors <- list(
+      count = as.integer(cts$cpus),
+      cores = as.integer(max(1, cts$cores_per_socket)),
+      model = cops_or_empty(hw$cpu_model, "CPU"),
+      source = "derived"
+    )
+  } else {
+    capacity$processors <- list(
+      count = length(processors),
+      cores = as.integer(round(median(vapply(processors, function(p) cops_or_num(p$physical_cores, 1L), numeric(1)), na.rm = TRUE))),
+      model = if (length(processors) > 0) cops_or_empty(processors[[1]]$model, "CPU") else "CPU",
+      source = "live"
+    )
   }
 
   # --- memory ----------------------------------------------------------------
@@ -183,19 +189,12 @@ cops_normalize_inventory <- function(node) {
     dimms <- as.integer(cops_or_num(hw$dimm_count, cts$dimms))
     if (is.na(dimms) || dimms < 1) dimms <- 4L
     per <- if (!is.na(total_mb) && total_mb > 0 && dimms > 0) total_mb / dimms else NA_real_
-    for (i in seq_len(dimms)) {
-      memory[[i]] <- list(
-        locator = sprintf("DIMM%d", i),
-        bank = "",
-        manufacturer = "",
-        part_number = "",
-        size = per,
-        speed = NA_real_,
-        type = "",
-        populated = NA,
-        source = "derived"
-      )
-    }
+    capacity$memory <- list(count = dimms, total_mb = total_mb, per_mb = per, source = "derived")
+  } else {
+    total_mb <- sum(vapply(memory, function(m) cops_or_num(m$size, 0), numeric(1)), na.rm = TRUE)
+    capacity$memory <- list(count = length(memory), total_mb = total_mb,
+                           per_mb = if (length(memory) > 0) total_mb / length(memory) else NA_real_,
+                           source = cops_or_empty(inv$source, "ssh"))
   }
 
   # --- GPUs ------------------------------------------------------------------
@@ -234,9 +233,14 @@ cops_normalize_inventory <- function(node) {
       )
     }
   }
+  if (length(gpus) == 0) {
+    capacity$gpus <- list(count = as.integer(cts$gpus), source = "derived")
+  } else {
+    capacity$gpus <- list(count = length(gpus), source = "ssh")
+  }
 
   # --- PSUs ------------------------------------------------------------------
-  psu_info <- cops_psu_info(if (!is.null(sdr$raw)) sdr$raw else "")
+  psu_info <- if (!is.null(cts$psu_info)) cts$psu_info else cops_psu_info(if (!is.null(sdr$raw)) sdr$raw else "")
   psus <- list()
   psu_live <- length(psu_info) > 0 && any(vapply(psu_info, function(p) {
     any(is.finite(c(cops_or_num(p$current_a, NA_real_),
@@ -259,17 +263,11 @@ cops_normalize_inventory <- function(node) {
     }
   }
   if (length(psus) == 0) {
-    m <- tolower(cops_or_empty(hw$model, ""))
-    n <- 1L
-    if (grepl("xe9680|dgxa100|dgx", m)) n <- 6L
-    else if (grepl("esc4000", m)) n <- 4L
-    else if (grepl("r430|r440|r450|r550|r650|r660|r760|r730|r740|r740xd|r750|r7525", m)) n <- 2L
-    for (i in seq_len(n)) {
-      psus[[i]] <- list(index = i, current_a = NA_real_, voltage_v = NA_real_,
-                        power_w = NA_real_, temperature_c = NA_real_,
-                        health = "unknown", state = "unknown", present = NA,
-                        source = "derived")
-    }
+    n <- as.integer(cts$psus)
+    if (is.na(n) || n < 1) n <- 1L
+    capacity$psus <- list(count = n, source = "derived")
+  } else {
+    capacity$psus <- list(count = length(psus), source = "bmc")
   }
 
   # --- fans ------------------------------------------------------------------
@@ -282,14 +280,9 @@ cops_normalize_inventory <- function(node) {
                         rpm = cops_or_num(f$rpm, NA_real_),
                         source = cops_or_empty(inv$source, "ssh"))
     }
-  } else {
-    fan_groups <- if (exists("cops_fan_groups", mode = "function")) {
-      cops_fan_groups(if (!is.null(bmc$fans)) bmc$fans else list())
-    } else NULL
-    if (is.null(fan_groups) || length(fan_groups) == 0) {
-      fan_groups <- lapply(seq_len(as.integer(cops_or_num(cts$fans, 6L))),
-                           function(i) list(idx = i, a = NA_real_, b = NA_real_))
-    }
+    capacity$fans <- list(count = length(fans), source = cops_or_empty(inv$source, "ssh"))
+  } else if (!is.null(cts$fan_groups) && length(cts$fan_groups) > 0) {
+    fan_groups <- cts$fan_groups
     for (i in seq_along(fan_groups)) {
       g <- fan_groups[[i]]
       rpm <- if (is.finite(g$a)) g$a else if (is.finite(g$b)) g$b else NA_real_
@@ -298,6 +291,11 @@ cops_normalize_inventory <- function(node) {
                         rpm = rpm,
                         source = "bmc")
     }
+    capacity$fans <- list(count = length(fans), source = "bmc")
+  } else {
+    n <- as.integer(cops_or_num(cts$n_fans, 6L))
+    if (is.na(n) || n < 1) n <- 6L
+    capacity$fans <- list(count = n, source = "derived")
   }
 
   # --- drives ----------------------------------------------------------------
@@ -322,10 +320,9 @@ cops_normalize_inventory <- function(node) {
   if (length(drives) == 0) {
     n <- as.integer(cops_or_num(hw$drive_count, cts$drives))
     if (is.na(n) || n < 1) n <- 4L
-    for (i in seq_len(n)) {
-      drives[[i]] <- list(name = paste0("sd", letters[i]), size = "", model = "",
-                          type = "disk", state = "", source = "derived")
-    }
+    capacity$drives <- list(count = n, source = "derived")
+  } else {
+    capacity$drives <- list(count = length(drives), source = cops_or_empty(inv$source, "ssh"))
   }
 
   # --- NICs ------------------------------------------------------------------
@@ -357,6 +354,9 @@ cops_normalize_inventory <- function(node) {
         source = cops_or_empty(inv$source, "ssh")
       )
     }
+    capacity$nics <- list(count = length(nics), source = cops_or_empty(inv$source, "ssh"))
+  } else {
+    capacity$nics <- list(count = 0L, source = "derived")
   }
 
   # --- PCIe ------------------------------------------------------------------
@@ -372,6 +372,9 @@ cops_normalize_inventory <- function(node) {
         source = cops_or_empty(inv$source, "ssh")
       )
     }
+    capacity$pcie <- list(count = length(pcie), source = cops_or_empty(inv$source, "ssh"))
+  } else {
+    capacity$pcie <- list(count = length(pcie), source = "derived")
   }
 
   # --- controllers -----------------------------------------------------------
@@ -390,10 +393,25 @@ cops_normalize_inventory <- function(node) {
     }
   }
 
+  # If nothing at all is known, even system capacity is unknown/derived.
+  if (length(capacity) == 0) {
+    capacity <- list(
+      processors = list(count = as.integer(cts$cpus), source = "derived"),
+      memory = list(count = as.integer(cts$dimms), source = "derived"),
+      gpus = list(count = as.integer(cts$gpus), source = "derived"),
+      psus = list(count = as.integer(cts$psus), source = "derived"),
+      fans = list(count = as.integer(cops_or_num(cts$n_fans, 6L)), source = "derived"),
+      drives = list(count = as.integer(cts$drives), source = "derived"),
+      nics = list(count = 0L, source = "derived"),
+      pcie = list(count = 0L, source = "derived")
+    )
+  }
+
   list(system = system, processors = processors, memory = memory,
        gpus = gpus, psus = psus, fans = fans, drives = drives,
        nics = nics, pcie = pcie, controllers = controllers,
-       raid_arrays = if (!is.null(inv$raid_arrays)) inv$raid_arrays else list())
+       raid_arrays = if (!is.null(inv$raid_arrays)) inv$raid_arrays else list(),
+       capacity = capacity)
 }
 
 # Helper: return string or default.
