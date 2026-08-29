@@ -521,19 +521,19 @@ cops_tls_status_ui <- function(snapshot, enrollments) {
     class = "cops-tls-status-grid",
     div(class = paste("cops-tls-status-card", if (healthy) "ok" else "warn"),
         span("HTTPS status"), strong(if (healthy) "Healthy" else "Attention required"),
-        small(val(snapshot$error, if (snapshot$https) "TLS endpoint reachable" else "TLS endpoint unavailable"))),
+        tags$small(val(snapshot$error, if (snapshot$https) "TLS endpoint reachable" else "TLS endpoint unavailable"))),
     div(class = "cops-tls-status-card", span("Hostname"), strong(snapshot$hostname),
-        small(paste("SAN:", if (length(snapshot$san)) paste(snapshot$san, collapse = ", ") else "missing"))),
+        tags$small(paste("SAN:", if (length(snapshot$san)) paste(snapshot$san, collapse = ", ") else "missing"))),
     div(class = "cops-tls-status-card", span("Certificate expiry"), strong(val(snapshot$expires)),
-        small(if (is.na(snapshot$days_remaining)) "Days remaining unavailable" else paste(snapshot$days_remaining, "days remaining"))),
+        tags$small(if (is.na(snapshot$days_remaining)) "Days remaining unavailable" else paste(snapshot$days_remaining, "days remaining"))),
     div(class = "cops-tls-status-card", span("Enrollment gate"), strong(if (req) "Required" else "Permissive"),
-        small(if (req) "All new devices must complete certificate enrollment" else "Managed/pretrusted devices may sign in directly")),
+        tags$small(if (req) "All new devices must complete certificate enrollment" else "Managed/pretrusted devices may sign in directly")),
     div(class = "cops-tls-status-card", span("Today"), strong(enrollments$total),
-        small(paste(enrollments$today_success %||% 0L, "success ·", enrollments$pending %||% 0L, "pending ·", enrollments$today_failed %||% 0L, "failed"))),
+        tags$small(paste(enrollments$today_success %||% 0L, "success ·", enrollments$pending %||% 0L, "pending ·", enrollments$today_failed %||% 0L, "failed"))),
     div(class = "cops-tls-status-card wide", span("Issuer"), strong(val(snapshot$issuer)),
-        small(paste("Chain length:", snapshot$chain_length))),
+        tags$small(paste("Chain length:", snapshot$chain_length))),
     div(class = "cops-tls-status-card wide", span("Root CA SHA-256"),
         code(id = "tls_root_fingerprint", snapshot$root_ca_sha256),
-        small("Public fingerprint only; no private key material is exposed."))
+        tags$small("Public fingerprint only; no private key material is exposed."))
   )
 }
