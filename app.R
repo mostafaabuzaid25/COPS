@@ -140,6 +140,7 @@ ui <- fluidPage(
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("fetch-progress.css?v=", as.integer(file.info("www/fetch-progress.css")$mtime))),
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("topology.css?v=", as.integer(file.info("www/topology.css")$mtime))),
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("network-topology.css?v=", as.integer(file.info("www/network-topology.css")$mtime))),
+    tags$link(rel = "stylesheet", type = "text/css", href = paste0("reports.css?v=", as.integer(file.info("www/reports.css")$mtime))),
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("brand/cops-brand.css?v=", as.integer(file.info("www/brand/cops-brand.css")$mtime))),
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("theme.css?v=", as.integer(file.info("www/theme.css")$mtime))),
     tags$script(src = paste0("theme.js?v=", as.integer(file.info("www/theme.js")$mtime))),
@@ -244,7 +245,6 @@ cops_main_app_ui <- function() {
       ),
       div(class = "cops-appbar-meta",
         uiOutput("cache_badge", inline = TRUE),
-        cops_report_button(),
         actionButton("cops-theme-toggle", label = NULL, icon = icon("adjust"),
                      title = "Toggle light/dark theme", class = "btn btn-sm"),
         actionButton("refresh", "Refresh (Slurm)", class = "btn btn-sm"),
@@ -328,6 +328,10 @@ cops_main_app_ui <- function() {
         uiOutput("network_toolbar"),
         cops_network_main_ui()
       )
+    ),
+
+    tabPanel("REPORTS", value = "Reports",
+      uiOutput("reports_page")
     ),
 
     tabPanel("Config",
@@ -6491,6 +6495,11 @@ server <- function(input, output, session) {
   output$network_toolbar <- renderUI({ cops_network_toolbar_ui(network_model()) })
   output$network_main <- renderUI({ cops_network_main_ui() })
   output$network_infographic <- renderUI({ cops_network_infographic_ui() })
+  output$reports_page <- renderUI({
+    req(isTRUE(authenticated()))
+    invalidateLater(30000, session)
+    cops_reports_page_ui()
+  })
 
   network_search <- debounce(reactive(input$network_search), 250)
 

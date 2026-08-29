@@ -92,7 +92,7 @@ tags$ul(lapply(rp$key_findings, tags$li))
 cops_netrep_topology_ui(rp)
 ```
 
-The diagram is the static report counterpart to the interactive Network Topology flow. It groups each normalized subnet under its network class and shows discovered nodes, clusters and interfaces. It intentionally stops at subnet level; node and interface detail is preserved in the audit tables without turning the report into an unreadable 1,000-node diagram.
+The diagram is the static report counterpart to the interactive Network Topology flow. It groups each normalized subnet under its network class and shows discovered nodes, clusters and interfaces. It intentionally stops at subnet level; exact node and interface detail remains available in the COPS operational tables without turning the report into an unreadable 1,000-node diagram.
 
 ```{r domain-plot, fig.height=4.3}
 cops_netrep_plot_domains(rp)
@@ -149,11 +149,11 @@ The matrix shows which assignment groups have interfaces in each network class. 
 cops_netrep_plot_findings(rp)
 ```
 
-Severity counts summarize active model findings at snapshot time. Duplicate-address findings require context because aliases, bridges and bonds can produce legitimate repeated observations; the evidence column identifies the node and interface combinations that must be validated.
+Severity counts summarize active model findings at snapshot time. Table 3 groups repeated node-level conditions by severity and category while retaining representative evidence and the prescribed action. Duplicate-address findings require context because aliases, bridges and bonds can produce legitimate repeated observations.
 
 ```{r findings-table}
-cops_netrep_table_findings(rp,
-  "Table 3. Evidence-backed network findings ordered by severity.", max_rows = 100)
+cops_netrep_table_finding_summary(rp,
+  "Table 3. Network findings summarized by severity and category, with affected-node/IP counts and representative evidence.")
 ```
 
 # Discovery gaps limit network conclusions
@@ -168,18 +168,18 @@ The coverage gap is material because missing nodes are unlikely to be random: un
 # Routing and BMC observations
 
 ```{r routing-table}
-cops_netrep_table_routes(rp,
-  "Table 5. Collected route records. The main body is capped for readability; all rows remain in the report source model.", max_rows = 150)
+cops_netrep_table_route_summary(rp,
+  "Table 5. Route patterns grouped by destination, gateway, protocol and scope. Metric is median [Q1–Q3] across each pattern.")
 ```
 
-Routes describe host configuration at collection time. They do not validate upstream routing tables, asymmetric paths or actual packet forwarding. Repeated default gateways across many nodes are expected where a shared cluster network is configured consistently.
+Routes describe host configuration at collection time. They do not validate upstream routing tables, asymmetric paths or actual packet forwarding. Grouping highlights repeated default gateways and configuration patterns without printing one route per host.
 
 ```{r bmc-table}
-cops_netrep_table_bmc(rp,
-  "Table 6. BMC address, subnet, gateway, vendor and reachability observations.", max_rows = 150)
+cops_netrep_table_bmc_summary(rp,
+  "Table 6. BMC estate summarized by subnet, gateway and vendor, including reachability rates.")
 ```
 
-BMC networks are out-of-band management evidence and should be reviewed with private/internal address-range policy. Placeholder addresses are explicitly called out rather than treated as valid BMC subnets.
+BMC networks are out-of-band management evidence and should be reviewed with private/internal address-range policy. Placeholder addresses are grouped under “Unassigned / placeholder” rather than treated as a valid BMC subnet.
 
 # Methodology
 
@@ -221,25 +221,20 @@ BMC networks are out-of-band management evidence and should be reviewed with pri
 - Can switch and IPAM sources be joined to validate MAC identity, physical port and authoritative address ownership?
 - What minimum discovery coverage should block a network change or topology sign-off?
 
-# Appendices
+# Summary appendix
 
-## Complete interface inventory
+The appendix keeps the distributions needed for capacity and coverage review while avoiding duplication of the exact interface, route and BMC registers already available in the Network Topology tables and CSV/JSON exports.
+
+## Interfaces per node by network class
 
 ```{r interface-inventory}
-cops_netrep_table_interfaces(rp,
-  "Appendix Table A1. Complete discovered interface inventory for the network snapshot.")
+cops_netrep_table_interface_intervals(rp,
+  "Appendix Table A1. Interface counts per discovered node by network class. Columns show the minimum, quartiles and maximum; Up % is interface-weighted.")
 ```
 
-## Complete route inventory
+## Assignment-group network coverage
 
-```{r complete-routes}
-cops_netrep_table_routes(rp,
-  "Appendix Table A2. Complete collected route inventory.", max_rows = Inf)
-```
-
-## Complete BMC inventory
-
-```{r complete-bmc}
-cops_netrep_table_bmc(rp,
-  "Appendix Table A3. Complete BMC network inventory.", max_rows = Inf)
+```{r cluster-summary}
+cops_netrep_table_cluster_summary(rp,
+  "Appendix Table A2. Assignment-group totals across discovered nodes, network classes and interface states.")
 ```

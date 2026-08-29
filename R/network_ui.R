@@ -59,13 +59,7 @@ cops_network_toolbar_ui <- function(model) {
     ),
     div(class = "cops-toolbar-right",
       downloadButton("network_download_csv", "CSV", class = "btn btn-sm btn-default"),
-      downloadButton("network_download_json", "JSON", class = "btn btn-sm btn-default"),
-      tags$a(id = "network_report_download_link",
-             href = "reports/COPS_Network_Report_Latest.html",
-             download = "COPS_Network_Report.html",
-             class = "btn btn-sm btn-default",
-             shiny::icon("download"),
-             " HTML Report")
+      downloadButton("network_download_json", "JSON", class = "btn btn-sm btn-default")
     )
   )
 }

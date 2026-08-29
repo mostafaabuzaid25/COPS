@@ -17,7 +17,7 @@
 6. Lifecycle assessment: transparent score, sensitivity, confidence and validation gates.
 7. Data quality: coverage denominators, observed defects and remediation.
 8. Definitions, methodology, limitations, recommendations and further questions.
-9. Appendices: rack, lifecycle and full managed-inventory registers.
+9. Summary appendix: hardware cohorts, rack distribution intervals and lifecycle-outcome intervals; exact node registers remain in COPS Inventory.
 
 ## Visual map
 
@@ -32,7 +32,9 @@
 
 ## Metric and modeling decisions
 
-- Server retirement eligibility is limited to CPU, GPU, SMP, HEADNODE and RDS assets. Infrastructure remains in fleet reporting but is never a retirement candidate.
+- Server retirement eligibility is limited to CPU, GPU, SMP, HEADNODE, STORAGE and legacy RDS assets. Infrastructure remains in fleet reporting but is never a retirement candidate.
+- Repeated recommendation rows are grouped by severity and category with affected-asset counts and representative action text.
+- Long rack and node registers are replaced by totals, weighted rates, medians and quartile intervals; exception candidates remain visible in the main lifecycle table.
 - Missing values remain `NA`; lifecycle component weights are renormalized over observed evidence.
 - Scores below 45% evidence completeness are reported as `Insufficient Evidence`.
 - Lifecycle confidence is capped at `Moderate` because commercial and longitudinal inputs are absent.
