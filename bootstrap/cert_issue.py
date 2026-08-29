@@ -22,7 +22,7 @@ from .settings import Settings
 
 
 def make_install_code() -> str:
-    return secrets.token_hex(8).upper()
+    return secrets.token_hex(4).upper()
 
 
 def issue_cert(settings: Settings, username: str, install_code: str) -> tuple[str, str]:
@@ -140,11 +140,17 @@ def main() -> int:
     parser.add_argument("download_code")
     args = parser.parse_args()
 
-    settings = Settings.from_env()
-    result = register_and_stage(settings, args.username, args.download_code)
-    json.dump(result, sys.stdout)
-    sys.stdout.write("\n")
-    return 0
+    try:
+        settings = Settings.from_env()
+        result = register_and_stage(settings, args.username, args.download_code)
+        json.dump(result, sys.stdout)
+        sys.stdout.write("\n")
+        return 0
+    except Exception as exc:
+        error = {"error": f"Certificate issue failed: {exc}"}
+        json.dump(error, sys.stderr)
+        sys.stderr.write("\n")
+        return 1
 
 
 if __name__ == "__main__":

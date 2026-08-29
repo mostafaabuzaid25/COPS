@@ -321,9 +321,9 @@ cops_tls_protocol_probe <- function(protocol = c("tls1_2", "tls1_3")) {
 
 cops_cert_download_code <- function() {
   if (requireNamespace("sodium", quietly = TRUE)) {
-    sodium::bin2hex(sodium::random(16))
+    sodium::bin2hex(sodium::random(8))
   } else {
-    paste0(format(as.hexmode(sample(0:255, 16, replace = TRUE)), width = 2, upper.case = TRUE), collapse = "")
+    paste0(sprintf("%02X", sample(0:255, 8, replace = TRUE)), collapse = "")
   }
 }
 
@@ -342,11 +342,27 @@ cops_cert_gate_issue <- function(username) {
   out <- tryCatch(jsonlite::fromJSON(paste(res, collapse = "\n")), error = function(e) NULL)
   if (is.null(out)) return(list(error = "Certificate issue returned invalid output."))
   if (!is.null(out$error)) return(list(error = as.character(out$error)))
-  list(download_code = as.character(out$download_code),
-       install_code = as.character(out$install_code),
-       fingerprint = as.character(out$fingerprint),
-       bundle_path = as.character(out$bundle_path),
-       error = NULL)
+
+  email <- cops_institutional_email_for(u)
+  if (is.null(email) || !nzchar(as.character(email))) {
+    return(list(error = "Cannot determine your institutional email address.",
+                download_code = as.character(out$download_code), email_failed = TRUE))
+  }
+
+  email_body <- paste0(
+    "Your COPS certificate download code is: ", as.character(out$download_code), "\n\n",
+    "Run this command on your own machine:\n",
+    "  cops-cert-install ", as.character(out$download_code), "\n\n",
+    "The script will download and install your certificate and print a ",
+    "certificate verify code. Enter that code in the COPS sign-in gate."
+  )
+  sent <- tryCatch(cops_send_email(email, "COPS certificate download code", email_body),
+                   error = function(e) FALSE)
+  if (!isTRUE(sent)) {
+    return(list(error = "Could not send the download code by email.",
+                download_code = as.character(out$download_code), email_failed = TRUE))
+  }
+  list(sent = TRUE, username = u, download_code = as.character(out$download_code), error = NULL)
 }
 
 cops_cert_gate_validate <- function(username, install_code) {
@@ -374,13 +390,13 @@ cops_cert_gate_ui <- function(error = NULL) {
     div(class = "cops-login-card cops-secure-required-card",
       tags$img(src = "brand/logos/svg/cops-mark-light.svg", class = "cops-login-logo", alt = "COPS"),
       div(class = "cops-login-title", "COPS Access Setup"),
-      div(class = "cops-login-sub", "Enter your Linux username to get a certificate download code."),
+      div(class = "cops-login-sub", "Enter your Linux username and the certificate download code will be emailed to you."),
       if (!is.null(error)) div(class = "cops-login-error", error),
       div(class = "cops-login-form",
         textInput("cops_cert_username", "Linux username"),
-        actionButton("cops_cert_issue", "Get Certificate Download Code", class = "btn btn-primary btn-block"),
+        actionButton("cops_cert_issue", "Send Download Code by Email", class = "btn btn-primary btn-block"),
         uiOutput("cops_cert_download_code"),
-        textInput("cops_cert_install_code", "Install code from certificate", placeholder = "8-character code from cops-cert-install"),
+        textInput("cops_cert_install_code", "Certificate verify code", placeholder = "8-character code from cops-cert-install"),
         actionButton("cops_cert_open", "Open COPS", class = "btn btn-primary btn-block"),
         uiOutput("cops_cert_status")
       )

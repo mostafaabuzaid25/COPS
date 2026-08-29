@@ -25,13 +25,13 @@ curl -sS -k -f -o "$CERT_FILE" "$URL" || {
 echo "Certificate saved to $CERT_FILE" >&2
 
 if command -v openssl >/dev/null 2>&1; then
-  INSTALL_CODE=$(openssl x509 -in "$CERT_FILE" -noout -subject -nameopt RFC2253 2>/dev/null |
+  VERIFY_CODE=$(openssl x509 -in "$CERT_FILE" -noout -subject -nameopt RFC2253 2>/dev/null |
     sed -n 's/.*CN=\([A-F0-9]\{8\}\).*/\1/p')
-  if [ -n "$INSTALL_CODE" ]; then
-    echo "Install code: $INSTALL_CODE"
+  if [ -n "$VERIFY_CODE" ]; then
+    echo "Certificate verify code: $VERIFY_CODE"
   else
-    echo "Could not extract install code. Look for the 8-hex COMMON NAME in the certificate." >&2
+    echo "Could not extract verify code. Look for the 8-hex COMMON NAME in the certificate." >&2
   fi
 else
-  echo "Install openssl to extract the install code automatically." >&2
+  echo "Install openssl to extract the verify code automatically." >&2
 fi

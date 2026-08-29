@@ -574,11 +574,19 @@ server <- function(input, output, session) {
     res <- cops_cert_gate_issue(input$cops_cert_username)
     cert_issued_rv(res)
     if (!is.null(res$error)) {
-      output$cops_cert_status <- renderUI(div(class = "cops-login-error", res$error))
+      if (isTRUE(res$email_failed)) {
+        output$cops_cert_download_code <- renderUI(tagList(
+          div(class = "cops-login-error", res$error),
+          p(class = "cops-muted", "Your download code is: ", strong(res$download_code))))
+      } else {
+        output$cops_cert_status <- renderUI(div(class = "cops-login-error", res$error))
+      }
       return()
     }
-    output$cops_cert_status <- renderUI(div(class = "cops-login-success",
-      "Certificate staged. Run the command above to download it."))
+    output$cops_cert_download_code <- renderUI(div(class = "cops-login-success",
+      "A certificate download code has been sent to your institutional email. ",
+      "Run the cops-cert-install command from the email, then enter the verify code below."))
+    output$cops_cert_status <- renderUI(NULL)
   }, ignoreInit = TRUE)
 
   observeEvent(input$cops_cert_open, {

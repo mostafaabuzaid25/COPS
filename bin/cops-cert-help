@@ -5,9 +5,11 @@ COPS device certificate flow
 ============================
 
 1. On the COPS sign-in screen, enter your Linux username and click
-   "Get Certificate Download Code".
+   "Send Download Code by Email".
 
-2. COPS shows a download code. Run this on your own machine:
+2. COPS emails a certificate download code to your institutional address.
+
+3. On your own machine, run:
 
       cops-cert-install <download-code>
 
@@ -15,12 +17,13 @@ COPS device certificate flow
 
       COPS_HOST=my.cops.host cops-cert-install <download-code>
 
-3. The script downloads your certificate bundle to ~/.cops/cops-client.cert
-   and prints an 8-character INSTALL CODE from the certificate CN.
+4. The script downloads and installs your certificate bundle to
+   ~/.cops/cops-client.cert and prints an 8-character CERTIFICATE VERIFY CODE
+   from the certificate COMMON NAME.
 
-4. Back in COPS, enter the INSTALL CODE and click "Open COPS".
+5. Back in COPS, enter the CERTIFICATE VERIFY CODE and click "Open COPS".
 
-5. The gate opens and you can sign in with your Linux username and TOTP.
+6. The gate opens and you can sign in with your Linux username and TOTP.
 
 You can set COPS_CERT_DIR to change where the cert bundle is saved
 (default: ~/.cops).
