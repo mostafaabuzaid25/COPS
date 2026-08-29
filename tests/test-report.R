@@ -116,5 +116,12 @@ assert(identical(unname(tools::md5sum(cache_file)), unname(tools::md5sum(downloa
 
 app <- paste(readLines("app.R", warn = FALSE), collapse = "\n")
 assert(grepl('contentType = "text/html"', app, fixed = TRUE), "report download MIME type is missing")
+report_ui <- paste(readLines("R/report_ui.R", warn = FALSE), collapse = "\n")
+assert(grepl('href = "reports/COPS_Data_Center_Report_Latest.html"', report_ui, fixed = TRUE),
+       "data center HTML export must use the finished static report")
+assert(grepl('download = "COPS_Data_Center_Report.html"', report_ui, fixed = TRUE),
+       "data center HTML export must be a direct browser download")
+assert(!grepl('downloadButton("export_report_btn"', report_ui, fixed = TRUE),
+       "data center HTML export must not depend on a Shiny session download binding")
 
 cat("data center report tests: OK\n")

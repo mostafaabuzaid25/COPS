@@ -78,6 +78,12 @@ assert(grepl("cops_network_report_download(", app, fixed = TRUE),
        "network download does not invoke the report downloader")
 assert(grepl("network_model()", app, fixed = TRUE), "network download does not read the network model")
 ui <- paste(readLines("R/network_ui.R", warn = FALSE), collapse = "\n")
-assert(grepl('"HTML Report"', ui, fixed = TRUE), "network toolbar does not label the HTML report")
+assert(grepl("HTML Report", ui, fixed = TRUE), "network toolbar does not label the HTML report")
+assert(grepl('href = "reports/COPS_Network_Report_Latest.html"', ui, fixed = TRUE),
+       "network HTML export must use the finished static report")
+assert(grepl('download = "COPS_Network_Report.html"', ui, fixed = TRUE),
+       "network HTML export must be a direct browser download")
+assert(!grepl('downloadButton("network_download_report"', ui, fixed = TRUE),
+       "network HTML export must not depend on a Shiny session download binding")
 
 cat("network HTML report tests: OK\n")
