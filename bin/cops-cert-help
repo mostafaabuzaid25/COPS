@@ -1,3 +1,0 @@
-#!/bin/bash
-# Prints the COPS certificate setup guide.
-cat "$(dirname "$0")/cops-cert-help.txt"

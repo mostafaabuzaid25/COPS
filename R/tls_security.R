@@ -331,14 +331,6 @@ cops_tls_protocol_probe <- function(protocol = c("tls1_2", "tls1_3")) {
   isTRUE(res$status == 0L) && grepl("Protocol version: TLSv1\\.[23]", paste(res$stdout, res$stderr))
 }
 
-cops_cert_download_code <- function() {
-  if (requireNamespace("sodium", quietly = TRUE)) {
-    sodium::bin2hex(sodium::random(4))
-  } else {
-    paste0(sprintf("%02X", sample(0:255, 4, replace = TRUE)), collapse = "")
-  }
-}
-
 cops_cert_gate_issue <- function(username) {
   u <- tryCatch(cops_validate_username(username), error = function(e) NULL)
   if (is.null(u) || isTRUE(!cops_server_user_exists(u))) {
@@ -434,19 +426,27 @@ cops_cert_gate_validate <- function(username, install_code) {
   list(valid = TRUE, error = NULL, device_id = as.character(row$device_id[1]), install_code = install_code)
 }
 
-cops_cert_gate_ui <- function(error = NULL) {
+cops_cert_gate_ui <- function(error = NULL, prefill = "") {
+  u <- cops_validate_username(prefill)
+  is_prefilled <- !is.null(u) && nzchar(u)
   div(class = "cops-login-overlay cops-secure-required",
     div(class = "cops-login-card cops-secure-required-card",
       tags$img(src = "brand/logos/svg/cops-mark-light.svg", class = "cops-login-logo", alt = "COPS"),
       div(class = "cops-login-title", "COPS HTTPS Access Required"),
-      div(class = "cops-login-sub", "Enter your Linux username. The COPS HTTPS root CA will be emailed to you."),
+      div(class = "cops-login-sub",
+        if (is_prefilled) {
+          paste0("Hi ", u, ". Install the COPS HTTPS root CA and enter its Public key to continue.")
+        } else {
+          "Enter your Linux username. The COPS HTTPS root CA will be emailed to you."
+        }),
       if (!is.null(error)) div(class = "cops-login-error", error),
       div(class = "cops-login-form",
-        textInput("cops_cert_username", "Linux username"),
+        if (!is_prefilled) textInput("cops_cert_username", "Linux username"),
+        if (is_prefilled) div(style = "display:none;", textInput("cops_cert_username", "Linux username", value = u)),
         actionButton("cops_cert_issue", "send root certificate", class = "btn btn-primary btn-block"),
-        uiOutput("cops_cert_download_code"),
+        uiOutput("cops_cert_message"),
         textInput("cops_cert_install_code", "Certificate public key", placeholder = "64-hex public key from the certificate details"),
-        actionButton("cops_cert_open", "Open COPS", class = "btn btn-primary btn-block"),
+        actionButton("cops_cert_open", "Continue", class = "btn btn-primary btn-block"),
         uiOutput("cops_cert_status")
       )
     )

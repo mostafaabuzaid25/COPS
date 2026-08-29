@@ -1,7 +1,0 @@
-#!/bin/bash
-# Issue a per-user COPS device certificate and stage it for download.
-set -euo pipefail
-APP_DIR="${COPS_APP_DIR:-$(dirname "$(dirname "$0")")}"
-VENV="${COPS_BOOTSTRAP_VENV:-$APP_DIR/.venv-bootstrap}"
-cd "$APP_DIR"
-exec "$VENV/bin/python" -m bootstrap.cert_issue "$@"
