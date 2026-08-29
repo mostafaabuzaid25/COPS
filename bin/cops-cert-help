@@ -1,38 +1,71 @@
 #!/bin/bash
-# Help text for the COPS per-user device certificate flow.
 cat <<'EOF'
-COPS device certificate flow
+COPS Certificate Setup Guide
 ============================
 
-1. On the COPS sign-in screen, enter your Linux username and click
-   "Send Certificate by Email".
+You should have received an email with these files:
+  - cops-root-ca.crt
+  - a .cert bundle named like <8-hex-code>.cert
+  - cops-cert-install (Linux / macOS / WSL)
+  - cops-cert-install.ps1 (Windows PowerShell)
+  - cops-cert-install.bat (Windows double-click)
 
-2. COPS emails your certificate bundle (.cert) and the install scripts to your
-   institutional address.
+Step 1: Trust the COPS website
+  This removes the browser "Not secure" warning for https://cops.case.edu.
 
-3. Save the attachments to a folder on your machine.
+  Windows:
+    1. Double-click cops-root-ca.crt.
+    2. Click "Install Certificate...".
+    3. Choose "Local Machine" and click Next.
+    4. Select "Place all certificates in the following store".
+    5. Click Browse, choose "Trusted Root Certification Authorities", and OK.
+    6. Click Next, then Finish.
+    7. Click Yes on the security warning.
+    8. Close all browser windows and reopen https://cops.case.edu.
 
-4. Run the installer for your OS:
+    Tip: If the warning still appears in InPrivate, try a normal browser
+    window after a full browser restart.
 
-   Linux / macOS / WSL:
-      bash cops-cert-install <cert-bundle-file>
+  macOS:
+    1. Double-click cops-root-ca.crt to open Keychain Access.
+    2. Add it to the login or System keychain.
+    3. Open the certificate, expand Trust, and set "When using this certificate"
+       to "Always Trust".
 
-   macOS keychain import (optional):
-      security add-certificates ~/.cops/cops-client.cert
+  Linux:
+    Debian / Ubuntu:
+      sudo cp cops-root-ca.crt /usr/local/share/ca-certificates/
+      sudo update-ca-certificates
 
-   Windows (PowerShell):
-      powershell -ExecutionPolicy Bypass -File cops-cert-install.ps1 <cert-bundle-file>
+    RHEL / CentOS / Fedora:
+      sudo cp cops-root-ca.crt /etc/pki/ca-trust/source/anchors/
+      sudo update-ca-trust extract
 
-   Windows (double-click via batch):
-      cops-cert-install.bat <cert-bundle-file>
+Step 2: Get your certificate verify code
+  This code proves you have installed your device certificate. It is the
+  8-character value in the certificate's Common Name (CN).
 
-   The script will install the bundle and print an 8-character
-   CERTIFICATE VERIFY CODE from the certificate COMMON NAME.
+  Windows:
+    cops-cert-install.bat <your-cert-file>.cert
+    or from PowerShell:
+    powershell -ExecutionPolicy Bypass -File cops-cert-install.ps1 <your-cert-file>.cert
 
-5. Back in COPS, enter the CERTIFICATE VERIFY CODE and click "Open COPS".
+  Linux / macOS / WSL:
+    bash cops-cert-install <your-cert-file>.cert
 
-6. The gate opens and you can sign in with your Linux username and TOTP.
+  The helper saves the bundle to:
+    Windows: %USERPROFILE%\.cops\cops-client.cert
+    Linux / macOS / WSL: ~/.cops/cops-client.cert
 
-You can set COPS_CERT_DIR (or %COPS_CERT_DIR% on Windows) to change where the
-bundle is saved (default: ~/.cops or %USERPROFILE%\.cops).
+  macOS only (optional keychain import):
+    security add-certificates ~/.cops/cops-client.cert
+
+Step 3: Open COPS
+  Enter the 8-character verify code in the COPS sign-in gate and click
+  "Open COPS". Then sign in with your Linux username and TOTP.
+
+Changing the save location
+  Set COPS_CERT_DIR before running the helper:
+    Linux / macOS:  export COPS_CERT_DIR=/path/to/folder
+    Windows:        set COPS_CERT_DIR=C:\path\to\folder
 EOF

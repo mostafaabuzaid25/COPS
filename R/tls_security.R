@@ -355,28 +355,34 @@ cops_cert_gate_issue <- function(username) {
   install_ps1 <- file.path(app_dir, "bin", "cops-cert-install.ps1")
   install_bat <- file.path(app_dir, "bin", "cops-cert-install.bat")
   help_bin <- file.path(app_dir, "bin", "cops-cert-help")
-  attachments <- c(bundle_path, install_bin, install_ps1, install_bat, help_bin)
+  server_ca <- Sys.getenv("SERVER_CA_CERT", "/opt/COPS/cops-root-ca.crt")
+  attachments <- c(bundle_path, install_bin, install_ps1, install_bat, help_bin, server_ca)
   attachments <- attachments[file.exists(attachments)]
 
+  ca_name <- if (file.exists(server_ca)) basename(server_ca) else "cops-root-ca.crt"
   email_body <- paste0(
-    "Attached are:\n",
-    "  - your COPS device certificate bundle (", basename(bundle_path), ")\n",
-    "  - cops-cert-install (Linux / macOS / WSL bash)\n",
-    "  - cops-cert-install.ps1 (Windows PowerShell)\n",
-    "  - cops-cert-install.bat (Windows double-click)\n",
-    "  - cops-cert-help quick reference\n\n",
-    "Install the certificate, then enter the 8-character verify code in the COPS gate.\n\n",
-    "Linux / macOS / WSL:\n",
-    "  bash cops-cert-install ", basename(bundle_path), "\n",
-    "The bundle is saved to ~/.cops/cops-client.cert and the verify code is printed.\n\n",
-    "macOS keychain import (optional):\n",
-    "  security add-certificates ~/.cops/cops-client.cert\n\n",
-    "Windows (PowerShell):\n",
-    "  powershell -ExecutionPolicy Bypass -File cops-cert-install.ps1 ", basename(bundle_path), "\n",
-    "or, from a double-clickable batch file:\n",
-    "  cops-cert-install.bat ", basename(bundle_path), "\n",
-    "The bundle is saved to %USERPROFILE%\\.cops\\cops-client.cert and the verify code is printed.\n\n",
-    "After installation, return to COPS and enter the certificate verify code."
+    "Your COPS certificate bundle is ready.\n\n",
+    "What is attached:\n",
+    "  - ", ca_name, " (COPS root CA -- install this first)\n",
+    "  - ", basename(bundle_path), " (your personal COPS device certificate)\n",
+    "  - cops-cert-install (Linux / macOS / WSL helper)\n",
+    "  - cops-cert-install.ps1 (Windows PowerShell helper)\n",
+    "  - cops-cert-install.bat (Windows double-click helper)\n",
+    "  - cops-cert-help (full step-by-step guide)\n\n",
+    "Quick steps:\n",
+    "1. Install ", ca_name, " into your system's trusted root store.\n",
+    "   Windows: double-click ", ca_name, ", select Local Machine, and\n",
+    "   place it in 'Trusted Root Certification Authorities'. Click Yes\n",
+    "   on the security warning, then close and reopen your browser.\n",
+    "   Full details are in cops-cert-help.\n\n",
+    "2. Run the helper for your operating system on the file ",
+    basename(bundle_path), " to install your device certificate and\n",
+    "   print the 8-character certificate verify code.\n",
+    "   Windows:  cops-cert-install.bat ", basename(bundle_path), "\n",
+    "   Linux / macOS / WSL:  bash cops-cert-install ", basename(bundle_path), "\n\n",
+    "3. In COPS, enter the 8-character verify code and click Open COPS.\n\n",
+    "The ", ca_name, " removes the browser 'Not secure' warning.\n",
+    "The ", basename(bundle_path), " bundle is only used to get the verify code."
   )
 
   sent <- tryCatch(cops_send_email(email, "COPS device certificate", email_body,
