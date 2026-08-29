@@ -1,0 +1,11 @@
+#!/bin/bash
+# Manage the COPS device registry and publish the local Device CA CRL.
+set -euo pipefail
+
+APP_DIR="${COPS_APP_DIR:-$(dirname "$(dirname "$0")")}" 
+VENV="${COPS_BOOTSTRAP_VENV:-$APP_DIR/.venv-bootstrap}"
+if [ ! -x "$VENV/bin/python" ]; then
+  echo "cops-device-admin: enrollment virtualenv is unavailable" >&2
+  exit 1
+fi
+exec "$VENV/bin/python" -m bootstrap.device_admin "$@"

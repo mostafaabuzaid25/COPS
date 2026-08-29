@@ -1,22 +1,33 @@
-# COPS certificate bootstrap service
+# COPS mTLS device enrollment service
 
-This loopback-only FastAPI service supports the limited public certificate
-onboarding flow. It does not implement COPS login and does not accept passwords,
-TOTP codes, session cookies, or API credentials.
+The FastAPI service is an HTTPS-only enrollment upstream. It binds to
+`127.0.0.1:8090`; Nginx is the only public TLS boundary. The service never
+implements COPS login and never accepts a device private key.
 
-Production configuration is provided by `/etc/cops/bootstrap.env`; the reverse
-SSH tunnel exposes management-loopback `8090` as frontend-loopback `8090`.
-Apache permits only the documented onboarding routes.
+The workflow reuses COPS's approved Linux identity and institutional email-code
+mechanism. After successful authorization it creates a random, hashed-at-rest,
+single-use issuance token. The downloaded installer generates a non-exportable
+or mode-`0600` key locally, submits a PKCS#10 CSR, installs the returned
+client-auth certificate, then proves it through Nginx mTLS.
 
-Run locally for development:
+Runtime components:
+
+- `cops_bootstrap.py`: isolated enrollment/API routes and trusted-proxy checks.
+- `storage.py`: SQLite authorization and device registry.
+- `pki.py`: CSR policy, Device CA signing, and CRL generation.
+- `views.py`: Windows, macOS, and Linux enrollment packages.
+- `device_admin.py`: device state transitions and CRL publication.
+- `settings.py`: validated environment configuration.
+
+For development only:
 
 ```bash
-python3 -m venv .venv-bootstrap
+python3.11 -m venv .venv-bootstrap
 .venv-bootstrap/bin/pip install -r bootstrap/requirements.txt
-COPS_ENROLLMENT_DB=/tmp/cops-enrollment.sqlite \
-COPS_PUBLIC_CA_CERT=/path/to/cops-root-ca.crt \
-COPS_BOOTSTRAP_PROXY_SECRET_FILE=/path/to/proxy.secret \
-.venv-bootstrap/bin/uvicorn bootstrap.cops_bootstrap:app --host 127.0.0.1 --port 8090
+.venv-bootstrap/bin/python -m unittest tests.bootstrap.test_bootstrap -v
 ```
 
-Never bind the service to a public interface.
+Do not bind Uvicorn publicly. Do not expose `/internal`, the Device CA key,
+authorization tokens, the registry database, or device private keys. See
+[`docs/DEVICE_CERTIFICATE_ENROLLMENT.md`](../docs/DEVICE_CERTIFICATE_ENROLLMENT.md)
+for deployment, rollout, recovery, and threat-model details.

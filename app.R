@@ -379,28 +379,14 @@ server <- function(input, output, session) {
   report_assets_trigger <- reactiveVal(0)
   report_regeneration_state <- reactiveVal(list(status = "idle", message = ""))
   report_regeneration_proc <- reactiveVal(NULL)
-  tls_enrollment_token <- reactiveVal("")
+  mtls_context_rv <- reactiveVal(cops_mtls_context(session$request, mark_seen = TRUE))
   tls_prefill_username <- reactiveVal("")
-  device_trust_record <- reactiveVal(NULL)
-
-  # Legacy enrollment-token URL prefill (kept for old links).  New device
-  # enrollment uses a one-time transition token consumed by the bootstrap
-  # /enrollment/complete endpoint, which sets an HttpOnly Secure cookie that
-  # this server verifies to open the login gate.
-  observeEvent(session$clientData$url_search, {
-    if (!secure_request) return()
-    token <- cops_enrollment_token_from_search(session$clientData$url_search)
-    if (!nzchar(token)) return()
-    # Only resolve legacy enrollment tokens when the device gate is not
-    # strictly enforced; otherwise the user must have the device-trust cookie.
-    if (isTRUE(cops_device_enrollment_required())) return()
-    username <- cops_enrollment_resolve(token)
-    if (!is.null(username)) {
-      tls_enrollment_token(token)
-      tls_prefill_username(username)
-      updateTextInput(session, "cops_login_username", value = username)
-    }
-  }, ignoreInit = FALSE, once = TRUE)
+  initial_device <- isolate(mtls_context_rv())$registry
+  if (!is.null(initial_device) && isTRUE(isolate(mtls_context_rv())$valid)) {
+    # This is only a convenience hint. The user must still authenticate with
+    # TOTP and authorization is always recomputed from the Linux identity.
+    tls_prefill_username(as.character(initial_device$associated_username))
+  }
 
   output$login_page <- renderUI({
     if (!isTRUE(auth_ready())) return(NULL)
@@ -409,23 +395,10 @@ server <- function(input, output, session) {
       session$sendCustomMessage("cops:ui-ready", list(authenticated = FALSE))
       return(cops_secure_access_required_ui())
     }
-    # Device certificate-enrollment gate.  When enabled, only devices with a
-    # valid cops_device_trust cookie (issued by the approved installer flow)
-    # may reach the COPS login form.  This prevents a user from reaching the
-    # login form merely by clicking through a browser certificate warning.
-    if (isTRUE(cops_device_enrollment_required())) {
-      cookie <- cops_device_trust_cookie_value(session$request)
-      if (nzchar(cookie)) {
-        rec <- cops_device_trust_verify(cookie, source_ip = request_source_ip)
-        if (!is.null(rec)) {
-          device_trust_record(rec)
-          tls_prefill_username(as.character(rec$username))
-        }
-      }
-      if (is.null(device_trust_record())) {
-        session$sendCustomMessage("cops:ui-ready", list(authenticated = FALSE))
-        return(cops_device_enrollment_required_ui())
-      }
+    device_context <- mtls_context_rv()
+    if (!cops_mtls_access_allowed(device_context)) {
+      session$sendCustomMessage("cops:ui-ready", list(authenticated = FALSE))
+      return(cops_device_enrollment_required_ui(device_context))
     }
     page <- login_page_state()
     ui <- switch(page,
@@ -460,7 +433,7 @@ server <- function(input, output, session) {
 
   output$main_app <- renderUI({
     if (!isTRUE(auth_ready())) return(NULL)
-    if (!secure_request) return(NULL)
+    if (!secure_request || !cops_mtls_access_allowed(mtls_context_rv())) return(NULL)
     if (!isTRUE(authenticated())) return(NULL)
     ui <- cops_main_app_ui()
     session$sendCustomMessage("cops:ui-ready", list(authenticated = TRUE))
@@ -471,7 +444,7 @@ server <- function(input, output, session) {
   # the token is sent from the browser after the page is fully loaded).
   observeEvent(input$cops_session_token, {
     on.exit(auth_ready(TRUE), add = TRUE)
-    if (!secure_request) {
+    if (!secure_request || !cops_mtls_access_allowed(mtls_context_rv())) {
       session$sendCustomMessage("cops_auth_clear", list())
       session_token(NULL); session_user(NULL); session_capabilities(character(0))
       session_role("viewer"); authenticated(FALSE)
@@ -508,12 +481,8 @@ server <- function(input, output, session) {
     session_token(tok); session_user(u); session_capabilities(caps)
     session_role(cops_capabilities_to_role(caps))
     authenticated(TRUE)
-    enrollment <- isolate(tls_enrollment_token())
-    if (nzchar(enrollment)) cops_enrollment_mark_authenticated(enrollment, u)
-    if (isTRUE(cops_device_enrollment_required())) {
-      cookie <- cops_device_trust_cookie_value(session$request)
-      if (nzchar(cookie)) cops_device_trust_mark_authenticated(cookie, u)
-    }
+    cops_device_security_event("mtls_session_restored", isolate(mtls_context_rv()),
+                               username = u, source_ip = request_source_ip)
   }, ignoreInit = TRUE)
 
   # A browser normally reports its saved-token state immediately after Shiny
@@ -542,9 +511,32 @@ server <- function(input, output, session) {
     })
   })
 
+  # Re-check registry status for long-lived Shiny/WebSocket sessions. In
+  # enforced mode, disabling/revoking a device clears the user session within
+  # 30 seconds even if the browser connection remains open.
+  mtls_status_timer <- reactiveTimer(30000)
+  observe({
+    mtls_status_timer()
+    isolate({
+      context <- cops_mtls_context(session$request, mark_seen = TRUE)
+      mtls_context_rv(context)
+      if (identical(context$mode, "enforced") && !isTRUE(context$valid) &&
+          isTRUE(authenticated())) {
+        if (!is.null(session_token())) cops_session_revoke(session_token(), "device_certificate_inactive")
+        session$sendCustomMessage("cops_auth_clear", list())
+        cops_device_security_event("mtls_session_revoked", context,
+          username = cops_or_dash(session_user(), ""), source_ip = request_source_ip,
+          detail = cops_mtls_access_reason(context))
+        session_token(NULL); session_user(NULL); session_capabilities(character(0))
+        session_role("viewer"); authenticated(FALSE)
+      }
+    })
+  })
+
   observeEvent(input$cops_login_btn, {
-    if (!secure_request) {
-      output$cops_login_error <- renderUI(div(class = "cops-login-error", "Secure HTTPS access is required"))
+    if (!secure_request || !cops_mtls_access_allowed(mtls_context_rv())) {
+      output$cops_login_error <- renderUI(div(class = "cops-login-error",
+        cops_mtls_access_reason(mtls_context_rv())))
       return()
     }
     u <- cops_validate_username(input$cops_login_username)
@@ -568,14 +560,8 @@ server <- function(input, output, session) {
       caps <- cops_user_capabilities(u)
       session_capabilities(caps); session_role(cops_capabilities_to_role(caps))
       authenticated(TRUE)
-      enrollment <- isolate(tls_enrollment_token())
-      if (nzchar(enrollment)) cops_enrollment_mark_authenticated(enrollment, u)
-      # Mark the device enrollment lifecycle completed once the user
-      # successfully authenticates with TOTP from a trusted device.
-      if (isTRUE(cops_device_enrollment_required())) {
-        cookie <- cops_device_trust_cookie_value(session$request)
-        if (nzchar(cookie)) cops_device_trust_mark_authenticated(cookie, u)
-      }
+      cops_device_security_event("mtls_login_success", isolate(mtls_context_rv()),
+                                 username = u, source_ip = request_source_ip)
       output$cops_login_error <- renderUI(NULL)
       cops_audit_log("login", result = "success", actor = u, session_id = session_id)
     } else {
@@ -3547,6 +3533,7 @@ server <- function(input, output, session) {
 
   tls_status_refresh <- reactiveVal(0L)
   tls_test_message <- reactiveVal(NULL)
+  tls_selected_device <- reactiveVal(NULL)
 
   output$tls_status_view <- renderUI({
     if (!isTRUE(authenticated())) return(NULL)
@@ -3580,134 +3567,95 @@ server <- function(input, output, session) {
 
   observeEvent(input$tls_copy_fingerprint, {
     if (!isTRUE(authenticated())) return()
-    fingerprint <- cops_tls_certificate_snapshot()$root_ca_sha256
+    fingerprint <- cops_tls_certificate_snapshot()$device_ca_sha256
     if (!identical(fingerprint, "Unavailable")) {
       session$sendCustomMessage("cops:copy-text", list(text = fingerprint))
-      showNotification("Public root CA fingerprint copied", type = "message", session = session)
+      showNotification("Device CA fingerprint copied", type = "message", session = session)
     } else {
-      showNotification("Public root CA fingerprint is unavailable", type = "warning", session = session)
+      showNotification("Device CA fingerprint is unavailable", type = "warning", session = session)
     }
   }, ignoreInit = TRUE)
 
   output$tls_enrollment_logs <- DT::renderDT({
     if (!isTRUE(authenticated()) ||
         !cops_user_has_capability(session_user(), "auth:audit:view")) return(NULL)
-    input$tls_logs_refresh
+    tls_status_refresh()
     df <- cops_tls_enrollment_logs(200L)
     if (nrow(df) == 0L) {
-      df <- data.frame(event_time = character(), event_type = character(),
-                       username = character(), source_ip = character(), detail = character(),
-                       stringsAsFactors = FALSE)
+      df <- data.frame(event_time = character(), event_type = character(), username = character(),
+                       device_id = character(), serial = character(), source_ip = character(),
+                       detail = character(), stringsAsFactors = FALSE)
     }
     DT::datatable(df, rownames = FALSE, options = list(pageLength = 20,
       order = list(list(0, "desc")), deferRender = TRUE, scrollX = TRUE))
   })
 
-  tls_enrollment_table_refresh <- reactiveVal(0L)
-  tls_device_trust_table_refresh <- reactiveVal(0L)
-  tls_selected_enrollment <- reactiveVal(NULL)
-  tls_selected_trust <- reactiveVal(NULL)
-
   output$tls_enrollment_table <- DT::renderDT({
     if (!isTRUE(authenticated()) ||
         !cops_user_has_capability(session_user(), "auth:audit:view")) return(NULL)
-    tls_enrollment_table_refresh()
+    tls_status_refresh()
     df <- cops_enrollment_list(1000L)
     if (nrow(df) == 0L) {
       df <- data.frame(enrollment_id = character(), username = character(),
                        status = character(), detected_os = character(),
-                       detected_browser = character(), created_at = integer(),
-                       expires_at = integer(), ca_downloaded_at = integer(),
-                       tls_verified_at = integer(), authenticated_at = integer(),
+                       detected_browser = character(), created_at = character(),
+                       expires_at = character(), used_at = character(), failure_reason = character(),
                        stringsAsFactors = FALSE)
     }
     DT::datatable(df, rownames = FALSE, selection = "single", options = list(
       pageLength = 10, order = list(list(5, "desc")), deferRender = TRUE, scrollX = TRUE))
   })
 
-  observeEvent(input$tls_enrollment_table_rows_selected, {
-    req(authenticated())
-    df <- cops_enrollment_list(1000L)
-    idx <- input$tls_enrollment_table_rows_selected
-    if (length(idx) == 1L && idx <= nrow(df)) {
-      tls_selected_enrollment(as.list(df[idx, ]))
-    } else {
-      tls_selected_enrollment(NULL)
-    }
-  })
-
-  observeEvent(input$tls_enrollment_revoke, {
-    if (!isTRUE(authenticated()) ||
-        !cops_user_has_capability(session_user(), "auth:users:manage")) {
-      showNotification("No permission to revoke enrollment", type = "error", session = session)
-      return()
-    }
-    d <- tls_selected_enrollment()
-    if (is.null(d)) {
-      showNotification("Select an enrollment to revoke", type = "warning", session = session)
-      return()
-    }
-    if (isTRUE(cops_enrollment_revoke(as.character(d$enrollment_id)))) {
-      showNotification("Enrollment revoked", type = "message", session = session)
-      tls_enrollment_table_refresh(tls_enrollment_table_refresh() + 1L)
-    } else {
-      showNotification("Failed to revoke enrollment", type = "error", session = session)
-    }
-  }, ignoreInit = TRUE)
-
-  output$tls_device_trust_table <- DT::renderDT({
+  output$tls_device_table <- DT::renderDT({
     if (!isTRUE(authenticated()) ||
         !cops_user_has_capability(session_user(), "auth:audit:view")) return(NULL)
-    tls_device_trust_table_refresh()
-    df <- cops_device_trust_list(1000L)
+    tls_status_refresh()
+    df <- cops_device_list(1000L)
     if (nrow(df) == 0L) {
-      df <- data.frame(trust_id = character(), username = character(),
-                       enrollment_id = character(), created_at = integer(),
-                       expires_at = integer(), last_seen_at = integer(),
-                       source_ip = character(), status = character(),
+      df <- data.frame(device_id = character(), username = character(), serial = character(),
+                       status = character(), issued_at = character(), expires_at = character(),
+                       days_left = integer(), last_seen = character(), reason = character(),
                        stringsAsFactors = FALSE)
     }
     DT::datatable(df, rownames = FALSE, selection = "single", options = list(
-      pageLength = 10, order = list(list(5, "desc")), deferRender = TRUE, scrollX = TRUE))
+      pageLength = 15, order = list(list(4, "desc")), deferRender = TRUE, scrollX = TRUE))
   })
 
-  observeEvent(input$tls_device_trust_table_rows_selected, {
+  observeEvent(input$tls_device_table_rows_selected, {
     req(authenticated())
-    df <- cops_device_trust_list(1000L)
-    idx <- input$tls_device_trust_table_rows_selected
+    df <- cops_device_list(1000L)
+    idx <- input$tls_device_table_rows_selected
     if (length(idx) == 1L && idx <= nrow(df)) {
-      tls_selected_trust(as.list(df[idx, ]))
+      tls_selected_device(as.list(df[idx, ]))
     } else {
-      tls_selected_trust(NULL)
+      tls_selected_device(NULL)
     }
   })
 
-  observeEvent(input$tls_device_trust_revoke, {
+  change_device_status <- function(status) {
     if (!isTRUE(authenticated()) ||
         !cops_user_has_capability(session_user(), "auth:users:manage")) {
-      showNotification("No permission to revoke device trust", type = "error", session = session)
+      showNotification("No permission to manage devices", type = "error", session = session)
       return()
     }
-    d <- tls_selected_trust()
+    d <- tls_selected_device()
     if (is.null(d)) {
-      showNotification("Select a trusted device to revoke", type = "warning", session = session)
+      showNotification("Select a registered device", type = "warning", session = session)
       return()
     }
-    if (isTRUE(cops_device_trust_revoke(as.character(d$trust_id)))) {
-      showNotification("Device trust revoked", type = "message", session = session)
-      tls_device_trust_table_refresh(tls_device_trust_table_refresh() + 1L)
+    reason <- paste("Changed from COPS Security UI by", session_user())
+    if (isTRUE(cops_device_admin_action(as.character(d$device_id), status, session_user(), reason))) {
+      showNotification(paste("Device status changed to", status), type = "message", session = session)
+      tls_selected_device(NULL); tls_status_refresh(tls_status_refresh() + 1L)
     } else {
-      showNotification("Failed to revoke device trust", type = "error", session = session)
+      showNotification("Device status change failed; review the device security log", type = "error", session = session)
     }
-  }, ignoreInit = TRUE)
+  }
 
-  observeEvent(input$tls_enrollment_refresh, {
-    tls_enrollment_table_refresh(tls_enrollment_table_refresh() + 1L)
-  }, ignoreInit = TRUE)
-
-  observeEvent(input$tls_device_trust_refresh, {
-    tls_device_trust_table_refresh(tls_device_trust_table_refresh() + 1L)
-  }, ignoreInit = TRUE)
+  observeEvent(input$tls_device_enable, change_device_status("ACTIVE"), ignoreInit = TRUE)
+  observeEvent(input$tls_device_disable, change_device_status("DISABLED"), ignoreInit = TRUE)
+  observeEvent(input$tls_device_revoke, change_device_status("REVOKED"), ignoreInit = TRUE)
+  observeEvent(input$tls_refresh, tls_status_refresh(tls_status_refresh() + 1L), ignoreInit = TRUE)
 
   output$auth_status_summary <- renderUI({
     if (!isTRUE(authenticated())) return(NULL)
