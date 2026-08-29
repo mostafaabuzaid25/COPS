@@ -2402,3 +2402,136 @@ hr { border-color: var(--cops-border); }
   text-transform: uppercase;
   letter-spacing: 0.03em;
 }
+
+/* ==========================================================================
+   HTTPS enforcement and Config > Security
+   ========================================================================== */
+
+.cops-secure-required-card {
+  max-width: 520px;
+}
+
+.cops-tls-warning {
+  margin: 18px 0;
+  padding: 13px 15px;
+  border-left: 4px solid var(--cops-bad);
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--cops-bad) 10%, var(--cops-surface));
+  color: var(--cops-text);
+}
+
+.cops-tls-warning p {
+  margin: 5px 0 0;
+  color: var(--cops-text-dim);
+}
+
+.cops-secure-setup-link {
+  display: block;
+  margin-top: 16px;
+  color: var(--cops-accent);
+  text-align: center;
+  font-weight: 700;
+}
+
+.cops-tls-admin {
+  color: var(--cops-text);
+}
+
+.cops-tls-admin-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+  margin-bottom: 18px;
+}
+
+.cops-tls-admin-head h3,
+.cops-tls-admin-head p {
+  margin-top: 0;
+}
+
+.cops-tls-admin-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.cops-tls-status-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin: 14px 0 20px;
+}
+
+.cops-tls-status-card {
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--cops-border);
+  border-top: 3px solid var(--cops-accent);
+  border-radius: 7px;
+  background: var(--cops-surface);
+}
+
+.cops-tls-status-card.ok { border-top-color: var(--cops-good); }
+.cops-tls-status-card.warn { border-top-color: var(--cops-warn); }
+.cops-tls-status-card.wide { grid-column: span 2; }
+
+.cops-tls-status-card > span,
+.cops-tls-status-card > strong,
+.cops-tls-status-card > small,
+.cops-tls-status-card > code {
+  display: block;
+}
+
+.cops-tls-status-card > span {
+  color: var(--cops-text-dim);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+
+.cops-tls-status-card > strong {
+  margin-top: 7px;
+  overflow-wrap: anywhere;
+  font-size: 16px;
+}
+
+.cops-tls-status-card > small {
+  margin-top: 6px;
+  color: var(--cops-text-dim);
+  line-height: 1.45;
+}
+
+.cops-tls-status-card > code {
+  margin-top: 8px;
+  padding: 9px;
+  overflow-wrap: anywhere;
+  border-radius: 4px;
+  background: var(--cops-bg-2);
+  color: var(--cops-text);
+  font-size: 12px;
+}
+
+.cops-tls-probe {
+  margin: 12px 0 20px;
+  padding: 11px 14px;
+  border: 1px solid var(--cops-border);
+  border-left: 4px solid var(--cops-good);
+  border-radius: 5px;
+  background: var(--cops-bg-2);
+}
+
+.cops-tls-probe.warn { border-left-color: var(--cops-warn); }
+
+@media (max-width: 980px) {
+  .cops-tls-status-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cops-tls-admin-head { display: block; }
+  .cops-tls-admin-actions { justify-content: flex-start; }
+}
+
+@media (max-width: 620px) {
+  .cops-tls-status-grid { grid-template-columns: 1fr; }
+  .cops-tls-status-card.wide { grid-column: span 1; }
+}
