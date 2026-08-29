@@ -1,14 +1,22 @@
-<h1 class="email-title">COPS HTTPS certificate</h1>
+<h1 class="email-title">COPS HTTPS root certificate</h1>
 
-<p class="email-p">Hello <strong>{{username}}</strong>, COPS requires an HTTPS connection. The attached <span class="email-metric">{{crt_name}}</span> is your personal trust certificate. Installing it tells your browser to trust the COPS HTTPS site and encrypts your session. It also contains your unique 8-character access code so COPS can confirm you received this certificate.</p>
+<p class="email-p">Hello <strong>{{username}}</strong>, COPS requires an HTTPS connection. The attached <span class="email-metric">{{crt_name}}</span> is the COPS root certificate. Install it as a Trusted Root to remove the browser "Not secure" warning for <span class="email-metric">https://cops.case.edu</span>. After installation, enter the certificate's Public key value below to open the COPS gate.</p>
+
+<div class="email-section">
+  <h2>Your public key</h2>
+  <p class="email-p">Copy this 64-character value and paste it into the COPS gate:</p>
+  <div class="email-code">{{public_key}}</div>
+  <p class="email-p">This value matches the Public key field in the certificate details. Once you enter it, the gate opens for your username. When this root certificate expires, the gate will lock again until a new public key is entered.</p>
+</div>
 
 <div class="email-section">
   <h2>What to do</h2>
   <ol class="email-list">
     <li>Save the attached <span class="email-metric">{{crt_name}}</span> file.</li>
-    <li>Install it in your certificate store (Windows/macOS) or run the command below (Linux).</li>
-    <li>Read the <strong>Issued to</strong> or <strong>Common Name (CN)</strong> value. The 8-character value is your one-time COPS verify code.</li>
-    <li>Enter that code on the COPS sign-in page and click <strong>Open COPS</strong>.</li>
+    <li>Install it as a <strong>Trusted Root Certification Authority</strong> (see the OS steps below).</li>
+    <li>Open the installed certificate and go to the <strong>Details</strong> tab.</li>
+    <li>Find the <strong>Public key</strong> field and copy the 64-character value. It should match the value in the box above.</li>
+    <li>Enter that value on the COPS sign-in page and click <strong>Open COPS</strong>.</li>
   </ol>
 </div>
 
@@ -18,23 +26,24 @@
   <h3>Windows</h3>
   <ol class="email-list">
     <li>Double-click <span class="email-metric">{{crt_name}}</span> and click <strong>Install Certificate...</strong></li>
-    <li>Choose <strong>Current User</strong> and click <strong>Next</strong>.</li>
-    <li>Select <strong>Place all certificates in the following store</strong>, click <strong>Browse</strong>, then choose <strong>Personal</strong> and click <strong>OK</strong>.</li>
-    <li>Click <strong>Next</strong>, then <strong>Finish</strong>. Confirm the security warning if asked.</li>
-    <li>Open <span class="email-metric">certmgr.msc</span>, find the COPS certificate, and read the <strong>Issued to</strong> value.</li>
+    <li>Choose <strong>Local Machine</strong> and click <strong>Next</strong>.</li>
+    <li>Select <strong>Place all certificates in the following store</strong>, click <strong>Browse</strong>, then choose <strong>Trusted Root Certification Authorities</strong> and click <strong>OK</strong>.</li>
+    <li>Click <strong>Next</strong>, then <strong>Finish</strong>. Click <strong>Yes</strong> on the security warning.</li>
+    <li>Press <strong>Win + R</strong>, type <span class="email-metric">certlm.msc</span>, and press Enter. Open <strong>Trusted Root Certification Authorities &gt; Certificates</strong>, find the COPS certificate, and read the <strong>Public key</strong> value on the Details tab.</li>
   </ol>
 
   <h3>macOS</h3>
   <ol class="email-list">
-    <li>Double-click <span class="email-metric">{{crt_name}}</span> to add it to your login keychain.</li>
-    <li>Open <strong>Keychain Access</strong>, find the COPS certificate, and double-click it.</li>
-    <li>Read the <strong>Common Name</strong> in the Subject section.</li>
+    <li>Double-click <span class="email-metric">{{crt_name}}</span> to add it to your System keychain.</li>
+    <li>Open <strong>Keychain Access</strong>, find the COPS certificate, and set it to <strong>Always Trust</strong>.</li>
+    <li>Double-click the certificate, go to the <strong>Details</strong> section, and read the <strong>Public key</strong> value.</li>
   </ol>
 
   <h3>Linux</h3>
-  <p class="email-p">Open a terminal and run:</p>
-  <div class="email-code">openssl x509 -in {{crt_name}} -noout -subject -nameopt RFC2253</div>
-  <p class="email-p">The <strong>CN=</strong> value is your 8-character verify code.</p>
+  <p class="email-p">To trust the root certificate:</p>
+  <div class="email-code">sudo cp {{crt_name}} /usr/local/share/ca-certificates/cops-root-ca.crt && sudo update-ca-certificates</div>
+  <p class="email-p">To read the public key value:</p>
+  <div class="email-code">openssl x509 -in {{crt_name}} -pubkey -noout | openssl dgst -sha256</div>
 </div>
 
-<p class="email-p">This certificate is single-use. Once you enter the verify code, it is marked as used and cannot be reused. If you did not request this, ignore the attachment and contact a COPS administrator.</p>
+<p class="email-p">If you did not request this, ignore the attachment and contact a COPS administrator.</p>

@@ -300,11 +300,6 @@ cops_tab_overview <- function(node) {
 
   has_gpu <- isTRUE(node$has_gpu) && isTRUE(!is.null(gpu$status) && identical(gpu$status, "ok"))
 
-  # Lifecycle / retirement: data not yet collected in COPS, so be explicit.
-  retire_block <- cops_ds_card(title = "Lifecycle & Retirement", compact = TRUE,
-    cops_ds_alert("No retirement assessment is available for this node. Lifecycle analysis is generated from the Data Center Report.", kind = "info")
-  )
-
   gpu_card <- if (has_gpu) {
     cops_ds_card(title = "GPU", compact = TRUE,
       cops_ds_dl(
@@ -400,7 +395,6 @@ cops_tab_overview <- function(node) {
           cops_ds_kpi("Active jobs", as.integer(slurm$active_jobs[1]), kind = "info") else NULL,
         if (has_gpu) cops_ds_kpi("GPU count", as.integer(gpu$count), kind = "info") else NULL
       ),
-      retire_block,
       cops_ds_grid(cols = 2, identity_card, utilization_card),
       if (!is.null(gpu_card)) cops_ds_grid(cols = 1, gpu_card) else NULL,
       cops_ds_grid(cols = 2, power_card, thermal_card),

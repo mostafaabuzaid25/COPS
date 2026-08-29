@@ -382,11 +382,13 @@ server <- function(input, output, session) {
   report_regeneration_proc <- reactiveVal(NULL)
   cert_issued_rv   <- reactiveVal(NULL)
   cert_validated   <- reactiveVal(FALSE)
+  cert_key_checked <- reactiveVal(FALSE)
   tls_prefill_username <- reactiveVal("")
 
   output$login_page <- renderUI({
     if (!isTRUE(auth_ready())) return(NULL)
     if (isTRUE(authenticated())) return(NULL)
+    if (!isTRUE(cert_key_checked())) return(NULL)
     if (!isTRUE(cert_validated())) {
       session$sendCustomMessage("cops:ui-ready", list(authenticated = FALSE))
       return(cops_cert_gate_ui())
@@ -558,17 +560,7 @@ server <- function(input, output, session) {
 
   # --- Certificate download gate ---------------------------------------------
 
-  output$cops_cert_download_code <- renderUI({
-    res <- cert_issued_rv()
-    if (is.null(res) || !is.null(res$error)) return(NULL)
-    tagList(
-      div(class = "cops-login-success",
-          "Download code: ", strong(res$download_code)),
-      p(class = "cops-muted", "Run this on your own machine:"),
-      code(paste0("cops-cert-install ", res$download_code)),
-      p(class = "cops-muted", "Your install code is: ", strong(res$install_code))
-    )
-  })
+  output$cops_cert_download_code <- renderUI(NULL)
 
   observeEvent(input$cops_cert_issue, {
     res <- cops_cert_gate_issue(input$cops_cert_username)
@@ -579,7 +571,7 @@ server <- function(input, output, session) {
         output$cops_cert_download_code <- renderUI(tagList(
           div(class = "cops-login-error", res$error),
           p(class = "cops-muted", "Download your .crt: ", a(href = download_url, "here", target = "_blank")),
-          p(class = "cops-muted", "Install it, read the 'Issued to' CN, and enter the 8-character code below.")))
+          p(class = "cops-muted", "Install it as a Trusted Root, copy the Public key from the certificate details, and paste it below.")))
       } else {
         output$cops_cert_status <- renderUI(div(class = "cops-login-error", res$error))
       }
@@ -587,7 +579,8 @@ server <- function(input, output, session) {
     }
     output$cops_cert_download_code <- renderUI(div(
       class = "cops-login-success",
-      p("Your self-signed certificate has been emailed. Install the .crt, read the 'Issued to' CN, and enter it below.")
+      p("COPS root certificate has been emailed."),
+      p("Install it as a Trusted Root, then open the certificate, copy the Public key value from the Details tab, and paste it below.")
     ))
     output$cops_cert_status <- renderUI(NULL)
   }, ignoreInit = TRUE)
@@ -599,10 +592,23 @@ server <- function(input, output, session) {
       cert_validated(TRUE)
       tls_prefill_username(u)
       login_page_state("login")
+      session$sendCustomMessage("cops_cert_key", list(public_key = as.character(res$install_code)))
       output$cops_cert_status <- renderUI(div(class = "cops-login-success",
         "Access confirmed. Sign in with your Linux username and TOTP."))
     } else {
       output$cops_cert_status <- renderUI(div(class = "cops-login-error", res$error))
+    }
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$cops_cert_public_key, {
+    cert_key_checked(TRUE)
+    key <- trimws(as.character(input$cops_cert_public_key))
+    if (!nzchar(key)) return()
+    current <- cops_tls_root_public_key()
+    if (is.null(current) || !nzchar(current)) return()
+    if (toupper(trimws(gsub("[^0-9A-Fa-f]", "", key))) == current) {
+      cert_validated(TRUE)
+      login_page_state("login")
     }
   }, ignoreInit = TRUE)
 
