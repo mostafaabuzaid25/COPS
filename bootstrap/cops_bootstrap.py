@@ -14,6 +14,7 @@ import hashlib
 import hmac
 import html
 import ipaddress
+import json
 import logging
 import os
 import re
@@ -36,13 +37,17 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 LOG = logging.getLogger("cops-bootstrap")
 USERNAME_RE = re.compile(r"^[a-z_][a-z0-9_.-]{0,30}[a-z0-9_$]$|^[a-z_]$")
 TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{40,64}$")
+TRANSITION_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{40,64}$")
+DEVICE_TRUST_RE = re.compile(r"^[A-Za-z0-9_-]{40,64}$")
 STATE_ORDER = {
     "NEW": 0,
     "USER_VERIFIED": 1,
     "CA_DOWNLOADED": 2,
-    "TLS_VERIFIED": 3,
-    "AUTH_REQUIRED": 4,
-    "AUTHENTICATED": 5,
+    "CA_INSTALLED": 3,
+    "TLS_VERIFIED": 4,
+    "DEVICE_VERIFIED": 4,
+    "AUTH_REQUIRED": 5,
+    "AUTHENTICATED": 6,
 }
 OS_OPTIONS = {
     "windows": "Windows",
@@ -149,8 +154,56 @@ class EnrollmentStore:
                 );
                 CREATE INDEX IF NOT EXISTS idx_rate_limit_window
                   ON rate_limit_attempts(event_type, key_hash, attempted_at);
+
+                -- One-time browser handoff tokens.  Never logged, single-use,
+                -- short-lived.  Consumption creates a device_trust record.
+                CREATE TABLE IF NOT EXISTS transitions (
+                  transition_id TEXT PRIMARY KEY,
+                  token_hash TEXT NOT NULL UNIQUE,
+                  enrollment_id TEXT NOT NULL,
+                  username TEXT NOT NULL,
+                  created_at INTEGER NOT NULL,
+                  expires_at INTEGER NOT NULL,
+                  consumed_at INTEGER,
+                  consumed_by_ip TEXT,
+                  source_ip TEXT
+                );
+                CREATE INDEX IF NOT EXISTS idx_transitions_token
+                  ON transitions(token_hash);
+                CREATE INDEX IF NOT EXISTS idx_transitions_expiry
+                  ON transitions(expires_at);
+
+                -- Long-lived device trust tokens (HttpOnly Secure cookies).
+                CREATE TABLE IF NOT EXISTS device_trust (
+                  trust_id TEXT PRIMARY KEY,
+                  token_hash TEXT NOT NULL UNIQUE,
+                  enrollment_id TEXT,
+                  username TEXT,
+                  created_at INTEGER NOT NULL,
+                  expires_at INTEGER NOT NULL,
+                  last_seen_at INTEGER NOT NULL,
+                  source_ip TEXT,
+                  status TEXT NOT NULL DEFAULT 'ACTIVE',
+                  revoked_at INTEGER
+                );
+                CREATE INDEX IF NOT EXISTS idx_device_trust_token
+                  ON device_trust(token_hash);
+                CREATE INDEX IF NOT EXISTS idx_device_trust_user
+                  ON device_trust(username, status);
                 """
             )
+            # Safe migrations for existing enrollment tables.
+            for column, coltype in [
+                ("installer_downloaded_at", "INTEGER"),
+                ("device_verified_at", "INTEGER"),
+                ("completed_at", "INTEGER"),
+                ("revoked_at", "INTEGER"),
+                ("failure_count", "INTEGER NOT NULL DEFAULT 0"),
+            ]:
+                try:
+                    con.execute(f"ALTER TABLE enrollments ADD COLUMN {column} {coltype}")
+                except sqlite3.OperationalError:
+                    pass
 
     @staticmethod
     def token_hash(token: str) -> str:
@@ -263,11 +316,18 @@ class EnrollmentStore:
         if target == "CA_DOWNLOADED" and row["ca_downloaded_at"] is None:
             assignments.append("ca_downloaded_at=?")
             params.append(now)
-        if target == "TLS_VERIFIED" and row["tls_verified_at"] is None:
+        if target == "INSTALLER_DOWNLOADED" and row["installer_downloaded_at"] is None:
+            assignments.append("installer_downloaded_at=?")
+            params.append(now)
+        if target in ("TLS_VERIFIED", "DEVICE_VERIFIED") and row["tls_verified_at"] is None:
             assignments.append("tls_verified_at=?")
+            params.append(now)
+            assignments.append("device_verified_at=?")
             params.append(now)
         if target == "AUTHENTICATED" and row["authenticated_at"] is None:
             assignments.append("authenticated_at=?")
+            params.append(now)
+            assignments.append("completed_at=?")
             params.append(now)
         params.append(row["enrollment_id"])
         with self.connect() as con:
@@ -277,6 +337,47 @@ class EnrollmentStore:
             )
         self.event(target.lower(), source_ip, row["enrollment_id"], row["username"])
         return self.get(token, source_ip, log_failure=False)
+
+    def advance_by_id(self, enrollment_id: str, target: str, source_ip: str) -> sqlite3.Row | None:
+        """Advance an enrollment by its internal ID (used after transition-token consumption)."""
+        if target not in STATE_ORDER:
+            return None
+        with self.connect() as con:
+            row = con.execute("SELECT * FROM enrollments WHERE enrollment_id=?", (enrollment_id,)).fetchone()
+        if row is None:
+            return None
+        current = row["status"]
+        if current not in STATE_ORDER:
+            return None
+        now = int(time.time())
+        next_status = target if STATE_ORDER[target] > STATE_ORDER[current] else current
+        assignments = ["status=?", "last_seen_at=?"]
+        params: list[object] = [next_status, now]
+        if target == "CA_DOWNLOADED" and row["ca_downloaded_at"] is None:
+            assignments.append("ca_downloaded_at=?")
+            params.append(now)
+        if target == "INSTALLER_DOWNLOADED" and row["installer_downloaded_at"] is None:
+            assignments.append("installer_downloaded_at=?")
+            params.append(now)
+        if target in ("TLS_VERIFIED", "DEVICE_VERIFIED") and row["tls_verified_at"] is None:
+            assignments.append("tls_verified_at=?")
+            params.append(now)
+            assignments.append("device_verified_at=?")
+            params.append(now)
+        if target == "AUTHENTICATED" and row["authenticated_at"] is None:
+            assignments.append("authenticated_at=?")
+            params.append(now)
+            assignments.append("completed_at=?")
+            params.append(now)
+        params.append(enrollment_id)
+        with self.connect() as con:
+            con.execute(
+                f"UPDATE enrollments SET {', '.join(assignments)} WHERE enrollment_id=?",
+                params,
+            )
+            row = con.execute("SELECT * FROM enrollments WHERE enrollment_id=?", (enrollment_id,)).fetchone()
+        self.event(target.lower(), source_ip, enrollment_id, row["username"] if row else None)
+        return row
 
     def summary(self) -> dict[str, object]:
         now = int(time.time())
@@ -297,9 +398,128 @@ class EnrollmentStore:
         by_status = {row["status"]: row["total"] for row in rows}
         by_event = {row["event_type"]: row["total"] for row in recent}
         pending = sum(v for k, v in by_status.items() if k in {"USER_VERIFIED", "CA_DOWNLOADED", "TLS_VERIFIED", "AUTH_REQUIRED"})
-        verified = sum(v for k, v in by_status.items() if k in {"TLS_VERIFIED", "AUTH_REQUIRED", "AUTHENTICATED"})
+        verified = sum(v for k, v in by_status.items() if k in {"TLS_VERIFIED", "DEVICE_VERIFIED", "AUTH_REQUIRED", "AUTHENTICATED"})
         return {"total": sum(by_status.values()), "verified": verified, "pending": pending,
                 "states": by_status, "events_24h": by_event}
+
+    def create_transition_token(self, enrollment_id: str, username: str, source_ip: str,
+                                ttl_seconds: int = 300) -> str:
+        """Create a one-time, short-lived browser handoff token."""
+        token = secrets.token_urlsafe(32)
+        token_hash = self.token_hash(token)
+        transition_id = str(uuid.uuid4())
+        now = int(time.time())
+        with self.connect() as con:
+            con.execute(
+                "INSERT INTO transitions (transition_id, token_hash, enrollment_id, username, "
+                "created_at, expires_at, source_ip) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (transition_id, token_hash, enrollment_id, username, now, now + ttl_seconds, source_ip[:64]),
+            )
+        self.event("transition_token_created", source_ip, enrollment_id, username)
+        return token
+
+    def consume_transition_token(self, token: str, source_ip: str) -> sqlite3.Row | None:
+        """Validate and consume a transition token, returning the enrollment row."""
+        if not isinstance(token, str) or not TRANSITION_TOKEN_RE.fullmatch(token):
+            self.event("transition_token_invalid", source_ip, detail="format")
+            return None
+        now = int(time.time())
+        with self.connect() as con:
+            row = con.execute(
+                "SELECT * FROM transitions WHERE token_hash=?",
+                (self.token_hash(token),),
+            ).fetchone()
+            if row is None:
+                self.event("transition_token_invalid", source_ip, detail="not_found")
+                return None
+            if row["consumed_at"] is not None:
+                self.event("transition_token_invalid", source_ip, row["enrollment_id"], row["username"], "already_consumed")
+                return None
+            if int(row["expires_at"]) < now:
+                self.event("transition_token_invalid", source_ip, row["enrollment_id"], row["username"], "expired")
+                return None
+            con.execute(
+                "UPDATE transitions SET consumed_at=?, consumed_by_ip=? WHERE transition_id=?",
+                (now, source_ip[:64], row["transition_id"]),
+            )
+        self.event("transition_token_consumed", source_ip, row["enrollment_id"], row["username"])
+        return row
+
+    def create_device_trust(self, enrollment_id: str, username: str, source_ip: str,
+                            ttl_days: int = 90) -> str:
+        """Create a long-lived device trust cookie token."""
+        token = secrets.token_urlsafe(32)
+        token_hash = self.token_hash(token)
+        trust_id = str(uuid.uuid4())
+        now = int(time.time())
+        expires = now + ttl_days * 86400
+        with self.connect() as con:
+            con.execute(
+                "INSERT INTO device_trust (trust_id, token_hash, enrollment_id, username, "
+                "created_at, expires_at, last_seen_at, source_ip, status) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE')",
+                (trust_id, token_hash, enrollment_id, username, now, expires, now, source_ip[:64]),
+            )
+        self.event("device_trust_created", source_ip, enrollment_id, username)
+        return token
+
+    def verify_device_trust(self, token: str, source_ip: str = "") -> sqlite3.Row | None:
+        if not isinstance(token, str) or not DEVICE_TRUST_RE.fullmatch(token):
+            return None
+        now = int(time.time())
+        with self.connect() as con:
+            row = con.execute(
+                "SELECT * FROM device_trust WHERE token_hash=? AND status='ACTIVE'",
+                (self.token_hash(token),),
+            ).fetchone()
+            if row is None:
+                return None
+            if int(row["expires_at"]) < now:
+                con.execute(
+                    "UPDATE device_trust SET status='EXPIRED' WHERE trust_id=?",
+                    (row["trust_id"],),
+                )
+                return None
+            con.execute(
+                "UPDATE device_trust SET last_seen_at=? WHERE trust_id=?",
+                (now, row["trust_id"]),
+            )
+        return row
+
+    def list_device_trust(self, limit: int = 1000) -> list[sqlite3.Row]:
+        with self.connect() as con:
+            return con.execute(
+                "SELECT trust_id, username, created_at, expires_at, last_seen_at, "
+                "source_ip, status FROM device_trust ORDER BY last_seen_at DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+
+    def revoke_device_trust(self, trust_id: str) -> bool:
+        with self.connect() as con:
+            cur = con.execute(
+                "UPDATE device_trust SET status='REVOKED', revoked_at=? WHERE trust_id=? AND status='ACTIVE'",
+                (int(time.time()), trust_id),
+            )
+            return cur.rowcount == 1
+
+    def list_enrollments(self, limit: int = 1000) -> list[sqlite3.Row]:
+        with self.connect() as con:
+            return con.execute(
+                "SELECT enrollment_id, username, status, detected_os, detected_browser, "
+                "created_at, expires_at, ca_downloaded_at, tls_verified_at, authenticated_at "
+                "FROM enrollments ORDER BY created_at DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+
+    def revoke_enrollment(self, enrollment_id: str) -> bool:
+        now = int(time.time())
+        with self.connect() as con:
+            cur = con.execute(
+                "UPDATE enrollments SET status='REVOKED', revoked_at=? "
+                "WHERE enrollment_id=? AND status NOT IN ('REVOKED','AUTHENTICATED')",
+                (now, enrollment_id),
+            )
+            return cur.rowcount == 1
 
 
 def public_ca_fingerprint(path: Path) -> tuple[str, str]:
@@ -530,7 +750,7 @@ param([string]$CertificatePath = ".\\cops-root-ca.crt")
 $ErrorActionPreference = "Stop"
 $Expected = "{fingerprint_raw}"
 $EnrollmentToken = "{token}"
-$VerifyUri = "https://{hostname}/security-check/api?token=$EnrollmentToken"
+$VerifyUri = "https://{hostname}/api/enrollment/verify"
 if (-not (Test-Path -LiteralPath $CertificatePath -PathType Leaf)) {{ throw "Certificate file not found." }}
 $FullPath = (Resolve-Path -LiteralPath $CertificatePath).Path
 $Cert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($FullPath)
@@ -547,10 +767,12 @@ if ($Approval -cne "INSTALL") {{ Write-Host "Cancelled. Nothing was installed.";
 Import-Certificate -FilePath $FullPath -CertStoreLocation Cert:\\LocalMachine\\Root | Out-Null
 Write-Host "COPS Root CA installed. Verifying the enrollment over trusted HTTPS..."
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-$Result = Invoke-RestMethod -Method Get -Uri $VerifyUri
+$Result = Invoke-RestMethod -Method Post -Uri $VerifyUri -Body @{{ "enrollment_token" = $EnrollmentToken }} -ContentType "application/x-www-form-urlencoded"
 if (-not $Result.verified) {{ throw "Secure enrollment verification did not complete." }}
+$CompleteUrl = $Result.complete_url
 Write-Host "Device enrollment verified. COPS authentication is now available over HTTPS."
-Write-Host "Close and restart all browser windows. Then open: https://{hostname}/?enrollment=$EnrollmentToken"
+Write-Host "Opening COPS..."
+Start-Process $CompleteUrl
 '''
 
 
@@ -561,7 +783,7 @@ set -eu
 cert="${{1:-./cops-root-ca.crt}}"
 expected="{fingerprint_raw}"
 enrollment_token="{token}"
-verify_url="https://{hostname}/security-check/api?token=$enrollment_token"
+verify_url="https://{hostname}/api/enrollment/verify"
 [ -f "$cert" ] || {{ echo "Certificate file not found." >&2; exit 1; }}
 actual=$(openssl x509 -in "$cert" -noout -fingerprint -sha256 | sed 's/^.*=//;s/://g' | tr '[:lower:]' '[:upper:]')
 [ "$actual" = "$expected" ] || {{ echo "SHA-256 fingerprint mismatch. Nothing was installed." >&2; exit 1; }}
@@ -585,9 +807,20 @@ case "$(uname -s)" in
   *) echo "Unsupported operating system." >&2; exit 1 ;;
 esac
 echo "COPS Root CA installed. Verifying the enrollment over trusted HTTPS..."
-curl --fail --silent --show-error "$verify_url" >/dev/null
+verify_response=$(curl --fail --silent --show-error -X POST -d "enrollment_token=$enrollment_token" "$verify_url")
+complete_url=$(printf '%s' "$verify_response" | python3 -c "import sys,json; print(json.load(sys.stdin)['complete_url'])" 2>/dev/null || \
+  printf '%s' "$verify_response" | sed -n 's/.*"complete_url":"\\([^"]*\\)".*/\\1/p')
+if [ -z "$complete_url" ]; then
+  echo "Secure enrollment verification did not complete." >&2
+  exit 1
+fi
 echo "Device enrollment verified. COPS authentication is now available over HTTPS."
-printf 'Close and restart all browser windows. Then open: https://{hostname}/?enrollment=%s\\n' "$enrollment_token"
+echo "Close and restart all browser windows. Then open:"
+echo "$complete_url"
+case "$(uname -s)" in
+  Darwin) open "$complete_url" ;;
+  Linux)  xdg-open "$complete_url" 2>/dev/null || true ;;
+esac
 echo "Firefox may require a separate import under Certificates > Authorities."
 '''
 
@@ -700,6 +933,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if token:
             store.advance(token, "CA_DOWNLOADED", safe_source_ip(request))
 
+    def track_installer_download(token: str, request: Request) -> None:
+        if token:
+            store.advance(token, "INSTALLER_DOWNLOADED", safe_source_ip(request))
+
     @app.get("/ca/cops-root-ca.crt")
     async def download_ca(request: Request, token: str = ""):
         if not settings.ca_certificate.is_file():
@@ -718,7 +955,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         row = store.get(token, safe_source_ip(request))
         if row is None:
             return invalid_enrollment_page(settings)
-        track_ca_download(token, request)
+        track_installer_download(token, request)
         raw, _ = public_ca_fingerprint(settings.ca_certificate)
         response = PlainTextResponse(powershell_helper(raw, token, settings.hostname), media_type="text/plain; charset=utf-8")
         response.headers["Content-Disposition"] = 'attachment; filename="Install-COPS-CA.ps1"'
@@ -731,7 +968,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         row = store.get(token, safe_source_ip(request))
         if row is None:
             return invalid_enrollment_page(settings)
-        track_ca_download(token, request)
+        track_installer_download(token, request)
         raw, _ = public_ca_fingerprint(settings.ca_certificate)
         response = PlainTextResponse(shell_helper(raw, token, settings.hostname), media_type="text/plain; charset=utf-8")
         response.headers["Content-Disposition"] = 'attachment; filename="install-cops-ca.sh"'
@@ -741,45 +978,112 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         source_ip = safe_source_ip(request)
         if not store.rate_allowed("security_check_ip", source_ip, 12, 300):
             store.event("tls_verification_failed", source_ip, detail="rate_limited")
-            return None, page(settings, "Verification unavailable", "<section class=\"card\"><h1>Too many verification attempts</h1><p>Wait a few minutes and try again.</p></section>", 429)
+            return None, None, page(settings, "Verification unavailable", "<section class=\"card\"><h1>Too many verification attempts</h1><p>Wait a few minutes and try again.</p></section>", 429)
         if not trusted_https_proxy(request, settings):
             store.event("tls_verification_failed", source_ip, detail="untrusted_proxy_context")
-            return None, page(settings, "HTTPS required", """
+            return None, None, page(settings, "HTTPS required", """
 <section class="card"><h1>Secure connection required</h1><p>This verification endpoint is available only through the trusted HTTPS proxy.</p></section>""", 403)
         row = store.get(token, source_ip)
         if row is None:
-            return None, invalid_enrollment_page(settings)
+            return None, None, invalid_enrollment_page(settings)
+        # The enrollment token may only be used for the initial HTTPS proof.
+        # Once it has reached TLS/DEVICE_VERIFIED it is consumed and a
+        # one-time transition token is issued; the installer cannot reuse it.
+        if row["status"] not in ("USER_VERIFIED", "CA_DOWNLOADED", "INSTALLER_DOWNLOADED", "CA_INSTALLED"):
+            store.event("tls_verification_failed", source_ip, row["enrollment_id"], row["username"], "already_verified_or_invalid_state")
+            return None, None, page(settings, "Enrollment already verified", """
+<section class="card"><h1>Enrollment already verified</h1>
+<p>This enrollment token has already been used. If you did not complete the browser handoff, start a new secure-access setup.</p>
+<a class="button secondary" href="/setup">Start again</a></section>""", 403)
         if not store.rate_allowed("security_check_token", row["enrollment_id"], 8, 300):
             store.event("tls_verification_failed", source_ip, row["enrollment_id"], row["username"], "rate_limited")
-            return None, page(settings, "Verification unavailable", "<section class=\"card\"><h1>Too many verification attempts</h1></section>", 429)
+            return None, None, page(settings, "Verification unavailable", "<section class=\"card\"><h1>Too many verification attempts</h1></section>", 429)
         row = store.advance(token, "TLS_VERIFIED", source_ip)
         if row is None:
-            return None, invalid_enrollment_page(settings)
-        return row, None
+            return None, None, invalid_enrollment_page(settings)
+        # Create a one-time transition token for browser handoff.
+        transition = store.create_transition_token(row["enrollment_id"], row["username"], source_ip)
+        return row, transition, None
+
+    @app.post("/api/enrollment/verify")
+    async def api_enrollment_verify(request: Request, enrollment_token: str = ""):
+        # Body may be form or JSON.  FastAPI query default supports form when declared.
+        # We also read the body manually to support JSON.
+        body = b""
+        try:
+            body = await request.body()
+        except Exception:
+            pass
+        fields = parse_qs(body.decode("utf-8", "replace"), keep_blank_values=True)
+        token = fields.get("enrollment_token", [""])[0]
+        if not token:
+            try:
+                data = json.loads(body.decode("utf-8", "replace"))
+                token = str(data.get("enrollment_token", ""))
+            except (ValueError, TypeError):
+                pass
+        row, transition, error = await validate_secure_enrollment_request(request, token)
+        if error is not None:
+            return JSONResponse({"verified": False, "error": "secure verification failed"},
+                                status_code=error.status_code)
+        encoded = quote(transition, safe="")
+        complete_url = f"https://{settings.hostname}/enrollment/complete?t={encoded}"
+        return JSONResponse({"verified": True,
+                             "complete_url": complete_url,
+                             "transition_token": transition,
+                             "transition_expires": int(time.time()) + 300})
 
     @app.get("/security-check/api")
     async def security_check_api(request: Request, token: str = ""):
-        row, error = await validate_secure_enrollment_request(request, token)
+        row, transition, error = await validate_secure_enrollment_request(request, token)
         if error is not None:
             # Installers receive no account detail on failure.
             return JSONResponse({"verified": False, "error": "secure verification failed"},
                                 status_code=error.status_code)
-        encoded = quote(token, safe="")
+        encoded = quote(transition, safe="")
+        complete_url = f"https://{settings.hostname}/enrollment/complete?t={encoded}"
         return JSONResponse({"verified": True,
-                             "login_url": f"https://{settings.hostname}/?enrollment={encoded}"})
+                             "complete_url": complete_url,
+                             "transition_token": transition,
+                             "transition_expires": int(time.time()) + 300})
 
     @app.get("/security-check")
     async def security_check(request: Request, token: str = ""):
-        row, error = await validate_secure_enrollment_request(request, token)
+        row, transition, error = await validate_secure_enrollment_request(request, token)
         if error is not None:
             return error
-        encoded = quote(token, safe="")
+        encoded = quote(transition, safe="")
         return page(settings, "Secure connection established", f"""
 <section class="card success-card"><span class="eyebrow">Verification complete</span><h1>Secure Connection Established</h1>
 <dl><div><dt>Certificate</dt><dd>Accepted by this browser connection</dd></div><div><dt>Host</dt><dd>{html.escape(settings.hostname)}</dd></div>
 <div><dt>Connection</dt><dd>HTTPS</dd></div><div><dt>Username</dt><dd>{html.escape(row['username'])}</dd></div></dl>
 <p>Certificate setup is not authentication. Your normal Linux username, TOTP, access policy, and authorization checks remain required.</p>
-<a class="button success" href="https://{html.escape(settings.hostname)}/?enrollment={encoded}">Continue to COPS Login</a></section>""")
+<a class="button success" href="https://{html.escape(settings.hostname)}/enrollment/complete?t={html.escape(encoded)}">Continue to COPS Login</a></section>""")
+
+    @app.get("/enrollment/complete")
+    async def enrollment_complete(request: Request, t: str = ""):
+        source_ip = safe_source_ip(request)
+        if not trusted_https_proxy(request, settings):
+            return page(settings, "HTTPS required", """
+<section class="card"><h1>Secure connection required</h1><p>This handoff is only available through the trusted HTTPS proxy.</p></section>""", 403)
+        row = store.consume_transition_token(t, source_ip)
+        if row is None:
+            return invalid_enrollment_page(settings)
+        device_token = store.create_device_trust(row["enrollment_id"], row["username"], source_ip)
+        store.advance_by_id(row["enrollment_id"], "AUTH_REQUIRED", source_ip)
+        response = RedirectResponse(f"https://{settings.hostname}/", status_code=303)
+        max_age = 90 * 86400
+        response.set_cookie(
+            "cops_device_trust",
+            device_token,
+            max_age=max_age,
+            path="/",
+            domain=settings.hostname,
+            secure=True,
+            httponly=True,
+            samesite="lax",
+        )
+        return response
 
     def internal_authorized(request: Request) -> bool:
         peer = request.client.host if request.client else ""

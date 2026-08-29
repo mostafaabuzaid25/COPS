@@ -177,23 +177,80 @@ class BootstrapTests(unittest.TestCase):
             self.assertEqual(response.status_code, 200)
             self.assertIn("fingerprint mismatch", response.text.lower())
             self.assertIn("INSTALL", response.text)
-            self.assertIn("/security-check/api?token=", response.text)
+            self.assertIn("/api/enrollment/verify", response.text)
+            self.assertIn("enrollment_token", response.text)
+            self.assertIn("complete_url", response.text.lower())
             self.assertNotIn("--insecure", response.text)
-            self.assertNotIn("-k ", response.text)
+            self.assertNotIn("curl -k ", response.text)
+            self.assertNotIn("wget --no-check-certificate", response.text)
+            self.assertNotIn("SkipCertificateCheck", response.text)
+            self.assertNotIn(" -SkipCertificateCheck", response.text)
 
     def test_installer_api_requires_https_and_marks_only_tls_verified(self):
         token = self.create_enrollment()
-        denied = self.client.get(f"/security-check/api?token={token}")
+        denied = self.client.post(f"/api/enrollment/verify", data={"enrollment_token": token})
         self.assertEqual(denied.status_code, 403)
-        allowed = self.client.get(
-            f"/security-check/api?token={token}",
+        allowed = self.client.post(
+            f"/api/enrollment/verify",
+            data={"enrollment_token": token},
             headers={"x-cops-proxy-secret": "a" * 64,
                      "x-forwarded-proto": "https", "x-forwarded-host": "cops.case.edu"},
         )
         self.assertEqual(allowed.status_code, 200)
-        self.assertTrue(allowed.json()["verified"])
+        body = allowed.json()
+        self.assertTrue(body["verified"])
+        self.assertIn("complete_url", body)
+        self.assertIn("transition_token", body)
+        self.assertIn("/enrollment/complete?t=", body["complete_url"])
         self.assertEqual(self.row()["status"], "TLS_VERIFIED")
         self.assertIsNone(self.row()["authenticated_at"])
+
+    def test_post_enrollment_verify_only_creates_one_time_transition_token(self):
+        token = self.create_enrollment()
+        response = self.client.post(
+            "/api/enrollment/verify",
+            data={"enrollment_token": token},
+            headers={"x-cops-proxy-secret": "a" * 64,
+                     "x-forwarded-proto": "https", "x-forwarded-host": "cops.case.edu"},
+        )
+        self.assertEqual(response.status_code, 200)
+        transition = response.json()["transition_token"]
+        # Reusing the same transition token must fail (one-time).
+        complete = self.client.get(
+            f"/enrollment/complete?t={transition}",
+            headers={"x-cops-proxy-secret": "a" * 64,
+                     "x-forwarded-proto": "https", "x-forwarded-host": "cops.case.edu"},
+            follow_redirects=False,
+        )
+        self.assertEqual(complete.status_code, 303)
+        self.assertEqual(complete.headers["location"], "https://cops.case.edu/")
+        self.assertIn("cops_device_trust", complete.headers.get("set-cookie", ""))
+        # Reuse of the transition token is rejected.
+        replay = self.client.get(
+            f"/enrollment/complete?t={transition}",
+            headers={"x-cops-proxy-secret": "a" * 64,
+                     "x-forwarded-proto": "https", "x-forwarded-host": "cops.case.edu"},
+        )
+        self.assertEqual(replay.status_code, 404)
+        # The original enrollment token cannot be used again for verification.
+        replay_verify = self.client.post(
+            "/api/enrollment/verify",
+            data={"enrollment_token": token},
+            headers={"x-cops-proxy-secret": "a" * 64,
+                     "x-forwarded-proto": "https", "x-forwarded-host": "cops.case.edu"},
+        )
+        self.assertEqual(replay_verify.status_code, 403)
+
+    def test_complete_endpoint_requires_https_and_valid_transition_token(self):
+        self.create_enrollment()
+        no_proxy = self.client.get("/enrollment/complete?t=notavalidtoken")
+        self.assertEqual(no_proxy.status_code, 403)
+        bad = self.client.get(
+            "/enrollment/complete?t=notavalidtoken",
+            headers={"x-cops-proxy-secret": "a" * 64,
+                     "x-forwarded-proto": "https", "x-forwarded-host": "cops.case.edu"},
+        )
+        self.assertEqual(bad.status_code, 404)
 
 
 if __name__ == "__main__":

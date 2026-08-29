@@ -101,7 +101,7 @@ check_repository <- function() {
   cat("\n--- Repository integrity ---\n")
 
   # No conflict markers
-  rc <- run_status("grep", c("-RIn", "--exclude-dir=.git", "--exclude=*.png", "--exclude=*.jpg", "--exclude=*.jpeg", "--exclude=*.zip", "-E", "^(<<<<<<<|=======|>>>>>>>)", "."))
+  rc <- run_status("grep", c("-RIn", "--exclude-dir=.git", "--exclude-dir=.venv-bootstrap", "--exclude=*.png", "--exclude=*.jpg", "--exclude=*.jpeg", "--exclude=*.zip", "-E", "^(<<<<<<<|=======|>>>>>>>)", "."))
   if (rc == 0L) fail("unresolved merge conflict markers found") else pass("no unresolved merge conflict markers")
 
   # Tracked but ignored files
