@@ -100,6 +100,28 @@ COPS_NOTIFICATION_TEMPLATES <- list(
       sep = "\n"
     )
   ),
+  cert_access = list(
+    subject = "COPS HTTPS certificate",
+    text = paste(
+      "Hello {{username}},",
+      "",
+      "COPS requires an HTTPS connection. The attached {{crt_name}} is your personal trust certificate. Installing it tells your browser to trust the COPS HTTPS site and encrypts your session. It also contains your unique 8-character access code so COPS can confirm you received this certificate.",
+      "",
+      "To sign in:",
+      "1. Save the attached {{crt_name}} file and install it.",
+      "2. Read the 'Issued to' (Common Name) value. The 8-character value is your one-time verify code.",
+      "3. Enter that code on the COPS sign-in page and click Open COPS.",
+      "",
+      "Windows: double-click the .crt, click Install Certificate..., choose Current User, place it in Personal, finish, then read the Issued to value in certmgr.msc.",
+      "macOS: double-click the .crt, open Keychain Access, find the COPS certificate, and read the Common Name in the Subject.",
+      "Linux: run: openssl x509 -in {{crt_name}} -noout -subject -nameopt RFC2253",
+      "",
+      "This certificate is single-use. If you did not request this, ignore the attachment and contact a COPS administrator.",
+      "",
+      "COPS Cluster Operations",
+      sep = "\n"
+    )
+  ),
   critical_alert = list(
     subject = "[COPS][{{severity}}] {{hostname}} — {{summary}}",
     text = paste(

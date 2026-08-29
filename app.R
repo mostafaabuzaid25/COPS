@@ -575,17 +575,20 @@ server <- function(input, output, session) {
     cert_issued_rv(res)
     if (!is.null(res$error)) {
       if (isTRUE(res$email_failed)) {
+        download_url <- cops_or_dash(res$download_url, paste0("https://", cops_tls_expected_host(), "/cert-tokens/", basename(res$crt_path)))
         output$cops_cert_download_code <- renderUI(tagList(
           div(class = "cops-login-error", res$error),
-          p(class = "cops-muted", "Your download code is: ", strong(res$download_code))))
+          p(class = "cops-muted", "Download your .crt: ", a(href = download_url, "here", target = "_blank")),
+          p(class = "cops-muted", "Install it, read the 'Issued to' CN, and enter the 8-character code below.")))
       } else {
         output$cops_cert_status <- renderUI(div(class = "cops-login-error", res$error))
       }
       return()
     }
-    output$cops_cert_download_code <- renderUI(div(class = "cops-login-success",
-      "The certificate bundle and install script have been sent to your institutional email. ",
-      "Run the attached cops-cert-install script on the attached .cert bundle, then enter the verify code below."))
+    output$cops_cert_download_code <- renderUI(div(
+      class = "cops-login-success",
+      p("Your self-signed certificate has been emailed. Install the .crt, read the 'Issued to' CN, and enter it below.")
+    ))
     output$cops_cert_status <- renderUI(NULL)
   }, ignoreInit = TRUE)
 

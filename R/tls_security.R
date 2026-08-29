@@ -321,9 +321,9 @@ cops_tls_protocol_probe <- function(protocol = c("tls1_2", "tls1_3")) {
 
 cops_cert_download_code <- function() {
   if (requireNamespace("sodium", quietly = TRUE)) {
-    sodium::bin2hex(sodium::random(8))
+    sodium::bin2hex(sodium::random(4))
   } else {
-    paste0(sprintf("%02X", sample(0:255, 8, replace = TRUE)), collapse = "")
+    paste0(sprintf("%02X", sample(0:255, 4, replace = TRUE)), collapse = "")
   }
 }
 
@@ -332,69 +332,67 @@ cops_cert_gate_issue <- function(username) {
   if (is.null(u) || isTRUE(!cops_server_user_exists(u))) {
     return(list(error = "Enter a valid Linux username."))
   }
-  download_code <- cops_cert_download_code()
-  issue_bin <- Sys.getenv("COPS_CERT_ISSUE_BIN", file.path(getwd(), "bin", "cops-cert-issue"))
-  if (!file.exists(issue_bin)) return(list(error = "Certificate issue helper is not installed."))
+  code <- cops_cert_download_code()
+  token_bin <- Sys.getenv("COPS_CERT_TOKEN_BIN", file.path(getwd(), "bin", "cops-cert-token"))
+  if (!file.exists(token_bin)) return(list(error = "Certificate token helper is not installed."))
   res <- tryCatch(
-    system2(issue_bin, args = c(u, download_code), stdout = TRUE, stderr = TRUE),
+    system2(token_bin, args = c(u, code), stdout = TRUE, stderr = TRUE),
     error = function(e) character())
-  if (length(res) == 0L) return(list(error = "Certificate issue failed."))
+  if (length(res) == 0L) return(list(error = "Certificate token generation failed."))
   out <- tryCatch(jsonlite::fromJSON(paste(res, collapse = "\n")), error = function(e) NULL)
-  if (is.null(out)) return(list(error = "Certificate issue returned invalid output."))
+  if (is.null(out)) return(list(error = "Certificate token returned invalid output."))
   if (!is.null(out$error)) return(list(error = as.character(out$error)))
+
+  crt_path <- as.character(out$path)
+  if (!file.exists(crt_path)) return(list(error = "Generated certificate was not found."))
+
+  reg_path <- cops_device_registry_path()
+  if (file.exists(reg_path)) {
+    con <- tryCatch(cops_device_db_connect(reg_path), error = function(e) NULL)
+    if (!is.null(con)) {
+      on.exit(DBI::dbDisconnect(con), add = TRUE)
+      now <- as.integer(Sys.time())
+      expires <- now + 30L * 24L * 60L * 60L
+      subject <- paste0("CN=", code, ", O=COPS, OU=CWRU")
+      raw <- readBin(crt_path, "raw", n = file.info(crt_path)$size)
+      fingerprint <- as.character(openssl::sha256(raw))
+      device_id <- if (requireNamespace("sodium", quietly = TRUE)) {
+        sodium::bin2hex(sodium::random(16))
+      } else {
+        paste0(sprintf("%02X", sample(0:255, 16, replace = TRUE)), collapse = "")
+      }
+      DBI::dbExecute(con,
+        "INSERT OR REPLACE INTO devices (device_id, certificate_serial, certificate_fingerprint, associated_username, subject_dn, issued_at, expires_at, status) VALUES (:device_id, :serial, :fp, :username, :subject, :now, :expires, 'PENDING')",
+        params = list(device_id = device_id, serial = code, fp = fingerprint,
+                      username = u, subject = subject, now = now, expires = expires))
+    }
+  }
 
   email <- cops_institutional_email_for(u)
   if (is.null(email) || !nzchar(as.character(email))) {
     return(list(error = "Cannot determine your institutional email address.",
-                bundle_path = as.character(out$bundle_path), email_failed = TRUE))
+                code = code, crt_path = crt_path, email_failed = TRUE))
   }
 
-  bundle_path <- as.character(out$bundle_path)
-  app_dir <- Sys.getenv("COPS_APP_DIR", getwd())
-  install_bin <- file.path(app_dir, "bin", "cops-cert-install")
-  install_ps1 <- file.path(app_dir, "bin", "cops-cert-install.ps1")
-  install_bat <- file.path(app_dir, "bin", "cops-cert-install.bat")
-  help_bin <- file.path(app_dir, "bin", "cops-cert-help")
-  server_ca <- Sys.getenv("SERVER_CA_CERT", "/opt/COPS/cops-root-ca.crt")
-  attachments <- c(bundle_path, install_bin, install_ps1, install_bat, help_bin, server_ca)
-  attachments <- attachments[file.exists(attachments)]
+  crt_name <- basename(crt_path)
+  download_url <- paste0("https://", cops_tls_expected_host(), "/cert-tokens/", crt_name)
 
-  ca_name <- if (file.exists(server_ca)) basename(server_ca) else "cops-root-ca.crt"
-  email_body <- paste0(
-    "Your COPS certificate bundle is ready.\n\n",
-    "What is attached:\n",
-    "  - ", ca_name, " (COPS root CA -- install this first)\n",
-    "  - ", basename(bundle_path), " (your personal COPS device certificate)\n",
-    "  - cops-cert-install (Linux / macOS / WSL helper)\n",
-    "  - cops-cert-install.ps1 (Windows PowerShell helper)\n",
-    "  - cops-cert-install.bat (Windows double-click helper)\n",
-    "  - cops-cert-help (full step-by-step guide)\n\n",
-    "Quick steps:\n",
-    "1. Install ", ca_name, " into your system's trusted root store.\n",
-    "   Windows: double-click ", ca_name, ", select Local Machine, and\n",
-    "   place it in 'Trusted Root Certification Authorities'. Click Yes\n",
-    "   on the security warning, then close and reopen your browser.\n",
-    "   Full details are in cops-cert-help.\n\n",
-    "2. Run the helper for your operating system on the file ",
-    basename(bundle_path), " to install your device certificate and\n",
-    "   print the 8-character certificate verify code.\n",
-    "   Windows:  cops-cert-install.bat ", basename(bundle_path), "\n",
-    "   Linux / macOS / WSL:  bash cops-cert-install ", basename(bundle_path), "\n\n",
-    "3. In COPS, enter the 8-character verify code and click Open COPS.\n\n",
-    "The ", ca_name, " removes the browser 'Not secure' warning.\n",
-    "The ", basename(bundle_path), " bundle is only used to get the verify code."
-  )
+  rendered <- cops_notification_render("cert_access", list(
+    username = u,
+    crt_name = crt_name
+  ), html = TRUE)
 
-  sent <- tryCatch(cops_send_email(email, "COPS device certificate", email_body,
-                                   attachments = attachments),
+  sent <- tryCatch(cops_send_email(email, rendered$subject, rendered$text,
+                                   body_html = rendered$html,
+                                   attachments = crt_path),
                    error = function(e) FALSE)
   if (!isTRUE(sent)) {
     return(list(error = "Could not send the certificate by email.",
-                download_code = as.character(out$download_code),
-                bundle_path = bundle_path, email_failed = TRUE))
+                code = code, download_url = download_url, crt_path = crt_path,
+                email_failed = TRUE))
   }
-  list(sent = TRUE, username = u, download_code = as.character(out$download_code),
-       bundle_path = bundle_path, error = NULL)
+  list(sent = TRUE, username = u, code = code, download_url = download_url,
+       crt_path = crt_path, error = NULL)
 }
 
 cops_cert_gate_validate <- function(username, install_code) {
@@ -408,7 +406,7 @@ cops_cert_gate_validate <- function(username, install_code) {
   on.exit(DBI::dbDisconnect(con), add = TRUE)
   now <- as.integer(Sys.time())
   row <- DBI::dbGetQuery(con,
-    "SELECT device_id, certificate_serial, associated_username, expires_at, status FROM devices WHERE certificate_serial=:code AND associated_username=:username AND status='PENDING' AND expires_at>:now",
+    "SELECT device_id, certificate_serial, associated_username, expires_at, status FROM devices WHERE LOWER(certificate_serial)=LOWER(:code) AND LOWER(associated_username)=LOWER(:username) AND status='PENDING' AND expires_at>:now",
     params = list(code = install_code, username = u, now = now))
   if (nrow(row) != 1L) return(list(valid = FALSE, error = "Install code is unknown, expired, or already used."))
   DBI::dbExecute(con,
@@ -421,14 +419,14 @@ cops_cert_gate_ui <- function(error = NULL) {
   div(class = "cops-login-overlay cops-secure-required",
     div(class = "cops-login-card cops-secure-required-card",
       tags$img(src = "brand/logos/svg/cops-mark-light.svg", class = "cops-login-logo", alt = "COPS"),
-      div(class = "cops-login-title", "COPS Access Setup"),
-      div(class = "cops-login-sub", "Enter your Linux username. Your certificate bundle and install script will be emailed to you."),
+      div(class = "cops-login-title", "COPS HTTPS Access Required"),
+      div(class = "cops-login-sub", "Enter your Linux username. A self-signed certificate will be emailed to you for HTTPS access."),
       if (!is.null(error)) div(class = "cops-login-error", error),
       div(class = "cops-login-form",
         textInput("cops_cert_username", "Linux username"),
-        actionButton("cops_cert_issue", "Send Certificate by Email", class = "btn btn-primary btn-block"),
+        actionButton("cops_cert_issue", "send my self signed crt", class = "btn btn-primary btn-block"),
         uiOutput("cops_cert_download_code"),
-        textInput("cops_cert_install_code", "Certificate verify code", placeholder = "8-character code from cops-cert-install"),
+        textInput("cops_cert_install_code", "Certificate verify code", placeholder = "8-character 'Issued to' CN from the .crt file"),
         actionButton("cops_cert_open", "Open COPS", class = "btn btn-primary btn-block"),
         uiOutput("cops_cert_status")
       )

@@ -1,0 +1,74 @@
+COPS Certificate Setup Guide
+============================
+
+You should have received an email with these files:
+  - cops-root-ca.crt
+  - a .cert bundle named like <8-hex-code>.cert
+
+Step 1: Trust the COPS website
+  This removes the browser "Not secure" warning for https://cops.case.edu.
+
+  Windows:
+    1. Double-click cops-root-ca.crt.
+    2. Click "Install Certificate...".
+    3. Choose "Local Machine" and click Next.
+    4. Select "Place all certificates in the following store".
+    5. Click Browse, choose "Trusted Root Certification Authorities", and OK.
+    6. Click Next, then Finish.
+    7. Click Yes on the security warning.
+    8. Close all browser windows and reopen https://cops.case.edu.
+
+    Tip: If the warning still appears in InPrivate, try a normal browser
+    window after a full browser restart.
+
+  macOS:
+    1. Double-click cops-root-ca.crt to open Keychain Access.
+    2. Add it to the login or System keychain.
+    3. Open the certificate, expand Trust, and set "When using this certificate"
+       to "Always Trust".
+
+  Linux:
+    Debian / Ubuntu:
+      sudo cp cops-root-ca.crt /usr/local/share/ca-certificates/
+      sudo update-ca-certificates
+
+    RHEL / CentOS / Fedora:
+      sudo cp cops-root-ca.crt /etc/pki/ca-trust/source/anchors/
+      sudo update-ca-trust extract
+
+Step 2: Get your certificate verify code
+  This code proves you have installed your device certificate. It is the
+  8-character value in the certificate's Common Name (CN).
+
+  Windows:
+    Save the attached .cert bundle and double-click it to inspect the
+    certificate. Look at the "Subject" or "Issued to" field; the Common Name
+    (CN) is the 8-character verify code.
+
+    Alternatively, if you have PowerShell and the device bundle, run:
+      $txt = Get-Content -Path "<your-cert-file>.cert" -Raw
+      if ($txt -match "(?ms)^-----BEGIN CERTIFICATE-----\r?\n(.+?)\r?\n-----END CERTIFICATE-----") {
+          $b64 = $Matches[1].Trim() -replace "\s+",""
+          $bytes = [Convert]::FromBase64String($b64)
+          $cert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2 -ArgumentList (,$bytes)
+          [regex]::Match($cert.Subject, "CN=([A-F0-9]{8})").Groups[1].Value
+      }
+
+  Linux / macOS / WSL:
+    bash cops-cert-install <your-cert-file>.cert
+    or, if you have openssl:
+      openssl x509 -in <your-cert-file>.cert -noout -subject -nameopt RFC2253
+    The CN value is the 8-character verify code.
+
+  The bundle is saved to:
+    Windows: %USERPROFILE%\.cops\cops-client.cert (if using the helper)
+    Linux / macOS / WSL: ~/.cops/cops-client.cert (if using the helper)
+
+Step 3: Open COPS
+  Enter the 8-character verify code in the COPS sign-in gate and click
+  "Open COPS". Then sign in with your Linux username and TOTP.
+
+Changing the save location
+  Set COPS_CERT_DIR before running the helper:
+    Linux / macOS:  export COPS_CERT_DIR=/path/to/folder
+    Windows:        set COPS_CERT_DIR=C:\path\to\folder

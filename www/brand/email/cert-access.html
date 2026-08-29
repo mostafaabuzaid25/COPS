@@ -1,0 +1,40 @@
+<h1 class="email-title">COPS HTTPS certificate</h1>
+
+<p class="email-p">Hello <strong>{{username}}</strong>, COPS requires an HTTPS connection. The attached <span class="email-metric">{{crt_name}}</span> is your personal trust certificate. Installing it tells your browser to trust the COPS HTTPS site and encrypts your session. It also contains your unique 8-character access code so COPS can confirm you received this certificate.</p>
+
+<div class="email-section">
+  <h2>What to do</h2>
+  <ol class="email-list">
+    <li>Save the attached <span class="email-metric">{{crt_name}}</span> file.</li>
+    <li>Install it in your certificate store (Windows/macOS) or run the command below (Linux).</li>
+    <li>Read the <strong>Issued to</strong> or <strong>Common Name (CN)</strong> value. The 8-character value is your one-time COPS verify code.</li>
+    <li>Enter that code on the COPS sign-in page and click <strong>Open COPS</strong>.</li>
+  </ol>
+</div>
+
+<div class="email-section">
+  <h2>Install help</h2>
+
+  <h3>Windows</h3>
+  <ol class="email-list">
+    <li>Double-click <span class="email-metric">{{crt_name}}</span> and click <strong>Install Certificate...</strong></li>
+    <li>Choose <strong>Current User</strong> and click <strong>Next</strong>.</li>
+    <li>Select <strong>Place all certificates in the following store</strong>, click <strong>Browse</strong>, then choose <strong>Personal</strong> and click <strong>OK</strong>.</li>
+    <li>Click <strong>Next</strong>, then <strong>Finish</strong>. Confirm the security warning if asked.</li>
+    <li>Open <span class="email-metric">certmgr.msc</span>, find the COPS certificate, and read the <strong>Issued to</strong> value.</li>
+  </ol>
+
+  <h3>macOS</h3>
+  <ol class="email-list">
+    <li>Double-click <span class="email-metric">{{crt_name}}</span> to add it to your login keychain.</li>
+    <li>Open <strong>Keychain Access</strong>, find the COPS certificate, and double-click it.</li>
+    <li>Read the <strong>Common Name</strong> in the Subject section.</li>
+  </ol>
+
+  <h3>Linux</h3>
+  <p class="email-p">Open a terminal and run:</p>
+  <div class="email-code">openssl x509 -in {{crt_name}} -noout -subject -nameopt RFC2253</div>
+  <p class="email-p">The <strong>CN=</strong> value is your 8-character verify code.</p>
+</div>
+
+<p class="email-p">This certificate is single-use. Once you enter the verify code, it is marked as used and cannot be reused. If you did not request this, ignore the attachment and contact a COPS administrator.</p>
