@@ -68,7 +68,7 @@ flowchart LR
 | `R/network.R` | Network model, CIDR math and memoized cache, interface classification, health findings, report, and `visNetwork` helpers. |
 | `R/network_tree.R` | Stable tree IDs, `tree_index`, lazy child lookup, search, and detail helpers for the Network Topology tab. |
 | `R/network_ui.R` | Network Topology tab UI: overview, toolbar, tree, tables, downloads. |
-| `R/node_ui.R` | Node drawer tabs: Overview, CPU, Memory, GPU, Network, Sensors, SEL, BIOS/Hardware, Maintenance, Console. |
+| `R/node_ui.R` | Node drawer tabs: Overview, Topology, Cluster/Groups (Slurm), Jobs, SEL, BIOS/Hardware, Maintenance. |
 | `R/rack_config.R` | CSV loading, rack layout validation, overlap detection, add/edit/remove rack helpers. |
 | `R/rack_pdf.R` | PDF rack export (color and B/W). |
 | `R/rack_ui.R` | Rack rendering, slot appearance, color/state mapping, tooltips, legend. |
@@ -80,7 +80,7 @@ flowchart LR
 || `R/zzz_brand_email.R` | Branded HTML email template loading and fallback. |
 || `R/fetch_progress_ui.R` | Collection progress panel with live log/stream. |
 || `R/ssh.R` | `ssh` package remote sessions, local/pdsh command execution, banner stripping. |
-| `R/topology.R` | SVG helpers, sensor dashboard (`cops_tab_sensors`), legacy topology layout (now mostly dead). |
+| `R/topology.R` | Node topology tab: `cops_build_layout()`, `cops_server_svg()`, `cops_tab_topology()`, and component detail renderers (`R/topology_detail.R`). |
 | `R/zz_console.R` | Console token manager, Xvfb/x11vnc/xterm launcher for VNC/iDRAC/SSH/SOL. |
 | `bin/cops-collect` | CLI dispatcher for `cops_collect_all()`. |
 | `bin/cops-collect-one-node` | Python GNU-Parallel worker that does one node's IPMI+SSH. |
@@ -226,8 +226,8 @@ Stale handling: `cops_record_state()` compares `collected_at` to `max_age` (defa
 | Tab | Function | Main data |
 |-----|----------|-----------|
 | Overview | `cops_tab_overview()` | Power, SSH, Slurm pills, CPU/memory summary, GPU mini-bars. |
-| Sensors | `cops_tab_sensors()` (R/node_ui.R ~867 and R/topology.R ~1044) | Fan RPM gauges, temperature bars, hardware summary graph. |
-| Slurm | `cops_tab_slurm()` | State, partition, GRES, CPU/memory allocation, reasons. |
+| Topology | `cops_tab_topology()` (R/topology.R) | Interactive SVG hardware layout with component counts and detail callouts. |
+| Cluster / Groups (Slurm) | `cops_tab_slurm()` | State, partition, GRES, CPU/memory allocation, reasons. |
 | Jobs | `cops_tab_jobs()` | Active and recent jobs table. |
 | SEL | `cops_tab_sel()` | System event log; on-demand refresh/clear/export. |
 | BIOS/Hardware | `cops_tab_bios()` | BIOS version, CPU/drive/network/DIMM tables. |
@@ -235,16 +235,17 @@ Stale handling: `cops_record_state()` compares `collected_at` to `max_age` (defa
 
 ---
 
-## 13. Sensors
+## 13. Node Topology
 
-The current sensor dashboard lives in `R/topology.R` (`cops_tab_sensors()` ~1044) and is rendered from `R/node_ui.R` (`cops_tab_sensors()` ~867 currently calls the topology version).
+The node topology tab is implemented by `R/topology.R` and `R/topology_detail.R`.
 
-- Fans: `cops_gauge_svg()` semicircular arc. `cops_pct_color()` color-ramp: green <50%, amber <75%, red.
-- Temperatures: `cops_temp_bar()` thermometer bar with same color ramp; `max()` derived from visible values.
-- Power: `bmc$power_total` shown as a numeric card.
-- Hardware summary: `cops_hardware_graph()` horizontal bar counts of CPU, DIMM, GPU, NIC, FAN, PSU, DRIVE, PCIe.
+- `cops_build_layout()` converts live and capacity inventory into SVG component groups.
+- `cops_server_svg()` renders the chassis layout.
+- `cops_tab_topology()` builds the tab UI, including a source-aware status bar and click handling.
+- `cops_hardware_graph()` shows a horizontal bar count of CPU, DIMM, GPU, NIC, FAN, PSU, DRIVE, and PCIe.
+- Capacity-only counts are marked with `*` or muted styling so they are not mistaken for live telemetry.
 
-`cops_normalize_inventory()` (R/inventory.R ~47) is the source of counts; it still falls back to model-derived placeholder counts when real data is missing.
+`cops_normalize_inventory()` (R/inventory.R) is the source of counts; live lists remain empty when no telemetry is collected, and model-derived estimates are stored separately under `inv$capacity`.
 
 ---
 
@@ -548,13 +549,13 @@ Because `cops_guard()` is bypassed, in practice any authenticated user can reach
 
 ## 27. Known Technical Debt
 
-1. `R/topology.R` still named "topology" but now only contains sensor-dashboard and dead SVG layout code.
-2. `cops_guard()` now enforces roles; call sites should be audited to ensure `current_role` is always passed.
-3. `cops_normalize_inventory()` falls back to model-derived counts (PSU, DIMM, drive) and may present placeholders as data.
-4. `cops_collect_ssh()` and `cops_process_raw_node_file()` have duplicate probe parsing logic.
+1. `R/topology.R` now contains the active node topology SVG layout and detail renderers (`R/topology_detail.R`).
+2. `cops_guard()` enforces roles; call sites should still be audited to ensure `current_role` is always passed.
+3. `cops_normalize_inventory()` now separates live records from model-derived capacity estimates (`inv$capacity`).
+4. Duplicate SSH probe parsing was consolidated into `cops_parse_probe_sections()`.
 5. `cops_parse_ssh_inventory()` handles NULL/empty input as of 2026-08-21.
-6. Python layer in `python/` and `bin/cops-collect-one-node` is partially duplicated logic with R.
-7. `app.R` is large and mixes UI, server, handlers, config, PDF, jobs.
+6. The disconnected Python stubs in `python/` were archived under `archive/python/`.
+7. `app.R` source-loading logic was extracted to `R/app_sources.R`.
 8. Brand colors are not fully applied to CSS.
 
 ---

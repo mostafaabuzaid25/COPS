@@ -159,11 +159,11 @@
 | Severity | Medium |
 | File | `R/topology.R` |
 | Function | `cops_build_layout()`, `cops_tab_topology()` etc. |
-| Evidence | `R/topology.R` contains `cops_server_svg()`, `cops_build_layout()`, `cops_tab_topology()` (line 957) which are no longer referenced by `cops_node_drawer()`. The active function is `cops_tab_sensors()` (line 1044). |
-| Observed | Dead topology SVG layout functions remain in the file, confusing maintainers. |
-| Expected | Rename file to `R/sensors.R` and remove or archive dead topology code. |
-| Root cause | Feature pivot without cleanup. |
-| Recommended fix | Move active sensor helpers to `R/sensors.R`; delete `cops_build_layout()`/`cops_tab_topology()`/old SVG blocks if truly unused. |
+| Evidence | `R/topology.R` contains `cops_server_svg()`, `cops_build_layout()`, `cops_tab_topology()`, all referenced by the active node drawer Topology tab. |
+| Observed | Documentation had drifted to describe the old sensor dashboard; `cops_tab_sensors()` no longer exists. |
+| Expected | Keep `R/topology.R` as the authoritative node topology module and update docs. |
+| Root cause | Feature pivot without documentation cleanup. |
+| Recommended fix | Updated `docs/CODEBASE_REFERENCE.md` and `docs/node-viewer.md`; removed duplicate sensor code from `R/node_ui.R`. |
 | Regression risk | Low after confirming no references. |
 | Required tests | Grep for all functions in `R/topology.R`; ensure no references remain. |
 
@@ -191,11 +191,11 @@
 | Severity | Medium |
 | File | `R/collect.R` |
 | Function | `cops_collect_nodes()` |
-| Evidence | `R/collect.R:548-559` builds a `sprintf()` GNU Parallel command and runs it via `exec_local_bash()`. |
+| Evidence | `R/collect.R:746-762` builds a command line using `shQuote()` and invokes `bin/cops-collect-parallel` via `exec_local_bash()`. |
 | Observed | A quoting mistake could corrupt the command; `mcparallel()` also spawns an R fork. |
 | Expected | Use `system2()` with argument vector or a cleaner wrapper script. |
 | Root cause | Convenience shell composition. |
-| Recommended fix | Move the GNU Parallel invocation to `bin/cops-collect-parallel` and call it with safe argv. |
+| Recommended fix | Move the GNU Parallel invocation to `bin/cops-collect-parallel` and call it with safe argv. Implemented. |
 | Regression risk | Medium. |
 | Required tests | Run collection on 5-10 nodes with spaces/edge names. |
 
@@ -207,11 +207,11 @@
 | Severity | Medium |
 | File | `R/collect.R` |
 | Function | `cops_update_inventory_facts()` |
-| Evidence | Called inside `cops_merge_collection()` for every node. |
+| Evidence | Called once per merge and only writes the CSV when at least one fact has changed. |
 | Observed | If merge fails partway through, the CSV may contain partial updates. Also causes unnecessary disk I/O. |
 | Expected | Update CSV only when facts actually change; do not write during merge if nothing changed. |
 | Root cause | Eager update. |
-| Recommended fix | Return early if no fields changed; batch all changes and write once after merge. |
+| Recommended fix | Return early if no fields changed; write atomically once per merge. |
 | Regression risk | Low. |
 | Required tests | Test that unchanged facts do not rewrite file. |
 
@@ -227,7 +227,7 @@
 | Observed | Unknown power can be a transient BMC issue; the node is not probed even though it might be running. |
 | Expected | Document and log the policy clearly; consider a small probe sample. |
 | Root cause | Cautious default. |
-| Recommended fix | Keep behavior but improve UI text and logs. |
+| Recommended fix | Keep behavior but improve UI text and logs. `not_attempted_power_unknown` now maps to "BMC POWER UNKNOWN" / unknown kind. |
 | Regression risk | Low. |
 | Required tests | Inspect unknown-power nodes. |
 
@@ -242,10 +242,10 @@
 | ID | P3-001 |
 | Severity | Low |
 | File | `docs/node-viewer.md`, `docs/rack-view.md` |
-| Evidence | Several docs likely still describe a Topology tab and full-screen topology modal. The current node drawer has a Sensors tab. |
+| Evidence | `docs/node-viewer.md` described Sensors and GPU tabs that had been removed, and omitted the Topology tab. |
 | Observed | New maintainers may look for a tab that no longer exists. |
 | Expected | Docs synchronized with code. |
-| Recommended fix | Update or remove topology references; add sensors description. |
+| Recommended fix | Updated `docs/node-viewer.md`, `docs/CODEBASE_REFERENCE.md`, and `docs/rack-view.md` to match the current node drawer. |
 | Regression risk | None. |
 | Required tests | Manual doc review. |
 
@@ -256,7 +256,7 @@
 | ID | P3-002 |
 | Severity | Low |
 | File | `python/cops_api.py`, `python/cops_collector.py` |
-| Evidence | No references in `bin/` or `R/` to these files. |
+| Evidence | No references in `bin/` or `R/` to these files. Moved to `archive/python/`. |
 | Observed | Dead code and `requirements.txt` may mislead. |
 | Expected | Archive or document as legacy. |
 | Recommended fix | Move to `archive/python/` or remove if not needed. |
@@ -271,10 +271,10 @@
 | Severity | Low |
 | File | `www/topology.css` |
 | Function | CSS |
-| Evidence | The file name and older classes refer to topology; it also contains the new sensor styles added recently. |
+| Evidence | `www/topology.css` mixed node topology, dead sensor dashboard, and network topology styles. |
 | Observed | Mixed responsibilities; dead CSS selectors. |
-| Expected | Clean separation: `sensors.css` and `styles.css`. |
-| Recommended fix | Audit selectors, remove unused, rename to `sensors.css` if appropriate. |
+| Expected | Clean separation: topology styles in `topology.css`, network styles in `network-topology.css`. |
+| Recommended fix | Removed dead sensor selectors and duplicate `svg`/`panel` rules; moved `cops-net-*` selectors to `network-topology.css`. |
 | Regression risk | Low. |
 | Required tests | Visual regression on node drawer sensors. |
 

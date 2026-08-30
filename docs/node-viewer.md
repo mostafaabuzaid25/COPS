@@ -6,7 +6,7 @@
 
 The node drawer is a modal dialog that opens when a rack slot or inventory
 row is clicked. It provides a tabbed, detailed view of a single node with
-live telemetry, Slurm state, jobs, sensors, SEL, hardware inventory, and
+live telemetry, Slurm state, jobs, SEL, hardware inventory, topology, and
 maintenance actions.
 
 The drawer renders once from a snapshot of the node data at click time and
@@ -26,6 +26,12 @@ The drawer header shows:
 
 ## Tabs
 
+The current drawer has **Overview**, **Topology**, **Cluster / Groups**,
+**Jobs**, **SEL**, **BIOS/Hardware**, and **Maintenance**.  The old
+per-node **Sensors** and **GPU** tabs were removed; sensor information is now
+shown in the **Overview** (temperatures, fans, power) and **Topology**
+tab, while GPU details appear inside **Overview** when a node has GPUs.
+
 ### Overview
 
 A summary tab combining the most important information:
@@ -37,7 +43,15 @@ A summary tab combining the most important information:
 | Utilization | CPU usage (progress bar), memory usage, total/available RAM, CPU cores, load (1/5/15m), uptime, CPU allocated/total, GPU summary (if GPU node) |
 | Power & Thermal | Server power (progress bar), power state, inlet temperature, CPU temp max |
 
-### Slurm
+### Topology
+
+Interactive SVG hardware layout of the node.  Shows live counts per
+component (CPU, DIMM, FAN, PSU, DRIVES, GPU, NIC) and falls back to
+model-derived capacity counts marked with `*` when live data is not
+available.  Clicking a component opens a detail callout with identity,
+firmware, and health fields.
+
+### Cluster / Groups (Slurm)
 
 Detailed scheduler state (only shown when Slurm data is available):
 
@@ -62,29 +76,6 @@ A table of running/completing jobs on the node:
 | CPUs | Count |
 | Partition | Partition pill |
 | GRES | GRES pill (if any) |
-
-### GPU
-
-Only shown for verified GPU nodes (`has_gpu == TRUE`). See
-[GPU](gpu.md) for full details.
-
-- Per-GPU cards with progress bars (utilization, memory, temperature, power, fan)
-- GPU card diagram (CSS-based PCB view)
-- Aggregate metrics (mean/max utilization, max temperature, total power)
-- Driver/CUDA version badges
-
-> CPU-only nodes show "CPU NODE" and the GPU tab is not rendered at all.
-
-### Sensors
-
-BMC sensor data from IPMI SDR/sensor list:
-
-| Section | Content |
-|---|---|
-| Freshness indicator | LIVE/STALE pill with collection age and timestamp |
-| Temperature sensors | Table of sensor name → reading (°C) with color-coded pills |
-| Fan sensors | Radial gauges showing RPM with animated arcs |
-| GPU temperatures | (GPU nodes only) Per-GPU temperature rows |
 
 ### SEL
 
@@ -135,7 +126,8 @@ console, and power control:
 
 #### Power control
 
-- Power state pill (POWER ON / POWER OFF / BMC UNREACHABLE / POWER UNKNOWN)
+- Power state pill (POWER ON / POWER OFF / BMC UNREACHABLE / POWER STATE UNAVAILABLE)
+- `POWER STATE UNAVAILABLE` is shown when the BMC has not reported a power state, rather than implying a reliable "unknown" state
 - **Safety interlock** indicator:
   - `DRAINED · POWER CONTROL ENABLED` (green) — when Slurm state contains DRAIN
   - `SCHEDULING ACTIVE · POWER CONTROL LOCKED` (red) — otherwise

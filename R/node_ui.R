@@ -495,7 +495,7 @@ cops_tab_jobs <- function(node) {
   )
 }
 
-# --- tab: SEL / Hardware / placeholders ------------------------------------
+# --- tab: GPU ---------------------------------------------------------------
 #' the track (not inside the fill), plus an optional status badge.
 #'
 #' This design ensures the value text is NEVER clipped regardless of fill
@@ -1343,7 +1343,7 @@ cops_power_label <- function(node) {
          "off"  = list(text = "POWER OFF", kind = "bad"),
          "rebooting" = list(text = "REBOOTING", kind = "warn"),
          "bmc_unreachable" = list(text = "BMC UNREACHABLE", kind = "warn"),
-         list(text = "POWER UNKNOWN", kind = "warn"))
+         list(text = "POWER STATE UNAVAILABLE", kind = "warn"))
 }
 
 cops_node_header <- function(node) {

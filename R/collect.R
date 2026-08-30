@@ -746,6 +746,7 @@ cops_collect_nodes <- function(racks = NULL) {
   probe_b64 <- gsub("\n", "", jsonlite::base64_enc(charToRaw(COPS_SSH_PROBE)), fixed = TRUE)
   probe_b64_file <- tempfile("cops-ssh-probe-b64-")
   writeLines(probe_b64, probe_b64_file)
+  Sys.chmod(probe_b64_file, mode = "600")
   on.exit(unlink(probe_b64_file), add = TRUE)
 
   joblog <- tempfile("cops-parallel-joblog-")

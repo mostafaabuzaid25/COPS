@@ -91,14 +91,14 @@
 
 ## Stage 3 — Architecture Cleanup
 
-### Task 3.1: Remove dead topology code and rename module
+### Task 3.1: Resolve topology/sensor duplication
 
-- **Files:** `R/topology.R` -> `R/sensors.R`, `www/topology.css` -> `www/sensors.css`.
+- **Files:** `R/topology.R`, `R/node_ui.R`, `www/topology.css`, `www/network-topology.css`.
 - **Functions:** `cops_build_layout()`, `cops_tab_topology()`, `cops_server_svg()`, etc.
-- **Reason:** P2-001/P3-003. Dead code and misleading names.
+- **Reason:** P2-001/P3-003. Remove duplicate sensor code and dead CSS.
 - **Dependencies:** Update `app.R` source line and CSS include.
-- **Risk:** Low after confirming no references.
-- **Validation:** `grep -R "cops_build_layout\|cops_tab_topology" R app.R`; browser smoke test.
+- **Risk:** Low after confirming active call sites.
+- **Validation:** `grep -R "cops_build_layout\|cops_tab_topology" R app.R`; parse tests.
 - **Rollback:** Restore old files from git.
 
 ### Task 3.2: Modularize `app.R`
@@ -113,10 +113,10 @@
 
 ### Task 3.3: Simplify `cops_collect_nodes()` command construction
 
-- **Files:** `R/collect.R`, `bin/`.
+- **Files:** `R/collect.R`, `bin/cops-collect-parallel`.
 - **Functions:** `cops_collect_nodes()`.
 - **Reason:** P2-003. Reduce shell string construction.
-- **Dependencies:** New helper script.
+- **Dependencies:** New helper script `bin/cops-collect-parallel`.
 - **Risk:** Medium.
 - **Validation:** Run collection with GNU Parallel and inspect command.
 - **Rollback:** Restore shell `sprintf`.
