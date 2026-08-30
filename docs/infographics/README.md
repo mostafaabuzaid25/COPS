@@ -26,7 +26,6 @@ re-render Mermaid-based variants, install the Mermaid CLI and follow
 | [network-topology-flow.svg](network-topology-flow.svg) | Domain → subnet → group → node → detail navigation | `README.md`, `docs/user-guide.md`, `docs/network-topology.md` |
 | [notification-pipeline.svg](notification-pipeline.svg) | Metric/event/custom-rule batching, outbox, and sendmail | `README.md`, `docs/user-guide.md`, `docs/notifications.md` |
 | [report-center.svg](report-center.svg) | Snapshot summarization and reusable HTML/PDF publishing | `README.md`, `docs/user-guide.md` |
-| [device-enrollment.svg](device-enrollment.svg) | HTTPS trust, local key generation, CSR, mTLS, and TOTP | `README.md`, `docs/user-guide.md`, `docs/DEVICE_CERTIFICATE_ENROLLMENT.md` |
 
 ## Mermaid Diagrams
 

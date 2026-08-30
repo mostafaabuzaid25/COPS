@@ -179,38 +179,6 @@ It reads the merged snapshot from disk on a 2-second poll timer:
 - [Collectors](collectors.md) — the three independent collectors in detail
 - [Security](security.md) — SSH topology, credential protection, authorization
 
-## Device certificate enrollment sequence
-
-```mermaid
-sequenceDiagram
-    participant D as Unmanaged device
-    participant N as Nginx (COPS_FND)
-    participant B as Bootstrap (127.0.0.1:8090)
-    participant S as Shiny (COPS_MGMT via tunnel)
-
-    D->>N: GET https://<COPS_FND>/enroll
-    N->>B: Proxy over loopback tunnel
-    D->>B: Linux username + institutional email code
-    B-->>D: Single-use authorization + Server CA + installer
-    D->>D: Verify SHA-256 fingerprint; install Server CA
-    D->>D: Generate private key locally
-    D->>N: Submit CSR over approved HTTPS
-    N->>B: Trusted proxy context
-    B-->>D: Device client certificate
-    D->>N: Reconnect and prove mTLS private-key possession
-    N->>S: Verified serial/DN + trusted proxy secret
-    S->>S: Require ACTIVE device registry state when enforced
-    S-->>D: COPS login form
-    D->>S: Linux username + TOTP
-    S-->>D: COPS dashboard
-```
-
-The private key never leaves the device. Device trust augments Linux identity,
-TOTP, roles, and audit; it does not replace them. Rollout starts in audit or
-optional mode and moves to enforced only after recovery and revocation tests.
-
-![Device enrollment](infographics/device-enrollment.svg)
-
 ## Infographic
 
 ![Architecture Overview](infographics/architecture-overview.svg)

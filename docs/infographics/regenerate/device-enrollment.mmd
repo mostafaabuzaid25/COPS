@@ -1,7 +1,0 @@
-flowchart LR
-    U[Eligible Linux user] --> A[Email-code authorization]
-    A --> C[Verify + install Server CA]
-    C --> K[Generate private key locally]
-    K --> R[Submit CSR + install client certificate]
-    R --> M[Prove mTLS + ACTIVE registry]
-    M --> T[Username + TOTP + role]

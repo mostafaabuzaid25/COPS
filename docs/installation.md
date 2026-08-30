@@ -13,7 +13,6 @@ host with sample inventory.
 | Frontend | Nginx terminates HTTPS and WebSockets; HTTP is redirect-only; reverse-tunnel upstreams are loopback-only |
 | Management | R/Shiny, collection, cache, reports, notifications, actions, and consoles; Shiny binds loopback only |
 | Managed infrastructure | BMC access for IPMI, SSH access to compute/GPU nodes, SSH access to Slurm head nodes |
-| Optional enrollment | Python 3.11 FastAPI upstream on loopback with separate Device CA and registry |
 
 ![Architecture](infographics/architecture-overview.svg)
 
@@ -50,18 +49,8 @@ Rscript --vanilla -e 'renv::restore()'
 - Nginx with TLS and WebSocket proxy support.
 - SSH server accepting only the constrained reverse-tunnel key/path required
   by the management host.
-- Approved server certificate/key and, when device mTLS is used, public Device
-  CA certificate and CRL. CA private keys never belong on the frontend.
-
-### Optional enrollment service
-
-Use Python 3.11 or newer:
-
-```bash
-python3.11 -m venv .venv-bootstrap
-.venv-bootstrap/bin/pip install -r bootstrap/requirements.txt
-.venv-bootstrap/bin/python -m unittest tests.bootstrap.test_bootstrap -v
-```
+- Approved server certificate/key. Any CA signing key remains outside the
+  frontend and outside the repository.
 
 ## Install source
 
@@ -89,8 +78,7 @@ narrowest group access.
 /etc/cops-auth/master.key                  TOTP encryption key
 /var/lib/cops-auth/auth.sqlite             identity, access, sessions, audit
 /var/lib/cops/notifications.sqlite         notification state/outbox
-/var/lib/cops-pki/                         optional Server/Device CA material
-/var/lib/cops-device-enrollment/           optional device registry
+/var/lib/cops-pki/                         optional server PKI material
 /etc/cops-hpc-ops/collection/              collector records and merged snapshot
 /var/cache/cops-hpc-ops/reports/           published report library
 /var/log/cops-hpc-ops/                     service and audit logs
@@ -117,7 +105,7 @@ At minimum, verify:
   database paths;
 - institutional domain, from address, administrators, and superusers;
 - tunnel identity and remote/local ports;
-- mTLS mode and PKI paths when enrollment is enabled.
+- HTTPS hostname, server certificate/key, and trusted proxy-secret paths.
 
 See [`configuration.md`](configuration.md).
 
@@ -166,8 +154,7 @@ sudo systemctl enable --now \
 ```
 
 Enable `cops-hpc-ops-websockify.service` only when console workflows require
-it. Enable `cops-hpc-ops-bootstrap.service` only after the enrollment/PKI setup
-is complete.
+it.
 
 Confirm Shiny remains loopback-only:
 
@@ -184,12 +171,11 @@ The listener must not be `0.0.0.0:3838` or `[::]:3838`.
 1. Constrain the reverse-tunnel key on the frontend with no agent/X11/PTY and
    only the required forwarding permissions.
 2. Configure the management unit to initiate loopback remote forwards for
-   Shiny and any enabled console/enrollment upstreams.
+   Shiny and any enabled console upstreams.
 3. Copy `deploy/nginx/cops-ssl.conf` to a site-owned template and replace
    `cops.example.edu` and certificate paths.
 4. Create the shared proxy-secret include with restrictive permissions.
-5. Start with the audit mTLS gate include.
-6. Run `nginx -t`, reload Nginx, and confirm TCP 80 redirects while TCP 443
+5. Run `nginx -t`, reload Nginx, and confirm TCP 80 redirects while TCP 443
    serves the application and upgrades WebSockets.
 
 ```bash
@@ -198,27 +184,8 @@ curl -I https://<COPS_FND>/
 openssl s_client -connect <COPS_FND>:443 -servername <COPS_FND>
 ```
 
-Public access to Shiny, enrollment, websockify, tunnel-loopback ports, config,
+Public access to Shiny, websockify, tunnel-loopback ports, config,
 source, databases, keys, and internal health endpoints must be denied.
-
-## Optional device enrollment
-
-Device enrollment is a security rollout, not a default installer toggle.
-Follow [`DEVICE_CERTIFICATE_ENROLLMENT.md`](DEVICE_CERTIFICATE_ENROLLMENT.md)
-in full. In summary:
-
-1. initialize separate Server and Device CA material without overwriting
-   existing PKI;
-2. keep both CA private keys and their passphrases off the frontend;
-3. run enrollment on loopback and authenticate proxy context with a strong
-   shared secret;
-4. distribute/verify the Server CA fingerprint out-of-band;
-5. test enrollment, CSR policy, registry, revocation, CRL sync, TOTP, recovery,
-   and WebSockets in audit/optional mode;
-6. promote both frontend and application gates to enforced only by an explicit
-   administrator action.
-
-![Device enrollment](infographics/device-enrollment.svg)
 
 ## Initial collection and reports
 
@@ -251,21 +218,20 @@ Rscript --vanilla tests/test-network-report.R
 Rscript --vanilla tests/test-docs.R
 node --check www/network-topology.js
 node --check www/fetch-progress.js
-.venv-bootstrap/bin/python -m unittest tests.bootstrap.test_bootstrap -v
+Rscript --vanilla tests/test-https-security.R
 ./bin/cops-sanity-check
 ```
 
 Then smoke-test sign-in/TOTP, each primary tab, node drawer navigation,
 authorized and denied actions, collection progress, topology expansion, rule
-test email, report regeneration/open/download, theme persistence, logout, and
-device revocation when enabled.
+test email, report regeneration/open/download, theme persistence, and logout.
 
 ## Upgrade and rollback
 
 Before upgrading, back up runtime configuration, databases, master key, PKI,
 inventory, and collection state outside the checkout. Record the current
 release/commit and run the sanity checker. Apply the reviewed release, restore
-the R/Python environments, run migrations/tests, restart services, and smoke
+the R environment, run migrations/tests, restart services, and smoke
 test.
 
 Rollback with a normal git revert or deployment of the last known-good release;
@@ -276,6 +242,5 @@ do not use destructive history or filesystem commands on a live data path.
 - [Configuration](configuration.md)
 - [Architecture](architecture.md)
 - [Security](security.md)
-- [Device Certificate Enrollment](DEVICE_CERTIFICATE_ENROLLMENT.md)
 - [Troubleshooting](troubleshooting.md)
 - [Public Release Checklist](public-release-checklist.md)

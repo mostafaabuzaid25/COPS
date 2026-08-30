@@ -16,7 +16,7 @@ service, hardware capability, and user permission are present.
 | **Hardware Issues** | Consolidated health, sensor, SEL, reachability, and hardware findings | IPMI + SSH + Slurm |
 | **Network Topology** | Domain → subnet → node flow, lazy expansion, search, filters, subnet details, interface/routes/BMC tables and health | OS network discovery + BMC + inventory |
 | **Reports** | Cached Data Center and Network reports, HTML/PDF open/download, explicit regeneration | Latest completed merged snapshot |
-| **Config** | Inventory, authentication, device security, users/permissions, notifications, cron, infrastructure groups, colors, local docs | Configuration + auth/notification stores |
+| **Config** | Inventory, authentication, HTTPS security, users/permissions, notifications, cron, infrastructure groups, colors, local docs | Configuration + auth/notification stores |
 
 ## Node drawer
 
@@ -88,17 +88,15 @@ not automatic retirement decisions.
 - Email-assisted TOTP enrollment and reset.
 - Viewer, operator, and admin capabilities enforced on the server.
 - Session expiry, rate limiting, maintenance modes, and audit events.
-- Optional HTTPS/mTLS device enrollment with separate Server and Device CAs,
-  device registry, revocation, CRL publication, and audit/enforced rollout.
-- Loopback-only Shiny, enrollment, and console upstreams behind the frontend
+- Server-authenticated HTTPS with hostname, chain, expiry, and protocol status.
+- Loopback-only Shiny and console upstreams behind the frontend
   reverse proxy/tunnel.
 
 ## Operational tooling
 
 The repository includes CLIs for collection, refresh, report prewarming,
 notifications, cron, audit tailing, inventory validation, rack PDFs, SEL,
-consoles, authentication modes, device authorization/administration, PKI, CRL
-sync, tunnels, and sanity checks. Deployable systemd units are under
+consoles, authentication modes, tunnels, and sanity checks. Deployable systemd units are under
 `deploy/systemd/`.
 
 ## Deliberate limits

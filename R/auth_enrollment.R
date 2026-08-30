@@ -23,6 +23,7 @@ cops_enrollment_token_parse <- function(token) {
 cops_enrollment_token_create <- function(username, purpose = "enrollment", actor = "", send_email = TRUE) {
   u <- cops_normalise_username(username)
   if (is.null(u)) stop("Invalid username")
+  if (!purpose %in% c("enrollment", "reset")) stop("Invalid enrollment purpose")
 
   state <- cops_user_access_state(u)
   if (state != "ALLOWED") {
@@ -70,8 +71,6 @@ cops_enrollment_token_create <- function(username, purpose = "enrollment", actor
     # Send email
     sent <- if (purpose == "reset") {
       cops_send_reset_token(u, token, exp_min)
-    } else if (purpose == "device_enrollment") {
-      cops_send_device_enrollment_token(u, token, exp_min)
     } else {
       cops_send_enrollment_token(u, token, exp_min)
     }
@@ -96,6 +95,7 @@ cops_enrollment_token_create <- function(username, purpose = "enrollment", actor
 cops_enrollment_token_verify <- function(username, token, purpose = "enrollment") {
   u <- cops_normalise_username(username)
   if (is.null(u)) return(FALSE)
+  if (!purpose %in% c("enrollment", "reset")) return(FALSE)
 
   con <- cops_auth_db()
   on.exit(cops_auth_db_close(con))

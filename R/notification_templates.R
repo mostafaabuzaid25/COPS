@@ -42,25 +42,6 @@ COPS_NOTIFICATION_TEMPLATES <- list(
       sep = "\n"
     )
   ),
-  device_enrollment_token = list(
-    subject = "COPS Device Enrollment Code",
-    text = paste(
-      "Hello {{username}},",
-      "",
-      "A request was made to enroll a device for COPS mutual-TLS access.",
-      "",
-      "Device enrollment code: {{enrollment_code}}",
-      "Expires in: {{expires_minutes}} minutes",
-      "",
-      "Return to the trusted HTTPS COPS device-enrollment page and enter this code.",
-      "The code authorizes one device certificate issuance only. It does not sign you in to COPS.",
-      "",
-      "If you did not request this, contact a COPS administrator immediately.",
-      "",
-      "COPS Cluster Operations",
-      sep = "\n"
-    )
-  ),
   reset_token = list(
     subject = "COPS Authenticator Reset Code",
     text = paste(
@@ -95,43 +76,6 @@ COPS_NOTIFICATION_TEMPLATES <- list(
       "You can now sign in to COPS using your username and authenticator code.",
       "",
       "If you did not perform this action, contact a COPS administrator immediately.",
-      "",
-      "COPS Cluster Operations",
-      sep = "\n"
-    )
-  ),
-  cert_access = list(
-    subject = "COPS HTTPS root certificate",
-    text = paste(
-      "Hello {{username}},",
-      "",
-      "COPS requires an HTTPS connection. The attached {{crt_name}} is the COPS HTTPS root certificate. Install it in Trusted Root Certification Authorities so your browser trusts {{cops_url}}.",
-      "",
-      "Your public key (enter this in the COPS gate):",
-      "{{public_key}}",
-      "",
-      "What to do:",
-      "1. Save and install {{crt_name}} as a Trusted Root Certification Authority.",
-      "2. Open the installed certificate and go to the Details tab.",
-      "3. Find the Public key field and copy the 64-character value. It should match the value above.",
-      "4. Enter that value on the COPS sign-in page and click Open COPS.",
-      "",
-      "Windows:",
-      "  - Double-click {{crt_name}} and click Install Certificate....",
-      "  - Choose Local Machine, place it in Trusted Root Certification Authorities, and finish.",
-      "  - Open certlm.msc, find the COPS certificate, and read the Public key on the Details tab.",
-      "",
-      "macOS:",
-      "  - Double-click {{crt_name}} and add it to the System keychain, then set it to Always Trust.",
-      "  - Open the certificate Details and read the Public key.",
-      "",
-      "Linux:",
-      "  - sudo cp {{crt_name}} /usr/local/share/ca-certificates/cops-root-ca.crt && sudo update-ca-certificates",
-      "  - openssl x509 -in {{crt_name}} -pubkey -noout | openssl dgst -sha256",
-      "",
-      "When this root certificate expires, the gate will lock again. A new public key will be required to unlock it.",
-      "",
-      "If you did not request this, ignore the attachment and contact a COPS administrator.",
       "",
       "COPS Cluster Operations",
       sep = "\n"

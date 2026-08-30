@@ -17,7 +17,6 @@ config/notifications.local.yml
 *.sqlite
 *.sqlite-*
 *.db
-/www/cert-tokens/*.crt
 /cops-root-ca.crt
 
 # Credentials and secrets — NEVER commit
@@ -54,4 +53,3 @@ Thumbs.db
 # Python cache
 __pycache__/
 *.pyc
-.venv-bootstrap/

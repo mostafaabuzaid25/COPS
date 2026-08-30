@@ -7,15 +7,14 @@
 ```text
 app.R                     Shiny composition and application server
 R/                        source modules (auth, collection, UI, network, rules, reports)
-bin/                      collection, service, notification, report, auth, and PKI CLIs
-bootstrap/                isolated Python HTTPS/mTLS enrollment service
+bin/                      collection, service, notification, report, and auth CLIs
 config/                   sample/base non-secret configuration
-deploy/nginx/             HTTPS and mTLS frontend templates
+deploy/nginx/             server-authenticated HTTPS frontend template
 deploy/systemd/           services, timers, and environment template
 docs/                     public and operator documentation
 docs/infographics/        published SVGs and Mermaid regeneration sources
 reports/                  R Markdown/Quarto report templates and styles
-tests/                    R, JavaScript-adjacent, and Python tests
+tests/                    R and JavaScript-adjacent tests
 www/                      browser assets, styles, topology components, email templates
 archive/python/           inactive historical Python collector stubs
 ```
@@ -32,15 +31,8 @@ Rscript --vanilla -e 'install.packages("renv")'
 Rscript --vanilla -e 'renv::restore()'
 ```
 
-The optional enrollment service uses Python 3.11:
-
-```bash
-python3.11 -m venv .venv-bootstrap
-.venv-bootstrap/bin/pip install -r bootstrap/requirements.txt
-```
-
-Never point a development checkout at production credentials, auth/device
-databases, PKI, inventory, caches, reports, or managed networks.
+Never point a development checkout at production credentials, authentication
+databases, server PKI, inventory, caches, reports, or managed networks.
 
 ## Run locally
 
@@ -101,9 +93,9 @@ Rscript --vanilla tests/test-network-report.R
 Rscript --vanilla tests/test-fetch-progress-ui.R
 Rscript --vanilla tests/test-theme-state.R
 Rscript --vanilla tests/test-brand-splash.R
+Rscript --vanilla tests/test-https-security.R
 Rscript --vanilla tests/test-docs.R
 Rscript --vanilla -e 'library(testthat); test_dir("tests/testthat")'
-.venv-bootstrap/bin/python -m unittest tests.bootstrap.test_bootstrap -v
 node --check www/network-topology.js
 node --check www/fetch-progress.js
 ```

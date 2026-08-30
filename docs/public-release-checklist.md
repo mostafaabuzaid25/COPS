@@ -8,16 +8,16 @@ Use this checklist before mirroring or publishing a COPS source snapshot.
 
 - [ ] Run `Rscript --vanilla tests/test-docs.R` and resolve every failure.
 - [ ] Run the application, collection, notification, network, report, auth,
-      theme, and bootstrap tests documented in `AGENTS.md`.
+      theme, and HTTPS-security tests documented in `AGENTS.md`.
 - [ ] Copy the live notification routing file to
       `/etc/cops-hpc-ops/notifications.yml`, set `COPS_NOTIFICATIONS_CONFIG`,
       verify test delivery, and leave only sanitized examples in the public
       checkout.
 - [ ] Confirm tracked rack, cluster, BMC-map, site, auth, and permission files
       contain examples only.
-- [ ] Remove generated CA certificates and enrollment-token downloads from the
-      public tree. Never publish CA private keys, passphrases, CSRs, PKCS#12
-      bundles, session tokens, SQLite stores, logs, caches, or reports.
+- [ ] Remove generated certificates and authentication-token downloads from
+      the public tree. Never publish private keys, passphrases, CSRs, session
+      tokens, SQLite stores, logs, caches, or reports.
 - [ ] Review `git log --all` for historical secrets and private inventory. File
       deletion in the latest commit does not remove data from history.
 - [ ] Replace site-specific hostnames and certificate paths in deployment
@@ -32,11 +32,11 @@ Use this checklist before mirroring or publishing a COPS source snapshot.
 ## Runtime validation
 
 - [ ] Shiny listens on loopback only.
-- [ ] Public HTTP redirects to HTTPS without serving login/enrollment content.
+- [ ] Public HTTP redirects to HTTPS without serving application content.
 - [ ] HTTPS chain, hostname, headers, and WebSocket upgrade are valid.
-- [ ] Enrollment and console upstreams are not publicly reachable.
-- [ ] Device enrollment, revocation, CRL sync, TOTP, roles, and recovery access
-      have been tested before enforcing mTLS.
+- [ ] Shiny and console upstreams are not publicly reachable.
+- [ ] TOTP enrollment/reset, roles, session expiry, and recovery access have
+      been tested through the public HTTPS endpoint.
 - [ ] Collection failures retain last-known-good data and do not block other
       sources.
 - [ ] Notification worker, retries, flood caps, and recovery batches are healthy.

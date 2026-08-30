@@ -21,16 +21,15 @@ fix is available when disclosure is appropriate.
 
 COPS can execute privileged infrastructure operations. A safe deployment must:
 
-- bind Shiny, enrollment, and console services to loopback;
+- bind Shiny and console services to loopback;
 - put browser traffic behind an HTTPS reverse proxy with WebSocket support;
-- store BMC credentials, authentication keys, databases, and CA private keys
+- store BMC credentials, authentication keys, databases, and server private keys
   outside the repository with restrictive permissions;
 - use dedicated SSH keys and least-privilege network paths;
 - enable server-side role checks and audit logging;
-- keep the device-certificate rollout in audit/optional mode until recovery
-  devices and revocation have been tested;
+- require Linux identity, TOTP, server-side roles, and expiring sessions for
+  application access;
 - review generated reports and logs before sharing them externally.
 
-See [`docs/security.md`](docs/security.md) and
-[`docs/DEVICE_CERTIFICATE_ENROLLMENT.md`](docs/DEVICE_CERTIFICATE_ENROLLMENT.md)
-for the security model and deployment procedures.
+See [`docs/security.md`](docs/security.md) for the security model and deployment
+procedures.

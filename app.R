@@ -313,8 +313,7 @@ server <- function(input, output, session) {
   # --- Login layer (new Linux/TOTP auth) ------------------------------------
   # COPS authentication uses Linux/SSSD identity, local access policy,
   # institutional email TOTP enrollment, and Linux group capabilities.
-  # The legacy mTLS device-certificate gate is disabled; the new per-user
-  # certificate download flow controls access to the sign-in form.
+  # HTTPS protects transport; no client certificate or device gate is used.
   request_source_ip <- cops_request_source_ip(session$request)
 
   tryCatch(cops_auth_init(), error = function(e) {
@@ -340,15 +339,13 @@ server <- function(input, output, session) {
   report_assets_trigger <- reactiveVal(0)
   report_regeneration_state <- reactiveVal(list(status = "idle", message = ""))
   report_regeneration_proc <- reactiveVal(NULL)
-  cert_validated   <- reactiveVal(FALSE)
-  tls_prefill_username <- reactiveVal("")
 
   output$login_page <- renderUI({
     if (!isTRUE(auth_ready())) return(NULL)
     if (isTRUE(authenticated())) return(NULL)
     page <- login_page_state()
     ui <- switch(page,
-      "login" = cops_login_ui(tls_prefill_username()),
+      "login" = cops_login_ui(),
       "enroll" = cops_enroll_ui(),
       "enroll_setup" = {
         u <- enroll_user_rv()
@@ -371,7 +368,7 @@ server <- function(input, output, session) {
           cops_reset_setup_ui(secret = sec, qr_svg = cops_totp_qr_svg(u, sec))
         }
       },
-      cops_login_ui(tls_prefill_username())
+      cops_login_ui()
     )
     session$sendCustomMessage("cops:ui-ready", list(authenticated = FALSE))
     ui
@@ -380,10 +377,6 @@ server <- function(input, output, session) {
   output$main_app <- renderUI({
     if (!isTRUE(auth_ready())) return(NULL)
     if (!isTRUE(authenticated())) return(NULL)
-    if (!isTRUE(cert_validated())) {
-      session$sendCustomMessage("cops:ui-ready", list(authenticated = TRUE))
-      return(cops_cert_gate_ui(session_user()))
-    }
     ui <- cops_main_app_ui()
     session$sendCustomMessage("cops:ui-ready", list(authenticated = TRUE))
     ui
@@ -452,9 +445,6 @@ server <- function(input, output, session) {
     })
   })
 
-  # Legacy mTLS registry re-check is disabled; certificate validation is now
-  # handled by the per-user download-code gate.
-
   observeEvent(input$cops_login_btn, {
     u <- cops_validate_username(input$cops_login_username)
     if (is.null(u)) {
@@ -504,60 +494,9 @@ server <- function(input, output, session) {
   observeEvent(input$cops_back_to_login3, { login_page_state("login") })
   observeEvent(input$cops_back_to_login4, { login_page_state("reset") })
 
-  # --- Certificate (HTTPS root) gate -----------------------------------------
-
-  output$cops_cert_message <- renderUI(NULL)
-
-  observeEvent(input$cops_cert_issue, {
-    u <- if (isTRUE(authenticated())) session_user() else input$cops_cert_username
-    res <- cops_cert_gate_issue(u)
-    if (!is.null(res$error)) {
-      if (isTRUE(res$email_failed)) {
-        download_url <- cops_or_dash(res$download_url, paste0("https://", cops_tls_expected_host(), "/cert-tokens/", basename(res$crt_path)))
-        output$cops_cert_message <- renderUI(tagList(
-          div(class = "cops-login-error", res$error),
-          p(class = "cops-muted", "Download your .crt: ", a(href = download_url, "here", target = "_blank")),
-          p(class = "cops-muted", "Install it as a Trusted Root, copy the Public key from the certificate details, and paste it below.")))
-      } else {
-        output$cops_cert_status <- renderUI(div(class = "cops-login-error", res$error))
-      }
-      return()
-    }
-    output$cops_cert_message <- renderUI(div(
-      class = "cops-login-success",
-      p("COPS root certificate has been emailed."),
-      p("Install it as a Trusted Root, then open the certificate, copy the Public key value from the Details tab, and paste it below.")
-    ))
-    output$cops_cert_status <- renderUI(NULL)
-  }, ignoreInit = TRUE)
-
-  observeEvent(input$cops_cert_open, {
-    u <- if (isTRUE(authenticated())) session_user() else tryCatch(cops_validate_username(input$cops_cert_username), error = function(e) NULL)
-    res <- cops_cert_gate_validate(u, input$cops_cert_install_code)
-    if (isTRUE(res$valid)) {
-      cert_validated(TRUE)
-      session$sendCustomMessage("cops_cert_key", list(public_key = as.character(res$install_code)))
-      output$cops_cert_status <- renderUI(div(class = "cops-login-success",
-        "Access confirmed."))
-    } else {
-      output$cops_cert_status <- renderUI(div(class = "cops-login-error", res$error))
-    }
-  }, ignoreInit = TRUE)
-
-  observeEvent(input$cops_cert_public_key, {
-    key <- trimws(as.character(input$cops_cert_public_key))
-    if (!nzchar(key)) return()
-    current <- cops_tls_root_public_key()
-    if (is.null(current) || !nzchar(current)) return()
-    if (toupper(trimws(gsub("[^0-9A-Fa-f]", "", key))) == current) {
-      cert_validated(TRUE)
-    }
-  }, ignoreInit = TRUE)
-
   # --- Enrollment request ----------------------------------------------------
 
   observeEvent(input$cops_enroll_request, {
-    if (!isTRUE(cert_validated())) return()
     u <- cops_validate_username(input$cops_enroll_username)
     if (is.null(u)) {
       output$cops_enroll_status <- renderUI(div(class = "cops-login-error", "Invalid username"))
@@ -589,7 +528,6 @@ server <- function(input, output, session) {
   # --- Enrollment complete ---------------------------------------------------
 
   observeEvent(input$cops_enroll_confirm, {
-    if (!isTRUE(cert_validated())) return()
     u <- enroll_user_rv()
     sec <- enroll_secret_rv()
     token <- cops_or_dash(input$cops_enroll_token, "")
@@ -614,7 +552,6 @@ server <- function(input, output, session) {
   # --- Reset request ---------------------------------------------------------
 
   observeEvent(input$cops_reset_request, {
-    if (!isTRUE(cert_validated())) return()
     u <- cops_validate_username(input$cops_reset_username)
     if (is.null(u)) {
       output$cops_reset_status <- renderUI(div(class = "cops-login-error", "Invalid username"))
@@ -642,7 +579,6 @@ server <- function(input, output, session) {
   # --- Reset complete --------------------------------------------------------
 
   observeEvent(input$cops_reset_confirm, {
-    if (!isTRUE(cert_validated())) return()
     u <- reset_user_rv()
     sec <- reset_secret_rv()
     token <- cops_or_dash(input$cops_reset_token, "")
@@ -3381,7 +3317,7 @@ server <- function(input, output, session) {
       tabsetPanel(id = "config_tabs", type = "tabs",
         tabPanel("Inventory", uiOutput("inventory_view")),
         tabPanel("Auth Status", cops_auth_config_ui()),
-        tabPanel("Security", cops_tls_security_ui()),
+        tabPanel("Security", cops_https_security_ui()),
         tabPanel("Users & Access", cops_user_access_ui()),
         tabPanel("Notifications", cops_notify_config_ui()),
         tabPanel("Cron Jobs", cops_cron_config_ui()),
@@ -3497,31 +3433,29 @@ server <- function(input, output, session) {
 
   # --- Auth & Users config outputs -------------------------------------------
 
-  tls_status_refresh <- reactiveVal(0L)
-  tls_test_message <- reactiveVal(NULL)
-  tls_selected_device <- reactiveVal(NULL)
+  https_status_refresh <- reactiveVal(0L)
+  https_test_message <- reactiveVal(NULL)
 
-  output$tls_status_view <- renderUI({
+  output$https_status_view <- renderUI({
     if (!isTRUE(authenticated())) return(NULL)
-    tls_status_refresh()
-    snapshot <- cops_tls_certificate_snapshot()
-    cops_tls_status_ui(snapshot, cops_tls_enrollment_summary())
+    https_status_refresh()
+    cops_https_status_ui(cops_https_certificate_snapshot())
   })
 
-  observeEvent(input$tls_test, {
+  observeEvent(input$https_test, {
     if (!isTRUE(authenticated()) ||
         !cops_user_has_capability(session_user(), "auth:audit:view")) {
-      showNotification("No permission to inspect TLS status", type = "error", session = session)
+      showNotification("No permission to inspect HTTPS status", type = "error", session = session)
       return()
     }
-    tls12 <- cops_tls_protocol_probe("tls1_2")
-    tls13 <- cops_tls_protocol_probe("tls1_3")
-    tls_test_message(list(tls12 = tls12, tls13 = tls13, tested_at = Sys.time()))
-    tls_status_refresh(tls_status_refresh() + 1L)
+    tls12 <- cops_https_protocol_probe("tls1_2")
+    tls13 <- cops_https_protocol_probe("tls1_3")
+    https_test_message(list(tls12 = tls12, tls13 = tls13, tested_at = Sys.time()))
+    https_status_refresh(https_status_refresh() + 1L)
   }, ignoreInit = TRUE)
 
-  output$tls_test_result <- renderUI({
-    result <- tls_test_message()
+  output$https_test_result <- renderUI({
+    result <- https_test_message()
     if (is.null(result)) return(NULL)
     div(class = paste("cops-tls-probe", if (result$tls12 && result$tls13) "ok" else "warn"),
       strong("Protocol probe: "),
@@ -3531,97 +3465,8 @@ server <- function(input, output, session) {
     )
   })
 
-  observeEvent(input$tls_copy_fingerprint, {
-    if (!isTRUE(authenticated())) return()
-    fingerprint <- cops_tls_certificate_snapshot()$device_ca_sha256
-    if (!identical(fingerprint, "Unavailable")) {
-      session$sendCustomMessage("cops:copy-text", list(text = fingerprint))
-      showNotification("Device CA fingerprint copied", type = "message", session = session)
-    } else {
-      showNotification("Device CA fingerprint is unavailable", type = "warning", session = session)
-    }
-  }, ignoreInit = TRUE)
-
-  output$tls_enrollment_logs <- DT::renderDT({
-    if (!isTRUE(authenticated()) ||
-        !cops_user_has_capability(session_user(), "auth:audit:view")) return(NULL)
-    tls_status_refresh()
-    df <- cops_tls_enrollment_logs(200L)
-    if (nrow(df) == 0L) {
-      df <- data.frame(event_time = character(), event_type = character(), username = character(),
-                       device_id = character(), serial = character(), source_ip = character(),
-                       detail = character(), stringsAsFactors = FALSE)
-    }
-    DT::datatable(df, rownames = FALSE, options = list(pageLength = 20,
-      order = list(list(0, "desc")), deferRender = TRUE, scrollX = TRUE))
-  })
-
-  output$tls_enrollment_table <- DT::renderDT({
-    if (!isTRUE(authenticated()) ||
-        !cops_user_has_capability(session_user(), "auth:audit:view")) return(NULL)
-    tls_status_refresh()
-    df <- cops_enrollment_list(1000L)
-    if (nrow(df) == 0L) {
-      df <- data.frame(enrollment_id = character(), username = character(),
-                       status = character(), detected_os = character(),
-                       detected_browser = character(), created_at = character(),
-                       expires_at = character(), used_at = character(), failure_reason = character(),
-                       stringsAsFactors = FALSE)
-    }
-    DT::datatable(df, rownames = FALSE, selection = "single", options = list(
-      pageLength = 10, order = list(list(5, "desc")), deferRender = TRUE, scrollX = TRUE))
-  })
-
-  output$tls_device_table <- DT::renderDT({
-    if (!isTRUE(authenticated()) ||
-        !cops_user_has_capability(session_user(), "auth:audit:view")) return(NULL)
-    tls_status_refresh()
-    df <- cops_device_list(1000L)
-    if (nrow(df) == 0L) {
-      df <- data.frame(device_id = character(), username = character(), serial = character(),
-                       status = character(), issued_at = character(), expires_at = character(),
-                       days_left = integer(), last_seen = character(), reason = character(),
-                       stringsAsFactors = FALSE)
-    }
-    DT::datatable(df, rownames = FALSE, selection = "single", options = list(
-      pageLength = 15, order = list(list(4, "desc")), deferRender = TRUE, scrollX = TRUE))
-  })
-
-  observeEvent(input$tls_device_table_rows_selected, {
-    req(authenticated())
-    df <- cops_device_list(1000L)
-    idx <- input$tls_device_table_rows_selected
-    if (length(idx) == 1L && idx <= nrow(df)) {
-      tls_selected_device(as.list(df[idx, ]))
-    } else {
-      tls_selected_device(NULL)
-    }
-  })
-
-  change_device_status <- function(status) {
-    if (!isTRUE(authenticated()) ||
-        !cops_user_has_capability(session_user(), "auth:users:manage")) {
-      showNotification("No permission to manage devices", type = "error", session = session)
-      return()
-    }
-    d <- tls_selected_device()
-    if (is.null(d)) {
-      showNotification("Select a registered device", type = "warning", session = session)
-      return()
-    }
-    reason <- paste("Changed from COPS Security UI by", session_user())
-    if (isTRUE(cops_device_admin_action(as.character(d$device_id), status, session_user(), reason))) {
-      showNotification(paste("Device status changed to", status), type = "message", session = session)
-      tls_selected_device(NULL); tls_status_refresh(tls_status_refresh() + 1L)
-    } else {
-      showNotification("Device status change failed; review the device security log", type = "error", session = session)
-    }
-  }
-
-  observeEvent(input$tls_device_enable, change_device_status("ACTIVE"), ignoreInit = TRUE)
-  observeEvent(input$tls_device_disable, change_device_status("DISABLED"), ignoreInit = TRUE)
-  observeEvent(input$tls_device_revoke, change_device_status("REVOKED"), ignoreInit = TRUE)
-  observeEvent(input$tls_refresh, tls_status_refresh(tls_status_refresh() + 1L), ignoreInit = TRUE)
+  observeEvent(input$https_refresh,
+               https_status_refresh(https_status_refresh() + 1L), ignoreInit = TRUE)
 
   output$auth_status_summary <- renderUI({
     if (!isTRUE(authenticated())) return(NULL)

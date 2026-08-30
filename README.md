@@ -53,9 +53,9 @@ COPS management host
   └── Slurm collector over SSH ─────► scheduler head nodes
 ```
 
-The Shiny process, enrollment service, and console proxy bind to loopback in
-production. The public frontend terminates HTTPS, forwards WebSockets, and can
-optionally validate per-device client certificates. The management host
+The Shiny process and console proxy bind to loopback in production. The public
+frontend terminates HTTPS and forwards WebSockets. Browser access uses the
+server certificate only; COPS does not operate a client-certificate gate. The management host
 initiates the reverse tunnel; the frontend is not a collection jump host.
 
 ### Cache-driven frontend
@@ -166,22 +166,15 @@ intervals; detailed operational tables remain available elsewhere in COPS.
 Lifecycle output is a snapshot-based screening aid, not an automated server
 retirement decision.
 
-### Authentication and device onboarding
+### Authentication and HTTPS
 
-COPS supports Linux/SSSD identity eligibility, email-assisted TOTP enrollment
-and reset, server-side viewer/operator/admin capabilities, session controls,
-rate limiting, maintenance modes, and audit logging.
+COPS uses ordinary server-authenticated HTTPS plus Linux/SSSD identity,
+email-assisted TOTP enrollment and reset, server-side
+viewer/operator/admin capabilities, session controls, rate limiting,
+maintenance modes, and audit logging. It does not require a browser or device
+certificate.
 
-An optional HTTPS/mTLS onboarding service can issue device certificates from a
-separate Device CA. The installer creates the private key locally, verifies the
-approved Server CA fingerprint, submits a CSR over HTTPS, and installs the
-result. Audit/optional/enforced rollout modes, registry state, revocation, CRL
-publication, and recovery are documented separately.
-
-![Device enrollment](docs/infographics/device-enrollment.svg)
-
-See [`docs/security.md`](docs/security.md) and
-[`docs/DEVICE_CERTIFICATE_ENROLLMENT.md`](docs/DEVICE_CERTIFICATE_ENROLLMENT.md).
+See [`docs/security.md`](docs/security.md) and [`docs/auth.md`](docs/auth.md).
 
 ## Requirements
 
@@ -199,12 +192,12 @@ frontend. Exact versions are site policy; the current tested baseline is R
 - A local `sendmail`-compatible interface if email is enabled.
 - Pandoc/Quarto plus report dependencies when HTML/PDF generation is enabled.
 
-### Optional frontend/enrollment components
+### HTTPS frontend
 
-- Nginx with TLS, WebSocket proxying, optional client-certificate validation,
-  and loopback access to reverse-tunnel endpoints.
-- Python 3.11 environment for the isolated enrollment service.
-- Separate Server CA and Device CA material managed outside the repository.
+- Nginx with server-side TLS, WebSocket proxying, and loopback access to the
+  reverse-tunnel endpoint.
+- A valid public or institutionally trusted server certificate and private key
+  managed outside the repository.
 
 ## Quick start for development
 
@@ -242,13 +235,10 @@ and [`docs/configuration.md`](docs/configuration.md).
    report paths.
 4. Install and validate the systemd units required by the site.
 5. Configure the HTTPS frontend and reverse tunnel with WebSocket support.
-6. Start device certificates in audit mode if used; never promote them
-   automatically.
-7. Run `bin/cops-sanity-check`, the test suite, a collection, notification
+6. Run `bin/cops-sanity-check`, the test suite, a collection, notification
    test, report regeneration, and browser smoke test before exposure.
 
-The complete procedures are in [`docs/installation.md`](docs/installation.md)
-and the [device enrollment guide](docs/DEVICE_CERTIFICATE_ENROLLMENT.md).
+The complete procedures are in [`docs/installation.md`](docs/installation.md).
 
 ## Configuration overview
 
@@ -262,7 +252,7 @@ and the [device enrollment guide](docs/DEVICE_CERTIFICATE_ENROLLMENT.md).
 | `COPS_AUTH_DB` / `COPS_MASTER_KEY` | Authentication state and protected TOTP key material |
 | `COPS_REPORTS_DIR` | Published cached reports |
 | `COPS_LIB_DIR` | Notification and operational databases |
-| `COPS_TLS_HOSTNAME` / `MTLS_MODE` | HTTPS hostname and device-certificate rollout mode |
+| `COPS_TLS_HOSTNAME` | Public HTTPS hostname used for certificate/status checks |
 
 Use `deploy/systemd/cops.env` as the environment template. See the full
 reference in [`docs/configuration.md`](docs/configuration.md).
@@ -286,7 +276,7 @@ Rscript --vanilla tests/test-network-report.R
 Rscript --vanilla tests/test-docs.R
 node --check www/network-topology.js
 node --check www/fetch-progress.js
-.venv-bootstrap/bin/python -m unittest tests.bootstrap.test_bootstrap -v
+Rscript --vanilla tests/test-https-security.R
 ./bin/cops-sanity-check
 ```
 
@@ -306,7 +296,6 @@ workstation. Test failures must be resolved before release.
 | [Network Topology](docs/network-topology.md) | Network operators |
 | [Notifications](docs/notifications.md) | Alerting administrators |
 | [Security](docs/security.md) | Security reviewers |
-| [Device Certificate Enrollment](docs/DEVICE_CERTIFICATE_ENROLLMENT.md) | PKI/deployment administrators |
 | [Troubleshooting](docs/troubleshooting.md) | Operators |
 | [Public Release Checklist](docs/public-release-checklist.md) | Release owners |
 | [Changelog](CHANGELOG.md) | All users |

@@ -1,2 +1,0 @@
-"""COPS certificate onboarding service."""
-

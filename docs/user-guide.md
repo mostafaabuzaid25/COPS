@@ -27,26 +27,9 @@ hardware. COPS intentionally hides actions that the active role cannot use.
 Use the HTTPS address supplied by your COPS administrator. Do not use the
 management host's loopback Shiny port directly.
 
-### Device certificate onboarding
-
-Some deployments require an approved device before the COPS login form is
-available. When onboarding is enabled:
-
-1. Open the HTTPS enrollment page.
-2. Enter your eligible Linux username.
-3. Complete the institutional email-code authorization.
-4. Download the approved Server CA and installer for your operating system.
-5. Verify the published SHA-256 CA fingerprint before installing trust.
-6. Run the installer. The device key is created locally; it is not uploaded.
-7. The installer submits a CSR, installs the client certificate, and verifies
-   mTLS through the enrollment API.
-8. Return to COPS and complete normal TOTP sign-in.
-
-![Device enrollment flow](infographics/device-enrollment.svg)
-
-A certificate proves possession of an approved device key. It does not replace
-your Linux identity, TOTP, role, or application permissions. See
-[`DEVICE_CERTIFICATE_ENROLLMENT.md`](DEVICE_CERTIFICATE_ENROLLMENT.md).
+The browser must show a valid HTTPS connection to the configured COPS hostname.
+COPS does not require a client or device certificate. If HTTPS trust fails,
+contact the site administrator rather than bypassing the browser warning.
 
 ### First-time TOTP setup
 
@@ -72,7 +55,7 @@ banned, outside the access policy, or requires manual approval.
 |---|---|
 | **Viewer** | Read dashboards, topology, node evidence, reports, and documentation |
 | **Operator** | Viewer access plus approved maintenance actions such as drain/resume |
-| **Admin** | Operator access plus power, inventory/configuration, users, rules, device administration, and destructive actions |
+| **Admin** | Operator access plus power, inventory/configuration, users, rules, and destructive actions |
 
 All checks are enforced on the server. A hidden or disabled browser control is
 not the authorization boundary.
@@ -334,7 +317,7 @@ are remote code execution by design.
 |---|---|
 | **Inventory** | Rack CSV review, editing, validation, and commissioning data |
 | **Auth Status** | Identity/mail/authentication state and audit evidence |
-| **Security** | HTTPS/device-certificate health, registered devices, authorizations, and security events |
+| **Security** | HTTPS certificate health, protocol testing, and proxy-boundary status |
 | **Users & Access** | Add/invite Linux users, approve/disable access, roles, and extra grants |
 | **Notifications** | Rules, routing, worker, outbox, and metric explorer |
 | **Cron Jobs** | Managed recurring operational jobs |
@@ -362,18 +345,17 @@ An application grant never creates a Linux/SSSD account. The identity must
 already satisfy site policy. Use the least capable role, record the reason for
 changes, and remove extra grants when they are no longer needed.
 
-### Device security
+### HTTPS security
 
-The Security page can test TLS, display the approved Device CA fingerprint,
-review registered devices/enrollment authorizations/events, and enable,
-disable, or revoke a selected device. Revocation is permanent for the
-certificate; re-enrollment is required.
+The Security page checks the public server certificate, accepted TLS protocol
+versions, expected host, and trusted reverse-proxy boundary. Browser clients
+do not need an issued certificate or device registration.
 
 ### Operational services
 
 Typical services include Shiny, refresh, tunnel, websockify, audit tailer,
-notification worker/timer, cron/timer, weekly report/timer, and the optional
-bootstrap enrollment service. Use `systemctl` and the service journals; do not
+notification worker/timer, cron/timer, and weekly report/timer. Use `systemctl`
+and the service journals; do not
 diagnose a background worker from browser state alone.
 
 ## Safety and evidence
@@ -387,7 +369,8 @@ diagnose a background worker from browser state alone.
   evidence.
 - Console sessions are isolated by node/session token and have a finite TTL.
 - Privileged actions are authorized and audited on the server.
-- Device mTLS augments rather than replaces user authentication.
+- Browser access is authorized by Linux identity, TOTP, role checks, and
+  server-side sessions after the HTTPS connection is established.
 
 See [`security.md`](security.md) for the full model.
 
@@ -395,7 +378,7 @@ See [`security.md`](security.md) for the full model.
 
 | Symptom | First checks |
 |---|---|
-| Login page unavailable | HTTPS certificate, frontend proxy, tunnel, Shiny listener, and device gate mode |
+| Login page unavailable | HTTPS server certificate, frontend proxy, tunnel, and Shiny listener |
 | TOTP fails | System time, account access state, rate limit, and reset workflow |
 | Rack node missing | Inventory row, rack filter/page, merged snapshot, and hostname mapping |
 | IPMI unavailable | BMC route, credential profile, session limit, and `ipmitool` test |
@@ -427,5 +410,4 @@ journalctl -u cops-hpc-ops-refresh -n 100 --no-pager
 - [Network Topology](network-topology.md)
 - [Notifications](notifications.md)
 - [Security](security.md)
-- [Device Certificate Enrollment](DEVICE_CERTIFICATE_ENROLLMENT.md)
 - [Public Release Checklist](public-release-checklist.md)

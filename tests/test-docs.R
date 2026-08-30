@@ -12,14 +12,12 @@ required <- c(
   "docs/infographics/data-flow.svg",
   "docs/infographics/network-topology-flow.svg",
   "docs/infographics/notification-pipeline.svg",
-  "docs/infographics/report-center.svg",
-  "docs/infographics/device-enrollment.svg"
+  "docs/infographics/report-center.svg"
 )
 for (path in required) if (!file.exists(path)) fail(paste("required file is missing:", path))
 
 markdown <- c("README.md", "CONTRIBUTING.md", "SECURITY.md", "CODE_OF_CONDUCT.md",
-              list.files("docs", pattern = "\\.md$", recursive = TRUE, full.names = TRUE),
-              "bootstrap/README.md")
+              list.files("docs", pattern = "\\.md$", recursive = TRUE, full.names = TRUE))
 markdown <- unique(markdown[file.exists(markdown)])
 
 link_pattern <- "!?\\[[^]]*\\]\\(([^)[:space:]]+)(?:[[:space:]]+['\"][^)]*['\"])?\\)"

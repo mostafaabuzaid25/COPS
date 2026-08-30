@@ -31,7 +31,7 @@ Use `deploy/systemd/cops.env` as the complete template. Important groups are:
 | Collection | `COPS_COLLECTION_DIR`, `COPS_COLLECTION_FILE`, `COPS_IPMI_CYCLE_FILE`, `COPS_CACHE_DIR` |
 | Authentication | `COPS_AUTH_DB`, `COPS_MASTER_KEY`, `COPS_AUTH_MODE_FILE`, `COPS_AUDIT_LOG` |
 | Notifications/reports | `COPS_NOTIFICATIONS_CONFIG`, `COPS_LIB_DIR`, `COPS_NOTIFY_SNAPSHOT`, `COPS_REPORTS_DIR`, `COPS_FROM_NAME`, `COPS_FROM_ADDRESS` |
-| HTTPS/device | `COPS_TLS_HOSTNAME`, `MTLS_MODE`, `SERVER_*`, `DEVICE_*`, `COPS_PROXY_SECRET_FILE` |
+| HTTPS | `COPS_TLS_HOSTNAME`, `SERVER_CA_CERT`, `SERVER_CERT`, `SERVER_KEY`, `COPS_PROXY_SECRET_FILE` |
 
 In production, `COPS_SHINY_HOST` must remain `127.0.0.1`.
 
@@ -166,23 +166,20 @@ COPS_Network_Report_Latest.pdf
 
 Publishing uses staging files so users do not receive partial reports.
 
-## HTTPS and device certificates
+## HTTPS
 
-The Server CA identifies the HTTPS hostname; the separate Device CA signs
-client-auth certificates. Key settings include:
+The frontend presents one server certificate for the configured public
+hostname. COPS does not use client certificates. Key settings include:
 
 | Variable | Purpose |
 |---|---|
 | `COPS_TLS_HOSTNAME` | Exact public HTTPS hostname expected by Shiny |
-| `MTLS_MODE` | `disabled`, `audit`, `optional`, or `enforced` |
 | `SERVER_CA_CERT`, `SERVER_CERT`, `SERVER_KEY` | Public-server trust and leaf material |
-| `DEVICE_CA_CERT`, `DEVICE_CA_KEY`, `DEVICE_CRL` | Device certificate authority and revocation |
-| `DEVICE_REGISTRY` | Enrollment and device state database |
 | `COPS_PROXY_SECRET_FILE` | Shared secret proving trusted reverse-proxy context |
 
-Do not reuse one CA for both purposes. Keep CA private keys and passphrases off
-the frontend. Follow the complete
-[device enrollment guide](DEVICE_CERTIFICATE_ENROLLMENT.md).
+Keep the server private key and any CA signing key outside the repository with
+the narrowest practical permissions. The browser authenticates the server;
+users authenticate with Linux identity and TOTP.
 
 ## Theme and colors
 
@@ -199,7 +196,7 @@ python3 -m json.tool "$COPS_CLUSTERS_CONFIG"
 ./bin/cops-sanity-check
 Rscript --vanilla tests/test-collection.R
 Rscript --vanilla tests/test-notifications.R
-Rscript --vanilla tests/test-tls-security.R
+Rscript --vanilla tests/test-https-security.R
 ```
 
 ## Related documentation

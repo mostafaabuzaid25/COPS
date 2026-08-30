@@ -12,7 +12,6 @@ cops_docs_list <- function() {
     list(id = "features",       title = "Feature Reference",  path = "docs/feature-reference.md"),
     list(id = "network-topo",   title = "Network Topology",   path = "docs/network-topology.md"),
     list(id = "notifications",  title = "Notifications",      path = "docs/notifications.md"),
-    list(id = "device-certs",   title = "Device Enrollment",  path = "docs/DEVICE_CERTIFICATE_ENROLLMENT.md"),
     list(id = "collectors",     title = "Collectors",         path = "docs/collectors.md"),
     list(id = "architecture",   title = "Architecture",       path = "docs/architecture.md"),
     list(id = "configuration",  title = "Configuration",      path = "docs/configuration.md"),

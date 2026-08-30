@@ -241,17 +241,6 @@ cops_send_enrollment_token <- function(username, token, expiry_min = 10) {
   cops_send_email(email, rendered$subject, rendered$text, body_html = rendered$html)
 }
 
-cops_send_device_enrollment_token <- function(username, token, expiry_min = 10) {
-  email <- cops_institutional_email_for(username)
-  if (is.null(email)) return(FALSE)
-  rendered <- cops_notification_render("device_enrollment_token", list(
-    username = username,
-    enrollment_code = token,
-    expires_minutes = expiry_min
-  ), html = TRUE)
-  cops_send_email(email, rendered$subject, rendered$text, body_html = rendered$html)
-}
-
 cops_send_reset_token <- function(username, token, expiry_min = 10) {
   email <- cops_institutional_email_for(username)
   if (is.null(email)) return(FALSE)

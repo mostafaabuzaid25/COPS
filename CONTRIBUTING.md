@@ -29,10 +29,10 @@ Rscript --vanilla tests/test-notifications.R
 Rscript --vanilla tests/test-custom-rules.R
 Rscript --vanilla tests/test-network-tree.R
 Rscript --vanilla tests/test-network-flow.R
+Rscript --vanilla tests/test-https-security.R
 Rscript --vanilla tests/test-docs.R
 node --check www/network-topology.js
 node --check www/fetch-progress.js
-.venv-bootstrap/bin/python -m unittest tests.bootstrap.test_bootstrap -v
 ```
 
 Run `./bin/cops-sanity-check` on a deployed host. A warning exit can be

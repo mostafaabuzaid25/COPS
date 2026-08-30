@@ -5,8 +5,6 @@
 ## Authentication chain
 
 ```text
-Optional approved device certificate
-              +
 Linux/SSSD identity eligibility
               +
 COPS access state (pending / allowed / disabled / banned)
@@ -16,8 +14,8 @@ TOTP
 server-side capabilities
 ```
 
-Device mTLS, when enforced, proves possession of an ACTIVE registered device
-key before login. It does not replace the user controls below.
+The browser connection is protected by ordinary server-authenticated HTTPS.
+COPS does not require or inspect a client/device certificate.
 
 ## Linux identity
 
@@ -52,8 +50,8 @@ not a replacement for TOTP during normal login.
 ## Sessions
 
 Successful login creates server-side session state and a browser token. Session
-restoration rechecks expiry and user access; device registry state is also
-rechecked when mTLS is enforced. Logout/revocation invalidates server state.
+restoration rechecks expiry and user access. Logout/revocation invalidates
+server state.
 
 ## Capabilities
 
@@ -62,7 +60,7 @@ capabilities. Common roles are:
 
 - viewer: read dashboards and reports;
 - operator: viewer plus approved maintenance operations;
-- admin: operator plus power, configuration, users, rules, and device security.
+- admin: operator plus power, configuration, users, rules, and security policy.
 
 Handlers call the server-side authorization guard before every state-changing
 operation. The browser is never trusted to enforce role boundaries.
@@ -77,9 +75,8 @@ sudo /opt/COPS/bin/cops-authctl maintenance --reason "Identity maintenance" --ex
 sudo /opt/COPS/bin/cops-authctl normal --reason "Maintenance complete"
 ```
 
-Invalid/unreadable control state fails closed to lockdown. Emergency device
-certificate rollback is separate and requires server access; see
-[`DEVICE_CERTIFICATE_ENROLLMENT.md`](DEVICE_CERTIFICATE_ENROLLMENT.md).
+Invalid or unreadable control state fails closed to lockdown. Recovery requires
+server access and an audited transition back to normal mode.
 
 ## Persistent state
 
@@ -100,13 +97,11 @@ proof of final mailbox delivery; use delivery history and the MTA log.
 Rscript --vanilla -e 'library(testthat); test_dir("tests/testthat")'
 Rscript --vanilla tests/test-invitations.R
 Rscript --vanilla tests/test-user-permissions.R
-Rscript --vanilla tests/test-tls-security.R
-.venv-bootstrap/bin/python -m unittest tests.bootstrap.test_bootstrap -v
+Rscript --vanilla tests/test-https-security.R
 ```
 
 ## Related documentation
 
 - [User Guide](user-guide.md)
 - [Security](security.md)
-- [Device Certificate Enrollment](DEVICE_CERTIFICATE_ENROLLMENT.md)
 - [Configuration](configuration.md)

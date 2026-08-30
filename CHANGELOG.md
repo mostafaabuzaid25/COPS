@@ -10,13 +10,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### HTTPS access simplification (2026-08-30)
+
+- Removed the browser certificate/public-key gate that could block valid users
+  after authentication when its CA asset was unavailable.
+- Removed the client-certificate enrollment service, registry, authorization
+  utilities, proxy directives, service units, templates, tests, and diagrams.
+- Kept server-authenticated HTTPS and the trusted reverse-proxy boundary;
+  application access now consistently uses Linux identity, TOTP, roles, and
+  server-side sessions.
+- Replaced the Security workspace with server-certificate, hostname, protocol,
+  and proxy-boundary checks.
+
 ### Documentation and public-release readiness (2026-08-30)
 
 - Rebuilt the README, installation, configuration, security, authentication,
   development, feature-reference, user-guide, notification, topology, and
   public-release documentation against the current product behavior.
-- Added current architecture, data-flow, topology, notification, report-center,
-  and device-enrollment SVG diagrams plus their Mermaid regeneration sources.
+- Added current architecture, data-flow, topology, notification, and
+  report-center SVG diagrams plus their Mermaid regeneration sources.
 - Added offline documentation integrity tests for required public files, local
   links, published diagram targets, accessible SVG titles, and valid SVG XML.
 - Added public community and security-policy files and a sanitized notification
