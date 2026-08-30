@@ -1,9 +1,7 @@
-flowchart TD
-    A["SSH / OS<br/>ip / ethtool / lldp"] --> B["Network Collector"]
-    B --> C["Normalize & Parse"]
-    C --> D["Subnet / Interface / Route Model"]
-    D --> E["Network Model Cache"]
-    E --> F["NOC Flow"]
-    E --> G["Tables, Search, Reports"]
-    F --> H["Browser"]
-    G --> H
+flowchart LR
+    C[COPS Network Discovery] --> D[Network domain]
+    D --> S[Subnet]
+    S -->|lazy expand| G[Hardware / cluster group]
+    G --> N[Node]
+    N --> T[Node drawer: Topology]
+    T --> I[Interface details]

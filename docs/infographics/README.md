@@ -5,24 +5,28 @@ render inline in GitHub Markdown and any modern browser. They should be treated
 as hand-written diagrams; regenerate them from Mermaid sources when the
 architecture changes significantly.
 
-## Mermaid source and placeholders
+## Mermaid sources and portable SVGs
 
-The `regenerate/` directory contains the canonical Mermaid `.mmd` sources and
-simple placeholder SVGs for the diagrams used by `docs/user-guide.md`. To
-re-render them, install the Mermaid CLI and run the script in
+The `regenerate/` directory contains canonical Mermaid `.mmd` sources and
+portable SVG renderings for the diagrams used by the public documentation. To
+re-render Mermaid-based variants, install the Mermaid CLI and follow
 [`regenerate/README.md`](regenerate/README.md).
 
 ## Index
 
 | Infographic | Description | Used In |
 |---|---|---|
-| [feature-overview.svg](feature-overview.svg) | 3x3 feature card grid with scale and tech stack | `README.md` |
-| [architecture-overview.svg](architecture-overview.svg) | Three-layer topology: Browser → <COPS_FND> → tunnel → <COPS_MGMT> → BMCs/Compute/Slurm | `README.md`, `docs/architecture.md` |
-| [data-flow.svg](data-flow.svg) | Parallel collection → atomic merge → cache → render | `README.md`, `docs/data-flow.md` |
+| [feature-overview.svg](feature-overview.svg) | Current product workspaces, collection, reports, notifications, and security | `README.md` |
+| [architecture-overview.svg](architecture-overview.svg) | HTTPS frontend → tunnel → management services → managed infrastructure | `README.md`, `docs/architecture.md` |
+| [data-flow.svg](data-flow.svg) | Independent collection → atomic merge → UI, reports, and notification consumers | `README.md`, `docs/data-flow.md` |
 | [rack-node-ui.svg](rack-node-ui.svg) | Rack view slots + node drawer tabs with CPU diagram | `README.md`, `docs/node-viewer.md` |
 | [gpu-monitoring.svg](gpu-monitoring.svg) | GPU PCB cards, progress bars, dynamic badge states | `README.md`, `docs/gpu.md` |
 | [security-model.svg](security-model.svg) | RBAC, credential isolation, drain interlock, audit | `README.md`, `docs/security.md`, `docs/ipmi.md` |
 | [console-flow.svg](console-flow.svg) | SOL and SSH terminal connection + input handling | `README.md`, `docs/node-viewer.md`, `docs/security.md` |
+| [network-topology-flow.svg](network-topology-flow.svg) | Domain → subnet → group → node → detail navigation | `README.md`, `docs/user-guide.md`, `docs/network-topology.md` |
+| [notification-pipeline.svg](notification-pipeline.svg) | Metric/event/custom-rule batching, outbox, and sendmail | `README.md`, `docs/user-guide.md`, `docs/notifications.md` |
+| [report-center.svg](report-center.svg) | Snapshot summarization and reusable HTML/PDF publishing | `README.md`, `docs/user-guide.md` |
+| [device-enrollment.svg](device-enrollment.svg) | HTTPS trust, local key generation, CSR, mTLS, and TOTP | `README.md`, `docs/user-guide.md`, `docs/DEVICE_CERTIFICATE_ENROLLMENT.md` |
 
 ## Mermaid Diagrams
 

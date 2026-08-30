@@ -1,5 +1,11 @@
 # COPS — Deep Review Report
 
+> **Historical audit snapshot (2026-08-28).** Findings preserve the evidence
+> and status recorded during that review; they are not a current release
+> assessment. Use the test suite and
+> [`public-release-checklist.md`](public-release-checklist.md) for current
+> readiness.
+
 **Scope:** source, configuration, scripts, deployment, tests, and runtime behavior of `<COPS_APP_DIR>`.
 **Date:** 2026-08-28.
 

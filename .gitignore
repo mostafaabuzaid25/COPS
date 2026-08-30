@@ -11,6 +11,14 @@ config/fetch_progress_summary.json
 config/*.bak
 config/*.orig
 config/cron-jobs.yml
+config/notifications.local.yml
+
+# Databases and other mutable application state
+*.sqlite
+*.sqlite-*
+*.db
+/www/cert-tokens/*.crt
+/cops-root-ca.crt
 
 # Credentials and secrets — NEVER commit
 *.secret
@@ -35,6 +43,9 @@ config/*secret*
 
 # Generated reports
 *.pdf.tmp
+/reports/
+/www/reports/*.html
+/www/reports/*.pdf
 
 # OS artifacts
 .DS_Store

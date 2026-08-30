@@ -9,8 +9,10 @@ Use this checklist before mirroring or publishing a COPS source snapshot.
 - [ ] Run `Rscript --vanilla tests/test-docs.R` and resolve every failure.
 - [ ] Run the application, collection, notification, network, report, auth,
       theme, and bootstrap tests documented in `AGENTS.md`.
-- [ ] Replace live notification recipients with `example.edu` values or move
-      the active notification configuration outside the public checkout.
+- [ ] Copy the live notification routing file to
+      `/etc/cops-hpc-ops/notifications.yml`, set `COPS_NOTIFICATIONS_CONFIG`,
+      verify test delivery, and leave only sanitized examples in the public
+      checkout.
 - [ ] Confirm tracked rack, cluster, BMC-map, site, auth, and permission files
       contain examples only.
 - [ ] Remove generated CA certificates and enrollment-token downloads from the

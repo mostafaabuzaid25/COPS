@@ -105,7 +105,7 @@ COPS_NOTIFICATION_TEMPLATES <- list(
     text = paste(
       "Hello {{username}},",
       "",
-      "COPS requires an HTTPS connection. The attached {{crt_name}} is the COPS HTTPS root certificate. Install it in Trusted Root Certification Authorities so your browser trusts https://cops.case.edu.",
+      "COPS requires an HTTPS connection. The attached {{crt_name}} is the COPS HTTPS root certificate. Install it in Trusted Root Certification Authorities so your browser trusts {{cops_url}}.",
       "",
       "Your public key (enter this in the COPS gate):",
       "{{public_key}}",
@@ -275,6 +275,10 @@ cops_notification_render <- function(template, data, html = FALSE) {
   }
   if (is.null(tmpl)) stop("Unknown template: ", template)
 
+  if (is.null(data$cops_url) || !nzchar(as.character(data$cops_url)[1L])) {
+    host <- tryCatch(as.character(cops_site()$fnd)[1L], error = function(e) "cops.example.edu")
+    data$cops_url <- paste0("https://", host)
+  }
   safe_data <- data
   if (isTRUE(html)) {
     for (nm in names(safe_data)) {

@@ -9,13 +9,14 @@ the existing local `sendmail` interface.
 
 COPS uses only the local `sendmail` interface (`/usr/sbin/sendmail` by
 default). The path can be changed with `mail.sendmail_path` in
-`config/notifications.yml` or `COPS_SENDMAIL_PATH`. If it is unavailable,
+the file selected by `COPS_NOTIFICATIONS_CONFIG` or `COPS_SENDMAIL_PATH`. If it is unavailable,
 messages remain in the durable outbox and retry on schedule. COPS records local
 sendmail acceptance; final relay delivery remains visible in the host mail log.
 
 ## Configuration
 
-`config/notifications.yml` controls:
+`COPS_NOTIFICATIONS_CONFIG` controls the live routing file (with
+`config/notifications.yml` as the development fallback). It controls:
 
 - Enabled/disabled state
 - Recipient groups and rules
@@ -221,8 +222,9 @@ rule-based alerts.
 The **Config > Notifications > Rules** tab is split into two areas:
 
 - **Rule Catalog** — all metric rules (the original rule engine).
-- **Custom Rules** — user-defined Bash or Python scripts that run on a schedule
-  and display their output as either a CSV table or a plain-text log.
+- **Custom Rules** — administrator-authored Bash or Python commands that run
+  independently on every SSH-managed node in a selected scope and produce one
+  combined CSV email table.
 
 Each custom rule contains:
 
@@ -230,27 +232,54 @@ Each custom rule contains:
 |-------|---------|
 | Rule name / description | Identification and notes |
 | Script type | Bash or Python (dropdown) |
-| Script text | The script body; a shebang is added only if missing |
-| Output format | CSV table or text log (dropdown) |
+| Command / script | The body executed once per scoped node |
+| Output | CSV written to standard output; COPS adds node execution columns |
 | Schedule | Months / days / hours / minutes / seconds interval |
-| Scope | Same scope types as metric rules; scoped host list is exposed to the script |
+| Scope | All, cluster(s), node(s), rack, node type, CPU, GPU, or has-GPU |
 | Recipient group | Optional COPS group to email the output to |
 | Enabled | Whether the scheduler runs it |
 | Dry run | Runs on schedule but prefixes status with `DRY_RUN_` and does not email |
 
-The scoped host list is passed to the script as the `COPS_SCOPE_NODES`
-environment variable. The **Test Rule** button executes the selected rule
-immediately without changing its schedule. Results, exit code, duration, and
-output are shown in the detail panel; CSV output is rendered as a table.
+The worker resolves the scope to validated SSH targets, transports the script
+without interpolating it into the local shell, and executes one bounded `pdsh`
+fan-out. Each node runs the selected interpreter independently. The combined
+schema always begins with `Hostname` and `Status`, includes the command's CSV
+columns, and ends with `Error`.
 
-Custom rules are evaluated by `bin/cops-notify process` (called from
-`bin/cops-refresh` after each collection cycle), so the effective resolution is
-the refresh interval. When a recipient group is selected and the script succeeds,
-the output is queued as a COPS branded email: CSV results are rendered as a
-table; text results are shown as a `<pre>` code block.
+A one-line result is data rather than a header. For example:
 
-Scripts run with a 120-second timeout and a 1 MiB output cap. Output is stored
-in the `custom_rules` table and rotated by normal SQLite retention.
+```bash
+echo "hello,world"
+```
+
+produces `Column 1 = hello` and `Column 2 = world` for every responding node.
+For named columns, print a header followed by at least one data row:
+
+```bash
+printf 'check,value\nkernel,%s\n' "$(uname -r)"
+```
+
+The **Test Rule** button executes immediately without changing schedule state.
+**Send Test Email** uses the real branded table and outbox. Successful and
+failed nodes remain together, with transport/script failures in their row.
+
+Custom rules are evaluated by `bin/cops-notify process`, including the call
+after collection. Their effective resolution is the worker/refresh cadence.
+An atomic database claim prevents concurrent workers from executing and
+emailing the same due rule twice. Remote execution happens after the metric
+rule transaction commits so unreachable nodes cannot hold the notification
+database write lock.
+
+The default remote timeout is 60 seconds and the default fan-out is 32, bounded
+by `COPS_CUSTOM_RULE_TIMEOUT` and `COPS_CUSTOM_RULE_FANOUT`. Scripts are limited
+to 64 KiB. Normalized CSV output and schedule state are stored in
+`custom_rules`.
+
+> Custom rules are remote code execution by design. Restrict authoring to
+> trusted administrators, use the narrowest scope, test before enabling, and
+> avoid printing secrets.
+
+![Notification pipeline](infographics/notification-pipeline.svg)
 
 ## Security
 

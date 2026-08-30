@@ -1,97 +1,112 @@
-# COPS Authentication, Access Control, and Authorization
+# Authentication, Access, and Authorization
 
-## Architecture
+> [← Back to README](../README.md)
+
+## Authentication chain
 
 ```text
-Linux/SSSD
-    → identity (getent passwd, id -nG)   READ ONLY
-
-COPS user_access database
-    → allowed / pending / banned
-
-institutional email (username@<COPS_INSTITUTIONAL_DOMAIN>)
-    → TOTP enrollment and reset verification
-
-TOTP (RFC 6238)
-    → authentication
-
-Linux groups
-    → COPS capabilities (config/permissions.yml)
-
-existing server mail
-    → token delivery   READ ONLY
-
-root cops-authctl
-    → maintenance mode
+Optional approved device certificate
+              +
+Linux/SSSD identity eligibility
+              +
+COPS access state (pending / allowed / disabled / banned)
+              +
+TOTP
+              +
+server-side capabilities
 ```
 
-## Concepts
+Device mTLS, when enforced, proves possession of an ACTIVE registered device
+key before login. It does not replace the user controls below.
 
-* **Linux identity** — `getent passwd USER`, `id -nG USER`. COPS never modifies Linux.
-* **COPS user access** — local `user_access` table: `PENDING`, `ALLOWED`, `BANNED`.
-* **TOTP** — RFC 6238 one-time passwords; secrets encrypted at rest with libsodium.
-* **Linux group capabilities** — each recognized Linux group maps to a list of capabilities.
+## Linux identity
 
-## Database
+COPS reads Linux/SSSD identity and group membership with standard account
+lookups. It never creates, deletes, renames, unlocks, or changes passwords for
+system/directory accounts.
 
-`<COPS_AUTH_DB>` (configurable via `COPS_AUTH_DB`)
+An administrator can add/invite an existing eligible identity to COPS. Public
+enrollment responses are deliberately generic to limit account enumeration.
 
-Tables: `user_access`, `totp_users`, `enrollment_tokens`, `auth_sessions`, `audit_log`.
+## Application access state
 
-Master key: `<COPS_MASTER_KEY>` (root `0600`).
+The authentication database tracks whether an identity is pending, allowed,
+disabled, or banned. Disabling/banning revokes active application sessions but
+does not change the underlying Linux account.
 
-## Initial setup
+Bootstrap administrators are configured explicitly and should be minimized.
 
-```bash
-sudo mkdir -p $(dirname <COPS_MASTER_KEY>) $(dirname <COPS_AUTH_MODE_FILE>)
-sudo chmod 0700 $(dirname <COPS_MASTER_KEY>)
-sudo chmod 0750 $(dirname <COPS_AUTH_DB>)
-sudo openssl rand -hex 32 | sudo tee <COPS_MASTER_KEY>
-sudo chmod 0600 <COPS_MASTER_KEY>
-sudo chown root:root <COPS_MASTER_KEY>
-```
+## TOTP enrollment and reset
 
-Set `COPS_BOOTSTRAP_ADMINS=root` (or a comma-separated list of Linux users that should be `ALLOWED` automatically).
+1. The user requests access or reset with a Linux username.
+2. COPS verifies eligibility and policy without disclosing the result publicly.
+3. A short-lived code is sent through the existing local sendmail interface to
+   the derived institutional address.
+4. After code verification, COPS displays a QR/secret.
+5. The user proves the current RFC 6238 code to activate it.
 
-## Enrollment
+TOTP secrets are protected at rest using `COPS_MASTER_KEY`, stored outside git
+with restrictive permissions. Email codes are short-lived, rate-limited, and
+not a replacement for TOTP during normal login.
 
-1. Admin allows a Linux user on the **Users & Access** tab.
-2. User clicks "Set up authenticator", enters Linux username.
-3. COPS verifies the account is `ALLOWED` and sends an enrollment token to `username@<COPS_INSTITUTIONAL_DOMAIN>`.
-4. User enters the token, scans the QR code, and verifies the first 6-digit code.
+## Sessions
 
-## Login
-
-1. User enters Linux username and current TOTP code.
-2. COPS verifies Linux account, `ALLOWED` state, TOTP, and group capabilities.
-3. A server-side session is created and stored in `localStorage`.
-
-## Banning a user
-
-Banning a user on **Users & Access** immediately updates `user_access` and revokes all active sessions.
-
-## Maintenance mode
-
-Root only, outside Shiny:
-
-```bash
-sudo <COPS_APP_DIR>/bin/cops-authctl status
-sudo <COPS_APP_DIR>/bin/cops-authctl maintenance --reason "SSSD work" --expires-in 60m
-sudo <COPS_APP_DIR>/bin/cops-authctl normal --reason "SSSD work complete"
-```
-
-Invalid or unreadable control file causes `LOCKDOWN`.
-
-## Mail
-
-COPS submits authentication email through the server's local `sendmail` interface. It never installs, configures, restarts, or modifies the host mail service.
+Successful login creates server-side session state and a browser token. Session
+restoration rechecks expiry and user access; device registry state is also
+rechecked when mTLS is enforced. Logout/revocation invalidates server state.
 
 ## Capabilities
 
-Configured in `config/permissions.yml`. Admin groups can be added by the system administrator outside COPS.
+`config/permissions.yml` maps Linux groups and application roles to
+capabilities. Common roles are:
+
+- viewer: read dashboards and reports;
+- operator: viewer plus approved maintenance operations;
+- admin: operator plus power, configuration, users, rules, and device security.
+
+Handlers call the server-side authorization guard before every state-changing
+operation. The browser is never trusted to enforce role boundaries.
+
+## Operational modes
+
+Root manages authentication mode outside the browser:
+
+```bash
+sudo /opt/COPS/bin/cops-authctl status
+sudo /opt/COPS/bin/cops-authctl maintenance --reason "Identity maintenance" --expires-in 60m
+sudo /opt/COPS/bin/cops-authctl normal --reason "Maintenance complete"
+```
+
+Invalid/unreadable control state fails closed to lockdown. Emergency device
+certificate rollback is separate and requires server access; see
+[`DEVICE_CERTIFICATE_ENROLLMENT.md`](DEVICE_CERTIFICATE_ENROLLMENT.md).
+
+## Persistent state
+
+`COPS_AUTH_DB` stores access, protected TOTP records, tokens, sessions,
+invitations, grants, and audit metadata. `COPS_MASTER_KEY` and any legacy
+password material are separate root-protected files. Back up database and
+master key together; losing one can make protected TOTP state unusable.
+
+## Mail
+
+COPS submits through the configured local `sendmail` interface. It does not
+install, configure, restart, or modify the host MTA. Local acceptance is not
+proof of final mailbox delivery; use delivery history and the MTA log.
 
 ## Tests
 
 ```bash
-Rscript -e 'library(testthat); test_dir("tests/testthat")'
+Rscript --vanilla -e 'library(testthat); test_dir("tests/testthat")'
+Rscript --vanilla tests/test-invitations.R
+Rscript --vanilla tests/test-user-permissions.R
+Rscript --vanilla tests/test-tls-security.R
+.venv-bootstrap/bin/python -m unittest tests.bootstrap.test_bootstrap -v
 ```
+
+## Related documentation
+
+- [User Guide](user-guide.md)
+- [Security](security.md)
+- [Device Certificate Enrollment](DEVICE_CERTIFICATE_ENROLLMENT.md)
+- [Configuration](configuration.md)

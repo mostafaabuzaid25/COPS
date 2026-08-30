@@ -124,12 +124,13 @@ gateways, VLANs, BMC, neighbors, LLDP, and health findings.
 
 ### Export
 
-- **CSV exports** for each table
-- **JSON snapshot** of the normalized network model
-- **Text report** with executive summary, infographic, subnets, gateways,
-  VLANs, nodes per subnet, interfaces, BMC, routes, bonding, MTU, link speeds,
-  warnings, duplicate IP/MAC findings, missing data, recommendations, sources,
-  and collection timestamp
+- **CSV** interface export and **JSON** normalized-model export from the
+  Network workspace.
+- **Reports → Network Infrastructure Report** provides a cached, summarized
+  report with network domains, subnet coverage, interface states, routes, BMC
+  reachability, findings, provenance, and recommendations.
+- The report can be regenerated and repeatedly opened/downloaded as
+  self-contained HTML or printable PDF without tying up the Shiny session.
 
 ## Health Findings
 
@@ -154,10 +155,15 @@ not exposed as a Network sub-tab.
 2. **Network domain** — Management, HPC / Compute, Storage, BMC / OOB,
    Internal / Private, or Unknown.
 3. **Subnet** — stable CIDR row with node count, density, and findings.
-4. **Node** — loaded only when its subnet is expanded.
+4. **Hardware / cluster group** — labels the discovered node cohort when group
+   evidence is available.
+5. **Node** — loaded only when its subnet is expanded; selecting it opens the
+   node drawer at Topology and continues to interface details.
 
 Subnet detail remains separate from hierarchy expansion: select the subnet body
 to open its modal; select its `+` control to load nodes inline.
+
+![Network topology expansion](infographics/network-topology-flow.svg)
 
 ### Search and detail
 

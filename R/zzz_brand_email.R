@@ -23,6 +23,8 @@ cops_email_html_wrap <- function(body_html, max_width = 680L,
   }
   wrapper <- gsub("{{max_width}}", as.character(max(560L, as.integer(max_width)[1])), wrapper, fixed = TRUE)
   wrapper <- gsub("{{preheader}}", preheader, wrapper, fixed = TRUE)
+  host <- tryCatch(as.character(cops_site()$fnd)[1L], error = function(e) "cops.example.edu")
+  wrapper <- gsub("{{cops_url}}", paste0("https://", host), wrapper, fixed = TRUE)
   gsub("{{body}}", body_html, wrapper, fixed = TRUE)
 }
 
@@ -83,7 +85,7 @@ if (exists("COPS_NOTIFICATION_TEMPLATES")) {
       "",
       "Notable events: {{daily_summary}}",
       "",
-      "Open https://cops.case.edu for full details.",
+      "Open {{cops_url}} for full details.",
       "",
       "COPS Cluster Operations",
       sep = "\n"
@@ -104,7 +106,7 @@ if (exists("COPS_NOTIFICATION_TEMPLATES")) {
       "Highlights: {{weekly_summary}}",
       "Clusters: {{clusters_summary}}",
       "",
-      "Open https://cops.case.edu for full details.",
+      "Open {{cops_url}} for full details.",
       "",
       "COPS Cluster Operations",
       sep = "\n"
@@ -126,7 +128,7 @@ if (exists("COPS_NOTIFICATION_TEMPLATES")) {
       "",
       "Timestamp: {{snapshot_timestamp}}",
       "",
-      "Open https://cops.case.edu for full details.",
+      "Open {{cops_url}} for full details.",
       "",
       "COPS Cluster Operations",
       sep = "\n"
@@ -148,7 +150,7 @@ if (exists("COPS_NOTIFICATION_TEMPLATES")) {
       "",
       "Timestamp: {{snapshot_timestamp}}",
       "",
-      "Open https://cops.case.edu for full details.",
+      "Open {{cops_url}} for full details.",
       "",
       "COPS Cluster Operations",
       sep = "\n"
@@ -169,7 +171,7 @@ if (exists("COPS_NOTIFICATION_TEMPLATES")) {
       "",
       "Timestamp: {{snapshot_timestamp}}",
       "",
-      "Open https://cops.case.edu for full details.",
+      "Open {{cops_url}} for full details.",
       "",
       "COPS Cluster Operations",
       sep = "\n"

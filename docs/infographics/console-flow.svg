@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 480" font-family="'Segoe UI', Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 480" font-family="'Segoe UI', Arial, sans-serif" role="img" aria-labelledby="title">
+  <title id="title">COPS console and terminal architecture</title>
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0%" stop-color="#0d1117"/>
@@ -43,7 +44,7 @@
   <line x1="500" y1="110" x2="540" y2="110" stroke="#58a6ff" stroke-width="2" marker-end="url(#arr)"/>
 
   <rect x="545" y="85" width="120" height="50" rx="6" fill="#5b3a1b" stroke="#e7b84b" stroke-width="2"/>
-  <text x="605" y="105" text-anchor="middle" fill="#f0cf87" font-size="10" font-weight="700"><COPS_MGMT></text>
+  <text x="605" y="105" text-anchor="middle" fill="#f0cf87" font-size="10" font-weight="700">&lt;COPS_MGMT&gt;</text>
   <text x="605" y="120" text-anchor="middle" fill="#a0aab8" font-size="8">ssh -t</text>
 
   <line x1="665" y1="110" x2="705" y2="110" stroke="#ed6b6b" stroke-width="2" marker-end="url(#arrR)"/>
@@ -80,7 +81,7 @@
   <line x1="500" y1="260" x2="540" y2="260" stroke="#3fb950" stroke-width="2" marker-end="url(#arrG)"/>
 
   <rect x="545" y="235" width="120" height="50" rx="6" fill="#5b3a1b" stroke="#e7b84b" stroke-width="2"/>
-  <text x="605" y="255" text-anchor="middle" fill="#f0cf87" font-size="10" font-weight="700"><COPS_MGMT></text>
+  <text x="605" y="255" text-anchor="middle" fill="#f0cf87" font-size="10" font-weight="700">&lt;COPS_MGMT&gt;</text>
   <text x="605" y="270" text-anchor="middle" fill="#a0aab8" font-size="8">ProxyJump -J</text>
 
   <line x1="665" y1="260" x2="705" y2="260" stroke="#3fb950" stroke-width="2" marker-end="url(#arrG)"/>
@@ -92,7 +93,7 @@
   <!-- SSH details -->
   <rect x="50" y="295" width="800" height="50" rx="6" fill="#0d1117" stroke="#21262d"/>
   <text x="70" y="315" fill="#8b949e" font-size="9" font-weight="700">SSH TERMINAL LIFECYCLE</text>
-  <text x="70" y="330" fill="#c9d1d9" font-size="9">▸ Direct SSH: <COPS_MGMT> → compute node ▸ accept-new for private-net host keys</text>
+  <text x="70" y="330" fill="#c9d1d9" font-size="9">▸ Direct SSH: &lt;COPS_MGMT&gt; → compute node ▸ accept-new for private-net host keys</text>
   <text x="70" y="340" fill="#c9d1d9" font-size="9">▸ Same route as SSH collector and SOL console ▸ 500ms capture poll ▸ Detachable (survives browser close)</text>
 
   <!-- Input handling -->

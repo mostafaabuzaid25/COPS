@@ -90,9 +90,9 @@ diminishing returns above ~24.
 ```
 
 <COPS_MGMT> connects directly to each compute node via `ssh`. The combined
-worker (`bin/cops-collect-one-node`) first checks IPMI power state and only
-runs the SSH probe when the node is powered on, `unknown`, or `bmc_unreachable`.
-Explicitly `off` nodes are skipped.
+worker (`bin/cops-collect-one-node`) first checks IPMI power state and runs the
+SSH probe when power is `on`, `unknown`, or `bmc_unreachable`. Only an explicit
+`off` result suppresses SSH.
 
 ### What it collects
 
@@ -193,12 +193,14 @@ slower IPMI/SSH full sweep.
 `collection/state/slurm.json` — same structure, with `state: "not_configured"`
 when no clusters are configured.
 
-## Progress tracking
+## Streaming progress tracking
 
-Per-node loops call `cops_write_source_progress()` at a throttled ~350 ms
-cadence (not `cops_write_source_state()`, which would perform one atomic file
-replacement per node). The final call of each loop passes `force = TRUE` to
-ensure the completed state is written.
+Workers emit start markers and atomic raw results while the parent observes the
+fan-out at a 100 ms cadence. UI writes are batched, and the browser receives a
+compact live model with five phases: Prepare, Fleet scan, Scheduler, Snapshot,
+and Complete. The view presents completed/active/remaining/issues, throughput,
+estimated time, active workers, and a bounded live event stream. Final writes
+are forced so 100% progress always advances through Snapshot to Complete.
 
 ## Merge
 

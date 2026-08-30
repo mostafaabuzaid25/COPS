@@ -2,175 +2,142 @@
 
 > [← Back to README](../README.md)
 
-## Repository layout
+## Repository map
 
-```
-<COPS_APP_DIR>/          # Shiny frontend (source of truth)
-├── app.R                  # Shiny entry point
-├── R/                     # Backend logic
-│   ├── api_client.R       # Backend interface, power control, SOL, SSH terminal
-│   ├── auth.R             # Authentication, authorization, input validation, audit
-│   ├── cache.R            # Local snapshot cache and background refresh
-│   ├── collect.R          # Three independent collectors + merge engine
-│   ├── node_ui.R          # Node drawer tabs (Overview, Topology, Cluster/Groups, Jobs, SEL, BIOS/Hardware, Maintenance)
-│   ├── rack_config.R      # Local rack layout loading and merge
-│   ├── rack_ui.R          # Rack view rendering, colors, legends
-│   ├── rack_pdf.R         # PDF export for rack layouts
-│   └── ssh.R              # Managed SSH connections (R ssh package)
-├── bin/                   # CLI scripts
-│   ├── cops-refresh        # Background refresh loop
-│   ├── cops-fetch-missing  # Fetch Missing Data orchestrator
-│   ├── cops-collect        # Collection dispatcher
-│   ├── cops-sel-live       # Live SEL collection across all nodes
-│   └── ...
-├── config/                # Template config (not used at runtime)
-├── docs/                  # This documentation
-└── tests/                 # R regression tests
-    └── test-collection.R  # Collection architecture regression test
+```text
+app.R                     Shiny composition and application server
+R/                        source modules (auth, collection, UI, network, rules, reports)
+bin/                      collection, service, notification, report, auth, and PKI CLIs
+bootstrap/                isolated Python HTTPS/mTLS enrollment service
+config/                   sample/base non-secret configuration
+deploy/nginx/             HTTPS and mTLS frontend templates
+deploy/systemd/           services, timers, and environment template
+docs/                     public and operator documentation
+docs/infographics/        published SVGs and Mermaid regeneration sources
+reports/                  R Markdown/Quarto report templates and styles
+tests/                    R, JavaScript-adjacent, and Python tests
+www/                      browser assets, styles, topology components, email templates
+archive/python/           inactive historical Python collector stubs
 ```
 
-## R syntax check
+`R/app_sources.R` is the authoritative source order for modules loaded before
+`app.R`. Preserve dependencies when adding or moving a source file.
 
-Run before starting the app to catch parse errors:
+## Development environment
+
+Restore R dependencies from `renv.lock` according to project/site policy:
 
 ```bash
-cd <COPS_APP_DIR>
-for f in R/*.R app.R; do Rscript -e "invisible(parse('$f'))"; done
+Rscript --vanilla -e 'install.packages("renv")'
+Rscript --vanilla -e 'renv::restore()'
 ```
 
-## Test commands
-
-### R regression test
+The optional enrollment service uses Python 3.11:
 
 ```bash
-cd <COPS_APP_DIR>
-Rscript tests/test-collection.R
+python3.11 -m venv .venv-bootstrap
+.venv-bootstrap/bin/pip install -r bootstrap/requirements.txt
 ```
 
-This verifies the collection architecture invariants: IPMI-first ordering,
-power-gated SSH, independent sources, and merge correctness.
+Never point a development checkout at production credentials, auth/device
+databases, PKI, inventory, caches, reports, or managed networks.
 
-### Python tests (legacy collector)
-
-The legacy collector compatibility package lives at `<COPS_APP_DIR>` on
-<COPS_MGMT>. Its tests use captured real output from the cluster:
+## Run locally
 
 ```bash
-cd <COPS_APP_DIR>
-python3 -m unittest discover -s tests -q
+COPS_ENV=development \
+COPS_ALLOW_INSECURE_DEV=true \
+COPS_SHINY_HOST=127.0.0.1 \
+COPS_SHINY_PORT=3838 \
+Rscript --vanilla -e 'shiny::runApp(".", host="127.0.0.1", port=3838)'
 ```
 
-86 tests, all must stay green. They cover CPU/GPU/idle/mixed/drained/down
-nodes, SSH timeout, host-key failure, authentication failure, partial pdsh
-failure, broken NVIDIA driver, missing `nvidia-smi`, missing DCGM, disabled
-sensors, stale telemetry, malformed rack rows, and command-injection
-attempts.
+Browse to `http://127.0.0.1:3838` only from the development host or a local SSH
+forward. `COPS_ALLOW_INSECURE_DEV` is rejected as a production security model;
+real deployments use the trusted HTTPS proxy path.
 
-> **Test on <COPS_SLURM_HEAD_EXAMPLE>'s interpreter, not only <COPS_MGMT>'s.** <COPS_SLURM_HEAD_EXAMPLE> has
-> Python 3.6.8, which is much older than <COPS_MGMT>'s newer Python. Code that
-> works on newer Python may fail on 3.6 (see Python constraint below).
+## Design invariants
 
-### Backend self-check
+- Shiny renders the atomic merged snapshot and does not run remote collection
+  during page rendering.
+- IPMI, SSH, and Slurm remain independent; a failure cannot erase other
+  last-known-good sources.
+- Explicit power-off suppresses SSH; unknown/unreachable BMC state does not
+  automatically hide a potentially running host.
+- Missing data is unavailable with source/freshness metadata, never invented as
+  a live zero.
+- Every mutation is validated, authorized on the server, and audited.
+- BMC passwords never appear in arguments, source, snapshots, or browser data.
+- Network discovery and reports are read-only.
+- Custom command rules are explicitly privileged remote execution and must use
+  validated scopes, bounded fan-out, timeouts, and escaped table output.
+- Color is never the only state signal; preserve text and accessible labels.
+- Mounted topology/progress UI should update in place rather than flicker or
+  reset navigation state.
+
+## Verification
+
+Parse all R sources:
 
 ```bash
-ssh <COPS_SLURM_HEAD_EXAMPLE> <COPS_APP_DIR>/bin/cops-collect health --pretty
+for file in R/*.R app.R; do
+  Rscript --vanilla -e "invisible(parse('$file'))"
+done
 ```
 
-## Running the frontend
+Core regression tests:
 
 ```bash
-cd <COPS_APP_DIR>
-COPS_RACKS=<COPS_APP_DIR>/config/racks.example.csv \
-  R -e 'shiny::runApp(".", host="127.0.0.1", port=<COPS_SHINY_PORT>)'
+Rscript --vanilla tests/test-collection.R
+Rscript --vanilla tests/test-rule-engine.R
+Rscript --vanilla tests/test-rule-suggested-name.R
+Rscript --vanilla tests/test-notifications.R
+Rscript --vanilla tests/test-notification-ui.R
+Rscript --vanilla tests/test-custom-rules.R
+Rscript --vanilla tests/test-network-tree.R
+Rscript --vanilla tests/test-network-flow.R
+Rscript --vanilla tests/test-report.R
+Rscript --vanilla tests/test-network-report.R
+Rscript --vanilla tests/test-fetch-progress-ui.R
+Rscript --vanilla tests/test-theme-state.R
+Rscript --vanilla tests/test-brand-splash.R
+Rscript --vanilla tests/test-docs.R
+Rscript --vanilla -e 'library(testthat); test_dir("tests/testthat")'
+.venv-bootstrap/bin/python -m unittest tests.bootstrap.test_bootstrap -v
+node --check www/network-topology.js
+node --check www/fetch-progress.js
 ```
 
-Then browse to `http://localhost:<COPS_SHINY_PORT>`.
+On a deployed host, also run `./bin/cops-sanity-check` and relevant integration
+smoke tests. Do not run destructive IPMI/SEL actions merely as a generic test.
 
-> The example racks CSV is for development only. Its RU positions are
-> invented. Never use it in production.
+## Documentation and diagrams
 
-## Python 3.6 constraint on <COPS_SLURM_HEAD_EXAMPLE>
+Public Markdown belongs under `docs/` and should be added to `R/docs_ui.R` when
+it is useful offline in the application. Published diagrams live directly in
+`docs/infographics/`; canonical Mermaid sources live under
+`docs/infographics/regenerate/`.
 
-<COPS_SLURM_HEAD_EXAMPLE> ships **Python 3.6.8**. This constrains the legacy collector code:
+Run `tests/test-docs.R` after changing links or visuals. It verifies required
+public files, local Markdown links, published image references, and accessible
+SVG envelopes.
 
-| Feature | Available? | Alternative |
-|---|---|---|
-| `dataclasses` | No | Plain classes or dicts |
-| Walrus operator (`:=`) | No | Separate assignment |
-| f-string `=` (e.g. `f"{x=}"`) | No | `f"x={x}"` |
-| `subprocess.run(capture_output=True)` | No | `subprocess.Popen(...).communicate(timeout=)` |
-| `subprocess.run(timeout=)` | Yes (3.5+) | — |
+## Change workflow
 
-Always test collector changes on <COPS_SLURM_HEAD_EXAMPLE>'s interpreter, not only on
-<COPS_MGMT>'s newer Python.
+1. Start from the repository's current integration branch.
+2. Inspect `git status`; deployed inventory can be updated by collection.
+3. Make a focused change with tests and documentation.
+4. Run the proportional test suite and review `git diff --check`.
+5. Record behavior, risk, verification, and rollback in the pull request.
+6. Deploy a reviewed commit/release to staging before production.
 
-## Deployment to <COPS_SLURM_HEAD_EXAMPLE>
-
-The legacy collector package is developed in `<COPS_APP_DIR>` on <COPS_MGMT>
-(source of truth). Deployment to <COPS_SLURM_HEAD_EXAMPLE> requires explicit user approval:
-
-> **<COPS_SLURM_HEAD_EXAMPLE> write policy:** read-only commands are fine; any file write,
-> install, or config change requires explicit user approval first.
-
-## AGENTS.md conventions
-
-`AGENTS.md` is the working-notes file for this project. Read it before
-changing collectors or adding UI. Key conventions:
-
-### Hosts and permissions
-
-| Host | Role | Write policy |
-|---|---|---|
-| `<COPS_MGMT>` | Single application, collection, cache, IPMI, and orchestration host | Full access |
-| `<COPS_SLURM_HEAD_EXAMPLE>` | Cluster C Slurm head node (legacy Python API host) | Read-only; writes need approval |
-| `<COPS_SLURM_HEAD_EXAMPLE>` | Cluster A Slurm head node | Read-only; writes need approval |
-| `<COPS_SLURM_HEAD_EXAMPLE>` | Cluster B Slurm head node | Read-only; writes need approval |
-
-### Collection rules
-
-- IPMI first, then SSH for `power=on` only, then independent Slurm, then merge
-- `power=off` → `ssh=not_attempted_powered_off`; unknown → `not_attempted_power_unknown`
-- IPMI, SSH, and Slurm are independent — a failure in one must not stop the others
-- Previously collected data must never be overwritten
-- Credentials from pre-shared SSH keys only; no passwords on command line
-- BMC credentials via `IPMI_PASSWORD` env + `-E`, never `-P`
-
-### Invariants to preserve
-
-- Authentication enforced server-side on every mutation handler
-- Authorization roles: viewer (read-only), operator (drain/resume), admin (power/SEL/config)
-- No hardcoded credentials in source
-- Drain reasons validated — shell metacharacters rejected
-- Audit logging for all state-changing operations
-- Console sessions isolated per Shiny session
-- Missing telemetry is `null` + status, never `0`
-- Every metric carries `value`/`status`/`source`/`collected_at`
-- Stale data relabelled `STALE` with age (value retained)
-- One node's failure must not break a rack or the snapshot
-- Color is never the only signal; always render text
-- Node names validated by allowlist and against trusted inventory
-- Unimplemented features say "NOT ENABLED" explicitly
-
-### Traps already fixed
-
-See the "Traps already fixed" section in `AGENTS.md` for 11 specific bugs
-that were debugged and fixed. Do not reintroduce them. Key ones:
-
-1. SSH banner on stdout+stderr — parse only `#K|` sentinel lines
-2. `pdsh /bin/sh -s` with stdin hangs — probes are base64-encoded
-3. `sinfo -N %R` is the partition, not the reason (`%E`)
-4. `mixed-` = `MIXED+PLANNED`, not draining
-5. `nvidia-smi` installed on CPU nodes — use Slurm `Gres` as authority
-6. Every Dell node has ≥1 SEL entry — don't warn on count alone
-7. `DOWN+DRAIN` exists — DOWN wins for display
-8. Job names contain `,` and `|` — keep `%j` last in squeue format
-9. `cops_or_dash()` returns character — use `%s`, never `%d`
-10. `ipmitool fru` returns many FRU devices — only ID 0 is the server
-11. Node names exist in two forms (Slurm vs legacy) — always convert with helpers
+Do not document branch names or remote topology as immutable project behavior;
+repositories can choose their own release workflow.
 
 ## Related documentation
 
-- [Architecture](architecture.md) — Single-host topology
-- [Installation](installation.md) — System setup
-- [Configuration](configuration.md) — Config files and env vars
-- [Collectors](collectors.md) — Collection internals
+- [Contributing](../CONTRIBUTING.md)
+- [Architecture](architecture.md)
+- [Installation](installation.md)
+- [Configuration](configuration.md)
+- [Public Release Checklist](public-release-checklist.md)

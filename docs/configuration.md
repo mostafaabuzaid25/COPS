@@ -2,167 +2,210 @@
 
 > [← Back to README](../README.md)
 
-COPS is configured through three files and a set of environment variables.
-No credentials are hardcoded in source — everything sensitive lives in
-root-only files outside the repository.
+COPS separates source templates from live operational state. Environment
+variables in `/etc/cops/cops.env` override `config/site.yml`; production
+inventory, credentials, databases, PKI, caches, reports, and logs should live
+outside the checkout.
 
-## clusters.json
+## Precedence and ownership
 
-The live config file is at the path specified by `COPS_CLUSTERS_CONFIG`
-(default: `<COPS_CLUSTERS_CONFIG>`). The repo's
-`config/clusters.json` is only a template.
+1. Built-in safe defaults in `R/site.R`.
+2. Repository `config/site.yml` sample/base values.
+3. `COPS_*` environment variables, normally loaded by systemd from
+   `/etc/cops/cops.env`.
+4. Feature-specific configuration and persistent databases.
 
-### Structure
+The UI can save selected configuration such as notification routing, colors,
+infrastructure groups, cron definitions, and inventory. Give the service write
+access only to the specific live files it must manage.
+
+## Site environment
+
+Use `deploy/systemd/cops.env` as the complete template. Important groups are:
+
+| Group | Variables |
+|---|---|
+| Identity/site | `COPS_MGMT`, `COPS_FND`, `COPS_INSTITUTIONAL_DOMAIN`, `COPS_ADMIN_EMAIL`, `COPS_SUPERUSERS`, `COPS_BOOTSTRAP_ADMINS` |
+| Listener/tunnel | `COPS_SHINY_HOST`, `COPS_SHINY_PORT`, `COPS_TUNNEL_*`, `COPS_WEBSOCKIFY_PORT` |
+| Data/config | `COPS_CLUSTERS_CONFIG`, `COPS_RACKS_FILE`, `COPS_BMC_MAP_FILE`, `COPS_BMC_CREDS_FILE` |
+| Collection | `COPS_COLLECTION_DIR`, `COPS_COLLECTION_FILE`, `COPS_IPMI_CYCLE_FILE`, `COPS_CACHE_DIR` |
+| Authentication | `COPS_AUTH_DB`, `COPS_MASTER_KEY`, `COPS_AUTH_MODE_FILE`, `COPS_AUDIT_LOG` |
+| Notifications/reports | `COPS_NOTIFICATIONS_CONFIG`, `COPS_LIB_DIR`, `COPS_NOTIFY_SNAPSHOT`, `COPS_REPORTS_DIR`, `COPS_FROM_NAME`, `COPS_FROM_ADDRESS` |
+| HTTPS/device | `COPS_TLS_HOSTNAME`, `MTLS_MODE`, `SERVER_*`, `DEVICE_*`, `COPS_PROXY_SECRET_FILE` |
+
+In production, `COPS_SHINY_HOST` must remain `127.0.0.1`.
+
+## Cluster configuration
+
+`COPS_CLUSTERS_CONFIG` points to the live JSON file. The sample
+`config/clusters.json` shows the supported structure:
 
 ```json
 {
   "clusters": [
     {
-      "name": "cluster-a",
-      "public_name": "Cluster A",
-      "head_node": "login-a.example.edu",
-      "login_node": "login-a.example.edu",
+      "name": "cluster1",
+      "public_name": "Cluster 1",
+      "head_node": "cluster1-head.example.edu",
       "ssh_user": "root",
-      "color": "#2F6E8F"
+      "scheduler": "slurm",
+      "enabled": true,
+      "color": "#A6C8FF"
     }
   ],
   "ipmi": {
-    "creds_file": "<COPS_BMC_CREDS_FILE>",
+    "execution": "local",
+    "creds_file": "/etc/cops-hpc/bmc_creds.json",
     "interface": "lanplus",
-    "fallback_inband": false,
     "timeout_s": 10,
     "max_workers": 24
   },
-  "ssh": {
-    "max_workers": 32
-  },
-  "bmc_map_file": "<COPS_BMC_MAP_FILE>"
+  "ssh": {"max_workers": 32},
+  "bmc_map_file": "/etc/cops-hpc-ops/bmc_map.txt"
 }
 ```
 
-### clusters array
+Cluster names are stable internal identifiers. `public_name` and `color` are
+presentation values. `head_node` must be reachable non-interactively from the
+management host. Keep IPMI and SSH worker limits independent: BMCs are usually
+more session-constrained than sshd.
 
-| Field | Type | Description |
-|---|---|---|
-| `name` | string | Internal cluster identifier (used as snapshot key) |
-| `public_name` | string | Display name shown in the UI |
-| `head_node` | string | Slurm head/login node hostname for SSH |
-| `login_node` | string | Login node (falls back to `head_node` if absent) |
-| `ssh_user` | string | SSH user for Slurm collection (default: `root`) |
-| `color` | string | Hex color (`#RRGGBB`) for cluster badges in the UI |
+## Rack inventory
 
-### ipmi section
-
-| Field | Type | Default | Description |
-|---|---|---|---|
-| `creds_file` | string | `<COPS_BMC_CREDS_FILE>` | Path to BMC credential file on <COPS_MGMT> |
-| `interface` | string | `lanplus` | IPMI interface type |
-| `fallback_inband` | boolean | `false` | Fall back to in-band IPMI via pdsh |
-| `timeout_s` | integer | `10` | Per-BMC IPMI timeout in seconds |
-| `max_workers` | integer | `24` | Parallel `ipmitool` targets via `xargs -P` |
-
-### ssh section
-
-| Field | Type | Default | Description |
-|---|---|---|---|
-| `max_workers` | integer | `32` | Parallel SSH sessions to compute nodes |
-
-> SSH inherits the IPMI worker count only if it was raised above the SSH
-> default of 32. This keeps the knobs independent — BMC RMCP+ is slow and
-> session-limited while sshd is cheap.
-
-### bmc_map_file
-
-Path to the legacy-name → BMC IP mapping file. Used for power control and SOL
-console to resolve BMC addresses. Keyed by **legacy** node names (e.g.
-`cpu-legacy-01`), not Slurm names (`cpu-node-01`).
-
-## racks.csv
-
-The rack layout CSV is the source of truth for physical placement. There is
-no rack/RU data source on the cluster (no xCAT, no genders attributes), so
-this file must be supplied by operators.
-
-### Format
+`COPS_RACKS_FILE` is a CSV with this current schema:
 
 ```csv
-hostname,rack,ru,height,cluster,high_bw,low_bw,type,bmc_ip,bmc_user,bmc_check
-node001,KH20,42,2,cluster-a,node001t,node001,GPU,10.0.0.1,root,-
-cpu-node-02,KH20,40,1,cluster-a,cpu-node-02t,cpu-node-02,CPU,10.0.0.2,root,-
-switch01,KH20,41,1,,switch01,switch01,SWITCH,,,-
+hostname,rack,ru,height,cluster,high_bw,low_bw,ssh_host,type,bmc_ip,bmc_user,bmc_check
+node01,RACK-01,24,1,CLUSTER1,node01,node01,node01,CPU,10.0.1.1,root,OK
 ```
 
-### Column reference
+| Column | Meaning |
+|---|---|
+| `hostname` | Stable display/inventory identity |
+| `rack`, `ru`, `height` | Physical placement and occupied rack units |
+| `cluster` | Cluster/group association |
+| `high_bw`, `low_bw` | Site naming/address aliases when applicable |
+| `ssh_host` | Validated SSH/pdsh target |
+| `type` | CPU, GPU, SMP, HEADNODE, STORAGE, or infrastructure type |
+| `bmc_ip`, `bmc_user` | BMC address/user reference; password is never stored here |
+| `bmc_check` | Inventory validation/collection state |
 
-| Column | Required | Description |
-|---|---|---|
-| `hostname` | yes | Legacy node name (rack CSV key). Must match `bmc_map.txt`. |
-| `rack` | yes | Rack name (e.g. `KH20`) |
-| `ru` | yes | Rack unit position (top = highest number) |
-| `height` | yes | Height in U (e.g. 2 for a 2U server). Critical for correct drawing. |
-| `cluster` | no | Cluster internal name (static fallback if Slurm is unavailable) |
-| `high_bw` | no | Slurm (high-bandwidth) name — the SSH target for telemetry |
-| `low_bw` | no | Legacy/IPMI name — used for BMC lookups |
-| `type` | no | Node type: `GPU`, `CPU`, `SMP`, `HEADNODE`, `SWITCH`, `PDU`, `RDS`, etc. |
-| `bmc_ip` | no | BMC IP address. A valid IP defines a server as a collection target. |
-| `bmc_user` | no | BMC username (default: `root`) |
-| `bmc_check` | no | BMC check method (populated by collector: `lanplus`, `inband`, etc.) |
+Run `bin/cops-validate-inventory` before collection. Avoid rack-unit overlap,
+duplicate hostnames/addresses, unresolvable SSH targets, and credentials in CSV.
 
-### Rules
+## BMC map and credentials
 
-- `hostname` for server-type rows is the **legacy** name (e.g. `cpu-legacy-01`).
-  Slurm uses a different form (`cpu-node-01`); conversion is handled by
-  `cops_slurm_name()` / `cops_legacy_name()`.
-- `height` matters: an R760xa is 2U. Without it the drawing invents empty
-  slots that do not exist in the room.
-- A row with a valid `bmc_ip` and type `cpu`/`gpu`/`smp`/`headnode` is
-  treated as a collection target. Other rows (switches, PDUs, panels) are
-  rack furniture.
-- The app does **not** fall back to the example file. With no `racks.csv`,
-  the Racks view states "rack layout not configured."
+The BMC map is a simple node/address mapping used when inventory does not
+provide an address. The credential file is separate, root-protected JSON with
+one or more profiles and optional node/profile affinity. It must not be
+committed or exposed to the UI.
 
-## Environment variables
+Use `IPMI_PASSWORD`/`ipmitool -E`; never pass passwords with `-P`.
 
-| Variable | Default | Purpose |
-|---|---|---|
-| `COPS_RACKS` | `<COPS_RACKS_FILE>` | Path to the rack layout CSV |
-| `COPS_CLUSTERS_CONFIG` | `<COPS_CLUSTERS_CONFIG>` | Path to the live cluster config |
-| `COPS_APP_PASSWORD` | *(empty)* | App login password. If unset, falls back to `<COPS_AUTH_LEGACY_PASSWORD_FILE>`. If neither is set, runs in unauthenticated dev mode. |
-| `COPS_APP_ROLE` | `admin` | Default role for the session (`viewer`, `operator`, `admin`) |
-| `COPS_POLL_MS` | `2000` | Shiny UI cache poll interval in milliseconds |
-| `COPS_SSH_TIMEOUT` | `180` | Backend SSH command timeout in seconds |
-| `COPS_COLLECTOR` | `<COPS_APP_DIR>/bin/cops-collect` | Legacy collector script path (use `COPS_COLLECTOR` preferentially) |
-| `COPS_API_BASE` | *(empty)* | Phase 6 FastAPI base URL (unused in current architecture) |
-| `COPS_CACHE_DIR` | `<COPS_CACHE_DIR>` | Legacy compatibility cache directory |
-| `COPS_AUDIT_LOG` | `<COPS_AUDIT_LOG>` | Audit log file path |
-| `COPS_REFRESH_INTERVAL` | `20` | Background refresh loop interval in seconds |
-| `COPS_FULL_REFRESH_INTERVAL` | `900` | Full IPMI/SSH sweep interval in seconds |
+## Authentication and permissions
 
-### Staleness windows
+| File/state | Purpose |
+|---|---|
+| `config/auth.yml` | Non-secret authentication policy template |
+| `config/permissions.yml` | Capability and role policy |
+| `COPS_AUTH_DB` | Users, access states, encrypted TOTP records, sessions, invitations, audit metadata |
+| `COPS_MASTER_KEY` | Root-protected key used for protected TOTP material |
+| `COPS_AUTH_MODE_FILE` | Operational authentication/maintenance mode |
 
-Each source has an independent freshness window. Data older than the window
-is relabelled `STALE` (value retained, not zeroed).
+Linux/SSSD establishes identity eligibility; COPS grants application access and
+capabilities. Application configuration must not create system accounts.
 
-| Source | Default window | Env override |
-|---|---|---|
-| IPMI | 1200 s (20 min) | `COPS_IPMI_STALE_SECONDS` |
-| SSH | 1200 s (20 min) | `COPS_SSH_STALE_SECONDS` |
-| Slurm | 60 s (1 min) | `COPS_SLURM_STALE_SECONDS` |
+## Notification configuration
 
-## auth.json (optional)
+`COPS_NOTIFICATIONS_CONFIG` selects the active routing file. Production should
+set it to `/etc/cops-hpc-ops/notifications.yml`; development falls back to
+`config/notifications.yml`. Start from `config/notifications.example.yml`.
+The file contains:
 
-If `COPS_APP_PASSWORD` is not set, the app reads `<COPS_AUTH_LEGACY_PASSWORD_FILE>`
-(mode `0600`, root-only):
+- global enablement and sender identity;
+- local sendmail path;
+- built-in event-feed toggles;
+- thresholds and collection-staleness policy;
+- cooldown/repeat behavior;
+- named recipient groups;
+- retry limits and per-recipient flood caps.
 
-```json
-{
-  "password": "changeme",
-  "role": "admin"
-}
+Because the active file contains email addresses, never publish it. The
+notification database under `COPS_LIB_DIR` stores rule state, transitions,
+outbox records, attempts, custom rules, and report history; it is runtime data
+and must not be published.
+
+Custom-rule limits can be tuned with:
+
+| Variable | Default | Bounds |
+|---|---:|---:|
+| `COPS_CUSTOM_RULE_TIMEOUT` | 60 seconds | 5–300 seconds |
+| `COPS_CUSTOM_RULE_FANOUT` | 32 | 1–128 workers |
+
+## Collection and freshness
+
+Collection stores per-source records beneath `COPS_COLLECTION_DIR` and publishes
+`COPS_COLLECTION_FILE` atomically. Each IPMI, SSH, and Slurm source has its own
+state/freshness. Configure the refresh systemd service/timer or site cycle file;
+do not use browser sessions as the background scheduler.
+
+The common cache/report paths are derived from `COPS_CACHE_DIR` unless
+overridden by `COPS_REFRESH_LOG`, `COPS_REPORTS_DIR`, or `COPS_NOTIFY_SNAPSHOT`.
+
+## Reports
+
+`COPS_REPORTS_DIR` must be writable by the report worker and readable by the
+Shiny static resource path. Stable published filenames are:
+
+```text
+COPS_Data_Center_Report_Latest.html
+COPS_Data_Center_Report_Latest.pdf
+COPS_Network_Report_Latest.html
+COPS_Network_Report_Latest.pdf
+```
+
+Publishing uses staging files so users do not receive partial reports.
+
+## HTTPS and device certificates
+
+The Server CA identifies the HTTPS hostname; the separate Device CA signs
+client-auth certificates. Key settings include:
+
+| Variable | Purpose |
+|---|---|
+| `COPS_TLS_HOSTNAME` | Exact public HTTPS hostname expected by Shiny |
+| `MTLS_MODE` | `disabled`, `audit`, `optional`, or `enforced` |
+| `SERVER_CA_CERT`, `SERVER_CERT`, `SERVER_KEY` | Public-server trust and leaf material |
+| `DEVICE_CA_CERT`, `DEVICE_CA_KEY`, `DEVICE_CRL` | Device certificate authority and revocation |
+| `DEVICE_REGISTRY` | Enrollment and device state database |
+| `COPS_PROXY_SECRET_FILE` | Shared secret proving trusted reverse-proxy context |
+
+Do not reuse one CA for both purposes. Keep CA private keys and passphrases off
+the frontend. Follow the complete
+[device enrollment guide](DEVICE_CERTIFICATE_ENROLLMENT.md).
+
+## Theme and colors
+
+Color presets and per-category overrides live in the cluster configuration.
+The Config UI previews changes immediately and saves explicit colors for Slurm
+states, health states, hardware types, cluster palette, and topology components.
+Verify both light and dark themes after changing colors.
+
+## Validation
+
+```bash
+python3 -m json.tool "$COPS_CLUSTERS_CONFIG"
+./bin/cops-validate-inventory
+./bin/cops-sanity-check
+Rscript --vanilla tests/test-collection.R
+Rscript --vanilla tests/test-notifications.R
+Rscript --vanilla tests/test-tls-security.R
 ```
 
 ## Related documentation
 
-- [Installation](installation.md) — System setup and systemd service
-- [Architecture](architecture.md) — Single-host topology
-- [Security](security.md) — Credential protection and authorization
+- [Installation](installation.md)
+- [Collectors](collectors.md)
+- [Notifications](notifications.md)
+- [Security](security.md)
+- [Troubleshooting](troubleshooting.md)

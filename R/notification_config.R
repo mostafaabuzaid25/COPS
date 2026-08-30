@@ -82,6 +82,14 @@ COPS_NOTIFY_SUPPRESS_LOG_TIME <- list(
   snapshot = 0
 )
 
+# Keep operational routing (which contains real email addresses) outside the
+# source checkout in production. The repository path remains the development
+# fallback so a clean clone works without privileged filesystem access.
+cops_notification_config_path <- function() {
+  configured <- trimws(Sys.getenv("COPS_NOTIFICATIONS_CONFIG", ""))
+  if (nzchar(configured)) configured else file.path(getwd(), "config", "notifications.yml")
+}
+
 #' Validate a single email address with a basic RFC-style regex.
 cops_email_valid <- function(x) {
   if (is.null(x) || length(x) == 0) return(FALSE)
@@ -131,7 +139,7 @@ cops_notify_suppress_audit <- function(event, reason = "") {
 }
 
 cops_load_notification_config <- function() {
-  path <- file.path(getwd(), "config", "notifications.yml")
+  path <- cops_notification_config_path()
   defaults <- COPS_NOTIFICATION_DEFAULTS
 
   if (file.exists(path)) {
@@ -141,7 +149,7 @@ cops_load_notification_config <- function() {
         defaults <- cops_merge_config(defaults, y)
       }
     }, error = function(e) {
-      message("[COPS][notification] failed to load config/notifications.yml: ", conditionMessage(e))
+      message("[COPS][notification] failed to load ", path, ": ", conditionMessage(e))
     })
   }
 
@@ -231,13 +239,14 @@ cops_save_notification_config <- function(cfg) {
     }
   }
 
-  path <- file.path(getwd(), "config", "notifications.yml")
+  path <- cops_notification_config_path()
   tryCatch({
+    dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
     yaml::write_yaml(cfg, path)
     COPS_NOTIFICATION_CFG <<- cfg
     TRUE
   }, error = function(e) {
-    message("[COPS][notification] failed to save config/notifications.yml: ", conditionMessage(e))
+    message("[COPS][notification] failed to save ", path, ": ", conditionMessage(e))
     FALSE
   })
 }

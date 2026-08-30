@@ -27,13 +27,13 @@ Managed Infrastructure         BMCs, compute nodes, Slurm heads
 ```mermaid
 graph TD
     Browser["Browser (operator)"]
-    Front["<COPS_FND> — Frontend / Access Layer<br/>nginx :<COPS_SHINY_PORT> → 127.0.0.1:<COPS_TUNNEL_HTTP_REMOTE_PORT>"]
-    AppHost["<COPS_MGMT> — Application / Operations Layer<br/>COPS Shiny 127.0.0.1:<COPS_SHINY_PORT> (loopback ONLY)<br/>RHEL 8.10, R 4.3.3"]
+    Front["<COPS_FND> — Frontend / Access Layer<br/>nginx HTTPS :443 → 127.0.0.1:<COPS_TUNNEL_HTTP_REMOTE_PORT>"]
+    AppHost["<COPS_MGMT> — Application / Operations Layer<br/>COPS Shiny 127.0.0.1:<COPS_SHINY_PORT> (loopback only)"]
     BMC["BMC / IPMI<br/>lanplus per-node"]
     HeadNode["Slurm Head Nodes<br/>configured head nodes<br/>sinfo / scontrol / squeue"]
     Compute["Compute Nodes<br/>pdsh telemetry + nvidia-smi"]
 
-    Browser -->|HTTP :<COPS_SHINY_PORT>| Front
+    Browser -->|HTTPS / WebSocket :443| Front
     Front -->|reverse SSH tunnel, initiated by <COPS_MGMT>| AppHost
     AppHost -->|local ipmitool -I lanplus| BMC
     AppHost -->|local pdsh| Compute
@@ -63,8 +63,8 @@ Browser :<COPS_SHINY_PORT> -- SSH tunnel --> localhost:<COPS_SHINY_PORT>
 
 | Layer | Host | Role |
 |---|---|---|
-| **Frontend / Access** | <COPS_FND> (Ubuntu) | Browser-facing TCP `:<COPS_SHINY_PORT>` (nginx), SSH reverse-tunnel termination on `127.0.0.1:<COPS_TUNNEL_HTTP_REMOTE_PORT>`. Runs NO collectors, NO infrastructure commands, is NOT a compute jump host. |
-| **Application / Operations / Collection** | <COPS_MGMT> (RHEL 8.10) | Runs the Shiny frontend on `127.0.0.1:<COPS_SHINY_PORT>` ONLY, orchestrates collection, reads/writes the local merged snapshot. Direct access to BMC subnets for local `ipmitool`, local `pdsh` to compute nodes, SSH to Slurm head nodes, tmux/SOL consoles, audit log. |
+| **Frontend / Access** | <COPS_FND> | Browser-facing HTTPS TCP 443 (Nginx), redirect-only HTTP TCP 80, and SSH reverse-tunnel termination on `127.0.0.1:<COPS_TUNNEL_HTTP_REMOTE_PORT>`. Runs no collectors or infrastructure commands and is not a compute jump host. |
+| **Application / Operations / Collection** | <COPS_MGMT> | Runs Shiny on `127.0.0.1:<COPS_SHINY_PORT>` only, orchestrates collection, reads/writes the merged snapshot, reaches BMC subnets with local `ipmitool`, uses local `pdsh`/SSH for compute nodes, reaches Slurm heads, and owns console/audit/report/notification services. |
 | **Slurm head nodes** | <COPS_SLURM_HEAD_EXAMPLE>, <COPS_SLURM_HEAD_EXAMPLE>, <COPS_SLURM_HEAD_EXAMPLE> | Receive SSH commands from <COPS_MGMT>. Run `sinfo`, `scontrol`, `squeue` for scheduler data. |
 | **BMC / compute** | Per-node BMCs and OS instances | IPMI RMCP+ for power/SDR/FRU/SEL (via local `ipmitool` on <COPS_MGMT>); pdsh/SSH for OS telemetry, hardware inventory, and `nvidia-smi`. |
 
@@ -84,12 +84,12 @@ Remote access is exclusively through `<COPS_FND>`:
    tunnel to <COPS_FND>: `-R 127.0.0.1:<COPS_TUNNEL_HTTP_REMOTE_PORT>:127.0.0.1:<COPS_SHINY_PORT>`
    (`BatchMode`, `ExitOnForwardFailure`, `ServerAliveInterval=30`,
    `Restart=always`).
-2. `nginx` on **<COPS_FND>** listens on `:<COPS_SHINY_PORT>` and proxies to
+2. `nginx` on **<COPS_FND>** listens on HTTPS TCP 443 and proxies to
    `127.0.0.1:<COPS_TUNNEL_HTTP_REMOTE_PORT>` with WebSocket `Upgrade` headers.
 3. Operators browse:
 
 ```text
-http://<COPS_FND>:<COPS_SHINY_PORT>/
+https://<COPS_FND>/
 ```
 
 The end-to-end path contains no `<COPS_MGMT>` URL — the only link is the SSH
@@ -110,11 +110,12 @@ ss -lntp | grep ':<COPS_SHINY_PORT>'            # must show 127.0.0.1:<COPS_SHIN
 curl -I http://127.0.0.1:<COPS_SHINY_PORT>/     # 200
 
 # <COPS_FND>
-ss -lntp | grep -E ':<COPS_SHINY_PORT>|:<COPS_TUNNEL_HTTP_REMOTE_PORT>'   # nginx :<COPS_SHINY_PORT>, sshd 127.0.0.1:<COPS_TUNNEL_HTTP_REMOTE_PORT>
+ss -lntp | grep -E ':80|:443|:<COPS_TUNNEL_HTTP_REMOTE_PORT>'
 curl -I http://127.0.0.1:<COPS_SHINY_PORT>/     # 200
 
 # anywhere
-curl -I http://<COPS_FND>:<COPS_SHINY_PORT>/   # 200
+curl -I http://<COPS_FND>/                      # 308 to HTTPS
+curl -I https://<COPS_FND>/                     # 200
 ```
 
 ## Data source separation
@@ -187,34 +188,28 @@ sequenceDiagram
     participant B as Bootstrap (127.0.0.1:8090)
     participant S as Shiny (COPS_MGMT via tunnel)
 
-    D->>N: GET http://cops.case.edu/setup
-    N->>B: /setup
-    B-->>D: Secure setup page
-    D->>N: POST /setup/validate (username)
-    N->>B: /setup/validate
-    B->>B: getent passwd USER
-    B-->>D: Enrollment token + CA + installer
-    D->>D: Installer verifies CA fingerprint
-    D->>D: Installer installs CA into OS trust store
-    D->>N: POST https://cops.case.edu/api/enrollment/verify
-    N->>B: /api/enrollment/verify
-    B->>B: Validate token + trusted proxy context
-    B-->>D: Transition token / complete_url
-    D->>N: GET https://cops.case.edu/enrollment/complete?t=...
-    N->>B: /enrollment/complete
-    B->>B: Consume transition token
-    B->>B: Set cops_device_trust HttpOnly Secure cookie
-    B-->>D: Redirect to https://cops.case.edu/
-    D->>N: GET /
-    N->>S: Shiny app
-    S->>S: Verify cops_device_trust cookie
-    S-->>D: COPS login form (username + TOTP)
-    D->>S: TOTP
+    D->>N: GET https://<COPS_FND>/enroll
+    N->>B: Proxy over loopback tunnel
+    D->>B: Linux username + institutional email code
+    B-->>D: Single-use authorization + Server CA + installer
+    D->>D: Verify SHA-256 fingerprint; install Server CA
+    D->>D: Generate private key locally
+    D->>N: Submit CSR over approved HTTPS
+    N->>B: Trusted proxy context
+    B-->>D: Device client certificate
+    D->>N: Reconnect and prove mTLS private-key possession
+    N->>S: Verified serial/DN + trusted proxy secret
+    S->>S: Require ACTIVE device registry state when enforced
+    S-->>D: COPS login form
+    D->>S: Linux username + TOTP
     S-->>D: COPS dashboard
 ```
 
-A managed/pretrusted device with a deployed `cops_device_trust` cookie skips
-the setup/installer flow and reaches the login form directly.
+The private key never leaves the device. Device trust augments Linux identity,
+TOTP, roles, and audit; it does not replace them. Rollout starts in audit or
+optional mode and moves to enforced only after recovery and revocation tests.
+
+![Device enrollment](infographics/device-enrollment.svg)
 
 ## Infographic
 

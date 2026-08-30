@@ -8,5 +8,7 @@ flowchart TD
     F --> H["Merge engine"]
     G --> H
     I["Slurm sinfo / scontrol / squeue"] --> H
-    H --> J["Cache all.json"]
+    H --> J["Atomic cache all.json"]
     J --> K["Shiny render"]
+    J --> L["Data Center + Network reports"]
+    J --> M["Notification worker"]

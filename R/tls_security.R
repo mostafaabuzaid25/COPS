@@ -7,8 +7,9 @@
 }
 
 cops_tls_expected_host <- function() {
-  host <- tolower(trimws(Sys.getenv("COPS_TLS_HOSTNAME", "cops.case.edu")))
-  if (!grepl("^[a-z0-9][a-z0-9.-]{0,252}[a-z0-9]$", host)) "cops.case.edu" else host
+  site_host <- tryCatch(as.character(cops_site()$fnd)[1L], error = function(e) "cops.example.edu")
+  host <- tolower(trimws(Sys.getenv("COPS_TLS_HOSTNAME", site_host)))
+  if (!grepl("^[a-z0-9][a-z0-9.-]{0,252}[a-z0-9]$", host)) "cops.example.edu" else host
 }
 
 cops_tls_proxy_secret_file <- function() {
@@ -27,7 +28,7 @@ cops_tls_proxy_secret <- function() {
   if (length(value) != 1L || nchar(value) < 32L) "" else value
 }
 
-cops_tls_root_public_key <- function(ca_path = Sys.getenv("SERVER_CA_CERT", "/opt/COPS/cops-root-ca.crt")) {
+cops_tls_root_public_key <- function(ca_path = Sys.getenv("SERVER_CA_CERT", "/var/lib/cops-pki/public/cops-server-root-ca.crt")) {
   if (!file.exists(ca_path)) return(NULL)
   cert <- tryCatch(openssl::read_cert(ca_path), error = function(e) NULL)
   if (is.null(cert)) return(NULL)
@@ -347,7 +348,7 @@ cops_cert_gate_issue <- function(username) {
     return(list(error = "Enter a valid Linux username."))
   }
 
-  server_ca <- Sys.getenv("SERVER_CA_CERT", "/opt/COPS/cops-root-ca.crt")
+  server_ca <- Sys.getenv("SERVER_CA_CERT", "/var/lib/cops-pki/public/cops-server-root-ca.crt")
   if (!file.exists(server_ca)) {
     return(list(error = "COPS root certificate is not available."))
   }

@@ -69,8 +69,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--initialize", action="store_true", required=True)
     args = parser.parse_args(argv)
     settings = Settings.from_env()
-    server_cert = Path(os.getenv("SERVER_CERT", "/var/lib/cops-pki/server/cops.case.edu.crt"))
-    server_key = Path(os.getenv("SERVER_KEY", "/var/lib/cops-pki/server/cops.case.edu.key"))
+    server_cert = Path(os.getenv("SERVER_CERT", f"/var/lib/cops-pki/server/{settings.hostname}.crt"))
+    server_key = Path(os.getenv("SERVER_KEY", f"/var/lib/cops-pki/server/{settings.hostname}.key"))
     server_ca_key = Path(os.getenv("SERVER_CA_KEY", "/var/lib/cops-pki/private/cops-server-root-ca.key"))
     server_ca_password = Path(os.getenv("SERVER_CA_KEY_PASSWORD_FILE", "/etc/cops/server-ca-passphrase"))
     targets = [settings.server_ca_certificate, server_ca_key, server_ca_password,

@@ -227,8 +227,9 @@ only one active SOL payload at a time.
 <details>
 <summary>Rack view shows "STALE" badge and data is not updating</summary>
 
-**Symptom:** The app bar shows a red "STALE 5m" badge and rack slots show
-stale data.
+**Symptom:** Global/rack freshness indicators show stale or the latest
+collection timestamp is not advancing. The app-bar brand mark intentionally
+does not show a per-second age counter.
 
 **Causes & solutions:**
 

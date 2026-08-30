@@ -20,7 +20,7 @@ default:
       # Set to true to require every browser to present a cops_device_trust
       # cookie issued by the approved certificate-enrollment flow.  Managed
       # devices can receive the cookie via GPO/MDM; unenrolled devices start
-      # at http://cops.case.edu/setup.
+      # at the deployment's HTTPS enrollment URL.
       required: false
 
     totp:

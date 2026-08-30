@@ -1,5 +1,10 @@
 # COPS — Improvement Plan
 
+> **Historical plan (2026-08-28).** Completed tasks and then-current priorities
+> are retained for traceability. This is not the current product roadmap; use
+> [`feature-reference.md`](feature-reference.md) and `CHANGELOG.md` for current
+> capabilities.
+
 **Date:** 2026-08-28.
 
 ---

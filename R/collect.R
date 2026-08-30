@@ -7,7 +7,9 @@
 #
 # Collection order and rules:
 #   1. IPMI first (power-state discovery) — local ipmitool to each BMC.
-#   2. Only nodes with IPMI power == "on" are SSH-validated.
+#   2. An explicit IPMI power == "off" is the only SSH exclusion; on,
+#      unknown, and BMC-unreachable nodes are attempted so a failed BMC does
+#      not hide a running operating system.
 #   3. Powered-off nodes get ssh = "not_attempted_powered_off".
 #   4. Slurm is collected independently when clusters are configured.
 #   5. Each source has its own status, timestamp, max-age timeout, and storage.

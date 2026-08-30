@@ -1,6 +1,11 @@
 # COPS — Codebase Reference
 
-**Version:** 1.2 (generated from source audit, 2026-08-28)
+> **Historical engineering snapshot (2026-08-28).** Function locations and
+> implementation details in this file can lag current development. Use
+> [`feature-reference.md`](feature-reference.md), [`user-guide.md`](user-guide.md),
+> and the current source/tests for release behavior.
+
+**Version:** 1.2 (source-audit snapshot, 2026-08-28)
 
 This document is a reverse-engineered reference of the COPS (Cluster Operations Platform & Services) application as it exists today. It is based on the actual source files, configuration, scripts, deployment units, and runtime behavior, not on existing documentation.
 
@@ -34,7 +39,7 @@ COPS lets HPC operators:
 
 ```mermaid
 flowchart LR
-    Browser -->|http://<COPS_FND>:<COPS_SHINY_PORT>| <COPS_FND>[COPS frontend nginx]
+    Browser -->|HTTPS / WebSocket :443| <COPS_FND>[COPS frontend nginx]
     <COPS_FND> -->|127.0.0.1:<COPS_TUNNEL_HTTP_REMOTE_PORT>| Tunnel[reverse SSH tunnel]
     Tunnel -->|127.0.0.1:<COPS_SHINY_PORT>| <COPS_MGMT>[COPS Shiny]
     <COPS_MGMT> -->|local| ipmitool[ipmitool to BMCs]

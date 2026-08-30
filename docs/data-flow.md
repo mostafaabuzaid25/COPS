@@ -3,7 +3,7 @@
 > [← Back to README](../README.md)
 
 This document describes the end-to-end collection sequence, from inventory
-load through rendering in the browser.
+load through atomic publication, browser rendering, reports, and notifications.
 
 ## Collection sequence
 
@@ -11,7 +11,7 @@ load through rendering in the browser.
 graph LR
     A["Load inventory<br/>(racks.csv)"] --> B["IPMI power<br/>discovery"]
     B --> C["Classify<br/>power state"]
-    C --> D["SSH validation<br/>(powered-on only)"]
+    C --> D["SSH validation<br/>(all except explicit off)"]
     D --> E["OS / hardware<br/>telemetry"]
     E --> F{"GPU node?"}
     F -->|yes| G["nvidia-smi<br/>telemetry"]
@@ -48,17 +48,19 @@ Each BMC response is classified into one of:
 | `bmc_unreachable` | Timeout, no route, connection refused |
 | `unknown` | Unclassifiable response |
 
-**Hard rule:** Only an explicit `power=on` result may enter the SSH target
-set. Missing, failed, or unknown IPMI records are never treated as evidence
-that an OS is available.
+**Hard rule:** An explicit `power=off` result is the only reason to suppress
+SSH. Nodes with `on`, `unknown`, or `bmc_unreachable` power are attempted so a
+failed or misconfigured BMC cannot hide a running operating system. SSH success
+does not rewrite IPMI power; the two observations remain independent.
 
-#### 4. SSH validation and probe (powered-on only)
+#### 4. SSH validation and probe
 
 `cops_collect_nodes()` opens a single SSH session per eligible node through
 `bin/cops-collect-one-node`. That session **both** proves reachability and
 returns all telemetry in one round trip — no second session is opened. The
 legacy `cops_validate_powered_on_ssh()` / `cops_collect_ssh()` path still exists
-for non-combined runs.
+for non-combined runs. Eligibility includes every node except one explicitly
+reported as powered off by IPMI.
 
 | SSH state | Meaning |
 |---|---|
@@ -68,11 +70,11 @@ for non-combined runs.
 | `timeout` | Connection timed out |
 | `unreachable` | No route, connection refused |
 | `not_attempted_powered_off` | IPMI power=off — SSH correctly skipped |
-| `not_attempted_power_unknown` | IPMI unknown/BMC unreachable — SSH correctly skipped |
+| `not_attempted_power_unknown` | SSH could not be scheduled because a validation result was unavailable |
 
 > `power=off` maps to `ssh=not_attempted_powered_off`. Unknown or failed BMC
-> discovery maps to `ssh=not_attempted_power_unknown` — it must never be
-> described as "powered off."
+> discovery remains visible even when SSH succeeds; it must never be described
+> as "powered off."
 
 #### 5. OS / hardware telemetry
 
@@ -131,9 +133,10 @@ identical data.
 #### 10. Render
 
 Shiny merges the cached snapshot with the local rack layout
-(`cops_merge_local_racks()`) and renders the Racks, Slurm, Jobs, Hardware
-Issues, and Config tabs. The node drawer is rendered on demand when a node
-is clicked.
+(`cops_merge_local_racks()`) and renders Racks, Clusters, Jobs, Hardware Issues,
+Network Topology, Reports, and Config. The node drawer is rendered on demand
+when a node is clicked. The report worker and notification engine consume the
+same published evidence without blocking UI rendering.
 
 #### 11. Network model cache
 
@@ -162,9 +165,11 @@ indexes, and precomputed `findings_by_subnet` / `findings_by_host` /
 The first Network sub-tab is the client-rendered NOC flow:
 
 - The initial message contains only the COPS root and compact domain/subnet
-  summaries; node/interface details are excluded.
-- Expanding a subnet requests its stable-ID node children with
-  `cops_network_flow_expand` and appends them without replacing the canvas.
+  summaries; detailed node/interface rows are excluded.
+- Expanding a subnet requests stable-ID children and appends hardware groups,
+  cluster labels, and node rows without replacing the canvas.
+- Clicking a node opens the node drawer at Topology; selecting an interface
+  opens its detailed interface view.
 - Search is debounced at 250 ms and uses aligned tree search/CIDR/host indexes.
 - Filter messages emphasize matching domains, subnets, and nodes without model
   recomputation.
@@ -184,7 +189,7 @@ missing or stale.
    the staleness window
 3. Run only the stale/missing sources via `cops_collect_all(sources = ...)`
 4. The dispatcher enforces the dependency graph: requesting SSH implicitly
-   requires a fresh IPMI pass (power=on is the gate)
+   requires a fresh IPMI pass (only explicit `off` suppresses SSH)
 5. Merge and update the snapshot
 
 ### Source selection flags
@@ -233,6 +238,8 @@ sequenceDiagram
     participant M as Merge Engine
     participant C as Cache (all.json)
     participant Sh as Shiny Frontend
+    participant N as Notification Worker
+    participant P as Report Worker
 
     R->>I: Start node collection (346 BMCs)
     R->>L: Start Slurm collection (per cluster)
@@ -248,5 +255,7 @@ sequenceDiagram
     Sh->>C: Poll cache (1s, mtime+hash check)
     C-->>Sh: Snapshot (only if changed)
     Sh->>Sh: Re-render rack view + tables
+    C-->>N: Evaluate transitions and batch rule activity
+    C-->>P: Regenerate cached HTML/PDF on request
     Note over Sh: Node drawer does NOT re-render<br/>(snapshot-based)
 ```

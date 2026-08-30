@@ -29,7 +29,7 @@ class Settings:
 
     @classmethod
     def from_env(cls) -> "Settings":
-        hostname = os.getenv("COPS_HOSTNAME", os.getenv("COPS_TLS_HOSTNAME", "cops.case.edu")).strip().lower()
+        hostname = os.getenv("COPS_HOSTNAME", os.getenv("COPS_TLS_HOSTNAME", "cops.example.edu")).strip().lower()
         enrollment_hostname = os.getenv("COPS_ENROLLMENT_HOSTNAME", hostname).strip().lower()
         if not HOST_RE.fullmatch(hostname) or not HOST_RE.fullmatch(enrollment_hostname):
             raise RuntimeError("COPS hostname configuration is invalid")
@@ -46,7 +46,7 @@ class Settings:
             hostname=hostname,
             enrollment_hostname=enrollment_hostname,
             database=Path(os.getenv("DEVICE_REGISTRY", "/var/lib/cops-device-enrollment/devices.sqlite")),
-            server_ca_certificate=Path(os.getenv("SERVER_CA_CERT", "/opt/COPS/cops-root-ca.crt")),
+            server_ca_certificate=Path(os.getenv("SERVER_CA_CERT", "/var/lib/cops-pki/public/cops-server-root-ca.crt")),
             device_ca_certificate=Path(os.getenv("DEVICE_CA_CERT", "/var/lib/cops-pki/public/cops-device-ca.crt")),
             device_ca_key=Path(os.getenv("DEVICE_CA_KEY", "/var/lib/cops-pki/private/cops-device-ca.key")),
             device_ca_key_password_file=Path(os.getenv("DEVICE_CA_KEY_PASSWORD_FILE", "/etc/cops/device-ca-passphrase")),
@@ -57,4 +57,3 @@ class Settings:
             device_certificate_lifetime_days=lifetime,
             mtls_mode=mode,
         )
-

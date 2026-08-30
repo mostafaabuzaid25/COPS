@@ -1,0 +1,7 @@
+flowchart LR
+    S[Completed merged snapshot] --> D[Data Center assessment]
+    S --> N[Network report]
+    D --> P[Atomic report library]
+    N --> P
+    P --> H[Reusable HTML]
+    P --> F[Printable PDF]

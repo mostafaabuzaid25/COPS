@@ -8,8 +8,6 @@ cops_docs_list <- function() {
   base <- list(
     list(id = "readme",         title = "README",             path = "README.md"),
     list(id = "changelog",      title = "Changelog",          path = "CHANGELOG.md"),
-    list(id = "agents",         title = "Agent Notes",        path = "AGENTS.md"),
-    list(id = "handover",       title = "Handover",           path = "HANDOVER.md"),
     list(id = "user-guide",     title = "User Guide",         path = "docs/user-guide.md"),
     list(id = "features",       title = "Feature Reference",  path = "docs/feature-reference.md"),
     list(id = "network-topo",   title = "Network Topology",   path = "docs/network-topology.md"),
@@ -19,6 +17,7 @@ cops_docs_list <- function() {
     list(id = "architecture",   title = "Architecture",       path = "docs/architecture.md"),
     list(id = "configuration",  title = "Configuration",      path = "docs/configuration.md"),
     list(id = "installation",   title = "Installation",       path = "docs/installation.md"),
+    list(id = "development",    title = "Development",        path = "docs/development.md"),
     list(id = "security",       title = "Security",           path = "docs/security.md"),
     list(id = "troubleshooting",title = "Troubleshooting",    path = "docs/troubleshooting.md"),
     list(id = "public-release", title = "Public Release",     path = "docs/public-release-checklist.md")

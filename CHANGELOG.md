@@ -10,6 +10,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Documentation and public-release readiness (2026-08-30)
+
+- Rebuilt the README, installation, configuration, security, authentication,
+  development, feature-reference, user-guide, notification, topology, and
+  public-release documentation against the current product behavior.
+- Added current architecture, data-flow, topology, notification, report-center,
+  and device-enrollment SVG diagrams plus their Mermaid regeneration sources.
+- Added offline documentation integrity tests for required public files, local
+  links, published diagram targets, accessible SVG titles, and valid SVG XML.
+- Added public community and security-policy files and a sanitized notification
+  routing example.
+- Added `COPS_NOTIFICATIONS_CONFIG` so real recipient routing can live outside
+  a public source checkout.
+- Replaced site-specific HTTPS and certificate defaults with configurable,
+  example-safe deployment values while retaining explicit runtime overrides.
+
 ### Action-triggered notifications, branded email, and UI cleanup (2026-08-28)
 
 #### Notifications
@@ -142,8 +158,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   delivery impossible. Now uses the `stdin` parameter.
 - Fixed SQLite concurrent write risk: changed `BEGIN TRANSACTION` to
   `BEGIN IMMEDIATE` in `cops_notify_process_snapshot`.
-- Fixed stale notification test expecting old `<COPS_ADMIN_EMAIL>`
-  recipient instead of the configured `son.of.abuzaid@gmail.com`.
+- Fixed a stale notification test that expected a placeholder administrator
+  instead of the configured test recipient.
 
 #### Security
 - Added `cops_constant_time_eq()` for constant-time token comparison

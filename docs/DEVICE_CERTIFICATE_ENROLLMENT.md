@@ -43,13 +43,13 @@ The PKI has two distinct roots:
 
 ```mermaid
 flowchart LR
-    SCA[COPS Server Root CA] --> S[cops.case.edu server certificate]
+    SCA[COPS Server Root CA] --> S[configured COPS HTTPS server certificate]
     DCA[COPS Device CA] --> D1[Device certificate A]
     DCA --> D2[Device certificate B]
     DCA --> CRL[Device CRL]
 ```
 
-The browser trusts the Server CA to identify `cops.case.edu`. Nginx trusts the
+The browser trusts the Server CA to identify the configured COPS hostname. Nginx trusts the
 Device CA only for client authentication. Device certificates contain
 `clientAuth`, have finite lifetimes, and are unique. The Device CA private key
 stays on the management host and is never returned by an API.
@@ -64,7 +64,7 @@ sequenceDiagram
     participant I as COPS identity/email
     participant D as Device installer
     participant CA as Device CA
-    U->>N: GET https://cops.case.edu/enroll
+    U->>N: GET https://&lt;COPS_FND&gt;/enroll
     N->>E: Trusted HTTPS proxy request
     U->>E: Linux username
     E->>I: Check account, ALLOWED state, capability; send email code
@@ -352,9 +352,9 @@ Rscript --vanilla -e 'parse("R/tls_security.R"); cat("tls_security.R parses OK\n
 Rscript --vanilla tests/test-tls-security.R
 .venv-bootstrap/bin/python -m unittest tests.bootstrap.test_bootstrap -v
 nginx -t
-curl -I http://cops.case.edu/
-openssl s_client -connect cops.case.edu:443 -servername cops.case.edu -tls1_2
-openssl s_client -connect cops.case.edu:443 -servername cops.case.edu -tls1_3
+curl -I http://<COPS_FND>/
+openssl s_client -connect <COPS_FND>:443 -servername <COPS_FND> -tls1_2
+openssl s_client -connect <COPS_FND>:443 -servername <COPS_FND> -tls1_3
 ss -lntp
 ```
 
