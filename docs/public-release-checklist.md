@@ -1,0 +1,48 @@
+# Public Release Checklist
+
+> [← Back to README](../README.md)
+
+Use this checklist before mirroring or publishing a COPS source snapshot.
+
+## Required
+
+- [ ] Run `Rscript --vanilla tests/test-docs.R` and resolve every failure.
+- [ ] Run the application, collection, notification, network, report, auth,
+      theme, and bootstrap tests documented in `AGENTS.md`.
+- [ ] Replace live notification recipients with `example.edu` values or move
+      the active notification configuration outside the public checkout.
+- [ ] Confirm tracked rack, cluster, BMC-map, site, auth, and permission files
+      contain examples only.
+- [ ] Remove generated CA certificates and enrollment-token downloads from the
+      public tree. Never publish CA private keys, passphrases, CSRs, PKCS#12
+      bundles, session tokens, SQLite stores, logs, caches, or reports.
+- [ ] Review `git log --all` for historical secrets and private inventory. File
+      deletion in the latest commit does not remove data from history.
+- [ ] Replace site-specific hostnames and certificate paths in deployment
+      templates with values for the target release or clearly marked examples.
+- [ ] Confirm `LICENSE`, `SECURITY.md`, `CONTRIBUTING.md`, and
+      `CODE_OF_CONDUCT.md` are present and accepted by the project owner.
+- [ ] Verify every image and local Markdown link.
+- [ ] Render both report types from synthetic/sample data and inspect HTML/PDF.
+- [ ] Build a clean installation from the public instructions on an isolated
+      host; do not rely on files already present on a production server.
+
+## Runtime validation
+
+- [ ] Shiny listens on loopback only.
+- [ ] Public HTTP redirects to HTTPS without serving login/enrollment content.
+- [ ] HTTPS chain, hostname, headers, and WebSocket upgrade are valid.
+- [ ] Enrollment and console upstreams are not publicly reachable.
+- [ ] Device enrollment, revocation, CRL sync, TOTP, roles, and recovery access
+      have been tested before enforcing mTLS.
+- [ ] Collection failures retain last-known-good data and do not block other
+      sources.
+- [ ] Notification worker, retries, flood caps, and recovery batches are healthy.
+- [ ] Data Center and Network report links can be opened and downloaded more
+      than once after regeneration.
+
+## Release record
+
+Record the commit, version, test results, known limitations, migration notes,
+rollback instructions, and operator approving the release. Treat a public
+repository as permanently disclosed.

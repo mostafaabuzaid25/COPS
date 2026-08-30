@@ -1,0 +1,113 @@
+# Feature Reference
+
+> [← Back to README](../README.md)
+
+This reference maps the current COPS interface to its implementation and data
+sources. Features are available only when their required collector, package,
+service, hardware capability, and user permission are present.
+
+## Primary navigation
+
+| Area | Current capabilities | Primary data |
+|---|---|---|
+| **Racks** | Physical rack/RU layout, search, pagination, display modes, rack administration, color/B&W PDF export, node drawer | Rack CSV + merged snapshot |
+| **Clusters** | Cluster filter, Slurm node state, partitions, allocation, reasons, GRES | Slurm collector |
+| **Jobs** | Running/completing job inventory and resource details | Slurm collector |
+| **Hardware Issues** | Consolidated health, sensor, SEL, reachability, and hardware findings | IPMI + SSH + Slurm |
+| **Network Topology** | Domain → subnet → node flow, lazy expansion, search, filters, subnet details, interface/routes/BMC tables and health | OS network discovery + BMC + inventory |
+| **Reports** | Cached Data Center and Network reports, HTML/PDF open/download, explicit regeneration | Latest completed merged snapshot |
+| **Config** | Inventory, authentication, device security, users/permissions, notifications, cron, infrastructure groups, colors, local docs | Configuration + auth/notification stores |
+
+## Node drawer
+
+| Tab | Purpose |
+|---|---|
+| **Overview** | Identity, reachability, health, power, utilization, temperatures, and summary telemetry |
+| **Topology** | Chassis-oriented CPU, DIMM, GPU, NIC, fan, PSU, drive, and PCIe visualization with evidence labels |
+| **Cluster / Groups** | Slurm state, flags, resources, partitions, GRES, and node reason |
+| **Jobs** | Jobs associated with the selected node |
+| **SEL** | BMC System Event Log review, export, refresh, archive, and authorized clear |
+| **BIOS/Hardware** | DMI, FRU, platform, firmware, storage, and power-supply evidence |
+| **Maintenance** | Drain/resume, SSH/SOL/vendor console launch, and guarded power actions |
+
+## Collection and data model
+
+COPS runs IPMI, SSH, and Slurm as independent collectors. They write
+per-source records and state files. The merge step publishes a normalized,
+atomic snapshot; the Shiny interface reads that snapshot and does not perform
+remote collection while rendering.
+
+The **Fetch Data** workspace streams five phases—Prepare, Fleet scan,
+Scheduler, Snapshot, Complete—with fleet progress, active workers, issue count,
+throughput, estimated time, and a bounded live event feed.
+
+## Network discovery
+
+The primary topology is an infographic flow, not a filesystem tree:
+
+```text
+COPS → network domain → subnet → hardware/cluster grouping → node
+```
+
+Subnet branches load nodes only when expanded. Selecting a node opens the node
+drawer at Topology; selecting an interface from its details leads to the
+interface view. BMC ranges are classified as BMC/OOB and private management
+ranges are grouped under Internal/Private according to collected evidence.
+
+## Notifications
+
+COPS is email-only and submits through the host's existing `sendmail`
+interface. It provides:
+
+- built-in feeds for severity, recovery, SEL, Slurm, hardware, collection,
+  maintenance, power, security, and audit events;
+- metric rules with generated names, persistence, scope, batching, recovery,
+  hysteresis, recipient routing, and flood protection;
+- custom command rules that execute one Bash/Python script per scoped SSH node,
+  normalize each node's CSV, and send one combined table;
+- a durable SQLite outbox with retries, idempotency, delivery history, and
+  per-recipient caps;
+- branded responsive HTML with a plain-text fallback.
+
+## Reports
+
+The Report Center publishes two cached products after full collection:
+
+- **Data Center Technical Assessment** — fleet/rack/cluster totals, capacity,
+  health, evidence quality, and a conservative snapshot-based lifecycle screen.
+- **Network Infrastructure Report** — network-domain/subnet summaries,
+  interface states, routes, BMC reachability, and prioritized findings.
+
+Reports summarize large registers; row-level evidence remains in application
+tables and CSV/JSON exports. Lifecycle classifications are screening signals,
+not automatic retirement decisions.
+
+## Identity and security
+
+- Linux/SSSD identity eligibility with application access state.
+- Email-assisted TOTP enrollment and reset.
+- Viewer, operator, and admin capabilities enforced on the server.
+- Session expiry, rate limiting, maintenance modes, and audit events.
+- Optional HTTPS/mTLS device enrollment with separate Server and Device CAs,
+  device registry, revocation, CRL publication, and audit/enforced rollout.
+- Loopback-only Shiny, enrollment, and console upstreams behind the frontend
+  reverse proxy/tunnel.
+
+## Operational tooling
+
+The repository includes CLIs for collection, refresh, report prewarming,
+notifications, cron, audit tailing, inventory validation, rack PDFs, SEL,
+consoles, authentication modes, device authorization/administration, PKI, CRL
+sync, tunnels, and sanity checks. Deployable systemd units are under
+`deploy/systemd/`.
+
+## Deliberate limits
+
+- COPS does not reconfigure switches, host interfaces, routes, or BMC network
+  settings.
+- Report lifecycle analysis uses current snapshot evidence; validate decisions
+  with longitudinal utilization, warranty, support, energy, and workload data.
+- Redfish coverage varies by site and vendor; IPMI remains the baseline OOB
+  path.
+- Rack placement is operator-maintained rather than auto-discovered.
+- Local `sendmail` acceptance does not prove final remote delivery.
