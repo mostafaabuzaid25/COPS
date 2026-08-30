@@ -169,7 +169,10 @@ Publishing uses staging files so users do not receive partial reports.
 ## HTTPS
 
 The frontend presents one server certificate for the configured public
-hostname. COPS does not use client certificates. Key settings include:
+hostname. COPS does not use client certificates. `SERVER_CA_CERT` must identify
+the public self-signed root certificate that signs the live HTTPS server; COPS
+attaches this public file to access-approval and allowed-user resend emails.
+Never point it at a private key or leaf certificate. Key settings include:
 
 | Variable | Purpose |
 |---|---|
@@ -197,6 +200,7 @@ python3 -m json.tool "$COPS_CLUSTERS_CONFIG"
 Rscript --vanilla tests/test-collection.R
 Rscript --vanilla tests/test-notifications.R
 Rscript --vanilla tests/test-https-security.R
+Rscript --vanilla tests/test-https-ca-onboarding.R
 ```
 
 ## Related documentation

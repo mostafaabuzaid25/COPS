@@ -42,8 +42,8 @@ cops_auth_token_ui <- function() {
 }
 
 #' Login page UI.
-#' The optional username is only a convenience from a TLS-verified enrollment;
-#' it never changes authentication or authorization requirements.
+#' The optional username is a display convenience only; it never changes
+#' authentication or authorization requirements.
 cops_login_ui <- function(prefill_username = "") {
   prefill_username <- cops_validate_username(prefill_username)
   if (is.null(prefill_username)) prefill_username <- ""
@@ -61,9 +61,40 @@ cops_login_ui <- function(prefill_username = "") {
         actionButton("cops_login_btn", "Sign In", class = "btn btn-primary btn-block"),
         uiOutput("cops_login_error"),
         br(),
+        actionLink("cops_https_ca_start", "Install HTTPS root CA"),
+        br(),
         actionLink("cops_enroll_start", "Request access"),
         br(),
         actionLink("cops_reset_start", "Lost authenticator? Reset")
+      )
+    )
+  )
+}
+
+#' Self-service delivery of the public HTTPS root CA. The response is generic
+#' so this page cannot be used to enumerate Linux or COPS accounts.
+cops_https_ca_ui <- function() {
+  info <- cops_https_root_ca_info()
+  div(class = "cops-login-overlay", style = "background:#ffffff;",
+    div(class = "cops-login-card",
+      tags$img(src = paste0("brand/logos/svg/cops-mark-light.svg?v=",
+                             as.integer(file.info("www/brand/logos/svg/cops-mark-light.svg")$mtime)),
+               class = "cops-login-logo", alt = "COPS"),
+      div(class = "cops-login-title", "Install HTTPS root CA"),
+      div(class = "cops-login-sub",
+          "Allowed users can receive the public COPS root CA at their institutional email address."),
+      div(class = "cops-login-form",
+        textInput("cops_https_ca_username", "Linux username",
+                  placeholder = "Linux username"),
+        actionButton("cops_https_ca_send", "Email Root CA",
+                     class = "btn btn-primary btn-block"),
+        if (isTRUE(info$available)) {
+          p(class = "cops-muted", style = "overflow-wrap:anywhere; margin-top:12px;",
+            strong("SHA-256: "), info$fingerprint)
+        } else NULL,
+        uiOutput("cops_https_ca_status"),
+        br(),
+        actionLink("cops_back_to_login_ca", "Back to sign in")
       )
     )
   )
@@ -151,6 +182,8 @@ cops_user_access_ui <- function() {
       textInput("auth_add_user", "Linux username", value = "", width = "220px",
                 placeholder = "Type a Linux username"),
       actionButton("auth_user_add", "Add / Invite", class = "btn btn-sm btn-primary"),
+      actionButton("auth_ca_send_all", "Email HTTPS CA to Allowed Users",
+                   class = "btn btn-sm btn-default"),
       textInput("auth_user_search", "Search existing users", value = "", width = "180px",
                 placeholder = "username"),
       selectInput("auth_user_filter_state", "State filter", width = "140px",

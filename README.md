@@ -23,7 +23,7 @@ rules, and technical reports in one R/Shiny application.
 | **Hardware Issues** | Consolidated reachability, sensor, SEL, and component findings |
 | **Network Topology** | COPS → domain → subnet → node flow, lazy expansion, search, filters, details, tables, and network findings |
 | **Reports** | Reusable HTML/PDF Data Center and Network reports generated from the latest completed snapshot |
-| **Config** | Inventory, authentication, device security, users, permissions, notifications, cron, infrastructure groups, colors, and local documentation |
+| **Config** | Inventory, authentication, HTTPS security, users, permissions, notifications, cron, infrastructure groups, colors, and local documentation |
 
 Clicking a rack or topology node opens a seven-tab drawer: **Overview**,
 **Topology**, **Cluster / Groups**, **Jobs**, **SEL**, **BIOS/Hardware**, and
@@ -172,7 +172,10 @@ COPS uses ordinary server-authenticated HTTPS plus Linux/SSSD identity,
 email-assisted TOTP enrollment and reset, server-side
 viewer/operator/admin capabilities, session controls, rate limiting,
 maintenance modes, and audit logging. It does not require a browser or device
-certificate.
+certificate. Because the deployment uses a private self-signed root CA,
+approval emails attach that public CA with its SHA-256 fingerprint and install
+instructions. Allowed users can request a rate-limited resend from the login
+screen; administrators can resend it to one or all allowed users.
 
 See [`docs/security.md`](docs/security.md) and [`docs/auth.md`](docs/auth.md).
 
@@ -277,6 +280,7 @@ Rscript --vanilla tests/test-docs.R
 node --check www/network-topology.js
 node --check www/fetch-progress.js
 Rscript --vanilla tests/test-https-security.R
+Rscript --vanilla tests/test-https-ca-onboarding.R
 ./bin/cops-sanity-check
 ```
 

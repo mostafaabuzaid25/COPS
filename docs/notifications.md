@@ -183,6 +183,7 @@ The current template set is:
 - `enrollment-token`
 - `reset-token`
 - `access-approved` / `access-pending`
+- `https-ca-onboarding`
 - `enrollment-completed`
 - `critical-alert`
 - `recovery`

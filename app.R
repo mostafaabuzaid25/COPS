@@ -346,6 +346,7 @@ server <- function(input, output, session) {
     page <- login_page_state()
     ui <- switch(page,
       "login" = cops_login_ui(),
+      "https_ca" = cops_https_ca_ui(),
       "enroll" = cops_enroll_ui(),
       "enroll_setup" = {
         u <- enroll_user_rv()
@@ -488,11 +489,29 @@ server <- function(input, output, session) {
   # --- Enrollment / reset page state -----------------------------------------
 
   observeEvent(input$cops_enroll_start, { login_page_state("enroll") })
+  observeEvent(input$cops_https_ca_start, { login_page_state("https_ca") })
   observeEvent(input$cops_reset_start,  { login_page_state("reset") })
+  observeEvent(input$cops_back_to_login_ca, { login_page_state("login") })
   observeEvent(input$cops_back_to_login,  { login_page_state("login") })
   observeEvent(input$cops_back_to_login2, { login_page_state("enroll") })
   observeEvent(input$cops_back_to_login3, { login_page_state("login") })
   observeEvent(input$cops_back_to_login4, { login_page_state("reset") })
+
+  # --- Public HTTPS root-CA delivery ----------------------------------------
+
+  observeEvent(input$cops_https_ca_send, {
+    message <- tryCatch(
+      cops_auth_request_https_ca(input$cops_https_ca_username,
+                                 source_ip = request_source_ip),
+      error = function(e) paste(
+        "If this Linux username is allowed, the COPS HTTPS root CA was sent",
+        "to its institutional email address."
+      )
+    )
+    output$cops_https_ca_status <- renderUI(
+      div(class = "cops-login-success", message)
+    )
+  }, ignoreInit = TRUE)
 
   # --- Enrollment request ----------------------------------------------------
 
@@ -3531,11 +3550,16 @@ server <- function(input, output, session) {
     state <- cops_user_access_state(u, ensure = TRUE)
     tryCatch({
       if (state == "ALLOWED") {
-        showNotification(paste(u, "is already allowed"), type = "message", session = session)
+        sent <- cops_send_https_ca_email(u, reason = "admin_reinvite")
+        showNotification(
+          if (sent) paste("HTTPS CA re-sent to", u) else paste("Could not email HTTPS CA to", u),
+          type = if (sent) "message" else "error", session = session)
       } else {
         cops_user_allow(u, actor = session_user(), reason = "admin invite")
-        cops_send_access_approved_email(u)
-        showNotification(paste("Allowed and notified", u), type = "message", session = session)
+        sent <- cops_send_access_approved_email(u)
+        showNotification(
+          if (sent) paste("Allowed and sent HTTPS CA to", u) else paste("Allowed", u, "but HTTPS CA email failed"),
+          type = if (sent) "message" else "error", session = session)
       }
       auth_user_table_refresh(auth_user_table_refresh() + 1L)
       auth_user_detail_rv(NULL)
@@ -3628,6 +3652,7 @@ server <- function(input, output, session) {
           textInput("auth_user_reason", "Reason", value = "", placeholder = "Reason for change"),
           div(class = "cops-ds-flex-row",
             actionButton("auth_user_invite", if (state == "ALLOWED") "Re-invite" else "Invite / Allow", class = "btn btn-success"),
+            if (state == "ALLOWED") actionButton("auth_user_send_ca", "Email HTTPS CA", class = "btn btn-primary") else NULL,
             actionButton("auth_user_ban", "Ban", class = "btn btn-danger"),
             actionButton("auth_user_remove", "Remove", class = "btn btn-warning"),
             actionButton("auth_user_revoke", "Revoke Sessions", class = "btn btn-secondary")
@@ -3645,14 +3670,73 @@ server <- function(input, output, session) {
     reason <- cops_or_dash(input$auth_user_reason, "admin invite")
     tryCatch({
       cops_user_allow(u, actor = session_user(), reason = reason)
-      cops_send_access_approved_email(u)
-      showNotification(paste("Allowed and notified", u), type = "message", session = session)
+      sent <- cops_send_access_approved_email(u)
+      showNotification(
+        if (sent) paste("Allowed and sent HTTPS CA to", u) else paste("Allowed", u, "but HTTPS CA email failed"),
+        type = if (sent) "message" else "error", session = session)
       auth_user_detail_rv(NULL)
       auth_user_table_refresh(auth_user_table_refresh() + 1L)
     }, error = function(e) {
       showNotification(conditionMessage(e), type = "error", session = session)
     })
   })
+
+  observeEvent(input$auth_user_send_ca, {
+    if (!isTRUE(authenticated()) ||
+        !cops_user_has_capability(session_user(), "auth:users:manage")) return()
+    d <- auth_user_detail_rv()
+    req(d)
+    u <- as.character(d$username)
+    sent <- cops_send_https_ca_email(u, reason = paste0("admin_selected:", session_user()))
+    showNotification(
+      if (sent) paste("HTTPS CA sent to", u) else paste("Could not email HTTPS CA to", u),
+      type = if (sent) "message" else "error", session = session)
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$auth_ca_send_all, {
+    if (!isTRUE(authenticated()) ||
+        !cops_user_has_capability(session_user(), "auth:users:manage")) return()
+    users <- cops_user_access_search("", limit = 5000L)
+    allowed <- sort(unique(as.character(users$username[users$state == "ALLOWED"])))
+    ca <- cops_https_root_ca_info()
+    showModal(modalDialog(
+      title = "Email HTTPS CA to allowed users",
+      p(sprintf("Send the public HTTPS root CA to %d allowed user%s?",
+                length(allowed), if (length(allowed) == 1L) "" else "s")),
+      if (isTRUE(ca$available)) {
+        p(class = "cops-muted", style = "overflow-wrap:anywhere;",
+          strong("SHA-256: "), ca$fingerprint)
+      } else {
+        p(class = "cops-login-error", "The HTTPS root CA is unavailable; delivery cannot start.")
+      },
+      footer = tagList(
+        modalButton("Cancel"),
+        if (isTRUE(ca$available) && length(allowed) > 0L)
+          actionButton("auth_ca_send_all_confirm", "Send to all",
+                       class = "btn btn-primary") else NULL
+      ),
+      easyClose = TRUE
+    ))
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$auth_ca_send_all_confirm, {
+    if (!isTRUE(authenticated()) ||
+        !cops_user_has_capability(session_user(), "auth:users:manage")) return()
+    removeModal()
+    users <- cops_user_access_search("", limit = 5000L)
+    allowed <- sort(unique(as.character(users$username[users$state == "ALLOWED"])))
+    results <- vapply(allowed, function(u) {
+      cops_send_https_ca_email(u, reason = paste0("admin_bulk:", session_user()))
+    }, logical(1))
+    sent <- sum(results)
+    failed <- length(results) - sent
+    cops_auth_audit_log("HTTPS_CA_BULK_DELIVERY", actor = session_user(),
+                        result = if (failed == 0L) "success" else "partial",
+                        reason = sprintf("sent=%d failed=%d", sent, failed))
+    showNotification(sprintf("HTTPS CA delivery complete: %d sent, %d failed", sent, failed),
+                     type = if (failed == 0L) "message" else "warning",
+                     duration = 8, session = session)
+  }, ignoreInit = TRUE)
 
   observeEvent(input$auth_user_ban, {
     if (!isTRUE(authenticated()) || !cops_user_has_capability(session_user(), "auth:users:manage")) return()

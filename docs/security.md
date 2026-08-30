@@ -42,8 +42,11 @@ proxy-secret headers.
 - WebSocket upgrades are forwarded explicitly with buffering disabled.
 - Source, configuration, dotfiles, keys, databases, logs, and internal paths
   are denied at the frontend.
-- No client certificate, device registry, enrollment endpoint, or certificate
-  public-key gate participates in login.
+- The public self-signed root CA can be mailed only to an allowed user's
+  derived institutional address. Requests are rate-limited, return a generic
+  response, and are audited.
+- No client certificate, device registry, or certificate public-key gate
+  participates in login.
 
 ## Identity and authentication
 
@@ -93,8 +96,12 @@ Additional grants are explicit and should be periodically reviewed.
 - The HTTPS server private key, proxy secret, TOTP master key, and session/auth
   databases are runtime secrets outside git.
 - Only the HTTPS frontend reads the server private key.
-- Public server certificate metadata and fingerprints may be displayed for
-  status inspection; private key material is never exposed.
+- Shiny may read only the public root certificate identified by
+  `SERVER_CA_CERT` to attach it to approved-user mail. It validates that the
+  file is a self-signed certificate and never reads either CA or server private
+  keys.
+- Public server certificate metadata and fingerprints may be displayed or
+  mailed for trust verification; private key material is never exposed.
 
 ## Safe command construction
 
@@ -143,6 +150,7 @@ retention, backups, and sharing controls.
 | Credential disclosure | External protected files and deny rules | Privileged local process/root |
 | Unauthorized action | Server-side capabilities, validation, interlocks, audit | Misassigned role or compromised account |
 | TOTP enrollment token theft | Short lifetime, hashing, single use, rate limits | One enrollment/reset if stolen before use |
+| CA-request account enumeration | Allowed-state check, institutional-only delivery, generic response, rate limit | Mail traffic visible to privileged operators |
 | Notification flood | Batching, cooldown, idempotency, recipient caps | Misconfigured broad custom output |
 | Stale operational decision | Freshness/provenance labels and conservative reports | Incorrect source evidence |
 
@@ -150,6 +158,7 @@ retention, backups, and sharing controls.
 
 ```bash
 Rscript --vanilla tests/test-https-security.R
+Rscript --vanilla tests/test-https-ca-onboarding.R
 Rscript --vanilla -e 'testthat::test_file("tests/testthat/test-auth.R")'
 Rscript --vanilla tests/test-invitations.R
 Rscript --vanilla tests/test-user-permissions.R

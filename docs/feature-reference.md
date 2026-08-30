@@ -89,6 +89,8 @@ not automatic retirement decisions.
 - Viewer, operator, and admin capabilities enforced on the server.
 - Session expiry, rate limiting, maintenance modes, and audit events.
 - Server-authenticated HTTPS with hostname, chain, expiry, and protocol status.
+- Allowed-user delivery of the public self-signed HTTPS root CA through
+  approval mail, self-service resend, and administrator resend controls.
 - Loopback-only Shiny and console upstreams behind the frontend
   reverse proxy/tunnel.
 

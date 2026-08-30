@@ -17,6 +17,24 @@ server-side capabilities
 The browser connection is protected by ordinary server-authenticated HTTPS.
 COPS does not require or inspect a client/device certificate.
 
+## HTTPS root-CA onboarding
+
+The private COPS HTTPS server is signed by a self-signed site root CA. This
+public certificate is distributed separately from authentication:
+
+1. Allowing a user sends an approval email with the root CA attached.
+2. The message includes the exact SHA-256 fingerprint and platform-specific
+   trust-store instructions.
+3. An allowed user can request a rate-limited resend from **Install HTTPS root
+   CA** on the sign-in page. The public response is identical for unknown,
+   pending, banned, and allowed names to prevent account enumeration.
+4. An administrator can resend to one selected allowed user or all allowed
+   users from **Config → Users & Access**.
+
+Only the public CA is attached. The CA private key and HTTPS server private key
+are never read by the mail path. Installing the CA establishes server trust; it
+does not authenticate the user and creates no browser certificate.
+
 ## Linux identity
 
 COPS reads Linux/SSSD identity and group membership with standard account
@@ -98,6 +116,7 @@ Rscript --vanilla -e 'library(testthat); test_dir("tests/testthat")'
 Rscript --vanilla tests/test-invitations.R
 Rscript --vanilla tests/test-user-permissions.R
 Rscript --vanilla tests/test-https-security.R
+Rscript --vanilla tests/test-https-ca-onboarding.R
 ```
 
 ## Related documentation

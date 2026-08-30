@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   server-side sessions.
 - Replaced the Security workspace with server-certificate, hostname, protocol,
   and proxy-boundary checks.
+- Added safe distribution of the public self-signed HTTPS root CA: it is
+  attached to access-approval mail, allowed users can request a rate-limited
+  resend, and administrators can resend it to one or all allowed users. This
+  trust onboarding does not issue client certificates or gate login.
 
 ### Documentation and public-release readiness (2026-08-30)
 

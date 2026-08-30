@@ -23,6 +23,7 @@ cops_auth_init_db()
 cops_enrollment_token_create <- function(username, purpose = "enrollment", actor = "") {
   "TEST-CODE-1234-5678"
 }
+cops_send_access_approved_email <- function(username) TRUE
 
 # Pick a low-privilege system user for live group lookup.
 test_user <- "nobody"

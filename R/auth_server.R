@@ -135,9 +135,19 @@ cops_auth_server_init <- function(input, output, session, env) {
   })
 
   observeEvent(input$cops_enroll_start, { output$cops_login_page <- renderUI(cops_enroll_ui()) })
+  observeEvent(input$cops_https_ca_start, { output$cops_login_page <- renderUI(cops_https_ca_ui()) })
   observeEvent(input$cops_reset_start,  { output$cops_login_page <- renderUI(cops_reset_ui()) })
+  observeEvent(input$cops_back_to_login_ca, { output$cops_login_page <- renderUI(cops_login_ui()) })
   observeEvent(input$cops_back_to_login, { output$cops_login_page <- renderUI(cops_login_ui()) })
   observeEvent(input$cops_back_to_login3, { output$cops_login_page <- renderUI(cops_login_ui()) })
+
+  observeEvent(input$cops_https_ca_send, {
+    message <- cops_auth_request_https_ca(input$cops_https_ca_username,
+                                          source_ip = session$request$REMOTE_ADDR)
+    output$cops_https_ca_status <- renderUI(
+      div(class = "cops-login-success", message)
+    )
+  })
 
   # Request enrollment
   observeEvent(input$cops_enroll_request, {
@@ -269,6 +279,7 @@ cops_auth_server_init <- function(input, output, session, env) {
         tagList(
           textInput("auth_user_reason", "Reason", value = "", placeholder = "Reason for change"),
           if (state != "ALLOWED") actionButton("auth_user_allow", "Allow User", class = "btn btn-success") else NULL,
+          if (state == "ALLOWED") actionButton("auth_user_send_ca", "Email HTTPS CA", class = "btn btn-primary") else NULL,
           if (state != "BANNED") actionButton("auth_user_ban",   "Ban User",   class = "btn btn-danger") else NULL,
           actionButton("auth_user_revoke", "Revoke All Sessions", class = "btn btn-warning")
         )
@@ -282,8 +293,20 @@ cops_auth_server_init <- function(input, output, session, env) {
     req(d)
     u <- as.character(d$username)
     cops_user_allow(u, actor = session_user(), reason = input$auth_user_reason)
-    showNotification(paste("Allowed", u), type = "message", session = session)
+    sent <- cops_send_access_approved_email(u)
+    showNotification(if (sent) paste("Allowed and sent HTTPS CA to", u) else paste("Allowed", u, "but HTTPS CA email failed"),
+                     type = if (sent) "message" else "error", session = session)
     auth_user_detail_rv(NULL)
+  })
+
+  observeEvent(input$auth_user_send_ca, {
+    req(authenticated(), cops_user_has_capability(session_user(), "auth:users:manage"))
+    d <- auth_user_detail_rv()
+    req(d)
+    u <- as.character(d$username)
+    sent <- cops_send_https_ca_email(u, reason = paste0("admin_selected:", session_user()))
+    showNotification(if (sent) paste("HTTPS CA sent to", u) else paste("Could not email HTTPS CA to", u),
+                     type = if (sent) "message" else "error", session = session)
   })
 
   observeEvent(input$auth_user_ban, {

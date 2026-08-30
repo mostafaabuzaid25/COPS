@@ -175,7 +175,10 @@ The listener must not be `0.0.0.0:3838` or `[::]:3838`.
 3. Copy `deploy/nginx/cops-ssl.conf` to a site-owned template and replace
    `cops.example.edu` and certificate paths.
 4. Create the shared proxy-secret include with restrictive permissions.
-5. Run `nginx -t`, reload Nginx, and confirm TCP 80 redirects while TCP 443
+5. Set `SERVER_CA_CERT` on the management host to the readable public root CA
+   certificate that signs the live HTTPS server. Keep all CA and server private
+   keys unreadable by application mail code.
+6. Run `nginx -t`, reload Nginx, and confirm TCP 80 redirects while TCP 443
    serves the application and upgrades WebSockets.
 
 ```bash
@@ -219,6 +222,7 @@ Rscript --vanilla tests/test-docs.R
 node --check www/network-topology.js
 node --check www/fetch-progress.js
 Rscript --vanilla tests/test-https-security.R
+Rscript --vanilla tests/test-https-ca-onboarding.R
 ./bin/cops-sanity-check
 ```
 

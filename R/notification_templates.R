@@ -5,14 +5,39 @@
 
 COPS_NOTIFICATION_TEMPLATES <- list(
   access_approved = list(
-    subject = "COPS Access Approved",
+    subject = "COPS Access Approved — Install HTTPS Root CA",
     text = paste(
       "Hello {{username}},",
       "",
       "Your COPS access request has been approved.",
       "",
+      "The attached {{ca_filename}} is the public COPS HTTPS root CA.",
+      "SHA-256 fingerprint: {{ca_fingerprint}}",
+      "CA expires: {{ca_expires}}",
+      "",
+      "Install the attached CA in your operating system's trusted root store, then open {{cops_url}}.",
       "Go to the COPS login page, click \"Request access\" and enter your username to complete authenticator setup.",
       "No invitation code is needed.",
+      "COPS does not request or issue a browser client certificate.",
+      "",
+      "COPS Cluster Operations",
+      sep = "\n"
+    )
+  ),
+  https_ca_onboarding = list(
+    subject = "COPS HTTPS Root CA — Installation Required",
+    text = paste(
+      "Hello {{username}},",
+      "",
+      "The attached {{ca_filename}} is the public root CA used to verify the COPS HTTPS server.",
+      "SHA-256 fingerprint: {{ca_fingerprint}}",
+      "CA expires: {{ca_expires}}",
+      "",
+      "Install the attached CA in your operating system's trusted root store, close and reopen your browser, then open {{cops_url}}.",
+      "Sign in with your Linux username and authenticator code.",
+      "COPS does not request or issue a browser client certificate.",
+      "",
+      "If you did not request this message, contact a COPS administrator.",
       "",
       "COPS Cluster Operations",
       sep = "\n"

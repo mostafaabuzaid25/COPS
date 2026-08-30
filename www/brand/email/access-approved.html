@@ -3,7 +3,13 @@
 
 <div class="email-section email-alert-good" style="background:#121923; border:1px solid #2B394A; border-left:4px solid #2FB344; border-radius:8px; padding:20px; margin:16px 0;">
   <h2 style="font-size:16px; color:#F4F7FB; margin:0 0 12px;">What happens next</h2>
-  <p class="email-p" style="color:#9AA9BC; margin:0 0 14px;">You can now sign in to COPS with your Linux username and authenticator code. If you have not yet set up your authenticator, request an enrollment code from the COPS login page.</p>
+  <ol class="email-list" style="color:#9AA9BC; margin:0; padding-left:20px;">
+    <li>Verify the attached <strong style="color:#F4F7FB;">{{ca_filename}}</strong> fingerprint: <code style="overflow-wrap:anywhere;">{{ca_fingerprint}}</code>.</li>
+    <li>Install it in your operating system's Trusted Root Certification Authorities store. The CA expires {{ca_expires}}.</li>
+    <li>Close and reopen your browser, then visit <a href="{{cops_url}}" style="color:#79A7FF;">{{cops_url}}</a>.</li>
+    <li>Sign in with your Linux username and authenticator code. If needed, select <em>Request access</em> to complete authenticator setup.</li>
+  </ol>
 </div>
 
+<p class="email-p" style="color:#9AA9BC; margin:0 0 14px;">The attachment is a public server-trust CA only. COPS does not request or issue a browser client certificate.</p>
 <p class="email-p" style="color:#9AA9BC; margin:0 0 14px;">If you did not request this access, contact a COPS administrator immediately.</p>

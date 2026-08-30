@@ -174,6 +174,7 @@ cops_invitation_create_user <- function(username, actor = "", reason = "invitati
   if (!cops_server_user_exists(u)) stop("Linux user does not exist")
 
   cops_user_allow(u, actor = actor, reason = reason)
+  cops_send_access_approved_email(u)
 
   token <- cops_enrollment_token_create(u, purpose = "enrollment", actor = actor)
 
@@ -373,6 +374,7 @@ cops_invitation_redeem <- function(username, code, actor = "") {
   if (state != "ALLOWED") {
     cops_user_allow(u, actor = actor,
                    reason = paste("invitation", type, target, sep = ":"))
+    cops_send_access_approved_email(u)
   }
 
   token <- tryCatch(
