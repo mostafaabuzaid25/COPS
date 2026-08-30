@@ -69,13 +69,16 @@ status <- tryCatch({
     eval_error <- NULL
     tryCatch({
       eval_errors <- suppressWarnings(cops_rules_evaluate(snapshot, con))
-      custom_results <- suppressWarnings(cops_custom_rules_evaluate(con, snapshot))
       DBI::dbCommit(con)
     }, error = function(e) {
       try(DBI::dbRollback(con), silent = TRUE)
       eval_error <<- conditionMessage(e)
     })
     if (!is.null(eval_error)) stop(eval_error)
+    # Custom rules perform a bounded remote fan-out. Run them after the metric
+    # transaction commits so a slow or unreachable node cannot hold the
+    # notification database write lock and stall the UI/outbox worker.
+    custom_results <- suppressWarnings(cops_custom_rules_evaluate(con, snapshot))
     if (cmd == "process") cops_notify_process_outbox(limit = 200, con = con)
     after <- DBI::dbGetQuery(con,
       "SELECT count(*) AS queued, coalesce(sum(CASE WHEN status = 'SENT' THEN 1 ELSE 0 END),0) AS sent FROM outbox")

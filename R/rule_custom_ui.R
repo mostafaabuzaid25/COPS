@@ -14,7 +14,7 @@ cops_custom_rules_ui <- function() {
         )
       ),
       div(class = "cops-ds-card-body",
-        p(class = "cops-muted", "Custom rules run a Bash or Python script on a schedule. Output is captured as a CSV table or text log and can be emailed as a COPS notification."),
+        p(class = "cops-muted", "Custom rules fan out one Bash or Python command to every node in the selected scope. Per-node CSV output is combined into one branded email table."),
         DT::dataTableOutput("custom_rule_table"),
         hr(),
         uiOutput("custom_rule_detail_panel")
@@ -44,6 +44,8 @@ cops_custom_rule_detail_ui <- function(rule, result, can_admin = TRUE) {
     div(class = "cops-ds-flex-row",
       actionButton("custom_rule_test", "Test Rule", icon = icon("bolt"),
                    class = "cops-ds-btn cops-ds-btn-primary"),
+      actionButton("custom_rule_test_email", "Send Test Email", icon = icon("envelope"),
+                   class = "cops-ds-btn cops-ds-btn-outline"),
       actionButton("custom_rule_edit", "Edit Rule", icon = icon("edit"),
                    class = "cops-ds-btn cops-ds-btn-outline"),
       action_btn,
@@ -57,7 +59,7 @@ cops_custom_rule_detail_ui <- function(rule, result, can_admin = TRUE) {
       cops_ds_kv("Enabled", if (enabled) "Yes" else "No"),
       cops_ds_kv("Dry run", if (dry_run) "Yes" else "No"),
       cops_ds_kv("Script type", rule$script_type),
-      cops_ds_kv("Output type", if (rule$output_type == "csv") "CSV table" else "Text log"),
+      cops_ds_kv("Output type", "Per-node CSV table"),
       cops_ds_kv("Scope", cops_custom_rule_scope_text(rule)),
       cops_ds_kv("Recipient group", cops_or_dash(rule$recipient_group, "None")),
       cops_ds_kv("Schedule", cops_custom_rule_schedule_text(rule)),
@@ -67,16 +69,12 @@ cops_custom_rule_detail_ui <- function(rule, result, can_admin = TRUE) {
     ),
     h5("Latest Output"),
     if (nzchar(cops_or_dash(rule$last_output, ""))) {
-      if (rule$output_type == "csv") {
-        parsed <- tryCatch(suppressWarnings(
-          read.csv(text = rule$last_output, stringsAsFactors = FALSE, check.names = FALSE)),
-          error = function(e) NULL)
-        if (is.data.frame(parsed) && ncol(parsed) > 0) {
-          DT::datatable(parsed, rownames = FALSE, class = "compact stripe",
-                        options = list(dom = "t", scrollX = TRUE, ordering = FALSE))
-        } else {
-          div(class = "cops-ds-code-block", pre(rule$last_output))
-        }
+      parsed <- tryCatch(suppressWarnings(
+        read.csv(text = rule$last_output, stringsAsFactors = FALSE, check.names = FALSE)),
+        error = function(e) NULL)
+      if (is.data.frame(parsed) && ncol(parsed) > 0) {
+        DT::datatable(parsed, rownames = FALSE, class = "compact stripe",
+                      options = list(dom = "t", scrollX = TRUE, ordering = FALSE))
       } else {
         div(class = "cops-ds-code-block", pre(rule$last_output))
       }
@@ -130,18 +128,17 @@ cops_custom_rule_editor_modal <- function() {
       textAreaInput("custom_rule_description", "Description", value = "", rows = 2,
                     resize = "vertical"),
       div(class = "cops-ds-form-row",
-        selectInput("custom_rule_script_type", "Script type",
+        selectInput("custom_rule_script_type", "Interpreter",
                     choices = c("Bash" = "bash", "Python" = "python"),
-                    selected = "bash", width = "120px"),
-        selectInput("custom_rule_output_type", "Output format",
-                    choices = c("CSV table" = "csv", "Text log" = "txt"),
-                    selected = "txt", width = "140px")
+                    selected = "bash", width = "140px"),
+        div(class = "cops-ds-kv", tags$span(class = "cops-muted", "Output"),
+            tags$strong("CSV email table"))
       ),
-      textAreaInput("custom_rule_script_text", "Script",
+      textAreaInput("custom_rule_script_text", "Command / script (runs once on every scoped node)",
                     value = "", rows = 10, resize = "vertical",
-                    placeholder = "#!/bin/bash\necho 'hello,world'"),
+                    placeholder = "echo \"hello,world\""),
       div(class = "cops-muted",
-          "Bash scripts must be shell-safe; Python scripts are executed with python3. Output must match the selected format."),
+          "Print CSV to stdout. A one-line result is treated as data. For named columns, print a header followed by at least one data row. COPS adds Hostname, execution Status, and Error columns."),
 
       h5("Schedule"),
       p(class = "cops-muted", "Run every"),
@@ -186,7 +183,7 @@ cops_custom_rule_editor_modal <- function() {
                     selected = "", width = "200px")
       ),
       div(class = "cops-muted",
-          "The scoped host list is exposed to the script as the COPS_SCOPE_NODES environment variable. If a recipient group is selected, the output is queued as a COPS email: CSV results are shown as a table; text results are shown as a code block."),
+          "The command is executed by one bounded SSH fan-out on the selected nodes. If a recipient group is selected, all node results are collected into one COPS email table per scheduled run."),
 
       h5("Options"),
       div(class = "cops-ds-form-row",

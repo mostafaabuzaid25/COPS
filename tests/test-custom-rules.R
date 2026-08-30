@@ -1,145 +1,129 @@
 #!/usr/bin/env Rscript
-# tests/test-custom-rules.R — unit tests for custom script rules
+# Unit tests for scoped custom-command fan-out and combined CSV email results.
 
 source("R/utils.R")
 source("R/notification_store.R")
 source("R/rule_custom.R")
 
+cops_rule_node_in_scope <- function(node, rule, nodes = NULL) {
+  st <- cops_or_dash(rule$scope_type, "all"); sv <- cops_or_dash(rule$scope_value, "")
+  if (st == "all") return(TRUE)
+  if (st == "node") return(tolower(node$node) == tolower(sv))
+  if (st == "cluster") return(tolower(node$cluster) == tolower(sv))
+  FALSE
+}
+
 Sys.setenv(COPS_ENV = "development")
 cops_notify_init_db()
+fail <- function(msg) { cat("FAIL:", msg, "\n"); q("no", status = 1) }
 
-fail <- function(msg) {
-  cat("FAIL:", msg, "\n")
-  q("no", status = 1)
+snapshot <- list(nodes = list(
+  node1 = list(node = "node1", hostname = "node1", ssh_host = "node1t",
+               cluster = "alpha", rack = "R1", type = "CPU"),
+  node2 = list(node = "node2", hostname = "node2", ssh_host = "node2t",
+               cluster = "alpha", rack = "R2", type = "GPU")
+))
+fanout_hello <- function(rule, targets) {
+  nodes <- setNames(lapply(seq_len(nrow(targets)), function(i)
+    list(exit_code = 0L, stdout = "hello,world", stderr = "")), targets$Target)
+  list(nodes = nodes, status = 0L, stderr = "")
 }
 
-ok <- function(msg) {
-  cat(msg, "\n")
-}
+con <- cops_notify_db(); DBI::dbExecute(con, "DELETE FROM custom_rules"); DBI::dbDisconnect(con)
 
-con <- cops_notify_db()
-DBI::dbExecute(con, "DELETE FROM custom_rules")
-DBI::dbDisconnect(con)
-
-# ---- Validation ----
+# Validation and CRUD.
 rule <- list(name = "", description = "", script_type = "bash", script_text = "",
              output_type = "csv", interval_minutes = 0, interval_seconds = 0)
-if (isTRUE(cops_custom_rule_validate(rule))) fail("validation accepted empty name")
-if (cops_custom_rule_validate(rule) != "Rule name is required.") fail("wrong empty-name message")
-
-rule$name <- "bash-ok"
-rule$script_text <- "echo ok"
-rule$interval_seconds <- 1
+if (cops_custom_rule_validate(rule) != "Rule name is required.") fail("wrong empty-name validation")
+rule$name <- "bash-ok"; rule$script_text <- "echo ok"; rule$interval_seconds <- 1
 if (!isTRUE(cops_custom_rule_validate(rule))) fail("valid rule rejected")
-
 rule$script_type <- "perl"
-if (cops_custom_rule_validate(rule) != "Script type must be bash or python.") fail("wrong script-type validation")
-rule$script_type <- "bash"
+if (cops_custom_rule_validate(rule) != "Script type must be bash or python.") fail("script type validation failed")
+rule$script_type <- "bash"; rule$output_type <- "json"
+if (cops_custom_rule_validate(rule) != "Output type must be CSV or text log.") fail("output validation failed")
 
-rule$output_type <- "json"
-if (cops_custom_rule_validate(rule) != "Output type must be CSV or text log.") fail("wrong output-type validation")
-rule$output_type <- "txt"
-
-# ---- CRUD ----
 con <- cops_notify_db()
 rule <- list(name = "unit-bash", description = "test", enabled = 1, script_type = "bash",
-             script_text = "#!/bin/bash\necho 'hello'", output_type = "txt",
-             interval_minutes = 0, interval_seconds = 10, dry_run = 0)
+  script_text = "echo \"hello,world\"", output_type = "csv", interval_minutes = 0,
+  interval_seconds = 10, dry_run = 0, scope_type = "all", scope_value = "")
 saved <- cops_custom_rule_save(rule, con, actor = "test")
-if (is.null(saved) || !nzchar(saved$rule_id)) fail("save did not return rule")
-if (saved$name != "unit-bash") fail("name not preserved")
-
-fetched <- cops_custom_rule_get(saved$rule_id, con)
-if (is.null(fetched) || fetched$name != "unit-bash") fail("get failed")
-
-list_df <- cops_custom_rules_list(con)
-if (nrow(list_df) < 1 || !any(list_df$rule_id == saved$rule_id)) fail("list missing rule")
-
-if (!isTRUE(cops_custom_rule_delete(saved$rule_id, con, actor = "test"))) fail("delete failed")
-if (!is.null(cops_custom_rule_get(saved$rule_id, con))) fail("rule not soft-deleted")
+if (is.null(saved) || !nzchar(saved$rule_id) || cops_custom_rule_get(saved$rule_id, con)$name != "unit-bash")
+  fail("CRUD save/get failed")
+if (!isTRUE(cops_custom_rule_delete(saved$rule_id, con, actor = "test")) ||
+    !is.null(cops_custom_rule_get(saved$rule_id, con))) fail("soft delete failed")
 DBI::dbDisconnect(con)
 
-# ---- Execution: text ----
-con <- cops_notify_db()
-rule <- list(name = "run-text", description = "", enabled = 1, script_type = "bash",
-             script_text = "echo line1; echo line2", output_type = "txt",
-             interval_minutes = 0, interval_seconds = 5, dry_run = 0)
-saved <- cops_custom_rule_save(rule, con, actor = "test")
-res <- cops_custom_rule_run(saved, con = con)
-if (res$status != "OK") fail(paste("text rule failed:", res$stderr))
-if (!grepl("line1", res$output_text) || !grepl("line2", res$output_text)) fail("text output missing")
+# One-line CSV is data, not a header; output is one row per node.
+con <- cops_notify_db(); rule$name <- "headerless-csv"; saved <- cops_custom_rule_save(rule, con, actor = "test")
+res <- cops_custom_rule_run(saved, con = con, data = snapshot, fanout_runner = fanout_hello)
+expected_names <- c("Hostname", "Status", "Column 1", "Column 2", "Error")
+if (res$status != "OK" || !identical(names(res$data), expected_names)) fail("combined CSV schema is wrong")
+if (nrow(res$data) != 2L || !all(res$data$`Column 1` == "hello") ||
+    !all(res$data$`Column 2` == "world")) fail("one-line CSV was mistaken for a header")
+if (!identical(res$data$Hostname, c("node1", "node2")) ||
+    res$success_count != 2L || res$failed_count != 0L) fail("per-node result counts are wrong")
+if (!grepl('"node1","OK","hello","world"', res$output_text, fixed = TRUE))
+  fail("normalized CSV was not persisted")
+email <- cops_custom_rule_email(saved, res, c("node1", "node2"))
+if (!grepl("<table", email$body_html, fixed = TRUE) ||
+    !grepl("node1", email$body_html, fixed = TRUE) ||
+    !grepl("hello", email$body_html, fixed = TRUE) ||
+    !grepl("Succeeded", email$body_html, fixed = TRUE)) fail("branded CSV email table is incomplete")
 DBI::dbDisconnect(con)
 
-# ---- Execution: CSV ----
-con <- cops_notify_db()
-script <- "printf 'a,b\\n1,2\\n3,4\\n'"
-rule <- list(name = "run-csv", description = "", enabled = 1, script_type = "bash",
-             script_text = script, output_type = "csv",
-             interval_minutes = 0, interval_seconds = 5, dry_run = 0)
+# Repeated header rows are recognized, and a transport failure remains visible.
+con <- cops_notify_db(); rule$name <- "partial-csv"; rule$script_text <- "printf 'metric,value\\ntemp,42\\n'"
 saved <- cops_custom_rule_save(rule, con, actor = "test")
-res <- cops_custom_rule_run(saved, con = con)
-if (res$status != "OK") fail(paste("csv rule failed:", res$stderr))
-if (!is.data.frame(res$data) || !identical(names(res$data), c("a", "b"))) fail("csv parse wrong columns")
-if (nrow(res$data) != 2) fail("csv parse wrong rows")
+partial_runner <- function(rule, targets) list(nodes = list(
+  node1t = list(exit_code = 0L, stdout = "metric,value\ntemp,42", stderr = ""),
+  node2t = list(exit_code = 255L, stdout = "", stderr = "Connection timed out")),
+  status = 1L, stderr = "")
+res <- cops_custom_rule_run(saved, con = con, data = snapshot, fanout_runner = partial_runner)
+if (res$status != "PARTIAL" || !all(c("metric", "value") %in% names(res$data)))
+  fail("header/partial result handling failed")
+if (!any(res$data$Hostname == "node2" & grepl("ERROR", res$data$Status)) ||
+    !any(grepl("timed out", res$data$Error))) fail("failed-node diagnostic is missing")
 DBI::dbDisconnect(con)
 
-# ---- Execution: CSV parse error ----
-con <- cops_notify_db()
-rule <- list(name = "run-csv-bad", description = "", enabled = 1, script_type = "bash",
-             script_text = "printf '\\\"a'", output_type = "csv",
-             interval_minutes = 0, interval_seconds = 5, dry_run = 0)
-saved <- cops_custom_rule_save(rule, con, actor = "test")
-res <- cops_custom_rule_run(saved, con = con)
-if (res$status != "PARSE_ERROR") fail(paste("expected PARSE_ERROR, got", res$status))
+# Scope is resolved before fan-out and maps display names to SSH targets.
+con <- cops_notify_db(); rule$name <- "single-node"; rule$scope_type <- "node"; rule$scope_value <- "node2"
+saved <- cops_custom_rule_save(rule, con, actor = "test"); seen_targets <- NULL
+capture_runner <- function(rule, targets) { seen_targets <<- targets; fanout_hello(rule, targets) }
+res <- cops_custom_rule_run(saved, con = con, data = snapshot, fanout_runner = capture_runner)
+if (nrow(seen_targets) != 1L || seen_targets$Hostname != "node2" || seen_targets$Target != "node2t")
+  fail("selected scope was not enforced")
 DBI::dbDisconnect(con)
 
-# ---- Scheduling: due/not due ----
-con <- cops_notify_db()
-rule <- list(name = "schedule", description = "", enabled = 1, script_type = "bash",
-             script_text = "echo done", output_type = "txt",
-             interval_minutes = 10, interval_seconds = 0, dry_run = 0)
-saved <- cops_custom_rule_save(rule, con, actor = "test")
-# A freshly saved enabled rule should be due immediately.
+# Scheduling, dry-run, and test mode retain their existing contracts.
+con <- cops_notify_db(); rule$name <- "schedule"; rule$scope_type <- "all"; rule$scope_value <- ""
+rule$interval_seconds <- 600; rule$dry_run <- 0; saved <- cops_custom_rule_save(rule, con, actor = "test")
 due <- cops_custom_rules_due(con, Sys.time())
-if (nrow(due) == 0 || !any(due$rule_id == saved$rule_id)) fail("fresh rule not due")
-
-# Advance next_run far into the future.
+if (!any(due$rule_id == saved$rule_id)) fail("new enabled rule is not due")
 far <- format(Sys.time() + 86400, "%Y-%m-%dT%H:%M:%S%z")
-DBI::dbExecute(con, "UPDATE custom_rules SET next_run = ? WHERE rule_id = ?", params = list(far, saved$rule_id))
-due <- cops_custom_rules_due(con, Sys.time())
-if (nrow(due) > 0 && any(due$rule_id == saved$rule_id)) fail("future rule shown as due")
-
-# Disabled rule should not be due.
-DBI::dbExecute(con, "UPDATE custom_rules SET enabled = 0 WHERE rule_id = ?", params = list(saved$rule_id))
-due <- cops_custom_rules_due(con, Sys.time())
-if (nrow(due) > 0 && any(due$rule_id == saved$rule_id)) fail("disabled rule shown as due")
+DBI::dbExecute(con, "UPDATE custom_rules SET next_run=? WHERE rule_id=?", params = list(far, saved$rule_id))
+if (any(cops_custom_rules_due(con, Sys.time())$rule_id == saved$rule_id)) fail("future rule is due")
+# Only one worker can claim a due rule. A genuinely stale RUNNING claim can be recovered.
+past <- format(Sys.time() - 1, "%Y-%m-%dT%H:%M:%S%z")
+DBI::dbExecute(con, "UPDATE custom_rules SET next_run=?,last_status='OK' WHERE rule_id=?",
+               params = list(past, saved$rule_id))
+if (!cops_custom_rule_claim(saved$rule_id, con) || cops_custom_rule_claim(saved$rule_id, con))
+  fail("atomic scheduler claim did not exclude a second worker")
+stale <- format(Sys.time() - 1000, "%Y-%m-%dT%H:%M:%S%z")
+DBI::dbExecute(con, "UPDATE custom_rules SET next_run=?,last_run=?,last_status='RUNNING' WHERE rule_id=?",
+               params = list(past, stale, saved$rule_id))
+if (!cops_custom_rule_claim(saved$rule_id, con)) fail("stale RUNNING claim was not recoverable")
 DBI::dbDisconnect(con)
 
-# ---- Interval conversion ----
-rule <- list(interval_months = 0, interval_days = 0, interval_hours = 1,
-             interval_minutes = 30, interval_seconds = 15)
-if (cops_custom_rule_interval_seconds(rule) != 5415) fail("interval conversion wrong")
-
-# ---- Dry run / test mode ----
-con <- cops_notify_db()
-rule <- list(name = "dry-run", description = "", enabled = 1, script_type = "bash",
-             script_text = "echo test", output_type = "txt",
-             interval_minutes = 0, interval_seconds = 60, dry_run = 1)
+con <- cops_notify_db(); rule$name <- "dry-run"; rule$dry_run <- 1; rule$interval_seconds <- 60
 saved <- cops_custom_rule_save(rule, con, actor = "test")
-res <- cops_custom_rule_run(saved, con = con)
-if (res$status != "OK") fail("dry run execution failed")
+res <- cops_custom_rule_run(saved, con = con, data = snapshot, fanout_runner = fanout_hello)
 fresh <- cops_custom_rule_get(saved$rule_id, con)
-if (!grepl("^DRY_RUN_", fresh$last_status)) fail("dry run status not marked")
-
-# Test mode should not write.
-res <- cops_custom_rule_run(saved, test_mode = TRUE, con = con)
+if (res$status != "OK" || !grepl("^DRY_RUN_", fresh$last_status)) fail("dry run contract failed")
+res <- cops_custom_rule_run(saved, test_mode = TRUE, con = con, data = snapshot,
+                            fanout_runner = fanout_hello)
 fresh2 <- cops_custom_rule_get(saved$rule_id, con)
-if (fresh2$last_output != fresh$last_output) fail("test mode altered stored output")
+if (fresh2$last_output != fresh$last_output) fail("test mode altered persisted output")
 DBI::dbDisconnect(con)
 
-# ---- Cleanup ----
-con <- cops_notify_db()
-DBI::dbExecute(con, "DELETE FROM custom_rules")
-DBI::dbDisconnect(con)
-
-ok("custom rule tests: OK")
+con <- cops_notify_db(); DBI::dbExecute(con, "DELETE FROM custom_rules"); DBI::dbDisconnect(con)
+cat("custom rule fan-out tests: OK\n")

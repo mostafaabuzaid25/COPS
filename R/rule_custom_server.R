@@ -165,6 +165,49 @@ cops_custom_rule_server <- function(input, output, session, notify_trigger, view
     showNotification(paste("Custom rule test:", res$status), type = if (res$status == "OK") "message" else "warning", duration = 5)
   })
 
+  # --- Send test email (queues a real message marked as test) ---
+  observeEvent(input$custom_rule_test_email, {
+    if (!can_admin()) return()
+    rule <- custom_rule_selected()
+    if (is.null(rule)) return()
+    rg <- cops_or_dash(rule$recipient_group, "")
+    if (!nzchar(rg)) {
+      showNotification("No recipient group selected", type = "warning", duration = 5)
+      return()
+    }
+    showNotification("Running rule and queueing test email...", type = "message", duration = 2)
+    data <- view_data()
+    res <- tryCatch(cops_custom_rule_run(rule, dry_run = FALSE, test_mode = TRUE, data = data),
+      error = function(e) list(status = "ERROR", stderr = conditionMessage(e),
+                               output_text = conditionMessage(e), output_type = rule$output_type))
+    custom_rule_test_result(res)
+    if (is.data.frame(res$data)) {
+      node_list <- cops_custom_rule_scope_nodes(rule, data)
+      email <- cops_custom_rule_email(rule, res, node_list)
+      con <- cops_notify_db()
+      on.exit(DBI::dbDisconnect(con), add = TRUE)
+      rcpt <- tryCatch(cops_rule_recipients(rule, validate = TRUE), error = function(e) list(recipients = character(0)))
+      queued <- 0
+      for (to in rcpt$recipients) {
+        tryCatch({
+          cops_notify_queue(to, "custom_rule", email$subject, email$body_text, email$body_html,
+                            test_mode = TRUE, con = con)
+          queued <- queued + 1
+        }, error = function(e) NULL)
+      }
+      if (queued > 0) {
+        showNotification(paste("Test email queued to", queued, "recipient(s)"), type = "message", duration = 5)
+        notify_trigger(isolate(notify_trigger()) + 1L)
+      } else {
+        showNotification("No valid recipients to queue test email", type = "warning", duration = 5)
+      }
+    } else {
+      showNotification(paste("No tabular result was available:", res$status), type = "warning", duration = 5)
+    }
+    cops_auth_audit_log("CUSTOM_RULE_TEST_EMAIL", actor = session_role(), reason = rule$rule_id,
+                       result = res$status)
+  })
+
   # --- Save ---
   observeEvent(input$custom_rule_save, {
     if (!can_admin()) return()
@@ -195,8 +238,8 @@ cops_custom_rule_default <- function() {
     description = "",
     enabled = TRUE,
     script_type = "bash",
-    script_text = "#!/bin/bash\necho 'hello,world'",
-    output_type = "txt",
+    script_text = "echo \"hello,world\"",
+    output_type = "csv",
     interval_months = 0,
     interval_days = 0,
     interval_hours = 0,
@@ -217,7 +260,6 @@ update_custom_rule_editor <- function(session, rule) {
   updateTextInput(session, "custom_rule_name", value = cops_or_dash(rule$name, ""))
   updateTextAreaInput(session, "custom_rule_description", value = cops_or_dash(rule$description, ""))
   updateSelectInput(session, "custom_rule_script_type", selected = cops_or_dash(rule$script_type, "bash"))
-  updateSelectInput(session, "custom_rule_output_type", selected = cops_or_dash(rule$output_type, "txt"))
   updateTextAreaInput(session, "custom_rule_script_text", value = cops_or_dash(rule$script_text, ""))
   updateNumericInput(session, "custom_rule_interval_months", value = as.integer(rule$interval_months %||% 0))
   updateNumericInput(session, "custom_rule_interval_days", value = as.integer(rule$interval_days %||% 0))
@@ -240,7 +282,7 @@ collect_custom_rule_from_input <- function(input) {
     enabled = input$custom_rule_enabled,
     script_type = input$custom_rule_script_type,
     script_text = input$custom_rule_script_text,
-    output_type = input$custom_rule_output_type,
+    output_type = "csv",
     interval_months = as.integer(input$custom_rule_interval_months %||% 0),
     interval_days = as.integer(input$custom_rule_interval_days %||% 0),
     interval_hours = as.integer(input$custom_rule_interval_hours %||% 0),

@@ -12,8 +12,12 @@ cops_tls_expected_host <- function() {
 }
 
 cops_tls_proxy_secret_file <- function() {
-  Sys.getenv("COPS_PROXY_SECRET_FILE",
-             Sys.getenv("COPS_BOOTSTRAP_PROXY_SECRET_FILE", "/etc/cops/proxy.secret"))
+  configured <- Sys.getenv("COPS_PROXY_SECRET_FILE", "")
+  if (nzchar(configured)) return(configured)
+  legacy <- Sys.getenv("COPS_BOOTSTRAP_PROXY_SECRET_FILE", "")
+  if (nzchar(legacy)) return(legacy)
+  if (file.exists("/etc/cops/proxy.secret")) "/etc/cops/proxy.secret" else
+    "/etc/cops/bootstrap-proxy.secret"
 }
 
 cops_tls_proxy_secret <- function() {

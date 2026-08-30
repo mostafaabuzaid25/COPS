@@ -281,6 +281,11 @@ cops_notify_init_db <- function(con = NULL) {
   for (sql in migrate) {
     tryCatch(DBI::dbExecute(con, sql), error = function(e) NULL)
   }
+  # Custom rules are remote fan-out table reports. Older text-mode rows are
+  # migrated to the normalized per-node CSV table contract.
+  tryCatch(DBI::dbExecute(con,
+    "UPDATE custom_rules SET output_type='csv' WHERE output_type IS NULL OR output_type!='csv'"),
+    error = function(e) NULL)
   # A batch/recipient pair is allowed to enter the outbox exactly once. The
   # partial index keeps legacy messages without a key valid.
   tryCatch(DBI::dbExecute(con,
