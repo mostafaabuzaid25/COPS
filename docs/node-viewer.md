@@ -155,7 +155,7 @@ If a clicked node exists in the rack CSV but not in the current snapshot
 - [Rack View](rack-view.md) — Clickable rack slots that open the drawer
 - [IPMI](ipmi.md) — Power control and drain interlock
 - [Slurm](slurm.md) — Drain/resume actions and state parsing
-- [GPU](gpu.md) — GPU tab content
+- [GPU](gpu.md) — GPU metric and diagram reference
 - [Security](security.md) — Authorization roles and audit logging
 
 ## Infographic

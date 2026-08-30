@@ -7,7 +7,7 @@ library(DBI)
 # Ensure safe app cache helpers are available when this module is loaded
 # outside of the full Shiny source order (e.g. tests or direct source).
 if (!exists("cops_app_cache_file", mode = "function")) {
-  cache_path <- if (file.exists("R/cache.R")) "R/cache.R" else file.path("..", "R", "cache.R")
+  cache_path <- if (file.exists("R/cache.R")) "R/cache.R" else if (file.exists(file.path("..", "R", "cache.R"))) file.path("..", "R", "cache.R") else file.path("..", "..", "R", "cache.R")
   source(cache_path)
 }
 

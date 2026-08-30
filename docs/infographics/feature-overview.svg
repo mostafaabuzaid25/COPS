@@ -32,8 +32,8 @@
   <rect x="315" y="90" width="270" height="120" rx="8" fill="url(#cardG)" stroke="#343e4d" stroke-width="1.5"/>
   <rect x="315" y="90" width="270" height="28" rx="8" fill="#4a2b5b"/>
   <text x="450" y="108" text-anchor="middle" fill="#bc8cff" font-size="12" font-weight="700">🔍 Node Viewer</text>
-  <text x="335" y="135" fill="#c9d1d9" font-size="9">▸ 8 tabs: Overview, Slurm, Jobs, Sensors</text>
-  <text x="335" y="150" fill="#c9d1d9" font-size="9">▸ SEL, BIOS/Hardware, Maintenance, GPU</text>
+  <text x="335" y="135" fill="#c9d1d9" font-size="9">▸ 7 tabs: Overview, Topology, Cluster/Groups, Jobs, SEL</text>
+  <text x="335" y="150" fill="#c9d1d9" font-size="9">▸ BIOS/Hardware, Maintenance; GPU/CPU details in Topology</text>
   <text x="335" y="165" fill="#c9d1d9" font-size="9">▸ Snapshot-based (no flicker on refresh)</text>
   <text x="335" y="180" fill="#c9d1d9" font-size="9">▸ CPU/GPU interactive diagrams</text>
   <text x="335" y="195" fill="#c9d1d9" font-size="9">▸ Tab state preserved across refreshes</text>

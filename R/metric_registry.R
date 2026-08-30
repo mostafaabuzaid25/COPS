@@ -7,7 +7,7 @@
 # Standalone rule-engine tests do not load the full Shiny stack; make sure
 # the safe app cache helpers are available.
 if (!exists("cops_app_cache_get", mode = "function")) {
-  cache_path <- if (file.exists("R/cache.R")) "R/cache.R" else file.path("..", "R", "cache.R")
+  cache_path <- if (file.exists("R/cache.R")) "R/cache.R" else if (file.exists(file.path("..", "R", "cache.R"))) file.path("..", "R", "cache.R") else file.path("..", "..", "R", "cache.R")
   source(cache_path)
 }
 

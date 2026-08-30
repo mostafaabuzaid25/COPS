@@ -128,23 +128,21 @@
   <rect x="650" y="140" width="55" height="16" rx="2" fill="#102844" stroke="#1e4970"/>
   <text x="677" y="151" text-anchor="middle" fill="#6fb3e8" font-size="7" font-weight="700">Cluster A</text>
 
-  <!-- Tabs -->
-  <rect x="490" y="160" width="55" height="22" rx="3" fill="#1b4d6b" stroke="#45b9ea"/>
-  <text x="517" y="175" text-anchor="middle" fill="#9fcff0" font-size="8" font-weight="700">Overview</text>
-  <rect x="548" y="160" width="40" height="22" rx="3" fill="#0d1117" stroke="#343e4d"/>
-  <text x="568" y="175" text-anchor="middle" fill="#8b949e" font-size="8">Slurm</text>
-  <rect x="591" y="160" width="35" height="22" rx="3" fill="#0d1117" stroke="#343e4d"/>
-  <text x="608" y="175" text-anchor="middle" fill="#8b949e" font-size="8">Jobs</text>
-  <rect x="629" y="160" width="50" height="22" rx="3" fill="#0d1117" stroke="#343e4d"/>
-  <text x="654" y="175" text-anchor="middle" fill="#8b949e" font-size="8">Sensors</text>
-  <rect x="682" y="160" width="30" height="22" rx="3" fill="#0d1117" stroke="#343e4d"/>
-  <text x="697" y="175" text-anchor="middle" fill="#8b949e" font-size="8">SEL</text>
-  <rect x="715" y="160" width="45" height="22" rx="3" fill="#0d1117" stroke="#343e4d"/>
-  <text x="737" y="175" text-anchor="middle" fill="#8b949e" font-size="8">BIOS/HW</text>
-  <rect x="763" y="160" width="55" height="22" rx="3" fill="#0d1117" stroke="#343e4d"/>
-  <text x="790" y="175" text-anchor="middle" fill="#8b949e" font-size="8">Maint</text>
-  <rect x="821" y="160" width="30" height="22" rx="3" fill="#4a2b5b" stroke="#bc8cff"/>
-  <text x="836" y="175" text-anchor="middle" fill="#bc8cff" font-size="8" font-weight="700">GPU</text>
+  <!-- Tabs: Overview, Topology, Cluster/Groups, Jobs, SEL, BIOS/Hardware, Maintenance -->
+  <rect x="490" y="160" width="50" height="22" rx="3" fill="#1b4d6b" stroke="#45b9ea"/>
+  <text x="515" y="175" text-anchor="middle" fill="#9fcff0" font-size="8" font-weight="700">Overview</text>
+  <rect x="542" y="160" width="48" height="22" rx="3" fill="#0d1117" stroke="#343e4d"/>
+  <text x="566" y="175" text-anchor="middle" fill="#8b949e" font-size="8">Topology</text>
+  <rect x="593" y="160" width="48" height="22" rx="3" fill="#0d1117" stroke="#343e4d"/>
+  <text x="617" y="175" text-anchor="middle" fill="#8b949e" font-size="8">Cluster</text>
+  <rect x="644" y="160" width="35" height="22" rx="3" fill="#0d1117" stroke="#343e4d"/>
+  <text x="661" y="175" text-anchor="middle" fill="#8b949e" font-size="8">Jobs</text>
+  <rect x="682" y="160" width="28" height="22" rx="3" fill="#0d1117" stroke="#343e4d"/>
+  <text x="696" y="175" text-anchor="middle" fill="#8b949e" font-size="8">SEL</text>
+  <rect x="713" y="160" width="46" height="22" rx="3" fill="#0d1117" stroke="#343e4d"/>
+  <text x="736" y="175" text-anchor="middle" fill="#8b949e" font-size="8">BIOS/HW</text>
+  <rect x="762" y="160" width="45" height="22" rx="3" fill="#0d1117" stroke="#343e4d"/>
+  <text x="784" y="175" text-anchor="middle" fill="#8b949e" font-size="8">Maint</text>
 
   <!-- Tab content -->
   <rect x="490" y="190" width="360" height="370" rx="4" fill="#0d1117" stroke="#21262d"/>
@@ -201,7 +199,7 @@
   <text x="525" y="482" fill="#6b7280" font-size="8">Data captured on click · No re-render on cache poll · No flicker</text>
 
   <!-- Features -->
-  <text x="490" y="510" fill="#8b949e" font-size="8">● 8 tabs (GPU tab only for GPU nodes)</text>
+  <text x="490" y="510" fill="#8b949e" font-size="8">● 7 tabs (Overview, Topology, Cluster/Groups, Jobs, SEL, BIOS/Hardware, Maintenance)</text>
   <text x="490" y="525" fill="#8b949e" font-size="8">● Detached SOL/SSH terminals (tmux-backed)</text>
   <text x="490" y="540" fill="#8b949e" font-size="8">● Power control with drain interlock</text>
   <text x="490" y="555" fill="#8b949e" font-size="8">● CPU/GPU interactive diagrams</text>

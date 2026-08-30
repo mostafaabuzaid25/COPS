@@ -58,7 +58,6 @@ Users
 - [Rack View](#rack-view)
 - [Node Viewer](#node-viewer)
 - [Network Topology](#network-topology)
-- [GPU Testing](#gpu-testing)
 - [Data Collection](#data-collection)
 - [Caching](#caching)
 - [Logging](#logging)
@@ -83,7 +82,7 @@ HPC data centers. It provides a single interface for:
 - **Out-of-band BMC management** via IPMI/SDR/SEL/FRU
 - **Slurm cluster integration** — node states, jobs, partitions, GRES
 - **GPU telemetry** — per-GPU utilization, memory, temperature, power
-- **Node detail viewer** with tabbed hardware, sensor, and maintenance views
+- **Node detail viewer** with tabbed Overview, Topology, Cluster/Groups, Jobs, SEL, BIOS/Hardware, and Maintenance views
 - **Administrative actions** — drain/resume, power control, SEL management
 - **Detachable consoles** — Serial-over-LAN and SSH terminal pop-ups
 
@@ -107,7 +106,7 @@ authentication, and development procedures.
 |---|---|
 | **Rack View** | 42U physical rack layout with clickable nodes, cluster color badges, power/Slurm state indicators |
 | **Network Topology** | Real OS-discovered NOC flow from COPS to network domains, expandable subnet/node paths, subnet dashboards, interface health, search, and data-driven exports |
-| **Node Viewer** | Tabbed drawer: Overview, Slurm, Jobs, Sensors, SEL, BIOS/Hardware, Maintenance, GPU |
+| **Node Viewer** | Tabbed drawer: Overview, Topology, Cluster / Groups (Slurm), Jobs, SEL, BIOS/Hardware, Maintenance |
 | **GPU Monitoring** | Per-GPU card diagrams, progress bars, dynamic badges, aggregate metrics |
 | **IPMI Collection** | Power state, SDR sensors, SEL events, FRU inventory, MC info via `ipmitool` |
 | **Slurm Integration** | `sinfo`/`scontrol`/`squeue` parsing for node state, jobs, allocations, GRES |
@@ -197,7 +196,7 @@ flowchart TD
     I --> J
     J --> K[Merge all data sources]
     K --> L[Cache normalized snapshot]
-    L --> M[Render: Rack View, Node Viewer, GPU]
+    L --> M[Render: Rack View, Node Viewer, Network Topology, Reports]
 ```
 
 ### Collection Sequence
@@ -212,7 +211,7 @@ flowchart TD
 8. **Collect Slurm information** from configured cluster head nodes
 9. **Merge** the different data sources into per-node records
 10. **Cache** normalized results atomically
-11. **Present** results through Rack View, Node Viewer, and GPU pages
+11. **Present** results through Rack View, Node Viewer, Network Topology, and Reports tabs
 
 ### Fetch Missing Data
 
@@ -440,7 +439,7 @@ Use `cops_slurm_name()` / `cops_legacy_name()` for conversion.
 ![GPU Monitoring](docs/infographics/gpu-monitoring.svg)
 
 GPU telemetry is collected via `nvidia-smi` on powered-on, SSH-reachable GPU
-nodes. CPU-only nodes display "CPU NODE" and show no GPU tab.
+nodes. CPU-only nodes display "CPU NODE"; there is no separate GPU tab.
 
 ### Per-GPU Metrics
 
@@ -495,13 +494,13 @@ The Node Viewer is a tabbed drawer opened by clicking any rack node:
 | Tab | Content |
 |---|---|
 | **Overview** | Status, health, utilization, power/thermal, GPU summary |
-| **Slurm** | State, flags, reason, resources, GRES, partitions |
+| **Topology** | Interactive SVG hardware layout; live and capacity-derived component counts, per-core CPU and GPU details in callouts |
+| **Cluster / Groups (Slurm)** | State, flags, reason, resources, GRES, partitions |
 | **Jobs** | Running jobs table with runtime meters |
-| **Sensors** | BMC SDR: temperatures, fans, raw readings |
-| **SEL** | System Event Log with refresh and export |
-| **Hardware** | BIOS, FRU, CPU model, memory, capabilities |
-| **Maintenance** | Communication Console (SOL + SSH), power control, Slurm drain/resume |
-| **GPU** | Per-GPU card diagrams, progress bars, badges, aggregates |
+| **SEL** | System Event Log with refresh, export, and admin clear |
+| **BIOS/Hardware** | DMI/FRU, firmware versions, and power supplies |
+| **Maintenance** | Communication Console (SOL + SSH), power control with drain interlock, Slurm drain/resume |
+|
 
 > **Detailed node viewer documentation:** [`docs/node-viewer.md`](docs/node-viewer.md)
 
@@ -546,14 +545,9 @@ Every value is labelled by its origin in the UI and report:
 
 > **Detailed network topology documentation:** [`docs/network-topology.md`](docs/network-topology.md)
 
-## GPU Testing
-
-GPU tests can be initiated from the GPU tab for powered-on GPU nodes:
-
-- Tests run via SSH to the target node
-- Progress is tracked with dynamic status badges
-- Results display as Pass / Fail / Warning
-- Test status is shown alongside other GPU metrics
+GPU metrics are collected from `nvidia-smi` on powered-on, SSH-reachable GPU
+nodes and are shown in the node drawer's **Overview** and **Topology** tabs.
+CPU-only nodes display "CPU NODE."
 
 ## Data Collection
 
@@ -696,24 +690,30 @@ COPS/
 ├── README.md                  # This file
 ├── AGENTS.md                  # Development conventions
 ├── R/
+│   ├── app_sources.R          # Central source loader for app.R
 │   ├── api_client.R           # Backend API client (IPMI, Slurm, SOL, SSH)
 │   ├── auth.R                 # Authentication and authorization
 │   ├── cache.R                # Snapshot cache management
 │   ├── collect.R              # Three independent collectors + merge
 │   ├── network.R              # Network model, CIDR, topology, findings
 │   ├── network_ui.R           # Network Topology Shiny UI
-│   ├── node_ui.R              # Node drawer UI (tabs, GPU diagrams, badges)
+│   ├── node_ui.R              # Node drawer UI (Overview, Topology, Cluster/Groups, Jobs, SEL, BIOS/Hardware, Maintenance)
 │   ├── rack_config.R          # Rack CSV loading
 │   ├── rack_ui.R              # Rack visualization
 │   ├── rack_pdf.R             # Rack PDF export
-│   └── ssh.R                  # Managed SSH connections
+│   ├── ssh.R                  # Managed SSH connections
+│   ├── topology.R             # Node Topology tab (server SVG layout)
+│   └── topology_detail.R      # Component detail callout renderers
 ├── bin/
 │   ├── cops-collect            # Collection entry point
+│   ├── cops-collect-parallel   # GNU Parallel wrapper
+│   ├── cops-collect-one-node   # Per-node Python worker
 │   ├── cops-refresh            # Refresh daemon
 │   ├── cops-fetch-missing      # Fetch Missing Data workflow
 │   ├── cops-sel-live           # Live SEL collection
+│   ├── cops-sel-archive        # SEL archiver before clear
+│   ├── cops-sanity-check       # Repository and runtime health checker
 │   ├── cops-console-attach     # SOL console attach helper
-│   ├── cops-parse-hosts        # Host file parser
 │   ├── cops-rack-pdf           # Rack PDF generator
 │   └── ...
 ├── config/
@@ -721,11 +721,22 @@ COPS/
 │   ├── racks.csv              # Rack inventory (operator-supplied)
 │   └── bmc_map.txt            # BMC hostname/IP mapping
 ├── docs/                      # Detailed documentation (network-topology.md, node-viewer.md, ...)
-├── archive/                   # Disconnected/legacy code (python collector stubs)
+├── archive/
+│   └── python/                # Disconnected/legacy Python collector stubs
 ├── tests/
-│   └── test-collection.R      # Collection architecture tests
+│   ├── test-collection.R      # Collection architecture tests
+│   ├── test-rule-engine.R     # Notification rule engine tests
+│   ├── test-network-tree.R    # Network topology tree tests
+│   ├── test-network-flow.R    # Network flow tests
+│   ├── test-notifications.R   # Notification delivery tests
+│   └── testthat/              # testthat regression suite
 ├── www/
 │   ├── styles.css             # Application styling
+│   ├── topology.css           # Node Topology tab styling
+│   ├── network-topology.css   # Network Topology styling
+│   ├── network-topology.js    # Network Topology client rendering
+│   ├── fetch-progress.js      # Collection progress panel
+│   ├── brand/                 # Branded assets (logo, email templates)
 │   └── sol_terminal.js        # SOL/SSH terminal pop-up logic
 └── .github/workflows/
     └── r.yml                  # R syntax CI
@@ -751,8 +762,10 @@ Rscript tests/test-collection.R
 
 ```bash
 cd <COPS_APP_DIR>
-python3 -m unittest discover -s tests -v
+.venv-bootstrap/bin/python -m unittest tests.bootstrap.test_bootstrap -v
 ```
+
+The bootstrap tests require Python 3.7+ (`from __future__ import annotations`). Use the `.venv-bootstrap` virtual environment created during installation.
 
 > **Detailed development guide:** [`docs/development.md`](docs/development.md)
 
@@ -772,7 +785,6 @@ See [`CHANGELOG.md`](CHANGELOG.md) for the full release history.
 - **Slurm 25.05 has no JSON serializer** — text parsing is mandatory
 - **<COPS_SLURM_HEAD_EXAMPLE> has Python 3.6.8** — limits modern FastAPI adoption
 - **No rack/RU auto-discovery** — rack layout must be operator-supplied
-- **Per-core CPU utilization not collected** — CPU diagram reflects overall load
 - **Redfish blocked** on BMC routing; IPMI lanplus is the primary path
 
 ## Roadmap

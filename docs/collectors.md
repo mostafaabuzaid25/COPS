@@ -9,11 +9,23 @@ overwritten.
 
 ## Overview
 
-| Collector | SSH path | Tool | Stores to | State file |
+| Collector | Path | Tool | Stores to | State file |
 |---|---|---|---|---|
 | **IPMI** | <COPS_MGMT> → local `ipmitool` → BMC | `ipmitool -I lanplus` | `collection/ipmi/<host>.json` | `collection/state/ipmi.json` |
-| **SSH** | <COPS_MGMT> → local `pdsh`/`ssh` → compute node | `ssh` + static probe | `collection/ssh/<host>.json` | `collection/state/ssh.json` |
+| **SSH** | <COPS_MGMT> → `ssh` → compute node | `ssh` + static probe | `collection/ssh/<host>.json` | `collection/state/ssh.json` |
 | **Slurm** | <COPS_MGMT> → SSH → head node | `sinfo` / `scontrol` / `squeue` | `collection/slurm/<cluster>/slurm.json` | `collection/state/slurm.json` |
+
+By default, the IPMI and SSH passes are run together through the **combined node
+collector** (`cops_collect_nodes()` invoking `bin/cops-collect-parallel`). Each
+worker runs `bin/cops-collect-one-node`, a Python script that performs IPMI
+power discovery, detailed BMC telemetry, and the SSH probe in one session per
+target. This produces `collection/raw/<host>.json` files that the R merge
+pipeline splits into per-source files.
+
+The legacy split paths (`cops_collect_ipmi()` and `cops_collect_ssh()` using
+`xargs -P` and `pdsh`) are still present and are used when
+`COPS_NODE_COLLECTOR` is not `1` or when only one of the two sources is
+requested.
 
 ## IPMI collector
 
@@ -23,7 +35,9 @@ overwritten.
 <COPS_MGMT> --local ipmitool -I lanplus--> <BMC IP>
 ```
 
-`ipmitool` commands fan out locally on <COPS_MGMT> using `xargs -P`. <COPS_MGMT>
+In the combined path, the per-node worker (`bin/cops-collect-one-node`) runs
+`ipmitool` locally for each BMC. In the legacy split path, `cops_collect_ipmi()`
+fans out `ipmitool` commands on <COPS_MGMT> using `xargs -P`. <COPS_MGMT>
 has direct access to BMC subnets.
 
 ### What it collects
@@ -72,11 +86,13 @@ diminishing returns above ~24.
 ### Path
 
 ```
-<COPS_MGMT> --local pdsh / ssh--> <compute node>
+<COPS_MGMT> --bin/cops-collect-parallel--> <compute node>
 ```
 
-<COPS_MGMT> connects directly to each compute node via local `pdsh`/`ssh`.
-Only nodes with IPMI `power=on` are targeted.
+<COPS_MGMT> connects directly to each compute node via `ssh`. The combined
+worker (`bin/cops-collect-one-node`) first checks IPMI power state and only
+runs the SSH probe when the node is powered on, `unknown`, or `bmc_unreachable`.
+Explicitly `off` nodes are skipped.
 
 ### What it collects
 
@@ -104,8 +120,13 @@ double SSH cost and restore the old serial loop (~20–40 min at scale).
 
 ### Parallelism
 
-`xargs -P <max_workers>` locally on <COPS_MGMT>. Default: 32 parallel SSH sessions.
-Configured via `ssh.max_workers` in `clusters.json`.
+When the combined node collector is active, GNU Parallel is used via
+`bin/cops-collect-parallel`. It runs `bin/cops-collect-one-node` per target
+with `--jobs <max_workers>`, configured via `ipmi.max_workers` and
+`ssh.max_workers` in `clusters.json`.
+
+In the legacy split path, `cops_collect_ssh()` uses `pdsh` fan-out, defaulting
+to `ssh.max_workers`.
 
 ### Performance
 

@@ -155,9 +155,9 @@ legacy name with `cops_legacy_name()` before looking up the BMC IP.
 ## GPU not detected
 
 <details>
-<summary>GPU tab is missing or shows "nvidia-smi failed"</summary>
+<summary>GPU details are missing or show "nvidia_smi_failed"</summary>
 
-**Symptom:** A GPU node does not show a GPU tab, or the GPU tab shows
+**Symptom:** A GPU node does not show GPU details in the node drawer, or the GPU section shows
 "nvidia_smi_failed".
 
 **Causes & solutions:**
@@ -168,7 +168,7 @@ legacy name with `cops_legacy_name()` before looking up the BMC IP.
    scontrol show node <node> | grep Gres
    ```
    If `Gres` does not contain `gpu:N`, the node is treated as CPU-only and
-   the GPU tab is not rendered.
+   the GPU card diagram is not rendered.
 
 2. **nvidia-smi not installed or driver down.** If `Gres` advertises GPUs
    but `nvidia-smi` returns no data, the driver may be down. SSH to the
@@ -182,7 +182,7 @@ legacy name with `cops_legacy_name()` before looking up the BMC IP.
 4. **nvidia-smi on CPU nodes.** `nvidia-smi` is installed on CPU nodes
    (common image) and fails with "couldn't communicate with the NVIDIA
    driver." This is **normal** and not a fault — the node correctly shows
-   "CPU NODE" with no GPU tab.
+   "CPU NODE" with no GPU card diagram.
 
 </details>
 

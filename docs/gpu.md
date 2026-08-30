@@ -45,7 +45,7 @@ Output is parsed by `cops_parse_nvidia_smi()` into a structured GPU record.
 
 ## GPU card diagram
 
-The node drawer's GPU tab renders a **CSS-based GPU card diagram** for each
+The node drawer's **Overview** and **Topology** tabs render a **CSS-based GPU card diagram** for each
 GPU, showing a top-down PCB view:
 
 | Component | Visual | Data source |
@@ -95,7 +95,7 @@ Each GPU card displays status badges:
 
 ## Aggregate metrics
 
-The GPU tab also shows aggregate progress bars across all GPUs on the node:
+The GPU card section also shows aggregate progress bars across all GPUs on the node:
 
 | Metric | Calculation |
 |---|---|
@@ -107,7 +107,7 @@ The GPU tab also shows aggregate progress bars across all GPUs on the node:
 ## CPU-only nodes
 
 CPU-only nodes show **"CPU NODE"** with the message "No GPUs on this node."
-The GPU tab is **not rendered** for CPU-only nodes — it is only appended to
+The GPU card diagram is **not rendered** for CPU-only nodes — it is only appended to
 the drawer tabset when `node$has_gpu == TRUE`.
 
 This is determined by Slurm `Gres` (the authority on whether GPUs are
@@ -130,7 +130,7 @@ alarms.
 
 ## Related documentation
 
-- [Node Viewer](node-viewer.md) — GPU tab in the node drawer
+- [Node Viewer](node-viewer.md) — GPU details in the node drawer
 - [Slurm](slurm.md) — GRES/GPU allocation parsing
 - [Collectors](collectors.md) — SSH probe and nvidia-smi collection
 - [Data Flow](data-flow.md) — GPU telemetry in the collection sequence

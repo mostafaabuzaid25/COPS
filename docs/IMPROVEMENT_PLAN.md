@@ -46,7 +46,7 @@
 ### Task 1.2: Distinguish live inventory from derived capacity
 
 - **Files:** `R/inventory.R`, `R/topology.R`/`R/node_ui.R`.
-- **Functions:** `cops_normalize_inventory()`, `cops_hardware_graph()`, `cops_tab_sensors()`.
+- **Functions:** `cops_normalize_inventory()`, `cops_hardware_graph()`, `cops_tab_topology()`, `cops_tab_overview()`.
 - **Reason:** P1-002. Brand brief forbids showing model defaults as live telemetry.
 - **Dependencies:** UI must render `source` badges and empty states.
 - **Risk:** Medium — sensor counts may drop for missing data.

@@ -12,7 +12,7 @@
 │   ├── auth.R             # Authentication, authorization, input validation, audit
 │   ├── cache.R            # Local snapshot cache and background refresh
 │   ├── collect.R          # Three independent collectors + merge engine
-│   ├── node_ui.R          # Node drawer tabs (Overview, Slurm, Jobs, GPU, Sensors, etc.)
+│   ├── node_ui.R          # Node drawer tabs (Overview, Topology, Cluster/Groups, Jobs, SEL, BIOS/Hardware, Maintenance)
 │   ├── rack_config.R      # Local rack layout loading and merge
 │   ├── rack_ui.R          # Rack view rendering, colors, legends
 │   ├── rack_pdf.R         # PDF export for rack layouts

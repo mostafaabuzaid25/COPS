@@ -32,10 +32,10 @@ with a valid BMC IP. This defines the collection target set.
 
 #### 2. IPMI power discovery
 
-`cops_discover_ipmi_power()` fans out `ipmitool chassis power status` to every
-BMC in the inventory via `xargs -P` locally on <COPS_MGMT>. Each BMC is tried with
-configured credential profiles until one succeeds; the matching profile ID is
-remembered for subsequent telemetry.
+`cops_collect_nodes()` fans out `ipmitool chassis power status` to every BMC in
+the inventory, either directly or via the per-node `bin/cops-collect-one-node`
+worker. Each BMC is tried with configured credential profiles until one
+succeeds; the matching profile ID is remembered for subsequent telemetry.
 
 #### 3. Classify power state
 
@@ -52,11 +52,13 @@ Each BMC response is classified into one of:
 set. Missing, failed, or unknown IPMI records are never treated as evidence
 that an OS is available.
 
-#### 4. SSH validation (powered-on only)
+#### 4. SSH validation and probe (powered-on only)
 
-`cops_validate_powered_on_ssh()` opens a single SSH session per powered-on
-node. That session **both** proves reachability and returns all telemetry in
-one round trip — no second session is opened.
+`cops_collect_nodes()` opens a single SSH session per eligible node through
+`bin/cops-collect-one-node`. That session **both** proves reachability and
+returns all telemetry in one round trip — no second session is opened. The
+legacy `cops_validate_powered_on_ssh()` / `cops_collect_ssh()` path still exists
+for non-combined runs.
 
 | SSH state | Meaning |
 |---|---|
@@ -226,25 +228,21 @@ load):
 ```mermaid
 sequenceDiagram
     participant R as Refresh Daemon
-    participant I as IPMI Collector
-    participant S as SSH Collector
+    participant I as Node Collector (IPMI + SSH)
     participant L as Slurm Collector
     participant M as Merge Engine
     participant C as Cache (all.json)
     participant Sh as Shiny Frontend
 
-    R->>I: Start IPMI collection (346 BMCs)
+    R->>I: Start node collection (346 BMCs)
     R->>L: Start Slurm collection (per cluster)
     par Parallel
-        I->>I: xargs -P 24 ipmitool locally on <COPS_MGMT>
+        I->>I: bin/cops-collect-parallel -> bin/cops-collect-one-node
         L->>L: ssh head-node; sinfo/scontrol/squeue
     end
-    I-->>M: IPMI results (power, SDR, SEL, FRU)
+    I-->>M: IPMI + SSH results (power, SDR, SEL, FRU, OS telemetry)
     L-->>M: Slurm results (state, jobs, GRES)
-    M->>M: Classify power state
-    M->>S: Start SSH for power=ON nodes only
-    S->>S: xargs -P 32 pdsh/ssh locally on <COPS_MGMT>
-    S-->>M: OS telemetry + nvidia-smi
+    M->>M: Classify power state and merge per source
     M->>M: Atomic merge (never overwrite)
     M->>C: Write per-node + combined JSON
     Sh->>C: Poll cache (1s, mtime+hash check)
