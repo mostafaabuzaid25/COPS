@@ -1,0 +1,12 @@
+flowchart TD
+    A["Load racks.csv + clusters.json"] --> B["IPMI power discovery"]
+    B --> C{"Power state"}
+    C -->|on / unknown / bmc_unreachable| D["SSH probe"]
+    C -->|off| E["Skip SSH"]
+    D --> F["OS / hardware / GPU telemetry"]
+    B --> G["IPMI SDR / FRU / SEL / MC"]
+    F --> H["Merge engine"]
+    G --> H
+    I["Slurm sinfo / scontrol / squeue"] --> H
+    H --> J["Cache all.json"]
+    J --> K["Shiny render"]

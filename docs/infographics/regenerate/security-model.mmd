@@ -1,0 +1,20 @@
+flowchart TD
+    User["Linux user + TOTP"]
+    Shiny["Shiny session"]
+    Guard["cops_guard"]
+    Viewer["viewer"]
+    Operator["operator"]
+    Admin["admin"]
+    Action["Infrastructure action"]
+    Audit["Audit log"]
+    Secrets["Credentials outside git"]
+
+    User --> Shiny
+    Shiny --> Guard
+    Guard -->|read| Viewer
+    Guard -->|drain / resume| Operator
+    Guard -->|power / config| Admin
+    Admin --> Action
+    Operator --> Action
+    Action --> Audit
+    Shiny -.->|mode 0600| Secrets

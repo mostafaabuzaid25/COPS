@@ -1,0 +1,9 @@
+flowchart TD
+    A["SSH / OS<br/>ip / ethtool / lldp"] --> B["Network Collector"]
+    B --> C["Normalize & Parse"]
+    C --> D["Subnet / Interface / Route Model"]
+    D --> E["Network Model Cache"]
+    E --> F["NOC Flow"]
+    E --> G["Tables, Search, Reports"]
+    F --> H["Browser"]
+    G --> H
