@@ -1,6 +1,6 @@
 # R/rule_custom_server.R — Server logic for custom script rules
 
-cops_custom_rule_server <- function(input, output, session, notify_trigger, session_role, authenticated) {
+cops_custom_rule_server <- function(input, output, session, notify_trigger, view_data, session_role, authenticated) {
 
   custom_rule_editing <- reactiveVal(NULL)
   custom_rule_selected <- reactiveVal(NULL)
@@ -155,7 +155,8 @@ cops_custom_rule_server <- function(input, output, session, notify_trigger, sess
     rule <- custom_rule_selected()
     if (is.null(rule)) return()
     showNotification("Running custom rule test...", type = "message", duration = 2)
-    res <- tryCatch(cops_custom_rule_run(rule, dry_run = FALSE, test_mode = TRUE),
+    data <- view_data()
+    res <- tryCatch(cops_custom_rule_run(rule, dry_run = FALSE, test_mode = TRUE, data = data),
       error = function(e) list(status = "ERROR", stderr = conditionMessage(e),
                                output_text = conditionMessage(e), output_type = rule$output_type))
     custom_rule_test_result(res)
@@ -202,6 +203,9 @@ cops_custom_rule_default <- function() {
     interval_minutes = 5,
     interval_seconds = 0,
     dry_run = FALSE,
+    scope_type = "all",
+    scope_value = "",
+    recipient_group = "",
     last_run = NA_character_,
     last_status = NA_character_,
     last_output = NA_character_,
@@ -220,6 +224,9 @@ update_custom_rule_editor <- function(session, rule) {
   updateNumericInput(session, "custom_rule_interval_hours", value = as.integer(rule$interval_hours %||% 0))
   updateNumericInput(session, "custom_rule_interval_minutes", value = as.integer(rule$interval_minutes %||% 5))
   updateNumericInput(session, "custom_rule_interval_seconds", value = as.integer(rule$interval_seconds %||% 0))
+  updateSelectInput(session, "custom_rule_scope_type", selected = cops_or_dash(rule$scope_type, "all"))
+  updateTextInput(session, "custom_rule_scope_value", value = cops_or_dash(rule$scope_value, ""))
+  updateSelectInput(session, "custom_rule_recipient_group", selected = cops_or_dash(rule$recipient_group, ""))
   updateCheckboxInput(session, "custom_rule_enabled", value = isTRUE(as.integer(rule$enabled) == 1))
   updateCheckboxInput(session, "custom_rule_dry_run", value = isTRUE(as.integer(rule$dry_run) == 1))
   updateTextInput(session, "custom_rule_id_edit", value = cops_or_dash(rule$rule_id, ""))
@@ -239,6 +246,9 @@ collect_custom_rule_from_input <- function(input) {
     interval_hours = as.integer(input$custom_rule_interval_hours %||% 0),
     interval_minutes = as.integer(input$custom_rule_interval_minutes %||% 0),
     interval_seconds = as.integer(input$custom_rule_interval_seconds %||% 0),
-    dry_run = input$custom_rule_dry_run
+    dry_run = input$custom_rule_dry_run,
+    scope_type = input$custom_rule_scope_type,
+    scope_value = input$custom_rule_scope_value,
+    recipient_group = input$custom_rule_recipient_group
   )
 }

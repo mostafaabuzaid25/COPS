@@ -233,14 +233,21 @@ Each custom rule contains:
 | Script text | The script body; a shebang is added only if missing |
 | Output format | CSV table or text log (dropdown) |
 | Schedule | Months / days / hours / minutes / seconds interval |
+| Scope | Same scope types as metric rules; scoped host list is exposed to the script |
+| Recipient group | Optional COPS group to email the output to |
 | Enabled | Whether the scheduler runs it |
-| Dry run | Runs on schedule but prefixes status with `DRY_RUN_` |
+| Dry run | Runs on schedule but prefixes status with `DRY_RUN_` and does not email |
 
-The **Test Rule** button executes the selected rule immediately without changing
-its schedule. Results, exit code, duration, and output are shown in the detail
-panel; CSV output is rendered as a table. Custom rules are evaluated by
-`bin/cops-notify process` (called from `bin/cops-refresh` after each collection
-cycle), so the effective resolution is the refresh interval.
+The scoped host list is passed to the script as the `COPS_SCOPE_NODES`
+environment variable. The **Test Rule** button executes the selected rule
+immediately without changing its schedule. Results, exit code, duration, and
+output are shown in the detail panel; CSV output is rendered as a table.
+
+Custom rules are evaluated by `bin/cops-notify process` (called from
+`bin/cops-refresh` after each collection cycle), so the effective resolution is
+the refresh interval. When a recipient group is selected and the script succeeds,
+the output is queued as a COPS branded email: CSV results are rendered as a
+table; text results are shown as a `<pre>` code block.
 
 Scripts run with a 120-second timeout and a 1 MiB output cap. Output is stored
 in the `custom_rules` table and rotated by normal SQLite retention.

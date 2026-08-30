@@ -783,7 +783,7 @@ server <- function(input, output, session) {
 
   #' Start the rule-based notification engine.
   cops_rule_server(input, output, session, rules_trigger, view_data, session_role)
-  cops_custom_rule_server(input, output, session, notify_ui_trigger, session_role, authenticated)
+  cops_custom_rule_server(input, output, session, notify_ui_trigger, view_data, session_role, authenticated)
   cops_notify_config_server(input, output, session, notify_ui_trigger)
 
   #' Normalized network topology model derived from view_data.

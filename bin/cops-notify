@@ -69,7 +69,7 @@ status <- tryCatch({
     eval_error <- NULL
     tryCatch({
       eval_errors <- suppressWarnings(cops_rules_evaluate(snapshot, con))
-      custom_results <- suppressWarnings(cops_custom_rules_evaluate(con))
+      custom_results <- suppressWarnings(cops_custom_rules_evaluate(con, snapshot))
       DBI::dbCommit(con)
     }, error = function(e) {
       try(DBI::dbRollback(con), silent = TRUE)

@@ -235,6 +235,9 @@ cops_notify_init_db <- function(con = NULL) {
       interval_minutes INTEGER DEFAULT 0,
       interval_seconds INTEGER DEFAULT 0,
       dry_run        INTEGER DEFAULT 0,
+      scope_type     TEXT,
+      scope_value    TEXT,
+      recipient_group TEXT,
       last_run       TEXT,
       last_status    TEXT,
       last_output    TEXT,
@@ -270,7 +273,10 @@ cops_notify_init_db <- function(con = NULL) {
     "ALTER TABLE notification_rules ADD COLUMN evaluation_status TEXT DEFAULT 'NEVER'",
     "ALTER TABLE notification_rules ADD COLUMN evaluation_detail TEXT",
     "ALTER TABLE notification_rules ADD COLUMN scope_count INTEGER DEFAULT 0",
-    "ALTER TABLE notification_rules ADD COLUMN metric_count INTEGER DEFAULT 0"
+    "ALTER TABLE notification_rules ADD COLUMN metric_count INTEGER DEFAULT 0",
+    "ALTER TABLE custom_rules ADD COLUMN scope_type TEXT",
+    "ALTER TABLE custom_rules ADD COLUMN scope_value TEXT",
+    "ALTER TABLE custom_rules ADD COLUMN recipient_group TEXT"
   )
   for (sql in migrate) {
     tryCatch(DBI::dbExecute(con, sql), error = function(e) NULL)

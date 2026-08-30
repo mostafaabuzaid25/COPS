@@ -2535,3 +2535,27 @@ hr { border-color: var(--cops-border); }
   .cops-tls-status-grid { grid-template-columns: 1fr; }
   .cops-tls-status-card.wide { grid-column: span 1; }
 }
+
+.cops-custom-interval-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--cops-border);
+  border-radius: 6px;
+  background: var(--cops-bg-1);
+  align-items: flex-end;
+}
+.cops-custom-interval-unit {
+  display: flex;
+  flex-direction: column;
+  min-width: 70px;
+}
+.cops-custom-interval-unit label {
+  font-size: 11px;
+  color: var(--cops-muted);
+  margin-bottom: 4px;
+}
+.cops-custom-interval-unit .form-control {
+  text-align: center;
+}

@@ -14,7 +14,7 @@ cops_custom_rules_ui <- function() {
         )
       ),
       div(class = "cops-ds-card-body",
-        p(class = "cops-muted", "Custom rules run a Bash or Python script on a schedule and display the output as a CSV table or text log."),
+        p(class = "cops-muted", "Custom rules run a Bash or Python script on a schedule. Output is captured as a CSV table or text log and can be emailed as a COPS notification."),
         DT::dataTableOutput("custom_rule_table"),
         hr(),
         uiOutput("custom_rule_detail_panel")
@@ -58,6 +58,8 @@ cops_custom_rule_detail_ui <- function(rule, result, can_admin = TRUE) {
       cops_ds_kv("Dry run", if (dry_run) "Yes" else "No"),
       cops_ds_kv("Script type", rule$script_type),
       cops_ds_kv("Output type", if (rule$output_type == "csv") "CSV table" else "Text log"),
+      cops_ds_kv("Scope", cops_custom_rule_scope_text(rule)),
+      cops_ds_kv("Recipient group", cops_or_dash(rule$recipient_group, "None")),
       cops_ds_kv("Schedule", cops_custom_rule_schedule_text(rule)),
       cops_ds_kv("Last run", cops_or_dash(rule$last_run, "Never")),
       cops_ds_kv("Last status", cops_or_dash(rule$last_status, "—")),
@@ -89,7 +91,9 @@ cops_custom_rule_detail_ui <- function(rule, result, can_admin = TRUE) {
           if (!is.null(result$elapsed_s)) span(class = "cops-muted",
                                                paste0(sprintf("%.2f", result$elapsed_s), " s")) else NULL,
           if (!is.null(result$exit_code)) span(class = "cops-muted",
-                                               paste0("exit ", result$exit_code)) else NULL
+                                               paste0("exit ", result$exit_code)) else NULL,
+          if (!is.null(result$scope_count)) span(class = "cops-muted",
+                                                 paste0(result$scope_count, " scoped nodes")) else NULL
         ),
         if (result$output_type == "csv" && is.data.frame(result$data)) {
           DT::datatable(result$data, rownames = FALSE, class = "compact stripe",
@@ -140,20 +144,55 @@ cops_custom_rule_editor_modal <- function() {
           "Bash scripts must be shell-safe; Python scripts are executed with python3. Output must match the selected format."),
 
       h5("Schedule"),
-      p(class = "cops-muted", "Run every:"),
-      div(class = "cops-ds-form-row",
-        numericInput("custom_rule_interval_months", "Months", value = 0, min = 0, width = "80px"),
-        numericInput("custom_rule_interval_days", "Days", value = 0, min = 0, width = "80px"),
-        numericInput("custom_rule_interval_hours", "Hours", value = 0, min = 0, width = "80px"),
-        numericInput("custom_rule_interval_minutes", "Minutes", value = 5, min = 0, width = "80px"),
-        numericInput("custom_rule_interval_seconds", "Seconds", value = 0, min = 0, width = "80px")
+      p(class = "cops-muted", "Run every"),
+      div(class = "cops-ds-form-row cops-custom-interval-row",
+        tags$div(class = "cops-custom-interval-unit",
+          tags$label("Months", `for` = "custom_rule_interval_months"),
+          numericInput("custom_rule_interval_months", label = NULL, value = 0, min = 0, width = "70px")
+        ),
+        tags$div(class = "cops-custom-interval-unit",
+          tags$label("Days", `for` = "custom_rule_interval_days"),
+          numericInput("custom_rule_interval_days", label = NULL, value = 0, min = 0, width = "70px")
+        ),
+        tags$div(class = "cops-custom-interval-unit",
+          tags$label("Hours", `for` = "custom_rule_interval_hours"),
+          numericInput("custom_rule_interval_hours", label = NULL, value = 0, min = 0, width = "70px")
+        ),
+        tags$div(class = "cops-custom-interval-unit",
+          tags$label("Minutes", `for` = "custom_rule_interval_minutes"),
+          numericInput("custom_rule_interval_minutes", label = NULL, value = 5, min = 0, width = "70px")
+        ),
+        tags$div(class = "cops-custom-interval-unit",
+          tags$label("Seconds", `for` = "custom_rule_interval_seconds"),
+          numericInput("custom_rule_interval_seconds", label = NULL, value = 0, min = 0, width = "70px")
+        )
       ),
       div(class = "cops-muted",
-          "The interval is added together; at least 1 second is required. Schedules are evaluated at the refresh cadence."),
+          "The interval parts are added together; at least 1 second is required. Schedules are evaluated at the refresh cadence."),
+
+      h5("Scope & Routing"),
+      div(class = "cops-ds-form-row",
+        selectInput("custom_rule_scope_type", "Scope",
+                    choices = c("All infrastructure" = "all", "Specific cluster" = "cluster",
+                                "Multiple clusters" = "clusters", "Specific node" = "node",
+                                "Multiple nodes" = "nodes", "Rack" = "rack",
+                                "Node type" = "node_type", "CPU nodes" = "cpu_nodes",
+                                "GPU nodes" = "gpu_nodes", "Has GPU" = "has_gpu"),
+                    selected = "all", width = "180px"),
+        textInput("custom_rule_scope_value", "Scope value", value = "", width = "260px",
+                  placeholder = "e.g. pioneer, gput041, KH27"),
+        selectInput("custom_rule_recipient_group", "Recipient group",
+                    choices = c("None (store only)" = "", cops_rule_recipient_choices()),
+                    selected = "", width = "200px")
+      ),
+      div(class = "cops-muted",
+          "The scoped host list is exposed to the script as the COPS_SCOPE_NODES environment variable. If a recipient group is selected, the output is queued as a COPS email: CSV results are shown as a table; text results are shown as a code block."),
 
       h5("Options"),
-      checkboxInput("custom_rule_enabled", "Enabled", value = TRUE),
-      checkboxInput("custom_rule_dry_run", "Dry run (execute but do not advance schedule or send notifications)", value = FALSE),
+      div(class = "cops-ds-form-row",
+        checkboxInput("custom_rule_enabled", "Enabled", value = TRUE),
+        checkboxInput("custom_rule_dry_run", "Dry run", value = FALSE)
+      ),
 
       div(style = "display:none;", textInput("custom_rule_id_edit", label = NULL, value = ""))
     )
