@@ -220,6 +220,33 @@ cops_notify_init_db <- function(con = NULL) {
     )",
     "CREATE INDEX IF NOT EXISTS idx_rule_transitions_pending
        ON notification_rule_transitions(status, rule_id, observed_epoch)"
+    ,
+    "CREATE TABLE IF NOT EXISTS custom_rules (
+      rule_id        TEXT PRIMARY KEY,
+      name           TEXT NOT NULL,
+      description    TEXT,
+      enabled        INTEGER DEFAULT 1,
+      script_type    TEXT NOT NULL,
+      script_text    TEXT NOT NULL,
+      output_type    TEXT NOT NULL,
+      interval_months  INTEGER DEFAULT 0,
+      interval_days    INTEGER DEFAULT 0,
+      interval_hours   INTEGER DEFAULT 0,
+      interval_minutes INTEGER DEFAULT 0,
+      interval_seconds INTEGER DEFAULT 0,
+      dry_run        INTEGER DEFAULT 0,
+      last_run       TEXT,
+      last_status    TEXT,
+      last_output    TEXT,
+      next_run       TEXT,
+      created_at     TEXT NOT NULL,
+      created_by     TEXT,
+      updated_at     TEXT,
+      updated_by     TEXT,
+      deleted_at     TEXT
+    )",
+    "CREATE INDEX IF NOT EXISTS idx_custom_rules_enabled
+       ON custom_rules(enabled, deleted_at, next_run)"
   )
 
   for (sql in schema) {

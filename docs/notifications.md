@@ -216,6 +216,35 @@ When an operator triggers a maintenance or power action, the handler:
 Both paths use the same outbox, retry, and delivery-audit infrastructure as
 rule-based alerts.
 
+## Custom Rules
+
+The **Config > Notifications > Rules** tab is split into two areas:
+
+- **Rule Catalog** — all metric rules (the original rule engine).
+- **Custom Rules** — user-defined Bash or Python scripts that run on a schedule
+  and display their output as either a CSV table or a plain-text log.
+
+Each custom rule contains:
+
+| Field | Purpose |
+|-------|---------|
+| Rule name / description | Identification and notes |
+| Script type | Bash or Python (dropdown) |
+| Script text | The script body; a shebang is added only if missing |
+| Output format | CSV table or text log (dropdown) |
+| Schedule | Months / days / hours / minutes / seconds interval |
+| Enabled | Whether the scheduler runs it |
+| Dry run | Runs on schedule but prefixes status with `DRY_RUN_` |
+
+The **Test Rule** button executes the selected rule immediately without changing
+its schedule. Results, exit code, duration, and output are shown in the detail
+panel; CSV output is rendered as a table. Custom rules are evaluated by
+`bin/cops-notify process` (called from `bin/cops-refresh` after each collection
+cycle), so the effective resolution is the refresh interval.
+
+Scripts run with a 120-second timeout and a 1 MiB output cap. Output is stored
+in the `custom_rules` table and rotated by normal SQLite retention.
+
 ## Security
 
 - No BMC, SSH, mail, or TOTP secrets are stored in rendered email history.

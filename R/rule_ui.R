@@ -99,10 +99,10 @@ cops_rule_delivery_history <- function(outbox) {
 #' Rule list embedded inside Config > Notifications > Rules.
 cops_rule_list_ui <- function() {
   tagList(
-    h4("Notification Rules"),
+    h4("Rule Catalog"),
     div(class = "cops-ds-card compact",
       div(class = "cops-ds-card-header",
-          "Custom Rules",
+          "Metric Rules",
           div(class = "cops-ds-flex-row",
             actionButton("rule_create", "Create Rule", icon = icon("plus"),
                          class = "cops-ds-btn cops-ds-btn-sm cops-ds-btn-primary"),

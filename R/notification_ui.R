@@ -237,7 +237,12 @@ cops_notify_config_ui <- function() {
                      class = "cops-ds-btn cops-ds-btn-sm cops-ds-btn-outline")),
       tabsetPanel(id = "notify_section", type = "tabs", selected = "overview",
         tabPanel("Overview", value = "overview", uiOutput("notify_overview_panel")),
-        tabPanel("Rules", value = "rules", cops_rule_list_ui()),
+        tabPanel("Rules", value = "rules",
+        tabsetPanel(id = "rule_section", type = "tabs", selected = "rule_catalog",
+          tabPanel("Rule Catalog", value = "rule_catalog", cops_rule_list_ui()),
+          tabPanel("Custom Rules", value = "custom_rules", cops_custom_rules_ui())
+        )
+      ),
         tabPanel("Deliveries", value = "deliveries",
           div(class = "cops-notify-filterbar",
             selectInput("notify_delivery_status", "Result",

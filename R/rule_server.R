@@ -17,7 +17,8 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
   # --- Rule table with statuses ---
   output$rule_table <- DT::renderDT({
     req(identical(input$config_tabs, "Notifications"),
-        identical(input$notify_section, "rules"))
+        identical(input$notify_section, "rules"),
+        identical(input$rule_section, "rule_catalog"))
     rules_trigger()
     con <- cops_notify_db()
     on.exit(DBI::dbDisconnect(con), add = TRUE)
@@ -191,7 +192,8 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
   # --- Detail panel ---
   output$rule_detail_panel <- renderUI({
     req(identical(input$config_tabs, "Notifications"),
-        identical(input$notify_section, "rules"))
+        identical(input$notify_section, "rules"),
+        identical(input$rule_section, "rule_catalog"))
     rules_trigger()
     id <- selected_rule_id()
     if (is.null(id)) return(cops_rule_detail_ui(NULL, "—", "—", data.frame(), data.frame()))

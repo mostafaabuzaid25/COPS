@@ -26,6 +26,7 @@ suppressPackageStartupMessages({
   source("R/cache.R")
   source("R/metric_registry.R")
   source("R/rule_engine.R")
+  source("R/rule_custom.R")
 })
 
 args <- commandArgs(trailingOnly = TRUE)
@@ -68,6 +69,7 @@ status <- tryCatch({
     eval_error <- NULL
     tryCatch({
       eval_errors <- suppressWarnings(cops_rules_evaluate(snapshot, con))
+      custom_results <- suppressWarnings(cops_custom_rules_evaluate(con))
       DBI::dbCommit(con)
     }, error = function(e) {
       try(DBI::dbRollback(con), silent = TRUE)

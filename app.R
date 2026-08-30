@@ -68,6 +68,9 @@ source("R/metric_registry.R")
 source("R/rule_engine.R")
 source("R/rule_ui.R")
 source("R/rule_server.R")
+source("R/rule_custom.R")
+source("R/rule_custom_ui.R")
+source("R/rule_custom_server.R")
 
 # Initialize notification configuration and schema once for the Shiny process.
 # The previous per-session migration made every new browser wait on the same
@@ -780,6 +783,7 @@ server <- function(input, output, session) {
 
   #' Start the rule-based notification engine.
   cops_rule_server(input, output, session, rules_trigger, view_data, session_role)
+  cops_custom_rule_server(input, output, session, notify_ui_trigger, session_role, authenticated)
   cops_notify_config_server(input, output, session, notify_ui_trigger)
 
   #' Normalized network topology model derived from view_data.
