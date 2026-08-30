@@ -1,8 +1,10 @@
+# Development fallback. Production must set COPS_NOTIFICATIONS_CONFIG to an
+# external root-protected file; never commit real recipients here.
 enabled: yes
-test_recipient: mxa1026@case.edu
+test_recipient: admin@example.edu
 branding:
   from_name: COPS Cluster Operations
-  from_address: cops@case.edu
+  from_address: cops@example.edu
 mail:
   sendmail_path: /usr/sbin/sendmail
   dev_tag: '[COPS DEV]'
@@ -77,27 +79,27 @@ groups:
   administrators:
     enabled: yes
     recipients:
-    - mxa1026@case.edu
+    - admin@example.edu
   operators:
     enabled: yes
     recipients:
-    - mxa1026@case.edu
+    - admin@example.edu
   hardware:
     enabled: yes
     recipients:
-    - mxa1026@case.edu
+    - admin@example.edu
   slurm:
     enabled: yes
     recipients:
-    - mxa1026@case.edu
+    - admin@example.edu
   security:
     enabled: yes
     recipients:
-    - mxa1026@case.edu
+    - admin@example.edu
   weekly_reports:
     enabled: yes
     recipients:
-    - mxa1026@case.edu
+    - admin@example.edu
 delivery:
   max_retries: 3
   retry_minutes:
@@ -105,5 +107,5 @@ delivery:
   - 15
   - 30
   timeout_s: 30
-  max_per_recipient_per_hour: 200
-  max_pending_per_recipient: 250
+  max_per_recipient_per_hour: 60
+  max_pending_per_recipient: 25

@@ -1,6 +1,7 @@
 # tests/test-brand-splash.R — rail-free logo and brief splash regression tests
 
 suppressPackageStartupMessages(library(shiny))
+source("R/auth_identity.R")
 source("R/auth_ui.R")
 
 html <- htmltools::renderTags(cops_login_ui())$html

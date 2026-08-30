@@ -7,6 +7,7 @@ suppressPackageStartupMessages({
   source("R/notification_config.R")
   source("R/ui_components.R")
   source("R/rule_ui.R")
+  source("R/rule_custom_ui.R")
   source("R/notification_ui.R")
 })
 
