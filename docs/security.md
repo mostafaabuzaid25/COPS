@@ -124,7 +124,11 @@ execution.
 Power actions require admin permission, target validation, confirmation, BMC
 resolution, and a Slurm drain-state safety check. Drain/resume requires an
 operator or admin and validated node/reason values. SEL clear archives evidence
-before the destructive clear workflow.
+before the destructive clear workflow. Fleet SEL operations use direct IPMI
+LANplus for configured BMCs and pass credentials through `IPMI_PASSWORD`, never
+through process arguments or logs. A clear is successful only after a live
+post-clear read contains no actionable records; failures preserve the previous
+evidence and are reported as stale.
 
 SSH, SOL, and vendor console sessions use node/session-scoped tokens with a
 finite TTL. `tmux` isolates interactive processes, input is sent literally, and

@@ -103,7 +103,7 @@ Each cluster entry specifies:
 - `color` — UI badge color
 
 When no clusters are configured, Slurm state is `not_configured` and the
-Slurm/Jobs tabs show "No cluster registered."
+combined Clusters workspace shows "No cluster registered."
 
 ## Drain / Resume actions
 

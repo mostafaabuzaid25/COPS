@@ -101,6 +101,8 @@ ui <- fluidPage(
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("fetch-progress.css?v=", as.integer(file.info("www/fetch-progress.css")$mtime))),
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("topology.css?v=", as.integer(file.info("www/topology.css")$mtime))),
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("network-topology.css?v=", as.integer(file.info("www/network-topology.css")$mtime))),
+    tags$link(rel = "stylesheet", type = "text/css", href = paste0("clusters.css?v=", as.integer(file.info("www/clusters.css")$mtime))),
+    tags$link(rel = "stylesheet", type = "text/css", href = paste0("racks.css?v=", as.integer(file.info("www/racks.css")$mtime))),
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("issues.css?v=", as.integer(file.info("www/issues.css")$mtime))),
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("reports.css?v=", as.integer(file.info("www/reports.css")$mtime))),
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("docs.css?v=", as.integer(file.info("www/docs.css")$mtime))),
@@ -228,62 +230,10 @@ cops_main_app_ui <- function() {
     tabsetPanel(id = "main_nav", type = "tabs",
 
     # Racks is the default operational view (rule 52).
-    tabPanel("Racks",
-      div(class = "cops-ds-toolbar",
-        div(class = "cops-ds-toolbar-group",
-          actionButton("rack_prev", label = NULL, icon = icon("chevron-left"),
-                       class = "cops-ds-btn cops-ds-btn-icon"),
-          uiOutput("rack_page_label", inline = TRUE),
-          actionButton("rack_next", label = NULL, icon = icon("chevron-right"),
-                       class = "cops-ds-btn cops-ds-btn-icon"),
-          div(class = "cops-page-size",
-              selectInput("rack_page_size", "Per page",
-                          choices = setNames(as.character(1:12), 1:12),
-                          selected = "12", width = "62px", selectize = FALSE)),
-          actionButton("rack_rows", "1 ROW", class = "cops-ds-btn cops-ds-btn-outline")
-        ),
-        div(class = "cops-ds-toolbar-spacer"),
-        div(class = "cops-ds-toolbar-group",
-          tags$label(`for` = "rack_search", class = "sr-only", "Search racks"),
-          textInput("rack_search", NULL, value = "", width = "180px",
-                    placeholder = "Find rack or node...")),
-        div(class = "cops-ds-toolbar-group",
-          actionButton("rack_add_btn", "ADD RACK",
-                       icon = icon("plus"), class = "cops-ds-btn cops-ds-btn-outline"),
-          actionButton("rack_remove_btn", "REMOVE RACK",
-                       icon = icon("minus"), class = "cops-ds-btn cops-ds-btn-outline-danger"),
-          downloadButton("rack_pdf_btn", "EXPORT PDF",
-                         icon = icon("download"), class = "cops-ds-btn cops-ds-btn-outline"),
-          downloadButton("rack_bw_pdf_btn", "EXPORT B/W",
-                         icon = icon("download"), class = "cops-ds-btn cops-ds-btn-outline")
-        ),
-        div(class = "cops-ds-toolbar-group",
-          div(class = "cops-modebar", uiOutput("mode_buttons", inline = TRUE)))
-      ),
-      uiOutput("rack_view")
-    ),
+    tabPanel("RACKS", value = "Racks", cops_racks_workspace_ui()),
 
     tabPanel("CLUSTERS", value = "Slurm",
-      div(style = "padding: 12px 14px;",
-        uiOutput("slurm_cluster_indicator"),
-        div(class = "cops-toolbar",
-          div(class = "cops-toolbar-left",
-            selectInput("slurm_cluster_filter", "Cluster",
-                        choices = c("All clusters" = "all"),
-                        selected = "all", width = "160px"),
-            uiOutput("slurm_summary", inline = TRUE)
-          )
-        ),
-        DT::DTOutput("slurm_table")
-      )
-    ),
-
-    tabPanel("Jobs",
-      div(style = "padding: 12px 14px;",
-
-        uiOutput("jobs_summary"),
-        DT::DTOutput("jobs_table")
-      )
+      cops_clusters_workspace_ui()
     ),
 
     tabPanel("Hardware Issues",
@@ -865,6 +815,55 @@ server <- function(input, output, session) {
 
   # --- racks ---------------------------------------------------------------
 
+  rack_workspace_summary <- reactive({
+    cops_rack_workspace_summary(view_data())
+  })
+
+  output$racks_hero_badges <- renderUI({
+    summary <- rack_workspace_summary()
+    tagList(
+      cops_config_badge(sprintf("%s racks", format(summary$racks, big.mark = ",")),
+                        "server", "info"),
+      cops_config_badge(sprintf("%s installed assets", format(summary$assets, big.mark = ",")),
+                        "cubes", "neutral"),
+      cops_config_badge(sprintf("%s live power sources", format(summary$power_reporting, big.mark = ",")),
+                        "bolt", if (summary$power_reporting > 0L) "good" else "warn")
+    )
+  })
+
+  output$racks_kpis <- renderUI({
+    summary <- rack_workspace_summary()
+    tagList(
+      cops_ds_kpi("Physical racks", format(summary$racks, big.mark = ","),
+                  "Configured rack enclosures", "info"),
+      cops_ds_kpi("Installed assets", format(summary$assets, big.mark = ","),
+                  sprintf("%s servers", format(summary$servers, big.mark = ",")), "neutral"),
+      cops_ds_kpi("Occupied rack units", format(summary$used_ru, big.mark = ","),
+                  if (is.finite(summary$capacity_percent)) sprintf("%.1f%% physical occupancy", summary$capacity_percent) else "No rack capacity",
+                  "info"),
+      cops_ds_kpi("Free rack units", format(summary$free_ru, big.mark = ","),
+                  sprintf("%s total RU", format(summary$total_ru, big.mark = ",")),
+                  if (summary$free_ru > 0L) "good" else "warn"),
+      cops_ds_kpi("Unracked nodes", format(summary$unracked, big.mark = ","),
+                  "Snapshot nodes without placement", if (summary$unracked > 0L) "warn" else "good"),
+      cops_ds_kpi("Live rack power",
+                  if (summary$power_reporting > 0L) sprintf("%.1f kW", summary$power_w / 1000) else "—",
+                  "Sum of reporting server sensors", if (summary$power_reporting > 0L) "info" else "neutral"),
+      cops_ds_kpi("Power coverage",
+                  if (is.finite(summary$power_coverage)) sprintf("%.1f%%", summary$power_coverage) else "—",
+                  sprintf("%s / %s servers reporting",
+                          format(summary$power_reporting, big.mark = ","),
+                          format(summary$power_expected, big.mark = ",")),
+                  if (is.finite(summary$power_coverage) && summary$power_coverage >= 80) "good" else "warn"),
+      cops_ds_kpi("Powered on", format(summary$powered_on, big.mark = ","),
+                  sprintf("%s explicitly off", format(summary$powered_off, big.mark = ",")), "good"),
+      cops_ds_kpi("Active placements", format(summary$active_placements, big.mark = ","),
+                  "Jobs on resolved racked nodes", if (summary$active_placements > 0L) "info" else "neutral"),
+      cops_ds_kpi("Telemetry scope", format(summary$power_expected, big.mark = ","),
+                  "Racked servers evaluated", "neutral")
+    )
+  })
+
   observeEvent(input$rack_prev, {
     p <- rack_page()
     if (p > 1) rack_page(p - 1)
@@ -873,10 +872,14 @@ server <- function(input, output, session) {
   observeEvent(input$rack_next, {
     data <- view_data()
     if (is.null(data)) return()
-    racks <- names(data$racks)
+    racks <- cops_rack_filtered_names(data, input$rack_search)
     total_pages <- ceiling(length(racks) / rack_page_size())
     p <- rack_page()
     if (p < total_pages) rack_page(p + 1)
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$rack_search, {
+    rack_page(1)
   }, ignoreInit = TRUE)
 
   observeEvent(input$rack_page_size, {
@@ -895,8 +898,9 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   observe({
-    label <- if (isTRUE(rack_one_row())) "1 row" else "2 rows"
-    updateActionButton(session, "rack_rows", label = label)
+    label <- if (isTRUE(rack_one_row())) "Single row" else "Two rows"
+    updateActionButton(session, "rack_rows", label = label,
+                       icon = icon(if (isTRUE(rack_one_row())) "grip-lines" else "grip-horizontal"))
   })
 
   # --- add / remove racks ---------------------------------------------------
@@ -1049,9 +1053,9 @@ server <- function(input, output, session) {
   output$rack_page_label <- renderUI({
     data <- view_data()
     if (is.null(data)) return(NULL)
-    racks <- names(data$racks)
+    racks <- cops_rack_filtered_names(data, input$rack_search)
     n <- length(racks)
-    if (n == 0) return(NULL)
+    if (n == 0) return(span(class = "cops-page-label", "No matches"))
     total_pages <- ceiling(n / rack_page_size())
     p <- min(rack_page(), total_pages)
     lo <- (p - 1) * rack_page_size() + 1
@@ -1068,17 +1072,28 @@ server <- function(input, output, session) {
       rack_mode("slurm")
       active <- "slurm"
     }
-    lapply(names(RACK_MODE_LABELS), function(mode) {
-      actionButton(paste0("mode_", mode), RACK_MODE_LABELS[[mode]],
-                   class = paste("btn btn-sm",
-                                 if (identical(mode, active)) "active" else ""))
-    })
+    cops_rack_mode_nav_ui(active)
   })
 
   lapply(names(RACK_MODE_LABELS), function(mode) {
     observeEvent(input[[paste0("mode_", mode)]], {
       rack_mode(mode)
     }, ignoreInit = TRUE)
+  })
+
+  output$rack_view_context <- renderUI({
+    data <- view_data()
+    racks <- cops_rack_filtered_names(data, input$rack_search)
+    total <- length(racks)
+    if (!total) return(span(class = "cops-racks-view-context", "No matching racks"))
+    page_size <- rack_page_size()
+    pages <- max(1L, ceiling(total / page_size))
+    page <- min(rack_page(), pages)
+    visible <- min(page_size, total - (page - 1L) * page_size)
+    mode_label <- cops_or_dash(RACK_MODE_LABELS[[rack_mode()]], "Rack view")
+    span(class = "cops-racks-view-context",
+         strong(mode_label), sprintf("%s of %s racks · page %s/%s",
+           format(visible, big.mark = ","), format(total, big.mark = ","), page, pages))
   })
 
 
@@ -1133,22 +1148,10 @@ server <- function(input, output, session) {
       return(div(class = "cops-empty",
         "No racks configured. Apply inventory data in the Config > Inventory section."))
     }
-    racks <- names(data$racks)
-
-    # --- Rack / node search -----------------------------------------------
-    search <- tolower(trimws(cops_or_dash(input$rack_search, "")))
-    if (nzchar(search) && length(racks) > 0) {
-      rack_match <- grepl(search, tolower(racks))
-      node_match <- vapply(racks, function(rn) {
-        r <- data$racks[[rn]]
-        hosts <- vapply(r$slots, function(s) tolower(cops_or_dash(s$device, "")), "")
-        any(grepl(search, hosts))
-      }, logical(1))
-      racks <- racks[rack_match | node_match]
-      if (length(racks) == 0) {
-        return(div(class = "cops-empty",
-          sprintf('No racks or nodes match "%s".', input$rack_search)))
-      }
+    racks <- cops_rack_filtered_names(data, input$rack_search)
+    if (length(racks) == 0) {
+      return(div(class = "cops-empty",
+        sprintf('No racks or nodes match "%s".', cops_or_dash(input$rack_search, ""))))
     }
 
     n <- length(racks)
@@ -2581,7 +2584,7 @@ server <- function(input, output, session) {
 
   # --- jobs table ----------------------------------------------------------
 
-  jobs_frame <- reactive({
+  jobs_all_frame <- reactive({
     data <- view_data()
     if (is.null(data) || length(data$nodes) == 0) return(NULL)
     rows <- list()
@@ -2591,6 +2594,7 @@ server <- function(input, output, session) {
           `Job ID`  = cops_or_dash(j$job_id),
           User      = cops_or_dash(j$user),
           Account   = cops_or_dash(j$account),
+          Cluster   = cops_cluster_display(cops_or_dash(n$cluster)),
           Node      = cops_or_dash(n$node),
           Name      = cops_truncate(cops_or_dash(j$name), 50),
           State     = cops_or_dash(j$state),
@@ -2607,23 +2611,49 @@ server <- function(input, output, session) {
     unique(do.call(rbind, rows))
   })
 
+  jobs_frame <- reactive({
+    frame <- jobs_all_frame()
+    if (is.null(frame)) return(NULL)
+    selected <- input$slurm_cluster_filter
+    if (is.null(selected) || identical(selected, "all")) return(frame)
+    filtered <- frame[frame$Cluster == selected, , drop = FALSE]
+    if (!nrow(filtered)) NULL else filtered
+  })
+
   output$jobs_summary <- renderUI({
     if (!has_clusters()) return(no_cluster_msg())
     frame <- jobs_frame()
-    if (is.null(frame)) return(div(class = "cops-empty", "No running jobs"))
+    if (is.null(frame)) return(span(class = "cops-cluster-panel-stat", "No running jobs"))
     div(class = "cops-legend",
-      span(sprintf("%d job placements", nrow(frame))),
-      span(sprintf("%d distinct users", length(unique(frame$User)))),
-      span(class = "cops-legend-note",
-           "A multi-node job appears once per node it occupies."))
+      span(class = "cops-cluster-panel-stat", sprintf("%d placements", nrow(frame))),
+      span(class = "cops-cluster-panel-stat", sprintf("%d jobs", length(unique(frame$`Job ID`)))),
+      span(class = "cops-cluster-panel-stat", sprintf("%d users", length(unique(frame$User)))))
   })
 
   output$jobs_table <- DT::renderDT({
     frame <- jobs_frame()
-    if (is.null(frame)) return(NULL)
+    if (is.null(frame)) {
+      return(DT::datatable(
+        data.frame(Status = "No active jobs in the selected cluster scope", check.names = FALSE),
+        rownames = FALSE, selection = "none",
+        options = list(dom = "t", paging = FALSE, ordering = FALSE),
+        class = "compact", escape = TRUE))
+    }
+    config_reload()
     frame$User <- vapply(frame$User, function(x) as.character(cops_pill(x, "neutral")), "")
     frame$Account <- vapply(frame$Account, function(x) as.character(cops_pill(x, "muted")), "")
-    frame$Node <- vapply(frame$Node, function(x) as.character(cops_pill(x, "neutral")), "")
+    cfg <- cops_load_clusters()
+    cluster_colors <- sapply(cfg$clusters, function(cl) {
+      if (!is.null(cl$color) && is.character(cl$color) && length(cl$color) > 0 && nzchar(cl$color[1])) cl$color[1]
+      else cops_cluster_color(cl$name)
+    })
+    names(cluster_colors) <- sapply(cfg$clusters, function(cl) cl$public_name)
+    frame$Cluster <- vapply(frame$Cluster, function(x) {
+      cc <- if (x %in% names(cluster_colors)) cluster_colors[[x]] else "#4A5160"
+      as.character(span(class = "cops-table-cluster-badge",
+                        style = sprintf("background:%s;border-color:%s", cc, cc), x))
+    }, "")
+    frame$Node <- vapply(frame$Node, cops_cluster_node_link, character(1))
     frame$State <- vapply(frame$State, function(x) as.character(cops_pill(x,
       if (x %in% c("RUNNING", "COMPLETING")) "good" else "warn")), "")
     frame$Runtime <- mapply(function(runtime, limit, left)
@@ -2656,7 +2686,8 @@ server <- function(input, output, session) {
     cfg <- cops_load_clusters()
     cl <- NULL
     for (c in cfg$clusters) {
-      if (cops_cluster_identity(c$name) == selected) {
+      if (cops_cluster_identity(c$name) == cops_cluster_identity(selected) ||
+          identical(cops_or_dash(c$public_name, c$name), selected)) {
         cl <- c
         break
       }
@@ -2678,7 +2709,8 @@ server <- function(input, output, session) {
     cfg <- cops_load_clusters()
     cl <- NULL
     for (c in cfg$clusters) {
-      if (cops_cluster_identity(c$name) == selected) {
+      if (cops_cluster_identity(c$name) == cops_cluster_identity(selected) ||
+          identical(cops_or_dash(c$public_name, c$name), selected)) {
         cl <- c
         break
       }
@@ -2722,11 +2754,9 @@ server <- function(input, output, session) {
                       selected = current)
   })
 
-  slurm_frame <- reactive({
+  slurm_all_frame <- reactive({
     data <- view_data()
     if (is.null(data) || length(data$nodes) == 0) return(NULL)
-    selected <- input$slurm_cluster_filter
-    if (is.null(selected)) selected <- "all"
     cfg <- cops_load_clusters()
     slurm_clusters <- Filter(function(c) tolower(c$kind %||% "slurm") == "slurm", cfg$clusters)
     allowed_display <- vapply(slurm_clusters, function(c) c$public_name, "")
@@ -2737,9 +2767,6 @@ server <- function(input, output, session) {
       # Unsigned / no-cluster / unassigned nodes are not shown in the Slurm tab.
       if (identical(tolower(cluster), "unassigned")) return(NULL)
       if (!(cluster_disp %in% allowed_display)) return(NULL)
-      if (!identical(selected, "all") &&
-          !identical(cluster, selected) &&
-          !identical(cluster_disp, selected)) return(NULL)
       sl <- n$slurm
       data.frame(
         Node      = cops_or_dash(n$node),
@@ -2754,6 +2781,12 @@ server <- function(input, output, session) {
         Partition = if (length(sl$partitions) > 0)
                       paste(sl$partitions, collapse = ", ") else "—",
         Jobs      = cops_or_dash(sl$active_jobs),
+        .CPUAllocated = cops_safe_num(sl$cpu_allocated),
+        .CPUTotal = cops_safe_num(sl$cpu_total),
+        .MemoryAllocatedMB = cops_safe_num(sl$memory_allocated_mb),
+        .MemoryTotalMB = cops_safe_num(sl$memory_total_mb),
+        .GPUAllocated = cops_safe_num(sl$gpu_allocated),
+        .GPUTotal = cops_safe_num(sl$gpu_total),
         stringsAsFactors = FALSE, check.names = FALSE)
     })
     rows <- Filter(Negate(is.null), rows)
@@ -2761,13 +2794,167 @@ server <- function(input, output, session) {
     do.call(rbind, rows)
   })
 
+  slurm_frame <- reactive({
+    frame <- slurm_all_frame()
+    if (is.null(frame)) return(NULL)
+    selected <- input$slurm_cluster_filter
+    if (!is.null(selected) && !identical(selected, "all")) {
+      frame <- frame[frame$Cluster == selected, , drop = FALSE]
+    }
+    if (!nrow(frame)) return(NULL)
+    state_filter <- cops_or_dash(input$slurm_state_filter, "all")
+    if (!identical(state_filter, "all")) {
+      attention <- mapply(cops_cluster_attention, frame$Slurm, frame$Base, frame$Flags,
+                          USE.NAMES = FALSE)
+      base <- tolower(as.character(frame$Base))
+      keep <- switch(state_filter,
+        attention = attention,
+        idle = !attention & grepl("idle", base),
+        busy = !attention & grepl("alloc|mix", base),
+        ready = !attention,
+        rep(TRUE, nrow(frame)))
+      frame <- frame[keep, , drop = FALSE]
+    }
+    if (!nrow(frame)) NULL else frame
+  })
+
+  observeEvent(input$clusters_card_select, {
+    selected <- cops_or_dash(input$clusters_card_select, "")
+    if (!nzchar(selected)) return()
+    updateSelectInput(session, "slurm_cluster_filter", selected = selected)
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$clusters_refresh_btn, {
+    if (!cops_guard(authenticated, session_role, "operator", session)) return()
+    refresh_in_progress(TRUE)
+    cops_cache_refresh_now("fast")
+  }, ignoreInit = TRUE)
+
+  output$clusters_refresh_status <- renderUI({
+    if (isTRUE(refresh_in_progress())) {
+      return(span(class = "cops-clusters-refresh-state is-running",
+                  shiny::icon("sync", class = "fa-spin"), "Refreshing"))
+    }
+    stamp <- cache_mtime()
+    if (is.null(stamp)) return(span(class = "cops-clusters-refresh-state", "Awaiting snapshot"))
+    span(class = "cops-clusters-refresh-state", shiny::icon("clock"),
+         format(stamp, "%I:%M:%S %p"))
+  })
+
+  output$clusters_hero_badges <- renderUI({
+    config_reload()
+    cfg <- cops_load_clusters()
+    configured <- Filter(function(cluster) tolower(cluster$kind %||% "slurm") == "slurm",
+                         cfg$clusters %||% list())
+    nodes <- slurm_all_frame()
+    jobs <- jobs_all_frame()
+    tagList(
+      cops_config_badge(sprintf("%s schedulers", format(length(configured), big.mark = ",")),
+                        "layer-group", "info"),
+      cops_config_badge(sprintf("%s nodes", format(if (is.null(nodes)) 0L else nrow(nodes), big.mark = ",")),
+                        "server", "neutral"),
+      cops_config_badge(sprintf("%s job placements", format(if (is.null(jobs)) 0L else nrow(jobs), big.mark = ",")),
+                        "tasks", if (is.null(jobs)) "neutral" else "good")
+    )
+  })
+
+  output$clusters_kpis <- renderUI({
+    nodes <- slurm_frame()
+    jobs <- jobs_frame()
+    node_count <- if (is.null(nodes)) 0L else nrow(nodes)
+    attention <- if (is.null(nodes)) logical(0) else
+      mapply(cops_cluster_attention, nodes$Slurm, nodes$Base, nodes$Flags, USE.NAMES = FALSE)
+    ready <- sum(!attention)
+    base <- if (is.null(nodes)) character(0) else tolower(as.character(nodes$Base))
+    state_text <- if (is.null(nodes)) character(0) else
+      tolower(paste(nodes$Slurm, nodes$Base, nodes$Flags))
+    idle <- sum(!attention & grepl("idle", base))
+    busy <- sum(!attention & grepl("alloc|mix", base))
+    drained <- sum(grepl("drain", state_text))
+    placement_count <- if (is.null(jobs)) 0L else nrow(jobs)
+    job_count <- if (is.null(jobs)) 0L else length(unique(jobs$`Job ID`))
+    user_count <- if (is.null(jobs)) 0L else length(unique(jobs$User))
+    capacity <- cops_cluster_capacity(nodes)
+    memory_allocated_tb <- capacity$memory_allocated / 1024^2
+    memory_total_tb <- capacity$memory_total / 1024^2
+    tagList(
+      cops_ds_kpi("Scheduler nodes", format(node_count, big.mark = ","),
+                  "Current selected scope", "info"),
+      cops_ds_kpi("Ready nodes", format(ready, big.mark = ","),
+                  "Scheduler-available or occupied", "good"),
+      cops_ds_kpi("Idle nodes", format(idle, big.mark = ","),
+                  "Immediately available", if (idle > 0L) "good" else "neutral"),
+      cops_ds_kpi("Allocated / mixed", format(busy, big.mark = ","),
+                  "Serving active placements", if (busy > 0L) "info" else "neutral"),
+      cops_ds_kpi("Needs attention", format(sum(attention), big.mark = ","),
+                  "Down, drained, failed, or unknown", if (any(attention)) "warn" else "good"),
+      cops_ds_kpi("Drained nodes", format(drained, big.mark = ","),
+                  "Drain flags in selected scope", if (drained > 0L) "warn" else "good"),
+      cops_ds_kpi("CPU allocation", cops_cluster_percent_label(capacity$cpu_percent),
+                  sprintf("%s / %s cores", format(capacity$cpu_allocated, big.mark = ",", trim = TRUE),
+                          format(capacity$cpu_total, big.mark = ",", trim = TRUE)),
+                  if (is.finite(capacity$cpu_percent) && capacity$cpu_percent >= 90) "warn" else "info"),
+      cops_ds_kpi("Memory allocation", cops_cluster_percent_label(capacity$memory_percent),
+                  if (capacity$memory_total > 0)
+                    sprintf("%.1f / %.1f TB", memory_allocated_tb, memory_total_tb) else "No scheduler memory totals",
+                  if (is.finite(capacity$memory_percent) && capacity$memory_percent >= 90) "warn" else "info"),
+      cops_ds_kpi("GPU allocation", cops_cluster_percent_label(capacity$gpu_percent),
+                  if (capacity$gpu_total > 0)
+                    sprintf("%s / %s GPUs", format(capacity$gpu_allocated, big.mark = ",", trim = TRUE),
+                            format(capacity$gpu_total, big.mark = ",", trim = TRUE)) else "No schedulable GPU inventory",
+                  if (is.finite(capacity$gpu_percent) && capacity$gpu_percent >= 90) "warn" else "neutral"),
+      cops_ds_kpi("Active jobs", format(job_count, big.mark = ","),
+                  sprintf("%s placements", format(placement_count, big.mark = ",")), if (job_count > 0L) "info" else "neutral"),
+      cops_ds_kpi("Active users", format(user_count, big.mark = ","),
+                  "Distinct scheduler identities", "neutral"),
+      cops_ds_kpi("Placement density",
+                  if (node_count > 0L) sprintf("%.2f", placement_count / node_count) else "0.00",
+                  "Job placements per node", "neutral")
+    )
+  })
+
+  output$clusters_cards <- renderUI({
+    config_reload()
+    cfg <- cops_load_clusters()
+    configured <- Filter(function(cluster) tolower(cluster$kind %||% "slurm") == "slurm",
+                         cfg$clusters %||% list())
+    nodes <- slurm_all_frame()
+    jobs <- jobs_all_frame()
+    cards <- lapply(configured, function(cluster) {
+      display <- cops_or_dash(cluster$public_name, cops_or_dash(cluster$name, "Unknown"))
+      node_rows <- if (is.null(nodes)) NULL else nodes[nodes$Cluster == display, , drop = FALSE]
+      job_rows <- if (is.null(jobs)) NULL else jobs[jobs$Cluster == display, , drop = FALSE]
+      attention <- if (is.null(node_rows) || !nrow(node_rows)) logical(0) else
+        mapply(cops_cluster_attention, node_rows$Slurm, node_rows$Base, node_rows$Flags,
+               USE.NAMES = FALSE)
+      capacity <- cops_cluster_capacity(node_rows)
+      color <- if (!is.null(cluster$color) && length(cluster$color) && nzchar(cluster$color[1]))
+        cluster$color[1] else cops_cluster_color(cluster$name)
+      list(
+        name = display,
+        head = cops_or_dash(cluster$head_node, ""),
+        color = color,
+        nodes = if (is.null(node_rows)) 0L else nrow(node_rows),
+        ready = sum(!attention),
+        attention = sum(attention),
+        jobs = if (is.null(job_rows)) 0L else length(unique(job_rows$`Job ID`)),
+        users = if (is.null(job_rows)) 0L else length(unique(job_rows$User)),
+        cpu_use = cops_cluster_percent_label(capacity$cpu_percent),
+        gpu_use = if (capacity$gpu_total > 0)
+          sprintf("%s/%s", format(capacity$gpu_allocated, big.mark = ",", trim = TRUE),
+                  format(capacity$gpu_total, big.mark = ",", trim = TRUE)) else "—"
+      )
+    })
+    cops_cluster_cards_ui(cards, cops_or_dash(input$slurm_cluster_filter, "all"))
+  })
+
   output$slurm_summary <- renderUI({
     if (!has_clusters()) return(no_cluster_msg())
     frame <- slurm_frame()
-    if (is.null(frame)) return(NULL)
+    if (is.null(frame)) return(span(class = "cops-cluster-panel-stat", "No matching nodes"))
     counts <- table(frame$Slurm)
     spans <- lapply(names(counts), function(s) {
-      span(class = "cops-legend-note", sprintf("%s: %d", s, counts[[s]]))
+      span(class = "cops-cluster-panel-stat", sprintf("%s: %d", s, counts[[s]]))
     })
     div(class = "cops-legend", spans)
   })
@@ -2775,14 +2962,22 @@ server <- function(input, output, session) {
   output$slurm_table <- DT::renderDT({
     config_reload()  # refresh when cluster colors are edited
     frame <- slurm_frame()
-    if (is.null(frame)) return(NULL)
+    if (is.null(frame)) {
+      return(DT::datatable(
+        data.frame(Status = "No scheduler nodes match the selected scope", check.names = FALSE),
+        rownames = FALSE, selection = "none",
+        options = list(dom = "t", paging = FALSE, ordering = FALSE),
+        class = "compact", escape = TRUE))
+    }
     cfg <- cops_load_clusters()
+    frame <- frame[, !startsWith(names(frame), "."), drop = FALSE]
     # Build a display-name -> color map for the Cluster column
     cluster_colors <- sapply(cfg$clusters, function(cl) {
       cc <- if (!is.null(cl$color) && is.character(cl$color) && length(cl$color) > 0 && nzchar(cl$color[1])) cl$color[1] else cops_cluster_color(cl$name)
       cc
     })
     names(cluster_colors) <- sapply(cfg$clusters, function(cl) cl$public_name)
+    frame$Node <- vapply(frame$Node, cops_cluster_node_link, character(1))
     frame$Cluster <- vapply(frame$Cluster, function(x) {
       cc <- if (x %in% names(cluster_colors)) cluster_colors[[x]] else "#4A5160"
       as.character(span(class = "cops-table-cluster-badge",
@@ -2837,11 +3032,11 @@ server <- function(input, output, session) {
 
   # --- Hardware Issues tab: refresh and clear-all ----------------------------
   #
-  # Both buttons run a LIVE SEL collection via pdsh on all cluster heads
-  # (not cache).  The script cops-sel-live runs ipmitool sel elist in parallel
-  # across all nodes, merges, and updates the snapshot.  Clear runs
-  # ipmitool sel clear first.  Both run in the background with polling so
-  # the UI stays responsive and shows progress.
+  # Both buttons run a LIVE SEL collection (not cache). Eligible BMCs use
+  # direct, verified IPMI LANplus; the Slurm/pdsh route covers remaining
+  # compute nodes. Clear archives evidence, clears, re-reads, and only then
+  # publishes the updated snapshot. Jobs remain asynchronous so the UI stays
+  # responsive while collection runs.
 
   issues_refresh_trigger <- reactiveVal(0)
   issues_job_pidfile <- reactiveVal(NULL)
@@ -2901,7 +3096,7 @@ server <- function(input, output, session) {
   }
 
   observeEvent(input$issues_refresh_btn, {
-    start_issues_job("", "Collecting and verifying SEL from all reachable nodes...", "refresh")
+    start_issues_job("", "Collecting SEL over LANplus with in-band coverage...", "refresh")
   }, ignoreInit = TRUE)
 
   observeEvent(input$issues_clear_btn, {
@@ -2913,7 +3108,7 @@ server <- function(input, output, session) {
     showModal(modalDialog(
       title = "Clear all reachable SEL logs?",
       div(class = "cops-hardware-clear-confirm",
-        tags$p("COPS will archive the current SEL evidence, clear every reachable node, verify each result, and immediately publish a fresh snapshot."),
+        tags$p("COPS will archive current evidence, clear configured BMCs over IPMI LANplus, cover remaining compute nodes in-band, verify each result, and publish a fresh snapshot."),
         tags$p(tags$strong("Nodes that cannot be cleared or verified will be reported as failures and their prior evidence will be preserved."))
       ),
       easyClose = TRUE,
@@ -2928,7 +3123,7 @@ server <- function(input, output, session) {
   observeEvent(input$issues_clear_confirm, {
     if (!cops_guard(authenticated, session_role, "admin", session)) return()
     removeModal()
-    if (isTRUE(start_issues_job("--clear", "Archiving, clearing, verifying, and refreshing SEL...", "clear"))) {
+    if (isTRUE(start_issues_job("--clear", "Archiving, clearing over LANplus, verifying, and refreshing SEL...", "clear"))) {
       cops_audit_log("sel_clear_all", target = "all", result = "initiated",
                     actor = cops_or_dash(session_user(), "user"), session_id = session_id)
     }

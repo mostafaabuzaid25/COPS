@@ -133,7 +133,7 @@ identical data.
 #### 10. Render
 
 Shiny merges the cached snapshot with the local rack layout
-(`cops_merge_local_racks()`) and renders Racks, Clusters, Jobs, Hardware Issues,
+(`cops_merge_local_racks()`) and renders Racks, the combined Clusters/Jobs workspace, Hardware Issues,
 Network Topology, Reports, and Config. The node drawer is rendered on demand
 when a node is clicked. The report worker and notification engine consume the
 same published evidence without blocking UI rendering.

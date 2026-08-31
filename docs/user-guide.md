@@ -85,8 +85,7 @@ only to permitted roles.
 | Main tab | Use it for |
 |---|---|
 | **Racks** | Physical layout, node selection, rack exports, and operational modes |
-| **Clusters** | Slurm node state and resource inventory by cluster |
-| **Jobs** | Running/completing workload inventory |
+| **Clusters** | Unified Slurm node state, capacity, and running/completing workload inventory |
 | **Hardware Issues** | Prioritized consolidated infrastructure findings |
 | **Network Topology** | Domain/subnet/node flow and network evidence |
 | **Reports** | Cached Data Center and Network HTML/PDF reports |
@@ -100,13 +99,16 @@ preserved across normal snapshot refreshes.
 
 ### Rack view
 
-The default page renders configured racks at rack-unit scale. Use:
+The default page renders configured racks at rack-unit scale. A live physical
+scorecard summarizes rack and asset counts, RU occupancy, unracked nodes, rack
+power and sensor coverage, power state, and active job placements. Use:
 
 - **Previous/Next** and **Per page** for large rooms;
 - **Find rack or node** to filter the layout;
-- display-mode controls for type, cluster, Slurm, health, thermal, or power
-  emphasis;
-- **Export PDF** or **Export B/W** for printable layouts;
+- the grouped **Operations** views for Scheduler, Health, and Power State;
+- the grouped **Facilities** views for Thermal and Power Draw;
+- the grouped **Utilization** views for CPU and GPU activity;
+- **Color PDF** or **Print PDF** for printable layouts;
 - **Add Rack** and **Remove Rack** only when authorized.
 
 Rack placement comes from the inventory CSV. Telemetry does not invent RU
@@ -152,14 +154,20 @@ operations and may not be recoverable through COPS.
 
 ### Clusters
 
-Use the cluster filter to review Slurm nodes across all or one configured
-cluster. The table includes the scheduler state and flags, partition, reason,
-resource allocation, memory, and GRES when collected.
+The combined Clusters workspace coordinates scheduler nodes and active jobs. Its live
+scorecard uses the selected cluster and node-state scope to summarize ready, idle,
+allocated, attention, and drained nodes alongside CPU, memory, GPU, job-placement,
+and active-user utilization.
+Use its cluster cards or shared cluster selector to focus both tables on one
+scheduler, and use the node-state selector to isolate idle, allocated/mixed, or
+attention states. The scorecard and cluster cards update from that shared scope;
+they are not separate cached totals.
 
-### Jobs
-
-The Jobs page lists active workload evidence collected from Slurm. Data reflects
-the last scheduler snapshot; COPS is not a job-submission interface.
+The node table includes scheduler state and flags, partition, reason, resource
+capacity, memory, and GRES when collected. The Active Jobs panel lists workload
+placements from the same snapshot and selected cluster. A multi-node job can
+therefore appear once for each occupied node. Select a node in either table to
+open its drawer. COPS is not a job-submission interface.
 
 ### Hardware Issues
 
@@ -167,6 +175,17 @@ This page consolidates findings from reachability, IPMI sensors, SEL, SSH
 inventory, GPU telemetry, and scheduler state. A warning can represent missing
 or stale evidence rather than a confirmed hardware failure. Open the node
 drawer and review provenance before acting.
+
+**Refresh SEL** performs a live read rather than redisplaying the cache.
+Configured CPU, GPU, SMP, head-node, and storage BMCs are queried directly over
+IPMI LANplus; nodes without an eligible BMC use the Slurm/SSH in-band path.
+
+**Clear All SEL** is an administrator action. COPS first archives the current
+evidence, clears reachable logs, re-reads every attempted controller, and only
+publishes nodes whose clear was verified. Failed or unreachable nodes retain
+their prior evidence and are marked stale. The normal collector subsequently
+re-reads the controllers independently; benign `Log area reset/cleared` audit
+records are not displayed as hardware faults.
 
 ## Network topology
 

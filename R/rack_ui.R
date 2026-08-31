@@ -15,11 +15,11 @@
 #     this file decides appearance only, never what a metric means.
 
 RACK_MODE_LABELS <- c(
-  temperature  = "Temperature",
-  power        = "Power",
+  temperature  = "Thermal",
+  power        = "Power Draw",
   cpu          = "CPU",
   gpu          = "GPU",
-  slurm        = "CLUSTERS STATE",
+  slurm        = "Scheduler",
   health       = "Health",
   power_state  = "Power State"
 )

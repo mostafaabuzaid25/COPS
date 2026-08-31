@@ -1,0 +1,84 @@
+#!/usr/bin/env Rscript
+
+suppressPackageStartupMessages(library(shiny))
+for (file in sort(list.files("R", pattern = "\\.R$", full.names = TRUE))) source(file)
+
+expect <- function(ok, message) if (!isTRUE(ok)) stop(message, call. = FALSE)
+
+server_slot <- function(device, height = 1L) list(
+  device = device, kind = "server", is_origin = TRUE,
+  is_server = TRUE, height = height
+)
+infra_slot <- function(device) list(
+  device = device, kind = "switch", is_origin = TRUE,
+  is_server = FALSE, height = 1L
+)
+
+fixture <- list(
+  racks = list(
+    KH01 = list(
+      rack = "KH01", height = 42L, free_units = 38L,
+      power_w = 1200, power_servers_reporting = 1L, power_servers_missing = 1L,
+      slots = list(server_slot("node01", 2L), server_slot("node02"), infra_slot("sw01"))
+    ),
+    KH02 = list(
+      rack = "KH02", height = 42L, free_units = 40L,
+      power_w = 800, power_servers_reporting = 1L, power_servers_missing = 0L,
+      slots = list(server_slot("node03", 2L))
+    )
+  ),
+  nodes = list(
+    node01 = list(bmc = list(power_state = "on"), slurm = list(active_jobs = 2)),
+    node02 = list(bmc = list(power_state = "off"), slurm = list(active_jobs = 0)),
+    node03 = list(bmc = list(power_state = "on"), slurm = list(active_jobs = 1))
+  ),
+  unracked = c("node04", "node05")
+)
+
+summary <- cops_rack_workspace_summary(fixture)
+expect(identical(summary$racks, 2L), "rack scorecard must count physical racks")
+expect(identical(summary$assets, 4L), "rack scorecard must count installed origin assets")
+expect(identical(summary$servers, 3L), "rack scorecard must count installed servers")
+expect(identical(summary$total_ru, 84L) && identical(summary$used_ru, 6L),
+       "rack scorecard must calculate physical RU capacity")
+expect(identical(summary$power_w, 2000), "rack scorecard must sum reporting rack power")
+expect(abs(summary$power_coverage - (200 / 3)) < 0.001,
+       "rack scorecard must disclose partial power coverage")
+expect(identical(summary$powered_on, 2L) && identical(summary$powered_off, 1L),
+       "rack scorecard must summarize live BMC power state")
+expect(identical(summary$active_placements, 3L),
+       "rack scorecard must total active placements on resolved rack nodes")
+
+expect(identical(cops_rack_filtered_names(fixture, "kh02"), "KH02"),
+       "rack search must match rack names")
+expect(identical(cops_rack_filtered_names(fixture, "node02"), "KH01"),
+       "rack search must match devices inside racks")
+
+nav <- as.character(cops_rack_mode_nav_ui("slurm"))
+expect(grepl("Operations", nav, fixed = TRUE) &&
+       grepl("Facilities", nav, fixed = TRUE) &&
+       grepl("Utilization", nav, fixed = TRUE),
+       "rack views must be grouped by operator task")
+expect(grepl("mode_slurm", nav, fixed = TRUE) && grepl("active", nav, fixed = TRUE),
+       "the selected rack view must remain visibly active")
+
+workspace <- as.character(cops_racks_workspace_ui())
+for (id in c("racks_kpis", "mode_buttons", "rack_search", "rack_page_size",
+             "rack_add_btn", "rack_remove_btn", "rack_pdf_btn", "rack_bw_pdf_btn",
+             "rack_view_context", "rack_view")) {
+  expect(grepl(id, workspace, fixed = TRUE), sprintf("rack workspace must preserve %s", id))
+}
+
+app <- paste(readLines("app.R", warn = FALSE), collapse = "\n")
+sources <- paste(readLines("R/app_sources.R", warn = FALSE), collapse = "\n")
+css <- paste(readLines("www/racks.css", warn = FALSE), collapse = "\n")
+expect(grepl('tabPanel("RACKS", value = "Racks", cops_racks_workspace_ui())', app, fixed = TRUE),
+       "the main Racks tab must render the physical operations workspace")
+expect(grepl('source("R/racks_workspace_ui.R")', sources, fixed = TRUE),
+       "the rack workspace module must load in explicit source order")
+expect(grepl("racks.css?v=", app, fixed = TRUE),
+       "the rack workspace stylesheet must load with cache busting")
+expect(grepl("#racks_kpis", css, fixed = TRUE) && grepl("cops-rack-view-tab-groups", css, fixed = TRUE),
+       "rack styling must cover the Shiny KPI wrapper and grouped view tabs")
+
+cat("rack workspace UI tests: OK\n")

@@ -87,7 +87,7 @@ IPMI_PASSWORD=<password> ipmitool -I lanplus -H <bmc_ip> -U <user> -E chassis po
 <details>
 <summary>Clusters page shows "no cluster registered" or state = "not_configured"</summary>
 
-**Symptom:** The Clusters page or Jobs page shows "No cluster registered" even
+**Symptom:** The Clusters workspace shows "No cluster registered" even
 though clusters are configured in `clusters.json`.
 
 **Causes & solutions:**

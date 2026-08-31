@@ -16,6 +16,7 @@ SNAPSHOT="${COPS_COLLECTION_FILE:-${COLLECTION_DIR}/merged/all.json}"
 CLUSTERS_JSON="${COPS_CLUSTERS_CONFIG:-/etc/cops-hpc/clusters/clusters.json}"
 APP_DIR="${COPS_APP_DIR:-/opt/COPS}"
 SEL_ARCHIVE_DIR="${COPS_SEL_ARCHIVE_DIR:-/var/lib/cops/sel-archive}"
+BMC_CREDS="${COPS_BMC_CREDS_FILE:-${COPS_BMC_CREDS:-/etc/cops-hpc/bmc_creds.json}}"
 LOCK_FILE="${COPS_SEL_LIVE_LOCK:-/run/cops-hpc-ops-refresh.lock}"
 INTERACTIVE_REQUEST="${COPS_INTERACTIVE_REQUEST:-/run/cops-hpc-ops-interactive-request}"
 
@@ -72,6 +73,79 @@ if [ "$ACTION" = "clear" ]; then
   }
 fi
 
+# Build the out-of-band plan first. Nodes with a valid BMC address are handled
+# directly over IPMI LANplus; only nodes without an eligible BMC remain in the
+# Slurm/in-band fan-out below. Normalized aliases prevent names such as
+# comp269/compt269 and cradle3207/cradle3207t from being cleared twice.
+: > "$SEL_TMP/oob.targets"
+: > "$SEL_TMP/oob.exclude"
+if [ -r "$BMC_CREDS" ] && [ -x "${APP_DIR}/bin/cops-sel-oob" ]; then
+  python3 - "$SNAPSHOT" "$SEL_TMP/oob.targets" "$SEL_TMP/oob.exclude" <<'PYOOBPLAN'
+import ipaddress, json, re, sys
+
+snapshot_path, targets_path, exclude_path = sys.argv[1:4]
+allowed = {"CPU", "GPU", "SMP", "HEADNODE", "RDS", "STORAGE"}
+
+def valid(value):
+    try:
+        address = ipaddress.ip_address(str(value or "").strip())
+        return address.version == 4 and not address.is_unspecified and not address.is_multicast
+    except ValueError:
+        return False
+
+def forms(value):
+    value = str(value or "").strip().lower()
+    if not value:
+        return set()
+    return {
+        value,
+        re.sub(r"t(?=\d+$)", "", value),
+        re.sub(r"(?<=\d)t$", "", value),
+    }
+
+with open(snapshot_path, encoding="utf-8") as handle:
+    snapshot = json.load(handle)
+nodes = snapshot.get("nodes") or snapshot.get("data", {}).get("nodes", {})
+targets, aliases = [], set()
+for hostname, node in nodes.items():
+    if not isinstance(node, dict) or str(node.get("type") or "").upper() not in allowed:
+        continue
+    bmc_ip = node.get("bmc_ip") or (node.get("bmc") or {}).get("bmc_ip")
+    if not valid(bmc_ip):
+        continue
+    targets.append(hostname)
+    values = [hostname] + [node.get(field) for field in
+        ("hostname", "high_bw", "low_bw", "ssh_host", "slurm_name", "node")]
+    for value in values:
+        aliases.update(forms(value))
+with open(targets_path, "w", encoding="utf-8") as handle:
+    handle.writelines(f"{name}\n" for name in sorted(set(targets)))
+with open(exclude_path, "w", encoding="utf-8") as handle:
+    handle.writelines(f"{name}\n" for name in sorted(aliases))
+PYOOBPLAN
+else
+  echo "[cops-sel-live] BMC credential file is unavailable; using in-band collection only." >&2
+fi
+
+PIDS=""
+if [ -s "$SEL_TMP/oob.targets" ]; then
+  oob_count=$(wc -l < "$SEL_TMP/oob.targets")
+  echo "[cops-sel-live] LANplus: $oob_count BMC targets; ${ACTION} fan-out started"
+  (
+    set +e
+    "${APP_DIR}/bin/cops-sel-oob" \
+      --action "$ACTION" \
+      --snapshot "$SNAPSHOT" \
+      --credentials "$BMC_CREDS" \
+      --output "$SEL_TMP/oob-results.json" \
+      --targets-output "$SEL_TMP/oob.targets" \
+      --workers "${COPS_SEL_OOB_WORKERS:-32}" \
+      > "$SEL_TMP/oob.log" 2>&1
+    printf '%s\n' "$?" > "$SEL_TMP/oob.rc"
+  ) &
+  PIDS="$PIDS $!"
+fi
+
 # Print enabled clusters that have a head/access node. The tab-separated
 # format preserves display names while keeping the shell loop deterministic.
 python3 - "$CLUSTERS_JSON" > "$SEL_TMP/heads.tsv" <<'PYHEADS'
@@ -88,8 +162,7 @@ for cluster in config.get("clusters", []):
 PYHEADS
 
 if [ ! -s "$SEL_TMP/heads.tsv" ]; then
-  echo "[cops-sel-live] No enabled clusters have a head/access node." >&2
-  exit 1
+  echo "[cops-sel-live] No enabled clusters have a head/access node; continuing with LANplus targets." >&2
 fi
 
 # Every reachable node emits an explicit marker. This distinguishes a valid
@@ -100,7 +173,6 @@ COLLECT_COMMAND='sel_output=$(ipmitool sel elist 2>&1); sel_rc=$?; printf "%s\n"
 # seconds and accept only an empty log or the expected reset/cleared audit row.
 CLEAR_COMMAND='clear_output=$(ipmitool sel clear 2>&1); clear_rc=$?; printf "%s\n" "$clear_output"; printf "__COPS_CLEAR_RC__=%s\n" "$clear_rc"; if [ "$clear_rc" -ne 0 ]; then exit "$clear_rc"; fi; attempt=0; verify_rc=1; remaining=unknown; while [ "$attempt" -lt 8 ]; do sleep 2; verify_output=$(ipmitool sel elist 2>&1); verify_rc=$?; if [ "$verify_rc" -eq 0 ]; then remaining=$(printf "%s\n" "$verify_output" | grep -F "|" | grep -Eiv "log area (reset|cleared)|sel.*(reset|cleared)" | wc -l); if [ "$remaining" -eq 0 ]; then printf "%s\n" "$verify_output"; printf "__COPS_VERIFY_RC__=0\n"; exit 0; fi; fi; attempt=$((attempt + 1)); done; printf "%s\n" "$verify_output"; printf "__COPS_VERIFY_RC__=%s\n" "$verify_rc"; printf "__COPS_REMAINING__=%s\n" "$remaining"; exit 22'
 
-PIDS=""
 cluster_index=0
 while IFS=$'\t' read -r cluster head; do
   [ -z "$head" ] && continue
@@ -109,13 +181,30 @@ while IFS=$'\t' read -r cluster head; do
   (
     echo "[cops-sel-live] $cluster: discovering nodes from $head..."
     if ! ssh -o BatchMode=yes -o ConnectTimeout=10 "$head" \
-      "sinfo -N -h -o '%n' 2>/dev/null" 2>"$SEL_TMP/${key}.discovery.err" | \
-      awk 'NF { print $1 }' | sort -u > "$SEL_TMP/${key}.targets"; then
+      "sinfo -N -h -o '%n' 2>/dev/null" > "$SEL_TMP/${key}.raw-targets" \
+      2>"$SEL_TMP/${key}.discovery.err"; then
       echo "[cops-sel-live] $cluster: node discovery failed" >&2
       : > "$SEL_TMP/${key}.discovery.failed"
       : > "$SEL_TMP/${key}.targets"
       exit 0
     fi
+
+    python3 - "$SEL_TMP/${key}.raw-targets" "$SEL_TMP/oob.exclude" \
+      "$SEL_TMP/${key}.targets" <<'PYFILTER'
+import re, sys
+raw_path, exclude_path, output_path = sys.argv[1:4]
+with open(exclude_path, encoding="utf-8") as handle:
+    excluded = {line.strip().lower() for line in handle if line.strip()}
+def forms(value):
+    value = value.strip().lower()
+    return {value, re.sub(r"t(?=\d+$)", "", value), re.sub(r"(?<=\d)t$", "", value)}
+with open(raw_path, encoding="utf-8", errors="replace") as handle:
+    candidates = sorted({line.split()[0] for line in handle if line.split()})
+with open(output_path, "w", encoding="utf-8") as handle:
+    for node in candidates:
+        if forms(node).isdisjoint(excluded):
+            handle.write(f"{node}\n")
+PYFILTER
 
     target_count=$(wc -l < "$SEL_TMP/${key}.targets")
     if [ "$target_count" -eq 0 ]; then
@@ -148,6 +237,92 @@ done < "$SEL_TMP/heads.tsv"
 for pid in $PIDS; do
   wait "$pid" || true
 done
+if [ -s "$SEL_TMP/oob.log" ]; then
+  cat "$SEL_TMP/oob.log"
+fi
+
+# If a direct BMC operation failed, make one ordered in-band attempt through
+# the node OS. This is deliberately sequential (never concurrent with the
+# LANplus clear) so two transports cannot race while erasing the same SEL.
+# The output is rewritten to canonical inventory names before the atomic
+# publisher consumes it.
+: > "$SEL_TMP/oob-fallback.targets"
+: > "$SEL_TMP/oob-fallback.map"
+if [ -s "$SEL_TMP/oob-results.json" ]; then
+  python3 - "$SNAPSHOT" "$SEL_TMP/oob-results.json" \
+    "$SEL_TMP/oob-fallback.targets" "$SEL_TMP/oob-fallback.map" <<'PYFALLBACKPLAN'
+import json, sys
+snapshot_path, results_path, targets_path, map_path = sys.argv[1:5]
+with open(snapshot_path, encoding="utf-8") as handle:
+    snapshot = json.load(handle)
+with open(results_path, encoding="utf-8") as handle:
+    results = json.load(handle).get("targets") or {}
+nodes = snapshot.get("nodes") or snapshot.get("data", {}).get("nodes", {})
+planned = []
+for canonical, result in results.items():
+    if result.get("ok") or canonical not in nodes:
+        continue
+    node = nodes[canonical]
+    candidates = [node.get("ssh_host"), node.get("high_bw"),
+                  node.get("hostname"), node.get("low_bw"), canonical]
+    target = next((str(value).strip() for value in candidates
+                   if value is not None and str(value).strip()), "")
+    if target:
+        planned.append((canonical, target))
+with open(targets_path, "w", encoding="utf-8") as handle:
+    handle.writelines(f"{canonical}\n" for canonical, _ in planned)
+with open(map_path, "w", encoding="utf-8") as handle:
+    handle.writelines(f"{target}\t{canonical}\n" for canonical, target in planned)
+PYFALLBACKPLAN
+fi
+
+if [ -s "$SEL_TMP/oob-fallback.map" ]; then
+  fallback_count=$(wc -l < "$SEL_TMP/oob-fallback.map")
+  fallback_nodes=$(cut -f1 "$SEL_TMP/oob-fallback.map" | paste -sd,)
+  fallback_command="$COLLECT_COMMAND"
+  fallback_timeout=35
+  if [ "$ACTION" = "clear" ]; then
+    fallback_command="$CLEAR_COMMAND"
+    fallback_timeout=55
+  fi
+  echo "[cops-sel-live] In-band fallback: $fallback_count failed LANplus targets; ${ACTION} fan-out started"
+  set +e
+  pdsh -R ssh -w "$fallback_nodes" -f 32 -t 10 -u "$fallback_timeout" \
+    "$fallback_command" > "$SEL_TMP/oob-fallback.raw.txt" \
+    2> "$SEL_TMP/oob-fallback.raw.err"
+  fallback_rc=$?
+  set -e
+  printf '%s\n' "$fallback_rc" > "$SEL_TMP/oob-fallback.pdsh_rc"
+  python3 - "$SEL_TMP/oob-fallback.map" \
+    "$SEL_TMP/oob-fallback.raw.txt" "$SEL_TMP/oob-fallback.txt" \
+    "$SEL_TMP/oob-fallback.raw.err" "$SEL_TMP/oob-fallback.err" <<'PYFALLBACKOUTPUT'
+import re, sys
+map_path, raw_out, clean_out, raw_err, clean_err = sys.argv[1:6]
+mapping = {}
+def forms(value):
+    value = str(value or "").strip().lower()
+    return {value, re.sub(r"t(?=\d+$)", "", value), re.sub(r"(?<=\d)t$", "", value)}
+with open(map_path, encoding="utf-8") as handle:
+    for line in handle:
+        target, canonical = line.rstrip("\n").split("\t", 1)
+        for form in forms(target):
+            mapping[form] = canonical
+def rewrite(source, destination):
+    with open(destination, "w", encoding="utf-8") as output:
+        with open(source, encoding="utf-8", errors="replace") as incoming:
+            for line in incoming:
+                match = re.match(r"^(\S+):\s*(.*)$", line.rstrip("\n"))
+                if not match:
+                    continue
+                target, content = match.groups()
+                canonical = next((mapping[form] for form in forms(target) if form in mapping), None)
+                if canonical:
+                    output.write(f"{canonical}: {content}\n")
+rewrite(raw_out, clean_out)
+rewrite(raw_err, clean_err)
+PYFALLBACKOUTPUT
+  echo "[cops-sel-live] In-band fallback completed (pdsh rc=$fallback_rc)"
+fi
 
 echo "[cops-sel-live] Verifying results and publishing an atomic snapshot..."
 set +e
@@ -180,6 +355,8 @@ def canonical_forms(value):
 
 def parse_event(content):
     if not content or "SEL has no entries" in content:
+        return None
+    if re.search(r"log\s+area\s+(?:reset|cleared)|sel.*(?:reset|cleared)", content, re.I):
         return None
     parts = [part.strip() for part in content.split("|")]
     if len(parts) < 6:
@@ -223,11 +400,48 @@ for filename in sorted(os.listdir(work_dir)):
                 targets.append(node)
                 node_results[node] = {
                     "events": [], "raw_lines": [], "clear_rc": None, "verify_rc": None,
-                    "collect_rc": None, "remaining": None, "errors": []
+                    "collect_rc": None, "remaining": None, "errors": [],
+                    "transport": "inband"
                 }
 
+oob_path = os.path.join(work_dir, "oob-results.json")
+if os.path.isfile(oob_path):
+    try:
+        with open(oob_path, encoding="utf-8") as handle:
+            oob_payload = json.load(handle)
+        for node, payload in (oob_payload.get("targets") or {}).items():
+            result = node_results.get(node)
+            if result is None:
+                targets.append(node)
+                result = node_results[node] = {
+                    "events": [], "raw_lines": [], "clear_rc": None, "verify_rc": None,
+                    "collect_rc": None, "remaining": None, "errors": [],
+                    "transport": "lanplus"
+                }
+            result["transport"] = "lanplus"
+            raw = str(payload.get("raw") or "")
+            for content in raw.splitlines():
+                event = parse_event(content)
+                if event is not None:
+                    result["events"].append(event)
+                    result["raw_lines"].append(content)
+            if payload.get("ok"):
+                if action == "clear" and payload.get("clear_verified"):
+                    result["clear_rc"] = 0
+                    result["verify_rc"] = 0
+                    result["remaining"] = 0
+                elif action == "refresh":
+                    result["collect_rc"] = 0
+            else:
+                result["errors"].append(str(payload.get("error") or "LANplus operation failed")[:240])
+    except (OSError, ValueError, TypeError) as error:
+        discovery_failures += 1
+        for node in list(node_results):
+            if node_results[node].get("transport") == "lanplus":
+                node_results[node]["errors"].append(f"LANplus result is unreadable: {error}")
+
 for filename in sorted(os.listdir(work_dir)):
-    if not (filename.endswith(".txt") or filename.endswith(".err")):
+    if ".raw." in filename or not (filename.endswith(".txt") or filename.endswith(".err")):
         continue
     path = os.path.join(work_dir, filename)
     with open(path, encoding="utf-8", errors="replace") as handle:
@@ -239,6 +453,14 @@ for filename in sorted(os.listdir(work_dir)):
             result = node_results.get(node)
             if result is None:
                 continue
+            if filename.startswith("oob-fallback.") and not result.get("fallback_started"):
+                # Discard any partial LANplus read: this transport now owns the
+                # authoritative result for the target.
+                result["events"] = []
+                result["raw_lines"] = []
+                result["errors"] = []
+                result["transport"] = "inband_fallback"
+                result["fallback_started"] = True
             marker = re.match(r"^__COPS_(CLEAR_RC|VERIFY_RC|COLLECT_RC|REMAINING)__=(.*)$", content)
             if marker:
                 field = marker.group(1).lower()
@@ -344,7 +566,7 @@ for target in targets:
             "critical": critical,
             "warning": warning,
             "events": events,
-            "source": "ipmi_inband_live_verified",
+            "source": "ipmi_oob_verified" if result.get("transport") == "lanplus" else "ipmi_inband_live_verified",
             "collected_at": now,
             "clear_verified": action == "clear",
             "raw": "\n".join(result["raw_lines"]) + ("\n" if result["raw_lines"] else ""),

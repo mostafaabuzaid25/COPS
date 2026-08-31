@@ -8,6 +8,10 @@ Useful commands and runtime details discovered while working on this repo.
 Rscript --vanilla -e 'res <- parse("app.R"); cat("app.R parses OK\n")'
 Rscript --vanilla tests/test-collection.R   # expected: collection architecture tests: OK
 Rscript --vanilla tests/test-retired-assets.R # expected: retired asset tests: OK
+Rscript --vanilla tests/test-clusters-ui.R  # expected: combined clusters and jobs UI tests: OK
+Rscript --vanilla tests/test-racks-workspace-ui.R # expected: rack workspace UI tests: OK
+Rscript --vanilla tests/test-sel-oob.R      # expected: SEL LANplus collector tests: OK
+Rscript --vanilla tests/test-sel-live.R     # expected: verified SEL live pipeline tests: OK
 Rscript --vanilla tests/test-rule-engine.R  # expected: rule engine tests: OK
 Rscript --vanilla tests/test-network-tree.R  # expected: network tree tests: OK
 Rscript --vanilla tests/test-network-flow.R  # expected: network flow tests: OK

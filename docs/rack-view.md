@@ -64,9 +64,11 @@ indicators).
 
 ## Mode coloring
 
-The rack view supports multiple display modes, selectable via toolbar
-buttons. Each mode fills the slot body with a color derived from the node's
-telemetry:
+The rack workspace groups its display tabs by operator task: **Operations**
+(Scheduler, Health, Power State), **Facilities** (Thermal, Power Draw), and
+**Utilization** (CPU, GPU). These are recommended perspectives over the same
+physical layout, not separate data sources. Each view fills the slot body with
+a color derived from the node's telemetry:
 
 | Mode | Data source | Color scale |
 |---|---|---|
@@ -128,8 +130,9 @@ The drawer resolves the name with `cops_resolve_node()` before loading data.
 
 ## Pagination
 
-Racks are paginated 9 at a time (configurable via `RACKS_PER_PAGE`). The
-toolbar shows:
+Racks default to 12 per page and can be adjusted from 1 through 12. Search and
+pagination share the same filtered rack list, so page counts remain correct
+when finding a rack or node. The workspace shows:
 
 - **<** / **>** buttons to navigate pages
 - A page label: "Page 1/5 · KH01–KH09"
@@ -140,8 +143,8 @@ The toolbar includes two PDF export buttons:
 
 | Button | Output |
 |---|---|
-| Export PDF | Color rack layout with mode coloring |
-| Export B/W | Black-and-white layout for printing |
+| Color PDF | Color rack layout with active-view coloring |
+| Print PDF | Black-and-white layout for printing |
 
 Both use `cops_export_racks_pdf()` / `cops_export_racks_pdf_bw()` in
 `R/rack_pdf.R`.

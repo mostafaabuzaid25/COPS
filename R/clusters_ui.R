@@ -1,0 +1,164 @@
+# =============================================================================
+# clusters_ui.R — combined Slurm cluster and active-job workspace
+# =============================================================================
+
+cops_cluster_attention <- function(state, base = "", flags = "") {
+  value <- tolower(paste(cops_or_dash(state), cops_or_dash(base), cops_or_dash(flags)))
+  grepl("down|drain|fail|error|unknown|maint|not.responding|power", value)
+}
+
+cops_cluster_node_link <- function(node) {
+  node <- cops_or_dash(node, "—")
+  if (identical(node, "—")) return(node)
+  as.character(tags$button(
+    type = "button", class = "cops-cluster-node-link",
+    onclick = sprintf("Shiny.setInputValue('node_click','%s',{priority:'event'});",
+                      cops_js_string(node)),
+    shiny::icon("server"), node
+  ))
+}
+
+cops_cluster_capacity <- function(frame) {
+  column_total <- function(name) {
+    if (is.null(frame) || !nrow(frame) || !(name %in% names(frame))) return(0)
+    values <- suppressWarnings(as.numeric(frame[[name]]))
+    sum(values[is.finite(values)], na.rm = TRUE)
+  }
+  cpu_allocated <- column_total(".CPUAllocated")
+  cpu_total <- column_total(".CPUTotal")
+  memory_allocated <- column_total(".MemoryAllocatedMB")
+  memory_total <- column_total(".MemoryTotalMB")
+  gpu_allocated <- column_total(".GPUAllocated")
+  gpu_total <- column_total(".GPUTotal")
+  list(
+    cpu_allocated = cpu_allocated,
+    cpu_total = cpu_total,
+    cpu_percent = if (cpu_total > 0) 100 * cpu_allocated / cpu_total else NA_real_,
+    memory_allocated = memory_allocated,
+    memory_total = memory_total,
+    memory_percent = if (memory_total > 0) 100 * memory_allocated / memory_total else NA_real_,
+    gpu_allocated = gpu_allocated,
+    gpu_total = gpu_total,
+    gpu_percent = if (gpu_total > 0) 100 * gpu_allocated / gpu_total else NA_real_
+  )
+}
+
+cops_cluster_percent_label <- function(value) {
+  if (is.null(value) || !length(value) || !is.finite(value[1])) return("—")
+  sprintf("%.1f%%", value[1])
+}
+
+cops_clusters_workspace_ui <- function() {
+  div(class = "cops-clusters-workspace",
+    div(class = "cops-config-hero cops-clusters-hero",
+      div(class = "cops-config-hero-copy",
+        div(class = "cops-config-hero-icon", shiny::icon("layer-group")),
+        div(
+          div(class = "cops-config-eyebrow", "Scheduler operations workspace"),
+          tags$h2("Clusters"),
+          tags$p("Monitor scheduler state, capacity, active workload placement, and users from one coordinated Slurm workspace.")
+        )
+      ),
+      div(class = "cops-config-hero-side",
+        div(class = "cops-config-badges", uiOutput("clusters_hero_badges"))
+      )
+    ),
+
+    div(class = "cops-clusters-kpi-strip", uiOutput("clusters_kpis")),
+
+    div(class = "cops-clusters-command-panel",
+      div(class = "cops-clusters-command-copy",
+        div(class = "cops-clusters-command-icon", shiny::icon("filter")),
+        div(tags$h3("Scope the scheduler"),
+            tags$p("The cluster selector coordinates node state, workload totals, cards, and job placement."))
+      ),
+      div(class = "cops-clusters-filter-grid",
+        selectInput("slurm_cluster_filter", "Cluster",
+                    choices = c("All clusters" = "all"), selected = "all"),
+        selectInput("slurm_state_filter", "Node state",
+                    choices = c("All states" = "all", "Ready / busy" = "ready",
+                                "Idle" = "idle", "Allocated / mixed" = "busy",
+                                "Needs attention" = "attention"), selected = "all"),
+        div(class = "cops-clusters-selected", uiOutput("slurm_cluster_indicator"))
+      ),
+      div(class = "cops-clusters-command-actions",
+        actionButton("clusters_refresh_btn", "Refresh Slurm",
+                     icon = shiny::icon("sync"), class = "btn btn-sm btn-primary"),
+        uiOutput("clusters_refresh_status")
+      )
+    ),
+
+    div(class = "cops-clusters-panel cops-clusters-overview-panel",
+      div(class = "cops-clusters-panel-head",
+        div(class = "cops-clusters-panel-title",
+          div(class = "cops-clusters-panel-icon", shiny::icon("cubes")),
+          div(tags$h3("Cluster overview"),
+              tags$p("Select a card to focus the node and workload tables on that scheduler."))
+        )
+      ),
+      div(class = "cops-clusters-panel-body", uiOutput("clusters_cards"))
+    ),
+
+    div(class = "cops-clusters-panel",
+      div(class = "cops-clusters-panel-head",
+        div(class = "cops-clusters-panel-title",
+          div(class = "cops-clusters-panel-icon", shiny::icon("server")),
+          div(tags$h3("Node state and capacity"),
+              tags$p("Scheduler state, flags, partitions, CPU and memory capacity, and active placement counts."))
+        ),
+        uiOutput("slurm_summary", inline = TRUE)
+      ),
+      div(class = "cops-clusters-panel-body",
+        div(class = "cops-clusters-datatable", DT::DTOutput("slurm_table"))
+      )
+    ),
+
+    div(class = "cops-clusters-panel",
+      div(class = "cops-clusters-panel-head",
+        div(class = "cops-clusters-panel-title",
+          div(class = "cops-clusters-panel-icon", shiny::icon("tasks")),
+          div(tags$h3("Active jobs"),
+              tags$p("Running workload placements, ownership, runtime, limits, partitions, and requested accelerators."))
+        ),
+        uiOutput("jobs_summary", inline = TRUE)
+      ),
+      div(class = "cops-clusters-panel-body",
+        div(class = "cops-clusters-datatable", DT::DTOutput("jobs_table"))
+      )
+    )
+  )
+}
+
+cops_cluster_cards_ui <- function(cards, selected = "all") {
+  if (is.null(cards) || !length(cards)) {
+    return(div(class = "cops-clusters-empty", shiny::icon("server"),
+               div(tags$h4("No configured Slurm clusters"),
+                   tags$p("Add a Slurm cluster in Config to populate this workspace."))))
+  }
+  div(class = "cops-cluster-card-grid", lapply(cards, function(card) {
+    active <- identical(selected, card$name)
+    tags$button(
+      type = "button",
+      class = paste("cops-cluster-card", if (active) "is-selected" else NULL,
+                    if (card$attention > 0L) "has-attention" else NULL),
+      style = sprintf("--cluster-color:%s;", card$color),
+      onclick = sprintf("Shiny.setInputValue('clusters_card_select','%s',{priority:'event'});",
+                        cops_js_string(card$name)),
+      div(class = "cops-cluster-card-head",
+        span(class = "cops-cluster-card-mark"),
+        div(strong(card$name), span(cops_or_dash(card$head, "No head configured"))),
+        cops_config_badge(if (card$attention > 0L) sprintf("%s attention", card$attention) else "Healthy",
+                          if (card$attention > 0L) "exclamation-circle" else "check-circle",
+                          if (card$attention > 0L) "warn" else "good")
+      ),
+      div(class = "cops-cluster-card-metrics",
+        div(span("Nodes"), strong(format(card$nodes, big.mark = ","))),
+        div(span("Ready"), strong(format(card$ready, big.mark = ","))),
+        div(span("Jobs"), strong(format(card$jobs, big.mark = ","))),
+        div(span("Users"), strong(format(card$users, big.mark = ","))),
+        div(span("CPU use"), strong(cops_or_dash(card$cpu_use, "—"))),
+        div(span("GPU use"), strong(cops_or_dash(card$gpu_use, "—")))
+      )
+    )
+  }))
+}

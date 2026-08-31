@@ -17,9 +17,8 @@ rules, and technical reports in one R/Shiny application.
 
 | Workspace | Capabilities |
 |---|---|
-| **Racks** | Rack/RU layout, search, display modes, node drawer, rack administration, color and B/W PDF export |
-| **Clusters** | Slurm node state, resources, partitions, reasons, allocation, and GRES |
-| **Jobs** | Running and completing jobs across configured clusters |
+| **Racks** | Physical-capacity scorecard, grouped operations/facilities/utilization views, rack/RU layout, search, node drawer, rack administration, and color/print PDF export |
+| **Clusters** | Unified Slurm node state, capacity, partitions, reasons, GRES, active jobs, placements, and users |
 | **Hardware Issues** | Consolidated reachability, sensor, SEL, and component findings |
 | **Network Topology** | COPS → domain → subnet → node flow, lazy expansion, search, filters, details, tables, and network findings |
 | **Reports** | Reusable HTML/PDF Data Center and Network reports generated from the latest completed snapshot |

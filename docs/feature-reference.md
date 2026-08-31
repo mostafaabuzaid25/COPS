@@ -10,9 +10,8 @@ service, hardware capability, and user permission are present.
 
 | Area | Current capabilities | Primary data |
 |---|---|---|
-| **Racks** | Physical rack/RU layout, search, pagination, display modes, rack administration, color/B&W PDF export, node drawer | Rack CSV + merged snapshot |
-| **Clusters** | Cluster filter, Slurm node state, partitions, allocation, reasons, GRES | Slurm collector |
-| **Jobs** | Running/completing job inventory and resource details | Slurm collector |
+| **Racks** | Physical-capacity and live-power scorecard, grouped operations/facilities/utilization views, rack/RU layout, coordinated search/pagination, rack administration, color/print PDF export, node drawer | Rack CSV + merged snapshot |
+| **Clusters** | Shared cluster/state filters, scheduler cards, Slurm node capacity, partitions, allocation, reasons, GRES, and active-job placements | Slurm collector |
 | **Hardware Issues** | Consolidated health, sensor, SEL, reachability, and hardware findings | IPMI + SSH + Slurm |
 | **Network Topology** | Domain → subnet → node flow, lazy expansion, search, filters, subnet details, interface/routes/BMC tables and health | OS network discovery + BMC + inventory |
 | **Reports** | Cached Data Center and Network reports, HTML/PDF open/download, explicit regeneration | Latest completed merged snapshot |
