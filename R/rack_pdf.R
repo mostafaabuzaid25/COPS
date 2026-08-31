@@ -292,8 +292,8 @@ cops_pdf_draw_rack <- function(rack, x, y, w, h, nodes, mode) {
       node <- if (!is.null(resolved)) nodes[[resolved]] else NULL
       mv <- if (!is.null(node) && is.list(node$modes) && mode %in% names(node$modes))
         node$modes[[mode]] else NULL
-      look <- if (!is.null(mv)) tryCatch(
-        cops_slot_appearance(mv, mode, node), error = function(e) NULL) else NULL
+      look <- tryCatch(cops_slot_appearance(mv, mode, node),
+                       error = function(e) NULL)
 
       if (!is.null(look)) {
         fill <- look$colour
@@ -573,8 +573,8 @@ cops_pdf_bw_draw_rack <- function(rack, x, y, w, h, nodes, mode) {
       node <- if (!is.null(resolved)) nodes[[resolved]] else NULL
       mv <- if (!is.null(node) && is.list(node$modes) && mode %in% names(node$modes))
         node$modes[[mode]] else NULL
-      look <- if (!is.null(mv)) tryCatch(
-        cops_slot_appearance(mv, mode, node), error = function(e) NULL) else NULL
+      look <- tryCatch(cops_slot_appearance(mv, mode, node),
+                       error = function(e) NULL)
 
       state_text <- if (!is.null(look) && !is.null(look$text)) look$text else "NO DATA"
 

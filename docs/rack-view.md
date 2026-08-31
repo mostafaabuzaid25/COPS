@@ -90,7 +90,26 @@ a color derived from the node's telemetry:
 | GPU | nvidia-smi utilization % | Green → amber → red (activity palette) |
 | Slurm | scontrol node state | Discrete colors per state |
 | Health | Derived from power + SSH + Slurm | Discrete colors per health state |
-| Power State | IPMI chassis power | ON (green), OFF (dark), BMC UNREACHABLE (purple) |
+| Power State | Current IPMI plus positive SSH/Slurm evidence | ON (green), OFF (dark) |
+
+### Powered-off and offline nodes
+
+Physical availability has precedence over the selected visualization. An
+explicit current BMC `off` result renders the slot as `OFF` in **every** rack
+mode. When BMC/SSH/scheduler evidence is missing or failed and no source proves
+the host is alive, the slot also renders `OFF`, labelled as offline/no current
+telemetry. This prevents an old temperature, utilization, or scheduler value
+from making an unavailable server look active in another tab.
+
+Positive current evidence prevents false OFF labels: BMC `on`, a successful or
+authentication-reached SSH probe, or an operational Slurm state proves the
+host is alive. BMC failures remain visible in the tooltip, and a separately
+labelled last-known BMC state may be shown for context; it never overrides the
+current operating-state decision.
+
+These rules are display semantics only. Power actions continue to use the
+independent fail-closed server-side authorization and Slurm maintenance
+interlocks documented in [Security](security.md).
 
 ### Slurm state colors
 

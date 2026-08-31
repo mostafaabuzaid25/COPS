@@ -98,5 +98,37 @@ expect(grepl(long_name, long_html, fixed = TRUE) &&
        grepl("cops-slot-hostname", long_html, fixed = TRUE) &&
        grepl(sprintf('title="%s"', long_name), long_html, fixed = TRUE),
        "rack slot markup must retain and visibly label the complete hostname")
+expect(grepl(">OFF<", long_html, fixed = TRUE),
+       "an inventory server with no current telemetry must show OFF")
+
+explicit_off <- list(
+  power = "off", bmc = list(power_state = "off", status = "ok"),
+  ssh = list(status = "not_attempted_powered_off"),
+  slurm = list(state = "UNKNOWN", source_state = "missing"))
+offline <- list(
+  power = "bmc_unreachable", bmc = list(power_state = "bmc_unreachable", status = "failed"),
+  ssh = list(status = "unreachable"),
+  slurm = list(state = "DOWN+NOT_RESPONDING", source_state = "collected"))
+bmc_failed_but_alive <- list(
+  power = "bmc_unreachable", bmc = list(power_state = "bmc_unreachable", status = "failed"),
+  ssh = list(status = "reachable"),
+  slurm = list(state = "UNKNOWN", source_state = "missing"))
+
+expect(identical(cops_rack_node_operating_state(explicit_off), "off"),
+       "current BMC off is authoritative")
+expect(identical(cops_rack_node_operating_state(offline), "offline"),
+       "failed sources with no positive evidence classify as offline")
+expect(identical(cops_rack_node_operating_state(bmc_failed_but_alive), "on"),
+       "a failed BMC must not hide positive SSH evidence")
+for (mode in names(RACK_MODE_LABELS)) {
+  off_look <- cops_slot_appearance(list(status = "ok", label = "HEALTHY"), mode, explicit_off)
+  offline_look <- cops_slot_appearance(NULL, mode, offline)
+  expect(identical(off_look$text, "OFF") && identical(offline_look$text, "OFF"),
+         sprintf("%s rack mode must show OFF for powered-off/offline nodes", mode))
+}
+alive_look <- cops_slot_appearance(list(status = "missing", label = ""), "slurm",
+                                   bmc_failed_but_alive)
+expect(!identical(alive_look$text, "OFF"),
+       "BMC failure with positive SSH evidence must not be mislabeled OFF")
 
 cat("rack workspace UI tests: OK\n")

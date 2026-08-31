@@ -144,6 +144,71 @@ cops_slurm_abbreviate <- function(state) {
 
 # Health colours are now in R/color_scheme.R
 
+#' Safely extract one scalar from a rack snapshot field.
+#'
+#' Collection metrics may be plain scalars or `{value,status,unit}` wrappers.
+#' Rack rendering must never coerce a status/list wrapper into text or a
+#' number because one malformed node otherwise aborts the complete rack page.
+cops_rack_scalar <- function(value, default = "") {
+  if (is.null(value) || length(value) == 0L) return(as.character(default))
+  if (is.list(value)) {
+    value <- value[["value", exact = TRUE]]
+    if (is.null(value)) return(as.character(default))
+  }
+  if (is.list(value) || length(value) == 0L) return(as.character(default))
+  scalar <- as.character(value[[1L]])
+  if (is.na(scalar) || !nzchar(trimws(scalar))) as.character(default) else trimws(scalar)
+}
+
+#' Resolve the physical operating state used by every Rack View mode.
+#'
+#' A current BMC power result is authoritative. When BMC power is unavailable,
+#' positive SSH or scheduler evidence prevents a live node being mislabeled
+#' OFF. A node with no positive evidence and only failed/missing sources is
+#' considered offline for the physical rack display. This display
+#' classification is never used by the power-operation interlock.
+cops_rack_node_operating_state <- function(node) {
+  if (is.null(node) || !is.list(node)) return("offline")
+
+  power <- tolower(cops_rack_scalar(node$bmc$power_state,
+                                    cops_rack_scalar(node$power, "unknown")))
+  if (identical(power, "off")) return("off")
+  if (identical(power, "on")) return("on")
+
+  ssh_status <- tolower(cops_rack_scalar(node$ssh$status,
+                                         cops_rack_scalar(node$ssh_status, "")))
+  # These failures still prove the operating system or TCP stack answered.
+  if (ssh_status %in% c("reachable", "authentication_failed", "host_key_error",
+                        "connection_refused")) return("on")
+
+  slurm_state <- toupper(cops_rack_scalar(node$slurm$state, "UNKNOWN"))
+  slurm_source <- tolower(cops_rack_scalar(node$slurm$source_state,
+    cops_rack_scalar(node$sources$slurm$state, cops_rack_scalar(node$slurm$status, ""))))
+  slurm_alive <- nzchar(slurm_state) &&
+    !grepl("UNKNOWN|DOWN|FAIL|NOT_RESPONDING|POWER_DOWN", slurm_state) &&
+    slurm_source %in% c("collected", "ok", "done")
+  if (slurm_alive) return("on")
+
+  bmc_status <- tolower(cops_rack_scalar(node$bmc$status,
+                                         cops_rack_scalar(node$sources$ipmi$state, "")))
+  if (identical(bmc_status, "ok") || identical(bmc_status, "collected")) {
+    return("unknown")
+  }
+
+  no_ssh_evidence <- !nzchar(ssh_status) || ssh_status %in% c(
+    "unreachable", "timeout", "network_unreachable", "dns_failure",
+    "service_error", "not_attempted_power_unknown", "not_attempted_powered_off",
+    "missing", "failed", "stale")
+  slurm_offline <- !nzchar(slurm_state) ||
+    grepl("UNKNOWN|DOWN|FAIL|NOT_RESPONDING|POWER_DOWN", slurm_state) ||
+    !slurm_source %in% c("collected", "ok", "done")
+  bmc_unavailable <- power %in% c("unknown", "bmc_unreachable", "") ||
+    bmc_status %in% c("", "missing", "failed", "stale", "bmc_unreachable",
+                      "missing_bmc", "not_configured")
+  if (no_ssh_evidence && slurm_offline && bmc_unavailable) return("offline")
+  "unknown"
+}
+
 #' Upper bounds for the continuous scales. Configurable rather than magic
 #' numbers scattered through the drawing code.
 COPS_SCALE_MAX <- list(temperature = 45, power = 2000, cpu = 100, gpu = 100)
@@ -156,24 +221,31 @@ cops_slot_protocol_badge <- function(node) {
 
   ssh <- node$ssh
   if (!is.null(ssh) && !is.null(ssh$status)) {
-    if (identical(as.character(ssh$status)[1], "reachable")) return("SSH")
+    if (identical(cops_rack_scalar(ssh$status), "reachable")) return("SSH")
   }
 
   bmc <- node$bmc
   if (!is.null(bmc) && is.list(bmc)) {
-    ps <- tolower(as.character(bmc$power_state)[1])
-    st <- tolower(as.character(bmc$status)[1])
+    ps <- tolower(cops_rack_scalar(bmc$power_state))
+    st <- tolower(cops_rack_scalar(bmc$status))
     if (identical(ps, "on") || identical(ps, "off") ||
         identical(st, "ok")) {
       return("BMC")
     }
   }
 
+  if (identical(cops_rack_node_operating_state(node), "on")) return("SLURM")
+
   "OFF"
 }
 
 #' Resolve a slot's fill colour and display text from the backend mode value.
 cops_slot_appearance <- function(mode_value, mode, node = NULL) {
+  operating_state <- cops_rack_node_operating_state(node)
+  if (operating_state %in% c("off", "offline")) {
+    return(list(colour = "#1a1d24", text = "OFF", unavailable = TRUE,
+                off = TRUE, inferred_offline = identical(operating_state, "offline")))
+  }
   if (is.null(mode_value) || !is.list(mode_value)) {
     return(list(colour = "#3a4150", text = "NO DATA", unavailable = TRUE))
   }
@@ -535,8 +607,13 @@ cops_slot_subtitle <- function(node, mode) {
 
 #' Hover tooltip: value provenance and timestamp (rule 44).
 cops_slot_tooltip <- function(device, node, mode_value) {
-  if (is.null(node)) return(sprintf("%s — no telemetry", device))
+  if (is.null(node)) return(sprintf("%s — OFF (no current telemetry)", device))
   bits <- c(device)
+  rack_state <- cops_rack_node_operating_state(node)
+  if (identical(rack_state, "off")) bits <- c(bits, "power: OFF (BMC)")
+  if (identical(rack_state, "offline")) {
+    bits <- c(bits, "power: OFF (offline; no positive BMC, SSH, or scheduler evidence)")
+  }
   if (!is.null(node$type)) bits <- c(bits, sprintf("type: %s", node$type))
   if (!is.null(node$slurm$state)) {
     st <- node$slurm$state
@@ -560,6 +637,12 @@ cops_slot_tooltip <- function(device, node, mode_value) {
   }
   if (!is.null(node$collected_at)) {
     bits <- c(bits, sprintf("collected: %s", node$collected_at))
+  }
+  last_power <- cops_rack_scalar(node$bmc$last_known_power_state, "")
+  last_power_at <- cops_rack_scalar(node$bmc$last_known_power_at, "")
+  if (nzchar(last_power)) {
+    bits <- c(bits, sprintf("last known BMC power: %s%s", toupper(last_power),
+                            if (nzchar(last_power_at)) paste("at", last_power_at) else ""))
   }
   paste(bits, collapse = "\n")
 }

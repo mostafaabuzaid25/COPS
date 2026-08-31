@@ -131,9 +131,41 @@ cops_collection_run_id <- function(now = Sys.time(), pid = Sys.getpid()) {
   sprintf("%s-%d-%s", stamp, as.integer(pid), entropy)
 }
 
-# Replace any last-known records for workers that never produced output with
-# current, explicit failure evidence. Keeping an older successful record in
-# this situation would make an incomplete generation look healthy.
+#' Attach last-known-good power evidence without presenting it as current.
+#'
+#' Current collection state remains authoritative.  A failed attempt is still
+#' written as failed, while the last successful on/off observation is retained
+#' in separately labeled fields for operator diagnosis and history.
+cops_ipmi_with_last_known <- function(record, previous = NULL) {
+  scalar <- function(value, default = "") {
+    if (is.null(value) || length(value) == 0L || is.list(value)) return(default)
+    value <- as.character(value[[1L]])
+    if (is.na(value) || !nzchar(value)) default else value
+  }
+  current_power <- tolower(scalar(record$power, "unknown"))
+  if (current_power %in% c("on", "off")) {
+    # A successful reading is already current evidence. Do not duplicate it
+    # into the historical fields shown only when the current attempt fails.
+    record$last_known_power_state <- NULL
+    record$last_known_power_at <- NULL
+    return(record)
+  }
+  if (!is.null(previous) && is.list(previous)) {
+    previous_power <- tolower(scalar(previous$last_known_power_state,
+                                      scalar(previous$power, "")))
+    previous_at <- scalar(previous$last_known_power_at,
+                          scalar(previous$collected_at, ""))
+    if (previous_power %in% c("on", "off")) {
+      record$last_known_power_state <- previous_power
+      record$last_known_power_at <- previous_at
+    }
+  }
+  record
+}
+
+# Replace records for workers that never produced output with current, explicit
+# failure evidence. Preserve last-known-good power only as historical context;
+# it must never make an incomplete generation look healthy.
 cops_write_missing_node_records <- function(hosts, reason = "worker_did_not_complete",
                                              collected_at = cops_timestamp()) {
   hosts <- unique(vapply(hosts, function(host) {
@@ -142,10 +174,13 @@ cops_write_missing_node_records <- function(hosts, reason = "worker_did_not_comp
   }, character(1)))
   hosts <- hosts[nzchar(hosts)]
   for (host in hosts) {
-    cops_write_json_atomic(list(
+    ipmi_path <- file.path(COPS_IPMI_DIR, paste0(host, ".json"))
+    previous_ipmi <- if (file.exists(ipmi_path)) tryCatch(
+      jsonlite::fromJSON(ipmi_path, simplifyVector = FALSE), error = function(e) NULL) else NULL
+    failed_ipmi <- cops_ipmi_with_last_known(list(
       hostname = host, state = "failed", power = "unknown",
-      collected_at = collected_at, error = reason),
-      file.path(COPS_IPMI_DIR, paste0(host, ".json")))
+      collected_at = collected_at, error = reason), previous_ipmi)
+    cops_write_json_atomic(failed_ipmi, ipmi_path)
     cops_write_json_atomic(list(
       hostname = host, state = "failed", ssh_status = "service_error",
       reachable = FALSE, collected_at = collected_at, error = reason),
@@ -651,7 +686,11 @@ cops_process_raw_node_file <- function(path, profile_users = NULL) {
     }
   }
 
-  cops_write_json_atomic(ipmi_rec, file.path(COPS_IPMI_DIR, paste0(host, ".json")))
+  ipmi_path <- file.path(COPS_IPMI_DIR, paste0(host, ".json"))
+  previous_ipmi <- if (file.exists(ipmi_path)) tryCatch(
+    jsonlite::fromJSON(ipmi_path, simplifyVector = FALSE), error = function(e) NULL) else NULL
+  ipmi_rec <- cops_ipmi_with_last_known(ipmi_rec, previous_ipmi)
+  cops_write_json_atomic(ipmi_rec, ipmi_path)
 
   # ----- SSH record ----------------------------------------------------------
   ssh_rec <- list(
@@ -811,7 +850,7 @@ cops_collect_nodes <- function(racks = NULL) {
     bmc_ip <- if ("bmc_ip" %in% names(servers)) cops_clean_scalar(servers$bmc_ip[i]) else ""
     low_bw <- if ("low_bw" %in% names(servers)) cops_clean_scalar(servers$low_bw[i]) else ""
     if (!nzchar(low_bw)) low_bw <- cops_legacy_name(host)
-    if (!nzchar(bmc_ip)) bmc_ip <- cops_resolve_bmc_ip(host, low_bw)
+    if (!cops_valid_bmc_ipv4(bmc_ip)) bmc_ip <- cops_resolve_bmc_ip(host, low_bw)
     ssh_target <- if ("ssh_host" %in% names(servers)) cops_clean_scalar(servers$ssh_host[i]) else ""
     if (!nzchar(ssh_target)) ssh_target <- if ("high_bw" %in% names(servers)) cops_clean_scalar(servers$high_bw[i]) else ""
     if (!nzchar(ssh_target)) ssh_target <- host
@@ -1058,15 +1097,57 @@ if (!exists("cops_or_num", mode = "function")) {
   }
 }
 
+cops_valid_bmc_ipv4 <- function(value) {
+  value <- cops_clean_scalar(value)
+  if (!nzchar(value) || identical(value, "0.0.0.0")) return(FALSE)
+  octets <- strsplit(value, ".", fixed = TRUE)[[1L]]
+  if (length(octets) != 4L || any(!grepl("^[0-9]{1,3}$", octets))) return(FALSE)
+  numbers <- suppressWarnings(as.integer(octets))
+  all(!is.na(numbers) & numbers >= 0L & numbers <= 255L)
+}
+
+cops_bmc_map_entries <- function(path = NULL) {
+  if (is.null(path) || !nzchar(cops_clean_scalar(path))) {
+    cfg <- cops_load_clusters()
+    path <- if (!is.null(cfg$bmc_map_file) && nzchar(cops_clean_scalar(cfg$bmc_map_file))) {
+      cops_clean_scalar(cfg$bmc_map_file)
+    } else if (exists("cops_site", mode = "function")) {
+      cops_clean_scalar(cops_site()$bmc_map_file)
+    } else {
+      Sys.getenv("COPS_BMC_MAP_FILE", "/opt/COPS/config/bmc_map.txt")
+    }
+  }
+  if (!file.exists(path)) return(character(0))
+  entries <- character(0)
+  for (line in readLines(path, warn = FALSE)) {
+    line <- trimws(line)
+    if (!nzchar(line) || startsWith(line, "#")) next
+    parts <- strsplit(line, ":", fixed = TRUE)[[1L]]
+    if (length(parts) < 2L) next
+    key <- tolower(trimws(parts[[1L]]))
+    ip <- trimws(parts[[2L]])
+    if (nzchar(key) && cops_valid_bmc_ipv4(ip)) entries[[key]] <- ip
+  }
+  entries
+}
+
 cops_inventory_servers <- function(df) {
   if (is.null(df)) return(character(0))
   type <- if ("type" %in% names(df)) tolower(df$type) else ""
   bmc <- if ("bmc_ip" %in% names(df)) vapply(df$bmc_ip, cops_clean_scalar, "") else rep("", nrow(df))
-  # A configured BMC address defines collection inventory.  This avoids
-  # treating rack furniture historically mislabeled CPU (cable-management,
-  # KVMs, fibre panels) as servers while still including all real node types.
-  valid_bmc <- grepl("^([0-9]{1,3}\\.){3}[0-9]{1,3}$", bmc)
-  keep <- type %in% c("cpu", "gpu", "smp", "headnode", "rds", "storage") & valid_bmc
+  managed <- type %in% c("cpu", "gpu", "smp", "headnode", "rds", "storage")
+  # The canonical BMC map remains an accepted address source. Requiring the
+  # denormalized racks.csv field alone silently removed previously monitored
+  # controllers from collection whenever that field was blank or malformed.
+  bmc_map <- cops_bmc_map_entries()
+  for (i in which(managed & !vapply(bmc, cops_valid_bmc_ipv4, logical(1)))) {
+    hostname <- cops_clean_scalar(df$hostname[i])
+    low_bw <- if ("low_bw" %in% names(df)) cops_clean_scalar(df$low_bw[i]) else ""
+    resolved <- cops_resolve_bmc_ip(hostname, low_bw, bmc_map = bmc_map)
+    if (cops_valid_bmc_ipv4(resolved)) bmc[i] <- resolved
+  }
+  df$bmc_ip <- bmc
+  keep <- managed & vapply(bmc, cops_valid_bmc_ipv4, logical(1))
   df[keep, , drop = FALSE]
 }
 
@@ -1197,9 +1278,11 @@ cops_discover_ipmi_power <- function(servers, creds_file, workers = 10L) {
     fields <- strsplit(line, "|", fixed = TRUE)[[1]]
     if (length(fields) != 6 || fields[6] != "COPS_END") next
     raw <- tryCatch(rawToChar(jsonlite::base64_dec(fields[5])), error = function(e) "")
-    found[[fields[1]]] <- list(ip = fields[2], status = suppressWarnings(as.integer(fields[3])),
+    status <- suppressWarnings(as.integer(fields[3]))
+    found[[fields[1]]] <- list(ip = fields[2], status = status,
                                stdout = raw, stderr = if (fields[3] == "0") "" else raw,
-                               power = cops_ipmi_power_state(raw, ""),
+                               power = if (!is.na(status) && status == 124L) "bmc_unreachable"
+                                 else cops_ipmi_power_state(raw, ""),
                                credential_profile = fields[4])
   }
   found
@@ -1295,22 +1378,21 @@ cops_worker_count <- function(kind = c("ipmi", "ssh"), cfg = NULL) {
 
 #' Resolve a BMC IP for a node from the bmc_map file or inventory.
 #'
-#' bmc_map.txt is keyed by LEGACY names (node01).  Falls back to the node
-#' hosts JSON if the map has no entry.  Returns "" when no IP is found.
-cops_resolve_bmc_ip <- function(hostname, low_bw = NULL) {
+#' bmc_map.txt is commonly keyed by legacy names (node01), but current,
+#' low-bandwidth, and `drac-` aliases are also checked. Returns "" when no
+#' valid mapped IPv4 address is found.
+cops_resolve_bmc_ip <- function(hostname, low_bw = NULL, bmc_map = NULL) {
   if (is.null(low_bw) || !nzchar(low_bw)) low_bw <- cops_legacy_name(hostname)
-  cfg <- cops_load_clusters()
-  bmc_map <- if (!is.null(cfg$bmc_map_file) && nzchar(cfg$bmc_map_file)) cfg$bmc_map_file else if (exists("cops_site")) cops_site()$bmc_map_file else Sys.getenv("COPS_BMC_MAP_FILE", "/opt/COPS/config/bmc_map.txt")
-  if (file.exists(bmc_map)) {
-    for (line in readLines(bmc_map, warn = FALSE)) {
-      line <- trimws(line)
-      if (!nzchar(line) || startsWith(line, "#")) next
-      parts <- strsplit(line, ":", fixed = TRUE)[[1]]
-      if (length(parts) >= 2 && identical(trimws(parts[1]), low_bw)) {
-        ip <- trimws(parts[2])
-        if (grepl("^([0-9]{1,3}\\.){3}[0-9]{1,3}$", ip)) return(ip)
-      }
-    }
+  if (is.null(bmc_map)) bmc_map <- cops_bmc_map_entries()
+  candidates <- unique(tolower(c(
+    cops_clean_scalar(low_bw), cops_clean_scalar(hostname),
+    cops_legacy_name(cops_clean_scalar(hostname)),
+    sub("^drac-", "", cops_clean_scalar(low_bw), ignore.case = TRUE)
+  )))
+  candidates <- candidates[nzchar(candidates)]
+  for (candidate in candidates) {
+    ip <- unname(bmc_map[candidate])
+    if (length(ip) == 1L && cops_valid_bmc_ipv4(ip)) return(ip)
   }
   ""
 }
@@ -1391,7 +1473,7 @@ cops_collect_ipmi <- function(racks = NULL) {
     bmc_ip <- if ("bmc_ip" %in% names(servers)) cops_clean_scalar(servers$bmc_ip[i]) else ""
     low_bw <- if ("low_bw" %in% names(servers)) cops_clean_scalar(servers$low_bw[i]) else ""
     if (!nzchar(low_bw)) low_bw <- cops_legacy_name(hostname)
-    if (!nzchar(bmc_ip)) bmc_ip <- cops_resolve_bmc_ip(hostname, low_bw)
+    if (!cops_valid_bmc_ipv4(bmc_ip)) bmc_ip <- cops_resolve_bmc_ip(hostname, low_bw)
 
     rec$bmc_ip <- bmc_ip
 
@@ -1438,6 +1520,9 @@ cops_collect_ipmi <- function(racks = NULL) {
     }
 
     ipmi_file <- file.path(COPS_IPMI_DIR, paste0(hostname, ".json"))
+    previous_ipmi <- if (file.exists(ipmi_file)) tryCatch(
+      jsonlite::fromJSON(ipmi_file, simplifyVector = FALSE), error = function(e) NULL) else NULL
+    rec <- cops_ipmi_with_last_known(rec, previous_ipmi)
     cops_write_json_atomic(rec, ipmi_file)
 
     ipmi_final_state <- if (identical(rec$state, "collected")) "completed" else "unreachable"
@@ -3588,6 +3673,8 @@ cops_merge_collection <- function() {
         bmc_ip = ipmi$bmc_ip,
         bmc_user = ipmi$bmc_user,
         power = ipmi$power,
+        last_known_power_state = ipmi$last_known_power_state,
+        last_known_power_at = ipmi$last_known_power_at,
         collected_at = ipmi$collected_at
       )
       if (!is.null(ipmi$power)) merged$power <- ipmi$power
@@ -3655,6 +3742,8 @@ cops_merge_collection <- function() {
     merged$bmc <- list(
       status = if (identical(merged$sources$ipmi$state, "collected")) "ok" else merged$sources$ipmi$state,
       power_state = merged$power,
+      last_known_power_state = merged$sources$ipmi$last_known_power_state,
+      last_known_power_at = merged$sources$ipmi$last_known_power_at,
       bmc_ip = merged$bmc_ip,
       collected_at = merged$sources$ipmi$collected_at
     )
@@ -4058,7 +4147,7 @@ cops_node_bmc_info <- function(node) {
   bmc_ip <- if ("bmc_ip" %in% names(servers)) cops_clean_scalar(servers$bmc_ip[i]) else ""
   low_bw <- if ("low_bw" %in% names(servers)) cops_clean_scalar(servers$low_bw[i]) else ""
   if (!nzchar(low_bw)) low_bw <- cops_legacy_name(node)
-  if (!nzchar(bmc_ip)) bmc_ip <- cops_resolve_bmc_ip(node, low_bw)
+  if (!cops_valid_bmc_ipv4(bmc_ip)) bmc_ip <- cops_resolve_bmc_ip(node, low_bw)
   list(hostname = node, bmc_ip = bmc_ip, low_bw = low_bw)
 }
 

@@ -374,8 +374,11 @@ check_connectivity <- function() {
     s <- jsonlite::fromJSON(ssh_state, simplifyDataFrame = FALSE)
     cur <- as.integer(s$current %||% 0)
     tot <- as.integer(s$total %||% 0)
-    if (tot > 0L) {
-      if (cur == tot) pass(sprintf("SSH: %d/%d reachable", cur, tot)) else if (cur > 0L) warn(sprintf("SSH: %d/%d reachable", cur, tot)) else fail(sprintf("SSH: %d/%d reachable", cur, tot))
+    state <- as.character(s$state %||% "unknown")
+    if (identical(state, "running")) {
+      warn(sprintf("SSH collection in progress: %d/%d processed", cur, tot))
+    } else if (tot > 0L) {
+      if (state %in% c("done", "collected") && cur == tot) pass(sprintf("SSH collector complete: %d/%d processed", cur, tot)) else if (cur > 0L) warn(sprintf("SSH collector %s: %d/%d processed", state, cur, tot)) else fail(sprintf("SSH collector %s: %d/%d processed", state, cur, tot))
     } else {
       skip("SSH state has zero targets")
     }
@@ -389,8 +392,11 @@ check_connectivity <- function() {
     s <- jsonlite::fromJSON(ipmi_state, simplifyDataFrame = FALSE)
     cur <- as.integer(s$current %||% 0)
     tot <- as.integer(s$total %||% 0)
-    if (tot > 0L) {
-      if (cur == tot) pass(sprintf("BMC: %d/%d reachable", cur, tot)) else if (cur > 0L) warn(sprintf("BMC: %d/%d reachable", cur, tot)) else fail(sprintf("BMC: %d/%d reachable", cur, tot))
+    state <- as.character(s$state %||% "unknown")
+    if (identical(state, "running")) {
+      warn(sprintf("BMC collection in progress: %d/%d processed", cur, tot))
+    } else if (tot > 0L) {
+      if (state %in% c("done", "collected") && cur == tot) pass(sprintf("BMC collector complete: %d/%d processed", cur, tot)) else if (cur > 0L) warn(sprintf("BMC collector %s: %d/%d processed", state, cur, tot)) else fail(sprintf("BMC collector %s: %d/%d processed", state, cur, tot))
     } else {
       skip("IPMI state has zero targets")
     }
@@ -404,8 +410,11 @@ check_connectivity <- function() {
     s <- jsonlite::fromJSON(slurm_state, simplifyDataFrame = FALSE)
     cur <- as.integer(s$current %||% 0)
     tot <- as.integer(s$total %||% 0)
-    if (tot > 0L) {
-      if (cur == tot) pass(sprintf("Slurm: %d/%d clusters reachable", cur, tot)) else if (cur > 0L) warn(sprintf("Slurm: %d/%d clusters reachable", cur, tot)) else fail(sprintf("Slurm: %d/%d clusters reachable", cur, tot))
+    state <- as.character(s$state %||% "unknown")
+    if (identical(state, "running")) {
+      warn(sprintf("Slurm collection in progress: %d/%d clusters processed", cur, tot))
+    } else if (tot > 0L) {
+      if (state %in% c("done", "collected") && cur == tot) pass(sprintf("Slurm collector complete: %d/%d clusters processed", cur, tot)) else if (cur > 0L) warn(sprintf("Slurm collector %s: %d/%d clusters processed", state, cur, tot)) else fail(sprintf("Slurm collector %s: %d/%d clusters processed", state, cur, tot))
     } else {
       skip("Slurm state has zero clusters")
     }
@@ -432,17 +441,29 @@ check_connectivity <- function() {
 
         # OS IP duplicates from nics
         all_ipv4 <- character(0)
-        for (n in nodes) {
+        all_ipv4_hosts <- character(0)
+        for (node_name in names(nodes)) {
+          n <- nodes[[node_name]]
           nics <- n$inventory$nics
           if (is.null(nics)) next
           for (nic in nics) {
-            if (!is.null(nic$ipv4)) all_ipv4 <- c(all_ipv4, as.character(nic$ipv4))
+            if (!is.null(nic$ipv4)) {
+              values <- as.character(nic$ipv4)
+              all_ipv4 <- c(all_ipv4, values)
+              all_ipv4_hosts <- c(all_ipv4_hosts, rep(node_name, length(values)))
+            }
           }
         }
         # strip /mask for comparison
         ips <- sub("/.*", "", all_ipv4)
-        ips <- ips[nzchar(ips)]
-        dups_ip <- names(table(ips))[table(ips) > 1]
+        keep_ip <- nzchar(ips) & !startsWith(ips, "169.254.")
+        ips <- ips[keep_ip]
+        ip_hosts <- all_ipv4_hosts[keep_ip]
+        # Multiple interfaces on one node may legitimately carry the same
+        # address during a bond/bridge transition. Report only cross-node
+        # conflicts; link-local iDRAC USB addresses were excluded above.
+        dups_ip <- names(Filter(function(hosts) length(unique(hosts)) > 1L,
+                                split(ip_hosts, ips)))
         if (length(dups_ip) > 0L) warn("duplicate OS IPs across nodes: ", paste(head(dups_ip, 5), collapse = ", ")) else pass("no duplicate OS IPs across nodes")
       } else {
         skip("merged snapshot has no $nodes")

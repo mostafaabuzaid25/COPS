@@ -46,6 +46,20 @@ In the combined path, the per-node worker (`bin/cops-collect-one-node`) runs
 fans out `ipmitool` commands on <COPS_MGMT> using `xargs -P`. <COPS_MGMT>
 has direct access to BMC subnets.
 
+The rack inventory remains the primary source for a node's BMC address. When
+that field is blank, malformed, or a placeholder such as `0.0.0.0`, collection
+resolves the address from the canonical BMC map instead. The fallback is
+in-memory only: collection never rewrites a protected live inventory value to
+hide the configuration problem. A node is excluded from BMC collection only
+when neither source provides a valid IPv4 address.
+
+Every generation records the current IPMI result. A timeout or unreachable
+BMC therefore remains a current failure and is never presented as a fresh
+power reading. If the preceding successful generation contained an explicit
+`on` or `off`, it is retained only in the separately labelled
+`last_known_power_state` and `last_known_power_at` fields for operator context.
+Last-known state is not used by power interlocks or to claim current health.
+
 ### What it collects
 
 1. **Power discovery** — `chassis power status` for every BMC in the inventory

@@ -5,7 +5,10 @@ tmp <- tempfile("cops-collection-test-")
 dir.create(tmp, recursive = TRUE)
 Sys.setenv(COPS_COLLECTION_DIR = file.path(tmp, "collection"),
            COPS_RACKS = file.path(tmp, "racks.csv"),
-           COPS_BMC_CREDS = "/etc/cops-hpc/bmc_creds.json")
+           COPS_BMC_CREDS = "/etc/cops-hpc/bmc_creds.json",
+           COPS_BMC_MAP_FILE = file.path(tmp, "bmc_map.txt"))
+writeLines(c("gpu075:192.168.180.84", "comp293:192.168.177.194"),
+           Sys.getenv("COPS_BMC_MAP_FILE"))
 
 source(file.path(repo, "R", "site.R"))
 source(file.path(repo, "R", "utils.R"))
@@ -77,6 +80,19 @@ expect_equal(cops_ipmi_power_state("Chassis Power is on", ""), "on", "IPMI on pa
 expect_equal(cops_ipmi_power_state("Chassis Power is off", ""), "off", "IPMI off parser")
 expect_equal(cops_ipmi_power_state("", "Unable to establish IPMI v2 / RMCP+ session"),
              "bmc_unreachable", "IPMI unreachable parser")
+last_known <- cops_ipmi_with_last_known(
+  list(power = "bmc_unreachable", state = "failed", collected_at = "2026-08-31T12:10:00Z"),
+  list(power = "off", state = "collected", collected_at = "2026-08-31T12:00:00Z"))
+expect_equal(last_known$last_known_power_state, "off",
+             "failed BMC attempt preserves separately labeled last-known power")
+expect_equal(last_known$last_known_power_at, "2026-08-31T12:00:00Z",
+             "failed BMC attempt never relabels old evidence as current")
+current_power <- cops_ipmi_with_last_known(
+  list(power = "on", state = "collected", collected_at = "2026-08-31T12:20:00Z"),
+  last_known)
+expect(is.null(current_power$last_known_power_state) &&
+         is.null(current_power$last_known_power_at),
+       "successful current BMC evidence does not duplicate a historical label")
 fans <- cops_ipmi_fans("Fan1A | 19800 RPM | ok\nFan1A Status | 0x00 | ok\nInlet Temp | 24 C | ok")
 expect_equal(length(fans), 1L, "SDR fan parser must ignore non-RPM status records")
 expect_equal(fans[[1]]$rpm, 19800, "SDR fan RPM parser")
@@ -130,6 +146,18 @@ expect(!is.na(cops_parse_timestamp("2026-08-19T04:57:45Z")), "ISO timestamp pars
 expect_equal(cops_legacy_name("compt356"), "comp356", "infix Slurm name conversion")
 expect_equal(cops_legacy_name("classc022t"), "classc022", "trailing Slurm name conversion")
 expect_equal(cops_legacy_name("class19t"), "class19", "trailing GPU name conversion")
+expect(cops_valid_bmc_ipv4("192.168.180.84") && !cops_valid_bmc_ipv4("0.0.0.0") &&
+         !cops_valid_bmc_ipv4("root"),
+       "BMC address validation rejects placeholders and malformed inventory values")
+mapped_inventory <- data.frame(
+  hostname = c("gpu075", "comp293", "furniture"), low_bw = c("gpu075", "drac-comp293", "furniture"),
+  type = c("gpu", "cpu", "infrastructure"), bmc_ip = c("", "root", ""),
+  stringsAsFactors = FALSE)
+mapped_servers <- cops_inventory_servers(mapped_inventory)
+expect_equal(mapped_servers$hostname, c("gpu075", "comp293"),
+             "BMC map restores managed nodes missing valid denormalized addresses")
+expect_equal(mapped_servers$bmc_ip, c("192.168.180.84", "192.168.177.194"),
+             "collector fans out to canonical BMC map addresses")
 expect_equal(cops_slurm_display_state("IDLE+DYNAMIC_NORM"), "IDLE",
              "dynamic registration metadata must not pollute displayed Slurm state")
 os <- cops_parse_os_release('NAME="Red Hat Enterprise Linux"\nID="rhel"\nVERSION_ID="8.10"')
