@@ -1,0 +1,325 @@
+/* Standalone, unauthenticated COPS documentation site. */
+
+html,
+body.cops-public-docs {
+  min-height: 100%;
+  margin: 0;
+  background: var(--cops-bg);
+  color: var(--cops-text);
+  font-family: var(--cops-ds-sans);
+}
+
+body.cops-public-docs {
+  padding-top: 58px;
+}
+
+.cops-public-skip {
+  position: fixed;
+  z-index: 1000;
+  top: 8px;
+  left: 8px;
+  padding: 8px 12px;
+  border-radius: 4px;
+  background: var(--cops-accent);
+  color: var(--cops-text-invert);
+  font-size: 12px;
+  transform: translateY(-150%);
+}
+
+.cops-public-skip:focus {
+  transform: translateY(0);
+}
+
+.cops-public-header {
+  position: fixed;
+  z-index: 100;
+  inset: 0 0 auto;
+  display: flex;
+  height: 58px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 0 22px;
+  border-bottom: 1px solid var(--cops-border);
+  background: var(--cops-surface);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12);
+}
+
+.cops-public-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 11px;
+  color: var(--cops-text);
+  text-decoration: none;
+}
+
+.cops-public-brand img {
+  width: 34px;
+  height: 27px;
+  object-fit: contain;
+}
+
+.cops-public-brand > span {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.cops-public-brand strong {
+  color: var(--cops-accent);
+  font-family: var(--cops-ds-mono);
+  font-size: 15px;
+  letter-spacing: 0.09em;
+}
+
+.cops-public-brand small {
+  color: var(--cops-text-mute);
+  font-family: var(--cops-ds-mono);
+  font-size: 8px;
+  font-weight: 750;
+  letter-spacing: 0.11em;
+}
+
+.cops-public-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cops-public-header-link,
+.cops-public-theme {
+  display: inline-flex;
+  min-height: 32px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border: 1px solid var(--cops-border-2);
+  border-radius: 4px;
+  background: var(--cops-bg-2);
+  color: var(--cops-text);
+  font-family: var(--cops-ds-mono);
+  font-size: 9px;
+  font-weight: 750;
+  letter-spacing: 0.04em;
+  text-decoration: none;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.cops-public-header-link:hover,
+.cops-public-theme:hover,
+.cops-public-header-link:focus-visible,
+.cops-public-theme:focus-visible {
+  border-color: var(--cops-accent);
+  color: var(--cops-accent);
+  outline: none;
+}
+
+.cops-public-workspace {
+  max-width: 1760px;
+  min-height: calc(100vh - 112px);
+}
+
+.cops-public-workspace .cops-docs-hero h1 {
+  margin: 0 0 10px;
+  color: var(--cops-text);
+  font-size: clamp(26px, 3vw, 38px);
+  font-weight: 760;
+  letter-spacing: -0.025em;
+  line-height: 1.1;
+}
+
+.cops-public-workspace .cops-docs-hero-ring {
+  color: var(--cops-accent);
+  font-family: var(--cops-ds-mono);
+  font-size: 17px;
+  font-weight: 850;
+  letter-spacing: 0.08em;
+}
+
+.cops-public-sr-only {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  overflow: hidden !important;
+  clip: rect(0, 0, 0, 0) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+}
+
+#public-doc-search {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+#public-doc-nav {
+  display: block;
+}
+
+#public-doc-active {
+  overflow: hidden;
+  color: var(--cops-text);
+  font-size: 12px;
+  font-weight: 750;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cops-public-workspace .cops-docs-reader-actions .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 10px;
+  border-style: solid;
+  border-width: 1px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.cops-public-reader-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 220px;
+  align-items: start;
+  gap: 0;
+}
+
+.cops-public-article {
+  min-width: 0;
+  border-right: 1px solid var(--cops-border);
+}
+
+.cops-public-article .cops-doc-markdown {
+  max-width: 980px;
+  padding: 32px clamp(24px, 4vw, 58px) 56px;
+}
+
+.cops-public-reader-grid > .cops-doc-toc {
+  top: 74px;
+  margin: 28px 16px;
+  padding-left: 16px;
+  border-left: 0;
+}
+
+.cops-public-reader-grid > .cops-doc-toc:empty {
+  display: none;
+}
+
+.cops-public-docs-loading {
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.cops-public-share-ok {
+  border-color: var(--cops-good) !important;
+  color: var(--cops-good) !important;
+}
+
+.cops-public-error {
+  display: flex;
+  min-height: 320px;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 8px;
+  padding: 30px;
+  color: var(--cops-text-dim);
+  text-align: center;
+}
+
+.cops-public-error strong {
+  color: var(--cops-text);
+}
+
+.cops-public-footer {
+  display: flex;
+  min-height: 50px;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px 22px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--cops-border);
+  background: var(--cops-surface);
+  color: var(--cops-text-mute);
+  font-family: var(--cops-ds-mono);
+  font-size: 8px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+@media (max-width: 1220px) {
+  .cops-public-reader-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .cops-public-article {
+    border-right: 0;
+  }
+
+  .cops-public-reader-grid > .cops-doc-toc {
+    display: none;
+  }
+
+  .cops-public-article .cops-doc-markdown {
+    max-width: none;
+  }
+}
+
+@media (max-width: 620px) {
+  body.cops-public-docs {
+    padding-top: 52px;
+  }
+
+  .cops-public-header {
+    height: 52px;
+    padding: 0 12px;
+  }
+
+  .cops-public-brand small,
+  .cops-theme-label {
+    display: none;
+  }
+
+  .cops-public-header-link,
+  .cops-public-theme {
+    min-height: 30px;
+    padding: 5px 8px;
+  }
+
+  .cops-public-article .cops-doc-markdown {
+    padding: 23px 18px 38px;
+  }
+}
+
+@media print {
+  .cops-public-header,
+  .cops-public-footer,
+  .cops-public-workspace > .cops-docs-hero,
+  .cops-public-workspace > .cops-doc-feature-grid,
+  .cops-public-workspace .cops-docs-sidebar,
+  .cops-public-workspace .cops-docs-reader-toolbar,
+  .cops-public-reader-grid > .cops-doc-toc,
+  .cops-doc-reader-meta {
+    display: none !important;
+  }
+
+  body.cops-public-docs {
+    padding: 0;
+    background: #fff !important;
+  }
+
+  .cops-public-workspace,
+  .cops-docs-layout,
+  .cops-docs-main,
+  .cops-public-reader-grid,
+  .cops-public-article {
+    display: block !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    box-shadow: none !important;
+  }
+}

@@ -7,6 +7,7 @@ fail <- function(message) failures <<- c(failures, message)
 required <- c(
   "README.md", "LICENSE", "SECURITY.md", "CONTRIBUTING.md",
   "CODE_OF_CONDUCT.md", "docs/user-guide.md", "docs/feature-reference.md",
+  "docs/documentation-center.md", "docs/reports.md",
   "docs/public-release-checklist.md",
   "docs/infographics/architecture-overview.svg",
   "docs/infographics/data-flow.svg",
@@ -16,14 +17,68 @@ required <- c(
 )
 for (path in required) if (!file.exists(path)) fail(paste("required file is missing:", path))
 
-markdown <- c("README.md", "CONTRIBUTING.md", "SECURITY.md", "CODE_OF_CONDUCT.md",
-              list.files("docs", pattern = "\\.md$", recursive = TRUE, full.names = TRUE))
+markdown <- list.files(".", pattern = "\\.md$", recursive = TRUE, full.names = TRUE)
+markdown <- markdown[!grepl("^(?:\\./)?archive/", markdown)]
 markdown <- unique(markdown[file.exists(markdown)])
 
 link_pattern <- "!?\\[[^]]*\\]\\(([^)[:space:]]+)(?:[[:space:]]+['\"][^)]*['\"])?\\)"
 for (document in markdown) {
   lines <- readLines(document, warn = FALSE, encoding = "UTF-8")
   text <- paste(lines, collapse = "\n")
+
+  if (!length(lines) || !nzchar(trimws(text))) {
+    fail(paste(document, "is empty"))
+    next
+  }
+
+  raw <- readBin(document, what = "raw", n = file.info(document)$size)
+  if (!length(raw) || raw[length(raw)] != as.raw(10L)) {
+    fail(paste(document, "must end with a newline"))
+  }
+
+  in_fence <- FALSE
+  heading_levels <- integer()
+  for (line_number in seq_along(lines)) {
+    line <- lines[line_number]
+    if (grepl("^[[:space:]]*(```|~~~)", line, perl = TRUE)) {
+      in_fence <- !in_fence
+      next
+    }
+    if (in_fence) next
+    if (grepl("^#{1,6}[^#[:space:]]", line, perl = TRUE)) {
+      fail(sprintf("%s:%d heading marker must be followed by a space",
+                   document, line_number))
+    }
+    if (!grepl("^#{1,6}[[:space:]]", line, perl = TRUE)) next
+    level <- nchar(sub("[[:space:]].*$", "", line))
+    heading_levels <- c(heading_levels, level)
+    if (line_number > 1L && nzchar(lines[line_number - 1L])) {
+      fail(sprintf("%s:%d heading must have a blank line before it",
+                   document, line_number))
+    }
+    if (line_number < length(lines) && nzchar(lines[line_number + 1L])) {
+      fail(sprintf("%s:%d heading must have a blank line after it",
+                   document, line_number))
+    }
+  }
+  if (in_fence) fail(paste(document, "has an unclosed fenced code block"))
+  if (sum(heading_levels == 1L) != 1L) {
+    fail(paste(document, "must contain exactly one level-one heading"))
+  }
+  if (length(heading_levels) > 1L && any(diff(heading_levels) > 1L)) {
+    fail(paste(document, "skips a heading level"))
+  }
+
+  if (!requireNamespace("commonmark", quietly = TRUE)) {
+    fail("commonmark package is unavailable")
+  } else {
+    rendered <- tryCatch(
+      commonmark::markdown_html(text, smart = TRUE, extensions = TRUE),
+      error = function(e) ""
+    )
+    if (!nzchar(rendered)) fail(paste(document, "did not render as CommonMark"))
+  }
+
   matches <- gregexpr(link_pattern, text, perl = TRUE)
   links <- regmatches(text, matches)[[1L]]
   if (length(links) == 1L && identical(links, "")) links <- character()

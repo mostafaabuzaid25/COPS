@@ -90,6 +90,7 @@ only to permitted roles.
 | **Hardware Issues** | Prioritized consolidated infrastructure findings |
 | **Network Topology** | Domain/subnet/node flow and network evidence |
 | **Reports** | Cached Data Center and Network HTML/PDF reports |
+| **Documentation** | Searchable offline knowledge base, operating guides, and technical reference |
 | **Config** | Administrative and operational configuration |
 
 Navigation, theme, topology expansion, and mounted visualization state are
@@ -339,7 +340,19 @@ are remote code execution by design.
 | **Cron Jobs** | Managed recurring operational jobs |
 | **Infrastructure** | IPMI settings, hardware chassis groups, and Fetch Data |
 | **Color Scheme** | Global category/metric palettes with live preview |
-| **Documentation** | Offline repository documentation viewer |
+
+### Documentation Center
+
+Open the main **Documentation** tab to search the current operating guides without
+leaving COPS. Quick-start cards lead to the documentation map, User Guide, and
+Feature Reference. The library groups material by operations, infrastructure,
+administration, engineering, and project topics.
+
+Selecting a guide renders it inline with source path, intended audience,
+estimated reading time, update date, and an **On this page** outline. Links to
+other cataloged Markdown files stay inside the reader. Use **Markdown** to
+download the source, **Print** for a clean document-only layout, or **Public
+link** to open the shareable unauthenticated site.
 
 ### Inventory
 
@@ -420,6 +433,7 @@ journalctl -u cops-hpc-ops-refresh -n 100 --no-pager
 
 ## Related documentation
 
+- [Documentation Center](documentation-center.md)
 - [Feature Reference](feature-reference.md)
 - [Architecture](architecture.md)
 - [Installation](installation.md)
@@ -427,5 +441,6 @@ journalctl -u cops-hpc-ops-refresh -n 100 --no-pager
 - [Collectors](collectors.md)
 - [Network Topology](network-topology.md)
 - [Notifications](notifications.md)
+- [Reports](reports.md)
 - [Security](security.md)
 - [Public Release Checklist](public-release-checklist.md)

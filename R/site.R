@@ -46,6 +46,7 @@ COPS_SITE_DEFAULTS <- list(
   console_log_dir = Sys.getenv("COPS_CONSOLE_LOG_DIR", "/var/log/cops-hpc-ops"),
   refresh_log = Sys.getenv("COPS_REFRESH_LOG", ""),
   reports_dir = Sys.getenv("COPS_REPORTS_DIR", ""),
+  public_docs_dir = Sys.getenv("COPS_PUBLIC_DOCS_DIR", ""),
   notify_snapshot = Sys.getenv("COPS_NOTIFY_SNAPSHOT", ""),
   ipmi_cycle_file = Sys.getenv("COPS_IPMI_CYCLE_FILE", "/etc/cops-hpc-ops/collection/cycle_min"),
   slurm_head_example = Sys.getenv("COPS_SLURM_HEAD_EXAMPLE", "cluster-head"),
@@ -111,6 +112,7 @@ cops_site <- function() {
     console_log_dir = Sys.getenv("COPS_CONSOLE_LOG_DIR", ""),
     refresh_log = Sys.getenv("COPS_REFRESH_LOG", ""),
     reports_dir = Sys.getenv("COPS_REPORTS_DIR", ""),
+    public_docs_dir = Sys.getenv("COPS_PUBLIC_DOCS_DIR", ""),
     notify_snapshot = Sys.getenv("COPS_NOTIFY_SNAPSHOT", ""),
     ipmi_cycle_file = Sys.getenv("COPS_IPMI_CYCLE_FILE", ""),
     slurm_head_example = Sys.getenv("COPS_SLURM_HEAD_EXAMPLE", ""),
@@ -141,6 +143,7 @@ cops_site <- function() {
   # Derive cache-derived paths when not explicitly configured.
   if (!nzchar(as.character(cfg$refresh_log))) cfg$refresh_log <- file.path(cfg$cache_dir, "refresh.log")
   if (!nzchar(as.character(cfg$reports_dir))) cfg$reports_dir <- file.path(cfg$cache_dir, "reports")
+  if (!nzchar(as.character(cfg$public_docs_dir))) cfg$public_docs_dir <- file.path(cfg$cache_dir, "public-docs")
   if (!nzchar(as.character(cfg$notify_snapshot))) cfg$notify_snapshot <- file.path(cfg$cache_dir, "notify-prev-snapshot.rds")
 
   assign("COPS_SITE", cfg, envir = .GlobalEnv)

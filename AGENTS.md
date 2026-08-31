@@ -24,8 +24,14 @@ Rscript --vanilla tests/test-https-security.R
 Rscript --vanilla tests/test-https-ca-onboarding.R
 Rscript --vanilla tests/test-rule-engine.R
 Rscript --vanilla tests/test-notifications.R
+Rscript --vanilla tests/test-docs.R
+Rscript --vanilla tests/test-docs-ui.R
+Rscript --vanilla tests/test-public-docs.R
 node --check www/network-topology.js
 node --check www/fetch-progress.js
+node --check www/docs.js
+node --check www/public-docs.js
+```
 
 ### Sanity check
 

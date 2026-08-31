@@ -1512,6 +1512,31 @@ hr { border-color: var(--cops-border); }
 .cops-login-form .btn-primary:hover {
   background: #00b3ff;
 }
+.cops-login-public-docs {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+  margin-bottom: 4px;
+  padding: 5px 10px;
+  border: 1px solid var(--cops-border-2);
+  border-radius: 4px;
+  background: var(--cops-bg-1);
+  color: var(--cops-accent);
+  font-family: var(--cops-mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-decoration: none;
+  text-transform: uppercase;
+}
+.cops-login-public-docs:hover,
+.cops-login-public-docs:focus-visible {
+  border-color: var(--cops-accent);
+  color: var(--cops-accent);
+  text-decoration: none;
+  outline: none;
+}
 .cops-login-error {
   color: var(--cops-bad);
   font-size: 12px;

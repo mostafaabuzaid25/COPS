@@ -30,7 +30,7 @@ Use `deploy/systemd/cops.env` as the complete template. Important groups are:
 | Data/config | `COPS_CLUSTERS_CONFIG`, `COPS_RACKS_FILE`, `COPS_BMC_MAP_FILE`, `COPS_BMC_CREDS_FILE` |
 | Collection | `COPS_COLLECTION_DIR`, `COPS_COLLECTION_FILE`, `COPS_IPMI_CYCLE_FILE`, `COPS_CACHE_DIR` |
 | Authentication | `COPS_AUTH_DB`, `COPS_MASTER_KEY`, `COPS_AUTH_MODE_FILE`, `COPS_AUDIT_LOG` |
-| Notifications/reports | `COPS_NOTIFICATIONS_CONFIG`, `COPS_LIB_DIR`, `COPS_NOTIFY_SNAPSHOT`, `COPS_REPORTS_DIR`, `COPS_FROM_NAME`, `COPS_FROM_ADDRESS` |
+| Notifications/reports/docs | `COPS_NOTIFICATIONS_CONFIG`, `COPS_LIB_DIR`, `COPS_NOTIFY_SNAPSHOT`, `COPS_REPORTS_DIR`, `COPS_PUBLIC_DOCS_DIR`, `COPS_FROM_NAME`, `COPS_FROM_ADDRESS` |
 | HTTPS | `COPS_TLS_HOSTNAME`, `SERVER_CA_CERT`, `SERVER_CERT`, `SERVER_KEY`, `COPS_PROXY_SECRET_FILE` |
 
 In production, `COPS_SHINY_HOST` must remain `127.0.0.1`.
@@ -150,7 +150,8 @@ state/freshness. Configure the refresh systemd service/timer or site cycle file;
 do not use browser sessions as the background scheduler.
 
 The common cache/report paths are derived from `COPS_CACHE_DIR` unless
-overridden by `COPS_REFRESH_LOG`, `COPS_REPORTS_DIR`, or `COPS_NOTIFY_SNAPSHOT`.
+overridden by `COPS_REFRESH_LOG`, `COPS_REPORTS_DIR`, `COPS_PUBLIC_DOCS_DIR`,
+or `COPS_NOTIFY_SNAPSHOT`.
 
 ## Reports
 
@@ -190,6 +191,30 @@ Color presets and per-category overrides live in the cluster configuration.
 The Config UI previews changes immediately and saves explicit colors for Slurm
 states, health states, hardware types, cluster palette, and topology components.
 Verify both light and dark themes after changing colors.
+
+## Documentation Center
+
+The main **Documentation** workspace reads its curated catalog from
+`R/docs_ui.R` and renders repository Markdown locally with CommonMark and
+GitHub-style extensions. It does not require an external documentation service.
+Only `docs/infographics/` is registered as a static resource path; arbitrary
+repository files are not exposed by the reader.
+
+At application startup, the same curated catalog is rendered into a static
+site at `COPS_PUBLIC_DOCS_DIR` (default:
+`<COPS_CACHE_DIR>/public-docs`). Shiny exposes that generated directory at
+`/documentation/` without requiring a COPS session. The builder publishes only
+cataloged guide HTML and references the published infographic path; it does not
+copy Markdown sources, application configuration, runtime state, or arbitrary
+repository files.
+
+Add a maintained guide to the catalog with a stable ID, title, path, category,
+audience, icon, summary, and search keywords. Keep historical implementation
+notes out of the operational catalog. Validate formatting and local links with:
+
+```bash
+Rscript --vanilla tests/test-docs.R
+```
 
 ## Validation
 

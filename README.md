@@ -1,6 +1,6 @@
 # COPS
 
-### Cluster Operations Platform & Services
+**Cluster Operations Platform & Services**
 
 COPS is an operations console for HPC and GPU data centers. It combines rack
 visualization, independent IPMI/SSH/Slurm collection, hardware and GPU
@@ -254,6 +254,7 @@ The complete procedures are in [`docs/installation.md`](docs/installation.md).
 | `COPS_COLLECTION_DIR` / `COPS_COLLECTION_FILE` | Per-source data and merged snapshot |
 | `COPS_AUTH_DB` / `COPS_MASTER_KEY` | Authentication state and protected TOTP key material |
 | `COPS_REPORTS_DIR` | Published cached reports |
+| `COPS_PUBLIC_DOCS_DIR` | Generated unauthenticated documentation site |
 | `COPS_LIB_DIR` | Notification and operational databases |
 | `COPS_TLS_HOSTNAME` | Public HTTPS hostname used for certificate/status checks |
 
@@ -292,6 +293,7 @@ workstation. Test failures must be resolved before release.
 | Document | Audience |
 |---|---|
 | [User Guide](docs/user-guide.md) | Operators and administrators |
+| [Documentation Center](docs/documentation-center.md) | All users of the in-application knowledge base |
 | [Feature Reference](docs/feature-reference.md) | Evaluators and maintainers |
 | [Architecture](docs/architecture.md) | Operators and developers |
 | [Installation](docs/installation.md) | Deployers |
@@ -299,6 +301,7 @@ workstation. Test failures must be resolved before release.
 | [Collectors](docs/collectors.md) | Data-pipeline maintainers |
 | [Network Topology](docs/network-topology.md) | Network operators |
 | [Notifications](docs/notifications.md) | Alerting administrators |
+| [Reports](docs/reports.md) | Operators and assessment reviewers |
 | [Security](docs/security.md) | Security reviewers |
 | [Troubleshooting](docs/troubleshooting.md) | Operators |
 | [Public Release Checklist](docs/public-release-checklist.md) | Release owners |

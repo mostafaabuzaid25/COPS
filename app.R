@@ -102,6 +102,7 @@ ui <- fluidPage(
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("topology.css?v=", as.integer(file.info("www/topology.css")$mtime))),
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("network-topology.css?v=", as.integer(file.info("www/network-topology.css")$mtime))),
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("reports.css?v=", as.integer(file.info("www/reports.css")$mtime))),
+    tags$link(rel = "stylesheet", type = "text/css", href = paste0("docs.css?v=", as.integer(file.info("www/docs.css")$mtime))),
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("brand/cops-brand.css?v=", as.integer(file.info("www/brand/cops-brand.css")$mtime))),
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("theme.css?v=", as.integer(file.info("www/theme.css")$mtime))),
     tags$script(src = paste0("theme.js?v=", as.integer(file.info("www/theme.js")$mtime))),
@@ -129,7 +130,8 @@ ui <- fluidPage(
     ")),
     tags$script(src = paste0("sol_terminal.js?v=", as.integer(file.info("www/sol_terminal.js")$mtime))),
     tags$script(src = paste0("network-topology.js?v=", as.integer(file.info("www/network-topology.js")$mtime))),
-    tags$script(src = paste0("fetch-progress.js?v=", as.integer(file.info("www/fetch-progress.js")$mtime)))
+    tags$script(src = paste0("fetch-progress.js?v=", as.integer(file.info("www/fetch-progress.js")$mtime))),
+    tags$script(src = paste0("docs.js?v=", as.integer(file.info("www/docs.js")$mtime)))
   ),
 
   # First-paint splash: covers the browser while Shiny establishes its initial
@@ -297,6 +299,12 @@ cops_main_app_ui <- function() {
 
     tabPanel("REPORTS", value = "Reports",
       uiOutput("reports_page")
+    ),
+
+    tabPanel("DOCUMENTATION", value = "Documentation",
+      div(style = "padding: 12px 14px;",
+        div(class = "cops-docs-tab", uiOutput("docs_view"))
+      )
     ),
 
     tabPanel("Config",
@@ -3366,13 +3374,6 @@ server <- function(input, output, session) {
                 "Preview updates immediately; Save applies the scheme across the whole app."),
             br(),
             uiOutput("cfg_color_scheme")
-          )
-        ),
-
-        # --- Step 4: Documentation ------------------------------------------------
-        tabPanel("Documentation",
-          cops_section("Documentation",
-            uiOutput("docs_view")
           )
         )
       )
@@ -6871,22 +6872,70 @@ server <- function(input, output, session) {
     contentType = "text/html"
   )
 
-  # --- Config > Documentation -----------------------------------------------
+  # --- Main navigation > Documentation --------------------------------------
+  docs_active_id <- reactiveVal("documentation-center")
+
+  docs_active <- reactive({
+    docs <- cops_docs_catalog()
+    doc <- cops_docs_find(docs_active_id(), docs)
+    if (is.null(doc) && length(docs)) doc <- docs[[1]]
+    doc
+  })
+
   output$docs_view <- renderUI({ cops_docs_ui() })
 
-  observeEvent(input$docs_open, {
-    path <- input$docs_select
-    if (is.null(path) || !nzchar(path)) return()
-    title <- names(cops_docs_list())[match(path, vapply(cops_docs_list(), function(d) d$path, character(1)))]
-    if (length(title) == 0L) title <- "Documentation"
-    showModal(modalDialog(
-      title = title,
-      size = "l",
-      cops_doc_reader(path),
-      easyClose = TRUE,
-      footer = modalButton("Close")
-    ))
+  observeEvent(input$docs_select_id, {
+    doc <- cops_docs_find(input$docs_select_id)
+    if (is.null(doc)) return()
+    docs_active_id(doc$id)
+    session$sendCustomMessage("cops:docs-selected", list(id = doc$id))
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$docs_link, {
+    payload <- input$docs_link
+    current <- docs_active()
+    if (is.null(current) || is.null(payload$href)) return()
+    target <- cops_docs_resolve_link(current$path, as.character(payload$href)[1])
+    if (is.null(target)) return()
+    docs_active_id(target$id)
+    session$sendCustomMessage("cops:docs-selected", list(id = target$id))
+  }, ignoreInit = TRUE)
+
+  output$docs_result_count <- renderUI({
+    docs <- cops_docs_search(cops_docs_catalog(), input$docs_search)
+    span(class = "cops-doc-result-count", length(docs))
   })
+
+  output$docs_navigation <- renderUI({
+    docs <- cops_docs_search(cops_docs_catalog(), input$docs_search)
+    active <- docs_active()
+    cops_docs_navigation_ui(docs, if (is.null(active)) "" else active$id)
+  })
+
+  output$docs_active_label <- renderUI({
+    doc <- docs_active()
+    if (is.null(doc)) return(NULL)
+    tagList(icon(doc$icon), span(doc$title))
+  })
+
+  output$docs_reader <- renderUI({
+    doc <- docs_active()
+    if (is.null(doc)) return(div(class = "cops-empty", "No documentation is available."))
+    cops_doc_reader(doc$path, doc)
+  })
+
+  output$docs_download <- downloadHandler(
+    filename = function() {
+      doc <- docs_active()
+      if (is.null(doc)) "COPS-documentation.md" else basename(doc$path)
+    },
+    content = function(file) {
+      doc <- docs_active()
+      if (is.null(doc) || !file.exists(doc$path)) stop("Documentation file is unavailable")
+      if (!file.copy(doc$path, file, overwrite = TRUE)) stop("Unable to prepare Markdown download")
+    },
+    contentType = "text/markdown; charset=utf-8"
+  )
 
   # --- Data Center Report export -------------------------------------------
   output$export_report_btn <- downloadHandler(
@@ -6930,7 +6979,24 @@ cops_metric_text <- function(m, digits = 1) {
          toupper(gsub("_", " ", status)))
 }
 
+# Build a static, unauthenticated site containing only the curated public guide
+# catalog. A build failure does not expose the authenticated application.
+COPS_PUBLIC_DOCS_ROOT <- tryCatch(
+  cops_docs_build_public_site(version = COPS_VERSION),
+  error = function(error) {
+    warning("Public documentation build failed: ", conditionMessage(error))
+    NULL
+  }
+)
+if (!is.null(COPS_PUBLIC_DOCS_ROOT) && dir.exists(COPS_PUBLIC_DOCS_ROOT)) {
+  addResourcePath("documentation", COPS_PUBLIC_DOCS_ROOT)
+}
+
 # Serve the pre-warmed reports as static assets so users can open or share URLs.
 addResourcePath("reports", cops_site()$reports_dir)
+# Only published infographic assets are exposed for the in-application Markdown
+# reader. Markdown source itself remains behind the authenticated Shiny UI.
+addResourcePath("documentation-assets",
+                normalizePath(file.path(getwd(), "docs", "infographics"), mustWork = TRUE))
 
 shinyApp(ui, server)

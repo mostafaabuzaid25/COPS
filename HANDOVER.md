@@ -60,11 +60,13 @@ Browser
 
 ```bash
 # <COPS_MGMT>
+
 ss -lntp | grep ':<COPS_SHINY_PORT>'                    # 127.0.0.1:<COPS_SHINY_PORT> only
 curl -I http://127.0.0.1:<COPS_SHINY_PORT>/             # 200
 systemctl status cops-hpc-ops-shiny cops-hpc-ops-refresh cops-hpc-ops-tunnel
 
 # anywhere
+
 curl -I http://<COPS_FND>:<COPS_SHINY_PORT>/   # 200 (WebSocket upgrade -> 101)
 ```
 
@@ -293,26 +295,33 @@ Each node in `snapshot.json → data.nodes` has:
 
 ```bash
 # Collection regression tests (must stay green)
+
 cd <COPS_APP_DIR> && Rscript tests/test-collection.R
 
 # R syntax check before running the app
+
 cd <COPS_APP_DIR> && for f in R/*.R app.R; do Rscript -e "invisible(parse('$f'))"; done
 
 # One-shot collection
+
 <COPS_APP_DIR>/bin/cops-collect --all --force
 
 # Run frontend (debug, loopback only)
+
 cd <COPS_APP_DIR> && R -e 'shiny::runApp(".", host="127.0.0.1", port=<COPS_SHINY_PORT>)'
 
 # Restart services
+
 systemctl restart cops-hpc-ops-shiny cops-hpc-ops-refresh cops-hpc-ops-tunnel
 
 # Check logs
+
 journalctl -u cops-hpc-ops-shiny --no-pager -n 100
 journalctl -u cops-hpc-ops-refresh --no-pager -n 50
 journalctl -u cops-hpc-ops-tunnel --no-pager -n 20
 
 # Frontend verification
+
 ss -lntp | grep ':<COPS_SHINY_PORT>'                        # 127.0.0.1:<COPS_SHINY_PORT> only on <COPS_MGMT>
 curl -I http://127.0.0.1:<COPS_SHINY_PORT>/                 # 200 locally
 curl -I http://<COPS_FND>:<COPS_SHINY_PORT>/   # 200 through the frontend
@@ -332,6 +341,7 @@ interpreter, not only on <COPS_MGMT>'s newer Python.
 ## 6. Completed Work (current state)
 
 ### Frontend / Access layer (2026-08-20)
+
 - `<COPS_FND>` is the official COPS frontend: `http://<COPS_FND>:<COPS_SHINY_PORT>/`.
 - Shiny on <COPS_MGMT> binds `127.0.0.1:<COPS_SHINY_PORT>` only; <COPS_MGMT> nginx exposure
   removed (service stopped/disabled, conf renamed `.disabled`).
@@ -343,6 +353,7 @@ interpreter, not only on <COPS_MGMT>'s newer Python.
 - Tunnel key on <COPS_FND> restricted: `no-agent-forwarding,no-X11-forwarding`.
 
 ### Collection (R, all local on <COPS_MGMT>)
+
 - IPMI-first hard gate: power discovery for all configured BMCs before SSH;
   `off` → `not_attempted_powered_off`, unknown/BMC failure →
   `not_attempted_power_unknown`.
@@ -360,6 +371,7 @@ interpreter, not only on <COPS_MGMT>'s newer Python.
 - Collector state files carry counts and durations for observability.
 
 ### UI
+
 - Rack slots: body background = node hardware type colour; Slurm/health/power
   state shown as a coloured badge (single effective state, e.g.
   `MIXED+DRAIN` → `DRAIN`, `DOWN+DRAIN` → `DOWN`); cluster badge like Cluster C.
@@ -371,15 +383,18 @@ interpreter, not only on <COPS_MGMT>'s newer Python.
 ## 7. Known Bugs
 
 ### Bug 1: Node click crash (RESOLVED)
+
 The historical `writeImpl` crash on node click no longer occurs (no
 occurrences in journal; `NRestarts=0`).  Root causes were fixed in the node
 drawer/console rework (tab restore feedback loop, SOL/tmux tryCatch).
 
 ### Bug 2: IPMI collection (RESOLVED)
+
 IPMI runs locally on <COPS_MGMT> with `ipmitool -I lanplus` and `-E`; the old
 split topology is gone.
 
 ### Bug 3: system2 timeout with wait=FALSE (RESOLVED 2026-08-20)
+
 `exec_local()` passed `timeout` even for background (`wait=FALSE`) launches,
 which R rejects ("Timeout with background running processes is not
 supported").  Timeout is now applied only when `wait=TRUE`.
@@ -568,7 +583,8 @@ OOB node instead of in-band for all collection.
 - `R/report.R`, `R/report_ui.R` — Data Center Report HTML export.
 - `R/sel_library.R`, `bin/cops-sel-archive`, updated `bin/cops-sel-live` —
   SEL interpretation and safe archive-before-clear.
-- `R/docs_ui.R` — Config > Documentation tab.
+- `R/docs_ui.R` — main-navigation Documentation tab available to every
+  authenticated role.
 - `docs/user-guide.md` — operator/administrator/developer guide.
 - `deploy/systemd/cops-hpc-ops-shiny-dev.service` — isolated dev on `127.0.0.1:3839`.
 - `CHANGELOG.md`, `README.md`, `AGENTS.md` updated.

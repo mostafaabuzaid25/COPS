@@ -153,9 +153,11 @@ assert(!grepl("cops_report_button(),", app, fixed = TRUE),
        "report controls must not remain in the application header")
 network_nav <- regexpr('tabPanel("Network Topology"', app, fixed = TRUE)[1L]
 reports_nav <- regexpr('tabPanel("REPORTS"', app, fixed = TRUE)[1L]
+documentation_nav <- regexpr('tabPanel("DOCUMENTATION"', app, fixed = TRUE)[1L]
 config_nav <- regexpr('tabPanel("Config"', app, fixed = TRUE)[1L]
-assert(network_nav > 0L && network_nav < reports_nav && reports_nav < config_nav,
-       "REPORTS tab must appear after Network Topology and before Config")
+assert(network_nav > 0L && network_nav < reports_nav &&
+       reports_nav < documentation_nav && documentation_nav < config_nav,
+       "REPORTS and DOCUMENTATION must appear after Network Topology and before Config")
 assert(grepl('processx::process$new(script', app, fixed = TRUE),
        "report regeneration must run outside the Shiny event loop")
 report_css <- paste(readLines("www/reports.css", warn = FALSE), collapse = "\n")

@@ -145,5 +145,5 @@ unconditionally yields `gpu-node-01` → `gpu-node-01t`, which matches nothing.
 
 - [Collectors](collectors.md) — The three independent collectors
 - [GPU](gpu.md) — GPU monitoring and GRES-based detection
-- [Node Viewer](node-viewer.md) — Slurm tab and maintenance actions
+- [Node Viewer](node-viewer.md) — Cluster / Groups evidence and maintenance actions
 - [Configuration](configuration.md) — clusters.json structure

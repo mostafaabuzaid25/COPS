@@ -28,6 +28,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Documentation and public-release readiness (2026-08-30)
 
+- Replaced the Config documentation dropdown/modal with a responsive inline
+  Documentation Center featuring categorized navigation, keyword search,
+  quick-start cards, document metadata, an in-page outline, working local
+  links, Markdown download, and document-only printing.
+- Promoted Documentation to the main navigation directly after Reports so all
+  authenticated viewers, operators, and administrators can open it without
+  entering Config.
+- Added a generated, unauthenticated `/documentation/` site with searchable
+  curated guides, stable per-guide links, light/dark themes, printing, and link
+  copying. The public route excludes arbitrary repository files and runtime
+  state.
+- Expanded the in-application catalog from 14 to 26 maintained guides and
+  added dedicated Documentation Center and Reports guides.
+- Added theme-aware documentation styles and responsive handling for diagrams,
+  tables, code blocks, navigation, and small screens.
+- Strengthened documentation tests to render every maintained Markdown file
+  and validate heading hierarchy/spacing, fenced blocks, local links, final
+  newlines, UI wiring, catalog uniqueness, and repository path confinement.
 - Rebuilt the README, installation, configuration, security, authentication,
   development, feature-reference, user-guide, notification, topology, and
   public-release documentation against the current product behavior.
@@ -45,6 +63,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Action-triggered notifications, branded email, and UI cleanup (2026-08-28)
 
 #### Notifications
+
 - Added branded HTML email templates with a shared responsive wrapper:
   `enrollment-token`, `reset-token`, `access-approved`, `access-pending`,
   `enrollment-completed`, `critical-alert`, `recovery`, `sel-alert`,
@@ -71,10 +90,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   copy back to `config/notifications.yml`.
 
 #### Metric registry
+
 - Trimmed `cops_rule_metric_choices()` to the top 50 most-collected metrics
   while preserving selected metrics outside the standard list.
 
 #### UI cleanup
+
 - Removed live per-second counters from the collection progress panel:
   `cops_fetch_freshness`, `cops_fetch_elapsed`, and the `updateClock()`
   `setInterval` in `www/fetch-progress.js`.
@@ -83,6 +104,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now shows the COPS animated mark only.
 
 #### Verification
+
 - Added `R/fetch_progress_ui.R` and `www/fetch-progress.js` syntax checks to
   the standard verification list.
 - `Rscript --vanilla tests/test-rule-engine.R` and `tests/test-notifications.R`
@@ -91,6 +113,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Network Topology performance architecture and NOC flow (2026-08-27)
 
 #### Performance
+
 - Added bounded CIDR parse / containment memoization cache in `R/network.R` (`COPS_CIDR_CACHE`, `cops_cidr_cache_reset`).
 - Vectorized `cops_interfaces_to_df()` and retained precomputed host/interface/subnet and findings indexes.
 - Added model and flow structural fingerprints (`cops_network_snapshot_id()`, `cops_network_flow_snapshot_id()`) so unrelated telemetry never invalidates topology and rack-only edits do not rebuild the flow.
@@ -99,6 +122,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Debounced `network_search` to 250 ms.
 
 #### NOC-style Topology flow
+
 - Restored `Topology` as the first Network sub-tab; the Tree is no longer exposed as the primary presentation.
 - Reused the approved COPS root, orthogonal connectors, network-domain cards, health state, node/subnet/finding counts, color legend, and clickable subnet rows.
 - Added lazy subnet-to-node expansion using stable IDs and compact custom Shiny messages.
@@ -108,6 +132,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Kept Subnets, Interfaces, Routes, BMC, Health/Findings, downloads, and subnet detail behavior intact.
 
 #### Verification
+
 - 512-node snapshot: normalized model ~4.55 s, warm flow projection ~53 ms, initial shell/payload preparation ~23 ms, representative 4-domain/12-subnet Chromium DOM render ~26 ms, search ~1 ms, payload ~4.5 KB.
 - Historical nested findings/NOC rendering measured ~17.47 s; the optimized flow does not execute that path.
 - `tests/test-network-tree.R` and `tests/test-network-flow.R` pass.
@@ -115,6 +140,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Engineering audit and hardening pass (2026-08-24)
 
 #### Performance
+
 - Reduced merged snapshot from ~84 MB to ~19 MB by removing unused
   `ethtool_stats` and duplicate `ssh$inventory` payload (77% size
   reduction, 86% JSON parse time reduction: 5.17s → 0.70s).
@@ -126,6 +152,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   already-parsed merged snapshot from `raw_snapshot()`.
 
 #### Rule-Based Notification Creator
+
 - Added an advanced rule builder to `Config > Notifications > Rules`.
   Administrators can now create custom notification rules with
   configurable metric, condition, threshold, duration, scope, severity,
@@ -139,6 +166,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added automated tests in `tests/test-rule-engine.R`.
 
 #### Rule system hardening
+
 - Fixed rule email not being delivered: `cops-refresh` now runs
   `cops-notify process` after each collection cycle so rule outbox
   messages are actually sent through the configured transport.
@@ -162,6 +190,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   metrics, plus a `Metric Explorer` panel for browsing live values.
 
 #### Bug fixes
+
 - Fixed inventory UI crash caused by `ssh_host` schema mismatch between
   `R/rack_config.R` (11 columns) and `R/inventory_validator.R` (12
   columns). `nzchar(NULL)` returned `logical(0)`, crashing `if`.
@@ -178,6 +207,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instead of the configured test recipient.
 
 #### Security
+
 - Added `cops_constant_time_eq()` for constant-time token comparison
   to prevent timing attacks on enrollment token verification.
 - Removed master key from environment variable. `cops_auth_init()` no
@@ -189,6 +219,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   preventing email header injection in notification delivery.
 
 #### Refactoring
+
 - Removed 430 lines of dead report code from `R/report.R`
   (`cops_report_build`, `cops_report_html`, and all section builders).
   These were superseded by the Quarto-based report pipeline.
@@ -199,6 +230,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `R/utils.R` with `cops_safe_or()` and `cops_safe_num()`.
 
 #### Sanity checker fixes
+
 - BMC map duplicate IP check now understands the t-prefix convention
   (cpu-legacy-01/cpu-node-01 share a physical BMC).
 - Cross-node BMC duplicate check excludes 0.0.0.0 placeholder.

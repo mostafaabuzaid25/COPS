@@ -568,7 +568,7 @@ Because `cops_guard()` is bypassed, in practice any authenticated user can reach
 ## 28. Troubleshooting
 
 1. **Tests:** run `Rscript tests/test-*.R`. The collection, rule-engine, notification, theme-state, and user-permission tests are currently passing.
-2. **Network tree not populating:** verify `collection/merged/all.json` exists and `R/network_tree.R` parses.
+2. **Network flow not populating:** verify `collection/merged/all.json` exists and the network model/flow modules parse.
 3. **No rack data:** check `COPS_RACKS` env var and `config/racks.csv`; run `cops_load_local_racks()` in R.
 3. **Stuck collection:** check `<COPS_COLLECTION_DIR>/.collect.lock` and stale PID.
 4. **Empty node drawer:** verify `collection/merged/all.json` exists and has node key matching rack CSV name.

@@ -32,8 +32,12 @@ Rscript --vanilla tests/test-network-flow.R
 Rscript --vanilla tests/test-https-security.R
 Rscript --vanilla tests/test-https-ca-onboarding.R
 Rscript --vanilla tests/test-docs.R
+Rscript --vanilla tests/test-docs-ui.R
+Rscript --vanilla tests/test-public-docs.R
 node --check www/network-topology.js
 node --check www/fetch-progress.js
+node --check www/docs.js
+node --check www/public-docs.js
 ```
 
 Run `./bin/cops-sanity-check` on a deployed host. A warning exit can be

@@ -47,6 +47,9 @@ proxy-secret headers.
   response, and are audited.
 - No client certificate, device registry, or certificate public-key gate
   participates in login.
+- `/documentation/` is intentionally unauthenticated. It is generated only
+  from the curated public-guide catalog and published infographics; it does not
+  expose arbitrary source paths, configuration, reports, or runtime state.
 
 ## Identity and authentication
 
