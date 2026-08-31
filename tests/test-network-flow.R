@@ -92,9 +92,25 @@ expect(first_cidr %in% class_focus$subnets, "class filter must include matching 
 main_html <- as.character(cops_network_main_ui())
 expect(grepl("Topology", main_html, fixed = TRUE), "first Network tab must be Topology")
 expect(!grepl(">Tree<", main_html, fixed = TRUE), "Tree must not be exposed as a Network tab")
+expect(grepl("cops-network-tabs", main_html, fixed = TRUE),
+       "Network subtabs must use the unified workspace navigation")
+expect(grepl("cops-network-panel", main_html, fixed = TRUE),
+       "every Network view must render inside an operational panel")
+expect(grepl("Expand a subnet into hardware groups and clusters", main_html, fixed = TRUE),
+       "topology instructions must describe the progressive expansion path")
+toolbar_html <- as.character(cops_network_toolbar_ui(model))
+expect(grepl("cops-network-hero", toolbar_html, fixed = TRUE),
+       "Network overview must use the unified hero treatment")
+expect(grepl("cops-network-kpi-strip", toolbar_html, fixed = TRUE),
+       "Network overview must expose discovery KPIs")
+expect(grepl("network_download_csv", toolbar_html, fixed = TRUE) &&
+       grepl("network_download_json", toolbar_html, fixed = TRUE),
+       "Network exports must remain available in the scope panel")
 shell_time <- system.time(shell_html <- as.character(cops_network_infographic_ui()))[["elapsed"]]
 expect_lt(shell_time, 0.1, "flow shell creation should complete in under 100 ms")
 expect(grepl("cops-net-flow-stage", shell_html, fixed = TRUE), "flow shell must contain the NOC stage")
+expect(grepl("cops-net-legend-item", shell_html, fixed = TRUE),
+       "topology domains must use the compact workspace legend")
 
 flow_css <- paste(readLines("www/network-topology.css", warn = FALSE), collapse = "\n")
 expect(!grepl("min-width: max-content", flow_css, fixed = TRUE),
@@ -103,6 +119,18 @@ expect(grepl("--cops-net-domain-count", flow_css, fixed = TRUE),
        "flow domains must use the responsive domain-count grid")
 expect(grepl("cops-net-root-card.cops-net-flow-root", flow_css, fixed = TRUE),
        "network discovery must use the compact summary layout")
+expect(grepl("cops-network-datatable", flow_css, fixed = TRUE),
+       "network tables must use theme-aware workspace styling")
+expect(grepl("cops-network-findings-list", flow_css, fixed = TRUE),
+       "network findings must use the redesigned responsive card list")
+
+findings_html <- as.character(cops_network_findings_ui(model))
+expect(grepl("Active observations", findings_html, fixed = TRUE),
+       "network findings must include a severity summary")
+if (length(model$findings) > 100L) {
+  expect(grepl("additional informational observations", findings_html, fixed = TRUE),
+         "large finding sets must be summarized to keep the page responsive")
+}
 
 subnet_html <- as.character(cops_network_subnet_detail_ui(model$subnets[[first_cidr]]))
 expect(!grepl("Hosts on this subnet", subnet_html, fixed = TRUE),

@@ -21,10 +21,9 @@ rules, and technical reports in one R/Shiny application.
 | **Clusters** | Slurm node state, resources, partitions, reasons, allocation, and GRES |
 | **Jobs** | Running and completing jobs across configured clusters |
 | **Hardware Issues** | Consolidated reachability, sensor, SEL, and component findings |
-| **Inventory** | Searchable active fleet and preserved read-only retired asset records |
 | **Network Topology** | COPS → domain → subnet → node flow, lazy expansion, search, filters, details, tables, and network findings |
 | **Reports** | Reusable HTML/PDF Data Center and Network reports generated from the latest completed snapshot |
-| **Config** | Inventory, authentication, HTTPS security, users, permissions, notifications, cron, infrastructure groups, colors, and local documentation |
+| **Config** | Active/retired inventory, authentication, HTTPS security, users, permissions, notifications, cron, infrastructure groups, colors, and local documentation |
 
 Clicking a rack or topology node opens a seven-tab drawer: **Overview**,
 **Topology**, **Cluster / Groups**, **Jobs**, **SEL**, **BIOS/Hardware**, and

@@ -93,20 +93,70 @@ expect(inherits(duplicate, "error"), "duplicate retirement is rejected")
 expect(inherits(tryCatch(cops_retired_root("/", create = FALSE), error = identity), "error"),
        "unsafe archive root is rejected")
 
+legacy_fields <- list(
+  asset_name = "legacy-gpu01", aliases = "legacy-gpu-old\nlegacy-gpu-mgmt",
+  retired_at = "2019-04-12", retired_by = "facilities", reason = "Predates COPS",
+  rack = "KH09", ru = "14", height = "4", cluster = "historical",
+  type = "GPU", high_bw = "legacy-gput01", low_bw = "legacy-gpu01",
+  ssh_host = "legacy-gput01", bmc_ip = "192.0.2.90", bmc_user = "admin",
+  bmc_check = "lanplus", manufacturer = "Example", model = "Legacy GX",
+  serial = "LEG-001"
+)
+legacy <- cops_retired_create_legacy(legacy_fields, actor = "test-admin", root = archive,
+                                     inventory_path = inventory_path)
+expect(isTRUE(legacy$ok), "legacy retired asset can be recorded directly")
+expect(identical(legacy$record$provenance$origin, "legacy_manual"),
+       "legacy origin is explicit")
+expect(identical(legacy$record$retirement$retired_at, "2019-04-12T00:00:00Z"),
+       "historical retirement date is normalized")
+legacy_id <- legacy$record$asset_id
+legacy_fields$model <- "Legacy GX Rev B"
+legacy_fields$reason <- "Predates COPS; archival correction"
+updated <- cops_retired_update(legacy_id, legacy_fields, actor = "archive-editor",
+                               root = archive, inventory_path = inventory_path)
+expect(isTRUE(updated$ok), "retired asset record can be edited")
+expect(identical(updated$record$asset_id, legacy_id), "retired asset identity remains stable")
+expect(identical(updated$record$snapshot$hardware$model, "Legacy GX Rev B"),
+       "editable hardware evidence is persisted")
+expect(length(updated$record$history) == 2L, "retired record changes retain history")
+
+active_collision <- legacy_fields
+active_collision$asset_name <- "node02"
+active_collision$aliases <- ""
+collision <- tryCatch({
+  cops_retired_create_legacy(active_collision, actor = "test-admin", root = archive,
+                             inventory_path = inventory_path)
+  NULL
+}, error = identity)
+expect(inherits(collision, "error"), "legacy archive cannot hide an active asset")
+
 app_text <- paste(readLines(file.path(repo, "app.R"), warn = FALSE), collapse = "\n")
 node_ui_text <- paste(readLines(file.path(repo, "R", "node_ui.R"), warn = FALSE), collapse = "\n")
 collect_text <- paste(readLines(file.path(repo, "R", "collect.R"), warn = FALSE), collapse = "\n")
-for (needle in c('tabPanel("INVENTORY"', 'tabPanel("Retired"',
+for (needle in c('id = "cfg_inventory_asset_tabs"', 'tabPanel("Retired Assets"',
+                 'class = "cops-asset-shell"', 'uiOutput("cfg_inventory_kpis")',
+                 'class = "cops-asset-toolbar"', 'class = "cops-asset-table-wrap"',
+                 'input$retired_add_legacy', 'input$retired_edit_selected',
+                 'input$retired_edit_from_drawer', 'input$retired_form_save',
+                 'cops_retired_create_legacy',
                  'input$retire_confirm', 'retired_inventory_table_rows_selected',
                  'cops_retired_filter_snapshot')) {
   expect(grepl(needle, app_text, fixed = TRUE), paste("application wiring missing", needle))
 }
+expect(!grepl('tabPanel("INVENTORY"', app_text, fixed = TRUE),
+       "retirement UI must stay inside Config rather than adding a main navigation tab")
 for (needle in c('actionButton("retire_node"', '"RETIRED ASSET"',
                  'retired = FALSE', 'cops_tab_retirement')) {
   expect(grepl(needle, node_ui_text, fixed = TRUE), paste("drawer wiring missing", needle))
 }
 expect(grepl("cops_retired_filter_inventory", collect_text, fixed = TRUE),
        "collector defense-in-depth filter is wired")
+
+styles_text <- paste(readLines(file.path(repo, "www", "styles.css"), warn = FALSE), collapse = "\n")
+for (needle in c(".cops-asset-hero", ".cops-asset-kpi-grid", ".cops-asset-status",
+                 ".cops-asset-retired-summary", ".cops-retired-table-card")) {
+  expect(grepl(needle, styles_text, fixed = TRUE), paste("inventory presentation missing", needle))
+}
 
 suppressPackageStartupMessages({
   library(shiny)

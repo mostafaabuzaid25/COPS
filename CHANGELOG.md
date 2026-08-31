@@ -12,7 +12,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Retired asset inventory (2026-08-31)
 
-- Added a top-level Inventory workspace with separate Active and Retired tabs.
+- Rebuilt Config > Inventory as a responsive asset workspace with estate KPIs,
+  grouped search/action/pagination controls, explicit record-readiness states,
+  theme-aware asset metadata, and a polished retired-evidence view.
+- Reworked every remaining Config tab into the same responsive workspace,
+  card, control, table, and light/dark theme system; Cron Jobs now refreshes
+  its own content after add/delete operations without resetting the main tab.
+- Added admin-managed legacy retired assets and editable archived catalog
+  metadata with stable record IDs, atomic writes, edit history, active-estate
+  collision protection, and audit events.
+- Added Active Inventory and Retired Assets sub-tabs to the existing Config >
+  Inventory workspace without adding another main navigation item.
 - Replaced destructive drawer removal with an admin-only Retire Asset workflow
   requiring a reason and explicit acknowledgement that scheduler/power state
   is not changed.

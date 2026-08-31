@@ -134,22 +134,29 @@ cops_https_protocol_probe <- function(protocol = c("tls1_2", "tls1_3")) {
 }
 
 cops_https_security_ui <- function() {
-  div(class = "cops-tls-admin",
-    div(class = "cops-tls-admin-head",
-      div(
-        h3("HTTPS Security"),
-        p(class = "cops-muted",
-          "COPS uses server-authenticated HTTPS. User access is controlled by Linux identity, TOTP, access state, and capabilities.")
-      ),
-      div(class = "cops-tls-admin-actions",
+  cops_config_workspace(
+    "HTTPS Security",
+    "Validate the server certificate, hostname, trust chain, and supported TLS protocols at the public COPS endpoint.",
+    icon_name = "shield-alt",
+    eyebrow = "Transport security posture",
+    badges = tagList(
+      cops_config_badge("Server-authenticated HTTPS", "lock", "good"),
+      cops_config_badge("Server trust boundary", "user-shield", "neutral")
+    ),
+    actions = tagList(
         actionButton("https_test", "Test HTTPS", icon = icon("shield"),
                      class = "btn btn-sm btn-primary"),
         actionButton("https_refresh", "Refresh", icon = icon("refresh"),
                      class = "btn btn-sm btn-default")
-      )
     ),
-    uiOutput("https_status_view"),
-    uiOutput("https_test_result")
+    class = "cops-config-security",
+    cops_config_panel(
+      "Certificate and endpoint evidence",
+      subtitle = "Live read-only checks against the configured HTTPS hostname.",
+      icon_name = "certificate",
+      uiOutput("https_status_view"),
+      uiOutput("https_test_result")
+    )
   )
 }
 

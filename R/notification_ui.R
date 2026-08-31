@@ -228,13 +228,22 @@ cops_notify_settings_panel <- function() {
 # Static shell only: no database connection, service probe, metric scan, or
 # configuration form construction occurs while Config itself is opening.
 cops_notify_config_ui <- function() {
-  tagList(
-    div(class = "cops-notify-shell",
-      div(class = "cops-notify-titlebar",
-        div(h4("Email Notifications"),
-            p(class = "cops-muted", "Rules, five-minute activity batches, delivery audit, and routing.")),
+  cops_config_workspace(
+    "Email Notifications",
+    "Operate rule evaluation, five-minute activity batches, delivery audit, routing, and flood protection from one workspace.",
+    icon_name = "envelope-open-text",
+    eyebrow = "Notification operations",
+    badges = tagList(
+      cops_config_badge("Five-minute batching", "clock", "info"),
+      cops_config_badge("Flood protected", "water", "good"),
+      cops_config_badge("Local sendmail", "paper-plane", "neutral")
+    ),
+    actions = tagList(
         actionButton("cfg_notify_refresh", "Refresh data", icon = icon("sync"),
-                     class = "cops-ds-btn cops-ds-btn-sm cops-ds-btn-outline")),
+                     class = "btn btn-sm btn-default")
+    ),
+    class = "cops-config-notifications",
+    div(class = "cops-notify-shell cops-config-subtabs",
       tabsetPanel(id = "notify_section", type = "tabs", selected = "overview",
         tabPanel("Overview", value = "overview", uiOutput("notify_overview_panel")),
         tabPanel("Rules", value = "rules",
@@ -257,7 +266,8 @@ cops_notify_config_ui <- function() {
           uiOutput("notify_deliveries_panel")),
         tabPanel("Settings & Routing", value = "settings", uiOutput("notify_settings_panel")),
         tabPanel("Metric Explorer", value = "metrics", cops_metric_explorer_ui())
-      ))
+      )
+    )
   )
 }
 

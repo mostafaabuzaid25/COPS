@@ -158,10 +158,12 @@ On confirmation COPS performs one guarded archive transaction:
    active inventory; and
 5. writes an `asset_retire` audit event.
 
-Open **Inventory > Retired** to search the archive. Selecting a row opens a
+Open **Config > Inventory > Retired Assets** to search the archive. Selecting a row opens a
 read-only drawer with Overview, static Topology, Cluster / Groups, Jobs,
 archived SEL, BIOS/Hardware, and Retirement provenance. Operational controls
-are absent from the retired drawer.
+are absent from the retired drawer. Administrators can add legacy equipment
+that predates COPS or edit catalog metadata from the Retired Assets table;
+those changes do not alter collected telemetry or enable node actions.
 
 ## Node not in snapshot
 

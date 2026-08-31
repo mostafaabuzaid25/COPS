@@ -367,12 +367,20 @@ overlaps, heights, hostnames, addresses, and required columns before saving.
 Because collection can update inventory facts, inspect `git status` before
 committing a deployed checkout.
 
-The main **Inventory** page separates **Active** and **Retired** assets. Active
-rows open the live node drawer. Retired rows remain searchable and open a
-read-only copy of the final node drawer, including the last hardware, topology,
-scheduler, jobs, SEL, and retirement provenance. Retired aliases are excluded
-from future IPMI/SSH collection even if a stale CSV row is accidentally
-restored.
+The **Config > Inventory** workspace separates **Active Inventory** and
+**Retired Assets**. Active rows retain the existing add, edit, bulk-edit,
+validation, filtering, and pagination workflow. The overview cards summarize
+record readiness, racks, clusters, and retired assets. Retired rows remain
+searchable and open a non-operational copy of the final node drawer, including
+the last hardware, topology, scheduler, jobs, SEL, and retirement provenance.
+
+Administrators can use **Add legacy asset** for equipment that was retired
+before COPS existed. Select an archived row and use **Edit selected** to correct
+identity, aliases, rack/RU, hardware, network-management, or lifecycle fields.
+These archive-only changes use atomic writes, preserve the record ID and edit
+history, and are rejected if the name or alias belongs to an active inventory
+or snapshot asset. Retired aliases remain excluded from future IPMI/SSH
+collection even if a stale CSV row is accidentally restored.
 
 ### Infrastructure groups
 

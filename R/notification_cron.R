@@ -102,46 +102,69 @@ cops_cron_config_ui <- function() {
     hr <- j$schedule$hour %||% "*"
     dow <- j$schedule$dow %||% "*"
     last <- j$last_run %||% "—"
-    div(class = "cops-ds-card compact",
-      div(class = "cops-ds-card-header", nm),
-      div(class = "cops-ds-card-body",
-        cops_ds_dl(
-          cops_ds_kv("Command", cmd),
-          cops_ds_kv("Schedule", paste0("min=", min, " hour=", hr, " dow=", dow)),
-          cops_ds_kv("Enabled", if (enabled) "YES" else "NO"),
-          cops_ds_kv("Last run", last)
-        )
-      )
+    div(class = paste("cops-cron-job", if (enabled) "is-enabled" else "is-disabled"),
+      div(class = "cops-cron-job-state",
+        span(class = "cops-cron-job-dot"),
+        div(strong(nm), tags$small(if (enabled) "Enabled" else "Disabled"))
+      ),
+      div(class = "cops-cron-job-command", span("Command"), code(cmd)),
+      div(class = "cops-cron-job-schedule",
+        span("Schedule"), strong(paste0("min ", min, " · hour ", hr, " · day ", dow))),
+      div(class = "cops-cron-job-last", span("Last run"), strong(last))
     )
   })
 
-  tagList(
-    h4("Cron Jobs"),
-    div(class = "cops-muted", "Scheduled commands run each minute from cops-cron. Times are server local."),
-    br(),
-    div(class = "cops-ds-flex-row",
-      div(class = "cops-ds-card compact",
-        div(class = "cops-ds-card-header", "Add job"),
-        div(class = "cops-ds-card-body",
+  enabled_count <- sum(vapply(jobs, function(job) isTRUE(job$enabled), logical(1)))
+  last_runs <- vapply(jobs, function(job) cops_or_dash(job$last_run, ""), "")
+  ran_count <- sum(nzchar(last_runs))
+
+  cops_config_workspace(
+    "Scheduled Jobs",
+    "Manage the approved COPS maintenance commands evaluated each minute using server-local time.",
+    icon_name = "calendar-alt",
+    eyebrow = "Automation scheduler",
+    badges = tagList(
+      cops_config_badge(paste(length(jobs), "configured"), "tasks", "info"),
+      cops_config_badge(paste(enabled_count, "enabled"), "play-circle", "good"),
+      cops_config_badge("Approved commands only", "shield-alt", "neutral")
+    ),
+    class = "cops-config-cron",
+    div(class = "cops-config-kpi-strip",
+      cops_ds_kpi("Configured jobs", length(jobs), "Saved schedules", "info"),
+      cops_ds_kpi("Enabled", enabled_count, "Eligible to run", if (enabled_count > 0) "good" else "neutral"),
+      cops_ds_kpi("Executed", ran_count, "Jobs with run history", "neutral")
+    ),
+    div(class = "cops-config-summary-grid cops-cron-editor-grid",
+      cops_config_panel("Add scheduled job",
+        subtitle = "Create a schedule for an allow-listed COPS command.",
+        icon_name = "plus-circle",
+        div(class = "cops-config-form-grid",
           textInput("cfg_cron_name", "Job name", placeholder = "e.g. process-outbox"),
           selectInput("cfg_cron_command", "Command", choices = CRON_COMMANDS),
-          textInput("cfg_cron_minute", "Minute (0-59 or *)", value = "*"),
-          textInput("cfg_cron_hour", "Hour (0-23 or *)", value = "*"),
-          textInput("cfg_cron_dow", "Day of week (0=Sun, 6=Sat, or *)", value = "*"),
+          div(class = "cops-cron-schedule-fields",
+            textInput("cfg_cron_minute", "Minute", value = "*"),
+            textInput("cfg_cron_hour", "Hour", value = "*"),
+            textInput("cfg_cron_dow", "Day", value = "*")),
+          p(class = "cops-config-field-help", "Use * for every interval. Day uses 0 for Sunday through 6 for Saturday."),
           actionButton("cfg_cron_add", "Add Cron Job", icon = icon("plus"),
-                       class = "cops-ds-btn cops-ds-btn-primary")
-        )
-      ),
-      if (length(jobs) > 0) div(class = "cops-ds-card compact",
-        div(class = "cops-ds-card-header", "Remove job"),
-        div(class = "cops-ds-card-body",
+                       class = "btn btn-sm btn-primary")
+        )),
+      cops_config_panel("Remove scheduled job",
+        subtitle = "Delete a saved schedule without running its command.",
+        icon_name = "trash-alt",
+        if (length(jobs) > 0) tagList(
           selectInput("cfg_cron_delete_name", "Select job", choices = names(jobs)),
           actionButton("cfg_cron_delete", "Delete Job", icon = icon("trash"),
-                       class = "cops-ds-btn cops-ds-btn-outline")
-        )
-      ) else NULL
+                       class = "btn btn-sm btn-danger")
+        ) else div(class = "cops-config-empty-inline", icon("calendar-times"), "No jobs are available to remove.")
+      )
     ),
-    br(),
-    if (length(job_rows) > 0) div(class = "cops-ds-col", job_rows) else div(class = "cops-muted", "No cron jobs configured.")
+    cops_config_panel("Configured schedules",
+      subtitle = "Current command, interval, state, and last-run evidence.",
+      icon_name = "stream",
+      if (length(job_rows) > 0) div(class = "cops-cron-job-list", job_rows) else
+        div(class = "cops-asset-empty", div(class = "cops-asset-empty-icon", icon("calendar")),
+            strong("No scheduled jobs"), p("Add an approved command schedule above."))
+    )
   )
 }

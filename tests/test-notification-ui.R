@@ -32,6 +32,7 @@ if (!grepl('id="notify_section"', markup, fixed = TRUE)) fail("missing notificat
 if (!grepl('id="notify_overview_panel"', markup, fixed = TRUE)) fail("overview is not lazy")
 if (!grepl('id="notify_settings_panel"', markup, fixed = TRUE)) fail("settings are not lazy")
 if (!grepl('id="notify_deliveries_panel"', markup, fixed = TRUE)) fail("deliveries are not lazy")
+if (!grepl("cops-config-workspace", markup, fixed = TRUE)) fail("notification workspace shell missing")
 if (elapsed > 0.75) fail(sprintf("static notification shell is unexpectedly slow: %.3fs", elapsed))
 
 recent <- data.frame(

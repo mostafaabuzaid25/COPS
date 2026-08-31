@@ -90,19 +90,224 @@ cops_retired_redact <- function(value) {
   lapply(value, cops_retired_redact)
 }
 
-cops_retired_write_record <- function(record, root = NULL) {
-  root <- cops_retired_root(root, create = TRUE)
-  path <- cops_retired_record_path(record$asset_name, root)
-  if (file.exists(path)) stop("Asset is already retired: ", record$asset_name)
+cops_retired_write_json <- function(record, path, overwrite = FALSE) {
+  if (file.exists(path) && !isTRUE(overwrite)) {
+    stop("Asset is already retired: ", record$asset_name)
+  }
   json <- jsonlite::toJSON(cops_retired_redact(record), auto_unbox = TRUE,
                            pretty = TRUE, null = "null", na = "null")
-  tmp <- tempfile(pattern = paste0(".", basename(path), "."), tmpdir = root)
+  tmp <- tempfile(pattern = paste0(".", basename(path), "."), tmpdir = dirname(path))
   on.exit(unlink(tmp), add = TRUE)
   writeLines(json, tmp, useBytes = TRUE)
   Sys.chmod(tmp, mode = "0600")
   if (!file.rename(tmp, path)) stop("Cannot atomically write retired asset record")
   Sys.chmod(path, mode = "0600")
   path
+}
+
+cops_retired_write_record <- function(record, root = NULL) {
+  root <- cops_retired_root(root, create = TRUE)
+  path <- cops_retired_record_path(record$asset_name, root)
+  cops_retired_write_json(record, path, overwrite = FALSE)
+}
+
+cops_retired_record_location <- function(asset_id, root = NULL) {
+  root <- cops_retired_root(root, create = FALSE)
+  asset_id <- cops_retired_text(asset_id)
+  if (!dir.exists(root) || !nzchar(asset_id)) return(NULL)
+  paths <- sort(list.files(root, pattern = "\\.json$", full.names = TRUE))
+  for (path in paths) {
+    record <- tryCatch(jsonlite::fromJSON(path, simplifyVector = FALSE),
+                       error = function(e) NULL)
+    if (is.list(record) && identical(cops_retired_text(record$asset_id), asset_id)) {
+      return(list(path = path, record = record))
+    }
+  }
+  NULL
+}
+
+cops_retired_form_timestamp <- function(value) {
+  value <- cops_retired_text(value)
+  if (!nzchar(value)) stop("Retirement date is required")
+  if (grepl("^[0-9]{4}-[0-9]{2}-[0-9]{2}$", value)) {
+    parsed <- as.Date(value, format = "%Y-%m-%d")
+    if (is.na(parsed)) stop("Retirement date is invalid")
+    return(paste0(format(parsed, "%Y-%m-%d"), "T00:00:00Z"))
+  }
+  parsed <- suppressWarnings(as.POSIXct(
+    value, tz = "UTC",
+    tryFormats = c("%Y-%m-%dT%H:%M:%SZ", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S")
+  ))
+  if (is.na(parsed)) stop("Retirement date must use YYYY-MM-DD or an ISO timestamp")
+  format(parsed, "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+}
+
+cops_retired_form_number <- function(value, label, minimum = 1L,
+                                     maximum = 100L, default = "") {
+  value <- cops_retired_text(value, default)
+  if (!nzchar(value)) return("")
+  parsed <- suppressWarnings(as.integer(value))
+  if (is.na(parsed) || parsed < minimum || parsed > maximum) {
+    stop(label, " must be between ", minimum, " and ", maximum)
+  }
+  as.character(parsed)
+}
+
+cops_retired_form_aliases <- function(value) {
+  if (is.null(value) || !length(value)) return(character(0))
+  raw <- paste(as.character(unlist(value, use.names = FALSE)), collapse = "\n")
+  aliases <- trimws(unlist(strsplit(raw, "[,\\n]", perl = TRUE), use.names = FALSE))
+  unique(aliases[nzchar(aliases)])
+}
+
+cops_retired_record_from_fields <- function(fields, actor = "", existing = NULL) {
+  if (!is.list(fields)) stop("Retired asset fields are required")
+  asset_name <- cops_retired_text(fields$asset_name)
+  if (!grepl("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$", asset_name)) {
+    stop("Asset name must contain only letters, numbers, dots, underscores, and hyphens")
+  }
+  retired_at <- cops_retired_form_timestamp(fields$retired_at)
+  rack <- cops_retired_text(fields$rack)
+  ru <- cops_retired_form_number(fields$ru, "Rack unit", 1L, 100L)
+  height <- cops_retired_form_number(fields$height, "Height", 1L, 100L, "1")
+  cluster <- cops_retired_text(fields$cluster)
+  type <- toupper(cops_retired_text(fields$type, "UNKNOWN"))
+  aliases <- unique(c(asset_name, cops_retired_form_aliases(fields$aliases),
+                      cops_retired_text(fields$high_bw),
+                      cops_retired_text(fields$low_bw),
+                      cops_retired_text(fields$ssh_host)))
+  aliases <- aliases[nzchar(aliases)]
+
+  row <- list(
+    hostname = asset_name,
+    rack = rack,
+    ru = ru,
+    height = height,
+    cluster = cluster,
+    high_bw = cops_retired_text(fields$high_bw),
+    low_bw = cops_retired_text(fields$low_bw),
+    ssh_host = cops_retired_text(fields$ssh_host),
+    type = type,
+    bmc_ip = cops_retired_text(fields$bmc_ip),
+    bmc_user = cops_retired_text(fields$bmc_user),
+    bmc_check = cops_retired_text(fields$bmc_check)
+  )
+
+  snapshot <- if (is.list(existing) && is.list(existing$snapshot)) existing$snapshot else list()
+  snapshot$node <- asset_name
+  snapshot$hostname <- asset_name
+  snapshot$cluster <- cluster
+  snapshot$type <- type
+  if (is.null(snapshot$collected_at)) snapshot$collected_at <- retired_at
+  snapshot$location <- modifyList(
+    if (is.list(snapshot$location)) snapshot$location else list(),
+    list(rack = rack, rack_unit = ru, height = height)
+  )
+  snapshot$hardware <- modifyList(
+    if (is.list(snapshot$hardware)) snapshot$hardware else list(),
+    list(
+      manufacturer = cops_retired_text(fields$manufacturer),
+      model = cops_retired_text(fields$model),
+      serial = cops_retired_text(fields$serial)
+    )
+  )
+  snapshot$bmc <- modifyList(
+    if (is.list(snapshot$bmc)) snapshot$bmc else list(),
+    list(status = "archived", address = cops_retired_text(fields$bmc_ip))
+  )
+
+  now <- format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+  actor <- cops_retired_text(actor, "unknown")
+  history <- if (is.list(existing) && is.list(existing$history)) existing$history else list()
+  history[[length(history) + 1L]] <- list(
+    changed_at = now,
+    changed_by = actor,
+    action = if (is.null(existing)) "legacy_record_created" else "retired_record_updated"
+  )
+  provenance <- if (is.list(existing) && is.list(existing$provenance)) {
+    existing$provenance
+  } else {
+    list(origin = "legacy_manual", recorded_at = now, recorded_by = actor)
+  }
+  inventory_rows <- if (is.list(existing) && is.list(existing$inventory_rows) &&
+                        length(existing$inventory_rows)) existing$inventory_rows else list(row)
+  inventory_rows[[1L]] <- row
+
+  list(
+    schema_version = COPS_RETIRED_SCHEMA_VERSION,
+    asset_id = if (is.list(existing)) cops_retired_text(existing$asset_id) else
+      cops_retired_asset_id(asset_name),
+    asset_name = asset_name,
+    status = "retired",
+    aliases = aliases,
+    retirement = list(
+      retired_at = retired_at,
+      retired_by = cops_retired_text(fields$retired_by, actor),
+      reason = cops_retired_text(fields$reason, "Legacy asset recorded after retirement")
+    ),
+    inventory_rows = inventory_rows,
+    snapshot = snapshot,
+    provenance = provenance,
+    history = history
+  )
+}
+
+cops_retired_assert_unique <- function(record, records, exclude_id = "") {
+  aliases <- cops_retired_record_aliases(record)
+  collision <- vapply(records, function(other) {
+    if (identical(cops_retired_text(other$asset_id), cops_retired_text(exclude_id))) return(FALSE)
+    any(aliases %in% cops_retired_record_aliases(other))
+  }, logical(1))
+  if (any(collision)) stop("An existing retired record already uses this asset name or alias")
+  invisible(TRUE)
+}
+
+cops_retired_assert_not_active <- function(record, inventory_path = NULL,
+                                           active_aliases = character(0)) {
+  aliases <- cops_retired_record_aliases(record)
+  active_aliases <- cops_retired_alias_key(active_aliases)
+  if (length(active_aliases) && any(aliases %in% active_aliases)) {
+    stop("This asset or alias still exists in the active COPS snapshot")
+  }
+  if (is.null(inventory_path) || !length(inventory_path) ||
+      !file.exists(as.character(inventory_path[1L]))) return(invisible(TRUE))
+  inventory <- cops_inventory_frame(as.character(inventory_path[1L]))
+  if (is.null(inventory) || !nrow(inventory)) return(invisible(TRUE))
+  collision <- any(vapply(aliases, function(alias) {
+    length(cops_retired_inventory_rows(inventory, alias)) > 0L
+  }, logical(1)))
+  if (collision) stop("This asset or alias still exists in active inventory")
+  invisible(TRUE)
+}
+
+cops_retired_create_legacy <- function(fields, actor = "", root = NULL,
+                                       inventory_path = NULL,
+                                       active_aliases = character(0)) {
+  root <- cops_retired_root(root, create = TRUE)
+  lock <- file.path(root, ".retire.lock")
+  if (!dir.create(lock, showWarnings = FALSE)) stop("Another retirement update is in progress")
+  on.exit(unlink(lock, recursive = TRUE), add = TRUE)
+  record <- cops_retired_record_from_fields(fields, actor = actor)
+  cops_retired_assert_unique(record, cops_retired_records(root))
+  cops_retired_assert_not_active(record, inventory_path, active_aliases)
+  path <- cops_retired_write_record(record, root)
+  list(ok = TRUE, record = cops_retired_redact(record), path = path)
+}
+
+cops_retired_update <- function(asset_id, fields, actor = "", root = NULL,
+                                inventory_path = NULL,
+                                active_aliases = character(0)) {
+  root <- cops_retired_root(root, create = TRUE)
+  lock <- file.path(root, ".retire.lock")
+  if (!dir.create(lock, showWarnings = FALSE)) stop("Another retirement update is in progress")
+  on.exit(unlink(lock, recursive = TRUE), add = TRUE)
+  located <- cops_retired_record_location(asset_id, root)
+  if (is.null(located)) stop("Retired asset record was not found")
+  record <- cops_retired_record_from_fields(fields, actor = actor, existing = located$record)
+  cops_retired_assert_unique(record, cops_retired_records(root), exclude_id = asset_id)
+  cops_retired_assert_not_active(record, inventory_path, active_aliases)
+  path <- cops_retired_write_json(record, located$path, overwrite = TRUE)
+  list(ok = TRUE, record = cops_retired_redact(record), path = path)
 }
 
 cops_retired_records <- function(root = NULL) {

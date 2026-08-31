@@ -1095,3 +1095,642 @@
   margin: 0;
   padding: 0;
 }
+
+/* ==========================================================================
+ * Network operations workspace
+ * ========================================================================== */
+
+.cops-network-workspace {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  padding: 12px 14px 20px;
+  color: var(--cops-text);
+}
+
+.cops-network-overview {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.cops-network-hero {
+  min-height: 104px;
+  background:
+    linear-gradient(112deg, rgba(9, 105, 218, .16), transparent 52%),
+    linear-gradient(292deg, rgba(47, 179, 68, .07), transparent 42%),
+    var(--cops-surface);
+}
+
+.cops-network-hero::after {
+  background: linear-gradient(90deg, transparent, var(--cops-info), var(--cops-good));
+}
+
+.cops-network-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.cops-network-kpi-strip .cops-ds-kpi {
+  min-height: 82px;
+  border-radius: 7px;
+  background: var(--cops-surface);
+  box-shadow: 0 4px 14px rgba(3, 10, 20, .055);
+}
+
+.cops-network-kpi-strip .cops-ds-kpi-value {
+  font-size: 20px;
+  font-weight: 750;
+  letter-spacing: -.02em;
+}
+
+.cops-network-kpi-strip .cops-ds-kpi.good { border-left: 3px solid var(--cops-good); }
+
+.cops-network-command-panel {
+  display: grid;
+  grid-template-columns: minmax(210px, .78fr) minmax(560px, 2.25fr) auto;
+  align-items: end;
+  gap: 14px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--cops-border);
+  border-radius: 7px;
+  background: var(--cops-surface);
+  box-shadow: 0 5px 16px rgba(3, 10, 20, .06);
+}
+
+.cops-network-command-copy {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  align-self: center;
+}
+
+.cops-network-command-icon,
+.cops-network-panel-icon {
+  display: grid;
+  flex: 0 0 32px;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  border: 1px solid var(--cops-border);
+  border-radius: 6px;
+  background: var(--cops-bg-2);
+  color: var(--cops-accent);
+  font-size: 12px;
+}
+
+.cops-network-command-copy h3,
+.cops-network-panel-title h3 {
+  margin: 0;
+  color: var(--cops-text);
+  font-size: 14px;
+  font-weight: 800;
+}
+
+.cops-network-command-copy p,
+.cops-network-panel-title p {
+  margin: 3px 0 0;
+  color: var(--cops-text-dim);
+  font-size: 10px;
+  line-height: 1.45;
+}
+
+.cops-network-filter-grid {
+  display: grid;
+  grid-template-columns: minmax(170px, 1.12fr) repeat(3, minmax(145px, 1fr));
+  align-items: end;
+  gap: 9px;
+  min-width: 0;
+}
+
+.cops-network-workspace .form-group,
+.cops-network-workspace .selectize-control {
+  margin-bottom: 0;
+}
+
+.cops-network-workspace label {
+  margin-bottom: 4px;
+  color: var(--cops-text-mute);
+  font-family: var(--cops-mono);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: .065em;
+  text-transform: uppercase;
+}
+
+.cops-network-workspace .form-control,
+.cops-network-workspace .selectize-input {
+  min-height: 34px;
+  border-color: var(--cops-border-2);
+  border-radius: 4px;
+  background: var(--cops-bg-1);
+  color: var(--cops-text);
+  box-shadow: none;
+  font-size: 11px;
+}
+
+.cops-network-workspace .selectize-dropdown {
+  border-color: var(--cops-border-2);
+  background: var(--cops-bg-1);
+  color: var(--cops-text);
+}
+
+.cops-network-export-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 7px;
+  min-height: 34px;
+}
+
+.cops-network-export-actions .btn,
+.cops-net-controls .btn {
+  min-height: 34px;
+  border-color: var(--cops-border-2);
+  border-radius: 4px;
+  background: var(--cops-bg-1);
+  color: var(--cops-text);
+  font-size: 10px;
+  font-weight: 750;
+}
+
+.cops-network-export-actions .btn:hover,
+.cops-network-export-actions .btn:focus-visible {
+  border-color: var(--cops-accent);
+  background: var(--cops-bg-2);
+  color: var(--cops-accent);
+}
+
+.cops-network-tabs {
+  min-width: 0;
+}
+
+.cops-network-tabs > .tabbable > .nav-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin: 0;
+  padding: 6px;
+  border: 1px solid var(--cops-border);
+  border-radius: 7px;
+  background: var(--cops-bg-2);
+}
+
+.cops-network-tabs > .tabbable > .nav-tabs > li { margin: 0; }
+
+.cops-network-tabs > .tabbable > .nav-tabs > li > a {
+  margin: 0;
+  padding: 9px 13px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--cops-text-dim);
+  font-family: var(--cops-mono);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: .055em;
+  text-transform: uppercase;
+}
+
+.cops-network-tabs > .tabbable > .nav-tabs > li > a:hover {
+  border-color: var(--cops-border);
+  background: var(--cops-bg-3);
+  color: var(--cops-text);
+}
+
+.cops-network-tabs > .tabbable > .nav-tabs > li.active > a,
+.cops-network-tabs > .tabbable > .nav-tabs > li.active > a:hover,
+.cops-network-tabs > .tabbable > .nav-tabs > li.active > a:focus {
+  border: 1px solid var(--cops-border-2);
+  background: var(--cops-surface);
+  color: var(--cops-accent);
+  box-shadow: inset 0 -2px 0 var(--cops-accent);
+}
+
+.cops-network-tabs > .tabbable > .tab-content {
+  min-width: 0;
+  padding-top: 12px;
+}
+
+.cops-network-panel {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--cops-border);
+  border-radius: 7px;
+  background: var(--cops-surface);
+  box-shadow: 0 5px 16px rgba(3, 10, 20, .07);
+}
+
+.cops-network-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 62px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--cops-border);
+  background: var(--cops-bg-2);
+}
+
+.cops-network-panel-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.cops-network-panel-body {
+  min-width: 0;
+  padding: 14px;
+}
+
+.cops-network-topology-panel .cops-network-panel-body {
+  padding: 10px;
+}
+
+.cops-network-datatable {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--cops-border);
+  border-radius: 5px;
+  background: var(--cops-bg-1);
+}
+
+.cops-network-datatable .dataTables_wrapper {
+  padding: 10px;
+  color: var(--cops-text) !important;
+}
+
+.cops-network-datatable table.dataTable {
+  border: 1px solid var(--cops-border) !important;
+  color: var(--cops-text) !important;
+}
+
+.cops-network-datatable table.dataTable thead th,
+.cops-network-datatable table.dataTable thead td {
+  padding: 9px !important;
+  border-color: var(--cops-border) !important;
+  background: var(--cops-bg-3) !important;
+  color: var(--cops-text-dim) !important;
+  font-family: var(--cops-mono);
+  font-size: 9px;
+  letter-spacing: .065em;
+  text-transform: uppercase;
+}
+
+.cops-network-datatable table.dataTable thead input {
+  min-width: 72px;
+  border: 1px solid var(--cops-border-2);
+  border-radius: 3px;
+  background: var(--cops-bg-1);
+  color: var(--cops-text);
+  font-family: var(--cops-mono);
+  font-size: 10px;
+}
+
+.cops-network-datatable table.dataTable tbody td {
+  padding: 9px !important;
+  border-color: var(--cops-border) !important;
+  background: var(--cops-bg-1) !important;
+  color: var(--cops-text-dim) !important;
+  font-size: 11px;
+}
+
+.cops-network-datatable table.dataTable tbody tr:hover td,
+.cops-network-datatable table.dataTable tbody tr.selected td {
+  background: var(--cops-bg-2) !important;
+  color: var(--cops-text) !important;
+}
+
+.cops-network-datatable .dataTables_length,
+.cops-network-datatable .dataTables_filter,
+.cops-network-datatable .dataTables_info,
+.cops-network-datatable .dataTables_paginate {
+  color: var(--cops-text-dim) !important;
+  font-size: 10px;
+}
+
+.cops-network-datatable .dataTables_length select,
+.cops-network-datatable .dataTables_filter input {
+  border-color: var(--cops-border-2);
+  border-radius: 3px;
+  background: var(--cops-bg-1);
+  color: var(--cops-text);
+}
+
+/* Topology canvas polish. The model and lazy expansion contract remain
+ * unchanged; these rules only align the canvas with the workspace shell. */
+.cops-network-topology-panel .cops-net-topology-legend {
+  gap: 6px;
+  margin: 0 0 9px;
+}
+
+.cops-net-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 8px;
+  border: 1px solid var(--cops-border);
+  border-radius: 999px;
+  background: var(--cops-bg-2);
+  color: var(--cops-text-dim);
+  font-family: var(--cops-mono);
+  font-size: 9px;
+  font-weight: 700;
+}
+
+.cops-net-legend-item .cops-net-legend-dot {
+  width: 8px;
+  height: 8px;
+  margin: 0;
+  box-shadow: 0 0 0 2px var(--cops-bg-1);
+}
+
+.cops-network-topology-panel .cops-net-flow-frame {
+  margin-top: 0;
+  border-color: var(--cops-border-2);
+  border-radius: 6px;
+  background:
+    radial-gradient(circle at 50% 0, var(--cops-net-accent-soft), transparent 30%),
+    var(--cops-net-bg);
+}
+
+.cops-network-topology-panel .cops-net-controls {
+  top: 9px;
+  right: 9px;
+  padding: 4px;
+  border: 1px solid var(--cops-border);
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--cops-net-bg) 92%, transparent);
+  box-shadow: 0 4px 12px var(--cops-net-shadow);
+}
+
+.cops-network-topology-panel .cops-net-controls .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 30px;
+  min-height: 29px;
+  padding: 4px 7px;
+}
+
+.cops-network-topology-panel .cops-net-card {
+  border-radius: 7px;
+  background: var(--cops-net-surface);
+  box-shadow: 0 6px 16px var(--cops-net-shadow),
+              0 0 0 1px color-mix(in srgb, var(--cops-net-domain-color) 28%, transparent);
+}
+
+.cops-network-topology-panel .cops-net-flow-domain {
+  border-top-width: 3px;
+  border-left-width: 3px;
+}
+
+.cops-network-topology-panel .cops-net-flow-branch-summary {
+  min-height: 32px;
+}
+
+.cops-network-topology-panel .cops-net-flow-branch-name {
+  font-size: .76rem;
+}
+
+.cops-network-topology-panel .cops-net-flow-node-name {
+  font-size: .76rem;
+}
+
+/* Findings */
+.cops-network-findings-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 12px;
+  padding: 12px;
+  border: 1px solid var(--cops-border);
+  border-radius: 6px;
+  background: var(--cops-bg-2);
+}
+
+.cops-network-findings-summary-copy {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.cops-network-findings-total {
+  display: grid;
+  min-width: 52px;
+  width: auto;
+  height: 39px;
+  padding: 0 8px;
+  place-items: center;
+  border: 1px solid var(--cops-border-2);
+  border-radius: 7px;
+  background: var(--cops-bg-1);
+  color: var(--cops-text);
+  font-size: 17px;
+  font-weight: 800;
+}
+
+.cops-network-findings-summary-copy div {
+  display: grid;
+  gap: 2px;
+}
+
+.cops-network-findings-summary-copy strong {
+  color: var(--cops-text);
+  font-size: 12px;
+}
+
+.cops-network-findings-summary-copy div > span {
+  color: var(--cops-text-dim);
+  font-size: 10px;
+}
+
+.cops-network-findings-counts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.cops-network-findings-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+}
+
+.cops-network-finding {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr);
+  gap: 10px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--cops-border);
+  border-left: 3px solid var(--cops-info);
+  border-radius: 6px;
+  background: var(--cops-bg-1);
+}
+
+.cops-network-finding.is-critical { border-left-color: var(--cops-bad); }
+.cops-network-finding.is-warning { border-left-color: var(--cops-warn); }
+
+.cops-network-finding-marker {
+  display: grid;
+  width: 31px;
+  height: 31px;
+  place-items: center;
+  border-radius: 6px;
+  background: var(--cops-bg-2);
+  color: var(--cops-info);
+}
+
+.cops-network-finding.is-critical .cops-network-finding-marker { color: var(--cops-bad); }
+.cops-network-finding.is-warning .cops-network-finding-marker { color: var(--cops-warn); }
+
+.cops-network-finding-content { min-width: 0; }
+
+.cops-network-finding-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cops-network-finding-category {
+  color: var(--cops-text);
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.cops-network-finding-message {
+  margin-top: 6px;
+  color: var(--cops-text-dim);
+  font-size: 11px;
+  line-height: 1.48;
+}
+
+.cops-network-finding-recommendation {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--cops-border);
+  color: var(--cops-text-dim);
+  font-size: 10px;
+  line-height: 1.45;
+}
+
+.cops-network-finding-recommendation > span {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--cops-text-mute);
+  font-family: var(--cops-mono);
+  font-size: 8px;
+  font-weight: 800;
+  letter-spacing: .07em;
+  text-transform: uppercase;
+}
+
+.cops-network-findings-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 170px;
+  padding: 22px;
+  border: 1px dashed var(--cops-border-2);
+  border-radius: 6px;
+  background: var(--cops-bg-2);
+  text-align: left;
+}
+
+.cops-network-findings-empty-icon {
+  display: grid;
+  width: 44px;
+  height: 44px;
+  place-items: center;
+  border: 1px solid color-mix(in srgb, var(--cops-good) 42%, var(--cops-border));
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--cops-good) 11%, var(--cops-bg-1));
+  color: var(--cops-good);
+  font-size: 18px;
+}
+
+.cops-network-findings-empty h4 {
+  margin: 0 0 4px;
+  color: var(--cops-text);
+  font-size: 14px;
+}
+
+.cops-network-findings-empty p {
+  margin: 0;
+  color: var(--cops-text-dim);
+  font-size: 11px;
+}
+
+.cops-network-findings-more {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px dashed var(--cops-border-2);
+  border-radius: 5px;
+  background: var(--cops-bg-2);
+  color: var(--cops-text-dim);
+  font-size: 10px;
+  text-align: center;
+}
+
+.cops-network-findings-more i { color: var(--cops-accent); }
+
+/* Subnet detail modal */
+.modal-body .cops-net-detail-summary {
+  grid-template-columns: repeat(4, minmax(120px, 1fr));
+}
+
+.modal-body .cops-net-detail-block {
+  border-color: var(--cops-border);
+  background: var(--cops-bg-2);
+}
+
+.modal-body .cops-net-detail-table {
+  border-color: var(--cops-border);
+  border-radius: 5px;
+  background: var(--cops-bg-1);
+}
+
+@media (max-width: 1320px) {
+  .cops-network-command-panel {
+    grid-template-columns: 1fr;
+    align-items: stretch;
+  }
+
+  .cops-network-command-copy { display: none; }
+  .cops-network-export-actions { justify-content: flex-start; }
+}
+
+@media (max-width: 980px) {
+  .cops-network-kpi-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .cops-network-filter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cops-network-findings-list { grid-template-columns: 1fr; }
+  .modal-body .cops-net-detail-summary { grid-template-columns: repeat(2, minmax(120px, 1fr)); }
+}
+
+@media (max-width: 680px) {
+  .cops-network-workspace { padding: 8px; }
+  .cops-network-hero { align-items: flex-start; min-height: 0; }
+  .cops-network-hero .cops-config-hero-side { display: none; }
+  .cops-network-kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cops-network-filter-grid { grid-template-columns: 1fr; }
+  .cops-network-export-actions { flex-wrap: wrap; }
+  .cops-network-tabs > .tabbable > .nav-tabs > li > a { padding: 8px 9px; font-size: 9px; }
+  .cops-network-panel-head { align-items: flex-start; }
+  .cops-network-panel-body { padding: 9px; }
+  .cops-network-findings-summary { align-items: flex-start; flex-direction: column; }
+  .cops-network-findings-counts { justify-content: flex-start; }
+  .modal-body .cops-net-detail-summary { grid-template-columns: 1fr; }
+}

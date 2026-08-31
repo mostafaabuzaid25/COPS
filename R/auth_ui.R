@@ -175,29 +175,47 @@ cops_reset_setup_ui <- function(secret = "", qr_svg = "") {
 
 #' Admin "Users & Access" page.
 cops_user_access_ui <- function() {
-  div(class = "cops-auth-admin",
-    h3("Users & Access"),
-    p(class = "cops-muted",
-      "Manage COPS access, application permissions, and enrollment invitations. Linux accounts and groups are never modified from this panel."),
-
-    # Section: Add / find Linux user -------------------------------------------
-    h4("Add Linux User to COPS"),
-    div(class = "cops-toolbar",
-      textInput("auth_add_user", "Linux username", value = "", width = "220px",
-                placeholder = "Type a Linux username"),
-      actionButton("auth_user_add", "Add / Invite", class = "btn btn-sm btn-primary"),
-      actionButton("auth_ca_send_all", "Email HTTPS CA to Allowed Users",
-                   class = "btn btn-sm btn-default"),
-      textInput("auth_user_search", "Search existing users", value = "", width = "180px",
-                placeholder = "username"),
-      selectInput("auth_user_filter_state", "State filter", width = "140px",
-                  choices = c("All" = "all", "PENDING" = "PENDING", "ALLOWED" = "ALLOWED", "BANNED" = "BANNED")),
-      actionButton("auth_user_refresh", "Refresh", class = "btn btn-sm")
+  cops_config_workspace(
+    "Users & Access",
+    "Manage COPS access state, application capabilities, and HTTPS trust delivery without modifying Linux accounts or groups.",
+    icon_name = "users-cog",
+    eyebrow = "Identity administration",
+    badges = tagList(
+      cops_config_badge("Linux accounts remain read-only", "user-shield", "good"),
+      cops_config_badge("Capability-based access", "key", "info")
     ),
-    DT::DTOutput("auth_user_table"),
-    hr(),
-    h4("Selected User"),
-    uiOutput("auth_user_detail")
+    class = "cops-config-users",
+    cops_config_panel(
+      "Access directory",
+      subtitle = "Invite a Linux user, search current access records, or distribute the public HTTPS root CA.",
+      icon_name = "address-book",
+      div(class = "cops-config-control-grid cops-config-user-controls",
+        textInput("auth_add_user", "Linux username", value = "",
+                  placeholder = "Type a Linux username"),
+        div(class = "cops-config-control-actions",
+          actionButton("auth_user_add", "Add / Invite", icon = icon("user-plus"),
+                       class = "btn btn-sm btn-primary"),
+          actionButton("auth_ca_send_all", "Email HTTPS CA", icon = icon("envelope"),
+                       class = "btn btn-sm btn-default")
+        ),
+        textInput("auth_user_search", "Search existing users", value = "",
+                  placeholder = "Username"),
+        selectInput("auth_user_filter_state", "Access state",
+                    choices = c("All states" = "all", "Pending" = "PENDING",
+                                "Allowed" = "ALLOWED", "Banned" = "BANNED")),
+        div(class = "cops-config-control-actions is-end",
+          actionButton("auth_user_refresh", "Refresh", icon = icon("sync"),
+                       class = "btn btn-sm btn-default")
+        )
+      ),
+      div(class = "cops-config-datatable", DT::DTOutput("auth_user_table"))
+    ),
+    cops_config_panel(
+      "Selected user",
+      subtitle = "Review identity evidence, active sessions, and extra COPS capabilities before applying changes.",
+      icon_name = "user-check",
+      div(class = "cops-config-selection", uiOutput("auth_user_detail"))
+    )
   )
 }
 
@@ -244,22 +262,32 @@ cops_user_permissions_ui <- function() {
 }
 
 cops_auth_config_ui <- function() {
-  div(class = "cops-auth-admin",
-    h3("Authentication"),
-    fluidRow(
-      column(6,
-        h4("Status"),
-        uiOutput("auth_status_summary")
-      ),
-      column(6,
-        h4("Mail"),
-        uiOutput("auth_mail_summary")
-      )
+  cops_config_workspace(
+    "Authentication & Audit",
+    "Inspect the active identity boundary, session authorization context, mail discovery, and sign-in audit evidence.",
+    icon_name = "fingerprint",
+    eyebrow = "Access control posture",
+    badges = tagList(
+      cops_config_badge("Linux / SSSD", "linux", "info"),
+      cops_config_badge("TOTP protected", "mobile-alt", "good"),
+      cops_config_badge("Read-only identity source", "lock", "neutral")
     ),
-    hr(),
-    h4("Audit Log"),
-    uiOutput("auth_audit_filters"),
-    DT::DTOutput("auth_audit_table")
+    class = "cops-config-auth",
+    div(class = "cops-config-summary-grid",
+      cops_config_panel("Authentication status",
+        subtitle = "Current session identity and effective authorization.",
+        icon_name = "id-badge", uiOutput("auth_status_summary")),
+      cops_config_panel("Mail discovery",
+        subtitle = "Read-only delivery transport detected on this host.",
+        icon_name = "mail-bulk", uiOutput("auth_mail_summary"))
+    ),
+    cops_config_panel(
+      "Authentication audit",
+      subtitle = "Filter recent security events by Linux username or event type.",
+      icon_name = "clipboard-list",
+      div(class = "cops-config-filterbar", uiOutput("auth_audit_filters")),
+      div(class = "cops-config-datatable", DT::DTOutput("auth_audit_table"))
+    )
   )
 }
 

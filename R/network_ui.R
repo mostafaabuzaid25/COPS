@@ -4,9 +4,9 @@
 
 #' Full tab UI for the Network Topology page.
 cops_network_tab <- function() {
-  div(style = "padding: 12px 14px;",
+  div(class = "cops-network-workspace",
     uiOutput("network_toolbar"),
-    uiOutput("network_main")
+    cops_network_main_ui()
   )
 }
 
@@ -45,34 +45,130 @@ cops_network_overview_ui <- function(model) {
 
 #' Toolbar with search/filter and the topology / infographic / tables tabs.
 cops_network_toolbar_ui <- function(model) {
-  if (is.null(model)) return(NULL)
+  ready <- !is.null(model)
+  subnet_choices <- c("All subnets" = "", if (ready) names(model$subnets) else character(0))
+  node_choices <- c("All nodes" = "", if (ready) model$node_names else character(0))
 
-  subnet_choices <- c("All subnets" = "", names(model$subnets))
-  node_choices <- c("All nodes" = "", model$node_names)
+  node_count <- if (ready) model$node_count %||% 0L else 0L
+  subnet_count <- if (ready) model$subnet_count %||% 0L else 0L
+  interface_count <- if (ready) model$total_interfaces %||% 0L else 0L
+  active_count <- if (ready) model$active_interfaces %||% 0L else 0L
+  bmc_count <- if (ready) model$bmc_network_count %||% 0L else 0L
+  finding_count <- if (ready && !is.null(model$findings)) length(model$findings) else 0L
+  discovered <- if (ready) model$coverage$discovered %||% 0L else 0L
+  total <- if (ready) model$coverage$total %||% node_count else 0L
+  reachability <- if (ready) model$coverage$percent %||% 0 else 0
+  coverage_kind <- if (!ready) "neutral" else if (reachability >= 90) "good" else "warn"
+  finding_kind <- if (finding_count > 0L) "warn" else "good"
 
-  div(class = "cops-toolbar",
-    div(class = "cops-toolbar-left",
-      textInput("network_search", "Search", placeholder = "hostname / IP / MAC", width = "180px"),
-      selectInput("network_filter_subnet", "Subnet", choices = subnet_choices, selected = "", width = "160px"),
-      selectInput("network_filter_node", "Node", choices = node_choices, selected = "", width = "160px"),
-      selectInput("network_filter_class", "Class", choices = c("All" = "", "Management" = "Management", "HPC" = "HPC / Fabric", "Production" = "Production / HPC", "BMC" = "BMC / OOB", "Storage" = "Storage", "Private" = "Internal / Private", "Unknown" = "Unknown"), selected = "", width = "140px")
+  div(class = "cops-network-overview",
+    div(class = "cops-config-hero cops-network-hero",
+      div(class = "cops-config-hero-copy",
+        div(class = "cops-config-hero-icon", shiny::icon("project-diagram")),
+        div(
+          div(class = "cops-config-eyebrow", "Network operations workspace"),
+          tags$h2("Network Discovery"),
+          tags$p("Explore the data-center network from domains and subnets through hardware groups, clusters, nodes, interfaces, routes, and out-of-band management.")
+        )
+      ),
+      div(class = "cops-config-hero-side",
+        div(class = "cops-config-badges",
+          cops_config_badge(if (ready) "Discovery ready" else "Awaiting snapshot",
+                            if (ready) "check-circle" else "clock", if (ready) "good" else "warn"),
+          cops_config_badge(sprintf("%s nodes", format(node_count, big.mark = ",")), "server", "info"),
+          cops_config_badge(sprintf("%s subnets", format(subnet_count, big.mark = ",")), "network-wired", "neutral")
+        )
+      )
     ),
-    div(class = "cops-toolbar-right",
-      downloadButton("network_download_csv", "CSV", class = "btn btn-sm btn-default"),
-      downloadButton("network_download_json", "JSON", class = "btn btn-sm btn-default")
+    div(class = "cops-network-kpi-strip",
+      cops_ds_kpi("Reachability", if (ready) sprintf("%.1f%%", reachability) else "—",
+                  if (ready) sprintf("%s of %s nodes discovered", format(discovered, big.mark = ","), format(total, big.mark = ",")) else "Run a full refresh", coverage_kind),
+      cops_ds_kpi("Interfaces", format(interface_count, big.mark = ","),
+                  sprintf("%s active", format(active_count, big.mark = ",")), "info"),
+      cops_ds_kpi("Address families", if (ready) sprintf("%s / %s", format(model$ipv4_count %||% 0L, big.mark = ","), format(model$ipv6_count %||% 0L, big.mark = ",")) else "—",
+                  "IPv4 / IPv6", "neutral"),
+      cops_ds_kpi("BMC networks", format(bmc_count, big.mark = ","),
+                  "Detected out-of-band address ranges", if (bmc_count > 0L) "info" else "neutral"),
+      cops_ds_kpi("Findings", format(finding_count, big.mark = ","),
+                  if (finding_count > 0L) "Review prioritized network health" else "No active network findings", finding_kind)
+    ),
+    div(class = "cops-network-command-panel",
+      div(class = "cops-network-command-copy",
+        div(class = "cops-network-command-icon", shiny::icon("filter")),
+        div(
+          tags$h3("Scope and export"),
+          tags$p("Filters update the flow focus and interface inventory without rebuilding the discovery model.")
+        )
+      ),
+      div(class = "cops-network-filter-grid",
+        textInput("network_search", "Search", placeholder = "Hostname / IP / MAC"),
+        selectInput("network_filter_subnet", "Subnet", choices = subnet_choices, selected = ""),
+        selectInput("network_filter_node", "Node", choices = node_choices, selected = ""),
+        selectInput("network_filter_class", "Network class",
+                    choices = c("All classes" = "", "Management" = "Management",
+                                "HPC / Fabric" = "HPC / Fabric", "Production / HPC" = "Production / HPC",
+                                "BMC / OOB" = "BMC / OOB", "Storage" = "Storage",
+                                "Internal / Private" = "Internal / Private", "Unknown" = "Unknown"),
+                    selected = "")
+      ),
+      div(class = "cops-network-export-actions",
+        downloadButton("network_download_csv", "Export CSV", icon = shiny::icon("file-csv"),
+                       class = "btn btn-sm btn-default"),
+        downloadButton("network_download_json", "Export JSON", icon = shiny::icon("file-code"),
+                       class = "btn btn-sm btn-default")
+      )
     )
   )
 }
 
-#' Main body with tabset of topology, infographic, tables and health.
+#' Wrap a Network subtab in the shared operational panel treatment.
+cops_network_panel_ui <- function(title, subtitle, icon_name, ..., class = NULL) {
+  div(class = paste("cops-network-panel", class),
+    div(class = "cops-network-panel-head",
+      div(class = "cops-network-panel-title",
+        span(class = "cops-network-panel-icon", shiny::icon(icon_name)),
+        div(tags$h3(title), tags$p(subtitle))
+      )
+    ),
+    div(class = "cops-network-panel-body", ...)
+  )
+}
+
+#' Main body with topology, inventory tables, and health findings.
 cops_network_main_ui <- function() {
-  tabsetPanel(id = "network_tabs", type = "tabs", selected = "Topology",
-    tabPanel("Topology", uiOutput("network_infographic")),
-    tabPanel("Subnets", DT::DTOutput("network_subnets_table")),
-    tabPanel("Interfaces", DT::DTOutput("network_interfaces_table")),
-    tabPanel("Routes", DT::DTOutput("network_routes_table")),
-    tabPanel("BMC", DT::DTOutput("network_bmc_table")),
-    tabPanel("Health / Findings", uiOutput("network_findings"))
+  div(class = "cops-network-tabs",
+    tabsetPanel(id = "network_tabs", type = "tabs", selected = "Topology",
+      tabPanel("Topology",
+        cops_network_panel_ui("Discovery flow",
+          "Expand a subnet into hardware groups and clusters, then select a node to open its topology drawer and interface details.",
+          "project-diagram", uiOutput("network_infographic"), class = "cops-network-topology-panel")
+      ),
+      tabPanel("Subnets",
+        cops_network_panel_ui("Subnet inventory",
+          "Discovered network ranges, classifications, capacity, gateways, and node coverage.",
+          "network-wired", div(class = "cops-network-datatable", DT::DTOutput("network_subnets_table")))
+      ),
+      tabPanel("Interfaces",
+        cops_network_panel_ui("Interface inventory",
+          "Searchable node interfaces with address, state, media, and network classification details.",
+          "ethernet", div(class = "cops-network-datatable", DT::DTOutput("network_interfaces_table")))
+      ),
+      tabPanel("Routes",
+        cops_network_panel_ui("Route inventory",
+          "Collected host routes, gateways, destinations, and routing ownership across the fleet.",
+          "route", div(class = "cops-network-datatable", DT::DTOutput("network_routes_table")))
+      ),
+      tabPanel("BMC",
+        cops_network_panel_ui("Out-of-band networks",
+          "BMC interfaces and private management ranges detected independently from production traffic.",
+          "microchip", div(class = "cops-network-datatable", DT::DTOutput("network_bmc_table")))
+      ),
+      tabPanel("Health / Findings",
+        cops_network_panel_ui("Network health",
+          "Prioritized discovery, addressing, link-state, and routing observations with recommended action.",
+          "heartbeat", uiOutput("network_findings"), class = "cops-network-findings-panel")
+      )
+    )
   )
 }
 
@@ -358,19 +454,19 @@ cops_network_infographic_legacy_ui <- function(model) {
 
 cops_network_infographic_ui <- function() {
   tagList(
-    div(class = "cops-net-topology-legend",
-      tags$span(class = "cops-net-legend-dot", style = "background:#3fb950;"), "Management",
-      tags$span(class = "cops-net-legend-dot", style = "background:#58a6ff;"), "HPC / Compute",
-      tags$span(class = "cops-net-legend-dot", style = "background:#f0883e;"), "Storage",
-      tags$span(class = "cops-net-legend-dot", style = "background:#a371f7;"), "BMC / OOB",
-      tags$span(class = "cops-net-legend-dot", style = "background:#9fcff0;"), "Internal / Private",
-      tags$span(class = "cops-net-legend-dot", style = "background:#8b949e;"), "Unknown"
+    div(class = "cops-net-topology-legend", `aria-label` = "Network domain legend",
+      tags$span(class = "cops-net-legend-item", tags$span(class = "cops-net-legend-dot", style = "background:#3fb950;"), "Management"),
+      tags$span(class = "cops-net-legend-item", tags$span(class = "cops-net-legend-dot", style = "background:#58a6ff;"), "HPC / Compute"),
+      tags$span(class = "cops-net-legend-item", tags$span(class = "cops-net-legend-dot", style = "background:#f0883e;"), "Storage"),
+      tags$span(class = "cops-net-legend-item", tags$span(class = "cops-net-legend-dot", style = "background:#a371f7;"), "BMC / OOB"),
+      tags$span(class = "cops-net-legend-item", tags$span(class = "cops-net-legend-dot", style = "background:#9fcff0;"), "Internal / Private"),
+      tags$span(class = "cops-net-legend-item", tags$span(class = "cops-net-legend-dot", style = "background:#8b949e;"), "Unknown")
     ),
     div(class = "cops-net-flow-frame", id = "cops-net-flow-frame",
       div(class = "cops-net-controls",
-        tags$button(type = "button", class = "btn btn-sm btn-default", onclick = "copsFlowZoom(1.1);", "+", title = "Zoom in"),
-        tags$button(type = "button", class = "btn btn-sm btn-default", onclick = "copsFlowZoom(0.9);", "-", title = "Zoom out"),
-        tags$button(type = "button", class = "btn btn-sm btn-default", onclick = "copsFlowFit();", "Fit", title = "Fit topology")
+        tags$button(type = "button", class = "btn btn-sm btn-default", onclick = "copsFlowZoom(1.1);", shiny::icon("plus"), tags$span(class = "sr-only", "Zoom in"), title = "Zoom in"),
+        tags$button(type = "button", class = "btn btn-sm btn-default", onclick = "copsFlowZoom(0.9);", shiny::icon("minus"), tags$span(class = "sr-only", "Zoom out"), title = "Zoom out"),
+        tags$button(type = "button", class = "btn btn-sm btn-default cops-net-fit-button", onclick = "copsFlowFit();", shiny::icon("expand-arrows-alt"), " Fit", title = "Fit topology")
       ),
       div(class = "cops-net-flow-viewport", id = "cops-net-flow-viewport", tabindex = "0",
         div(class = "cops-net-flow-stage", id = "cops-net-flow-stage",
@@ -516,21 +612,57 @@ cops_network_vis <- function(model) {
 
 #' Render a list of findings with level badges.
 cops_network_findings_ui <- function(model) {
-  if (is.null(model) || length(model$findings) == 0) return(div(class = "cops-empty", "No network health findings."))
+  if (is.null(model) || length(model$findings) == 0) {
+    return(div(class = "cops-network-findings-empty",
+      span(class = "cops-network-findings-empty-icon", shiny::icon("check-circle")),
+      div(tags$h4("No active network findings"), tags$p("Discovery, interface state, addressing, and route checks are currently clear."))
+    ))
+  }
 
   level_kind <- function(l) switch(l, critical = "bad", warning = "warn", info = "neutral", "neutral")
-  items <- lapply(model$findings, function(f) {
-    div(class = "cops-section", style = "padding: 10px 14px; margin: 6px 0;",
-      div(class = "cops-toolbar-left",
-        cops_pill(toupper(f$level), level_kind(f$level)),
-        span(style = "margin-left: 8px; color: var(--cops-text); font-weight: 600;", f$category)
+  levels <- tolower(vapply(model$findings, function(f) cops_net_or(f$level, "info"), character(1)))
+  counts <- table(factor(levels, levels = c("critical", "warning", "info")))
+  priority <- match(levels, c("critical", "warning", "info"), nomatch = 4L)
+  ordered_findings <- model$findings[order(priority, seq_along(priority))]
+  visible_findings <- head(ordered_findings, 100L)
+  hidden_count <- max(0L, length(model$findings) - length(visible_findings))
+  items <- lapply(visible_findings, function(f) {
+    level <- tolower(cops_net_or(f$level, "info"))
+    div(class = paste("cops-network-finding", paste0("is-", level)),
+      div(class = "cops-network-finding-marker",
+        shiny::icon(if (level == "critical") "times-circle" else if (level == "warning") "exclamation-triangle" else "info-circle")
       ),
-      div(style = "margin-top: 6px; color: var(--cops-text);", f$message),
-      if (nzchar(cops_net_or(f$recommendation, ""))) div(style = "margin-top: 4px; color: var(--cops-text-dim); font-size: 12px;",
-                                                          paste("Recommendation:", f$recommendation)) else NULL
+      div(class = "cops-network-finding-content",
+        div(class = "cops-network-finding-head",
+          span(class = "cops-network-finding-category", f$category),
+          cops_pill(toupper(level), level_kind(level))
+        ),
+        div(class = "cops-network-finding-message", f$message),
+        if (nzchar(cops_net_or(f$recommendation, ""))) div(class = "cops-network-finding-recommendation",
+          span("Recommended action"), f$recommendation) else NULL
+      )
     )
   })
-  do.call(tagList, items)
+  tagList(
+    div(class = "cops-network-findings-summary",
+      div(class = "cops-network-findings-summary-copy",
+        span(class = "cops-network-findings-total", as.character(length(model$findings))),
+        div(tags$strong("Active observations"),
+            tags$span(if (hidden_count > 0L) sprintf("Showing the highest-priority %d", length(visible_findings)) else "Ordered by discovery priority"))
+      ),
+      div(class = "cops-network-findings-counts",
+        cops_pill(sprintf("%d critical", counts[["critical"]]), "bad"),
+        cops_pill(sprintf("%d warning", counts[["warning"]]), "warn"),
+        cops_pill(sprintf("%d info", counts[["info"]]), "neutral")
+      )
+    ),
+    do.call(tags$div, c(list(class = "cops-network-findings-list"), items)),
+    if (hidden_count > 0L) div(class = "cops-network-findings-more",
+      shiny::icon("layer-group"),
+      span(sprintf("%s additional informational observations are summarized here to keep the page responsive. The complete collection remains available in Export JSON.",
+                   format(hidden_count, big.mark = ",")))
+    ) else NULL
+  )
 }
 
 # ---------------------------------------------------------------------------

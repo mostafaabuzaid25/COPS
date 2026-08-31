@@ -198,3 +198,50 @@ cops_ds_uptime <- function(seconds) {
 cops_ds_section_title <- function(title) div(class = "cops-ds-section-title", title)
 cops_ds_flex <- function(...) div(class = "cops-ds-flex-row", ...)
 cops_ds_stack <- function(..., gap = "md") div(class = paste0("cops-ds-stack-", gap), ...)
+
+# ---------------------------------------------------------------------------
+# Config workspaces
+# ---------------------------------------------------------------------------
+cops_config_badge <- function(text, icon_name = NULL, kind = "neutral") {
+  span(class = paste("cops-config-badge", paste0("is-", kind)),
+       if (!is.null(icon_name)) shiny::icon(icon_name) else NULL,
+       text)
+}
+
+cops_config_workspace <- function(title, subtitle, ..., icon_name = "sliders-h",
+                                  eyebrow = "Configuration workspace",
+                                  badges = NULL, actions = NULL, class = NULL) {
+  div(class = paste("cops-config-workspace", class),
+    div(class = "cops-config-hero",
+      div(class = "cops-config-hero-copy",
+        div(class = "cops-config-hero-icon", shiny::icon(icon_name)),
+        div(
+          div(class = "cops-config-eyebrow", eyebrow),
+          tags$h2(title),
+          tags$p(subtitle)
+        )
+      ),
+      if (!is.null(badges) || !is.null(actions)) {
+        div(class = "cops-config-hero-side",
+          if (!is.null(badges)) div(class = "cops-config-badges", badges),
+          if (!is.null(actions)) div(class = "cops-config-hero-actions", actions)
+        )
+      } else NULL
+    ),
+    div(class = "cops-config-workspace-body", ...)
+  )
+}
+
+cops_config_panel <- function(title, ..., subtitle = NULL, icon_name = NULL,
+                              actions = NULL, class = NULL) {
+  div(class = paste("cops-config-panel", class),
+    div(class = "cops-config-panel-head",
+      div(class = "cops-config-panel-title",
+        if (!is.null(icon_name)) span(class = "cops-config-panel-icon", shiny::icon(icon_name)) else NULL,
+        div(tags$h3(title), if (!is.null(subtitle)) tags$p(subtitle) else NULL)
+      ),
+      if (!is.null(actions)) div(class = "cops-config-panel-actions", actions) else NULL
+    ),
+    div(class = "cops-config-panel-body", ...)
+  )
+}

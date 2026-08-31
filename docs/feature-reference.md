@@ -14,11 +14,10 @@ service, hardware capability, and user permission are present.
 | **Clusters** | Cluster filter, Slurm node state, partitions, allocation, reasons, GRES | Slurm collector |
 | **Jobs** | Running/completing job inventory and resource details | Slurm collector |
 | **Hardware Issues** | Consolidated health, sensor, SEL, reachability, and hardware findings | IPMI + SSH + Slurm |
-| **Inventory** | Searchable active fleet plus durable read-only retired assets and preserved final node drawers | Rack CSV + retired asset archive + merged snapshot |
 | **Network Topology** | Domain → subnet → node flow, lazy expansion, search, filters, subnet details, interface/routes/BMC tables and health | OS network discovery + BMC + inventory |
 | **Reports** | Cached Data Center and Network reports, HTML/PDF open/download, explicit regeneration | Latest completed merged snapshot |
 | **Documentation** | Searchable categorized guides, inline Markdown, diagrams, contents, print, and download | Curated repository Markdown |
-| **Config** | Inventory, authentication, HTTPS security, users/permissions, notifications, cron, infrastructure groups, and colors | Configuration + auth/notification stores |
+| **Config** | Unified workspaces for active inventory, editable/legacy retired assets, authentication, HTTPS security, users/permissions, notifications, cron, infrastructure groups, and colors | Configuration + retired archive + auth/notification stores |
 
 ## Node drawer
 
@@ -36,7 +35,7 @@ service, hardware capability, and user permission are present.
 The active drawer header includes an administrator-only **Retire Asset**
 action. Retirement archives the final normalized node record, removes its
 inventory row, excludes all known aliases from collection, and exposes the
-record through **Inventory > Retired** without operational controls.
+record through **Config > Inventory > Retired Assets** without operational controls.
 
 ## Collection and data model
 

@@ -290,26 +290,8 @@ cops_main_app_ui <- function() {
         uiOutput("issues_view"))
     ),
 
-    tabPanel("INVENTORY", value = "Inventory",
-      div(style = "padding: 12px 14px;",
-        tabsetPanel(id = "inventory_tabs", type = "tabs",
-          tabPanel("Active",
-            uiOutput("inventory_summary"),
-            DT::DTOutput("inventory_table")
-          ),
-          tabPanel("Retired",
-            uiOutput("retired_inventory_summary"),
-            DT::DTOutput("retired_inventory_table")
-          )
-        )
-      )
-    ),
-
     tabPanel("Network Topology",
-      div(style = "padding: 12px 14px;",
-        uiOutput("network_toolbar"),
-        cops_network_main_ui()
-      )
+      cops_network_tab()
     ),
 
     tabPanel("REPORTS", value = "Reports",
@@ -1569,7 +1551,7 @@ server <- function(input, output, session) {
       div(class = "cops-retire-confirm",
         div(class = "cops-banner cops-banner-warn",
           strong("This removes the asset from active COPS inventory and collection. "),
-          "Its final inventory assignment and complete current node snapshot will remain available in Inventory > Retired."),
+          "Its final inventory assignment and complete current node snapshot will remain available in Config > Inventory > Retired Assets."),
         cops_kv("Node", node),
         cops_kv("Power", cops_or_dash(nd$bmc$power_state, "unknown")),
         cops_kv("Active jobs", active_jobs),
@@ -2261,13 +2243,36 @@ server <- function(input, output, session) {
   output$retired_inventory_summary <- renderUI({
     frame <- retired_inventory_frame()
     count <- if (is.null(frame)) 0L else nrow(frame)
+    snapshots <- if (is.null(frame)) 0L else
+      sum(nzchar(frame[["Final Snapshot"]]) & frame[["Final Snapshot"]] != "—")
+    latest <- "No retirements"
+    if (!is.null(frame) && nrow(frame) > 0L) {
+      retired_at <- suppressWarnings(as.POSIXct(frame[["Retired At"]], tz = "UTC"))
+      if (any(!is.na(retired_at))) {
+        latest <- format(max(retired_at, na.rm = TRUE), "%b %d, %Y")
+      }
+    }
     tagList(
-      div(class = "cops-legend",
-        span(sprintf("%d retired asset%s", count, if (count == 1L) "" else "s")),
-        span("Read-only archive"),
-        span("Excluded from collection")),
-      div(class = "cops-note",
-        "Select an asset to open its preserved final node drawer. Retired records retain inventory, hardware, telemetry, topology, scheduler, job, and SEL evidence without exposing operational controls.")
+      div(class = "cops-asset-retired-summary",
+        div(class = "cops-asset-mini-stat",
+          span("Archived assets"), strong(format(count, big.mark = ",")),
+          tags$small("Removed from active collection")),
+        div(class = "cops-asset-mini-stat",
+          span("Final snapshots"), strong(format(snapshots, big.mark = ",")),
+          tags$small("Preserved evidence records")),
+        div(class = "cops-asset-mini-stat",
+          span("Latest retirement"), strong(latest),
+          tags$small("Most recent lifecycle action"))
+      ),
+      div(class = "cops-asset-archive-note",
+        icon("circle-info"),
+        div(
+          tags$strong("Protected evidence with editable catalog metadata"),
+          tags$span(
+            "Select an asset to open its final node drawer. Administrators can correct identity, location, hardware, and lifecycle fields; collected telemetry and operational controls remain preserved and inactive."
+          )
+        )
+      )
     )
   })
 
@@ -2282,18 +2287,212 @@ server <- function(input, output, session) {
         check.names = FALSE
       )
     }
-    dt <- DT::datatable(frame, rownames = FALSE, selection = "single", filter = "top",
+    dt <- DT::datatable(frame, rownames = FALSE, selection = "single",
       options = list(
-        pageLength = 25, scrollX = TRUE, order = list(list(3, "desc")), stateSave = TRUE,
+        pageLength = 20, lengthMenu = c(10, 20, 50, 100), scrollX = TRUE,
+        order = list(list(3, "desc")), stateSave = TRUE, autoWidth = TRUE,
         columnDefs = list(
           list(targets = 0, visible = FALSE, searchable = FALSE),
           list(targets = "_all", className = "dt-head-left")
         ),
-        dom = "lfrtip"
+        language = list(
+          search = "Find archived asset:",
+          lengthMenu = "Show _MENU_ assets",
+          info = "Showing _START_–_END_ of _TOTAL_ retired assets",
+          infoEmpty = "No retired assets",
+          emptyTable = "No assets have been retired."
+        ),
+        dom = '<"cops-dt-toolbar"lf>rt<"cops-dt-footer"ip>'
       ),
       class = "compact stripe hover")
-    DT::formatStyle(dt, "Status", color = "var(--cops-warn)", fontWeight = "bold")
+    dt <- DT::formatStyle(dt, "Asset", fontWeight = "700")
+    DT::formatStyle(dt, "Status", color = "var(--cops-warn)", fontWeight = "800")
   })
+
+  retired_edit_id <- reactiveVal(NULL)
+  retired_drawer_record <- reactiveVal(NULL)
+
+  retired_selected_record <- reactive({
+    frame <- retired_inventory_frame()
+    selected <- input$retired_inventory_table_rows_selected
+    if (is.null(frame) || is.null(selected) || length(selected) != 1L ||
+        selected[1L] < 1L || selected[1L] > nrow(frame)) return(NULL)
+    retired_records()[[frame$RecordKey[selected[1L]]]]
+  })
+
+  show_retired_editor <- function(record = NULL) {
+    editing <- is.list(record)
+    row <- if (editing && is.list(record$inventory_rows) &&
+               length(record$inventory_rows)) record$inventory_rows[[1L]] else list()
+    snapshot <- if (editing && is.list(record$snapshot)) record$snapshot else list()
+    hardware <- if (is.list(snapshot$hardware)) snapshot$hardware else list()
+    bmc <- if (is.list(snapshot$bmc)) snapshot$bmc else list()
+    retirement <- if (editing && is.list(record$retirement)) record$retirement else list()
+    aliases <- if (editing) {
+      paste(unique(as.character(unlist(record$aliases, use.names = FALSE))), collapse = "\n")
+    } else ""
+    retired_at <- cops_retired_text(retirement$retired_at,
+                                    format(Sys.Date(), "%Y-%m-%d"))
+    if (nchar(retired_at) >= 10L) retired_at <- substr(retired_at, 1L, 10L)
+
+    showModal(modalDialog(
+      title = if (editing) paste("Edit retired asset —", record$asset_name) else
+        "Add legacy retired asset",
+      size = "xl", easyClose = FALSE,
+      footer = tagList(
+        modalButton("Cancel"),
+        actionButton("retired_form_save",
+                     if (editing) "Save retired record" else "Add to retired archive",
+                     icon = icon("save"), class = "btn btn-primary")
+      ),
+      div(class = "cops-retired-editor",
+        div(class = "cops-retired-editor-note",
+          icon("archive"),
+          div(
+            strong(if (editing) "Edit preserved asset metadata" else "Record equipment that predates COPS"),
+            span("This creates or updates archive metadata only. It does not run collection, scheduler, or power actions.")
+          )
+        ),
+        div(class = "cops-retired-editor-grid",
+          div(class = "cops-retired-editor-section",
+            div(class = "cops-retired-editor-title", icon("server"), "Identity & aliases"),
+            textInput("retired_form_asset_name", "Asset name",
+                      value = if (editing) cops_retired_text(record$asset_name) else "",
+                      placeholder = "e.g. legacy-gpu01"),
+            textAreaInput("retired_form_aliases", "Known aliases", value = aliases,
+                          rows = 4, resize = "vertical",
+                          placeholder = "One hostname or alias per line"),
+            div(class = "cops-retired-form-row",
+              textInput("retired_form_type", "Asset type",
+                        value = cops_retired_text(row$type, cops_retired_text(snapshot$type, "UNKNOWN"))),
+              textInput("retired_form_cluster", "Cluster / group",
+                        value = cops_retired_text(row$cluster, cops_retired_text(snapshot$cluster)))
+            )
+          ),
+          div(class = "cops-retired-editor-section",
+            div(class = "cops-retired-editor-title", icon("map-marker-alt"), "Location & lifecycle"),
+            div(class = "cops-retired-form-row is-three",
+              textInput("retired_form_rack", "Rack", value = cops_retired_text(row$rack)),
+              textInput("retired_form_ru", "Rack unit", value = cops_retired_text(row$ru)),
+              textInput("retired_form_height", "Height (U)", value = cops_retired_text(row$height, "1"))
+            ),
+            div(class = "cops-retired-form-row",
+              textInput("retired_form_date", "Retirement date", value = retired_at,
+                        placeholder = "YYYY-MM-DD"),
+              textInput("retired_form_by", "Retired by",
+                        value = cops_retired_text(retirement$retired_by, session_user()))
+            ),
+            textAreaInput("retired_form_reason", "Retirement reason",
+                          value = cops_retired_text(retirement$reason), rows = 3,
+                          placeholder = "Lifecycle, replacement, disposition, or known context")
+          ),
+          div(class = "cops-retired-editor-section",
+            div(class = "cops-retired-editor-title", icon("microchip"), "Hardware evidence"),
+            textInput("retired_form_manufacturer", "Manufacturer",
+                      value = cops_retired_text(hardware$manufacturer)),
+            textInput("retired_form_model", "Model",
+                      value = cops_retired_text(hardware$model, cops_retired_text(hardware$product_name))),
+            textInput("retired_form_serial", "Serial number",
+                      value = cops_retired_text(hardware$serial, cops_retired_text(hardware$serial_number)))
+          ),
+          div(class = "cops-retired-editor-section cops-retired-editor-network",
+            div(class = "cops-retired-editor-title", icon("network-wired"), "Network & management identity"),
+            div(class = "cops-retired-form-row is-three",
+              textInput("retired_form_high_bw", "High-bandwidth host", value = cops_retired_text(row$high_bw)),
+              textInput("retired_form_low_bw", "Low-bandwidth host", value = cops_retired_text(row$low_bw)),
+              textInput("retired_form_ssh_host", "SSH host", value = cops_retired_text(row$ssh_host))
+            ),
+            div(class = "cops-retired-form-row is-three",
+              textInput("retired_form_bmc_ip", "BMC IP",
+                        value = cops_retired_text(row$bmc_ip, cops_retired_text(bmc$address))),
+              textInput("retired_form_bmc_user", "BMC user", value = cops_retired_text(row$bmc_user)),
+              textInput("retired_form_bmc_check", "BMC method / check", value = cops_retired_text(row$bmc_check))
+            )
+          )
+        )
+      )
+    ))
+  }
+
+  observeEvent(input$retired_add_legacy, {
+    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    retired_edit_id(NULL)
+    show_retired_editor()
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$retired_edit_selected, {
+    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    record <- retired_selected_record()
+    if (is.null(record)) {
+      showNotification("Select a retired asset first", type = "warning", duration = 4)
+      return()
+    }
+    retired_edit_id(cops_retired_text(record$asset_id))
+    show_retired_editor(record)
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$retired_edit_from_drawer, {
+    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    record <- retired_drawer_record()
+    if (is.null(record)) return()
+    retired_edit_id(cops_retired_text(record$asset_id))
+    show_retired_editor(record)
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$retired_form_save, {
+    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    fields <- list(
+      asset_name = input$retired_form_asset_name,
+      aliases = input$retired_form_aliases,
+      type = input$retired_form_type,
+      cluster = input$retired_form_cluster,
+      rack = input$retired_form_rack,
+      ru = input$retired_form_ru,
+      height = input$retired_form_height,
+      retired_at = input$retired_form_date,
+      retired_by = input$retired_form_by,
+      reason = input$retired_form_reason,
+      manufacturer = input$retired_form_manufacturer,
+      model = input$retired_form_model,
+      serial = input$retired_form_serial,
+      high_bw = input$retired_form_high_bw,
+      low_bw = input$retired_form_low_bw,
+      ssh_host = input$retired_form_ssh_host,
+      bmc_ip = input$retired_form_bmc_ip,
+      bmc_user = input$retired_form_bmc_user,
+      bmc_check = input$retired_form_bmc_check
+    )
+    snapshot <- isolate(raw_snapshot())
+    active_aliases <- if (is.list(snapshot) && is.list(snapshot$nodes)) {
+      unique(unlist(lapply(names(snapshot$nodes), function(name) {
+        node <- snapshot$nodes[[name]]
+        c(name, node$node, node$hostname, node$high_bw, node$low_bw, node$ssh_host)
+      }), use.names = FALSE))
+    } else character(0)
+    edit_id <- retired_edit_id()
+    tryCatch({
+      result <- if (is.null(edit_id) || !nzchar(edit_id)) {
+        cops_retired_create_legacy(fields, actor = session_user(),
+          inventory_path = cops_racks_path(), active_aliases = active_aliases)
+      } else {
+        cops_retired_update(edit_id, fields, actor = session_user(),
+          inventory_path = cops_racks_path(), active_aliases = active_aliases)
+      }
+      removeModal()
+      retired_trigger(isolate(retired_trigger()) + 1L)
+      action <- if (is.null(edit_id) || !nzchar(edit_id)) "retired_asset_legacy_create" else
+        "retired_asset_record_update"
+      cops_audit_log(action, actor = session_user(), session_id = session_id,
+                     result = "success", target = result$record$asset_name)
+      showNotification(
+        if (identical(action, "retired_asset_legacy_create"))
+          "Legacy retired asset added" else "Retired asset record updated",
+        type = "message", duration = 4)
+      retired_edit_id(NULL)
+    }, error = function(error) {
+      showNotification(conditionMessage(error), type = "error", duration = 7)
+    })
+  }, ignoreInit = TRUE)
 
   observeEvent(input$retired_inventory_table_rows_selected, {
     frame <- retired_inventory_frame()
@@ -2302,11 +2501,16 @@ server <- function(input, output, session) {
     key <- frame$RecordKey[selected[1L]]
     record <- retired_records()[[key]]
     if (is.null(record)) return()
+    retired_drawer_record(record)
     node <- cops_retired_node(record)
     showModal(modalDialog(
       title = sprintf("Retired asset — %s", record$asset_name),
       size = "xl", easyClose = TRUE,
-      footer = modalButton("Close"),
+      footer = tagList(
+        actionButton("retired_edit_from_drawer", "Edit archived record",
+                     icon = icon("pen"), class = "btn btn-primary"),
+        modalButton("Close")
+      ),
       cops_node_drawer(node, selected_tab = "Overview", retired = TRUE,
                        retirement_record = record)
     ))
@@ -3476,71 +3680,90 @@ server <- function(input, output, session) {
   # uiOutputs with their own reactive dependencies so the active tab, open
   # modals, and form state survive cluster/IPMI changes.
   output$config_view <- renderUI({
-    tagList(
+    div(class = "cops-config-root",
       tabsetPanel(id = "config_tabs", type = "tabs",
         tabPanel("Inventory", uiOutput("inventory_view")),
         tabPanel("Auth Status", cops_auth_config_ui()),
         tabPanel("Security", cops_https_security_ui()),
         tabPanel("Users & Access", cops_user_access_ui()),
         tabPanel("Notifications", cops_notify_config_ui()),
-        tabPanel("Cron Jobs", cops_cron_config_ui()),
-        tabPanel("Infrastructure", tagList(
+        tabPanel("Cron Jobs", uiOutput("cron_config_view")),
+        tabPanel("Infrastructure", cops_config_workspace(
+          "Infrastructure & Collection",
+          "Configure direct BMC access and hardware chassis groups, then run the streamed data-center collection pipeline.",
+          icon_name = "network-wired",
+          eyebrow = "Collection infrastructure",
+          badges = tagList(
+            cops_config_badge("Direct IPMI", "server", "good"),
+            cops_config_badge("Parallel collection", "project-diagram", "info"),
+            cops_config_badge("Streamed progress", "stream", "neutral")
+          ),
+          class = "cops-config-infrastructure",
           uiOutput("cfg_ipmi_summary"),
-          br(),
-          cops_section("Hardware Chassis Groups",
+          cops_config_panel("Hardware chassis groups",
+            subtitle = "Define Slurm and bare-metal groups, access heads, and visual identity before collection.",
+            icon_name = "cubes",
             uiOutput("cfg_cluster_table"),
-            br(),
-            div(class = "cops-toolbar-left",
+            div(class = "cops-config-panel-footer",
               actionButton("cfg_add_cluster", "Add Group",
-                           class = "btn btn-sm btn-success"),
+                           icon = icon("plus"), class = "btn btn-sm btn-primary"),
               actionButton("cfg_initiate", "FETCH DATA",
-                           icon = icon("sync"), class = "btn btn-sm btn-primary")
+                           icon = icon("sync"), class = "btn btn-sm btn-success")
             ),
             uiOutput("cfg_fetch_progress"),
             uiOutput("cfg_cluster_form")
           )
         )),
 
-        # --- Step 3: Color scheme ------------------------------------------------
         tabPanel("Color Scheme",
-          cops_section("Color Scheme",
-            div(class = "cops-muted",
-                "Choose a palette theme for each category and metric. ",
-                "Individual colours can be edited; any change from the preset marks the section as Custom. ",
-                "Preview updates immediately; Save applies the scheme across the whole app."),
-            br(),
-            uiOutput("cfg_color_scheme")
+          cops_config_workspace(
+            "Color Scheme",
+            "Tune categorical and metric palettes with immediate previews, then apply a consistent theme across the entire interface.",
+            icon_name = "palette",
+            eyebrow = "Visual system",
+            badges = tagList(
+              cops_config_badge("Live preview", "eye", "info"),
+              cops_config_badge("Theme-aware", "adjust", "good"),
+              cops_config_badge("Custom palettes", "swatchbook", "neutral")
+            ),
+            class = "cops-config-colors",
+            cops_config_panel("Palette editor",
+              subtitle = "Preset changes update immediately. Manual color edits mark that section as Custom.",
+              icon_name = "paint-brush",
+              uiOutput("cfg_color_scheme")
+            )
           )
         )
       )
     )
   })
 
+  output$cron_config_view <- renderUI({
+    config_reload()
+    cops_cron_config_ui()
+  })
+
   # Dynamic IPMI summary (updates when config changes but does not rebuild tabs)
   output$cfg_ipmi_summary <- renderUI({
     config_reload()
     cfg <- cops_load_clusters()
-    tagList(
-      cops_section("Out-of-Band IPMI",
-        div(class = "cops-muted",
-            paste0("ipmitool runs locally on ", cops_site()$mgmt, " (direct BMC subnet access)")),
-        br(),
-        cops_kv("IPMI execution",
-          tagList(strong("local (this host)"),
-            div(class = "cops-muted",
-              paste0(cops_site()$mgmt, " has direct bare-metal ipmitool access to BMC subnets. "),
-              "ipmitool runs directly on this host; no jumphost or SSH-to-self."))),
-        cops_kv("Interface", cfg$ipmi$interface),
-        cops_kv("Credentials file", cfg$ipmi$creds_file),
-        cops_kv("Timeout", sprintf("%ss", cfg$ipmi$timeout_s)),
-        cops_kv("Parallel workers", cfg$ipmi$max_workers),
-        cops_kv("BMC map file", cfg$bmc_map_file),
-        br(),
+    cops_config_panel("Out-of-band IPMI",
+      subtitle = paste0("ipmitool runs locally on ", cops_site()$mgmt,
+                        " with direct access to the BMC subnets."),
+      icon_name = "microchip",
+      actions = tagList(
         actionButton("cfg_edit_ipmi", "Edit IPMI Settings",
-                     class = "btn btn-sm btn-default"),
-        uiOutput("cfg_ipmi_form"),
-        br()
-      )
+                     icon = icon("cog"), class = "btn btn-sm btn-default")
+      ),
+      div(class = "cops-config-kv-grid",
+        cops_ds_kv("Execution", "Local management host"),
+        cops_ds_kv("Interface", cfg$ipmi$interface),
+        cops_ds_kv("Timeout", sprintf("%ss", cfg$ipmi$timeout_s)),
+        cops_ds_kv("Parallel workers", cfg$ipmi$max_workers),
+        cops_ds_kv("Credentials", cfg$ipmi$creds_file, wide = TRUE),
+        cops_ds_kv("BMC map", cfg$bmc_map_file, wide = TRUE)
+      ),
+      uiOutput("cfg_ipmi_form")
     )
   })
 
@@ -3555,36 +3778,36 @@ server <- function(input, output, session) {
       type_label <- if (kind == "none") "Bare Metal" else "Slurm"
       head_label <- if (kind == "none") "—" else cl$head_node %||% "—"
       tags$tr(
-        tags$td(span(class = "cops-cluster-name", cl$public_name)),
-        tags$td(class = "cops-muted", cl$name),
-        tags$td(type_label),
-        tags$td(head_label),
+        tags$td(div(class = "cops-config-cluster-identity",
+          span(class = "cops-config-cluster-icon", icon(if (kind == "none") "server" else "cubes")),
+          div(strong(cl$public_name), tags$small(cl$name)))),
+        tags$td(span(class = "cops-config-type-pill", type_label)),
+        tags$td(span(class = "cops-asset-cell is-mono", head_label)),
         tags$td(span(class = "cops-color-swatch",
                      style = sprintf("display:inline-block; width:28px; height:18px; background:%s; border:1px solid #555; border-radius:3px; vertical-align:middle; box-shadow: 0 0 4px %s55;", cl_color, cl_color))),
-        tags$td(
+        tags$td(class = "cops-config-table-actions",
           actionButton(paste0("cfg_edit_", cl$name), "Edit",
-                       class = "btn btn-xs btn-default"),
-          " ",
+                       icon = icon("pen"), class = "btn btn-xs btn-default"),
           actionButton(paste0("cfg_remove_", cl$name), "Remove",
-                       class = "btn btn-xs btn-danger")
+                       icon = icon("trash"), class = "btn btn-xs btn-danger")
         )
       )
     })
 
     if (length(cluster_rows) == 0) {
       cluster_rows <- list(tags$tr(
-        tags$td(colspan = 6, class = "cops-muted",
+        tags$td(colspan = 5, class = "cops-muted",
                 style = "text-align:center; padding:16px;",
                 "No hardware chassis groups configured. Click Add Group to get started.")))
     }
 
-    tags$table(class = "cops-table",
+    div(class = "cops-config-table-wrap",
+    tags$table(class = "cops-table cops-config-table cops-cluster-table",
       tags$thead(tags$tr(
-        tags$th("Display Name"), tags$th("Group Name"),
-        tags$th("Type"), tags$th("Head / Access"),
+        tags$th("Group"), tags$th("Type"), tags$th("Head / Access"),
         tags$th("Color"), tags$th("Actions"))),
       tags$tbody(cluster_rows)
-    )
+    ))
   })
 
   # --- Auth & Users config outputs -------------------------------------------
@@ -4574,46 +4797,101 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   output$inventory_view <- renderUI({
-    tagList(
-      cops_section("Inventory",
-        div(class = "cops-muted",
-            "The inventory table below is the single source of truth for rack layout. ",
-            "Edits overwrite the existing entry. Use Add to create a new row, ",
-            "Edit to modify an existing row, or Bulk Edit to paste/replace all rows at once."),
-        br(),
-        # Action buttons + filters + pagination controls
-        div(class = "cops-toolbar-left",
-          actionButton("cfg_inv_add", "Add Entry",
-                       class = "btn btn-sm btn-success", icon = icon("plus")),
-          actionButton("cfg_inv_bulk", "Bulk Edit / View All",
-                       class = "btn btn-sm btn-default", icon = icon("list")),
-          actionButton("cfg_inv_refresh", "Refresh",
-                       class = "btn btn-sm btn-default", icon = icon("sync")),
-          textInput("cfg_inv_search", "Search", value = "", width = "160px"),
-          selectInput("cfg_inv_record_status", "Records",
-                      choices = c("Complete records first" = "complete_first",
-                                  "Complete only" = "complete_only",
-                                  "Incomplete only" = "incomplete_only",
-                                  "All" = "all"),
-                      selected = "complete_first", width = "160px"),
-          div(class = "cops-inv-pager",
-            actionButton("cfg_inv_prev", "", icon = icon("chevron-left"),
-                         class = "btn btn-xs btn-default"),
-            uiOutput("cfg_inv_page_label"),
-            actionButton("cfg_inv_next", "", icon = icon("chevron-right"),
-                         class = "btn btn-xs btn-default"),
-            selectInput("cfg_inv_page_size", "Per page",
-              choices = c(10, 25, 50, 100), selected = 10, width = "80px")
+    div(class = "cops-asset-shell",
+      div(class = "cops-asset-hero",
+        div(class = "cops-asset-hero-copy",
+          div(class = "cops-asset-hero-icon", icon("server")),
+          div(
+            div(class = "cops-asset-eyebrow", "Configuration · Source of truth"),
+            tags$h2("Data Center Asset Inventory"),
+            tags$p(
+              "Manage physical placement, connectivity, access paths, and lifecycle records from one workspace."
+            )
           )
         ),
-        br(), br(),
-        # Inventory field guide (matches the canonical CSV header exactly)
-        div(class = "cops-inventory-headers",
-          paste(COPS_INVENTORY_DISPLAY, collapse = " | ")),
-        br(),
-        # Inventory table (rendered from racks.csv)
-        uiOutput("cfg_inventory_table"),
-        uiOutput("cfg_inventory_result")
+        div(class = "cops-asset-hero-tags",
+          span(icon("database"), " Authoritative rack inventory"),
+          span(icon("archive"), " Preserved retirement records")
+        )
+      ),
+      uiOutput("cfg_inventory_kpis"),
+      div(class = "cops-asset-tabs",
+        tabsetPanel(id = "cfg_inventory_asset_tabs", type = "tabs",
+          tabPanel("Active Inventory",
+            div(class = "cops-asset-panel",
+              div(class = "cops-asset-panel-head",
+                div(
+                  div(class = "cops-asset-panel-eyebrow", "Active estate"),
+                  tags$h3("Managed assets"),
+                  tags$p(
+                    "Edits update the rack-layout source of truth. Use bulk edit to review or replace multiple records."
+                  )
+                ),
+                span(class = "cops-asset-panel-chip", icon("circle-check"), " Validated records")
+              ),
+              div(class = "cops-asset-toolbar",
+                div(class = "cops-asset-actions",
+                  actionButton("cfg_inv_add", "Add asset",
+                               class = "btn btn-sm btn-primary", icon = icon("plus")),
+                  actionButton("cfg_inv_bulk", "Bulk edit",
+                               class = "btn btn-sm btn-default", icon = icon("table-list")),
+                  actionButton("cfg_inv_refresh", "Refresh data",
+                               class = "btn btn-sm btn-default", icon = icon("sync"))
+                ),
+                div(class = "cops-asset-filters",
+                  div(class = "cops-asset-search",
+                    textInput("cfg_inv_search", "Find asset", value = "",
+                              placeholder = "Hostname, rack, cluster, IP…")),
+                  selectInput("cfg_inv_record_status", "Record health",
+                              choices = c("Complete records first" = "complete_first",
+                                          "Complete only" = "complete_only",
+                                          "Needs attention only" = "incomplete_only",
+                                          "All records" = "all"),
+                              selected = "complete_first")
+                ),
+                div(class = "cops-asset-page-controls",
+                  div(class = "cops-inv-pager",
+                    actionButton("cfg_inv_prev", "", icon = icon("chevron-left"),
+                                 class = "btn btn-xs btn-default",
+                                 title = "Previous page"),
+                    uiOutput("cfg_inv_page_label"),
+                    actionButton("cfg_inv_next", "", icon = icon("chevron-right"),
+                                 class = "btn btn-xs btn-default",
+                                 title = "Next page")
+                  ),
+                  selectInput("cfg_inv_page_size", "Rows",
+                    choices = c(10, 25, 50, 100), selected = 10)
+                )
+              ),
+              div(class = "cops-asset-table-wrap", uiOutput("cfg_inventory_table")),
+              uiOutput("cfg_inventory_result")
+            )
+          ),
+          tabPanel("Retired Assets",
+            div(class = "cops-asset-panel cops-asset-panel-retired",
+              div(class = "cops-asset-panel-head",
+                div(
+                  div(class = "cops-asset-panel-eyebrow", "Lifecycle archive"),
+                  tags$h3("Retired assets"),
+                  tags$p(
+                    "Preserved final records for assets removed from active inventory, including legacy equipment that predates COPS."
+                  )
+                ),
+                div(class = "cops-asset-panel-tools",
+                  span(class = "cops-asset-panel-chip is-retired", icon("shield-alt"), " Protected archive"),
+                  actionButton("retired_add_legacy", "Add legacy asset",
+                               icon = icon("plus"), class = "btn btn-sm btn-primary"),
+                  actionButton("retired_edit_selected", "Edit selected",
+                               icon = icon("pen"), class = "btn btn-sm btn-default")
+                )
+              ),
+              uiOutput("retired_inventory_summary"),
+              div(class = "cops-asset-table-wrap cops-retired-table-card",
+                DT::DTOutput("retired_inventory_table")
+              )
+            )
+          )
+        )
       )
     )
   })
@@ -5464,6 +5742,45 @@ server <- function(input, output, session) {
     frame[order(cops_natural_key(frame$hostname)), , drop = FALSE]
   })
 
+  # Compact estate summary for Config > Inventory. This is intentionally a
+  # separate output so live CSV refreshes do not rebuild the enclosing tabset
+  # or move the operator between Active Inventory and Retired Assets.
+  output$cfg_inventory_kpis <- renderUI({
+    frame <- inv_frame()
+    retired <- retired_inventory_frame()
+    managed <- if (is.null(frame)) 0L else nrow(frame)
+    complete <- if (is.null(frame)) 0L else sum(frame$complete, na.rm = TRUE)
+    attention <- max(0L, managed - complete)
+    rack_count <- if (is.null(frame)) 0L else
+      length(unique(frame$rack[nzchar(trimws(frame$rack))]))
+    cluster_count <- if (is.null(frame)) 0L else
+      length(unique(frame$cluster[nzchar(trimws(frame$cluster)) & frame$cluster != "—"]))
+    retired_count <- if (is.null(retired)) 0L else nrow(retired)
+    completeness <- if (managed > 0L) round(100 * complete / managed) else 0L
+
+    kpi <- function(label, value, note, icon_name, tone = "accent") {
+      div(class = paste("cops-asset-kpi", paste0("is-", tone)),
+        div(class = "cops-asset-kpi-icon", icon(icon_name)),
+        div(class = "cops-asset-kpi-copy",
+          span(label),
+          strong(format(value, big.mark = ",")),
+          tags$small(note)
+        )
+      )
+    }
+
+    div(class = "cops-asset-kpi-grid",
+      kpi("Managed assets", managed, "Active source records", "server"),
+      kpi("Complete", complete, sprintf("%d%% record readiness", completeness),
+          "circle-check", "good"),
+      kpi("Needs attention", attention, "Missing required fields",
+          "triangle-exclamation", if (attention > 0L) "warn" else "good"),
+      kpi("Physical racks", rack_count, "Distinct rack locations", "layer-group", "info"),
+      kpi("Clusters", cluster_count, "Assigned asset groups", "diagram-project", "info"),
+      kpi("Retired", retired_count, "Preserved lifecycle records", "archive", "retired")
+    )
+  })
+
   # Render the inventory table with Edit/Remove buttons per row
   output$cfg_inventory_table <- renderUI({
     inv_table_trigger()
@@ -5471,9 +5788,10 @@ server <- function(input, output, session) {
     inv_page_size()
     frame <- inv_frame()
     if (is.null(frame) || nrow(frame) == 0) {
-      return(div(class = "cops-empty",
-        "No inventory entries. Click 'Add Entry' to create one, ",
-        "or 'Bulk Edit' to paste multiple rows at once."))
+      return(div(class = "cops-asset-empty",
+        div(class = "cops-asset-empty-icon", icon("server")),
+        tags$strong("No active inventory records"),
+        tags$p("Add an asset or use bulk edit to load your rack-layout source of truth.")))
     }
 
     # Filter and sort based on user controls.
@@ -5507,6 +5825,12 @@ server <- function(input, output, session) {
     # Pagination: slice the sorted/filtered index to the current page
     ps <- inv_page_size()
     n <- length(display_idx)
+    if (n == 0L) {
+      return(div(class = "cops-asset-empty is-filtered",
+        div(class = "cops-asset-empty-icon", icon("magnifying-glass")),
+        tags$strong("No assets match these filters"),
+        tags$p("Try a different search term or record-health filter.")))
+    }
     total_pages <- ceiling(n / ps)
     p <- min(inv_page(), total_pages)
     if (p < 1) p <- 1
@@ -5523,6 +5847,17 @@ server <- function(input, output, session) {
       if (!is.null(cl$color) && is.character(cl$color) && length(cl$color) > 0 && nzchar(cl$color[1])) cl$color[1] else cops_cluster_color(cl$name)
     })
     names(cluster_color_map) <- sapply(cfg$clusters, function(cl) cl$public_name)
+
+    inventory_cell <- function(value, extra_class = NULL) {
+      value <- trimws(as.character(value)[1L])
+      missing <- !nzchar(value) || identical(value, "—")
+      span(
+        class = paste(c("cops-asset-cell", extra_class,
+                        if (missing) "is-missing" else NULL), collapse = " "),
+        title = if (missing) "Not set" else value,
+        if (missing) "—" else value
+      )
+    }
 
     body_rows <- lapply(seq_len(nrow(page_frame)), function(i) {
       global_i <- page_idx[i]
@@ -5541,33 +5876,57 @@ server <- function(input, output, session) {
       # Cluster color swatch
       cl_color <- if (cl %in% names(cluster_color_map))
                     cluster_color_map[[cl]] else "#4A5160"
-      swatch <- span(class = "cops-color-swatch",
-        style = sprintf("display:inline-block;width:12px;height:12px;background:%s;border:1px solid #333;border-radius:2px;vertical-align:middle;margin-right:4px;", cl_color))
-      tags$tr(
-        tags$td(tags$strong(dev)),
-        tags$td(rack),
-        tags$td(ru),
-        tags$td(hgt),
-        tags$td(swatch, cl),
-        tags$td(high),
-        tags$td(low),
-        tags$td(ssh),
-        tags$td(dtype),
-        tags$td(bmcip),
-        tags$td(bmcuser),
-        tags$td(bmc_check),
+      complete <- isTRUE(page_frame$complete[i])
+      bmc_state <- if (identical(bmc_check, "—")) {
+        "missing"
+      } else if (grepl("fail|unreach|error|unknown", bmc_check, ignore.case = TRUE)) {
+        "bad"
+      } else {
+        "good"
+      }
+      tags$tr(class = if (complete) "is-complete" else "needs-attention",
+        tags$td(class = "cops-asset-record-state",
+          span(class = paste("cops-asset-status", if (complete) "is-good" else "is-warn"),
+            icon(if (complete) "circle-check" else "triangle-exclamation"),
+            if (complete) "Complete" else "Needs attention")),
+        tags$td(class = "cops-asset-identity-cell",
+          div(class = "cops-asset-identity",
+            span(class = "cops-asset-device-icon", icon("server")),
+            div(tags$strong(dev), tags$small(if (dtype == "—") "Unclassified asset" else dtype))
+          )),
+        tags$td(inventory_cell(rack, "is-mono")),
+        tags$td(inventory_cell(ru, "is-mono is-numeric")),
+        tags$td(inventory_cell(hgt, "is-mono is-numeric")),
         tags$td(
+          span(class = paste("cops-asset-cluster", if (cl == "—") "is-missing" else NULL),
+            span(class = "cops-asset-cluster-swatch",
+              style = sprintf("background:%s;", cl_color)),
+            if (cl == "—") "Unassigned" else cl)
+        ),
+        tags$td(inventory_cell(high, "is-mono")),
+        tags$td(inventory_cell(low, "is-mono")),
+        tags$td(inventory_cell(ssh, "is-mono")),
+        tags$td(span(class = paste("cops-asset-type", if (dtype == "—") "is-missing" else NULL), dtype)),
+        tags$td(inventory_cell(bmcip, "is-mono")),
+        tags$td(inventory_cell(bmcuser, "is-mono")),
+        tags$td(
+          span(class = paste("cops-asset-bmc", paste0("is-", bmc_state)),
+            span(class = "cops-asset-bmc-dot"), bmc_check)
+        ),
+        tags$td(class = "cops-asset-row-actions",
+          div(class = "cops-asset-action-buttons",
           actionButton(paste0("inv_edit_", global_i), "Edit",
-                       class = "btn btn-xs btn-default"),
-          " ",
+                       class = "btn btn-xs btn-default", icon = icon("pen")),
           actionButton(paste0("inv_del_", global_i), "Remove",
-                       class = "btn btn-xs btn-danger")
+                       class = "btn btn-xs btn-danger", icon = icon("trash"))
+          )
         )
       )
     })
 
     tags$table(class = "table table-condensed cops-inv-table",
       tags$thead(do.call(tags$tr, c(
+        list(tags$th("Record health")),
         lapply(COPS_INVENTORY_DISPLAY, tags$th),
         list(tags$th("Actions"))))),
       tags$tbody(body_rows)
@@ -5855,7 +6214,23 @@ server <- function(input, output, session) {
     p <- inv_page()
     frame <- inv_frame()
     if (is.null(frame)) return()
-    total_pages <- ceiling(nrow(frame) / inv_page_size())
+    idx <- seq_len(nrow(frame))
+    q <- tolower(input$cfg_inv_search)
+    if (!is.null(q) && nzchar(q)) {
+      keep <- vapply(seq_len(nrow(frame)), function(i) {
+        any(vapply(frame[i, , drop = FALSE], function(x) {
+          grepl(q, tolower(as.character(x)), fixed = TRUE)
+        }, logical(1)))
+      }, logical(1))
+      idx <- idx[keep]
+    }
+    status <- input$cfg_inv_record_status
+    if (identical(status, "complete_only")) {
+      idx <- idx[frame$complete[idx]]
+    } else if (identical(status, "incomplete_only")) {
+      idx <- idx[!frame$complete[idx]]
+    }
+    total_pages <- max(1L, ceiling(length(idx) / inv_page_size()))
     if (p < total_pages) inv_page(p + 1)
   })
 
@@ -6722,7 +7097,6 @@ server <- function(input, output, session) {
   # --- Network Topology tab -------------------------------------------------
 
   output$network_toolbar <- renderUI({ cops_network_toolbar_ui(network_model()) })
-  output$network_main <- renderUI({ cops_network_main_ui() })
   output$network_infographic <- renderUI({ cops_network_infographic_ui() })
   output$reports_page <- renderUI({
     req(isTRUE(authenticated()))
