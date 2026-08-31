@@ -62,8 +62,14 @@ cops_public_report_root <- function(public_root = NULL,
     if (is.na(cache_root) || !nzchar(cache_root)) cache_root <- dirname(reports_root)
     public_root <- file.path(cache_root, "public-reports")
   }
-  public_root <- suppressWarnings(normalizePath(as.character(public_root)[1L],
-                                                 mustWork = FALSE))
+  raw_public_root <- path.expand(as.character(public_root)[1L])
+  # normalizePath() resolves existing links. Reject the configured path before
+  # normalization so allowlist cleanup can never recurse through a planted
+  # directory symlink into an unrelated location.
+  if (cops_public_report_is_symlink(raw_public_root)) {
+    stop("Public reports directory must not be a symbolic link")
+  }
+  public_root <- suppressWarnings(normalizePath(raw_public_root, mustWork = FALSE))
   if (is.na(reports_root) || !nzchar(reports_root) ||
       is.na(public_root) || !nzchar(public_root)) {
     stop("Report publication paths are invalid")
@@ -78,7 +84,10 @@ cops_public_report_root <- function(public_root = NULL,
     }
   }
   if (isTRUE(create)) {
-    if (!dir.exists(public_root)) stop("Public reports path is not a directory")
+    if (cops_public_report_is_symlink(raw_public_root) ||
+        !dir.exists(public_root) || !isTRUE(file.info(public_root)$isdir[1L])) {
+      stop("Public reports path is not a trusted directory")
+    }
     Sys.chmod(public_root, "0700")
   }
   public_root

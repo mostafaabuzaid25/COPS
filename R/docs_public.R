@@ -10,9 +10,28 @@ cops_docs_public_root <- function() {
   normalizePath(root, winslash = "/", mustWork = FALSE)
 }
 
+cops_docs_public_is_symlink <- function(path) {
+  link <- suppressWarnings(Sys.readlink(path))
+  length(link) > 0L && !is.na(link[1L]) && nzchar(link[1L])
+}
+
+cops_docs_public_direct_child <- function(path, root) {
+  parent <- suppressWarnings(normalizePath(dirname(as.character(path)[1L]),
+                                            winslash = "/", mustWork = FALSE))
+  root <- suppressWarnings(normalizePath(as.character(root)[1L],
+                                         winslash = "/", mustWork = FALSE))
+  !is.na(parent) && !is.na(root) && identical(parent, root)
+}
+
 cops_docs_public_validate_root <- function(root) {
   if (is.null(root) || !nzchar(root)) stop("Public documentation directory is empty")
-  normalized <- normalizePath(root, winslash = "/", mustWork = FALSE)
+  raw_root <- path.expand(as.character(root)[1L])
+  # normalizePath() follows an existing link. Check the configured directory
+  # first so later allowlist cleanup cannot traverse into an unrelated target.
+  if (cops_docs_public_is_symlink(raw_root)) {
+    stop("Public documentation directory must not be a symbolic link")
+  }
+  normalized <- normalizePath(raw_root, winslash = "/", mustWork = FALSE)
   app_root <- normalizePath(getwd(), winslash = "/", mustWork = TRUE)
   blocked <- unique(c("/", app_root, dirname(app_root)))
   if (normalized %in% blocked) stop("Refusing unsafe public documentation directory")
@@ -24,6 +43,8 @@ cops_docs_public_atomic_write <- function(text, path) {
   if (!dir.exists(parent) && !dir.create(parent, recursive = TRUE, mode = "0755")) {
     stop("Unable to create public documentation directory: ", parent)
   }
+  if (cops_docs_public_is_symlink(path)) unlink(path, force = TRUE)
+  if (dir.exists(path)) stop("Public documentation target is not a regular file: ", path)
   staging <- tempfile(pattern = ".cops-public-docs-", tmpdir = parent)
   on.exit(if (file.exists(staging)) unlink(staging), add = TRUE)
   writeLines(enc2utf8(text), staging, useBytes = TRUE)
@@ -179,13 +200,48 @@ cops_docs_build_public_site <- function(root = cops_docs_public_root(), version 
     stop("Public documentation catalog contains unsafe or duplicate IDs")
   }
 
+  if (!dir.exists(root) && !dir.create(root, recursive = TRUE, mode = "0755")) {
+    stop("Unable to create public documentation directory")
+  }
+  if (cops_docs_public_is_symlink(root) || !isTRUE(file.info(root)$isdir[1L])) {
+    stop("Public documentation path is not a trusted directory")
+  }
+
   articles_dir <- file.path(root, "articles")
+  if (cops_docs_public_is_symlink(articles_dir)) {
+    stop("Public documentation article directory must not be a symbolic link")
+  }
   if (!dir.exists(articles_dir) &&
       !dir.create(articles_dir, recursive = TRUE, mode = "0755")) {
     stop("Unable to create public documentation article directory")
   }
+  if (cops_docs_public_is_symlink(articles_dir) ||
+      !isTRUE(file.info(articles_dir)$isdir[1L])) {
+    stop("Public documentation article path is not a trusted directory")
+  }
   Sys.chmod(root, mode = "0755")
   Sys.chmod(articles_dir, mode = "0755")
+
+  # The whole directory is mapped as a public static route, so its on-disk
+  # contents must match the catalog exactly. Remove stale articles and other
+  # direct children left by an older build only after both dedicated roots have
+  # passed the link/directory checks above.
+  expected_articles <- paste0(ids, ".html")
+  article_entries <- list.files(articles_dir, all.files = TRUE, no.. = TRUE,
+                                full.names = TRUE)
+  stale_articles <- article_entries[!(basename(article_entries) %in% expected_articles)]
+  for (entry in stale_articles) {
+    if (cops_docs_public_direct_child(entry, articles_dir)) {
+      unlink(entry, recursive = TRUE, force = TRUE)
+    }
+  }
+  root_entries <- list.files(root, all.files = TRUE, no.. = TRUE, full.names = TRUE)
+  stale_root <- root_entries[!(basename(root_entries) %in% c("articles", "index.html"))]
+  for (entry in stale_root) {
+    if (cops_docs_public_direct_child(entry, root)) {
+      unlink(entry, recursive = TRUE, force = TRUE)
+    }
+  }
 
   for (doc in docs) {
     cops_docs_public_atomic_write(

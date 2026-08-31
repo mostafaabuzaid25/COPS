@@ -66,9 +66,36 @@ for (needle in c("cops-public-article", "cops-doc-markdown", "cops-doc-anchor",
 assert(!grepl("<script", sample, fixed = TRUE),
        "rendered article fragments must not contain scripts")
 
+# A removed guide or stray build artifact must not remain anonymously
+# reachable after the static catalog is rebuilt.
+writeLines("stale secret", file.path(article_dir, "stale-secret.html"))
+writeLines("stray secret", file.path(root, "stray-secret.txt"))
+cops_docs_build_public_site(root, version = "test-rebuild")
+assert(!file.exists(file.path(article_dir, "stale-secret.html")),
+       "stale article survived a catalog rebuild")
+assert(!file.exists(file.path(root, "stray-secret.txt")),
+       "non-catalog root artifact survived a public-site rebuild")
+
 unsafe_rejected <- inherits(try(cops_docs_public_validate_root("/"), silent = TRUE),
                             "try-error")
 assert(unsafe_rejected, "public documentation builder must reject filesystem root")
+
+link_fixture <- tempfile("cops-public-docs-link-test-")
+dir.create(link_fixture)
+on.exit(if (dir.exists(link_fixture)) unlink(link_fixture, recursive = TRUE,
+                                             force = TRUE), add = TRUE)
+outside_docs <- file.path(link_fixture, "outside")
+dir.create(outside_docs)
+outside_marker <- file.path(outside_docs, "must-survive.txt")
+writeLines("do not delete", outside_marker)
+linked_docs <- file.path(link_fixture, "public-docs-link")
+if (isTRUE(file.symlink(outside_docs, linked_docs))) {
+  assert(inherits(try(cops_docs_build_public_site(linked_docs, version = "test"),
+                      silent = TRUE), "try-error"),
+         "symlinked public documentation root was accepted")
+  assert(file.exists(outside_marker),
+         "public documentation validation modified the symlink target")
+}
 
 css <- paste(readLines("www/public-docs.css", warn = FALSE), collapse = "\n")
 js <- paste(readLines("www/public-docs.js", warn = FALSE), collapse = "\n")

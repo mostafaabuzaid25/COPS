@@ -153,22 +153,33 @@ cops_capabilities_include <- function(capabilities, capability) {
 
 #' Remove fields that belong to a more privileged read capability.
 #'
-#' Cluster view/operate grants are already narrowed to their cluster and retain
-#' complete per-node records. Global read grants remain composable: for
-#' example, nodes:view alone must not silently disclose job identities, BMC
-#' addresses, or hardware telemetry merely because those fields share a JSON
-#' record with node identity.
+#' Cluster view/operate grants retain complete records only for nodes in the
+#' named cluster. Global read grants remain composable: for example, nodes:view
+#' alone must not silently disclose job identities, BMC addresses, or hardware
+#' telemetry merely because those fields share a JSON record with node identity.
+#' This per-node decision matters when a user has both a fleet-wide basic grant
+#' and a richer cluster-scoped grant.
 cops_redact_snapshot_fields <- function(data, capabilities) {
   if (is.null(data) || !is.list(data$nodes)) return(data)
   caps <- as.character(capabilities %||% character(0))
-  cluster_scope <- length(cops_capability_clusters(caps)) > 0L
-  unrestricted <- identical(caps, "*") || cluster_scope
-  allow_jobs <- unrestricted || cops_capabilities_include(caps, "jobs:view")
-  allow_sensors <- unrestricted || cops_capabilities_include(caps, "sensors:view")
-  allow_inventory <- unrestricted || any(c("inventory:view", "racks:view", "bmc:view") %in% caps)
+  allowed_clusters <- cops_capability_clusters(caps)
+  admin <- identical(caps, "*")
+  global_jobs <- cops_capabilities_include(caps, "jobs:view")
+  global_sensors <- cops_capabilities_include(caps, "sensors:view")
+  global_inventory <- any(c("inventory:view", "racks:view", "bmc:view") %in% caps)
 
   data$nodes <- lapply(data$nodes, function(node) {
     if (!is.list(node)) return(node)
+    node_cluster <- tryCatch(
+      tolower(trimws(as.character(node$cluster %||% "")[1L])),
+      error = function(error) ""
+    )
+    cluster_unrestricted <- length(allowed_clusters) > 0L &&
+      !is.na(node_cluster) && nzchar(node_cluster) && node_cluster %in% allowed_clusters
+    unrestricted <- admin || cluster_unrestricted
+    allow_jobs <- unrestricted || global_jobs
+    allow_sensors <- unrestricted || global_sensors
+    allow_inventory <- unrestricted || global_inventory
     if (!allow_jobs) {
       node$jobs <- NULL
       if (!is.null(node$slurm) && is.list(node$slurm)) {

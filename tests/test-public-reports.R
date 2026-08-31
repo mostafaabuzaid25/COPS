@@ -71,6 +71,19 @@ assert(inherits(try(cops_public_report_path("../secret.rds", public, private), s
                 "try-error"), "path traversal was accepted")
 assert(inherits(try(cops_public_report_root(private, private), silent = TRUE),
                 "try-error"), "private/public root overlap was accepted")
+
+outside_public <- file.path(root, "outside-public")
+dir.create(outside_public)
+outside_marker <- file.path(outside_public, "must-survive.txt")
+writeLines("do not delete", outside_marker)
+linked_public <- file.path(root, "linked-public")
+if (isTRUE(file.symlink(outside_public, linked_public))) {
+  assert(inherits(try(cops_reports_build_public_site(linked_public, private),
+                      silent = TRUE), "try-error"),
+         "symlinked public report root was accepted")
+  assert(file.exists(outside_marker),
+         "report-root validation modified the symlink target")
+}
 bad <- file.path(private, "COPS_Network_Report_Latest.pdf")
 writeLines("not a pdf", bad)
 assert(!cops_public_report_valid(bad, basename(bad)), "malformed PDF was accepted")

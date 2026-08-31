@@ -25,7 +25,14 @@ fixture <- list(
                slurm = list(state = "IDLE", active_jobs = 1L,
                             users = "alice", cpu_allocated = 4L)),
     p02 = list(hostname = "p02", cluster = "pioneer", secret = "p2"),
-    m01 = list(hostname = "m01", cluster = "markov3", secret = "m")),
+    m01 = list(hostname = "m01", cluster = "markov3", secret = "m",
+               bmc_ip = "192.0.2.20", bmc_user = "admin",
+               bmc = list(status = "ok", bmc_ip = "192.0.2.20",
+                          sensors = list(power = 600)),
+               sensors = list(power = 600), hardware = list(serial = "SERIAL-M01"),
+               jobs = list(list(job_id = "999", user = "mallory")),
+               slurm = list(state = "ALLOCATED", active_jobs = 1L,
+                            users = "mallory", cpu_allocated = 8L))),
   racks = list(
     KH01 = list(rack = "KH01", slots = list(slot("p01", "pioneer", 1L),
                                               slot("m01", "markov3", 2L)),
@@ -67,6 +74,19 @@ expect(identical(pioneer$unracked, "p02"), "unracked node list is cluster scoped
 expect(length(pioneer$issues) == 0L && is.null(pioneer$unexpected) &&
        is.null(pioneer$meta$secret_future_field),
        "global and future fields fail closed")
+
+mixed <- cops_filter_snapshot_for_capabilities(
+  fixture, c("nodes:view", "cluster:pioneer:view"))
+expect(identical(names(mixed$nodes), names(fixture$nodes)),
+       "mixed global and cluster grants preserve the global node scope")
+expect(identical(mixed$nodes$p01$jobs[[1L]]$user, "alice") &&
+       identical(mixed$nodes$p01$bmc_ip, "192.0.2.10") &&
+       !is.null(mixed$nodes$p01$sensors),
+       "mixed grants retain rich detail inside the authorized cluster")
+expect(is.null(mixed$nodes$m01$jobs) && is.null(mixed$nodes$m01$slurm$users) &&
+       is.null(mixed$nodes$m01$bmc_ip) && is.null(mixed$nodes$m01$bmc$bmc_ip) &&
+       is.null(mixed$nodes$m01$sensors) && is.null(mixed$nodes$m01$hardware),
+       "a cluster grant cannot unredact other globally visible clusters")
 
 operator <- cops_filter_snapshot_for_capabilities(fixture, c("cluster:markov3:operate"))
 expect(identical(names(operator$nodes), "m01"), "operate capability implies scoped view")
