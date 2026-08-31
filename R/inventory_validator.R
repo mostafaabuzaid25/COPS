@@ -599,8 +599,10 @@ cops_inventory_validate <- function(path, rack_heights = list(), ru_is_top = NUL
       seen_bmc_ips[[bmc_ip]] <- c(seen_bmc_ips[[bmc_ip]], hostname)
     }
 
-    # Overlap detection uses the lowest..highest RU range.
-    if (nzchar(rack) && !is.na(row$ru_low) && !is.na(row$ru_high)) {
+    # Horizontal overlap detection uses the lowest..highest RU range. PDU
+    # rows are zero-U vertical assets; their legacy RU is only an ordering
+    # hint for automatic placement into one of the four side-rail bays.
+    if (!identical(type, "PDU") && nzchar(rack) && !is.na(row$ru_low) && !is.na(row$ru_high)) {
       if (is.null(occupancy[[rack]])) occupancy[[rack]] <- list()
       overlap <- FALSE
       for (ru in seq(row$ru_low, row$ru_high)) {

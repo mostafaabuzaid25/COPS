@@ -578,6 +578,8 @@ server <- function(input, output, session) {
   rack_page <- reactiveVal(1)
   rack_page_size <- reactiveVal(12)
   rack_one_row <- reactiveVal(FALSE)
+  rack_pdu_trigger <- reactiveVal(0)
+  rack_pdu_selected <- reactiveVal(NULL)
 
   # --- Cache-first polling -------------------------------------------------
   # The full-cluster snapshot takes ~23s on a configured head node.  A background script
@@ -674,6 +676,7 @@ server <- function(input, output, session) {
   #' from the rack CSV so the rack view renders immediately.
   view_data <- reactive({
     layout_trigger()  # direct dependency: invalidate on layout edits
+    rack_pdu_trigger()  # invalidate after zero-U PDU bay configuration edits
     data <- raw_snapshot()
     if (!is.null(data)) data <- cops_retired_filter_snapshot(data, retired_records())
     local_layout <- rack_layout()
@@ -859,8 +862,11 @@ server <- function(input, output, session) {
                   sprintf("%s explicitly off", format(summary$powered_off, big.mark = ",")), "good"),
       cops_ds_kpi("Active placements", format(summary$active_placements, big.mark = ","),
                   "Jobs on resolved racked nodes", if (summary$active_placements > 0L) "info" else "neutral"),
-      cops_ds_kpi("Telemetry scope", format(summary$power_expected, big.mark = ","),
-                  "Racked servers evaluated", "neutral")
+      cops_ds_kpi("Vertical PDU bays",
+                  sprintf("%s / %s", format(summary$pdu_configured, big.mark = ","),
+                          format(summary$pdu_bays, big.mark = ",")),
+                  sprintf("%s bays have amperage ratings", format(summary$pdu_rated, big.mark = ",")),
+                  if (summary$pdu_configured == summary$pdu_bays && summary$pdu_rated == summary$pdu_bays) "good" else "warn")
     )
   })
 
@@ -1081,6 +1087,113 @@ server <- function(input, output, session) {
     }, ignoreInit = TRUE)
   })
 
+  observeEvent(input$rack_pdu_slot_click, {
+    payload <- cops_or_dash(input$rack_pdu_slot_click, "")
+    parts <- strsplit(payload, "|", fixed = TRUE)[[1]]
+    if (length(parts) != 2L) return()
+    rack_name <- parts[1]
+    slot_number <- suppressWarnings(as.integer(parts[2]))
+    if (!is.finite(slot_number) || !(slot_number %in% seq_len(COPS_RACK_PDU_SLOT_COUNT))) return()
+    data <- view_data()
+    rack <- if (!is.null(data$racks)) data$racks[[rack_name]] else NULL
+    pdu <- if (!is.null(rack) && length(rack$pdu_slots) >= slot_number)
+      rack$pdu_slots[[slot_number]] else cops_rack_pdu_slots(rack_name)[[slot_number]]
+    rack_pdu_selected(pdu)
+    can_admin <- isTRUE(tryCatch(
+      cops_require_role(authenticated(), session_role(), "admin"),
+      error = function(error) FALSE
+    ))
+    device <- cops_or_dash(pdu$device, "")
+    amps <- cops_or_dash(pdu$amps, "")
+    voltage <- cops_or_dash(pdu$voltage, "")
+    phase <- cops_or_dash(pdu$phase, "")
+    feed <- cops_or_dash(pdu$feed, "")
+    label <- cops_or_dash(pdu$label, "")
+    showModal(modalDialog(
+      title = sprintf("%s · Vertical PDU bay %d", rack_name, slot_number),
+      div(class = "cops-rack-pdu-summary",
+        div(span("Status"), strong(if (nzchar(device)) "Assigned" else "Available")),
+        div(span("Device"), strong(cops_or_dash(device, "—"))),
+        div(span("Rating"), strong(if (nzchar(amps)) paste0(amps, " A") else "Not set")),
+        div(span("Source"), strong(tools::toTitleCase(cops_or_dash(pdu$source, "empty"))))
+      ),
+      if (!can_admin) div(class = "cops-rack-pdu-readonly",
+        "PDU bay configuration is read-only for this session. An administrator can record electrical ratings and feed identity."),
+      div(class = "cops-rack-pdu-form",
+        div(class = "cops-rack-pdu-wide",
+          textInput("rack_pdu_device", "PDU asset / hostname", value = device,
+                    placeholder = "e.g. pdu-kh12-a")),
+        textInput("rack_pdu_amps", "Rated current (A)", value = amps,
+                  placeholder = "30 or 60"),
+        textInput("rack_pdu_voltage", "Voltage (V)", value = voltage,
+                  placeholder = "208"),
+        selectInput("rack_pdu_phase", "Phase", choices = c("Not set" = "", "Single phase" = "1", "Three phase" = "3"),
+                    selected = phase),
+        textInput("rack_pdu_feed", "Feed / circuit", value = feed,
+                  placeholder = "A, B, UPS-A…"),
+        div(class = "cops-rack-pdu-wide",
+          textInput("rack_pdu_label", "Display label", value = label,
+                    placeholder = sprintf("PDU %d", slot_number)))
+      ),
+      easyClose = TRUE,
+      footer = tagList(
+        modalButton("Close"),
+        if (nzchar(device)) tags$button(
+          type = "button", class = "btn btn-sm btn-default",
+          onclick = sprintf("Shiny.setInputValue('node_click','%s',{priority:'event'});$('.modal').modal('hide');",
+                            cops_js_string(device)),
+          shiny::icon("server"), "Open asset drawer"
+        ),
+        if (can_admin) actionButton("rack_pdu_reset", "Reset override",
+                                    icon = icon("undo"), class = "btn btn-sm btn-default"),
+        if (can_admin) actionButton("rack_pdu_save", "Save PDU bay",
+                                    icon = icon("save"), class = "btn btn-sm btn-primary")
+      )
+    ))
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$rack_pdu_save, {
+    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    selected <- rack_pdu_selected()
+    if (is.null(selected)) return()
+    result <- tryCatch({
+      cops_save_rack_pdu_slot(
+        selected$rack, selected$slot,
+        list(device = input$rack_pdu_device, amps = input$rack_pdu_amps,
+             voltage = input$rack_pdu_voltage, phase = input$rack_pdu_phase,
+             feed = input$rack_pdu_feed, label = input$rack_pdu_label)
+      )
+      NULL
+    }, error = function(error) conditionMessage(error))
+    if (!is.null(result)) {
+      showNotification(result, type = "error", duration = 6)
+      return()
+    }
+    rack_pdu_trigger(rack_pdu_trigger() + 1L)
+    removeModal()
+    showNotification(sprintf("Saved %s vertical PDU bay %s", selected$rack, selected$slot),
+                     type = "message", duration = 4)
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$rack_pdu_reset, {
+    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    selected <- rack_pdu_selected()
+    if (is.null(selected)) return()
+    result <- tryCatch({
+      cops_save_rack_pdu_slot(selected$rack, selected$slot,
+                              list(device = "", amps = "", voltage = "", phase = "", feed = "", label = ""))
+      NULL
+    }, error = function(error) conditionMessage(error))
+    if (!is.null(result)) {
+      showNotification(result, type = "error", duration = 6)
+      return()
+    }
+    rack_pdu_trigger(rack_pdu_trigger() + 1L)
+    removeModal()
+    showNotification(sprintf("Reset %s PDU bay %s to inventory discovery", selected$rack, selected$slot),
+                     type = "message", duration = 4)
+  }, ignoreInit = TRUE)
+
   output$rack_view_context <- renderUI({
     data <- view_data()
     racks <- cops_rack_filtered_names(data, input$rack_search)
@@ -1205,11 +1318,11 @@ server <- function(input, output, session) {
     one_row <- isTRUE(rack_one_row())
     if (one_row) {
       wrap_class <- "cops-rack-view-wrap cops-rack-view-nowrap"
-      grid_style <- sprintf("grid-template-columns: repeat(%d, minmax(200px, 1fr));", per_page)
+      grid_style <- sprintf("grid-template-columns: repeat(%d, minmax(260px, 1fr));", per_page)
     } else {
       cols <- max(1L, as.integer(ceiling(per_page / 2)))
       wrap_class <- "cops-rack-view-wrap"
-      grid_style <- sprintf("grid-template-columns: repeat(%d, minmax(200px, 1fr));", cols)
+      grid_style <- sprintf("grid-template-columns: repeat(%d, minmax(260px, 1fr));", cols)
     }
 
     mode_legend <- cops_render_legend(rack_mode())

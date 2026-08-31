@@ -22,7 +22,7 @@ cops_rack_workspace_summary <- function(data) {
     total_ru = 0L, capacity_percent = NA_real_, unracked = 0L,
     power_w = 0, power_reporting = 0L, power_expected = 0L,
     power_coverage = NA_real_, powered_on = 0L, powered_off = 0L,
-    active_placements = 0L
+    active_placements = 0L, pdu_bays = 0L, pdu_configured = 0L, pdu_rated = 0L
   )
   if (is.null(data) || is.null(data$racks) || !length(data$racks)) return(empty)
 
@@ -36,6 +36,9 @@ cops_rack_workspace_summary <- function(data) {
   power_expected <- 0L
   live_nodes <- list()
   seen_nodes <- character(0)
+  pdu_bays <- 0L
+  pdu_configured <- 0L
+  pdu_rated <- 0L
 
   for (rack in racks) {
     total_ru <- total_ru + as.integer(cops_safe_num(rack$height, 0))
@@ -53,6 +56,16 @@ cops_rack_workspace_summary <- function(data) {
     }, rack$slots %||% list())
     assets <- assets + length(origins)
     servers <- servers + sum(vapply(origins, function(slot) isTRUE(slot$is_server), logical(1)))
+    pdus <- rack$pdu_slots %||% cops_rack_pdu_slots(cops_or_dash(rack$rack, ""))
+    pdu_bays <- pdu_bays + length(pdus)
+    pdu_assigned <- vapply(pdus, function(pdu) {
+      any(nzchar(vapply(pdu[c("device", "amps", "voltage", "phase", "feed", "label")],
+                        cops_or_dash, "", dash = "")))
+    }, logical(1))
+    pdu_devices <- vapply(pdus, function(pdu) nzchar(cops_or_dash(pdu$device, "")), logical(1))
+    pdu_configured <- pdu_configured + sum(pdu_assigned)
+    pdu_rated <- pdu_rated + sum(vapply(pdus, function(pdu) nzchar(cops_or_dash(pdu$amps, "")), logical(1)))
+    assets <- assets + sum(pdu_devices)
 
     if (!is.null(data$nodes) && length(data$nodes)) {
       for (slot in origins) {
@@ -86,7 +99,8 @@ cops_rack_workspace_summary <- function(data) {
     power_expected = power_expected,
     power_coverage = if (power_expected > 0) 100 * power_reporting / power_expected else NA_real_,
     powered_on = powered_on, powered_off = powered_off,
-    active_placements = active_placements
+    active_placements = active_placements,
+    pdu_bays = pdu_bays, pdu_configured = pdu_configured, pdu_rated = pdu_rated
   )
 }
 

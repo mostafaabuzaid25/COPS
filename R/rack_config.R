@@ -233,11 +233,14 @@ cops_load_local_racks <- function(path) {
     }
 
     is_server <- kind %in% c("server", "headnode")
+    is_zero_u <- identical(kind, "pdu")
 
-    # Overlap check: a device at RU occupies RU..RU-height+1 (downward)
+    # Vertical PDUs are zero-U assets. Their legacy RU is retained only as a
+    # stable ordering hint for automatic bay assignment; they do not consume
+    # rack units or participate in horizontal RU overlap checks.
     occ <- occupancy[[rack]]
     overlap <- FALSE
-    if (!is.null(occ)) {
+    if (!is_zero_u && !is.null(occ)) {
       for (offset in 0:(height - 1)) {
         existing <- occ[[as.character(ru - offset)]]
         if (!is.null(existing)) {
@@ -261,11 +264,13 @@ cops_load_local_racks <- function(path) {
                             devices = list(), units = list())
     }
     racks[[rack]]$devices <- c(racks[[rack]]$devices, list(dev))
-    for (offset in 0:(height - 1)) {
-      unit <- ru - offset
-      racks[[rack]]$units[[as.character(unit)]] <- dev
-      if (is.null(occupancy[[rack]])) occupancy[[rack]] <- list()
-      occupancy[[rack]][[as.character(unit)]] <- dev
+    if (!is_zero_u) {
+      for (offset in 0:(height - 1)) {
+        unit <- ru - offset
+        racks[[rack]]$units[[as.character(unit)]] <- dev
+        if (is.null(occupancy[[rack]])) occupancy[[rack]] <- list()
+        occupancy[[rack]][[as.character(unit)]] <- dev
+      }
     }
 
     # All racked devices are editable, not just servers.
@@ -356,9 +361,11 @@ cops_merge_local_racks <- function(data, local_layout) {
 
   # Build rack view objects with slots
   rack_views <- list()
+  pdu_config <- cops_load_rack_pdu_config()
   for (rack_name in names(local_layout$racks)) {
     entry <- local_layout$racks[[rack_name]]
     slots <- cops_build_local_rack_slots(entry)
+    pdu_slots <- cops_rack_pdu_slots(rack_name, entry$devices, pdu_config)
 
     # Compute rack power from node data
     power_w <- 0
@@ -388,6 +395,7 @@ cops_merge_local_racks <- function(data, local_layout) {
       rack = rack_name,
       height = entry$height,
       slots = slots,
+      pdu_slots = pdu_slots,
       server_count = entry$server_count,
       free_units = entry$free_units,
       power_w = if (power_known > 0) power_w else NULL,

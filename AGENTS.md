@@ -10,6 +10,7 @@ Rscript --vanilla tests/test-collection.R   # expected: collection architecture 
 Rscript --vanilla tests/test-retired-assets.R # expected: retired asset tests: OK
 Rscript --vanilla tests/test-clusters-ui.R  # expected: combined clusters and jobs UI tests: OK
 Rscript --vanilla tests/test-racks-workspace-ui.R # expected: rack workspace UI tests: OK
+Rscript --vanilla tests/test-rack-pdu.R       # expected: rack vertical PDU tests: OK
 Rscript --vanilla tests/test-sel-oob.R      # expected: SEL LANplus collector tests: OK
 Rscript --vanilla tests/test-sel-live.R     # expected: verified SEL live pipeline tests: OK
 Rscript --vanilla tests/test-rule-engine.R  # expected: rule engine tests: OK

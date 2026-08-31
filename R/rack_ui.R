@@ -266,6 +266,52 @@ cops_js_string <- function(x) {
   gsub("[\r\n]", "", x)
 }
 
+cops_render_vertical_pdu <- function(pdu) {
+  configured <- any(nzchar(vapply(
+    pdu[c("device", "amps", "voltage", "phase", "feed", "label")],
+    cops_or_dash, "", dash = ""
+  )))
+  amps <- cops_or_dash(pdu$amps, "")
+  amps_number <- suppressWarnings(as.numeric(amps))
+  tone <- if (is.finite(amps_number) && amps_number >= 60) "high" else
+    if (is.finite(amps_number) && amps_number > 0) "standard" else "unknown"
+  rating <- if (nzchar(amps)) paste0(amps, "A") else "AMP —"
+  voltage <- if (nzchar(cops_or_dash(pdu$voltage, ""))) paste0(pdu$voltage, "V") else ""
+  phase <- if (nzchar(cops_or_dash(pdu$phase, ""))) paste0(pdu$phase, "PH") else ""
+  feed <- cops_or_dash(pdu$feed, "")
+  device <- cops_or_dash(pdu$device, "")
+  label <- cops_or_dash(pdu$label, sprintf("PDU %s", pdu$slot))
+  detail <- paste(Filter(nzchar, c(
+    sprintf("%s / vertical bay %s", pdu$rack, pdu$slot),
+    if (nzchar(device)) paste("Device:", device) else "Unassigned bay",
+    if (nzchar(amps)) paste("Rating:", rating) else "Rated amperage not set",
+    if (nzchar(voltage)) paste("Voltage:", voltage) else "",
+    if (nzchar(phase)) paste("Phase:", phase) else "",
+    if (nzchar(feed)) paste("Feed:", feed) else ""
+  )), collapse = "\n")
+  payload <- sprintf("%s|%s", cops_js_string(pdu$rack), as.integer(pdu$slot))
+  tags$button(
+    type = "button",
+    class = paste("cops-vertical-pdu", paste0("is-", tone),
+                  if (configured) "is-configured" else "is-empty"),
+    title = detail,
+    `aria-label` = gsub("\n", ". ", detail, fixed = TRUE),
+    onclick = sprintf("Shiny.setInputValue('rack_pdu_slot_click','%s',{priority:'event'});", payload),
+    span(class = "cops-vertical-pdu-rating", rating),
+    span(class = "cops-vertical-pdu-name", if (nzchar(device)) device else label),
+    span(class = "cops-vertical-pdu-meta",
+         paste(Filter(nzchar, c(feed, voltage, phase)), collapse = " ")),
+    if (!configured) shiny::icon("plus") else NULL
+  )
+}
+
+cops_render_vertical_pdu_rail <- function(pdu_slots, side, rack_height) {
+  selected <- Filter(function(pdu) identical(pdu$side, side), pdu_slots %||% list())
+  div(class = paste("cops-vertical-pdu-rail", paste0("is-", side)),
+      style = sprintf("--cops-pdu-rail-height:%dpx;", rack_height * COPS_UNIT_PX + 8L),
+      lapply(selected, cops_render_vertical_pdu))
+}
+
 #' Render one rack as HTML.
 #'
 #' @param rack   Backend rack object (slots, height, power_w, ...).
@@ -285,6 +331,8 @@ cops_render_rack <- function(rack, nodes, mode = "slurm") {
     cops_render_slot(slot, nodes, mode, rack$rack)
   })
   rows <- Filter(Negate(is.null), rows)
+  pdu_slots <- rack$pdu_slots %||% cops_rack_pdu_slots(rack$rack)
+  rack_height <- as.integer(cops_safe_num(rack$height, RACK_DEFAULT_HEIGHT))
 
   div(class = "cops-rack-wrap",
     div(class = "cops-rack-header",
@@ -297,7 +345,11 @@ cops_render_rack <- function(rack, nodes, mode = "slurm") {
           "\u24d8")
     ),
     div(class = "cops-rack-meta", cops_rack_summary_text(rack)),
-    div(class = "cops-rack", rows)
+    div(class = "cops-rack-chassis",
+      cops_render_vertical_pdu_rail(pdu_slots, "left", rack_height),
+      div(class = "cops-rack", rows),
+      cops_render_vertical_pdu_rail(pdu_slots, "right", rack_height)
+    )
   )
 }
 

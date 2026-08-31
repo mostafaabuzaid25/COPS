@@ -8,6 +8,18 @@ The Rack View is the default operational view in COPS. It renders physical
 42U racks as visual columns, with every rack unit represented — including
 empty ones — so the display reads like the physical rack in the data center.
 
+Each rack also renders four zero-U vertical PDU bays: two on the left rail and
+two on the right. PDU bays are intentionally outside the 42U equipment column
+and do not consume horizontal RU capacity. Select a bay to review or, with an
+administrator role, record its PDU asset, rated current (for example 30A or
+60A), voltage, phase, electrical feed, and display label. COPS never guesses a
+missing electrical rating; an unset value is displayed as `AMP —`.
+
+Legacy inventory rows with `TYPE=PDU` are assigned deterministically to open
+vertical bays using their old RU value as an ordering hint. Explicit bay
+metadata is stored separately in `rack_pdus.csv` beside the active `racks.csv`
+file, or at `COPS_RACK_PDUS_FILE` when that environment override is set.
+
 ## CSV-driven layout
 
 The rack layout is driven entirely by `racks.csv` (see

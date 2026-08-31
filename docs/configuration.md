@@ -27,7 +27,7 @@ Use `deploy/systemd/cops.env` as the complete template. Important groups are:
 |---|---|
 | Identity/site | `COPS_MGMT`, `COPS_FND`, `COPS_INSTITUTIONAL_DOMAIN`, `COPS_ADMIN_EMAIL`, `COPS_SUPERUSERS`, `COPS_BOOTSTRAP_ADMINS` |
 | Listener/tunnel | `COPS_SHINY_HOST`, `COPS_SHINY_PORT`, `COPS_TUNNEL_*`, `COPS_WEBSOCKIFY_PORT` |
-| Data/config | `COPS_CLUSTERS_CONFIG`, `COPS_RACKS_FILE`, `COPS_BMC_MAP_FILE`, `COPS_BMC_CREDS_FILE` |
+| Data/config | `COPS_CLUSTERS_CONFIG`, `COPS_RACKS_FILE`, `COPS_RACK_PDUS_FILE`, `COPS_BMC_MAP_FILE`, `COPS_BMC_CREDS_FILE` |
 | Collection | `COPS_COLLECTION_DIR`, `COPS_COLLECTION_FILE`, `COPS_IPMI_CYCLE_FILE`, `COPS_CACHE_DIR` |
 | Authentication | `COPS_AUTH_DB`, `COPS_MASTER_KEY`, `COPS_AUTH_MODE_FILE`, `COPS_AUDIT_LOG` |
 | Notifications/reports/docs/assets | `COPS_NOTIFICATIONS_CONFIG`, `COPS_LIB_DIR`, `COPS_NOTIFY_SNAPSHOT`, `COPS_REPORTS_DIR`, `COPS_PUBLIC_DOCS_DIR`, `COPS_RETIRED_ASSETS_DIR`, `COPS_FROM_NAME`, `COPS_FROM_ADDRESS` |
@@ -92,6 +92,22 @@ node01,RACK-01,24,1,CLUSTER1,node01,node01,node01,CPU,10.0.1.1,root,OK
 
 Run `bin/cops-validate-inventory` before collection. Avoid rack-unit overlap,
 duplicate hostnames/addresses, unresolvable SSH targets, and credentials in CSV.
+
+Rows with `type=PDU` are treated as zero-U vertical equipment. Every rack gets
+four visual PDU bays (two left and two right), and legacy PDU rows are assigned
+to open bays using their RU values only as ordering hints. Electrical metadata
+is stored in `COPS_RACK_PDUS_FILE`; when unset it defaults to `rack_pdus.csv`
+beside `COPS_RACKS_FILE`:
+
+```csv
+rack,slot,device,amps,voltage,phase,feed,label
+KH12,1,pdu-kh12-a,30,208,3,UPS-A,Rear left A
+KH12,2,pdu-kh12-b,60,208,3,UPS-B,Rear left B
+```
+
+Slots are numbered 1–2 on the left and 3–4 on the right. The Racks workspace
+can create and update this file through an administrator-only PDU bay editor.
+Blank electrical values remain explicitly unknown.
 
 ### Retired asset archive
 

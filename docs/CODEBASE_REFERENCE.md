@@ -325,7 +325,8 @@ Because `cops_guard()` is bypassed, in practice any authenticated user can reach
 | File | Format | Producer | Consumer | Notes |
 |------|--------|----------|----------|-------|
 | `config/clusters.json` | JSON | Admin | `cops_load_clusters()`, collectors, UI | `clusters[].head_node`, `ipmi.creds_file`, `ssh.max_workers`, `bmc_map_file`. |
-| `config/racks.csv` | CSV | Admin/merge engine | `cops_read_inventory()`, rack view, merge | Columns: `hostname`/`device`, `rack`, `ru`, `height`, `cluster`, `high_bw`, `low_bw`, `type`, `bmc_ip`, `bmc_user`, `bmc_check`. |
+| `config/racks.csv` | CSV | Admin/merge engine | `cops_read_inventory()`, rack view, merge | Columns: `hostname`/`device`, `rack`, `ru`, `height`, `cluster`, `high_bw`, `low_bw`, `type`, `bmc_ip`, `bmc_user`, `bmc_check`. `type=PDU` is zero-U. |
+| `rack_pdus.csv` / `COPS_RACK_PDUS_FILE` | CSV | Admin via Racks workspace | Four-bay vertical PDU rails | Rack, slot (1–4), device, rated amps, voltage, phase, feed, display label. |
 | `config/bmc_map.txt` | `node:bmc_ip` | Admin | `cops_resolve_bmc_ip()` | Legacy-name keys. |
 | `<COPS_BMC_CREDS_FILE>` | JSON | Admin | `cops_bmc_profile_reader()`, `cops_ipmi_power()` | Root-only. Per-node `node_credentials` map. |
 | `<COPS_AUTH_LEGACY_PASSWORD_FILE>` | JSON | Admin | `cops_load_auth()` | Root-only. `password`, `role`. |

@@ -101,7 +101,10 @@ preserved across normal snapshot refreshes.
 
 The default page renders configured racks at rack-unit scale. A live physical
 scorecard summarizes rack and asset counts, RU occupancy, unracked nodes, rack
-power and sensor coverage, power state, and active job placements. Use:
+power and sensor coverage, power state, active job placements, and configured
+vertical PDU bays. Every rack has two left and two right zero-U PDU bays; select
+a bay to inspect its feed/rating or configure its 30A, 60A, or other validated
+rating when authorized. Use:
 
 - **Previous/Next** and **Per page** for large rooms;
 - **Find rack or node** to filter the layout;
