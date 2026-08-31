@@ -37,6 +37,24 @@ dell <- cops_psu_info(dell_sdr)
 expect_equal(length(dell), 2L, "Dell PSU count")
 expect_equal(round(dell[[1]]$power_w, 1), 748.8, "Dell PSU computed watts")
 
+# Snapshot metrics are wrappers. JSON null decodes to a list without a usable
+# value and must fall back cleanly instead of attempting as.numeric(list()).
+expect_equal(cops_topology_num(list(value = 64, status = "ok"), 0), 64,
+             "topology numeric helper unwraps measured metric values")
+expect_equal(cops_topology_num(list(value = NULL, status = "missing"), 0), 0,
+             "topology numeric helper tolerates missing metric wrappers")
+expect_equal(cops_topology_num(list(status = "not_collected"), 0), 0,
+             "topology numeric helper tolerates status-only metric wrappers")
+expect_equal(cops_topology_or(list(value = NULL, status = "missing"), "—"), "—",
+             "topology text helper tolerates missing metric wrappers")
+
+missing_metric_node <- list(
+  hardware = list(), bmc = list(), gpu = list(),
+  os = list(ncpu = list(value = NULL, status = "missing")))
+counts <- cops_server_counts(missing_metric_node)
+expect(is.list(counts) && counts$cores_per_socket >= 1L,
+       "server topology counts remain renderable with missing OS metrics")
+
 normalized <- cops_normalize_inventory(list(
   bmc = list(sdr = list(raw = dgx_sdr)),
   hardware = list(model = "DGXA100")))

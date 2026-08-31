@@ -5,16 +5,28 @@
 
 cops_topology_or <- function(x, y = "") {
   if (is.null(x) || length(x) == 0) return(y)
-  if (is.list(x) && !is.null(x$value)) x <- x$value
-  if (length(x) == 0 || is.na(x[1])) return(y)
-  trimws(as.character(x[1]))
+  if (is.list(x)) {
+    value <- x[["value", exact = TRUE]]
+    if (is.null(value)) return(y)
+    x <- value
+  }
+  if (length(x) == 0 || is.list(x) || is.na(x[[1L]])) return(y)
+  trimws(as.character(x[[1L]]))
 }
 
 cops_topology_num <- function(x, default = 0) {
-  if (is.null(x)) return(default)
-  if (is.list(x) && !is.null(x$value)) x <- x$value
-  v <- suppressWarnings(as.numeric(x[1]))
-  if (length(v) == 0 || is.na(v)) default else v
+  if (is.null(x) || length(x) == 0L) return(default)
+  # Current snapshots encode measured values as {value,status,unit}. Missing
+  # measurements therefore arrive as a list whose value is JSON null. Treat
+  # that shape as unavailable instead of coercing the wrapper list itself.
+  if (is.list(x)) {
+    value <- x[["value", exact = TRUE]]
+    if (is.null(value)) return(default)
+    x <- value
+  }
+  if (length(x) == 0L || is.list(x)) return(default)
+  v <- suppressWarnings(as.numeric(x[[1L]]))
+  if (length(v) == 0L || is.na(v) || !is.finite(v)) default else v
 }
 
 cops_brand_color <- function(manufacturer, model = "") {

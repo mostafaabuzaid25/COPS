@@ -16,6 +16,15 @@ Sys.setenv(COPS_AUTH_DB = tmp)
 on.exit(unlink(tmp, force = TRUE))
 cops_auth_init_db()
 
+# Capability assignment now prevents an actor from delegating authority they
+# do not possess. Keep this persistence test explicit about its administrator
+# fixture instead of relying on an arbitrary actor name having implicit power.
+real_user_capabilities <- cops_user_capabilities
+cops_user_capabilities <- function(username) {
+  if (identical(cops_normalise_username(username), "tester")) return("*")
+  real_user_capabilities(username)
+}
+
 # Pick a low-privilege system user so Linux group mapping does not grant admin.
 test_user <- "nobody"
 if (!cops_server_user_exists(test_user)) {
