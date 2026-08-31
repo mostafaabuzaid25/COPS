@@ -1,0 +1,86 @@
+#!/usr/bin/env Rscript
+
+suppressPackageStartupMessages(library(shiny))
+for (file in sort(list.files("R", pattern = "\\.R$", full.names = TRUE))) source(file)
+
+expect <- function(ok, message) if (!isTRUE(ok)) stop(message, call. = FALSE)
+expect_equal <- function(actual, expected, message) {
+  if (!identical(actual, expected)) stop(message, ": got ", deparse(actual),
+                                         ", expected ", deparse(expected), call. = FALSE)
+}
+
+fixture <- list(nodes = list(
+  node01 = list(sel = list(events = list(
+    list(severity = "Critical", timestamp = "2026-08-31 01:00:00", sensor = "Power Supply", description = "Failure detected"),
+    list(severity = "Critical", timestamp = "2026-08-31 01:05:00", sensor = "Power Supply", description = "Failure detected"),
+    list(severity = "Warning", timestamp = "2026-08-31 01:02:00", sensor = "Fan", description = "Lower non-critical")
+  ))),
+  node02 = list(sel = list(events = list(
+    list(severity = "Recovered", timestamp = "2026-08-31 01:06:00", sensor = "Fan", description = "Deasserted"),
+    list(severity = "Informational", timestamp = "2026-08-31 01:07:00", sensor = "System Event", description = "Boot complete"),
+    list(severity = "Informational", timestamp = "2026-08-31 01:08:00", sensor = "SEL", description = "Log area reset/cleared")
+  )))
+))
+
+summary <- cops_hardware_issues_summary(fixture)
+expect_equal(summary$total_events, 5L, "reset entries must be excluded from raw event totals")
+expect_equal(summary$unique_alerts, 4L, "identical node alerts must collapse into one record")
+expect_equal(summary$affected_nodes, 2L, "affected node count must be unique")
+expect_equal(summary$event_counts[["critical"]], 2L, "critical occurrence count must include repeats")
+expect_equal(summary$alert_counts[["critical"]], 1L, "critical grouped count must collapse repeats")
+expect_equal(summary$records[[1L]]$severity, "critical", "critical records must sort first")
+expect_equal(summary$records[[1L]]$count, 2L, "repeat count must remain attached to the grouped record")
+expect_equal(summary$records[[1L]]$first_ts, "2026-08-31 01:00:00", "first timestamp must be preserved")
+expect_equal(summary$records[[1L]]$last_ts, "2026-08-31 01:05:00", "last timestamp must be preserved")
+expect_equal(summary$stale_node_count, 0L, "healthy fixture nodes must not be marked stale")
+
+live_result <- cops_sel_live_result(c(
+  "progress",
+  "[cops-sel-live] RESULT action=clear targets=269 succeeded=250 failed=19 patched=250 events=3 discovery_failures=0"
+))
+expect_equal(live_result$action, "clear", "live result action must be parsed")
+expect_equal(live_result$targets, 269L, "live result target count must be parsed")
+expect_equal(live_result$failed, 19L, "live result failure count must be parsed")
+expect(is.null(cops_sel_live_result("no result")), "missing live completion marker must remain an error")
+
+html <- as.character(cops_hardware_issues_ui(summary))
+expect(grepl("cops-hardware-workspace", html, fixed = TRUE), "issues page must use the unified workspace")
+expect(grepl("cops-hardware-kpi-strip", html, fixed = TRUE), "issues page must expose severity KPIs")
+expect(grepl("cops_issues_search", html, fixed = TRUE), "issues page must expose client-side search")
+expect(grepl("cops_issues_severity", html, fixed = TRUE), "issues page must expose severity filtering")
+expect(grepl("issues_refresh_btn", html, fixed = TRUE), "live refresh action ID must remain stable")
+expect(grepl("issues_clear_btn", html, fixed = TRUE), "clear-all action ID must remain stable")
+expect(grepl("node_click", html, fixed = TRUE), "node rows must continue to open the node drawer")
+expect(grepl("First detected", html, fixed = TRUE) && grepl("Last detected", html, fixed = TRUE),
+       "grouped rows must expose separate first and last timestamps")
+
+empty_html <- as.character(cops_hardware_issues_ui(cops_hardware_issues_summary(NULL)))
+expect(grepl("No hardware events", empty_html, fixed = TRUE), "empty issue sets need a designed empty state")
+expect(grepl("issues_refresh_btn", empty_html, fixed = TRUE), "live refresh must remain available when the log is empty")
+
+js <- paste(readLines("www/issues.js", warn = FALSE), collapse = "\n")
+css <- paste(readLines("www/issues.css", warn = FALSE), collapse = "\n")
+app <- paste(readLines("app.R", warn = FALSE), collapse = "\n")
+expect(grepl("copsIssueFilterTable", js, fixed = TRUE), "issue filtering must be implemented client-side")
+expect(grepl("row.hidden", js, fixed = TRUE), "issue filtering must hide nonmatching grouped rows")
+expect(grepl("cops-hardware-table th", css, fixed = TRUE), "issue table must use theme-aware styling")
+expect(grepl("issues.css?v=", app, fixed = TRUE) && grepl("issues.js?v=", app, fixed = TRUE),
+       "issue workspace assets must be loaded by the application")
+expect(grepl("Live SEL collection running", app, fixed = TRUE),
+       "a running live collection must expose visible progress")
+expect(grepl("issues_job_status(label)", app, fixed = TRUE),
+       "the live collection status must retain its action-specific label")
+expect(grepl("Clear verified on", app, fixed = TRUE) && grepl("failed or unreachable", app, fixed = TRUE),
+       "clear status must distinguish verified and failed nodes")
+expect(grepl("exit_file", app, fixed = TRUE), "the UI must read the SEL process exit result")
+expect(grepl("issues_clear_confirm", app, fixed = TRUE) && grepl("Archive and Clear SEL", app, fixed = TRUE),
+       "clear-all must require an explicit archive-aware confirmation")
+
+snapshot <- tryCatch(cops_cache_read(), error = function(error) NULL)
+if (is.list(snapshot) && length(snapshot$nodes)) {
+  elapsed <- system.time(live <- cops_hardware_issues_summary(snapshot))[["elapsed"]]
+  expect(elapsed < 2, "live issue aggregation should complete in under two seconds")
+  expect(live$total_events >= live$unique_alerts, "live occurrence totals cannot be below grouped totals")
+}
+
+cat("hardware issues UI tests: OK\n")

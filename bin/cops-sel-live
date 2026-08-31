@@ -1,209 +1,424 @@
 #!/bin/bash
 #
-# cops-sel-live — collect SEL from all nodes live via local pdsh on the management node
-# and update the snapshot in-place.  Only runs ipmitool sel elist (one pdsh
-# command per cluster's node list), parses the results, and patches the SEL
-# fields in the existing snapshot — no full power/SDR/FRU/OS/GPU collection.
+# cops-sel-live — refresh or clear data-center SEL through the compute-node OS.
 #
 # Usage: cops-sel-live [--clear]
-#   --clear  Clear SEL on all nodes first, then re-collect.
+#   --clear  Archive current evidence, clear every reachable SEL, verify that
+#            only the expected reset record remains, and publish fresh data.
 #
-# Architecture: COPS_MGMT -> pdsh -> compute nodes -> ipmitool sel elist
-# (in-band IPMI via the running OS).  This is the only way to reach SEL on
-# nodes whose BMC subnets are not directly routable.  Powered-off nodes are
-# skipped because pdsh cannot reach them.
+# The cluster head supplies Slurm node names. pdsh itself runs locally on the
+# COPS management host and is forced to use SSH; the system pdsh default is rsh.
 
 set -euo pipefail
 
-COLLECTION_DIR="${COPS_COLLECTION_DIR:-${COPS_COLLECTION_DIR:-/etc/cops-hpc-ops/collection}}"
-SNAPSHOT="${COPS_COLLECTION_FILE:-${COPS_COLLECTION_FILE:-${COLLECTION_DIR}/merged/all.json}}"
-CLUSTERS_JSON="${COPS_CLUSTERS_CONFIG:-${COPS_CLUSTERS_CONFIG:-/etc/cops-hpc/clusters/clusters.json}}"
+COLLECTION_DIR="${COPS_COLLECTION_DIR:-/etc/cops-hpc-ops/collection}"
+SNAPSHOT="${COPS_COLLECTION_FILE:-${COLLECTION_DIR}/merged/all.json}"
+CLUSTERS_JSON="${COPS_CLUSTERS_CONFIG:-/etc/cops-hpc/clusters/clusters.json}"
 APP_DIR="${COPS_APP_DIR:-/opt/COPS}"
-SEL_ARCHIVE_DIR="${COPS_SEL_ARCHIVE_DIR:-${COPS_SEL_ARCHIVE_DIR:-/var/lib/cops/sel-archive}}"
+SEL_ARCHIVE_DIR="${COPS_SEL_ARCHIVE_DIR:-/var/lib/cops/sel-archive}"
+LOCK_FILE="${COPS_SEL_LIVE_LOCK:-/run/cops-hpc-ops-refresh.lock}"
+INTERACTIVE_REQUEST="${COPS_INTERACTIVE_REQUEST:-/run/cops-hpc-ops-interactive-request}"
 
-CLEAR=""
+ACTION="refresh"
 if [ "${1:-}" = "--clear" ]; then
-  CLEAR="1"
+  ACTION="clear"
+elif [ "$#" -gt 0 ]; then
+  echo "Usage: cops-sel-live [--clear]" >&2
+  exit 64
 fi
 
-echo "[cops-sel-live] Starting live SEL collection${CLEAR:+ with clear}..."
+for command in python3 ssh pdsh flock; do
+  if ! command -v "$command" >/dev/null 2>&1; then
+    echo "[cops-sel-live] Required command is unavailable: $command" >&2
+    exit 1
+  fi
+done
+if [ ! -r "$CLUSTERS_JSON" ]; then
+  echo "[cops-sel-live] Cluster configuration is unavailable: $CLUSTERS_JSON" >&2
+  exit 1
+fi
+if [ ! -r "$SNAPSHOT" ]; then
+  echo "[cops-sel-live] Snapshot is unavailable: $SNAPSHOT" >&2
+  exit 1
+fi
 
-# Read cluster head nodes from config
-HEADS=$(python3 -c "
-import json
-c = json.load(open('$CLUSTERS_JSON'))
-for cl in c.get('clusters', []):
-    if cl.get('enabled', True):
-        print(cl['name'], cl['head_node'])
-")
+# Serialize against the regular refresh/merge process. Without this lock a
+# full collection can replace all.json between the SEL read and atomic patch.
+mkdir -p "$(dirname "$LOCK_FILE")"
+mkdir -p "$(dirname "$INTERACTIVE_REQUEST")"
+SEL_TMP=""
+printf '%s\n' "$$" > "$INTERACTIVE_REQUEST"
+cleanup() {
+  request_owner=$(head -n 1 "$INTERACTIVE_REQUEST" 2>/dev/null || true)
+  if [ "$request_owner" = "$$" ]; then rm -f "$INTERACTIVE_REQUEST"; fi
+  if [ -n "$SEL_TMP" ]; then rm -rf "$SEL_TMP"; fi
+}
+trap cleanup EXIT INT TERM
+exec 9>"$LOCK_FILE"
+if ! flock -w 45 9; then
+  echo "[cops-sel-live] Collection pipeline is busy; retry in a moment." >&2
+  exit 75
+fi
 
-SEL_TMP="/tmp/cops_sel_live_$$"
-mkdir -p "$SEL_TMP"
+SEL_TMP=$(mktemp -d /tmp/cops_sel_live_XXXXXX)
 
-# Archive SEL before any clear so events are preserved.
-if [ -n "$CLEAR" ]; then
-  echo "[cops-sel-live] Archiving SEL before clear..."
+echo "[cops-sel-live] Starting verified live SEL ${ACTION}..."
+
+if [ "$ACTION" = "clear" ]; then
+  echo "[cops-sel-live] Archiving SEL evidence before clear..."
   "${APP_DIR}/bin/cops-sel-archive" --snapshot "$SNAPSHOT" --dest "$SEL_ARCHIVE_DIR" || {
-    echo "[cops-sel-live] SEL archive failed, aborting clear" >&2
+    echo "[cops-sel-live] SEL archive failed; no clear command was sent." >&2
     exit 1
   }
 fi
 
-# Collect SEL from each cluster in parallel.
-# Node lists come from the head node's sinfo, but pdsh runs LOCALLY on
-# the COPS management node to reach the compute nodes directly.
+# Print enabled clusters that have a head/access node. The tab-separated
+# format preserves display names while keeping the shell loop deterministic.
+python3 - "$CLUSTERS_JSON" > "$SEL_TMP/heads.tsv" <<'PYHEADS'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as handle:
+    config = json.load(handle)
+for cluster in config.get("clusters", []):
+    if not cluster.get("enabled", True):
+        continue
+    name = str(cluster.get("name") or "").replace("\t", " ").replace("\n", " ").strip()
+    head = str(cluster.get("head_node") or "").replace("\t", " ").replace("\n", " ").strip()
+    if name and head:
+        print(f"{name}\t{head}")
+PYHEADS
+
+if [ ! -s "$SEL_TMP/heads.tsv" ]; then
+  echo "[cops-sel-live] No enabled clusters have a head/access node." >&2
+  exit 1
+fi
+
+# Every reachable node emits an explicit marker. This distinguishes a valid
+# empty SEL from an unreachable host or failed ipmitool command.
+COLLECT_COMMAND='sel_output=$(ipmitool sel elist 2>&1); sel_rc=$?; printf "%s\n" "$sel_output"; printf "__COPS_COLLECT_RC__=%s\n" "$sel_rc"; exit "$sel_rc"'
+
+# BMCs erase SEL asynchronously. After requesting clear, poll for up to 16
+# seconds and accept only an empty log or the expected reset/cleared audit row.
+CLEAR_COMMAND='clear_output=$(ipmitool sel clear 2>&1); clear_rc=$?; printf "%s\n" "$clear_output"; printf "__COPS_CLEAR_RC__=%s\n" "$clear_rc"; if [ "$clear_rc" -ne 0 ]; then exit "$clear_rc"; fi; attempt=0; verify_rc=1; remaining=unknown; while [ "$attempt" -lt 8 ]; do sleep 2; verify_output=$(ipmitool sel elist 2>&1); verify_rc=$?; if [ "$verify_rc" -eq 0 ]; then remaining=$(printf "%s\n" "$verify_output" | grep -F "|" | grep -Eiv "log area (reset|cleared)|sel.*(reset|cleared)" | wc -l); if [ "$remaining" -eq 0 ]; then printf "%s\n" "$verify_output"; printf "__COPS_VERIFY_RC__=0\n"; exit 0; fi; fi; attempt=$((attempt + 1)); done; printf "%s\n" "$verify_output"; printf "__COPS_VERIFY_RC__=%s\n" "$verify_rc"; printf "__COPS_REMAINING__=%s\n" "$remaining"; exit 22'
+
 PIDS=""
-while read -r cluster head; do
+cluster_index=0
+while IFS=$'\t' read -r cluster head; do
   [ -z "$head" ] && continue
+  cluster_index=$((cluster_index + 1))
+  key=$(printf '%03d_%s' "$cluster_index" "$cluster" | tr -c 'A-Za-z0-9_.-' '_')
   (
-    echo "[cops-sel-live] $cluster: getting node list from $head..."
-    NODES=$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$head" \
-      "sinfo -h -o '%n' 2>/dev/null" 2>/dev/null | tr '\n' ',' | sed 's/,$//')
-    if [ -z "$NODES" ]; then
-      echo "[cops-sel-live] $cluster: no nodes found, skipping"
+    echo "[cops-sel-live] $cluster: discovering nodes from $head..."
+    if ! ssh -o BatchMode=yes -o ConnectTimeout=10 "$head" \
+      "sinfo -N -h -o '%n' 2>/dev/null" 2>"$SEL_TMP/${key}.discovery.err" | \
+      awk 'NF { print $1 }' | sort -u > "$SEL_TMP/${key}.targets"; then
+      echo "[cops-sel-live] $cluster: node discovery failed" >&2
+      : > "$SEL_TMP/${key}.discovery.failed"
+      : > "$SEL_TMP/${key}.targets"
       exit 0
     fi
-    echo "[cops-sel-live] $cluster: $(echo "$NODES" | tr ',' '\n' | wc -l) nodes"
 
-    if [ -n "$CLEAR" ]; then
-      echo "[cops-sel-live] $cluster: clearing SEL on all nodes..."
-      pdsh -b -w "$NODES" -f 32 -t 10 -u 30 'ipmitool sel clear 2>/dev/null' 2>/dev/null || true
-      sleep 1
+    target_count=$(wc -l < "$SEL_TMP/${key}.targets")
+    if [ "$target_count" -eq 0 ]; then
+      echo "[cops-sel-live] $cluster: no nodes discovered"
+      exit 0
+    fi
+    node_list=$(paste -sd, "$SEL_TMP/${key}.targets")
+    echo "[cops-sel-live] $cluster: $target_count nodes; ${ACTION} fan-out started"
+
+    remote_command="$COLLECT_COMMAND"
+    command_timeout=35
+    if [ "$ACTION" = "clear" ]; then
+      remote_command="$CLEAR_COMMAND"
+      command_timeout=55
     fi
 
-    echo "[cops-sel-live] $cluster: collecting SEL via local pdsh..."
-    pdsh -b -w "$NODES" -f 32 -t 10 -u 30 'ipmitool sel elist 2>/dev/null' 2>/dev/null > \
-      "$SEL_TMP/${cluster}.txt"
-    echo "[cops-sel-live] $cluster: $(wc -l < "$SEL_TMP/${cluster}.txt") lines"
+    # pdsh returns non-zero when any host fails. Preserve that outcome in the
+    # per-node output instead of aborting the other clusters.
+    set +e
+    pdsh -R ssh -w "$node_list" -f 32 -t 10 -u "$command_timeout" \
+      "$remote_command" > "$SEL_TMP/${key}.txt" 2> "$SEL_TMP/${key}.err"
+    pdsh_rc=$?
+    set -e
+    printf '%s\n' "$pdsh_rc" > "$SEL_TMP/${key}.pdsh_rc"
+    echo "[cops-sel-live] $cluster: fan-out completed (pdsh rc=$pdsh_rc)"
   ) &
   PIDS="$PIDS $!"
-done <<< "$HEADS"
+done < "$SEL_TMP/heads.tsv"
 
-# Wait for all parallel collections
 for pid in $PIDS; do
-  wait "$pid" 2>/dev/null || true
+  wait "$pid" || true
 done
 
-# Patch the snapshot's SEL fields with the freshly collected data
-echo "[cops-sel-live] Patching snapshot with live SEL data..."
-python3 - "$SEL_TMP" "$SNAPSHOT" <<'PYEOF'
-import json, os, re, sys, datetime
+echo "[cops-sel-live] Verifying results and publishing an atomic snapshot..."
+set +e
+python3 - "$SEL_TMP" "$SNAPSHOT" "$ACTION" "$COLLECTION_DIR" <<'PYPATCH'
+import datetime
+import json
+import os
+import re
+import stat
+import sys
+import tempfile
 
-sel_tmp = sys.argv[1]
-snapshot_path = sys.argv[2]
+work_dir, snapshot_path, action, collection_dir = sys.argv[1:5]
+now = datetime.datetime.now(datetime.timezone.utc).isoformat()
 
-# Parse ipmitool sel elist output lines.
-# Format from pdsh: "nodename: ID | Date | Time | Sensor | Description | State"
-# (sel elist has NO severity column — severity is derived from the text,
-#  matching the collector's parse_sel_elist logic)
-def parse_sel_lines(lines):
-    events = []
-    for line in lines:
-        line = line.rstrip()
-        if not line:
-            continue
-        # Strip pdsh prefix
-        m = re.match(r'^(\S+):\s+(.*)$', line)
-        if m:
-            content = m.group(2)
-        else:
-            content = line
-        if "SEL has no entries" in content:
-            continue
-        # Parse pipe-delimited fields: ID | Date | Time | Sensor | Description | State
-        parts = [p.strip() for p in content.split('|')]
-        if len(parts) < 6:
-            continue
-        date_str = parts[1]
-        time_str = parts[2]
-        ts = f"{date_str} {time_str}".strip() if date_str or time_str else ""
-        sensor = parts[3]
-        desc = parts[4]
-        state = parts[5]
-        # Derive severity from description + sensor + state text
-        combined = (desc + " " + sensor).lower()
-        state_lower = state.lower()
-        if "deasserted" in state_lower:
-            sev = "Recovered"
-        elif "non-critical" in combined or "non critical" in combined:
-            sev = "Warning"
-        elif "critical" in combined:
-            sev = "Critical"
-        elif "warning" in combined:
-            sev = "Warning"
-        else:
-            sev = "Info"
-        events.append({
-            "record_id": parts[0],
-            "severity": sev,
-            "timestamp": ts,
-            "sensor": sensor,
-            "description": desc,
-            "state": state,
-        })
-    return events
+def integer(value, default=None):
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError):
+        return default
 
-# Group SEL lines by node from all cluster files
-sel_by_node = {}
-for fname in os.listdir(sel_tmp):
-    if not fname.endswith('.txt'):
+def canonical_forms(value):
+    value = str(value or "").strip().lower()
+    if not value:
+        return set()
+    forms = {value}
+    forms.add(re.sub(r"t(?=\d+$)", "", value))
+    forms.add(re.sub(r"(?<=\d)t$", "", value))
+    return {item for item in forms if item}
+
+def parse_event(content):
+    if not content or "SEL has no entries" in content:
+        return None
+    parts = [part.strip() for part in content.split("|")]
+    if len(parts) < 6:
+        return None
+    timestamp = f"{parts[1]} {parts[2]}".strip()
+    sensor, description, state_value = parts[3], parts[4], parts[5]
+    combined = f"{description} {sensor}".lower()
+    if "deasserted" in state_value.lower():
+        severity = "Recovered"
+    elif "non-critical" in combined or "non critical" in combined:
+        severity = "Warning"
+    elif "critical" in combined:
+        severity = "Critical"
+    elif "warning" in combined:
+        severity = "Warning"
+    else:
+        severity = "Info"
+    return {
+        "record_id": parts[0],
+        "severity": severity,
+        "timestamp": timestamp,
+        "sensor": sensor,
+        "description": description,
+        "state": state_value,
+    }
+
+targets = []
+node_results = {}
+discovery_failures = 0
+
+for filename in sorted(os.listdir(work_dir)):
+    path = os.path.join(work_dir, filename)
+    if filename.endswith(".discovery.failed"):
+        discovery_failures += 1
+    if not filename.endswith(".targets"):
         continue
-    fpath = os.path.join(sel_tmp, fname)
-    with open(fpath) as f:
-        for line in f:
-            line = line.rstrip()
-            if not line:
+    with open(path, encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            node = line.strip()
+            if node and node not in targets:
+                targets.append(node)
+                node_results[node] = {
+                    "events": [], "raw_lines": [], "clear_rc": None, "verify_rc": None,
+                    "collect_rc": None, "remaining": None, "errors": []
+                }
+
+for filename in sorted(os.listdir(work_dir)):
+    if not (filename.endswith(".txt") or filename.endswith(".err")):
+        continue
+    path = os.path.join(work_dir, filename)
+    with open(path, encoding="utf-8", errors="replace") as handle:
+        for raw_line in handle:
+            match = re.match(r"^(\S+):\s*(.*)$", raw_line.rstrip())
+            if not match:
                 continue
-            m = re.match(r'^(\S+):\s+(.*)$', line)
-            if not m:
+            node, content = match.groups()
+            result = node_results.get(node)
+            if result is None:
                 continue
-            node = m.group(1)
-            sel_by_node.setdefault(node, []).append(line)
+            marker = re.match(r"^__COPS_(CLEAR_RC|VERIFY_RC|COLLECT_RC|REMAINING)__=(.*)$", content)
+            if marker:
+                field = marker.group(1).lower()
+                result[field] = integer(marker.group(2), marker.group(2).strip())
+                continue
+            event = parse_event(content)
+            if event is not None:
+                result["events"].append(event)
+                result["raw_lines"].append(content)
+            elif filename.endswith(".err") and content:
+                result["errors"].append(content[:240])
 
-# Parse each node's SEL lines
-parsed = {}
-for node, lines in sel_by_node.items():
-    events = parse_sel_lines(lines)
-    parsed[node] = events
-
-# Load snapshot and patch SEL fields.
-# The merged file format is {nodes: {...}, ...} (no "data" wrapper).
-# Fall back to the old envelope format {data: {nodes: {...}}} for compat.
-with open(snapshot_path) as f:
-    snapshot = json.load(f)
-
+with open(snapshot_path, encoding="utf-8") as handle:
+    snapshot = json.load(handle)
 nodes = snapshot.get("nodes")
 if nodes is None:
     nodes = snapshot.get("data", {}).get("nodes", {})
-ts = datetime.datetime.now(datetime.timezone.utc).isoformat()
+if not isinstance(nodes, dict):
+    raise RuntimeError("snapshot has no node map")
+
+aliases = {}
+for key, node_data in nodes.items():
+    values = [key]
+    if isinstance(node_data, dict):
+        values.extend(node_data.get(field) for field in
+                      ("hostname", "high_bw", "low_bw", "ssh_host", "slurm_name", "node"))
+    for value in values:
+        for form in canonical_forms(value):
+            aliases.setdefault(form, key)
+
+def resolve_node(target):
+    for form in canonical_forms(target):
+        if form in aliases:
+            return aliases[form]
+    return None
+
+succeeded = 0
+failed = 0
 patched = 0
-for node_name, events in parsed.items():
-    if node_name in nodes:
-        n = nodes[node_name]
-        crit = sum(1 for e in events if e["severity"] == "Critical")
-        warn = sum(1 for e in events if e["severity"] == "Warning")
-        n["sel"] = {
+event_total = 0
+failure_details = []
+
+def write_json_atomic(value, path):
+    original = os.stat(path)
+    directory = os.path.dirname(path) or "."
+    fd, staging = tempfile.mkstemp(prefix=f".{os.path.basename(path)}.",
+                                   suffix=".tmp", dir=directory)
+    try:
+        os.fchmod(fd, stat.S_IMODE(original.st_mode))
+        try:
+            os.fchown(fd, original.st_uid, original.st_gid)
+        except PermissionError:
+            pass
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(value, handle, indent=2)
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(staging, path)
+    finally:
+        if os.path.exists(staging):
+            os.unlink(staging)
+
+for target in targets:
+    result = node_results[target]
+    canonical = resolve_node(target)
+    if action == "clear":
+        verified = result["clear_rc"] == 0 and result["verify_rc"] == 0
+        reason = "clear or verification marker missing"
+        if result["clear_rc"] not in (None, 0):
+            reason = f"clear rc={result['clear_rc']}"
+        elif result["verify_rc"] not in (None, 0):
+            reason = f"verification rc={result['verify_rc']} remaining={result['remaining']}"
+    else:
+        verified = result["collect_rc"] == 0
+        reason = "collection marker missing" if result["collect_rc"] is None else f"collection rc={result['collect_rc']}"
+
+    if canonical is None:
+        verified = False
+        reason = "node is not mapped to the active snapshot"
+
+    ipmi_path = os.path.join(collection_dir, "ipmi", f"{canonical}.json") if canonical else None
+    ipmi_record = None
+    if canonical and ipmi_path and os.path.isfile(ipmi_path):
+        try:
+            with open(ipmi_path, encoding="utf-8") as handle:
+                ipmi_record = json.load(handle)
+        except (OSError, ValueError) as error:
+            if verified:
+                verified = False
+                reason = f"persistent IPMI record is unreadable: {error}"
+    elif verified:
+        verified = False
+        reason = "persistent IPMI record is unavailable"
+
+    if verified:
+        events = result["events"]
+        critical = sum(event["severity"] == "Critical" for event in events)
+        warning = sum(event["severity"] == "Warning" for event in events)
+        sel_payload = {
             "status": "ok",
             "entries": len(events),
-            "critical": crit,
-            "warning": warn,
+            "critical": critical,
+            "warning": warning,
             "events": events,
-            "source": "ipmi_inband_live",
-            "collected_at": ts,
+            "source": "ipmi_inband_live_verified",
+            "collected_at": now,
+            "clear_verified": action == "clear",
+            "raw": "\n".join(result["raw_lines"]) + ("\n" if result["raw_lines"] else ""),
+            "bounded": True,
+            "window": 50,
+            "count": len(events),
         }
-        bmc = n.get("bmc", {})
+        try:
+            ipmi_record["sel"] = sel_payload
+            write_json_atomic(ipmi_record, ipmi_path)
+        except (OSError, ValueError) as error:
+            verified = False
+            reason = f"persistent SEL update failed: {error}"
+
+    if verified:
+        node_data = nodes[canonical]
+        node_data["sel"] = sel_payload
+        bmc = node_data.get("bmc")
         if isinstance(bmc, dict):
             bmc["sel_count"] = len(events)
+        succeeded += 1
         patched += 1
+        event_total += len(events)
+    else:
+        failed += 1
+        detail = "; ".join(result["errors"][:2])
+        failure_details.append(f"{target}: {reason}" + (f" ({detail})" if detail else ""))
+        if canonical is not None and isinstance(nodes[canonical], dict):
+            old_sel = nodes[canonical].get("sel")
+            if not isinstance(old_sel, dict):
+                old_sel = {}
+            old_sel["status"] = "clear_failed" if action == "clear" else "refresh_failed"
+            old_sel["last_error"] = reason
+            old_sel["last_attempted_at"] = now
+            old_sel["fresh"] = False
+            nodes[canonical]["sel"] = old_sel
+            if isinstance(ipmi_record, dict) and ipmi_path:
+                persistent_sel = ipmi_record.get("sel")
+                if not isinstance(persistent_sel, dict):
+                    persistent_sel = {}
+                persistent_sel.update({
+                    "status": old_sel["status"], "last_error": reason,
+                    "last_attempted_at": now, "fresh": False,
+                })
+                ipmi_record["sel"] = persistent_sel
+                try:
+                    write_json_atomic(ipmi_record, ipmi_path)
+                except OSError as error:
+                    failure_details[-1] += f"; persistent failure marker not written: {error}"
 
-# Write updated snapshot
-with open(snapshot_path, 'w') as f:
-    json.dump(snapshot, f, indent=2)
+# Always publish status changes for attempted nodes, even when every target
+# failed. Atomic replacement prevents Shiny from reading partial JSON.
+write_json_atomic(snapshot, snapshot_path)
 
-print(f"[cops-sel-live] Patched {patched} nodes with live SEL data ({sum(len(e) for e in parsed.values())} total events)")
-PYEOF
+print(f"[cops-sel-live] RESULT action={action} targets={len(targets)} succeeded={succeeded} failed={failed} patched={patched} events={event_total} discovery_failures={discovery_failures}")
+for detail in failure_details[:20]:
+    print(f"[cops-sel-live] FAILED {detail}")
+if len(failure_details) > 20:
+    print(f"[cops-sel-live] FAILED ... and {len(failure_details) - 20} more")
 
-# Cleanup
-rm -rf "$SEL_TMP"
+if not targets or succeeded == 0:
+    raise SystemExit(1)
+if failed or discovery_failures:
+    raise SystemExit(2)
+raise SystemExit(0)
+PYPATCH
+result_rc=$?
+set -e
 
-echo "[cops-sel-live] Done. Snapshot updated with live SEL data."
+if [ "$result_rc" -eq 0 ]; then
+  echo "[cops-sel-live] Done. Verified live SEL data published."
+elif [ "$result_rc" -eq 2 ]; then
+  echo "[cops-sel-live] Partial. Successful nodes were published; failures remain marked stale." >&2
+else
+  echo "[cops-sel-live] Failed. No node produced a verified live result." >&2
+fi
+exit "$result_rc"

@@ -1336,9 +1336,8 @@ cops_sel_async_start <- function(node, timeout = 15) {
        start = Sys.time(), timeout = timeout)
 }
 
-#' Start an async SEL clear + refresh.  Runs sel-clear then sel --no-cache
-#' in the background so the UI stays responsive.
-cops_sel_async_start_clear <- function(node, timeout = 30) {
+#' Start an async SEL clear + verified refresh in the background.
+cops_sel_async_start_clear <- function(node, timeout = 90) {
   node <- cops_valid_node(node)
   if (is.null(node)) return(NULL)
   stamp <- format(Sys.time(), "%Y%m%d_%H%M%OS3")
@@ -1346,9 +1345,9 @@ cops_sel_async_start_clear <- function(node, timeout = 30) {
   out <- paste0(base, ".out")
   err <- paste0(base, ".err")
   pidfile <- paste0(base, ".pid")
-  # Clear SEL, then immediately re-collect with no cache
-  cmd <- sprintf("%s sel-clear %s > /dev/null 2>&1; %s sel %s --no-cache",
-                 shQuote(COPS_CONFIG$collector), shQuote(node),
+  # sel-clear archives, clears, polls the BMC, and returns the verified result.
+  # Do not mask a failed clear by running a second unconditional collection.
+  cmd <- sprintf("%s sel-clear %s",
                  shQuote(COPS_CONFIG$collector), shQuote(node))
   if (!cops_start_background(cmd, out, err, pidfile)) return(NULL)
   list(node = node, out = out, err = err, pidfile = pidfile,

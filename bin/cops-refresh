@@ -53,6 +53,7 @@ run_fast_cycle() {
     owner=$(cat "$collection_lock/pid" 2>/dev/null || true)
     if [ -n "$owner" ] && kill -0 "$owner" 2>/dev/null; then
       echo "$(date -Iseconds) [cops-refresh] skipped: interactive fetch active"
+      flock -u 9
       return 0
     fi
     rm -r "$collection_lock"
@@ -77,6 +78,7 @@ run_fast_cycle() {
       if [ $((now - ipmi_updated)) -lt "$FULL_INTERVAL" ]; then
         LAST_FULL=$now
         echo "$(date -Iseconds) [cops-refresh] full cycle skipped: IPMI data refreshed recently"
+        flock -u 9
         return 0
       fi
     fi
@@ -88,19 +90,35 @@ run_fast_cycle() {
       start_report_prewarm
     fi
   fi
+  # flock(1) keeps the lock on descriptor 9 until explicitly released. The
+  # daemon itself keeps that descriptor open for its lifetime, so omitting
+  # this unlock permanently starves interactive SEL/fetch operations.
+  flock -u 9
 }
 
 exec 9>"$LOCK_FILE"
 
 if [ "${1:-}" = "once" ]; then
+  if ! flock -w 45 9; then
+    echo "$(date -Iseconds) [cops-refresh] full refresh blocked by active collection" >&2
+    exit 75
+  fi
   "$BASE/bin/cops-collect" --all --force
-  exit 0
+  rc=$?
+  flock -u 9
+  exit "$rc"
 fi
 
 # One-shot fast Slurm-only collection (for the UI Refresh button).
 if [ "${1:-}" = "--slurm" ]; then
+  if ! flock -w 45 9; then
+    echo "$(date -Iseconds) [cops-refresh] Slurm refresh blocked by active collection" >&2
+    exit 75
+  fi
   "$BASE/bin/cops-collect" --slurm --force
-  exit 0
+  rc=$?
+  flock -u 9
+  exit "$rc"
 fi
 
 echo "$(date -Iseconds) [cops-refresh] starting; interval=${INTERVAL}s"

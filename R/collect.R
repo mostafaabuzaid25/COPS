@@ -3849,13 +3849,48 @@ cops_collect_sel_clear <- function(node) {
   if (!file.exists(creds$path))
     return(cops_error("backend_unreachable", "BMC credential file unavailable"))
 
+  # Preserve the node's current evidence before sending the destructive clear.
+  site <- cops_site()
+  archive_cmd <- sprintf("%s --snapshot %s --dest %s --node %s",
+    shQuote(file.path(site$app_dir, "bin", "cops-sel-archive")),
+    shQuote(file.path(COPS_MERGED_DIR, "all.json")),
+    shQuote(site$sel_archive_dir), shQuote(node))
+  archive_res <- exec_local_bash(archive_cmd)
+  if (archive_res$status != 0L) {
+    detail <- cops_first_meaningful(c(archive_res$stdout, archive_res$stderr))
+    return(cops_error("archive_failed", "SEL archive failed; clear was not attempted", detail))
+  }
+
   clear_res <- exec_local_bash(cops_ipmi_cmd(info$bmc_ip, creds$path, "sel clear", info$hostname))
   if (clear_res$status != 0L) {
     detail <- cops_first_meaningful(c(clear_res$stdout, clear_res$stderr))
     return(cops_error("command_failed", "SEL clear failed", detail))
   }
 
-  cops_collect_sel(node, use_cache = FALSE)
+  # SEL erase is asynchronous on many BMCs. Re-read until the log contains no
+  # actionable records; a single reset/cleared audit row is expected and safe.
+  last_result <- NULL
+  for (attempt in seq_len(8L)) {
+    Sys.sleep(2)
+    last_result <- cops_collect_sel(node, use_cache = FALSE)
+    if (!isTRUE(last_result$ok)) next
+    events <- last_result$data$events %||% list()
+    actionable <- Filter(function(event) {
+      text <- paste(cops_or_dash(event$description, ""), cops_or_dash(event$sensor, ""))
+      !grepl("log[[:space:]]+area[[:space:]]+(reset|cleared)|sel.*(reset|cleared)",
+             text, ignore.case = TRUE)
+    }, events)
+    if (!length(actionable)) {
+      last_result$data$clear_verified <- TRUE
+      last_result$data$verification_attempts <- attempt
+      return(last_result)
+    }
+  }
+
+  remaining <- if (isTRUE(last_result$ok)) length(last_result$data$events %||% list()) else NA_integer_
+  detail <- if (is.na(remaining)) "The BMC could not be read after clear."
+            else sprintf("%d SEL record(s) remained after verification polling.", remaining)
+  cops_error("verification_failed", "SEL clear could not be verified", detail)
 }
 
 #' Format a list of SEL events as a CSV string.

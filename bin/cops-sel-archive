@@ -49,10 +49,18 @@ def archive_node(hostname, sel, dest_dir, ts):
     os.makedirs(node_dir, exist_ok=True)
 
     raw = ""
+    structured_events = []
     if isinstance(sel, dict):
         raw = sel.get("raw") or ""
+        if isinstance(sel.get("events"), list):
+            structured_events = sel["events"]
     elif isinstance(sel, str):
         raw = sel
+
+    if not raw and structured_events:
+        raw = "\n".join(" | ".join(str(event.get(field, "")) for field in
+                                  ("record_id", "timestamp", "sensor", "description", "state"))
+                        for event in structured_events if isinstance(event, dict))
 
     txt_path = os.path.join(node_dir, "sel.txt")
     json_path = os.path.join(node_dir, "sel.json")
@@ -67,7 +75,11 @@ def archive_node(hostname, sel, dest_dir, ts):
         "count": 0
     }
 
-    if raw:
+    if structured_events:
+        events = structured_events
+        metadata["count"] = len(events)
+        metadata["events"] = events
+    elif raw:
         events = parse_sel(raw, hostname)
         metadata["count"] = len(events)
         metadata["events"] = events
@@ -91,6 +103,8 @@ def main():
                         help="Archive root directory")
     parser.add_argument("--ts", default=None,
                         help="Timestamp sub-directory (default: UTC ISO 8601)")
+    parser.add_argument("--node", action="append", default=[],
+                        help="Archive only this node (repeatable)")
     args = parser.parse_args()
 
     if not os.path.exists(args.snapshot):
@@ -107,6 +121,14 @@ def main():
 
     ts = args.ts or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H%M%SZ")
 
+    if args.node:
+        requested = set(args.node)
+        missing_nodes = sorted(requested.difference(nodes))
+        if missing_nodes:
+            print(f"[cops-sel-archive] requested node not found: {', '.join(missing_nodes)}", file=sys.stderr)
+            return 1
+        nodes = {name: nodes[name] for name in args.node}
+
     archived = 0
     total_events = 0
     missing = 0
@@ -120,9 +142,11 @@ def main():
             if not sel:
                 sel = node.get("bmc", {}).get("sel_raw")
 
-        if sel and (isinstance(sel, str) or (isinstance(sel, dict) and sel.get("raw"))):
+        has_sel = sel and (isinstance(sel, str) or
+                           (isinstance(sel, dict) and (sel.get("raw") or isinstance(sel.get("events"), list))))
+        if has_sel or args.node:
             try:
-                events = archive_node(hostname, sel, args.dest, ts)
+                events = archive_node(hostname, sel or {}, args.dest, ts)
                 total_events += events
                 archived += 1
             except Exception as e:
