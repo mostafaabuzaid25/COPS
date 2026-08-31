@@ -15,6 +15,9 @@ if (!exists("cops_report_render", mode = "function")) {
 if (!exists("cops_report_root", mode = "function")) {
   source("R/utils.R")
 }
+if (!exists("cops_public_report_publish_if_canonical", mode = "function")) {
+  source("R/report_public.R")
+}
 
 # -----------------------------------------------------------------------------
 # File writers
@@ -81,6 +84,7 @@ cops_report_pdf_publish_latest <- function(html_file, version = "1.0.0", latest_
     stop("Could not publish the latest data center PDF")
   }
   Sys.chmod(latest_file, "0644")
+  cops_public_report_publish_if_canonical(latest_file, reports_root = reports_dir)
   invisible(latest_file)
 }
 

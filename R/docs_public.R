@@ -57,8 +57,7 @@ cops_docs_public_article <- function(doc) {
   markdown <- paste(readLines(doc$path, warn = FALSE, encoding = "UTF-8"),
                     collapse = "\n")
   prepared <- cops_doc_prepare_markdown(markdown)
-  rendered <- commonmark::markdown_html(prepared$markdown, smart = TRUE,
-                                         extensions = TRUE)
+  rendered <- cops_doc_render_markdown(prepared$markdown)
   stats <- cops_docs_file_stats(doc$path)
   updated <- if (is.null(stats$modified)) "Unknown" else format(stats$modified, "%b %d, %Y")
   escape <- htmltools::htmlEscape

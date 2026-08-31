@@ -634,6 +634,21 @@ cops_custom_rules_evaluate <- function(con = NULL, data = NULL) {
 
   for (i in seq_len(nrow(due))) {
     rule <- as.list(due[i, , drop = FALSE])
+    owner <- cops_or_dash(rule$updated_by, cops_or_dash(rule$created_by, ""))
+    execution_authorized <- nzchar(owner) && exists("cops_is_authorized", mode = "function") &&
+      isTRUE(tryCatch(cops_is_authorized(owner, "custom-rules:execute"),
+                      error = function(e) FALSE))
+    if (!execution_authorized) {
+      message <- "Rule disabled because its owner no longer has custom-rules:execute"
+      DBI::dbExecute(con,
+        "UPDATE custom_rules SET enabled=0,last_status='DISABLED_UNAUTHORIZED',last_output=? WHERE rule_id=?",
+        params = list(message, rule$rule_id))
+      results[[rule$rule_id]] <- list(rule_id = rule$rule_id,
+                                      status = "DISABLED_UNAUTHORIZED",
+                                      stderr = message,
+                                      finished_at = format(Sys.time()))
+      next
+    }
     claimed <- tryCatch(cops_custom_rule_claim(rule$rule_id, con, now),
                         error = function(e) FALSE)
     if (!isTRUE(claimed)) next

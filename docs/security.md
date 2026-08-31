@@ -50,6 +50,10 @@ proxy-secret headers.
 - `/documentation/` is intentionally unauthenticated. It is generated only
   from the curated public-guide catalog and published infographics; it does not
   expose arbitrary source paths, configuration, reports, or runtime state.
+- Documentation Markdown is rendered with raw HTML escaped, followed by a
+  fail-closed element/attribute/URL allowlist on the server. The browser also
+  sanitizes fetched fragments and rejects executable, opaque, encoded, and
+  protocol-relative URL forms before inserting links or images.
 
 ## Identity and authentication
 
@@ -76,6 +80,19 @@ visibility is convenience only.
 - **admin** manages power, configuration, users, rules, and destructive actions.
 
 Additional grants are explicit and should be periodically reviewed.
+
+For sensitive handlers, authorization is a fresh exact decision: the
+application requires normal auth mode, validates the bearer-session without
+extending it, verifies that its database row belongs to the current username,
+and asks the backend permission map for the exact capability. A broad-looking
+but different capability is not accepted as a substitute.
+
+Snapshot access is also filtered before rendering. Global data-view
+capabilities receive fleet data. Accounts granted only
+`cluster:<name>:view` or `cluster:<name>:operate` receive only nodes and rack
+slots in that cluster; global issues, other racks, facilities power, and
+unknown future top-level fields are removed. Administrative capabilities with
+no data-view grant receive an empty operational snapshot.
 
 ## Infrastructure credentials
 
@@ -119,21 +136,37 @@ target set, base64-transports the script, uses bounded `pdsh`, enforces timeout
 and size limits, and records per-node status. Treat authoring as remote code
 execution.
 
+Ordinary notification administration does not grant that authority. The
+default mapping reserves `custom-rules:manage` and `custom-rules:execute` for
+the dedicated `cops-custom-rule-admin` Linux group. Create/edit/delete/toggle
+requires `manage`; test, test-email, and fan-out require `execute`. Before a
+scheduled run, the worker revalidates the rule's recorded owner and disables
+the rule if that owner no longer has execution permission.
+
 ## Power, maintenance, and console controls
 
-Power actions require admin permission, target validation, confirmation, BMC
-resolution, and a Slurm drain-state safety check. Drain/resume requires an
-operator or admin and validated node/reason values. SEL clear archives evidence
-before the destructive clear workflow. Fleet SEL operations use direct IPMI
-LANplus for configured BMCs and pass credentials through `IPMI_PASSWORD`, never
-through process arguments or logs. A clear is successful only after a live
-post-clear read contains no actionable records; failures preserve the previous
-evidence and are reported as stale.
+Power actions require exact `bmc:power` permission and fail closed on Time
+Machine state, missing/malformed/stale Slurm evidence, configured control-plane
+targets, nonzero or contradictory jobs, or any state short of explicit
+completed DRAINED. Confirmation is actor/target/command/nonce/lifetime-bound
+and records a hash of the live maintenance evidence. The executor rereads the
+live snapshot and requires that same evidence hash immediately before invoking
+IPMI; the Shiny handler consumes the staged action before execution to reject a
+replay. Drain/resume requires an operator or admin and validated node/reason
+values. SEL clear archives evidence before the destructive clear workflow.
+Fleet SEL operations use direct IPMI LANplus for configured BMCs and pass
+credentials through `IPMI_PASSWORD`, never through process arguments or logs.
+A clear is successful only after a live post-clear read contains no actionable
+records; failures preserve the previous evidence and are reported as stale.
 
-SSH, SOL, and vendor console sessions use node/session-scoped tokens with a
-finite TTL. `tmux` isolates interactive processes, input is sent literally, and
-x11vnc uses one-tile mode to limit shared-memory pressure. Console endpoints and
-websockify must not be public.
+SSH, SOL, and vendor console grants are bound to a validated authenticated
+session and carry a finite TTL. Grant IDs contain only a one-way session marker,
+not the bearer token. Logout, revocation, policy failure, or browser-session end
+removes that session's grants and terminates helper processes. A new SOL grant
+starts fresh rather than auto-attaching to a previous operator's pane; capture
+loops recheck their exact interactive capability. `tmux` isolates interactive
+processes, input is sent literally, and x11vnc uses one-tile mode to limit
+shared-memory pressure. Console endpoints and websockify must not be public.
 
 ![Console flow](infographics/console-flow.svg)
 
@@ -156,6 +189,8 @@ retention, backups, and sharing controls.
 | Forged proxy headers | Shared proxy secret and frontend header overwrite | Frontend or management compromise |
 | Credential disclosure | External protected files and deny rules | Privileged local process/root |
 | Unauthorized action | Server-side capabilities, validation, interlocks, audit | Misassigned role or compromised account |
+| Cross-cluster data disclosure | Snapshot slicing before Shiny outputs; fail-closed unknown fields | Incorrect cluster metadata or an overbroad global grant |
+| Custom-rule command abuse | Dedicated manage/execute grants, owner revalidation, bounded fan-out | A trusted rule author can intentionally execute arbitrary scoped code |
 | TOTP enrollment token theft | Short lifetime, hashing, single use, rate limits | One enrollment/reset if stolen before use |
 | CA-request account enumeration | Allowed-state check, institutional-only delivery, generic response, rate limit | Mail traffic visible to privileged operators |
 | Notification flood | Batching, cooldown, idempotency, recipient caps | Misconfigured broad custom output |
@@ -171,6 +206,10 @@ Rscript --vanilla tests/test-invitations.R
 Rscript --vanilla tests/test-user-permissions.R
 Rscript --vanilla tests/test-notifications.R
 Rscript --vanilla tests/test-custom-rules.R
+Rscript --vanilla tests/test-capability-scope.R
+Rscript --vanilla tests/test-console-security.R
+Rscript --vanilla tests/test-power-safety.R
+Rscript --vanilla tests/test-docs-security.R
 ./bin/cops-sanity-check
 ```
 

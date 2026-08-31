@@ -4,8 +4,9 @@
 
 COPS has **three independent collectors**, each with its own SSH path,
 parallelism, storage, and state tracking. They are designed so that a failure
-in one never stops the others and previously collected data is never
-overwritten.
+in one never stops the others. Source timestamps and state remain independent;
+an incomplete current node generation replaces missing workers' prior success
+with explicit failure evidence so stale data cannot look freshly healthy.
 
 ## Overview
 
@@ -19,8 +20,13 @@ By default, the IPMI and SSH passes are run together through the **combined node
 collector** (`cops_collect_nodes()` invoking `bin/cops-collect-parallel`). Each
 worker runs `bin/cops-collect-one-node`, a Python script that performs IPMI
 power discovery, detailed BMC telemetry, and the SSH probe in one session per
-target. This produces `collection/raw/<host>.json` files that the R merge
-pipeline splits into per-source files.
+target. The R merge pipeline splits the raw results into per-source files.
+
+Each invocation stages its transient files under
+`collection/raw/<run-id>/<host>.json`. The run identifier is validated and
+passed through the parallel driver to every worker. Only that directory is
+observed and processed, and it is removed when the parent exits, preventing a
+late or abandoned worker from another run from being accepted as current.
 
 The legacy split paths (`cops_collect_ipmi()` and `cops_collect_ssh()` using
 `xargs -P` and `pdsh`) are still present and are used when
@@ -125,6 +131,13 @@ When the combined node collector is active, GNU Parallel is used via
 with `--jobs <max_workers>`, configured via `ipmi.max_workers` and
 `ssh.max_workers` in `clusters.json`.
 
+The complete parallel process tree is bounded by a parent timeout and a short
+kill-after window. The timeout derives from fleet size and concurrency unless
+`COPS_NODE_COLLECTION_TIMEOUT` supplies a bounded override. If the wrapper
+fails, times out, or omits one or more workers, the collector marks both IPMI
+and SSH source states `partial`, reports the completed count, and writes
+current failure records for each missing target.
+
 In the legacy split path, `cops_collect_ssh()` uses `pdsh` fan-out, defaulting
 to `ssh.max_workers`.
 
@@ -202,6 +215,19 @@ and Complete. The view presents completed/active/remaining/issues, throughput,
 estimated time, active workers, and a bounded live event stream. Final writes
 are forced so 100% progress always advances through Snapshot to Complete.
 
+## Writer coordination and source states
+
+Full collection, recurring refresh, single-node refresh, and live SEL updates
+share the PID-owned `collection/.collect.lock` protocol. A live owner prevents
+another publisher from starting; an abandoned lock is reclaimed only after
+the owner is no longer present or the stale-lock policy applies.
+
+Normalized source state is one of `collected`, `partial`, `missing`, `failed`,
+or `not_configured`. Progress/state files may use `done` for a successful
+completed pass. `partial` means the generation produced some current evidence
+but did not complete every intended target; consumers must not present it as a
+healthy full sweep.
+
 ## Merge
 
 After any combination of collectors finishes, `cops_merge_collection()` reads
@@ -230,11 +256,11 @@ window in the merged record's `sources` field.
 ```mermaid
 sequenceDiagram
     participant K as <COPS_MGMT>
-    participant W as xargs Workers
+    participant W as Generation-scoped Workers
     participant T as Targets (BMC/Nodes)
 
     K->>K: Read bmc_creds.json (root-only)
-    K->>W: xargs -P 24 ipmitool -I lanplus -E
+    K->>W: bounded parallel fan-out with run ID
     par 24 parallel workers
         W->>T: ipmitool chassis power status
         W->>T: ipmitool sdr list
@@ -242,7 +268,10 @@ sequenceDiagram
         W->>T: ipmitool fru
     end
     T-->>W: Results
-    W-->>K: JSON per-node
+    W-->>K: raw/run-id JSON per node
+    alt worker missing or parent timeout
+        K->>K: write explicit failure record; state = partial
+    end
     K->>K: cops_merge_collection()
     Note over K: Per-source state files updated<br/>Progress throttled at 350ms
 ```

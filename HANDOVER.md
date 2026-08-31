@@ -5,18 +5,72 @@
 > verbal context from prior sessions. Read `<COPS_APP_DIR>/AGENTS.md` for
 > operational constraints before making changes.
 
-**Last updated:** 2026-08-28 (rev 7)
-**State:** <COPS_FND> frontend + <COPS_MGMT> application/operations — production
+**Last updated:** 2026-08-31 (deep-review addendum)
+**State:** Development hardening; release decision pending the current deep
+review and environment-specific validation
+
+> The long-form operational record below preserves historical deployment
+> observations and can contain stale line numbers, counts, endpoints, and
+> implementation descriptions. It is not proof that the current working tree
+> is production-ready. Use current source, tests, and
+> [`docs/public-release-checklist.md`](docs/public-release-checklist.md) for a
+> release decision.
+
+## Current deep-review addendum (2026-08-31)
+
+The current working tree introduces these boundaries. They must remain covered
+by offline regressions and still require live deployment validation before
+release:
+
+- Sensitive handlers make an exact authorization decision against NORMAL auth
+  mode, the current username, a valid non-touching bearer-session lookup, and
+  the backend capability map.
+- `view_data()` applies capability scope before rendering. Fleet data requires
+  a global data-view capability; cluster-only grants receive only their nodes
+  and rack slots, with global issues/facilities data removed.
+- Custom-rule remote execution is separated from notification administration
+  through `custom-rules:manage` and `custom-rules:execute`, granted by default
+  only to `cops-custom-rule-admin`. Scheduled rules are disabled if their
+  recorded owner loses execution authority.
+- Console grants are bound to the authenticated session. Logout, revocation,
+  policy invalidation, and session end revoke helpers and clear sensitive node
+  state; SOL does not auto-attach another operator's pane.
+- Combined node collection uses `raw/<run-id>` staging, a bounded process-tree
+  timeout, the common PID-owned writer lock, explicit failure records for
+  missing workers, and `partial` rather than successful completion for an
+  incomplete generation.
+- Snapshot history deduplicates timestamp-only fleet rewrites, records changed
+  node metrics plus a heartbeat, bounds semantic reuse by restore interval, and
+  does not recompress an existing restore payload.
+- Power mutation is fail closed: it requires exact `bmc:power`, LIVE fresh
+  successful Slurm evidence, explicit completed DRAINED, exactly zero jobs,
+  and an actor/target/nonce/expiry/evidence-bound confirmation rechecked at the
+  executor boundary.
+- Public documentation renders through server and browser allowlists that
+  escape raw HTML and reject executable or obfuscated URLs.
+
+Focused offline regressions:
+
+```bash
+Rscript --vanilla tests/test-capability-scope.R
+Rscript --vanilla tests/test-collection-generation.R
+Rscript --vanilla tests/test-console-security.R
+Rscript --vanilla tests/test-custom-rules.R
+Rscript --vanilla tests/test-docs-security.R
+Rscript --vanilla tests/test-power-safety.R
+Rscript --vanilla tests/test-snapshot-history.R
+```
 
 ---
 
 ## 1. Project Overview
 
-**COPS — Cluster Operations Platform & Services.**  A production-quality HPC
-operations dashboard for an out-of-band managed data center with multiple
-Slurm clusters.
+**COPS — Cluster Operations Platform & Services.** An HPC operations dashboard
+for an out-of-band managed data center with multiple Slurm clusters. It is
+currently beta/development software and must not be described as production
+ready solely because offline checks pass.
 
-**Official user endpoint: `http://<COPS_FND>:<COPS_SHINY_PORT>/`**
+**Reference user endpoint: `https://<COPS_FND>/`**
 
 ### Architecture
 
@@ -76,10 +130,11 @@ The merge engine combines the per-source files into
 `<COPS_COLLECTION_DIR>/nodes/<hostname>.json` and a combined
 `<COPS_COLLECTION_FILE>`.
 
-**Key invariant:** Shiny never runs infrastructure commands and never parses
-raw tool output. It reads the merged cache. Collection is driven from
-`<COPS_MGMT>` using local `ipmitool`, local `pdsh`/`ssh`, and the R `ssh` package
-for Slurm head nodes.
+**Key invariant:** Shiny render paths never run infrastructure commands or
+parse raw collector output; they read the merged cache. Explicit, separately
+authorized action handlers can invoke maintenance, console, SEL, collection,
+or power workflows. Collection is driven from `<COPS_MGMT>` using local
+`ipmitool`, local `pdsh`/`ssh`, and the R `ssh` package for Slurm head nodes.
 
 ### Throughput
 
@@ -125,9 +180,9 @@ BMC credentials are read locally on `<COPS_MGMT>` from
 
 Regression command: `Rscript tests/test-collection.R`.
 
-**Key invariant:** Shiny never runs infrastructure commands and never parses
-raw tool output. It reads a cached, normalized JSON snapshot. The backend
-collects, merges, and writes the snapshot periodically.
+**Key invariant:** Normal rendering reads a cached, normalized JSON snapshot;
+only explicit authorized action paths execute operational commands. The
+backend collects, merges, and writes the snapshot periodically.
 
 ### Hosts
 

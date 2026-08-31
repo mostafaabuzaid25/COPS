@@ -3,13 +3,34 @@
 > **Historical engineering snapshot (2026-08-28).** Function locations and
 > implementation details in this file can lag current development. Use
 > [`feature-reference.md`](feature-reference.md), [`user-guide.md`](user-guide.md),
-> and the current source/tests for release behavior.
+> and the current source/tests for release behavior. The 2026-08-31 addendum
+> below supersedes conflicting security, collection, console, and history
+> descriptions in the historical body.
 
 **Version:** 1.2 (source-audit snapshot, 2026-08-28)
 
 This document is a reverse-engineered reference of the COPS (Cluster Operations Platform & Services) application as it exists today. It is based on the actual source files, configuration, scripts, deployment units, and runtime behavior, not on existing documentation.
 
 ---
+
+## Current hardening addendum (2026-08-31)
+
+| Boundary | Current implementation |
+|---|---|
+| Authorization | `cops_capability_allowed()` checks NORMAL mode, the authenticated username, a valid bearer-session row owned by that username, and the exact backend capability. `cops_guard_capability()` adds UI denial feedback around the same predicate. |
+| Data scope | `cops_filter_snapshot_for_capabilities()` returns the whole snapshot only for global data viewers. Cluster-only grants receive matching nodes/rack slots; global issues/facilities fields are removed. |
+| Custom rules | `cops-custom-rule-admin` owns `custom-rules:manage` and `custom-rules:execute`; notification administration alone cannot run fan-out scripts. The scheduler revalidates rule ownership. |
+| Console | `cops_console_start()` requires a validated session belonging to the actor and embeds only a one-way session marker in the grant ID. Logout/revocation/session end removes matching grants and helpers; SOL never auto-attaches an existing pane. |
+| Collection | `cops_collect_nodes()` uses `raw/<run-id>` staging and a bounded process tree. Missing workers receive explicit current failures and make IPMI/SSH `partial`. Full, recurring, single-node, and SEL publishers share the PID-owned collection lock. |
+| Snapshot history | `cops_snapshot_semantic_id()` ignores collector bookkeeping timestamps but retains operational timestamps. Semantic reuse is bounded by restore interval; node changes/heartbeats remain recorded; existing payloads are not recompressed. |
+| Power | `R/power_safety.R` requires exact authorization and LIVE fresh successful Slurm evidence with completed DRAINED and zero jobs. A one-shot confirmation is bound to actor, target, command, expiry, nonce, and evidence hash, which the executor rechecks. |
+| Documentation | Markdown raw HTML is escaped and output passes server/browser tag, attribute, and URL allowlists. The unauthenticated site remains limited to the curated catalog and published assets. |
+
+Focused regressions are `tests/test-capability-scope.R`,
+`tests/test-collection-generation.R`, `tests/test-console-security.R`,
+`tests/test-custom-rules.R`, `tests/test-docs-security.R`,
+`tests/test-power-safety.R`, and `tests/test-snapshot-history.R`. They are
+offline evidence, not a claim that a deployment is ready for production.
 
 ## 1. Executive Summary
 
@@ -66,8 +87,7 @@ flowchart LR
 | `R/api_client.R` | Cluster config, node-name conversion, power/maintenance action wrappers, SSH/SOL console, transport abstraction, API-ish endpoints. |
 | `R/auth.R` | Credential/role loading, `cops_audit_log`, `cops_guard`, input validators. |
 | `R/cache.R` | Snapshot cache read, background refresh start. |
-|| `R/auth_audit.R`, `R/auth_email.R`, `R/auth_enrollment.R`, `R/auth_permissions.R` | Authentication DB, audit, branded email, TOTP enrollment, access/capabilities. |
-|| `R/cache.R` | Snapshot cache read, background refresh start. |
+| `R/auth_audit.R`, `R/auth_email.R`, `R/auth_enrollment.R`, `R/auth_permissions.R` | Authentication DB, audit, branded email, TOTP enrollment, access/capabilities. |
 | `R/collect.R` | Full collector: IPMI, SSH, Slurm, merge, raw-node processing, state/progress files. |
 | `R/inventory.R` | `cops_normalize_inventory()` merges SSH/BMC/derived data into a canonical hardware inventory. |
 | `R/network.R` | Network model, CIDR math and memoized cache, interface classification, health findings, report, and `visNetwork` helpers. |
@@ -78,13 +98,13 @@ flowchart LR
 | `R/rack_pdf.R` | PDF rack export (color and B/W). |
 | `R/rack_ui.R` | Rack rendering, slot appearance, color/state mapping, tooltips, legend. |
 | `R/ssh.R` | `ssh` package remote sessions, local/pdsh command execution, banner stripping. |
-|| `R/metric_registry.R` | Metadata-driven sensor/metric catalog and rule metric choices. |
-|| `R/rule_engine.R`, `R/rule_ui.R`, `R/rule_server.R` | Custom notification rule engine, editor, and server handlers. |
-|| `R/notification_config.R`, `R/notification_rules.R`, `R/notification_delivery.R`, `R/notification_engine.R` | Notification config, rule routing, delivery, outbox processing. |
-|| `R/notification_ui.R` | Config > Notifications tab UI. |
-|| `R/zzz_brand_email.R` | Branded HTML email template loading and fallback. |
-|| `R/fetch_progress_ui.R` | Collection progress panel with live log/stream. |
-|| `R/ssh.R` | `ssh` package remote sessions, local/pdsh command execution, banner stripping. |
+| `R/metric_registry.R` | Metadata-driven sensor/metric catalog and rule metric choices. |
+| `R/rule_engine.R`, `R/rule_ui.R`, `R/rule_server.R` | Metric notification rule engine, editor, and server handlers. |
+| `R/rule_custom.R`, `R/rule_custom_server.R` | Privileged custom-command rules, scope resolution, CSV normalization, scheduling, and guarded server handlers. |
+| `R/notification_config.R`, `R/notification_rules.R`, `R/notification_delivery.R`, `R/notification_engine.R` | Notification config, rule routing, delivery, outbox processing. |
+| `R/notification_ui.R` | Config > Notifications tab UI. |
+| `R/zzz_brand_email.R` | Branded HTML email template loading and fallback. |
+| `R/fetch_progress_ui.R` | Collection progress panel with live log/stream. |
 | `R/topology.R` | Node topology tab: `cops_build_layout()`, `cops_server_svg()`, `cops_tab_topology()`, and component detail renderers (`R/topology_detail.R`). |
 | `R/zz_console.R` | Console token manager, Xvfb/x11vnc/xterm launcher for VNC/iDRAC/SSH/SOL. |
 | `bin/cops-collect` | CLI dispatcher for `cops_collect_all()`. |
@@ -119,9 +139,13 @@ flowchart LR
 
 - `server()` creates per-session reactive values: `authenticated`, `rack_mode`, `rack_page`, `raw_snapshot`, `cache_mtime`, `snapshot_hash`, `current_node`, `pending_action`, etc.
 - `observe()` with `invalidateLater(1000)` polls cache file; `cops_cache_read()` is mtime/text cached to avoid re-parsing.
-- `view_data <- reactive({...})` merges snapshot with `rack_layout()`; the rack view, node drawer, jobs table, and issues view all depend on it.
+- `view_data <- reactive({...})` merges snapshot with `rack_layout()`, then
+  applies the current session's capability scope before the rack view, node
+  drawer, jobs table, issues, and network outputs consume it.
 - `observeEvent(input$node_click, ...)` resolves the clicked device to a snapshot key and renders the node drawer.
-- `observeEvent(input$confirm_action, ...)` executes power/maintenance actions after `cops_guard()`.
+- `observeEvent(input$confirm_action, ...)` consumes staged actions once;
+  power confirmation and live evidence are revalidated before the executor,
+  while maintenance uses its exact capability guard.
 - No render function directly runs expensive collection; it only reads cache or triggers the background script.
 
 ---
@@ -286,16 +310,18 @@ Login in `app.R` ~193 uses SHA-256 comparison of the password. `session_role` is
 
 ## 17. Authorization
 
-Roles: `viewer`, `operator`, `admin`.
+The UI retains viewer/operator/admin presentation roles for compatibility, but
+sensitive server behavior is capability-based. `cops_guard_capability()` wraps
+`cops_capability_allowed()`, which validates NORMAL auth mode, the bearer-row
+owner, and the exact current backend capability. It rejects unauthorized
+requests with an error notification. The older `cops_guard()` role hierarchy
+remains only as a compatibility shim and is not an authorization bypass.
 
-`cops_guard()` (R/auth.R ~95) checks `authenticated` and then calls `cops_require_role()`. It rejects unauthorized requests with an error notification. `cops_require_role()` enforces a role hierarchy (`viewer` < `operator` < `admin`).
-
-Server-side enforcement is visible in `app.R`:
-- `refresh` requires `operator`.
-- `refresh_full` requires `admin`.
-- Power, maintenance, SEL clear, rack edit, cluster config require `admin`.
-
-Because `cops_guard()` is bypassed, in practice any authenticated user can reach most handlers. **This is a security finding (P0).**
+Cluster grants are data scopes rather than global roles. `view_data()` passes
+the layout-enriched snapshot through
+`cops_filter_snapshot_for_capabilities()` before dependent outputs render.
+Power, maintenance, SEL, collection, inventory, notifications, custom rules,
+downloads, and consoles each require their corresponding exact capability.
 
 ---
 
@@ -492,13 +518,16 @@ Because `cops_guard()` is bypassed, in practice any authenticated user can reach
 - **Side effects:** Reads all source files; updates `racks.csv` facts.
 - **Failure:** Silently returns NULL if no racks.
 
-#### `cops_guard()`
+#### `cops_capability_allowed()` / `cops_guard_capability()`
 
-- **File:** `R/auth.R` ~95
-- **Inputs:** `authenticated`, `current_role`, `required`, `session`
+- **File:** `R/auth.R`
+- **Inputs:** authentication state, username, exact capability, bearer token,
+  and (for UI feedback) session
 - **Outputs:** TRUE/FALSE
-- **Side effects:** `showNotification()` on auth failure.
-- **Security note:** Enforces role through `cops_require_role()`.
+- **Side effects:** the predicate is silent; the guard shows a denial
+  notification.
+- **Security note:** Rechecks NORMAL mode, token ownership, and exact backend
+  capability without extending the session.
 
 ---
 
@@ -507,7 +536,7 @@ Because `cops_guard()` is bypassed, in practice any authenticated user can reach
 | Script | Purpose | Caller | Key options |
 |--------|---------|--------|-------------|
 | `bin/cops-collect` | Rscript dispatcher | `cops-refresh`, `cops-fetch-missing`, manual | `--ipmi`, `--ssh`, `--slurm`, `--all`, `--force` |
-| `bin/cops-collect-one-node` | Python GNU-Parallel worker | `cops_collect_nodes()` | `<host> <bmc_ip> <ssh_target> <ssh_head> <type>` |
+| `bin/cops-collect-one-node` | Python GNU-Parallel worker | `cops_collect_nodes()` | Validated node fields, paths, probe, and collection run ID |
 | `bin/cops-refresh` | Daemon refresh loop | systemd | `<interval>`; `once`; `--slurm` |
 | `bin/cops-fetch-missing` | One-shot UI fetch | Shiny button | `--ipmi`, `--ssh`, `--slurm`, `--all`, `-v`, `-vv` |
 | `bin/cops-console-attach` | Attach to tmux console | operator shell | `<session_id>` |
@@ -523,10 +552,11 @@ Because `cops_guard()` is bypassed, in practice any authenticated user can reach
 | IPMI unreachable | `power = "bmc_unreachable"`; SSH still attempted. | `cops_ipmi_power_state()`, `cops_collect_ssh()` ~1400. |
 | IPMI says off | SSH skipped; record `ssh_status = "not_attempted_powered_off"`. | `cops_collect_ssh()` ~1406. |
 | SSH key rejected | `ssh_status = "authentication_failed"`; power preserved. | `cops_classify_ssh_error()` ~1185. |
-| Slurm head down | Source state `failed`; old data kept. | `cops_collect_slurm()` ~1993. |
+| Slurm head down | Source state is non-success and must retain independent provenance. | `cops_collect_slurm()` |
 | Cache malformed | `cops_cache_read()` returns NULL; rack view falls back to CSV. | `R/cache.R` ~35. |
-| Lock present | `cops_collect_all()` stops with "collection already running". | `R/collect.R` ~2629. |
-| `cops_parse_ssh_inventory()` called with NULL/empty | Returns an empty inventory structure; no error. | `R/collect.R` ~2434. | | `Error in if (!nzchar(txt))` (test failure, P1/P2). | `R/collect.R` ~1606. |
+| Lock owned by a live publisher | Another publisher stops with "collection already running". | `cops_collection_lock_acquire()` |
+| Node worker missing or timed out | Current failed IPMI/SSH records are written and generation state is `partial`. | `cops_collect_nodes()` |
+| `cops_parse_ssh_inventory()` called with NULL/empty | Returns an empty inventory structure; no error. | `cops_parse_ssh_inventory()` |
 
 ---
 
@@ -535,28 +565,39 @@ Because `cops_guard()` is bypassed, in practice any authenticated user can reach
 - Credentials: loaded from root-only files, passed to `ipmitool` via `IPMI_PASSWORD`/`-E`, never command-line `-P`.
 - SSH keys: pre-shared; no passwords in code.
 - Node/power command validation: `cops_valid_node()` and `cops_valid_hostname()` reject shell metacharacters.
-- Action gating: `cops_node_power_control_allowed()` prevents power actions on non-drained nodes with jobs.
+- Action gating: `R/power_safety.R` requires current trusted Slurm provenance,
+  completed DRAINED, zero jobs, an exact capability, and evidence-bound
+  confirmation before IPMI execution.
 - Reverse tunnel: <COPS_MGMT> initiates to <COPS_FND>; <COPS_FND> has no SSH trust to <COPS_MGMT>.
 - Shiny binds `127.0.0.1:<COPS_SHINY_PORT>` only.
-- **Weakness:** `cops_ssh_bash()` constructs a remote shell string from base64 (safer but still shell); `cops_ipmi_power()` writes a multi-line bash script to a temp file and executes it. `cops_guard()` role enforcement is now active.
+- Custom-rule Bash/Python is deliberate remote code execution and is isolated
+  behind dedicated manage/execute capabilities. `cops_ipmi_power()` resolves
+  canonical live evidence and uses the collector credential/executor boundary;
+  it does not construct a browser-influenced temporary Bash script.
 
 ---
 
 ## 26. Testing
 
-- Test files under `tests/`: `test-collection.R`, `test-invitations.R`, `test-notifications.R`, `test-rule-engine.R`, `test-rule-suggested-name.R`, `test-theme-state.R`, `test-user-permissions.R`.
-- Currently all pass in the production environment.
+- Test files under `tests/` include collection, authentication, authorization,
+  power, notification, console, snapshot, documentation, network, report, and
+  UI regressions.
+- Test status must be established from the current commit in an isolated
+  environment; this historical document does not assert a production result.
 - Run: `for f in tests/test-*.R; do Rscript --vanilla "$f"; done`
 - `Rscript --vanilla -e 'res <- parse("R/network.R"); cat("network.R parses OK\n")'` (also for `R/network_tree.R`, `R/network_ui.R`, `app.R`).
 - `./bin/cops-sanity-check` validates repository, security, configuration, services, ports, and parse status.
-- Missing: dedicated UI/reactivity tests, browser-level tree interaction tests, performance regression suite.
+- Remaining verification is primarily browser-level interaction, live
+  transport/infrastructure behavior, and repeatable performance baselines;
+  offline structural UI/security regressions now cover the major boundaries.
 
 ---
 
 ## 27. Known Technical Debt
 
 1. `R/topology.R` now contains the active node topology SVG layout and detail renderers (`R/topology_detail.R`).
-2. `cops_guard()` enforces roles; call sites should still be audited to ensure `current_role` is always passed.
+2. Exact capability guards are the current boundary; new outputs and handlers
+   still require review so no unguarded data or action path is introduced.
 3. `cops_normalize_inventory()` now separates live records from model-derived capacity estimates (`inv$capacity`).
 4. Duplicate SSH probe parsing was consolidated into `cops_parse_probe_sections()`.
 5. `cops_parse_ssh_inventory()` handles NULL/empty input as of 2026-08-21.
@@ -568,7 +609,8 @@ Because `cops_guard()` is bypassed, in practice any authenticated user can reach
 
 ## 28. Troubleshooting
 
-1. **Tests:** run `Rscript tests/test-*.R`. The collection, rule-engine, notification, theme-state, and user-permission tests are currently passing.
+1. **Tests:** run the documented offline suite from the current commit; do not
+   infer current status from this historical reference.
 2. **Network flow not populating:** verify `collection/merged/all.json` exists and the network model/flow modules parse.
 3. **No rack data:** check `COPS_RACKS` env var and `config/racks.csv`; run `cops_load_local_racks()` in R.
 3. **Stuck collection:** check `<COPS_COLLECTION_DIR>/.collect.lock` and stale PID.

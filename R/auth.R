@@ -117,8 +117,8 @@ cops_guard <- function(authenticated, current_role, required, session) {
 
 #' Enforce a fresh, exact capability decision for a server-side operation.
 #' This deliberately does not trust the role cached when the WebSocket opened.
-cops_guard_capability <- function(authenticated, current_user, capability, session,
-                                  session_token = NULL) {
+cops_capability_allowed <- function(authenticated, current_user, capability,
+                                    session_token = NULL) {
   auth_value <- if (is.function(authenticated)) authenticated() else authenticated
   user_value <- if (is.function(current_user)) current_user() else current_user
   token_value <- if (is.function(session_token)) session_token() else session_token
@@ -130,7 +130,7 @@ cops_guard_capability <- function(authenticated, current_user, capability, sessi
   if (allowed && !is.null(token_value)) {
     validated <- if (is.character(token_value) && length(token_value) == 1L &&
                     nzchar(token_value)) {
-      tryCatch(cops_session_validate(token_value), error = function(e) NULL)
+      tryCatch(cops_session_validate(token_value, touch = FALSE), error = function(e) NULL)
     } else NULL
     allowed <- !is.null(validated) &&
       identical(as.character(validated$username[1]), user_value)
@@ -139,6 +139,13 @@ cops_guard_capability <- function(authenticated, current_user, capability, sessi
     allowed <- isTRUE(tryCatch(cops_is_authorized(user_value, capability),
                                error = function(e) FALSE))
   }
+  isTRUE(allowed)
+}
+
+cops_guard_capability <- function(authenticated, current_user, capability, session,
+                                  session_token = NULL) {
+  allowed <- cops_capability_allowed(authenticated, current_user, capability,
+                                     session_token)
   if (!allowed) {
     tryCatch(showNotification(
       sprintf("Not authorized for %s", capability), type = "error",

@@ -19,14 +19,34 @@ dir.create(root, mode = "0700")
 on.exit(unlink(root, recursive = TRUE, force = TRUE), add = TRUE)
 key <- file.path(root, "test-root.key")
 cert <- file.path(root, "cops-test-root-ca.crt")
+leaf_key <- file.path(root, "test-leaf.key")
+leaf_csr <- file.path(root, "test-leaf.csr")
+leaf_cert <- file.path(root, "test-leaf.crt")
+leaf_ext <- file.path(root, "test-leaf.ext")
 openssl_bin <- Sys.which("openssl")
 stopifnot(nzchar(openssl_bin))
 result <- suppressWarnings(system2(openssl_bin, c(
   "req", "-x509", "-newkey", "rsa:2048", "-nodes",
   "-keyout", key, "-out", cert, "-days", "365",
-  "-subj", "/O=COPS-Test/CN=COPS-Test-Root-CA"
+  "-subj", "/O=COPS-Test/CN=COPS-Test-Root-CA",
+  "-addext", "keyUsage=critical,keyCertSign,cRLSign"
 ), stdout = TRUE, stderr = TRUE))
 stopifnot(identical(attr(result, "status") %||% 0L, 0L), file.exists(cert))
+leaf_request <- suppressWarnings(system2(openssl_bin, c(
+  "req", "-newkey", "rsa:2048", "-nodes", "-keyout", leaf_key,
+  "-out", leaf_csr, "-subj", "/O=COPS-Test/CN=cops.example.edu"
+), stdout = TRUE, stderr = TRUE))
+stopifnot(identical(attr(leaf_request, "status") %||% 0L, 0L))
+writeLines(c("basicConstraints=critical,CA:FALSE",
+             "keyUsage=critical,digitalSignature,keyEncipherment",
+             "extendedKeyUsage=serverAuth",
+             "subjectAltName=DNS:cops.example.edu"), leaf_ext)
+leaf_result <- suppressWarnings(system2(openssl_bin, c(
+  "x509", "-req", "-in", leaf_csr, "-CA", cert, "-CAkey", key,
+  "-CAcreateserial", "-out", leaf_cert, "-days", "365", "-sha256",
+  "-extfile", leaf_ext
+), stdout = TRUE, stderr = TRUE))
+stopifnot(identical(attr(leaf_result, "status") %||% 0L, 0L), file.exists(leaf_cert))
 
 old_ca <- Sys.getenv("SERVER_CA_CERT", unset = NA_character_)
 old_leaf <- Sys.getenv("SERVER_CERT", unset = NA_character_)
@@ -36,7 +56,7 @@ on.exit({
   if (is.na(old_leaf)) Sys.unsetenv("SERVER_CERT") else Sys.setenv(SERVER_CERT = old_leaf)
   if (is.na(old_host)) Sys.unsetenv("COPS_TLS_HOSTNAME") else Sys.setenv(COPS_TLS_HOSTNAME = old_host)
 }, add = TRUE)
-Sys.setenv(SERVER_CA_CERT = cert, SERVER_CERT = cert,
+Sys.setenv(SERVER_CA_CERT = cert, SERVER_CERT = leaf_cert,
            COPS_TLS_HOSTNAME = "cops.example.edu")
 
 info <- cops_https_root_ca_info()
@@ -52,12 +72,34 @@ wrong_cert <- file.path(root, "wrong-root.crt")
 wrong_result <- suppressWarnings(system2(openssl_bin, c(
   "req", "-x509", "-newkey", "rsa:2048", "-nodes",
   "-keyout", wrong_key, "-out", wrong_cert, "-days", "365",
-  "-subj", "/O=COPS-Test/CN=Wrong-Root-CA"
+  "-subj", "/O=COPS-Test/CN=Wrong-Root-CA",
+  "-addext", "keyUsage=critical,keyCertSign,cRLSign"
 ), stdout = TRUE, stderr = TRUE))
 stopifnot(identical(attr(wrong_result, "status") %||% 0L, 0L))
 Sys.setenv(SERVER_CA_CERT = wrong_cert)
 stopifnot(!isTRUE(cops_https_root_ca_info()$available))
 Sys.setenv(SERVER_CA_CERT = cert)
+
+# A self-signed leaf is not a CA and the root certificate itself cannot be
+# substituted for the deployed leaf relationship check.
+self_leaf_key <- file.path(root, "self-leaf.key")
+self_leaf_csr <- file.path(root, "self-leaf.csr")
+self_leaf_cert <- file.path(root, "self-leaf.crt")
+self_leaf_result <- suppressWarnings(system2(openssl_bin, c(
+  "req", "-newkey", "rsa:2048", "-nodes", "-keyout", self_leaf_key,
+  "-out", self_leaf_csr, "-subj", "/O=COPS-Test/CN=Not-A-CA"
+), stdout = TRUE, stderr = TRUE))
+stopifnot(identical(attr(self_leaf_result, "status") %||% 0L, 0L))
+self_leaf_result <- suppressWarnings(system2(openssl_bin, c(
+  "x509", "-req", "-in", self_leaf_csr, "-signkey", self_leaf_key,
+  "-out", self_leaf_cert, "-days", "365", "-sha256", "-extfile", leaf_ext
+), stdout = TRUE, stderr = TRUE))
+stopifnot(identical(attr(self_leaf_result, "status") %||% 0L, 0L))
+Sys.setenv(SERVER_CA_CERT = self_leaf_cert, SERVER_CERT = leaf_cert)
+stopifnot(!isTRUE(cops_https_root_ca_info()$available))
+Sys.setenv(SERVER_CA_CERT = cert, SERVER_CERT = cert)
+stopifnot(!isTRUE(cops_https_root_ca_info()$available))
+Sys.setenv(SERVER_CA_CERT = cert, SERVER_CERT = leaf_cert)
 
 mime <- cops_email_mime_message(
   "user@example.edu", "cops@example.edu", "COPS HTTPS CA", "Install CA",

@@ -122,7 +122,9 @@ curl -I https://<COPS_FND>/                     # 200
 
 COPS has **three independent collectors**, each with its own storage, state
 file, and staleness window. A failure in one collector never stops the others,
-and previously collected data is never overwritten by a failed run.
+and each source keeps independent provenance. An incomplete current node
+generation deliberately writes explicit failure records for missing workers so
+an older success cannot be mistaken for a fresh healthy result.
 
 | Collector | Path | Stores to | State file |
 |---|---|---|---|
@@ -135,6 +137,14 @@ After any combination of collectors finishes, the merge engine
 
 - `collection/nodes/<hostname>.json` — one merged record per node
 - `collection/merged/all.json` — combined snapshot consumed by Shiny
+
+The combined node fan-out writes transient results under
+`collection/raw/<run-id>/`. Only files produced by that generation are
+processed. The recurring daemon, full fetch, single-node refresh, and live SEL
+collector participate in the same PID-owned collection lock so separate
+writers cannot publish over one another. A timed-out or incomplete fan-out is
+recorded as `partial`; workers that produce no result receive explicit current
+IPMI/SSH failure records instead of inheriting a prior success.
 
 ### Why separation matters
 
@@ -160,16 +170,50 @@ It reads the merged snapshot from disk on a 2-second poll timer:
    and re-render. A content hash prevents redundant re-renders when the file
    is rewritten with identical data.
 
+Before the snapshot reaches an output, the session's current capabilities are
+applied server-side. Global data-view capabilities receive the complete
+snapshot. A user with only `cluster:<name>:view` or `:operate` receives only
+nodes and rack slots for the named cluster, with global issues and facilities
+power removed. Capabilities unrelated to data viewing produce an empty
+operational snapshot rather than implicitly granting fleet visibility.
+
+The snapshot-history store has two bounded tiers. Node metrics are appended
+when their value changes or when the configured heartbeat expires. Fleet
+metadata and compressed restore payloads use a semantic identity that ignores
+collector bookkeeping timestamps but retains operational/event timestamps;
+identity reuse is bounded by the restore interval so an unchanged fleet still
+receives periodic restorable cohorts. Time Machine mounts an observation as a
+read-only display override and never replaces the collector's live file.
+
+## Session and action boundary
+
+Sensitive requests do not rely on a role cached when the WebSocket opened.
+The server rechecks the current bearer-session row, binds it to the current
+username, requires normal authentication mode, and makes an exact backend
+capability decision. This boundary also applies to notification configuration,
+downloads, remote custom rules, and interactive console launch.
+
+Console grants include a one-way identifier derived from the authenticated
+session. Logout, token invalidation, policy denial, and browser-session end
+remove matching grants, terminate their helper processes, stop captured
+telemetry, and clear node/action state. Opening SOL does not attach a prior
+operator's pane.
+
 ## Key invariants
 
 - <COPS_MGMT> has direct access to BMC subnets and runs `ipmitool` locally.
 - The frontend reads only the local cache; it never blocks on SSH.
 - IPMI, SSH, and Slurm are independent — a failure in one must not stop the
   others.
-- Previously collected data is never overwritten by a failed run.
-- All commands use argv vectors (`system2()`), never shell strings.
+- An incomplete generation must be labeled `partial`, and a missing worker
+  must not leave an older successful record looking current.
+- Local privileged executors use validated targets and controlled argv/wrapper
+  boundaries; remote scripts are confined to explicit collector or custom-rule
+  paths.
 - Credentials come from pre-shared SSH keys and root-only credential files —
   never from source code, command-line arguments, or browser responses.
+- Historical Time Machine state is display-only and cannot authorize live
+  maintenance, console, or BMC power actions.
 
 ## Related documentation
 
@@ -189,19 +233,21 @@ It reads the merged snapshot from disk on a 2-second poll timer:
 
 ```mermaid
 sequenceDiagram
-    participant U as User (Admin)
+    participant U as Authorized User
     participant S as Shiny Server
     participant T as tmux (cops-ssh-{node})
     participant N as Compute Node
 
     U->>S: Click "Open SSH Terminal"
-    S->>S: cops_guard(admin)
+    S->>S: validate bearer owner + ssh:interactive
+    S->>S: bind console grant to auth session
     S->>S: Resolve node Slurm name
     S->>T: tmux new-session "ssh -tt cpu-node-01"
     T->>N: SSH connect (local from <COPS_MGMT>)
     N-->>T: Shell prompt
 
     loop Every 500ms
+        S->>S: recheck ssh:interactive
         S->>T: tmux capture-pane
         T-->>S: Terminal output
         S-->>U: sendCustomMessage("ssh_update")

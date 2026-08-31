@@ -7,6 +7,9 @@ library(data.table)
 if (!exists("cops_report_root", mode = "function")) {
   source("R/utils.R")
 }
+if (!exists("cops_public_report_publish_if_canonical", mode = "function")) {
+  source("R/report_public.R")
+}
 
 .cops_netrep_colors <- c(
   navy = "#0A304E", blue = "#2166D1", cyan = "#53A8E2", green = "#18864B",
@@ -547,6 +550,7 @@ cops_network_report_pdf_publish_latest <- function(html_file, latest_file = NULL
     stop("Could not publish the latest network PDF")
   }
   Sys.chmod(latest_file, "0644")
+  cops_public_report_publish_if_canonical(latest_file, reports_root = reports_dir)
   invisible(latest_file)
 }
 
@@ -583,6 +587,7 @@ cops_network_report_publish_latest <- function(model, version = "1.0.0", latest_
     stop("Could not publish the latest network report")
   }
   Sys.chmod(latest_file, "0644")
+  cops_public_report_publish_if_canonical(latest_file, reports_root = reports_dir)
   invisible(latest_file)
 }
 

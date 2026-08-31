@@ -10,15 +10,11 @@ cops_custom_rule_server <- function(input, output, session, notify_trigger, view
 
   actor <- function() cops_or_dash(session_user(), "")
   authorized <- function(capability) {
-    if (is.null(authenticated) || !isTRUE(authenticated()) || !nzchar(actor())) return(FALSE)
-    tok <- if (is.function(session_token)) session_token() else session_token
-    if (!is.null(tok) && is.null(tryCatch(cops_session_validate(tok, touch = FALSE),
-                                          error = function(e) NULL))) return(FALSE)
-    isTRUE(tryCatch(cops_is_authorized(actor(), capability), error = function(e) FALSE))
+    cops_capability_allowed(authenticated, session_user, capability, session_token)
   }
   guard <- function(capability) cops_guard_capability(
     authenticated, session_user, capability, session, session_token)
-  can_admin <- reactive(authorized("notifications:manage"))
+  can_admin <- reactive(authorized("custom-rules:manage"))
 
   # --- Table ---
   output$custom_rule_table <- DT::renderDT({
@@ -50,7 +46,7 @@ cops_custom_rule_server <- function(input, output, session, notify_trigger, view
       stringsAsFactors = FALSE,
       check.names = FALSE
     )
-    DT::datatable(df, rownames = FALSE, selection = "single", escape = FALSE,
+    DT::datatable(df, rownames = FALSE, selection = "single", escape = TRUE,
                   options = list(dom = "tip", pageLength = 10, scrollX = TRUE,
                                  columnDefs = list(list(targets = 9, visible = FALSE))))
   }, server = FALSE)
@@ -92,7 +88,7 @@ cops_custom_rule_server <- function(input, output, session, notify_trigger, view
 
   # --- Create ---
   observeEvent(input$custom_rule_create, {
-    if (!guard("notifications:manage")) return()
+    if (!guard("custom-rules:manage")) return()
     custom_rule_editing(cops_custom_rule_default())
     showModal(cops_custom_rule_editor_modal(), session = session)
     update_custom_rule_editor(session, custom_rule_editing())
@@ -100,7 +96,7 @@ cops_custom_rule_server <- function(input, output, session, notify_trigger, view
 
   # --- Edit ---
   observeEvent(input$custom_rule_edit, {
-    if (!guard("notifications:manage")) return()
+    if (!guard("custom-rules:manage")) return()
     rule <- custom_rule_selected()
     if (is.null(rule)) return()
     fresh <- cops_custom_rule_get(rule$rule_id)
@@ -112,7 +108,7 @@ cops_custom_rule_server <- function(input, output, session, notify_trigger, view
 
   # --- Delete ---
   observeEvent(input$custom_rule_delete, {
-    if (!guard("notifications:manage")) return()
+    if (!guard("custom-rules:manage")) return()
     rule <- custom_rule_selected()
     if (is.null(rule)) return()
     showModal(modalDialog(
@@ -126,7 +122,7 @@ cops_custom_rule_server <- function(input, output, session, notify_trigger, view
   })
 
   observeEvent(input$custom_rule_delete_confirm, {
-    if (!guard("notifications:manage")) return()
+    if (!guard("custom-rules:manage")) return()
     rule <- custom_rule_selected()
     if (is.null(rule)) return()
     cops_auth_audit_log("CUSTOM_RULE_DELETED", actor = actor(), reason = rule$rule_id)
@@ -139,7 +135,7 @@ cops_custom_rule_server <- function(input, output, session, notify_trigger, view
 
   # --- Toggle enable ---
   observeEvent(input$custom_rule_toggle, {
-    if (!guard("notifications:manage")) return()
+    if (!guard("custom-rules:manage")) return()
     rule <- custom_rule_selected()
     if (is.null(rule)) return()
     con <- cops_notify_db()
@@ -159,7 +155,7 @@ cops_custom_rule_server <- function(input, output, session, notify_trigger, view
 
   # --- Test (trigger button outside editor) ---
   observeEvent(input$custom_rule_test, {
-    if (!guard("notifications:test")) return()
+    if (!guard("custom-rules:execute")) return()
     rule <- custom_rule_selected()
     if (is.null(rule)) return()
     showNotification("Running custom rule test...", type = "message", duration = 2)
@@ -175,7 +171,7 @@ cops_custom_rule_server <- function(input, output, session, notify_trigger, view
 
   # --- Send test email (queues a real message marked as test) ---
   observeEvent(input$custom_rule_test_email, {
-    if (!guard("notifications:test")) return()
+    if (!guard("custom-rules:execute")) return()
     rule <- custom_rule_selected()
     if (is.null(rule)) return()
     test_recipient <- cops_sanitize_recipient(cops_or_dash(COPS_NOTIFICATION_CFG$test_recipient, ""))
@@ -216,7 +212,7 @@ cops_custom_rule_server <- function(input, output, session, notify_trigger, view
 
   # --- Save ---
   observeEvent(input$custom_rule_save, {
-    if (!guard("notifications:manage")) return()
+    if (!guard("custom-rules:manage")) return()
     rule <- collect_custom_rule_from_input(input)
     rule$created_by <- actor()
     rule$updated_by <- actor()

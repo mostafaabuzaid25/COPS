@@ -50,6 +50,141 @@
     return node;
   }
 
+  function decodedUrl(value) {
+    var decoded = (value || "").trim();
+    for (var attempt = 0; attempt < 4; attempt += 1) {
+      try {
+        var next = decodeURIComponent(decoded);
+        if (next === decoded) break;
+        decoded = next;
+      } catch (error) {
+        return "";
+      }
+    }
+    return decoded;
+  }
+
+  function safeUrl(value, image) {
+    var decoded = decodedUrl(value);
+    if (!decoded) return !image;
+    if (/[\u0000-\u0020\u007f\\]/.test(decoded)) return false;
+    var probe = decoded.toLowerCase();
+    if (probe.indexOf("//") === 0) return false;
+    if (probe.indexOf("#") === 0) return !image;
+    if (/^https?:\/\//.test(probe)) return true;
+    if (!image && /^mailto:/.test(probe)) return true;
+    if (probe.indexOf("/") === 0) return probe.indexOf("//") !== 0;
+    if (/^[a-z][a-z0-9+.-]*:/.test(probe)) return false;
+    return true;
+  }
+
+  var allowedTags = {
+    A: true, ARTICLE: true, BLOCKQUOTE: true, BR: true, CODE: true,
+    DEL: true, DETAILS: true, DIV: true, EM: true, H1: true, H2: true, H3: true,
+    H4: true, H5: true, H6: true, HR: true, IMG: true, INPUT: true,
+    LI: true, OL: true, P: true, PRE: true, SPAN: true, STRONG: true,
+    SUMMARY: true, TABLE: true, TBODY: true, TD: true, TH: true, THEAD: true,
+    TR: true, UL: true
+  };
+  var allowedClasses = {
+    "cops-public-article": true,
+    "cops-doc-reader-meta": true,
+    "cops-doc-reader-meta-copy": true,
+    "cops-doc-reader-category": true,
+    "cops-doc-reader-stats": true,
+    "cops-doc-markdown": true,
+    "cops-doc-anchor": true
+  };
+
+  function clearAttributes(node) {
+    Array.prototype.slice.call(node.attributes || []).forEach(function (attribute) {
+      node.removeAttribute(attribute.name);
+    });
+  }
+
+  function sanitizeElement(node) {
+    if (!allowedTags[node.tagName]) {
+      node.remove();
+      return;
+    }
+
+    var tag = node.tagName;
+    var href = tag === "A" ? (node.getAttribute("href") || "") : "";
+    var source = tag === "IMG" ? (node.getAttribute("src") || "") : "";
+    var title = node.getAttribute("title") || "";
+    var alt = node.getAttribute("alt") || "";
+    var className = node.getAttribute("class") || "";
+    var id = node.getAttribute("id") || "";
+    var align = node.getAttribute("align") || "";
+    var start = node.getAttribute("start") || "";
+    var checked = node.hasAttribute("checked");
+    var inputType = node.getAttribute("type") || "";
+    clearAttributes(node);
+
+    if (tag === "A") {
+      if (href && safeUrl(href, false)) {
+        node.setAttribute("href", href);
+        if (/^(?:https?:|mailto:)/i.test(href)) {
+          node.setAttribute("target", "_blank");
+          node.setAttribute("rel", "noopener noreferrer");
+        }
+      }
+      if (title) node.setAttribute("title", title);
+      return;
+    }
+    if (tag === "IMG") {
+      if (!source || !safeUrl(source, true)) {
+        node.remove();
+        return;
+      }
+      node.setAttribute("src", source);
+      node.setAttribute("alt", alt);
+      if (title) node.setAttribute("title", title);
+      return;
+    }
+    if (tag === "INPUT") {
+      if (inputType.toLowerCase() !== "checkbox") {
+        node.remove();
+        return;
+      }
+      node.setAttribute("type", "checkbox");
+      node.setAttribute("disabled", "");
+      if (checked) node.setAttribute("checked", "");
+      return;
+    }
+    if (tag === "CODE" && /^language-[A-Za-z0-9_-]+$/.test(className)) {
+      node.setAttribute("class", className);
+      return;
+    }
+    if ((tag === "TH" || tag === "TD") && /^(left|center|right)$/.test(align)) {
+      node.setAttribute("align", align);
+      return;
+    }
+    if (tag === "OL" && /^[0-9]+$/.test(start)) {
+      node.setAttribute("start", start);
+      return;
+    }
+    if (className && allowedClasses[className]) {
+      if (className === "cops-doc-anchor") {
+        if (!/^[A-Za-z0-9-]+$/.test(id)) {
+          node.remove();
+          return;
+        }
+        node.setAttribute("id", id);
+        node.setAttribute("aria-hidden", "true");
+      }
+      node.setAttribute("class", className);
+    }
+  }
+
+  function sanitizedArticleFragment(html) {
+    var template = document.createElement("template");
+    template.innerHTML = html;
+    Array.prototype.slice.call(template.content.querySelectorAll("*"))
+      .forEach(sanitizeElement);
+    return template.content;
+  }
+
   function selectButton(doc, featured) {
     var button = element("button", featured ? "cops-doc-feature" : "cops-doc-nav-button");
     button.type = "button";
@@ -139,6 +274,10 @@
   function bindArticleLinks() {
     article.querySelectorAll("a[href]").forEach(function (link) {
       var href = link.getAttribute("href") || "";
+      if (!safeUrl(href, false)) {
+        link.removeAttribute("href");
+        return;
+      }
       if (/^(https?:|mailto:)/i.test(href)) {
         link.target = "_blank";
         link.rel = "noopener noreferrer";
@@ -164,7 +303,7 @@
   }
 
   function showError(message) {
-    article.innerHTML = "";
+    article.textContent = "";
     var error = element("div", "cops-public-error");
     error.appendChild(element("strong", "", "Documentation unavailable"));
     error.appendChild(element("span", "", message));
@@ -174,6 +313,10 @@
 
   function activate(doc, push, fragment) {
     if (!doc) return;
+    if (!/^articles\/[a-z0-9][a-z0-9-]*\.html$/.test(doc.article || "")) {
+      showError("The documentation catalog contains an invalid article path.");
+      return;
+    }
     current = doc;
     activeLabel.textContent = doc.title;
     renderNavigation();
@@ -187,7 +330,9 @@
       })
       .then(function (html) {
         if (thisRequest !== requestNumber) return;
-        article.innerHTML = html;
+        var fragmentNode = sanitizedArticleFragment(html);
+        article.textContent = "";
+        article.appendChild(fragmentNode);
         article.classList.remove("cops-public-docs-loading");
         buildToc();
         bindArticleLinks();

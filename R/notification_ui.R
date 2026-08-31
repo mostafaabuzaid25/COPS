@@ -271,8 +271,16 @@ cops_notify_config_ui <- function() {
   )
 }
 
-cops_notify_config_server <- function(input, output, session, notify_trigger) {
+cops_notify_config_server <- function(input, output, session, notify_trigger,
+                                      authenticated, session_user, session_token) {
+  authorized <- function(capability) {
+    cops_capability_allowed(authenticated, session_user, capability, session_token)
+  }
+  guard <- function(capability) {
+    cops_guard_capability(authenticated, session_user, capability, session, session_token)
+  }
   output$notify_overview_panel <- renderUI({
+    req(authorized("notifications:view"))
     req(identical(input$config_tabs, "Notifications"),
         identical(input$notify_section, "overview"))
     notify_trigger()
@@ -291,6 +299,7 @@ cops_notify_config_server <- function(input, output, session, notify_trigger) {
   })
 
   output$notify_deliveries_panel <- renderUI({
+    req(authorized("notifications:view"))
     req(identical(input$config_tabs, "Notifications"),
         identical(input$notify_section, "deliveries"))
     notify_trigger()
@@ -305,6 +314,7 @@ cops_notify_config_server <- function(input, output, session, notify_trigger) {
   })
 
   output$notify_settings_panel <- renderUI({
+    req(authorized("notifications:manage"))
     req(identical(input$config_tabs, "Notifications"),
         identical(input$notify_section, "settings"))
     notify_trigger()
@@ -312,6 +322,7 @@ cops_notify_config_server <- function(input, output, session, notify_trigger) {
   })
 
   observeEvent(input$cfg_notify_refresh, {
+    if (!guard("notifications:view")) return()
     notify_trigger(isolate(notify_trigger()) + 1L)
   }, ignoreInit = TRUE)
 

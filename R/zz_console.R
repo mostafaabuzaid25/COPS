@@ -53,7 +53,14 @@ cops_console_token_unlock <- function() {
 #'
 #' Returns a list with session_id, viewer_url, node, console_type, target,
 #' and expires_at.
-cops_console_start <- function(node, type = "kvm", actor = "") {
+cops_console_auth_key <- function(auth_session) {
+  if (!is.character(auth_session) || length(auth_session) != 1L || !nzchar(auth_session)) {
+    return(NULL)
+  }
+  substr(as.character(openssl::sha256(charToRaw(auth_session))), 1L, 20L)
+}
+
+cops_console_start <- function(node, type = "kvm", actor = "", auth_session = "") {
   if (!is.character(node) || !nzchar(node)) {
     stop("Invalid node name")
   }
@@ -72,6 +79,14 @@ cops_console_start <- function(node, type = "kvm", actor = "") {
   if (!is.character(actor) || length(actor) != 1L || !nzchar(actor) ||
       !isTRUE(tryCatch(cops_is_authorized(actor, capability), error = function(e) FALSE))) {
     stop("Console access is not authorized")
+  }
+  auth_key <- cops_console_auth_key(auth_session)
+  auth_row <- if (!is.null(auth_key) && exists("cops_session_validate", mode = "function")) {
+    tryCatch(cops_session_validate(auth_session, touch = FALSE), error = function(e) NULL)
+  } else NULL
+  if (is.null(auth_key) || is.null(auth_row) ||
+      !identical(as.character(auth_row$username[1]), actor)) {
+    stop("Console grant is not bound to a valid authenticated session")
   }
   if (isTRUE(cops_cache_time_machine_active())) {
     stop("Console launch is locked while Time Machine is active")
@@ -96,6 +111,7 @@ cops_console_start <- function(node, type = "kvm", actor = "") {
   session_id <- paste0(
     type, "_",
     gsub("[^A-Za-z0-9]", "-", node), "_",
+    "s", auth_key, "_",
     as.character(round(as.numeric(Sys.time()) * 1e6)), "_",
     sodium::bin2hex(openssl::rand_bytes(32))
   )
@@ -149,6 +165,9 @@ cops_console_start_kvm <- function(node, session_id) {
 }
 
 cops_console_start_sol <- function(node, session_id) {
+  # Never expose a prior operator's detachable pane. A new authenticated grant
+  # starts a fresh SOL payload for the node.
+  tryCatch(cops_sol_stop(node), error = function(e) NULL)
   sol <- cops_sol_start(node)
   if (!isTRUE(sol$ok)) {
     stop(if (!is.null(sol$error)) sol$error else "SOL session failed to start")
@@ -382,6 +401,21 @@ cops_console_stop <- function(session_id) {
     cops_console_kill_processes(ln)
   }
   invisible(NULL)
+}
+
+#' Revoke every noVNC/websockify grant issued to one authenticated session.
+cops_console_remove_by_auth_session <- function(auth_session) {
+  key <- cops_console_auth_key(auth_session)
+  if (is.null(key)) return(invisible(FALSE))
+  cops_console_token_lock()
+  on.exit(cops_console_token_unlock(), add = TRUE)
+  if (!file.exists(cops_site()$console_token_file)) return(invisible(FALSE))
+  lines <- readLines(cops_site()$console_token_file, warn = FALSE)
+  removed <- grepl(paste0("_s", key, "_"), lines, fixed = TRUE)
+  if (!any(removed)) return(invisible(FALSE))
+  writeLines(lines[!removed], cops_site()$console_token_file)
+  for (line in lines[removed]) cops_console_kill_processes(line)
+  invisible(TRUE)
 }
 
 #' Remove expired console tokens and clean up their processes.

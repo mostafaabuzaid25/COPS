@@ -903,6 +903,17 @@
   if (typeof Shiny !== 'undefined' && Shiny.addCustomMessageHandler) {
     Shiny.addCustomMessageHandler('cops:flow-model', function(message) {
       state.model = message;
+      if (!message) {
+        state.fingerprint = null;
+        state.nodes = {};
+        var root = document.getElementById('cops-net-flow-root');
+        var domains = document.getElementById('cops-net-flow-domains');
+        var connectors = document.getElementById('cops-net-flow-connectors');
+        if (root) root.textContent = '';
+        if (domains) domains.textContent = '';
+        if (connectors) connectors.textContent = '';
+        return;
+      }
       bindFlow();
     });
     Shiny.addCustomMessageHandler('cops:flow-nodes', function(message) {

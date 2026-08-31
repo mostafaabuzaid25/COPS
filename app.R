@@ -309,6 +309,35 @@ server <- function(input, output, session) {
   report_assets_trigger <- reactiveVal(0)
   report_regeneration_state <- reactiveVal(list(status = "idle", message = ""))
   report_regeneration_proc <- reactiveVal(NULL)
+  console_grants <- reactiveVal(list())
+
+  revoke_console_session <- function(token) {
+    if (is.character(token) && length(token) == 1L && nzchar(token)) {
+      tryCatch(cops_console_remove_by_auth_session(token), error = function(e) NULL)
+    }
+    invisible(NULL)
+  }
+  track_console_grant <- function(grant) {
+    if (is.list(grant) && nzchar(cops_or_dash(grant$session_id, ""))) {
+      console_grants(c(console_grants(), list(grant)))
+    }
+    invisible(grant)
+  }
+  session_capability_allowed <- function(capability) {
+    cops_capability_allowed(authenticated, session_user, capability, session_token)
+  }
+  session_data_allowed <- function(global_capability = "nodes:view") {
+    # Revalidate the exact capability strings issued by the backend. Do not
+    # reconstruct them from normalized cluster names: configured capability
+    # identifiers are case-sensitive and the session cache is not authority.
+    caps <- as.character(session_capabilities() %||% character(0))
+    if ((identical(caps, "*") || global_capability %in% caps) &&
+        session_capability_allowed(global_capability)) return(TRUE)
+    cluster_caps <- caps[grepl("^cluster:[A-Za-z0-9._-]+:(view|operate)$",
+                               caps, perl = TRUE)]
+    length(cluster_caps) > 0L && any(vapply(cluster_caps,
+      session_capability_allowed, logical(1)))
+  }
 
   output$login_page <- renderUI({
     if (!isTRUE(auth_ready())) return(NULL)
@@ -359,6 +388,7 @@ server <- function(input, output, session) {
     on.exit(auth_ready(TRUE), add = TRUE)
     tok <- input$cops_session_token
     if (!is.character(tok) || !nzchar(tok)) {
+      revoke_console_session(session_token())
       session_token(NULL)
       session_user(NULL)
       session_capabilities(character(0))
@@ -369,6 +399,7 @@ server <- function(input, output, session) {
 
     row <- cops_session_validate(tok, source_ip = session$request$REMOTE_ADDR)
     if (is.null(row)) {
+      revoke_console_session(tok)
       session$sendCustomMessage("cops_auth_clear", list())
       session_token(NULL); session_user(NULL); session_capabilities(character(0))
       session_role("viewer"); authenticated(FALSE)
@@ -378,6 +409,7 @@ server <- function(input, output, session) {
     u <- as.character(row$username[1])
     if (cops_user_access_state(u) != "ALLOWED" || cops_auth_mode() %in% c("LOCKDOWN", "MAINTENANCE")) {
       cops_session_revoke(tok, "policy_check")
+      revoke_console_session(tok)
       session$sendCustomMessage("cops_auth_clear", list())
       session_token(NULL); session_user(NULL); session_capabilities(character(0))
       session_role("viewer"); authenticated(FALSE)
@@ -429,6 +461,7 @@ server <- function(input, output, session) {
         }
         if (!valid) {
           if (!is.null(tok)) cops_session_revoke(tok, "policy_revalidation")
+          revoke_console_session(tok)
           session$sendCustomMessage("cops_auth_clear", list())
           session_token(NULL); session_user(NULL); session_capabilities(character(0))
           session_role("viewer"); authenticated(FALSE)
@@ -471,6 +504,7 @@ server <- function(input, output, session) {
     tok <- session_token()
     actor <- cops_or_dash(session_user(), "user")
     if (!is.null(tok)) cops_session_revoke(tok, "logout")
+    revoke_console_session(tok)
     session$sendCustomMessage("cops_auth_clear", list())
     session_token(NULL); session_user(NULL); session_capabilities(character(0))
     session_role("viewer"); authenticated(FALSE)
@@ -727,12 +761,12 @@ server <- function(input, output, session) {
         )
         data <- cops_merge_local_racks(data, local_layout)
       }
-      return(data)
+      return(cops_filter_snapshot_for_capabilities(data, session_capabilities()))
     }
     if (!is.null(local_layout) && isTRUE(local_layout$configured)) {
       data <- cops_merge_local_racks(data, local_layout)
     }
-    data
+    cops_filter_snapshot_for_capabilities(data, session_capabilities())
   })
 
   #' Start the rule-based notification engine.
@@ -740,7 +774,8 @@ server <- function(input, output, session) {
                    authenticated, session_user, session_token)
   cops_custom_rule_server(input, output, session, notify_ui_trigger, view_data,
                           session_role, authenticated, session_user, session_token)
-  cops_notify_config_server(input, output, session, notify_ui_trigger)
+  cops_notify_config_server(input, output, session, notify_ui_trigger,
+                            authenticated, session_user, session_token)
 
   #' Normalized network topology model derived from view_data.
   #'
@@ -769,6 +804,7 @@ server <- function(input, output, session) {
   # --- app bar / alerts ----------------------------------------------------
 
   output$cache_badge <- renderUI({
+    req(session_data_allowed("dashboard:view"))
     time_machine_trigger()
     refreshing <- refresh_in_progress()
     mtime <- cache_mtime()
@@ -790,6 +826,7 @@ server <- function(input, output, session) {
   })
 
   output$time_machine_banner <- renderUI({
+    req(session_data_allowed("dashboard:view"))
     time_machine_trigger()
     state <- cops_snapshot_time_machine_state()
     if (is.null(state)) return(NULL)
@@ -824,6 +861,7 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   output$global_alerts <- renderUI({
+    req(session_data_allowed("dashboard:view"))
     data <- view_data()
     alerts <- list()
 
@@ -887,6 +925,7 @@ server <- function(input, output, session) {
   # --- racks ---------------------------------------------------------------
 
   rack_workspace_summary <- reactive({
+    req(session_data_allowed("racks:view"))
     cops_rack_workspace_summary(view_data())
   })
 
@@ -1127,6 +1166,7 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   output$rack_page_label <- renderUI({
+    req(session_data_allowed("racks:view"))
     data <- view_data()
     if (is.null(data)) return(NULL)
     racks <- cops_rack_filtered_names(data, input$rack_search)
@@ -1158,6 +1198,7 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$rack_pdu_slot_click, {
+    if (!session_data_allowed("racks:view")) return()
     payload <- cops_or_dash(input$rack_pdu_slot_click, "")
     parts <- strsplit(payload, "|", fixed = TRUE)[[1]]
     if (length(parts) != 2L) return()
@@ -1169,10 +1210,7 @@ server <- function(input, output, session) {
     pdu <- if (!is.null(rack) && length(rack$pdu_slots) >= slot_number)
       rack$pdu_slots[[slot_number]] else cops_rack_pdu_slots(rack_name)[[slot_number]]
     rack_pdu_selected(pdu)
-    can_admin <- isTRUE(tryCatch(
-      cops_require_role(authenticated(), session_role(), "admin"),
-      error = function(error) FALSE
-    ))
+    can_admin <- session_capability_allowed("*")
     device <- cops_or_dash(pdu$device, "")
     amps <- cops_or_dash(pdu$amps, "")
     voltage <- cops_or_dash(pdu$voltage, "")
@@ -1267,6 +1305,7 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   output$rack_view_context <- renderUI({
+    req(session_data_allowed("racks:view"))
     data <- view_data()
     racks <- cops_rack_filtered_names(data, input$rack_search)
     total <- length(racks)
@@ -1290,6 +1329,7 @@ server <- function(input, output, session) {
               format(Sys.time(), "%Y%m%d_%H%M%S"))
     },
     content = function(file) {
+      if (!session_data_allowed("racks:view")) stop("Not authorized")
       data <- view_data()
       if (is.null(data) || is.null(data$racks) || length(data$racks) == 0) {
         pdf(file, width = 8.5, height = 11)
@@ -1308,6 +1348,7 @@ server <- function(input, output, session) {
               format(Sys.time(), "%Y%m%d_%H%M%S"))
     },
     content = function(file) {
+      if (!session_data_allowed("racks:view")) stop("Not authorized")
       data <- view_data()
       if (is.null(data) || is.null(data$racks) || length(data$racks) == 0) {
         pdf(file, width = 8.5, height = 11)
@@ -1321,6 +1362,7 @@ server <- function(input, output, session) {
   )
 
   output$rack_view <- renderUI({
+    req(session_data_allowed("racks:view"))
     config_reload()  # refresh when cluster colors are edited
     layout_trigger()  # refresh when the rack layout is edited
     cfg_color_preview_trigger()  # refresh when live colour theme changes
@@ -1852,6 +1894,7 @@ server <- function(input, output, session) {
   network_flow_node_target <- reactiveVal(NULL)
 
   observeEvent(input$cops_network_flow_node_target, {
+    if (!session_data_allowed("nodes:view")) return()
     target <- input$cops_network_flow_node_target
     if (is.null(target) || !nzchar(cops_or_dash(target$hostname, ""))) return()
     network_flow_node_target(target)
@@ -1861,6 +1904,7 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE, ignoreNULL = TRUE)
 
   output$node_drawer_live <- renderUI({
+    req(session_data_allowed("nodes:view"))
     node_name <- current_node()
     nd <- node_data()
     if (is.null(node_name) || is.null(nd)) return(NULL)
@@ -1868,6 +1912,7 @@ server <- function(input, output, session) {
   })
 
   node_history_data <- reactive({
+    req(session_data_allowed("sensors:view"))
     node_history_trigger()
     invalidateLater(15000, session)
     node <- current_node()
@@ -1878,6 +1923,7 @@ server <- function(input, output, session) {
   })
 
   node_restore_points <- reactive({
+    req(session_capability_allowed("*"))
     node_history_trigger()
     invalidateLater(60000, session)
     tryCatch(cops_snapshot_list(limit = 36L, restorable_only = TRUE),
@@ -1885,8 +1931,11 @@ server <- function(input, output, session) {
   })
 
   output$node_history_summary <- renderUI({
+    req(session_data_allowed("sensors:view"))
     history <- node_history_data()
-    stats <- tryCatch(cops_snapshot_storage_stats(), error = function(e) data.frame())
+    stats <- if (session_capability_allowed("*")) {
+      tryCatch(cops_snapshot_storage_stats(), error = function(e) data.frame())
+    } else data.frame()
     latest <- if (nrow(history)) history[nrow(history), , drop = FALSE] else NULL
     stat <- function(label, value, note = "") div(class = "cops-node-history-stat",
       div(class = "cops-node-history-stat-label", label),
@@ -1907,15 +1956,18 @@ server <- function(input, output, session) {
   })
 
   output$node_history_chart <- renderUI({
+    req(session_data_allowed("sensors:view"))
     metric <- if (is.null(input$node_history_metric)) "cpu_pct" else input$node_history_metric
     cops_history_chart_svg(node_history_data(), metric)
   })
 
   observeEvent(input$node_history_refresh, {
+    if (!session_data_allowed("sensors:view")) return()
     node_history_trigger(isolate(node_history_trigger()) + 1L)
   }, ignoreInit = TRUE)
 
   output$node_restore_point_list <- renderUI({
+    req(session_capability_allowed("*"))
     points <- node_restore_points()
     if (!nrow(points)) return(div(class = "cops-node-history-empty",
       icon("clock"), strong("No restore point yet"),
@@ -1942,6 +1994,7 @@ server <- function(input, output, session) {
   })
 
   selected_restore_payload <- reactive({
+    req(session_capability_allowed("*"))
     points <- node_restore_points()
     if (!nrow(points)) return(NULL)
     id <- input$node_restore_snapshot
@@ -1954,6 +2007,7 @@ server <- function(input, output, session) {
   })
 
   output$node_history_preview <- renderUI({
+    req(session_capability_allowed("*"))
     payload <- selected_restore_payload()
     node_name <- current_node()
     if (is.null(payload) || is.null(node_name)) return(div(class = "cops-node-history-empty",
@@ -2089,6 +2143,7 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   output$cops_topology_main <- renderUI({
+    req(session_data_allowed("sensors:view"))
     nd <- node_data()
     if (is.null(nd)) return(NULL)
     cops_server_svg(cops_build_layout(nd, topo_telemetry()))
@@ -2106,15 +2161,21 @@ server <- function(input, output, session) {
     }
   }, ignoreNULL = TRUE)
 
-  # Kill leftover telemetry children when the session ends.
-  session$onSessionEnded(function() {
-    proc <- tryCatch(topo_proc(), error = function(e) NULL)
+  cops_telemetry_stop <- function() {
+    proc <- tryCatch(isolate(topo_proc()), error = function(e) NULL)
     if (!is.null(proc)) {
       tryCatch({
         proc$kill()
         proc$wait(0.5)
       }, error = function(e) NULL)
     }
+    topo_proc(NULL)
+    invisible(NULL)
+  }
+
+  # Kill leftover telemetry children when the session ends.
+  session$onSessionEnded(function() {
+    cops_telemetry_stop()
   })
 
   # --- topology component click -> zoomed detail callout ---------------------
@@ -2138,6 +2199,10 @@ server <- function(input, output, session) {
   # A node selected from the network flow opens directly on the matching NIC
   # component detail. Other node entry points retain the normal clean topology.
   observeEvent(node_data(), {
+    if (!session_data_allowed("sensors:view")) {
+      topo_selected(NULL)
+      return()
+    }
     target <- isolate(network_flow_node_target())
     nd <- node_data()
     if (is.null(target) || is.null(nd)) {
@@ -2190,16 +2255,11 @@ server <- function(input, output, session) {
 
   observeEvent(node_data(), {
     nd <- node_data()
-    old <- tryCatch(topo_proc(), error = function(e) NULL)
-    if (!is.null(old)) {
-      tryCatch({
-        old$kill()
-        old$wait(0.5)
-      }, error = function(e) NULL)
-      topo_proc(NULL)
-    }
+    cops_telemetry_stop()
     topo_telemetry(NULL)
     if (is.null(nd)) return()
+    if (!cops_capability_allowed(authenticated, session_user, "sensors:view",
+                                 session_token)) return()
     target <- cops_telemetry_target(nd)
     if (is.null(target) || !nzchar(target)) return()
     proc <- cops_telemetry_start(target, "root")
@@ -2208,6 +2268,12 @@ server <- function(input, output, session) {
 
   observe({
     telem_timer()
+    if (!cops_capability_allowed(authenticated, session_user, "sensors:view",
+                                 session_token)) {
+      cops_telemetry_stop()
+      topo_telemetry(NULL)
+      return()
+    }
     nd <- node_data()
     if (is.null(nd)) return()
     target <- cops_telemetry_target(nd)
@@ -2234,6 +2300,7 @@ server <- function(input, output, session) {
   })
 
   output$cops_topo_callout <- renderUI({
+    req(session_data_allowed("sensors:view"))
     comp <- topo_selected()
     if (is.null(comp)) return(NULL)
     title <- if (nzchar(cops_or_empty(comp$label))) comp$label else toupper(comp$type)
@@ -2256,6 +2323,7 @@ server <- function(input, output, session) {
   })
 
   output$sel_content <- renderUI({
+    req(session_data_allowed("sensors:view"))
     if (isTRUE(sel_loading())) {
       return(div(class = "cops-loading", "Collecting SEL data\u2026"))
     }
@@ -2265,6 +2333,7 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$node_click, {
+    if (!session_data_allowed("nodes:view")) return()
     node_name <- cops_valid_node(input$node_click)
     if (is.null(node_name)) {
       showModal(modalDialog(title = "Invalid node", easyClose = TRUE,
@@ -2448,6 +2517,7 @@ server <- function(input, output, session) {
               format(Sys.time(), "%Y%m%d_%H%M%S"))
     },
     content = function(file) {
+      if (!session_capability_allowed("sensors:view")) stop("Not authorized")
       node <- current_node()
       if (is.null(node)) return()
       result <- cops_api_sel_export(node)
@@ -2544,6 +2614,7 @@ server <- function(input, output, session) {
   }
 
   inventory_frame <- reactive({
+    req(session_data_allowed("inventory:view"))
     data <- view_data()
     if (is.null(data) || length(data$nodes) == 0) return(NULL)
     rows <- lapply(data$nodes, function(n) {
@@ -2586,6 +2657,7 @@ server <- function(input, output, session) {
   })
 
   output$inventory_summary <- renderUI({
+    req(session_data_allowed("inventory:view"))
     data <- view_data()
     if (is.null(data)) return(div(class = "cops-empty", "No inventory data. Apply inventory in the Config tab."))
     unracked <- if (is.null(data$unracked)) 0 else length(data$unracked)
@@ -2609,6 +2681,7 @@ server <- function(input, output, session) {
   })
 
   output$inventory_table <- DT::renderDT({
+    req(session_data_allowed("inventory:view"))
     config_reload()  # refresh when cluster colors are edited
     frame <- inventory_frame()
     if (is.null(frame)) return(NULL)
@@ -2640,6 +2713,7 @@ server <- function(input, output, session) {
   })
 
   retired_inventory_frame <- reactive({
+    req(session_capability_allowed("inventory:view"))
     records <- retired_records()
     if (!length(records)) return(NULL)
     rows <- lapply(records, function(record) {
@@ -2669,6 +2743,7 @@ server <- function(input, output, session) {
   })
 
   output$retired_inventory_summary <- renderUI({
+    req(session_capability_allowed("inventory:view"))
     frame <- retired_inventory_frame()
     count <- if (is.null(frame)) 0L else nrow(frame)
     snapshots <- if (is.null(frame)) 0L else
@@ -2705,6 +2780,7 @@ server <- function(input, output, session) {
   })
 
   output$retired_inventory_table <- DT::renderDT({
+    req(session_capability_allowed("inventory:view"))
     frame <- retired_inventory_frame()
     if (is.null(frame)) {
       frame <- data.frame(
@@ -2927,6 +3003,7 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   observeEvent(input$retired_inventory_table_rows_selected, {
+    if (!session_capability_allowed("inventory:view")) return()
     frame <- retired_inventory_frame()
     selected <- input$retired_inventory_table_rows_selected
     if (is.null(frame) || is.null(selected) || !length(selected)) return()
@@ -2951,6 +3028,7 @@ server <- function(input, output, session) {
   # Selecting a row in the Inventory list opens the same drawer as a rack slot and
   # resets any per-node state from the previous selection.
   observeEvent(input$inventory_table_rows_selected, {
+    if (!session_data_allowed("inventory:view")) return()
     frame <- inventory_frame()
     if (is.null(frame) || is.null(input$inventory_table_rows_selected)) return()
     node_name <- cops_valid_node(frame$Node[input$inventory_table_rows_selected])
@@ -3007,6 +3085,7 @@ server <- function(input, output, session) {
   # --- jobs table ----------------------------------------------------------
 
   jobs_all_frame <- reactive({
+    req(session_data_allowed("jobs:view"))
     data <- view_data()
     if (is.null(data) || length(data$nodes) == 0) return(NULL)
     rows <- list()
@@ -3043,6 +3122,7 @@ server <- function(input, output, session) {
   })
 
   output$jobs_summary <- renderUI({
+    req(session_data_allowed("jobs:view"))
     if (!has_clusters()) return(no_cluster_msg())
     frame <- jobs_frame()
     if (is.null(frame)) return(span(class = "cops-cluster-panel-stat", "No running jobs"))
@@ -3053,6 +3133,7 @@ server <- function(input, output, session) {
   })
 
   output$jobs_table <- DT::renderDT({
+    req(session_data_allowed("jobs:view"))
     frame <- jobs_frame()
     if (is.null(frame)) {
       return(DT::datatable(
@@ -3102,6 +3183,7 @@ server <- function(input, output, session) {
   # A thin colored line showing the selected cluster's configured color.
   # On the Slurm tab, the cluster color appears as a dot next to the name.
   output$global_cluster_indicator <- renderUI({
+    req(session_data_allowed("nodes:view"))
     config_reload()
     selected <- selected_cluster()
     if (identical(selected, "all") || is.null(selected) || !nzchar(selected)) return(NULL)
@@ -3125,6 +3207,7 @@ server <- function(input, output, session) {
 
   # --- Slurm tab: cluster name + color dot indicator (no thick line) -------
   output$slurm_cluster_indicator <- renderUI({
+    req(session_data_allowed("jobs:view"))
     config_reload()
     selected <- input$slurm_cluster_filter
     if (is.null(selected) || identical(selected, "all")) return(NULL)
@@ -3152,6 +3235,7 @@ server <- function(input, output, session) {
   # --- Slurm tab (cluster filter + node table) -----------------------------
 
   observe({
+    if (!session_data_allowed("jobs:view")) return()
     config_reload()  # rebuild choices when a cluster is added/renamed/removed
     cfg <- cops_load_clusters()
     if (is.null(cfg$clusters) || length(cfg$clusters) == 0) return()
@@ -3177,6 +3261,7 @@ server <- function(input, output, session) {
   })
 
   slurm_all_frame <- reactive({
+    req(session_data_allowed("jobs:view"))
     data <- view_data()
     if (is.null(data) || length(data$nodes) == 0) return(NULL)
     cfg <- cops_load_clusters()
@@ -3446,6 +3531,7 @@ server <- function(input, output, session) {
   # the flooding without scrolling through dozens of duplicate rows.
 
   output$issues_view <- renderUI({
+    req(session_data_allowed("sensors:view"))
     if (!has_clusters()) return(no_cluster_msg())
     issues_refresh_trigger()  # re-render when Refresh is clicked
     data <- view_data()
@@ -3869,27 +3955,16 @@ server <- function(input, output, session) {
 
   # --- SOL console handlers -------------------------------------------------
 
-  # When the selected node changes, just detach the view.  The tmux session
-  # for the previous node stays alive (Proxmox-style detachable sandbox) and
-  # can be reattached by reopening that node's drawer.
+  # Node changes never auto-attach to a tmux pane. A prior operator's SOL
+  # output is sensitive and requires a newly authenticated, session-bound
+  # console grant.
   observeEvent(current_node(), {
     sol_connected(FALSE)
     sol_error(NULL)
-    # Auto-detect if a SOL session already exists for the new node and
-    # reattach the view to it.
-    new_node <- current_node()
-    if (!is.null(new_node)) {
-      sn <- cops_sol_session_name(new_node)
-      has <- try(system2("tmux", c("has-session", "-t", sn),
-                         stdout = FALSE, stderr = FALSE, wait = TRUE),
-                 silent = TRUE)
-      if (!inherits(has, "try-error") && identical(as.integer(has), 0L)) {
-        sol_connected(TRUE)
-      }
-    }
   }, ignoreNULL = TRUE, ignoreInit = TRUE)
 
   output$sol_console_ui <- renderUI({
+    req(session_capability_allowed("sol:interactive"))
     if (!isTRUE(sol_connected())) {
       if (!is.null(sol_error())) {
         div(class = "cops-error", style = "margin-top:8px;",
@@ -3922,12 +3997,14 @@ server <- function(input, output, session) {
       showNotification("No node selected", type = "error", duration = 3)
       return()
     }
-    res <- tryCatch(cops_console_start(node, "sol", actor = session_user()),
+    res <- tryCatch(cops_console_start(node, "sol", actor = session_user(),
+                                      auth_session = session_token()),
                     error = function(e) list(error = conditionMessage(e)))
     if (!is.null(res$error)) {
       showNotification(res$error, type = "error", duration = 5)
       return()
     }
+    track_console_grant(res)
     session$sendCustomMessage("open_console_window", list(url = res$viewer_url, node = res$node, console_type = res$console_type))
     cops_audit_log("sol_open", target = res$node, result = "initiated",
                   reason = res$session_id, actor = cops_or_dash(session_user(), "user"),
@@ -3938,6 +4015,12 @@ server <- function(input, output, session) {
   observe({
     sol_timer()
     if (!isTRUE(sol_connected())) return()
+    if (!cops_capability_allowed(authenticated, session_user, "sol:interactive",
+                                 session_token)) {
+      sol_connected(FALSE)
+      session$sendCustomMessage("sol_close_window", "")
+      return()
+    }
     node <- current_node()
     if (is.null(node)) return()
     text <- cops_sol_capture(node)
@@ -4032,12 +4115,14 @@ server <- function(input, output, session) {
       showNotification("No node selected", type = "error", duration = 3)
       return()
     }
-    res <- tryCatch(cops_console_start(node, "kvm", actor = session_user()),
+    res <- tryCatch(cops_console_start(node, "kvm", actor = session_user(),
+                                      auth_session = session_token()),
                     error = function(e) list(error = conditionMessage(e)))
     if (!is.null(res$error)) {
       showNotification(res$error, type = "error", duration = 5)
       return()
     }
+    track_console_grant(res)
     session$sendCustomMessage("open_console_window", list(url = res$viewer_url, node = res$node, console_type = res$console_type))
     cops_audit_log("kvm_open", target = res$node, result = "initiated",
                   reason = res$session_id, actor = cops_or_dash(session_user(), "user"),
@@ -4052,12 +4137,14 @@ server <- function(input, output, session) {
       showNotification("No node selected", type = "error", duration = 3)
       return()
     }
-    res <- tryCatch(cops_console_start(node, "idrac", actor = session_user()),
+    res <- tryCatch(cops_console_start(node, "idrac", actor = session_user(),
+                                      auth_session = session_token()),
                     error = function(e) list(error = conditionMessage(e)))
     if (!is.null(res$error)) {
       showNotification(res$error, type = "error", duration = 5)
       return()
     }
+    track_console_grant(res)
     session$sendCustomMessage("open_console_window", list(url = res$viewer_url, node = res$node, console_type = res$console_type))
     cops_audit_log("idrac_open", target = res$node, result = "initiated",
                   reason = res$session_id, actor = cops_or_dash(session_user(), "user"),
@@ -4115,6 +4202,51 @@ server <- function(input, output, session) {
   ssh_term_connected <- reactiveVal(FALSE)
   ssh_term_timer <- reactiveTimer(500)
 
+  cops_clear_sensitive_session_state <- function() {
+    cops_telemetry_stop()
+    capture_proc <- tryCatch(isolate(node_snapshot_capture_proc()), error = function(e) NULL)
+    if (!is.null(capture_proc)) {
+      tryCatch({
+        if (capture_proc$is_alive()) capture_proc$kill()
+        capture_proc$wait(0.5)
+      }, error = function(e) NULL)
+    }
+    node_snapshot_capture_proc(NULL)
+
+    grants <- isolate(console_grants())
+    for (grant in grants) {
+      if (identical(cops_or_dash(grant$console_type, ""), "sol")) {
+        tryCatch(cops_sol_stop(grant$node), error = function(e) NULL)
+      }
+      tryCatch(cops_console_stop(grant$session_id), error = function(e) NULL)
+    }
+    console_grants(list())
+
+    sol_connected(FALSE)
+    ssh_term_connected(FALSE)
+    current_node(NULL)
+    node_data(NULL)
+    node_data_hash("")
+    sel_data(NULL)
+    sel_loading(FALSE)
+    sel_job(NULL)
+    sel_clear_job(NULL)
+    node_refresh_job(NULL)
+    topo_selected(NULL)
+    topo_telemetry(NULL)
+    network_flow_node_target(NULL)
+    pending_action(NULL)
+    power_result(NULL)
+    maint_result(NULL)
+    session$sendCustomMessage("sol_close_window", "")
+    session$sendCustomMessage("ssh_close_window", "")
+    invisible(NULL)
+  }
+
+  observeEvent(authenticated(), {
+    if (!isTRUE(authenticated())) cops_clear_sensitive_session_state()
+  }, ignoreInit = TRUE)
+
   observeEvent(input$sol_open_ssh, {
     if (!cops_guard_capability(authenticated, session_user, "ssh:interactive", session,
                                session_token)) return()
@@ -4123,12 +4255,14 @@ server <- function(input, output, session) {
       showNotification("No node selected", type = "error", duration = 3)
       return()
     }
-    res <- tryCatch(cops_console_start(node, "ssh", actor = session_user()),
+    res <- tryCatch(cops_console_start(node, "ssh", actor = session_user(),
+                                      auth_session = session_token()),
                     error = function(e) list(error = conditionMessage(e)))
     if (!is.null(res$error)) {
       showNotification(res$error, type = "error", duration = 5)
       return()
     }
+    track_console_grant(res)
     session$sendCustomMessage("open_console_window", list(url = res$viewer_url, node = res$node, console_type = res$console_type))
     cops_audit_log("ssh_open", target = res$node, result = "initiated",
                   reason = res$session_id, actor = cops_or_dash(session_user(), "user"),
@@ -4139,6 +4273,12 @@ server <- function(input, output, session) {
   observe({
     ssh_term_timer()
     if (!isTRUE(ssh_term_connected())) return()
+    if (!cops_capability_allowed(authenticated, session_user, "ssh:interactive",
+                                 session_token)) {
+      ssh_term_connected(FALSE)
+      session$sendCustomMessage("ssh_close_window", "")
+      return()
+    }
     node <- current_node()
     if (is.null(node)) return()
     text <- cops_ssh_term_capture(node)
@@ -4180,10 +4320,11 @@ server <- function(input, output, session) {
     session$sendCustomMessage("ssh_close_window", "")
   })
 
-  # On Shiny session end, do NOT kill the tmux session — it is detachable.
+  # Session-bound console grants and sensitive node state never survive a
+  # browser session or authentication transition.
   session$onSessionEnded(function() {
-    sol_connected(FALSE)
-    ssh_term_connected(FALSE)
+    revoke_console_session(isolate(session_token()))
+    cops_clear_sensitive_session_state()
   })
 
   observeEvent(input$confirm_action, {
@@ -4260,6 +4401,7 @@ server <- function(input, output, session) {
 
   # Build inventory export text from current racks.csv + bmc_map.txt + snapshot
   inventory_export_text <- reactive({
+    if (!session_capability_allowed("inventory:view")) return("")
     config_reload()  # refresh when config changes
     layout_trigger()  # refresh when rack layout changes
     racks_path <- cops_racks_path()
@@ -4366,6 +4508,11 @@ server <- function(input, output, session) {
   # uiOutputs with their own reactive dependencies so the active tab, open
   # modals, and form state survive cluster/IPMI changes.
   output$config_view <- renderUI({
+    can_open_config <- any(vapply(c(
+      "inventory:view", "auth:audit:view", "auth:users:view",
+      "notifications:view", "notifications:manage", "*"
+    ), session_capability_allowed, logical(1)))
+    req(can_open_config)
     div(class = "cops-config-root",
       tabsetPanel(id = "config_tabs", type = "tabs",
         tabPanel("Inventory", uiOutput("inventory_view")),
@@ -4425,12 +4572,14 @@ server <- function(input, output, session) {
   })
 
   output$cron_config_view <- renderUI({
+    req(session_capability_allowed("*"))
     config_reload()
     cops_cron_config_ui()
   })
 
   # Dynamic IPMI summary (updates when config changes but does not rebuild tabs)
   output$cfg_ipmi_summary <- renderUI({
+    req(session_capability_allowed("*"))
     config_reload()
     cfg <- cops_load_clusters()
     cops_config_panel("Out-of-band IPMI",
@@ -4455,6 +4604,7 @@ server <- function(input, output, session) {
 
   # Dynamic cluster table (updates when cluster list changes)
   output$cfg_cluster_table <- renderUI({
+    req(session_capability_allowed("*"))
     config_reload()
     cfg <- cops_load_clusters()
 
@@ -4502,7 +4652,7 @@ server <- function(input, output, session) {
   https_test_message <- reactiveVal(NULL)
 
   output$https_status_view <- renderUI({
-    if (!isTRUE(authenticated())) return(NULL)
+    req(session_capability_allowed("auth:audit:view"))
     https_status_refresh()
     cops_https_status_ui(cops_https_certificate_snapshot())
   })
@@ -4517,6 +4667,7 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   output$https_test_result <- renderUI({
+    req(session_capability_allowed("auth:audit:view"))
     result <- https_test_message()
     if (is.null(result)) return(NULL)
     div(class = paste("cops-tls-probe", if (result$tls12 && result$tls13) "ok" else "warn"),
@@ -4528,10 +4679,13 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$https_refresh,
-               https_status_refresh(https_status_refresh() + 1L), ignoreInit = TRUE)
+               {
+                 if (!session_capability_allowed("auth:audit:view")) return()
+                 https_status_refresh(https_status_refresh() + 1L)
+               }, ignoreInit = TRUE)
 
   output$auth_status_summary <- renderUI({
-    if (!isTRUE(authenticated())) return(NULL)
+    req(session_capability_allowed("auth:audit:view"))
     div(
       p(strong("Identity Source: "), "Linux / SSSD (READ ONLY)"),
       p(strong("Authentication Mode: "), cops_auth_mode()),
@@ -4542,7 +4696,7 @@ server <- function(input, output, session) {
   })
 
   output$auth_mail_summary <- renderUI({
-    if (!isTRUE(authenticated())) return(NULL)
+    req(session_capability_allowed("auth:mail:view"))
     d <- cops_discover_mail()
     div(
       p(strong("Detected Transport: "), d$transport),
@@ -4688,7 +4842,7 @@ server <- function(input, output, session) {
           p(strong("Active Sessions: "), sessions)
         )
       ),
-      if (cops_user_has_capability(session_user(), "auth:users:manage")) {
+      if (session_capability_allowed("auth:users:manage")) {
         tagList(
           hr(),
           h5("COPS capabilities (extra)"),
@@ -4914,6 +5068,7 @@ server <- function(input, output, session) {
   perm_refresh <- reactiveVal(0L)
 
   observe({
+    if (!session_capability_allowed("auth:users:manage")) return()
     updateSelectizeInput(session, "perm_capabilities",
                          choices = cops_all_capabilities(),
                          selected = character(0))
@@ -4924,7 +5079,7 @@ server <- function(input, output, session) {
   })
 
   output$perm_user_effective <- renderUI({
-    if (!isTRUE(authenticated()) || !cops_user_has_capability(session_user(), "auth:users:manage")) {
+    if (!session_capability_allowed("auth:users:manage")) {
       return(div(class = "cops-muted", "You do not have permission to manage COPS user permissions."))
     }
     u <- cops_or_dash(input$perm_user_name, "")
@@ -4945,7 +5100,7 @@ server <- function(input, output, session) {
   })
 
   output$perm_user_table <- DT::renderDT({
-    if (!isTRUE(authenticated()) || !cops_user_has_capability(session_user(), "auth:users:view")) return(NULL)
+    if (!session_capability_allowed("auth:users:view")) return(NULL)
     perm_refresh()
     q <- cops_or_dash(input$perm_search, "")
     df <- cops_user_capabilities_list(q, limit = 200L)
@@ -5004,11 +5159,13 @@ server <- function(input, output, session) {
   invitations_refresh <- reactiveVal(0L)
   invite_code_display <- reactiveVal(NULL)
   invitations_frame <- reactive({
+    req(session_capability_allowed("auth:enrollment"))
     invitations_refresh()
     cops_invitation_list(cops_or_dash(input$invite_search, ""), limit = 100L)
   })
 
   output$invite_code_display <- renderUI({
+    req(session_capability_allowed("auth:enrollment"))
     code <- invite_code_display()
     if (is.null(code)) return(NULL)
     div(class = "cops-ds-alert cops-ds-alert-info",
@@ -5018,7 +5175,7 @@ server <- function(input, output, session) {
   })
 
   output$invitations_table <- DT::renderDT({
-    if (!isTRUE(authenticated()) || !cops_user_has_capability(session_user(), "auth:enrollment")) return(NULL)
+    if (!session_capability_allowed("auth:enrollment")) return(NULL)
     df <- invitations_frame()
     if (nrow(df) == 0) df <- data.frame(
       invitation_id = character(), type = character(), target = character(),
@@ -5129,8 +5286,7 @@ server <- function(input, output, session) {
   output$cfg_color_scheme <- renderUI({
     config_reload()
     cfg_color_preview_trigger()
-    if (!cops_guard_capability(authenticated, session_user, "*", session,
-                               session_token)) {
+    if (!session_capability_allowed("*")) {
       return(div(class = "cops-muted", "Color scheme editing requires admin rights."))
     }
 
@@ -5567,6 +5723,7 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   output$inventory_view <- renderUI({
+    req(session_capability_allowed("inventory:view"))
     div(class = "cops-asset-shell",
       div(class = "cops-asset-hero",
         div(class = "cops-asset-hero-copy",
@@ -5670,6 +5827,7 @@ server <- function(input, output, session) {
   # modal, and the Config shell is now stable so the modal is not dismissed
   # by background config reloads.
   output$cfg_cluster_form <- renderUI({
+    req(session_capability_allowed("*"))
     NULL
   })
 
@@ -5729,6 +5887,7 @@ server <- function(input, output, session) {
   })
 
   output$cfg_cluster_save_btn <- renderUI({
+    req(session_capability_allowed("*"))
     public <- trimws(cops_or_dash(input$cfg_cluster_public, ""))
     kind <- tolower(cops_or_dash(input$cfg_cluster_kind, "slurm"))
     head <- tolower(trimws(cops_or_dash(input$cfg_cluster_head, "")))
@@ -5915,6 +6074,7 @@ server <- function(input, output, session) {
   })
 
   output$cfg_edit_save_btn <- renderUI({
+    req(session_capability_allowed("*"))
     public <- trimws(cops_or_dash(input$cfg_edit_public, ""))
     kind <- tolower(cops_or_dash(input$cfg_edit_kind, "slurm"))
     head <- tolower(trimws(cops_or_dash(input$cfg_edit_head, "")))
@@ -6093,6 +6253,7 @@ server <- function(input, output, session) {
   }
 
   output$cfg_initiate_checklist <- renderUI({
+    req(session_capability_allowed("*"))
     steps <- initiate_steps()
     if (length(steps) == 0) return(NULL)
     items <- lapply(steps, function(s) {
@@ -6390,6 +6551,7 @@ server <- function(input, output, session) {
 
   # Read racks.csv into a data frame for table display
   inv_frame <- reactive({
+    req(session_capability_allowed("inventory:view"))
     inv_table_trigger()
     layout_trigger()
     inv_file_version()
@@ -6521,6 +6683,7 @@ server <- function(input, output, session) {
   # separate output so live CSV refreshes do not rebuild the enclosing tabset
   # or move the operator between Active Inventory and Retired Assets.
   output$cfg_inventory_kpis <- renderUI({
+    req(session_capability_allowed("inventory:view"))
     frame <- inv_frame()
     retired <- retired_inventory_frame()
     managed <- if (is.null(frame)) 0L else nrow(frame)
@@ -6558,6 +6721,7 @@ server <- function(input, output, session) {
 
   # Render the inventory table with Edit/Remove buttons per row
   output$cfg_inventory_table <- renderUI({
+    req(session_capability_allowed("inventory:view"))
     inv_table_trigger()
     inv_page()
     inv_page_size()
@@ -6745,6 +6909,8 @@ server <- function(input, output, session) {
 
   # Bulk Edit button — opens modal with full text area
   observeEvent(input$cfg_inv_bulk, {
+    if (!cops_guard_capability(authenticated, session_user, "*", session,
+                               session_token)) return()
     inv_edit_idx(NULL)
     # Load current inventory as text
     racks_path <- cops_racks_path()
@@ -6791,6 +6957,7 @@ server <- function(input, output, session) {
 
   # Refresh button
   observeEvent(input$cfg_inv_refresh, {
+    if (!session_capability_allowed("inventory:view")) return()
     inv_table_trigger(inv_table_trigger() + 1)
     showNotification("Inventory table refreshed", type = "message", duration = 2)
   })
@@ -6823,8 +6990,13 @@ server <- function(input, output, session) {
   })
 
   # Poll per-node fetch progress summary
-  fetch_progress <- reactivePoll(180, session,
+  fetch_progress_allowed <- reactive({
+    session_capability_allowed("collection:run")
+  })
+
+  fetch_progress <- reactivePoll(500, session,
     checkFunc = function() {
+      if (!isTRUE(isolate(fetch_progress_allowed()))) return("unauthorized")
       path <- file.path(getwd(), "config", "fetch_progress_summary.json")
       if (!file.exists(path)) return("missing")
       info <- file.info(path)
@@ -6841,6 +7013,7 @@ server <- function(input, output, session) {
       paste(format(info$mtime, "%Y%m%d%H%M%OS6"), info$size, active, stale_tick, sep = ":")
     },
     valueFunc = function() {
+      if (!isTRUE(isolate(fetch_progress_allowed()))) return(NULL)
       path <- file.path(getwd(), "config", "fetch_progress_summary.json")
       if (!file.exists(path)) return(NULL)
       progress <- tryCatch(jsonlite::fromJSON(path, simplifyVector = FALSE), error = function(e) NULL)
@@ -6962,10 +7135,16 @@ server <- function(input, output, session) {
   }
 
   output$cfg_fetch_progress <- renderUI({
+    req(fetch_progress_allowed())
     cops_fetch_progress_shell_ui()
   })
 
   observe({
+    allowed <- fetch_progress_allowed()
+    if (!isTRUE(allowed)) {
+      session$sendCustomMessage("cops:fetch-progress", list(state = "hidden", events = list()))
+      return()
+    }
     fp <- fetch_progress()
     if (is.null(fp)) return()
     session$sendCustomMessage("cops:fetch-progress", fp)
@@ -7197,6 +7376,8 @@ server <- function(input, output, session) {
         bmc_user_val <- frame$bmc_user[idx]
         bmc_check_val <- frame$bmc_check[idx]
         observeEvent(input[[paste0("inv_edit_", idx)]], {
+          if (!cops_guard_capability(authenticated, session_user, "*", session,
+                                     session_token)) return()
           inv_edit_idx(dev_name)
           showModal(modalDialog(
             title = sprintf("Edit %s", dev_name),
@@ -7221,6 +7402,8 @@ server <- function(input, output, session) {
           ))
         })
         observeEvent(input[[paste0("inv_del_", idx)]], {
+          if (!cops_guard_capability(authenticated, session_user, "*", session,
+                                     session_token)) return()
           showModal(modalDialog(
             title = sprintf("Remove %s?", dev_name),
             div(class = "cops-commission-error",
@@ -7861,6 +8044,7 @@ server <- function(input, output, session) {
   ipmi_test_result <- reactiveVal(NULL)
 
   output$cfg_ipmi_test_result <- renderUI({
+    req(session_capability_allowed("*"))
     res <- ipmi_test_result()
     if (is.null(res)) return(NULL)
     if (isTRUE(res$ok)) {
@@ -7889,16 +8073,23 @@ server <- function(input, output, session) {
 
   # --- Network Topology tab -------------------------------------------------
 
-  output$network_toolbar <- renderUI({ cops_network_toolbar_ui(network_model()) })
-  output$network_infographic <- renderUI({ cops_network_infographic_ui() })
+  output$network_toolbar <- renderUI({
+    req(session_data_allowed("nodes:view"))
+    cops_network_toolbar_ui(network_model())
+  })
+  output$network_infographic <- renderUI({
+    req(session_data_allowed("nodes:view"))
+    cops_network_infographic_ui()
+  })
   output$reports_page <- renderUI({
-    req(isTRUE(authenticated()))
+    req(session_capability_allowed("inventory:view"))
     report_assets_trigger()
     invalidateLater(30000, session)
     cops_reports_page_ui()
   })
 
   output$reports_generation_status <- renderUI({
+    req(session_capability_allowed("inventory:view"))
     state <- report_regeneration_state()
     status <- cops_or_dash(state$status, "idle")
     if (identical(status, "idle")) return(NULL)
@@ -7995,12 +8186,15 @@ server <- function(input, output, session) {
   network_search <- debounce(reactive(input$network_search), 250)
 
   observeEvent(list(authenticated(), network_flow_structure_id()), {
-    req(isTRUE(authenticated()))
+    if (!session_data_allowed("nodes:view")) {
+      session$sendCustomMessage("cops:flow-model", NULL)
+      return()
+    }
     session$sendCustomMessage("cops:flow-model", cops_network_flow_payload(network_flow_model()))
   }, ignoreNULL = TRUE)
 
   network_flow_focus <- reactive({
-    req(isTRUE(authenticated()))
+    req(session_data_allowed("nodes:view"))
     cops_network_flow_focus(
       network_flow_model(),
       network_search(),
@@ -8011,11 +8205,12 @@ server <- function(input, output, session) {
   })
 
   observeEvent(network_flow_focus(), {
+    if (!session_data_allowed("nodes:view")) return()
     session$sendCustomMessage("cops:flow-focus", network_flow_focus())
   }, ignoreNULL = FALSE)
 
   observeEvent(input$cops_network_flow_expand, {
-    req(isTRUE(authenticated()))
+    req(session_data_allowed("nodes:view"))
     flow <- network_flow_model()
     cidr <- as.character(input$cops_network_flow_expand)
     req(flow, nzchar(cidr))
@@ -8029,12 +8224,13 @@ server <- function(input, output, session) {
   outputOptions(output, "network_infographic", suspendWhenHidden = FALSE)
 
   output$network_tree <- renderUI({
-    req(input$main_nav == "Network Topology")
+    req(session_data_allowed("nodes:view"), input$main_nav == "Network Topology")
     cops_network_tree_ui(network_model())
   })
 
   output$network_tree_detail <- renderUI({
-    req(input$main_nav == "Network Topology", input$cops_network_tree_select)
+    req(session_data_allowed("nodes:view"), input$main_nav == "Network Topology",
+        input$cops_network_tree_select)
     m <- network_model()
     id <- as.character(input$cops_network_tree_select)
     if (is.null(m) || !nzchar(id)) return(NULL)
@@ -8046,6 +8242,7 @@ server <- function(input, output, session) {
   outputOptions(output, "network_tree_detail", suspendWhenHidden = TRUE)
 
   observeEvent(input$cops_network_tree_expand, {
+    if (!session_data_allowed("nodes:view")) return()
     m <- network_model()
     req(m, input$main_nav == "Network Topology")
     id <- as.character(input$cops_network_tree_expand)
@@ -8054,6 +8251,7 @@ server <- function(input, output, session) {
   }, ignoreNULL = TRUE)
 
   observeEvent(input$cops_network_tree_search, {
+    if (!session_data_allowed("nodes:view")) return()
     m <- network_model()
     req(m, input$main_nav == "Network Topology")
     q <- as.character(input$cops_network_tree_search)
@@ -8062,6 +8260,7 @@ server <- function(input, output, session) {
   }, ignoreNULL = FALSE, ignoreInit = TRUE)
 
   observeEvent(input$cops_network_tree_expand_all, {
+    if (!session_data_allowed("nodes:view")) return()
     m <- network_model()
     req(m, input$main_nav == "Network Topology")
     full <- cops_network_tree_full(m)
@@ -8069,6 +8268,7 @@ server <- function(input, output, session) {
   })
 
   output$network_subnets_table <- DT::renderDT({
+    req(session_data_allowed("nodes:view"))
     m <- network_model()
     if (is.null(m) || is.null(m$subnets_df) || nrow(m$subnets_df) == 0) return(DT::datatable(data.frame()))
     DT::datatable(m$subnets_df, rownames = FALSE, filter = "top", selection = "single",
@@ -8078,6 +8278,7 @@ server <- function(input, output, session) {
   # Debounce free-text search so every keystroke does not force a full table
   # scan and reactive invalidation.
   output$network_interfaces_table <- DT::renderDT({
+    req(session_data_allowed("nodes:view"))
     m <- network_model()
     if (is.null(m) || is.null(m$interfaces_df) || nrow(m$interfaces_df) == 0) return(DT::datatable(data.frame()))
     df <- m$interfaces_df
@@ -8103,6 +8304,7 @@ server <- function(input, output, session) {
   })
 
   output$network_routes_table <- DT::renderDT({
+    req(session_data_allowed("nodes:view"))
     m <- network_model()
     if (is.null(m) || is.null(m$routes_df) || nrow(m$routes_df) == 0) return(DT::datatable(data.frame()))
     DT::datatable(m$routes_df, rownames = FALSE, filter = "top", selection = "none",
@@ -8110,6 +8312,7 @@ server <- function(input, output, session) {
   })
 
   output$network_bmc_table <- DT::renderDT({
+    req(session_data_allowed("nodes:view"))
     m <- network_model()
     if (is.null(m) || is.null(m$bmc_df) || nrow(m$bmc_df) == 0) return(DT::datatable(data.frame()))
     DT::datatable(m$bmc_df, rownames = FALSE, filter = "top", selection = "none",
@@ -8117,10 +8320,12 @@ server <- function(input, output, session) {
   })
 
   output$network_findings <- renderUI({
+    req(session_data_allowed("nodes:view"))
     cops_network_findings_ui(network_model())
   })
 
   observeEvent(input$network_subnet_click, {
+    if (!session_data_allowed("nodes:view")) return()
     m <- network_model()
     if (is.null(m) || is.null(input$network_subnet_click) ||
         !nzchar(as.character(input$network_subnet_click))) return()
@@ -8138,6 +8343,7 @@ server <- function(input, output, session) {
   output$network_download_csv <- downloadHandler(
     filename = function() sprintf("cops-network-%s.csv", format(Sys.time(), "%Y%m%d_%H%M%S")),
     content = function(file) {
+      if (!session_data_allowed("nodes:view")) stop("Not authorized")
       m <- network_model()
       if (is.null(m) || is.null(m$interfaces_df) || nrow(m$interfaces_df) == 0) {
         writeLines("no data", file)
@@ -8150,6 +8356,7 @@ server <- function(input, output, session) {
   output$network_download_json <- downloadHandler(
     filename = function() sprintf("cops-network-%s.json", format(Sys.time(), "%Y%m%d_%H%M%S")),
     content = function(file) {
+      if (!session_data_allowed("nodes:view")) stop("Not authorized")
       m <- network_model()
       if (is.null(m)) {
         writeLines("{}", file)
@@ -8169,6 +8376,9 @@ server <- function(input, output, session) {
   output$network_download_report <- downloadHandler(
     filename = function() sprintf("cops-network-report-%s.html", format(Sys.time(), "%Y%m%d_%H%M%S")),
     content = function(file) {
+      # The pre-warmed artifact is fleet-wide. Cluster-scoped sessions may
+      # export their filtered CSV/JSON model but must never receive this cache.
+      if (!session_capability_allowed("nodes:view")) stop("Not authorized")
       cache_file <- cops_network_report_latest_path()
       model <- if (cops_network_report_html_valid(cache_file)) NULL else network_model()
       cops_network_report_download(model, file, COPS_VERSION, cache_file = cache_file)
@@ -8245,6 +8455,7 @@ server <- function(input, output, session) {
   output$export_report_btn <- downloadHandler(
     filename = function() sprintf("cops-data-center-report-%s.html", format(Sys.time(), "%Y%m%d_%H%M%S")),
     content = function(file) {
+      if (!session_capability_allowed("inventory:view")) stop("Not authorized")
       cache_file <- cops_report_latest_path()
       data <- if (cops_report_html_valid(cache_file)) NULL else view_data()
       cops_report_download(data, file, COPS_VERSION, cache_file = cache_file)
@@ -8255,6 +8466,7 @@ server <- function(input, output, session) {
   output$export_report_pdf_btn <- downloadHandler(
     filename = function() sprintf("cops-data-center-report-%s.pdf", format(Sys.time(), "%Y%m%d_%H%M%S")),
     content = function(file) {
+      if (!session_capability_allowed("inventory:view")) stop("Not authorized")
       cops_report_pdf_download(file)
     },
     contentType = "application/pdf"
@@ -8296,8 +8508,18 @@ if (!is.null(COPS_PUBLIC_DOCS_ROOT) && dir.exists(COPS_PUBLIC_DOCS_ROOT)) {
   addResourcePath("documentation", COPS_PUBLIC_DOCS_ROOT)
 }
 
-# Serve the pre-warmed reports as static assets so users can open or share URLs.
-addResourcePath("reports", cops_site()$reports_dir)
+# Serve only validated, allowlisted final report artifacts. The working report
+# directory contains mutable render state and must never be exposed wholesale.
+COPS_PUBLIC_REPORTS_ROOT <- tryCatch(
+  cops_reports_build_public_site(),
+  error = function(error) {
+    warning("Public report build failed: ", conditionMessage(error))
+    NULL
+  }
+)
+if (!is.null(COPS_PUBLIC_REPORTS_ROOT) && dir.exists(COPS_PUBLIC_REPORTS_ROOT)) {
+  addResourcePath("reports", COPS_PUBLIC_REPORTS_ROOT)
+}
 # Only published infographic assets are exposed for the in-application Markdown
 # reader. Markdown source itself remains behind the authenticated Shiny UI.
 addResourcePath("documentation-assets",

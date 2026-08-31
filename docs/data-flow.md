@@ -62,6 +62,12 @@ legacy `cops_validate_powered_on_ssh()` / `cops_collect_ssh()` path still exists
 for non-combined runs. Eligibility includes every node except one explicitly
 reported as powered off by IPMI.
 
+The combined parent assigns one validated run ID and accepts transient results
+only from `collection/raw/<run-id>/`. A bounded process-tree timeout prevents
+abandoned descendants. When a worker never produces a result, the parent
+writes current failed IPMI/SSH records for that target and marks the generation
+`partial`; it does not leave a prior success looking current.
+
 | SSH state | Meaning |
 |---|---|
 | `reachable` | SSH succeeded, telemetry collected |
@@ -130,6 +136,16 @@ checking mtime and size to avoid unnecessary re-parsing. A content hash
 (`xxhash64`) prevents redundant re-renders when the file is rewritten with
 identical data.
 
+#### 9a. Snapshot history
+
+The history recorder derives a semantic fleet ID from validated JSON while
+blanking only `generated_at` and `collected_at` bookkeeping values. Event and
+operational timestamps remain part of identity. Timestamp-only rewrites inside
+one restore interval reuse the metadata record, but changed node metrics and a
+configured heartbeat still append node history. Semantic reuse is cohort-bound
+so an unchanged fleet receives a later restore point, and an existing
+compressed payload is never recompressed merely because it is requested again.
+
 #### 10. Render
 
 Shiny merges the cached snapshot with the local rack layout
@@ -137,6 +153,13 @@ Shiny merges the cached snapshot with the local rack layout
 Network Topology, Reports, and Config. The node drawer is rendered on demand
 when a node is clicked. The report worker and notification engine consume the
 same published evidence without blocking UI rendering.
+
+After the local layout merge and before any Shiny output, COPS applies the
+session's server-side data scope. Fleet-view capabilities receive the complete
+snapshot. Cluster-only `cluster:<name>:view`/`:operate` sessions receive only
+matching nodes and rack slots; unrelated racks, facilities power, global
+issues, and unknown top-level fields are removed. A non-data administrator
+receives an empty operational snapshot.
 
 #### 11. Network model cache
 
@@ -204,9 +227,16 @@ missing or stale.
 
 ### Concurrency
 
-A lock directory (`collection/.collect.lock`) prevents overlapping
-collection runs. If a run is already in progress, `cops-fetch-missing` waits
-up to 30 seconds for it to finish rather than starting a duplicate.
+A PID-owned lock directory (`collection/.collect.lock`) prevents overlapping
+publishers. Full/recurring collection, single-node refresh, and live SEL paths
+all participate in this protocol. If a run is already in progress,
+`cops-fetch-missing` waits up to 30 seconds for it to finish rather than
+starting a duplicate. A dead owner's abandoned lock can be reclaimed; a live
+owner cannot be displaced.
+
+Successful progress files use `done`. Normalized source records additionally
+recognize `partial`, which means some current results were collected but the
+intended generation did not complete. `partial` is not fresh-success evidence.
 
 ## Background refresh loop
 
@@ -244,13 +274,16 @@ sequenceDiagram
     R->>I: Start node collection (346 BMCs)
     R->>L: Start Slurm collection (per cluster)
     par Parallel
-        I->>I: bin/cops-collect-parallel -> bin/cops-collect-one-node
+        I->>I: bounded run-id fan-out -> bin/cops-collect-one-node
         L->>L: ssh head-node; sinfo/scontrol/squeue
     end
     I-->>M: IPMI + SSH results (power, SDR, SEL, FRU, OS telemetry)
+    alt node worker missing
+        I->>I: write current failed records; generation = partial
+    end
     L-->>M: Slurm results (state, jobs, GRES)
     M->>M: Classify power state and merge per source
-    M->>M: Atomic merge (never overwrite)
+    M->>M: Atomic publish with independent source state/timestamps
     M->>C: Write per-node + combined JSON
     Sh->>C: Poll cache (1s, mtime+hash check)
     C-->>Sh: Snapshot (only if changed)

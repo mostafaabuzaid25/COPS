@@ -72,7 +72,11 @@ This separation is intentional:
 - a scheduler outage does not hide hardware telemetry;
 - explicit power-off suppresses SSH, while unknown BMC state does not hide a
   potentially running node;
-- failed collection retains last-known-good data and records freshness.
+- every combined collection uses a run-scoped staging generation, and an
+  incomplete generation is published as `partial` with explicit current
+  failure records for workers that did not finish; and
+- each source retains its own status and observation timestamp so consumers do
+  not mistake older evidence for a current successful collection.
 
 See [`docs/architecture.md`](docs/architecture.md),
 [`docs/collectors.md`](docs/collectors.md), and
@@ -143,6 +147,13 @@ or manage a mail transfer agent.
 - Durable SQLite outbox, retries, idempotency, delivery history, responsive
   branded HTML, and plain-text fallback.
 
+Custom rules are remote execution, not ordinary notification administration.
+Creating or changing them requires `custom-rules:manage`; testing, emailing,
+or scheduled execution requires `custom-rules:execute`. The default mapping
+places both capabilities in the dedicated `cops-custom-rule-admin` Linux group
+and the scheduler disables rules whose recorded owner no longer has execution
+authority.
+
 ![Notification pipeline](docs/infographics/notification-pipeline.svg)
 
 See [`docs/notifications.md`](docs/notifications.md).
@@ -175,6 +186,22 @@ certificate. Because the deployment uses a private self-signed root CA,
 approval emails attach that public CA with its SHA-256 fingerprint and install
 instructions. Allowed users can request a rate-limited resend from the login
 screen; administrators can resend it to one or all allowed users.
+
+Sensitive handlers make a fresh, exact capability decision against the
+current authenticated username, bearer-session row, access mode, and backend
+permission map. Users granted only `cluster:<name>:view` or `:operate` receive
+a server-side snapshot slice containing only that cluster's nodes and rack
+slots; administrative capabilities without data-view authority do not imply
+fleet-wide visibility.
+
+### History and Time Machine
+
+COPS stores bounded node metric history and periodic compressed restore points
+in SQLite. Timestamp-only collection rewrites are deduplicated by semantic
+snapshot identity, while changed metrics and a configured heartbeat continue
+to populate node history. Time Machine mounts a historical observation for
+display only; it does not overwrite the live collector file, and power,
+maintenance, and console actions are locked until the session returns to LIVE.
 
 See [`docs/security.md`](docs/security.md) and [`docs/auth.md`](docs/auth.md).
 
@@ -275,12 +302,17 @@ Rscript --vanilla tests/test-rule-engine.R
 Rscript --vanilla tests/test-notifications.R
 Rscript --vanilla tests/test-custom-rules.R
 Rscript --vanilla tests/test-snapshot-history.R
+Rscript --vanilla tests/test-capability-scope.R
+Rscript --vanilla tests/test-collection-generation.R
+Rscript --vanilla tests/test-console-security.R
+Rscript --vanilla tests/test-power-safety.R
 Rscript --vanilla tests/test-node-drawer-ui.R
 Rscript --vanilla tests/test-network-tree.R
 Rscript --vanilla tests/test-network-flow.R
 Rscript --vanilla tests/test-report.R
 Rscript --vanilla tests/test-network-report.R
 Rscript --vanilla tests/test-docs.R
+Rscript --vanilla tests/test-docs-security.R
 node --check www/network-topology.js
 node --check www/fetch-progress.js
 Rscript --vanilla tests/test-https-security.R
@@ -315,7 +347,9 @@ workstation. Test failures must be resolved before release.
 COPS 1.0.0 is beta software intended for controlled data-center deployments.
 Hardware coverage depends on BMC vendor behavior, OS tools, network access,
 Slurm configuration, and collected evidence. Review and test all privileged
-actions for the target environment.
+actions for the target environment. Passing offline tests is necessary but is
+not a production-readiness claim; release still requires the environment and
+operational verification in the public release checklist.
 
 Current deliberate limitations include:
 

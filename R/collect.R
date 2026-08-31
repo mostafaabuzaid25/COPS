@@ -34,7 +34,7 @@ COPS_BMC_CREDS <- if (!is.null(site$bmc_creds_file) && nzchar(as.character(site$
 COPS_MAX_AGE_SECONDS <- suppressWarnings(as.numeric(Sys.getenv("COPS_COLLECTION_MAX_AGE_SECONDS", "300")))
 if (is.na(COPS_MAX_AGE_SECONDS) || COPS_MAX_AGE_SECONDS < 1) COPS_MAX_AGE_SECONDS <- 300
 
-COPS_SOURCE_STATES <- c("collected", "missing", "failed", "not_configured")
+COPS_SOURCE_STATES <- c("collected", "partial", "missing", "failed", "not_configured")
 COPS_POWER_STATES <- c("on", "off", "unknown", "bmc_unreachable")
 COPS_SSH_STATES <- c("reachable", "authentication_failed", "host_key_error",
                     "timeout", "connection_refused", "network_unreachable",
@@ -82,6 +82,76 @@ cops_write_text_atomic <- function(text, path) {
   writeLines(text, tmp, useBytes = TRUE)
   if (!file.rename(tmp, path)) stop("cannot atomically replace ", path)
   invisible(path)
+}
+
+# Collection writers share one directory lock regardless of whether they were
+# started by the recurring daemon, the full-fetch UI, or a single-node drawer
+# refresh. The lock contains the owning PID so an abandoned directory can be
+# reclaimed without allowing two live publishers to overlap.
+cops_collection_lock_acquire <- function(
+    lock_dir = file.path(COPS_COLLECTION_DIR, ".collect.lock"),
+    stale_hours = 6) {
+  acquire <- function() {
+    if (!dir.create(lock_dir, showWarnings = FALSE, recursive = FALSE)) return(FALSE)
+    writeLines(as.character(Sys.getpid()), file.path(lock_dir, "pid"))
+    TRUE
+  }
+  if (acquire()) return(lock_dir)
+
+  owner_file <- file.path(lock_dir, "pid")
+  owner <- suppressWarnings(as.integer(if (file.exists(owner_file))
+    readLines(owner_file, warn = FALSE, n = 1) else NA_character_))
+  owner_alive <- !is.na(owner) && file.exists(file.path("/proc", as.character(owner)))
+  info <- file.info(lock_dir)
+  age <- suppressWarnings(as.numeric(difftime(Sys.time(), info$mtime, units = "hours")))
+  if (owner_alive && (is.na(age) || age <= stale_hours)) stop("collection already running")
+
+  unlink(lock_dir, recursive = TRUE)
+  if (!acquire()) stop("collection already running")
+  lock_dir
+}
+
+cops_collection_lock_release <- function(lock_dir) {
+  if (is.null(lock_dir) || !nzchar(lock_dir) || !dir.exists(lock_dir)) {
+    return(invisible(FALSE))
+  }
+  owner_file <- file.path(lock_dir, "pid")
+  owner <- suppressWarnings(as.integer(if (file.exists(owner_file))
+    readLines(owner_file, warn = FALSE, n = 1) else NA_character_))
+  if (!is.na(owner) && identical(owner, as.integer(Sys.getpid()))) {
+    unlink(lock_dir, recursive = TRUE)
+    return(invisible(TRUE))
+  }
+  invisible(FALSE)
+}
+
+cops_collection_run_id <- function(now = Sys.time(), pid = Sys.getpid()) {
+  stamp <- format(as.POSIXct(now, tz = "UTC"), "%Y%m%dT%H%M%S", tz = "UTC")
+  entropy <- sprintf("%08x", sample.int(.Machine$integer.max, 1L))
+  sprintf("%s-%d-%s", stamp, as.integer(pid), entropy)
+}
+
+# Replace any last-known records for workers that never produced output with
+# current, explicit failure evidence. Keeping an older successful record in
+# this situation would make an incomplete generation look healthy.
+cops_write_missing_node_records <- function(hosts, reason = "worker_did_not_complete",
+                                             collected_at = cops_timestamp()) {
+  hosts <- unique(vapply(hosts, function(host) {
+    valid <- cops_valid_node(host)
+    if (is.null(valid)) "" else valid
+  }, character(1)))
+  hosts <- hosts[nzchar(hosts)]
+  for (host in hosts) {
+    cops_write_json_atomic(list(
+      hostname = host, state = "failed", power = "unknown",
+      collected_at = collected_at, error = reason),
+      file.path(COPS_IPMI_DIR, paste0(host, ".json")))
+    cops_write_json_atomic(list(
+      hostname = host, state = "failed", ssh_status = "service_error",
+      reachable = FALSE, collected_at = collected_at, error = reason),
+      file.path(COPS_SSH_DIR, paste0(host, ".json")))
+  }
+  invisible(hosts)
 }
 
 cops_timestamp <- function() format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
@@ -701,17 +771,18 @@ cops_process_raw_node_batch <- function(paths, profile_users = NULL) {
 
 cops_collect_nodes <- function(racks = NULL) {
   cops_ensure_collection_dirs()
-  raw_dir <- file.path(COPS_COLLECTION_DIR, "raw")
+  run_id <- cops_collection_run_id()
+  raw_dir <- file.path(COPS_COLLECTION_DIR, "raw", run_id)
   dir.create(raw_dir, showWarnings = FALSE, recursive = TRUE)
-  # Raw files are transient per-run intermediates.
-  old_raw <- list.files(raw_dir, pattern = "\\.json$", full.names = TRUE)
-  if (length(old_raw) > 0) file.remove(old_raw)
+  # Raw files are transient, generation-scoped intermediates. A concurrent or
+  # abandoned worker can no longer be mistaken for this run.
+  on.exit(unlink(raw_dir, recursive = TRUE), add = TRUE)
 
   creds <- cops_bmc_creds()
   if (!file.exists(creds$path)) {
     cops_write_source_state("ipmi", "failed", message = "BMC credential file unavailable")
     cops_write_source_state("ssh", "failed", message = "BMC credential file unavailable")
-    return(invisible(NULL))
+    return(invisible(list(state = "failed", processed = character(0), missing = character(0))))
   }
   profile_users <- cops_bmc_profile_usernames(creds$path)
 
@@ -723,7 +794,7 @@ cops_collect_nodes <- function(racks = NULL) {
                            message = "no servers in inventory")
     cops_write_source_state("ssh", "done", total = 0, nodes = 0,
                            message = "no servers in inventory")
-    return(invisible(NULL))
+    return(invisible(list(state = "done", processed = character(0), missing = character(0))))
   }
 
   cfg <- cops_load_clusters()
@@ -768,9 +839,20 @@ cops_collect_nodes <- function(racks = NULL) {
   worker <- file.path(Sys.getenv("COPS_BASE", getwd()), "bin", "cops-collect-one-node")
   driver <- file.path(Sys.getenv("COPS_BASE", getwd()), "bin", "cops-collect-parallel")
 
-  # Build an argv-style command.  Each argument is shQuote'd so the single
-  # shell line only contains the wrapper invocation and quoted values.
+  timeout_config <- suppressWarnings(as.integer(Sys.getenv("COPS_NODE_COLLECTION_TIMEOUT", "")))
+  timeout_secs <- if (is.na(timeout_config) || timeout_config < 60L) {
+    min(7200L, max(900L, as.integer(ceiling(total / max(1L, workers)) * 360L + 60L)))
+  } else {
+    min(timeout_config, 21600L)
+  }
+  timeout_bin <- if (file.exists("/usr/bin/timeout")) "/usr/bin/timeout" else "timeout"
+
+  # Build an argv-style command. Each argument is shQuote'd so the single
+  # shell line only contains the bounded wrapper invocation and quoted values.
+  # Coreutils timeout owns the process group and terminates worker descendants,
+  # avoiding orphan collectors after an interrupted generation.
   cmd <- paste(
+    shQuote(timeout_bin), "--signal=TERM", "--kill-after=15s", shQuote(sprintf("%ds", timeout_secs)),
     shQuote(driver),
     shQuote(as.character(workers)),
     shQuote(tsv),
@@ -780,17 +862,27 @@ cops_collect_nodes <- function(racks = NULL) {
     shQuote(COPS_BMC_CREDS),
     shQuote(COPS_COLLECTION_DIR),
     shQuote(probe_b64_file),
+    shQuote(run_id),
     collapse = " ")
 
   t0 <- Sys.time()
-  timeout_secs <- max(600L, total * 60L)
   job <- parallel::mcparallel(exec_local_bash(cmd))
 
   json_known <- character(0)
   started_known <- character(0)
-  while (is.null(suppressWarnings(parallel::mccollect(job, wait = FALSE, timeout = 0)))) {
-    if (as.numeric(difftime(Sys.time(), t0, units = "secs")) > timeout_secs) {
+  processed_hosts <- character(0)
+  timed_out <- FALSE
+  job_result <- NULL
+  repeat {
+    polled <- suppressWarnings(parallel::mccollect(job, wait = FALSE, timeout = 0))
+    if (!is.null(polled)) {
+      job_result <- polled
+      break
+    }
+    if (as.numeric(difftime(Sys.time(), t0, units = "secs")) > timeout_secs + 30L) {
       warning("cops_collect_nodes: timeout waiting for parallel")
+      timed_out <- TRUE
+      try(tools::pskill(job$pid, tools::SIGTERM), silent = TRUE)
       break
     }
 
@@ -818,6 +910,7 @@ cops_collect_nodes <- function(racks = NULL) {
         res <- results[[i]]
         cops_fetch_progress_update(node = res$host, state = res$state,
                                   message = res$message)
+        processed_hosts <- unique(c(processed_hosts, cops_clean_scalar(res$host)))
         file.remove(f)
         json_known <- c(json_known, f)
       }
@@ -853,15 +946,30 @@ cops_collect_nodes <- function(racks = NULL) {
     res <- results[[i]]
     cops_fetch_progress_update(node = res$host, state = res$state,
                               message = res$message)
+    processed_hosts <- unique(c(processed_hosts, cops_clean_scalar(res$host)))
     file.remove(f)
     json_known <- c(json_known, f)
   }
   if (length(started_new) > 0 || length(json_new) > 0) cops_fetch_progress_write(force = TRUE)
 
-  result <- suppressWarnings(parallel::mccollect(job, wait = TRUE, timeout = 30))
-  if (!is.null(result) && is.list(result) && length(result) > 0 &&
-      is.list(result[[1L]]) && !is.null(result[[1L]]$status) && result[[1L]]$status != 0) {
-    warning("cops_collect_nodes: parallel command failed: ", cops_or_dash(result[[1L]]$stderr))
+  result <- if (!is.null(job_result)) job_result else
+    suppressWarnings(parallel::mccollect(job, wait = TRUE, timeout = 30))
+  process_failed <- is.null(result) || !is.list(result) || length(result) == 0L ||
+    inherits(result[[1L]], "try-error") || !is.list(result[[1L]]) ||
+    is.null(result[[1L]]$status) || result[[1L]]$status != 0L
+  if (process_failed && !timed_out) {
+    detail <- if (is.list(result) && length(result) && is.list(result[[1L]])) {
+      cops_or_dash(result[[1L]]$stderr)
+    } else {
+      "collector process did not return a valid result"
+    }
+    warning("cops_collect_nodes: parallel command failed: ", detail)
+  }
+
+  missing_hosts <- setdiff(unique(targets[nzchar(targets)]), processed_hosts)
+  if (length(missing_hosts)) {
+    reason <- if (timed_out) "collection_timeout" else "worker_did_not_complete"
+    cops_write_missing_node_records(missing_hosts, reason = reason)
   }
 
   terminal <- c("completed", "failed", "timeout", "unreachable")
@@ -874,12 +982,18 @@ cops_collect_nodes <- function(racks = NULL) {
   }
   cops_fetch_progress_write(force = TRUE)
 
-  cops_write_source_state("ipmi", "done", current = total, total = total, nodes = total,
-                         message = "single-node collection complete")
-  cops_write_source_state("ssh", "done", current = total, total = total, nodes = total,
-                         message = "single-node collection complete")
+  final_state <- if (timed_out || process_failed || length(missing_hosts)) "partial" else "done"
+  final_message <- if (identical(final_state, "done")) {
+    "single-node collection complete"
+  } else {
+    sprintf("incomplete generation: %d/%d workers produced records", length(processed_hosts), total)
+  }
+  cops_write_source_state("ipmi", final_state, current = length(processed_hosts),
+                         total = total, nodes = length(processed_hosts), message = final_message)
+  cops_write_source_state("ssh", final_state, current = length(processed_hosts),
+                         total = total, nodes = length(processed_hosts), message = final_message)
 
-  invisible(NULL)
+  invisible(list(state = final_state, processed = processed_hosts, missing = missing_hosts))
 }
 
 # ---------------------------------------------------------------------------
@@ -2755,106 +2869,242 @@ cops_first_match <- function(pattern, txt, default = "") {
 # Slurm collector
 # ---------------------------------------------------------------------------
 
-#' Collect Slurm data from a single cluster.  Designed to run in its own
-#' process (parallel::mclapply) so each cluster gets an independent SSH
-#' session without forking an existing libssh handle.
+COPS_SLURM_SECTIONS <- c(
+  sinfo = "COPS_SINFO",
+  scontrol = "COPS_SCONTROL",
+  squeue = "COPS_SQUEUE",
+  sacct = "COPS_SACCT",
+  partitions = "COPS_PARTITIONS"
+)
+
+# Scheduler collection runs in a forked worker because ssh::ssh_exec_internal()
+# cannot interrupt a transport that stops responding.  Remote coreutils timeout
+# bounds each Slurm command; this parent-side deadline bounds the SSH transport
+# and the complete cluster attempt as well.
+cops_slurm_command_timeout <- function() {
+  value <- suppressWarnings(as.integer(Sys.getenv(
+    "COPS_SLURM_COMMAND_TIMEOUT_SECONDS", "45")))
+  if (is.na(value) || value < 10L) value <- 45L
+  min(value, 300L)
+}
+
+cops_slurm_cluster_timeout <- function(command_timeout = cops_slurm_command_timeout()) {
+  value <- suppressWarnings(as.integer(Sys.getenv(
+    "COPS_SLURM_CLUSTER_TIMEOUT_SECONDS", "")))
+  fallback <- min(600L, max(90L, as.integer(command_timeout) *
+                              length(COPS_SLURM_SECTIONS) + 30L))
+  if (is.na(value) || value < 30L) fallback else min(value, 900L)
+}
+
+cops_valid_slurm_cluster_name <- function(name) {
+  name <- cops_clean_scalar(name)
+  if (!nzchar(name) || nchar(name, type = "bytes") > 128L ||
+      !grepl("^[A-Za-z0-9][A-Za-z0-9._-]*$", name)) return(NULL)
+  name
+}
+
+cops_slurm_result <- function(cluster, state, message = "", succeeded = character(0),
+                              failed = character(0), timed_out = FALSE) {
+  list(cluster = cops_clean_scalar(cluster), state = state, message = message,
+       succeeded = unique(as.character(succeeded)), failed = unique(as.character(failed)),
+       timed_out = isTRUE(timed_out))
+}
+
+cops_slurm_status_class <- function(status) {
+  status <- suppressWarnings(as.integer(status)[1L])
+  if (is.na(status)) return("missing_status")
+  if (status %in% c(124L, 137L, 143L)) return("timeout")
+  if (status == 127L) return("command_unavailable")
+  if (status == 0L) "" else "command_failed"
+}
+
+# Build one fixed remote script.  No inventory/config value is interpolated
+# into this shell program; only a bounded integer timeout is inserted.  The
+# script exits non-zero when any section fails and emits a status marker for
+# every section so a trailing successful command cannot hide an earlier error.
+cops_slurm_batch_command <- function(command_timeout = cops_slurm_command_timeout()) {
+  command_timeout <- suppressWarnings(as.integer(command_timeout)[1L])
+  if (is.na(command_timeout) || command_timeout < 1L) command_timeout <- 45L
+  command_timeout <- min(command_timeout, 300L)
+
+  paste0(
+    "_cops_timeout=$(command -v timeout 2>/dev/null || true); ",
+    "_cops_any_fail=0; ",
+    "_cops_run() { ",
+    "_cops_label=\"$1\"; shift; ",
+    "printf '%s\\n' \"---${_cops_label}_START---\"; ",
+    "if [ -z \"$_cops_timeout\" ]; then _cops_rc=127; ",
+    "else \"$_cops_timeout\" --signal=TERM --kill-after=5s ",
+    sprintf("%ds ", command_timeout),
+    "\"$@\"; _cops_rc=$?; fi; ",
+    "printf '%s\\n' \"---${_cops_label}_STATUS=${_cops_rc}---\"; ",
+    "printf '%s\\n' \"---${_cops_label}_END---\"; ",
+    "[ \"$_cops_rc\" -eq 0 ] || _cops_any_fail=1; ",
+    "}; ",
+    "_cops_run COPS_SINFO sinfo -N -l -r; ",
+    "_cops_run COPS_SCONTROL scontrol show nodes; ",
+    "_cops_run COPS_SQUEUE sh -c '",
+    "_cops_tmp=$(mktemp \"${TMPDIR:-/tmp}/cops-squeue.XXXXXX\") || exit 70; ",
+    "trap \"rm -f -- \\\"$_cops_tmp\\\"\" 0 1 2 15; ",
+    "squeue -h -a -t RUNNING,COMPLETING ",
+    "-o \"%i|%u|%a|%j|%T|%M|%l|%L|%C|%P|%b|%N\" >\"$_cops_tmp\" || exit $?; ",
+    "_cops_expand_rc=0; ",
+    "while IFS=\"|\" read -r jid usr acct jname state runtime timelimit timeleft cpus part gres nodes; do ",
+    "[ -n \"$jid\" ] || continue; ",
+    "_cops_hosts=$(scontrol show hostnames \"$nodes\" 2>/dev/null); _cops_host_rc=$?; ",
+    "if [ \"$_cops_host_rc\" -ne 0 ]; then _cops_expand_rc=$_cops_host_rc; continue; fi; ",
+    "printf \"%s\\n\" \"$_cops_hosts\" | while IFS= read -r node; do ",
+    "[ -n \"$node\" ] || continue; ",
+    "printf \"%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\\n\" ",
+    "\"$jid\" \"$usr\" \"$acct\" \"$jname\" \"$state\" \"$runtime\" ",
+    "\"$timelimit\" \"$timeleft\" \"$cpus\" \"$part\" \"$gres\" \"$node\"; ",
+    "done; done <\"$_cops_tmp\"; exit \"$_cops_expand_rc\"'; ",
+    "_cops_run COPS_SACCT sacct -X -S now-1day ",
+    "--state=RUNNING,PENDING,COMPLETING -n -P; ",
+    "_cops_run COPS_PARTITIONS scontrol show partition; ",
+    "exit \"$_cops_any_fail\""
+  )
+}
+
+# Parse both section bodies and their explicit command status.  Missing
+# delimiters/status markers are failures, including a transport break or a
+# parent-side kill midway through the response.
+cops_parse_slurm_batch_output <- function(text, outer_status = 0L, stderr = "") {
+  if (is.null(text)) text <- ""
+  full <- paste(text, collapse = "\n")
+  lines <- if (nzchar(full)) strsplit(full, "\n", fixed = TRUE)[[1L]] else character(0)
+  pieces <- stats::setNames(as.list(rep("", length(COPS_SLURM_SECTIONS))),
+                           names(COPS_SLURM_SECTIONS))
+  statuses <- stats::setNames(rep(NA_integer_, length(COPS_SLURM_SECTIONS)),
+                             names(COPS_SLURM_SECTIONS))
+  body_section <- rep("", length(lines))
+  start_tokens <- stats::setNames(
+    names(COPS_SLURM_SECTIONS),
+    paste0("---", unname(COPS_SLURM_SECTIONS), "_START---"))
+  end_tokens <- stats::setNames(
+    names(COPS_SLURM_SECTIONS),
+    paste0("---", unname(COPS_SLURM_SECTIONS), "_END---"))
+  current <- NULL
+
+  for (line_index in seq_along(lines)) {
+    line <- lines[[line_index]]
+    start_index <- match(line, names(start_tokens), nomatch = 0L)
+    if (start_index > 0L) {
+      current <- unname(start_tokens[[start_index]])
+      next
+    }
+    end_index <- match(line, names(end_tokens), nomatch = 0L)
+    if (end_index > 0L) {
+      end_match <- unname(end_tokens[[end_index]])
+      if (identical(current, end_match)) current <- NULL
+      next
+    }
+    if (startsWith(line, "---COPS_") && grepl("_STATUS=", line, fixed = TRUE)) {
+      status_match <- regexec("^---(COPS_[A-Z]+)_STATUS=([0-9]+)---$", line)
+      values <- regmatches(line, status_match)[[1L]]
+      if (length(values) == 3L) {
+        section <- names(COPS_SLURM_SECTIONS)[COPS_SLURM_SECTIONS == values[[2L]]]
+        if (length(section)) statuses[[section[[1L]]]] <- suppressWarnings(as.integer(values[[3L]]))
+        next
+      }
+    }
+    if (!is.null(current)) body_section[[line_index]] <- current
+  }
+  for (name in names(pieces)) {
+    pieces[[name]] <- paste(lines[body_section == name], collapse = "\n")
+  }
+
+  failed <- names(statuses)[is.na(statuses) | statuses != 0L]
+  succeeded <- names(statuses)[!is.na(statuses) & statuses == 0L]
+  outer <- suppressWarnings(as.integer(outer_status)[1L])
+  list(pieces = pieces, statuses = statuses, failed = failed, succeeded = succeeded,
+       complete = length(failed) == 0L && isTRUE(outer == 0L),
+       outer_status = outer,
+       stderr = cops_clean_scalar(stderr))
+}
+
+cops_write_slurm_attempt <- function(record, out_dir) {
+  cops_write_json_atomic(record, file.path(out_dir, "last_attempt.json"))
+  invisible(record)
+}
+
+#' Collect Slurm data from a single cluster. Designed to run in its own
+#' parallel::mcparallel process so each cluster gets an independent SSH
+#' session and a parent-enforced transport deadline.
 cops_collect_one_slurm_cluster <- function(cl, i, total, keyfile = NULL) {
-  name <- cl$name
+  name <- cops_valid_slurm_cluster_name(cl$name)
+  if (is.null(name)) {
+    return(cops_slurm_result(cops_clean_scalar(cl$name), "failed",
+                             "invalid scheduler cluster name",
+                             failed = names(COPS_SLURM_SECTIONS)))
+  }
   login <- if (!is.null(cl$login_node)) cl$login_node else if (!is.null(cl$head_node)) cl$head_node else name
   user <- if (!is.null(cl$ssh_user)) cl$ssh_user else if (!is.null(cl$ssh_username)) cl$ssh_username else "root"
   out_dir <- file.path(COPS_SLURM_DIR, name)
   dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
 
-  cops_write_source_state("slurm", "running", current = i, total = total,
-                         message = sprintf("collecting %s from %s", name, login))
+  attempted_at <- cops_timestamp()
 
   session <- connect_cluster(login, user = user, keyfile = keyfile)
   if (is.null(session)) {
-    cops_write_source_state("slurm", "failed", current = i, total = total,
-                           message = sprintf("cannot SSH to %s", login))
-    return(invisible(NULL))
+    rec <- list(cluster = name,
+                display_name = if (!is.null(cl$public_name)) cl$public_name else name,
+                login_node = login, attempted_at = attempted_at, state = "failed",
+                message = sprintf("cannot SSH to %s", login),
+                failed_sections = unname(names(COPS_SLURM_SECTIONS)))
+    cops_write_slurm_attempt(rec, out_dir)
+    return(cops_slurm_result(name, "failed", rec$message,
+                             failed = names(COPS_SLURM_SECTIONS)))
   }
-  on.exit(disconnect_remote(session))
+  on.exit(disconnect_remote(session), add = TRUE)
 
-  # Batch all scheduler commands in one SSH session to avoid repeated round trips.
-  # Each command is wrapped in a delimiter so we can split the outputs locally.
-  combined <- exec_remote(session, paste0(
-    "echo '---COPS_SINFO_START---'; ",
-    "sinfo -N -l -r; ",
-    "echo '---COPS_SINFO_END---'; ",
-    "echo '---COPS_SCONTROL_START---'; ",
-    "scontrol show nodes; ",
-    "echo '---COPS_SCONTROL_END---'; ",
-    "echo '---COPS_SQUEUE_START---'; ",
-    "squeue -h -a -t RUNNING,COMPLETING -o '%i|%u|%a|%j|%T|%M|%l|%L|%C|%P|%b|%N' | ",
-    "while IFS='|' read -r jid usr acct jname state runtime timelimit timeleft cpus part gres nodes; do ",
-    "scontrol show hostnames \"$nodes\" 2>/dev/null | while read -r node; do ",
-    "printf '%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\\n' ",
-    "\"$jid\" \"$usr\" \"$acct\" \"$jname\" \"$state\" \"$runtime\" \"$timelimit\" \"$timeleft\" \"$cpus\" \"$part\" \"$gres\" \"$node\"; ",
-    "done; done; ",
-    "echo '---COPS_SQUEUE_END---'; ",
-    "echo '---COPS_SACCT_START---'; ",
-    "sacct -X -S now-1day --state=RUNNING,PENDING,COMPLETING -n -P 2>/dev/null; ",
-    "echo '---COPS_SACCT_END---'; ",
-    "echo '---COPS_PARTITIONS_START---'; ",
-    "scontrol show partition; ",
-    "echo '---COPS_PARTITIONS_END---'"))
-
-  pieces <- cops_split_delimited_output(combined$stdout)
+  command_timeout <- cops_slurm_command_timeout()
+  combined <- exec_remote(session, cops_slurm_batch_command(command_timeout),
+                          timeout = command_timeout * length(COPS_SLURM_SECTIONS) + 10L)
+  parsed <- cops_parse_slurm_batch_output(combined$stdout, combined$status, combined$stderr)
+  pieces <- parsed$pieces
+  state <- if (isTRUE(parsed$complete)) "collected" else if (length(parsed$succeeded)) "partial" else "failed"
+  section_record <- function(name) {
+    status <- parsed$statuses[[name]]
+    list(status = if (is.na(status)) 1L else status,
+         stdout = pieces[[name]],
+         stderr = if (is.na(status) || status != 0L) parsed$stderr else "",
+         stderr_class = cops_slurm_status_class(status))
+  }
 
   rec <- list(
     cluster = name,
     display_name = if (!is.null(cl$public_name)) cl$public_name else name,
     login_node = login,
-    collected_at = cops_timestamp(),
-    state = if (combined$status == 0) "collected" else "failed",
-    sinfo       = list(status = combined$status, stdout = pieces$sinfo,       stderr = "", stderr_class = ""),
-    scontrol    = list(status = combined$status, stdout = pieces$scontrol,    stderr = "", stderr_class = ""),
-    squeue      = list(status = combined$status, stdout = pieces$squeue,      stderr = "", stderr_class = ""),
-    sacct       = list(status = combined$status, stdout = pieces$sacct,       stderr = "", stderr_class = ""),
-    partitions  = list(status = combined$status, stdout = pieces$partitions,  stderr = "", stderr_class = "")
+    attempted_at = attempted_at,
+    collected_at = if (identical(state, "collected")) attempted_at else NULL,
+    state = state,
+    outer_status = parsed$outer_status,
+    succeeded_sections = unname(parsed$succeeded),
+    failed_sections = unname(parsed$failed),
+    sinfo = section_record("sinfo"),
+    scontrol = section_record("scontrol"),
+    squeue = section_record("squeue"),
+    sacct = section_record("sacct"),
+    partitions = section_record("partitions")
   )
 
-  cops_write_json_atomic(rec, file.path(out_dir, "slurm.json"))
-  disconnect_remote(session)
-  invisible(NULL)
+  # Always retain current attempt diagnostics.  Publish slurm.json only for a
+  # complete generation so a failed/partial run cannot replace last-known-good
+  # scheduler data or refresh its freshness timestamp.
+  cops_write_slurm_attempt(rec, out_dir)
+  if (identical(state, "collected")) {
+    cops_write_json_atomic(rec, file.path(out_dir, "slurm.json"))
+  }
+  message <- if (identical(state, "collected")) "scheduler collection complete" else
+    sprintf("scheduler collection %s: %s", state, paste(parsed$failed, collapse = ", "))
+  cops_slurm_result(name, state, message, succeeded = parsed$succeeded,
+                    failed = parsed$failed)
 }
 
 #' Split the batched Slurm output into the original command sections.
 cops_split_delimited_output <- function(text) {
-  if (is.null(text)) text <- ""
-  full <- paste(text, collapse = "\n")
-  pieces <- list(sinfo = "", scontrol = "", squeue = "", sacct = "", partitions = "")
-  # Use a tolerant extractor: find each section and copy to next delimiter.
-  labels <- c("sinfo" = "COPS_SINFO", "scontrol" = "COPS_SCONTROL",
-              "squeue" = "COPS_SQUEUE", "sacct" = "COPS_SACCT",
-              "partitions" = "COPS_PARTITIONS")
-  parts <- character(0)
-  starts <- integer(0)
-  for (label in labels) {
-    re <- paste0("---", label, "_START---")
-    m <- regexpr(re, full, fixed = TRUE)
-    if (m[1] > 0) {
-      starts <- c(starts, as.integer(m[1]))
-      parts <- c(parts, names(labels)[labels == label])
-    }
-  }
-  if (length(starts) == 0) return(pieces)
-  ord <- order(starts)
-  starts <- starts[ord]
-  parts <- parts[ord]
-  for (i in seq_along(parts)) {
-    name <- parts[i]
-    s <- starts[i]
-    e <- if (i < length(parts)) starts[i + 1] else nchar(full) + 1
-    section <- substr(full, s, e - 1)
-    # Drop the start delimiter line
-    section <- sub(paste0("---", labels[[name]], "_START---\\s*\\n"), "", section)
-    # Drop the trailing end delimiter if it falls inside this section
-    section <- sub(paste0("\\s*---", labels[[name]], "_END---\\s*\\n?"), "", section)
-    pieces[[name]] <- section
-  }
-  pieces
+  cops_parse_slurm_batch_output(text)$pieces
 }
 
 cops_slurm_collection_groups <- function(clusters) {
@@ -2867,7 +3117,102 @@ cops_slurm_collection_groups <- function(clusters) {
   }, groups)
 }
 
-cops_collect_slurm <- function(clusters = NULL, keyfile = NULL) {
+cops_slurm_timeout_record <- function(cl) {
+  name <- cops_valid_slurm_cluster_name(cl$name)
+  result_name <- cops_clean_scalar(cl$name)
+  if (is.null(name)) {
+    return(cops_slurm_result(result_name, "failed", "invalid scheduler cluster name",
+                             failed = names(COPS_SLURM_SECTIONS), timed_out = TRUE))
+  }
+  login <- cops_clean_scalar(
+    if (!is.null(cl$login_node)) cl$login_node else cl$head_node, name)
+  out_dir <- file.path(COPS_SLURM_DIR, name)
+  dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
+  attempted_at <- cops_timestamp()
+  rec <- list(
+    cluster = name,
+    display_name = if (!is.null(cl$public_name)) cl$public_name else name,
+    login_node = login,
+    attempted_at = attempted_at,
+    collected_at = NULL,
+    state = "failed",
+    message = "scheduler cluster attempt exceeded the local deadline",
+    succeeded_sections = character(0),
+    failed_sections = unname(names(COPS_SLURM_SECTIONS)),
+    timed_out = TRUE
+  )
+  cops_write_slurm_attempt(rec, out_dir)
+  cops_slurm_result(name, "failed", rec$message,
+                    failed = names(COPS_SLURM_SECTIONS), timed_out = TRUE)
+}
+
+# Execute up to three cluster attempts concurrently and reap them without an
+# unbounded mclapply wait.  Every unfinished child is terminated at the batch
+# deadline, then represented by an explicit failed attempt record.
+cops_collect_slurm_batch <- function(indices, groups, keyfile = NULL,
+                                     worker_timeout = cops_slurm_cluster_timeout()) {
+  indices <- as.integer(indices)
+  worker_timeout <- suppressWarnings(as.numeric(worker_timeout)[1L])
+  if (!is.finite(worker_timeout) || worker_timeout <= 0) worker_timeout <- cops_slurm_cluster_timeout()
+  total <- length(groups)
+  jobs <- lapply(indices, function(i) {
+    parallel::mcparallel(
+      cops_collect_one_slurm_cluster(groups[[i]], i, total, keyfile),
+      silent = TRUE)
+  })
+  pids <- vapply(jobs, function(job) as.character(job$pid), character(1))
+  pid_index <- stats::setNames(indices, pids)
+  pending <- pids
+  results <- stats::setNames(vector("list", length(indices)), as.character(indices))
+  started <- Sys.time()
+
+  while (length(pending)) {
+    pending_jobs <- jobs[match(pending, pids)]
+    ready <- suppressWarnings(parallel::mccollect(
+      pending_jobs, wait = FALSE, timeout = 0))
+    if (!is.null(ready) && length(ready)) {
+      for (pid in intersect(names(ready), pending)) {
+        idx <- pid_index[[pid]]
+        value <- ready[[pid]]
+        if (inherits(value, "try-error") || !is.list(value) ||
+            is.null(value$state)) {
+          value <- cops_slurm_result(
+            cops_clean_scalar(groups[[idx]]$name), "failed",
+            if (inherits(value, "try-error")) as.character(value) else
+              "scheduler worker returned no valid result",
+            failed = names(COPS_SLURM_SECTIONS))
+        }
+        results[[as.character(idx)]] <- value
+        pending <- setdiff(pending, pid)
+      }
+    }
+    if (!length(pending)) break
+
+    elapsed <- as.numeric(difftime(Sys.time(), started, units = "secs"))
+    if (is.finite(elapsed) && elapsed >= worker_timeout) {
+      for (pid in pending) {
+        suppressWarnings(try(tools::pskill(as.integer(pid), tools::SIGTERM), silent = TRUE))
+      }
+      Sys.sleep(0.05)
+      for (pid in pending) {
+        if (file.exists(file.path("/proc", pid))) {
+          suppressWarnings(try(tools::pskill(as.integer(pid), tools::SIGKILL), silent = TRUE))
+        }
+        idx <- pid_index[[pid]]
+        results[[as.character(idx)]] <- cops_slurm_timeout_record(groups[[idx]])
+      }
+      suppressWarnings(parallel::mccollect(
+        jobs[match(pending, pids)], wait = FALSE, timeout = 0))
+      pending <- character(0)
+      break
+    }
+    Sys.sleep(0.05)
+  }
+  unname(results[as.character(indices)])
+}
+
+cops_collect_slurm <- function(clusters = NULL, keyfile = NULL,
+                               worker_timeout = NULL) {
   cops_ensure_collection_dirs()
   t0 <- Sys.time()
 
@@ -2876,30 +3221,55 @@ cops_collect_slurm <- function(clusters = NULL, keyfile = NULL) {
   if (length(clusters$clusters) == 0) {
     cops_write_source_state("slurm", "not_configured",
                            message = "no scheduler-backed groups configured")
-    return(invisible(NULL))
+    return(invisible(list(state = "not_configured", results = list())))
   }
 
   total <- length(clusters$clusters)
   # Run each cluster in a separate process so SSH sessions are created after
   # the fork and never shared.  Use min(3, total) cores since each cluster is
   # one SSH session and we do not want to oversubscribe the network path.
-  cops_write_source_state("slurm", "running", current = 1, total = total,
+  cops_write_source_state("slurm", "running", current = 0, total = total,
                          message = sprintf("collecting %d clusters in parallel", total))
   cores <- min(total, 3L)
-  if (cores < 2L) {
-    for (i in seq_len(total)) {
-      cops_collect_one_slurm_cluster(clusters$clusters[[i]], i, total, keyfile)
-    }
-  } else {
-    parallel::mclapply(seq_len(total),
-                       function(i) cops_collect_one_slurm_cluster(clusters$clusters[[i]], i, total, keyfile),
-                       mc.cores = cores, mc.preschedule = FALSE)
+  if (is.null(worker_timeout)) worker_timeout <- cops_slurm_cluster_timeout()
+  results <- vector("list", total)
+  batches <- split(seq_len(total), ceiling(seq_len(total) / cores))
+  completed <- 0L
+  for (indices in batches) {
+    batch_results <- cops_collect_slurm_batch(
+      indices, clusters$clusters, keyfile = keyfile,
+      worker_timeout = worker_timeout)
+    results[indices] <- batch_results
+    completed <- completed + length(indices)
+    states_so_far <- vapply(Filter(Negate(is.null), results), function(x) {
+      cops_clean_scalar(x$state, "failed")
+    }, character(1))
+    interim_state <- if (length(states_so_far) && all(states_so_far == "collected"))
+      "running" else "partial"
+    cops_write_source_state(
+      "slurm", interim_state, current = completed, total = total,
+      nodes = sum(states_so_far == "collected"),
+      message = sprintf("%d/%d scheduler clusters attempted", completed, total))
   }
 
-  cops_write_source_state("slurm", "done", current = total, total = total,
-                         message = sprintf("%d clusters in %.1fs", total,
-                                           as.numeric(difftime(Sys.time(), t0, units = "secs"))))
-  invisible(NULL)
+  states <- vapply(results, function(x) cops_clean_scalar(x$state, "failed"), character(1))
+  good <- sum(states == "collected")
+  final_state <- if (good == total) "done" else if (any(states %in% c("collected", "partial")))
+    "partial" else "failed"
+  failed_names <- vapply(results[states != "collected"], function(x) {
+    cops_clean_scalar(x$cluster, "unknown")
+  }, character(1))
+  detail <- if (identical(final_state, "done")) {
+    sprintf("%d clusters", total)
+  } else {
+    sprintf("%d/%d complete; incomplete: %s", good, total,
+            paste(failed_names, collapse = ", "))
+  }
+  elapsed <- as.numeric(difftime(Sys.time(), t0, units = "secs"))
+  cops_write_source_state("slurm", final_state, current = total, total = total,
+                         nodes = good,
+                         message = sprintf("%s in %.1fs", detail, elapsed))
+  invisible(list(state = final_state, results = results, elapsed_seconds = elapsed))
 }
 
 cops_slurm_clusters_from_cache <- function() {
@@ -3541,23 +3911,8 @@ cops_update_inventory_facts <- function(racks, nodes, path = COPS_RACKS_PATH) {
 #' @param force    if TRUE, recollect even when a source is fresh.
 cops_collect_all <- function(sources = NULL, force = FALSE) {
   cops_ensure_collection_dirs()
-  lock_dir <- file.path(COPS_COLLECTION_DIR, ".collect.lock")
-  if (!dir.create(lock_dir, showWarnings = FALSE)) {
-    owner_file <- file.path(lock_dir, "pid")
-    owner <- suppressWarnings(as.integer(if (file.exists(owner_file))
-      readLines(owner_file, warn = FALSE, n = 1) else NA_character_))
-    owner_alive <- !is.na(owner) && file.exists(file.path("/proc", as.character(owner)))
-    info <- file.info(lock_dir)
-    age <- suppressWarnings(as.numeric(difftime(Sys.time(), info$mtime, units = "hours")))
-    if (!owner_alive || (!is.na(age) && age > 6)) {
-      unlink(lock_dir, recursive = TRUE)
-      if (!dir.create(lock_dir, showWarnings = FALSE)) stop("collection already running")
-    } else {
-      stop("collection already running")
-    }
-  }
-  writeLines(as.character(Sys.getpid()), file.path(lock_dir, "pid"))
-  on.exit(unlink(lock_dir, recursive = TRUE), add = TRUE)
+  lock_dir <- cops_collection_lock_acquire()
+  on.exit(cops_collection_lock_release(lock_dir), add = TRUE)
   if (is.null(sources)) sources <- c("ipmi", "ssh", "slurm")
 
   racks <- cops_read_inventory()
@@ -3589,6 +3944,7 @@ cops_collect_all <- function(sources = NULL, force = FALSE) {
   # without allowing concurrent writers to the merged snapshot.
   slurm_job <- NULL
   slurm_reaped <- FALSE
+  slurm_outcome <- NULL
   if (slurm_needed && node_work_needed) {
     cops_fetch_progress_set_phase("Starting node and scheduler collectors", source = "all", phase_key = "nodes")
     slurm_job <- parallel::mcparallel(cops_collect_slurm(clusters), silent = TRUE)
@@ -3599,8 +3955,9 @@ cops_collect_all <- function(sources = NULL, force = FALSE) {
     }, add = TRUE)
   }
 
+  node_result <- NULL
   if (combined_nodes) {
-    cops_collect_nodes(racks)
+    node_result <- cops_collect_nodes(racks)
   } else {
     if (ipmi_needed) cops_collect_ipmi(racks)
 
@@ -3616,14 +3973,32 @@ cops_collect_all <- function(sources = NULL, force = FALSE) {
     if (inherits(child, "try-error")) {
       warning("Slurm collection process failed: ", as.character(child))
       cops_write_source_state("slurm", "failed", message = as.character(child))
+      slurm_outcome <- list(state = "failed", results = list())
+    } else if (!is.list(child) || is.null(child$state)) {
+      cops_write_source_state("slurm", "failed",
+                              message = "scheduler collector returned no valid result")
+      slurm_outcome <- list(state = "failed", results = list())
+    } else {
+      slurm_outcome <- child
     }
   } else if (slurm_needed) {
     cops_fetch_progress_set_phase("Collecting scheduler data", source = "slurm", phase_key = "scheduler")
-    cops_collect_slurm(clusters)
+    slurm_outcome <- cops_collect_slurm(clusters)
   }
 
   cops_fetch_progress_set_phase("Building merged data-center snapshot", source = "merge", phase_key = "merge")
   cops_merge_collection()
+  if (!is.null(node_result) && !identical(node_result$state, "done")) {
+    stop(sprintf("node collection %s: %d target(s) missing current evidence",
+                 node_result$state, length(node_result$missing)))
+  }
+  if (isTRUE(slurm_needed) &&
+      (is.null(slurm_outcome) || !slurm_outcome$state %in% c("done", "not_configured"))) {
+    state <- if (is.null(slurm_outcome)) "failed" else cops_clean_scalar(slurm_outcome$state, "failed")
+    stop(sprintf("scheduler collection %s; last-known-good scheduler data was preserved",
+                 state))
+  }
+  invisible(list(node = node_result, slurm = slurm_outcome, merged = TRUE))
 }
 
 # ---------------------------------------------------------------------------

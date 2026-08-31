@@ -1,10 +1,13 @@
 # COPS — Deep Review Report
 
-> **Historical audit snapshot (2026-08-28).** Findings preserve the evidence
-> and status recorded during that review; they are not a current release
-> assessment. Use the test suite and
-> [`public-release-checklist.md`](public-release-checklist.md) for current
-> readiness.
+> **SUPERSEDED HISTORICAL AUDIT SNAPSHOT (2026-08-28).** Finding status,
+> severity, line numbers, runtime observations, and recommended tests below
+> describe only the reviewed revision. `FIXED` means fixed relative to that
+> revision; it does not certify the current working tree or a deployment. Do
+> not use this document as a release gate. Re-run current tests, review the
+> current deep-review handover, and complete
+> [`public-release-checklist.md`](public-release-checklist.md) for a release
+> decision.
 
 **Scope:** source, configuration, scripts, deployment, tests, and runtime behavior of `<COPS_APP_DIR>`.
 **Date:** 2026-08-28.

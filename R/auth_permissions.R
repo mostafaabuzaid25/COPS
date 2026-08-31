@@ -23,6 +23,10 @@ cops_default_permission_map <- function() {
                      "sol:interactive", "bmc:console"),
     "cops-notify-admin" = c("notifications:view", "notifications:manage",
                              "notifications:test"),
+    # Custom rules are remote command fan-out, not ordinary notification
+    # administration. Keep their authority in a separate Linux group.
+    "cops-custom-rule-admin" = c("notifications:view", "custom-rules:manage",
+                                  "custom-rules:execute"),
     "cops-auth-admin" = c("auth:users:view", "auth:users:manage",
                           "auth:enrollment", "auth:reset", "auth:audit:view",
                           "auth:mail:view", "auth:mail:test", "auth:sessions:revoke"),
@@ -123,6 +127,159 @@ cops_authorize <- function(username, capability) {
   if (length(caps) == 1 && caps == "*") return(TRUE)
   if (length(capability) == 1) return(capability %in% caps)
   any(capability %in% caps)
+}
+
+#' Cluster names granted by cluster:<name>:view/operate capabilities.
+cops_capability_clusters <- function(capabilities) {
+  caps <- as.character(capabilities %||% character(0))
+  matches <- regexec("^cluster:([A-Za-z0-9._-]+):(view|operate)$", caps, perl = TRUE)
+  values <- regmatches(caps, matches)
+  clusters <- vapply(Filter(function(x) length(x) == 3L, values), `[[`, "", 2L)
+  sort(unique(tolower(clusters[nzchar(clusters)])))
+}
+
+cops_capabilities_global_data_view <- function(capabilities) {
+  caps <- as.character(capabilities %||% character(0))
+  identical(caps, "*") || any(c(
+    "dashboard:view", "racks:view", "nodes:view", "sensors:view",
+    "inventory:view", "jobs:view", "collection:run"
+  ) %in% caps)
+}
+
+cops_capabilities_include <- function(capabilities, capability) {
+  caps <- as.character(capabilities %||% character(0))
+  identical(caps, "*") || capability %in% caps
+}
+
+#' Remove fields that belong to a more privileged read capability.
+#'
+#' Cluster view/operate grants are already narrowed to their cluster and retain
+#' complete per-node records. Global read grants remain composable: for
+#' example, nodes:view alone must not silently disclose job identities, BMC
+#' addresses, or hardware telemetry merely because those fields share a JSON
+#' record with node identity.
+cops_redact_snapshot_fields <- function(data, capabilities) {
+  if (is.null(data) || !is.list(data$nodes)) return(data)
+  caps <- as.character(capabilities %||% character(0))
+  cluster_scope <- length(cops_capability_clusters(caps)) > 0L
+  unrestricted <- identical(caps, "*") || cluster_scope
+  allow_jobs <- unrestricted || cops_capabilities_include(caps, "jobs:view")
+  allow_sensors <- unrestricted || cops_capabilities_include(caps, "sensors:view")
+  allow_inventory <- unrestricted || any(c("inventory:view", "racks:view", "bmc:view") %in% caps)
+
+  data$nodes <- lapply(data$nodes, function(node) {
+    if (!is.list(node)) return(node)
+    if (!allow_jobs) {
+      node$jobs <- NULL
+      if (!is.null(node$slurm) && is.list(node$slurm)) {
+        for (field in c("active_jobs", "users", "cpu_allocated",
+                        "memory_allocated_mb", "gpu_allocated")) {
+          node$slurm[[field]] <- NULL
+        }
+      }
+      if (!is.null(node$sources) && !is.null(node$sources$slurm) &&
+          !is.null(node$sources$slurm$data) && is.list(node$sources$slurm$data)) {
+        node$sources$slurm$data$jobs <- list()
+        node$sources$slurm$data$users <- NULL
+        node$sources$slurm$data$active_jobs <- NULL
+      }
+    }
+    if (!allow_sensors) {
+      for (field in c("temperatures", "sensors", "sdr", "fru", "sel",
+                      "mc_info", "node_telemetry", "gpu")) {
+        node[[field]] <- NULL
+      }
+      if (!is.null(node$bmc) && is.list(node$bmc)) {
+        for (field in c("temperatures", "sensors", "sdr", "fans", "fru",
+                        "sel", "mc_info")) node$bmc[[field]] <- NULL
+      }
+      if (!is.null(node$sources) && !is.null(node$sources$ssh) &&
+          is.list(node$sources$ssh)) node$sources$ssh$hardware <- list()
+      if (!allow_inventory) node$hardware <- NULL
+    }
+    if (!allow_inventory) {
+      for (field in c("bmc_ip", "ipmi_ip", "bmc_user", "inventory")) node[[field]] <- NULL
+      if (!is.null(node$bmc) && is.list(node$bmc)) node$bmc$bmc_ip <- NULL
+      if (!is.null(node$sources) && !is.null(node$sources$ipmi) &&
+          is.list(node$sources$ipmi)) {
+        node$sources$ipmi$bmc_ip <- NULL
+        node$sources$ipmi$bmc_user <- NULL
+      }
+    }
+    node
+  })
+  data
+}
+
+#' Apply capability scope before a snapshot reaches any Shiny output.
+#'
+#' Global data viewers receive the full snapshot. Cluster-only viewers receive
+#' only nodes and rack slots in their permitted clusters. Administrative roles
+#' without data-view authority receive an empty operational snapshot.
+cops_filter_snapshot_for_capabilities <- function(data, capabilities) {
+  if (is.null(data)) return(NULL)
+  if (cops_capabilities_global_data_view(capabilities)) {
+    return(cops_redact_snapshot_fields(data, capabilities))
+  }
+
+  allowed_clusters <- cops_capability_clusters(capabilities)
+  nodes <- if (is.list(data$nodes)) data$nodes else list()
+  keep <- if (length(allowed_clusters)) vapply(nodes, function(node) {
+    cluster <- tolower(trimws(as.character(node$cluster %||% "")[1]))
+    nzchar(cluster) && cluster %in% allowed_clusters
+  }, logical(1)) else logical(length(nodes))
+  scoped_nodes <- nodes[keep]
+
+  identifiers <- unique(tolower(unlist(lapply(names(scoped_nodes), function(key) {
+    node <- scoped_nodes[[key]]
+    values <- c(key, node$node, node$hostname, node$high_bw, node$low_bw,
+                node$ssh_host, node$slurm_name)
+    values <- trimws(as.character(values[!vapply(values, is.null, logical(1))]))
+    c(values[nzchar(values)], sub("t(?=[0-9]+$)", "", values[nzchar(values)], perl = TRUE))
+  }), use.names = FALSE)))
+
+  empty_slot <- function(slot) {
+    list(ru = slot$ru %||% NULL, kind = "empty", device = NULL,
+         is_server = FALSE, is_origin = TRUE, height = 1L,
+         cluster = NULL, node_class = NULL)
+  }
+  racks <- list()
+  if (is.list(data$racks)) {
+    for (rack_name in names(data$racks)) {
+      rack <- data$racks[[rack_name]]
+      slots <- rack$slots %||% list()
+      slot_allowed <- vapply(slots, function(slot) {
+        device <- tolower(trimws(as.character(slot$device %||% "")[1]))
+        nzchar(device) && device %in% identifiers
+      }, logical(1))
+      if (!any(slot_allowed)) next
+      rack$slots <- Map(function(slot, allowed) if (allowed) slot else empty_slot(slot),
+                        slots, slot_allowed)
+      rack$pdu_slots <- list()
+      origins <- vapply(rack$slots, function(slot)
+        isTRUE(slot$is_server) && isTRUE(slot$is_origin), logical(1))
+      rack$server_count <- sum(origins)
+      rack$power_w <- NULL
+      rack$power_servers_reporting <- 0L
+      rack$power_servers_missing <- rack$server_count
+      racks[[rack_name]] <- rack
+    }
+  }
+
+  meta <- list(
+    generated_at = data$meta$generated_at %||% data$generated_at %||% NULL,
+    node_count = length(scoped_nodes),
+    capability_scope = if (length(allowed_clusters)) allowed_clusters else "none"
+  )
+  scoped <- list(
+    nodes = scoped_nodes,
+    racks = racks,
+    unracked = intersect(as.character(data$unracked %||% character(0)), names(scoped_nodes)),
+    issues = list(),
+    generated_at = data$generated_at %||% meta$generated_at,
+    meta = meta
+  )
+  cops_redact_snapshot_fields(scoped, capabilities)
 }
 
 #' Return the complete set of known COPS capability strings.

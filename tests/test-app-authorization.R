@@ -1,0 +1,43 @@
+#!/usr/bin/env Rscript
+
+# Static integration assertions for Shiny output/action boundaries. Backend
+# capability semantics have executable tests elsewhere; these checks ensure the
+# app wiring cannot silently regress to authentication-only or broad-directory
+# publication.
+
+expect <- function(ok, message) if (!isTRUE(ok)) stop(message, call. = FALSE)
+
+app <- paste(readLines("app.R", warn = FALSE), collapse = "\n")
+
+expect(!file.exists("R/auth_server.R"),
+       "unused weaker duplicate authentication server remains deleted")
+expect(grepl("cops_filter_snapshot_for_capabilities(data, session_capabilities())",
+             app, fixed = TRUE),
+       "all rendered snapshot data crosses the capability filter")
+expect(grepl('observeEvent(input$node_click, {\n    if (!session_data_allowed("nodes:view")) return()',
+             app, fixed = TRUE),
+       "direct node-click injection is capability guarded")
+expect(grepl('observeEvent(input$network_subnet_click, {\n    if (!session_data_allowed("nodes:view")) return()',
+             app, fixed = TRUE),
+       "direct network-detail injection is capability guarded")
+expect(grepl('output$reports_page <- renderUI({\n    req(session_capability_allowed("inventory:view"))',
+             app, fixed = TRUE),
+       "report center requires its read capability")
+expect(grepl('output$export_report_btn <- downloadHandler(', app, fixed = TRUE) &&
+       grepl('if (!session_capability_allowed("inventory:view")) stop("Not authorized")',
+             app, fixed = TRUE),
+       "data-center report downloads revalidate exact authorization")
+expect(grepl('observeEvent(input$cfg_inv_bulk, {\n    if (!cops_guard_capability',
+             app, fixed = TRUE),
+       "inventory bulk editor rejects direct unauthorized input")
+expect(!grepl('addResourcePath("reports", cops_site()$reports_dir)', app, fixed = TRUE),
+       "private report working directory is never web mapped")
+expect(grepl('cops_reports_build_public_site()', app, fixed = TRUE),
+       "only the curated public report site is mapped")
+expect(grepl('session$sendCustomMessage("cops:flow-model", NULL)', app, fixed = TRUE),
+       "network payload is cleared when authorization is lost")
+expect(grepl('session$sendCustomMessage("cops:fetch-progress", list(state = "hidden"',
+             app, fixed = TRUE),
+       "fetch progress is cleared when authorization is lost")
+
+cat("application authorization surface tests: OK\n")

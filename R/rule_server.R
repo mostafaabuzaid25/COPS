@@ -12,11 +12,7 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data,
 
   actor <- function() cops_or_dash(session_user(), "")
   authorized <- function(capability) {
-    if (!isTRUE(authenticated()) || !nzchar(actor())) return(FALSE)
-    tok <- if (is.function(session_token)) session_token() else session_token
-    if (!is.null(tok) && is.null(tryCatch(cops_session_validate(tok, touch = FALSE),
-                                          error = function(e) NULL))) return(FALSE)
-    isTRUE(tryCatch(cops_is_authorized(actor(), capability), error = function(e) FALSE))
+    cops_capability_allowed(authenticated, session_user, capability, session_token)
   }
   guard <- function(capability) {
     cops_guard_capability(authenticated, session_user, capability, session,
@@ -74,7 +70,7 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data,
       }
     }
 
-    DT::datatable(df, rownames = FALSE, selection = "single", escape = FALSE,
+    DT::datatable(df, rownames = FALSE, selection = "single", escape = TRUE,
                   options = list(dom = "tip", pageLength = 10, scrollX = TRUE,
                                  columnDefs = list(
                                    list(targets = 10, visible = FALSE),

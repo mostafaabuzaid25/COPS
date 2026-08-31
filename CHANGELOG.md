@@ -10,6 +10,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Deep-review hardening (2026-08-31)
+
+- Added a silent exact-capability predicate that validates NORMAL auth mode,
+  binds the current username to a non-touching bearer-session lookup, and
+  rechecks backend authorization; notification settings, rules, downloads,
+  telemetry, and console loops use this boundary rather than trusting a role
+  cached at WebSocket open.
+- Added server-side snapshot scoping: fleet-view capabilities receive global
+  data, cluster-only `cluster:<name>:view`/`:operate` grants receive matching
+  nodes and rack slots, and administrative roles without data-view authority
+  receive an empty operational snapshot.
+- Separated custom-rule remote execution from notification administration with
+  `custom-rules:manage` and `custom-rules:execute`, assigned by default only to
+  `cops-custom-rule-admin`; scheduled rules are disabled when their recorded
+  owner no longer has execution authority.
+- Bound console grants to the authenticated session, removed SOL auto-attach,
+  rechecked interactive capabilities while capturing, and revoked console
+  helpers plus sensitive node/action state on logout, token/policy failure, or
+  browser-session end.
+- Added a shared PID-owned collection lock, validated run-scoped raw staging,
+  bounded process-tree execution, explicit current failure records for missing
+  node workers, and `partial` source semantics for incomplete generations.
+- Reduced snapshot-history churn with semantic IDs that ignore only collector
+  bookkeeping timestamps, preserve event timestamps, remain bounded by the
+  restore interval, retain changed-metric/heartbeat history, and avoid
+  recompressing an existing restore payload.
+- Strengthened the BMC power contract with exact authorization, LIVE-only
+  evidence, fresh successful Slurm provenance, explicit completed DRAINED,
+  exactly zero jobs, control-plane denial, and one-shot confirmations bound to
+  actor, target, command, expiry, nonce, and an evidence hash rechecked at the
+  executor boundary.
+- Hardened authenticated and public Markdown rendering with raw-HTML escaping,
+  server-side tag/attribute/URL allowlists, UTF-8-safe source handling, and a
+  browser-side safe-fragment/link pass.
+- Added focused offline regression coverage in
+  `test-capability-scope.R`, `test-collection-generation.R`,
+  `test-console-security.R`, `test-custom-rules.R`,
+  `test-docs-security.R`, `test-power-safety.R`, and
+  `test-snapshot-history.R`.
+- These changes do not by themselves assert production readiness; listener,
+  proxy, filesystem, mail, scheduler, BMC, and browser behavior still require
+  environment-specific validation before release.
+
 ### Retired asset inventory (2026-08-31)
 
 - Rebuilt Config > Inventory as a responsive asset workspace with estate KPIs,

@@ -320,6 +320,235 @@ cops_doc_prepare_markdown <- function(markdown) {
   list(markdown = markdown, headings = headings)
 }
 
+# Decode the small entity subset that can affect URL scheme recognition. The
+# Markdown renderer already resolves ordinary entities, but this remains
+# deliberately defensive for callers that pass rendered HTML directly.
+cops_doc_decode_url_entities <- function(value) {
+  if (is.null(value) || !length(value)) value <- ""
+  value <- as.character(value)[1]
+  named <- c(
+    "&colon;" = ":", "&tab;" = "\t", "&newline;" = "\n",
+    "&sol;" = "/", "&bsol;" = "\\", "&amp;" = "&"
+  )
+  for (entity in names(named)) {
+    value <- gsub(entity, named[[entity]], value, ignore.case = TRUE)
+  }
+  matches <- regmatches(
+    value,
+    gregexpr("&#(?:[xX][0-9A-Fa-f]+|[0-9]+);?", value, perl = TRUE)
+  )[[1]]
+  if (length(matches) == 1L && identical(matches, "")) matches <- character()
+  for (entity in unique(matches)) {
+    body <- sub("^&#", "", sub(";$", "", entity))
+    codepoint <- if (grepl("^[xX]", body)) {
+      suppressWarnings(strtoi(sub("^[xX]", "0x", body)))
+    } else {
+      suppressWarnings(strtoi(body))
+    }
+    replacement <- if (!is.na(codepoint) && codepoint >= 0L && codepoint <= 0x10ffffL) {
+      tryCatch(intToUtf8(codepoint), error = function(e) "")
+    } else ""
+    value <- gsub(entity, replacement, value, fixed = TRUE)
+  }
+  value
+}
+
+# URL policy shared by the authenticated and public documentation renderers.
+# Local paths/fragments plus explicit HTTP(S) links are allowed. Email links
+# are permitted only for anchors. All executable, opaque, protocol-relative,
+# control-character, and backslash-obfuscated destinations fail closed.
+cops_doc_safe_url <- function(value, image = FALSE) {
+  if (is.null(value) || !length(value)) return(FALSE)
+  value <- cops_doc_decode_url_entities(value)
+  for (attempt in seq_len(4L)) {
+    decoded <- tryCatch(utils::URLdecode(value), error = function(e) value)
+    if (identical(decoded, value)) break
+    value <- decoded
+  }
+  value <- trimws(value)
+  if (!nzchar(value)) return(!isTRUE(image))
+  if (grepl("[[:cntrl:][:space:]\\\\]", value, perl = TRUE)) return(FALSE)
+
+  probe <- tolower(value)
+  if (startsWith(probe, "//")) return(FALSE)
+  if (startsWith(probe, "#")) return(!isTRUE(image))
+  if (grepl("^https?://", probe, perl = TRUE)) return(TRUE)
+  if (!isTRUE(image) && grepl("^mailto:", probe, perl = TRUE)) return(TRUE)
+  if (startsWith(probe, "/")) return(!startsWith(probe, "//"))
+  if (grepl("^[a-z][a-z0-9+.-]*:", probe, perl = TRUE)) return(FALSE)
+  TRUE
+}
+
+cops_doc_byte_substr <- function(value, start_column, end_column) {
+  bytes <- charToRaw(enc2utf8(value))
+  if (!length(bytes) || start_column > end_column || start_column > length(bytes)) return("")
+  end_column <- min(end_column, length(bytes))
+  rawToChar(bytes[seq.int(start_column, end_column)])
+}
+
+cops_doc_source_range_value <- function(lines, start_line, start_column,
+                                        end_line, end_column) {
+  if (start_line == end_line) {
+    return(cops_doc_byte_substr(lines[start_line], start_column, end_column))
+  }
+  paste(c(
+    cops_doc_byte_substr(lines[start_line], start_column,
+                         nchar(lines[start_line], type = "bytes")),
+    if (end_line - start_line > 1L) lines[(start_line + 1L):(end_line - 1L)],
+    cops_doc_byte_substr(lines[end_line], 1L, end_column)
+  ), collapse = "\n")
+}
+
+cops_doc_escape_interval <- function(line, start_column, end_column) {
+  byte_length <- nchar(line, type = "bytes")
+  before <- if (start_column > 1L) cops_doc_byte_substr(line, 1L, start_column - 1L) else ""
+  value <- cops_doc_byte_substr(line, start_column, end_column)
+  after <- if (end_column < byte_length) {
+    cops_doc_byte_substr(line, end_column + 1L, byte_length)
+  } else ""
+  paste0(before, htmltools::htmlEscape(value), after)
+}
+
+# CommonMark exposes exact source ranges for raw HTML nodes. Escape those
+# ranges before HTML rendering so arbitrary Markdown HTML never reaches the
+# browser. The one exception is the exact anchor emitted above by COPS itself;
+# its ID is generated from heading text and its complete attribute set is
+# fixed here.
+cops_doc_escape_raw_html <- function(markdown) {
+  if (is.null(markdown) || !length(markdown)) markdown <- ""
+  markdown <- paste(as.character(markdown), collapse = "\n")
+  xml <- tryCatch(
+    commonmark::markdown_xml(markdown, sourcepos = TRUE, extensions = TRUE),
+    error = function(e) ""
+  )
+  if (!nzchar(xml)) return(htmltools::htmlEscape(markdown))
+
+  pattern <- paste0(
+    '<html_(?:block|inline)\\b[^>]*\\bsourcepos="',
+    '([0-9]+):([0-9]+)-([0-9]+):([0-9]+)"[^>]*>'
+  )
+  matches <- gregexpr(pattern, xml, perl = TRUE)[[1]]
+  if (length(matches) == 1L && matches[1] < 0L) return(markdown)
+  tokens <- regmatches(xml, list(matches))[[1]]
+  ranges <- lapply(tokens, function(token) {
+    parts <- regmatches(token, regexec(pattern, token, perl = TRUE))[[1]]
+    as.integer(parts[2:5])
+  })
+  ranges <- ranges[order(vapply(ranges, `[[`, integer(1), 1L),
+                         vapply(ranges, `[[`, integer(1), 2L),
+                         decreasing = TRUE)]
+  lines <- strsplit(markdown, "\n", fixed = TRUE)[[1]]
+
+  for (range in ranges) {
+    start_line <- range[1]
+    start_column <- range[2]
+    end_line <- range[3]
+    end_column <- range[4]
+    if (anyNA(range) || start_line < 1L || end_line > length(lines) ||
+        start_line > end_line) next
+    raw <- cops_doc_source_range_value(
+      lines, start_line, start_column, end_line, end_column
+    )
+    trusted_anchor <- grepl(
+      '^<span id="[[:alnum:]-]+" class="cops-doc-anchor" aria-hidden="true">$',
+      raw, perl = TRUE
+    ) || identical(raw, "</span>")
+    trusted_disclosure <- grepl(
+      "^<details>\\n<summary>[^<>&\\r\\n]*</summary>$", raw, perl = TRUE
+    ) || identical(raw, "</details>")
+    if (trusted_anchor || trusted_disclosure) next
+
+    if (start_line == end_line) {
+      lines[start_line] <- cops_doc_escape_interval(
+        lines[start_line], start_column, end_column
+      )
+      next
+    }
+    lines[end_line] <- cops_doc_escape_interval(lines[end_line], 1L, end_column)
+    if (end_line - start_line > 1L) {
+      for (line_number in seq.int(start_line + 1L, end_line - 1L)) {
+        lines[line_number] <- htmltools::htmlEscape(lines[line_number])
+      }
+    }
+    lines[start_line] <- cops_doc_escape_interval(
+      lines[start_line], start_column, nchar(lines[start_line], type = "bytes")
+    )
+  }
+  paste(lines, collapse = "\n")
+}
+
+cops_doc_sanitize_tag <- function(tag) {
+  no_attribute <- paste0(
+    "^(?:</?(?:h[1-6]|p|blockquote|ul|li|pre|em|strong|del|table|thead|tbody|tr|details|summary)",
+    ">|</?(?:a|code|span)>|<hr />|<br />)$"
+  )
+  if (grepl(no_attribute, tag, perl = TRUE)) return(tag)
+  if (grepl('^<code class="language-[A-Za-z0-9_-]+">$', tag, perl = TRUE)) return(tag)
+  if (grepl('^</?(?:th|td)>$', tag, perl = TRUE) ||
+      grepl('^<(?:th|td) align="(?:left|center|right)">$', tag, perl = TRUE)) {
+    return(tag)
+  }
+  if (grepl('^</?ol>$', tag, perl = TRUE) ||
+      grepl('^<ol start="[0-9]+">$', tag, perl = TRUE)) return(tag)
+  if (grepl(
+    '^<span id="[[:alnum:]-]+" class="cops-doc-anchor" aria-hidden="true">$',
+    tag, perl = TRUE
+  )) return(tag)
+  if (grepl(
+    '^<input type="checkbox"(?: checked="")? disabled="" />$',
+    tag, perl = TRUE
+  )) return(tag)
+
+  link <- regmatches(
+    tag,
+    regexec('^<a href="([^"]*)"(?: title="([^"]*)")?>$', tag, perl = TRUE)
+  )[[1]]
+  if (length(link)) {
+    return(if (cops_doc_safe_url(link[2], image = FALSE)) tag else "<a>")
+  }
+  image <- regmatches(
+    tag,
+    regexec(
+      '^<img src="([^"]*)" alt="([^"]*)"(?: title="([^"]*)")? />$',
+      tag, perl = TRUE
+    )
+  )[[1]]
+  if (length(image)) {
+    return(if (cops_doc_safe_url(image[2], image = TRUE)) tag else "")
+  }
+  htmltools::htmlEscape(tag)
+}
+
+# Conservative allowlist for the predictable HTML emitted by CommonMark.
+# Unknown elements/attribute layouts are rendered as text, never trusted.
+cops_docs_sanitize_html <- function(html) {
+  if (is.null(html) || !length(html)) html <- ""
+  html <- paste(as.character(html), collapse = "\n")
+  locations <- gregexpr("<[^>]*>", html, perl = TRUE)[[1]]
+  if (length(locations) == 1L && locations[1] < 0L) return(html)
+  lengths <- attr(locations, "match.length")
+  output <- character()
+  cursor <- 1L
+  for (index in seq_along(locations)) {
+    start <- locations[index]
+    finish <- start + lengths[index] - 1L
+    if (start > cursor) output <- c(output, substr(html, cursor, start - 1L))
+    output <- c(output, cops_doc_sanitize_tag(substr(html, start, finish)))
+    cursor <- finish + 1L
+  }
+  if (cursor <= nchar(html)) output <- c(output, substr(html, cursor, nchar(html)))
+  paste0(output, collapse = "")
+}
+
+cops_doc_render_markdown <- function(markdown) {
+  safe_markdown <- cops_doc_escape_raw_html(markdown)
+  rendered <- tryCatch(
+    commonmark::markdown_html(safe_markdown, smart = TRUE, extensions = TRUE),
+    error = function(e) paste0("<pre>", htmltools::htmlEscape(markdown), "</pre>")
+  )
+  cops_docs_sanitize_html(rendered)
+}
+
 cops_doc_toc_ui <- function(headings) {
   headings <- Filter(function(item) item$level %in% c(2L, 3L), headings)
   if (!length(headings)) return(NULL)
@@ -347,10 +576,7 @@ cops_doc_reader <- function(path, doc = NULL) {
   }
 
   prepared <- cops_doc_prepare_markdown(markdown)
-  rendered <- tryCatch(
-    commonmark::markdown_html(prepared$markdown, smart = TRUE, extensions = TRUE),
-    error = function(e) paste0("<pre>", htmltools::htmlEscape(markdown), "</pre>")
-  )
+  rendered <- cops_doc_render_markdown(prepared$markdown)
   stats <- cops_docs_file_stats(path)
   modified <- if (is.null(stats$modified)) "Unknown" else format(stats$modified, "%b %d, %Y")
   title <- if (is.null(doc)) basename(path) else doc$title
@@ -377,8 +603,9 @@ cops_doc_reader <- function(path, doc = NULL) {
 
 cops_docs_resolve_link <- function(current_path, href, docs = cops_docs_catalog()) {
   if (is.null(href) || !nzchar(href)) return(NULL)
+  if (!cops_doc_safe_url(href, image = FALSE)) return(NULL)
   href <- utils::URLdecode(sub("#.*$", "", href))
-  if (!nzchar(href) || grepl("^(?:https?|mailto|data):", href, ignore.case = TRUE)) return(NULL)
+  if (!nzchar(href) || grepl("^(?:https?|mailto):", href, ignore.case = TRUE)) return(NULL)
   root <- normalizePath(getwd(), winslash = "/", mustWork = TRUE)
   target <- normalizePath(file.path(root, dirname(current_path), href),
                           winslash = "/", mustWork = FALSE)

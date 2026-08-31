@@ -18,6 +18,7 @@ APP_DIR="${COPS_APP_DIR:-/opt/COPS}"
 SEL_ARCHIVE_DIR="${COPS_SEL_ARCHIVE_DIR:-/var/lib/cops/sel-archive}"
 BMC_CREDS="${COPS_BMC_CREDS_FILE:-${COPS_BMC_CREDS:-/etc/cops-hpc/bmc_creds.json}}"
 LOCK_FILE="${COPS_SEL_LIVE_LOCK:-/run/cops-hpc-ops-refresh.lock}"
+COLLECTION_LOCK="${COPS_COLLECTION_LOCK:-${COLLECTION_DIR}/.collect.lock}"
 INTERACTIVE_REQUEST="${COPS_INTERACTIVE_REQUEST:-/run/cops-hpc-ops-interactive-request}"
 
 ACTION="refresh"
@@ -52,6 +53,8 @@ printf '%s\n' "$$" > "$INTERACTIVE_REQUEST"
 cleanup() {
   request_owner=$(head -n 1 "$INTERACTIVE_REQUEST" 2>/dev/null || true)
   if [ "$request_owner" = "$$" ]; then rm -f "$INTERACTIVE_REQUEST"; fi
+  collection_owner=$(head -n 1 "$COLLECTION_LOCK/pid" 2>/dev/null || true)
+  if [ "$collection_owner" = "$$" ]; then rm -r -- "$COLLECTION_LOCK"; fi
   if [ -n "$SEL_TMP" ]; then rm -rf "$SEL_TMP"; fi
 }
 trap cleanup EXIT INT TERM
@@ -60,6 +63,26 @@ if ! flock -w 45 9; then
   echo "[cops-sel-live] Collection pipeline is busy; retry in a moment." >&2
   exit 75
 fi
+
+# The directory lock is the canonical writer boundary shared with full fetches
+# and single-node refreshes. The flock above coordinates with the recurring
+# daemon; both are required so every snapshot publisher participates.
+if ! mkdir "$COLLECTION_LOCK" 2>/dev/null; then
+  owner=$(head -n 1 "$COLLECTION_LOCK/pid" 2>/dev/null || true)
+  lock_mtime=$(stat -c %Y "$COLLECTION_LOCK" 2>/dev/null || echo 0)
+  now_epoch=$(date +%s)
+  if { [ -n "$owner" ] && kill -0 "$owner" 2>/dev/null; } ||
+     [ $((now_epoch - lock_mtime)) -lt 60 ]; then
+    echo "[cops-sel-live] Collection publisher is busy; retry in a moment." >&2
+    exit 75
+  fi
+  rm -r -- "$COLLECTION_LOCK"
+  if ! mkdir "$COLLECTION_LOCK" 2>/dev/null; then
+    echo "[cops-sel-live] Collection publisher lock could not be acquired." >&2
+    exit 75
+  fi
+fi
+printf '%s\n' "$$" > "$COLLECTION_LOCK/pid"
 
 SEL_TMP=$(mktemp -d /tmp/cops_sel_live_XXXXXX)
 

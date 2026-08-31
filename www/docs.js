@@ -21,6 +21,26 @@
     window.print();
   }
 
+  function safeUrl(value) {
+    var decoded = (value || "").trim();
+    for (var attempt = 0; attempt < 4; attempt += 1) {
+      try {
+        var next = decodeURIComponent(decoded);
+        if (next === decoded) break;
+        decoded = next;
+      } catch (error) {
+        return false;
+      }
+    }
+    if (!decoded || /[\u0000-\u0020\u007f\\]/.test(decoded)) return false;
+    var probe = decoded.toLowerCase();
+    if (probe.indexOf("//") === 0) return false;
+    if (probe.indexOf("#") === 0) return true;
+    if (/^(?:https?:\/\/|mailto:)/.test(probe)) return true;
+    if (probe.indexOf("/") === 0) return probe.indexOf("//") !== 0;
+    return !/^[a-z][a-z0-9+.-]*:/.test(probe);
+  }
+
   document.addEventListener("click", function (event) {
     var selector = event.target.closest("[data-doc-id]");
     if (selector && selector.closest(".cops-docs-workspace")) {
@@ -46,6 +66,16 @@
     var link = event.target.closest(".cops-doc-markdown a");
     if (!link) return;
     var href = link.getAttribute("href") || "";
+    if (!safeUrl(href)) {
+      event.preventDefault();
+      link.removeAttribute("href");
+      return;
+    }
+    if (/^(?:https?:|mailto:)/i.test(href)) {
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      return;
+    }
     if (!/\.md(?:#.*)?$/i.test(href)) return;
     event.preventDefault();
     if (!window.Shiny || !Shiny.setInputValue) return;

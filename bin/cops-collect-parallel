@@ -7,9 +7,9 @@
 
 set -euo pipefail
 
-if [ "$#" -ne 8 ]; then
+if [ "$#" -ne 9 ]; then
   cat <<EOF >&2
-Usage: $0 <workers> <tsv> <joblog> <tmpdir> <worker> <bmc_creds> <collection_dir> <probe_b64_file>
+Usage: $0 <workers> <tsv> <joblog> <tmpdir> <worker> <bmc_creds> <collection_dir> <probe_b64_file> <run_id>
 EOF
   exit 2
 fi
@@ -22,10 +22,17 @@ worker="$5"
 bmc_creds="$6"
 collection_dir="$7"
 probe_b64_file="$8"
+run_id="$9"
+
+if ! [[ "$run_id" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]]; then
+  echo "Invalid collection run id" >&2
+  exit 2
+fi
 
 export COPS_BMC_CREDS="$bmc_creds"
 export COPS_COLLECTION_DIR="$collection_dir"
 export COPS_SSH_PROBE_B64
+export COPS_COLLECTION_RUN_ID="$run_id"
 
 if [ ! -r "$probe_b64_file" ]; then
   echo "Probe base64 file not readable: $probe_b64_file" >&2

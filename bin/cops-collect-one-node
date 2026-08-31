@@ -3,7 +3,7 @@
 cops-collect-one-node: single-node COPS collector.
 Runs one inventory node end-to-end (IPMI power, IPMI details, SSH probe).
 Called by GNU Parallel from R. Writes a single raw JSON file to
-<collection_dir>/raw/<host>.json for the parent R process to parse and
+<collection_dir>/raw/<run_id>/<host>.json for the parent R process to parse and
 split into collection/ipmi/<host>.json and collection/ssh/<host>.json.
 """
 
@@ -24,6 +24,7 @@ COPS_COLLECTION_DIR = os.environ.get("COPS_COLLECTION_DIR",
                                      os.environ.get("COPS_COLLECTION_DIR", "/etc/cops-hpc-ops/collection"))
 COPS_SSH_PROBE_B64 = os.environ.get("COPS_SSH_PROBE_B64",
                                     os.environ.get("COPS_SSH_PROBE_B64", ""))
+COPS_COLLECTION_RUN_ID = os.environ.get("COPS_COLLECTION_RUN_ID", "")
 
 IPMI_TIMEOUT = 35
 SSH_TIMEOUT = 240
@@ -217,7 +218,13 @@ def main():
         sys.exit(2)
     host, bmc_ip, ssh_target, ssh_head, node_type = sys.argv[1:6]
 
-    raw_dir = os.path.join(COPS_COLLECTION_DIR, "raw")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}", host) or ".." in host:
+        raise SystemExit("invalid node name")
+    if (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", COPS_COLLECTION_RUN_ID)
+            or ".." in COPS_COLLECTION_RUN_ID):
+        raise SystemExit("invalid or missing collection run id")
+
+    raw_dir = os.path.join(COPS_COLLECTION_DIR, "raw", COPS_COLLECTION_RUN_ID)
     os.makedirs(raw_dir, exist_ok=True)
 
     # Emit a started marker so the parent can move the node from pending to

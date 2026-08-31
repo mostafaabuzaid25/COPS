@@ -5,8 +5,8 @@
 # never occupies the user's Shiny session.
 
 cops_report_asset_meta <- function(filename) {
-  reports_dir <- tryCatch(cops_site()$reports_dir, error = function(error) "")
-  path <- if (nzchar(reports_dir)) file.path(reports_dir, filename) else ""
+  path <- tryCatch(cops_public_report_path(filename, must_exist = FALSE),
+                   error = function(error) "")
   info <- if (nzchar(path) && file.exists(path)) file.info(path) else NULL
   ready <- !is.null(info) && nrow(info) > 0L && is.finite(info$size[1L]) && info$size[1L] > 0L
   list(

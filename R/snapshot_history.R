@@ -5,8 +5,8 @@
 # The history store has two deliberately separate tiers:
 #   * node_history records changed operational metrics (plus a heartbeat) for
 #     fast node-level charts without duplicating the whole fleet every cycle;
-#   * snapshot_records keeps small metadata for each unique collection and a
-#     bounded set of compressed, full JSON restore points.
+#   * snapshot_records keeps small metadata for each unique semantic collection
+#     within a restore interval and a bounded set of compressed JSON points.
 #
 # Restoring a record replaces only the COPS merged observation file. It never
 # runs a command on a node, changes Slurm, or sends a BMC power operation.
@@ -185,6 +185,24 @@ cops_snapshot_parse_raw <- function(bytes) {
   data
 }
 
+# A collection refresh updates generated_at/collected_at throughout the merged
+# document even when no operational fact changed.  Hashing the raw JSON made
+# every such poll a new snapshot_record and steadily grew SQLite metadata.
+# Remove only collector bookkeeping timestamps (not event timestamps such as
+# triggered_at/observed_at).  Scrubbing the already-validated JSON is much less
+# expensive than recursively copying and re-serializing a 500+ node document.
+# The negative lookbehind avoids treating JSON-looking text inside an escaped
+# command-output string as an object member.
+cops_snapshot_semantic_id <- function(raw_bytes) {
+  text <- rawToChar(raw_bytes)
+  timestamp_member <- paste0(
+    '(?<!\\\\)("(?:generated_at|collected_at)"[[:space:]]*:[[:space:]]*)',
+    '"(?:\\\\.|[^"\\\\])*"'
+  )
+  semantic <- gsub(timestamp_member, '\\1""', text, perl = TRUE)
+  paste0("sv2_", digest::digest(semantic, algo = "xxhash64", serialize = FALSE))
+}
+
 cops_snapshot_node_row <- function(node, key, snapshot_id, observed_at, observed_epoch) {
   slurm <- if (is.list(node$slurm)) node$slurm else list()
   bmc <- if (is.list(node$bmc)) node$bmc else list()
@@ -290,10 +308,17 @@ cops_snapshot_record <- function(data, raw_bytes, source_path = "", reason = "co
   on.exit(if (own) DBI::dbDisconnect(con), add = TRUE)
   cops_snapshot_init(con)
 
-  snapshot_id <- digest::digest(raw_bytes, algo = "xxhash64", serialize = FALSE)
   generated <- cops_snapshot_scalar(data$generated_at,
     cops_snapshot_scalar(data$meta$completed_at, format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")))
   epoch <- cops_snapshot_epoch(generated)
+  interval <- cops_snapshot_env_int("COPS_SNAPSHOT_RESTORE_INTERVAL", 3600L, minimum = 60L)
+  # Bound semantic reuse to one restore interval.  This keeps long-running,
+  # unchanged fleets eligible for retention pruning and periodic restore points
+  # while collapsing timestamp-only polls inside the interval.
+  cohort <- floor(epoch / interval)
+  semantic_id <- cops_snapshot_semantic_id(raw_bytes)
+  snapshot_id <- paste0("s2_", digest::digest(paste(semantic_id, cohort, sep = ":"),
+                                               algo = "xxhash64", serialize = FALSE))
   observed_at <- format(as.POSIXct(epoch, origin = "1970-01-01", tz = "UTC"),
                         "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
   recorded_at <- format(Sys.time(), "%Y-%m-%dT%H:%M:%OSZ", tz = "UTC")
@@ -302,12 +327,13 @@ cops_snapshot_record <- function(data, raw_bytes, source_path = "", reason = "co
     params = list(snapshot_id))
   is_new <- nrow(existing) == 0L
 
-  interval <- cops_snapshot_env_int("COPS_SNAPSHOT_RESTORE_INTERVAL", 3600L, minimum = 60L)
   latest_payload <- DBI::dbGetQuery(con,
     "SELECT MAX(captured_epoch) AS epoch FROM snapshot_records WHERE restorable=1")$epoch[1L]
   make_payload <- isTRUE(force_payload) || is.na(latest_payload) ||
     (epoch - as.integer(latest_payload)) >= interval
-  compressed <- if (make_payload) memCompress(raw_bytes, type = "gzip") else raw(0)
+  has_payload <- !is_new && isTRUE(existing$restorable[1L] == 1L)
+  write_payload <- isTRUE(make_payload) && !has_payload
+  compressed <- if (write_payload) memCompress(raw_bytes, type = "gzip") else raw(0)
 
   inserted_rows <- 0L
   DBI::dbWithTransaction(con, {
@@ -318,11 +344,11 @@ cops_snapshot_record <- function(data, raw_bytes, source_path = "", reason = "co
         " restorable,payload_encoding,payload_blob,raw_bytes,compressed_bytes)",
         "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)"
       ), params = list(snapshot_id, observed_at, epoch, recorded_at, source_path,
-        reason, length(data$nodes), as.integer(make_payload),
-        if (make_payload) "gzip-json" else NA_character_,
-        if (make_payload) list(compressed) else list(NULL),
-        length(raw_bytes), if (make_payload) length(compressed) else NA_integer_))
-    } else if (make_payload && !isTRUE(existing$restorable[1L] == 1L)) {
+        reason, length(data$nodes), as.integer(write_payload),
+        if (write_payload) "gzip-json" else NA_character_,
+        if (write_payload) list(compressed) else list(NULL),
+        length(raw_bytes), if (write_payload) length(compressed) else NA_integer_))
+    } else if (write_payload) {
       DBI::dbExecute(con, paste(
         "UPDATE snapshot_records SET restorable=1,payload_encoding='gzip-json',",
         "payload_blob=?,raw_bytes=?,compressed_bytes=?,reason=? WHERE snapshot_id=?"
@@ -330,7 +356,9 @@ cops_snapshot_record <- function(data, raw_bytes, source_path = "", reason = "co
     }
 
     inserted <- 0L
-    if (is_new) {
+    # Reused semantic IDs still participate in the node heartbeat.  This keeps
+    # trend coverage without inserting a duplicate fleet-level metadata row.
+    {
       latest <- DBI::dbGetQuery(con,
         "SELECT node, metric_hash, observed_epoch FROM node_latest")
       latest_map <- if (nrow(latest)) split(latest, latest$node) else list()
@@ -347,9 +375,11 @@ cops_snapshot_record <- function(data, raw_bytes, source_path = "", reason = "co
         frame <- do.call(rbind, rows)
         DBI::dbAppendTable(con, "node_history", frame)
         inserted <- nrow(frame)
-        ids <- DBI::dbGetQuery(con,
-          "SELECT history_id,node,metric_hash,observed_epoch FROM node_history WHERE snapshot_id=?",
-          params = list(snapshot_id))
+        ids <- DBI::dbGetQuery(con, paste(
+          "SELECT history_id,node,metric_hash,observed_epoch FROM node_history",
+          "WHERE snapshot_id=? AND observed_epoch=? ORDER BY history_id DESC"
+        ), params = list(snapshot_id, epoch))
+        ids <- ids[!duplicated(ids$node), , drop = FALSE]
         sql <- paste(
           "INSERT INTO node_latest(node,metric_hash,observed_epoch,history_id) VALUES(?,?,?,?)",
           "ON CONFLICT(node) DO UPDATE SET metric_hash=excluded.metric_hash,",
@@ -364,8 +394,9 @@ cops_snapshot_record <- function(data, raw_bytes, source_path = "", reason = "co
   })
   cops_snapshot_prune(con, now_epoch = max(epoch, as.integer(Sys.time())))
   list(snapshot_id = snapshot_id, new = is_new, metric_rows = inserted_rows,
-       restorable = make_payload || (!is_new && isTRUE(existing$restorable[1L] == 1L)),
-       raw_bytes = length(raw_bytes), compressed_bytes = if (make_payload) length(compressed) else NA_integer_)
+       restorable = write_payload || has_payload,
+       raw_bytes = length(raw_bytes),
+       compressed_bytes = if (write_payload) length(compressed) else NA_integer_)
 }
 
 cops_snapshot_record_file <- function(path = COPS_COLLECTION_FILE, reason = "collection",

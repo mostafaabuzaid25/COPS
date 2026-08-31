@@ -116,30 +116,52 @@ console, and power control:
 
 #### Communication console
 
-- **Open Console** button — starts a SOL (Serial-over-LAN) tmux session
-- **Open SSH Terminal** button — starts an interactive SSH session to the
-  compute node via the cluster head node (ProxyJump)
-- Console output is displayed inline with send-key controls (Enter, Escape,
-  Ctrl-C, etc.)
-- Sessions are **detachable** (Proxmox-style): closing the drawer does not
-  kill the tmux session. Reopening the drawer reattaches to the existing
-  session. Only an explicit "Stop" tears it down.
+- **Open Console** starts a new SOL (Serial-over-LAN) grant for the current
+  authenticated session.
+- **Open SSH Terminal** starts an authenticated interactive SSH grant to the
+  resolved node target.
+- SOL, SSH, KVM, and vendor-console grants are bound to the current bearer
+  session with a one-way session marker and finite TTL.
+- Opening SOL never auto-attaches to another operator's pane; the prior node
+  SOL payload is stopped before the new grant starts.
+- Capture loops recheck the exact interactive capability. Logout, token or
+  policy invalidation, and browser-session end revoke grants, terminate helper
+  processes, close console windows, and clear selected-node action state.
 
 #### Power control
 
 - Power state pill (POWER ON / POWER OFF / BMC UNREACHABLE / POWER STATE UNAVAILABLE)
 - `POWER STATE UNAVAILABLE` is shown when the BMC has not reported a power state, rather than implying a reliable "unknown" state
 - **Safety interlock** indicator:
-  - `DRAINED · POWER CONTROL ENABLED` (green) — when Slurm state contains DRAIN
-  - `SCHEDULING ACTIVE · POWER CONTROL LOCKED` (red) — otherwise
+  - `DRAINED · POWER CONTROL ENABLED` (green) — only with fresh, successful
+    Slurm evidence, explicit completed DRAINED state, and exactly zero active
+    jobs
+  - `SCHEDULING ACTIVE · POWER CONTROL LOCKED` (red) — for missing, stale,
+    malformed, contradictory, draining, active-job, or control-plane evidence
 - **Power ON** / **Power OFF** / **Reset** buttons — only enabled when the
   drain interlock is satisfied
 - In-tab confirmation dialog with descriptive warning before execution
 - Action output displayed inline
 
-> The drain interlock is a **hard safety rule**. Power-cycling a node with
-> active Slurm jobs is prevented by construction, both in the UI and in
-> `cops_ipmi_power()`.
+> The power interlock is a **hard fail-closed safety rule**. Confirmation is
+> bound to the actor, target, command, expiration, random nonce, and a hash of
+> the live Slurm evidence. The executor rereads LIVE immediately before IPMI
+> and rejects changed evidence or replay; Time Machine data can never authorize
+> a power operation.
+
+## History and Time Machine
+
+The drawer plots bounded node history from SQLite. A row is added when a
+tracked value changes or the configured heartbeat expires. Fleet snapshots use
+a semantic identity that ignores collection bookkeeping timestamps, so a
+timestamp-only refresh does not create another metadata row or recompress an
+existing payload. Identity reuse is bounded by the restore interval, preserving
+periodic restore points for an unchanged fleet.
+
+Selecting a restore point mounts a historical observation for display. The
+live collector snapshot is left untouched and becomes visible again on
+**Return to LIVE**. While Time Machine is active, console, maintenance, power,
+and other live mutations remain locked.
 
 ## Retiring an asset
 
@@ -215,22 +237,25 @@ sequenceDiagram
 sequenceDiagram
     participant U as User
     participant S as Shiny Server
-    participant G as cops_guard()
+    participant G as Exact capability + live interlock
     participant I as IPMI (via OOB)
     participant A as Audit Log
 
     U->>S: Click "Power OFF"
-    S->>G: cops_guard(auth, role="admin")
-    G-->>S: Authorized
-    S->>S: Check Slurm DRAIN state
-    alt Node is DRAINED
-        S->>S: Show confirmation dialog
+    S->>G: validate bearer owner + bmc:power
+    S->>G: read LIVE; require fresh DRAINED + 0 jobs
+    alt Evidence is trusted
+        G-->>S: actor/target/evidence-bound confirmation
         U->>S: Confirm
-        S->>I: cops_ipmi_power(node, "off")
+        S->>S: consume confirmation (one shot)
+        S->>G: reread LIVE and compare evidence hash
+        G-->>S: Authorized immediately before execution
+        S->>I: cops_ipmi_power(node, "off", evidence_id)
         I-->>S: Result
         S->>A: Log power_off, node, result
         S-->>U: Action output
-    else Node is IDLE/MIXED/ALLOC
-        S-->>U: "POWER CONTROL LOCKED — drain node first"
+    else Evidence missing, stale, changed, or unsafe
+        G-->>S: fail closed; no IPMI invocation
+        S->>A: Log denial reason
     end
 ```

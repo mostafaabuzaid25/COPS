@@ -46,16 +46,49 @@ cops_https_root_ca_info <- function() {
         is.na(file.info(path)$size) || file.info(path)$size < 1L ||
         file.info(path)$size > 1024L * 1024L) next
     result <- tryCatch({
+      path <- normalizePath(path, mustWork = TRUE)
       cert <- openssl::read_cert(path)
       info <- as.list(cert)
       if (!isTRUE(info$self_signed)) stop("configured certificate is not a root CA")
+
+      openssl_bin <- Sys.which("openssl")
+      if (!nzchar(openssl_bin)) stop("OpenSSL certificate validator is unavailable")
+      cert_text <- system2(openssl_bin,
+        c("x509", "-in", shQuote(path), "-noout", "-text"),
+        stdout = TRUE, stderr = TRUE)
+      cert_status <- attr(cert_text, "status") %||% 0L
+      cert_text <- paste(cert_text, collapse = "\n")
+      if (!identical(as.integer(cert_status), 0L) ||
+          !grepl("Basic Constraints[^\n]*\n[^\n]*CA:TRUE", cert_text,
+                 ignore.case = TRUE, perl = TRUE) ||
+          !grepl("Key Usage[^\n]*\n[^\n]*(Certificate Sign|Cert Sign)", cert_text,
+                 ignore.case = TRUE, perl = TRUE)) {
+        stop("configured certificate is not a certificate-signing CA")
+      }
+      validity <- suppressWarnings(system2(openssl_bin,
+        c("x509", "-in", shQuote(path), "-noout", "-checkend", "0"),
+        stdout = FALSE, stderr = FALSE))
+      if (!identical(as.integer(validity), 0L)) stop("configured root CA is expired or not yet valid")
+      valid_from <- as.POSIXct(info$validity[1L],
+                               format = "%b %d %H:%M:%S %Y GMT", tz = "UTC")
+      if (is.na(valid_from) || Sys.time() < valid_from) {
+        stop("configured root CA is not yet valid")
+      }
+
       leaf_path <- trimws(Sys.getenv("SERVER_CERT", ""))
-      if (nzchar(leaf_path) && file.exists(leaf_path)) {
-        leaf <- openssl::read_cert(leaf_path)
-        roots <- openssl::read_cert_bundle(path)
-        if (!isTRUE(openssl::cert_verify(leaf, roots))) {
-          stop("configured root CA does not verify SERVER_CERT")
-        }
+      if (!nzchar(leaf_path) || !file.exists(leaf_path) ||
+          isTRUE(file.info(leaf_path)$isdir)) {
+        stop("SERVER_CERT is unavailable for root relationship validation")
+      }
+      leaf_path <- normalizePath(leaf_path, mustWork = TRUE)
+      leaf <- openssl::read_cert(leaf_path)
+      if (identical(as.character(openssl::sha256(leaf)),
+                    as.character(openssl::sha256(cert)))) {
+        stop("SERVER_CERT must be a distinct leaf certificate")
+      }
+      roots <- openssl::read_cert_bundle(path)
+      if (!isTRUE(openssl::cert_verify(leaf, roots))) {
+        stop("configured root CA does not verify SERVER_CERT")
       }
       digest <- toupper(as.character(openssl::sha256(cert)))
       if (!grepl("^[0-9A-F]{64}$", digest)) stop("root CA fingerprint is invalid")
@@ -67,8 +100,8 @@ cops_https_root_ca_info <- function() {
                            format = "%b %d %H:%M:%S %Y GMT", tz = "UTC")
       list(
         available = TRUE,
-        path = normalizePath(path, mustWork = TRUE),
-        filename = basename(path),
+        path = path,
+        filename = substr(gsub("[^A-Za-z0-9._-]", "_", basename(path)), 1L, 128L),
         fingerprint = fingerprint,
         subject = as.character(info$subject[1L]),
         expires = if (is.na(expiry)) as.character(info$validity[2L]) else
@@ -178,7 +211,7 @@ cops_email_attachment_part <- function(path, boundary) {
   if (!file.exists(path)) return(character())
   size <- as.integer(file.info(path)$size)
   raw <- readBin(path, "raw", n = size)
-  name <- basename(path)
+  name <- substr(gsub("[^A-Za-z0-9._-]", "_", basename(path)), 1L, 128L)
   content_type <- if (grepl("\\.(?:crt|cer|pem)$", name, ignore.case = TRUE)) {
     "application/x-x509-ca-cert"
   } else {

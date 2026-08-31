@@ -34,6 +34,9 @@ The **Config > Notifications** workspace is divided into focused sections:
 
 Only the active section loads its operational data. Opening Config does not
 run database migrations, query delivery history, or scan the metric registry.
+The server revalidates the authenticated bearer session and exact capability
+for each section: `notifications:view` for overview/delivery visibility,
+`notifications:manage` for settings, and `notifications:test` for test mail.
 
 ## Built-in event feeds
 
@@ -264,6 +267,21 @@ The **Test Rule** button executes immediately without changing schedule state.
 **Send Test Email** uses the real branded table and outbox. Successful and
 failed nodes remain together, with transport/script failures in their row.
 
+Custom-rule authority is intentionally separate from the notification
+administrator role:
+
+| Operation | Required capability |
+|---|---|
+| Create, edit, delete, enable/disable | `custom-rules:manage` |
+| Test, execute, or send its table | `custom-rules:execute` |
+
+The default permission map grants these only through the dedicated
+`cops-custom-rule-admin` Linux group. `cops-notify-admin` can manage ordinary
+notification routing but cannot fan out commands. At scheduled evaluation,
+the worker rechecks the rule's `created_by`/`updated_by` owner; a rule whose
+owner no longer has execution permission is disabled as
+`DISABLED_UNAUTHORIZED` before any remote target is contacted.
+
 Custom rules are evaluated by `bin/cops-notify process`, including the call
 after collection. Their effective resolution is the worker/refresh cadence.
 An atomic database claim prevents concurrent workers from executing and
@@ -276,9 +294,9 @@ by `COPS_CUSTOM_RULE_TIMEOUT` and `COPS_CUSTOM_RULE_FANOUT`. Scripts are limited
 to 64 KiB. Normalized CSV output and schedule state are stored in
 `custom_rules`.
 
-> Custom rules are remote code execution by design. Restrict authoring to
-> trusted administrators, use the narrowest scope, test before enabling, and
-> avoid printing secrets.
+> Custom rules are remote code execution by design. Grant the dedicated
+> capabilities only to trusted operators, use the narrowest scope, test before
+> enabling, and avoid printing secrets.
 
 ![Notification pipeline](infographics/notification-pipeline.svg)
 

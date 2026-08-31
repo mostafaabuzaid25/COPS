@@ -35,7 +35,7 @@ con <- cops_notify_db(); DBI::dbExecute(con, "DELETE FROM custom_rules"); DBI::d
 rule <- list(name = "", description = "", script_type = "bash", script_text = "",
              output_type = "csv", interval_minutes = 0, interval_seconds = 0)
 if (cops_custom_rule_validate(rule) != "Rule name is required.") fail("wrong empty-name validation")
-rule$name <- "bash-ok"; rule$script_text <- "echo ok"; rule$interval_seconds <- 1
+rule$name <- "bash-ok"; rule$script_text <- "echo ok"; rule$interval_seconds <- 60
 if (!isTRUE(cops_custom_rule_validate(rule))) fail("valid rule rejected")
 rule$script_type <- "perl"
 if (cops_custom_rule_validate(rule) != "Script type must be bash or python.") fail("script type validation failed")
@@ -45,7 +45,7 @@ if (cops_custom_rule_validate(rule) != "Output type must be CSV or text log.") f
 con <- cops_notify_db()
 rule <- list(name = "unit-bash", description = "test", enabled = 1, script_type = "bash",
   script_text = "echo \"hello,world\"", output_type = "csv", interval_minutes = 0,
-  interval_seconds = 10, dry_run = 0, scope_type = "all", scope_value = "")
+  interval_seconds = 60, dry_run = 0, scope_type = "all", scope_value = "")
 saved <- cops_custom_rule_save(rule, con, actor = "test")
 if (is.null(saved) || !nzchar(saved$rule_id) || cops_custom_rule_get(saved$rule_id, con)$name != "unit-bash")
   fail("CRUD save/get failed")
@@ -124,6 +124,28 @@ res <- cops_custom_rule_run(saved, test_mode = TRUE, con = con, data = snapshot,
 fresh2 <- cops_custom_rule_get(saved$rule_id, con)
 if (fresh2$last_output != fresh$last_output) fail("test mode altered persisted output")
 DBI::dbDisconnect(con)
+
+# Scheduled remote fan-out is disabled when its owner no longer holds the
+# dedicated execution capability; ordinary notification administration is
+# intentionally insufficient.
+con <- cops_notify_db(); rule$name <- "revoked-owner"; rule$dry_run <- 0
+saved <- cops_custom_rule_save(rule, con, actor = "revoked-user")
+DBI::dbExecute(con, "UPDATE custom_rules SET next_run=? WHERE rule_id=?",
+               params = list(past, saved$rule_id))
+cops_is_authorized <- function(username, capability) FALSE
+evaluated <- cops_custom_rules_evaluate(con, snapshot)
+revoked <- cops_custom_rule_get(saved$rule_id, con)
+if (!identical(evaluated[[saved$rule_id]]$status, "DISABLED_UNAUTHORIZED") ||
+    as.integer(revoked$enabled) != 0L) fail("revoked custom-rule owner was still executable")
+DBI::dbDisconnect(con)
+
+custom_server <- paste(readLines("R/rule_custom_server.R", warn = FALSE), collapse = "\n")
+permissions <- paste(readLines("R/auth_permissions.R", warn = FALSE), collapse = "\n")
+if (!grepl('escape = TRUE', custom_server, fixed = TRUE)) fail("custom rule table is not escaped")
+if (!grepl('custom-rules:execute', permissions, fixed = TRUE) ||
+    grepl('"cops-notify-admin" = c("notifications:view", "notifications:manage",\n                             "notifications:test", "custom-rules:execute"', permissions, fixed = TRUE)) {
+  fail("custom rule execution was not separated from notification administration")
+}
 
 con <- cops_notify_db(); DBI::dbExecute(con, "DELETE FROM custom_rules"); DBI::dbDisconnect(con)
 cat("custom rule fan-out tests: OK\n")
