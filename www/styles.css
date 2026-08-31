@@ -2584,3 +2584,34 @@ hr { border-color: var(--cops-border); }
 .cops-custom-interval-unit .form-control {
   text-align: center;
 }
+
+/* Deliberate, audited asset-retirement confirmation. */
+.cops-retire-confirm {
+  display: grid;
+  gap: 12px;
+  color: var(--cops-text);
+}
+
+.cops-retire-confirm .cops-banner {
+  margin: 0 0 2px;
+}
+
+.cops-retire-confirm .form-group {
+  margin: 0;
+}
+
+.cops-retire-confirm textarea.form-control {
+  min-height: 86px;
+  border-color: var(--cops-border-2);
+  background: var(--cops-bg-1);
+  color: var(--cops-text);
+}
+
+.cops-retire-confirm .checkbox {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--cops-border);
+  border-left: 3px solid var(--cops-warn);
+  border-radius: 5px;
+  background: var(--cops-bg-2);
+}

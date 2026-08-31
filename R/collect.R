@@ -896,6 +896,11 @@ cops_read_inventory <- function(path = COPS_RACKS_PATH) {
 
   # Normalize type to lower case for classification.
   if ("type" %in% names(df)) df$type <- tolower(df$type)
+  # Defense in depth: an archived asset is never a collection target, even if
+  # a stale or manually restored CSV row temporarily still references it.
+  if (exists("cops_retired_filter_inventory", mode = "function")) {
+    df <- cops_retired_filter_inventory(df)
+  }
   df
 }
 

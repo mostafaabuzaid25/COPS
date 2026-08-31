@@ -290,6 +290,21 @@ cops_main_app_ui <- function() {
         uiOutput("issues_view"))
     ),
 
+    tabPanel("INVENTORY", value = "Inventory",
+      div(style = "padding: 12px 14px;",
+        tabsetPanel(id = "inventory_tabs", type = "tabs",
+          tabPanel("Active",
+            uiOutput("inventory_summary"),
+            DT::DTOutput("inventory_table")
+          ),
+          tabPanel("Retired",
+            uiOutput("retired_inventory_summary"),
+            DT::DTOutput("retired_inventory_table")
+          )
+        )
+      )
+    ),
+
     tabPanel("Network Topology",
       div(style = "padding: 12px 14px;",
         uiOutput("network_toolbar"),
@@ -648,6 +663,17 @@ server <- function(input, output, session) {
   cache_mtime <- reactiveVal(NULL)
   refresh_in_progress <- reactiveVal(FALSE)
   layout_trigger <- reactiveVal(0)
+  retired_trigger <- reactiveVal(0)
+  retired_store_version <- reactivePoll(
+    2000, session,
+    checkFunc = function() cops_retired_version(),
+    valueFunc = function() cops_retired_version()
+  )
+  retired_records <- reactive({
+    retired_trigger()
+    retired_store_version()
+    cops_retired_records()
+  })
   info <- cops_cache_info()
   if (!is.null(info)) cache_mtime(info$mtime)
 
@@ -717,6 +743,7 @@ server <- function(input, output, session) {
   view_data <- reactive({
     layout_trigger()  # direct dependency: invalidate on layout edits
     data <- raw_snapshot()
+    if (!is.null(data)) data <- cops_retired_filter_snapshot(data, retired_records())
     local_layout <- rack_layout()
     if (is.null(data)) {
       # Fresh install: no snapshot yet. Build minimal data from rack CSV
@@ -1527,65 +1554,91 @@ server <- function(input, output, session) {
                      type = "message", duration = 3)
   })
 
-  # --- node removal --------------------------------------------------------
+  # --- node retirement -----------------------------------------------------
 
-  observeEvent(input$remove_node, {
+  observeEvent(input$retire_node, {
+    if (!cops_guard(authenticated, session_role, "admin", session)) return()
     node <- current_node()
-    if (is.null(node)) return()
+    if (is.null(node) || !nzchar(node)) return()
+    nd <- isolate(node_data())
+    active_jobs <- suppressWarnings(as.integer(cops_or_dash(nd$slurm$active_jobs, "0")))
+    if (is.na(active_jobs)) active_jobs <- 0L
     showModal(modalDialog(
-      title = sprintf("Remove %s?", node),
-      div(class = "cops-commission-error",
-          "This will delete the node from the rack layout CSV."),
+      title = sprintf("Retire asset %s?", node),
+      size = "m",
+      div(class = "cops-retire-confirm",
+        div(class = "cops-banner cops-banner-warn",
+          strong("This removes the asset from active COPS inventory and collection. "),
+          "Its final inventory assignment and complete current node snapshot will remain available in Inventory > Retired."),
+        cops_kv("Node", node),
+        cops_kv("Power", cops_or_dash(nd$bmc$power_state, "unknown")),
+        cops_kv("Active jobs", active_jobs),
+        textAreaInput("retire_reason", "Retirement reason", rows = 3,
+                      placeholder = "Example: decommissioned after lifecycle replacement"),
+        checkboxInput("retire_ack",
+          "I understand this does not drain Slurm, stop jobs, or power off the hardware.",
+          value = FALSE)
+      ),
       footer = tagList(
         modalButton("Cancel"),
-        actionButton("remove_confirm", "Remove", class = "btn btn-sm btn-danger")
+        actionButton("retire_confirm", "Retire asset", icon = icon("archive"),
+                     class = "btn btn-sm btn-danger")
       ),
       easyClose = TRUE
     ))
-  })
+  }, ignoreInit = TRUE)
 
-  observeEvent(input$remove_confirm, {
-    node <- current_node()
+  observeEvent(input$retire_confirm, {
     if (!cops_guard(authenticated, session_role, "admin", session)) return()
-    data <- view_data()
-    slot <- find_node_rack_slot(data, node)
-    # Also try legacy name lookup — rack CSV uses legacy names (node01)
-    # while the snapshot uses Slurm names (nodet01)
-    legacy_node <- cops_legacy_name(node)
-    slot_legacy <- find_node_rack_slot(data, legacy_node)
-    rack_file <- COPS_CONFIG$racks_file
-    if (!nzchar(rack_file) || !file.exists(rack_file)) {
-      removeModal()
-      showModal(modalDialog(title = "Remove", "Racks file not found.", easyClose = TRUE))
+    node <- current_node()
+    if (is.null(node) || !nzchar(node)) return()
+    reason <- trimws(cops_or_dash(input$retire_reason, ""))
+    if (!nzchar(reason)) {
+      showNotification("Enter a retirement reason so the asset record remains auditable.",
+                       type = "error", duration = 5)
       return()
     }
-    inventory <- cops_inventory_frame(rack_file)
-    if (is.null(inventory)) {
-      removeModal()
-      showNotification("Inventory CSV is malformed.", type = "error", duration = 5)
+    if (!isTRUE(input$retire_ack)) {
+      showNotification("Confirm that retirement does not perform scheduler or power actions.",
+                       type = "error", duration = 5)
       return()
     }
-    remove <- cops_inventory_match(inventory, node) |
-              cops_inventory_match(inventory, legacy_node)
-    if (!is.null(slot)) remove <- remove | (inventory$rack == slot$rack & inventory$hostname == node)
-    if (!is.null(slot_legacy)) remove <- remove | (inventory$rack == slot_legacy$rack & inventory$hostname == legacy_node)
-    removed <- any(remove)
-    if (removed && !cops_inventory_write(inventory[!remove, , drop = FALSE], rack_file)) {
-      removeModal()
-      showNotification("Could not update inventory.", type = "error", duration = 5)
+    nd <- isolate(node_data())
+    if (is.null(nd)) {
+      data <- isolate(view_data())
+      resolved <- if (!is.null(data) && !is.null(data$nodes)) cops_resolve_node(node, data$nodes) else NULL
+      if (!is.null(resolved)) nd <- data$nodes[[resolved]]
+    }
+    actor <- cops_or_dash(session_user(), "unknown")
+    result <- tryCatch(
+      cops_retire_asset(node = node, inventory_path = COPS_CONFIG$racks_file,
+                        snapshot = nd, actor = actor, reason = reason),
+      error = function(error) error
+    )
+    if (inherits(result, "error")) {
+      cops_audit_log("asset_retire", target = node, reason = reason,
+                     result = paste("failed", conditionMessage(result)),
+                     actor = actor, session_id = session_id)
+      showNotification(paste("Could not retire asset:", conditionMessage(result)),
+                       type = "error", duration = 8)
       return()
     }
-    layout_trigger(layout_trigger() + 1)
-    inv_table_trigger(inv_table_trigger() + 1)
+    cops_audit_log("asset_retire", target = node, reason = reason,
+                   result = "success", actor = actor, session_id = session_id)
+    layout_trigger(layout_trigger() + 1L)
+    inv_table_trigger(inv_table_trigger() + 1L)
+    retired_trigger(retired_trigger() + 1L)
+    isolate({
+      current_node(NULL)
+      node_data(NULL)
+      sel_data(NULL)
+    })
     removeModal()
-    if (removed) {
-      showNotification(sprintf("Removed %s from rack layout", node),
-                       type = "message", duration = 3)
-    } else {
-      showNotification(sprintf("%s was not in rack layout (no CSV row matched). Snapshot data will clear on next refresh.", node),
-                       type = "warning", duration = 5)
-    }
-  })
+    showNotification(
+      sprintf("Retired %s. Archived the final snapshot and removed %d active inventory row%s.",
+              node, result$removed_rows, if (result$removed_rows == 1L) "" else "s"),
+      type = "message", duration = 7)
+  }, ignoreInit = TRUE)
 
   # --- node drawer ---------------------------------------------------------
 
@@ -1856,7 +1909,7 @@ server <- function(input, output, session) {
               cops_pill("NOT IN SNAPSHOT", "bad"),
               actionButton("edit_ru", "Edit layout", icon = icon("edit"),
                            class = "btn btn-xs btn-default"),
-              actionButton("remove_node", "Remove", icon = icon("trash"),
+              actionButton("retire_node", "RETIRE ASSET", icon = icon("archive"),
                            class = "btn btn-xs btn-danger")
             )
           ),
@@ -2176,6 +2229,89 @@ server <- function(input, output, session) {
     dt
   })
 
+  retired_inventory_frame <- reactive({
+    records <- retired_records()
+    if (!length(records)) return(NULL)
+    rows <- lapply(records, function(record) {
+      inventory_rows <- if (is.list(record$inventory_rows)) record$inventory_rows else list()
+      inventory <- if (length(inventory_rows)) inventory_rows[[1L]] else list()
+      snapshot <- if (is.list(record$snapshot)) record$snapshot else list()
+      hardware <- if (is.list(snapshot$hardware)) snapshot$hardware else list()
+      data.frame(
+        RecordKey = cops_retired_text(record$asset_id),
+        Asset = cops_retired_text(record$asset_name, "—"),
+        Status = "RETIRED",
+        `Retired At` = cops_retired_text(record$retirement$retired_at, "—"),
+        `Retired By` = cops_retired_text(record$retirement$retired_by, "—"),
+        Reason = cops_retired_text(record$retirement$reason, "—"),
+        Rack = cops_retired_text(inventory$rack, "—"),
+        RU = cops_retired_text(inventory$ru, "—"),
+        Cluster = cops_cluster_display(cops_retired_text(inventory$cluster, cops_retired_text(snapshot$cluster, "—"))),
+        Type = cops_retired_text(inventory$type, cops_retired_text(snapshot$type, "—")),
+        Model = cops_retired_text(hardware$model, cops_retired_text(hardware$product_name, "—")),
+        Serial = cops_retired_text(hardware$serial, cops_retired_text(hardware$serial_number, "—")),
+        `Final Snapshot` = cops_retired_text(snapshot$collected_at, "—"),
+        stringsAsFactors = FALSE, check.names = FALSE
+      )
+    })
+    frame <- do.call(rbind, rows)
+    frame[order(frame$`Retired At`, decreasing = TRUE), , drop = FALSE]
+  })
+
+  output$retired_inventory_summary <- renderUI({
+    frame <- retired_inventory_frame()
+    count <- if (is.null(frame)) 0L else nrow(frame)
+    tagList(
+      div(class = "cops-legend",
+        span(sprintf("%d retired asset%s", count, if (count == 1L) "" else "s")),
+        span("Read-only archive"),
+        span("Excluded from collection")),
+      div(class = "cops-note",
+        "Select an asset to open its preserved final node drawer. Retired records retain inventory, hardware, telemetry, topology, scheduler, job, and SEL evidence without exposing operational controls.")
+    )
+  })
+
+  output$retired_inventory_table <- DT::renderDT({
+    frame <- retired_inventory_frame()
+    if (is.null(frame)) {
+      frame <- data.frame(
+        RecordKey = character(0), Asset = character(0), Status = character(0),
+        `Retired At` = character(0), `Retired By` = character(0), Reason = character(0),
+        Rack = character(0), RU = character(0), Cluster = character(0), Type = character(0),
+        Model = character(0), Serial = character(0), `Final Snapshot` = character(0),
+        check.names = FALSE
+      )
+    }
+    dt <- DT::datatable(frame, rownames = FALSE, selection = "single", filter = "top",
+      options = list(
+        pageLength = 25, scrollX = TRUE, order = list(list(3, "desc")), stateSave = TRUE,
+        columnDefs = list(
+          list(targets = 0, visible = FALSE, searchable = FALSE),
+          list(targets = "_all", className = "dt-head-left")
+        ),
+        dom = "lfrtip"
+      ),
+      class = "compact stripe hover")
+    DT::formatStyle(dt, "Status", color = "var(--cops-warn)", fontWeight = "bold")
+  })
+
+  observeEvent(input$retired_inventory_table_rows_selected, {
+    frame <- retired_inventory_frame()
+    selected <- input$retired_inventory_table_rows_selected
+    if (is.null(frame) || is.null(selected) || !length(selected)) return()
+    key <- frame$RecordKey[selected[1L]]
+    record <- retired_records()[[key]]
+    if (is.null(record)) return()
+    node <- cops_retired_node(record)
+    showModal(modalDialog(
+      title = sprintf("Retired asset — %s", record$asset_name),
+      size = "xl", easyClose = TRUE,
+      footer = modalButton("Close"),
+      cops_node_drawer(node, selected_tab = "Overview", retired = TRUE,
+                       retirement_record = record)
+    ))
+  }, ignoreInit = TRUE)
+
   # Selecting a row in the Inventory list opens the same drawer as a rack slot and
   # resets any per-node state from the previous selection.
   observeEvent(input$inventory_table_rows_selected, {
@@ -2216,7 +2352,7 @@ server <- function(input, output, session) {
               cops_pill("NOT IN SNAPSHOT", "bad"),
               actionButton("edit_ru", "Edit layout", icon = icon("edit"),
                            class = "btn btn-xs btn-default"),
-              actionButton("remove_node", "Remove", icon = icon("trash"),
+              actionButton("retire_node", "RETIRE ASSET", icon = icon("archive"),
                            class = "btn btn-xs btn-danger")
             )
           ),

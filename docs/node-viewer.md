@@ -22,7 +22,8 @@ The drawer header shows:
 - **Location** — rack / RU (or "unracked")
 - **Status pills** — power state, health, Slurm state, SSH status, active job count
 - **Edit layout** button (admin) — opens the RU editor modal
-- **Remove** button (admin) — removes the node from the rack CSV
+- **Retire Asset** button (admin) — archives the final node record and removes
+  the asset from active inventory
 
 ## Tabs
 
@@ -140,6 +141,28 @@ console, and power control:
 > active Slurm jobs is prevented by construction, both in the UI and in
 > `cops_ipmi_power()`.
 
+## Retiring an asset
+
+**Retire Asset** is an inventory/lifecycle action; it does not drain Slurm,
+stop jobs, or power off hardware. The confirmation requires an administrator,
+a retirement reason, and explicit acknowledgement of that boundary.
+
+On confirmation COPS performs one guarded archive transaction:
+
+1. writes a root-protected JSON record containing the canonical inventory row
+   and final normalized node snapshot;
+2. redacts password, secret, token, private-key, and credential fields;
+3. removes every matching canonical/high-bandwidth/low-bandwidth/SSH alias from
+   the active inventory CSV;
+4. excludes the asset from collection, rack/network views, health totals, and
+   active inventory; and
+5. writes an `asset_retire` audit event.
+
+Open **Inventory > Retired** to search the archive. Selecting a row opens a
+read-only drawer with Overview, static Topology, Cluster / Groups, Jobs,
+archived SEL, BIOS/Hardware, and Retirement provenance. Operational controls
+are absent from the retired drawer.
+
 ## Node not in snapshot
 
 If a clicked node exists in the rack CSV but not in the current snapshot
@@ -147,7 +170,7 @@ If a clicked node exists in the rack CSV but not in the current snapshot
 
 - "NOT IN SNAPSHOT" pill
 - Location & Identity section from the rack CSV
-- Edit layout and Remove buttons
+- Edit layout and Retire Asset buttons
 - Status: "Node not found in current snapshot"
 
 ## Related documentation

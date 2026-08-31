@@ -133,6 +133,11 @@ identity fixed while snapshot updates refresh its contents.
 Component values can be **live**, **derived**, **inferred**, **stale**, or
 **unavailable**. Derived capacity is never presented as a live reading.
 
+The header's **Retire Asset** action is admin-only. It archives the final
+inventory and node snapshot, removes the node from active collection, and
+requires a reason plus acknowledgement that retirement does not drain, stop,
+or power off the server.
+
 ### Maintenance actions
 
 Drain/resume, power, and SEL clear actions require confirmation, authorization,
@@ -361,6 +366,13 @@ names, SSH target, hardware type, BMC address/user, and BMC check state. Validat
 overlaps, heights, hostnames, addresses, and required columns before saving.
 Because collection can update inventory facts, inspect `git status` before
 committing a deployed checkout.
+
+The main **Inventory** page separates **Active** and **Retired** assets. Active
+rows open the live node drawer. Retired rows remain searchable and open a
+read-only copy of the final node drawer, including the last hardware, topology,
+scheduler, jobs, SEL, and retirement provenance. Retired aliases are excluded
+from future IPMI/SSH collection even if a stale CSV row is accidentally
+restored.
 
 ### Infrastructure groups
 

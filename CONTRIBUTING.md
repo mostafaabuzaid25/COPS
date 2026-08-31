@@ -24,6 +24,7 @@ for file in R/*.R app.R; do
   Rscript --vanilla -e "invisible(parse('$file'))"
 done
 Rscript --vanilla tests/test-collection.R
+Rscript --vanilla tests/test-retired-assets.R
 Rscript --vanilla tests/test-rule-engine.R
 Rscript --vanilla tests/test-notifications.R
 Rscript --vanilla tests/test-custom-rules.R

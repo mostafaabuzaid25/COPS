@@ -277,7 +277,8 @@ check_directories <- function() {
     if (!is.null(site$log_dir) && nzchar(as.character(site$log_dir[1]))) as.character(site$log_dir[1]) else "/var/log/cops-hpc-ops",
     if (!is.null(site$auth_db) && nzchar(as.character(site$auth_db[1]))) dirname(as.character(site$auth_db[1])) else "/var/lib/cops-auth",
     if (!is.null(site$auth_db) && nzchar(as.character(site$auth_db[1]))) file.path(dirname(as.character(site$auth_db[1])), "control") else "/var/lib/cops-auth/control",
-    if (!is.null(site$sel_archive_dir) && nzchar(as.character(site$sel_archive_dir[1]))) as.character(site$sel_archive_dir[1]) else "/var/lib/cops/sel-archive"
+    if (!is.null(site$sel_archive_dir) && nzchar(as.character(site$sel_archive_dir[1]))) as.character(site$sel_archive_dir[1]) else "/var/lib/cops/sel-archive",
+    if (!is.null(site$retired_assets_dir) && nzchar(as.character(site$retired_assets_dir[1]))) as.character(site$retired_assets_dir[1]) else "/var/lib/cops/retired-assets"
   )
   for (p in paths) {
     if (file_exists(p)) pass("directory exists: ", p) else warn("directory missing: ", p)

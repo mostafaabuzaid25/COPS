@@ -7,6 +7,7 @@ Useful commands and runtime details discovered while working on this repo.
 ```bash
 Rscript --vanilla -e 'res <- parse("app.R"); cat("app.R parses OK\n")'
 Rscript --vanilla tests/test-collection.R   # expected: collection architecture tests: OK
+Rscript --vanilla tests/test-retired-assets.R # expected: retired asset tests: OK
 Rscript --vanilla tests/test-rule-engine.R  # expected: rule engine tests: OK
 Rscript --vanilla tests/test-network-tree.R  # expected: network tree tests: OK
 Rscript --vanilla tests/test-network-flow.R  # expected: network flow tests: OK

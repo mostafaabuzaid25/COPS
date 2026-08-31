@@ -1,0 +1,128 @@
+#!/usr/bin/env Rscript
+
+repo <- normalizePath(file.path(dirname(commandArgs(FALSE)[grep("^--file=", commandArgs(FALSE))]), ".."),
+                      mustWork = FALSE)
+if (!dir.exists(file.path(repo, "R"))) repo <- normalizePath(getwd())
+
+tmp <- tempfile("cops-retired-assets-")
+dir.create(tmp, recursive = TRUE)
+on.exit(unlink(tmp, recursive = TRUE), add = TRUE)
+archive <- file.path(tmp, "lib", "retired-assets")
+inventory_path <- file.path(tmp, "racks.csv")
+
+Sys.setenv(
+  COPS_APP_DIR = repo,
+  COPS_LIB_DIR = file.path(tmp, "lib"),
+  COPS_RETIRED_ASSETS_DIR = archive
+)
+
+source(file.path(repo, "R", "site.R"))
+source(file.path(repo, "R", "utils.R"))
+source(file.path(repo, "R", "rack_config.R"))
+source(file.path(repo, "R", "retired_assets.R"))
+
+expect <- function(value, message) if (!isTRUE(value)) stop(message, call. = FALSE)
+
+inventory <- data.frame(
+  hostname = c("node01", "node02"), rack = c("KH01", "KH01"), ru = c("10", "8"),
+  height = c("2", "2"), cluster = c("alpha", "alpha"),
+  high_bw = c("nodet01", "nodet02"), low_bw = c("node01", "node02"),
+  ssh_host = c("nodet01", "nodet02"), type = c("GPU", "CPU"),
+  bmc_ip = c("192.0.2.10", "192.0.2.11"), bmc_user = c("admin", "admin"),
+  bmc_check = c("lanplus", "lanplus"), stringsAsFactors = FALSE
+)
+expect(cops_inventory_write(inventory, inventory_path), "test inventory write")
+
+snapshot <- list(
+  node = "nodet01", hostname = "node01", cluster = "alpha", type = "GPU",
+  collected_at = "2026-08-30T20:00:00Z",
+  location = list(rack = "KH01", rack_unit = "10", height = "2"),
+  hardware = list(status = "ok", manufacturer = "Example", model = "GX-1",
+                  serial = "SER-001", password = "must-not-archive"),
+  inventory = list(psus = list(list(name = "PSU1", status = "ok"))),
+  bmc = list(status = "ok", power_state = "off", private_key = "must-not-archive"),
+  ssh = list(status = "reachable", state = "collected"),
+  slurm = list(status = "ok", state = "DRAINED", active_jobs = 0L),
+  health = list(state = "HEALTHY"), jobs = list(), gpu = list(status = "ok"),
+  sources = list(ipmi = list(state = "collected"), ssh = list(state = "collected"),
+                 slurm = list(state = "collected"))
+)
+
+result <- cops_retire_asset(
+  node = "nodet01", inventory_path = inventory_path, snapshot = snapshot,
+  actor = "test-admin", reason = "Lifecycle replacement", root = archive
+)
+expect(isTRUE(result$ok), "retirement transaction succeeds")
+expect(identical(result$removed_rows, 1L), "exactly one active inventory row removed")
+expect(file.exists(result$path), "durable retired record exists")
+expect(identical(as.character(file.info(result$path)$mode), "600"), "retired record is owner-readable only")
+
+active <- cops_inventory_frame(inventory_path)
+expect(identical(active$hostname, "node02"), "retired node removed from active inventory")
+
+records <- cops_retired_records(archive)
+expect(length(records) == 1L, "one retired record is listed")
+record <- records[[1L]]
+expect(identical(record$asset_name, "node01"), "canonical inventory hostname preserved")
+expect(identical(record$inventory_rows[[1L]]$rack, "KH01"), "rack assignment preserved")
+expect(identical(record$snapshot$hardware$model, "GX-1"), "hardware snapshot preserved")
+expect(identical(record$retirement$reason, "Lifecycle replacement"), "retirement reason preserved")
+expect(cops_retired_is("nodet01", records), "high-bandwidth alias is retired")
+expect(cops_retired_is("node01", records), "canonical hostname is retired")
+
+archive_json <- paste(readLines(result$path, warn = FALSE), collapse = "\n")
+expect(!grepl("must-not-archive", archive_json, fixed = TRUE), "sensitive values are redacted")
+expect(!grepl('"password"|"private_key"', archive_json), "sensitive keys are redacted")
+
+filtered_inventory <- cops_retired_filter_inventory(inventory, records)
+expect(identical(filtered_inventory$hostname, "node02"), "collector inventory filter excludes retired aliases")
+filtered_snapshot <- cops_retired_filter_snapshot(list(nodes = list(nodet01 = snapshot,
+  nodet02 = modifyList(snapshot, list(node = "nodet02", hostname = "node02"))), meta = list(node_count = 2L)), records)
+expect(identical(names(filtered_snapshot$nodes), "nodet02"), "active snapshot excludes retired node")
+expect(identical(filtered_snapshot$meta$node_count, 1L), "active node total is recomputed")
+
+archived_node <- cops_retired_node(record)
+expect(identical(archived_node$node, "nodet01"), "archived drawer keeps final node identity")
+expect(identical(archived_node$retirement$retired_by, "test-admin"), "archived drawer exposes provenance")
+
+duplicate <- tryCatch({
+  cops_retire_asset("node01", inventory_path, snapshot, "test-admin", "duplicate", archive)
+  NULL
+}, error = identity)
+expect(inherits(duplicate, "error"), "duplicate retirement is rejected")
+expect(inherits(tryCatch(cops_retired_root("/", create = FALSE), error = identity), "error"),
+       "unsafe archive root is rejected")
+
+app_text <- paste(readLines(file.path(repo, "app.R"), warn = FALSE), collapse = "\n")
+node_ui_text <- paste(readLines(file.path(repo, "R", "node_ui.R"), warn = FALSE), collapse = "\n")
+collect_text <- paste(readLines(file.path(repo, "R", "collect.R"), warn = FALSE), collapse = "\n")
+for (needle in c('tabPanel("INVENTORY"', 'tabPanel("Retired"',
+                 'input$retire_confirm', 'retired_inventory_table_rows_selected',
+                 'cops_retired_filter_snapshot')) {
+  expect(grepl(needle, app_text, fixed = TRUE), paste("application wiring missing", needle))
+}
+for (needle in c('actionButton("retire_node"', '"RETIRED ASSET"',
+                 'retired = FALSE', 'cops_tab_retirement')) {
+  expect(grepl(needle, node_ui_text, fixed = TRUE), paste("drawer wiring missing", needle))
+}
+expect(grepl("cops_retired_filter_inventory", collect_text, fixed = TRUE),
+       "collector defense-in-depth filter is wired")
+
+suppressPackageStartupMessages({
+  library(shiny)
+  library(ipaddress)
+})
+source(file.path(repo, "R", "app_sources.R"))
+drawer_html <- as.character(cops_node_drawer(cops_retired_node(record), retired = TRUE,
+                                             retirement_record = record))
+expect(grepl("RETIRED ASSET", drawer_html, fixed = TRUE), "retired drawer is visibly labeled")
+expect(grepl("Retirement", drawer_html, fixed = TRUE), "retired drawer includes provenance tab")
+expect(!grepl("maint_drain|power_off|retire_node", drawer_html),
+       "retired drawer does not expose operational actions")
+active_drawer_html <- as.character(cops_node_drawer(cops_retired_node(record), retired = FALSE))
+expect(grepl('id="retire_node"', active_drawer_html, fixed = TRUE),
+       "active node drawer exposes the retirement action")
+expect(!grepl('id="remove_node"', active_drawer_html, fixed = TRUE),
+       "active node drawer no longer exposes destructive removal")
+
+cat("retired asset tests: OK\n")

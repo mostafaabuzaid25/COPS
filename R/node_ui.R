@@ -930,7 +930,7 @@ cops_tab_sel <- function(node) {
 }
 
 #' Render the SEL content from a collected result.
-cops_render_sel <- function(result, node_name) {
+cops_render_sel <- function(result, node_name, read_only = FALSE) {
   if (is.null(result) || !isTRUE(result$ok)) {
     err <- if (!is.null(result)) result$error else NULL
     status <- if (!is.null(err)) cops_or_dash(err$status) else "unknown"
@@ -973,13 +973,17 @@ cops_render_sel <- function(result, node_name) {
     else NULL)
 
   # Action bar
-  actions <- div(class = "cops-sel-actions",
-    actionButton("sel_refresh_btn", "Refresh", icon = icon("refresh"),
-                 class = "btn btn-sm"),
-    downloadButton("sel_export_btn", "Export CSV", class = "btn btn-sm"),
-    actionButton("sel_clear_btn", "Clear SEL", icon = icon("trash"),
-                 class = "btn btn-sm btn-danger")
-  )
+  actions <- if (isTRUE(read_only)) {
+    div(class = "cops-note", "Archived SEL evidence from the final active snapshot. Controls are disabled for retired assets.")
+  } else {
+    div(class = "cops-sel-actions",
+      actionButton("sel_refresh_btn", "Refresh", icon = icon("refresh"),
+                   class = "btn btn-sm"),
+      downloadButton("sel_export_btn", "Export CSV", class = "btn btn-sm"),
+      actionButton("sel_clear_btn", "Clear SEL", icon = icon("trash"),
+                   class = "btn btn-sm btn-danger")
+    )
+  }
 
   # Events table — no summary cards, just the table with text labels
   if (length(events) == 0) {
@@ -1346,7 +1350,7 @@ cops_power_label <- function(node) {
          list(text = "POWER STATE UNAVAILABLE", kind = "warn"))
 }
 
-cops_node_header <- function(node) {
+cops_node_header <- function(node, retired = FALSE) {
   loc_info <- if (is.null(node$location)) list(rack = NULL, rack_unit = NULL) else node$location
   loc <- if (is.null(loc_info$rack)) "unracked"
          else sprintf("%s / U%s", loc_info$rack, loc_info$rack_unit)
@@ -1363,6 +1367,7 @@ cops_node_header <- function(node) {
       div(class = "cops-ds-drawer-sub", loc)
     ),
     div(class = "cops-ds-flex-row cops-ds-drawer-badges",
+      if (isTRUE(retired)) cops_ds_pill("RETIRED ASSET", "muted") else NULL,
       cops_ds_pill(pw$text, cops_ds_state_kind(tolower(as.character(pw$text)))),
       cops_ds_pill_state(node$health$state),
       cops_ds_pill_state(slurm_state, text = paste("SLURM", slurm_state)),
@@ -1373,31 +1378,68 @@ cops_node_header <- function(node) {
       if (length(node$slurm$active_jobs) > 0 && !is.null(node$slurm$active_jobs) && node$slurm$active_jobs[1] > 0)
         cops_ds_pill(sprintf("%s JOBS", node$slurm$active_jobs[1]), "info") else NULL
     ),
-    div(class = "cops-ds-drawer-actions",
-      actionButton("node_refresh", "REFRESH NODE", icon = icon("sync"),
-                   class = "btn btn-xs btn-primary"),
-      actionButton("edit_ru", "Edit layout", icon = icon("edit"),
-                   class = "btn btn-xs btn-default"),
-      if (!is.null(loc_info$rack))
-        actionButton("remove_node", "Remove", icon = icon("trash"),
-                     class = "btn btn-xs btn-danger") else NULL
+    if (!isTRUE(retired)) {
+      div(class = "cops-ds-drawer-actions",
+        actionButton("node_refresh", "REFRESH NODE", icon = icon("sync"),
+                     class = "btn btn-xs btn-primary"),
+        actionButton("edit_ru", "Edit layout", icon = icon("edit"),
+                     class = "btn btn-xs btn-default"),
+        actionButton("retire_node", "RETIRE ASSET", icon = icon("archive"),
+                     class = "btn btn-xs btn-danger")
+      )
+    } else NULL
+  )
+}
+
+#' Read-only provenance panel appended to an archived node drawer.
+cops_tab_retirement <- function(record) {
+  retirement <- if (is.list(record$retirement)) record$retirement else list()
+  rows <- if (is.list(record$inventory_rows)) record$inventory_rows else list()
+  row <- if (length(rows)) rows[[1L]] else list()
+  tagList(
+    div(class = "cops-banner cops-banner-warn",
+      strong("Read-only retired asset. "),
+      "This record is excluded from active inventory, collection, topology, health totals, and operational actions."),
+    cops_section("Retirement record",
+      cops_kv("Status", cops_pill("RETIRED", "muted")),
+      cops_kv("Retired at", cops_or_dash(retirement$retired_at, "unknown")),
+      cops_kv("Retired by", cops_or_dash(retirement$retired_by, "unknown")),
+      cops_kv("Reason", cops_or_dash(retirement$reason, "No reason supplied")),
+      cops_kv("Asset ID", cops_or_dash(record$asset_id, "unknown"))
+    ),
+    cops_section("Final inventory assignment",
+      cops_kv("Hostname", cops_or_dash(row$hostname, record$asset_name)),
+      cops_kv("Rack / RU", sprintf("%s / U%s", cops_or_dash(row$rack, "—"), cops_or_dash(row$ru, "—"))),
+      cops_kv("Height", if (nzchar(cops_or_dash(row$height, ""))) paste0(row$height, "U") else "—"),
+      cops_kv("Cluster", cops_or_dash(row$cluster, "—")),
+      cops_kv("Type", cops_or_dash(row$type, "—")),
+      cops_kv("High-bandwidth name", cops_or_dash(row$high_bw, "—")),
+      cops_kv("Low-bandwidth name", cops_or_dash(row$low_bw, "—")),
+      cops_kv("SSH host", cops_or_dash(row$ssh_host, "—")),
+      cops_kv("BMC IP", cops_or_dash(row$bmc_ip, "—"))
     )
   )
 }
 
 #' Full node drawer with tabs (rule 17, plus Console listed as Phase 6).
-cops_node_drawer <- function(node, telemetry = NULL, selected_tab = "Overview") {
+cops_node_drawer <- function(node, telemetry = NULL, selected_tab = "Overview",
+                             retired = FALSE, retirement_record = NULL) {
   tabs <- list(
     tabPanel("Overview",       cops_tab_overview(node)),
-    tabPanel("Topology",       cops_tab_topology(node, telemetry)),
+    tabPanel("Topology",       cops_tab_topology(node, telemetry, read_only = retired)),
     tabPanel("Cluster / Groups", cops_tab_slurm(node)),
     tabPanel("Jobs",           cops_tab_jobs(node)),
-    tabPanel("SEL",            cops_tab_sel(node)),
+    tabPanel("SEL",            if (isTRUE(retired)) {
+      result <- cops_sel_from_node(node)
+      if (is.null(result)) div(class = "cops-empty", "No archived SEL evidence in the final snapshot.")
+      else cops_render_sel(result, node$node, read_only = TRUE)
+    } else cops_tab_sel(node)),
     tabPanel("BIOS/Hardware",  cops_tab_bios(node)),
-    tabPanel("Maintenance",    cops_tab_console(node))
+    if (isTRUE(retired)) tabPanel("Retirement", cops_tab_retirement(retirement_record))
+    else tabPanel("Maintenance", cops_tab_console(node))
   )
   tagList(
-    cops_node_header(node),
+    cops_node_header(node, retired = retired),
     div(class = "cops-ds-tabs",
       do.call(tabsetPanel, c(list(id = "node_tabs", type = "tabs", selected = selected_tab), tabs)))
   )

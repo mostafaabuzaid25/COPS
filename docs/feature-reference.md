@@ -14,6 +14,7 @@ service, hardware capability, and user permission are present.
 | **Clusters** | Cluster filter, Slurm node state, partitions, allocation, reasons, GRES | Slurm collector |
 | **Jobs** | Running/completing job inventory and resource details | Slurm collector |
 | **Hardware Issues** | Consolidated health, sensor, SEL, reachability, and hardware findings | IPMI + SSH + Slurm |
+| **Inventory** | Searchable active fleet plus durable read-only retired assets and preserved final node drawers | Rack CSV + retired asset archive + merged snapshot |
 | **Network Topology** | Domain → subnet → node flow, lazy expansion, search, filters, subnet details, interface/routes/BMC tables and health | OS network discovery + BMC + inventory |
 | **Reports** | Cached Data Center and Network reports, HTML/PDF open/download, explicit regeneration | Latest completed merged snapshot |
 | **Documentation** | Searchable categorized guides, inline Markdown, diagrams, contents, print, and download | Curated repository Markdown |
@@ -30,6 +31,12 @@ service, hardware capability, and user permission are present.
 | **SEL** | BMC System Event Log review, export, refresh, archive, and authorized clear |
 | **BIOS/Hardware** | DMI, FRU, platform, firmware, storage, and power-supply evidence |
 | **Maintenance** | Drain/resume, SSH/SOL/vendor console launch, and guarded power actions |
+| **Retirement** | Retired-only provenance, final inventory assignment, archive identity, actor, timestamp, and reason |
+
+The active drawer header includes an administrator-only **Retire Asset**
+action. Retirement archives the final normalized node record, removes its
+inventory row, excludes all known aliases from collection, and exposes the
+record through **Inventory > Retired** without operational controls.
 
 ## Collection and data model
 

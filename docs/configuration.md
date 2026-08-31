@@ -30,7 +30,7 @@ Use `deploy/systemd/cops.env` as the complete template. Important groups are:
 | Data/config | `COPS_CLUSTERS_CONFIG`, `COPS_RACKS_FILE`, `COPS_BMC_MAP_FILE`, `COPS_BMC_CREDS_FILE` |
 | Collection | `COPS_COLLECTION_DIR`, `COPS_COLLECTION_FILE`, `COPS_IPMI_CYCLE_FILE`, `COPS_CACHE_DIR` |
 | Authentication | `COPS_AUTH_DB`, `COPS_MASTER_KEY`, `COPS_AUTH_MODE_FILE`, `COPS_AUDIT_LOG` |
-| Notifications/reports/docs | `COPS_NOTIFICATIONS_CONFIG`, `COPS_LIB_DIR`, `COPS_NOTIFY_SNAPSHOT`, `COPS_REPORTS_DIR`, `COPS_PUBLIC_DOCS_DIR`, `COPS_FROM_NAME`, `COPS_FROM_ADDRESS` |
+| Notifications/reports/docs/assets | `COPS_NOTIFICATIONS_CONFIG`, `COPS_LIB_DIR`, `COPS_NOTIFY_SNAPSHOT`, `COPS_REPORTS_DIR`, `COPS_PUBLIC_DOCS_DIR`, `COPS_RETIRED_ASSETS_DIR`, `COPS_FROM_NAME`, `COPS_FROM_ADDRESS` |
 | HTTPS | `COPS_TLS_HOSTNAME`, `SERVER_CA_CERT`, `SERVER_CERT`, `SERVER_KEY`, `COPS_PROXY_SECRET_FILE` |
 
 In production, `COPS_SHINY_HOST` must remain `127.0.0.1`.
@@ -92,6 +92,20 @@ node01,RACK-01,24,1,CLUSTER1,node01,node01,node01,CPU,10.0.1.1,root,OK
 
 Run `bin/cops-validate-inventory` before collection. Avoid rack-unit overlap,
 duplicate hostnames/addresses, unresolvable SSH targets, and credentials in CSV.
+
+### Retired asset archive
+
+`COPS_RETIRED_ASSETS_DIR` defaults to `<COPS_LIB_DIR>/retired-assets` and must
+be a dedicated root-protected directory. Each retired asset is stored as one
+mode-`0600` JSON record containing its inventory row, alias set, final
+normalized snapshot, retirement timestamp, actor, reason, and schema version.
+Sensitive key names are recursively redacted before persistence.
+
+Retirement removes the corresponding row from `COPS_RACKS_FILE`. The collector
+also reads the archive as a defense-in-depth exclusion list, so canonical,
+high-bandwidth, low-bandwidth, and SSH aliases cannot be recollected while the
+archive record is present. Back up the retired archive with other durable COPS
+state; it is not a cache.
 
 ## BMC map and credentials
 

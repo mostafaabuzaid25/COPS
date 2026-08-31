@@ -1334,7 +1334,7 @@ cops_component_svg <- function(c) {
                   c$children)
 }
 
-cops_tab_topology <- function(node, telemetry = NULL) {
+cops_tab_topology <- function(node, telemetry = NULL, read_only = FALSE) {
   has_data <- !is.null(node) && (!is.null(node$hardware) || !is.null(node$inventory))
   if (!has_data) {
     return(shiny::div(class = "cops-empty",
@@ -1367,9 +1367,11 @@ cops_tab_topology <- function(node, telemetry = NULL) {
              header,
              shiny::div(class = "cops-topology-canvas-wrap",
                shiny::div(class = "cops-topology-canvas",
-                          shiny::uiOutput("cops_topology_main")),
-               shiny::uiOutput("cops_topo_callout")),
-             shiny::tags$script(shiny::HTML("
+                          if (isTRUE(read_only)) {
+                            cops_server_svg(cops_build_layout(node, telemetry))
+                          } else shiny::uiOutput("cops_topology_main")),
+               if (!isTRUE(read_only)) shiny::uiOutput("cops_topo_callout") else NULL),
+             if (!isTRUE(read_only)) shiny::tags$script(shiny::HTML("
                (function() {
                  if (window.__copsTopologyClickBound) return;
                  window.__copsTopologyClickBound = true;
@@ -1385,5 +1387,5 @@ cops_tab_topology <- function(node, telemetry = NULL) {
                    if (window.Shiny) Shiny.setInputValue('cops_topo_click', payload, {priority: 'event'});
                  });
                })();
-             ")))
+             ")) else NULL)
 }

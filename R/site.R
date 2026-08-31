@@ -33,6 +33,7 @@ COPS_SITE_DEFAULTS <- list(
   auth_legacy_password_file = Sys.getenv("COPS_AUTH_LEGACY_PASSWORD_FILE", "/etc/cops-hpc/auth.json"),
   audit_log = Sys.getenv("COPS_AUDIT_LOG", "/var/log/cops-hpc-ops/audit.log"),
   sel_archive_dir = Sys.getenv("COPS_SEL_ARCHIVE_DIR", "/var/lib/cops/sel-archive"),
+  retired_assets_dir = Sys.getenv("COPS_RETIRED_ASSETS_DIR", ""),
   app_dir = Sys.getenv("COPS_APP_DIR", "/opt/COPS"),
   cache_dir = Sys.getenv("COPS_CACHE_DIR",
                          Sys.getenv("COPS_CACHE_DIR", "/var/cache/cops-hpc-ops")),
@@ -102,6 +103,7 @@ cops_site <- function() {
     auth_legacy_password_file = Sys.getenv("COPS_AUTH_LEGACY_PASSWORD_FILE", ""),
     audit_log = Sys.getenv("COPS_AUDIT_LOG", ""),
     sel_archive_dir = Sys.getenv("COPS_SEL_ARCHIVE_DIR", ""),
+    retired_assets_dir = Sys.getenv("COPS_RETIRED_ASSETS_DIR", ""),
     app_dir = Sys.getenv("COPS_APP_DIR", ""),
     cache_dir = Sys.getenv("COPS_CACHE_DIR", ""),
     collection_dir = Sys.getenv("COPS_COLLECTION_DIR", ""),
@@ -145,6 +147,7 @@ cops_site <- function() {
   if (!nzchar(as.character(cfg$reports_dir))) cfg$reports_dir <- file.path(cfg$cache_dir, "reports")
   if (!nzchar(as.character(cfg$public_docs_dir))) cfg$public_docs_dir <- file.path(cfg$cache_dir, "public-docs")
   if (!nzchar(as.character(cfg$notify_snapshot))) cfg$notify_snapshot <- file.path(cfg$cache_dir, "notify-prev-snapshot.rds")
+  if (!nzchar(as.character(cfg$retired_assets_dir))) cfg$retired_assets_dir <- file.path(cfg$lib_dir, "retired-assets")
 
   assign("COPS_SITE", cfg, envir = .GlobalEnv)
   cfg

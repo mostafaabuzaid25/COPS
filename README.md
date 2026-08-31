@@ -21,6 +21,7 @@ rules, and technical reports in one R/Shiny application.
 | **Clusters** | Slurm node state, resources, partitions, reasons, allocation, and GRES |
 | **Jobs** | Running and completing jobs across configured clusters |
 | **Hardware Issues** | Consolidated reachability, sensor, SEL, and component findings |
+| **Inventory** | Searchable active fleet and preserved read-only retired asset records |
 | **Network Topology** | COPS → domain → subnet → node flow, lazy expansion, search, filters, details, tables, and network findings |
 | **Reports** | Reusable HTML/PDF Data Center and Network reports generated from the latest completed snapshot |
 | **Config** | Inventory, authentication, HTTPS security, users, permissions, notifications, cron, infrastructure groups, colors, and local documentation |
@@ -255,6 +256,7 @@ The complete procedures are in [`docs/installation.md`](docs/installation.md).
 | `COPS_AUTH_DB` / `COPS_MASTER_KEY` | Authentication state and protected TOTP key material |
 | `COPS_REPORTS_DIR` | Published cached reports |
 | `COPS_PUBLIC_DOCS_DIR` | Generated unauthenticated documentation site |
+| `COPS_RETIRED_ASSETS_DIR` | Durable root-protected retired inventory and final node snapshots |
 | `COPS_LIB_DIR` | Notification and operational databases |
 | `COPS_TLS_HOSTNAME` | Public HTTPS hostname used for certificate/status checks |
 

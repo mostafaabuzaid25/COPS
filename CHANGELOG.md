@@ -10,6 +10,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Retired asset inventory (2026-08-31)
+
+- Added a top-level Inventory workspace with separate Active and Retired tabs.
+- Replaced destructive drawer removal with an admin-only Retire Asset workflow
+  requiring a reason and explicit acknowledgement that scheduler/power state
+  is not changed.
+- Added a durable, root-protected retired asset archive containing the final
+  canonical inventory row, aliases, normalized node snapshot, actor, timestamp,
+  reason, and recursively redacted sensitive fields.
+- Excluded retired aliases from live inventory, topology, totals, reports, and
+  future IPMI/SSH collection, including a collector-side defense-in-depth
+  filter.
+- Added a searchable retired-assets table and a read-only preserved node drawer
+  with static topology, archived SEL, hardware evidence, and retirement
+  provenance but no operational controls.
+- Added `COPS_RETIRED_ASSETS_DIR`, audit logging, atomic archive/inventory
+  mutation, duplicate prevention, and regression coverage.
+
 ### HTTPS access simplification (2026-08-30)
 
 - Removed the browser certificate/public-key gate that could block valid users
