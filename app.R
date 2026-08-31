@@ -84,6 +84,19 @@ tryCatch({
   warning("COPS notification startup initialization failed: ", conditionMessage(e))
 })
 
+# Initialize the bounded snapshot-history schema once. Seed the current merged
+# observation in a background child so application startup remains immediate.
+tryCatch({
+  cops_snapshot_init()
+  if (file.exists(COPS_COLLECTION_FILE) && nrow(cops_snapshot_list(limit = 1L, restorable_only = FALSE)) == 0L) {
+    history_log <- file.path(cops_site()$log_dir, "snapshot-history.log")
+    system2(file.path(cops_site()$app_dir, "bin", "cops-snapshot-record"),
+            c("initial_seed", "force"), stdout = history_log, stderr = history_log, wait = FALSE)
+  }
+}, error = function(e) {
+  warning("COPS snapshot history startup initialization failed: ", conditionMessage(e))
+})
+
 # --- UI ---------------------------------------------------------------------
 
 ui <- fluidPage(
@@ -103,6 +116,7 @@ ui <- fluidPage(
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("network-topology.css?v=", as.integer(file.info("www/network-topology.css")$mtime))),
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("clusters.css?v=", as.integer(file.info("www/clusters.css")$mtime))),
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("racks.css?v=", as.integer(file.info("www/racks.css")$mtime))),
+    tags$link(rel = "stylesheet", type = "text/css", href = paste0("node-drawer.css?v=", as.integer(file.info("www/node-drawer.css")$mtime))),
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("issues.css?v=", as.integer(file.info("www/issues.css")$mtime))),
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("reports.css?v=", as.integer(file.info("www/reports.css")$mtime))),
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("docs.css?v=", as.integer(file.info("www/docs.css")$mtime))),
@@ -225,6 +239,7 @@ cops_main_app_ui <- function() {
     ),
 
     uiOutput("global_alerts"),
+    uiOutput("time_machine_banner"),
     uiOutput("global_cluster_indicator"),
 
     tabsetPanel(id = "main_nav", type = "tabs",
@@ -596,6 +611,7 @@ server <- function(input, output, session) {
   raw_snapshot <- reactiveVal(cops_cache_read())
   cache_mtime <- reactiveVal(NULL)
   refresh_in_progress <- reactiveVal(FALSE)
+  time_machine_trigger <- reactiveVal(0L)
   layout_trigger <- reactiveVal(0)
   retired_trigger <- reactiveVal(0)
   retired_store_version <- reactivePoll(
@@ -738,6 +754,7 @@ server <- function(input, output, session) {
   # --- app bar / alerts ----------------------------------------------------
 
   output$cache_badge <- renderUI({
+    time_machine_trigger()
     refreshing <- refresh_in_progress()
     mtime <- cache_mtime()
     if (is.null(mtime)) return(NULL)
@@ -746,14 +763,49 @@ server <- function(input, output, session) {
       tags$span(class = "cops-ds-spinner info",
                 style = "margin-left: 6px; width: 12px; height: 12px;")
     else NULL
-    state <- if (isTRUE(refreshing)) "SYNC" else "LIVE"
+    machine <- cops_snapshot_time_machine_state()
+    state <- if (!is.null(machine)) "TIME MACHINE" else if (isTRUE(refreshing)) "SYNC" else "LIVE"
     span(
-      class = paste("cops-refresh-badge", if (isTRUE(refreshing)) "is-sync" else "is-live"),
-      title = if (isTRUE(refreshing)) "Synchronizing the data snapshot" else "Live data snapshot",
+      class = paste("cops-refresh-badge", if (!is.null(machine)) "is-time-machine" else if (isTRUE(refreshing)) "is-sync" else "is-live"),
+      title = if (!is.null(machine)) paste("Historical COPS snapshot", machine$captured_at)
+              else if (isTRUE(refreshing)) "Synchronizing the data snapshot" else "Live data snapshot",
       state,
       spinner
     )
   })
+
+  output$time_machine_banner <- renderUI({
+    time_machine_trigger()
+    state <- cops_snapshot_time_machine_state()
+    if (is.null(state)) return(NULL)
+    div(class = "cops-time-machine-banner",
+      div(class = "cops-time-machine-banner-icon", icon("clock-rotate-left")),
+      div(class = "cops-time-machine-banner-copy",
+        strong("TIME MACHINE VIEW IS ACTIVE"),
+        span(sprintf("Showing the COPS fleet observation captured %s. Live collection and notifications continue separately; no infrastructure state was restored.",
+                     cops_or_dash(state$captured_at, "at an unknown time")))),
+      actionButton("time_machine_return_live", "RETURN TO LIVE", icon = icon("tower-broadcast"),
+                   class = "btn btn-sm btn-primary"))
+  })
+
+  observeEvent(input$time_machine_return_live, {
+    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    previous <- cops_snapshot_time_machine_state()
+    cops_snapshot_return_live()
+    fresh <- cops_cache_read()
+    info <- cops_cache_info()
+    if (!is.null(fresh) && !is.null(info)) {
+      raw_snapshot(fresh)
+      cache_mtime(info$mtime)
+      cache_size(info$size)
+      snapshot_hash(digest::digest(fresh, algo = "xxhash64"))
+    }
+    time_machine_trigger(isolate(time_machine_trigger()) + 1L)
+    cops_audit_log("snapshot_time_machine_return_live",
+      target = cops_or_dash(previous$snapshot_id, "live"), result = "success",
+      actor = cops_or_dash(session_user(), "user"), session_id = session_id)
+    showNotification("Returned COPS to the live collection snapshot", type = "message", duration = 5)
+  }, ignoreInit = TRUE)
 
   output$global_alerts <- renderUI({
     data <- view_data()
@@ -1766,6 +1818,10 @@ server <- function(input, output, session) {
   # replacing the entire tabsetPanel DOM.
   node_data <- reactiveVal(NULL)
   node_data_hash <- reactiveVal("")
+  node_history_trigger <- reactiveVal(0L)
+  node_snapshot_capture_proc <- reactiveVal(NULL)
+  node_restore_pending <- reactiveVal(NULL)
+  node_restore_preview_cache <- reactiveVal(list(id = NULL, payload = NULL))
   topo_selected <- reactiveVal(NULL)
   topo_telemetry <- reactiveVal(NULL)
   topo_proc <- reactiveVal(NULL)
@@ -1786,6 +1842,224 @@ server <- function(input, output, session) {
     if (is.null(node_name) || is.null(nd)) return(NULL)
     cops_node_drawer(nd, topo_telemetry(), selected_tab = isolate(node_active_tab()))
   })
+
+  node_history_data <- reactive({
+    node_history_trigger()
+    invalidateLater(15000, session)
+    node <- current_node()
+    if (is.null(node) || !nzchar(node)) return(data.frame())
+    range <- cops_history_range_seconds(if (is.null(input$node_history_range)) "24h" else input$node_history_range)
+    tryCatch(cops_snapshot_node_history(node, as.integer(Sys.time()) - range),
+             error = function(e) data.frame())
+  })
+
+  node_restore_points <- reactive({
+    node_history_trigger()
+    invalidateLater(60000, session)
+    tryCatch(cops_snapshot_list(limit = 36L, restorable_only = TRUE),
+             error = function(e) data.frame())
+  })
+
+  output$node_history_summary <- renderUI({
+    history <- node_history_data()
+    stats <- tryCatch(cops_snapshot_storage_stats(), error = function(e) data.frame())
+    latest <- if (nrow(history)) history[nrow(history), , drop = FALSE] else NULL
+    stat <- function(label, value, note = "") div(class = "cops-node-history-stat",
+      div(class = "cops-node-history-stat-label", label),
+      div(class = "cops-node-history-stat-value", value),
+      if (nzchar(note)) div(class = "cops-node-history-stat-note", note) else NULL)
+    value <- function(column, suffix = "") {
+      number <- if (!is.null(latest) && column %in% names(latest)) suppressWarnings(as.numeric(latest[[column]][1L])) else NA_real_
+      if (!is.finite(number)) "—" else paste0(format(round(number, if (abs(number) < 10) 1 else 0), trim = TRUE), suffix)
+    }
+    div(class = "cops-node-history-summary",
+      stat("Latest CPU", value("cpu_pct", "%"), "OS telemetry"),
+      stat("Latest memory", value("memory_pct", "%"), "OS telemetry"),
+      stat("Latest power", value("power_w", " W"), "BMC telemetry"),
+      stat("Window points", format(nrow(history), big.mark = ","),
+           if (nrow(history)) paste("updated", cops_history_time_ago(tail(history$observed_epoch, 1L))) else "history is building"),
+      stat("Restore points", if (nrow(stats)) format(stats$restore_points[1L], big.mark = ",") else "—",
+           if (nrow(stats)) cops_history_format_bytes(stats$payload_bytes[1L]) else "database unavailable"))
+  })
+
+  output$node_history_chart <- renderUI({
+    metric <- if (is.null(input$node_history_metric)) "cpu_pct" else input$node_history_metric
+    cops_history_chart_svg(node_history_data(), metric)
+  })
+
+  observeEvent(input$node_history_refresh, {
+    node_history_trigger(isolate(node_history_trigger()) + 1L)
+  }, ignoreInit = TRUE)
+
+  output$node_restore_point_list <- renderUI({
+    points <- node_restore_points()
+    if (!nrow(points)) return(div(class = "cops-node-history-empty",
+      icon("clock"), strong("No restore point yet"),
+      span("The current fleet snapshot is being seeded in the background.")))
+    names_ui <- lapply(seq_len(nrow(points)), function(i) {
+      captured <- suppressWarnings(as.POSIXct(points$captured_at[i], tz = "UTC"))
+      label <- if (is.na(captured)) points$captured_at[i] else
+        format(captured, "%b %d, %Y · %I:%M %p %Z", tz = "America/New_York")
+      div(class = "cops-node-restore-option",
+        div(
+          div(class = "cops-node-restore-title", label),
+          div(class = "cops-node-restore-meta",
+            sprintf("%s nodes · %s · ID %s", format(points$node_count[i], big.mark = ","),
+                    gsub("_", " ", cops_or_dash(points$reason[i], "collection")),
+                    substr(points$snapshot_id[i], 1L, 8L)))),
+        div(class = "cops-node-restore-size", cops_history_format_bytes(points$compressed_bytes[i])))
+    })
+    selected <- isolate(input$node_restore_snapshot)
+    if (is.null(selected) || !selected %in% points$snapshot_id) selected <- points$snapshot_id[1L]
+    div(class = "cops-node-restore-list",
+      radioButtons("node_restore_snapshot", label = NULL,
+        choiceNames = names_ui, choiceValues = as.list(points$snapshot_id),
+        selected = selected))
+  })
+
+  selected_restore_payload <- reactive({
+    points <- node_restore_points()
+    if (!nrow(points)) return(NULL)
+    id <- input$node_restore_snapshot
+    if (is.null(id) || !id %in% points$snapshot_id) id <- points$snapshot_id[1L]
+    cached <- isolate(node_restore_preview_cache())
+    if (identical(cached$id, id) && !is.null(cached$payload)) return(cached$payload)
+    payload <- tryCatch(cops_snapshot_load(id), error = function(e) NULL)
+    node_restore_preview_cache(list(id = id, payload = payload))
+    payload
+  })
+
+  output$node_history_preview <- renderUI({
+    payload <- selected_restore_payload()
+    node_name <- current_node()
+    if (is.null(payload) || is.null(node_name)) return(div(class = "cops-node-history-empty",
+      icon("magnifying-glass"), strong("Select a restore point"), span("A node preview will appear here.")))
+    keys <- names(payload$data$nodes)
+    match_idx <- which(tolower(keys) == tolower(node_name))
+    if (!length(match_idx)) {
+      aliases <- vapply(payload$data$nodes, function(item) tolower(cops_snapshot_scalar(item$node, "")), character(1))
+      match_idx <- which(aliases == tolower(node_name))
+    }
+    captured <- payload$record$captured_at[1L]
+    if (!length(match_idx)) return(div(class = "cops-node-history-preview",
+      div(class = "cops-node-time-machine-notice",
+          strong(node_name), " was not present in this historical fleet observation.")))
+    historical <- payload$data$nodes[[keys[match_idx[1L]]]]
+    row <- cops_snapshot_node_row(historical, keys[match_idx[1L]], payload$record$snapshot_id[1L],
+                                  captured, cops_snapshot_epoch(captured))
+    cell <- function(label, value) div(class = "cops-node-history-preview-cell", span(label), strong(value))
+    number <- function(column, suffix = "") {
+      value <- suppressWarnings(as.numeric(row[[column]][1L]))
+      if (!is.finite(value)) "—" else paste0(format(round(value, if (abs(value) < 10) 1 else 0), trim = TRUE), suffix)
+    }
+    div(class = "cops-node-history-preview",
+      div(class = "cops-node-time-machine-notice",
+        strong("Preview only. "), sprintf("Fleet observation captured %s; restoring mounts all %s nodes as the COPS display source.",
+          captured, format(payload$record$node_count[1L], big.mark = ","))),
+      div(class = "cops-node-history-preview-grid",
+        cell("Health", cops_or_dash(row$health[1L], "UNKNOWN")),
+        cell("Slurm", cops_or_dash(row$slurm_state[1L], "UNKNOWN")),
+        cell("Power state", toupper(cops_or_dash(row$power_state[1L], "UNKNOWN"))),
+        cell("CPU", number("cpu_pct", "%")),
+        cell("Memory", number("memory_pct", "%")),
+        cell("Power", number("power_w", " W")),
+        cell("Inlet", number("inlet_temp_c", " °C")),
+        cell("CPU max", number("cpu_temp_c", " °C")),
+        cell("Active jobs", number("active_jobs"))))
+  })
+
+  observeEvent(input$node_snapshot_capture, {
+    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    running <- node_snapshot_capture_proc()
+    if (!is.null(running) && isTRUE(tryCatch(running$is_alive(), error = function(e) FALSE))) {
+      showNotification("A restore-point capture is already running", type = "warning", duration = 4)
+      return()
+    }
+    proc <- tryCatch(processx::process$new(
+      file.path(cops_site()$app_dir, "bin", "cops-snapshot-record"),
+      c("manual_restore_point", "force"), wd = cops_site()$app_dir,
+      stdout = "|", stderr = "2>&1", supervise = TRUE), error = function(e) NULL)
+    if (is.null(proc)) {
+      showNotification("Could not start restore-point capture", type = "error", duration = 5)
+      return()
+    }
+    node_snapshot_capture_proc(proc)
+    showNotification("Capturing a compressed restore point in the background", type = "message", duration = 4)
+  }, ignoreInit = TRUE)
+
+  observe({
+    proc <- node_snapshot_capture_proc()
+    if (is.null(proc)) return()
+    invalidateLater(500, session)
+    if (isTRUE(tryCatch(proc$is_alive(), error = function(e) FALSE))) return()
+    status <- tryCatch(proc$get_exit_status(), error = function(e) NA_integer_)
+    detail <- tryCatch(paste(proc$read_all_output_lines(), collapse = " "), error = function(e) "")
+    node_snapshot_capture_proc(NULL)
+    if (identical(status, 0L)) {
+      node_restore_preview_cache(list(id = NULL, payload = NULL))
+      node_history_trigger(isolate(node_history_trigger()) + 1L)
+      cops_audit_log("snapshot_restore_point_capture", target = current_node(), result = "success",
+                     actor = cops_or_dash(session_user(), "user"), session_id = session_id)
+      showNotification("Restore point captured", type = "message", duration = 4)
+    } else {
+      showNotification(paste("Restore-point capture failed", cops_truncate(detail, 180)), type = "error", duration = 7)
+    }
+  })
+
+  observeEvent(input$node_restore_request, {
+    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    points <- node_restore_points()
+    id <- input$node_restore_snapshot
+    if (!nrow(points) || is.null(id) || !id %in% points$snapshot_id) {
+      showNotification("Select an available restore point", type = "warning", duration = 4)
+      return()
+    }
+    point <- points[match(id, points$snapshot_id), , drop = FALSE]
+    node_restore_pending(id)
+    showModal(modalDialog(
+      title = "Activate COPS Time Machine",
+      easyClose = TRUE,
+      div(class = "cops-node-time-machine-confirm",
+        div(class = "cops-node-time-machine-notice",
+          strong("This changes the COPS display source for every signed-in operator. "),
+          "It does not modify nodes, Slurm, BMC power, firmware, jobs, or the live collector output."),
+        cops_section("Selected observation",
+          cops_kv("Captured", point$captured_at[1L]),
+          cops_kv("Fleet nodes", format(point$node_count[1L], big.mark = ",")),
+          cops_kv("Restore ID", point$snapshot_id[1L])),
+        p("COPS automatically captures the current live observation as a rollback point before activation. A persistent banner remains visible until an administrator returns to live.")),
+      footer = tagList(modalButton("Cancel"),
+        actionButton("node_restore_confirm", "ACTIVATE TIME MACHINE", icon = icon("clock-rotate-left"),
+                     class = "btn btn-warning"))))
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$node_restore_confirm, {
+    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    id <- node_restore_pending()
+    if (is.null(id) || !nzchar(id)) return()
+    result <- tryCatch(cops_snapshot_restore(id, actor = cops_or_dash(session_user(), "user")),
+                       error = function(e) e)
+    if (inherits(result, "error")) {
+      showNotification(conditionMessage(result), type = "error", duration = 8)
+      return()
+    }
+    removeModal()
+    historical <- cops_cache_read()
+    info <- cops_cache_info()
+    if (!is.null(historical) && !is.null(info)) {
+      raw_snapshot(historical)
+      cache_mtime(info$mtime)
+      cache_size(info$size)
+      snapshot_hash(digest::digest(historical, algo = "xxhash64"))
+    }
+    node_restore_pending(NULL)
+    time_machine_trigger(isolate(time_machine_trigger()) + 1L)
+    cops_audit_log("snapshot_time_machine_activate", target = result$snapshot_id,
+      result = "success", reason = paste("backup", result$backup_snapshot_id),
+      actor = cops_or_dash(session_user(), "user"), session_id = session_id)
+    showNotification(sprintf("Time Machine active: showing %s (%d nodes)", result$captured_at, result$node_count),
+                     type = "warning", duration = 8)
+  }, ignoreInit = TRUE)
 
   output$cops_topology_main <- renderUI({
     nd <- node_data()

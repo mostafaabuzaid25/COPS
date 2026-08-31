@@ -11,6 +11,8 @@ Rscript --vanilla tests/test-retired-assets.R # expected: retired asset tests: O
 Rscript --vanilla tests/test-clusters-ui.R  # expected: combined clusters and jobs UI tests: OK
 Rscript --vanilla tests/test-racks-workspace-ui.R # expected: rack workspace UI tests: OK
 Rscript --vanilla tests/test-rack-pdu.R       # expected: rack vertical PDU tests: OK
+Rscript --vanilla tests/test-snapshot-history.R # expected: snapshot history and Time Machine tests: OK
+Rscript --vanilla tests/test-node-drawer-ui.R # expected: node drawer workspace UI tests: OK
 Rscript --vanilla tests/test-sel-oob.R      # expected: SEL LANplus collector tests: OK
 Rscript --vanilla tests/test-sel-live.R     # expected: verified SEL live pipeline tests: OK
 Rscript --vanilla tests/test-rule-engine.R  # expected: rule engine tests: OK

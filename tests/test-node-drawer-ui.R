@@ -1,0 +1,54 @@
+#!/usr/bin/env Rscript
+
+suppressPackageStartupMessages(library(shiny))
+for (file in sort(list.files("R", pattern = "\\.R$", full.names = TRUE))) source(file)
+
+expect <- function(ok, message) if (!isTRUE(ok)) stop(message, call. = FALSE)
+
+node <- list(
+  node = "node01", cluster = "test", type = "GPU", power = "on", has_gpu = FALSE,
+  location = list(rack = "KH01", rack_unit = 10L), health = list(state = "HEALTHY"),
+  ssh = list(status = "reachable", collected_at = "2026-08-31T08:00:00Z"),
+  bmc = list(status = "ok", power_state = "on", collected_at = "2026-08-31T08:00:00Z",
+             inlet_temp_c = list(status = "not_collected"),
+             cpu_temp_max_c = list(status = "not_collected"),
+             power_w = list(status = "not_collected")),
+  os = list(cpu_pct = list(status = "not_collected"), memory_pct = list(status = "not_collected"),
+            memory_total_mb = list(status = "not_collected"), memory_available_mb = list(status = "not_collected"),
+            ncpu = list(status = "not_collected"), load_1 = list(status = "not_collected"),
+            load_5 = list(status = "not_collected"), load_15 = list(status = "not_collected")),
+  slurm = list(status = "ok", state = "IDLE", state_base = "IDLE", state_flags = list(),
+               partitions = "test", active_jobs = 0L, users = list(), collected_at = "2026-08-31T08:00:00Z"),
+  gpu = list(status = "not_applicable", devices = list()), hardware = list(), jobs = list(),
+  sources = list(ipmi = list(state = "collected"), ssh = list(state = "collected"), slurm = list(state = "collected"))
+)
+
+drawer <- as.character(cops_node_drawer(node))
+expect(grepl("cops-node-workspace", drawer, fixed = TRUE) &&
+       grepl("NODE OPERATIONS WORKSPACE", drawer, fixed = TRUE),
+       "node drawer must use the redesigned operations workspace hero")
+expect(grepl("History", drawer, fixed = TRUE) && grepl("node_history_metric", drawer, fixed = TRUE),
+       "active node drawers must include live history controls")
+expect(grepl("RESTORE COPS SNAPSHOT", drawer, fixed = TRUE),
+       "the Time Machine action must be discoverable in node history")
+
+history <- data.frame(observed_epoch = c(1, 2, 3), cpu_pct = c(10, 45, 30))
+chart <- as.character(cops_history_chart_svg(history, "cpu_pct"))
+expect(grepl("cops-history-line", chart, fixed = TRUE) && grepl("LATEST", chart, fixed = TRUE),
+       "live node history must render a labeled SVG trend")
+
+app <- paste(readLines("app.R", warn = FALSE), collapse = "\n")
+css <- paste(readLines("www/node-drawer.css", warn = FALSE), collapse = "\n")
+sources <- paste(readLines("R/app_sources.R", warn = FALSE), collapse = "\n")
+expect(grepl("time_machine_banner", app, fixed = TRUE) && grepl("time_machine_return_live", app, fixed = TRUE),
+       "historical mode must be globally visible and reversible")
+expect(grepl("snapshot_time_machine_activate", app, fixed = TRUE),
+       "Time Machine activation must be audit logged")
+expect(grepl('source("R/snapshot_history.R")', sources, fixed = TRUE) &&
+       grepl('source("R/node_history_ui.R")', sources, fixed = TRUE),
+       "history modules must load in application source order")
+expect(grepl("var(--cops-ds-surface)", css, fixed = TRUE) &&
+       grepl("cops-node-time-machine-grid", css, fixed = TRUE),
+       "node drawer styling must use theme-aware design tokens and responsive layout")
+
+cat("node drawer workspace UI tests: OK\n")

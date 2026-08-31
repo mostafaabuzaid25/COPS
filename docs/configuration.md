@@ -28,7 +28,7 @@ Use `deploy/systemd/cops.env` as the complete template. Important groups are:
 | Identity/site | `COPS_MGMT`, `COPS_FND`, `COPS_INSTITUTIONAL_DOMAIN`, `COPS_ADMIN_EMAIL`, `COPS_SUPERUSERS`, `COPS_BOOTSTRAP_ADMINS` |
 | Listener/tunnel | `COPS_SHINY_HOST`, `COPS_SHINY_PORT`, `COPS_TUNNEL_*`, `COPS_WEBSOCKIFY_PORT` |
 | Data/config | `COPS_CLUSTERS_CONFIG`, `COPS_RACKS_FILE`, `COPS_RACK_PDUS_FILE`, `COPS_BMC_MAP_FILE`, `COPS_BMC_CREDS_FILE` |
-| Collection | `COPS_COLLECTION_DIR`, `COPS_COLLECTION_FILE`, `COPS_IPMI_CYCLE_FILE`, `COPS_CACHE_DIR` |
+| Collection/history | `COPS_COLLECTION_DIR`, `COPS_COLLECTION_FILE`, `COPS_IPMI_CYCLE_FILE`, `COPS_CACHE_DIR`, `COPS_SNAPSHOT_DB`, `COPS_SNAPSHOT_HEARTBEAT`, `COPS_SNAPSHOT_HISTORY_DAYS`, `COPS_SNAPSHOT_RESTORE_INTERVAL`, `COPS_SNAPSHOT_RESTORE_DAYS` |
 | Authentication | `COPS_AUTH_DB`, `COPS_MASTER_KEY`, `COPS_AUTH_MODE_FILE`, `COPS_AUDIT_LOG` |
 | Notifications/reports/docs/assets | `COPS_NOTIFICATIONS_CONFIG`, `COPS_LIB_DIR`, `COPS_NOTIFY_SNAPSHOT`, `COPS_REPORTS_DIR`, `COPS_PUBLIC_DOCS_DIR`, `COPS_RETIRED_ASSETS_DIR`, `COPS_FROM_NAME`, `COPS_FROM_ADDRESS` |
 | HTTPS | `COPS_TLS_HOSTNAME`, `SERVER_CA_CERT`, `SERVER_CERT`, `SERVER_KEY`, `COPS_PROXY_SECRET_FILE` |
@@ -182,6 +182,28 @@ do not use browser sessions as the background scheduler.
 The common cache/report paths are derived from `COPS_CACHE_DIR` unless
 overridden by `COPS_REFRESH_LOG`, `COPS_REPORTS_DIR`, `COPS_PUBLIC_DOCS_DIR`,
 or `COPS_NOTIFY_SNAPSHOT`.
+
+### Snapshot history and Time Machine
+
+The refresh worker invokes `bin/cops-snapshot-record` after successful
+collections. The recorder deduplicates identical merged files, stores changed
+per-node operational metrics plus a heartbeat, and periodically stores a
+compressed full JSON restore point. Defaults are:
+
+| Variable | Default | Purpose |
+|---|---:|---|
+| `COPS_SNAPSHOT_DB` | `/var/lib/cops/snapshot-history.sqlite` | SQLite history and compressed restore-point store |
+| `COPS_SNAPSHOT_HEARTBEAT` | 300 seconds | Maximum interval between unchanged node-history points |
+| `COPS_SNAPSHOT_HISTORY_DAYS` | 30 days | Metadata and node metric retention |
+| `COPS_SNAPSHOT_RESTORE_INTERVAL` | 3600 seconds | Scheduled full-payload cadence |
+| `COPS_SNAPSHOT_RESTORE_DAYS` | 7 days | Compressed full-payload retention |
+| `COPS_SNAPSHOT_TIME_MACHINE_DIR` | beside the database | Root-protected mounted historical observation and pointer |
+
+SQLite uses WAL and a busy timeout for refresh/Shiny concurrency. The database
+and Time Machine directory are operational state: protect and back them up, but
+do not publish them. Time Machine never overwrites `COPS_COLLECTION_FILE`; the
+collector continues publishing live data while the application reads the
+explicit historical override.
 
 ## Reports
 

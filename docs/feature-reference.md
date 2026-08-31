@@ -23,6 +23,7 @@ service, hardware capability, and user permission are present.
 | Tab | Purpose |
 |---|---|
 | **Overview** | Identity, reachability, health, power, utilization, temperatures, and summary telemetry |
+| **History** | Live node telemetry trends, historical node preview, bounded full-fleet restore points, and COPS Time Machine controls |
 | **Topology** | Chassis-oriented CPU, DIMM, GPU, NIC, fan, PSU, drive, and PCIe visualization with evidence labels |
 | **Cluster / Groups** | Slurm state, flags, resources, partitions, GRES, and node reason |
 | **Jobs** | Jobs associated with the selected node |
@@ -35,6 +36,14 @@ The active drawer header includes an administrator-only **Retire Asset**
 action. Retirement archives the final normalized node record, removes its
 inventory row, excludes all known aliases from collection, and exposes the
 record through **Config > Inventory > Retired Assets** without operational controls.
+
+The History tab stores changed node metrics plus a five-minute heartbeat in a
+SQLite history database. Full merged observations are compressed on a bounded
+schedule. Activating Time Machine mounts one historical observation as the
+global COPS display source; it does not change the live collector file, nodes,
+Slurm, BMC power, firmware, or jobs. A global banner remains visible until an
+administrator selects **Return to Live**. COPS captures the current live
+observation as a rollback point before every activation.
 
 ## Collection and data model
 

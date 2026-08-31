@@ -1,0 +1,43 @@
+#!/bin/bash
+# Persist one merged COPS observation into the bounded SQLite history store.
+
+set -uo pipefail
+
+BASE="${COPS_APP_DIR:-/opt/COPS}"
+SOURCE="${COPS_COLLECTION_FILE:-/etc/cops-hpc-ops/collection/merged/all.json}"
+REASON="${1:-collection}"
+FORCE="${2:-normal}"
+LOCK="${COPS_SNAPSHOT_RECORD_LOCK:-/run/cops-snapshot-record.lock}"
+
+exec 8>"$LOCK"
+if [ "$FORCE" = "force" ]; then
+  flock -w 30 8
+  lock_status=$?
+else
+  flock -n 8
+  lock_status=$?
+fi
+if [ "$lock_status" -ne 0 ]; then
+  echo "$(date -Iseconds) [snapshot-history] recorder already active; skipped"
+  if [ "$FORCE" = "force" ]; then exit 75; else exit 0; fi
+fi
+
+exec Rscript --vanilla - "$BASE" "$SOURCE" "$REASON" "$FORCE" <<'RS'
+args <- commandArgs(trailingOnly = TRUE)
+base <- args[[1L]]
+source_path <- args[[2L]]
+reason <- args[[3L]]
+force_payload <- length(args) >= 4L && identical(args[[4L]], "force")
+setwd(base)
+source("R/site.R")
+source("R/utils.R")
+source("R/cache.R")
+source("R/snapshot_history.R")
+result <- cops_snapshot_record_file(source_path, reason = reason, force_payload = force_payload)
+cat(sprintf(
+  "%s [snapshot-history] id=%s new=%s metrics=%d restorable=%s compressed=%s\n",
+  format(Sys.time(), "%Y-%m-%dT%H:%M:%OS%z"), result$snapshot_id,
+  result$new, result$metric_rows, result$restorable,
+  if (is.na(result$compressed_bytes)) "metadata-only" else result$compressed_bytes
+))
+RS

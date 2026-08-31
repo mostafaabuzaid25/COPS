@@ -128,6 +128,7 @@ identity fixed while snapshot updates refresh its contents.
 | Drawer tab | What it shows |
 |---|---|
 | **Overview** | Identity, location, reachability, health, utilization, power, temperature, and GPU summary |
+| **History** | Live CPU, memory, load, power, thermal, GPU, and job trends; restore-point timeline and historical node preview |
 | **Topology** | Interactive chassis and component evidence for CPU, memory, GPU, NIC, fans, PSUs, drives, and PCIe |
 | **Cluster / Groups** | Slurm state/flags, reason, partitions, resources, and GRES |
 | **Jobs** | Jobs associated with the node |
@@ -137,6 +138,27 @@ identity fixed while snapshot updates refresh its contents.
 
 Component values can be **live**, **derived**, **inferred**, **stale**, or
 **unavailable**. Derived capacity is never presented as a live reading.
+
+### Node history and Time Machine
+
+Open **History** in an active node drawer and select a metric and time window.
+COPS records a point when a normalized value changes and also records a bounded
+heartbeat, so a flat line means “observed unchanged” rather than “polled on
+every chart pixel.” The summary states the latest observation age and database
+restore-point count.
+
+The restore-point timeline contains compressed, full-fleet COPS observations.
+Select a point to preview the current node at that time. Administrators can:
+
+1. Select **Capture Restore Point** to preserve the latest live merged file.
+2. Select **Restore COPS Snapshot** and review the full-fleet confirmation.
+3. Activate Time Machine. A global amber banner identifies historical mode.
+4. Select **Return to Live** in that banner to expose the current collector
+   output again.
+
+Time Machine changes only what COPS displays. Live collection, notifications,
+jobs, Slurm state, node operating systems, BMCs, power, and firmware continue
+unchanged. Do not interpret Time Machine as infrastructure rollback.
 
 The header's **Retire Asset** action is admin-only. It archives the final
 inventory and node snapshot, removes the node from active collection, and

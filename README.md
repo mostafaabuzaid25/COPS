@@ -251,6 +251,7 @@ The complete procedures are in [`docs/installation.md`](docs/installation.md).
 | `COPS_BMC_MAP_FILE` | Node-to-BMC address map |
 | `COPS_BMC_CREDS_FILE` | Root-only BMC credential profiles |
 | `COPS_COLLECTION_DIR` / `COPS_COLLECTION_FILE` | Per-source data and merged snapshot |
+| `COPS_SNAPSHOT_DB` | Bounded node history and compressed COPS restore points |
 | `COPS_AUTH_DB` / `COPS_MASTER_KEY` | Authentication state and protected TOTP key material |
 | `COPS_REPORTS_DIR` | Published cached reports |
 | `COPS_PUBLIC_DOCS_DIR` | Generated unauthenticated documentation site |
@@ -273,6 +274,8 @@ Rscript --vanilla tests/test-collection.R
 Rscript --vanilla tests/test-rule-engine.R
 Rscript --vanilla tests/test-notifications.R
 Rscript --vanilla tests/test-custom-rules.R
+Rscript --vanilla tests/test-snapshot-history.R
+Rscript --vanilla tests/test-node-drawer-ui.R
 Rscript --vanilla tests/test-network-tree.R
 Rscript --vanilla tests/test-network-flow.R
 Rscript --vanilla tests/test-report.R

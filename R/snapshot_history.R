@@ -1,0 +1,496 @@
+# =============================================================================
+# snapshot_history.R — durable COPS snapshot history and restore points
+# =============================================================================
+#
+# The history store has two deliberately separate tiers:
+#   * node_history records changed operational metrics (plus a heartbeat) for
+#     fast node-level charts without duplicating the whole fleet every cycle;
+#   * snapshot_records keeps small metadata for each unique collection and a
+#     bounded set of compressed, full JSON restore points.
+#
+# Restoring a record replaces only the COPS merged observation file. It never
+# runs a command on a node, changes Slurm, or sends a BMC power operation.
+
+cops_snapshot_env_int <- function(name, default, minimum = 1L) {
+  value <- suppressWarnings(as.integer(Sys.getenv(name, as.character(default))))
+  if (is.na(value) || value < minimum) as.integer(default) else value
+}
+
+cops_snapshot_db_path <- function() {
+  configured <- Sys.getenv("COPS_SNAPSHOT_DB", "")
+  if (nzchar(configured)) return(configured)
+  site <- if (exists("cops_site")) cops_site() else list()
+  base <- if (!is.null(site$lib_dir) && nzchar(as.character(site$lib_dir[1L]))) {
+    as.character(site$lib_dir[1L])
+  } else "/var/lib/cops"
+  file.path(base, if (identical(Sys.getenv("COPS_ENV"), "development"))
+    "snapshot-history-dev.sqlite" else "snapshot-history.sqlite")
+}
+
+cops_snapshot_time_machine_dir <- function() {
+  configured <- Sys.getenv("COPS_SNAPSHOT_TIME_MACHINE_DIR", "")
+  if (nzchar(configured)) return(configured)
+  file.path(dirname(cops_snapshot_db_path()), "time-machine")
+}
+
+cops_snapshot_time_machine_state_path <- function() {
+  file.path(cops_snapshot_time_machine_dir(), "active.json")
+}
+
+cops_snapshot_time_machine_state <- function() {
+  path <- cops_snapshot_time_machine_state_path()
+  if (!file.exists(path)) return(NULL)
+  state <- tryCatch(jsonlite::fromJSON(path, simplifyVector = TRUE), error = function(e) NULL)
+  if (is.null(state) || !isTRUE(state$active) || is.null(state$snapshot_path) ||
+      !file.exists(state$snapshot_path)) return(NULL)
+  state
+}
+
+cops_snapshot_return_live <- function() {
+  state <- cops_snapshot_time_machine_state()
+  state_path <- cops_snapshot_time_machine_state_path()
+  snapshot_path <- if (!is.null(state)) as.character(state$snapshot_path[1L]) else
+    file.path(cops_snapshot_time_machine_dir(), "restored-snapshot.json")
+  allowed_dir <- normalizePath(cops_snapshot_time_machine_dir(), mustWork = FALSE)
+  candidate <- normalizePath(snapshot_path, mustWork = FALSE)
+  if (startsWith(candidate, paste0(allowed_dir, .Platform$file.sep)) && file.exists(candidate)) {
+    unlink(candidate, force = TRUE)
+  }
+  if (file.exists(state_path)) unlink(state_path, force = TRUE)
+  if (exists("COPS_CACHE_LAST", inherits = TRUE)) {
+    COPS_CACHE_LAST$path <<- NULL
+    COPS_CACHE_LAST$mtime <<- NULL
+    COPS_CACHE_LAST$size <<- NULL
+    COPS_CACHE_LAST$data <<- NULL
+  }
+  invisible(TRUE)
+}
+
+cops_snapshot_db <- function(path = cops_snapshot_db_path()) {
+  if (!requireNamespace("DBI", quietly = TRUE) ||
+      !requireNamespace("RSQLite", quietly = TRUE)) {
+    stop("DBI and RSQLite are required for snapshot history")
+  }
+  parent <- dirname(path)
+  if (!dir.exists(parent)) dir.create(parent, recursive = TRUE, mode = "0700")
+  con <- DBI::dbConnect(RSQLite::SQLite(), path)
+  DBI::dbExecute(con, "PRAGMA busy_timeout = 15000")
+  DBI::dbExecute(con, "PRAGMA foreign_keys = ON")
+  tryCatch(DBI::dbExecute(con, "PRAGMA journal_mode = WAL"), error = function(e) NULL)
+  DBI::dbExecute(con, "PRAGMA synchronous = NORMAL")
+  if (Sys.info()["sysname"] == "Linux") tryCatch(Sys.chmod(path, "0600"), error = function(e) NULL)
+  con
+}
+
+cops_snapshot_init <- function(con = NULL) {
+  own <- is.null(con)
+  if (own) con <- cops_snapshot_db()
+  on.exit(if (own) DBI::dbDisconnect(con), add = TRUE)
+  statements <- c(
+    "CREATE TABLE IF NOT EXISTS snapshot_records (
+       snapshot_id TEXT PRIMARY KEY,
+       captured_at TEXT NOT NULL,
+       captured_epoch INTEGER NOT NULL,
+       recorded_at TEXT NOT NULL,
+       source_path TEXT,
+       reason TEXT,
+       node_count INTEGER NOT NULL DEFAULT 0,
+       restorable INTEGER NOT NULL DEFAULT 0,
+       payload_encoding TEXT,
+       payload_blob BLOB,
+       raw_bytes INTEGER,
+       compressed_bytes INTEGER,
+       restored_count INTEGER NOT NULL DEFAULT 0,
+       last_restored_at TEXT
+     )",
+    "CREATE INDEX IF NOT EXISTS idx_snapshot_captured ON snapshot_records(captured_epoch DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_snapshot_restorable ON snapshot_records(restorable, captured_epoch DESC)",
+    "CREATE TABLE IF NOT EXISTS node_history (
+       history_id INTEGER PRIMARY KEY AUTOINCREMENT,
+       snapshot_id TEXT NOT NULL,
+       node TEXT NOT NULL,
+       observed_at TEXT NOT NULL,
+       observed_epoch INTEGER NOT NULL,
+       health TEXT,
+       slurm_state TEXT,
+       power_state TEXT,
+       ssh_status TEXT,
+       cpu_pct REAL,
+       memory_pct REAL,
+       load_1 REAL,
+       power_w REAL,
+       inlet_temp_c REAL,
+       cpu_temp_c REAL,
+       gpu_util_pct REAL,
+       gpu_temp_c REAL,
+       gpu_power_w REAL,
+       active_jobs INTEGER,
+       cpu_allocated REAL,
+       cpu_total REAL,
+       memory_allocated_mb REAL,
+       memory_total_mb REAL,
+       metric_hash TEXT NOT NULL,
+       FOREIGN KEY(snapshot_id) REFERENCES snapshot_records(snapshot_id) ON DELETE CASCADE
+     )",
+    "CREATE INDEX IF NOT EXISTS idx_node_history_node_time ON node_history(node, observed_epoch DESC)",
+    "CREATE TABLE IF NOT EXISTS node_latest (
+       node TEXT PRIMARY KEY,
+       metric_hash TEXT NOT NULL,
+       observed_epoch INTEGER NOT NULL,
+       history_id INTEGER
+     )"
+  )
+  for (sql in statements) DBI::dbExecute(con, sql)
+  invisible(TRUE)
+}
+
+cops_snapshot_scalar <- function(value, default = NA_character_) {
+  if (is.null(value) || !length(value)) return(default)
+  value <- value[[1L]]
+  if (is.null(value) || is.na(value)) return(default)
+  as.character(value)
+}
+
+cops_snapshot_number <- function(value) {
+  if (is.list(value) && !is.null(value$value)) value <- value$value
+  if (is.null(value) || !length(value)) return(NA_real_)
+  result <- suppressWarnings(as.numeric(value[[1L]]))
+  if (!is.finite(result)) NA_real_ else result
+}
+
+cops_snapshot_epoch <- function(value, fallback = Sys.time()) {
+  text <- cops_snapshot_scalar(value, "")
+  parsed <- suppressWarnings(as.POSIXct(text, tz = "UTC", tryFormats = c(
+    "%Y-%m-%dT%H:%M:%OSZ", "%Y-%m-%dT%H:%M:%OS%z", "%Y-%m-%d %H:%M:%OS"
+  )))
+  if (is.na(parsed)) parsed <- as.POSIXct(fallback, tz = "UTC")
+  as.integer(parsed)
+}
+
+cops_snapshot_normalize_envelope <- function(envelope) {
+  if (isTRUE(envelope$ok)) return(envelope$data)
+  if (is.list(envelope$nodes)) return(list(
+    nodes = envelope$nodes,
+    meta = if (is.list(envelope$meta)) envelope$meta else list(),
+    generated_at = envelope$generated_at
+  ))
+  NULL
+}
+
+cops_snapshot_parse_raw <- function(bytes) {
+  envelope <- jsonlite::fromJSON(rawToChar(bytes), simplifyVector = FALSE,
+    simplifyDataFrame = FALSE, simplifyMatrix = FALSE)
+  data <- cops_snapshot_normalize_envelope(envelope)
+  if (is.null(data) || !is.list(data$nodes)) stop("Snapshot payload has no node map")
+  data
+}
+
+cops_snapshot_node_row <- function(node, key, snapshot_id, observed_at, observed_epoch) {
+  slurm <- if (is.list(node$slurm)) node$slurm else list()
+  bmc <- if (is.list(node$bmc)) node$bmc else list()
+  os <- if (is.list(node$os)) node$os else list()
+  gpu <- if (is.list(node$gpu)) node$gpu else list()
+  health <- if (is.list(node$health)) node$health else list()
+
+  gpu_util <- cops_snapshot_number(gpu$utilization_pct)
+  gpu_temp <- cops_snapshot_number(gpu$temperature_max_c)
+  gpu_power <- cops_snapshot_number(gpu$power_total_w)
+  # Some collectors expose only per-device GPU values. Aggregate those when
+  # the already-normalized summary is absent.
+  devices <- if (is.list(gpu$devices)) gpu$devices else list()
+  if (length(devices)) {
+    dev_num <- function(field) {
+      vals <- vapply(devices, function(device) cops_snapshot_number(device[[field]]), numeric(1))
+      vals[is.finite(vals)]
+    }
+    if (!is.finite(gpu_util)) { vals <- dev_num("utilization_pct"); if (length(vals)) gpu_util <- mean(vals) }
+    if (!is.finite(gpu_temp)) { vals <- dev_num("temperature_c"); if (length(vals)) gpu_temp <- max(vals) }
+    if (!is.finite(gpu_power)) { vals <- dev_num("power_w"); if (length(vals)) gpu_power <- sum(vals) }
+  }
+
+  values <- list(
+    health = cops_snapshot_scalar(health$state, "UNKNOWN"),
+    slurm_state = cops_snapshot_scalar(slurm$state, "UNKNOWN"),
+    power_state = cops_snapshot_scalar(bmc$power_state, cops_snapshot_scalar(node$power, "unknown")),
+    ssh_status = cops_snapshot_scalar(node$ssh$status, "unknown"),
+    cpu_pct = cops_snapshot_number(os$cpu_pct),
+    memory_pct = cops_snapshot_number(os$memory_pct),
+    load_1 = cops_snapshot_number(os$load_1),
+    power_w = cops_snapshot_number(bmc$power_w),
+    inlet_temp_c = cops_snapshot_number(bmc$inlet_temp_c),
+    cpu_temp_c = cops_snapshot_number(bmc$cpu_temp_max_c),
+    gpu_util_pct = gpu_util,
+    gpu_temp_c = gpu_temp,
+    gpu_power_w = gpu_power,
+    active_jobs = cops_snapshot_number(slurm$active_jobs),
+    cpu_allocated = cops_snapshot_number(slurm$cpu_allocated),
+    cpu_total = cops_snapshot_number(slurm$cpu_total),
+    memory_allocated_mb = cops_snapshot_number(slurm$memory_allocated_mb),
+    memory_total_mb = cops_snapshot_number(slurm$memory_total_mb)
+  )
+  signature <- paste(vapply(values, function(value) {
+    if (!length(value) || is.na(value[[1L]])) "NA" else as.character(value[[1L]])
+  }, character(1)), collapse = "|")
+  data.frame(
+    snapshot_id = snapshot_id,
+    node = cops_snapshot_scalar(node$node, key),
+    observed_at = observed_at,
+    observed_epoch = as.integer(observed_epoch),
+    health = values$health,
+    slurm_state = values$slurm_state,
+    power_state = values$power_state,
+    ssh_status = values$ssh_status,
+    cpu_pct = values$cpu_pct,
+    memory_pct = values$memory_pct,
+    load_1 = values$load_1,
+    power_w = values$power_w,
+    inlet_temp_c = values$inlet_temp_c,
+    cpu_temp_c = values$cpu_temp_c,
+    gpu_util_pct = values$gpu_util_pct,
+    gpu_temp_c = values$gpu_temp_c,
+    gpu_power_w = values$gpu_power_w,
+    active_jobs = values$active_jobs,
+    cpu_allocated = values$cpu_allocated,
+    cpu_total = values$cpu_total,
+    memory_allocated_mb = values$memory_allocated_mb,
+    memory_total_mb = values$memory_total_mb,
+    metric_hash = digest::digest(signature, algo = "xxhash64", serialize = FALSE),
+    stringsAsFactors = FALSE
+  )
+}
+
+cops_snapshot_prune <- function(con = NULL, now_epoch = as.integer(Sys.time())) {
+  own <- is.null(con)
+  if (own) con <- cops_snapshot_db()
+  on.exit(if (own) DBI::dbDisconnect(con), add = TRUE)
+  history_days <- cops_snapshot_env_int("COPS_SNAPSHOT_HISTORY_DAYS", 30L)
+  restore_days <- cops_snapshot_env_int("COPS_SNAPSHOT_RESTORE_DAYS", 7L)
+  history_cutoff <- now_epoch - history_days * 86400L
+  restore_cutoff <- now_epoch - restore_days * 86400L
+  DBI::dbExecute(con, paste(
+    "UPDATE snapshot_records SET restorable=0, payload_encoding=NULL,",
+    "payload_blob=NULL, compressed_bytes=NULL WHERE restorable=1 AND captured_epoch < ?"
+  ), params = list(restore_cutoff))
+  DBI::dbExecute(con, "DELETE FROM snapshot_records WHERE captured_epoch < ?",
+                 params = list(history_cutoff))
+  DBI::dbExecute(con, paste(
+    "DELETE FROM node_latest WHERE node NOT IN",
+    "(SELECT node FROM node_history GROUP BY node)"
+  ))
+  invisible(TRUE)
+}
+
+cops_snapshot_record <- function(data, raw_bytes, source_path = "", reason = "collection",
+                                 force_payload = FALSE, con = NULL) {
+  if (is.null(data) || !is.list(data$nodes) || !length(raw_bytes)) {
+    stop("Cannot record an empty snapshot")
+  }
+  own <- is.null(con)
+  if (own) con <- cops_snapshot_db()
+  on.exit(if (own) DBI::dbDisconnect(con), add = TRUE)
+  cops_snapshot_init(con)
+
+  snapshot_id <- digest::digest(raw_bytes, algo = "xxhash64", serialize = FALSE)
+  generated <- cops_snapshot_scalar(data$generated_at,
+    cops_snapshot_scalar(data$meta$completed_at, format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")))
+  epoch <- cops_snapshot_epoch(generated)
+  observed_at <- format(as.POSIXct(epoch, origin = "1970-01-01", tz = "UTC"),
+                        "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+  recorded_at <- format(Sys.time(), "%Y-%m-%dT%H:%M:%OSZ", tz = "UTC")
+  existing <- DBI::dbGetQuery(con,
+    "SELECT snapshot_id, restorable FROM snapshot_records WHERE snapshot_id=?",
+    params = list(snapshot_id))
+  is_new <- nrow(existing) == 0L
+
+  interval <- cops_snapshot_env_int("COPS_SNAPSHOT_RESTORE_INTERVAL", 3600L, minimum = 60L)
+  latest_payload <- DBI::dbGetQuery(con,
+    "SELECT MAX(captured_epoch) AS epoch FROM snapshot_records WHERE restorable=1")$epoch[1L]
+  make_payload <- isTRUE(force_payload) || is.na(latest_payload) ||
+    (epoch - as.integer(latest_payload)) >= interval
+  compressed <- if (make_payload) memCompress(raw_bytes, type = "gzip") else raw(0)
+
+  inserted_rows <- 0L
+  DBI::dbWithTransaction(con, {
+    if (is_new) {
+      DBI::dbExecute(con, paste(
+        "INSERT INTO snapshot_records",
+        "(snapshot_id,captured_at,captured_epoch,recorded_at,source_path,reason,node_count,",
+        " restorable,payload_encoding,payload_blob,raw_bytes,compressed_bytes)",
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)"
+      ), params = list(snapshot_id, observed_at, epoch, recorded_at, source_path,
+        reason, length(data$nodes), as.integer(make_payload),
+        if (make_payload) "gzip-json" else NA_character_,
+        if (make_payload) list(compressed) else list(NULL),
+        length(raw_bytes), if (make_payload) length(compressed) else NA_integer_))
+    } else if (make_payload && !isTRUE(existing$restorable[1L] == 1L)) {
+      DBI::dbExecute(con, paste(
+        "UPDATE snapshot_records SET restorable=1,payload_encoding='gzip-json',",
+        "payload_blob=?,raw_bytes=?,compressed_bytes=?,reason=? WHERE snapshot_id=?"
+      ), params = list(list(compressed), length(raw_bytes), length(compressed), reason, snapshot_id))
+    }
+
+    inserted <- 0L
+    if (is_new) {
+      latest <- DBI::dbGetQuery(con,
+        "SELECT node, metric_hash, observed_epoch FROM node_latest")
+      latest_map <- if (nrow(latest)) split(latest, latest$node) else list()
+      heartbeat <- cops_snapshot_env_int("COPS_SNAPSHOT_HEARTBEAT", 300L, minimum = 30L)
+      rows <- lapply(names(data$nodes), function(key) {
+        row <- cops_snapshot_node_row(data$nodes[[key]], key, snapshot_id, observed_at, epoch)
+        prior <- latest_map[[row$node[1L]]]
+        changed <- is.null(prior) || !identical(prior$metric_hash[1L], row$metric_hash[1L]) ||
+          (epoch - as.integer(prior$observed_epoch[1L])) >= heartbeat
+        if (changed) row else NULL
+      })
+      rows <- Filter(Negate(is.null), rows)
+      if (length(rows)) {
+        frame <- do.call(rbind, rows)
+        DBI::dbAppendTable(con, "node_history", frame)
+        inserted <- nrow(frame)
+        ids <- DBI::dbGetQuery(con,
+          "SELECT history_id,node,metric_hash,observed_epoch FROM node_history WHERE snapshot_id=?",
+          params = list(snapshot_id))
+        sql <- paste(
+          "INSERT INTO node_latest(node,metric_hash,observed_epoch,history_id) VALUES(?,?,?,?)",
+          "ON CONFLICT(node) DO UPDATE SET metric_hash=excluded.metric_hash,",
+          "observed_epoch=excluded.observed_epoch,history_id=excluded.history_id"
+        )
+        for (i in seq_len(nrow(ids))) DBI::dbExecute(con, sql, params = unname(as.list(ids[i, c(
+          "node", "metric_hash", "observed_epoch", "history_id"
+        )])))
+      }
+    }
+    inserted_rows <- inserted
+  })
+  cops_snapshot_prune(con, now_epoch = max(epoch, as.integer(Sys.time())))
+  list(snapshot_id = snapshot_id, new = is_new, metric_rows = inserted_rows,
+       restorable = make_payload || (!is_new && isTRUE(existing$restorable[1L] == 1L)),
+       raw_bytes = length(raw_bytes), compressed_bytes = if (make_payload) length(compressed) else NA_integer_)
+}
+
+cops_snapshot_record_file <- function(path = COPS_COLLECTION_FILE, reason = "collection",
+                                      force_payload = FALSE, con = NULL) {
+  if (!file.exists(path)) stop("Snapshot file does not exist: ", path)
+  size <- file.info(path)$size
+  bytes <- readBin(path, what = "raw", n = size)
+  data <- cops_snapshot_parse_raw(bytes)
+  cops_snapshot_record(data, bytes, source_path = normalizePath(path, mustWork = FALSE),
+                       reason = reason, force_payload = force_payload, con = con)
+}
+
+cops_snapshot_list <- function(limit = 50L, restorable_only = TRUE, con = NULL) {
+  own <- is.null(con)
+  if (own) con <- cops_snapshot_db()
+  on.exit(if (own) DBI::dbDisconnect(con), add = TRUE)
+  cops_snapshot_init(con)
+  where <- if (isTRUE(restorable_only)) "WHERE restorable=1" else ""
+  DBI::dbGetQuery(con, sprintf(paste(
+    "SELECT snapshot_id,captured_at,captured_epoch,node_count,reason,restorable,",
+    "raw_bytes,compressed_bytes,restored_count,last_restored_at",
+    "FROM snapshot_records %s ORDER BY captured_epoch DESC LIMIT ?"
+  ), where), params = list(as.integer(limit)))
+}
+
+cops_snapshot_node_history <- function(node, since_epoch, limit = 2500L, con = NULL) {
+  own <- is.null(con)
+  if (own) con <- cops_snapshot_db()
+  on.exit(if (own) DBI::dbDisconnect(con), add = TRUE)
+  cops_snapshot_init(con)
+  DBI::dbGetQuery(con, paste(
+    "SELECT * FROM node_history WHERE lower(node)=lower(?) AND observed_epoch>=?",
+    "ORDER BY observed_epoch ASC LIMIT ?"
+  ), params = list(as.character(node), as.integer(since_epoch), as.integer(limit)))
+}
+
+cops_snapshot_storage_stats <- function(con = NULL) {
+  own <- is.null(con)
+  if (own) con <- cops_snapshot_db()
+  on.exit(if (own) DBI::dbDisconnect(con), add = TRUE)
+  cops_snapshot_init(con)
+  DBI::dbGetQuery(con, paste(
+    "SELECT COUNT(*) AS snapshots, SUM(restorable) AS restore_points,",
+    "COALESCE(SUM(compressed_bytes),0) AS payload_bytes,",
+    "(SELECT COUNT(*) FROM node_history) AS metric_points,",
+    "MIN(captured_at) AS oldest_at, MAX(captured_at) AS newest_at FROM snapshot_records"
+  ))[1L, , drop = FALSE]
+}
+
+cops_snapshot_load <- function(snapshot_id, con = NULL) {
+  own <- is.null(con)
+  if (own) con <- cops_snapshot_db()
+  on.exit(if (own) DBI::dbDisconnect(con), add = TRUE)
+  cops_snapshot_init(con)
+  row <- DBI::dbGetQuery(con, paste(
+    "SELECT snapshot_id,captured_at,node_count,payload_encoding,payload_blob",
+    "FROM snapshot_records WHERE snapshot_id=? AND restorable=1"
+  ), params = list(snapshot_id))
+  if (!nrow(row) || is.null(row$payload_blob[[1L]])) stop("Restore point is unavailable or expired")
+  bytes <- memDecompress(row$payload_blob[[1L]], type = "gzip")
+  data <- cops_snapshot_parse_raw(bytes)
+  list(record = row[1L, setdiff(names(row), "payload_blob"), drop = FALSE],
+       bytes = bytes, data = data)
+}
+
+cops_snapshot_restore <- function(snapshot_id, target = COPS_COLLECTION_FILE,
+                                  actor = "system", con = NULL) {
+  if (!nzchar(snapshot_id) || !file.exists(target)) stop("Active COPS snapshot is unavailable")
+  lock_dir <- Sys.getenv("COPS_SNAPSHOT_RESTORE_LOCK", "/run/cops-snapshot-restore.lock")
+  if (dir.exists(lock_dir)) {
+    age <- suppressWarnings(as.numeric(difftime(Sys.time(), file.info(lock_dir)$mtime, units = "secs")))
+    if (is.finite(age) && age > 600) unlink(lock_dir, recursive = TRUE, force = TRUE)
+  }
+  if (!dir.create(lock_dir, showWarnings = FALSE)) stop("Another snapshot restore is already running")
+  on.exit(unlink(lock_dir, recursive = TRUE, force = TRUE), add = TRUE)
+  own <- is.null(con)
+  if (own) con <- cops_snapshot_db()
+  on.exit(if (own) DBI::dbDisconnect(con), add = TRUE)
+  cops_snapshot_init(con)
+
+  # Preserve the exact current observation as an emergency rollback point.
+  backup <- cops_snapshot_record_file(target, reason = paste0("pre_restore:", actor),
+                                      force_payload = TRUE, con = con)
+  selected <- cops_snapshot_load(snapshot_id, con = con)
+  restore_dir <- cops_snapshot_time_machine_dir()
+  if (!dir.exists(restore_dir)) dir.create(restore_dir, recursive = TRUE, mode = "0700")
+  restored_path <- file.path(restore_dir, "restored-snapshot.json")
+  tmp <- tempfile(".cops-restore-", tmpdir = restore_dir, fileext = ".json")
+  on.exit(if (file.exists(tmp)) unlink(tmp), add = TRUE)
+  handle <- file(tmp, open = "wb")
+  writeBin(selected$bytes, handle)
+  close(handle)
+  # Parse the staged file before it can replace the live observation.
+  staged <- readBin(tmp, "raw", n = file.info(tmp)$size)
+  parsed <- cops_snapshot_parse_raw(staged)
+  if (!length(parsed$nodes)) stop("Refusing to restore a snapshot with no nodes")
+  tryCatch(Sys.chmod(tmp, "0600"), error = function(e) NULL)
+  if (!file.rename(tmp, restored_path)) stop("Atomic snapshot materialization failed")
+  state <- list(
+    active = TRUE,
+    snapshot_id = snapshot_id,
+    captured_at = selected$record$captured_at[1L],
+    activated_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
+    activated_by = actor,
+    snapshot_path = restored_path,
+    live_source_path = normalizePath(target, mustWork = FALSE),
+    backup_snapshot_id = backup$snapshot_id
+  )
+  state_tmp <- tempfile(".cops-time-machine-", tmpdir = restore_dir, fileext = ".json")
+  jsonlite::write_json(state, state_tmp, auto_unbox = TRUE, pretty = TRUE)
+  tryCatch(Sys.chmod(state_tmp, "0600"), error = function(e) NULL)
+  if (!file.rename(state_tmp, cops_snapshot_time_machine_state_path())) {
+    stop("Could not activate the Time Machine pointer")
+  }
+  if (exists("COPS_CACHE_LAST", inherits = TRUE)) {
+    COPS_CACHE_LAST$path <<- NULL
+    COPS_CACHE_LAST$mtime <<- NULL
+    COPS_CACHE_LAST$size <<- NULL
+    COPS_CACHE_LAST$data <<- NULL
+  }
+  DBI::dbExecute(con, paste(
+    "UPDATE snapshot_records SET restored_count=restored_count+1,last_restored_at=?",
+    "WHERE snapshot_id=?"
+  ), params = list(format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"), snapshot_id))
+  list(snapshot_id = snapshot_id, backup_snapshot_id = backup$snapshot_id,
+       node_count = length(parsed$nodes), captured_at = selected$record$captured_at[1L],
+       snapshot_path = restored_path)
+}

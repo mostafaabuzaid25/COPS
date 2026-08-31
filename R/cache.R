@@ -25,6 +25,19 @@ COPS_COLLECTION_FILE <- if (!is.null(site$collection_merged_file) && nzchar(as.c
 # same mtime window return instantly without re-parsing.
 COPS_CACHE_LAST <- list(path = NULL, mtime = NULL, size = NULL, data = NULL)
 
+#' Resolve the observation currently shown by COPS. A Time Machine restore is
+#' a read-only display override stored separately from the collector's live
+#' merged file, so collection, notifications, and hardware state keep running.
+cops_cache_active_path <- function() {
+  state <- if (exists("cops_snapshot_time_machine_state", mode = "function")) {
+    tryCatch(cops_snapshot_time_machine_state(), error = function(e) NULL)
+  } else NULL
+  if (!is.null(state) && !is.null(state$snapshot_path) && file.exists(state$snapshot_path)) {
+    return(as.character(state$snapshot_path[1L]))
+  }
+  if (file.exists(COPS_COLLECTION_FILE)) COPS_COLLECTION_FILE else COPS_CACHE_FILE
+}
+
 #' Ensure the cache directory exists.
 cops_cache_init <- function() {
   tryCatch({
@@ -38,7 +51,7 @@ cops_cache_init <- function() {
 cops_cache_read <- function() {
   tryCatch({
     # Prefer the new collection merge file, fall back to the legacy snapshot.
-    path <- if (file.exists(COPS_COLLECTION_FILE)) COPS_COLLECTION_FILE else COPS_CACHE_FILE
+    path <- cops_cache_active_path()
     if (!file.exists(path)) return(NULL)
     info <- file.info(path)
     # Return cached parsed object if mtime and size are unchanged.
@@ -79,12 +92,17 @@ cops_cache_read <- function() {
 #' Cache metadata for display (age, path, size).
 cops_cache_info <- function() {
   tryCatch({
-    path <- if (file.exists(COPS_COLLECTION_FILE)) COPS_COLLECTION_FILE else COPS_CACHE_FILE
+    path <- cops_cache_active_path()
     if (!file.exists(path)) return(NULL)
     info <- file.info(path)
+    state <- if (exists("cops_snapshot_time_machine_state", mode = "function")) {
+      tryCatch(cops_snapshot_time_machine_state(), error = function(e) NULL)
+    } else NULL
     list(path = path,
          mtime = info$mtime,
-         size = info$size)
+         size = info$size,
+         time_machine = !is.null(state),
+         time_machine_state = state)
   }, error = function(e) NULL)
 }
 

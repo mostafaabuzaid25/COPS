@@ -1359,35 +1359,45 @@ cops_node_header <- function(node, retired = FALSE) {
   cluster_color <- if (cops_cluster_exists(cluster_raw)) cops_cluster_color(cluster_raw) else "#6f7b90"
   pw <- cops_power_label(node)
   slurm_state <- cops_or_dash(cops_slurm_lookup(node$slurm$state), "\u2014")
+  timestamps <- unlist(c(node$slurm$collected_at, node$ssh$collected_at,
+                         node$bmc$collected_at), use.names = FALSE)
+  timestamps <- timestamps[!is.na(timestamps) & nzchar(as.character(timestamps))]
+  freshest <- if (length(timestamps)) max(as.character(timestamps)) else "not collected"
 
-  div(class = "cops-ds-drawer-head",
-    div(class = "cops-ds-drawer-title",
-      node$node,
-      if (nzchar(cluster)) span(style = sprintf("font-size:12px;color:%s;margin-left:8px;", cluster_color), cluster) else NULL,
-      div(class = "cops-ds-drawer-sub", loc)
-    ),
-    div(class = "cops-ds-flex-row cops-ds-drawer-badges",
-      if (isTRUE(retired)) cops_ds_pill("RETIRED ASSET", "muted") else NULL,
-      cops_ds_pill(pw$text, cops_ds_state_kind(tolower(as.character(pw$text)))),
-      cops_ds_pill_state(node$health$state),
-      cops_ds_pill_state(slurm_state, text = paste("SLURM", slurm_state)),
-      cops_ds_pill_state(tolower(cops_or_dash(node$ssh$status, "")),
-                        text = cops_short_status(node$ssh$status, 18)),
-      cops_ds_pill_state(tolower(cops_or_dash(node$bmc$status, "")),
-                        text = cops_short_status(node$bmc$status, 18)),
-      if (length(node$slurm$active_jobs) > 0 && !is.null(node$slurm$active_jobs) && node$slurm$active_jobs[1] > 0)
-        cops_ds_pill(sprintf("%s JOBS", node$slurm$active_jobs[1]), "info") else NULL
-    ),
-    if (!isTRUE(retired)) {
-      div(class = "cops-ds-drawer-actions",
+  div(class = "cops-ds-drawer-head cops-node-hero",
+    div(class = "cops-node-hero-identity",
+      div(class = "cops-node-hero-icon", icon("server")),
+      div(
+        div(class = "cops-node-eyebrow", "NODE OPERATIONS WORKSPACE"),
+        div(class = "cops-ds-drawer-title",
+          node$node,
+          if (nzchar(cluster)) span(class = "cops-node-cluster-label",
+            style = sprintf("--node-cluster-color:%s;", cluster_color), cluster) else NULL),
+        div(class = "cops-ds-drawer-sub",
+          span(icon("location-dot"), loc),
+          span(icon("microchip"), toupper(cops_or_dash(node$type, "unknown type"))),
+          span(icon("clock"), paste("freshest source", freshest)))
+      )),
+    div(class = "cops-node-hero-status",
+      div(class = "cops-ds-flex-row cops-ds-drawer-badges",
+        if (isTRUE(retired)) cops_ds_pill("RETIRED ASSET", "muted") else NULL,
+        cops_ds_pill(pw$text, cops_ds_state_kind(tolower(as.character(pw$text)))),
+        cops_ds_pill_state(node$health$state),
+        cops_ds_pill_state(slurm_state, text = paste("SLURM", slurm_state)),
+        cops_ds_pill_state(tolower(cops_or_dash(node$ssh$status, "")),
+                          text = paste("SSH", cops_short_status(node$ssh$status, 18))),
+        cops_ds_pill_state(tolower(cops_or_dash(node$bmc$status, "")),
+                          text = paste("BMC", cops_short_status(node$bmc$status, 18))),
+        if (length(node$slurm$active_jobs) > 0 && !is.null(node$slurm$active_jobs) && node$slurm$active_jobs[1] > 0)
+          cops_ds_pill(sprintf("%s JOBS", node$slurm$active_jobs[1]), "info") else NULL),
+      if (!isTRUE(retired)) div(class = "cops-ds-drawer-actions",
         actionButton("node_refresh", "REFRESH NODE", icon = icon("sync"),
                      class = "btn btn-xs btn-primary"),
-        actionButton("edit_ru", "Edit layout", icon = icon("edit"),
+        actionButton("edit_ru", "EDIT LAYOUT", icon = icon("edit"),
                      class = "btn btn-xs btn-default"),
         actionButton("retire_node", "RETIRE ASSET", icon = icon("archive"),
-                     class = "btn btn-xs btn-danger")
-      )
-    } else NULL
+                     class = "btn btn-xs btn-danger")) else NULL),
+    div(class = "cops-node-hero-accent")
   )
 }
 
@@ -1424,24 +1434,31 @@ cops_tab_retirement <- function(record) {
 #' Full node drawer with tabs (rule 17, plus Console listed as Phase 6).
 cops_node_drawer <- function(node, telemetry = NULL, selected_tab = "Overview",
                              retired = FALSE, retirement_record = NULL) {
+  node_tab <- function(value, icon_name, content) {
+    tabPanel(title = tagList(icon(icon_name), span(value)), value = value,
+             div(class = "cops-node-tab-pane", content))
+  }
   tabs <- list(
-    tabPanel("Overview",       cops_tab_overview(node)),
-    tabPanel("Topology",       cops_tab_topology(node, telemetry, read_only = retired)),
-    tabPanel("Cluster / Groups", cops_tab_slurm(node)),
-    tabPanel("Jobs",           cops_tab_jobs(node)),
-    tabPanel("SEL",            if (isTRUE(retired)) {
+    node_tab("Overview", "gauge-high", cops_tab_overview(node)),
+    if (!isTRUE(retired)) node_tab("History", "clock-rotate-left", cops_tab_history(node)) else NULL,
+    node_tab("Topology", "network-wired", cops_tab_topology(node, telemetry, read_only = retired)),
+    node_tab("Cluster / Groups", "layer-group", cops_tab_slurm(node)),
+    node_tab("Jobs", "briefcase", cops_tab_jobs(node)),
+    node_tab("SEL", "list", if (isTRUE(retired)) {
       result <- cops_sel_from_node(node)
       if (is.null(result)) div(class = "cops-empty", "No archived SEL evidence in the final snapshot.")
       else cops_render_sel(result, node$node, read_only = TRUE)
     } else cops_tab_sel(node)),
-    tabPanel("BIOS/Hardware",  cops_tab_bios(node)),
-    if (isTRUE(retired)) tabPanel("Retirement", cops_tab_retirement(retirement_record))
-    else tabPanel("Maintenance", cops_tab_console(node))
+    node_tab("BIOS/Hardware", "microchip", cops_tab_bios(node)),
+    if (isTRUE(retired)) node_tab("Retirement", "archive", cops_tab_retirement(retirement_record))
+    else node_tab("Maintenance", "screwdriver-wrench", cops_tab_console(node))
   )
+  tabs <- Filter(Negate(is.null), tabs)
   tagList(
-    cops_node_header(node, retired = retired),
-    div(class = "cops-ds-tabs",
-      do.call(tabsetPanel, c(list(id = "node_tabs", type = "tabs", selected = selected_tab), tabs)))
+    div(class = "cops-node-workspace",
+      cops_node_header(node, retired = retired),
+      div(class = "cops-ds-tabs cops-node-tabs",
+        do.call(tabsetPanel, c(list(id = "node_tabs", type = "tabs", selected = selected_tab), tabs))))
   )
 }
 
