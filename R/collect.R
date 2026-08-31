@@ -2960,7 +2960,7 @@ cops_slurm_batch_command <- function(command_timeout = cops_slurm_command_timeou
     "\"$timelimit\" \"$timeleft\" \"$cpus\" \"$part\" \"$gres\" \"$node\"; ",
     "done; done <\"$_cops_tmp\"; exit \"$_cops_expand_rc\"'; ",
     "_cops_run COPS_SACCT sacct -X -S now-1day ",
-    "--state=RUNNING,PENDING,COMPLETING -n -P; ",
+    "--state=RUNNING,PENDING -n -P; ",
     "_cops_run COPS_PARTITIONS scontrol show partition; ",
     "exit \"$_cops_any_fail\""
   )
@@ -3412,6 +3412,38 @@ cops_slurm_field <- function(name, block, default = "") {
   cops_first_match(paste0("(?:^|[[:space:]])", name, "=([^[:space:]]+)"), block, default)
 }
 
+# Parse an scontrol show node block once instead of running a separate regex
+# for every field.  This avoids re-scanning the raw block for each lookup.
+cops_parse_slurm_block <- function(block) {
+  if (!nzchar(block)) return(list())
+  lines <- strsplit(block, "\n", fixed = TRUE)[[1]]
+  keys <- character(0)
+  vals <- character(0)
+  for (line in lines) {
+    line <- trimws(line)
+    if (!nzchar(line)) next
+    if (startsWith(line, "Reason=")) {
+      keys <- c(keys, "Reason")
+      vals <- c(vals, sub("^Reason=", "", line))
+      next
+    }
+    m <- gregexpr("([[:alnum:]_]+)=([^[:space:]]+)", line, perl = TRUE)
+    matches <- unlist(regmatches(line, m))
+    if (is.null(matches) || length(matches) == 0) next
+    for (tok in matches) {
+      kv <- strsplit(tok, "=", fixed = TRUE)[[1]]
+      if (length(kv) >= 2) {
+        keys <- c(keys, kv[1])
+        vals <- c(vals, kv[2])
+      }
+    }
+  }
+  if (length(keys) == 0) return(list())
+  out <- as.list(vals)
+  names(out) <- keys
+  out
+}
+
 cops_slurm_display_state <- function(state) {
   state <- toupper(cops_clean_scalar(state, "UNKNOWN"))
   sub("[+~-].*$", "", state)
@@ -3454,10 +3486,11 @@ cops_build_slurm_index <- function() {
     for (block in blocks) {
       name <- cops_first_match("NodeName=([^[:space:]]+)", block, "")
       if (!nzchar(name)) next
-      state <- cops_slurm_field("State", block, "UNKNOWN")
-      gres <- cops_slurm_field("Gres", block, "")
+      fields <- cops_parse_slurm_block(block)
+      state <- cops_or_empty(fields$State, "UNKNOWN")
+      gres <- cops_or_empty(fields$Gres, "")
       gpu_total <- suppressWarnings(as.integer(cops_first_match("gpu:([0-9]+)", gres, NA_character_)))
-      alloc_tres <- cops_slurm_field("AllocTRES", block, "")
+      alloc_tres <- cops_or_empty(fields$AllocTRES, "")
       gpu_allocated <- suppressWarnings(as.integer(cops_first_match("gres/gpu=([0-9]+)", alloc_tres, NA_character_)))
       jobs <- jobs_by_node[[name]]
       users <- if (length(jobs)) unique(vapply(jobs, function(j) j$user, "")) else character(0)
@@ -3477,7 +3510,7 @@ cops_build_slurm_index <- function() {
         # Drop the DRAIN flag so the rendered label is one effective state.
         state_flags <- state_flags[!grepl("DRAIN", state_flags)]
       }
-      reason <- cops_first_match("Reason=([^\n]+)", block, "")
+      reason <- cops_or_empty(fields$Reason, "")
       reason_set_by <- cops_first_match("\\[([^@]+)@[^]]+\\]", reason, "")
       reason_set_at <- cops_first_match("\\[[^@]+@([^]]+)\\]", reason, "")
       rec <- list(state = "collected", status = "ok", node_state = display_state,
@@ -3486,17 +3519,17 @@ cops_build_slurm_index <- function() {
                   reason_set_by = reason_set_by, reason_set_at = reason_set_at,
                   safe_for_maintenance = grepl("DRAIN", state) && length(jobs) == 0,
                   cluster = cluster$cluster, collected_at = cluster$collected_at,
-                  cpu_allocated = suppressWarnings(as.integer(cops_slurm_field("CPUAlloc", block, NA_character_))),
-                  cpu_total = suppressWarnings(as.integer(cops_slurm_field("CPUTot", block, NA_character_))),
-                  cpu_load = suppressWarnings(as.numeric(cops_slurm_field("CPULoad", block, NA_character_))),
-                  memory_allocated_mb = suppressWarnings(as.numeric(cops_slurm_field("AllocMem", block, NA_character_))),
-                  memory_total_mb = suppressWarnings(as.numeric(cops_slurm_field("RealMemory", block, NA_character_))),
-                  memory_free_mb = suppressWarnings(as.numeric(cops_slurm_field("FreeMem", block, NA_character_))),
+                  cpu_allocated = suppressWarnings(as.integer(cops_or_empty(fields$CPUAlloc, NA_character_))),
+                  cpu_total = suppressWarnings(as.integer(cops_or_empty(fields$CPUTot, NA_character_))),
+                  cpu_load = suppressWarnings(as.numeric(cops_or_empty(fields$CPULoad, NA_character_))),
+                  memory_allocated_mb = suppressWarnings(as.numeric(cops_or_empty(fields$AllocMem, NA_character_))),
+                  memory_total_mb = suppressWarnings(as.numeric(cops_or_empty(fields$RealMemory, NA_character_))),
+                  memory_free_mb = suppressWarnings(as.numeric(cops_or_empty(fields$FreeMem, NA_character_))),
                   gres = gres, gpu_total = gpu_total, gpu_allocated = gpu_allocated,
-                  partitions = strsplit(cops_slurm_field("Partitions", block, ""), ",", fixed = TRUE)[[1]],
-                  slurm_version = cops_slurm_field("Version", block, ""),
-                  boot_time = cops_slurm_field("BootTime", block, ""),
-                  slurmd_start_time = cops_slurm_field("SlurmdStartTime", block, ""),
+                  partitions = strsplit(cops_or_empty(fields$Partitions, ""), ",", fixed = TRUE)[[1]],
+                  slurm_version = cops_or_empty(fields$Version, ""),
+                  boot_time = cops_or_empty(fields$BootTime, ""),
+                  slurmd_start_time = cops_or_empty(fields$SlurmdStartTime, ""),
                   active_jobs = length(jobs), users = users, jobs = jobs, raw = block)
       for (key in unique(c(name, cops_legacy_name(name), cops_slurm_name(name)))) index[[key]] <- rec
     }
@@ -3816,6 +3849,9 @@ cops_merge_collection <- function() {
       }
     }
 
+    if (exists("cops_check_inventory_consistency", mode = "function")) {
+      merged$consistency <- cops_check_inventory_consistency(merged)
+    }
     all_nodes[[hostname]] <- merged
     # Serialize each node ONCE and reuse the string for both the per-node file
     # and the combined snapshot.  Re-serializing every record inside a second

@@ -407,11 +407,13 @@ cops_normalize_inventory <- function(node) {
     )
   }
 
-  list(system = system, processors = processors, memory = memory,
-       gpus = gpus, psus = psus, fans = fans, drives = drives,
-       nics = nics, pcie = pcie, controllers = controllers,
-       raid_arrays = if (!is.null(inv$raid_arrays)) inv$raid_arrays else list(),
-       capacity = capacity)
+  out <- list(system = system, processors = processors, memory = memory,
+              gpus = gpus, psus = psus, fans = fans, drives = drives,
+              nics = nics, pcie = pcie, controllers = controllers,
+              raid_arrays = if (!is.null(inv$raid_arrays)) inv$raid_arrays else list(),
+              capacity = capacity)
+  out$consistency <- cops_check_inventory_consistency(node, out)
+  out
 }
 
 # Helper: return string or default.
@@ -431,4 +433,87 @@ cops_or_num <- function(x, default = NA_real_) {
   }
   v <- suppressWarnings(as.numeric(x[1]))
   if (length(v) == 0 || is.na(v)) default else v
+}
+
+# Compare independent source counts for the same node and emit warnings when
+# they disagree. This is a diagnostic layer: it never rewrites source data.
+cops_check_inventory_consistency <- function(node, inv = NULL) {
+  if (is.null(node)) node <- list()
+  slurm <- if (!is.null(node$slurm)) node$slurm else list()
+  os <- if (!is.null(node$os)) node$os else list()
+  gpu <- if (!is.null(node$gpu)) node$gpu else list()
+  hardware <- if (!is.null(node$hardware)) node$hardware else list()
+  inventory <- if (!is.null(node$inventory)) node$inventory else list()
+
+  warnings <- character(0)
+
+  # GPU count: SSH/Inventory vs Slurm GRES
+  ssh_gpu <- NA_integer_
+  if (!is.null(inv) && !is.null(inv$capacity$gpus) &&
+      is.finite(inv$capacity$gpus$count)) {
+    ssh_gpu <- as.integer(inv$capacity$gpus$count)
+  } else if (!is.null(gpu$count) && is.finite(cops_or_num(gpu$count, NA_real_))) {
+    ssh_gpu <- as.integer(cops_or_num(gpu$count, NA_real_))
+  } else if (!is.null(inventory$gpus) && length(inventory$gpus) > 0) {
+    ssh_gpu <- as.integer(length(inventory$gpus))
+  }
+  slurm_gpu <- if (!is.null(slurm$gpu_total) && is.finite(slurm$gpu_total))
+    as.integer(slurm$gpu_total) else NA_integer_
+  if (!is.na(ssh_gpu) && !is.na(slurm_gpu) && ssh_gpu != slurm_gpu) {
+    warnings <- c(warnings, sprintf(
+      "GPU count mismatch: SSH/Inventory=%d, Slurm GRES=%d", ssh_gpu, slurm_gpu))
+  }
+
+  # CPU core count: SSH/Inventory vs Slurm CPUTot
+  ssh_cpu <- NA_integer_
+  if (!is.null(inv) && !is.null(inv$capacity$processors) &&
+      is.finite(inv$capacity$processors$count) &&
+      is.finite(inv$capacity$processors$cores)) {
+    ssh_cpu <- as.integer(inv$capacity$processors$count * inv$capacity$processors$cores)
+  } else if (!is.null(inventory$processors) && length(inventory$processors) > 0) {
+    cores <- vapply(inventory$processors, function(x) {
+      as.integer(cops_or_num(x$physical_cores, NA_real_))
+    }, integer(1))
+    if (any(!is.na(cores))) ssh_cpu <- as.integer(sum(cores, na.rm = TRUE))
+  } else {
+    ncpu <- cops_or_num(os$ncpu, NA_real_)
+    if (is.finite(ncpu)) ssh_cpu <- as.integer(ncpu)
+  }
+  slurm_cpu <- if (!is.null(slurm$cpu_total) && is.finite(slurm$cpu_total))
+    as.integer(slurm$cpu_total) else NA_integer_
+  if (!is.na(ssh_cpu) && !is.na(slurm_cpu) && ssh_cpu != slurm_cpu) {
+    warnings <- c(warnings, sprintf(
+      "CPU count mismatch: SSH/Inventory=%d, Slurm CPUTot=%d", ssh_cpu, slurm_cpu))
+  }
+
+  # Memory total: DIMM sum vs OS vs Slurm memory_total_mb
+  dimm_mb <- NA_real_
+  if (!is.null(inv) && !is.null(inv$capacity$memory)) {
+    dimm_mb <- cops_or_num(inv$capacity$memory$total_mb, NA_real_)
+  } else if (!is.null(inventory$memory) && length(inventory$memory) > 0) {
+    sizes <- vapply(inventory$memory, function(x) cops_or_num(x$size, NA_real_), numeric(1))
+    if (any(is.finite(sizes))) dimm_mb <- sum(sizes, na.rm = TRUE)
+  } else if (!is.null(hardware$memory_mb$total)) {
+    dimm_mb <- cops_or_num(hardware$memory_mb$total, NA_real_)
+  }
+  os_mem <- cops_or_num(os$memory_total_mb, NA_real_)
+  slurm_mem <- cops_or_num(slurm$memory_total_mb, NA_real_)
+
+  mems <- list(ssh = dimm_mb, os = os_mem, slurm = slurm_mem)
+  present <- vapply(mems, function(x) is.finite(x) && x > 0, logical(1))
+  mems <- mems[present]
+  if (length(mems) >= 2L) {
+    vals <- unlist(mems, use.names = FALSE)
+    min_v <- min(vals)
+    max_v <- max(vals)
+    diff_v <- max_v - min_v
+    if (diff_v > 1024 && (diff_v / max_v) > 0.05) {
+      details <- paste(vapply(seq_along(mems), function(i) {
+        sprintf("%s=%.0fMB", names(mems)[i], mems[[i]])
+      }, character(1)), collapse = " ")
+      warnings <- c(warnings, paste("Memory total mismatch:", details))
+    }
+  }
+
+  list(ok = length(warnings) == 0L, warnings = warnings)
 }

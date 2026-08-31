@@ -468,5 +468,34 @@ expect_equal(length(cached$data$events), 1L, "cached SEL has one event")
 missing <- cops_collect_sel("notthere", use_cache = TRUE)
 expect(!isTRUE(missing$ok), "cops_collect_sel reports not_found for missing node")
 
+# --- Cross-source inventory consistency (Stage 2.1) ------------------------
+source(file.path(repo, "R", "inventory.R"))
+
+con_mismatch <- cops_check_inventory_consistency(list(
+  gpu = list(count = 2),
+  slurm = list(gpu_total = 4, cpu_total = 32, memory_total_mb = 100000),
+  os = list(memory_total_mb = 100000),
+  inventory = list(
+    processors = list(list(physical_cores = 16)),
+    memory = list(list(size = 16384))
+  )
+))
+expect(!isTRUE(con_mismatch$ok), "mismatched node is not consistent")
+expect(any(grepl("GPU count mismatch", con_mismatch$warnings)), "GPU mismatch warning emitted")
+expect(any(grepl("CPU count mismatch", con_mismatch$warnings)), "CPU mismatch warning emitted")
+expect(any(grepl("Memory total mismatch", con_mismatch$warnings)), "Memory mismatch warning emitted")
+
+con_match <- cops_check_inventory_consistency(list(
+  gpu = list(count = 2),
+  slurm = list(gpu_total = 2, cpu_total = 16, memory_total_mb = 32768),
+  os = list(memory_total_mb = 32768),
+  inventory = list(
+    processors = list(list(physical_cores = 16)),
+    memory = list(list(size = 16384), list(size = 16384))
+  )
+))
+expect(isTRUE(con_match$ok), "consistent node has ok=TRUE")
+expect_equal(length(con_match$warnings), 0L, "consistent node has no warnings")
+
 unlink(tmp, recursive = TRUE)
 cat("collection architecture tests: OK\n")

@@ -1055,8 +1055,11 @@ cops_tab_hardware <- function(node) {
 }
 
 cops_tab_bios <- function(node) {
-  hw <- node$hardware
-  bmc <- node$bmc
+  hw <- if (is.null(node$hardware)) list() else node$hardware
+  bmc <- if (is.null(node$bmc)) list() else node$bmc
+  if (length(hw) == 0) {
+    return(div(class = "cops-empty", "No hardware inventory for this node."))
+  }
   tagList(
     cops_section("System Identification",
       cops_kv("Manufacturer", cops_or_dash(hw$manufacturer)),
