@@ -406,12 +406,33 @@ server <- function(input, output, session) {
   observe({
     auth_mode_timer()
     isolate({
-      auth_mode(cops_auth_mode())
-      if (cops_auth_mode() %in% c("LOCKDOWN", "MAINTENANCE") && isTRUE(authenticated())) {
-        cops_session_revoke(session_token(), "mode_change")
-        session$sendCustomMessage("cops_auth_clear", list())
-        session_token(NULL); session_user(NULL); session_capabilities(character(0))
-        session_role("viewer"); authenticated(FALSE)
+      mode_now <- cops_auth_mode()
+      auth_mode(mode_now)
+      if (isTRUE(authenticated())) {
+        tok <- session_token()
+        row <- if (is.character(tok) && nzchar(tok))
+          cops_session_validate(tok, source_ip = request_source_ip) else NULL
+        user_now <- session_user()
+        valid <- !is.null(row) && is.character(user_now) && nzchar(user_now) &&
+          identical(as.character(row$username[1]), user_now) &&
+          identical(cops_user_access_state(user_now, ensure = FALSE), "ALLOWED") &&
+          isTRUE(cops_server_user_exists(user_now)) &&
+          isTRUE(cops_totp_is_enrolled(user_now)) &&
+          !mode_now %in% c("LOCKDOWN", "MAINTENANCE")
+        if (valid) {
+          caps <- cops_user_capabilities(user_now)
+          valid <- length(caps) > 0L
+          if (valid) {
+            session_capabilities(caps)
+            session_role(cops_capabilities_to_role(caps))
+          }
+        }
+        if (!valid) {
+          if (!is.null(tok)) cops_session_revoke(tok, "policy_revalidation")
+          session$sendCustomMessage("cops_auth_clear", list())
+          session_token(NULL); session_user(NULL); session_capabilities(character(0))
+          session_role("viewer"); authenticated(FALSE)
+        }
       }
     })
   })
@@ -448,11 +469,12 @@ server <- function(input, output, session) {
 
   observeEvent(input$logout_btn, {
     tok <- session_token()
+    actor <- cops_or_dash(session_user(), "user")
     if (!is.null(tok)) cops_session_revoke(tok, "logout")
     session$sendCustomMessage("cops_auth_clear", list())
     session_token(NULL); session_user(NULL); session_capabilities(character(0))
     session_role("viewer"); authenticated(FALSE)
-    cops_audit_log("logout", result = "success", actor = cops_or_dash(session_user(), "user"),
+    cops_audit_log("logout", result = "success", actor = actor,
                   session_id = session_id)
   }, ignoreInit = TRUE)
 
@@ -491,23 +513,15 @@ server <- function(input, output, session) {
       output$cops_enroll_status <- renderUI(div(class = "cops-login-error", "Invalid username"))
       return()
     }
-    if (cops_totp_is_enrolled(u)) {
-      output$cops_enroll_status <- renderUI(div(class = "cops-login-error", "Authenticator already enrolled."))
-      return()
-    }
     res <- tryCatch(
       cops_auth_request_enrollment(u, "enrollment", source_ip = request_source_ip),
       error = function(e) conditionMessage(e)
     )
-    if (identical(res, "PENDING_APPROVAL")) {
+    if (identical(res, "REQUEST_ACCEPTED")) {
       output$cops_enroll_status <- renderUI(div(class = "cops-login-success",
-        "Access request received. An administrator will review it."))
-    } else if (is.character(res) && grepl("^[0-9A-Z]{8}-[0-9A-Z]{8}-[0-9A-Z]{8}-[0-9A-Z]{8}$", res)) {
-      output$cops_enroll_status <- renderUI(div(class = "cops-login-success",
-        "Access approved. Complete authenticator setup below."))
+        "If this account is eligible, enrollment instructions were sent to its institutional email address."))
       enroll_user_rv(u)
       enroll_secret_rv(cops_totp_generate_secret())
-      updateTextInput(session, "cops_enroll_token", value = res)
       login_page_state("enroll_setup")
     } else {
       output$cops_enroll_status <- renderUI(div(class = "cops-login-error", res))
@@ -546,17 +560,13 @@ server <- function(input, output, session) {
       output$cops_reset_status <- renderUI(div(class = "cops-login-error", "Invalid username"))
       return()
     }
-    if (!cops_totp_is_enrolled(u)) {
-      output$cops_reset_status <- renderUI(div(class = "cops-login-error", "No authenticator is enrolled."))
-      return()
-    }
     res <- tryCatch(
       cops_auth_request_enrollment(u, "reset", source_ip = request_source_ip),
       error = function(e) conditionMessage(e)
     )
-    if (is.character(res) && grepl("^[0-9A-Z]{8}-[0-9A-Z]{8}-[0-9A-Z]{8}-[0-9A-Z]{8}$", res)) {
+    if (identical(res, "REQUEST_ACCEPTED")) {
       output$cops_reset_status <- renderUI(div(class = "cops-login-success",
-        "If your account is allowed, a reset code was sent to ", cops_institutional_email_for(u), "."))
+        "If this account is eligible, reset instructions were sent to its institutional email address."))
       reset_user_rv(u)
       reset_secret_rv(cops_totp_generate_secret())
       login_page_state("reset_setup")
@@ -604,7 +614,8 @@ server <- function(input, output, session) {
   cops_cache_init()
   cops_diag_init()
   cops_diag_log("startup", "session_init", "Shiny session server starting", "INFO")
-  cops_cache_start_refresh(15)  # fast loop interval
+  # The supervised refresh service owns collection. Starting a refresher from
+  # every browser session creates duplicate writers and mixed snapshots.
 
   # The raw backend payload (before rack merge). Seeded from disk cache so
   # the first render is instant if a cache exists from a previous session.
@@ -675,14 +686,16 @@ server <- function(input, output, session) {
 
   # Manual fast refresh: Slurm only (seconds)
   observeEvent(input$refresh, {
-    if (!cops_guard(authenticated, session_role, "operator", session)) return()
+    if (!cops_guard_capability(authenticated, session_user, "collection:run", session,
+                               session_token)) return()
     refresh_in_progress(TRUE)
     cops_cache_refresh_now("fast")
   }, ignoreInit = TRUE)
 
   # Manual full refresh: IPMI + SSH + Slurm (minutes)
   observeEvent(input$refresh_full, {
-    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    if (!cops_guard_capability(authenticated, session_user, "collection:run", session,
+                               session_token)) return()
     refresh_in_progress(TRUE)
     cops_cache_refresh_now("full")
   }, ignoreInit = TRUE)
@@ -723,8 +736,10 @@ server <- function(input, output, session) {
   })
 
   #' Start the rule-based notification engine.
-  cops_rule_server(input, output, session, rules_trigger, view_data, session_role)
-  cops_custom_rule_server(input, output, session, notify_ui_trigger, view_data, session_role, authenticated)
+  cops_rule_server(input, output, session, rules_trigger, view_data, session_role,
+                   authenticated, session_user, session_token)
+  cops_custom_rule_server(input, output, session, notify_ui_trigger, view_data,
+                          session_role, authenticated, session_user, session_token)
   cops_notify_config_server(input, output, session, notify_ui_trigger)
 
   #' Normalized network topology model derived from view_data.
@@ -789,7 +804,8 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$time_machine_return_live, {
-    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    if (!cops_guard_capability(authenticated, session_user, "*", session,
+                               session_token)) return()
     previous <- cops_snapshot_time_machine_state()
     cops_snapshot_return_live()
     fresh <- cops_cache_read()
@@ -990,7 +1006,8 @@ server <- function(input, output, session) {
   output$add_rack_result <- renderUI({ NULL })
 
   observeEvent(input$add_rack_confirm, {
-    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    if (!cops_guard_capability(authenticated, session_user, "*", session,
+                               session_token)) return()
     name <- trimws(cops_or_dash(input$add_rack_name, ""))
     height <- suppressWarnings(as.integer(input$add_rack_height))
     if (is.na(height) || height < 1) height <- 42
@@ -1071,7 +1088,8 @@ server <- function(input, output, session) {
   output$remove_rack_result <- renderUI({ NULL })
 
   observeEvent(input$remove_rack_confirm, {
-    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    if (!cops_guard_capability(authenticated, session_user, "*", session,
+                               session_token)) return()
     rack_name <- cops_or_dash(input$remove_rack_name, "")
     if (!nzchar(rack_name)) {
       output$remove_rack_result <- renderUI(
@@ -1205,7 +1223,8 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   observeEvent(input$rack_pdu_save, {
-    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    if (!cops_guard_capability(authenticated, session_user, "*", session,
+                               session_token)) return()
     selected <- rack_pdu_selected()
     if (is.null(selected)) return()
     result <- tryCatch({
@@ -1228,7 +1247,8 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   observeEvent(input$rack_pdu_reset, {
-    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    if (!cops_guard_capability(authenticated, session_user, "*", session,
+                               session_token)) return()
     selected <- rack_pdu_selected()
     if (is.null(selected)) return()
     result <- tryCatch({
@@ -1456,7 +1476,8 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$commission_run, {
-    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    if (!cops_guard_capability(authenticated, session_user, "*", session,
+                               session_token)) return()
     base <- cops_or_dash(input$commission_base, "")
     if (!nzchar(base)) {
       output$commission_result <- renderUI(div(class = "cops-commission-error",
@@ -1625,7 +1646,8 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$edit_ru_save, {
-    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    if (!cops_guard_capability(authenticated, session_user, "*", session,
+                               session_token)) return()
     node <- current_node()
     new_name <- cops_or_dash(input$edit_node_name, "")
     new_rack <- cops_or_dash(input$edit_ru_rack, "")
@@ -1707,7 +1729,8 @@ server <- function(input, output, session) {
   # --- node retirement -----------------------------------------------------
 
   observeEvent(input$retire_node, {
-    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    if (!cops_guard_capability(authenticated, session_user, "*", session,
+                               session_token)) return()
     node <- current_node()
     if (is.null(node) || !nzchar(node)) return()
     nd <- isolate(node_data())
@@ -1739,7 +1762,8 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   observeEvent(input$retire_confirm, {
-    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    if (!cops_guard_capability(authenticated, session_user, "*", session,
+                               session_token)) return()
     node <- current_node()
     if (is.null(node) || !nzchar(node)) return()
     reason <- trimws(cops_or_dash(input$retire_reason, ""))
@@ -1969,7 +1993,8 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$node_snapshot_capture, {
-    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    if (!cops_guard_capability(authenticated, session_user, "*", session,
+                               session_token)) return()
     running <- node_snapshot_capture_proc()
     if (!is.null(running) && isTRUE(tryCatch(running$is_alive(), error = function(e) FALSE))) {
       showNotification("A restore-point capture is already running", type = "warning", duration = 4)
@@ -2007,7 +2032,8 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$node_restore_request, {
-    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    if (!cops_guard_capability(authenticated, session_user, "*", session,
+                               session_token)) return()
     points <- node_restore_points()
     id <- input$node_restore_snapshot
     if (!nrow(points) || is.null(id) || !id %in% points$snapshot_id) {
@@ -2034,7 +2060,8 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   observeEvent(input$node_restore_confirm, {
-    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    if (!cops_guard_capability(authenticated, session_user, "*", session,
+                               session_token)) return()
     id <- node_restore_pending()
     if (is.null(id) || !nzchar(id)) return()
     result <- tryCatch(cops_snapshot_restore(id, actor = cops_or_dash(session_user(), "user")),
@@ -2376,6 +2403,8 @@ server <- function(input, output, session) {
   # --- per-node refresh ------------------------------------------------------
 
   observeEvent(input$node_refresh, {
+    if (!cops_guard_capability(authenticated, session_user, "collection:run", session,
+                               session_token)) return()
     node <- current_node()
     if (is.null(node) || !is.null(node_refresh_job())) return()
     job <- cops_refresh_node_async_start(node, timeout = 360)
@@ -2406,7 +2435,8 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$sel_refresh_btn, {
-    if (!cops_guard(authenticated, session_role, "operator", session)) return()
+    if (!cops_guard_capability(authenticated, session_user, "collection:run", session,
+                               session_token)) return()
     cops_sel_start(current_node())
   }, ignoreInit = TRUE)
 
@@ -2434,7 +2464,8 @@ server <- function(input, output, session) {
   observeEvent(input$sel_clear_btn, {
     node <- current_node()
     if (is.null(node)) return()
-    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    if (!cops_guard_capability(authenticated, session_user, "*", session,
+                               session_token)) return()
     cops_audit_log("sel_clear", target = node, result = "initiated",
                   actor = "user", session_id = session_id)
     # Clear SEL in background to avoid blocking the UI
@@ -2812,13 +2843,15 @@ server <- function(input, output, session) {
   }
 
   observeEvent(input$retired_add_legacy, {
-    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    if (!cops_guard_capability(authenticated, session_user, "*", session,
+                               session_token)) return()
     retired_edit_id(NULL)
     show_retired_editor()
   }, ignoreInit = TRUE)
 
   observeEvent(input$retired_edit_selected, {
-    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    if (!cops_guard_capability(authenticated, session_user, "*", session,
+                               session_token)) return()
     record <- retired_selected_record()
     if (is.null(record)) {
       showNotification("Select a retired asset first", type = "warning", duration = 4)
@@ -2829,7 +2862,8 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   observeEvent(input$retired_edit_from_drawer, {
-    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    if (!cops_guard_capability(authenticated, session_user, "*", session,
+                               session_token)) return()
     record <- retired_drawer_record()
     if (is.null(record)) return()
     retired_edit_id(cops_retired_text(record$asset_id))
@@ -2837,7 +2871,8 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   observeEvent(input$retired_form_save, {
-    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    if (!cops_guard_capability(authenticated, session_user, "*", session,
+                               session_token)) return()
     fields <- list(
       asset_name = input$retired_form_asset_name,
       aliases = input$retired_form_aliases,
@@ -3212,7 +3247,8 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   observeEvent(input$clusters_refresh_btn, {
-    if (!cops_guard(authenticated, session_role, "operator", session)) return()
+    if (!cops_guard_capability(authenticated, session_user, "collection:run", session,
+                               session_token)) return()
     refresh_in_progress(TRUE)
     cops_cache_refresh_now("fast")
   }, ignoreInit = TRUE)
@@ -3453,6 +3489,9 @@ server <- function(input, output, session) {
 
   # Shared helper: start a background job and poll for completion
   start_issues_job <- function(args, label, action = "refresh") {
+    capability <- if (identical(action, "clear")) "*" else "collection:run"
+    if (!cops_guard_capability(authenticated, session_user, capability, session,
+                               session_token)) return(FALSE)
     active_pidfile <- issues_job_pidfile()
     if (!is.null(active_pidfile) && nzchar(active_pidfile)) {
       showNotification("A live SEL operation is already running.", type = "warning", duration = 4)
@@ -3487,7 +3526,8 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   observeEvent(input$issues_clear_btn, {
-    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    if (!cops_guard_capability(authenticated, session_user, "*", session,
+                               session_token)) return()
     if (!is.null(issues_job_pidfile())) {
       showNotification("A live SEL operation is already running.", type = "warning", duration = 4)
       return()
@@ -3508,7 +3548,8 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   observeEvent(input$issues_clear_confirm, {
-    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    if (!cops_guard_capability(authenticated, session_user, "*", session,
+                               session_token)) return()
     removeModal()
     if (isTRUE(start_issues_job("--clear", "Archiving, clearing over LANplus, verifying, and refreshing SEL...", "clear"))) {
       cops_audit_log("sel_clear_all", target = "all", result = "initiated",
@@ -3603,6 +3644,45 @@ server <- function(input, output, session) {
   maint_running <- reactiveVal(FALSE)
   pending_action <- reactiveVal(NULL)
 
+  stage_power_action <- function(cmd, node = current_node()) {
+    if (!cops_guard_capability(authenticated, session_user, "bmc:power", session,
+                               session_token)) return(invisible(FALSE))
+    actor <- cops_or_dash(session_user(), "")
+    staged <- cops_power_confirmation_create(node, cmd, actor = actor)
+    cops_audit_log("power_request", target = cops_or_dash(node, ""), reason = cmd,
+                   result = if (isTRUE(staged$allowed)) "confirmation_required" else "denied",
+                   actor = actor, session_id = session_id, email = FALSE)
+    if (!isTRUE(staged$allowed)) {
+      power_result(list(ok = FALSE, output = staged$message,
+                        interlock_reason = staged$reason))
+      showNotification(staged$message, type = "error", duration = 6)
+      pending_action(NULL)
+      return(invisible(FALSE))
+    }
+    pending_action(staged)
+    invisible(TRUE)
+  }
+
+  stage_maintenance_action <- function(action, node = current_node()) {
+    capability <- if (identical(action, "drain")) "node:drain" else "node:resume"
+    if (!cops_guard_capability(authenticated, session_user, capability, session,
+                               session_token)) return(invisible(FALSE))
+    if (isTRUE(cops_cache_time_machine_active())) {
+      maint_result(list(ok = FALSE,
+                        output = "Maintenance actions are locked while Time Machine is active"))
+      return(invisible(FALSE))
+    }
+    clean <- cops_valid_node(node)
+    if (is.null(clean)) {
+      maint_result(list(ok = FALSE, output = "No valid node selected"))
+      return(invisible(FALSE))
+    }
+    pending_action(list(type = "maint", action = action, node = clean,
+                        requested_by = cops_or_dash(session_user(), ""),
+                        requested_at = as.numeric(Sys.time())))
+    invisible(TRUE)
+  }
+
   # --- SOL console session state --------------------------------------------
   # The tmux session is keyed on the NODE name (Proxmox-style detachable
   # sandbox).  The Shiny token is no longer used for session naming.
@@ -3610,11 +3690,11 @@ server <- function(input, output, session) {
   sol_error <- reactiveVal(NULL)
   sol_timer <- reactiveTimer(500)
 
-  observeEvent(input$power_on,   { pending_action(list(type = "power", cmd = "on")) })
-  observeEvent(input$power_off,  { pending_action(list(type = "power", cmd = "off")) })
-  observeEvent(input$power_reset, { pending_action(list(type = "power", cmd = "reset")) })
-  observeEvent(input$maint_drain, { pending_action(list(type = "maint", action = "drain")) })
-  observeEvent(input$maint_resume, { pending_action(list(type = "maint", action = "resume")) })
+  observeEvent(input$power_on,    { stage_power_action("on") })
+  observeEvent(input$power_off,   { stage_power_action("off") })
+  observeEvent(input$power_reset, { stage_power_action("reset") })
+  observeEvent(input$maint_drain, { stage_maintenance_action("drain") })
+  observeEvent(input$maint_resume, { stage_maintenance_action("resume") })
 
   observeEvent(input$cancel_action, {
     pending_action(NULL)
@@ -3624,7 +3704,7 @@ server <- function(input, output, session) {
     act <- pending_action()
     if (is.null(act)) return(div())
 
-    node <- current_node()
+    node <- act$node
     if (act$type == "power") {
       labels <- c(on = "Power ON", off = "Power OFF", reset = "Reset")
       btn_class <- c(on = "btn-success", off = "btn-danger", reset = "btn-warning")[[act$cmd]]
@@ -3658,28 +3738,32 @@ server <- function(input, output, session) {
     }
   })
 
-  do_power <- function(cmd) {
-    node <- current_node()
-    if (is.null(node)) {
-      power_result(list(ok = FALSE, output = "No node selected"))
+  do_power <- function(act) {
+    actor <- cops_or_dash(session_user(), "")
+    decision <- cops_power_confirmation_validate(
+      act, current_node = current_node(), actor = actor)
+    node <- cops_or_dash(act$node, "")
+    cmd <- cops_or_dash(act$cmd, "")
+    if (!isTRUE(decision$allowed)) {
+      power_result(list(ok = FALSE, output = decision$message,
+                        interlock_reason = decision$reason))
+      cops_audit_log("power_confirmation", target = node, reason = cmd,
+                     result = paste0("denied:", decision$reason), actor = actor,
+                     session_id = session_id, email = FALSE)
       return()
     }
-    cops_audit_log("power", target = node, reason = cmd, result = "initiated",
-                  actor = "user", session_id = session_id, email = FALSE)
-    data <- cops_cache_read()
-    n <- if (!is.null(data)) data$nodes[[node]] else NULL
-    allowed <- if (!is.null(n)) cops_node_power_control_allowed(n) else cops_is_head_node(node)
-    if (!allowed) {
-      power_result(list(ok = FALSE,
-                        output = sprintf("IPMI power %s is not permitted for %s. Only head/infrastructure nodes, Slurm-drained nodes, or nodes with no running jobs may be power-cycled.",
-                                         cmd, node)))
-      return()
-    }
+    cops_audit_log("power_confirmation", target = node, reason = cmd,
+                   result = "confirmed", actor = actor, session_id = session_id,
+                   email = FALSE)
     power_running(TRUE)
     power_result(NULL)
     on.exit(power_running(FALSE))
-    res <- cops_ipmi_power(node, cmd)
+    res <- cops_ipmi_power(node, cmd, actor = actor,
+                           expected_evidence_id = act$evidence_id)
     power_result(res)
+    cops_audit_log("power_result", target = node, reason = cmd,
+                   result = if (isTRUE(res$ok)) "success" else "failed",
+                   actor = actor, session_id = session_id, email = FALSE)
     # Avoid duplicate: the dedicated power_alert path below sends the email.
     # Optimistically update the drawer power state so the user sees the
     # expected state immediately, before the next collection refresh.
@@ -3718,10 +3802,13 @@ server <- function(input, output, session) {
     }
   }
 
-  do_maintain <- function(action) {
-    node <- current_node()
-    if (is.null(node)) {
-      maint_result(list(ok = FALSE, output = "No node selected"))
+  do_maintain <- function(act) {
+    action <- act$action
+    node <- act$node
+    actor <- cops_or_dash(session_user(), "")
+    if (!identical(node, current_node()) ||
+        !identical(as.character(act$requested_by), actor)) {
+      maint_result(list(ok = FALSE, output = "Selected node or session changed; action cancelled"))
       return()
     }
     if (cops_is_head_node(node)) {
@@ -3729,7 +3816,7 @@ server <- function(input, output, session) {
       return()
     }
     cops_audit_log("slurm_maintain", target = node, reason = action,
-                  result = "initiated", actor = "user",
+                  result = "initiated", actor = actor,
                   session_id = session_id, email = FALSE)
     reason <- if (action == "drain") cops_or_dash(input$drain_reason, "") else ""
     if (action == "drain" && !nzchar(reason)) {
@@ -3739,8 +3826,11 @@ server <- function(input, output, session) {
     maint_running(TRUE)
     maint_result(NULL)
     on.exit(maint_running(FALSE))
-    res <- cops_slurm_maintain(node, action, reason)
+    res <- cops_slurm_maintain(node, action, reason, actor = actor)
     maint_result(res)
+    cops_audit_log("slurm_maintain", target = node, reason = action,
+                   result = if (isTRUE(res$ok)) "success" else "failed",
+                   actor = actor, session_id = session_id, email = FALSE)
     # Optimistically update the Slurm state so the user sees the expected
     # state immediately, before the next Slurm collection refresh.
     if (res$ok) {
@@ -3825,13 +3915,14 @@ server <- function(input, output, session) {
   # Shiny input values (sol_popup_send, sol_popup_key, sol_popup_disconnect).
 
   observeEvent(input$sol_open_window, {
-    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    if (!cops_guard_capability(authenticated, session_user, "sol:interactive", session,
+                               session_token)) return()
     node <- current_node()
     if (is.null(node)) {
       showNotification("No node selected", type = "error", duration = 3)
       return()
     }
-    res <- tryCatch(cops_console_start(node, "sol"),
+    res <- tryCatch(cops_console_start(node, "sol", actor = session_user()),
                     error = function(e) list(error = conditionMessage(e)))
     if (!is.null(res$error)) {
       showNotification(res$error, type = "error", duration = 5)
@@ -3839,7 +3930,8 @@ server <- function(input, output, session) {
     }
     session$sendCustomMessage("open_console_window", list(url = res$viewer_url, node = res$node, console_type = res$console_type))
     cops_audit_log("sol_open", target = res$node, result = "initiated",
-                  reason = res$session_id, actor = "user", session_id = session_id)
+                  reason = res$session_id, actor = cops_or_dash(session_user(), "user"),
+                  session_id = session_id)
   })
 
   # Stream tmux captures to the pop-up window while connected.
@@ -3857,7 +3949,8 @@ server <- function(input, output, session) {
   # Handle input from the pop-up window: text send.
   # The pop-up appends |seq so Shiny detects repeated sends.
   observeEvent(input$sol_popup_send, {
-    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    if (!cops_guard_capability(authenticated, session_user, "sol:interactive", session,
+                               session_token)) return()
     raw <- cops_or_dash(input$sol_popup_send, "")
     if (!nzchar(raw)) return()
     txt <- strsplit(raw, "|", fixed = TRUE)[[1]][1]
@@ -3869,7 +3962,8 @@ server <- function(input, output, session) {
   # The pop-up appends a unique sequence number (separated by |) so
   # that Shiny detects repeated identical keystrokes.  Strip it before use.
   observeEvent(input$sol_popup_key, {
-    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    if (!cops_guard_capability(authenticated, session_user, "sol:interactive", session,
+                               session_token)) return()
     raw <- cops_or_dash(input$sol_popup_key, "")
     if (!nzchar(raw)) return()
     key <- strsplit(raw, "|", fixed = TRUE)[[1]][1]
@@ -3880,22 +3974,23 @@ server <- function(input, output, session) {
 
   # Handle power-control requests from the SOL console window.
   observeEvent(input$sol_popup_power, {
-    if (!cops_guard(authenticated, session_role, "admin", session)) return()
     raw <- cops_or_dash(input$sol_popup_power, "")
     if (!nzchar(raw)) return()
     cmd <- strsplit(raw, "|", fixed = TRUE)[[1]][1]
     if (!nzchar(cmd)) return()
     if (cmd %in% c("on", "off", "reset")) {
-      pending_action(list(type = "power", cmd = cmd))
+      stage_power_action(cmd, current_node())
     }
   })
 
   # Handle input from the pop-up window: disconnect
   observeEvent(input$sol_popup_disconnect, {
-    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    if (!cops_guard_capability(authenticated, session_user, "sol:interactive", session,
+                               session_token)) return()
     node <- current_node()
     cops_audit_log("sol_disconnect", target = cops_or_dash(node, ""),
-                  result = "initiated", actor = "user", session_id = session_id)
+                  result = "initiated", actor = cops_or_dash(session_user(), "user"),
+                  session_id = session_id)
     sol_error(NULL)
     tryCatch(cops_sol_stop(node), error = function(e) {
       cops_audit_log("sol_disconnect", target = cops_or_dash(node, ""),
@@ -3909,10 +4004,12 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$sol_disconnect, {
-    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    if (!cops_guard_capability(authenticated, session_user, "sol:interactive", session,
+                               session_token)) return()
     node <- current_node()
     cops_audit_log("sol_disconnect", target = cops_or_dash(node, ""),
-                  result = "initiated", actor = "user", session_id = session_id)
+                  result = "initiated", actor = cops_or_dash(session_user(), "user"),
+                  session_id = session_id)
     sol_error(NULL)
     tryCatch(cops_sol_stop(node), error = function(e) {
       cops_audit_log("sol_disconnect", target = cops_or_dash(node, ""),
@@ -3928,13 +4025,14 @@ server <- function(input, output, session) {
   # --- noVNC / iDRAC KVM ---------------------------------------------------
 
   observeEvent(input$open_kvm, {
-    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    if (!cops_guard_capability(authenticated, session_user, "bmc:console", session,
+                               session_token)) return()
     node <- current_node()
     if (is.null(node)) {
       showNotification("No node selected", type = "error", duration = 3)
       return()
     }
-    res <- tryCatch(cops_console_start(node, "kvm"),
+    res <- tryCatch(cops_console_start(node, "kvm", actor = session_user()),
                     error = function(e) list(error = conditionMessage(e)))
     if (!is.null(res$error)) {
       showNotification(res$error, type = "error", duration = 5)
@@ -3942,17 +4040,19 @@ server <- function(input, output, session) {
     }
     session$sendCustomMessage("open_console_window", list(url = res$viewer_url, node = res$node, console_type = res$console_type))
     cops_audit_log("kvm_open", target = res$node, result = "initiated",
-                  reason = res$session_id, actor = "user", session_id = session_id)
+                  reason = res$session_id, actor = cops_or_dash(session_user(), "user"),
+                  session_id = session_id)
   })
 
   observeEvent(input$open_idrac, {
-    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    if (!cops_guard_capability(authenticated, session_user, "bmc:console", session,
+                               session_token)) return()
     node <- current_node()
     if (is.null(node)) {
       showNotification("No node selected", type = "error", duration = 3)
       return()
     }
-    res <- tryCatch(cops_console_start(node, "idrac"),
+    res <- tryCatch(cops_console_start(node, "idrac", actor = session_user()),
                     error = function(e) list(error = conditionMessage(e)))
     if (!is.null(res$error)) {
       showNotification(res$error, type = "error", duration = 5)
@@ -3960,12 +4060,12 @@ server <- function(input, output, session) {
     }
     session$sendCustomMessage("open_console_window", list(url = res$viewer_url, node = res$node, console_type = res$console_type))
     cops_audit_log("idrac_open", target = res$node, result = "initiated",
-                  reason = res$session_id, actor = "user", session_id = session_id)
+                  reason = res$session_id, actor = cops_or_dash(session_user(), "user"),
+                  session_id = session_id)
   })
 
   # --- Console pop-up toolbar: power and disconnect -------------------------
   observeEvent(input$console_popup_power, {
-    if (!cops_guard(authenticated, session_role, "admin", session)) return()
     parts <- strsplit(as.character(input$console_popup_power), "\\|", fixed = FALSE)[[1]]
     if (length(parts) < 3) {
       showNotification("Invalid console power request", type = "error", duration = 3)
@@ -3974,23 +4074,18 @@ server <- function(input, output, session) {
     node <- parts[1]
     cmd <- parts[2]
     ctype <- parts[3]
-    res <- cops_ipmi_power(node, cmd)
-    showNotification(if (res$ok) paste(toupper(cmd), "sent to", node) else res$output,
-                     type = if (res$ok) "default" else "error", duration = 5)
-    cops_audit_log("power", target = node, reason = cmd, result = if (res$ok) "ok" else "failed",
-                  actor = "user", session_id = session_id)
-    # Optimistically update the drawer for the same node.
-    if (res$ok && identical(node, current_node())) {
-      nd <- node_data()
-      if (!is.null(nd)) {
-        nd$bmc$power_state <- if (cmd == "reset") "rebooting" else cmd
-        node_data(nd)
-      }
+    if (!ctype %in% c("kvm", "idrac") || !cmd %in% c("on", "off", "reset")) {
+      showNotification("Invalid console power request", type = "error", duration = 3)
+      return()
+    }
+    if (isTRUE(stage_power_action(cmd, node))) {
+      showNotification(paste("Confirm", toupper(cmd), "for", node,
+                             "in the node drawer before execution."),
+                       type = "warning", duration = 6)
     }
   })
 
   observeEvent(input$console_popup_disconnect, {
-    if (!cops_guard(authenticated, session_role, "admin", session)) return()
     parts <- strsplit(as.character(input$console_popup_disconnect), "\\|", fixed = FALSE)[[1]]
     if (length(parts) < 2) {
       showNotification("Invalid disconnect request", type = "error", duration = 3)
@@ -3998,6 +4093,11 @@ server <- function(input, output, session) {
     }
     node <- parts[1]
     ctype <- parts[2]
+    capability <- switch(ctype, sol = "sol:interactive", ssh = "ssh:interactive",
+                         kvm = "bmc:console", idrac = "bmc:console", "")
+    if (!nzchar(capability) ||
+        !cops_guard_capability(authenticated, session_user, capability, session,
+                               session_token)) return()
     res <- tryCatch(cops_console_remove_by_node_and_type(node, ctype),
                     error = function(e) conditionMessage(e))
     if (is.character(res)) {
@@ -4006,7 +4106,8 @@ server <- function(input, output, session) {
       showNotification("Disconnected", type = "default", duration = 3)
     }
     cops_audit_log("console_disconnect", target = node, result = "initiated",
-                  reason = ctype, actor = "user", session_id = session_id)
+                  reason = ctype, actor = cops_or_dash(session_user(), "user"),
+                  session_id = session_id)
   })
 
   # --- SSH Terminal (detached pop-up, same pattern as SOL) ------------------
@@ -4015,13 +4116,14 @@ server <- function(input, output, session) {
   ssh_term_timer <- reactiveTimer(500)
 
   observeEvent(input$sol_open_ssh, {
-    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    if (!cops_guard_capability(authenticated, session_user, "ssh:interactive", session,
+                               session_token)) return()
     node <- current_node()
     if (is.null(node)) {
       showNotification("No node selected", type = "error", duration = 3)
       return()
     }
-    res <- tryCatch(cops_console_start(node, "ssh"),
+    res <- tryCatch(cops_console_start(node, "ssh", actor = session_user()),
                     error = function(e) list(error = conditionMessage(e)))
     if (!is.null(res$error)) {
       showNotification(res$error, type = "error", duration = 5)
@@ -4029,7 +4131,8 @@ server <- function(input, output, session) {
     }
     session$sendCustomMessage("open_console_window", list(url = res$viewer_url, node = res$node, console_type = res$console_type))
     cops_audit_log("ssh_open", target = res$node, result = "initiated",
-                  reason = res$session_id, actor = "user", session_id = session_id)
+                  reason = res$session_id, actor = cops_or_dash(session_user(), "user"),
+                  session_id = session_id)
   })
 
   # Stream SSH terminal captures to the pop-up window.
@@ -4045,7 +4148,8 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$ssh_popup_send, {
-    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    if (!cops_guard_capability(authenticated, session_user, "ssh:interactive", session,
+                               session_token)) return()
     raw <- cops_or_dash(input$ssh_popup_send, "")
     if (!nzchar(raw)) return()
     txt <- strsplit(raw, "|", fixed = TRUE)[[1]][1]
@@ -4054,7 +4158,8 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$ssh_popup_key, {
-    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    if (!cops_guard_capability(authenticated, session_user, "ssh:interactive", session,
+                               session_token)) return()
     raw <- cops_or_dash(input$ssh_popup_key, "")
     if (!nzchar(raw)) return()
     key <- strsplit(raw, "|", fixed = TRUE)[[1]][1]
@@ -4063,10 +4168,12 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$ssh_popup_disconnect, {
-    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    if (!cops_guard_capability(authenticated, session_user, "ssh:interactive", session,
+                               session_token)) return()
     node <- current_node()
     cops_audit_log("ssh_term_disconnect", target = cops_or_dash(node, ""),
-                  result = "initiated", actor = "user", session_id = session_id)
+                  result = "initiated", actor = cops_or_dash(session_user(), "user"),
+                  session_id = session_id)
     cops_ssh_term_stop(node)
     cops_console_remove_by_node_and_type(node, "ssh")
     ssh_term_connected(FALSE)
@@ -4082,17 +4189,22 @@ server <- function(input, output, session) {
   observeEvent(input$confirm_action, {
     act <- pending_action()
     if (is.null(act)) return()
-    required_role <- if (act$type == "power") "admin" else "operator"
-    if (!cops_guard(authenticated, session_role, required_role, session)) {
+    capability <- if (act$type == "power") "bmc:power" else
+      if (identical(act$action, "drain")) "node:drain" else "node:resume"
+    if (!cops_guard_capability(authenticated, session_user, capability, session,
+                               session_token)) {
       pending_action(NULL)
       return()
     }
-    if (act$type == "power") {
-      do_power(act$cmd)
-    } else if (act$type == "maint") {
-      do_maintain(act$action)
-    }
+    # Consume the staged request before executing.  This makes the nonce
+    # single-use at the Shiny boundary even if a browser replays the input or
+    # the executor raises an error.
     pending_action(NULL)
+    if (act$type == "power") {
+      do_power(act)
+    } else if (act$type == "maint") {
+      do_maintain(act)
+    }
   })
 
   output$power_action_output <- renderUI({
@@ -4396,11 +4508,8 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$https_test, {
-    if (!isTRUE(authenticated()) ||
-        !cops_user_has_capability(session_user(), "auth:audit:view")) {
-      showNotification("No permission to inspect HTTPS status", type = "error", session = session)
-      return()
-    }
+    if (!cops_guard_capability(authenticated, session_user, "auth:audit:view", session,
+                               session_token)) return()
     tls12 <- cops_https_protocol_probe("tls1_2")
     tls13 <- cops_https_protocol_probe("tls1_3")
     https_test_message(list(tls12 = tls12, tls13 = tls13, tested_at = Sys.time()))
@@ -4444,7 +4553,8 @@ server <- function(input, output, session) {
   })
 
   output$auth_audit_filters <- renderUI({
-    if (!isTRUE(authenticated()) || !cops_user_has_capability(session_user(), "auth:audit:view")) return(NULL)
+    if (!cops_guard_capability(authenticated, session_user, "auth:audit:view", session,
+                               session_token)) return(NULL)
     fluidRow(
       column(4, textInput("auth_audit_user", "User", value = "")),
       column(4, textInput("auth_audit_event", "Event", value = "")),
@@ -4453,7 +4563,8 @@ server <- function(input, output, session) {
   })
 
   output$auth_audit_table <- DT::renderDT({
-    if (!isTRUE(authenticated()) || !cops_user_has_capability(session_user(), "auth:audit:view")) return(NULL)
+    if (!cops_guard_capability(authenticated, session_user, "auth:audit:view", session,
+                               session_token)) return(NULL)
     input$auth_audit_refresh
     df <- cops_auth_audit_query(input$auth_audit_user, input$auth_audit_event, limit = 1000L)
     DT::datatable(df, options = list(pageLength = 25, order = list(list(0, "desc"))))
@@ -4465,13 +4576,12 @@ server <- function(input, output, session) {
   auth_user_filter_state_rv <- reactiveVal("all")
   auth_user_detail_rv <- reactiveVal(NULL)
   auth_user_table_refresh <- reactiveVal(0L)
+  auth_ca_bulk_pending <- reactiveVal(NULL)
 
 
   observeEvent(input$auth_user_add, {
-    if (!isTRUE(authenticated()) || !cops_user_has_capability(session_user(), "auth:users:manage")) {
-      showNotification("No permission to manage users", type = "error", session = session)
-      return()
-    }
+    if (!cops_guard_capability(authenticated, session_user, "auth:users:manage", session,
+                               session_token)) return()
     u <- cops_validate_username(input$auth_add_user)
     if (is.null(u)) {
       showNotification("Invalid username", type = "error", session = session)
@@ -4515,7 +4625,8 @@ server <- function(input, output, session) {
   })
 
   output$auth_user_table <- DT::renderDT({
-    if (!isTRUE(authenticated()) || !cops_user_has_capability(session_user(), "auth:users:view")) return(NULL)
+    if (!cops_guard_capability(authenticated, session_user, "auth:users:view", session,
+                               session_token)) return(NULL)
     auth_user_table_refresh()
     q <- cops_or_dash(auth_user_search_rv(), "")
     f <- cops_or_dash(auth_user_filter_state_rv(), "all")
@@ -4533,7 +4644,8 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$auth_user_table_rows_selected, {
-    if (!isTRUE(authenticated())) return()
+    if (!cops_guard_capability(authenticated, session_user, "auth:users:view", session,
+                               session_token)) return()
     df <- cops_user_access_search(isolate(auth_user_search_rv()), limit = 100L)
     f <- isolate(auth_user_filter_state_rv())
     if (f != "all" && "state" %in% names(df) && nrow(df) > 0) {
@@ -4548,6 +4660,8 @@ server <- function(input, output, session) {
   })
 
   output$auth_user_detail <- renderUI({
+    if (!cops_guard_capability(authenticated, session_user, "auth:users:view", session,
+                               session_token)) return(NULL)
     d <- auth_user_detail_rv()
     if (is.null(d)) return(p("Select a user."))
     u <- as.character(d$username)
@@ -4585,6 +4699,8 @@ server <- function(input, output, session) {
           ),
           textInput("auth_user_reason", "Reason", value = "", placeholder = "Reason for change"),
           div(class = "cops-ds-flex-row",
+            actionButton("auth_user_caps_apply", "Apply capabilities",
+                         class = "btn btn-primary"),
             actionButton("auth_user_invite", if (state == "ALLOWED") "Re-invite" else "Invite / Allow", class = "btn btn-success"),
             if (state == "ALLOWED") actionButton("auth_user_send_ca", "Email HTTPS CA", class = "btn btn-primary") else NULL,
             actionButton("auth_user_ban", "Ban", class = "btn btn-danger"),
@@ -4597,7 +4713,8 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$auth_user_invite, {
-    if (!isTRUE(authenticated()) || !cops_user_has_capability(session_user(), "auth:users:manage")) return()
+    if (!cops_guard_capability(authenticated, session_user, "auth:users:manage", session,
+                               session_token)) return()
     d <- auth_user_detail_rv()
     req(d)
     u <- as.character(d$username)
@@ -4616,11 +4733,22 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$auth_user_send_ca, {
-    if (!isTRUE(authenticated()) ||
-        !cops_user_has_capability(session_user(), "auth:users:manage")) return()
+    if (!cops_guard_capability(authenticated, session_user, "auth:users:manage", session,
+                               session_token) ||
+        !cops_guard_capability(authenticated, session_user, "auth:mail:test", session,
+                               session_token)) return()
     d <- auth_user_detail_rv()
     req(d)
     u <- as.character(d$username)
+    limited <- cops_rate_limit_check(
+      c(paste0("https-ca-admin:actor:", session_user()),
+        paste0("https-ca-admin:recipient:", u)),
+      max_attempts = 3L, window_seconds = 600)
+    if (!isTRUE(limited$allowed)) {
+      showNotification("CA resend is rate-limited; wait before retrying.",
+                       type = "warning", session = session)
+      return()
+    }
     sent <- cops_send_https_ca_email(u, reason = paste0("admin_selected:", session_user()))
     showNotification(
       if (sent) paste("HTTPS CA sent to", u) else paste("Could not email HTTPS CA to", u),
@@ -4628,25 +4756,41 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   observeEvent(input$auth_ca_send_all, {
-    if (!isTRUE(authenticated()) ||
-        !cops_user_has_capability(session_user(), "auth:users:manage")) return()
+    if (!cops_guard_capability(authenticated, session_user, "auth:users:manage", session,
+                               session_token) ||
+        !cops_guard_capability(authenticated, session_user, "auth:mail:test", session,
+                               session_token)) return()
     users <- cops_user_access_search("", limit = 5000L)
     allowed <- sort(unique(as.character(users$username[users$state == "ALLOWED"])))
+    total_allowed <- length(allowed)
+    allowed <- head(allowed, 25L)
     ca <- cops_https_root_ca_info()
+    request_id <- sodium::bin2hex(openssl::rand_bytes(16))
+    auth_ca_bulk_pending(list(
+      request_id = request_id,
+      actor = cops_or_dash(session_user(), ""),
+      recipients = allowed,
+      total_allowed = total_allowed,
+      ca_fingerprint = cops_or_dash(ca$fingerprint, ""),
+      expires_at = as.numeric(Sys.time()) + 300
+    ))
     showModal(modalDialog(
       title = "Email HTTPS CA to allowed users",
-      p(sprintf("Send the public HTTPS root CA to %d allowed user%s?",
-                length(allowed), if (length(allowed) == 1L) "" else "s")),
+      p(sprintf("Send this reviewed batch to %d of %d allowed user%s?",
+                length(allowed), total_allowed, if (total_allowed == 1L) "" else "s")),
+      if (total_allowed > length(allowed))
+        p(class = "cops-muted", "Safety limit: at most 25 recipients per confirmed batch."),
       if (isTRUE(ca$available)) {
         p(class = "cops-muted", style = "overflow-wrap:anywhere;",
           strong("SHA-256: "), ca$fingerprint)
       } else {
         p(class = "cops-login-error", "The HTTPS root CA is unavailable; delivery cannot start.")
       },
+      textInput("auth_ca_bulk_confirmation", "Type SEND to confirm", value = ""),
       footer = tagList(
         modalButton("Cancel"),
         if (isTRUE(ca$available) && length(allowed) > 0L)
-          actionButton("auth_ca_send_all_confirm", "Send to all",
+          actionButton("auth_ca_send_all_confirm", "Send reviewed batch",
                        class = "btn btn-primary") else NULL
       ),
       easyClose = TRUE
@@ -4654,26 +4798,58 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   observeEvent(input$auth_ca_send_all_confirm, {
-    if (!isTRUE(authenticated()) ||
-        !cops_user_has_capability(session_user(), "auth:users:manage")) return()
+    if (!cops_guard_capability(authenticated, session_user, "auth:users:manage", session,
+                               session_token) ||
+        !cops_guard_capability(authenticated, session_user, "auth:mail:test", session,
+                               session_token)) return()
+    pending <- auth_ca_bulk_pending()
+    actor <- cops_or_dash(session_user(), "")
+    current_ca <- cops_https_root_ca_info()
+    valid <- !is.null(pending) && identical(pending$actor, actor) &&
+      is.finite(pending$expires_at) && as.numeric(Sys.time()) <= pending$expires_at &&
+      identical(pending$ca_fingerprint, cops_or_dash(current_ca$fingerprint, "")) &&
+      identical(trimws(cops_or_dash(input$auth_ca_bulk_confirmation, "")), "SEND")
+    if (!isTRUE(valid)) {
+      auth_ca_bulk_pending(NULL)
+      removeModal()
+      showNotification("The reviewed CA batch expired or did not match; start again.",
+                       type = "error", session = session)
+      return()
+    }
+    limited <- cops_rate_limit_check(paste0("https-ca-admin-bulk:", actor),
+                                     max_attempts = 1L, window_seconds = 300)
+    if (!isTRUE(limited$allowed)) {
+      auth_ca_bulk_pending(NULL)
+      removeModal()
+      showNotification("Bulk CA delivery is limited to one batch every five minutes.",
+                       type = "warning", session = session)
+      return()
+    }
+    allowed <- as.character(pending$recipients)
+    # Bind delivery to the reviewed list, while rechecking that each account is
+    # still allowed immediately before mail is queued.
+    allowed <- allowed[vapply(allowed, function(u) {
+      identical(cops_user_access_state(u, ensure = FALSE), "ALLOWED")
+    }, logical(1))]
+    auth_ca_bulk_pending(NULL)
     removeModal()
-    users <- cops_user_access_search("", limit = 5000L)
-    allowed <- sort(unique(as.character(users$username[users$state == "ALLOWED"])))
     results <- vapply(allowed, function(u) {
-      cops_send_https_ca_email(u, reason = paste0("admin_bulk:", session_user()))
+      cops_send_https_ca_email(u, reason = paste0("admin_bulk:", actor))
     }, logical(1))
     sent <- sum(results)
     failed <- length(results) - sent
-    cops_auth_audit_log("HTTPS_CA_BULK_DELIVERY", actor = session_user(),
+    cops_auth_audit_log("HTTPS_CA_BULK_DELIVERY", actor = actor,
                         result = if (failed == 0L) "success" else "partial",
-                        reason = sprintf("sent=%d failed=%d", sent, failed))
+                        reason = sprintf("request=%s sent=%d failed=%d",
+                                         pending$request_id, sent, failed))
     showNotification(sprintf("HTTPS CA delivery complete: %d sent, %d failed", sent, failed),
                      type = if (failed == 0L) "message" else "warning",
                      duration = 8, session = session)
   }, ignoreInit = TRUE)
 
   observeEvent(input$auth_user_ban, {
-    if (!isTRUE(authenticated()) || !cops_user_has_capability(session_user(), "auth:users:manage")) return()
+    if (!cops_guard_capability(authenticated, session_user, "auth:users:manage", session,
+                               session_token)) return()
     d <- auth_user_detail_rv()
     req(d)
     u <- as.character(d$username)
@@ -4689,7 +4865,8 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$auth_user_remove, {
-    if (!isTRUE(authenticated()) || !cops_user_has_capability(session_user(), "auth:users:manage")) return()
+    if (!cops_guard_capability(authenticated, session_user, "auth:users:manage", session,
+                               session_token)) return()
     d <- auth_user_detail_rv()
     req(d)
     u <- as.character(d$username)
@@ -4705,7 +4882,8 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$auth_user_revoke, {
-    if (!isTRUE(authenticated()) || !cops_user_has_capability(session_user(), "auth:sessions:revoke")) return()
+    if (!cops_guard_capability(authenticated, session_user, "auth:sessions:revoke", session,
+                               session_token)) return()
     d <- auth_user_detail_rv()
     req(d)
     u <- as.character(d$username)
@@ -4713,8 +4891,9 @@ server <- function(input, output, session) {
     showNotification(paste("Revoked sessions for", u), type = "message", session = session)
   })
 
-  observeEvent(input$auth_user_caps, {
-    if (!isTRUE(authenticated()) || !cops_user_has_capability(session_user(), "auth:users:manage")) return()
+  observeEvent(input$auth_user_caps_apply, {
+    if (!cops_guard_capability(authenticated, session_user, "auth:users:manage", session,
+                               session_token)) return()
     d <- auth_user_detail_rv()
     req(d)
     u <- as.character(d$username)
@@ -4778,10 +4957,8 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$perm_grant, {
-    if (!isTRUE(authenticated()) || !cops_user_has_capability(session_user(), "auth:users:manage")) {
-      showNotification("You do not have permission to manage COPS user permissions.", type = "error", session = session)
-      return()
-    }
+    if (!cops_guard_capability(authenticated, session_user, "auth:users:manage", session,
+                               session_token)) return()
     u <- cops_validate_username(input$perm_user_name)
     if (is.null(u)) {
       showNotification("Enter a valid Linux username", type = "error", session = session)
@@ -4805,10 +4982,8 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$perm_clear, {
-    if (!isTRUE(authenticated()) || !cops_user_has_capability(session_user(), "auth:users:manage")) {
-      showNotification("You do not have permission to manage COPS user permissions.", type = "error", session = session)
-      return()
-    }
+    if (!cops_guard_capability(authenticated, session_user, "auth:users:manage", session,
+                               session_token)) return()
     u <- cops_validate_username(input$perm_user_name)
     if (is.null(u)) {
       showNotification("Enter a valid Linux username", type = "error", session = session)
@@ -4828,6 +5003,10 @@ server <- function(input, output, session) {
 
   invitations_refresh <- reactiveVal(0L)
   invite_code_display <- reactiveVal(NULL)
+  invitations_frame <- reactive({
+    invitations_refresh()
+    cops_invitation_list(cops_or_dash(input$invite_search, ""), limit = 100L)
+  })
 
   output$invite_code_display <- renderUI({
     code <- invite_code_display()
@@ -4840,8 +5019,7 @@ server <- function(input, output, session) {
 
   output$invitations_table <- DT::renderDT({
     if (!isTRUE(authenticated()) || !cops_user_has_capability(session_user(), "auth:enrollment")) return(NULL)
-    invitations_refresh()
-    df <- cops_invitation_list(input$invite_search, limit = 100L)
+    df <- invitations_frame()
     if (nrow(df) == 0) df <- data.frame(
       invitation_id = character(), type = character(), target = character(),
       role = character(), created_by = character(), created_at = character(),
@@ -4855,10 +5033,8 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$invite_create, {
-    if (!isTRUE(authenticated()) || !cops_user_has_capability(session_user(), "auth:enrollment")) {
-      showNotification("You do not have permission to create invitations.", type = "error", session = session)
-      return()
-    }
+    if (!cops_guard_capability(authenticated, session_user, "auth:enrollment", session,
+                               session_token)) return()
     type <- cops_or_dash(input$invite_type, "")
     target <- cops_or_dash(input$invite_target, "")
     reason <- cops_or_dash(input$invite_reason, "")
@@ -4868,8 +5044,8 @@ server <- function(input, output, session) {
         u <- cops_validate_username(target)
         if (is.null(u)) stop("Enter a valid Linux username")
         if (!cops_server_user_exists(u)) stop("Linux user does not exist")
-        token <- cops_invitation_create_user(u, actor = actor, reason = reason)
-        invite_code_display(token)
+        cops_invitation_create_user(u, actor = actor, reason = reason)
+        invite_code_display(NULL)
       } else if (type == "group") {
         role <- cops_or_dash(input$invite_role, "viewer")
         max_uses <- as.integer(input$invite_max_uses)
@@ -4890,12 +5066,10 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$invite_revoke, {
-    if (!isTRUE(authenticated()) || !cops_user_has_capability(session_user(), "auth:enrollment")) {
-      showNotification("You do not have permission to revoke invitations.", type = "error", session = session)
-      return()
-    }
+    if (!cops_guard_capability(authenticated, session_user, "auth:enrollment", session,
+                               session_token)) return()
     idx <- input$invitations_table_rows_selected
-    df <- cops_invitation_list(limit = 100L)
+    df <- isolate(invitations_frame())
     if (is.null(idx) || length(idx) == 0 || idx > nrow(df)) {
       showNotification("Select an invitation to revoke", type = "warning", session = session)
       return()
@@ -4955,7 +5129,8 @@ server <- function(input, output, session) {
   output$cfg_color_scheme <- renderUI({
     config_reload()
     cfg_color_preview_trigger()
-    if (!cops_guard(authenticated, session_role, "admin", session)) {
+    if (!cops_guard_capability(authenticated, session_user, "*", session,
+                               session_token)) {
       return(div(class = "cops-muted", "Color scheme editing requires admin rights."))
     }
 
@@ -5074,6 +5249,8 @@ server <- function(input, output, session) {
     local({
       sec <- section
       observeEvent(input[[cops_cfg_theme_input_id(sec)]], {
+        if (!cops_guard_capability(authenticated, session_user, "*", session,
+                                   session_token)) return()
         theme <- input[[cops_cfg_theme_input_id(sec)]]
         if (is.null(theme) || !nzchar(theme)) return()
 
@@ -5114,6 +5291,8 @@ server <- function(input, output, session) {
     local({
       m <- mode
       observeEvent(input[[cops_cfg_metric_theme_id(m)]], {
+        if (!cops_guard_capability(authenticated, session_user, "*", session,
+                                   session_token)) return()
         theme <- input[[cops_cfg_metric_theme_id(m)]]
         if (is.null(theme) || !nzchar(theme)) return()
 
@@ -5138,6 +5317,8 @@ server <- function(input, output, session) {
                               node_types = "dark3")
       defaults <- cops_section_defaults(sec)
       observeEvent(input[[cops_cfg_reset_section_id(sec)]], {
+        if (!cops_guard_capability(authenticated, session_user, "*", session,
+                                   session_token)) return()
         cfg_color_state[[sec]]$theme <- default_theme
         cfg_color_state[[sec]]$colors <- as.list(defaults)
         cops_theme_log("reset section ", sec, " to default theme ", default_theme)
@@ -5154,6 +5335,8 @@ server <- function(input, output, session) {
       default_theme <- c(cpu = "viridis", gpu = "plasma",
                          temperature = "lajolla", power = "batlow")[[m]]
       observeEvent(input[[cops_cfg_reset_metric_id(m)]], {
+        if (!cops_guard_capability(authenticated, session_user, "*", session,
+                                   session_token)) return()
         cfg_color_state$metrics[[m]]$theme <- default_theme
         cops_theme_log("reset metric ", m, " to default theme ", default_theme)
         cops_refresh_color_globals(list(color_scheme = reactiveValuesToList(cfg_color_state)))
@@ -5165,7 +5348,8 @@ server <- function(input, output, session) {
   # --- Save / Global reset -----------------------------------------------------
 
   observeEvent(input$cfg_color_save, {
-    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    if (!cops_guard_capability(authenticated, session_user, "*", session,
+                               session_token)) return()
 
     defaults <- list(
       slurm      = COPS_SLURM_DEFAULTS,
@@ -5198,7 +5382,7 @@ server <- function(input, output, session) {
     if (isTRUE(cops_save_clusters(cfg))) {
       config_reload(config_reload() + 1)
       cops_audit_log("color_scheme_update", result = "success",
-                    actor = session_role(), session_id = session_id)
+                    actor = cops_or_dash(session_user(), "user"), session_id = session_id)
       showNotification("Color scheme saved", type = "message", duration = 3)
     } else {
       showNotification("Failed to save color scheme", type = "error", duration = 5)
@@ -5206,7 +5390,8 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   observeEvent(input$cfg_color_reset, {
-    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    if (!cops_guard_capability(authenticated, session_user, "*", session,
+                               session_token)) return()
     defaults <- cops_default_color_scheme()
     cfg_color_state$slurm      <- defaults$slurm
     cfg_color_state$health     <- defaults$health
@@ -5228,7 +5413,8 @@ server <- function(input, output, session) {
 
   # --- Notification controls -------------------------------------------------
   observeEvent(input$cfg_notify_test, {
-    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    if (!cops_guard_capability(authenticated, session_user, "notifications:test", session,
+                               session_token)) return()
     con <- cops_notify_db()
     on.exit(DBI::dbDisconnect(con), add = TRUE)
     cops_notify_init_db(con)
@@ -5263,21 +5449,24 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   observeEvent(input$cfg_notify_process, {
-    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    if (!cops_guard_capability(authenticated, session_user, "notifications:manage", session,
+                               session_token)) return()
     cops_notify_process_outbox(limit = 100)
     showNotification("Outbox processed", type = "message", duration = 3)
     notify_ui_trigger(isolate(notify_ui_trigger()) + 1L)
   }, ignoreInit = TRUE)
 
   observeEvent(input$cfg_notify_weekly, {
-    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    if (!cops_guard_capability(authenticated, session_user, "notifications:test", session,
+                               session_token)) return()
     weekly <- cops_notify_weekly_report(send = FALSE)
     showNotification(sprintf("Weekly report dry-run: %d Critical, %d High, %d Recovered",
       weekly$critical, weekly$high, weekly$recovered), type = "message", duration = 6)
   }, ignoreInit = TRUE)
 
   observeEvent(input$cfg_notify_save, {
-    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    if (!cops_guard_capability(authenticated, session_user, "notifications:manage", session,
+                               session_token)) return()
 
     # Build a candidate copy so a failed validation cannot corrupt the active
     # in-memory configuration.
@@ -5321,7 +5510,8 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   observeEvent(input$cfg_cron_add, {
-    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    if (!cops_guard_capability(authenticated, session_user, "*", session,
+                               session_token)) return()
     name <- trimws(input$cfg_cron_name)
     if (!nzchar(name)) {
       showNotification("Cron job name is required", type = "error", duration = 3)
@@ -5332,19 +5522,24 @@ server <- function(input, output, session) {
       return()
     }
     cmd <- as.character(input$cfg_cron_command)[1]
-    minute <- trimws(input$cfg_cron_minute)
-    hour <- trimws(input$cfg_cron_hour)
-    dow <- trimws(input$cfg_cron_dow)
-    valid <- function(x) x == "*" || !is.na(suppressWarnings(as.integer(x)))
-    if (!all(vapply(c(minute, hour, dow), valid, logical(1)))) {
-      showNotification("Schedule fields must be * or an integer", type = "error", duration = 3)
+    if (!cmd %in% unname(CRON_COMMANDS)) {
+      showNotification("Command is not in the approved COPS allowlist", type = "error", duration = 5)
       return()
     }
-    COPS_CRON_JOBS[[name]] <<- list(
+    candidate <- list(
       enabled = TRUE,
       command = cmd,
-      schedule = list(minute = minute, hour = hour, dow = dow)
+      schedule = list(minute = trimws(input$cfg_cron_minute),
+                      hour = trimws(input$cfg_cron_hour),
+                      dow = trimws(input$cfg_cron_dow))
     )
+    validation <- cops_cron_validate_job(candidate, name)
+    if (!isTRUE(validation$ok)) {
+      showNotification(validation$message, type = "error", duration = 5)
+      return()
+    }
+    candidate$schedule <- validation$schedule
+    COPS_CRON_JOBS[[name]] <<- candidate
     if (cops_save_cron_jobs(COPS_CRON_JOBS)) {
       config_reload(config_reload() + 1)
       showNotification("Cron job added", type = "message", duration = 3)
@@ -5356,7 +5551,8 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   observeEvent(input$cfg_cron_delete, {
-    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    if (!cops_guard_capability(authenticated, session_user, "*", session,
+                               session_token)) return()
     name <- as.character(input$cfg_cron_delete_name)[1]
     if (!nzchar(name) || !(name %in% names(COPS_CRON_JOBS))) return()
     COPS_CRON_JOBS[[name]] <<- NULL
@@ -5547,7 +5743,8 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$cfg_cluster_save, {
-    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    if (!cops_guard_capability(authenticated, session_user, "*", session,
+                               session_token)) return()
     public <- trimws(input$cfg_cluster_public)
     kind <- tolower(input$cfg_cluster_kind %||% "slurm")
     head <- tolower(trimws(input$cfg_cluster_head %||% ""))
@@ -5732,7 +5929,8 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$cfg_edit_save, {
-    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    if (!cops_guard_capability(authenticated, session_user, "*", session,
+                               session_token)) return()
     old_name <- session$userData$cfg_editing
     new_public <- trimws(input$cfg_edit_public)
     new_kind <- tolower(input$cfg_edit_kind %||% "slurm")
@@ -5778,7 +5976,8 @@ server <- function(input, output, session) {
     removeModal()
     config_reload(config_reload() + 1)
     cops_audit_log("cluster_edit", target = old_name, reason = new_public,
-                  result = "success", actor = "user", session_id = session_id)
+                  result = "success", actor = cops_or_dash(session_user(), "user"),
+                  session_id = session_id)
     showNotification(sprintf("Updated %s '%s' (display: %s)",
                              if (new_kind == "slurm") "cluster" else "group", old_name, new_public),
                      type = "message", duration = 3)
@@ -5824,7 +6023,8 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$cfg_remove_confirm, {
-    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    if (!cops_guard_capability(authenticated, session_user, "*", session,
+                               session_token)) return()
     cl_name <- session$userData$cfg_removing
     cfg <- cops_load_clusters()
     cfg$clusters <- Filter(function(c) cops_cluster_identity(c$name) != cops_cluster_identity(cl_name),
@@ -5918,7 +6118,8 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$cfg_initiate, {
-    if (!cops_guard(authenticated, session_role, "operator", session)) return()
+    if (!cops_guard_capability(authenticated, session_user, "collection:run", session,
+                               session_token)) return()
     if (initiate_running() || cops_fetch_process_active()) {
       showNotification("FETCH DATA is already running", type = "warning")
       return()
@@ -6512,7 +6713,8 @@ server <- function(input, output, session) {
 
   # Add Entry button — opens modal with empty form
   observeEvent(input$cfg_inv_add, {
-    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    if (!cops_guard_capability(authenticated, session_user, "*", session,
+                               session_token)) return()
     inv_edit_idx(NULL)
     showModal(modalDialog(
       title = "Add Inventory Entry",
@@ -6594,7 +6796,8 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$cfg_inv_fetch, {
-    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    if (!cops_guard_capability(authenticated, session_user, "collection:run", session,
+                               session_token)) return()
     if (initiate_running() || cops_fetch_process_active()) {
       showNotification("FETCH DATA is already running", type = "warning")
       return()
@@ -6846,7 +7049,8 @@ server <- function(input, output, session) {
 
   # Save from Add/Edit modal (single row)
   observeEvent(input$inv_save, {
-    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    if (!cops_guard_capability(authenticated, session_user, "*", session,
+                               session_token)) return()
     hostname  <- trimws(input$inv_form_hostname)
     rack      <- trimws(input$inv_form_rack)
     ru        <- suppressWarnings(as.integer(trimws(input$inv_form_ru)))
@@ -6909,6 +7113,8 @@ server <- function(input, output, session) {
 
   # Save from Bulk Edit modal (replace all)
   observeEvent(input$inv_bulk_save, {
+    if (!cops_guard_capability(authenticated, session_user, "*", session,
+                               session_token)) return()
     text <- input$inv_bulk_text
     racks_path <- cops_racks_path()
     header <- COPS_INVENTORY_HEADER
@@ -7034,6 +7240,8 @@ server <- function(input, output, session) {
 
   # Confirm removal from inventory table
   observeEvent(input$inv_del_confirm, {
+    if (!cops_guard_capability(authenticated, session_user, "*", session,
+                               session_token)) return()
     dev_name <- inv_edit_idx()
     if (is.null(dev_name)) {
       removeModal()
@@ -7066,6 +7274,8 @@ server <- function(input, output, session) {
 
   # Apply bulk inventory text to racks.csv
   observeEvent(input$cfg_inventory_apply, {
+    if (!cops_guard_capability(authenticated, session_user, "*", session,
+                               session_token)) return()
     text <- input$cfg_inventory_bulk
     if (is.null(text) || !nzchar(trimws(text))) {
       showNotification("Paste inventory data first", type = "error")
@@ -7198,6 +7408,8 @@ server <- function(input, output, session) {
 
   # Clear all server entries from racks.csv
   observeEvent(input$cfg_inventory_clear, {
+    if (!cops_guard_capability(authenticated, session_user, "*", session,
+                               session_token)) return()
     racks_path <- cops_racks_path()
     # Wipe the rack CSV completely — canonical header only, no devices
     writeLines(COPS_INVENTORY_HEADER, racks_path)
@@ -7218,6 +7430,8 @@ server <- function(input, output, session) {
   # --- Config: test all lanplus ---------------------------------------------
 
   observeEvent(input$cfg_test_lanplus_all, {
+    if (!cops_guard_capability(authenticated, session_user, "*", session,
+                               session_token)) return()
     # Load all inventory nodes with BMC IPs from node_hosts.json
     hosts_path <- file.path(getwd(), "config", "node_hosts.json")
     if (!file.exists(hosts_path)) {
@@ -7486,6 +7700,8 @@ server <- function(input, output, session) {
   }
 
   observeEvent(input$cfg_edit_ipmi, {
+    if (!cops_guard_capability(authenticated, session_user, "*", session,
+                               session_token)) return()
     cfg <- cops_load_clusters()
     ipmi <- cfg$ipmi
     creds_file <- if (is.null(ipmi$creds_file) || !nzchar(ipmi$creds_file))
@@ -7548,7 +7764,8 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$cfg_ipmi_save, {
-    if (!cops_guard(authenticated, session_role, "admin", session)) return()
+    if (!cops_guard_capability(authenticated, session_user, "*", session,
+                               session_token)) return()
     cfg <- cops_load_clusters()
     cfg$ipmi$execution <- "local"
     cfg$ipmi$interface <- trimws(input$cfg_ipmi_interface)
@@ -7654,6 +7871,8 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$cfg_ipmi_test, {
+    if (!cops_guard_capability(authenticated, session_user, "*", session,
+                               session_token)) return()
     inventory <- cops_inventory_servers(cops_read_inventory())
     bmc_ip <- if (!is.null(inventory) && nrow(inventory) > 0)
       cops_clean_scalar(inventory$bmc_ip[1]) else ""
@@ -7694,7 +7913,8 @@ server <- function(input, output, session) {
   })
 
   observeEvent(input$regenerate_reports, {
-    req(isTRUE(authenticated()))
+    if (!cops_guard_capability(authenticated, session_user, "collection:run", session,
+                               session_token)) return()
     current <- report_regeneration_proc()
     if (!is.null(current) && isTRUE(tryCatch(current$is_alive(), error = function(error) FALSE))) {
       report_regeneration_state(list(

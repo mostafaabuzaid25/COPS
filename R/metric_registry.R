@@ -382,6 +382,19 @@ cops_rule_extract_metric <- function(node, metric_id, nodes = NULL, meta = NULL,
   def <- cops_rule_metric_def(metric_id, reg)
   if (is.null(def)) return(list(value = NA, raw = NA, unit = "", status = "unknown"))
 
+  # Last-known telemetry remains in the snapshot for diagnosis, but stale or
+  # failed source records must never be evaluated as current rule input.
+  root <- as.character((def$path %||% character())[1])
+  source_name <- if (root %in% c("bmc")) "ipmi" else
+    if (root %in% c("gpu", "os", "filesystems", "hardware")) "ssh" else
+    if (root %in% c("slurm", "jobs")) "slurm" else ""
+  if (nzchar(source_name) && !is.null(node$sources[[source_name]])) {
+    source_state <- cops_or_dash(node$sources[[source_name]]$state, "missing")
+    if (!identical(source_state, "collected")) {
+      return(list(value = NA, raw = NA, unit = def$unit, status = source_state))
+    }
+  }
+
   if (nzchar(cops_or_dash(def$extractor, ""))) {
     return(cops_rule_extract_special(node, def))
   }

@@ -115,6 +115,39 @@ cops_guard <- function(authenticated, current_role, required, session) {
   TRUE
 }
 
+#' Enforce a fresh, exact capability decision for a server-side operation.
+#' This deliberately does not trust the role cached when the WebSocket opened.
+cops_guard_capability <- function(authenticated, current_user, capability, session,
+                                  session_token = NULL) {
+  auth_value <- if (is.function(authenticated)) authenticated() else authenticated
+  user_value <- if (is.function(current_user)) current_user() else current_user
+  token_value <- if (is.function(session_token)) session_token() else session_token
+
+  allowed <- isTRUE(auth_value) && is.character(user_value) &&
+    length(user_value) == 1L && nzchar(user_value)
+  allowed <- allowed && identical(
+    tryCatch(cops_auth_mode(), error = function(e) "LOCKDOWN"), "NORMAL")
+  if (allowed && !is.null(token_value)) {
+    validated <- if (is.character(token_value) && length(token_value) == 1L &&
+                    nzchar(token_value)) {
+      tryCatch(cops_session_validate(token_value), error = function(e) NULL)
+    } else NULL
+    allowed <- !is.null(validated) &&
+      identical(as.character(validated$username[1]), user_value)
+  }
+  if (allowed) {
+    allowed <- isTRUE(tryCatch(cops_is_authorized(user_value, capability),
+                               error = function(e) FALSE))
+  }
+  if (!allowed) {
+    tryCatch(showNotification(
+      sprintf("Not authorized for %s", capability), type = "error",
+      duration = 5, session = session), error = function(e) NULL)
+    return(FALSE)
+  }
+  TRUE
+}
+
 # --- Input validation -------------------------------------------------------
 
 #' Validate a hostname: reject shell metacharacters, whitespace, control chars.
@@ -209,6 +242,12 @@ cops_audit_log <- function(action, target = "", cluster = "", reason = "",
   if (!dir.exists(log_dir)) {
     tryCatch(dir.create(log_dir, recursive = TRUE, showWarnings = FALSE),
              error = function(e) NULL)
+  }
+  if (exists("cops_sanitize_audit_session_id", mode = "function")) {
+    session_id <- cops_sanitize_audit_session_id(session_id)
+  } else if (is.character(session_id) && length(session_id) == 1L &&
+             grepl("^[A-Fa-f0-9]{64}$", session_id)) {
+    session_id <- "sid_redacted"
   }
   entry <- jsonlite::toJSON(list(
     timestamp = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"),

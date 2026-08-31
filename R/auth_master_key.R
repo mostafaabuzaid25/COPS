@@ -18,7 +18,10 @@ cops_load_master_key <- function(allow_test_gen = FALSE) {
   path <- cops_master_key_path()
 
   if (!file.exists(path)) {
-    if (isTRUE(allow_test_gen)) {
+    test_root <- normalizePath(tempdir(), winslash = "/", mustWork = TRUE)
+    candidate <- normalizePath(dirname(path), winslash = "/", mustWork = FALSE)
+    if (isTRUE(allow_test_gen) && identical(Sys.getenv("COPS_TEST_MODE", ""), "1") &&
+        startsWith(candidate, test_root)) {
       # In testing, generate an ephemeral key in a temp file with 0600 perms.
       # NEVER use this for production.
       key <- sodium::random(32)
@@ -32,7 +35,7 @@ cops_load_master_key <- function(allow_test_gen = FALSE) {
   }
 
   info <- file.info(path)
-  if (isTRUE(info$mode & 077)) {
+  if (is.na(info$mode) || bitwAnd(as.integer(info$mode), 63L) != 0L) {
     # Key file is group/other readable — fail closed
     stop(sprintf("Master key has insecure permissions: %s", path))
   }
@@ -54,8 +57,14 @@ cops_master_key <- function(allow_test_gen = FALSE) {
       # COPS_MASTER_KEY is a file path: read the hex key from it.
       return(cops_load_master_key(allow_test_gen = allow_test_gen))
     }
-    # COPS_MASTER_KEY is the raw hex key (test harness fallback only).
-    return(sodium::hex2bin(env))
+    # Raw key material in an environment variable is allowed only in an
+    # explicit test process. Production must use a protected key file.
+    if (!identical(Sys.getenv("COPS_TEST_MODE", ""), "1")) {
+      stop("COPS_MASTER_KEY must name a protected key file outside test mode")
+    }
+    key <- sodium::hex2bin(env)
+    if (length(key) != 32L) stop("COPS_MASTER_KEY must contain exactly 32 bytes")
+    return(key)
   }
   cops_load_master_key(allow_test_gen = allow_test_gen)
 }

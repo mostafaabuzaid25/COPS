@@ -368,8 +368,7 @@ cops_valid_jobid <- function(jobid) {
 # not a generic shell.
 
 COPS_POWER_COMMANDS <- c("on" = "Power on", "off" = "Power off",
-                        "reset" = "Hard reset", "stat" = "Refresh state",
-                        "boot" = "Boot")
+                        "reset" = "Hard reset", "stat" = "Refresh state")
 
 # --- node naming -------------------------------------------------------------
 #
@@ -571,14 +570,32 @@ cops_resolve_node <- function(name, nodes) {
 }
 
 
-cops_slurm_maintain <- function(node, action, reason = "") {
+cops_slurm_maintain <- function(node, action, reason = "", actor = "") {
   node <- cops_valid_node(node)
   if (is.null(node)) return(list(ok = FALSE, output = "Invalid node name"))
+  if (!identical(tryCatch(cops_auth_mode(), error = function(e) "LOCKDOWN"),
+                 "NORMAL")) {
+    return(list(ok = FALSE, output = "Maintenance operations are locked by authentication policy"))
+  }
 
-  data <- cops_cache_read()
-  if (is.null(data) || is.null(data$nodes) || is.null(data$nodes[[node]])) {
+  capability <- if (identical(action, "drain")) "node:drain" else
+    if (identical(action, "resume")) "node:resume" else ""
+  if (!nzchar(capability)) return(list(ok = FALSE, output = "Invalid maintenance action"))
+  if (!is.character(actor) || length(actor) != 1L || !nzchar(actor) ||
+      !isTRUE(tryCatch(cops_is_authorized(actor, capability), error = function(e) FALSE))) {
+    return(list(ok = FALSE, output = "Maintenance action is not authorized"))
+  }
+  if (isTRUE(cops_cache_time_machine_active())) {
+    return(list(ok = FALSE,
+                output = "Maintenance actions are locked while Time Machine is active"))
+  }
+
+  data <- cops_cache_read_live()
+  key <- if (!is.null(data) && is.list(data$nodes)) cops_resolve_node(node, data$nodes) else NULL
+  if (is.null(key)) {
     return(list(ok = FALSE, output = "Node not in trusted inventory"))
   }
+  node <- key
   if (cops_is_head_node(node)) {
     return(list(ok = FALSE, output = "Slurm drain/resume is not permitted for head nodes"))
   }
@@ -632,30 +649,41 @@ cops_slurm_maintain <- function(node, action, reason = "") {
   list(ok = ok, output = text, exit_code = status)
 }
 
-cops_ipmi_power <- function(node, cmd) {
+cops_ipmi_power <- function(node, cmd, actor = "", expected_evidence_id = NULL,
+                            executor = exec_local_bash) {
   node <- cops_valid_node(node)
   if (is.null(node)) return(list(ok = FALSE, output = "Invalid node name"))
   if (!cmd %in% names(COPS_POWER_COMMANDS)) return(list(ok = FALSE, output = "Invalid power command"))
-
-  # Resolve the canonical snapshot key and confirm the node is known before
-  # running any command.  Slurm and legacy name forms are both accepted.
-  data <- cops_cache_read()
-  if (is.null(data) || is.null(data$nodes)) {
-    return(list(ok = FALSE, output = "Node cache not available"))
-  }
-  key <- cops_resolve_node(node, data$nodes)
-  if (is.null(key)) {
-    return(list(ok = FALSE, output = "Node not in trusted inventory"))
+  if (!identical(tryCatch(cops_auth_mode(), error = function(e) "LOCKDOWN"),
+                 "NORMAL")) {
+    return(list(ok = FALSE, output = "Power operations are locked by authentication policy",
+                interlock_reason = "auth_mode_locked"))
   }
 
-  # State-changing power commands are only permitted when the node is a
-  # head/infrastructure host, is Slurm-drained, or has no running jobs.
-  if (cmd != "stat" && !cops_node_power_control_allowed(data$nodes[[key]])) {
-    st <- tolower(cops_or_dash(data$nodes[[key]]$slurm$state, ""))
-    st_label <- if (nzchar(st)) st else "unknown"
-    return(list(ok = FALSE,
-                output = sprintf("Power %s is not permitted for %s (Slurm state: %s). Only head/infrastructure nodes, Slurm-drained nodes, or nodes with no running jobs may be power-cycled.",
-                                 cmd, key, st_label)))
+  if (cmd != "stat") {
+    if (!is.character(actor) || length(actor) != 1L || !nzchar(actor) ||
+        !isTRUE(tryCatch(cops_is_authorized(actor, "bmc:power"), error = function(e) FALSE))) {
+      return(list(ok = FALSE, output = "Power action is not authorized."))
+    }
+    decision <- cops_power_live_decision(node)
+    if (!isTRUE(decision$allowed)) {
+      return(list(ok = FALSE, output = decision$message,
+                  interlock_reason = decision$reason))
+    }
+    if (!is.null(expected_evidence_id) &&
+        !identical(as.character(expected_evidence_id), decision$evidence_id)) {
+      return(list(ok = FALSE,
+                  output = "Maintenance evidence changed before execution; action cancelled.",
+                  interlock_reason = "evidence_changed"))
+    }
+    key <- decision$node
+  } else {
+    data <- cops_cache_read_live()
+    if (is.null(data) || is.null(data$nodes)) {
+      return(list(ok = FALSE, output = "Live node cache not available"))
+    }
+    key <- cops_resolve_node(node, data$nodes)
+    if (is.null(key)) return(list(ok = FALSE, output = "Node not in trusted inventory"))
   }
 
   # Map power commands to ipmitool chassis power commands
@@ -683,8 +711,8 @@ cops_ipmi_power <- function(node, cmd) {
   # Reuse the collector's IPMI command builder: it tries configured profiles
   # in order, exports IPMI_PASSWORD for ipmitool -E, and returns only stdout.
   subcmd <- paste("chassis power", ipmi_cmd)
-  res <- exec_local_bash(cops_ipmi_cmd(bmc_ip, creds_file, subcmd, key),
-                         timeout = COPS_CONFIG$ssh_timeout)
+  res <- executor(cops_ipmi_cmd(bmc_ip, creds_file, subcmd, key),
+                  timeout = COPS_CONFIG$ssh_timeout)
   output <- if (is.character(res$stdout) && length(res$stdout) > 0) res$stdout[1] else ""
   if (is.character(res$stderr) && nzchar(res$stderr)) {
     output <- paste(output, res$stderr, sep = if (nzchar(output)) "\n" else "")

@@ -25,6 +25,14 @@ cops_constant_time_eq <- function(a, b) {
 
 #' Initialise the auth database on app start.
 cops_auth_bootstrap_admins <- function() {
+  # Bootstrap is a first-install operation only.  Never reinterpret the
+  # configured bootstrap list as a standing override: doing so would silently
+  # undo an administrator's later ban or pending decision on every app start.
+  con <- cops_auth_db()
+  on.exit(cops_auth_db_close(con))
+  existing <- DBI::dbGetQuery(con, "SELECT COUNT(*) AS n FROM user_access")
+  if (nrow(existing) != 1L || as.integer(existing$n[1]) != 0L) return(invisible(FALSE))
+
   admins <- Sys.getenv("COPS_BOOTSTRAP_ADMINS",
                        if (exists("cops_site")) cops_site()$bootstrap_admins else "root")
   for (u in unlist(strsplit(admins, "[,[:space:]]+"))) {
@@ -35,6 +43,7 @@ cops_auth_bootstrap_admins <- function() {
       }
     }
   }
+  invisible(TRUE)
 }
 
 cops_auth_init <- function() {
@@ -43,7 +52,7 @@ cops_auth_init <- function() {
   # environment variable — env vars are visible via /proc/<pid>/environ.
   # The key is loaded on demand by cops_load_master_key() from
   # /etc/cops-auth/master.key (mode 0600, root only).
-  cops_load_master_key(allow_test_gen = TRUE)
+  cops_load_master_key(allow_test_gen = identical(Sys.getenv("COPS_TEST_MODE", ""), "1"))
   cops_auth_bootstrap_admins()
   TRUE
 }
@@ -51,10 +60,19 @@ cops_auth_init <- function() {
 #' Full login flow: returns session token or a character error message.
 cops_auth_login <- function(username, totp_code, source_ip = "", user_agent = "") {
   u <- cops_validate_username(username)
-  if (is.null(u)) return("Authentication failed")
 
   # 1. Global mode
-  tryCatch(cops_auth_check_mode("login"), error = function(e) return(as.character(e$message)))
+  mode_error <- tryCatch({
+    cops_auth_check_mode("login")
+    NULL
+  }, error = function(e) as.character(e$message))
+  if (!is.null(mode_error)) return(mode_error)
+
+  # Apply both source-IP and username rate limits before any Linux/SSSD lookup.
+  rate_user <- if (is.null(u)) "invalid" else u
+  rl <- cops_rate_limit_login(rate_user, source_ip)
+  if (!isTRUE(rl$allowed)) return("Too many attempts; try again later")
+  if (is.null(u)) return("Authentication failed")
 
   # 2. Linux user exists?
   if (!cops_server_user_exists(u)) {
@@ -63,11 +81,7 @@ cops_auth_login <- function(username, totp_code, source_ip = "", user_agent = ""
     return("Authentication failed")
   }
 
-  # 3. Rate limit
-  rl <- cops_rate_limit_login(u, source_ip)
-  if (!isTRUE(rl$allowed)) return("Too many attempts; try again later")
-
-  # 4. COPS access state
+  # 3. COPS access state
   state <- cops_user_access_state(u)
   if (state == "BANNED") {
     cops_auth_audit_log("USER_ACCESS_DENIED", target_user = u, result = "banned",
@@ -80,7 +94,7 @@ cops_auth_login <- function(username, totp_code, source_ip = "", user_agent = ""
     return("Authentication failed")
   }
 
-  # 5. TOTP
+  # 4. TOTP
   if (!cops_totp_is_enrolled(u)) {
     cops_auth_audit_log("LOGIN_FAILURE", target_user = u, result = "totp_not_enrolled",
                        source_ip = source_ip)
@@ -93,19 +107,20 @@ cops_auth_login <- function(username, totp_code, source_ip = "", user_agent = ""
     return("Authentication failed")
   }
 
-  # 6. Groups / capabilities
+  # 5. Groups / capabilities
   if (length(cops_user_capabilities(u)) == 0) {
     cops_auth_audit_log("LOGIN_FAILURE", target_user = u, result = "no_capabilities",
                        source_ip = source_ip)
     return("Authentication failed")
   }
 
-  # 7. Create session
+  # 6. Create session
   raw <- cops_session_create(u, source_ip = source_ip, user_agent = user_agent,
                             auth_method = "totp")
 
   cops_auth_audit_log("LOGIN_SUCCESS", target_user = u, result = "success",
-                     source_ip = source_ip, session_id = raw)
+                     source_ip = source_ip,
+                     session_id = cops_session_audit_id(raw))
   raw
 }
 
@@ -126,34 +141,40 @@ cops_is_authorized <- function(username, capability) {
   cops_authorize(username, capability)
 }
 
-#' Request enrollment/reset. Returns token, PENDING_APPROVAL, or error.
+#' Request enrollment/reset without revealing account state to the browser.
 cops_auth_request_enrollment <- function(username, purpose = "enrollment", source_ip = "") {
+  public_result <- "REQUEST_ACCEPTED"
   u <- cops_validate_username(username)
-  if (is.null(u)) return("Invalid username")
+  rate_user <- if (is.null(u)) "invalid" else u
 
-  tryCatch(cops_auth_check_mode(purpose), error = function(e) return(as.character(e$message)))
+  mode_error <- tryCatch({
+    cops_auth_check_mode(purpose)
+    NULL
+  }, error = function(e) as.character(e$message))
+  if (!is.null(mode_error)) return(mode_error)
+
+  rl <- cops_rate_limit_enrollment(rate_user, source_ip)
+  if (!isTRUE(rl$allowed)) return(public_result)
+  if (is.null(u)) return(public_result)
 
   if (!cops_server_user_exists(u)) {
     cops_auth_audit_log("ENROLLMENT_REQUEST", target_user = u, actor = u,
                        result = "denied", reason = "no_linux_user", source_ip = source_ip)
-    return("Linux account not found")
+    return(public_result)
   }
-
-  rl <- cops_rate_limit_enrollment(source_ip)
-  if (!isTRUE(rl$allowed)) return("Too many enrollment requests")
 
   state <- cops_user_access_state(u, actor = u, ensure = TRUE)
 
   if (state == "BANNED") {
     cops_auth_audit_log("ENROLLMENT_REQUEST", target_user = u, actor = u,
                        result = "denied", reason = "banned", source_ip = source_ip)
-    return("Account is banned")
+    return(public_result)
   }
 
   if (purpose == "reset" && state != "ALLOWED") {
     cops_auth_audit_log("ENROLLMENT_REQUEST", target_user = u, actor = u,
                        result = "denied", reason = "not_allowed_for_reset", source_ip = source_ip)
-    return("COPS access not available for reset")
+    return(public_result)
   }
 
   # For enrollment requests from users who are not yet allowed, record a
@@ -162,20 +183,20 @@ cops_auth_request_enrollment <- function(username, purpose = "enrollment", sourc
     cops_user_access_set(u, "PENDING", actor = u, reason = "Self-service access request")
     cops_auth_audit_log("ACCESS_REQUESTED", target_user = u, actor = u,
                        result = "pending", source_ip = source_ip)
-    if (isTRUE(cops_send_access_pending_email(u))) {
-      return("PENDING_APPROVAL")
-    }
-    return("Request recorded; mail not sent")
+    tryCatch(cops_send_access_pending_email(u), error = function(e) FALSE)
+    return(public_result)
   }
 
-  # Allowed enrollment/reset: create a one-time token.  For the request flow
-  # the token is returned to the UI and not emailed (the user is already on
-  # the enrollment page).  Reset and invitations still email the token.
+  # Proof of account ownership is always delivered out of band.  The plaintext
+  # token must never be returned to an unauthenticated browser.
   tryCatch({
-    token <- cops_enrollment_token_create(u, purpose = purpose, actor = u, send_email = (purpose == "reset"))
-    token
+    cops_enrollment_token_create(u, purpose = purpose, actor = u, send_email = TRUE)
+    public_result
   }, error = function(e) {
-    as.character(conditionMessage(e))
+    cops_auth_audit_log("ENROLLMENT_REQUEST", target_user = u, actor = u,
+                        result = "failure", reason = "delivery_failed",
+                        source_ip = source_ip)
+    public_result
   })
 }
 
@@ -210,11 +231,20 @@ cops_auth_request_https_ca <- function(username, source_ip = "") {
 
 #' Complete enrollment: verify token, store TOTP.
 cops_auth_complete_enrollment <- function(username, token, totp_secret, totp_code, source_ip = "") {
+  mode_error <- tryCatch({
+    cops_auth_check_mode("enrollment")
+    NULL
+  }, error = function(e) as.character(e$message))
+  if (!is.null(mode_error)) return(mode_error)
+
   u <- cops_validate_username(username)
-  if (is.null(u)) return("Invalid username")
+  if (is.null(u)) return("Invalid or expired enrollment code")
 
   state <- cops_user_access_state(u)
-  if (state != "ALLOWED") return("COPS access not available")
+  if (state != "ALLOWED") return("Invalid or expired enrollment code")
+  if (isTRUE(cops_totp_is_enrolled(u))) {
+    return("Invalid or expired enrollment code")
+  }
 
   if (!cops_enrollment_token_verify(u, token, purpose = "enrollment")) {
     return("Invalid or expired enrollment code")
@@ -233,11 +263,17 @@ cops_auth_complete_enrollment <- function(username, token, totp_secret, totp_cod
 
 #' Complete reset: verify token, reset TOTP, store new.
 cops_auth_complete_reset <- function(username, token, new_totp_secret, new_totp_code, source_ip = "") {
+  mode_error <- tryCatch({
+    cops_auth_check_mode("reset")
+    NULL
+  }, error = function(e) as.character(e$message))
+  if (!is.null(mode_error)) return(mode_error)
+
   u <- cops_validate_username(username)
-  if (is.null(u)) return("Invalid username")
+  if (is.null(u)) return("Invalid or expired reset code")
 
   state <- cops_user_access_state(u)
-  if (state != "ALLOWED") return("COPS access not available")
+  if (state != "ALLOWED") return("Invalid or expired reset code")
 
   if (!cops_enrollment_token_verify(u, token, purpose = "reset")) {
     return("Invalid or expired reset code")

@@ -1,19 +1,28 @@
 # R/rule_custom_server.R — Server logic for custom script rules
 
-cops_custom_rule_server <- function(input, output, session, notify_trigger, view_data, session_role, authenticated) {
+cops_custom_rule_server <- function(input, output, session, notify_trigger, view_data,
+                                    session_role, authenticated, session_user,
+                                    session_token = NULL) {
 
   custom_rule_editing <- reactiveVal(NULL)
   custom_rule_selected <- reactiveVal(NULL)
   custom_rule_test_result <- reactiveVal(NULL)
 
-  can_admin <- reactive({
-    if (is.null(authenticated) || is.null(session_role)) return(FALSE)
-    tryCatch(cops_require_role(authenticated(), session_role(), "admin"),
-             error = function(e) FALSE)
-  })
+  actor <- function() cops_or_dash(session_user(), "")
+  authorized <- function(capability) {
+    if (is.null(authenticated) || !isTRUE(authenticated()) || !nzchar(actor())) return(FALSE)
+    tok <- if (is.function(session_token)) session_token() else session_token
+    if (!is.null(tok) && is.null(tryCatch(cops_session_validate(tok, touch = FALSE),
+                                          error = function(e) NULL))) return(FALSE)
+    isTRUE(tryCatch(cops_is_authorized(actor(), capability), error = function(e) FALSE))
+  }
+  guard <- function(capability) cops_guard_capability(
+    authenticated, session_user, capability, session, session_token)
+  can_admin <- reactive(authorized("notifications:manage"))
 
   # --- Table ---
   output$custom_rule_table <- DT::renderDT({
+    req(authorized("notifications:view"))
     req(identical(input$config_tabs, "Notifications"),
         identical(input$rule_section, "custom_rules"))
     input$custom_rule_refresh
@@ -50,6 +59,7 @@ cops_custom_rule_server <- function(input, output, session, notify_trigger, view
 
   # --- Selection ---
   observeEvent(input$custom_rule_table_rows_selected, {
+    if (!guard("notifications:view")) return()
     rules <- cops_custom_rules_list()
     idx <- input$custom_rule_table_rows_selected
     if (is.null(idx) || length(idx) == 0 || idx > nrow(rules)) {
@@ -62,6 +72,7 @@ cops_custom_rule_server <- function(input, output, session, notify_trigger, view
 
   # --- Detail ---
   output$custom_rule_detail_panel <- renderUI({
+    req(authorized("notifications:view"))
     req(identical(input$config_tabs, "Notifications"),
         identical(input$rule_section, "custom_rules"))
     input$custom_rule_refresh
@@ -81,10 +92,7 @@ cops_custom_rule_server <- function(input, output, session, notify_trigger, view
 
   # --- Create ---
   observeEvent(input$custom_rule_create, {
-    if (!can_admin()) {
-      showNotification("Admin role required", type = "error", duration = 5)
-      return()
-    }
+    if (!guard("notifications:manage")) return()
     custom_rule_editing(cops_custom_rule_default())
     showModal(cops_custom_rule_editor_modal(), session = session)
     update_custom_rule_editor(session, custom_rule_editing())
@@ -92,7 +100,7 @@ cops_custom_rule_server <- function(input, output, session, notify_trigger, view
 
   # --- Edit ---
   observeEvent(input$custom_rule_edit, {
-    if (!can_admin()) return()
+    if (!guard("notifications:manage")) return()
     rule <- custom_rule_selected()
     if (is.null(rule)) return()
     fresh <- cops_custom_rule_get(rule$rule_id)
@@ -104,7 +112,7 @@ cops_custom_rule_server <- function(input, output, session, notify_trigger, view
 
   # --- Delete ---
   observeEvent(input$custom_rule_delete, {
-    if (!can_admin()) return()
+    if (!guard("notifications:manage")) return()
     rule <- custom_rule_selected()
     if (is.null(rule)) return()
     showModal(modalDialog(
@@ -118,11 +126,11 @@ cops_custom_rule_server <- function(input, output, session, notify_trigger, view
   })
 
   observeEvent(input$custom_rule_delete_confirm, {
-    if (!can_admin()) return()
+    if (!guard("notifications:manage")) return()
     rule <- custom_rule_selected()
     if (is.null(rule)) return()
-    cops_auth_audit_log("CUSTOM_RULE_DELETED", actor = session_role(), reason = rule$rule_id)
-    cops_custom_rule_delete(rule$rule_id, actor = session_role())
+    cops_auth_audit_log("CUSTOM_RULE_DELETED", actor = actor(), reason = rule$rule_id)
+    cops_custom_rule_delete(rule$rule_id, actor = actor())
     custom_rule_selected(NULL)
     removeModal(session = session)
     notify_trigger(isolate(notify_trigger()) + 1L)
@@ -131,7 +139,7 @@ cops_custom_rule_server <- function(input, output, session, notify_trigger, view
 
   # --- Toggle enable ---
   observeEvent(input$custom_rule_toggle, {
-    if (!can_admin()) return()
+    if (!guard("notifications:manage")) return()
     rule <- custom_rule_selected()
     if (is.null(rule)) return()
     con <- cops_notify_db()
@@ -141,9 +149,9 @@ cops_custom_rule_server <- function(input, output, session, notify_trigger, view
     next_run <- if (new_enabled == 1) now else NA_character_
     DBI::dbExecute(con,
       "UPDATE custom_rules SET enabled = ?, updated_at = ?, updated_by = ?, next_run = ? WHERE rule_id = ?",
-      params = list(new_enabled, now, session_role(), next_run, rule$rule_id))
+      params = list(new_enabled, now, actor(), next_run, rule$rule_id))
     cops_auth_audit_log(if (new_enabled == 1) "CUSTOM_RULE_ENABLED" else "CUSTOM_RULE_DISABLED",
-                       actor = session_role(), reason = rule$rule_id)
+                       actor = actor(), reason = rule$rule_id)
     notify_trigger(isolate(notify_trigger()) + 1L)
     showNotification(paste("Custom rule", if (new_enabled == 1) "enabled" else "disabled"),
                      type = "message", duration = 3)
@@ -151,7 +159,7 @@ cops_custom_rule_server <- function(input, output, session, notify_trigger, view
 
   # --- Test (trigger button outside editor) ---
   observeEvent(input$custom_rule_test, {
-    if (!can_admin()) return()
+    if (!guard("notifications:test")) return()
     rule <- custom_rule_selected()
     if (is.null(rule)) return()
     showNotification("Running custom rule test...", type = "message", duration = 2)
@@ -160,19 +168,19 @@ cops_custom_rule_server <- function(input, output, session, notify_trigger, view
       error = function(e) list(status = "ERROR", stderr = conditionMessage(e),
                                output_text = conditionMessage(e), output_type = rule$output_type))
     custom_rule_test_result(res)
-    cops_auth_audit_log("CUSTOM_RULE_TEST", actor = session_role(), reason = rule$rule_id,
+    cops_auth_audit_log("CUSTOM_RULE_TEST", actor = actor(), reason = rule$rule_id,
                        result = res$status)
     showNotification(paste("Custom rule test:", res$status), type = if (res$status == "OK") "message" else "warning", duration = 5)
   })
 
   # --- Send test email (queues a real message marked as test) ---
   observeEvent(input$custom_rule_test_email, {
-    if (!can_admin()) return()
+    if (!guard("notifications:test")) return()
     rule <- custom_rule_selected()
     if (is.null(rule)) return()
-    rg <- cops_or_dash(rule$recipient_group, "")
-    if (!nzchar(rg)) {
-      showNotification("No recipient group selected", type = "warning", duration = 5)
+    test_recipient <- cops_sanitize_recipient(cops_or_dash(COPS_NOTIFICATION_CFG$test_recipient, ""))
+    if (!cops_email_valid(test_recipient)) {
+      showNotification("A valid single test recipient is not configured", type = "warning", duration = 5)
       return()
     }
     showNotification("Running rule and queueing test email...", type = "message", duration = 2)
@@ -186,17 +194,15 @@ cops_custom_rule_server <- function(input, output, session, notify_trigger, view
       email <- cops_custom_rule_email(rule, res, node_list)
       con <- cops_notify_db()
       on.exit(DBI::dbDisconnect(con), add = TRUE)
-      rcpt <- tryCatch(cops_rule_recipients(rule, validate = TRUE), error = function(e) list(recipients = character(0)))
       queued <- 0
-      for (to in rcpt$recipients) {
-        tryCatch({
-          cops_notify_queue(to, "custom_rule", email$subject, email$body_text, email$body_html,
-                            test_mode = TRUE, con = con)
-          queued <- queued + 1
-        }, error = function(e) NULL)
-      }
+      tryCatch({
+        cops_notify_queue(test_recipient, "custom_rule", email$subject,
+                          email$body_text, email$body_html,
+                          test_mode = TRUE, con = con)
+        queued <- 1L
+      }, error = function(e) NULL)
       if (queued > 0) {
-        showNotification(paste("Test email queued to", queued, "recipient(s)"), type = "message", duration = 5)
+        showNotification(paste("Test email queued to", test_recipient), type = "message", duration = 5)
         notify_trigger(isolate(notify_trigger()) + 1L)
       } else {
         showNotification("No valid recipients to queue test email", type = "warning", duration = 5)
@@ -204,18 +210,18 @@ cops_custom_rule_server <- function(input, output, session, notify_trigger, view
     } else {
       showNotification(paste("No tabular result was available:", res$status), type = "warning", duration = 5)
     }
-    cops_auth_audit_log("CUSTOM_RULE_TEST_EMAIL", actor = session_role(), reason = rule$rule_id,
+    cops_auth_audit_log("CUSTOM_RULE_TEST_EMAIL", actor = actor(), reason = rule$rule_id,
                        result = res$status)
   })
 
   # --- Save ---
   observeEvent(input$custom_rule_save, {
-    if (!can_admin()) return()
+    if (!guard("notifications:manage")) return()
     rule <- collect_custom_rule_from_input(input)
-    rule$created_by <- session_role()
-    rule$updated_by <- session_role()
+    rule$created_by <- actor()
+    rule$updated_by <- actor()
     tryCatch({
-      saved <- cops_custom_rule_save(rule, actor = session_role())
+      saved <- cops_custom_rule_save(rule, actor = actor())
       removeModal(session = session)
       custom_rule_editing(NULL)
       if (is.null(custom_rule_selected())) {

@@ -54,7 +54,7 @@ cops_custom_rule_validate <- function(rule) {
   if (!nzchar(ot)) return("Output type is required.")
   if (!ot %in% c("csv", "txt")) return("Output type must be CSV or text log.")
   iv <- cops_custom_rule_interval_seconds(rule)
-  if (iv < 1L) return("Interval must be at least 1 second.")
+  if (iv < 60L) return("Interval must be at least 60 seconds.")
   rg <- cops_or_dash(rule$recipient_group, "")
   if (nzchar(rg)) {
     if (is.null(COPS_NOTIFICATION_CFG$groups[[rg]]) ||
@@ -210,6 +210,15 @@ cops_custom_rule_scope_targets <- function(rule, data = NULL) {
 }
 
 cops_custom_rule_group_pdsh <- function(text) {
+  # Bound captured fan-out output before parsing or persisting it.  This is a
+  # final application-side guard in addition to command deadlines.
+  max_bytes <- 8L * 1024L * 1024L
+  raw <- charToRaw(enc2utf8(cops_or_dash(text, "")))
+  if (length(raw) > max_bytes) {
+    raw <- raw[seq_len(max_bytes)]
+    text <- paste0(iconv(rawToChar(raw), from = "UTF-8", to = "UTF-8", sub = ""),
+                   "\n[COPS OUTPUT TRUNCATED]")
+  }
   grouped <- list()
   for (line in strsplit(cops_or_dash(text, ""), "\n", fixed = TRUE)[[1]]) {
     if (!nzchar(line)) next
@@ -272,7 +281,8 @@ cops_custom_rule_parse_node_csv <- function(text) {
   if (!nzchar(trimws(cops_or_dash(text, "")))) return(data.frame())
   tryCatch(suppressWarnings(utils::read.csv(text = text, header = FALSE,
     stringsAsFactors = FALSE, check.names = FALSE, colClasses = "character",
-    fill = TRUE, comment.char = "", na.strings = character(0), strip.white = FALSE)),
+    fill = TRUE, comment.char = "", na.strings = character(0), strip.white = FALSE,
+    nrows = 101L)),
     error = function(e) structure(data.frame(), parse_error = conditionMessage(e)))
 }
 
@@ -282,6 +292,8 @@ cops_custom_rule_combine_results <- function(targets, fanout_result) {
     node <- fanout_result$nodes[[targets$Target[i]]] %||%
       list(exit_code = 255L, stdout = "", stderr = "No result returned by fan-out")
     parsed[[i]] <- cops_custom_rule_parse_node_csv(node$stdout)
+    if (ncol(parsed[[i]]) > 50L) parsed[[i]] <- parsed[[i]][, seq_len(50L), drop = FALSE]
+    if (nrow(parsed[[i]]) > 100L) parsed[[i]] <- parsed[[i]][seq_len(100L), , drop = FALSE]
     successful[i] <- identical(as.integer(node$exit_code), 0L)
     if (successful[i] && nrow(parsed[[i]]) > 0L) first_rows[[length(first_rows) + 1L]] <-
       as.character(unlist(parsed[[i]][1, , drop = TRUE], use.names = FALSE))
@@ -319,6 +331,7 @@ cops_custom_rule_combine_results <- function(targets, fanout_result) {
       frame, Error = error, stringsAsFactors = FALSE, check.names = FALSE)
   }
   combined <- do.call(rbind, rows); rownames(combined) <- NULL
+  if (nrow(combined) > 5000L) combined <- combined[seq_len(5000L), , drop = FALSE]
   combined
 }
 
@@ -372,6 +385,8 @@ cops_custom_rule_email <- function(rule, result, node_list = character(0)) {
     # Build a display data frame with a leading Hostname column, matching the
     # catalog metric-rule email table layout.
     df <- result$data
+    omitted_rows <- max(0L, nrow(df) - 500L)
+    if (omitted_rows > 0L) df <- df[seq_len(500L), , drop = FALSE]
     has_host_col <- tolower(cops_or_dash(names(df)[1], "")) == "hostname"
     if (!has_host_col && length(node_list) > 0 && nrow(df) > 0) {
       host_col <- rep_len(node_list, nrow(df))
@@ -413,6 +428,8 @@ cops_custom_rule_email <- function(rule, result, node_list = character(0)) {
       "</tr></thead><tbody>",
       paste(rows, collapse = ""),
       "</tbody></table></div>",
+      if (omitted_rows > 0L) paste0("<div style=\"margin-top:12px;font-size:11px;color:#92400e\">",
+        omitted_rows, " additional rows were omitted from email; review the stored run result in COPS.</div>") else "",
       "<div style=\"margin-top:16px;font-size:11px;color:#64748b\">CSV output from custom rule.</div></div>"
     )
     email_df <- df

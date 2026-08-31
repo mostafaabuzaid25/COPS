@@ -53,12 +53,28 @@ cops_console_token_unlock <- function() {
 #'
 #' Returns a list with session_id, viewer_url, node, console_type, target,
 #' and expires_at.
-cops_console_start <- function(node, type = "kvm") {
+cops_console_start <- function(node, type = "kvm", actor = "") {
   if (!is.character(node) || !nzchar(node)) {
     stop("Invalid node name")
   }
   if (!type %in% c("kvm", "sol", "ssh", "idrac")) {
     stop("Console type '", type, "' is not supported")
+  }
+  if (!identical(tryCatch(cops_auth_mode(), error = function(e) "LOCKDOWN"),
+                 "NORMAL")) {
+    stop("Console access is locked by authentication policy")
+  }
+  capability <- switch(type,
+    sol = "sol:interactive",
+    ssh = "ssh:interactive",
+    kvm = "bmc:console",
+    idrac = "bmc:console")
+  if (!is.character(actor) || length(actor) != 1L || !nzchar(actor) ||
+      !isTRUE(tryCatch(cops_is_authorized(actor, capability), error = function(e) FALSE))) {
+    stop("Console access is not authorized")
+  }
+  if (isTRUE(cops_cache_time_machine_active())) {
+    stop("Console launch is locked while Time Machine is active")
   }
 
   # Ensure the token directory exists before any locking or file writes.
@@ -81,7 +97,7 @@ cops_console_start <- function(node, type = "kvm") {
     type, "_",
     gsub("[^A-Za-z0-9]", "-", node), "_",
     as.character(round(as.numeric(Sys.time()) * 1e6)), "_",
-    sample.int(1e6, 1)
+    sodium::bin2hex(openssl::rand_bytes(32))
   )
 
   res <- switch(
@@ -94,6 +110,8 @@ cops_console_start <- function(node, type = "kvm") {
 
   cat(res$token, "\n", sep = "",
       file = cops_site()$console_token_file, append = TRUE)
+  tryCatch(Sys.chmod(cops_site()$console_token_file, mode = "0600"),
+           error = function(e) NULL)
 
   site <- cops_site()
   host <- site$fnd
@@ -120,7 +138,7 @@ cops_console_start <- function(node, type = "kvm") {
 }
 
 cops_console_start_kvm <- function(node, session_id) {
-  data <- cops_cache_read()
+  data <- cops_cache_read_live()
   n <- if (!is.null(data) && !is.null(data$nodes)) data$nodes[[node]] else NULL
   bmc_ip <- if (!is.null(n)) cops_or_dash(n$bmc_ip, "") else ""
   if (!nzchar(bmc_ip)) {
@@ -146,7 +164,7 @@ cops_console_start_ssh <- function(node, session_id) {
   # Resolve the SSH target from the merged cache the same way the dedicated
   # SSH terminal does.  cops_slurm_name() inserts a 't' before digits and
   # breaks names that are already in Slurm form (e.g. gputt063).
-  data <- cops_cache_read()
+  data <- cops_cache_read_live()
   if (is.null(data) || is.null(data$nodes)) {
     stop("Node cache not available for ", node)
   }
@@ -166,7 +184,7 @@ cops_console_start_ssh <- function(node, session_id) {
 }
 
 cops_console_start_idrac <- function(node, session_id) {
-  data <- cops_cache_read()
+  data <- cops_cache_read_live()
   n <- if (!is.null(data) && !is.null(data$nodes)) data$nodes[[node]] else NULL
   bmc_ip <- if (!is.null(n)) cops_or_dash(n$bmc_ip, "") else ""
   if (!nzchar(bmc_ip)) {
@@ -215,7 +233,7 @@ cops_console_start_x_session <- function(session_id, term, term_args) {
   # so repeated console sessions do not exhaust kernel.shmmni.
   system2("/usr/bin/x11vnc",
           c("-display", dpy, "-rfbport", as.character(port),
-            "-nopw", "-forever", "-xkb", "-onetile"),
+            "-localhost", "-nopw", "-forever", "-xkb", "-onetile"),
           wait = FALSE,
           stdout = file.path(log_dir, "console-x11vnc.log"),
           stderr = file.path(log_dir, "console-x11vnc.log"))
@@ -276,7 +294,7 @@ cops_console_start_x_session_idrac <- function(session_id, bmc_ip) {
   # Start x11vnc sharing the display. -onetile keeps MIT-SHM segment use low.
   system2("/usr/bin/x11vnc",
           c("-display", dpy, "-rfbport", as.character(port),
-            "-nopw", "-forever", "-xkb", "-onetile"),
+            "-localhost", "-nopw", "-forever", "-xkb", "-onetile"),
           wait = FALSE,
           stdout = file.path(log_dir, "console-x11vnc.log"),
           stderr = file.path(log_dir, "console-x11vnc.log"))

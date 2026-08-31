@@ -7,6 +7,18 @@
 
 library(DBI)
 
+#' Convert a bearer session token into a non-secret correlation identifier.
+#' The raw token is authentication material and must never reach audit sinks.
+cops_session_audit_id <- function(raw_token) {
+  if (!is.character(raw_token) || length(raw_token) != 1L || !nzchar(raw_token)) return("")
+  paste0("sid_", substr(as.character(openssl::sha256(charToRaw(raw_token))), 1L, 20L))
+}
+
+cops_sanitize_audit_session_id <- function(session_id) {
+  value <- if (is.character(session_id) && length(session_id) == 1L) session_id else ""
+  if (grepl("^[A-Fa-f0-9]{64}$", value)) cops_session_audit_id(value) else substr(value, 1L, 96L)
+}
+
 #' Write a security audit entry.
 cops_auth_audit_log <- function(event, actor = "", target_user = "", result = "",
                                 source_ip = "", session_id = "", reason = "",
@@ -19,7 +31,7 @@ cops_auth_audit_log <- function(event, actor = "", target_user = "", result = ""
   if (is.null(target_user) || length(target_user) != 1) target_user <- ""
   if (is.null(result) || length(result) != 1) result <- ""
   if (is.null(source_ip) || length(source_ip) != 1) source_ip <- ""
-  if (is.null(session_id) || length(session_id) != 1) session_id <- ""
+  session_id <- cops_sanitize_audit_session_id(session_id)
   if (is.null(reason) || length(reason) != 1) reason <- ""
   meta_json <- if (length(metadata) > 0) as.character(jsonlite::toJSON(metadata, auto_unbox = TRUE)) else "{}"
 

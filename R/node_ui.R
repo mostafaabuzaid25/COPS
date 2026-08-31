@@ -1158,15 +1158,8 @@ cops_tab_console <- function(node) {
 }
 
 cops_node_power_control_allowed <- function(node) {
-  name <- cops_or_dash(node$hostname, "")
-  if (cops_is_head_node(name)) return(TRUE)
-  st <- tolower(cops_or_dash(node$slurm$state, ""))
-  # Allow power control when the node is Slurm-drained, OR when it has no
-  # currently running jobs. Head/infrastructure nodes are always allowed.
-  drained <- nzchar(st) && grepl("(drain|drained|draining)", st)
-  jobs <- suppressWarnings(as.integer(cops_or_dash(node$slurm$active_jobs, "0")))
-  if (is.na(jobs)) jobs <- 0L
-  drained || jobs == 0L
+  if (isTRUE(cops_cache_time_machine_active())) return(FALSE)
+  isTRUE(cops_power_interlock(node)$allowed)
 }
 
 cops_tab_power <- function(node) {

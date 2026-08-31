@@ -1,12 +1,27 @@
 # R/rule_server.R — Server logic for the Rule-Based Notification Creator
 
-cops_rule_server <- function(input, output, session, rules_trigger, view_data, session_role) {
+cops_rule_server <- function(input, output, session, rules_trigger, view_data,
+                             session_role, authenticated, session_user,
+                             session_token = NULL) {
 
   rule_editing <- reactiveVal(NULL)
   rule_testing <- reactiveVal(NULL)
   rule_trigger_result <- reactiveVal(NULL)
   selected_rule_id <- reactiveVal(NULL)
   rule_save_last <- reactiveVal(Sys.time() - 1)
+
+  actor <- function() cops_or_dash(session_user(), "")
+  authorized <- function(capability) {
+    if (!isTRUE(authenticated()) || !nzchar(actor())) return(FALSE)
+    tok <- if (is.function(session_token)) session_token() else session_token
+    if (!is.null(tok) && is.null(tryCatch(cops_session_validate(tok, touch = FALSE),
+                                          error = function(e) NULL))) return(FALSE)
+    isTRUE(tryCatch(cops_is_authorized(actor(), capability), error = function(e) FALSE))
+  }
+  guard <- function(capability) {
+    cops_guard_capability(authenticated, session_user, capability, session,
+                          session_token)
+  }
 
   # --- Helper: show a modal, first removing any existing modal. ---
   show_rule_modal <- function(modal) {
@@ -16,6 +31,7 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
 
   # --- Rule table with statuses ---
   output$rule_table <- DT::renderDT({
+    req(authorized("notifications:view"))
     req(identical(input$config_tabs, "Notifications"),
         identical(input$notify_section, "rules"),
         identical(input$rule_section, "rule_catalog"))
@@ -68,6 +84,7 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
 
   # --- Metric Explorer ---
   output$metric_explorer_table <- DT::renderDT({
+    req(authorized("notifications:view"))
     req(identical(input$config_tabs, "Notifications"),
         identical(input$notify_section, "metrics"))
     rules_trigger()
@@ -84,6 +101,7 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
 
   # --- Rule editor modal title ---
   output$rule_editor_title <- renderUI({
+    req(authorized("notifications:manage"))
     r <- rule_editing()
     if (is.null(r)) return(NULL)
     if (nzchar(cops_or_dash(r$rule_id, ""))) {
@@ -94,6 +112,7 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
   })
 
   output$rule_metric_health <- renderUI({
+    req(authorized("notifications:manage"))
     rule <- rule_editing()
     data <- view_data()
     if (is.null(rule) || is.null(data) || is.null(data$nodes)) {
@@ -128,6 +147,7 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
   })
 
   output$rule_name_preview <- renderUI({
+    req(authorized("notifications:manage"))
     name <- rule_auto_name()
     div(class = "cops-rule-name-preview", cops_or_dash(name, "Select a metric and condition"))
   })
@@ -160,11 +180,13 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
   })
 
   output$rule_description_preview <- renderUI({
+    req(authorized("notifications:manage"))
     desc <- rule_auto_description()
     div(class = "cops-rule-description-preview", cops_or_dash(desc, "Select a metric and condition"))
   })
 
   observeEvent(input$rule_metric, {
+    if (!guard("notifications:manage")) return()
     metric <- cops_or_dash(input$rule_metric, "")
     choices <- cops_rule_operator_choices(metric)
     current <- cops_or_dash(input$rule_operator, "")
@@ -178,6 +200,7 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
 
   # --- Row selection drives detail panel ---
   observeEvent(input$rule_table_rows_selected, {
+    if (!guard("notifications:view")) return()
     con <- cops_notify_db()
     on.exit(DBI::dbDisconnect(con), add = TRUE)
     rules <- cops_rules_list(con)
@@ -191,6 +214,7 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
 
   # --- Detail panel ---
   output$rule_detail_panel <- renderUI({
+    req(authorized("notifications:view"))
     req(identical(input$config_tabs, "Notifications"),
         identical(input$notify_section, "rules"),
         identical(input$rule_section, "rule_catalog"))
@@ -224,6 +248,7 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
   outputOptions(output, "metric_explorer_table", suspendWhenHidden = TRUE)
 
   output$rule_trigger_result <- renderText({
+    req(authorized("notifications:test"))
     res <- rule_trigger_result()
     if (is.null(res)) return("Click Trigger Rule to see delivery result.")
     paste0(
@@ -237,6 +262,7 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
   })
 
   output$rule_trigger_result_modal <- renderText({
+    req(authorized("notifications:test"))
     res <- rule_trigger_result()
     if (is.null(res)) return("No trigger result yet.")
     paste0(
@@ -252,6 +278,7 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
 
   # --- Create rule ---
   observeEvent(input$rule_create, {
+    if (!guard("notifications:manage")) return()
     con <- cops_notify_db()
     on.exit(DBI::dbDisconnect(con), add = TRUE)
     r <- cops_rule_default("New Rule")
@@ -263,6 +290,7 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
 
   # --- Edit rule ---
   observeEvent(input$rule_edit, {
+    if (!guard("notifications:manage")) return()
     id <- selected_rule_id()
     if (is.null(id)) return()
     con <- cops_notify_db()
@@ -279,6 +307,7 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
 
   # --- Toggle enable/disable ---
   observeEvent(input$rule_toggle, {
+    if (!guard("notifications:manage")) return()
     id <- selected_rule_id()
     if (is.null(id)) return()
     con <- cops_notify_db()
@@ -298,21 +327,22 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
     }
     DBI::dbExecute(con,
       "UPDATE notification_rules SET enabled = ?, updated_at = ?, updated_by = ? WHERE rule_id = ?",
-      params = list(new_enabled, format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"), session_role(), id))
+      params = list(new_enabled, format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"), actor(), id))
     cops_auth_audit_log(if(new_enabled == 1) "RULE_ENABLED" else "RULE_DISABLED",
-                       actor = session_role(), reason = id)
+                       actor = actor(), reason = id)
     rules_trigger(rules_trigger() + 1)
     showNotification(paste0("Rule ", if(new_enabled == 1) "enabled" else "disabled"), type = "message", duration = 3)
   })
 
   # --- Duplicate rule ---
   observeEvent(input$rule_duplicate, {
+    if (!guard("notifications:manage")) return()
     id <- selected_rule_id()
     if (is.null(id)) return()
     con <- cops_notify_db()
     on.exit(DBI::dbDisconnect(con), add = TRUE)
-    dup <- cops_rule_duplicate(id, con, session_role())
-    cops_auth_audit_log("RULE_DUPLICATED", actor = session_role(), reason = id,
+    dup <- cops_rule_duplicate(id, con, actor())
+    cops_auth_audit_log("RULE_DUPLICATED", actor = actor(), reason = id,
                        result = dup$rule_id)
     rules_trigger(rules_trigger() + 1)
     showNotification(paste0("Rule duplicated: ", dup$name), type = "message", duration = 3)
@@ -320,6 +350,7 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
 
   # --- Delete rule ---
   observeEvent(input$rule_delete, {
+    if (!guard("notifications:manage")) return()
     id <- selected_rule_id()
     if (is.null(id)) return()
     show_rule_modal(modalDialog(
@@ -333,12 +364,13 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
   })
 
   observeEvent(input$rule_delete_confirm, {
+    if (!guard("notifications:manage")) return()
     id <- selected_rule_id()
     if (is.null(id)) return()
     con <- cops_notify_db()
     on.exit(DBI::dbDisconnect(con), add = TRUE)
-    cops_rule_delete(id, con, actor = session_role())
-    cops_auth_audit_log("RULE_DELETED", actor = session_role(), reason = id)
+    cops_rule_delete(id, con, actor = actor())
+    cops_auth_audit_log("RULE_DELETED", actor = actor(), reason = id)
     selected_rule_id(NULL)
     removeModal()
     rules_trigger(rules_trigger() + 1)
@@ -347,6 +379,7 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
 
   # --- Trigger rule ---
   observeEvent(input$rule_trigger, {
+    if (!guard("notifications:test")) return()
     id <- selected_rule_id()
     if (is.null(id)) return()
     con <- cops_notify_db()
@@ -362,6 +395,7 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
 
   # --- Save rule (debounced to ignore rapid double-clicks) ---
   observeEvent(input$rule_save, {
+    if (!guard("notifications:manage")) return()
     if (as.numeric(difftime(Sys.time(), rule_save_last(), units = "secs")) < 1) return()
     rule_save_last(Sys.time())
     rule <- collect_rule_from_input(input)
@@ -385,12 +419,12 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
     }
 
     if (nzchar(rule$rule_id)) {
-      cops_auth_audit_log("RULE_UPDATED", actor = session_role(), reason = rule$rule_id)
+      cops_auth_audit_log("RULE_UPDATED", actor = actor(), reason = rule$rule_id)
     } else {
-      cops_auth_audit_log("RULE_CREATED", actor = session_role(), reason = rule$name)
+      cops_auth_audit_log("RULE_CREATED", actor = actor(), reason = rule$name)
     }
 
-    saved <- cops_rule_save(rule, con, actor = session_role())
+    saved <- cops_rule_save(rule, con, actor = actor())
     removeModal()
     rule_editing(NULL)
     rules_trigger(rules_trigger() + 1)
@@ -399,10 +433,12 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
 
   # --- Import rule ---
   observeEvent(input$rule_import, {
+    if (!guard("notifications:manage")) return()
     show_rule_modal(cops_rule_import_modal())
   })
 
   observeEvent(input$rule_import_save, {
+    if (!guard("notifications:manage")) return()
     text <- ""
     if (!is.null(input$rule_import_file)) {
       tryCatch({
@@ -418,8 +454,8 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
     con <- cops_notify_db()
     on.exit(DBI::dbDisconnect(con), add = TRUE)
     tryCatch({
-      rule <- cops_rule_from_json(text, con, actor = session_role())
-      cops_auth_audit_log("RULE_IMPORTED", actor = session_role(), reason = rule$rule_id)
+      rule <- cops_rule_from_json(text, con, actor = actor())
+      cops_auth_audit_log("RULE_IMPORTED", actor = actor(), reason = rule$rule_id)
       removeModal()
       rules_trigger(rules_trigger() + 1)
       showNotification(paste0("Rule imported: ", rule$name), type = "message", duration = 3)
@@ -432,6 +468,7 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data, s
   output$rule_export_all <- downloadHandler(
     filename = function() paste0("cops-rules-", format(Sys.time(), "%Y%m%d_%H%M%S"), ".json"),
     content = function(file) {
+      if (!authorized("notifications:view")) stop("Not authorized")
       con <- cops_notify_db()
       on.exit(DBI::dbDisconnect(con), add = TRUE)
       rules <- cops_rules_list(con)

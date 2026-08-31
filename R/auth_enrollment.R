@@ -31,6 +31,11 @@ cops_enrollment_token_create <- function(username, purpose = "enrollment", actor
                        result = "denied", reason = "not_allowed")
     stop("User is not allowed to enroll")
   }
+  if (identical(purpose, "enrollment") && isTRUE(cops_totp_is_enrolled(u))) {
+    cops_auth_audit_log("ENROLLMENT_REQUEST", actor = actor, target_user = u,
+                        result = "denied", reason = "already_enrolled")
+    stop("Authenticator is already enrolled; use the audited reset workflow")
+  }
 
   if (isTRUE(send_email) && !cops_mail_available()) {
     cops_auth_audit_log("ENROLLMENT_REQUEST", actor = actor, target_user = u,
@@ -100,48 +105,62 @@ cops_enrollment_token_verify <- function(username, token, purpose = "enrollment"
   con <- cops_auth_db()
   on.exit(cops_auth_db_close(con))
 
-  # Find the most recent active token for this user/purpose
-  row <- dbGetQuery(con,
-    "SELECT * FROM enrollment_tokens WHERE username = :u AND purpose = :p AND status = 'ACTIVE' ORDER BY created_at DESC LIMIT 1",
-    list(u = u, p = purpose)
-  )
-  if (nrow(row) == 0) return(FALSE)
+  supplied <- toupper(trimws(as.character(token)[1]))
+  if (!grepl("^[0-9A-F]{8}(?:-[0-9A-F]{8}){3}$", supplied, perl = TRUE)) return(FALSE)
 
-  now <- as.numeric(Sys.time())
-  exp <- as.numeric(as.POSIXct(row$expires_at[1], format = "%Y-%m-%dT%H:%M:%OSZ", tz = "UTC"))
-  if (is.na(exp) || now > exp) {
-    dbExecute(con, "UPDATE enrollment_tokens SET status = 'EXPIRED' WHERE id = :i", list(i = row$id[1]))
+  outcome <- DBI::dbWithTransaction(con, {
+    row <- dbGetQuery(con,
+      "SELECT * FROM enrollment_tokens WHERE username = :u AND purpose = :p AND status = 'ACTIVE' ORDER BY created_at DESC LIMIT 1",
+      list(u = u, p = purpose))
+    if (nrow(row) == 0) {
+      "missing"
+    } else {
+      now <- as.numeric(Sys.time())
+      exp <- as.numeric(as.POSIXct(row$expires_at[1], format = "%Y-%m-%dT%H:%M:%OSZ", tz = "UTC"))
+      attempts <- suppressWarnings(as.integer(row$attempt_count[1]))
+      max_attempts <- suppressWarnings(as.integer(row$max_attempts[1]))
+      if (!is.finite(exp) || now >= exp) {
+        dbExecute(con,
+          "UPDATE enrollment_tokens SET status = 'EXPIRED' WHERE id = :i AND status = 'ACTIVE'",
+          list(i = row$id[1]))
+        "expired"
+      } else if (is.na(attempts) || is.na(max_attempts) || attempts >= max_attempts) {
+        dbExecute(con,
+          "UPDATE enrollment_tokens SET status = 'LOCKED', locked_at = :t WHERE id = :i AND status = 'ACTIVE'",
+          list(t = cops_ts(), i = row$id[1]))
+        "locked"
+      } else {
+        token_hash <- as.character(openssl::sha256(supplied))
+        ok <- cops_constant_time_eq(token_hash, row$token_hash[1])
+        if (isTRUE(ok)) {
+          changed <- dbExecute(con,
+            paste(
+              "UPDATE enrollment_tokens SET status = 'USED', used_at = :t,",
+              "attempt_count = attempt_count + 1 WHERE id = :i",
+              "AND status = 'ACTIVE' AND attempt_count < max_attempts"
+            ), list(t = cops_ts(), i = row$id[1]))
+          if (identical(changed, 1L)) "success" else "raced"
+        } else {
+          dbExecute(con,
+            paste(
+              "UPDATE enrollment_tokens SET attempt_count = attempt_count + 1,",
+              "status = CASE WHEN attempt_count + 1 >= max_attempts THEN 'LOCKED' ELSE status END,",
+              "locked_at = CASE WHEN attempt_count + 1 >= max_attempts THEN :t ELSE locked_at END",
+              "WHERE id = :i AND status = 'ACTIVE'"
+            ), list(t = cops_ts(), i = row$id[1]))
+          "invalid"
+        }
+      }
+    }
+  })
+
+  if (!identical(outcome, "success")) {
+    cops_auth_audit_log("TOKEN_VERIFY_FAILURE", target_user = u, result = outcome,
+                        reason = purpose)
     return(FALSE)
   }
-
-  attempts <- as.integer(row$attempt_count[1]) + 1L
-  max_attempts <- as.integer(row$max_attempts[1])
-
-  if (attempts > max_attempts) {
-    dbExecute(con, "UPDATE enrollment_tokens SET status = 'LOCKED', locked_at = :t, attempt_count = :a WHERE id = :i",
-              list(t = cops_ts(), a = attempts, i = row$id[1]))
-    cops_auth_audit_log("TOKEN_VERIFY_FAILURE", target_user = u, result = "locked")
-    return(FALSE)
-  }
-
-  token_hash <- as.character(openssl::sha256(toupper(token)))
-  ok <- cops_constant_time_eq(token_hash, row$token_hash[1])
-
-  dbExecute(con,
-    "UPDATE enrollment_tokens SET attempt_count = :a WHERE id = :i",
-    list(a = attempts, i = row$id[1]))
-
-  if (!ok) {
-    cops_auth_audit_log("TOKEN_VERIFY_FAILURE", target_user = u, result = "invalid")
-    return(FALSE)
-  }
-
-  # mark as used
-  dbExecute(con,
-    "UPDATE enrollment_tokens SET status = 'USED', used_at = :t WHERE id = :i",
-    list(t = cops_ts(), i = row$id[1]))
-
-  cops_auth_audit_log("TOKEN_VERIFY_SUCCESS", target_user = u, result = "success", reason = purpose)
+  cops_auth_audit_log("TOKEN_VERIFY_SUCCESS", target_user = u, result = "success",
+                      reason = purpose)
   TRUE
 }
 
@@ -172,6 +191,9 @@ cops_invitation_create_user <- function(username, actor = "", reason = "invitati
   u <- cops_normalise_username(username)
   if (is.null(u)) stop("Invalid username")
   if (!cops_server_user_exists(u)) stop("Linux user does not exist")
+  if (isTRUE(cops_totp_is_enrolled(u))) {
+    stop("Authenticator is already enrolled; use the reset workflow")
+  }
 
   cops_user_allow(u, actor = actor, reason = reason)
   cops_send_access_approved_email(u)
@@ -198,7 +220,9 @@ cops_invitation_create_user <- function(username, actor = "", reason = "invitati
                      result = "success", reason = "user",
                      metadata = list(invitation_id = id, type = "user"))
 
-  token
+  # The proof token was delivered out of band. Never return it to an
+  # administrator/browser; user invitations are not shared-secret codes.
+  invisible(TRUE)
 }
 
 #' Create a group invitation.
@@ -303,6 +327,12 @@ cops_invitation_redeem <- function(username, code, actor = "") {
   if (!cops_server_user_exists(u)) {
     cops_auth_audit_log("INVITATION_REDEEM", actor = actor, target_user = u,
                        result = "no_linux_user", reason = "redeem")
+    return(FALSE)
+  }
+
+  if (isTRUE(cops_totp_is_enrolled(u))) {
+    cops_auth_audit_log("INVITATION_REDEEM", actor = actor, target_user = u,
+                        result = "already_enrolled", reason = "redeem")
     return(FALSE)
   }
 

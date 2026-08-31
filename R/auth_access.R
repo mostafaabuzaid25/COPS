@@ -100,6 +100,7 @@ cops_user_allow <- function(username, actor = "", reason = "") {
 cops_user_remove <- function(username, actor = "", reason = "") {
   u <- cops_normalise_username(username)
   if (is.null(u)) stop("Invalid username")
+  cops_session_revoke_all_user(u, reason = "user_removed")
   con <- cops_auth_db()
   on.exit(cops_auth_db_close(con))
   DBI::dbExecute(con, "DELETE FROM user_access WHERE username = ?", params = list(u))

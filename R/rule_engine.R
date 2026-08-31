@@ -304,7 +304,7 @@ cops_rule_metric_health <- function(rule, data, reg = NULL) {
   collected <- vapply(scoped, function(hostname) {
     value <- cops_rule_extract_metric(nodes[[hostname]], rule$metric, nodes, meta, reg)
     !is.null(value) && length(value$value) == 1L && !is.na(value$value) &&
-      !identical(cops_or_dash(value$status, "ok"), "not_collected")
+      identical(cops_or_dash(value$status, "ok"), "ok")
   }, logical(1))
   metric_count <- sum(collected)
   if (metric_count == 0L) {
@@ -396,6 +396,7 @@ cops_rule_eval <- function(rule, data, con = NULL) {
     if (!cops_rule_node_in_scope(node, rule, nodes)) next
 
     m <- cops_rule_extract_metric(node, rule$metric, nodes, meta, reg)
+    if (!identical(cops_or_dash(m$status, "unknown"), "ok")) next
     val <- m$value
     raw <- m$raw
     unit <- m$unit
@@ -620,6 +621,7 @@ cops_rules_evaluate_grouped <- function(rule, data, con = NULL) {
 
     m <- cops_rule_extract_metric(node, rule$metric, nodes, meta, reg)
     if (is.null(m)) next
+    if (!identical(cops_or_dash(m$status, "unknown"), "ok")) next
     val <- m$value
     raw <- m$raw
     unit <- m$unit
@@ -812,7 +814,8 @@ cops_rules_collect_grouped <- function(rule, data, con = NULL) {
     node <- nodes[[hostname]]
     if (!cops_rule_node_in_scope(node, rule, nodes)) next
     metric <- cops_rule_extract_metric(node, rule$metric, nodes, meta, reg)
-    if (is.null(metric) || is.na(metric$value)) next
+    if (is.null(metric) || is.na(metric$value) ||
+        !identical(cops_or_dash(metric$status, "unknown"), "ok")) next
 
     fingerprint <- cops_rule_fingerprint(rule, hostname)
     state <- cops_rule_get_state(rule$rule_id, hostname, con)

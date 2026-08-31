@@ -112,6 +112,7 @@ cops_auth_server_init <- function(input, output, session, env) {
   # Logout
   observeEvent(input$logout_btn, {
     tok <- session_token()
+    actor <- cops_or_dash(session_user(), "user")
     if (!is.null(tok)) cops_session_revoke(tok, "logout")
     session$sendCustomMessage("cops_auth_clear", list())
     session_token(NULL)
@@ -119,7 +120,7 @@ cops_auth_server_init <- function(input, output, session, env) {
     session_capabilities(character(0))
     session_role("viewer")
     authenticated(FALSE)
-    cops_audit_log("logout", result = "success", actor = cops_or_dash(session_user(), "user"),
+    cops_audit_log("logout", result = "success", actor = actor,
                   session_id = get("session_id", env))
   }, ignoreInit = TRUE)
 
@@ -157,10 +158,9 @@ cops_auth_server_init <- function(input, output, session, env) {
       return()
     }
     res <- cops_auth_request_enrollment(u, "enrollment", source_ip = session$request$REMOTE_ADDR)
-    if (grepl("^[0-9A-Z]{8}-[0-9A-Z]{8}-[0-9A-Z]{8}-[0-9A-Z]{8}$", res)) {
+    if (identical(res, "REQUEST_ACCEPTED")) {
       output$cops_enroll_status <- renderUI(div(class = "cops-login-success",
-        "If your account is allowed, an enrollment code was sent to ",
-        cops_institutional_email_for(u), "."))
+        "If this account is eligible, enrollment instructions were sent to its institutional email address."))
     } else {
       output$cops_enroll_status <- renderUI(div(class = "cops-login-error", res))
     }
@@ -174,10 +174,9 @@ cops_auth_server_init <- function(input, output, session, env) {
       return()
     }
     res <- cops_auth_request_enrollment(u, "reset", source_ip = session$request$REMOTE_ADDR)
-    if (grepl("^[0-9A-Z]{8}-[0-9A-Z]{8}-[0-9A-Z]{8}-[0-9A-Z]{8}$", res)) {
+    if (identical(res, "REQUEST_ACCEPTED")) {
       output$cops_reset_status <- renderUI(div(class = "cops-login-success",
-        "If your account is allowed, a reset code was sent to ",
-        cops_institutional_email_for(u), "."))
+        "If this account is eligible, reset instructions were sent to its institutional email address."))
     } else {
       output$cops_reset_status <- renderUI(div(class = "cops-login-error", res))
     }

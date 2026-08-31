@@ -45,14 +45,10 @@ cops_cache_init <- function() {
   }, error = function(e) NULL)
 }
 
-#' Read the cached snapshot. Returns NULL if no cache or unreadable.
-#' Extracts the `data` payload from the backend envelope.  Cached by mtime
-#' so repeated reads (e.g. every 1s in the poller) do not re-parse JSON.
-cops_cache_read <- function() {
+#' Parse one explicit snapshot path. This never selects a Time Machine path.
+cops_cache_read_path <- function(path) {
   tryCatch({
-    # Prefer the new collection merge file, fall back to the legacy snapshot.
-    path <- cops_cache_active_path()
-    if (!file.exists(path)) return(NULL)
+    if (!is.character(path) || length(path) != 1L || !nzchar(path) || !file.exists(path)) return(NULL)
     info <- file.info(path)
     # Return cached parsed object if mtime and size are unchanged.
     # Checking both mtime and size guards against atomic-replace edge cases
@@ -87,6 +83,25 @@ cops_cache_read <- function() {
     }
     data
   }, error = function(e) NULL)
+}
+
+#' Read the observation selected for display (live or Time Machine).
+cops_cache_read <- function() {
+  cops_cache_read_path(cops_cache_active_path())
+}
+
+#' Read only the collector's current merged snapshot.
+#'
+#' State-changing operations must use this function, never cops_cache_read(),
+#' because the latter intentionally follows the global Time Machine pointer.
+cops_cache_read_live <- function() {
+  if (!file.exists(COPS_COLLECTION_FILE)) return(NULL)
+  cops_cache_read_path(COPS_COLLECTION_FILE)
+}
+
+cops_cache_time_machine_active <- function() {
+  if (!exists("cops_snapshot_time_machine_state", mode = "function")) return(FALSE)
+  !is.null(tryCatch(cops_snapshot_time_machine_state(), error = function(e) NULL))
 }
 
 #' Cache metadata for display (age, path, size).

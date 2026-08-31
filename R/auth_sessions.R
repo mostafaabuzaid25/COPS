@@ -13,7 +13,8 @@ cops_session_token <- function() {
 }
 
 #' Create a session for an authenticated user.
-cops_session_create <- function(username, source_ip = "", user_agent = "", auth_method = "totp") {
+cops_session_create <- function(username, source_ip = "", user_agent = "", auth_method = "totp",
+                                now = as.numeric(Sys.time())) {
   con <- cops_auth_db()
   on.exit(cops_auth_db_close(con))
 
@@ -25,9 +26,9 @@ cops_session_create <- function(username, source_ip = "", user_agent = "", auth_
   raw <- cops_session_token()
   hash <- openssl::sha256(raw)
 
-  idle <- as.numeric(cops_auth_cfg("session", "idle_timeout_minutes") %||% 30) * 60
-  abs  <- as.numeric(cops_auth_cfg("session", "absolute_timeout_hours") %||% 8) * 3600
-  now  <- as.numeric(Sys.time())
+  idle <- max(60, as.numeric(cops_auth_cfg("session", "idle_timeout_minutes") %||% 30) * 60)
+  abs  <- max(idle, as.numeric(cops_auth_cfg("session", "absolute_timeout_hours") %||% 8) * 3600)
+  now  <- as.numeric(now)
   exp  <- now + pmin(idle, abs)
 
   dbExecute(con,
@@ -41,13 +42,14 @@ cops_session_create <- function(username, source_ip = "", user_agent = "", auth_
 }
 
 #' Validate a session token. Returns session row or NULL.
-cops_session_validate <- function(raw_token, source_ip = "") {
+cops_session_validate <- function(raw_token, source_ip = "",
+                                  now = as.numeric(Sys.time()), touch = TRUE) {
   if (!is.character(raw_token) || !nzchar(raw_token)) return(NULL)
   con <- cops_auth_db()
   on.exit(cops_auth_db_close(con))
 
   hash <- as.character(openssl::sha256(raw_token))
-  now <- as.numeric(Sys.time())
+  now <- as.numeric(now)
 
   row <- dbGetQuery(con,
     "SELECT * FROM auth_sessions WHERE session_id_hash = :h AND status = 'ACTIVE'",
@@ -55,17 +57,31 @@ cops_session_validate <- function(raw_token, source_ip = "") {
   )
   if (nrow(row) == 0) return(NULL)
 
-  expires <- as.numeric(as.POSIXct(row$expires_at, format = "%Y-%m-%dT%H:%M:%OSZ", tz = "UTC"))
-  if (is.na(expires) || now > expires) {
-    dbExecute(con, "UPDATE auth_sessions SET status = 'EXPIRED' WHERE session_id_hash = :h",
+  parse_ts <- function(x) as.numeric(as.POSIXct(
+    x, format = "%Y-%m-%dT%H:%M:%OSZ", tz = "UTC"))
+  created <- parse_ts(row$created_at[1])
+  last <- parse_ts(row$last_activity_at[1])
+  idle <- max(60, as.numeric(cops_auth_cfg("session", "idle_timeout_minutes") %||% 30) * 60)
+  absolute <- max(idle, as.numeric(cops_auth_cfg("session", "absolute_timeout_hours") %||% 8) * 3600)
+  idle_deadline <- last + idle
+  absolute_deadline <- created + absolute
+  next_deadline <- min(idle_deadline, absolute_deadline)
+
+  if (any(!is.finite(c(created, last, next_deadline))) || now >= next_deadline) {
+    dbExecute(con, "UPDATE auth_sessions SET status = 'EXPIRED' WHERE session_id_hash = :h AND status = 'ACTIVE'",
               list(h = hash))
     return(NULL)
   }
 
-  # Touch last activity
-  dbExecute(con,
-    "UPDATE auth_sessions SET last_activity_at = :n WHERE session_id_hash = :h",
-    list(n = cops_ts(now), h = hash))
+  if (isTRUE(touch)) {
+    refreshed_deadline <- min(now + idle, absolute_deadline)
+    changed <- dbExecute(con,
+      "UPDATE auth_sessions SET last_activity_at = :n, expires_at = :e WHERE session_id_hash = :h AND status = 'ACTIVE'",
+      list(n = cops_ts(now), e = cops_ts(refreshed_deadline), h = hash))
+    if (changed != 1L) return(NULL)
+    row$last_activity_at[1] <- cops_ts(now)
+    row$expires_at[1] <- cops_ts(refreshed_deadline)
+  }
 
   row
 }

@@ -33,7 +33,11 @@ cops_load_cron_jobs <- function() {
 cops_save_cron_jobs <- function(jobs) {
   path <- cops_cron_jobs_path()
   tryCatch({
-    yaml::write_yaml(jobs, path)
+    dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
+    tmp <- tempfile(pattern = paste0(".", basename(path), "."), tmpdir = dirname(path))
+    on.exit(unlink(tmp), add = TRUE)
+    yaml::write_yaml(jobs, tmp)
+    if (!file.rename(tmp, path)) stop("cannot atomically replace cron job file")
     COPS_CRON_JOBS <<- jobs
     TRUE
   }, error = function(e) {
@@ -42,19 +46,56 @@ cops_save_cron_jobs <- function(jobs) {
   })
 }
 
-cops_cron_match <- function(value, pattern) {
-  if (is.null(pattern) || pattern == "*") return(TRUE)
-  if (is.na(pattern)) return(FALSE)
-  n <- suppressWarnings(as.integer(pattern))
-  !is.na(n) && as.integer(value) == n
+cops_cron_field <- function(pattern, minimum, maximum) {
+  if (is.null(pattern) || length(pattern) != 1L || is.na(pattern)) return(NULL)
+  text <- trimws(as.character(pattern))
+  if (identical(text, "*")) return("*")
+  if (!grepl("^[0-9]+$", text)) return(NULL)
+  value <- suppressWarnings(as.integer(text))
+  if (is.na(value) || value < minimum || value > maximum) NULL else as.character(value)
+}
+
+cops_cron_match <- function(value, pattern, minimum, maximum) {
+  parsed <- cops_cron_field(pattern, minimum, maximum)
+  if (is.null(parsed)) return(FALSE)
+  identical(parsed, "*") || as.integer(value) == as.integer(parsed)
+}
+
+cops_cron_validate_job <- function(job, name = "") {
+  if (nzchar(name) && !grepl("^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$", name)) {
+    return(list(ok = FALSE, message = "Job name must use 1-64 letters, numbers, dot, underscore, or dash"))
+  }
+  if (is.null(cops_cron_command_argv(job$command))) {
+    return(list(ok = FALSE, message = "Command is not in the approved COPS allowlist"))
+  }
+  minute <- cops_cron_field(job$schedule$minute, 0L, 59L)
+  hour <- cops_cron_field(job$schedule$hour, 0L, 23L)
+  dow <- cops_cron_field(job$schedule$dow, 0L, 6L)
+  if (any(vapply(list(minute, hour, dow), is.null, logical(1)))) {
+    return(list(ok = FALSE, message = "Schedule must use minute 0-59, hour 0-23, and day 0-6 (or *)"))
+  }
+  if (identical(trimws(job$command), CRON_COMMANDS[["cops-weekly-report --send"]]) &&
+      (identical(minute, "*") || identical(hour, "*") || identical(dow, "*"))) {
+    return(list(ok = FALSE, message = "Weekly report mail requires one explicit minute, hour, and day"))
+  }
+  list(ok = TRUE, message = "", schedule = list(minute = minute, hour = hour, dow = dow))
 }
 
 cops_cron_due <- function(job, now = Sys.time()) {
   if (!isTRUE(job$enabled)) return(FALSE)
+  validation <- cops_cron_validate_job(job)
+  if (!isTRUE(validation$ok)) return(FALSE)
   lt <- as.POSIXlt(now)
-  cops_cron_match(lt$min, job$schedule$minute) &&
-    cops_cron_match(lt$hour, job$schedule$hour) &&
-    cops_cron_match(lt$wday, job$schedule$dow)
+  cops_cron_match(lt$min, validation$schedule$minute, 0L, 59L) &&
+    cops_cron_match(lt$hour, validation$schedule$hour, 0L, 23L) &&
+    cops_cron_match(lt$wday, validation$schedule$dow, 0L, 6L)
+}
+
+cops_cron_command_argv <- function(command) {
+  value <- trimws(cops_or_dash(command, ""))
+  if (!value %in% unname(CRON_COMMANDS)) return(NULL)
+  parts <- strsplit(value, "[[:space:]]+", perl = TRUE)[[1]]
+  if (!length(parts)) NULL else parts
 }
 
 cops_cron_run <- function(now = Sys.time(), dry_run = FALSE) {
@@ -70,12 +111,9 @@ cops_cron_run <- function(now = Sys.time(), dry_run = FALSE) {
     if (isTRUE(dry_run)) {
       results[[nm]] <- list(ran = FALSE, dry_run = TRUE, at = current)
     } else {
-      cmd <- COPS_CRON_DEFAULTS
-      if (!is.null(job$command) && nzchar(job$command)) {
-        cmd <- trimws(strsplit(job$command, "\\s+")[[1]])
-      }
+      cmd <- cops_cron_command_argv(job$command)
       if (length(cmd) == 0 || !file.exists(cmd[1])) {
-        res <- list(status = 127, stdout = "", stderr = "command not found")
+        res <- list(status = 126, stdout = "", stderr = "command is not approved or not available")
       } else {
         res <- tryCatch(
           as.list(processx::run(cmd[1], cmd[-1], timeout = 120, echo = FALSE, error_on_status = FALSE)),

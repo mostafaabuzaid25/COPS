@@ -38,32 +38,42 @@ cops_totp_verify_user <- function(username, code) {
   con <- cops_auth_db()
   on.exit(cops_auth_db_close(con))
 
-  row <- dbGetQuery(con, "SELECT * FROM totp_users WHERE username = :u", list(u = u))
-  if (nrow(row) == 0) return(FALSE)
+  result <- DBI::dbWithTransaction(con, {
+    row <- dbGetQuery(con, "SELECT * FROM totp_users WHERE username = :u AND status = 'ACTIVE'", list(u = u))
+    if (nrow(row) == 0) {
+      list(ok = FALSE, replay = FALSE)
+    } else {
+      enc <- row$encrypted_secret[[1]]
+      if (is.null(enc) || length(enc) == 0) {
+        list(ok = FALSE, replay = FALSE)
+      } else {
+        secret <- rawToChar(cops_decrypt_secret(enc))
+        last <- suppressWarnings(as.integer(row$last_accepted_totp_step[1]))
+        if (is.na(last)) last <- NA_integer_
+        step <- cops_totp_verify(secret, code, last)
+        if (is.na(step)) {
+          list(ok = FALSE, replay = !is.na(last))
+        } else {
+          # Atomic compare-and-set makes concurrent use of one code single-winner.
+          changed <- dbExecute(con,
+            paste(
+              "UPDATE totp_users SET last_accepted_totp_step = :s, updated_at = :t",
+              "WHERE username = :u AND status = 'ACTIVE'",
+              "AND (last_accepted_totp_step IS NULL OR last_accepted_totp_step < :s)"
+            ),
+            list(s = as.integer(step), t = cops_ts(), u = u))
+          list(ok = identical(changed, 1L), replay = !identical(changed, 1L))
+        }
+      }
+    }
+  })
 
-  enc <- row$encrypted_secret[[1]]
-  if (is.null(enc) || length(enc) == 0) return(FALSE)
-
-  secret <- rawToChar(cops_decrypt_secret(enc))
-  last <- as.integer(row$last_accepted_totp_step[1])
-  if (is.na(last)) last <- NA_integer_
-
-  step <- cops_totp_verify(secret, code, last)
-  if (is.na(step)) {
-    cops_auth_audit_log("TOTP_VERIFY_FAILURE", target_user = u, result = "failure")
+  if (!isTRUE(result$ok)) {
+    cops_auth_audit_log(if (isTRUE(result$replay)) "TOTP_REPLAY_REJECTED" else "TOTP_VERIFY_FAILURE",
+                        target_user = u,
+                        result = if (isTRUE(result$replay)) "rejected" else "failure")
     return(FALSE)
   }
-
-  # Check for replay of the same step
-  if (!is.na(last) && identical(step, last)) {
-    cops_auth_audit_log("TOTP_REPLAY_REJECTED", target_user = u, result = "rejected")
-    return(FALSE)
-  }
-
-  dbExecute(con,
-    "UPDATE totp_users SET last_accepted_totp_step = :s, updated_at = :t WHERE username = :u",
-    list(s = as.integer(step), t = cops_ts(), u = u))
-
   cops_auth_audit_log("TOTP_VERIFY_SUCCESS", target_user = u, result = "success")
   TRUE
 }
@@ -87,6 +97,7 @@ cops_totp_reset <- function(username, actor = "") {
   dbExecute(con,
     "UPDATE totp_users SET status = 'NOT_ENROLLED', encrypted_secret = NULL, updated_at = :t, last_accepted_totp_step = NULL WHERE username = :u",
     list(t = cops_ts(), u = u))
+  cops_session_revoke_all_user(u, reason = "totp_reset")
   cops_auth_audit_log("TOTP_RESET_SUCCESS", actor = actor, target_user = u, result = "success")
   TRUE
 }

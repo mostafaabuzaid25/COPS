@@ -82,8 +82,9 @@ cops_totp_verify <- function(secret, code, last_accepted_step = NA_integer_) {
     res <- t$verify(code, candidate_time, behind = 0L)
     if (!is.null(res)) {
       step <- as.integer(as.numeric(res) / cops_totp_defaults()$period)
-      if (!is.na(last_accepted_step) && step == last_accepted_step) {
-        # Exact same time step used again — reject replay.
+      if (!is.na(last_accepted_step) && step <= last_accepted_step) {
+        # Replay protection is monotonic.  Once a newer skew-window step was
+        # accepted, an older code can never be accepted afterward.
         return(NA_integer_)
       }
       return(step)

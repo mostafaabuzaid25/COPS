@@ -91,11 +91,22 @@ cops_parse_timestamp <- function(x) {
   as.POSIXct(sub("Z$", "", x), format = "%Y-%m-%dT%H:%M:%S", tz = "UTC")
 }
 
-cops_record_state <- function(record, max_age = COPS_MAX_AGE_SECONDS) {
+cops_record_state <- function(record, max_age = COPS_MAX_AGE_SECONDS,
+                              now = Sys.time()) {
   if (is.null(record)) return("missing")
   state <- if (is.null(record$state)) "missing" else as.character(record$state)[1]
   if (identical(state, "failed")) return("failed")
-  if (state %in% c("done", "collected")) "collected" else state
+  if (!state %in% c("done", "collected")) return(state)
+
+  limit <- suppressWarnings(as.numeric(max_age)[1])
+  collected <- cops_parse_timestamp(cops_clean_scalar(record$collected_at))
+  current <- as.POSIXct(now, tz = "UTC")
+  if (!is.finite(limit) || limit < 1 || is.na(collected) || is.na(current)) {
+    return("stale")
+  }
+  age <- as.numeric(difftime(current, collected, units = "secs"))
+  # A large future timestamp is malformed clock evidence, not fresh data.
+  if (!is.finite(age) || age < -60 || age > limit) "stale" else "collected"
 }
 
 # ---------------------------------------------------------------------------
@@ -1459,162 +1470,9 @@ cops_classify_ssh_error <- function(status, err) {
   "service_error"
 }
 
-# Node dependency bootstrap. Runs at the start of every SSH probe, detects the
-# OS brand (and hardware vendor), and installs any missing packages required by
-# the rest of the probe. Missing tools are silently ignored if the package
-# manager cannot reach them; the rest of the probe continues.
-COPS_NODE_DEPS_PROBE <- paste(
-  'cops_ensure_node_deps() {',
-  '  export PATH=/usr/local/bin:/usr/bin:/usr/local/sbin:/usr/sbin:/bin:/sbin',
-  '  export HOME=${HOME:-/root}',
-  '  export DEBIAN_FRONTEND=noninteractive',
-  '  PM=""',
-  '  if command -v dnf >/dev/null 2>&1; then PM="dnf -y"',
-  '  elif command -v yum >/dev/null 2>&1; then PM="yum -y"',
-  '  elif command -v apt-get >/dev/null 2>&1; then PM="apt-get -y"',
-  '  elif command -v zypper >/dev/null 2>&1; then PM="zypper -n --no-gpg-checks"',
-  '  fi',
-  '  [ -n "$PM" ] || return 0',
-  '  ID=""',
-  '  ID_LIKE=""',
-  '  if [ -f /etc/os-release ]; then',
-  '    ID=$(grep "^ID=" /etc/os-release | cut -d= -f2 | tr -d \'"\' | head -1)',
-  '    ID_LIKE=$(grep "^ID_LIKE=" /etc/os-release | cut -d= -f2 | tr -d \'"\' | head -1)',
-  '  fi',
-  '  MISSING=""',
-  '  cops_add_missing() {',
-  '    _cmd="$1"',
-  '    shift',
-  '    command -v "$_cmd" >/dev/null 2>&1 && return 0',
-  '    for _pkg in "$@"; do',
-  '      MISSING="$MISSING $_pkg"',
-  '      break',
-  '    done',
-  '  }',
-  '  case "$ID" in',
-  '    rhel|centos|rocky|almalinux|ol|fedora|amzn)',
-  '      cops_add_missing dmidecode dmidecode',
-  '      cops_add_missing lscpu util-linux',
-  '      cops_add_missing lsblk util-linux',
-  '      cops_add_missing lspci pciutils',
-  '      cops_add_missing ip iproute',
-  '      cops_add_missing ethtool ethtool',
-  '      cops_add_missing sensors lm_sensors',
-  '      cops_add_missing smartctl smartmontools',
-  '      cops_add_missing nvme nvme-cli',
-  '      cops_add_missing mdadm mdadm',
-  '      cops_add_missing lshw lshw',
-  '      cops_add_missing cpupower kernel-tools',
-  '      cops_add_missing turbostat kernel-tools',
-  '      ;;',
-  '    debian|ubuntu|linuxmint|pop)',
-  '      cops_add_missing dmidecode dmidecode',
-  '      cops_add_missing lscpu util-linux',
-  '      cops_add_missing lsblk util-linux',
-  '      cops_add_missing lspci pciutils',
-  '      cops_add_missing ip iproute2',
-  '      cops_add_missing ethtool ethtool',
-  '      cops_add_missing sensors lm-sensors',
-  '      cops_add_missing smartctl smartmontools',
-  '      cops_add_missing nvme nvme-cli',
-  '      cops_add_missing mdadm mdadm',
-  '      cops_add_missing lshw lshw',
-  '      cops_add_missing cpupower linux-tools-common',
-  '      cops_add_missing turbostat linux-tools-common',
-  '      ;;',
-  '    sles|opensuse-leap|opensuse-tumbleweed)',
-  '      cops_add_missing dmidecode dmidecode',
-  '      cops_add_missing lscpu util-linux',
-  '      cops_add_missing lsblk util-linux',
-  '      cops_add_missing lspci pciutils',
-  '      cops_add_missing ip iproute2',
-  '      cops_add_missing ethtool ethtool',
-  '      cops_add_missing sensors sensors',
-  '      cops_add_missing smartctl smartmontools',
-  '      cops_add_missing nvme nvme-cli',
-  '      cops_add_missing mdadm mdadm',
-  '      cops_add_missing lshw lshw',
-  '      ;;',
-  '    *)',
-  '      case "$ID_LIKE" in',
-  '        *rhel*)',
-  '          cops_add_missing dmidecode dmidecode',
-  '          cops_add_missing lscpu util-linux',
-  '          cops_add_missing lsblk util-linux',
-  '          cops_add_missing lspci pciutils',
-  '          cops_add_missing ip iproute',
-  '          cops_add_missing ethtool ethtool',
-  '          cops_add_missing sensors lm_sensors',
-  '          cops_add_missing smartctl smartmontools',
-  '          cops_add_missing nvme nvme-cli',
-  '          cops_add_missing mdadm mdadm',
-  '          cops_add_missing lshw lshw',
-  '          cops_add_missing cpupower kernel-tools',
-  '          cops_add_missing turbostat kernel-tools',
-  '          ;;',
-  '        *debian*)',
-  '          cops_add_missing dmidecode dmidecode',
-  '          cops_add_missing lscpu util-linux',
-  '          cops_add_missing lsblk util-linux',
-  '          cops_add_missing lspci pciutils',
-  '          cops_add_missing ip iproute2',
-  '          cops_add_missing ethtool ethtool',
-  '          cops_add_missing sensors lm-sensors',
-  '          cops_add_missing smartctl smartmontools',
-  '          cops_add_missing nvme nvme-cli',
-  '          cops_add_missing mdadm mdadm',
-  '          cops_add_missing lshw lshw',
-  '          cops_add_missing cpupower linux-tools-common',
-  '          cops_add_missing turbostat linux-tools-common',
-  '          ;;',
-  '        *)',
-  '          cops_add_missing dmidecode dmidecode',
-  '          cops_add_missing lscpu util-linux',
-  '          cops_add_missing lsblk util-linux',
-  '          cops_add_missing lspci pciutils',
-  '          cops_add_missing ip iproute iproute2',
-  '          cops_add_missing ethtool ethtool',
-  '          cops_add_missing sensors lm_sensors lm-sensors',
-  '          cops_add_missing smartctl smartmontools',
-  '          cops_add_missing nvme nvme-cli',
-  '          cops_add_missing mdadm mdadm',
-  '          cops_add_missing lshw lshw',
-  '          cops_add_missing cpupower kernel-tools linux-tools-common',
-  '          cops_add_missing turbostat kernel-tools linux-tools-common',
-  '          ;;',
-  '      esac',
-  '      ;;',
-  '  esac',
-  '  SYS_VENDOR=""',
-  '  if [ -f /sys/class/dmi/id/sys_vendor ]; then',
-  '    SYS_VENDOR=$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null)',
-  '  fi',
-  '  case "$SYS_VENDOR" in',
-  '    *[Dd]ell*)',
-  '      cops_add_missing omreport srvadmin-omacore srvadmin-all',
-  '      cops_add_missing perccli perccli',
-  '      ;;',
-  '    *[Hh]ewlett*[Pp]ackard*|*HP*|*HPE*)',
-  '      cops_add_missing ssacli ssacli hpssacli',
-  '      ;;',
-  '    *[Ss]upermicro*)',
-  '      cops_add_missing sum sum',
-  '      ;;',
-  '  esac',
-  '  if [ -n "$MISSING" ]; then',
-  '    /usr/bin/timeout 180 $PM install $MISSING >/dev/null 2>&1 || {',
-  '      for _pkg in $MISSING; do',
-  '        /usr/bin/timeout 60 $PM install "$_pkg" >/dev/null 2>&1 || true',
-  '      done',
-  '    }',
-  '  fi',
-  '}',
-  '# Dependency auto-install is opt-in: set COPS_INSTALL_NODE_DEPS=1 on the',
-  '# collector to enable.  Every probe command already guards with command -v,',
-  '# so missing tools are silently skipped rather than blocking collection.',
-  'if [ "${COPS_INSTALL_NODE_DEPS:-0}" = "1" ]; then cops_ensure_node_deps; fi',
-  sep = "\n"
-)
+# Collection is observational. It never installs packages on managed nodes;
+# every probe below checks command availability and reports missing telemetry.
+COPS_NODE_DEPS_PROBE <- ":"
 
 # Remote node probe. Emitted once per node inside a single SSH session so that
 # reachability and every telemetry section are collected in one round trip.
@@ -2937,7 +2795,7 @@ cops_collect_one_slurm_cluster <- function(cl, i, total, keyfile = NULL) {
     "echo '---COPS_SQUEUE_END---'; ",
     "echo '---COPS_SACCT_START---'; ",
     "sacct -X -S now-1day --state=RUNNING,PENDING,COMPLETING -n -P 2>/dev/null; ",
-    "echo '---KGL_SACCT_END---'; ",
+    "echo '---COPS_SACCT_END---'; ",
     "echo '---COPS_PARTITIONS_START---'; ",
     "scontrol show partition; ",
     "echo '---COPS_PARTITIONS_END---'"))
@@ -2969,7 +2827,7 @@ cops_split_delimited_output <- function(text) {
   pieces <- list(sinfo = "", scontrol = "", squeue = "", sacct = "", partitions = "")
   # Use a tolerant extractor: find each section and copy to next delimiter.
   labels <- c("sinfo" = "COPS_SINFO", "scontrol" = "COPS_SCONTROL",
-              "squeue" = "COPS_SQUEUE", "sacct" = "KGL_SACCT",
+              "squeue" = "COPS_SQUEUE", "sacct" = "COPS_SACCT",
               "partitions" = "COPS_PARTITIONS")
   parts <- character(0)
   starts <- integer(0)
@@ -3382,6 +3240,10 @@ cops_merge_collection <- function() {
       }
     }
 
+    ipmi_current <- identical(merged$sources$ipmi$state, "collected")
+    ssh_current <- identical(merged$sources$ssh$state, "collected")
+    slurm_current <- identical(merged$sources$slurm$state, "collected")
+
     # Normalized frontend contract.  Keep the raw independent source records
     # above, while exposing the established bmc/ssh/slurm/modes shape expected
     # by Rack View and Node Viewer.
@@ -3442,12 +3304,14 @@ cops_merge_collection <- function() {
       collected_at = slurm$collected_at,
       source_state = merged$sources$slurm$state)
     merged$jobs <- if (!is.null(slurm$jobs)) slurm$jobs else list()
-    merged$health <- list(state = if (identical(merged$ssh_status, "reachable")) "HEALTHY"
-      else if (identical(merged$power, "off")) "OFF"
-      else if (identical(merged$power, "bmc_unreachable")) "BMC UNAVAILABLE"
-      else if (identical(merged$power, "on")) "SSH UNAVAILABLE"
+    merged$health <- list(state = if (ssh_current && identical(merged$ssh_status, "reachable")) "HEALTHY"
+      else if (ipmi_current && identical(merged$power, "off")) "OFF"
+      else if (ipmi_current && identical(merged$power, "bmc_unreachable")) "BMC UNAVAILABLE"
+      else if (ipmi_current && identical(merged$power, "on")) "SSH UNAVAILABLE"
+      else if (any(vapply(merged$sources, function(x) identical(x$state, "stale"), logical(1)))) "STALE"
       else "UNKNOWN")
-    power_mode_status <- if (identical(merged$power, "bmc_unreachable")) "bmc_unreachable"
+    power_mode_status <- if (!ipmi_current) merged$sources$ipmi$state
+      else if (identical(merged$power, "bmc_unreachable")) "bmc_unreachable"
       else if (merged$power %in% c("on", "off")) "ok" else "not_collected"
     merged$modes <- list(
       power_state = list(value = NULL, status = power_mode_status,
@@ -3455,7 +3319,7 @@ cops_merge_collection <- function() {
                          collected_at = merged$sources$ipmi$collected_at),
       health = list(value = NULL, status = if (merged$health$state == "UNKNOWN") "not_collected" else "ok",
                     label = merged$health$state, source = "merged"),
-      slurm = list(value = NULL, status = if (merged$sources$slurm$state == "collected") "ok" else "not_collected",
+      slurm = list(value = NULL, status = if (slurm_current) "ok" else merged$sources$slurm$state,
                    label = merged$slurm$state, source = "slurm")
     )
     if (!is.null(merged$fru)) {
@@ -3477,7 +3341,12 @@ cops_merge_collection <- function() {
 
     # Live rack-mode metrics. These are built only from the source snapshots
     # collected above; unavailable values remain explicit rather than zero.
-    metric_mode <- function(value, unit, source, collected_at, status = "ok") {
+    metric_mode <- function(value, unit, source, collected_at, status = "ok",
+                            source_state = "collected") {
+      if (!identical(source_state, "collected")) {
+        return(list(value = NULL, status = source_state, label = "", source = source,
+                    collected_at = collected_at))
+      }
       valid <- length(value) == 1 && is.numeric(value) && !is.na(value) && is.finite(value)
       if (!valid) return(list(value = NULL, status = "not_collected", label = "", source = source,
                               collected_at = collected_at))
@@ -3519,12 +3388,22 @@ cops_merge_collection <- function() {
       values <- suppressWarnings(vapply(gpu_devices, function(x) metric_number(x$utilization_pct), 0))
       if (any(is.finite(values))) mean(values[is.finite(values)]) else NA_real_
     } else NA_real_
-    merged$bmc$inlet_temp_c <- if (is.finite(inlet_temp)) list(value = inlet_temp, status = "ok", unit = "C") else list(status = "not_collected")
-    merged$bmc$cpu_temp_max_c <- if (is.finite(cpu_temp_max)) list(value = cpu_temp_max, status = "ok", unit = "C") else list(status = "not_collected")
-    merged$bmc$power_w <- if (is.finite(server_power)) list(value = server_power, status = "ok", unit = "W") else list(status = "not_collected")
+    ipmi_metric <- function(value, unit) {
+      if (!ipmi_current) return(list(value = NULL, status = merged$sources$ipmi$state, unit = unit))
+      if (is.finite(value)) list(value = value, status = "ok", unit = unit)
+      else list(value = NULL, status = "not_collected", unit = unit)
+    }
+    ssh_metric <- function(value, unit = NULL) {
+      if (!ssh_current) return(list(value = NULL, status = merged$sources$ssh$state, unit = unit))
+      if (is.finite(value)) list(value = value, status = "ok", unit = unit)
+      else list(value = NULL, status = "not_collected", unit = unit)
+    }
+    merged$bmc$inlet_temp_c <- ipmi_metric(inlet_temp, "C")
+    merged$bmc$cpu_temp_max_c <- ipmi_metric(cpu_temp_max, "C")
+    merged$bmc$power_w <- ipmi_metric(server_power, "W")
     if (is.null(merged$os)) merged$os <- list()
-    merged$os$cpu_pct <- if (is.finite(cpu_pct)) list(value = cpu_pct, status = "ok", unit = "percent") else list(status = "not_collected")
-    merged$os$memory_pct <- if (is.finite(mem_pct)) list(value = mem_pct, status = "ok", unit = "percent") else list(status = "not_collected")
+    merged$os$cpu_pct <- ipmi_metric(cpu_pct, "percent")
+    merged$os$memory_pct <- ipmi_metric(mem_pct, "percent")
     hw_total <- metric_number(merged$hardware$memory_mb$total)
     hw_available_raw <- metric_number(merged$hardware$memory_mb$free)
     # Snapshots produced before the parser fix stored `used` in the legacy
@@ -3535,13 +3414,12 @@ cops_merge_collection <- function() {
     hw_cores <- metric_number(merged$hardware$cpu_cores)
     load_fields <- strsplit(cops_clean_scalar(merged$hardware$loadavg), "[[:space:]]+")[[1]]
     load_values <- suppressWarnings(as.numeric(head(load_fields, 3)))
-    merged$os$memory_total_mb <- if (is.finite(hw_total)) list(value = hw_total, status = "ok", unit = "MB") else list(status = "not_collected")
-    merged$os$memory_available_mb <- if (is.finite(hw_available)) list(value = hw_available, status = "ok", unit = "MB") else list(status = "not_collected")
-    merged$os$ncpu <- if (is.finite(hw_cores)) list(value = hw_cores, status = "ok") else list(status = "not_collected")
+    merged$os$memory_total_mb <- ssh_metric(hw_total, "MB")
+    merged$os$memory_available_mb <- ssh_metric(hw_available, "MB")
+    merged$os$ncpu <- ssh_metric(hw_cores)
     for (idx in seq_len(3)) {
       key <- c("load_1", "load_5", "load_15")[idx]
-      merged$os[[key]] <- if (length(load_values) >= idx && is.finite(load_values[idx]))
-        list(value = load_values[idx], status = "ok") else list(status = "not_collected")
+      merged$os[[key]] <- ssh_metric(if (length(load_values) >= idx) load_values[idx] else NA_real_)
     }
     if (length(gpu_devices)) {
       merged$gpu$utilization_pct <- gpu_util
@@ -3552,11 +3430,15 @@ cops_merge_collection <- function() {
       gpu_p <- suppressWarnings(vapply(gpu_devices, function(x) metric_number(x$power_w), 0))
       merged$gpu$power_total_w <- if (any(is.finite(gpu_p))) sum(gpu_p[is.finite(gpu_p)]) else NULL
     }
-    merged$modes$temperature <- metric_mode(inlet_temp, "C", "ipmi_sdr", ipmi_at)
-    merged$modes$power <- metric_mode(server_power, "W", "ipmi_sdr", ipmi_at)
-    merged$modes$gpu <- if (isTRUE(merged$has_gpu)) metric_mode(gpu_util, "%", "nvidia-smi", ssh_at)
+    merged$modes$temperature <- metric_mode(inlet_temp, "C", "ipmi_sdr", ipmi_at,
+                                             source_state = merged$sources$ipmi$state)
+    merged$modes$power <- metric_mode(server_power, "W", "ipmi_sdr", ipmi_at,
+                                      source_state = merged$sources$ipmi$state)
+    merged$modes$gpu <- if (isTRUE(merged$has_gpu)) metric_mode(gpu_util, "%", "nvidia-smi", ssh_at,
+                                                                 source_state = merged$sources$ssh$state)
       else list(value = NULL, status = "not_applicable", label = "CPU NODE", source = "inventory", collected_at = ssh_at)
-    merged$modes$cpu <- metric_mode(cpu_pct, "%", "ipmi_sdr", ipmi_at)
+    merged$modes$cpu <- metric_mode(cpu_pct, "%", "ipmi_sdr", ipmi_at,
+                                    source_state = merged$sources$ipmi$state)
     if (identical(merged$power, "off")) {
       for (mode_name in c("temperature", "power", "cpu", "gpu")) {
         merged$modes[[mode_name]] <- list(value = NULL, status = "off", label = "OFF",

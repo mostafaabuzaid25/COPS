@@ -24,8 +24,9 @@ cops_auth_mode_file <- function() {
 cops_auth_mode <- function() {
   path <- cops_auth_mode_file()
   if (!file.exists(path)) {
-    # No mode file: fail open only for bootstrap/dev, but default to NORMAL.
-    return("NORMAL")
+    # Production authentication state must be explicit. Tests may opt into the
+    # bootstrap default without weakening the deployed fail-closed behavior.
+    return(if (identical(Sys.getenv("COPS_TEST_MODE", ""), "1")) "NORMAL" else "LOCKDOWN")
   }
 
   tryCatch({
