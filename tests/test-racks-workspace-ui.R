@@ -72,6 +72,7 @@ for (id in c("racks_kpis", "mode_buttons", "rack_search", "rack_page_size",
 app <- paste(readLines("app.R", warn = FALSE), collapse = "\n")
 sources <- paste(readLines("R/app_sources.R", warn = FALSE), collapse = "\n")
 css <- paste(readLines("www/racks.css", warn = FALSE), collapse = "\n")
+base_css <- paste(readLines("www/styles.css", warn = FALSE), collapse = "\n")
 expect(grepl('tabPanel("RACKS", value = "Racks", cops_racks_workspace_ui())', app, fixed = TRUE),
        "the main Racks tab must render the physical operations workspace")
 expect(grepl('source("R/racks_workspace_ui.R")', sources, fixed = TRUE),
@@ -80,5 +81,22 @@ expect(grepl("racks.css?v=", app, fixed = TRUE),
        "the rack workspace stylesheet must load with cache busting")
 expect(grepl("#racks_kpis", css, fixed = TRUE) && grepl("cops-rack-view-tab-groups", css, fixed = TRUE),
        "rack styling must cover the Shiny KPI wrapper and grouped view tabs")
+expect(grepl("minmax(360px, 1fr)", app, fixed = TRUE) &&
+       grepl("min-width: 360px", css, fixed = TRUE),
+       "rack cards must reserve enough width to show complete node labels")
+expect(grepl(".cops-rack-grid .cops-slot-hostname", base_css, fixed = TRUE) &&
+       grepl("text-overflow: clip", base_css, fixed = TRUE),
+       "rack hostnames must use the non-truncating label style")
+
+long_name <- "comp-supercompute-023.domain"
+long_slot <- list(
+  ru = 24L, height = 1L, kind = "server", is_server = TRUE,
+  device = long_name, cluster = "unassigned", node_class = "cpu"
+)
+long_html <- as.character(cops_render_slot(long_slot, list(), "slurm", "KH09"))
+expect(grepl(long_name, long_html, fixed = TRUE) &&
+       grepl("cops-slot-hostname", long_html, fixed = TRUE) &&
+       grepl(sprintf('title="%s"', long_name), long_html, fixed = TRUE),
+       "rack slot markup must retain and visibly label the complete hostname")
 
 cat("rack workspace UI tests: OK\n")

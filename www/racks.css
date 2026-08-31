@@ -235,12 +235,17 @@
 }
 
 .cops-racks-view-context strong { color: var(--cops-accent); }
-.cops-racks-panel-body { min-width: 0; background: var(--cops-rack-bg); }
+.cops-racks-panel-body {
+  min-width: 0;
+  overflow-x: auto;
+  background: var(--cops-rack-bg);
+}
 .cops-racks-panel-body > .shiny-html-output { min-width: 0; }
 
 .cops-racks-panel .cops-rack-grid { padding: 12px; gap: 10px; }
 .cops-racks-panel .cops-rack-wrap {
-  max-width: 300px;
+  min-width: 360px;
+  max-width: none;
   padding: 8px;
   border: 1px solid var(--cops-rack-border);
   border-radius: 6px;
@@ -250,7 +255,7 @@
 
 .cops-rack-chassis {
   display: grid;
-  grid-template-columns: 36px minmax(0, 1fr) 36px;
+  grid-template-columns: 30px minmax(0, 1fr) 30px;
   align-items: stretch;
   gap: 4px;
   min-width: 0;

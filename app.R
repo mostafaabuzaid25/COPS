@@ -1370,11 +1370,11 @@ server <- function(input, output, session) {
     one_row <- isTRUE(rack_one_row())
     if (one_row) {
       wrap_class <- "cops-rack-view-wrap cops-rack-view-nowrap"
-      grid_style <- sprintf("grid-template-columns: repeat(%d, minmax(260px, 1fr));", per_page)
+      grid_style <- sprintf("grid-template-columns: repeat(%d, minmax(360px, 1fr));", per_page)
     } else {
       cols <- max(1L, as.integer(ceiling(per_page / 2)))
       wrap_class <- "cops-rack-view-wrap"
-      grid_style <- sprintf("grid-template-columns: repeat(%d, minmax(260px, 1fr));", cols)
+      grid_style <- sprintf("grid-template-columns: repeat(%d, minmax(360px, 1fr));", cols)
     }
 
     mode_legend <- cops_render_legend(rack_mode())

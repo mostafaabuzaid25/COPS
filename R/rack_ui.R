@@ -409,7 +409,8 @@ cops_render_slot <- function(slot, nodes, mode, rack_name = "") {
     cluster_tag <- if (nzchar(cluster_disp) && !is.null(slot$cluster) &&
                        nzchar(slot$cluster) && slot$cluster != "unassigned") {
       bg <- cops_darken_colour(cc_infra)
-      span(class = "cops-slot-badge",
+      span(class = "cops-slot-badge cops-slot-cluster",
+           title = sprintf("Cluster: %s", cluster_disp),
            style = sprintf("color:#fff;background:%s;border:1px solid %s;", bg, bg),
            cluster_disp)
     } else NULL
@@ -417,7 +418,7 @@ cops_render_slot <- function(slot, nodes, mode, rack_name = "") {
     # Infrastructure type is shown by a coloured left border and a coloured
     # node-name pill; the type label itself is removed to avoid duplication.
     infra_style <- sprintf("%s border-left: 4px solid %s;", style, type_colour)
-    name_style <- sprintf("color:#fff;background:%s;padding:1px 5px;border-radius:2px;text-shadow:none;min-width:0;width:fit-content;max-width:100%%;flex:0 1 auto;", type_colour)
+    name_style <- sprintf("color:#fff;background:%s;padding:1px 5px;border-radius:2px;text-shadow:none;width:max-content;max-width:none;flex:0 0 auto;", type_colour)
     return(div(class = "cops-ru",
       div(class = "cops-ru-label", ru_labels),
       div(class = paste("cops-slot cops-slot-infra", kindclass), style = infra_style,
@@ -428,7 +429,8 @@ cops_render_slot <- function(slot, nodes, mode, rack_name = "") {
           sprintf("Shiny.setInputValue('node_click', '%s', {priority:'event'});",
                   cops_js_string(device_name)) else NULL,
         onkeydown = if (nzchar(device_name)) "if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}" else NULL,
-        div(class = "cops-slot-name", style = name_style, slot$device),
+        div(class = "cops-slot-name cops-slot-hostname", title = device_name,
+            style = name_style, slot$device),
         cluster_tag
       )
     ))
@@ -461,7 +463,8 @@ cops_render_slot <- function(slot, nodes, mode, rack_name = "") {
   cluster_badge <- if (nzchar(cluster_disp) && !is.null(slot$cluster) &&
                        nzchar(slot$cluster) && slot$cluster != "unassigned") {
     bg <- cops_darken_colour(cc)
-    span(class = "cops-slot-badge",
+    span(class = "cops-slot-badge cops-slot-cluster",
+         title = sprintf("Cluster: %s", cluster_disp),
          style = sprintf("color:#fff;background:%s;border:1px solid %s;", bg, bg),
          cluster_disp)
   } else NULL
@@ -471,7 +474,7 @@ cops_render_slot <- function(slot, nodes, mode, rack_name = "") {
   # itself is white text inside a coloured pill so it is readable and the type
   # is instantly recognisable, like the Slurm state badge.
   slot_style <- sprintf("%s border-left-color:%s !important;", style, type_colour)
-  name_style <- sprintf("color:#fff;background:%s;padding:1px 5px;border-radius:2px;text-shadow:none;min-width:0;width:fit-content;max-width:100%%;flex:0 1 auto;", type_colour)
+  name_style <- sprintf("color:#fff;background:%s;padding:1px 5px;border-radius:2px;text-shadow:none;width:max-content;max-width:none;flex:0 0 auto;", type_colour)
 
   div(class = "cops-ru",
     div(class = "cops-ru-label", ru_labels),
@@ -485,7 +488,8 @@ cops_render_slot <- function(slot, nodes, mode, rack_name = "") {
       onclick = sprintf("Shiny.setInputValue('node_click', '%s', {priority:'event'});",
                         cops_js_string(device_name)),
       onkeydown = "if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}",
-      div(class = "cops-slot-name", style = name_style, device_name),
+      div(class = "cops-slot-name cops-slot-hostname", title = device_name,
+          style = name_style, device_name),
       div(class = "cops-slot-value",
           span(class = "cops-slot-badge cops-slot-state",
                style = sprintf("color:#fff;background:%s;border:1px solid %s;max-width:100%%;overflow:hidden;text-overflow:ellipsis;", look$colour, look$colour),
