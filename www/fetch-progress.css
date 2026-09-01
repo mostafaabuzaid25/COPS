@@ -248,7 +248,7 @@
   border-top: 1px solid var(--cops-border);
 }
 .cops-fetch-active,
-.cops-fetch-feed { min-width: 0; padding: 12px 14px; margin: 0; }
+.cops-fetch-failures { min-width: 0; padding: 12px 14px; margin: 0; }
 .cops-fetch-active { border-right: 1px solid var(--cops-border); }
 .cops-fetch-subhead {
   display: flex;
@@ -271,17 +271,10 @@
   font-family: var(--cops-mono);
   text-align: center;
 }
-.cops-fetch-live-dot { display: inline-flex; align-items: center; gap: 5px; color: var(--cops-good); }
-.cops-fetch-live-dot::before {
-  width: 6px;
-  height: 6px;
-  content: "";
-  background: currentColor;
-  border-radius: 50%;
-  box-shadow: 0 0 0 0 color-mix(in srgb, var(--cops-good) 50%, transparent);
-  animation: cops-fetch-pulse 1.6s ease-out infinite;
+.cops-fetch-subcount.is-failed {
+  color: var(--cops-bad);
+  background: color-mix(in srgb, var(--cops-bad) 10%, transparent);
 }
-@keyframes cops-fetch-pulse { 70% { box-shadow: 0 0 0 6px transparent; } }
 
 .cops-fetch-active-nodes {
   display: flex;
@@ -318,41 +311,49 @@
 @keyframes cops-fetch-worker-in { from { opacity: 0; transform: translateY(3px); } }
 @keyframes cops-fetch-worker-pulse { to { opacity: 0.3; transform: scale(0.75); } }
 
-.cops-fetch-feed-rows {
+.cops-fetch-failed-nodes {
   height: 148px;
   max-height: none;
   overflow: auto;
-  padding: 0;
+  padding: 6px;
   background: var(--cops-bg-2);
   border: 1px solid var(--cops-border);
   border-radius: 4px;
 }
-.cops-fetch-feed-row {
+.cops-fetch-failed-row {
   display: grid;
-  grid-template-columns: 62px 18px minmax(80px, 120px) minmax(140px, 1fr);
-  gap: 6px;
+  grid-template-columns: 10px minmax(90px, 150px) auto minmax(140px, 1fr);
+  gap: 8px;
   align-items: center;
-  min-height: 27px;
-  padding: 4px 7px;
+  min-height: 30px;
+  padding: 5px 7px;
   border-bottom: 1px solid var(--cops-border);
   font-family: var(--cops-mono);
   font-size: 0.84rem;
   animation: cops-fetch-row-in 160ms ease both;
 }
-.cops-fetch-feed-row:last-child { border-bottom: 0; }
+.cops-fetch-failed-row:last-child { border-bottom: 0; }
 @keyframes cops-fetch-row-in { from { opacity: 0; transform: translateX(3px); } }
-.cops-fetch-time { min-width: 0; color: var(--cops-text-mute); font-variant-numeric: tabular-nums; }
-.cops-fetch-node,
-.cops-fetch-msg { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cops-fetch-node { min-width: 0; color: var(--cops-text); }
-.cops-fetch-msg { color: var(--cops-text-dim); }
-.cops-fetch-event-icon { font-weight: 900; text-align: center; }
-.cops-fetch-feed-row.is-good .cops-fetch-event-icon { color: var(--cops-good); }
-.cops-fetch-feed-row.is-active .cops-fetch-event-icon,
-.cops-fetch-feed-row.is-phase .cops-fetch-event-icon { color: var(--cops-info); }
-.cops-fetch-feed-row.is-bad .cops-fetch-event-icon { color: var(--cops-bad); }
-.cops-fetch-feed-row.is-warn .cops-fetch-event-icon { color: var(--cops-warn); }
-.cops-fetch-feed-row.is-muted .cops-fetch-event-icon { color: var(--cops-text-mute); }
+.cops-fetch-failed-dot {
+  width: 9px;
+  height: 9px;
+  background: var(--cops-bad);
+  border-radius: 50%;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--cops-bad) 14%, transparent);
+}
+.cops-fetch-failed-host,
+.cops-fetch-failed-message { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cops-fetch-failed-host { min-width: 0; color: var(--cops-text); }
+.cops-fetch-failed-state {
+  padding: 1px 5px;
+  color: var(--cops-bad);
+  background: color-mix(in srgb, var(--cops-bad) 9%, transparent);
+  border: 1px solid color-mix(in srgb, var(--cops-bad) 30%, var(--cops-border));
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 800;
+}
+.cops-fetch-failed-message { color: var(--cops-text-dim); }
 .cops-fetch-empty {
   display: grid;
   min-height: 34px;
@@ -386,7 +387,7 @@
   .cops-fetch-header-meta { grid-column: 1 / -1; justify-content: space-between; }
   .cops-fetch-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cops-fetch-phase-label { font-size: 0.66rem; }
-  .cops-fetch-feed-row { grid-template-columns: 58px 16px minmax(70px, 96px) minmax(110px, 1fr); }
+  .cops-fetch-failed-row { grid-template-columns: 10px minmax(76px, 110px) auto minmax(90px, 1fr); }
 }
 @media (prefers-reduced-motion: reduce) {
   .cops-fetch-panel *,

@@ -2,7 +2,7 @@
   "use strict";
 
   var model = null;
-  var feedFingerprint = "";
+  var failedFingerprint = "";
   var splashRunId = "";
 
   function byId(id) { return document.getElementById(id); }
@@ -21,31 +21,6 @@
     var secs = seconds % 60;
     if (hours > 0) return hours + "h " + String(minutes).padStart(2, "0") + "m";
     return String(minutes).padStart(2, "0") + ":" + String(secs).padStart(2, "0");
-  }
-  function eventTime(value) {
-    if (!value) return "--:--:--";
-    var parsed = new Date(value);
-    if (!Number.isNaN(parsed.getTime())) {
-      return parsed.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", second: "2-digit"});
-    }
-    var match = String(value).match(/T(\d\d:\d\d:\d\d)/);
-    return match ? match[1] : "--:--:--";
-  }
-  function stateIcon(state) {
-    if (state === "completed") return "✓";
-    if (state === "failed") return "×";
-    if (state === "timeout" || state === "unreachable") return "!";
-    if (state === "phase") return "→";
-    if (state === "connecting" || state === "collecting") return "•";
-    return "○";
-  }
-  function stateClass(state) {
-    if (state === "completed") return "is-good";
-    if (state === "failed") return "is-bad";
-    if (state === "timeout" || state === "unreachable") return "is-warn";
-    if (state === "phase") return "is-phase";
-    if (state === "connecting" || state === "collecting") return "is-active";
-    return "is-muted";
   }
   function terminal(state) { return state === "done" || state === "failed"; }
 
@@ -89,39 +64,53 @@
     }
   }
 
-  function renderFeed(events) {
-    var holder = byId("cops_fetch_feed");
+  function failureFallback(events) {
+    var byNode = {};
+    (Array.isArray(events) ? events : []).forEach(function(event) {
+      var node = event && event.node;
+      if (!node || node === "Pipeline") return;
+      if (["failed", "timeout", "unreachable"].indexOf(event.state) >= 0) {
+        byNode[node] = event;
+      } else if (event.state === "completed") {
+        delete byNode[node];
+      }
+    });
+    return Object.keys(byNode).sort().map(function(node) { return byNode[node]; });
+  }
+
+  function renderFailures(failures) {
+    var holder = byId("cops_fetch_failed_nodes");
     if (!holder) return;
-    events = Array.isArray(events) ? events : [];
-    var fingerprint = events.map(function(event) {
-      return [event.ts, event.node, event.state, event.message].join("|");
+    failures = Array.isArray(failures) ? failures.filter(Boolean) : [];
+    var fingerprint = failures.map(function(failure) {
+      return [failure.node, failure.state, failure.message].join("|");
     }).join("\n");
-    if (fingerprint === feedFingerprint) return;
-    feedFingerprint = fingerprint;
+    if (fingerprint === failedFingerprint) return;
+    failedFingerprint = fingerprint;
     holder.replaceChildren();
-    if (!events.length) {
+    if (!failures.length) {
       var empty = document.createElement("div");
       empty.className = "cops-fetch-empty";
-      empty.textContent = "Events will appear here";
+      empty.textContent = "No failed workers";
       holder.appendChild(empty);
       return;
     }
-    events.slice().reverse().forEach(function(event) {
+    failures.forEach(function(failure) {
       var row = document.createElement("div");
-      row.className = "cops-fetch-feed-row " + stateClass(event.state || "");
-      var time = document.createElement("time");
-      time.className = "cops-fetch-time";
-      time.textContent = eventTime(event.ts);
-      var icon = document.createElement("span");
-      icon.className = "cops-fetch-event-icon";
-      icon.textContent = stateIcon(event.state || "");
+      row.className = "cops-fetch-failed-row";
+      var dot = document.createElement("span");
+      dot.className = "cops-fetch-failed-dot";
+      dot.setAttribute("aria-hidden", "true");
       var host = document.createElement("strong");
-      host.className = "cops-fetch-node";
-      host.textContent = event.node || "Pipeline";
+      host.className = "cops-fetch-failed-host";
+      host.textContent = failure.node || "Unknown worker";
+      var state = document.createElement("span");
+      state.className = "cops-fetch-failed-state";
+      state.textContent = String(failure.state || "failed").toUpperCase();
       var message = document.createElement("span");
-      message.className = "cops-fetch-msg";
-      message.textContent = event.message || event.state || "Update";
-      row.append(time, icon, host, message);
+      message.className = "cops-fetch-failed-message";
+      message.textContent = failure.message || "Worker did not complete";
+      row.append(dot, host, state, message);
       holder.appendChild(row);
     });
   }
@@ -149,6 +138,7 @@
     var finished = Math.min(total, Math.max(0, number(model.finished, 0)));
     var counts = model.counts || {};
     var active = Array.isArray(model.active) ? model.active : [];
+    var failedWorkers = Array.isArray(model.failed_workers) ? model.failed_workers : failureFallback(model.events);
     var remaining = Math.max(0, number(model.pending, total - finished - active.length));
     var issues = number(counts.failed, 0) + number(counts.timeout, 0) + number(counts.unreachable, 0);
     var percent = total > 0 ? Math.min(100, finished / total * 100) : 0;
@@ -180,11 +170,12 @@
     text("cops_fetch_rate", rate <= 0 ? "—" : rate >= 1 ? rate.toFixed(1) + "/s" : (rate * 60).toFixed(1) + "/min");
     text("cops_fetch_eta", model.eta_seconds === null || typeof model.eta_seconds === "undefined" ? "Calculating" : duration(model.eta_seconds));
     text("cops_fetch_active_count", active.length.toLocaleString());
+    text("cops_fetch_failed_count", failedWorkers.length.toLocaleString());
 
     var phaseIndex = Math.max(1, Math.min(5, number(model.phase_index, 1)));
     renderPhases(phaseIndex, state);
     renderActive(active);
-    renderFeed(model.events || []);
+    renderFailures(failedWorkers);
 
     var latest = model.latest || {};
     var latestText = model.message || (latest.node ? latest.node + " · " + (latest.message || latest.state || "updated") : "Collector ready");

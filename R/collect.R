@@ -527,6 +527,7 @@ cops_fetch_progress_snapshot <- function(now = as.numeric(Sys.time())) {
   if (is.null(.cops_fetch_progress$nodes)) return(NULL)
 
   active <- character(0)
+  failed_workers <- list()
   counts <- list(completed = 0L, failed = 0L, timeout = 0L, unreachable = 0L)
   nms <- ls(.cops_fetch_progress$nodes)
   for (nm in nms) {
@@ -537,10 +538,16 @@ cops_fetch_progress_snapshot <- function(now = as.numeric(Sys.time())) {
       counts$completed <- counts$completed + 1L
     } else if (rec$state == "failed") {
       counts$failed <- counts$failed + 1L
+      failed_workers[[length(failed_workers) + 1L]] <- list(
+        node = nm, state = rec$state, message = rec$message, ts = rec$ts)
     } else if (rec$state == "timeout") {
       counts$timeout <- counts$timeout + 1L
+      failed_workers[[length(failed_workers) + 1L]] <- list(
+        node = nm, state = rec$state, message = rec$message, ts = rec$ts)
     } else if (rec$state == "unreachable") {
       counts$unreachable <- counts$unreachable + 1L
+      failed_workers[[length(failed_workers) + 1L]] <- list(
+        node = nm, state = rec$state, message = rec$message, ts = rec$ts)
     }
   }
 
@@ -566,6 +573,7 @@ cops_fetch_progress_snapshot <- function(now = as.numeric(Sys.time())) {
     finished = finished,
     counts = c(counts, list(active = length(active), pending = pending)),
     active = as.list(active),
+    failed_workers = failed_workers,
     pending = pending,
     latest = .cops_fetch_progress$latest,
     events = tail(.cops_fetch_progress$events, 30L),
