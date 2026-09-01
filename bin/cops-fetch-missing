@@ -25,6 +25,7 @@ if (!nzchar(Sys.getenv("COPS_RACKS_FILE")) &&
 source(file.path(base, "R", "retired_assets.R"))
 source(file.path(base, "R", "api_client.R"))
 source(file.path(base, "R", "ssh.R"))
+source(file.path(base, "R", "service_catalog.R"))
 source(file.path(base, "R", "collect.R"))
 
 log_path <- file.path(base, "config", "fetch_status.log")

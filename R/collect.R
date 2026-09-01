@@ -17,6 +17,33 @@
 
 library(jsonlite)
 
+# collect.R is intentionally used by several standalone entry points
+# (full fetch, single-node refresh, and a telemetry child process), not only by
+# app_sources.R.  Load the service discovery parser at this ownership boundary
+# so raw SSH result processing cannot depend on a caller-specific source order.
+if (!exists("cops_parse_service_discovery", mode = "function")) {
+  .cops_service_parser_roots <- unique(c(
+    Sys.getenv("COPS_BASE", ""),
+    Sys.getenv("COPS_APP_DIR", ""),
+    getwd()
+  ))
+  .cops_service_parser_roots <- .cops_service_parser_roots[
+    nzchar(.cops_service_parser_roots)]
+  .cops_service_parser_files <- file.path(
+    .cops_service_parser_roots, "R", "service_catalog.R")
+  .cops_service_parser_file <- .cops_service_parser_files[
+    file.exists(.cops_service_parser_files)][1L]
+  if (length(.cops_service_parser_file) == 1L &&
+      !is.na(.cops_service_parser_file)) {
+    sys.source(.cops_service_parser_file, envir = environment())
+  }
+  rm(.cops_service_parser_roots, .cops_service_parser_files,
+     .cops_service_parser_file)
+}
+if (!exists("cops_parse_service_discovery", mode = "function")) {
+  stop("collect.R could not load R/service_catalog.R")
+}
+
 site <- if (exists("cops_site")) cops_site() else list()
 COPS_COLLECTION_DIR <- if (!is.null(site$collection_dir) && nzchar(as.character(site$collection_dir[1]))) as.character(site$collection_dir[1]) else Sys.getenv("COPS_COLLECTION_DIR",
                                                                                                                                                             Sys.getenv("COPS_COLLECTION_DIR", "/etc/cops-hpc-ops/collection"))

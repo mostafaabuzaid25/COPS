@@ -2,8 +2,20 @@
 
 COPS_SERVICE_CATALOG_RETENTION_DAYS <- 180L
 
+cops_service_text <- function(value, default = "") {
+  if (is.null(value) || length(value) == 0L) return(default)
+  if (is.list(value)) {
+    measured <- value[["value", exact = TRUE]]
+    if (is.null(measured)) return(default)
+    value <- measured
+  }
+  if (length(value) == 0L || is.list(value)) return(default)
+  text <- as.character(value[[1L]])
+  if (is.na(text) || !nzchar(text)) default else text
+}
+
 cops_service_name_valid <- function(service_name) {
-  value <- as.character(service_name %||% "")[1]
+  value <- cops_service_text(service_name, "")
   nzchar(value) && nchar(value) <= 255L &&
     grepl("^[A-Za-z0-9][A-Za-z0-9_.@:-]*\\.service$", value, perl = TRUE)
 }
@@ -11,15 +23,15 @@ cops_service_name_valid <- function(service_name) {
 cops_service_normalize_state <- function(load_state = "", active_state = "",
                                          sub_state = "", unit_file_state = "",
                                          result = "", collection_status = "COLLECTED") {
-  collection_status <- toupper(cops_or_dash(collection_status, "UNKNOWN"))
+  collection_status <- toupper(cops_service_text(collection_status, "UNKNOWN"))
   if (collection_status %in% c("NODE_UNREACHABLE", "COLLECTION_STALE", "UNKNOWN")) {
     return(collection_status)
   }
-  load <- tolower(cops_or_dash(load_state, ""))
-  active <- tolower(cops_or_dash(active_state, ""))
-  sub <- tolower(cops_or_dash(sub_state, ""))
-  file_state <- tolower(cops_or_dash(unit_file_state, ""))
-  result <- tolower(cops_or_dash(result, ""))
+  load <- tolower(cops_service_text(load_state, ""))
+  active <- tolower(cops_service_text(active_state, ""))
+  sub <- tolower(cops_service_text(sub_state, ""))
+  file_state <- tolower(cops_service_text(unit_file_state, ""))
+  result <- tolower(cops_service_text(result, ""))
   if (load %in% c("not-found", "error") || !nzchar(load)) return("NOT_INSTALLED")
   if (file_state == "masked") return("MASKED")
   if (active == "failed" || (nzchar(result) && !result %in% c("success", "done"))) return("FAILED")
@@ -36,7 +48,7 @@ cops_service_normalize_state <- function(load_state = "", active_state = "",
 
 # Parse the two bounded systemctl listings emitted by the full SSH probe.
 cops_parse_service_discovery <- function(text) {
-  text <- cops_or_dash(text, "")
+  text <- cops_service_text(text, "")
   if (!nzchar(text) || grepl("__NO_SYSTEMD__", text, fixed = TRUE)) {
     return(list(status = "UNSUPPORTED", services = list()))
   }

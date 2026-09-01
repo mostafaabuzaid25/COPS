@@ -6,7 +6,8 @@ dir.create(tmp, recursive = TRUE)
 Sys.setenv(COPS_COLLECTION_DIR = file.path(tmp, "collection"),
            COPS_RACKS = file.path(tmp, "racks.csv"),
            COPS_BMC_CREDS = "/etc/cops-hpc/bmc_creds.json",
-           COPS_BMC_MAP_FILE = file.path(tmp, "bmc_map.txt"))
+           COPS_BMC_MAP_FILE = file.path(tmp, "bmc_map.txt"),
+           COPS_BASE = repo)
 writeLines(c("gpu075:192.168.180.84", "comp293:192.168.177.194"),
            Sys.getenv("COPS_BMC_MAP_FILE"))
 
@@ -14,7 +15,6 @@ source(file.path(repo, "R", "site.R"))
 source(file.path(repo, "R", "utils.R"))
 source(file.path(repo, "R", "api_client.R"))
 source(file.path(repo, "R", "ssh.R"))
-source(file.path(repo, "R", "service_catalog.R"))
 source(file.path(repo, "R", "collect.R"))
 
 expect <- function(ok, message) if (!isTRUE(ok)) stop(message, call. = FALSE)
@@ -22,6 +22,17 @@ expect_equal <- function(actual, expected, message) {
   if (!identical(actual, expected)) stop(message, ": got ", deparse(actual),
                                          ", expected ", deparse(expected), call. = FALSE)
 }
+
+expect(exists("cops_parse_service_discovery", mode = "function"),
+       "standalone collect.R load must install the service discovery parser")
+service_fixture <- cops_parse_service_discovery(paste(
+  "___UNITS___",
+  "slurmd.service loaded active running Slurm node daemon",
+  "___UNIT_FILES___",
+  "slurmd.service enabled enabled",
+  sep = "\n"))
+expect_equal(service_fixture$services[[1L]]$normalized_state, "RUNNING",
+             "standalone collector parses service discovery results")
 
 # Progress snapshots are compact, deduplicated, and include the timing fields
 # consumed by the in-place browser renderer.
