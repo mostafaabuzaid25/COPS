@@ -295,7 +295,7 @@
       '<!DOCTYPE html>',
       '<html lang="en"><head>',
       '<meta charset="utf-8">',
-      '<title>' + ctype + ' — ' + node + '</title>',
+      '<title></title>',
       '<style>',
       '  * { box-sizing: border-box; margin: 0; padding: 0; }',
       '  html, body { height: 100%; overflow: hidden; }',
@@ -311,8 +311,7 @@
       '  .cops-console-view iframe { width: 100%; height: 100%; border: none; }',
       '</style>',
       '</head><body>',
-      '  <div class="cops-console-toolbar">',
-      '    <span class="cops-console-title">' + ctype + ' — ' + node + '</span>',
+      '  <div class="cops-console-toolbar" style="justify-content: flex-end;">',
       '    <button class="cops-console-btn success" onclick="copsPower(\'on\')">Power ON</button>',
       '    <button class="cops-console-btn danger" onclick="copsPower(\'off\')">Power OFF</button>',
       '    <button class="cops-console-btn warning" onclick="copsPower(\'reset\')">Reset</button>',
@@ -339,14 +338,14 @@
     var ctype = (msg.console_type || "Console").toUpperCase();
     var name = "cops-" + ctype.toLowerCase() + "-" + (msg.node || "node");
     var w = window.open("", name,
-      "width=1280,height=800,resizable=yes,scrollbars=yes,menubar=no,toolbar=no,location=no,status=no");
+      "width=1280,height=800,resizable=yes,scrollbars=yes,menubar=no,toolbar=no,location=no,status=no,popup");
     if (!w) {
       alert("Pop-up blocked. Please allow pop-ups for this site to open the console.");
     } else {
       w.document.open();
       w.document.write(buildConsoleHtml(msg));
       w.document.close();
-      w.document.title = ctype + " — " + (msg.node || "node");
+      w.document.title = "";
       w.focus();
     }
   });
