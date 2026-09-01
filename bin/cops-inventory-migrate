@@ -1,0 +1,111 @@
+#!/usr/bin/env Rscript
+# ---------------------------------------------------------------------------
+# cops-inventory-migrate — export / import active and retired COPS inventory
+#
+#   export:  bin/cops-inventory-migrate export <file.json>
+#   import:  bin/cops-inventory-migrate import <file.json>
+#
+# The bundle is a single JSON object:
+#   { "export_at": "...",
+#     "active": [ { hostname, rack, ru, ... }, ... ],
+#     "retired": [ { asset_name, retirement, ... }, ... ] }
+# ---------------------------------------------------------------------------
+
+library(jsonlite)
+
+# Resolve the COPS repo root whether the script is run from bin/ or repo root.
+args <- commandArgs(trailingOnly = FALSE)
+script <- sub("^--file=", "", args[grep("^--file=", args)])
+if (length(script) == 0L || !nzchar(script)) {
+  script <- file.path(getwd(), "bin", "cops-inventory-migrate")
+}
+base <- normalizePath(dirname(dirname(script)), mustWork = TRUE)
+source(file.path(base, "R", "app_sources.R"))
+
+usage <- function() {
+  cat("Usage: bin/cops-inventory-migrate [export|import] <bundle.json>\n")
+  cat("\nExamples:\n")
+  cat("  bin/cops-inventory-migrate export /tmp/cops-inventory.json\n")
+  cat("  bin/cops-inventory-migrate import /tmp/cops-inventory.json\n")
+}
+
+ta <- commandArgs(trailingOnly = TRUE)
+if (length(ta) < 2L) {
+  usage()
+  quit(save = "no", status = 1)
+}
+cmd <- ta[1]
+bundle <- ta[2]
+
+if (identical(cmd, "export")) {
+  racks <- cops_read_inventory()
+  if (is.null(racks) || nrow(racks) == 0L) {
+    racks <- as.data.frame(setNames(replicate(length(COPS_INVENTORY_COLUMNS),
+                                              character(0), simplify = FALSE),
+                                    COPS_INVENTORY_COLUMNS), stringsAsFactors = FALSE)
+  }
+  records <- cops_retired_records()
+  out <- list(
+    export_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
+    active = jsonlite::fromJSON(jsonlite::toJSON(racks, na = "null"), simplifyDataFrame = TRUE),
+    retired = records
+  )
+  json <- jsonlite::toJSON(out, pretty = TRUE, auto_unbox = TRUE, null = "null", na = "null")
+  writeLines(json, bundle, useBytes = TRUE)
+  Sys.chmod(bundle, mode = "0600")
+  cat("Exported", nrow(racks), "active rows and", length(records),
+      "retired records to", bundle, "\n")
+
+} else if (identical(cmd, "import")) {
+  if (!file.exists(bundle)) stop("Bundle not found: ", bundle)
+  data <- jsonlite::fromJSON(bundle, simplifyDataFrame = FALSE)
+  if (!is.list(data)) stop("Bundle is not a JSON object")
+
+  if (is.list(data$active) && length(data$active) > 0L) {
+    df <- jsonlite::fromJSON(jsonlite::toJSON(data$active, auto_unbox = TRUE,
+                                               null = "null", na = "null"),
+                             simplifyDataFrame = TRUE)
+    if (!is.data.frame(df)) df <- as.data.frame(df, stringsAsFactors = FALSE)
+    for (col in COPS_INVENTORY_COLUMNS) if (!(col %in% names(df))) df[[col]] <- ""
+    df <- df[, COPS_INVENTORY_COLUMNS, drop = FALSE]
+
+    dest <- COPS_RACKS_PATH
+    if (file.exists(dest)) {
+      backup <- paste0(dest, ".backup-", format(Sys.time(), "%Y%m%d%H%M%S"))
+      if (!file.copy(dest, backup, overwrite = FALSE))
+        stop("Could not back up existing active inventory: ", dest)
+      cat("Backed up existing inventory to", backup, "\n")
+    }
+    if (!cops_inventory_write(df, dest))
+      stop("Could not write active inventory to: ", dest)
+    cat("Wrote", nrow(df), "active rows to", dest, "\n")
+  } else {
+    cat("No active inventory rows in bundle\n")
+  }
+
+  if (is.list(data$retired) && length(data$retired) > 0L) {
+    root <- cops_retired_root(create = TRUE)
+    written <- 0L
+    skipped <- 0L
+    for (record in data$retired) {
+      if (!is.list(record) || !nzchar(cops_retired_text(record$asset_name))) {
+        next
+      }
+      path <- cops_retired_record_path(record$asset_name, root)
+      if (file.exists(path)) {
+        cat("Skipping existing retired record:", record$asset_name, "\n")
+        skipped <- skipped + 1L
+        next
+      }
+      cops_retired_write_json(record, path, overwrite = FALSE)
+      written <- written + 1L
+    }
+    cat("Wrote", written, "retired records; skipped", skipped, "\n")
+  } else {
+    cat("No retired records in bundle\n")
+  }
+
+} else {
+  usage()
+  quit(save = "no", status = 1)
+}

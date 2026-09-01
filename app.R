@@ -5766,7 +5766,12 @@ server <- function(input, output, session) {
                   actionButton("cfg_inv_bulk", "Bulk edit",
                                class = "btn btn-sm btn-default", icon = icon("table-list")),
                   actionButton("cfg_inv_refresh", "Refresh data",
-                               class = "btn btn-sm btn-default", icon = icon("sync"))
+                               class = "btn btn-sm btn-default", icon = icon("sync")),
+                  downloadButton("cfg_inv_export", "Export",
+                                 class = "btn btn-sm btn-default",
+                                 icon = icon("download")),
+                  actionButton("cfg_inv_import_show", "Import",
+                               class = "btn btn-sm btn-default", icon = icon("upload"))
                 ),
                 div(class = "cops-asset-filters",
                   div(class = "cops-asset-search",
@@ -5825,6 +5830,66 @@ server <- function(input, output, session) {
       )
     )
   })
+
+  # --- Config: inventory export / import -----------------------------------
+
+  output$cfg_inv_export <- downloadHandler(
+    filename = function() {
+      paste0("cops-inventory-", format(Sys.time(), "%Y%m%d-%H%M%S"), ".json")
+    },
+    content = function(file) {
+      if (!session_capability_allowed("inventory:view")) return()
+      json <- cops_inventory_export_bundle()
+      writeLines(json, file, useBytes = TRUE)
+    },
+    contentType = "application/json"
+  )
+
+  observeEvent(input$cfg_inv_import_show, {
+    if (!cops_guard_capability(authenticated, session_user, "*", session,
+                               session_token)) return()
+    showModal(modalDialog(
+      title = "Import Inventory Bundle",
+      size = "m",
+      easyClose = TRUE,
+      footer = modalButton("Cancel"),
+      div(class = "cops-form-note",
+          icon("info-circle"),
+          div(
+            strong("Import an active + retired inventory bundle."),
+            " The current racks.csv will be backed up before it is overwritten. Retired records that already exist will be skipped."
+          )),
+      fileInput("cfg_inv_import_file", "Bundle file (.json)",
+                accept = c(".json", "application/json"), multiple = FALSE)
+    ))
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$cfg_inv_import_file, {
+    req(input$cfg_inv_import_file)
+    if (!cops_guard_capability(authenticated, session_user, "*", session,
+                               session_token)) return()
+    path <- input$cfg_inv_import_file$datapath
+    ok <- tryCatch({
+      result <- cops_inventory_import_bundle(path, actor = cops_or_dash(session_user(), "user"))
+      result
+    }, error = function(e) {
+      list(error = conditionMessage(e))
+    })
+    removeModal()
+    if (!is.null(ok$error)) {
+      showNotification(paste("Import failed:", ok$error), type = "error", duration = 8)
+    } else {
+      showNotification(
+        sprintf("Imported %d active rows; %d retired records written, %d skipped.",
+                ok$active, ok$retired_written, ok$retired_skipped),
+        type = "message", duration = 5)
+      inv_table_trigger(inv_table_trigger() + 1L)
+      retired_trigger(retired_trigger() + 1L)
+      layout_trigger(layout_trigger() + 1L)
+      cops_audit_log("inventory_import", actor = cops_or_dash(session_user(), "user"),
+                     session_id = session_id, result = "success", target = "bundle")
+    }
+  }, ignoreInit = TRUE)
 
   # Placeholder for optional inline group form; the Add path currently uses a
   # modal, and the Config shell is now stable so the modal is not dismissed
