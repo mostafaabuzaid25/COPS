@@ -417,24 +417,6 @@ cops_normalize_inventory <- function(node) {
 }
 
 # Helper: return string or default.
-cops_or_empty <- function(x, default = "") {
-  if (is.null(x) || length(x) == 0) return(default)
-  if (is.list(x) && !is.null(x$value)) x <- x$value
-  if (length(x) == 0 || is.na(x[1])) return(default)
-  as.character(x[1])
-}
-
-cops_or_num <- function(x, default = NA_real_) {
-  if (is.null(x) || length(x) == 0) return(default)
-  if (is.list(x)) {
-    value <- x[["value", exact = TRUE]]
-    if (is.null(value)) return(default)
-    x <- value
-  }
-  v <- suppressWarnings(as.numeric(x[1]))
-  if (length(v) == 0 || is.na(v)) default else v
-}
-
 # Compare independent source counts for the same node and emit warnings when
 # they disagree. This is a diagnostic layer: it never rewrites source data.
 cops_check_inventory_consistency <- function(node, inv = NULL) {

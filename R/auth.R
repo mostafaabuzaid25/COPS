@@ -167,7 +167,7 @@ cops_validate_drain_reason <- function(reason) {
   r <- trimws(reason)
   if (!nzchar(r)) return("")
   # Reject shell metacharacters
-  if (grepl("[;$`|&<>!\\\\\"'{}\\(\\)\\[\\]]", r)) return(NULL)
+  if (grepl("[;$`|&<>!\\\\\"'{}\\(\\)\\[\\]]", r, perl = TRUE)) return(NULL)
   # Reject control characters (including newline)
   if (grepl("[[:cntrl:]]", r)) return(NULL)
   # Length limit (Slurm Reason field max ~128 chars)
