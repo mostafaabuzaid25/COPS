@@ -458,11 +458,6 @@ cops_bar_color <- function(fraction) {
   sprintf("#%02X%02X%02X", rgb[1,1], rgb[2,1], rgb[3,1])
 }
 
-#' Backwards-compatible heat colour alias.  Uses the temperature palette.
-cops_heat_colour <- function(fraction) {
-  cops_metric_color("temperature", fraction)
-}
-
 #' Colour for a BMC power-state label (on / off / unknown).
 #' Derives the colour from the selected Power metric palette while keeping
 #' the label text readable.

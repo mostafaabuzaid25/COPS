@@ -83,31 +83,3 @@ cops_sel_lookup <- function(sensor, description, state) {
   )
 }
 
-#' Determine SEL severity from sensor, description, and state.
-cops_sel_severity <- function(sensor, description, state) {
-  cops_sel_lookup(sensor, description, state)$severity
-}
-
-#' Apply the SEL library to a list of raw SEL events.
-#'
-#' Each event is a list/row with record_id, timestamp, sensor, description, state.
-#' Returns the events with added `severity` and `explanation` fields.
-cops_sel_enrich <- function(events) {
-  if (is.data.frame(events)) {
-    events$severity <- NA_character_
-    events$explanation <- NA_character_
-    for (i in seq_len(nrow(events))) {
-      info <- cops_sel_lookup(events$sensor[i], events$description[i], events$state[i])
-      events$severity[i] <- info$severity
-      events$explanation[i] <- info$explanation
-    }
-    return(events)
-  }
-
-  lapply(events, function(e) {
-    info <- cops_sel_lookup(e$sensor, e$description, e$state)
-    e$severity <- info$severity
-    e$explanation <- info$explanation
-    e
-  })
-}

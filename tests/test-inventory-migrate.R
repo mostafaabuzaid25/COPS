@@ -1,0 +1,80 @@
+#!/usr/bin/env Rscript
+
+# Regression tests for inventory bundle export/import helpers and CLI.
+
+repo <- normalizePath(file.path(dirname(commandArgs(FALSE)[grep("^--file=", commandArgs(FALSE))]), ".."),
+                      mustWork = FALSE)
+if (!dir.exists(file.path(repo, "R"))) repo <- normalizePath(getwd())
+
+tmp <- tempfile("cops-inventory-migrate-")
+dir.create(tmp, recursive = TRUE)
+on.exit(unlink(tmp, recursive = TRUE), add = TRUE)
+archive <- file.path(tmp, "lib", "retired-assets")
+inventory_path <- file.path(tmp, "racks.csv")
+bundle <- file.path(tmp, "inventory.json")
+
+Sys.setenv(
+  COPS_APP_DIR = repo,
+  COPS_LIB_DIR = file.path(tmp, "lib"),
+  COPS_RETIRED_ASSETS_DIR = archive
+)
+
+source(file.path(repo, "R", "app_sources.R"))
+assign("COPS_RACKS_PATH", inventory_path, envir = .GlobalEnv)
+
+expect <- function(value, message) if (!isTRUE(value)) stop(message, call. = FALSE)
+expect_equal <- function(actual, expected, message) {
+  if (!isTRUE(all.equal(actual, expected))) stop(message, ": got ", deparse(actual),
+                                                 ", expected ", deparse(expected), call. = FALSE)
+}
+
+inventory <- data.frame(
+  hostname = c("node01", "node02"), rack = c("KH01", "KH01"), ru = c("10", "8"),
+  height = c("2", "2"), cluster = c("alpha", "alpha"),
+  high_bw = c("nodet01", "nodet02"), low_bw = c("node01", "node02"),
+  ssh_host = c("nodet01", "nodet02"), type = c("GPU", "CPU"),
+  bmc_ip = c("192.0.2.10", "192.0.2.11"), bmc_user = c("admin", "admin"),
+  bmc_check = c("lanplus", "lanplus"), stringsAsFactors = FALSE
+)
+expect(cops_inventory_write(inventory, inventory_path), "test inventory write")
+
+# Export
+json <- cops_inventory_export_bundle(bundle)
+expect(file.exists(bundle), "bundle path was written")
+expect(identical(as.character(file.info(bundle)$mode), "600"), "bundle is owner-readable only")
+
+data <- jsonlite::fromJSON(json, simplifyDataFrame = TRUE)
+expect_equal(names(data), c("export_at", "active", "retired"),
+             "bundle has the three required top-level keys")
+expect_equal(nrow(data$active), 2L, "bundle active has two rows")
+expect_equal(data$active$hostname, inventory$hostname,
+             "bundle active preserves hostnames")
+
+# Import the same bundle
+result <- cops_inventory_import_bundle(bundle, actor = "test-migrator")
+expect_equal(result$active, 2L, "import wrote two active rows")
+expect_equal(result$retired_written, 0L, "import wrote no retired records")
+expect_equal(result$retired_skipped, 0L, "import skipped no retired records")
+
+# A backup of the active CSV should exist
+backups <- list.files(dirname(inventory_path), pattern = "^racks.csv.backup-")
+expect(length(backups) >= 1L, "import backed up existing inventory")
+
+# Import from a parsed list into a fresh path
+inventory_path2 <- file.path(tmp, "racks2.csv")
+assign("COPS_RACKS_PATH", inventory_path2, envir = .GlobalEnv)
+parsed <- jsonlite::fromJSON(bundle, simplifyDataFrame = FALSE)
+result2 <- cops_inventory_import_bundle(parsed, actor = "test-migrator")
+expect_equal(result2$active, 2L, "import from parsed list wrote two active rows")
+
+# Errors for missing/invalid bundle
+expect_error <- function(expr, msg) {
+  err <- tryCatch(expr, error = function(e) e)
+  expect(inherits(err, "error"), msg)
+}
+expect_error(cops_inventory_import_bundle(file.path(tmp, "no-such.json")),
+             "missing bundle file must error")
+expect_error(cops_inventory_import_bundle(123L),
+             "non-character non-list bundle must error")
+
+cat("inventory migrate tests: OK\n")

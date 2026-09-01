@@ -85,7 +85,7 @@ cops_type_color <- function(node_type) {
 }
 
 #' Darken a hex colour by multiplying each channel by factor (0..1).
-cops_darken_colour <- function(col, factor = 0.7) {
+cops_darken_color <- function(col, factor = 0.7) {
   rgb <- tryCatch(col2rgb(col, alpha = FALSE), error = function(e) NULL)
   if (is.null(rgb)) return(col)
   rgb <- as.integer(pmin(255, pmax(0, rgb * factor)))
@@ -525,7 +525,7 @@ cops_render_slot <- function(slot, nodes, mode, rack_name = "") {
     cc_infra <- cops_cluster_color(slot$cluster)
     cluster_tag <- if (nzchar(cluster_disp) && !is.null(slot$cluster) &&
                        nzchar(slot$cluster) && slot$cluster != "unassigned") {
-      bg <- cops_darken_colour(cc_infra)
+      bg <- cops_darken_color(cc_infra)
       span(class = "cops-slot-badge cops-slot-cluster",
            title = sprintf("Cluster: %s", cluster_disp),
            style = sprintf("color:#fff;background:%s;border:1px solid %s;", bg, bg),
@@ -567,7 +567,7 @@ cops_render_slot <- function(slot, nodes, mode, rack_name = "") {
     cluster_disp <- "UNASSIGNED"
   }
   cc <- cops_cluster_color(cluster_raw)
-  bg <- cops_darken_colour(cc)
+  bg <- cops_darken_color(cc)
   cluster_badge <- span(class = "cops-slot-badge cops-slot-cluster",
        title = sprintf("Cluster: %s", cluster_disp),
        style = sprintf("color:#fff;background:%s;border:1px solid %s;", bg, bg),

@@ -28,8 +28,6 @@ source("R/app_sources.R")
 
 # Polling cadence: Slurm data refreshes every 15s (near-live), IPMI every 180s.
 # The Shiny UI polls the cache file every 2s for instant updates.
-POLL_MS <- as.numeric(Sys.getenv("COPS_POLL_MS", "2000"))
-
 # Version — single source of truth from the VERSION file.
 COPS_VERSION <- tryCatch({
   v <- trimws(readLines("VERSION", n = 1, warn = FALSE))
@@ -8545,24 +8543,6 @@ server <- function(input, output, session) {
 
 
 #' Text-only metric rendering for data tables.
-cops_metric_text <- function(m, digits = 1) {
-  # Must ALWAYS return exactly one string.  These values feed data.frame()
-  # columns, and a zero-length return mixes with length-1 columns to produce
-  # "arguments imply differing number of rows: 1, 0".  Guard length, not just
-  # NULL: JSON nulls decode to list()/character(0), which is not NULL.
-  if (is.null(m) || length(m) == 0) return("\u2014")
-  if (!is.list(m)) return(cops_or_dash(cops_fmt_num(m[1], NULL, digits)))
-  status <- if (length(m$status) == 0) "unknown" else as.character(m$status)[1]
-  if (status %in% c("ok") && length(m$value) > 0 &&
-      is.numeric(m$value) && !is.na(m$value[1])) {
-    # Include the unit in the text so tables are self-describing.
-    unit <- if (length(m$unit) > 0) as.character(m$unit)[1] else NULL
-    return(cops_fmt_num(m$value[1], unit, digits))
-  }
-  switch(status, "unsupported" = "n/a", "not_collected" = "\u2014",
-         toupper(gsub("_", " ", status)))
-}
-
 # Build a static, unauthenticated site containing only the curated public guide
 # catalog. A build failure does not expose the authenticated application.
 COPS_PUBLIC_DOCS_ROOT <- tryCatch(

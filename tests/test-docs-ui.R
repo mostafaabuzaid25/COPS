@@ -29,6 +29,13 @@ assert(all(c("Start Here", "Operations", "Infrastructure", "Administration",
 assert(sum(vapply(docs, function(doc) isTRUE(doc$featured), logical(1))) == 3L,
        "exactly three quick-start guides should be featured")
 
+about <- cops_docs_find("about-cops", docs)
+assert(!is.null(about), "catalog must include about-cops")
+assert(identical(about$title, "About COPS"), "about-cops title must match")
+assert(identical(about$category, "Start Here"), "about-cops must live in Start Here")
+assert(length(cops_docs_search(docs, "mission")) >= 1L,
+       "search for 'mission' should find About COPS")
+
 network_search <- cops_docs_search(docs, "subnet interface")
 assert(any(vapply(network_search, function(doc) doc$id == "network-topology", logical(1))),
        "keyword search should find Network Topology")

@@ -9,6 +9,8 @@ required <- c(
   "CODE_OF_CONDUCT.md", "docs/user-guide.md", "docs/feature-reference.md",
   "docs/documentation-center.md", "docs/reports.md",
   "docs/public-release-checklist.md",
+  "docs/about-cops.md",
+  "docs/release-codenames.md",
   "docs/infographics/architecture-overview.svg",
   "docs/infographics/data-flow.svg",
   "docs/infographics/network-topology-flow.svg",
