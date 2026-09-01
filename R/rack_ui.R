@@ -9,9 +9,8 @@
 #   * Multi-RU devices are drawn as ONE tall box, not repeated rows. A 2U
 #     R760xa that renders as two 1U boxes misrepresents the rack.
 #   * Infrastructure (switches, PDUs) looks visibly different from compute.
-#   * Colour is NEVER the only signal: every available value has a text label.
-#     Unavailable metrics are omitted instead of showing failure clutter or a
-#     fake zero.
+#   * Colour is NEVER the only signal: every populated slot carries text
+#     (rules 15, 16). Unavailable metrics show a reason, never a fake 0.
 #   * All values and labels come pre-computed from the backend `modes` field;
 #     this file decides appearance only, never what a metric means.
 
@@ -245,13 +244,11 @@ cops_slot_protocol_badge <- function(node) {
 cops_slot_appearance <- function(mode_value, mode, node = NULL) {
   operating_state <- cops_rack_node_operating_state(node)
   if (operating_state %in% c("off", "offline")) {
-    return(list(colour = "#1a1d24",
-                text = if (identical(mode, "power_state")) "OFF" else "",
-                unavailable = TRUE,
+    return(list(colour = "#1a1d24", text = "OFF", unavailable = TRUE,
                 off = TRUE, inferred_offline = identical(operating_state, "offline")))
   }
   if (is.null(mode_value) || !is.list(mode_value)) {
-    return(list(colour = "#3a4150", text = "", unavailable = TRUE))
+    return(list(colour = "#3a4150", text = "NO DATA", unavailable = TRUE))
   }
 
   status <- if (is.null(mode_value$status)) "unknown" else as.character(mode_value$status)
@@ -261,20 +258,18 @@ cops_slot_appearance <- function(mode_value, mode, node = NULL) {
 
   # OFF nodes: dark background with clear OFF label
   if (identical(status, "off")) {
-    return(list(colour = "#1a1d24",
-                text = if (identical(mode, "power_state")) "OFF" else "",
-                unavailable = TRUE, off = TRUE))
+    return(list(colour = "#1a1d24", text = "OFF", unavailable = TRUE, off = TRUE))
   }
 
   # not_applicable (e.g. GPU on CPU nodes)
   if (identical(status, "not_applicable")) {
-    return(list(colour = "#2a2f3a", text = "", unavailable = TRUE))
+    txt <- if (nzchar(label)) label else "N/A"
+    return(list(colour = "#2a2f3a", text = txt, unavailable = TRUE))
   }
 
-  # Unavailable metrics retain neutral styling and diagnostic tooltip detail,
-  # but do not add MISSING/FAILED/error badges to the physical rack.
+  # Unavailable metrics: no MISSING or failure badges; show a neutral dash.
   if (!identical(status, "ok")) {
-    return(list(colour = "#343b48", text = "", unavailable = TRUE))
+    return(list(colour = "#343b48", text = "\u2014", unavailable = TRUE))
   }
 
   if (identical(mode, "bare_metal")) {
@@ -313,7 +308,8 @@ cops_slot_appearance <- function(mode_value, mode, node = NULL) {
   }
   value <- mode_value$value
   if (is.null(value) || !is.numeric(value)) {
-    return(list(colour = "#343b48", text = "", unavailable = TRUE))
+    return(list(colour = "#343b48", text = if (nzchar(label)) label else "N/A",
+                unavailable = TRUE))
   }
   maxv <- COPS_SCALE_MAX[[mode]]
   if (is.null(maxv)) maxv <- 100
@@ -385,36 +381,34 @@ cops_render_vertical_pdu_rail <- function(pdu_slots, side, rack_height) {
 #' @param nodes  Named list of normalized node objects.
 #' @param mode   Active rack mode.
 cops_overview_badges <- function(node) {
-  off_result <- list(
-    badges = list(list(text = "PWR OFF", colour = "#1a1d24", kind = "power-state")),
-    colour = "#1a1d24")
   if (is.null(node) || !is.list(node)) {
-    return(off_result)
+    return(list(badges = list(list(text = "OFF", colour = "#1a1d24")),
+                colour = "#1a1d24"))
   }
   operating_state <- cops_rack_node_operating_state(node)
-  if (!identical(operating_state, "on")) return(off_result)
-
-  badges <- list(list(text = "PWR ON", colour = "#2E7D4F", kind = "power-state"))
-  specs <- list(
-    list(mode = "power", prefix = "DRAW"),
-    list(mode = "cpu", prefix = "CPU"),
-    list(mode = "gpu", prefix = "GPU")
-  )
-  for (spec in specs) {
-    m <- spec$mode
-    mv <- if (!is.null(node$modes) && !is.null(node$modes[[m]])) node$modes[[m]] else NULL
-    if (!is.list(mv) || !identical(cops_rack_scalar(mv$status), "ok") ||
-        !is.numeric(mv$value) || !length(mv$value) || !is.finite(mv$value[[1L]])) next
-    look <- cops_slot_appearance(mv, m, node)
-    label <- cops_rack_scalar(mv$label, "")
-    if (!nzchar(label) || isTRUE(look$unavailable)) next
-    badges[[length(badges) + 1L]] <- list(
-      text = paste(spec$prefix, label), colour = look$colour, kind = m)
+  if (operating_state %in% c("off", "offline")) {
+    return(list(badges = list(list(text = "OFF", colour = "#1a1d24")),
+                colour = "#1a1d24"))
   }
-  list(badges = badges, colour = "#2E7D4F")
+  modes <- c("slurm", "health", "temperature", "power")
+  badges <- list()
+  for (m in modes) {
+    mv <- if (!is.null(node$modes) && !is.null(node$modes[[m]])) node$modes[[m]] else NULL
+    look <- cops_slot_appearance(mv, m, node)
+    if (!is.null(look) && !isTRUE(look$unavailable) && !identical(look$text, "\u2014") &&
+        !identical(look$text, "N/A") && !identical(look$text, "NO DATA") &&
+        !identical(look$text, "OFF") && nzchar(look$text)) {
+      badges <- c(badges, list(look))
+    }
+  }
+  if (length(badges) == 0) {
+    return(list(badges = list(list(text = "\u2014", colour = "#6b7280")),
+                colour = "#6b7280"))
+  }
+  list(badges = badges, colour = badges[[1]]$colour)
 }
 
-cops_render_rack <- function(rack, nodes, mode = "overview") {
+cops_render_rack <- function(rack, nodes, mode = "slurm") {
   if (is.null(rack)) return(div(class = "cops-empty", "No rack selected"))
   slots <- rack$slots
   if (is.null(slots) || length(slots) == 0) {
@@ -561,9 +555,8 @@ cops_render_slot <- function(slot, nodes, mode, rack_name = "") {
     if (operating_state %in% c("off", "offline")) classes <- c(classes, "cops-slot-nodata")
 
     metric_spans <- lapply(overview$badges, function(b) {
-      span(class = paste("cops-slot-badge cops-slot-state cops-slot-overview-metric",
-                         paste0("is-", b$kind)),
-           style = sprintf("color:#fff;background:%s;border:1px solid %s;", b$colour, b$colour),
+      span(class = "cops-slot-badge cops-slot-state",
+           style = sprintf("color:#fff;background:%s;border:1px solid %s;max-width:100%%;overflow:hidden;text-overflow:ellipsis;font-size:10px;padding:0 4px;", b$colour, b$colour),
            b$text)
     })
 
@@ -581,7 +574,8 @@ cops_render_slot <- function(slot, nodes, mode, rack_name = "") {
         onkeydown = "if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}",
         div(class = "cops-slot-name cops-slot-hostname", title = device_name,
             style = name_style, device_name),
-        div(class = "cops-slot-value cops-slot-overview-values",
+        div(class = "cops-slot-value",
+            style = "display:flex;gap:3px;flex-wrap:wrap;align-items:center;",
             metric_spans),
         cluster_badge
       )
@@ -616,12 +610,10 @@ cops_render_slot <- function(slot, nodes, mode, rack_name = "") {
       onkeydown = "if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}",
       div(class = "cops-slot-name cops-slot-hostname", title = device_name,
           style = name_style, device_name),
-      if (nzchar(cops_rack_scalar(look$text, ""))) {
-        div(class = "cops-slot-value",
-            span(class = "cops-slot-badge cops-slot-state",
-                 style = sprintf("color:#fff;background:%s;border:1px solid %s;max-width:100%%;overflow:hidden;text-overflow:ellipsis;", look$colour, look$colour),
-                 look$text))
-      } else NULL,
+      div(class = "cops-slot-value",
+          span(class = "cops-slot-badge cops-slot-state",
+               style = sprintf("color:#fff;background:%s;border:1px solid %s;max-width:100%%;overflow:hidden;text-overflow:ellipsis;", look$colour, look$colour),
+               look$text)),
       cluster_badge
     )
   )
@@ -709,8 +701,7 @@ cops_slot_tooltip <- function(device, node, mode_value) {
 cops_render_legend <- function(mode) {
   if (identical(mode, "overview")) {
     return(div(class = "cops-legend",
-      div(class = "cops-legend-note",
-          "Node · PWR ON/OFF · available power draw · CPU · GPU · cluster")))
+      div(class = "cops-legend-note", "Compact multi-metric view showing available data only")))
   }
   if (mode %in% c("slurm", "health", "power_state")) {
     pal <- switch(mode,
@@ -728,10 +719,10 @@ cops_render_legend <- function(mode) {
   }
 
   unit_text <- switch(mode,
-    temperature = "Server inlet temperature from current BMC telemetry.",
-    power       = "Whole-server power from current BMC telemetry.",
-    cpu         = "CPU utilization from current OS telemetry.",
-    gpu         = "Mean GPU utilization from current nvidia-smi telemetry.",
+    temperature = "Server inlet temperature (BMC). Falls back to exhaust/CPU. Powered-off nodes show OFF.",
+    power       = "Whole-server power (BMC DCMI). Powered-off nodes show OFF.",
+    cpu         = "CPU utilization from /proc/stat via xdsh. Powered-off nodes show OFF.",
+    gpu         = "Mean GPU utilization from nvidia-smi. CPU nodes show CPU NODE. Off nodes show OFF.",
     "")
   maxv <- COPS_SCALE_MAX[[mode]]
   if (is.null(maxv) || length(maxv) != 1 || !is.numeric(maxv)) return(NULL)
@@ -746,6 +737,9 @@ cops_render_legend <- function(mode) {
   })
   div(class = "cops-legend",
     div(class = "cops-legend-scale", swatches),
-    div(class = "cops-legend-note", unit_text)
+    div(class = "cops-legend-note", unit_text),
+    div(class = "cops-legend-item",
+      span(class = "cops-legend-swatch cops-legend-nodata"),
+      span("no data / not applicable"))
   )
 }

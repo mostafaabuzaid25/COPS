@@ -636,6 +636,7 @@ server <- function(input, output, session) {
   rack_mode <- reactiveVal("overview")
   rack_page <- reactiveVal(1)
   rack_page_size <- reactiveVal(8)
+  rack_row_count <- reactiveVal(2)
   rack_pdu_trigger <- reactiveVal(0)
   rack_pdu_selected <- reactiveVal(NULL)
 
@@ -999,7 +1000,8 @@ server <- function(input, output, session) {
 
   observeEvent(input$rack_page_size, {
     ps <- as.integer(input$rack_page_size)
-    if (is.na(ps) || !ps %in% c(2L, 4L, 6L, 8L)) ps <- 8L
+    if (is.na(ps) || ps < 1) ps <- 1
+    if (ps > 12) ps <- 12
     if (ps != rack_page_size()) {
       rack_page_size(ps)
       rack_page(1)
@@ -1419,14 +1421,11 @@ server <- function(input, output, session) {
     } else NULL
 
     per_page <- rack_page_size()
-    # Every supported page size is even. Use two balanced rows by default and
-    # let the responsive CSS add rows only when the viewport is narrow.
-    rows <- min(2L, per_page)
+    rows <- max(1L, as.integer(rack_row_count()))
+    if (rows > per_page) rows <- per_page
     cols <- max(1L, as.integer(ceiling(per_page / rows)))
-    overview <- identical(rack_mode(), "overview")
-    wrap_class <- paste("cops-rack-view-wrap", if (overview) "is-overview" else NULL)
-    min_width <- if (overview) 500L else 360L
-    grid_style <- sprintf("grid-template-columns: repeat(%d, minmax(%dpx, 1fr));", cols, min_width)
+    wrap_class <- "cops-rack-view-wrap"
+    grid_style <- sprintf("grid-template-columns: repeat(%d, minmax(360px, 1fr));", cols)
 
     mode_legend <- cops_render_legend(rack_mode())
     mode_heading <- switch(rack_mode(),
@@ -1947,7 +1946,8 @@ server <- function(input, output, session) {
 
   output$node_history_chart <- renderUI({
     req(session_data_allowed("sensors:view"))
-    cops_history_dashboard_ui(node_history_data())
+    metric <- if (is.null(input$node_history_metric)) "cpu_pct" else input$node_history_metric
+    cops_history_chart_svg(node_history_data(), metric)
   })
 
   observeEvent(input$node_history_refresh, {

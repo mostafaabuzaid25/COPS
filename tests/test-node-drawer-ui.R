@@ -27,9 +27,8 @@ drawer <- as.character(cops_node_drawer(node))
 expect(grepl("cops-node-workspace", drawer, fixed = TRUE) &&
        grepl("NODE OPERATIONS WORKSPACE", drawer, fixed = TRUE),
        "node drawer must use the redesigned operations workspace hero")
-expect(grepl("History", drawer, fixed = TRUE) && grepl("node_history_range", drawer, fixed = TRUE) &&
-       !grepl("node_history_metric", drawer, fixed = TRUE),
-       "active node drawers must show a shared-window dashboard without a metric dropdown")
+expect(grepl("History", drawer, fixed = TRUE) && grepl("node_history_metric", drawer, fixed = TRUE),
+       "active node drawers must include live history controls")
 expect(grepl("RESTORE COPS SNAPSHOT", drawer, fixed = TRUE),
        "the Time Machine action must be discoverable in node history")
 
@@ -37,18 +36,6 @@ history <- data.frame(observed_epoch = c(1, 2, 3), cpu_pct = c(10, 45, 30))
 chart <- as.character(cops_history_chart_svg(history, "cpu_pct"))
 expect(grepl("cops-history-line", chart, fixed = TRUE) && grepl("LATEST", chart, fixed = TRUE),
        "live node history must render a labeled SVG trend")
-dashboard_history <- data.frame(
-  observed_epoch = c(1, 2, 3), cpu_pct = c(10, 45, 30),
-  memory_pct = c(20, 22, 24), power_w = c(200, 240, 220), gpu_util_pct = NA_real_)
-dashboard <- as.character(cops_history_dashboard_ui(dashboard_history))
-expect(grepl("cops-node-history-dashboard", dashboard, fixed = TRUE) &&
-       grepl("CPU usage", dashboard, fixed = TRUE) &&
-       grepl("Memory usage", dashboard, fixed = TRUE) &&
-       grepl("Server power", dashboard, fixed = TRUE) &&
-       grepl("GPU utilization", dashboard, fixed = TRUE) &&
-       lengths(regmatches(dashboard, gregexpr("cops-node-history-chart-card", dashboard,
-                                               fixed = TRUE))) == 10L,
-       "live history dashboard must replace all ten dropdown metrics with compact cards")
 
 app <- paste(readLines("app.R", warn = FALSE), collapse = "\n")
 css <- paste(readLines("www/node-drawer.css", warn = FALSE), collapse = "\n")
@@ -61,8 +48,7 @@ expect(grepl('source("R/snapshot_history.R")', sources, fixed = TRUE) &&
        grepl('source("R/node_history_ui.R")', sources, fixed = TRUE),
        "history modules must load in application source order")
 expect(grepl("var(--cops-ds-surface)", css, fixed = TRUE) &&
-       grepl("cops-node-time-machine-grid", css, fixed = TRUE) &&
-       grepl("cops-node-history-dashboard", css, fixed = TRUE),
+       grepl("cops-node-time-machine-grid", css, fixed = TRUE),
        "node drawer styling must use theme-aware design tokens and responsive layout")
 
 cat("node drawer workspace UI tests: OK\n")

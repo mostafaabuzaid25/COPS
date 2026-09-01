@@ -28,7 +28,7 @@ The drawer header shows:
 ## Tabs
 
 The current drawer has **Overview**, **Topology**, **Cluster / Groups**,
-**Jobs**, **SEL**, **BIOS/Hardware**, **History**, and **Maintenance**. The old
+**Jobs**, **SEL**, **BIOS/Hardware**, and **Maintenance**.  The old
 per-node **Sensors** and **GPU** tabs were removed; sensor information is now
 shown in the **Overview** (temperatures, fans, power) and **Topology**
 tab, while GPU details appear inside **Overview** when a node has GPUs.
@@ -151,14 +151,7 @@ console, and power control:
 
 ## History and Time Machine
 
-The drawer presents every available historical telemetry series together in a
-responsive live dashboard. CPU, memory, load, server power, temperatures, GPU
-utilization/temperature/power, and active jobs share one window selector and
-refresh cycle; no per-metric dropdown is required. All ten cards remain in a
-stable grid, with unavailable series shown quietly as `No samples` rather than
-as failures.
-
-History is read from bounded SQLite storage. A row is added when a
+The drawer plots bounded node history from SQLite. A row is added when a
 tracked value changes or the configured heartbeat expires. Fleet snapshots use
 a semantic identity that ignores collection bookkeeping timestamps, so a
 timestamp-only refresh does not create another metadata row or recompress an

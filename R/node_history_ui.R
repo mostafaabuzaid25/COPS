@@ -46,22 +46,18 @@ cops_history_chart_svg <- function(history, metric = "cpu_pct") {
   spec <- catalog[[metric]]
   if (is.null(spec)) { metric <- "cpu_pct"; spec <- catalog[[metric]] }
   if (is.null(history) || !nrow(history) || !metric %in% names(history)) {
-    return(tagList(
-      div(class = "cops-node-history-chart-head",
-        div(strong(spec$label), span("0 recorded points"))),
-      div(class = "cops-node-history-empty cops-node-history-no-samples",
-        icon("chart-line"), strong("No samples"))))
+    return(div(class = "cops-node-history-empty",
+      icon("chart-line"), strong("History is building"),
+      span("A point is recorded when telemetry changes and at least every five minutes.")))
   }
   values <- suppressWarnings(as.numeric(history[[metric]]))
   epochs <- suppressWarnings(as.numeric(history$observed_epoch))
   keep <- is.finite(values) & is.finite(epochs)
   values <- values[keep]; epochs <- epochs[keep]
   if (!length(values)) {
-    return(tagList(
-      div(class = "cops-node-history-chart-head",
-        div(strong(spec$label), span("0 recorded points"))),
-      div(class = "cops-node-history-empty cops-node-history-no-samples",
-        icon("chart-line"), strong("No samples"))))
+    return(div(class = "cops-node-history-empty",
+      icon("circle-info"), strong("No data for this metric"),
+      span("The selected source has not reported a numeric value in this time window.")))
   }
   # Duplicate a single point so a visible trace is rendered while history grows.
   if (length(values) == 1L) {
@@ -120,20 +116,9 @@ cops_history_chart_svg <- function(history, metric = "cpu_pct") {
   )
 }
 
-#' Render every metric formerly offered by the dropdown as a compact card.
-#' One live dataset drives all cards, so charts cannot drift to different
-#' ranges or refresh cycles. Metrics without evidence retain their position as
-#' quiet no-sample cards rather than disappearing or showing a failure.
-cops_history_dashboard_ui <- function(history) {
-  catalog <- cops_history_metric_catalog()
-  div(class = "cops-node-history-dashboard",
-    lapply(names(catalog), function(metric) {
-      div(class = "cops-node-history-chart-card",
-          cops_history_chart_svg(history, metric))
-    }))
-}
-
 cops_tab_history <- function(node) {
+  catalog <- cops_history_metric_catalog()
+  metric_choices <- stats::setNames(names(catalog), vapply(catalog, `[[`, character(1), "label"))
   tagList(
     div(class = "cops-node-history-workspace",
       div(class = "cops-node-history-intro",
@@ -147,9 +132,11 @@ cops_tab_history <- function(node) {
       div(class = "cops-node-history-panel",
         div(class = "cops-node-history-toolbar",
           div(class = "cops-node-history-heading",
-            h4("Live telemetry dashboard"),
-            p("All available trends share one time window and refresh from completed collection snapshots.")),
+            h4("Telemetry trend"),
+            p("Changed values plus a five-minute heartbeat from completed collection snapshots.")),
           div(class = "cops-node-history-controls",
+            selectInput("node_history_metric", "Metric", choices = metric_choices,
+                        selected = "cpu_pct", width = "230px"),
             selectInput("node_history_range", "Window",
                         choices = c("Last hour"="1h", "Last 6 hours"="6h", "Last 24 hours"="24h",
                                     "Last 7 days"="7d", "Last 30 days"="30d"),
