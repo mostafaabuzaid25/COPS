@@ -978,6 +978,12 @@ cops_rule_batch_table_html <- function(rows, rule, start_text, end_text,
                                        triggered_count = sum(rows$State == "TRIGGERED"),
                                        recovered_count = sum(rows$State == "RECOVERED")) {
   esc <- function(x) cops_escape_html(cops_or_dash(x, "-"))
+  # Outlook and several webmail preview panes ignore media queries. Add an
+  # explicit break opportunity after common status separators so long values
+  # such as NOT_INSTALLED cannot paint over the adjacent Cluster column.
+  breakable_html <- function(x) {
+    gsub("([_/:.-])", "\\1&#8203;", esc(x), perl = TRUE)
+  }
   time_html <- function(x) {
     value <- cops_or_dash(x, "-")
     if (identical(value, "-")) return("-")
@@ -1006,8 +1012,8 @@ cops_rule_batch_table_html <- function(rows, rule, start_text, end_text,
     bg <- if (i %% 2L == 0L) "#f8fafc" else "#ffffff"
     cells <- c(
       paste0("<td data-label=\"Hostname\" style=\"padding:9px 6px;border-bottom:1px solid #e2e8f0;font-weight:700;color:#0f172a;overflow-wrap:anywhere\"><span class=\"cops-cell-value\">", esc(x$Hostname), "</span></td>"),
-      paste0("<td data-label=\"Value\" style=\"padding:9px 6px;border-bottom:1px solid #e2e8f0;color:#0f172a\"><span class=\"cops-cell-value\">", esc(x$Value), "</span></td>"),
-      paste0("<td data-label=\"Cluster\" style=\"padding:9px 6px;border-bottom:1px solid #e2e8f0;color:#334155;overflow-wrap:anywhere\"><span class=\"cops-cell-value\">", esc(x$Cluster), "</span></td>"),
+      paste0("<td data-label=\"Value\" style=\"padding:9px 6px;border-bottom:1px solid #e2e8f0;color:#0f172a;white-space:normal;overflow-wrap:anywhere;word-break:break-word\"><span class=\"cops-cell-value\" style=\"display:block;max-width:100%;white-space:normal;overflow-wrap:anywhere;word-break:break-word\">", breakable_html(x$Value), "</span></td>"),
+      paste0("<td data-label=\"Cluster\" style=\"padding:9px 6px;border-bottom:1px solid #e2e8f0;color:#334155;white-space:normal;overflow-wrap:anywhere;word-break:break-word\"><span class=\"cops-cell-value\" style=\"display:block;max-width:100%;white-space:normal;overflow-wrap:anywhere;word-break:break-word\">", breakable_html(x$Cluster), "</span></td>"),
       paste0("<td data-label=\"Rack\" style=\"padding:9px 6px;border-bottom:1px solid #e2e8f0;color:#334155;overflow-wrap:anywhere\"><span class=\"cops-cell-value\">", esc(x$Rack), "</span></td>"),
       paste0("<td data-label=\"Triggered at\" style=\"padding:9px 6px;border-bottom:1px solid #e2e8f0;color:#334155;font-size:10px;line-height:1.4\"><span class=\"cops-cell-value\">", time_html(x$`Triggered at`), "</span></td>"),
       paste0("<td data-label=\"Recovered at\" style=\"padding:9px 6px;border-bottom:1px solid #e2e8f0;color:#334155;font-size:10px;line-height:1.4\"><span class=\"cops-cell-value\">", time_html(x$`Recovered at`), "</span></td>"),
@@ -1025,7 +1031,7 @@ cops_rule_batch_table_html <- function(rows, rule, start_text, end_text,
     "<td style=\"padding:10px 12px;background:#fff7ed;border:1px solid #fed7aa\"><div style=\"font-size:10px;color:#9a3412;text-transform:uppercase;letter-spacing:.08em\">Triggered</div><div style=\"margin-top:4px;font-size:20px;font-weight:700;color:#c2410c\">", triggered_count, "</div></td>",
     "<td style=\"padding:10px 12px;background:#f0fdf4;border:1px solid #bbf7d0\"><div style=\"font-size:10px;color:#166534;text-transform:uppercase;letter-spacing:.08em\">Recovered</div><div style=\"margin-top:4px;font-size:20px;font-weight:700;color:#15803d\">", recovered_count, "</div></td></tr></table>",
     "<div style=\"overflow-x:auto\"><table class=\"cops-table\" role=\"table\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"width:100%;table-layout:fixed;border-collapse:separate;border-spacing:0;border:1px solid #cbd5e1;border-radius:8px;overflow:hidden;font-size:12px\"><thead><tr style=\"background:#e2e8f0\">",
-    paste0("<th width=\"", c("14%", "9%", "13%", "8%", "21%", "21%", "14%"), "\" style=\"padding:8px 6px;text-align:left;font-size:9px;text-transform:uppercase;color:#475569;overflow-wrap:anywhere\">", c("Hostname", "Value", "Cluster", "Rack", "Triggered at", "Recovered at", "State"), "</th>", collapse = ""),
+    paste0("<th width=\"", c("14%", "15%", "12%", "8%", "18%", "18%", "15%"), "\" style=\"padding:8px 6px;text-align:left;font-size:9px;text-transform:uppercase;color:#475569;white-space:normal;overflow-wrap:anywhere;word-break:break-word\">", c("Hostname", "Value", "Cluster", "Rack", "Triggered at", "Recovered at", "State"), "</th>", collapse = ""),
     "</tr></thead><tbody>", paste(row_html, collapse = ""), "</tbody></table></div>",
     "<div style=\"margin-top:16px;font-size:11px;color:#64748b\">Only nodes that triggered or recovered during this batch are shown. Times use the COPS server timezone.</div>",
     "</div>")

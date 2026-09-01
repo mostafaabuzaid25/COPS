@@ -126,6 +126,8 @@ stopifnot(nzchar(html_msg), grepl("class=\"cops-table\"", html_msg, fixed = TRUE
           grepl("[RCCI]", html_msg, fixed = TRUE),
           grepl("data-label=\"Triggered at\"", html_msg, fixed = TRUE),
           grepl("data-label=\"Recovered at\"", html_msg, fixed = TRUE),
+          grepl('width=\"15%\"', html_msg, fixed = TRUE),
+          grepl("word-break:break-word", html_msg, fixed = TRUE),
           grepl("@media only screen", html_msg, fixed = TRUE),
           grepl("Triggered</div>", html_msg, fixed = TRUE),
           grepl("Recovered</div>", html_msg, fixed = TRUE),
@@ -134,6 +136,17 @@ stopifnot(nzchar(html_msg), grepl("class=\"cops-table\"", html_msg, fixed = TRUE
           grepl("Condition: CPU Temperature (max) | All infrastructure | >= 85", text_msg, fixed = TRUE),
           grepl("CPU Temperature (max) | All infrastructure | >= 85", batch_subject, fixed = TRUE),
           grepl("1 triggered, 0 recovered", batch_subject, fixed = TRUE))
+
+# Long service states must contain an explicit email-safe break opportunity;
+# otherwise Outlook-style fixed table rendering can overlap the Cluster cell.
+overlap_rows <- data.frame(
+  Hostname = "comp253", Value = "NOT_INSTALLED", Cluster = "smaster2",
+  Rack = "KH05", `Triggered at` = "Sep 01, 2026 02:37:20 PM EDT",
+  `Recovered at` = "-", State = "TRIGGERED",
+  stringsAsFactors = FALSE, check.names = FALSE)
+overlap_html <- cops_rule_batch_table_html(
+  overlap_rows, rule, "02:32 PM EDT", "02:40 PM EDT")
+stopifnot(grepl("NOT_&#8203;INSTALLED", overlap_html, fixed = TRUE))
 cat("OK\n")
 
 cat("rule transition deduplication: ")

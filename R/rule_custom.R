@@ -414,7 +414,7 @@ cops_custom_rule_email <- function(rule, result, node_list = character(0)) {
       labels <- names(df)
       cells_html <- paste0(
         "<td data-label=\"", cells(labels), "\" width=\"", col_widths,
-        "\" style=\"padding:9px 6px;border-bottom:1px solid #e2e8f0;overflow-wrap:anywhere\"><span class=\"cops-cell-value\"",
+        "\" style=\"padding:9px 6px;border-bottom:1px solid #e2e8f0;white-space:normal;overflow-wrap:anywhere;word-break:break-word\"><span class=\"cops-cell-value\"",
         ifelse(tolower(labels) == "hostname", " style=\"font-weight:700;color:#0f172a\"", " style=\"color:#334155\""),
         ">", cells(vals), "</span></td>",
         collapse = ""

@@ -10,6 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Notification email table layout
+
+- Prevented long rule values such as `NOT_INSTALLED` from overlapping cluster
+  names by reallocating table widths and adding email-client-safe wrapping and
+  separator break opportunities.
+
 ### Root CA access-gate cleanup
 
 - Made the HTTPS root CA an explicitly optional browser-trust utility and
