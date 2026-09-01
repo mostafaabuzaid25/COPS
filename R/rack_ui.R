@@ -390,7 +390,7 @@ cops_overview_badges <- function(node) {
     return(list(badges = list(list(text = "OFF", colour = "#1a1d24")),
                 colour = "#1a1d24"))
   }
-  modes <- c("slurm", "health", "temperature", "power", "cpu", "gpu")
+  modes <- c("slurm", "health", "temperature", "power")
   badges <- list()
   for (m in modes) {
     mv <- if (!is.null(node$modes) && !is.null(node$modes[[m]])) node$modes[[m]] else NULL

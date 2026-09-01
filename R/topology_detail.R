@@ -847,6 +847,40 @@ cops_detail_airflow <- function() {
 }
 
 # ---------------------------------------------------------------------------
+# Drive detail
+# ---------------------------------------------------------------------------
+
+cops_detail_drive <- function(d, node = NULL, telemetry = NULL, history = NULL) {
+  if (is.null(d) || length(d) == 0) {
+    return(cops_section("Drives", "No drives"))
+  }
+  sizes <- vapply(d, function(x) {
+    s <- cops_or_dash(x$size, x$size_gb)
+    if (!nzchar(s)) return(NA_real_)
+    n <- suppressWarnings(as.numeric(gsub("[^0-9.]", "", s)))
+    if (length(n) == 1 && is.finite(n)) n else NA_real_
+  }, 0)
+  total <- if (any(is.finite(sizes))) sum(sizes, na.rm = TRUE) else NA_real_
+
+  rows <- c(
+    list(cops_kv("Installed drives", length(d))),
+    if (is.finite(total) && total > 0) list(cops_kv("Raw capacity", sprintf("%.0f GB", total))) else NULL,
+    lapply(d, function(x) {
+      label <- cops_or_dash(x$name, cops_or_dash(x$locator, "Drive"))
+      parts <- Filter(nzchar, c(
+        cops_or_dash(x$model, ""),
+        cops_or_dash(x$size, x$size_gb, ""),
+        cops_or_dash(x$state, "")
+      ))
+      if (length(parts) == 0) parts <- cops_or_dash(x$type, "disk")
+      cops_kv(label, paste(parts, collapse = " \u00b7 "))
+    })
+  )
+  rows <- Filter(Negate(is.null), rows)
+  do.call(cops_section, c(list("Drives"), rows))
+}
+
+# ---------------------------------------------------------------------------
 # Main dispatcher
 # ---------------------------------------------------------------------------
 

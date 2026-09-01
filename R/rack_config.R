@@ -232,7 +232,7 @@ cops_load_local_racks <- function(path) {
       next
     }
 
-    is_server <- kind %in% c("server", "headnode")
+    is_server <- kind %in% c("server", "headnode", "storage")
     is_zero_u <- identical(kind, "pdu")
 
     # Vertical PDUs are zero-U assets. Their legacy RU is retained only as a
