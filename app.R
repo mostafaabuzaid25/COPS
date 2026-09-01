@@ -350,10 +350,28 @@ server <- function(input, output, session) {
   session_capability_allowed <- function(capability) {
     cops_capability_allowed(authenticated, session_user, capability, session_token)
   }
+  # Read-only render gates use the capabilities established by login/session
+  # revalidation. Do not fork getent/id processes from every output invalidation;
+  # the 15-second auth timer refreshes this cache, while actions and downloads
+  # continue to call the fresh backend guard above.
+  session_capability_cached <- function(capability) {
+    caps <- as.character(session_capabilities() %||% character(0))
+    isTRUE(authenticated()) && identical(auth_mode(), "NORMAL") &&
+      (identical(caps, "*") || capability %in% caps)
+  }
   session_data_allowed <- function(global_capability = "nodes:view") {
-    # Revalidate the exact capability strings issued by the backend. Do not
-    # reconstruct them from normalized cluster names: configured capability
-    # identifiers are case-sensitive and the session cache is not authority.
+    # Preserve the exact capability strings issued by the backend. Do not
+    # reconstruct them from normalized cluster names; this cache gates only
+    # presentation and is refreshed by the full backend revalidation timer.
+    caps <- as.character(session_capabilities() %||% character(0))
+    if ((identical(caps, "*") || global_capability %in% caps) &&
+        session_capability_cached(global_capability)) return(TRUE)
+    cluster_caps <- caps[grepl("^cluster:[A-Za-z0-9._-]+:(view|operate)$",
+                               caps, perl = TRUE)]
+    length(cluster_caps) > 0L && any(vapply(cluster_caps,
+      session_capability_cached, logical(1)))
+  }
+  session_data_allowed_fresh <- function(global_capability = "nodes:view") {
     caps <- as.character(session_capabilities() %||% character(0))
     if ((identical(caps, "*") || global_capability %in% caps) &&
         session_capability_allowed(global_capability)) return(TRUE)
@@ -1228,7 +1246,7 @@ server <- function(input, output, session) {
     pdu <- if (!is.null(rack) && length(rack$pdu_slots) >= slot_number)
       rack$pdu_slots[[slot_number]] else cops_rack_pdu_slots(rack_name)[[slot_number]]
     rack_pdu_selected(pdu)
-    can_admin <- session_capability_allowed("*")
+    can_admin <- session_capability_cached("*")
     device <- cops_or_dash(pdu$device, "")
     amps <- cops_or_dash(pdu$amps, "")
     voltage <- cops_or_dash(pdu$voltage, "")
@@ -1347,7 +1365,7 @@ server <- function(input, output, session) {
               format(Sys.time(), "%Y%m%d_%H%M%S"))
     },
     content = function(file) {
-      if (!session_data_allowed("racks:view")) stop("Not authorized")
+      if (!session_data_allowed_fresh("racks:view")) stop("Not authorized")
       data <- view_data()
       if (is.null(data) || is.null(data$racks) || length(data$racks) == 0) {
         pdf(file, width = 8.5, height = 11)
@@ -1366,7 +1384,7 @@ server <- function(input, output, session) {
               format(Sys.time(), "%Y%m%d_%H%M%S"))
     },
     content = function(file) {
-      if (!session_data_allowed("racks:view")) stop("Not authorized")
+      if (!session_data_allowed_fresh("racks:view")) stop("Not authorized")
       data <- view_data()
       if (is.null(data) || is.null(data$racks) || length(data$racks) == 0) {
         pdf(file, width = 8.5, height = 11)
@@ -1959,7 +1977,7 @@ server <- function(input, output, session) {
   })
 
   node_restore_points <- reactive({
-    req(session_capability_allowed("*"))
+    req(session_capability_cached("*"))
     node_history_trigger()
     invalidateLater(60000, session)
     tryCatch(cops_snapshot_list(limit = 36L, restorable_only = TRUE),
@@ -1969,7 +1987,7 @@ server <- function(input, output, session) {
   output$node_history_summary <- renderUI({
     req(session_data_allowed("sensors:view"))
     history <- node_history_data()
-    stats <- if (session_capability_allowed("*")) {
+    stats <- if (session_capability_cached("*")) {
       tryCatch(cops_snapshot_storage_stats(), error = function(e) data.frame())
     } else data.frame()
     latest <- if (nrow(history)) history[nrow(history), , drop = FALSE] else NULL
@@ -2002,7 +2020,7 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   output$node_restore_point_list <- renderUI({
-    req(session_capability_allowed("*"))
+    req(session_capability_cached("*"))
     points <- node_restore_points()
     if (!nrow(points)) return(div(class = "cops-node-history-empty",
       icon("clock"), strong("No restore point yet"),
@@ -2029,7 +2047,7 @@ server <- function(input, output, session) {
   })
 
   selected_restore_payload <- reactive({
-    req(session_capability_allowed("*"))
+    req(session_capability_cached("*"))
     points <- node_restore_points()
     if (!nrow(points)) return(NULL)
     id <- input$node_restore_snapshot
@@ -2042,7 +2060,7 @@ server <- function(input, output, session) {
   })
 
   output$node_history_preview <- renderUI({
-    req(session_capability_allowed("*"))
+    req(session_capability_cached("*"))
     payload <- selected_restore_payload()
     node_name <- current_node()
     if (is.null(payload) || is.null(node_name)) return(div(class = "cops-node-history-empty",
@@ -2756,7 +2774,7 @@ server <- function(input, output, session) {
   })
 
   retired_inventory_frame <- reactive({
-    req(session_capability_allowed("inventory:view"))
+    req(session_capability_cached("inventory:view"))
     records <- retired_records()
     if (!length(records)) return(NULL)
     rows <- lapply(records, function(record) {
@@ -2786,7 +2804,7 @@ server <- function(input, output, session) {
   })
 
   output$retired_inventory_summary <- renderUI({
-    req(session_capability_allowed("inventory:view"))
+    req(session_capability_cached("inventory:view"))
     frame <- retired_inventory_frame()
     count <- if (is.null(frame)) 0L else nrow(frame)
     snapshots <- if (is.null(frame)) 0L else
@@ -2823,7 +2841,7 @@ server <- function(input, output, session) {
   })
 
   output$retired_inventory_table <- DT::renderDT({
-    req(session_capability_allowed("inventory:view"))
+    req(session_capability_cached("inventory:view"))
     frame <- retired_inventory_frame()
     if (is.null(frame)) {
       frame <- data.frame(
@@ -3046,7 +3064,7 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   observeEvent(input$retired_inventory_table_rows_selected, {
-    if (!session_capability_allowed("inventory:view")) return()
+    if (!session_capability_cached("inventory:view")) return()
     frame <- retired_inventory_frame()
     selected <- input$retired_inventory_table_rows_selected
     if (is.null(frame) || is.null(selected) || !length(selected)) return()
@@ -4007,7 +4025,7 @@ server <- function(input, output, session) {
   }, ignoreNULL = TRUE, ignoreInit = TRUE)
 
   output$sol_console_ui <- renderUI({
-    req(session_capability_allowed("sol:interactive"))
+    req(session_capability_cached("sol:interactive"))
     if (!isTRUE(sol_connected())) {
       if (!is.null(sol_error())) {
         div(class = "cops-error", style = "margin-top:8px;",
@@ -4444,7 +4462,7 @@ server <- function(input, output, session) {
 
   # Build inventory export text from current racks.csv + bmc_map.txt + snapshot
   inventory_export_text <- reactive({
-    if (!session_capability_allowed("inventory:view")) return("")
+    if (!session_capability_cached("inventory:view")) return("")
     config_reload()  # refresh when config changes
     layout_trigger()  # refresh when rack layout changes
     racks_path <- cops_racks_path()
@@ -4615,7 +4633,7 @@ server <- function(input, output, session) {
 
   # Dynamic IPMI summary (updates when config changes but does not rebuild tabs)
   output$cfg_ipmi_summary <- renderUI({
-    req(session_capability_allowed("*"))
+    req(session_capability_cached("*"))
     config_reload()
     cfg <- cops_load_clusters()
     cops_config_panel("Out-of-band IPMI",
@@ -4640,7 +4658,7 @@ server <- function(input, output, session) {
 
   # Dynamic cluster table (updates when cluster list changes)
   output$cfg_cluster_table <- renderUI({
-    req(session_capability_allowed("*"))
+    req(session_capability_cached("*"))
     config_reload()
     cfg <- cops_load_clusters()
 
@@ -4688,7 +4706,7 @@ server <- function(input, output, session) {
   https_test_message <- reactiveVal(NULL)
 
   output$https_status_view <- renderUI({
-    req(session_capability_allowed("auth:audit:view"))
+    req(session_capability_cached("auth:audit:view"))
     https_status_refresh()
     cops_https_status_ui(cops_https_certificate_snapshot())
   })
@@ -4703,7 +4721,7 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   output$https_test_result <- renderUI({
-    req(session_capability_allowed("auth:audit:view"))
+    req(session_capability_cached("auth:audit:view"))
     result <- https_test_message()
     if (is.null(result)) return(NULL)
     div(class = paste("cops-tls-probe", if (result$tls12 && result$tls13) "ok" else "warn"),
@@ -4716,12 +4734,12 @@ server <- function(input, output, session) {
 
   observeEvent(input$https_refresh,
                {
-                 if (!session_capability_allowed("auth:audit:view")) return()
+                 if (!session_capability_cached("auth:audit:view")) return()
                  https_status_refresh(https_status_refresh() + 1L)
                }, ignoreInit = TRUE)
 
   output$auth_status_summary <- renderUI({
-    req(session_capability_allowed("auth:audit:view"))
+    req(session_capability_cached("auth:audit:view"))
     div(
       p(strong("Identity Source: "), "Linux / SSSD (READ ONLY)"),
       p(strong("Authentication Mode: "), cops_auth_mode()),
@@ -4732,7 +4750,7 @@ server <- function(input, output, session) {
   })
 
   output$auth_mail_summary <- renderUI({
-    req(session_capability_allowed("auth:mail:view"))
+    req(session_capability_cached("auth:mail:view"))
     d <- cops_discover_mail()
     div(
       p(strong("Detected Transport: "), d$transport),
@@ -4880,7 +4898,7 @@ server <- function(input, output, session) {
           p(strong("Active Sessions: "), sessions)
         )
       ),
-      if (session_capability_allowed("auth:users:manage")) {
+      if (session_capability_cached("auth:users:manage")) {
         tagList(
           hr(),
           h5("COPS capabilities (extra)"),
@@ -5106,7 +5124,7 @@ server <- function(input, output, session) {
   perm_refresh <- reactiveVal(0L)
 
   observe({
-    if (!session_capability_allowed("auth:users:manage")) return()
+    if (!session_capability_cached("auth:users:manage")) return()
     updateSelectizeInput(session, "perm_capabilities",
                          choices = cops_all_capabilities(),
                          selected = character(0))
@@ -5117,7 +5135,7 @@ server <- function(input, output, session) {
   })
 
   output$perm_user_effective <- renderUI({
-    if (!session_capability_allowed("auth:users:manage")) {
+    if (!session_capability_cached("auth:users:manage")) {
       return(div(class = "cops-muted", "You do not have permission to manage COPS user permissions."))
     }
     u <- cops_or_dash(input$perm_user_name, "")
@@ -5138,7 +5156,7 @@ server <- function(input, output, session) {
   })
 
   output$perm_user_table <- DT::renderDT({
-    if (!session_capability_allowed("auth:users:view")) return(NULL)
+    if (!session_capability_cached("auth:users:view")) return(NULL)
     perm_refresh()
     q <- cops_or_dash(input$perm_search, "")
     df <- cops_user_capabilities_list(q, limit = 200L)
@@ -5197,13 +5215,13 @@ server <- function(input, output, session) {
   invitations_refresh <- reactiveVal(0L)
   invite_code_display <- reactiveVal(NULL)
   invitations_frame <- reactive({
-    req(session_capability_allowed("auth:enrollment"))
+    req(session_capability_cached("auth:enrollment"))
     invitations_refresh()
     cops_invitation_list(cops_or_dash(input$invite_search, ""), limit = 100L)
   })
 
   output$invite_code_display <- renderUI({
-    req(session_capability_allowed("auth:enrollment"))
+    req(session_capability_cached("auth:enrollment"))
     code <- invite_code_display()
     if (is.null(code)) return(NULL)
     div(class = "cops-ds-alert cops-ds-alert-info",
@@ -5213,7 +5231,7 @@ server <- function(input, output, session) {
   })
 
   output$invitations_table <- DT::renderDT({
-    if (!session_capability_allowed("auth:enrollment")) return(NULL)
+    if (!session_capability_cached("auth:enrollment")) return(NULL)
     df <- invitations_frame()
     if (nrow(df) == 0) df <- data.frame(
       invitation_id = character(), type = character(), target = character(),
@@ -5324,7 +5342,7 @@ server <- function(input, output, session) {
   output$cfg_color_scheme <- renderUI({
     config_reload()
     cfg_color_preview_trigger()
-    if (!session_capability_allowed("*")) {
+    if (!session_capability_cached("*")) {
       return(div(class = "cops-muted", "Color scheme editing requires admin rights."))
     }
 
@@ -5703,7 +5721,7 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   output$inventory_view <- renderUI({
-    req(session_capability_allowed("inventory:view"))
+    req(session_capability_cached("inventory:view"))
     div(class = "cops-asset-shell",
       div(class = "cops-asset-hero",
         div(class = "cops-asset-hero-copy",
@@ -5872,7 +5890,7 @@ server <- function(input, output, session) {
   # modal, and the Config shell is now stable so the modal is not dismissed
   # by background config reloads.
   output$cfg_cluster_form <- renderUI({
-    req(session_capability_allowed("*"))
+    req(session_capability_cached("*"))
     NULL
   })
 
@@ -5932,7 +5950,7 @@ server <- function(input, output, session) {
   })
 
   output$cfg_cluster_save_btn <- renderUI({
-    req(session_capability_allowed("*"))
+    req(session_capability_cached("*"))
     public <- trimws(cops_or_dash(input$cfg_cluster_public, ""))
     kind <- tolower(cops_or_dash(input$cfg_cluster_kind, "slurm"))
     head <- tolower(trimws(cops_or_dash(input$cfg_cluster_head, "")))
@@ -6119,7 +6137,7 @@ server <- function(input, output, session) {
   })
 
   output$cfg_edit_save_btn <- renderUI({
-    req(session_capability_allowed("*"))
+    req(session_capability_cached("*"))
     public <- trimws(cops_or_dash(input$cfg_edit_public, ""))
     kind <- tolower(cops_or_dash(input$cfg_edit_kind, "slurm"))
     head <- tolower(trimws(cops_or_dash(input$cfg_edit_head, "")))
@@ -6298,7 +6316,7 @@ server <- function(input, output, session) {
   }
 
   output$cfg_initiate_checklist <- renderUI({
-    req(session_capability_allowed("*"))
+    req(session_capability_cached("*"))
     steps <- initiate_steps()
     if (length(steps) == 0) return(NULL)
     items <- lapply(steps, function(s) {
@@ -6401,7 +6419,7 @@ server <- function(input, output, session) {
 
   # Read racks.csv into a data frame for table display
   inv_frame <- reactive({
-    req(session_capability_allowed("inventory:view"))
+    req(session_capability_cached("inventory:view"))
     inv_table_trigger()
     layout_trigger()
     inv_file_version()
@@ -6533,7 +6551,7 @@ server <- function(input, output, session) {
   # separate output so live CSV refreshes do not rebuild the enclosing tabset
   # or move the operator between Active Inventory and Retired Assets.
   output$cfg_inventory_kpis <- renderUI({
-    req(session_capability_allowed("inventory:view"))
+    req(session_capability_cached("inventory:view"))
     frame <- inv_frame()
     retired <- retired_inventory_frame()
     managed <- if (is.null(frame)) 0L else nrow(frame)
@@ -6571,7 +6589,7 @@ server <- function(input, output, session) {
 
   # Render the inventory table with Edit/Remove buttons per row
   output$cfg_inventory_table <- renderUI({
-    req(session_capability_allowed("inventory:view"))
+    req(session_capability_cached("inventory:view"))
     inv_table_trigger()
     inv_page()
     inv_page_size()
@@ -6807,7 +6825,7 @@ server <- function(input, output, session) {
 
   # Refresh button
   observeEvent(input$cfg_inv_refresh, {
-    if (!session_capability_allowed("inventory:view")) return()
+    if (!session_capability_cached("inventory:view")) return()
     inv_table_trigger(inv_table_trigger() + 1)
     showNotification("Inventory table refreshed", type = "message", duration = 2)
   })
@@ -6841,7 +6859,7 @@ server <- function(input, output, session) {
 
   # Poll per-node fetch progress summary
   fetch_progress_allowed <- reactive({
-    session_capability_allowed("collection:run")
+    session_capability_cached("collection:run")
   })
 
   fetch_progress <- reactivePoll(500, session,
@@ -7894,7 +7912,7 @@ server <- function(input, output, session) {
   ipmi_test_result <- reactiveVal(NULL)
 
   output$cfg_ipmi_test_result <- renderUI({
-    req(session_capability_allowed("*"))
+    req(session_capability_cached("*"))
     res <- ipmi_test_result()
     if (is.null(res)) return(NULL)
     if (isTRUE(res$ok)) {
@@ -7932,14 +7950,14 @@ server <- function(input, output, session) {
     cops_network_infographic_ui()
   })
   output$reports_page <- renderUI({
-    req(session_capability_allowed("inventory:view"))
+    req(session_capability_cached("inventory:view"))
     report_assets_trigger()
     invalidateLater(30000, session)
     cops_reports_page_ui()
   })
 
   output$reports_generation_status <- renderUI({
-    req(session_capability_allowed("inventory:view"))
+    req(session_capability_cached("inventory:view"))
     state <- report_regeneration_state()
     status <- cops_or_dash(state$status, "idle")
     if (identical(status, "idle")) return(NULL)
@@ -8193,7 +8211,7 @@ server <- function(input, output, session) {
   output$network_download_csv <- downloadHandler(
     filename = function() sprintf("cops-network-%s.csv", format(Sys.time(), "%Y%m%d_%H%M%S")),
     content = function(file) {
-      if (!session_data_allowed("nodes:view")) stop("Not authorized")
+      if (!session_data_allowed_fresh("nodes:view")) stop("Not authorized")
       m <- network_model()
       if (is.null(m) || is.null(m$interfaces_df) || nrow(m$interfaces_df) == 0) {
         writeLines("no data", file)
@@ -8206,7 +8224,7 @@ server <- function(input, output, session) {
   output$network_download_json <- downloadHandler(
     filename = function() sprintf("cops-network-%s.json", format(Sys.time(), "%Y%m%d_%H%M%S")),
     content = function(file) {
-      if (!session_data_allowed("nodes:view")) stop("Not authorized")
+      if (!session_data_allowed_fresh("nodes:view")) stop("Not authorized")
       m <- network_model()
       if (is.null(m)) {
         writeLines("{}", file)

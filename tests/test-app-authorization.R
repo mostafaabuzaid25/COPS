@@ -8,6 +8,7 @@
 expect <- function(ok, message) if (!isTRUE(ok)) stop(message, call. = FALSE)
 
 app <- paste(readLines("app.R", warn = FALSE), collapse = "\n")
+count_fixed <- function(needle) length(strsplit(app, needle, fixed = TRUE)[[1]]) - 1L
 
 expect(!file.exists("R/auth_server.R"),
        "unused weaker duplicate authentication server remains deleted")
@@ -20,9 +21,15 @@ expect(grepl('observeEvent(input$node_click, {\n    if (!session_data_allowed("n
 expect(grepl('observeEvent(input$network_subnet_click, {\n    if (!session_data_allowed("nodes:view")) return()',
              app, fixed = TRUE),
        "direct network-detail injection is capability guarded")
-expect(grepl('output$reports_page <- renderUI({\n    req(session_capability_allowed("inventory:view"))',
+expect(grepl('output$reports_page <- renderUI({\n    req(session_capability_cached("inventory:view"))',
              app, fixed = TRUE),
        "report center requires its read capability")
+expect(grepl('session_data_allowed_fresh <- function', app, fixed = TRUE) &&
+       grepl('session_capability_cached("collection:run")', app, fixed = TRUE),
+       "read-only polling uses session-cached capabilities with a separate fresh guard")
+expect(count_fixed('if (!session_data_allowed_fresh("racks:view")) stop("Not authorized")') >= 2L &&
+       count_fixed('if (!session_data_allowed_fresh("nodes:view")) stop("Not authorized")') >= 2L,
+       "rack and network data downloads revalidate fresh authorization")
 expect(grepl('output$export_report_btn <- downloadHandler(', app, fixed = TRUE) &&
        grepl('if (!session_capability_allowed("inventory:view")) stop("Not authorized")',
              app, fixed = TRUE),
