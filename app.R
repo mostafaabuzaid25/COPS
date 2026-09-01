@@ -1411,9 +1411,8 @@ server <- function(input, output, session) {
       lapply(type_items, function(item) {
         div(class = "cops-type-legend-item",
           span(class = "cops-type-legend-swatch",
-               style = sprintf("background:%s; box-shadow:0 0 6px %s;",
-                               cops_type_color(item$type), cops_type_color(item$type))),
-          item$label)
+               style = sprintf("background:%s;", cops_type_color(item$type))),
+          span(class = "cops-rack-key-label", item$label))
       })
     )
 
@@ -1426,8 +1425,8 @@ server <- function(input, output, session) {
             cops_cluster_color(cl$name)
           div(class = "cops-cluster-legend-item",
             span(class = "cops-cluster-legend-dot",
-                 style = sprintf("background:%s; box-shadow:0 0 6px %s;", cl_color, cl_color)),
-            cl$public_name)
+                 style = sprintf("background:%s;", cl_color)),
+            span(class = "cops-rack-key-label", cl$public_name))
         })
       )
     } else NULL
@@ -1457,16 +1456,31 @@ server <- function(input, output, session) {
 
     div(class = wrap_class,
       div(class = "cops-rack-grid", style = grid_style, rack_divs),
-      div(class = "cops-rack-legend-overlay",
-        div(class = "cops-rack-legend-block cops-rack-legend-left",
-          div(class = "cops-rack-legend-heading", "Type"),
+      div(class = "cops-rack-legend-overlay cops-rack-keybar",
+        div(class = "cops-rack-legend-block cops-rack-legend-right cops-rack-key-card cops-rack-key-mode",
+          div(class = "cops-rack-key-head",
+            div(class = "cops-rack-key-title",
+              span(class = "cops-rack-key-marker is-view"),
+              "Active view"),
+            span(class = "cops-rack-key-current", mode_heading)),
+          mode_legend),
+        div(class = "cops-rack-legend-block cops-rack-legend-left cops-rack-key-card",
+          div(class = "cops-rack-key-head",
+            div(class = "cops-rack-key-title",
+              span(class = "cops-rack-key-marker is-type"),
+              "Asset types"),
+            span(class = "cops-rack-key-count", sprintf("%d types", length(type_items)))),
           type_legend),
-        div(class = "cops-rack-legend-block cops-rack-legend-center",
-          div(class = "cops-rack-legend-heading", "Cluster"),
-          cluster_legend),
-        div(class = "cops-rack-legend-block cops-rack-legend-right",
-          div(class = "cops-rack-legend-heading", mode_heading),
-          mode_legend)
+        div(class = "cops-rack-legend-block cops-rack-legend-center cops-rack-key-card",
+          div(class = "cops-rack-key-head",
+            div(class = "cops-rack-key-title",
+              span(class = "cops-rack-key-marker is-cluster"),
+              "Clusters"),
+            span(class = "cops-rack-key-count",
+                 sprintf("%d configured", length(cfg$clusters)))),
+          if (is.null(cluster_legend))
+            div(class = "cops-rack-key-empty", "No cluster colors configured")
+          else cluster_legend)
       )
     )
   })

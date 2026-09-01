@@ -97,6 +97,16 @@ expect(grepl('rack_page_size <- reactiveVal(8L)', app, fixed = TRUE) &&
 expect(grepl(".cops-rack-grid .cops-slot-hostname", base_css, fixed = TRUE) &&
        grepl("text-overflow: clip", base_css, fixed = TRUE),
        "rack hostnames must use the non-truncating label style")
+expect(grepl("cops-rack-keybar", app, fixed = TRUE) &&
+       grepl("cops-rack-key-card", app, fixed = TRUE) &&
+       grepl(".cops-rack-keybar", css, fixed = TRUE) &&
+       grepl(".cops-overview-key-item", css, fixed = TRUE),
+       "rack legends must use the compact responsive key-card layout")
+overview_key <- as.character(cops_render_legend("overview"))
+expect(grepl("cops-overview-key-item", overview_key, fixed = TRUE) &&
+       all(vapply(c("Node", "ON / OFF", "Power W", "Scheduler", "CPU", "GPU", "Cluster"),
+                  function(label) grepl(label, overview_key, fixed = TRUE), logical(1))),
+       "the overview key must expose each displayed label as a readable chip")
 
 long_name <- "comp-supercompute-023.domain"
 long_slot <- list(

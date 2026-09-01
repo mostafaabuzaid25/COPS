@@ -731,9 +731,9 @@ cops_slot_tooltip <- function(device, node, mode_value) {
 #' inlet temperature is never confused with GPU temperature (rule 11).
 cops_render_legend <- function(mode) {
   if (identical(mode, "overview")) {
-    return(div(class = "cops-legend",
-      div(class = "cops-legend-note",
-          "Node · ON/OFF · power (W) · scheduler state · CPU · GPU · cluster")))
+    fields <- c("Node", "ON / OFF", "Power W", "Scheduler", "CPU", "GPU", "Cluster")
+    return(div(class = "cops-legend cops-overview-key",
+      lapply(fields, function(field) span(class = "cops-overview-key-item", field))))
   }
   if (mode %in% c("slurm", "health", "power_state")) {
     pal <- switch(mode,
