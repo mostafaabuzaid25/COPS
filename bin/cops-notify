@@ -1,6 +1,34 @@
 #!/usr/bin/env Rscript
 # bin/cops-notify — operational notification CLI
 
+# systemd injects the deployment EnvironmentFile, but an administrator running
+# this CLI directly does not inherit it.  Read the same file without invoking a
+# shell, and never overwrite an explicit caller-provided value.  Otherwise a
+# production test command silently falls back to the repository's example.edu
+# development routing even though the timer uses the correct live config.
+env_file <- Sys.getenv("COPS_ENV_FILE", "/etc/cops/cops.env")
+if (nzchar(env_file) && file.exists(env_file)) {
+  for (line in readLines(env_file, warn = FALSE)) {
+    line <- trimws(line)
+    if (!nzchar(line) || startsWith(line, "#")) next
+    match <- regexec("^([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*=[[:space:]]*(.*)$", line)
+    fields <- regmatches(line, match)[[1L]]
+    if (length(fields) != 3L) next
+    key <- fields[[2L]]
+    value <- fields[[3L]]
+    if (nchar(value) >= 2L) {
+      first <- substr(value, 1L, 1L)
+      last <- substr(value, nchar(value), nchar(value))
+      if ((first == '"' && last == '"') || (first == "'" && last == "'")) {
+        value <- substr(value, 2L, nchar(value) - 1L)
+      }
+    }
+    if (!nzchar(Sys.getenv(key, unset = ""))) {
+      do.call(Sys.setenv, stats::setNames(list(value), key))
+    }
+  }
+}
+
 app_dir <- Sys.getenv("COPS_APP_DIR", ".")
 if (nzchar(app_dir) && dir.exists(app_dir)) setwd(app_dir)
 

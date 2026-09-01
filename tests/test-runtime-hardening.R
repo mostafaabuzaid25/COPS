@@ -13,6 +13,10 @@ lock_at <- regexpr("dir.create(worker_lock", notify_cli, fixed = TRUE)[1]
 db_at <- regexpr("cops_notify_init_db()", notify_cli, fixed = TRUE)[1]
 expect(lock_at > 0L && db_at > lock_at,
        "notification evaluator must own its process lock before touching SQLite")
+env_at <- regexpr('COPS_ENV_FILE', notify_cli, fixed = TRUE)[1]
+app_dir_at <- regexpr('app_dir <- Sys.getenv', notify_cli, fixed = TRUE)[1]
+expect(env_at > 0L && app_dir_at > env_at,
+       "direct notification CLI use loads the deployment environment before choosing paths")
 
 refresh_cli <- paste(readLines("bin/cops-refresh", warn = FALSE), collapse = "\n")
 notify_at <- tail(gregexpr('"$BASE/bin/cops-notify" process', refresh_cli,

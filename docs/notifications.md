@@ -182,6 +182,12 @@ bin/cops-notify weekly-report --send
 bin/cops-weekly-report --dry-run
 ```
 
+The command-line tool reads `/etc/cops/cops.env` (or `COPS_ENV_FILE`) before
+choosing its application, routing, and database paths. Explicit environment
+variables still take precedence. This makes an administrator's direct CLI run
+use the same external production configuration as the systemd worker instead
+of the repository's development fallback.
+
 ## Database
 
 Persistent state lives in SQLite:

@@ -27,6 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for dependency-lock completeness, and focused contention/recovery tests.
 - Corrected collector and notification documentation to match the concurrent
   Slurm fanout and timer-owned notification runtime.
+- Made direct `cops-notify` CLI runs load the same deployment environment as
+  systemd. This prevents production test mail from silently using repository
+  placeholder routing when invoked from an administrator shell.
 
 ### Stateful incidents and Service Availability
 
