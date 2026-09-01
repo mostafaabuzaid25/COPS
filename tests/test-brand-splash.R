@@ -21,6 +21,7 @@ stopifnot(
   !grepl("Preparing secure login", html, fixed = TRUE),
   !grepl("10s", html, fixed = TRUE),
   grepl("setToken(t)", token_html, fixed = TRUE),
+  grepl("__COPS_NO_SESSION__", token_html, fixed = TRUE),
   grepl("localStorage.getItem('cops_session_token') || ''", token_html, fixed = TRUE),
   grepl("cops_login_submit_state", token_html, fixed = TRUE),
   grepl("button.disabled = !!pending", token_html, fixed = TRUE),
@@ -29,6 +30,12 @@ stopifnot(
   grepl("#cops_login_btn:disabled", shell_css, fixed = TRUE),
   grepl("session$onFlushed(function()", app_source, fixed = TRUE),
   grepl("auth_ready(TRUE)", app_source, fixed = TRUE)
+)
+
+stopifnot(
+  grepl('if (identical(tok, "__COPS_NO_SESSION__")) tok <- ""', app_source, fixed = TRUE),
+  grepl("window.setTimeout(reveal, 2000)", app_source, fixed = TRUE),
+  grepl("}, delay = 0.5)", app_source, fixed = TRUE)
 )
 
 stopifnot(

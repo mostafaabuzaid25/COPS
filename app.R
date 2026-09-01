@@ -205,7 +205,7 @@ ui <- fluidPage(
           if (shell.parentNode) shell.parentNode.removeChild(shell);
           var username = document.getElementById('cops_login_username');
           if (username) username.focus();
-        }, reduced ? 0 : 320);
+        }, reduced ? 0 : 120);
       }
 
       if (typeof Shiny !== 'undefined' && Shiny.addCustomMessageHandler) {
@@ -216,12 +216,12 @@ ui <- fluidPage(
             reveal();
           } else {
             if (debounce) window.clearTimeout(debounce);
-            debounce = window.setTimeout(reveal, 800);
+            debounce = window.setTimeout(reveal, 100);
           }
         });
       }
       // Hard cap: if the server never sends cops:ui-ready, never trap the user.
-      window.setTimeout(reveal, 5000);
+      window.setTimeout(reveal, 2000);
     })();
   )---")),
 
@@ -421,6 +421,7 @@ server <- function(input, output, session) {
       return()
     }
     tok <- input$cops_session_token
+    if (identical(tok, "__COPS_NO_SESSION__")) tok <- ""
     if (!is.character(tok) || !nzchar(tok)) {
       revoke_console_session(session_token())
       session_token(NULL)
@@ -465,7 +466,7 @@ server <- function(input, output, session) {
       if (!isTRUE(session$isClosed()) && !isTRUE(isolate(auth_ready()))) {
         auth_ready(TRUE)
       }
-    }, delay = 1.5)
+    }, delay = 0.5)
   }, once = TRUE)
 
   # Refresh auth mode periodically

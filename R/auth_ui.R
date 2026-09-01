@@ -11,10 +11,14 @@ cops_auth_token_ui <- function() {
     tags$script(HTML("
       (function() {
         var setToken = function(t) {
+          // Use an explicit sentinel for an empty localStorage result. The
+          // hidden input also starts empty, so another empty string can be
+          // coalesced and leave the server waiting for its fallback timer.
+          var value = t || '__COPS_NO_SESSION__';
           if (typeof Shiny !== 'undefined' && Shiny.setInputValue) {
-            Shiny.setInputValue('cops_session_token', t || '', {priority: 'event'});
+            Shiny.setInputValue('cops_session_token', value, {priority: 'event'});
           } else {
-            $('#cops_session_token').val(t || '').trigger('input');
+            $('#cops_session_token').val(value).trigger('input');
           }
         };
         Shiny.addCustomMessageHandler('cops_auth_token', function(message) {
