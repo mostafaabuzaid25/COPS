@@ -635,7 +635,7 @@ server <- function(input, output, session) {
 
   rack_mode <- reactiveVal("overview")
   rack_page <- reactiveVal(1)
-  rack_page_size <- reactiveVal(12)
+  rack_page_size <- reactiveVal(8)
   rack_row_count <- reactiveVal(2)
   rack_pdu_trigger <- reactiveVal(0)
   rack_pdu_selected <- reactiveVal(NULL)
@@ -1006,13 +1006,6 @@ server <- function(input, output, session) {
       rack_page_size(ps)
       rack_page(1)
     }
-  }, ignoreInit = TRUE)
-
-  observeEvent(input$rack_rows, {
-    rows <- suppressWarnings(as.integer(input$rack_rows))
-    if (!is.finite(rows) || rows < 1L) rows <- 2L
-    rack_row_count(rows)
-    rack_page(1)
   }, ignoreInit = TRUE)
 
   # --- add / remove racks ---------------------------------------------------
