@@ -680,10 +680,12 @@ server <- function(input, output, session) {
   # The supervised refresh service owns collection. Starting a refresher from
   # every browser session creates duplicate writers and mixed snapshots.
 
-  # The raw backend payload (before rack merge). Seeded from disk cache so
-  # the first render is instant if a cache exists from a previous session.
-  initial_snapshot <- cops_cache_read()
-  raw_snapshot <- reactiveVal(initial_snapshot)
+  # The raw backend payload (before rack merge) is deliberately lazy. Loading
+  # the ~50 MB merged snapshot while the login page is being established made
+  # first paint wait on fleet data and caused anonymous/expired sessions to
+  # reparse every collection update. The authenticated shell can render
+  # immediately; the polling observer below hydrates fleet data afterwards.
+  raw_snapshot <- reactiveVal(NULL)
   cache_mtime <- reactiveVal(NULL)
   refresh_in_progress <- reactiveVal(FALSE)
   time_machine_trigger <- reactiveVal(0L)
@@ -707,16 +709,20 @@ server <- function(input, output, session) {
   # content hash run solely when the file actually changed.  The hash prevents
   # redundant re-renders when the file was rewritten with identical data
   # (e.g. the same snapshot re-merged).
-  snapshot_hash <- reactiveVal(cops_cache_content_id())
+  snapshot_hash <- reactiveVal("")
   cache_size <- reactiveVal(NULL)
   observe({
     invalidateLater(1000, session)
+    # Authentication pages do not need fleet data. This also stops stale login
+    # tabs and public health probes from loading snapshots in the Shiny event
+    # loop whenever the collector publishes a new file.
+    if (!isTRUE(authenticated())) return()
     info <- cops_cache_info()
     if (is.null(info)) return()
     prev <- cache_mtime()
     prev_size <- cache_size()
     # mtime has 1s resolution, so a same-second rewrite is caught via size.
-    unchanged <- !is.null(prev) && info$mtime <= prev &&
+    unchanged <- !is.null(raw_snapshot()) && !is.null(prev) && info$mtime <= prev &&
       !is.null(prev_size) && identical(info$size, prev_size)
     if (unchanged) return()
     cache_size(info$size)
@@ -740,6 +746,12 @@ server <- function(input, output, session) {
       if (isTRUE(refresh_in_progress())) refresh_in_progress(FALSE)
     }
   })
+
+  # Release the session's large snapshot reference on logout/revocation. The
+  # bounded process cache remains available for a fast subsequent sign-in.
+  observeEvent(authenticated(), {
+    if (!isTRUE(authenticated())) raw_snapshot(NULL)
+  }, ignoreInit = TRUE)
 
   # Read the local racks file. Re-read only when layout_trigger changes
   # (after edits). No polling — the trigger fires explicitly on save.

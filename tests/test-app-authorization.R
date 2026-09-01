@@ -39,6 +39,11 @@ expect(count_fixed('if (!session_capability_cached("sensors:view"))') >= 1L &&
        grepl('Starting a new remote telemetry process is an operation boundary',
              app, fixed = TRUE),
        "one-second telemetry display polling is cached while process starts revalidate")
+expect(grepl('raw_snapshot <- reactiveVal(NULL)', app, fixed = TRUE) &&
+       grepl('if (!isTRUE(authenticated())) return()\n    info <- cops_cache_info()',
+             app, fixed = TRUE) &&
+       !grepl('initial_snapshot <- cops_cache_read()', app, fixed = TRUE),
+       "login and anonymous sessions never synchronously load the fleet snapshot")
 expect(count_fixed('if (!session_data_allowed_fresh("racks:view")) stop("Not authorized")') >= 2L &&
        count_fixed('if (!session_data_allowed_fresh("nodes:view")) stop("Not authorized")') >= 2L,
        "rack and network data downloads revalidate fresh authorization")
