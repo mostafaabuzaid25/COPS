@@ -276,6 +276,7 @@ cops_tab_overview <- function(node) {
   bmc <- if (is.null(node$bmc)) list() else node$bmc
   hw <- if (is.null(node$hardware)) list() else node$hardware
   os <- if (is.null(node$os)) list() else node$os
+  power_cap <- cops_bmc_power_cap(bmc)
   health <- if (is.null(node$health)) list(state = "UNKNOWN", reasons = list()) else node$health
   sources <- if (is.null(node$sources)) list(ipmi = list(state = "missing"), ssh = list(state = "missing"), slurm = list(state = "missing")) else node$sources
   loc <- if (is.null(node$location) || is.null(node$location$rack)) {
@@ -338,10 +339,11 @@ cops_tab_overview <- function(node) {
     )
   )
 
+  power_max <- if (is.finite(power_cap) && power_cap > 0) power_cap else COPS_SCALE_MAX$power
   power_card <- cops_ds_card(title = "Power", compact = TRUE,
     cops_ds_dl(
       cops_ds_kv("Server power",
-        cops_ds_progress(cops_metric_value(bmc$power_w), max_value = 5000, unit = "W", mode = "power")),
+        cops_ds_progress(cops_metric_value(bmc$power_w), max_value = power_max, unit = "W", mode = "power")),
       cops_ds_kv("Power state", cops_or_dash(bmc$power_state))
     )
   )
@@ -1333,6 +1335,23 @@ cops_fmt_uptime <- function(seconds) {
   hours <- floor((seconds %% 86400) / 3600)
   sprintf("%d day%s %d hour%s", days, if (days == 1) "" else "s",
           hours, if (hours == 1) "" else "s")
+}
+
+cops_bmc_power_cap <- function(bmc) {
+  sdr <- if (is.null(bmc$sdr) || !is.list(bmc$sdr)) list() else bmc$sdr
+  raw <- if (!is.null(sdr$raw)) as.character(sdr$raw) else ""
+  if (!nzchar(raw)) return(NA_real_)
+  if (!exists("cops_psu_info", mode = "function")) return(NA_real_)
+  psus <- cops_psu_info(raw)
+  n <- length(psus)
+  if (n == 0L) return(NA_real_)
+  powers <- vapply(psus, function(p) cops_or_num(p$power_w, NA_real_), 0)
+  if (!any(is.finite(powers))) return(NA_real_)
+  # If only one PSU candidate and SDR does not explicitly mention psu/power supply,
+  # the "Current 1/Voltage 1" pair is likely a chassis rail, not a per-PSU cap.
+  has_psu <- isTRUE(sdr$has_psu) || grepl("(?i)psu|power supply", raw, perl = TRUE)
+  if (n <= 1L && !has_psu) return(NA_real_)
+  sum(powers, na.rm = TRUE)
 }
 
 cops_slurm_applicable <- function(node) {

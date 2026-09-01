@@ -90,9 +90,14 @@ cops_psu_info <- function(sdr_raw) {
   for (i in 1:12) {
     # Dell/iDRAC exposes 1-based Current/Voltage sensors. NVIDIA DGX A100
     # exposes 0-based PWR_PSU/TEMP_PSU/STATUS_PSU sensors instead.
+    # Some iDRAC variants prefix the sensors with "PSU" (e.g. "PSU Current 1").
     sensor_idx <- i - 1L
     cur <- cops_sdr_numeric(sdr_raw, paste0("^Current ", i, "\\s*\\|"))
     vol <- cops_sdr_numeric(sdr_raw, paste0("^Voltage ", i, "\\s*\\|"))
+    psu_cur <- cops_sdr_numeric(sdr_raw, paste0("^PSU Current ", i, "\\s*\\|"))
+    psu_vol <- cops_sdr_numeric(sdr_raw, paste0("^PSU Voltage ", i, "\\s*\\|"))
+    if (!is.finite(cur) && is.finite(psu_cur)) cur <- psu_cur
+    if (!is.finite(vol) && is.finite(psu_vol)) vol <- psu_vol
     pwr <- cops_sdr_numeric(sdr_raw, paste0("^PWR_PSU", sensor_idx, "\\s*\\|"))
     temp <- cops_sdr_numeric(sdr_raw, paste0("^TEMP_PSU", sensor_idx, "\\s*\\|"))
     if (!is.finite(pwr) && is.finite(cur) && is.finite(vol)) pwr <- cur * vol
@@ -100,6 +105,8 @@ cops_psu_info <- function(sdr_raw) {
     statuses <- c(
       cops_sdr_health(sdr_raw, paste0("^Current ", i, "\\s*\\|")),
       cops_sdr_health(sdr_raw, paste0("^Voltage ", i, "\\s*\\|")),
+      cops_sdr_health(sdr_raw, paste0("^PSU Current ", i, "\\s*\\|")),
+      cops_sdr_health(sdr_raw, paste0("^PSU Voltage ", i, "\\s*\\|")),
       cops_sdr_health(sdr_raw, paste0("^PWR_PSU", sensor_idx, "\\s*\\|")),
       cops_sdr_health(sdr_raw, paste0("^TEMP_PSU", sensor_idx, "\\s*\\|")),
       cops_sdr_health(sdr_raw, paste0("^STATUS_PSU", sensor_idx, "\\s*\\|")))
