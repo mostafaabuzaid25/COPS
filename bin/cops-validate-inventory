@@ -11,6 +11,7 @@ path <- if (length(args) >= 1) args[1] else "config/racks.csv"
 base <- Sys.getenv("COPS_BASE", getwd())
 if (!file.exists(path)) path <- file.path(base, path)
 
+suppressPackageStartupMessages(source(file.path(base, "R", "utils.R")))
 suppressPackageStartupMessages(source(file.path(base, "R", "inventory_validator.R")))
 
 result <- cops_inventory_validate(path)

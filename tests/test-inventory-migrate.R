@@ -38,6 +38,14 @@ inventory <- data.frame(
 )
 expect(cops_inventory_write(inventory, inventory_path), "test inventory write")
 
+# The standalone validator must load its own utility dependencies rather than
+# relying on the Shiny application having sourced them first.
+validator_output <- system2(
+  file.path(repo, "bin", "cops-validate-inventory"),
+  inventory_path, stdout = TRUE, stderr = TRUE)
+expect(is.null(attr(validator_output, "status")),
+       paste("standalone inventory validator failed:", paste(validator_output, collapse = "\n")))
+
 # Export
 json <- cops_inventory_export_bundle(bundle)
 expect(file.exists(bundle), "bundle path was written")
