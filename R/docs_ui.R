@@ -6,6 +6,11 @@
 #' Return the curated documentation catalog exposed in the application.
 cops_docs_catalog <- function() {
   docs <- list(
+    list(id = "about-cops", title = "About COPS",
+         path = "docs/about-cops.md", category = "Start Here",
+         audience = "Everyone", icon = "circle-info", featured = FALSE,
+         summary = "What COPS is, why it was created, and the mission and vision behind the project.",
+         keywords = "about cops mission vision rcci cwru origin philosophy"),
     list(id = "documentation-center", title = "Documentation Center",
          path = "docs/documentation-center.md", category = "Start Here",
          audience = "Everyone", icon = "compass", featured = TRUE,

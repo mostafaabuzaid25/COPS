@@ -16,6 +16,7 @@ authentication and authorization.
 
 | Goal | Start with |
 |---|---|
+| Understand what COPS is and why it was created | [About COPS](about-cops.md) |
 | Learn the interface and normal workflows | [User Guide](user-guide.md) |
 | Confirm whether a capability exists | [Feature Reference](feature-reference.md) |
 | Resolve an operational symptom | [Troubleshooting](troubleshooting.md) |

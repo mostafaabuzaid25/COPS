@@ -29,7 +29,8 @@ Clicking a rack or topology node opens a seven-tab drawer: **Overview**,
 **Maintenance**.
 
 The complete implemented feature map is in
-[`docs/feature-reference.md`](docs/feature-reference.md). Operators should start
+[`docs/feature-reference.md`](docs/feature-reference.md). New readers should start
+with [`About COPS`](docs/about-cops.md); operators should start
 with the [`User Guide`](docs/user-guide.md).
 
 ## Architecture
