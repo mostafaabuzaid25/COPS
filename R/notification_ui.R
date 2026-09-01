@@ -264,8 +264,7 @@ cops_notify_config_ui <- function() {
             actionButton("notify_delivery_refresh", "Refresh", icon = icon("sync"),
                          class = "cops-ds-btn cops-ds-btn-sm cops-ds-btn-outline")),
           uiOutput("notify_deliveries_panel")),
-        tabPanel("Settings & Routing", value = "settings", uiOutput("notify_settings_panel")),
-        tabPanel("Metric Explorer", value = "metrics", cops_metric_explorer_ui())
+        tabPanel("Settings & Routing", value = "settings", uiOutput("notify_settings_panel"))
       )
     )
   )

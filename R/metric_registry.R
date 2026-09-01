@@ -43,9 +43,8 @@ COPS_RULE_METRICS <- list(
   list(id = "psu_power",        label = "PSU Power",                unit = "W",   category = "Power", path = c("bmc", "psu", "power"), data_type = "numeric", per_component = "psu_id")
 )
 
-# Fast, high-signal catalog for the rule editor. The complete dynamic registry
-# remains available in Metric Explorer, but opening a rule must not scan every
-# sensor, NIC, filesystem, and GPU device across the data center.
+# Fast, high-signal catalog for the rule editor. Opening a rule must not scan
+# every sensor, NIC, filesystem, and GPU device across the data center.
 COPS_RULE_OVERVIEW_METRIC_GROUPS <- list(
   "Availability & Collection" = c(
     "ssh_status", "bmc_status", "power_state", "snapshot_age_min"
@@ -269,53 +268,6 @@ cops_metric_registry <- function(data) {
 
   cops_app_cache_set("metric_registry", reg, version)
   reg
-}
-
-#' Build a long-form metric data frame from a snapshot.
-cops_metric_registry_df <- function(data) {
-  reg <- cops_metric_registry(data)
-  nodes <- if (is.null(data$nodes)) list() else data$nodes
-
-  # Cache the long-form data frame by snapshot timestamp; it is read-only for a
-  # given snapshot. The value columns will only change when the snapshot changes.
-  version <- cops_or_dash(data$meta$generated_at, "")
-  if (!nzchar(version)) version <- paste0("n_", length(nodes))
-  cached <- cops_app_cache_get("metric_registry_df", version)
-  if (!is.null(cached)) return(cached)
-
-  now <- format(Sys.time(), "%Y-%m-%d %H:%M:%S")
-  rows <- list()
-
-  for (hostname in names(nodes)) {
-    node <- nodes[[hostname]]
-    for (m in reg) {
-      v <- cops_rule_extract_metric(node, m$id, nodes, data$meta, reg)
-      if (is.null(v$raw) || is.na(v$raw)) next
-      rows <- c(rows, list(data.frame(
-        metric_id = m$id,
-        display_name = m$label,
-        category = m$category,
-        source = paste(m$path, collapse = "."),
-        component = cops_or_dash(m$per_component, ""),
-        value = v$raw,
-        unit = v$unit,
-        hostname = hostname,
-        rule_capable = "Yes",
-        stringsAsFactors = FALSE
-      )))
-    }
-  }
-
-  if (length(rows) == 0) return(data.frame(
-    metric_id = character(0), display_name = character(0), category = character(0),
-    source = character(0), component = character(0), value = character(0),
-    unit = character(0), hostname = character(0), rule_capable = character(0),
-    stringsAsFactors = FALSE
-  ))
-
-  df <- do.call(rbind, rows)
-  cops_app_cache_set("metric_registry_df", df, version)
-  df
 }
 
 #' Stable, filesystem-friendly metric id from a prefix and label.

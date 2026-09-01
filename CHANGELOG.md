@@ -345,7 +345,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added `R/metric_registry.R` with a metadata-driven metric catalog.
   The registry includes CPU, memory, GPU, storage, filesystem,
   network, BMC sensors, power/PSU, SEL, availability, and Slurm
-  metrics, plus a `Metric Explorer` panel for browsing live values.
+  metrics used by notification rule evaluation.
 
 #### Bug fixes
 

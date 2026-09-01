@@ -82,23 +82,6 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data,
                                  )))
   }, server = FALSE)
 
-  # --- Metric Explorer ---
-  output$metric_explorer_table <- DT::renderDT({
-    req(authorized("notifications:view"))
-    req(identical(input$config_tabs, "Notifications"),
-        identical(input$notify_section, "metrics"))
-    rules_trigger()
-    data <- view_data()
-    if (is.null(data) || is.null(data$nodes)) return(NULL)
-    reg <- cops_metric_registry_df(data)
-    search <- tolower(cops_or_dash(input$metric_explorer_search, ""))
-    if (nzchar(search)) {
-      reg <- reg[grepl(search, tolower(paste(reg$metric_id, reg$display_name, reg$category, reg$component, sep = " "))), ]
-    }
-    DT::datatable(reg[, c("metric_id", "display_name", "category", "source", "component", "value", "unit", "hostname")],
-                  rownames = FALSE, options = list(dom = "tip", pageLength = 15, scrollX = TRUE))
-  })
-
   # --- Rule editor modal title ---
   output$rule_editor_title <- renderUI({
     req(authorized("notifications:manage"))
@@ -346,7 +329,6 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data,
 
   outputOptions(output, "rule_table", suspendWhenHidden = TRUE)
   outputOptions(output, "rule_detail_panel", suspendWhenHidden = TRUE)
-  outputOptions(output, "metric_explorer_table", suspendWhenHidden = TRUE)
 
   output$rule_trigger_result <- renderText({
     req(authorized("notifications:test"))

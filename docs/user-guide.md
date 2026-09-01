@@ -330,7 +330,6 @@ history and rule catalogs do not slow unrelated configuration pages.
 - **Deliveries** — outbox status, transport, attempts, timestamps, and errors.
 - **Settings & Routing** — global enablement, built-in feeds, recipient groups,
   retry policy, and flood caps.
-- **Metric Explorer** — collected values available to metric rules.
 
 ![Notification pipeline](infographics/notification-pipeline.svg)
 
@@ -431,7 +430,7 @@ are remote code execution by design.
 | **Auth Status** | Identity/mail/authentication state and audit evidence |
 | **Security** | HTTPS certificate health, protocol testing, and proxy-boundary status |
 | **Users & Access** | Add/invite Linux users, approve/disable access, roles, and extra grants |
-| **Notifications** | Rules, routing, worker, outbox, and metric explorer |
+| **Notifications** | Rules, routing, worker, outbox, and delivery history |
 | **Infrastructure** | IPMI settings, hardware chassis groups, and Fetch Data |
 | **Color Scheme** | Global category/metric palettes with live preview |
 

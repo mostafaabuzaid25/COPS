@@ -123,27 +123,6 @@ cops_rule_list_ui <- function() {
   )
 }
 
-#' Metric explorer embedded inside Config > Notifications > Metric Explorer.
-cops_metric_explorer_ui <- function() {
-  tagList(
-    h4("Metric Explorer"),
-    div(class = "cops-ds-card compact",
-      div(class = "cops-ds-card-header", "Metric Explorer"),
-      div(class = "cops-ds-card-body",
-        p(class = "cops-muted", "Browse metrics currently exposed by the rule system."),
-        textInput("metric_explorer_search", "Search metrics", value = "", width = "300px"),
-        DT::dataTableOutput("metric_explorer_table")
-      )
-    ),
-    br()
-  )
-}
-
-#' Compatibility wrapper for callers that still need both rule panels.
-cops_rule_manager_ui <- function() {
-  tagList(cops_rule_list_ui(), cops_metric_explorer_ui())
-}
-
 #' Rule detail panel with status and actions.
 cops_rule_detail_ui <- function(rule, cond_status, email_status, events, outbox, can_admin = TRUE) {
   if (is.null(rule)) {
@@ -295,7 +274,7 @@ cops_rule_editor_modal <- function() {
         )
       ),
       div(class = "cops-muted",
-          "This list contains the most useful availability, thermal, power, capacity, GPU, storage, and collection metrics. Use Metric Explorer for the full sensor catalog."),
+          "This list contains the supported availability, thermal, power, capacity, GPU, storage, and collection metrics."),
       uiOutput("rule_metric_health")),
       conditionalPanel(
         condition = "input.rule_condition_type == 'service_availability'",

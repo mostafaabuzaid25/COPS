@@ -19,15 +19,16 @@ fail <- function(message) stop(message, call. = FALSE)
 cops_notify_db <- function(...) fail("notification shell touched SQLite")
 cops_discover_mail <- function(...) fail("notification shell probed sendmail")
 cops_notify_worker_status_read <- function(...) fail("notification shell read worker state")
-cops_metric_registry_df <- function(...) fail("notification shell scanned metrics")
-
 started <- proc.time()[["elapsed"]]
 markup <- as.character(cops_notify_config_ui())
 elapsed <- proc.time()[["elapsed"]] - started
 
-for (label in c("Overview", "Rules", "Deliveries", "Settings &amp; Routing",
-                "Metric Explorer")) {
+for (label in c("Overview", "Rules", "Deliveries", "Settings &amp; Routing")) {
   if (!grepl(label, markup, fixed = TRUE)) fail(paste("missing notification section:", label))
+}
+if (grepl("Metric Explorer", markup, fixed = TRUE) ||
+    grepl("metric_explorer", markup, fixed = TRUE)) {
+  fail("removed Metric Explorer remains in the notification shell")
 }
 if (!grepl('id="notify_section"', markup, fixed = TRUE)) fail("missing notification section state input")
 if (!grepl('id="notify_overview_panel"', markup, fixed = TRUE)) fail("overview is not lazy")

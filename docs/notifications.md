@@ -30,10 +30,9 @@ The **Config > Notifications** workspace is divided into focused sections:
 - **Rules** — metric/service incident rules, health, activity, and delivery history
 - **Deliveries** — filterable outbox audit with exact subjects and retry details
 - **Settings & Routing** — global flood limits, built-in feeds, and recipient groups
-- **Metric Explorer** — telemetry available for building rules
 
 Only the active section loads its operational data. Opening Config does not
-run database migrations, query delivery history, or scan the metric registry.
+run database migrations or query delivery history.
 The server revalidates the authenticated bearer session and exact capability
 for each section: `notifications:view` for overview/delivery visibility,
 `notifications:manage` for settings, and `notifications:test` for test mail.
