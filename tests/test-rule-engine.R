@@ -22,6 +22,10 @@ source("R/metric_registry.R")
 source("R/rule_engine.R")
 source("R/incident_engine.R")
 
+# Metric validation must use this suite's explicit fixtures, never whichever
+# production snapshot happens to be mounted when the test process starts.
+cops_cache_read <- function() NULL
+
 # Use temporary databases for tests.
 tmp_db <- tempfile(fileext = ".sqlite")
 tmp_auth <- tempfile(fileext = ".sqlite")

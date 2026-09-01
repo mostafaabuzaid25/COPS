@@ -59,6 +59,20 @@ rule_server_source <- paste(readLines("R/rule_server.R", warn = FALSE), collapse
 if (!grepl("Search discovered services", rule_server_source, fixed = TRUE)) {
   fail("service rule editor is missing its searchable discovered-service selector placeholder")
 }
+for (needle in c("COPS_SERVICE_RULE_RECOMMENDED", "slurmd.service is pinned",
+                 'searchField = c("text", "value")', "maxOptions = 5000",
+                 "isolate(cops_or_dash(input$rule_service_name",
+                 "rule_service_scope <- debounce(reactive({",
+                 "millis = 250")) {
+  if (!grepl(needle, rule_server_source, fixed = TRUE)) {
+    fail(paste("service selector is missing stable searchable behavior:", needle))
+  }
+}
+styles <- paste(readLines("www/styles.css", warn = FALSE), collapse = "\n")
+if (!grepl(".cops-rule-service-selector .selectize-dropdown-content", styles, fixed = TRUE) ||
+    !grepl("max-height: min(48vh, 420px)", styles, fixed = TRUE)) {
+  fail("service selector dropdown is missing its searchable long-catalog presentation")
+}
 
 # Migrated rules can legitimately contain SQL NULL/NA for policy fields that
 # did not exist when they were created. Opening Edit Rule must normalize those

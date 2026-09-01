@@ -111,6 +111,13 @@ skipping invalid rules.
 
 ### Service Availability
 
+The rule editor uses a keyboard-searchable systemd service catalog. Search
+matches both the exact unit value and its displayed coverage label.
+`slurmd.service` is pinned as the recommended Slurm compute-node target and
+shows its `observed / scoped nodes` coverage. Pinning keeps it selectable when
+catalog coverage is temporarily absent; normal save-time coverage validation
+still prevents an enabled zero-coverage rule.
+
 Full SSH inventory periodically runs read-only `systemctl list-units` and
 `list-unit-files` through the existing bounded pdsh collector. Results populate
 the persistent `service_catalog`, including first/last seen, last active,

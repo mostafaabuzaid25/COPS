@@ -350,6 +350,19 @@ expect_equal(coverage$scope_count, 2L, "coverage reports scoped-node denominator
 choices <- cops_service_catalog_choices(rule,
   list(nodes = list(node01 = catalog_nodes$node01, node02 = catalog_nodes$node02)), con)
 expect("slurmd.service" %in% unname(choices), "scope-ranked selector includes discovered service")
+expect_equal(unname(choices)[1], "slurmd.service",
+             "slurmd is pinned as the first recommended service target")
+expect(grepl("Recommended", names(choices)[1], fixed = TRUE) &&
+       grepl("Slurm compute daemon", names(choices)[1], fixed = TRUE) &&
+       grepl("2 / 2 nodes", names(choices)[1], fixed = TRUE),
+       "recommended slurmd choice includes identity and live scope coverage")
+empty_scope_rule <- rule
+empty_scope_rule$scope_type <- "node"
+empty_scope_rule$scope_value <- "not-present"
+empty_scope_choices <- cops_service_catalog_choices(empty_scope_rule,
+  list(nodes = list(node01 = catalog_nodes$node01)), con)
+expect_equal(unname(empty_scope_choices)[1], "slurmd.service",
+             "slurmd remains selectable before scope discovery has coverage")
 missing_rule <- rule
 missing_rule$rule_id <- NULL
 missing_rule$service_name <- "never-observed.service"

@@ -354,8 +354,11 @@ recovery. Missing telemetry never resolves it. The email contains separate
 ### Service Availability rules
 
 1. Select **Create Rule**, then **Condition type → Service Availability**.
-2. Choose scope before service. Search the discovered service catalog and
-   review the displayed `observed / scoped nodes` coverage.
+2. Choose scope before service. Type any part of a systemd unit name in the
+   searchable service selector and review the displayed
+   `observed / scoped nodes` coverage. **`slurmd.service` (Slurm compute
+   daemon)** is pinned first as the recommended compute-node availability
+   target, even before a selected scope has catalog coverage.
 3. Choose whether the service is expected on the selected scope or only nodes
    where it was previously observed.
 4. Configure **Service is not running**, trigger persistence, notification
@@ -372,6 +375,11 @@ also use one lightweight bounded fanout that queries `systemctl show` and
 publishes a watched-service cache for the one-minute notification worker. This
 feature is read-only: it cannot start, stop, restart, reload, enable, disable,
 mask, or unmask services.
+
+The pinned `slurmd.service` entry does not bypass validation: an enabled rule
+still requires at least one observed service in its selected scope. For a mixed
+fleet, prefer **Expected on → Nodes where previously observed** unless every
+node in the scope is intended to run the Slurm compute daemon.
 
 The node drawer **Services** tab shows the read-only inventory from the latest
 full discovery. A powered-off or SSH-unreachable node suppresses its dependent

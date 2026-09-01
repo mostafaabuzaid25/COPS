@@ -2,6 +2,13 @@
 
 COPS_SERVICE_CATALOG_RETENTION_DAYS <- 180L
 
+# High-value service targets that must remain available in the rule editor even
+# before (or between) full discovery cycles. They are still validated against
+# live catalog coverage before an enabled rule can be saved.
+COPS_SERVICE_RULE_RECOMMENDED <- c(
+  "Slurm compute daemon" = "slurmd.service"
+)
+
 cops_service_text <- function(value, default = "") {
   if (is.null(value) || length(value) == 0L) return(default)
   if (is.list(value)) {
@@ -262,14 +269,40 @@ cops_service_catalog_choices <- function(rule, data, con = NULL) {
   scoped <- names(nodes)[vapply(nodes, function(node) {
     isTRUE(cops_rule_node_in_scope(node, rule, nodes))
   }, logical(1))]
-  if (!length(scoped)) return(character())
-  placeholders <- paste(rep("?", length(scoped)), collapse = ",")
-  rows <- DBI::dbGetQuery(con, sprintf(
-    "SELECT service_name, count(DISTINCT hostname) AS coverage
-       FROM service_catalog WHERE hostname IN (%s)
-       GROUP BY service_name ORDER BY coverage DESC, service_name", placeholders),
-    params = as.list(scoped))
+  rows <- if (length(scoped)) {
+    placeholders <- paste(rep("?", length(scoped)), collapse = ",")
+    DBI::dbGetQuery(con, sprintf(
+      "SELECT service_name, count(DISTINCT hostname) AS coverage
+         FROM service_catalog WHERE hostname IN (%s)
+         GROUP BY service_name ORDER BY coverage DESC, service_name", placeholders),
+      params = as.list(scoped))
+  } else data.frame(service_name = character(), coverage = integer())
+
+  recommended <- unname(COPS_SERVICE_RULE_RECOMMENDED)
+  missing_recommended <- setdiff(recommended, rows$service_name)
+  if (length(missing_recommended)) {
+    rows <- rbind(data.frame(service_name = missing_recommended, coverage = 0L), rows)
+  }
   if (!nrow(rows)) return(character())
-  labels <- sprintf("%-42s %d / %d nodes", rows$service_name, rows$coverage, length(scoped))
+
+  # Pin recommended units before coverage-ranked discovery results. Search can
+  # match both the human description and exact systemd unit value.
+  priority <- match(rows$service_name, recommended, nomatch = length(recommended) + 1L)
+  rows <- rows[order(priority, -as.integer(rows$coverage), rows$service_name), , drop = FALSE]
+  description_by_unit <- setNames(names(COPS_SERVICE_RULE_RECOMMENDED),
+                                  unname(COPS_SERVICE_RULE_RECOMMENDED))
+  labels <- vapply(seq_len(nrow(rows)), function(index) {
+    service <- rows$service_name[index]
+    coverage <- as.integer(rows$coverage[index])
+    description <- if (service %in% names(description_by_unit)) {
+      cops_or_dash(unname(description_by_unit[service]), "")
+    } else ""
+    if (nzchar(description)) {
+      sprintf("Recommended · %s · %s · %d / %d nodes",
+              service, description, coverage, length(scoped))
+    } else {
+      sprintf("%s · %d / %d nodes", service, coverage, length(scoped))
+    }
+  }, "")
   setNames(rows$service_name, labels)
 }

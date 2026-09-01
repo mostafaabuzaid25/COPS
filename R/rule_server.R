@@ -130,28 +130,65 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data,
       span(paste0(" — ", health$detail)))
   })
 
+  # Scope text can change on each keystroke. Debounce the expensive catalog
+  # query so a 900+ service selector is rebuilt only after the operator pauses.
+  rule_service_scope <- debounce(reactive({
+    editing <- rule_editing()
+    list(
+      scope_type = cops_or_dash(input$rule_scope_type,
+        if (is.null(editing)) "all" else cops_or_dash(editing$scope_type, "all")),
+      scope_value = cops_or_dash(input$rule_scope_value,
+        if (is.null(editing)) "" else cops_or_dash(editing$scope_value, ""))
+    )
+  }), millis = 250)
+
   output$rule_service_selector <- renderUI({
     req(authorized("notifications:manage"))
     if (!identical(cops_or_dash(input$rule_condition_type, "metric_threshold"), "service_availability")) return(NULL)
     editing <- rule_editing()
     data <- view_data()
-    selected <- cops_or_dash(input$rule_service_name,
-      if (is.null(editing)) "" else editing$service_name)
-    if (is.null(data) || is.null(data$nodes)) {
-      return(selectizeInput("rule_service_name", "Service", choices = selected,
-        selected = selected, width = "520px", options = list(placeholder = "No service catalog available")))
+    editing_service <- if (is.null(editing)) "" else cops_or_dash(editing$service_name, "")
+    # Read the current selection without making this renderUI depend on its own
+    # child input. That prevents Selectize from being destroyed/recreated after
+    # a selection and keeps keyboard search stable while scope inputs change.
+    selected <- isolate(cops_or_dash(input$rule_service_name, editing_service))
+    if (!cops_service_name_valid(selected)) {
+      selected <- unname(COPS_SERVICE_RULE_RECOMMENDED[[1L]])
     }
-    scope_rule <- list(scope_type = cops_or_dash(input$rule_scope_type, editing$scope_type %||% "all"),
-                       scope_value = cops_or_dash(input$rule_scope_value, editing$scope_value %||% ""))
+    selector <- function(choices, label) {
+      div(class = "cops-rule-service-selector",
+        div(class = "cops-rule-service-selector-title",
+          tags$i(class = "fa fa-search", `aria-hidden` = "true"),
+          span("Search systemd services")),
+        selectizeInput("rule_service_name", label,
+          choices = choices, selected = selected, width = "100%",
+          options = list(
+            placeholder = "Search discovered services by unit name...",
+            searchField = c("text", "value"),
+            maxOptions = 5000,
+            openOnFocus = TRUE,
+            closeAfterSelect = TRUE,
+            selectOnTab = TRUE,
+            highlight = TRUE,
+            create = FALSE
+          )),
+        div(class = "cops-rule-service-selector-hint",
+          "Type any part of a unit name. Coverage is shown as observed / scoped nodes; slurmd.service is pinned as the recommended Slurm compute target."))
+    }
+    if (is.null(data) || is.null(data$nodes)) {
+      recommended <- setNames(unname(COPS_SERVICE_RULE_RECOMMENDED),
+        paste0("Recommended · ", unname(COPS_SERVICE_RULE_RECOMMENDED),
+               " · ", names(COPS_SERVICE_RULE_RECOMMENDED), " · catalog unavailable"))
+      return(selector(recommended, "Systemd service"))
+    }
+    scope_rule <- rule_service_scope()
     con <- cops_notify_db()
     on.exit(DBI::dbDisconnect(con), add = TRUE)
     choices <- cops_service_catalog_choices(scope_rule, data, con)
     if (nzchar(selected) && !(selected %in% unname(choices))) {
       choices <- c(setNames(selected, paste0(selected, " (existing selection)")), choices)
     }
-    selectizeInput("rule_service_name", "Service (discovered in selected scope)",
-      choices = choices, selected = selected, width = "520px",
-      options = list(placeholder = "Search discovered services...", maxOptions = 1000))
+    selector(choices, "Service discovered in selected scope")
   })
 
   output$rule_service_health <- renderUI({
@@ -161,8 +198,9 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data,
     if (is.null(data) || is.null(data$nodes)) {
       return(div(class = "cops-rule-metric-health-warn", "Service coverage is unavailable until a snapshot is loaded."))
     }
-    rule <- list(scope_type = cops_or_dash(input$rule_scope_type, "all"),
-      scope_value = cops_or_dash(input$rule_scope_value, ""),
+    scope <- rule_service_scope()
+    rule <- list(scope_type = scope$scope_type,
+      scope_value = scope$scope_value,
       service_name = cops_or_dash(input$rule_service_name, ""))
     con <- cops_notify_db()
     on.exit(DBI::dbDisconnect(con), add = TRUE)
