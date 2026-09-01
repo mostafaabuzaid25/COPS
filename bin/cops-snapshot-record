@@ -10,7 +10,7 @@ FORCE="${2:-normal}"
 LOCK="${COPS_SNAPSHOT_RECORD_LOCK:-/run/cops-snapshot-record.lock}"
 
 exec 8>"$LOCK"
-if [ "$FORCE" = "force" ]; then
+if [ "$FORCE" = "force" ] || [ "$FORCE" = "wait" ]; then
   flock -w 30 8
   lock_status=$?
 else
@@ -19,7 +19,7 @@ else
 fi
 if [ "$lock_status" -ne 0 ]; then
   echo "$(date -Iseconds) [snapshot-history] recorder already active; skipped"
-  if [ "$FORCE" = "force" ]; then exit 75; else exit 0; fi
+  if [ "$FORCE" = "force" ] || [ "$FORCE" = "wait" ]; then exit 75; else exit 0; fi
 fi
 
 exec Rscript --vanilla - "$BASE" "$SOURCE" "$REASON" "$FORCE" <<'RS'

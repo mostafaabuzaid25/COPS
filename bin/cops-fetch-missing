@@ -137,6 +137,13 @@ run_fetch <- function() {
     return(1L)
   }
 
+  history_status <- system2(file.path(base, "bin", "cops-snapshot-record"),
+                            c("interactive_collection", "wait"))
+  if (!identical(as.integer(history_status), 0L)) {
+    failure_message <- sprintf("Snapshot history recording failed (status %d)", history_status)
+    return(1L)
+  }
+
   merged_path <- file.path(COPS_MERGED_DIR, "all.json")
   merged <- if (file.exists(merged_path)) {
     tryCatch(jsonlite::fromJSON(merged_path, simplifyVector = FALSE), error = function(e) NULL)

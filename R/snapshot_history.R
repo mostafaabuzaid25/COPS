@@ -152,10 +152,15 @@ cops_snapshot_scalar <- function(value, default = NA_character_) {
 }
 
 cops_snapshot_number <- function(value) {
-  if (is.list(value) && !is.null(value$value)) value <- value$value
-  if (is.null(value) || !length(value)) return(NA_real_)
+  if (is.list(value)) {
+    # Metric envelopes may legitimately contain `value: null` or only a
+    # collection status. Those are missing observations, not numeric values.
+    if (!"value" %in% names(value) || is.null(value$value)) return(NA_real_)
+    value <- value$value
+  }
+  if (is.null(value) || !length(value) || is.list(value)) return(NA_real_)
   result <- suppressWarnings(as.numeric(value[[1L]]))
-  if (!is.finite(result)) NA_real_ else result
+  if (length(result) != 1L || !is.finite(result)) NA_real_ else result
 }
 
 cops_snapshot_epoch <- function(value, fallback = Sys.time()) {

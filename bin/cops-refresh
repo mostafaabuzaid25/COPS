@@ -20,7 +20,6 @@ fi
 LOCK_FILE="${COPS_REFRESH_LOCK:-/run/cops-hpc-ops-refresh.lock}"
 INTERACTIVE_REQUEST="${COPS_INTERACTIVE_REQUEST:-/run/cops-hpc-ops-interactive-request}"
 REPORT_PREWARM_LOG="${COPS_REPORT_PREWARM_LOG:-/var/log/cops-hpc-ops/report-prewarm.log}"
-SNAPSHOT_HISTORY_LOG="${COPS_SNAPSHOT_HISTORY_LOG:-/var/log/cops-hpc-ops/snapshot-history.log}"
 # Production installs use cops-hpc-ops-notify-worker.timer as the sole
 # evaluator owner.  Set this to 1 only for legacy deployments without that
 # timer; evaluation then happens after the collection lock is released.
@@ -37,15 +36,6 @@ start_report_prewarm() {
   fi
   "$BASE/bin/cops-report-prewarm" >>"$REPORT_PREWARM_LOG" 2>&1 &
   echo "$(date -Iseconds) [cops-refresh] report pre-render started in background"
-}
-
-start_snapshot_record() {
-  reason="${1:-collection}"
-  if [ ! -x "$BASE/bin/cops-snapshot-record" ]; then
-    echo "$(date -Iseconds) [cops-refresh] snapshot recorder unavailable" >&2
-    return 0
-  fi
-  "$BASE/bin/cops-snapshot-record" "$reason" >>"$SNAPSHOT_HISTORY_LOG" 2>&1 &
 }
 
 LAST_FULL=$(date +%s)
@@ -76,7 +66,6 @@ run_fast_cycle() {
   echo "$(date -Iseconds) [cops-refresh] fast Slurm/jobs cycle starting"
   if "$BASE/bin/cops-collect" --slurm --force; then
     echo "$(date -Iseconds) [cops-refresh] fast cycle complete"
-    start_snapshot_record "fast_collection"
     notify_after_cycle=1
   else
     rc=$?
@@ -101,7 +90,6 @@ run_fast_cycle() {
     if "$BASE/bin/cops-collect" --ipmi --ssh --force; then
       LAST_FULL=$now
       echo "$(date -Iseconds) [cops-refresh] full cycle complete"
-      start_snapshot_record "full_collection"
       notify_after_cycle=1
       start_report_prewarm
     fi
@@ -127,7 +115,6 @@ if [ "${1:-}" = "once" ]; then
   fi
   "$BASE/bin/cops-collect" --all --force
   rc=$?
-  if [ "$rc" -eq 0 ]; then start_snapshot_record "manual_full_collection"; fi
   flock -u 9
   exit "$rc"
 fi
@@ -140,7 +127,6 @@ if [ "${1:-}" = "--slurm" ]; then
   fi
   "$BASE/bin/cops-collect" --slurm --force
   rc=$?
-  if [ "$rc" -eq 0 ]; then start_snapshot_record "manual_fast_collection"; fi
   flock -u 9
   exit "$rc"
 fi

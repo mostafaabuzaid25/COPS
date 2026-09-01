@@ -191,8 +191,8 @@ or `COPS_NOTIFY_SNAPSHOT`.
 
 ### Snapshot history and Time Machine
 
-The refresh worker invokes `bin/cops-snapshot-record` after successful
-collections. The recorder deduplicates identical merged files, stores changed
+Each production collection entry point invokes `bin/cops-snapshot-record` after every successful
+collection. The recorder deduplicates identical merged files, stores changed
 per-node operational metrics plus a heartbeat, and periodically stores a
 compressed full JSON restore point. Defaults are:
 

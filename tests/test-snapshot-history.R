@@ -27,6 +27,18 @@ source("R/snapshot_history.R")
 
 expect <- function(ok, message) if (!isTRUE(ok)) stop(message, call. = FALSE)
 
+expect(is.na(cops_snapshot_number(list(value = NULL, status = "not_collected"))),
+       "null metric envelopes must be treated as missing history values")
+expect(is.na(cops_snapshot_number(list(status = "not_collected"))),
+       "status-only metric envelopes must be treated as missing history values")
+expect(identical(cops_snapshot_number(list(value = 42, status = "ok")), 42),
+       "measured metric envelopes must retain their numeric value")
+
+collection_entrypoints <- c("bin/cops-collect", "bin/cops-fetch-missing", "bin/cops-refresh-node")
+expect(all(vapply(collection_entrypoints, function(path) {
+  any(grepl("cops-snapshot-record", readLines(path, warn = FALSE), fixed = TRUE))
+}, logical(1))), "every production collection entry point must record live history")
+
 node <- function(cpu, jobs = 1L, collected_at = "2026-08-31T08:00:00Z") list(
   node = "node01", power = "on", health = list(state = "HEALTHY"),
   collected_at = collected_at,

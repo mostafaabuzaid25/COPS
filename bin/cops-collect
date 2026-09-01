@@ -63,3 +63,13 @@ if (length(sources) == 0) sources <- c("ipmi", "ssh", "slurm")
 force <- "--force" %in% args
 
 cops_collect_all(sources = sources, force = force)
+
+# A successful merged collection is not complete until its node metrics have
+# been durably appended to live history. Waiting prevents a concurrent manual
+# restore-point capture from silently dropping this collection's observation.
+history_reason <- paste0("collection_", paste(sources, collapse = "_"))
+history_status <- system2(file.path(base, "bin", "cops-snapshot-record"),
+                          c(history_reason, "wait"))
+if (!identical(as.integer(history_status), 0L)) {
+  stop(sprintf("snapshot history recording failed (status %d)", history_status))
+}

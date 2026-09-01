@@ -74,4 +74,9 @@ if (res$state == "failed") {
 }
 
 cops_merge_collection()
+history_status <- system2(file.path(base, "bin", "cops-snapshot-record"),
+                          c("single_node_collection", "wait"))
+if (!identical(as.integer(history_status), 0L)) {
+  stop(sprintf("snapshot history recording failed (status %d)", history_status))
+}
 cat(sprintf("%s refreshed\n", host))
