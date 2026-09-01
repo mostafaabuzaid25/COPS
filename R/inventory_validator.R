@@ -27,7 +27,8 @@ COPS_INVENTORY_DISPLAY <- c(
 )
 
 COPS_INVENTORY_TYPES <- c(
-  "CPU", "GPU", "SMP", "STORAGE", "RDS", "HEADNODE", "SWITCH", "PDU", "INFRASTRUCTURE"
+  "CPU", "GPU", "SMP", "STORAGE", "RDS", "HEADNODE", "SWITCH", "PDU",
+  "RACK_PDU", "INFRASTRUCTURE"
 )
 
 COPS_BMC_STATES <- c("lanplus", "unknown", "bmc_unreachable", "-")
@@ -111,7 +112,19 @@ cops_inventory_is_managed <- function(type) {
 }
 
 cops_inventory_is_infra <- function(type) {
-  tolower(type) %in% c("switch", "pdu", "infrastructure", "rds", "storage")
+  normalized <- tolower(gsub("[[:space:]-]+", "_", trimws(as.character(type))))
+  normalized %in% c("switch", "pdu", "rack_pdu", "infrastructure", "rds", "storage")
+}
+
+#' Normalize readable/legacy rack-mounted PDU spellings to the canonical type.
+cops_inventory_type_normalize <- function(type) {
+  if (is.null(type) || !length(type) || is.na(type[[1L]])) return("")
+  value <- toupper(trimws(as.character(type[[1L]])))
+  token <- gsub("[[:space:]_-]+", "", value)
+  if (token %in% c("RACKPDU", "RACKMOUNTPDU", "RACKMOUNTEDPDU", "HORIZONTALPDU")) {
+    return("RACK_PDU")
+  }
+  value
 }
 
 cops_validate_ipv4 <- function(ip) {
@@ -518,7 +531,7 @@ cops_inventory_validate <- function(path, rack_heights = list(), ru_is_top = NUL
     }
 
     # --- TYPE ---
-    type <- toupper(trimws(as.character(row$type)))
+    type <- cops_inventory_type_normalize(row$type)
     if (!nzchar(type)) {
       issues <- cops_issue(issues, "error", row$line_no, hostname, "type",
                           "missing TYPE")
@@ -591,9 +604,8 @@ cops_inventory_validate <- function(path, rack_heights = list(), ru_is_top = NUL
       seen_bmc_ips[[bmc_ip]] <- c(seen_bmc_ips[[bmc_ip]], hostname)
     }
 
-    # Horizontal overlap detection uses the lowest..highest RU range. PDU
-    # rows are zero-U vertical assets; their legacy RU is only an ordering
-    # hint for automatic placement into one of the four side-rail bays.
+    # Horizontal overlap detection uses the lowest..highest RU range. Only
+    # TYPE=PDU is zero-U; TYPE=RACK_PDU is normal RU-mounted equipment.
     if (!identical(type, "PDU") && nzchar(rack) && !is.na(row$ru_low) && !is.na(row$ru_high)) {
       if (is.null(occupancy[[rack]])) occupancy[[rack]] <- list()
       overlap <- FALSE

@@ -1403,7 +1403,8 @@ server <- function(input, output, session) {
       list(type = "storage",        label = "Storage"),
       list(type = "network",        label = "Network"),
       list(type = "switch",         label = "Switch"),
-      list(type = "pdu",            label = "PDU"),
+      list(type = "pdu",            label = "Vertical PDU"),
+      list(type = "rack_pdu",       label = "Rack PDU"),
       list(type = "infrastructure", label = "Infra")
     )
     type_legend <- div(class = "cops-type-legend",
@@ -1550,6 +1551,7 @@ server <- function(input, output, session) {
       "headnode" = "headnode",
       "switch" = "switch",
       "pdu" = "pdu",
+      "rack_pdu" = "rack_pdu",
       "network" = "network",
       "rds" = "storage",
       "storage" = "storage",
@@ -1676,6 +1678,7 @@ server <- function(input, output, session) {
       } else if (identical(slot$kind, "headnode")) "headnode"
       else if (identical(slot$kind, "switch")) "switch"
       else if (identical(slot$kind, "pdu")) "pdu"
+      else if (identical(slot$kind, "rack_pdu")) "rack_pdu"
       else if (identical(slot$kind, "network")) "network"
       else if (identical(slot$kind, "storage")) "storage"
       else if (identical(slot$kind, "infrastructure")) "infrastructure"

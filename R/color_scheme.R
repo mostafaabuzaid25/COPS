@@ -50,6 +50,7 @@ COPS_TYPE_DEFAULTS <- c(
   network        = "#56B4E9",
   switch         = "#E69F00",
   pdu            = "#F0E442",
+  rack_pdu       = "#F0E442",
   custom         = "#999999",
   unknown        = "#6F7D90"
 )

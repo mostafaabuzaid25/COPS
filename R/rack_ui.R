@@ -519,7 +519,7 @@ cops_render_slot <- function(slot, nodes, mode, rack_name = "") {
 
   # --- infrastructure: visually distinct but still clickable for editing ---
   if (!isTRUE(slot$is_server)) {
-    kindclass <- paste0("cops-slot-", slot$kind)
+    kindclass <- paste0("cops-slot-", gsub("_", "-", slot$kind, fixed = TRUE))
     device_name <- if (!is.null(slot$device) && is.character(slot$device) && length(slot$device) == 1) slot$device else ""
     cluster_disp <- if (cops_cluster_exists(slot$cluster)) cops_cluster_display(slot$cluster) else ""
     cc_infra <- cops_cluster_color(slot$cluster)

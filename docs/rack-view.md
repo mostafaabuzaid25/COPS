@@ -20,6 +20,11 @@ vertical bays using their old RU value as an ordering hint. Explicit bay
 metadata is stored separately in `rack_pdus.csv` beside the active `racks.csv`
 file, or at `COPS_RACK_PDUS_FILE` when that environment override is set.
 
+RU-mounted PDUs are modeled separately with `TYPE=RACK_PDU`. Their configured
+RU and height are rendered inside the rack, included in used/free RU capacity,
+checked for physical overlap, and included in Rack View PDF output. Use `PDU`
+only for the four vertical zero-U bays.
+
 ## CSV-driven layout
 
 The rack layout is driven entirely by `racks.csv` (see

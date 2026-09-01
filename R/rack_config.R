@@ -13,7 +13,7 @@
 # RU, which rack, device kind, and height.
 
 RACK_KINDS <- c("server", "headnode", "network", "infrastructure", "storage",
-                "switch", "pdu", "empty", "unknown")
+                "switch", "pdu", "rack_pdu", "empty", "unknown")
 RACK_DEFAULT_HEIGHT <- 42
 
 #' Sort key that orders rack names by the first numeric run (low to high).
@@ -85,8 +85,11 @@ cops_kind_from_type <- function(type, device) {
   tp  <- tolower(trimws(as.character(type[1])))
   if (is.na(dev)) dev <- ""
   if (is.na(tp))  tp  <- ""
+  type_token <- gsub("[[:space:]_-]+", "", tp)
   if (tp == "headnode") return("headnode")
   if (tp == "switch")   return("switch")
+  if (type_token %in% c("rackpdu", "rackmountpdu", "rackmountedpdu", "horizontalpdu"))
+    return("rack_pdu")
   if (tp == "pdu")      return("pdu")
   if (tp == "rds" || tp == "storage") return("storage")
   if (tp == "infra" || tp == "infrastructure") return("infrastructure")
@@ -235,9 +238,10 @@ cops_load_local_racks <- function(path) {
     is_server <- kind %in% c("server", "headnode", "storage")
     is_zero_u <- identical(kind, "pdu")
 
-    # Vertical PDUs are zero-U assets. Their legacy RU is retained only as a
-    # stable ordering hint for automatic bay assignment; they do not consume
-    # rack units or participate in horizontal RU overlap checks.
+    # TYPE=PDU means a vertical zero-U asset. TYPE=RACK_PDU is deliberately a
+    # distinct kind: it consumes its configured height in the equipment
+    # column and participates in the same overlap checks as other rack gear.
+    # A vertical PDU's legacy RU remains only an ordering hint for bay mapping.
     occ <- occupancy[[rack]]
     overlap <- FALSE
     if (!is_zero_u && !is.null(occ)) {

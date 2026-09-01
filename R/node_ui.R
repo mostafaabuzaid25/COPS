@@ -1226,7 +1226,8 @@ COPS_TYPE_CHOICES <- c(
   "SMP" = "smp",
   "HEADNODE" = "headnode",
   "SWITCH" = "switch",
-  "PDU" = "pdu",
+  "Vertical PDU (0U)" = "pdu",
+  "Rack-mounted PDU" = "rack_pdu",
   "STORAGE" = "storage",
   "Other (custom)" = "custom")
 
@@ -1277,6 +1278,8 @@ cops_edit_ru_modal <- function(node, rack, ru, height, kind = "server", cluster 
     "switch"
   } else if (identical(kind, "pdu")) {
     "pdu"
+  } else if (identical(kind, "rack_pdu")) {
+    "rack_pdu"
   } else if (identical(kind, "network")) {
     "network"
   } else if (identical(kind, "storage")) {

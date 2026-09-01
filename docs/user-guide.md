@@ -104,7 +104,14 @@ scorecard summarizes rack and asset counts, RU occupancy, unracked nodes, rack
 power and sensor coverage, power state, active job placements, and configured
 vertical PDU bays. Every rack has two left and two right zero-U PDU bays; select
 a bay to inspect its feed/rating or configure its 30A, 60A, or other validated
-rating when authorized. Use:
+rating when authorized.
+
+For a horizontal PDU installed in the equipment rails, create or edit the
+inventory asset with type `RACK_PDU` and set its actual RU and height. It then
+appears in the central rack column and consumes capacity like other rack-mounted
+equipment. Keep type `PDU` for vertical zero-U devices only.
+
+Use:
 
 - **Previous/Next** and **Per page** for large rooms;
 - **Find rack or node** to filter the layout;

@@ -55,6 +55,43 @@ expect(identical(layout$racks$KH12$used_units, 1L),
 expect(sum(vapply(layout$racks$KH12$devices, function(device) identical(device$kind, "pdu"), logical(1))) == 1L,
        "zero-U PDU assets must remain attached to their rack")
 
+rack_mount_path <- tempfile("cops-rack-mount-pdu-", fileext = ".csv")
+on.exit(unlink(rack_mount_path), add = TRUE)
+writeLines(c(
+  COPS_INVENTORY_HEADER,
+  "pdu-kh13-rack,KH13,20,2,pdu,pdu-kh13-rack,pdu-kh13-rack,,RACK_PDU,,,-"
+), rack_mount_path)
+rack_mount <- cops_load_local_racks(rack_mount_path)
+expect(isTRUE(rack_mount$configured), "rack-mounted PDU inventory must load")
+expect(identical(rack_mount$racks$KH13$used_units, 2L) &&
+       identical(rack_mount$racks$KH13$free_units, 40),
+       "rack-mounted PDUs must consume their configured RU height")
+rack_mount_slots <- cops_build_local_rack_slots(rack_mount$racks$KH13)
+rack_mount_origin <- Filter(function(slot) identical(slot$kind, "rack_pdu") &&
+                              isTRUE(slot$is_origin), rack_mount_slots)[[1L]]
+rack_mount_html <- as.character(cops_render_slot(rack_mount_origin, list(), "overview", "KH13"))
+expect(grepl("cops-slot-rack-pdu", rack_mount_html, fixed = TRUE) &&
+       grepl("height:34px", rack_mount_html, fixed = TRUE),
+       "rack-mounted PDUs must render as height-aware equipment-column assets")
+expect(identical(cops_kind_from_type("Rack-mounted PDU", "power-a"), "rack_pdu") &&
+       identical(cops_inventory_type_normalize("horizontal pdu"), "RACK_PDU"),
+       "rack-mounted PDU aliases must normalize to the canonical rack kind")
+rack_mount_validation <- cops_inventory_validate(rack_mount_path)
+expect(identical(rack_mount_validation$rows$type[[1L]], "RACK_PDU"),
+       "inventory validation must preserve the canonical rack-mounted PDU type")
+
+rack_mount_overlap_path <- tempfile("cops-rack-mount-pdu-overlap-", fileext = ".csv")
+on.exit(unlink(rack_mount_overlap_path), add = TRUE)
+writeLines(c(
+  COPS_INVENTORY_HEADER,
+  "pdu-kh13-rack,KH13,20,2,pdu,pdu-kh13-rack,pdu-kh13-rack,,RACK_PDU,,,-",
+  "node-kh13-u19,KH13,19,1,cluster,node-kh13-u19,node-kh13-u19,,CPU,,,-"
+), rack_mount_overlap_path)
+rack_mount_overlap <- cops_load_local_racks(rack_mount_overlap_path)
+expect(!isTRUE(rack_mount_overlap$configured) &&
+       any(grepl("overlaps", rack_mount_overlap$issues, fixed = TRUE)),
+       "rack-mounted PDUs must participate in physical RU overlap checks")
+
 bad <- tryCatch({
   cops_save_rack_pdu_slot("KH12", 1L, list(amps = "900"), path = config_path)
   ""

@@ -109,6 +109,12 @@ Slots are numbered 1–2 on the left and 3–4 on the right. The Racks workspace
 can create and update this file through an administrator-only PDU bay editor.
 Blank electrical values remain explicitly unknown.
 
+Rack-mounted power distribution units use `type=RACK_PDU`. They require a real
+`RU` and `HEIGHT`, consume those rack units, participate in overlap validation,
+and render in the main equipment column. `RACK PDU`, `RACK-MOUNT PDU`, and
+`HORIZONTAL PDU` are accepted on import and normalized to `RACK_PDU`. Keep
+plain `PDU` for vertical zero-U equipment only.
+
 ### Retired asset archive
 
 `COPS_RETIRED_ASSETS_DIR` defaults to `<COPS_LIB_DIR>/retired-assets` and must
