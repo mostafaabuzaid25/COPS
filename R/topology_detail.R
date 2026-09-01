@@ -869,7 +869,7 @@ cops_detail_drive <- function(d, node = NULL, telemetry = NULL, history = NULL) 
       label <- cops_or_dash(x$name, cops_or_dash(x$locator, "Drive"))
       parts <- Filter(nzchar, c(
         cops_or_dash(x$model, ""),
-        cops_or_dash(x$size, x$size_gb, ""),
+        cops_or_dash(x$size, ""),
         cops_or_dash(x$state, "")
       ))
       if (length(parts) == 0) parts <- cops_or_dash(x$type, "disk")
