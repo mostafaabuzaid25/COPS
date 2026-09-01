@@ -272,10 +272,12 @@ cops_notify_config_ui <- function() {
 }
 
 cops_notify_config_server <- function(input, output, session, notify_trigger,
-                                      authenticated, session_user, session_token) {
-  authorized <- function(capability) {
+                                      authenticated, session_user, session_token,
+                                      cached_authorized = NULL) {
+  fresh_authorized <- function(capability) {
     cops_capability_allowed(authenticated, session_user, capability, session_token)
   }
+  authorized <- if (is.function(cached_authorized)) cached_authorized else fresh_authorized
   guard <- function(capability) {
     cops_guard_capability(authenticated, session_user, capability, session, session_token)
   }

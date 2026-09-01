@@ -27,6 +27,18 @@ expect(grepl('output$reports_page <- renderUI({\n    req(session_capability_cach
 expect(grepl('session_data_allowed_fresh <- function', app, fixed = TRUE) &&
        grepl('session_capability_cached("collection:run")', app, fixed = TRUE),
        "read-only polling uses session-cached capabilities with a separate fresh guard")
+expect(grepl('), session_capability_cached, logical(1)))\n    req(can_open_config)',
+             app, fixed = TRUE),
+       "config shell rendering uses the validated session capability cache")
+expect(grepl('cops_notify_config_server(input, output, session, notify_ui_trigger,\n                            authenticated, session_user, session_token,\n                            session_capability_cached)',
+             app, fixed = TRUE) &&
+       grepl('cops_rule_server(input, output, session, rules_trigger, view_data, session_role,\n                   authenticated, session_user, session_token,\n                   session_capability_cached)',
+             app, fixed = TRUE),
+       "notification presentation modules receive the cached authorization gate")
+expect(count_fixed('if (!session_capability_cached("sensors:view"))') >= 1L &&
+       grepl('Starting a new remote telemetry process is an operation boundary',
+             app, fixed = TRUE),
+       "one-second telemetry display polling is cached while process starts revalidate")
 expect(count_fixed('if (!session_data_allowed_fresh("racks:view")) stop("Not authorized")') >= 2L &&
        count_fixed('if (!session_data_allowed_fresh("nodes:view")) stop("Not authorized")') >= 2L,
        "rack and network data downloads revalidate fresh authorization")

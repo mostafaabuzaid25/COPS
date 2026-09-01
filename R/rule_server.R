@@ -2,7 +2,7 @@
 
 cops_rule_server <- function(input, output, session, rules_trigger, view_data,
                              session_role, authenticated, session_user,
-                             session_token = NULL) {
+                             session_token = NULL, cached_authorized = NULL) {
 
   rule_editing <- reactiveVal(NULL)
   rule_testing <- reactiveVal(NULL)
@@ -12,9 +12,10 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data,
   rule_save_last <- reactiveVal(Sys.time() - 1)
 
   actor <- function() cops_or_dash(session_user(), "")
-  authorized <- function(capability) {
+  fresh_authorized <- function(capability) {
     cops_capability_allowed(authenticated, session_user, capability, session_token)
   }
+  authorized <- if (is.function(cached_authorized)) cached_authorized else fresh_authorized
   guard <- function(capability) {
     cops_guard_capability(authenticated, session_user, capability, session,
                           session_token)
@@ -598,7 +599,7 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data,
   output$rule_export_all <- downloadHandler(
     filename = function() paste0("cops-rules-", format(Sys.time(), "%Y%m%d_%H%M%S"), ".json"),
     content = function(file) {
-      if (!authorized("notifications:view")) stop("Not authorized")
+      if (!fresh_authorized("notifications:view")) stop("Not authorized")
       con <- cops_notify_db()
       on.exit(DBI::dbDisconnect(con), add = TRUE)
       rules <- cops_rules_list(con)

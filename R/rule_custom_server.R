@@ -2,16 +2,17 @@
 
 cops_custom_rule_server <- function(input, output, session, notify_trigger, view_data,
                                     session_role, authenticated, session_user,
-                                    session_token = NULL) {
+                                    session_token = NULL, cached_authorized = NULL) {
 
   custom_rule_editing <- reactiveVal(NULL)
   custom_rule_selected <- reactiveVal(NULL)
   custom_rule_test_result <- reactiveVal(NULL)
 
   actor <- function() cops_or_dash(session_user(), "")
-  authorized <- function(capability) {
+  fresh_authorized <- function(capability) {
     cops_capability_allowed(authenticated, session_user, capability, session_token)
   }
+  authorized <- if (is.function(cached_authorized)) cached_authorized else fresh_authorized
   guard <- function(capability) cops_guard_capability(
     authenticated, session_user, capability, session, session_token)
   can_admin <- reactive(authorized("custom-rules:manage"))

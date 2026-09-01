@@ -817,11 +817,14 @@ server <- function(input, output, session) {
 
   #' Start the rule-based notification engine.
   cops_rule_server(input, output, session, rules_trigger, view_data, session_role,
-                   authenticated, session_user, session_token)
+                   authenticated, session_user, session_token,
+                   session_capability_cached)
   cops_custom_rule_server(input, output, session, notify_ui_trigger, view_data,
-                          session_role, authenticated, session_user, session_token)
+                          session_role, authenticated, session_user, session_token,
+                          session_capability_cached)
   cops_notify_config_server(input, output, session, notify_ui_trigger,
-                            authenticated, session_user, session_token)
+                            authenticated, session_user, session_token,
+                            session_capability_cached)
 
   #' Normalized network topology model derived from view_data.
   #'
@@ -2330,8 +2333,7 @@ server <- function(input, output, session) {
 
   observe({
     telem_timer()
-    if (!cops_capability_allowed(authenticated, session_user, "sensors:view",
-                                 session_token)) {
+    if (!session_capability_cached("sensors:view")) {
       cops_telemetry_stop()
       topo_telemetry(NULL)
       return()
@@ -2342,6 +2344,11 @@ server <- function(input, output, session) {
     if (is.null(target) || !nzchar(target)) return()
     proc <- tryCatch(topo_proc(), error = function(e) NULL)
     if (is.null(proc)) {
+      # Starting a new remote telemetry process is an operation boundary, so
+      # revalidate against the backend even though the one-second display poll
+      # itself uses the session capability cache.
+      if (!cops_capability_allowed(authenticated, session_user, "sensors:view",
+                                   session_token)) return()
       proc <- cops_telemetry_start(target, "root")
       if (!is.null(proc)) topo_proc(proc)
       return()
@@ -4573,7 +4580,7 @@ server <- function(input, output, session) {
     can_open_config <- any(vapply(c(
       "inventory:view", "auth:audit:view", "auth:users:view",
       "notifications:view", "notifications:manage", "*"
-    ), session_capability_allowed, logical(1)))
+    ), session_capability_cached, logical(1)))
     req(can_open_config)
     div(class = "cops-config-root",
       tabsetPanel(id = "config_tabs", type = "tabs",
