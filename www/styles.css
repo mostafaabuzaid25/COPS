@@ -324,7 +324,52 @@ body {
    flashes on every data poll because it re-triggered on each DOM swap.
    Removing the animation entirely makes content updates silent and
    instantaneous — the user sees values change without any flicker. */
-/* No animation on re-rendered containers. */
+/*
+   Shiny 1.14 fades every invalidated output to 30% after 500 ms. Its optional
+   busy indicator also fades child nodes and may add a page pulse or spinner.
+   COPS refreshes many independent outputs from the same live snapshot, so
+   those defaults appear as a distracting full-page flicker. Keep the current
+   DOM fully opaque until Shiny atomically replaces it with the next value.
+
+   These selectors intentionally target Shiny lifecycle classes only. They do
+   not disable purposeful COPS state animation such as collection progress,
+   active fans, or uplink activity.
+*/
+:root {
+  --shiny-fade-opacity: 1;
+}
+
+.shiny-bound-output.recalculating,
+.shiny-html-output.recalculating,
+.shiny-text-output.recalculating,
+.shiny-plot-output.recalculating,
+.shiny-image-output.recalculating,
+.html-widget-output.recalculating,
+[data-shiny-busy-spinners] .recalculating {
+  opacity: 1 !important;
+  visibility: visible !important;
+  transition: none !important;
+}
+
+[data-shiny-busy-spinners] .recalculating > *:not(.recalculating),
+[data-shiny-busy-spinners] .recalculating.html-widget-output > * {
+  opacity: 1 !important;
+  visibility: visible !important;
+  transition: none !important;
+}
+
+[data-shiny-busy-spinners] .recalculating::after,
+[data-shiny-busy-pulse].shiny-busy::after {
+  display: none !important;
+  animation: none !important;
+}
+
+.shiny-progress .progress,
+.shiny-progress .bar,
+.shiny-progress .progress-bar {
+  transition: none !important;
+}
+
 /* No transition on modal tab-content — even opacity transitions cause
    visible flicker when Shiny swaps tab DOM nodes. */
 .modal-body .tab-content {
