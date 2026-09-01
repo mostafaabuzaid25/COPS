@@ -162,6 +162,20 @@ cops_notify_init_db <- function(con = NULL) {
       evaluation_detail TEXT,
       scope_count      INTEGER DEFAULT 0,
       metric_count     INTEGER DEFAULT 0,
+      condition_type   TEXT DEFAULT 'metric_threshold',
+      service_name     TEXT,
+      service_expected_state TEXT DEFAULT 'RUNNING',
+      service_expectation TEXT DEFAULT 'selected_scope',
+      recovery_duration INTEGER DEFAULT 0,
+      notify_on_trigger INTEGER DEFAULT 1,
+      notify_on_recovery INTEGER DEFAULT 1,
+      notification_mode TEXT DEFAULT 'legacy_digest',
+      aggregation_mode TEXT DEFAULT 'window',
+      group_by         TEXT DEFAULT 'rule',
+      missing_data_policy TEXT DEFAULT 'ignore',
+      escalation_after_seconds INTEGER DEFAULT 0,
+      escalation_recipient_group TEXT,
+      schema_version   INTEGER DEFAULT 1,
       deleted_at       TEXT
     )",
     "CREATE INDEX IF NOT EXISTS idx_rules_enabled ON notification_rules(enabled, deleted_at)",
@@ -177,6 +191,15 @@ cops_notify_init_db <- function(con = NULL) {
       severity       TEXT,
       active         INTEGER DEFAULT 0,
       active_incident_id TEXT,
+      lifecycle_state TEXT DEFAULT 'NORMAL',
+      pending_since  TEXT,
+      recovering_since TEXT,
+      last_notification_at TEXT,
+      repeat_count   INTEGER DEFAULT 0,
+      escalated_at   TEXT,
+      suppressed_reason TEXT,
+      missing_since  TEXT,
+      last_observed_state TEXT,
       PRIMARY KEY (rule_id, hostname)
     )",
     "CREATE INDEX IF NOT EXISTS idx_rule_state_rule ON notification_rule_state(rule_id)",
@@ -216,11 +239,57 @@ cops_notify_init_db <- function(con = NULL) {
       rack          TEXT,
       test_mode     INTEGER DEFAULT 0,
       status        TEXT DEFAULT 'PENDING',
-      batch_id      TEXT
+      batch_id      TEXT,
+      notify        INTEGER DEFAULT 1,
+      notification_kind TEXT DEFAULT 'TRIGGER',
+      recipient_group TEXT
     )",
     "CREATE INDEX IF NOT EXISTS idx_rule_transitions_pending
        ON notification_rule_transitions(status, rule_id, observed_epoch)"
     ,
+    "CREATE TABLE IF NOT EXISTS notification_incidents (
+      incident_id    TEXT PRIMARY KEY,
+      rule_id        TEXT NOT NULL,
+      hostname       TEXT NOT NULL,
+      condition_type TEXT NOT NULL,
+      state          TEXT NOT NULL,
+      opened_at      TEXT NOT NULL,
+      last_seen      TEXT NOT NULL,
+      resolved_at    TEXT,
+      notification_count INTEGER DEFAULT 0,
+      recovery_count INTEGER DEFAULT 0,
+      escalation_count INTEGER DEFAULT 0,
+      metadata       TEXT
+    )",
+    "CREATE INDEX IF NOT EXISTS idx_incidents_rule_state
+       ON notification_incidents(rule_id, state, hostname)",
+    "CREATE TABLE IF NOT EXISTS service_catalog (
+      hostname       TEXT NOT NULL,
+      service_name   TEXT NOT NULL,
+      load_state     TEXT,
+      active_state   TEXT,
+      sub_state      TEXT,
+      unit_file_state TEXT,
+      result         TEXT,
+      normalized_state TEXT,
+      first_seen     TEXT NOT NULL,
+      last_seen      TEXT NOT NULL,
+      last_active    TEXT,
+      currently_observed INTEGER DEFAULT 1,
+      collection_status TEXT DEFAULT 'COLLECTED',
+      PRIMARY KEY (hostname, service_name)
+    )",
+    "CREATE INDEX IF NOT EXISTS idx_service_catalog_service
+       ON service_catalog(service_name, currently_observed, hostname)",
+    "CREATE TABLE IF NOT EXISTS service_catalog_runs (
+      source_identity TEXT PRIMARY KEY,
+      discovered_at   TEXT NOT NULL,
+      node_count      INTEGER DEFAULT 0,
+      service_count   INTEGER DEFAULT 0,
+      duration_seconds REAL DEFAULT 0
+    )",
+    "CREATE INDEX IF NOT EXISTS idx_service_catalog_runs_time
+       ON service_catalog_runs(discovered_at)",
     "CREATE TABLE IF NOT EXISTS custom_rules (
       rule_id        TEXT PRIMARY KEY,
       name           TEXT NOT NULL,
@@ -277,6 +346,32 @@ cops_notify_init_db <- function(con = NULL) {
     "ALTER TABLE custom_rules ADD COLUMN scope_type TEXT",
     "ALTER TABLE custom_rules ADD COLUMN scope_value TEXT",
     "ALTER TABLE custom_rules ADD COLUMN recipient_group TEXT"
+    ,"ALTER TABLE notification_rules ADD COLUMN condition_type TEXT DEFAULT 'metric_threshold'"
+    ,"ALTER TABLE notification_rules ADD COLUMN service_name TEXT"
+    ,"ALTER TABLE notification_rules ADD COLUMN service_expected_state TEXT DEFAULT 'RUNNING'"
+    ,"ALTER TABLE notification_rules ADD COLUMN service_expectation TEXT DEFAULT 'selected_scope'"
+    ,"ALTER TABLE notification_rules ADD COLUMN recovery_duration INTEGER DEFAULT 0"
+    ,"ALTER TABLE notification_rules ADD COLUMN notify_on_trigger INTEGER DEFAULT 1"
+    ,"ALTER TABLE notification_rules ADD COLUMN notify_on_recovery INTEGER DEFAULT 1"
+    ,"ALTER TABLE notification_rules ADD COLUMN notification_mode TEXT DEFAULT 'legacy_digest'"
+    ,"ALTER TABLE notification_rules ADD COLUMN aggregation_mode TEXT DEFAULT 'window'"
+    ,"ALTER TABLE notification_rules ADD COLUMN group_by TEXT DEFAULT 'rule'"
+    ,"ALTER TABLE notification_rules ADD COLUMN missing_data_policy TEXT DEFAULT 'ignore'"
+    ,"ALTER TABLE notification_rules ADD COLUMN escalation_after_seconds INTEGER DEFAULT 0"
+    ,"ALTER TABLE notification_rules ADD COLUMN escalation_recipient_group TEXT"
+    ,"ALTER TABLE notification_rules ADD COLUMN schema_version INTEGER DEFAULT 1"
+    ,"ALTER TABLE notification_rule_state ADD COLUMN lifecycle_state TEXT DEFAULT 'NORMAL'"
+    ,"ALTER TABLE notification_rule_state ADD COLUMN pending_since TEXT"
+    ,"ALTER TABLE notification_rule_state ADD COLUMN recovering_since TEXT"
+    ,"ALTER TABLE notification_rule_state ADD COLUMN last_notification_at TEXT"
+    ,"ALTER TABLE notification_rule_state ADD COLUMN repeat_count INTEGER DEFAULT 0"
+    ,"ALTER TABLE notification_rule_state ADD COLUMN escalated_at TEXT"
+    ,"ALTER TABLE notification_rule_state ADD COLUMN suppressed_reason TEXT"
+    ,"ALTER TABLE notification_rule_state ADD COLUMN missing_since TEXT"
+    ,"ALTER TABLE notification_rule_state ADD COLUMN last_observed_state TEXT"
+    ,"ALTER TABLE notification_rule_transitions ADD COLUMN notify INTEGER DEFAULT 1"
+    ,"ALTER TABLE notification_rule_transitions ADD COLUMN notification_kind TEXT DEFAULT 'TRIGGER'"
+    ,"ALTER TABLE notification_rule_transitions ADD COLUMN recipient_group TEXT"
   )
   for (sql in migrate) {
     tryCatch(DBI::dbExecute(con, sql), error = function(e) NULL)

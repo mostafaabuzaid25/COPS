@@ -146,6 +146,40 @@ writers cannot publish over one another. A timed-out or incomplete fan-out is
 recorded as `partial`; workers that produce no result receive explicit current
 IPMI/SSH failure records instead of inheriting a prior success.
 
+### Service discovery and incident monitoring
+
+Systemd monitoring has separate discovery and watch planes:
+
+```text
+Full bounded SSH inventory                  One-minute notification worker
+  systemctl list-units/list-unit-files        enabled service rules
+                 |                                      |
+                 v                                      v
+ merged node services                         one bounded pdsh fanout
+                 |                            systemctl show (read-only)
+                 v                                      |
+ persistent SQLite service catalog                     v
+                                          services/watched.json (atomic)
+                                                        |
+                                                        v
+                                             persistent incident engine
+```
+
+The discovery plane retains historical units and is source-identity
+deduplicated, so an unchanged full snapshot is not rewritten every minute. The
+watch plane queries the union of services/scopes referenced by enabled rules;
+it does not create one connection per rule or service. Remote work completes
+before the notification worker begins its SQLite write transaction.
+
+`R/incident_engine.R` evaluates cached metric/service evidence with durable
+`NORMAL`, `PENDING`, `FIRING`, `RECOVERING`, `RESOLVED`, `UNKNOWN`, and
+`SUPPRESSED` behavior. Trigger persistence, recovery persistence, notification
+repeats, escalation, grouping, and aggregation are independent. Powered-off,
+SSH-unreachable, and stale nodes suppress dependent service checks, preventing
+one connectivity failure from becoming a service-alert storm. The single
+worker lock plus transactional state and outbox dedupe prevent concurrent
+workers or browser sessions from duplicating notifications.
+
 ### Why separation matters
 
 - **IPMI** (BMC RMCP+) is slow and session-limited; **SSH** (sshd) is cheap

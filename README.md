@@ -140,8 +140,12 @@ or manage a mail transfer agent.
 
 - Built-in severity, recovery, SEL, Slurm, hardware, collection, maintenance,
   power, security, and audit feeds.
-- Metric rules with generated names, scope, persistence, batch windows,
-  recovery timestamps, hysteresis, routing, cooldowns, and flood caps.
+- Stateful metric and Service Availability incidents with generated identity,
+  scope/coverage, trigger and recovery persistence, hysteresis, explicit
+  missing-data policy, repeat/escalation, grouping, optional aggregation,
+  routing, cooldowns, and flood caps.
+- Persistent systemd discovery plus one bounded read-only watched-service
+  fanout for enabled rules; node outages suppress dependent service checks.
 - Custom command rules that run a Bash or Python script once on each scoped SSH
   node, parse its stdout as CSV, and send one combined table with Hostname,
   Status, data columns, and Error.
@@ -300,6 +304,7 @@ for file in R/*.R app.R; do
 done
 Rscript --vanilla tests/test-collection.R
 Rscript --vanilla tests/test-rule-engine.R
+Rscript --vanilla tests/test-service-rules.R
 Rscript --vanilla tests/test-notifications.R
 Rscript --vanilla tests/test-custom-rules.R
 Rscript --vanilla tests/test-snapshot-history.R

@@ -7,6 +7,7 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data,
   rule_editing <- reactiveVal(NULL)
   rule_testing <- reactiveVal(NULL)
   rule_trigger_result <- reactiveVal(NULL)
+  rule_preview_result <- reactiveVal(NULL)
   selected_rule_id <- reactiveVal(NULL)
   rule_save_last <- reactiveVal(Sys.time() - 1)
 
@@ -45,7 +46,9 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data,
     df <- data.frame(
       Rule = rules$name,
       Scope = paste0(rules$scope_type, ifelse(nzchar(rules$scope_value), paste0(": ", rules$scope_value), "")),
-      Condition = paste0(rules$metric, " ", rules$operator, " ", rules$threshold),
+      Condition = ifelse(rules$condition_type == "service_availability",
+        paste(rules$service_name, "not running"),
+        paste0(rules$metric, " ", rules$operator, " ", rules$threshold)),
       Type = rules$severity,
       Enabled = ifelse(rules$enabled == 1, "Yes", "No"),
       Health = ifelse(is.na(rules$evaluation_status) | !nzchar(rules$evaluation_status),
@@ -109,6 +112,7 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data,
 
   output$rule_metric_health <- renderUI({
     req(authorized("notifications:manage"))
+    if (!identical(cops_or_dash(input$rule_condition_type, "metric_threshold"), "metric_threshold")) return(NULL)
     rule <- rule_editing()
     data <- view_data()
     if (is.null(rule) || is.null(data) || is.null(data$nodes)) {
@@ -126,10 +130,53 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data,
       span(paste0(" — ", health$detail)))
   })
 
+  output$rule_service_selector <- renderUI({
+    req(authorized("notifications:manage"))
+    if (!identical(cops_or_dash(input$rule_condition_type, "metric_threshold"), "service_availability")) return(NULL)
+    editing <- rule_editing()
+    data <- view_data()
+    selected <- cops_or_dash(input$rule_service_name,
+      if (is.null(editing)) "" else editing$service_name)
+    if (is.null(data) || is.null(data$nodes)) {
+      return(selectizeInput("rule_service_name", "Service", choices = selected,
+        selected = selected, width = "520px", options = list(placeholder = "No service catalog available")))
+    }
+    scope_rule <- list(scope_type = cops_or_dash(input$rule_scope_type, editing$scope_type %||% "all"),
+                       scope_value = cops_or_dash(input$rule_scope_value, editing$scope_value %||% ""))
+    con <- cops_notify_db()
+    on.exit(DBI::dbDisconnect(con), add = TRUE)
+    choices <- cops_service_catalog_choices(scope_rule, data, con)
+    if (nzchar(selected) && !(selected %in% unname(choices))) {
+      choices <- c(setNames(selected, paste0(selected, " (existing selection)")), choices)
+    }
+    selectizeInput("rule_service_name", "Service (discovered in selected scope)",
+      choices = choices, selected = selected, width = "520px",
+      options = list(placeholder = "Search discovered services...", maxOptions = 1000))
+  })
+
+  output$rule_service_health <- renderUI({
+    req(authorized("notifications:manage"))
+    if (!identical(cops_or_dash(input$rule_condition_type, "metric_threshold"), "service_availability")) return(NULL)
+    data <- view_data()
+    if (is.null(data) || is.null(data$nodes)) {
+      return(div(class = "cops-rule-metric-health-warn", "Service coverage is unavailable until a snapshot is loaded."))
+    }
+    rule <- list(scope_type = cops_or_dash(input$rule_scope_type, "all"),
+      scope_value = cops_or_dash(input$rule_scope_value, ""),
+      service_name = cops_or_dash(input$rule_service_name, ""))
+    con <- cops_notify_db()
+    on.exit(DBI::dbDisconnect(con), add = TRUE)
+    coverage <- cops_service_catalog_coverage(rule, data, con)
+    cls <- if (coverage$observed_count > 0L) "cops-rule-metric-health" else "cops-rule-metric-health-warn"
+    div(class = cls, strong(paste0("Service coverage: ", coverage$observed_count,
+      " / ", coverage$scope_count, " scoped nodes")), span(paste0(" — ", coverage$detail)))
+  })
+
   # --- Suggested rule name based on condition/scope. ---
   rule_auto_name <- reactive({
     r <- rule_editing()
     if (is.null(r)) return("")
+    condition_type <- cops_or_dash(input$rule_condition_type, r$condition_type)
     metric <- cops_or_dash(input$rule_metric, r$metric)
     operator <- cops_or_dash(input$rule_operator, r$operator)
     threshold <- cops_or_dash(input$rule_threshold, r$threshold)
@@ -137,6 +184,8 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data,
     scope_type <- cops_or_dash(input$rule_scope_type, r$scope_type)
     scope_value <- cops_or_dash(input$rule_scope_value, r$scope_value)
     cops_rule_suggested_name(list(
+      condition_type = condition_type,
+      service_name = cops_or_dash(input$rule_service_name, r$service_name),
       metric = metric, operator = operator, threshold = threshold,
       threshold2 = threshold2, scope_type = scope_type, scope_value = scope_value
     ))
@@ -151,13 +200,17 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data,
   rule_auto_description <- reactive({
     r <- rule_editing()
     if (is.null(r)) return("")
+    condition_type <- cops_or_dash(input$rule_condition_type, r$condition_type)
     metric <- cops_or_dash(input$rule_metric, r$metric)
     operator <- cops_or_dash(input$rule_operator, r$operator)
     threshold <- cops_or_dash(input$rule_threshold, r$threshold)
     threshold2 <- cops_or_dash(input$rule_threshold2, r$threshold2)
     scope_type <- cops_or_dash(input$rule_scope_type, r$scope_type)
     scope_value <- cops_or_dash(input$rule_scope_value, r$scope_value)
-    duration <- suppressWarnings(as.integer(cops_or_dash(input$rule_duration, r$duration)))
+    duration_input <- if (identical(input$rule_duration, "custom")) {
+      cops_or_dash(input$rule_duration_custom, r$duration)
+    } else cops_or_dash(input$rule_duration, r$duration)
+    duration <- suppressWarnings(as.integer(duration_input))
     if (is.na(duration)) duration <- 0L
     batch_window <- if (identical(input$rule_batch_window, "custom")) {
       as.character(cops_or_dash(input$rule_batch_window_custom, r$batch_window_seconds))
@@ -165,11 +218,23 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data,
       cops_or_dash(input$rule_batch_window, r$batch_window_seconds)
     }
     batch <- suppressWarnings(as.integer(cops_or_dash(batch_window, 300)))
-    if (is.na(batch) || batch <= 0) batch <- 300L
+    if (is.na(batch) || batch < 0) batch <- 300L
     cops_rule_suggested_description(list(
+      condition_type = condition_type,
+      service_name = cops_or_dash(input$rule_service_name, r$service_name),
+      service_expected_state = cops_or_dash(input$rule_service_expected, r$service_expected_state),
       metric = metric, operator = operator, threshold = threshold,
       threshold2 = threshold2, scope_type = scope_type, scope_value = scope_value,
       duration = duration, batch_window_seconds = batch,
+      recovery_duration = if (identical(input$rule_recovery_duration, "custom"))
+        cops_or_dash(input$rule_recovery_duration_custom, r$recovery_duration)
+        else cops_or_dash(input$rule_recovery_duration, r$recovery_duration),
+      repeat_interval = if (identical(input$rule_repeat_interval, "custom"))
+        cops_or_dash(input$rule_repeat_interval_custom, r$repeat_interval)
+        else cops_or_dash(input$rule_repeat_interval, r$repeat_interval),
+      notification_mode = cops_or_dash(input$rule_notification_mode, r$notification_mode),
+      escalation_after_seconds = cops_or_dash(input$rule_escalation_after, r$escalation_after_seconds),
+      escalation_recipient_group = cops_or_dash(input$rule_escalation_group, r$escalation_recipient_group),
       severity = cops_or_dash(input$rule_severity, r$severity),
       recipient_group = cops_or_dash(input$rule_recipient_group, r$recipient_group)
     ))
@@ -183,6 +248,7 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data,
 
   observeEvent(input$rule_metric, {
     if (!guard("notifications:manage")) return()
+    if (!identical(cops_or_dash(input$rule_condition_type, "metric_threshold"), "metric_threshold")) return()
     metric <- cops_or_dash(input$rule_metric, "")
     choices <- cops_rule_operator_choices(metric)
     current <- cops_or_dash(input$rule_operator, "")
@@ -246,7 +312,7 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data,
   output$rule_trigger_result <- renderText({
     req(authorized("notifications:test"))
     res <- rule_trigger_result()
-    if (is.null(res)) return("Click Trigger Rule to see delivery result.")
+    if (is.null(res)) return("Click Send Synthetic Test to see delivery result.")
     paste0(
       "Status: ", res$status, "\n",
       "Message ID: ", res$msg_id, "\n",
@@ -255,6 +321,14 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data,
       if (nzchar(res$error)) paste0("Error: ", res$error, "\n") else "",
       "Subject: ", res$subject
     )
+  })
+
+  output$rule_preview_result <- renderText({
+    req(authorized("notifications:test"))
+    preview <- rule_preview_result()
+    if (is.null(preview)) return("Click Evaluate Current State to inspect cached evidence.")
+    if (!nrow(preview)) return("No nodes match this rule's current scope/expectation.")
+    paste(capture.output(print(preview, row.names = FALSE)), collapse = "\n")
   })
 
   output$rule_trigger_result_modal <- renderText({
@@ -373,14 +447,36 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data,
     showNotification("Rule deleted. Events and delivery history preserved.", type = "message", duration = 3)
   })
 
-  # --- Trigger rule ---
+  # --- Read-only current-state preview ---
+  observeEvent(input$rule_preview_current, {
+    if (!guard("notifications:test")) return()
+    id <- selected_rule_id()
+    if (is.null(id)) return()
+    data <- view_data()
+    if (is.null(data) || is.null(data$nodes)) {
+      showNotification("No current snapshot is available.", type = "error", duration = 5)
+      return()
+    }
+    if (is.null(data$meta)) data$meta <- list()
+    if (is.null(data$meta$service_status)) data$meta$service_status <- cops_service_status_read()
+    con <- cops_notify_db()
+    on.exit(DBI::dbDisconnect(con), add = TRUE)
+    rule <- cops_rule_get(id, con)
+    preview <- tryCatch(cops_rule_preview_current(rule, data, con), error = function(error) {
+      showNotification(paste("Preview failed:", conditionMessage(error)), type = "error", duration = 6)
+      NULL
+    })
+    rule_preview_result(preview)
+  })
+
+  # --- Synthetic delivery test ---
   observeEvent(input$rule_trigger, {
     if (!guard("notifications:test")) return()
     id <- selected_rule_id()
     if (is.null(id)) return()
     con <- cops_notify_db()
     on.exit(DBI::dbDisconnect(con), add = TRUE)
-    res <- tryCatch(cops_rule_trigger(id, con), error = function(e) {
+    res <- tryCatch(cops_rule_test(id, con), error = function(e) {
       list(status = "ERROR", error = conditionMessage(e), subject = "", recipient = "")
     })
     rule_trigger_result(res)
@@ -497,6 +593,8 @@ cops_rule_server <- function(input, output, session, rules_trigger, view_data,
 # static overview catalog; the full dynamic registry is intentionally not built
 # while opening a modal.
 update_rule_editor_inputs <- function(session, rule, data = NULL) {
+  updateSelectInput(session, "rule_condition_type",
+    selected = cops_or_dash(rule$condition_type, "metric_threshold"))
   selected <- cops_or_dash(rule$metric, "")
   choices <- cops_rule_overview_metric_choices(selected)
   updateSelectInput(session, "rule_metric", choices = choices, selected = selected)
@@ -510,15 +608,15 @@ update_rule_editor_inputs <- function(session, rule, data = NULL) {
   updateTextInput(session, "rule_threshold2", value = cops_or_dash(rule$threshold2, ""))
 
   dur <- as.integer(rule$duration %||% 0)
-  if (dur %in% c(0, 30, 60, 300, 600, 900, 1800, 3600)) {
+  if (dur %in% c(0, 30, 60, 120, 300, 600, 900, 1800, 3600)) {
     updateSelectInput(session, "rule_duration", selected = as.character(dur))
   } else {
     updateSelectInput(session, "rule_duration", selected = "custom")
     updateNumericInput(session, "rule_duration_custom", value = dur)
   }
 
-  batch <- as.integer(rule$batch_window_seconds %||% 300)
-  if (batch %in% c(60, 300, 600, 900, 1800, 3600)) {
+  batch <- as.integer(rule$batch_window_seconds %||% 0)
+  if (batch %in% c(0, 60, 300, 600, 900, 1800)) {
     updateSelectInput(session, "rule_batch_window", selected = as.character(batch))
   } else {
     updateSelectInput(session, "rule_batch_window", selected = "custom")
@@ -529,6 +627,17 @@ update_rule_editor_inputs <- function(session, rule, data = NULL) {
   updateTextInput(session, "rule_scope_value", value = cops_or_dash(rule$scope_value, ""))
   updateSelectInput(session, "rule_severity", selected = cops_or_dash(rule$severity, "CRITICAL"))
   updateSelectInput(session, "rule_recipient_group", selected = cops_or_dash(rule$recipient_group, "hardware"))
+  updateSelectInput(session, "rule_notification_mode",
+    selected = if (identical(cops_or_dash(rule$notification_mode, ""), "legacy_digest")) "digest"
+      else cops_or_dash(rule$notification_mode, "trigger_recovery"))
+  updateSelectInput(session, "rule_group_by", selected = cops_or_dash(rule$group_by, "rule"))
+  updateSelectInput(session, "rule_missing_policy",
+    selected = cops_or_dash(rule$missing_data_policy, "mark_unknown"))
+  updateSelectInput(session, "rule_service_expected",
+    selected = cops_or_dash(rule$service_expected_state, "RUNNING"))
+  updateSelectInput(session, "rule_service_operator", selected = "not_running")
+  updateSelectInput(session, "rule_service_expectation",
+    selected = cops_or_dash(rule$service_expectation, "selected_scope"))
   updateTextInput(session, "rule_subject", value = cops_or_dash(rule$subject_template, ""))
   updateTextAreaInput(session, "rule_body", value = cops_or_dash(rule$body_template, ""))
   updateCheckboxInput(session, "rule_recovery_enabled", value = isTRUE(as.integer(rule$recovery_enabled) == 1))
@@ -536,6 +645,28 @@ update_rule_editor_inputs <- function(session, rule, data = NULL) {
   updateTextInput(session, "rule_recovery_threshold", value = cops_or_dash(rule$recovery_threshold, ""))
   updateTextInput(session, "rule_recovery_subject", value = cops_or_dash(rule$recovery_subject_template, ""))
   updateTextAreaInput(session, "rule_recovery_body", value = cops_or_dash(rule$recovery_body_template, ""))
+
+  recovery_duration <- as.integer(rule$recovery_duration %||% 0)
+  if (recovery_duration %in% c(0, 30, 60, 120, 180, 300, 600, 900)) {
+    updateSelectInput(session, "rule_recovery_duration", selected = as.character(recovery_duration))
+  } else {
+    updateSelectInput(session, "rule_recovery_duration", selected = "custom")
+    updateNumericInput(session, "rule_recovery_duration_custom", value = recovery_duration)
+  }
+
+  repeat_interval <- as.integer(rule$repeat_interval %||% 0)
+  if (repeat_interval %in% c(300, 900, 1800, 3600)) {
+    updateSelectInput(session, "rule_repeat_interval", selected = as.character(repeat_interval))
+  } else if (repeat_interval > 0L) {
+    updateSelectInput(session, "rule_repeat_interval", selected = "custom")
+    updateNumericInput(session, "rule_repeat_interval_custom", value = repeat_interval)
+  }
+  escalation <- as.integer(rule$escalation_after_seconds %||% 0)
+  if (escalation %in% c(300, 900, 1800, 3600)) {
+    updateSelectInput(session, "rule_escalation_after", selected = as.character(escalation))
+  }
+  updateSelectInput(session, "rule_escalation_group",
+    selected = cops_or_dash(rule$escalation_recipient_group, "administrators"))
 
   cd <- as.integer(rule$cooldown_seconds %||% 0)
   if (cd %in% c(0, 300, 900, 1800, 3600, 14400, 43200, 86400)) {
@@ -565,18 +696,38 @@ collect_rule_from_input <- function(input) {
   } else {
     input$rule_batch_window
   }
+  recovery_duration <- if (identical(input$rule_recovery_duration, "custom")) {
+    as.character(input$rule_recovery_duration_custom)
+  } else input$rule_recovery_duration
+  mode <- cops_or_dash(input$rule_notification_mode, "trigger_recovery")
+  repeat_interval <- if (identical(mode, "repeat")) {
+    if (identical(input$rule_repeat_interval, "custom")) {
+      as.character(input$rule_repeat_interval_custom)
+    } else input$rule_repeat_interval
+  } else "0"
+  escalation_after <- if (identical(mode, "escalate")) input$rule_escalation_after else "0"
+  condition_type <- cops_or_dash(input$rule_condition_type, "metric_threshold")
+  notify_on_recovery <- !identical(mode, "trigger_once")
 
   rule <- list(
     rule_id = cops_or_dash(input$rule_id_edit, ""),
     name = "",
     description = "",
     enabled = input$rule_enabled,
-    metric = input$rule_metric,
-    operator = input$rule_operator,
-    threshold = input$rule_threshold,
+    schema_version = 2L,
+    condition_type = condition_type,
+    metric = if (identical(condition_type, "service_availability")) "service_status" else input$rule_metric,
+    service_name = if (identical(condition_type, "service_availability")) input$rule_service_name else "",
+    service_expected_state = cops_or_dash(input$rule_service_expected, "RUNNING"),
+    service_expectation = cops_or_dash(input$rule_service_expectation, "selected_scope"),
+    operator = if (identical(condition_type, "service_availability")) "not_running" else input$rule_operator,
+    threshold = if (identical(condition_type, "service_availability")) "RUNNING" else input$rule_threshold,
     threshold2 = input$rule_threshold2,
     duration = duration,
     batch_window_seconds = batch_window,
+    aggregation_mode = if (as.integer(batch_window) == 0L) "immediate" else "window",
+    group_by = input$rule_group_by,
+    missing_data_policy = input$rule_missing_policy,
     scope_type = input$rule_scope_type,
     scope_value = input$rule_scope_value,
     severity = input$rule_severity,
@@ -584,12 +735,19 @@ collect_rule_from_input <- function(input) {
     # Rule mail uses the fixed, tested scope-table renderer. These columns stay
     # populated for backward-compatible imports and database constraints.
     subject_template = "[COPS][{{severity}}] {{rule_name}}",
-    body_template = "Five-minute rule activity table",
-    recovery_enabled = input$rule_recovery_enabled,
+    body_template = "COPS infrastructure incident activity table",
+    recovery_enabled = identical(condition_type, "metric_threshold") && isTRUE(input$rule_recovery_enabled),
     recovery_operator = input$rule_recovery_operator,
     recovery_threshold = input$rule_recovery_threshold,
     recovery_subject_template = "[COPS][RECOVERED] {{rule_name}}",
-    recovery_body_template = "Recovery is included in the next rule activity table.",
+    recovery_body_template = "Recovery is included according to the notification policy.",
+    recovery_duration = recovery_duration,
+    notification_mode = mode,
+    notify_on_trigger = TRUE,
+    notify_on_recovery = notify_on_recovery,
+    repeat_interval = repeat_interval,
+    escalation_after_seconds = escalation_after,
+    escalation_recipient_group = if (identical(mode, "escalate")) input$rule_escalation_group else "",
     cooldown_seconds = cooldown
   )
   rule$name <- cops_rule_suggested_name(rule)

@@ -10,6 +10,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Stateful incidents and Service Availability
+
+- Reworked metric rules around a durable incident lifecycle with independent
+  trigger persistence, recovery persistence/hysteresis, missing-data policy,
+  notification behavior, repeat interval, one-level escalation, grouping, and
+  optional aggregation. Existing rules retain their legacy five-minute
+  aggregate behavior through schema-versioned additive migration.
+- Added first-class read-only systemd Service Availability rules, a persistent
+  historical service catalog, scope-ranked searchable coverage, strict unit
+  validation, normalized service states, and a Node → Services inventory view.
+- Split service discovery from monitoring: full SSH inventory enumerates
+  services, while enabled rules share one bounded lightweight `systemctl show`
+  fanout whose atomic cache is evaluated by the single notification worker.
+- Added node-unreachable/stale dependency suppression, stable incident IDs for
+  repeats and recovery, one-worker locking, durable outbox idempotency, catalog
+  generation deduplication, collection timing instrumentation, safe SQLite
+  migrations, and fixture-based service-rule regression coverage.
+
 ## [1.0.0] - 2026-08-31 - Kelvin
 
 ### Deep-review hardening (2026-08-31)

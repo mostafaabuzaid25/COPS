@@ -169,7 +169,9 @@ cops_rule_detail_ui <- function(rule, cond_status, email_status, events, outbox,
 
   body <- if (can_admin) tagList(
     div(class = "cops-ds-flex-row",
-      actionButton("rule_trigger", "Trigger Rule", icon = icon("bolt"),
+      actionButton("rule_preview_current", "Evaluate Current State", icon = icon("magnifying-glass-chart"),
+                   class = "cops-ds-btn cops-ds-btn-outline"),
+      actionButton("rule_trigger", "Send Synthetic Test", icon = icon("paper-plane"),
                    class = "cops-ds-btn cops-ds-btn-primary"),
       actionButton("rule_edit", "Edit Rule", icon = icon("edit"),
                    class = "cops-ds-btn cops-ds-btn-outline"),
@@ -186,15 +188,19 @@ cops_rule_detail_ui <- function(rule, cond_status, email_status, events, outbox,
       cops_ds_kv("Runtime state", cond_status),
       cops_ds_kv("Email", email_status),
       cops_ds_kv("Evaluation health", cops_or_dash(rule$evaluation_status, "NEVER")),
-      cops_ds_kv("Metric coverage", paste0(as.integer(rule$metric_count %||% 0), " / ", as.integer(rule$scope_count %||% 0), " scoped nodes")),
+      cops_ds_kv(if (identical(cops_or_dash(rule$condition_type, "metric_threshold"), "service_availability")) "Service coverage" else "Metric coverage",
+        paste0(as.integer(rule$metric_count %||% 0), " / ", as.integer(rule$scope_count %||% 0), " scoped nodes")),
       cops_ds_kv("Health detail", cops_or_dash(rule$evaluation_detail, "Not evaluated yet.")),
-      cops_ds_kv("Scope table interval", paste0(as.integer(rule$batch_window_seconds %||% 300) / 60, " minutes")),
+      cops_ds_kv("Notification behavior", cops_or_dash(rule$notification_mode, "legacy_digest")),
+      cops_ds_kv("Aggregation", if (as.integer(rule$batch_window_seconds %||% 0) == 0L) "Immediate"
+        else paste0(as.integer(rule$batch_window_seconds) / 60, " minutes")),
+      cops_ds_kv("Grouping", cops_or_dash(rule$group_by, "rule")),
       cops_ds_kv("Last triggered", last_ev),
       cops_ds_kv("Last email", last_email)
     ),
-    h5("Recent Activity Batches"),
+    h5("Recent Incident Activity"),
     if (nrow(event_history) == 0) {
-      div(class = "cops-muted", "No activity batches yet.")
+      div(class = "cops-muted", "No incident notifications yet.")
     } else {
       DT::datatable(event_history, rownames = FALSE, class = "compact stripe",
         extensions = "Responsive",
@@ -214,7 +220,11 @@ cops_rule_detail_ui <- function(rule, cond_status, email_status, events, outbox,
             "Subjects are preserved exactly as originally sent for audit history.")
       )
     },
-    h5("Trigger Result"),
+    h5("Current State Preview"),
+    div(class = "cops-muted",
+        "Read-only evaluation of cached evidence; it does not change incident state or send email."),
+    verbatimTextOutput("rule_preview_result"),
+    h5("Synthetic Test Result"),
     verbatimTextOutput("rule_trigger_result")
   ) else {
     div(class = "cops-muted", "You do not have permission to manage rules.")
@@ -237,7 +247,7 @@ cops_rule_editor_modal <- function() {
       actionButton("rule_save", "Save Rule", icon = icon("save"),
                    class = "cops-ds-btn cops-ds-btn-primary")
     ),
-    div(class = "cops-ds-form",
+    div(class = "cops-ds-form cops-rule-incident-editor",
       div(class = "cops-rule-name-block",
         div(class = "control-label", "Rule name"),
         uiOutput("rule_name_preview"),
@@ -250,7 +260,28 @@ cops_rule_editor_modal <- function() {
             "Generated automatically when the metric or condition changes.")),
       checkboxInput("rule_enabled", "Enabled", value = FALSE),
 
+      h5("General"),
+      selectInput("rule_condition_type", "Condition type",
+        choices = c("Metric Threshold" = "metric_threshold",
+                    "Service Availability" = "service_availability"),
+        selected = "metric_threshold", width = "260px"),
+
+      h5("Scope"),
+      div(class = "cops-ds-form-row",
+        selectInput("rule_scope_type", "Infrastructure scope",
+                    choices = c("All infrastructure" = "all", "Specific cluster" = "cluster",
+                                "Multiple clusters" = "clusters", "Specific node" = "node",
+                                "Multiple nodes" = "nodes", "Rack" = "rack",
+                                "Node type" = "node_type", "CPU nodes" = "cpu_nodes",
+                                "GPU nodes" = "gpu_nodes", "Has GPU" = "has_gpu"),
+                    width = "220px"),
+        textInput("rule_scope_value", "Scope value", value = "", width = "320px",
+                  placeholder = "e.g. Pioneer, comp221, KH27")
+      ),
+
       h5("Condition"),
+      conditionalPanel(
+        condition = "input.rule_condition_type == 'metric_threshold'",
       div(class = "cops-ds-form-row",
         selectInput("rule_metric", "Metric (data-center overview)",
                     choices = cops_rule_overview_metric_choices(), width = "340px",
@@ -265,50 +296,70 @@ cops_rule_editor_modal <- function() {
       ),
       div(class = "cops-muted",
           "This list contains the most useful availability, thermal, power, capacity, GPU, storage, and collection metrics. Use Metric Explorer for the full sensor catalog."),
-      uiOutput("rule_metric_health"),
+      uiOutput("rule_metric_health")),
+      conditionalPanel(
+        condition = "input.rule_condition_type == 'service_availability'",
+        div(class = "cops-rule-service-condition",
+          uiOutput("rule_service_selector"),
+          div(class = "cops-ds-form-row",
+            selectInput("rule_service_expected", "Expected state",
+                        choices = c("Running" = "RUNNING"), width = "180px"),
+            selectInput("rule_service_operator", "Trigger when",
+                        choices = c("Service is not running" = "not_running"), width = "240px"),
+            selectInput("rule_service_expectation", "Expected on",
+                        choices = c("Selected scope" = "selected_scope",
+                                    "Nodes where previously observed" = "observed"),
+                        width = "260px")
+          ),
+          uiOutput("rule_service_health")
+        )
+      ),
 
       div(class = "cops-ds-form-row",
-        selectInput("rule_duration", "Condition must stay true for",
+        selectInput("rule_duration", "Trigger after condition remains true for",
                     choices = c("Immediate" = "0", "30 seconds" = "30", "1 minute" = "60",
-                                "5 minutes" = "300", "10 minutes" = "600", "15 minutes" = "900",
+                                "2 minutes" = "120", "5 minutes" = "300", "10 minutes" = "600", "15 minutes" = "900",
                                 "30 minutes" = "1800", "1 hour" = "3600", "Custom" = "custom"),
-                    width = "180px"),
+                    width = "300px"),
         conditionalPanel(
           condition = "input.rule_duration == 'custom'",
           numericInput("rule_duration_custom", "Custom duration (seconds)", value = 300, min = 0, width = "180px")
         )
       ),
+
+      h5("Recovery"),
+      div(class = "cops-muted",
+          "Recovery is never inferred from missing data. It requires a verified healthy metric or RUNNING service state."),
       div(class = "cops-ds-form-row",
-        selectInput("rule_batch_window", "Send scope table every",
-                    choices = c("1 minute" = "60", "5 minutes" = "300",
-                                "10 minutes" = "600", "15 minutes" = "900",
-                                "30 minutes" = "1800", "1 hour" = "3600",
-                                "Custom" = "custom"),
-                    selected = "300", width = "200px"),
-        conditionalPanel(
-          condition = "input.rule_batch_window == 'custom'",
-          numericInput("rule_batch_window_custom", "Custom batch window (seconds)",
-                       value = 300, min = 60, width = "220px")
+        selectInput("rule_recovery_duration", "Condition must remain recovered for",
+          choices = c("Immediate" = "0", "30 seconds" = "30", "1 minute" = "60",
+            "2 minutes" = "120", "3 minutes" = "180", "5 minutes" = "300",
+            "10 minutes" = "600", "15 minutes" = "900", "Custom" = "custom"),
+          width = "280px"),
+        conditionalPanel(condition = "input.rule_recovery_duration == 'custom'",
+          numericInput("rule_recovery_duration_custom", "Custom recovery duration (seconds)",
+                       value = 180, min = 0, width = "240px"))
+      ),
+      conditionalPanel(condition = "input.rule_condition_type == 'metric_threshold'",
+        checkboxInput("rule_recovery_enabled", "Use a separate recovery threshold (hysteresis)", value = FALSE),
+        conditionalPanel(condition = "input.rule_recovery_enabled == true",
+          div(class = "cops-ds-form-row",
+            selectInput("rule_recovery_operator", "Resolve operator",
+                        choices = c("<" = "<", "<=" = "<=", "=" = "=", ">" = ">", ">=" = ">=", "!=" = "!="), width = "150px"),
+            textInput("rule_recovery_threshold", "Recovery threshold", value = "", width = "160px")
+          )
         )
       ),
-      div(class = "cops-muted",
-          "All triggered and recovered nodes in this interval are combined into one scope table. A one-node result is still sent as a table."),
 
-      h5("Scope"),
+      h5("Notification policy"),
       div(class = "cops-ds-form-row",
-        selectInput("rule_scope_type", "Scope",
-                    choices = c("All infrastructure" = "all", "Specific cluster" = "cluster",
-                                "Multiple clusters" = "clusters", "Specific node" = "node",
-                                "Multiple nodes" = "nodes", "Rack" = "rack",
-                                "Node type" = "node_type", "CPU nodes" = "cpu_nodes",
-                                "GPU nodes" = "gpu_nodes", "Has GPU" = "has_gpu"),
-                    width = "200px"),
-        textInput("rule_scope_value", "Scope value", value = "", width = "300px",
-                  placeholder = "e.g. pioneer, gput041, KH27")
-      ),
-
-      h5("Notification"),
-      div(class = "cops-ds-form-row",
+        selectInput("rule_notification_mode", "Notification behavior",
+          choices = c("Notify once when triggered" = "trigger_once",
+                      "Notify on trigger and recovery" = "trigger_recovery",
+                      "Repeat while active" = "repeat",
+                      "Escalate while active" = "escalate",
+                      "Digest / aggregate" = "digest"),
+          selected = "trigger_recovery", width = "280px"),
         selectInput("rule_severity", "Severity",
                     choices = c("INFO", "WARNING", "HIGH", "CRITICAL", "SECURITY", "MAINTENANCE"),
                     width = "140px"),
@@ -317,26 +368,50 @@ cops_rule_editor_modal <- function() {
       ),
       div(class = "cops-muted",
           "INFO: awareness, WARNING: investigate, HIGH: urgent, CRITICAL: immediate action, SECURITY: access/security, MAINTENANCE: planned work."),
-
-      h5("Email"),
-      div(class = "cops-muted",
-          "COPS sends one responsive HTML scope table per completed window, with a plain-text fallback. The subject includes triggered and recovered counts."),
-
-      h5("Recovery"),
-      div(class = "cops-muted",
-          "Recoveries are always included in the next scope table with both timestamps."),
-      checkboxInput("rule_recovery_enabled", "Use a custom recovery threshold (hysteresis)", value = FALSE),
-      conditionalPanel(
-        condition = "input.rule_recovery_enabled == true",
+      conditionalPanel(condition = "input.rule_notification_mode == 'repeat'",
         div(class = "cops-ds-form-row",
-          selectInput("rule_recovery_operator", "Recovery operator",
-                      choices = c("<" = "<", "<=" = "<=", "=" = "=", ">" = ">", ">=" = ">=", "!=" = "!="), width = "140px"),
-          textInput("rule_recovery_threshold", "Recovery threshold", value = "", width = "120px")
+          selectInput("rule_repeat_interval", "Repeat every",
+            choices = c("5 minutes" = "300", "15 minutes" = "900",
+              "30 minutes" = "1800", "1 hour" = "3600", "Custom" = "custom"),
+            selected = "900", width = "200px"),
+          conditionalPanel(condition = "input.rule_repeat_interval == 'custom'",
+            numericInput("rule_repeat_interval_custom", "Custom repeat (seconds)",
+                         value = 900, min = 60, width = "220px"))
         )
       ),
 
+      h5("Aggregation and grouping"),
+      div(class = "cops-ds-form-row",
+        selectInput("rule_group_by", "Group affected nodes by",
+          choices = c("Rule" = "rule", "Individual node" = "node",
+                      "Cluster" = "cluster", "Rack" = "rack",
+                      "Entire affected scope" = "scope"), width = "230px"),
+        selectInput("rule_batch_window", "Aggregation window",
+          choices = c("Immediate / no aggregation" = "0", "1 minute" = "60",
+            "5 minutes" = "300", "10 minutes" = "600", "15 minutes" = "900",
+            "30 minutes" = "1800", "Custom" = "custom"),
+          selected = "300", width = "240px"),
+        conditionalPanel(condition = "input.rule_batch_window == 'custom'",
+          numericInput("rule_batch_window_custom", "Custom aggregation (seconds)",
+                       value = 300, min = 60, width = "230px"))
+      ),
+      selectInput("rule_missing_policy", "If telemetry becomes unavailable",
+        choices = c("Mark state UNKNOWN" = "mark_unknown", "Ignore (preserve current incident state)" = "ignore",
+                    "Send a warning" = "warning", "Create data-quality incident" = "data_quality_incident"),
+        selected = "mark_unknown", width = "360px"),
       div(class = "cops-muted",
-          "Condition persistence and email batching are independent. Use Immediate above if every transition should enter the next five-minute table."),
+          "One grouped table is sent per policy window. Missing data never resolves an incident, and node outages suppress dependent service alerts."),
+
+      conditionalPanel(condition = "input.rule_notification_mode == 'escalate'",
+        h5("Escalation"),
+        div(class = "cops-ds-form-row",
+          selectInput("rule_escalation_after", "Escalate after",
+            choices = c("5 minutes" = "300", "15 minutes" = "900",
+              "30 minutes" = "1800", "1 hour" = "3600"), selected = "900", width = "190px"),
+          selectInput("rule_escalation_group", "Escalate to",
+            choices = cops_rule_recipient_choices(), width = "240px")
+        )
+      ),
 
       h5("Flood protection"),
       selectInput("rule_cooldown", "Minimum time before re-alerting after recovery",
@@ -349,7 +424,11 @@ cops_rule_editor_modal <- function() {
         numericInput("rule_cooldown_custom", "Custom cooldown (seconds)", value = 300, min = 0, width = "180px")
       ),
       div(class = "cops-muted",
-          "While an alert remains open, COPS sends no repeat emails. Recovery and a new trigger are required before another alert."),
+          "Cooldown applies only after a verified recovery. Repeats and escalation remain attached to the same incident and still pass through outbox flood caps."),
+
+      h5("Message"),
+      div(class = "cops-muted",
+          "COPS generates a responsive HTML incident table and plain-text fallback from the real condition, scope, timestamps, notification policy, and affected nodes."),
 
       div(style = "display:none;", textInput("rule_id_edit", label = NULL, value = ""))
     )
@@ -359,17 +438,17 @@ cops_rule_editor_modal <- function() {
 #' Test rule preview/result modal.
 cops_rule_trigger_modal <- function() {
   modalDialog(
-    title = "Trigger Rule",
+    title = "Synthetic Notification Test",
     size = "m",
     easyClose = TRUE,
     footer = tagList(
       modalButton("Close")
     ),
     div(class = "cops-ds-form",
-      h4("Trigger Result"),
+      h4("Synthetic Test Result"),
       verbatimTextOutput("rule_trigger_result_modal"),
       hr(),
-      p("The rule has been exercised through the real notification pipeline using the rule's configured recipients.")
+      p("Synthetic failure evidence was sent through the test notification path. No real node or service state was changed.")
     )
   )
 }

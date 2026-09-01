@@ -20,6 +20,7 @@ source("R/auth_audit.R")
 source("R/zzz_brand_email.R")
 source("R/metric_registry.R")
 source("R/rule_engine.R")
+source("R/incident_engine.R")
 
 # Use temporary databases for tests.
 tmp_db <- tempfile(fileext = ".sqlite")

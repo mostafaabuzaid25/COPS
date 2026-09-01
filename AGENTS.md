@@ -16,6 +16,7 @@ Rscript --vanilla tests/test-node-drawer-ui.R # expected: node drawer workspace 
 Rscript --vanilla tests/test-sel-oob.R      # expected: SEL LANplus collector tests: OK
 Rscript --vanilla tests/test-sel-live.R     # expected: verified SEL live pipeline tests: OK
 Rscript --vanilla tests/test-rule-engine.R  # expected: rule engine tests: OK
+Rscript --vanilla tests/test-service-rules.R # expected: service rule tests: OK
 Rscript --vanilla tests/test-network-tree.R  # expected: network tree tests: OK
 Rscript --vanilla tests/test-network-flow.R  # expected: network flow tests: OK
 Rscript --vanilla -e 'res <- parse("R/network.R"); cat("network.R parses OK\n")'
@@ -31,6 +32,7 @@ Rscript --vanilla -e 'res <- parse("R/https_security.R"); cat("https_security.R 
 Rscript --vanilla tests/test-https-security.R
 Rscript --vanilla tests/test-https-ca-onboarding.R
 Rscript --vanilla tests/test-rule-engine.R
+Rscript --vanilla tests/test-service-rules.R
 Rscript --vanilla tests/test-notifications.R
 Rscript --vanilla tests/test-docs.R
 Rscript --vanilla tests/test-docs-ui.R

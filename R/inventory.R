@@ -2,6 +2,37 @@
 # inventory.R — normalized SSH/BMC/hardware inventory for topology
 # =============================================================================
 
+# Inventory is also sourced directly by standalone topology/report tests and
+# maintenance scripts, before collect.R has installed its compatibility
+# helpers.  Keep this scalar extractor local and guarded so those entry points
+# do not depend on the full application source order.
+if (!exists("cops_or_empty", mode = "function")) {
+  cops_or_empty <- function(x, default = "") {
+    if (is.null(x) || length(x) == 0L) return(default)
+    if (is.list(x)) {
+      value <- x[["value", exact = TRUE]]
+      if (is.null(value)) return(default)
+      x <- value
+    }
+    if (length(x) == 0L || is.list(x)) return(default)
+    value <- as.character(x[[1L]])
+    if (is.na(value) || !nzchar(value)) default else value
+  }
+}
+if (!exists("cops_or_num", mode = "function")) {
+  cops_or_num <- function(x, default = NA_real_) {
+    if (is.null(x) || length(x) == 0L) return(default)
+    if (is.list(x)) {
+      value <- x[["value", exact = TRUE]]
+      if (is.null(value)) return(default)
+      x <- value
+    }
+    if (length(x) == 0L || is.list(x)) return(default)
+    value <- suppressWarnings(as.numeric(x[[1L]]))
+    if (length(value) == 0L || is.na(value) || !is.finite(value)) default else value
+  }
+}
+
 #' Shorten/normalize a vendor string.
 cops_vendor_short <- function(name) {
   if (is.null(name) || length(name) == 0) return("")

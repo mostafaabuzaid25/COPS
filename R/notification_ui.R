@@ -77,7 +77,7 @@ cops_notify_overview_panel <- function(snapshot, mail, worker, db_error = "") {
       div(
         h4("Notification Operations"),
         p(class = "cops-muted",
-          "Five-minute transition batches, local sendmail delivery, and durable flood protection."))
+          "Stateful incidents, configurable aggregation, local sendmail delivery, and durable flood protection."))
     ),
     if (nzchar(db_error)) div(class = "cops-banner cops-banner-warn",
       icon("exclamation-triangle"), paste("Notification database:", db_error)),
@@ -93,7 +93,7 @@ cops_notify_overview_panel <- function(snapshot, mail, worker, db_error = "") {
                   paste0(counts$rules, " total"), if (counts$unhealthy_rules > 0) "warn" else "info"),
       cops_ds_kpi("Queued", queued, paste0(counts$retrying, " retrying"),
                   if (queued > 0) "warn" else "gap"),
-      cops_ds_kpi("Batching", counts$scope_pending, "Transitions awaiting a boundary",
+      cops_ds_kpi("Policy queue", counts$scope_pending, "Transitions awaiting routing or aggregation",
                   if (counts$scope_pending > 0) "info" else "gap"),
       cops_ds_kpi("Failed", counts$failed, "Requires attention",
                   if (counts$failed > 0) "bad" else "gap")
@@ -230,11 +230,11 @@ cops_notify_settings_panel <- function() {
 cops_notify_config_ui <- function() {
   cops_config_workspace(
     "Email Notifications",
-    "Operate rule evaluation, five-minute activity batches, delivery audit, routing, and flood protection from one workspace.",
+    "Operate stateful metric and service incidents, delivery audit, routing, and flood protection from one workspace.",
     icon_name = "envelope-open-text",
     eyebrow = "Notification operations",
     badges = tagList(
-      cops_config_badge("Five-minute batching", "clock", "info"),
+      cops_config_badge("Stateful incidents", "heartbeat", "info"),
       cops_config_badge("Flood protected", "water", "good"),
       cops_config_badge("Local sendmail", "paper-plane", "neutral")
     ),

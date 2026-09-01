@@ -82,6 +82,7 @@ Core regression tests:
 ```bash
 Rscript --vanilla tests/test-collection.R
 Rscript --vanilla tests/test-rule-engine.R
+Rscript --vanilla tests/test-service-rules.R
 Rscript --vanilla tests/test-rule-suggested-name.R
 Rscript --vanilla tests/test-notifications.R
 Rscript --vanilla tests/test-notification-ui.R

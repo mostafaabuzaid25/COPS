@@ -99,7 +99,8 @@ flowchart LR
 | `R/rack_ui.R` | Rack rendering, slot appearance, color/state mapping, tooltips, legend. |
 | `R/ssh.R` | `ssh` package remote sessions, local/pdsh command execution, banner stripping. |
 | `R/metric_registry.R` | Metadata-driven sensor/metric catalog and rule metric choices. |
-| `R/rule_engine.R`, `R/rule_ui.R`, `R/rule_server.R` | Metric notification rule engine, editor, and server handlers. |
+| `R/rule_engine.R`, `R/incident_engine.R`, `R/rule_ui.R`, `R/rule_server.R` | Stateful metric/service incident engine, notification policy, editor, and server handlers. |
+| `R/service_catalog.R`, `R/service_monitor.R` | Persistent systemd discovery catalog and bounded read-only watched-service collection. |
 | `R/rule_custom.R`, `R/rule_custom_server.R` | Privileged custom-command rules, scope resolution, CSV normalization, scheduling, and guarded server handlers. |
 | `R/notification_config.R`, `R/notification_rules.R`, `R/notification_delivery.R`, `R/notification_engine.R` | Notification config, rule routing, delivery, outbox processing. |
 | `R/notification_ui.R` | Config > Notifications tab UI. |
@@ -212,7 +213,7 @@ node
 2. For each racked device, reads `collection/ipmi/<host>.json`, `collection/ssh/<host>.json`, and the Slurm index.
 3. Starts with a base record of rack CSV fields and `sources` placeholders.
 4. Overlays IPMI fields (power is authoritative).
-5. Overlays SSH fields (`hardware`, `os`, `gpu`, `inventory`, `node_telemetry`).
+5. Overlays SSH fields (`hardware`, `os`, `gpu`, `inventory`, `services`, `node_telemetry`).
 6. Overlays Slurm fields (`cluster`, state, allocation, jobs).
 7. Creates the `bmc` and `ssh` frontend contract shapes.
 8. Calls `cops_update_inventory_facts()` to write discovered `bmc_ip`, `bmc_user`, `cluster`, `high_bw`, `low_bw` back to `racks.csv` (no passwords).
@@ -232,6 +233,7 @@ Atomic writes use `cops_write_json_atomic()`: write to a temp file in the same d
 | `<COPS_COLLECTION_DIR>/nodes/<host>.json` | Per-node merged record. |
 | `<COPS_COLLECTION_FILE>` | Full merged snapshot consumed by Shiny. |
 | `<COPS_COLLECTION_DIR>/state/<source>.json` | State/progress for each collector. |
+| `<COPS_COLLECTION_DIR>/services/watched.json` | Atomic lightweight status cache for services referenced by enabled rules. |
 | `<COPS_CACHE_DIR>/snapshot.json` | Legacy cache fallback. |
 
 Stale handling: `cops_record_state()` compares `collected_at` to `max_age` (default `COPS_STALE_SECONDS`). UI uses `cops_inventory_status()` and `look$stale` to gray out stale slots.
@@ -258,6 +260,7 @@ Stale handling: `cops_record_state()` compares `collected_at` to `max_age` (defa
 | Topology | `cops_tab_topology()` (R/topology.R) | Interactive SVG hardware layout with component counts and detail callouts. |
 | Cluster / Groups (Slurm) | `cops_tab_slurm()` | State, partition, GRES, CPU/memory allocation, reasons. |
 | Jobs | `cops_tab_jobs()` | Active and recent jobs table. |
+| Services | `cops_tab_services()` | Read-only discovered systemd units and structured state. |
 | SEL | `cops_tab_sel()` | System event log; on-demand refresh/clear/export. |
 | BIOS/Hardware | `cops_tab_bios()` | BIOS version, CPU/drive/network/DIMM tables. |
 | Maintenance | `cops_tab_console()` | Console buttons, power controls, drain/resume. |
@@ -625,6 +628,17 @@ COPS sends branded HTML/plain-text email through the local `sendmail` interface.
 - Configuration: `config/notifications.yml` loaded by `R/notification_config.R`.
 - Outbox and delivery: `R/notification_delivery.R`, `R/notification_engine.R`,
   `R/notification_rules.R`, plus `bin/cops-notify process`.
+- User rule path: cached metric/watched-service evidence → `R/rule_engine.R`
+  evaluator → `R/incident_engine.R` persistent lifecycle → grouping/optional
+  aggregation → durable outbox. Evaluation remains in the single background
+  worker and never runs from a passive Shiny session.
+- Service discovery: the full SSH probe enumerates units into
+  `service_catalog`; enabled service rules produce one bounded read-only
+  `systemctl show` fanout and atomically publish `services/watched.json`.
+- Incident state persists trigger/recovery qualification, active incident ID,
+  repeat count, escalation, suppression, and missing-data state. Node
+  connectivity/staleness suppresses dependent service rules instead of
+  reporting every service as failed.
 - Event routing:
   - `MAINT` (drain/resume) → `maintenance_actions` rule →
     `www/brand/email/maintenance-alert.html`

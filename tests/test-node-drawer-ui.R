@@ -20,7 +20,13 @@ node <- list(
   slurm = list(status = "ok", state = "IDLE", state_base = "IDLE", state_flags = list(),
                partitions = "test", active_jobs = 0L, users = list(), collected_at = "2026-08-31T08:00:00Z"),
   gpu = list(status = "not_applicable", devices = list()), hardware = list(), jobs = list(),
-  sources = list(ipmi = list(state = "collected"), ssh = list(state = "collected"), slurm = list(state = "collected"))
+  services = list(status = "COLLECTED", services = list(
+    list(service_name = "slurmd.service", load_state = "loaded", active_state = "active",
+         sub_state = "running", unit_file_state = "enabled", result = "success",
+         normalized_state = "RUNNING"))),
+  sources = list(ipmi = list(state = "collected"),
+                 ssh = list(state = "collected", collected_at = "2026-08-31T08:00:00Z"),
+                 slurm = list(state = "collected"))
 )
 
 drawer <- as.character(cops_node_drawer(node))
@@ -32,6 +38,9 @@ expect(grepl("History", drawer, fixed = TRUE) && grepl("node_history_range", dra
        "active node drawers must show a shared-window dashboard without a metric dropdown")
 expect(grepl("RESTORE COPS SNAPSHOT", drawer, fixed = TRUE),
        "the Time Machine action must be discoverable in node history")
+expect(grepl("Services", drawer, fixed = TRUE) && grepl("slurmd.service", drawer, fixed = TRUE) &&
+       grepl("Read-only service inventory", drawer, fixed = TRUE),
+       "node drawer must expose discovered systemd services as a read-only tab")
 
 history <- data.frame(observed_epoch = c(1, 2, 3), cpu_pct = c(10, 45, 30))
 chart <- as.character(cops_history_chart_svg(history, "cpu_pct"))

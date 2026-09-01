@@ -26,8 +26,8 @@ sendmail acceptance; final relay delivery remains visible in the host mail log.
 
 The **Config > Notifications** workspace is divided into focused sections:
 
-- **Overview** — worker and sendmail health, queue/batch counts, and operator actions
-- **Rules** — custom rule list, health, activity batches, and delivery history
+- **Overview** — worker and sendmail health, policy queue counts, and operator actions
+- **Rules** — metric/service incident rules, health, activity, and delivery history
 - **Deliveries** — filterable outbox audit with exact subjects and retry details
 - **Settings & Routing** — global flood limits, built-in feeds, and recipient groups
 - **Metric Explorer** — telemetry available for building rules
@@ -65,31 +65,90 @@ notification and respect per-recipient hourly/pending caps. The `audit_alerts`
 rule is fired from `cops_audit_log()` and deliberately excludes login/logout,
 rule triggers, and mail transport events to avoid noise.
 
-Rule names are not user-entered. COPS derives each name in **metric | scope |
-condition** order and refreshes stored names when definitions change. The rule
-editor offers a fast 18-metric operational catalog covering availability,
-collection, thermal, power, workload, memory, GPU, storage, and SEL data. The
-full dynamic sensor registry remains available in Metric Explorer.
+Rule names are not user-entered. COPS derives each name from the executable
+condition and scope, for example `CPU Temperature (max) | All infrastructure |
+>= 85` or `slurmd.service | Cluster Pioneer | not running`. Generated
+descriptions include the real trigger/recovery persistence, notification
+behavior, repeat interval, and aggregation setting.
 
-Rules have two independent time controls:
+### Stateful incident policy
 
-- **Condition must stay true for** is an optional persistence filter.
-- **Send scope table every** is the batching interval (five minutes by
-  default).
+Evaluation cadence, persistence, notification behavior, and aggregation are
+independent:
 
-Every worker evaluation records node transitions. At each completed batch
-boundary, COPS sends one table per rule containing all nodes in that rule's
-scope that triggered or recovered during the interval. The table is used even
-when only one node changed. **Triggered at** and **Recovered at** are separate
-columns; a recovery in a later batch retains the incident's original trigger
-time. Empty windows do not send mail. The re-alert cooldown applies only after
-recovery and a later new incident.
+- **Trigger after condition remains true for** controls `NORMAL → PENDING →
+  FIRING` qualification.
+- **Recovery persistence** controls `FIRING → RECOVERING → RESOLVED` and is
+  separate from metric hysteresis.
+- **Notification behavior** selects trigger-only, trigger plus recovery,
+  repeat-while-active, one-level escalation, or digest behavior.
+- **Aggregation window** is immediate or a chosen timed window. It controls
+  email grouping, not evaluation frequency.
+- **Group affected nodes by** supports individual node, rule, cluster, rack,
+  or the entire affected scope.
 
-Before evaluation, COPS validates that the metric exists, the scope matches at
-least one node, telemetry is available inside that scope, and the selected
-recipient group is enabled with valid addresses. Rule health and metric
-coverage are displayed in the configuration page instead of silently skipping
-bad rules.
+The scheduled worker normally evaluates once per minute. Persistent per-node
+state includes pending/recovering timestamps and the active incident ID, so a
+worker restart does not lose qualification time or create a duplicate
+incident. Repeats and escalations remain attached to that incident; they do not
+create a new one. The re-alert cooldown applies only after verified recovery.
+
+Absence of telemetry is never interpreted as healthy. Each rule chooses
+**Ignore**, **Mark state UNKNOWN** (the conservative default), **Warning**, or
+**Create data-quality incident**. A recovery notification requires a current,
+verified healthy observation.
+
+Every notification still uses the responsive scope table and plain-text
+fallback. **Triggered at** and **Recovered at** remain separate. Timed windows
+send only when transitions exist; immediate policy groups transitions produced
+by the same evaluation. Durable dedupe keys and recipient flood caps apply to
+triggers, repeats, recoveries, and escalations.
+
+Before evaluation, COPS validates that the metric/service exists, the scope
+matches nodes, coverage is non-zero, and recipient groups are enabled with
+valid addresses. Rule health and coverage are shown rather than silently
+skipping invalid rules.
+
+### Service Availability
+
+Full SSH inventory periodically runs read-only `systemctl list-units` and
+`list-unit-files` through the existing bounded pdsh collector. Results populate
+the persistent `service_catalog`, including first/last seen, last active,
+current discovery status, and historical units that are no longer active.
+Unreferenced historical units are retained for 180 days. An unchanged full
+inventory generation is identity-deduplicated, so the one-minute notification
+worker does not rewrite the full catalog.
+
+Enabled Service Availability rules produce a union of watched services and
+scoped hosts. One bounded pdsh fanout queries structured `systemctl show`
+properties and atomically publishes:
+
+```text
+<COPS_COLLECTION_DIR>/services/watched.json
+```
+
+The worker evaluates this lightweight cache, whose default maximum age is 150
+seconds. Remote collection finishes before the SQLite incident transaction.
+No browser session polls nodes, and no rule creates its own SSH connection.
+
+Normalized service states are `RUNNING`, `STOPPED`, `FAILED`, `ACTIVATING`,
+`DEACTIVATING`, `RELOADING`, `NOT_INSTALLED`, `DISABLED`, `MASKED`, `UNKNOWN`,
+`NODE_UNREACHABLE`, and `COLLECTION_STALE`. Service names must pass a strict
+`.service` unit-name validator. Monitoring calls only `systemctl show`; it can
+never start, stop, restart, enable, disable, reload, mask, or unmask a service.
+
+Scope can mean every node explicitly selected by the administrator or only
+nodes where the service was previously observed. The searchable service picker
+is ranked within the selected scope and displays coverage. If the node is
+powered off, SSH-unreachable, or its service snapshot is stale, dependent
+checks become `SUPPRESSED`/`UNKNOWN`; they do not become failed services and do
+not emit an alert storm. Evaluation resumes only after current service state is
+verified.
+
+Rule detail exposes two distinct tests. **Evaluate Current State** is a
+read-only preview of the current cached evidence and writes no incident or
+email state. **Send Synthetic Test** sends fixture failure evidence through the
+test delivery path; it does not alter a real node or service.
 
 Scope reports use multipart email: a responsive HTML table for modern clients
 and a plain-text fallback. In narrow reading panes, rows become labeled cards
@@ -130,29 +189,32 @@ Tables:
 - `delivery_attempts` — audit trail per attempt
 - `notification_rules` — rule definitions and latest evaluation health
 - `notification_rule_state` — persistent per-node incident state
-- `notification_rule_transitions` — trigger/recovery ledger used for batching
+- `notification_rule_transitions` — trigger/repeat/escalation/recovery ledger
+- `notification_incidents` — durable incident identity and notification counters
+- `service_catalog` — persistent discovered systemd unit inventory by host
+- `service_catalog_runs` — discovery-generation identity and timing instrumentation
 - `suppression` — active suppression rules
 - `report_runs` — digest/report run history
 
 ## Architecture
 
 ```text
-COPS snapshot
+COPS metric snapshot + watched-service cache
    |
    v
 Single system notification worker (once per minute)
    |
    v
-Previous snapshot vs current snapshot
+Rule evaluator + coverage validation
    |
    v
-Metric/scope validation
+Persistent incident state machine
    |
    v
-Persistent per-node state and transition ledger
+Suppress / trigger / recover / repeat / escalate
    |
    v
-Five-minute per-rule batch + idempotency key
+Notification policy + optional grouping/aggregation
    |
    v
 Persistent outbox and atomic delivery claim

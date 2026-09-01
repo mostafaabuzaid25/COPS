@@ -2860,6 +2860,44 @@ hr { border-color: var(--cops-border); }
   margin-bottom: 16px;
 }
 
+.cops-rule-incident-editor {
+  max-height: min(72vh, 760px);
+  padding-right: 8px;
+  overflow-y: auto;
+}
+
+.cops-rule-incident-editor > h5 {
+  padding: 9px 11px;
+  margin: 16px 0 10px;
+  color: var(--cops-text);
+  background: var(--cops-bg-3);
+  border-left: 3px solid var(--cops-accent);
+  border-bottom: 1px solid var(--cops-border);
+  font-family: var(--cops-mono);
+  font-size: 12px;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+
+.cops-ds-form-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  align-items: flex-start;
+}
+
+.cops-ds-form-row > .form-group,
+.cops-ds-form-row > .shiny-input-container {
+  margin-bottom: 8px;
+}
+
+.cops-rule-service-condition {
+  padding: 12px;
+  background: var(--cops-surface);
+  border: 1px solid var(--cops-border);
+  border-radius: 4px;
+}
+
 .cops-rule-condition-text {
   margin-top: 8px;
   color: var(--cops-text-dim);
@@ -2938,6 +2976,14 @@ hr { border-color: var(--cops-border); }
   .cops-notify-titlebar,
   .cops-notify-heading {
     flex-direction: column;
+  }
+
+  .cops-rule-incident-editor {
+    max-height: 68vh;
+  }
+
+  .cops-ds-form-row {
+    display: block;
   }
 }
 

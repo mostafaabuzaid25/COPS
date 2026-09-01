@@ -315,9 +315,9 @@ history and rule catalogs do not slow unrelated configuration pages.
 
 ### Sections
 
-- **Overview** — notification worker, sendmail, queue, transition-batch, and
-  rule health.
-- **Rules → Rule Catalog** — metric rule creation and history.
+- **Overview** — notification worker, sendmail, incident-policy queue, and rule
+  health.
+- **Rules → Rule Catalog** — metric and Service Availability incident rules.
 - **Rules → Custom Rules** — scoped Bash/Python CSV fan-out.
 - **Deliveries** — outbox status, transport, attempts, timestamps, and errors.
 - **Settings & Routing** — global enablement, built-in feeds, recipient groups,
@@ -329,18 +329,48 @@ history and rule catalogs do not slow unrelated configuration pages.
 ### Metric rules
 
 1. Select **Create Rule**.
-2. Choose a data-center overview metric, condition, and threshold.
-3. Optionally require the condition to remain true for a duration.
-4. Select the scope and recipient group.
-5. Choose how often the scope transition table is sent.
-6. Configure severity, optional recovery hysteresis, and post-recovery cooldown.
-7. Save, review metric/scope health, then enable the rule.
+2. Keep **Condition type → Metric Threshold** and choose the metric, operator,
+   and threshold.
+3. Select scope, then set **Trigger after condition remains true for**.
+4. Configure recovery persistence and optional hysteresis.
+5. Select notification behavior: trigger-only, trigger and recovery,
+   repeat-while-active, escalation, or digest.
+6. Choose grouping and an immediate or timed aggregation window.
+7. Select missing-data behavior, severity, recipient group, and cooldown.
+8. Save, review metric/scope health, then enable the rule.
 
 The name and description are generated from metric, scope, and condition. Each
-completed batch combines every trigger and recovery observed in that window.
-The email contains separate **Triggered at** and **Recovered at** columns, even
-when only one node appears. An open incident is not repeatedly mailed; recovery
-and a later new trigger are required before re-alerting.
+incident retains one ID across trigger, optional repeats/escalation, and
+recovery. Missing telemetry never resolves it. The email contains separate
+**Triggered at** and **Recovered at** columns, even when only one node appears.
+
+### Service Availability rules
+
+1. Select **Create Rule**, then **Condition type → Service Availability**.
+2. Choose scope before service. Search the discovered service catalog and
+   review the displayed `observed / scoped nodes` coverage.
+3. Choose whether the service is expected on the selected scope or only nodes
+   where it was previously observed.
+4. Configure **Service is not running**, trigger persistence, notification
+   behavior, repeat/escalation policy, recovery persistence, and grouping.
+5. Save and enable the rule.
+
+In rule detail, **Evaluate Current State** previews current cached evidence
+without changing incident state. **Send Synthetic Test** verifies email
+rendering/delivery with synthetic failure evidence and never changes a real
+service.
+
+Discovery occurs during the full SSH inventory cycle. Enabled service rules
+also use one lightweight bounded fanout that queries `systemctl show` and
+publishes a watched-service cache for the one-minute notification worker. This
+feature is read-only: it cannot start, stop, restart, reload, enable, disable,
+mask, or unmask services.
+
+The node drawer **Services** tab shows the read-only inventory from the latest
+full discovery. A powered-off or SSH-unreachable node suppresses its dependent
+service checks instead of reporting every service as down. A stale/missing
+service observation becomes `UNKNOWN` or follows the rule's explicit
+missing-data policy; it never counts as healthy.
 
 ### Custom command rules
 

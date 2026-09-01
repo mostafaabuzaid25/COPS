@@ -14,6 +14,7 @@ source(file.path(repo, "R", "site.R"))
 source(file.path(repo, "R", "utils.R"))
 source(file.path(repo, "R", "api_client.R"))
 source(file.path(repo, "R", "ssh.R"))
+source(file.path(repo, "R", "service_catalog.R"))
 source(file.path(repo, "R", "collect.R"))
 
 expect <- function(ok, message) if (!isTRUE(ok)) stop(message, call. = FALSE)

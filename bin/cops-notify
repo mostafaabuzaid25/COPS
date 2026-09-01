@@ -34,7 +34,11 @@ suppressPackageStartupMessages({
   source("R/notification_digest.R")
   source("R/cache.R")
   source("R/metric_registry.R")
+  source("R/ssh.R")
+  source("R/service_catalog.R")
+  source("R/service_monitor.R")
   source("R/rule_engine.R")
+  source("R/incident_engine.R")
   source("R/rule_custom.R")
 })
 
@@ -49,6 +53,24 @@ cmd <- args[1]
 invisible(cops_load_notification_config())
 cops_notify_init_db()
 con <- cops_notify_db()
+worker_lock <- NULL
+if (cmd %in% c("process", "evaluate")) {
+  worker_lock <- Sys.getenv("COPS_NOTIFY_WORKER_LOCK", "/run/cops-notify-evaluate.lock")
+  if (dir.exists(worker_lock)) {
+    owner_file <- file.path(worker_lock, "pid")
+    owner <- suppressWarnings(as.integer(tryCatch(readLines(owner_file, n = 1L, warn = FALSE),
+      error = function(error) NA_character_)))
+    if (is.na(owner) || !dir.exists(file.path("/proc", as.character(owner)))) {
+      unlink(worker_lock, recursive = TRUE)
+    }
+  }
+  if (!dir.create(worker_lock, showWarnings = FALSE, mode = "0700")) {
+    cat("Notification evaluation skipped: another worker owns the single-worker lock\n")
+    DBI::dbDisconnect(con)
+    quit(status = 0)
+  }
+  writeLines(as.character(Sys.getpid()), file.path(worker_lock, "pid"))
+}
 
 status <- tryCatch({
   if (cmd == "status") {
@@ -72,6 +94,11 @@ status <- tryCatch({
       "SELECT count(*) AS queued, coalesce(sum(CASE WHEN status = 'SENT' THEN 1 ELSE 0 END),0) AS sent FROM outbox")
     snapshot <- cops_cache_read()
     if (is.null(snapshot) || is.null(snapshot$nodes)) stop("No readable COPS snapshot is available")
+    # Service discovery ingestion and the lightweight watched-service pdsh
+    # fan-out complete before BEGIN IMMEDIATE. Remote SSH must never hold the
+    # notification database write transaction.
+    if (is.null(snapshot$meta)) snapshot$meta <- list()
+    snapshot$meta$service_status <- cops_service_monitor_refresh(snapshot, con)
     rules <- cops_rules_list(con)
     rules <- rules[rules$enabled == 1L, , drop = FALSE]
     DBI::dbExecute(con, "BEGIN IMMEDIATE")
@@ -173,4 +200,5 @@ status <- tryCatch({
 })
 
 DBI::dbDisconnect(con)
+if (!is.null(worker_lock) && dir.exists(worker_lock)) unlink(worker_lock, recursive = TRUE)
 quit(status = status)

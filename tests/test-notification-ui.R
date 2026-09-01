@@ -6,6 +6,7 @@ suppressPackageStartupMessages({
   source("R/utils.R")
   source("R/notification_config.R")
   source("R/ui_components.R")
+  source("R/metric_registry.R")
   source("R/rule_ui.R")
   source("R/rule_custom_ui.R")
   source("R/notification_ui.R")
@@ -33,7 +34,31 @@ if (!grepl('id="notify_overview_panel"', markup, fixed = TRUE)) fail("overview i
 if (!grepl('id="notify_settings_panel"', markup, fixed = TRUE)) fail("settings are not lazy")
 if (!grepl('id="notify_deliveries_panel"', markup, fixed = TRUE)) fail("deliveries are not lazy")
 if (!grepl("cops-config-workspace", markup, fixed = TRUE)) fail("notification workspace shell missing")
+if (grepl("Five-minute", markup, fixed = TRUE)) fail("notification shell still presents five-minute batching as the architecture")
 if (elapsed > 0.75) fail(sprintf("static notification shell is unexpectedly slow: %.3fs", elapsed))
+
+editor <- as.character(cops_rule_editor_modal())
+for (label in c("Service Availability", "Trigger after condition remains true for",
+                "Notification behavior", "Repeat while active", "Aggregation window",
+                "If telemetry becomes unavailable", "Escalation")) {
+  if (!grepl(label, editor, fixed = TRUE)) fail(paste("incident rule editor missing:", label))
+}
+cops_rule_suggested_name <- function(rule, ...) rule$name
+detail_markup <- as.character(cops_rule_detail_ui(list(
+  name = "slurmd.service | Cluster Pioneer | not running", enabled = 1L,
+  condition_type = "service_availability", metric_count = 2L, scope_count = 2L,
+  notification_mode = "repeat", batch_window_seconds = 0L, group_by = "rule",
+  evaluation_status = "OK", evaluation_detail = "Observed on 2 / 2 scoped nodes",
+  last_triggered = NA_character_), "Healthy", "Not Required",
+  data.frame(), data.frame(), can_admin = TRUE))
+if (!grepl("Evaluate Current State", detail_markup, fixed = TRUE) ||
+    !grepl("Send Synthetic Test", detail_markup, fixed = TRUE)) {
+  fail("rule detail must distinguish read-only current evaluation from synthetic delivery testing")
+}
+rule_server_source <- paste(readLines("R/rule_server.R", warn = FALSE), collapse = "\n")
+if (!grepl("Search discovered services", rule_server_source, fixed = TRUE)) {
+  fail("service rule editor is missing its searchable discovered-service selector placeholder")
+}
 
 recent <- data.frame(
   message_id = "MSG1",

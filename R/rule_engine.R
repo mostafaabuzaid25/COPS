@@ -25,9 +25,13 @@ cops_rule_id_new <- function() {
 }
 
 cops_rule_definition_signature <- function(rule) {
-  fields <- c("metric", "operator", "threshold", "threshold2", "duration",
+  fields <- c("condition_type", "metric", "service_name", "service_expected_state",
+    "service_expectation", "operator", "threshold", "threshold2", "duration",
     "scope_type", "scope_value", "recovery_enabled", "recovery_operator",
-    "recovery_threshold", "cooldown_seconds", "batch_window_seconds")
+    "recovery_threshold", "recovery_duration", "cooldown_seconds",
+    "notification_mode", "notify_on_trigger", "notify_on_recovery",
+    "repeat_interval", "batch_window_seconds", "aggregation_mode", "group_by",
+    "missing_data_policy", "escalation_after_seconds", "escalation_recipient_group")
   values <- vapply(fields, function(field) cops_or_dash(rule[[field]], ""), "")
   digest::digest(paste(values, collapse = "|"), "sha1", serialize = FALSE)
 }
@@ -95,7 +99,30 @@ cops_rule_cleanup <- function(rule_id, con = NULL) {
      WHERE rule_id = ? AND status = 'PENDING'",
     params = list(rule_id))
 
+  DBI::dbExecute(con,
+    "UPDATE notification_incidents SET state='SILENCED', last_seen=?,
+       resolved_at=coalesce(resolved_at, ?)
+     WHERE rule_id=? AND state NOT IN ('RESOLVED','SILENCED')",
+    params = list(now, now, rule_id))
+
   invisible(NULL)
+}
+
+cops_rule_apply_notification_policy <- function(rule) {
+  mode <- cops_or_dash(rule$notification_mode, "incident")
+  if (mode %in% c("trigger_once", "trigger_recovery", "repeat", "escalate", "digest")) {
+    rule$notify_on_trigger <- TRUE
+  }
+  if (identical(mode, "trigger_once")) rule$notify_on_recovery <- FALSE
+  if (mode %in% c("trigger_recovery", "repeat", "escalate", "digest")) {
+    rule$notify_on_recovery <- TRUE
+  }
+  if (!identical(mode, "repeat")) rule$repeat_interval <- 0L
+  if (!identical(mode, "escalate")) {
+    rule$escalation_after_seconds <- 0L
+    rule$escalation_recipient_group <- ""
+  }
+  rule
 }
 
 #' Upsert a rule.
@@ -104,6 +131,7 @@ cops_rule_save <- function(rule, con = NULL, actor = "system") {
   con <- if (is.null(con)) cops_notify_db() else con
   on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
 
+  rule <- cops_rule_apply_notification_policy(rule)
   rule$name <- cops_rule_suggested_name(rule)
   v <- cops_rule_validate(rule, con)
   if (!isTRUE(v)) stop(v)
@@ -131,6 +159,16 @@ cops_rule_save <- function(rule, con = NULL, actor = "system") {
   rule$updated_at <- now
   rule$updated_by <- actor
 
+  rule$condition_type <- cops_or_dash(rule$condition_type, "metric_threshold")
+  rule$service_expected_state <- cops_or_dash(rule$service_expected_state, "RUNNING")
+  rule$service_expectation <- cops_or_dash(rule$service_expectation, "selected_scope")
+  rule$notification_mode <- cops_or_dash(rule$notification_mode, "incident")
+  rule$aggregation_mode <- cops_or_dash(rule$aggregation_mode,
+    if (as.integer(rule$batch_window_seconds %||% 0) > 0) "window" else "immediate")
+  rule$group_by <- cops_or_dash(rule$group_by, "rule")
+  rule$missing_data_policy <- cops_or_dash(rule$missing_data_policy, "mark_unknown")
+  rule$schema_version <- as.integer(rule$schema_version %||% 2L)
+
   cols <- c("rule_id", "name", "description", "enabled", "is_builtin",
             "metric", "metric_source", "operator", "threshold", "threshold2",
             "duration", "scope_type", "scope_value", "severity", "notification_type",
@@ -139,6 +177,11 @@ cops_rule_save <- function(rule, con = NULL, actor = "system") {
             "recovery_subject_template", "recovery_body_template",
             "cooldown_seconds", "repeat_interval", "schedule",
             "batch_window_seconds",
+            "condition_type", "service_name", "service_expected_state",
+            "service_expectation", "recovery_duration", "notify_on_trigger",
+            "notify_on_recovery", "notification_mode", "aggregation_mode",
+            "group_by", "missing_data_policy", "escalation_after_seconds",
+            "escalation_recipient_group", "schema_version",
             "logical_type", "conditions",
             "created_at", "created_by", "updated_at", "updated_by",
             "last_triggered", "trigger_count", "deleted_at")
@@ -146,37 +189,19 @@ cops_rule_save <- function(rule, con = NULL, actor = "system") {
   rule$enabled <- as.integer(isTRUE(as.logical(rule$enabled) == TRUE))
   rule$is_builtin <- as.integer(isTRUE(as.logical(rule$is_builtin) == TRUE))
   rule$recovery_enabled <- as.integer(isTRUE(as.logical(rule$recovery_enabled) == TRUE))
+  rule$notify_on_trigger <- as.integer(isTRUE(as.logical(rule$notify_on_trigger %||% TRUE) == TRUE))
+  rule$notify_on_recovery <- as.integer(isTRUE(as.logical(rule$notify_on_recovery %||% TRUE) == TRUE))
   rule$duration <- as.integer(suppressWarnings(as.numeric(rule$duration %||% 0)))
+  rule$recovery_duration <- as.integer(suppressWarnings(as.numeric(rule$recovery_duration %||% 0)))
   rule$cooldown_seconds <- as.integer(suppressWarnings(as.numeric(rule$cooldown_seconds %||% 0)))
   rule$repeat_interval <- as.integer(suppressWarnings(as.numeric(rule$repeat_interval %||% 0)))
-  rule$batch_window_seconds <- as.integer(suppressWarnings(as.numeric(rule$batch_window_seconds %||% 300)))
+  rule$batch_window_seconds <- as.integer(suppressWarnings(as.numeric(rule$batch_window_seconds %||% 0)))
+  rule$escalation_after_seconds <- as.integer(suppressWarnings(as.numeric(rule$escalation_after_seconds %||% 0)))
   rule$trigger_count <- as.integer(suppressWarnings(as.numeric(rule$trigger_count %||% 0)))
 
-  DBI::dbExecute(con,
-    "INSERT OR REPLACE INTO notification_rules (
-      rule_id, name, description, enabled, is_builtin, metric, metric_source,
-      operator, threshold, threshold2, duration, scope_type, scope_value,
-      severity, notification_type, recipient_group, subject_template, body_template,
-      recovery_enabled, recovery_operator, recovery_threshold,
-      recovery_subject_template, recovery_body_template,
-      cooldown_seconds, repeat_interval, schedule, batch_window_seconds, logical_type, conditions,
-      created_at, created_by, updated_at, updated_by, last_triggered, trigger_count, deleted_at
-    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-    params = list(
-      cops_na_text(rule$rule_id), cops_na_text(rule$name), cops_na_text(rule$description),
-      rule$enabled, rule$is_builtin,
-      cops_na_text(rule$metric), cops_na_text(rule$metric_source),
-      cops_na_text(rule$operator), cops_na_text(rule$threshold), cops_na_text(rule$threshold2),
-      rule$duration, cops_na_text(rule$scope_type), cops_na_text(rule$scope_value),
-      cops_na_text(rule$severity), cops_na_text(rule$notification_type),
-      cops_na_text(rule$recipient_group), cops_na_text(rule$subject_template), cops_na_text(rule$body_template),
-      rule$recovery_enabled, cops_na_text(rule$recovery_operator), cops_na_text(rule$recovery_threshold),
-      cops_na_text(rule$recovery_subject_template), cops_na_text(rule$recovery_body_template),
-      rule$cooldown_seconds, rule$repeat_interval, cops_na_text(rule$schedule), rule$batch_window_seconds,
-      cops_na_text(rule$logical_type), cops_na_text(rule$conditions),
-      cops_na_text(rule$created_at), cops_na_text(rule$created_by),
-      cops_na_text(rule$updated_at), cops_na_text(rule$updated_by),
-      cops_na_text(rule$last_triggered), rule$trigger_count, cops_na_text(rule$deleted_at)))
+  sql <- sprintf("INSERT OR REPLACE INTO notification_rules (%s) VALUES (%s)",
+    paste(cols, collapse = ","), paste(rep("?", length(cols)), collapse = ","))
+  DBI::dbExecute(con, sql, params = lapply(cols, function(column) cops_na_text(rule[[column]])))
 
   cops_rule_get(rule$rule_id, con)
 }
@@ -215,6 +240,20 @@ cops_rule_import <- function(rule, con = NULL, actor = "system") {
   con <- if (is.null(con)) cops_notify_db() else con
   on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
 
+  # Version-1 exports predate incident policies. Preserve their historical
+  # five-minute aggregate/keepalive semantics instead of silently changing
+  # notification timing during import.
+  if (is.null(rule$schema_version) || as.integer(rule$schema_version %||% 1L) < 2L) {
+    rule$schema_version <- 1L
+    rule$condition_type <- cops_or_dash(rule$condition_type, "metric_threshold")
+    rule$notification_mode <- "legacy_digest"
+    rule$aggregation_mode <- "window"
+    rule$batch_window_seconds <- as.integer(rule$batch_window_seconds %||% 300L)
+    rule$notify_on_trigger <- 1L
+    rule$notify_on_recovery <- 1L
+    rule$group_by <- cops_or_dash(rule$group_by, "rule")
+    rule$missing_data_policy <- cops_or_dash(rule$missing_data_policy, "ignore")
+  }
   rule$rule_id <- NULL
   rule$trigger_count <- 0
   rule$last_triggered <- NA_character_
@@ -765,7 +804,7 @@ cops_rules_evaluate_grouped <- function(rule, data, con = NULL) {
 }
 
 # -----------------------------------------------------------------------------
-# Five-minute scope batching
+# Optional incident transition aggregation
 # -----------------------------------------------------------------------------
 
 cops_rule_transition_id <- function(prefix) {
@@ -775,7 +814,9 @@ cops_rule_transition_id <- function(prefix) {
 
 cops_rule_transition_add <- function(rule, hostname, node, transition, value,
                                      unit, incident_id, test_mode = FALSE,
-                                     now = Sys.time(), con = NULL) {
+                                     now = Sys.time(), con = NULL,
+                                     notify = TRUE, notification_kind = NULL,
+                                     recipient_group = NULL) {
   close_con <- is.null(con)
   con <- if (is.null(con)) cops_notify_db() else con
   on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
@@ -784,14 +825,15 @@ cops_rule_transition_add <- function(rule, hostname, node, transition, value,
     "INSERT INTO notification_rule_transitions (
        transition_id, incident_id, rule_id, hostname, transition,
        observed_at, observed_epoch, current_value, unit, cluster, rack,
-       test_mode, status
-     ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+       test_mode, status, notify, notification_kind, recipient_group
+     ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
     params = list(
       transition_id, incident_id, rule$rule_id, hostname, transition,
       format(now, "%Y-%m-%dT%H:%M:%S%z"), as.integer(as.numeric(now)),
       cops_na_text(value), cops_na_text(unit),
       cops_na_text(node$cluster), cops_na_text(node$rack),
-      as.integer(isTRUE(test_mode)), "PENDING"))
+      as.integer(isTRUE(test_mode)), "PENDING", as.integer(isTRUE(notify)),
+      cops_na_text(notification_kind %||% transition), cops_na_text(recipient_group)))
   transition_id
 }
 
@@ -915,15 +957,17 @@ cops_rule_batch_rows <- function(transitions) {
     trigger <- x[x$transition == "TRIGGERED", , drop = FALSE]
     recovery <- x[x$transition == "RECOVERED", , drop = FALSE]
     latest <- x[which.max(x$observed_epoch), , drop = FALSE]
+    state <- if (nrow(recovery)) "RECOVERED" else switch(latest$transition[1],
+      REPEAT = "FIRING", ESCALATED = "ESCALATED", UNKNOWN = "UNKNOWN", "TRIGGERED")
     data.frame(
       Hostname = latest$hostname[1],
       Value = paste(trimws(paste(cops_or_dash(latest$current_value[1], "-"),
                                  cops_or_dash(latest$unit[1], "")))),
       Cluster = cops_or_dash(latest$cluster[1], "-"),
       Rack = cops_or_dash(latest$rack[1], "-"),
-      `Triggered at` = if (nrow(trigger)) display_time(trigger$observed_at[1]) else "-",
+      `Triggered at` = if (nrow(trigger)) display_time(trigger$observed_at[1]) else display_time(latest$observed_at[1]),
       `Recovered at` = if (nrow(recovery)) display_time(recovery$observed_at[nrow(recovery)]) else "-",
-      State = if (nrow(recovery)) "RECOVERED" else "TRIGGERED",
+      State = state,
       stringsAsFactors = FALSE, check.names = FALSE)
   })
   result <- do.call(rbind, rows)
@@ -1006,8 +1050,20 @@ cops_rule_batch_table_text <- function(rows) {
   paste(c(header, separator, values), collapse = "\n")
 }
 
-#' Send each completed per-rule wall-clock batch. A recovery in a later batch
-#' is joined back to its original incident so both timestamps remain visible.
+#' Stable partition key for infrastructure notification grouping.
+cops_rule_transition_group_key <- function(rule, transition) {
+  group_by <- cops_or_dash(rule$group_by, "rule")
+  value <- switch(group_by,
+    node = cops_or_dash(transition$hostname, "unassigned"),
+    cluster = cops_or_dash(transition$cluster, "unassigned"),
+    rack = cops_or_dash(transition$rack, "unassigned"),
+    rule = "rule", scope = "scope", "rule")
+  paste(group_by, value, cops_or_dash(transition$recipient_group, "default"), sep = "|")
+}
+
+#' Send each due incident-notification aggregation. A recovery joins its
+#' original incident so both timestamps remain visible, while repeats retain
+#' the same incident id and only create another delivery record.
 cops_rules_flush_batches <- function(con = NULL, rule_id = NULL,
                                      test_mode = FALSE, force = FALSE,
                                      now = Sys.time()) {
@@ -1020,104 +1076,141 @@ cops_rules_flush_batches <- function(con = NULL, rule_id = NULL,
 
   for (i in seq_len(nrow(rules))) {
     rule <- as.list(rules[i, , drop = FALSE])
-    window <- max(60L, as.integer(rule$batch_window_seconds %||% 300L))
+    window <- suppressWarnings(as.integer(rule$batch_window_seconds %||% 0L))
+    if (is.na(window) || window < 0L) window <- 0L
+    if (identical(cops_or_dash(rule$notification_mode, "legacy_digest"), "legacy_digest")) {
+      window <- max(60L, window)
+    }
     pending <- DBI::dbGetQuery(con,
       "SELECT * FROM notification_rule_transitions
        WHERE rule_id = ? AND test_mode = ? AND status = 'PENDING'
        ORDER BY observed_epoch, hostname",
       params = list(rule$rule_id, as.integer(isTRUE(test_mode))))
     if (nrow(pending) == 0) next
-    pending$window_start <- floor(pending$observed_epoch / window) * window
-    due_starts <- unique(pending$window_start[
+    pending$window_start <- if (window == 0L) min(pending$observed_epoch) else
+      floor(pending$observed_epoch / window) * window
+    due_starts <- if (window == 0L) unique(pending$window_start) else unique(pending$window_start[
       isTRUE(force) | (pending$window_start + window <= as.integer(as.numeric(now)))])
     for (start in due_starts) {
-      selected <- pending[pending$window_start == start, , drop = FALSE]
-      if (nrow(selected) == 0) next
-      end <- start + window
-      all_transitions <- DBI::dbGetQuery(con,
-        "SELECT * FROM notification_rule_transitions
-         WHERE rule_id = ? AND test_mode = ? ORDER BY observed_epoch",
-        params = list(rule$rule_id, as.integer(isTRUE(test_mode))))
-      incident_transitions <- all_transitions[
-        all_transitions$incident_id %in% selected$incident_id &
-          all_transitions$observed_epoch < end, , drop = FALSE]
-      rows <- cops_rule_batch_rows(incident_transitions)
-      display_tz <- Sys.timezone()
-      if (is.na(display_tz) || !nzchar(display_tz)) display_tz <- "UTC"
-      start_text <- format(as.POSIXct(start, origin = "1970-01-01", tz = display_tz),
-                           "%b %d, %Y %I:%M %p %Z", tz = display_tz)
-      end_text <- format(as.POSIXct(end, origin = "1970-01-01", tz = display_tz),
-                         "%b %d, %Y %I:%M %p %Z", tz = display_tz)
-      triggered_count <- sum(selected$transition == "TRIGGERED")
-      recovered_count <- sum(selected$transition == "RECOVERED")
-      dev_tag <- cops_notify_dev_tag()
-      condition_name <- cops_rule_suggested_name(rule)
-      subject <- paste0(dev_tag, if (nzchar(dev_tag)) " " else "",
-                        "[COPS][", cops_or_dash(rule$severity, "ALERT"), "] ",
-                        condition_name, " - ", triggered_count, " triggered, ",
-                        recovered_count, " recovered")
-      body <- paste0(
-        "Rule: ", rule$name, "\n",
-        "Condition: ", condition_name, "\n",
-        "Scope: ", cops_or_dash(rule$scope_type, "all"),
-        if (nzchar(cops_or_dash(rule$scope_value, ""))) paste0(" (", rule$scope_value, ")") else "", "\n",
-        "Batch window: ", start_text, " through ", end_text, "\n\n",
-        cops_rule_batch_table_text(rows))
-      body_html <- cops_rule_batch_table_html(rows, rule, start_text, end_text,
-        triggered_count = triggered_count, recovered_count = recovered_count)
-      batch_key <- paste(rule$rule_id, as.integer(start), as.integer(isTRUE(test_mode)), sep = "|")
-      if (isTRUE(force)) {
-        batch_key <- paste0(batch_key, "|force|",
-          digest::digest(paste(selected$transition_id, collapse = "|"), "sha1", serialize = FALSE))
-      }
-      event_id <- paste0("EVB-", substr(digest::digest(batch_key, "sha1", serialize = FALSE), 1, 32))
-      event_status <- if (all(rows$State == "RECOVERED")) "RECOVERED" else "OPEN"
-      DBI::dbExecute(con,
-        "INSERT OR IGNORE INTO notification_rule_events (
-          event_id, rule_id, hostname, event_type, severity, status, summary,
-          details, current_value, previous_value, threshold, triggered_at,
-          resolved_at, last_seen, occurrence_count, test_mode, metadata
-        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-        params = list(event_id, rule$rule_id, "", cops_na_text(rule$metric),
-          cops_na_text(rule$severity), event_status, subject, body,
-          paste(rows$State, collapse = ","), "", cops_na_text(rule$threshold),
-          format(now, "%Y-%m-%dT%H:%M:%S%z"),
-          if (event_status == "RECOVERED") format(now, "%Y-%m-%dT%H:%M:%S%z") else NA_character_,
-          format(now, "%Y-%m-%dT%H:%M:%S%z"), nrow(rows),
-          as.integer(isTRUE(test_mode)),
-          as.character(jsonlite::toJSON(list(window_start = start_text, window_end = end_text,
-            triggered = triggered_count, recovered = recovered_count), auto_unbox = TRUE))))
-      recipients <- if (isTRUE(test_mode)) {
-        as.character(rule$test_recipient %||% cops_site()$admin_email)
-      } else cops_rule_recipients(rule)
-      message_ids <- character()
-      for (recipient in recipients) {
-        recipient <- cops_sanitize_recipient(recipient)
-        if (!nzchar(recipient)) next
-        message_ids <- c(message_ids, cops_notify_queue(
-          recipient, if (isTRUE(test_mode)) "rule_test" else "rule_alert",
-          subject, body, body_html = body_html, event_id = event_id,
-          test_mode = test_mode,
-          dedupe_key = paste(batch_key, tolower(recipient), sep = "|"), con = con))
-      }
-      placeholders <- paste(rep("?", nrow(selected)), collapse = ",")
-      DBI::dbExecute(con,
-        paste0("UPDATE notification_rule_transitions SET status = 'BATCHED', batch_id = ? WHERE transition_id IN (", placeholders, ")"),
-        params = c(list(event_id), as.list(selected$transition_id)))
-      if (triggered_count > 0) {
+      due <- pending[pending$window_start == start, , drop = FALSE]
+      if (!nrow(due)) next
+      due$group_key <- vapply(seq_len(nrow(due)), function(index) {
+        cops_rule_transition_group_key(rule, as.list(due[index, , drop = FALSE]))
+      }, "")
+      for (group_key in unique(due$group_key)) {
+        selected_all <- due[due$group_key == group_key, , drop = FALSE]
+        selected <- selected_all[as.integer(selected_all$notify %||% 1L) == 1L, , drop = FALSE]
+        end <- if (window == 0L) as.integer(as.numeric(now)) + 1L else start + window
+        # Non-notifying lifecycle transitions remain auditable but never enter
+        # the outbox.
+        if (!nrow(selected)) {
+          placeholders <- paste(rep("?", nrow(selected_all)), collapse = ",")
+          DBI::dbExecute(con, paste0(
+            "UPDATE notification_rule_transitions SET status='RECORDED' WHERE transition_id IN (",
+            placeholders, ")"), params = as.list(selected_all$transition_id))
+          next
+        }
+        all_transitions <- DBI::dbGetQuery(con,
+          "SELECT * FROM notification_rule_transitions
+           WHERE rule_id = ? AND test_mode = ? ORDER BY observed_epoch",
+          params = list(rule$rule_id, as.integer(isTRUE(test_mode))))
+        incident_transitions <- all_transitions[
+          all_transitions$incident_id %in% selected$incident_id &
+            all_transitions$observed_epoch < end, , drop = FALSE]
+        rows <- cops_rule_batch_rows(incident_transitions)
+        display_tz <- Sys.timezone()
+        if (is.na(display_tz) || !nzchar(display_tz)) display_tz <- "UTC"
+        start_text <- format(as.POSIXct(start, origin = "1970-01-01", tz = display_tz),
+                             "%b %d, %Y %I:%M %p %Z", tz = display_tz)
+        end_text <- if (window == 0L) "Immediate" else format(
+          as.POSIXct(end, origin = "1970-01-01", tz = display_tz),
+          "%b %d, %Y %I:%M %p %Z", tz = display_tz)
+        triggered_count <- sum(selected$transition == "TRIGGERED")
+        recovered_count <- sum(selected$transition == "RECOVERED")
+        repeat_count <- sum(selected$transition == "REPEAT")
+        escalated_count <- sum(selected$transition == "ESCALATED")
+        dev_tag <- cops_notify_dev_tag()
+        condition_name <- cops_rule_suggested_name(rule)
+        all_recovered <- recovered_count > 0L && recovered_count == nrow(selected)
+        service_rule <- identical(cops_or_dash(rule$condition_type, "metric_threshold"), "service_availability")
+        subject_core <- if (service_rule && all_recovered) {
+          paste0(rule$service_name, " - ", recovered_count, " node", if (recovered_count == 1L) "" else "s", " recovered")
+        } else if (service_rule) {
+          paste0(rule$service_name, " down - ", nrow(rows), " node", if (nrow(rows) == 1L) "" else "s")
+        } else paste0(condition_name, " - ", triggered_count, " triggered, ", recovered_count, " recovered")
+        status_tag <- if (all_recovered) "RECOVERED" else cops_or_dash(rule$severity, "ALERT")
+        extra_tag <- if (escalated_count > 0L) "[ESCALATED]" else if (repeat_count > 0L) "[REPEAT]" else ""
+        subject <- paste0(dev_tag, if (nzchar(dev_tag)) " " else "",
+          "[COPS][", status_tag, "]", extra_tag, " ", subject_core)
+        body <- paste0("Rule: ", rule$name, "\nCondition: ", condition_name,
+          "\nScope: ", cops_rule_scope_label(rule), "\nNotification window: ",
+          start_text, if (window == 0L) "" else paste0(" through ", end_text), "\n\n",
+          cops_rule_batch_table_text(rows))
+        body_html <- cops_rule_batch_table_html(rows, rule, start_text, end_text,
+          triggered_count = triggered_count, recovered_count = recovered_count)
+        batch_key <- paste(rule$rule_id, start, group_key,
+          digest::digest(paste(selected$transition_id, collapse = "|"), "sha1", serialize = FALSE),
+          as.integer(isTRUE(test_mode)), sep = "|")
+        event_id <- paste0("EVB-", substr(digest::digest(batch_key, "sha1", serialize = FALSE), 1, 32))
+        event_status <- if (all_recovered) "RECOVERED" else "OPEN"
         DBI::dbExecute(con,
-          "UPDATE notification_rules SET last_triggered = ?, trigger_count = trigger_count + ? WHERE rule_id = ?",
+          "INSERT OR IGNORE INTO notification_rule_events (
+            event_id, rule_id, hostname, event_type, severity, status, summary,
+            details, current_value, previous_value, threshold, triggered_at,
+            resolved_at, last_seen, occurrence_count, test_mode, metadata
+          ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+          params = list(event_id, rule$rule_id, "", cops_or_dash(rule$condition_type, rule$metric),
+            cops_or_dash(rule$severity, "ALERT"), event_status, subject, body,
+            paste(rows$State, collapse = ","), "", cops_na_text(rule$threshold),
+            format(now, "%Y-%m-%dT%H:%M:%S%z"),
+            if (all_recovered) format(now, "%Y-%m-%dT%H:%M:%S%z") else NA_character_,
+            format(now, "%Y-%m-%dT%H:%M:%S%z"), nrow(rows), as.integer(isTRUE(test_mode)),
+            as.character(jsonlite::toJSON(list(window_start = start_text, window_end = end_text,
+              triggered = triggered_count, recovered = recovered_count, repeats = repeat_count,
+              escalated = escalated_count, group = group_key,
+              incident_ids = unique(selected$incident_id)), auto_unbox = TRUE))))
+        recipient_override <- unique(na.omit(selected$recipient_group))
+        recipient_override <- recipient_override[nzchar(recipient_override)]
+        recipients <- if (isTRUE(test_mode)) as.character(rule$test_recipient %||% cops_site()$admin_email)
+          else if (length(recipient_override)) {
+            override_rule <- rule
+            override_rule$recipient_group <- recipient_override[1]
+            cops_rule_recipients(override_rule)
+          } else cops_rule_recipients(rule)
+        message_ids <- character()
+        for (recipient in recipients) {
+          recipient <- cops_sanitize_recipient(recipient)
+          if (!nzchar(recipient)) next
+          message_ids <- c(message_ids, cops_notify_queue(recipient,
+            if (isTRUE(test_mode)) "rule_test" else if (all_recovered) "rule_recovery" else "rule_alert",
+            subject, body, body_html = body_html, event_id = event_id,
+            test_mode = test_mode, dedupe_key = paste(batch_key, tolower(recipient), sep = "|"), con = con))
+        }
+        placeholders <- paste(rep("?", nrow(selected_all)), collapse = ",")
+        DBI::dbExecute(con, paste0(
+          "UPDATE notification_rule_transitions SET status='BATCHED', batch_id=? WHERE transition_id IN (",
+          placeholders, ")"), params = c(list(event_id), as.list(selected_all$transition_id)))
+        if (triggered_count > 0L) DBI::dbExecute(con,
+          "UPDATE notification_rules SET last_triggered=?, trigger_count=trigger_count+? WHERE rule_id=?",
           params = list(format(now, "%Y-%m-%dT%H:%M:%S%z"), triggered_count, rule$rule_id))
+        if (length(unique(selected$incident_id))) {
+          incident_placeholders <- paste(rep("?", length(unique(selected$incident_id))), collapse = ",")
+          DBI::dbExecute(con, paste0("UPDATE notification_incidents SET notification_count=notification_count+1",
+            ", recovery_count=recovery_count+", as.integer(recovered_count > 0L),
+            ", escalation_count=escalation_count+", as.integer(escalated_count > 0L),
+            " WHERE incident_id IN (", incident_placeholders, ")"),
+            params = as.list(unique(selected$incident_id)))
+        }
+        results[[length(results) + 1L]] <- list(event_id = event_id,
+          message_ids = message_ids, rows = rows, window_start = start, window_end = end)
       }
-      results[[length(results) + 1L]] <- list(event_id = event_id,
-        message_ids = message_ids, rows = rows, window_start = start, window_end = end)
     }
   }
   invisible(results)
 }
 
 #' Evaluate all enabled rules against a snapshot.
-cops_rules_evaluate <- function(data, con = NULL) {
+cops_rules_evaluate <- function(data, con = NULL, now = Sys.time()) {
   if (!cops_notify_enabled()) {
     cops_notify_suppress_audit("RULES_EVAL_SUPPRESSED", reason = "notifications_disabled")
     return(invisible(NULL))
@@ -1136,12 +1229,24 @@ cops_rules_evaluate <- function(data, con = NULL) {
   for (i in seq_len(nrow(rules))) {
     rule <- as.list(rules[i, , drop = FALSE])
     tryCatch({
-      health <- cops_rule_metric_health(rule, data, data$meta$metric_registry)
+      health <- if (identical(cops_or_dash(rule$condition_type, "metric_threshold"),
+                              "service_availability")) {
+        coverage <- cops_service_catalog_coverage(rule, data, con)
+        list(status = if (coverage$observed_count == coverage$scope_count && coverage$scope_count > 0L) "OK"
+          else if (coverage$observed_count > 0L) "PARTIAL" else "NO_DATA",
+          valid = coverage$scope_count > 0L && coverage$observed_count > 0L,
+          scope_count = coverage$scope_count, metric_count = coverage$observed_count,
+          detail = coverage$detail)
+      } else cops_rule_metric_health(rule, data, data$meta$metric_registry)
       cops_rule_store_health(rule$rule_id, health, con)
       if (!isTRUE(health$valid)) {
         errors <- c(errors, paste0("Rule ", rule$rule_id, ": ", health$detail))
       } else {
-        cops_rules_collect_grouped(rule, data, con)
+        if (identical(cops_or_dash(rule$notification_mode, "legacy_digest"), "legacy_digest")) {
+          cops_rules_collect_grouped(rule, data, con)
+        } else {
+          cops_incident_evaluate_rule(rule, data, con, now = now)
+        }
       }
     }, error = function(e) {
       detail <- paste0("Rule ", rule$rule_id, " failed to evaluate: ", conditionMessage(e))
@@ -1152,7 +1257,7 @@ cops_rules_evaluate <- function(data, con = NULL) {
       warning(detail)
     })
   }
-  tryCatch(cops_rules_flush_batches(con = con), error = function(e) {
+  tryCatch(cops_rules_flush_batches(con = con, now = now), error = function(e) {
     detail <- paste0("Rule batch delivery failed: ", conditionMessage(e))
     errors <<- c(errors, detail)
     warning(detail)
@@ -1182,15 +1287,25 @@ cops_rule_set_state <- function(rule_id, hostname, state, con = NULL) {
   on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
 
   now <- format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")
-  triggered_at <- cops_na_text(state$triggered_at)
+  existing <- cops_rule_get_state(rule_id, hostname, con) %||% list()
+  columns <- c("triggered_at", "recovered_at", "last_value", "last_evaluated",
+    "fingerprint", "severity", "active", "active_incident_id",
+    "lifecycle_state", "pending_since", "recovering_since",
+    "last_notification_at", "repeat_count", "escalated_at",
+    "suppressed_reason", "missing_since", "last_observed_state")
+  values <- lapply(columns, function(column) {
+    if (column %in% names(state)) state[[column]] else existing[[column]]
+  })
+  names(values) <- columns
+  if (is.null(values$last_evaluated)) values$last_evaluated <- now
+  if (is.null(values$lifecycle_state)) values$lifecycle_state <- "NORMAL"
+  values$active <- as.integer(isTRUE(as.integer(values$active %||% 0L) == 1L))
+  values$repeat_count <- as.integer(values$repeat_count %||% 0L)
+  params <- c(list(rule_id, hostname), lapply(columns, function(column) cops_na_text(values[[column]])))
   DBI::dbExecute(con,
-    "INSERT OR REPLACE INTO notification_rule_state (rule_id, hostname, triggered_at, recovered_at, last_value, last_evaluated, fingerprint, severity, active, active_incident_id)
-     VALUES (?,?,?,?,?,?,?,?,?,?)",
-    params = list(rule_id, hostname, triggered_at, cops_na_text(state$recovered_at),
-                  cops_na_text(state$last_value), cops_na_text(state$last_evaluated %||% now),
-                  cops_na_text(state$fingerprint), cops_na_text(state$severity),
-                  as.integer(isTRUE(as.integer(state$active %||% 0) == 1L)),
-                  cops_na_text(state$active_incident_id)))
+    paste0("INSERT OR REPLACE INTO notification_rule_state (rule_id,hostname,",
+      paste(columns, collapse = ","), ") VALUES (",
+      paste(rep("?", length(columns) + 2L), collapse = ","), ")"), params = params)
 }
 
 cops_rule_resolve <- function(rule_id, hostname, now_str, con = NULL) {
@@ -1229,7 +1344,11 @@ cops_rule_fingerprint <- function(rule, hostname) {
   # prevent a flood of false recoveries when a rule is re-enabled or edited.
   parts <- c(
     rule$rule_id, hostname,
+    cops_or_dash(rule$condition_type, "metric_threshold"),
     cops_or_dash(rule$metric, ""),
+    cops_or_dash(rule$service_name, ""),
+    cops_or_dash(rule$service_expected_state, ""),
+    cops_or_dash(rule$service_expectation, ""),
     cops_or_dash(rule$operator, ""),
     cops_or_dash(rule$threshold, ""),
     cops_or_dash(rule$threshold2, ""),
@@ -1239,7 +1358,9 @@ cops_rule_fingerprint <- function(rule, hostname) {
     cops_or_dash(rule$severity, ""),
     cops_or_dash(rule$recovery_enabled, ""),
     cops_or_dash(rule$recovery_operator, ""),
-    cops_or_dash(rule$recovery_threshold, "")
+    cops_or_dash(rule$recovery_threshold, ""),
+    cops_or_dash(rule$recovery_duration, ""),
+    cops_or_dash(rule$missing_data_policy, "")
   )
   digest::digest(paste(parts, collapse = "|"), "sha1", serialize = FALSE)
 }
@@ -1352,21 +1473,43 @@ cops_rule_validate <- function(rule, con = NULL) {
   if (!nzchar(name)) errors <- c(errors, "Rule name is required")
   if (nchar(name) > 200) errors <- c(errors, "Rule name must be 200 characters or fewer")
 
+  condition_type <- cops_or_dash(rule$condition_type, "metric_threshold")
+  if (!(condition_type %in% c("metric_threshold", "service_availability"))) {
+    errors <- c(errors, paste0("Condition type is not valid: ", condition_type))
+  }
   metric <- cops_or_dash(rule$metric, "")
-  if (!nzchar(metric)) errors <- c(errors, "Metric is required")
+  if (identical(condition_type, "metric_threshold") && !nzchar(metric)) {
+    errors <- c(errors, "Metric is required")
+  }
   snapshot <- if (exists("cops_cache_read", mode = "function")) {
     tryCatch(cops_cache_read(), error = function(e) NULL)
   } else NULL
   registry <- if (!is.null(snapshot) && !is.null(snapshot$nodes)) {
     tryCatch(cops_metric_registry(snapshot), error = function(e) COPS_RULE_METRICS)
   } else COPS_RULE_METRICS
-  if (nzchar(metric) && is.null(cops_rule_metric_def(metric, registry))) {
+  if (identical(condition_type, "metric_threshold") && nzchar(metric) &&
+      is.null(cops_rule_metric_def(metric, registry))) {
     errors <- c(errors, paste0("Metric is not registered: ", metric))
   }
 
   op <- cops_or_dash(rule$operator, "")
   if (!nzchar(op)) errors <- c(errors, "Operator is required")
-  if (!is.null(cops_rule_metric_def(metric, registry))) {
+  if (identical(condition_type, "service_availability")) {
+    service <- cops_or_dash(rule$service_name, "")
+    if (!cops_service_name_valid(service)) {
+      errors <- c(errors, "Select a valid discovered .service unit")
+    }
+    if (!(op %in% c("not_running"))) {
+      errors <- c(errors, "Service Availability currently supports 'Service is not running'")
+    }
+    if (!identical(toupper(cops_or_dash(rule$service_expected_state, "RUNNING")), "RUNNING")) {
+      errors <- c(errors, "Service expected state must be RUNNING")
+    }
+    if (!(cops_or_dash(rule$service_expectation, "selected_scope") %in%
+          c("selected_scope", "observed"))) {
+      errors <- c(errors, "Service expectation must use the selected scope or previously observed nodes")
+    }
+  } else if (!is.null(cops_rule_metric_def(metric, registry))) {
     definition <- cops_rule_metric_def(metric, registry)
     data_type <- cops_or_dash(definition$data_type, "numeric")
     numeric_ops <- c(">", ">=", "<", "<=", "=", "==", "!=", "between", "outside")
@@ -1381,7 +1524,8 @@ cops_rule_validate <- function(rule, con = NULL) {
     }
   }
 
-  needs_threshold <- !op %in% c("becomes_unavailable", "remains_unavailable", "recovers")
+  needs_threshold <- identical(condition_type, "metric_threshold") &&
+    !op %in% c("becomes_unavailable", "remains_unavailable", "recovers")
   threshold <- cops_or_dash(rule$threshold, "")
   if (needs_threshold) {
     if (!nzchar(threshold)) {
@@ -1440,12 +1584,53 @@ cops_rule_validate <- function(rule, con = NULL) {
   cd <- suppressWarnings(as.integer(cops_or_dash(rule$cooldown_seconds, 0)))
   if (is.na(cd) || cd < 0) errors <- c(errors, "Cooldown must be a non-negative integer")
 
-  batch <- suppressWarnings(as.integer(cops_or_dash(rule$batch_window_seconds, 300)))
-  if (is.na(batch) || batch < 60) errors <- c(errors, "Batch window must be at least 60 seconds")
+  recovery_duration <- suppressWarnings(as.integer(cops_or_dash(rule$recovery_duration, 0)))
+  if (is.na(recovery_duration) || recovery_duration < 0) {
+    errors <- c(errors, "Recovery persistence must be a non-negative integer")
+  }
+  repeat_interval <- suppressWarnings(as.integer(cops_or_dash(rule$repeat_interval, 0)))
+  if (is.na(repeat_interval) || repeat_interval < 0) {
+    errors <- c(errors, "Repeat interval must be a non-negative integer")
+  }
+  batch <- suppressWarnings(as.integer(cops_or_dash(rule$batch_window_seconds, 0)))
+  if (is.na(batch) || batch < 0 || (batch > 0 && batch < 60)) {
+    errors <- c(errors, "Aggregation window must be immediate or at least 60 seconds")
+  }
+  if (!(cops_or_dash(rule$notification_mode, "incident") %in%
+        c("incident", "trigger_once", "trigger_recovery", "repeat", "escalate", "digest", "legacy_digest"))) {
+    errors <- c(errors, "Notification behavior is not valid")
+  }
+  if (!(cops_or_dash(rule$group_by, "rule") %in% c("node", "rule", "cluster", "rack", "scope"))) {
+    errors <- c(errors, "Notification grouping is not valid")
+  }
+  if (!(cops_or_dash(rule$missing_data_policy, "mark_unknown") %in%
+        c("ignore", "mark_unknown", "warning", "data_quality_incident"))) {
+    errors <- c(errors, "Missing telemetry policy is not valid")
+  }
+  mode <- cops_or_dash(rule$notification_mode, "incident")
+  if (identical(mode, "repeat") && (!is.finite(repeat_interval) || repeat_interval < 60L)) {
+    errors <- c(errors, "Repeat-while-active requires an interval of at least 60 seconds")
+  }
+  escalation_after <- suppressWarnings(as.integer(cops_or_dash(rule$escalation_after_seconds, 0)))
+  escalation_group <- cops_or_dash(rule$escalation_recipient_group, "")
+  if (identical(mode, "escalate")) {
+    if (is.na(escalation_after) || escalation_after < 60L) {
+      errors <- c(errors, "Escalation requires a delay of at least 60 seconds")
+    }
+    group <- COPS_NOTIFICATION_CFG$groups[[escalation_group]]
+    if (!nzchar(escalation_group) || is.null(group) || !isTRUE(group$enabled)) {
+      errors <- c(errors, "Escalation requires an enabled recipient group")
+    }
+  }
 
   if (enabled && !is.null(snapshot) && !is.null(snapshot$nodes) &&
-      !is.null(cops_rule_metric_def(metric, registry))) {
-    health <- cops_rule_metric_health(rule, snapshot, registry)
+      (identical(condition_type, "service_availability") ||
+       !is.null(cops_rule_metric_def(metric, registry)))) {
+    health <- if (identical(condition_type, "service_availability")) {
+      coverage <- cops_service_catalog_coverage(rule, snapshot, con)
+      list(valid = coverage$scope_count > 0L && coverage$observed_count > 0L,
+           detail = coverage$detail)
+    } else cops_rule_metric_health(rule, snapshot, registry)
     if (!isTRUE(health$valid)) errors <- c(errors, health$detail)
   }
 
@@ -1694,15 +1879,21 @@ cops_rule_trigger <- function(rule_id, con = NULL) {
   }
 
   node <- cops_rule_synthetic_node(rule)
-  data <- list(
-    nodes = list(trigger_node = node),
-    meta = list(test_mode = FALSE, trigger_mode = TRUE, generated_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"))
-  )
-
-  # Administrative triggers bypass persistence and the wall-clock wait, but
-  # still exercise the same transition ledger and scope-table renderer.
-  rule$duration <- 0L
-  cops_rules_collect_grouped(rule, data, con)
+  if (identical(cops_or_dash(rule$condition_type, "metric_threshold"), "service_availability")) {
+    node$node <- "synthetic-service-test"
+    node$hostname <- "synthetic-service-test"
+    cops_rule_transition_add(rule, node$hostname, node, "TRIGGERED", "FAILED", "",
+      cops_rule_transition_id("INC"), test_mode = FALSE, con = con)
+  } else {
+    data <- list(
+      nodes = list(trigger_node = node),
+      meta = list(test_mode = FALSE, trigger_mode = TRUE, generated_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"))
+    )
+    # Administrative triggers bypass persistence and the wall-clock wait, but
+    # still exercise the same transition ledger and scope-table renderer.
+    rule$duration <- 0L
+    cops_rules_collect_grouped(rule, data, con)
+  }
   cops_rules_flush_batches(con, rule_id = rule$rule_id, test_mode = FALSE,
                            force = TRUE)
 
@@ -1796,13 +1987,19 @@ cops_rule_test <- function(rule_id, con = NULL, test_recipient = cops_site()$adm
   rule$test_recipient <- test_recipient
 
   node <- cops_rule_synthetic_node(rule)
-  data <- list(
-    nodes = list(test_node = node),
-    meta = list(test_mode = TRUE, generated_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"))
-  )
-
-  rule$duration <- 0L
-  cops_rules_collect_grouped(rule, data, con)
+  if (identical(cops_or_dash(rule$condition_type, "metric_threshold"), "service_availability")) {
+    node$node <- "synthetic-service-test"
+    node$hostname <- "synthetic-service-test"
+    cops_rule_transition_add(rule, node$hostname, node, "TRIGGERED", "FAILED", "",
+      cops_rule_transition_id("INC"), test_mode = TRUE, con = con)
+  } else {
+    data <- list(
+      nodes = list(test_node = node),
+      meta = list(test_mode = TRUE, generated_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"))
+    )
+    rule$duration <- 0L
+    cops_rules_collect_grouped(rule, data, con)
+  }
   cops_rules_flush_batches(con, rule_id = rule$rule_id, test_mode = TRUE,
                            force = TRUE)
 
@@ -1862,6 +2059,8 @@ cops_rule_default <- function(name = "New Rule", metric = "cpu_temp_max_c") {
     description = "",
     enabled = FALSE,
     is_builtin = FALSE,
+    schema_version = 2L,
+    condition_type = "metric_threshold",
     metric = metric,
     metric_source = "",
     operator = ">=",
@@ -1899,6 +2098,18 @@ cops_rule_default <- function(name = "New Rule", metric = "cpu_temp_max_c") {
       "Cluster:   {{cluster}}\n",
       "Rack:      {{rack}}\n",
       "Recovered: {{timestamp}}\n"),
+    recovery_duration = 0,
+    notify_on_trigger = TRUE,
+    notify_on_recovery = TRUE,
+    notification_mode = "trigger_recovery",
+    aggregation_mode = "window",
+    group_by = "rule",
+    missing_data_policy = "mark_unknown",
+    service_name = "",
+    service_expected_state = "RUNNING",
+    service_expectation = "selected_scope",
+    escalation_after_seconds = 0,
+    escalation_recipient_group = "",
     cooldown_seconds = 0,
     repeat_interval = 0,
     batch_window_seconds = 300,
@@ -2101,6 +2312,9 @@ cops_rule_scope_label <- function(rule) {
 
 #' Human-readable condition used by generated rule names.
 cops_rule_condition_label <- function(rule) {
+  if (identical(cops_or_dash(rule$condition_type, "metric_threshold"), "service_availability")) {
+    return("not running")
+  }
   operator <- cops_or_dash(rule$operator, "")
   threshold <- cops_or_dash(rule$threshold, "")
   threshold2 <- cops_or_dash(rule$threshold2, "")
@@ -2125,6 +2339,11 @@ cops_rule_condition_label <- function(rule) {
 
 #' Build a stable rule name in metric -> scope -> condition order.
 cops_rule_suggested_name <- function(rule, metrics = COPS_RULE_METRICS) {
+  if (identical(cops_or_dash(rule$condition_type, "metric_threshold"), "service_availability")) {
+    name <- paste(cops_or_dash(rule$service_name, "Service"),
+                  cops_rule_scope_label(rule), "not running", sep = " | ")
+    return(substr(name, 1, 120))
+  }
   metric <- cops_or_dash(rule$metric, "")
   def <- cops_rule_metric_def(metric, metrics)
   metric_label <- if (!is.null(def) && !is.null(def$label) && nzchar(def$label)) def$label else metric
@@ -2136,6 +2355,29 @@ cops_rule_suggested_name <- function(rule, metrics = COPS_RULE_METRICS) {
 
 #' Human-readable rule description auto-fill text.
 cops_rule_suggested_description <- function(rule, metrics = COPS_RULE_METRICS) {
+  if (identical(cops_or_dash(rule$condition_type, "metric_threshold"), "service_availability")) {
+    service <- cops_or_dash(rule$service_name, "Selected service")
+    scope <- cops_rule_scope_label(rule)
+    duration <- max(0L, suppressWarnings(as.integer(rule$duration %||% 0L)))
+    recovery <- max(0L, suppressWarnings(as.integer(rule$recovery_duration %||% 0L)))
+    repeat_seconds <- max(0L, suppressWarnings(as.integer(rule$repeat_interval %||% 0L)))
+    mode <- cops_or_dash(rule$notification_mode, "trigger_recovery")
+    notification <- switch(mode,
+      trigger_once = "Notifies once when triggered",
+      trigger_recovery = "Notifies on trigger and verified recovery",
+      "repeat" = paste0("Notifies on trigger/recovery and repeats while active every ",
+                      round(repeat_seconds / 60), " minutes"),
+      escalate = paste0("Notifies on trigger/recovery and escalates after ",
+        round(as.numeric(rule$escalation_after_seconds %||% 0L) / 60),
+        " minutes to ", cops_or_dash(rule$escalation_recipient_group, "the escalation group")),
+      digest = "Aggregates trigger and recovery activity into a digest",
+      legacy_digest = "Uses the migrated legacy aggregate behavior",
+      "Uses the configured incident notification policy")
+    return(paste0("Monitors ", service, " on ", scope,
+      "; triggers after it is not running for ", duration,
+      " seconds and resolves after verified RUNNING state persists for ", recovery,
+      " seconds. ", notification, "."))
+  }
   metric <- cops_or_dash(rule$metric, "")
   def <- cops_rule_metric_def(metric, metrics)
   metric_label <- if (!is.null(def) && !is.null(def$label) && nzchar(def$label)) def$label else metric
@@ -2143,19 +2385,30 @@ cops_rule_suggested_description <- function(rule, metrics = COPS_RULE_METRICS) {
   scope <- cops_rule_scope_label(rule)
   duration <- suppressWarnings(as.integer(cops_or_dash(rule$duration, 0)))
   if (is.na(duration) || duration < 0) duration <- 0L
-  batch <- suppressWarnings(as.integer(cops_or_dash(rule$batch_window_seconds, 300)))
-  if (is.na(batch) || batch <= 0) batch <- 300L
+  batch <- suppressWarnings(as.integer(cops_or_dash(rule$batch_window_seconds, 0)))
+  if (is.na(batch) || batch < 0) batch <- 0L
   severity <- cops_or_dash(rule$severity, "INFO")
   recipient <- cops_or_dash(rule$recipient_group, "hardware")
 
   time_phrase <- if (duration > 0L) paste(" for at least", duration, "seconds") else " immediately"
-  batch_mins <- round(batch / 60)
-  batch_phrase <- if (batch_mins == 1L) "1 minute" else paste(batch_mins, "minutes")
+  aggregation_phrase <- if (batch == 0L) "immediately" else
+    paste0("in ", round(batch / 60), "-minute aggregate windows")
 
   s1 <- paste0("This rule monitors ", metric_label, " across ", scope, ".")
   s2 <- paste0("It triggers when ", metric_label, " ", cond, time_phrase, ".")
-  s3 <- paste0("Send ", severity, " notifications to the ", recipient,
-               " group every ", batch_phrase, ".")
+  repeat_seconds <- suppressWarnings(as.integer(rule$repeat_interval %||% 0L))
+  mode <- cops_or_dash(rule$notification_mode, "trigger_recovery")
+  policy_phrase <- switch(mode,
+    trigger_once = "once on trigger",
+    trigger_recovery = "on trigger and verified recovery",
+    "repeat" = paste0("on trigger/recovery and every ", round(repeat_seconds / 60),
+                    " minutes while active"),
+    escalate = paste0("on trigger/recovery with escalation after ",
+      round(as.numeric(rule$escalation_after_seconds %||% 0L) / 60), " minutes"),
+    digest = "as an activity digest", legacy_digest = "with migrated legacy behavior",
+    "according to the configured incident policy")
+  s3 <- paste0("Sends ", severity, " incident notifications ", policy_phrase, " ",
+               aggregation_phrase, " to the ", recipient, " group.")
   desc <- paste(s1, s2, s3, sep = "\n")
   if (nchar(desc) > 360) desc <- paste0(substr(desc, 1, 357), "...")
   desc

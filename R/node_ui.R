@@ -1458,6 +1458,52 @@ cops_tab_retirement <- function(record) {
   )
 }
 
+#' Read-only systemd inventory from the most recent full SSH discovery.
+cops_tab_services <- function(node) {
+  discovery <- node[["services"]] %||% list(status = "UNKNOWN", services = list())
+  services <- discovery[["services"]] %||% list()
+  source_state <- toupper(cops_or_dash(discovery[["status"]], "UNKNOWN"))
+  sources <- node[["sources"]] %||% list()
+  checked <- cops_or_dash((sources[["ssh"]] %||% list())[["collected_at"]],
+                          (node[["ssh"]] %||% list())[["collected_at"]])
+  if (!length(services)) {
+    return(tagList(
+      div(class = "cops-banner cops-banner-info",
+        strong("Read-only service inventory. "),
+        "Service discovery is collected during the full SSH inventory cycle; rule monitoring uses a separate lightweight watched-service cache."),
+      div(class = "cops-empty", paste0("No discovered services are available (", source_state, ")."))))
+  }
+  normalized <- lapply(services, function(service) {
+    state <- toupper(cops_or_dash(service[["normalized_state"]], ""))
+    if (!nzchar(state) && exists("cops_service_normalize_state", mode = "function")) {
+      state <- cops_service_normalize_state(service[["load_state"]], service[["active_state"]],
+        service[["sub_state"]], service[["unit_file_state"]], service[["result"]])
+    }
+    list(name = cops_or_dash(service[["service_name"]], "unknown.service"),
+      state = cops_or_dash(state, "UNKNOWN"),
+      active = cops_or_dash(service[["active_state"]], "—"),
+      sub = cops_or_dash(service[["sub_state"]], "—"),
+      load = cops_or_dash(service[["load_state"]], "—"),
+      enabled = cops_or_dash(service[["unit_file_state"]], "—"),
+      result = cops_or_dash(service[["result"]], "—"))
+  })
+  normalized <- normalized[order(vapply(normalized, function(row) row$name, ""))]
+  rows <- lapply(normalized, function(row) tags$tr(
+    tags$td(tags$code(row$name)),
+    tags$td(cops_ds_pill(row$state, cops_status_kind(row$state))),
+    tags$td(row$active), tags$td(row$sub), tags$td(row$load),
+    tags$td(row$enabled), tags$td(row$result)))
+  tagList(
+    div(class = "cops-banner cops-banner-info",
+      strong("Read-only service inventory. "),
+      paste0(length(normalized), " units discovered; last full SSH check ", cops_or_dash(checked, "unknown"), ".")),
+    div(class = "cops-table-wrap",
+      tags$table(class = "table table-condensed cops-ds-table cops-node-services-table",
+        tags$thead(tags$tr(tags$th("Service"), tags$th("State"), tags$th("ActiveState"),
+          tags$th("SubState"), tags$th("LoadState"), tags$th("Unit file"), tags$th("Result"))),
+        tags$tbody(rows))))
+}
+
 #' Full node drawer with tabs (rule 17, plus Console listed as Phase 6).
 cops_node_drawer <- function(node, telemetry = NULL, selected_tab = "Overview",
                              retired = FALSE, retirement_record = NULL) {
@@ -1472,6 +1518,7 @@ cops_node_drawer <- function(node, telemetry = NULL, selected_tab = "Overview",
     node_tab("Topology", "network-wired", cops_tab_topology(node, telemetry, read_only = retired)),
     if (isTRUE(slurm_applicable)) node_tab("Cluster / Groups", "layer-group", cops_tab_slurm(node)) else node_tab("Group", "layer-group", cops_tab_hardware_group(node)),
     if (isTRUE(slurm_applicable)) node_tab("Jobs", "briefcase", cops_tab_jobs(node)) else NULL,
+    node_tab("Services", "gears", cops_tab_services(node)),
     node_tab("SEL", "list", if (isTRUE(retired)) {
       result <- cops_sel_from_node(node)
       if (is.null(result)) div(class = "cops-empty", "No archived SEL evidence in the final snapshot.")

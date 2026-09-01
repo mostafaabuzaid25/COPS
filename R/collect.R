@@ -586,6 +586,7 @@ cops_fill_ssh_record <- function(rec, sections, reported, status) {
   rec$filesystems <- cops_parse_filesystems(sections$fs)
   rec$gpu <- cops_parse_nvidia_smi(sections$gpu)
   rec$inventory <- cops_parse_ssh_inventory(sections$inventory)
+  rec$services <- cops_parse_service_discovery(sections$services)
   rec$node_telemetry <- list(status = as.integer(status), raw = sections$detail)
   rec
 }
@@ -1707,6 +1708,7 @@ COPS_SSH_PROBE <- paste(
   'printf "___NET_ETHTOOL_STATS___\\n"; if command -v ethtool >/dev/null 2>&1; then for i in $(ls /sys/class/net 2>/dev/null | grep -v "^lo$"); do printf "=== %s ===\\n" "$i"; ( command -v timeout >/dev/null 2>&1 && timeout 5 ethtool -S "$i" 2>/dev/null | head -n 50 ) || ethtool -S "$i" 2>/dev/null | head -n 50; done; fi;',
   'printf "___SENSORS___\\n"; if command -v sensors >/dev/null 2>&1; then ( command -v timeout >/dev/null 2>&1 && timeout 15 sensors 2>/dev/null ) || sensors 2>/dev/null; fi;',
   'printf "___MDSTAT___\\n"; cat /proc/mdstat 2>/dev/null;',
+  'printf "__COPS_SERVICES__\\n"; if command -v systemctl >/dev/null 2>&1; then printf "___UNITS___\\n"; systemctl list-units --type=service --all --no-pager --no-legend --plain 2>/dev/null; printf "___UNIT_FILES___\\n"; systemctl list-unit-files --type=service --no-pager --no-legend 2>/dev/null; else printf "__NO_SYSTEMD__\\n"; fi;',
   'printf "__COPS_DETAIL__\\n"; for f in sys_vendor product_name product_serial bios_version board_name board_serial; do printf "%s=" "$f"; cat /sys/class/dmi/id/$f 2>/dev/null; done',
   'printf "kernel="; uname -r 2>/dev/null',
   'printf "SERVICES\\n"; command -v systemctl >/dev/null 2>&1 && systemctl --failed --no-legend --plain 2>/dev/null | head -20',
@@ -2015,7 +2017,7 @@ cops_collect_ssh <- function(racks = NULL) {
 }
 
 cops_parse_probe_sections <- function(txt) {
-  names <- c("host", "os", "hw", "fs", "gpu", "inventory", "detail")
+  names <- c("host", "os", "hw", "fs", "gpu", "inventory", "services", "detail")
   markers <- paste0("__COPS_", toupper(names), "__")
   out <- setNames(as.list(rep("", length(names))), names)
   for (i in seq_along(names)) {
@@ -3718,6 +3720,7 @@ cops_merge_collection <- function() {
       if (!is.null(ssh$inventory$network) && length(ssh$inventory$network) > 0) {
         merged$network <- ssh$inventory$network
       }
+      if (!is.null(ssh$services)) merged$services <- ssh$services
       if (!is.null(ssh$node_telemetry)) merged$node_telemetry <- ssh$node_telemetry
     }
 
