@@ -51,8 +51,6 @@ if (length(args) == 0) {
 cmd <- args[1]
 
 invisible(cops_load_notification_config())
-cops_notify_init_db()
-con <- cops_notify_db()
 worker_lock <- NULL
 if (cmd %in% c("process", "evaluate")) {
   worker_lock <- Sys.getenv("COPS_NOTIFY_WORKER_LOCK", "/run/cops-notify-evaluate.lock")
@@ -66,13 +64,19 @@ if (cmd %in% c("process", "evaluate")) {
   }
   if (!dir.create(worker_lock, showWarnings = FALSE, mode = "0700")) {
     cat("Notification evaluation skipped: another worker owns the single-worker lock\n")
-    DBI::dbDisconnect(con)
     quit(status = 0)
   }
   writeLines(as.character(Sys.getpid()), file.path(worker_lock, "pid"))
 }
 
+# The evaluator lock must be owned before schema initialization or opening a
+# writer connection.  Previously the refresh-owned evaluator and the systemd
+# timer could both touch SQLite first, producing `database is locked` even
+# though one process was about to skip after discovering the lock.
+con <- NULL
 status <- tryCatch({
+  cops_notify_init_db()
+  con <- cops_notify_db()
   if (cmd == "status") {
     mail <- cops_discover_mail()
     cat("Transport:       ", mail$transport, "\n")
@@ -199,6 +203,8 @@ status <- tryCatch({
   2
 })
 
-DBI::dbDisconnect(con)
+if (!is.null(con) && isTRUE(tryCatch(DBI::dbIsValid(con), error = function(e) FALSE))) {
+  DBI::dbDisconnect(con)
+}
 if (!is.null(worker_lock) && dir.exists(worker_lock)) unlink(worker_lock, recursive = TRUE)
 quit(status = status)

@@ -41,6 +41,31 @@ cops_auth_token_ui <- function() {
   )
 }
 
+#' Fail-closed authentication startup screen.
+#'
+#' Schema/key initialization happens once when the Shiny process starts.  If
+#' that boundary fails, do not expose a half-working login form whose handlers
+#' would fail differently (or appear stuck) on every click.
+cops_auth_unavailable_ui <- function() {
+  div(class = "cops-login-overlay", style = "background:#ffffff;",
+    div(class = "cops-login-card",
+      tags$img(src = paste0("brand/logos/svg/cops-mark-light.svg?v=",
+                             as.integer(file.info("www/brand/logos/svg/cops-mark-light.svg")$mtime)),
+               class = "cops-login-logo", alt = "COPS"),
+      div(class = "cops-login-title", "COPS temporarily unavailable"),
+      div(class = "cops-login-sub",
+          "Authentication could not initialize. No login or enrollment action was accepted."),
+      div(class = "cops-login-form",
+        div(class = "cops-login-error", role = "alert",
+            "Ask an administrator to check the COPS service and authentication database."),
+        tags$a(href = "/documentation/", target = "_blank",
+               rel = "noopener noreferrer", class = "cops-login-public-docs",
+               "Open public documentation")
+      )
+    )
+  )
+}
+
 #' Login page UI.
 #' The optional username is a display convenience only; it never changes
 #' authentication or authorization requirements.

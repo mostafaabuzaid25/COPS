@@ -34,6 +34,35 @@ for (file in c("auth.R", "auth_storage.R", "auth_identity.R", "auth_config.R",
 cops_auth_reset_db()
 cops_user_allow("root", actor = "test")
 
+# Every auth connection waits through short cross-process writer overlap and
+# enforces foreign keys. WAL keeps login/session reads available during audit
+# and enrollment writes.
+pragma_con <- cops_auth_db()
+expect_equal(DBI::dbGetQuery(pragma_con, "PRAGMA busy_timeout")[[1]][1], 15000L,
+             "auth connections use a bounded SQLite busy timeout")
+expect_equal(DBI::dbGetQuery(pragma_con, "PRAGMA foreign_keys")[[1]][1], 1L,
+             "auth connections enforce foreign keys")
+expect_equal(tolower(DBI::dbGetQuery(pragma_con, "PRAGMA journal_mode")[[1]][1]), "wal",
+             "auth database uses WAL mode")
+DBI::dbExecute(pragma_con, "BEGIN IMMEDIATE")
+child_expr <- paste0(
+  'args <- commandArgs(TRUE); setwd(args[1]); source("R/auth_storage.R"); ',
+  'con <- cops_auth_db(); on.exit(cops_auth_db_close(con)); ',
+  'DBI::dbExecute(con, "UPDATE user_access SET notes = ? WHERE username = ?", ',
+  'params = list("child writer completed", "root"))'
+)
+writer <- processx::process$new(
+  "Rscript", c("--vanilla", "-e", child_expr, normalizePath(".")),
+  env = c(COPS_AUTH_DB = Sys.getenv("COPS_AUTH_DB")),
+  stdout = "|", stderr = "|"
+)
+Sys.sleep(0.3)
+DBI::dbCommit(pragma_con)
+DBI::dbDisconnect(pragma_con)
+writer$wait(5000)
+expect_equal(writer$get_exit_status(), 0L,
+             "auth writer waits for a short competing transaction instead of failing locked")
+
 expect(!"*" %in% cops_all_capabilities(), "wildcard is never delegable")
 expect_error(cops_user_capabilities_set("root", "*", actor = ""),
              "not delegable", "backend rejects wildcard privilege escalation")

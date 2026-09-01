@@ -201,7 +201,9 @@ node. This path is independent of the local IPMI/SSH collectors.
 ### Parallelism
 
 Slurm collection is per-cluster (one SSH session per head node). Multiple
-clusters are collected sequentially. The Slurm text parser
+clusters are launched concurrently in isolated child processes, with one
+bounded parent deadline per configured cluster. A slow or unreachable head
+therefore cannot serialize the other scheduler snapshots. The Slurm text parser
 (`cops_build_slurm_index()`) runs locally on <COPS_MGMT> and indexes all
 nodes/jobs in a single pass over the `scontrol` output.
 

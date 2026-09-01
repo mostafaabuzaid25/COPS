@@ -82,7 +82,16 @@ cops_cache_read_path <- function(path) {
       COPS_CACHE_LAST$data <<- data
     }
     data
-  }, error = function(e) NULL)
+  }, error = function(e) {
+    if (exists("cops_diag_log", mode = "function")) {
+      cops_diag_log(
+        "cache", "snapshot_read_failed", "Unable to parse the active snapshot",
+        "ERROR", list(path = path, error = conditionMessage(e)),
+        dedupe_key = paste0("snapshot_read_failed:", path), min_interval = 60
+      )
+    }
+    NULL
+  })
 }
 
 #' Read the observation selected for display (live or Time Machine).

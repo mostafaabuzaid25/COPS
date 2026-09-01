@@ -85,6 +85,7 @@ Rscript --vanilla tests/test-rule-engine.R
 Rscript --vanilla tests/test-service-rules.R
 Rscript --vanilla tests/test-rule-suggested-name.R
 Rscript --vanilla tests/test-notifications.R
+Rscript --vanilla tests/test-runtime-hardening.R
 Rscript --vanilla tests/test-notification-ui.R
 Rscript --vanilla tests/test-custom-rules.R
 Rscript --vanilla tests/test-network-tree.R
@@ -100,6 +101,11 @@ Rscript --vanilla -e 'library(testthat); test_dir("tests/testthat")'
 node --check www/network-topology.js
 node --check www/fetch-progress.js
 ```
+
+`cops-sanity-check` also verifies that direct packages discovered in application
+and test source are installed and recorded in `renv.lock`, and that the running
+R version matches the lockfile. A package present only in a host-wide library
+is not a reproducible dependency declaration.
 
 On a deployed host, also run `./bin/cops-sanity-check` and relevant integration
 smoke tests. Do not run destructive IPMI/SEL actions merely as a generic test.

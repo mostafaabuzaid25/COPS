@@ -530,6 +530,26 @@ cops_b64 <- function(s) {
   trimws(system2("base64", c("-w0", tmp), stdout = TRUE, wait = TRUE))
 }
 
+#' Build the fixed remote wrapper for an encoded command.
+#'
+#' The payload is base64, so it contains no shell metacharacters.  The decoded
+#' script is stored in a unique mode-0600 file and removed on every normal or
+#' signalled exit.  A former fixed /tmp filename allowed concurrent sessions
+#' to overwrite one another and left command material behind.
+cops_ssh_remote_script <- function(encoded) {
+  encoded <- as.character(encoded)[1L]
+  if (!nzchar(encoded) || !grepl("^[A-Za-z0-9+/=]+$", encoded)) {
+    stop("Invalid encoded remote command")
+  }
+  paste0(
+    "umask 077; ",
+    "_cops_tmp=$(mktemp \"${TMPDIR:-/tmp}/cops-remote.XXXXXX\") || exit 70; ",
+    "trap 'rm -f -- \"$_cops_tmp\"' EXIT HUP INT TERM; ",
+    "printf '%s' ", encoded, " | base64 -d >\"$_cops_tmp\" || exit 71; ",
+    "bash \"$_cops_tmp\""
+  )
+}
+
 #' Run a bash command on a remote host via SSH with base64 transport.
 #'
 #' Used for genuine remote SSH targets (e.g. Slurm head nodes).  Local
@@ -544,13 +564,14 @@ cops_b64 <- function(s) {
 cops_ssh_bash <- function(host, cmd, tty = FALSE, timeout = 30,
                          wait = TRUE, stdout = TRUE, stderr = TRUE) {
   b64 <- cops_b64(cmd)
-  # Write decoded script to a temp file on the remote, then execute it.
+  # Write the decoded script to a unique, private temp file on the remote,
+  # then execute it and remove it through the wrapper trap.
   # This avoids the stdin-pipe problem: when `echo <b64> | base64 -d | bash`
   # is used, bash's stdin is the pipe (at EOF after decoding), and any
   # subprocess that reads stdin (like `ipmitool`) gets EOF immediately.
   # With a temp file, bash's stdin is the terminal/SSH stream, so child
   # processes inherit a proper stdin.
-  remote <- paste0("echo ", b64, " | base64 -d > /tmp/cops-remote-cmd.sh && bash /tmp/cops-remote-cmd.sh")
+  remote <- cops_ssh_remote_script(b64)
   ssh_args <- c("-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
                 "-o", "ServerAliveInterval=5")
   if (tty) ssh_args <- c(ssh_args, "-t")

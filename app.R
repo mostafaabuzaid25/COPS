@@ -71,6 +71,17 @@ source("R/rule_custom.R")
 source("R/rule_custom_ui.R")
 source("R/rule_custom_server.R")
 
+# Initialize authentication schema and key material once per Shiny process.
+# Re-running CREATE TABLE/INDEX statements for every browser session creates
+# avoidable SQLite writer contention with login, audit, and enrollment work.
+COPS_AUTH_STARTUP_READY <- tryCatch({
+  cops_auth_init()
+  TRUE
+}, error = function(e) {
+  warning("COPS auth startup initialization failed: ", conditionMessage(e))
+  FALSE
+})
+
 # Initialize notification configuration and schema once for the Shiny process.
 # The previous per-session migration made every new browser wait on the same
 # SQLite DDL work even though the background worker already uses this schema.
@@ -299,10 +310,6 @@ server <- function(input, output, session) {
   # HTTPS protects transport; no client certificate or device gate is used.
   request_source_ip <- cops_request_source_ip(session$request)
 
-  tryCatch(cops_auth_init(), error = function(e) {
-    warning("COPS auth init failed: ", conditionMessage(e))
-  })
-
   authenticated  <- reactiveVal(FALSE)
   auth_ready     <- reactiveVal(FALSE)
   session_user   <- reactiveVal(NULL)
@@ -355,6 +362,10 @@ server <- function(input, output, session) {
   output$login_page <- renderUI({
     if (!isTRUE(auth_ready())) return(NULL)
     if (isTRUE(authenticated())) return(NULL)
+    if (!isTRUE(COPS_AUTH_STARTUP_READY)) {
+      session$sendCustomMessage("cops:ui-ready", list(authenticated = FALSE))
+      return(cops_auth_unavailable_ui())
+    }
     page <- login_page_state()
     ui <- switch(page,
       "login" = cops_login_ui(),
@@ -399,6 +410,10 @@ server <- function(input, output, session) {
   # the token is sent from the browser after the page is fully loaded).
   observeEvent(input$cops_session_token, {
     on.exit(auth_ready(TRUE), add = TRUE)
+    if (!isTRUE(COPS_AUTH_STARTUP_READY)) {
+      authenticated(FALSE)
+      return()
+    }
     tok <- input$cops_session_token
     if (!is.character(tok) || !nzchar(tok)) {
       revoke_console_session(session_token())
@@ -713,9 +728,10 @@ server <- function(input, output, session) {
       raw_snapshot(data)
       cache_mtime(info$mtime)
       snapshot_hash(new_hash)
-      cops_diag_log("startup", "snapshot_loaded",
+      cops_diag_log("cache", "snapshot_loaded",
                     sprintf("Loaded %d nodes from snapshot", length(data$nodes)), "INFO",
-                    list(node_count = length(data$nodes), mtime = as.character(info$mtime)))
+                    list(node_count = length(data$nodes), mtime = as.character(info$mtime)),
+                    dedupe_key = "snapshot_loaded", min_interval = 900)
       if (isTRUE(refresh_in_progress())) refresh_in_progress(FALSE)
     }
   })
@@ -2253,9 +2269,17 @@ server <- function(input, output, session) {
   cops_telemetry_start <- function(target, user = "root") {
     if (is.null(target) || !nzchar(target)) return(NULL)
     app_dir <- cops_site()$app_dir
-    expr <- paste0('setwd("', app_dir, '"); source("R/ssh.R"); source("R/collect.R"); source("R/telemetry.R"); args <- commandArgs(TRUE); raw <- cops_telemetry_fetch_cpu(args[1], user = if (length(args) > 1) args[2] else "root", timeout = 15); if (is.null(raw)) raw <- ""; cat(raw, "\n", sep = "")')
+    # Keep the expression fixed and pass the application path as argv.  This
+    # works for paths containing quotes/backslashes and avoids turning a
+    # deployment-controlled path into executable R source.
+    expr <- paste0(
+      'args <- commandArgs(TRUE); setwd(args[1]); ',
+      'source("R/ssh.R"); source("R/collect.R"); source("R/telemetry.R"); ',
+      'raw <- cops_telemetry_fetch_cpu(args[2], user = if (length(args) > 2) args[3] else "root", timeout = 15); ',
+      'if (is.null(raw)) raw <- ""; cat(raw, "\\n", sep = "")'
+    )
     proc <- tryCatch(
-      processx::process$new("Rscript", c("--vanilla", "-e", expr, target, user),
+      processx::process$new("Rscript", c("--vanilla", "-e", expr, app_dir, target, user),
                             wd = app_dir, supervise = TRUE,
                             stdout = "|", stderr = "|"),
       error = function(e) NULL

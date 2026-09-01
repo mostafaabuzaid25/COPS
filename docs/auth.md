@@ -103,6 +103,13 @@ invitations, grants, and audit metadata. `COPS_MASTER_KEY` and any legacy
 password material are separate root-protected files. Back up database and
 master key together; losing one can make protected TOTP state unusable.
 
+The authentication schema and key prerequisites are initialized once when the
+Shiny process starts, not once per browser session. The database uses WAL,
+foreign-key enforcement, and a bounded 15-second busy timeout so short writer
+overlap does not turn into an intermittent login or enrollment failure. If
+startup validation fails, COPS presents a fail-closed access-unavailable page
+and does not create a partially authenticated session.
+
 ## Mail
 
 COPS submits through the configured local `sendmail` interface. It does not

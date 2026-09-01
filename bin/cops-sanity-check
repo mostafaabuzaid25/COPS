@@ -308,10 +308,16 @@ check_r_sources <- function() {
     pass("all R sources parse (", length(files), " files)")
   }
 
-  # Check packages used by library / require / pkg::
+  # Check packages used by library / require / pkg:: in runtime and tests.
   # Exclude :: matches inside string literals (e.g. "SSH::" in paste0).
+  dependency_files <- unique(c(
+    files,
+    list.files("tests", pattern = "\\.R$", full.names = TRUE, recursive = TRUE)
+  ))
   pkgs <- character(0)
-  for (f in files) {
+  runtime_pkgs <- character(0)
+  for (f in dependency_files) {
+    is_runtime_file <- f %in% files
     txt <- readLines(f, warn = FALSE)
     m <- gregexpr("(?:library|require)\\s*\\(\\s*([A-Za-z0-9.]+)", txt, perl = TRUE)
     m2 <- gregexpr("([A-Za-z0-9.]+)::", txt, perl = TRUE)
@@ -321,6 +327,7 @@ check_r_sources <- function() {
         pkg <- sub("(?:library|require)\\s*\\(\\s*", "", reg[1], perl = TRUE)
         pkg <- sub("\\s*\\).*", "", pkg)
         pkgs <- c(pkgs, pkg)
+        if (is_runtime_file) runtime_pkgs <- c(runtime_pkgs, pkg)
       }
       reg2 <- regmatches(txt[i], m2[i])[[1]]
       if (length(reg2) > 0) {
@@ -335,14 +342,43 @@ check_r_sources <- function() {
           if (n_quotes %% 2 == 1) next  # inside a string literal
           pkg <- sub("::$", "", match)
           pkgs <- c(pkgs, pkg)
+          if (is_runtime_file) runtime_pkgs <- c(runtime_pkgs, pkg)
         }
       }
     }
   }
   pkgs <- unique(pkgs[nzchar(pkgs)])
+  runtime_pkgs <- unique(runtime_pkgs[nzchar(runtime_pkgs)])
   inst <- .packages(all.available = TRUE)
-  missing <- setdiff(pkgs, inst)
-  if (length(missing) > 0L) fail("R packages not installed: ", paste(head(missing, 10), collapse = ", ")) else pass("R package dependencies installed (", length(pkgs), " packages)")
+  missing <- setdiff(runtime_pkgs, inst)
+  if (length(missing) > 0L) fail("R runtime packages not installed: ", paste(head(missing, 10), collapse = ", ")) else pass("R runtime dependencies installed (", length(runtime_pkgs), " packages)")
+
+  # A production restore must not depend on packages that happen to exist in
+  # the host-wide R library.  Keep the direct application dependency set in
+  # renv.lock so a clean host can reproduce the reviewed runtime.
+  lock <- tryCatch(jsonlite::fromJSON("renv.lock", simplifyVector = FALSE),
+                   error = function(e) NULL)
+  if (is.null(lock) || is.null(lock$Packages)) {
+    fail("renv.lock is missing or invalid")
+  } else {
+    base_pkgs <- rownames(installed.packages(priority = c("base", "recommended")))
+    unlocked <- setdiff(pkgs, c(names(lock$Packages), base_pkgs))
+    if (length(unlocked) > 0L) {
+      fail("direct R packages missing from renv.lock: ", paste(sort(unlocked), collapse = ", "))
+    } else {
+      pass("direct R source/test dependencies recorded in renv.lock (", length(setdiff(pkgs, base_pkgs)), " packages)")
+    }
+
+    lock_r <- as.character(lock$R$Version %||% "")
+    runtime_r <- paste(R.version$major, R.version$minor, sep = ".")
+    if (!nzchar(lock_r)) {
+      warn("renv.lock does not record an R version")
+    } else if (!identical(lock_r, runtime_r)) {
+      warn("R runtime ", runtime_r, " differs from renv.lock ", lock_r)
+    } else {
+      pass("R runtime matches renv.lock: ", runtime_r)
+    }
+  }
 }
 
 check_services <- function() {

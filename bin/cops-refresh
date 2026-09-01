@@ -21,6 +21,10 @@ LOCK_FILE="${COPS_REFRESH_LOCK:-/run/cops-hpc-ops-refresh.lock}"
 INTERACTIVE_REQUEST="${COPS_INTERACTIVE_REQUEST:-/run/cops-hpc-ops-interactive-request}"
 REPORT_PREWARM_LOG="${COPS_REPORT_PREWARM_LOG:-/var/log/cops-hpc-ops/report-prewarm.log}"
 SNAPSHOT_HISTORY_LOG="${COPS_SNAPSHOT_HISTORY_LOG:-/var/log/cops-hpc-ops/snapshot-history.log}"
+# Production installs use cops-hpc-ops-notify-worker.timer as the sole
+# evaluator owner.  Set this to 1 only for legacy deployments without that
+# timer; evaluation then happens after the collection lock is released.
+NOTIFY_AFTER_REFRESH="${COPS_NOTIFY_AFTER_REFRESH:-0}"
 
 if ! [[ "$INTERVAL" =~ ^[0-9]+$ ]] || [ "$INTERVAL" -lt 5 ]; then
   INTERVAL=60
@@ -47,6 +51,7 @@ start_snapshot_record() {
 LAST_FULL=$(date +%s)
 
 run_fast_cycle() {
+  notify_after_cycle=0
   # Give user-triggered and single-node drawer refreshes a fair chance to take
   # the shared lock between cycles. Without this check, a slow Slurm pass can
   # immediately reacquire the lock every second and starve interactive work.
@@ -72,8 +77,7 @@ run_fast_cycle() {
   if "$BASE/bin/cops-collect" --slurm --force; then
     echo "$(date -Iseconds) [cops-refresh] fast cycle complete"
     start_snapshot_record "fast_collection"
-    # Process any pending rule/notification outbox items after each refresh.
-    "$BASE/bin/cops-notify" process || true
+    notify_after_cycle=1
   else
     rc=$?
     echo "$(date -Iseconds) [cops-refresh] fast cycle failed (status $rc)" >&2
@@ -98,7 +102,7 @@ run_fast_cycle() {
       LAST_FULL=$now
       echo "$(date -Iseconds) [cops-refresh] full cycle complete"
       start_snapshot_record "full_collection"
-      "$BASE/bin/cops-notify" process || true
+      notify_after_cycle=1
       start_report_prewarm
     fi
   fi
@@ -106,6 +110,12 @@ run_fast_cycle() {
   # daemon itself keeps that descriptor open for its lifetime, so omitting
   # this unlock permanently starves interactive SEL/fetch operations.
   flock -u 9
+  # Never evaluate rules or deliver mail while holding the collection lock.
+  # The systemd timer is the normal owner; this opt-in path only preserves
+  # compatibility for installations that intentionally do not use it.
+  if [ "$notify_after_cycle" -eq 1 ] && [ "$NOTIFY_AFTER_REFRESH" = "1" ]; then
+    "$BASE/bin/cops-notify" process || true
+  fi
 }
 
 exec 9>"$LOCK_FILE"

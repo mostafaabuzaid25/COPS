@@ -242,6 +242,17 @@ systemctl enable --now cops-hpc-ops-notify-worker.timer
 systemctl status cops-hpc-ops-notify-worker.timer
 ```
 
+The timer is the sole evaluator owner in a normal production deployment.
+`bin/cops-refresh` does not evaluate notifications by default. The compatibility
+switch `COPS_NOTIFY_AFTER_REFRESH=1` exists only for installations that do not
+run the timer; if enabled, evaluation starts only after the collection lock is
+released. Do not enable both scheduling paths.
+
+The worker acquires its PID-owned process lock before opening or migrating the
+SQLite database. SQLite uses WAL, a bounded busy timeout, transactional incident
+updates, and atomic outbox claims. A competing invocation exits cleanly before
+database work instead of becoming a second evaluator.
+
 The worker heartbeat, sendmail readiness, metric coverage, queued/retrying/
 failed totals, and delivery history are shown in **Config > Notifications**.
 
@@ -351,8 +362,8 @@ the worker rechecks the rule's `created_by`/`updated_by` owner; a rule whose
 owner no longer has execution permission is disabled as
 `DISABLED_UNAUTHORIZED` before any remote target is contacted.
 
-Custom rules are evaluated by `bin/cops-notify process`, including the call
-after collection. Their effective resolution is the worker/refresh cadence.
+Custom rules are evaluated by `bin/cops-notify process`. In production their
+effective resolution is the one-minute worker-timer cadence.
 An atomic database claim prevents concurrent workers from executing and
 emailing the same due rule twice. Remote execution happens after the metric
 rule transaction commits so unreachable nodes cannot hold the notification

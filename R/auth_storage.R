@@ -48,7 +48,20 @@ cops_ensure_auth_db_dir <- function() {
 #' Open the SQLite database. Creates the file on first use.
 cops_auth_db <- function() {
   cops_ensure_auth_db_dir()
-  dbConnect(RSQLite::SQLite(), cops_auth_db_path())
+  con <- dbConnect(RSQLite::SQLite(), cops_auth_db_path())
+  ready <- FALSE
+  on.exit({
+    if (!ready) tryCatch(DBI::dbDisconnect(con), error = function(e) NULL)
+  }, add = TRUE)
+  # Authentication is read and written by the Shiny process, timer workers,
+  # and administrative CLIs.  A zero SQLite busy timeout turns a harmless
+  # short writer overlap into a login/enrollment failure.  Keep every
+  # connection bounded, foreign-key aware, and willing to wait for the active
+  # writer instead of failing immediately.
+  DBI::dbExecute(con, "PRAGMA busy_timeout = 15000")
+  DBI::dbExecute(con, "PRAGMA foreign_keys = ON")
+  ready <- TRUE
+  con
 }
 
 #' Close a database connection safely.
@@ -165,6 +178,12 @@ cops_auth_schema <- function() {
 cops_auth_init_db <- function() {
   con <- cops_auth_db()
   on.exit(cops_auth_db_close(con))
+  # WAL lets authentication readers continue while an audit/session write is
+  # committed.  The pragma is initialization work, not something every
+  # request should repeat.
+  tryCatch(DBI::dbExecute(con, "PRAGMA journal_mode = WAL"),
+           error = function(e) NULL)
+  DBI::dbExecute(con, "PRAGMA synchronous = NORMAL")
   for (stmt in cops_auth_schema()) {
     dbExecute(con, stmt)
   }

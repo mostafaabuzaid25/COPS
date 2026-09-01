@@ -10,6 +10,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Runtime concurrency and reproducibility hardening
+
+- Made the systemd notification timer the single production evaluator owner;
+  the optional refresh-triggered compatibility path is disabled by default and
+  executes only after releasing the collection lock.
+- Acquired the notification worker lock before SQLite initialization and made
+  authentication SQLite connections use WAL, foreign keys, and a bounded busy
+  timeout. Authentication prerequisites now initialize once per Shiny process
+  and fail closed if unavailable.
+- Throttled repetitive snapshot diagnostics while preserving structured parse
+  failures, replaced a shared remote shell temporary file with a private
+  per-command file and cleanup trap, and passed telemetry child inputs through
+  arguments instead of generated R source.
+- Added missing direct runtime packages to `renv.lock`, sanity-check coverage
+  for dependency-lock completeness, and focused contention/recovery tests.
+- Corrected collector and notification documentation to match the concurrent
+  Slurm fanout and timer-owned notification runtime.
+
 ### Stateful incidents and Service Availability
 
 - Reworked metric rules around a durable incident lifecycle with independent

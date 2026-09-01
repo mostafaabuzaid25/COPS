@@ -16,6 +16,7 @@ COPS_DIAG_LOG <- if (!is.null(site$diag_log) && nzchar(as.character(site$diag_lo
   Sys.getenv("COPS_DIAG_LOG",
              file.path(Sys.getenv("COPS_LOG_DIR", "/var/log/cops-hpc-ops"), "diagnostics.jsonl"))
 }
+COPS_DIAG_THROTTLE <- new.env(parent = emptyenv())
 
 #' Ensure the diagnostic log directory exists.
 cops_diag_init <- function() {
@@ -33,8 +34,26 @@ cops_diag_init <- function() {
 #' @param message     Human-readable message.
 #' @param level       "INFO", "WARN", "ERROR".
 #' @param details     Named list of non-sensitive scalar context.
-cops_diag_log <- function(component, event, message, level = "INFO", details = list()) {
+#' @param dedupe_key  Optional process-local key used to suppress repeated
+#'                    identical operational noise.
+#' @param min_interval Minimum seconds between writes for dedupe_key.
+cops_diag_log <- function(component, event, message, level = "INFO", details = list(),
+                          dedupe_key = NULL, min_interval = 0) {
   if (!nzchar(COPS_DIAG_LOG)) return(invisible(NULL))
+  interval <- suppressWarnings(as.numeric(min_interval)[1L])
+  if (is.na(interval) || interval < 0) interval <- 0
+  if (!is.null(dedupe_key) && length(dedupe_key) == 1L &&
+      nzchar(as.character(dedupe_key)) && interval > 0) {
+    key <- as.character(dedupe_key)
+    now_numeric <- as.numeric(Sys.time())
+    previous <- if (exists(key, envir = COPS_DIAG_THROTTLE, inherits = FALSE)) {
+      get(key, envir = COPS_DIAG_THROTTLE, inherits = FALSE)
+    } else 0
+    if (is.numeric(previous) && now_numeric - previous < interval) {
+      return(invisible(NULL))
+    }
+    assign(key, now_numeric, envir = COPS_DIAG_THROTTLE)
+  }
   cops_diag_init()
   now <- format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")
   line <- jsonlite::toJSON(list(

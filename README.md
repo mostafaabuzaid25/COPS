@@ -345,6 +345,7 @@ workstation. Test failures must be resolved before release.
 | [Reports](docs/reports.md) | Operators and assessment reviewers |
 | [Security](docs/security.md) | Security reviewers |
 | [Troubleshooting](docs/troubleshooting.md) | Operators |
+| [Production Readiness Review](docs/PRODUCTION_READINESS_REVIEW.md) | Release owners and maintainers |
 | [Public Release Checklist](docs/public-release-checklist.md) | Release owners |
 | [Changelog](CHANGELOG.md) | All users |
 
