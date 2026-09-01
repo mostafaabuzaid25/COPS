@@ -607,7 +607,7 @@ update_rule_editor_inputs <- function(session, rule, data = NULL) {
   updateTextInput(session, "rule_threshold", value = cops_or_dash(rule$threshold, ""))
   updateTextInput(session, "rule_threshold2", value = cops_or_dash(rule$threshold2, ""))
 
-  dur <- as.integer(rule$duration %||% 0)
+  dur <- as.integer(cops_safe_num(rule$duration, 0))
   if (dur %in% c(0, 30, 60, 120, 300, 600, 900, 1800, 3600)) {
     updateSelectInput(session, "rule_duration", selected = as.character(dur))
   } else {
@@ -615,7 +615,9 @@ update_rule_editor_inputs <- function(session, rule, data = NULL) {
     updateNumericInput(session, "rule_duration_custom", value = dur)
   }
 
-  batch <- as.integer(rule$batch_window_seconds %||% 0)
+  legacy_batch <- if (identical(cops_or_dash(rule$notification_mode, ""),
+                                "legacy_digest")) 300 else 0
+  batch <- as.integer(cops_safe_num(rule$batch_window_seconds, legacy_batch))
   if (batch %in% c(0, 60, 300, 600, 900, 1800)) {
     updateSelectInput(session, "rule_batch_window", selected = as.character(batch))
   } else {
@@ -646,7 +648,7 @@ update_rule_editor_inputs <- function(session, rule, data = NULL) {
   updateTextInput(session, "rule_recovery_subject", value = cops_or_dash(rule$recovery_subject_template, ""))
   updateTextAreaInput(session, "rule_recovery_body", value = cops_or_dash(rule$recovery_body_template, ""))
 
-  recovery_duration <- as.integer(rule$recovery_duration %||% 0)
+  recovery_duration <- as.integer(cops_safe_num(rule$recovery_duration, 0))
   if (recovery_duration %in% c(0, 30, 60, 120, 180, 300, 600, 900)) {
     updateSelectInput(session, "rule_recovery_duration", selected = as.character(recovery_duration))
   } else {
@@ -654,21 +656,21 @@ update_rule_editor_inputs <- function(session, rule, data = NULL) {
     updateNumericInput(session, "rule_recovery_duration_custom", value = recovery_duration)
   }
 
-  repeat_interval <- as.integer(rule$repeat_interval %||% 0)
+  repeat_interval <- as.integer(cops_safe_num(rule$repeat_interval, 0))
   if (repeat_interval %in% c(300, 900, 1800, 3600)) {
     updateSelectInput(session, "rule_repeat_interval", selected = as.character(repeat_interval))
   } else if (repeat_interval > 0L) {
     updateSelectInput(session, "rule_repeat_interval", selected = "custom")
     updateNumericInput(session, "rule_repeat_interval_custom", value = repeat_interval)
   }
-  escalation <- as.integer(rule$escalation_after_seconds %||% 0)
+  escalation <- as.integer(cops_safe_num(rule$escalation_after_seconds, 0))
   if (escalation %in% c(300, 900, 1800, 3600)) {
     updateSelectInput(session, "rule_escalation_after", selected = as.character(escalation))
   }
   updateSelectInput(session, "rule_escalation_group",
     selected = cops_or_dash(rule$escalation_recipient_group, "administrators"))
 
-  cd <- as.integer(rule$cooldown_seconds %||% 0)
+  cd <- as.integer(cops_safe_num(rule$cooldown_seconds, 0))
   if (cd %in% c(0, 300, 900, 1800, 3600, 14400, 43200, 86400)) {
     updateSelectInput(session, "rule_cooldown", selected = as.character(cd))
   } else {

@@ -44,10 +44,12 @@ cat("additive legacy database migration: ")
 legacy_db <- tempfile("cops-service-legacy-", fileext = ".sqlite")
 legacy_con <- DBI::dbConnect(RSQLite::SQLite(), legacy_db)
 invisible(DBI::dbExecute(legacy_con,
-  "CREATE TABLE notification_rules (rule_id TEXT PRIMARY KEY, enabled INTEGER, deleted_at TEXT)")
+  "CREATE TABLE notification_rules (rule_id TEXT PRIMARY KEY, enabled INTEGER,
+     repeat_interval INTEGER, deleted_at TEXT)")
 )
 invisible(DBI::dbExecute(legacy_con,
-  "INSERT INTO notification_rules(rule_id, enabled, deleted_at) VALUES ('LEGACY1',1,NULL)"))
+  "INSERT INTO notification_rules(rule_id, enabled, repeat_interval, deleted_at)
+   VALUES ('LEGACY1',1,NULL,NULL)"))
 invisible(DBI::dbExecute(legacy_con,
   "CREATE TABLE notification_rule_state (rule_id TEXT, hostname TEXT, PRIMARY KEY(rule_id,hostname))"))
 cops_notify_init_db(legacy_con)
@@ -56,10 +58,13 @@ expect(all(c("condition_type", "service_name", "recovery_duration", "notificatio
              "group_by", "missing_data_policy", "schema_version") %in% legacy_columns),
        "legacy notification_rules table receives additive incident fields")
 legacy_row <- DBI::dbGetQuery(legacy_con,
-  "SELECT notification_mode, schema_version FROM notification_rules WHERE rule_id='LEGACY1'")
+  "SELECT notification_mode, schema_version, repeat_interval
+     FROM notification_rules WHERE rule_id='LEGACY1'")
 expect_equal(legacy_row$notification_mode[1], "legacy_digest",
              "existing database row keeps legacy notification behavior")
 expect_equal(legacy_row$schema_version[1], 1L, "existing database row remains schema version 1")
+expect_equal(legacy_row$repeat_interval[1], 0L,
+             "legacy NULL repeat policy migrates to explicit never-repeat")
 expect("lifecycle_state" %in% DBI::dbGetQuery(legacy_con,
   "PRAGMA table_info(notification_rule_state)")$name,
   "legacy state table receives lifecycle columns")

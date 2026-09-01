@@ -376,6 +376,21 @@ cops_notify_init_db <- function(con = NULL) {
   for (sql in migrate) {
     tryCatch(DBI::dbExecute(con, sql), error = function(e) NULL)
   }
+  # Some pre-incident rule databases used SQL NULL to mean "disabled" for
+  # optional timing controls. Normalize those rows once so every runtime path
+  # sees an explicit numeric policy value after migration.
+  policy_defaults <- c(
+    duration = 0L,
+    cooldown_seconds = 0L,
+    repeat_interval = 0L,
+    batch_window_seconds = 300L,
+    recovery_duration = 0L,
+    escalation_after_seconds = 0L)
+  for (column in names(policy_defaults)) {
+    tryCatch(DBI::dbExecute(con, sprintf(
+      "UPDATE notification_rules SET %s=%d WHERE %s IS NULL",
+      column, policy_defaults[[column]], column)), error = function(e) NULL)
+  }
   # Custom rules are remote fan-out table reports. Older text-mode rows are
   # migrated to the normalized per-node CSV table contract.
   tryCatch(DBI::dbExecute(con,

@@ -60,6 +60,30 @@ if (!grepl("Search discovered services", rule_server_source, fixed = TRUE)) {
   fail("service rule editor is missing its searchable discovered-service selector placeholder")
 }
 
+# Migrated rules can legitimately contain SQL NULL/NA for policy fields that
+# did not exist when they were created. Opening Edit Rule must normalize those
+# values instead of leaving an orphaned modal backdrop after a Shiny error.
+source("R/rule_server.R")
+legacy_session <- shiny::MockShinySession$new()
+legacy_rule <- list(
+  rule_id = "LEGACY-EDITOR", enabled = 1L,
+  condition_type = "metric_threshold", metric = "cpu_temp_max_c",
+  operator = ">=", threshold = "85", threshold2 = NA_character_,
+  duration = NA_integer_, batch_window_seconds = NA_integer_,
+  notification_mode = "legacy_digest", scope_type = "all",
+  scope_value = NA_character_, severity = "WARNING",
+  recipient_group = "hardware", group_by = NA_character_,
+  missing_data_policy = NA_character_, service_expected_state = NA_character_,
+  service_expectation = NA_character_, subject_template = NA_character_,
+  body_template = NA_character_, recovery_enabled = NA_integer_,
+  recovery_operator = NA_character_, recovery_threshold = NA_character_,
+  recovery_subject_template = NA_character_, recovery_body_template = NA_character_,
+  recovery_duration = NA_integer_, repeat_interval = NA_integer_,
+  escalation_after_seconds = NA_integer_, escalation_recipient_group = NA_character_,
+  cooldown_seconds = NA_integer_)
+tryCatch(update_rule_editor_inputs(legacy_session, legacy_rule),
+  error = function(error) fail(paste("legacy rule editor crashed:", conditionMessage(error))))
+
 recent <- data.frame(
   message_id = "MSG1",
   created_at = "2026-08-28T12:00:00-0400",
