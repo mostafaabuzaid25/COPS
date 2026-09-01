@@ -180,4 +180,23 @@ expect(grepl("ON", pdf_overview$text, fixed = TRUE) &&
        !grepl("DRAW", pdf_overview$text, fixed = TRUE),
        "rack PDF overview must include ON/OFF, watts, scheduler state, CPU/GPU, and cluster")
 
+expect(identical(COPS_PDF_RACKS_PER_PAGE, 8L) &&
+       identical(COPS_PDF_GRID_COLS, 4L) &&
+       identical(COPS_PDF_GRID_ROWS, 2L),
+       "rack PDF must use eight cabinets in two balanced rows")
+expect(identical(PAGE_W, 17) && identical(PAGE_H, 11),
+       "rack PDF must use readable landscape tabloid dimensions")
+
+pdf_fixture <- rep(list(fixture$racks$KH01), COPS_PDF_RACKS_PER_PAGE)
+names(pdf_fixture) <- sprintf("KH%02d", 0:7)
+for (pdf_theme in list(COPS_PDF_THEME_COLOR, COPS_PDF_THEME_BW)) {
+  rendered_pdf <- tempfile(fileext = ".pdf")
+  grDevices::pdf(rendered_pdf, width = PAGE_W, height = PAGE_H, paper = "special")
+  cops_pdf_draw_page(pdf_fixture, 1L, 1L, fixture$nodes, "overview", pdf_theme)
+  grDevices::dev.off()
+  expect(file.exists(rendered_pdf) && file.info(rendered_pdf)$size > 1000,
+         "rack PDF page renderer must produce a non-empty document")
+  unlink(rendered_pdf)
+}
+
 cat("rack workspace UI tests: OK\n")
