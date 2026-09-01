@@ -50,6 +50,21 @@ KSAL_PDF_GRID_COLS <- 5
 PAGE_W <- 11
 PAGE_H <- 8.5
 
+cops_pdf_cluster_label <- function(cluster) {
+  raw <- cops_rack_scalar(cluster, "")
+  if (!nzchar(raw) || identical(tolower(raw), "unassigned")) return("UNASSIGNED")
+  label <- cops_cluster_display(raw)
+  if (nzchar(label)) label else toupper(raw)
+}
+
+cops_pdf_overview_slot <- function(node, cluster = NULL) {
+  overview <- cops_overview_badges(node)
+  labels <- vapply(overview$badges, function(badge) cops_rack_scalar(badge$text, ""), "")
+  labels <- labels[nzchar(labels)]
+  labels <- c(labels, cops_pdf_cluster_label(cluster))
+  list(fill = overview$colour, text = paste(labels, collapse = " · "))
+}
+
 cops_pdf_build_slots <- function(csv_path) {
   layout <- cops_load_local_racks(csv_path)
   racks <- list()
@@ -69,6 +84,14 @@ cops_pdf_build_slots <- function(csv_path) {
 
 # Draw the color legend at the bottom of the page, adapted to the mode
 cops_pdf_draw_legend <- function(x, y, w, mode) {
+  if (identical(mode, "overview")) {
+    grid.text("OVERVIEW · ON/OFF · power (W) · scheduler state · CPU · GPU · cluster",
+      x = unit(x, "inches"), y = unit(y + 0.06, "inches"),
+      just = c("left", "centre"),
+      gp = gpar(fontfamily = "mono", fontsize = 5, fontface = "bold",
+                col = KSAL_PDF$text))
+    return(invisible(NULL))
+  }
   discrete_modes <- c("slurm", "health", "power_state")
 
   if (mode %in% discrete_modes) {
@@ -290,17 +313,22 @@ cops_pdf_draw_rack <- function(rack, x, y, w, h, nodes, mode) {
       resolved <- if (nzchar(device)) tryCatch(
         cops_resolve_node(device, nodes), error = function(e) NULL) else NULL
       node <- if (!is.null(resolved)) nodes[[resolved]] else NULL
-      mv <- if (!is.null(node) && is.list(node$modes) && mode %in% names(node$modes))
-        node$modes[[mode]] else NULL
-      look <- tryCatch(cops_slot_appearance(mv, mode, node),
-                       error = function(e) NULL)
-
-      if (!is.null(look)) {
-        fill <- look$colour
-        state_text <- if (!is.null(look$text)) look$text else "?"
+      if (identical(mode, "overview")) {
+        summary <- cops_pdf_overview_slot(node, slot$cluster)
+        fill <- summary$fill
+        state_text <- summary$text
       } else {
-        fill <- KSAL_PDF$unknown_bg
-        state_text <- "NO DATA"
+        mv <- if (!is.null(node) && is.list(node$modes) && mode %in% names(node$modes))
+          node$modes[[mode]] else NULL
+        look <- tryCatch(cops_slot_appearance(mv, mode, node),
+                         error = function(e) NULL)
+        if (!is.null(look)) {
+          fill <- look$colour
+          state_text <- if (!is.null(look$text)) look$text else ""
+        } else {
+          fill <- KSAL_PDF$unknown_bg
+          state_text <- ""
+        }
       }
 
       # Headnode gets gold border accent
@@ -571,12 +599,15 @@ cops_pdf_bw_draw_rack <- function(rack, x, y, w, h, nodes, mode) {
       resolved <- if (nzchar(device)) tryCatch(
         cops_resolve_node(device, nodes), error = function(e) NULL) else NULL
       node <- if (!is.null(resolved)) nodes[[resolved]] else NULL
-      mv <- if (!is.null(node) && is.list(node$modes) && mode %in% names(node$modes))
-        node$modes[[mode]] else NULL
-      look <- tryCatch(cops_slot_appearance(mv, mode, node),
-                       error = function(e) NULL)
-
-      state_text <- if (!is.null(look) && !is.null(look$text)) look$text else "NO DATA"
+      if (identical(mode, "overview")) {
+        state_text <- cops_pdf_overview_slot(node, slot$cluster)$text
+      } else {
+        mv <- if (!is.null(node) && is.list(node$modes) && mode %in% names(node$modes))
+          node$modes[[mode]] else NULL
+        look <- tryCatch(cops_slot_appearance(mv, mode, node),
+                         error = function(e) NULL)
+        state_text <- if (!is.null(look) && !is.null(look$text)) look$text else ""
+      }
 
       # Headnode: thicker border
       lwd_val <- if (identical(kind, "headnode")) 0.8 else 0.3
@@ -590,7 +621,7 @@ cops_pdf_bw_draw_rack <- function(rack, x, y, w, h, nodes, mode) {
         x = unit(sx + 0.03, "inches"),
         y = unit((slot_top + slot_bottom) / 2, "inches"),
         just = c("left", "centre"),
-        gp = gpar(fontfamily = "mono", fontsize = 5, fontface = "bold",
+        gp = gpar(fontfamily = "mono", fontsize = if (identical(mode, "overview")) 3 else 5, fontface = "bold",
                   col = KSAL_BW$text))
 
       # State text (right) — replaces color with text
@@ -598,7 +629,7 @@ cops_pdf_bw_draw_rack <- function(rack, x, y, w, h, nodes, mode) {
         x = unit(sx + sw - 0.03, "inches"),
         y = unit((slot_top + slot_bottom) / 2, "inches"),
         just = c("right", "centre"),
-        gp = gpar(fontfamily = "mono", fontsize = 5, fontface = "bold",
+        gp = gpar(fontfamily = "mono", fontsize = if (identical(mode, "overview")) 3 else 5, fontface = "bold",
                   col = KSAL_BW$text))
     }
 
@@ -608,6 +639,14 @@ cops_pdf_bw_draw_rack <- function(rack, x, y, w, h, nodes, mode) {
 
 # B/W legend — text only, no color swatches
 cops_pdf_bw_draw_legend <- function(x, y, w, mode) {
+  if (identical(mode, "overview")) {
+    grid.text("OVERVIEW · ON/OFF · power (W) · scheduler state · CPU · GPU · cluster",
+      x = unit(x, "inches"), y = unit(y + 0.04, "inches"),
+      just = c("left", "centre"),
+      gp = gpar(fontfamily = "mono", fontsize = 5, fontface = "bold",
+                col = KSAL_BW$text))
+    return(invisible(NULL))
+  }
   discrete_modes <- c("slurm", "health", "power_state")
 
   if (mode %in% discrete_modes) {

@@ -177,7 +177,9 @@ html[data-theme="light"] {
 
 /* App chrome (light-mode polish) ------------------------------------------ */
 html[data-theme="light"] .cops-appbar {
-  background: var(--cops-surface);
+  background:
+    linear-gradient(105deg, color-mix(in srgb, var(--cops-accent) 7%, transparent), transparent 34%),
+    var(--cops-surface);
   border-bottom-color: var(--cops-border);
 }
 

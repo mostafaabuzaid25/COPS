@@ -160,12 +160,14 @@ cops_racks_workspace_ui <- function() {
 
     div(class = "cops-racks-control-panel",
       div(class = "cops-racks-control-group cops-racks-page-controls",
-        span(class = "cops-racks-control-label", "Browse"),
-        actionButton("rack_prev", label = NULL, icon = icon("chevron-left"),
-                     title = "Previous rack page", class = "cops-ds-btn cops-ds-btn-icon"),
-        uiOutput("rack_page_label", inline = TRUE),
-        actionButton("rack_next", label = NULL, icon = icon("chevron-right"),
-                     title = "Next rack page", class = "cops-ds-btn cops-ds-btn-icon")
+        span(class = "cops-racks-control-label", "Rack pages"),
+        div(class = "cops-racks-pagination",
+          actionButton("rack_prev", label = NULL, icon = icon("chevron-left"),
+                       title = "Previous rack page", class = "cops-ds-btn cops-ds-btn-icon"),
+          uiOutput("rack_page_label", inline = TRUE),
+          actionButton("rack_next", label = NULL, icon = icon("chevron-right"),
+                       title = "Next rack page", class = "cops-ds-btn cops-ds-btn-icon")
+        )
       ),
       div(class = "cops-racks-control-group cops-racks-search-control",
         tags$label(`for` = "rack_search", class = "cops-racks-control-label", "Find rack or node"),
@@ -174,8 +176,9 @@ cops_racks_workspace_ui <- function() {
       div(class = "cops-racks-control-group cops-racks-layout-controls",
         div(class = "cops-page-size",
           selectInput("rack_page_size", "Racks per page",
-                      choices = c("2" = "2", "4" = "4", "8" = "8"),
-                      selected = "8", selectize = FALSE))
+                      choices = c("2" = "2", "4" = "4", "6" = "6", "8" = "8"),
+                      selected = "8", selectize = FALSE)),
+        span(class = "cops-racks-layout-note", "Balanced in 2 rows")
       ),
       div(class = "cops-racks-control-spacer"),
       div(class = "cops-racks-control-group cops-racks-actions",

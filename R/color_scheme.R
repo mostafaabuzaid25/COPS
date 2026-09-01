@@ -104,6 +104,7 @@ COPS_METRIC_THEME_CHOICES <- list(
     "Custom"    = "custom"
   ),
   temperature = c(
+    "Green-Red" = "green_red",
     "Lajolla"   = "lajolla",
     "Inferno"   = "inferno",
     "Heat"      = "heat",
@@ -112,6 +113,7 @@ COPS_METRIC_THEME_CHOICES <- list(
     "Custom"    = "custom"
   ),
   power = c(
+    "Green-Red"       = "green_red",
     "Batlow"          = "batlow",
     "Viridis"         = "viridis",
     "Plasma"          = "plasma",
@@ -131,10 +133,10 @@ cops_default_color_scheme <- function() {
     node_types = list(theme = "dark3",
                       colors = as.list(cops_node_type_palette("dark3", NULL))),
     metrics = list(
-      cpu         = list(theme = "viridis", colors = list()),
-      gpu         = list(theme = "plasma", colors = list()),
-      temperature = list(theme = "lajolla", colors = list()),
-      power       = list(theme = "batlow", colors = list())
+      cpu         = list(theme = "green_red", colors = list()),
+      gpu         = list(theme = "green_red", colors = list()),
+      temperature = list(theme = "green_red", colors = list()),
+      power       = list(theme = "green_red", colors = list())
     )
   )
 }

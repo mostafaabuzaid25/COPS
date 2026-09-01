@@ -76,14 +76,18 @@ indicators).
 
 ## Mode coloring
 
-The rack workspace groups its display tabs by operator task: **Operations**
-(Scheduler, Health, Power State), **Facilities** (Thermal, Power Draw), and
+The rack workspace lands on **Overview**, which shows node name, current
+`ON/OFF` state, compact server power such as `151W`, scheduler state, CPU
+utilization, GPU utilization, and the cluster badge together. It groups the
+remaining tabs by operator task:
+**Operations** (Scheduler, Health, Power State), **Facilities** (Thermal, Power Draw), and
 **Utilization** (CPU, GPU). These are recommended perspectives over the same
 physical layout, not separate data sources. Each view fills the slot body with
 a color derived from the node's telemetry:
 
 | Mode | Data source | Color scale |
 |---|---|---|
+| Overview | Current cross-source summary | ON/OFF, compact watts, scheduler state, CPU/GPU, and cluster |
 | Temperature | IPMI SDR inlet/exhaust | Green (cool) → amber → red (hot) |
 | Power | IPMI SDR power consumption | Green (low) → amber → red (high) |
 | CPU | IPMI SDR CPU usage % | Green → amber → red |
@@ -94,12 +98,12 @@ a color derived from the node's telemetry:
 
 ### Powered-off and offline nodes
 
-Physical availability has precedence over the selected visualization. An
-explicit current BMC `off` result renders the slot as `OFF` in **every** rack
-mode. When BMC/SSH/scheduler evidence is missing or failed and no source proves
-the host is alive, the slot also renders `OFF`, labelled as offline/no current
-telemetry. This prevents an old temperature, utilization, or scheduler value
-from making an unavailable server look active in another tab.
+Physical availability has precedence in Overview. An explicit current BMC
+`off` result, or the absence of any positive BMC/SSH/scheduler evidence,
+renders `OFF`; unavailable CPU and GPU badges are omitted. Metric
+tabs show only node name, their selected current metric when available, and
+cluster. They never add `MISSING`, `FAILED`, `N/A`, `NO DATA`, or unrelated
+metric labels. Every node retains a cluster badge, including `UNASSIGNED`.
 
 Positive current evidence prevents false OFF labels: BMC `on`, a successful or
 authentication-reached SSH probe, or an operational Slurm state proves the
@@ -137,9 +141,9 @@ interlocks documented in [Security](security.md).
 | GPU DRIVER ERROR | Magenta | `#A03A6A` |
 | STALE | Gray | `#5A6070` |
 
-> **Color is never the only signal.** Every populated slot also renders text
-> (the metric value or state label). Unavailable data is hatched **and**
-> labelled. This is a hard invariant.
+> **Color is never the only signal.** Every available value also renders text.
+> Unavailable metrics use neutral styling and remain explained in the tooltip,
+> without adding failure-label clutter to the rack.
 
 ## Drain state
 
@@ -161,16 +165,21 @@ The drawer resolves the name with `cops_resolve_node()` before loading data.
 
 ## Pagination
 
-Racks default to 12 per page and can be adjusted from 1 through 12. Search and
-pagination share the same filtered rack list, so page counts remain correct
-when finding a rack or node. The workspace shows:
+Page size choices are 2, 4, 6, or 8 racks, defaulting to 8. Each choice is
+balanced across two rows (1×2, 2×2, 3×2, or 4×2). Search and pagination share
+the same filtered rack list, so page counts remain correct when finding a rack
+or node. The workspace shows:
 
 - **<** / **>** buttons to navigate pages
 - A page label: "Page 1/5 · KH01–KH09"
+- A compact page-size selector; there is no separate row-layout toggle
 
 ## PDF export
 
 The toolbar includes two PDF export buttons:
+
+Both exports support the Overview mode, including ON/OFF state, compact watts,
+scheduler state, available CPU/GPU values, and cluster text.
 
 | Button | Output |
 |---|---|

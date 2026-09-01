@@ -223,18 +223,30 @@ ui <- fluidPage(
 cops_main_app_ui <- function() {
   tagList(
     div(class = "cops-appbar",
-      div(class = "cops-appbar-title",
+      div(class = "cops-appbar-title cops-appbar-brand",
         tags$img(src = paste0("brand/logos/svg/cops-mark-light.svg?v=", as.integer(file.info("www/brand/logos/svg/cops-mark-light.svg")$mtime)),
                  class = "cops-appbar-logo", alt = "COPS"),
-        span("COPS")
+        div(class = "cops-appbar-brand-copy",
+          strong("COPS"),
+          span("Data center operations")
+        )
       ),
       div(class = "cops-appbar-meta",
-        uiOutput("cache_badge", inline = TRUE),
-        actionButton("cops-theme-toggle", label = NULL, icon = icon("adjust"),
-                     title = "Toggle light/dark theme", class = "btn btn-sm"),
-        actionButton("refresh", "Refresh (Slurm)", class = "btn btn-sm"),
-        actionButton("refresh_full", "Full Refresh", class = "btn btn-sm"),
-        actionButton("logout_btn", "Logout", class = "btn btn-sm")
+        div(class = "cops-appbar-status",
+          span(class = "cops-appbar-status-label", "Snapshot"),
+          uiOutput("cache_badge", inline = TRUE)
+        ),
+        div(class = "cops-appbar-actions",
+          actionButton("cops-theme-toggle", label = NULL, icon = icon("adjust"),
+                       title = "Toggle light/dark theme",
+                       class = "btn btn-sm cops-appbar-icon-btn"),
+          actionButton("refresh", "Refresh Slurm", icon = icon("rotate"),
+                       class = "btn btn-sm cops-appbar-action"),
+          actionButton("refresh_full", "Full Refresh", icon = icon("arrows-rotate"),
+                       class = "btn btn-sm cops-appbar-action cops-appbar-primary"),
+          actionButton("logout_btn", "Logout", icon = icon("right-from-bracket"),
+                       class = "btn btn-sm cops-appbar-action cops-appbar-logout")
+        )
       )
     ),
 
@@ -242,7 +254,8 @@ cops_main_app_ui <- function() {
     uiOutput("time_machine_banner"),
     uiOutput("global_cluster_indicator"),
 
-    tabsetPanel(id = "main_nav", type = "tabs",
+    div(class = "cops-main-navigation",
+      tabsetPanel(id = "main_nav", type = "tabs",
 
     # Racks is the default operational view (rule 52).
     tabPanel("RACKS", value = "Racks", cops_racks_workspace_ui()),
@@ -272,7 +285,8 @@ cops_main_app_ui <- function() {
     tabPanel("Config",
       div(style = "padding: 12px 14px;", uiOutput("config_view"))
     )
-  )  # tabsetPanel
+      )  # tabsetPanel
+    )
   )
 }
 
@@ -635,8 +649,7 @@ server <- function(input, output, session) {
 
   rack_mode <- reactiveVal("overview")
   rack_page <- reactiveVal(1)
-  rack_page_size <- reactiveVal(8)
-  rack_row_count <- reactiveVal(2)
+  rack_page_size <- reactiveVal(8L)
   rack_pdu_trigger <- reactiveVal(0)
   rack_pdu_selected <- reactiveVal(NULL)
 
@@ -999,11 +1012,10 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   observeEvent(input$rack_page_size, {
-    ps <- as.integer(input$rack_page_size)
-    if (is.na(ps) || ps < 1) ps <- 1
-    if (ps > 12) ps <- 12
-    if (ps != rack_page_size()) {
-      rack_page_size(ps)
+    page_size <- suppressWarnings(as.integer(input$rack_page_size))
+    if (is.na(page_size) || !page_size %in% c(2L, 4L, 6L, 8L)) page_size <- 8L
+    if (!identical(page_size, rack_page_size())) {
+      rack_page_size(page_size)
       rack_page(1)
     }
   }, ignoreInit = TRUE)
@@ -1175,7 +1187,7 @@ server <- function(input, output, session) {
 
   output$mode_buttons <- renderUI({
     active <- rack_mode()
-    # Reset removed/legacy modes (e.g. old "cluster" mode) to the default
+    # Reset removed/legacy modes (e.g. old "cluster" mode) to the default.
     if (!(active %in% names(RACK_MODE_LABELS))) {
       rack_mode("overview")
       active <- "overview"
@@ -1421,11 +1433,15 @@ server <- function(input, output, session) {
     } else NULL
 
     per_page <- rack_page_size()
-    rows <- max(1L, as.integer(rack_row_count()))
-    if (rows > per_page) rows <- per_page
+    rows <- min(2L, per_page)
     cols <- max(1L, as.integer(ceiling(per_page / rows)))
-    wrap_class <- "cops-rack-view-wrap"
-    grid_style <- sprintf("grid-template-columns: repeat(%d, minmax(360px, 1fr));", cols)
+    overview <- identical(rack_mode(), "overview")
+    wrap_class <- paste("cops-rack-view-wrap cops-rack-view-balanced", if (overview) "is-overview" else NULL)
+    grid_style <- if (overview) {
+      sprintf("grid-template-columns: repeat(%d, minmax(380px, 450px)); justify-content:center;", cols)
+    } else {
+      sprintf("grid-template-columns: repeat(%d, minmax(360px, 1fr));", cols)
+    }
 
     mode_legend <- cops_render_legend(rack_mode())
     mode_heading <- switch(rack_mode(),
@@ -1946,8 +1962,7 @@ server <- function(input, output, session) {
 
   output$node_history_chart <- renderUI({
     req(session_data_allowed("sensors:view"))
-    metric <- if (is.null(input$node_history_metric)) "cpu_pct" else input$node_history_metric
-    cops_history_chart_svg(node_history_data(), metric)
+    cops_history_dashboard_ui(node_history_data())
   })
 
   observeEvent(input$node_history_refresh, {
@@ -5477,8 +5492,7 @@ server <- function(input, output, session) {
   lapply(COPS_METRIC_MODES, function(mode) {
     local({
       m <- mode
-      default_theme <- c(cpu = "viridis", gpu = "plasma",
-                         temperature = "lajolla", power = "batlow")[[m]]
+      default_theme <- "green_red"
       observeEvent(input[[cops_cfg_reset_metric_id(m)]], {
         if (!cops_guard_capability(authenticated, session_user, "*", session,
                                    session_token)) return()

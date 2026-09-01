@@ -54,13 +54,13 @@ expect(identical(cops_rack_filtered_names(fixture, "kh02"), "KH02"),
 expect(identical(cops_rack_filtered_names(fixture, "node02"), "KH01"),
        "rack search must match devices inside racks")
 
-nav <- as.character(cops_rack_mode_nav_ui("slurm"))
+nav <- as.character(cops_rack_mode_nav_ui("overview"))
 expect(grepl("Operations", nav, fixed = TRUE) &&
        grepl("Facilities", nav, fixed = TRUE) &&
        grepl("Utilization", nav, fixed = TRUE),
        "rack views must be grouped by operator task")
-expect(grepl("mode_slurm", nav, fixed = TRUE) && grepl("active", nav, fixed = TRUE),
-       "the selected rack view must remain visibly active")
+expect(grepl("mode_overview", nav, fixed = TRUE) && grepl("active", nav, fixed = TRUE),
+       "overview must be the visibly active default rack view")
 
 workspace <- as.character(cops_racks_workspace_ui())
 for (id in c("racks_kpis", "mode_buttons", "rack_search", "rack_page_size",
@@ -68,6 +68,11 @@ for (id in c("racks_kpis", "mode_buttons", "rack_search", "rack_page_size",
              "rack_view_context", "rack_view")) {
   expect(grepl(id, workspace, fixed = TRUE), sprintf("rack workspace must preserve %s", id))
 }
+expect(!grepl("rack_rows", workspace, fixed = TRUE) &&
+       all(vapply(c("2", "4", "6", "8"), function(size)
+         grepl(sprintf('value="%s"', size), workspace, fixed = TRUE), logical(1))) &&
+       grepl("Balanced in 2 rows", workspace, fixed = TRUE),
+       "rack layout must offer 2/4/6/8 page sizes and no row toggle")
 
 app <- paste(readLines("app.R", warn = FALSE), collapse = "\n")
 sources <- paste(readLines("R/app_sources.R", warn = FALSE), collapse = "\n")
@@ -81,9 +86,14 @@ expect(grepl("racks.css?v=", app, fixed = TRUE),
        "the rack workspace stylesheet must load with cache busting")
 expect(grepl("#racks_kpis", css, fixed = TRUE) && grepl("cops-rack-view-tab-groups", css, fixed = TRUE),
        "rack styling must cover the Shiny KPI wrapper and grouped view tabs")
-expect(grepl("minmax(360px, 1fr)", app, fixed = TRUE) &&
-       grepl("min-width: 360px", css, fixed = TRUE),
-       "rack cards must reserve enough width to show complete node labels")
+expect(grepl('rack_page_size <- reactiveVal(8L)', app, fixed = TRUE) &&
+       grepl('c(2L, 4L, 6L, 8L)', app, fixed = TRUE) &&
+       grepl('rows <- min(2L, per_page)', app, fixed = TRUE) &&
+       grepl("cops-rack-view-balanced", app, fixed = TRUE) &&
+       grepl("minmax(380px, 450px)", app, fixed = TRUE) &&
+       grepl("min-width: 380px", css, fixed = TRUE) &&
+       grepl("max-width: 450px", css, fixed = TRUE),
+       "rack cards must default to eight and balance every supported page size across two rows")
 expect(grepl(".cops-rack-grid .cops-slot-hostname", base_css, fixed = TRUE) &&
        grepl("text-overflow: clip", base_css, fixed = TRUE),
        "rack hostnames must use the non-truncating label style")
@@ -93,13 +103,14 @@ long_slot <- list(
   ru = 24L, height = 1L, kind = "server", is_server = TRUE,
   device = long_name, cluster = "unassigned", node_class = "cpu"
 )
-long_html <- as.character(cops_render_slot(long_slot, list(), "slurm", "KH09"))
+long_html <- as.character(cops_render_slot(long_slot, list(), "overview", "KH09"))
 expect(grepl(long_name, long_html, fixed = TRUE) &&
        grepl("cops-slot-hostname", long_html, fixed = TRUE) &&
        grepl(sprintf('title="%s"', long_name), long_html, fixed = TRUE),
        "rack slot markup must retain and visibly label the complete hostname")
-expect(grepl(">OFF<", long_html, fixed = TRUE),
-       "an inventory server with no current telemetry must show OFF")
+expect(grepl(">OFF<", long_html, fixed = TRUE) &&
+       grepl("UNASSIGNED", long_html, fixed = TRUE),
+       "an inventory server without evidence must show OFF and UNASSIGNED")
 
 explicit_off <- list(
   power = "off", bmc = list(power_state = "off", status = "ok"),
@@ -120,15 +131,43 @@ expect(identical(cops_rack_node_operating_state(offline), "offline"),
        "failed sources with no positive evidence classify as offline")
 expect(identical(cops_rack_node_operating_state(bmc_failed_but_alive), "on"),
        "a failed BMC must not hide positive SSH evidence")
-for (mode in names(RACK_MODE_LABELS)) {
+for (mode in setdiff(names(RACK_MODE_LABELS), "overview")) {
   off_look <- cops_slot_appearance(list(status = "ok", label = "HEALTHY"), mode, explicit_off)
   offline_look <- cops_slot_appearance(NULL, mode, offline)
-  expect(identical(off_look$text, "OFF") && identical(offline_look$text, "OFF"),
-         sprintf("%s rack mode must show OFF for powered-off/offline nodes", mode))
+  expected <- if (identical(mode, "power_state")) "OFF" else ""
+  expect(identical(off_look$text, expected) && identical(offline_look$text, expected),
+         sprintf("%s rack mode must show only its selected metric", mode))
 }
 alive_look <- cops_slot_appearance(list(status = "missing", label = ""), "slurm",
                                    bmc_failed_but_alive)
 expect(!identical(alive_look$text, "OFF"),
        "BMC failure with positive SSH evidence must not be mislabeled OFF")
+
+overview_node <- list(
+  cluster = "unassigned",
+  bmc = list(power_state = "on", status = "ok"), ssh = list(status = "reachable"),
+  slurm = list(state = "IDLE", source_state = "collected"),
+  modes = list(
+    power = list(value = 151, status = "ok", label = "151 W"),
+    slurm = list(value = NULL, status = "ok", label = "IDLE"),
+    cpu = list(value = 17, status = "ok", label = "17 %"),
+    gpu = list(value = 42, status = "ok", label = "42 %")))
+overview <- cops_overview_badges(overview_node)
+expect(identical(vapply(overview$badges, `[[`, character(1), "text"),
+                       c("ON", "151W", "IDL", "CPU 17 %", "GPU 42 %")),
+       "overview must contain ON/OFF, compact watts, scheduler state, CPU, and GPU")
+missing_metric <- cops_slot_appearance(list(status = "failed", label = "FAILED"),
+                                       "cpu", overview_node)
+expect(identical(missing_metric$text, ""),
+       "unavailable selected metrics must not render missing or failure labels")
+
+pdf_overview <- cops_pdf_overview_slot(overview_node, "unassigned")
+expect(grepl("ON", pdf_overview$text, fixed = TRUE) &&
+       grepl("151W", pdf_overview$text, fixed = TRUE) &&
+       grepl("IDL", pdf_overview$text, fixed = TRUE) &&
+       grepl("CPU 17 %", pdf_overview$text, fixed = TRUE) &&
+       grepl("UNASSIGNED", pdf_overview$text, fixed = TRUE) &&
+       !grepl("DRAW", pdf_overview$text, fixed = TRUE),
+       "rack PDF overview must include ON/OFF, watts, scheduler state, CPU/GPU, and cluster")
 
 cat("rack workspace UI tests: OK\n")

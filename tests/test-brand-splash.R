@@ -7,6 +7,7 @@ source("R/auth_ui.R")
 html <- htmltools::renderTags(cops_login_ui())$html
 token_html <- htmltools::renderTags(cops_auth_token_ui())$html
 app_source <- paste(readLines("app.R", warn = FALSE), collapse = "\n")
+shell_css <- paste(readLines("www/styles.css", warn = FALSE), collapse = "\n")
 stopifnot(
   grepl("id = \"cops_initial_splash\"", app_source, fixed = TRUE),
   grepl("cops-mark-animated.svg", app_source, fixed = TRUE),
@@ -23,6 +24,16 @@ stopifnot(
   grepl("localStorage.getItem('cops_session_token') || ''", token_html, fixed = TRUE),
   grepl("session$onFlushed(function()", app_source, fixed = TRUE),
   grepl("auth_ready(TRUE)", app_source, fixed = TRUE)
+)
+
+stopifnot(
+  grepl("cops-appbar-brand-copy", app_source, fixed = TRUE),
+  grepl("cops-appbar-status", app_source, fixed = TRUE),
+  grepl("cops-appbar-actions", app_source, fixed = TRUE),
+  grepl("cops-main-navigation", app_source, fixed = TRUE),
+  grepl("cops-appbar-primary", app_source, fixed = TRUE),
+  grepl(".cops-main-navigation > .tabbable > .nav-tabs", shell_css, fixed = TRUE),
+  grepl(".cops-appbar-meta .cops-appbar-logout", shell_css, fixed = TRUE)
 )
 
 logo_paths <- c(

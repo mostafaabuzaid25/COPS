@@ -8,6 +8,15 @@ suppressPackageStartupMessages({
 
 fail <- function(msg) stop(msg, call. = FALSE)
 
+# --- Test 0: every continuous metric defaults to Green-Red -------------------
+metric_defaults <- cops_default_color_scheme()$metrics
+if (!all(vapply(metric_defaults, function(x) identical(x$theme, "green_red"), logical(1))))
+  fail("Not every metric defaults to the Green-Red theme")
+for (mode in COPS_METRIC_MODES) {
+  if (!("green_red" %in% unname(COPS_METRIC_THEME_CHOICES[[mode]])))
+    fail(paste("Green-Red is unavailable for metric", mode))
+}
+
 # --- Test 1: node_types theme dispatch returns a palette, not defaults --------
 defaults <- COPS_TYPE_DEFAULTS
 harmonic <- cops_categorical_palette("node_types", "harmonic", NULL)
