@@ -3519,7 +3519,7 @@ cops_parse_slurm_block <- function(block) {
       kv <- strsplit(tok, "=", fixed = TRUE)[[1]]
       if (length(kv) >= 2) {
         keys <- c(keys, kv[1])
-        vals <- c(vals, kv[2])
+        vals <- c(vals, paste(kv[-1], collapse = "="))
       }
     }
   }

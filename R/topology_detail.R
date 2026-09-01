@@ -855,29 +855,52 @@ cops_detail_drive <- function(d, node = NULL, telemetry = NULL, history = NULL) 
     return(cops_section("Drives", "No drives"))
   }
   sizes <- vapply(d, function(x) {
-    s <- cops_or_dash(x$size, x$size_gb)
+    n <- cops_or_num(x$size_gb, NA_real_)
+    if (is.finite(n) && n > 0) return(n)
+    s <- cops_or_dash(x$size, "")
     if (!nzchar(s)) return(NA_real_)
     n <- suppressWarnings(as.numeric(gsub("[^0-9.]", "", s)))
     if (length(n) == 1 && is.finite(n)) n else NA_real_
   }, 0)
   total <- if (any(is.finite(sizes))) sum(sizes, na.rm = TRUE) else NA_real_
+  ssd <- sum(vapply(d, function(x) tolower(cops_or_dash(x$media, "")) == "ssd" || isTRUE(x$rota == 0), logical(1)), na.rm = TRUE)
+  hdd <- sum(vapply(d, function(x) tolower(cops_or_dash(x$media, "")) == "hdd" || isTRUE(x$rota == 1), logical(1)), na.rm = TRUE)
 
-  rows <- c(
+  summary <- c(
     list(cops_kv("Installed drives", length(d))),
     if (is.finite(total) && total > 0) list(cops_kv("Raw capacity", sprintf("%.0f GB", total))) else NULL,
-    lapply(d, function(x) {
-      label <- cops_or_dash(x$name, cops_or_dash(x$locator, "Drive"))
-      parts <- Filter(nzchar, c(
-        cops_or_dash(x$model, ""),
-        cops_or_dash(x$size, ""),
-        cops_or_dash(x$state, "")
-      ))
-      if (length(parts) == 0) parts <- cops_or_dash(x$type, "disk")
-      cops_kv(label, paste(parts, collapse = " \u00b7 "))
-    })
+    if (ssd > 0) list(cops_kv("SSDs", ssd)) else NULL,
+    if (hdd > 0) list(cops_kv("HDDs", hdd)) else NULL
   )
-  rows <- Filter(Negate(is.null), rows)
-  do.call(cops_section, c(list("Drives"), rows))
+  summary <- Filter(Negate(is.null), summary)
+
+  headers <- c("Name", "Model", "Vendor", "Media", "Size", "State", "Protocol", "Serial")
+  header <- shiny::tags$thead(shiny::tags$tr(lapply(headers, shiny::tags$th)))
+  body <- shiny::tags$tbody(lapply(d, function(x) {
+    media <- cops_or_dash(x$media, "")
+    if (!nzchar(media)) {
+      media <- if (isTRUE(x$rota == 0)) "SSD" else if (isTRUE(x$rota == 1)) "HDD" else ""
+    }
+    protocol <- cops_or_dash(x$protocol, cops_or_dash(x$tran, ""))
+    if (identical(tolower(protocol), "disk")) protocol <- ""
+    size <- cops_or_dash(x$size, "")
+    if (!nzchar(size) && is.finite(cops_or_num(x$size_gb, NA_real_))) {
+      size <- sprintf("%.0f GB", x$size_gb)
+    }
+    shiny::tags$tr(
+      shiny::tags$td(cops_or_dash(x$name, cops_or_dash(x$locator, "Drive"))),
+      shiny::tags$td(cops_or_dash(x$model, "")),
+      shiny::tags$td(cops_or_dash(x$vendor, "")),
+      shiny::tags$td(media),
+      shiny::tags$td(size),
+      shiny::tags$td(cops_or_dash(x$state, "")),
+      shiny::tags$td(protocol),
+      shiny::tags$td(cops_or_dash(x$serial, ""))
+    )
+  }))
+  table <- shiny::tags$table(class = "cops-table", header, body)
+
+  do.call(cops_section, c(list("Drives"), summary, list(table)))
 }
 
 # ---------------------------------------------------------------------------

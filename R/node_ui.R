@@ -282,6 +282,8 @@ cops_tab_overview <- function(node) {
     "unracked"
   } else sprintf("%s / U%s", node$location$rack, node$location$rack_unit)
 
+  slurm_applicable <- cops_slurm_applicable(node)
+
   has_gpu <- isTRUE(node$has_gpu) && isTRUE(!is.null(gpu$status) && identical(gpu$status, "ok"))
 
   gpu_card <- if (has_gpu) {
@@ -304,7 +306,7 @@ cops_tab_overview <- function(node) {
     cops_ds_dl(
       cops_ds_kv("Node", node$node),
       cops_ds_kv("Rack / RU", loc),
-      cops_ds_kv("Cluster", cops_or_dash(node$cluster)),
+      if (isTRUE(slurm_applicable)) cops_ds_kv("Cluster", cops_or_dash(node$cluster)) else NULL,
       cops_ds_kv("Type", cops_or_dash(node$type)),
       if (!is.null(node$type_source) && nzchar(node$type_source))
         cops_ds_kv("Type source", cops_or_dash(node$type_source)) else NULL,
@@ -331,8 +333,8 @@ cops_tab_overview <- function(node) {
       cops_ds_kv("Load (15m)", cops_metric_span(os$load_15, digits = 2)),
       cops_ds_kv("Uptime", if (!is.null(os$uptime_s) && !is.null(os$uptime_s$value))
         cops_fmt_uptime(os$uptime_s$value) else "\u2014"),
-      cops_ds_kv("CPU allocated", sprintf("%s / %s",
-        cops_or_dash(slurm$cpu_allocated), cops_or_dash(slurm$cpu_total)))
+      if (isTRUE(slurm_applicable)) cops_ds_kv("CPU allocated", sprintf("%s / %s",
+        cops_or_dash(slurm$cpu_allocated), cops_or_dash(slurm$cpu_total))) else NULL
     )
   )
 
@@ -358,7 +360,7 @@ cops_tab_overview <- function(node) {
       cops_ds_kv("BMC telemetry collected", cops_or_dash(bmc$collected_at, "not collected")),
       cops_ds_kv("IPMI source state", cops_ds_pill_state(sources$ipmi$state)),
       cops_ds_kv("SSH source state", cops_ds_pill_state(sources$ssh$state)),
-      cops_ds_kv("Slurm source state", cops_ds_pill_state(sources$slurm$state))
+      if (isTRUE(slurm_applicable)) cops_ds_kv("Slurm source state", cops_ds_pill_state(sources$slurm$state)) else NULL
     )
   )
 
@@ -369,13 +371,13 @@ cops_tab_overview <- function(node) {
                    kind = cops_ds_state_kind(cops_or_dash(health$state, ""))),
         cops_ds_kpi("Power", toupper(cops_or_dash(node$power, "UNKNOWN")),
                    note = cops_or_dash(bmc$power_state), kind = cops_ds_state_kind(tolower(cops_or_dash(node$power, "")))),
-        cops_ds_kpi("Slurm", toupper(cops_or_dash(cops_slurm_lookup(slurm$state), "\u2014")),
-                   kind = cops_ds_state_kind(tolower(cops_or_dash(cops_slurm_lookup(slurm$state), "")))),
+        if (isTRUE(slurm_applicable)) cops_ds_kpi("Slurm", toupper(cops_or_dash(cops_slurm_lookup(slurm$state), "\u2014")),
+                   kind = cops_ds_state_kind(tolower(cops_or_dash(cops_slurm_lookup(slurm$state), "")))) else NULL,
         cops_ds_kpi("SSH", cops_short_status(node$ssh$status, 22),
                    kind = cops_ds_state_kind(tolower(cops_or_dash(node$ssh$status, "")))),
         cops_ds_kpi("BMC", toupper(cops_or_dash(bmc$status, "UNKNOWN")),
                    kind = cops_ds_state_kind(tolower(cops_or_dash(bmc$status, "")))),
-        if (length(slurm$active_jobs) > 0 && !is.null(slurm$active_jobs) && slurm$active_jobs[1] > 0)
+        if (isTRUE(slurm_applicable) && length(slurm$active_jobs) > 0 && !is.null(slurm$active_jobs) && slurm$active_jobs[1] > 0)
           cops_ds_kpi("Active jobs", as.integer(slurm$active_jobs[1]), kind = "info") else NULL,
         if (has_gpu) cops_ds_kpi("GPU count", as.integer(gpu$count), kind = "info") else NULL
       ),
@@ -1333,6 +1335,19 @@ cops_fmt_uptime <- function(seconds) {
           hours, if (hours == 1) "" else "s")
 }
 
+cops_slurm_applicable <- function(node) {
+  cl <- cops_or_dash(node$cluster, "")
+  if (!nzchar(cl)) return(FALSE)
+  cfg <- cops_load_clusters()
+  if (is.null(cfg$clusters)) return(FALSE)
+  for (c in cfg$clusters) {
+    if (tolower(cops_or_dash(c$name, "")) == tolower(cl)) {
+      return(identical(tolower(cops_or_dash(c$kind, "slurm")), "slurm"))
+    }
+  }
+  FALSE
+}
+
 # --- drawer shell -----------------------------------------------------------
 
 #' Header line summarizing operational context (rule 77/79).
@@ -1354,6 +1369,7 @@ cops_node_header <- function(node, retired = FALSE) {
   cluster_raw <- cops_or_dash(node$cluster, "")
   cluster_color <- if (cops_cluster_exists(cluster_raw)) cops_cluster_color(cluster_raw) else "#6f7b90"
   pw <- cops_power_label(node)
+  slurm_applicable <- cops_slurm_applicable(node)
   slurm_state <- cops_or_dash(cops_slurm_lookup(node$slurm$state), "\u2014")
   timestamps <- unlist(c(node$slurm$collected_at, node$ssh$collected_at,
                          node$bmc$collected_at), use.names = FALSE)
@@ -1367,7 +1383,7 @@ cops_node_header <- function(node, retired = FALSE) {
         div(class = "cops-node-eyebrow", "NODE OPERATIONS WORKSPACE"),
         div(class = "cops-ds-drawer-title",
           node$node,
-          if (nzchar(cluster)) span(class = "cops-node-cluster-label",
+          if (nzchar(cluster) && isTRUE(slurm_applicable)) span(class = "cops-node-cluster-label",
             style = sprintf("--node-cluster-color:%s;", cluster_color), cluster) else NULL),
         div(class = "cops-ds-drawer-sub",
           span(icon("location-dot"), loc),
@@ -1379,12 +1395,14 @@ cops_node_header <- function(node, retired = FALSE) {
         if (isTRUE(retired)) cops_ds_pill("RETIRED ASSET", "muted") else NULL,
         cops_ds_pill(pw$text, cops_ds_state_kind(tolower(as.character(pw$text)))),
         cops_ds_pill_state(node$health$state),
-        cops_ds_pill_state(slurm_state, text = paste("SLURM", slurm_state)),
+        if (isTRUE(slurm_applicable))
+          cops_ds_pill_state(slurm_state, text = paste("SLURM", slurm_state)) else NULL,
         cops_ds_pill_state(tolower(cops_or_dash(node$ssh$status, "")),
                           text = paste("SSH", cops_short_status(node$ssh$status, 18))),
         cops_ds_pill_state(tolower(cops_or_dash(node$bmc$status, "")),
                           text = paste("BMC", cops_short_status(node$bmc$status, 18))),
-        if (length(node$slurm$active_jobs) > 0 && !is.null(node$slurm$active_jobs) && node$slurm$active_jobs[1] > 0)
+        if (isTRUE(slurm_applicable) &&
+            length(node$slurm$active_jobs) > 0 && !is.null(node$slurm$active_jobs) && node$slurm$active_jobs[1] > 0)
           cops_ds_pill(sprintf("%s JOBS", node$slurm$active_jobs[1]), "info") else NULL),
       if (!isTRUE(retired)) div(class = "cops-ds-drawer-actions",
         actionButton("node_refresh", "REFRESH NODE", icon = icon("sync"),
@@ -1434,12 +1452,13 @@ cops_node_drawer <- function(node, telemetry = NULL, selected_tab = "Overview",
     tabPanel(title = tagList(icon(icon_name), span(value)), value = value,
              div(class = "cops-node-tab-pane", content))
   }
+  slurm_applicable <- cops_slurm_applicable(node)
   tabs <- list(
     node_tab("Overview", "gauge-high", cops_tab_overview(node)),
     if (!isTRUE(retired)) node_tab("History", "clock-rotate-left", cops_tab_history(node)) else NULL,
     node_tab("Topology", "network-wired", cops_tab_topology(node, telemetry, read_only = retired)),
-    node_tab("Cluster / Groups", "layer-group", cops_tab_slurm(node)),
-    node_tab("Jobs", "briefcase", cops_tab_jobs(node)),
+    if (isTRUE(slurm_applicable)) node_tab("Cluster / Groups", "layer-group", cops_tab_slurm(node)) else node_tab("Group", "layer-group", cops_tab_hardware_group(node)),
+    if (isTRUE(slurm_applicable)) node_tab("Jobs", "briefcase", cops_tab_jobs(node)) else NULL,
     node_tab("SEL", "list", if (isTRUE(retired)) {
       result <- cops_sel_from_node(node)
       if (is.null(result)) div(class = "cops-empty", "No archived SEL evidence in the final snapshot.")
