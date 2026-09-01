@@ -16,7 +16,7 @@ service, hardware capability, and user permission are present.
 | **Network Topology** | Domain → subnet → node flow, lazy expansion, search, filters, subnet details, interface/routes/BMC tables and health | OS network discovery + BMC + inventory |
 | **Reports** | Cached Data Center and Network reports, HTML/PDF open/download, explicit regeneration | Latest completed merged snapshot |
 | **Documentation** | Searchable categorized guides, inline Markdown, diagrams, contents, print, and download | Curated repository Markdown |
-| **Config** | Unified workspaces for active inventory, editable/legacy retired assets, authentication, HTTPS security, users/permissions, notifications, cron, infrastructure groups, and colors | Configuration + retired archive + auth/notification stores |
+| **Config** | Unified workspaces for active inventory, editable/legacy retired assets, authentication, HTTPS security, users/permissions, notifications, infrastructure groups, and colors | Configuration + retired archive + auth/notification stores |
 
 ## Node drawer
 
@@ -112,7 +112,7 @@ not automatic retirement decisions.
 ## Operational tooling
 
 The repository includes CLIs for collection, refresh, report prewarming,
-notifications, cron, audit tailing, inventory validation, rack PDFs, SEL,
+notifications, audit tailing, inventory validation, rack PDFs, SEL,
 consoles, authentication modes, tunnels, and sanity checks. Deployable systemd
 units are under `deploy/systemd/`.
 

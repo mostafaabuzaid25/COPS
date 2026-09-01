@@ -149,7 +149,6 @@ sudo systemctl enable --now \
   cops-hpc-ops-tunnel.service \
   cops-hpc-ops-audit-tailer.service \
   cops-hpc-ops-notify-worker.timer \
-  cops-hpc-ops-cron.timer \
   cops-hpc-ops-weekly-report.timer
 ```
 

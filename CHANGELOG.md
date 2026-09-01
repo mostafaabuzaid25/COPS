@@ -10,6 +10,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Config scheduler removal
+
+- Removed the unused Cron Jobs workspace, its server handlers, scheduler
+  module, command-line runner, empty configuration file, dedicated styles,
+  tests, and deployable service/timer units.
+- Kept production automation explicit in systemd through the collection,
+  notification-worker, and weekly-report services and timers.
+
 ### Runtime concurrency and reproducibility hardening
 
 - Made the systemd notification timer the single production evaluator owner;

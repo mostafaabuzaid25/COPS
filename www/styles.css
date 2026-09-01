@@ -3831,30 +3831,6 @@ hr { border-color: var(--cops-border); }
 .cops-config-subtabs.cops-notify-shell > .tabbable > .tab-content { min-height: 300px; padding: 15px; border: 1px solid var(--cops-border); border-radius: 0 0 7px 7px; background: var(--cops-surface); }
 .cops-config-notifications .cops-notify-heading h4 { color: var(--cops-text); font-size: 16px; font-weight: 800; }
 
-/* Cron editor and schedule list. */
-.cops-cron-editor-grid { grid-template-columns: minmax(0, 1.4fr) minmax(280px, .6fr); }
-.cops-config-form-grid { display: grid; gap: 11px; }
-.cops-cron-schedule-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.cops-config-field-help { margin: -3px 0 0; color: var(--cops-text-dim); font-size: 10px; line-height: 1.45; }
-.cops-config-empty-inline { display: flex; align-items: center; gap: 8px; min-height: 54px; padding: 12px; border: 1px dashed var(--cops-border-2); border-radius: 5px; color: var(--cops-text-dim); }
-.cops-cron-job-list { display: grid; gap: 8px; }
-.cops-cron-job { display: grid; grid-template-columns: minmax(145px, .8fr) minmax(240px, 1.5fr) minmax(210px, 1.1fr) minmax(140px, .8fr); align-items: center; gap: 13px; padding: 11px 12px; border: 1px solid var(--cops-border); border-left: 3px solid var(--cops-good); border-radius: 5px; background: var(--cops-bg-1); }
-.cops-cron-job.is-disabled { border-left-color: var(--cops-text-mute); opacity: .78; }
-.cops-cron-job-state { display: flex; align-items: center; gap: 8px; }
-.cops-cron-job-state > div { display: grid; }
-.cops-cron-job-state strong { color: var(--cops-text); font-family: var(--cops-mono); font-size: 11px; }
-.cops-cron-job-state small { color: var(--cops-text-mute); font-size: 9px; }
-.cops-cron-job-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--cops-good); }
-.cops-cron-job.is-disabled .cops-cron-job-dot { background: var(--cops-text-mute); }
-.cops-cron-job-command,
-.cops-cron-job-schedule,
-.cops-cron-job-last { display: grid; gap: 3px; min-width: 0; }
-.cops-cron-job-command > span,
-.cops-cron-job-schedule > span,
-.cops-cron-job-last > span { color: var(--cops-text-mute); font-family: var(--cops-mono); font-size: 8px; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; }
-.cops-cron-job code { overflow: hidden; padding: 4px 6px; border-radius: 3px; background: var(--cops-bg-2); color: var(--cops-text); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
-.cops-cron-job strong { overflow: hidden; color: var(--cops-text-dim); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
-
 /* Infrastructure tables and color editor. */
 .cops-config-table-wrap { min-width: 0; overflow-x: auto; border: 1px solid var(--cops-border); border-radius: 5px; }
 .cops-config-table { width: 100%; min-width: 760px; margin: 0; border-collapse: collapse; background: var(--cops-bg-1); }
@@ -3901,7 +3877,6 @@ hr { border-color: var(--cops-border); }
   .cops-config-control-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cops-config-control-actions { align-self: end; }
   .cops-config-kv-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .cops-cron-job { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cops-config-colors .cops-config-panel-body { grid-template-columns: 1fr; }
 }
 
@@ -3910,7 +3885,6 @@ hr { border-color: var(--cops-border); }
   .cops-config-hero-side { justify-items: start; }
   .cops-config-badges { justify-content: flex-start; }
   .cops-config-summary-grid,
-  .cops-cron-editor-grid,
   .cops-config-kpi-strip { grid-template-columns: 1fr; }
   .cops-retired-editor-grid { grid-template-columns: 1fr; }
   .cops-retired-editor-network { grid-column: auto; }
@@ -3921,7 +3895,6 @@ hr { border-color: var(--cops-border); }
   .cops-config-root > .tabbable > .nav-tabs > li > a { text-align: center; }
   .cops-config-control-grid,
   .cops-config-kv-grid,
-  .cops-cron-job,
   .cops-retired-form-row,
   .cops-retired-form-row.is-three { grid-template-columns: 1fr; }
   .cops-asset-panel-tools { align-items: stretch; flex-direction: column; width: 100%; }

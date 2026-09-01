@@ -205,7 +205,7 @@ diagnostics; define site retention/rotation for JSONL and report artifacts.
 - [x] Hardware topology works — PSU/topology and node-drawer tests pass.
 - [x] Node drawer works — node drawer and node helper suites pass.
 - [x] Reports work — report suites pass and four production artifacts regenerated.
-- [x] Configuration works — config, inventory, retired asset, cron, and permission suites pass.
+- [x] Configuration works — config, inventory, retired asset, and permission suites pass.
 - [x] UI state survives normal data refresh — stability regression suite passes.
 - [x] No obvious UI flicker — mounted-output stability checks pass; staging visual automation remains recommended.
 - [x] No major blocking operations — browser render path remains snapshot-only; remote work has outer bounds.

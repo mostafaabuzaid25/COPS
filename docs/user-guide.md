@@ -431,7 +431,6 @@ are remote code execution by design.
 | **Security** | HTTPS certificate health, protocol testing, and proxy-boundary status |
 | **Users & Access** | Add/invite Linux users, approve/disable access, roles, and extra grants |
 | **Notifications** | Rules, routing, worker, outbox, and metric explorer |
-| **Cron Jobs** | Managed recurring operational jobs |
 | **Infrastructure** | IPMI settings, hardware chassis groups, and Fetch Data |
 | **Color Scheme** | Global category/metric palettes with live preview |
 
@@ -494,7 +493,7 @@ confirmation, all allowed users.
 ### Operational services
 
 Typical services include Shiny, refresh, tunnel, websockify, audit tailer,
-notification worker/timer, cron/timer, and weekly report/timer. Use `systemctl`
+notification worker/timer, and weekly report/timer. Use `systemctl`
 and the service journals; do not
 diagnose a background worker from browser state alone.
 

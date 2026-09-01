@@ -61,7 +61,6 @@ source("R/notification_delivery.R")
 source("R/notification_engine.R")
 source("R/notification_digest.R")
 source("R/notification_ui.R")
-source("R/notification_cron.R")
 source("R/metric_registry.R")
 source("R/rule_engine.R")
 source("R/incident_engine.R")
@@ -87,7 +86,6 @@ COPS_AUTH_STARTUP_READY <- tryCatch({
 # SQLite DDL work even though the background worker already uses this schema.
 tryCatch({
   cops_load_notification_config()
-  cops_load_cron_jobs()
   cops_notify_init_db()
   cops_rules_sync_generated_names(actor = "app_startup")
 }, error = function(e) {
@@ -4564,7 +4562,6 @@ server <- function(input, output, session) {
         tabPanel("Security", cops_https_security_ui()),
         tabPanel("Users & Access", cops_user_access_ui()),
         tabPanel("Notifications", cops_notify_config_ui()),
-        tabPanel("Cron Jobs", uiOutput("cron_config_view")),
         tabPanel("Infrastructure", cops_config_workspace(
           "Infrastructure & Collection",
           "Configure direct BMC access and hardware chassis groups, then run the streamed data-center collection pipeline.",
@@ -4613,12 +4610,6 @@ server <- function(input, output, session) {
         )
       )
     )
-  })
-
-  output$cron_config_view <- renderUI({
-    req(session_capability_allowed("*"))
-    config_reload()
-    cops_cron_config_ui()
   })
 
   # Dynamic IPMI summary (updates when config changes but does not rebuild tabs)
@@ -5705,63 +5696,6 @@ server <- function(input, output, session) {
                     session_id = session_id, result = "success")
     } else {
       showNotification("Failed to save notification settings", type = "error", duration = 5)
-    }
-  }, ignoreInit = TRUE)
-
-  observeEvent(input$cfg_cron_add, {
-    if (!cops_guard_capability(authenticated, session_user, "*", session,
-                               session_token)) return()
-    name <- trimws(input$cfg_cron_name)
-    if (!nzchar(name)) {
-      showNotification("Cron job name is required", type = "error", duration = 3)
-      return()
-    }
-    if (name %in% names(COPS_CRON_JOBS)) {
-      showNotification("A cron job with that name already exists", type = "error", duration = 3)
-      return()
-    }
-    cmd <- as.character(input$cfg_cron_command)[1]
-    if (!cmd %in% unname(CRON_COMMANDS)) {
-      showNotification("Command is not in the approved COPS allowlist", type = "error", duration = 5)
-      return()
-    }
-    candidate <- list(
-      enabled = TRUE,
-      command = cmd,
-      schedule = list(minute = trimws(input$cfg_cron_minute),
-                      hour = trimws(input$cfg_cron_hour),
-                      dow = trimws(input$cfg_cron_dow))
-    )
-    validation <- cops_cron_validate_job(candidate, name)
-    if (!isTRUE(validation$ok)) {
-      showNotification(validation$message, type = "error", duration = 5)
-      return()
-    }
-    candidate$schedule <- validation$schedule
-    COPS_CRON_JOBS[[name]] <<- candidate
-    if (cops_save_cron_jobs(COPS_CRON_JOBS)) {
-      config_reload(config_reload() + 1)
-      showNotification("Cron job added", type = "message", duration = 3)
-      cops_audit_log("cron_job_add", actor = session_role(),
-                    session_id = session_id, result = "success", target = name)
-    } else {
-      showNotification("Failed to save cron job", type = "error", duration = 3)
-    }
-  }, ignoreInit = TRUE)
-
-  observeEvent(input$cfg_cron_delete, {
-    if (!cops_guard_capability(authenticated, session_user, "*", session,
-                               session_token)) return()
-    name <- as.character(input$cfg_cron_delete_name)[1]
-    if (!nzchar(name) || !(name %in% names(COPS_CRON_JOBS))) return()
-    COPS_CRON_JOBS[[name]] <<- NULL
-    if (cops_save_cron_jobs(COPS_CRON_JOBS)) {
-      config_reload(config_reload() + 1)
-      showNotification("Cron job deleted", type = "message", duration = 3)
-      cops_audit_log("cron_job_delete", actor = session_role(),
-                    session_id = session_id, result = "success", target = name)
-    } else {
-      showNotification("Failed to delete cron job", type = "error", duration = 3)
     }
   }, ignoreInit = TRUE)
 

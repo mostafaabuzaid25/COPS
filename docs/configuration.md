@@ -16,7 +16,7 @@ outside the checkout.
 4. Feature-specific configuration and persistent databases.
 
 The UI can save selected configuration such as notification routing, colors,
-infrastructure groups, cron definitions, and inventory. Give the service write
+infrastructure groups, and inventory. Give the service write
 access only to the specific live files it must manage.
 
 ## Site environment
