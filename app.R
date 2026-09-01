@@ -1358,7 +1358,7 @@ server <- function(input, output, session) {
         dev.off()
         return()
       }
-      cops_export_racks_pdf_bw(data, rack_mode(), file)
+      cops_export_racks_pdf(data, rack_mode(), file, theme = COPS_PDF_THEME_BW)
     },
     contentType = "application/pdf"
   )
