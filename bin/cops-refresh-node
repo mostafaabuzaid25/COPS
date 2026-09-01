@@ -21,7 +21,7 @@ source(file.path(base, "R", "inventory.R"))
 source(file.path(base, "R", "collect.R"))
 
 cops_ensure_collection_dirs()
-host <- cops_valid_node(host)
+host <- cops_validate_node(host)
 if (is.null(host)) stop("invalid node name")
 lock_dir <- cops_collection_lock_acquire()
 on.exit(cops_collection_lock_release(lock_dir), add = TRUE)

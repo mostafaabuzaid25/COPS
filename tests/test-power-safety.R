@@ -54,7 +54,7 @@ COPS_POWER_COMMANDS <- c(on = "on", off = "off", reset = "reset", stat = "status
 COPS_CONFIG <- list(ssh_timeout = 1)
 COPS_CLUSTERS_CFG <- list(ipmi = list(creds_file = credential_fixture))
 
-cops_valid_node <- function(node) {
+cops_validate_node <- function(node) {
   if (!is.character(node) || length(node) != 1L || is.na(node) ||
       !grepl("^[A-Za-z0-9._-]+$", node)) return(NULL)
   node

@@ -42,7 +42,7 @@
 | Severity | Critical |
 | File | `R/api_client.R` |
 | Function | `cops_ipmi_power()` |
-| Evidence | `R/api_client.R:631-655` builds a bash script with `sprintf` and `bmc_key`, then writes it to a temp file and runs `system2("bash", tf, ...)`. `bmc_key` comes from `cops_legacy_name(cops_valid_node(node))` and is validated, but the script also interpolates `bmc_map` path and creds file. |
+| Evidence | `R/api_client.R:631-655` builds a bash script with `sprintf` and `bmc_key`, then writes it to a temp file and runs `system2("bash", tf, ...)`. `bmc_key` comes from `cops_legacy_name(cops_validate_node(node))` and is validated, but the script also interpolates `bmc_map` path and creds file. |
 | Observed | A validated node name limits the direct injection, but the multi-step string construction and `grep '^%s:'` is fragile. |
 | Expected | Use argv-only ipmitool execution; avoid bash temp scripts. |
 | Risk | If validation ever weakens, command injection is possible. |

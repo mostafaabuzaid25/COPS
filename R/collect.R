@@ -169,7 +169,7 @@ cops_ipmi_with_last_known <- function(record, previous = NULL) {
 cops_write_missing_node_records <- function(hosts, reason = "worker_did_not_complete",
                                              collected_at = cops_timestamp()) {
   hosts <- unique(vapply(hosts, function(host) {
-    valid <- cops_valid_node(host)
+    valid <- cops_validate_node(host)
     if (is.null(valid)) "" else valid
   }, character(1)))
   hosts <- hosts[nzchar(hosts)]
@@ -850,7 +850,7 @@ cops_collect_nodes <- function(racks = NULL) {
     bmc_ip <- if ("bmc_ip" %in% names(servers)) cops_clean_scalar(servers$bmc_ip[i]) else ""
     low_bw <- if ("low_bw" %in% names(servers)) cops_clean_scalar(servers$low_bw[i]) else ""
     if (!nzchar(low_bw)) low_bw <- cops_legacy_name(host)
-    if (!cops_valid_bmc_ipv4(bmc_ip)) bmc_ip <- cops_resolve_bmc_ip(host, low_bw)
+    if (!cops_validate_bmc_ipv4(bmc_ip)) bmc_ip <- cops_resolve_bmc_ip(host, low_bw)
     ssh_target <- if ("ssh_host" %in% names(servers)) cops_clean_scalar(servers$ssh_host[i]) else ""
     if (!nzchar(ssh_target)) ssh_target <- if ("high_bw" %in% names(servers)) cops_clean_scalar(servers$high_bw[i]) else ""
     if (!nzchar(ssh_target)) ssh_target <- host
@@ -1097,7 +1097,7 @@ if (!exists("cops_or_num", mode = "function")) {
   }
 }
 
-cops_valid_bmc_ipv4 <- function(value) {
+cops_validate_bmc_ipv4 <- function(value) {
   value <- cops_clean_scalar(value)
   if (!nzchar(value) || identical(value, "0.0.0.0")) return(FALSE)
   octets <- strsplit(value, ".", fixed = TRUE)[[1L]]
@@ -1126,7 +1126,7 @@ cops_bmc_map_entries <- function(path = NULL) {
     if (length(parts) < 2L) next
     key <- tolower(trimws(parts[[1L]]))
     ip <- trimws(parts[[2L]])
-    if (nzchar(key) && cops_valid_bmc_ipv4(ip)) entries[[key]] <- ip
+    if (nzchar(key) && cops_validate_bmc_ipv4(ip)) entries[[key]] <- ip
   }
   entries
 }
@@ -1140,14 +1140,14 @@ cops_inventory_servers <- function(df) {
   # denormalized racks.csv field alone silently removed previously monitored
   # controllers from collection whenever that field was blank or malformed.
   bmc_map <- cops_bmc_map_entries()
-  for (i in which(managed & !vapply(bmc, cops_valid_bmc_ipv4, logical(1)))) {
+  for (i in which(managed & !vapply(bmc, cops_validate_bmc_ipv4, logical(1)))) {
     hostname <- cops_clean_scalar(df$hostname[i])
     low_bw <- if ("low_bw" %in% names(df)) cops_clean_scalar(df$low_bw[i]) else ""
     resolved <- cops_resolve_bmc_ip(hostname, low_bw, bmc_map = bmc_map)
-    if (cops_valid_bmc_ipv4(resolved)) bmc[i] <- resolved
+    if (cops_validate_bmc_ipv4(resolved)) bmc[i] <- resolved
   }
   df$bmc_ip <- bmc
-  keep <- managed & vapply(bmc, cops_valid_bmc_ipv4, logical(1))
+  keep <- managed & vapply(bmc, cops_validate_bmc_ipv4, logical(1))
   df[keep, , drop = FALSE]
 }
 
@@ -1392,7 +1392,7 @@ cops_resolve_bmc_ip <- function(hostname, low_bw = NULL, bmc_map = NULL) {
   candidates <- candidates[nzchar(candidates)]
   for (candidate in candidates) {
     ip <- unname(bmc_map[candidate])
-    if (length(ip) == 1L && cops_valid_bmc_ipv4(ip)) return(ip)
+    if (length(ip) == 1L && cops_validate_bmc_ipv4(ip)) return(ip)
   }
   ""
 }
@@ -1473,7 +1473,7 @@ cops_collect_ipmi <- function(racks = NULL) {
     bmc_ip <- if ("bmc_ip" %in% names(servers)) cops_clean_scalar(servers$bmc_ip[i]) else ""
     low_bw <- if ("low_bw" %in% names(servers)) cops_clean_scalar(servers$low_bw[i]) else ""
     if (!nzchar(low_bw)) low_bw <- cops_legacy_name(hostname)
-    if (!cops_valid_bmc_ipv4(bmc_ip)) bmc_ip <- cops_resolve_bmc_ip(hostname, low_bw)
+    if (!cops_validate_bmc_ipv4(bmc_ip)) bmc_ip <- cops_resolve_bmc_ip(hostname, low_bw)
 
     rec$bmc_ip <- bmc_ip
 
@@ -2981,7 +2981,7 @@ cops_slurm_cluster_timeout <- function(command_timeout = cops_slurm_command_time
   if (is.na(value) || value < 30L) fallback else min(value, 900L)
 }
 
-cops_valid_slurm_cluster_name <- function(name) {
+cops_validate_slurm_cluster_name <- function(name) {
   name <- cops_clean_scalar(name)
   if (!nzchar(name) || nchar(name, type = "bytes") > 128L ||
       !grepl("^[A-Za-z0-9][A-Za-z0-9._-]*$", name)) return(NULL)
@@ -3117,7 +3117,7 @@ cops_write_slurm_attempt <- function(record, out_dir) {
 #' parallel::mcparallel process so each cluster gets an independent SSH
 #' session and a parent-enforced transport deadline.
 cops_collect_one_slurm_cluster <- function(cl, i, total, keyfile = NULL) {
-  name <- cops_valid_slurm_cluster_name(cl$name)
+  name <- cops_validate_slurm_cluster_name(cl$name)
   if (is.null(name)) {
     return(cops_slurm_result(cops_clean_scalar(cl$name), "failed",
                              "invalid scheduler cluster name",
@@ -3203,7 +3203,7 @@ cops_slurm_collection_groups <- function(clusters) {
 }
 
 cops_slurm_timeout_record <- function(cl) {
-  name <- cops_valid_slurm_cluster_name(cl$name)
+  name <- cops_validate_slurm_cluster_name(cl$name)
   result_name <- cops_clean_scalar(cl$name)
   if (is.null(name)) {
     return(cops_slurm_result(result_name, "failed", "invalid scheduler cluster name",
@@ -4132,7 +4132,7 @@ cops_collect_all <- function(sources = NULL, force = FALSE) {
 
 #' Resolve a node's BMC details from the canonical inventory.
 cops_node_bmc_info <- function(node) {
-  node <- cops_valid_node(node)
+  node <- cops_validate_node(node)
   if (is.null(node)) return(NULL)
   racks <- cops_read_inventory()
   if (is.null(racks)) return(NULL)
@@ -4147,7 +4147,7 @@ cops_node_bmc_info <- function(node) {
   bmc_ip <- if ("bmc_ip" %in% names(servers)) cops_clean_scalar(servers$bmc_ip[i]) else ""
   low_bw <- if ("low_bw" %in% names(servers)) cops_clean_scalar(servers$low_bw[i]) else ""
   if (!nzchar(low_bw)) low_bw <- cops_legacy_name(node)
-  if (!cops_valid_bmc_ipv4(bmc_ip)) bmc_ip <- cops_resolve_bmc_ip(node, low_bw)
+  if (!cops_validate_bmc_ipv4(bmc_ip)) bmc_ip <- cops_resolve_bmc_ip(node, low_bw)
   list(hostname = node, bmc_ip = bmc_ip, low_bw = low_bw)
 }
 
@@ -4177,7 +4177,7 @@ cops_cached_sel <- function(node) {
 #' If use_cache is TRUE, the merged snapshot is consulted first.
 #' Returns the same envelope expected by cops_sel_async_parse().
 cops_collect_sel <- function(node, use_cache = TRUE) {
-  node <- cops_valid_node(node)
+  node <- cops_validate_node(node)
   if (is.null(node)) return(cops_error("invalid_request", "Invalid node name"))
 
   if (isTRUE(use_cache)) {
@@ -4219,7 +4219,7 @@ cops_collect_sel <- function(node, use_cache = TRUE) {
 
 #' Clear SEL for a single node, then re-collect it.
 cops_collect_sel_clear <- function(node) {
-  node <- cops_valid_node(node)
+  node <- cops_validate_node(node)
   if (is.null(node)) return(cops_error("invalid_request", "Invalid node name"))
 
   info <- cops_node_bmc_info(node)
@@ -4300,7 +4300,7 @@ cops_sel_events_csv <- function(events) {
 #'
 #' Uses the merged snapshot by default; with --no-cache it collects live.
 cops_collect_sel_export <- function(node, use_cache = TRUE) {
-  node <- cops_valid_node(node)
+  node <- cops_validate_node(node)
   if (is.null(node)) return(cops_error("invalid_request", "Invalid node name"))
 
   if (isTRUE(use_cache)) {

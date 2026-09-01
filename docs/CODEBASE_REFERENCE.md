@@ -398,8 +398,8 @@ downloads, and consoles each require their corresponding exact capability.
 | `cops_is_head_node` | api_client.R | 179 | Detect head/infrastructure hosts. |
 | `cops_save_clusters` | api_client.R | 195 | Save cluster JSON. |
 | `cops_setup_passwordless_ssh` | api_client.R | 226 | Initial key copy helper. |
-| `cops_valid_node` | api_client.R | 294 | Validate node name. |
-| `cops_valid_jobid` | api_client.R | 304 | Validate job ID. |
+| `cops_validate_node` | api_client.R | 294 | Validate node name. |
+| `cops_validate_jobid` | api_client.R | 304 | Validate job ID. |
 | `cops_slurm_name` | api_client.R | 337 | Legacy -> Slurm name. |
 | `cops_legacy_name` | api_client.R | 351 | Slurm -> legacy name. |
 | `cops_apply_naming` | api_client.R | 365 | Apply cluster naming convention forward. |
@@ -431,10 +431,10 @@ downloads, and consoles each require their corresponding exact capability.
 | `cops_require_authenticated` | auth.R | 67 | Reactive auth check. |
 | `cops_require_role` | auth.R | 78 | Role check. |
 | `cops_guard` | auth.R | 95 | UI guard (currently bypasses role). |
-| `cops_valid_hostname` | auth.R | 112 | Hostname validator. |
-| `cops_valid_node_name` | auth.R | 129 | Node-name validator. |
-| `cops_valid_drain_reason` | auth.R | 142 | Drain reason validator. |
-| `cops_valid_rack_name` | auth.R | 156 | Rack-name validator. |
+
+
+| `cops_validate_drain_reason` | auth.R | 142 | Drain reason validator. |
+
 | `cops_cache_init` | cache.R | 26 | Ensure cache dir. |
 | `cops_cache_read` | cache.R | 35 | Read snapshot with mtime cache. |
 | `cops_cache_info` | cache.R | 70 | Cache metadata. |
@@ -564,7 +564,7 @@ downloads, and consoles each require their corresponding exact capability.
 
 - Credentials: loaded from root-only files, passed to `ipmitool` via `IPMI_PASSWORD`/`-E`, never command-line `-P`.
 - SSH keys: pre-shared; no passwords in code.
-- Node/power command validation: `cops_valid_node()` and `cops_valid_hostname()` reject shell metacharacters.
+- Node/power command validation: `cops_validate_node()` rejects shell metacharacters.
 - Action gating: `R/power_safety.R` requires current trusted Slurm provenance,
   completed DRAINED, zero jobs, an exact capability, and evidence-bound
   confirmation before IPMI execution.

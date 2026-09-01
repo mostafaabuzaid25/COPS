@@ -268,7 +268,7 @@ JSON_END   <- "---COPS-JSON-END---"
 
 #' Validate a node name before it is ever passed to a command.
 #' Mirrors app/services/validate.py. Returns NULL when invalid.
-cops_valid_node <- function(node) {
+cops_validate_node <- function(node) {
   if (is.null(node) || length(node) != 1 || is.na(node)) return(NULL)
   node <- tolower(trimws(as.character(node)))
   if (!nzchar(node)) return(NULL)
@@ -278,7 +278,7 @@ cops_valid_node <- function(node) {
   node
 }
 
-cops_valid_jobid <- function(jobid) {
+cops_validate_jobid <- function(jobid) {
   if (is.null(jobid) || length(jobid) != 1 || is.na(jobid)) return(NULL)
   jobid <- trimws(as.character(jobid))
   if (!grepl("^[0-9]{1,18}(_[0-9]{1,10})?$", jobid)) return(NULL)
@@ -350,7 +350,7 @@ cops_resolve_node <- function(name, nodes) {
 
 
 cops_slurm_maintain <- function(node, action, reason = "", actor = "") {
-  node <- cops_valid_node(node)
+  node <- cops_validate_node(node)
   if (is.null(node)) return(list(ok = FALSE, output = "Invalid node name"))
   if (!identical(tryCatch(cops_auth_mode(), error = function(e) "LOCKDOWN"),
                  "NORMAL")) {
@@ -399,13 +399,13 @@ cops_slurm_maintain <- function(node, action, reason = "", actor = "") {
   timeout <- COPS_CONFIG$ssh_timeout
   # Validate drain reason — reject shell metacharacters
   if (action == "drain") {
-    clean_reason <- cops_valid_drain_reason(reason)
+    clean_reason <- cops_validate_drain_reason(reason)
     if (is.null(clean_reason)) {
       return(list(ok = FALSE, output = "Invalid drain reason: contains forbidden characters"))
     }
     if (!nzchar(clean_reason)) clean_reason <- "maintenance"
     # Build the remote command as a single string with shQuote for the reason.
-    # The node name is already validated by cops_valid_node() above.
+    # The node name is already validated by cops_validate_node() above.
     remote <- sprintf("scontrol update nodename=%s state=drain reason=%s",
                       shQuote(slurm_node, type = "cmd"),
                       shQuote(clean_reason, type = "cmd"))
@@ -430,7 +430,7 @@ cops_slurm_maintain <- function(node, action, reason = "", actor = "") {
 
 cops_ipmi_power <- function(node, cmd, actor = "", expected_evidence_id = NULL,
                             executor = exec_local_bash) {
-  node <- cops_valid_node(node)
+  node <- cops_validate_node(node)
   if (is.null(node)) return(list(ok = FALSE, output = "Invalid node name"))
   if (!cmd %in% names(COPS_POWER_COMMANDS)) return(list(ok = FALSE, output = "Invalid power command"))
   if (!identical(tryCatch(cops_auth_mode(), error = function(e) "LOCKDOWN"),
@@ -566,7 +566,7 @@ cops_ssh_bash <- function(host, cmd, tty = FALSE, timeout = 30,
 
 #' Build a tmux-safe SSH terminal session name from a node name.
 cops_ssh_term_session_name <- function(node) {
-  node <- cops_valid_node(node)
+  node <- cops_validate_node(node)
   if (is.null(node) || !nzchar(node)) node <- "0"
   node <- gsub("[^A-Za-z0-9_.:-]", "", node)
   if (!nzchar(node)) node <- "0"
@@ -580,7 +580,7 @@ cops_ssh_term_session_name <- function(node) {
 #' (Proxmox-style detachable).  Closing the browser does NOT kill the session;
 #' only cops_ssh_term_stop() tears it down.
 cops_ssh_term_start <- function(node) {
-  node <- cops_valid_node(node)
+  node <- cops_validate_node(node)
   if (is.null(node)) return(list(ok = FALSE, error = "Invalid node name"))
   session <- cops_ssh_term_session_name(node)
   # Reuse existing session (detachable)
@@ -754,7 +754,7 @@ cops_sol_remote_command <- function(node, op = "activate") {
 #' The `token` argument is accepted for backward compatibility but no longer
 #' determines the session name.
 cops_sol_start <- function(node, token = NULL) {
-  node <- cops_valid_node(node)
+  node <- cops_validate_node(node)
   if (is.null(node)) return(list(ok = FALSE, error = "Invalid node name"))
   session <- cops_sol_session_name(node)
 
@@ -1043,7 +1043,7 @@ cops_first_meaningful <- function(lines) {
 
 #' GET /api/v1/nodes/{node}/sel/export — export SEL as CSV.
 cops_api_sel_export <- function(node) {
-  node <- cops_valid_node(node)
+  node <- cops_validate_node(node)
   if (is.null(node)) return(cops_error("invalid_request", "Invalid node name"))
   cops_call("sel-export", node)
 }
@@ -1062,7 +1062,7 @@ cops_start_background <- function(command, out, err, pidfile) {
 }
 
 cops_sel_async_start <- function(node, timeout = 15) {
-  node <- cops_valid_node(node)
+  node <- cops_validate_node(node)
   if (is.null(node)) return(NULL)
   stamp <- format(Sys.time(), "%Y%m%d_%H%M%OS3")
   base <- file.path(tempdir(), sprintf("cops-sel-%s-%s", node, stamp))
@@ -1078,7 +1078,7 @@ cops_sel_async_start <- function(node, timeout = 15) {
 
 #' Start an async SEL clear + verified refresh in the background.
 cops_sel_async_start_clear <- function(node, timeout = 90) {
-  node <- cops_valid_node(node)
+  node <- cops_validate_node(node)
   if (is.null(node)) return(NULL)
   stamp <- format(Sys.time(), "%Y%m%d_%H%M%OS3")
   base <- file.path(tempdir(), sprintf("cops-selclear-%s-%s", node, stamp))
@@ -1119,7 +1119,7 @@ cops_sel_async_check <- function(job) {
 
 #' Start an async single-node refresh (IPMI + SSH + merge) for the drawer.
 cops_refresh_node_async_start <- function(node, timeout = 360) {
-  node <- cops_valid_node(node)
+  node <- cops_validate_node(node)
   if (is.null(node)) return(NULL)
   stamp <- format(Sys.time(), "%Y%m%d_%H%M%OS3")
   base <- file.path(tempdir(), sprintf("cops-refresh-%s-%s", node, stamp))

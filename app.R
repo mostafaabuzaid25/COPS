@@ -2336,7 +2336,7 @@ server <- function(input, output, session) {
 
   observeEvent(input$node_click, {
     if (!session_data_allowed("nodes:view")) return()
-    node_name <- cops_valid_node(input$node_click)
+    node_name <- cops_validate_node(input$node_click)
     if (is.null(node_name)) {
       showModal(modalDialog(title = "Invalid node", easyClose = TRUE,
         div(class = "cops-banner cops-banner-bad", "Rejected invalid node name.")))
@@ -2551,7 +2551,7 @@ server <- function(input, output, session) {
   # --- job detail ----------------------------------------------------------
 
   observeEvent(input$job_click, {
-    jobid <- cops_valid_jobid(input$job_click)
+    jobid <- cops_validate_jobid(input$job_click)
     if (is.null(jobid)) return()
     # Resolve from the local 20-second Slurm cache first. This keeps job
     # detail instant and avoids the obsolete legacy snapshot backend.
@@ -3033,7 +3033,7 @@ server <- function(input, output, session) {
     if (!session_data_allowed("inventory:view")) return()
     frame <- inventory_frame()
     if (is.null(frame) || is.null(input$inventory_table_rows_selected)) return()
-    node_name <- cops_valid_node(frame$Node[input$inventory_table_rows_selected])
+    node_name <- cops_validate_node(frame$Node[input$inventory_table_rows_selected])
     if (is.null(node_name)) return()
     sel_data(NULL)
     sel_loading(FALSE)
@@ -3760,7 +3760,7 @@ server <- function(input, output, session) {
                         output = "Maintenance actions are locked while Time Machine is active"))
       return(invisible(FALSE))
     }
-    clean <- cops_valid_node(node)
+    clean <- cops_validate_node(node)
     if (is.null(clean)) {
       maint_result(list(ok = FALSE, output = "No valid node selected"))
       return(invisible(FALSE))

@@ -114,8 +114,8 @@ combined Clusters workspace shows "No cluster registered."
 
 ### Validation
 
-- Node names are validated by `cops_valid_node()` (allowlist + trusted inventory)
-- Drain reasons are validated by `cops_valid_drain_reason()` — shell
+- Node names are validated by `cops_validate_node()` (allowlist + trusted inventory)
+- Drain reasons are validated by `cops_validate_drain_reason()` — shell
   metacharacters (`;$\|&<>!\"'{}()[]`) and control characters are rejected
 - Commands use `scontrol` with `shQuote()` for the reason, not shell string
   interpolation

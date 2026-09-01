@@ -775,7 +775,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - BMC credentials stored in root-only file on OOB host, never in source,
   logs, command-line arguments, or browser responses.
 - `ipmitool` uses `IPMI_PASSWORD` env + `-E`; `sshpass` uses `-e`.
-- Drain reasons validated against shell metacharacters via `cops_valid_drain_reason()`.
+- Drain reasons validated against shell metacharacters via `cops_validate_drain_reason()`.
 - Node names validated by allowlist and trusted inventory before use.
 - Authentication enforced server-side; UI visibility is not authorization.
 - Audit logging records all mutations without exposing passwords or secrets.

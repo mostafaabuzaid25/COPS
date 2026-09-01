@@ -157,39 +157,12 @@ cops_guard_capability <- function(authenticated, current_user, capability, sessi
 
 # --- Input validation -------------------------------------------------------
 
-#' Validate a hostname: reject shell metacharacters, whitespace, control chars.
-#' Returns the cleaned hostname or NULL if invalid.
-cops_valid_hostname <- function(host) {
-  if (is.null(host) || !is.character(host) || length(host) != 1) return(NULL)
-  h <- trimws(host)
-  if (!nzchar(h)) return(NULL)
-  # Reject if contains anything other than: letters, digits, dots, hyphens
-  # (valid hostname characters per RFC 1123)
-  if (!grepl("^[A-Za-z0-9.-]+$", h)) return(NULL)
-  # Reject leading dash (looks like a flag)
-  if (startsWith(h, "-")) return(NULL)
-  # Reject consecutive dots or trailing dot (except root DNS)
-  if (grepl("\\.\\.", h) || grepl("\\.$", h)) return(NULL)
-  # Length check
-  if (nchar(h) > 253) return(NULL)
-  h
-}
 
-#' Validate a node name: allow letters, digits, hyphens, underscores.
-cops_valid_node_name <- function(node) {
-  if (is.null(node) || !is.character(node) || length(node) != 1) return(NULL)
-  n <- trimws(node)
-  if (!nzchar(n)) return(NULL)
-  if (!grepl("^[A-Za-z0-9_-]+$", n)) return(NULL)
-  if (startsWith(n, "-")) return(NULL)
-  if (nchar(n) > 63) return(NULL)
-  n
-}
 
 #' Validate a drain reason: reject shell metacharacters and control chars.
 #' Slurm reasons should be plain text. Allow letters, digits, spaces,
 #' punctuation that is safe (period, comma, hyphen, underscore, colon).
-cops_valid_drain_reason <- function(reason) {
+cops_validate_drain_reason <- function(reason) {
   if (is.null(reason) || !is.character(reason)) return("")
   r <- trimws(reason)
   if (!nzchar(r)) return("")
@@ -202,37 +175,8 @@ cops_valid_drain_reason <- function(reason) {
   r
 }
 
-#' Validate a rack name: allow letters, digits, hyphens, underscores.
-cops_valid_rack_name <- function(name) {
-  if (is.null(name) || !is.character(name)) return(NULL)
-  n <- trimws(name)
-  if (!nzchar(n)) return(NULL)
-  if (!grepl("^[A-Za-z0-9_-]+$", n)) return(NULL)
-  if (nchar(n) > 32) return(NULL)
-  n
-}
 
-#' Validate a color: must be #RRGGBB hex format.
-cops_valid_color <- function(color) {
-  if (is.null(color) || !is.character(color)) return(NULL)
-  c <- trimws(color)
-  if (!grepl("^#[0-9A-Fa-f]{6}$", c)) return(NULL)
-  toupper(c)
-}
 
-#' Validate an IP address (IPv4).
-cops_valid_ip <- function(ip) {
-  if (is.null(ip) || !is.character(ip)) return(NULL)
-  i <- trimws(ip)
-  if (!nzchar(i)) return("")
-  if (!grepl("^[0-9.]+$", i)) return(NULL)
-  parts <- strsplit(i, "\\.")[[1]]
-  if (length(parts) != 4) return(NULL)
-  if (!all(grepl("^[0-9]+$", parts))) return(NULL)
-  nums <- as.integer(parts)
-  if (any(is.na(nums)) || any(nums < 0) || any(nums > 255)) return(NULL)
-  i
-}
 
 # --- Audit logging ----------------------------------------------------------
 

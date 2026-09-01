@@ -146,8 +146,8 @@ expect(!is.na(cops_parse_timestamp("2026-08-19T04:57:45Z")), "ISO timestamp pars
 expect_equal(cops_legacy_name("compt356"), "comp356", "infix Slurm name conversion")
 expect_equal(cops_legacy_name("classc022t"), "classc022", "trailing Slurm name conversion")
 expect_equal(cops_legacy_name("class19t"), "class19", "trailing GPU name conversion")
-expect(cops_valid_bmc_ipv4("192.168.180.84") && !cops_valid_bmc_ipv4("0.0.0.0") &&
-         !cops_valid_bmc_ipv4("root"),
+expect(cops_validate_bmc_ipv4("192.168.180.84") && !cops_validate_bmc_ipv4("0.0.0.0") &&
+         !cops_validate_bmc_ipv4("root"),
        "BMC address validation rejects placeholders and malformed inventory values")
 mapped_inventory <- data.frame(
   hostname = c("gpu075", "comp293", "furniture"), low_bw = c("gpu075", "drac-comp293", "furniture"),

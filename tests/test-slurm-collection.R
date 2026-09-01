@@ -139,9 +139,9 @@ expect(grepl("NodeName=node01", published$scontrol$stdout, fixed = TRUE),
        "published snapshot contains the new scheduler evidence")
 
 # Cluster names are cache-directory components and therefore reject traversal.
-expect(is.null(cops_valid_slurm_cluster_name("../escape")),
+expect(is.null(cops_validate_slurm_cluster_name("../escape")),
        "path traversal cannot become a scheduler cache directory")
-expect_equal(cops_valid_slurm_cluster_name("cluster-01.example"),
+expect_equal(cops_validate_slurm_cluster_name("cluster-01.example"),
              "cluster-01.example", "normal scheduler names remain valid")
 
 # Mixed cluster outcomes finish as PARTIAL, never DONE.  This test replaces the

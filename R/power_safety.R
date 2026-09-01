@@ -127,7 +127,7 @@ cops_power_interlock <- function(node, now = as.numeric(Sys.time()), max_age = N
 
 #' Resolve and validate one node exclusively from the live collector snapshot.
 cops_power_live_decision <- function(node, now = as.numeric(Sys.time()), max_age = NULL) {
-  clean <- tryCatch(cops_valid_node(node), error = function(e) NULL)
+  clean <- tryCatch(cops_validate_node(node), error = function(e) NULL)
   if (is.null(clean)) return(cops_power_denied("invalid_node", "Invalid node name."))
   if (isTRUE(cops_cache_time_machine_active())) {
     return(cops_power_denied(
