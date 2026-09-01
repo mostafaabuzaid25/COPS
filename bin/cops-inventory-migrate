@@ -11,8 +11,6 @@
 #     "retired": [ { asset_name, retirement, ... }, ... ] }
 # ---------------------------------------------------------------------------
 
-library(jsonlite)
-
 # Resolve the COPS repo root whether the script is run from bin/ or repo root.
 args <- commandArgs(trailingOnly = FALSE)
 script <- sub("^--file=", "", args[grep("^--file=", args)])
