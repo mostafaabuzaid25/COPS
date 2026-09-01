@@ -186,8 +186,8 @@ scheduler state, available CPU/GPU values, and cluster text.
 | Color PDF | Color rack layout with active-view coloring |
 | Print PDF | Black-and-white layout for printing |
 
-Both call `cops_export_racks_pdf()` in `R/rack_pdf.R` with the
-`COPS_PDF_THEME_COLOR` or `COPS_PDF_THEME_BW` theme.
+Both call `cops_export_racks_pdf()` in `R/rack_pdf.R`, passing either the
+color or black-and-white theme list as the `theme` argument.
 
 ## Related documentation
 
