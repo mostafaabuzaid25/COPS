@@ -55,8 +55,9 @@ COPS management host
 
 The Shiny process and console proxy bind to loopback in production. The public
 frontend terminates HTTPS and forwards WebSockets. Browser access uses the
-server certificate only; COPS does not operate a client-certificate gate. The management host
-initiates the reverse tunnel; the frontend is not a collection jump host.
+server certificate only; COPS does not operate a client-certificate or root-CA
+application gate. The management host initiates the reverse tunnel; the
+frontend is not a collection jump host.
 
 ### Cache-driven frontend
 

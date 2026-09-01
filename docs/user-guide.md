@@ -27,10 +27,11 @@ hardware. COPS intentionally hides actions that the active role cannot use.
 Use the HTTPS address supplied by your COPS administrator. Do not use the
 management host's loopback Shiny port directly.
 
-The browser must show a valid HTTPS connection to the configured COPS hostname.
+The browser must be able to validate HTTPS for the configured COPS hostname.
 COPS does not require a client or device certificate. Its private HTTPS server
-uses a self-signed root CA that must be installed once in the operating system
-trust store.
+uses a self-signed root CA; install that public CA once in the operating-system
+trust store to remove the browser trust warning. CA installation is separate
+from COPS authentication and is never an application login gate.
 
 ### First-time HTTPS trust
 
@@ -41,8 +42,8 @@ trust store.
    store using the platform instructions in the email.
 4. Close and reopen the browser, then open the COPS HTTPS address.
 
-If the approval email is missing, open the sign-in page, select **Install HTTPS
-root CA**, and enter your Linux username. COPS sends only to the institutional
+If the approval email is missing, open the sign-in page, select **Get HTTPS root
+CA**, and enter your Linux username. COPS sends only to the institutional
 address of an allowed account and always shows the same public response. The
 request is rate-limited. The attachment is public trust material; COPS never
 asks for a certificate private key.

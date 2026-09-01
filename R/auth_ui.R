@@ -90,7 +90,7 @@ cops_login_ui <- function(prefill_username = "") {
                rel = "noopener noreferrer", class = "cops-login-public-docs",
                "Public documentation"),
         br(),
-        actionLink("cops_https_ca_start", "Install HTTPS root CA"),
+        actionLink("cops_https_ca_start", "Get HTTPS root CA"),
         br(),
         actionLink("cops_enroll_start", "Request access"),
         br(),
@@ -109,9 +109,12 @@ cops_https_ca_ui <- function() {
       tags$img(src = paste0("brand/logos/svg/cops-mark-light.svg?v=",
                              as.integer(file.info("www/brand/logos/svg/cops-mark-light.svg")$mtime)),
                class = "cops-login-logo", alt = "COPS"),
-      div(class = "cops-login-title", "Install HTTPS root CA"),
+      div(class = "cops-login-title", "HTTPS root CA"),
       div(class = "cops-login-sub",
-          "Allowed users can receive the public COPS root CA at their institutional email address."),
+          paste(
+            "Optional browser trust setup. Allowed users can receive the public COPS root CA",
+            "at their institutional email address; this does not unlock or authorize sign-in."
+          )),
       div(class = "cops-login-form",
         textInput("cops_https_ca_username", "Linux username",
                   placeholder = "Linux username"),

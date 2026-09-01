@@ -141,10 +141,20 @@ stopifnot(
   grepl(info$fingerprint, captured_mail$body, fixed = TRUE)
 )
 
+# Root CA availability must never control the login form. This regression
+# protects the server-authenticated TLS boundary from becoming an application
+# certificate/public-key gate again.
+Sys.setenv(SERVER_CA_CERT = file.path(root, "missing-root-ca.crt"))
 login_markup <- htmltools::renderTags(cops_login_ui())$html
+Sys.setenv(SERVER_CA_CERT = cert)
 ca_markup <- htmltools::renderTags(cops_https_ca_ui())$html
 stopifnot(
-  grepl("Install HTTPS root CA", login_markup, fixed = TRUE),
+  grepl("cops_login_username", login_markup, fixed = TRUE),
+  grepl("cops_login_totp", login_markup, fixed = TRUE),
+  grepl("Sign In", login_markup, fixed = TRUE),
+  grepl("Get HTTPS root CA", login_markup, fixed = TRUE),
+  !grepl("Access Required", login_markup, fixed = TRUE),
+  !grepl("Certificate Public Key", login_markup, fixed = TRUE),
   grepl("Email Root CA", ca_markup, fixed = TRUE),
   !grepl("public key", ca_markup, ignore.case = TRUE)
 )

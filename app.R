@@ -364,6 +364,9 @@ server <- function(input, output, session) {
       session$sendCustomMessage("cops:ui-ready", list(authenticated = FALSE))
       return(cops_auth_unavailable_ui())
     }
+    # Root-CA delivery is an optional public utility selected by the user. CA
+    # availability is deliberately absent from this access decision: a bad or
+    # missing CA asset must never replace or disable the normal sign-in form.
     page <- login_page_state()
     ui <- switch(page,
       "login" = cops_login_ui(),

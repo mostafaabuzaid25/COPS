@@ -10,6 +10,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Root CA access-gate cleanup
+
+- Made the HTTPS root CA an explicitly optional browser-trust utility and
+  removed remaining language that implied it unlocked application access.
+- Added regression coverage proving the Linux/TOTP sign-in form remains
+  available when the configured CA asset is missing, while retaining CA
+  validation, fingerprinting, email delivery, resend, and administration.
+
 ### Config scheduler removal
 
 - Removed the unused Cron Jobs workspace, its server handlers, scheduler

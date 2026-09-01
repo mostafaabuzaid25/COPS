@@ -25,7 +25,7 @@ COPS_NOTIFICATION_TEMPLATES <- list(
     )
   ),
   https_ca_onboarding = list(
-    subject = "COPS HTTPS Root CA — Installation Required",
+    subject = "COPS HTTPS Root CA — Browser Trust Setup",
     text = paste(
       "Hello {{username}},",
       "",
@@ -35,6 +35,7 @@ COPS_NOTIFICATION_TEMPLATES <- list(
       "",
       "Install the attached CA in your operating system's trusted root store, close and reopen your browser, then open {{cops_url}}.",
       "Sign in with your Linux username and authenticator code.",
+      "The root CA establishes browser trust only; it does not unlock or authorize COPS access.",
       "COPS does not request or issue a browser client certificate.",
       "",
       "If you did not request this message, contact a COPS administrator.",
