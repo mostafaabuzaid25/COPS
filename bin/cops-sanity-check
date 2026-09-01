@@ -175,14 +175,6 @@ check_security <- function() {
     warn("BMC credentials file not found: ", cred_path)
   }
 
-  master_key <- if (!is.null(site$master_key) && nzchar(as.character(site$master_key[1]))) as.character(site$master_key[1]) else "/etc/cops-auth/master.key"
-  if (file_exists(master_key)) {
-    perms <- stat_perms(master_key)
-    if (grepl("^6", perms)) pass("master key readable by owner only (", master_key, " => ", perms, ")") else fail("master key is not 0600: ", perms)
-  } else {
-    warn("master key not found: ", master_key)
-  }
-
   auth_db <- if (!is.null(site$auth_db) && nzchar(as.character(site$auth_db[1]))) as.character(site$auth_db[1]) else Sys.getenv("COPS_AUTH_DB", "/var/lib/cops-auth/auth.sqlite")
   if (file_exists(auth_db)) {
     perms <- stat_perms(auth_db)

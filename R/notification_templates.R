@@ -16,7 +16,7 @@ COPS_NOTIFICATION_TEMPLATES <- list(
       "CA expires: {{ca_expires}}",
       "",
       "Install the attached CA in your operating system's trusted root store, then open {{cops_url}}.",
-      "Go to the COPS login page, click \"First-time authenticator setup\" and enter your username to complete authenticator setup.",
+      "Go to the COPS login page, click \"First-time password setup\" and enter your username to receive a temporary password.",
       "No invitation code is needed.",
       "COPS does not request or issue a browser client certificate.",
       "",
@@ -34,7 +34,7 @@ COPS_NOTIFICATION_TEMPLATES <- list(
       "CA expires: {{ca_expires}}",
       "",
       "Install the attached CA in your operating system's trusted root store, close and reopen your browser, then open {{cops_url}}.",
-      "Sign in with your Linux username and authenticator code.",
+      "Sign in with your Linux username and COPS password.",
       "The root CA establishes browser trust only; it does not unlock or authorize COPS access.",
       "COPS does not request or issue a browser client certificate.",
       "",
@@ -44,23 +44,21 @@ COPS_NOTIFICATION_TEMPLATES <- list(
       sep = "\n"
     )
   ),
-  enrollment_token = list(
-    subject = "COPS Authenticator Enrollment Code",
+  temporary_password = list(
+    subject = "COPS Temporary Password",
     text = paste(
       "Hello {{username}},",
       "",
-      "Your COPS access has been approved and your authenticator enrollment code is ready.",
+      "A temporary COPS password was issued for your account.",
       "",
-      "Enrollment code: {{enrollment_code}}",
+      "Temporary password: {{temporary_password}}",
       "Expires in: {{expires_minutes}} minutes",
       "",
-      "To set up your authenticator:",
+      "To finish password setup:",
       "1. Go to the COPS login page.",
-      "2. Click \"Set up authenticator\".",
-      "3. Enter your username: {{username}}",
-      "4. Click \"Send Code\" and enter the code above when prompted.",
-      "5. Scan the QR code using your authenticator application.",
-      "6. Enter the current 6-digit authenticator code to finish enrollment.",
+      "2. Enter your username: {{username}}",
+      "3. Sign in using the temporary password above.",
+      "4. Create a new password when prompted.",
       "",
       "If you did not request this, contact a COPS administrator immediately.",
       "",
@@ -68,40 +66,14 @@ COPS_NOTIFICATION_TEMPLATES <- list(
       sep = "\n"
     )
   ),
-  reset_token = list(
-    subject = "COPS Authenticator Reset Code",
+  password_changed = list(
+    subject = "COPS Password Changed",
     text = paste(
       "Hello {{username}},",
       "",
-      "A request was made to reset the authenticator associated with your COPS account.",
+      "Your COPS password was changed on {{timestamp}}.",
       "",
-      "Your one-time authenticator reset code is: {{reset_code}}",
-      "This code expires in {{expires_minutes}} minutes.",
-      "",
-      "To configure a new authenticator:",
-      "1. Go to the COPS login page.",
-      "2. Click \"Reset authenticator\".",
-      "3. Enter your username.",
-      "4. Enter the reset code above.",
-      "5. Scan the new QR code using your authenticator application.",
-      "6. Enter the current 6-digit authenticator code to complete the reset.",
-      "",
-      "If you did not request this, contact a COPS administrator immediately.",
-      "",
-      "COPS Cluster Operations",
-      sep = "\n"
-    )
-  ),
-  enrollment_completed = list(
-    subject = "COPS Authenticator Setup Complete",
-    text = paste(
-      "Hello {{username}},",
-      "",
-      "Your COPS authenticator was successfully enrolled on {{timestamp}}.",
-      "",
-      "You can now sign in to COPS using your username and authenticator code.",
-      "",
-      "If you did not perform this action, contact a COPS administrator immediately.",
+      "If you did not perform this action, request a temporary password immediately and contact a COPS administrator.",
       "",
       "COPS Cluster Operations",
       sep = "\n"

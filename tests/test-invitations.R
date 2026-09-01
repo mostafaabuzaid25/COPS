@@ -8,7 +8,7 @@ source("R/auth_identity.R")
 source("R/auth.R")
 source("R/auth_sessions.R")
 source("R/auth_audit.R")
-source("R/auth_totp_db.R")
+source("R/auth_password.R")
 source("R/auth_permissions.R")
 source("R/auth_access.R")
 source("R/auth_core.R")
@@ -21,10 +21,9 @@ on.exit(unlink(tmp, force = TRUE))
 cops_auth_init_db()
 
 # Avoid sending real emails during tests.
-cops_enrollment_token_create <- function(username, purpose = "enrollment", actor = "") {
-  "TEST-CODE-1234-5678"
-}
 cops_send_access_approved_email <- function(username) TRUE
+cops_mail_available <- function() TRUE
+cops_send_temporary_password <- function(...) TRUE
 
 # Pick a low-privilege system user for live group lookup.
 test_user <- "nobody"
@@ -69,8 +68,8 @@ if (state %in% c("ALLOWED", "BANNED")) {
 code2 <- cops_invitation_create_group(test_group, role = "viewer", max_uses = 1,
                                       expiry_minutes = 60, actor = "tester")
 
-token <- cops_invitation_redeem(test_user, code2, actor = test_user)
-stopifnot(is.character(token), nzchar(token))
+issued <- cops_invitation_redeem(test_user, code2, actor = test_user)
+stopifnot(isTRUE(issued), identical(cops_password_state(test_user), "TEMPORARY"))
 
 df <- cops_invitation_list()
 row <- df[df$invitation_id == df$invitation_id[1], ]
@@ -85,8 +84,8 @@ on.exit(cops_auth_db_close(con))
 DBI::dbExecute(con, "DELETE FROM user_access WHERE username = :u", list(u = test_user))
 on.exit(NULL, add = FALSE)
 
-ucode <- cops_invitation_create_user(test_user, actor = "tester", reason = "test")
-stopifnot(nzchar(ucode))
+created <- cops_invitation_create_user(test_user, actor = "tester", reason = "test")
+stopifnot(isTRUE(created))
 
 df <- cops_invitation_list()
 stopifnot(nrow(df) >= 1, any(df$type == "user" & df$target == test_user))

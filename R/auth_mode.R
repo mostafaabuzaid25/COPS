@@ -6,8 +6,8 @@
 #   <COPS_AUTH_MODE_FILE>
 # Shiny reads only. Only root (via bin/cops-authctl) may write.
 #
-# Break-glass recovery uses a long secret and maintenance TOTP stored in the
-# database. It is only valid when global mode is MAINTENANCE.
+# Break-glass recovery uses a long root-managed secret. It is only valid when
+# global mode is MAINTENANCE and is never part of normal user authentication.
 
 library(DBI)
 library(jsonlite)
@@ -80,16 +80,7 @@ cops_breakglass_secret <- function() {
 }
 
 #' Validate break-glass recovery credentials.
-cops_breakglass_validate <- function(secret, totp_code = "") {
+cops_breakglass_validate <- function(secret) {
   if (cops_auth_mode() != "MAINTENANCE") return(FALSE)
-  if (!identical(as.character(secret), cops_breakglass_secret())) return(FALSE)
-
-  # Optional maintenance TOTP
-  bt <- Sys.getenv("COPS_BREAKGLASS_TOTP", "")
-  if (nzchar(bt)) {
-    ok <- cops_totp_verify(bt, totp_code, NA)
-    if (is.na(ok)) return(FALSE)
-  }
-
-  TRUE
+  cops_constant_time_eq(as.character(secret), cops_breakglass_secret())
 }

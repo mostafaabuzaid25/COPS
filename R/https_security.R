@@ -1,7 +1,7 @@
 # R/https_security.R — server-side HTTPS boundary and status UI
 #
 # COPS uses ordinary server-authenticated HTTPS at the browser boundary.
-# Users authenticate with their Linux identity, TOTP, access state, and
+# Users authenticate with their Linux identity, COPS password, access state, and
 # capabilities. This module never places another browser gate in that path.
 
 `%cops_or%` <- function(a, b) {

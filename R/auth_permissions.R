@@ -103,7 +103,7 @@ cops_user_has_capability <- function(username, capability) {
   if (!identical(tryCatch(cops_user_access_state(u, ensure = FALSE),
                           error = function(e) "DENIED"), "ALLOWED")) return(FALSE)
   if (!isTRUE(tryCatch(cops_server_user_exists(u), error = function(e) FALSE))) return(FALSE)
-  if (!isTRUE(tryCatch(cops_totp_is_enrolled(u), error = function(e) FALSE))) return(FALSE)
+  if (!isTRUE(tryCatch(cops_password_is_active(u), error = function(e) FALSE))) return(FALSE)
   caps <- cops_user_capabilities(u)
   if (length(caps) == 1 && caps == "*") return(TRUE)
   capability %in% caps

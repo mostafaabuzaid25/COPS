@@ -310,9 +310,9 @@ cops_main_app_ui <- function() {
 
 server <- function(input, output, session) {
 
-  # --- Login layer (new Linux/TOTP auth) ------------------------------------
+  # --- Login layer (Linux identity + COPS password) --------------------------
   # COPS authentication uses Linux/SSSD identity, local access policy,
-  # institutional email TOTP enrollment, and Linux group capabilities.
+  # emailed temporary passwords, forced first-use change, and Linux groups.
   # HTTPS protects transport; no client certificate or device gate is used.
   request_source_ip <- cops_request_source_ip(session$request)
 
@@ -326,10 +326,8 @@ server <- function(input, output, session) {
   session_id     <- paste0("s", as.integer(abs(round(rnorm(1) * 1e9)) %% .Machine$integer.max))
 
   login_page_state <- reactiveVal("login")
-  enroll_user_rv   <- reactiveVal(NULL)
-  enroll_secret_rv <- reactiveVal(NULL)
-  reset_user_rv    <- reactiveVal(NULL)
-  reset_secret_rv  <- reactiveVal(NULL)
+  password_change_user_rv <- reactiveVal(NULL)
+  password_change_token_rv <- reactiveVal(NULL)
   rules_trigger    <- reactiveVal(0)
   notify_ui_trigger <- reactiveVal(0)
   report_assets_trigger <- reactiveVal(0)
@@ -379,28 +377,9 @@ server <- function(input, output, session) {
     ui <- switch(page,
       "login" = cops_login_ui(),
       "https_ca" = cops_https_ca_ui(),
-      "enroll" = cops_enroll_ui(),
-      "enroll_setup" = {
-        u <- enroll_user_rv()
-        sec <- enroll_secret_rv()
-        if (is.null(u) || is.null(sec)) {
-          login_page_state("enroll")
-          cops_enroll_ui()
-        } else {
-          cops_enroll_setup_ui(secret = sec, qr_svg = cops_totp_qr_svg(u, sec))
-        }
-      },
+      "enroll" = cops_first_time_password_ui(),
       "reset" = cops_reset_ui(),
-      "reset_setup" = {
-        u <- reset_user_rv()
-        sec <- reset_secret_rv()
-        if (is.null(u) || is.null(sec)) {
-          login_page_state("reset")
-          cops_reset_ui()
-        } else {
-          cops_reset_setup_ui(secret = sec, qr_svg = cops_totp_qr_svg(u, sec))
-        }
-      },
+      "password_change" = cops_password_change_ui(password_change_user_rv()),
       cops_login_ui()
     )
     session$sendCustomMessage("cops:ui-ready", list(authenticated = FALSE))
@@ -444,7 +423,8 @@ server <- function(input, output, session) {
     }
 
     u <- as.character(row$username[1])
-    if (cops_user_access_state(u) != "ALLOWED" || cops_auth_mode() %in% c("LOCKDOWN", "MAINTENANCE")) {
+    if (cops_user_access_state(u) != "ALLOWED" || !cops_password_is_active(u) ||
+        cops_auth_mode() %in% c("LOCKDOWN", "MAINTENANCE")) {
       cops_session_revoke(tok, "policy_check")
       revoke_console_session(tok)
       session$sendCustomMessage("cops_auth_clear", list())
@@ -486,7 +466,7 @@ server <- function(input, output, session) {
           identical(as.character(row$username[1]), user_now) &&
           identical(cops_user_access_state(user_now, ensure = FALSE), "ALLOWED") &&
           isTRUE(cops_server_user_exists(user_now)) &&
-          isTRUE(cops_totp_is_enrolled(user_now)) &&
+          isTRUE(cops_password_is_active(user_now)) &&
           !mode_now %in% c("LOCKDOWN", "MAINTENANCE")
         if (valid) {
           caps <- cops_user_capabilities(user_now)
@@ -507,6 +487,17 @@ server <- function(input, output, session) {
     })
   })
 
+  activate_authenticated_session <- function(raw_token, username) {
+    session$sendCustomMessage("cops_auth_token", list(token = raw_token))
+    session_token(raw_token); session_user(username)
+    caps <- cops_user_capabilities(username)
+    session_capabilities(caps); session_role(cops_capabilities_to_role(caps))
+    authenticated(TRUE)
+    output$cops_login_error <- renderUI(NULL)
+    cops_audit_log("login", result = "success", actor = username, session_id = session_id)
+    invisible(TRUE)
+  }
+
   observeEvent(input$cops_login_btn, {
     u <- cops_validate_username(input$cops_login_username)
     if (is.null(u)) {
@@ -514,27 +505,28 @@ server <- function(input, output, session) {
       session$sendCustomMessage("cops_login_submit_state", list(pending = FALSE))
       return()
     }
-    totp <- cops_or_dash(input$cops_login_totp, "")
-    if (!grepl("^[0-9]{6}$", totp)) {
-      output$cops_login_error <- renderUI(div(class = "cops-login-error", "Enter a 6-digit code"))
+    password <- cops_or_dash(input$cops_login_password, "")
+    if (!nzchar(password)) {
+      output$cops_login_error <- renderUI(div(class = "cops-login-error", "Enter your password"))
       session$sendCustomMessage("cops_login_submit_state", list(pending = FALSE))
       return()
     }
 
-    res <- cops_auth_login(u, totp,
+    res <- cops_auth_login(u, password,
                           source_ip = request_source_ip,
                           user_agent = if (!is.null(session$request$HTTP_USER_AGENT)) as.character(session$request$HTTP_USER_AGENT)[1] else "")
 
-    if (nchar(res) == 64 && grepl("^[a-f0-9]{64}$", res)) {
-      session$sendCustomMessage("cops_auth_token", list(token = res))
-      session_token(res); session_user(u)
-      caps <- cops_user_capabilities(u)
-      session_capabilities(caps); session_role(cops_capabilities_to_role(caps))
-      authenticated(TRUE)
+    if (is.list(res) && identical(res$status, "password_change_required")) {
+      password_change_user_rv(as.character(res$username))
+      password_change_token_rv(as.character(res$change_token))
       output$cops_login_error <- renderUI(NULL)
-      cops_audit_log("login", result = "success", actor = u, session_id = session_id)
+      login_page_state("password_change")
+    } else if (is.character(res) && length(res) == 1L &&
+               nchar(res) == 64 && grepl("^[a-f0-9]{64}$", res)) {
+      activate_authenticated_session(res, u)
     } else {
-      output$cops_login_error <- renderUI(div(class = "cops-login-error", res))
+      output$cops_login_error <- renderUI(div(class = "cops-login-error",
+                                              cops_or_dash(res, "Authentication failed")))
       session$sendCustomMessage("cops_login_submit_state", list(pending = FALSE))
       cops_audit_log("login", result = "failed", actor = u, session_id = session_id)
     }
@@ -552,16 +544,18 @@ server <- function(input, output, session) {
                   session_id = session_id)
   }, ignoreInit = TRUE)
 
-  # --- Enrollment / reset page state -----------------------------------------
+  # --- Password setup/reset page state ---------------------------------------
 
   observeEvent(input$cops_enroll_start, { login_page_state("enroll") })
   observeEvent(input$cops_https_ca_start, { login_page_state("https_ca") })
   observeEvent(input$cops_reset_start,  { login_page_state("reset") })
   observeEvent(input$cops_back_to_login_ca, { login_page_state("login") })
   observeEvent(input$cops_back_to_login,  { login_page_state("login") })
-  observeEvent(input$cops_back_to_login2, { login_page_state("enroll") })
   observeEvent(input$cops_back_to_login3, { login_page_state("login") })
-  observeEvent(input$cops_back_to_login4, { login_page_state("reset") })
+  observeEvent(input$cops_password_change_cancel, {
+    password_change_user_rv(NULL); password_change_token_rv(NULL)
+    login_page_state("login")
+  })
 
   # --- Public HTTPS root-CA delivery ----------------------------------------
 
@@ -579,7 +573,7 @@ server <- function(input, output, session) {
     )
   }, ignoreInit = TRUE)
 
-  # --- Enrollment request ----------------------------------------------------
+  # --- First-time temporary-password request ---------------------------------
 
   observeEvent(input$cops_enroll_request, {
     u <- cops_validate_username(input$cops_enroll_username)
@@ -588,45 +582,18 @@ server <- function(input, output, session) {
       return()
     }
     res <- tryCatch(
-      cops_auth_request_enrollment(u, "enrollment", source_ip = request_source_ip),
+      cops_auth_request_temporary_password(u, "initial", source_ip = request_source_ip),
       error = function(e) conditionMessage(e)
     )
     if (identical(res, "REQUEST_ACCEPTED")) {
       output$cops_enroll_status <- renderUI(div(class = "cops-login-success",
-        "If this account is eligible, enrollment instructions were sent to its institutional email address."))
-      enroll_user_rv(u)
-      enroll_secret_rv(cops_totp_generate_secret())
-      login_page_state("enroll_setup")
+        "If this account is eligible, a temporary password or access-review message was sent to its institutional email address."))
     } else {
       output$cops_enroll_status <- renderUI(div(class = "cops-login-error", res))
     }
   }, ignoreInit = TRUE)
 
-  # --- Enrollment complete ---------------------------------------------------
-
-  observeEvent(input$cops_enroll_confirm, {
-    u <- enroll_user_rv()
-    sec <- enroll_secret_rv()
-    token <- cops_or_dash(input$cops_enroll_token, "")
-    code <- cops_or_dash(input$cops_enroll_verify, "")
-    if (is.null(u) || is.null(sec) || !nzchar(token) || !nzchar(code)) {
-      output$cops_enroll_setup_status <- renderUI(div(class = "cops-login-error", "Enter the email code and the 6-digit authenticator code."))
-      return()
-    }
-    res <- tryCatch(
-      cops_auth_complete_enrollment(u, token, sec, code,
-        source_ip = request_source_ip),
-      error = function(e) conditionMessage(e)
-    )
-    if (identical(res, "OK")) {
-      output$cops_enroll_setup_status <- renderUI(div(class = "cops-login-success", "Authenticator enrolled. You can now sign in."))
-      login_page_state("login")
-    } else {
-      output$cops_enroll_setup_status <- renderUI(div(class = "cops-login-error", res))
-    }
-  }, ignoreInit = TRUE)
-
-  # --- Reset request ---------------------------------------------------------
+  # --- Password-reset temporary-password request -----------------------------
 
   observeEvent(input$cops_reset_request, {
     u <- cops_validate_username(input$cops_reset_username)
@@ -635,41 +602,45 @@ server <- function(input, output, session) {
       return()
     }
     res <- tryCatch(
-      cops_auth_request_enrollment(u, "reset", source_ip = request_source_ip),
+      cops_auth_request_temporary_password(u, "reset", source_ip = request_source_ip),
       error = function(e) conditionMessage(e)
     )
     if (identical(res, "REQUEST_ACCEPTED")) {
       output$cops_reset_status <- renderUI(div(class = "cops-login-success",
-        "If this account is eligible, reset instructions were sent to its institutional email address."))
-      reset_user_rv(u)
-      reset_secret_rv(cops_totp_generate_secret())
-      login_page_state("reset_setup")
+        "If this account is eligible, a temporary password was sent to its institutional email address."))
     } else {
       output$cops_reset_status <- renderUI(div(class = "cops-login-error", res))
     }
   }, ignoreInit = TRUE)
 
-  # --- Reset complete --------------------------------------------------------
+  # --- Mandatory password change --------------------------------------------
 
-  observeEvent(input$cops_reset_confirm, {
-    u <- reset_user_rv()
-    sec <- reset_secret_rv()
-    token <- cops_or_dash(input$cops_reset_token, "")
-    code <- cops_or_dash(input$cops_reset_verify, "")
-    if (is.null(u) || is.null(sec) || !nzchar(token) || !nzchar(code)) {
-      output$cops_reset_setup_status <- renderUI(div(class = "cops-login-error", "Enter the email code and the 6-digit authenticator code."))
+  observeEvent(input$cops_password_change_submit, {
+    token <- password_change_token_rv()
+    new_password <- cops_or_dash(input$cops_password_new, "")
+    confirmation <- cops_or_dash(input$cops_password_confirm, "")
+    if (is.null(token) || !nzchar(new_password) || !nzchar(confirmation)) {
+      output$cops_password_change_status <- renderUI(
+        div(class = "cops-login-error", "Enter and confirm your new password"))
       return()
     }
     res <- tryCatch(
-      cops_auth_complete_reset(u, token, sec, code,
-        source_ip = request_source_ip),
-      error = function(e) conditionMessage(e)
+      cops_auth_complete_password_change(
+        token, new_password, confirmation,
+        source_ip = request_source_ip,
+        user_agent = if (!is.null(session$request$HTTP_USER_AGENT))
+          as.character(session$request$HTTP_USER_AGENT)[1] else ""
+      ),
+      error = function(error) conditionMessage(error)
     )
-    if (identical(res, "OK")) {
-      output$cops_reset_setup_status <- renderUI(div(class = "cops-login-success", "Authenticator reset. You can now sign in."))
-      login_page_state("login")
+    u <- password_change_user_rv()
+    if (is.character(res) && length(res) == 1L && nchar(res) == 64L &&
+        grepl("^[a-f0-9]{64}$", res) && !is.null(u)) {
+      password_change_token_rv(NULL); password_change_user_rv(NULL)
+      activate_authenticated_session(res, u)
     } else {
-      output$cops_reset_setup_status <- renderUI(div(class = "cops-login-error", res))
+      output$cops_password_change_status <- renderUI(
+        div(class = "cops-login-error", cops_or_dash(res, "Password change failed")))
     }
   }, ignoreInit = TRUE)
 
@@ -4888,6 +4859,7 @@ server <- function(input, output, session) {
     state <- cops_user_access_state(u)
     groups <- paste(cops_get_server_groups(u), collapse = ", ")
     sessions <- cops_session_count(u)
+    credential_state <- cops_password_state(u)
     extra_caps <- cops_user_extra_capabilities(u)
     all_caps <- sort(cops_all_capabilities())
 
@@ -4903,6 +4875,7 @@ server <- function(input, output, session) {
         div(class = "cops-user-info",
           p(strong("Linux account: "), if (exists) "Found" else "Not found"),
           p(strong("COPS Access: "), state),
+          p(strong("Password Credential: "), credential_state),
           p(strong("Groups: "), if (nzchar(groups)) groups else "-"),
           p(strong("Active Sessions: "), sessions)
         )

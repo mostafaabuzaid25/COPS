@@ -11,8 +11,7 @@ Environment=COPS_SHINY_PORT=3838
 # Override these in /etc/cops/cops.env for a different site.
 EnvironmentFile=-/etc/cops/cops.env
 # Admin/superuser values are read from config/site.yml by cops_site().
-# COPS master key is read from /etc/cops-auth/master.key (root 0600) by default.
-# The old shared password file is no longer used.
+# Password verifiers and server-side sessions live in COPS_AUTH_DB.
 # COPS binds to loopback ONLY.  Browser access goes through the frontend
 # (see COPS_FND in /etc/cops/cops.env) over the reverse SSH tunnel
 # established by cops-hpc-ops-tunnel.service.  Never bind 0.0.0.0 here.

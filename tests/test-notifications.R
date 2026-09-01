@@ -87,12 +87,12 @@ rec <- cops_notify_event_recovery(ev$fingerprint, "gput041 SSH reachable again",
 if (is.null(rec) || rec$status != "RECOVERED") fail("recovery event not generated")
 
 # 7. Template rendering with variable substitution and no missing leakage
-data <- list(username = "test_username", enrollment_code = "123456", expires_minutes = 10)
-rendered <- cops_notification_render("enrollment_token", data)
-if (!grepl("123456", rendered$text, fixed = TRUE)) fail("enrollment_code not rendered")
+data <- list(username = "test_username", temporary_password = "TEMP-PASSWORD", expires_minutes = 30)
+rendered <- cops_notification_render("temporary_password", data)
+if (!grepl("TEMP-PASSWORD", rendered$text, fixed = TRUE)) fail("temporary_password not rendered")
 if (!grepl("test_username", rendered$text, fixed = TRUE)) fail("username not rendered")
-if (!grepl("10 minutes", rendered$text, fixed = TRUE)) fail("expires_minutes not rendered")
-rendered_html <- cops_notification_render("enrollment_token", data, html = TRUE)$html
+if (!grepl("30 minutes", rendered$text, fixed = TRUE)) fail("expires_minutes not rendered")
+rendered_html <- cops_notification_render("temporary_password", data, html = TRUE)$html
 if (!grepl("Case Western Reserve University", rendered_html, fixed = TRUE)) fail("CWRU email brand missing")
 if (!grepl("[RCCI]", rendered_html, fixed = TRUE)) fail("RCCI email brand missing")
 
@@ -105,9 +105,9 @@ DBI::dbDisconnect(con)
 con <- cops_notify_db()
 on.exit(DBI::dbDisconnect(con), add = TRUE)
 
-msg_id <- cops_notify_queue("test@example.edu", "enrollment_token",
-  "COPS Authenticator Enrollment Code",
-  "Your code is 123456", con = con)
+msg_id <- cops_notify_queue("test@example.edu", "temporary_password",
+  "COPS Temporary Password",
+  "Your temporary password is ready", con = con)
 if (is.null(msg_id) || !nzchar(msg_id)) fail("message not queued")
 
 pending <- cops_notify_outbox_pending(limit = 10, con = con)

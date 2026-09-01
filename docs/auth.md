@@ -9,13 +9,46 @@ Linux/SSSD identity eligibility
               +
 COPS access state (pending / allowed / disabled / banned)
               +
-TOTP
+COPS password credential
               +
 server-side capabilities
 ```
 
-The browser connection is protected by ordinary server-authenticated HTTPS.
-COPS does not require or inspect a client/device certificate.
+The browser connection uses server-authenticated HTTPS. COPS does not require
+or inspect a client/device certificate.
+
+## First-time password setup
+
+1. Select **First-time password setup** on the sign-in page and enter the
+   Linux username.
+2. COPS verifies the identity and access policy without disclosing the result
+   in the public response. A new request may remain pending for administrator
+   approval.
+3. For an allowed user, COPS generates a cryptographically random, short-lived
+   temporary password and sends it only to the derived institutional address.
+4. Signing in with the temporary password opens the mandatory password-change
+   page. It does not create an application session.
+5. After the user chooses a valid permanent password, COPS activates the
+   credential and creates the first session.
+
+The same out-of-band flow is used by **Forgot password?**. Requesting a reset
+does not disable the current password or sessions. They are revoked only after
+the temporary password is proven and the replacement password is committed.
+Public responses are generic and requests are rate-limited to reduce account
+enumeration and abuse.
+
+## Password protection
+
+COPS stores only salted, memory-hard password verifiers produced by libsodium.
+Temporary passwords are never returned to the browser, written to logs, or
+stored in plaintext. They expire after 30 minutes by default. The forced-change
+token is single-use, bound to the requesting client address, and expires after
+5 minutes by default.
+
+User-chosen passwords must be at least 15 characters by default, may contain
+spaces and Unicode, and are checked against a blocklist of common values.
+COPS does not impose arbitrary upper/lowercase or symbol composition rules.
+The temporary password cannot be reused as the permanent password.
 
 ## HTTPS root-CA onboarding
 
@@ -26,63 +59,40 @@ public certificate is distributed separately from authentication:
 2. The message includes the exact SHA-256 fingerprint and platform-specific
    trust-store instructions.
 3. An allowed user can request a rate-limited resend from **Get HTTPS root CA**
-   on the sign-in page. The public response is identical for unknown,
-   pending, banned, and allowed names to prevent account enumeration.
-4. An administrator can resend to one selected allowed user or all allowed
-   users from **Config → Users & Access**.
+   on the sign-in page. The public response is identical for every account
+   state.
+4. An administrator can resend it from **Config → Users & Access**.
 
-Only the public CA is attached. The CA private key and HTTPS server private key
-are never read by the mail path. Installing the CA establishes server trust; it
-does not authenticate the user and creates no browser certificate. Login never
-checks CA availability, a certificate fingerprint, or browser trust state.
+Only the public CA is attached. Installing it establishes server trust; it does
+not authenticate a user, create a client certificate, or unlock COPS.
 
-## Linux identity
+## Linux identity and access state
 
-COPS reads Linux/SSSD identity and group membership with standard account
-lookups. It never creates, deletes, renames, unlocks, or changes passwords for
-system/directory accounts.
+COPS reads Linux/SSSD identity and group membership using standard account
+lookups. It never creates, deletes, renames, unlocks, or changes a system or
+directory-account password. The COPS password is an application credential.
 
-An administrator can add/invite an existing eligible identity to COPS. Public
-enrollment responses are deliberately generic to limit account enumeration.
+The authentication database tracks pending, allowed, disabled, and banned
+identities. Disabling, banning, or removing a user revokes active COPS sessions;
+a password reset revokes them when the replacement password is committed.
+Bootstrap administrators are a first-install mechanism and should be minimized.
 
-## Application access state
+## Sessions and capabilities
 
-The authentication database tracks whether an identity is pending, allowed,
-disabled, or banned. Disabling/banning revokes active application sessions but
-does not change the underlying Linux account.
-
-Bootstrap administrators are configured explicitly and should be minimized.
-
-## TOTP enrollment and reset
-
-1. The user requests access or reset with a Linux username.
-2. COPS verifies eligibility and policy without disclosing the result publicly.
-3. A short-lived code is sent through the existing local sendmail interface to
-   the derived institutional address.
-4. After code verification, COPS displays a QR/secret.
-5. The user proves the current RFC 6238 code to activate it.
-
-TOTP secrets are protected at rest using `COPS_MASTER_KEY`, stored outside git
-with restrictive permissions. Email codes are short-lived, rate-limited, and
-not a replacement for TOTP during normal login.
-
-## Sessions
-
-Successful login creates server-side session state and a browser token. Session
-restoration rechecks expiry and user access. Logout/revocation invalidates
+Successful permanent-password login creates server-side session state and a
+browser token. Session restoration rechecks expiry, access state, credential
+state, Linux eligibility, and capabilities. Logout or revocation invalidates
 server state.
 
-## Capabilities
-
 `config/permissions.yml` maps Linux groups and application roles to
-capabilities. Common roles are:
+capabilities:
 
 - viewer: read dashboards and reports;
 - operator: viewer plus approved maintenance operations;
 - admin: operator plus power, configuration, users, rules, and security policy.
 
-Handlers call the server-side authorization guard before every state-changing
-operation. The browser is never trusted to enforce role boundaries.
+Every state-changing handler performs a server-side authorization check. The
+browser is never the authorization boundary.
 
 ## Operational modes
 
@@ -97,33 +107,28 @@ sudo /opt/COPS/bin/cops-authctl normal --reason "Maintenance complete"
 Invalid or unreadable control state fails closed to lockdown. Recovery requires
 server access and an audited transition back to normal mode.
 
-## Persistent state
+## Persistent state and migration
 
-`COPS_AUTH_DB` stores access, protected TOTP records, tokens, sessions,
-invitations, grants, and audit metadata. `COPS_MASTER_KEY` and any legacy
-password material are separate root-protected files. Back up database and
-master key together; losing one can make protected TOTP state unusable.
+`COPS_AUTH_DB` stores access state, password verifiers, forced-change tokens,
+sessions, invitations, capability grants, and audit metadata. The database uses
+WAL, foreign-key enforcement, secure deletion, and a bounded busy timeout.
 
-The authentication schema and key prerequisites are initialized once when the
-Shiny process starts, not once per browser session. The database uses WAL,
-foreign-key enforcement, and a bounded 15-second busy timeout so short writer
-overlap does not turn into an intermittent login or enrollment failure. If
-startup validation fails, COPS presents a fail-closed access-unavailable page
-and does not create a partially authenticated session.
+Authentication schema version 2 removes the obsolete TOTP tables and revokes
+existing sessions during migration. Back up the database before an upgrade, but
+do not restore a pre-migration database over an active version-2 deployment.
 
 ## Mail
 
 COPS submits through the configured local `sendmail` interface. It does not
 install, configure, restart, or modify the host MTA. Local acceptance is not
-proof of final mailbox delivery; use delivery history and the MTA log.
+proof of final delivery; use delivery history and the MTA log.
 
 ## Tests
 
 ```bash
-Rscript --vanilla -e 'library(testthat); test_dir("tests/testthat")'
+Rscript --vanilla tests/test-password-auth.R
+Rscript --vanilla tests/test-auth-hardening.R
 Rscript --vanilla tests/test-invitations.R
-Rscript --vanilla tests/test-user-permissions.R
-Rscript --vanilla tests/test-https-security.R
 Rscript --vanilla tests/test-https-ca-onboarding.R
 ```
 

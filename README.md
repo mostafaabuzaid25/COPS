@@ -185,7 +185,7 @@ retirement decision.
 ### Authentication and HTTPS
 
 COPS uses ordinary server-authenticated HTTPS plus Linux/SSSD identity,
-email-assisted TOTP enrollment and reset, server-side
+email-assisted temporary-password setup and reset, forced password change, server-side
 viewer/operator/admin capabilities, session controls, rate limiting,
 maintenance modes, and audit logging. It does not require a browser or device
 certificate. Because the deployment uses a private self-signed root CA,
@@ -285,7 +285,7 @@ The complete procedures are in [`docs/installation.md`](docs/installation.md).
 | `COPS_BMC_CREDS_FILE` | Root-only BMC credential profiles |
 | `COPS_COLLECTION_DIR` / `COPS_COLLECTION_FILE` | Per-source data and merged snapshot |
 | `COPS_SNAPSHOT_DB` | Bounded node history and compressed COPS restore points |
-| `COPS_AUTH_DB` / `COPS_MASTER_KEY` | Authentication state and protected TOTP key material |
+| `COPS_AUTH_DB` | Access state, password verifiers, sessions, invitations, and audit metadata |
 | `COPS_REPORTS_DIR` | Published cached reports |
 | `COPS_PUBLIC_DOCS_DIR` | Generated unauthenticated documentation site |
 | `COPS_RETIRED_ASSETS_DIR` | Durable root-protected retired inventory and final node snapshots |

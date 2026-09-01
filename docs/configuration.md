@@ -29,7 +29,7 @@ Use `deploy/systemd/cops.env` as the complete template. Important groups are:
 | Listener/tunnel | `COPS_SHINY_HOST`, `COPS_SHINY_PORT`, `COPS_TUNNEL_*`, `COPS_WEBSOCKIFY_PORT` |
 | Data/config | `COPS_CLUSTERS_CONFIG`, `COPS_RACKS_FILE`, `COPS_RACK_PDUS_FILE`, `COPS_BMC_MAP_FILE`, `COPS_BMC_CREDS_FILE` |
 | Collection/history | `COPS_COLLECTION_DIR`, `COPS_COLLECTION_FILE`, `COPS_IPMI_CYCLE_FILE`, `COPS_CACHE_DIR`, `COPS_SNAPSHOT_DB`, `COPS_SNAPSHOT_HEARTBEAT`, `COPS_SNAPSHOT_HISTORY_DAYS`, `COPS_SNAPSHOT_RESTORE_INTERVAL`, `COPS_SNAPSHOT_RESTORE_DAYS` |
-| Authentication | `COPS_AUTH_DB`, `COPS_MASTER_KEY`, `COPS_AUTH_MODE_FILE`, `COPS_AUDIT_LOG` |
+| Authentication | `COPS_AUTH_DB`, `COPS_AUTH_MODE_FILE`, `COPS_AUDIT_LOG` |
 | Notifications/reports/docs/assets | `COPS_NOTIFICATIONS_CONFIG`, `COPS_LIB_DIR`, `COPS_NOTIFY_SNAPSHOT`, `COPS_REPORTS_DIR`, `COPS_PUBLIC_DOCS_DIR`, `COPS_RETIRED_ASSETS_DIR`, `COPS_FROM_NAME`, `COPS_FROM_ADDRESS` |
 | HTTPS | `COPS_TLS_HOSTNAME`, `SERVER_CA_CERT`, `SERVER_CERT`, `SERVER_KEY`, `COPS_PROXY_SECRET_FILE` |
 
@@ -144,8 +144,7 @@ Use `IPMI_PASSWORD`/`ipmitool -E`; never pass passwords with `-P`.
 |---|---|
 | `config/auth.yml` | Non-secret authentication policy template |
 | `config/permissions.yml` | Capability and role policy |
-| `COPS_AUTH_DB` | Users, access states, encrypted TOTP records, sessions, invitations, audit metadata |
-| `COPS_MASTER_KEY` | Root-protected key used for protected TOTP material |
+| `COPS_AUTH_DB` | Users, access states, password verifiers, sessions, invitations, audit metadata |
 | `COPS_AUTH_MODE_FILE` | Operational authentication/maintenance mode |
 
 Linux/SSSD establishes identity eligibility; COPS grants application access and
@@ -241,7 +240,7 @@ Never point it at a private key or leaf certificate. Key settings include:
 
 Keep the server private key and any CA signing key outside the repository with
 the narrowest practical permissions. The browser authenticates the server;
-users authenticate with Linux identity and TOTP.
+users authenticate with Linux identity and a COPS password.
 
 ## Theme and colors
 

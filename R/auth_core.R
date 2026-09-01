@@ -48,17 +48,12 @@ cops_auth_bootstrap_admins <- function() {
 
 cops_auth_init <- function() {
   cops_auth_init_db()
-  # Load the master key from the secure file. Do NOT store it in an
-  # environment variable — env vars are visible via /proc/<pid>/environ.
-  # The key is loaded on demand by cops_load_master_key() from
-  # /etc/cops-auth/master.key (mode 0600, root only).
-  cops_load_master_key(allow_test_gen = identical(Sys.getenv("COPS_TEST_MODE", ""), "1"))
   cops_auth_bootstrap_admins()
   TRUE
 }
 
 #' Full login flow: returns session token or a character error message.
-cops_auth_login <- function(username, totp_code, source_ip = "", user_agent = "") {
+cops_auth_login <- function(username, password, source_ip = "", user_agent = "") {
   u <- cops_validate_username(username)
 
   # 1. Global mode
@@ -94,17 +89,23 @@ cops_auth_login <- function(username, totp_code, source_ip = "", user_agent = ""
     return("Authentication failed")
   }
 
-  # 4. TOTP
-  if (!cops_totp_is_enrolled(u)) {
-    cops_auth_audit_log("LOGIN_FAILURE", target_user = u, result = "totp_not_enrolled",
+  # 4. Password credential. Temporary passwords can only open the mandatory
+  # password-change screen; they never create an application session.
+  verified <- cops_password_verify_user(u, password)
+  if (!isTRUE(verified$ok)) {
+    cops_auth_audit_log("LOGIN_FAILURE", target_user = u,
+                       result = paste0("password_", cops_or_dash(verified$reason, "invalid")),
                        source_ip = source_ip)
     return("Authentication failed")
   }
 
-  if (!cops_totp_verify_user(u, totp_code)) {
-    cops_auth_audit_log("LOGIN_FAILURE", target_user = u, result = "totp_invalid",
-                       source_ip = source_ip)
-    return("Authentication failed")
+  if (isTRUE(verified$must_change)) {
+    change_token <- cops_password_change_token_create(u, source_ip = source_ip)
+    if (is.null(change_token)) return("Authentication failed")
+    cops_auth_audit_log("PASSWORD_CHANGE_REQUIRED", target_user = u, result = "success",
+                        source_ip = source_ip)
+    return(list(status = "password_change_required", username = u,
+                change_token = change_token))
   }
 
   # 5. Groups / capabilities
@@ -116,7 +117,7 @@ cops_auth_login <- function(username, totp_code, source_ip = "", user_agent = ""
 
   # 6. Create session
   raw <- cops_session_create(u, source_ip = source_ip, user_agent = user_agent,
-                            auth_method = "totp")
+                            auth_method = "password")
 
   cops_auth_audit_log("LOGIN_SUCCESS", target_user = u, result = "success",
                      source_ip = source_ip,
@@ -137,18 +138,19 @@ cops_is_authorized <- function(username, capability) {
   state <- cops_user_access_state(username)
   if (state != "ALLOWED") return(FALSE)
   if (!cops_server_user_exists(username)) return(FALSE)
-  if (!cops_totp_is_enrolled(username)) return(FALSE)  # redundant if session validated
+  if (!cops_password_is_active(username)) return(FALSE)  # redundant if session validated
   cops_authorize(username, capability)
 }
 
-#' Request enrollment/reset without revealing account state to the browser.
-cops_auth_request_enrollment <- function(username, purpose = "enrollment", source_ip = "") {
+#' Request initial/reset temporary-password delivery without account disclosure.
+cops_auth_request_temporary_password <- function(username, purpose = "initial", source_ip = "") {
   public_result <- "REQUEST_ACCEPTED"
+  if (!purpose %in% c("initial", "reset")) return(public_result)
   u <- cops_validate_username(username)
   rate_user <- if (is.null(u)) "invalid" else u
 
   mode_error <- tryCatch({
-    cops_auth_check_mode(purpose)
+    cops_auth_check_mode(if (purpose == "initial") "enrollment" else "reset")
     NULL
   }, error = function(e) as.character(e$message))
   if (!is.null(mode_error)) return(mode_error)
@@ -179,7 +181,7 @@ cops_auth_request_enrollment <- function(username, purpose = "enrollment", sourc
 
   # For enrollment requests from users who are not yet allowed, record a
   # self-service pending request and send a confirmation email.
-  if (purpose == "enrollment" && state != "ALLOWED") {
+  if (purpose == "initial" && state != "ALLOWED") {
     cops_user_access_set(u, "PENDING", actor = u, reason = "Self-service access request")
     cops_auth_audit_log("ACCESS_REQUESTED", target_user = u, actor = u,
                        result = "pending", source_ip = source_ip)
@@ -187,13 +189,13 @@ cops_auth_request_enrollment <- function(username, purpose = "enrollment", sourc
     return(public_result)
   }
 
-  # Proof of account ownership is always delivered out of band.  The plaintext
-  # token must never be returned to an unauthenticated browser.
+  # The temporary password is always delivered out of band and never returned
+  # to the unauthenticated browser.
   tryCatch({
-    cops_enrollment_token_create(u, purpose = purpose, actor = u, send_email = TRUE)
+    cops_password_issue_temporary(u, purpose = purpose, actor = u, source_ip = source_ip)
     public_result
   }, error = function(e) {
-    cops_auth_audit_log("ENROLLMENT_REQUEST", target_user = u, actor = u,
+    cops_auth_audit_log("TEMPORARY_PASSWORD_REQUEST", target_user = u, actor = u,
                         result = "failure", reason = "delivery_failed",
                         source_ip = source_ip)
     public_result
@@ -229,63 +231,19 @@ cops_auth_request_https_ca <- function(username, source_ip = "") {
   message
 }
 
-#' Complete enrollment: verify token, store TOTP.
-cops_auth_complete_enrollment <- function(username, token, totp_secret, totp_code, source_ip = "") {
+#' Complete a forced password change and create the first normal session.
+cops_auth_complete_password_change <- function(change_token, new_password, confirmation,
+                                               source_ip = "", user_agent = "") {
   mode_error <- tryCatch({
-    cops_auth_check_mode("enrollment")
+    cops_auth_check_mode("login")
     NULL
   }, error = function(e) as.character(e$message))
   if (!is.null(mode_error)) return(mode_error)
-
-  u <- cops_validate_username(username)
-  if (is.null(u)) return("Invalid or expired enrollment code")
-
-  state <- cops_user_access_state(u)
-  if (state != "ALLOWED") return("Invalid or expired enrollment code")
-  if (isTRUE(cops_totp_is_enrolled(u))) {
-    return("Invalid or expired enrollment code")
-  }
-
-  if (!cops_enrollment_token_verify(u, token, purpose = "enrollment")) {
-    return("Invalid or expired enrollment code")
-  }
-
-  # verify the first code with the supplied secret
-  if (!cops_totp_verify(totp_secret, totp_code, NA_integer_)) {
-    return("Invalid authenticator code")
-  }
-
-  cops_totp_store(u, totp_secret)
-  cops_auth_audit_log("TOTP_SETUP_STARTED", target_user = u, result = "success",
-                     source_ip = source_ip)
-  "OK"
-}
-
-#' Complete reset: verify token, reset TOTP, store new.
-cops_auth_complete_reset <- function(username, token, new_totp_secret, new_totp_code, source_ip = "") {
-  mode_error <- tryCatch({
-    cops_auth_check_mode("reset")
-    NULL
-  }, error = function(e) as.character(e$message))
-  if (!is.null(mode_error)) return(mode_error)
-
-  u <- cops_validate_username(username)
-  if (is.null(u)) return("Invalid or expired reset code")
-
-  state <- cops_user_access_state(u)
-  if (state != "ALLOWED") return("Invalid or expired reset code")
-
-  if (!cops_enrollment_token_verify(u, token, purpose = "reset")) {
-    return("Invalid or expired reset code")
-  }
-
-  if (!cops_totp_verify(new_totp_secret, new_totp_code, NA_integer_)) {
-    return("Invalid authenticator code")
-  }
-
-  cops_totp_reset(u)
-  cops_totp_store(u, new_totp_secret)
-  cops_auth_audit_log("TOTP_RESET_SUCCESS", target_user = u, result = "success",
-                     source_ip = source_ip)
-  "OK"
+  u <- cops_password_complete_change(change_token, new_password, confirmation,
+                                     source_ip = source_ip)
+  if (!is.character(u) || length(u) != 1L || is.null(cops_validate_username(u))) return(u)
+  if (!identical(cops_user_access_state(u, ensure = FALSE), "ALLOWED") ||
+      length(cops_user_capabilities(u)) == 0L) return("Authentication failed")
+  cops_session_create(u, source_ip = source_ip, user_agent = user_agent,
+                      auth_method = "password")
 }

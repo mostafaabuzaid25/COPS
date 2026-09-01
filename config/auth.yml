@@ -8,19 +8,14 @@ default:
       getent_path: /usr/bin/getent
       id_path: /usr/bin/id
 
-    enrollment:
-      default_token_minutes: 10
-      min_token_minutes: 5
-      max_token_minutes: 60
-      max_attempts: 5
-      resend_cooldown_seconds: 60
-      setup_session_minutes: 5
+    invitations:
+      default_expiry_minutes: 10
 
-    totp:
-      digits: 6
-      period_seconds: 30
-      algorithm: sha1
-      allowed_skew_steps: 1
+    password:
+      min_length: 15
+      max_length: 1024
+      temporary_minutes: 30
+      change_session_minutes: 5
 
     session:
       idle_timeout_minutes: 30

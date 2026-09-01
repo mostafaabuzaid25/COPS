@@ -269,11 +269,10 @@ notification. HTML is built from a shared branded wrapper
 (`www/brand/email/cops-email-wrapper.html`) and a per-template body fragment.
 The current template set is:
 
-- `enrollment-token`
-- `reset-token`
+- `temporary-password`
+- `password-changed`
 - `access-approved` / `access-pending`
 - `https-ca-onboarding`
-- `enrollment-completed`
 - `critical-alert`
 - `recovery`
 - `sel-alert`
@@ -388,7 +387,7 @@ to 64 KiB. Normalized CSV output and schedule state are stored in
 
 ## Security
 
-- No BMC, SSH, mail, or TOTP secrets are stored in rendered email history.
+- No BMC, SSH, mail, or plaintext password secrets are stored in rendered email history.
 - Subjects are stripped of CR/LF to prevent header injection.
 - HTML bodies are escaped when HTML output is produced.
 - The SQLite database is created with `0600` permissions.

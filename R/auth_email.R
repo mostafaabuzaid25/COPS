@@ -354,24 +354,25 @@ cops_send_email_sendmail <- function(to, from, subject, body, sendmail_path,
                                          attachments = attachments)$ok)
 }
 
-cops_send_enrollment_token <- function(username, token, expiry_min = 10) {
+cops_send_temporary_password <- function(username, temporary_password, expiry_min = 30,
+                                         purpose = "initial") {
   email <- cops_institutional_email_for(username)
   if (is.null(email)) return(FALSE)
-  rendered <- cops_notification_render("enrollment_token", list(
+  rendered <- cops_notification_render("temporary_password", list(
     username = username,
-    enrollment_code = token,
-    expires_minutes = expiry_min
+    temporary_password = temporary_password,
+    expires_minutes = expiry_min,
+    purpose = purpose
   ), html = TRUE)
   cops_send_email(email, rendered$subject, rendered$text, body_html = rendered$html)
 }
 
-cops_send_reset_token <- function(username, token, expiry_min = 10) {
+cops_send_password_changed_email <- function(username, timestamp) {
   email <- cops_institutional_email_for(username)
   if (is.null(email)) return(FALSE)
-  rendered <- cops_notification_render("reset_token", list(
+  rendered <- cops_notification_render("password_changed", list(
     username = username,
-    reset_code = token,
-    expires_minutes = expiry_min
+    timestamp = timestamp
   ), html = TRUE)
   cops_send_email(email, rendered$subject, rendered$text, body_html = rendered$html)
 }
@@ -430,14 +431,4 @@ cops_send_https_ca_email <- function(username, reason = "self_service", source_i
     reason = reason, source_ip = source_ip
   )
   sent
-}
-
-cops_send_enrollment_completed_email <- function(username, timestamp) {
-  email <- cops_institutional_email_for(username)
-  if (is.null(email)) return(FALSE)
-  rendered <- cops_notification_render("enrollment_completed", list(
-    username = username,
-    timestamp = timestamp
-  ), html = TRUE)
-  cops_send_email(email, rendered$subject, rendered$text, body_html = rendered$html)
 }

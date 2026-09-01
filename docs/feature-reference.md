@@ -100,7 +100,7 @@ not automatic retirement decisions.
 ## Identity and security
 
 - Linux/SSSD identity eligibility with application access state.
-- Email-assisted TOTP enrollment and reset.
+- Email-assisted temporary-password setup/reset with mandatory password change.
 - Viewer, operator, and admin capabilities enforced on the server.
 - Session expiry, rate limiting, maintenance modes, and audit events.
 - Server-authenticated HTTPS with hostname, chain, expiry, and protocol status.

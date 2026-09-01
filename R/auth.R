@@ -4,59 +4,13 @@
 #
 # Security architecture:
 #
-#   * Authentication is loaded from environment, NEVER from source code.
+#   * Password verifiers are stored in the protected authentication database.
 #   * Authorization is enforced server-side on EVERY mutation handler.
 #   * UI visibility is NOT authorization — direct Shiny input events
 #     are rejected unless the session is authenticated and authorized.
 #   * Three roles: viewer (read-only), operator (drain/resume/refresh),
 #     admin (power, SEL clear, config, rack, inventory).
 #
-# Credential loading (priority order):
-#   1. COPS_APP_PASSWORD env var (set by systemd or operator)
-#   2. COPS_APP_PASSWORD_FILE env var (root-only file, not in git)
-#   3. /etc/cops-hpc/auth.json (root-only file, not in git)
-#   4. No password → authentication disabled (fail open for dev,
-#      but log a warning)
-#
-# Role assignment:
-#   COPS_APP_ROLE env var or auth.json role field.
-#   Default: "admin" (single-user deployment backward compatibility).
-#   Multi-user: set COPS_APP_ROLE_MAP or auth.json roles.
-
-# --- Credential loading ------------------------------------------------------
-
-cops_load_auth <- function() {
-  # Try environment variable first
-  pwd <- Sys.getenv("COPS_APP_PASSWORD", "")
-  role <- Sys.getenv("COPS_APP_ROLE", "")
-
-  # Try auth file if env not set
-  if (!nzchar(pwd)) {
-    auth_file <- Sys.getenv("COPS_APP_PASSWORD_FILE", if (exists("cops_site")) cops_site()$auth_legacy_password_file else "/etc/cops-hpc/auth.json")
-    if (file.exists(auth_file)) {
-      tryCatch({
-        auth <- jsonlite::fromJSON(readLines(auth_file, warn = FALSE),
-                                   simplifyVector = FALSE)
-        pwd <- auth$password %||% ""
-        role <- auth$role %||% ""
-      }, error = function(e) {
-        # Malformed auth file — fail closed
-        pwd <- ""
-        role <- ""
-      })
-    }
-  }
-
-  # Default role if password is set but role isn't
-  if (nzchar(pwd) && !nzchar(role)) role <- "admin"
-
-  list(
-    password = pwd,
-    role = tolower(role),
-    configured = nzchar(pwd)
-  )
-}
-
 # Null-coalescing helper (R has no built-in)
 `%||%` <- function(a, b) if (is.null(a)) b else a
 

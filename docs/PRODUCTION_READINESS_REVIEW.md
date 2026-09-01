@@ -155,7 +155,7 @@ downloads, and light/dark visual checks remain release-candidate staging gates.
 
 HTTPS is server-authenticated; COPS has no mTLS/device-certificate gate.
 Authentication combines eligible Linux identity, application access state,
-TOTP, bearer session ownership, and exact backend capability checks. Secrets
+password verification, bearer session ownership, and exact backend capability checks. Secrets
 remain outside tracked source. Privileged power, maintenance, SEL, console,
 inventory, notification, and custom-rule handlers require server-side guards
 and audit records. Do not validate these controls by issuing destructive

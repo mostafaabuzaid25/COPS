@@ -38,9 +38,8 @@ cops_notify_template_for <- function(ev) {
   if (ev$category == "AUTH") {
     switch(ev$event_type,
       "ACCESS_APPROVED" = "access_approved",
-      "ENROLLMENT_TOKEN" = "enrollment_token",
-      "RESET_TOKEN"      = "reset_token",
-      "ENROLLMENT_COMPLETED" = "enrollment_completed",
+      "TEMPORARY_PASSWORD" = "temporary_password",
+      "PASSWORD_CHANGED" = "password_changed",
       "critical_alert"
     )
   } else if (ev$category == "SEL") {

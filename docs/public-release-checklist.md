@@ -37,7 +37,7 @@ Use this checklist before mirroring or publishing a COPS source snapshot.
 - [ ] Approval mail and self-service resend attach the correct public HTTPS
       root CA and display its exact SHA-256 fingerprint without exposing keys.
 - [ ] Shiny and console upstreams are not publicly reachable.
-- [ ] TOTP enrollment/reset, roles, session expiry, and recovery access have
+- [ ] Temporary-password setup/reset, forced password change, roles, session expiry, and recovery access have
       been tested through the public HTTPS endpoint.
 - [ ] Collection failures retain last-known-good data and do not block other
       sources.

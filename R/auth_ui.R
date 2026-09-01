@@ -75,7 +75,7 @@ cops_auth_unavailable_ui <- function() {
                class = "cops-login-logo", alt = "COPS"),
       div(class = "cops-login-title", "COPS temporarily unavailable"),
       div(class = "cops-login-sub",
-          "Authentication could not initialize. No login or enrollment action was accepted."),
+          "Authentication could not initialize. No login or password action was accepted."),
       div(class = "cops-login-form",
         div(class = "cops-login-error", role = "alert",
             "Ask an administrator to check the COPS service and authentication database."),
@@ -99,11 +99,11 @@ cops_login_ui <- function(prefill_username = "") {
                              as.integer(file.info("www/brand/logos/svg/cops-mark-light.svg")$mtime)),
                class = "cops-login-logo", alt = "COPS"),
       div(class = "cops-login-title", "COPS"),
-      div(class = "cops-login-sub", "Sign in with your Linux username and authenticator"),
+      div(class = "cops-login-sub", "Sign in with your Linux username and COPS password"),
       div(class = "cops-login-form",
         textInput("cops_login_username", "Username", value = prefill_username,
                   placeholder = "Linux username"),
-        textInput("cops_login_totp", "Authenticator Code", placeholder = "6-digit code"),
+        passwordInput("cops_login_password", "Password", placeholder = "COPS password"),
         actionButton("cops_login_btn", "Sign In", class = "btn btn-primary btn-block"),
         uiOutput("cops_login_error"),
         br(),
@@ -113,9 +113,9 @@ cops_login_ui <- function(prefill_username = "") {
         br(),
         actionLink("cops_https_ca_start", "Get HTTPS root CA"),
         br(),
-        actionLink("cops_enroll_start", "First-time authenticator setup"),
+        actionLink("cops_enroll_start", "First-time password setup"),
         br(),
-        actionLink("cops_reset_start", "Lost authenticator? Reset")
+        actionLink("cops_reset_start", "Forgot password? Email temporary password")
       )
     )
   )
@@ -153,14 +153,14 @@ cops_https_ca_ui <- function() {
   )
 }
 
-#' Enrollment request UI (step 1: username, email confirmation).
-cops_enroll_ui <- function() {
+#' First-time password request UI.
+cops_first_time_password_ui <- function() {
   div(class = "cops-login-overlay", style = "background:#ffffff;",
     div(class = "cops-login-card",
-      div(class = "cops-login-title", "Request access"),
-      div(class = "cops-login-sub", "Enter your Linux username. If already approved, you can complete authenticator setup immediately. Otherwise an administrator will review your request."),
+      div(class = "cops-login-title", "First-time password setup"),
+      div(class = "cops-login-sub", "Enter your Linux username. Approved users receive a temporary password by institutional email; new requests are sent for administrator review."),
       textInput("cops_enroll_username", "Username", placeholder = "Linux username"),
-      actionButton("cops_enroll_request", "Request access", class = "btn btn-primary btn-block"),
+      actionButton("cops_enroll_request", "Email Temporary Password", class = "btn btn-primary btn-block"),
       uiOutput("cops_enroll_status"),
       br(),
       actionLink("cops_back_to_login", "Back to sign in")
@@ -168,35 +168,14 @@ cops_enroll_ui <- function() {
   )
 }
 
-#' Enrollment verify + QR UI (step 2: code, secret, QR).
-cops_enroll_setup_ui <- function(secret = "", qr_svg = "") {
-  div(class = "cops-login-overlay", style = "background:#ffffff;",
-    div(class = "cops-login-card",
-      div(class = "cops-login-title", "Scan QR code"),
-      p("Open your authenticator app and scan this code."),
-      HTML(qr_svg),
-      p("Or enter this secret manually: ", strong(secret)),
-      p("Your enrollment request is approved. Enter the 6-digit code from your authenticator app."),
-      div(style = "display:none;",
-        textInput("cops_enroll_token", "Enrollment Code", value = "", placeholder = "")
-      ),
-      textInput("cops_enroll_verify", "Authenticator Code", placeholder = "6-digit code"),
-      actionButton("cops_enroll_confirm", "Complete Setup", class = "btn btn-primary btn-block"),
-      uiOutput("cops_enroll_setup_status"),
-      br(),
-      actionLink("cops_back_to_login2", "Back to sign in")
-    )
-  )
-}
-
-#' Reset flow UI.
+#' Password reset request UI.
 cops_reset_ui <- function() {
   div(class = "cops-login-overlay", style = "background:#ffffff;",
     div(class = "cops-login-card",
-      div(class = "cops-login-title", "Reset authenticator"),
-      div(class = "cops-login-sub", "Request a reset code sent to your institutional email."),
+      div(class = "cops-login-title", "Reset password"),
+      div(class = "cops-login-sub", "Request a temporary password sent to your institutional email."),
       textInput("cops_reset_username", "Username", placeholder = "Linux username"),
-      actionButton("cops_reset_request", "Send Reset Code", class = "btn btn-primary btn-block"),
+      actionButton("cops_reset_request", "Email Temporary Password", class = "btn btn-primary btn-block"),
       uiOutput("cops_reset_status"),
       br(),
       actionLink("cops_back_to_login3", "Back to sign in")
@@ -204,20 +183,21 @@ cops_reset_ui <- function() {
   )
 }
 
-#' Reset setup UI.
-cops_reset_setup_ui <- function(secret = "", qr_svg = "") {
+#' Mandatory password-change UI reached only after a valid temporary password.
+cops_password_change_ui <- function(username = "") {
   div(class = "cops-login-overlay", style = "background:#ffffff;",
     div(class = "cops-login-card",
-      div(class = "cops-login-title", "Set up new authenticator"),
-      p("Scan this QR with your new authenticator app."),
-      HTML(qr_svg),
-      p("Or enter this secret manually: ", strong(secret)),
-      textInput("cops_reset_token", "Reset Code", placeholder = "From your email"),
-      textInput("cops_reset_verify", "New Authenticator Code", placeholder = "6-digit code"),
-      actionButton("cops_reset_confirm", "Complete Reset", class = "btn btn-primary btn-block"),
-      uiOutput("cops_reset_setup_status"),
+      div(class = "cops-login-title", "Create a new password"),
+      div(class = "cops-login-sub",
+          paste0("Temporary password accepted for ", username,
+                 ". Choose at least 15 characters. A session starts only after this change.")),
+      passwordInput("cops_password_new", "New Password", placeholder = "At least 15 characters"),
+      passwordInput("cops_password_confirm", "Confirm New Password", placeholder = "Re-enter new password"),
+      actionButton("cops_password_change_submit", "Save Password and Sign In",
+                   class = "btn btn-primary btn-block"),
+      uiOutput("cops_password_change_status"),
       br(),
-      actionLink("cops_back_to_login4", "Back to sign in")
+      actionLink("cops_password_change_cancel", "Cancel and return to sign in")
     )
   )
 }
@@ -318,7 +298,7 @@ cops_auth_config_ui <- function() {
     eyebrow = "Access control posture",
     badges = tagList(
       cops_config_badge("Linux / SSSD", "linux", "info"),
-      cops_config_badge("TOTP protected", "mobile-alt", "good"),
+      cops_config_badge("Password protected", "key", "good"),
       cops_config_badge("Read-only identity source", "lock", "neutral")
     ),
     class = "cops-config-auth",

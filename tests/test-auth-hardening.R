@@ -20,14 +20,12 @@ Sys.setenv(
   COPS_TEST_MODE = "1",
   COPS_AUTH_DB = file.path(test_root, "auth.sqlite"),
   COPS_AUDIT_LOG = file.path(test_root, "audit.log"),
-  COPS_AUTH_MODE_FILE = file.path(test_root, "missing-mode.json"),
-  COPS_MASTER_KEY = paste(rep("ab", 32), collapse = "")
+  COPS_AUTH_MODE_FILE = file.path(test_root, "missing-mode.json")
 )
 
 for (file in c("auth.R", "auth_storage.R", "auth_identity.R", "auth_config.R",
-               "auth_master_key.R", "auth_totp.R", "auth_totp_db.R",
                "auth_sessions.R", "auth_audit.R", "auth_access.R",
-               "auth_permissions.R", "auth_rate_limit.R", "auth_mode.R",
+               "auth_password.R", "auth_permissions.R", "auth_rate_limit.R", "auth_mode.R",
                "auth_enrollment.R", "mail_discovery.R", "auth_email.R",
                "auth_core.R")) source(file.path("R", file))
 
@@ -77,28 +75,27 @@ expect_error(cops_user_capabilities_set("root", "bmc:power", actor = "delegator"
              "does not possess", "actor cannot delegate a capability it lacks")
 cops_user_capabilities <- original_caps
 
-mailed_token <- ""
+mailed_password <- ""
 cops_mail_available <- function() TRUE
 cops_send_access_approved_email <- function(...) TRUE
-cops_send_enrollment_token <- function(username, token, ...) {
-  mailed_token <<- token
+cops_send_temporary_password <- function(username, temporary_password, ...) {
+  mailed_password <<- temporary_password
   TRUE
 }
-cops_send_reset_token <- function(...) TRUE
+cops_send_password_changed_email <- function(...) TRUE
 
 invite_result <- cops_invitation_create_user("root", actor = "test-admin")
 expect(identical(invite_result, TRUE), "user invitation returns only generic success")
-expect(nzchar(mailed_token), "enrollment proof is delivered to mocked out-of-band mail")
-expect(!identical(invite_result, mailed_token), "plaintext proof is never returned to admin")
+expect(nzchar(mailed_password), "temporary password is delivered to mocked out-of-band mail")
+expect(!identical(invite_result, mailed_password), "plaintext password is never returned to admin")
 
-secret <- cops_totp_generate_secret()
-cops_totp_store("root", secret, actor = "test")
+temp_login <- cops_auth_login("root", mailed_password)
+permanent <- "hardening test permanent password"
+cops_auth_complete_password_change(temp_login$change_token, permanent, permanent)
 expect_error(cops_invitation_create_user("root", actor = "test-admin"),
-             "already enrolled", "invitation cannot rebind an existing authenticator")
-expect_equal(cops_auth_complete_enrollment("root", mailed_token,
-                                           cops_totp_generate_secret(), "000000"),
-             "Invalid or expired enrollment code",
-             "enrollment completion cannot overwrite an existing authenticator")
+             "already configured", "invitation cannot overwrite an existing password")
+expect(!cops_password_issue_temporary("root", purpose = "initial", actor = "test-admin"),
+       "first-time setup cannot overwrite an existing password")
 
 token <- paste(rep("a", 64), collapse = "")
 audit_id <- cops_session_audit_id(token)

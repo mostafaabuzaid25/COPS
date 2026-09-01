@@ -48,22 +48,22 @@ address of an allowed account and always shows the same public response. The
 request is rate-limited. The attachment is public trust material; COPS never
 asks for a certificate private key.
 
-### First-time TOTP setup
+### First-time password setup
 
-1. Select **First-time authenticator setup** from the sign-in page.
+1. Select **First-time password setup** from the sign-in page.
 2. Enter your Linux username.
-3. Enter the code sent to your institutional email address.
-4. Scan the QR code with an authenticator or save the displayed secret.
-5. Enter the current six-digit code to finish enrollment.
+3. Open the temporary-password message sent to your institutional address.
+4. Sign in with the temporary password before it expires.
+5. Choose and confirm a permanent password of at least 15 characters.
 
 If the account is pending administrator approval, COPS records the request and
 shows the pending state without disclosing directory details.
 
 ### Normal sign-in
 
-Enter your Linux username and current TOTP code, then select **Sign In**. Failed
-attempts are rate-limited and audited. Use **Reset TOTP** if your deployment
-permits email-assisted reset. Contact an administrator if the user is disabled,
+Enter your Linux username and COPS password, then select **Sign In**. Failed
+attempts are rate-limited and audited. Use **Forgot password? Email temporary
+password** to reset the credential. Contact an administrator if the user is disabled,
 banned, outside the access policy, or requires manual approval.
 
 ### Roles
@@ -500,7 +500,7 @@ diagnose a background worker from browser state alone.
 
 ## Safety and evidence
 
-- Never place credentials, CA private keys, TOTP keys, session stores, live
+- Never place credentials, CA private keys, password verifiers, session stores, live
   inventory, or generated reports in a public repository.
 - BMC passwords are read from root-protected files and passed to `ipmitool`
   through protected environment handling, not command-line `-P` arguments.
@@ -509,7 +509,7 @@ diagnose a background worker from browser state alone.
   evidence.
 - Console sessions are isolated by node/session token and have a finite TTL.
 - Privileged actions are authorized and audited on the server.
-- Browser access is authorized by Linux identity, TOTP, role checks, and
+- Browser access is authorized by Linux identity, a COPS password, role checks, and
   server-side sessions after the HTTPS connection is established.
 
 See [`security.md`](security.md) for the full model.
@@ -519,7 +519,7 @@ See [`security.md`](security.md) for the full model.
 | Symptom | First checks |
 |---|---|
 | Login page unavailable | HTTPS server certificate, frontend proxy, tunnel, and Shiny listener |
-| TOTP fails | System time, account access state, rate limit, and reset workflow |
+| Password sign-in fails | Account access/credential state, rate limit, and reset workflow |
 | Rack node missing | Inventory row, rack filter/page, merged snapshot, and hostname mapping |
 | IPMI unavailable | BMC route, credential profile, session limit, and `ipmitool` test |
 | SSH unavailable | Power state, SSH target/key, host key, firewall, and sshd |

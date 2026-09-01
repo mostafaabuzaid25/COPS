@@ -24,19 +24,15 @@ cops_auth_config <- function() {
         getent_path = "/usr/bin/getent",
         id_path = "/usr/bin/id"
       ),
-      enrollment = list(
-        default_token_minutes = 10,
-        min_token_minutes = 5,
-        max_token_minutes = 60,
-        max_attempts = 5,
-        resend_cooldown_seconds = 60,
-        setup_session_minutes = 5
+      invitations = list(
+        default_expiry_minutes = 10
       ),
-      totp = list(
-        digits = 6,
-        period_seconds = 30,
-        algorithm = "sha1",
-        allowed_skew_steps = 1
+      password = list(
+        min_length = 15,
+        max_length = 1024,
+        temporary_minutes = 30,
+        change_session_minutes = 5,
+        blocklist = character(0)
       ),
       session = list(
         idle_timeout_minutes = 30,
@@ -46,8 +42,7 @@ cops_auth_config <- function() {
         sendmail_path = "/usr/sbin/sendmail"
       ),
       storage = list(
-        sqlite_path = if (!is.null(site$auth_db) && nzchar(as.character(site$auth_db[1]))) as.character(site$auth_db[1]) else "/var/lib/cops-auth/auth.sqlite",
-        master_key_path = if (!is.null(site$master_key) && nzchar(as.character(site$master_key[1]))) as.character(site$master_key[1]) else "/etc/cops-auth/master.key"
+        sqlite_path = if (!is.null(site$auth_db) && nzchar(as.character(site$auth_db[1]))) as.character(site$auth_db[1]) else "/var/lib/cops-auth/auth.sqlite"
       ),
       maintenance = list(
         control_file = if (!is.null(site$auth_mode_file) && nzchar(as.character(site$auth_mode_file[1]))) as.character(site$auth_mode_file[1]) else "/var/lib/cops-auth/control/auth-mode.json"

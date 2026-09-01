@@ -1,6 +1,6 @@
 #!/usr/bin/env Rscript
 # Server-authenticated HTTPS boundary tests. Browser authorization is supplied
-# by the existing identity, TOTP, role, and session layers.
+# by the existing identity, password, role, and session layers.
 
 suppressPackageStartupMessages(library(shiny))
 source("R/site.R")

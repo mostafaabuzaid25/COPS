@@ -27,7 +27,7 @@ COPS can execute privileged infrastructure operations. A safe deployment must:
   outside the repository with restrictive permissions;
 - use dedicated SSH keys and least-privilege network paths;
 - enable server-side role checks and audit logging;
-- require Linux identity, TOTP, server-side roles, and expiring sessions for
+- require Linux identity, password verification, server-side roles, and expiring sessions for
   application access;
 - review generated reports and logs before sharing them externally.
 

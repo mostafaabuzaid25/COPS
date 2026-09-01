@@ -10,6 +10,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Password authentication and first-time setup
+
+- Replaced TOTP login, QR enrollment, reset codes, master-key handling, and QR/
+  OTP dependencies with a username/password flow backed by salted, memory-hard
+  libsodium verifiers.
+- Added email-delivered cryptographic temporary passwords for first-time setup,
+  invitations, and reset; temporary login creates no session and requires an
+  immediate permanent-password change through a short-lived single-use token.
+- Added generic public responses, per-user and per-source rate limits, a
+  15-character minimum and common-password blocklist, reset session revocation
+  only after successful replacement, safe delivery-failure rollback, and
+  password-change notices.
+- Added schema-v2 migration that securely drops obsolete TOTP/token tables and
+  revokes sessions created under the former authentication scheme.
+
 ### Rack power header and global progress scale
 
 - Replaced the rack-header power hover control with an always-visible observed

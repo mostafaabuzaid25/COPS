@@ -75,7 +75,7 @@ narrowest group access.
 /etc/cops-hpc/bmc_creds.json              BMC credential profiles
 /etc/cops-hpc-ops/racks.csv               live rack inventory
 /etc/cops-hpc-ops/bmc_map.txt             live node/BMC mapping
-/etc/cops-auth/master.key                  TOTP encryption key
+/etc/cops-auth/auth.sqlite                 Password verifiers, access state, and sessions
 /var/lib/cops-auth/auth.sqlite             identity, access, sessions, audit
 /var/lib/cops/notifications.sqlite         notification state/outbox
 /var/lib/cops-pki/                         optional server PKI material
@@ -225,13 +225,13 @@ Rscript --vanilla tests/test-https-ca-onboarding.R
 ./bin/cops-sanity-check
 ```
 
-Then smoke-test sign-in/TOTP, each primary tab, node drawer navigation,
+Then smoke-test password sign-in and forced change, each primary tab, node drawer navigation,
 authorized and denied actions, collection progress, topology expansion, rule
 test email, report regeneration/open/download, theme persistence, and logout.
 
 ## Upgrade and rollback
 
-Before upgrading, back up runtime configuration, databases, master key, PKI,
+Before upgrading, back up runtime configuration, databases, PKI,
 inventory, and collection state outside the checkout. Record the current
 release/commit and run the sanity checker. Apply the reviewed release, restore
 the R environment, run migrations/tests, restart services, and smoke

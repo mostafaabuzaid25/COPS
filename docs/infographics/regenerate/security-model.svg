@@ -12,7 +12,7 @@
 
   <rect x="40" y="80" width="140" height="50" rx="6" fill="#161b22" stroke="#4a7fa8" stroke-width="2"/>
   <text x="110" y="105" text-anchor="middle" font-family="sans-serif" font-size="13" fill="#c9d1d9">Linux user</text>
-  <text x="110" y="120" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#8b949e">+ TOTP</text>
+  <text x="110" y="120" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#8b949e">+ password</text>
 
   <rect x="230" y="80" width="140" height="50" rx="6" fill="#161b22" stroke="#4a7fa8" stroke-width="2"/>
   <text x="300" y="105" text-anchor="middle" font-family="sans-serif" font-size="13" fill="#c9d1d9">Shiny session</text>

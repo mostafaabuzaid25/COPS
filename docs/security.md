@@ -3,7 +3,7 @@
 > [← Back to README](../README.md)
 
 COPS is a privileged operations application. Its security model combines
-network isolation, server-authenticated HTTPS, Linux identity, TOTP,
+network isolation, server-authenticated HTTPS, Linux identity, password verification,
 server-side capabilities, protected credentials, guarded command construction,
 and auditable state changes. COPS does not use client certificates or a device
 enrollment gate.
@@ -60,9 +60,11 @@ proxy-secret headers.
 - Linux/SSSD establishes whether a username exists and is eligible.
 - Application access can be pending, allowed, disabled, or banned without
   changing the Linux account.
-- Initial TOTP enrollment and reset use institutional email codes with generic
-  public responses, single-use token hashes, and rate limits.
-- TOTP secrets are protected with a root-owned master key outside git.
+- First-time setup and reset deliver a cryptographically random, expiring
+  temporary password to the institutional address with generic public responses
+  and rate limits.
+- Passwords are stored only as salted, memory-hard libsodium verifiers. A
+  temporary credential must be changed before an application session exists.
 - Sessions have idle/absolute expiry and server-side revocation semantics.
 - Access state and capabilities are rechecked; logout revokes server state.
 - Maintenance and lockdown modes are controlled operational states, not browser
@@ -113,7 +115,7 @@ no data-view grant receive an empty operational snapshot.
 
 ### HTTPS and application keys
 
-- The HTTPS server private key, proxy secret, TOTP master key, and session/auth
+- The HTTPS server private key, proxy secret, and session/auth
   databases are runtime secrets outside git.
 - Only the HTTPS frontend reads the server private key.
 - Shiny may read only the public root certificate identified by
@@ -191,7 +193,7 @@ retention, backups, and sharing controls.
 | Unauthorized action | Server-side capabilities, validation, interlocks, audit | Misassigned role or compromised account |
 | Cross-cluster data disclosure | Snapshot slicing before Shiny outputs; fail-closed unknown fields | Incorrect cluster metadata or an overbroad global grant |
 | Custom-rule command abuse | Dedicated manage/execute grants, owner revalidation, bounded fan-out | A trusted rule author can intentionally execute arbitrary scoped code |
-| TOTP enrollment token theft | Short lifetime, hashing, single use, rate limits | One enrollment/reset if stolen before use |
+| Temporary-password interception | Short lifetime, mandatory change, single-use change token, rate limits | One account setup/reset if mail is compromised before use |
 | CA-request account enumeration | Allowed-state check, institutional-only delivery, generic response, rate limit | Mail traffic visible to privileged operators |
 | Notification flood | Batching, cooldown, idempotency, recipient caps | Misconfigured broad custom output |
 | Stale operational decision | Freshness/provenance labels and conservative reports | Incorrect source evidence |

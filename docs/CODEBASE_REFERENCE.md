@@ -87,7 +87,7 @@ flowchart LR
 | `R/api_client.R` | Cluster config, node-name conversion, power/maintenance action wrappers, SSH/SOL console, transport abstraction, API-ish endpoints. |
 | `R/auth.R` | Credential/role loading, `cops_audit_log`, `cops_guard`, input validators. |
 | `R/cache.R` | Snapshot cache read, background refresh start. |
-| `R/auth_audit.R`, `R/auth_email.R`, `R/auth_enrollment.R`, `R/auth_permissions.R` | Authentication DB, audit, branded email, TOTP enrollment, access/capabilities. |
+| `R/auth_audit.R`, `R/auth_email.R`, `R/auth_password.R`, `R/auth_permissions.R` | Authentication DB, audit, branded email, password lifecycle, access/capabilities. |
 | `R/collect.R` | Full collector: IPMI, SSH, Slurm, merge, raw-node processing, state/progress files. |
 | `R/inventory.R` | `cops_normalize_inventory()` merges SSH/BMC/derived data into a canonical hardware inventory. |
 | `R/network.R` | Network model, CIDR math and memoized cache, interface classification, health findings, report, and `visNetwork` helpers. |
@@ -127,7 +127,7 @@ flowchart LR
 
 1. `systemctl start cops-hpc-ops-shiny.service` runs `R -e 'shiny::runApp(..., host="127.0.0.1", port=<COPS_SHINY_PORT>)'`.
 2. `app.R` loads `shiny`, `jsonlite`, `digest`, sources all `R/*.R`.
-3. `cops_load_auth()` reads `COPS_APP_PASSWORD`/`COPS_APP_PASSWORD_FILE` or `<COPS_AUTH_LEGACY_PASSWORD_FILE>`.
+3. `cops_auth_init()` initializes versioned password, session, access, and audit state.
 4. `cops_cache_init()` ensures `<COPS_CACHE_DIR>` exists.
 5. `cops_cache_start_refresh(15)` starts `bin/cops-refresh` if not running.
 6. The user logs in via `output$login_page`; `authenticated` becomes `TRUE`.
@@ -300,14 +300,14 @@ The node topology tab is implemented by `R/topology.R` and `R/topology_detail.R`
 
 ## 16. Authentication
 
-`cops_load_auth()` (R/auth.R ~28) reads:
+`cops_auth_init()` initializes the versioned SQLite authentication schema once
+at process startup. Linux/SSSD establishes identity eligibility, while
+`COPS_AUTH_DB` stores salted libsodium password verifiers, access state,
+single-use forced-change tokens, sessions, invitations, and audit records.
 
-1. `COPS_APP_PASSWORD` env var.
-2. `COPS_APP_PASSWORD_FILE` env var.
-3. `<COPS_AUTH_LEGACY_PASSWORD_FILE>`.
-4. Falls back to unconfigured dev mode (warning, `role = "viewer"`).
-
-Login in `app.R` ~193 uses SHA-256 comparison of the password. `session_role` is set at session start.
+First-time setup and reset deliver an expiring temporary password out of band.
+Temporary-password verification opens only the mandatory change screen; a
+normal application session is created after the permanent password is stored.
 
 ---
 
@@ -358,7 +358,7 @@ downloads, and consoles each require their corresponding exact capability.
 | `rack_pdus.csv` / `COPS_RACK_PDUS_FILE` | CSV | Admin via Racks workspace | Four-bay vertical PDU rails | Rack, slot (1–4), device, rated amps, voltage, phase, feed, display label. |
 | `config/bmc_map.txt` | `node:bmc_ip` | Admin | `cops_resolve_bmc_ip()` | Legacy-name keys. |
 | `<COPS_BMC_CREDS_FILE>` | JSON | Admin | `cops_bmc_profile_reader()`, `cops_ipmi_power()` | Root-only. Per-node `node_credentials` map. |
-| `<COPS_AUTH_LEGACY_PASSWORD_FILE>` | JSON | Admin | `cops_load_auth()` | Root-only. `password`, `role`. |
+| `<COPS_AUTH_DB>` | SQLite | Auth service | `cops_auth_init()` | Root/service-owned; password verifiers, access, sessions, and audit state. |
 | `config/fetch_status.json` | JSON | `cops-fetch-missing`, `cops-refresh` | UI progress panel | State, current, total, message. |
 
 **Precedence:**

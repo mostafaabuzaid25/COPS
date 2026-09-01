@@ -138,13 +138,10 @@ cmd_normal() {
 cmd_create_breakglass() {
   require_root
   secret=$(openssl rand -hex 32)
-  totp_secret=$(openssl rand -hex 20)
   echo "COPS_BREAKGLASS_SECRET=$secret"
-  echo "COPS_BREAKGLASS_TOTP_SECRET=$totp_secret"
   echo
-  echo "Store these as root-only environment variables for the Shiny service."
-  echo "The TOTP secret should be provisioned to a secure authenticator."
-  logger -t cops-authctl "Generated break-glass credentials"
+  echo "Store this as a root-only environment variable for the Shiny service."
+  logger -t cops-authctl "Generated break-glass secret"
 }
 
 [[ $# -ge 1 ]] || usage

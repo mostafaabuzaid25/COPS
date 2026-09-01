@@ -19,12 +19,10 @@ source(file.path(r_dir, "auth.R"))
 source(file.path(r_dir, "auth_storage.R"))
 source(file.path(r_dir, "auth_identity.R"))
 source(file.path(r_dir, "auth_config.R"))
-source(file.path(r_dir, "auth_master_key.R"))
-source(file.path(r_dir, "auth_totp.R"))
-source(file.path(r_dir, "auth_totp_db.R"))
 source(file.path(r_dir, "auth_sessions.R"))
 source(file.path(r_dir, "auth_audit.R"))
 source(file.path(r_dir, "auth_access.R"))
+source(file.path(r_dir, "auth_password.R"))
 source(file.path(r_dir, "auth_permissions.R"))
 source(file.path(r_dir, "auth_rate_limit.R"))
 source(file.path(r_dir, "auth_mode.R"))
@@ -46,8 +44,9 @@ if (!cops_mail_available()) {
 results <- list(
   pending   = cops_send_access_pending_email("test_username"),
   approved  = cops_send_access_approved_email("test_username"),
-  enrollment = cops_send_enrollment_token("test_username", "ABCD-EFGH-IJKL-MNOP", 10),
-  reset     = cops_send_reset_token("test_username", "1234-5678-9012-3456", 10)
+  temporary = cops_send_temporary_password(
+    "test_username", "01234567-89ABCDEF-01234567-89ABCDEF", 30, "initial"),
+  changed   = cops_send_password_changed_email("test_username", cops_ts())
 )
 
 cat("\nResults:\n")

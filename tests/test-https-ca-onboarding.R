@@ -150,7 +150,8 @@ Sys.setenv(SERVER_CA_CERT = cert)
 ca_markup <- htmltools::renderTags(cops_https_ca_ui())$html
 stopifnot(
   grepl("cops_login_username", login_markup, fixed = TRUE),
-  grepl("cops_login_totp", login_markup, fixed = TRUE),
+  grepl("cops_login_password", login_markup, fixed = TRUE),
+  !grepl("authenticator", login_markup, ignore.case = TRUE),
   grepl("Sign In", login_markup, fixed = TRUE),
   grepl("Get HTTPS root CA", login_markup, fixed = TRUE),
   !grepl("Access Required", login_markup, fixed = TRUE),

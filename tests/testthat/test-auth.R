@@ -7,12 +7,10 @@ source(file.path("..", "..", "R", "auth.R"))
 source(file.path("..", "..", "R", "auth_storage.R"))
 source(file.path("..", "..", "R", "auth_identity.R"))
 source(file.path("..", "..", "R", "auth_config.R"))
-source(file.path("..", "..", "R", "auth_master_key.R"))
-source(file.path("..", "..", "R", "auth_totp.R"))
-source(file.path("..", "..", "R", "auth_totp_db.R"))
 source(file.path("..", "..", "R", "auth_sessions.R"))
 source(file.path("..", "..", "R", "auth_audit.R"))
 source(file.path("..", "..", "R", "auth_access.R"))
+source(file.path("..", "..", "R", "auth_password.R"))
 source(file.path("..", "..", "R", "auth_permissions.R"))
 source(file.path("..", "..", "R", "auth_rate_limit.R"))
 source(file.path("..", "..", "R", "auth_mode.R"))
@@ -49,26 +47,35 @@ test_that("user access state defaults to PENDING then can be allowed", {
 test_that("ban immediately revokes sessions", {
   cops_auth_reset_db()
   cops_user_allow("root", actor = "admin")
-  sec <- cops_totp_generate_secret()
-  cops_totp_store("root", sec)
-  code <- cops_totp_current(sec)
-  tok <- cops_auth_login("root", as.character(code))
+  temporary <- cops_password_generate_temporary()
+  cops_password_store_temporary("root", temporary)
+  cops_password_activate_temporary("root")
+  login <- cops_auth_login("root", temporary)
+  permanent <- "a sufficiently long test password"
+  tok <- cops_auth_complete_password_change(login$change_token, permanent, permanent)
   expect_equal(nchar(tok), 64)
   expect_equal(cops_session_count("root"), 1)
   cops_user_ban("root", actor = "admin", reason = "test ban")
   expect_equal(cops_user_access_state("root"), "BANNED")
   expect_equal(cops_session_count("root"), 0)
-  expect_equal(cops_auth_login("root", as.character(code)), "Authentication failed")
+  expect_equal(cops_auth_login("root", permanent), "Authentication failed")
 })
 
-test_that("TOTP works and replay is rejected", {
+test_that("temporary password requires change and change token rejects replay", {
   cops_auth_reset_db()
   cops_user_allow("root", actor = "admin")
-  sec <- cops_totp_generate_secret()
-  cops_totp_store("root", sec)
-  code <- cops_totp_current(sec)
-  expect_true(cops_totp_verify_user("root", as.character(code)))
-  expect_false(cops_totp_verify_user("root", as.character(code)))
+  temporary <- cops_password_generate_temporary()
+  cops_password_store_temporary("root", temporary)
+  cops_password_activate_temporary("root")
+  login <- cops_auth_login("root", temporary)
+  expect_equal(login$status, "password_change_required")
+  expect_equal(cops_session_count("root"), 0L)
+  permanent <- "another sufficiently long test password"
+  expect_equal(nchar(cops_auth_complete_password_change(
+    login$change_token, permanent, permanent)), 64L)
+  expect_equal(cops_password_complete_change(
+    login$change_token, permanent, permanent),
+    "Password setup expired; sign in again")
 })
 
 test_that("capabilities map root group to admin wildcard", {

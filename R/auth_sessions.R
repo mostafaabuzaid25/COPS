@@ -13,7 +13,7 @@ cops_session_token <- function() {
 }
 
 #' Create a session for an authenticated user.
-cops_session_create <- function(username, source_ip = "", user_agent = "", auth_method = "totp",
+cops_session_create <- function(username, source_ip = "", user_agent = "", auth_method = "password",
                                 now = as.numeric(Sys.time())) {
   con <- cops_auth_db()
   on.exit(cops_auth_db_close(con))

@@ -270,7 +270,7 @@ systemd unit files are in `deploy/systemd/` in the repo.
 | `<COPS_BMC_MAP_FILE>` | Node → BMC IP mapping (legacy names). |
 | `<COPS_RACKS_FILE>` | Operator-supplied rack layout. |
 | `<COPS_BMC_CREDS_FILE>` | BMC credentials (root-only, 0600). |
-| `<COPS_AUTH_LEGACY_PASSWORD_FILE>` | App password file (`COPS_APP_PASSWORD_FILE`). |
+| `<COPS_AUTH_DB>` | Root/service-owned access state, password verifiers, sessions, and audit records. |
 
 ### Cache (live collection tree)
 
