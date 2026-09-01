@@ -27,6 +27,27 @@ cops_auth_token_ui <- function() {
           localStorage.removeItem('cops_session_token');
           setToken('');
         });
+        var setLoginSubmitState = function(pending) {
+          var button = document.getElementById('cops_login_btn');
+          if (!button) return;
+          if (!button.dataset.copsIdleLabel) {
+            button.dataset.copsIdleLabel = button.textContent || 'Sign In';
+          }
+          button.disabled = !!pending;
+          button.setAttribute('aria-disabled', pending ? 'true' : 'false');
+          button.classList.toggle('cops-login-submit-pending', !!pending);
+          button.textContent = pending ? 'Signing In…' : button.dataset.copsIdleLabel;
+        };
+        $(document)
+          .off('click.copsLoginSubmit', '#cops_login_btn')
+          .on('click.copsLoginSubmit', '#cops_login_btn', function() {
+            // Let Shiny's delegated click handler receive this event before the
+            // button becomes disabled, then block duplicate submissions.
+            window.setTimeout(function() { setLoginSubmitState(true); }, 0);
+          });
+        Shiny.addCustomMessageHandler('cops_login_submit_state', function(message) {
+          setLoginSubmitState(!!(message && message.pending));
+        });
         (function() {
           var t = '';
           try { t = localStorage.getItem('cops_session_token') || ''; } catch (e) {}

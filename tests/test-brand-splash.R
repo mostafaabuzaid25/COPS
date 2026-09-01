@@ -22,6 +22,11 @@ stopifnot(
   !grepl("10s", html, fixed = TRUE),
   grepl("setToken(t)", token_html, fixed = TRUE),
   grepl("localStorage.getItem('cops_session_token') || ''", token_html, fixed = TRUE),
+  grepl("cops_login_submit_state", token_html, fixed = TRUE),
+  grepl("button.disabled = !!pending", token_html, fixed = TRUE),
+  grepl("Signing In…", token_html, fixed = TRUE),
+  grepl('session$sendCustomMessage("cops_login_submit_state"', app_source, fixed = TRUE),
+  grepl("#cops_login_btn:disabled", shell_css, fixed = TRUE),
   grepl("session$onFlushed(function()", app_source, fixed = TRUE),
   grepl("auth_ready(TRUE)", app_source, fixed = TRUE)
 )

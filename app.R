@@ -503,11 +503,13 @@ server <- function(input, output, session) {
     u <- cops_validate_username(input$cops_login_username)
     if (is.null(u)) {
       output$cops_login_error <- renderUI(div(class = "cops-login-error", "Invalid username"))
+      session$sendCustomMessage("cops_login_submit_state", list(pending = FALSE))
       return()
     }
     totp <- cops_or_dash(input$cops_login_totp, "")
     if (!grepl("^[0-9]{6}$", totp)) {
       output$cops_login_error <- renderUI(div(class = "cops-login-error", "Enter a 6-digit code"))
+      session$sendCustomMessage("cops_login_submit_state", list(pending = FALSE))
       return()
     }
 
@@ -525,6 +527,7 @@ server <- function(input, output, session) {
       cops_audit_log("login", result = "success", actor = u, session_id = session_id)
     } else {
       output$cops_login_error <- renderUI(div(class = "cops-login-error", res))
+      session$sendCustomMessage("cops_login_submit_state", list(pending = FALSE))
       cops_audit_log("login", result = "failed", actor = u, session_id = session_id)
     }
   }, ignoreInit = TRUE)

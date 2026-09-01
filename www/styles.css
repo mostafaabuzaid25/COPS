@@ -1747,6 +1747,15 @@ hr { border-color: var(--cops-border); }
 .cops-login-form .btn-primary:hover {
   background: #00b3ff;
 }
+#cops_login_btn:disabled,
+#cops_login_btn.cops-login-submit-pending {
+  background: #d1d5db !important;
+  border-color: #c4cbd4 !important;
+  color: #606b79 !important;
+  cursor: not-allowed;
+  opacity: 1;
+  box-shadow: none;
+}
 .cops-login-public-docs {
   display: inline-flex;
   align-items: center;
