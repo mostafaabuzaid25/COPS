@@ -25,6 +25,12 @@ RU and height are rendered inside the rack, included in used/free RU capacity,
 checked for physical overlap, and included in Rack View PDF output. Use `PDU`
 only for the four vertical zero-U bays.
 
+Each rack header shows observed server draw and collection coverage directly
+beside the rack name; there is no hidden power hover. The compact bar uses the
+sum of complete configured PDU current, voltage, and phase ratings when that
+evidence exists. If those fields are incomplete, the dashed bar uses a 30 kW
+visual reference and does not claim that value as electrical capacity.
+
 ## CSV-driven layout
 
 The rack layout is driven entirely by `racks.csv` (see
@@ -93,10 +99,10 @@ a color derived from the node's telemetry:
 | Mode | Data source | Color scale |
 |---|---|---|
 | Overview | Current cross-source summary | ON/OFF, compact watts, scheduler state, CPU/GPU, and cluster |
-| Temperature | IPMI SDR inlet/exhaust | Green (cool) → amber → red (hot) |
-| Power | IPMI SDR power consumption | Green (low) → amber → red (high) |
-| CPU | IPMI SDR CPU usage % | Green → amber → red |
-| GPU | nvidia-smi utilization % | Green → amber → red (activity palette) |
+| Temperature | IPMI SDR inlet/exhaust | Dark green (cool) → amber → red (hot) |
+| Power | IPMI SDR power consumption | Dark green (low) → amber → red (high) |
+| CPU | IPMI SDR CPU usage % | Dark green → amber → red |
+| GPU | nvidia-smi utilization % | Dark green → amber → red |
 | Slurm | scontrol node state | Discrete colors per state |
 | Health | Derived from power + SSH + Slurm | Discrete colors per health state |
 | Power State | Current IPMI plus positive SSH/Slurm evidence | ON (green), OFF (dark) |

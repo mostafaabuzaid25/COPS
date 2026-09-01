@@ -5,13 +5,13 @@ for (file in sort(list.files("R", pattern = "\\.R$", full.names = TRUE))) source
 
 expect <- function(ok, message) if (!isTRUE(ok)) stop(message, call. = FALSE)
 
-server_slot <- function(device, height = 1L) list(
+server_slot <- function(device, height = 1L, ru = 42L) list(
   device = device, kind = "server", is_origin = TRUE,
-  is_server = TRUE, height = height
+  is_server = TRUE, height = height, ru = ru
 )
-infra_slot <- function(device) list(
+infra_slot <- function(device, ru = 40L) list(
   device = device, kind = "switch", is_origin = TRUE,
-  is_server = FALSE, height = 1L
+  is_server = FALSE, height = 1L, ru = ru
 )
 
 fixture <- list(
@@ -19,6 +19,7 @@ fixture <- list(
     KH01 = list(
       rack = "KH01", height = 42L, free_units = 38L,
       power_w = 1200, power_servers_reporting = 1L, power_servers_missing = 1L,
+      pdu_slots = list(list(amps = "60", voltage = "240", phase = "3")),
       slots = list(server_slot("node01", 2L), server_slot("node02"), infra_slot("sw01"))
     ),
     KH02 = list(
@@ -48,6 +49,15 @@ expect(identical(summary$powered_on, 2L) && identical(summary$powered_off, 1L),
        "rack scorecard must summarize live BMC power state")
 expect(identical(summary$active_placements, 3L),
        "rack scorecard must total active placements on resolved rack nodes")
+expect(abs(cops_rack_pdu_capacity_w(fixture$racks$KH01) - (60 * 240 * sqrt(3))) < 0.01,
+       "rack header power scale must use complete configured PDU ratings")
+rack_markup <- as.character(cops_render_rack(fixture$racks$KH01, fixture$nodes, "overview"))
+expect(grepl("cops-rack-power-summary", rack_markup, fixed = TRUE) &&
+       grepl("1.20 kW", rack_markup, fixed = TRUE) &&
+       grepl('role="progressbar"', rack_markup, fixed = TRUE) &&
+       !grepl("cops-rack-info-btn", rack_markup, fixed = TRUE) &&
+       !grepl("cops-rack-meta", rack_markup, fixed = TRUE),
+       "rack power must be visible beside the rack name without a hover control")
 
 expect(identical(cops_rack_filtered_names(fixture, "kh02"), "KH02"),
        "rack search must match rack names")
@@ -97,6 +107,9 @@ expect(grepl('rack_page_size <- reactiveVal(8L)', app, fixed = TRUE) &&
 expect(grepl(".cops-rack-grid .cops-slot-hostname", base_css, fixed = TRUE) &&
        grepl("text-overflow: clip", base_css, fixed = TRUE),
        "rack hostnames must use the non-truncating label style")
+expect(grepl("cops-rack-power-track", base_css, fixed = TRUE) &&
+       !grepl("cops-rack-info-btn", base_css, fixed = TRUE),
+       "rack header must use the visible draw bar and remove the legacy info hover")
 expect(grepl("cops-rack-keybar", app, fixed = TRUE) &&
        grepl("cops-rack-key-card", app, fixed = TRUE) &&
        grepl(".cops-rack-keybar", css, fixed = TRUE) &&

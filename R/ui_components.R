@@ -158,11 +158,7 @@ cops_ds_progress <- function(value, max_value = 100, unit = "percent", kind = "g
   if (is.null(cap)) {
     cap <- if (unit == "percent") "OF 100%" else paste("/", round(m, 1), unit)
   }
-  fill <- if (!is.null(mode) && mode %in% c("cpu", "temperature", "power", "gpu", "memory")) {
-    paste0("background:", cops_bar_color(pct / 100), ";")
-  } else if (!is.null(mode) && mode == "activity") {
-    "background:var(--cops-ds-accent);"
-  } else ""
+  fill <- cops_progress_fill_style(pct / 100)
   div(class = paste("cops-ds-progress", kind),
     div(class = "cops-ds-progress-bar",
         style = sprintf("width:%.2f%%; %s", pct, fill)),

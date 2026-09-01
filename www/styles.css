@@ -420,7 +420,7 @@ body {
   width: 100%;
 }
 .cops-rack-header {
-  display: flex; align-items: baseline; gap: 6px;
+  display: flex; align-items: center; gap: 10px;
   padding: 6px 2px; border-bottom: 1px solid var(--cops-border);
   margin-bottom: 6px;
   width: 100%;
@@ -429,28 +429,64 @@ body {
   font-family: var(--cops-mono); font-size: 16px; font-weight: 700;
   letter-spacing: 0.08em; color: var(--cops-rack-text);
   white-space: nowrap;
-  cursor: help;
+  flex: 0 0 auto;
+}
+.cops-rack-power-summary {
+  display: grid;
+  grid-template-columns: auto minmax(54px, 96px) auto;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  margin: 0 auto;
+  font-family: var(--cops-mono);
+}
+.cops-rack-power-value {
+  color: var(--cops-rack-text);
+  font-size: 10px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.cops-rack-power-reading {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  white-space: nowrap;
+}
+.cops-rack-power-label {
+  color: var(--cops-rack-text-dim);
+  font-size: 7px;
+  font-weight: 800;
+  letter-spacing: .08em;
+}
+.cops-rack-power-track {
+  width: 100%;
+  height: 7px;
+  overflow: hidden;
+  border: 1px solid var(--cops-rack-slot-border);
+  border-radius: 999px;
+  background: var(--cops-rack-bg);
+}
+.cops-rack-power-fill {
+  height: 100%;
+  min-width: 2px;
+  border-radius: inherit;
+  transition: width .2s ease;
+}
+.cops-rack-power-coverage {
+  color: var(--cops-rack-text-dim);
+  font-size: 8px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.cops-rack-power-summary.is-reference .cops-rack-power-track { border-style: dashed; }
+.cops-rack-power-summary.is-unavailable {
+  display: flex;
   flex: 1 1 auto;
+  justify-content: center;
+  color: var(--cops-rack-text-dim);
+  font-size: 9px;
 }
-.cops-rack-info-btn {
-  display: inline-flex; align-items: center; justify-content: center;
-  width: 16px; height: 16px; border-radius: 50%;
-  background: var(--cops-bg-3); border: 1px solid var(--cops-border-2);
-  color: var(--cops-text-dim); font-size: 10px; font-weight: 700;
-  cursor: pointer; user-select: none; flex-shrink: 0;
-  line-height: 1;
-}
-.cops-rack-info-btn:hover {
-  border-color: var(--cops-accent); color: var(--cops-accent);
-}
-.cops-rack-meta {
-  font-family: var(--cops-mono); font-size: 10px; color: var(--cops-rack-text-dim);
-  padding: 4px 6px; margin-bottom: 4px;
-  background: var(--cops-rack-bg); border: 1px solid var(--cops-rack-slot-border);
-  border-radius: 2px;
-  display: none;
-}
-.cops-rack-meta-show { display: block; }
 
 .cops-rack {
   border: 2px solid var(--cops-rack-border);

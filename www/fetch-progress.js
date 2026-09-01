@@ -164,7 +164,12 @@
 
     var bar = byId("cops_fetch_progress_bar");
     var track = byId("cops_fetch_progress_track");
-    if (bar) bar.style.width = percent.toFixed(2) + "%";
+    if (bar) {
+      bar.style.width = percent.toFixed(2) + "%";
+      bar.style.backgroundImage = "linear-gradient(90deg,#0B5D1E 0%,#B77900 58%,#C62828 100%)";
+      bar.style.backgroundSize = (percent > 0 ? (10000 / percent) : 10000).toFixed(2) + "% 100%";
+      bar.style.backgroundPosition = "left center";
+    }
     if (track) track.setAttribute("aria-valuenow", percent.toFixed(1));
 
     text("cops_fetch_complete", finished.toLocaleString());

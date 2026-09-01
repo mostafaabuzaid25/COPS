@@ -116,9 +116,8 @@ cops_progress_metric <- function(m, unit = "percent", max_value = 100,
   tone <- if (identical(palette, "activity")) "activity" else if (pct >= 90) {
     "bad"
   } else if (pct >= 75) "warn" else "good"
-  fill_col <- if (!identical(palette, "activity")) cops_bar_color(pct / 100) else NULL
   fill_style <- sprintf("width: %.1f%%;", pct)
-  if (!is.null(fill_col)) fill_style <- paste0(fill_style, " background:", fill_col, ";")
+  fill_style <- paste0(fill_style, cops_progress_fill_style(pct / 100))
   div(class = "cops-meter",
     div(class = "cops-meter-head",
       span(class = "cops-meter-value", cops_fmt_num(value, unit, digits)),
@@ -515,15 +514,10 @@ cops_gpu_bar <- function(label, value, max_value = 100, unit = "percent",
   tone <- if (identical(palette, "activity")) "activity" else if (pct >= 90) {
     "bad"
   } else if (pct >= 75) "warn" else "good"
-  fill_col <- if (identical(palette, "load")) {
-    cops_bar_color(pct / 100)
-  } else if (identical(palette, "activity")) {
-    "var(--cops-ds-accent)"
-  } else NULL
   val_text <- cops_fmt_num(value, unit, digits)
   max_text <- cops_fmt_num(max_value, unit, 0)
   fill_style <- sprintf("width: %.1f%%;", pct)
-  if (!is.null(fill_col)) fill_style <- paste0(fill_style, " background:", fill_col, ";")
+  fill_style <- paste0(fill_style, cops_progress_fill_style(pct / 100))
   div(class = "cops-gpu-metric",
     div(class = "cops-gpu-metric-head",
       span(class = "cops-gpu-metric-label", label),
@@ -550,15 +544,10 @@ cops_gpu_bar_inline <- function(value, max_value = 100, unit = "percent",
   tone <- if (identical(palette, "activity")) "activity" else if (pct >= 90) {
     "bad"
   } else if (pct >= 75) "warn" else "good"
-  fill_col <- if (identical(palette, "load")) {
-    cops_bar_color(pct / 100)
-  } else if (identical(palette, "activity")) {
-    "var(--cops-ds-accent)"
-  } else NULL
   val_text <- cops_fmt_num(value, unit, digits)
   max_text <- cops_fmt_num(max_value, unit, 0)
   fill_style <- sprintf("width: %.1f%%;", pct)
-  if (!is.null(fill_col)) fill_style <- paste0(fill_style, " background:", fill_col, ";")
+  fill_style <- paste0(fill_style, cops_progress_fill_style(pct / 100))
   div(class = "cops-gpu-bar-track", role = "progressbar",
       `aria-valuenow` = round(value, digits), `aria-valuemin` = 0,
       `aria-valuemax` = max_value,
@@ -709,7 +698,8 @@ cops_cpu_diagram <- function(node) {
         # Utilization bar at bottom of die
         div(class = "cops-cpu-die-bar",
           div(class = paste("cops-cpu-die-bar-fill", paste0("cops-meter-", core_tone)),
-              style = sprintf("width: %.1f%%; background:%s;", util_pct, cops_bar_color(util_pct / 100))),
+              style = sprintf("width: %.1f%%;%s", util_pct,
+                              cops_progress_fill_style(util_pct / 100))),
           span(class = "cops-cpu-die-bar-text",
                if (is.finite(cpu_pct)) sprintf("%.1f%%", cpu_pct) else "--"))
       )

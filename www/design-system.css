@@ -182,12 +182,9 @@
 .cops-ds-progress-bar {
   height: 100%;
   border-radius: var(--cops-ds-radius-sm);
-  background: var(--cops-ds-good);
+  background-image: linear-gradient(90deg,#0B5D1E 0%,#B77900 58%,#C62828 100%);
   transition: width 0.2s ease;
 }
-.cops-ds-progress.warn .cops-ds-progress-bar { background: var(--cops-ds-warn); }
-.cops-ds-progress.bad  .cops-ds-progress-bar { background: var(--cops-ds-bad); }
-.cops-ds-progress.info .cops-ds-progress-bar { background: var(--cops-ds-info); }
 .cops-ds-progress-text {
   position: absolute; top: 0; left: 0; right: 0; bottom: 0;
   display: flex; align-items: center; justify-content: space-between;

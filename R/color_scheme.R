@@ -392,7 +392,7 @@ cops_metric_palette <- function(mode, theme, n = 9) {
     heat            = safe(sequential_hcl(n, palette = "Heat")),
     sequential_blue = safe(sequential_hcl(n, palette = "Blues 2")),
     rag             = safe(grDevices::colorRampPalette(c("#2ecc71", "#f1c40f", "#e74c3c"))(n)),
-    green_red       = safe(grDevices::colorRampPalette(c("#2ecc71", "#e74c3c"))(n)),
+    green_red       = safe(grDevices::colorRampPalette(c("#0B5D1E", "#B77900", "#C62828"))(n)),
     ylorrd          = safe(grDevices::colorRampPalette(c("#ffffcc", "#feb24c", "#f03b20"))(n)),
     safe(viridis(n))
   )
@@ -440,7 +440,8 @@ cops_metric_color <- function(mode, fraction) {
   sprintf("#%02X%02X%02X", rgb[1,1], rgb[2,1], rgb[3,1])
 }
 
-COPS_BAR_PALETTE <- grDevices::colorRampPalette(c("#2ecc71", "#f1c40f", "#e74c3c"))(9)
+COPS_BAR_PALETTE <- grDevices::colorRampPalette(c("#0B5D1E", "#B77900", "#C62828"))(9)
+COPS_PROGRESS_GRADIENT <- "linear-gradient(90deg,#0B5D1E 0%,#B77900 58%,#C62828 100%)"
 
 #' Green-yellow-red colour for load/temperature/power bars.
 #' Fraction in [0, 1] (0 = green, 1 = red).
@@ -457,6 +458,20 @@ cops_bar_color <- function(fraction) {
   hi  <- col2rgb(COPS_BAR_PALETTE[i + 1])
   rgb <- round(low + t * (hi - low))
   sprintf("#%02X%02X%02X", rgb[1,1], rgb[2,1], rgb[3,1])
+}
+
+#' CSS for a progress fill that preserves its position on the global scale.
+#'
+#' The background is enlarged inversely to the fill width. A 25% fill therefore
+#' displays the first quarter of the same dark-green-to-red gradient instead of
+#' compressing the entire gradient (and red) into a low-utilization sliver.
+cops_progress_fill_style <- function(fraction) {
+  if (!is.finite(fraction)) fraction <- 0
+  fraction <- max(0, min(1, fraction))
+  percent <- 100 * fraction
+  background_size <- if (percent > 0) 10000 / percent else 10000
+  sprintf("background-image:%s;background-size:%.2f%% 100%%;background-position:left center;",
+          COPS_PROGRESS_GRADIENT, background_size)
 }
 
 #' Colour for a BMC power-state label (on / off / unknown).

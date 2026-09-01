@@ -16,6 +16,13 @@ for (mode in COPS_METRIC_MODES) {
   if (!("green_red" %in% unname(COPS_METRIC_THEME_CHOICES[[mode]])))
     fail(paste("Green-Red is unavailable for metric", mode))
 }
+if (cops_bar_color(0) != "#0B5D1E" || cops_bar_color(1) != "#C62828")
+  fail("Global progress scale must run from dark green to red")
+gradient_style <- cops_progress_fill_style(0.5)
+if (!grepl("#0B5D1E", gradient_style, fixed = TRUE) ||
+    !grepl("#C62828", gradient_style, fixed = TRUE) ||
+    !grepl("background-size:200.00%", gradient_style, fixed = TRUE))
+  fail("Progress fills must preserve the global dark-green-to-red gradient scale")
 
 # --- Test 1: node_types theme dispatch returns a palette, not defaults --------
 defaults <- COPS_TYPE_DEFAULTS

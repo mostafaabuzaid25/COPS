@@ -10,6 +10,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Rack power header and global progress scale
+
+- Replaced the rack-header power hover control with an always-visible observed
+  draw, reporting coverage, and compact progress bar beside each rack name.
+- Used complete configured PDU current/voltage/phase ratings when available and
+  an explicitly identified 30 kW visual reference otherwise.
+- Standardized telemetry and capacity progress colors on a dark-green through
+  amber to red scale, including activity meters.
+
 ### Notification email table layout
 
 - Prevented long rule values such as `NOT_INSTALLED` from overlapping cluster

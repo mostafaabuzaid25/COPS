@@ -26,6 +26,10 @@ RACK_MODE_LABELS <- c(
   power_state  = "Power State"
 )
 
+# Visual reference used only when a rack has observed draw but no complete PDU
+# electrical rating. It is shown as a reference (not reported as capacity).
+COPS_RACK_POWER_REFERENCE_W <- 30000
+
 # Node type colour vector is now loaded from R/color_scheme.R
 
 #' Get the color for a cluster by its name (internal or display).
@@ -453,20 +457,72 @@ cops_render_rack <- function(rack, nodes, mode = "overview") {
 
   div(class = "cops-rack-wrap",
     div(class = "cops-rack-header",
-      div(class = "cops-rack-name",
-          title = cops_rack_summary_text(rack),
-          rack$rack),
-      div(class = "cops-rack-info-btn",
-          title = cops_rack_summary_text(rack),
-          onclick = "var m=this.parentNode.querySelector('.cops-rack-meta'); m.classList.toggle('cops-rack-meta-show'); return false;",
-          "\u24d8")
+      div(class = "cops-rack-name", rack$rack),
+      cops_rack_power_header_ui(rack)
     ),
-    div(class = "cops-rack-meta", cops_rack_summary_text(rack)),
     div(class = "cops-rack-chassis",
       cops_render_vertical_pdu_rail(pdu_slots, "left", rack_height),
       div(class = "cops-rack", rows),
       cops_render_vertical_pdu_rail(pdu_slots, "right", rack_height)
     )
+  )
+}
+
+#' Sum configured PDU apparent-power ratings for a rack.
+#'
+#' A rating is used only when current, voltage, and phase are all explicit.
+#' Missing electrical evidence is never silently filled with a site default.
+cops_rack_pdu_capacity_w <- function(rack) {
+  slots <- rack$pdu_slots %||% list()
+  if (!length(slots)) return(NA_real_)
+  ratings <- vapply(slots, function(pdu) {
+    amps <- suppressWarnings(as.numeric(cops_rack_scalar(pdu$amps, "")))
+    volts <- suppressWarnings(as.numeric(cops_rack_scalar(pdu$voltage, "")))
+    phase <- cops_rack_scalar(pdu$phase, "")
+    if (!is.finite(amps) || !is.finite(volts) || !(phase %in% c("1", "3"))) {
+      return(NA_real_)
+    }
+    amps * volts * if (identical(phase, "3")) sqrt(3) else 1
+  }, numeric(1))
+  ratings <- ratings[is.finite(ratings) & ratings > 0]
+  if (!length(ratings)) NA_real_ else sum(ratings)
+}
+
+#' Always-visible rack-header draw summary (replaces the former info hover).
+cops_rack_power_header_ui <- function(rack) {
+  draw <- cops_safe_num(rack$power_w, NA_real_)
+  reporting <- as.integer(cops_safe_num(rack$power_servers_reporting, 0))
+  missing <- as.integer(cops_safe_num(rack$power_servers_missing, 0))
+  expected <- reporting + missing
+  if (!is.finite(draw) || reporting < 1L) {
+    return(div(class = "cops-rack-power-summary is-unavailable",
+               span(class = "cops-rack-power-label", "DRAW —")))
+  }
+
+  rated <- cops_rack_pdu_capacity_w(rack)
+  scale <- if (is.finite(rated) && rated > 0) rated else COPS_RACK_POWER_REFERENCE_W
+  scale_kind <- if (is.finite(rated) && rated > 0) "rated" else "reference"
+  percent <- max(0, min(100, 100 * draw / scale))
+  coverage <- if (expected > 0L) sprintf("%d/%d", reporting, expected) else ""
+  detail <- if (identical(scale_kind, "rated")) {
+    sprintf("%.2f kW observed of %.1f kW configured PDU rating", draw / 1000, scale / 1000)
+  } else {
+    sprintf("%.2f kW observed; %.0f kW visual reference because PDU capacity is incomplete",
+            draw / 1000, scale / 1000)
+  }
+
+  div(class = paste("cops-rack-power-summary", paste0("is-", scale_kind)),
+      `aria-label` = paste(detail, if (nzchar(coverage)) paste0("; ", coverage, " servers reporting") else ""),
+    span(class = "cops-rack-power-reading",
+         span(class = "cops-rack-power-label", "DRAW"),
+         span(class = "cops-rack-power-value", sprintf("%.2f kW", draw / 1000))),
+    div(class = "cops-rack-power-track", role = "progressbar",
+        `aria-valuenow` = round(draw), `aria-valuemin` = 0, `aria-valuemax` = round(scale),
+      div(class = "cops-rack-power-fill",
+          style = sprintf("width:%.2f%%;%s", percent,
+                          cops_progress_fill_style(percent / 100)))
+    ),
+    if (nzchar(coverage)) span(class = "cops-rack-power-coverage", coverage) else NULL
   )
 }
 

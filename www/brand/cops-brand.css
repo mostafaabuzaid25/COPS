@@ -6,7 +6,7 @@
    * state colours are the strongest signal inside a rack node;
    * hardware type is shown as a thin left edge, not a full fill;
    * cluster identity is a soft outlined badge;
-   * continuous metrics use the Viridis-style scale.
+   * continuous metrics use the global dark-green-to-red scale.
    ========================================================================== */
 
 /* --------------------------------------------------------------------------
@@ -39,9 +39,9 @@
   --cops-accent-dim:   #2b6fc7;
 
   /* Categorical status: green / amber / red */
-  --cops-good:         #2FB344;
-  --cops-warn:         #F5A300;
-  --cops-bad:          #F03E3E;
+  --cops-good:         #0B5D1E;
+  --cops-warn:         #B77900;
+  --cops-bad:          #C62828;
 
   /* Map design-system progress-bar tokens to the active COPS schema so
      node-drawer bars follow theme changes instead of hard-coded defaults. */
@@ -49,6 +49,21 @@
   --cops-ds-warn:      var(--cops-warn);
   --cops-ds-bad:       var(--cops-bad);
   --cops-ds-info:      var(--cops-accent);
+  --cops-progress-gradient: linear-gradient(90deg,#0B5D1E 0%,#B77900 58%,#C62828 100%);
+}
+
+/* Global progress fallback. R/JS renderers expand this gradient to the full
+   track scale; these rules cover framework and static bars as well. */
+.shiny-progress .bar,
+.shiny-progress .progress-bar,
+.cops-ds-progress-bar,
+.cops-meter-fill,
+.cops-gpu-bar-fill,
+.cops-cpu-die-bar-fill,
+.cops-fetch-progress-bar,
+.cops-rack-power-fill {
+  background-color: #0B5D1E;
+  background-image: var(--cops-progress-gradient);
 }
 
 /* --------------------------------------------------------------------------
