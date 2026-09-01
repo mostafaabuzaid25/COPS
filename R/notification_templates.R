@@ -16,7 +16,7 @@ COPS_NOTIFICATION_TEMPLATES <- list(
       "CA expires: {{ca_expires}}",
       "",
       "Install the attached CA in your operating system's trusted root store, then open {{cops_url}}.",
-      "Go to the COPS login page, click \"Request access\" and enter your username to complete authenticator setup.",
+      "Go to the COPS login page, click \"First-time authenticator setup\" and enter your username to complete authenticator setup.",
       "No invitation code is needed.",
       "COPS does not request or issue a browser client certificate.",
       "",

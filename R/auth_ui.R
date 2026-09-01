@@ -92,7 +92,7 @@ cops_login_ui <- function(prefill_username = "") {
         br(),
         actionLink("cops_https_ca_start", "Get HTTPS root CA"),
         br(),
-        actionLink("cops_enroll_start", "Request access"),
+        actionLink("cops_enroll_start", "First-time authenticator setup"),
         br(),
         actionLink("cops_reset_start", "Lost authenticator? Reset")
       )

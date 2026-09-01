@@ -50,7 +50,7 @@ asks for a certificate private key.
 
 ### First-time TOTP setup
 
-1. Select **Request access** from the sign-in page.
+1. Select **First-time authenticator setup** from the sign-in page.
 2. Enter your Linux username.
 3. Enter the code sent to your institutional email address.
 4. Scan the QR code with an authenticator or save the displayed secret.
