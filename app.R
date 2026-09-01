@@ -633,10 +633,10 @@ server <- function(input, output, session) {
     }
   }, ignoreInit = TRUE)
 
-  rack_mode <- reactiveVal("slurm")
+  rack_mode <- reactiveVal("overview")
   rack_page <- reactiveVal(1)
   rack_page_size <- reactiveVal(12)
-  rack_one_row <- reactiveVal(FALSE)
+  rack_row_count <- reactiveVal(2)
   rack_pdu_trigger <- reactiveVal(0)
   rack_pdu_selected <- reactiveVal(NULL)
 
@@ -1009,15 +1009,11 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   observeEvent(input$rack_rows, {
-    rack_one_row(!rack_one_row())
+    rows <- suppressWarnings(as.integer(input$rack_rows))
+    if (!is.finite(rows) || rows < 1L) rows <- 2L
+    rack_row_count(rows)
     rack_page(1)
   }, ignoreInit = TRUE)
-
-  observe({
-    label <- if (isTRUE(rack_one_row())) "Single row" else "Two rows"
-    updateActionButton(session, "rack_rows", label = label,
-                       icon = icon(if (isTRUE(rack_one_row())) "grip-lines" else "grip-horizontal"))
-  })
 
   # --- add / remove racks ---------------------------------------------------
 
@@ -1188,8 +1184,8 @@ server <- function(input, output, session) {
     active <- rack_mode()
     # Reset removed/legacy modes (e.g. old "cluster" mode) to the default
     if (!(active %in% names(RACK_MODE_LABELS))) {
-      rack_mode("slurm")
-      active <- "slurm"
+      rack_mode("overview")
+      active <- "overview"
     }
     cops_rack_mode_nav_ui(active)
   })
@@ -1432,18 +1428,15 @@ server <- function(input, output, session) {
     } else NULL
 
     per_page <- rack_page_size()
-    one_row <- isTRUE(rack_one_row())
-    if (one_row) {
-      wrap_class <- "cops-rack-view-wrap cops-rack-view-nowrap"
-      grid_style <- sprintf("grid-template-columns: repeat(%d, minmax(360px, 1fr));", per_page)
-    } else {
-      cols <- max(1L, as.integer(ceiling(per_page / 2)))
-      wrap_class <- "cops-rack-view-wrap"
-      grid_style <- sprintf("grid-template-columns: repeat(%d, minmax(360px, 1fr));", cols)
-    }
+    rows <- max(1L, as.integer(rack_row_count()))
+    if (rows > per_page) rows <- per_page
+    cols <- max(1L, as.integer(ceiling(per_page / rows)))
+    wrap_class <- "cops-rack-view-wrap"
+    grid_style <- sprintf("grid-template-columns: repeat(%d, minmax(360px, 1fr));", cols)
 
     mode_legend <- cops_render_legend(rack_mode())
     mode_heading <- switch(rack_mode(),
+      overview    = "Overview",
       slurm       = "Slurm State",
       health      = "Health",
       power_state = "Power State",

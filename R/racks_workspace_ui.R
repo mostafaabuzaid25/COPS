@@ -106,14 +106,14 @@ cops_rack_workspace_summary <- function(data) {
   )
 }
 
-cops_rack_mode_nav_ui <- function(active = "slurm") {
+cops_rack_mode_nav_ui <- function(active = "overview") {
   groups <- list(
-    `Operations` = c(slurm = "Scheduler", health = "Health", power_state = "Power state"),
+    `Operations` = c(overview = "Overview", slurm = "Scheduler", health = "Health", power_state = "Power state"),
     `Facilities` = c(temperature = "Thermal", power = "Power draw"),
     `Utilization` = c(cpu = "CPU", gpu = "GPU")
   )
   icons <- c(
-    slurm = "layer-group", health = "heartbeat", power_state = "power-off",
+    overview = "table-cells-large", slurm = "layer-group", health = "heartbeat", power_state = "power-off",
     temperature = "thermometer-half", power = "bolt", cpu = "microchip", gpu = "display"
   )
   div(class = "cops-rack-view-tab-groups", lapply(names(groups), function(group_name) {
@@ -176,8 +176,10 @@ cops_racks_workspace_ui <- function() {
           selectInput("rack_page_size", "Racks per page",
                       choices = setNames(as.character(1:12), 1:12),
                       selected = "12", selectize = FALSE)),
-        actionButton("rack_rows", "2 rows", icon = icon("grip-horizontal"),
-                     class = "cops-ds-btn cops-ds-btn-outline")
+        div(class = "cops-page-size",
+          selectInput("rack_rows", "Rows per rack",
+                      choices = c("2" = "2", "4" = "4", "6" = "6", "8" = "8"),
+                      selected = "2", selectize = FALSE))
       ),
       div(class = "cops-racks-control-spacer"),
       div(class = "cops-racks-control-group cops-racks-actions",

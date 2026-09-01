@@ -15,6 +15,7 @@
 #     this file decides appearance only, never what a metric means.
 
 RACK_MODE_LABELS <- c(
+  overview     = "Overview",
   temperature  = "Thermal",
   power        = "Power Draw",
   cpu          = "CPU",
@@ -266,19 +267,9 @@ cops_slot_appearance <- function(mode_value, mode, node = NULL) {
     return(list(colour = "#2a2f3a", text = txt, unavailable = TRUE))
   }
 
-  # Unavailable metrics: distinct muted styling plus an explicit reason.
+  # Unavailable metrics: no MISSING or failure badges; show a neutral dash.
   if (!identical(status, "ok")) {
-    text <- switch(status,
-      "unsupported"           = if (nzchar(label)) label else "N/A",
-      "ssh_unreachable"       = "SSH UNREACHABLE",
-      "authentication_failed" = "SSH AUTH FAIL",
-      "host_key_error"        = "SSH HOST KEY",
-      "timeout"               = "TIMEOUT",
-      "driver_error"          = "GPU DRIVER ERR",
-      "bmc_unreachable"       = "BMC UNREACHABLE",
-      "not_collected"         = cops_slot_protocol_badge(node),
-      toupper(status))
-    return(list(colour = "#343b48", text = text, unavailable = TRUE))
+    return(list(colour = "#343b48", text = "\u2014", unavailable = TRUE))
   }
 
   if (identical(mode, "bare_metal")) {
@@ -389,6 +380,34 @@ cops_render_vertical_pdu_rail <- function(pdu_slots, side, rack_height) {
 #' @param rack   Backend rack object (slots, height, power_w, ...).
 #' @param nodes  Named list of normalized node objects.
 #' @param mode   Active rack mode.
+cops_overview_badges <- function(node) {
+  if (is.null(node) || !is.list(node)) {
+    return(list(badges = list(list(text = "OFF", colour = "#1a1d24")),
+                colour = "#1a1d24"))
+  }
+  operating_state <- cops_rack_node_operating_state(node)
+  if (operating_state %in% c("off", "offline")) {
+    return(list(badges = list(list(text = "OFF", colour = "#1a1d24")),
+                colour = "#1a1d24"))
+  }
+  modes <- c("slurm", "health", "temperature", "power", "cpu", "gpu")
+  badges <- list()
+  for (m in modes) {
+    mv <- if (!is.null(node$modes) && !is.null(node$modes[[m]])) node$modes[[m]] else NULL
+    look <- cops_slot_appearance(mv, m, node)
+    if (!is.null(look) && !isTRUE(look$unavailable) && !identical(look$text, "\u2014") &&
+        !identical(look$text, "N/A") && !identical(look$text, "NO DATA") &&
+        !identical(look$text, "OFF") && nzchar(look$text)) {
+      badges <- c(badges, list(look))
+    }
+  }
+  if (length(badges) == 0) {
+    return(list(badges = list(list(text = "\u2014", colour = "#6b7280")),
+                colour = "#6b7280"))
+  }
+  list(badges = badges, colour = badges[[1]]$colour)
+}
+
 cops_render_rack <- function(rack, nodes, mode = "slurm") {
   if (is.null(rack)) return(div(class = "cops-empty", "No rack selected"))
   slots <- rack$slots
@@ -510,10 +529,59 @@ cops_render_slot <- function(slot, nodes, mode, rack_name = "") {
 
   # --- server ---
   device_name <- if (!is.null(slot$device) && is.character(slot$device) && length(slot$device) == 1) slot$device else ""
-  # Rack CSVs use legacy names (node01) while snapshot keys are Slurm names
-  # (nodet01); resolve so slots render live data instead of looking empty.
   resolved_name <- cops_resolve_node(device_name, nodes)
   node <- if (!is.null(resolved_name)) nodes[[resolved_name]] else NULL
+  operating_state <- if (!is.null(node)) cops_rack_node_operating_state(node) else "offline"
+
+  cluster_disp <- if (cops_cluster_exists(slot$cluster)) cops_cluster_display(slot$cluster) else ""
+  cc <- cops_cluster_color(slot$cluster)
+  cluster_badge <- if (nzchar(cluster_disp) && !is.null(slot$cluster) &&
+                       nzchar(slot$cluster) && slot$cluster != "unassigned") {
+    bg <- cops_darken_colour(cc)
+    span(class = "cops-slot-badge cops-slot-cluster",
+         title = sprintf("Cluster: %s", cluster_disp),
+         style = sprintf("color:#fff;background:%s;border:1px solid %s;", bg, bg),
+         cluster_disp)
+  } else NULL
+  node_type <- if (!is.null(node) && !is.null(node$type)) node$type else slot$node_class
+  type_colour <- cops_type_color(node_type)
+  slot_style <- sprintf("%s border-left-color:%s !important;", style, type_colour)
+  name_style <- sprintf("color:#fff;background:%s;padding:1px 5px;border-radius:2px;text-shadow:none;width:max-content;max-width:none;flex:0 0 auto;", type_colour)
+
+  if (identical(mode, "overview")) {
+    overview <- cops_overview_badges(node)
+    classes <- c("cops-slot", "cops-slot-server", "cops-slot-overview")
+    if (identical(slot$kind, "headnode")) classes <- c(classes, "cops-slot-headnode")
+    if (operating_state %in% c("off", "offline")) classes <- c(classes, "cops-slot-nodata")
+
+    metric_spans <- lapply(overview$badges, function(b) {
+      span(class = "cops-slot-badge cops-slot-state",
+           style = sprintf("color:#fff;background:%s;border:1px solid %s;max-width:100%%;overflow:hidden;text-overflow:ellipsis;font-size:10px;padding:0 4px;", b$colour, b$colour),
+           b$text)
+    })
+
+    return(div(class = "cops-ru",
+      div(class = "cops-ru-label", ru_labels),
+      div(
+        class = paste(classes, collapse = " "),
+        style = slot_style,
+        role = "button",
+        tabindex = "0",
+        `aria-label` = cops_slot_tooltip(device_name, node, NULL),
+        title = cops_slot_tooltip(device_name, node, NULL),
+        onclick = sprintf("Shiny.setInputValue('node_click', '%s', {priority:'event'});",
+                          cops_js_string(device_name)),
+        onkeydown = "if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}",
+        div(class = "cops-slot-name cops-slot-hostname", title = device_name,
+            style = name_style, device_name),
+        div(class = "cops-slot-value",
+            style = "display:flex;gap:3px;flex-wrap:wrap;align-items:center;",
+            metric_spans),
+        cluster_badge
+      )
+    ))
+  }
+
   mode_value <- if (identical(mode, "bare_metal") && !is.null(node)) {
     list(value = NULL, status = "ok",
          label = as.character(if (!is.null(node$cluster)) node$cluster else ""),
@@ -527,26 +595,6 @@ cops_render_slot <- function(slot, nodes, mode, rack_name = "") {
   if (identical(slot$kind, "headnode")) classes <- c(classes, "cops-slot-headnode")
   if (isTRUE(look$unavailable)) classes <- c(classes, "cops-slot-nodata")
   if (is.null(node))            classes <- c(classes, "cops-slot-unknown")
-
-  subtitle <- cops_slot_subtitle(node, mode)
-  # Cluster badge: small colored label, NOT a slot background or border
-  cluster_disp <- if (cops_cluster_exists(slot$cluster)) cops_cluster_display(slot$cluster) else ""
-  cc <- cops_cluster_color(slot$cluster)
-  cluster_badge <- if (nzchar(cluster_disp) && !is.null(slot$cluster) &&
-                       nzchar(slot$cluster) && slot$cluster != "unassigned") {
-    bg <- cops_darken_colour(cc)
-    span(class = "cops-slot-badge cops-slot-cluster",
-         title = sprintf("Cluster: %s", cluster_disp),
-         style = sprintf("color:#fff;background:%s;border:1px solid %s;", bg, bg),
-         cluster_disp)
-  } else NULL
-  node_type <- if (!is.null(node) && !is.null(node$type)) node$type else slot$node_class
-  type_colour <- cops_type_color(node_type)
-  # Hardware type is shown as a 4px left border (brand rule).  The node name
-  # itself is white text inside a coloured pill so it is readable and the type
-  # is instantly recognisable, like the Slurm state badge.
-  slot_style <- sprintf("%s border-left-color:%s !important;", style, type_colour)
-  name_style <- sprintf("color:#fff;background:%s;padding:1px 5px;border-radius:2px;text-shadow:none;width:max-content;max-width:none;flex:0 0 auto;", type_colour)
 
   div(class = "cops-ru",
     div(class = "cops-ru-label", ru_labels),
@@ -566,7 +614,6 @@ cops_render_slot <- function(slot, nodes, mode, rack_name = "") {
           span(class = "cops-slot-badge cops-slot-state",
                style = sprintf("color:#fff;background:%s;border:1px solid %s;max-width:100%%;overflow:hidden;text-overflow:ellipsis;", look$colour, look$colour),
                look$text)),
-      if (nzchar(subtitle)) div(class = "cops-slot-sub", subtitle) else NULL,
       cluster_badge
     )
   )
@@ -652,6 +699,10 @@ cops_slot_tooltip <- function(device, node, mode_value) {
 #' Legend for the active mode. Explicitly names the metric being shown so
 #' inlet temperature is never confused with GPU temperature (rule 11).
 cops_render_legend <- function(mode) {
+  if (identical(mode, "overview")) {
+    return(div(class = "cops-legend",
+      div(class = "cops-legend-note", "Compact multi-metric view showing available data only")))
+  }
   if (mode %in% c("slurm", "health", "power_state")) {
     pal <- switch(mode,
       slurm       = COPS_SLURM_COLOURS,
