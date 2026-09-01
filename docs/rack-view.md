@@ -76,14 +76,17 @@ indicators).
 
 ## Mode coloring
 
-The rack workspace groups its display tabs by operator task: **Operations**
-(Scheduler, Health, Power State), **Facilities** (Thermal, Power Draw), and
+The rack workspace lands on **Overview**, which shows node name, current
+`PWR ON/OFF`, available power draw, CPU utilization, GPU utilization, and the
+cluster badge together. It groups the remaining tabs by operator task:
+**Operations** (Scheduler, Health, Power State), **Facilities** (Thermal, Power Draw), and
 **Utilization** (CPU, GPU). These are recommended perspectives over the same
 physical layout, not separate data sources. Each view fills the slot body with
 a color derived from the node's telemetry:
 
 | Mode | Data source | Color scale |
 |---|---|---|
+| Overview | Current cross-source summary | Power state plus available power/CPU/GPU labels |
 | Temperature | IPMI SDR inlet/exhaust | Green (cool) → amber → red (hot) |
 | Power | IPMI SDR power consumption | Green (low) → amber → red (high) |
 | CPU | IPMI SDR CPU usage % | Green → amber → red |
@@ -94,12 +97,11 @@ a color derived from the node's telemetry:
 
 ### Powered-off and offline nodes
 
-Physical availability has precedence over the selected visualization. An
-explicit current BMC `off` result renders the slot as `OFF` in **every** rack
-mode. When BMC/SSH/scheduler evidence is missing or failed and no source proves
-the host is alive, the slot also renders `OFF`, labelled as offline/no current
-telemetry. This prevents an old temperature, utilization, or scheduler value
-from making an unavailable server look active in another tab.
+Physical availability has precedence in Overview. An explicit current BMC
+`off` result, or the absence of any positive BMC/SSH/scheduler evidence,
+renders `PWR OFF`; unavailable power, CPU, and GPU badges are omitted. Metric
+tabs show only node name, their selected current metric when available, and
+cluster. They never add `MISSING`, `FAILED`, or unrelated metric labels.
 
 Positive current evidence prevents false OFF labels: BMC `on`, a successful or
 authentication-reached SSH probe, or an operational Slurm state proves the
@@ -137,9 +139,9 @@ interlocks documented in [Security](security.md).
 | GPU DRIVER ERROR | Magenta | `#A03A6A` |
 | STALE | Gray | `#5A6070` |
 
-> **Color is never the only signal.** Every populated slot also renders text
-> (the metric value or state label). Unavailable data is hatched **and**
-> labelled. This is a hard invariant.
+> **Color is never the only signal.** Every available value also renders text.
+> Unavailable metrics use neutral styling and remain explained in the tooltip,
+> without adding failure-label clutter to the rack.
 
 ## Drain state
 

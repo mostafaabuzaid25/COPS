@@ -251,6 +251,27 @@
   border-radius: 6px;
   background: color-mix(in srgb, var(--cops-rack-bg) 94%, var(--cops-accent));
 }
+.cops-rack-view-wrap.is-overview .cops-rack-wrap { min-width: 500px; }
+.cops-slot-overview { gap: 4px; }
+.cops-slot-overview .cops-slot-overview-values {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  align-items: center;
+  gap: 3px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.cops-slot-overview .cops-slot-overview-metric {
+  flex: 0 0 auto;
+  max-width: none;
+  padding: 1px 3px;
+  overflow: visible;
+  font-size: 7px;
+  letter-spacing: .02em;
+  text-overflow: clip;
+}
+.cops-slot-overview .cops-slot-cluster { margin-left: auto; }
 .cops-racks-panel .cops-rack-header { margin-bottom: 7px; padding: 3px 1px 7px; }
 
 .cops-rack-chassis {

@@ -174,7 +174,7 @@ cops_racks_workspace_ui <- function() {
       div(class = "cops-racks-control-group cops-racks-layout-controls",
         div(class = "cops-page-size",
           selectInput("rack_page_size", "Racks per page",
-                      choices = c("2" = "2", "4" = "4", "8" = "8"),
+                      choices = c("2" = "2", "4" = "4", "6" = "6", "8" = "8"),
                       selected = "8", selectize = FALSE))
       ),
       div(class = "cops-racks-control-spacer"),
