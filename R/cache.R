@@ -20,10 +20,50 @@ COPS_CACHE_DIR <- if (!is.null(site$cache_dir) && nzchar(as.character(site$cache
 COPS_CACHE_FILE <- file.path(COPS_CACHE_DIR, "snapshot.json")
 COPS_COLLECTION_FILE <- if (!is.null(site$collection_merged_file) && nzchar(as.character(site$collection_merged_file[1]))) as.character(site$collection_merged_file[1]) else Sys.getenv("COPS_COLLECTION_FILE", "/etc/cops-hpc-ops/collection/merged/all.json")
 
-# In-memory cache keyed on mtime to avoid re-parsing the same JSON.
-# Caches the PARSED object, not just the text, so repeated reads within the
-# same mtime window return instantly without re-parsing.
+# In-memory cache keyed on path, mtime, and size to avoid re-parsing the same
+# JSON. Keep a small number of entries so the live and mounted Time Machine
+# snapshots can coexist without evicting one another. The limit is deliberately
+# an entry count rather than a TTL: snapshots are immutable for a given file
+# version and entries are invalidated immediately by the file signature.
 COPS_CACHE_LAST <- list(path = NULL, mtime = NULL, size = NULL, data = NULL)
+COPS_SNAPSHOT_CACHE <- new.env(parent = emptyenv())
+COPS_SNAPSHOT_CACHE_MAX_ENTRIES <- suppressWarnings(as.integer(
+  Sys.getenv("COPS_SNAPSHOT_CACHE_ENTRIES", "2")
+))
+if (is.na(COPS_SNAPSHOT_CACHE_MAX_ENTRIES) || COPS_SNAPSHOT_CACHE_MAX_ENTRIES < 1L) {
+  COPS_SNAPSHOT_CACHE_MAX_ENTRIES <- 2L
+}
+COPS_SNAPSHOT_CACHE_MAX_ENTRIES <- min(COPS_SNAPSHOT_CACHE_MAX_ENTRIES, 8L)
+
+cops_cache_file_id <- function(path, info = NULL) {
+  if (!is.character(path) || length(path) != 1L || !nzchar(path) || !file.exists(path)) {
+    return("missing")
+  }
+  if (is.null(info)) info <- file.info(path)
+  paste(
+    normalizePath(path, winslash = "/", mustWork = FALSE),
+    format(as.numeric(info$mtime), scientific = FALSE, digits = 16),
+    format(as.numeric(info$size), scientific = FALSE, digits = 16),
+    sep = "|"
+  )
+}
+
+cops_snapshot_cache_key <- function(path) {
+  normalizePath(path, winslash = "/", mustWork = FALSE)
+}
+
+cops_snapshot_cache_prune <- function() {
+  keys <- ls(COPS_SNAPSHOT_CACHE, all.names = TRUE)
+  excess <- length(keys) - COPS_SNAPSHOT_CACHE_MAX_ENTRIES
+  if (excess <= 0L) return(invisible(NULL))
+  accessed <- vapply(keys, function(key) {
+    value <- COPS_SNAPSHOT_CACHE[[key]]$accessed_at
+    if (is.null(value)) value <- as.POSIXct(0, origin = "1970-01-01")
+    as.numeric(value)
+  }, numeric(1))
+  rm(list = keys[order(accessed)][seq_len(excess)], envir = COPS_SNAPSHOT_CACHE)
+  invisible(NULL)
+}
 
 #' Resolve the observation currently shown by COPS. A Time Machine restore is
 #' a read-only display override stored separately from the collector's live
@@ -50,20 +90,22 @@ cops_cache_read_path <- function(path) {
   tryCatch({
     if (!is.character(path) || length(path) != 1L || !nzchar(path) || !file.exists(path)) return(NULL)
     info <- file.info(path)
-    # Return cached parsed object if mtime and size are unchanged.
-    # Checking both mtime and size guards against atomic-replace edge cases
-    # where a temp file is renamed onto the target within the same second.
-    if (identical(COPS_CACHE_LAST$path, path) &&
-        !is.null(COPS_CACHE_LAST$mtime) &&
-        COPS_CACHE_LAST$mtime == info$mtime &&
-        identical(COPS_CACHE_LAST$size, info$size) &&
-        !is.null(COPS_CACHE_LAST$data)) {
-      return(COPS_CACHE_LAST$data)
+    file_id <- cops_cache_file_id(path, info)
+    key <- cops_snapshot_cache_key(path)
+    if (exists(key, envir = COPS_SNAPSHOT_CACHE, inherits = FALSE)) {
+      cached <- COPS_SNAPSHOT_CACHE[[key]]
+      if (identical(cached$file_id, file_id) && !is.null(cached$data)) {
+        cached$accessed_at <- Sys.time()
+        COPS_SNAPSHOT_CACHE[[key]] <- cached
+        COPS_CACHE_LAST <<- list(path = path, mtime = info$mtime, size = info$size,
+                                data = cached$data)
+        return(cached$data)
+      }
     }
-    json <- readLines(path, warn = FALSE)
-    if (length(json) == 0) return(NULL)
-    envelope <- jsonlite::fromJSON(paste(json, collapse = "\n"),
-                                   simplifyVector = FALSE,
+    if (!is.finite(info$size) || info$size <= 0) return(NULL)
+    # Let jsonlite stream from the file instead of allocating a second 47 MB
+    # character vector and then pasting it into a third copy.
+    envelope <- jsonlite::fromJSON(path, simplifyVector = FALSE,
                                    simplifyDataFrame = FALSE,
                                    simplifyMatrix = FALSE)
     # The legacy cache stores {ok, command, data, error}.  The new collection
@@ -76,10 +118,15 @@ cops_cache_read_path <- function(path) {
             )
             else NULL
     if (!is.null(data)) {
-      COPS_CACHE_LAST$path <<- path
-      COPS_CACHE_LAST$mtime <<- info$mtime
-      COPS_CACHE_LAST$size <<- info$size
-      COPS_CACHE_LAST$data <<- data
+      COPS_SNAPSHOT_CACHE[[key]] <- list(
+        file_id = file_id,
+        content_id = digest::digest(path, algo = "xxhash64", file = TRUE),
+        data = data,
+        accessed_at = Sys.time()
+      )
+      cops_snapshot_cache_prune()
+      COPS_CACHE_LAST <<- list(path = path, mtime = info$mtime, size = info$size,
+                              data = data)
     }
     data
   }, error = function(e) {
@@ -92,6 +139,27 @@ cops_cache_read_path <- function(path) {
     }
     NULL
   })
+}
+
+#' Return the content fingerprint for a cached snapshot.
+#'
+#' The digest is computed once from the JSON file on a parse miss. Unlike
+#' digesting the large nested R object in every Shiny session, subsequent calls
+#' are constant-time. Reading is triggered when necessary so callers always get
+#' an ID for the current file version.
+cops_cache_content_id <- function(path = cops_cache_active_path()) {
+  if (!is.character(path) || length(path) != 1L || !nzchar(path) || !file.exists(path)) return("")
+  info <- file.info(path)
+  file_id <- cops_cache_file_id(path, info)
+  key <- cops_snapshot_cache_key(path)
+  entry <- if (exists(key, envir = COPS_SNAPSHOT_CACHE, inherits = FALSE)) {
+    COPS_SNAPSHOT_CACHE[[key]]
+  } else NULL
+  if (is.null(entry) || !identical(entry$file_id, file_id)) {
+    if (is.null(cops_cache_read_path(path))) return("")
+    entry <- COPS_SNAPSHOT_CACHE[[key]]
+  }
+  if (is.null(entry$content_id)) "" else as.character(entry$content_id)
 }
 
 #' Read the observation selected for display (live or Time Machine).

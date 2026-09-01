@@ -132,9 +132,11 @@ Then write the combined snapshot to `collection/merged/all.json`.
 #### 9. Cache
 
 The merged snapshot is the cache. Shiny reads it on a 1-second poll timer,
-checking mtime and size to avoid unnecessary re-parsing. A content hash
-(`xxhash64`) prevents redundant re-renders when the file is rewritten with
-identical data.
+checking path, mtime, and size to avoid unnecessary re-parsing. The process
+retains a bounded LRU of parsed snapshots, allowing the live and mounted Time
+Machine observations to coexist. A file content hash (`xxhash64`) is calculated
+once per version and prevents redundant re-renders when the file is rewritten
+with identical data.
 
 #### 9a. Snapshot history
 
@@ -160,6 +162,12 @@ snapshot. Cluster-only `cluster:<name>:view`/`:operate` sessions receive only
 matching nodes and rack slots; unrelated racks, facilities power, global
 issues, and unknown top-level fields are removed. A non-data administrator
 receives an empty operational snapshot.
+
+The merged and scoped view is cached across sessions with a bounded lifetime.
+Its key includes the snapshot hash, rack and PDU file versions, retired-asset
+version, and the exact sorted capability set. This avoids rebuilding the fleet
+view for equivalent sessions without allowing cached data to cross an
+authorization boundary.
 
 #### 11. Network model cache
 

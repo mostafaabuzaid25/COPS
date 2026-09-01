@@ -59,6 +59,27 @@ diag_text <- paste(readLines(Sys.getenv("COPS_DIAG_LOG"), warn = FALSE), collaps
 expect(grepl("snapshot_read_failed", diag_text, fixed = TRUE),
        "malformed snapshot failures are observable")
 
+# Parsed snapshots retain more than one immutable file version so switching
+# between live and Time Machine views does not repeatedly parse large JSON.
+snapshot_one <- file.path(test_root, "snapshot-one.json")
+snapshot_two <- file.path(test_root, "snapshot-two.json")
+writeLines('{"nodes":{"n1":{"node":"n1"}},"generated_at":"one"}', snapshot_one)
+writeLines('{"nodes":{"n2":{"node":"n2"}},"generated_at":"two"}', snapshot_two)
+one <- cops_cache_read_path(snapshot_one)
+two <- cops_cache_read_path(snapshot_two)
+expect(identical(names(one$nodes), "n1") && identical(names(two$nodes), "n2"),
+       "snapshot cache parses independent files")
+expect(identical(cops_cache_read_path(snapshot_one), one),
+       "snapshot cache retains the live entry after another path is read")
+one_id <- cops_cache_content_id(snapshot_one)
+expect(nzchar(one_id) && identical(one_id, cops_cache_content_id(snapshot_one)),
+       "snapshot content fingerprint is stable and cached")
+Sys.sleep(0.01)
+writeLines('{"nodes":{"n3":{"node":"n3"}},"generated_at":"three","padding":"changed"}', snapshot_one)
+updated <- cops_cache_read_path(snapshot_one)
+expect(identical(names(updated$nodes), "n3") && !identical(one_id, cops_cache_content_id(snapshot_one)),
+       "snapshot file changes invalidate parsed data and its fingerprint")
+
 source("R/auth.R")
 source("R/api_client.R")
 remote <- cops_ssh_remote_script("ZWNobyBvaw==")

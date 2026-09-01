@@ -46,6 +46,14 @@ NETWORK_FLOW_CACHE <- cachem::cache_mem(
   max_age = 3600,
   evict = "lru"
 )
+# Snapshot merging, retirement filtering, and capability redaction traverse the
+# complete fleet payload. Cache the resulting view across sessions, while the
+# key below keeps every authorization scope and configuration version isolated.
+VIEW_DATA_CACHE <- cachem::cache_mem(
+  max_size = 512 * 1024 * 1024,
+  max_age = 1800,
+  evict = "lru"
+)
 
 source("R/recommendations.R")
 source("R/report.R")
@@ -684,7 +692,8 @@ server <- function(input, output, session) {
 
   # The raw backend payload (before rack merge). Seeded from disk cache so
   # the first render is instant if a cache exists from a previous session.
-  raw_snapshot <- reactiveVal(cops_cache_read())
+  initial_snapshot <- cops_cache_read()
+  raw_snapshot <- reactiveVal(initial_snapshot)
   cache_mtime <- reactiveVal(NULL)
   refresh_in_progress <- reactiveVal(FALSE)
   time_machine_trigger <- reactiveVal(0L)
@@ -708,7 +717,7 @@ server <- function(input, output, session) {
   # content hash run solely when the file actually changed.  The hash prevents
   # redundant re-renders when the file was rewritten with identical data
   # (e.g. the same snapshot re-merged).
-  snapshot_hash <- reactiveVal("")
+  snapshot_hash <- reactiveVal(cops_cache_content_id())
   cache_size <- reactiveVal(NULL)
   observe({
     invalidateLater(1000, session)
@@ -723,7 +732,9 @@ server <- function(input, output, session) {
     cache_size(info$size)
     data <- cops_cache_read()
     if (!is.null(data)) {
-      new_hash <- digest::digest(data, algo = "xxhash64")
+      # The file digest is calculated once on a parse miss and retained beside
+      # the parsed snapshot. Avoid hashing the 47 MB nested object per session.
+      new_hash <- cops_cache_content_id()
       if (identical(new_hash, snapshot_hash())) {
         # Same content — just update mtime so we don't re-read next cycle
         cache_mtime(info$mtime)
@@ -748,6 +759,14 @@ server <- function(input, output, session) {
       return(NULL)
     }
     cops_load_local_racks(COPS_CONFIG$racks_file)
+  })
+  rack_layout_id <- reactive({
+    layout_trigger()
+    cops_cache_file_id(COPS_CONFIG$racks_file)
+  })
+  rack_pdu_id <- reactive({
+    rack_pdu_trigger()
+    cops_cache_file_id(cops_rack_pdu_path())
   })
 
   # Manual fast refresh: Slurm only (seconds)
@@ -799,7 +818,12 @@ server <- function(input, output, session) {
       data <- cops_merge_local_racks(data, local_layout)
     }
     cops_filter_snapshot_for_capabilities(data, session_capabilities())
-  })
+  }) |>
+    bindCache(
+      snapshot_hash(), rack_layout_id(), rack_pdu_id(), retired_store_version(),
+      paste(sort(unique(as.character(session_capabilities()))), collapse = "\037"),
+      cache = VIEW_DATA_CACHE
+    )
 
   #' Start the rule-based notification engine.
   cops_rule_server(input, output, session, rules_trigger, view_data, session_role,
