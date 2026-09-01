@@ -9,21 +9,45 @@
 library(grid)
 
 COPS_PDF_THEME_COLOR <- list(
-  page_bg     = "#000000",
-  rack_bg     = "#0a0a0a",
-  rack_border = "#333333",
-  rack_shadow = "#1a1a1a",
-  text        = "#f2f5f9",
-  text_dim    = "#8b949e",
-  text_mute   = "#6e7681",
-  empty_bg    = "#111111",
-  infra_bg    = "#1a1a1a",
-  network_accent  = "#4a7fa8",
-  storage_accent  = "#8a6da8",
-  infra_accent    = "#55617a",
-  headnode_accent = "#c9a227",
-  unknown_bg  = "#2a2a2a",
-  slot_border = "#000000"
+  page_bg     = '#000000',
+  rack_bg     = '#0a0a0a',
+  rack_border = '#333333',
+  rack_shadow = '#1a1a1a',
+  text        = '#f2f5f9',
+  text_dim    = '#8b949e',
+  text_mute   = '#6e7681',
+  empty_bg    = '#111111',
+  infra_bg    = '#1a1a1a',
+  infra_border = '#1a1a1a',
+  infra_text  = '#8b949e',
+  infra_label = '#6e7681',
+  network_accent  = '#4a7fa8',
+  storage_accent  = '#8a6da8',
+  infra_accent    = '#55617a',
+  headnode_accent = '#c9a227',
+  unknown_bg  = '#2a2a2a',
+  slot_border = '#222222'
+)
+
+COPS_PDF_THEME_BW <- list(
+  page_bg     = '#ffffff',
+  rack_bg     = '#ffffff',
+  rack_border = '#000000',
+  rack_shadow = NA,
+  text        = '#000000',
+  text_dim    = '#666666',
+  text_mute   = '#666666',
+  empty_bg    = NA,
+  infra_bg    = NA,
+  infra_border = '#000000',
+  infra_text  = '#000000',
+  infra_label = '#666666',
+  network_accent  = NA,
+  storage_accent  = NA,
+  infra_accent    = NA,
+  headnode_accent = NA,
+  unknown_bg  = NA,
+  slot_border = '#000000'
 )
 
 # Slurm state colors (from rack_ui.R COPS_SLURM_COLOURS)
@@ -84,130 +108,67 @@ cops_pdf_build_slots <- function(csv_path) {
 
 # Draw the color legend at the bottom of the page, adapted to the mode
 cops_pdf_draw_legend <- function(x, y, w, mode, theme = COPS_PDF_THEME_COLOR) {
-  if (identical(theme, COPS_PDF_THEME_BW)) {
-  if (identical(mode, "overview")) {
-    grid.text("OVERVIEW · ON/OFF · power (W) · scheduler state · CPU · GPU · cluster",
-      x = unit(x, "inches"), y = unit(y + 0.04, "inches"),
-      just = c("left", "centre"),
-      gp = gpar(fontfamily = "mono", fontsize = 5, fontface = "bold",
+  is_bw <- identical(theme, COPS_PDF_THEME_BW)
+  label_y <- if (is_bw) 0.04 else 0.06
+
+  if (identical(mode, 'overview')) {
+    grid.text('OVERVIEW · ON/OFF · power (W) · scheduler state · CPU · GPU · cluster',
+      x = unit(x, 'inches'), y = unit(y + label_y, 'inches'),
+      just = c('left', 'centre'),
+      gp = gpar(fontfamily = 'mono', fontsize = 5, fontface = 'bold',
                 col = theme$text))
     return(invisible(NULL))
   }
-  discrete_modes <- c("slurm", "health", "power_state")
+
+  discrete_modes <- c('slurm', 'health', 'power_state')
 
   if (mode %in% discrete_modes) {
     pal <- switch(mode,
       slurm       = COPS_PDF_SLURM_COLORS,
-      health      = list(HEALTHY="#2E7D4F", WARNING="#A5741B", CRITICAL="#B23434",
-                         OFF="#1a1d24", "SSH UNAVAILABLE"="#7A4A8A",
-                         "BMC UNAVAILABLE"="#6A5A9A", "GPU DRIVER ERROR"="#A03A6A",
-                         "HARDWARE ALERT"="#8E2020", STALE="#5A6070", UNKNOWN="#4A5160"),
+      health      = list(HEALTHY='#2E7D4F', WARNING='#A5741B', CRITICAL='#B23434',
+                         OFF='#1a1d24', 'SSH UNAVAILABLE'='#7A4A8A',
+                         'BMC UNAVAILABLE'='#6A5A9A', 'GPU DRIVER ERROR'='#A03A6A',
+                         'HARDWARE ALERT'='#8E2020', STALE='#5A6070', UNKNOWN='#4A5160'),
 
-      power_state = list(ON="#2E7D4F", OFF="#1a1d24", UNKNOWN="#4A5160"),
-      COPS_PDF_SLURM_COLORS)
-    states <- names(pal)
-    n <- length(states)
-    item_w <- w / n
-
-    for (i in seq_len(n)) {
-      state <- states[i]
-      ix <- x + (i - 1) * item_w
-      grid.text(state,
-        x = unit(ix, "inches"),
-        y = unit(y + 0.04, "inches"),
-        just = c("left", "centre"),
-        gp = gpar(fontfamily = "mono", fontsize = 5, fontface = "bold",
-                  col = theme$text))
-    }
-  } else {
-    maxv <- COPS_SCALE_MAX[[mode]]
-    if (is.null(maxv)) maxv <- 100
-    minv <- if (identical(mode, "temperature")) 18 else 0
-    label_text <- switch(mode,
-      temperature = "Temperature (C)", power = "Power (W)",
-      cpu = "CPU", gpu = "GPU", "Value")
-    ticks <- seq(minv, maxv, length.out = 6)
-    n <- length(ticks)
-    label_w <- 0.7
-    scale_w <- w - label_w - 0.1
-    item_w <- scale_w / n
-
-    grid.text(label_text,
-      x = unit(x, "inches"),
-      y = unit(y + 0.04, "inches"),
-      just = c("left", "centre"),
-      gp = gpar(fontfamily = "mono", fontsize = 5, fontface = "bold",
-                col = theme$text))
-
-    for (i in seq_len(n)) {
-      v <- ticks[i]
-      ix <- x + label_w + (i - 1) * item_w
-      grid.text(sprintf("%g", round(v)),
-        x = unit(ix, "inches"),
-        y = unit(y + 0.04, "inches"),
-        just = c("left", "centre"),
-        gp = gpar(fontfamily = "mono", fontsize = 4, col = theme$text_dim))
-    }
-  }
-    return(invisible(NULL))
-  }
-
-  if (identical(mode, "overview")) {
-    grid.text("OVERVIEW · ON/OFF · power (W) · scheduler state · CPU · GPU · cluster",
-      x = unit(x, "inches"), y = unit(y + 0.06, "inches"),
-      just = c("left", "centre"),
-      gp = gpar(fontfamily = "mono", fontsize = 5, fontface = "bold",
-                col = theme$text))
-    return(invisible(NULL))
-  }
-  discrete_modes <- c("slurm", "health", "power_state")
-
-  if (mode %in% discrete_modes) {
-    # Discrete state legend
-    pal <- switch(mode,
-      slurm       = COPS_PDF_SLURM_COLORS,
-      health      = list(HEALTHY="#2E7D4F", WARNING="#A5741B", CRITICAL="#B23434",
-                         OFF="#1a1d24", "SSH UNAVAILABLE"="#7A4A8A",
-                         "BMC UNAVAILABLE"="#6A5A9A", "GPU DRIVER ERROR"="#A03A6A",
-                         "HARDWARE ALERT"="#8E2020", STALE="#5A6070", UNKNOWN="#4A5160"),
-
-      power_state = list(ON="#2E7D4F", OFF="#1a1d24", UNKNOWN="#4A5160"),
+      power_state = list(ON='#2E7D4F', OFF='#1a1d24', UNKNOWN='#4A5160'),
       COPS_PDF_SLURM_COLORS)
 
     states <- names(pal)
     n <- length(states)
     item_w <- w / n
-    swatch_w <- 0.08
-    gap <- 0.02
+    swatch_w <- if (is_bw) 0 else 0.08
+    gap <- if (is_bw) 0 else 0.02
 
     for (i in seq_len(n)) {
       state <- states[i]
       col <- pal[[state]]
       ix <- x + (i - 1) * item_w
 
-      grid.rect(x = unit(ix, "inches"), y = unit(y, "inches"),
-                width = unit(swatch_w, "inches"), height = unit(0.12, "inches"),
-                just = c("left", "bottom"),
-                gp = gpar(col = col, fill = col, lwd = 0.5))
+      if (!is_bw) {
+        grid.rect(x = unit(ix, 'inches'), y = unit(y, 'inches'),
+                  width = unit(swatch_w, 'inches'), height = unit(0.12, 'inches'),
+                  just = c('left', 'bottom'),
+                  gp = gpar(col = col, fill = col, lwd = 0.5))
+      }
       grid.text(state,
-        x = unit(ix + swatch_w + gap, "inches"),
-        y = unit(y + 0.06, "inches"),
-        just = c("left", "centre"),
-        gp = gpar(fontfamily = "mono", fontsize = 5, fontface = "bold",
-                  col = col))
+        x = unit(ix + swatch_w + gap, 'inches'),
+        y = unit(y + label_y, 'inches'),
+        just = c('left', 'centre'),
+        gp = gpar(fontfamily = 'mono', fontsize = 5, fontface = 'bold',
+                  col = if (is_bw) theme$text else col))
     }
   } else {
     # Continuous heat scale legend (temperature, power, cpu, gpu)
     maxv <- COPS_SCALE_MAX[[mode]]
     if (is.null(maxv)) maxv <- 100
-    minv <- if (identical(mode, "temperature")) 18 else 0
+    minv <- if (identical(mode, 'temperature')) 18 else 0
 
     label_text <- switch(mode,
-      temperature = "Temperature (C)",
-      power       = "Power (W)",
-      cpu         = "CPU",
-      gpu         = "GPU",
-      "Value")
+      temperature = 'Temperature (C)',
+      power       = 'Power (W)',
+      cpu         = 'CPU',
+      gpu         = 'GPU',
+      'Value')
 
     ticks <- seq(minv, maxv, length.out = 6)
     n <- length(ticks)
@@ -219,10 +180,10 @@ cops_pdf_draw_legend <- function(x, y, w, mode, theme = COPS_PDF_THEME_COLOR) {
 
     # Label
     grid.text(label_text,
-      x = unit(x, "inches"),
-      y = unit(y + 0.06, "inches"),
-      just = c("left", "centre"),
-      gp = gpar(fontfamily = "mono", fontsize = 5, fontface = "bold",
+      x = unit(x, 'inches'),
+      y = unit(y + 0.06, 'inches'),
+      just = c('left', 'centre'),
+      gp = gpar(fontfamily = 'mono', fontsize = 5, fontface = 'bold',
                 col = theme$text))
 
     for (i in seq_len(n)) {
@@ -231,35 +192,49 @@ cops_pdf_draw_legend <- function(x, y, w, mode, theme = COPS_PDF_THEME_COLOR) {
       col <- cops_metric_color(mode, frac)
       ix <- x + label_w + (i - 1) * item_w
 
-      grid.rect(x = unit(ix, "inches"), y = unit(y, "inches"),
-                width = unit(swatch_w, "inches"), height = unit(0.12, "inches"),
-                just = c("left", "bottom"),
-                gp = gpar(col = col, fill = col, lwd = 0.5))
-      grid.text(sprintf("%g", round(v)),
-        x = unit(ix + swatch_w / 2, "inches"),
-        y = unit(y + 0.16, "inches"),
-        just = c("centre", "bottom"),
-        gp = gpar(fontfamily = "mono", fontsize = 4, col = theme$text_dim))
+      if (!is_bw) {
+        grid.rect(x = unit(ix, 'inches'), y = unit(y, 'inches'),
+                  width = unit(swatch_w, 'inches'), height = unit(0.12, 'inches'),
+                  just = c('left', 'bottom'),
+                  gp = gpar(col = col, fill = col, lwd = 0.5))
+      }
+      if (is_bw) {
+        grid.text(sprintf('%g', round(v)),
+          x = unit(ix, 'inches'),
+          y = unit(y + 0.04, 'inches'),
+          just = c('left', 'centre'),
+          gp = gpar(fontfamily = 'mono', fontsize = 4, col = theme$text_dim))
+      } else {
+        grid.text(sprintf('%g', round(v)),
+          x = unit(ix + swatch_w / 2, 'inches'),
+          y = unit(y + 0.16, 'inches'),
+          just = c('centre', 'bottom'),
+          gp = gpar(fontfamily = 'mono', fontsize = 4, col = theme$text_dim))
+      }
     }
 
-    # No-data swatch at the end
-    nd_x <- x + label_w + n * item_w + 0.05
-    grid.rect(x = unit(nd_x, "inches"), y = unit(y, "inches"),
-              width = unit(0.08, "inches"), height = unit(0.12, "inches"),
-              just = c("left", "bottom"),
-              gp = gpar(col = "#333333", fill = "#2b3240", lwd = 0.5))
-    grid.text("no data",
-      x = unit(nd_x + 0.1, "inches"),
-      y = unit(y + 0.06, "inches"),
-      just = c("left", "centre"),
-      gp = gpar(fontfamily = "mono", fontsize = 4, col = theme$text_dim))
+    if (!is_bw) {
+      # No-data swatch at the end
+      nd_x <- x + label_w + n * item_w + 0.05
+      grid.rect(x = unit(nd_x, 'inches'), y = unit(y, 'inches'),
+                width = unit(0.08, 'inches'), height = unit(0.12, 'inches'),
+                just = c('left', 'bottom'),
+                gp = gpar(col = theme$rack_border, fill = theme$unknown_bg, lwd = 0.5))
+      grid.text('no data',
+        x = unit(nd_x + 0.1, 'inches'),
+        y = unit(y + 0.06, 'inches'),
+        just = c('left', 'centre'),
+        gp = gpar(fontfamily = 'mono', fontsize = 4, col = theme$text_dim))
+    }
   }
+  invisible(NULL)
 }
 
 # Draw a single rack at position (x, y) with given width and height in inches.
 # Origin (0,0) is bottom-left of the page. The rack is drawn top-down from y.
 cops_pdf_draw_rack <- function(rack, x, y, w, h, nodes, mode, theme = COPS_PDF_THEME_COLOR) {
-  if (identical(theme, COPS_PDF_THEME_BW)) {
+  is_bw <- identical(theme, COPS_PDF_THEME_BW)
+
   slots <- rack$slots
   if (is.null(slots)) slots <- list()
   height <- rack$height
@@ -272,29 +247,36 @@ cops_pdf_draw_rack <- function(rack, x, y, w, h, nodes, mode, theme = COPS_PDF_T
   body_h <- h - hdr_h
   body_top <- y - hdr_h
 
-  # Rack name
   grid.text(rack$rack,
-    x = unit(x + 0.02, "inches"), y = unit(y - hdr_h / 2, "inches"),
-    just = c("left", "centre"),
-    gp = gpar(fontfamily = "mono", fontsize = 8, fontface = "bold",
+    x = unit(x + 0.02, 'inches'), y = unit(y - hdr_h / 2, 'inches'),
+    just = c('left', 'centre'),
+    gp = gpar(fontfamily = 'mono', fontsize = 8, fontface = 'bold',
               col = theme$text))
 
   if (n_slots == 0) {
-    grid.rect(x = unit(x, "inches"), y = unit(body_top - body_h, "inches"),
-              width = unit(w, "inches"), height = unit(body_h, "inches"),
-              just = c("left", "bottom"),
-              gp = gpar(col = theme$border, fill = theme$rack_bg, lwd = 0.6))
-    grid.text("empty",
-      x = unit(x + w / 2, "inches"), y = unit(body_top - body_h / 2, "inches"),
-      gp = gpar(fontfamily = "mono", fontsize = 6, col = theme$text_dim))
-    return()
+    grid.rect(x = unit(x, 'inches'), y = unit(body_top - body_h, 'inches'),
+              width = unit(w, 'inches'), height = unit(body_h, 'inches'),
+              just = c('left', 'bottom'),
+              gp = gpar(col = theme$rack_border, fill = theme$rack_bg, lwd = 0.8))
+    grid.text('empty',
+      x = unit(x + w / 2, 'inches'), y = unit(body_top - body_h / 2, 'inches'),
+      gp = gpar(fontfamily = 'mono', fontsize = 6, col = theme$text_dim))
+    return(invisible(NULL))
   }
 
-  # Rack frame — thin black border, white fill
-  grid.rect(x = unit(x, "inches"), y = unit(body_top - body_h, "inches"),
-            width = unit(w, "inches"), height = unit(body_h, "inches"),
-            just = c("left", "bottom"),
-            gp = gpar(col = theme$border, fill = theme$rack_bg, lwd = 0.6))
+  grid.rect(x = unit(x, 'inches'), y = unit(body_top - body_h, 'inches'),
+            width = unit(w, 'inches'), height = unit(body_h, 'inches'),
+            just = c('left', 'bottom'),
+            gp = gpar(col = theme$rack_border, fill = theme$rack_bg, lwd = 0.8))
+
+  grid.rect(x = unit(x, 'inches'), y = unit(body_top - body_h, 'inches'),
+            width = unit(1.5, 'pt'), height = unit(body_h, 'inches'),
+            just = c('left', 'bottom'),
+            gp = gpar(col = NA, fill = theme$rack_shadow))
+  grid.rect(x = unit(x + w, 'inches'), y = unit(body_top - body_h, 'inches'),
+            width = unit(1.5, 'pt'), height = unit(body_h, 'inches'),
+            just = c('right', 'bottom'),
+            gp = gpar(col = NA, fill = theme$rack_shadow))
 
   ru_w <- 0.18
   slot_w <- w - ru_w - 0.01
@@ -310,218 +292,64 @@ cops_pdf_draw_rack <- function(rack, x, y, w, h, nodes, mode, theme = COPS_PDF_T
     slot_bottom <- cur_y - slot_h
 
     ru <- slot$ru
-    kind <- slot$kind
-    device <- if (is.null(slot$device)) "" else slot$device
-    is_server <- isTRUE(slot$is_server)
-
-    # RU label
-    for (u in seq_len(sh)) {
-      ru_num <- ru - (u - 1)
-      u_top <- slot_top - (u - 1) * unit_h
-      u_bottom <- u_top - unit_h
-      grid.text(sprintf("%d", ru_num),
-        x = unit(x + ru_w / 2, "inches"),
-        y = unit((u_top + u_bottom) / 2, "inches"),
-        just = c("centre", "centre"),
-        gp = gpar(fontfamily = "mono", fontsize = 4.5, col = theme$text_dim))
-    }
-
-    sx <- x + ru_w
-    sy <- slot_bottom
-    sw <- slot_w
-
-    if (identical(kind, "empty")) {
-      # Empty: just a thin border, no fill
-      grid.rect(x = unit(sx, "inches"), y = unit(sy, "inches"),
-                width = unit(sw, "inches"), height = unit(slot_h, "inches"),
-                just = c("left", "bottom"),
-                gp = gpar(col = theme$border, fill = NA, lwd = 0.3))
-    } else if (!is_server) {
-      # Infrastructure: thin border, no fill, kind label
-      grid.rect(x = unit(sx, "inches"), y = unit(sy, "inches"),
-                width = unit(sw, "inches"), height = unit(slot_h, "inches"),
-                just = c("left", "bottom"),
-                gp = gpar(col = theme$border, fill = NA, lwd = 0.3))
-      grid.text(device,
-        x = unit(sx + 0.03, "inches"),
-        y = unit((slot_top + slot_bottom) / 2, "inches"),
-        just = c("left", "centre"),
-        gp = gpar(fontfamily = "mono", fontsize = 5, fontface = "bold",
-                  col = theme$text))
-      grid.text(toupper(kind),
-        x = unit(sx + sw - 0.03, "inches"),
-        y = unit((slot_top + slot_bottom) / 2, "inches"),
-        just = c("right", "centre"),
-        gp = gpar(fontfamily = "mono", fontsize = 4, col = theme$text_dim))
-    } else {
-      # Server: thin border, no fill, device name + state text
-      resolved <- if (nzchar(device)) tryCatch(
-        cops_resolve_node(device, nodes), error = function(e) NULL) else NULL
-      node <- if (!is.null(resolved)) nodes[[resolved]] else NULL
-      if (identical(mode, "overview")) {
-        state_text <- cops_pdf_overview_slot(node, slot$cluster)$text
-      } else {
-        mv <- if (!is.null(node) && is.list(node$modes) && mode %in% names(node$modes))
-          node$modes[[mode]] else NULL
-        look <- tryCatch(cops_slot_appearance(mv, mode, node),
-                         error = function(e) NULL)
-        state_text <- if (!is.null(look) && !is.null(look$text)) look$text else ""
-      }
-
-      # Headnode: thicker border
-      lwd_val <- if (identical(kind, "headnode")) 0.8 else 0.3
-      grid.rect(x = unit(sx, "inches"), y = unit(sy, "inches"),
-                width = unit(sw, "inches"), height = unit(slot_h, "inches"),
-                just = c("left", "bottom"),
-                gp = gpar(col = theme$border, fill = NA, lwd = lwd_val))
-
-      # Device name (left)
-      grid.text(device,
-        x = unit(sx + 0.03, "inches"),
-        y = unit((slot_top + slot_bottom) / 2, "inches"),
-        just = c("left", "centre"),
-        gp = gpar(fontfamily = "mono", fontsize = if (identical(mode, "overview")) 3 else 5, fontface = "bold",
-                  col = theme$text))
-
-      # State text (right) — replaces color with text
-      grid.text(state_text,
-        x = unit(sx + sw - 0.03, "inches"),
-        y = unit((slot_top + slot_bottom) / 2, "inches"),
-        just = c("right", "centre"),
-        gp = gpar(fontfamily = "mono", fontsize = if (identical(mode, "overview")) 3 else 5, fontface = "bold",
-                  col = theme$text))
-    }
-
-    cur_y <- slot_bottom
-  }
-    return(invisible(NULL))
-  }
-
-  slots <- rack$slots
-  if (is.null(slots)) slots <- list()
-  height <- rack$height
-  if (is.null(height) || height < 1) height <- 42
-
-  origin_slots <- Filter(function(s) isTRUE(s$is_origin), slots)
-  n_slots <- length(origin_slots)
-
-  # Header height
-  hdr_h <- 0.16
-  body_h <- h - hdr_h
-  body_top <- y - hdr_h
-
-  # Draw rack name only (no S/F counts)
-  grid.text(rack$rack,
-    x = unit(x + 0.02, "inches"), y = unit(y - hdr_h / 2, "inches"),
-    just = c("left", "centre"),
-    gp = gpar(fontfamily = "mono", fontsize = 8, fontface = "bold",
-              col = theme$text))
-
-  if (n_slots == 0) {
-    grid.rect(x = unit(x, "inches"), y = unit(body_top - body_h, "inches"),
-              width = unit(w, "inches"), height = unit(body_h, "inches"),
-              just = c("left", "bottom"),
-              gp = gpar(col = theme$rack_border, fill = theme$rack_bg, lwd = 0.8))
-    grid.text("empty",
-      x = unit(x + w / 2, "inches"), y = unit(body_top - body_h / 2, "inches"),
-      gp = gpar(fontfamily = "mono", fontsize = 6, col = theme$text_dim))
-    return()
-  }
-
-  # Rack frame
-  grid.rect(x = unit(x, "inches"), y = unit(body_top - body_h, "inches"),
-            width = unit(w, "inches"), height = unit(body_h, "inches"),
-            just = c("left", "bottom"),
-            gp = gpar(col = theme$rack_border, fill = theme$rack_bg, lwd = 0.8))
-
-  # Inner shadow stripes
-  grid.rect(x = unit(x, "inches"), y = unit(body_top - body_h, "inches"),
-            width = unit(1.5, "pt"), height = unit(body_h, "inches"),
-            just = c("left", "bottom"),
-            gp = gpar(col = NA, fill = theme$rack_shadow))
-  grid.rect(x = unit(x + w, "inches"), y = unit(body_top - body_h, "inches"),
-            width = unit(1.5, "pt"), height = unit(body_h, "inches"),
-            just = c("right", "bottom"),
-            gp = gpar(col = NA, fill = theme$rack_shadow))
-
-  # Column widths
-  ru_w <- 0.18  # RU label column
-  slot_w <- w - ru_w - 0.01
-
-  # Each RU is equal height: divide by rack height (42U)
-  unit_h <- body_h / height
-
-  # Draw slots top-down
-  cur_y <- body_top
-  for (i in seq_len(n_slots)) {
-    slot <- origin_slots[[i]]
-    sh <- if (is.null(slot$height)) 1 else slot$height
-    sh <- max(sh, 1)
-    slot_h <- unit_h * sh
-    slot_top <- cur_y
-    slot_bottom <- cur_y - slot_h
-
-    ru <- slot$ru
     bottom_ru <- ru - sh + 1
     kind <- slot$kind
-    device <- if (is.null(slot$device)) "" else slot$device
+    device <- if (is.null(slot$device)) '' else slot$device
     is_server <- isTRUE(slot$is_server)
 
-    # RU label — show number for every RU the slot covers, at each RU's center
     for (u in seq_len(sh)) {
       ru_num <- ru - (u - 1)
       u_top <- slot_top - (u - 1) * unit_h
       u_bottom <- u_top - unit_h
-      grid.text(sprintf("%d", ru_num),
-        x = unit(x + ru_w / 2, "inches"),
-        y = unit((u_top + u_bottom) / 2, "inches"),
-        just = c("centre", "centre"),
-        gp = gpar(fontfamily = "mono", fontsize = 4.5, col = theme$text_mute))
+      grid.text(sprintf('%d', ru_num),
+        x = unit(x + ru_w / 2, 'inches'),
+        y = unit((u_top + u_bottom) / 2, 'inches'),
+        just = c('centre', 'centre'),
+        gp = gpar(fontfamily = 'mono', fontsize = 4.5, col = theme$text_mute))
     }
 
-    # Slot box position
     sx <- x + ru_w
     sy <- slot_bottom
     sw <- slot_w
 
-    if (identical(kind, "empty")) {
-      grid.rect(x = unit(sx, "inches"), y = unit(sy, "inches"),
-                width = unit(sw, "inches"), height = unit(slot_h, "inches"),
-                just = c("left", "bottom"),
-                gp = gpar(col = "#222222", fill = theme$empty_bg, lwd = 0.2))
+    if (identical(kind, 'empty')) {
+      grid.rect(x = unit(sx, 'inches'), y = unit(sy, 'inches'),
+                width = unit(sw, 'inches'), height = unit(slot_h, 'inches'),
+                just = c('left', 'bottom'),
+                gp = gpar(col = theme$slot_border, fill = theme$empty_bg, lwd = 0.2))
     } else if (!is_server) {
       accent <- switch(kind,
         network = theme$network_accent,
         storage = theme$storage_accent,
         theme$infra_accent)
-      grid.rect(x = unit(sx, "inches"), y = unit(sy, "inches"),
-                width = unit(sw, "inches"), height = unit(slot_h, "inches"),
-                just = c("left", "bottom"),
-                gp = gpar(col = theme$infra_bg, fill = theme$infra_bg, lwd = 0.2))
-      # Accent stripe
-      grid.rect(x = unit(sx, "inches"), y = unit(sy, "inches"),
-                width = unit(1.5, "pt"), height = unit(slot_h, "inches"),
-                just = c("left", "bottom"),
-                gp = gpar(col = NA, fill = accent))
+      grid.rect(x = unit(sx, 'inches'), y = unit(sy, 'inches'),
+                width = unit(sw, 'inches'), height = unit(slot_h, 'inches'),
+                just = c('left', 'bottom'),
+                gp = gpar(col = theme$infra_border, fill = theme$infra_bg, lwd = 0.2))
+      if (!is.null(accent) && !is.na(accent)) {
+        grid.rect(x = unit(sx, 'inches'), y = unit(sy, 'inches'),
+                  width = unit(1.5, 'pt'), height = unit(slot_h, 'inches'),
+                  just = c('left', 'bottom'),
+                  gp = gpar(col = NA, fill = accent))
+      }
       grid.text(device,
-        x = unit(sx + 0.03, "inches"),
-        y = unit((slot_top + slot_bottom) / 2, "inches"),
-        just = c("left", "centre"),
-        gp = gpar(fontfamily = "mono", fontsize = 5, fontface = "bold",
-                  col = theme$text_dim))
+        x = unit(sx + 0.03, 'inches'),
+        y = unit((slot_top + slot_bottom) / 2, 'inches'),
+        just = c('left', 'centre'),
+        gp = gpar(fontfamily = 'mono', fontsize = 5, fontface = 'bold',
+                  col = theme$infra_text))
       grid.text(toupper(kind),
-        x = unit(sx + sw - 0.03, "inches"),
-        y = unit((slot_top + slot_bottom) / 2, "inches"),
-        just = c("right", "centre"),
-        gp = gpar(fontfamily = "mono", fontsize = 4, col = theme$text_mute))
+        x = unit(sx + sw - 0.03, 'inches'),
+        y = unit((slot_top + slot_bottom) / 2, 'inches'),
+        just = c('right', 'centre'),
+        gp = gpar(fontfamily = 'mono', fontsize = 4, col = theme$infra_label))
     } else {
-      # Server: resolve node and use Slurm state color + text
       resolved <- if (nzchar(device)) tryCatch(
         cops_resolve_node(device, nodes), error = function(e) NULL) else NULL
       node <- if (!is.null(resolved)) nodes[[resolved]] else NULL
-      if (identical(mode, "overview")) {
+      if (identical(mode, 'overview')) {
         summary <- cops_pdf_overview_slot(node, slot$cluster)
-        fill <- summary$fill
+        fill <- if (is_bw) NA else summary$fill
         state_text <- summary$text
       } else {
         mv <- if (!is.null(node) && is.list(node$modes) && mode %in% names(node$modes))
@@ -529,69 +357,73 @@ cops_pdf_draw_rack <- function(rack, x, y, w, h, nodes, mode, theme = COPS_PDF_T
         look <- tryCatch(cops_slot_appearance(mv, mode, node),
                          error = function(e) NULL)
         if (!is.null(look)) {
-          fill <- look$colour
-          state_text <- if (!is.null(look$text)) look$text else ""
+          fill <- if (is_bw) NA else look$colour
+          state_text <- if (!is.null(look$text)) look$text else ''
         } else {
-          fill <- theme$unknown_bg
-          state_text <- ""
+          fill <- if (is_bw) NA else theme$unknown_bg
+          state_text <- ''
         }
       }
 
-      # Headnode gets gold border accent
-      if (identical(kind, "headnode")) {
-        border_col <- theme$headnode_accent
-        accent <- theme$headnode_accent
+      lwd_val <- if (is_bw) {
+        if (identical(kind, 'headnode')) 0.8 else 0.3
       } else {
-        border_col <- "#333333"
+        0.4
+      }
+
+      if (identical(kind, 'headnode')) {
+        border_col <- if (is_bw) theme$rack_border else theme$headnode_accent
+        accent <- if (is_bw) NA else theme$headnode_accent
+      } else {
+        border_col <- theme$rack_border
         accent <- NULL
       }
 
-      # Slot box with state color fill
-      grid.rect(x = unit(sx, "inches"), y = unit(sy, "inches"),
-                width = unit(sw, "inches"), height = unit(slot_h, "inches"),
-                just = c("left", "bottom"),
-                gp = gpar(col = border_col, fill = fill, lwd = 0.4))
+      grid.rect(x = unit(sx, 'inches'), y = unit(sy, 'inches'),
+                width = unit(sw, 'inches'), height = unit(slot_h, 'inches'),
+                just = c('left', 'bottom'),
+                gp = gpar(col = border_col, fill = fill, lwd = lwd_val))
 
-      # Left accent stripe for headnode
-      if (!is.null(accent)) {
-        grid.rect(x = unit(sx, "inches"), y = unit(sy, "inches"),
-                  width = unit(2, "pt"), height = unit(slot_h, "inches"),
-                  just = c("left", "bottom"),
+      if (!is.null(accent) && !is.na(accent)) {
+        grid.rect(x = unit(sx, 'inches'), y = unit(sy, 'inches'),
+                  width = unit(2, 'pt'), height = unit(slot_h, 'inches'),
+                  just = c('left', 'bottom'),
                   gp = gpar(col = NA, fill = accent))
       }
 
-      # Device name (left, white)
       grid.text(device,
-        x = unit(sx + 0.03, "inches"),
-        y = unit((slot_top + slot_bottom) / 2, "inches"),
-        just = c("left", "centre"),
-        gp = gpar(fontfamily = "mono", fontsize = 5, fontface = "bold",
+        x = unit(sx + 0.03, 'inches'),
+        y = unit((slot_top + slot_bottom) / 2, 'inches'),
+        just = c('left', 'centre'),
+        gp = gpar(fontfamily = 'mono', fontsize = 5, fontface = 'bold',
                   col = theme$text))
 
-      # State text (right, white on colored fill)
       grid.text(state_text,
-        x = unit(sx + sw - 0.03, "inches"),
-        y = unit((slot_top + slot_bottom) / 2, "inches"),
-        just = c("right", "centre"),
-        gp = gpar(fontfamily = "mono", fontsize = 5, fontface = "bold",
+        x = unit(sx + sw - 0.03, 'inches'),
+        y = unit((slot_top + slot_bottom) / 2, 'inches'),
+        just = c('right', 'centre'),
+        gp = gpar(fontfamily = 'mono', fontsize = 5, fontface = 'bold',
                   col = theme$text))
     }
 
     cur_y <- slot_bottom
   }
+  invisible(NULL)
 }
 
 # Draw one page
 cops_pdf_draw_page <- function(page_racks, page_num, total_pages, nodes, mode, theme = COPS_PDF_THEME_COLOR) {
-  if (identical(theme, COPS_PDF_THEME_BW)) {
+  is_bw <- identical(theme, COPS_PDF_THEME_BW)
+
   grid.newpage()
+  grid.rect(gp = gpar(col = NA, fill = theme$page_bg))
 
   n <- length(page_racks)
   n_rows <- ceiling(n / COPS_PDF_GRID_COLS)
 
   margin <- 0.25
   title_h <- 0.28
-  legend_h <- 0.2
+  legend_h <- if (is_bw) 0.2 else 0.25
   footer_h <- 0.15
   gap <- 0.08
 
@@ -602,128 +434,50 @@ cops_pdf_draw_page <- function(page_racks, page_num, total_pages, nodes, mode, t
   rack_w <- cell_w - gap
   rack_h <- cell_h - gap
 
-  # Title
-  grid.text("COPS HPC Operations Console - Rack Layout",
-    x = unit(margin, "inches"),
-    y = unit(PAGE_H - margin - title_h / 2, "inches"),
-    just = c("left", "centre"),
-    gp = gpar(fontfamily = "mono", fontsize = 11, fontface = "bold",
+  grid.text('COPS HPC Operations Console - Rack Layout',
+    x = unit(margin, 'inches'),
+    y = unit(PAGE_H - margin - title_h / 2, 'inches'),
+    just = c('left', 'centre'),
+    gp = gpar(fontfamily = 'mono', fontsize = 11, fontface = 'bold',
               col = theme$text))
-  grid.text(sprintf("Page %d / %d  -  %s",
+  grid.text(sprintf('Page %d / %d  -  %s',
             page_num, total_pages,
-            format(Sys.time(), "%Y-%m-%d %H:%M")),
-    x = unit(PAGE_W - margin, "inches"),
-    y = unit(PAGE_H - margin - title_h / 2, "inches"),
-    just = c("right", "centre"),
-    gp = gpar(fontfamily = "mono", fontsize = 7, col = theme$text_dim))
-  grid.lines(x = unit(c(margin, PAGE_W - margin), "inches"),
-             y = unit(PAGE_H - margin - title_h, "inches"),
-             gp = gpar(col = theme$border, lwd = 0.5))
+            format(Sys.time(), '%Y-%m-%d %H:%M')),
+    x = unit(PAGE_W - margin, 'inches'),
+    y = unit(PAGE_H - margin - title_h / 2, 'inches'),
+    just = c('right', 'centre'),
+    gp = gpar(fontfamily = 'mono', fontsize = 7, col = theme$text_dim))
+  grid.lines(x = unit(c(margin, PAGE_W - margin), 'inches'),
+             y = unit(PAGE_H - margin - title_h, 'inches'),
+             gp = gpar(col = theme$rack_border, lwd = 0.5))
 
-  # Racks
   for (i in seq_len(n)) {
     row_idx <- ceiling(i / COPS_PDF_GRID_COLS)
     col_idx <- ((i - 1) %% COPS_PDF_GRID_COLS) + 1
+
     cell_x <- margin + (col_idx - 1) * cell_w
     content_top <- PAGE_H - margin - title_h
     cell_y_top <- content_top - (row_idx - 1) * cell_h
+
     rack_x <- cell_x + gap / 2
     rack_y_top <- cell_y_top - gap / 2
+
     cops_pdf_draw_rack(page_racks[[i]], rack_x, rack_y_top, rack_w, rack_h,
                          nodes, mode, theme = theme)
   }
 
-  # Legend
-  legend_y <- margin + footer_h + 0.03
-  grid.lines(x = unit(c(margin, PAGE_W - margin), "inches"),
-             y = unit(legend_y + legend_h - 0.02, "inches"),
-             gp = gpar(col = theme$border, lwd = 0.3))
-  cops_pdf_draw_legend(margin, legend_y, avail_w, mode, theme = theme)
-
-  # Footer
-  grid.text(sprintf("Generated %s  -  COPS HPC Operations Console",
-            format(Sys.time(), "%Y-%m-%d %H:%M")),
-    x = unit(margin, "inches"),
-    y = unit(margin / 2, "inches"),
-    just = c("left", "centre"),
-    gp = gpar(fontfamily = "mono", fontsize = 5, col = theme$text_dim))
-    return(invisible(NULL))
-  }
-
-  grid.newpage()
-  grid.rect(gp = gpar(col = NA, fill = theme$page_bg))
-
-  n <- length(page_racks)
-  n_rows <- ceiling(n / COPS_PDF_GRID_COLS)
-
-  # Margins
-  margin <- 0.25
-  title_h <- 0.28
-  legend_h <- 0.25
-  footer_h <- 0.15
-  gap <- 0.08  # gap between rack cells
-
-  # Usable area (subtract title, legend, footer)
-  avail_w <- PAGE_W - 2 * margin
-  avail_h <- PAGE_H - 2 * margin - title_h - legend_h - footer_h
-
-  # Cell dimensions
-  cell_w <- avail_w / COPS_PDF_GRID_COLS
-  cell_h <- avail_h / n_rows
-
-  # Rack dimensions (with small padding inside cell)
-  rack_w <- cell_w - gap
-  rack_h <- cell_h - gap
-
-  # Title bar
-  grid.text("COPS HPC Operations Console - Rack Layout",
-    x = unit(margin, "inches"),
-    y = unit(PAGE_H - margin - title_h / 2, "inches"),
-    just = c("left", "centre"),
-    gp = gpar(fontfamily = "mono", fontsize = 11, fontface = "bold",
-              col = theme$text))
-  grid.text(sprintf("Page %d / %d  -  %s",
-            page_num, total_pages,
-            format(Sys.time(), "%Y-%m-%d %H:%M")),
-    x = unit(PAGE_W - margin, "inches"),
-    y = unit(PAGE_H - margin - title_h / 2, "inches"),
-    just = c("right", "centre"),
-    gp = gpar(fontfamily = "mono", fontsize = 7, col = theme$text_dim))
-  grid.lines(x = unit(c(margin, PAGE_W - margin), "inches"),
-             y = unit(PAGE_H - margin - title_h, "inches"),
-             gp = gpar(col = theme$rack_border, lwd = 0.5))
-
-  # Draw racks
-  for (i in seq_len(n)) {
-    row_idx <- ceiling(i / COPS_PDF_GRID_COLS)  # 1=top row
-    col_idx <- ((i - 1) %% COPS_PDF_GRID_COLS) + 1
-
-    cell_x <- margin + (col_idx - 1) * cell_w
-    content_top <- PAGE_H - margin - title_h
-    cell_y_top <- content_top - (row_idx - 1) * cell_h
-
-    rack_x <- cell_x + gap / 2
-    rack_y_top <- cell_y_top - gap / 2
-
-    cops_pdf_draw_rack(page_racks[[i]], rack_x, rack_y_top, rack_w, rack_h, nodes, mode, theme = theme)
-  }
-
-  # Legend separator line
-  legend_y <- margin + footer_h + 0.05
-  grid.lines(x = unit(c(margin, PAGE_W - margin), "inches"),
-             y = unit(legend_y + legend_h - 0.02, "inches"),
+  legend_y <- if (is_bw) margin + footer_h + 0.03 else margin + footer_h + 0.05
+  grid.lines(x = unit(c(margin, PAGE_W - margin), 'inches'),
+             y = unit(legend_y + legend_h - 0.02, 'inches'),
              gp = gpar(col = theme$rack_border, lwd = 0.3))
-
-  # Color legend (adapted to mode)
   cops_pdf_draw_legend(margin, legend_y, avail_w, mode, theme = theme)
 
-  # Footer
-  grid.text(sprintf("Generated %s  -  COPS HPC Operations Console",
-            format(Sys.time(), "%Y-%m-%d %H:%M")),
-    x = unit(margin, "inches"),
-    y = unit(margin / 2, "inches"),
-    just = c("left", "centre"),
-    gp = gpar(fontfamily = "mono", fontsize = 5, col = theme$text_mute))
+  grid.text(sprintf('Generated %s  -  COPS HPC Operations Console',
+            format(Sys.time(), '%Y-%m-%d %H:%M')),
+    x = unit(margin, 'inches'),
+    y = unit(margin / 2, 'inches'),
+    just = c('left', 'centre'),
+    gp = gpar(fontfamily = 'mono', fontsize = 5, col = theme$text_mute))
 }
 
 # Main export function
@@ -758,24 +512,4 @@ cops_export_racks_pdf <- function(data, mode, output_file, theme = COPS_PDF_THEM
   invisible(output_file)
 }
 
-# =============================================================================
-# Black-and-white export: white background, black lines, text labels
-# No colored fills — saves ink when printing.
-# =============================================================================
 
-COPS_PDF_THEME_BW <- list(
-  page_bg  = "#ffffff",
-  rack_bg  = "#ffffff",
-  border   = "#000000",
-  text     = "#000000",
-  text_dim = "#666666",
-  empty_bg = "#ffffff"
-)
-
-# Draw a single rack in B/W
-
-# B/W legend — text only, no color swatches
-
-# B/W page
-
-# Main B/W export function
