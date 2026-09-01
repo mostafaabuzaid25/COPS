@@ -7,7 +7,7 @@ library(DBI)
 #' Get the COPS access state for a user, creating the row if necessary.
 #' Returns one of: PENDING, ALLOWED, BANNED, or "NO_LINUX" if no Linux user.
 cops_user_access_state <- function(username, actor = "system", ensure = TRUE) {
-  u <- cops_normalise_username(username)
+  u <- cops_validate_username(username)
   if (is.null(u)) return("NO_LINUX")
 
   exists <- cops_server_user_exists(u)
@@ -34,7 +34,7 @@ cops_user_access_state <- function(username, actor = "system", ensure = TRUE) {
 
 #' Set the access state for a user. Requires manager permission (checked by caller).
 cops_user_access_set <- function(username, state, actor = "", reason = "") {
-  u <- cops_normalise_username(username)
+  u <- cops_validate_username(username)
   if (is.null(u)) stop("Invalid username")
   state <- toupper(state)
   if (!state %in% c("PENDING", "ALLOWED", "BANNED")) stop("Invalid access state")
@@ -98,7 +98,7 @@ cops_user_allow <- function(username, actor = "", reason = "") {
 
 #' Remove a user from COPS access management.
 cops_user_remove <- function(username, actor = "", reason = "") {
-  u <- cops_normalise_username(username)
+  u <- cops_validate_username(username)
   if (is.null(u)) stop("Invalid username")
   cops_session_revoke_all_user(u, reason = "user_removed")
   con <- cops_auth_db()

@@ -21,7 +21,7 @@ cops_enrollment_token_parse <- function(token) {
 
 #' Create a new enrollment or reset token for a user.
 cops_enrollment_token_create <- function(username, purpose = "enrollment", actor = "", send_email = TRUE) {
-  u <- cops_normalise_username(username)
+  u <- cops_validate_username(username)
   if (is.null(u)) stop("Invalid username")
   if (!purpose %in% c("enrollment", "reset")) stop("Invalid enrollment purpose")
 
@@ -98,7 +98,7 @@ cops_enrollment_token_create <- function(username, purpose = "enrollment", actor
 
 #' Verify an enrollment or reset token for a user.
 cops_enrollment_token_verify <- function(username, token, purpose = "enrollment") {
-  u <- cops_normalise_username(username)
+  u <- cops_validate_username(username)
   if (is.null(u)) return(FALSE)
   if (!purpose %in% c("enrollment", "reset")) return(FALSE)
 
@@ -188,7 +188,7 @@ cops_validate_group_name <- function(group) {
 #' Create a user invitation. Allows the user, creates an enrollment token,
 #' and records the invitation.
 cops_invitation_create_user <- function(username, actor = "", reason = "invitation") {
-  u <- cops_normalise_username(username)
+  u <- cops_validate_username(username)
   if (is.null(u)) stop("Invalid username")
   if (!cops_server_user_exists(u)) stop("Linux user does not exist")
   if (isTRUE(cops_totp_is_enrolled(u))) {
@@ -317,7 +317,7 @@ cops_invitation_revoke <- function(invitation_id, actor = "") {
 #' Redeem an invitation code for a Linux user.
 #' Returns the plaintext enrollment token on success, or FALSE on failure.
 cops_invitation_redeem <- function(username, code, actor = "") {
-  u <- cops_normalise_username(username)
+  u <- cops_validate_username(username)
   if (is.null(u)) {
     cops_auth_audit_log("INVITATION_REDEEM", actor = actor, target_user = "",
                        result = "invalid_username", reason = "redeem")

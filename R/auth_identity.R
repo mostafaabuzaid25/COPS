@@ -23,13 +23,6 @@ cops_validate_username <- function(username) {
   u
 }
 
-#' Normalise username for storage/lookup: lower case, trimmed.
-cops_normalise_username <- function(username) {
-  v <- cops_validate_username(username)
-  if (is.null(v)) return(NULL)
-  v
-}
-
 cops_getent_path <- function() Sys.getenv("COPS_GETENT_PATH", "/usr/bin/getent")
 cops_id_path      <- function() Sys.getenv("COPS_ID_PATH", "/usr/bin/id")
 

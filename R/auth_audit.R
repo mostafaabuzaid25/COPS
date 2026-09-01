@@ -63,7 +63,7 @@ cops_auth_audit_query <- function(target_user = NULL, event = NULL, limit = 1000
   params <- list()
   if (!is.null(target_user) && nzchar(target_user)) {
     where <- c(where, "target_user = :u")
-    params$u <- cops_normalise_username(target_user)
+    params$u <- cops_validate_username(target_user)
   }
   if (!is.null(event) && nzchar(event)) {
     where <- c(where, "event = :e")

@@ -195,12 +195,6 @@ cops_fmt_age <- function(seconds) {
   sprintf("%dh %02dm ago", floor(mins / 60), mins %% 60)
 }
 
-cops_or_dash <- function(x, dash = "\u2014") {
-  if (is.null(x) || length(x) == 0) return(dash)
-  if (is.character(x) && !nzchar(x[1])) return(dash)
-  as.character(x[1])
-}
-
 #' Two-column definition row.
 cops_kv <- function(label, value) {
   div(class = "cops-kv",

@@ -70,7 +70,7 @@ cops_superusers <- function() {
 }
 
 cops_user_capabilities <- function(username) {
-  u <- cops_normalise_username(username)
+  u <- cops_validate_username(username)
   if (is.null(u)) return(character(0))
 
   # Per-user superuser override
@@ -98,7 +98,7 @@ cops_user_capabilities <- function(username) {
 #' Check whether a user has a specific capability.
 #' Always FALSE if BANNED (caller should check access state first).
 cops_user_has_capability <- function(username, capability) {
-  u <- cops_normalise_username(username)
+  u <- cops_validate_username(username)
   if (is.null(u)) return(FALSE)
   if (!identical(tryCatch(cops_user_access_state(u, ensure = FALSE),
                           error = function(e) "DENIED"), "ALLOWED")) return(FALSE)
@@ -308,7 +308,7 @@ cops_all_capabilities <- function() {
 
 #' List per-user COPS application capabilities persisted in the auth DB.
 cops_user_extra_capabilities <- function(username, con = NULL) {
-  u <- cops_normalise_username(username)
+  u <- cops_validate_username(username)
   if (is.null(u)) return(character(0))
   close_con <- is.null(con)
   con <- if (close_con) cops_auth_db() else con
@@ -324,7 +324,7 @@ cops_user_extra_capabilities <- function(username, con = NULL) {
 #' Return all effective capabilities for a user: Linux group-derived
 #' capabilities plus application-level per-user capabilities.
 cops_user_capabilities <- function(username) {
-  u <- cops_normalise_username(username)
+  u <- cops_validate_username(username)
   if (is.null(u)) return(character(0))
 
   # Per-user superuser override
@@ -358,7 +358,7 @@ cops_user_capabilities <- function(username) {
 #' Replaces the existing extra capabilities for the user with the supplied
 #' vector. Requires auth:users:manage capability to be enforced by the caller.
 cops_user_capabilities_set <- function(username, capabilities, actor = "", reason = "") {
-  u <- cops_normalise_username(username)
+  u <- cops_validate_username(username)
   if (is.null(u)) stop("Invalid username")
   if (!cops_server_user_exists(u)) stop("Linux user does not exist")
 
@@ -369,7 +369,7 @@ cops_user_capabilities_set <- function(username, capabilities, actor = "", reaso
   if (length(invalid)) {
     stop("Capability is not delegable: ", paste(invalid, collapse = ", "))
   }
-  actor_name <- cops_normalise_username(actor)
+  actor_name <- cops_validate_username(actor)
   if (!is.null(actor_name)) {
     actor_caps <- cops_user_capabilities(actor_name)
     actor_is_admin <- length(actor_caps) == 1L && identical(actor_caps, "*")

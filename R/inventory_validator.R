@@ -42,14 +42,6 @@ COPS_BMC_IPV4_RE <- paste0(
 
 # --- small helpers -----------------------------------------------------------
 
-#' Return x[1] as a string, or a default if it is NULL/empty.
-cops_or_dash <- function(x, dash = "") {
-  if (is.null(x) || length(x) == 0) return(dash)
-  x <- as.character(x[1])
-  if (is.na(x) || !nzchar(x)) return(dash)
-  x
-}
-
 # --- header detection --------------------------------------------------------
 
 #' Normalize a CSV header token for comparison.

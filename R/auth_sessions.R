@@ -18,7 +18,7 @@ cops_session_create <- function(username, source_ip = "", user_agent = "", auth_
   con <- cops_auth_db()
   on.exit(cops_auth_db_close(con))
 
-  username <- cops_normalise_username(username)
+  username <- cops_validate_username(username)
   if (is.null(username)) return(NULL)
   source_ip <- if (is.character(source_ip) && length(source_ip) == 1) source_ip else ""
   user_agent <- if (is.character(user_agent) && length(user_agent) == 1) user_agent else ""
@@ -102,7 +102,7 @@ cops_session_revoke <- function(raw_token, reason = "manual") {
 cops_session_revoke_all_user <- function(username, reason = "revoke") {
   con <- cops_auth_db()
   on.exit(cops_auth_db_close(con))
-  u <- cops_normalise_username(username)
+  u <- cops_validate_username(username)
   if (is.null(u)) return(0L)
   dbExecute(con,
     "UPDATE auth_sessions SET status = 'REVOKED', revoked_at = :t, revoked_reason = :r WHERE username = :u AND status = 'ACTIVE'",
@@ -116,7 +116,7 @@ cops_session_revoke_all_user <- function(username, reason = "revoke") {
 cops_sessions_for_user <- function(username) {
   con <- cops_auth_db()
   on.exit(cops_auth_db_close(con))
-  u <- cops_normalise_username(username)
+  u <- cops_validate_username(username)
   if (is.null(u)) return(data.frame())
   dbGetQuery(con,
     "SELECT session_id_hash, auth_method, created_at, last_activity_at, expires_at, source_ip, status FROM auth_sessions WHERE username = :u ORDER BY created_at DESC",
@@ -127,7 +127,7 @@ cops_sessions_for_user <- function(username) {
 cops_session_count <- function(username) {
   con <- cops_auth_db()
   on.exit(cops_auth_db_close(con))
-  u <- cops_normalise_username(username)
+  u <- cops_validate_username(username)
   if (is.null(u)) return(0L)
   as.integer(dbGetQuery(con,
     "SELECT COUNT(*) AS n FROM auth_sessions WHERE username = :u AND status = 'ACTIVE'",

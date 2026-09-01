@@ -6,7 +6,7 @@ library(DBI)
 
 #' Store a new TOTP secret for a user. Overwrites any existing secret.
 cops_totp_store <- function(username, secret, actor = "") {
-  u <- cops_normalise_username(username)
+  u <- cops_validate_username(username)
   if (is.null(u)) stop("Invalid username")
 
   con <- cops_auth_db()
@@ -32,7 +32,7 @@ cops_totp_store <- function(username, secret, actor = "") {
 
 #' Verify a TOTP code for a user. Returns TRUE if valid, updates replay counter.
 cops_totp_verify_user <- function(username, code) {
-  u <- cops_normalise_username(username)
+  u <- cops_validate_username(username)
   if (is.null(u)) return(FALSE)
 
   con <- cops_auth_db()
@@ -80,7 +80,7 @@ cops_totp_verify_user <- function(username, code) {
 
 #' Check whether a user has an active TOTP enrollment.
 cops_totp_is_enrolled <- function(username) {
-  u <- cops_normalise_username(username)
+  u <- cops_validate_username(username)
   if (is.null(u)) return(FALSE)
   con <- cops_auth_db()
   on.exit(cops_auth_db_close(con))
@@ -90,7 +90,7 @@ cops_totp_is_enrolled <- function(username) {
 
 #' Reset (delete) a user's TOTP. Requires email verification flow (caller checks).
 cops_totp_reset <- function(username, actor = "") {
-  u <- cops_normalise_username(username)
+  u <- cops_validate_username(username)
   if (is.null(u)) return(FALSE)
   con <- cops_auth_db()
   on.exit(cops_auth_db_close(con))

@@ -6351,220 +6351,25 @@ server <- function(input, output, session) {
       showNotification("FETCH DATA is already running", type = "warning")
       return()
     }
-    if (FALSE) {
-    cfg <- cops_load_clusters()
-    clusters <- cfg$clusters
-    if (length(clusters) == 0) {
-      showNotification("No clusters configured. Add a cluster first.", type = "error")
+    # --- One-button FETCH DATA --------------------------------------------
+    script <- file.path(getwd(), "bin", "cops-fetch-missing")
+    if (!file.exists(script)) {
+      showNotification("Fetch script not found", type = "error", duration = 5)
       return()
     }
-
+    stamp <- format(Sys.time(), "%Y%m%d_%H%M%OS3")
+    base <- file.path(tempdir(), paste0("cops-fetch-", stamp))
     initiate_running(TRUE)
-    # Build step list — labels match the user's requested checklist
-    steps <- list(
-      list(id = "ssh_connect", label = "Verify SSH connectivity to head nodes", status = "pending", detail = ""),
-      list(id = "slurm_discover", label = "Discover Slurm cluster names", status = "pending", detail = ""),
-      list(id = "slurm_test", label = "Test Slurm scontrol/sinfo", status = "pending", detail = ""),
-      list(id = "ipmi_test", label = "Test IPMI lanplus (local ipmitool)", status = "pending", detail = ""),
-      list(id = "collect", label = "Trigger data collection", status = "pending", detail = ""),
-      list(id = "snapshot", label = "Verify snapshot update", status = "pending", detail = "")
-    )
-    initiate_steps(steps)
-
-    # Helper: build SSH target from cluster config
-    ssh_target <- function(cl) {
-      host <- cl$head_node
-      user <- if (!is.null(cl$ssh_username) && is.character(cl$ssh_username) &&
-                  length(cl$ssh_username) > 0 && nzchar(cl$ssh_username[1])) cl$ssh_username[1] else ""
-      if (nzchar(user)) paste0(user, "@", host) else host
-    }
-
-    # --- Step 1: Verify SSH connectivity to head nodes ---
-    initiate_step_update("ssh_connect", "running")
-    ssh_ok <- 0
-    ssh_fail <- 0
-    ssh_details <- character(0)
-    for (cl in clusters) {
-      target <- ssh_target(cl)
-      res <- tryCatch(
-        system2("ssh", c("-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
-                         target, "echo OK"),
-                stdout = TRUE, stderr = TRUE, timeout = 15),
-        error = function(e) character(0)
-      )
-      if (length(res) > 0 && any(grepl("OK", res))) {
-        ssh_ok <- ssh_ok + 1
-        ssh_details <- c(ssh_details, sprintf("%s: OK", target))
-      } else {
-        ssh_fail <- ssh_fail + 1
-        ssh_details <- c(ssh_details, sprintf("%s: FAILED", target))
-      }
-    }
-    if (ssh_fail == 0) {
-      initiate_step_update("ssh_connect", "ok",
-                           paste(ssh_details, collapse = ", "))
-    } else if (ssh_ok > 0) {
-      initiate_step_update("ssh_connect", "fail",
-                           sprintf("%d OK, %d failed — check SSH keys", ssh_ok, ssh_fail))
-    } else {
-      initiate_step_update("ssh_connect", "fail",
-                           "No head nodes reachable — check SSH configuration")
+    started <- cops_start_background(sprintf("Rscript %s --all -vv", shQuote(script)),
+                                    paste0(base, ".out"), paste0(base, ".err"),
+                                    paste0(base, ".pid"))
+    if (!started) {
       initiate_running(FALSE)
+      showNotification("FETCH DATA could not start", type = "error", duration = 5)
       return()
     }
-
-    # --- Step 2: Discover Slurm cluster names ---
-    initiate_step_update("slurm_discover", "running")
-    discover_ok <- 0
-    discover_details <- character(0)
-    for (cl in clusters) {
-      target <- ssh_target(cl)
-      name <- tryCatch(
-        system2("ssh", c("-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
-                          target,
-                          "scontrol show config 2>/dev/null | grep -i ^ClusterName | awk '{print $3}'"),
-                stdout = TRUE, stderr = TRUE, timeout = 15),
-        error = function(e) character(0)
-      )
-      if (length(name) > 0 && nzchar(name[1])) {
-        discover_ok <- discover_ok + 1
-        discover_details <- c(discover_details, sprintf("%s -> %s", target, name[1]))
-      } else {
-        discover_details <- c(discover_details, sprintf("%s -> not found", target))
-      }
-    }
-    if (discover_ok > 0) {
-      initiate_step_update("slurm_discover", "ok",
-                           paste(discover_details, collapse = ", "))
-    } else {
-      initiate_step_update("slurm_discover", "fail",
-                           "No Slurm clusters found — ensure SSH works and Slurm is running")
-      initiate_running(FALSE)
-      return()
-    }
-
-    # --- Step 3: Test Slurm scontrol/sinfo ---
-    initiate_step_update("slurm_test", "running")
-    slurm_ok <- 0
-    slurm_nodes <- 0
-    for (cl in clusters) {
-      target <- ssh_target(cl)
-      res <- tryCatch(
-        system2("ssh", c("-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
-                         target, "sinfo -h -o %D 2>/dev/null | head -1"),
-                stdout = TRUE, stderr = TRUE, timeout = 15),
-        error = function(e) character(0)
-      )
-      if (length(res) > 0 && nzchar(trimws(res[1]))) {
-        slurm_ok <- slurm_ok + 1
-        n <- suppressWarnings(as.integer(gsub("[^0-9].*$", "", trimws(res[1]))))
-        if (!is.na(n)) slurm_nodes <- slurm_nodes + n
-      }
-    }
-    if (slurm_ok > 0) {
-      initiate_step_update("slurm_test", "ok",
-                           sprintf("%d cluster(s), ~%d nodes", slurm_ok, slurm_nodes))
-    } else {
-      initiate_step_update("slurm_test", "fail", "Slurm not responding")
-      initiate_running(FALSE)
-      return()
-    }
-
-    # --- Step 4: Test IPMI lanplus locally (the COPS management node -> ipmitool -> BMC) ---
-    initiate_step_update("ipmi_test", "running")
-    bmc_map_path <- cops_bmc_map_path()
-    bmc_test_ip <- ""
-    if (file.exists(bmc_map_path)) {
-      for (bl in readLines(bmc_map_path, warn = FALSE)) {
-        bt <- trimws(bl)
-        if (!nzchar(bt) || startsWith(bt, "#")) next
-        bp <- strsplit(bt, ":")[[1]]
-        if (length(bp) >= 2 && nzchar(trimws(bp[2]))) {
-          bmc_test_ip <- trimws(bp[2])
-          break
-        }
-      }
-    }
-    if (nzchar(bmc_test_ip)) {
-      creds_file <- cfg$ipmi$creds_file
-      if (!nzchar(creds_file)) creds_file <- COPS_BMC_CREDS
-      ipmi_res <- exec_local_bash(cops_ipmi_cmd(bmc_test_ip, creds_file,
-                                               "chassis power status"))
-      power_state <- cops_ipmi_power_state(ipmi_res$stdout, ipmi_res$stderr)
-      if (power_state %in% c("on", "off")) {
-        power_msg <- trimws(ipmi_res$stdout)
-        initiate_step_update("ipmi_test", "ok",
-                             sprintf("BMC %s: %s", bmc_test_ip, power_msg))
-      } else {
-        initiate_step_update("ipmi_test", "skip",
-                             sprintf("BMC %s not reachable — collection will still attempt OOB", bmc_test_ip))
-      }
-    } else {
-      initiate_step_update("ipmi_test", "skip", "No BMC IPs in bmc_map.txt")
-    }
-
-    # --- Step 5: Trigger data collection ---
-    initiate_step_update("collect", "running")
-    refresh_requested_at <- Sys.time()
-    cops_cache_refresh_now()
-    initiate_step_update("collect", "ok", "Refresh queued in background")
-
-    # --- Step 6: Verify snapshot update ---
-    initiate_step_update("snapshot", "running")
-    # Reload config so display names propagate
-    config_reload(config_reload() + 1)
-    # Force re-read of snapshot cache
-    info <- cops_cache_info()
-    if (!is.null(info)) {
-      data <- cops_cache_read()
-      if (!is.null(data)) {
-        raw_snapshot(data)
-        cache_mtime(info$mtime)
-        snapshot_hash(digest::digest(data, algo = "xxhash64"))
-        # Count nodes in the preferred merged snapshot. Cache metadata and the
-        # payload must refer to the same path; otherwise an asynchronous
-        # refresh can make a legacy empty cache look like the new result.
-        snap_nodes <- if (!is.null(data$nodes) && is.list(data$nodes)) length(data$nodes) else 0L
-        generated <- cops_clean_scalar(data$generated_at,
-          cops_clean_scalar(data$meta$completed_at, format(info$mtime, tz = "UTC")))
-        refresh_pending <- isTRUE(info$mtime < refresh_requested_at)
-        snapshot_detail <- sprintf("%d nodes · generated %s · %s%s",
-          snap_nodes, generated, basename(info$path),
-          if (refresh_pending) " · background refresh still running" else "")
-        initiate_step_update("snapshot", if (snap_nodes > 0) "ok" else "fail",
-                             snapshot_detail)
-      } else {
-        initiate_step_update("snapshot", "fail",
-                             "No snapshot data — ensure SSH is functioning properly")
-      }
-    } else {
-      initiate_step_update("snapshot", "fail",
-                           "No cache info — ensure SSH is functioning properly")
-    }
-
-    initiate_running(FALSE)
-    showNotification("Initiation complete", type = "message", duration = 3)
-    } else {
-      # --- One-button FETCH DATA --------------------------------------------
-      script <- file.path(getwd(), "bin", "cops-fetch-missing")
-      if (!file.exists(script)) {
-        showNotification("Fetch script not found", type = "error", duration = 5)
-        return()
-      }
-      stamp <- format(Sys.time(), "%Y%m%d_%H%M%OS3")
-      base <- file.path(tempdir(), paste0("cops-fetch-", stamp))
-      initiate_running(TRUE)
-      started <- cops_start_background(sprintf("Rscript %s --all -vv", shQuote(script)),
-                                      paste0(base, ".out"), paste0(base, ".err"),
-                                      paste0(base, ".pid"))
-      if (!started) {
-        initiate_running(FALSE)
-        showNotification("FETCH DATA could not start", type = "error", duration = 5)
-        return()
-      }
-      showNotification("FETCH DATA started — BMC, operating-system, and scheduler collection is streaming below.",
-                       type = "message", duration = 5)
-    }
+    showNotification("FETCH DATA started — BMC, operating-system, and scheduler collection is streaming below.",
+                     type = "message", duration = 5)
   }, ignoreInit = TRUE)
 
   # --- Config: inventory bulk input -----------------------------------------

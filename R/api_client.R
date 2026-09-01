@@ -194,20 +194,6 @@ cops_cluster_exists <- function(name, cfg = NULL) {
   FALSE
 }
 
-#' Auto-assign a consistent, distinct color to a cluster.
-#' Picks the first unused color from the palette; if all are used,
-#' deterministically chooses one from the cluster name hash.
-cops_cluster_color <- function(name, cfg = NULL) {
-  if (is.null(cfg)) cfg <- COPS_CLUSTERS_CFG
-  used <- if (!is.null(cfg$clusters) && length(cfg$clusters) > 0) {
-    sapply(cfg$clusters, function(c) as.character(c$color)[1])
-  } else character(0)
-  available <- setdiff(COPS_CLUSTER_PALETTE, used)
-  if (length(available) > 0) return(available[1])
-  i <- (sum(utf8ToInt(cops_cluster_identity(name))) %% length(COPS_CLUSTER_PALETTE)) + 1L
-  COPS_CLUSTER_PALETTE[i]
-}
-
 COPS_CLUSTER_PALETTE_DEFAULT <- c(
   # Brand cluster identity: soft, outlined, deliberately weaker than state.
   "#A6C8FF", "#FFD19A", "#D7A9E3",

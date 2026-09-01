@@ -21,7 +21,7 @@ cops_auth_init_db()
 # fixture instead of relying on an arbitrary actor name having implicit power.
 real_user_capabilities <- cops_user_capabilities
 cops_user_capabilities <- function(username) {
-  if (identical(cops_normalise_username(username), "tester")) return("*")
+  if (identical(cops_validate_username(username), "tester")) return("*")
   real_user_capabilities(username)
 }
 
