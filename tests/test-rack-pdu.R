@@ -55,6 +55,21 @@ expect(identical(layout$racks$KH12$used_units, 1L),
 expect(sum(vapply(layout$racks$KH12$devices, function(device) identical(device$kind, "pdu"), logical(1))) == 1L,
        "zero-U PDU assets must remain attached to their rack")
 
+multi_u_path <- tempfile("cops-rack-multi-u-power-", fileext = ".csv")
+on.exit(unlink(multi_u_path), add = TRUE)
+writeLines(c(
+  COPS_INVENTORY_HEADER,
+  "dgx01,KH04,6,6,pioneer,dgx01,dgx01,dgx01,GPU,10.0.0.2,admin,lanplus"
+), multi_u_path)
+multi_u_layout <- cops_load_local_racks(multi_u_path)
+multi_u_data <- list(nodes = list(dgx01 = list(
+  bmc = list(power_w = list(value = 1560, status = "ok"))
+)))
+multi_u_merged <- cops_merge_local_racks(multi_u_data, multi_u_layout)
+expect(identical(multi_u_merged$racks$KH04$power_w, 1560) &&
+       identical(multi_u_merged$racks$KH04$power_servers_reporting, 1),
+       "multi-U server power must be counted once per physical device")
+
 rack_mount_path <- tempfile("cops-rack-mount-pdu-", fileext = ".csv")
 on.exit(unlink(rack_mount_path), add = TRUE)
 writeLines(c(

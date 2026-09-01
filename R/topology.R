@@ -218,8 +218,16 @@ cops_get_power <- function(bmc) {
     if (is.finite(v)) return(v)
   }
   if (!is.null(bmc$sdr) && !is.null(bmc$sdr$raw)) {
-    v <- cops_sdr_numeric(bmc$sdr$raw, "^Pwr Consumption\\s*\\|", NA_real_)
-    if (is.finite(v)) return(v)
+    raw <- as.character(bmc$sdr$raw)[1]
+    patterns <- c(
+      "^PWR_SYSTEM\\s*\\|",
+      "^Pwr Consumption\\s*\\|",
+      "^(?:Power Consumption|System Power|Total Power|System Level)\\s*\\|"
+    )
+    for (pattern in patterns) {
+      v <- cops_sdr_numeric(raw, pattern, NA_real_)
+      if (is.finite(v)) return(v)
+    }
   }
   NA_real_
 }

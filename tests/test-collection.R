@@ -34,6 +34,20 @@ service_fixture <- cops_parse_service_discovery(paste(
 expect_equal(service_fixture$services[[1L]]$normalized_state, "RUNNING",
              "standalone collector parses service discovery results")
 
+# Chassis power labels differ by vendor. Prefer the system total even when
+# component-level GPU and PSU wattage sensors appear earlier in the SDR.
+dgx_power_sdr <- paste(
+  "PWR_GB_GPU0      | 60 Watts          | ok",
+  "PWR_PSU0         | 260 Watts         | ok",
+  "PWR_SYSTEM       | 1560 Watts        | ok",
+  sep = "\n")
+expect_equal(cops_parse_ipmi_server_power(dgx_power_sdr), 1560,
+             "NVIDIA DGX PWR_SYSTEM sensor is parsed as chassis power")
+expect_equal(cops_parse_ipmi_server_power("Pwr Consumption | 4312 Watts | ok"), 4312,
+             "Dell Pwr Consumption sensor remains supported")
+expect(is.na(cops_parse_ipmi_server_power("PWR_GPU0 | 400 Watts | ok")),
+       "component power is not mistaken for chassis power")
+
 # Progress snapshots are compact, deduplicated, and include the timing fields
 # consumed by the in-place browser renderer.
 progress_root <- file.path(tmp, "fetch-progress")

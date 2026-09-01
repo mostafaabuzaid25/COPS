@@ -47,6 +47,11 @@ expect_equal(cops_topology_num(list(status = "not_collected"), 0), 0,
              "topology numeric helper tolerates status-only metric wrappers")
 expect_equal(cops_topology_or(list(value = NULL, status = "missing"), "—"), "—",
              "topology text helper tolerates missing metric wrappers")
+expect_equal(cops_get_power(list(sdr = list(raw = paste(
+  "PWR_GB_GPU0 | 60 Watts | ok",
+  "PWR_SYSTEM | 1560 Watts | ok",
+  sep = "\n")))), 1560,
+  "topology fallback recognizes NVIDIA DGX chassis power")
 
 missing_metric_node <- list(
   hardware = list(), bmc = list(), gpu = list(),

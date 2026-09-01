@@ -2979,6 +2979,27 @@ cops_first_match <- function(pattern, txt, default = "") {
   sub(pattern, "\\1", m, perl = TRUE)
 }
 
+# Extract chassis-level power without mistaking an individual GPU, CPU, or
+# PSU sensor for the server total. Vendors use several different SDR labels:
+# NVIDIA DGX exposes PWR_SYSTEM while Dell commonly uses Pwr Consumption.
+cops_parse_ipmi_server_power <- function(sdr_raw) {
+  if (is.null(sdr_raw) || !length(sdr_raw)) return(NA_real_)
+  sdr_raw <- as.character(sdr_raw)[1]
+  if (is.na(sdr_raw) || !nzchar(sdr_raw)) return(NA_real_)
+
+  patterns <- c(
+    "(?im)^[[:space:]]*PWR_SYSTEM[[:space:]]*\\|[[:space:]]*([0-9.]+)[[:space:]]*(?:Watts|W)\\b",
+    "(?im)^[[:space:]]*Pwr Consumption[[:space:]]*\\|[[:space:]]*([0-9.]+)[[:space:]]*(?:Watts|W)\\b",
+    "(?im)^[[:space:]]*(?:Power Consumption|System Power|Total Power|System Level)[[:space:]]*\\|[[:space:]]*([0-9.]+)[[:space:]]*(?:Watts|W)\\b",
+    "(?im)^[[:space:]]*(?:Power|Watts)[^\\n|]*\\|[[:space:]]*([0-9.]+)[[:space:]]*(?:Watts|W)\\b"
+  )
+  for (pattern in patterns) {
+    value <- suppressWarnings(as.numeric(cops_first_match(pattern, sdr_raw, "")))
+    if (length(value) == 1L && is.finite(value) && value >= 0) return(value)
+  }
+  NA_real_
+}
+
 # ---------------------------------------------------------------------------
 # Slurm collector
 # ---------------------------------------------------------------------------
@@ -3899,8 +3920,7 @@ cops_merge_collection <- function() {
     }
     cpu_temp_max <- if (length(cpu_hits)) max(temp_values[cpu_hits]) else NA_real_
     sdr_raw <- if (!is.null(merged$sdr$raw)) merged$sdr$raw else ""
-    power_txt <- cops_first_match("(?i)(?:Pwr Consumption|Power|Watts)[^\\n|]*\\|[[:space:]]*([0-9.]+)[[:space:]]*(?:Watts|W)", sdr_raw, "")
-    server_power <- suppressWarnings(as.numeric(power_txt))
+    server_power <- cops_parse_ipmi_server_power(sdr_raw)
     cpu_txt <- cops_first_match("(?im)^CPU Usage[^\\n|]*\\|[[:space:]]*([0-9.]+)[[:space:]]*(?:percent|%)", sdr_raw, "")
     cpu_pct <- suppressWarnings(as.numeric(cpu_txt))
     mem_txt <- cops_first_match("(?im)^MEM Usage[^\\n|]*\\|[[:space:]]*([0-9.]+)[[:space:]]*(?:percent|%)", sdr_raw, "")

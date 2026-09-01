@@ -376,7 +376,9 @@ cops_merge_local_racks <- function(data, local_layout) {
     power_known <- 0
     power_missing <- 0
     for (slot in slots) {
-      if (slot$is_server && !is.null(slot$device)) {
+      # A multi-U device occupies one slot record per RU. Only its origin is a
+      # physical server, otherwise rack totals multiply its draw by height.
+      if (slot$is_server && isTRUE(slot$is_origin) && !is.null(slot$device)) {
         resolved <- cops_resolve_node(slot$device, data$nodes)
         node <- if (!is.null(resolved)) data$nodes[[resolved]] else NULL
         if (!is.null(node)) {
