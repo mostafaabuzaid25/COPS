@@ -269,25 +269,6 @@ window in the merged record's `sources` field.
 
 ## Collector fan-out sequence
 
-```mermaid
-sequenceDiagram
-    participant K as <COPS_MGMT>
-    participant W as Generation-scoped Workers
-    participant T as Targets (BMC/Nodes)
+![Collector fan-out sequence](infographics/collection-fanout.svg)
 
-    K->>K: Read bmc_creds.json (root-only)
-    K->>W: bounded parallel fan-out with run ID
-    par 24 parallel workers
-        W->>T: ipmitool chassis power status
-        W->>T: ipmitool sdr list
-        W->>T: ipmitool sel elist last 50
-        W->>T: ipmitool fru
-    end
-    T-->>W: Results
-    W-->>K: raw/run-id JSON per node
-    alt worker missing or parent timeout
-        K->>K: write explicit failure record; state = partial
-    end
-    K->>K: cops_merge_collection()
-    Note over K: Per-source state files updated<br/>Progress throttled at 350ms
-```
+Regeneration source: [`docs/infographics/regenerate/collection-fanout.R`](infographics/regenerate/collection-fanout.R)

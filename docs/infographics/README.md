@@ -2,8 +2,8 @@
 
 Visual documentation for the COPS platform. The top-level SVG infographics
 render inline in GitHub Markdown and any modern browser. They should be treated
-as hand-written diagrams; regenerate them from Mermaid sources when the
-architecture changes significantly.
+as hand-written diagrams; regenerate them from the Mermaid or R sources in
+`regenerate/` when the architecture changes significantly.
 
 ## Mermaid sources and portable SVGs
 
@@ -26,6 +26,7 @@ re-render Mermaid-based variants, install the Mermaid CLI and follow
 | [network-topology-flow.svg](network-topology-flow.svg) | Domain → subnet → group → node → detail navigation | `README.md`, `docs/user-guide.md`, `docs/network-topology.md` |
 | [notification-pipeline.svg](notification-pipeline.svg) | Metric/event/custom-rule batching, outbox, and sendmail | `README.md`, `docs/user-guide.md`, `docs/notifications.md` |
 | [report-center.svg](report-center.svg) | Snapshot summarization and reusable HTML/PDF publishing | `README.md`, `docs/user-guide.md` |
+| [collection-fanout.svg](collection-fanout.svg) | IPMI/SSH collection fan-out from management to workers to targets | `docs/collectors.md` |
 
 ## Mermaid Diagrams
 
