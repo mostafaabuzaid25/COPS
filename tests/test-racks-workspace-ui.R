@@ -59,6 +59,35 @@ expect(grepl("cops-rack-power-summary", rack_markup, fixed = TRUE) &&
        !grepl("cops-rack-meta", rack_markup, fixed = TRUE),
        "rack power must be visible beside the rack name without a hover control")
 
+# Scheduler labels must use the canonical node observation when an older or
+# transitional snapshot lacks the derived modes$slurm wrapper.  A valid state
+# must not disappear from the Rack Scheduler view during cache transitions.
+canonical_slurm_node <- list(
+  cluster = "CLUSTER1",
+  bmc = list(power_state = "on"),
+  slurm = list(state = "ALLOCATED", status = "ok", source_state = "collected",
+               collected_at = "2026-09-01T20:00:00Z"),
+  sources = list(slurm = list(state = "collected")),
+  modes = list()
+)
+canonical_slurm_html <- as.character(cops_render_slot(
+  server_slot("scheduler-node"), list(`scheduler-node` = canonical_slurm_node),
+  "slurm", "KH01"
+))
+expect(grepl(">ALC<", canonical_slurm_html, fixed = TRUE),
+       "rack scheduler view must fall back to a current canonical Slurm state")
+
+missing_slurm_node <- canonical_slurm_node
+missing_slurm_node$slurm <- list(state = "UNKNOWN", status = "missing",
+                                 source_state = "missing")
+missing_slurm_node$sources$slurm$state <- "missing"
+missing_slurm_html <- as.character(cops_render_slot(
+  server_slot("missing-node"), list(`missing-node` = missing_slurm_node),
+  "slurm", "KH01"
+))
+expect(!grepl(">UNK<", missing_slurm_html, fixed = TRUE),
+       "rack scheduler view must not invent a state from missing Slurm evidence")
+
 expect(identical(cops_rack_filtered_names(fixture, "kh02"), "KH02"),
        "rack search must match rack names")
 expect(identical(cops_rack_filtered_names(fixture, "node02"), "KH01"),

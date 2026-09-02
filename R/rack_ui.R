@@ -245,6 +245,38 @@ cops_slot_protocol_badge <- function(node) {
   "OFF"
 }
 
+#' Resolve the scheduler mode from the canonical node record.
+#'
+#' New snapshots include a convenience `modes$slurm` wrapper, but the
+#' canonical scheduler observation remains `node$slurm`.  Sessions can briefly
+#' encounter a mixed-version cache after a deployment or Time Machine switch;
+#' requiring the wrapper in that situation made otherwise-current Slurm labels
+#' disappear from every rack.  Prefer a valid wrapper, then rebuild it only
+#' from a positively current canonical observation.  Missing/failed/unknown
+#' scheduler evidence remains unavailable and is never presented as live.
+cops_rack_slurm_mode <- function(node) {
+  if (is.null(node) || !is.list(node)) return(NULL)
+
+  wrapped <- if (is.list(node$modes)) node$modes$slurm else NULL
+  if (is.list(wrapped) && identical(tolower(cops_rack_scalar(wrapped$status)), "ok") &&
+      nzchar(cops_rack_scalar(wrapped$label))) return(wrapped)
+
+  slurm <- if (is.list(node$slurm)) node$slurm else list()
+  state <- toupper(cops_rack_scalar(slurm$state))
+  status <- tolower(cops_rack_scalar(slurm$status))
+  source_state <- tolower(cops_rack_scalar(
+    slurm$source_state,
+    cops_rack_scalar(node$sources$slurm$state, status)
+  ))
+  current <- status %in% c("ok", "collected", "done") ||
+    source_state %in% c("ok", "collected", "done")
+  unavailable <- !nzchar(state) || grepl("^(UNKNOWN|NOT[ _]COLLECTED|NO[ _]DATA)$", state)
+  if (!current || unavailable) return(wrapped)
+
+  list(value = NULL, status = "ok", label = state, source = "slurm",
+       collected_at = slurm$collected_at)
+}
+
 #' Resolve a slot's fill colour and display text from the backend mode value.
 cops_slot_appearance <- function(mode_value, mode, node = NULL) {
   operating_state <- cops_rack_node_operating_state(node)
@@ -411,7 +443,7 @@ cops_overview_badges <- function(node) {
     }
   }
 
-  scheduler <- if (!is.null(node$modes)) node$modes$slurm else NULL
+  scheduler <- cops_rack_slurm_mode(node)
   if (is.list(scheduler) && identical(cops_rack_scalar(scheduler$status), "ok")) {
     look <- cops_slot_appearance(scheduler, "slurm", node)
     if (!isTRUE(look$unavailable) && nzchar(cops_rack_scalar(look$text, ""))) {
@@ -671,6 +703,8 @@ cops_render_slot <- function(slot, nodes, mode, rack_name = "") {
     list(value = NULL, status = "ok",
          label = as.character(if (!is.null(node$cluster)) node$cluster else ""),
          source = "config")
+  } else if (identical(mode, "slurm")) {
+    cops_rack_slurm_mode(node)
   } else if (!is.null(node) && is.list(node$modes) && (mode %in% names(node$modes))) {
     node$modes[[mode]]
   } else NULL
