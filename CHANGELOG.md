@@ -95,6 +95,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   generation deduplication, collection timing instrumentation, safe SQLite
   migrations, and fixture-based service-rule regression coverage.
 
+### Collection refresh cadence
+
+- Increased the background `cops-hpc-ops-refresh` fast Slurm cycle from ~20 s to
+  ~2 min and made `bin/cops-refresh` wait the full interval after an overrun
+  instead of collapsing to a 1-second busy loop. The full IPMI/SSH sweep
+  remains on its 15-minute cadence. The Slurm freshness window was raised to
+  300 s to match. See [Collectors](docs/collectors.md) and
+  [Data Flow](docs/data-flow.md).
+
 ## [1.0.0] - 2026-08-31 - Kelvin
 
 ### Deep-review hardening (2026-08-31)

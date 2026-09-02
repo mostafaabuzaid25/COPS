@@ -379,7 +379,7 @@ downloads, and consoles each require their corresponding exact capability.
 
 ## 21. Background Services
 
-- `bin/cops-refresh` loops every `INTERVAL` seconds (default 20). Fast cycle: `--slurm --force`. Full cycle every `FULL_INTERVAL` (default 900) seconds: `--ipmi --ssh --force`. Uses `flock` to avoid overlap and defers to interactive requests.
+- `bin/cops-refresh` loops every `INTERVAL` seconds (default 120). Fast cycle: `--slurm --force`. Full cycle every `FULL_INTERVAL` (default 900) seconds: `--ipmi --ssh --force`. Uses `flock` to avoid overlap and defers to interactive requests.
 - `bin/cops-collect` is the CLI dispatcher for `cops_collect_all()`.
 - `bin/cops-collect-one-node` is the Python GNU-Parallel worker.
 - `bin/cops-fetch-missing` is the one-shot UI "FETCH DATA" wrapper.
