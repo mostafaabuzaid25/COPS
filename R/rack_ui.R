@@ -96,11 +96,6 @@ cops_darken_color <- function(col, factor = 0.7) {
   grDevices::rgb(rgb[1], rgb[2], rgb[3], maxColorValue = 255)
 }
 
-#' Transparent version of a metric colour for thermal heatmap backgrounds.
-cops_heatmap_color <- function(col, alpha = 0.25) {
-  tryCatch(grDevices::adjustcolor(col, alpha.f = alpha), error = function(e) col)
-}
-
 # Continuous metric and Slurm colours are now in R/color_scheme.R
 
 #' Slurm state colours. Text is always shown alongside (rule 15).
@@ -475,6 +470,32 @@ cops_overview_badges <- function(node) {
   list(badges = badges, colour = "#2E7D4F")
 }
 
+cops_rack_thermal_overlay <- function(slots, nodes, rack_height) {
+  total <- rack_height * COPS_UNIT_PX
+  stops <- lapply(slots, function(slot) {
+    if (!isTRUE(slot$is_origin) || !isTRUE(slot$is_server)) return(NULL)
+    device_name <- if (!is.null(slot$device) && is.character(slot$device) && length(slot$device) == 1) slot$device else ""
+    resolved_name <- cops_resolve_node(device_name, nodes)
+    node <- if (!is.null(resolved_name)) nodes[[resolved_name]] else NULL
+    mode_value <- if (!is.null(node) && is.list(node$modes) && "temperature" %in% names(node$modes)) {
+      node$modes$temperature
+    } else NULL
+    look <- cops_slot_appearance(mode_value, "temperature", node)
+    if (isTRUE(look$unavailable) || !nzchar(cops_rack_scalar(look$colour, ""))) return(NULL)
+    pct <- 100 * (rack_height - slot$ru + slot$height / 2) / rack_height
+    list(pct = pct, col = look$colour)
+  })
+  stops <- Filter(Negate(is.null), stops)
+  if (length(stops) < 2L) return(NULL)
+  pcts <- vapply(stops, function(x) x$pct, numeric(1))
+  cols <- vapply(stops, function(x) x$col, character(1))
+  ord <- order(pcts)
+  stop_strings <- sprintf("%s %.2f%%", cols[ord], pcts[ord])
+  gradient <- paste(stop_strings, collapse = ", ")
+  div(class = "cops-rack-thermal-overlay",
+      style = sprintf("position:absolute;inset:0;z-index:1;opacity:0.45;pointer-events:none;background:linear-gradient(180deg, %s);", gradient))
+}
+
 cops_render_rack <- function(rack, nodes, mode = "overview") {
   if (is.null(rack)) return(div(class = "cops-empty", "No rack selected"))
   slots <- rack$slots
@@ -492,6 +513,14 @@ cops_render_rack <- function(rack, nodes, mode = "overview") {
   pdu_slots <- rack$pdu_slots %||% cops_rack_pdu_slots(rack$rack)
   rack_height <- as.integer(cops_safe_num(rack$height, RACK_DEFAULT_HEIGHT))
 
+  if (identical(mode, "temperature")) {
+    thermal_overlay <- cops_rack_thermal_overlay(slots, nodes, rack_height)
+    rack_style <- "position:relative;overflow:hidden;"
+  } else {
+    thermal_overlay <- NULL
+    rack_style <- ""
+  }
+
   div(class = "cops-rack-wrap",
     div(class = "cops-rack-header",
       div(class = "cops-rack-name", rack$rack),
@@ -499,7 +528,7 @@ cops_render_rack <- function(rack, nodes, mode = "overview") {
     ),
     div(class = "cops-rack-chassis",
       cops_render_vertical_pdu_rail(pdu_slots, "left", rack_height),
-      div(class = "cops-rack", rows),
+      div(class = "cops-rack", style = rack_style, rows, thermal_overlay),
       cops_render_vertical_pdu_rail(pdu_slots, "right", rack_height)
     )
   )
@@ -719,14 +748,6 @@ cops_render_slot <- function(slot, nodes, mode, rack_name = "") {
   if (identical(slot$kind, "headnode")) classes <- c(classes, "cops-slot-headnode")
   if (isTRUE(look$unavailable)) classes <- c(classes, "cops-slot-nodata")
   if (is.null(node))            classes <- c(classes, "cops-slot-unknown")
-
-  # Thermal mode: translucent metric-coloured slot background as a heatmap.
-  if (identical(mode, "temperature") && !isTRUE(look$unavailable) &&
-      nzchar(cops_rack_scalar(look$colour, ""))) {
-    slot_style <- paste(slot_style, sprintf("background-color:%s;",
-                                            cops_heatmap_color(look$colour, 0.22)))
-    classes <- c(classes, "cops-slot-thermal")
-  }
 
   div(class = "cops-ru",
     div(class = "cops-ru-label", ru_labels),
