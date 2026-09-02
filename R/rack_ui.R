@@ -497,7 +497,7 @@ cops_rack_thermal_overlay <- function(slots, nodes, rack_height) {
   stop_strings <- sprintf("%s %.2f%%", cols[ord], pcts[ord])
   gradient <- paste(stop_strings, collapse = ", ")
   div(class = "cops-rack-thermal-overlay",
-      style = sprintf("position:absolute;inset:0;z-index:1;opacity:0.45;pointer-events:none;background:linear-gradient(180deg, %s);", gradient))
+      style = sprintf("position:absolute;inset:0;z-index:1;opacity:0.55;pointer-events:none;filter:contrast(1.4) saturate(1.7) brightness(1.05);background:linear-gradient(180deg, %s);", gradient))
 }
 
 cops_render_rack <- function(rack, nodes, mode = "overview") {
