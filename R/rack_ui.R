@@ -96,6 +96,11 @@ cops_darken_color <- function(col, factor = 0.7) {
   grDevices::rgb(rgb[1], rgb[2], rgb[3], maxColorValue = 255)
 }
 
+#' Transparent version of a metric colour for thermal heatmap backgrounds.
+cops_heatmap_color <- function(col, alpha = 0.25) {
+  tryCatch(grDevices::adjustcolor(col, alpha.f = alpha), error = function(e) col)
+}
+
 # Continuous metric and Slurm colours are now in R/color_scheme.R
 
 #' Slurm state colours. Text is always shown alongside (rule 15).
@@ -714,6 +719,14 @@ cops_render_slot <- function(slot, nodes, mode, rack_name = "") {
   if (identical(slot$kind, "headnode")) classes <- c(classes, "cops-slot-headnode")
   if (isTRUE(look$unavailable)) classes <- c(classes, "cops-slot-nodata")
   if (is.null(node))            classes <- c(classes, "cops-slot-unknown")
+
+  # Thermal mode: translucent metric-coloured slot background as a heatmap.
+  if (identical(mode, "temperature") && !isTRUE(look$unavailable) &&
+      nzchar(cops_rack_scalar(look$colour, ""))) {
+    slot_style <- paste(slot_style, sprintf("background-color:%s;",
+                                            cops_heatmap_color(look$colour, 0.22)))
+    classes <- c(classes, "cops-slot-thermal")
+  }
 
   div(class = "cops-ru",
     div(class = "cops-ru-label", ru_labels),
