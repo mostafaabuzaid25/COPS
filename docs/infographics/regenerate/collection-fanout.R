@@ -80,7 +80,7 @@ draw_message(px["K"], px["W"], y, "bounded parallel fan-out with run ID")
 y <- y - 6
 
 # Parallel block: draw frame first, then messages inside
-par_top <- y + 1.5
+par_top <- y + 3
 par_bottom <- y - 18
 rect(px["W"] - 3, par_bottom, px["T"] + 3, par_top,
      border = "#777777", lty = "dotted", lwd = 1)
@@ -93,6 +93,7 @@ messages <- c(
   "ipmitool sel elist last 50",
   "ipmitool fru"
 )
+y <- par_top - 6  # start messages below the block label
 for (m in messages) {
   draw_message(px["W"], px["T"], y, m)
   y <- y - 4.2
