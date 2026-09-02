@@ -66,4 +66,39 @@ df <- cops_user_capabilities_list()
 stopifnot(nrow(df) == 0)
 cat("OK\n")
 
+cat("role markers exposed in all capabilities: ")
+stopifnot(all(c("admin", "operator", "root") %in% cops_all_capabilities()))
+cat("OK\n")
+
+cat("admin role marker grants full admin: ")
+cops_user_capabilities_set(test_user, c("admin"), actor = "tester",
+                           reason = "grant admin via UI")
+stopifnot(identical(cops_user_capabilities(test_user), "*"))
+stopifnot(identical(cops_user_extra_capabilities(test_user), "admin"))
+cat("OK\n")
+
+cat("root role marker grants full admin: ")
+cops_user_capabilities_set(test_user, c("root"), actor = "tester",
+                           reason = "grant root via UI")
+stopifnot(identical(cops_user_capabilities(test_user), "*"))
+stopifnot(identical(cops_user_extra_capabilities(test_user), "root"))
+cat("OK\n")
+
+cat("operator role marker expands to operator capabilities: ")
+cops_user_capabilities_set(test_user, c("operator"), actor = "tester",
+                           reason = "grant operator via UI")
+caps <- cops_user_capabilities(test_user)
+stopifnot("node:drain" %in% caps, "collection:run" %in% caps)
+stopifnot(identical(cops_user_extra_capabilities(test_user), "operator"))
+cat("OK\n")
+
+cat("non-admin cannot grant admin role: ")
+err <- tryCatch(
+  cops_user_capabilities_set(test_user, c("admin"), actor = "nobody",
+                             reason = "unauthorized grant attempt"),
+  error = function(e) conditionMessage(e)
+)
+stopifnot(is.character(err), length(err) == 1, nzchar(err))
+cat("OK\n")
+
 cat("\nuser permission tests: OK\n")

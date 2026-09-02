@@ -56,8 +56,6 @@ cops_permission_map <- function() {
   cops_default_permission_map()
 }
 
-#' Resolve a user's capabilities from their Linux groups.
-#' Returns a sorted vector of unique capability strings.
 #' Return the configured per-user superusers (always "*").
 cops_superusers <- function() {
   env <- Sys.getenv("COPS_SUPERUSERS",
@@ -67,32 +65,6 @@ cops_superusers <- function() {
     unlist(strsplit(env, "[,[:space:]]+"), use.names = FALSE),
     as.character(cfg)
   )
-}
-
-cops_user_capabilities <- function(username) {
-  u <- cops_validate_username(username)
-  if (is.null(u)) return(character(0))
-
-  # Per-user superuser override
-  if (u %in% cops_superusers()) return("*")
-
-  groups <- cops_get_server_groups(u)
-  if (length(groups) == 0) return(character(0))
-
-  pmap <- cops_permission_map()
-  caps <- character(0)
-
-  for (g in groups) {
-    if (g %in% names(pmap)) {
-      entry <- pmap[[g]]
-      if (length(entry) == 1 && as.character(entry) == "*") {
-        return("*")
-      }
-      caps <- c(caps, as.character(entry))
-    }
-  }
-
-  sort(unique(caps))
 }
 
 #' Check whether a user has a specific capability.
@@ -302,7 +274,11 @@ cops_all_capabilities <- function() {
   vals <- as.character(vals)
   vals <- vals[vals != "*"]
   role_caps <- c(cops_role_capabilities("admin"), cops_role_capabilities("operator"))
-  all <- sort(unique(c(vals, role_caps)))
+  # Expose the role markers themselves in the Users and Access UI so an
+  # administrator can grant the full admin/operator/root role without selecting
+  # every individual capability.
+  role_markers <- c("admin", "operator", "root")
+  all <- sort(unique(c(vals, role_caps, role_markers)))
   all[nzchar(all) & all != "*"]
 }
 
@@ -336,8 +312,6 @@ cops_user_capabilities <- function(username) {
 
   extra <- cops_user_extra_capabilities(u, con)
 
-  if (length(groups) == 0) return(extra)
-
   pmap <- cops_permission_map()
   caps <- character(0)
 
@@ -351,7 +325,33 @@ cops_user_capabilities <- function(username) {
     }
   }
 
-  sort(unique(c(caps, extra)))
+  cops_expand_capabilities(c(caps, extra))
+}
+
+#' Expand role-marker capabilities into their real capability set.
+#' "admin" and "root" both expand to the wildcard "*".
+#' "operator" expands to the operator role capability set.
+#' Any other string is returned unchanged.
+cops_expand_role_capability <- function(cap) {
+  cap <- as.character(cap)[1L]
+  if (is.na(cap) || !nzchar(cap)) return(character(0))
+  if (cap %in% c("admin", "root")) return("*")
+  if (cap == "operator") return(cops_role_capabilities("operator"))
+  cap
+}
+
+#' Expand a vector of stored capabilities/role markers.
+#' Returns "*" as soon as any marker maps to the wildcard, otherwise a sorted
+#' unique vector of concrete capabilities.
+cops_expand_capabilities <- function(caps) {
+  caps <- as.character(caps)
+  expanded <- character(0)
+  for (c in caps) {
+    e <- cops_expand_role_capability(c)
+    if (length(e) == 1L && e == "*") return("*")
+    expanded <- c(expanded, e)
+  }
+  sort(unique(expanded[nzchar(expanded)]))
 }
 
 #' Set the per-user COPS application capabilities.

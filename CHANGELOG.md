@@ -104,6 +104,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   300 s to match. See [Collectors](docs/collectors.md) and
   [Data Flow](docs/data-flow.md).
 
+### Users and Access role markers
+
+- Added `admin`, `operator`, and `root` role markers to `cops_all_capabilities()`
+  so they appear in the Users and Access permission editor.
+- `cops_user_capabilities()` now expands the role markers: `admin` and `root`
+  grant the wildcard `*`, while `operator` expands to the operator capability
+  set. This lets administrators grant full admin or operator roles from the UI
+  without selecting every individual capability.
+- Removed the duplicate `cops_user_capabilities()` definition in
+  `R/auth_permissions.R` and added regression coverage in
+  `tests/test-user-permissions.R`.
+
 ## [1.0.0] - 2026-08-31 - Kelvin
 
 ### Deep-review hardening (2026-08-31)
