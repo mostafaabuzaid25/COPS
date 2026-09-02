@@ -251,7 +251,7 @@ intended generation did not complete. `partial` is not fresh-success evidence.
 `bin/cops-refresh` runs as a background daemon (started by Shiny on first
 load):
 
-- **Fast cycle** (~20 s): Slurm/jobs only via `cops-collect --slurm --force`
+- **Fast cycle** (~2 min): Slurm/jobs only via `cops-collect --slurm --force`
 - **Full cycle** (~15 min): IPMI + SSH via `cops-collect --ipmi --ssh --force`
 - Interactive requests (manual refresh, Fetch Missing Data) are deferred to
   avoid lock contention with the background loop

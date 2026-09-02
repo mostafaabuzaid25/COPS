@@ -8,7 +8,7 @@
 set -uo pipefail
 
 BASE="${COPS_APP_DIR:-/opt/COPS}"
-INTERVAL="${1:-${COPS_REFRESH_INTERVAL:-20}}"
+INTERVAL="${1:-${COPS_REFRESH_INTERVAL:-120}}"
 FULL_INTERVAL="${COPS_FULL_REFRESH_INTERVAL:-600}"
 CYCLE_MIN_FILE="${COPS_IPMI_CYCLE_FILE:-/etc/cops-hpc-ops/collection/cycle_min}"
 if [ -f "$CYCLE_MIN_FILE" ]; then
@@ -137,6 +137,6 @@ while true; do
   run_fast_cycle
   elapsed=$(( $(date +%s) - cycle_started ))
   delay=$(( INTERVAL - elapsed ))
-  if [ "$delay" -lt 1 ]; then delay=1; fi
+  if [ "$delay" -lt 1 ]; then delay=$INTERVAL; fi
   sleep "$delay"
 done

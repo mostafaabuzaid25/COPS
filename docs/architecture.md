@@ -99,7 +99,7 @@ The tunnel key's authorized_keys entry on <COPS_FND> carries
 `no-agent-forwarding,no-X11-forwarding`.
 
 The collection refresh loop (`cops-hpc-ops-refresh.service`) also runs under
-`systemd`, collecting Slurm every ~20 s and IPMI+SSH+Slurm every ~15 min.
+`systemd`, collecting Slurm every ~2 min and IPMI+SSH+Slurm every ~15 min.
 
 **Verification:**
 
@@ -185,7 +185,7 @@ workers or browser sessions from duplicating notifications.
 - **IPMI** (BMC RMCP+) is slow and session-limited; **SSH** (sshd) is cheap
   and fast. They get independent parallelism knobs (`ipmi.max_workers` vs
   `ssh.max_workers`).
-- **Slurm** refreshes on a fast cadence (~20 s) while IPMI/SSH run on a slower
+- **Slurm** refreshes on a fast cadence (~2 min) while IPMI/SSH run on a slower
   full sweep (~15 min). Independent state files let `Fetch Missing Data` run
   only the collectors whose data is actually stale.
 - A BMC subnet outage does not destroy SSH or Slurm data. A Slurm head node
@@ -197,7 +197,7 @@ The Shiny frontend **never executes infrastructure commands while rendering**.
 It reads the merged snapshot from disk on a 2-second poll timer:
 
 1. `bin/cops-refresh` runs in the background, collecting and merging on a
-   configurable cadence (fast Slurm cycle ~20 s, full IPMI/SSH cycle ~15 min).
+   configurable cadence (fast Slurm cycle ~2 min, full IPMI/SSH cycle ~15 min).
 2. The merged snapshot is written atomically to
    `collection/merged/all.json`.
 3. Shiny polls the file's mtime/size; only when it changes does it re-parse

@@ -71,9 +71,9 @@ COPS_SSH_STATES <- c("reachable", "authentication_failed", "host_key_error",
 cops_source_max_age <- function(source) {
   # IPMI/SSH run on the 15-minute full sweep. Their freshness window must be
   # longer than that cadence or healthy live records appear STALE between runs.
-  # Slurm runs on the fast cycle (~20s) but a 3-cluster collection takes ~30s,
+  # Slurm runs on the fast cycle (~2 min) but a 3-cluster collection takes ~30s,
   # so the window must be at least 2x that to avoid gaps between cycles.
-  defaults <- c(ipmi = 1200, ssh = 1200, slurm = 120)
+  defaults <- c(ipmi = 1200, ssh = 1200, slurm = 300)
   fallback <- if (source %in% names(defaults)) defaults[[source]] else COPS_MAX_AGE_SECONDS
   value <- suppressWarnings(as.numeric(Sys.getenv(paste0("COPS_", toupper(source), "_MAX_AGE_SECONDS"),
                                                    as.character(fallback))))

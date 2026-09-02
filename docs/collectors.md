@@ -214,7 +214,7 @@ nodes/jobs in a single pass over the `scontrol` output.
 | Single cluster (205 nodes) | ~1–2 s per SSH round trip |
 | Parse + index | <1 s |
 
-Slurm runs on a fast cadence (~20 s) via `bin/cops-refresh`, independent of the
+Slurm runs on a fast cadence (~2 min) via `bin/cops-refresh`, independent of the
 slower IPMI/SSH full sweep.
 
 ### State file

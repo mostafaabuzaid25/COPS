@@ -8,7 +8,7 @@ Type=simple
 User=root
 # Override in /etc/cops/cops.env for a different site.
 EnvironmentFile=-/etc/cops/cops.env
-Environment=COPS_REFRESH_INTERVAL=20
+Environment=COPS_REFRESH_INTERVAL=120
 Environment=COPS_FULL_REFRESH_INTERVAL=900
 ExecStart=/bin/bash -c 'exec ${COPS_APP_DIR}/bin/cops-refresh'
 Restart=on-failure
