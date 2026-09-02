@@ -36,8 +36,8 @@ expect(grepl("cops-node-workspace", drawer, fixed = TRUE) &&
 expect(grepl("History", drawer, fixed = TRUE) && grepl("node_history_range", drawer, fixed = TRUE) &&
        !grepl("node_history_metric", drawer, fixed = TRUE),
        "active node drawers must show a shared-window dashboard without a metric dropdown")
-expect(grepl("RESTORE COPS SNAPSHOT", drawer, fixed = TRUE),
-       "the Time Machine action must be discoverable in node history")
+expect(!grepl("RESTORE COPS SNAPSHOT", drawer, fixed = TRUE),
+       "the Time Machine action must no longer live in the node history tab")
 expect(grepl("Services", drawer, fixed = TRUE) && grepl("slurmd.service", drawer, fixed = TRUE) &&
        grepl("Read-only service inventory", drawer, fixed = TRUE),
        "node drawer must expose discovered systemd services as a read-only tab")
@@ -62,8 +62,9 @@ expect(grepl("cops-node-history-dashboard", dashboard, fixed = TRUE) &&
 app <- paste(readLines("app.R", warn = FALSE), collapse = "\n")
 css <- paste(readLines("www/node-drawer.css", warn = FALSE), collapse = "\n")
 sources <- paste(readLines("R/app_sources.R", warn = FALSE), collapse = "\n")
-expect(grepl("time_machine_banner", app, fixed = TRUE) && grepl("time_machine_return_live", app, fixed = TRUE),
-       "historical mode must be globally visible and reversible")
+expect(grepl("time_machine_banner", app, fixed = TRUE) && grepl("time_machine_return_live", app, fixed = TRUE) &&
+       grepl("time_machine_dropdown", app, fixed = TRUE) && grepl("node_restore_request", app, fixed = TRUE),
+       "historical mode must be globally visible, reversible, and selectable from the app bar")
 expect(grepl("snapshot_time_machine_activate", app, fixed = TRUE),
        "Time Machine activation must be audit logged")
 expect(grepl('source("R/snapshot_history.R")', sources, fixed = TRUE) &&

@@ -31,6 +31,12 @@ cops_history_format_bytes <- function(bytes) {
   sprintf(if (power >= 3L) "%.2f %s" else "%.1f %s", value / 1024^power, units[power + 1L])
 }
 
+cops_format_timestamp_12h <- function(ts, fallback = ts, tz = "America/New_York") {
+  value <- suppressWarnings(as.POSIXct(ts, tz = "UTC"))
+  if (is.na(value)) return(as.character(fallback))
+  format(value, "%b %d, %Y · %I:%M %p %Z", tz = tz)
+}
+
 cops_history_time_ago <- function(epoch, now = Sys.time()) {
   value <- suppressWarnings(as.numeric(epoch)[1L])
   if (!is.finite(value)) return("no observations")
