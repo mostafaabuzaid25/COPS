@@ -481,9 +481,13 @@ cops_rack_thermal_overlay <- function(slots, nodes, rack_height) {
       node$modes$temperature
     } else NULL
     look <- cops_slot_appearance(mode_value, "temperature", node)
-    if (isTRUE(look$unavailable) || !nzchar(cops_rack_scalar(look$colour, ""))) return(NULL)
+    col <- if (!isTRUE(look$unavailable) && nzchar(cops_rack_scalar(look$colour, ""))) {
+      look$colour
+    } else {
+      cops_metric_color("temperature", 0)
+    }
     pct <- 100 * (rack_height - slot$ru + slot$height / 2) / rack_height
-    list(pct = pct, col = look$colour)
+    list(pct = pct, col = col)
   })
   stops <- Filter(Negate(is.null), stops)
   if (length(stops) < 2L) return(NULL)
