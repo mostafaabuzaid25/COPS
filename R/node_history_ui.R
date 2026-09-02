@@ -88,7 +88,7 @@ cops_history_chart_svg <- function(history, metric = "cpu_pct") {
   x_pos <- left + (x_ticks - xmin) / (xmax - xmin) * (width - left - right)
   fmt_value <- function(value) paste0(format(round(value, if (abs(value) < 10) 1 else 0), trim = TRUE), spec$unit)
   fmt_time <- function(value) format(as.POSIXct(value, origin = "1970-01-01", tz = "UTC"),
-                                     if ((xmax - xmin) > 86400) "%b %d\n%H:%M" else "%H:%M", tz = "America/New_York")
+                                     if ((xmax - xmin) > 86400) "%b %d\n%I:%M %p" else "%I:%M %p", tz = "America/New_York")
   tagList(
     div(class = "cops-node-history-chart-head",
       div(strong(spec$label), span(sprintf("%d recorded points", sum(keep)))),
@@ -137,11 +137,11 @@ cops_tab_history <- function(node) {
   tagList(
     div(class = "cops-node-history-workspace",
       div(class = "cops-node-history-intro",
-        div(class = "cops-node-history-intro-icon", icon("clock-rotate-left")),
+        div(class = "cops-node-history-intro-icon", icon("chart-line")),
         div(
-          div(class = "cops-node-eyebrow", "OBSERVABILITY · TIME MACHINE"),
-          h3("Live history and restore points"),
-          p("Explore recorded node telemetry or preview a previous fleet observation. Restore changes the COPS display cache only; it never changes the server, scheduler, firmware, or power state.")),
+          div(class = "cops-node-eyebrow", "OBSERVABILITY"),
+          h3("Live history"),
+          p("Explore recorded node telemetry trends. Restore points and Time Machine are controlled from the main app bar.")),
         div(class = "cops-node-history-live", span(class = "cops-live-dot"), "LIVE HISTORY")),
       uiOutput("node_history_summary"),
       div(class = "cops-node-history-panel",
@@ -157,23 +157,6 @@ cops_tab_history <- function(node) {
             actionButton("node_history_refresh", "REFRESH", icon = icon("rotate"),
                          class = "btn btn-sm btn-default"))),
         uiOutput("node_history_chart")),
-      div(class = "cops-node-time-machine-grid",
-        div(class = "cops-node-history-panel",
-          div(class = "cops-node-history-heading",
-            h4("Restore-point timeline"),
-            p("Compressed, full-fleet COPS observations retained on a bounded schedule.")),
-          uiOutput("node_restore_point_list")),
-        div(class = "cops-node-history-panel",
-          div(class = "cops-node-history-heading",
-            h4("Historical node preview"),
-            p(paste("Inspect", cops_snapshot_scalar(node$node, "this node"),
-                    "inside the selected restore point before taking action."))),
-          uiOutput("node_history_preview"),
-          div(class = "cops-node-time-machine-actions",
-            actionButton("node_snapshot_capture", "CAPTURE RESTORE POINT", icon = icon("camera"),
-                         class = "btn btn-sm btn-default"),
-            actionButton("node_restore_request", "RESTORE COPS SNAPSHOT", icon = icon("clock-rotate-left"),
-                         class = "btn btn-sm btn-warning"))))
     )
   )
 }
