@@ -1998,8 +1998,12 @@ server <- function(input, output, session) {
     req(session_capability_cached("*"))
     node_history_trigger()
     invalidateLater(60000, session)
-    tryCatch(cops_snapshot_list(limit = 36L, restorable_only = TRUE),
-             error = function(e) data.frame())
+    pts <- tryCatch(cops_snapshot_list(limit = 120L, restorable_only = TRUE),
+                    error = function(e) data.frame())
+    if (!nrow(pts)) return(pts)
+    pts <- pts[!grepl("^pre_restore", pts$reason), , drop = FALSE]
+    if (nrow(pts) > 36L) pts <- pts[seq_len(36L), ]
+    pts
   })
 
   output$node_history_summary <- renderUI({
@@ -2043,7 +2047,17 @@ server <- function(input, output, session) {
     points <- node_restore_points()
     if (!nrow(points)) return(NULL)
     labels <- vapply(seq_len(nrow(points)), function(i) {
-      cops_format_timestamp_12h(points$captured_at[i], fallback = points$captured_at[i])
+      observed <- cops_format_timestamp_12h(points$captured_at[i], fallback = points$captured_at[i])
+      recorded <- cops_format_timestamp_12h(points$recorded_at[i], fallback = points$recorded_at[i])
+      reason <- gsub("_", " ", points$reason[i])
+      obs_epoch <- suppressWarnings(as.numeric(cops_snapshot_epoch(points$captured_at[i])))
+      rec_epoch <- suppressWarnings(as.numeric(cops_snapshot_epoch(points$recorded_at[i])))
+      same_min <- is.finite(obs_epoch) && is.finite(rec_epoch) && abs(obs_epoch - rec_epoch) < 60L
+      if (same_min) {
+        sprintf("%s · %s · %s nodes", observed, reason, format(points$node_count[i], big.mark = ","))
+      } else {
+        sprintf("%s (saved %s) · %s · %s nodes", observed, recorded, reason, format(points$node_count[i], big.mark = ","))
+      }
     }, character(1))
     active <- cops_snapshot_time_machine_state()
     selected <- if (!is.null(active) && active$snapshot_id %in% points$snapshot_id) active$snapshot_id else points$snapshot_id[1L]

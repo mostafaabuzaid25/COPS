@@ -421,9 +421,10 @@ cops_snapshot_list <- function(limit = 50L, restorable_only = TRUE, con = NULL) 
   cops_snapshot_init(con)
   where <- if (isTRUE(restorable_only)) "WHERE restorable=1" else ""
   DBI::dbGetQuery(con, sprintf(paste(
-    "SELECT snapshot_id,captured_at,captured_epoch,node_count,reason,restorable,",
-    "raw_bytes,compressed_bytes,restored_count,last_restored_at",
-    "FROM snapshot_records %s ORDER BY captured_epoch DESC LIMIT ?"
+    "SELECT snapshot_id,captured_at,captured_epoch,recorded_at,",
+    "node_count,reason,restorable,raw_bytes,compressed_bytes,",
+    "restored_count,last_restored_at",
+    "FROM snapshot_records %s ORDER BY recorded_at DESC LIMIT ?"
   ), where), params = list(as.integer(limit)))
 }
 

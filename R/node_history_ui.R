@@ -32,8 +32,10 @@ cops_history_format_bytes <- function(bytes) {
 }
 
 cops_format_timestamp_12h <- function(ts, fallback = ts, tz = "America/New_York") {
-  value <- suppressWarnings(as.POSIXct(ts, tz = "UTC"))
-  if (is.na(value)) return(as.character(fallback))
+  epoch <- suppressWarnings(as.numeric(
+    cops_snapshot_epoch(ts, fallback = as.POSIXct(NA, tz = "UTC"))))
+  if (!is.finite(epoch)) return(as.character(fallback))
+  value <- as.POSIXct(epoch, origin = "1970-01-01", tz = "UTC")
   format(value, "%b %d, %Y · %I:%M %p %Z", tz = tz)
 }
 
