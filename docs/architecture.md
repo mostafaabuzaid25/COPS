@@ -265,34 +265,4 @@ operator's pane.
 
 ## SSH terminal connection sequence
 
-```mermaid
-sequenceDiagram
-    participant U as Authorized User
-    participant S as Shiny Server
-    participant T as tmux (cops-ssh-{node})
-    participant N as Compute Node
-
-    U->>S: Click "Open SSH Terminal"
-    S->>S: validate bearer owner + ssh:interactive
-    S->>S: bind console grant to auth session
-    S->>S: Resolve node Slurm name
-    S->>T: tmux new-session "ssh -tt cpu-node-01"
-    T->>N: SSH connect (local from <COPS_MGMT>)
-    N-->>T: Shell prompt
-
-    loop Every 500ms
-        S->>S: recheck ssh:interactive
-        S->>T: tmux capture-pane
-        T-->>S: Terminal output
-        S-->>U: sendCustomMessage("ssh_update")
-    end
-
-    U->>S: Type command + Enter
-    S->>T: tmux send-keys -l
-    T->>N: Shell input
-    N-->>T: Shell output
-
-    U->>S: Click "Disconnect"
-    S->>T: tmux kill-session
-    Note over T,N: SSH connection terminated<br/>tmux session destroyed
-```
+![SSH terminal connection sequence](infographics/sequence-ssh-terminal.svg)

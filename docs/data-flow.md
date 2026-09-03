@@ -268,35 +268,4 @@ load):
 
 ## Full collection sequence
 
-```mermaid
-sequenceDiagram
-    participant R as Refresh Daemon
-    participant I as Node Collector (IPMI + SSH)
-    participant L as Slurm Collector
-    participant M as Merge Engine
-    participant C as Cache (all.json)
-    participant Sh as Shiny Frontend
-    participant N as Notification Worker
-    participant P as Report Worker
-
-    R->>I: Start node collection (346 BMCs)
-    R->>L: Start Slurm collection (per cluster)
-    par Parallel
-        I->>I: bounded run-id fan-out -> bin/cops-collect-one-node
-        L->>L: ssh head-node; sinfo/scontrol/squeue
-    end
-    I-->>M: IPMI + SSH results (power, SDR, SEL, FRU, OS telemetry)
-    alt node worker missing
-        I->>I: write current failed records; generation = partial
-    end
-    L-->>M: Slurm results (state, jobs, GRES)
-    M->>M: Classify power state and merge per source
-    M->>M: Atomic publish with independent source state/timestamps
-    M->>C: Write per-node + combined JSON
-    Sh->>C: Poll cache (1s, mtime+hash check)
-    C-->>Sh: Snapshot (only if changed)
-    Sh->>Sh: Re-render rack view + tables
-    C-->>N: Evaluate transitions and batch rule activity
-    C-->>P: Regenerate cached HTML/PDF on request
-    Note over Sh: Node drawer does NOT re-render<br/>(snapshot-based)
-```
+![Full collection sequence](infographics/sequence-data-flow.svg)

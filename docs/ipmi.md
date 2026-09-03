@@ -154,59 +154,8 @@ both in the UI and in `cops_ipmi_power()`.
 
 ## IPMI collection sequence
 
-```mermaid
-sequenceDiagram
-    participant K as <COPS_MGMT>
-    participant B as BMC / iDRAC
-    participant C as Cache
-
-    K->>K: Read <COPS_BMC_CREDS_FILE> (root-only)
-    K->>K: Export IPMI_PASSWORD
-    par Parallel (24 workers)
-        K->>B: ipmitool -I lanplus -E chassis power status
-        K->>B: ipmitool -I lanplus -E sdr list
-        K->>B: ipmitool -I lanplus -E sel elist last 50
-        K->>B: ipmitool -I lanplus -E fru
-    end
-    B-->>K: Power / SDR / SEL / FRU data
-    K->>C: Write to collection/ipmi/<node>.json
-    K->>K: cops_merge_collection()
-    K->>C: Write merged snapshot
-```
+![IPMI collection sequence](infographics/sequence-ipmi-collection.svg)
 
 ## SOL console sequence
 
-```mermaid
-sequenceDiagram
-    participant U as User (Admin)
-    participant S as Shiny Server
-    participant T as tmux (cops-sol-{node})
-    participant H as <COPS_MGMT> (local)
-    participant B as BMC
-
-    U->>S: Click "Open Console"
-    S->>S: cops_guard(admin)
-    S->>T: tmux new-session (if not exists)
-    T->>H: local ipmitool on <COPS_MGMT>
-    H->>H: Export IPMI_PASSWORD
-    H->>B: ipmitool -I lanplus -E sol deactivate
-    H->>B: ipmitool -I lanplus -E sol activate
-    B-->>H: SOL stream
-    H-->>T: PTY data
-
-    loop Every 500ms
-        S->>T: tmux capture-pane
-        T-->>S: Captured text
-        S-->>U: sendCustomMessage("sol_update")
-    end
-
-    U->>S: Type text + Enter
-    S->>T: tmux send-keys -l
-    T->>H: PTY input
-    H->>B: SOL input
-
-    U->>S: Click "Disconnect"
-    S->>T: tmux kill-session
-    T->>H: ipmitool exits
-    H->>B: ipmitool sol deactivate
-```
+![SOL console sequence](infographics/sequence-sol-console.svg)
