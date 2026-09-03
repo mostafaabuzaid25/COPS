@@ -175,11 +175,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for client CIDR allowlists; empty means allow all.
 - Added `bin/cops-collect-http` to fetch raw COPS node records from each
   exporter's `/?host=<name>&ssh_target=<name>` endpoint in parallel.
-- `R/collect.R` now defaults to the HTTP collector. Set
-  `COPS_USE_HTTP_COLLECTOR=0` to fall back to the legacy SSH/IPMI path.
-- Installed and verified the exporter on 308 SSH-reachable nodes. Unreachable
-  infrastructure (PDUs, KVMs, switches, etc.) are skipped and logged.
-- Sanity check and `tests/test-collection.R` pass.
+- `R/collect.R` keeps the legacy SSH/IPMI collector by default (IPMI power
+  discovery first, SSH only for powered-on/reachable nodes). Set
+  `COPS_USE_HTTP_COLLECTOR=1` to opt into the HTTP exporter collector.
+- `R/collect.R` now blanks out invalid `bmc_ip` values (e.g. `local`) before
+  writing canonical ipmi records, preventing duplicate/invalid BMC IP warnings.
+- `R/network.R` now treats invalid CIDR/IP inputs as `FALSE` in
+  `cops_cidr_contains()`, fixing a `missing value where TRUE/FALSE needed`
+  crash when `bmc_ip` is non-IP (e.g. `local`).
+- Installed and verified the exporter on 308 SSH-reachable nodes. The exporter
+  is used as a node-provisioning endpoint; normal collection continues over
+  SSH/IPMI. Unreachable infrastructure (PDUs, KVMs, switches, etc.) are skipped.
+- Sanity check and `tests/test-collection.R`, `test-network-flow.R`,
+  `test-network-tree.R` pass.
 
 ## [1.0.0] - 2026-08-31 - Kelvin
 
