@@ -5,8 +5,9 @@
 suppressPackageStartupMessages(library(shiny))
 source("R/site.R")
 source("R/auth_identity.R")
-source("R/https_security.R")
 source("R/ui_components.R")
+source("R/security_config.R")
+source("R/https_security.R")
 
 temporary_root <- tempfile("cops-https-test-")
 dir.create(temporary_root, mode = "0700")

@@ -156,7 +156,8 @@ cops_https_security_ui <- function() {
       icon_name = "certificate",
       uiOutput("https_status_view"),
       uiOutput("https_test_result")
-    )
+    ),
+    cops_security_config_ui()
   )
 }
 

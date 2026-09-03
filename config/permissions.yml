@@ -29,6 +29,7 @@ default:
       - auth:mail:view
       - auth:mail:test
       - auth:sessions:revoke
+      - security:manage
     cops-admin:
       - "*"
     root:

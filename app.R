@@ -838,6 +838,9 @@ server <- function(input, output, session) {
   cops_notify_config_server(input, output, session, notify_ui_trigger,
                             authenticated, session_user, session_token,
                             session_capability_cached)
+  cops_security_config_server(input, output, session,
+                              authenticated, session_user, session_token,
+                              session_capability_cached)
 
   #' Normalized network topology model derived from view_data.
   #'
