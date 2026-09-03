@@ -10,6 +10,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Config > Security — frontend access-control panel
+
+- Added a "Frontend access control" panel under **Config > Security** for users
+  with the `security:manage` capability.
+- Operators can edit the allowed subnets, public HTTP/HTTPS ports, internal
+  proxy port, and the HTTPS-only toggle, then push and reload the frontend
+  configuration without editing files by hand.
+- The panel validates CIDRs, writes `/etc/cops/security.yml`, generates Apache
+  and nginx include files, copies them to the frontend over the existing
+  `root@cops.case.edu` SSH path, runs `apache2ctl configtest`, `nginx -t`,
+  reloads both services, and verifies `https://cops.case.edu:443/` returns 200.
+- Added `security:manage` to the `cops-auth-admin` role in both
+  `config/permissions.yml` and the default `cops_permission_map()`.
+
+### Frontend HTTPS and access-control hardening
+
+- Locked the public COPS endpoint to the requested trusted subnets on
+  `cops.case.edu`: `129.22.0.0/16`, `192.5.110.64/27`, `192.168.208.0/20`,
+  `192.168.192.0/20`, `172.20.0.0/16`, and `10.16.4.0/22`.
+- Bound the internal nginx proxy to `127.0.0.1:3838` so
+  `http://cops.case.edu:3838/` is no longer reachable from the network;
+  browser access is HTTPS on port 443 only.
+- Moved the Apache `<Location />` allowlist and the nginx `listen` directive
+  into `/etc/cops/apache-allow.inc` and `/etc/cops/nginx-listen.inc` on the
+  frontend for runtime control.
+- Updated repository deployment defaults, `config/site.yml`,
+  `deploy/systemd/cops.env`, and `bin/cops-sanity-check` to use
+  `COPS_FND_PORT=443` and HTTPS with the configured CA certificate.
+
 ### Password authentication and first-time setup
 
 - Replaced TOTP login, QR enrollment, reset codes, master-key handling, and QR/
