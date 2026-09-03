@@ -30,6 +30,18 @@ RACK_MODE_LABELS <- c(
 # electrical rating. It is shown as a reference (not reported as capacity).
 COPS_RACK_POWER_REFERENCE_W <- 30000
 
+# Continuous blue-to-red palette used by the rack thermal heatmap overlay.
+COPS_THERMAL_HEATMAP_PALETTE <- grDevices::colorRampPalette(
+  c("#2166ac", "#92c5de", "#ffffbf", "#f4a582", "#b2182b"))(101L)
+
+#' Map a temperature fraction to a blue-to-red heatmap colour.
+cops_thermal_heatmap_color <- function(frac) {
+  if (!is.finite(frac)) frac <- 0
+  frac <- max(0, min(1, frac))
+  idx <- max(1L, min(101L, floor(frac * 100) + 1L))
+  COPS_THERMAL_HEATMAP_PALETTE[idx]
+}
+
 # Node type colour vector is now loaded from R/color_scheme.R
 
 #' Get the color for a cluster by its name (internal or display).
@@ -471,8 +483,7 @@ cops_overview_badges <- function(node) {
 }
 
 cops_rack_thermal_overlay <- function(slots, nodes, rack_height) {
-  total <- rack_height * COPS_UNIT_PX
-  stops <- lapply(slots, function(slot) {
+  dots <- lapply(slots, function(slot) {
     if (!isTRUE(slot$is_origin) || !isTRUE(slot$is_server)) return(NULL)
     device_name <- if (!is.null(slot$device) && is.character(slot$device) && length(slot$device) == 1) slot$device else ""
     resolved_name <- cops_resolve_node(device_name, nodes)
@@ -480,24 +491,27 @@ cops_rack_thermal_overlay <- function(slots, nodes, rack_height) {
     mode_value <- if (!is.null(node) && is.list(node$modes) && "temperature" %in% names(node$modes)) {
       node$modes$temperature
     } else NULL
-    look <- cops_slot_appearance(mode_value, "temperature", node)
-    col <- if (!isTRUE(look$unavailable) && nzchar(cops_rack_scalar(look$colour, ""))) {
-      look$colour
-    } else {
-      cops_metric_color("temperature", 0)
-    }
+    value <- if (is.list(mode_value) &&
+                 identical(cops_rack_scalar(mode_value$status), "ok") &&
+                 is.numeric(mode_value$value) && length(mode_value$value)) {
+      suppressWarnings(as.numeric(mode_value$value[1L]))
+    } else NA_real_
+    frac <- if (is.finite(value)) max(0, min(1, (value - 18) / (45 - 18))) else 0
+    col <- cops_thermal_heatmap_color(frac)
+    rgb <- grDevices::col2rgb(col)[, 1L]
+    alpha <- 0.2 + 0.6 * frac
+    size <- 20 + 60 * frac
     pct <- 100 * (rack_height - slot$ru + slot$height / 2) / rack_height
-    list(pct = pct, col = col)
+    center <- sprintf("rgba(%d,%d,%d,%.2f)", rgb[1L], rgb[2L], rgb[3L], alpha)
+    edge   <- sprintf("rgba(%d,%d,%d,0)", rgb[1L], rgb[2L], rgb[3L])
+    style <- sprintf("position:absolute;top:%.2f%%;left:50%%;transform:translate(-50%%,-50%%);width:%.2f%%;height:0;padding-bottom:%.2f%%;border-radius:50%%;background:radial-gradient(circle,%s 0%%,%s 70%%);mix-blend-mode:screen;pointer-events:none;", pct, size, size, center, edge)
+    div(style = style)
   })
-  stops <- Filter(Negate(is.null), stops)
-  if (length(stops) < 2L) return(NULL)
-  pcts <- vapply(stops, function(x) x$pct, numeric(1))
-  cols <- vapply(stops, function(x) x$col, character(1))
-  ord <- order(pcts)
-  stop_strings <- sprintf("%s %.2f%%", cols[ord], pcts[ord])
-  gradient <- paste(stop_strings, collapse = ", ")
+  dots <- Filter(Negate(is.null), dots)
+  if (length(dots) < 2L) return(NULL)
   div(class = "cops-rack-thermal-overlay",
-      style = sprintf("position:absolute;inset:0;z-index:1;opacity:0.55;pointer-events:none;filter:contrast(1.4) saturate(1.7) brightness(1.05);background:linear-gradient(180deg, %s);", gradient))
+      style = "position:absolute;inset:0;z-index:1;pointer-events:none;",
+      dots)
 }
 
 cops_render_rack <- function(rack, nodes, mode = "overview") {
