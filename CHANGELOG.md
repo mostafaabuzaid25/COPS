@@ -175,9 +175,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for client CIDR allowlists; empty means allow all.
 - Added `bin/cops-collect-http` to fetch raw COPS node records from each
   exporter's `/?host=<name>&ssh_target=<name>` endpoint in parallel.
-- `R/collect.R` keeps the legacy SSH/IPMI collector by default (IPMI power
-  discovery first, SSH only for powered-on/reachable nodes). Set
-  `COPS_USE_HTTP_COLLECTOR=1` to opt into the HTTP exporter collector.
+- `cops-collect-http` checks the exporter on each node, installs the exporter
+  and dependencies for missing nodes, then retries. The installer is invoked
+  with the `--limit-file` list of missing nodes.
+- `R/collect.R` now defaults to the HTTP collector. Any nodes the HTTP path
+  cannot reach are automatically collected with the legacy SSH/IPMI collector
+  (IPMI power-first, SSH only for reachable/powered-on nodes). Set
+  `COPS_USE_HTTP_COLLECTOR=0` to disable the HTTP path entirely.
+- `bin/cops-exporter-install` added `--limit-file` for targeted batch installs.
 - `R/collect.R` now blanks out invalid `bmc_ip` values (e.g. `local`) before
   writing canonical ipmi records, preventing duplicate/invalid BMC IP warnings.
 - `R/network.R` now treats invalid CIDR/IP inputs as `FALSE` in
