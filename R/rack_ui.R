@@ -514,6 +514,163 @@ cops_rack_thermal_overlay <- function(slots, nodes, rack_height) {
       dots)
 }
 
+cops_rack_hai_value <- function(node, mode) {
+  mv <- if (!is.null(node) && is.list(node$modes) && mode %in% names(node$modes)) {
+    node$modes[[mode]]
+  } else NULL
+  if (is.list(mv) && identical(cops_rack_scalar(mv$status), "ok") &&
+      is.numeric(mv$value) && length(mv$value) && is.finite(mv$value[[1L]])) {
+    as.numeric(mv$value[[1L]])
+  } else NA_real_
+}
+
+cops_rack_thermal_hai <- function(rack, nodes) {
+  slots <- rack$slots %||% list()
+  server_slots <- Filter(function(s) isTRUE(s$is_origin) && isTRUE(s$is_server), slots)
+  if (length(server_slots) == 0) return(NULL)
+  node_names <- vapply(server_slots, function(s) {
+    d <- if (!is.null(s$device) && is.character(s$device) && length(s$device) == 1) s$device[1L] else ""
+    r <- cops_resolve_node(d, nodes)
+    if (is.null(r)) "" else r
+  }, character(1))
+  valid <- nzchar(node_names)
+  if (!any(valid)) return(NULL)
+  uniq <- unique(node_names[valid])
+  trend <- tryCatch(cops_snapshot_node_trend(uniq), error = function(e) data.frame())
+  vals <- data.frame(
+    i = seq_along(server_slots),
+    ru = vapply(server_slots, function(s) as.integer(cops_or_dash(s$ru, 0L)), integer(1)),
+    height = vapply(server_slots, function(s) as.integer(cops_or_dash(s$height, 1L)), integer(1)),
+    node = node_names,
+    T = NA_real_,
+    load = NA_real_,
+    power = NA_real_,
+    gpu = NA_real_,
+    dTdt = 0,
+    stringsAsFactors = FALSE
+  )
+  for (i in seq_len(nrow(vals))) {
+    if (!nzchar(vals$node[i])) next
+    node <- nodes[[vals$node[i]]]
+    vals$T[i] <- cops_rack_hai_value(node, "temperature")
+    vals$load[i] <- cops_rack_hai_value(node, "cpu")
+    vals$gpu[i] <- cops_rack_hai_value(node, "gpu")
+    vals$power[i] <- cops_rack_hai_value(node, "power")
+    if (!is.finite(vals$load[i]) && is.finite(vals$gpu[i])) vals$load[i] <- vals$gpu[i]
+  }
+  if (nrow(trend)) {
+    latest <- trend[trend$rank == 1L, , drop = FALSE]
+    prev <- trend[trend$rank == 2L, , drop = FALSE]
+    for (i in seq_len(nrow(vals))) {
+      nm <- vals$node[i]
+      if (!nzchar(nm)) next
+      l <- latest[latest$node == nm, , drop = FALSE]
+      if (nrow(l)) {
+        if (!is.finite(vals$T[i])) vals$T[i] <- l$inlet_temp_c[1L]
+        if (!is.finite(vals$load[i])) vals$load[i] <- l$cpu_pct[1L]
+        if (!is.finite(vals$gpu[i])) vals$gpu[i] <- l$gpu_util_pct[1L]
+        if (!is.finite(vals$power[i])) vals$power[i] <- l$power_w[1L]
+      }
+      p <- prev[prev$node == nm, , drop = FALSE]
+      if (nrow(l) && nrow(p)) {
+        dt_min <- (l$observed_epoch[1L] - p$observed_epoch[1L]) / 60
+        if (is.finite(dt_min) && dt_min > 0) {
+          vals$dTdt[i] <- (l$inlet_temp_c[1L] - p$inlet_temp_c[1L]) / dt_min
+        }
+      }
+    }
+  }
+  T_supply <- if (any(is.finite(vals$T))) min(vals$T[is.finite(vals$T)]) else 18
+  vals$T <- pmax(vals$T, T_supply, na.rm = TRUE)
+  vals$T_below <- T_supply
+  for (i in seq_len(nrow(vals))) {
+    below_ru <- vals$ru[i] - vals$height[i]
+    below_idx <- which(vals$ru == below_ru & vals$i != vals$i[i] & nzchar(vals$node))
+    if (length(below_idx)) vals$T_below[i] <- vals$T[below_idx[1L]]
+  }
+  w1 <- 1.0; w2 <- 2.0; w3 <- 0.5; w4 <- 0.1; w5 <- 0.0005
+  vals$Load_i <- pmax(vals$load, vals$gpu, 0, na.rm = TRUE)
+  vals$Power_i <- pmax(vals$power, 0, na.rm = TRUE)
+  vals$HAI <- with(vals,
+    w1 * (T - T_supply) +
+      w2 * dTdt +
+      w3 * (T - T_below) +
+      w4 * Load_i +
+      w5 * Power_i)
+  vals$T_future <- with(vals, T + dTdt * 30)
+  vals$prob <- pmin(100, pmax(0, 50 + 5 * (vals$T_future - 28)))
+  vals$class <- with(vals, ifelse(
+    T_future > 28 & dTdt > 0.05 & HAI > 10,
+    "hotspot",
+    ifelse(
+      dTdt > 0.2 & HAI > 5,
+      "accumulating",
+      ifelse(
+        T > 27 & HAI > 3,
+        "current",
+        "ok"
+      )
+    )
+  ))
+  vals[order(vals$ru), , drop = FALSE]
+}
+
+cops_rack_thermal_hai_ui <- function(rack, nodes) {
+  vals <- cops_rack_thermal_hai(rack, nodes)
+  if (is.null(vals) || !nrow(vals)) return(NULL)
+  alerts <- vals[vals$class != "ok", , drop = FALSE]
+  if (!nrow(alerts)) return(NULL)
+  alerts <- alerts[order(alerts$ru), , drop = FALSE]
+  groups <- list()
+  current <- NULL
+  for (i in seq_len(nrow(alerts))) {
+    row <- alerts[i, , drop = FALSE]
+    if (is.null(current) ||
+        current$class != as.character(row$class) ||
+        as.integer(row$ru) != current$ru_next) {
+      if (!is.null(current)) groups[[length(groups) + 1]] <- current
+      current <- list(
+        class = as.character(row$class),
+        min_ru = as.integer(row$ru - row$height + 1),
+        max_ru = as.integer(row$ru),
+        ru_next = as.integer(row$ru + 1),
+        T = as.numeric(row$T),
+        dTdt = as.numeric(row$dTdt),
+        prob = as.numeric(row$prob),
+        HAI = as.numeric(row$HAI)
+      )
+    } else {
+      current$max_ru <- as.integer(row$ru)
+      current$ru_next <- as.integer(row$ru + 1)
+      current$T <- max(current$T, as.numeric(row$T), na.rm = TRUE)
+      current$dTdt <- max(current$dTdt, as.numeric(row$dTdt), na.rm = TRUE)
+      current$prob <- max(current$prob, as.numeric(row$prob), na.rm = TRUE)
+      current$HAI <- max(current$HAI, as.numeric(row$HAI), na.rm = TRUE)
+    }
+  }
+  if (!is.null(current)) groups[[length(groups) + 1]] <- current
+  class_label <- c(hotspot = "Predicted hotspot", accumulating = "Accumulating heat", current = "Current heat")
+  class_color <- c(hotspot = "#b2182b", accumulating = "#f4a582", current = "#f4d35e")
+  items <- lapply(groups, function(g) {
+    label <- class_label[[g$class]]
+    extra <- switch(g$class,
+      hotspot = sprintf("%d%%", round(g$prob)),
+      accumulating = sprintf("+%.1f°C/min", g$dTdt),
+      current = sprintf("%.0f°C", g$T),
+      ""
+    )
+    div(class = "cops-rack-prediction-item",
+        style = sprintf("margin:3px 0;padding:4px 6px;border-radius:4px;background:%s22;border-left:3px solid %s;color:%s;font-size:10px;line-height:1.3;",
+                        class_color[[g$class]], class_color[[g$class]], class_color[[g$class]]),
+        div(style = "font-weight:600;", label),
+        div(sprintf("RU %d-%d", g$min_ru, g$max_ru)),
+        div(style = "opacity:0.9;", extra))
+  })
+  div(class = "cops-rack-prediction-strip", style = "min-width:0;overflow:hidden;padding:4px 0;",
+      div(style = "font-size:10px;font-weight:600;color:#555;margin-bottom:4px;", "Predictions"),
+      items)
+}
+
 cops_render_rack <- function(rack, nodes, mode = "overview") {
   if (is.null(rack)) return(div(class = "cops-empty", "No rack selected"))
   slots <- rack$slots
@@ -533,10 +690,14 @@ cops_render_rack <- function(rack, nodes, mode = "overview") {
 
   if (identical(mode, "temperature")) {
     thermal_overlay <- cops_rack_thermal_overlay(slots, nodes, rack_height)
+    prediction_strip <- cops_rack_thermal_hai_ui(rack, nodes)
     rack_style <- "position:relative;overflow:hidden;"
+    chassis_style <- if (!is.null(prediction_strip)) "grid-template-columns: 30px minmax(0, 1fr) 30px 120px;" else NULL
   } else {
     thermal_overlay <- NULL
+    prediction_strip <- NULL
     rack_style <- ""
+    chassis_style <- NULL
   }
 
   div(class = "cops-rack-wrap",
@@ -544,10 +705,11 @@ cops_render_rack <- function(rack, nodes, mode = "overview") {
       div(class = "cops-rack-name", rack$rack),
       cops_rack_power_header_ui(rack)
     ),
-    div(class = "cops-rack-chassis",
+    div(class = "cops-rack-chassis", style = chassis_style,
       cops_render_vertical_pdu_rail(pdu_slots, "left", rack_height),
       div(class = "cops-rack", style = rack_style, rows, thermal_overlay),
-      cops_render_vertical_pdu_rail(pdu_slots, "right", rack_height)
+      cops_render_vertical_pdu_rail(pdu_slots, "right", rack_height),
+      if (!is.null(prediction_strip)) prediction_strip else NULL
     )
   )
 }

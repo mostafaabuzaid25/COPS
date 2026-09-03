@@ -531,3 +531,27 @@ cops_snapshot_restore <- function(snapshot_id, target = COPS_COLLECTION_FILE,
        node_count = length(parsed$nodes), captured_at = selected$record$captured_at[1L],
        snapshot_path = restored_path)
 }
+
+#' Return the two most recent history records for each requested node.
+#'
+#' Used to compute per-node temperature trend (dT/dt) and the latest
+#' operational metrics for heat-accumulation predictions.
+cops_snapshot_node_trend <- function(nodes, con = NULL) {
+  if (!length(nodes)) return(data.frame())
+  own <- is.null(con)
+  if (own) con <- cops_snapshot_db()
+  on.exit(if (own) DBI::dbDisconnect(con), add = TRUE)
+
+  nodes <- as.character(nodes[nzchar(nodes)])
+  if (!length(nodes)) return(data.frame())
+  q <- DBI::dbQuoteString(con, nodes)
+  sql <- sprintf(
+    "SELECT node, observed_epoch, inlet_temp_c, cpu_pct, gpu_util_pct, power_w FROM node_history WHERE node IN (%s) ORDER BY node, observed_epoch DESC",
+    paste(q, collapse = ",")
+  )
+  res <- tryCatch(DBI::dbGetQuery(con, sql), error = function(e) data.frame())
+  if (!nrow(res)) return(res)
+  res <- res[order(res$node, -res$observed_epoch), , drop = FALSE]
+  res$rank <- unlist(lapply(rle(res$node)$lengths, seq_len), use.names = FALSE)
+  res[res$rank <= 2L, , drop = FALSE]
+}
