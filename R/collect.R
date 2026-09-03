@@ -645,6 +645,7 @@ cops_process_raw_node_file <- function(path, profile_users = NULL) {
 
   # ----- IPMI record ---------------------------------------------------------
   bmc_ip <- cops_clean_scalar(ipmi_raw$bmc_ip)
+  if (!cops_validate_bmc_ipv4(bmc_ip)) bmc_ip <- ""
   profile_id <- cops_clean_scalar(ipmi_raw$credential_profile)
   power <- cops_clean_scalar(ipmi_raw$power)
   if (!nzchar(power)) power <- "unknown"
@@ -916,9 +917,10 @@ cops_collect_nodes <- function(racks = NULL) {
   }
   timeout_bin <- if (file.exists("/usr/bin/timeout")) "/usr/bin/timeout" else "timeout"
 
-  # Use the native HTTP exporter by default. Set COPS_USE_HTTP_COLLECTOR=0
-  # to fall back to the legacy SSH/IPMI collector.
-  use_http <- !identical(Sys.getenv("COPS_USE_HTTP_COLLECTOR"), "0")
+  # The native HTTP exporter is for provisioning/manual use. Normal collection
+  # keeps the legacy SSH/IPMI path (IPMI power discovery, SSH only when on).
+  # Set COPS_USE_HTTP_COLLECTOR=1 to opt into the HTTP collector.
+  use_http <- identical(Sys.getenv("COPS_USE_HTTP_COLLECTOR"), "1")
   if (use_http) {
     http_collector <- file.path(Sys.getenv("COPS_BASE", getwd()), "bin", "cops-collect-http")
     joblog <- tempfile("cops-parallel-joblog-")

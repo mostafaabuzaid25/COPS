@@ -170,12 +170,12 @@ cops_cidr_parse <- function(cidr) {
 
 cops_cidr_contains <- function(cidr, ip) {
   if (!is.character(cidr) || length(cidr) == 0 || !nzchar(cidr) ||
-      !is.character(ip) || length(ip) == 0 || !nzchar(ip)) return(NA)
+      !is.character(ip) || length(ip) == 0 || !nzchar(ip)) return(FALSE)
 
   key <- cops_cidr_cache_contains_key(cidr, ip)
   if (exists(key, envir = COPS_CIDR_CACHE, inherits = FALSE)) {
     cached <- COPS_CIDR_CACHE[[key]]
-    if (!is.null(cached) && is.logical(cached)) return(cached)
+    if (!is.null(cached) && is.logical(cached) && !is.na(cached)) return(cached)
   }
 
   if (COPS_CIDR_CACHE$.__contains_count > COPS_CIDR_CONTAINS_MAX) {
@@ -183,13 +183,13 @@ cops_cidr_contains <- function(cidr, ip) {
     COPS_CIDR_CACHE$.__contains_count <- as.integer(length(ls(COPS_CIDR_CACHE, all.names = TRUE)))
   }
 
-  res <- NA
+  res <- FALSE
   if (cops_ipaddress_available()) {
-    res <- tryCatch({
+    res <- tryCatch(suppressWarnings({
       net <- ipaddress::ip_network(cidr, strict = FALSE)
       addr <- ipaddress::ip_address(ip)
       as.logical(ipaddress::is_within(addr, net))
-    }, error = function(e) NA)
+    }), error = function(e) FALSE)
   } else {
     m <- regmatches(cidr, regexec("^([0-9.]+)/(\\d+)$", cidr))[[1]]
     if (length(m) == 3) {
@@ -198,6 +198,7 @@ cops_cidr_contains <- function(cidr, ip) {
     }
   }
 
+  res <- isTRUE(res)
   COPS_CIDR_CACHE[[key]] <- res
   COPS_CIDR_CACHE$.__contains_count <- COPS_CIDR_CACHE$.__contains_count + 1L
   res
