@@ -178,6 +178,55 @@ def discover_nodes(inventory, limit, exclude_types):
     return nodes
 
 
+def detect_pkgmgr(ssh_target):
+    """Detect the package manager from /etc/os-release."""
+    rc, out, _ = ssh(ssh_target, "cat /etc/os-release 2>/dev/null", timeout=10)
+    if rc != 0:
+        return None
+    os_id = ""
+    for line in out.splitlines():
+        line = line.strip()
+        if line.startswith("ID="):
+            os_id = line.split("=", 1)[1].strip().strip('"').lower()
+        if not os_id and line.startswith("ID_LIKE="):
+            os_id = line.split("=", 1)[1].strip().strip('"').lower()
+    if any(x in os_id for x in ("rhel", "centos", "fedora", "ol")):
+        # Prefer dnf if present, otherwise yum.
+        rc, _, _ = ssh(ssh_target, "command -v dnf", timeout=5)
+        if rc == 0:
+            return "dnf"
+        rc, _, _ = ssh(ssh_target, "command -v yum", timeout=5)
+        if rc == 0:
+            return "yum"
+        return None
+    if any(x in os_id for x in ("debian", "ubuntu")):
+        rc, _, _ = ssh(ssh_target, "command -v apt-get", timeout=5)
+        if rc == 0:
+            return "apt"
+        return None
+    if "suse" in os_id or "sles" in os_id:
+        rc, _, _ = ssh(ssh_target, "command -v zypper", timeout=5)
+        if rc == 0:
+            return "zypper"
+        return None
+    return None
+
+
+def install_packages(ssh_target, packages, pkgmgr):
+    """Install the given packages with the detected package manager (no reboot)."""
+    packages = [p for p in packages if p]
+    if not packages:
+        return 0, "", ""
+    pkgs = " ".join(packages)
+    if pkgmgr in ("yum", "dnf"):
+        return ssh(ssh_target, "%s install -y %s" % (pkgmgr, pkgs), timeout=180)
+    if pkgmgr == "apt":
+        return ssh(ssh_target, "apt-get update -qq && apt-get install -y %s" % pkgs, timeout=240)
+    if pkgmgr == "zypper":
+        return ssh(ssh_target, "zypper -n install %s" % pkgs, timeout=240)
+    return 1, "", "unsupported package manager"
+
+
 def install_one(node, args):
     host = node["hostname"]
     ssh_target = node["ssh_host"]
@@ -187,19 +236,42 @@ def install_one(node, args):
     if rc != 0:
         return host, "unreachable", "ssh: %s" % (err or "unknown").strip()
 
-    # 2. Dependency check (soft — the exporter runs without these, but warns).
-    dep_rc, _, _ = ssh(ssh_target, "python3 --version && ipmitool -V", timeout=args.ssh_timeout)
-    if dep_rc != 0:
-        return host, "deps_missing", "python3 or ipmitool not available"
+    # 2. Install dependencies if missing. No reboot is performed.
+    if not args.no_install_deps:
+        py_rc, _, _ = ssh(ssh_target, ["python3", "--version"], timeout=args.ssh_timeout)
+        ipmi_rc, _, _ = ssh(ssh_target, ["ipmitool", "-V"], timeout=args.ssh_timeout)
+        if py_rc != 0 or ipmi_rc != 0:
+            pkgmgr = detect_pkgmgr(ssh_target)
+            if pkgmgr is None:
+                if py_rc != 0:
+                    return host, "deps_missing", "python3 not available and no supported package manager found"
+            else:
+                missing = []
+                if py_rc != 0:
+                    missing.append("python3")
+                if ipmi_rc != 0:
+                    missing.append("ipmitool")
+                inst_rc, _, inst_err = install_packages(ssh_target, missing, pkgmgr)
+                if inst_rc != 0:
+                    if py_rc != 0:
+                        return host, "deps_missing", "failed to install python3: %s" % inst_err.strip()[:120]
+                    log("[warn] %s: ipmitool install failed (%s); exporter will run without local IPMI", host, inst_err.strip()[:120])
+    else:
+        py_rc, _, _ = ssh(ssh_target, ["python3", "--version"], timeout=args.ssh_timeout)
+        if py_rc != 0:
+            return host, "deps_missing", "python3 not available"
 
-    # 3. Copy binary.
+    # 3. Copy binary. Ensure the target directory exists for minimal/alt. installs.
     if not os.path.isfile(args.source):
         return host, "source_missing", "local binary not found: %s" % args.source
-    rc, _, err = scp(args.source, ssh_target, DEFAULT_REMOTE_BIN, timeout=60)
+    rc, _, err = ssh(ssh_target, ["mkdir", "-p", os.path.dirname(DEFAULT_REMOTE_BIN)], timeout=10)
+    if rc != 0:
+        return host, "mkdir_failed", err.strip()
+    rc, _, err = scp(args.source, ssh_target, DEFAULT_REMOTE_BIN, timeout=120)
     if rc != 0:
         return host, "copy_failed", "scp: %s" % (err or "unknown").strip()
 
-    rc, _, err = ssh(ssh_target, ["chmod", "+x", DEFAULT_REMOTE_BIN], timeout=10)
+    rc, _, err = ssh(ssh_target, ["chmod", "+x", DEFAULT_REMOTE_BIN], timeout=30)
     if rc != 0:
         return host, "chmod_failed", err.strip()
 
@@ -266,12 +338,15 @@ def main():
     parser.add_argument("--allow", default="", help="comma-separated allowed client CIDRs")
     parser.add_argument("--no-allow-default", action="store_true",
                         help="do not lock the exporter to the management host IPs (allow all)")
+    parser.add_argument("--no-install-deps", action="store_true",
+                        help="do not install missing python3/ipmitool packages")
     parser.add_argument("--allow-file", default="", help="path to a remote allowlist file (not copied)")
     parser.add_argument("--limit", default="", help="comma-separated hostnames to target")
     parser.add_argument("--exclude-type", default="SWITCH,NETWORK",
                         help="comma-separated node types to skip (default: SWITCH,NETWORK)")
     parser.add_argument("--workers", type=int, default=32, help="parallel install workers")
     parser.add_argument("--ssh-timeout", type=int, default=10, help="SSH connect/operation timeout")
+    parser.add_argument("--verbose", action="store_true", help="log every node including unreachable")
     parser.add_argument("--no-verify", action="store_true", help="skip post-install HTTP health check")
     parser.add_argument("--verify", action="store_true", help="force post-install HTTP health check")
     args = parser.parse_args()
@@ -303,23 +378,31 @@ def main():
             detail = res[2]
             if status == "ok":
                 log("[ok] %s", host)
+            elif status == "unreachable":
+                if args.verbose:
+                    log("[skip] %s: %s", host, detail)
             else:
                 log("[%s] %s: %s", status, host, detail)
 
-    # Summary
+    # Summary: unreachable is a skip, not a failure.
     by_status = {}
     for host, status, _ in results:
         by_status.setdefault(status, []).append(host)
     log("")
     log("--- Summary ---")
     total = len(results)
+    unreachable = len(by_status.get("unreachable", []))
+    attempted = total - unreachable
     ok = len(by_status.get("ok", []))
-    failed = total - ok
-    log("total: %d  ok: %d  failed: %d", total, ok, failed)
+    failed = attempted - ok
+    log("inventory: %d  reachable: %d  ok: %d  failed: %d  unreachable: %d",
+        total, attempted, ok, failed, unreachable)
     for status, hosts in sorted(by_status.items()):
-        if status == "ok":
+        if status in ("ok", "unreachable"):
             continue
         log("%s: %d (%s)", status, len(hosts), ", ".join(hosts[:10]) + ("..." if len(hosts) > 10 else ""))
+    if unreachable and not args.verbose:
+        log("(use --verbose to list all unreachable hosts)")
     sys.exit(0 if failed == 0 else 1)
 
 
