@@ -672,7 +672,12 @@ cops_process_raw_node_file <- function(path, profile_users = NULL) {
     state = "unknown"
   )
 
-  if (!nzchar(bmc_ip)) {
+  has_local_ipmi <- identical(bmc_ip, "local") ||
+    (identical(profile_id, "open") &&
+     !is.null(ipmi_raw$sdr_status) &&
+     nzchar(as.character(ipmi_raw$sdr_status)))
+
+  if (!nzchar(bmc_ip) && !has_local_ipmi) {
     ipmi_rec$power <- "bmc_unreachable"
     ipmi_rec$state <- "missing_bmc"
     ipmi_rec$bmc_check <- "NO BMC IP"
