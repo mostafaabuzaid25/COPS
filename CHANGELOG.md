@@ -10,6 +10,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Native COPS node exporter (comp349 prototype)
+
+- Replaced the Prometheus-oriented `cops-exporter` with a lightweight native
+  COPS exporter on `comp349:3835`.
+- Endpoints:
+  - `GET /?host=<name>&ssh_target=<name>&type=<type>` returns a raw node JSON
+    record with the same `ipmi` and `ssh` sections `cops_process_raw_node_file()`
+    already consumes, using local `ipmitool -I open` and the same node probe the
+    SSH collector runs.
+  - `GET /slurm` returns the standard COPS Slurm batch sections (`COPS_SINFO`,
+    `COPS_SCONTROL`, `COPS_SQUEUE`, `COPS_SACCT`, `COPS_PARTITIONS`) in the
+    marker format `cops_parse_slurm_batch_output()` expects.
+  - `GET /health` returns `ok`.
+- The exporter is no longer Prometheus-compatible and emits only COPS-formatted
+  data, matching the existing record schema.
+- `cops_process_raw_node_file()` now reports `bmc_check = "open"` when a raw
+  node file carries `credential_profile: "open"`, distinguishing local IPMI
+  collection from LANplus BMC access.
+
 ### Config > Security — frontend access-control panel
 
 - Added a "Frontend access control" panel under **Config > Security** for users
