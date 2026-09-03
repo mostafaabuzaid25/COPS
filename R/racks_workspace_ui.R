@@ -177,9 +177,12 @@ cops_racks_thermal_background <- function(page_racks, racks, nodes, cols, rows) 
     if (length(pal) < 2) pal <- grDevices::colorRampPalette(c("#2166ac", "#b2182b"))(101L)
     cols_alpha <- vapply(pal, function(c) {
       rgb <- grDevices::col2rgb(c)[, 1L]
-      grDevices::rgb(rgb[1L], rgb[2L], rgb[3L], alpha = 0.45 * 255, maxColorValue = 255)
+      grDevices::rgb(rgb[1L], rgb[2L], rgb[3L], alpha = 0.55 * 255, maxColorValue = 255)
     }, character(1))
-    breaks <- seq(18, 45, length.out = length(cols_alpha) + 1)
+    # Non-linear breaks: put more colour bands in the 18-24°C cold range
+    # so differences in the lower temperatures are easier to see.
+    breaks <- c(seq(18, 24, length.out = 60),
+                seq(24.5, 45, length.out = 42))
     graphics::image(x, y_display, Z_for_image, col = cols_alpha, breaks = breaks,
                     axes = FALSE, ann = FALSE, useRaster = TRUE)
     graphics::contour(x, y_display, Z_for_image, add = TRUE,

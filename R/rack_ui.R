@@ -30,17 +30,13 @@ RACK_MODE_LABELS <- c(
 # electrical rating. It is shown as a reference (not reported as capacity).
 COPS_RACK_POWER_REFERENCE_W <- 30000
 
-# Continuous blue-to-red palette used by the rack thermal heatmap overlay.
+# Continuous blue-to-red palette used by the global rack thermal heatmap.
+# Extra cold stops (deep blue, light blue, grey-white) give the lower
+# temperature bands more visual contrast.
 COPS_THERMAL_HEATMAP_PALETTE <- grDevices::colorRampPalette(
-  c("#2166ac", "#92c5de", "#ffffbf", "#f4a582", "#b2182b"))(101L)
-
-#' Map a temperature fraction to a blue-to-red heatmap colour.
-cops_thermal_heatmap_color <- function(frac) {
-  if (!is.finite(frac)) frac <- 0
-  frac <- max(0, min(1, frac))
-  idx <- max(1L, min(101L, floor(frac * 100) + 1L))
-  COPS_THERMAL_HEATMAP_PALETTE[idx]
-}
+  c("#053061", "#2166ac", "#4393c3", "#92c5de", "#d1e5f0",
+    "#f7f7f7", "#fddbc7", "#f4a582", "#d6604d", "#b2182b",
+    "#67001f"))(101L)
 
 # Node type colour vector is now loaded from R/color_scheme.R
 
@@ -482,38 +478,6 @@ cops_overview_badges <- function(node) {
   list(badges = badges, colour = "#2E7D4F")
 }
 
-cops_rack_thermal_overlay <- function(slots, nodes, rack_height) {
-  dots <- lapply(slots, function(slot) {
-    if (!isTRUE(slot$is_origin) || !isTRUE(slot$is_server)) return(NULL)
-    device_name <- if (!is.null(slot$device) && is.character(slot$device) && length(slot$device) == 1) slot$device else ""
-    resolved_name <- cops_resolve_node(device_name, nodes)
-    node <- if (!is.null(resolved_name)) nodes[[resolved_name]] else NULL
-    mode_value <- if (!is.null(node) && is.list(node$modes) && "temperature" %in% names(node$modes)) {
-      node$modes$temperature
-    } else NULL
-    value <- if (is.list(mode_value) &&
-                 identical(cops_rack_scalar(mode_value$status), "ok") &&
-                 is.numeric(mode_value$value) && length(mode_value$value)) {
-      suppressWarnings(as.numeric(mode_value$value[1L]))
-    } else NA_real_
-    frac <- if (is.finite(value)) max(0, min(1, (value - 18) / (45 - 18))) else 0
-    col <- cops_thermal_heatmap_color(frac)
-    rgb <- grDevices::col2rgb(col)[, 1L]
-    alpha <- 0.2 + 0.6 * frac
-    size <- 20 + 60 * frac
-    pct <- 100 * (rack_height - slot$ru + slot$height / 2) / rack_height
-    center <- sprintf("rgba(%d,%d,%d,%.2f)", rgb[1L], rgb[2L], rgb[3L], alpha)
-    edge   <- sprintf("rgba(%d,%d,%d,0)", rgb[1L], rgb[2L], rgb[3L])
-    style <- sprintf("position:absolute;top:%.2f%%;left:50%%;transform:translate(-50%%,-50%%);width:%.2f%%;height:0;padding-bottom:%.2f%%;border-radius:50%%;background:radial-gradient(circle,%s 0%%,%s 70%%);mix-blend-mode:screen;pointer-events:none;", pct, size, size, center, edge)
-    div(style = style)
-  })
-  dots <- Filter(Negate(is.null), dots)
-  if (length(dots) < 2L) return(NULL)
-  div(class = "cops-rack-thermal-overlay",
-      style = "position:absolute;inset:0;z-index:1;pointer-events:none;",
-      dots)
-}
-
 cops_render_rack <- function(rack, nodes, mode = "overview") {
   if (is.null(rack)) return(div(class = "cops-empty", "No rack selected"))
   slots <- rack$slots
@@ -531,14 +495,6 @@ cops_render_rack <- function(rack, nodes, mode = "overview") {
   pdu_slots <- rack$pdu_slots %||% cops_rack_pdu_slots(rack$rack)
   rack_height <- as.integer(cops_safe_num(rack$height, RACK_DEFAULT_HEIGHT))
 
-  if (identical(mode, "temperature")) {
-    thermal_overlay <- cops_rack_thermal_overlay(slots, nodes, rack_height)
-    rack_style <- "position:relative;overflow:hidden;"
-  } else {
-    thermal_overlay <- NULL
-    rack_style <- ""
-  }
-
   div(class = "cops-rack-wrap",
     div(class = "cops-rack-header",
       div(class = "cops-rack-name", rack$rack),
@@ -546,7 +502,7 @@ cops_render_rack <- function(rack, nodes, mode = "overview") {
     ),
     div(class = "cops-rack-chassis",
       cops_render_vertical_pdu_rail(pdu_slots, "left", rack_height),
-      div(class = "cops-rack", style = rack_style, rows, thermal_overlay),
+      div(class = "cops-rack", rows),
       cops_render_vertical_pdu_rail(pdu_slots, "right", rack_height)
     )
   )
