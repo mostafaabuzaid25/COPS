@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+"""cops-collect-http: fetch raw COPS node records from native HTTP exporters.
+
+Usage:
+    cops-collect-http <tsv> <raw_dir> <workers> [port]
+
+The TSV has one node per line with columns:
+    hostname  bmc_ip  ssh_target  ssh_head  node_type
+
+For each reachable ssh_target, a GET request is made to:
+    http://<ssh_target>:<port>/?host=<hostname>&ssh_target=<ssh_target>
+
+The returned raw JSON is written to <raw_dir>/<hostname>.json.
+A <raw_dir>/<hostname>.started marker is written before each request so the
+parent R process can show progress.
+"""
+
+import csv
+import os
+import subprocess
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
+
+def fetch_one(host, ssh_target, node_type, raw_dir, port, timeout):
+    started = os.path.join(raw_dir, host + ".started")
+    try:
+        with open(started, "w") as f:
+            f.write("")
+    except Exception:
+        pass
+
+    out = os.path.join(raw_dir, host + ".json")
+    url = "http://%s:%s/?host=%s&ssh_target=%s" % (ssh_target, port, host, ssh_target)
+    cmd = [
+        "curl", "-s", "-S", "-f",
+        "--max-time", str(timeout),
+        "-o", out,
+        url,
+    ]
+    try:
+        p = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=timeout + 5)
+        if p.returncode != 0:
+            err = p.stderr.decode("utf-8", errors="replace").strip()[:200]
+            # Delete partial/corrupt output.
+            try:
+                os.unlink(out)
+            except FileNotFoundError:
+                pass
+            sys.stderr.write("cops-collect-http: %s failed: %s\n" % (host, err))
+            return host, "failed", err
+        return host, "ok", ""
+    except subprocess.TimeoutExpired:
+        try:
+            os.unlink(out)
+        except FileNotFoundError:
+            pass
+        sys.stderr.write("cops-collect-http: %s timed out\n" % host)
+        return host, "timeout", "curl timed out"
+    except Exception as e:
+        try:
+            os.unlink(out)
+        except FileNotFoundError:
+            pass
+        sys.stderr.write("cops-collect-http: %s exception: %s\n" % (host, e))
+        return host, "failed", str(e)
+
+
+def main():
+    if len(sys.argv) < 4:
+        sys.stderr.write("usage: %s <tsv> <raw_dir> <workers> [port]\n" % sys.argv[0])
+        sys.exit(2)
+
+    tsv = sys.argv[1]
+    raw_dir = sys.argv[2]
+    workers = int(sys.argv[3])
+    port = sys.argv[4] if len(sys.argv) > 4 else os.environ.get("COPS_EXPORTER_PORT", "3835")
+    timeout = int(os.environ.get("COPS_EXPORTER_TIMEOUT", "240"))
+
+    if not os.path.isfile(tsv):
+        sys.stderr.write("cops-collect-http: tsv not found: %s\n" % tsv)
+        sys.exit(2)
+
+    os.makedirs(raw_dir, exist_ok=True)
+
+    rows = []
+    with open(tsv, "r", encoding="utf-8", errors="replace") as f:
+        for line in f:
+            line = line.rstrip("\n")
+            if not line:
+                continue
+            parts = line.split("\t")
+            host = parts[0] if len(parts) > 0 else ""
+            ssh_target = parts[2] if len(parts) > 2 else host
+            node_type = parts[4] if len(parts) > 4 else "cpu"
+            if host:
+                rows.append((host, ssh_target, node_type))
+
+    if not rows:
+        sys.exit(0)
+
+    results = []
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = {
+            pool.submit(fetch_one, host, ssh_target, node_type, raw_dir, port, timeout): host
+            for host, ssh_target, node_type in rows
+        }
+        for future in as_completed(futures):
+            res = future.result()
+            results.append(res)
+            if res[1] != "ok":
+                sys.stderr.write("cops-collect-http: %s %s\n" % (res[0], res[1]))
+
+    ok = sum(1 for _, status, _ in results if status == "ok")
+    failed = len(results) - ok
+    sys.stderr.write("cops-collect-http: ok=%d failed=%d\n" % (ok, failed))
+    sys.exit(0 if failed == 0 else 1)
+
+
+if __name__ == "__main__":
+    main()

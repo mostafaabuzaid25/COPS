@@ -908,12 +908,6 @@ cops_collect_nodes <- function(racks = NULL) {
   Sys.chmod(probe_b64_file, mode = "600")
   on.exit(unlink(probe_b64_file), add = TRUE)
 
-  joblog <- tempfile("cops-parallel-joblog-")
-  parallel_tmp <- file.path(tempdir(), "cops-parallel-tmp")
-  dir.create(parallel_tmp, showWarnings = FALSE, recursive = TRUE)
-  worker <- file.path(Sys.getenv("COPS_BASE", getwd()), "bin", "cops-collect-one-node")
-  driver <- file.path(Sys.getenv("COPS_BASE", getwd()), "bin", "cops-collect-parallel")
-
   timeout_config <- suppressWarnings(as.integer(Sys.getenv("COPS_NODE_COLLECTION_TIMEOUT", "")))
   timeout_secs <- if (is.na(timeout_config) || timeout_config < 60L) {
     min(7200L, max(900L, as.integer(ceiling(total / max(1L, workers)) * 360L + 60L)))
@@ -922,23 +916,41 @@ cops_collect_nodes <- function(racks = NULL) {
   }
   timeout_bin <- if (file.exists("/usr/bin/timeout")) "/usr/bin/timeout" else "timeout"
 
-  # Build an argv-style command. Each argument is shQuote'd so the single
-  # shell line only contains the bounded wrapper invocation and quoted values.
-  # Coreutils timeout owns the process group and terminates worker descendants,
-  # avoiding orphan collectors after an interrupted generation.
-  cmd <- paste(
-    shQuote(timeout_bin), "--signal=TERM", "--kill-after=15s", shQuote(sprintf("%ds", timeout_secs)),
-    shQuote(driver),
-    shQuote(as.character(workers)),
-    shQuote(tsv),
-    shQuote(joblog),
-    shQuote(parallel_tmp),
-    shQuote(worker),
-    shQuote(COPS_BMC_CREDS),
-    shQuote(COPS_COLLECTION_DIR),
-    shQuote(probe_b64_file),
-    shQuote(run_id),
-    collapse = " ")
+  # Use the native HTTP exporter by default. Set COPS_USE_HTTP_COLLECTOR=0
+  # to fall back to the legacy SSH/IPMI collector.
+  use_http <- !identical(Sys.getenv("COPS_USE_HTTP_COLLECTOR"), "0")
+  if (use_http) {
+    http_collector <- file.path(Sys.getenv("COPS_BASE", getwd()), "bin", "cops-collect-http")
+    joblog <- tempfile("cops-parallel-joblog-")
+    parallel_tmp <- file.path(tempdir(), "cops-parallel-tmp")
+    cmd <- paste(
+      shQuote(timeout_bin), "--signal=TERM", "--kill-after=15s", shQuote(sprintf("%ds", timeout_secs)),
+      shQuote(http_collector),
+      shQuote(tsv),
+      shQuote(raw_dir),
+      shQuote(as.character(workers)),
+      collapse = " ")
+  } else {
+    joblog <- tempfile("cops-parallel-joblog-")
+    parallel_tmp <- file.path(tempdir(), "cops-parallel-tmp")
+    dir.create(parallel_tmp, showWarnings = FALSE, recursive = TRUE)
+    worker <- file.path(Sys.getenv("COPS_BASE", getwd()), "bin", "cops-collect-one-node")
+    driver <- file.path(Sys.getenv("COPS_BASE", getwd()), "bin", "cops-collect-parallel")
+
+    cmd <- paste(
+      shQuote(timeout_bin), "--signal=TERM", "--kill-after=15s", shQuote(sprintf("%ds", timeout_secs)),
+      shQuote(driver),
+      shQuote(as.character(workers)),
+      shQuote(tsv),
+      shQuote(joblog),
+      shQuote(parallel_tmp),
+      shQuote(worker),
+      shQuote(COPS_BMC_CREDS),
+      shQuote(COPS_COLLECTION_DIR),
+      shQuote(probe_b64_file),
+      shQuote(run_id),
+      collapse = " ")
+  }
 
   t0 <- Sys.time()
   job <- parallel::mcparallel(exec_local_bash(cmd))
