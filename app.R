@@ -1494,6 +1494,15 @@ server <- function(input, output, session) {
       sprintf("grid-template-columns: repeat(%d, minmax(360px, 1fr));", cols)
     }
 
+    if (identical(rack_mode(), "temperature")) {
+      thermal_bg <- cops_racks_thermal_background(page_racks, data$racks, data$nodes, cols, rows)
+      if (!is.null(thermal_bg)) {
+        grid_style <- paste0(grid_style,
+          ";background-image: url('", thermal_bg, "');",
+          "background-size: 100% 100%; background-repeat: no-repeat; background-position: center;")
+      }
+    }
+
     mode_legend <- cops_render_legend(rack_mode())
     mode_heading <- switch(rack_mode(),
       overview    = "Overview",
