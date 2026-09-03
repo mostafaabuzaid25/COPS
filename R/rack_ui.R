@@ -598,7 +598,7 @@ cops_rack_thermal_hai <- function(rack, nodes) {
       w4 * Load_i +
       w5 * Power_i)
   vals$T_future <- with(vals, T + dTdt * 30)
-  vals$prob <- pmin(100, pmax(0, 50 + 5 * (vals$T_future - 28)))
+  vals$prob <- pmin(100, pmax(0, 50 + 5 * (vals$T_future - 28), na.rm = TRUE))
   vals$class <- with(vals, ifelse(
     T_future > 28 & dTdt > 0.05 & HAI > 10,
     "hotspot",
@@ -612,25 +612,32 @@ cops_rack_thermal_hai <- function(rack, nodes) {
       )
     )
   ))
+  vals$class[is.na(vals$class)] <- "ok"
+  vals$prob[!is.finite(vals$prob)] <- 0
+  vals$T_future[!is.finite(vals$T_future)] <- vals$T[!is.finite(vals$T_future)]
   vals[order(vals$ru), , drop = FALSE]
 }
 
 cops_rack_thermal_hai_ui <- function(rack, nodes) {
   vals <- cops_rack_thermal_hai(rack, nodes)
   if (is.null(vals) || !nrow(vals)) return(NULL)
-  alerts <- vals[vals$class != "ok", , drop = FALSE]
+  alerts <- vals[!is.na(vals$class) & vals$class != "ok", , drop = FALSE]
   if (!nrow(alerts)) return(NULL)
   alerts <- alerts[order(alerts$ru), , drop = FALSE]
   groups <- list()
   current <- NULL
   for (i in seq_len(nrow(alerts))) {
     row <- alerts[i, , drop = FALSE]
+    row_class <- as.character(row$class)
+    if (is.na(row_class)) next
     if (is.null(current) ||
-        current$class != as.character(row$class) ||
+        is.na(current$class) ||
+        current$class != row_class ||
+        is.na(as.integer(row$ru)) ||
         as.integer(row$ru) != current$ru_next) {
       if (!is.null(current)) groups[[length(groups) + 1]] <- current
       current <- list(
-        class = as.character(row$class),
+        class = row_class,
         min_ru = as.integer(row$ru - row$height + 1),
         max_ru = as.integer(row$ru),
         ru_next = as.integer(row$ru + 1),
