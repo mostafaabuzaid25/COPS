@@ -514,8 +514,19 @@ check_documentation <- function() {
 
 check_health <- function() {
   cat("\n--- Application health ---\n")
-  url <- paste0("http://", if (!is.null(site$fnd) && nzchar(as.character(site$fnd[1]))) as.character(site$fnd[1]) else "127.0.0.1", ":", if (!is.null(site$fnd_port) && !is.na(site$fnd_port[1])) as.integer(site$fnd_port[1]) else 3838, "/")
-  http <- run("curl", c("-s", "-o", "/dev/null", "-w", "%{http_code}", url))
+  host <- if (!is.null(site$fnd) && nzchar(as.character(site$fnd[1]))) as.character(site$fnd[1]) else "127.0.0.1"
+  port <- if (!is.null(site$fnd_port) && !is.na(site$fnd_port[1])) as.integer(site$fnd_port[1]) else 443
+  scheme <- if (identical(port, 443L)) "https" else "http"
+  url <- paste0(scheme, "://", host, ":", port, "/")
+  ca_candidates <- c(Sys.getenv("SERVER_CA_CERT"), Sys.getenv("COPS_SERVER_CA_CERT"),
+                     "/var/lib/cops-pki/public/cops-root-ca.crt",
+                     "/var/lib/cops-pki/public/cops-server-root-ca.crt")
+  ca <- Filter(file.exists, ca_candidates)[1]
+  args <- c("-s", "-o", "/dev/null", "-w", "%{http_code}")
+  if (length(ca) > 0L && nzchar(as.character(ca[1]))) {
+    args <- c(args, "--cacert", as.character(ca[1]))
+  }
+  http <- run("curl", c(args, url))
   if (length(http) > 0L && trimws(http[1]) == "200") pass("production COPS returns HTTP 200") else fail("production COPS did not return HTTP 200")
 }
 

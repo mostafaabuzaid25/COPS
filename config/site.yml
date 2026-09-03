@@ -4,7 +4,7 @@
 
 mgmt: "cops-mgmt"
 fnd: "cops.example.edu"
-fnd_port: 3838
+fnd_port: 443
 shiny_port: 3838
 websockify_port: 6080
 tunnel_port: 3837
