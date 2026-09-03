@@ -132,8 +132,8 @@ cops_racks_thermal_background <- function(page_racks, racks, nodes, cols, rows) 
     x0 <- (col_i + 0.5) / cols
     y_base <- row_i / rows
     y_scale <- 1 / rows
-    sx <- 1 / (cols * 3.5)
-    sy <- 1 / (rows * 5)
+    sx <- 1 / (cols * 4.5)
+    sy <- 1 / (rows * 6)
 
     for (slot in rack$slots %||% list()) {
       if (!isTRUE(slot$is_origin) || !isTRUE(slot$is_server)) next
