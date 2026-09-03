@@ -115,8 +115,9 @@ cops_racks_thermal_background <- function(page_racks, racks, nodes, cols, rows) 
   if (length(page_racks) == 0L || !is.finite(cols) || !is.finite(rows) ||
       cols < 1L || rows < 1L) return(NULL)
 
-  nx <- max(24L, 18L * cols, na.rm = TRUE)
-  ny <- max(24L, 38L * rows, na.rm = TRUE)
+  nx <- as.integer(max(24L, 18L * cols, na.rm = TRUE))[1L]
+  ny <- as.integer(max(24L, 38L * rows, na.rm = TRUE))[1L]
+  if (!is.finite(nx) || !is.finite(ny) || nx < 1L || ny < 1L) return(NULL)
   x <- seq(0, 1, length.out = nx)
   y <- seq(0, 1, length.out = ny)
   Z <- matrix(0, nrow = nx, ncol = ny)
@@ -161,7 +162,7 @@ cops_racks_thermal_background <- function(page_racks, racks, nodes, cols, rows) 
   Z <- pmin(Z, 1)
   temp <- 18 + 27 * Z
   temp <- pmax(18, pmin(45, temp))
-  Z_for_image <- temp[, rev(seq_len(ncol(temp)))]
+  Z_for_image <- temp[, rev(seq_len(ny)), drop = FALSE]
   y_display <- seq(0, 1, length.out = ny)
 
   tf <- tempfile(fileext = ".png")
