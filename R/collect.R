@@ -917,33 +917,22 @@ cops_collect_nodes <- function(racks = NULL) {
   }
   timeout_bin <- if (file.exists("/usr/bin/timeout")) "/usr/bin/timeout" else "timeout"
 
-  # The native HTTP exporter is for provisioning/manual use. Normal collection
-  # keeps the legacy SSH/IPMI path (IPMI power discovery, SSH only when on).
-  # Set COPS_USE_HTTP_COLLECTOR=1 to opt into the HTTP collector.
-  use_http <- identical(Sys.getenv("COPS_USE_HTTP_COLLECTOR"), "1")
-  if (use_http) {
-    http_collector <- file.path(Sys.getenv("COPS_BASE", getwd()), "bin", "cops-collect-http")
-    joblog <- tempfile("cops-parallel-joblog-")
-    parallel_tmp <- file.path(tempdir(), "cops-parallel-tmp")
-    cmd <- paste(
-      shQuote(timeout_bin), "--signal=TERM", "--kill-after=15s", shQuote(sprintf("%ds", timeout_secs)),
-      shQuote(http_collector),
-      shQuote(tsv),
-      shQuote(raw_dir),
-      shQuote(as.character(workers)),
-      collapse = " ")
-  } else {
-    joblog <- tempfile("cops-parallel-joblog-")
-    parallel_tmp <- file.path(tempdir(), "cops-parallel-tmp")
-    dir.create(parallel_tmp, showWarnings = FALSE, recursive = TRUE)
-    worker <- file.path(Sys.getenv("COPS_BASE", getwd()), "bin", "cops-collect-one-node")
-    driver <- file.path(Sys.getenv("COPS_BASE", getwd()), "bin", "cops-collect-parallel")
+  # The native HTTP exporter is the default collector. Set
+  # COPS_USE_HTTP_COLLECTOR=0 to use the legacy SSH/IPMI path.
+  use_http <- !identical(Sys.getenv("COPS_USE_HTTP_COLLECTOR"), "0")
 
-    cmd <- paste(
+  joblog <- tempfile("cops-parallel-joblog-")
+  parallel_tmp <- file.path(tempdir(), "cops-parallel-tmp")
+  dir.create(parallel_tmp, showWarnings = FALSE, recursive = TRUE)
+  worker <- file.path(Sys.getenv("COPS_BASE", getwd()), "bin", "cops-collect-one-node")
+  driver <- file.path(Sys.getenv("COPS_BASE", getwd()), "bin", "cops-collect-parallel")
+
+  legacy_cmd <- function(input_tsv) {
+    paste(
       shQuote(timeout_bin), "--signal=TERM", "--kill-after=15s", shQuote(sprintf("%ds", timeout_secs)),
       shQuote(driver),
       shQuote(as.character(workers)),
-      shQuote(tsv),
+      shQuote(input_tsv),
       shQuote(joblog),
       shQuote(parallel_tmp),
       shQuote(worker),
@@ -952,6 +941,19 @@ cops_collect_nodes <- function(racks = NULL) {
       shQuote(probe_b64_file),
       shQuote(run_id),
       collapse = " ")
+  }
+
+  if (use_http) {
+    http_collector <- file.path(Sys.getenv("COPS_BASE", getwd()), "bin", "cops-collect-http")
+    cmd <- paste(
+      shQuote(timeout_bin), "--signal=TERM", "--kill-after=15s", shQuote(sprintf("%ds", timeout_secs)),
+      shQuote(http_collector),
+      shQuote(tsv),
+      shQuote(raw_dir),
+      shQuote(as.character(workers)),
+      collapse = " ")
+  } else {
+    cmd <- legacy_cmd(tsv)
   }
 
   t0 <- Sys.time()
@@ -1056,6 +1058,62 @@ cops_collect_nodes <- function(racks = NULL) {
   }
 
   missing_hosts <- setdiff(unique(targets[nzchar(targets)]), processed_hosts)
+
+  if (use_http && length(missing_hosts) > 0L) {
+    # HTTP collection missed some nodes.  Fall back to the legacy SSH/IPMI
+    # collector for those hosts, keeping IPMI power-first semantics.
+    cops_fetch_progress_update(
+      node = "*", state = "running",
+      message = sprintf("Falling back to legacy SSH/IPMI for %d nodes", length(missing_hosts)))
+
+    fallback_tsv <- tempfile("cops-fallback-input-", fileext = ".tsv")
+    con <- file(fallback_tsv, "w")
+    for (i in seq_len(total)) {
+      if (!(targets[i] %in% missing_hosts)) next
+      host <- cops_clean_scalar(servers$hostname[i])
+      bmc_ip <- if ("bmc_ip" %in% names(servers)) cops_clean_scalar(servers$bmc_ip[i]) else ""
+      low_bw <- if ("low_bw" %in% names(servers)) cops_clean_scalar(servers$low_bw[i]) else ""
+      if (!nzchar(low_bw)) low_bw <- cops_legacy_name(host)
+      if (!cops_validate_bmc_ipv4(bmc_ip)) bmc_ip <- cops_resolve_bmc_ip(host, low_bw)
+      ssh_target <- if ("ssh_host" %in% names(servers)) cops_clean_scalar(servers$ssh_host[i]) else ""
+      if (!nzchar(ssh_target)) ssh_target <- if ("high_bw" %in% names(servers)) cops_clean_scalar(servers$high_bw[i]) else ""
+      if (!nzchar(ssh_target)) ssh_target <- host
+      cluster <- cops_node_cluster(host, node_clusters, racks = servers)
+      ssh_head <- if (!is.null(cluster)) cops_cluster_head_node(cluster, clusters_cfg) else ""
+      if (is.null(ssh_head)) ssh_head <- ""
+      node_type <- if ("type" %in% names(servers)) cops_clean_scalar(servers$type[i]) else "cpu"
+      writeLines(paste(c(host, bmc_ip, ssh_target, ssh_head, node_type), collapse = "\t"), con)
+    }
+    close(con)
+
+    fb_cmd <- legacy_cmd(fallback_tsv)
+    fb_res <- exec_local_bash(fb_cmd, timeout = timeout_secs)
+    if (fb_res$status != 0L && !timed_out) {
+      warning("cops_collect_nodes: legacy fallback command failed: ", cops_or_dash(fb_res$stderr))
+    }
+
+    json_files <- list.files(raw_dir, pattern = "\\.json$", full.names = TRUE)
+    json_new <- setdiff(json_files, json_known)
+    if (length(json_new) > 0) {
+      results <- cops_process_raw_node_batch(json_new, profile_users)
+      for (i in seq_along(json_new)) {
+        f <- json_new[[i]]
+        res <- results[[i]]
+        cops_fetch_progress_update(node = res$host, state = res$state,
+                                  message = res$message)
+        processed_hosts <- unique(c(processed_hosts, cops_clean_scalar(res$host)))
+        file.remove(f)
+        json_known <- c(json_known, f)
+      }
+      if (length(json_new) > 0) cops_fetch_progress_write(force = TRUE)
+    }
+
+    missing_hosts <- setdiff(unique(targets[nzchar(targets)]), processed_hosts)
+    if (length(missing_hosts) == 0L) {
+      process_failed <- FALSE
+    }
+  }
+
   if (length(missing_hosts)) {
     reason <- if (timed_out) "collection_timeout" else "worker_did_not_complete"
     cops_write_missing_node_records(missing_hosts, reason = reason)

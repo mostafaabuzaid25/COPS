@@ -342,6 +342,7 @@ def main():
                         help="do not install missing python3/ipmitool packages")
     parser.add_argument("--allow-file", default="", help="path to a remote allowlist file (not copied)")
     parser.add_argument("--limit", default="", help="comma-separated hostnames to target")
+    parser.add_argument("--limit-file", default="", help="file with one hostname per line to target")
     parser.add_argument("--exclude-type", default="SWITCH,NETWORK",
                         help="comma-separated node types to skip (default: SWITCH,NETWORK)")
     parser.add_argument("--workers", type=int, default=32, help="parallel install workers")
@@ -356,6 +357,10 @@ def main():
 
     exclude_types = set(t.strip().lower() for t in args.exclude_type.split(",") if t.strip())
     limit = set(h.strip() for h in args.limit.split(",") if h.strip()) if args.limit else None
+    if args.limit_file:
+        with open(args.limit_file, "r", encoding="utf-8") as f:
+            file_limit = set(line.strip() for line in f if line.strip() and not line.startswith("#"))
+        limit = limit.union(file_limit) if limit is not None else file_limit
 
     nodes = discover_nodes(args.inventory, limit, exclude_types)
     if not nodes:
