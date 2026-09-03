@@ -6,19 +6,7 @@ COPS: SSH/OS data first, BMC/IPMI second, configuration/inventory as fallback.
 
 ## Data Flow
 
-```text
-SSH / OS
-   ↓  (COPS_SSH_PROBE, ip/ethtool/bridge/bonding/nmcli/resolv.conf/hostname/lldp)
-Network Collector
-   ↓  (cops_parse_ssh_inventory, R/network.R)
-Normalization
-   ↓  (CIDR parsing, interface classification, route/gateway/VLAN/BMC/LLDP normalization)
-Subnet / Interface / Route Model
-   ↓  (per-node and global data frames, indexes, tree_index, findings maps)
-Lightweight Flow Model
-   ↓  (cached NOC flow, lazy subnet children, tables, health findings)
-Dashboard + Topology + Tables + Reports
-```
+![Network topology data flow](infographics/network-topology-data-flow.svg)
 
 ## Collection Priority
 
