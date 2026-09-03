@@ -1495,12 +1495,18 @@ server <- function(input, output, session) {
       sprintf("grid-template-columns: repeat(%d, minmax(360px, 1fr));", cols)
     }
 
+    thermal_overlay <- NULL
     if (identical(rack_mode(), "temperature")) {
       thermal_bg <- cops_racks_thermal_background(page_racks, data$racks, data$nodes, cols, rows)
       if (!is.null(thermal_bg)) {
-        grid_style <- paste0(grid_style,
-          ";background-image: url('", thermal_bg, "');",
-          "background-size: 100% 100%; background-repeat: no-repeat; background-position: center;")
+        grid_style <- paste0(grid_style, ";position:relative;")
+        thermal_overlay <- div(
+          class = "cops-racks-thermal-overlay",
+          style = sprintf(
+            "position:absolute;inset:0;z-index:2;pointer-events:none;background-image:url('%s');background-size:100%% 100%%;background-repeat:no-repeat;background-position:center;",
+            thermal_bg
+          )
+        )
       }
     }
 
@@ -1517,7 +1523,7 @@ server <- function(input, output, session) {
       "Mode")
 
     div(class = wrap_class,
-      div(class = "cops-rack-grid", style = grid_style, rack_divs),
+      div(class = "cops-rack-grid", style = grid_style, rack_divs, if (!is.null(thermal_overlay)) thermal_overlay else NULL),
       div(class = "cops-rack-legend-overlay cops-rack-keybar",
         div(class = "cops-rack-legend-block cops-rack-legend-right cops-rack-key-card cops-rack-key-mode",
           div(class = "cops-rack-key-head",
