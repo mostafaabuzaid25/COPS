@@ -110,10 +110,13 @@ cops_rack_workspace_summary <- function(data) {
 #' The PNG is sized to the grid aspect and uses a blue-to-red palette with
 #' white isotherm contour lines.
 cops_racks_thermal_background <- function(page_racks, racks, nodes, cols, rows) {
-  if (length(page_racks) == 0L || cols < 1L || rows < 1L) return(NULL)
+  cols <- suppressWarnings(as.integer(cols))
+  rows <- suppressWarnings(as.integer(rows))
+  if (length(page_racks) == 0L || !is.finite(cols) || !is.finite(rows) ||
+      cols < 1L || rows < 1L) return(NULL)
 
-  nx <- max(24L, 18L * cols)
-  ny <- max(24L, 38L * rows)
+  nx <- max(24L, 18L * cols, na.rm = TRUE)
+  ny <- max(24L, 38L * rows, na.rm = TRUE)
   x <- seq(0, 1, length.out = nx)
   y <- seq(0, 1, length.out = ny)
   Z <- matrix(0, nrow = nx, ncol = ny)
@@ -164,20 +167,23 @@ cops_racks_thermal_background <- function(page_racks, racks, nodes, cols, rows) 
   tf <- tempfile(fileext = ".png")
   dev_open <- FALSE
   b64 <- tryCatch({
-    grDevices::png(tf, width = max(400L, nx * 12L), height = max(400L, ny * 12L), bg = "transparent")
+    width <- max(400L, nx * 12L, na.rm = TRUE)
+    height <- max(400L, ny * 12L, na.rm = TRUE)
+    grDevices::png(tf, width = as.integer(width), height = as.integer(height), bg = "transparent")
     dev_open <- TRUE
     graphics::par(mar = c(0, 0, 0, 0), xaxs = "i", yaxs = "i")
     pal <- COPS_THERMAL_HEATMAP_PALETTE
     if (length(pal) < 2) pal <- grDevices::colorRampPalette(c("#2166ac", "#b2182b"))(101L)
     cols_alpha <- vapply(pal, function(c) {
       rgb <- grDevices::col2rgb(c)[, 1L]
-      grDevices::rgb(rgb[1L], rgb[2L], rgb[3L], alpha = 0.4 * 255, maxColorValue = 255)
+      grDevices::rgb(rgb[1L], rgb[2L], rgb[3L], alpha = 0.45 * 255, maxColorValue = 255)
     }, character(1))
     breaks <- seq(18, 45, length.out = length(cols_alpha) + 1)
     graphics::image(x, y_display, Z_for_image, col = cols_alpha, breaks = breaks,
                     axes = FALSE, ann = FALSE, useRaster = TRUE)
-    graphics::contour(x, y_display, Z_for_image, add = TRUE, levels = c(25, 35),
-                      col = "#ffffff", lwd = 1, drawlabels = FALSE)
+    graphics::contour(x, y_display, Z_for_image, add = TRUE,
+                      levels = c(22, 26, 30, 34, 38, 42),
+                      col = "#ffffff", lwd = 1.2, drawlabels = FALSE)
     grDevices::dev.off()
     dev_open <- FALSE
     base64enc::base64encode(tf)

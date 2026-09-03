@@ -1483,7 +1483,8 @@ server <- function(input, output, session) {
       )
     } else NULL
 
-    per_page <- rack_page_size()
+    per_page <- suppressWarnings(as.integer(rack_page_size()))
+    if (!is.finite(per_page) || per_page < 1L) per_page <- 8L
     rows <- min(2L, per_page)
     cols <- max(1L, as.integer(ceiling(per_page / rows)))
     overview <- identical(rack_mode(), "overview")
