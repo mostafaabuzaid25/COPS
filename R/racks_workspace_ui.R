@@ -161,7 +161,7 @@ cops_racks_thermal_background <- function(page_racks, racks, nodes, cols, rows) 
 
   Z <- pmin(Z, 1)
   temp <- 18 + 27 * Z
-  temp <- pmax(18, pmin(45, temp))
+  temp <- pmin(pmax(temp, 18), 45)
   Z_for_image <- temp[, rev(seq_len(ny)), drop = FALSE]
   y_display <- seq(0, 1, length.out = ny)
 
