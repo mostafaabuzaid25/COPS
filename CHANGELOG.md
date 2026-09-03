@@ -164,6 +164,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `R/auth_permissions.R` and added regression coverage in
   `tests/test-user-permissions.R`.
 
+### Native COPS node exporter — fleet rollout and HTTP collection
+
+- Added `bin/cops-exporter-install` to push the exporter to every
+  SSH-reachable inventory node. It detects the OS, installs `python3` and
+  `ipmitool` when missing, locks `COPS_EXPORTER_ALLOW` to the management host's
+  non-loopback IPv4 addresses, and opens matching firewalld rich rules when
+  firewalld is active. No reboot is required.
+- Exporter now supports `COPS_EXPORTER_ALLOW` and `COPS_EXPORTER_ALLOW_FILE`
+  for client CIDR allowlists; empty means allow all.
+- Added `bin/cops-collect-http` to fetch raw COPS node records from each
+  exporter's `/?host=<name>&ssh_target=<name>` endpoint in parallel.
+- `R/collect.R` now defaults to the HTTP collector. Set
+  `COPS_USE_HTTP_COLLECTOR=0` to fall back to the legacy SSH/IPMI path.
+- Installed and verified the exporter on 308 SSH-reachable nodes. Unreachable
+  infrastructure (PDUs, KVMs, switches, etc.) are skipped and logged.
+- Sanity check and `tests/test-collection.R` pass.
+
 ## [1.0.0] - 2026-08-31 - Kelvin
 
 ### Deep-review hardening (2026-08-31)
