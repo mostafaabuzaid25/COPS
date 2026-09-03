@@ -1048,7 +1048,7 @@ cops_collect_nodes <- function(racks = NULL) {
   process_failed <- is.null(result) || !is.list(result) || length(result) == 0L ||
     inherits(result[[1L]], "try-error") || !is.list(result[[1L]]) ||
     is.null(result[[1L]]$status) || result[[1L]]$status != 0L
-  if (process_failed && !timed_out) {
+  if (process_failed && !timed_out && !use_http) {
     detail <- if (is.list(result) && length(result) && is.list(result[[1L]])) {
       cops_or_dash(result[[1L]]$stderr)
     } else {
