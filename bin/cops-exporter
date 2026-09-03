@@ -16,11 +16,14 @@ Usage:
 Environment:
     COPS_EXPORTER_PORT    default listen port (default 3835)
     COPS_EXPORTER_ADDRESS listen address (default 0.0.0.0)
+    COPS_EXPORTER_ALLOW   comma/newline-separated allowed client CIDRs (empty = all)
+    COPS_EXPORTER_ALLOW_FILE path to a file with allowed CIDRs (one per line)
 """
 
 import argparse
 import base64
 import http.server
+import ipaddress
 import json
 import os
 import re
@@ -33,6 +36,44 @@ from datetime import datetime, timezone
 
 DEFAULT_PORT = int(os.environ.get("COPS_EXPORTER_PORT", "3835"))
 DEFAULT_ADDRESS = os.environ.get("COPS_EXPORTER_ADDRESS", "0.0.0.0")
+
+
+def _load_allowed_networks():
+    """Read allowed client networks from env or a file.  Empty means allow all."""
+    raw = os.environ.get("COPS_EXPORTER_ALLOW", "")
+    if not raw:
+        path = os.environ.get("COPS_EXPORTER_ALLOW_FILE", "")
+        if path and os.path.isfile(path):
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    raw = f.read()
+            except Exception:
+                raw = ""
+    nets = []
+    for token in re.split(r"[,\s]+", raw):
+        token = token.strip()
+        if not token:
+            continue
+        if token == "*" or token == "0.0.0.0/0" or token == "::/0":
+            return []
+        try:
+            nets.append(ipaddress.ip_network(token, strict=False))
+        except Exception:
+            sys.stderr.write("cops-exporter: ignoring invalid allow network %r\n" % token)
+    return nets
+
+
+def _is_allowed(client_ip, networks):
+    if not networks:
+        return True
+    try:
+        addr = ipaddress.ip_address(client_ip)
+    except Exception:
+        return False
+    return any(addr in net for net in networks)
+
+
+ALLOWED_NETWORKS = _load_allowed_networks()
 
 IPMI_TIMEOUT = 45
 SSH_TIMEOUT = 240
@@ -261,6 +302,10 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
+        if not _is_allowed(self.client_address[0], ALLOWED_NETWORKS):
+            self.send_error(403, "Forbidden")
+            return
+
         path = self.path
         q = ""
         if "?" in path:
