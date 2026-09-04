@@ -511,25 +511,6 @@ cops_ipmi_power <- function(node, cmd, actor = "", expected_evidence_id = NULL,
 # IPMI_PASSWORD and -E, never via -P.  This keeps the secret out of the local
 # process list, command line, browser, logs, and source code.
 
-#' Base64-encode a bash command string for safe transport through SSH.
-#'
-#' SSH joins command arguments with spaces and sends the result to the remote
-#' shell for parsing.  Any argument containing spaces, `$()`, quotes, or
-#' metacharacters gets mangled.  R's `shQuote(type = "sh")` escapes `$` to `\$`,
-#' which prevents `$(python3 ...)` from executing.  Single-quote escaping
-#' (`'\''`) breaks on unquoted segments containing spaces.
-#'
-#' Base64 encoding sidesteps ALL quoting issues: the encoded string contains
-#' only `[A-Za-z0-9+/=]` which is safe in any shell context.  The remote
-#' command is `echo <b64> | base64 -d | bash`, which reconstructs and executes
-#' the original script verbatim.
-cops_b64 <- function(s) {
-  tmp <- tempfile()
-  on.exit(unlink(tmp), add = TRUE)
-  writeLines(s, tmp)
-  trimws(system2("base64", c("-w0", tmp), stdout = TRUE, wait = TRUE))
-}
-
 #' Build the fixed remote wrapper for an encoded command.
 #'
 #' The payload is base64, so it contains no shell metacharacters.  The decoded
@@ -548,41 +529,6 @@ cops_ssh_remote_script <- function(encoded) {
     "printf '%s' ", encoded, " | base64 -d >\"$_cops_tmp\" || exit 71; ",
     "bash \"$_cops_tmp\""
   )
-}
-
-#' Run a bash command on a remote host via SSH with base64 transport.
-#'
-#' Used for genuine remote SSH targets (e.g. Slurm head nodes).  Local
-#' commands on the COPS management node use exec_local / exec_local_bash instead.
-#'
-#' @param host    SSH host
-#' @param cmd     Bash script string to execute on the remote host
-#' @param tty     If TRUE, allocate a PTY (for interactive sessions)
-#' @param timeout Timeout in seconds
-#' @param wait    If TRUE, wait for completion
-#' @return        Result of system2 (character vector with "status" attribute)
-cops_ssh_bash <- function(host, cmd, tty = FALSE, timeout = 30,
-                         wait = TRUE, stdout = TRUE, stderr = TRUE) {
-  b64 <- cops_b64(cmd)
-  # Write the decoded script to a unique, private temp file on the remote,
-  # then execute it and remove it through the wrapper trap.
-  # This avoids the stdin-pipe problem: when `echo <b64> | base64 -d | bash`
-  # is used, bash's stdin is the pipe (at EOF after decoding), and any
-  # subprocess that reads stdin (like `ipmitool`) gets EOF immediately.
-  # With a temp file, bash's stdin is the terminal/SSH stream, so child
-  # processes inherit a proper stdin.
-  remote <- cops_ssh_remote_script(b64)
-  ssh_args <- c("-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
-                "-o", "ServerAliveInterval=5")
-  if (tty) ssh_args <- c(ssh_args, "-t")
-  ssh_args <- c(ssh_args, host, remote)
-  if (wait) {
-    system2("ssh", ssh_args, stdout = stdout, stderr = stderr,
-            wait = TRUE, timeout = timeout)
-  } else {
-    system2("ssh", ssh_args, stdout = stdout, stderr = stderr,
-            wait = FALSE)
-  }
 }
 
 #' Build a tmux-safe SSH terminal session name from a node name.

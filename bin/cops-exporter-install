@@ -12,7 +12,6 @@ systemd service, and verifies each node answers on the exporter port.
 """
 
 import argparse
-import base64
 import csv
 import os
 import re

@@ -1666,39 +1666,11 @@ cops_collect_ipmi <- function(racks = NULL) {
   invisible(NULL)
 }
 
-cops_ipmi_sdr <- function(bmc_ip, creds) {
-  if (!nzchar(bmc_ip)) return(list())
-  res <- exec_local_bash(cops_ipmi_cmd(bmc_ip, creds$path, "sdr list"))
-  list(status = res$status, summary = cops_ipmi_sensor_summary(res$stdout), raw = res$stdout)
-}
-
-cops_ipmi_sensors <- function(bmc_ip, creds) {
-  if (!nzchar(bmc_ip)) return(list())
-  res <- exec_local_bash(cops_ipmi_cmd(bmc_ip, creds$path, "sdr type temperature"))
-  list(status = res$status, raw = res$stdout,
-       temperatures = cops_ipmi_temperatures(res$stdout))
-}
-
-cops_ipmi_fru <- function(bmc_ip, creds) {
-  if (!nzchar(bmc_ip)) return(list())
-  res <- exec_local_bash(cops_ipmi_cmd(bmc_ip, creds$path, "fru print 0"))
-  list(status = res$status, raw = res$stdout,
-       product_name = cops_first_match("Product Name\\s*:\\s*(.+)", res$stdout, ""))
-}
-
 cops_ipmi_sel <- function(bmc_ip, creds, hostname = "") {
   if (!nzchar(bmc_ip)) return(list())
   res <- exec_local_bash(cops_ipmi_cmd(bmc_ip, creds$path, "sel elist", hostname))
   list(status = res$status, raw = res$stdout,
        count = length(grep("\\|", unlist(strsplit(res$stdout, "\\n")))))
-}
-
-cops_ipmi_mc_info <- function(bmc_ip, creds) {
-  if (!nzchar(bmc_ip)) return(list())
-  res <- exec_local_bash(cops_ipmi_cmd(bmc_ip, creds$path, "mc info"))
-  list(status = res$status, raw = res$stdout,
-       manufacturer = cops_first_match("Manufacturer Name\\s*:\\s*(.+)", res$stdout, ""),
-       fw = cops_first_match("FW Revision\\s*:\\s*(.+)", res$stdout, ""))
 }
 
 cops_ipmi_sensor_summary <- function(txt) {

@@ -14,7 +14,6 @@
 
 COPS_INVENTORY_CANONICAL_HEADER <- "HOSTNAME,RACK,RU,HEIGHT,CLUSTER,HIGH-BW,LOW-BW,SSH-HOST,TYPE,BMC IP,BMC USER,BMC CHECK"
 COPS_INVENTORY_LEGACY_HEADER <- "hostname,rack,ru,height,cluster,high_bw,low_bw,ssh_host,type,bmc_ip,bmc_user,bmc_check"
-COPS_INVENTORY_HEADER <- COPS_INVENTORY_CANONICAL_HEADER
 
 COPS_INVENTORY_COLUMNS <- c(
   "hostname", "rack", "ru", "height", "cluster",
@@ -31,7 +30,7 @@ COPS_INVENTORY_TYPES <- c(
   "RACK_PDU", "INFRASTRUCTURE"
 )
 
-COPS_BMC_STATES <- c("lanplus", "unknown", "bmc_unreachable", "-")
+COPS_BMC_STATES <- c("lanplus", "open", "redfish", "unknown", "bmc_unreachable", "-")
 COPS_DEFAULT_RACK_HEIGHT <- 42L
 
 COPS_BMC_IPV4_RE <- paste0(
@@ -754,36 +753,4 @@ cops_inventory_validate_report <- function(result, path = "") {
     }
   }
   paste(lines, collapse = "\n")
-}
-
-# --- backward-compatible frame helpers ---------------------------------------
-
-#' Load a validated inventory as a data frame (legacy helper used by app.R).
-#'
-#' Returns the validated row data frame, or an empty data frame on error.
-cops_inventory_frame <- function(path) {
-  result <- cops_inventory_validate(path)
-  if (nrow(result$rows) == 0) return(result$rows)
-  result$rows[, COPS_INVENTORY_COLUMNS, drop = FALSE]
-}
-
-#' Write inventory rows using the canonical header.
-cops_inventory_write <- function(frame, path) {
-  if (is.null(frame)) return(FALSE)
-  frame <- as.data.frame(frame, stringsAsFactors = FALSE, check.names = FALSE)
-  for (col in COPS_INVENTORY_COLUMNS) if (!col %in% names(frame)) frame[[col]] <- ""
-  frame <- frame[, COPS_INVENTORY_COLUMNS, drop = FALSE]
-  tmp <- tempfile(pattern = ".racks.", tmpdir = dirname(path))
-  on.exit(unlink(tmp), add = TRUE)
-  # Write canonical header first, then data without a header row.
-  con <- file(tmp, "w")
-  on.exit(close(con), add = TRUE)
-  writeLines(COPS_INVENTORY_HEADER, con)
-  for (i in seq_len(nrow(frame))) {
-    writeLines(paste(unlist(frame[i, ]), collapse = ","), con)
-  }
-  close(con)
-  on.exit(NULL, add = TRUE)
-  file.rename(tmp, path)
-  TRUE
 }

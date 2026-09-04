@@ -6,9 +6,6 @@
 # This file is a thin shim used by the Shiny download handler.
 # =============================================================================
 
-if (!exists("cops_sel_lookup", mode = "function")) {
-  source("R/sel_library.R")
-}
 if (!exists("cops_report_render", mode = "function")) {
   source("R/report_render.R")
 }

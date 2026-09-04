@@ -19,11 +19,9 @@ exporter via cops-exporter-install and then retries once. Nodes that still fail
 produce no .json file and are left for the parent R fallback collector.
 """
 
-import csv
 import os
 import subprocess
 import sys
-import tempfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 

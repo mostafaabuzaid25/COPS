@@ -70,30 +70,3 @@ cops_diag_log <- function(component, event, message, level = "INFO", details = l
   )
   invisible(NULL)
 }
-
-#' Read recent diagnostic events.
-#'
-#' @param n  Maximum number of recent lines to return.
-#' @return data.frame of parsed diagnostic events, or empty data frame.
-cops_diag_read <- function(n = 50L) {
-  if (!file.exists(COPS_DIAG_LOG)) {
-    return(data.frame(ts = character(0), level = character(0), component = character(0),
-                      event = character(0), message = character(0), stringsAsFactors = FALSE))
-  }
-  lines <- tryCatch(tail(readLines(COPS_DIAG_LOG, warn = FALSE), n), error = function(e) character(0))
-  if (length(lines) == 0) {
-    return(data.frame(ts = character(0), level = character(0), component = character(0),
-                      event = character(0), message = character(0), stringsAsFactors = FALSE))
-  }
-  rows <- lapply(lines, function(l) {
-    tryCatch(jsonlite::fromJSON(l, simplifyVector = TRUE), error = function(e) NULL)
-  })
-  rows <- Filter(Negate(is.null), rows)
-  if (length(rows) == 0) {
-    return(data.frame(ts = character(0), level = character(0), component = character(0),
-                      event = character(0), message = character(0), stringsAsFactors = FALSE))
-  }
-  df <- do.call(rbind, lapply(rows, as.data.frame, stringsAsFactors = FALSE))
-  rownames(df) <- NULL
-  df[, c("ts", "level", "component", "event", "message"), drop = FALSE]
-}

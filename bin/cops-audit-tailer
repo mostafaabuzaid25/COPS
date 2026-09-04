@@ -17,11 +17,7 @@ import os
 import sys
 import time
 
-COPS_AUDIT_LOG = os.environ.get(
-    "COPS_AUDIT_LOG",
-    os.environ.get("COPS_AUDIT_LOG",
-                   os.environ.get("COPS_AUDIT_LOG", "/var/log/cops-hpc-ops/audit.log"))
-)
+COPS_AUDIT_LOG = os.environ.get("COPS_AUDIT_LOG", "/var/log/cops-hpc-ops/audit.log")
 
 
 def _format_record(line: str) -> str:
