@@ -11,12 +11,16 @@ import base64
 import json
 import os
 import re
+import requests
 import subprocess
 import sys
 import tempfile
 import time
+import warnings
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+
+warnings.filterwarnings("ignore", category=requests.packages.urllib3.exceptions.InsecureRequestWarning)
 
 COPS_BMC_CREDS = os.environ.get("COPS_BMC_CREDS_FILE",
                                 os.environ.get("COPS_BMC_CREDS", "/etc/cops-hpc/bmc_creds.json"))
@@ -27,6 +31,7 @@ COPS_SSH_PROBE_B64 = os.environ.get("COPS_SSH_PROBE_B64",
 COPS_COLLECTION_RUN_ID = os.environ.get("COPS_COLLECTION_RUN_ID", "")
 
 IPMI_TIMEOUT = 35
+REDFISH_TIMEOUT = int(os.environ.get("COPS_REDFISH_TIMEOUT", "10"))
 SSH_TIMEOUT = 240
 
 
@@ -153,6 +158,106 @@ def collect_ipmi_details(bmc_ip, prof):
     return details
 
 
+def collect_redfish(bmc_ip, profiles):
+    """Try Redfish before IPMI. Returns a matching profile, power state, and
+    the raw-style details dict, or None on failure."""
+    if not bmc_ip or bmc_ip in {"0.0.0.0", "::", "-"}:
+        return None, None, 255, "", "no usable BMC IP", None
+    if not profiles:
+        return None, None, 255, "", "no BMC credential profiles", None
+
+    base = "https://%s" % bmc_ip
+    last_err = ""
+    for prof in profiles:
+        try:
+            with requests.Session() as s:
+                s.auth = (prof["user"], prof["pass"])
+                s.verify = False
+                # ServiceRoot -> Systems -> first ComputerSystem
+                r = s.get(base + "/redfish/v1/Systems", timeout=REDFISH_TIMEOUT)
+                if r.status_code == 401:
+                    continue
+                if r.status_code != 200:
+                    last_err = "redfish systems status %d" % r.status_code
+                    continue
+                members = r.json().get("Members", [])
+                if not members:
+                    last_err = "redfish no systems"
+                    continue
+                sys_url = members[0].get("@odata.id")
+                r = s.get(base + sys_url, timeout=REDFISH_TIMEOUT)
+                if r.status_code != 200:
+                    last_err = "redfish system status %d" % r.status_code
+                    continue
+                sys = r.json()
+                power = (sys.get("PowerState") or "").lower()
+                if power not in ("on", "off"):
+                    last_err = "redfish power state '%s'" % sys.get("PowerState")
+                    continue
+
+                p_out = "Redfish PowerState: %s" % sys.get("PowerState")
+                details = {}
+
+                # Thermal / fan data for SDR-style consumption
+                chassis = (sys.get("Links", {}).get("Chassis") or [{}])[0].get("@odata.id")
+                thermal = None
+                if chassis:
+                    r = s.get(base + chassis + "/Thermal", timeout=REDFISH_TIMEOUT)
+                    if r.status_code == 200:
+                        thermal = r.json()
+
+                sdr_lines = []
+                sensor_lines = []
+                if thermal:
+                    for t in thermal.get("Temperatures", []):
+                        if t.get("ReadingCelsius") is not None:
+                            health = (t.get("Status", {}).get("Health") or "").lower()
+                            sdr_lines.append("%s | %.1f degrees C | %s" % (
+                                t.get("Name", "Temp"), t["ReadingCelsius"], health or "ok"))
+                            sensor_lines.append(sdr_lines[-1])
+                    for f in thermal.get("Fans", []):
+                        if f.get("Reading") is not None:
+                            health = (f.get("Status", {}).get("Health") or "").lower()
+                            sdr_lines.append("%s | %s %s | %s" % (
+                                f.get("FanName") or f.get("Name", "Fan"),
+                                f["Reading"], f.get("ReadingUnits", "RPM"), health or "ok"))
+                details["sdr"] = {"status": 0, "stdout": "\n".join(sdr_lines), "stderr": ""}
+                details["sensors"] = {"status": 0, "stdout": "\n".join(sensor_lines), "stderr": ""}
+                details["fru"] = {
+                    "status": 0,
+                    "stdout": "Product Name : %s\nProduct Serial : %s" % (
+                        sys.get("Model", ""), sys.get("SerialNumber", "")),
+                    "stderr": ""
+                }
+                details["sel"] = {"status": -1, "stdout": "", "stderr": "not available from Redfish"}
+
+                mc_info = "Manufacturer Name : %s" % sys.get("Manufacturer", "")
+                manager_url = (sys.get("Links", {}).get("ManagedBy") or [{}])[0].get("@odata.id")
+                if manager_url:
+                    try:
+                        r = s.get(base + manager_url, timeout=REDFISH_TIMEOUT)
+                        if r.status_code == 200:
+                            mgr = r.json()
+                            if mgr.get("FirmwareVersion"):
+                                mc_info += "\nFW Revision : %s" % mgr["FirmwareVersion"]
+                    except Exception:
+                        pass
+                details["mc_info"] = {"status": 0, "stdout": mc_info, "stderr": ""}
+
+                # Mark the record as Redfish-derived so the UI can distinguish it.
+                prof = dict(prof, id="redfish")
+                return prof, power, 0, p_out, "", details
+        except requests.exceptions.Timeout:
+            last_err = "redfish timeout"
+            break
+        except requests.exceptions.ConnectionError:
+            last_err = "redfish connection error"
+            break
+        except Exception as e:
+            last_err = "redfish error: %s" % str(e)
+    return None, None, 255, "", last_err, None
+
+
 def run_ssh_probe(target, head="", original=""):
     # Clean old local keys first (reimaged nodes).
     for t in [target, original]:
@@ -265,16 +370,25 @@ def main():
     }
 
     profiles = get_profiles(COPS_BMC_CREDS, host)
-    prof, p_rc, p_out, p_err = discover_power(bmc_ip, profiles)
-    rec["ipmi"]["power"] = ipmi_power_state(p_out, p_err, p_rc)
-    rec["ipmi"]["power_status"] = p_rc
-    rec["ipmi"]["power_stdout_b64"] = b64(p_out)
-    rec["ipmi"]["power_stderr_b64"] = b64(p_err)
-    if prof:
+
+    # Fastest remote path first: Redfish, then legacy IPMI.
+    prof, power, p_rc, p_out, p_err, details = collect_redfish(bmc_ip, profiles)
+    if prof is None or power not in ("on", "off"):
+        prof, p_rc, p_out, p_err = discover_power(bmc_ip, profiles)
+        power = ipmi_power_state(p_out, p_err, p_rc)
+        rec["ipmi"]["power"] = power
+        rec["ipmi"]["power_status"] = p_rc
+        rec["ipmi"]["power_stdout_b64"] = b64(p_out)
+        rec["ipmi"]["power_stderr_b64"] = b64(p_err)
+        if prof:
+            rec["ipmi"]["credential_profile"] = prof["id"]
+    else:
+        rec["ipmi"]["power"] = power
+        rec["ipmi"]["power_status"] = p_rc
+        rec["ipmi"]["power_stdout_b64"] = b64(p_out)
+        rec["ipmi"]["power_stderr_b64"] = b64(p_err)
         rec["ipmi"]["credential_profile"] = prof["id"]
 
-    power = rec["ipmi"]["power"]
-    details = None
     ssh_result = None
     # Once power discovery is complete, detailed BMC commands and the single
     # OS telemetry session are independent. Run those two lanes together so a
@@ -282,12 +396,16 @@ def main():
     # unchanged because collect_ipmi_details itself remains serial.
     if power == "on" and prof:
         with ThreadPoolExecutor(max_workers=2) as pool:
-            details_future = pool.submit(collect_ipmi_details, bmc_ip, prof)
+            if details is None:
+                details_future = pool.submit(collect_ipmi_details, bmc_ip, prof)
+            else:
+                details_future = None
             ssh_future = pool.submit(run_ssh_probe, ssh_target, ssh_head if ssh_head else "", host)
-            details = details_future.result()
             ssh_result = ssh_future.result()
+            if details_future is not None:
+                details = details_future.result()
     else:
-        if power == "off" and prof:
+        if power == "off" and prof and details is None:
             details = collect_ipmi_details(bmc_ip, prof)
         if power != "off":
             ssh_result = run_ssh_probe(ssh_target, ssh_head if ssh_head else "", host)

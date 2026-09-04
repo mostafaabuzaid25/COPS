@@ -688,7 +688,13 @@ cops_process_raw_node_file <- function(path, profile_users = NULL) {
 
     if (power %in% c("on", "off")) {
       ipmi_rec$state <- "collected"
-      ipmi_rec$bmc_check <- if (identical(profile_id, "open")) "open" else "lanplus"
+      ipmi_rec$bmc_check <- if (identical(profile_id, "open")) {
+        "open"
+      } else if (identical(profile_id, "redfish")) {
+        "redfish"
+      } else {
+        "lanplus"
+      }
 
       read_b64 <- function(x) if (nzchar(x)) rawToChar(jsonlite::base64_dec(x)) else ""
       sdr_raw <- read_b64(ipmi_raw$sdr_stdout_b64)
