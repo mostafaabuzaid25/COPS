@@ -169,6 +169,7 @@
     var rate = number(model.rate_per_second, 0);
     text("cops_fetch_rate", rate <= 0 ? "—" : rate >= 1 ? rate.toFixed(1) + "/s" : (rate * 60).toFixed(1) + "/min");
     text("cops_fetch_eta", model.eta_seconds === null || typeof model.eta_seconds === "undefined" ? "Calculating" : duration(model.eta_seconds));
+    text("cops_fetch_elapsed", duration(number(model.elapsed_seconds, 0)));
     text("cops_fetch_active_count", active.length.toLocaleString());
     text("cops_fetch_failed_count", failedWorkers.length.toLocaleString());
 
