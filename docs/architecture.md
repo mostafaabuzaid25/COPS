@@ -10,54 +10,13 @@ local merged snapshot, and all infrastructure commands run locally on
 <COPS_MGMT> or via SSH to Slurm head nodes.  `<COPS_FND>` adds **no collection
 hop** — it only terminates browser traffic.
 
-```text
-Presentation / Access          <COPS_FND>
-        |
-Application / Operations       <COPS_MGMT> (COPS Shiny, actions, consoles)
-        |
-Collection                     ipmitool / pdsh / SSH collectors
-        |
-Normalization / Cache          <COPS_COLLECTION_DIR>/ + merge
-        |
-Managed Infrastructure         BMCs, compute nodes, Slurm heads
-```
+![COPS architecture layer stack](infographics/architecture-stack.svg)
 
 ## Topology
 
-```mermaid
-graph TD
-    Browser["Browser (operator)"]
-    Front["<COPS_FND> — Frontend / Access Layer<br/>nginx HTTPS :443 → 127.0.0.1:<COPS_TUNNEL_HTTP_REMOTE_PORT>"]
-    AppHost["<COPS_MGMT> — Application / Operations Layer<br/>COPS Shiny 127.0.0.1:<COPS_SHINY_PORT> (loopback only)"]
-    BMC["BMC / IPMI<br/>lanplus per-node"]
-    HeadNode["Slurm Head Nodes<br/>configured head nodes<br/>sinfo / scontrol / squeue"]
-    Compute["Compute Nodes<br/>pdsh telemetry + nvidia-smi"]
+![COPS production architecture](infographics/architecture-overview.svg)
 
-    Browser -->|HTTPS / WebSocket :443| Front
-    Front -->|reverse SSH tunnel, initiated by <COPS_MGMT>| AppHost
-    AppHost -->|local ipmitool -I lanplus| BMC
-    AppHost -->|local pdsh| Compute
-    AppHost -->|SSH| HeadNode
-    HeadNode -->|scontrol / sinfo / squeue| Compute
-```
-
-```text
-                    COPS
-                     |
-       +-------------+-------------+
-       |                           |
- Frontend Access               Application
-    <COPS_FND>                    <COPS_MGMT>
-       |                           |
-Browser :<COPS_SHINY_PORT> -- SSH tunnel --> localhost:<COPS_SHINY_PORT>
-                                   |
-                         +---------+---------+
-                         |         |         |
-                       IPMI      pdsh      Slurm
-                         |         |         |
-                         v         v         v
-                       BMCs      Nodes     Heads
-```
+![COPS collection and consumer flow](infographics/data-flow.svg)
 
 ## Layer responsibilities
 
@@ -66,7 +25,7 @@ Browser :<COPS_SHINY_PORT> -- SSH tunnel --> localhost:<COPS_SHINY_PORT>
 | **Frontend / Access** | <COPS_FND> | Browser-facing HTTPS TCP 443 (Nginx), redirect-only HTTP TCP 80, and SSH reverse-tunnel termination on `127.0.0.1:<COPS_TUNNEL_HTTP_REMOTE_PORT>`. Runs no collectors or infrastructure commands and is not a compute jump host. |
 | **Application / Operations / Collection** | <COPS_MGMT> | Runs Shiny on `127.0.0.1:<COPS_SHINY_PORT>` only, orchestrates collection, reads/writes the merged snapshot, reaches BMC subnets with local `ipmitool`, uses local `pdsh`/SSH for compute nodes, reaches Slurm heads, and owns console/audit/report/notification services. |
 | **Slurm head nodes** | <COPS_SLURM_HEAD_EXAMPLE>, <COPS_SLURM_HEAD_EXAMPLE>, <COPS_SLURM_HEAD_EXAMPLE> | Receive SSH commands from <COPS_MGMT>. Run `sinfo`, `scontrol`, `squeue` for scheduler data. |
-| **BMC / compute** | Per-node BMCs and OS instances | IPMI RMCP+ for power/SDR/FRU/SEL (via local `ipmitool` on <COPS_MGMT>); pdsh/SSH for OS telemetry, hardware inventory, and `nvidia-smi`. |
+| **BMC / compute** | Per-node BMCs and OS instances | Redfish HTTPS first, with legacy IPMI RMCP+ fallback for power/sensors/FRU/SEL; pdsh/SSH/HTTP exporter for OS telemetry, hardware inventory, and `nvidia-smi`. |
 
 The Slurm head node for each cluster is configuration-driven:
 Cluster A → <COPS_SLURM_HEAD_EXAMPLE>, Cluster B → <COPS_SLURM_HEAD_EXAMPLE>, Cluster C → <COPS_SLURM_HEAD_EXAMPLE>.
@@ -99,7 +58,7 @@ The tunnel key's authorized_keys entry on <COPS_FND> carries
 `no-agent-forwarding,no-X11-forwarding`.
 
 The collection refresh loop (`cops-hpc-ops-refresh.service`) also runs under
-`systemd`, collecting Slurm every ~2 min and IPMI+SSH+Slurm every ~15 min.
+`systemd`, collecting Slurm every ~2 min and Redfish/IPMI+SSH+Slurm every ~15 min.
 
 **Verification:**
 
@@ -128,7 +87,7 @@ an older success cannot be mistaken for a fresh healthy result.
 
 | Collector | Path | Stores to | State file |
 |---|---|---|---|
-| **IPMI** | <COPS_MGMT> → local `ipmitool -I lanplus <BMC>` | `collection/ipmi/<hostname>.json` | `collection/state/ipmi.json` |
+| **BMC / Redfish** | <COPS_MGMT> → Redfish HTTPS; fallback to `ipmitool -I lanplus <BMC>` | `collection/ipmi/<hostname>.json` | `collection/state/ipmi.json` |
 | **SSH** | <COPS_MGMT> → local `pdsh`/`ssh <target>` | `collection/ssh/<hostname>.json` | `collection/state/ssh.json` |
 | **Slurm** | <COPS_MGMT> → SSH → head node → `sinfo`/`scontrol`/`squeue` | `collection/slurm/<cluster>/slurm.json` | `collection/state/slurm.json` |
 
@@ -144,26 +103,13 @@ processed. The recurring daemon, full fetch, single-node refresh, and live SEL
 collector participate in the same PID-owned collection lock so separate
 writers cannot publish over one another. A timed-out or incomplete fan-out is
 recorded as `partial`; workers that produce no result receive explicit current
-IPMI/SSH failure records instead of inheriting a prior success.
+BMC/SSH failure records instead of inheriting a prior success.
 
 ### Service discovery and incident monitoring
 
 Systemd monitoring has separate discovery and watch planes:
 
-```text
-Full bounded SSH inventory                  One-minute notification worker
-  systemctl list-units/list-unit-files        enabled service rules
-                 |                                      |
-                 v                                      v
- merged node services                         one bounded pdsh fanout
-                 |                            systemctl show (read-only)
-                 v                                      |
- persistent SQLite service catalog                     v
-                                          services/watched.json (atomic)
-                                                        |
-                                                        v
-                                             persistent incident engine
-```
+![Service discovery and incident monitoring](infographics/service-monitoring-flow.svg)
 
 The discovery plane retains historical units and is source-identity
 deduplicated, so an unchanged full snapshot is not rewritten every minute. The
@@ -182,10 +128,10 @@ workers or browser sessions from duplicating notifications.
 
 ### Why separation matters
 
-- **IPMI** (BMC RMCP+) is slow and session-limited; **SSH** (sshd) is cheap
+- **BMC / Redfish** (preferred, fast HTTPS) falls back to **IPMI** (RMCP+) when Redfish is unavailable; **SSH** (sshd) is cheap
   and fast. They get independent parallelism knobs (`ipmi.max_workers` vs
   `ssh.max_workers`).
-- **Slurm** refreshes on a fast cadence (~2 min) while IPMI/SSH run on a slower
+- **Slurm** refreshes on a fast cadence (~2 min) while Redfish/IPMI+SSH run on a slower
   full sweep (~15 min). Independent state files let `Fetch Missing Data` run
   only the collectors whose data is actually stale.
 - A BMC subnet outage does not destroy SSH or Slurm data. A Slurm head node
@@ -197,7 +143,7 @@ The Shiny frontend **never executes infrastructure commands while rendering**.
 It reads the merged snapshot from disk on a 2-second poll timer:
 
 1. `bin/cops-refresh` runs in the background, collecting and merging on a
-   configurable cadence (fast Slurm cycle ~2 min, full IPMI/SSH cycle ~15 min).
+   configurable cadence (fast Slurm cycle ~2 min, full Redfish/IPMI+SSH cycle ~15 min).
 2. The merged snapshot is written atomically to
    `collection/merged/all.json`.
 3. Shiny polls the file's mtime/size; only when it changes does it re-parse
@@ -235,9 +181,9 @@ operator's pane.
 
 ## Key invariants
 
-- <COPS_MGMT> has direct access to BMC subnets and runs `ipmitool` locally.
+- <COPS_MGMT> has direct access to BMC subnets and runs Redfish or `ipmitool` locally.
 - The frontend reads only the local cache; it never blocks on SSH.
-- IPMI, SSH, and Slurm are independent — a failure in one must not stop the
+- Redfish/IPMI, SSH, and Slurm are independent — a failure in one must not stop the
   others.
 - An incomplete generation must be labeled `partial`, and a missing worker
   must not leave an older successful record looking current.

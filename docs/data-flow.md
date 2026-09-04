@@ -7,21 +7,7 @@ load through atomic publication, browser rendering, reports, and notifications.
 
 ## Collection sequence
 
-```mermaid
-graph LR
-    A["Load inventory<br/>(racks.csv)"] --> B["IPMI power<br/>discovery"]
-    B --> C["Classify<br/>power state"]
-    C --> D["SSH validation<br/>(all except explicit off)"]
-    D --> E["OS / hardware<br/>telemetry"]
-    E --> F{"GPU node?"}
-    F -->|yes| G["nvidia-smi<br/>telemetry"]
-    F -->|no| H["Skip GPU"]
-    G --> I["Slurm collection<br/>(head nodes)"]
-    H --> I
-    I --> J["Merge"]
-    J --> K["Cache<br/>(all.json)"]
-    K --> L["Render<br/>(Shiny)"]
-```
+![COPS collection pipeline](infographics/collection-pipeline.svg)
 
 ### Step-by-step
 
@@ -30,9 +16,9 @@ graph LR
 `cops_read_inventory()` reads `racks.csv` and filters to server-type rows
 with a valid BMC IP. This defines the collection target set.
 
-#### 2. IPMI power discovery
+#### 2. Redfish / IPMI power discovery
 
-`cops_collect_nodes()` fans out `ipmitool chassis power status` to every BMC in
+`cops_collect_nodes()` fans out Redfish `/redfish/v1/Systems` first, then falls back to `ipmitool chassis power status`, to every BMC in
 the inventory, either directly or via the per-node `bin/cops-collect-one-node`
 worker. Each BMC is tried with configured credential profiles until one
 succeeds; the matching profile ID is remembered for subsequent telemetry.
@@ -43,8 +29,8 @@ Each BMC response is classified into one of:
 
 | Power state | Meaning |
 |---|---|
-| `on` | `chassis power status` reports "Power is on" |
-| `off` | Reports "Power is off" |
+| `on` | Redfish `PowerState: On` or `chassis power status` reports "Power is on" |
+| `off` | Redfish `PowerState: Off` or reports "Power is off" |
 | `bmc_unreachable` | Timeout, no route, connection refused |
 | `unknown` | Unclassifiable response |
 
@@ -60,12 +46,12 @@ does not rewrite IPMI power; the two observations remain independent.
 returns all telemetry in one round trip — no second session is opened. The
 legacy `cops_validate_powered_on_ssh()` / `cops_collect_ssh()` path still exists
 for non-combined runs. Eligibility includes every node except one explicitly
-reported as powered off by IPMI.
+reported as powered off by the BMC (Redfish or IPMI fallback).
 
 The combined parent assigns one validated run ID and accepts transient results
 only from `collection/raw/<run-id>/`. A bounded process-tree timeout prevents
 abandoned descendants. When a worker never produces a result, the parent
-writes current failed IPMI/SSH records for that target and marks the generation
+writes current failed BMC/SSH records for that target and marks the generation
 `partial`; it does not leave a prior success looking current.
 
 | SSH state | Meaning |
@@ -75,7 +61,7 @@ writes current failed IPMI/SSH records for that target and marks the generation
 | `host_key_error` | Host key mismatch |
 | `timeout` | Connection timed out |
 | `unreachable` | No route, connection refused |
-| `not_attempted_powered_off` | IPMI power=off — SSH correctly skipped |
+| `not_attempted_powered_off` | BMC/Redfish/IPMI power=off — SSH correctly skipped |
 | `not_attempted_power_unknown` | SSH could not be scheduled because a validation result was unavailable |
 
 > `power=off` maps to `ssh=not_attempted_powered_off`. Unknown or failed BMC
@@ -173,15 +159,7 @@ authorization boundary.
 
 The Network Topology tab uses separate normalized-model and flow-model caches:
 
-```text
-view_data()
-    ├── model fingerprint changed → cops_network_build() → NETWORK_MODEL_CACHE
-    └── flow fingerprint changed  → cops_network_flow_model() → NETWORK_FLOW_CACHE
-                                      ↓
-                         Mounted NOC flow + table data
-
-unchanged fingerprint → no cache invalidation or flow DOM replacement
-```
+![Network model cache flow](infographics/network-cache-flow.svg)
 
 The model key projects node identity, cluster/rack/type, BMC address, SSH
 reachability, and NIC inventory. The flow key omits rack/type/reachability fields

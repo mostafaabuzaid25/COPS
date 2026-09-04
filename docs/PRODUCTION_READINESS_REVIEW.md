@@ -27,19 +27,7 @@ normalizers behind stable contracts rather than perform a broad rewrite.
 
 ## Runtime architecture reviewed
 
-```text
-Browser -> HTTPS reverse proxy -> loopback Shiny
-                                  |
-                                  +-> atomic merged snapshot -> UI / reports
-                                  +-> auth SQLite (WAL, bounded waits)
-
-systemd refresh daemon -> bounded Slurm / IPMI / SSH collectors
-                       -> atomic per-source state and merged snapshot
-
-systemd notification timer -> single locked evaluator
-                           -> incident SQLite / durable outbox
-                           -> local sendmail
-```
+![Production runtime architecture](infographics/runtime-architecture.svg)
 
 Collection and notification scheduling are separate. The refresh daemon owns
 collection cadence and never sends mail while holding the collection lock. The

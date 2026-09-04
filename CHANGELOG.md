@@ -10,6 +10,70 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### BMC collection — Redfish-first with legacy IPMI fallback
+
+- `bin/cops-collect-one-node` now tries Redfish HTTPS (`/redfish/v1/Systems` and
+  `/redfish/v1/Chassis`) before falling back to legacy `ipmitool -I lanplus` for
+  power state, temperatures, fans, FRU, and management-controller information.
+- Redfish data is normalized to the existing COPS record schema so downstream
+  parsers, merge logic, and UI components consume it the same way as IPMI data.
+- SEL data is explicitly represented as unavailable when a Redfish BMC does not
+  expose it, preserving the legacy IPMI path as authoritative for system-event
+  logs where needed.
+- Powered-off nodes still suppress SSH probes; unknown or unreachable BMC states
+  do not hide a potentially running operating system.
+- Redfish credential profile `redfish` and `lanplus`/`open` profiles are read
+  from `/etc/cops-hpc/bmc_creds.json`; credentials never appear in command-line
+  arguments or logs.
+
+### HTTP native collection fan-out
+
+- `R/collect.R` defaults to the HTTP native collector; `bin/cops-collect-http`
+  fetches raw COPS node records from `cops-exporter` on `:3835` and installs the
+  exporter on missing nodes via `bin/cops-exporter-install`.
+- `bin/cops-collect-http` writes raw node results to a temporary file and
+  atomically renames it to the target `<host>.json`, eliminating the transient
+  partial-JSON parse race that previously produced "corrupt raw node file"
+  errors.
+- The HTTP path falls back to the legacy Redfish/IPMI + SSH collector for nodes
+  that are unreachable via the native exporter.
+
+### Collection progress and atomic raw writes
+
+- Added an elapsed-time KPI to the Fetch Data progress panel alongside
+  Complete, Active, Remaining, Issues, Throughput, and Estimated time.
+- `fetch_progress_summary.json` now emits `elapsed_seconds`, `rate_per_second`,
+  and `eta_seconds`.
+- Atomic staging and publishing in `bin/cops-collect-one-node` and
+  `bin/cops-collect-http` prevent the UI from parsing partially-written raw
+  files.
+
+### Inventory validator and code cleanup
+
+- Added `redfish`, `open`, `lanplus`, `unknown`, `bmc_unreachable`, and `-` as
+  valid `bmc_check` values in the inventory validator.
+- Preserved `local` and `open` IPMI records when the inventory `bmc_ip` is
+  `local` or missing, preventing duplicate or invalid BMC IP records.
+- Removed dead scripts, unused R functions, legacy archives, and obsolete SVG
+  assets identified during the deep-review cleanup.
+
+### Documentation and diagram migration
+
+- Replaced all ` ```mermaid ` and text-based flow diagrams in README, docs, and
+  internal handover documents with portable SVG infographics.
+- Added new dot-generated SVGs for the architecture stack, collection pipeline,
+  network cache flow, canonical node record, runtime architecture, security
+  trust boundaries, service monitoring, and per-collector paths.
+- Updated `architecture-overview.svg` and `data-flow.svg` to describe
+  Redfish-first BMC collection with IPMI fallback and the HTTP exporter path.
+- Updated `docs/collectors.md`, `docs/architecture.md`, `docs/data-flow.md`,
+  `docs/CODEBASE_REFERENCE.md`, and related documents so prose matches the
+  current Redfish-first, HTTP-fan-out, atomic-write architecture.
+- Refreshed `docs/infographics/README.md` and
+  `docs/infographics/regenerate/README.md` with the canonical asset index and
+  Mermaid/dot/R regeneration instructions, including the `--no-sandbox`
+  Puppeteer configuration needed when running `mmdc` as root.
+
 ### Native COPS node exporter (comp349 prototype)
 
 - Replaced the Prometheus-oriented `cops-exporter` with a lightweight native

@@ -1,0 +1,20 @@
+digraph G {
+  graph [rankdir=TB, bgcolor="#0d1117", fontname="system-ui", fontsize=14, margin=0, nodesep=0.5, ranksep=0.9, size="8,8!", ratio=fill];
+  node [shape=box, style="filled,rounded", fillcolor="#161b22", color="#8b949e", fontcolor="#c9d1d9", fontname="system-ui", fontsize=12, penwidth=1.2];
+  edge [color="#8b949e", fontcolor="#8b949e", fontname="system-ui", fontsize=10, penwidth=1.2];
+
+  B [label="Browser"];
+  N [label="Frontend Nginx"];
+  M [label="COPS management host"];
+  Auth [label="Shiny authentication,\nauthorization, and audit"];
+  Secrets [label="root-protected runtime\nsecrets/state"];
+  Redfish [label="Redfish / ipmitool\nto BMCs"];
+  Ssh [label="constrained SSH/pdsh\nto managed hosts"];
+
+  B -> N [label="server-authenticated HTTPS"];
+  N -> M [label="loopback reverse-tunnel upstream"];
+  M -> Auth;
+  M -> Secrets;
+  M -> Redfish;
+  M -> Ssh;
+}

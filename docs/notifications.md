@@ -210,33 +210,7 @@ Tables:
 
 ## Architecture
 
-```text
-COPS metric snapshot + watched-service cache
-   |
-   v
-Single system notification worker (once per minute)
-   |
-   v
-Rule evaluator + coverage validation
-   |
-   v
-Persistent incident state machine
-   |
-   v
-Suppress / trigger / recover / repeat / escalate
-   |
-   v
-Notification policy + optional grouping/aggregation
-   |
-   v
-Persistent outbox and atomic delivery claim
-   |
-   v
-Local sendmail
-   |
-   v
-Delivery history / audit
-```
+![Notification pipeline](infographics/notification-pipeline.svg)
 
 Rule evaluation is deliberately not performed by Shiny browser sessions.
 Enable the worker timer so rules continue to run when nobody has the UI open

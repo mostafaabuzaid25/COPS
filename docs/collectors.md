@@ -33,16 +33,14 @@ The legacy split paths (`cops_collect_ipmi()` and `cops_collect_ssh()` using
 `COPS_NODE_COLLECTOR` is not `1` or when only one of the two sources is
 requested.
 
-## IPMI collector
+## BMC / Redfish collector
 
 ### Path
 
-```
-<COPS_MGMT> --local ipmitool -I lanplus--> <BMC IP>
-```
+![BMC collector path](infographics/redfish-collector-path.svg)
 
-In the combined path, the per-node worker (`bin/cops-collect-one-node`) runs
-`ipmitool` locally for each BMC. In the legacy split path, `cops_collect_ipmi()`
+In the combined path, the per-node worker (`bin/cops-collect-one-node`) attempts
+Redfish first and falls back to `ipmitool` locally for each BMC. In the legacy split path, `cops_collect_ipmi()`
 fans out `ipmitool` commands on <COPS_MGMT> using `xargs -P`. <COPS_MGMT>
 has direct access to BMC subnets.
 
@@ -53,7 +51,7 @@ in-memory only: collection never rewrites a protected live inventory value to
 hide the configuration problem. A node is excluded from BMC collection only
 when neither source provides a valid IPv4 address.
 
-Every generation records the current IPMI result. A timeout or unreachable
+Every generation records the current BMC/Redfish or IPMI fallback result. A timeout or unreachable
 BMC therefore remains a current failure and is never presented as a fresh
 power reading. If the preceding successful generation contained an explicit
 `on` or `off`, it is retained only in the separately labelled
@@ -62,17 +60,18 @@ Last-known state is not used by power interlocks or to claim current health.
 
 ### What it collects
 
-1. **Power discovery** — `chassis power status` for every BMC in the inventory
+1. **Power discovery** — Redfish `/redfish/v1/Systems` or `chassis power status` for every BMC in the inventory
 2. **Detailed telemetry** (for `power=on` and `power=off` nodes only):
-   - `sdr list` — sensor data records (temperatures, fans, power, CPU/MEM usage)
-   - `sdr type temperature` — temperature records only (used for temperature parsing; replaced the full `sensor list` walk, ~2 s vs ~16 s on iDRAC7/8)
-   - `fru print 0` — field replaceable unit (server product name only — ID 0)
-   - `sel elist last 50` — bounded system event log (recent 50 entries)
-   - `mc info` — management controller info (manufacturer, firmware)
+   - Redfish Thermal and Chassis resources for temperatures, fans, and power (preferred)
+   - `sdr list` — IPMI sensor data records (temperatures, fans, power, CPU/MEM usage; fallback)
+   - `sdr type temperature` — IPMI temperature records only (used for temperature parsing; replaced the full `sensor list` walk, ~2 s vs ~16 s on iDRAC7/8)
+   - `fru print 0` / Redfish Chassis/Managers — field replaceable unit and product info (server product name only — ID 0)
+   - `sel elist last 50` — bounded system event log (recent 50 entries; Redfish SEL is not always available)
+   - `mc info` / Redfish Manager — management controller info (manufacturer, firmware)
 
 ### Parallelism
 
-`xargs -P <max_workers>` locally on <COPS_MGMT>. Default: 24 parallel `ipmitool`
+`xargs -P <max_workers>` locally on <COPS_MGMT>. Default: 24 parallel `ipmitool` or Redfish
 targets. Configured via `ipmi.max_workers` in `clusters.json`.
 
 ### Performance
@@ -105,9 +104,7 @@ diminishing returns above ~24.
 
 ### Path
 
-```
-<COPS_MGMT> --bin/cops-collect-parallel--> <compute node>
-```
+![SSH collector path](infographics/ssh-collector-path.svg)
 
 <COPS_MGMT> connects directly to each compute node via `ssh`. The combined
 worker (`bin/cops-collect-one-node`) first checks IPMI power state and runs the
@@ -183,9 +180,7 @@ error classification.
 
 ### Path
 
-```
-<COPS_MGMT> --R ssh--> <cluster head node> --sinfo/scontrol/squeue-->
-```
+![Slurm collector path](infographics/slurm-collector-path.svg)
 
 <COPS_MGMT> connects via the R `ssh` package to each configured cluster's head
 node. This path is independent of the local IPMI/SSH collectors.

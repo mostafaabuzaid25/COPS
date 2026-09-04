@@ -1,0 +1,30 @@
+digraph G {
+  graph [rankdir=TB, bgcolor="#0d1117", fontname="system-ui", fontsize=14, margin=0, nodesep=0.5, ranksep=0.8, size="10,7!", ratio=fill];
+  node [shape=box, style="filled,rounded", fillcolor="#161b22", color="#8b949e", fontcolor="#c9d1d9", fontname="system-ui", fontsize=12, penwidth=1.2];
+  edge [color="#8b949e", fontcolor="#8b949e", fontname="system-ui", fontsize=10, penwidth=1.2];
+
+  A [label="Load inventory\nracks.csv + clusters.json"];
+  B [label="Redfish / IPMI\npower discovery"];
+  C [shape=diamond, label="Power state", fillcolor="#1f2937"];
+  D [label="SSH probe"];
+  E [label="Skip SSH"];
+  F [label="OS / hardware / GPU telemetry"];
+  G [label="Redfish / IPMI\nSDR / FRU / thermal / MC"];
+  H [label="Slurm\nsinfo / scontrol / squeue"];
+  I [label="Merge engine"];
+  J [label="Atomic cache\nall.json"];
+  K [label="Shiny render"];
+  L [label="Reports"];
+  M [label="Notifications"];
+
+  A -> B -> C;
+  C -> D [label="on / unknown / bmc_unreachable"];
+  C -> E [label="off"];
+  D -> F -> I;
+  B -> G -> I;
+  H -> I;
+  I -> J;
+  J -> K;
+  J -> L;
+  J -> M;
+}

@@ -1,0 +1,26 @@
+digraph G {
+  graph [rankdir=LR, bgcolor="#0d1117", fontname="system-ui", fontsize=14, margin=0, nodesep=0.4, ranksep=1.0, size="10,5!", ratio=fill];
+  node [shape=box, style="filled,rounded", fillcolor="#161b22", color="#8b949e", fontcolor="#c9d1d9", fontname="system-ui", fontsize=12, penwidth=1.2];
+  edge [color="#8b949e", fontcolor="#8b949e", fontname="system-ui", fontsize=10, penwidth=1.2];
+
+  B [label="Browser"];
+  P [label="HTTPS reverse proxy"];
+  S [label="loopback Shiny"];
+  Snap [label="atomic merged snapshot"];
+  UI [label="UI / reports"];
+  Auth [label="auth SQLite"];
+  R [label="systemd refresh daemon"];
+  C [label="bounded Redfish / IPMI / SSH / Slurm collectors"];
+  State [label="atomic per-source state + merged snapshot"];
+  T [label="systemd notification timer"];
+  E [label="single locked evaluator"];
+  DB [label="incident SQLite / durable outbox"];
+  Mail [label="local sendmail"];
+
+  B -> P -> S;
+  S -> Snap;
+  Snap -> UI;
+  S -> Auth;
+  R -> C -> State;
+  T -> E -> DB -> Mail;
+}

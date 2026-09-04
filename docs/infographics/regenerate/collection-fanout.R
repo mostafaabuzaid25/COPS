@@ -88,10 +88,10 @@ text(px["W"] - 2.5, par_top - 1.2, "par 24 parallel workers",
      cex = 0.65, adj = c(0, 1), col = "#555555")
 
 messages <- c(
-  "ipmitool chassis power status",
-  "ipmitool sdr list",
-  "ipmitool sel elist last 50",
-  "ipmitool fru"
+  "Redfish /redfish/v1/Systems power",
+  "Redfish thermal + fans",
+  "ipmitool sel elist last 50 (fallback)",
+  "Redfish FRU / ipmitool fru (fallback)"
 )
 y <- par_top - 6  # start messages below the block label
 for (m in messages) {

@@ -18,7 +18,7 @@
 | Tests | Existing tests pass | `tests/test-collection.R`, `tests/test-rule-engine.R`, `tests/test-notifications.R`, `tests/test-network-tree.R`, `tests/test-network-flow.R` pass. | PASS | Runtime test runs |
 | Concurrency | No lost updates, lock-protected collection | `cops_collect_all()` uses a lock dir; `bin/cops-refresh` uses `flock`; console token file uses `cops_console_token_lock()`. | PASS | `R/collect.R`, `bin/cops-refresh`, `R/zz_console.R` |
 | Credentials | Never in command line, logs, or cache | `ipmitool` uses `-E` and `IPMI_PASSWORD` env; BMC passwords kept in root-only file. | PASS | `R/collect.R`, `bin/cops-collect-one-node` |
-| Power state gate | IPMI off -> no SSH; unknown/bmc_unreachable -> try SSH | Implemented consistently in `cops_collect_ssh()` and `cops_process_raw_node_file()`. | PASS | `R/collect.R` |
+| Power state gate | BMC/Redfish/IPMI off -> no SSH; unknown/bmc_unreachable -> try SSH | Implemented consistently in `cops_collect_ssh()` and `cops_process_raw_node_file()`. | PASS | `R/collect.R` |
 
 ---
 

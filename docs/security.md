@@ -12,19 +12,7 @@ enrollment gate.
 
 ## Trust boundaries
 
-```text
-Browser
-  │ server-authenticated HTTPS
-  ▼
-Frontend Nginx
-  │ overwrites forwarded headers + adds proxy secret
-  ▼ loopback reverse-tunnel upstream
-COPS management host
-  ├── Shiny authentication, authorization, and audit
-  ├── root-protected runtime secrets/state
-  ├── ipmitool to BMCs
-  └── constrained SSH/pdsh to managed hosts
-```
+![Security trust boundaries](infographics/security-trust-boundaries.svg)
 
 Shiny and console/websockify services bind to loopback in production. The
 management host initiates the reverse tunnel. Nginx is the only public HTTPS

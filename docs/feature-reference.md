@@ -60,9 +60,7 @@ throughput, estimated time, and a bounded live event feed.
 
 The primary topology is an infographic flow, not a filesystem tree:
 
-```text
-COPS → network domain → subnet → hardware/cluster grouping → node
-```
+![Network topology flow](infographics/network-topology-flow.svg)
 
 Subnet branches load nodes only when expanded. Selecting a node opens the node
 drawer at Topology; selecting an interface from its details leads to the

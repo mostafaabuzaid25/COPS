@@ -224,10 +224,7 @@ records are not displayed as hardware faults.
 
 The topology is an expandable flow infographic:
 
-```text
-COPS → Management / HPC / Storage / BMC-OOB / Internal-Private / Unknown
-     → subnet → hardware/cluster group → node
-```
+
 
 ![Network topology flow](infographics/network-topology-flow.svg)
 

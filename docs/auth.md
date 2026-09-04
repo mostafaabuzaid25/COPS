@@ -4,15 +4,7 @@
 
 ## Authentication chain
 
-```text
-Linux/SSSD identity eligibility
-              +
-COPS access state (pending / allowed / disabled / banned)
-              +
-COPS password credential
-              +
-server-side capabilities
-```
+![Authentication chain](infographics/auth-chain.svg)
 
 The browser connection uses server-authenticated HTTPS. COPS does not require
 or inspect a client/device certificate.

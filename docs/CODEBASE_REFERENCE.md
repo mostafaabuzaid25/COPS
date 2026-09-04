@@ -58,16 +58,7 @@ COPS lets HPC operators:
 
 ## 3. Architecture
 
-```mermaid
-flowchart LR
-    Browser -->|HTTPS / WebSocket :443| <COPS_FND>[COPS frontend nginx]
-    <COPS_FND> -->|127.0.0.1:<COPS_TUNNEL_HTTP_REMOTE_PORT>| Tunnel[reverse SSH tunnel]
-    Tunnel -->|127.0.0.1:<COPS_SHINY_PORT>| <COPS_MGMT>[COPS Shiny]
-    <COPS_MGMT> -->|local| ipmitool[ipmitool to BMCs]
-    <COPS_MGMT> -->|pdsh/ssh| Nodes[compute nodes]
-    <COPS_MGMT> -->|ssh| SlurmHeads[configured head nodes]
-    <COPS_MGMT> -->|127.0.0.1:<COPS_WEBSOCKIFY_PORT>| noVNC[noVNC / websockify]
-```
+![COPS architecture](infographics/codebase-architecture.svg)
 
 | Host | Role | Trust direction | Key files |
 |------|------|-----------------|-----------|
@@ -183,25 +174,7 @@ flowchart LR
 
 After `cops_merge_collection()` a node record contains:
 
-```text
-node
-  hostname, node, rack, ru, type, cluster, high_bw, low_bw, bmc_ip, bmc_user
-  power          <- IPMI
-  ssh_status     <- SSH
-  sources
-    ipmi, ssh, slurm  (state, collected_at, raw data)
-  bmc
-    status, power_state, bmc_ip, temperatures, sensors, sdr, fans, fru, sel, mc_info
-  ssh
-    state, status, os, hardware, gpu
-  inventory        <- normalized hardware inventory
-  slurm
-    state, reason, partition, gres, cpus, real_memory, alloc_cpus, alloc_mem, active_jobs, jobs, users, raw
-  health
-    state, reason
-  modes
-    power_state, health, temperature, utilization, etc.  (for rack rendering)
-```
+![Canonical node record structure](infographics/node-record-tree.svg)
 
 ---
 
@@ -672,13 +645,7 @@ The Network Topology tab is implemented by `R/network.R`, `R/network_tree.R`, `R
 
 ### Data flow
 
-```text
-cops_cache_read() -> view_data()
-                         ├── model structural key -> cops_network_build() -> NETWORK_MODEL_CACHE
-                         └── flow structural key  -> cops_network_flow_model() -> NETWORK_FLOW_CACHE
-                                                        ↓
-                                      Mounted NOC flow + unchanged table tabs
-```
+![Network model cache flow](infographics/network-cache-flow.svg)
 
 Both structural keys exclude CPU/GPU/memory/job/temperature/fan data. The flow
 key also excludes rack-only fields, so normal polling and layout edits cannot

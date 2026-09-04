@@ -3,7 +3,7 @@
 **Cluster Operations Platform & Services**
 
 COPS is an operations console for HPC and GPU data centers. It combines rack
-visualization, independent IPMI/SSH/Slurm collection, hardware and GPU
+visualization, independent Redfish/IPMI, SSH, and Slurm collection, hardware and GPU
 telemetry, network discovery, guarded maintenance actions, email notification
 rules, and technical reports in one R/Shiny application.
 
@@ -39,19 +39,7 @@ with the [`User Guide`](docs/user-guide.md).
 
 COPS separates browser access, operations, and managed infrastructure:
 
-```text
-Browser
-  │ HTTPS / WebSocket
-  ▼
-Frontend reverse proxy
-  │ loopback reverse-tunnel upstream
-  ▼
-COPS management host
-  ├── Shiny UI and guarded actions
-  ├── IPMI collector ───────────────► BMCs
-  ├── SSH/pdsh collector ───────────► compute/GPU nodes
-  └── Slurm collector over SSH ─────► scheduler head nodes
-```
+![COPS architecture layer stack](docs/infographics/architecture-stack.svg)
 
 The Shiny process and console proxy bind to loopback in production. The public
 frontend terminates HTTPS and forwards WebSockets. Browser access uses the
@@ -61,7 +49,7 @@ frontend is not a collection jump host.
 
 ### Cache-driven frontend
 
-IPMI, SSH, and Slurm are independent collectors with separate state and
+Redfish/IPMI, SSH, and Slurm are independent collectors with separate state and
 staleness. Their records are merged into an atomic normalized snapshot. Shiny
 renders only from that snapshot; opening a page does not run infrastructure
 commands.
@@ -95,7 +83,7 @@ See [`docs/architecture.md`](docs/architecture.md),
   storage, and PCIe components.
 - Evidence labels distinguish live, derived, inferred, unavailable, and stale
   values.
-- Guarded drain/resume, IPMI power, SEL, SSH terminal, SOL, and vendor console
+- Guarded drain/resume, Redfish/IPMI power, SEL, SSH terminal, SOL, and vendor console
   workflows.
 
 ![Rack and node drawer](docs/infographics/rack-node-ui.svg)

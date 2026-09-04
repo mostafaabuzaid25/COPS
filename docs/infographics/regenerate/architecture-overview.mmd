@@ -10,6 +10,6 @@ flowchart LR
     Browser -->|HTTPS / WebSocket| FND
     FND -->|:<COPS_TUNNEL_HTTP_REMOTE_PORT>| Tunnel
     Tunnel -->|127.0.0.1:<COPS_SHINY_PORT>| MGMT
-    MGMT -->|local ipmitool -I lanplus| BMC
+    MGMT -->|local Redfish / ipmitool| BMC
     MGMT -->|pdsh / ssh| Node
     MGMT -->|ssh| Head

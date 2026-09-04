@@ -74,29 +74,7 @@ ready solely because offline checks pass.
 
 ### Architecture
 
-```
-Browser
-   |
-   v
-<COPS_FND>:<COPS_SHINY_PORT>                      <- Frontend / Access Layer (nginx)
-   |  proxies to 127.0.0.1:<COPS_TUNNEL_HTTP_REMOTE_PORT>
-   |  (sshd reverse-forward)
-   |
-   |  reverse SSH tunnel, initiated BY <COPS_MGMT>
-   |  (cops-hpc-ops-tunnel.service: -R 127.0.0.1:<COPS_TUNNEL_HTTP_REMOTE_PORT>:127.0.0.1:<COPS_SHINY_PORT>)
-   v
-<COPS_MGMT> 127.0.0.1:<COPS_SHINY_PORT>            <- Application / Operations Layer
-  COPS Shiny (loopback ONLY, cops-hpc-ops-shiny.service)
-     |
-     | reads cached node data from <COPS_COLLECTION_DIR>/
-     |
-     +-- local ipmitool -I lanplus --> BMC
-     |
-     +-- local pdsh --> target compute nodes
-     |
-     +-- SSH --> Slurm head nodes (configured head nodes)
-                       +-- sinfo/scontrol/squeue/sacct
-```
+![COPS architecture](docs/infographics/architecture-overview.svg)
 
 **Ownership and trust:**
 
@@ -124,7 +102,7 @@ systemctl status cops-hpc-ops-shiny cops-hpc-ops-refresh cops-hpc-ops-tunnel
 curl -I http://<COPS_FND>:<COPS_SHINY_PORT>/   # 200 (WebSocket upgrade -> 101)
 ```
 
-All collectors are independent (IPMI, SSH, Slurm).  Each writes to its own
+All collectors are independent (Redfish/IPMI, SSH, Slurm).  Each writes to its own
 directory under `<COPS_COLLECTION_DIR>/` and has its own state file.
 The merge engine combines the per-source files into
 `<COPS_COLLECTION_DIR>/nodes/<hostname>.json` and a combined
@@ -133,12 +111,12 @@ The merge engine combines the per-source files into
 **Key invariant:** Shiny render paths never run infrastructure commands or
 parse raw collector output; they read the merged cache. Explicit, separately
 authorized action handlers can invoke maintenance, console, SEL, collection,
-or power workflows. Collection is driven from `<COPS_MGMT>` using local
-`ipmitool`, local `pdsh`/`ssh`, and the R `ssh` package for Slurm head nodes.
+or power workflows. Collection is driven from `<COPS_MGMT>` using Redfish with `ipmitool`
+fallback, `pdsh`/`ssh`/HTTP, and the R `ssh` package for Slurm head nodes.
 
 ### Throughput
 
-Collection is parallel on <COPS_MGMT> (`xargs -P` for IPMI, native `pdsh` for
+Collection is parallel on <COPS_MGMT> (`xargs -P` for Redfish/IPMI, native `pdsh` for
 node SSH). R never issues one remote command per node in a loop. Tuned in the
 **live** config `<COPS_CLUSTERS_CONFIG>` — not the repo template:
 
@@ -156,7 +134,7 @@ per-node telemetry round trip.
 
 ### Mandatory collection sequence
 
-1. Fan out `ipmitool -I lanplus ... chassis power status` locally on
+1. Fan out Redfish power first, then `ipmitool -I lanplus ... chassis power status` fallback, locally on
    `<COPS_MGMT>` to every configured BMC and finish the inventory-wide
    classification.
 2. Classify power as `on`, `off`, `unknown`, or `bmc_unreachable`.
@@ -409,7 +387,7 @@ interpreter, not only on <COPS_MGMT>'s newer Python.
 
 ### Collection (R, all local on <COPS_MGMT>)
 
-- IPMI-first hard gate: power discovery for all configured BMCs before SSH;
+- Redfish-first hard gate: power discovery for all configured BMCs before SSH;
   `off` → `not_attempted_powered_off`, unknown/BMC failure →
   `not_attempted_power_unknown`.
 - Single-pass SSH probe via native `pdsh` fanout: one session per powered-on
@@ -537,13 +515,13 @@ supported").  Timeout is now applied only when `wait=TRUE`.
 ## 11. BMC / Out-of-Band Notes
 
 BMC subnets (`<BMC-subnet>`, e.g. `<BMC-IP>`, `<BMC-IP>`)
-are directly routable from `<COPS_MGMT>`, which runs `ipmitool -I lanplus`
-locally to every BMC.
+are directly routable from `<COPS_MGMT>`, which queries Redfish HTTPS first and
+falls back to `ipmitool -I lanplus` locally to every BMC.
 
 Current state:
-- OOB via local `ipmitool -I lanplus` on `<COPS_MGMT>` is the primary path for
-  power discovery, detailed IPMI telemetry, SOL console, and single-node
-  power actions.
+- OOB on `<COPS_MGMT>` uses Redfish HTTPS as the primary path for
+  power discovery, thermal sensors, fans, and FRU, with `ipmitool -I lanplus`
+  as the fallback for SEL, legacy SDR, and single-node power actions.
 - In-band IPMI via pdsh works but needs a running OS. It cannot serve
   powered-off nodes or SOL console.
 - Data is tagged `source=ipmi_inband`, `access=in_band`, with a `limitation`
