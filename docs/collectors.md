@@ -12,14 +12,14 @@ with explicit failure evidence so stale data cannot look freshly healthy.
 
 | Collector | Path | Tool | Stores to | State file |
 |---|---|---|---|---|
-| **IPMI** | <COPS_MGMT> → local `ipmitool` → BMC | `ipmitool -I lanplus` | `collection/ipmi/<host>.json` | `collection/state/ipmi.json` |
+| **BMC / Redfish** | <COPS_MGMT> → Redfish/IPMI → BMC | Redfish HTTPS, `ipmitool -I lanplus` fallback | `collection/ipmi/<host>.json` | `collection/state/ipmi.json` |
 | **SSH** | <COPS_MGMT> → `ssh` → compute node | `ssh` + static probe | `collection/ssh/<host>.json` | `collection/state/ssh.json` |
 | **Slurm** | <COPS_MGMT> → SSH → head node | `sinfo` / `scontrol` / `squeue` | `collection/slurm/<cluster>/slurm.json` | `collection/state/slurm.json` |
 
-By default, the IPMI and SSH passes are run together through the **combined node
+By default, the BMC/Redfish and SSH passes are run together through the **combined node
 collector** (`cops_collect_nodes()` invoking `bin/cops-collect-parallel`). Each
-worker runs `bin/cops-collect-one-node`, a Python script that performs IPMI
-power discovery, detailed BMC telemetry, and the SSH probe in one session per
+worker runs `bin/cops-collect-one-node`, a Python script that performs
+Redfish or IPMI power discovery, detailed BMC telemetry, and the SSH probe in one session per
 target. The R merge pipeline splits the raw results into per-source files.
 
 Each invocation stages its transient files under
@@ -107,7 +107,7 @@ diminishing returns above ~24.
 ![SSH collector path](infographics/ssh-collector-path.svg)
 
 <COPS_MGMT> connects directly to each compute node via `ssh`. The combined
-worker (`bin/cops-collect-one-node`) first checks IPMI power state and runs the
+worker (`bin/cops-collect-one-node`) first checks Redfish or IPMI power state and runs the
 SSH probe when power is `on`, `unknown`, or `bmc_unreachable`. Only an explicit
 `off` result suppresses SSH.
 
@@ -146,7 +146,7 @@ The complete parallel process tree is bounded by a parent timeout and a short
 kill-after window. The timeout derives from fleet size and concurrency unless
 `COPS_NODE_COLLECTION_TIMEOUT` supplies a bounded override. If the wrapper
 fails, times out, or omits one or more workers, the collector marks both IPMI
-and SSH source states `partial`, reports the completed count, and writes
+and SSH source states `partial` (BMC/Redfish is still stored in the `ipmi` file), reports the completed count, and writes
 current failure records for each missing target.
 
 In the legacy split path, `cops_collect_ssh()` uses `pdsh` fan-out, defaulting
@@ -174,7 +174,7 @@ error classification.
 
 ### State file
 
-`collection/state/ssh.json` — same structure as IPMI.
+`collection/state/ssh.json` — same structure as `ipmi.json` (which now holds BMC/Redfish or IPMI results).
 
 ## Slurm collector
 
@@ -183,7 +183,7 @@ error classification.
 ![Slurm collector path](infographics/slurm-collector-path.svg)
 
 <COPS_MGMT> connects via the R `ssh` package to each configured cluster's head
-node. This path is independent of the local IPMI/SSH collectors.
+node. This path is independent of the local BMC/Redfish/IPMI and SSH collectors.
 
 ### What it collects
 
@@ -210,7 +210,7 @@ nodes/jobs in a single pass over the `scontrol` output.
 | Parse + index | <1 s |
 
 Slurm runs on a fast cadence (~2 min) via `bin/cops-refresh`, independent of the
-slower IPMI/SSH full sweep.
+slower BMC/Redfish/IPMI+SSH full sweep.
 
 ### State file
 
@@ -253,7 +253,7 @@ window in the merged record's `sources` field.
 
 ## Related documentation
 
-- [IPMI](ipmi.md) — BMC collection details and credential handling
+- [BMC / Redfish / IPMI](ipmi.md) — BMC collection details and credential handling
 - [Slurm](slurm.md) — Scheduler integration and text parsing
 - [Data Flow](data-flow.md) — End-to-end collection sequence
 - [Architecture](architecture.md) — Single-host topology

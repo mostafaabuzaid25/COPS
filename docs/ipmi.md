@@ -1,44 +1,48 @@
-# IPMI / BMC Collection
+# BMC / Redfish / IPMI Collection
 
 > [← Back to README](../README.md)
 
 ## Overview
 
-IPMI collection provides out-of-band hardware telemetry: power state, sensor
+BMC collection provides out-of-band hardware telemetry: power state, sensor
 readings, system event log, field replaceable unit data, and management
-controller info. All commands run via `ipmitool -I lanplus` locally on
-<COPS_MGMT>, fanned out with `xargs -P`.
+controller info. `bin/cops-collect-one-node` queries Redfish HTTPS first and
+falls back to `ipmitool -I lanplus` locally on <COPS_MGMT>, fanned out with
+`xargs -P` when the legacy fallback is used.
 
 ## Collection phases
 
 ### Phase 1: Power discovery
 
-`cops_discover_ipmi_power()` runs `ipmitool chassis power status` against every
-BMC in the inventory. Each BMC is tried with configured credential profiles
-until one succeeds. The matching profile ID is stored for subsequent
-telemetry passes.
+`cops_discover_ipmi_power()` queries `/redfish/v1/Systems` first, then falls
+back to `ipmitool chassis power status` against every BMC in the inventory.
+Each BMC is tried with configured Redfish or IPMI credential profiles until one
+succeeds. The matching profile ID is stored for subsequent telemetry passes.
 
 Power states:
 
 | State | Detection |
 |---|---|
-| `on` | Output contains "Power is on" |
-| `off` | Output contains "Power is off" |
+| `on` | Redfish `PowerState: On` or output contains "Power is on" |
+| `off` | Redfish `PowerState: Off` or output contains "Power is off" |
 | `bmc_unreachable` | Timeout, no route, connection refused, cannot connect |
 | `unknown` | Unclassifiable response |
 
 ### Phase 2: Detailed telemetry
 
 `cops_collect_ipmi_details()` runs for nodes with `power=on` or `power=off`
-only. Each node gets five `ipmitool` subcommands in a single worker:
+only. Each node gets Redfish Chassis/Thermal resources when available, plus five
+`ipmitool` subcommands as fallback, in a single worker:
 
-| Command | Data collected |
+| Source | Data collected |
 |---|---|
-| `sdr list` | Sensor data records — temperatures, fans, power, CPU/MEM usage. Value+unit in field 2 (e.g. `8280 RPM`). |
-| `sdr type temperature` | Temperature records only (`Inlet Temp \| 04h \| ok \| 7.1 \| 24 degrees C`). Used for temperature parsing; replaced `sensor list`, which walked the full repository (~16 s vs ~2 s on iDRAC7/8). |
-| `fru print 0` | Field replaceable unit — **only Builtin FRU Device (ID 0)** is the server. Parsing all FRU devices and letting the last win reports a NIC as the node model. |
-| `sel elist last 50` | System event log — bounded to last 50 entries. Aged Dell BMCs hold thousands of entries; a full elist would dominate per-node cost. |
-| `mc info` | Management controller — manufacturer name, firmware revision. |
+| Redfish Thermal | Temperatures, fans, power — preferred, faster, and does not consume an IPMI session. |
+| Redfish Chassis | Product info, FRU, power state, managed-by links. |
+| `sdr list` (fallback) | IPMI sensor data records — temperatures, fans, power, CPU/MEM usage. Value+unit in field 2 (e.g. `8280 RPM`). |
+| `sdr type temperature` (fallback) | IPMI temperature records only (`Inlet Temp \| 04h \| ok \| 7.1 \| 24 degrees C`). Used for temperature parsing; replaced `sensor list`, which walked the full repository (~16 s vs ~2 s on iDRAC7/8). |
+| `fru print 0` (fallback) | Field replaceable unit — **only Builtin FRU Device (ID 0)** is the server. Parsing all FRU devices and letting the last win reports a NIC as the node model. |
+| `sel elist last 50` (fallback) | System event log — bounded to last 50 entries. Aged Dell BMCs hold thousands of entries; a full elist would dominate per-node cost. Redfish SEL is not universally available. |
+| `mc info` (fallback) | Management controller — manufacturer name, firmware revision. |
 
 > **Both `sdr list` and `sdr type temperature` are collected on purpose.**
 > `sdr list` (value+unit in field 2) feeds the fan parser and the
@@ -110,8 +114,10 @@ if the affinity is lost.
 
 ### Out-of-band (OOB)
 
-The primary path: `ipmitool -I lanplus -H <BMC_IP>` run locally on <COPS_MGMT>.
-This works for powered-on **and** powered-off nodes, and supports SOL console.
+The primary path: Redfish HTTPS to `<BMC_IP>`. When Redfish is unavailable,
+the fallback is `ipmitool -I lanplus -H <BMC_IP>` run locally on <COPS_MGMT>.
+Both work for powered-on **and** powered-off nodes; `ipmitool` is required for
+SOL console.
 
 ### In-band
 
@@ -123,8 +129,9 @@ When in-band IPMI via `pdsh` is used as a fallback, it:
 
 ## Power control
 
-Single-node power control (`cops_ipmi_power()`) runs `ipmitool chassis power
-<on|off|reset|status>` locally on <COPS_MGMT>. The BMC IP is resolved from
+Single-node power control (`cops_ipmi_power()`) prefers Redfish power control
+when available and falls back to `ipmitool chassis power <on|off|reset|status>`
+locally on <COPS_MGMT>. The BMC IP is resolved from
 `bmc_map.txt` using the **legacy** node name.
 
 ### Drain interlock
