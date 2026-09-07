@@ -64,6 +64,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   config nor `COPS_BMC_MAP_FILE`/`COPS_BMC_MAP` provides a path; it now
   defaults to `config/bmc_map.txt`.
 
+### Deployment tooling
+
+- `bin/cops-exporter-install` gained `--hosts` for out-of-inventory targets
+  (e.g. Slurm head nodes), deploys the shared exporter action token to
+  `/etc/cops-hpc-ops/exporter.token` (mode 600), and writes
+  `COPS_EXPORTER_PROTECTED=1` into the unit for configured head/login nodes.
+
 ### Docs
 
 - Added `docs/api-migration.md`: the authoritative map of transport paths,
