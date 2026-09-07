@@ -434,6 +434,44 @@ cops_exporter_slurm_action <- function(cluster, node, action, reason = "",
   list(ok = ok, output = text, exit_code = if (ok) 0L else 1L)
 }
 
+#' Lightweight GET helper using the system curl binary.
+#'
+#' The R `curl` package can fail inside the Shiny process with libcurl
+#' "unknown option" errors on this host, while the system `curl` binary is
+#' reliable.  Headers with secrets are passed via a temp header file (-H @file)
+#' so the token never appears in a process list.
+cops_curl_get_json <- function(url, token = "") {
+  bin <- Sys.which("curl")
+  if (!nzchar(bin)) {
+    return(list(ok = FALSE, output = "curl command not found"))
+  }
+  hdr <- NULL
+  hdr_args <- character(0)
+  if (nzchar(token)) {
+    hdr <- tempfile("cops_hdr_")
+    on.exit(unlink(hdr), add = TRUE)
+    writeLines(paste0("X-COPS-Token: ", token), hdr)
+    hdr_args <- c("-H", shQuote(paste0("@", hdr)))
+  }
+  args <- c("-s", "-S", "-m", "30", "--connect-timeout", "10",
+            hdr_args, url)
+  out <- system2(bin, args, stdout = TRUE, stderr = TRUE)
+  if (!is.null(attr(out, "status"))) {
+    return(list(ok = FALSE, output = paste(out, collapse = " ")))
+  }
+  text <- paste(out, collapse = "\n")
+  parsed <- tryCatch(jsonlite::fromJSON(text, simplifyVector = FALSE),
+                     error = function(e) NULL)
+  if (is.null(parsed)) {
+    return(list(ok = FALSE, output = text))
+  }
+  if (isTRUE(parsed$ok)) {
+    return(list(ok = TRUE, output = parsed$data))
+  }
+  msg <- if (!is.null(parsed$error$message)) parsed$error$message else text
+  list(ok = FALSE, output = msg)
+}
+
 #' Discover the Slurm cluster name from a head node's exporter API.
 #' Replaces the legacy `ssh <head> "scontrol show config ..."` probe.
 cops_exporter_slurm_cluster_name <- function(host, port = NULL) {
@@ -463,24 +501,7 @@ cops_exporter_slurm_job_detail <- function(cluster, jobid) {
   }
   url <- sprintf("http://%s:%d/api/v1/slurm/jobs/%s", ep$host, ep$port,
                  utils::URLencode(jobid, reserved = TRUE))
-  handle <- curl::new_handle(timeout_ms = 30000L, connecttimeout_ms = 10000L)
-  resp <- tryCatch(curl::curl_fetch_memory(url, handle = handle),
-                   error = function(e) e)
-  if (inherits(resp, "error")) {
-    return(list(ok = FALSE, output = sprintf("Exporter http://%s:%d unreachable: %s",
-                                             ep$host, ep$port, conditionMessage(resp))))
-  }
-  if (resp$status_code != 200L) {
-    return(list(ok = FALSE, output = sprintf("Exporter returned HTTP %d", resp$status_code)))
-  }
-  parsed <- tryCatch(jsonlite::fromJSON(rawToChar(resp$content), simplifyVector = FALSE),
-                     error = function(e) NULL)
-  if (is.null(parsed)) return(list(ok = FALSE, output = "Failed to parse exporter JSON"))
-  if (isTRUE(parsed$ok) && !is.null(parsed$data)) {
-    return(list(ok = TRUE, output = parsed$data))
-  }
-  msg <- if (!is.null(parsed$error$message)) parsed$error$message else "Unknown exporter error"
-  list(ok = FALSE, output = msg)
+  cops_curl_get_json(url)
 }
 
 #' Fetch the original sbatch script for a job from a cluster head exporter.
@@ -495,25 +516,12 @@ cops_exporter_slurm_job_script <- function(cluster, jobid) {
   }
   url <- sprintf("http://%s:%d/api/v1/slurm/jobs/%s/script", ep$host, ep$port,
                  utils::URLencode(jobid, reserved = TRUE))
-  handle <- curl::new_handle(timeout_ms = 30000L, connecttimeout_ms = 10000L)
-  curl::handle_setheaders(handle, .list = c("X-COPS-Token" = token))
-  resp <- tryCatch(curl::curl_fetch_memory(url, handle = handle),
-                   error = function(e) e)
-  if (inherits(resp, "error")) {
-    return(list(ok = FALSE, output = sprintf("Exporter http://%s:%d unreachable: %s",
-                                             ep$host, ep$port, conditionMessage(resp))))
+  res <- cops_curl_get_json(url, token = token)
+  if (!isTRUE(res$ok)) return(res)
+  if (!is.null(res$output$script)) {
+    return(list(ok = TRUE, output = res$output$script))
   }
-  if (resp$status_code != 200L) {
-    return(list(ok = FALSE, output = sprintf("Exporter returned HTTP %d", resp$status_code)))
-  }
-  parsed <- tryCatch(jsonlite::fromJSON(rawToChar(resp$content), simplifyVector = FALSE),
-                     error = function(e) NULL)
-  if (is.null(parsed)) return(list(ok = FALSE, output = "Failed to parse exporter JSON"))
-  if (isTRUE(parsed$ok) && !is.null(parsed$data$script)) {
-    return(list(ok = TRUE, output = parsed$data$script))
-  }
-  msg <- if (!is.null(parsed$error$message)) parsed$error$message else "Unknown exporter error"
-  list(ok = FALSE, output = msg)
+  list(ok = FALSE, output = "script not found in exporter response")
 }
 
 cops_slurm_maintain <- function(node, action, reason = "", actor = "") {
