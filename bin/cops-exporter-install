@@ -90,7 +90,7 @@ def write_remote_file(host, path, content, mode=None, timeout=20):
     return rc, out, err
 
 
-def service_unit(port, address, allow_list, allow_file):
+def service_unit(port, address, allow_list, allow_file, extra_env=None):
     env = []
     if port and port != "3835":
         env.append("Environment=COPS_EXPORTER_PORT=%s" % port)
@@ -101,6 +101,8 @@ def service_unit(port, address, allow_list, allow_file):
         env.append('Environment="COPS_EXPORTER_ALLOW=%s"' % allow_list)
     if allow_file:
         env.append("Environment=COPS_EXPORTER_ALLOW_FILE=%s" % allow_file)
+    for item in extra_env or []:
+        env.append("Environment=%s" % item)
     env_block = "\n" + "\n".join(env) if env else ""
 
     return textwrap.dedent("""\
@@ -150,6 +152,30 @@ def management_ips():
     return ",".join(sorted(set(ips)))
 
 
+DEFAULT_TOKEN_FILE = "/etc/cops-hpc-ops/exporter.token"
+
+
+def head_node_names():
+    """Slurm head/login node names from the clusters config — these get
+    COPS_EXPORTER_PROTECTED=1 so their exporters report heavy non-system
+    workloads as policy violations."""
+    path = os.environ.get("COPS_CLUSTERS_CONFIG",
+                          "/etc/cops-hpc/clusters/clusters.json")
+    names = set()
+    try:
+        import json
+        with open(path, encoding="utf-8") as f:
+            cfg = json.load(f)
+        for cl in cfg.get("clusters", []):
+            for key in ("head_node", "login_node", "exporter_host"):
+                value = str(cl.get(key) or "").strip()
+                if value:
+                    names.add(value.split("@", 1)[-1])
+    except (OSError, ValueError):
+        pass
+    return names
+
+
 def discover_nodes(inventory, limit, exclude_types):
     """Read the rack inventory and return a list of {hostname, ssh_host, type}."""
     nodes = []
@@ -175,6 +201,13 @@ def discover_nodes(inventory, limit, exclude_types):
                 "type": node_type,
             })
     return nodes
+
+
+def extra_hosts(hosts):
+    """Explicit out-of-inventory targets (e.g. Slurm head nodes that are not
+    racked inventory): --hosts hpcmaster1,login2."""
+    return [{"hostname": h, "ssh_host": h, "type": "extra"}
+            for h in hosts if h]
 
 
 def detect_pkgmgr(ssh_target):
@@ -226,7 +259,7 @@ def install_packages(ssh_target, packages, pkgmgr):
     return 1, "", "unsupported package manager"
 
 
-def install_one(node, args):
+def install_one(node, args, head_nodes=frozenset()):
     host = node["hostname"]
     ssh_target = node["ssh_host"]
 
@@ -274,11 +307,34 @@ def install_one(node, args):
     if rc != 0:
         return host, "chmod_failed", err.strip()
 
+    # 3b. Deploy the shared action token so token-gated POST endpoints
+    # (Slurm drain/resume, SEL clear) work on this node.  Skipped silently
+    # when no local token file exists.
+    token_src = args.token_file
+    if token_src and os.path.isfile(token_src):
+        with open(token_src, "r", encoding="utf-8") as f:
+            token = f.readline().strip()
+        if token:
+            rc, _, err = ssh(
+                ssh_target,
+                "mkdir -p %s" % os.path.dirname(DEFAULT_TOKEN_FILE),
+                timeout=10)
+            if rc != 0:
+                return host, "token_dir_failed", err.strip()
+            rc, _, err = write_remote_file(
+                ssh_target, DEFAULT_TOKEN_FILE, token + "\n", mode="600")
+            if rc != 0:
+                return host, "token_failed", err.strip()
+
     # 4. Write systemd unit.
     allow = args.allow
     if not allow and not args.no_allow_default:
         allow = management_ips()
-    unit = service_unit(args.port, args.address, allow, args.allow_file)
+    extra_env = []
+    if host in head_nodes or ssh_target in head_nodes:
+        extra_env.append("COPS_EXPORTER_PROTECTED=1")
+    unit = service_unit(args.port, args.address, allow, args.allow_file,
+                        extra_env)
     rc, _, err = write_remote_file(ssh_target, DEFAULT_REMOTE_SERVICE, unit, mode="644", timeout=20)
     if rc != 0:
         return host, "service_write_failed", err.strip()
@@ -342,6 +398,11 @@ def main():
     parser.add_argument("--allow-file", default="", help="path to a remote allowlist file (not copied)")
     parser.add_argument("--limit", default="", help="comma-separated hostnames to target")
     parser.add_argument("--limit-file", default="", help="file with one hostname per line to target")
+    parser.add_argument("--hosts", default="",
+                        help="comma-separated hosts outside the inventory (e.g. Slurm head nodes)")
+    parser.add_argument("--token-file", default=DEFAULT_TOKEN_FILE,
+                        help="local exporter action token deployed to nodes "
+                             "(default %s; skipped when absent)" % DEFAULT_TOKEN_FILE)
     parser.add_argument("--exclude-type", default="SWITCH,NETWORK",
                         help="comma-separated node types to skip (default: SWITCH,NETWORK)")
     parser.add_argument("--workers", type=int, default=32, help="parallel install workers")
@@ -362,15 +423,18 @@ def main():
         limit = limit.union(file_limit) if limit is not None else file_limit
 
     nodes = discover_nodes(args.inventory, limit, exclude_types)
+    nodes += extra_hosts([h.strip() for h in args.hosts.split(",") if h.strip()])
     if not nodes:
         log("error: no nodes to install")
         sys.exit(2)
+
+    head_nodes = head_node_names()
 
     log("Installing exporter on %d nodes (%d workers) at %s", len(nodes), args.workers, now_iso())
 
     results = []
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
-        futures = {pool.submit(install_one, node, args): node["hostname"] for node in nodes}
+        futures = {pool.submit(install_one, node, args, head_nodes): node["hostname"] for node in nodes}
         for future in as_completed(futures):
             host = futures[future]
             try:
