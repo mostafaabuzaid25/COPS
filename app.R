@@ -4719,6 +4719,18 @@ server <- function(input, output, session) {
             ),
             uiOutput("cfg_fetch_progress"),
             uiOutput("cfg_cluster_form")
+          ),
+          cops_config_panel("Node exporter",
+            subtitle = "Download a self-contained installer that installs the COPS exporter on any node — binary, systemd unit, firewall rule, and optional action token.",
+            icon_name = "server",
+            div(class = "cops-muted",
+              "Run on the target node: ",
+              tags$code("sudo sh cops-exporter-install.sh"),
+              ". Options: --allow, --port, --token-file, --protected, --no-firewall."),
+            div(class = "cops-config-panel-footer",
+              downloadButton("cfg_exporter_installer", "Download Installer",
+                             class = "btn btn-sm btn-outline-secondary")
+            )
           )
         )),
 
@@ -6122,6 +6134,24 @@ server <- function(input, output, session) {
       writeLines(json, file, useBytes = TRUE)
     },
     contentType = "application/json"
+  )
+
+  # Self-contained node-exporter installer (embeds the current exporter build).
+  output$cfg_exporter_installer <- downloadHandler(
+    filename = function() "cops-exporter-install.sh",
+    content = function(file) {
+      if (!session_capability_allowed("collection:run")) return()
+      generator <- file.path(Sys.getenv("COPS_APP_DIR", "/opt/COPS"),
+                             "bin", "cops-exporter-standalone")
+      res <- system2(generator, c("--output", shQuote(file)),
+                     stdout = TRUE, stderr = TRUE)
+      if (!file.exists(file) || file.size(file) == 0) {
+        showNotification(paste("Exporter installer generation failed:",
+                               paste(res, collapse = " ")),
+                         type = "error", duration = 8)
+      }
+    },
+    contentType = "application/x-sh"
   )
 
   observeEvent(input$cfg_inv_import_show, {

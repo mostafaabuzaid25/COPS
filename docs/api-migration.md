@@ -84,7 +84,9 @@ fails closed — POST actions are refused.
 - `cops_console_start_ssh()` / `xterm -e ssh` — interactive operator console
   (interactive ops path, still authenticated + audited).
 - `bin/cops-exporter-install`, `bin/cops-tunnel-start` — bootstrap/deployment
-  tooling, outside normal runtime.
+  tooling, outside normal runtime.  `bin/cops-exporter-standalone` generates
+  a self-contained installer (exporter embedded) downloadable from Config >
+  Infrastructure & Collection > Node exporter for manual node bring-up.
 - `cops_collect_ssh()` / `cops-collect-one-node` / `exec_pdsh` legacy path —
   only reachable via explicit `COPS_NODE_COLLECTOR=0` or
   `COPS_USE_HTTP_COLLECTOR=0`, or the `COPS_LEGACY_SSH_FALLBACK=1` opt-in.

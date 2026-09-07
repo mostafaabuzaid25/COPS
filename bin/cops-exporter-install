@@ -339,37 +339,67 @@ def install_one(node, args, head_nodes=frozenset()):
     if rc != 0:
         return host, "service_write_failed", err.strip()
 
-    # 5. Reload, enable, start.
+    # 5. Reload, enable, restart.  An explicit restart is required — a plain
+    # `enable --now` leaves an already-running (older) process untouched, so
+    # upgrades would not take effect.
     start_cmd = (
         "systemctl daemon-reload && "
-        "systemctl enable --now cops-exporter.service && "
+        "systemctl enable cops-exporter.service && "
+        "systemctl restart cops-exporter.service && "
         "systemctl is-active cops-exporter.service"
     )
     rc, out, err = ssh(ssh_target, start_cmd, timeout=30)
     if rc != 0:
         return host, "start_failed", (err or out).strip()
 
-    # 6. Open firewalld only to the management host(s).
+    # 6. Open the exporter port in the node firewall, always.  With an
+    # allow-list the port is opened only for the management host sources;
+    # without one the port is opened for all sources.  Handles firewalld
+    # when running, otherwise falls back to a direct iptables rule, and
+    # reports whether any host firewall rule was applied so a failed verify
+    # can be attributed to an upstream ACL rather than the node.
+    fw_opened = "none"
+    fw_rules = []
     if allow:
-        rules = []
         for src in allow.split(","):
             src = src.strip()
             if not src:
                 continue
             if "/" not in src:
                 src = src + "/32"
-            rules.append(
-                'firewall-cmd --permanent --add-rich-rule=\'rule family="ipv4" '
-                'source address="%s" port protocol="tcp" port="%s" accept\' >/dev/null 2>&1 || true' % (src, args.port)
-            )
-        if rules:
-            fw_cmd = (
-                "if systemctl is-active --quiet firewalld; then "
-                + "; ".join(rules) + "; "
-                "  firewall-cmd --reload >/dev/null 2>&1 || true; "
-                "fi"
-            )
-            ssh(ssh_target, fw_cmd, timeout=30)
+            fw_rules.append(src)
+    if fw_rules:
+        firewalld_cmds = "; ".join(
+            'firewall-cmd --permanent --add-rich-rule=\'rule family="ipv4" '
+            'source address="%s" port protocol="tcp" port="%s" accept\' >/dev/null 2>&1'
+            % (src, args.port)
+            for src in fw_rules)
+        iptables_cmds = "; ".join(
+            'iptables -C INPUT -p tcp -s %s --dport %s -j ACCEPT 2>/dev/null || '
+            'iptables -I INPUT -p tcp -s %s --dport %s -j ACCEPT 2>/dev/null'
+            % (src, args.port, src, args.port)
+            for src in fw_rules)
+    else:
+        firewalld_cmds = (
+            'firewall-cmd --permanent --add-port=%s/tcp >/dev/null 2>&1'
+            % args.port)
+        iptables_cmds = (
+            'iptables -C INPUT -p tcp --dport %s -j ACCEPT 2>/dev/null || '
+            'iptables -I INPUT -p tcp --dport %s -j ACCEPT 2>/dev/null'
+            % (args.port, args.port))
+    fw_cmd = (
+        "if systemctl is-active --quiet firewalld; then "
+        + firewalld_cmds + "; "
+        "  firewall-cmd --reload >/dev/null 2>&1 && echo FW_FIREWALLD; "
+        "elif command -v iptables >/dev/null 2>&1; then "
+        + iptables_cmds + " && echo FW_IPTABLES; "
+        "else echo FW_NONE; fi"
+    )
+    rc, fw_out, _ = ssh(ssh_target, fw_cmd, timeout=30)
+    if "FW_FIREWALLD" in fw_out:
+        fw_opened = "firewalld"
+    elif "FW_IPTABLES" in fw_out:
+        fw_opened = "iptables"
 
     # 7. Verify from the management host.
     if not args.no_verify:
@@ -379,7 +409,10 @@ def install_one(node, args, head_nodes=frozenset()):
             timeout=20,
         )
         if vrc != 0 or vout.strip() != "ok":
-            return host, "verify_failed", "curl %s returned: %s" % (verify_url, vout.strip()[:80])
+            return host, "verify_failed", (
+                "curl %s returned: %s (host firewall: %s; if firewalld/iptables "
+                "accepted, the port is likely filtered upstream)"
+                % (verify_url, vout.strip()[:80], fw_opened))
 
     return host, "ok", ""
 

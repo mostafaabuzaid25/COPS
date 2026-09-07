@@ -66,6 +66,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Deployment tooling
 
+- `bin/cops-exporter-standalone` generates a self-contained shell installer
+  (exporter embedded, deps + systemd unit + firewall + optional action
+  token) downloadable from **Config > Infrastructure & Collection > Node
+  exporter** (`collection:run` capability). Run on any node:
+  `sudo sh cops-exporter-install.sh [--allow CIDRs] [--token-file F]
+  [--protected] [--no-firewall]`.
+- `bin/cops-exporter-install` always opens the exporter port in the node
+  firewall — firewalld rich rules per allowed source (or `--add-port` when
+  unrestricted), with an `iptables` fallback when firewalld is inactive —
+  and reports which mechanism applied so verify failures can be attributed
+  to host firewall vs upstream ACLs.
 - `bin/cops-exporter-install` gained `--hosts` for out-of-inventory targets
   (e.g. Slurm head nodes), deploys the shared exporter action token to
   `/etc/cops-hpc-ops/exporter.token` (mode 600), and writes
