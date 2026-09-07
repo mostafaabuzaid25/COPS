@@ -14,9 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The appbar restore-point selector is now a `dateInput` calendar (bounded
   to the available restore-point range) plus a time dropdown listing that
-  day's captures as "hh:mm AM · reason".
-- The per-entry "N nodes" column is removed from the picker labels; the node
-  count still appears in the activation confirmation dialog.
+  day's captures as plain "hh:mm AM/PM" entries.
+- The per-entry reason and "N nodes" text is removed from the picker labels;
+  the node count still appears in the activation confirmation dialog.
 - The time dropdown refills when the calendar day changes, keeps the active
   restore point selected when it falls on the chosen day, and shows
   "No restore points" on empty days.

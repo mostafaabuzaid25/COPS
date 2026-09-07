@@ -2123,10 +2123,8 @@ server <- function(input, output, session) {
     if (!length(idx)) return(list())
     ord <- idx[order(pp$eps[idx], decreasing = TRUE)]
     labels <- vapply(ord, function(i) {
-      t <- format(as.POSIXct(pp$eps[i], origin = "1970-01-01", tz = "UTC"),
-                  "%I:%M %p", tz = tm_tz)
-      reason <- gsub("_", " ", cops_or_dash(pp$points$reason[i], ""))
-      if (nzchar(reason)) paste0(t, " · ", reason) else t
+      format(as.POSIXct(pp$eps[i], origin = "1970-01-01", tz = "UTC"),
+             "%I:%M %p", tz = tm_tz)
     }, character(1))
     setNames(as.list(pp$points$snapshot_id[ord]), labels)
   }
