@@ -2766,17 +2766,13 @@ server <- function(input, output, session) {
     if (!nzchar(cluster)) {
       return(div(class = "cops-note", "Cluster not known; cannot fetch sbatch details."))
     }
-    withProgress(message = "Fetching sbatch details", value = 0, {
-      detail <- cops_exporter_slurm_job_detail(cluster, selected_job_id())
-      incProgress(0.5)
-      if (!isTRUE(detail$ok)) {
-        return(div(class = "cops-note", detail$output))
-      }
-      d <- if (is.list(detail$output)) detail$output else list()
-      details <- if (is.list(d$details)) d$details else list()
-      script <- cops_exporter_slurm_job_script(cluster, selected_job_id())
-      incProgress(1)
-    })
+    detail <- cops_exporter_slurm_job_detail(cluster, selected_job_id())
+    if (!isTRUE(detail$ok)) {
+      return(div(class = "cops-note", detail$output))
+    }
+    d <- if (is.list(detail$output)) detail$output else list()
+    details <- if (is.list(d$details)) d$details else list()
+    script <- cops_exporter_slurm_job_script(cluster, selected_job_id())
     if (!isTRUE(script$ok)) {
       return(div(class = "cops-note", script$output))
     }

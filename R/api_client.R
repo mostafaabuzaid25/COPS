@@ -463,7 +463,7 @@ cops_exporter_slurm_job_detail <- function(cluster, jobid) {
   }
   url <- sprintf("http://%s:%d/api/v1/slurm/jobs/%s", ep$host, ep$port,
                  utils::URLencode(jobid, reserved = TRUE))
-  handle <- curl::new_handle(timeout = 30, connecttimeout = 10)
+  handle <- curl::new_handle(timeout_ms = 30000L, connecttimeout_ms = 10000L)
   resp <- tryCatch(curl::curl_fetch_memory(url, handle = handle),
                    error = function(e) e)
   if (inherits(resp, "error")) {
@@ -495,7 +495,7 @@ cops_exporter_slurm_job_script <- function(cluster, jobid) {
   }
   url <- sprintf("http://%s:%d/api/v1/slurm/jobs/%s/script", ep$host, ep$port,
                  utils::URLencode(jobid, reserved = TRUE))
-  handle <- curl::new_handle(timeout = 30, connecttimeout = 10)
+  handle <- curl::new_handle(timeout_ms = 30000L, connecttimeout_ms = 10000L)
   curl::handle_setheaders(handle, .list = c("X-COPS-Token" = token))
   resp <- tryCatch(curl::curl_fetch_memory(url, handle = handle),
                    error = function(e) e)
