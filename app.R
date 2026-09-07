@@ -4125,11 +4125,25 @@ server <- function(input, output, session) {
     # Optimistically update the Slurm state so the user sees the expected
     # state immediately, before the next Slurm collection refresh.
     if (res$ok) {
+      new_state <- if (action == "drain") "draining" else "idle"
       nd <- node_data()
       if (!is.null(nd)) {
         old_state <- cops_or_dash(nd$slurm$state, "")
-        nd$slurm$state <- if (action == "drain") "draining" else "resuming"
+        nd$slurm$state <- new_state
         node_data(nd)
+
+        # Update the global snapshot so rack view updates immediately.
+        snap <- isolate(raw_snapshot())
+        if (!is.null(snap) && is.list(snap$nodes) && !is.null(snap$nodes[[node]])) {
+          if (is.list(snap$nodes[[node]]$slurm)) {
+            snap$nodes[[node]]$slurm$state <- toupper(new_state)
+            snap$nodes[[node]]$slurm$reason <- if (action == "drain") reason else ""
+            snap$nodes[[node]]$slurm$collected_at <- format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")
+          }
+          raw_snapshot(snap)
+          snapshot_hash(paste0("maint-", action, "-", node, "-",
+                               as.integer(Sys.time())))
+        }
 
         if (isTRUE(cops_notify_rule("maintenance_actions")$enabled)) {
           new_state <- toupper(action)

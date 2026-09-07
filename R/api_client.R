@@ -408,30 +408,47 @@ cops_exporter_slurm_action <- function(cluster, node, action, reason = "",
   body <- jsonlite::toJSON(list(reason = cops_or_dash(reason, ""),
                                 actor = cops_or_dash(actor, "")),
                            auto_unbox = TRUE)
-  handle <- curl::new_handle(timeout = 30, connecttimeout = 10)
-  curl::handle_setheaders(handle, .list = c("Content-Type" = "application/json",
-                                            "X-COPS-Token" = token))
-  curl::handle_setopt(handle, post = TRUE,
-                      postfields = charToRaw(as.character(body)))
-  resp <- tryCatch(curl::curl_fetch_memory(url, handle = handle),
-                   error = function(e) e)
-  if (inherits(resp, "error")) {
-    return(list(ok = FALSE,
-                output = sprintf("Exporter http://%s:%d unreachable: %s",
-                                 ep$host, ep$port, conditionMessage(resp))))
+  res <- cops_curl_post_json(url, token, as.character(body))
+  list(ok = isTRUE(res$ok), output = res$output,
+       exit_code = if (isTRUE(res$ok)) 0L else 1L)
+}
+
+#' Lightweight POST helper using the system curl binary.
+cops_curl_post_json <- function(url, token, body) {
+  bin <- Sys.which("curl")
+  if (!nzchar(bin)) {
+    return(list(ok = FALSE, output = "curl command not found"))
   }
-  parsed <- tryCatch(jsonlite::fromJSON(rawToChar(resp$content),
-                                        simplifyVector = FALSE),
+  body_file <- tempfile("cops_body_")
+  hdr_file <- tempfile("cops_hdr_")
+  on.exit({
+    unlink(body_file)
+    unlink(hdr_file)
+  }, add = TRUE)
+  writeLines(body, body_file)
+  writeLines(paste0("X-COPS-Token: ", token), hdr_file)
+  args <- c("-s", "-S", "-m", "30", "--connect-timeout", "10",
+            "-X", "POST",
+            "-H", shQuote("Content-Type: application/json"),
+            "-H", shQuote(paste0("@", hdr_file)),
+            "-d", shQuote(paste0("@", body_file)),
+            url)
+  out <- system2(bin, args, stdout = TRUE, stderr = TRUE)
+  if (!is.null(attr(out, "status"))) {
+    return(list(ok = FALSE, output = paste(out, collapse = " ")))
+  }
+  text <- paste(out, collapse = "\n")
+  parsed <- tryCatch(jsonlite::fromJSON(text, simplifyVector = FALSE),
                      error = function(e) NULL)
-  ok <- isTRUE(!is.null(parsed) && isTRUE(parsed$ok))
-  text <- if (!is.null(parsed) && !is.null(parsed$error$message)) {
-    parsed$error$message
-  } else if (!is.null(parsed) && !is.null(parsed$data$output)) {
-    parsed$data$output
-  } else {
-    rawToChar(resp$content)
+  if (is.null(parsed)) {
+    return(list(ok = FALSE, output = text))
   }
-  list(ok = ok, output = text, exit_code = if (ok) 0L else 1L)
+  if (isTRUE(parsed$ok)) {
+    msg <- if (!is.null(parsed$data$output)) parsed$data$output else text
+    return(list(ok = TRUE, output = msg))
+  }
+  msg <- if (!is.null(parsed$error$message)) parsed$error$message else text
+  list(ok = FALSE, output = msg)
 }
 
 #' Lightweight GET helper using the system curl binary.
@@ -482,14 +499,9 @@ cops_exporter_slurm_cluster_name <- function(host, port = NULL) {
     if (is.na(port) || port < 1L) port <- 3835L
   }
   url <- sprintf("http://%s:%d/api/v1/slurm/cluster_name", host, as.integer(port))
-  handle <- curl::new_handle(timeout = 20, connecttimeout = 10)
-  resp <- tryCatch(curl::curl_fetch_memory(url, handle = handle),
-                   error = function(e) NULL)
-  if (is.null(resp) || resp$status_code != 200L) return(NULL)
-  parsed <- tryCatch(jsonlite::fromJSON(rawToChar(resp$content),
-                                        simplifyVector = FALSE),
-                     error = function(e) NULL)
-  name <- if (isTRUE(parsed$ok)) cops_or_dash(parsed$data$cluster_name, "") else ""
+  res <- cops_curl_get_json(url)
+  if (!isTRUE(res$ok)) return(NULL)
+  name <- cops_or_dash(res$output$cluster_name, "")
   if (nzchar(name)) name else NULL
 }
 

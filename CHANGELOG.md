@@ -36,6 +36,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fixed `cops_cluster_exporter()` when `clusters.json` does not include an
   `exporter_port` field; it now falls back to `COPS_EXPORTER_PORT` / 3835
   instead of throwing `missing value where TRUE/FALSE needed`.
+- Replaced Shiny-side R `curl` package calls for Slurm maintenance actions
+  and cluster-name discovery with `cops_curl_post_json()` / `cops_curl_get_json()`
+  using the system `curl` binary, resolving libcurl "unknown option" errors
+  in the Shiny process.
+- Rack View now updates immediately after a successful **Drain** or **Resume**
+  action by optimistically patching the live snapshot's Slurm state and
+  invalidating the `view_data` cache, instead of waiting for the next collection
+  refresh.
 
 ### Runtime SSH removed from collection and action paths
 
