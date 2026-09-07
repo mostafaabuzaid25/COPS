@@ -564,6 +564,20 @@ body {
   outline: 2px solid var(--cops-accent);
   outline-offset: -1px;
 }
+
+/* Rack search: matching devices glow like the hover state; everything else
+   dims while a query is active so the target stands out. */
+.cops-rack-searching .cops-slot { opacity: .38; transition: opacity .15s; }
+.cops-rack-searching .cops-slot-search-hit {
+  opacity: 1;
+  filter: brightness(1.15);
+  border-color: var(--cops-accent) !important;
+  outline: 2px solid var(--cops-accent);
+  outline-offset: -1px;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--cops-accent) 35%, transparent),
+              0 0 14px color-mix(in srgb, var(--cops-accent) 45%, transparent);
+  position: relative; z-index: 2;
+}
 .cops-slot-headnode {
   border-left: 3px solid #c9a227;
 }

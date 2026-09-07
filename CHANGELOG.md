@@ -10,6 +10,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Rack view search highlight
+
+- The "Find rack or node" search now highlights matching devices inside the
+  rendered racks: hits get the hover-style accent outline, brightness lift,
+  and a soft glow while every non-matching slot dims to 38% opacity for the
+  duration of the query.
+- Matching is the same case-insensitive substring rule already used to filter
+  which racks are shown, applied to server and infrastructure slots alike.
+
 ### Config > Time Machine settings
 
 - New **Config > Time Machine** workspace shows snapshot-history storage KPIs

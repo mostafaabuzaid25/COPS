@@ -1445,8 +1445,10 @@ server <- function(input, output, session) {
     lo <- (p - 1) * rack_page_size() + 1
     hi <- min(p * rack_page_size(), n)
     page_racks <- racks[lo:hi]
+    search_query <- tolower(trimws(cops_or_dash(input$rack_search, "")))
     rack_divs <- lapply(page_racks, function(rn) {
-      cops_render_rack(data$racks[[rn]], data$nodes, rack_mode())
+      cops_render_rack(data$racks[[rn]], data$nodes, rack_mode(),
+                       search = search_query)
     })
 
     # --- Type legend: rack slot background colour indicates node type ---
@@ -1491,7 +1493,9 @@ server <- function(input, output, session) {
     rows <- min(2L, per_page)
     cols <- max(1L, as.integer(ceiling(per_page / rows)))
     overview <- identical(rack_mode(), "overview")
-    wrap_class <- paste("cops-rack-view-wrap cops-rack-view-balanced", if (overview) "is-overview" else NULL)
+    wrap_class <- paste("cops-rack-view-wrap cops-rack-view-balanced",
+                        if (overview) "is-overview" else NULL,
+                        if (nzchar(search_query)) "cops-rack-searching" else NULL)
     grid_style <- if (overview) {
       sprintf("grid-template-columns: repeat(%d, minmax(380px, 450px)); justify-content:center;", cols)
     } else {

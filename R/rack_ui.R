@@ -478,7 +478,15 @@ cops_overview_badges <- function(node) {
   list(badges = badges, colour = "#2E7D4F")
 }
 
-cops_render_rack <- function(rack, nodes, mode = "overview") {
+#' Does a slot's device name match the rack search query?
+#' Uses the same case-insensitive substring rule as cops_rack_filtered_names.
+cops_rack_search_hit <- function(device_name, search) {
+  query <- tolower(trimws(cops_or_dash(search, "")))
+  device <- tolower(cops_or_dash(device_name, ""))
+  nzchar(query) && nzchar(device) && grepl(query, device, fixed = TRUE)
+}
+
+cops_render_rack <- function(rack, nodes, mode = "overview", search = "") {
   if (is.null(rack)) return(div(class = "cops-empty", "No rack selected"))
   slots <- rack$slots
   if (is.null(slots) || length(slots) == 0) {
@@ -489,7 +497,7 @@ cops_render_rack <- function(rack, nodes, mode = "overview") {
     # Non-origin rows of a multi-RU device are skipped: the origin row is
     # drawn tall enough to cover them.
     if (!isTRUE(slot$is_origin)) return(NULL)
-    cops_render_slot(slot, nodes, mode, rack$rack)
+    cops_render_slot(slot, nodes, mode, rack$rack, search = search)
   })
   rows <- Filter(Negate(is.null), rows)
   pdu_slots <- rack$pdu_slots %||% cops_rack_pdu_slots(rack$rack)
@@ -588,7 +596,7 @@ cops_rack_summary_text <- function(rack) {
   paste(parts, collapse = "  \u00b7  ")
 }
 
-cops_render_slot <- function(slot, nodes, mode, rack_name = "") {
+cops_render_slot <- function(slot, nodes, mode, rack_name = "", search = "") {
   ru     <- slot$ru
   height <- if (is.null(slot$height)) 1 else slot$height
   style  <- sprintf("height:%dpx;", height * COPS_UNIT_PX)
@@ -632,9 +640,10 @@ cops_render_slot <- function(slot, nodes, mode, rack_name = "") {
     # node-name pill; the type label itself is removed to avoid duplication.
     infra_style <- sprintf("%s border-left: 4px solid %s;", style, type_colour)
     name_style <- sprintf("color:#fff;background:%s;padding:1px 5px;border-radius:2px;text-shadow:none;width:max-content;max-width:none;flex:0 0 auto;", type_colour)
+    hit_class <- if (cops_rack_search_hit(device_name, search)) " cops-slot-search-hit" else ""
     return(div(class = "cops-ru",
       div(class = "cops-ru-label", ru_labels),
-      div(class = paste("cops-slot cops-slot-infra", kindclass), style = infra_style,
+      div(class = paste0("cops-slot cops-slot-infra ", kindclass, hit_class), style = infra_style,
         role = if (nzchar(device_name)) "button" else NULL,
         tabindex = if (nzchar(device_name)) "0" else NULL,
         `aria-label` = if (nzchar(device_name)) sprintf("%s %s", slot$kind, device_name) else NULL,
@@ -678,6 +687,7 @@ cops_render_slot <- function(slot, nodes, mode, rack_name = "") {
     classes <- c("cops-slot", "cops-slot-server", "cops-slot-overview")
     if (identical(slot$kind, "headnode")) classes <- c(classes, "cops-slot-headnode")
     if (operating_state %in% c("off", "offline")) classes <- c(classes, "cops-slot-nodata")
+    if (cops_rack_search_hit(device_name, search)) classes <- c(classes, "cops-slot-search-hit")
 
     metric_spans <- lapply(overview$badges, function(b) {
       span(class = paste("cops-slot-badge cops-slot-state cops-slot-overview-metric",
@@ -722,6 +732,7 @@ cops_render_slot <- function(slot, nodes, mode, rack_name = "") {
   if (identical(slot$kind, "headnode")) classes <- c(classes, "cops-slot-headnode")
   if (isTRUE(look$unavailable)) classes <- c(classes, "cops-slot-nodata")
   if (is.null(node))            classes <- c(classes, "cops-slot-unknown")
+  if (cops_rack_search_hit(device_name, search)) classes <- c(classes, "cops-slot-search-hit")
 
   div(class = "cops-ru",
     div(class = "cops-ru-label", ru_labels),
