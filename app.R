@@ -1977,6 +1977,8 @@ server <- function(input, output, session) {
   node_data <- reactiveVal(NULL)
   node_data_hash <- reactiveVal("")
   node_history_trigger <- reactiveVal(0L)
+  node_history_zoom_metric <- reactiveVal(NULL)
+  node_history_zoom_data <- reactiveVal(NULL)
   node_snapshot_capture_proc <- reactiveVal(NULL)
   node_restore_pending <- reactiveVal(NULL)
   topo_selected <- reactiveVal(NULL)
@@ -2060,13 +2062,27 @@ server <- function(input, output, session) {
     node_history_trigger(isolate(node_history_trigger()) + 1L)
   }, ignoreInit = TRUE)
 
-  # Clicking a live-history card opens a zoomed callout modal for that metric.
+  # Clicking a live-history card opens a zoomed callout overlay for that
+  # metric. It is an in-drawer overlay (not showModal) so closing it returns
+  # the user to the Live history tab instead of dropping the whole drawer.
   observeEvent(input$node_history_zoom, {
     if (!session_data_allowed("sensors:view")) return()
     metric <- as.character(input$node_history_zoom)[1L]
     if (is.null(metric) || !nzchar(metric)) return()
-    showModal(cops_history_zoom_modal(node_history_data(), metric))
+    node_history_zoom_data(node_history_data())
+    node_history_zoom_metric(metric)
   }, ignoreInit = TRUE)
+
+  observeEvent(input$node_history_zoom_close, {
+    node_history_zoom_metric(NULL)
+    node_history_zoom_data(NULL)
+  }, ignoreInit = TRUE)
+
+  output$node_history_zoom_ui <- renderUI({
+    metric <- node_history_zoom_metric()
+    if (is.null(metric) || !nzchar(metric)) return(NULL)
+    cops_history_zoom_ui(node_history_zoom_data(), metric)
+  })
 
   output$time_machine_dropdown <- renderUI({
     req(session_capability_cached("*"))
@@ -2479,7 +2495,8 @@ server <- function(input, output, session) {
     })
     showModal(modalDialog(
       title = NULL, size = "xl", easyClose = TRUE, footer = modalButton("Close"),
-      uiOutput("node_drawer_live")
+      uiOutput("node_drawer_live"),
+      uiOutput("node_history_zoom_ui")
     ))
   })
 
@@ -3112,7 +3129,8 @@ server <- function(input, output, session) {
         sel_data(cops_sel_from_node(nd))
       })
       showModal(modalDialog(title = node_name, size = "xl", easyClose = TRUE,
-        footer = modalButton("Close"), uiOutput("node_drawer_live")))
+        footer = modalButton("Close"), uiOutput("node_drawer_live"),
+        uiOutput("node_history_zoom_ui")))
     } else {
       slot <- find_node_rack_slot(data, node_name)
       isolate({
@@ -4299,6 +4317,8 @@ server <- function(input, output, session) {
     node_refresh_job(NULL)
     topo_selected(NULL)
     topo_telemetry(NULL)
+    node_history_zoom_metric(NULL)
+    node_history_zoom_data(NULL)
     network_flow_node_target(NULL)
     pending_action(NULL)
     power_result(NULL)

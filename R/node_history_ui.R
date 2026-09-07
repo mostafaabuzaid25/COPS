@@ -193,22 +193,45 @@ cops_history_dashboard_ui <- function(history) {
     cops_history_callout_script())
 }
 
-#' Zoomed history modal: a larger chart with clearer axis labels plus a
-#' click-per-point callout that shows the exact timestamped reading.
-cops_history_zoom_modal <- function(history, metric) {
+#' Zoomed history overlay rendered inside the node drawer (not a Bootstrap
+#' modal — showModal would replace the drawer modal entirely). Closing it
+#' simply removes the overlay, so the user lands back on the Live history tab.
+cops_history_zoom_ui <- function(history, metric) {
   catalog <- cops_history_metric_catalog()
   spec <- catalog[[metric]]
   if (is.null(spec)) spec <- catalog[["cpu_pct"]]
-  modalDialog(
-    title = spec$label,
-    size = "l", easyClose = TRUE, fade = FALSE,
-    footer = modalButton("Close"),
-    div(class = "cops-history-zoom-body",
+  close_js <- "if (window.Shiny && Shiny.setInputValue) Shiny.setInputValue('node_history_zoom_close', Math.random(), {priority:'event'});"
+  div(class = "cops-history-zoom-overlay", id = "cops-history-zoom-overlay",
+    role = "dialog", `aria-modal` = "true",
+    `aria-label` = paste(spec$label, "zoomed history"),
+    onclick = paste0("if (event.target === this) {", close_js, "}"),
+    div(class = "cops-history-zoom-dialog",
+      div(class = "cops-history-zoom-bar",
+        div(class = "cops-history-zoom-title", icon("chart-line"), spec$label),
+        tags$button(type = "button", class = "cops-history-zoom-close",
+          `aria-label` = "Close zoomed history", onclick = close_js,
+          icon("xmark"))),
       div(class = "cops-history-zoom-hint", icon("magnifying-glass"),
-          "Zoomed view — click any point for an exact reading."),
-      cops_history_chart_svg(history, metric, zoom = TRUE),
-      div(class = "cops-history-callout", id = "cops-history-callout")),
-    cops_history_callout_script())
+          "Zoomed view — click any point for an exact reading. Press Esc or click outside the panel to close."),
+      div(class = "cops-history-zoom-body",
+        cops_history_chart_svg(history, metric, zoom = TRUE),
+        div(class = "cops-history-callout", id = "cops-history-callout"))),
+    cops_history_callout_script(),
+    # Capture-phase Esc handler: bound before Bootstrap's bubble-phase modal
+    # dismissal so Esc closes only this overlay, never the drawer underneath.
+    tags$script(HTML("
+      if (!window.copsHistoryZoomEscBound) {
+        window.copsHistoryZoomEscBound = true;
+        document.addEventListener('keydown', function(e) {
+          if (e.key === 'Escape' && document.getElementById('cops-history-zoom-overlay')) {
+            e.stopPropagation();
+            if (window.Shiny && Shiny.setInputValue) {
+              Shiny.setInputValue('node_history_zoom_close', Math.random(), {priority:'event'});
+            }
+          }
+        }, true);
+      }
+    ")))
 }
 
 cops_tab_history <- function(node) {
