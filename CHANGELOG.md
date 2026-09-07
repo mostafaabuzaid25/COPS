@@ -10,6 +10,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Config > User Activity audit
+
+- New **Config > User Activity** tab renders the operational JSONL audit log
+  (`COPS_AUDIT_LOG`, default `/var/log/cops-hpc-ops/audit.log`) as a
+  searchable DT table — actor, action, target, cluster, reason, result, and
+  session correlation id — newest first.
+- `cops_audit_read_jsonl()` reads the last 2,000 entries, skips corrupt
+  lines quietly, and is filtered server-side by actor/action substring.
+- Gated by the existing `auth:audit:view` capability; reads are read-only and
+  the log remains append-only with no secrets recorded.
+
 ### Rack view search highlight
 
 - The "Find rack or node" search now highlights matching devices inside the

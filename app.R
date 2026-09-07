@@ -4608,6 +4608,27 @@ server <- function(input, output, session) {
         tabPanel("Auth Status", cops_auth_config_ui()),
         tabPanel("Security", cops_https_security_ui()),
         tabPanel("Users & Access", cops_user_access_ui()),
+        tabPanel("User Activity",
+          cops_config_workspace(
+            "User Activity Audit",
+            "Review operational actions taken by signed-in users — console sessions, power requests, maintenance, SEL operations, and configuration changes.",
+            icon_name = "user-clock",
+            eyebrow = "Accountability",
+            badges = tagList(
+              cops_config_badge("Append-only log", "list-check", "info"),
+              cops_config_badge("Session-correlated", "link", "neutral"),
+              cops_config_badge("No secrets recorded", "shield-halved", "good")
+            ),
+            class = "cops-config-activity",
+            cops_config_panel(
+              "Operational activity log",
+              subtitle = "Newest entries first, read from the JSONL audit log. Filter by actor or action substring.",
+              icon_name = "clipboard-list",
+              div(class = "cops-config-filterbar", uiOutput("activity_audit_filters")),
+              div(class = "cops-config-datatable", DT::DTOutput("activity_audit_table"))
+            )
+          )
+        ),
         tabPanel("Notifications", cops_notify_config_ui()),
         tabPanel("Infrastructure", cops_config_workspace(
           "Infrastructure & Collection",
@@ -4936,6 +4957,34 @@ server <- function(input, output, session) {
     input$auth_audit_refresh
     df <- cops_auth_audit_query(input$auth_audit_user, input$auth_audit_event, limit = 1000L)
     DT::datatable(df, options = list(pageLength = 25, order = list(list(0, "desc"))))
+  })
+
+  # --- User activity audit (operational JSONL log) ---------------------------
+
+  output$activity_audit_filters <- renderUI({
+    if (!cops_guard_capability(authenticated, session_user, "auth:audit:view", session,
+                               session_token)) return(NULL)
+    fluidRow(
+      column(4, textInput("activity_audit_user", "Actor", value = "",
+                          placeholder = "username")),
+      column(4, textInput("activity_audit_action", "Action", value = "",
+                          placeholder = "e.g. power_request")),
+      column(4, actionButton("activity_audit_refresh", "Refresh", class = "btn btn-sm"))
+    )
+  })
+
+  output$activity_audit_table <- DT::renderDT({
+    if (!cops_guard_capability(authenticated, session_user, "auth:audit:view", session,
+                               session_token)) return(NULL)
+    input$activity_audit_refresh
+    df <- cops_audit_read_jsonl(limit = 2000L)
+    actor <- trimws(cops_or_dash(input$activity_audit_user, ""))
+    action <- trimws(cops_or_dash(input$activity_audit_action, ""))
+    if (nzchar(actor))  df <- df[grepl(actor, df$actor, ignore.case = TRUE), , drop = FALSE]
+    if (nzchar(action)) df <- df[grepl(action, df$action, ignore.case = TRUE), , drop = FALSE]
+    DT::datatable(df, options = list(pageLength = 25,
+                                     order = list(list(0, "desc")),
+                                     scrollX = TRUE))
   })
 
   # --- Users & Access admin --------------------------------------------------

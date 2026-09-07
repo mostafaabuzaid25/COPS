@@ -201,3 +201,40 @@ cops_audit_log <- function(action, target = "", cluster = "", reason = "",
     }
   }
 }
+
+#' Read recent entries from the JSONL operational audit log.
+#' Newest-first data.frame; unreadable or corrupt lines are skipped quietly.
+cops_audit_read_jsonl <- function(limit = 2000L, path = NULL) {
+  if (is.null(path) || !nzchar(path)) {
+    path <- Sys.getenv("COPS_AUDIT_LOG",
+                       if (exists("cops_site")) cops_site()$audit_log
+                       else "/var/log/cops-hpc-ops/audit.log")
+  }
+  empty <- data.frame(timestamp = character(0), actor = character(0),
+                      action = character(0), target = character(0),
+                      cluster = character(0), reason = character(0),
+                      result = character(0), session_id = character(0),
+                      stringsAsFactors = FALSE)
+  if (!file.exists(path)) return(empty)
+  lines <- tryCatch(readLines(path, warn = FALSE), error = function(e) character(0))
+  if (!length(lines)) return(empty)
+  lines <- tail(lines, max(1L, suppressWarnings(as.integer(limit))))
+  rows <- lapply(lines, function(line) {
+    rec <- tryCatch(jsonlite::fromJSON(line, simplifyVector = TRUE),
+                    error = function(e) NULL)
+    if (!is.list(rec)) return(NULL)
+    pick <- function(k) {
+      v <- rec[[k]]
+      if (is.null(v) || length(v) != 1L || is.na(v)) "" else as.character(v)
+    }
+    data.frame(timestamp = pick("timestamp"), actor = pick("actor"),
+               action = pick("action"), target = pick("target"),
+               cluster = pick("cluster"), reason = pick("reason"),
+               result = pick("result"), session_id = pick("session_id"),
+               stringsAsFactors = FALSE)
+  })
+  rows <- Filter(Negate(is.null), rows)
+  if (!length(rows)) return(empty)
+  frame <- do.call(rbind, rows)
+  frame[rev(seq_len(nrow(frame))), , drop = FALSE]
+}
