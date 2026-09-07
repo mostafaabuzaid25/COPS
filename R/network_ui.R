@@ -515,7 +515,10 @@ cops_network_subnet_detail_ui <- function(s) {
 
   top_rows <- lapply(head(s$interfaces, 15), function(i) {
     tags$div(class = "cops-net-detail-row",
-      tags$span(class = "cops-net-detail-host", cops_net_or(i$hostname, "")),
+      tags$button(type = "button", class = "cops-net-detail-host cops-net-detail-host-link",
+        onclick = sprintf("Shiny.setInputValue('node_click', %s, {priority:'event'});",
+                          jsonlite::toJSON(cops_net_or(i$hostname, ""), auto_unbox = TRUE)),
+        cops_net_or(i$hostname, "")),
       tags$span(class = "cops-net-detail-iface", cops_net_or(i$interface, "")),
       tags$span(class = "cops-net-detail-mac", cops_net_or(i$mac, "")),
       tags$span(class = "cops-net-detail-state", cops_net_or(i$state, "")),

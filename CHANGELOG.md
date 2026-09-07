@@ -10,6 +10,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Time Machine picker: calendar + time dropdown
+
+- The appbar restore-point selector is now a `dateInput` calendar (bounded
+  to the available restore-point range) plus a time dropdown listing that
+  day's captures as "hh:mm AM · reason".
+- The per-entry "N nodes" column is removed from the picker labels; the node
+  count still appears in the activation confirmation dialog.
+- The time dropdown refills when the calendar day changes, keeps the active
+  restore point selected when it falls on the chosen day, and shows
+  "No restore points" on empty days.
+
+### Node names are hyperlinked to the node drawer globally
+
+- Every remaining plain-text node name now opens the node drawer via the
+  existing `node_click` path: the **Inventory** table `Node` column, the
+  **Network** Interfaces and BMC tables' `Hostname` columns, the
+  **Config > Inventory** asset identity cell, subnet "top talker" rows, and
+  the **Config > User Activity** `target` column when the target is a known
+  node.
+- All links reuse the shared `cops_cluster_node_link` style (accent mono
+  link + server icon) already used by the Clusters, Jobs, Slurm, Issues, and
+  rack views, so the affordance is consistent everywhere.
+- The activity audit links only resolved node names; non-node targets are
+  HTML-escaped and DT column escaping is preserved for user-entered fields.
+
 ### Rack commission box covers full inventory columns
 
 - The rack view commission dialog (click an empty unit) now collects every

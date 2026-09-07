@@ -2101,36 +2101,86 @@ server <- function(input, output, session) {
     cops_history_zoom_ui(node_history_zoom_data(), metric)
   })
 
+  # Restore points grouped by calendar day for the date + time picker.
+  tm_tz <- "America/New_York"
+  tm_restore_days <- function() {
+    points <- node_restore_points()
+    if (is.null(points) || !nrow(points)) return(NULL)
+    eps <- suppressWarnings(as.numeric(points$captured_epoch))
+    if (!any(is.finite(eps))) {
+      eps <- suppressWarnings(as.numeric(vapply(points$captured_at, function(x)
+        cops_snapshot_epoch(x, fallback = as.POSIXct(NA, tz = "UTC")), numeric(1))))
+    }
+    days <- as.Date(as.POSIXct(eps, origin = "1970-01-01", tz = "UTC"), tz = tm_tz)
+    keep <- is.finite(eps) & !is.na(days)
+    if (!any(keep)) return(NULL)
+    list(points = points[keep, , drop = FALSE], days = days[keep], eps = eps[keep])
+  }
+
+  # Time-only labels for one calendar day — newest first, no node-count suffix.
+  tm_restore_time_choices <- function(pp, day) {
+    idx <- which(pp$days == day)
+    if (!length(idx)) return(list())
+    ord <- idx[order(pp$eps[idx], decreasing = TRUE)]
+    labels <- vapply(ord, function(i) {
+      t <- format(as.POSIXct(pp$eps[i], origin = "1970-01-01", tz = "UTC"),
+                  "%I:%M %p", tz = tm_tz)
+      reason <- gsub("_", " ", cops_or_dash(pp$points$reason[i], ""))
+      if (nzchar(reason)) paste0(t, " · ", reason) else t
+    }, character(1))
+    setNames(as.list(pp$points$snapshot_id[ord]), labels)
+  }
+
   output$time_machine_dropdown <- renderUI({
     req(session_capability_cached("*"))
     time_machine_trigger()
-    points <- node_restore_points()
-    if (!nrow(points)) return(NULL)
-    labels <- vapply(seq_len(nrow(points)), function(i) {
-      observed <- cops_format_timestamp_12h(points$captured_at[i], fallback = points$captured_at[i])
-      recorded <- cops_format_timestamp_12h(points$recorded_at[i], fallback = points$recorded_at[i])
-      reason <- gsub("_", " ", points$reason[i])
-      obs_epoch <- suppressWarnings(as.numeric(cops_snapshot_epoch(points$captured_at[i])))
-      rec_epoch <- suppressWarnings(as.numeric(cops_snapshot_epoch(points$recorded_at[i])))
-      same_min <- is.finite(obs_epoch) && is.finite(rec_epoch) && abs(obs_epoch - rec_epoch) < 60L
-      if (same_min) {
-        sprintf("%s · %s · %s nodes", observed, reason, format(points$node_count[i], big.mark = ","))
-      } else {
-        sprintf("%s (saved %s) · %s · %s nodes", observed, recorded, reason, format(points$node_count[i], big.mark = ","))
-      }
-    }, character(1))
+    pp <- tm_restore_days()
+    if (is.null(pp)) return(NULL)
+    days <- sort(unique(pp$days), decreasing = TRUE)
     active <- cops_snapshot_time_machine_state()
-    selected <- if (!is.null(active) && active$snapshot_id %in% points$snapshot_id) active$snapshot_id else points$snapshot_id[1L]
-    choices <- setNames(as.list(points$snapshot_id), labels)
+    sel_day <- days[1L]
+    if (!is.null(active) && active$snapshot_id %in% pp$points$snapshot_id) {
+      sel_day <- pp$days[match(active$snapshot_id, pp$points$snapshot_id)]
+    }
+    day_idx <- which(pp$days == sel_day)
+    day_idx <- day_idx[order(pp$eps[day_idx], decreasing = TRUE)]
+    selected <- if (!is.null(active) && active$snapshot_id %in% pp$points$snapshot_id[day_idx]) {
+      active$snapshot_id
+    } else pp$points$snapshot_id[day_idx[1L]]
     div(class = "cops-appbar-time-machine",
         style = "display:inline-flex;align-items:center;gap:8px;",
-        selectInput("node_restore_snapshot", label = NULL, choices = choices,
-                    selected = selected, width = "300px", selectize = FALSE),
+        dateInput("tm_restore_date", label = NULL, value = sel_day,
+                  min = min(days), max = max(days),
+                  format = "M d, yyyy", width = "150px"),
+        selectInput("node_restore_snapshot", label = NULL,
+                    choices = tm_restore_time_choices(pp, sel_day),
+                    selected = selected, width = "210px", selectize = FALSE),
         actionButton("node_snapshot_capture", "CAPTURE", icon = icon("camera"),
                      class = "btn btn-sm btn-default"),
         actionButton("node_restore_request", "RESTORE", icon = icon("clock-rotate-left"),
                      class = "btn btn-sm btn-warning"))
   })
+
+  # Refill the time dropdown when the calendar day changes.
+  observeEvent(input$tm_restore_date, {
+    if (!session_capability_cached("*")) return()
+    pp <- tm_restore_days()
+    if (is.null(pp)) return()
+    day <- suppressWarnings(as.Date(input$tm_restore_date))
+    if (is.na(day)) return()
+    choices <- tm_restore_time_choices(pp, day)
+    if (!length(choices)) {
+      updateSelectInput(session, "node_restore_snapshot",
+                        choices = list("No restore points" = ""))
+      return()
+    }
+    active <- cops_snapshot_time_machine_state()
+    sel <- if (!is.null(active) && active$snapshot_id %in% unlist(choices)) {
+      active$snapshot_id
+    } else choices[[1L]]
+    updateSelectInput(session, "node_restore_snapshot",
+                      choices = choices, selected = sel)
+  }, ignoreInit = TRUE)
 
   observeEvent(input$node_snapshot_capture, {
     if (!cops_guard_capability(authenticated, session_user, "*", session,
@@ -2784,6 +2834,10 @@ server <- function(input, output, session) {
     config_reload()  # refresh when cluster colors are edited
     frame <- inventory_frame()
     if (is.null(frame)) return(NULL)
+    # Link node names to the node drawer. The display copy is transformed here
+    # so inventory_table_rows_selected still resolves raw names via
+    # inventory_frame() (same row order).
+    frame$Node <- vapply(frame$Node, cops_cluster_node_link, character(1))
     cfg <- cops_load_clusters()
     cluster_colors <- sapply(cfg$clusters, function(cl) {
       if (!is.null(cl$color) && is.character(cl$color) && length(cl$color) > 0 && nzchar(cl$color[1])) cl$color[1] else cops_cluster_color(cl$name)
@@ -4995,9 +5049,19 @@ server <- function(input, output, session) {
     action <- trimws(cops_or_dash(input$activity_audit_action, ""))
     if (nzchar(actor))  df <- df[grepl(actor, df$actor, ignore.case = TRUE), , drop = FALSE]
     if (nzchar(action)) df <- df[grepl(action, df$action, ignore.case = TRUE), , drop = FALSE]
-    DT::datatable(df, options = list(pageLength = 25,
-                                     order = list(list(0, "desc")),
-                                     scrollX = TRUE))
+    # Node targets become drawer links; everything else is escaped by hand
+    # because reason/target columns can carry operator-entered text.
+    data <- view_data()
+    nodes <- if (!is.null(data) && is.list(data$nodes)) data$nodes else list()
+    df$target <- vapply(df$target, function(t) {
+      resolved <- if (length(nodes)) cops_resolve_node(t, nodes) else NULL
+      if (is.null(resolved)) htmltools::htmlEscape(cops_or_dash(t, ""))
+      else cops_cluster_node_link(resolved)
+    }, character(1))
+    DT::datatable(df, escape = setdiff(names(df), "target"),
+                  options = list(pageLength = 25,
+                                 order = list(list(0, "desc")),
+                                 scrollX = TRUE))
   })
 
   # --- Users & Access admin --------------------------------------------------
@@ -6921,7 +6985,8 @@ server <- function(input, output, session) {
         tags$td(class = "cops-asset-identity-cell",
           div(class = "cops-asset-identity",
             span(class = "cops-asset-device-icon", icon("server")),
-            div(tags$strong(dev), tags$small(if (dtype == "—") "Unclassified asset" else dtype))
+            div(tags$strong(HTML(cops_cluster_node_link(dev))),
+                tags$small(if (dtype == "—") "Unclassified asset" else dtype))
           )),
         tags$td(inventory_cell(rack, "is-mono")),
         tags$td(inventory_cell(ru, "is-mono is-numeric")),
@@ -8389,7 +8454,9 @@ server <- function(input, output, session) {
     if (!is.null(input$network_filter_class) && nzchar(input$network_filter_class)) {
       df <- df[df$Type == input$network_filter_class, , drop = FALSE]
     }
+    df$Hostname <- vapply(df$Hostname, cops_cluster_node_link, character(1))
     DT::datatable(df, rownames = FALSE, filter = "top", selection = "single",
+                  escape = FALSE,
                   options = list(pageLength = 25, scrollX = TRUE, order = list(list(0, "asc"))))
   })
 
@@ -8405,7 +8472,10 @@ server <- function(input, output, session) {
     req(session_data_allowed("nodes:view"))
     m <- network_model()
     if (is.null(m) || is.null(m$bmc_df) || nrow(m$bmc_df) == 0) return(DT::datatable(data.frame()))
-    DT::datatable(m$bmc_df, rownames = FALSE, filter = "top", selection = "none",
+    df <- m$bmc_df
+    df$Hostname <- vapply(df$Hostname, cops_cluster_node_link, character(1))
+    DT::datatable(df, rownames = FALSE, filter = "top", selection = "none",
+                  escape = FALSE,
                   options = list(pageLength = 25, scrollX = TRUE, order = list(list(0, "asc"))))
   })
 
