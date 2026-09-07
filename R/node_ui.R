@@ -1236,22 +1236,43 @@ cops_commission_modal <- function(rack, ru, height, rack_choices = character(0))
                     setNames(unname(COPS_CLUSTER_NAMES), names(COPS_CLUSTER_NAMES)))
   tagList(
     div(class = "cops-commission",
-      selectInput("commission_rack", "Rack",
-                   choices = rack_choices,
-                   selected = rack, width = "180px"),
-      numericInput("commission_ru", "RU", value = ru, min = 1, width = "120px"),
-      numericInput("commission_height", "Height (U)",
-                   value = height, min = 1, step = 1, width = "120px"),
-      selectInput("commission_cluster", "Cluster",
-                   choices = cluster_opts,
-                   selected = "unassigned", width = "180px"),
-      selectInput("commission_type", "Type",
-                   choices = COPS_TYPE_CHOICES,
-                   selected = "gpu", width = "180px"),
+      fluidRow(
+        column(4, selectInput("commission_rack", "Rack",
+                 choices = rack_choices, selected = rack, width = "100%")),
+        column(4, numericInput("commission_ru", "RU", value = ru, min = 1,
+                 width = "100%")),
+        column(4, numericInput("commission_height", "Height (U)",
+                 value = height, min = 1, step = 1, width = "100%"))
+      ),
+      fluidRow(
+        column(6, selectInput("commission_cluster", "Cluster",
+                 choices = cluster_opts, selected = "unassigned", width = "100%")),
+        column(6, selectInput("commission_type", "Type",
+                 choices = COPS_TYPE_CHOICES, selected = "gpu", width = "100%"))
+      ),
       uiOutput("commission_custom_type"),
       textInput("commission_base", "Hostname",
-                placeholder = "e.g. comp333", width = "240px"),
+                placeholder = "e.g. comp333", width = "100%"),
       uiOutput("commission_names"),
+      div(class = "cops-commission-note",
+          "Remaining fields match Add Inventory Entry. Blank HIGH-BW, LOW-BW and",
+          "SSH-HOST auto-fill from the hostname; BMC fields stay optional."),
+      fluidRow(
+        column(6, textInput("commission_high_bw", "High-BW", value = "",
+                            placeholder = "auto from hostname")),
+        column(6, textInput("commission_low_bw", "Low-BW", value = "",
+                            placeholder = "auto from hostname"))
+      ),
+      textInput("commission_ssh_host", "SSH Host", value = "",
+                placeholder = "defaults to hostname", width = "100%"),
+      fluidRow(
+        column(4, textInput("commission_bmc_ip", "BMC IP", value = "",
+                            placeholder = "e.g. 10.0.0.1")),
+        column(4, textInput("commission_bmc_user", "BMC User", value = "",
+                            placeholder = "e.g. root")),
+        column(4, textInput("commission_bmc_check", "BMC Check", value = "",
+                            placeholder = "e.g. lanplus"))
+      ),
       uiOutput("commission_result")
     )
   )

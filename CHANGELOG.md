@@ -10,6 +10,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Rack commission box covers full inventory columns
+
+- The rack view commission dialog (click an empty unit) now collects every
+  Add Inventory Entry column: Hostname, Rack, RU, Height, Cluster, Type plus
+  the previously missing High-BW, Low-BW, SSH Host, BMC IP, BMC User, and
+  BMC Check.
+- Blank High-BW/Low-BW/SSH-Host still auto-fill from the generated
+  SLURM/IPMI names and the hostname; the live preview shows all three
+  effective defaults as the hostname is typed.
+- The modal is widened to `m` and the written inventory row now carries the
+  entered SSH/BMC fields instead of always storing blanks.
+
 ### Config > User Activity audit
 
 - New **Config > User Activity** tab renders the operational JSONL audit log

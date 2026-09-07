@@ -1575,7 +1575,7 @@ server <- function(input, output, session) {
     rack_opts <- cops_rack_choices(layout)
     showModal(modalDialog(
       title = sprintf("Commission %s / U%d (%dU)", rack, ru, height),
-      size = "s",
+      size = "m",
       easyClose = TRUE,
       cops_commission_modal(rack, ru, height, rack_opts),
       footer = tagList(
@@ -1602,13 +1602,15 @@ server <- function(input, output, session) {
   output$commission_names <- renderUI({
     base <- cops_or_dash(input$commission_base, "")
     if (!nzchar(base)) return(div(class = "cops-commission-note",
-      "Type a base name to generate SLURM and IPMI names."))
+      "Type a hostname to auto-fill HIGH-BW, LOW-BW and SSH-HOST defaults."))
     names <- cops_generate_names(base)
     div(class = "cops-commission-names",
       div(class = "cops-commission-row",
-        span("SLURM"), span(class = "cops-commission-val", names$slurm)),
+        span("HIGH-BW (SLURM)"), span(class = "cops-commission-val", names$slurm)),
       div(class = "cops-commission-row",
-        span("IPMI"), span(class = "cops-commission-val", names$ipmi)))
+        span("LOW-BW (IPMI)"), span(class = "cops-commission-val", names$ipmi)),
+      div(class = "cops-commission-row",
+        span("SSH-HOST"), span(class = "cops-commission-val", base)))
   })
 
   observeEvent(input$commission_run, {
@@ -1669,10 +1671,21 @@ server <- function(input, output, session) {
       }
       inventory <- inventory[!cops_inventory_match(inventory, base), , drop = FALSE]
       generated <- cops_generate_names(base)
+      # Optional fields mirror the Add Inventory Entry form: blank HIGH-BW,
+      # LOW-BW and SSH-HOST auto-fill from the generated/hostname defaults.
+      high_bw <- trimws(cops_or_dash(input$commission_high_bw, ""))
+      low_bw <- trimws(cops_or_dash(input$commission_low_bw, ""))
+      ssh_host <- trimws(cops_or_dash(input$commission_ssh_host, ""))
+      if (!nzchar(high_bw)) high_bw <- generated$slurm
+      if (!nzchar(low_bw)) low_bw <- generated$ipmi
+      if (!nzchar(ssh_host)) ssh_host <- base
       row <- data.frame(hostname = base, rack = rack, ru = as.character(ru),
         height = as.character(height), cluster = cluster,
-        high_bw = generated$slurm, low_bw = generated$ipmi, ssh_host = "",
-        type = toupper(node_class), bmc_ip = "", bmc_user = "", bmc_check = "",
+        high_bw = high_bw, low_bw = low_bw, ssh_host = ssh_host,
+        type = toupper(node_class),
+        bmc_ip = trimws(cops_or_dash(input$commission_bmc_ip, "")),
+        bmc_user = trimws(cops_or_dash(input$commission_bmc_user, "")),
+        bmc_check = trimws(cops_or_dash(input$commission_bmc_check, "")),
         stringsAsFactors = FALSE)
       inventory <- rbind(inventory, row)
       if (!cops_inventory_write(inventory, rack_file)) {
