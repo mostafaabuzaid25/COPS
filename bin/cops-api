@@ -1,0 +1,302 @@
+#!/usr/bin/env python3
+"""cops-api: COPS backend HTTP API (Stage 1 — authoritative dispatch).
+
+Listens on the management host and exposes the versioned /api/v1 surface the
+Shiny frontend talks to through cops_transport_http().  During the migration
+the backend dispatches to the existing local collector (bin/cops-collect) so
+behaviour is preserved while transports are replaced underneath.
+
+Endpoints (all responses are the COPS envelope {ok, data, error}):
+
+    GET    /api/v1/health
+    GET    /api/v1/version
+    GET    /api/v1/snapshot                     merged live snapshot
+    GET    /api/v1/nodes/<node>/sel             node SEL (cached view)
+    GET    /api/v1/nodes/<node>/sel/export      SEL export (CSV payload)
+    DELETE /api/v1/nodes/<node>/sel             SEL clear (audited action)
+    POST   /api/v1/commands                     generic allowlisted dispatch
+        body: {"command": "sel-export", "args": ["<node>"]}
+
+Security:
+    * Binds to loopback by default (COPS_API_ADDRESS, default 127.0.0.1).
+    * If COPS_API_TOKEN or COPS_API_TOKEN_FILE (default
+      /etc/cops-hpc-ops/api.token) provides a token, every request must carry
+      X-COPS-Token with the same value.  Unauthenticated callers get a
+      normalized authorization error.
+    * Node names are validated before dispatch (defence in depth; the
+      collector validates again against trusted inventory).
+    * Privileged dispatches are audited to COPS_AUDIT_LOG with the
+      X-COPS-Actor header value.
+
+Environment:
+    COPS_API_ADDRESS        listen address (default 127.0.0.1)
+    COPS_API_PORT           listen port (default 8000)
+    COPS_API_TOKEN          shared service token (optional)
+    COPS_API_TOKEN_FILE     token file (default /etc/cops-hpc-ops/api.token)
+    COPS_API_CMD_TIMEOUT    per-dispatch timeout seconds (default 180)
+    COPS_BASE               repo root (default /opt/COPS)
+    COPS_COLLECTION_FILE    merged snapshot (default
+                            /etc/cops-hpc-ops/collection/merged/all.json)
+    COPS_AUDIT_LOG          audit JSONL (default /var/log/cops-hpc-ops/audit.log)
+"""
+
+import json
+import os
+import re
+import socketserver
+import subprocess
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.parse import urlparse
+
+BASE = os.environ.get("COPS_BASE", "/opt/COPS")
+COLLECT = os.path.join(BASE, "bin", "cops-collect")
+ADDRESS = os.environ.get("COPS_API_ADDRESS", "127.0.0.1")
+PORT = int(os.environ.get("COPS_API_PORT", "8000"))
+CMD_TIMEOUT = int(os.environ.get("COPS_API_CMD_TIMEOUT", "180"))
+COLLECTION_FILE = os.environ.get(
+    "COPS_COLLECTION_FILE", "/etc/cops-hpc-ops/collection/merged/all.json")
+AUDIT_LOG = os.environ.get("COPS_AUDIT_LOG", "/var/log/cops-hpc-ops/audit.log")
+
+JSON_BEGIN = "---COPS-JSON-BEGIN---"
+JSON_END = "---COPS-JSON-END---"
+NODE_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+
+# Commands the backend will dispatch to the collector.  Read commands are
+# safe to expose; action commands are audited.
+COMMANDS = {
+    "sel": {"action": False},
+    "sel-clear": {"action": True},
+    "sel-export": {"action": False},
+}
+
+
+def _load_token():
+    token = os.environ.get("COPS_API_TOKEN", "")
+    if token:
+        return token.strip()
+    path = os.environ.get("COPS_API_TOKEN_FILE", "/etc/cops-hpc-ops/api.token")
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return f.readline().strip()
+    except OSError:
+        return ""
+
+
+TOKEN = _load_token()
+
+
+def envelope(ok, data=None, status="", message="", detail=None):
+    err = None
+    if not ok:
+        err = {"status": status or "backend_failure",
+               "message": message or "backend failure",
+               "detail": detail}
+    return {"ok": bool(ok), "data": data, "error": err}
+
+
+def audit(actor, action, target, result, reason=""):
+    """Append one JSONL entry to the shared COPS audit log."""
+    entry = {
+        "timestamp": datetime.now().astimezone().strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "session_id": "api",
+        "actor": actor or "api",
+        "action": action,
+        "target": target,
+        "cluster": "",
+        "reason": reason,
+        "result": result,
+    }
+    try:
+        os.makedirs(os.path.dirname(AUDIT_LOG), exist_ok=True)
+        with open(AUDIT_LOG, "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry, separators=(",", ":")) + "\n")
+    except OSError:
+        pass
+
+
+def extract_envelope(stdout_text):
+    """Pull the framed JSON payload out of collector stdout."""
+    lines = stdout_text.splitlines()
+    try:
+        start = lines.index(JSON_BEGIN)
+        end = len(lines) - 1 - lines[::-1].index(JSON_END)
+    except ValueError:
+        return None, "no framed payload in collector output"
+    if end <= start:
+        return None, "empty framed payload"
+    payload = "\n".join(lines[start + 1:end])
+    try:
+        return json.loads(payload), None
+    except json.JSONDecodeError as e:
+        return None, "malformed_response: %s" % e
+
+
+def dispatch(command, args):
+    """Run an allowlisted collector subcommand and return its JSON envelope."""
+    spec = COMMANDS.get(command)
+    if spec is None:
+        return envelope(False, status="unsupported",
+                        message="unknown API command", detail=command), 404
+    for a in args:
+        if not isinstance(a, str) or not NODE_RE.match(a):
+            return envelope(False, status="invalid_request",
+                            message="invalid argument", detail=None), 400
+    argv = [COLLECT, command] + list(args)
+    try:
+        proc = subprocess.run(argv, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, timeout=CMD_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return envelope(False, status="timeout",
+                        message="collector did not respond in time"), 504
+    except OSError as e:
+        return envelope(False, status="backend_failure",
+                        message="could not run collector", detail=str(e)), 500
+    out = proc.stdout.decode("utf-8", errors="replace")
+    payload, err = extract_envelope(out)
+    if err is not None:
+        tail = [l for l in out.splitlines() if l.strip()][-3:]
+        return envelope(False, status="malformed_response",
+                        message=err, detail="; ".join(tail)[:500]), 502
+    if isinstance(payload, dict) and "ok" in payload:
+        return payload, (200 if payload.get("ok") else 502)
+    return envelope(True, data=payload), 200
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "cops-api/1.0"
+    protocol_version = "HTTP/1.1"
+
+    def _authorized(self):
+        if not TOKEN:
+            return True
+        return self.headers.get("X-COPS-Token", "") == TOKEN
+
+    def _actor(self):
+        return self.headers.get("X-COPS-Actor", "")[:96]
+
+    def _send(self, obj, code=200):
+        body = json.dumps(obj, separators=(",", ":")).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _unauthorized(self):
+        self._send(envelope(False, status="authorization",
+                            message="missing or invalid API token"), 401)
+
+    def log_message(self, fmt, *args):  # quiet; journald captures stdout only
+        pass
+
+    # -- routing -----------------------------------------------------------
+
+    def do_GET(self):
+        if not self._authorized():
+            return self._unauthorized()
+        path = urlparse(self.path).path.rstrip("/") or "/"
+        if path == "/api/v1/health":
+            return self._send(envelope(True, data={
+                "status": "up", "version": "1",
+                "time": datetime.now(timezone.utc).isoformat()}))
+        if path == "/api/v1/version":
+            return self._send(envelope(True, data={"api": "v1",
+                                                   "server": "cops-api"}))
+        if path == "/api/v1/snapshot":
+            return self._snapshot()
+        m = re.match(r"^/api/v1/nodes/([A-Za-z0-9._-]{1,64})/sel(/export)?$",
+                     path)
+        if m:
+            node, export = m.group(1), m.group(2)
+            cmd = "sel-export" if export else "sel"
+            obj, code = dispatch(cmd, [node])
+            return self._send(obj, code)
+        self._send(envelope(False, status="not_found",
+                            message="unknown endpoint", detail=path), 404)
+
+    def do_DELETE(self):
+        if not self._authorized():
+            return self._unauthorized()
+        path = urlparse(self.path).path.rstrip("/")
+        m = re.match(r"^/api/v1/nodes/([A-Za-z0-9._-]{1,64})/sel$", path)
+        if m:
+            node = m.group(1)
+            obj, code = dispatch("sel-clear", [node])
+            audit(self._actor(), "sel_clear", node,
+                  "success" if obj.get("ok") else "failed",
+                  reason="api:/api/v1")
+            return self._send(obj, code)
+        self._send(envelope(False, status="not_found",
+                            message="unknown endpoint", detail=path), 404)
+
+    def do_POST(self):
+        if not self._authorized():
+            return self._unauthorized()
+        path = urlparse(self.path).path.rstrip("/")
+        if path != "/api/v1/commands":
+            return self._send(envelope(False, status="not_found",
+                                       message="unknown endpoint",
+                                       detail=path), 404)
+        length = int(self.headers.get("Content-Length", "0") or "0")
+        raw = self.rfile.read(min(length, 1 << 20)) if length > 0 else b""
+        try:
+            req = json.loads(raw.decode("utf-8")) if raw else {}
+        except json.JSONDecodeError:
+            return self._send(envelope(False, status="malformed_response",
+                                       message="request body is not JSON"),
+                              400)
+        command = req.get("command", "")
+        args = req.get("args", [])
+        if not isinstance(command, str) or not isinstance(args, list):
+            return self._send(envelope(False, status="invalid_request",
+                                       message="command/args malformed"), 400)
+        spec = COMMANDS.get(command)
+        if spec is not None and spec.get("action"):
+            actor = req.get("actor") or self._actor()
+            obj, code = dispatch(command, [str(a) for a in args])
+            audit(actor, command.replace("-", "_"), " ".join(map(str, args)),
+                  "success" if obj.get("ok") else "failed",
+                  reason="api:/api/v1/commands")
+            return self._send(obj, code)
+        obj, code = dispatch(command, [str(a) for a in args])
+        self._send(obj, code)
+
+    # -- snapshot ----------------------------------------------------------
+
+    def _snapshot(self):
+        try:
+            with open(COLLECTION_FILE, "rb") as f:
+                raw = f.read()
+        except OSError as e:
+            return self._send(envelope(
+                False, status="not_configured",
+                message="collection snapshot not found", detail=str(e)), 404)
+        try:
+            data = json.loads(raw.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError) as e:
+            return self._send(envelope(
+                False, status="malformed_response",
+                message="snapshot file is not valid JSON", detail=str(e)), 502)
+        return self._send(envelope(True, data=data))
+
+
+class ThreadedHTTPServer(socketserver.ThreadingMixIn, HTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+def main():
+    server = ThreadedHTTPServer((ADDRESS, PORT), Handler)
+    print("cops-api listening on %s:%d (token %s)" %
+          (ADDRESS, PORT, "required" if TOKEN else "not configured"),
+          flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

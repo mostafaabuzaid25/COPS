@@ -3,8 +3,8 @@
 #
 # Usage: cops-refresh-node <hostname>
 #
-# Looks up the node in racks.csv, runs bin/cops-collect-one-node with the
-# correct 5 positional arguments, processes the resulting raw file, and
+# Looks up the node in racks.csv, fetches its raw record from the node's
+# native exporter over HTTP (no SSH), processes the resulting raw file, and
 # re-runs cops_merge_collection() so the merged all.json reflects the new data.
 
 args <- commandArgs(trailingOnly = TRUE)
@@ -52,19 +52,24 @@ ssh_head <- if (!is.null(cluster)) cops_cluster_head_node(cluster, cops_load_clu
 if (is.null(ssh_head)) ssh_head <- ""
 node_type <- if ("type" %in% names(servers)) cops_clean_scalar(servers$type[i]) else "cpu"
 
-cmd <- file.path(base, "bin", "cops-collect-one-node")
-probe_b64 <- gsub("\n", "", jsonlite::base64_enc(charToRaw(COPS_SSH_PROBE)), fixed = TRUE)
-Sys.setenv(COPS_BMC_CREDS = COPS_BMC_CREDS,
-           COPS_COLLECTION_DIR = COPS_COLLECTION_DIR,
-           COPS_SSH_PROBE_B64 = probe_b64,
-           COPS_COLLECTION_RUN_ID = run_id)
-rc <- system2(cmd, args = vapply(c(host, bmc_ip, ssh_target, ssh_head, node_type),
-                                shQuote, character(1)), wait = TRUE)
-if (rc != 0L) {
-  stop(sprintf("cops-collect-one-node failed for %s (rc=%d)", host, rc))
+# Single-node refresh goes over the native exporter HTTP API — the exporter
+# runs the local ipmitool/OS probes and returns the raw node JSON.  No SSH.
+port <- suppressWarnings(as.integer(Sys.getenv("COPS_EXPORTER_PORT", "3835")))
+if (is.na(port) || port < 1L) port <- 3835L
+timeout_secs <- suppressWarnings(as.integer(Sys.getenv("COPS_EXPORTER_TIMEOUT", "240")))
+if (is.na(timeout_secs) || timeout_secs < 30L) timeout_secs <- 240L
+url <- sprintf("http://%s:%d/?host=%s&ssh_target=%s&type=%s",
+               ssh_target, port, host, ssh_target, node_type)
+tmp_file <- paste0(raw_file, ".tmp")
+rc <- system2("curl", c("-sS", "-f", "--max-time", shQuote(timeout_secs),
+                        "-o", shQuote(tmp_file), shQuote(url)),
+              wait = TRUE, stdout = TRUE, stderr = TRUE)
+if (!file.exists(tmp_file) || file.info(tmp_file)$size == 0) {
+  stop(sprintf("exporter http://%s:%d unreachable for %s — node marked unreachable",
+               ssh_target, port, host))
 }
-if (!file.exists(raw_file)) {
-  stop(sprintf("cops-collect-one-node produced no raw output for %s", host))
+if (!file.rename(tmp_file, raw_file)) {
+  stop(sprintf("cannot publish raw record for %s", host))
 }
 
 res <- cops_process_raw_node_file(raw_file)

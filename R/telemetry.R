@@ -65,29 +65,34 @@ COPS_TELEMETRY_CPU_SCRIPT <- paste(
   sep = "\n"
 )
 
-#' Fetch live CPU telemetry from a node.
+#' Fetch live CPU telemetry from a node via the native exporter HTTP API.
 #'
-#' @param node_or_target  Either a node list, a hostname string, or an existing
-#'                        ssh session object.  When a session is passed, it is
-#'                        reused and left open; otherwise a temporary session is
-#'                        opened and closed.
+#' The exporter on the node runs the same probe script locally and returns the
+#' ___COPS_*___ marker text, so cops_telemetry_parse() consumes it unchanged.
+#' There is no SSH transport on this path; an unreachable exporter returns
+#' NULL and the UI shows telemetry as unavailable.
+#'
+#' @param node_or_target  A node list or a target hostname string.  The `user`
+#'                        argument is retained for caller compatibility and is
+#'                        no longer used.
 cops_telemetry_fetch_cpu <- function(node_or_target, user = "root", timeout = 15) {
-  session <- if (inherits(node_or_target, "ssh_session")) {
-    node_or_target
+  target <- if (is.list(node_or_target) && !is.null(node_or_target$hostname)) {
+    cops_telemetry_target(node_or_target)
   } else {
-    target <- if (is.list(node_or_target) && !is.null(node_or_target$hostname)) {
-      cops_telemetry_target(node_or_target)
-    } else {
-      as.character(node_or_target)[1]
-    }
-    if (!nzchar(target)) return(NULL)
-    connect_remote(target, user = user)
+    as.character(node_or_target)[1]
   }
-  if (is.null(session)) return(NULL)
-  if (!inherits(node_or_target, "ssh_session")) on.exit(disconnect_remote(session), add = TRUE)
-  res <- exec_remote(session, COPS_TELEMETRY_CPU_SCRIPT, timeout = timeout)
-  if (res$status != 0L) return(NULL)
-  res$stdout
+  if (is.null(target) || !nzchar(target)) return(NULL)
+  target <- sub("^[^@]+@", "", target)
+  port <- suppressWarnings(as.integer(Sys.getenv("COPS_EXPORTER_PORT", "3835")))
+  if (is.na(port) || port < 1L) port <- 3835L
+  url <- sprintf("http://%s:%d/telemetry", target, port)
+  handle <- curl::new_handle(timeout = timeout, connecttimeout = 5)
+  resp <- tryCatch(curl::curl_fetch_memory(url, handle = handle),
+                   error = function(e) NULL)
+  if (is.null(resp) || resp$status_code != 200L) return(NULL)
+  text <- rawToChar(resp$content)
+  Encoding(text) <- "UTF-8"
+  text
 }
 
 #' Parse two /proc/stat snapshots into per-logical/per-physical CPU telemetry.
@@ -213,7 +218,7 @@ cops_telemetry_parse_cpu <- function(text, node = NULL, previous = NULL) {
 
   out <- list(
     status = "ok",
-    source = "ssh",
+    source = "exporter",
     collected_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ"),
     aggregate = list(usage_pct = agg_usage, freq_mhz = NA_real_),
     smt_enabled = smt,

@@ -349,6 +349,109 @@ cops_resolve_node <- function(name, nodes) {
 }
 
 
+#' Shared token for exporter action endpoints (drain/resume and future
+#' privileged calls).  Resolution order: COPS_EXPORTER_TOKEN env var, then the
+#' token file named by COPS_EXPORTER_TOKEN_FILE (default
+#' /etc/cops-hpc-ops/exporter.token).  Never logged or audited.
+cops_exporter_token <- function() {
+  tok <- Sys.getenv("COPS_EXPORTER_TOKEN", "")
+  if (nzchar(tok)) return(tok)
+  f <- Sys.getenv("COPS_EXPORTER_TOKEN_FILE", "/etc/cops-hpc-ops/exporter.token")
+  if (nzchar(f) && file.exists(f)) trimws(readLines(f, warn = FALSE, n = 1L)) else ""
+}
+
+#' Exporter host/port for a cluster's Slurm extension.
+#' The Slurm extension runs on the configured login/head node; an explicit
+#' cluster$exporter_host / cluster$exporter_port overrides both.
+cops_cluster_exporter <- function(cluster) {
+  cfg <- if (exists("COPS_CLUSTERS_CFG") && !is.null(COPS_CLUSTERS_CFG)) COPS_CLUSTERS_CFG
+         else cops_load_clusters()
+  cl <- NULL
+  for (c in (cfg$clusters %||% list())) {
+    if (identical(c$name, cluster)) { cl <- c; break }
+  }
+  host <- if (!is.null(cl)) (cl$exporter_host %||% cl$login_node %||% cl$head_node) else NULL
+  port <- suppressWarnings(as.integer(if (!is.null(cl)) cl$exporter_port else NA))
+  if (is.null(port) || is.na(port) || port < 1L) {
+    port <- suppressWarnings(as.integer(Sys.getenv("COPS_EXPORTER_PORT", "3835")))
+  }
+  if (is.null(port) || is.na(port) || port < 1L) port <- 3835L
+  host <- cops_or_dash(host, "")
+  list(host = sub("^[^@]+@", "", host), port = port)
+}
+
+#' POST a Slurm management action to the cluster head node's exporter API.
+#'
+#' Replaces the legacy `ssh <head> scontrol update ...` transport — no SSH in
+#' the action path.  Authentication, capability, confirmation and audit stay
+#' in the caller (cops_slurm_maintain / app.R); the exporter only executes the
+#' local `scontrol update` on the Slurm management host.
+cops_exporter_slurm_action <- function(cluster, node, action, reason = "",
+                                       actor = "") {
+  ep <- cops_cluster_exporter(cluster)
+  if (!nzchar(ep$host)) {
+    return(list(ok = FALSE,
+                output = sprintf("Cluster '%s' has no exporter host", cluster)))
+  }
+  token <- cops_exporter_token()
+  if (!nzchar(token)) {
+    return(list(ok = FALSE,
+                output = paste("Exporter action token is not configured",
+                               "(COPS_EXPORTER_TOKEN or",
+                               "/etc/cops-hpc-ops/exporter.token)")))
+  }
+  url <- sprintf("http://%s:%d/api/v1/slurm/nodes/%s/%s", ep$host, ep$port,
+                 utils::URLencode(node, reserved = TRUE), action)
+  body <- jsonlite::toJSON(list(reason = cops_or_dash(reason, ""),
+                                actor = cops_or_dash(actor, "")),
+                           auto_unbox = TRUE)
+  handle <- curl::new_handle(timeout = 30, connecttimeout = 10)
+  curl::handle_setheaders(handle, .list = c("Content-Type" = "application/json",
+                                            "X-COPS-Token" = token))
+  curl::handle_setopt(handle, post = TRUE,
+                      postfields = charToRaw(as.character(body)))
+  resp <- tryCatch(curl::curl_fetch_memory(url, handle = handle),
+                   error = function(e) e)
+  if (inherits(resp, "error")) {
+    return(list(ok = FALSE,
+                output = sprintf("Exporter http://%s:%d unreachable: %s",
+                                 ep$host, ep$port, conditionMessage(resp))))
+  }
+  parsed <- tryCatch(jsonlite::fromJSON(rawToChar(resp$content),
+                                        simplifyVector = FALSE),
+                     error = function(e) NULL)
+  ok <- isTRUE(!is.null(parsed) && isTRUE(parsed$ok))
+  text <- if (!is.null(parsed) && !is.null(parsed$error$message)) {
+    parsed$error$message
+  } else if (!is.null(parsed) && !is.null(parsed$data$output)) {
+    parsed$data$output
+  } else {
+    rawToChar(resp$content)
+  }
+  list(ok = ok, output = text, exit_code = if (ok) 0L else 1L)
+}
+
+#' Discover the Slurm cluster name from a head node's exporter API.
+#' Replaces the legacy `ssh <head> "scontrol show config ..."` probe.
+cops_exporter_slurm_cluster_name <- function(host, port = NULL) {
+  host <- sub("^[^@]+@", "", cops_or_dash(host, ""))
+  if (!nzchar(host)) return(NULL)
+  if (is.null(port)) {
+    port <- suppressWarnings(as.integer(Sys.getenv("COPS_EXPORTER_PORT", "3835")))
+    if (is.na(port) || port < 1L) port <- 3835L
+  }
+  url <- sprintf("http://%s:%d/api/v1/slurm/cluster_name", host, as.integer(port))
+  handle <- curl::new_handle(timeout = 20, connecttimeout = 10)
+  resp <- tryCatch(curl::curl_fetch_memory(url, handle = handle),
+                   error = function(e) NULL)
+  if (is.null(resp) || resp$status_code != 200L) return(NULL)
+  parsed <- tryCatch(jsonlite::fromJSON(rawToChar(resp$content),
+                                        simplifyVector = FALSE),
+                     error = function(e) NULL)
+  name <- if (isTRUE(parsed$ok)) cops_or_dash(parsed$data$cluster_name, "") else ""
+  if (nzchar(name)) name else NULL
+}
+
 cops_slurm_maintain <- function(node, action, reason = "", actor = "") {
   node <- cops_validate_node(node)
   if (is.null(node)) return(list(ok = FALSE, output = "Invalid node name"))
@@ -396,36 +499,22 @@ cops_slurm_maintain <- function(node, action, reason = "", actor = "") {
   # for callers that still hold a legacy name.
   slurm_node <- cops_slurm_name(node)
 
-  timeout <- COPS_CONFIG$ssh_timeout
   # Validate drain reason — reject shell metacharacters
+  clean_reason <- ""
   if (action == "drain") {
     clean_reason <- cops_validate_drain_reason(reason)
     if (is.null(clean_reason)) {
       return(list(ok = FALSE, output = "Invalid drain reason: contains forbidden characters"))
     }
     if (!nzchar(clean_reason)) clean_reason <- "maintenance"
-    # Build the remote command as a single string with shQuote for the reason.
-    # The node name is already validated by cops_validate_node() above.
-    remote <- sprintf("scontrol update nodename=%s state=drain reason=%s",
-                      shQuote(slurm_node, type = "cmd"),
-                      shQuote(clean_reason, type = "cmd"))
-  } else if (action == "resume") {
-    remote <- sprintf("scontrol update nodename=%s state=resume",
-                      shQuote(slurm_node, type = "cmd"))
-  } else {
-    return(list(ok = FALSE, output = "Invalid maintenance action"))
   }
 
-  raw <- system2("ssh", c("-o", "BatchMode=yes",
-                          "-o", "ConnectTimeout=10",
-                          host, remote),
-                 stdout = TRUE, stderr = TRUE, wait = TRUE, timeout = timeout)
-  text <- paste(raw, collapse = "\n")
-  status <- attr(raw, "status")
-  exit_ok <- is.null(status) || identical(as.integer(status), 0L)
-  # Success requires exit code 0 AND no error text
-  ok <- exit_ok && !grepl("error|fail|invalid", text, ignore.case = TRUE)
-  list(ok = ok, output = text, exit_code = status)
+  # Transport: HTTP POST to the head node's exporter Slurm extension, which
+  # runs `scontrol update` locally on the Slurm management host.  No SSH.
+  res <- cops_exporter_slurm_action(cluster, slurm_node, action,
+                                    reason = clean_reason, actor = actor)
+  list(ok = isTRUE(res$ok), output = cops_or_dash(res$output, ""),
+       exit_code = res$exit_code)
 }
 
 cops_ipmi_power <- function(node, cmd, actor = "", expected_evidence_id = NULL,
@@ -925,10 +1014,67 @@ cops_transport_ssh <- function(args) {
   list(lines = out, status = if (is.null(status)) 0L else status)
 }
 
-#' Phase 6 placeholder: HTTPS transport to the FastAPI service.
-#' Kept explicit so the migration path is visible rather than implied.
+#' Shared service token for the COPS backend API.
+#'
+#' Resolution order: COPS_API_TOKEN env var, then the token file named by
+#' COPS_API_TOKEN_FILE (default /etc/cops-hpc-ops/api.token).  Empty means the
+#' backend is running without a token (loopback-only deployments).
+#' The token never leaves the server — it is added as an HTTP header and is
+#' never placed in URLs, logs, or audit metadata.
+cops_api_token <- function() {
+  tok <- Sys.getenv("COPS_API_TOKEN", "")
+  if (nzchar(tok)) return(tok)
+  f <- Sys.getenv("COPS_API_TOKEN_FILE", "/etc/cops-hpc-ops/api.token")
+  if (nzchar(f) && file.exists(f)) {
+    line <- tryCatch(readLines(f, warn = FALSE, n = 1L), error = function(e) "")
+    return(trimws(line))
+  }
+  ""
+}
+
+#' HTTP/HTTPS transport to the COPS backend API.
+#'
+#' Sends {command, args} to POST {api_base}/api/v1/commands and returns the
+#' same list(lines, status) contract as cops_transport_ssh() so callers and
+#' cops_call() handle both transports identically.  The backend always
+#' answers with a JSON envelope, so the body is framed between the shared
+#' sentinels for cops_extract_json() to pick up — even on HTTP errors, where
+#' the body carries the normalized error object.
 cops_transport_http <- function(args) {
-  stop("HTTP transport not implemented yet; unset COPS_API_BASE to use SSH")
+  base <- sub("/+$", "", trimws(cops_or_dash(COPS_CONFIG$api_base, "")))
+  if (!nzchar(base)) stop("COPS_API_BASE is not configured")
+  url <- paste0(base, "/api/v1/commands")
+  command <- as.character(args[1])
+  rest <- if (length(args) > 1L) as.list(as.character(args[-1L])) else list()
+  body <- jsonlite::toJSON(list(command = command, args = rest),
+                           auto_unbox = TRUE, null = "null")
+
+  headers <- c("Content-Type" = "application/json", "Accept" = "application/json")
+  token <- cops_api_token()
+  if (nzchar(token)) headers[["X-COPS-Token"]] <- token
+  actor <- Sys.getenv("COPS_API_ACTOR", "")
+  if (nzchar(actor)) headers[["X-COPS-Actor"]] <- actor
+
+  handle <- curl::new_handle(timeout = max(5, COPS_CONFIG$ssh_timeout))
+  curl::handle_setheaders(handle, .list = headers)
+  curl::handle_setopt(handle, post = TRUE,
+                      postfields = charToRaw(as.character(body)))
+  resp <- tryCatch(
+    curl::curl_fetch_memory(url, handle = handle),
+    error = function(e) e)
+  if (inherits(resp, "error")) {
+    msg <- conditionMessage(resp)
+    status <- if (grepl("timed? ?out", msg, ignore.case = TRUE)) 124L else -1L
+    return(list(lines = character(0), status = status, message = msg))
+  }
+  text <- rawToChar(resp$content)
+  Encoding(text) <- "UTF-8"
+  body_lines <- strsplit(text, "\n", fixed = TRUE)[[1L]]
+  # Frame the envelope so cops_extract_json() recognises it.  HTTP status is
+  # passed through: non-2xx with a valid envelope still surfaces the backend's
+  # normalized error, while a missing envelope maps to backend_unreachable.
+  list(lines = c(JSON_BEGIN, body_lines, JSON_END),
+       status = as.integer(resp$status_code))
 }
 
 # --- public API -------------------------------------------------------------

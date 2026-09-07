@@ -6218,7 +6218,7 @@ server <- function(input, output, session) {
         conditionalPanel(
           condition = "input.cfg_cluster_kind == 'slurm'",
           div(class = "cops-muted",
-              "The app will SSH to the head node and discover the Slurm cluster name via scontrol/sinfo. ")
+              "The app will query the exporter on the head node and discover the Slurm cluster name via its API. ")
         ),
         conditionalPanel(
           condition = "input.cfg_cluster_kind != 'slurm'",
@@ -6269,39 +6269,16 @@ server <- function(input, output, session) {
     cfg <- cops_load_clusters()
     name <- NULL
     if (kind == "slurm") {
-      # Build SSH target with username if provided.
-      # Passwordless SSH must be set up manually before adding a cluster.
-      ssh_target <- head
-      if (nzchar(ssh_user)) {
-        ssh_target <- paste0(ssh_user, "@", head)
-      }
-
-      # Discover the Slurm cluster name via SSH.
+      # Discover the Slurm cluster name via the head node's exporter API —
+      # the exporter reads scontrol/slurm.conf locally.  No SSH.
       showNotification(sprintf("Discovering Slurm cluster on %s...", head),
                        type = "message", duration = 3)
-      name <- tryCatch(
-        system2("ssh", c("-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
-                          ssh_target,
-                          "scontrol show config 2>/dev/null | grep -i ^ClusterName | awk '{print $3}'"),
-                stdout = TRUE, stderr = TRUE, timeout = 15),
-        error = function(e) character(0)
-      )
-      # Fallback: parse slurm.conf directly
-      if (is.null(name) || length(name) == 0 || !nzchar(name[1])) {
-        name <- tryCatch(
-          system2("ssh", c("-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
-                            ssh_target,
-                            "grep -rm1 ^ClusterName /etc/slurm/slurm.conf /etc/slurm/slurm.conf.d/ 2>/dev/null | head -1 | cut -d= -f2 | tr -d [:space:]"),
-                  stdout = TRUE, stderr = TRUE, timeout = 15),
-          error = function(e) character(0)
-        )
-      }
-      if (is.null(name) || length(name) == 0 || !nzchar(name[1])) {
-        showNotification(sprintf("No Slurm cluster found on %s. Add Slurm head nodes only. OOB management node is configured separately in the Out-of-Band IPMI section.", head),
+      name <- cops_exporter_slurm_cluster_name(head)
+      if (is.null(name) || !nzchar(name)) {
+        showNotification(sprintf("No Slurm cluster found on %s (is the exporter running there?). Add Slurm head nodes only. OOB management node is configured separately in the Out-of-Band IPMI section.", head),
                          type = "error", duration = 8)
         return()
       }
-      name <- name[1]
     } else {
       # Hardware group: use the public name as the internal key
       name <- public
@@ -6673,7 +6650,9 @@ server <- function(input, output, session) {
       as.character(s$bmc_map_file[1])
     } else {
       Sys.getenv("COPS_BMC_MAP_FILE",
-                 Sys.getenv("COPS_BMC_MAP", cops_bmc_map_path()))
+                 Sys.getenv("COPS_BMC_MAP",
+                            file.path(Sys.getenv("COPS_APP_DIR", "/opt/COPS"),
+                                      "config", "bmc_map.txt")))
     }
     p
   }

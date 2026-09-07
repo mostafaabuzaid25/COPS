@@ -21,43 +21,49 @@ write_executable <- function(path, lines) {
   Sys.chmod(path, mode = "0755")
 }
 
-write_executable(file.path(fake_bin, "ssh"), c(
+# In-band transport now goes over the node exporter HTTP API through the
+# cops-sel-discover / cops-sel-fanout helpers.  These fixtures stand in for
+# the HTTP layer: discovery returns the Slurm node list, and the fan-out
+# writes "node: <line>" output identical to what the real helper produces
+# from exporter responses.
+write_executable(file.path(fake_bin, "cops-sel-discover"), c(
   "#!/bin/bash",
-  "printf '%s\\n' node01t nodet02"
+  "printf '%s\\n' \"$*\" >> \"$COPS_TEST_DISCOVER_ARGS\"",
+  "printf '%s\\n' node01t nodet02 > \"$3\""
 ))
-write_executable(file.path(fake_bin, "pdsh"), c(
+write_executable(file.path(fake_bin, "cops-sel-fanout"), c(
   "#!/bin/bash",
-  "printf '%s\\n' \"$*\" >> \"$COPS_TEST_PDSH_ARGS\"",
-  "case \"$*\" in",
-  "  *node04*)",
-  "    case \"$*\" in",
-  "      *'sel clear'*) printf '%s\\n' 'node04: __COPS_CLEAR_RC__=0' 'node04: SEL has no entries' 'node04: __COPS_VERIFY_RC__=0' ;;",
-  "      *) printf '%s\\n' 'node04: SEL has no entries' 'node04: __COPS_COLLECT_RC__=0' ;;",
-  "    esac",
-  "    exit 0",
-  "    ;;",
-  "esac",
-  "case \"$*\" in",
-  "  *\"sel clear\"*)",
-  "    printf '%s\\n' \\",
-  "      'node01t: __COPS_CLEAR_RC__=0' \\",
-  "      'node01t: SEL has no entries' \\",
-  "      'node01t: __COPS_VERIFY_RC__=0' \\",
-  "      'nodet02: __COPS_CLEAR_RC__=0' \\",
-  "      'nodet02: 0002 | 08/31/2026 | 01:00:00 | Power Supply | Failure detected | Asserted' \\",
-  "      'nodet02: __COPS_VERIFY_RC__=22' \\",
-  "      'nodet02: __COPS_REMAINING__=1'",
-  "    exit 1",
-  "    ;;",
-  "  *)",
-  "    printf '%s\\n' \\",
-  "      'node01t: SEL has no entries' \\",
-  "      'node01t: __COPS_COLLECT_RC__=0' \\",
-  "      'nodet02: 0003 | 08/31/2026 | 01:10:00 | Fan | Lower non-critical | Asserted' \\",
-  "      'nodet02: __COPS_COLLECT_RC__=0'",
-  "    exit 0",
-  "    ;;",
-  "esac"
+  "# args: <targets> <out> <err> <rc> <action> [port]",
+  "targets=$1 out=$2 err=$3 rcfile=$4 action=$5",
+  "printf '%s\\n' \"$*\" >> \"$COPS_TEST_FANOUT_ARGS\"",
+  "echo 0 > \"$rcfile\"",
+  ": > \"$out\"; : > \"$err\"",
+  "if grep -q node04 \"$targets\"; then",
+  "  if [ \"$action\" = clear ]; then",
+  "    printf '%s\\n' 'node04: __COPS_CLEAR_RC__=0' 'node04: SEL has no entries' 'node04: __COPS_VERIFY_RC__=0' > \"$out\"",
+  "  else",
+  "    printf '%s\\n' 'node04: SEL has no entries' 'node04: __COPS_COLLECT_RC__=0' > \"$out\"",
+  "  fi",
+  "  exit 0",
+  "fi",
+  "if [ \"$action\" = clear ]; then",
+  "  printf '%s\\n' \\",
+  "    'node01t: __COPS_CLEAR_RC__=0' \\",
+  "    'node01t: SEL has no entries' \\",
+  "    'node01t: __COPS_VERIFY_RC__=0' \\",
+  "    'nodet02: __COPS_CLEAR_RC__=0' \\",
+  "    'nodet02: 0002 | 08/31/2026 | 01:00:00 | Power Supply | Failure detected | Asserted' \\",
+  "    'nodet02: __COPS_VERIFY_RC__=22' \\",
+  "    'nodet02: __COPS_REMAINING__=1' > \"$out\"",
+  "  echo 1 > \"$rcfile\"",
+  "  exit 0",
+  "fi",
+  "printf '%s\\n' \\",
+  "  'node01t: SEL has no entries' \\",
+  "  'node01t: __COPS_COLLECT_RC__=0' \\",
+  "  'nodet02: 0003 | 08/31/2026 | 01:10:00 | Fan | Lower non-critical | Asserted' \\",
+  "  'nodet02: __COPS_COLLECT_RC__=0' > \"$out\"",
+  "exit 0"
 ))
 write_executable(file.path(fake_bin, "ipmitool"), c(
   "#!/bin/bash",
@@ -119,7 +125,9 @@ write_snapshot()
 
 old_env <- Sys.getenv(c("PATH", "COPS_COLLECTION_DIR", "COPS_COLLECTION_FILE", "COPS_CLUSTERS_CONFIG",
                         "COPS_APP_DIR", "COPS_SEL_ARCHIVE_DIR", "COPS_SEL_LIVE_LOCK",
-                        "COPS_TEST_PDSH_ARGS", "COPS_BMC_CREDS_FILE", "COPS_IPMITOOL",
+                        "COPS_SEL_DISCOVER", "COPS_SEL_FANOUT",
+                        "COPS_TEST_DISCOVER_ARGS", "COPS_TEST_FANOUT_ARGS",
+                        "COPS_BMC_CREDS_FILE", "COPS_IPMITOOL",
                         "COPS_SEL_VERIFY_DELAY", "COPS_TEST_IPMI_ARGS", "COPS_TEST_OOB_CLEARED"),
                       unset = NA_character_)
 on.exit({
@@ -128,7 +136,8 @@ on.exit({
   }
 }, add = TRUE)
 
-args_log <- file.path(root, "pdsh.args")
+fanout_args_log <- file.path(root, "fanout.args")
+discover_args_log <- file.path(root, "discover.args")
 ipmi_args_log <- file.path(root, "ipmi.args")
 credentials <- file.path(root, "credentials.json")
 writeLines(toJSON(list(
@@ -143,7 +152,10 @@ Sys.setenv(
   COPS_APP_DIR = normalizePath("."),
   COPS_SEL_ARCHIVE_DIR = file.path(root, "archive"),
   COPS_SEL_LIVE_LOCK = file.path(root, "sel-live.lock"),
-  COPS_TEST_PDSH_ARGS = args_log,
+  COPS_SEL_DISCOVER = file.path(fake_bin, "cops-sel-discover"),
+  COPS_SEL_FANOUT = file.path(fake_bin, "cops-sel-fanout"),
+  COPS_TEST_DISCOVER_ARGS = discover_args_log,
+  COPS_TEST_FANOUT_ARGS = fanout_args_log,
   COPS_BMC_CREDS_FILE = credentials,
   COPS_IPMITOOL = file.path(fake_bin, "ipmitool"),
   COPS_SEL_VERIFY_DELAY = "0",
@@ -175,8 +187,11 @@ expect_equal(after_clear$nodes$node04$sel$source, "ipmi_inband_live_verified",
 persistent_failure <- fromJSON(file.path(collection_dir, "ipmi", "node02.json"), simplifyVector = FALSE)
 expect_equal(persistent_failure$sel$status, "clear_failed",
              "clear failure state must persist across later snapshot merges")
-expect(grepl("-R ssh", paste(readLines(args_log), collapse = " "), fixed = TRUE),
-       "fan-out must force the SSH pdsh module")
+fanout_calls <- paste(readLines(fanout_args_log), collapse = "\n")
+expect(grepl(" clear ", paste0(" ", fanout_calls, " "), fixed = TRUE),
+       "clear action must reach the in-band fan-out helper")
+expect(file.exists(discover_args_log),
+       "node discovery must go through the exporter discovery helper")
 expect(length(list.files(file.path(root, "archive"), recursive = TRUE)) > 0L,
        "clear must archive evidence first")
 

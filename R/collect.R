@@ -1070,12 +1070,23 @@ cops_collect_nodes <- function(racks = NULL) {
 
   missing_hosts <- setdiff(unique(targets[nzchar(targets)]), processed_hosts)
 
-  if (use_http && length(missing_hosts) > 0L) {
-    # HTTP collection missed some nodes.  Fall back to the legacy SSH/IPMI
-    # collector for those hosts, keeping IPMI power-first semantics.
+  # The HTTP exporter is the runtime collection transport.  Nodes the exporter
+  # did not answer are reported as failed/missing evidence — there is no
+  # silent SSH fallback.  COPS_LEGACY_SSH_FALLBACK=1 is an explicit operator
+  # opt-in kept for the exporter rollout transition; it runs the legacy
+  # SSH/IPMI worker for only the missed hosts.
+  ssh_fallback <- identical(Sys.getenv("COPS_LEGACY_SSH_FALLBACK"), "1")
+  if (use_http && length(missing_hosts) > 0L && !ssh_fallback) {
     cops_fetch_progress_update(
       node = "*", state = "running",
-      message = sprintf("Falling back to legacy SSH/IPMI for %d nodes", length(missing_hosts)))
+      message = sprintf("%d nodes unreachable via exporter (marked failed)",
+                        length(missing_hosts)))
+  }
+  if (use_http && length(missing_hosts) > 0L && ssh_fallback) {
+    cops_fetch_progress_update(
+      node = "*", state = "running",
+      message = sprintf("COPS_LEGACY_SSH_FALLBACK=1: retrying %d nodes over SSH/IPMI",
+                        length(missing_hosts)))
 
     fallback_tsv <- tempfile("cops-fallback-input-", fileext = ".tsv")
     con <- file(fallback_tsv, "w")
@@ -3226,6 +3237,44 @@ cops_write_slurm_attempt <- function(record, out_dir) {
   invisible(record)
 }
 
+# Fetch the framed Slurm command batch from the exporter on a head/login
+# node.  The exporter's GET /slurm emits the same ---COPS_<SECTION>_START---
+# / _STATUS / _END_ markers the R-side parser expects, so the output feeds
+# cops_parse_slurm_batch_output() unchanged.  Returns a list shaped like
+# exec_remote() output plus `ok`, `message` and `timed_out`.
+cops_slurm_exporter_batch <- function(host, port = 3835L, timeout = 300L) {
+  host <- sub("^[^@]+@", "", cops_or_dash(host, ""))
+  if (!nzchar(host)) {
+    return(list(ok = FALSE, message = "no exporter host configured",
+                stdout = "", status = 127L, stderr = "", timed_out = FALSE))
+  }
+  url <- sprintf("http://%s:%d/slurm", host, as.integer(port))
+  handle <- curl::new_handle(timeout = timeout, connecttimeout = 10)
+  resp <- tryCatch(curl::curl_fetch_memory(url, handle = handle),
+                   error = function(e) e)
+  if (inherits(resp, "error")) {
+    msg <- conditionMessage(resp)
+    timed <- grepl("timed? ?out", msg, ignore.case = TRUE)
+    return(list(ok = FALSE,
+                message = sprintf("exporter http://%s:%d %s: %s", host,
+                                  as.integer(port),
+                                  if (timed) "timed out" else "unreachable",
+                                  msg),
+                stdout = "", status = if (timed) 124L else 255L,
+                stderr = msg, timed_out = timed))
+  }
+  text <- rawToChar(resp$content)
+  Encoding(text) <- "UTF-8"
+  if (resp$status_code != 200L) {
+    return(list(ok = FALSE,
+                message = sprintf("exporter http://%s:%d returned HTTP %d",
+                                  host, as.integer(port), resp$status_code),
+                stdout = text, status = as.integer(resp$status_code),
+                stderr = "", timed_out = FALSE))
+  }
+  list(ok = TRUE, stdout = text, status = 0L, stderr = "", timed_out = FALSE)
+}
+
 #' Collect Slurm data from a single cluster. Designed to run in its own
 #' parallel::mcparallel process so each cluster gets an independent SSH
 #' session and a parent-enforced transport deadline.
@@ -3237,28 +3286,40 @@ cops_collect_one_slurm_cluster <- function(cl, i, total, keyfile = NULL) {
                              failed = names(COPS_SLURM_SECTIONS)))
   }
   login <- if (!is.null(cl$login_node)) cl$login_node else if (!is.null(cl$head_node)) cl$head_node else name
-  user <- if (!is.null(cl$ssh_user)) cl$ssh_user else if (!is.null(cl$ssh_username)) cl$ssh_username else "root"
   out_dir <- file.path(COPS_SLURM_DIR, name)
   dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
 
   attempted_at <- cops_timestamp()
 
-  session <- connect_cluster(login, user = user, keyfile = keyfile)
-  if (is.null(session)) {
+  # Slurm collection goes over the native exporter HTTP API: the exporter on
+  # the head/login node runs the same framed command batch locally and
+  # returns the delimited sections.  No SSH transport remains on this path —
+  # an unreachable exporter yields an honest "failed" source state rather
+  # than a silent fallback.
+  port <- suppressWarnings(as.integer(cl$exporter_port %||% ""))
+  if (is.null(port) || is.na(port) || port < 1L) {
+    port <- suppressWarnings(as.integer(Sys.getenv("COPS_EXPORTER_PORT", "3835")))
+  }
+  if (is.na(port) || port < 1L) port <- 3835L
+  http_host <- sub("^[^@]+@", "", cops_or_dash(
+    cl$exporter_host %||% login, ""))
+
+  command_timeout <- cops_slurm_command_timeout()
+  combined <- cops_slurm_exporter_batch(
+    http_host, port = port,
+    timeout = cops_slurm_cluster_timeout(command_timeout))
+  if (!isTRUE(combined$ok)) {
     rec <- list(cluster = name,
                 display_name = if (!is.null(cl$public_name)) cl$public_name else name,
                 login_node = login, attempted_at = attempted_at, state = "failed",
-                message = sprintf("cannot SSH to %s", login),
+                message = combined$message,
+                transport = "exporter_http",
                 failed_sections = unname(names(COPS_SLURM_SECTIONS)))
     cops_write_slurm_attempt(rec, out_dir)
     return(cops_slurm_result(name, "failed", rec$message,
-                             failed = names(COPS_SLURM_SECTIONS)))
+                             failed = names(COPS_SLURM_SECTIONS),
+                             timed_out = isTRUE(combined$timed_out)))
   }
-  on.exit(disconnect_remote(session), add = TRUE)
-
-  command_timeout <- cops_slurm_command_timeout()
-  combined <- exec_remote(session, cops_slurm_batch_command(command_timeout),
-                          timeout = command_timeout * length(COPS_SLURM_SECTIONS) + 10L)
   parsed <- cops_parse_slurm_batch_output(combined$stdout, combined$status, combined$stderr)
   pieces <- parsed$pieces
   state <- if (isTRUE(parsed$complete)) "collected" else if (length(parsed$succeeded)) "partial" else "failed"

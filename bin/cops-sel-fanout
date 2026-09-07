@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""cops-sel-fanout — HTTP fan-out for in-band SEL collect/clear.
+
+Usage:
+    cops-sel-fanout <targets_file> <out.txt> <err.txt> <rc_file> <action> [port]
+
+<targets_file> has one node name per line.  For "refresh" each node is read
+with GET /api/v1/sel; for "clear" the token-gated POST /api/v1/sel/clear is
+used.  Output is written in the "node: <line>" format the cops-sel-live
+parser expects — identical to what `pdsh -R ssh` produced.  Per-node
+failures emit an explicit __COPS_<X>_RC__=255 marker plus an error line so
+the failure is unambiguous evidence rather than a missing marker.
+
+Token resolution for clear: COPS_EXPORTER_TOKEN, then the file named by
+COPS_EXPORTER_TOKEN_FILE (default /etc/cops-hpc-ops/exporter.token).
+"""
+
+import json
+import os
+import sys
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+
+
+def main():
+    targets_path, out_path, err_path, rc_path, action = sys.argv[1:6]
+    port = sys.argv[6] if len(sys.argv) > 6 else os.environ.get(
+        "COPS_EXPORTER_PORT", "3835")
+
+    token = os.environ.get("COPS_EXPORTER_TOKEN", "")
+    if not token:
+        token_file = os.environ.get(
+            "COPS_EXPORTER_TOKEN_FILE", "/etc/cops-hpc-ops/exporter.token")
+        try:
+            with open(token_file, encoding="utf-8") as handle:
+                token = handle.readline().strip()
+        except OSError:
+            token = ""
+
+    marker = "COLLECT_RC" if action == "refresh" else "CLEAR_RC"
+
+    with open(targets_path, encoding="utf-8") as handle:
+        targets = [line.strip() for line in handle if line.strip()]
+
+    def fetch(node):
+        if action == "clear":
+            req = urllib.request.Request(
+                "http://%s:%s/api/v1/sel/clear" % (node, port),
+                data=b"{}", method="POST",
+                headers={"Content-Type": "application/json",
+                         "X-COPS-Token": token})
+        else:
+            req = urllib.request.Request(
+                "http://%s:%s/api/v1/sel" % (node, port))
+        try:
+            with urllib.request.urlopen(req, timeout=90) as resp:
+                payload = json.loads(resp.read().decode("utf-8", "replace"))
+        except Exception as exc:
+            return node, None, "exporter request failed: %s" % exc
+        if not payload.get("ok"):
+            err = payload.get("error") or {}
+            return node, None, str(err.get("message") or "exporter error")
+        return node, (payload.get("data") or {}).get("raw") or "", None
+
+    failures = 0
+    with open(out_path, "w", encoding="utf-8") as out, \
+            open(err_path, "w", encoding="utf-8") as err, \
+            ThreadPoolExecutor(max_workers=32) as pool:
+        for node, raw, error in pool.map(fetch, targets):
+            if raw is None:
+                failures += 1
+                out.write("%s: __COPS_%s__=255\n" % (node, marker))
+                err.write("%s: %s\n" % (node, error))
+                continue
+            for line in raw.splitlines():
+                out.write("%s: %s\n" % (node, line))
+    with open(rc_path, "w") as handle:
+        handle.write("%d\n" % (1 if failures else 0))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

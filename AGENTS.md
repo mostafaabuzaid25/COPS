@@ -61,8 +61,16 @@ Exit codes:
 
 ```bash
 sudo systemctl restart cops-hpc-ops-shiny cops-hpc-ops-websockify
-systemctl is-active cops-hpc-ops-shiny cops-hpc-ops-websockify cops-hpc-ops-refresh cops-hpc-ops-audit-tailer
+systemctl is-active cops-hpc-ops-shiny cops-hpc-ops-websockify cops-hpc-ops-refresh cops-hpc-ops-audit-tailer cops-hpc-ops-api
 ```
+
+- Backend API: `bin/cops-api` → `cops-hpc-ops-api.service`, `127.0.0.1:8000`,
+  `X-COPS-Token` from `COPS_API_TOKEN` or `/etc/cops-hpc-ops/api.token`.
+- Node exporter: `bin/cops-exporter`, port 3835 (`COPS_EXPORTER_PORT`); serves
+  legacy `GET /`, `/slurm`, `/health`, `/telemetry` plus structured
+  `/api/v1/*` endpoints. POST actions (Slurm drain/resume, SEL clear) need
+  `X-COPS-Token` from `COPS_EXPORTER_TOKEN` or
+  `/etc/cops-hpc-ops/exporter.token` — see `docs/api-migration.md`.
 
 ## Audit log tailer
 

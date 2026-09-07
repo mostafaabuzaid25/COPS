@@ -1,0 +1,40 @@
+#!/usr/bin/env python3
+"""cops-sel-discover — list Slurm node names via the head node's exporter.
+
+Usage:
+    cops-sel-discover <head> <port> <out_file>
+
+GETs http://<head>:<port>/api/v1/slurm/nodes and writes one node name per
+line to <out_file>.  Replaces the legacy `ssh <head> sinfo -N -h -o %n`.
+"""
+
+import json
+import sys
+import urllib.request
+
+
+def main():
+    head, port, out_path = sys.argv[1:4]
+    head = head.split("@", 1)[-1]
+    try:
+        with urllib.request.urlopen(
+                "http://%s:%s/api/v1/slurm/nodes" % (head, port),
+                timeout=30) as resp:
+            payload = json.loads(resp.read().decode("utf-8", "replace"))
+    except Exception as exc:
+        sys.stderr.write("exporter discovery failed: %s\n" % exc)
+        return 1
+    if not payload.get("ok"):
+        err = payload.get("error") or {}
+        sys.stderr.write("%s\n" % (err.get("message") or "exporter error"))
+        return 1
+    names = sorted({str(n.get("node") or "").strip()
+                    for n in (payload.get("data") or {}).get("nodes") or []
+                    if n.get("node")})
+    with open(out_path, "w", encoding="utf-8") as handle:
+        handle.writelines(name + "\n" for name in names)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

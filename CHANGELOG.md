@@ -10,6 +10,65 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Runtime SSH removed from collection and action paths
+
+- Slurm collection now goes over the head node's native exporter
+  (`GET /slurm` via `cops_slurm_exporter_batch`) instead of SSH; the framed
+  batch format is unchanged so parsing and staleness semantics are identical.
+- Slurm drain/resume (`cops_slurm_maintain`) now POSTs to the exporter's
+  token-gated `/api/v1/slurm/nodes/<node>/drain|resume` instead of
+  `ssh head scontrol update`. Capability, Time-Machine lock, head-node
+  exclusion, reason validation, and audit are unchanged.
+- Live node telemetry (`cops_telemetry_fetch_cpu`) fetches `GET /telemetry`
+  from the node exporter instead of opening an SSH session; an unreachable
+  exporter simply reports telemetry as unavailable.
+- Single-node refresh (`bin/cops-refresh-node`) fetches the node's raw record
+  over exporter HTTP instead of running `cops-collect-one-node` over SSH.
+- In-band SEL live refresh/clear (`bin/cops-sel-live`) uses the new
+  `bin/cops-sel-discover` / `bin/cops-sel-fanout` HTTP helpers against the
+  node exporters (`GET /api/v1/sel`, token-gated `POST /api/v1/sel/clear`)
+  instead of `ssh`/`pdsh -R ssh`. Verified-clear semantics and failure
+  evidence are unchanged.
+- Watched-service monitoring (`cops_service_monitor_refresh`) queries
+  `GET /api/v1/services?names=...` per host instead of a pdsh fan-out.
+- Slurm cluster-name discovery on Config > Add Cluster queries the head
+  node's exporter (`/api/v1/slurm/cluster_name`) instead of SSH.
+- The silent SSH/IPMI fallback for nodes missed by HTTP collection is
+  removed; missed nodes are reported failed/missing honestly.
+  `COPS_LEGACY_SSH_FALLBACK=1` remains as an explicit operator opt-in for the
+  exporter rollout transition.
+
+### Exporter structured API surface
+
+- `bin/cops-exporter` now serves `/api/v1` endpoints with the normalized
+  `{ok, data, error}` envelope: `health`, `system`, `cpu` (per-core),
+  `memory`, `storage`, `network`, `gpu`, `inventory`, `utilization`,
+  `processes`, `users` (sanitized — argv is never exposed), `services`
+  (optionally `?names=` filtered, with per-unit detail), `sel`,
+  `policy/violations`, and `slurm/*` (`health`, `nodes`, `partitions`,
+  `jobs`, `users`, `utilization`, `accounting`, `cluster_name`).
+- Token-gated POST actions: `/api/v1/slurm/nodes/<node>/drain|resume` and
+  `/api/v1/sel/clear`. Token resolves from `COPS_EXPORTER_TOKEN` or
+  `/etc/cops-hpc-ops/exporter.token`; no token configured means actions fail
+  closed.
+- Protected head/login-node policy: `COPS_EXPORTER_PROTECTED=1` enables
+  `GET /api/v1/policy/violations` to report heavy non-system workloads
+  (detection only — the exporter never kills or throttles).
+- The exporter is now threaded (`ThreadingMixIn`) so slow collectors no
+  longer serialize against quick `/api/v1` reads. Legacy `GET /`, `/slurm`,
+  `/health`, and the new `GET /telemetry` plain-text endpoints are unchanged.
+
+### Fixes
+
+- `cops_bmc_map_path()` no longer recurses into itself when neither the site
+  config nor `COPS_BMC_MAP_FILE`/`COPS_BMC_MAP` provides a path; it now
+  defaults to `config/bmc_map.txt`.
+
+### Docs
+
+- Added `docs/api-migration.md`: the authoritative map of transport paths,
+  the `/api/v1` boundary, remaining SSH uses, and migration stages.
+
 ### Time Machine picker: calendar + time dropdown
 
 - The appbar restore-point selector is now a `dateInput` calendar (bounded

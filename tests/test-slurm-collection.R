@@ -112,10 +112,38 @@ last_good <- list(cluster = "alpha", state = "collected",
 cops_write_json_atomic(last_good, last_good_path)
 last_good_bytes <- readBin(last_good_path, "raw", n = file.info(last_good_path)$size)
 
-connect_cluster <- function(...) structure(list(), class = "mock_ssh")
+# Slurm collection now runs over the native exporter HTTP API on the head
+# node.  Guard the SSH path explicitly: any connect_cluster() call means the
+# no-SSH transport contract regressed.
+connect_cluster <- function(...) stop("SSH transport must not be used for Slurm collection")
 disconnect_remote <- function(...) invisible(NULL)
-exec_remote <- function(...) list(status = 1L, stdout = batch_output(partial_status),
-                                  stderr = "sacct failed")
+exec_remote <- function(...) stop("SSH transport must not be used for Slurm collection")
+
+# An unreachable exporter reports a failed cluster with honest evidence; the
+# attempt record is persisted but no slurm.json is published.
+cops_slurm_exporter_batch <- function(host, port, timeout) {
+  list(ok = FALSE, message = "exporter http://beta-head:3835 unreachable: refused",
+       stdout = "", status = 255L, stderr = "refused", timed_out = FALSE)
+}
+unreachable <- cops_collect_one_slurm_cluster(
+  list(name = "beta", login_node = "beta-head"), 1L, 1L)
+expect_equal(unreachable$state, "failed",
+             "unreachable exporter reports failed with no SSH fallback")
+beta_dir <- file.path(COPS_SLURM_DIR, "beta")
+beta_attempt <- jsonlite::fromJSON(file.path(beta_dir, "last_attempt.json"),
+                                   simplifyVector = FALSE)
+expect_equal(beta_attempt$state, "failed",
+             "unreachable exporter attempt diagnostics are persisted")
+expect(grepl("exporter", beta_attempt$message, fixed = TRUE),
+       "failure message names the exporter transport")
+expect(!file.exists(file.path(beta_dir, "slurm.json")),
+       "failed exporter attempt does not publish a scheduler snapshot")
+
+# A partial command set still preserves last-known-good snapshot bytes.
+cops_slurm_exporter_batch <- function(host, port, timeout) {
+  list(ok = TRUE, status = 1L, stdout = batch_output(partial_status),
+       stderr = "sacct failed", timed_out = FALSE)
+}
 attempt <- cops_collect_one_slurm_cluster(
   list(name = "alpha", public_name = "Alpha", login_node = "alpha-head"),
   1L, 1L)
@@ -128,7 +156,10 @@ expect_equal(attempt_record$state, "partial", "partial attempt is retained separ
 expect_equal(attempt_record$sacct$status, 2L, "attempt records the exact failing exit status")
 
 # A fully successful generation atomically replaces the published snapshot.
-exec_remote <- function(...) list(status = 0L, stdout = batch_output(), stderr = "")
+cops_slurm_exporter_batch <- function(host, port, timeout) {
+  list(ok = TRUE, status = 0L, stdout = batch_output(), stderr = "",
+       timed_out = FALSE)
+}
 success <- cops_collect_one_slurm_cluster(
   list(name = "alpha", public_name = "Alpha", login_node = "alpha-head"),
   1L, 1L)
@@ -176,8 +207,8 @@ all_partial <- cops_collect_slurm(
 expect_equal(all_partial$state, "partial",
              "successful sections with no complete cluster remain partial, not failed or done")
 
-# A non-responsive SSH worker is terminated by the parent-side deadline and
-# converted into explicit timeout evidence quickly.
+# A non-responsive collection worker is terminated by the parent-side deadline
+# and converted into explicit timeout evidence quickly.
 cops_collect_one_slurm_cluster <- function(cl, i, total, keyfile = NULL) {
   Sys.sleep(5)
   cops_slurm_result(cl$name, "collected")

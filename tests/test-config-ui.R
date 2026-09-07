@@ -5,6 +5,7 @@ source("R/site.R")
 source("R/utils.R")
 source("R/ui_components.R")
 source("R/auth_ui.R")
+source("R/security_config.R")
 source("R/https_security.R")
 
 expect <- function(value, message) if (!isTRUE(value)) stop(message, call. = FALSE)

@@ -91,6 +91,76 @@ cops_service_monitor_command <- function(services) {
     "printf '__COPS_SVC__\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' \"$s\" \"$load\" \"$active\" \"$sub\" \"$file\" \"$result\"; done")
 }
 
+# Watched-service queries go over the node exporter HTTP API — no SSH/pdsh.
+# Each host is asked once for the watched unit set and the response is
+# emitted as "host: __COPS_SVC__\t..." lines identical to the legacy pdsh
+# output, so cops_service_monitor_parse() consumes it unchanged.
+cops_service_exporter_collect <- function(hosts, services, fanout = 32L,
+                                          connect_timeout = 8,
+                                          command_timeout = 20) {
+  port <- suppressWarnings(as.integer(Sys.getenv("COPS_EXPORTER_PORT", "3835")))
+  if (is.na(port) || port < 1L) port <- 3835L
+  names_param <- paste(utils::URLencode(services, reserved = TRUE), collapse = ",")
+
+  fetch_host <- function(host) {
+    url <- sprintf("http://%s:%d/api/v1/services?names=%s", host, port, names_param)
+    handle <- curl::new_handle(timeout = command_timeout,
+                               connecttimeout = connect_timeout)
+    resp <- tryCatch(curl::curl_fetch_memory(url, handle = handle),
+                     error = function(e) e)
+    if (inherits(resp, "error") || resp$status_code != 200L) {
+      msg <- if (inherits(resp, "error")) conditionMessage(resp) else
+        sprintf("HTTP %d", resp$status_code)
+      return(list(host = host, err = msg))
+    }
+    parsed <- tryCatch(jsonlite::fromJSON(rawToChar(resp$content),
+                                          simplifyVector = FALSE),
+                       error = function(e) NULL)
+    if (is.null(parsed) || !isTRUE(parsed$ok)) {
+      status <- if (!is.null(parsed$error$status)) parsed$error$status else ""
+      if (identical(status, "unsupported"))
+        return(list(host = host, no_systemd = TRUE))
+      return(list(host = host, err = cops_or_dash(parsed$error$message,
+                                                  "exporter error")))
+    }
+    list(host = host, services = parsed$data$services %||% list())
+  }
+
+  results <- if (requireNamespace("parallel", quietly = TRUE) &&
+                 length(hosts) > 1L) {
+    parallel::mclapply(hosts, fetch_host,
+                       mc.cores = max(1L, min(fanout, 32L)))
+  } else {
+    lapply(hosts, fetch_host)
+  }
+
+  out_lines <- character(0)
+  err_lines <- character(0)
+  for (r in results) {
+    if (is.null(r)) next
+    if (isTRUE(r$no_systemd)) {
+      out_lines <- c(out_lines, sprintf("%s: __COPS_NO_SYSTEMD__", r$host))
+      next
+    }
+    if (!is.null(r$err)) {
+      err_lines <- c(err_lines, sprintf("%s: %s", r$host, r$err))
+      next
+    }
+    for (svc in r$services) {
+      out_lines <- c(out_lines, sprintf(
+        "%s: __COPS_SVC__\t%s\t%s\t%s\t%s\t%s\t%s",
+        r$host, cops_or_dash(svc$name, ""),
+        cops_or_dash(svc$load_state, ""),
+        cops_or_dash(svc$active_state, ""),
+        cops_or_dash(svc$sub_state, ""),
+        cops_or_dash(svc$unit_file_state, ""),
+        cops_or_dash(svc$result, "")))
+    }
+  }
+  list(status = 0L, stdout = paste(out_lines, collapse = "\n"),
+       stderr = paste(err_lines, collapse = "\n"))
+}
+
 cops_service_group_pdsh_lines <- function(text) {
   grouped <- list()
   for (line in strsplit(cops_or_dash(text, ""), "\n", fixed = TRUE)[[1]]) {
@@ -135,9 +205,12 @@ cops_service_monitor_parse <- function(result, hosts, services, now = Sys.time()
   list(generated_at = now_text, duration_seconds = NA_real_, nodes = nodes)
 }
 
-# Run at most one pdsh fan-out for every enabled service rule. Remote work is
-# deliberately completed before the caller begins its SQLite write transaction.
-cops_service_monitor_refresh <- function(data, con = NULL, now = Sys.time(), collector = exec_pdsh) {
+# Run at most one fan-out per watched host for every enabled service rule.
+# Remote work is deliberately completed before the caller begins its SQLite
+# write transaction.  The default collector queries node exporters over HTTP;
+# the `collector` seam remains so tests can inject fixtures.
+cops_service_monitor_refresh <- function(data, con = NULL, now = Sys.time(),
+                                         collector = cops_service_exporter_collect) {
   close_con <- is.null(con)
   con <- if (is.null(con)) cops_notify_db() else con
   on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
@@ -167,8 +240,8 @@ cops_service_monitor_refresh <- function(data, con = NULL, now = Sys.time(), col
     }
   }
   if (length(collectable)) {
-    command <- cops_service_monitor_command(all_services)
-    result <- collector(collectable, command, fanout = min(64L, max(1L, length(collectable))),
+    result <- collector(collectable, all_services,
+                        fanout = min(64L, max(1L, length(collectable))),
                         connect_timeout = 8, command_timeout = 20)
     parsed <- cops_service_monitor_parse(result, collectable, all_services, now)
     for (host in collectable) {

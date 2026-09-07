@@ -6,8 +6,8 @@
 #   --clear  Archive current evidence, clear every reachable SEL, verify that
 #            only the expected reset record remains, and publish fresh data.
 #
-# The cluster head supplies Slurm node names. pdsh itself runs locally on the
-# COPS management host and is forced to use SSH; the system pdsh default is rsh.
+# The cluster head supplies Slurm node names and the in-band fan-out both go
+# over the native exporter HTTP API — no SSH/pdsh transport remains.
 
 set -euo pipefail
 
@@ -29,7 +29,9 @@ elif [ "$#" -gt 0 ]; then
   exit 64
 fi
 
-for command in python3 ssh pdsh flock; do
+EXPORTER_PORT="${COPS_EXPORTER_PORT:-3835}"
+
+for command in python3 flock; do
   if ! command -v "$command" >/dev/null 2>&1; then
     echo "[cops-sel-live] Required command is unavailable: $command" >&2
     exit 1
@@ -85,6 +87,11 @@ fi
 printf '%s\n' "$$" > "$COLLECTION_LOCK/pid"
 
 SEL_TMP=$(mktemp -d /tmp/cops_sel_live_XXXXXX)
+
+# In-band transport helpers.  Both talk to the per-node exporter HTTP API;
+# COPS_SEL_DISCOVER/COPS_SEL_FANOUT exist so tests can substitute fixtures.
+SEL_DISCOVER="${COPS_SEL_DISCOVER:-$APP_DIR/bin/cops-sel-discover}"
+SEL_FANOUT="${COPS_SEL_FANOUT:-$APP_DIR/bin/cops-sel-fanout}"
 
 echo "[cops-sel-live] Starting verified live SEL ${ACTION}..."
 
@@ -189,12 +196,10 @@ if [ ! -s "$SEL_TMP/heads.tsv" ]; then
 fi
 
 # Every reachable node emits an explicit marker. This distinguishes a valid
-# empty SEL from an unreachable host or failed ipmitool command.
-COLLECT_COMMAND='sel_output=$(ipmitool sel elist 2>&1); sel_rc=$?; printf "%s\n" "$sel_output"; printf "__COPS_COLLECT_RC__=%s\n" "$sel_rc"; exit "$sel_rc"'
-
-# BMCs erase SEL asynchronously. After requesting clear, poll for up to 16
-# seconds and accept only an empty log or the expected reset/cleared audit row.
-CLEAR_COMMAND='clear_output=$(ipmitool sel clear 2>&1); clear_rc=$?; printf "%s\n" "$clear_output"; printf "__COPS_CLEAR_RC__=%s\n" "$clear_rc"; if [ "$clear_rc" -ne 0 ]; then exit "$clear_rc"; fi; attempt=0; verify_rc=1; remaining=unknown; while [ "$attempt" -lt 8 ]; do sleep 2; verify_output=$(ipmitool sel elist 2>&1); verify_rc=$?; if [ "$verify_rc" -eq 0 ]; then remaining=$(printf "%s\n" "$verify_output" | grep -F "|" | grep -Eiv "log area (reset|cleared)|sel.*(reset|cleared)" | wc -l); if [ "$remaining" -eq 0 ]; then printf "%s\n" "$verify_output"; printf "__COPS_VERIFY_RC__=0\n"; exit 0; fi; fi; attempt=$((attempt + 1)); done; printf "%s\n" "$verify_output"; printf "__COPS_VERIFY_RC__=%s\n" "$verify_rc"; printf "__COPS_REMAINING__=%s\n" "$remaining"; exit 22'
+# empty SEL from an unreachable host or failed ipmitool command.  The exporter
+# on each node runs the collect/clear command locally (SEL_COLLECT_SCRIPT /
+# SEL_CLEAR_SCRIPT in bin/cops-exporter, identical to the old in-band command
+# strings) and returns the raw output with __COPS_*__ markers intact.
 
 cluster_index=0
 while IFS=$'\t' read -r cluster head; do
@@ -203,8 +208,8 @@ while IFS=$'\t' read -r cluster head; do
   key=$(printf '%03d_%s' "$cluster_index" "$cluster" | tr -c 'A-Za-z0-9_.-' '_')
   (
     echo "[cops-sel-live] $cluster: discovering nodes from $head..."
-    if ! ssh -o BatchMode=yes -o ConnectTimeout=10 "$head" \
-      "sinfo -N -h -o '%n' 2>/dev/null" > "$SEL_TMP/${key}.raw-targets" \
+    if ! "$SEL_DISCOVER" "$head" "$EXPORTER_PORT" \
+      "$SEL_TMP/${key}.raw-targets" \
       2>"$SEL_TMP/${key}.discovery.err"; then
       echo "[cops-sel-live] $cluster: node discovery failed" >&2
       : > "$SEL_TMP/${key}.discovery.failed"
@@ -234,25 +239,17 @@ PYFILTER
       echo "[cops-sel-live] $cluster: no nodes discovered"
       exit 0
     fi
-    node_list=$(paste -sd, "$SEL_TMP/${key}.targets")
     echo "[cops-sel-live] $cluster: $target_count nodes; ${ACTION} fan-out started"
 
-    remote_command="$COLLECT_COMMAND"
-    command_timeout=35
-    if [ "$ACTION" = "clear" ]; then
-      remote_command="$CLEAR_COMMAND"
-      command_timeout=55
-    fi
-
-    # pdsh returns non-zero when any host fails. Preserve that outcome in the
-    # per-node output instead of aborting the other clusters.
+    # HTTP fan-out over the node exporters. Failures are preserved per-node
+    # (explicit failure marker + error line) instead of aborting the cluster.
     set +e
-    pdsh -R ssh -w "$node_list" -f 32 -t 10 -u "$command_timeout" \
-      "$remote_command" > "$SEL_TMP/${key}.txt" 2> "$SEL_TMP/${key}.err"
-    pdsh_rc=$?
+    "$SEL_FANOUT" "$SEL_TMP/${key}.targets" \
+      "$SEL_TMP/${key}.txt" "$SEL_TMP/${key}.err" \
+      "$SEL_TMP/${key}.fanout_rc" "$ACTION" "$EXPORTER_PORT"
     set -e
-    printf '%s\n' "$pdsh_rc" > "$SEL_TMP/${key}.pdsh_rc"
-    echo "[cops-sel-live] $cluster: fan-out completed (pdsh rc=$pdsh_rc)"
+    fanout_rc=$(cat "$SEL_TMP/${key}.fanout_rc" 2>/dev/null || echo 1)
+    echo "[cops-sel-live] $cluster: fan-out completed (http rc=$fanout_rc)"
   ) &
   PIDS="$PIDS $!"
 done < "$SEL_TMP/heads.tsv"
@@ -301,21 +298,14 @@ fi
 
 if [ -s "$SEL_TMP/oob-fallback.map" ]; then
   fallback_count=$(wc -l < "$SEL_TMP/oob-fallback.map")
-  fallback_nodes=$(cut -f1 "$SEL_TMP/oob-fallback.map" | paste -sd,)
-  fallback_command="$COLLECT_COMMAND"
-  fallback_timeout=35
-  if [ "$ACTION" = "clear" ]; then
-    fallback_command="$CLEAR_COMMAND"
-    fallback_timeout=55
-  fi
+  cut -f1 "$SEL_TMP/oob-fallback.map" > "$SEL_TMP/oob-fallback.hosts"
   echo "[cops-sel-live] In-band fallback: $fallback_count failed LANplus targets; ${ACTION} fan-out started"
   set +e
-  pdsh -R ssh -w "$fallback_nodes" -f 32 -t 10 -u "$fallback_timeout" \
-    "$fallback_command" > "$SEL_TMP/oob-fallback.raw.txt" \
-    2> "$SEL_TMP/oob-fallback.raw.err"
+  "$SEL_FANOUT" "$SEL_TMP/oob-fallback.hosts" \
+    "$SEL_TMP/oob-fallback.raw.txt" "$SEL_TMP/oob-fallback.raw.err" \
+    "$SEL_TMP/oob-fallback.fanout_rc" "$ACTION" "$EXPORTER_PORT"
   fallback_rc=$?
   set -e
-  printf '%s\n' "$fallback_rc" > "$SEL_TMP/oob-fallback.pdsh_rc"
   python3 - "$SEL_TMP/oob-fallback.map" \
     "$SEL_TMP/oob-fallback.raw.txt" "$SEL_TMP/oob-fallback.txt" \
     "$SEL_TMP/oob-fallback.raw.err" "$SEL_TMP/oob-fallback.err" <<'PYFALLBACKOUTPUT'
@@ -344,7 +334,7 @@ def rewrite(source, destination):
 rewrite(raw_out, clean_out)
 rewrite(raw_err, clean_err)
 PYFALLBACKOUTPUT
-  echo "[cops-sel-live] In-band fallback completed (pdsh rc=$fallback_rc)"
+  echo "[cops-sel-live] In-band fallback completed (http rc=$fallback_rc)"
 fi
 
 echo "[cops-sel-live] Verifying results and publishing an atomic snapshot..."
