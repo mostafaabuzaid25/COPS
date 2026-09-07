@@ -11,9 +11,80 @@
 # Restoring a record replaces only the COPS merged observation file. It never
 # runs a command on a node, changes Slurm, or sends a BMC power operation.
 
-cops_snapshot_env_int <- function(name, default, minimum = 1L) {
-  value <- suppressWarnings(as.integer(Sys.getenv(name, as.character(default))))
-  if (is.na(value) || value < minimum) as.integer(default) else value
+# Time Machine tunables resolve in this order:
+#   1. COPS_SNAPSHOT_* environment variable (ops override, always wins)
+#   2. The settings JSON written from Config > Time Machine
+#   3. The built-in default
+cops_snapshot_settings_path <- function() {
+  configured <- Sys.getenv("COPS_SNAPSHOT_SETTINGS", "")
+  if (nzchar(configured)) return(configured)
+  ops_dir <- "/etc/cops-hpc-ops"
+  if (exists("cops_site", mode = "function")) {
+    coll <- suppressWarnings(as.character(
+      tryCatch(cops_site()$collection_dir, error = function(e) "")))[1L]
+    if (!is.na(coll) && nzchar(coll)) ops_dir <- dirname(coll)
+  }
+  file.path(ops_dir, "time-machine.json")
+}
+
+cops_snapshot_settings <- function() {
+  path <- cops_snapshot_settings_path()
+  if (!file.exists(path)) return(list())
+  value <- tryCatch(jsonlite::fromJSON(path, simplifyVector = TRUE),
+                    error = function(e) NULL)
+  if (is.list(value)) value else list()
+}
+
+cops_snapshot_save_settings <- function(settings) {
+  path <- cops_snapshot_settings_path()
+  dir <- dirname(path)
+  if (!dir.exists(dir)) dir.create(dir, recursive = TRUE, mode = "0700")
+  tmp <- tempfile(".cops-tm-cfg-", tmpdir = dir, fileext = ".json")
+  on.exit(if (file.exists(tmp)) unlink(tmp), add = TRUE)
+  jsonlite::write_json(settings, tmp, auto_unbox = TRUE, pretty = TRUE)
+  tryCatch(Sys.chmod(tmp, "0600"), error = function(e) NULL)
+  if (!file.rename(tmp, path)) stop("Could not publish the Time Machine settings file")
+  invisible(path)
+}
+
+cops_snapshot_env_int <- function(name, default, minimum = 1L, settings_key = NULL) {
+  raw <- Sys.getenv(name, "")
+  if (nzchar(raw)) {
+    value <- suppressWarnings(as.integer(raw))
+    return(if (is.na(value) || value < minimum) as.integer(default) else value)
+  }
+  if (!is.null(settings_key)) {
+    value <- suppressWarnings(as.integer(cops_snapshot_settings()[[settings_key]]))
+    if (length(value) == 1L && !is.na(value) && value >= minimum) return(value)
+  }
+  as.integer(default)
+}
+
+# Effective values plus where each came from, for Config > Time Machine.
+cops_snapshot_effective_settings <- function() {
+  settings <- cops_snapshot_settings()
+  src <- function(env, key) {
+    if (nzchar(Sys.getenv(env, ""))) return("environment")
+    if (!is.null(settings[[key]])) return("settings file")
+    "default"
+  }
+  list(
+    history_days = cops_snapshot_env_int("COPS_SNAPSHOT_HISTORY_DAYS", 30L,
+                                         settings_key = "history_days"),
+    restore_days = cops_snapshot_env_int("COPS_SNAPSHOT_RESTORE_DAYS", 7L,
+                                         settings_key = "restore_days"),
+    restore_interval_s = cops_snapshot_env_int("COPS_SNAPSHOT_RESTORE_INTERVAL", 3600L,
+                                               minimum = 60L, settings_key = "restore_interval_s"),
+    heartbeat_s = cops_snapshot_env_int("COPS_SNAPSHOT_HEARTBEAT", 300L,
+                                        minimum = 30L, settings_key = "heartbeat_s"),
+    history_days_src = src("COPS_SNAPSHOT_HISTORY_DAYS", "history_days"),
+    restore_days_src = src("COPS_SNAPSHOT_RESTORE_DAYS", "restore_days"),
+    restore_interval_s_src = src("COPS_SNAPSHOT_RESTORE_INTERVAL", "restore_interval_s"),
+    heartbeat_s_src = src("COPS_SNAPSHOT_HEARTBEAT", "heartbeat_s"),
+    settings_path = cops_snapshot_settings_path(),
+    db_path = cops_snapshot_db_path(),
+    time_machine_dir = cops_snapshot_time_machine_dir()
+  )
 }
 
 cops_snapshot_db_path <- function() {
@@ -286,8 +357,10 @@ cops_snapshot_prune <- function(con = NULL, now_epoch = as.integer(Sys.time())) 
   own <- is.null(con)
   if (own) con <- cops_snapshot_db()
   on.exit(if (own) DBI::dbDisconnect(con), add = TRUE)
-  history_days <- cops_snapshot_env_int("COPS_SNAPSHOT_HISTORY_DAYS", 30L)
-  restore_days <- cops_snapshot_env_int("COPS_SNAPSHOT_RESTORE_DAYS", 7L)
+  history_days <- cops_snapshot_env_int("COPS_SNAPSHOT_HISTORY_DAYS", 30L,
+                                        settings_key = "history_days")
+  restore_days <- cops_snapshot_env_int("COPS_SNAPSHOT_RESTORE_DAYS", 7L,
+                                        settings_key = "restore_days")
   history_cutoff <- now_epoch - history_days * 86400L
   restore_cutoff <- now_epoch - restore_days * 86400L
   DBI::dbExecute(con, paste(
@@ -316,7 +389,8 @@ cops_snapshot_record <- function(data, raw_bytes, source_path = "", reason = "co
   generated <- cops_snapshot_scalar(data$generated_at,
     cops_snapshot_scalar(data$meta$completed_at, format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")))
   epoch <- cops_snapshot_epoch(generated)
-  interval <- cops_snapshot_env_int("COPS_SNAPSHOT_RESTORE_INTERVAL", 3600L, minimum = 60L)
+  interval <- cops_snapshot_env_int("COPS_SNAPSHOT_RESTORE_INTERVAL", 3600L,
+                                    minimum = 60L, settings_key = "restore_interval_s")
   # Bound semantic reuse to one restore interval.  This keeps long-running,
   # unchanged fleets eligible for retention pruning and periodic restore points
   # while collapsing timestamp-only polls inside the interval.
@@ -367,7 +441,8 @@ cops_snapshot_record <- function(data, raw_bytes, source_path = "", reason = "co
       latest <- DBI::dbGetQuery(con,
         "SELECT node, metric_hash, observed_epoch FROM node_latest")
       latest_map <- if (nrow(latest)) split(latest, latest$node) else list()
-      heartbeat <- cops_snapshot_env_int("COPS_SNAPSHOT_HEARTBEAT", 300L, minimum = 30L)
+      heartbeat <- cops_snapshot_env_int("COPS_SNAPSHOT_HEARTBEAT", 300L,
+                                         minimum = 30L, settings_key = "heartbeat_s")
       rows <- lapply(names(data$nodes), function(key) {
         row <- cops_snapshot_node_row(data$nodes[[key]], key, snapshot_id, observed_at, epoch)
         prior <- latest_map[[row$node[1L]]]

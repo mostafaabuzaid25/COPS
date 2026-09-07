@@ -10,6 +10,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Config > Time Machine settings
+
+- New **Config > Time Machine** workspace shows snapshot-history storage KPIs
+  (snapshots, restore points, metric points, payload bytes, active Time
+  Machine state) plus the effective retention/cadence values with their
+  source (default / settings file / environment).
+- `Edit Settings` writes `history_days`, `restore_days`,
+  `restore_interval_s`, and `heartbeat_s` atomically to
+  `/etc/cops-hpc-ops/time-machine.json` (mode 0600, overridable via
+  `COPS_SNAPSHOT_SETTINGS`). Both the app and `bin/cops-snapshot-record`
+  resolve each tunable in order: `COPS_SNAPSHOT_*` environment variable,
+  then the settings file, then the built-in default.
+- Saves are capability-gated (`*`), range-validated, and audit-logged as
+  `time_machine_config`.
+
 ### Node drawer live-history zoom and point callouts
 
 - Clicking a live-history metric card in the node drawer opens a zoomed

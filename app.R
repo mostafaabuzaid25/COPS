@@ -4632,6 +4632,22 @@ server <- function(input, output, session) {
           )
         )),
 
+        tabPanel("Time Machine",
+          cops_config_workspace(
+            "Time Machine",
+            "Tune snapshot-history retention, restore-point cadence, and metric heartbeats for the recorded fleet timeline.",
+            icon_name = "clock-rotate-left",
+            eyebrow = "Snapshot history",
+            badges = tagList(
+              cops_config_badge("SQLite history", "database", "info"),
+              cops_config_badge("Compressed restore points", "box-archive", "good"),
+              cops_config_badge("Read-only restore", "rotate-left", "neutral")
+            ),
+            class = "cops-config-time-machine",
+            uiOutput("cfg_time_machine")
+          )
+        ),
+
         tabPanel("Color Scheme",
           cops_config_workspace(
             "Color Scheme",
@@ -4723,6 +4739,122 @@ server <- function(input, output, session) {
       tags$tbody(cluster_rows)
     ))
   })
+
+  # --- Config: Time Machine / snapshot history --------------------------------
+
+  output$cfg_time_machine <- renderUI({
+    req(session_capability_cached("*"))
+    config_reload()
+    eff <- cops_snapshot_effective_settings()
+    stats <- tryCatch(cops_snapshot_storage_stats(), error = function(e) NULL)
+    active <- tryCatch(cops_snapshot_time_machine_state(), error = function(e) NULL)
+    src_pill <- function(src) {
+      cops_ds_pill(src, switch(src, "settings file" = "info",
+                             "environment" = "warn", "neutral"))
+    }
+    setting_row <- function(label, value, src) {
+      cops_ds_kv(label, tagList(
+        span(class = "cops-ds-value-mono", value),
+        span(style = "margin-left:10px;", src_pill(src))))
+    }
+    fmt_stat <- function(x) {
+      v <- suppressWarnings(as.numeric(x))
+      if (!length(v) || !is.finite(v)) "—" else format(v, big.mark = ",")
+    }
+    cops_config_panel("Snapshot history & restore points",
+      subtitle = paste0("Retention and cadence for the recorded fleet timeline. ",
+                        "A set COPS_SNAPSHOT_* environment variable always overrides the saved value."),
+      icon_name = "clock-rotate-left",
+      actions = tagList(
+        actionButton("cfg_tm_edit", "Edit Settings", icon = icon("pen"),
+                     class = "btn btn-sm btn-default")),
+      cops_ds_kpi_grid(
+        cops_ds_kpi("Snapshots recorded", fmt_stat(stats$snapshots)),
+        cops_ds_kpi("Restore points", fmt_stat(stats$restore_points)),
+        cops_ds_kpi("Metric points", fmt_stat(stats$metric_points)),
+        cops_ds_kpi("Payload storage",
+                    if (!is.null(stats)) cops_history_format_bytes(stats$payload_bytes) else "—"),
+        if (!is.null(active))
+          cops_ds_kpi("Time Machine",
+                      paste("ACTIVE since", active$activated_at), kind = "warn") else NULL
+      ),
+      div(class = "cops-config-kv-grid",
+        setting_row("History retention", sprintf("%d days", eff$history_days), eff$history_days_src),
+        setting_row("Restore-point retention", sprintf("%d days", eff$restore_days), eff$restore_days_src),
+        setting_row("Restore-point interval", cops_ds_uptime(eff$restore_interval_s), eff$restore_interval_s_src),
+        setting_row("Metric heartbeat", cops_ds_uptime(eff$heartbeat_s), eff$heartbeat_s_src),
+        cops_ds_kv("Settings file", eff$settings_path, wide = TRUE),
+        cops_ds_kv("History database", eff$db_path, wide = TRUE),
+        cops_ds_kv("Restore staging", eff$time_machine_dir, wide = TRUE))
+    )
+  })
+
+  observeEvent(input$cfg_tm_edit, {
+    if (!cops_guard_capability(authenticated, session_user, "*", session,
+                               session_token)) return()
+    eff <- cops_snapshot_effective_settings()
+    showModal(modalDialog(
+      title = "Edit Time Machine Settings",
+      size = "m", easyClose = TRUE,
+      tagList(
+        div(class = "cops-muted",
+            "Saved values apply to the app and to the snapshot recorder on the next cycle. ",
+            "A COPS_SNAPSHOT_* environment variable, when set, always wins."),
+        numericInput("cfg_tm_history_days", "History retention (days)",
+                     value = eff$history_days, min = 1, max = 3650, width = "200px"),
+        numericInput("cfg_tm_restore_days", "Restore-point retention (days)",
+                     value = eff$restore_days, min = 1, max = 365, width = "200px"),
+        numericInput("cfg_tm_restore_interval", "Restore-point interval (seconds)",
+                     value = eff$restore_interval_s, min = 60, width = "200px"),
+        numericInput("cfg_tm_heartbeat", "Metric heartbeat (seconds)",
+                     value = eff$heartbeat_s, min = 30, width = "200px"),
+        div(class = "cops-muted",
+            sprintf("Saved to %s (mode 0600).", cops_snapshot_settings_path()))
+      ),
+      footer = tagList(
+        modalButton("Cancel"),
+        actionButton("cfg_tm_save", "Save", class = "btn btn-success")
+      )
+    ))
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$cfg_tm_save, {
+    if (!cops_guard_capability(authenticated, session_user, "*", session,
+                               session_token)) return()
+    to_int <- function(v) suppressWarnings(as.integer(v))
+    history_days <- to_int(input$cfg_tm_history_days)
+    restore_days <- to_int(input$cfg_tm_restore_days)
+    restore_interval <- to_int(input$cfg_tm_restore_interval)
+    heartbeat <- to_int(input$cfg_tm_heartbeat)
+    if (length(history_days) != 1L || is.na(history_days) || history_days < 1L ||
+        length(restore_days) != 1L || is.na(restore_days) || restore_days < 1L ||
+        length(restore_interval) != 1L || is.na(restore_interval) || restore_interval < 60L ||
+        length(heartbeat) != 1L || is.na(heartbeat) || heartbeat < 30L) {
+      showNotification(paste("Time Machine values out of range — retention must be ≥ 1 day,",
+                             "restore interval ≥ 60s, heartbeat ≥ 30s."),
+                       type = "error", duration = 8)
+      return()
+    }
+    result <- tryCatch(
+      cops_snapshot_save_settings(list(
+        history_days = history_days,
+        restore_days = restore_days,
+        restore_interval_s = restore_interval,
+        heartbeat_s = heartbeat,
+        updated_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
+        updated_by = cops_or_dash(session_user(), "user"))),
+      error = function(e) conditionMessage(e))
+    if (is.character(result)) {
+      showNotification(paste("Time Machine settings not saved:", result),
+                       type = "error", duration = 8)
+      return()
+    }
+    cops_audit_log("time_machine_config", result = "settings_updated",
+                   actor = cops_or_dash(session_user(), "user"), session_id = session_id)
+    removeModal()
+    config_reload(config_reload() + 1)
+    showNotification("Time Machine settings saved", type = "message", duration = 4)
+  }, ignoreInit = TRUE)
 
   # --- Auth & Users config outputs -------------------------------------------
 
