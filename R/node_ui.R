@@ -1538,7 +1538,6 @@ cops_node_drawer <- function(node, telemetry = NULL, selected_tab = "Overview",
       if (is.null(result)) div(class = "cops-empty", "No archived SEL evidence in the final snapshot.")
       else cops_render_sel(result, node$node, read_only = TRUE)
     } else cops_tab_sel(node)),
-    node_tab("BIOS/Hardware", "microchip", cops_tab_bios(node)),
     if (isTRUE(retired)) node_tab("Retirement", "archive", cops_tab_retirement(retirement_record))
     else node_tab("Maintenance", "screwdriver-wrench", cops_tab_console(node))
   )
