@@ -13,6 +13,7 @@ default:
       - sensors:view
       - inventory:view
       - jobs:view
+      - jobs:details
       - node:drain
       - node:resume
       - collection:run

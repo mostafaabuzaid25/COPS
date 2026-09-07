@@ -2738,11 +2738,13 @@ server <- function(input, output, session) {
         cops_kv("CPUs", cops_or_dash(job$num_cpus)),
         cops_kv("Memory", cops_or_dash(job$memory)),
         cops_kv("GRES", cops_or_dash(job$gres)),
-        cops_kv("TRES", cops_or_dash(job$tres))),
-      if (!isTRUE(job$sensitive_included))
+        cops_kv("TRES", cops_or_dash(job$tres)),
+        if (nzchar(cops_or_dash(job$command, ""))) cops_kv("Command", job$command) else NULL,
+        if (nzchar(cops_or_dash(job$work_dir, ""))) cops_kv("Working directory", job$work_dir) else NULL),
+      if (!nzchar(cops_or_dash(job$command, "")) || !nzchar(cops_or_dash(job$work_dir, "")))
         div(class = "cops-note",
-          "Command line and working directory are withheld. These can expose ",
-          "research detail, so they require an elevated role (Phase 2 RBAC).")
+          "Command line and working directory are withheld. They are only shown to users with the ",
+          code("jobs:details"), " capability.")
       else NULL
     ))
   })

@@ -88,6 +88,7 @@ cops_role_capabilities <- function(role) {
     "admin" = "*",
     "operator" = c("dashboard:view", "racks:view", "nodes:view",
                    "sensors:view", "inventory:view", "jobs:view",
+                   "jobs:details",
                    "node:drain", "node:resume", "collection:run"),
     c("dashboard:view", "racks:view", "nodes:view",
       "sensors:view", "inventory:view")
@@ -138,6 +139,7 @@ cops_redact_snapshot_fields <- function(data, capabilities) {
   allowed_clusters <- cops_capability_clusters(caps)
   admin <- identical(caps, "*")
   global_jobs <- cops_capabilities_include(caps, "jobs:view")
+  global_jobs_details <- cops_capabilities_include(caps, "jobs:details")
   global_sensors <- cops_capabilities_include(caps, "sensors:view")
   global_inventory <- any(c("inventory:view", "racks:view", "bmc:view") %in% caps)
 
@@ -151,6 +153,7 @@ cops_redact_snapshot_fields <- function(data, capabilities) {
       !is.na(node_cluster) && nzchar(node_cluster) && node_cluster %in% allowed_clusters
     unrestricted <- admin || cluster_unrestricted
     allow_jobs <- unrestricted || global_jobs
+    allow_jobs_details <- unrestricted || global_jobs_details
     allow_sensors <- unrestricted || global_sensors
     allow_inventory <- unrestricted || global_inventory
     if (!allow_jobs) {
@@ -166,6 +169,21 @@ cops_redact_snapshot_fields <- function(data, capabilities) {
         node$sources$slurm$data$jobs <- list()
         node$sources$slurm$data$users <- NULL
         node$sources$slurm$data$active_jobs <- NULL
+      }
+    } else if (!allow_jobs_details) {
+      # Job command line and working directory expose research detail; strip
+      # them from users without the jobs:details capability.
+      redact_job_details <- function(j) {
+        if (!is.list(j)) return(j)
+        j$command <- NULL
+        j$work_dir <- NULL
+        j
+      }
+      if (!is.null(node$jobs)) node$jobs <- lapply(node$jobs, redact_job_details)
+      if (!is.null(node$sources) && !is.null(node$sources$slurm) &&
+          !is.null(node$sources$slurm$data) && is.list(node$sources$slurm$data) &&
+          !is.null(node$sources$slurm$data$jobs)) {
+        node$sources$slurm$data$jobs <- lapply(node$sources$slurm$data$jobs, redact_job_details)
       }
     }
     if (!allow_sensors) {

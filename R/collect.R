@@ -3205,17 +3205,17 @@ cops_slurm_batch_command <- function(command_timeout = cops_slurm_command_timeou
     "_cops_tmp=$(mktemp \"${TMPDIR:-/tmp}/cops-squeue.XXXXXX\") || exit 70; ",
     "trap \"rm -f -- \\\"$_cops_tmp\\\"\" 0 1 2 15; ",
     "squeue -h -a -t RUNNING,COMPLETING ",
-    "-o \"%i|%u|%a|%j|%T|%M|%l|%L|%C|%P|%b|%N\" >\"$_cops_tmp\" || exit $?; ",
+    "-o \"%i|%u|%a|%j|%T|%M|%l|%L|%C|%P|%b|%o|%Z|%N\" >\"$_cops_tmp\" || exit $?; ",
     "_cops_expand_rc=0; ",
-    "while IFS=\"|\" read -r jid usr acct jname state runtime timelimit timeleft cpus part gres nodes; do ",
+    "while IFS=\"|\" read -r jid usr acct jname state runtime timelimit timeleft cpus part gres command workdir nodes; do ",
     "[ -n \"$jid\" ] || continue; ",
     "_cops_hosts=$(scontrol show hostnames \"$nodes\" 2>/dev/null); _cops_host_rc=$?; ",
     "if [ \"$_cops_host_rc\" -ne 0 ]; then _cops_expand_rc=$_cops_host_rc; continue; fi; ",
     "printf \"%s\\n\" \"$_cops_hosts\" | while IFS= read -r node; do ",
     "[ -n \"$node\" ] || continue; ",
-    "printf \"%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\\n\" ",
+    "printf \"%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\\n\" ",
     "\"$jid\" \"$usr\" \"$acct\" \"$jname\" \"$state\" \"$runtime\" ",
-    "\"$timelimit\" \"$timeleft\" \"$cpus\" \"$part\" \"$gres\" \"$node\"; ",
+    "\"$timelimit\" \"$timeleft\" \"$cpus\" \"$part\" \"$gres\" \"$command\" \"$workdir\" \"$node\"; ",
     "done; done <\"$_cops_tmp\"; exit \"$_cops_expand_rc\"'; ",
     "_cops_run COPS_SACCT sacct -X -S now-1day ",
     "--state=RUNNING,PENDING -n -P; ",
@@ -3771,7 +3771,15 @@ cops_build_slurm_index <- function() {
     if (!is.null(cluster$squeue$stdout) && nzchar(cluster$squeue$stdout)) {
       for (line in strsplit(cluster$squeue$stdout, "\n", fixed = TRUE)[[1]]) {
         fields <- strsplit(line, "|", fixed = TRUE)[[1]]
-        if (length(fields) == 12 && nzchar(fields[12])) {
+        if (length(fields) == 14 && nzchar(fields[14])) {
+          job <- list(job_id = fields[1], user = fields[2], account = fields[3],
+                      name = fields[4], state = fields[5], runtime = fields[6],
+                      time_limit = fields[7], time_left = fields[8],
+                      cpus = suppressWarnings(as.integer(fields[9])),
+                      partition = fields[10], gres = fields[11],
+                      command = fields[12], work_dir = fields[13])
+          node_name <- fields[14]
+        } else if (length(fields) == 12 && nzchar(fields[12])) {
           job <- list(job_id = fields[1], user = fields[2], account = fields[3],
                       name = fields[4], state = fields[5], runtime = fields[6],
                       time_limit = fields[7], time_left = fields[8],

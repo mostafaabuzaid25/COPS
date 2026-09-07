@@ -306,6 +306,11 @@ cops_tab_overview <- function(node) {
         cops_ds_kv("Type source", cops_or_dash(node$type_source)) else NULL,
       if (!is.null(node$type_conflict))
         cops_ds_kv("Type conflict", span(class = "cops-ds-text-warn", node$type_conflict)) else NULL,
+      if (!is.null(os$name) && nzchar(os$name)) {
+        os_label <- if (!is.null(os$version) && nzchar(os$version)) paste(os$name, os$version) else os$name
+        cops_ds_kv("OS", os_label)
+      } else NULL,
+      cops_ds_kv("Kernel", cops_or_dash(hw$kernel, "unknown")),
       cops_ds_kv("Manufacturer", cops_ds_default(hw$manufacturer)),
       cops_ds_kv("Model", cops_ds_default(hw$model)),
       cops_ds_kv("Serial", cops_ds_default(hw$serial)),

@@ -21,6 +21,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the parent R collector forwards this to the Fetch Progress UI, replacing
   generic "Worker did not complete" with the actual unreachable evidence.
 
+### UI
+
+- Node drawer Overview tab now shows **OS** (distro + version from
+  `node$os$name`/`version`) and **Kernel** (`node$hardware$kernel`).
+- Job detail modal now displays **Command** and **Working directory** for
+  users with the `jobs:details` capability and redacts them otherwise,
+  replacing the "Phase 2 RBAC" placeholder.
+
 ### Runtime SSH removed from collection and action paths
 
 - Slurm collection now goes over the head node's native exporter
