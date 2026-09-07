@@ -899,9 +899,18 @@ cops_collect_nodes <- function(racks = NULL) {
     low_bw <- if ("low_bw" %in% names(servers)) cops_clean_scalar(servers$low_bw[i]) else ""
     if (!nzchar(low_bw)) low_bw <- cops_legacy_name(host)
     if (!cops_validate_bmc_ipv4(bmc_ip)) bmc_ip <- cops_resolve_bmc_ip(host, low_bw)
-    ssh_target <- if ("ssh_host" %in% names(servers)) cops_clean_scalar(servers$ssh_host[i]) else ""
-    if (!nzchar(ssh_target)) ssh_target <- if ("high_bw" %in% names(servers)) cops_clean_scalar(servers$high_bw[i]) else ""
-    if (!nzchar(ssh_target)) ssh_target <- host
+    # Exporter HTTP targets: all resolvable host aliases, tried in priority
+    # order (ssh_host, high_bw, low_bw, hostname).  This lets the HTTP
+    # collector fall back when only one alias is DNS-resolvable/routable.
+    target_cands <- list(
+      if ("ssh_host" %in% names(servers)) cops_clean_scalar(servers$ssh_host[i]) else "",
+      if ("high_bw" %in% names(servers)) cops_clean_scalar(servers$high_bw[i]) else "",
+      if ("low_bw" %in% names(servers)) cops_clean_scalar(servers$low_bw[i]) else "",
+      low_bw,
+      host)
+    target_cands <- Filter(nzchar, lapply(target_cands, as.character))
+    target_cands <- unique(unlist(target_cands, use.names = FALSE))
+    ssh_target <- paste(target_cands, collapse = ",")
     cluster <- cops_node_cluster(host, node_clusters, racks = servers)
     ssh_head <- if (!is.null(cluster)) cops_cluster_head_node(cluster, clusters_cfg) else ""
     if (is.null(ssh_head)) ssh_head <- ""
@@ -972,6 +981,7 @@ cops_collect_nodes <- function(racks = NULL) {
 
   json_known <- character(0)
   started_known <- character(0)
+  missing_known <- character(0)
   processed_hosts <- character(0)
   timed_out <- FALSE
   job_result <- NULL
@@ -1018,7 +1028,27 @@ cops_collect_nodes <- function(racks = NULL) {
       }
     }
 
-    if (length(started_new) > 0 || length(json_new) > 0) {
+    missing_files <- list.files(raw_dir, pattern = "\\.missing$", full.names = TRUE)
+    missing_new <- setdiff(missing_files, missing_known)
+    if (length(missing_new) > 0) {
+      for (f in missing_new) {
+        rec <- tryCatch(jsonlite::fromJSON(f, simplifyVector = FALSE),
+                        error = function(e) NULL)
+        if (!is.null(rec) && !is.null(rec$state)) {
+          node <- sub("\\.missing$", "", basename(f))
+          cops_fetch_progress_update(
+            node = node, state = "failed",
+            message = sprintf("%s: %s",
+              cops_or_dash(rec$reason, "exporter unreachable"),
+              cops_or_dash(paste(unlist(rec$errors)[1:2], collapse = "; "), "")))
+          processed_hosts <- unique(c(processed_hosts, node))
+        }
+        file.remove(f)
+        missing_known <- c(missing_known, f)
+      }
+    }
+
+    if (length(started_new) > 0 || length(json_new) > 0 || length(missing_new) > 0) {
       # One atomic summary write per observed batch keeps the UI fluid without
       # doing hundreds of forced JSON replacements during a fast fan-out.
       cops_fetch_progress_write(force = TRUE)
@@ -1052,7 +1082,26 @@ cops_collect_nodes <- function(racks = NULL) {
     file.remove(f)
     json_known <- c(json_known, f)
   }
-  if (length(started_new) > 0 || length(json_new) > 0) cops_fetch_progress_write(force = TRUE)
+
+  missing_files <- list.files(raw_dir, pattern = "\\.missing$", full.names = TRUE)
+  missing_new <- setdiff(missing_files, missing_known)
+  for (f in missing_new) {
+    rec <- tryCatch(jsonlite::fromJSON(f, simplifyVector = FALSE),
+                    error = function(e) NULL)
+    if (!is.null(rec) && !is.null(rec$state)) {
+      node <- sub("\\.missing$", "", basename(f))
+      cops_fetch_progress_update(
+        node = node, state = "failed",
+        message = sprintf("%s: %s",
+          cops_or_dash(rec$reason, "exporter unreachable"),
+          cops_or_dash(paste(unlist(rec$errors)[1:2], collapse = "; "), "")))
+      processed_hosts <- unique(c(processed_hosts, node))
+    }
+    file.remove(f)
+    missing_known <- c(missing_known, f)
+  }
+
+  if (length(started_new) > 0 || length(json_new) > 0 || length(missing_new) > 0) cops_fetch_progress_write(force = TRUE)
 
   result <- if (!is.null(job_result)) job_result else
     suppressWarnings(parallel::mccollect(job, wait = TRUE, timeout = 30))

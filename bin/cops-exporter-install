@@ -194,10 +194,17 @@ def discover_nodes(inventory, limit, exclude_types):
             node_type = (row.get("type") or "").strip().lower()
             if node_type in exclude_types:
                 continue
-            ssh_host = (row.get("ssh_host") or row.get("high_bw") or hostname).strip()
+            high_bw = (row.get("high_bw") or "").strip()
+            low_bw = (row.get("low_bw") or "").strip()
+            ssh_host = (row.get("ssh_host") or "").strip()
+            targets = []
+            for cand in (ssh_host, high_bw, low_bw, hostname):
+                if cand and cand not in targets:
+                    targets.append(cand)
             nodes.append({
                 "hostname": hostname,
-                "ssh_host": ssh_host or hostname,
+                "ssh_host": targets[0] if targets else hostname,
+                "ssh_targets": targets,
                 "type": node_type,
             })
     return nodes
@@ -261,10 +268,16 @@ def install_packages(ssh_target, packages, pkgmgr):
 
 def install_one(node, args, head_nodes=frozenset()):
     host = node["hostname"]
-    ssh_target = node["ssh_host"]
+    targets = node.get("ssh_targets") or [node["ssh_host"]]
+    ssh_target = targets[0]
 
-    # 1. Reachability check.
-    rc, _, err = ssh(ssh_target, "true", timeout=args.ssh_timeout)
+    # 1. Reachability check — try each known alias until one answers.
+    rc, err = -1, ""
+    for t in targets:
+        rc, _, err = ssh(t, "true", timeout=args.ssh_timeout)
+        if rc == 0:
+            ssh_target = t
+            break
     if rc != 0:
         return host, "unreachable", "ssh: %s" % (err or "unknown").strip()
 
@@ -401,7 +414,8 @@ def install_one(node, args, head_nodes=frozenset()):
     elif "FW_IPTABLES" in fw_out:
         fw_opened = "iptables"
 
-    # 7. Verify from the management host.
+    # 7. Verify from the management host — use the alias that actually
+    # installed the service (the collector will use the same name).
     if not args.no_verify:
         verify_url = "http://%s:%s/health" % (ssh_target, args.port)
         vrc, vout, _ = run_local(

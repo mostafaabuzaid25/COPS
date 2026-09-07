@@ -1,3 +1,5 @@
+<!-- markdownlint-disable MD024 -->
+<!-- Changelog intentionally repeats category headings per release -->
 # Changelog
 
 All notable changes to **COPS — Cluster Operations Platform & Services** are
@@ -9,6 +11,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ---
 
 ## [Unreleased]
+
+### Collection reachability and messaging
+
+- The HTTP collector (`bin/cops-collect-http`) now tries every resolvable
+  alias for a node (`ssh_host`, `high_bw`, `low_bw`, hostname) instead of one.
+- Nodes the exporter cannot reach produce a `.missing` record with a clear
+  `reason` (e.g. "exporter did not answer on any alias") and the curl errors;
+  the parent R collector forwards this to the Fetch Progress UI, replacing
+  generic "Worker did not complete" with the actual unreachable evidence.
 
 ### Runtime SSH removed from collection and action paths
 
