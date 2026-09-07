@@ -49,34 +49,33 @@ cops_history_time_ago <- function(epoch, now = Sys.time()) {
   sprintf("%.1f days ago", seconds / 86400)
 }
 
-cops_history_chart_svg <- function(history, metric = "cpu_pct") {
+cops_history_chart_svg <- function(history, metric = "cpu_pct", zoom = FALSE) {
   catalog <- cops_history_metric_catalog()
   spec <- catalog[[metric]]
   if (is.null(spec)) { metric <- "cpu_pct"; spec <- catalog[[metric]] }
-  if (is.null(history) || !nrow(history) || !metric %in% names(history)) {
-    return(tagList(
+  no_samples <- function() {
+    tagList(
       div(class = "cops-node-history-chart-head",
         div(strong(spec$label), span("0 recorded points"))),
       div(class = "cops-node-history-empty cops-node-history-no-samples",
-        icon("chart-line"), strong("No samples"))))
+        icon("chart-line"), strong("No samples")))
   }
+  if (is.null(history) || !nrow(history) || !metric %in% names(history)) return(no_samples())
   values <- suppressWarnings(as.numeric(history[[metric]]))
   epochs <- suppressWarnings(as.numeric(history$observed_epoch))
   keep <- is.finite(values) & is.finite(epochs)
   values <- values[keep]; epochs <- epochs[keep]
-  if (!length(values)) {
-    return(tagList(
-      div(class = "cops-node-history-chart-head",
-        div(strong(spec$label), span("0 recorded points"))),
-      div(class = "cops-node-history-empty cops-node-history-no-samples",
-        icon("chart-line"), strong("No samples"))))
-  }
+  if (!length(values)) return(no_samples())
   # Duplicate a single point so a visible trace is rendered while history grows.
   if (length(values) == 1L) {
     epochs <- c(epochs[1L] - 1, epochs[1L]); values <- rep(values, 2L)
   }
-  width <- 1000; height <- 300
-  left <- 68; right <- 22; top <- 24; bottom <- 48
+  width <- if (zoom) 1200 else 1000
+  height <- if (zoom) 520 else 300
+  left <- if (zoom) 96 else 68
+  right <- if (zoom) 34 else 22
+  top <- if (zoom) 36 else 24
+  bottom <- if (zoom) 78 else 48
   xmin <- min(epochs); xmax <- max(epochs)
   if (xmin == xmax) xmax <- xmin + 1
   ymin <- min(values); ymax <- max(values)
@@ -90,13 +89,21 @@ cops_history_chart_svg <- function(history, metric = "cpu_pct") {
   points <- paste(sprintf("%.1f,%.1f", x, y), collapse = " ")
   area <- paste0(sprintf("%.1f,%.1f ", left, height - bottom), points, " ",
                  sprintf("%.1f,%.1f", width - right, height - bottom))
-  y_ticks <- seq(ymin, ymax, length.out = 5L)
+  y_ticks <- seq(ymin, ymax, length.out = if (zoom) 6L else 5L)
   y_pos <- top + (ymax - y_ticks) / (ymax - ymin) * (height - top - bottom)
-  x_ticks <- seq(xmin, xmax, length.out = 3L)
+  x_ticks <- seq(xmin, xmax, length.out = if (zoom) 6L else 3L)
   x_pos <- left + (x_ticks - xmin) / (xmax - xmin) * (width - left - right)
   fmt_value <- function(value) paste0(format(round(value, if (abs(value) < 10) 1 else 0), trim = TRUE), spec$unit)
-  fmt_time <- function(value) format(as.POSIXct(value, origin = "1970-01-01", tz = "UTC"),
-                                     if ((xmax - xmin) > 86400) "%b %d\n%I:%M %p" else "%I:%M %p", tz = "America/New_York")
+  fmt_axis <- function(value) format(as.POSIXct(value, origin = "1970-01-01", tz = "UTC"),
+                                     if ((xmax - xmin) > 86400) "%b %d · %I:%M %p" else "%I:%M %p",
+                                     tz = "America/New_York")
+  fmt_point <- function(value) format(as.POSIXct(value, origin = "1970-01-01", tz = "UTC"),
+                                      "%b %d, %Y · %I:%M:%S %p %Z", tz = "America/New_York")
+  label_class <- if (zoom) "cops-history-axis-label cops-history-axis-label-lg" else "cops-history-axis-label"
+  mark_limit <- if (zoom) 400L else 100L
+  mark_idx <- if (length(values) <= mark_limit) seq_along(values)
+              else unique(round(seq(1, length(values), length.out = mark_limit)))
+  point_r <- if (zoom) 5 else 3
   tagList(
     div(class = "cops-node-history-chart-head",
       div(strong(spec$label), span(sprintf("%d recorded points", sum(keep)))),
@@ -104,41 +111,104 @@ cops_history_chart_svg <- function(history, metric = "cpu_pct") {
         span("LATEST ", strong(fmt_value(tail(values, 1L)))),
         span("AVG ", strong(fmt_value(mean(values)))),
         span("MAX ", strong(fmt_value(max(values)))))),
-    tags$svg(class = "cops-node-history-chart", viewBox = sprintf("0 0 %d %d", width, height),
+    tags$svg(class = trimws(paste("cops-node-history-chart", if (zoom) "cops-node-history-chart-lg" else "")),
+      viewBox = sprintf("0 0 %d %d", width, height),
       role = "img", `aria-label` = paste(spec$label, "history chart"),
       lapply(seq_along(y_ticks), function(i) tagList(
         tags$line(class = "cops-history-grid", x1 = left, y1 = y_pos[i],
                   x2 = width - right, y2 = y_pos[i]),
-        tags$text(class = "cops-history-axis-label", x = left - 10, y = y_pos[i] + 4,
+        tags$text(class = label_class, x = left - 10, y = y_pos[i] + 4,
                   `text-anchor` = "end", fmt_value(y_ticks[i]))
       )),
       lapply(seq_along(x_ticks), function(i)
-        tags$text(class = "cops-history-axis-label", x = x_pos[i], y = height - 18,
+        tags$text(class = label_class, x = x_pos[i], y = height - (if (zoom) 30 else 18),
                   `text-anchor` = if (i == 1L) "start" else if (i == length(x_ticks)) "end" else "middle",
-                  gsub("\n", " ", fmt_time(x_ticks[i])))),
+                  fmt_axis(x_ticks[i]))),
+      if (zoom) tags$text(class = label_class, x = 16,
+                        y = top + (height - top - bottom) / 2,
+                        transform = sprintf("rotate(-90 16 %s)", top + (height - top - bottom) / 2),
+                        `text-anchor` = "middle", spec$label) else NULL,
       tags$polygon(class = "cops-history-area", points = area,
                    style = sprintf("fill:%s", spec$color)),
       tags$polyline(class = "cops-history-line", points = points,
                     style = sprintf("stroke:%s", spec$color)),
-      if (length(values) <= 100L) lapply(seq_along(values), function(i)
-        tags$circle(class = "cops-history-point", cx = x[i], cy = y[i], r = 3,
+      lapply(mark_idx, function(i) tagList(
+        tags$circle(class = "cops-history-point", cx = x[i], cy = y[i], r = point_r,
                     style = sprintf("fill:%s", spec$color),
-                    tags$title(sprintf("%s · %s", fmt_time(epochs[i]), fmt_value(values[i]))))) else NULL
+                    tags$title(sprintf("%s · %s", fmt_point(epochs[i]), fmt_value(values[i])))),
+        if (zoom) tags$circle(class = "cops-history-hit", cx = x[i], cy = y[i], r = 11,
+                              fill = "transparent",
+                              `data-time` = fmt_point(epochs[i]),
+                              `data-value` = fmt_value(values[i]),
+                              onclick = "copsHistoryPointCallout(this)",
+                              tags$title(sprintf("%s · %s", fmt_point(epochs[i]), fmt_value(values[i])))) else NULL))
     )
   )
+}
+
+#' Positions a floating callout inside the zoomed history modal.
+#' Emitted once (guarded) with the dashboard and again inside the modal so the
+#' handler exists regardless of when the modal content is injected.
+cops_history_callout_script <- function() {
+  tags$script(HTML("
+    if (!window.copsHistoryPointCallout) {
+      window.copsHistoryPointCallout = function(el) {
+        var box = document.getElementById('cops-history-callout');
+        if (!box) return;
+        var body = el.closest('.cops-history-zoom-body');
+        var er = el.getBoundingClientRect();
+        var br = body ? body.getBoundingClientRect() : { left: 0, top: 0, width: 0 };
+        box.innerHTML = '<strong>' + (el.getAttribute('data-value') || '') + '</strong>' +
+                        '<span>' + (el.getAttribute('data-time') || '') + '</span>';
+        box.style.display = 'block';
+        var bw = box.offsetWidth, bh = box.offsetHeight;
+        var left = er.left - br.left + er.width / 2 - bw / 2;
+        var top = er.top - br.top - bh - 10;
+        left = Math.max(6, Math.min(left, br.width - bw - 6));
+        if (top < 4) top = er.top - br.top + er.height + 10;
+        box.style.left = left + 'px';
+        box.style.top = top + 'px';
+      };
+    }
+  "))
 }
 
 #' Render every metric formerly offered by the dropdown as a compact card.
 #' One live dataset drives all cards, so charts cannot drift to different
 #' ranges or refresh cycles. Metrics without evidence retain their position as
 #' quiet no-sample cards rather than disappearing or showing a failure.
+#' Clicking a card opens a zoomed callout modal for that metric.
 cops_history_dashboard_ui <- function(history) {
   catalog <- cops_history_metric_catalog()
   div(class = "cops-node-history-dashboard",
     lapply(names(catalog), function(metric) {
-      div(class = "cops-node-history-chart-card",
+      label <- catalog[[metric]]$label
+      div(class = "cops-node-history-chart-card cops-history-clickable",
+          role = "button", tabindex = "0",
+          `aria-label` = sprintf("Open %s history chart", label),
+          onclick = sprintf("Shiny.setInputValue('node_history_zoom','%s',{priority:'event'});", metric),
+          onkeydown = sprintf("if(event.key==='Enter'||event.key===' '){event.preventDefault();Shiny.setInputValue('node_history_zoom','%s',{priority:'event'});}", metric),
           cops_history_chart_svg(history, metric))
-    }))
+    }),
+    cops_history_callout_script())
+}
+
+#' Zoomed history modal: a larger chart with clearer axis labels plus a
+#' click-per-point callout that shows the exact timestamped reading.
+cops_history_zoom_modal <- function(history, metric) {
+  catalog <- cops_history_metric_catalog()
+  spec <- catalog[[metric]]
+  if (is.null(spec)) spec <- catalog[["cpu_pct"]]
+  modalDialog(
+    title = spec$label,
+    size = "l", easyClose = TRUE, fade = FALSE,
+    footer = modalButton("Close"),
+    div(class = "cops-history-zoom-body",
+      div(class = "cops-history-zoom-hint", icon("magnifying-glass"),
+          "Zoomed view — click any point for an exact reading."),
+      cops_history_chart_svg(history, metric, zoom = TRUE),
+      div(class = "cops-history-callout", id = "cops-history-callout")),
+    cops_history_callout_script())
 }
 
 cops_tab_history <- function(node) {

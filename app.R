@@ -2060,6 +2060,14 @@ server <- function(input, output, session) {
     node_history_trigger(isolate(node_history_trigger()) + 1L)
   }, ignoreInit = TRUE)
 
+  # Clicking a live-history card opens a zoomed callout modal for that metric.
+  observeEvent(input$node_history_zoom, {
+    if (!session_data_allowed("sensors:view")) return()
+    metric <- as.character(input$node_history_zoom)[1L]
+    if (is.null(metric) || !nzchar(metric)) return()
+    showModal(cops_history_zoom_modal(node_history_data(), metric))
+  }, ignoreInit = TRUE)
+
   output$time_machine_dropdown <- renderUI({
     req(session_capability_cached("*"))
     time_machine_trigger()

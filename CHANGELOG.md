@@ -10,6 +10,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Node drawer live-history zoom and point callouts
+
+- Clicking a live-history metric card in the node drawer opens a zoomed modal
+  (`node_history_zoom`) with a larger chart, larger axis labels, a Y-axis
+  title, more ticks, and a per-point callout that shows the exact timestamped
+  reading when a point is clicked.
+- Chart cards are keyboard-accessible (`role="button"`, Enter/Space opens the
+  zoom modal) and capped at 400 interactive markers per zoomed chart.
+
 ### BMC collection — Redfish-first with legacy IPMI fallback
 
 - `bin/cops-collect-one-node` now tries Redfish HTTPS (`/redfish/v1/Systems` and
