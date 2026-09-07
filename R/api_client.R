@@ -371,11 +371,14 @@ cops_cluster_exporter <- function(cluster) {
     if (identical(c$name, cluster)) { cl <- c; break }
   }
   host <- if (!is.null(cl)) (cl$exporter_host %||% cl$login_node %||% cl$head_node) else NULL
-  port <- suppressWarnings(as.integer(if (!is.null(cl)) cl$exporter_port else NA))
-  if (is.null(port) || is.na(port) || port < 1L) {
+  raw_port <- if (!is.null(cl)) cl$exporter_port else NULL
+  port <- if (!is.null(raw_port) && length(raw_port) > 0L && !is.na(raw_port[1L])) {
+    suppressWarnings(as.integer(raw_port[1L]))
+  } else NA_integer_
+  if (length(port) == 0L || is.null(port) || is.na(port) || port < 1L) {
     port <- suppressWarnings(as.integer(Sys.getenv("COPS_EXPORTER_PORT", "3835")))
   }
-  if (is.null(port) || is.na(port) || port < 1L) port <- 3835L
+  if (length(port) == 0L || is.null(port) || is.na(port) || port < 1L) port <- 3835L
   host <- cops_or_dash(host, "")
   list(host = sub("^[^@]+@", "", host), port = port)
 }
@@ -450,6 +453,67 @@ cops_exporter_slurm_cluster_name <- function(host, port = NULL) {
                      error = function(e) NULL)
   name <- if (isTRUE(parsed$ok)) cops_or_dash(parsed$data$cluster_name, "") else ""
   if (nzchar(name)) name else NULL
+}
+
+#' Fetch `scontrol show job <jobid>` details from a cluster head exporter.
+cops_exporter_slurm_job_detail <- function(cluster, jobid) {
+  ep <- cops_cluster_exporter(cluster)
+  if (is.null(ep) || !nzchar(ep$host)) {
+    return(list(ok = FALSE, output = sprintf("Cluster '%s' has no exporter host", cluster)))
+  }
+  url <- sprintf("http://%s:%d/api/v1/slurm/jobs/%s", ep$host, ep$port,
+                 utils::URLencode(jobid, reserved = TRUE))
+  handle <- curl::new_handle(timeout = 30, connecttimeout = 10)
+  resp <- tryCatch(curl::curl_fetch_memory(url, handle = handle),
+                   error = function(e) e)
+  if (inherits(resp, "error")) {
+    return(list(ok = FALSE, output = sprintf("Exporter http://%s:%d unreachable: %s",
+                                             ep$host, ep$port, conditionMessage(resp))))
+  }
+  if (resp$status_code != 200L) {
+    return(list(ok = FALSE, output = sprintf("Exporter returned HTTP %d", resp$status_code)))
+  }
+  parsed <- tryCatch(jsonlite::fromJSON(rawToChar(resp$content), simplifyVector = FALSE),
+                     error = function(e) NULL)
+  if (is.null(parsed)) return(list(ok = FALSE, output = "Failed to parse exporter JSON"))
+  if (isTRUE(parsed$ok) && !is.null(parsed$data)) {
+    return(list(ok = TRUE, output = parsed$data))
+  }
+  msg <- if (!is.null(parsed$error$message)) parsed$error$message else "Unknown exporter error"
+  list(ok = FALSE, output = msg)
+}
+
+#' Fetch the original sbatch script for a job from a cluster head exporter.
+cops_exporter_slurm_job_script <- function(cluster, jobid) {
+  ep <- cops_cluster_exporter(cluster)
+  if (is.null(ep) || !nzchar(ep$host)) {
+    return(list(ok = FALSE, output = sprintf("Cluster '%s' has no exporter host", cluster)))
+  }
+  token <- cops_exporter_token()
+  if (!nzchar(token)) {
+    return(list(ok = FALSE, output = "Exporter token is not configured"))
+  }
+  url <- sprintf("http://%s:%d/api/v1/slurm/jobs/%s/script", ep$host, ep$port,
+                 utils::URLencode(jobid, reserved = TRUE))
+  handle <- curl::new_handle(timeout = 30, connecttimeout = 10)
+  curl::handle_setheaders(handle, .list = c("X-COPS-Token" = token))
+  resp <- tryCatch(curl::curl_fetch_memory(url, handle = handle),
+                   error = function(e) e)
+  if (inherits(resp, "error")) {
+    return(list(ok = FALSE, output = sprintf("Exporter http://%s:%d unreachable: %s",
+                                             ep$host, ep$port, conditionMessage(resp))))
+  }
+  if (resp$status_code != 200L) {
+    return(list(ok = FALSE, output = sprintf("Exporter returned HTTP %d", resp$status_code)))
+  }
+  parsed <- tryCatch(jsonlite::fromJSON(rawToChar(resp$content), simplifyVector = FALSE),
+                     error = function(e) NULL)
+  if (is.null(parsed)) return(list(ok = FALSE, output = "Failed to parse exporter JSON"))
+  if (isTRUE(parsed$ok) && !is.null(parsed$data$script)) {
+    return(list(ok = TRUE, output = parsed$data$script))
+  }
+  msg <- if (!is.null(parsed$error$message)) parsed$error$message else "Unknown exporter error"
+  list(ok = FALSE, output = msg)
 }
 
 cops_slurm_maintain <- function(node, action, reason = "", actor = "") {

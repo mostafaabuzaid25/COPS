@@ -2695,6 +2695,9 @@ server <- function(input, output, session) {
 
   # --- job detail ----------------------------------------------------------
 
+  selected_job_id <- reactiveVal(NULL)
+  selected_job_cluster <- reactiveVal(NULL)
+
   observeEvent(input$job_click, {
     jobid <- cops_validate_jobid(input$job_click)
     if (is.null(jobid)) return()
@@ -2721,6 +2724,9 @@ server <- function(input, output, session) {
     job$nodelist <- paste(vapply(placements, function(x) x$node, ""), collapse = ",")
     job$num_nodes <- length(placements)
     job$num_cpus <- job$cpus
+    job_cluster <- cops_or_dash(data$nodes[[placements[[1L]]$node]]$cluster, "")
+    selected_job_id(jobid)
+    selected_job_cluster(job_cluster)
     showModal(modalDialog(
       title = sprintf("Job %s", cops_or_dash(job$job_id)),
       size = "l", easyClose = TRUE, footer = modalButton("Close"),
@@ -2745,8 +2751,57 @@ server <- function(input, output, session) {
         div(class = "cops-note",
           "Command line and working directory are withheld. They are only shown to users with the ",
           code("jobs:details"), " capability.")
-      else NULL
+      else NULL,
+      uiOutput("job_sbatch_details")
     ))
+  })
+
+  output$job_sbatch_details <- renderUI({
+    req(selected_job_id())
+    if (!isTRUE(session_capability_cached("jobs:details"))) {
+      return(div(class = "cops-note",
+        "Sbatch parameters and script require the ", code("jobs:details"), " capability."))
+    }
+    cluster <- selected_job_cluster()
+    if (!nzchar(cluster)) {
+      return(div(class = "cops-note", "Cluster not known; cannot fetch sbatch details."))
+    }
+    withProgress(message = "Fetching sbatch details", value = 0, {
+      detail <- cops_exporter_slurm_job_detail(cluster, selected_job_id())
+      incProgress(0.5)
+      if (!isTRUE(detail$ok)) {
+        return(div(class = "cops-note", detail$output))
+      }
+      d <- if (is.list(detail$output)) detail$output else list()
+      details <- if (is.list(d$details)) d$details else list()
+      script <- cops_exporter_slurm_job_script(cluster, selected_job_id())
+      incProgress(1)
+    })
+    if (!isTRUE(script$ok)) {
+      return(div(class = "cops-note", script$output))
+    }
+    tagList(
+      if (length(details) > 0) cops_section("Sbatch parameters",
+        cops_kv("Num nodes", cops_or_dash(details$NumNodes, "—")),
+        cops_kv("Num CPUs", cops_or_dash(details$NumCPUs, "—")),
+        cops_kv("Num tasks", cops_or_dash(details$NumTasks, "—")),
+        cops_kv("CPUs per task", cops_or_dash(details$`CPUs/Task`, "—")),
+        cops_kv("Requested TRES", cops_or_dash(details$ReqTRES, "—")),
+        cops_kv("Allocated TRES", cops_or_dash(details$AllocTRES, "—")),
+        cops_kv("Features", cops_or_dash(details$Features, "—")),
+        cops_kv("QoS", cops_or_dash(details$QOS, "—")),
+        cops_kv("Priority", cops_or_dash(details$Priority, "—")),
+        cops_kv("Submit time", cops_or_dash(details$SubmitTime, "—")),
+        cops_kv("Start time", cops_or_dash(details$StartTime, "—")),
+        cops_kv("Time limit", cops_or_dash(details$TimeLimit, "—")),
+        cops_kv("Over-subscribe", cops_or_dash(details$OverSubscribe, "—")),
+        cops_kv("Mail user", cops_or_dash(details$MailUser, "—")),
+        cops_kv("Mail type", cops_or_dash(details$MailType, "—"))
+      ) else NULL,
+      if (nzchar(cops_or_dash(script$output, ""))) cops_section("Sbatch script",
+        tags$pre(class = "cops-pre", script$output)
+      ) else NULL
+    )
   })
 
   # --- inventory table helpers ----------------------------------------------

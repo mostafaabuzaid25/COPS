@@ -28,6 +28,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Job detail modal now displays **Command** and **Working directory** for
   users with the `jobs:details` capability and redacts them otherwise,
   replacing the "Phase 2 RBAC" placeholder.
+- Job detail modal now fetches and displays **Sbatch parameters**
+  (`NumNodes`, `NumCPUs`, `NumTasks`, `CPUs/Task`, `ReqTRES`,
+  `AllocTRES`, `Features`, `QoS`, `TimeLimit`, etc.) and the original
+  **Sbatch script** on demand from the cluster head exporter's
+  `/api/v1/slurm/jobs/<jobid>` endpoints.
+- Fixed `cops_cluster_exporter()` when `clusters.json` does not include an
+  `exporter_port` field; it now falls back to `COPS_EXPORTER_PORT` / 3835
+  instead of throwing `missing value where TRUE/FALSE needed`.
 
 ### Runtime SSH removed from collection and action paths
 

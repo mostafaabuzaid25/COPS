@@ -1000,6 +1000,54 @@ def api_slurm_resume(node):
     return _slurm_node_state(node, "resume", "")
 
 
+def _parse_scontrol_job(text):
+    """Parse `scontrol show job <id>` output into a flat key/value dict.
+
+    Each line is a sequence of `key=value` tokens separated by spaces; we do
+    not support values that contain unquoted spaces, which is the common case
+    for the fields COPS displays.
+    """
+    out = {}
+    for line in text.splitlines():
+        for token in re.findall(r'([A-Za-z0-9_:/]+)=([^ ]+)', line):
+            out[token[0]] = token[1]
+    return out
+
+
+def api_slurm_job(jobid):
+    """Return `scontrol show job <jobid>` as a structured key/value record."""
+    if not _slurm_available() or not _have("scontrol"):
+        return _api(False, status="unsupported", message="slurm not present")
+    rc, out, err = run(["scontrol", "show", "job", str(jobid)], timeout=30)
+    if rc != 0:
+        return _api(False, status="backend_failure",
+                    message=(err or "scontrol failed")[:200])
+    parsed = _parse_scontrol_job(out)
+    if not parsed:
+        return _api(False, status="not_found",
+                    message="job not found or unparseable")
+    return _api(True, {"job_id": str(jobid), "details": parsed})
+
+
+def api_slurm_job_script(jobid):
+    """Return the original sbatch script for a job via `scontrol write batch_script`."""
+    if not _slurm_available() or not _have("scontrol"):
+        return _api(False, status="unsupported", message="slurm not present")
+    cmd = ('_cops_tmp=$(mktemp); '
+           'scontrol write batch_script %s "$_cops_tmp" >/dev/null && '
+           'cat "$_cops_tmp"; rm -f "$_cops_tmp"'
+           % _sh_quote(str(jobid)))
+    rc, out, err = run(["sh", "-c", cmd], timeout=30)
+    if rc != 0:
+        return _api(False, status="backend_failure",
+                    message=(err or "scontrol failed")[:200])
+    return _api(True, {"job_id": str(jobid), "script": out})
+
+
+def _sh_quote(s):
+    return "'" + s.replace("'", "'\"'\"'") + "'"
+
+
 # In-band SEL commands — identical to the COLLECT_COMMAND/CLEAR_COMMAND
 # strings cops-sel-live used to push over pdsh/SSH.  Output keeps the
 # __COPS_*__ markers so downstream parsers consume it unchanged.
@@ -1188,6 +1236,16 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
         m = re.match(r"^/api/v1/services/([A-Za-z0-9_.@-]{1,128})$", path)
         if m:
             return self._send_json(api_service_detail(m.group(1)))
+        m = re.match(r"^/api/v1/slurm/jobs/([0-9_]+)/script$", path)
+        if m:
+            if not self._action_token_ok():
+                return self._send_json(_api(False, status="authorization",
+                                            message="job script requires X-COPS-Token"),
+                                       status=403)
+            return self._send_json(api_slurm_job_script(m.group(1)))
+        m = re.match(r"^/api/v1/slurm/jobs/([0-9_]+)$", path)
+        if m:
+            return self._send_json(api_slurm_job(m.group(1)))
         self._send_json(_api(False, status="not_found",
                              message="unknown endpoint"), status=404)
 
