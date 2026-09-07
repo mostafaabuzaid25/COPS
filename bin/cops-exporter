@@ -1108,7 +1108,7 @@ def _slurm_node_state(node, action, reason):
         argv = ["scontrol", "update", "NodeName=" + node,
                 "State=DRAIN", "Reason=" + clean]
     else:
-        argv = ["scontrol", "update", "NodeName=" + node, "State=RESUME"]
+        argv = ["scontrol", "update", "NodeName=" + node, "State=UNDRAIN"]
     rc, out, err = run(argv, timeout=30)
     ok = rc == 0
     return _api(ok, {"node": node, "action": action,

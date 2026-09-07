@@ -36,6 +36,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fixed `cops_cluster_exporter()` when `clusters.json` does not include an
   `exporter_port` field; it now falls back to `COPS_EXPORTER_PORT` / 3835
   instead of throwing `missing value where TRUE/FALSE needed`.
+- Fixed Slurm **Resume** action on the exporter: it now uses
+  `scontrol update NodeName=<n> State=UNDRAIN` instead of the invalid
+  `State=RESUME`, which was causing `Invalid node state specified`.
 - Replaced Shiny-side R `curl` package calls for Slurm maintenance actions
   and cluster-name discovery with `cops_curl_post_json()` / `cops_curl_get_json()`
   using the system `curl` binary, resolving libcurl "unknown option" errors
