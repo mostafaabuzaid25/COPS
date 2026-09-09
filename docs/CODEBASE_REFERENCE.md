@@ -74,7 +74,9 @@ COPS lets HPC operators:
 
 | Path | Responsibility |
 |------|----------------|
-| `app.R` | Shiny UI/server, session state, polling, modals, action handlers, rack/slurm/jobs/config views. |
+| `app.R` | Shiny UI definition and application launcher. |
+| `R/app_server.R` | Per-session `server()` function: state, polling, modals, action handlers, rack/slurm/jobs/config views. |
+| `R/app_sources.R` | Source-order loader for all `R/*.R` modules (including `R/app_server.R` last). |
 | `R/api_client.R` | Cluster config, node-name conversion, power/maintenance action wrappers, SSH/SOL console, transport abstraction, API-ish endpoints. |
 | `R/auth.R` | Credential/role loading, `cops_audit_log`, `cops_guard`, input validators. |
 | `R/cache.R` | Snapshot cache read, background refresh start. |
@@ -117,8 +119,9 @@ COPS lets HPC operators:
 ## 5. Startup Sequence
 
 1. `systemctl start cops-hpc-ops-shiny.service` runs `R -e 'shiny::runApp(..., host="127.0.0.1", port=<COPS_SHINY_PORT>)'`.
-2. `app.R` loads `shiny`, `jsonlite`, `digest`, sources all `R/*.R`.
-3. `cops_auth_init()` initializes versioned password, session, access, and audit state.
+2. `app.R` loads `shiny`, `jsonlite`, `digest`, and `R/app_sources.R`.
+3. `R/app_sources.R` sources all `R/*.R` modules, loading `R/app_server.R` last so it can see all helpers and the UI.
+4. `cops_auth_init()` initializes versioned password, session, access, and audit state.
 4. `cops_cache_init()` ensures `<COPS_CACHE_DIR>` exists.
 5. `cops_cache_start_refresh(15)` starts `bin/cops-refresh` if not running.
 6. The user logs in via `output$login_page`; `authenticated` becomes `TRUE`.
@@ -129,7 +132,7 @@ COPS lets HPC operators:
 
 ## 6. Application Lifecycle
 
-- `server()` creates per-session reactive values: `authenticated`, `rack_mode`, `rack_page`, `raw_snapshot`, `cache_mtime`, `snapshot_hash`, `current_node`, `pending_action`, etc.
+- `server()` (in `R/app_server.R`) creates per-session reactive values: `authenticated`, `rack_mode`, `rack_page`, `raw_snapshot`, `cache_mtime`, `snapshot_hash`, `current_node`, `pending_action`, etc.
 - `observe()` with `invalidateLater(1000)` polls cache file; `cops_cache_read()` is mtime/text cached to avoid re-parsing.
 - `view_data <- reactive({...})` merges snapshot with `rack_layout()`, then
   applies the current session's capability scope before the rack view, node
@@ -561,7 +564,7 @@ downloads, and consoles each require their corresponding exact capability.
 - Test status must be established from the current commit in an isolated
   environment; this historical document does not assert a production result.
 - Run: `for f in tests/test-*.R; do Rscript --vanilla "$f"; done`
-- `Rscript --vanilla -e 'res <- parse("R/network.R"); cat("network.R parses OK\n")'` (also for `R/network_tree.R`, `R/network_ui.R`, `app.R`).
+- `Rscript --vanilla -e 'res <- parse("R/network.R"); cat("network.R parses OK\n")'` (also for `R/network_tree.R`, `R/network_ui.R`, `R/app_server.R`, `app.R`).
 - `./bin/cops-sanity-check` validates repository, security, configuration, services, ports, and parse status.
 - Remaining verification is primarily browser-level interaction, live
   transport/infrastructure behavior, and repeatable performance baselines;
@@ -579,7 +582,8 @@ downloads, and consoles each require their corresponding exact capability.
 5. `cops_parse_ssh_inventory()` handles NULL/empty input as of 2026-08-21.
 6. The disconnected Python stubs in `python/` were archived under `archive/python/`.
 7. `app.R` source-loading logic was extracted to `R/app_sources.R`.
-8. Brand colors are not fully applied to CSS.
+8. `server()` was moved from `app.R` into `R/app_server.R` (sourced last) as a staging step for module server files.
+9. Brand colors are not fully applied to CSS.
 
 ---
 

@@ -60,7 +60,7 @@ expect(grepl("issues_refresh_btn", empty_html, fixed = TRUE), "live refresh must
 
 js <- paste(readLines("www/issues.js", warn = FALSE), collapse = "\n")
 css <- paste(readLines("www/issues.css", warn = FALSE), collapse = "\n")
-app <- paste(readLines("app.R", warn = FALSE), collapse = "\n")
+app <- paste(c(readLines("app.R", warn = FALSE), readLines("R/app_server.R", warn = FALSE)), collapse = "\n")
 expect(grepl("copsIssueFilterTable", js, fixed = TRUE), "issue filtering must be implemented client-side")
 expect(grepl("row.hidden", js, fixed = TRUE), "issue filtering must hide nonmatching grouped rows")
 expect(grepl("cops-hardware-table th", css, fixed = TRUE), "issue table must use theme-aware styling")

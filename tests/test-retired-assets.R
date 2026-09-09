@@ -130,7 +130,8 @@ collision <- tryCatch({
 }, error = identity)
 expect(inherits(collision, "error"), "legacy archive cannot hide an active asset")
 
-app_text <- paste(readLines(file.path(repo, "app.R"), warn = FALSE), collapse = "\n")
+app_text <- paste(c(readLines(file.path(repo, "app.R"), warn = FALSE),
+                    readLines(file.path(repo, "R/app_server.R"), warn = FALSE)), collapse = "\n")
 node_ui_text <- paste(readLines(file.path(repo, "R", "node_ui.R"), warn = FALSE), collapse = "\n")
 collect_text <- paste(readLines(file.path(repo, "R", "collect.R"), warn = FALSE), collapse = "\n")
 for (needle in c('id = "cfg_inventory_asset_tabs"', 'tabPanel("Retired Assets"',

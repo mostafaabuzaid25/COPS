@@ -136,7 +136,7 @@ cops_report_download(snapshot, download_file, version = "test", cache_file = cac
 assert(identical(unname(tools::md5sum(cache_file)), unname(tools::md5sum(download_file))),
        "download handler did not copy the finished cached report")
 
-app <- paste(readLines("app.R", warn = FALSE), collapse = "\n")
+app <- paste(c(readLines("app.R", warn = FALSE), readLines("R/app_server.R", warn = FALSE)), collapse = "\n")
 assert(grepl('contentType = "text/html"', app, fixed = TRUE), "report download MIME type is missing")
 report_ui <- paste(readLines("R/report_ui.R", warn = FALSE), collapse = "\n")
 assert(grepl('"COPS_Data_Center_Report_Latest.html"', report_ui, fixed = TRUE),

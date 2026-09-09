@@ -50,7 +50,7 @@ expect(cops_console_remove_by_auth_session("valid-session"),
 expect(length(readLines(token_file, warn = FALSE)) == 0L,
        "revoked console URL is no longer accepted by websockify")
 
-app <- paste(readLines("app.R", warn = FALSE), collapse = "\n")
+app <- paste(c(readLines("app.R", warn = FALSE), readLines("R/app_server.R", warn = FALSE)), collapse = "\n")
 expect(grepl("cops_clear_sensitive_session_state", app, fixed = TRUE) &&
        grepl('cops_capability_allowed(authenticated, session_user, "sol:interactive"', app,
              fixed = TRUE) &&

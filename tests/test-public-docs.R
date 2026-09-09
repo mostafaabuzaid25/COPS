@@ -99,7 +99,7 @@ if (isTRUE(file.symlink(outside_docs, linked_docs))) {
 
 css <- paste(readLines("www/public-docs.css", warn = FALSE), collapse = "\n")
 js <- paste(readLines("www/public-docs.js", warn = FALSE), collapse = "\n")
-app <- paste(readLines("app.R", warn = FALSE), collapse = "\n")
+app <- paste(c(readLines("app.R", warn = FALSE), readLines("R/app_server.R", warn = FALSE)), collapse = "\n")
 auth_ui <- paste(readLines("R/auth_ui.R", warn = FALSE), collapse = "\n")
 assert(grepl('data-theme="light"', index, fixed = TRUE),
        "public index must initialize the shared theme system")

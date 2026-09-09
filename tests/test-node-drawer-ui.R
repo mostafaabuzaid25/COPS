@@ -59,7 +59,7 @@ expect(grepl("cops-node-history-dashboard", dashboard, fixed = TRUE) &&
                                                fixed = TRUE))) == 10L,
        "live history dashboard must replace all ten dropdown metrics with compact cards")
 
-app <- paste(readLines("app.R", warn = FALSE), collapse = "\n")
+app <- paste(c(readLines("app.R", warn = FALSE), readLines("R/app_server.R", warn = FALSE)), collapse = "\n")
 css <- paste(readLines("www/node-drawer.css", warn = FALSE), collapse = "\n")
 sources <- paste(readLines("R/app_sources.R", warn = FALSE), collapse = "\n")
 expect(grepl("time_machine_banner", app, fixed = TRUE) && grepl("time_machine_return_live", app, fixed = TRUE) &&

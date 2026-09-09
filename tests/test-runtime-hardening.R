@@ -90,7 +90,7 @@ expect(grepl("trap", remote, fixed = TRUE) && !grepl("/tmp/cops-remote-cmd.sh", 
 invalid <- tryCatch({ cops_ssh_remote_script("bad command;"); NULL }, error = identity)
 expect(inherits(invalid, "error"), "remote wrapper rejects non-base64 shell input")
 
-app_text <- paste(readLines("app.R", warn = FALSE), collapse = "\n")
+app_text <- paste(c(readLines("app.R", warn = FALSE), readLines("R/app_server.R", warn = FALSE)), collapse = "\n")
 expect(grepl('setwd(args[1])', app_text, fixed = TRUE) &&
        !grepl("expr <- paste0('setwd(\"", app_text, fixed = TRUE),
        "telemetry child receives deployment paths through argv, not generated R source")

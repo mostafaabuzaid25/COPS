@@ -7,7 +7,10 @@
 
 expect <- function(ok, message) if (!isTRUE(ok)) stop(message, call. = FALSE)
 
-app <- paste(readLines("app.R", warn = FALSE), collapse = "\n")
+app <- paste(c(
+  readLines("app.R", warn = FALSE),
+  readLines("R/app_server.R", warn = FALSE)
+), collapse = "\n")
 count_fixed <- function(needle) length(strsplit(app, needle, fixed = TRUE)[[1]]) - 1L
 
 expect(!file.exists("R/auth_server.R"),

@@ -52,6 +52,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `cops_topology_cpu_dimm_components()`, `cops_topology_gpu_components()`,
   `cops_topology_nic_components()`, `cops_topology_psu_components()`,
   `cops_topology_fan_components()`, and `cops_topology_base_components()`.
+- `server()` was moved out of `app.R` into `R/app_server.R` (sourced last from
+  `R/app_sources.R`). This is the staging step for splitting the monolithic
+  server into per-module server files; `app.R` now only contains the `ui`
+  definition and the Shiny launcher.
 - `docs/CODEBASE_REFERENCE.md` and `docs/SANITY_CHECK_MATRIX.md` now describe
   the HTTP-exporter-first transport instead of the legacy SSH-first model.
 

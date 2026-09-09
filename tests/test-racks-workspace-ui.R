@@ -113,7 +113,7 @@ expect(!grepl("rack_rows", workspace, fixed = TRUE) &&
        grepl("Balanced in 2 rows", workspace, fixed = TRUE),
        "rack layout must offer 2/4/6/8 page sizes and no row toggle")
 
-app <- paste(readLines("app.R", warn = FALSE), collapse = "\n")
+app <- paste(c(readLines("app.R", warn = FALSE), readLines("R/app_server.R", warn = FALSE)), collapse = "\n")
 sources <- paste(readLines("R/app_sources.R", warn = FALSE), collapse = "\n")
 css <- paste(readLines("www/racks.css", warn = FALSE), collapse = "\n")
 base_css <- paste(readLines("www/styles.css", warn = FALSE), collapse = "\n")

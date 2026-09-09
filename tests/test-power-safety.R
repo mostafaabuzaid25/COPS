@@ -223,7 +223,7 @@ expect_equal(executor_calls, 0L,
 # The Shiny route is the one-shot replay boundary.  It must consume the
 # pending confirmation before calling do_power(), so a duplicate event sees
 # no staged action even if execution is still in progress.
-app_lines <- readLines(file.path(repo, "app.R"), warn = FALSE)
+app_lines <- readLines(file.path(repo, "R/app_server.R"), warn = FALSE)
 handler_line <- grep("observeEvent(input$confirm_action", app_lines, fixed = TRUE)
 expect_equal(length(handler_line), 1L, "app has one power confirmation handler")
 handler_end <- min(length(app_lines), handler_line + 30L)

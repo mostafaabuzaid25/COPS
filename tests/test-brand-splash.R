@@ -6,7 +6,7 @@ source("R/auth_ui.R")
 
 html <- htmltools::renderTags(cops_login_ui())$html
 token_html <- htmltools::renderTags(cops_auth_token_ui())$html
-app_source <- paste(readLines("app.R", warn = FALSE), collapse = "\n")
+app_source <- paste(c(readLines("app.R", warn = FALSE), readLines("R/app_server.R", warn = FALSE)), collapse = "\n")
 shell_css <- paste(readLines("www/styles.css", warn = FALSE), collapse = "\n")
 stopifnot(
   grepl("id = \"cops_initial_splash\"", app_source, fixed = TRUE),

@@ -60,7 +60,7 @@ expect(grepl("2 attention", card_html, fixed = TRUE),
 expect(grepl("CPU use", card_html, fixed = TRUE) && grepl("GPU use", card_html, fixed = TRUE),
        "cluster cards must reserve compact CPU and GPU live-capacity metrics")
 
-app <- paste(readLines("app.R", warn = FALSE), collapse = "\n")
+app <- paste(c(readLines("app.R", warn = FALSE), readLines("R/app_server.R", warn = FALSE)), collapse = "\n")
 sources <- paste(readLines("R/app_sources.R", warn = FALSE), collapse = "\n")
 css <- paste(readLines("www/clusters.css", warn = FALSE), collapse = "\n")
 expect(grepl("cops_clusters_workspace_ui()", app, fixed = TRUE),

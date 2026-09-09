@@ -25,7 +25,7 @@ for (name in names(surfaces)) {
          paste(name, "is missing structured Config panels"))
 }
 
-app_text <- paste(readLines("app.R", warn = FALSE), collapse = "\n")
+app_text <- paste(c(readLines("app.R", warn = FALSE), readLines("R/app_server.R", warn = FALSE)), collapse = "\n")
 for (needle in c('class = "cops-config-root"',
                  'class = "cops-config-infrastructure"',
                  'class = "cops-config-colors"')) {

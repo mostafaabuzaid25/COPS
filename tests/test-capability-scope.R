@@ -95,7 +95,7 @@ admin_only <- cops_filter_snapshot_for_capabilities(fixture, c("notifications:ma
 expect(length(admin_only$nodes) == 0L && length(admin_only$racks) == 0L,
        "non-data administrators receive no operational snapshot")
 
-app <- paste(readLines("app.R", warn = FALSE), collapse = "\n")
+app <- paste(c(readLines("app.R", warn = FALSE), readLines("R/app_server.R", warn = FALSE)), collapse = "\n")
 expect(grepl("cops_filter_snapshot_for_capabilities(data, session_capabilities())", app,
              fixed = TRUE), "Shiny view boundary applies capability scope")
 

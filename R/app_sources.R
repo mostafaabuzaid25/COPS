@@ -60,3 +60,8 @@ source("R/network_ui.R")
 source("R/network_tree.R")
 source("R/docs_ui.R")
 source("R/docs_public.R")
+
+# The main Shiny server function. It is loaded last so it can see all helpers
+# and the UI definition. The server body will be split into module-specific
+# *_server() helpers in subsequent refactors.
+source("R/app_server.R")
