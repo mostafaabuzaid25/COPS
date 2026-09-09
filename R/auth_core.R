@@ -202,35 +202,6 @@ cops_auth_request_temporary_password <- function(username, purpose = "initial", 
   })
 }
 
-#' Request delivery of the public HTTPS root CA.
-#'
-#' The response is deliberately generic so this unauthenticated endpoint does
-#' not reveal whether a Linux account exists or is allowed in COPS.
-cops_auth_request_https_ca <- function(username, source_ip = "") {
-  u <- cops_validate_username(username)
-  rate_user <- if (is.null(u)) "invalid" else u
-  limited <- cops_rate_limit_https_ca(rate_user, source_ip)
-  message <- paste(
-    "If this Linux username is allowed, the COPS HTTPS root CA was sent",
-    "to its institutional email address."
-  )
-  if (!isTRUE(limited$allowed)) {
-    cops_https_ca_audit("HTTPS_CA_DELIVERY_RATE_LIMITED", rate_user,
-                        "rate_limited", source_ip = source_ip)
-    return(message)
-  }
-
-  if (is.null(u) || !cops_server_user_exists(u) ||
-      !identical(cops_user_access_state(u, ensure = FALSE), "ALLOWED")) {
-    cops_https_ca_audit("HTTPS_CA_DELIVERY_DENIED", rate_user,
-                        "not_allowed", source_ip = source_ip)
-    return(message)
-  }
-
-  cops_send_https_ca_email(u, reason = "self_service", source_ip = source_ip)
-  message
-}
-
 #' Complete a forced password change and create the first normal session.
 cops_auth_complete_password_change <- function(change_token, new_password, confirmation,
                                                source_ip = "", user_agent = "") {

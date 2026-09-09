@@ -70,13 +70,3 @@ cops_rate_limit_enrollment <- function(username = "", ip = "") {
   cops_rate_limit_check(c(paste0("enroll:user:", user_key),
                           paste0("enroll:ip:", ip_key)), max, win)
 }
-
-cops_rate_limit_https_ca <- function(username = "", ip = "") {
-  cfg <- cops_auth_cfg("rate_limit")
-  win <- as.numeric(cfg$https_ca_window_seconds %||% 600)
-  max <- as.numeric(cfg$https_ca_max_attempts %||% 3)
-  key_user <- tolower(substr(cops_or_dash(username, "unknown"), 1L, 64L))
-  key_ip <- substr(cops_or_dash(ip, "unknown"), 1L, 64L)
-  cops_rate_limit_check(c(paste0("https-ca:user:", key_user),
-                          paste0("https-ca:ip:", key_ip)), max, win)
-}

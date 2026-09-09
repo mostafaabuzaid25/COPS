@@ -21,124 +21,6 @@ cops_institutional_email_for <- function(username) {
   paste0(u, "@", domain)
 }
 
-#' Resolve and validate the public root CA used by the HTTPS server.
-#'
-#' The root certificate is public material. Its private key is never read by
-#' COPS and is never attached to mail. Only a self-signed certificate is
-#' accepted here so a leaf/server certificate cannot be distributed by
-#' mistake.
-cops_https_root_ca_info <- function() {
-  configured <- trimws(Sys.getenv("SERVER_CA_CERT", ""))
-  candidates <- unique(c(
-    configured,
-    "/var/lib/cops-pki/public/cops-root-ca.crt",
-    "/var/lib/cops-pki/public/cops-server-root-ca.crt"
-  ))
-  candidates <- candidates[nzchar(candidates)]
-  unavailable <- list(
-    available = FALSE, path = "", filename = "cops-root-ca.crt",
-    fingerprint = "Unavailable", subject = "Unavailable",
-    expires = "Unavailable", error = "HTTPS root CA is unavailable"
-  )
-
-  for (path in candidates) {
-    if (!file.exists(path) || isTRUE(file.info(path)$isdir) ||
-        is.na(file.info(path)$size) || file.info(path)$size < 1L ||
-        file.info(path)$size > 1024L * 1024L) next
-    result <- tryCatch({
-      path <- normalizePath(path, mustWork = TRUE)
-      cert <- openssl::read_cert(path)
-      info <- as.list(cert)
-      if (!isTRUE(info$self_signed)) stop("configured certificate is not a root CA")
-
-      openssl_bin <- Sys.which("openssl")
-      if (!nzchar(openssl_bin)) stop("OpenSSL certificate validator is unavailable")
-      cert_text <- system2(openssl_bin,
-        c("x509", "-in", shQuote(path), "-noout", "-text"),
-        stdout = TRUE, stderr = TRUE)
-      cert_status <- attr(cert_text, "status") %||% 0L
-      cert_text <- paste(cert_text, collapse = "\n")
-      if (!identical(as.integer(cert_status), 0L) ||
-          !grepl("Basic Constraints[^\n]*\n[^\n]*CA:TRUE", cert_text,
-                 ignore.case = TRUE, perl = TRUE) ||
-          !grepl("Key Usage[^\n]*\n[^\n]*(Certificate Sign|Cert Sign)", cert_text,
-                 ignore.case = TRUE, perl = TRUE)) {
-        stop("configured certificate is not a certificate-signing CA")
-      }
-      validity <- suppressWarnings(system2(openssl_bin,
-        c("x509", "-in", shQuote(path), "-noout", "-checkend", "0"),
-        stdout = FALSE, stderr = FALSE))
-      if (!identical(as.integer(validity), 0L)) stop("configured root CA is expired or not yet valid")
-      valid_from <- as.POSIXct(info$validity[1L],
-                               format = "%b %d %H:%M:%S %Y GMT", tz = "UTC")
-      if (is.na(valid_from) || Sys.time() < valid_from) {
-        stop("configured root CA is not yet valid")
-      }
-
-      leaf_path <- trimws(Sys.getenv("SERVER_CERT", ""))
-      if (!nzchar(leaf_path) || !file.exists(leaf_path) ||
-          isTRUE(file.info(leaf_path)$isdir)) {
-        stop("SERVER_CERT is unavailable for root relationship validation")
-      }
-      leaf_path <- normalizePath(leaf_path, mustWork = TRUE)
-      leaf <- openssl::read_cert(leaf_path)
-      if (identical(as.character(openssl::sha256(leaf)),
-                    as.character(openssl::sha256(cert)))) {
-        stop("SERVER_CERT must be a distinct leaf certificate")
-      }
-      roots <- openssl::read_cert_bundle(path)
-      if (!isTRUE(openssl::cert_verify(leaf, roots))) {
-        stop("configured root CA does not verify SERVER_CERT")
-      }
-      digest <- toupper(as.character(openssl::sha256(cert)))
-      if (!grepl("^[0-9A-F]{64}$", digest)) stop("root CA fingerprint is invalid")
-      fingerprint <- paste(
-        substring(digest, seq(1L, 63L, 2L), seq(2L, 64L, 2L)),
-        collapse = ":"
-      )
-      expiry <- as.POSIXct(info$validity[2L],
-                           format = "%b %d %H:%M:%S %Y GMT", tz = "UTC")
-      list(
-        available = TRUE,
-        path = path,
-        filename = substr(gsub("[^A-Za-z0-9._-]", "_", basename(path)), 1L, 128L),
-        fingerprint = fingerprint,
-        subject = as.character(info$subject[1L]),
-        expires = if (is.na(expiry)) as.character(info$validity[2L]) else
-          format(expiry, "%B %d, %Y", tz = "UTC"),
-        error = ""
-      )
-    }, error = function(e) NULL)
-    if (!is.null(result)) return(result)
-  }
-  unavailable
-}
-
-cops_https_public_url <- function() {
-  host <- tryCatch(as.character(cops_site()$fnd)[1L], error = function(e) "")
-  host <- trimws(Sys.getenv("COPS_TLS_HOSTNAME", host))
-  if (!grepl("^[A-Za-z0-9][A-Za-z0-9.-]{0,252}[A-Za-z0-9]$", host)) {
-    host <- "cops.example.edu"
-  }
-  paste0("https://", tolower(host))
-}
-
-cops_https_ca_template_data <- function(username, info = cops_https_root_ca_info()) {
-  list(
-    username = username,
-    cops_url = cops_https_public_url(),
-    ca_filename = info$filename,
-    ca_fingerprint = info$fingerprint,
-    ca_expires = info$expires
-  )
-}
-
-cops_https_ca_audit <- function(event, username, result, reason = "", source_ip = "") {
-  if (!exists("cops_auth_audit_log", mode = "function")) return(invisible(FALSE))
-  cops_auth_audit_log(event, actor = username, target_user = username,
-                      result = result, reason = reason, source_ip = source_ip)
-  invisible(TRUE)
-}
 
 #' Send an email using the discovered transport.
 #' Returns TRUE on accepted delivery, FALSE otherwise.
@@ -226,8 +108,6 @@ cops_email_attachment_part <- function(path, boundary) {
     "")
 }
 
-# The MIME builder is also used standalone by HTTPS onboarding, before the
-# notification configuration module is sourced.
 cops_email_single_recipient_valid <- function(to) {
   is.character(to) && length(to) == 1L && !is.na(to) &&
     !grepl("[[:cntrl:]]", to) &&
@@ -404,48 +284,8 @@ cops_send_access_pending_email <- function(username) {
 cops_send_access_approved_email <- function(username) {
   email <- cops_institutional_email_for(username)
   if (is.null(email)) return(FALSE)
-  ca <- cops_https_root_ca_info()
-  if (!isTRUE(ca$available)) {
-    cops_https_ca_audit("HTTPS_CA_DELIVERY_FAILED", username, "ca_unavailable",
-                        reason = ca$error)
-    return(FALSE)
-  }
-  rendered <- cops_notification_render(
-    "access_approved", cops_https_ca_template_data(username, ca), html = TRUE)
-  sent <- cops_send_email(email, rendered$subject, rendered$text,
-                          body_html = rendered$html, attachments = ca$path)
-  cops_https_ca_audit(
-    if (sent) "HTTPS_CA_DELIVERY_SENT" else "HTTPS_CA_DELIVERY_FAILED",
-    username, if (sent) "accepted_by_sendmail" else "transport_failed",
-    reason = "access_approved"
-  )
-  sent
+  rendered <- cops_notification_render("access_approved",
+                                       list(username = username), html = TRUE)
+  cops_send_email(email, rendered$subject, rendered$text, body_html = rendered$html)
 }
 
-#' Re-send the public HTTPS root CA to an allowed user's institutional email.
-cops_send_https_ca_email <- function(username, reason = "self_service", source_ip = "") {
-  u <- cops_validate_username(username)
-  if (is.null(u) || !cops_server_user_exists(u) ||
-      !identical(cops_user_access_state(u, ensure = FALSE), "ALLOWED")) {
-    cops_https_ca_audit("HTTPS_CA_DELIVERY_DENIED", cops_or_dash(u, "unknown"),
-                        "not_allowed", reason = reason, source_ip = source_ip)
-    return(FALSE)
-  }
-  email <- cops_institutional_email_for(u)
-  ca <- cops_https_root_ca_info()
-  if (is.null(email) || !isTRUE(ca$available)) {
-    cops_https_ca_audit("HTTPS_CA_DELIVERY_FAILED", u, "ca_unavailable",
-                        reason = reason, source_ip = source_ip)
-    return(FALSE)
-  }
-  rendered <- cops_notification_render(
-    "https_ca_onboarding", cops_https_ca_template_data(u, ca), html = TRUE)
-  sent <- cops_send_email(email, rendered$subject, rendered$text,
-                          body_html = rendered$html, attachments = ca$path)
-  cops_https_ca_audit(
-    if (sent) "HTTPS_CA_DELIVERY_SENT" else "HTTPS_CA_DELIVERY_FAILED",
-    u, if (sent) "accepted_by_sendmail" else "transport_failed",
-    reason = reason, source_ip = source_ip
-  )
-  sent
-}

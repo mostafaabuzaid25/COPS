@@ -84,7 +84,6 @@ server <- function(input, output, session) {
     page <- login_page_state()
     ui <- switch(page,
       "login" = cops_login_ui(),
-      "https_ca" = cops_https_ca_ui(),
       "enroll" = cops_first_time_password_ui(),
       "reset" = cops_reset_ui(),
       "password_change" = cops_password_change_ui(password_change_user_rv()),
@@ -256,31 +255,13 @@ server <- function(input, output, session) {
   # --- Password setup/reset page state ---------------------------------------
 
   observeEvent(input$cops_enroll_start, { login_page_state("enroll") })
-  observeEvent(input$cops_https_ca_start, { login_page_state("https_ca") })
   observeEvent(input$cops_reset_start,  { login_page_state("reset") })
-  observeEvent(input$cops_back_to_login_ca, { login_page_state("login") })
   observeEvent(input$cops_back_to_login,  { login_page_state("login") })
   observeEvent(input$cops_back_to_login3, { login_page_state("login") })
   observeEvent(input$cops_password_change_cancel, {
     password_change_user_rv(NULL); password_change_token_rv(NULL)
     login_page_state("login")
   })
-
-  # --- Public HTTPS root-CA delivery ----------------------------------------
-
-  observeEvent(input$cops_https_ca_send, {
-    message <- tryCatch(
-      cops_auth_request_https_ca(input$cops_https_ca_username,
-                                 source_ip = request_source_ip),
-      error = function(e) paste(
-        "If this Linux username is allowed, the COPS HTTPS root CA was sent",
-        "to its institutional email address."
-      )
-    )
-    output$cops_https_ca_status <- renderUI(
-      div(class = "cops-login-success", message)
-    )
-  }, ignoreInit = TRUE)
 
   # --- First-time temporary-password request ---------------------------------
 
@@ -4439,7 +4420,6 @@ server <- function(input, output, session) {
       tabsetPanel(id = "config_tabs", type = "tabs",
         tabPanel("Inventory", uiOutput("inventory_view")),
         tabPanel("Auth Status", cops_auth_config_ui()),
-        tabPanel("Security", cops_https_security_ui()),
         tabPanel("Users & Access", cops_user_access_ui()),
         tabPanel("User Activity",
           cops_config_workspace(
@@ -4727,83 +4707,6 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   # --- Auth & Users config outputs -------------------------------------------
-
-  https_status_refresh <- reactiveVal(0L)
-  https_test_message <- reactiveVal(NULL)
-
-  output$https_status_view <- renderUI({
-    req(session_capability_cached("auth:audit:view"))
-    https_status_refresh()
-    cops_https_status_ui(cops_https_certificate_snapshot())
-  })
-
-  observeEvent(input$https_test, {
-    if (!cops_guard_capability(authenticated, session_user, "auth:audit:view", session,
-                               session_token)) return()
-    tls12 <- cops_https_protocol_probe("tls1_2")
-    tls13 <- cops_https_protocol_probe("tls1_3")
-    https_test_message(list(tls12 = tls12, tls13 = tls13, tested_at = Sys.time()))
-    https_status_refresh(https_status_refresh() + 1L)
-  }, ignoreInit = TRUE)
-
-  output$https_test_result <- renderUI({
-    req(session_capability_cached("auth:audit:view"))
-    result <- https_test_message()
-    if (is.null(result)) return(NULL)
-    div(class = paste("cops-tls-probe", if (result$tls12 && result$tls13) "ok" else "warn"),
-      strong("Protocol probe: "),
-      span(paste0("TLS 1.2 ", if (result$tls12) "supported" else "failed", " · ",
-                  "TLS 1.3 ", if (result$tls13) "supported" else "failed", " · ",
-                  format(result$tested_at, "%Y-%m-%d %H:%M:%S %Z")))
-    )
-  })
-
-  observeEvent(input$https_refresh,
-               {
-                 if (!session_capability_cached("auth:audit:view")) return()
-                 https_status_refresh(https_status_refresh() + 1L)
-               }, ignoreInit = TRUE)
-
-  output$auth_status_summary <- renderUI({
-    req(session_capability_cached("auth:audit:view"))
-    div(
-      p(strong("Identity Source: "), "Linux / SSSD (READ ONLY)"),
-      p(strong("Authentication Mode: "), cops_auth_mode()),
-      p(strong("Your User: "), session_user()),
-      p(strong("Your Role: "), session_role()),
-      p(strong("Your Capabilities: "), paste(session_capabilities(), collapse = ", "))
-    )
-  })
-
-  output$auth_mail_summary <- renderUI({
-    req(session_capability_cached("auth:mail:view"))
-    d <- cops_discover_mail()
-    div(
-      p(strong("Detected Transport: "), d$transport),
-      p(strong("Ready: "), if (d$ready) "Yes" else "No"),
-      p(strong("Reason: "), d$reason),
-      p(strong("COPS Mail Access: "), "READ ONLY")
-    )
-  })
-
-  output$auth_audit_filters <- renderUI({
-    if (!cops_guard_capability(authenticated, session_user, "auth:audit:view", session,
-                               session_token)) return(NULL)
-    fluidRow(
-      column(4, textInput("auth_audit_user", "User", value = "")),
-      column(4, textInput("auth_audit_event", "Event", value = "")),
-      column(4, actionButton("auth_audit_refresh", "Refresh", class = "btn btn-sm"))
-    )
-  })
-
-  output$auth_audit_table <- DT::renderDT({
-    if (!cops_guard_capability(authenticated, session_user, "auth:audit:view", session,
-                               session_token)) return(NULL)
-    input$auth_audit_refresh
-    df <- cops_auth_audit_query(input$auth_audit_user, input$auth_audit_event, limit = 1000L)
-    DT::datatable(df, options = list(pageLength = 25, order = list(list(0, "desc"))))
-  })
-
   # --- User activity audit (operational JSONL log) ---------------------------
 
   output$activity_audit_filters <- renderUI({
@@ -5027,98 +4930,6 @@ server <- function(input, output, session) {
     showNotification(
       if (sent) paste("HTTPS CA sent to", u) else paste("Could not email HTTPS CA to", u),
       type = if (sent) "message" else "error", session = session)
-  }, ignoreInit = TRUE)
-
-  observeEvent(input$auth_ca_send_all, {
-    if (!cops_guard_capability(authenticated, session_user, "auth:users:manage", session,
-                               session_token) ||
-        !cops_guard_capability(authenticated, session_user, "auth:mail:test", session,
-                               session_token)) return()
-    users <- cops_user_access_search("", limit = 5000L)
-    allowed <- sort(unique(as.character(users$username[users$state == "ALLOWED"])))
-    total_allowed <- length(allowed)
-    allowed <- head(allowed, 25L)
-    ca <- cops_https_root_ca_info()
-    request_id <- sodium::bin2hex(openssl::rand_bytes(16))
-    auth_ca_bulk_pending(list(
-      request_id = request_id,
-      actor = cops_or_dash(session_user(), ""),
-      recipients = allowed,
-      total_allowed = total_allowed,
-      ca_fingerprint = cops_or_dash(ca$fingerprint, ""),
-      expires_at = as.numeric(Sys.time()) + 300
-    ))
-    showModal(modalDialog(
-      title = "Email HTTPS CA to allowed users",
-      p(sprintf("Send this reviewed batch to %d of %d allowed user%s?",
-                length(allowed), total_allowed, if (total_allowed == 1L) "" else "s")),
-      if (total_allowed > length(allowed))
-        p(class = "cops-muted", "Safety limit: at most 25 recipients per confirmed batch."),
-      if (isTRUE(ca$available)) {
-        p(class = "cops-muted", style = "overflow-wrap:anywhere;",
-          strong("SHA-256: "), ca$fingerprint)
-      } else {
-        p(class = "cops-login-error", "The HTTPS root CA is unavailable; delivery cannot start.")
-      },
-      textInput("auth_ca_bulk_confirmation", "Type SEND to confirm", value = ""),
-      footer = tagList(
-        modalButton("Cancel"),
-        if (isTRUE(ca$available) && length(allowed) > 0L)
-          actionButton("auth_ca_send_all_confirm", "Send reviewed batch",
-                       class = "btn btn-primary") else NULL
-      ),
-      easyClose = TRUE
-    ))
-  }, ignoreInit = TRUE)
-
-  observeEvent(input$auth_ca_send_all_confirm, {
-    if (!cops_guard_capability(authenticated, session_user, "auth:users:manage", session,
-                               session_token) ||
-        !cops_guard_capability(authenticated, session_user, "auth:mail:test", session,
-                               session_token)) return()
-    pending <- auth_ca_bulk_pending()
-    actor <- cops_or_dash(session_user(), "")
-    current_ca <- cops_https_root_ca_info()
-    valid <- !is.null(pending) && identical(pending$actor, actor) &&
-      is.finite(pending$expires_at) && as.numeric(Sys.time()) <= pending$expires_at &&
-      identical(pending$ca_fingerprint, cops_or_dash(current_ca$fingerprint, "")) &&
-      identical(trimws(cops_or_dash(input$auth_ca_bulk_confirmation, "")), "SEND")
-    if (!isTRUE(valid)) {
-      auth_ca_bulk_pending(NULL)
-      removeModal()
-      showNotification("The reviewed CA batch expired or did not match; start again.",
-                       type = "error", session = session)
-      return()
-    }
-    limited <- cops_rate_limit_check(paste0("https-ca-admin-bulk:", actor),
-                                     max_attempts = 1L, window_seconds = 300)
-    if (!isTRUE(limited$allowed)) {
-      auth_ca_bulk_pending(NULL)
-      removeModal()
-      showNotification("Bulk CA delivery is limited to one batch every five minutes.",
-                       type = "warning", session = session)
-      return()
-    }
-    allowed <- as.character(pending$recipients)
-    # Bind delivery to the reviewed list, while rechecking that each account is
-    # still allowed immediately before mail is queued.
-    allowed <- allowed[vapply(allowed, function(u) {
-      identical(cops_user_access_state(u, ensure = FALSE), "ALLOWED")
-    }, logical(1))]
-    auth_ca_bulk_pending(NULL)
-    removeModal()
-    results <- vapply(allowed, function(u) {
-      cops_send_https_ca_email(u, reason = paste0("admin_bulk:", actor))
-    }, logical(1))
-    sent <- sum(results)
-    failed <- length(results) - sent
-    cops_auth_audit_log("HTTPS_CA_BULK_DELIVERY", actor = actor,
-                        result = if (failed == 0L) "success" else "partial",
-                        reason = sprintf("request=%s sent=%d failed=%d",
-                                         pending$request_id, sent, failed))
-    showNotification(sprintf("HTTPS CA delivery complete: %d sent, %d failed", sent, failed),
-                     type = if (failed == 0L) "message" else "warning",
-                     duration = 8, session = session)
   }, ignoreInit = TRUE)
 
   observeEvent(input$auth_user_ban, {

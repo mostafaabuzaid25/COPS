@@ -57,6 +57,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `COPS_*` constants). This is the staging step for splitting the monolithic
   server into per-module server files; `app.R` now only contains the `ui`
   definition and the Shiny launcher.
+- Removed the self-signed HTTPS/SSL certificate handling. The login CA
+  onboarding page, HTTPS Security config tab, protocol probes, certificate
+  snapshots, root-CA email delivery, and related rate-limit/config fields are
+  gone. Upstream will provide the TLS boundary. The reverse-proxy source-IP
+  helpers (`cops_request_source_ip`, `cops_proxy_secret`) remain.
 - `docs/CODEBASE_REFERENCE.md` and `docs/SANITY_CHECK_MATRIX.md` now describe
   the HTTP-exporter-first transport instead of the legacy SSH-first model.
 

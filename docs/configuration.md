@@ -235,16 +235,12 @@ Publishing uses staging files so users do not receive partial reports.
 
 ## HTTPS
 
-The frontend presents one server certificate for the configured public
-hostname. COPS does not use client certificates. `SERVER_CA_CERT` must identify
-the public self-signed root certificate that signs the live HTTPS server; COPS
-attaches this public file to access-approval and allowed-user resend emails.
-Never point it at a private key or leaf certificate. Key settings include:
+The TLS boundary is handled upstream. COPS does not manage, generate, or
+distribute certificates and does not use client certificates. The application
+sees only the trusted reverse-proxy context. Key settings include:
 
 | Variable | Purpose |
 |---|---|
-| `COPS_TLS_HOSTNAME` | Exact public HTTPS hostname expected by Shiny |
-| `SERVER_CA_CERT`, `SERVER_CERT`, `SERVER_KEY` | Public-server trust and leaf material |
 | `COPS_PROXY_SECRET_FILE` | Shared secret proving trusted reverse-proxy context |
 
 Keep the server private key and any CA signing key outside the repository with

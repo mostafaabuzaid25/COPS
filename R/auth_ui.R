@@ -115,43 +115,9 @@ cops_login_ui <- function(prefill_username = "") {
                rel = "noopener noreferrer", class = "cops-login-public-docs",
                "Public documentation"),
         br(),
-        actionLink("cops_https_ca_start", "Get HTTPS root CA"),
-        br(),
         actionLink("cops_enroll_start", "First-time password setup"),
         br(),
         actionLink("cops_reset_start", "Forgot password? Email temporary password")
-      )
-    )
-  )
-}
-
-#' Self-service delivery of the public HTTPS root CA. The response is generic
-#' so this page cannot be used to enumerate Linux or COPS accounts.
-cops_https_ca_ui <- function() {
-  info <- cops_https_root_ca_info()
-  div(class = "cops-login-overlay", style = "background:#ffffff;",
-    div(class = "cops-login-card",
-      tags$img(src = paste0("brand/logos/svg/cops-mark-light.svg?v=",
-                             as.integer(file.info("www/brand/logos/svg/cops-mark-light.svg")$mtime)),
-               class = "cops-login-logo", alt = "COPS"),
-      div(class = "cops-login-title", "HTTPS root CA"),
-      div(class = "cops-login-sub",
-          paste(
-            "Optional browser trust setup. Allowed users can receive the public COPS root CA",
-            "at their institutional email address; this does not unlock or authorize sign-in."
-          )),
-      div(class = "cops-login-form",
-        textInput("cops_https_ca_username", "Linux username",
-                  placeholder = "Linux username"),
-        actionButton("cops_https_ca_send", "Email Root CA",
-                     class = "btn btn-primary btn-block"),
-        if (isTRUE(info$available)) {
-          p(class = "cops-muted", style = "overflow-wrap:anywhere; margin-top:12px;",
-            strong("SHA-256: "), info$fingerprint)
-        } else NULL,
-        uiOutput("cops_https_ca_status"),
-        br(),
-        actionLink("cops_back_to_login_ca", "Back to sign in")
       )
     )
   )
@@ -220,16 +186,14 @@ cops_user_access_ui <- function() {
     class = "cops-config-users",
     cops_config_panel(
       "Access directory",
-      subtitle = "Invite a Linux user, search current access records, or distribute the public HTTPS root CA.",
+      subtitle = "Invite a Linux user, or search current access records.",
       icon_name = "address-book",
       div(class = "cops-config-control-grid cops-config-user-controls",
         textInput("auth_add_user", "Linux username", value = "",
                   placeholder = "Type a Linux username"),
         div(class = "cops-config-control-actions",
           actionButton("auth_user_add", "Add / Invite", icon = icon("user-plus"),
-                       class = "btn btn-sm btn-primary"),
-          actionButton("auth_ca_send_all", "Email HTTPS CA", icon = icon("envelope"),
-                       class = "btn btn-sm btn-default")
+                       class = "btn btn-sm btn-primary")
         ),
         textInput("auth_user_search", "Search existing users", value = "",
                   placeholder = "Username"),

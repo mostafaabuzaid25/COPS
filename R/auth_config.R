@@ -54,9 +54,7 @@ cops_auth_config <- function() {
         login_window_seconds = 300,
         login_max_attempts = 10,
         token_window_seconds = 600,
-        token_max_attempts = 20,
-        https_ca_window_seconds = 600,
-        https_ca_max_attempts = 3
+        token_max_attempts = 20
       )
     )
   )

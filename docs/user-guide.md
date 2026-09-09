@@ -28,25 +28,9 @@ Use the HTTPS address supplied by your COPS administrator. Do not use the
 management host's loopback Shiny port directly.
 
 The browser must be able to validate HTTPS for the configured COPS hostname.
-COPS does not require a client or device certificate. Its private HTTPS server
-uses a self-signed root CA; install that public CA once in the operating-system
-trust store to remove the browser trust warning. CA installation is separate
-from COPS authentication and is never an application login gate.
-
-### First-time HTTPS trust
-
-1. When an administrator allows your account, open the approval email and save
-   the attached `cops-root-ca.crt`.
-2. Compare its SHA-256 fingerprint with the value printed in the email.
-3. Install it in the operating system's Trusted Root Certification Authorities
-   store using the platform instructions in the email.
-4. Close and reopen the browser, then open the COPS HTTPS address.
-
-If the approval email is missing, open the sign-in page, select **Get HTTPS root
-CA**, and enter your Linux username. COPS sends only to the institutional
-address of an allowed account and always shows the same public response. The
-request is rate-limited. The attachment is public trust material; COPS never
-asks for a certificate private key.
+COPS does not require a client or device certificate. TLS termination and
+certificate handling are provided by the upstream reverse proxy; users do not
+install a COPS root CA.
 
 ### First-time password setup
 
@@ -483,11 +467,9 @@ changes, and remove extra grants when they are no longer needed.
 
 ### HTTPS security
 
-The Security page checks the public server certificate, accepted TLS protocol
-versions, expected host, and trusted reverse-proxy boundary. Browser clients
-do not need an issued certificate or device registration. **Users & Access**
-can resend the public HTTPS root CA to a selected allowed user or, after
-confirmation, all allowed users.
+TLS and the server certificate are handled by the upstream reverse proxy. COPS
+validates only the trusted reverse-proxy secret (`COPS_PROXY_SECRET_FILE`).
+Browser clients do not need an issued certificate or device registration.
 
 ### Operational services
 

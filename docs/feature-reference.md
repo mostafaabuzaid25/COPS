@@ -103,9 +103,9 @@ not automatic retirement decisions.
 - Email-assisted temporary-password setup/reset with mandatory password change.
 - Viewer, operator, and admin capabilities enforced on the server.
 - Session expiry, rate limiting, maintenance modes, and audit events.
-- Server-authenticated HTTPS with hostname, chain, expiry, and protocol status.
-- Allowed-user delivery of the public self-signed HTTPS root CA through
-  approval mail, self-service resend, and administrator resend controls.
+- Session expiry, rate limiting, maintenance modes, and audit events.
+- TLS is provided by the upstream reverse proxy; COPS does not manage
+  certificates or chain validation.
 - Loopback-only Shiny and console upstreams behind the frontend
   reverse proxy/tunnel.
 

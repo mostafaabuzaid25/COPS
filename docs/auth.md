@@ -44,19 +44,9 @@ The temporary password cannot be reused as the permanent password.
 
 ## HTTPS root-CA onboarding
 
-The private COPS HTTPS server is signed by a self-signed site root CA. This
-public certificate is distributed separately from authentication:
-
-1. Allowing a user sends an approval email with the root CA attached.
-2. The message includes the exact SHA-256 fingerprint and platform-specific
-   trust-store instructions.
-3. An allowed user can request a rate-limited resend from **Get HTTPS root CA**
-   on the sign-in page. The public response is identical for every account
-   state.
-4. An administrator can resend it from **Config → Users & Access**.
-
-Only the public CA is attached. Installing it establishes server trust; it does
-not authenticate a user, create a client certificate, or unlock COPS.
+Transport-layer trust is provided by the upstream HTTPS terminator. COPS does
+not distribute or install certificates and does not use browser client
+ certificates or device registration.
 
 ## Linux identity and access state
 

@@ -39,7 +39,7 @@ cops_email_template_body <- function(name) {
 
 # Existing templates that should receive a branded html version.
 COPS_BRAND_EMAIL_TEMPLATES <- c(
-  "access_approved", "access_pending", "https_ca_onboarding", "temporary_password",
+  "access_approved", "access_pending", "temporary_password",
   "password_changed", "critical_alert", "recovery",
   "sel_alert", "slurm_alert", "maintenance_alert",
   "power_alert", "audit_alert", "daily_digest", "weekly_digest"

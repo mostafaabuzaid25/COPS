@@ -34,8 +34,7 @@ Use this checklist before mirroring or publishing a COPS source snapshot.
 - [ ] Shiny listens on loopback only.
 - [ ] Public HTTP redirects to HTTPS without serving application content.
 - [ ] HTTPS chain, hostname, headers, and WebSocket upgrade are valid.
-- [ ] Approval mail and self-service resend attach the correct public HTTPS
-      root CA and display its exact SHA-256 fingerprint without exposing keys.
+- [ ] Approval mail does not attach certificates and does not expose TLS keys.
 - [ ] Shiny and console upstreams are not publicly reachable.
 - [ ] Temporary-password setup/reset, forced password change, roles, session expiry, and recovery access have
       been tested through the public HTTPS endpoint.

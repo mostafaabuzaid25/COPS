@@ -30,9 +30,8 @@ proxy-secret headers.
 - WebSocket upgrades are forwarded explicitly with buffering disabled.
 - Source, configuration, dotfiles, keys, databases, logs, and internal paths
   are denied at the frontend.
-- The public self-signed root CA can be mailed only to an allowed user's
-  derived institutional address. Requests are rate-limited, return a generic
-  response, and are audited.
+- TLS is handled by the upstream reverse proxy. COPS does not generate,
+  distribute, or attach certificates and does not expose TLS private material.
 - No client certificate, device registry, or certificate public-key gate
   participates in login.
 - `/documentation/` is intentionally unauthenticated. It is generated only
@@ -103,15 +102,11 @@ no data-view grant receive an empty operational snapshot.
 
 ### HTTPS and application keys
 
-- The HTTPS server private key, proxy secret, and session/auth
-  databases are runtime secrets outside git.
-- Only the HTTPS frontend reads the server private key.
-- Shiny may read only the public root certificate identified by
-  `SERVER_CA_CERT` to attach it to approved-user mail. It validates that the
-  file is a self-signed certificate and never reads either CA or server private
-  keys.
-- Public server certificate metadata and fingerprints may be displayed or
-  mailed for trust verification; private key material is never exposed.
+- The HTTPS frontend, proxy secret, and session/auth databases are runtime
+  secrets outside git.
+- Shiny never reads TLS private keys, CA signing keys, or certificate chains.
+- Transport security is handled by the upstream reverse proxy; COPS validates
+  only the shared proxy secret.
 
 ## Safe command construction
 
