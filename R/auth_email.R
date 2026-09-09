@@ -226,10 +226,19 @@ cops_email_attachment_part <- function(path, boundary) {
     "")
 }
 
+# The MIME builder is also used standalone by HTTPS onboarding, before the
+# notification configuration module is sourced.
+cops_email_single_recipient_valid <- function(to) {
+  is.character(to) && length(to) == 1L && !is.na(to) &&
+    !grepl("[[:cntrl:]]", to) &&
+    grepl("^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$", trimws(to))
+}
+
 cops_email_mime_message <- function(to, from, subject, body, body_html = NULL,
                                     attachments = NULL, boundary = NULL,
                                     message_id = NULL) {
-  to <- cops_email_ascii(cops_sanitize_recipient(to))
+  if (!cops_email_single_recipient_valid(to)) stop("Invalid email recipient")
+  to <- trimws(as.character(to))
   from <- cops_email_ascii(cops_sanitize_recipient(from))
   subject <- cops_email_ascii(gsub("[\r\n]", "", as.character(subject)))
   body <- enc2utf8(as.character(body))
@@ -241,6 +250,10 @@ cops_email_mime_message <- function(to, from, subject, body, body_html = NULL,
     message_id <- paste0("<", format(Sys.time(), "%Y%m%d%H%M%OS3"), ".",
       paste0(sample(c(letters, 0:9), 12, TRUE), collapse = ""), "@", host, ">")
   }
+  if (length(message_id) != 1L || is.na(message_id) ||
+      !grepl("^<[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+>$", message_id)) stop("Invalid email Message-ID")
+  if (!is.null(boundary) && (length(boundary) != 1L || is.na(boundary) ||
+      !grepl("^[A-Za-z0-9._-]{1,70}$", boundary))) stop("Invalid MIME boundary")
   headers <- c(paste0("To: ", to), paste0("From: ", from),
                paste0("Subject: ", subject),
                paste0("Date: ", format(Sys.time(), "%a, %d %b %Y %H:%M:%S %z")),
@@ -320,7 +333,8 @@ cops_send_email_sendmail_result <- function(to, from, subject, body, sendmail_pa
 
   # Strip CR/LF from envelope/header values and downgrade to ASCII for legacy
   # relays that do not advertise SMTPUTF8.
-  to <- cops_email_ascii(cops_sanitize_recipient(to))
+  if (!cops_email_single_recipient_valid(to)) stop("Invalid email recipient")
+  to <- trimws(as.character(to))
   from <- cops_email_ascii(cops_sanitize_recipient(from))
 
   # The sendmail -f argument needs the bare envelope sender, not the
@@ -341,8 +355,11 @@ cops_send_email_sendmail_result <- function(to, from, subject, body, sendmail_pa
     error = function(e) list(status = 255L, stdout = "", stderr = conditionMessage(e)))
   ok <- identical(as.integer(res$status), 0L)
   response <- trimws(paste(cops_or_dash(res$stdout, ""), cops_or_dash(res$stderr, "")))
-  cops_auth_audit_log(if(ok) "EMAIL_SENT" else "EMAIL_FAILED",
-                     target_user = to, result = if(ok) "accepted_by_sendmail" else response)
+  # Transport acceptance is authoritative even when the optional auth audit
+  # store is unavailable. An audit exception must never provoke a resend.
+  tryCatch(cops_auth_audit_log(if(ok) "EMAIL_SENT" else "EMAIL_FAILED",
+                     target_user = to, result = if(ok) "accepted_by_sendmail" else response),
+           error = function(error) invisible(NULL))
   list(ok = ok, exit_code = as.integer(res$status), response = response,
        transport = "local_sendmail", transport_id = cops_or_dash(message_id, ""))
 }

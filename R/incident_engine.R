@@ -18,8 +18,8 @@ cops_incident_observation <- function(rule, hostname, node, data, registry,
     service <- cops_or_dash(rule$service_name, "")
     snapshot <- data$meta$service_status %||% list()
     generated <- cops_incident_time(snapshot$generated_at)
-    if (is.na(generated) || as.numeric(difftime(now, generated, units = "secs")) >
-        COPS_SERVICE_STATUS_MAX_AGE_SECONDS) {
+    age <- as.numeric(difftime(now, generated, units = "secs"))
+    if (is.na(generated) || age < -60 || age > COPS_SERVICE_STATUS_MAX_AGE_SECONDS) {
       return(list(available = FALSE, status = "COLLECTION_STALE", value = "COLLECTION_STALE",
         raw = "COLLECTION_STALE", unit = "", suppressed = TRUE,
         reason = "Watched-service snapshot is stale"))
@@ -135,6 +135,8 @@ cops_incident_missing <- function(rule, hostname, node, observation, state,
   if (isTRUE(observation$suppressed)) {
     cops_rule_set_state(rule$rule_id, hostname, list(
       lifecycle_state = "SUPPRESSED", suppressed_reason = observation$reason,
+      pending_since = NULL, recovering_since = NULL,
+      triggered_at = if (isTRUE(as.integer(state$active %||% 0L) == 1L)) state$triggered_at else NULL,
       last_value = observation$raw, last_evaluated = now_text,
       last_observed_state = observation$status, fingerprint = fingerprint), con)
     return(invisible("SUPPRESSED"))
@@ -142,6 +144,8 @@ cops_incident_missing <- function(rule, hostname, node, observation, state,
   policy <- cops_or_dash(rule$missing_data_policy, "mark_unknown")
   if (identical(policy, "ignore")) {
     cops_rule_set_state(rule$rule_id, hostname, list(last_evaluated = now_text,
+      pending_since = NULL, recovering_since = NULL,
+      triggered_at = if (isTRUE(as.integer(state$active %||% 0L) == 1L)) state$triggered_at else NULL,
       last_observed_state = observation$status, fingerprint = fingerprint), con)
     return(invisible("IGNORED"))
   }
@@ -159,6 +163,8 @@ cops_incident_missing <- function(rule, hostname, node, observation, state,
   }
   cops_rule_set_state(rule$rule_id, hostname, list(
     lifecycle_state = "UNKNOWN", missing_since = format(missing_since, "%Y-%m-%dT%H:%M:%S%z"),
+    pending_since = NULL, recovering_since = NULL,
+    triggered_at = if (isTRUE(as.integer(state$active %||% 0L) == 1L)) state$triggered_at else NULL,
     suppressed_reason = NULL, last_value = observation$raw,
     last_evaluated = now_text, last_observed_state = observation$status,
     fingerprint = fingerprint,
@@ -195,7 +201,7 @@ cops_incident_evaluate_rule <- function(rule, data, con = NULL, now = Sys.time()
 
     # A verified observation resolves a data-quality-only incident without
     # manufacturing a service recovery notification.
-    if (!is.null(state) && identical(cops_or_dash(state$lifecycle_state, ""), "UNKNOWN") &&
+    if (!is.null(state) && cops_or_dash(state$lifecycle_state, "") %in% c("UNKNOWN", "SUPPRESSED") &&
         !isTRUE(as.integer(state$active %||% 0L) == 1L)) {
       dq_incident <- cops_or_dash(state$active_incident_id, "")
       if (nzchar(dq_incident)) cops_incident_upsert(dq_incident, rule, hostname, "RESOLVED", now, con)
@@ -279,6 +285,7 @@ cops_incident_evaluate_rule <- function(rule, data, con = NULL, now = Sys.time()
       if (!cops_incident_recovery_met(rule, observation)) {
         cops_rule_set_state(rule$rule_id, hostname, list(
           lifecycle_state = "FIRING", recovering_since = NULL,
+          suppressed_reason = NULL, missing_since = NULL,
           last_value = observation$raw, last_observed_state = observation$status,
           last_evaluated = now_text, fingerprint = fingerprint), con)
         next
@@ -290,6 +297,7 @@ cops_incident_evaluate_rule <- function(rule, data, con = NULL, now = Sys.time()
       if (!qualified) {
         cops_rule_set_state(rule$rule_id, hostname, list(
           lifecycle_state = "RECOVERING",
+          suppressed_reason = NULL, missing_since = NULL,
           recovering_since = format(recovering_since, "%Y-%m-%dT%H:%M:%S%z"),
           last_value = observation$raw, last_observed_state = observation$status,
           last_evaluated = now_text, fingerprint = fingerprint), con)

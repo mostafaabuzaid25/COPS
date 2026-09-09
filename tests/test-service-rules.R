@@ -483,7 +483,7 @@ COPS_NOTIFICATION_CFG$delivery$max_per_recipient_per_hour <- old_cap
 # Model two workers that selected the same due row before either claim.  The
 # delivery UPDATE is the production compare-and-set guard: only one connection
 # may move the message to SENDING.
-race_recipient <- "service-worker-race@example.edu"
+race_recipient <- cops_notify_test_recipient()
 race_id <- cops_notify_queue(race_recipient, "rule_alert", "claim race", "race",
   dedupe_key = "service-worker-claim-race", test_mode = TRUE, con = con)
 race_con <- DBI::dbConnect(RSQLite::SQLite(), tmp_db)
@@ -509,6 +509,34 @@ worker_source <- paste(readLines("bin/cops-notify", warn = FALSE), collapse = "\
 expect(grepl("cops-notify-evaluate.lock", worker_source, fixed = TRUE) &&
        grepl("BEGIN IMMEDIATE", worker_source, fixed = TRUE),
        "the background worker retains process and SQLite write serialization")
+cat("OK\n")
+
+cat("missing observations restart trigger and recovery persistence: ")
+continuity <- rule
+continuity$rule_id <- "CONTINUITY"
+continuity$enabled <- 1L
+continuity$duration <- 120L
+continuity$recovery_duration <- 60L
+continuity$notification_mode <- "trigger_recovery"
+continuity$missing_data_policy <- "ignore"
+observe_continuity <- function(state, seconds) {
+  at <- base_time + 10000 + seconds
+  snapshot <- make_snapshot(list(node01 = setNames(state, "slurmd.service")), at)
+  cops_incident_evaluate_rule(continuity, snapshot, con, at)
+  invisible(cops_rule_get_state(continuity$rule_id, "node01", con))
+}
+observe_continuity("FAILED", 0)
+observe_continuity("UNKNOWN", 60)
+expect_equal(observe_continuity("FAILED", 180)$lifecycle_state, "PENDING",
+  "trigger persistence cannot include an unknown observation gap")
+expect_equal(observe_continuity("FAILED", 300)$lifecycle_state, "FIRING",
+  "a fresh continuous failure interval qualifies normally")
+observe_continuity("RUNNING", 310)
+observe_continuity("UNKNOWN", 340)
+expect_equal(observe_continuity("RUNNING", 400)$lifecycle_state, "RECOVERING",
+  "recovery persistence cannot include an unknown observation gap")
+expect_equal(observe_continuity("RUNNING", 460)$lifecycle_state, "RESOLVED",
+  "a fresh verified recovery interval resolves the incident")
 cat("OK\n")
 
 cat("service rule tests: OK\n")

@@ -3,44 +3,37 @@
 # Compares the current COPS snapshot against the previous one and emits
 # normalized, de-duplicated events for the notification pipeline.
 
-cops_notify_process_snapshot <- function(current, previous = NULL) {
+cops_notify_process_snapshot <- function(current, previous = NULL, con = NULL,
+                                         dispatch = TRUE) {
   if (!cops_notify_enabled()) {
     cops_notify_suppress_audit("SNAPSHOT_PROCESS_SUPPRESSED", reason = "notifications_disabled")
     return(NULL)
   }
   if (is.null(current) || is.null(current$nodes)) return(NULL)
   if (is.null(previous)) previous <- cops_notify_load_previous_snapshot()
-
-  cops_notify_init_db()
-  con <- cops_notify_db()
-  on.exit(DBI::dbDisconnect(con), add = TRUE)
+  close_con <- is.null(con)
+  con <- if (close_con) cops_notify_db() else con
+  on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
+  cops_notify_init_db(con)
 
   DBI::dbExecute(con, "BEGIN IMMEDIATE")
-  on.exit(DBI::dbRollback(con), add = TRUE, after = FALSE)
-
-  events <- c(
-    cops_notify_diff_nodes(current$nodes, previous$nodes, con),
-    cops_notify_diff_collection(current, previous, con)
-  )
-
-  # Store all events (including recovery events) in the database.
-  for (ev in events) {
-    if (is.null(ev)) next
-    cops_notify_store_event(ev, con)
+  committed <- FALSE
+  on.exit(if (!committed) try(DBI::dbRollback(con), silent = TRUE), add = TRUE, after = FALSE)
+  events <- c(cops_notify_diff_nodes(current$nodes, previous$nodes, con),
+              cops_notify_diff_collection(current, previous, con))
+  # Persist event identity and its outbox messages in the same transaction.
+  # No sendmail call runs while holding SQLite's writer lock.
+  for (i in seq_along(events)) {
+    if (is.null(events[[i]])) next
+    events[[i]] <- cops_notify_store_event(events[[i]], con)
+    cops_notify_queue_event(events[[i]], con)
   }
-
   DBI::dbCommit(con)
-  on.exit(NULL)
-
-  # Queue immediate notifications.
-  for (ev in events) {
-    if (is.null(ev)) next
-    cops_notify_queue_event(ev, con)
+  committed <- TRUE
+  if (!isTRUE(cops_notify_save_current_snapshot(current))) {
+    warning("Notification snapshot checkpoint could not be saved; event dedupe remains active")
   }
-
-  # Process the outbox once.
-  cops_notify_process_outbox(limit = 100, con = con)
-  cops_notify_save_current_snapshot(current)
+  if (isTRUE(dispatch)) cops_notify_process_outbox(limit = 100, con = con)
   invisible(events)
 }
 
@@ -64,6 +57,18 @@ cops_notify_save_current_snapshot <- function(current) {
   invisible(TRUE)
 }
 
+# Worker-safe state normalization; notification collection must not depend on
+# the rack renderer or its color palette being loaded.
+cops_notify_slurm_state <- function(value) {
+  value <- toupper(cops_or_dash(value, "UNKNOWN"))
+  for (state in c("DOWN", "FAILING", "FAIL", "DRAINING", "DRAINED", "DRAIN", "PLANNED", "RESERVED")) {
+    if (grepl(state, value, fixed = TRUE)) return(tolower(state))
+  }
+  if (startsWith(value, "MIXED-")) return("planned")
+  base <- sub("[+*].*$", "", value)
+  if (base %in% c("IDLE", "UP", "RESUMED", "ALLOCATED", "MIXED", "COMPLETING", "UNKNOWN")) tolower(base) else "unknown"
+}
+
 cops_notify_diff_nodes <- function(curr, prev, con) {
   if (is.null(curr) || length(curr) == 0) return(list())
   prev <- if (is.null(prev)) list() else prev
@@ -80,10 +85,10 @@ cops_notify_diff_nodes <- function(curr, prev, con) {
     ssh_prev <- if (is.null(p)) "" else cops_or_dash(p$ssh$status, "")
     if (ssh_now != ssh_prev) {
       if (ssh_now == "reachable") {
-        rec <- cops_notify_event_recovery(paste0("SSH::", tolower(nm)),
+        rec <- cops_notify_event_recovery(cops_notify_event_fingerprint("SSH", "SSH_UNREACHABLE", nm),
           paste0(nm, " SSH reachable"), con)
         if (!is.null(rec)) events <- c(events, list(rec))
-      } else if (ssh_prev == "reachable") {
+      } else if (ssh_now %in% c("unreachable", "timeout", "failed", "error", "offline") && ssh_prev == "reachable") {
         events <- c(events, list(cops_notify_event(
           event_type = "SSH_UNREACHABLE", category = "SSH", severity = "HIGH", status = "OPEN",
           summary = paste0(nm, " is SSH unreachable"),
@@ -98,10 +103,10 @@ cops_notify_diff_nodes <- function(curr, prev, con) {
     bmc_prev <- if (is.null(p)) "" else cops_or_dash(p$bmc$status, "")
     if (bmc_now != bmc_prev) {
       if (bmc_now %in% c("ok","OK")) {
-        rec <- cops_notify_event_recovery(paste0("BMC::", tolower(nm)),
+        rec <- cops_notify_event_recovery(cops_notify_event_fingerprint("BMC", "BMC_UNREACHABLE", nm),
           paste0(nm, " BMC recovered"), con)
         if (!is.null(rec)) events <- c(events, list(rec))
-      } else if (bmc_prev %in% c("ok","OK")) {
+      } else if (tolower(bmc_now) %in% c("unreachable", "timeout", "failed", "error", "offline") && bmc_prev %in% c("ok","OK")) {
         events <- c(events, list(cops_notify_event(
           event_type = "BMC_UNREACHABLE", category = "BMC", severity = "HIGH", status = "OPEN",
           summary = paste0(nm, " is BMC unreachable"),
@@ -112,11 +117,17 @@ cops_notify_diff_nodes <- function(curr, prev, con) {
     }
 
     # Slurm state.
-    sl_now <- tolower(cops_or_dash(cops_slurm_lookup(n$slurm$state), ""))
-    sl_prev <- if (is.null(p)) "" else tolower(cops_or_dash(cops_slurm_lookup(p$slurm$state), ""))
+    sl_now <- cops_notify_slurm_state(n$slurm$state)
+    sl_prev <- if (is.null(p)) "" else cops_notify_slurm_state(p$slurm$state)
     if (sl_now != sl_prev) {
       sev <- if (sl_now %in% c("down","fail","failing")) "CRITICAL" else "WARNING"
-      if (sl_now %in% c("idle","up","resumed","","unknown")) next
+      if (sl_now %in% c("idle", "up", "resumed", "allocated", "mixed")) {
+        rec <- cops_notify_event_recovery(cops_notify_event_fingerprint("SLURM", "SLURM_NODE_STATE", nm),
+          paste0(nm, " Slurm recovered to ", toupper(sl_now)), con)
+        if (!is.null(rec)) events <- c(events, list(rec))
+        next
+      }
+      if (sl_now %in% c("", "unknown")) next
       events <- c(events, list(cops_notify_event(
         event_type = "SLURM_NODE_STATE", category = "SLURM", severity = sev, status = "OPEN",
         summary = paste0(nm, " entered ", toupper(sl_now)),
@@ -132,21 +143,56 @@ cops_notify_diff_nodes <- function(curr, prev, con) {
 
 cops_notify_diff_collection <- function(curr, prev, con) {
   events <- list()
-  ts <- format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")
 
   # Snapshot age.
-  generated <- cops_notify_parse_time(curr$generated_at %||% Sys.time())
-  if (is.na(generated)) generated <- Sys.time()
+  generated <- cops_notify_parse_time(curr$generated_at)
   age_min <- as.numeric(difftime(Sys.time(), generated, units = "mins"))
-  if (is.finite(age_min) && age_min > cops_notify_threshold("collection_stale_min")) {
+  if (!is.finite(age_min) || age_min > cops_notify_threshold("collection_stale_min")) {
     events <- c(events, list(cops_notify_event(
       event_type = "SNAPSHOT_STALE", category = "COLLECTION", severity = "WARNING", status = "OPEN",
       summary = "COPS snapshot is stale",
-      details = paste0("Snapshot age is ", round(age_min, 1), " minutes"),
+      details = if (is.finite(age_min)) paste0("Snapshot age is ", round(age_min, 1), " minutes") else "Snapshot timestamp is missing or invalid",
       current_value = paste(round(age_min, 1), "min"),
       recommendation = "Verify collection services and refresh."
     )))
+  } else if (age_min >= -1) {
+    rec <- cops_notify_event_recovery(cops_notify_event_fingerprint("COLLECTION", "SNAPSHOT_STALE"),
+      "COPS collection is current again", con)
+    if (!is.null(rec)) events <- c(events, list(rec))
   }
 
   events
+}
+
+# Shared synthetic transport check for CLI and Shiny. Only this message may be
+# dispatched; queued operational mail remains owned by the background worker.
+cops_notify_send_test <- function(to = cops_notify_test_recipient(), con = NULL) {
+  authorized <- cops_notify_test_recipient()
+  if (!cops_email_valid(to) || !identical(tolower(trimws(to)), tolower(authorized))) {
+    stop("Only ", authorized, " is authorized for test email")
+  }
+  if (!isTRUE(COPS_NOTIFICATION_CONFIG_STATUS$ok)) stop("Notification configuration is invalid")
+  close_con <- is.null(con)
+  con <- if (close_con) cops_notify_db() else con
+  on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
+  cops_notify_init_db(con)
+  subject <- trimws(paste(cops_notify_dev_tag(), "[COPS TEST] Notification delivery check"))
+  body <- paste("This is an explicitly requested COPS notification test.",
+    paste("Recipient:", authorized), "Transport: local sendmail",
+    "Local acceptance does not confirm inbox delivery.", sep = "\n")
+  content <- paste0("<h1 style=\"font-size:24px\">Notification delivery check</h1>",
+    "<p>This is an explicitly requested COPS notification test.</p>",
+    "<p><strong>Recipient:</strong> ", cops_escape_html(authorized), "</p>",
+    "<p><strong>Transport:</strong> local sendmail</p>",
+    "<p>Local acceptance does not confirm inbox delivery.</p>")
+  html <- cops_email_html_wrap(content, max_width = 680L,
+    preheader = "COPS notification delivery test")
+  id <- cops_notify_queue(authorized, "test_email", subject, body,
+    body_html = html, test_mode = TRUE, con = con)
+  cops_notify_process_outbox(con = con, message_ids = id)
+  result <- DBI::dbGetQuery(con,
+    "SELECT message_id, recipient, status, error_summary FROM outbox WHERE message_id = ?",
+    params = list(id))
+  if (nrow(result) != 1L) stop("Test message was not recorded")
+  as.list(result[1L, , drop = FALSE])
 }

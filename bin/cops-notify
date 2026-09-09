@@ -84,7 +84,12 @@ if (cmd %in% c("process", "evaluate")) {
     owner_file <- file.path(worker_lock, "pid")
     owner <- suppressWarnings(as.integer(tryCatch(readLines(owner_file, n = 1L, warn = FALSE),
       error = function(error) NA_character_)))
-    if (is.na(owner) || !dir.exists(file.path("/proc", as.character(owner)))) {
+    age <- as.numeric(difftime(Sys.time(), file.info(worker_lock)$mtime, units = "secs"))
+    # A new owner creates the directory before it writes its PID. Never steal
+    # that in-progress acquisition merely because the PID file is not ready.
+    stale <- if (length(owner) != 1L || is.na(owner)) is.finite(age) && age > 60 else
+      !dir.exists(file.path("/proc", as.character(owner)))
+    if (stale) {
       unlink(worker_lock, recursive = TRUE)
     }
   }
@@ -122,42 +127,52 @@ status <- tryCatch({
   } else if (cmd %in% c("process", "evaluate")) {
     before <- DBI::dbGetQuery(con,
       "SELECT count(*) AS queued, coalesce(sum(CASE WHEN status = 'SENT' THEN 1 ELSE 0 END),0) AS sent FROM outbox")
-    snapshot <- cops_cache_read()
-    if (is.null(snapshot) || is.null(snapshot$nodes)) stop("No readable COPS snapshot is available")
-    # Service discovery ingestion and the lightweight watched-service pdsh
-    # fan-out complete before BEGIN IMMEDIATE. Remote SSH must never hold the
-    # notification database write transaction.
-    if (is.null(snapshot$meta)) snapshot$meta <- list()
-    snapshot$meta$service_status <- cops_service_monitor_refresh(snapshot, con)
-    rules <- cops_rules_list(con)
-    rules <- rules[rules$enabled == 1L, , drop = FALSE]
-    DBI::dbExecute(con, "BEGIN IMMEDIATE")
-    eval_error <- NULL
-    tryCatch({
-      eval_errors <- suppressWarnings(cops_rules_evaluate(snapshot, con))
-      DBI::dbCommit(con)
-    }, error = function(e) {
-      try(DBI::dbRollback(con), silent = TRUE)
-      eval_error <<- conditionMessage(e)
-    })
-    if (!is.null(eval_error)) stop(eval_error)
-    # Custom rules perform a bounded remote fan-out. Run them after the metric
-    # transaction commits so a slow or unreachable node cannot hold the
-    # notification database write lock and stall the UI/outbox worker.
-    custom_results <- suppressWarnings(cops_custom_rules_evaluate(con, snapshot))
-    if (cmd == "process") cops_notify_process_outbox(limit = 200, con = con)
+    eval_errors <- character()
+    rules <- data.frame()
+    snapshot <- NULL
+    if (cops_notify_enabled()) {
+      tryCatch({
+        snapshot <- cops_cache_read()
+        if (is.null(snapshot) || is.null(snapshot$nodes)) stop("No readable COPS snapshot is available")
+        # Snapshot events and incident rules queue transactionally; transport
+        # runs after evaluation and remains available if collection is broken.
+        cops_notify_process_snapshot(snapshot, con = con, dispatch = FALSE)
+        if (is.null(snapshot$meta)) snapshot$meta <- list()
+        snapshot$meta$service_status <- cops_service_monitor_refresh(snapshot, con)
+        rules <- cops_rules_list(con)
+        rules <- rules[rules$enabled == 1L, , drop = FALSE]
+        DBI::dbExecute(con, "BEGIN IMMEDIATE")
+        tryCatch({
+          eval_errors <- cops_rules_evaluate(snapshot, con)
+          DBI::dbCommit(con)
+        }, error = function(error) {
+          try(DBI::dbRollback(con), silent = TRUE)
+          stop(error)
+        })
+        cops_custom_rules_evaluate(con, snapshot)
+      }, error = function(error) eval_errors <<- c(eval_errors, conditionMessage(error)))
+      tryCatch(cops_notify_schedule_reports(con),
+        error = function(error) eval_errors <<- c(eval_errors, conditionMessage(error)))
+    }
+    if (!isTRUE(COPS_NOTIFICATION_CONFIG_STATUS$ok)) {
+      eval_errors <- c(eval_errors, COPS_NOTIFICATION_CONFIG_STATUS$error)
+    }
+    if (cmd == "process") {
+      tryCatch(cops_notify_process_outbox(limit = 200, con = con),
+        error = function(error) eval_errors <<- c(eval_errors, conditionMessage(error)))
+    }
     after <- DBI::dbGetQuery(con,
       "SELECT count(*) AS queued, coalesce(sum(CASE WHEN status = 'SENT' THEN 1 ELSE 0 END),0) AS sent FROM outbox")
     new_queued <- as.integer(after$queued[1] - before$queued[1])
     new_sent <- as.integer(after$sent[1] - before$sent[1])
-    worker_state <- if (length(eval_errors) > 0) "DEGRADED" else "OK"
+    worker_state <- if (length(eval_errors) > 0) "DEGRADED" else if (!cops_notify_enabled()) "PAUSED" else "OK"
     worker_detail <- if (length(eval_errors) > 0) paste(unique(eval_errors), collapse = "; ") else
-      paste0(length(snapshot$nodes), " nodes evaluated")
+      if (!cops_notify_enabled()) "Notifications are paused in routing settings" else paste0(length(snapshot$nodes), " nodes evaluated")
     cops_notify_worker_status_write(worker_state, worker_detail,
                                     rules = nrow(rules), queued = new_queued, sent = new_sent)
-    cat("Rules evaluated:", nrow(rules), " Snapshot nodes:", length(snapshot$nodes),
-        " Queued:", new_queued, " Sent:", new_sent, "\n")
-    0
+    cat("Worker:", worker_state, " Rules evaluated:", nrow(rules),
+        " Queued:", new_queued, " Accepted:", new_sent, "\n", worker_detail, "\n")
+    if (length(eval_errors)) 2 else 0
   } else if (cmd == "events") {
     n <- as.integer(DBI::dbGetQuery(con, "SELECT count(*) FROM events")[[1]])
     cat("Total events:", n, "\n")
@@ -175,40 +190,29 @@ status <- tryCatch({
       cat("Usage: cops-notify retry <message-id>\n")
       1
     } else {
-      DBI::dbExecute(con, "UPDATE outbox SET status = 'RETRY' WHERE message_id = ? AND status = 'FAILED'",
-        params = list(args[2]))
-      cat("Message queued for retry\n")
-      0
+      changed <- DBI::dbExecute(con,
+        "UPDATE outbox SET status = 'RETRY', attempt_count = 0, next_attempt_at = ?,
+          last_attempt_at = NULL, error_summary = NULL WHERE message_id = ? AND status = 'FAILED'",
+        params = list(format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"), args[2]))
+      cat(if (changed == 1L) "Message queued for retry\n" else "No failed message matched\n")
+      if (changed == 1L) 0 else 1
     }
   } else if (cmd == "test") {
-    to <- COPS_NOTIFICATION_CFG$test_recipient
-    if (length(args) >= 3 && args[2] == "--to") to <- args[3]
-    if (to != COPS_NOTIFICATION_CFG$test_recipient) {
-      cat("Only", COPS_NOTIFICATION_CFG$test_recipient, "is authorized for test email.\n")
+    if (!(length(args) == 1L || (length(args) == 3L && args[2] == "--to"))) {
+      cat("Usage: cops-notify test [--to authorized-address]\n")
       1
     } else {
-      dev_tag <- cops_notify_dev_tag()
-      subject <- paste0(dev_tag, if (nzchar(dev_tag)) " " else "", "COPS administrator test email")
-      body <- paste("This is a test message from the COPS notification system.",
-                    "Transport:", cops_discover_mail()$transport,
-                    "Recipient:", to,
-                    "COPS Cluster Operations", sep = "\n")
-      test_content <- paste0(
-        "<div style=\"padding:20px 24px;background:#0f172a;border-left:5px solid #155eef;color:#fff;font-size:20px;font-weight:700\">COPS email test</div>",
-        "<div style=\"padding:24px 0 0;color:#0f172a\"><p style=\"margin-top:0\">The COPS notification pipeline successfully rendered this branded HTML message.</p>",
-        "<table role=\"presentation\" style=\"width:100%;border-collapse:collapse\"><tr><td style=\"padding:9px;border:1px solid #e2e8f0;font-weight:700\">Transport</td><td style=\"padding:9px;border:1px solid #e2e8f0\">Local sendmail</td></tr>",
-        "<tr><td style=\"padding:9px;border:1px solid #e2e8f0;font-weight:700\">Recipient</td><td style=\"padding:9px;border:1px solid #e2e8f0\">", cops_escape_html(to), "</td></tr></table></div>")
-      body_html <- cops_email_html_wrap(test_content, max_width = 680L,
-                                        preheader = "COPS notification delivery test")
-      cops_notify_queue(to, "test_email", subject, body,
-                        body_html = body_html, con = con)
-      cops_notify_process_outbox(con = con)
-      cat("Test email queued/attempted for", to, "\n")
-      0
+      to <- if (length(args) == 3L) args[3] else cops_notify_test_recipient()
+      result <- cops_notify_send_test(to, con)
+      label <- if (identical(result$status, "SENT")) "accepted by local sendmail" else tolower(result$status)
+      cat("Test email", label, "for", result$recipient, "\n")
+      detail <- cops_or_dash(result$error_summary, "")
+      if (nzchar(detail)) cat(detail, "\n")
+      if (identical(result$status, "SENT")) 0 else 2
     }
   } else if (cmd == "weekly-report") {
-    send <- any(args == "--send")
-    dry <- any(args == "--dry-run") || !send
+    dry <- any(args == "--dry-run") || !any(args == "--send")
+    send <- any(args == "--send") && !dry
     weekly <- cops_notify_weekly_report(send = send)
     if (dry) {
       cat("Weekly report dry-run:\n")
@@ -232,5 +236,8 @@ status <- tryCatch({
 if (!is.null(con) && isTRUE(tryCatch(DBI::dbIsValid(con), error = function(e) FALSE))) {
   DBI::dbDisconnect(con)
 }
-if (!is.null(worker_lock) && dir.exists(worker_lock)) unlink(worker_lock, recursive = TRUE)
+if (!is.null(worker_lock) && dir.exists(worker_lock)) {
+  owner <- tryCatch(readLines(file.path(worker_lock, "pid"), n = 1L, warn = FALSE), error = function(e) "")
+  if (identical(owner, as.character(Sys.getpid()))) unlink(worker_lock, recursive = TRUE)
+}
 quit(status = status)

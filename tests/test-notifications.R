@@ -22,6 +22,8 @@ suppressPackageStartupMessages({
 
 # Use an isolated database file for tests and force development-suppress.
 Sys.setenv(COPS_ENV = "development")
+Sys.unsetenv("COPS_DEV_SEND_EMAIL")
+cops_send_email_sendmail_result <- function(...) stop("Tests must not invoke sendmail")
 test_email <- cops_site()$admin_email
 test_username <- "testuser"
 cops_load_notification_config()

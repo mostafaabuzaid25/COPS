@@ -5989,36 +5989,19 @@ server <- function(input, output, session) {
   observeEvent(input$cfg_notify_test, {
     if (!cops_guard_capability(authenticated, session_user, "notifications:test", session,
                                session_token)) return()
-    con <- cops_notify_db()
-    on.exit(DBI::dbDisconnect(con), add = TRUE)
-    cops_notify_init_db(con)
-    to <- COPS_NOTIFICATION_CFG$test_recipient
-    dev_tag <- cops_notify_dev_tag()
-    subject <- paste0(dev_tag, if (nzchar(dev_tag)) " " else "", "COPS administrator test email")
-    body <- paste("This is a test message from the COPS notification system.",
-                  "Transport:", cops_discover_mail()$transport,
-                  "Recipient:", to,
-                  "COPS Cluster Operations", sep = "\n")
-    test_content <- paste0(
-      "<div style=\"padding:20px 24px;background:#0f172a;border-left:5px solid #155eef;color:#fff;font-size:20px;font-weight:700\">COPS email test</div>",
-      "<div style=\"padding:24px 0 0;color:#0f172a\"><p style=\"margin-top:0\">The COPS notification pipeline successfully rendered this branded HTML message.</p>",
-      "<table style=\"width:100%;border-collapse:collapse\"><tr><td style=\"padding:9px;border:1px solid #e2e8f0;font-weight:700\">Transport</td><td style=\"padding:9px;border:1px solid #e2e8f0\">Local sendmail</td></tr>",
-      "<tr><td style=\"padding:9px;border:1px solid #e2e8f0;font-weight:700\">Recipient</td><td style=\"padding:9px;border:1px solid #e2e8f0\">", cops_escape_html(to), "</td></tr></table>",
-      "</div>")
-    body_html <- cops_email_html_wrap(test_content, max_width = 680L,
-                                      preheader = "COPS notification delivery test")
-    msg_id <- cops_notify_queue(to, "test_email", subject, body,
-      body_html = body_html, con = con)
-    cops_notify_process_outbox(con = con)
-    result <- DBI::dbGetQuery(con,
-      "SELECT status, error_summary FROM outbox WHERE message_id = ?", params = list(msg_id))
-    status <- if (nrow(result)) result$status[1] else "UNKNOWN"
-    detail <- if (nrow(result)) cops_or_dash(result$error_summary[1], "") else ""
-    showNotification(paste0("Test email ", tolower(status), " for ", to,
+    result <- tryCatch(cops_notify_send_test(), error = function(error) {
+      showNotification(conditionMessage(error), type = "error", duration = 7)
+      NULL
+    })
+    if (is.null(result)) return()
+    status <- result$status
+    label <- if (identical(status, "SENT")) "accepted by local sendmail" else tolower(status)
+    detail <- cops_or_dash(result$error_summary, "")
+    showNotification(paste0("Test email ", label, " for ", result$recipient,
       if (nzchar(detail)) paste0(": ", detail) else ""),
       type = if (identical(status, "SENT")) "message" else "warning", duration = 7)
     cops_audit_log("notification_test", result = status, actor = session_role(),
-                  session_id = session_id, target = to)
+                  session_id = session_id, target = result$recipient)
     notify_ui_trigger(isolate(notify_ui_trigger()) + 1L)
   }, ignoreInit = TRUE)
 
@@ -6046,11 +6029,11 @@ server <- function(input, output, session) {
     # in-memory configuration.
     new_cfg <- COPS_NOTIFICATION_CFG
     new_cfg$enabled <- isTRUE(input$cfg_notify_enabled)
-    new_cfg$test_recipient <- as.character(input$cfg_notify_test_recipient)[1]
-    new_cfg$delivery$max_per_recipient_per_hour <-
-      max(1L, as.integer(input$cfg_notify_max_per_hour %||% 60L))
-    new_cfg$delivery$max_pending_per_recipient <-
-      max(1L, as.integer(input$cfg_notify_max_pending %||% 25L))
+    if (!nzchar(trimws(Sys.getenv("COPS_NOTIFY_TEST_RECIPIENT", "")))) {
+      new_cfg$test_recipient <- as.character(input$cfg_notify_test_recipient)[1]
+    }
+    new_cfg$delivery$max_per_recipient_per_hour <- input$cfg_notify_max_per_hour
+    new_cfg$delivery$max_pending_per_recipient <- input$cfg_notify_max_pending
 
     for (rule in names(new_cfg$rules)) {
       val <- input[[paste0("cfg_notify_rule_", rule)]]

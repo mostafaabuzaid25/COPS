@@ -175,7 +175,7 @@ cops_custom_rule_server <- function(input, output, session, notify_trigger, view
     if (!guard("custom-rules:execute")) return()
     rule <- custom_rule_selected()
     if (is.null(rule)) return()
-    test_recipient <- cops_sanitize_recipient(cops_or_dash(COPS_NOTIFICATION_CFG$test_recipient, ""))
+    test_recipient <- cops_notify_test_recipient()
     if (!cops_email_valid(test_recipient)) {
       showNotification("A valid single test recipient is not configured", type = "warning", duration = 5)
       return()

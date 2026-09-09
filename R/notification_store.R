@@ -10,7 +10,6 @@ cops_notification_db_dir <- function() {
 
 cops_notification_db_path <- function() {
   base <- cops_notification_db_dir()
-  if (!dir.exists(base)) dir.create(base, recursive = TRUE, mode = "0700")
   if (identical(Sys.getenv("COPS_ENV"), "development")) {
     file.path(base, "notifications-dev.sqlite")
   } else {
@@ -18,11 +17,18 @@ cops_notification_db_path <- function() {
   }
 }
 
-cops_notify_db <- function() {
+cops_notify_db <- function(read_only = FALSE) {
   path <- cops_notification_db_path()
   if (!requireNamespace("RSQLite", quietly = TRUE)) {
     stop("RSQLite is required for the notification database")
   }
+  if (isTRUE(read_only)) {
+    if (!file.exists(path)) stop("Notification database has not been initialized")
+    con <- DBI::dbConnect(RSQLite::SQLite(), path, flags = RSQLite::SQLITE_RO)
+    DBI::dbExecute(con, "PRAGMA busy_timeout = 2000")
+    return(con)
+  }
+  if (!dir.exists(dirname(path))) dir.create(dirname(path), recursive = TRUE, mode = "0700")
   con <- DBI::dbConnect(RSQLite::SQLite(), path)
   # Multiple Shiny sessions and the background worker may read the same store.
   # WAL keeps readers from blocking the writer; busy_timeout converts brief
@@ -89,7 +95,9 @@ cops_notify_init_db <- function(con = NULL) {
       transport     TEXT,
       transport_id  TEXT,
       dedupe_key    TEXT,
-      next_attempt_at TEXT
+      next_attempt_at TEXT,
+      claim_token TEXT,
+      claim_expires_at REAL
     )",
     "CREATE INDEX IF NOT EXISTS idx_outbox_status ON outbox(status)",
     "CREATE INDEX IF NOT EXISTS idx_outbox_event_id ON outbox(event_id)",
@@ -336,6 +344,8 @@ cops_notify_init_db <- function(con = NULL) {
     "ALTER TABLE notification_rule_state ADD COLUMN active_incident_id TEXT",
     "ALTER TABLE outbox ADD COLUMN dedupe_key TEXT",
     "ALTER TABLE outbox ADD COLUMN next_attempt_at TEXT",
+    "ALTER TABLE outbox ADD COLUMN claim_token TEXT",
+    "ALTER TABLE outbox ADD COLUMN claim_expires_at REAL",
     "ALTER TABLE delivery_attempts ADD COLUMN exit_code INTEGER",
     "ALTER TABLE delivery_attempts ADD COLUMN transport_response TEXT",
     "ALTER TABLE notification_rules ADD COLUMN last_evaluated TEXT",
@@ -422,21 +432,88 @@ cops_notify_event_exists <- function(fingerprint, con = NULL) {
 
 cops_na_text <- function(x) if (is.null(x) || length(x) == 0) NA_character_ else as.character(x)[1]
 
+# Savepoints compose with snapshot/rule transactions and keep each standalone
+# mutation atomic. Acquire the writer before reading dedupe/cap state so two
+# producers cannot both make decisions from the same stale snapshot.
+cops_notify_with_savepoint <- function(con, fn) {
+  savepoint <- paste0("notify_", paste0(sample(c(letters, 0:9), 16, TRUE), collapse = ""))
+  DBI::dbExecute(con, paste("SAVEPOINT", savepoint))
+  released <- FALSE
+  on.exit(if (!released) {
+    try(DBI::dbExecute(con, paste("ROLLBACK TO SAVEPOINT", savepoint)), silent = TRUE)
+    try(DBI::dbExecute(con, paste("RELEASE SAVEPOINT", savepoint)), silent = TRUE)
+  }, add = TRUE)
+  DBI::dbExecute(con, "UPDATE outbox SET status=status WHERE 0")
+  value <- fn()
+  DBI::dbExecute(con, paste("RELEASE SAVEPOINT", savepoint))
+  released <- TRUE
+  value
+}
+
+cops_notify_timestamp <- function(time = Sys.time()) {
+  format(time, "%Y-%m-%dT%H:%M:%S%z", tz = "UTC")
+}
+
+cops_notify_max_attempts <- function() {
+  value <- suppressWarnings(as.integer(COPS_NOTIFICATION_CFG$delivery$max_retries)[1])
+  if (length(value) != 1L || is.na(value) || value < 1L) 3L else value
+}
+
+cops_notify_retry_delay <- function(attempt) {
+  delays <- suppressWarnings(as.numeric(unlist(COPS_NOTIFICATION_CFG$delivery$retry_minutes)))
+  if (!length(delays) || any(!is.finite(delays)) || any(delays < 0)) delays <- c(5, 15, 30)
+  delays[pmin(max(1L, as.integer(attempt)), length(delays))] * 60
+}
+
 cops_notify_store_event <- function(ev, con = NULL) {
   close_con <- is.null(con)
   con <- if (is.null(con)) cops_notify_db() else con
   on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
 
-  now <- format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")
-  existing <- cops_notify_event_exists(ev$fingerprint, con)
+  cops_notify_with_savepoint(con, function() {
+    now <- cops_notify_timestamp()
+    existing <- if (nzchar(cops_or_dash(ev$event_id, ""))) {
+      DBI::dbGetQuery(con, "SELECT * FROM events WHERE event_id = ?", params = list(ev$event_id))
+    } else data.frame()
+    if (nrow(existing) == 0L) existing <- DBI::dbGetQuery(con,
+      "SELECT * FROM events WHERE fingerprint = ? AND status IN ('OPEN','ACKNOWLEDGED')
+       ORDER BY first_seen, event_id LIMIT 1", params = list(ev$fingerprint))
 
-  if (is.null(existing)) {
-    ev$event_id <- ev$event_id %||% paste0("EV", format(Sys.time(), "%Y%m%d%H%M%OS3"), "-", paste0(sample(c(letters, 0:9), 8, TRUE), collapse = ""))
+    if (nrow(existing)) {
+      old <- as.list(existing[1, , drop = FALSE])
+      recovery <- identical(ev$status, "RECOVERED")
+      # A repeat recovery is idempotent; it must not reopen the incident.
+      if (identical(old$status, "RECOVERED")) {
+        ev$event_id <- old$event_id
+        ev$updated <- TRUE
+        return(ev)
+      }
+      ev$event_id <- old$event_id
+      ev$first_seen <- old$first_seen
+      ev$last_seen <- now
+      ev$occurrence_count <- as.integer(old$occurrence_count) + if (recovery) 0L else 1L
+      if (recovery) ev$resolved_at <- cops_or_dash(ev$resolved_at, now)
+      DBI::dbExecute(con,
+        "UPDATE events SET last_seen=?, current_value=?, occurrence_count=?, snapshot_timestamp=?,
+          status=?, resolved_at=?, summary=?, details=?, severity=? WHERE event_id=?",
+        params = list(now, cops_na_text(ev$current_value), ev$occurrence_count,
+          cops_na_text(ev$snapshot_timestamp), if (recovery) "RECOVERED" else old$status,
+          cops_na_text(if (recovery) ev$resolved_at else old$resolved_at),
+          cops_na_text(if (recovery) old$summary else ev$summary),
+          cops_na_text(if (recovery) old$details else ev$details),
+          cops_na_text(if (recovery) old$severity else ev$severity), ev$event_id))
+      ev$status <- if (recovery) "RECOVERED" else old$status
+      ev$updated <- !recovery
+      return(ev)
+    }
+
+    ev$event_id <- ev$event_id %||% paste0("EV", format(Sys.time(), "%Y%m%d%H%M%OS3"), "-", paste0(sample(c(letters, 0:9), 12, TRUE), collapse = ""))
     ev$first_seen <- ev$first_seen %||% now
     ev$last_seen <- now
     ev$occurrence_count <- 1L
-    ev$resolved_at <- ev$resolved_at %||% NA_character_
-    ev$metadata <- as.character(jsonlite::toJSON(ev$metadata %||% list(), auto_unbox = TRUE))
+    ev$resolved_at <- if (identical(ev$status, "RECOVERED")) cops_or_dash(ev$resolved_at, now) else NA_character_
+    metadata <- if (is.character(ev$metadata) && length(ev$metadata) == 1L) ev$metadata else
+      as.character(jsonlite::toJSON(ev$metadata %||% list(), auto_unbox = TRUE))
     DBI::dbExecute(con,
       "INSERT INTO events (event_id, event_type, category, severity, status, hostname, cluster, rack, component,
         source, summary, details, first_seen, last_seen, resolved_at, previous_value, current_value,
@@ -449,17 +526,11 @@ cops_notify_store_event <- function(ev, con = NULL) {
         cops_na_text(ev$source), cops_na_text(ev$summary), cops_na_text(ev$details),
         cops_na_text(ev$first_seen), cops_na_text(ev$last_seen), cops_na_text(ev$resolved_at),
         cops_na_text(ev$previous_value), cops_na_text(ev$current_value), cops_na_text(ev$recommendation),
-        cops_na_text(ev$fingerprint), cops_na_text(ev$occurrence_count), cops_na_text(ev$snapshot_timestamp),
-        cops_na_text(ev$metadata)))
-    return(ev)
-  }
-
-  # Update existing open event.
-  DBI::dbExecute(con,
-    "UPDATE events SET last_seen = ?, current_value = ?, occurrence_count = occurrence_count + 1, snapshot_timestamp = ?
-     WHERE fingerprint = ? AND status IN ('OPEN','ACKNOWLEDGED')",
-    params = list(now, cops_na_text(ev$current_value %||% ev$details), cops_na_text(ev$snapshot_timestamp), cops_na_text(ev$fingerprint)))
-  c(existing, list(updated = TRUE))
+        cops_na_text(ev$fingerprint), ev$occurrence_count, cops_na_text(ev$snapshot_timestamp),
+        cops_na_text(metadata)))
+    ev$updated <- FALSE
+    ev
+  })
 }
 
 cops_notify_resolve_event <- function(fingerprint, con = NULL) {
@@ -477,110 +548,122 @@ cops_notify_resolve_event <- function(fingerprint, con = NULL) {
 cops_notify_queue <- function(recipient, template, subject, body_text, body_html = NULL,
                              event_id = NULL, test_mode = FALSE,
                              dedupe_key = NULL, con = NULL) {
+  # Validate before opening SQLite. Never convert malformed multi-address input
+  # or control characters into a different recipient by sanitizing first.
+  if (length(recipient) != 1L || is.na(recipient) ||
+      grepl("[[:cntrl:]]", recipient) || !cops_email_valid(recipient)) {
+    stop("Invalid notification recipient")
+  }
+  recipient <- trimws(recipient)
+  is_test <- cops_notify_is_test(template, test_mode)
+  if (is_test && !identical(tolower(recipient), tolower(cops_notify_test_recipient()))) {
+    stop("Test notifications may only be sent to ", cops_notify_test_recipient())
+  }
+  if (length(template) != 1L || is.na(template) || !nzchar(template)) stop("Notification template is required")
+  subject <- cops_escape_subject(cops_or_dash(subject, ""))
+  dedupe_key <- cops_or_dash(dedupe_key, "")
+
   close_con <- is.null(con)
   con <- if (is.null(con)) cops_notify_db() else con
   on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
-
-  recipient <- cops_sanitize_recipient(recipient)
-  if (!cops_email_valid(recipient)) stop("Invalid notification recipient: ", recipient)
-  dedupe_key <- cops_or_dash(dedupe_key, "")
-  if (nzchar(dedupe_key)) {
-    existing <- DBI::dbGetQuery(con,
-      "SELECT message_id FROM outbox WHERE dedupe_key = ? LIMIT 1",
-      params = list(dedupe_key))
-    if (nrow(existing) > 0) return(existing$message_id[1])
-  }
-
-  msg_id <- paste0("MSG", format(Sys.time(), "%Y%m%d%H%M%OS3"), "-", paste0(sample(c(letters, 0:9), 8, TRUE), collapse = ""))
-  now <- format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")
-  status <- "PENDING"
-  error_summary <- NA_character_
-
-  # Avoid a mail storm if several rules flap together. Tests are explicitly
-  # requested by an administrator and remain exempt from this production cap.
-  if (!isTRUE(test_mode) && !identical(template, "test_email")) {
-    max_hour <- suppressWarnings(as.integer(COPS_NOTIFICATION_CFG$delivery$max_per_recipient_per_hour %||% 12L))
-    max_pending <- suppressWarnings(as.integer(COPS_NOTIFICATION_CFG$delivery$max_pending_per_recipient %||% 5L))
-    since <- format(Sys.time() - 3600, "%Y-%m-%dT%H:%M:%S%z")
-    sent_recent <- DBI::dbGetQuery(con,
-      "SELECT count(*) AS n FROM outbox WHERE recipient = ? AND test_mode = 0
-       AND created_at >= ? AND status IN ('PENDING','RETRY','SENT')",
-      params = list(recipient, since))$n[1]
-    pending <- DBI::dbGetQuery(con,
-      "SELECT count(*) AS n FROM outbox WHERE recipient = ? AND test_mode = 0
-       AND status IN ('PENDING','RETRY')", params = list(recipient))$n[1]
-    if ((!is.na(max_hour) && max_hour > 0 && sent_recent >= max_hour) ||
-        (!is.na(max_pending) && max_pending > 0 && pending >= max_pending)) {
-      status <- "SUPPRESSED"
-      error_summary <- if (pending >= max_pending) "recipient pending-message safety cap" else "recipient hourly safety cap"
+  cops_notify_with_savepoint(con, function() {
+    if (nzchar(dedupe_key)) {
+      existing <- DBI::dbGetQuery(con,
+        "SELECT message_id FROM outbox WHERE dedupe_key = ? LIMIT 1", params = list(dedupe_key))
+      if (nrow(existing)) return(existing$message_id[1])
     }
-  }
-  DBI::dbExecute(con,
-    "INSERT INTO outbox (message_id, event_id, template, test_mode, recipient, subject, body_text, body_html,
-        created_at, status, error_summary, dedupe_key, next_attempt_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-    params = list(
-      msg_id, cops_na_text(event_id), cops_na_text(template), as.integer(isTRUE(test_mode)),
-      cops_na_text(recipient), cops_na_text(subject), cops_na_text(body_text),
-      cops_na_text(body_html %||% NA_character_), now, status, cops_na_text(error_summary),
-      cops_na_text(if (nzchar(dedupe_key)) dedupe_key else NULL), now))
-  msg_id
+    msg_id <- paste0("MSG", format(Sys.time(), "%Y%m%d%H%M%OS3"), "-", paste0(sample(c(letters, 0:9), 12, TRUE), collapse = ""))
+    now <- cops_notify_timestamp()
+    status <- "PENDING"
+    error_summary <- NA_character_
+    if (!is_test) {
+      max_hour <- suppressWarnings(as.integer(COPS_NOTIFICATION_CFG$delivery$max_per_recipient_per_hour)[1])
+      max_pending <- suppressWarnings(as.integer(COPS_NOTIFICATION_CFG$delivery$max_pending_per_recipient)[1])
+      recent <- DBI::dbGetQuery(con,
+        "SELECT status, created_at, sent_at FROM outbox WHERE recipient = ? COLLATE NOCASE
+         AND test_mode = 0 AND status IN ('PENDING','RETRY','SENDING','SENT')", params = list(recipient))
+      pending <- sum(recent$status %in% c("PENDING", "RETRY", "SENDING"))
+      recent_count <- if (nrow(recent)) sum(vapply(seq_len(nrow(recent)), function(i) {
+        at <- cops_notify_parse_time(if (recent$status[i] == "SENT") recent$sent_at[i] else recent$created_at[i])
+        !is.na(at) && as.numeric(difftime(Sys.time(), at, units = "secs")) <= 3600
+      }, logical(1))) else 0L
+      pending_cap <- length(max_pending) == 1L && !is.na(max_pending) && max_pending > 0 && pending >= max_pending
+      hour_cap <- length(max_hour) == 1L && !is.na(max_hour) && max_hour > 0 && recent_count >= max_hour
+      if (pending_cap || hour_cap) {
+        status <- "SUPPRESSED"
+        error_summary <- if (pending_cap) "recipient pending-message safety cap" else "recipient hourly safety cap"
+      }
+    }
+    DBI::dbExecute(con,
+      "INSERT INTO outbox (message_id, event_id, template, test_mode, recipient, subject, body_text, body_html,
+          created_at, status, error_summary, dedupe_key, next_attempt_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+      params = list(msg_id, cops_na_text(event_id), template, as.integer(is_test), recipient, subject,
+        cops_na_text(body_text), cops_na_text(body_html), now, status, error_summary,
+        cops_na_text(if (nzchar(dedupe_key)) dedupe_key else NULL), if (status == "PENDING") now else NA_character_))
+    msg_id
+  })
 }
 
-cops_notify_outbox_pending <- function(limit = 50, con = NULL) {
+cops_notify_outbox_pending <- function(limit = 50, con = NULL, message_ids = NULL) {
   close_con <- is.null(con)
   con <- if (is.null(con)) cops_notify_db() else con
   on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
-
+  limit <- suppressWarnings(as.integer(limit)[1])
+  if (is.na(limit) || limit < 0L) stop("Outbox limit must be a nonnegative integer")
+  # Apply due-time filtering before the limit. Limiting candidates first can
+  # starve a new message behind retries whose backoff has not elapsed.
   rows <- DBI::dbGetQuery(con,
-    "SELECT * FROM outbox WHERE status IN ('PENDING','RETRY') AND (attempt_count < ?)
-       AND (next_attempt_at IS NULL OR next_attempt_at <= ?)
-     ORDER BY created_at ASC LIMIT ?",
-    params = list(COPS_NOTIFICATION_CFG$delivery$max_retries,
-                  format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"),
-                  max(as.integer(limit) * 4L, as.integer(limit))))
-  if (nrow(rows) == 0) return(rows)
-  retry_minutes <- as.numeric(unlist(COPS_NOTIFICATION_CFG$delivery$retry_minutes %||% c(5, 15, 30)))
+    "SELECT * FROM outbox WHERE status IN ('PENDING','RETRY') AND attempt_count < ?
+     ORDER BY created_at, message_id", params = list(cops_notify_max_attempts()))
+  if (!is.null(message_ids)) rows <- rows[rows$message_id %in% message_ids, , drop = FALSE]
+  if (!nrow(rows) || limit == 0L) return(head(rows, 0L))
+  now <- as.numeric(Sys.time())
   due <- vapply(seq_len(nrow(rows)), function(i) {
+    next_at <- cops_notify_parse_time(rows$next_attempt_at[i])
+    if (!is.na(next_at)) return(as.numeric(next_at) <= now)
     if (identical(rows$status[i], "PENDING") || rows$attempt_count[i] <= 0) return(TRUE)
     attempted <- cops_notify_parse_time(rows$last_attempt_at[i])
-    if (is.na(attempted)) return(TRUE)
-    delay <- retry_minutes[pmin(rows$attempt_count[i], length(retry_minutes))]
-    is.na(delay) || as.numeric(difftime(Sys.time(), attempted, units = "mins")) >= delay
+    is.na(attempted) || as.numeric(attempted) + cops_notify_retry_delay(rows$attempt_count[i]) <= now
   }, logical(1))
-  head(rows[due, , drop = FALSE], as.integer(limit))
+  head(rows[due, , drop = FALSE], limit)
+}
+
+cops_notify_claim_message <- function(row, con) {
+  timeout <- suppressWarnings(as.numeric(COPS_NOTIFICATION_CFG$delivery$timeout_s)[1])
+  if (length(timeout) != 1L || !is.finite(timeout) || timeout <= 0) timeout <- 30
+  token <- paste0(sample(c(letters, 0:9), 32, TRUE), collapse = "")
+  claimed <- DBI::dbExecute(con,
+    "UPDATE outbox SET status='SENDING', last_attempt_at=?, attempt_count=attempt_count+1,
+      claim_token=?, claim_expires_at=?
+     WHERE message_id=? AND status=? AND attempt_count=? AND next_attempt_at IS ?
+       AND last_attempt_at IS ?",
+    params = list(cops_notify_timestamp(), token, as.numeric(Sys.time()) + max(600, timeout + 60),
+      row$message_id, row$status, as.integer(row$attempt_count),
+      cops_na_text(row$next_attempt_at), cops_na_text(row$last_attempt_at)))
+  if (claimed == 1L) token else NULL
 }
 
 cops_notify_update_message <- function(msg_id, status, error = NULL, transport = NULL,
-                                       transport_id = NULL, con = NULL) {
+                                       transport_id = NULL, con = NULL,
+                                       increment_attempt = TRUE, claim_token = NULL) {
   close_con <- is.null(con)
   con <- if (is.null(con)) cops_notify_db() else con
   on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
-
-  now <- format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")
-  if (status %in% c("SENT")) {
-    DBI::dbExecute(con,
-      "UPDATE outbox SET status = ?, sent_at = ?, last_attempt_at = ?,
-         attempt_count = attempt_count + 1, transport = ?, transport_id = ?,
-         error_summary = ?, next_attempt_at = NULL
-       WHERE message_id = ?",
-      params = list(cops_na_text(status), now, now, cops_na_text(transport),
-                    cops_na_text(transport_id), cops_na_text(error), cops_na_text(msg_id)))
-  } else {
-    current <- DBI::dbGetQuery(con,
-      "SELECT attempt_count FROM outbox WHERE message_id = ?", params = list(msg_id))
-    next_attempt <- if (nrow(current) == 0) 1L else as.integer(current$attempt_count[1]) + 1L
-    retry_minutes <- as.numeric(unlist(COPS_NOTIFICATION_CFG$delivery$retry_minutes %||% c(5, 15, 30)))
-    delay <- retry_minutes[pmin(max(1L, next_attempt), length(retry_minutes))]
-    due <- if (identical(status, "RETRY") && is.finite(delay)) {
-      format(Sys.time() + delay * 60, "%Y-%m-%dT%H:%M:%S%z")
-    } else NA_character_
-    DBI::dbExecute(con,
-      "UPDATE outbox SET status = ?, last_attempt_at = ?, attempt_count = attempt_count + 1,
-        error_summary = ?, transport = ?, transport_id = ?, next_attempt_at = ?
-       WHERE message_id = ?",
-      params = list(cops_na_text(status), now, cops_na_text(error), cops_na_text(transport),
-                    cops_na_text(transport_id), cops_na_text(due), cops_na_text(msg_id)))
+  current <- DBI::dbGetQuery(con, "SELECT attempt_count FROM outbox WHERE message_id=?", params = list(msg_id))
+  if (!nrow(current)) return(0L)
+  count <- as.integer(current$attempt_count[1]) + as.integer(isTRUE(increment_attempt))
+  if (identical(status, "RETRY") && count >= cops_notify_max_attempts()) status <- "FAILED"
+  now <- cops_notify_timestamp()
+  due <- if (identical(status, "RETRY")) cops_notify_timestamp(Sys.time() + cops_notify_retry_delay(count)) else NA_character_
+  sql <- "UPDATE outbox SET status=?, sent_at=?, attempt_count=?, error_summary=?, transport=?,
+    transport_id=?, next_attempt_at=?, claim_token=NULL, claim_expires_at=NULL WHERE message_id=?"
+  params <- list(status, if (status == "SENT") now else NA_character_, count, cops_na_text(error),
+    cops_na_text(transport), cops_na_text(transport_id), due, msg_id)
+  if (!is.null(claim_token)) {
+    sql <- paste0(sql, " AND status='SENDING' AND claim_token=?")
+    params <- c(params, list(claim_token))
   }
+  DBI::dbExecute(con, sql, params = params)
 }
 
 cops_notify_record_attempt <- function(msg_id, status, error = NULL, transport = NULL,
@@ -588,13 +671,25 @@ cops_notify_record_attempt <- function(msg_id, status, error = NULL, transport =
   close_con <- is.null(con)
   con <- if (is.null(con)) cops_notify_db() else con
   on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
-
-  attempt_id <- paste0("ATT", format(Sys.time(), "%Y%m%d%H%M%OS3"), "-", paste0(sample(c(letters, 0:9), 8, TRUE), collapse = ""))
+  attempt_id <- paste0("ATT", format(Sys.time(), "%Y%m%d%H%M%OS3"), "-", paste0(sample(c(letters, 0:9), 12, TRUE), collapse = ""))
   DBI::dbExecute(con,
     "INSERT INTO delivery_attempts (attempt_id, message_id, attempted_at, status, error_summary, transport,
        exit_code, transport_response) VALUES (?,?,?,?,?,?,?,?)",
-    params = list(
-      attempt_id, cops_na_text(msg_id), format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"),
-      cops_na_text(status), cops_na_text(error), cops_na_text(transport),
-      if (is.null(exit_code)) NA_integer_ else as.integer(exit_code), cops_na_text(response)))
+    params = list(attempt_id, cops_na_text(msg_id), cops_notify_timestamp(), status,
+      cops_na_text(error), cops_na_text(transport), if (is.null(exit_code)) NA_integer_ else as.integer(exit_code),
+      cops_na_text(response)))
+}
+
+# Persist acceptance/failure together with its audit record, only for the
+# worker that still owns the claim. No database transaction spans sendmail.
+cops_notify_finish_attempt <- function(msg_id, token, status, error = NULL, transport = NULL,
+                                        transport_id = NULL, exit_code = NULL, response = NULL, con) {
+  cops_notify_with_savepoint(con, function() {
+    changed <- cops_notify_update_message(msg_id, status, error, transport, transport_id, con,
+      increment_attempt = FALSE, claim_token = token)
+    if (changed == 1L) cops_notify_record_attempt(msg_id,
+      if (status == "SENT") "ACCEPTED" else if (status == "SUPPRESSED") "SUPPRESSED" else "FAILED",
+      error, transport, exit_code, response, con)
+    changed == 1L
+  })
 }

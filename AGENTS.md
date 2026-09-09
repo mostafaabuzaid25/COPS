@@ -34,6 +34,9 @@ Rscript --vanilla tests/test-https-ca-onboarding.R
 Rscript --vanilla tests/test-rule-engine.R
 Rscript --vanilla tests/test-service-rules.R
 Rscript --vanilla tests/test-notifications.R
+Rscript --vanilla tests/test-notification-delivery.R
+Rscript --vanilla tests/test-notification-engine.R
+Rscript --vanilla tests/test-notification-ui.R
 Rscript --vanilla tests/test-docs.R
 Rscript --vanilla tests/test-docs-ui.R
 Rscript --vanilla tests/test-public-docs.R

@@ -72,6 +72,7 @@ COPS_NOTIFICATION_DEFAULTS <- list(
 )
 
 COPS_NOTIFICATION_CFG <- COPS_NOTIFICATION_DEFAULTS
+COPS_NOTIFICATION_CONFIG_STATUS <- list(ok = TRUE, error = "", path = "")
 
 COPS_EMAIL_REGEX <- "^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$"
 
@@ -93,9 +94,9 @@ cops_notification_config_path <- function() {
 #' Validate a single email address with a basic RFC-style regex.
 cops_email_valid <- function(x) {
   if (is.null(x) || length(x) == 0) return(FALSE)
-  v <- as.character(x)[1]
-  v <- trimws(v)
-  if (!nzchar(v)) return(FALSE)
+  if (length(x) != 1L || is.na(x[1])) return(FALSE)
+  v <- trimws(as.character(x)[1])
+  if (!nzchar(v) || grepl("[[:cntrl:]]", as.character(x))) return(FALSE)
   grepl(COPS_EMAIL_REGEX, v)
 }
 
@@ -138,82 +139,128 @@ cops_notify_suppress_audit <- function(event, reason = "") {
   invisible(NULL)
 }
 
-cops_load_notification_config <- function() {
-  path <- cops_notification_config_path()
-  defaults <- COPS_NOTIFICATION_DEFAULTS
-
-  if (file.exists(path)) {
-    tryCatch({
-      y <- yaml::read_yaml(path)
-      if (is.list(y) && length(y) > 0) {
-        defaults <- cops_merge_config(defaults, y)
-      }
-    }, error = function(e) {
-      message("[COPS][notification] failed to load ", path, ": ", conditionMessage(e))
-    })
+# Validation is shared by file loading and UI saves. Invalid routing must never
+# silently reactivate the default recipient groups or disable flood limits.
+cops_validate_notification_config <- function(cfg) {
+  errors <- character()
+  add <- function(message) errors <<- c(errors, message)
+  boolean <- function(value) is.logical(value) && length(value) == 1L && !is.na(value)
+  number <- function(value, minimum, maximum = Inf, integer = FALSE) {
+    is.numeric(value) && length(value) == 1L && is.finite(value) &&
+      value >= minimum && value <= maximum && (!integer || value == floor(value))
   }
-
-  # Site/deployment values are used as fallback defaults only when the config
-  # file does not already provide a value.  This preserves user edits made in
-  # the Notifications UI across restarts.
-  if (exists("cops_site")) {
-    site <- cops_site()
-    if (!is.null(site$admin_email) && nzchar(as.character(site$admin_email[1]))) {
-      if (is.null(defaults$test_recipient) || !nzchar(as.character(defaults$test_recipient)[1])) {
-        defaults$test_recipient <- as.character(site$admin_email)[1]
-      }
-      for (g in c("administrators", "operators", "hardware", "slurm", "security", "weekly_reports")) {
-        existing <- defaults$groups[[g]]$recipients
-        if (is.null(existing) || length(existing) == 0 ||
-            all(!nzchar(as.character(unlist(existing))))) {
-          defaults$groups[[g]]$recipients <- as.list(site$admin_email)
-        }
-      }
-      if (is.null(defaults$branding$from_name) || !nzchar(as.character(defaults$branding$from_name)[1])) {
-        defaults$branding$from_name <- site$from_name
-      }
-      if (is.null(defaults$branding$from_address) || !nzchar(as.character(defaults$branding$from_address)[1])) {
-        defaults$branding$from_address <- site$from_address
+  if (!is.list(cfg) || is.null(names(cfg))) return("configuration must be a mapping")
+  for (section in c("branding", "mail", "rules", "groups", "delivery", "thresholds", "cooldowns")) {
+    if (!is.list(cfg[[section]])) add(paste(section, "must be a mapping"))
+  }
+  if (length(errors)) return(errors)
+  if (!boolean(cfg$enabled)) add("enabled must be true or false")
+  if (!cops_email_valid(cfg$test_recipient)) add("a valid test recipient is required")
+  if (!cops_email_valid(cfg$branding$from_address)) add("a valid From address is required")
+  from_name <- cfg$branding$from_name
+  if (!is.character(from_name) || length(from_name) != 1L || is.na(from_name) ||
+      !nzchar(trimws(from_name))) add("a From name is required")
+  path <- cfg$mail$sendmail_path
+  if (!is.character(path) || length(path) != 1L || is.na(path) ||
+      !startsWith(path, "/") || grepl("[[:cntrl:]]", path)) add("sendmail_path must be an absolute path")
+  for (name in names(cfg$groups)) {
+    group <- cfg$groups[[name]]
+    if (!is.list(group) || !boolean(group$enabled)) {
+      add(paste("invalid recipient group:", name)); next
+    }
+    addresses <- unlist(group$recipients, use.names = FALSE)
+    if (length(addresses) && !all(vapply(as.list(addresses), cops_email_valid, logical(1)))) {
+      add(paste("invalid address in recipient group:", name))
+    }
+  }
+  for (name in names(cfg$rules)) {
+    rule <- cfg$rules[[name]]
+    if (!is.list(rule) || !boolean(rule$enabled)) {
+      add(paste("invalid built-in feed:", name)); next
+    }
+    if (!is.null(rule$immediate) && !boolean(rule$immediate)) add(paste(name, "immediate must be true or false"))
+    for (field in c("hour", "minute", "dow")) {
+      if (!is.null(rule[[field]]) && !number(rule[[field]], 0, switch(field, hour = 23, minute = 59, dow = 6), TRUE)) {
+        add(paste(name, "has invalid", field))
       }
     }
   }
+  for (field in c("max_retries", "timeout_s", "max_per_recipient_per_hour", "max_pending_per_recipient")) {
+    upper <- if (field == "timeout_s") 300 else if (field == "max_retries") 100 else 100000
+    if (!number(cfg$delivery[[field]], 1, upper, TRUE)) add(paste("delivery", field, "must be a positive bounded integer"))
+  }
+  delays <- unlist(cfg$delivery$retry_minutes, use.names = FALSE)
+  if (!is.numeric(delays) || !length(delays) || any(!is.finite(delays)) ||
+      any(delays < 0) || any(diff(delays) < 0)) add("retry_minutes must contain nonnegative increasing delays")
+  for (name in names(cfg$thresholds)) {
+    if (!number(cfg$thresholds[[name]], 0)) add(paste("invalid threshold:", name))
+  }
+  if (length(errors) == 0L) {
+    for (prefix in c("filesystem", "cpu_temp", "gpu_temp", "inlet_temp", "memory")) {
+      names <- paste(prefix, c("warning", "high", "critical"), sep = "_")
+      values <- unlist(cfg$thresholds[intersect(names, names(cfg$thresholds))])
+      if (any(diff(values) < 0)) add(paste(prefix, "thresholds must increase with severity"))
+    }
+  }
+  errors
+}
 
-  COPS_NOTIFICATION_CFG <<- defaults
+# A deployment override pins all synthetic delivery paths to one mailbox,
+# independently of editable routing. Reject mismatches at enqueue and dispatch.
+cops_notify_test_recipient <- function() {
+  pinned <- trimws(Sys.getenv("COPS_NOTIFY_TEST_RECIPIENT", ""))
+  value <- if (nzchar(pinned)) pinned else COPS_NOTIFICATION_CFG$test_recipient
+  if (!cops_email_valid(value)) stop("A valid authorized test recipient is required")
+  trimws(as.character(value))
+}
+
+cops_notify_is_test <- function(template, test_mode = FALSE) {
+  isTRUE(test_mode) || identical(test_mode, 1L) || identical(test_mode, 1) ||
+    (length(template) == 1L && !is.na(template) && template %in% c("test_email", "rule_test"))
+}
+
+cops_load_notification_config <- function() {
+  path <- cops_notification_config_path()
+  result <- tryCatch({
+    cfg <- COPS_NOTIFICATION_DEFAULTS
+    if (file.exists(path)) {
+      loaded <- yaml::read_yaml(path)
+      if (!is.list(loaded) || is.null(names(loaded)) || !length(loaded)) stop("configuration must be a nonempty mapping")
+      cfg <- cops_merge_config(cfg, loaded)
+    } else if (nzchar(trimws(Sys.getenv("COPS_NOTIFICATIONS_CONFIG", "")))) {
+      stop("configured notification routing file is missing")
+    }
+    problems <- cops_validate_notification_config(cfg)
+    if (length(problems)) stop(paste(problems, collapse = "; "))
+    # Explicitly empty groups stay empty. Deployment defaults were already
+    # applied when COPS_NOTIFICATION_DEFAULTS was constructed.
+    for (name in names(cfg$groups)) {
+      recipients <- trimws(as.character(unlist(cfg$groups[[name]]$recipients, use.names = FALSE)))
+      cfg$groups[[name]]$recipients <- as.list(recipients[!duplicated(tolower(recipients))])
+    }
+    list(config = cfg, error = "")
+  }, error = function(error) list(config = NULL, error = conditionMessage(error)))
+  if (is.null(result$config)) {
+    # Retain the last readable settings for diagnosis while stopping delivery.
+    COPS_NOTIFICATION_CFG$enabled <<- FALSE
+    COPS_NOTIFICATION_CONFIG_STATUS <<- list(ok = FALSE, error = result$error, path = path)
+    message("[COPS][notification] delivery paused: ", result$error)
+  } else {
+    COPS_NOTIFICATION_CFG <<- result$config
+    COPS_NOTIFICATION_CONFIG_STATUS <<- list(ok = TRUE, error = "", path = path)
+  }
   COPS_NOTIFICATION_CFG
 }
 
 cops_save_notification_config <- function(cfg) {
-  # Validate and filter recipient groups.  Malformed raw addresses are rejected
-  # (dropped) and the valid remainder is saved.
-  for (group in names(cfg$groups)) {
-    recipients <- cfg$groups[[group]]$recipients
-    if (!is.null(recipients) && length(recipients) > 0) {
-      recipients <- as.character(unlist(recipients))
-      recipients <- trimws(recipients)
-      recipients <- recipients[nzchar(recipients)]
-      valid <- vapply(recipients, cops_email_valid, logical(1))
-      if (any(!valid)) {
-        warning("[COPS][notification] invalid address(es) in group '", group,
-                "' removed: ", paste(recipients[!valid], collapse = ", "))
-      }
-      cfg$groups[[group]]$recipients <- as.list(recipients[valid])
-    }
-  }
-
-  test <- as.character(cfg$test_recipient)[1]
-  if (is.null(test) || !nzchar(test) || !cops_email_valid(test)) {
-    warning("[COPS][notification] a valid test recipient is required")
+  problems <- cops_validate_notification_config(cfg)
+  if (length(problems)) {
+    warning("[COPS][notification] ", paste(problems, collapse = "; "))
     return(FALSE)
   }
-  from <- cops_or_dash(cfg$branding$from_address, "")
-  if (!cops_email_valid(from)) {
-    warning("[COPS][notification] a valid From address is required")
-    return(FALSE)
-  }
-  sendmail_path <- cops_or_dash(cfg$mail$sendmail_path, "/usr/sbin/sendmail")
-  if (!nzchar(sendmail_path) || !grepl("^/", sendmail_path)) {
-    warning("[COPS][notification] sendmail_path must be an absolute path")
-    return(FALSE)
+  for (name in names(cfg$groups)) {
+    addresses <- trimws(as.character(unlist(cfg$groups[[name]]$recipients, use.names = FALSE)))
+    cfg$groups[[name]]$recipients <- as.list(addresses[!duplicated(tolower(addresses))])
   }
 
   # Do not allow a global settings edit to strand an enabled custom rule with
@@ -242,8 +289,13 @@ cops_save_notification_config <- function(cfg) {
   path <- cops_notification_config_path()
   tryCatch({
     dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
-    yaml::write_yaml(cfg, path)
+    tmp <- tempfile("notifications-", tmpdir = dirname(path))
+    on.exit(unlink(tmp), add = TRUE)
+    yaml::write_yaml(cfg, tmp)
+    if (!Sys.chmod(tmp, mode = "0600")) stop("cannot protect routing file")
+    if (!file.rename(tmp, path)) stop("cannot atomically replace routing file")
     COPS_NOTIFICATION_CFG <<- cfg
+    COPS_NOTIFICATION_CONFIG_STATUS <<- list(ok = TRUE, error = "", path = path)
     TRUE
   }, error = function(e) {
     message("[COPS][notification] failed to save ", path, ": ", conditionMessage(e))
@@ -306,7 +358,7 @@ cops_notify_parse_time <- function(x, tz = "UTC") {
   if (is.null(x) || length(x) == 0 || is.na(x[1]) || !nzchar(as.character(x[1]))) {
     return(as.POSIXct(NA, tz = tz))
   }
-  value <- as.character(x[1])
+  value <- sub("([+-][0-9]{2}):([0-9]{2})$", "\\1\\2", as.character(x[1]))
   formats <- c("%Y-%m-%dT%H:%M:%S%z", "%Y-%m-%dT%H:%M:%OS%z",
                "%Y-%m-%dT%H:%M:%SZ", "%Y-%m-%d %H:%M:%S")
   for (fmt in formats) {
@@ -355,7 +407,7 @@ cops_notify_worker_status_read <- function(stale_after = 180) {
   checked <- cops_notify_parse_time(value$checked_at)
   age <- if (is.na(checked)) Inf else as.numeric(difftime(Sys.time(), checked, units = "secs"))
   value$age_seconds <- age
-  value$healthy <- identical(value$status, "OK") && is.finite(age) && age <= stale_after
+  value$healthy <- value$status %in% c("OK", "PAUSED") && is.finite(age) && age >= 0 && age <= stale_after
   if (!value$healthy && is.finite(age) && age > stale_after) {
     value$status <- "STALE"
     value$detail <- paste0("Last worker run was ", round(age / 60), " minutes ago.")

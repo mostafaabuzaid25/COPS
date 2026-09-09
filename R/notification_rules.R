@@ -1,9 +1,11 @@
 # R/notification_rules.R — notification rule matcher and routing
 
-cops_notify_rule_match <- function(ev) {
+cops_notify_rule_match <- function(ev, con = NULL) {
+  if (is.null(ev)) return(NULL)
   if (!cops_notify_enabled()) return(NULL)
 
-  rule_name <- switch(ev$category,
+  recovered <- identical(ev$status, "RECOVERED") || identical(ev$event_type, "RECOVERY")
+  rule_name <- if (recovered) "recovery_alerts" else switch(ev$category,
     "AUTH"      = "security_alerts",
     "SECURITY"  = "security_alerts",
     "SSH"       = "hardware_alerts",
@@ -21,22 +23,33 @@ cops_notify_rule_match <- function(ev) {
     "AUDIT"     = "audit_alerts",
     "RECOVERY"  = "recovery_alerts",
     "REPORT"    = NULL,
-    "collection_alerts"
+    switch(ev$severity, CRITICAL = "critical_alerts", HIGH = "high_alerts",
+           WARNING = "warning_digest", "collection_alerts")
   )
+  if (is.null(rule_name)) return(NULL)
 
   rule <- cops_notify_rule(rule_name)
   if (!isTRUE(rule$enabled)) return(NULL)
 
-  # Severity-based policy.
-  immediate <- isTRUE(rule$immediate) || ev$severity %in% c("HIGH","CRITICAL")
+  # Infrastructure severity controls are real gates. Explicit action feeds
+  # and recoveries keep their own policy independently of alert severity.
+  if (!recovered && !ev$category %in% c("AUTH", "SECURITY", "MAINT", "POWER", "AUDIT")) {
+    severity_rule <- switch(ev$severity, HIGH = "high_alerts", CRITICAL = "critical_alerts", NULL)
+    if (!is.null(severity_rule) && !isTRUE(cops_notify_rule(severity_rule)$enabled)) return(NULL)
+  }
+  immediate <- isTRUE(rule$immediate)
 
   # Suppression check.
-  con <- cops_notify_db()
-  on.exit(DBI::dbDisconnect(con), add = TRUE)
+  close_con <- is.null(con)
+  con <- if (close_con) cops_notify_db() else con
+  on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
   sup <- DBI::dbGetQuery(con,
-    "SELECT * FROM suppression WHERE fingerprint = ? AND (until IS NULL OR until > ?)",
-    params = list(ev$fingerprint, format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")))
-  if (nrow(sup) > 0) return(NULL)
+    "SELECT until FROM suppression WHERE fingerprint = ?",
+    params = list(ev$fingerprint))
+  if (nrow(sup) > 0) {
+    until <- cops_notify_parse_time(sup$until[1])
+    if (is.na(until) || until > Sys.time()) return(NULL)
+  }
 
   list(
     rule = rule_name,
@@ -79,10 +92,8 @@ cops_notify_recipient_groups <- function(ev, rule_name) {
     if (isTRUE(groups$operators$enabled))      enabled <- c(enabled, groups$operators$recipients)
   }
 
-  # Development always tags and only sends to configured dev groups if any.
-  if (identical(Sys.getenv("COPS_ENV"), "development")) {
-    if (length(enabled) == 0) enabled <- c(cops_site()$admin_email)
-  }
-
-  unique(as.character(unlist(enabled)))
+  # Disabled/empty routing never implicitly expands to a deployment admin.
+  recipients <- trimws(as.character(unlist(enabled, use.names = FALSE)))
+  recipients <- recipients[vapply(as.list(recipients), cops_email_valid, logical(1))]
+  recipients[!duplicated(tolower(recipients))]
 }

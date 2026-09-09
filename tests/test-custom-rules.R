@@ -5,6 +5,11 @@ source("R/utils.R")
 source("R/notification_store.R")
 source("R/rule_custom.R")
 
+# Never run destructive CRUD fixtures against the deployed notification store.
+test_db <- tempfile("cops-custom-rule-test-", fileext = ".sqlite")
+cops_notification_db_path <- function() test_db
+on.exit(unlink(c(test_db, paste0(test_db, "-wal"), paste0(test_db, "-shm"))), add = TRUE)
+
 cops_rule_node_in_scope <- function(node, rule, nodes = NULL) {
   st <- cops_or_dash(rule$scope_type, "all"); sv <- cops_or_dash(rule$scope_value, "")
   if (st == "all") return(TRUE)

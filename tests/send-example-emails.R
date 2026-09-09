@@ -35,6 +35,10 @@ source(file.path(r_dir, "auth_email.R"))
 source(file.path(r_dir, "auth_core.R"))
 
 cops_load_notification_config()
+authorized <- cops_notify_test_recipient()
+if (!cops_email_valid(test_email) || !identical(tolower(test_email), tolower(authorized))) {
+  stop("Template review email may only be sent to ", authorized)
+}
 
 if (!cops_mail_available()) {
   cat("ERROR: COPS mail transport is not available.\n")

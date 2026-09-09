@@ -9,9 +9,12 @@ library(processx)
 
 #' Check if a command exists on PATH and is executable.
 cops_command_exists <- function(cmd) {
-  if (grepl("/", cmd, fixed = TRUE)) return(file.exists(cmd) && file.access(cmd, 1) == 0)
-  res <- processx::run("command", c("-v", cmd), error_on_status = FALSE, timeout = 5)
-  res$status == 0 && nzchar(res$stdout)
+  if (length(cmd) != 1L || is.na(cmd) || !nzchar(cmd)) return(FALSE)
+  if (grepl("/", cmd, fixed = TRUE)) {
+    return(file.exists(cmd) && !isTRUE(file.info(cmd)$isdir) && file.access(cmd, 1) == 0)
+  }
+  # 'command' is a shell builtin, not an executable processx can launch.
+  nzchar(Sys.which(cmd))
 }
 
 #' Discover the local sendmail interface. COPS intentionally has one mail
@@ -21,7 +24,7 @@ cops_discover_mail <- function() {
   configured <- Sys.getenv("COPS_SENDMAIL_PATH", "")
   if (!nzchar(configured) && exists("COPS_NOTIFICATION_CFG") &&
       !is.null(COPS_NOTIFICATION_CFG$mail$sendmail_path)) {
-    configured <- as.character(COPS_NOTIFICATION_CFG$mail$sendmail_path)[1]
+    configured <- cops_or_dash(COPS_NOTIFICATION_CFG$mail$sendmail_path, "")
   }
   if (!nzchar(configured)) configured <- "/usr/sbin/sendmail"
 

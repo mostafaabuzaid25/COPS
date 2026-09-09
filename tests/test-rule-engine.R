@@ -8,6 +8,8 @@ source("R/notification_config.R")
 cfg <- cops_load_notification_config()
 # Tests need notifications enabled even if the live config has them disabled.
 COPS_NOTIFICATION_CFG$enabled <- TRUE
+COPS_NOTIFICATION_CFG$groups$hardware <- list(enabled = TRUE, recipients = list("hardware@example.edu"))
+Sys.setenv(COPS_NOTIFY_TEST_RECIPIENT = "mxa1026@case.edu")
 source("R/notification_store.R")
 source("R/notification_delivery.R")
 source("R/mail_discovery.R")
@@ -21,6 +23,10 @@ source("R/zzz_brand_email.R")
 source("R/metric_registry.R")
 source("R/rule_engine.R")
 source("R/incident_engine.R")
+# All delivery tests use an in-memory transport; never invoke system sendmail.
+cops_discover_mail <- function() list(ready = TRUE, send_capable = TRUE,
+  sendmail_path = "/mock/sendmail", reason = "fixture transport")
+cops_safe_process_run <- function(...) list(status = 0L, stdout = "accepted by fixture", stderr = "")
 
 # Metric validation must use this suite's explicit fixtures, never whichever
 # production snapshot happens to be mounted when the test process starts.
@@ -226,13 +232,13 @@ cat("OK\n")
 
 cat("rule test: ")
 res <- cops_rule_test(rule$rule_id, con)
-stopifnot(res$recipient == cops_site()$admin_email, nzchar(res$subject), nzchar(res$body))
+stopifnot(res$recipient == cops_notify_test_recipient(), nzchar(res$subject), nzchar(res$body))
 cat("OK\n")
 
-cat("rule trigger uses rule recipients: ")
+cat("synthetic trigger uses only authorized test recipient: ")
 COPS_NOTIFICATION_CFG$groups$hardware$recipients <- list("hw-group@example.edu")
 res <- cops_rule_trigger(rule$rule_id, con)
-stopifnot(grepl("hw-group@example.edu", res$recipient))
+stopifnot(identical(res$recipient, cops_notify_test_recipient()))
 stopifnot(nzchar(res$subject), nzchar(res$body))
 cat("OK\n")
 
@@ -330,9 +336,9 @@ stopifnot(gpu_health$valid, gpu_health$scope_count == 1,
 cat("OK\n")
 
 cat("outbox idempotency key: ")
-first_msg <- cops_notify_queue("dedupe@example.edu", "rule_alert", "one", "one",
+first_msg <- cops_notify_queue(cops_notify_test_recipient(), "rule_alert", "one", "one",
   dedupe_key = "rule|window|dedupe@example.edu", test_mode = TRUE, con = con)
-second_msg <- cops_notify_queue("dedupe@example.edu", "rule_alert", "one", "one",
+second_msg <- cops_notify_queue(cops_notify_test_recipient(), "rule_alert", "one", "one",
   dedupe_key = "rule|window|dedupe@example.edu", test_mode = TRUE, con = con)
 dedupe_count <- DBI::dbGetQuery(con,
   "SELECT count(*) AS n FROM outbox WHERE dedupe_key = 'rule|window|dedupe@example.edu'")$n[1]
@@ -354,7 +360,7 @@ cat("OK\n")
 cat("durable retry scheduling: ")
 original_run <- cops_safe_process_run
 cops_safe_process_run <- function(...) list(status = 75L, stdout = "", stderr = "temporary failure")
-retry_msg <- cops_notify_queue("retry@example.edu", "test_email", "retry", "plain",
+retry_msg <- cops_notify_queue(cops_notify_test_recipient(), "test_email", "retry", "plain",
   test_mode = TRUE, dedupe_key = "retry-test", con = con)
 cops_notify_process_outbox(limit = 20, con = con)
 cops_safe_process_run <- original_run

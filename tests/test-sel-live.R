@@ -128,7 +128,7 @@ old_env <- Sys.getenv(c("PATH", "COPS_COLLECTION_DIR", "COPS_COLLECTION_FILE", "
                         "COPS_SEL_DISCOVER", "COPS_SEL_FANOUT",
                         "COPS_TEST_DISCOVER_ARGS", "COPS_TEST_FANOUT_ARGS",
                         "COPS_BMC_CREDS_FILE", "COPS_IPMITOOL",
-                        "COPS_SEL_VERIFY_DELAY", "COPS_TEST_IPMI_ARGS", "COPS_TEST_OOB_CLEARED"),
+                        "COPS_INTERACTIVE_REQUEST", "COPS_SEL_VERIFY_DELAY", "COPS_TEST_IPMI_ARGS", "COPS_TEST_OOB_CLEARED"),
                       unset = NA_character_)
 on.exit({
   for (name in names(old_env)) {
@@ -152,6 +152,7 @@ Sys.setenv(
   COPS_APP_DIR = normalizePath("."),
   COPS_SEL_ARCHIVE_DIR = file.path(root, "archive"),
   COPS_SEL_LIVE_LOCK = file.path(root, "sel-live.lock"),
+  COPS_INTERACTIVE_REQUEST = file.path(root, "interactive.request"),
   COPS_SEL_DISCOVER = file.path(fake_bin, "cops-sel-discover"),
   COPS_SEL_FANOUT = file.path(fake_bin, "cops-sel-fanout"),
   COPS_TEST_DISCOVER_ARGS = discover_args_log,

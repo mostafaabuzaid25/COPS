@@ -164,12 +164,28 @@ so timestamps and state remain readable without columns running together.
 
 ## Test email
 
-The only authorized test recipient during development is `<COPS_ADMIN_EMAIL>`.
+Synthetic tests use the configured `test_recipient`. Set
+`COPS_NOTIFY_TEST_RECIPIENT` to pin the authorized mailbox independently of
+editable routing. The setting appears read-only in the workspace while pinned.
+Every synthetic message is validated both before it enters the outbox and again
+before submission. A mismatch is rejected, never redirected to another group.
 Use the **Send Test Email** button in **Config > Notifications** or the CLI:
 
 ```bash
-bin/cops-notify test --to <COPS_ADMIN_EMAIL>
+bin/cops-notify test --to <authorized-test-address>
 ```
+
+The CLI, workspace test button, rule synthetic tests, custom-rule test emails,
+and template-review script all share this recipient policy. Test buttons submit
+only the messages they create; they cannot drain unrelated queued mail. A
+transport diagnostic can run while ordinary notifications are paused, provided
+the saved configuration is valid. Rule tests do not change production incident
+state, trigger counters, or pending operational batches. The compatibility
+`cops_rule_trigger()` helper also uses this synthetic test path.
+
+The CLI reports local acceptance and exits nonzero when the message was not
+accepted. `SENT` in SQLite means **accepted by local sendmail**. The UI calls
+this **Accepted**; neither confirms inbox delivery.
 
 ## CLI
 
@@ -195,6 +211,11 @@ Persistent state lives in SQLite:
 
 - Production: `<COPS_LIB_DIR>/notifications.sqlite`
 - Development: `<COPS_LIB_DIR>/notifications-dev.sqlite`
+
+Configuration writes validate the entire candidate before an atomic file
+replacement. Malformed or missing explicitly configured routing pauses delivery
+and exposes an error in the workspace. Empty or disabled recipient groups stay
+empty; they are never repopulated with the administrator address.
 
 Tables:
 
@@ -229,10 +250,47 @@ switch `COPS_NOTIFY_AFTER_REFRESH=1` exists only for installations that do not
 run the timer; if enabled, evaluation starts only after the collection lock is
 released. Do not enable both scheduling paths.
 
+The worker records snapshot events and their immediate outbox entries in one
+transaction, then evaluates metric/service incidents. Recovery fingerprints use
+the same identity as the original alert; recoveries update that incident and
+retain its original severity for reports. Missing reachability observations do
+not manufacture outage or recovery events. Missing telemetry interrupts both
+trigger and recovery persistence, including the Ignore policy.
+
 The worker acquires its PID-owned process lock before opening or migrating the
 SQLite database. SQLite uses WAL, a bounded busy timeout, transactional incident
 updates, and atomic outbox claims. A competing invocation exits cleanly before
-database work instead of becoming a second evaluator.
+database work instead of becoming a second evaluator. A fresh lock directory without its PID
+file is treated as an acquisition in progress.
+
+Each delivery claim has an owner token and expiry. The claim increments the
+attempt counter; completion and its attempt audit commit atomically. A stale
+reader cannot reclaim a message after another worker has attempted it. Missing
+transport and transport failures use the same bounded retry policy. The legacy
+`delivery.max_retries` setting denotes the **total allowed attempts**, including
+the first submission. Retry delays are selected from `retry_minutes`.
+
+A crashed submission has an unknown outcome: sendmail may have accepted it
+before the worker lost its database connection. Expired claims therefore become
+Failed with an explicit unknown-outcome explanation, rather than automatically
+resending. Check the host mail log before using `cops-notify retry <message-id>`.
+A manual retry resets the delivery attempt budget while retaining attempt history
+and the original Message-ID. Failure of the optional authentication audit log
+cannot turn known sendmail acceptance into a retry.
+
+Collection failure does not prevent `process` from draining already queued mail.
+The heartbeat reports a degraded evaluation and the CLI returns a failure status
+while preserving delivery results. Paused notifications skip evaluation and
+remote custom-rule execution.
+
+Daily and weekly reports are scheduled by the worker using the host timezone,
+after their configured time (Sunday is `dow: 0`). The `report_runs` period claim
+and queued messages commit together, so repeated timer runs cannot create the
+same report twice. Reports count incident identities across built-in and custom
+metric/service rules, exclude synthetic tests, and include unresolved incidents
+from before the reporting period. Daily new/recovery counts cover the previous
+24 hours; weekly activity covers the reporting period. Scheduled reports queue
+without invoking transport inside the scheduling transaction.
 
 The worker heartbeat, sendmail readiness, metric coverage, queued/retrying/
 failed totals, and delivery history are shown in **Config > Notifications**.

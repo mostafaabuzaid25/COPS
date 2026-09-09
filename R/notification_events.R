@@ -1,5 +1,13 @@
 # R/notification_events.R — normalized event creation and fingerprinting
 
+# Keep the historical encoding so existing event identities continue to match
+# after upgrades. Creation and recovery must call the same hashing function.
+cops_notify_event_fingerprint <- function(category, event_type, hostname = NULL,
+                                          component = NULL) {
+  value <- paste(c(category, event_type, tolower(hostname), tolower(component)), collapse = "::")
+  digest::digest(value, "sha1", serialize = FALSE)
+}
+
 cops_notify_event <- function(event_type, category, severity, status,
                               summary, details = NULL, hostname = NULL,
                               cluster = NULL, rack = NULL, component = NULL,
@@ -11,8 +19,7 @@ cops_notify_event <- function(event_type, category, severity, status,
   if (is.null(summary)) summary <- ""
   if (is.null(details)) details <- ""
 
-  fingerprint <- paste(c(category, event_type, tolower(hostname), tolower(component)), collapse = "::")
-  fingerprint <- digest::digest(fingerprint, "sha1", serialize = FALSE)
+  fingerprint <- cops_notify_event_fingerprint(category, event_type, hostname, component)
 
   list(
     event_id = NULL,
@@ -47,7 +54,7 @@ cops_notify_event_recovery <- function(fingerprint, summary, con = NULL) {
 
   now <- format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")
   ev <- DBI::dbGetQuery(con,
-    "SELECT * FROM events WHERE fingerprint = ? AND status IN ('OPEN','ACKNOWLEDGED') LIMIT 1",
+    "SELECT * FROM events WHERE fingerprint = ? AND status IN ('OPEN','ACKNOWLEDGED') ORDER BY last_seen DESC, rowid DESC LIMIT 1",
     params = list(fingerprint))
   if (nrow(ev) == 0) return(NULL)
 

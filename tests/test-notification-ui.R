@@ -13,6 +13,7 @@ suppressPackageStartupMessages({
 })
 
 fail <- function(message) stop(message, call. = FALSE)
+Sys.setenv(COPS_NOTIFY_TEST_RECIPIENT = "mxa1026@case.edu", TZ = "UTC")
 
 # The shell is part of the general Config page. It must remain pure/static so
 # opening Config never touches SQLite, probes sendmail, or scans node metrics.
@@ -34,6 +35,7 @@ if (!grepl('id="notify_section"', markup, fixed = TRUE)) fail("missing notificat
 if (!grepl('id="notify_overview_panel"', markup, fixed = TRUE)) fail("overview is not lazy")
 if (!grepl('id="notify_settings_panel"', markup, fixed = TRUE)) fail("settings are not lazy")
 if (!grepl('id="notify_deliveries_panel"', markup, fixed = TRUE)) fail("deliveries are not lazy")
+if (!grepl('value="SENDING"', markup, fixed = TRUE)) fail("in-flight deliveries cannot be filtered")
 if (!grepl("cops-config-workspace", markup, fixed = TRUE)) fail("notification workspace shell missing")
 if (grepl("Five-minute", markup, fixed = TRUE)) fail("notification shell still presents five-minute batching as the architecture")
 if (elapsed > 0.75) fail(sprintf("static notification shell is unexpectedly slow: %.3fs", elapsed))
@@ -102,7 +104,7 @@ tryCatch(update_rule_editor_inputs(legacy_session, legacy_rule),
 recent <- data.frame(
   message_id = "MSG1",
   created_at = "2026-08-28T12:00:00-0400",
-  recipient = "ops@example.edu",
+  recipient = "mxa1026@case.edu",
   subject = "[COPS] CPU activity — 2 triggered, 1 recovered",
   status = "SENT",
   transport = "local_sendmail",
@@ -116,5 +118,79 @@ delivery_markup <- as.character(cops_notify_delivery_panel(recent))
 if (!grepl("Delivery Audit", delivery_markup, fixed = TRUE)) fail("delivery audit heading missing")
 if (!grepl("2 triggered, 1 recovered", delivery_markup, fixed = TRUE)) fail("delivery subject missing")
 if (!grepl("Accepted / next retry", delivery_markup, fixed = TRUE)) fail("delivery timing column missing")
+if (!grepl("Stored result: SENT", delivery_markup, fixed = TRUE) ||
+    !grepl("Accepted confirms submission", delivery_markup, fixed = TRUE)) {
+  fail("delivery audit must distinguish transport acceptance from inbox delivery")
+}
+recent$status <- "FAILED"
+recent$next_attempt_at <- "2099-01-01T12:00:00+0000"
+recent$subject <- "<script>alert('subject')</script>"
+failed_markup <- as.character(cops_notify_delivery_panel(recent))
+if (grepl("2099", failed_markup, fixed = TRUE)) fail("terminal failures must not advertise a future retry")
+if (grepl("<script>", failed_markup, fixed = TRUE) ||
+    !grepl("&lt;script&gt;", failed_markup, fixed = TRUE)) fail("delivery subject is not HTML escaped")
+
+# Health cards must separate unknown storage state from zero activity, and
+# viewers must never see controls for capabilities they have not been granted.
+snapshot <- list(counts = cops_notify_empty_counts(), checked_at = Sys.time())
+mail <- list(ready = TRUE, send_capable = TRUE, reason = "Interface available",
+  sendmail_path = "/test/sendmail", postfix_active = TRUE)
+worker <- list(healthy = TRUE, detail = "Recent worker run", checked_at = "2026-09-09T12:00:00+0000", rules = 2L)
+viewer <- as.character(cops_notify_overview_panel(snapshot, mail, worker))
+for (id in c("cfg_notify_test", "cfg_notify_process", "cfg_notify_weekly")) {
+  if (grepl(paste0('id="', id, '"'), viewer, fixed = TRUE)) fail(paste("viewer sees privileged control:", id))
+}
+tester <- as.character(cops_notify_overview_panel(snapshot, mail, worker, can_test = TRUE))
+if (!grepl('id="cfg_notify_test"', tester, fixed = TRUE) ||
+    grepl('id="cfg_notify_process"', tester, fixed = TRUE)) fail("test permission exposes wrong controls")
+manager <- as.character(cops_notify_overview_panel(snapshot, mail, worker, can_manage = TRUE))
+if (!grepl('id="cfg_notify_process"', manager, fixed = TRUE) ||
+    grepl('id="cfg_notify_test"', manager, fixed = TRUE)) fail("manage permission exposes wrong controls")
+broken <- as.character(cops_notify_overview_panel(snapshot, mail, worker, db_error = "Database locked"))
+if (!grepl("Database unavailable", broken, fixed = TRUE) ||
+    grepl('cops-ds-kpi-value">0<', broken, fixed = TRUE)) fail("database errors are displayed as zero activity")
+if (!grepl("AVAILABLE", viewer, fixed = TRUE) ||
+    !grepl("Inbox delivery is not verified", viewer, fixed = TRUE)) fail("transport readiness overstates delivery")
+COPS_NOTIFICATION_CONFIG_STATUS <- list(ok = FALSE, error = "Invalid route <address>")
+invalid <- as.character(cops_notify_overview_panel(snapshot, mail, worker))
+if (!grepl("configuration is invalid", invalid, fixed = TRUE) ||
+    !grepl("Invalid route &lt;address&gt;", invalid, fixed = TRUE)) fail("invalid config status is missing or unescaped")
+COPS_NOTIFICATION_CONFIG_STATUS <- list(ok = TRUE, error = "")
+COPS_NOTIFICATION_CFG$delivery$retry_minutes <- c(2, 8, 20)
+settings <- as.character(cops_notify_settings_panel())
+if (!grepl('readonly="readonly"', settings, fixed = TRUE) ||
+    !grepl('value="mxa1026@case.edu"', settings, fixed = TRUE)) fail("pinned test recipient is not read-only")
+if (!grepl("Configured retry delays: 2, 8, 20 minutes.", settings, fixed = TRUE)) {
+  fail("settings retry explanation does not follow configuration")
+}
+
+# Read-only snapshots are exercised against real SQLite fixtures. This also
+# verifies filtering, bounded result sizes, queue counts and rule health.
+source("R/notification_store.R")
+snapshot_db <- tempfile("cops-notification-ui-", fileext = ".sqlite")
+cops_notification_db_path <- function() snapshot_db
+con <- DBI::dbConnect(RSQLite::SQLite(), snapshot_db)
+fixtures <- recent[rep(1, 120), , drop = FALSE]
+fixtures$message_id <- sprintf("MSG%03d", seq_len(nrow(fixtures)))
+fixtures$status <- rep(c("PENDING", "RETRY", "SENDING", "FAILED", "SUPPRESSED", "SENT"), 20)
+DBI::dbWriteTable(con, "outbox", fixtures)
+DBI::dbWriteTable(con, "notification_rule_transitions", data.frame(status = c("PENDING", "PENDING", "QUEUED")))
+DBI::dbWriteTable(con, "notification_rules", data.frame(
+  enabled = c(1L, 1L, 0L, 1L), evaluation_status = c("OK", "ERROR", "INVALID", "INVALID"),
+  deleted_at = c(NA_character_, NA_character_, NA_character_, "2026-09-09")))
+DBI::dbDisconnect(con)
+db_before <- unname(tools::md5sum(snapshot_db))
+all_snapshot <- cops_notify_ui_snapshot(TRUE, "ALL", 10000)
+if (nrow(all_snapshot$recent) != 100L || all_snapshot$counts$sending != 20L ||
+    all_snapshot$counts$scope_pending != 2L || all_snapshot$counts$enabled_rules != 2L ||
+    all_snapshot$counts$unhealthy_rules != 1L) fail("snapshot counts or result limit are incorrect")
+in_flight <- cops_notify_ui_snapshot(TRUE, "SENDING", 10)
+if (nrow(in_flight$recent) != 10L || any(in_flight$recent$status != "SENDING")) fail("delivery filter failed")
+bad_filter <- tryCatch({ cops_notify_ui_snapshot(TRUE, "INVALID"); FALSE }, error = function(e) TRUE)
+if (!bad_filter) fail("snapshot accepts unsupported delivery statuses")
+if (!identical(db_before, unname(tools::md5sum(snapshot_db)))) fail("reading notification workspace mutated SQLite")
+unlink(snapshot_db)
+missing_db <- tryCatch({ cops_notify_ui_snapshot(); FALSE }, error = function(e) TRUE)
+if (!missing_db || file.exists(snapshot_db)) fail("opening workspace creates a missing notification database")
 
 cat(sprintf("notification UI tests: OK (static shell %.3fs)\n", elapsed))

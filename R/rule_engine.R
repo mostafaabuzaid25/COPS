@@ -567,12 +567,12 @@ cops_rule_send_grouped_alert <- function(rule, nodes, now_str, con = NULL) {
       cops_na_text(current_value), "", cops_na_text(rule$threshold),
       now_str, cops_na_text(NA), now_str, 1L, if (test_mode) 1L else 0L, ""))
 
-  DBI::dbExecute(con,
+  if (!test_mode) DBI::dbExecute(con,
     "UPDATE notification_rules SET last_triggered = ?, trigger_count = trigger_count + 1 WHERE rule_id = ?",
     params = list(now_str, rule$rule_id))
 
   if (test_mode) {
-    recipients <- as.character(rule$test_recipient %||% cops_site()$admin_email)
+    recipients <- cops_notify_test_recipient()
     template <- "rule_test"
   } else {
     recipients <- cops_rule_recipients(rule)
@@ -1072,7 +1072,7 @@ cops_rule_transition_group_key <- function(rule, transition) {
 #' the same incident id and only create another delivery record.
 cops_rules_flush_batches <- function(con = NULL, rule_id = NULL,
                                      test_mode = FALSE, force = FALSE,
-                                     now = Sys.time()) {
+                                     now = Sys.time(), transition_ids = NULL) {
   close_con <- is.null(con)
   con <- if (is.null(con)) cops_notify_db() else con
   on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
@@ -1092,6 +1092,9 @@ cops_rules_flush_batches <- function(con = NULL, rule_id = NULL,
        WHERE rule_id = ? AND test_mode = ? AND status = 'PENDING'
        ORDER BY observed_epoch, hostname",
       params = list(rule$rule_id, as.integer(isTRUE(test_mode))))
+    if (!is.null(transition_ids)) {
+      pending <- pending[pending$transition_id %in% transition_ids, , drop = FALSE]
+    }
     if (nrow(pending) == 0) next
     pending$window_start <- if (window == 0L) min(pending$observed_epoch) else
       floor(pending$observed_epoch / window) * window
@@ -1147,6 +1150,7 @@ cops_rules_flush_batches <- function(con = NULL, rule_id = NULL,
         status_tag <- if (all_recovered) "RECOVERED" else cops_or_dash(rule$severity, "ALERT")
         extra_tag <- if (escalated_count > 0L) "[ESCALATED]" else if (repeat_count > 0L) "[REPEAT]" else ""
         subject <- paste0(dev_tag, if (nzchar(dev_tag)) " " else "",
+          if (isTRUE(test_mode)) "[COPS TEST] " else "",
           "[COPS][", status_tag, "]", extra_tag, " ", subject_core)
         body <- paste0("Rule: ", rule$name, "\nCondition: ", condition_name,
           "\nScope: ", cops_rule_scope_label(rule), "\nNotification window: ",
@@ -1177,7 +1181,7 @@ cops_rules_flush_batches <- function(con = NULL, rule_id = NULL,
               incident_ids = unique(selected$incident_id)), auto_unbox = TRUE))))
         recipient_override <- unique(na.omit(selected$recipient_group))
         recipient_override <- recipient_override[nzchar(recipient_override)]
-        recipients <- if (isTRUE(test_mode)) as.character(rule$test_recipient %||% cops_site()$admin_email)
+        recipients <- if (isTRUE(test_mode)) cops_notify_test_recipient()
           else if (length(recipient_override)) {
             override_rule <- rule
             override_rule$recipient_group <- recipient_override[1]
@@ -1196,7 +1200,7 @@ cops_rules_flush_batches <- function(con = NULL, rule_id = NULL,
         DBI::dbExecute(con, paste0(
           "UPDATE notification_rule_transitions SET status='BATCHED', batch_id=? WHERE transition_id IN (",
           placeholders, ")"), params = c(list(event_id), as.list(selected_all$transition_id)))
-        if (triggered_count > 0L) DBI::dbExecute(con,
+        if (triggered_count > 0L && !isTRUE(test_mode)) DBI::dbExecute(con,
           "UPDATE notification_rules SET last_triggered=?, trigger_count=trigger_count+? WHERE rule_id=?",
           params = list(format(now, "%Y-%m-%dT%H:%M:%S%z"), triggered_count, rule$rule_id))
         if (length(unique(selected$incident_id))) {
@@ -1247,7 +1251,13 @@ cops_rules_evaluate <- function(data, con = NULL, now = Sys.time()) {
       cops_rule_store_health(rule$rule_id, health, con)
       if (!isTRUE(health$valid)) {
         errors <- c(errors, paste0("Rule ", rule$rule_id, ": ", health$detail))
-      } else {
+      }
+      # Missing telemetry is itself an input to the incident policy. Skipping
+      # every node when the entire metric disappears would freeze active
+      # incidents and let persistence timers cross gaps in evidence.
+      if (isTRUE(health$valid) ||
+          (!identical(cops_or_dash(rule$notification_mode, "legacy_digest"), "legacy_digest") &&
+           isTRUE(health$scope_count > 0L))) {
         if (identical(cops_or_dash(rule$notification_mode, "legacy_digest"), "legacy_digest")) {
           cops_rules_collect_grouped(rule, data, con)
         } else {
@@ -1428,7 +1438,7 @@ cops_rule_queue_email <- function(rule, hostname, val, raw, unit, subject, body,
   if (isTRUE(test_mode)) {
     # Test messages are always sent to the authorized test recipient,
     # never to the rule's production recipients.
-    recipients <- cops_site()$admin_email
+    recipients <- cops_notify_test_recipient()
   } else {
     recipients <- cops_rule_recipients(rule)
   }
@@ -1824,217 +1834,64 @@ cops_rule_set_metric <- function(node, metric, value) {
 }
 
 #' Trigger a rule deliberately using a synthetic node that satisfies the
-#' condition.  This runs the real rule evaluator and queues the alert using
-#' the rule's own configured recipients and templates (not a hard-coded test
-#' recipient).  Returns the outbox record for the triggered message.
+#' condition for a diagnostic email. This compatibility alias uses the same
+#' restricted recipient and isolated synthetic state as the explicit test.
 cops_rule_trigger <- function(rule_id, con = NULL) {
-  if (!cops_notify_enabled()) {
-    cops_notify_audit_log("RULE_TRIGGER_SUPPRESSED", reason = rule_id, result = "notifications_disabled")
-    return(list(
-      rule_id = rule_id,
-      event_id = NA_character_,
-      msg_id = NA_character_,
-      recipient = NA_character_,
-      subject = NA_character_,
-      body = NA_character_,
-      status = "NOTIFICATIONS_DISABLED",
-      transport = NA_character_,
-      error = "Notifications are disabled."
-    ))
-  }
-
-  close_con <- is.null(con)
-  con <- if (is.null(con)) cops_notify_db() else con
-  on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
-
-  rule <- cops_rule_get(rule_id, con)
-  if (is.null(rule)) stop("Rule not found: ", rule_id)
-
-  # Do not silently trigger a disabled rule; the caller should decide whether
-  # to allow an administrative force-trigger, but the default is safe.
-  if (!isTRUE(as.integer(rule$enabled) == 1)) {
-    return(list(
-      rule_id = rule_id,
-      event_id = NA_character_,
-      msg_id = NA_character_,
-      recipient = NA_character_,
-      subject = NA_character_,
-      body = NA_character_,
-      status = "RULE_DISABLED",
-      transport = NA_character_,
-      error = "Rule is not enabled."
-    ))
-  }
-
-  # Check that the rule resolves to at least one valid recipient before
-  # creating a synthetic event, otherwise the trigger will silently do nothing.
-  recipients <- cops_rule_recipients(rule)
-  if (length(recipients) == 0 || all(!nzchar(recipients))) {
-    return(list(
-      rule_id = rule_id,
-      event_id = NA_character_,
-      msg_id = NA_character_,
-      recipient = NA_character_,
-      subject = NA_character_,
-      body = NA_character_,
-      status = "NO_RECIPIENTS",
-      transport = NA_character_,
-      error = paste0("Rule recipient group '", cops_or_dash(rule$recipient_group, ""),
-                     "' has no valid recipients. Add an address to the group or choose another group.")
-    ))
-  }
-
-  node <- cops_rule_synthetic_node(rule)
-  if (identical(cops_or_dash(rule$condition_type, "metric_threshold"), "service_availability")) {
-    node$node <- "synthetic-service-test"
-    node$hostname <- "synthetic-service-test"
-    cops_rule_transition_add(rule, node$hostname, node, "TRIGGERED", "FAILED", "",
-      cops_rule_transition_id("INC"), test_mode = FALSE, con = con)
-  } else {
-    data <- list(
-      nodes = list(trigger_node = node),
-      meta = list(test_mode = FALSE, trigger_mode = TRUE, generated_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"))
-    )
-    # Administrative triggers bypass persistence and the wall-clock wait, but
-    # still exercise the same transition ledger and scope-table renderer.
-    rule$duration <- 0L
-    cops_rules_collect_grouped(rule, data, con)
-  }
-  cops_rules_flush_batches(con, rule_id = rule$rule_id, test_mode = FALSE,
-                           force = TRUE)
-
-  # Process the outbox immediately so the admin sees the result.
-  cops_notify_process_outbox(con = con)
-
-  # Look for the event and outbox record created by this trigger.
-  ev <- DBI::dbGetQuery(con,
-    "SELECT event_id, status, current_value, summary
-     FROM notification_rule_events
-     WHERE rule_id = ? AND test_mode = 0
-     ORDER BY triggered_at DESC LIMIT 1",
-    params = list(rule$rule_id))
-
-  # Find the queued alert message for this rule.
-  msg <- DBI::dbGetQuery(con,
-    "SELECT message_id, event_id, recipient, subject, body_text, status, error_summary, transport
-     FROM outbox WHERE template = 'rule_alert'
-       AND event_id IN (SELECT event_id FROM notification_rule_events WHERE rule_id = ?)
-     ORDER BY created_at DESC LIMIT 1",
-    params = list(rule$rule_id))
-
-  cops_auth_audit_log("RULE_TRIGGERED", actor = "admin", target_user = paste(recipients, collapse = ","),
-                     reason = rule$rule_id,
-                     result = if (nrow(msg) > 0) msg$status[1] else if (nrow(ev) > 0) "event_created" else "condition_not_met")
-
-  if (nrow(msg) > 0) {
-    list(
-      rule_id = rule_id,
-      event_id = msg$event_id[1],
-      msg_id = msg$message_id[1],
-      recipient = msg$recipient[1],
-      subject = msg$subject[1],
-      body = msg$body_text[1],
-      status = msg$status[1],
-      transport = msg$transport[1],
-      error = msg$error_summary[1]
-    )
-  } else if (nrow(ev) > 0) {
-    list(
-      rule_id = rule_id,
-      event_id = ev$event_id[1],
-      msg_id = NA_character_,
-      recipient = paste(recipients, collapse = ", "),
-      subject = NA_character_,
-      body = NA_character_,
-      status = "NO_MESSAGE",
-      transport = NA_character_,
-      error = "Rule condition was met and an event was created, but no outbox message was queued. Check that the recipient group has valid, non-empty addresses and that the notification pipeline is enabled."
-    )
-  } else {
-    list(
-      rule_id = rule_id,
-      event_id = NA_character_,
-      msg_id = NA_character_,
-      recipient = paste(recipients, collapse = ", "),
-      subject = NA_character_,
-      body = NA_character_,
-      status = "CONDITION_NOT_MET",
-      transport = NA_character_,
-      error = "The synthetic node did not satisfy the rule condition. This usually means the rule scope or threshold does not match a generated trigger value."
-    )
-  }
+  cops_rule_test(rule_id, con = con)
 }
 
-cops_rule_test <- function(rule_id, con = NULL, test_recipient = cops_site()$admin_email) {
+cops_rule_test <- function(rule_id, con = NULL, test_recipient = cops_notify_test_recipient()) {
+  # Preserve the argument for callers using the historical signature. The
+  # configured diagnostic address is authoritative, including stale UI clients.
+  test_recipient <- cops_notify_test_recipient()
   if (!cops_notify_enabled()) {
     cops_notify_audit_log("RULE_TEST_SUPPRESSED", reason = rule_id, result = "notifications_disabled")
-    return(list(
-      rule_id = rule_id,
-      event_id = NA_character_,
-      msg_id = NA_character_,
-      recipient = test_recipient,
-      subject = NA_character_,
-      body = NA_character_,
-      status = "NOTIFICATIONS_DISABLED",
-      transport = NA_character_,
-      error = "Notifications are disabled."
-    ))
+    return(list(rule_id = rule_id, event_id = NA_character_, msg_id = NA_character_,
+      recipient = test_recipient, subject = NA_character_, body = NA_character_,
+      status = "NOTIFICATIONS_DISABLED", transport = NA_character_,
+      error = "Notifications are disabled."))
   }
 
   close_con <- is.null(con)
   con <- if (is.null(con)) cops_notify_db() else con
   on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
-
   rule <- cops_rule_get(rule_id, con)
   if (is.null(rule)) stop("Rule not found: ", rule_id)
 
-  # Force test messages to the authorized test recipient.
-  rule$test_mode <- TRUE
-  rule$test_recipient <- test_recipient
-
   node <- cops_rule_synthetic_node(rule)
-  if (identical(cops_or_dash(rule$condition_type, "metric_threshold"), "service_availability")) {
-    node$node <- "synthetic-service-test"
-    node$hostname <- "synthetic-service-test"
-    cops_rule_transition_add(rule, node$hostname, node, "TRIGGERED", "FAILED", "",
-      cops_rule_transition_id("INC"), test_mode = TRUE, con = con)
-  } else {
-    data <- list(
-      nodes = list(test_node = node),
-      meta = list(test_mode = TRUE, generated_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"))
-    )
-    rule$duration <- 0L
-    cops_rules_collect_grouped(rule, data, con)
+  service <- identical(cops_or_dash(rule$condition_type, "metric_threshold"), "service_availability")
+  node$node <- node$hostname <- if (service) "synthetic-service-test" else "synthetic-rule-test"
+  observation <- if (service) list(raw = "FAILED", unit = "") else {
+    cops_rule_extract_metric(node, rule$metric)
   }
-  cops_rules_flush_batches(con, rule_id = rule$rule_id, test_mode = TRUE,
-                           force = TRUE)
+  # The test exercises rendering and delivery even when a dynamic metric is
+  # unavailable in a synthetic fixture. It never evaluates real node state.
+  value <- cops_or_dash(observation$raw, cops_or_dash(rule$threshold, "Synthetic test"))
+  batches <- cops_notify_with_savepoint(con, function() {
+    transition_id <- cops_rule_transition_add(rule, node$hostname, node, "TRIGGERED",
+      value, cops_or_dash(observation$unit, ""), cops_rule_transition_id("INC"),
+      test_mode = TRUE, con = con)
+    cops_rules_flush_batches(con, rule_id = rule$rule_id, test_mode = TRUE,
+      force = TRUE, transition_ids = transition_id)
+  })
+  message_ids <- unique(unlist(lapply(batches, `[[`, "message_ids"), use.names = FALSE))
+  message_ids <- message_ids[!is.na(message_ids) & nzchar(message_ids)]
+  if (length(message_ids)) cops_notify_process_outbox(con = con, message_ids = message_ids)
 
-  # Process the outbox immediately so the admin sees the result.
-  cops_notify_process_outbox(con = con)
-
-  # Find the queued test message for this rule.
-  msg <- DBI::dbGetQuery(con,
+  msg <- if (length(message_ids)) DBI::dbGetQuery(con,
     "SELECT message_id, event_id, recipient, subject, body_text, status, error_summary, transport
-     FROM outbox WHERE template = 'rule_test'
-       AND event_id IN (SELECT event_id FROM notification_rule_events WHERE rule_id = ?)
-     ORDER BY created_at DESC LIMIT 1",
-    params = list(rule$rule_id))
-
-  cops_auth_audit_log("RULE_TESTED", actor = "admin", target_user = test_recipient,
-                     reason = rule$rule_id,
-                     result = if (nrow(msg) > 0) msg$status[1] else "none")
-
-  list(
-    rule_id = rule_id,
-    event_id = if (nrow(msg) > 0) msg$event_id[1] else NA_character_,
-    msg_id = if (nrow(msg) > 0) msg$message_id[1] else NA_character_,
-    recipient = if (nrow(msg) > 0) msg$recipient[1] else test_recipient,
-    subject = if (nrow(msg) > 0) msg$subject[1] else NA_character_,
-    body = if (nrow(msg) > 0) msg$body_text[1] else NA_character_,
-    status = if (nrow(msg) > 0) msg$status[1] else "NO_MESSAGE",
-    transport = if (nrow(msg) > 0) msg$transport[1] else NA_character_,
-    error = if (nrow(msg) > 0) msg$error_summary[1] else NA_character_
-  )
+     FROM outbox WHERE message_id = ?", params = list(message_ids[1])) else data.frame()
+  cops_notify_audit_log("RULE_TESTED", reason = rule$rule_id,
+    result = if (nrow(msg)) msg$status[1] else "none")
+  list(rule_id = rule_id,
+    event_id = if (nrow(msg)) msg$event_id[1] else NA_character_,
+    msg_id = if (nrow(msg)) msg$message_id[1] else NA_character_,
+    recipient = if (nrow(msg)) msg$recipient[1] else test_recipient,
+    subject = if (nrow(msg)) msg$subject[1] else NA_character_,
+    body = if (nrow(msg)) msg$body_text[1] else NA_character_,
+    status = if (nrow(msg)) msg$status[1] else "NO_MESSAGE",
+    transport = if (nrow(msg)) msg$transport[1] else NA_character_,
+    error = if (nrow(msg)) msg$error_summary[1] else NA_character_)
 }
 
 # -----------------------------------------------------------------------------
