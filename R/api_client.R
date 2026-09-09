@@ -573,10 +573,8 @@ cops_slurm_maintain <- function(node, action, reason = "", actor = "") {
       "Cluster '%s' has no known Slurm head host",
       if (nzchar(raw_cluster)) raw_cluster else "unknown")))
   }
-  host <- COPS_SLURM_HEADS[[cluster]]
-  if (is.null(host) || !nzchar(host)) {
-    return(list(ok = FALSE, output = sprintf("Cluster '%s' has no known Slurm head host", cluster)))
-  }
+  # Exporter host resolution is delegated to cops_cluster_exporter() inside
+  # cops_exporter_slurm_action(); no separate COPS_SLURM_HEADS lookup is needed.
 
   # scontrol expects the Slurm name.  Callers now pass snapshot keys, which
   # are already Slurm names, so this conversion is a no-op for them; it stays

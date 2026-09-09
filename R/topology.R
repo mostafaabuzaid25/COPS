@@ -935,6 +935,295 @@ cops_nic_tooltip <- function(n) {
   paste(parts, collapse = " | ")
 }
 
+
+cops_topology_layout_inventory <- function(inv, cap) {
+layout_processors <- if (length(inv$processors) > 0) inv$processors else {
+  n <- as.integer(cops_or_num(cap$processors$count, 1L))
+  if (is.na(n) || n < 1L) n <- 1L
+  lapply(seq_len(n), function(i) list(
+    socket = sprintf("CPU%d", i - 1L),
+    manufacturer = "",
+    model = cops_or_empty(cap$processors$model, "CPU"),
+    family = "",
+    physical_cores = as.integer(cops_or_num(cap$processors$cores, 8L)),
+    threads = as.integer(cops_or_num(cap$processors$cores, 8L)),
+    max_mhz = NA_real_,
+    current_mhz = NA_real_,
+    source = "derived"))
+}
+layout_memory <- if (length(inv$memory) > 0) inv$memory else {
+  n <- as.integer(cops_or_num(cap$memory$count, 0L))
+  if (is.na(n) || n < 1L) n <- 0L
+  per <- cops_or_num(cap$memory$per_mb, NA_real_)
+  lapply(seq_len(n), function(i) list(
+    locator = sprintf("DIMM%d", i), bank = "", manufacturer = "", part_number = "",
+    size = per, speed = NA_real_, type = "", populated = NA,
+    source = "derived"))
+}
+layout_drives <- if (length(inv$drives) > 0) inv$drives else {
+  n <- as.integer(cops_or_num(cap$drives$count, 0L))
+  if (is.na(n) || n < 1L) n <- 0L
+  lapply(seq_len(n), function(i) list(
+    name = paste0("sd", letters[i]), size = "", model = "",
+    type = "disk", state = "", source = "derived"))
+}
+layout_psus <- if (length(inv$psus) > 0) inv$psus else {
+  n <- as.integer(cops_or_num(cap$psus$count, 0L))
+  if (is.na(n) || n < 1L) n <- 0L
+  lapply(seq_len(n), function(i) list(
+    index = i, current_a = NA_real_, voltage_v = NA_real_,
+    power_w = NA_real_, temperature_c = NA_real_,
+    health = "unknown", state = "unknown", present = NA,
+    source = "derived"))
+}
+layout_fans <- if (length(inv$fans) > 0) inv$fans else {
+  n <- as.integer(cops_or_num(cap$fans$count, 0L))
+  if (is.na(n) || n < 1L) n <- 0L
+  lapply(seq_len(n), function(i) list(
+    index = i, name = paste0("FAN", i), rpm = NA_real_,
+    source = "derived"))
+}
+layout_gpus <- if (length(inv$gpus) > 0) inv$gpus else {
+  n <- as.integer(cops_or_num(cap$gpus$count, 0L))
+  if (is.na(n) || n < 1L) n <- 0L
+  lapply(seq_len(n), function(i) list(
+    index = i, name = "", brand = "", pci = "", uuid = "",
+    temperature_c = NA_real_, utilization_pct = NA_real_,
+    power_w = NA_real_, power_limit_w = NA_real_,
+    memory_total_mb = NA_real_, source = "derived"))
+}
+  list(processors = layout_processors, memory = layout_memory, drives = layout_drives,
+       psus = layout_psus, fans = layout_fans, gpus = layout_gpus)
+}
+
+
+cops_topology_base_components <- function(W, H, ch_x, ch_y, ch_w, ch_h, u, n_cpu, n_dimm, n_gpu, model_label, brand, sys_info) {
+base <- list(
+  list(x = 0, y = 0, w = W, h = H, type = "chassis",
+       label = "Chassis", idx = 0,
+       data = sys_info,
+       tooltip = paste(model_label, u, "U chassis"),
+       children = cops_rect(0, 0, W, H, rx = 0,
+                           fill = "var(--cops-topo-inset)", stroke = "none")),
+  list(x = ch_x, y = ch_y, w = ch_w, h = ch_h, type = "chassis",
+       label = model_label, idx = 0,
+       data = sys_info,
+       tooltip = paste(model_label, u, "U chassis"),
+       children = cops_rect(ch_x, ch_y, ch_w, ch_h, rx = 12,
+                           fill = "var(--cops-topo-inset)", stroke = brand,
+                           stroke_width = 3, class = "cops-topology-chassis")),
+  list(x = W / 2 - 150, y = 18, w = 300, h = 40, type = "title",
+       label = model_label, idx = 0,
+       data = sys_info,
+       tooltip = model_label,
+       children = shiny::tagList(
+         cops_text(W / 2, 30, toupper(model_label), size = "15px",
+                  fill = "var(--cops-topo-text)", weight = "bold", max_width = W - 20),
+         cops_text(W / 2, 48,
+                  paste0("U", u, " · ", n_cpu, " CPU", if (n_cpu > 1L) "s" else "",
+                         if (n_dimm > 0) paste0(" · ", n_dimm, " DIMM") else "",
+                         if (n_gpu > 0) paste0(" · ", n_gpu, " GPU") else ""),
+                  size = "9px", fill = "var(--cops-topo-text-dim)", max_width = W - 20)
+       )),
+  list(x = ch_x + 120, y = ch_y + 20, w = ch_w - 240, h = 20, type = "airflow",
+       label = "Airflow", idx = 0,
+       data = NULL,
+       tooltip = "Front intake → rear exhaust",
+       children = cops_airflow(ch_x + 120, ch_y + 20, ch_w - 240))
+)
+}
+
+
+cops_topology_cpu_dimm_components <- function(per_row, top_y, cpu_x0, cpu_y0, dimm_w,
+                                               unit_gap, layout_processors, layout_memory,
+                                               n_cpu, n_dimm, cpu_temps, cpu_util, telemetry) {
+  components <- list()
+row_h <- 0
+max_cpu_y <- top_y
+for (i in seq_len(max(n_cpu, 1L))) {
+  row <- (i - 1L) %/% per_row
+  col <- (i - 1L) %% per_row
+  p <- layout_processors[[i]]
+  cores <- as.integer(cops_or_num(p$physical_cores, 8))
+  if (is.na(cores) || cores < 1) cores <- 8L
+  dims <- cops_cpu_block_dims(cores)
+  cpu_w <- dims$w
+  cpu_h <- dims$h
+  dimm_h <- max(cpu_h, 150)
+  unit_w <- cpu_w + dimm_w + unit_gap
+  cpu_x <- cpu_x0 + col * (unit_w + unit_gap)
+  cpu_y <- cpu_y0 + row * (dimm_h + 20)
+  temp <- if (length(cpu_temps) >= i) cpu_temps[i] else NA_real_
+  cpu_label <- if (nzchar(cops_or_empty(p$model))) {
+    paste(cops_vendor_short(cops_or_empty(p$manufacturer)), cops_or_empty(p$model))
+  } else {
+    paste("CPU", i)
+  }
+  cpu_model <- if (nzchar(cops_or_empty(p$model))) cops_or_empty(p$model) else "CPU"
+  pkg <- cops_find_cpu_pkg(telemetry, i)
+
+  components[[length(components) + 1L]] <- list(
+    x = cpu_x, y = cpu_y, w = cpu_w, h = cpu_h, type = "cpu",
+    label = cpu_label, idx = i,
+    data = c(p, list(temperature_c = temp, utilization_pct = cpu_util,
+                     socket_index = i)),
+    tooltip = paste0(cpu_label, ": ", cores, " cores @ ",
+                     cops_or_num(p$current_mhz, NA), " MHz"),
+    children = cops_cpu_block(cpu_x, cpu_y, cpu_w, cpu_h, i, temp, cpu_util,
+                             cpu_model, cores, pkg))
+
+  if (n_dimm > 0 && n_cpu > 0) {
+    per <- as.integer(ceiling(n_dimm / n_cpu))
+    start <- (i - 1L) * per + 1L
+    end <- min(i * per, n_dimm)
+    if (start <= end) {
+      socket_dimms <- layout_memory[start:end]
+      dimm_x <- cpu_x + cpu_w + 12
+      total_size <- sum(vapply(socket_dimms, function(d) cops_or_num(d$size, 0), numeric(1)))
+      dimm_label <- if (is.finite(total_size) && total_size > 0) {
+        paste0(round(total_size / 1024, 1), " GB")
+      } else {
+        paste0(length(socket_dimms), " slots")
+      }
+      components[[length(components) + 1L]] <- list(
+        x = dimm_x, y = cpu_y, w = dimm_w, h = dimm_h, type = "dimm",
+        label = dimm_label, idx = i,
+        data = socket_dimms,
+        tooltip = paste0(length(socket_dimms), " DIMM slots for ",
+                         cops_or_empty(p$socket, paste0("CPU", i)), " (", dimm_label, ")"),
+        children = cops_dimm_socket(dimm_x, cpu_y, dimm_w, dimm_h, socket_dimms,
+                                   paste0("P", i, " ", dimm_label)))
+    }
+  }
+  row_h <- max(row_h, dimm_h)
+  max_cpu_y <- max(max_cpu_y, cpu_y + dimm_h)
+}
+  list(components = components, row_h = row_h, max_cpu_y = max_cpu_y)
+}
+
+
+cops_topology_gpu_components <- function(components, n_gpu, per_row_gpu, n_rows_gpu, cpu_start_x,
+                                         mid_y, gpu_w, gpu_h, gpu_gap, layout_gpus) {
+  gpu_bottom <- mid_y
+  if (n_gpu > 0) {
+  for (i in seq_len(n_gpu)) {
+    row <- (i - 1L) %/% per_row_gpu
+    col <- (i - 1L) %% per_row_gpu
+    gx <- cpu_start_x + col * (gpu_w + gpu_gap)
+    gy <- mid_y + row * (gpu_h + gpu_gap)
+    g <- layout_gpus[[i]]
+    gname <- cops_or_empty(g$name, paste0("GPU", i))
+    gbrand <- cops_vendor_short(cops_or_empty(g$brand, ""))
+    gpu_label <- if (nzchar(gbrand) && !identical(tolower(gbrand), tolower(gname))) {
+      paste(gbrand, gname)
+    } else {
+      gname
+    }
+    components[[length(components) + 1L]] <- list(
+      x = gx, y = gy, w = gpu_w, h = gpu_h, type = "gpu",
+      label = gpu_label, idx = i,
+      data = g,
+      tooltip = paste0(gpu_label, " ", cops_or_empty(g$pci)),
+      children = cops_gpu_block(gx, gy, gpu_w, gpu_h, i,
+                               cops_or_num(g$temperature_c, NA_real_), fans = 3))
+  }
+  gpu_bottom <- mid_y + n_rows_gpu * (gpu_h + gpu_gap) - gpu_gap
+    gpu_bottom <- mid_y + n_rows_gpu * (gpu_h + gpu_gap) - gpu_gap
+  }
+  list(components = components, gpu_bottom = gpu_bottom)
+}
+
+
+cops_topology_nic_components <- function(components, n_nics, right_bound, cpu_start_x,
+                                         nic_w, nic_h, nic_gap, nic_y, nics) {
+  nic_per_row <- max(1L, as.integer(floor((right_bound - cpu_start_x) / (nic_w + nic_gap))))
+  n_nic_rows <- as.integer(ceiling(n_nics / nic_per_row))
+  nic_bottom <- nic_y
+  if (n_nics > 0) {
+  nic_per_row <- max(1L, as.integer(floor((right_bound - cpu_start_x) / (nic_w + nic_gap))))
+  n_nic_rows <- as.integer(ceiling(n_nics / nic_per_row))
+  for (i in seq_len(n_nics)) {
+    col <- (i - 1L) %% nic_per_row
+    row <- (i - 1L) %/% nic_per_row
+    nx <- cpu_start_x + col * (nic_w + nic_gap)
+    ny <- nic_y + row * (nic_h + nic_gap)
+    n <- inv$nics[[i]]
+    components[[length(components) + 1L]] <- list(
+      x = nx, y = ny, w = nic_w, h = nic_h, type = "nic",
+      label = cops_or_empty(n$name), idx = i,
+      data = n,
+      tooltip = cops_nic_tooltip(n),
+      children = cops_nic_card(nx, ny, nic_w, nic_h, i, n))
+  }
+    nic_bottom <- nic_y + n_nic_rows * (nic_h + nic_gap) - nic_gap
+  }
+  list(components = components, nic_bottom = nic_bottom)
+}
+
+
+cops_topology_psu_components <- function(components, n_psu, right_bound, cpu_start_x,
+                                                 psu_h, nic_bottom, layout_psus) {
+  psu_y <- nic_bottom + 25
+  psu_w_max <- (right_bound - 15 - cpu_start_x - (n_psu - 1L) * 15) / max(n_psu, 1L)
+  if (!is.finite(psu_w_max) || psu_w_max < 80) psu_w_max <- 80
+  psu_w_max <- as.integer(psu_w_max)
+  psu_total_w <- n_psu * psu_w_max + (n_psu - 1L) * 15
+  psu_start_x <- cpu_start_x + (right_bound - 15 - cpu_start_x - psu_total_w) / 2
+  for (i in seq_len(n_psu)) {
+    p <- layout_psus[[i]]
+    pw <- cops_or_num(p$power_w, NA_real_)
+    pv <- cops_or_num(p$voltage_v, NA_real_)
+    pc <- cops_or_num(p$current_a, NA_real_)
+    pt <- cops_or_num(p$temperature_c, NA_real_)
+    ph <- cops_topology_or(p$health, "unknown")
+    components[[length(components) + 1L]] <- list(
+      x = psu_start_x + (i - 1L) * (psu_w_max + 15), y = psu_y, w = psu_w_max, h = psu_h,
+      type = "psu", label = paste0("PSU", i), idx = i,
+      data = p,
+      tooltip = paste0("PSU", i,
+        if (is.finite(pw)) paste0(" ", round(pw), "W") else "",
+        if (is.finite(pv)) paste0(" ", round(pv, 1), "V") else "",
+        if (is.finite(pc)) paste0(" ", round(pc, 2), "A") else "",
+        if (is.finite(pt)) paste0(" ", round(pt), "C") else "",
+        if (nzchar(ph) && ph != "unknown") paste0(" · ", toupper(ph)) else ""),
+      children = cops_psu_block(psu_start_x + (i - 1L) * (psu_w_max + 15), psu_y,
+                               psu_w_max, psu_h, i, pw, pv, pc, pt, ph))
+  }
+  list(components = components, psu_y = psu_y)
+}
+
+cops_topology_fan_components <- function(components, n_fan, top_y, psu_y, fan_gap, fan_w, fan_x, layout_fans) {
+  fan_top <- top_y
+  fan_n <- max(n_fan, 1L)
+  fan_bottom <- psu_y - 10
+  fan_h <- if (fan_n > 0) (fan_bottom - fan_top - (fan_n - 1L) * fan_gap) / fan_n else 0
+  if (fan_h < 20) fan_h <- 20
+for (i in seq_len(n_fan)) {
+  f <- layout_fans[[i]]
+  rpm <- cops_or_num(f$rpm, NA_real_)
+  fy <- fan_top + (i - 1L) * (fan_h + fan_gap)
+  flabel <- cops_or_empty(f$name, paste0("FAN", i))
+  components[[length(components) + 1L]] <- list(
+    x = fan_x, y = fy, w = fan_w, h = fan_h, type = "fan",
+    label = flabel, idx = i,
+    data = f,
+    tooltip = paste0(flabel, " ", if (is.finite(rpm)) paste0(rpm, " RPM") else "N/A"),
+    children = cops_fan_item(fan_x, fy, fan_w, fan_h, i, rpm))
+  }
+  components
+}
+
+
+cops_topology_drive_bay_component <- function(left_in, top_y, drive_bay_w, drive_bay_h, n_drive, layout_drives) {
+  list(
+    x = left_in, y = top_y, w = drive_bay_w, h = drive_bay_h,
+    type = "drive", label = "Drives", idx = 0,
+    data = layout_drives,
+    tooltip = paste(n_drive, "drives"),
+    children = cops_drive_bay(left_in, top_y, drive_bay_w, drive_bay_h, n_drive)
+  )
+}
+
 cops_build_layout <- function(node, telemetry = NULL) {
   if (is.null(node)) {
     return(list(W = 1000, H = 650, brand = "var(--cops-topo-muted)", model = "unknown",
@@ -957,61 +1246,17 @@ cops_build_layout <- function(node, telemetry = NULL) {
   cap <- inv$capacity
   if (is.null(cap)) cap <- list()
 
-  layout_processors <- if (length(inv$processors) > 0) inv$processors else {
-    n <- as.integer(cops_or_num(cap$processors$count, 1L))
-    if (is.na(n) || n < 1L) n <- 1L
-    lapply(seq_len(n), function(i) list(
-      socket = sprintf("CPU%d", i - 1L),
-      manufacturer = "",
-      model = cops_or_empty(cap$processors$model, "CPU"),
-      family = "",
-      physical_cores = as.integer(cops_or_num(cap$processors$cores, 8L)),
-      threads = as.integer(cops_or_num(cap$processors$cores, 8L)),
-      max_mhz = NA_real_,
-      current_mhz = NA_real_,
-      source = "derived"))
-  }
-  layout_memory <- if (length(inv$memory) > 0) inv$memory else {
-    n <- as.integer(cops_or_num(cap$memory$count, 0L))
-    if (is.na(n) || n < 1L) n <- 0L
-    per <- cops_or_num(cap$memory$per_mb, NA_real_)
-    lapply(seq_len(n), function(i) list(
-      locator = sprintf("DIMM%d", i), bank = "", manufacturer = "", part_number = "",
-      size = per, speed = NA_real_, type = "", populated = NA,
-      source = "derived"))
-  }
-  layout_drives <- if (length(inv$drives) > 0) inv$drives else {
-    n <- as.integer(cops_or_num(cap$drives$count, 0L))
-    if (is.na(n) || n < 1L) n <- 0L
-    lapply(seq_len(n), function(i) list(
-      name = paste0("sd", letters[i]), size = "", model = "",
-      type = "disk", state = "", source = "derived"))
-  }
-  layout_psus <- if (length(inv$psus) > 0) inv$psus else {
-    n <- as.integer(cops_or_num(cap$psus$count, 0L))
-    if (is.na(n) || n < 1L) n <- 0L
-    lapply(seq_len(n), function(i) list(
-      index = i, current_a = NA_real_, voltage_v = NA_real_,
-      power_w = NA_real_, temperature_c = NA_real_,
-      health = "unknown", state = "unknown", present = NA,
-      source = "derived"))
-  }
-  layout_fans <- if (length(inv$fans) > 0) inv$fans else {
-    n <- as.integer(cops_or_num(cap$fans$count, 0L))
-    if (is.na(n) || n < 1L) n <- 0L
-    lapply(seq_len(n), function(i) list(
-      index = i, name = paste0("FAN", i), rpm = NA_real_,
-      source = "derived"))
-  }
-  layout_gpus <- if (length(inv$gpus) > 0) inv$gpus else {
-    n <- as.integer(cops_or_num(cap$gpus$count, 0L))
-    if (is.na(n) || n < 1L) n <- 0L
-    lapply(seq_len(n), function(i) list(
-      index = i, name = "", brand = "", pci = "", uuid = "",
-      temperature_c = NA_real_, utilization_pct = NA_real_,
-      power_w = NA_real_, power_limit_w = NA_real_,
-      memory_total_mb = NA_real_, source = "derived"))
-  }
+  # Build layout collections from live data when available; otherwise use
+  # derived capacity placeholders so the topology still renders a chassis.
+  cap <- if (is.null(inv$capacity)) list() else inv$capacity
+  layout <- cops_topology_layout_inventory(inv, cap)
+  layout_processors <- layout$processors
+  layout_memory <- layout$memory
+  layout_drives <- layout$drives
+  layout_psus <- layout$psus
+  layout_fans <- layout$fans
+  layout_gpus <- layout$gpus
+
 
   n_cpu <- length(layout_processors)
   n_dimm <- length(layout_memory)
@@ -1089,169 +1334,39 @@ cops_build_layout <- function(node, telemetry = NULL) {
   cpu_x0 <- cpu_start_x
 
   components <- list()
+  components <- list(cops_topology_drive_bay_component(left_in, top_y, drive_bay_w, drive_bay_h, n_drive, layout_drives))
 
-  components[[length(components) + 1L]] <- list(
-    x = left_in, y = top_y, w = drive_bay_w, h = drive_bay_h,
-    type = "drive", label = "Drives", idx = 0,
-    data = layout_drives,
-    tooltip = paste(n_drive, "drives"),
-    children = cops_drive_bay(left_in, top_y, drive_bay_w, drive_bay_h, n_drive))
-
-  row_h <- 0
-  max_cpu_y <- top_y
-  for (i in seq_len(max(n_cpu, 1L))) {
-    row <- (i - 1L) %/% per_row
-    col <- (i - 1L) %% per_row
-    p <- layout_processors[[i]]
-    cores <- as.integer(cops_or_num(p$physical_cores, 8))
-    if (is.na(cores) || cores < 1) cores <- 8L
-    dims <- cops_cpu_block_dims(cores)
-    cpu_w <- dims$w
-    cpu_h <- dims$h
-    dimm_h <- max(cpu_h, 150)
-    unit_w <- cpu_w + dimm_w + unit_gap
-    cpu_x <- cpu_x0 + col * (unit_w + unit_gap)
-    cpu_y <- cpu_y0 + row * (dimm_h + 20)
-    temp <- if (length(cpu_temps) >= i) cpu_temps[i] else NA_real_
-    cpu_label <- if (nzchar(cops_or_empty(p$model))) {
-      paste(cops_vendor_short(cops_or_empty(p$manufacturer)), cops_or_empty(p$model))
-    } else {
-      paste("CPU", i)
-    }
-    cpu_model <- if (nzchar(cops_or_empty(p$model))) cops_or_empty(p$model) else "CPU"
-    pkg <- cops_find_cpu_pkg(telemetry, i)
-
-    components[[length(components) + 1L]] <- list(
-      x = cpu_x, y = cpu_y, w = cpu_w, h = cpu_h, type = "cpu",
-      label = cpu_label, idx = i,
-      data = c(p, list(temperature_c = temp, utilization_pct = cpu_util,
-                       socket_index = i)),
-      tooltip = paste0(cpu_label, ": ", cores, " cores @ ",
-                       cops_or_num(p$current_mhz, NA), " MHz"),
-      children = cops_cpu_block(cpu_x, cpu_y, cpu_w, cpu_h, i, temp, cpu_util,
-                               cpu_model, cores, pkg))
-
-    if (n_dimm > 0 && n_cpu > 0) {
-      per <- as.integer(ceiling(n_dimm / n_cpu))
-      start <- (i - 1L) * per + 1L
-      end <- min(i * per, n_dimm)
-      if (start <= end) {
-        socket_dimms <- layout_memory[start:end]
-        dimm_x <- cpu_x + cpu_w + 12
-        total_size <- sum(vapply(socket_dimms, function(d) cops_or_num(d$size, 0), numeric(1)))
-        dimm_label <- if (is.finite(total_size) && total_size > 0) {
-          paste0(round(total_size / 1024, 1), " GB")
-        } else {
-          paste0(length(socket_dimms), " slots")
-        }
-        components[[length(components) + 1L]] <- list(
-          x = dimm_x, y = cpu_y, w = dimm_w, h = dimm_h, type = "dimm",
-          label = dimm_label, idx = i,
-          data = socket_dimms,
-          tooltip = paste0(length(socket_dimms), " DIMM slots for ",
-                           cops_or_empty(p$socket, paste0("CPU", i)), " (", dimm_label, ")"),
-          children = cops_dimm_socket(dimm_x, cpu_y, dimm_w, dimm_h, socket_dimms,
-                                     paste0("P", i, " ", dimm_label)))
-      }
-    }
-    row_h <- max(row_h, dimm_h)
-    max_cpu_y <- max(max_cpu_y, cpu_y + dimm_h)
-  }
+  cpu_dimm <- cops_topology_cpu_dimm_components(per_row, top_y, cpu_x0, cpu_y0, dimm_w, unit_gap,
+                                                layout_processors, layout_memory, n_cpu, n_dimm,
+                                                cpu_temps, cpu_util, telemetry)
+  components <- cpu_dimm$components
+  row_h <- cpu_dimm$row_h
+  max_cpu_y <- cpu_dimm$max_cpu_y
+  row_height <- rows * (row_h + 20)
 
   row_height <- rows * (row_h + 20)
   mid_y <- cpu_y0 + row_height + 20
   gpu_bottom <- mid_y
 
-  if (n_gpu > 0) {
-    for (i in seq_len(n_gpu)) {
-      row <- (i - 1L) %/% per_row_gpu
-      col <- (i - 1L) %% per_row_gpu
-      gx <- cpu_start_x + col * (gpu_w + gpu_gap)
-      gy <- mid_y + row * (gpu_h + gpu_gap)
-      g <- layout_gpus[[i]]
-      gname <- cops_or_empty(g$name, paste0("GPU", i))
-      gbrand <- cops_vendor_short(cops_or_empty(g$brand, ""))
-      gpu_label <- if (nzchar(gbrand) && !identical(tolower(gbrand), tolower(gname))) {
-        paste(gbrand, gname)
-      } else {
-        gname
-      }
-      components[[length(components) + 1L]] <- list(
-        x = gx, y = gy, w = gpu_w, h = gpu_h, type = "gpu",
-        label = gpu_label, idx = i,
-        data = g,
-        tooltip = paste0(gpu_label, " ", cops_or_empty(g$pci)),
-        children = cops_gpu_block(gx, gy, gpu_w, gpu_h, i,
-                                 cops_or_num(g$temperature_c, NA_real_), fans = 3))
-    }
-    gpu_bottom <- mid_y + n_rows_gpu * (gpu_h + gpu_gap) - gpu_gap
-  }
+  gpu_comps <- cops_topology_gpu_components(components, n_gpu, per_row_gpu, n_rows_gpu, cpu_start_x,
+                                            mid_y, gpu_w, gpu_h, gpu_gap, layout_gpus)
+  components <- gpu_comps$components
+  gpu_bottom <- gpu_comps$gpu_bottom
 
   nic_y <- if (n_gpu > 0) gpu_bottom + 20 else mid_y
   nic_bottom <- nic_y
-  if (n_nics > 0) {
-    nic_per_row <- max(1L, as.integer(floor((right_bound - cpu_start_x) / (nic_w + nic_gap))))
-    n_nic_rows <- as.integer(ceiling(n_nics / nic_per_row))
-    for (i in seq_len(n_nics)) {
-      col <- (i - 1L) %% nic_per_row
-      row <- (i - 1L) %/% nic_per_row
-      nx <- cpu_start_x + col * (nic_w + nic_gap)
-      ny <- nic_y + row * (nic_h + nic_gap)
-      n <- inv$nics[[i]]
-      components[[length(components) + 1L]] <- list(
-        x = nx, y = ny, w = nic_w, h = nic_h, type = "nic",
-        label = cops_or_empty(n$name), idx = i,
-        data = n,
-        tooltip = cops_nic_tooltip(n),
-        children = cops_nic_card(nx, ny, nic_w, nic_h, i, n))
-    }
-    nic_bottom <- nic_y + n_nic_rows * (nic_h + nic_gap) - nic_gap
-  }
+  nic_y <- if (n_gpu > 0) gpu_bottom + 20 else mid_y
+  nic_comps <- cops_topology_nic_components(components, n_nics, right_bound, cpu_start_x,
+                                            nic_w, nic_h, nic_gap, nic_y, inv$nics)
+  components <- nic_comps$components
+  nic_bottom <- nic_comps$nic_bottom
 
-  psu_y <- nic_bottom + 25
-  psu_w_max <- (right_bound - 15 - cpu_start_x - (n_psu - 1L) * 15) / max(n_psu, 1L)
-  if (!is.finite(psu_w_max) || psu_w_max < 80) psu_w_max <- 80
-  psu_w_max <- as.integer(psu_w_max)
-  psu_total_w <- n_psu * psu_w_max + (n_psu - 1L) * 15
-  psu_start_x <- cpu_start_x + (right_bound - 15 - cpu_start_x - psu_total_w) / 2
-  for (i in seq_len(n_psu)) {
-    p <- layout_psus[[i]]
-    pw <- cops_or_num(p$power_w, NA_real_)
-    pv <- cops_or_num(p$voltage_v, NA_real_)
-    pc <- cops_or_num(p$current_a, NA_real_)
-    pt <- cops_or_num(p$temperature_c, NA_real_)
-    ph <- cops_topology_or(p$health, "unknown")
-    components[[length(components) + 1L]] <- list(
-      x = psu_start_x + (i - 1L) * (psu_w_max + 15), y = psu_y, w = psu_w_max, h = psu_h,
-      type = "psu", label = paste0("PSU", i), idx = i,
-      data = p,
-      tooltip = paste0("PSU", i,
-        if (is.finite(pw)) paste0(" ", round(pw), "W") else "",
-        if (is.finite(pv)) paste0(" ", round(pv, 1), "V") else "",
-        if (is.finite(pc)) paste0(" ", round(pc, 2), "A") else "",
-        if (is.finite(pt)) paste0(" ", round(pt), "C") else "",
-        if (nzchar(ph) && ph != "unknown") paste0(" · ", toupper(ph)) else ""),
-      children = cops_psu_block(psu_start_x + (i - 1L) * (psu_w_max + 15), psu_y,
-                               psu_w_max, psu_h, i, pw, pv, pc, pt, ph))
-  }
+  psu_comps <- cops_topology_psu_components(components, n_psu, right_bound, cpu_start_x,
+                                            psu_h, nic_bottom, layout_psus)
+  components <- psu_comps$components
+  psu_y <- psu_comps$psu_y
 
-  fan_top <- top_y
-  fan_n <- max(n_fan, 1L)
-  fan_bottom <- psu_y - 10
-  fan_h <- if (fan_n > 0) (fan_bottom - fan_top - (fan_n - 1L) * fan_gap) / fan_n else 0
-  if (fan_h < 20) fan_h <- 20
-  for (i in seq_len(n_fan)) {
-    f <- layout_fans[[i]]
-    rpm <- cops_or_num(f$rpm, NA_real_)
-    fy <- fan_top + (i - 1L) * (fan_h + fan_gap)
-    flabel <- cops_or_empty(f$name, paste0("FAN", i))
-    components[[length(components) + 1L]] <- list(
-      x = fan_x, y = fy, w = fan_w, h = fan_h, type = "fan",
-      label = flabel, idx = i,
-      data = f,
-      tooltip = paste0(flabel, " ", if (is.finite(rpm)) paste0(rpm, " RPM") else "N/A"),
-      children = cops_fan_item(fan_x, fy, fan_w, fan_h, i, rpm))
-  }
+  components <- cops_topology_fan_components(components, n_fan, top_y, psu_y, fan_gap, fan_w, fan_x, layout_fans)
 
   bottoms <- c(top_y + drive_bay_h, psu_y + psu_h + 10)
   if (n_cpu > 0) bottoms <- c(bottoms, max_cpu_y)
@@ -1262,39 +1377,8 @@ cops_build_layout <- function(node, telemetry = NULL) {
 
   sys_info <- list(system = inv$system, u = u, power_total = pwr_total)
 
-  base <- list(
-    list(x = 0, y = 0, w = W, h = H, type = "chassis",
-         label = "Chassis", idx = 0,
-         data = sys_info,
-         tooltip = paste(model_label, u, "U chassis"),
-         children = cops_rect(0, 0, W, H, rx = 0,
-                             fill = "var(--cops-topo-inset)", stroke = "none")),
-    list(x = ch_x, y = ch_y, w = ch_w, h = ch_h, type = "chassis",
-         label = model_label, idx = 0,
-         data = sys_info,
-         tooltip = paste(model_label, u, "U chassis"),
-         children = cops_rect(ch_x, ch_y, ch_w, ch_h, rx = 12,
-                             fill = "var(--cops-topo-inset)", stroke = brand,
-                             stroke_width = 3, class = "cops-topology-chassis")),
-    list(x = W / 2 - 150, y = 18, w = 300, h = 40, type = "title",
-         label = model_label, idx = 0,
-         data = sys_info,
-         tooltip = model_label,
-         children = shiny::tagList(
-           cops_text(W / 2, 30, toupper(model_label), size = "15px",
-                    fill = "var(--cops-topo-text)", weight = "bold", max_width = W - 20),
-           cops_text(W / 2, 48,
-                    paste0("U", u, " · ", n_cpu, " CPU", if (n_cpu > 1L) "s" else "",
-                           if (n_dimm > 0) paste0(" · ", n_dimm, " DIMM") else "",
-                           if (n_gpu > 0) paste0(" · ", n_gpu, " GPU") else ""),
-                    size = "9px", fill = "var(--cops-topo-text-dim)", max_width = W - 20)
-         )),
-    list(x = ch_x + 120, y = ch_y + 20, w = ch_w - 240, h = 20, type = "airflow",
-         label = "Airflow", idx = 0,
-         data = NULL,
-         tooltip = "Front intake → rear exhaust",
-         children = cops_airflow(ch_x + 120, ch_y + 20, ch_w - 240))
-  )
+  base <- cops_topology_base_components(W, H, ch_x, ch_y, ch_w, ch_h, u, n_cpu, n_dimm, n_gpu,
+                                        model_label, brand, sys_info)
 
   components <- c(base, components)
 

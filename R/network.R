@@ -499,87 +499,98 @@ cops_network_build <- function(data) {
   nodes <- data$nodes
   node_names <- names(nodes)
 
-  all_interfaces <- list()
   all_subnets <- list()
   all_bmc <- list()
   all_routes <- list()
 
-  reachable <- 0L
-  for (name in node_names) {
+  # Build per-node interfaces, BMC IP, and reachability in one pass.  Calling
+  # cops_node_interfaces() per node once and then flattening the result with
+  # unlist avoids the repeated O(n) list reallocation of one-at-a-time
+  # [[length(...) + 1L]] appends in the inner loop.
+  node_data <- lapply(node_names, function(name) {
     node <- nodes[[name]]
-    if (is.null(node)) next
-    if (identical(cops_net_or(node$ssh_status, ""), "reachable")) reachable <- reachable + 1L
-
+    if (is.null(node)) {
+      return(list(reachable = FALSE, bmc_ip = "", ifaces = list()))
+    }
     ifaces <- cops_node_interfaces(node)
-    node_bmc_ip <- if (length(ifaces) > 0) ifaces[[1]]$bmc_ip else cops_net_or(node$bmc_ip, "")
+    list(
+      reachable = identical(cops_net_or(node$ssh_status, ""), "reachable"),
+      bmc_ip = if (length(ifaces) > 0) ifaces[[1]]$bmc_ip else cops_net_or(node$bmc_ip, ""),
+      ifaces = ifaces
+    )
+  })
+  names(node_data) <- node_names
 
-    for (iface in ifaces) {
-      all_interfaces[[length(all_interfaces) + 1L]] <- iface
+  all_interfaces <- unlist(lapply(node_data, `[[`, "ifaces"), recursive = FALSE, use.names = FALSE)
+  reachable <- sum(vapply(node_data, `[[`, logical(1), "reachable"))
 
-      for (cidr in iface$ipv4) {
-        if (!nzchar(cidr) || !grepl("/", cidr, fixed = TRUE)) next
-        info <- cops_cidr_parse(cidr)
-        if (is.null(info)) next
-        key <- info$cidr
-        if (is.null(all_subnets[[key]])) {
-          all_subnets[[key]] <- list(
-            cidr = info$cidr,
-            family = info$family,
-            prefix = info$prefix,
-            network = info$network,
-            broadcast = info$broadcast,
-            netmask = info$netmask,
-            first_usable = info$first_usable,
-            last_usable = info$last_usable,
-            num_addresses = info$num_addresses,
-            usable_hosts = info$usable_hosts,
-            classification = "Unknown",
-            gateway = "",
-            vlan = NA_integer_,
-            interfaces = list()
-          )
-        }
-        all_subnets[[key]]$interfaces[[length(all_subnets[[key]]$interfaces) + 1L]] <- iface
-        if (nzchar(iface$gateway) && cops_cidr_contains(key, iface$gateway)) all_subnets[[key]]$gateway <- iface$gateway
-      }
-
-      for (cidr in iface$ipv6) {
-        if (!nzchar(cidr) || !grepl("/", cidr, fixed = TRUE)) next
-        key <- cidr
-        if (is.null(all_subnets[[key]])) {
-          all_subnets[[key]] <- list(
-            cidr = cidr,
-            family = "ipv6",
-            prefix = suppressWarnings(as.integer(regmatches(cidr, regexec("/(\\d+)$", cidr))[[1]][2])),
-            network = "",
-            broadcast = "",
-            netmask = "",
-            first_usable = "",
-            last_usable = "",
-            num_addresses = NA,
-            usable_hosts = NA,
-            classification = "Unknown",
-            gateway = "",
-            vlan = NA_integer_,
-            interfaces = list()
-          )
-        }
-        all_subnets[[key]]$interfaces[[length(all_subnets[[key]]$interfaces) + 1L]] <- iface
-      }
-
-      if (isTRUE(iface$is_uplink) && nzchar(iface$gateway)) {
-        all_routes[[length(all_routes) + 1L]] <- list(
-          hostname = iface$hostname,
-          destination = "0.0.0.0/0",
-          gateway = iface$gateway,
-          interface = iface$interface,
-          metric = NA_real_,
-          protocol = "static",
-          scope = "global"
+  for (iface in all_interfaces) {
+    for (cidr in iface$ipv4) {
+      if (!nzchar(cidr) || !grepl("/", cidr, fixed = TRUE)) next
+      info <- cops_cidr_parse(cidr)
+      if (is.null(info)) next
+      key <- info$cidr
+      if (is.null(all_subnets[[key]])) {
+        all_subnets[[key]] <- list(
+          cidr = info$cidr,
+          family = info$family,
+          prefix = info$prefix,
+          network = info$network,
+          broadcast = info$broadcast,
+          netmask = info$netmask,
+          first_usable = info$first_usable,
+          last_usable = info$last_usable,
+          num_addresses = info$num_addresses,
+          usable_hosts = info$usable_hosts,
+          classification = "Unknown",
+          gateway = "",
+          vlan = NA_integer_,
+          interfaces = list()
         )
       }
+      all_subnets[[key]]$interfaces[[length(all_subnets[[key]]$interfaces) + 1L]] <- iface
+      if (nzchar(iface$gateway) && cops_cidr_contains(key, iface$gateway)) all_subnets[[key]]$gateway <- iface$gateway
     }
 
+    for (cidr in iface$ipv6) {
+      if (!nzchar(cidr) || !grepl("/", cidr, fixed = TRUE)) next
+      key <- cidr
+      if (is.null(all_subnets[[key]])) {
+        all_subnets[[key]] <- list(
+          cidr = cidr,
+          family = "ipv6",
+          prefix = suppressWarnings(as.integer(regmatches(cidr, regexec("/(\\d+)$", cidr))[[1]][2])),
+          network = "",
+          broadcast = "",
+          netmask = "",
+          first_usable = "",
+          last_usable = "",
+          num_addresses = NA,
+          usable_hosts = NA,
+          classification = "Unknown",
+          gateway = "",
+          vlan = NA_integer_,
+          interfaces = list()
+        )
+      }
+      all_subnets[[key]]$interfaces[[length(all_subnets[[key]]$interfaces) + 1L]] <- iface
+    }
+
+    if (isTRUE(iface$is_uplink) && nzchar(iface$gateway)) {
+      all_routes[[length(all_routes) + 1L]] <- list(
+        hostname = iface$hostname,
+        destination = "0.0.0.0/0",
+        gateway = iface$gateway,
+        interface = iface$interface,
+        metric = NA_real_,
+        protocol = "static",
+        scope = "global"
+      )
+    }
+  }
+
+  for (name in node_names) {
+    node_bmc_ip <- node_data[[name]]$bmc_ip
     if (nzchar(node_bmc_ip)) {
       m <- regmatches(node_bmc_ip, regexec("^([0-9]+\\.[0-9]+\\.[0-9]+\\.)[0-9]+$", node_bmc_ip))[[1]]
       bmc_key <- if (length(m) == 2) paste0(m[2], "0/24") else paste0("bmc/", node_bmc_ip)

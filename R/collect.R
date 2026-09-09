@@ -1411,6 +1411,11 @@ cops_ipmi_power_state <- function(out, err) {
 
 cops_ipmi_cmd <- function(bmc_ip, creds_file, subcmd, hostname = "") {
   py <- cops_bmc_profile_reader(creds_file)
+  # Tokenise the subcommand and quote each token so whitespace/metacharacters
+  # in any token cannot be reinterpreted by the shell.
+  subcmd_tokens <- unlist(strsplit(subcmd, "\\s+"))
+  if (length(subcmd_tokens) == 0L) subcmd_tokens <- ""
+  subcmd_quoted <- paste(shQuote(subcmd_tokens), collapse = " ")
   sprintf(paste(
     "set +e; COPS_NODE=%s; export COPS_NODE; _ksl_profiles=$(/usr/bin/python3 -c %s); _ksl_rc=1;",
     "while IFS='|' read -r _ksl_id _ksl_u64 _ksl_p64; do",
@@ -1420,7 +1425,7 @@ cops_ipmi_cmd <- function(bmc_ip, creds_file, subcmd, hostname = "") {
     # several BMC vendors, so it must not be classified as a transport failure.
     "[ $_ksl_rc -eq 0 ] && exit 0; [ $_ksl_rc -eq 124 ] && break; printf '%%s' \"$_ksl_out\" | grep -Eqi 'timed? out|no route|could not open socket|connection refused|network is unreachable' && break; done <<COPS_PROFILES",
     "$_ksl_profiles", "COPS_PROFILES", "exit $_ksl_rc", sep = "\n"
-  ), shQuote(hostname), shQuote(py), shQuote(bmc_ip), subcmd)
+  ), shQuote(hostname), shQuote(py), shQuote(bmc_ip), subcmd_quoted)
 }
 
 cops_discover_ipmi_power <- function(servers, creds_file, workers = 10L) {
@@ -1465,6 +1470,51 @@ cops_discover_ipmi_power <- function(servers, creds_file, workers = 10L) {
                                credential_profile = fields[4])
   }
   found
+}
+
+#' Test lanplus connectivity to a set of BMCs in parallel.
+#'
+#' Reuses the collector credential reader so the credential file is read by the
+#' Python helper and IPMI_PASSWORD is exported in the worker shells; it is never
+#' passed through R strings or argv.  The returned lines have the same format
+#' the UI expects: `host|ip|OK|power|SEL=...|temp` or `host|ip|FAIL|error`.
+cops_lanplus_test_all <- function(servers, creds_file, workers = 100L) {
+  if (nrow(servers) == 0) return("No nodes with BMC IPs found in inventory")
+  rows <- vapply(seq_len(nrow(servers)), function(i) {
+    paste(cops_clean_scalar(servers$hostname[i]), cops_clean_scalar(servers$bmc_ip[i]))
+  }, "")
+  rows <- rows[nzchar(rows) & grepl(" [0-9.]+$", rows)]
+  if (length(rows) == 0) return("No nodes with BMC IPs found in inventory")
+  workers <- max(1L, min(100L, as.integer(workers)))
+  py <- cops_bmc_profile_reader(creds_file)
+  worker <- paste(
+    "host=$1; ip=$2; COPS_NODE=$host; export COPS_NODE;",
+    "profiles=$(/usr/bin/python3 -c \"$COPS_CREDS_PY\");",
+    "while IFS='|' read -r cid u64 p64; do",
+    "[ -n \"$p64\" ] || continue;",
+    "IPMI_USER=$(printf '%s' \"$u64\" | base64 -d);",
+    "IPMI_PASSWORD=$(printf '%s' \"$p64\" | base64 -d); export IPMI_PASSWORD;",
+    "out=$(/usr/bin/timeout 5 /usr/bin/ipmitool -I lanplus -H \"$ip\" -U \"$IPMI_USER\" -E chassis power status 2>&1 | tr -d '\\n' | tr -s ' ');",
+    "if ! echo \"$out\" | grep -q 'Chassis Power is'; then echo \"$host|$ip|FAIL|$out\"; exit 0; fi;",
+    "temp=$(/usr/bin/timeout 5 /usr/bin/ipmitool -I lanplus -H \"$ip\" -U \"$IPMI_USER\" -E sdr 2>/dev/null | grep -iE 'temp|inlet|exhaust' | head -3 | tr '\\n' ';' | tr -s ' ');",
+    "sel=$(/usr/bin/timeout 5 /usr/bin/ipmitool -I lanplus -H \"$ip\" -U \"$IPMI_USER\" -E sel info 2>/dev/null | grep 'Entries' | awk '{print $3}' | tr -d '\\n');",
+    "[ -z \"$sel\" ] && sel='-';",
+    "echo \"$host|$ip|OK|$out|SEL=$sel|${temp}\"; exit 0;",
+    "done <<COPS_PROFILES",
+    "$profiles", "COPS_PROFILES",
+    "echo \"$host|$ip|FAIL|Unable to establish IPMI session\"",
+    sep = "\n"
+  )
+  cmd <- sprintf(paste(
+    "COPS_CREDS_PY=%s; export COPS_CREDS_PY;",
+    "cat <<'COPS_IPMI_TARGETS' | xargs -r -P %d -n 2 sh -c %s _",
+    "%s", "COPS_IPMI_TARGETS", sep = "\n"
+  ), shQuote(py), workers, shQuote(worker), paste(rows, collapse = "\n"))
+  res <- exec_local_bash(cmd)
+  if (res$status != 0L && !nzchar(res$stdout)) {
+    return(sprintf("lanplus test failed: %s", res$stderr))
+  }
+  paste(res$stdout, collapse = "\n")
 }
 
 cops_collect_ipmi_details <- function(servers, power_results, creds_file, workers = 10L) {
@@ -3176,54 +3226,6 @@ cops_slurm_status_class <- function(status) {
   if (status == 0L) "" else "command_failed"
 }
 
-# Build one fixed remote script.  No inventory/config value is interpolated
-# into this shell program; only a bounded integer timeout is inserted.  The
-# script exits non-zero when any section fails and emits a status marker for
-# every section so a trailing successful command cannot hide an earlier error.
-cops_slurm_batch_command <- function(command_timeout = cops_slurm_command_timeout()) {
-  command_timeout <- suppressWarnings(as.integer(command_timeout)[1L])
-  if (is.na(command_timeout) || command_timeout < 1L) command_timeout <- 45L
-  command_timeout <- min(command_timeout, 300L)
-
-  paste0(
-    "_cops_timeout=$(command -v timeout 2>/dev/null || true); ",
-    "_cops_any_fail=0; ",
-    "_cops_run() { ",
-    "_cops_label=\"$1\"; shift; ",
-    "printf '%s\\n' \"---${_cops_label}_START---\"; ",
-    "if [ -z \"$_cops_timeout\" ]; then _cops_rc=127; ",
-    "else \"$_cops_timeout\" --signal=TERM --kill-after=5s ",
-    sprintf("%ds ", command_timeout),
-    "\"$@\"; _cops_rc=$?; fi; ",
-    "printf '%s\\n' \"---${_cops_label}_STATUS=${_cops_rc}---\"; ",
-    "printf '%s\\n' \"---${_cops_label}_END---\"; ",
-    "[ \"$_cops_rc\" -eq 0 ] || _cops_any_fail=1; ",
-    "}; ",
-    "_cops_run COPS_SINFO sinfo -N -l -r; ",
-    "_cops_run COPS_SCONTROL scontrol show nodes; ",
-    "_cops_run COPS_SQUEUE sh -c '",
-    "_cops_tmp=$(mktemp \"${TMPDIR:-/tmp}/cops-squeue.XXXXXX\") || exit 70; ",
-    "trap \"rm -f -- \\\"$_cops_tmp\\\"\" 0 1 2 15; ",
-    "squeue -h -a -t RUNNING,COMPLETING ",
-    "-o \"%i|%u|%a|%j|%T|%M|%l|%L|%C|%P|%b|%o|%Z|%N\" >\"$_cops_tmp\" || exit $?; ",
-    "_cops_expand_rc=0; ",
-    "while IFS=\"|\" read -r jid usr acct jname state runtime timelimit timeleft cpus part gres command workdir nodes; do ",
-    "[ -n \"$jid\" ] || continue; ",
-    "_cops_hosts=$(scontrol show hostnames \"$nodes\" 2>/dev/null); _cops_host_rc=$?; ",
-    "if [ \"$_cops_host_rc\" -ne 0 ]; then _cops_expand_rc=$_cops_host_rc; continue; fi; ",
-    "printf \"%s\\n\" \"$_cops_hosts\" | while IFS= read -r node; do ",
-    "[ -n \"$node\" ] || continue; ",
-    "printf \"%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\\n\" ",
-    "\"$jid\" \"$usr\" \"$acct\" \"$jname\" \"$state\" \"$runtime\" ",
-    "\"$timelimit\" \"$timeleft\" \"$cpus\" \"$part\" \"$gres\" \"$command\" \"$workdir\" \"$node\"; ",
-    "done; done <\"$_cops_tmp\"; exit \"$_cops_expand_rc\"'; ",
-    "_cops_run COPS_SACCT sacct -X -S now-1day ",
-    "--state=RUNNING,PENDING -n -P; ",
-    "_cops_run COPS_PARTITIONS scontrol show partition; ",
-    "exit \"$_cops_any_fail\""
-  )
-}
-
 # Parse both section bodies and their explicit command status.  Missing
 # delimiters/status markers are failures, including a transport break or a
 # parent-side kill midway through the response.
@@ -3692,30 +3694,6 @@ cops_read_ssh <- function(hostname) {
   }, error = function(e) NULL)
 }
 
-cops_read_slurm <- function(hostname) {
-  files <- list.files(COPS_SLURM_DIR, pattern = "slurm\\.json$", recursive = TRUE,
-                      full.names = TRUE)
-  candidates <- unique(c(hostname, cops_slurm_name(hostname), cops_legacy_name(hostname)))
-  for (f in files) {
-    cluster <- tryCatch(jsonlite::fromJSON(f, simplifyVector = FALSE), error = function(e) NULL)
-    if (is.null(cluster) || is.null(cluster$scontrol$stdout)) next
-    # scontrol separates node records with a blank line. Splitting on a bare
-    # look-ahead caused R's regex engine to consume the leading "N", turning
-    # every NodeName into "odeName" and preventing all inventory matches.
-    blocks <- strsplit(cluster$scontrol$stdout, "\\n[[:space:]]*\\n", perl = TRUE)[[1]]
-    for (block in blocks) {
-      name <- cops_first_match("NodeName=([^[:space:]]+)", block, "")
-      if (!name %in% candidates) next
-      state <- cops_first_match("State=([^[:space:]]+)", block, "UNKNOWN")
-      reason <- cops_first_match("Reason=([^\\n]+)", block, "")
-      return(list(state = "collected", status = "ok", node_state = state,
-                  reason = reason, cluster = cluster$cluster,
-                  collected_at = cluster$collected_at, raw = block))
-    }
-  }
-  NULL
-}
-
 cops_slurm_field <- function(name, block, default = "") {
   cops_first_match(paste0("(?:^|[[:space:]])", name, "=([^[:space:]]+)"), block, default)
 }
@@ -3851,6 +3829,116 @@ cops_build_slurm_index <- function() {
     }
   }
   index
+}
+
+
+cops_derive_node_metrics <- function(merged, slurm, ipmi_current, ssh_current, slurm_current) {
+  # Live rack-mode metrics. These are built only from the source snapshots
+  # collected above; unavailable values remain explicit rather than zero.
+  metric_mode <- function(value, unit, source, collected_at, status = "ok",
+                          source_state = "collected") {
+    if (!identical(source_state, "collected")) {
+      return(list(value = NULL, status = source_state, label = "", source = source,
+                  collected_at = collected_at))
+    }
+    valid <- length(value) == 1 && is.numeric(value) && !is.na(value) && is.finite(value)
+    if (!valid) return(list(value = NULL, status = "not_collected", label = "", source = source,
+                            collected_at = collected_at))
+    list(value = value, status = status,
+         label = sprintf("%g %s", round(value, 1), unit), source = source,
+         collected_at = collected_at)
+  }
+  ipmi_at <- merged$sources$ipmi$collected_at
+  ssh_at <- merged$sources$ssh$collected_at
+  metric_number <- function(x) suppressWarnings(as.numeric(gsub("[^0-9.-]", "", as.character(x)[1])))
+  temps <- if (!is.null(merged$sensors$temperatures)) merged$sensors$temperatures else list()
+  temp_values <- if (length(temps)) suppressWarnings(vapply(temps, function(x) as.numeric(x$value), 0)) else numeric(0)
+  temp_names <- if (length(temps)) tolower(vapply(temps, function(x) cops_clean_scalar(x$name), "")) else character(0)
+  pick_temp <- function(pattern) {
+    hit <- which(grepl(pattern, temp_names) & is.finite(temp_values))
+    if (length(hit)) temp_values[hit[1]] else NA_real_
+  }
+  inlet_temp <- pick_temp("inlet")
+  if (is.na(inlet_temp)) inlet_temp <- pick_temp("exhaust|ambient")
+  if (is.na(inlet_temp) && any(is.finite(temp_values))) inlet_temp <- max(temp_values[is.finite(temp_values)])
+  cpu_hits <- which(grepl("cpu|processor", temp_names) & is.finite(temp_values))
+  if (!length(cpu_hits)) {
+    # Dell servers commonly expose CPU package sensors simply as "Temp".
+    # Exclude environmental/GPU/VR/PDB readings before using that fallback.
+    cpu_hits <- which(grepl("^temp(?:[[:space:]][0-9]+)?$", temp_names) &
+                        !grepl("inlet|exhaust|ambient|gpu|pdb|vr", temp_names) &
+                        is.finite(temp_values))
+  }
+  cpu_temp_max <- if (length(cpu_hits)) max(temp_values[cpu_hits]) else NA_real_
+  sdr_raw <- if (!is.null(merged$sdr$raw)) merged$sdr$raw else ""
+  server_power <- cops_parse_ipmi_server_power(sdr_raw)
+  cpu_txt <- cops_first_match("(?im)^CPU Usage[^\\n|]*\\|[[:space:]]*([0-9.]+)[[:space:]]*(?:percent|%)", sdr_raw, "")
+  cpu_pct <- suppressWarnings(as.numeric(cpu_txt))
+  mem_txt <- cops_first_match("(?im)^MEM Usage[^\\n|]*\\|[[:space:]]*([0-9.]+)[[:space:]]*(?:percent|%)", sdr_raw, "")
+  mem_pct <- suppressWarnings(as.numeric(mem_txt))
+  gpu_devices <- if (!is.null(merged$gpu$devices)) merged$gpu$devices else list()
+  gpu_util <- if (length(gpu_devices)) {
+    values <- suppressWarnings(vapply(gpu_devices, function(x) metric_number(x$utilization_pct), 0))
+    if (any(is.finite(values))) mean(values[is.finite(values)]) else NA_real_
+  } else NA_real_
+  ipmi_metric <- function(value, unit) {
+    if (!ipmi_current) return(list(value = NULL, status = merged$sources$ipmi$state, unit = unit))
+    if (is.finite(value)) list(value = value, status = "ok", unit = unit)
+    else list(value = NULL, status = "not_collected", unit = unit)
+  }
+  ssh_metric <- function(value, unit = NULL) {
+    if (!ssh_current) return(list(value = NULL, status = merged$sources$ssh$state, unit = unit))
+    if (is.finite(value)) list(value = value, status = "ok", unit = unit)
+    else list(value = NULL, status = "not_collected", unit = unit)
+  }
+  merged$bmc$inlet_temp_c <- ipmi_metric(inlet_temp, "C")
+  merged$bmc$cpu_temp_max_c <- ipmi_metric(cpu_temp_max, "C")
+  merged$bmc$power_w <- ipmi_metric(server_power, "W")
+  if (is.null(merged$os)) merged$os <- list()
+  merged$os$cpu_pct <- ipmi_metric(cpu_pct, "percent")
+  merged$os$memory_pct <- ipmi_metric(mem_pct, "percent")
+  hw_total <- metric_number(merged$hardware$memory_mb$total)
+  hw_available_raw <- metric_number(merged$hardware$memory_mb$free)
+  # Snapshots produced before the parser fix stored `used` in the legacy
+  # `free` key. Convert them during merge; new snapshots mark it explicitly.
+  hw_available <- if (identical(merged$hardware$memory_mb$kind, "available")) hw_available_raw
+    else if (is.finite(hw_total) && is.finite(hw_available_raw)) max(0, hw_total - hw_available_raw)
+    else NA_real_
+  hw_cores <- metric_number(merged$hardware$cpu_cores)
+  load_fields <- strsplit(cops_clean_scalar(merged$hardware$loadavg), "[[:space:]]+")[[1]]
+  load_values <- suppressWarnings(as.numeric(head(load_fields, 3)))
+  merged$os$memory_total_mb <- ssh_metric(hw_total, "MB")
+  merged$os$memory_available_mb <- ssh_metric(hw_available, "MB")
+  merged$os$ncpu <- ssh_metric(hw_cores)
+  for (idx in seq_len(3)) {
+    key <- c("load_1", "load_5", "load_15")[idx]
+    merged$os[[key]] <- ssh_metric(if (length(load_values) >= idx) load_values[idx] else NA_real_)
+  }
+  if (length(gpu_devices)) {
+    merged$gpu$utilization_pct <- gpu_util
+    gpu_u <- suppressWarnings(vapply(gpu_devices, function(x) metric_number(x$utilization_pct), 0))
+    merged$gpu$utilization_max_pct <- if (any(is.finite(gpu_u))) max(gpu_u[is.finite(gpu_u)]) else NULL
+    gpu_t <- suppressWarnings(vapply(gpu_devices, function(x) metric_number(x$temperature_c), 0))
+    merged$gpu$temperature_max_c <- if (any(is.finite(gpu_t))) max(gpu_t[is.finite(gpu_t)]) else NULL
+    gpu_p <- suppressWarnings(vapply(gpu_devices, function(x) metric_number(x$power_w), 0))
+    merged$gpu$power_total_w <- if (any(is.finite(gpu_p))) sum(gpu_p[is.finite(gpu_p)]) else NULL
+  }
+  merged$modes$temperature <- metric_mode(inlet_temp, "C", "ipmi_sdr", ipmi_at,
+                                           source_state = merged$sources$ipmi$state)
+  merged$modes$power <- metric_mode(server_power, "W", "ipmi_sdr", ipmi_at,
+                                    source_state = merged$sources$ipmi$state)
+  merged$modes$gpu <- if (isTRUE(merged$has_gpu)) metric_mode(gpu_util, "%", "nvidia-smi", ssh_at,
+                                                               source_state = merged$sources$ssh$state)
+    else list(value = NULL, status = "not_applicable", label = "CPU NODE", source = "inventory", collected_at = ssh_at)
+  merged$modes$cpu <- metric_mode(cpu_pct, "%", "ipmi_sdr", ipmi_at,
+                                  source_state = merged$sources$ipmi$state)
+  if (identical(merged$power, "off")) {
+    for (mode_name in c("temperature", "power", "cpu", "gpu")) {
+      merged$modes[[mode_name]] <- list(value = NULL, status = "off", label = "OFF",
+                                        source = "ipmi", collected_at = ipmi_at)
+    }
+  }
+  merged
 }
 
 #' Merge per-source node data into one node record and write to <COPS_COLLECTION_DIR>/nodes.
@@ -4063,111 +4151,7 @@ cops_merge_collection <- function() {
       merged$has_gpu <- isTRUE(ssh$gpu$present)
     }
 
-    # Live rack-mode metrics. These are built only from the source snapshots
-    # collected above; unavailable values remain explicit rather than zero.
-    metric_mode <- function(value, unit, source, collected_at, status = "ok",
-                            source_state = "collected") {
-      if (!identical(source_state, "collected")) {
-        return(list(value = NULL, status = source_state, label = "", source = source,
-                    collected_at = collected_at))
-      }
-      valid <- length(value) == 1 && is.numeric(value) && !is.na(value) && is.finite(value)
-      if (!valid) return(list(value = NULL, status = "not_collected", label = "", source = source,
-                              collected_at = collected_at))
-      list(value = value, status = status,
-           label = sprintf("%g %s", round(value, 1), unit), source = source,
-           collected_at = collected_at)
-    }
-    ipmi_at <- merged$sources$ipmi$collected_at
-    ssh_at <- merged$sources$ssh$collected_at
-    metric_number <- function(x) suppressWarnings(as.numeric(gsub("[^0-9.-]", "", as.character(x)[1])))
-    temps <- if (!is.null(merged$sensors$temperatures)) merged$sensors$temperatures else list()
-    temp_values <- if (length(temps)) suppressWarnings(vapply(temps, function(x) as.numeric(x$value), 0)) else numeric(0)
-    temp_names <- if (length(temps)) tolower(vapply(temps, function(x) cops_clean_scalar(x$name), "")) else character(0)
-    pick_temp <- function(pattern) {
-      hit <- which(grepl(pattern, temp_names) & is.finite(temp_values))
-      if (length(hit)) temp_values[hit[1]] else NA_real_
-    }
-    inlet_temp <- pick_temp("inlet")
-    if (is.na(inlet_temp)) inlet_temp <- pick_temp("exhaust|ambient")
-    if (is.na(inlet_temp) && any(is.finite(temp_values))) inlet_temp <- max(temp_values[is.finite(temp_values)])
-    cpu_hits <- which(grepl("cpu|processor", temp_names) & is.finite(temp_values))
-    if (!length(cpu_hits)) {
-      # Dell servers commonly expose CPU package sensors simply as "Temp".
-      # Exclude environmental/GPU/VR/PDB readings before using that fallback.
-      cpu_hits <- which(grepl("^temp(?:[[:space:]][0-9]+)?$", temp_names) &
-                          !grepl("inlet|exhaust|ambient|gpu|pdb|vr", temp_names) &
-                          is.finite(temp_values))
-    }
-    cpu_temp_max <- if (length(cpu_hits)) max(temp_values[cpu_hits]) else NA_real_
-    sdr_raw <- if (!is.null(merged$sdr$raw)) merged$sdr$raw else ""
-    server_power <- cops_parse_ipmi_server_power(sdr_raw)
-    cpu_txt <- cops_first_match("(?im)^CPU Usage[^\\n|]*\\|[[:space:]]*([0-9.]+)[[:space:]]*(?:percent|%)", sdr_raw, "")
-    cpu_pct <- suppressWarnings(as.numeric(cpu_txt))
-    mem_txt <- cops_first_match("(?im)^MEM Usage[^\\n|]*\\|[[:space:]]*([0-9.]+)[[:space:]]*(?:percent|%)", sdr_raw, "")
-    mem_pct <- suppressWarnings(as.numeric(mem_txt))
-    gpu_devices <- if (!is.null(merged$gpu$devices)) merged$gpu$devices else list()
-    gpu_util <- if (length(gpu_devices)) {
-      values <- suppressWarnings(vapply(gpu_devices, function(x) metric_number(x$utilization_pct), 0))
-      if (any(is.finite(values))) mean(values[is.finite(values)]) else NA_real_
-    } else NA_real_
-    ipmi_metric <- function(value, unit) {
-      if (!ipmi_current) return(list(value = NULL, status = merged$sources$ipmi$state, unit = unit))
-      if (is.finite(value)) list(value = value, status = "ok", unit = unit)
-      else list(value = NULL, status = "not_collected", unit = unit)
-    }
-    ssh_metric <- function(value, unit = NULL) {
-      if (!ssh_current) return(list(value = NULL, status = merged$sources$ssh$state, unit = unit))
-      if (is.finite(value)) list(value = value, status = "ok", unit = unit)
-      else list(value = NULL, status = "not_collected", unit = unit)
-    }
-    merged$bmc$inlet_temp_c <- ipmi_metric(inlet_temp, "C")
-    merged$bmc$cpu_temp_max_c <- ipmi_metric(cpu_temp_max, "C")
-    merged$bmc$power_w <- ipmi_metric(server_power, "W")
-    if (is.null(merged$os)) merged$os <- list()
-    merged$os$cpu_pct <- ipmi_metric(cpu_pct, "percent")
-    merged$os$memory_pct <- ipmi_metric(mem_pct, "percent")
-    hw_total <- metric_number(merged$hardware$memory_mb$total)
-    hw_available_raw <- metric_number(merged$hardware$memory_mb$free)
-    # Snapshots produced before the parser fix stored `used` in the legacy
-    # `free` key. Convert them during merge; new snapshots mark it explicitly.
-    hw_available <- if (identical(merged$hardware$memory_mb$kind, "available")) hw_available_raw
-      else if (is.finite(hw_total) && is.finite(hw_available_raw)) max(0, hw_total - hw_available_raw)
-      else NA_real_
-    hw_cores <- metric_number(merged$hardware$cpu_cores)
-    load_fields <- strsplit(cops_clean_scalar(merged$hardware$loadavg), "[[:space:]]+")[[1]]
-    load_values <- suppressWarnings(as.numeric(head(load_fields, 3)))
-    merged$os$memory_total_mb <- ssh_metric(hw_total, "MB")
-    merged$os$memory_available_mb <- ssh_metric(hw_available, "MB")
-    merged$os$ncpu <- ssh_metric(hw_cores)
-    for (idx in seq_len(3)) {
-      key <- c("load_1", "load_5", "load_15")[idx]
-      merged$os[[key]] <- ssh_metric(if (length(load_values) >= idx) load_values[idx] else NA_real_)
-    }
-    if (length(gpu_devices)) {
-      merged$gpu$utilization_pct <- gpu_util
-      gpu_u <- suppressWarnings(vapply(gpu_devices, function(x) metric_number(x$utilization_pct), 0))
-      merged$gpu$utilization_max_pct <- if (any(is.finite(gpu_u))) max(gpu_u[is.finite(gpu_u)]) else NULL
-      gpu_t <- suppressWarnings(vapply(gpu_devices, function(x) metric_number(x$temperature_c), 0))
-      merged$gpu$temperature_max_c <- if (any(is.finite(gpu_t))) max(gpu_t[is.finite(gpu_t)]) else NULL
-      gpu_p <- suppressWarnings(vapply(gpu_devices, function(x) metric_number(x$power_w), 0))
-      merged$gpu$power_total_w <- if (any(is.finite(gpu_p))) sum(gpu_p[is.finite(gpu_p)]) else NULL
-    }
-    merged$modes$temperature <- metric_mode(inlet_temp, "C", "ipmi_sdr", ipmi_at,
-                                             source_state = merged$sources$ipmi$state)
-    merged$modes$power <- metric_mode(server_power, "W", "ipmi_sdr", ipmi_at,
-                                      source_state = merged$sources$ipmi$state)
-    merged$modes$gpu <- if (isTRUE(merged$has_gpu)) metric_mode(gpu_util, "%", "nvidia-smi", ssh_at,
-                                                                 source_state = merged$sources$ssh$state)
-      else list(value = NULL, status = "not_applicable", label = "CPU NODE", source = "inventory", collected_at = ssh_at)
-    merged$modes$cpu <- metric_mode(cpu_pct, "%", "ipmi_sdr", ipmi_at,
-                                    source_state = merged$sources$ipmi$state)
-    if (identical(merged$power, "off")) {
-      for (mode_name in c("temperature", "power", "cpu", "gpu")) {
-        merged$modes[[mode_name]] <- list(value = NULL, status = "off", label = "OFF",
-                                          source = "ipmi", collected_at = ipmi_at)
-      }
-    }
+    merged <- cops_derive_node_metrics(merged, slurm, ipmi_current, ssh_current, slurm_current)
 
     if (exists("cops_check_inventory_consistency", mode = "function")) {
       merged$consistency <- cops_check_inventory_consistency(merged)

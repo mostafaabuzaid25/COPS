@@ -262,6 +262,8 @@ cops_filter_snapshot_for_capabilities <- function(data, capabilities) {
       origins <- vapply(rack$slots, function(slot)
         isTRUE(slot$is_server) && isTRUE(slot$is_origin), logical(1))
       rack$server_count <- sum(origins)
+      # Rack-level draw and PDU slots are intentionally removed for
+      # cluster-scoped viewers; the rack view only shows the permitted nodes.
       rack$power_w <- NULL
       rack$power_servers_reporting <- 0L
       rack$power_servers_missing <- rack$server_count

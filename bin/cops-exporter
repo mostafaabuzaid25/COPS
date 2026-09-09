@@ -1253,14 +1253,18 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
         token = _load_exporter_token()
         if not token:
             return False  # fail closed: no token configured
-        return self.headers.get("X-COPS-Token", "") == token
+        import hmac
+        supplied = self.headers.get("X-COPS-Token", "") or ""
+        return hmac.compare_digest(supplied, token)
 
     def do_POST(self):
         if not _is_allowed(self.client_address[0], ALLOWED_NETWORKS):
             self.send_error(403, "Forbidden")
             return
         path = self.path.split("?", 1)[0].rstrip("/")
-        m = re.match(r"^/api/v1/slurm/nodes/([A-Za-z0-9._\-\[\],]{1,256})/"
+        # Single Slurm node identifier only; commas/brackets could expand to
+        # multiple nodes or ranges and must not be accepted.
+        m = re.match(r"^/api/v1/slurm/nodes/([A-Za-z0-9._\-]{1,256})/"
                      r"(drain|resume)$", path)
         is_sel_clear = path == "/api/v1/sel/clear"
         if not m and not is_sel_clear:

@@ -31,6 +31,10 @@ sum of complete configured PDU current, voltage, and phase ratings when that
 evidence exists. If those fields are incomplete, the dashed bar uses a 30 kW
 visual reference and does not claim that value as electrical capacity.
 
+Cluster-scoped users (e.g. `cluster:pioneer:view`) see only the slots holding
+permitted nodes; rack-wide draw and PDU/facilities values are redacted from
+their scope, so those headers intentionally show no power total.
+
 ## CSV-driven layout
 
 The rack layout is driven entirely by `racks.csv` (see

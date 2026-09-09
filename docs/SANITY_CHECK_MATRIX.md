@@ -6,7 +6,7 @@
 |-----------|----------|--------|--------|----------|
 | IPMI | Independent collector with power-first discovery | `cops_collect_ipmi()` runs `xargs -P` power discovery then details; `cops_collect_nodes()` invokes `bin/cops-collect-parallel` with a Python per-node worker. | PASS | `R/collect.R` |
 | SSH | Only valid targets (powered on / unknown / bmc_unreachable, not off) | `cops_collect_ssh()` skips only `power=off`; attempts `unknown` and `bmc_unreachable`. | PASS | `R/collect.R` |
-| Slurm | Independent from IPMI/SSH | `cops_collect_slurm()` SSHes to head nodes and parses `scontrol`/`sinfo`/`squeue`/`sacct`. | PASS | `R/collect.R` |
+| Slurm | Independent from IPMI/SSH | `cops_collect_slurm()` fetches framed batch from the head-node `cops-exporter` `GET /slurm` and parses `scontrol`/`sinfo`/`squeue`/`sacct`; legacy SSH is an explicit opt-in (`COPS_USE_HTTP_COLLECTOR=0`). | PASS | `R/collect.R` |
 | Merge | Atomic, source states preserved, per-node + all.json | `cops_merge_collection()` uses `cops_write_json_atomic()` and keeps `sources` per source; `cops_update_inventory_facts()` uses a directory lock and only rewrites `racks.csv` when facts change. | PASS | `R/collect.R` |
 | Cache | Non-blocking UI, file polling, mtime/hash dedup | `app.R` polls every 1s; `cops_cache_read()` caches by mtime and hash. | PASS | `R/cache.R`, `app.R` |
 | Authentication | Password from environment/file | `cops_load_auth()` loads from env/file; SHA-256 compare in `app.R`. | PASS | `R/auth.R`, `app.R` |

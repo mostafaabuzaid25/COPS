@@ -52,7 +52,7 @@ COPS lets HPC operators:
 - Open a node drawer to inspect sensors, Slurm details, jobs, SEL, BIOS/hardware, and consoles.
 - Trigger authorized actions: power on/off/reset/cycle, Slurm drain/resume, SEL clear, and console (SSH/SOL/iDRAC/KVM) launch.
 - Maintain a rack CSV, cluster JSON, and BMC credential map.
-- Refresh data via a background collector loop that is IPMI-first and SSH-gated.
+- Refresh data via a background collector loop that is IPMI-first and HTTP-exporter-first, with SSH as an explicit opt-in fallback.
 
 ---
 
@@ -64,9 +64,9 @@ COPS lets HPC operators:
 |------|------|-----------------|-----------|
 | `<COPS_FND>` | Browser-facing nginx on port <COPS_SHINY_PORT>; also terminates noVNC websocket path. | Inbound only; outbound SSH not required. | `deploy/systemd/cops-hpc-ops-tunnel.service` (originates from <COPS_MGMT>) |
 | `<COPS_MGMT>` | Shiny app, collectors, cache, merge engine, console sessions. | Initiates reverse SSH tunnel to <COPS_FND>. Runs `ipmitool` locally, SSH/pdsh to nodes, SSH to Slurm heads. | `<COPS_APP_DIR>`, `<COPS_COLLECTION_DIR>`, `<COPS_BMC_CREDS_FILE>` |
-| BMCs | IPMI RMCP+ (`lanplus`) | <COPS_MGMT> connects to BMC IPs from `config/bmc_map.txt`. | `<COPS_BMC_CREDS_FILE>` |
-| Compute nodes | SSH/pdsh target for inventory. | <COPS_MGMT> has SSH key; `StrictHostKeyChecking=accept-new`. | `~/.ssh/id_rsa`, `id_ed25519`, `id_ecdsa` |
-| Slurm head nodes | SSH target for `sinfo`, `scontrol`, `squeue`, `sacct`. | <COPS_MGMT> SSH key trusted by head nodes. | `config/clusters.json` |
+| BMCs | IPMI RMCP+ (`lanplus`) | <COPS_MGMT> connects to BMC IPs from `config/bmc_map.txt` and node exporters via HTTP. | `<COPS_BMC_CREDS_FILE>` |
+| Compute nodes | SSH/pdsh target for inventory. | <COPS_MGMT> has SSH key for legacy fallback; `StrictHostKeyChecking=accept-new`. | `~/.ssh/id_rsa`, `id_ed25519`, `id_ecdsa` |
+| Slurm head nodes | HTTP exporter target for `sinfo`, `scontrol`, `squeue`, `sacct`. | `cops-exporter` runs on the head node and serves `GET /slurm`; <COPS_MGMT> trusts the head node. | `config/clusters.json` |
 
 ---
 
@@ -163,8 +163,8 @@ COPS lets HPC operators:
 
 ### 7.3 Slurm
 
-- `cops_collect_slurm()` SSHes to each cluster head node from `config/clusters.json`.
-- It runs a batched command: `sinfo`, `scontrol show node`, `scontrol show partition`, `squeue`, `sacct`.
+- `cops_collect_slurm()` fetches the framed batch from the head-node `cops-exporter` and parses `sinfo`/`scontrol`/`squeue`/`sacct`; legacy SSH is an explicit opt-in.
+- The head-node exporter runs the batched `sinfo`/`scontrol`/`squeue`/`sacct` commands and returns the framed batch; <COPS_MGMT> parses them.
 - Output is split by command section (`cops_split_delimited_output`) and parsed into `collection/slurm/<cluster>/<node>.json`.
 - Slurm is independent of IPMI/SSH.
 
@@ -257,7 +257,7 @@ The node topology tab is implemented by `R/topology.R` and `R/topology_detail.R`
 ## 14. Slurm
 
 - `config/clusters.json` maps `name -> public_name -> head_node`.
-- `cops_collect_one_slurm_cluster()` SSHes to the head node and runs a batched command.
+- `cops_collect_one_slurm_cluster()` fetches the framed batch from the head-node `cops-exporter`.
 - `cops_build_slurm_index()` parses `scontrol show node` blocks, expands nodelists, and maps by all known name forms (Slurm, legacy, cluster naming convention).
 - `cops_slurm_lookup()` and `cops_slurm_color()` handle compound states (`IDLE+DRAIN`, `MIXED+RESERVED`, etc.).
 

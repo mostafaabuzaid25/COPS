@@ -704,7 +704,6 @@ server <- function(input, output, session) {
   })
   info <- cops_cache_info()
   if (!is.null(info)) cache_mtime(info$mtime)
-
   # Poll the cache file for changes once a second so collector output appears
   # promptly.  The polled gate is only a stat() call; the expensive parse and
   # content hash run solely when the file actually changed.  The hash prevents
@@ -712,40 +711,50 @@ server <- function(input, output, session) {
   # (e.g. the same snapshot re-merged).
   snapshot_hash <- reactiveVal("")
   cache_size <- reactiveVal(NULL)
+
+  cache_info <- reactivePoll(
+    1000, session,
+    checkFunc = function() {
+      # Authentication pages do not need fleet data. This also stops stale login
+      # tabs and public health probes from loading snapshots in the Shiny event
+      # loop whenever the collector publishes a new file.
+      if (!isTRUE(authenticated())) return("")
+      info <- cops_cache_info()
+      if (is.null(info)) return("")
+      # mtime has 1s resolution, so a same-second rewrite is caught via size.
+      paste(info$mtime, info$size, sep = "\037")
+    },
+    valueFunc = function() {
+      if (!isTRUE(authenticated())) return()
+      info <- cops_cache_info()
+      if (is.null(info)) return(NULL)
+      cache_size(info$size)
+      data <- cops_cache_read()
+      if (!is.null(data)) {
+        new_hash <- cops_cache_content_id()
+        if (identical(new_hash, snapshot_hash())) {
+          cache_mtime(info$mtime)
+          return(raw_snapshot())
+        }
+        snapshot_hash(new_hash)
+        cops_diag_log("cache", "snapshot_loaded",
+                      sprintf("Loaded %d nodes from snapshot", length(data$nodes)), "INFO",
+                      list(node_count = length(data$nodes), mtime = as.character(info$mtime)),
+                      dedupe_key = "snapshot_loaded", min_interval = 900)
+        if (isTRUE(refresh_in_progress())) refresh_in_progress(FALSE)
+      }
+      cache_mtime(info$mtime)
+      data
+    }
+  )
+
   observe({
-    invalidateLater(1000, session)
     # Authentication pages do not need fleet data. This also stops stale login
     # tabs and public health probes from loading snapshots in the Shiny event
     # loop whenever the collector publishes a new file.
     if (!isTRUE(authenticated())) return()
-    info <- cops_cache_info()
-    if (is.null(info)) return()
-    prev <- cache_mtime()
-    prev_size <- cache_size()
-    # mtime has 1s resolution, so a same-second rewrite is caught via size.
-    unchanged <- !is.null(raw_snapshot()) && !is.null(prev) && info$mtime <= prev &&
-      !is.null(prev_size) && identical(info$size, prev_size)
-    if (unchanged) return()
-    cache_size(info$size)
-    data <- cops_cache_read()
-    if (!is.null(data)) {
-      # The file digest is calculated once on a parse miss and retained beside
-      # the parsed snapshot. Avoid hashing the 47 MB nested object per session.
-      new_hash <- cops_cache_content_id()
-      if (identical(new_hash, snapshot_hash())) {
-        # Same content — just update mtime so we don't re-read next cycle
-        cache_mtime(info$mtime)
-        return()
-      }
-      raw_snapshot(data)
-      cache_mtime(info$mtime)
-      snapshot_hash(new_hash)
-      cops_diag_log("cache", "snapshot_loaded",
-                    sprintf("Loaded %d nodes from snapshot", length(data$nodes)), "INFO",
-                    list(node_count = length(data$nodes), mtime = as.character(info$mtime)),
-                    dedupe_key = "snapshot_loaded", min_interval = 900)
-      if (isTRUE(refresh_in_progress())) refresh_in_progress(FALSE)
-    }
+    data <- cache_info()
+    if (!is.null(data)) raw_snapshot(data)
   })
 
   # Release the session's large snapshot reference on logout/revocation. The
@@ -4126,6 +4135,7 @@ server <- function(input, output, session) {
     # state immediately, before the next Slurm collection refresh.
     if (res$ok) {
       new_state <- if (action == "drain") "draining" else "idle"
+      new_state_upper <- toupper(new_state)
       nd <- node_data()
       if (!is.null(nd)) {
         old_state <- cops_or_dash(nd$slurm$state, "")
@@ -4136,7 +4146,9 @@ server <- function(input, output, session) {
         snap <- isolate(raw_snapshot())
         if (!is.null(snap) && is.list(snap$nodes) && !is.null(snap$nodes[[node]])) {
           if (is.list(snap$nodes[[node]]$slurm)) {
-            snap$nodes[[node]]$slurm$state <- toupper(new_state)
+            snap$nodes[[node]]$slurm$state <- new_state_upper
+            snap$nodes[[node]]$slurm$state_base <- new_state_upper
+            snap$nodes[[node]]$slurm$state_flags <- character(0)
             snap$nodes[[node]]$slurm$reason <- if (action == "drain") reason else ""
             snap$nodes[[node]]$slurm$collected_at <- format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")
           }
@@ -7858,49 +7870,17 @@ server <- function(input, output, session) {
     creds_file <- COPS_CLUSTERS_CFG$ipmi$creds_file
     if (!nzchar(creds_file)) creds_file <- COPS_BMC_CREDS
 
-    # Build a list of node:ip pairs for the local script
-    node_ip_pairs <- sapply(names(test_nodes), function(nm) {
-      sprintf("%s|%s", nm, test_nodes[[nm]]$ipmi_ip)
-    })
-    # Write node list to a temp file — avoids embedding 510 newlines in the
-    # command string, which breaks shell quoting (bash: unexpected EOF).
-    tmp_nodes <- tempfile(fileext = ".txt")
-    writeLines(node_ip_pairs, tmp_nodes)
-    on.exit(unlink(tmp_nodes), add = TRUE)
-
-    # Local script reads credentials on the COPS management node and passes them through
-    # IPMI_PASSWORD/-E. The Shiny process never receives a secret.
-    # Runs ipmitool in parallel (xargs -P 100), outputs "node|ip|OK|detail"
-    # Pulls: chassis power status + SDR temperature + SEL count
-    # Node list is piped via stdin (from the temp file).
-    # timeout 5 per attempt, -P 100 parallel → ~510 nodes in ~30s
-    local_script <- paste0(
-      'IPMI_PASSWORD=$(python3 -c "import json; print(json.load(open(',
-      shQuote(creds_file), "))['password'])\") || exit 1; ",
-      'test -n "$IPMI_PASSWORD" || { echo "IPMI credentials are empty" >&2; exit 1; }; export IPMI_PASSWORD; ',
-      'USER=$(python3 -c "import json; print(json.load(open(',
-      shQuote(creds_file), ")).get('username', 'root'))\") || exit 1; export USER; ",
-      'test_one() { ',
-      '  local name="$1" ip="$2" out temp sel; ',
-      '  out=$(timeout 5 ipmitool -I lanplus -H "$ip" -U "$USER" -E chassis power status 2>&1 | tr -d "\\n" | tr -s " "); ',
-      '  if ! echo "$out" | grep -q "Chassis Power is"; then ',
-      '    echo "$name|$ip|FAIL|$out"; return; ',
-      '  fi; ',
-      '  temp=$(timeout 5 ipmitool -I lanplus -H "$ip" -U "$USER" -E sdr 2>/dev/null | grep -iE "temp|inlet|exhaust" | head -3 | tr "\\n" ";" | tr -s " "); ',
-      '  sel=$(timeout 5 ipmitool -I lanplus -H "$ip" -U "$USER" -E sel info 2>/dev/null | grep "Entries" | awk "{print \\$3}" | tr -d "\\n"); ',
-      '  [ -z "$sel" ] && sel="-"; ',
-      '  echo "$name|$ip|OK|$out|SEL=$sel|${temp}"; ',
-      '}; ',
-      'export -f test_one; ',
-      'while IFS="|" read name ip; do echo "$name $ip"; done | ',
-      'xargs -P 100 -L 1 bash -c "test_one \"\\$0\" \"\\$1\"" 2>&1'
+    # Build a data frame of nodes with BMC IPs and run the collector's
+    # parallel lanplus test.  Credentials are read by a Python helper inside
+    # the worker shell; the Shiny process never sees a password.
+    servers <- data.frame(
+      hostname = names(test_nodes),
+      bmc_ip = vapply(test_nodes, function(x) x$ipmi_ip, ""),
+      stringsAsFactors = FALSE
     )
 
     result <- tryCatch({
-      # Run the script locally on the COPS management node.
-      out <- system2("bash", c("-c", shQuote(local_script)), stdin = tmp_nodes,
-                     stdout = TRUE, stderr = TRUE, timeout = 600)
-      paste(out, collapse = "\n")
+      cops_lanplus_test_all(servers, creds_file, workers = 100L)
     }, error = function(e) {
       sprintf("Error: %s", conditionMessage(e))
     })

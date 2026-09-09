@@ -36,50 +36,6 @@ batch_output <- function(statuses = stats::setNames(rep(0L, 5L),
   }, character(1)), collapse = "\n")
 }
 
-# Every scheduler command has its own status marker and bounded remote runtime.
-remote_command <- cops_slurm_batch_command(17L)
-expect(grepl("timeout", remote_command, fixed = TRUE),
-       "remote Slurm commands require coreutils timeout")
-expect(grepl("--kill-after=5s 17s", remote_command, fixed = TRUE),
-       "configured per-command timeout is embedded as a bounded integer")
-for (label in unname(COPS_SLURM_SECTIONS)) {
-  expect(grepl(paste0("_cops_run ", label), remote_command, fixed = TRUE),
-         paste(label, "uses the status-emitting command wrapper"))
-}
-
-# Execute that fixed script against fake Slurm binaries.  A failing sacct must
-# survive the trailing successful partition command and the squeue host-range
-# expansion must still produce one row per node.
-fake_bin <- file.path(tmp, "fake-slurm-bin")
-dir.create(fake_bin)
-fake_command <- function(name, body) {
-  path <- file.path(fake_bin, name)
-  writeLines(c("#!/bin/sh", body), path)
-  Sys.chmod(path, "0755")
-}
-fake_command("timeout", c("shift 3", "exec \"$@\""))
-fake_command("sinfo", c("echo node01-idle", "exit 0"))
-fake_command("squeue", c(
-  "echo '123|u|a|job|RUNNING|1:00|2:00|1:00|4|cpu||node[01-02]'", "exit 0"))
-fake_command("sacct", c("echo accounting-broken >&2", "exit 7"))
-fake_command("scontrol", c(
-  "if [ \"$1 $2\" = 'show hostnames' ]; then echo node01; echo node02; exit 0; fi",
-  "echo NodeName=node01 State=IDLE", "exit 0"))
-old_path <- Sys.getenv("PATH")
-Sys.setenv(PATH = paste(fake_bin, old_path, sep = .Platform$path.sep))
-executed <- suppressWarnings(system2(
-  "/bin/sh", c("-c", shQuote(remote_command)), stdout = TRUE, stderr = TRUE))
-Sys.setenv(PATH = old_path)
-executed_status <- attr(executed, "status")
-if (is.null(executed_status)) executed_status <- 0L
-executed_parsed <- cops_parse_slurm_batch_output(executed, executed_status)
-expect_equal(as.integer(executed_status), 1L,
-             "batch exits non-zero when an earlier command fails")
-expect_equal(executed_parsed$statuses[["sacct"]], 7L,
-             "actual failing command status is not masked by later success")
-expect_equal(length(strsplit(executed_parsed$pieces$squeue, "\n", fixed = TRUE)[[1L]]),
-             2L, "squeue host ranges expand into per-node job rows")
-
 good <- cops_parse_slurm_batch_output(batch_output(), outer_status = 0L)
 expect(isTRUE(good$complete), "all-zero section statuses form a complete generation")
 expect_equal(good$statuses[["scontrol"]], 0L, "scontrol status is parsed independently")

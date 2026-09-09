@@ -13,6 +13,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security and correctness
+
+- `cops_ipmi_cmd()` now tokenises and quotes each subcommand word before
+  inserting it into the shell command, removing the chance that a subcommand
+  string is reinterpreted.
+- `bin/cops-exporter` now compares `X-COPS-Token` with `hmac.compare_digest()`
+  to avoid timing side channels, and the `/api/v1/slurm/nodes/<n>/drain|resume`
+  route now rejects node names containing commas or bracket ranges that could
+  expand to multiple nodes.
+- `cops_slurm_maintain()` no longer performs a redundant `COPS_SLURM_HEADS`
+  lookup; the exporter host is resolved and validated by `cops_cluster_exporter()`
+  inside the action call.
+- `cfg_test_lanplus_all` in `app.R` now delegates to the new
+  `cops_lanplus_test_all()` helper in `R/collect.R`, removing a duplicated
+  `python3 -c json.load(open(...))['password']` credential extraction pattern.
+- `app.R` optimistic drain/resume update now also sets `slurm$state_base` and
+  `slurm$state_flags` so derived labels stay consistent until the next refresh.
+- `docs/rack-view.md` now notes that cluster-scoped users do not see rack-wide
+  draw or shared facility details.
+
+### Refactor and cleanup
+
+- `R/collect.R` no longer defines the dead legacy helpers
+  `cops_slurm_batch_command()` and `cops_read_slurm()`.
+- `app.R` cache loading is now driven by `reactivePoll` instead of a
+  hand-rolled `observe({ invalidateLater(1000, session) ... })`, with the same
+  mtime/size gate and content-hash dedup and the authentication guard at the
+  top of the poll function.
+- `cops_network_build()` in `R/network.R` now collects per-node interface data
+  in one pass with `unlist()` instead of repeatedly appending to a flat list,
+  removing the quadratic list-growth path for the largest collection.
+- `cops_merge_collection()` in `R/collect.R` had its 100+ line live-metric
+  derivation block extracted into `cops_derive_node_metrics()`, leaving the
+  merge loop focused on source folding, JSON serialization, and snapshot write.
+- `cops_build_layout()` in `R/topology.R` was split into focused helpers:
+  `cops_topology_layout_inventory()`, `cops_topology_drive_bay_component()`,
+  `cops_topology_cpu_dimm_components()`, `cops_topology_gpu_components()`,
+  `cops_topology_nic_components()`, `cops_topology_psu_components()`,
+  `cops_topology_fan_components()`, and `cops_topology_base_components()`.
+- `docs/CODEBASE_REFERENCE.md` and `docs/SANITY_CHECK_MATRIX.md` now describe
+  the HTTP-exporter-first transport instead of the legacy SSH-first model.
+
 ### Collection reachability and messaging
 
 - The HTTP collector (`bin/cops-collect-http`) now tries every resolvable
