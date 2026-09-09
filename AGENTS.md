@@ -60,8 +60,8 @@ Exit codes:
 ## Services
 
 ```bash
-sudo systemctl restart cops-hpc-ops-shiny cops-hpc-ops-websockify
-systemctl is-active cops-hpc-ops-shiny cops-hpc-ops-websockify cops-hpc-ops-refresh cops-hpc-ops-audit-tailer cops-hpc-ops-api
+sudo systemctl restart cops-hpc-ops-shiny cops-hpc-ops-websockify cops-hpc-ops-tunnel
+systemctl is-active cops-hpc-ops-shiny cops-hpc-ops-websockify cops-hpc-ops-refresh cops-hpc-ops-audit-tailer cops-hpc-ops-api cops-hpc-ops-tunnel
 ```
 
 - Backend API: `bin/cops-api` → `cops-hpc-ops-api.service`, `127.0.0.1:8000`,
@@ -106,8 +106,10 @@ journalctl -u cops-hpc-ops-websockify -f
   `cops_audit_log()` events.
 - Branded HTML templates live under `www/brand/email/` and are registered in
   `R/zzz_brand_email.R`.
-- The outbox is processed by `bin/cops-notify process`, called from
-  `bin/cops-refresh` after each collection cycle.
+- The outbox is processed by `bin/cops-notify process`, normally driven by the
+  `cops-hpc-ops-notify.timer`/`cops-hpc-ops-notify.service`. Running it from
+  `bin/cops-refresh` after each collection cycle is a compatibility opt-in
+  controlled by `COPS_NOTIFY_AFTER_REFRESH=1`.
 
 ## Console / SHM
 

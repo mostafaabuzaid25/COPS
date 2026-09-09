@@ -27,11 +27,12 @@ The drawer header shows:
 
 ## Tabs
 
-The current drawer has **Overview**, **Topology**, **Cluster / Groups**,
-**Jobs**, **SEL**, **BIOS/Hardware**, **History**, and **Maintenance**. The old
-per-node **Sensors** and **GPU** tabs were removed; sensor information is now
-shown in the **Overview** (temperatures, fans, power) and **Topology**
-tab, while GPU details appear inside **Overview** when a node has GPUs.
+The current drawer has **Overview**, **History**, **Topology**, **Cluster / Groups**,
+**Jobs**, **SEL**, and **Maintenance**. The old per-node **Sensors** and **GPU**
+tabs were removed; sensor information is now shown in the **Overview**
+(temperatures, fans, power) and **Topology** tab, while GPU details appear
+inside **Overview** when a node has GPUs. The **BIOS/Hardware** tab was removed;
+identity and hardware fields appear in **Overview** instead.
 
 ### Overview
 
@@ -78,6 +79,12 @@ A table of running/completing jobs on the node:
 | Partition | Partition pill |
 | GRES | GRES pill (if any) |
 
+Clicking a **Job ID** opens a modal showing the live job record. The modal shows
+Command and Working Directory for users with the `jobs:details` capability, and
+an on-demand **Sbatch parameters** section plus the original **Sbatch script**
+fetched from `GET /api/v1/slurm/jobs/<jobid>` and `.../script` on the cluster
+head exporter.
+
 ### SEL
 
 System Event Log — loaded on demand to avoid polling every BMC on every node
@@ -109,10 +116,14 @@ console, and power control:
 
 - Current Slurm state pill and reason
 - Drain reason text input (default: "maintenance")
-- **Drain node** button (operator) — runs `scontrol update nodename=... state=drain reason=...`
-- **Resume node** button (operator) — runs `scontrol update nodename=... state=resume`
+- **Drain node** button (operator with `node:drain` capability) — posts
+  `POST /api/v1/slurm/nodes/<slurm_name>/drain` to the head-node exporter
+- **Resume node** button (operator with `node:resume` capability) — posts
+  `POST /api/v1/slurm/nodes/<slurm_name>/resume` to the head-node exporter
 - In-tab confirmation dialog before execution
 - Action output displayed inline
+- On success the rack view optimistically updates the node's Slurm state before
+  the next collection refresh
 
 #### Communication console
 

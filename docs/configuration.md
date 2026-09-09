@@ -47,10 +47,17 @@ In production, `COPS_SHINY_HOST` must remain `127.0.0.1`.
       "name": "cluster1",
       "public_name": "Cluster 1",
       "head_node": "cluster1-head.example.edu",
-      "ssh_user": "root",
+      "login_node": "cluster1-head.example.edu",
+      "exporter_host": "cluster1-head.example.edu",
+      "exporter_port": 3835,
+      "ssh_username": "root",
       "scheduler": "slurm",
       "enabled": true,
-      "color": "#A6C8FF"
+      "color": "#A6C8FF",
+      "naming": {
+        "before": "t",
+        "after": ""
+      }
     }
   ],
   "ipmi": {
@@ -66,9 +73,11 @@ In production, `COPS_SHINY_HOST` must remain `127.0.0.1`.
 ```
 
 Cluster names are stable internal identifiers. `public_name` and `color` are
-presentation values. `head_node` must be reachable non-interactively from the
-management host. Keep IPMI and SSH worker limits independent: BMCs are usually
-more session-constrained than sshd.
+presentation values. `head_node` / `login_node` / `exporter_host` are used for
+the HTTP exporter and legacy SSH paths; the default exporter port is `3835`
+(`COPS_EXPORTER_PORT`). `naming` controls the legacy ↔ Slurm name transform.
+Keep IPMI and SSH worker limits independent: BMCs are usually more
+session-constrained than sshd.
 
 ## Rack inventory
 

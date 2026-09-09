@@ -76,12 +76,24 @@ browser token. Session restoration rechecks expiry, access state, credential
 state, Linux eligibility, and capabilities. Logout or revocation invalidates
 server state.
 
-`config/permissions.yml` maps Linux groups and application roles to
-capabilities:
+`config/permissions.yml` maps Linux groups to capabilities. The default groups
+are:
 
-- viewer: read dashboards and reports;
-- operator: viewer plus approved maintenance operations;
-- admin: operator plus power, configuration, users, rules, and security policy.
+| Group | Capabilities |
+|---|---|
+| `cops-viewer` | Dashboard, racks, nodes, sensors, inventory read |
+| `cops-operator` | Viewer + `jobs:view`, `jobs:details`, `node:drain`, `node:resume`, `collection:run` |
+| `cops-power` | `bmc:view`, `bmc:power`, `sol:view`, `sol:interactive`, `bmc:console` |
+| `cops-notify-admin` | `notifications:view`, `notifications:manage`, `notifications:test` |
+| `cops-custom-rule-admin` | `notifications:view`, `custom-rules:manage`, `custom-rules:execute` |
+| `cops-auth-admin` | User management, enrollment, reset, audit, security |
+| `cops-admin` / `root` | Wildcard (`*`) |
+
+Shorthand roles used in prose:
+
+- viewer: `cops-viewer`;
+- operator: `cops-operator` + `cops-power`;
+- admin: `cops-admin` or `root`.
 
 Every state-changing handler performs a server-side authorization check. The
 browser is never the authorization boundary.

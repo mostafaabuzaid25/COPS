@@ -22,15 +22,17 @@ service, hardware capability, and user permission are present.
 
 | Tab | Purpose |
 |---|---|
-| **Overview** | Identity, reachability, health, power, utilization, temperatures, and summary telemetry |
+| **Overview** | Identity, reachability, health, power, utilization, temperatures, firmware, OS, kernel, and summary telemetry |
 | **History** | Live node telemetry trends, historical node preview, bounded full-fleet restore points, and COPS Time Machine controls |
 | **Topology** | Chassis-oriented CPU, DIMM, GPU, NIC, fan, PSU, drive, and PCIe visualization with evidence labels |
 | **Cluster / Groups** | Slurm state, flags, resources, partitions, GRES, and node reason |
-| **Jobs** | Jobs associated with the selected node |
+| **Jobs** | Jobs associated with the selected node; clicking a job opens the job detail modal |
 | **SEL** | BMC System Event Log review, export, refresh, archive, and authorized clear |
-| **BIOS/Hardware** | DMI, FRU, platform, firmware, storage, and power-supply evidence |
 | **Maintenance** | Drain/resume, SSH/SOL/vendor console launch, and guarded power actions |
-| **Retirement** | Retired-only provenance, final inventory assignment, archive identity, actor, timestamp, and reason |
+
+The **Retire Asset** action is an administrator control in the drawer header,
+not a tab. It archives the final node record and removes the asset from active
+inventory. Retired records are viewable in **Config > Inventory > Retired Assets**.
 
 The active drawer header includes an administrator-only **Retire Asset**
 action. Retirement archives the final normalized node record, removes its

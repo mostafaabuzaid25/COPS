@@ -117,17 +117,19 @@ shows its `observed / scoped nodes` coverage. Pinning keeps it selectable when
 catalog coverage is temporarily absent; normal save-time coverage validation
 still prevents an enabled zero-coverage rule.
 
-Full SSH inventory periodically runs read-only `systemctl list-units` and
-`list-unit-files` through the existing bounded pdsh collector. Results populate
-the persistent `service_catalog`, including first/last seen, last active,
-current discovery status, and historical units that are no longer active.
-Unreferenced historical units are retained for 180 days. An unchanged full
-inventory generation is identity-deduplicated, so the one-minute notification
-worker does not rewrite the full catalog.
+The default path uses the native HTTP node exporter: each target receives
+`GET /api/v1/services` to discover units and `GET /api/v1/services?names=...`
+to check watched services. Results populate the persistent `service_catalog`,
+including first/last seen, last active, current discovery status, and
+historical units that are no longer active. Unreferenced historical units are
+retained for 180 days. An unchanged full inventory generation is
+identity-deduplicated, so the one-minute notification worker does not rewrite
+the full catalog. The legacy `pdsh` + `systemctl` path is still used when
+`COPS_USE_HTTP_COLLECTOR=0`.
 
 Enabled Service Availability rules produce a union of watched services and
-scoped hosts. One bounded pdsh fanout queries structured `systemctl show`
-properties and atomically publishes:
+scoped hosts. One bounded fanout queries structured `systemctl show` properties
+(via the HTTP exporter endpoint) and atomically publishes:
 
 ```text
 <COPS_COLLECTION_DIR>/services/watched.json

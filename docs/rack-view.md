@@ -165,6 +165,10 @@ Nodes in a DRAIN/DRAINED/DRAINING state are visually distinct:
 - The Maintenance tab shows "DRAIN — SAFE FOR MAINTENANCE" when no jobs are
   running, or "DRAINING — jobs still running" otherwise
 
+After a successful **Drain** or **Resume** action in the drawer, the rack view
+is updated optimistically before the next scheduled collection refresh. The
+real state is reconciled when the scheduler collection completes.
+
 ## Clickable nodes
 
 Clicking any rack slot opens the **node drawer** (see

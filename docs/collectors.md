@@ -2,25 +2,27 @@
 
 > [← Back to README](../README.md)
 
-COPS has **three independent collectors**, each with its own SSH path,
-parallelism, storage, and state tracking. They are designed so that a failure
-in one never stops the others. Source timestamps and state remain independent;
-an incomplete current node generation replaces missing workers' prior success
-with explicit failure evidence so stale data cannot look freshly healthy.
+COPS has **three independent collectors**. The default runtime path uses the
+native HTTP node exporter; legacy SSH/IPMI is still available as an explicit
+opt-in. Each has its own parallelism, storage, and state tracking. They are
+designed so that a failure in one never stops the others. Source timestamps and
+state remain independent; an incomplete current node generation replaces missing
+workers' prior success with explicit failure evidence so stale data cannot look
+freshly healthy.
 
 ## Overview
 
-| Collector | Path | Tool | Stores to | State file |
-|---|---|---|---|---|
-| **BMC / Redfish** | <COPS_MGMT> → Redfish/IPMI → BMC | Redfish HTTPS, `ipmitool -I lanplus` fallback | `collection/ipmi/<host>.json` | `collection/state/ipmi.json` |
-| **SSH** | <COPS_MGMT> → `ssh` → compute node | `ssh` + static probe | `collection/ssh/<host>.json` | `collection/state/ssh.json` |
-| **Slurm** | <COPS_MGMT> → SSH → head node | `sinfo` / `scontrol` / `squeue` | `collection/slurm/<cluster>/slurm.json` | `collection/state/slurm.json` |
+| Collector | Default path | Legacy path | Tool | Stores to | State file |
+|---|---|---|---|---|---|
+| **BMC / Redfish** | <COPS_MGMT> → Redfish/IPMI → BMC | — | Redfish HTTPS, `ipmitool -I lanplus` fallback | `collection/ipmi/<host>.json` | `collection/state/ipmi.json` |
+| **Node telemetry / inventory** | <COPS_MGMT> → HTTP → `cops-exporter` on each node | <COPS_MGMT> → `ssh` → compute node | `bin/cops-collect-http` (default) or `ssh` + static probe | `collection/http/<host>.json` or `collection/ssh/<host>.json` | `collection/state/http.json` or `collection/state/ssh.json` |
+| **Slurm** | <COPS_MGMT> → HTTP → head-node `cops-exporter` | <COPS_MGMT> → SSH → head node | `GET /slurm` (default) or `sinfo` / `scontrol` / `squeue` | `collection/slurm/<cluster>/slurm.json` | `collection/state/slurm.json` |
 
-By default, the BMC/Redfish and SSH passes are run together through the **combined node
-collector** (`cops_collect_nodes()` invoking `bin/cops-collect-parallel`). Each
-worker runs `bin/cops-collect-one-node`, a Python script that performs
-Redfish or IPMI power discovery, detailed BMC telemetry, and the SSH probe in one session per
-target. The R merge pipeline splits the raw results into per-source files.
+By default, the BMC/Redfish and HTTP passes are run together through the **HTTP
+node collector** (`cops_collect_nodes()` invoking `bin/cops-collect-http`).
+The legacy combined node collector (`bin/cops-collect-parallel` +
+`bin/cops-collect-one-node`) and the split `pdsh` SSH/IPMI paths are still
+present and are used when `COPS_USE_HTTP_COLLECTOR=0` or `COPS_LEGACY_SSH_FALLBACK=1`.
 
 Each invocation stages its transient files under
 `collection/raw/<run-id>/<host>.json`. The run identifier is validated and
@@ -182,8 +184,10 @@ error classification.
 
 ![Slurm collector path](infographics/slurm-collector-path.svg)
 
-<COPS_MGMT> connects via the R `ssh` package to each configured cluster's head
-node. This path is independent of the local BMC/Redfish/IPMI and SSH collectors.
+<COPS_MGMT> fetches the framed Slurm batch from the head-node exporter with
+`GET http://<head>:<port>/slurm`. This path is independent of the local
+BMC/Redfish/IPMI and HTTP collectors. The legacy SSH path is available with
+`COPS_USE_HTTP_COLLECTOR=0`.
 
 ### What it collects
 
@@ -195,18 +199,18 @@ node. This path is independent of the local BMC/Redfish/IPMI and SSH collectors.
 
 ### Parallelism
 
-Slurm collection is per-cluster (one SSH session per head node). Multiple
+Slurm collection is per-cluster (one HTTP GET per head-node exporter). Multiple
 clusters are launched concurrently in isolated child processes, with one
 bounded parent deadline per configured cluster. A slow or unreachable head
 therefore cannot serialize the other scheduler snapshots. The Slurm text parser
 (`cops_build_slurm_index()`) runs locally on <COPS_MGMT> and indexes all
-nodes/jobs in a single pass over the `scontrol` output.
+nodes/jobs in a single pass over the returned batch.
 
 ### Performance
 
 | Metric | Value |
 |---|---|
-| Single cluster (205 nodes) | ~1–2 s per SSH round trip |
+| Single cluster (205 nodes) | ~1–2 s per HTTP round trip |
 | Parse + index | <1 s |
 
 Slurm runs on a fast cadence (~2 min) via `bin/cops-refresh`, independent of the

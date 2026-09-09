@@ -4,11 +4,17 @@
 
 ## Overview
 
-COPS integrates with Slurm by SSHing from <COPS_MGMT> to each configured cluster's
-head node and running text-based scheduler commands. Slurm 25.05.3 has no JSON
-serializer plugin (`--json` fails), so **text parsing is mandatory**.
+COPS integrates with Slurm through the native HTTP node exporter running on each
+cluster's Slurm head node. The head node exposes the Slurm batch output via the
+exporter; no SSH is used at runtime. Slurm 25.05.3 has no JSON serializer
+plugin (`--json` fails), so **text parsing is mandatory**.
 
 ## Commands collected
+
+All commands are executed locally on the cluster's head node by the
+`cops-exporter` and returned as a framed batch over `GET /slurm`. The COPS
+collection worker on the management host fetches that batch over HTTP and parses
+it; no SSH is used.
 
 | Command | Purpose | Parsed by |
 |---|---|---|
@@ -63,12 +69,13 @@ The full `State` string (e.g. `IDLE+DRAIN`) is split into:
 
 ## Job listing
 
-`squeue` output is expanded per-node on the login node (using
+`squeue` output is expanded per-node on the head node (using
 `scontrol show hostnames`) so the drawer can index jobs without running any
 scheduler command when a node is clicked.
 
-Format: `%i|%u|%a|%j|%T|%M|%l|%L|%C|%P|%b|%N` (job ID, user, account, name,
-state, runtime, time limit, time left, CPUs, partition, GRES, nodelist).
+Format: `%i|%u|%a|%j|%T|%M|%l|%L|%C|%P|%b|%o|%Z|%N` (job ID, user, account,
+name, state, runtime, time limit, time left, CPUs, partition, GRES, command,
+working directory, nodelist).
 
 > Job names contain `,` and may contain `|`. The job name (`%j`) is kept
 > **last** in the squeue format and split with a bounded maxsplit so
@@ -76,6 +83,20 @@ state, runtime, time limit, time left, CPUs, partition, GRES, nodelist).
 
 Each job placement is indexed by node name in `cops_build_slurm_index()` and
 attached to the node's merged record as `node$jobs`.
+
+## Job detail
+
+Clicking a job opens a modal that shows the live scheduler record. Two
+exporter endpoints are used:
+
+- `GET /api/v1/slurm/jobs/<jobid>` — parsed `scontrol show job <jobid>` with
+  sbatch parameters such as `NumNodes`, `NumCPUs`, `NumTasks`, `ReqTRES`,
+  `AllocTRES`, `Features`, `QOS`, `TimeLimit`, `SubmitTime`, `MailUser`, etc.
+- `GET /api/v1/slurm/jobs/<jobid>/script` — the original sbatch script content.
+
+Both are gated by the `jobs:details` capability. Users without that capability
+see a redaction notice instead of the command, working directory, parameters, and
+script.
 
 ## GRES / GPU allocation
 
@@ -98,8 +119,12 @@ Each cluster entry specifies:
 
 - `name` — internal identifier (snapshot key)
 - `public_name` — display name
-- `head_node` / `login_node` — SSH target for Slurm commands
-- `ssh_user` — SSH user (default: `root`)
+- `head_node` / `login_node` — the exporter host for Slurm commands
+- `exporter_host` / `exporter_port` — optional override for the HTTP exporter
+  (default: `head_node` and `COPS_EXPORTER_PORT` / `3835`)
+- `ssh_username` — SSH user for legacy fallback paths only (default: `root`)
+- `naming` — node-name transform (`before`/`after`) mapping COPS inventory keys
+  to Slurm node names, e.g. `comp285` → `compt285`
 - `color` — UI badge color
 
 When no clusters are configured, Slurm state is `not_configured` and the
@@ -133,10 +158,12 @@ Node names exist in two forms and mixing them silently breaks features:
 
 | Form | Example | Used by |
 |---|---|---|
-| Slurm | `cpu-node-01` | Snapshot keys, `scontrol`, `sinfo`, pdsh targets |
-| Legacy | `cpu-legacy-01` | Rack CSV, `bmc_map.txt` |
+| Slurm | `compt285` | Snapshot keys, `scontrol`, `sinfo`, pdsh targets |
+| Legacy | `comp285` | Rack CSV, `bmc_map.txt` |
 
-The difference is a `t` before the trailing digits. Always convert with
+The transformation is configured by `clusters.json` `naming.before` and
+`naming.after`. For Pioneer, `before` is `t` (e.g. `comp285` → `compt285`).
+Always convert with
 `cops_slurm_name()` / `cops_legacy_name()` and resolve snapshot lookups with
 `cops_resolve_node()`. Never hand-roll the regex — appending `t`
 unconditionally yields `gpu-node-01` → `gpu-node-01t`, which matches nothing.

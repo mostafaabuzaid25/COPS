@@ -99,7 +99,7 @@ systemctl status cops-hpc-ops-shiny cops-hpc-ops-refresh cops-hpc-ops-tunnel
 
 # anywhere
 
-curl -I http://<COPS_FND>:<COPS_SHINY_PORT>/   # 200 (WebSocket upgrade -> 101)
+curl -I https://<COPS_FND>:443/            # 200 (WebSocket upgrade -> 101)
 ```
 
 All collectors are independent (Redfish/IPMI, SSH, Slurm).  Each writes to its own

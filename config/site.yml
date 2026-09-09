@@ -3,7 +3,7 @@
 # Override by editing this file or exporting COPS_* / COPS_* environment variables.
 
 mgmt: "cops-mgmt"
-fnd: "cops.example.edu"
+fnd: "192.168.216.44"
 fnd_port: 443
 shiny_port: 3838
 websockify_port: 6080

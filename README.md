@@ -3,9 +3,10 @@
 **Cluster Operations Platform & Services**
 
 COPS is an operations console for HPC and GPU data centers. It combines rack
-visualization, independent Redfish/IPMI, SSH, and Slurm collection, hardware and GPU
-telemetry, network discovery, guarded maintenance actions, email notification
-rules, and technical reports in one R/Shiny application.
+visualization, independent Redfish/IPMI, native HTTP node exporter, and Slurm
+collection, hardware and GPU telemetry, network discovery, guarded maintenance
+actions, email notification rules, and technical reports in one R/Shiny
+application.
 
 ![COPS feature overview](docs/infographics/feature-overview.svg)
 

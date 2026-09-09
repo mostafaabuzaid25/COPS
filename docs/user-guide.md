@@ -304,8 +304,10 @@ Administrators can also use **Config → Infrastructure → Fetch Data**. The li
 panel streams:
 
 1. **Prepare** — inventory, directories, lock, and target planning.
-2. **Fleet scan** — bounded node workers collect IPMI/SSH evidence.
-3. **Scheduler** — configured Slurm heads are queried.
+2. **Fleet scan** — bounded HTTP workers collect node evidence from the
+   native exporters (IPMI/Redfish and telemetry). The legacy SSH/IPMI path is
+   used when `COPS_USE_HTTP_COLLECTOR=0`.
+3. **Scheduler** — configured Slurm head exporters are queried over HTTP.
 4. **Snapshot** — records are normalized, merged, and published atomically.
 5. **Complete** — reports/notifications are updated and the result is finalized.
 

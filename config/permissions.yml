@@ -21,6 +21,16 @@ default:
       - bmc:view
       - bmc:power
       - sol:view
+      - sol:interactive
+      - bmc:console
+    cops-notify-admin:
+      - notifications:view
+      - notifications:manage
+      - notifications:test
+    cops-custom-rule-admin:
+      - notifications:view
+      - custom-rules:manage
+      - custom-rules:execute
     cops-auth-admin:
       - auth:users:view
       - auth:users:manage

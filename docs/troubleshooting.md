@@ -100,8 +100,14 @@ though clusters are configured in `clusters.json`.
    cat <COPS_CLUSTERS_CONFIG> | python3 -m json.tool
    ```
 
-2. **Cannot SSH to head node.** <COPS_MGMT> must have passwordless SSH
-   to the cluster's `head_node` / `login_node`. Test:
+2. **Cannot reach the head-node exporter.** <COPS_MGMT> must reach the
+   `cops-exporter` service on the cluster's `head_node` / `login_node`. Test:
+   ```bash
+   curl -sS http://<head_node>:3835/health
+   curl -sS http://<head_node>:3835/slurm
+   ```
+   If `COPS_USE_HTTP_COLLECTOR=0` or `COPS_LEGACY_SSH_FALLBACK=1` is set, also
+   verify passwordless SSH:
    ```bash
    ssh -o BatchMode=yes root@<head_node> sinfo -V
    ```
@@ -114,8 +120,9 @@ though clusters are configured in `clusters.json`.
    errors.
 
 5. **State file says "failed".** Check
-   `collection/state/slurm.json` for the error message. If the SSH
-   connection failed, the message will say "cannot SSH to <login_node>".
+   `collection/state/slurm.json` for the error message. In the default
+   HTTP path the message will describe the `curl` failure (e.g. connection
+   refused); in the legacy SSH path it will say "cannot SSH to <login_node>".
 
 </details>
 

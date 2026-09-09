@@ -59,6 +59,8 @@ Structured `/api/v1` (JSON envelope):
 - `GET /api/v1/sel` — in-band `ipmitool sel elist` with `__COPS_COLLECT_RC__`
 - `GET /api/v1/slurm/health|nodes|partitions|jobs|users|utilization|
   accounting|cluster_name`
+- `GET /api/v1/slurm/jobs/<jobid>` — parsed `scontrol show job`
+- `GET /api/v1/slurm/jobs/<jobid>/script` — sbatch script (token-gated)
 - `POST /api/v1/slurm/nodes/<node>/drain|resume` — token-gated
 - `POST /api/v1/sel/clear` — token-gated, verified clear
 

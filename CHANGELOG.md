@@ -1,5 +1,6 @@
 <!-- markdownlint-disable MD024 -->
 <!-- Changelog intentionally repeats category headings per release -->
+
 # Changelog
 
 All notable changes to **COPS — Cluster Operations Platform & Services** are
