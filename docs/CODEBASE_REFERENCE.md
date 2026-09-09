@@ -120,7 +120,10 @@ COPS lets HPC operators:
 
 1. `systemctl start cops-hpc-ops-shiny.service` runs `R -e 'shiny::runApp(..., host="127.0.0.1", port=<COPS_SHINY_PORT>)'`.
 2. `app.R` loads `shiny`, `jsonlite`, `digest`, and `R/app_sources.R`.
-3. `R/app_sources.R` sources all `R/*.R` modules, loading `R/app_server.R` last so it can see all helpers and the UI.
+3. `R/app_sources.R` sources all `R/*.R` helper modules.
+4. After defining runtime constants (`COPS_VERSION`, `COPS_AUTH_STARTUP_READY`,
+   `VIEW_DATA_CACHE`, etc.), `app.R` sources `R/app_server.R` with
+   `local = TRUE` so `server()` lives in the same environment as the constants.
 4. `cops_auth_init()` initializes versioned password, session, access, and audit state.
 4. `cops_cache_init()` ensures `<COPS_CACHE_DIR>` exists.
 5. `cops_cache_start_refresh(15)` starts `bin/cops-refresh` if not running.

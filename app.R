@@ -309,8 +309,9 @@ cops_main_app_ui <- function() {
 
 # --- server -----------------------------------------------------------------
 
-# The server() function has been moved to R/app_server.R and is sourced via R/app_sources.R.
-
+# The server() function lives in R/app_server.R and is sourced last so it is
+# evaluated in the same environment as the COPS_* constants defined above.
+source("R/app_server.R", local = TRUE)
 
 
 #' Text-only metric rendering for data tables.
