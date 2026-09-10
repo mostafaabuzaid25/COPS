@@ -165,6 +165,70 @@ curl -I http://127.0.0.1:3838/
 
 The listener must not be `0.0.0.0:3838` or `[::]:3838`.
 
+## Deploy the node exporter
+
+COPS does not install or upgrade the node exporter automatically. The administrator is responsible for placing the binary on each managed node and starting the service.
+
+### Minimal manual deployment
+
+1. Copy the current binary to the node:
+
+   ```bash
+   sudo cp /opt/COPS/bin/cops-exporter /usr/local/bin/cops-exporter
+   sudo chmod 755 /usr/local/bin/cops-exporter
+   ```
+
+2. Install the runtime dependency. `ipmitool` is optional — the exporter still reports OS telemetry when local IPMI is unavailable.
+
+   ```bash
+   # EL/Fedora
+   sudo dnf install -y python3
+   # Debian/Ubuntu
+   sudo apt-get update && sudo apt-get install -y python3
+   ```
+
+3. Create `/etc/systemd/system/cops-exporter.service` on the node. Restrict `COPS_EXPORTER_ALLOW` to the COPS management host CIDRs:
+
+   ```ini
+   [Unit]
+   Description=COPS node exporter
+   After=network.target
+
+   [Service]
+   Type=simple
+   ExecStart=/usr/local/bin/cops-exporter
+   Environment="COPS_EXPORTER_ALLOW=10.0.0.0/8"
+   Restart=on-failure
+   RestartSec=5
+
+   [Install]
+   WantedBy=multi-user.target
+   ```
+
+4. If the node will accept Slurm drain/resume or SEL clear actions, write a shared token:
+
+   ```bash
+   sudo mkdir -p /etc/cops-hpc-ops
+   sudo install -m 600 /dev/null /etc/cops-hpc-ops/exporter.token
+   echo '<SHARED_TOKEN>' | sudo tee /etc/cops-hpc-ops/exporter.token >/dev/null
+   ```
+
+5. Open the exporter port (default `3835/tcp`) in the node firewall and start the service:
+
+   ```bash
+   sudo firewall-cmd --permanent --add-port=3835/tcp  # or equivalent for the site firewall
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now cops-exporter.service
+   ```
+
+6. Verify the endpoint from the management host:
+
+   ```bash
+   curl -s http://<node>:3835/api/v1/health
+   ```
+
+The [API migration guide](api-migration.md) documents the structured exporter endpoints and the action token.
+
 ## Frontend HTTPS and tunnel
 
 1. Constrain the reverse-tunnel key on the frontend with no agent/X11/PTY and

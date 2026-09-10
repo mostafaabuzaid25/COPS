@@ -35,6 +35,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Refactor and cleanup
 
+- The Config page no longer generates a downloadable `cops-exporter-install.sh`; it now displays manual administrator-only deployment instructions for the native node exporter. `docs/installation.md` gained the matching "Deploy the node exporter" section.
+- `bin/cops-api` now exposes `power-on|off|cycle|stat` and `slurm-drain|resume` commands, dispatched through `bin/cops-collect` with `COPS_ACTOR` and `COPS_REASON` and audited to the COPS audit log. `cops_ipmi_power()` and `cops_slurm_maintain()` gained a `skip_auth` parameter for trusted backend API calls while preserving the live-decision and time-machine interlocks.
+- `R/app_server.R` node power and Slurm drain/resume actions now go through `cops_api_power()` and `cops_api_slurm_*()` to the central API instead of calling `cops_ipmi_power()` and `cops_slurm_maintain()` directly.
 - `R/collect.R` no longer defines the dead legacy helpers
   `cops_slurm_batch_command()` and `cops_read_slurm()`.
 - `app.R` cache loading is now driven by `reactivePoll` instead of a

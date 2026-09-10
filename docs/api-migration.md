@@ -34,7 +34,8 @@ such — never replaced with fake success or placeholder values.
 - `GET /api/v1/snapshot` — merged snapshot from `COPS_COLLECTION_FILE`
 - `GET /api/v1/nodes/<node>/sel`, `GET .../sel/export`, `DELETE .../sel`
 - `POST /api/v1/commands` — allowlisted dispatch (`sel`, `sel-clear`,
-  `sel-export`) through the existing framed collector output
+  `sel-export`, `power-on|off|cycle|stat`, `slurm-drain|resume`) through the
+  existing framed collector output
 
 ## Exporter `bin/cops-exporter` routes
 
@@ -85,10 +86,10 @@ fails closed — POST actions are refused.
 
 - `cops_console_start_ssh()` / `xterm -e ssh` — interactive operator console
   (interactive ops path, still authenticated + audited).
-- `bin/cops-exporter-install`, `bin/cops-tunnel-start` — administrator-only
-  bootstrap/deployment tooling, never invoked by COPS runtime.  `bin/cops-exporter-standalone`
-  generates a self-contained installer (exporter embedded) downloadable from Config >
-  Infrastructure & Collection > Node exporter for manual node bring-up.
+- `bin/cops-exporter-install`, `bin/cops-exporter-standalone` and `bin/cops-tunnel-start`
+  are administrator-only bootstrap/deployment tooling and are never invoked by the COPS
+  runtime. The Config > Infrastructure & Collection > Node exporter panel now shows manual
+  deployment instructions instead of generating a downloadable installer.
 - `cops_collect_ssh()` / `cops-collect-one-node` / `exec_pdsh` legacy path —
   only reachable via explicit `COPS_NODE_COLLECTOR=0` or
   `COPS_USE_HTTP_COLLECTOR=0`, or the `COPS_LEGACY_SSH_FALLBACK=1` opt-in.

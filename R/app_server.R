@@ -3728,8 +3728,7 @@ server <- function(input, output, session) {
     power_running(TRUE)
     power_result(NULL)
     on.exit(power_running(FALSE))
-    res <- cops_ipmi_power(node, cmd, actor = actor,
-                           expected_evidence_id = act$evidence_id)
+    res <- cops_api_power(node, cmd, actor = actor)
     power_result(res)
     cops_audit_log("power_result", target = node, reason = cmd,
                    result = if (isTRUE(res$ok)) "success" else "failed",
@@ -3796,7 +3795,11 @@ server <- function(input, output, session) {
     maint_running(TRUE)
     maint_result(NULL)
     on.exit(maint_running(FALSE))
-    res <- cops_slurm_maintain(node, action, reason, actor = actor)
+    res <- if (action == "drain") {
+      cops_api_slurm_drain(node, reason, actor = actor)
+    } else {
+      cops_api_slurm_resume(node, actor = actor)
+    }
     maint_result(res)
     cops_audit_log("slurm_maintain", target = node, reason = action,
                    result = if (isTRUE(res$ok)) "success" else "failed",
@@ -4470,15 +4473,16 @@ server <- function(input, output, session) {
             uiOutput("cfg_cluster_form")
           ),
           cops_config_panel("Node exporter",
-            subtitle = "Download a self-contained installer that installs the COPS exporter on any node — binary, systemd unit, firewall rule, and optional action token.",
+            subtitle = "Exporter deployment is an administrator task. COPS discovers and reports exporter health; it does not install or upgrade the binary automatically.",
             icon_name = "server",
             div(class = "cops-muted",
-              "Run on the target node: ",
-              tags$code("sudo sh cops-exporter-install.sh"),
-              ". Options: --allow, --port, --token-file, --protected, --no-firewall."),
-            div(class = "cops-config-panel-footer",
-              downloadButton("cfg_exporter_installer", "Download Installer",
-                             class = "btn btn-sm btn-outline-secondary")
+              "To deploy manually on a target node:", tags$br(),
+              "1. Copy ", tags$code("bin/cops-exporter"), " to ", tags$code("/usr/local/bin/cops-exporter"), ".", tags$br(),
+              "2. Install ", tags$code("python3"), " and optionally ", tags$code("ipmitool"), " (the exporter still works without local IPMI).", tags$br(),
+              "3. Create a systemd unit that runs ", tags$code("/usr/local/bin/cops-exporter"), " with the desired ", tags$code("COPS_EXPORTER_ALLOW"), " CIDR list.", tags$br(),
+              "4. Open the listening port (default 3835/tcp) in the node firewall.", tags$br(),
+              "5. Place the shared action token in ", tags$code("/etc/cops-hpc-ops/exporter.token"), " if Slurm drain/resume or SEL clear actions are required.", tags$br(),
+              "6. Start the service and verify with ", tags$code("curl http://<node>:3835/api/v1/health"), "."
             )
           )
         )),
@@ -5699,23 +5703,6 @@ server <- function(input, output, session) {
     contentType = "application/json"
   )
 
-  # Self-contained node-exporter installer (embeds the current exporter build).
-  output$cfg_exporter_installer <- downloadHandler(
-    filename = function() "cops-exporter-install.sh",
-    content = function(file) {
-      if (!session_capability_allowed("collection:run")) return()
-      generator <- file.path(Sys.getenv("COPS_APP_DIR", "/opt/COPS"),
-                             "bin", "cops-exporter-standalone")
-      res <- system2(generator, c("--output", shQuote(file)),
-                     stdout = TRUE, stderr = TRUE)
-      if (!file.exists(file) || file.size(file) == 0) {
-        showNotification(paste("Exporter installer generation failed:",
-                               paste(res, collapse = " ")),
-                         type = "error", duration = 8)
-      }
-    },
-    contentType = "application/x-sh"
-  )
 
   observeEvent(input$cfg_inv_import_show, {
     if (!cops_guard_capability(authenticated, session_user, "*", session,

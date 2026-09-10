@@ -682,10 +682,12 @@ cops_exporter_slurm_job_script <- function(cluster, jobid) {
   list(ok = FALSE, output = "script not found in exporter response")
 }
 
-cops_slurm_maintain <- function(node, action, reason = "", actor = "") {
+cops_slurm_maintain <- function(node, action, reason = "", actor = "",
+                                skip_auth = FALSE) {
   node <- cops_validate_node(node)
   if (is.null(node)) return(list(ok = FALSE, output = "Invalid node name"))
-  if (!identical(tryCatch(cops_auth_mode(), error = function(e) "LOCKDOWN"),
+  if (!isTRUE(skip_auth) &&
+      !identical(tryCatch(cops_auth_mode(), error = function(e) "LOCKDOWN"),
                  "NORMAL")) {
     return(list(ok = FALSE, output = "Maintenance operations are locked by authentication policy"))
   }
@@ -693,8 +695,9 @@ cops_slurm_maintain <- function(node, action, reason = "", actor = "") {
   capability <- if (identical(action, "drain")) "node:drain" else
     if (identical(action, "resume")) "node:resume" else ""
   if (!nzchar(capability)) return(list(ok = FALSE, output = "Invalid maintenance action"))
-  if (!is.character(actor) || length(actor) != 1L || !nzchar(actor) ||
-      !isTRUE(tryCatch(cops_is_authorized(actor, capability), error = function(e) FALSE))) {
+  if (!isTRUE(skip_auth) &&
+      (!is.character(actor) || length(actor) != 1L || !nzchar(actor) ||
+       !isTRUE(tryCatch(cops_is_authorized(actor, capability), error = function(e) FALSE)))) {
     return(list(ok = FALSE, output = "Maintenance action is not authorized"))
   }
   if (isTRUE(cops_cache_time_machine_active())) {
@@ -745,20 +748,23 @@ cops_slurm_maintain <- function(node, action, reason = "", actor = "") {
        exit_code = res$exit_code)
 }
 
-cops_ipmi_power <- function(node, cmd, actor = "", expected_evidence_id = NULL,
+cops_ipmi_power <- function(node, cmd, actor = "", skip_auth = FALSE,
+                            expected_evidence_id = NULL,
                             executor = exec_local_bash) {
   node <- cops_validate_node(node)
   if (is.null(node)) return(list(ok = FALSE, output = "Invalid node name"))
   if (!cmd %in% names(COPS_POWER_COMMANDS)) return(list(ok = FALSE, output = "Invalid power command"))
-  if (!identical(tryCatch(cops_auth_mode(), error = function(e) "LOCKDOWN"),
+  if (!isTRUE(skip_auth) &&
+      !identical(tryCatch(cops_auth_mode(), error = function(e) "LOCKDOWN"),
                  "NORMAL")) {
     return(list(ok = FALSE, output = "Power operations are locked by authentication policy",
                 interlock_reason = "auth_mode_locked"))
   }
 
   if (cmd != "stat") {
-    if (!is.character(actor) || length(actor) != 1L || !nzchar(actor) ||
-        !isTRUE(tryCatch(cops_is_authorized(actor, "bmc:power"), error = function(e) FALSE))) {
+    if (!isTRUE(skip_auth) &&
+        (!is.character(actor) || length(actor) != 1L || !nzchar(actor) ||
+         !isTRUE(tryCatch(cops_is_authorized(actor, "bmc:power"), error = function(e) FALSE)))) {
       return(list(ok = FALSE, output = "Power action is not authorized."))
     }
     decision <- cops_power_live_decision(node)
@@ -1268,19 +1274,20 @@ cops_api_token <- function() {
 #' answers with a JSON envelope, so the body is framed between the shared
 #' sentinels for cops_extract_json() to pick up — even on HTTP errors, where
 #' the body carries the normalized error object.
-cops_transport_http <- function(args) {
+cops_transport_http <- function(args, actor = "", reason = "") {
   base <- sub("/+$", "", trimws(cops_or_dash(COPS_CONFIG$api_base, "")))
   if (!nzchar(base)) stop("COPS_API_BASE is not configured")
   url <- paste0(base, "/api/v1/commands")
   command <- as.character(args[1])
   rest <- if (length(args) > 1L) as.list(as.character(args[-1L])) else list()
-  body <- jsonlite::toJSON(list(command = command, args = rest),
+  body <- jsonlite::toJSON(list(command = command, args = rest,
+                                reason = as.character(reason)[1]),
                            auto_unbox = TRUE, null = "null")
 
   headers <- c("Content-Type" = "application/json", "Accept" = "application/json")
   token <- cops_api_token()
   if (nzchar(token)) headers[["X-COPS-Token"]] <- token
-  actor <- Sys.getenv("COPS_API_ACTOR", "")
+  if (!nzchar(actor)) actor <- Sys.getenv("COPS_API_ACTOR", "")
   if (nzchar(actor)) headers[["X-COPS-Actor"]] <- actor
 
   handle <- curl::new_handle(timeout = max(5, COPS_CONFIG$ssh_timeout))
@@ -1319,12 +1326,12 @@ cops_error <- function(status, message, detail = NULL) {
 #' Always returns a list with $ok, $data, $error. Never throws for ordinary
 #' infrastructure failure, so the UI can render a normalized message instead of
 #' an SSH transcript.
-cops_call <- function(command, args = character(0)) {
+cops_call <- function(command, args = character(0), reason = "", actor = "") {
   stopifnot(is.character(command), length(command) == 1)
   argv <- c(command, args)
 
   result <- tryCatch(
-    if (nzchar(COPS_CONFIG$api_base)) cops_transport_http(argv)
+    if (nzchar(COPS_CONFIG$api_base)) cops_transport_http(argv, actor = actor, reason = reason)
     else cops_transport_ssh(argv),
     error = function(e) list(lines = character(0), status = -1L,
                              message = conditionMessage(e))
@@ -1387,6 +1394,36 @@ cops_api_sel_export <- function(node) {
   node <- cops_validate_node(node)
   if (is.null(node)) return(cops_error("invalid_request", "Invalid node name"))
   cops_call("sel-export", node)
+}
+
+#' POST /api/v1/commands power-<cmd> — central API power action.
+cops_api_power <- function(node, cmd, actor = "") {
+  node <- cops_validate_node(node)
+  if (is.null(node)) return(list(ok = FALSE, output = "Invalid node name"))
+  if (!cmd %in% names(COPS_POWER_COMMANDS)) {
+    return(list(ok = FALSE, output = "Invalid power command"))
+  }
+  res <- cops_call(paste0("power-", cmd), node, actor = actor)
+  if (isTRUE(res$ok)) return(res$data)
+  list(ok = FALSE, output = cops_or_dash(res$error$message, "Power action failed"))
+}
+
+#' POST /api/v1/commands slurm-drain — central API Slurm drain.
+cops_api_slurm_drain <- function(node, reason, actor = "") {
+  node <- cops_validate_node(node)
+  if (is.null(node)) return(list(ok = FALSE, output = "Invalid node name"))
+  res <- cops_call("slurm-drain", node, reason = reason, actor = actor)
+  if (isTRUE(res$ok)) return(res$data)
+  list(ok = FALSE, output = cops_or_dash(res$error$message, "Drain action failed"))
+}
+
+#' POST /api/v1/commands slurm-resume — central API Slurm resume.
+cops_api_slurm_resume <- function(node, actor = "") {
+  node <- cops_validate_node(node)
+  if (is.null(node)) return(list(ok = FALSE, output = "Invalid node name"))
+  res <- cops_call("slurm-resume", node, actor = actor)
+  if (isTRUE(res$ok)) return(res$data)
+  list(ok = FALSE, output = cops_or_dash(res$error$message, "Resume action failed"))
 }
 
 # --- asynchronous SEL refresh (R has no future package, so we background an

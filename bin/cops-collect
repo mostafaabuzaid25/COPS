@@ -27,11 +27,17 @@ source(file.path(base, "R", "ssh.R"))
 source(file.path(base, "R", "inventory.R"))
 source(file.path(base, "R", "service_catalog.R"))
 source(file.path(base, "R", "collect.R"))
+source(file.path(base, "R", "cache.R"))
+source(file.path(base, "R", "snapshot_history.R"))
+source(file.path(base, "R", "power_safety.R"))
 
 # --- API-style subcommands ---------------------------------------------------
-if (length(args) > 0 && args[1] %in% c("sel", "sel-clear", "sel-export", "exporter-status")) {
+if (length(args) > 0 && args[1] %in% c("sel", "sel-clear", "sel-export", "exporter-status",
+                                        "power-on", "power-off", "power-cycle", "power-stat",
+                                        "slurm-drain", "slurm-resume")) {
   node <- if (length(args) > 1) cops_validate_node(args[2]) else NULL
   if (is.null(node)) stop("Usage: cops-collect ", args[1], " <node>")
+  actor <- Sys.getenv("COPS_ACTOR", "")
   result <- if (args[1] == "sel") {
     use_cache <- !("--no-cache" %in% args)
     cops_collect_sel(node, use_cache)
@@ -40,6 +46,13 @@ if (length(args) > 0 && args[1] %in% c("sel", "sel-clear", "sel-export", "export
   } else if (args[1] == "sel-export") {
     use_cache <- !("--no-cache" %in% args)
     cops_collect_sel_export(node, use_cache)
+  } else if (grepl("^power-", args[1])) {
+    cmd <- sub("^power-", "", args[1])
+    cops_ipmi_power(node, cmd, actor = actor, skip_auth = TRUE)
+  } else if (grepl("^slurm-", args[1])) {
+    action <- sub("^slurm-", "", args[1])
+    reason <- Sys.getenv("COPS_REASON", "")
+    cops_slurm_maintain(node, action, reason = reason, actor = actor, skip_auth = TRUE)
   } else {
     cops_node_exporter_status(node)
   }

@@ -69,6 +69,12 @@ COMMANDS = {
     "sel-clear": {"action": True},
     "sel-export": {"action": False},
     "exporter-status": {"action": False},
+    "power-on": {"action": True},
+    "power-off": {"action": True},
+    "power-cycle": {"action": True},
+    "power-stat": {"action": False},
+    "slurm-drain": {"action": True},
+    "slurm-resume": {"action": True},
 }
 
 
@@ -133,7 +139,7 @@ def extract_envelope(stdout_text):
         return None, "malformed_response: %s" % e
 
 
-def dispatch(command, args):
+def dispatch(command, args, actor="", reason=""):
     """Run an allowlisted collector subcommand and return its JSON envelope."""
     spec = COMMANDS.get(command)
     if spec is None:
@@ -144,9 +150,13 @@ def dispatch(command, args):
             return envelope(False, status="invalid_request",
                             message="invalid argument", detail=None), 400
     argv = [COLLECT, command] + list(args)
+    proc_env = os.environ.copy()
+    proc_env["COPS_ACTOR"] = actor
+    proc_env["COPS_REASON"] = reason
     try:
         proc = subprocess.run(argv, stdout=subprocess.PIPE,
-                              stderr=subprocess.PIPE, timeout=CMD_TIMEOUT)
+                              stderr=subprocess.PIPE, timeout=CMD_TIMEOUT,
+                              env=proc_env)
     except subprocess.TimeoutExpired:
         return envelope(False, status="timeout",
                         message="collector did not respond in time"), 504
@@ -212,13 +222,13 @@ class Handler(BaseHTTPRequestHandler):
         if m:
             node, export = m.group(1), m.group(2)
             cmd = "sel-export" if export else "sel"
-            obj, code = dispatch(cmd, [node])
+            obj, code = dispatch(cmd, [node], actor=self._actor())
             return self._send(obj, code)
         m = re.match(r"^/api/v1/nodes/([A-Za-z0-9._-]{1,64})/exporter$",
                      path)
         if m:
             node = m.group(1)
-            obj, code = dispatch("exporter-status", [node])
+            obj, code = dispatch("exporter-status", [node], actor=self._actor())
             return self._send(obj, code)
         self._send(envelope(False, status="not_found",
                             message="unknown endpoint", detail=path), 404)
@@ -230,7 +240,7 @@ class Handler(BaseHTTPRequestHandler):
         m = re.match(r"^/api/v1/nodes/([A-Za-z0-9._-]{1,64})/sel$", path)
         if m:
             node = m.group(1)
-            obj, code = dispatch("sel-clear", [node])
+            obj, code = dispatch("sel-clear", [node], actor=self._actor())
             audit(self._actor(), "sel_clear", node,
                   "success" if obj.get("ok") else "failed",
                   reason="api:/api/v1")
@@ -260,14 +270,17 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(envelope(False, status="invalid_request",
                                        message="command/args malformed"), 400)
         spec = COMMANDS.get(command)
+        actor = req.get("actor") or self._actor()
+        reason = str(req.get("reason", ""))[:256]
         if spec is not None and spec.get("action"):
-            actor = req.get("actor") or self._actor()
-            obj, code = dispatch(command, [str(a) for a in args])
+            obj, code = dispatch(command, [str(a) for a in args],
+                                 actor=actor, reason=reason)
             audit(actor, command.replace("-", "_"), " ".join(map(str, args)),
                   "success" if obj.get("ok") else "failed",
-                  reason="api:/api/v1/commands")
+                  reason=reason or "api:/api/v1/commands")
             return self._send(obj, code)
-        obj, code = dispatch(command, [str(a) for a in args])
+        obj, code = dispatch(command, [str(a) for a in args],
+                             actor=actor, reason=reason)
         self._send(obj, code)
 
     # -- snapshot ----------------------------------------------------------
