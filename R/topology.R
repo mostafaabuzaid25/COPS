@@ -1128,7 +1128,6 @@ cops_topology_gpu_components <- function(components, n_gpu, per_row_gpu, n_rows_
                                cops_or_num(g$temperature_c, NA_real_), fans = 3))
   }
   gpu_bottom <- mid_y + n_rows_gpu * (gpu_h + gpu_gap) - gpu_gap
-    gpu_bottom <- mid_y + n_rows_gpu * (gpu_h + gpu_gap) - gpu_gap
   }
   list(components = components, gpu_bottom = gpu_bottom)
 }
@@ -1140,14 +1139,12 @@ cops_topology_nic_components <- function(components, n_nics, right_bound, cpu_st
   n_nic_rows <- as.integer(ceiling(n_nics / nic_per_row))
   nic_bottom <- nic_y
   if (n_nics > 0) {
-  nic_per_row <- max(1L, as.integer(floor((right_bound - cpu_start_x) / (nic_w + nic_gap))))
-  n_nic_rows <- as.integer(ceiling(n_nics / nic_per_row))
   for (i in seq_len(n_nics)) {
     col <- (i - 1L) %% nic_per_row
     row <- (i - 1L) %/% nic_per_row
     nx <- cpu_start_x + col * (nic_w + nic_gap)
     ny <- nic_y + row * (nic_h + nic_gap)
-    n <- inv$nics[[i]]
+    n <- nics[[i]]
     components[[length(components) + 1L]] <- list(
       x = nx, y = ny, w = nic_w, h = nic_h, type = "nic",
       label = cops_or_empty(n$name), idx = i,
