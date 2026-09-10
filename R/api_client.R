@@ -446,6 +446,66 @@ cops_exporter_slurm_action <- function(cluster, node, action, reason = "",
        exit_code = if (isTRUE(res$ok)) 0L else 1L)
 }
 
+#' GET /api/v1/slurm/nodes from the head-node exporter.
+cops_exporter_slurm_nodes <- function(cluster) {
+  ep <- cops_cluster_exporter(cluster)
+  if (!nzchar(ep$host)) {
+    return(list(ok = FALSE, output = sprintf("Cluster '%s' has no exporter host", cluster)))
+  }
+  token <- cops_exporter_token()
+  url <- sprintf("http://%s:%d/api/v1/slurm/nodes", ep$host, ep$port)
+  cops_curl_get_json(url, token = token, timeout = 30L)
+}
+
+#' Confirm a node's Slurm state by re-reading the exporter node list.
+cops_slurm_confirm_state <- function(node) {
+  node <- cops_validate_node(node)
+  if (is.null(node)) return(list(ok = FALSE, state = "", reason = "Invalid node name"))
+
+  data <- cops_cache_read_live()
+  key <- if (!is.null(data) && is.list(data$nodes)) cops_resolve_node(node, data$nodes) else NULL
+  if (is.null(key)) return(list(ok = FALSE, state = "", reason = "Node not in trusted inventory"))
+  node <- key
+
+  raw_cluster <- cops_or_dash(data$nodes[[node]]$cluster, "")
+  cluster <- cops_cluster_internal(raw_cluster)
+  if (is.null(cluster)) {
+    return(list(ok = FALSE, state = "", reason = sprintf("Cluster '%s' has no known Slurm head host", if (nzchar(raw_cluster)) raw_cluster else "unknown")))
+  }
+
+  res <- cops_exporter_slurm_nodes(cluster)
+  if (!isTRUE(res$ok)) return(list(ok = FALSE, state = "", reason = res$output))
+
+  slurm_node <- cops_slurm_name(node)
+  nodes <- if (is.list(res$output) && !is.null(res$output$nodes)) res$output$nodes else res$output
+  if (!is.list(nodes) || length(nodes) == 0L) {
+    return(list(ok = FALSE, state = "", reason = "Exporter returned empty node list"))
+  }
+
+  # exporter rows are named lists; node may be in $node or $name field
+  names_found <- vapply(nodes, function(x) {
+    nm <- if (!is.null(x$node)) x$node else x$name
+    as.character(nm)[1L]
+  }, character(1), USE.NAMES = FALSE)
+  hit <- which(tolower(names_found) == tolower(slurm_node))
+  if (length(hit) == 0L) {
+    return(list(ok = FALSE, state = "", reason = paste("Node", slurm_node, "not found in exporter response")))
+  }
+  rec <- nodes[[hit[1L]]]
+  state_raw <- toupper(as.character(rec$state)[1L])
+  state_base <- sub("([^A-Za-z].*)$", "", state_raw)
+  if (!nzchar(state_base)) state_base <- state_raw
+  state_flags <- if (nchar(state_raw) > nchar(state_base))
+    substring(state_raw, nchar(state_base) + 1L) else ""
+  reason <- as.character(rec$reason %||% "")[1L]
+  list(ok = TRUE,
+       state = state_base,
+       state_flags = if (nzchar(state_flags)) state_flags else character(0),
+       reason = reason,
+       output = paste0(slurm_node, " is ", state_base,
+                       if (nzchar(state_flags)) paste0(" (", state_flags, ")") else ""))
+}
+
 #' Lightweight POST helper using the system curl binary.
 cops_curl_post_json <- function(url, token, body) {
   bin <- Sys.which("curl")

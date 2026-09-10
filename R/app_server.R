@@ -3794,27 +3794,63 @@ server <- function(input, output, session) {
     cops_audit_log("slurm_maintain", target = node, reason = action,
                   result = "initiated", actor = actor,
                   session_id = session_id, email = FALSE)
-    reason <- if (action == "drain") cops_or_dash(input$drain_reason, "") else ""
-    if (action == "drain" && !nzchar(reason)) {
-      maint_result(list(ok = FALSE, output = "A drain reason is required."))
-      return()
+    reason <- if (action == "drain") {
+      r <- cops_validate_drain_reason(cops_or_dash(input$drain_reason, ""))
+      if (is.null(r)) {
+        maint_result(list(ok = FALSE, output = "Drain reason contains invalid characters."))
+        return()
+      }
+      if (!nzchar(r)) "maintenance" else r
+    } else {
+      ""
     }
     maint_running(TRUE)
     maint_result(NULL)
     on.exit(maint_running(FALSE))
-    res <- if (action == "drain") {
-      cops_api_slurm_drain(node, reason, actor = actor)
-    } else {
-      cops_api_slurm_resume(node, actor = actor)
+    data <- cops_cache_read_live()
+    key <- if (!is.null(data) && is.list(data$nodes)) cops_resolve_node(node, data$nodes) else NULL
+    if (is.null(key)) {
+      maint_result(list(ok = FALSE, output = "Node not in trusted inventory"))
+      return()
     }
+    raw_cluster <- cops_or_dash(data$nodes[[key]]$cluster, "")
+    cluster <- cops_cluster_internal(raw_cluster)
+    if (is.null(cluster)) {
+      maint_result(list(ok = FALSE, output = sprintf("Cluster '%s' has no known Slurm head host",
+                                                     if (nzchar(raw_cluster)) raw_cluster else "unknown")))
+      return()
+    }
+
+    res <- withProgress(message = paste(toupper(action), "Slurm node"),
+                        detail = "contacting head node...", value = 0.3, {
+      r <- if (action == "drain") {
+        cops_svc_slurm_drain(cluster, key, reason, actor)
+      } else {
+        cops_svc_slurm_resume(cluster, key, actor)
+      }
+      if (isTRUE(r$ok)) {
+        setProgress(0.7, detail = "confirming state...")
+        confirm <- cops_slurm_confirm_state(key)
+        if (isTRUE(confirm$ok)) {
+          r$state <- confirm$state
+          r$state_flags <- confirm$state_flags
+          r$reason <- confirm$reason
+          r$output <- paste0(confirm$output,
+                             if (nzchar(confirm$reason)) paste0(" (", confirm$reason, ")") else "")
+        } else {
+          r$output <- paste(cops_or_dash(r$output, ""), "; state confirmation:", confirm$reason)
+        }
+      }
+      r
+    })
     maint_result(res)
     cops_audit_log("slurm_maintain", target = node, reason = action,
                    result = if (isTRUE(res$ok)) "success" else "failed",
                    actor = actor, session_id = session_id, email = FALSE)
-    # Optimistically update the Slurm state so the user sees the expected
-    # state immediately, before the next Slurm collection refresh.
+    # Update the Slurm state from the exporter's confirmed state so the user
+    # sees the actual node state immediately, before the next collection refresh.
     if (res$ok) {
-      new_state <- if (action == "drain") "draining" else "idle"
+      new_state <- tolower(cops_or_dash(res$state, if (action == "drain") "drain" else "idle"))
       new_state_upper <- toupper(new_state)
       nd <- node_data()
       if (!is.null(nd)) {
@@ -3828,8 +3864,8 @@ server <- function(input, output, session) {
           if (is.list(snap$nodes[[node]]$slurm)) {
             snap$nodes[[node]]$slurm$state <- new_state_upper
             snap$nodes[[node]]$slurm$state_base <- new_state_upper
-            snap$nodes[[node]]$slurm$state_flags <- character(0)
-            snap$nodes[[node]]$slurm$reason <- if (action == "drain") reason else ""
+            snap$nodes[[node]]$slurm$state_flags <- if (!is.null(res$state_flags) && length(res$state_flags) > 0L) as.character(res$state_flags) else character(0)
+            snap$nodes[[node]]$slurm$reason <- if (action == "drain") reason else cops_or_dash(res$reason, "")
             snap$nodes[[node]]$slurm$collected_at <- format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")
           }
           raw_snapshot(snap)
@@ -4281,13 +4317,15 @@ server <- function(input, output, session) {
   output$maint_action_output <- renderUI({
     res <- maint_result()
     if (maint_running()) {
-      return(div(class = "cops-muted", "Running scontrol, please wait..."))
+      return(div(class = "cops-muted",
+                 icon("spinner", class = "fa-spin"),
+                 " Running scontrol, please wait..."))
     }
     if (is.null(res)) return(div())
     if (isTRUE(res$ok)) {
       div(class = "cops-ok",
           icon("check"),
-          "Slurm state updated.")
+          cops_or_dash(res$output, "Slurm state updated."))
     } else {
       div(class = "cops-error",
           icon("exclamation-triangle"),

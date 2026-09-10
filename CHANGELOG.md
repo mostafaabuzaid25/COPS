@@ -37,7 +37,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The Config page no longer generates a downloadable `cops-exporter-install.sh`; it now displays manual administrator-only deployment instructions for the native node exporter. `docs/installation.md` gained the matching "Deploy the node exporter" section.
 - `bin/cops-api` now exposes `power-on|off|cycle|stat` and `slurm-drain|resume` commands, dispatched through `bin/cops-collect` with `COPS_ACTOR` and `COPS_REASON` and audited to the COPS audit log. `cops_ipmi_power()` and `cops_slurm_maintain()` gained a `skip_auth` parameter for trusted backend API calls while preserving the live-decision and time-machine interlocks.
-- `R/app_server.R` node power and Slurm drain/resume actions now go through `cops_api_power()` and `cops_api_slurm_*()` to the central API instead of calling `cops_ipmi_power()` and `cops_slurm_maintain()` directly.
+- `R/app_server.R` Slurm drain/resume actions now call `cops_svc_slurm_drain()`
+  / `cops_svc_slurm_resume()` (system `curl` to the head-node exporter), then
+  `cops_slurm_confirm_state()` re-reads the exporter node list to confirm and
+  update the UI.  The central `cops-api` R-curl path is no longer used for
+  maintenance clicks, eliminating stale-connection stalls. A spinner is shown
+  while the action runs and the result message includes the confirmed state.
+- Added `slurm.drain` and `slurm.resume` canonical permissions that map to the
+  `node:drain` / `node:resume` capabilities, so operators with only one of those
+  capabilities can still drain or resume without needing the combined
+  `slurm.admin` permission.
+- `R/app_server.R` node power actions continue to go through `cops_api_power()`
+  to the central API instead of calling `cops_ipmi_power()` directly.
 - `R/collect.R` no longer defines the dead legacy helpers
   `cops_slurm_batch_command()` and `cops_read_slurm()`.
 - `app.R` cache loading is now driven by `reactivePoll` instead of a

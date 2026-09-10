@@ -121,9 +121,11 @@ console, and power control:
 - **Resume node** button (operator with `node:resume` capability) — posts
   `POST /api/v1/slurm/nodes/<slurm_name>/resume` to the head-node exporter
 - In-tab confirmation dialog before execution
-- Action output displayed inline
-- On success the rack view optimistically updates the node's Slurm state before
-  the next collection refresh
+- A spinner is shown while the action runs; the UI waits for the exporter's
+  response and then confirms the new Slurm state by re-reading the node list
+- Action output displayed inline with the confirmed state
+- On success the rack view updates the node's Slurm state to the confirmed
+  state before the next collection refresh
 
 #### Communication console
 

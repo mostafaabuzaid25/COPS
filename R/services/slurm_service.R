@@ -37,9 +37,9 @@ cops_svc_slurm_job <- function(cluster, jobid) {
 }
 
 cops_svc_slurm_drain <- function(cluster, node, reason, actor) {
-  if (!cops_is_permitted(actor, COPS_PERMISSIONS$slurm.admin)) {
+  if (!cops_is_permitted(actor, COPS_PERMISSIONS$slurm.drain)) {
     cops_audit_api_action(actor, node, "slurm.drain", "api/v1/slurm/nodes/{n}/drain", "denied")
-    return(list(ok = FALSE, output = "Permission denied: slurm.admin required"))
+    return(list(ok = FALSE, output = "Permission denied: slurm.drain required"))
   }
   res <- cops_exporter_slurm_action(cluster, cops_slurm_name(node), "drain", reason = reason, actor = actor)
   cops_audit_api_action(actor, node, "slurm.drain", "api/v1/slurm/nodes/{n}/drain", if (res$ok) "ok" else "error", res$output)
@@ -47,9 +47,9 @@ cops_svc_slurm_drain <- function(cluster, node, reason, actor) {
 }
 
 cops_svc_slurm_resume <- function(cluster, node, actor) {
-  if (!cops_is_permitted(actor, COPS_PERMISSIONS$slurm.admin)) {
+  if (!cops_is_permitted(actor, COPS_PERMISSIONS$slurm.resume)) {
     cops_audit_api_action(actor, node, "slurm.resume", "api/v1/slurm/nodes/{n}/resume", "denied")
-    return(list(ok = FALSE, output = "Permission denied: slurm.admin required"))
+    return(list(ok = FALSE, output = "Permission denied: slurm.resume required"))
   }
   res <- cops_exporter_slurm_action(cluster, cops_slurm_name(node), "resume", actor = actor)
   cops_audit_api_action(actor, node, "slurm.resume", "api/v1/slurm/nodes/{n}/resume", if (res$ok) "ok" else "error", res$output)
