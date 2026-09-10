@@ -49,6 +49,13 @@ server <- function(input, output, session) {
     isTRUE(authenticated()) && identical(auth_mode(), "NORMAL") &&
       (identical(caps, "*") || capability %in% caps)
   }
+
+  # --- Monitoring Integration admin page module -------------------------------
+  # This module provides the "Exporter Setup" page under Config and only
+  # verifies HTTP connectivity; it never installs or modifies remote nodes.
+  cops_monitoring_integration_server("monitoring_integration",
+                                     token = cops_exporter_token())
+
   session_data_allowed <- function(global_capability = "nodes:view") {
     # Preserve the exact capability strings issued by the backend. Do not
     # reconstruct them from normalized cluster names; this cache gates only
@@ -3901,8 +3908,8 @@ server <- function(input, output, session) {
       showNotification("No node selected", type = "error", duration = 3)
       return()
     }
-    res <- tryCatch(cops_console_start(node, "sol", actor = session_user(),
-                                      auth_session = session_token()),
+    res <- tryCatch(cops_svc_console_start(node, "sol", actor = session_user(),
+                                          auth_session = session_token()),
                     error = function(e) list(error = conditionMessage(e)))
     if (!is.null(res$error)) {
       showNotification(res$error, type = "error", duration = 5)
@@ -4019,8 +4026,8 @@ server <- function(input, output, session) {
       showNotification("No node selected", type = "error", duration = 3)
       return()
     }
-    res <- tryCatch(cops_console_start(node, "kvm", actor = session_user(),
-                                      auth_session = session_token()),
+    res <- tryCatch(cops_svc_console_start(node, "kvm", actor = session_user(),
+                                          auth_session = session_token()),
                     error = function(e) list(error = conditionMessage(e)))
     if (!is.null(res$error)) {
       showNotification(res$error, type = "error", duration = 5)
@@ -4041,8 +4048,8 @@ server <- function(input, output, session) {
       showNotification("No node selected", type = "error", duration = 3)
       return()
     }
-    res <- tryCatch(cops_console_start(node, "idrac", actor = session_user(),
-                                      auth_session = session_token()),
+    res <- tryCatch(cops_svc_console_start(node, "idrac", actor = session_user(),
+                                          auth_session = session_token()),
                     error = function(e) list(error = conditionMessage(e)))
     if (!is.null(res$error)) {
       showNotification(res$error, type = "error", duration = 5)
@@ -4161,8 +4168,8 @@ server <- function(input, output, session) {
       showNotification("No node selected", type = "error", duration = 3)
       return()
     }
-    res <- tryCatch(cops_console_start(node, "ssh", actor = session_user(),
-                                      auth_session = session_token()),
+    res <- tryCatch(cops_svc_console_start(node, "ssh", actor = session_user(),
+                                          auth_session = session_token()),
                     error = function(e) list(error = conditionMessage(e)))
     if (!is.null(res$error)) {
       showNotification(res$error, type = "error", duration = 5)
@@ -4486,6 +4493,10 @@ server <- function(input, output, session) {
             )
           )
         )),
+
+        tabPanel("Monitoring Integration",
+          cops_monitoring_integration_ui("monitoring_integration")
+        ),
 
         tabPanel("Time Machine",
           cops_config_workspace(

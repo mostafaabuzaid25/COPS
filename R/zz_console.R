@@ -384,7 +384,10 @@ cops_console_stop <- function(session_id) {
   on.exit(cops_console_token_unlock(), add = TRUE)
   if (!file.exists(cops_site()$console_token_file)) return(invisible(NULL))
   lines <- readLines(cops_site()$console_token_file)
-  keep <- !grepl(paste0("^", gsub("([.^$|+?()\\[\\]{*\\}])", "\\\\\\1", session_id), ":"), lines)
+  # session_id is generated from [A-Za-z0-9_-] characters, so no regex
+  # escaping is required; a literal prefix match is sufficient and avoids
+  # the previous invalid regex-escape pattern.
+  keep <- !grepl(paste0("^", session_id, ":"), lines, perl = TRUE)
   removed <- lines[!keep]
   writeLines(lines[keep], cops_site()$console_token_file)
   # Clean up the x11vnc/Xvfb/xterm for removed x/sol/ssh sessions.

@@ -25,9 +25,8 @@ cops_api_monitoring_status <- function(params, actor) {
     return(cops_error("forbidden", "Permission denied: monitoring.read"))
   }
   host <- as.character(params$host)[1L]
-  port <- if (!is.null(params$port)) as.integer(params$port)[1L] else NULL
   token <- as.character(params$token)[1L]
-  cops_svc_monitoring_status(host, port = port, token = token)
+  cops_svc_monitoring_status(host, token = token)
 }
 
 cops_api_monitoring_test <- function(params, actor) {

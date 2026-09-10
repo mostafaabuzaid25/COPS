@@ -9,8 +9,8 @@
 #'
 #' Returns the same contract as cops_node_exporter_status() but lives in the
 # service layer so the UI/REST routes do not call the integration directly.
-cops_svc_monitoring_status <- function(host, port = NULL, token = "") {
-  cops_node_exporter_status(host, port = port, token = token)
+cops_svc_monitoring_status <- function(host, token = "") {
+  cops_node_exporter_status(host, token = token)
 }
 
 #' Fetch a full snapshot from a node's exporter.

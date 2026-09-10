@@ -134,7 +134,14 @@ cops_monitoring_integration_ui <- function(id) {
 cops_monitoring_integration_server <- function(id, token = "") {
   shiny::moduleServer(id, function(input, output, session) {
     ns <- session$ns
-    status <- shiny::reactiveVal(cops_monitoring_integration_status(token))
+    status <- shiny::reactiveVal(data.frame(
+      node = character(0), host = character(0), type = character(0),
+      configured = logical(0), dns_resolved = logical(0),
+      tcp_reachable = logical(0), http_reachable = logical(0),
+      healthy = logical(0), version = character(0),
+      last_success = character(0), failure_reason = character(0),
+      stringsAsFactors = FALSE
+    ))
 
     shiny::observeEvent(input$refresh, {
       status(cops_monitoring_integration_status(token))
