@@ -130,11 +130,12 @@ cops_console_start <- function(node, type = "kvm", actor = "", auth_session = ""
            error = function(e) NULL)
 
   site <- cops_site()
-  host <- site$fnd
+  host <- cops_or_empty(site$tls_hostname, site$fnd)
+  port <- as.character(cops_or_num(site$fnd_port, 443L))
   viewer_url <- paste0(
     "https://", host, "/kvm/vnc.html",
     "?host=", host,
-    "&port=443",
+    "&port=", port,
     "&encrypt=1",
     "&path=kvm%2Fwebsockify%3Ftoken%3D", session_id,
     "&autoconnect=1",

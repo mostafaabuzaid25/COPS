@@ -8,6 +8,7 @@
 COPS_SITE_DEFAULTS <- list(
   mgmt = Sys.getenv("COPS_MGMT", "cops-mgmt"),
   fnd  = Sys.getenv("COPS_FND", "cops.example.edu"),
+  tls_hostname = Sys.getenv("COPS_TLS_HOSTNAME", Sys.getenv("COPS_FND", "cops.example.edu")),
   fnd_port = as.integer(Sys.getenv("COPS_FND_PORT", "3838")),
   shiny_port = as.integer(Sys.getenv("COPS_SHINY_PORT", "3838")),
   websockify_port = as.integer(Sys.getenv("COPS_WEBSOCKIFY_PORT", "6080")),
@@ -75,6 +76,7 @@ cops_site <- function() {
   env <- list(
     mgmt = Sys.getenv("COPS_MGMT", ""),
     fnd  = Sys.getenv("COPS_FND", ""),
+    tls_hostname = Sys.getenv("COPS_TLS_HOSTNAME", ""),
     fnd_port = as.integer(Sys.getenv("COPS_FND_PORT", "0")),
     shiny_port = as.integer(Sys.getenv("COPS_SHINY_PORT", "0")),
     websockify_port = as.integer(Sys.getenv("COPS_WEBSOCKIFY_PORT", "0")),
