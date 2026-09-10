@@ -3906,7 +3906,7 @@ server <- function(input, output, session) {
       return()
     }
     track_console_grant(res)
-    session$sendCustomMessage("open_console_window", list(url = res$viewer_url, node = res$node, console_type = res$console_type))
+    session$sendCustomMessage("open_console_window", list(url = res$viewer_url, session_id = res$session_id, node = res$node, console_type = res$console_type))
     cops_audit_log("sol_open", target = res$node, result = "initiated",
                   reason = res$session_id, actor = cops_or_dash(session_user(), "user"),
                   session_id = session_id)
@@ -4024,7 +4024,7 @@ server <- function(input, output, session) {
       return()
     }
     track_console_grant(res)
-    session$sendCustomMessage("open_console_window", list(url = res$viewer_url, node = res$node, console_type = res$console_type))
+    session$sendCustomMessage("open_console_window", list(url = res$viewer_url, session_id = res$session_id, node = res$node, console_type = res$console_type))
     cops_audit_log("kvm_open", target = res$node, result = "initiated",
                   reason = res$session_id, actor = cops_or_dash(session_user(), "user"),
                   session_id = session_id)
@@ -4046,7 +4046,7 @@ server <- function(input, output, session) {
       return()
     }
     track_console_grant(res)
-    session$sendCustomMessage("open_console_window", list(url = res$viewer_url, node = res$node, console_type = res$console_type))
+    session$sendCustomMessage("open_console_window", list(url = res$viewer_url, session_id = res$session_id, node = res$node, console_type = res$console_type))
     cops_audit_log("idrac_open", target = res$node, result = "initiated",
                   reason = res$session_id, actor = cops_or_dash(session_user(), "user"),
                   session_id = session_id)
@@ -4166,7 +4166,7 @@ server <- function(input, output, session) {
       return()
     }
     track_console_grant(res)
-    session$sendCustomMessage("open_console_window", list(url = res$viewer_url, node = res$node, console_type = res$console_type))
+    session$sendCustomMessage("open_console_window", list(url = res$viewer_url, session_id = res$session_id, node = res$node, console_type = res$console_type))
     cops_audit_log("ssh_open", target = res$node, result = "initiated",
                   reason = res$session_id, actor = cops_or_dash(session_user(), "user"),
                   session_id = session_id)

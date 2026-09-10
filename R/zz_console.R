@@ -129,22 +129,10 @@ cops_console_start <- function(node, type = "kvm", actor = "", auth_session = ""
   tryCatch(Sys.chmod(cops_site()$console_token_file, mode = "0600"),
            error = function(e) NULL)
 
-  site <- cops_site()
-  host <- cops_or_empty(site$tls_hostname, site$fnd)
-  port <- as.character(cops_or_num(site$fnd_port, 443L))
-  scheme <- if (identical(as.integer(port), 80L)) "http" else "https"
-  encrypt <- if (identical(as.integer(port), 80L)) "0" else "1"
-  viewer_url <- paste0(
-    scheme, "://", host, "/kvm/vnc.html",
-    "?host=", host,
-    "&port=", port,
-    "&encrypt=", encrypt,
-    "&path=kvm%2Fwebsockify%3Ftoken%3D", session_id,
-    "&autoconnect=1",
-    "&resize=scale",
-    "&reconnect=1",
-    "&logging=warn"
-  )
+  # The noVNC iframe path is resolved by the browser against the COPS page URL.
+  # This lets the console work through reverse proxies (e.g., Open OnDemand)
+  # without hard-coding a hostname or base path.
+  viewer_url <- "kvm/vnc.html"
 
   list(
     session_id = session_id,

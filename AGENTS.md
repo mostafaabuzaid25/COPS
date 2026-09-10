@@ -115,10 +115,11 @@ journalctl -u cops-hpc-ops-websockify -f
 
 ## Console / noVNC URLs
 
-- `R/zz_console.R` builds the noVNC `viewer_url` from `cops_site()$tls_hostname`, `cops_site()$fnd_port`, and `cops_site()$fnd`.
-- Set `COPS_FND_PORT=80` to serve the console over plain HTTP/WebSocket; `R/zz_console.R` switches the noVNC URL to `http://...` and `encrypt=0` when the port is 80.
-- Set `COPS_FND_PORT=443` (default) for HTTPS/WebSocket Secure; noVNC uses `https://...` and `encrypt=1`.
+- `R/zz_console.R` now returns a relative noVNC path (`kvm/vnc.html`) without a hostname.
+- `www/sol_terminal.js` resolves the iframe URL against `window.location` and constructs the WebSocket `path` including any reverse-proxy base path (e.g., Open OnDemand `/pun/dev/cops/`).
+- `app_server.R` passes `session_id` to the browser so the noVNC token can be appended in the browser.
 - `cops_console_start()` also puts the node name in the popup toolbar title.
+- Legacy `COPS_TLS_HOSTNAME` and `COPS_FND_PORT` are no longer used for noVNC URLs.
 
 ## Console / SHM
 

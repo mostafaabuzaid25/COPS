@@ -343,6 +343,25 @@
     if (!w) {
       alert("Pop-up blocked. Please allow pop-ups for this site to open the console.");
     } else {
+      // Resolve the noVNC iframe URL against the COPS page URL so it works
+      // through reverse proxies such as Open OnDemand without hard-coding
+      // a hostname or base path.
+      var base = window.location.href.split('#')[0].split('?')[0];
+      if (!base.match(/\/$/)) base += '/';
+      var viewer = msg.url || 'kvm/vnc.html';
+      var fullUrl;
+      if (/^https?:\/\//i.test(viewer)) {
+        fullUrl = viewer;
+      } else {
+        fullUrl = new URL(viewer, base).toString();
+      }
+      var proxyPath = window.location.pathname.replace(/^\/+/, '').replace(/\/+$/, '');
+      if (proxyPath) proxyPath += '/';
+      var wsPath = proxyPath + 'kvm/websockify?token=' + encodeURIComponent(msg.session_id || '');
+      var sep = fullUrl.indexOf('?') === -1 ? '?' : '&';
+      var encrypt = window.location.protocol === 'https:' ? '1' : '0';
+      fullUrl += sep + 'path=' + encodeURIComponent(wsPath) + '&encrypt=' + encrypt + '&autoconnect=1&resize=scale&reconnect=1&logging=warn';
+      msg.url = fullUrl;
       w.document.open();
       w.document.write(buildConsoleHtml(msg));
       w.document.close();
