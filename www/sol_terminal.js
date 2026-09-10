@@ -295,7 +295,7 @@
       '<!DOCTYPE html>',
       '<html lang="en"><head>',
       '<meta charset="utf-8">',
-      '<title></title>',
+      '<title>' + node + ' &mdash; ' + ctype + ' console</title>',
       '<style>',
       '  * { box-sizing: border-box; margin: 0; padding: 0; }',
       '  html, body { height: 100%; overflow: hidden; }',
@@ -311,7 +311,8 @@
       '  .cops-console-view iframe { width: 100%; height: 100%; border: none; }',
       '</style>',
       '</head><body>',
-      '  <div class="cops-console-toolbar" style="justify-content: flex-end;">',
+      '  <div class="cops-console-toolbar">',
+      '    <div class="cops-console-title">' + node + ' &mdash; ' + ctype + '</div>',
       '    <button class="cops-console-btn success" onclick="copsPower(\'on\')">Power ON</button>',
       '    <button class="cops-console-btn danger" onclick="copsPower(\'off\')">Power OFF</button>',
       '    <button class="cops-console-btn warning" onclick="copsPower(\'reset\')">Reset</button>',
@@ -345,7 +346,7 @@
       w.document.open();
       w.document.write(buildConsoleHtml(msg));
       w.document.close();
-      w.document.title = "";
+      w.document.title = (msg.node || "node") + " — " + ctype + " console";
       w.focus();
     }
   });
