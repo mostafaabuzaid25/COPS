@@ -393,9 +393,34 @@ def _have(cmd):
     return False
 
 
+def _exporter_version():
+    """Return the COPS version string from the environment or VERSION file."""
+    env = os.environ.get("COPS_EXPORTER_VERSION", "")
+    if env:
+        return env.strip()
+    base = os.environ.get("COPS_BASE", "/opt/COPS")
+    for cand in (os.path.join(base, "VERSION"),
+                 "/opt/COPS/VERSION",
+                 os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "VERSION")):
+        try:
+            with open(cand, "r", encoding="utf-8") as f:
+                v = f.readline().strip()
+            if v:
+                return v
+        except OSError:
+            pass
+    return "1.0.0"
+
+
 def api_health():
-    return _api(True, {"status": "up", "time": now_iso(), "version": "1",
-                       "hostname": socket.gethostname()})
+    return _api(True, {
+        "status": "ok",
+        "service": "cops-exporter",
+        "version": _exporter_version(),
+        "api_version": "v1",
+        "hostname": socket.gethostname(),
+        "time": now_iso(),
+    })
 
 
 def api_snapshot(host="", ssh_target="", node_type="cpu"):

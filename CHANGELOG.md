@@ -74,6 +74,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the parent R collector forwards this to the Fetch Progress UI, replacing
   generic "Worker did not complete" with the actual unreachable evidence.
 
+### API-first architecture — native exporter autonomy
+
+- Removed automatic native exporter deployment from `bin/cops-collect-http`.
+  The collector no longer installs, upgrades, or restarts the exporter on
+  unreachable nodes. Exporter deployment is now an explicit administrator task.
+- `bin/cops-exporter-install` and `bin/cops-exporter-standalone` remain in the
+  repository for manual administrator use; they are no longer invoked by any
+  runtime COPS collection path.
+
 ### UI
 
 - Node drawer Overview tab now shows **OS** (distro + version from

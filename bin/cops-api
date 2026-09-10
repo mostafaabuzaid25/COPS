@@ -68,6 +68,7 @@ COMMANDS = {
     "sel": {"action": False},
     "sel-clear": {"action": True},
     "sel-export": {"action": False},
+    "exporter-status": {"action": False},
 }
 
 
@@ -212,6 +213,12 @@ class Handler(BaseHTTPRequestHandler):
             node, export = m.group(1), m.group(2)
             cmd = "sel-export" if export else "sel"
             obj, code = dispatch(cmd, [node])
+            return self._send(obj, code)
+        m = re.match(r"^/api/v1/nodes/([A-Za-z0-9._-]{1,64})/exporter$",
+                     path)
+        if m:
+            node = m.group(1)
+            obj, code = dispatch("exporter-status", [node])
             return self._send(obj, code)
         self._send(envelope(False, status="not_found",
                             message="unknown endpoint", detail=path), 404)

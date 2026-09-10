@@ -14,9 +14,9 @@ The returned raw JSON is written to <raw_dir>/<hostname>.json.
 A <raw_dir>/<hostname>.started marker is written before each request so the
 parent R process can show progress.
 
-If a node is not reachable, by default this script tries to install/refresh the
-exporter via cops-exporter-install and then retries once. Nodes that still fail
-produce no .json file and are left for the parent R fallback collector.
+If a node is not reachable, an honest .missing record is written so the parent
+R collector can report exporter-unreachable state. COPS never installs or
+upgrades the exporter automatically; deployment is an administrator task.
 """
 
 import json
@@ -94,27 +94,6 @@ def fetch_one(host, ssh_targets, node_type, raw_dir, port, timeout):
     return host, "failed", "; ".join(err_log)
 
 
-def run_installer(limit_file, base_dir, workers):
-    installer = os.path.join(base_dir, "bin", "cops-exporter-install")
-    if not os.path.isfile(installer):
-        sys.stderr.write("cops-collect-http: installer not found: %s\n" % installer)
-        return 1
-
-    cmd = [
-        installer,
-        "--limit-file", limit_file,
-        "--workers", str(workers),
-    ]
-    rc, out, err = run_local(cmd, timeout=900)
-    if rc != 0:
-        sys.stderr.write("cops-collect-http: installer failed (rc=%d)\n" % rc)
-        if err:
-            sys.stderr.write(err)
-    else:
-        sys.stderr.write("cops-collect-http: installer completed\n")
-    return rc
-
-
 def main():
     if len(sys.argv) < 4:
         sys.stderr.write("usage: %s <tsv> <raw_dir> <workers> [port]\n" % sys.argv[0])
@@ -125,7 +104,6 @@ def main():
     workers = int(sys.argv[3])
     port = sys.argv[4] if len(sys.argv) > 4 else os.environ.get("COPS_EXPORTER_PORT", "3835")
     timeout = int(os.environ.get("COPS_EXPORTER_TIMEOUT", "240"))
-    install_retries = os.environ.get("COPS_COLLECT_HTTP_INSTALL", "1") != "0"
 
     if not os.path.isfile(tsv):
         sys.stderr.write("cops-collect-http: tsv not found: %s\n" % tsv)
@@ -151,9 +129,7 @@ def main():
     if not rows:
         sys.exit(0)
 
-    base_dir = os.environ.get("COPS_BASE", os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-    # First pass: attempt HTTP collection.
+    # Single pass: attempt HTTP collection. No automatic provisioning.
     results = {}
     with ThreadPoolExecutor(max_workers=workers) as pool:
         futures = {
@@ -165,29 +141,6 @@ def main():
             results[host] = (status, detail)
             if status != "ok":
                 sys.stderr.write("cops-collect-http: %s %s: %s\n" % (host, status, detail[:80]))
-
-    # Second pass (optional): provision missing exporters and retry once.
-    failed = [(host, ssh_targets, node_type) for host, ssh_targets, node_type in rows if results[host][0] != "ok"]
-    if failed and install_retries:
-        missing_file = os.path.join(raw_dir, "cops-collect-http.missing")
-        with open(missing_file, "w", encoding="utf-8") as f:
-            for host, ssh_targets, _ in failed:
-                f.write(host + "\n")
-
-        install_rc = run_installer(missing_file, base_dir, workers)
-        if install_rc == 0:
-            # Retry only the nodes the installer reported as ok. To know which
-            # succeeded, simply re-try the whole failed list; cheap for HTTP.
-            with ThreadPoolExecutor(max_workers=workers) as pool:
-                futures = {
-                    pool.submit(fetch_one, host, ssh_targets, node_type, raw_dir, port, timeout): host
-                    for host, ssh_targets, node_type in failed
-                }
-                for future in as_completed(futures):
-                    host, status, detail = future.result()
-                    results[host] = (status, detail)
-                    if status != "ok":
-                        sys.stderr.write("cops-collect-http: %s %s (retry): %s\n" % (host, status, detail[:80]))
 
     ok = sum(1 for _, (status, _) in results.items() if status == "ok")
     failed_count = len(results) - ok

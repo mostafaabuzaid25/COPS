@@ -457,7 +457,7 @@ cops_curl_post_json <- function(url, token, body) {
 #' "unknown option" errors on this host, while the system `curl` binary is
 #' reliable.  Headers with secrets are passed via a temp header file (-H @file)
 #' so the token never appears in a process list.
-cops_curl_get_json <- function(url, token = "") {
+cops_curl_get_json <- function(url, token = "", timeout = 30L) {
   bin <- Sys.which("curl")
   if (!nzchar(bin)) {
     return(list(ok = FALSE, output = "curl command not found"))
@@ -470,7 +470,7 @@ cops_curl_get_json <- function(url, token = "") {
     writeLines(paste0("X-COPS-Token: ", token), hdr)
     hdr_args <- c("-H", shQuote(paste0("@", hdr)))
   }
-  args <- c("-s", "-S", "-m", "30", "--connect-timeout", "10",
+  args <- c("-s", "-S", "-m", as.character(timeout), "--connect-timeout", "10",
             hdr_args, url)
   out <- system2(bin, args, stdout = TRUE, stderr = TRUE)
   if (!is.null(attr(out, "status"))) {
@@ -487,6 +487,152 @@ cops_curl_get_json <- function(url, token = "") {
   }
   msg <- if (!is.null(parsed$error$message)) parsed$error$message else text
   list(ok = FALSE, output = msg)
+}
+
+#' In-memory cache for per-node exporter discovery status.
+.cops_exporter_status_cache <- new.env(parent = emptyenv())
+
+#' Probe a node's native COPS exporter and return a structured status.
+#'
+#' This function never installs, upgrades, or modifies the remote node.  It is
+#' used by discovery and UI status display.
+#'
+#' Fields mirror the requested discovery contract:
+#'   configured, dns_resolved, tcp_reachable, http_reachable, authenticated,
+#'   healthy, version, api_version, compatible, last_success, last_failure,
+#'   failure_reason.
+cops_exporter_status_check <- function(host, port = NULL, token = "") {
+  ts <- function() format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+  base_status <- function(reason = "") list(configured = FALSE, dns_resolved = FALSE,
+                              tcp_reachable = FALSE, http_reachable = FALSE,
+                              authenticated = FALSE, healthy = FALSE,
+                              version = "", api_version = "",
+                              compatible = FALSE, last_success = "",
+                              last_failure = ts(), failure_reason = reason)
+  if (is.null(host) || !nzchar(host)) {
+    return(base_status("no host configured"))
+  }
+  if (is.null(port)) {
+    port <- suppressWarnings(as.integer(Sys.getenv("COPS_EXPORTER_PORT", "3835")))
+    if (is.na(port) || port < 1L) port <- 3835L
+  }
+  port <- as.integer(port)
+
+  # DNS resolution check (best-effort; curl will also report DNS failures).
+  dns_ok <- tryCatch({
+    getent <- Sys.which("getent")
+    if (!nzchar(getent)) stop("getent not available")
+    out <- system2(getent, c("hosts", host), stdout = TRUE, stderr = TRUE)
+    is.null(attr(out, "status")) && length(out) > 0L && nzchar(out[1L])
+  }, error = function(e) TRUE)
+
+  url <- sprintf("http://%s:%d/api/v1/health", host, as.integer(port))
+  res <- cops_curl_get_json(url, token = token, timeout = 15L)
+  if (!isTRUE(res$ok)) {
+    txt <- tolower(cops_or_dash(res$output, ""))
+    reason <- if (grepl("403|forbidden|unauthorized|authentication", txt)) {
+      "authentication_failed"
+    } else if (grepl("could not resolve|name or service not known|no route", txt)) {
+      dns_ok <- FALSE
+      "dns_failure"
+    } else if (grepl("connection refused", txt)) {
+      "connection_refused"
+    } else if (grepl("timeout|timed out", txt)) {
+      "timeout"
+    } else if (grepl("network is unreachable|host is down", txt)) {
+      "network_unreachable"
+    } else {
+      "exporter_unreachable"
+    }
+    return(list(configured = TRUE, dns_resolved = dns_ok,
+                tcp_reachable = dns_ok && !reason %in% c("dns_failure", "network_unreachable"),
+                http_reachable = FALSE, authenticated = FALSE, healthy = FALSE,
+                version = "", api_version = "", compatible = FALSE,
+                last_success = "", last_failure = ts(), failure_reason = reason))
+  }
+
+  data <- res$output
+  version <- cops_or_dash(data$version, "")
+  api_version <- cops_or_dash(data$api_version, "")
+  healthy <- identical(data$status, "ok") || identical(data$status, "up")
+  min_version <- Sys.getenv("COPS_EXPORTER_MIN_VERSION", "")
+  compatible <- TRUE
+  if (nzchar(min_version) && nzchar(version)) {
+    compatible <- utils::compareVersion(version, min_version) >= 0
+  }
+  list(configured = TRUE, dns_resolved = TRUE, tcp_reachable = TRUE,
+       http_reachable = TRUE,
+       authenticated = nzchar(token),
+       healthy = healthy, version = version, api_version = api_version,
+       compatible = compatible, last_success = ts(), last_failure = "",
+       failure_reason = "")
+}
+
+#' Cached per-node exporter status.
+#'
+#' Reuses the last `cops_exporter_status_check()` result for the same
+#' host/port for `ttl_seconds` to avoid discovery storms during UI polling.
+cops_exporter_status <- function(host, port = NULL, token = "", ttl_seconds = 30) {
+  key <- paste(cops_or_dash(host, ""), as.integer(port %||% 3835L), sep = ":")
+  now <- as.numeric(Sys.time())
+  old <- .cops_exporter_status_cache[[key]]
+  if (!is.null(old) && !isTRUE(old$force) && (now - old$time) < ttl_seconds) {
+    return(old$value)
+  }
+  val <- cops_exporter_status_check(host, port = port, token = token)
+  .cops_exporter_status_cache[[key]] <- list(time = now, value = val)
+  val
+}
+
+#' Resolve a node name to its exporter target candidates and return status.
+#'
+#' Used by the central API (`bin/cops-api`) to answer
+#' `GET /api/v1/nodes/<node>/exporter` without exposing credentials or running
+#' installation commands.
+cops_node_exporter_status <- function(node, token = "") {
+  node <- cops_validate_node(node)
+  if (is.null(node)) {
+    return(list(ok = FALSE, error = list(status = "invalid_request",
+                                         message = "invalid node name")))
+  }
+  port <- suppressWarnings(as.integer(Sys.getenv("COPS_EXPORTER_PORT", "3835")))
+  if (is.na(port) || port < 1L) port <- 3835L
+
+  hosts <- character(0)
+  if (exists("cops_read_inventory", mode = "function")) {
+    racks <- tryCatch(cops_read_inventory(), error = function(e) NULL)
+    if (!is.null(racks) && "hostname" %in% names(racks)) {
+      row <- racks[tolower(racks$hostname) == tolower(node), , drop = FALSE]
+      if (nrow(row) == 0L && node %in% racks$hostname) {
+        row <- racks[racks$hostname == node, , drop = FALSE]
+      }
+      if (nrow(row) > 0L) {
+        for (field in c("ssh_host", "high_bw", "low_bw", "hostname")) {
+          if (field %in% names(row)) {
+            h <- cops_or_dash(row[[field]][1L], "")
+            if (nzchar(h) && !h %in% hosts) hosts <- c(hosts, h)
+          }
+        }
+      }
+    }
+  }
+  if (length(hosts) == 0L) hosts <- node
+
+  best <- NULL
+  best_score <- -1L
+  for (h in hosts) {
+    st <- cops_exporter_status_check(h, port = port, token = token)
+    score <- as.integer(st$http_reachable) * 100L +
+             as.integer(st$tcp_reachable) * 10L +
+             as.integer(st$dns_resolved) * 1L
+    if (score > best_score) {
+      best <- st
+      best_score <- score
+    }
+    if (score >= 100L) break
+  }
+  list(ok = TRUE, data = c(list(node = node, host = best$configured %||% ""), best),
+       error = NULL)
 }
 
 #' Discover the Slurm cluster name from a head node's exporter API.

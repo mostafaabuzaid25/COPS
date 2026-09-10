@@ -79,15 +79,15 @@ fails closed — POST actions are refused.
 | Single-node refresh (`bin/cops-refresh-node`) | `cops-collect-one-node` (SSH) | `GET /` on the node exporter |
 | SEL live in-band (`bin/cops-sel-live`) | `ssh` discovery + `pdsh -R ssh` fan-out | `bin/cops-sel-discover` + `bin/cops-sel-fanout` over exporter HTTP |
 | Watched-service monitor (`cops_service_monitor_refresh`) | `pdsh` + `systemctl show` | `GET /api/v1/services?names=...` per host |
-| HTTP-miss node fallback (`cops_collect_nodes`) | automatic legacy SSH/IPMI retry | none — honest failed/missing records; `COPS_LEGACY_SSH_FALLBACK=1` is an explicit operator opt-in |
+| HTTP-miss node fallback (`cops_collect_nodes`) | automatic legacy SSH/IPMI retry, plus auto-install of the exporter | honest failed/missing records only; COPS never installs or upgrades the exporter at runtime; `COPS_USE_HTTP_COLLECTOR=0` enables explicit operator SSH/IPMI fallback |
 
 ## Remaining SSH (intentional)
 
 - `cops_console_start_ssh()` / `xterm -e ssh` — interactive operator console
   (interactive ops path, still authenticated + audited).
-- `bin/cops-exporter-install`, `bin/cops-tunnel-start` — bootstrap/deployment
-  tooling, outside normal runtime.  `bin/cops-exporter-standalone` generates
-  a self-contained installer (exporter embedded) downloadable from Config >
+- `bin/cops-exporter-install`, `bin/cops-tunnel-start` — administrator-only
+  bootstrap/deployment tooling, never invoked by COPS runtime.  `bin/cops-exporter-standalone`
+  generates a self-contained installer (exporter embedded) downloadable from Config >
   Infrastructure & Collection > Node exporter for manual node bring-up.
 - `cops_collect_ssh()` / `cops-collect-one-node` / `exec_pdsh` legacy path —
   only reachable via explicit `COPS_NODE_COLLECTOR=0` or
@@ -115,7 +115,9 @@ fails closed — POST actions are refused.
 - SEL/SOL/power over Redfish where BMC firmware supports it (evaluate
   `bin/cops-collect-one-node` Redfish path for promotion).
 - `bin/cops-api` route expansion: `/api/v1/nodes`, `/api/v1/source-states`,
-  `/api/v1/refresh`, rule/incident/outbox read APIs.
-- Interactive SSH console: keep, or evaluate a websockify-proxied terminal
-  behind the existing auth boundary.
-- Provisioning: distribute `exporter.token` via `cops-exporter-install`.
+  `/api/v1/refresh`, `/api/v1/nodes/<node>/exporter`, rule/incident/outbox read APIs.
+- Interactive SSH console: move to a websockify-proxied terminal behind the
+  central API (`/api/v1/terminal/sessions`) so the browser never establishes a
+  direct SSH connection.
+- Exporter discovery/status UI: surface per-node exporter reachability, version,
+  and compatibility without running installation commands.
