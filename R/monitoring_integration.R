@@ -77,12 +77,14 @@ cops_monitoring_integration_test <- function(node, token = "") {
 #' Return the recommended exporter configuration as a character vector.
 cops_monitoring_integration_instructions <- function() {
   c(
-    "COPS does not install or manage the native exporter automatically.",
+    "COPS can deploy or upgrade the exporter from Config > Infrastructure > Install Exporter.",
+    "For a single node, run the installer directly from the management host:",
     "",
-    "Required per-node setup:",
+    "  /opt/COPS/bin/cops-exporter-install --install --limit <node>",
+    "",
+    "Manual per-node setup (for sites that prefer no automation):",
     "  1. Copy bin/cops-exporter to /usr/local/bin/cops-exporter on the node.",
     "  2. Create /etc/systemd/system/cops-exporter.service (see docs/installation.md).",
-    "     When ready, Config > FETCH DATA will deploy/upgrade the exporter for you.",
     "  3. Create /etc/cops-hpc-ops/exporter.token with the shared action token.",
     "  4. systemctl daemon-reload && systemctl enable --now cops-exporter.service",
     "  5. Open the exporter port (default 3835) to the COPS management host only.",
@@ -93,7 +95,7 @@ cops_monitoring_integration_instructions <- function() {
     "Expected output: ok",
     "",
     "The 'Test Connection' button on this page verifies HTTP connectivity only;",
-    "it will never install or modify software on the target node."
+    "it never installs or modifies the target node."
   )
 }
 
@@ -106,7 +108,10 @@ cops_monitoring_integration_ui <- function(id) {
     shiny::h2("Monitoring Integration / Exporter Setup"),
     shiny::p("COPS collects operating-system telemetry through a native HTTP exporter ",
              "that must be installed and configured by the site administrator. ",
-             "COPS will never install, upgrade, or modify the exporter for you."),
+             "Use Config > Infrastructure > ", shiny::tags$strong("Install Exporter"),
+             " to deploy/upgrade the exporter on the whole fleet, or run ",
+             shiny::tags$code("bin/cops-exporter-install --install --limit <node>"),
+             " for one-off manual deployment."),
     shiny::hr(),
     shiny::h3("Manual Installation Instructions"),
     shiny::verbatimTextOutput(ns("instructions")),

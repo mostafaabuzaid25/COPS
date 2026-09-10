@@ -4480,16 +4480,18 @@ server <- function(input, output, session) {
             uiOutput("cfg_cluster_form")
           ),
           cops_config_panel("Node exporter",
-            subtitle = "Exporter deployment is an administrator task. COPS discovers and reports exporter health; it does not install or upgrade the binary automatically.",
+            subtitle = "Fleet-wide exporter deploy/upgrade is an explicit administrator action.",
             icon_name = "server",
             div(class = "cops-muted",
-              "To deploy manually on a target node:", tags$br(),
-              "1. Copy ", tags$code("bin/cops-exporter"), " to ", tags$code("/usr/local/bin/cops-exporter"), ".", tags$br(),
-              "2. Install ", tags$code("python3"), " and optionally ", tags$code("ipmitool"), " (the exporter still works without local IPMI).", tags$br(),
-              "3. Create a systemd unit that runs ", tags$code("/usr/local/bin/cops-exporter"), " with the desired ", tags$code("COPS_EXPORTER_ALLOW"), " CIDR list.", tags$br(),
-              "4. Open the listening port (default 3835/tcp) in the node firewall.", tags$br(),
-              "5. Place the shared action token in ", tags$code("/etc/cops-hpc-ops/exporter.token"), " if Slurm drain/resume or SEL clear actions are required.", tags$br(),
-              "6. Start the service and verify with ", tags$code("curl http://<node>:3835/api/v1/health"), "."
+              tags$strong("Fleet-wide: "), "Click the ", tags$strong("Install Exporter"), " button below. It runs ",
+              tags$code("bin/cops-exporter-install --install"), " on all inventory nodes.", tags$br(), tags$br(),
+              tags$strong("One-off node: "), "Run from the management host:", tags$br(),
+              tags$code("/opt/COPS/bin/cops-exporter-install --install --limit <node>"), tags$br(), tags$br(),
+              tags$strong("Verify: "), tags$code("curl -s --max-time 15 http://<node>:3835/api/v1/health")
+            ),
+            div(class = "cops-config-panel-footer",
+              actionButton("cfg_install_exporter", "Install Exporter",
+                           icon = icon("server"), class = "btn btn-sm btn-success")
             )
           )
         )),
@@ -6201,26 +6203,15 @@ server <- function(input, output, session) {
       return()
     }
     # --- One-button FETCH DATA --------------------------------------------
-    # First deploy/upgrade the native exporter on all inventory nodes, then
-    # start the normal BMC/OS/scheduler collection cycle.  The install step
-    # requires the explicit --install flag so it cannot be triggered by the
-    # scheduled refresh path or by any other UI button.
-    install_script <- file.path(getwd(), "bin", "cops-exporter-install")
-    fetch_script <- file.path(getwd(), "bin", "cops-fetch-missing")
-    if (!file.exists(install_script)) {
-      showNotification("Exporter installer not found", type = "error", duration = 5)
-      return()
-    }
-    if (!file.exists(fetch_script)) {
+    script <- file.path(getwd(), "bin", "cops-fetch-missing")
+    if (!file.exists(script)) {
       showNotification("Fetch script not found", type = "error", duration = 5)
       return()
     }
     stamp <- format(Sys.time(), "%Y%m%d_%H%M%OS3")
     base <- file.path(tempdir(), paste0("cops-fetch-", stamp))
     initiate_running(TRUE)
-    cmd <- sprintf("%s --install ; Rscript %s --all -vv",
-                   install_script, shQuote(fetch_script))
-    started <- cops_start_background(cmd,
+    started <- cops_start_background(sprintf("Rscript %s --all -vv", shQuote(script)),
                                     paste0(base, ".out"), paste0(base, ".err"),
                                     paste0(base, ".pid"))
     if (!started) {
@@ -6229,6 +6220,29 @@ server <- function(input, output, session) {
       return()
     }
     showNotification("FETCH DATA started — BMC, operating-system, and scheduler collection is streaming below.",
+                     type = "message", duration = 5)
+  }, ignoreInit = TRUE)
+
+  # --- Install/upgrade the native node exporter on all inventory nodes ------
+  observeEvent(input$cfg_install_exporter, {
+    if (!cops_guard_capability(authenticated, session_user, "collection:run", session,
+                               session_token)) return()
+    install_script <- file.path(getwd(), "bin", "cops-exporter-install")
+    if (!file.exists(install_script)) {
+      showNotification("Exporter installer not found", type = "error", duration = 5)
+      return()
+    }
+    stamp <- format(Sys.time(), "%Y%m%d_%H%M%OS3")
+    base <- file.path(tempdir(), paste0("cops-exporter-install-", stamp))
+    cmd <- sprintf("%s --install", install_script)
+    started <- cops_start_background(cmd,
+                                    paste0(base, ".out"), paste0(base, ".err"),
+                                    paste0(base, ".pid"))
+    if (!started) {
+      showNotification("Exporter install could not start", type = "error", duration = 5)
+      return()
+    }
+    showNotification("Exporter install/upgrade started in the background. Progress is written to the temp log; run a manual verify with --limit if testing a single node.",
                      type = "message", duration = 5)
   }, ignoreInit = TRUE)
 

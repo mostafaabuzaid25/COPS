@@ -145,11 +145,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `bin/cops-exporter-install` now requires the `--install` flag to perform
   remote deployment or upgrade of the exporter.  Without the flag it only prints
-  the manual setup steps and exits.  The only COPS flow that calls it with
-  `--install` is **Config > FETCH DATA**; scheduled refresh and other collection
-  paths never invoke it.
-- Clicking **Config > FETCH DATA** first runs `bin/cops-exporter-install --install`
-  to deploy/upgrade the exporter on all inventory nodes, then starts the normal
+  the manual setup steps and exits.  The only COPS UI that calls it with
+  `--install` is the new **Config > Infrastructure > Install Exporter** button;
+  scheduled refresh, FETCH DATA, and the regular HTTP collector never invoke it.
+- A new **Install Exporter** button in **Config > Infrastructure > Node exporter**
+  runs `bin/cops-exporter-install --install` on the whole inventory in the
+  background.  **Config > FETCH DATA** reverts to starting only the normal
   BMC, operating-system, and scheduler collection cycle.
 - New `R/monitoring_integration.R` module provides the "Monitoring Integration"
   admin page data and a Shiny module (`cops_monitoring_integration_ui` /

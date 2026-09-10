@@ -138,9 +138,9 @@ journalctl -u cops-hpc-ops-websockify -f
   and console.  Direct SSH/pdsh/SCP/rpms are no longer automatic fallbacks.
 - `bin/cops-exporter-install` requires the `--install` flag to actually deploy
   or upgrade the exporter on remote nodes.  Without the flag it only prints
-  the manual installation steps and exits.  The only COPS flow that calls it
-  with `--install` is **Config > FETCH DATA**; scheduled refresh and other
-  collection paths never invoke it.
+  the manual installation steps and exits.  The only COPS UI that calls it
+  with `--install` is the **Config > Infrastructure > Install Exporter** button;
+  scheduled refresh, FETCH DATA, and the regular HTTP collector never invoke it.
 - `cops_transport_ssh()` now requires `COPS_USE_TRANSPORT_SSH=1`.  Without it
   the legacy SSH transport is disabled and returns an error.
 - New backend integration endpoints are configured in `config/integrations.yml`

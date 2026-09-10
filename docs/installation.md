@@ -167,10 +167,11 @@ The listener must not be `0.0.0.0:3838` or `[::]:3838`.
 
 ## Deploy the node exporter
 
-COPS can deploy or upgrade the exporter from **Config > FETCH DATA**, which runs
-`bin/cops-exporter-install --install` before the collection cycle.  That
-install-on-demand step is the only automatic COPS deployment path; the scheduled
-refresh service and the regular HTTP collector never call the installer.
+COPS can deploy or upgrade the exporter on demand via **Config > Infrastructure >
+Install Exporter**, which runs `bin/cops-exporter-install --install`.  That
+button is the only COPS UI that triggers remote installation; the scheduled
+refresh service, the regular HTTP collector, and **Config > FETCH DATA** never
+call the installer.
 
 Administrators can also run the installer directly, or place the binary and
 service unit by hand.
@@ -178,9 +179,10 @@ service unit by hand.
 ### One-click deployment from COPS
 
 1. Make sure the COPS management host has SSH key access to every target node.
-2. Go to **Config > FETCH DATA** and click the button.
-3. COPS will first deploy/upgrade the exporter on the inventory, then start the
-   BMC, operating-system, and scheduler collection cycle.
+2. Go to **Config > Infrastructure > Node exporter** and click the
+   **Install Exporter** button.
+3. COPS will deploy/upgrade the exporter on the whole inventory in the
+   background.
 
 ### Minimal manual deployment
 

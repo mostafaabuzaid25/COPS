@@ -182,8 +182,12 @@ expect_match(app_server_text, "cops-exporter-install",
              "app_server.R references the exporter installer")
 expect_match(app_server_text, "--install",
              "app_server.R passes --install to the exporter installer")
+expect_match(app_server_text, "cfg_install_exporter",
+             "app_server.R has a dedicated Install Exporter button")
 expect_match(app_server_text, "cfg_initiate",
-             "app_server.R only triggers exporter install from FETCH DATA")
+             "app_server.R has the existing FETCH DATA handler")
+expect_no_match(app_server_text, "cops-exporter-install --install.*cfg_initiate",
+                "FETCH DATA does not chain the exporter install")
 
 # --- app sources load the new architecture modules ----------------------------
 
