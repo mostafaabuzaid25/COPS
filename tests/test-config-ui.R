@@ -11,6 +11,7 @@ expect <- function(value, message) if (!isTRUE(value)) stop(message, call. = FAL
 
 surfaces <- list(
   authentication = cops_auth_config_ui(),
+  security = cops_security_config_ui(),
   users = cops_user_access_ui()
 )
 for (name in names(surfaces)) {

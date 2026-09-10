@@ -4420,6 +4420,7 @@ server <- function(input, output, session) {
       tabsetPanel(id = "config_tabs", type = "tabs",
         tabPanel("Inventory", uiOutput("inventory_view")),
         tabPanel("Auth Status", cops_auth_config_ui()),
+        tabPanel("Security", cops_security_config_ui()),
         tabPanel("Users & Access", cops_user_access_ui()),
         tabPanel("User Activity",
           cops_config_workspace(
