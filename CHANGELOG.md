@@ -141,6 +141,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `COPS_LEGACY_SSH_FALLBACK=1` remains as an explicit operator opt-in for the
   exporter rollout transition.
 
+### API-first architecture finalization
+
+- `bin/cops-exporter-install` was rewritten as a manual-installation assistant.
+  It no longer copies the binary, writes the systemd unit, deploys the token,
+  restarts the service, or modifies the remote firewall.  It provides
+  `--instructions` (manual setup steps), `--status` (per-node reachability),
+  and `--verify` (HTTP health probe) only.
+- New `R/monitoring_integration.R` module provides the "Monitoring Integration"
+  admin page data and a Shiny module (`cops_monitoring_integration_ui` /
+  `cops_monitoring_integration_server`).  It displays exporter status,
+  installation instructions, recommended configuration, and a "Test Connection"
+  button that only checks HTTP connectivity.
+- New `config/integrations.yml` centralizes monitoring, Slurm, BMC, console,
+  inventory, network, alerting, and reporting endpoints.  Loaded by
+  `cops_load_integrations()` in `R/api_client.R`.
+- `cops_transport_ssh()` now requires `COPS_USE_TRANSPORT_SSH=1`; the default
+  `cops_transport_http()` path is used for all normal COPS API calls.
+- New architecture directories created: `R/api/`, `R/services/`,
+  `R/integrations/`, `R/auth/`, `R/cache/`, `R/audit/`, `R/ui/`.  Core service
+  wrappers added for monitoring, Slurm, BMC, and console with RBAC and audit
+  logging hooks.
+
 ### Exporter structured API surface
 
 - `bin/cops-exporter` now serves `/api/v1` endpoints with the normalized

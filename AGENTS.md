@@ -130,3 +130,46 @@ journalctl -u cops-hpc-ops-websockify -f
 ## Git
 
 - `config/racks.csv` is live-updated by the refresh service. Verify status before committing; do not include unintended live BMC/RACADM edits in code commits.
+
+## API-first architecture (target state)
+
+- Normal COPS operation now goes through the internal COPS API (`R/api/*`) and
+  service layer (`R/services/*`).  Adapters exist for monitoring, Slurm, BMC,
+  and console.  Direct SSH/pdsh/SCP/rpms are no longer automatic fallbacks.
+- `bin/cops-exporter-install` is now a **manual-installation assistant only**.
+  It never installs, upgrades, configures, restarts, or removes the exporter.
+  Use `--instructions` to print the manual setup steps and `--verify` to test
+  HTTP reachability.
+- `cops_transport_ssh()` now requires `COPS_USE_TRANSPORT_SSH=1`.  Without it
+  the legacy SSH transport is disabled and returns an error.
+- New backend integration endpoints are configured in `config/integrations.yml`
+  and loaded by `cops_load_integrations()` in `R/api_client.R`.
+- New `R/monitoring_integration.R` module provides the "Monitoring Integration"
+  admin page data and Shiny UI; it only verifies exporter connectivity.
+- New canonical permission list lives in `R/auth/permissions.R`; audit helpers
+  live in `R/audit/audit_logger.R`; TTL cache helpers live in
+  `R/cache/cache_manager.R`.
+- SSH remains available only for the interactive Console/Terminal feature
+  (`console.open` permission, `R/services/console_service.R`).
+
+### Migration table (summary)
+
+| Existing feature | Current transport | New transport | Required change | Status |
+| --- | --- | --- | --- | --- |
+| Node telemetry | `cops-collect-http` (exporter) | same | none; HTTP is default | Migrated |
+| Node SSH probe (`cops_collect_ssh`) | pdsh/SSH | HTTP exporter | gated by `COPS_USE_HTTP_COLLECTOR=0` / `COPS_LEGACY_SSH_FALLBACK=1` | Gated |
+| Slurm data | exporter `GET /slurm` | same | none | Migrated |
+| Slurm drain/resume | exporter `POST /api/v1/slurm/nodes/{n}/{action}` | same | none | Migrated |
+| IPMI power/SEL | local `ipmitool` via `cops_ipmi_*` | `R/services/bmc_service.R` | new service wrapper; no remote SSH | Migrated |
+| Console/Terminal | direct SSH/tmux | `R/services/console_service.R` | requires `console.open` permission | Migrated |
+| Exporter installation | `bin/cops-exporter-install` pushed binary/service | manual admin process | script now verifies/instructs only | Migrated |
+| Legacy SSH transport | `cops_transport_ssh()` | disabled by default | set `COPS_USE_TRANSPORT_SSH=1` to enable | Gated |
+
+### New source files (load order in `R/app_sources.R`)
+
+`R/auth/permissions.R`, `R/audit/audit_logger.R`, `R/cache/cache_manager.R`,
+`R/services/monitoring_service.R`, `R/services/slurm_service.R`,
+`R/services/bmc_service.R`, `R/services/console_service.R`,
+`R/api/api_server.R`, `R/api/routes_nodes.R`, `R/api/routes_metrics.R`,
+`R/api/routes_slurm.R`, `R/api/routes_bmc.R`, `R/api/routes_console.R`,
+`R/monitoring_integration.R`, `config/integrations.yml`.

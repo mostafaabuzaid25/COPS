@@ -105,6 +105,39 @@ COPS_CLUSTERS_CACHE <- list(path = NULL, mtime = NULL, data = NULL)
 
 COPS_CLUSTERS_CFG <- cops_load_clusters()
 
+# --- backend integration endpoints -------------------------------------------
+# Loaded from config/integrations.yml (when present) and overridable by env.
+# This moves monitoring, slurm, bmc, and console endpoints out of hard-coded
+# defaults and into explicit configuration.
+
+cops_load_integrations <- function() {
+  defaults <- list(
+    monitoring = list(enabled = TRUE, api_url = "", timeout = 5),
+    slurm = list(enabled = TRUE, api_url = "", timeout = 30),
+    bmc = list(enabled = TRUE, provider = "ipmi", api_url = "", timeout = 10),
+    console = list(enabled = TRUE, protocol = "ssh", idle_timeout_minutes = 15),
+    inventory = list(enabled = TRUE, api_url = "", timeout = 30),
+    network = list(enabled = TRUE, api_url = "", timeout = 30),
+    alerting = list(enabled = TRUE, api_url = "", timeout = 10),
+    reporting = list(enabled = TRUE, api_url = "", timeout = 60)
+  )
+  site <- if (exists("cops_site")) tryCatch(cops_site(), error = function(e) list()) else list()
+  path <- file.path(Sys.getenv("COPS_APP_DIR", "/opt/COPS"), "config", "integrations.yml")
+  if (!file.exists(path)) {
+    path <- Sys.getenv("COPS_INTEGRATIONS_CONFIG", "")
+  }
+  if (!nzchar(path) || !file.exists(path)) {
+    return(cops_merge_site(defaults, site$integrations %||% list()))
+  }
+  tryCatch({
+    y <- yaml::read_yaml(path)
+    if (!is.list(y)) y <- list()
+    cops_merge_site(defaults, y)
+  }, error = function(e) defaults)
+}
+
+COPS_INTEGRATIONS <- cops_load_integrations()
+
 # Build named vectors for backward compatibility
 COPS_SLURM_HEADS <- setNames(
   sapply(COPS_CLUSTERS_CFG$clusters, function(c) c$head_node),
@@ -1236,7 +1269,22 @@ cops_extract_json <- function(lines) {
 #' The rack layout is NOT passed to the backend: it is loaded locally by
 #' rack_config.R and merged into the snapshot in app.R.  This keeps the rack
 #' file on the COPS management node without writing anything to the Slurm head nodes.
+#' Return TRUE only when the legacy SSH transport has been explicitly enabled.
+#'
+#' Normal COPS operation uses the HTTP API.  SSH transport is reserved for
+#' troubleshooting and is enabled only by COPS_USE_TRANSPORT_SSH=1.
+cops_ssh_transport_allowed <- function() {
+  identical(Sys.getenv("COPS_USE_TRANSPORT_SSH"), "1")
+}
+
 cops_transport_ssh <- function(args) {
+  # SSH transport is an explicit operator opt-in.  Normal COPS operation goes
+  # through the HTTP API (cops_transport_http).  This prevents an unavailable
+  # API from silently switching to SSH.
+  if (!cops_ssh_transport_allowed()) {
+    return(list(lines = c("SSH transport is disabled; set COPS_USE_TRANSPORT_SSH=1 to enable."),
+                status = 127L))
+  }
   # The collector runs locally on the COPS management node and dispatches to
   # configured head nodes for Slurm, and to BMCs/compute nodes directly.
   collector <- COPS_CONFIG$collector

@@ -1,0 +1,55 @@
+# COPS backend integration endpoints.
+#
+# This file moves monitoring, Slurm, BMC, console, and other backend endpoints
+# out of the source code and into configuration.  COPS uses these URLs and
+# settings to reach the native HTTP exporter on each node, the Slurm head node
+# exporter, and any external API backends.
+#
+# NOTE: COPS does NOT automatically install, upgrade, configure, restart, or
+# remove any exporter or monitoring agent.  Manual installation is an
+# administrator responsibility.  See Config > Monitoring Integration in the UI.
+
+monitoring:
+  enabled: true
+  api_url: ""               # per-node exporter base URL; actual node name is appended
+  port: 3835
+  timeout: 5
+  scrape_timeout: 240
+
+slurm:
+  enabled: true
+  api_url: ""               # cluster head node exporter; cluster name is appended
+  port: 3835
+  timeout: 30
+
+bmc:
+  enabled: true
+  provider: ipmi
+  api_url: ""               # not used for ipmi; local ipmitool on the COPS management node
+  timeout: 10
+
+console:
+  enabled: true
+  protocol: ssh
+  idle_timeout_minutes: 15
+  max_sessions_per_user: 4
+
+inventory:
+  enabled: true
+  api_url: ""
+  timeout: 30
+
+network:
+  enabled: true
+  api_url: ""
+  timeout: 30
+
+alerting:
+  enabled: true
+  api_url: ""
+  timeout: 10
+
+reporting:
+  enabled: true
+  api_url: ""
+  timeout: 60

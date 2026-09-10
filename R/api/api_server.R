@@ -1,0 +1,32 @@
+# R/api/api_server.R — COPS internal API router.
+#
+# Routes incoming internal API requests to the appropriate service layer.
+# This file is the single entry point for the COPS API; the Shiny frontend
+# calls functions in this module instead of running commands directly.
+
+cops_api_dispatch <- function(endpoint, params = list(), actor = "", session = "") {
+  switch(endpoint,
+    "nodes.list"          = cops_api_nodes_list(params),
+    "nodes.status"        = cops_api_node_status(params, actor),
+    "metrics.read"        = cops_api_metrics(params, actor),
+    "slurm.status"        = cops_api_slurm_status(params, actor),
+    "slurm.drain"         = cops_api_slurm_drain(params, actor),
+    "slurm.resume"        = cops_api_slurm_resume(params, actor),
+    "bmc.power"           = cops_api_bmc_power(params, actor),
+    "bmc.status"          = cops_api_bmc_status(params, actor),
+    "sel.read"            = cops_api_sel_read(params, actor),
+    "sel.clear"           = cops_api_sel_clear(params, actor),
+    "console.open"        = cops_api_console_open(params, actor, session),
+    "console.close"       = cops_api_console_close(params, actor),
+    "monitoring.status"   = cops_api_monitoring_status(params, actor),
+    "monitoring.test"     = cops_api_monitoring_test(params, actor),
+    list(ok = FALSE, error = list(status = "not_found", message = paste("Unknown endpoint:", endpoint)))
+  )
+}
+
+cops_api_nodes_list <- function(params) {
+  racks <- tryCatch(cops_read_inventory(), error = function(e) NULL)
+  if (is.null(racks)) return(cops_error("not_configured", "No inventory"))
+  hosts <- if ("hostname" %in% names(racks)) racks$hostname else character(0)
+  list(ok = TRUE, data = list(nodes = as.character(hosts)), error = NULL)
+}

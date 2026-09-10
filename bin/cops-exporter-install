@@ -1,35 +1,36 @@
 #!/usr/bin/env python3
-"""cops-exporter-install: push the COPS native exporter to inventory nodes.
+"""cops-exporter-install: MANUAL exporter installation assistant.
+
+IMPORTANT: COPS no longer installs, upgrades, configures, restarts, or removes
+exporters on remote nodes.  This script is a documentation and verification
+tool only.  Administrators must install the exporter manually on each node.
 
 Usage:
-    ./bin/cops-exporter-install
-    ./bin/cops-exporter-install --allow 10.16.4.0/22,129.22.0.0/16
-    ./bin/cops-exporter-install --limit comp349,comp350
-    ./bin/cops-exporter-install --workers 16 --verify
+    ./bin/cops-exporter-install --verify          (default; test HTTP reachability)
+    ./bin/cops-exporter-install --status          (print installation status for all nodes)
+    ./bin/cops-exporter-install --instructions    (print manual install guide)
+    ./bin/cops-exporter-install --limit node1,node2
+    ./bin/cops-exporter-install --inventory /etc/cops-hpc-ops/racks.csv
 
-The script reads the COPS rack inventory, installs the exporter binary, writes a
-systemd service, and verifies each node answers on the exporter port.
+This script never writes to, restarts, or modifies any remote node.
 """
 
 import argparse
 import csv
 import os
 import re
+import socket
 import subprocess
 import sys
-import tempfile
 import textwrap
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 
 DEFAULT_INVENTORY = "/etc/cops-hpc-ops/racks.csv"
-DEFAULT_SOURCE = os.path.join(
-    os.environ.get("COPS_BASE", "/opt/COPS"), "bin", "cops-exporter"
-)
+DEFAULT_PORT = int(os.environ.get("COPS_EXPORTER_PORT", "3835"))
 DEFAULT_REMOTE_BIN = "/usr/local/bin/cops-exporter"
 DEFAULT_REMOTE_SERVICE = "/etc/systemd/system/cops-exporter.service"
-DEFAULT_PORT = "3835"
-DEFAULT_ADDRESS = "0.0.0.0"
+DEFAULT_REMOTE_TOKEN = "/etc/cops-hpc-ops/exporter.token"
 
 
 def now_iso():
@@ -41,70 +42,49 @@ def log(fmt, *args):
     sys.stdout.flush()
 
 
-def run_local(cmd, timeout=30, input_text=None):
-    try:
-        p = subprocess.run(
-            cmd,
-            input=input_text.encode("utf-8") if input_text is not None else None,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=timeout,
-        )
-        return p.returncode, p.stdout.decode("utf-8", errors="replace"), p.stderr.decode("utf-8", errors="replace")
-    except subprocess.TimeoutExpired:
-        return 124, "", "timeout"
-    except Exception as e:
-        return 255, "", str(e)
+def discover_nodes(inventory, limit, exclude_types):
+    nodes = []
+    if not os.path.isfile(inventory):
+        log("error: inventory not found: %s", inventory)
+        return nodes
+    with open(inventory, "r", encoding="utf-8", errors="replace") as f:
+        reader = csv.DictReader(f)
+        for row in reader:
+            hostname = (row.get("hostname") or "").strip()
+            if not hostname:
+                continue
+            if limit and hostname not in limit:
+                continue
+            node_type = (row.get("type") or "").strip().lower()
+            if node_type in exclude_types:
+                continue
+            targets = []
+            for cand in (row.get("ssh_host"), row.get("high_bw"), row.get("low_bw"), row.get("hostname")):
+                if cand:
+                    cand = cand.strip()
+                    if cand and cand not in targets:
+                        targets.append(cand)
+            nodes.append({
+                "hostname": hostname,
+                "targets": targets or [hostname],
+                "type": node_type,
+            })
+    return nodes
 
 
-def ssh(host, command, timeout=20, input_text=None, ssh_options=None):
-    opts = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "LogLevel=QUIET"]
-    if ssh_options:
-        opts += ssh_options
-    cmd = ["ssh"] + opts + [host]
-    if isinstance(command, list):
-        cmd += command
-    elif command:
-        cmd += [command]
-    return run_local(cmd, timeout=timeout, input_text=input_text)
-
-
-def scp(source, host, dest, timeout=60):
-    cmd = [
-        "scp",
-        "-o", "BatchMode=yes",
-        "-o", "ConnectTimeout=10",
-        "-o", "LogLevel=QUIET",
-        source,
-        "%s:%s" % (host, dest),
-    ]
-    return run_local(cmd, timeout=timeout)
-
-
-def write_remote_file(host, path, content, mode=None, timeout=20):
-    """Write a file on a remote node via ssh cat."""
-    script = "cat > %s" % path
-    if mode:
-        script += " && chmod %s %s" % (mode, path)
-    rc, out, err = ssh(host, ["/bin/sh", "-c", script], timeout=timeout, input_text=content)
-    return rc, out, err
-
-
-def service_unit(port, address, allow_list, allow_file, extra_env=None):
+def service_unit(port, address, allow, allow_file, protected=False):
     env = []
-    if port and port != "3835":
+    if port != 3835:
         env.append("Environment=COPS_EXPORTER_PORT=%s" % port)
-    if address and address != "0.0.0.0":
+    if address != "0.0.0.0":
         env.append("Environment=COPS_EXPORTER_ADDRESS=%s" % address)
-    if allow_list:
-        # Quote the CIDR list because it may contain slashes.
-        env.append('Environment="COPS_EXPORTER_ALLOW=%s"' % allow_list)
+    if allow:
+        env.append('Environment="COPS_EXPORTER_ALLOW=%s"' % allow)
     if allow_file:
         env.append("Environment=COPS_EXPORTER_ALLOW_FILE=%s" % allow_file)
-    for item in extra_env or []:
-        env.append("Environment=%s" % item)
+    if protected:
+        env.append("Environment=COPS_EXPORTER_PROTECTED=1")
     env_block = "\n" + "\n".join(env) if env else ""
-
     return textwrap.dedent("""\
         [Unit]
         Description=COPS node exporter
@@ -121,404 +101,161 @@ def service_unit(port, address, allow_list, allow_file, extra_env=None):
         """) % (DEFAULT_REMOTE_BIN, env_block)
 
 
-def management_ips():
-    """Return non-loopback IPv4 addresses of the current (management) host.
-
-    These are the only addresses that should be able to reach the exporter,
-    so each node can be locked to the COPS management host.
-    """
-    rc, out, _ = run_local(["ip", "-o", "-4", "addr", "show", "scope", "global"], timeout=10)
-    if rc != 0:
-        rc, out, _ = run_local(["hostname", "-I"], timeout=10)
-    if rc != 0:
-        return ""
-    ips = []
-    for line in out.splitlines():
-        line = line.strip()
-        if not line:
+def test_connection(node, port, timeout=15):
+    for target in node["targets"]:
+        try:
+            s = socket.create_connection((target, port), timeout=timeout)
+            s.close()
+            # Verify HTTP health
+            url = "http://%s:%d/health" % (target, port)
+            p = subprocess.run(
+                ["curl", "-s", "-S", "-f", "--max-time", str(timeout), url],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                timeout=timeout + 5,
+            )
+            body = p.stdout.decode("utf-8", errors="replace").strip()
+            if p.returncode == 0 and body == "ok":
+                return target, "ok", ""
+            err = p.stderr.decode("utf-8", errors="replace").strip()[:120]
+            return target, "http_failed", err
+        except socket.timeout:
             continue
-        if line.startswith("127."):
+        except OSError as e:
             continue
-        # `hostname -I` output is just space-separated IPs.
-        if re.match(r"^\d+\.\d+\.\d+\.\d+$", line):
-            ips.append(line)
-            continue
-        # `ip -o -4 addr show` output: 1: lo    inet 127.0.0.1/8 ...
-        m = re.search(r"\binet\s+([\d.]+)/", line)
-        if m:
-            ip = m.group(1)
-            if not ip.startswith("127."):
-                ips.append(ip)
-    return ",".join(sorted(set(ips)))
+    return None, "unreachable", "no target answered on port %d" % port
 
 
-DEFAULT_TOKEN_FILE = "/etc/cops-hpc-ops/exporter.token"
-
-
-def head_node_names():
-    """Slurm head/login node names from the clusters config — these get
-    COPS_EXPORTER_PROTECTED=1 so their exporters report heavy non-system
-    workloads as policy violations."""
-    path = os.environ.get("COPS_CLUSTERS_CONFIG",
-                          "/etc/cops-hpc/clusters/clusters.json")
-    names = set()
-    try:
-        import json
-        with open(path, encoding="utf-8") as f:
-            cfg = json.load(f)
-        for cl in cfg.get("clusters", []):
-            for key in ("head_node", "login_node", "exporter_host"):
-                value = str(cl.get(key) or "").strip()
-                if value:
-                    names.add(value.split("@", 1)[-1])
-    except (OSError, ValueError):
-        pass
-    return names
-
-
-def discover_nodes(inventory, limit, exclude_types):
-    """Read the rack inventory and return a list of {hostname, ssh_host, type}."""
-    nodes = []
-    if not os.path.isfile(inventory):
-        log("error: inventory not found: %s", inventory)
-        return nodes
-
-    with open(inventory, "r", encoding="utf-8", errors="replace") as f:
-        reader = csv.DictReader(f)
-        for row in reader:
-            hostname = (row.get("hostname") or "").strip()
-            if not hostname:
-                continue
-            if limit and hostname not in limit:
-                continue
-            node_type = (row.get("type") or "").strip().lower()
-            if node_type in exclude_types:
-                continue
-            high_bw = (row.get("high_bw") or "").strip()
-            low_bw = (row.get("low_bw") or "").strip()
-            ssh_host = (row.get("ssh_host") or "").strip()
-            targets = []
-            for cand in (ssh_host, high_bw, low_bw, hostname):
-                if cand and cand not in targets:
-                    targets.append(cand)
-            nodes.append({
-                "hostname": hostname,
-                "ssh_host": targets[0] if targets else hostname,
-                "ssh_targets": targets,
-                "type": node_type,
-            })
-    return nodes
-
-
-def extra_hosts(hosts):
-    """Explicit out-of-inventory targets (e.g. Slurm head nodes that are not
-    racked inventory): --hosts hpcmaster1,login2."""
-    return [{"hostname": h, "ssh_host": h, "type": "extra"}
-            for h in hosts if h]
-
-
-def detect_pkgmgr(ssh_target):
-    """Detect the package manager from /etc/os-release."""
-    rc, out, _ = ssh(ssh_target, "cat /etc/os-release 2>/dev/null", timeout=10)
-    if rc != 0:
-        return None
-    os_id = ""
-    for line in out.splitlines():
-        line = line.strip()
-        if line.startswith("ID="):
-            os_id = line.split("=", 1)[1].strip().strip('"').lower()
-        if not os_id and line.startswith("ID_LIKE="):
-            os_id = line.split("=", 1)[1].strip().strip('"').lower()
-    if any(x in os_id for x in ("rhel", "centos", "fedora", "ol")):
-        # Prefer dnf if present, otherwise yum.
-        rc, _, _ = ssh(ssh_target, "command -v dnf", timeout=5)
-        if rc == 0:
-            return "dnf"
-        rc, _, _ = ssh(ssh_target, "command -v yum", timeout=5)
-        if rc == 0:
-            return "yum"
-        return None
-    if any(x in os_id for x in ("debian", "ubuntu")):
-        rc, _, _ = ssh(ssh_target, "command -v apt-get", timeout=5)
-        if rc == 0:
-            return "apt"
-        return None
-    if "suse" in os_id or "sles" in os_id:
-        rc, _, _ = ssh(ssh_target, "command -v zypper", timeout=5)
-        if rc == 0:
-            return "zypper"
-        return None
-    return None
-
-
-def install_packages(ssh_target, packages, pkgmgr):
-    """Install the given packages with the detected package manager (no reboot)."""
-    packages = [p for p in packages if p]
-    if not packages:
-        return 0, "", ""
-    pkgs = " ".join(packages)
-    if pkgmgr in ("yum", "dnf"):
-        return ssh(ssh_target, "%s install -y %s" % (pkgmgr, pkgs), timeout=180)
-    if pkgmgr == "apt":
-        return ssh(ssh_target, "apt-get update -qq && apt-get install -y %s" % pkgs, timeout=240)
-    if pkgmgr == "zypper":
-        return ssh(ssh_target, "zypper -n install %s" % pkgs, timeout=240)
-    return 1, "", "unsupported package manager"
-
-
-def install_one(node, args, head_nodes=frozenset()):
-    host = node["hostname"]
-    targets = node.get("ssh_targets") or [node["ssh_host"]]
-    ssh_target = targets[0]
-
-    # 1. Reachability check — try each known alias until one answers.
-    rc, err = -1, ""
-    for t in targets:
-        rc, _, err = ssh(t, "true", timeout=args.ssh_timeout)
-        if rc == 0:
-            ssh_target = t
-            break
-    if rc != 0:
-        return host, "unreachable", "ssh: %s" % (err or "unknown").strip()
-
-    # 2. Install dependencies if missing. No reboot is performed.
-    if not args.no_install_deps:
-        py_rc, _, _ = ssh(ssh_target, ["python3", "--version"], timeout=args.ssh_timeout)
-        ipmi_rc, _, _ = ssh(ssh_target, ["ipmitool", "-V"], timeout=args.ssh_timeout)
-        if py_rc != 0 or ipmi_rc != 0:
-            pkgmgr = detect_pkgmgr(ssh_target)
-            if pkgmgr is None:
-                if py_rc != 0:
-                    return host, "deps_missing", "python3 not available and no supported package manager found"
-            else:
-                missing = []
-                if py_rc != 0:
-                    missing.append("python3")
-                if ipmi_rc != 0:
-                    missing.append("ipmitool")
-                inst_rc, _, inst_err = install_packages(ssh_target, missing, pkgmgr)
-                if inst_rc != 0:
-                    if py_rc != 0:
-                        return host, "deps_missing", "failed to install python3: %s" % inst_err.strip()[:120]
-                    log("[warn] %s: ipmitool install failed (%s); exporter will run without local IPMI", host, inst_err.strip()[:120])
-    else:
-        py_rc, _, _ = ssh(ssh_target, ["python3", "--version"], timeout=args.ssh_timeout)
-        if py_rc != 0:
-            return host, "deps_missing", "python3 not available"
-
-    # 3. Copy binary. Ensure the target directory exists for minimal/alt. installs.
-    if not os.path.isfile(args.source):
-        return host, "source_missing", "local binary not found: %s" % args.source
-    rc, _, err = ssh(ssh_target, ["mkdir", "-p", os.path.dirname(DEFAULT_REMOTE_BIN)], timeout=10)
-    if rc != 0:
-        return host, "mkdir_failed", err.strip()
-    rc, _, err = scp(args.source, ssh_target, DEFAULT_REMOTE_BIN, timeout=120)
-    if rc != 0:
-        return host, "copy_failed", "scp: %s" % (err or "unknown").strip()
-
-    rc, _, err = ssh(ssh_target, ["chmod", "+x", DEFAULT_REMOTE_BIN], timeout=30)
-    if rc != 0:
-        return host, "chmod_failed", err.strip()
-
-    # 3b. Deploy the shared action token so token-gated POST endpoints
-    # (Slurm drain/resume, SEL clear) work on this node.  Skipped silently
-    # when no local token file exists.
-    token_src = args.token_file
-    if token_src and os.path.isfile(token_src):
-        with open(token_src, "r", encoding="utf-8") as f:
+def print_instructions(args):
+    unit = service_unit(args.port, args.address, args.allow, args.allow_file, protected=False)
+    token_path = args.token_file or DEFAULT_REMOTE_TOKEN
+    token = ""
+    if os.path.isfile(token_path):
+        with open(token_path, "r", encoding="utf-8") as f:
             token = f.readline().strip()
-        if token:
-            rc, _, err = ssh(
-                ssh_target,
-                "mkdir -p %s" % os.path.dirname(DEFAULT_TOKEN_FILE),
-                timeout=10)
-            if rc != 0:
-                return host, "token_dir_failed", err.strip()
-            rc, _, err = write_remote_file(
-                ssh_target, DEFAULT_TOKEN_FILE, token + "\n", mode="600")
-            if rc != 0:
-                return host, "token_failed", err.strip()
-
-    # 4. Write systemd unit.
-    allow = args.allow
-    if not allow and not args.no_allow_default:
-        allow = management_ips()
-    extra_env = []
-    if host in head_nodes or ssh_target in head_nodes:
-        extra_env.append("COPS_EXPORTER_PROTECTED=1")
-    unit = service_unit(args.port, args.address, allow, args.allow_file,
-                        extra_env)
-    rc, _, err = write_remote_file(ssh_target, DEFAULT_REMOTE_SERVICE, unit, mode="644", timeout=20)
-    if rc != 0:
-        return host, "service_write_failed", err.strip()
-
-    # 5. Reload, enable, restart.  An explicit restart is required — a plain
-    # `enable --now` leaves an already-running (older) process untouched, so
-    # upgrades would not take effect.
-    start_cmd = (
-        "systemctl daemon-reload && "
-        "systemctl enable cops-exporter.service && "
-        "systemctl restart cops-exporter.service && "
-        "systemctl is-active cops-exporter.service"
-    )
-    rc, out, err = ssh(ssh_target, start_cmd, timeout=30)
-    if rc != 0:
-        return host, "start_failed", (err or out).strip()
-
-    # 6. Open the exporter port in the node firewall, always.  With an
-    # allow-list the port is opened only for the management host sources;
-    # without one the port is opened for all sources.  Handles firewalld
-    # when running, otherwise falls back to a direct iptables rule, and
-    # reports whether any host firewall rule was applied so a failed verify
-    # can be attributed to an upstream ACL rather than the node.
-    fw_opened = "none"
-    fw_rules = []
-    if allow:
-        for src in allow.split(","):
-            src = src.strip()
-            if not src:
-                continue
-            if "/" not in src:
-                src = src + "/32"
-            fw_rules.append(src)
-    if fw_rules:
-        firewalld_cmds = "; ".join(
-            'firewall-cmd --permanent --add-rich-rule=\'rule family="ipv4" '
-            'source address="%s" port protocol="tcp" port="%s" accept\' >/dev/null 2>&1'
-            % (src, args.port)
-            for src in fw_rules)
-        iptables_cmds = "; ".join(
-            'iptables -C INPUT -p tcp -s %s --dport %s -j ACCEPT 2>/dev/null || '
-            'iptables -I INPUT -p tcp -s %s --dport %s -j ACCEPT 2>/dev/null'
-            % (src, args.port, src, args.port)
-            for src in fw_rules)
-    else:
-        firewalld_cmds = (
-            'firewall-cmd --permanent --add-port=%s/tcp >/dev/null 2>&1'
-            % args.port)
-        iptables_cmds = (
-            'iptables -C INPUT -p tcp --dport %s -j ACCEPT 2>/dev/null || '
-            'iptables -I INPUT -p tcp --dport %s -j ACCEPT 2>/dev/null'
-            % (args.port, args.port))
-    fw_cmd = (
-        "if systemctl is-active --quiet firewalld; then "
-        + firewalld_cmds + "; "
-        "  firewall-cmd --reload >/dev/null 2>&1 && echo FW_FIREWALLD; "
-        "elif command -v iptables >/dev/null 2>&1; then "
-        + iptables_cmds + " && echo FW_IPTABLES; "
-        "else echo FW_NONE; fi"
-    )
-    rc, fw_out, _ = ssh(ssh_target, fw_cmd, timeout=30)
-    if "FW_FIREWALLD" in fw_out:
-        fw_opened = "firewalld"
-    elif "FW_IPTABLES" in fw_out:
-        fw_opened = "iptables"
-
-    # 7. Verify from the management host — use the alias that actually
-    # installed the service (the collector will use the same name).
-    if not args.no_verify:
-        verify_url = "http://%s:%s/health" % (ssh_target, args.port)
-        vrc, vout, _ = run_local(
-            ["curl", "-s", "--max-time", "15", verify_url],
-            timeout=20,
+    token_cmd = ""
+    if token:
+        token_cmd = (
+            "# Create the action token on the node so COPS can request\n"
+            "# Slurm drain/resume and SEL clear.\n"
+            "mkdir -p %s\n"
+            "cat > %s <<'EOF'\n"
+            "%s\n"
+            "EOF\n"
+            "chmod 600 %s\n" % (
+                os.path.dirname(DEFAULT_REMOTE_TOKEN),
+                DEFAULT_REMOTE_TOKEN,
+                token,
+                DEFAULT_REMOTE_TOKEN,
+            )
         )
-        if vrc != 0 or vout.strip() != "ok":
-            return host, "verify_failed", (
-                "curl %s returned: %s (host firewall: %s; if firewalld/iptables "
-                "accepted, the port is likely filtered upstream)"
-                % (verify_url, vout.strip()[:80], fw_opened))
+    print(textwrap.dedent("""
+    === COPS Native Exporter — Manual Installation Guide ===
 
-    return host, "ok", ""
+    COPS does NOT install or manage the exporter automatically.  Each node must
+    be configured by the site administrator.
+
+    1. Copy the exporter binary to the node:
+
+        scp bin/cops-exporter root@<node>:%s
+        ssh root@<node> 'chmod +x %s'
+
+    2. Create the systemd unit file on the node:
+
+        ssh root@<node> 'cat > %s <<'EOF'
+%s
+        EOF'
+
+    3. (Optional) Create the action token file on the node:
+%s
+    4. Enable and start the service on the node:
+
+        ssh root@<node> 'systemctl daemon-reload && \\
+            systemctl enable cops-exporter.service && \\
+            systemctl start cops-exporter.service && \\
+            systemctl is-active cops-exporter.service'
+
+    5. Open the exporter port in the node firewall (firewalld/iptables) for the
+       COPS management host only.  Example for a single management IP:
+
+        ssh root@<node> 'firewall-cmd --permanent --add-rich-rule=\\'
+            rule family="ipv4" source address="<cops-ip>/32" \\
+            port protocol="tcp" port="%d" accept\\'
+        ssh root@<node> 'firewall-cmd --reload'
+
+    6. Validate from the COPS management host:
+
+        curl -s --max-time 15 http://<node>:%d/health
+
+    Expected output: ok
+    """) % (
+        DEFAULT_REMOTE_BIN,
+        DEFAULT_REMOTE_BIN,
+        DEFAULT_REMOTE_SERVICE,
+        unit,
+        token_cmd,
+        args.port,
+        args.port,
+    ))
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Install COPS native exporter on inventory nodes")
+    parser = argparse.ArgumentParser(
+        description="COPS exporter manual installation assistant (no remote changes)")
     parser.add_argument("--inventory", default=DEFAULT_INVENTORY, help="rack inventory CSV")
-    parser.add_argument("--source", default=DEFAULT_SOURCE, help="local exporter binary")
-    parser.add_argument("--port", default=DEFAULT_PORT, help="exporter listen port")
-    parser.add_argument("--address", default=DEFAULT_ADDRESS, help="exporter listen address")
+    parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="exporter listen port")
+    parser.add_argument("--address", default="0.0.0.0", help="exporter listen address")
     parser.add_argument("--allow", default="", help="comma-separated allowed client CIDRs")
-    parser.add_argument("--no-allow-default", action="store_true",
-                        help="do not lock the exporter to the management host IPs (allow all)")
-    parser.add_argument("--no-install-deps", action="store_true",
-                        help="do not install missing python3/ipmitool packages")
-    parser.add_argument("--allow-file", default="", help="path to a remote allowlist file (not copied)")
+    parser.add_argument("--allow-file", default="", help="path to an allowlist file")
+    parser.add_argument("--token-file", default=DEFAULT_REMOTE_TOKEN, help="source token file")
     parser.add_argument("--limit", default="", help="comma-separated hostnames to target")
-    parser.add_argument("--limit-file", default="", help="file with one hostname per line to target")
-    parser.add_argument("--hosts", default="",
-                        help="comma-separated hosts outside the inventory (e.g. Slurm head nodes)")
-    parser.add_argument("--token-file", default=DEFAULT_TOKEN_FILE,
-                        help="local exporter action token deployed to nodes "
-                             "(default %s; skipped when absent)" % DEFAULT_TOKEN_FILE)
     parser.add_argument("--exclude-type", default="SWITCH,NETWORK",
-                        help="comma-separated node types to skip (default: SWITCH,NETWORK)")
-    parser.add_argument("--workers", type=int, default=32, help="parallel install workers")
-    parser.add_argument("--ssh-timeout", type=int, default=10, help="SSH connect/operation timeout")
-    parser.add_argument("--verbose", action="store_true", help="log every node including unreachable")
-    parser.add_argument("--no-verify", action="store_true", help="skip post-install HTTP health check")
-    parser.add_argument("--verify", action="store_true", help="force post-install HTTP health check")
+                        help="comma-separated node types to skip")
+    parser.add_argument("--workers", type=int, default=32, help="parallel verification workers")
+    parser.add_argument("--instructions", action="store_true",
+                        help="print manual install instructions and exit")
+    parser.add_argument("--status", action="store_true",
+                        help="print exporter status for all inventory nodes")
+    parser.add_argument("--verify", action="store_true",
+                        help="test HTTP connectivity to each node (default)")
     args = parser.parse_args()
 
-    if args.verify:
-        args.no_verify = False
+    if args.instructions:
+        print_instructions(args)
+        sys.exit(0)
 
-    exclude_types = set(t.strip().lower() for t in args.exclude_type.split(",") if t.strip())
     limit = set(h.strip() for h in args.limit.split(",") if h.strip()) if args.limit else None
-    if args.limit_file:
-        with open(args.limit_file, "r", encoding="utf-8") as f:
-            file_limit = set(line.strip() for line in f if line.strip() and not line.startswith("#"))
-        limit = limit.union(file_limit) if limit is not None else file_limit
-
+    exclude_types = set(t.strip().lower() for t in args.exclude_type.split(",") if t.strip())
     nodes = discover_nodes(args.inventory, limit, exclude_types)
-    nodes += extra_hosts([h.strip() for h in args.hosts.split(",") if h.strip()])
     if not nodes:
-        log("error: no nodes to install")
+        log("error: no nodes to verify")
         sys.exit(2)
 
-    head_nodes = head_node_names()
+    log("COPS exporter manual assistant: %d nodes at %s", len(nodes), now_iso())
+    log("This tool does not install, upgrade, or modify remote nodes.")
 
-    log("Installing exporter on %d nodes (%d workers) at %s", len(nodes), args.workers, now_iso())
-
-    results = []
+    results = {}
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
-        futures = {pool.submit(install_one, node, args, head_nodes): node["hostname"] for node in nodes}
+        futures = {pool.submit(test_connection, n, args.port): n["hostname"] for n in nodes}
         for future in as_completed(futures):
             host = futures[future]
-            try:
-                res = future.result()
-            except Exception as e:
-                res = (host, "exception", str(e))
-            results.append(res)
-            status = res[1]
-            detail = res[2]
+            target, status, detail = future.result()
+            results[host] = (target, status, detail)
             if status == "ok":
-                log("[ok] %s", host)
-            elif status == "unreachable":
-                if args.verbose:
-                    log("[skip] %s: %s", host, detail)
+                log("[ok] %s -> %s", host, target)
             else:
-                log("[%s] %s: %s", status, host, detail)
+                log("[%s] %s -> %s: %s", status, host, target or "no-target", detail)
 
-    # Summary: unreachable is a skip, not a failure.
-    by_status = {}
-    for host, status, _ in results:
-        by_status.setdefault(status, []).append(host)
-    log("")
+    ok = sum(1 for _, (t, s, d) in results.items() if s == "ok")
     log("--- Summary ---")
-    total = len(results)
-    unreachable = len(by_status.get("unreachable", []))
-    attempted = total - unreachable
-    ok = len(by_status.get("ok", []))
-    failed = attempted - ok
-    log("inventory: %d  reachable: %d  ok: %d  failed: %d  unreachable: %d",
-        total, attempted, ok, failed, unreachable)
-    for status, hosts in sorted(by_status.items()):
-        if status in ("ok", "unreachable"):
-            continue
-        log("%s: %d (%s)", status, len(hosts), ", ".join(hosts[:10]) + ("..." if len(hosts) > 10 else ""))
-    if unreachable and not args.verbose:
-        log("(use --verbose to list all unreachable hosts)")
-    sys.exit(0 if failed == 0 else 1)
+    log("total=%d ok=%d not_reachable=%d", len(nodes), ok, len(nodes) - ok)
+    if args.status:
+        log("status per node:")
+        for host in sorted(results):
+            target, status, detail = results[host]
+            log("  %s: %s (target=%s, detail=%s)", host, status, target or "-", detail or "-")
+
+    sys.exit(0)
 
 
 if __name__ == "__main__":
