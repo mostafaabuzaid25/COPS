@@ -1,0 +1,42 @@
+#!/usr/bin/env Rscript
+# bin/cops-monitoring-status: compute fleet-wide exporter status and save RDS.
+#
+# This is intended to run in the background from the COPS Monitoring Integration
+# page so the full inventory health check does not block the Shiny UI session.
+#
+# Usage:
+#   bin/cops-monitoring-status <rds-file> <token>
+
+args <- commandArgs(TRUE)
+if (length(args) < 2L) {
+  cat("Usage: bin/cops-monitoring-status <rds-file> <token>\n")
+  quit(status = 1)
+}
+
+rds <- args[1L]
+token <- args[2L]
+
+repo <- Sys.getenv("COPS_BASE", "/opt/COPS")
+setwd(repo)
+
+source("R/site.R")
+source("R/utils.R")
+source("R/collect.R")
+source("R/api_client.R")
+source("R/monitoring_integration.R")
+
+df <- tryCatch(
+  cops_monitoring_integration_status(token, timeout = 5L, rds = rds),
+  error = function(e) {
+    data.frame(
+      node = "ERROR", host = "", type = "",
+      configured = FALSE, dns_resolved = FALSE,
+      tcp_reachable = FALSE, http_reachable = FALSE,
+      healthy = FALSE, version = "", last_success = "",
+      failure_reason = conditionMessage(e),
+      stringsAsFactors = FALSE
+    )
+  }
+)
+
+saveRDS(df, rds)

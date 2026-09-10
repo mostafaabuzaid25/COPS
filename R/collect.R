@@ -526,14 +526,15 @@ cops_fetch_progress_done <- function(state = "done", message = "") {
 cops_fetch_progress_snapshot <- function(now = as.numeric(Sys.time())) {
   if (is.null(.cops_fetch_progress$nodes)) return(NULL)
 
-  active <- character(0)
+  active <- list()
   failed_workers <- list()
   counts <- list(completed = 0L, failed = 0L, timeout = 0L, unreachable = 0L)
   nms <- ls(.cops_fetch_progress$nodes)
   for (nm in nms) {
     rec <- .cops_fetch_progress$nodes[[nm]]
     if (rec$state %in% c("collecting", "connecting", "queued")) {
-      active <- c(active, nm)
+      active[[length(active) + 1L]] <- list(
+        node = nm, state = rec$state, message = rec$message, ts = rec$ts)
     } else if (rec$state == "completed") {
       counts$completed <- counts$completed + 1L
     } else if (rec$state == "failed") {

@@ -321,6 +321,20 @@ cops_user_extra_capabilities <- function(username, con = NULL) {
 
 #' Return all effective capabilities for a user: Linux group-derived
 #' capabilities plus application-level per-user capabilities.
+cops_user_roles <- function(username) {
+  if (!exists("cops_validate_username", mode = "function")) return("viewer")
+  u <- tryCatch(cops_validate_username(username), error = function(e) NULL)
+  if (is.null(u)) return("viewer")
+  if (!exists("cops_user_capabilities", mode = "function")) return("viewer")
+  caps <- tryCatch(cops_user_capabilities(u), error = function(e) NULL)
+  if (length(caps) == 1L && caps == "*") return("admin")
+  if (exists("cops_capabilities_to_role", mode = "function")) {
+    role <- tryCatch(cops_capabilities_to_role(caps), error = function(e) NULL)
+    if (!is.null(role) && nzchar(role)) return(role)
+  }
+  "viewer"
+}
+
 cops_user_capabilities <- function(username) {
   u <- cops_validate_username(username)
   if (is.null(u)) return(character(0))

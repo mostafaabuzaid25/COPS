@@ -8,7 +8,7 @@
 #'
 #' @param token Optional X-COPS-Token for authenticated endpoints.
 #' @return data.frame with one row per node.
-cops_monitoring_integration_status <- function(token = "") {
+cops_monitoring_integration_status <- function(token = "", timeout = 15L, rds = NULL) {
   racks <- tryCatch(cops_read_inventory(), error = function(e) NULL)
   if (is.null(racks) || !"hostname" %in% names(racks)) {
     return(data.frame(
@@ -28,18 +28,38 @@ cops_monitoring_integration_status <- function(token = "") {
   }
   port <- suppressWarnings(as.integer(Sys.getenv("COPS_EXPORTER_PORT", "3835")))
   if (is.na(port) || port < 1L) port <- 3835L
-  rows <- list()
+
+  save_progress <- function(df) {
+    if (is.null(rds) || !nzchar(rds)) return()
+    tmp <- paste0(rds, ".tmp")
+    tryCatch({
+      saveRDS(df, tmp)
+      if (file.exists(tmp)) file.rename(tmp, rds)
+    }, error = function(e) NULL)
+  }
+
+  empty <- data.frame(
+    node = character(0), host = character(0), type = character(0),
+    configured = logical(0), dns_resolved = logical(0),
+    tcp_reachable = logical(0), http_reachable = logical(0),
+    healthy = logical(0), version = character(0),
+    last_success = character(0), failure_reason = character(0),
+    stringsAsFactors = FALSE
+  )
+  df <- empty
+  save_progress(df)
+
   for (i in seq_len(nrow(racks))) {
     node <- as.character(racks$hostname[i])
     if (!nzchar(node)) next
-    st <- cops_node_exporter_status(node, token = token)
+    st <- cops_node_exporter_status(node, token = token, timeout = timeout)
     d <- if (isTRUE(st$ok) && !is.null(st$data)) st$data else list(
       node = node, host = "", configured = FALSE, dns_resolved = FALSE,
       tcp_reachable = FALSE, http_reachable = FALSE, healthy = FALSE,
       version = "", last_success = "", failure_reason = "not_checked"
     )
     type <- if ("type" %in% names(racks)) as.character(racks$type[i]) else ""
-    rows[[length(rows) + 1L]] <- data.frame(
+    row <- data.frame(
       node = node,
       host = if (!is.null(d$host)) as.character(d$host) else "",
       type = type,
@@ -53,8 +73,10 @@ cops_monitoring_integration_status <- function(token = "") {
       failure_reason = if (!is.null(d$failure_reason)) as.character(d$failure_reason) else "",
       stringsAsFactors = FALSE
     )
+    df <- rbind(df, row)
+    save_progress(df)
   }
-  do.call(rbind, rows)
+  df
 }
 
 #' Test monitoring API connectivity for a single node.
@@ -82,12 +104,7 @@ cops_monitoring_integration_instructions <- function() {
     "",
     "  /opt/COPS/bin/cops-exporter-install --install --limit <node>",
     "",
-    "Manual per-node setup (for sites that prefer no automation):",
-    "  1. Copy bin/cops-exporter to /usr/local/bin/cops-exporter on the node.",
-    "  2. Create /etc/systemd/system/cops-exporter.service (see docs/installation.md).",
-    "  3. Create /etc/cops-hpc-ops/exporter.token with the shared action token.",
-    "  4. systemctl daemon-reload && systemctl enable --now cops-exporter.service",
-    "  5. Open the exporter port (default 3835) to the COPS management host only.",
+    "Detailed manual setup steps are in docs/installation.md.",
     "",
     "Validation command from the COPS management host:",
     "  curl -s --max-time 15 http://<node>:3835/health",
@@ -113,9 +130,6 @@ cops_monitoring_integration_ui <- function(id) {
              shiny::tags$code("bin/cops-exporter-install --install --limit <node>"),
              " for one-off manual deployment."),
     shiny::hr(),
-    shiny::h3("Manual Installation Instructions"),
-    shiny::verbatimTextOutput(ns("instructions")),
-    shiny::hr(),
     shiny::h3("Exporter Status"),
     shiny::fluidRow(
       shiny::column(3, shiny::actionButton(ns("refresh"), "Refresh Status", icon = shiny::icon("sync"))),
@@ -140,24 +154,56 @@ cops_monitoring_integration_ui <- function(id) {
 cops_monitoring_integration_server <- function(id, token = "") {
   shiny::moduleServer(id, function(input, output, session) {
     ns <- session$ns
-    status <- shiny::reactiveVal(data.frame(
+
+    empty_status <- data.frame(
       node = character(0), host = character(0), type = character(0),
       configured = logical(0), dns_resolved = logical(0),
       tcp_reachable = logical(0), http_reachable = logical(0),
       healthy = logical(0), version = character(0),
       last_success = character(0), failure_reason = character(0),
       stringsAsFactors = FALSE
-    ))
+    )
+
+    status_file <- shiny::reactiveVal(NULL)
 
     shiny::observeEvent(input$refresh, {
-      status(cops_monitoring_integration_status(token))
-    })
+      if (input$refresh == 0 && !is.null(shiny::isolate(status_file()))) return()
+      script <- file.path(getwd(), "bin", "cops-monitoring-status")
+      if (!file.exists(script)) {
+        showNotification("Monitoring status helper not found", type = "error", duration = 5)
+        return()
+      }
+      stamp <- format(Sys.time(), "%Y%m%d_%H%M%OS3")
+      base <- file.path(tempdir(), paste0("cops-monitoring-", stamp))
+      rds <- paste0(base, ".rds")
+      status_file(rds)
+      cmd <- sprintf("%s %s %s", shQuote(script), shQuote(rds), shQuote(token))
+      started <- cops_start_background(cmd, paste0(base, ".out"), paste0(base, ".err"), paste0(base, ".pid"))
+      if (!started) {
+        showNotification("Fleet status check could not start", type = "error", duration = 5)
+        return()
+      }
+      showNotification("Fleet status check started in the background. The table will update when complete.",
+                       type = "message", duration = 5)
+    }, ignoreInit = FALSE)
 
-    output$instructions <- shiny::renderText({
-      paste(cops_monitoring_integration_instructions(), collapse = "\n")
-    })
+    status <- shiny::reactivePoll(3000, session,
+      checkFunc = function() {
+        f <- status_file()
+        if (is.null(f) || !file.exists(f)) return("")
+        as.character(file.mtime(f))
+      },
+      valueFunc = function() {
+        f <- status_file()
+        if (is.null(f) || !file.exists(f)) return(empty_status)
+        tryCatch(readRDS(f), error = function(e) empty_status)
+      }
+    )
 
     output$summary <- shiny::renderUI({
+      f <- status_file()
+      if (is.null(f)) return(shiny::p("Click Refresh to scan the fleet."))
+      if (!file.exists(f)) return(shiny::p("Scan in progress... results will appear below."))
       df <- status()
       total <- nrow(df)
       ok <- if (total > 0) sum(df$http_reachable, na.rm = TRUE) else 0
@@ -165,7 +211,9 @@ cops_monitoring_integration_server <- function(id, token = "") {
     })
 
     output$status_table <- DT::renderDataTable({
-      status()
+      df <- status()
+      if (nrow(df) > 0) df <- df[df$http_reachable == TRUE, , drop = FALSE]
+      df
     }, options = list(pageLength = 25, scrollX = TRUE), rownames = FALSE)
 
     test_result <- shiny::reactiveVal("")

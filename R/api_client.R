@@ -534,7 +534,7 @@ cops_curl_get_json <- function(url, token = "", timeout = 30L) {
 #'   configured, dns_resolved, tcp_reachable, http_reachable, authenticated,
 #'   healthy, version, api_version, compatible, last_success, last_failure,
 #'   failure_reason.
-cops_exporter_status_check <- function(host, port = NULL, token = "") {
+cops_exporter_status_check <- function(host, port = NULL, token = "", timeout = 15L) {
   ts <- function() format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
   base_status <- function(reason = "") list(configured = FALSE, dns_resolved = FALSE,
                               tcp_reachable = FALSE, http_reachable = FALSE,
@@ -560,7 +560,7 @@ cops_exporter_status_check <- function(host, port = NULL, token = "") {
   }, error = function(e) TRUE)
 
   url <- sprintf("http://%s:%d/api/v1/health", host, as.integer(port))
-  res <- cops_curl_get_json(url, token = token, timeout = 15L)
+  res <- cops_curl_get_json(url, token = token, timeout = timeout)
   if (!isTRUE(res$ok)) {
     txt <- tolower(cops_or_dash(res$output, ""))
     reason <- if (grepl("403|forbidden|unauthorized|authentication", txt)) {
@@ -622,7 +622,7 @@ cops_exporter_status <- function(host, port = NULL, token = "", ttl_seconds = 30
 #' Used by the central API (`bin/cops-api`) to answer
 #' `GET /api/v1/nodes/<node>/exporter` without exposing credentials or running
 #' installation commands.
-cops_node_exporter_status <- function(node, token = "") {
+cops_node_exporter_status <- function(node, token = "", timeout = 15L) {
   node <- cops_validate_node(node)
   if (is.null(node)) {
     return(list(ok = FALSE, error = list(status = "invalid_request",
@@ -653,18 +653,20 @@ cops_node_exporter_status <- function(node, token = "") {
 
   best <- NULL
   best_score <- -1L
+  best_h <- ""
   for (h in hosts) {
-    st <- cops_exporter_status_check(h, port = port, token = token)
+    st <- cops_exporter_status_check(h, port = port, token = token, timeout = timeout)
     score <- as.integer(st$http_reachable) * 100L +
              as.integer(st$tcp_reachable) * 10L +
              as.integer(st$dns_resolved) * 1L
     if (score > best_score) {
       best <- st
+      best_h <- h
       best_score <- score
     }
     if (score >= 100L) break
   }
-  list(ok = TRUE, data = c(list(node = node, host = best$configured %||% ""), best),
+  list(ok = TRUE, data = c(list(node = node, host = best_h), best),
        error = NULL)
 }
 
@@ -1332,7 +1334,8 @@ cops_transport_http <- function(args, actor = "", reason = "") {
                                 reason = as.character(reason)[1]),
                            auto_unbox = TRUE, null = "null")
 
-  headers <- c("Content-Type" = "application/json", "Accept" = "application/json")
+  headers <- c("Content-Type" = "application/json", "Accept" = "application/json",
+               "Expect" = "")  # suppress libcurl 100-continue waits
   token <- cops_api_token()
   if (nzchar(token)) headers[["X-COPS-Token"]] <- token
   if (!nzchar(actor)) actor <- Sys.getenv("COPS_API_ACTOR", "")
@@ -1340,8 +1343,13 @@ cops_transport_http <- function(args, actor = "", reason = "") {
 
   handle <- curl::new_handle(timeout = max(5, COPS_CONFIG$ssh_timeout))
   curl::handle_setheaders(handle, .list = headers)
-  curl::handle_setopt(handle, post = TRUE,
-                      postfields = charToRaw(as.character(body)))
+  # Avoid stale persistent connections that can hang against the local cops-api.
+  curl::handle_setopt(handle,
+                      post = TRUE,
+                      postfields = charToRaw(as.character(body)),
+                      connecttimeout = 10L,
+                      forbid_reuse = 1L,
+                      fresh_connect = 1L)
   resp <- tryCatch(
     curl::curl_fetch_memory(url, handle = handle),
     error = function(e) e)
@@ -1452,7 +1460,7 @@ cops_api_power <- function(node, cmd, actor = "") {
     return(list(ok = FALSE, output = "Invalid power command"))
   }
   res <- cops_call(paste0("power-", cmd), node, actor = actor)
-  if (isTRUE(res$ok)) return(res$data)
+  if (isTRUE(res$ok)) return(res)
   list(ok = FALSE, output = cops_or_dash(res$error$message, "Power action failed"))
 }
 
@@ -1461,7 +1469,7 @@ cops_api_slurm_drain <- function(node, reason, actor = "") {
   node <- cops_validate_node(node)
   if (is.null(node)) return(list(ok = FALSE, output = "Invalid node name"))
   res <- cops_call("slurm-drain", node, reason = reason, actor = actor)
-  if (isTRUE(res$ok)) return(res$data)
+  if (isTRUE(res$ok)) return(res)
   list(ok = FALSE, output = cops_or_dash(res$error$message, "Drain action failed"))
 }
 
@@ -1470,7 +1478,7 @@ cops_api_slurm_resume <- function(node, actor = "") {
   node <- cops_validate_node(node)
   if (is.null(node)) return(list(ok = FALSE, output = "Invalid node name"))
   res <- cops_call("slurm-resume", node, actor = actor)
-  if (isTRUE(res$ok)) return(res$data)
+  if (isTRUE(res$ok)) return(res)
   list(ok = FALSE, output = cops_or_dash(res$error$message, "Resume action failed"))
 }
 

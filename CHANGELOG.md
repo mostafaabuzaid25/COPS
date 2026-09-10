@@ -152,6 +152,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   runs `bin/cops-exporter-install --install` on the whole inventory in the
   background.  **Config > FETCH DATA** reverts to starting only the normal
   BMC, operating-system, and scheduler collection cycle.
+- The **Monitoring Integration** status table is back and now runs in the
+  background via `bin/cops-monitoring-status`.  It saves an RDS file after
+  each node so the table populates incrementally, and a 5-second timeout keeps
+  unreachable nodes from blocking the UI.
+- FETCH DATA **Active workers** now shows node name, state, and log message for
+  each active worker, matching the failed-workers layout, instead of only a
+  pulsing chip.
+- Restarted `cops-hpc-ops-api` to pick up the `slurm-resume` dispatch command;
+  **Resume node** was timing out because the running API process was stale.
+- `bin/cops-collect` now sources `R/auth.R` so `slurm-drain` can call
+  `cops_validate_drain_reason()`.
+- `cops_api_slurm_drain()`, `cops_api_slurm_resume()`, and `cops_api_power()`
+  now return the full API result object on success instead of `res$data`, so
+  the UI shows "Slurm state updated" / "Power action completed".
+- Renamed `R/api/routes_slurm.R` functions to `cops_route_slurm_*` to avoid
+  shadowing the `R/api_client.R` wrappers (`cops_api_slurm_drain/resume`) that
+  `app_server.R` uses to call the backend API.
+- Hardened `cops_transport_http()` against stale libcurl connections and
+  `100-continue` stalls by forcing a fresh connection (`fresh_connect`,
+  `forbid_reuse`), a 10-second connect timeout, and suppressing the `Expect`
+  header.
 - New `R/monitoring_integration.R` module provides the "Monitoring Integration"
   admin page data and a Shiny module (`cops_monitoring_integration_ui` /
   `cops_monitoring_integration_server`).  It displays exporter status,

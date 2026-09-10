@@ -42,23 +42,34 @@
     if (!active.length) {
       var empty = document.createElement("span");
       empty.className = "cops-fetch-empty";
-      empty.textContent = terminal(model.state) ? "No workers running" : "Scheduling workers…";
+      empty.textContent = "No active workers";
       holder.appendChild(empty);
       return;
     }
-    active.slice(0, 18).forEach(function(host, index) {
-      var chip = document.createElement("span");
-      chip.className = "cops-fetch-worker";
-      chip.style.setProperty("--worker-delay", (index % 8) * 70 + "ms");
-      var pulse = document.createElement("span");
-      pulse.className = "cops-fetch-worker-pulse";
-      chip.appendChild(pulse);
-      chip.appendChild(document.createTextNode(host));
-      holder.appendChild(chip);
+    active.slice(0, 18).forEach(function(item) {
+      var node = (typeof item === "string" ? item : (item && item.node)) || "Unknown worker";
+      var state = (item && item.state) || "active";
+      var message = (item && item.message) || "";
+      var row = document.createElement("div");
+      row.className = "cops-fetch-active-row";
+      var dot = document.createElement("span");
+      dot.className = "cops-fetch-active-dot";
+      dot.setAttribute("aria-hidden", "true");
+      var host = document.createElement("strong");
+      host.className = "cops-fetch-active-host";
+      host.textContent = node;
+      var stateSpan = document.createElement("span");
+      stateSpan.className = "cops-fetch-active-state";
+      stateSpan.textContent = String(state).toUpperCase();
+      var messageSpan = document.createElement("span");
+      messageSpan.className = "cops-fetch-active-message";
+      messageSpan.textContent = message || "Worker running";
+      row.append(dot, host, stateSpan, messageSpan);
+      holder.appendChild(row);
     });
     if (active.length > 18) {
-      var more = document.createElement("span");
-      more.className = "cops-fetch-worker cops-fetch-worker-more";
+      var more = document.createElement("div");
+      more.className = "cops-fetch-empty";
       more.textContent = "+" + (active.length - 18) + " more";
       holder.appendChild(more);
     }

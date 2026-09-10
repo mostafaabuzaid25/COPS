@@ -36,6 +36,33 @@ COPS_ROLE_PERMISSIONS <- list(
              "network.read", "lifecycle.read")
 )
 
+# Bridge from the legacy COPS_PERMISSIONS values to the new granular
+# capabilities used by cops_user_capabilities().  This lets the service wrappers
+# in R/services/* keep using the old permission names while the live auth
+# system grants capabilities through Linux groups / per-user extras.
+COPS_PERMISSION_CAPABILITY_ANY <- list(
+  console.open = c("sol:interactive", "ssh:interactive", "bmc:console")
+)
+COPS_PERMISSION_CAPABILITY_ALL <- list(
+  slurm.admin = c("node:drain", "node:resume")
+)
+COPS_PERMISSION_CAPABILITY_ONE <- list(
+  node.read       = "nodes:view",
+  metrics.read    = "sensors:view",
+  hardware.read   = "sensors:view",
+  slurm.read      = "jobs:view",
+  bmc.read        = "bmc:view",
+  bmc.control     = "bmc:power",
+  sel.read        = "bmc:view",
+  sel.clear       = "bmc:power",
+  monitoring.read = "sensors:view",
+  reports.read    = "reports:read",
+  alerts.manage   = "notifications:manage",
+  config.admin    = "config:admin",
+  network.read    = "network:read",
+  lifecycle.read  = "lifecycle:read"
+)
+
 #' Return the permissions granted to a role.
 cops_role_permissions <- function(role) {
   role <- tolower(as.character(role)[1L])
@@ -53,6 +80,29 @@ cops_role_permissions <- function(role) {
 cops_is_permitted <- function(actor, perm, roles = NULL) {
   if (is.null(actor) || !nzchar(as.character(actor)[1L])) return(FALSE)
   perm <- as.character(perm)[1L]
+
+  # Explicit roles provided by the caller win.
+  if (!is.null(roles)) {
+    granted <- unique(unlist(lapply(roles, cops_role_permissions)))
+    return(isTRUE(perm %in% granted))
+  }
+
+  # Prefer the live capability system when it is loaded.  A wildcard ("*")
+  # means the user is a superuser and may do anything.
+  if (exists("cops_user_capabilities", mode = "function")) {
+    caps <- tryCatch(cops_user_capabilities(actor), error = function(e) NULL)
+    if (length(caps) == 1L && caps == "*") return(TRUE)
+    if (!is.null(caps) && length(caps) > 0L) {
+      any_caps <- COPS_PERMISSION_CAPABILITY_ANY[[perm]]
+      if (!is.null(any_caps) && any(any_caps %in% caps)) return(TRUE)
+      all_caps <- COPS_PERMISSION_CAPABILITY_ALL[[perm]]
+      if (!is.null(all_caps) && all(all_caps %in% caps)) return(TRUE)
+      one_cap <- COPS_PERMISSION_CAPABILITY_ONE[[perm]]
+      if (!is.null(one_cap) && one_cap %in% caps) return(TRUE)
+    }
+  }
+
+  # Fall back to role-based lookup.
   if (is.null(roles) && exists("cops_user_roles", mode = "function")) {
     roles <- tryCatch(cops_user_roles(actor), error = function(e) NULL)
   }
