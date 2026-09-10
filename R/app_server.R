@@ -6201,15 +6201,26 @@ server <- function(input, output, session) {
       return()
     }
     # --- One-button FETCH DATA --------------------------------------------
-    script <- file.path(getwd(), "bin", "cops-fetch-missing")
-    if (!file.exists(script)) {
+    # First deploy/upgrade the native exporter on all inventory nodes, then
+    # start the normal BMC/OS/scheduler collection cycle.  The install step
+    # requires the explicit --install flag so it cannot be triggered by the
+    # scheduled refresh path or by any other UI button.
+    install_script <- file.path(getwd(), "bin", "cops-exporter-install")
+    fetch_script <- file.path(getwd(), "bin", "cops-fetch-missing")
+    if (!file.exists(install_script)) {
+      showNotification("Exporter installer not found", type = "error", duration = 5)
+      return()
+    }
+    if (!file.exists(fetch_script)) {
       showNotification("Fetch script not found", type = "error", duration = 5)
       return()
     }
     stamp <- format(Sys.time(), "%Y%m%d_%H%M%OS3")
     base <- file.path(tempdir(), paste0("cops-fetch-", stamp))
     initiate_running(TRUE)
-    started <- cops_start_background(sprintf("Rscript %s --all -vv", shQuote(script)),
+    cmd <- sprintf("%s --install ; Rscript %s --all -vv",
+                   install_script, shQuote(fetch_script))
+    started <- cops_start_background(cmd,
                                     paste0(base, ".out"), paste0(base, ".err"),
                                     paste0(base, ".pid"))
     if (!started) {

@@ -143,15 +143,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### API-first architecture finalization
 
-- `bin/cops-exporter-install` was rewritten as a manual-installation assistant.
-  It no longer copies the binary, writes the systemd unit, deploys the token,
-  restarts the service, or modifies the remote firewall.  It provides
-  `--instructions` (manual setup steps), `--status` (per-node reachability),
-  and `--verify` (HTTP health probe) only.
+- `bin/cops-exporter-install` now requires the `--install` flag to perform
+  remote deployment or upgrade of the exporter.  Without the flag it only prints
+  the manual setup steps and exits.  The only COPS flow that calls it with
+  `--install` is **Config > FETCH DATA**; scheduled refresh and other collection
+  paths never invoke it.
+- Clicking **Config > FETCH DATA** first runs `bin/cops-exporter-install --install`
+  to deploy/upgrade the exporter on all inventory nodes, then starts the normal
+  BMC, operating-system, and scheduler collection cycle.
 - New `R/monitoring_integration.R` module provides the "Monitoring Integration"
   admin page data and a Shiny module (`cops_monitoring_integration_ui` /
   `cops_monitoring_integration_server`).  It displays exporter status,
-  installation instructions, recommended configuration, and a "Test Connection"
+  manual installation instructions, recommended configuration, and a "Test Connection"
   button that only checks HTTP connectivity.
 - New `config/integrations.yml` centralizes monitoring, Slurm, BMC, console,
   inventory, network, alerting, and reporting endpoints.  Loaded by

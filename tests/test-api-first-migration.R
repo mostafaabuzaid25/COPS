@@ -74,12 +74,18 @@ expect(res$status %in% c(-1L, 124L, 7L) ||
        grepl("connection refused|unreachable|timeout|could not connect", tolower(res$message)),
        "failed HTTP transport stays HTTP and does not invoke SSH")
 
-# --- exporter installation is never triggered ---------------------------------
+# --- exporter installation is guarded by --install ----------------------------
 
 text <- readLines("bin/cops-exporter-install")
-expect_match(text, "does not install", "exporter install script declares it does not install")
-expect_no_match(text, "def ssh\\(|def scp\\(|install_packages\\(",
-                "exporter install script contains no remote ssh/scp/package install helpers")
+expect_match(text, "--install", "exporter install script documents --install flag")
+expect_match(text, "disabled unless --install", "exporter install script requires --install to run")
+expect_match(text, "def ssh\\(|def install_packages\\(",
+             "exporter install script contains the remote install helpers")
+
+# Without --install the script exits 0 before any remote operation.
+installer_out <- system2("python3", c("bin/cops-exporter-install"), stdout = TRUE, stderr = TRUE)
+expect(any(grepl("disabled unless --install", installer_out, ignore.case = TRUE)),
+       "cops-exporter-install without --install refuses to install")
 
 monitoring_body <- c(deparse(cops_svc_monitoring_test),
                      deparse(cops_svc_monitoring_status),
@@ -172,6 +178,12 @@ expect_match(app_server_text, "cops_svc_console_start",
              "app_server.R uses cops_svc_console_start")
 expect_match(app_server_text, "cops_monitoring_integration_ui",
              "app_server.R includes the Monitoring Integration UI module")
+expect_match(app_server_text, "cops-exporter-install",
+             "app_server.R references the exporter installer")
+expect_match(app_server_text, "--install",
+             "app_server.R passes --install to the exporter installer")
+expect_match(app_server_text, "cfg_initiate",
+             "app_server.R only triggers exporter install from FETCH DATA")
 
 # --- app sources load the new architecture modules ----------------------------
 

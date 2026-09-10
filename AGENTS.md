@@ -136,10 +136,11 @@ journalctl -u cops-hpc-ops-websockify -f
 - Normal COPS operation now goes through the internal COPS API (`R/api/*`) and
   service layer (`R/services/*`).  Adapters exist for monitoring, Slurm, BMC,
   and console.  Direct SSH/pdsh/SCP/rpms are no longer automatic fallbacks.
-- `bin/cops-exporter-install` is now a **manual-installation assistant only**.
-  It never installs, upgrades, configures, restarts, or removes the exporter.
-  Use `--instructions` to print the manual setup steps and `--verify` to test
-  HTTP reachability.
+- `bin/cops-exporter-install` requires the `--install` flag to actually deploy
+  or upgrade the exporter on remote nodes.  Without the flag it only prints
+  the manual installation steps and exits.  The only COPS flow that calls it
+  with `--install` is **Config > FETCH DATA**; scheduled refresh and other
+  collection paths never invoke it.
 - `cops_transport_ssh()` now requires `COPS_USE_TRANSPORT_SSH=1`.  Without it
   the legacy SSH transport is disabled and returns an error.
 - New backend integration endpoints are configured in `config/integrations.yml`
