@@ -132,11 +132,13 @@ cops_console_start <- function(node, type = "kvm", actor = "", auth_session = ""
   site <- cops_site()
   host <- cops_or_empty(site$tls_hostname, site$fnd)
   port <- as.character(cops_or_num(site$fnd_port, 443L))
+  scheme <- if (identical(as.integer(port), 80L)) "http" else "https"
+  encrypt <- if (identical(as.integer(port), 80L)) "0" else "1"
   viewer_url <- paste0(
-    "https://", host, "/kvm/vnc.html",
+    scheme, "://", host, "/kvm/vnc.html",
     "?host=", host,
     "&port=", port,
-    "&encrypt=1",
+    "&encrypt=", encrypt,
     "&path=kvm%2Fwebsockify%3Ftoken%3D", session_id,
     "&autoconnect=1",
     "&resize=scale",

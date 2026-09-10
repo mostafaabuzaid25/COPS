@@ -113,6 +113,13 @@ journalctl -u cops-hpc-ops-websockify -f
   `bin/cops-refresh` after each collection cycle is a compatibility opt-in
   controlled by `COPS_NOTIFY_AFTER_REFRESH=1`.
 
+## Console / noVNC URLs
+
+- `R/zz_console.R` builds the noVNC `viewer_url` from `cops_site()$tls_hostname`, `cops_site()$fnd_port`, and `cops_site()$fnd`.
+- Set `COPS_FND_PORT=80` to serve the console over plain HTTP/WebSocket; `R/zz_console.R` switches the noVNC URL to `http://...` and `encrypt=0` when the port is 80.
+- Set `COPS_FND_PORT=443` (default) for HTTPS/WebSocket Secure; noVNC uses `https://...` and `encrypt=1`.
+- `cops_console_start()` also puts the node name in the popup toolbar title.
+
 ## Console / SHM
 
 - `x11vnc` is invoked with `-onetile` in `R/zz_console.R` to limit MIT-SHM segment use.
