@@ -6529,10 +6529,10 @@ server <- function(input, output, session) {
             cache_mtime(info$mtime)
           }
           job_message <- cops_or_dash(st$message, "FETCH DATA complete")
-          cops_job_finish(job_id, "done", 1, job_message)
+          cops_job_finish(job_id, "done", job_message)
         } else {
           job_message <- cops_or_dash(st$message, "FETCH DATA failed")
-          cops_job_finish(job_id, "failed", 0, job_message)
+          cops_job_finish(job_id, "failed", job_message)
         }
         showNotification(job_message, type = if (identical(state, "done")) "message" else "error", duration = 5)
         o$destroy()
