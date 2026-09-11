@@ -2,248 +2,219 @@
 
 > [← Back to README](../README.md)
 
-This document describes the end-to-end collection sequence, from inventory
-load through atomic publication, browser rendering, reports, and notifications.
+This document describes the current end-to-end runtime data path from inventory through exporter/BMC collection, Slurm collection, merge, browser rendering, reporting, and notifications.
 
-## Collection sequence
+For exact commands and execution locations, see [Data Acquisition and Command Execution](data-acquisition.md).
 
-![COPS collection pipeline](infographics/collection-pipeline.svg)
+## Current collection sequence
 
-### Step-by-step
+```text
+Inventory
+   |
+   +--> Node HTTP exporters --------------------+
+   |      local OS/hardware/GPU commands        |
+   |                                            |
+   +--> BMC Redfish / local LANplus ------------+--> Merge --> all.json --> Shiny
+   |                                            |
+   +--> Slurm head HTTP exporters --------------+
+          local Slurm CLI
+```
 
-#### 1. Load inventory
+These domains are independent. A scheduler outage does not erase OS/BMC evidence, and a BMC failure does not make an exporter-successful node disappear.
 
-`cops_read_inventory()` reads `racks.csv` and filters to server-type rows
-with a valid BMC IP. This defines the collection target set.
+## 1. Load inventory
 
-#### 2. Redfish / IPMI power discovery
+`cops_read_inventory()` reads the rack/inventory CSV. `cops_inventory_servers(..., require_bmc = FALSE)` keeps managed Linux nodes eligible for HTTP exporter collection even when a BMC address is missing or malformed.
 
-`cops_collect_nodes()` fans out Redfish `/redfish/v1/Systems` first, then falls back to `ipmitool chassis power status`, to every BMC in
-the inventory, either directly or via the per-node `bin/cops-collect-one-node`
-worker. Each BMC is tried with configured credential profiles until one
-succeeds; the matching profile ID is remembered for subsequent telemetry.
+This is important: lack of BMC configuration no longer drops a node before OS collection is attempted.
 
-#### 3. Classify power state
+## 2. Build exporter targets
 
-Each BMC response is classified into one of:
+For each managed node, `cops_collect_nodes()` builds an ordered alias set from available inventory fields such as:
 
-| Power state | Meaning |
-|---|---|
-| `on` | Redfish `PowerState: On` or `chassis power status` reports "Power is on" |
-| `off` | Redfish `PowerState: Off` or reports "Power is off" |
-| `bmc_unreachable` | Timeout, no route, connection refused |
-| `unknown` | Unclassifiable response |
+1. `ssh_host`
+2. `high_bw`
+3. `low_bw`
+4. legacy/derived low-bandwidth name
+5. canonical hostname
 
-**Hard rule:** An explicit `power=off` result is the only reason to suppress
-SSH. Nodes with `on`, `unknown`, or `bmc_unreachable` power are attempted so a
-failed or misconfigured BMC cannot hide a running operating system. SSH success
-does not rewrite IPMI power; the two observations remain independent.
+The historical field name `ssh_target` remains in the collector TSV and compatibility query, but on the default path these aliases are tried over **HTTP**, not SSH.
 
-#### 4. SSH validation and probe
+`bin/cops-collect-http` requests the native exporter, normally on port `3835`:
 
-`cops_collect_nodes()` opens a single SSH session per eligible node through
-`bin/cops-collect-one-node`. That session **both** proves reachability and
-returns all telemetry in one round trip — no second session is opened. The
-legacy `cops_validate_powered_on_ssh()` / `cops_collect_ssh()` path still exists
-for non-combined runs. Eligibility includes every node except one explicitly
-reported as powered off by the BMC (Redfish or IPMI fallback).
+```text
+GET http://<alias>:3835/?host=<hostname>&ssh_target=<alias>
+```
 
-The combined parent assigns one validated run ID and accepts transient results
-only from `collection/raw/<run-id>/`. A bounded process-tree timeout prevents
-abandoned descendants. When a worker never produces a result, the parent
-writes current failed BMC/SSH records for that target and marks the generation
-`partial`; it does not leave a prior success looking current.
+The first successful alias wins.
 
-| SSH state | Meaning |
-|---|---|
-| `reachable` | SSH succeeded, telemetry collected |
-| `authentication_failed` | Key rejected |
-| `host_key_error` | Host key mismatch |
-| `timeout` | Connection timed out |
-| `unreachable` | No route, connection refused |
-| `not_attempted_powered_off` | BMC/Redfish/IPMI power=off — SSH correctly skipped |
-| `not_attempted_power_unknown` | SSH could not be scheduled because a validation result was unavailable |
+## 3. Node-local telemetry
 
-> `power=off` maps to `ssh=not_attempted_powered_off`. Unknown or failed BMC
-> discovery remains visible even when SSH succeeds; it must never be described
-> as "powered off."
+The node exporter performs inspection locally. Depending on endpoint/payload, it reads `/proc`, `/sys`, DMI data, and bounded command output for:
 
-#### 5. OS / hardware telemetry
+- hostname, OS, kernel, uptime
+- CPU count/load/utilization and per-core activity
+- memory and swap
+- filesystem usage
+- interfaces, addresses, routes, neighbors, bonds, bridges, VLANs, LLDP, link details
+- systemd services
+- sanitized process/user utilization
+- DMI/PCI/block inventory
+- GPU telemetry through local `nvidia-smi` where available
 
-The SSH probe (`COPS_SSH_PROBE`) is a static, base64-encoded script that
-collects in a single session:
+The management host does not need to remotely shell into the node for normal telemetry.
 
-- Hostname verification
-- OS release (`/etc/os-release`)
-- CPU cores, memory (`free -m`), load average (`/proc/loadavg`)
-- Filesystem usage (`df -h`)
-- DMI hardware details (`/sys/class/dmi/id/*`)
-- Failed systemd services
-- Network interface addresses
+## 4. Exporter failure handling
 
-#### 6. GPU telemetry (GPU nodes only)
+If none of a node's aliases answers, `bin/cops-collect-http` writes a `.missing` record with the reason and bounded curl errors.
 
-The same probe runs `nvidia-smi --query-gpu` with a CSV format capturing per-GPU
-metrics. GPU telemetry is only meaningful on nodes where Slurm's `Gres`
-advertises GPUs — `nvidia-smi` is installed on CPU nodes and fails there
-normally.
+Default behavior is honest failure evidence:
 
-#### 7. Slurm collection (independent)
+```text
+exporter unreachable -> mark current node collection missing/failed
+```
 
-`cops_collect_slurm()` SSHes to each configured cluster's head node and runs:
+not:
 
-- `sinfo -N -l -r` — node list with long format
-- `scontrol show nodes` — detailed node state, resources, GRES
-- `squeue` (expanded per-node) — running/completing jobs with per-node placement
-- `sacct` — recent job history
-- `scontrol show partition` — partition configuration
+```text
+exporter unreachable -> silently SSH and pretend normal collection succeeded
+```
 
-Slurm collection is independent of IPMI/SSH and runs on its own fast cadence.
+`COPS_LEGACY_SSH_FALLBACK=1` can explicitly retry missed nodes through the old SSH/IPMI worker during a controlled rollout. `COPS_USE_HTTP_COLLECTOR=0` explicitly selects the legacy collector instead of HTTP.
 
-#### 8. Merge
+## 5. BMC collection
 
-`cops_merge_collection()` combines per-source records into a single normalized
-node record. For each node in the inventory:
+BMC evidence is independent of node exporter success.
 
-1. Start from rack CSV fields (hostname, rack, RU, type, cluster, BMC IP)
-2. Layer IPMI data (power state, SDR, sensors, FRU, SEL, MC info)
-3. Layer SSH data (OS, hardware, GPU, filesystems)
-4. Layer Slurm data (node state, flags, reason, jobs, resources, GRES)
-5. Compute derived fields: health state, rack-mode metrics (temperature,
-   power, CPU%, GPU%), `modes` envelope for the rack view
-6. Write `collection/nodes/<hostname>.json`
+Where supported, COPS queries Redfish resources for system, chassis, thermal/fan, and manager information. When required evidence is unavailable over Redfish, LANplus fallback runs locally on `<COPS_MGMT>`.
 
-Then write the combined snapshot to `collection/merged/all.json`.
+Typical BMC reads are:
 
-#### 9. Cache
+```bash
+ipmitool ... chassis power status
+ipmitool ... sdr list
+ipmitool ... sdr type temperature
+ipmitool ... fru print 0
+ipmitool ... sel elist last 50
+ipmitool ... mc info
+```
 
-The merged snapshot is the cache. Shiny reads it on a 1-second poll timer,
-checking path, mtime, and size to avoid unnecessary re-parsing. The process
-retains a bounded LRU of parsed snapshots, allowing the live and mounted Time
-Machine observations to coexist. A file content hash (`xxhash64`) is calculated
-once per version and prevents redundant re-renders when the file is rewritten
-with identical data.
+A BMC timeout remains a current BMC failure. Any prior power value retained for operator context must be labeled as last-known and cannot satisfy a live safety interlock.
 
-#### 9a. Snapshot history
+## 6. GPU telemetry
 
-The history recorder derives a semantic fleet ID from validated JSON while
-blanking only `generated_at` and `collected_at` bookkeeping values. Event and
-operational timestamps remain part of identity. Timestamp-only rewrites inside
-one restore interval reuse the metadata record, but changed node metrics and a
-configured heartbeat still append node history. Semantic reuse is cohort-bound
-so an unchanged fleet receives a later restore point, and an existing
-compressed payload is never recompressed merely because it is requested again.
+GPU nodes use the same HTTP exporter architecture as CPU nodes. The exporter locally executes a bounded `nvidia-smi --query-gpu=...` request and returns structured or compatibility telemetry.
 
-#### 10. Render
+Slurm GRES remains the authority for whether GPUs are expected. A CPU node with no usable NVIDIA driver is not automatically a GPU fault.
 
-Shiny merges the cached snapshot with the local rack layout
-(`cops_merge_local_racks()`) and renders Racks, the combined Clusters/Jobs workspace, Hardware Issues,
-Network Topology, Reports, and Config. The node drawer is rendered on demand
-when a node is clicked. The report worker and notification engine consume the
-same published evidence without blocking UI rendering.
+## 7. Slurm collection
 
-After the local layout merge and before any Shiny output, COPS applies the
-session's server-side data scope. Fleet-view capabilities receive the complete
-snapshot. Cluster-only `cluster:<name>:view`/`:operate` sessions receive only
-matching nodes and rack slots; unrelated racks, facilities power, global
-issues, and unknown top-level fields are removed. A non-data administrator
-receives an empty operational snapshot.
+Slurm is independent of node/BMC collection.
 
-The merged and scoped view is cached across sessions with a bounded lifetime.
-Its key includes the snapshot hash, rack and PDU file versions, retired-asset
-version, and the exact sorted capability set. This avoids rebuilding the fleet
-view for equivalent sessions without allowing cached data to cross an
-authorization boundary.
+For each configured cluster, `<COPS_MGMT>` requests:
 
-#### 11. Network model cache
+```text
+GET http://<exporter-host>:<port>/slurm
+```
 
-The Network Topology tab uses separate normalized-model and flow-model caches:
+The exporter on the Slurm head executes locally:
 
-![Network model cache flow](infographics/network-cache-flow.svg)
+```bash
+sinfo -N -l -r
+scontrol show nodes
+squeue -h -a -t RUNNING,COMPLETING ...
+scontrol show hostnames <nodelist>
+sacct -X -S now-1day --state=RUNNING,PENDING -n -P
+scontrol show partition
+```
 
-The model key projects node identity, cluster/rack/type, BMC address, SSH
-reachability, and NIC inventory. The flow key omits rack/type/reachability fields
-that do not affect the flow. CPU, memory, GPU, Slurm, fan, and temperature
-updates therefore rebuild neither model nor flow. The
-normalized model retains CIDR memoization, vectorized tables, flat tree/search
-indexes, and precomputed `findings_by_subnet` / `findings_by_host` /
-`findings_by_iface`.
+The framed response is parsed on `<COPS_MGMT>` and indexed by node/job. Normal scheduler collection does not SSH to the head node.
 
-#### 12. Network flow render
+## 8. Slurm actions
 
-The first Network sub-tab is the client-rendered NOC flow:
+Drain and resume are action paths, not collector paths. COPS sends a token-gated POST to the head-node exporter. The exporter executes locally:
 
-- The initial message contains only the COPS root and compact domain/subnet
-  summaries; detailed node/interface rows are excluded.
-- Expanding a subnet requests stable-ID children and appends hardware groups,
-  cluster labels, and node rows without replacing the canvas.
-- Clicking a node opens the node drawer at Topology; selecting an interface
-  opens its detailed interface view.
-- Search is debounced at 250 ms and uses aligned tree search/CIDR/host indexes.
-- Filter messages emphasize matching domains, subnets, and nodes without model
-  recomputation.
-- Client state preserves zoom, pan, expanded subnets, `main_nav`, and
-  `network_tabs`; repeated fingerprints are ignored.
+```bash
+scontrol update NodeName=<node> State=DRAIN Reason=<validated-reason>
+scontrol update NodeName=<node> State=UNDRAIN
+```
+
+COPS then re-reads the exporter state and performs a fast Slurm refresh so the merged snapshot reflects the confirmed result.
+
+## 9. Normalize and merge
+
+`cops_merge_collection()` combines inventory plus current per-source evidence.
+
+Conceptually:
+
+1. inventory/rack identity and placement
+2. BMC evidence
+3. OS/hardware/GPU evidence from the node exporter compatibility source
+4. Slurm state/jobs/resources
+5. derived health and display metrics
+6. atomic per-node and fleet publication
+
+Outputs:
+
+```text
+collection/nodes/<hostname>.json
+collection/merged/all.json
+```
+
+### Compatibility naming
+
+The normalized OS telemetry source still uses historical names such as `ssh`/`ssh_status` in parts of the schema. Under the default runtime this is compatibility metadata and **does not prove SSH transport**.
+
+## 10. Snapshot read path
+
+Shiny reads the published snapshot rather than executing infrastructure commands from render functions.
+
+A rack render, node drawer, topology view, report, or cluster page should only consume normalized/cache data unless the user explicitly triggers a separately authorized action or live-detail request.
+
+The cache layer uses file metadata/content identity to avoid unnecessary reparsing and rerendering.
+
+## 11. Authorization scope
+
+Before operational data reaches the browser, COPS applies server-side capability/data scope. Cluster-scoped sessions receive only authorized nodes/rack slots and do not inherit unrelated fleet/facilities evidence merely because the browser hides a control.
+
+## 12. History and Time Machine
+
+The history recorder deduplicates timestamp-only rewrites while preserving meaningful operational/event timestamps. Changed metrics and heartbeat policy continue to populate history.
+
+Time Machine mounts historical evidence for display. It never replaces the live collection file and cannot authorize live BMC, scheduler, or console mutation.
+
+## 13. Network model
+
+Network topology is built primarily from node-side OS evidence, rack/inventory data, BMC addresses, and normalized interface/route data.
+
+The current Development branch does not yet contain a production SNMP provider for switches, PDUs, UPSs, or environmental devices. Future SNMP evidence should enter through a dedicated provider rather than by adding arbitrary SNMP calls to the node exporter.
 
 ## Fetch Missing Data
 
-The **Fetch Missing Data** button triggers `bin/cops-fetch-missing`, which
-checks the per-source state files and only runs collectors whose data is
-missing or stale.
+Fetch/refresh logic evaluates current state/staleness and dispatches only the required collection domains. The HTTP node collector remains the default OS path.
 
-### How it works
+Historical CLI/source labels may still say `ipmi`, `ssh`, and `slurm` because the normalized schema and command interface predate the exporter migration. Interpret `ssh` as the OS telemetry source unless the legacy transport flags were explicitly enabled.
 
-1. Read state files from `collection/state/{ipmi,ssh,slurm}.json`
-2. For each source, check if `state == "done"` and `updated_at` is within
-   the staleness window
-3. Run only the stale/missing sources via `cops_collect_all(sources = ...)`
-4. The dispatcher enforces the dependency graph: requesting SSH implicitly
-   requires a fresh IPMI pass (only explicit `off` suppresses SSH)
-5. Merge and update the snapshot
+## Background refresh
 
-### Source selection flags
+The background service keeps scheduler data on a faster cadence than the heavier full-fleet cycle. The exact interval is configuration/deployment policy, but the conceptual split is:
 
-| Flag | Sources run |
-|---|---|
-| `--all` | IPMI + SSH + Slurm |
-| `--ipmi-only` | IPMI only |
-| `--ssh-only` | IPMI (implicit) + SSH |
-| `--slurm-only` | Slurm only |
-| *(no flag)* | Slurm only (default) |
+- **fast cycle:** Slurm/jobs via head-node HTTP exporter
+- **full cycle:** node HTTP exporters + independent BMC evidence + Slurm/merge
 
-### Concurrency
+Interactive refreshes participate in the same writer-lock protocol so multiple publishers do not overwrite each other.
 
-A PID-owned lock directory (`collection/.collect.lock`) prevents overlapping
-publishers. Full/recurring collection, single-node refresh, and live SEL paths
-all participate in this protocol. If a run is already in progress,
-`cops-fetch-missing` waits up to 30 seconds for it to finish rather than
-starting a duplicate. A dead owner's abandoned lock can be reclaimed; a live
-owner cannot be displaced.
+## Writer coordination
 
-Successful progress files use `done`. Normalized source records additionally
-recognize `partial`, which means some current results were collected but the
-intended generation did not complete. `partial` is not fresh-success evidence.
+Full collection, recurring refresh, single-node refresh, and live SEL publication share a PID-owned collection lock.
 
-## Background refresh loop
-
-`bin/cops-refresh` runs as a background daemon (started by Shiny on first
-load):
-
-- **Fast cycle** (~2 min): Slurm/jobs only via `cops-collect --slurm --force`
-- **Full cycle** (~15 min): IPMI + SSH via `cops-collect --ipmi --ssh --force`
-- Interactive requests (manual refresh, Fetch Missing Data) are deferred to
-  avoid lock contention with the background loop
+A current generation that fails to produce all intended records is published as `partial`; it must not leave missing workers represented by an older successful record.
 
 ## Related documentation
 
-- [Collectors](collectors.md) — The three independent collectors in detail
-- [Architecture](architecture.md) — Single-host topology
-- [Configuration](configuration.md) — Staleness windows and env vars
-
-## Infographic
-
-![Data Collection Flow](infographics/data-flow.svg)
-
-## Full collection sequence
-
-![Full collection sequence](infographics/sequence-data-flow.svg)
+- [Data Acquisition and Command Execution](data-acquisition.md)
+- [Collectors](collectors.md)
+- [Architecture](architecture.md)
+- [API-First Migration](api-migration.md)
+- [Slurm](slurm.md)
+- [BMC / Redfish / IPMI](ipmi.md)
