@@ -65,11 +65,42 @@ cops_audit_console_event <- function(actor, target, event, session,
 
 cops_write_audit_entry <- function(entry) {
   line <- tryCatch(jsonlite::toJSON(entry, auto_unbox = TRUE), error = function(e) "{}")
-  # Use the project's existing audit sink when available
+  # Use the project's existing audit sink when available. email=FALSE: the raw
+  # JSON line must not become the notification summary — a structured AUDIT
+  # event is queued below instead.
   if (exists("cops_audit_log", mode = "function")) {
-    tryCatch(cops_audit_log(line), error = function(e) NULL)
+    tryCatch(cops_audit_log(line, email = FALSE), error = function(e) NULL)
   } else {
     tryCatch(cat(line, "\n", sep = "", file = stderr()), error = function(e) NULL)
+  }
+
+  # Structured audit notification: readable subject/body, real fields.
+  if (exists("cops_notify_queue_event", mode = "function") &&
+      exists("cops_notify_event", mode = "function") &&
+      exists("cops_notify_enabled", mode = "function") &&
+      isTRUE(tryCatch(cops_notify_enabled(), error = function(e) FALSE)) &&
+      exists("cops_notify_rule", mode = "function") &&
+      isTRUE(tryCatch(cops_notify_rule("audit_alerts")$enabled, error = function(e) FALSE))) {
+    field <- function(x, default = "") {
+      v <- as.character(x)[1L]
+      if (length(v) == 0L || is.na(v) || !nzchar(v)) default else v
+    }
+    tryCatch({
+      ev <- cops_notify_event(
+        event_type = field(entry$operation, "unknown"),
+        category = "AUDIT",
+        severity = if (field(entry$result) %in% c("failed", "denied", "error")) "WARNING" else "INFO",
+        status = "OPEN",
+        summary = paste0(field(entry$operation, "action"), " — ",
+                         field(entry$target, "system")),
+        details = field(entry$detail, field(entry$result)),
+        hostname = field(entry$target),
+        source = field(entry$user, "unknown"),
+        recommendation = field(entry$detail),
+        snapshot_timestamp = format(Sys.time(), "%Y-%m-%d %H:%M:%S %Z")
+      )
+      cops_notify_queue_event(ev)
+    }, error = function(e) NULL)
   }
   invisible(entry)
 }

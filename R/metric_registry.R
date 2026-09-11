@@ -40,29 +40,46 @@ COPS_RULE_METRICS <- list(
   list(id = "sel_count",        label = "SEL Count",                unit = "",    category = "SEL", path = c("bmc", "sel", "count"), data_type = "numeric"),
   list(id = "interface_state",  label = "Interface State",          unit = "",    category = "Network", path = c("network", "interface_state"), data_type = "state", per_component = "interface"),
   list(id = "psu_status",       label = "PSU Status",               unit = "",    category = "Power", path = c("bmc", "psu", "status"), data_type = "state", per_component = "psu_id"),
-  list(id = "psu_power",        label = "PSU Power",                unit = "W",   category = "Power", path = c("bmc", "psu", "power"), data_type = "numeric", per_component = "psu_id")
+  list(id = "psu_power",        label = "PSU Power",                unit = "W",   category = "Power", path = c("bmc", "psu", "power"), data_type = "numeric", per_component = "psu_id"),
+  # Qualitative roll-ups — one scalar per node so operators can alert on
+  # "any PSU missing", "fan stopped", "hottest sensor" without enumerating
+  # every component name in the rule.
+  list(id = "health_state",     label = "Node Health",              unit = "",    category = "Availability", path = c("health", "state"), data_type = "state"),
+  list(id = "consistency_ok",   label = "Source Consistency",       unit = "",    category = "Collection",   path = c("consistency", "ok"), data_type = "state"),
+  list(id = "sensor_temp_max_c", label = "Hottest Sensor",          unit = "C",   category = "Temperature",  path = NULL, extractor = "sensor_temp_max", source = "ipmi", data_type = "numeric"),
+  list(id = "fan_min_rpm",      label = "Fan RPM (min)",            unit = "RPM", category = "Fan",          path = NULL, extractor = "fan_min_rpm", source = "ipmi", data_type = "numeric"),
+  list(id = "fan_count",        label = "Fans Reporting",           unit = "",    category = "Fan",          path = NULL, extractor = "fan_count", source = "ipmi", data_type = "numeric"),
+  list(id = "psu_present",      label = "PSUs Present",             unit = "",    category = "Power",        path = NULL, extractor = "psu_present", source = "ipmi", data_type = "numeric"),
+  list(id = "psu_faults",       label = "PSU Faults",               unit = "",    category = "Power",        path = NULL, extractor = "psu_faults", source = "ipmi", data_type = "numeric"),
+  list(id = "active_jobs",      label = "Active Jobs",              unit = "",    category = "Slurm",        path = c("slurm", "active_jobs"), data_type = "numeric"),
+  list(id = "slurm_cpu_alloc_pct", label = "Slurm CPU Allocated",   unit = "%",   category = "Slurm",        path = NULL, extractor = "slurm_cpu_alloc_pct", source = "slurm", data_type = "numeric"),
+  list(id = "ncpu",             label = "CPU Cores",                unit = "",    category = "CPU",          path = c("os", "ncpu"), data_type = "numeric"),
+  list(id = "nic_down_count",   label = "NICs Down",                unit = "",    category = "Network",      path = NULL, extractor = "nic_down_count", source = "ssh", data_type = "numeric"),
+  list(id = "drive_faults",     label = "Drives Not Running",       unit = "",    category = "Storage",      path = NULL, extractor = "drive_faults", source = "ssh", data_type = "numeric"),
+  list(id = "raid_degraded",    label = "RAID Arrays Degraded",     unit = "",    category = "Storage",      path = NULL, extractor = "raid_degraded", source = "ssh", data_type = "numeric")
 )
 
 # Fast, high-signal catalog for the rule editor. Opening a rule must not scan
 # every sensor, NIC, filesystem, and GPU device across the data center.
 COPS_RULE_OVERVIEW_METRIC_GROUPS <- list(
   "Availability & Collection" = c(
-    "ssh_status", "bmc_status", "power_state", "snapshot_age_min"
+    "ssh_status", "bmc_status", "power_state", "health_state", "consistency_ok", "snapshot_age_min"
   ),
   "Slurm" = c(
-    "slurm_state"
+    "slurm_state", "active_jobs", "slurm_cpu_alloc_pct"
   ),
   "Thermal & Power" = c(
-    "cpu_temp_max_c", "inlet_temp_c", "power_w"
+    "cpu_temp_max_c", "inlet_temp_c", "sensor_temp_max_c", "power_w",
+    "fan_min_rpm", "fan_count", "psu_present", "psu_faults"
   ),
   "Workload & Capacity" = c(
-    "cpu_pct", "memory_pct", "memory_available_mb", "load_1"
+    "cpu_pct", "memory_pct", "memory_available_mb", "load_1", "ncpu"
   ),
   "GPU" = c(
     "gpu_temp", "gpu_util", "gpu_mem_util", "gpu_power"
   ),
-  "Storage & Hardware" = c(
-    "filesystem_used_pct", "sel_count"
+  "Network & Storage" = c(
+    "filesystem_used_pct", "sel_count", "nic_down_count", "drive_faults", "raid_degraded"
   )
 )
 
@@ -326,6 +343,67 @@ cops_rule_extract_special <- function(node, def) {
     if (length(matched) == 0) return(result(NA_real_))
     return(result(numeric_value(matched[[1]]$percent %||% matched[[1]]$used_pct)))
   }
+  if (identical(kind, "sensor_temp_max")) {
+    temps <- node$bmc$sensors$temperatures %||% node$bmc$temperatures %||% list()
+    values <- vapply(temps, function(t) numeric_value(t$value %||% t$value_c), numeric(1))
+    return(result(if (any(is.finite(values))) max(values[is.finite(values)]) else NA_real_))
+  }
+  if (identical(kind, "fan_min_rpm") || identical(kind, "fan_count")) {
+    fans <- node$bmc$fans %||% node$bmc$sdr$fans %||% list()
+    values <- vapply(fans, function(f) numeric_value(f$rpm), numeric(1))
+    values <- values[is.finite(values)]
+    if (identical(kind, "fan_count")) return(result(length(values)))
+    return(result(if (length(values)) min(values) else NA_real_))
+  }
+  if (identical(kind, "psu_present") || identical(kind, "psu_faults")) {
+    # Discrete PSU scan (`sdr type "power supply"`): name | hex | status | entity | reading
+    raw <- cops_or_dash(node$bmc$psu$raw, "")
+    lines <- if (nzchar(raw)) trimws(strsplit(raw, "\n", fixed = TRUE)[[1]]) else character(0)
+    lines <- lines[grepl("status\\s*\\|", lines, ignore.case = TRUE)]
+    if (identical(kind, "psu_present")) {
+      n <- sum(vapply(lines, function(l) {
+        f <- tolower(trimws(strsplit(l, "\\|", perl = TRUE)[[1]]))
+        length(f) >= 4 && any(grepl("presence detected|fully redundant|enabled", f))
+      }, logical(1)))
+      return(result(n))
+    }
+    n <- sum(vapply(lines, function(l) {
+      f <- tolower(trimws(strsplit(l, "\\|", perl = TRUE)[[1]]))
+      length(f) >= 3 && !(f[3] %in% c("ok", ""))
+    }, logical(1)))
+    return(result(n))
+  }
+  if (identical(kind, "slurm_cpu_alloc_pct")) {
+    alloc <- numeric_value(node$slurm$cpu_allocated)
+    total <- numeric_value(node$slurm$cpu_total)
+    return(result(if (is.finite(alloc) && is.finite(total) && total > 0) 100 * alloc / total else NA_real_))
+  }
+  if (identical(kind, "nic_down_count")) {
+    nics <- node$inventory$nics %||% list()
+    n <- sum(vapply(nics, function(nic) {
+      if (!is.list(nic)) return(FALSE)
+      st <- tolower(cops_or_dash(nic$state, ""))
+      if (nzchar(st)) return(!st %in% c("up", "unknown", "connected"))
+      identical(nic$link_detected, FALSE)
+    }, logical(1)))
+    return(result(n))
+  }
+  if (identical(kind, "drive_faults")) {
+    drives <- node$inventory$drives %||% list()
+    n <- sum(vapply(drives, function(drv) {
+      st <- tolower(cops_or_dash(if (is.list(drv)) drv$state else "", ""))
+      nzchar(st) && !st %in% c("running", "ok", "active", "online")
+    }, logical(1)))
+    return(result(n))
+  }
+  if (identical(kind, "raid_degraded")) {
+    arrays <- node$inventory$raid_arrays %||% list()
+    n <- sum(vapply(arrays, function(a) {
+      st <- tolower(cops_or_dash(if (is.list(a)) a$state else "", ""))
+      nzchar(st) && !st %in% c("active", "clean", "optimal")
+    }, logical(1)))
+    return(result(n))
+  }
   result(NA_real_)
 }
 
@@ -338,8 +416,9 @@ cops_rule_extract_metric <- function(node, metric_id, nodes = NULL, meta = NULL,
   # failed source records must never be evaluated as current rule input.
   root <- as.character((def$path %||% character())[1])
   source_name <- if (root %in% c("bmc")) "ipmi" else
-    if (root %in% c("gpu", "os", "filesystems", "hardware")) "ssh" else
-    if (root %in% c("slurm", "jobs")) "slurm" else ""
+    if (root %in% c("gpu", "os", "filesystems", "hardware", "network", "inventory")) "ssh" else
+    if (root %in% c("slurm", "jobs")) "slurm" else
+    cops_or_dash(def$source, "")
   if (nzchar(source_name) && !is.null(node$sources[[source_name]])) {
     source_state <- cops_or_dash(node$sources[[source_name]]$state, "missing")
     if (!identical(source_state, "collected")) {

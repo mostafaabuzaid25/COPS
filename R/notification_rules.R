@@ -39,16 +39,19 @@ cops_notify_rule_match <- function(ev, con = NULL) {
   }
   immediate <- isTRUE(rule$immediate)
 
-  # Suppression check.
+  # Suppression check. Recovery mail always bypasses it — an open event's
+  # cooldown window must never swallow the "resolved" notification.
   close_con <- is.null(con)
   con <- if (close_con) cops_notify_db() else con
   on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
-  sup <- DBI::dbGetQuery(con,
-    "SELECT until FROM suppression WHERE fingerprint = ?",
-    params = list(ev$fingerprint))
-  if (nrow(sup) > 0) {
-    until <- cops_notify_parse_time(sup$until[1])
-    if (is.na(until) || until > Sys.time()) return(NULL)
+  if (!recovered) {
+    sup <- DBI::dbGetQuery(con,
+      "SELECT until FROM suppression WHERE fingerprint = ?",
+      params = list(ev$fingerprint))
+    if (nrow(sup) > 0) {
+      until <- cops_notify_parse_time(sup$until[1])
+      if (is.na(until) || until > Sys.time()) return(NULL)
+    }
   }
 
   list(

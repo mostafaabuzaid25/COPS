@@ -88,6 +88,9 @@ main <- function() {
     DBI::dbGetQuery(con, "SELECT count(*) n FROM outbox WHERE template='recovery'")$n == 4L)
   before <- DBI::dbGetQuery(con, "SELECT count(*) n FROM events")$n
   checkpoint <- readRDS(COPS_SITE$notify_snapshot)
+  # The anti-flood throttle would legitimately suppress this flap; expire the
+  # windows so the fixture exercises the transactional rollback path instead.
+  DBI::dbExecute(con, "DELETE FROM suppression")
   DBI::dbExecute(con, "CREATE TEMP TRIGGER fail_queue BEFORE INSERT ON outbox BEGIN SELECT RAISE(ABORT,'fixture failure'); END")
   stopifnot(fails(cops_notify_process_snapshot(down, good, con, dispatch = FALSE)),
     DBI::dbGetQuery(con, "SELECT count(*) n FROM events")$n == before,

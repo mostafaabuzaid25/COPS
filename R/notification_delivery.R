@@ -4,11 +4,31 @@
 # then process the outbox through the server's local sendmail interface.
 # All delivery is audited.
 
+#' Anti-flood policy per event. Recovery mail is never throttled — operators
+#' must always see incidents close. Everything else shares the configured
+#' open cooldown window and per-window send cap (cooldowns.open).
+cops_notify_throttle_policy <- function(ev) {
+  if (identical(ev$status, "RECOVERED") || identical(ev$event_type, "RECOVERY")) {
+    return(list(seconds = 0, max_immediate = Inf))
+  }
+  cd <- COPS_NOTIFICATION_CFG$cooldowns %||% list()
+  secs <- suppressWarnings(as.integer(cd$open$seconds %||% 300))[1]
+  if (is.na(secs) || secs < 0) secs <- 300L
+  cap <- suppressWarnings(as.integer(cd$open$max_immediate %||% 3))[1]
+  if (is.na(cap) || cap < 1) cap <- 3L
+  list(seconds = secs, max_immediate = cap)
+}
+
 cops_notify_queue_event <- function(ev, con = NULL) {
   if (is.null(ev) || !cops_notify_enabled() || isTRUE(ev$updated)) return(NULL)
   close_con <- is.null(con)
   con <- if (is.null(con)) cops_notify_db() else con
   on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
+
+  # Throttle identity is the pre-uniquified fingerprint: AUDIT/MAINT/POWER
+  # occurrences each get a unique stored fingerprint, but repeats of the same
+  # action on the same target must share one suppression window.
+  throttle_fp <- cops_or_dash(ev$fingerprint, "")
 
   cops_notify_with_savepoint(con, function() {
     if (!nzchar(cops_or_dash(ev$event_id, ""))) {
@@ -24,6 +44,30 @@ cops_notify_queue_event <- function(ev, con = NULL) {
     }
     rule <- cops_notify_rule_match(ev, con = con)
     if (is.null(rule) || !isTRUE(rule$immediate) || length(rule$groups) == 0) return(NULL)
+
+    # Anti-flood window: allow up to cooldowns.open.max_immediate sends per
+    # throttle identity per cooldowns.open.seconds, then suppress until the
+    # window expires. Stops action spam and post-recovery flap loops.
+    pol <- cops_notify_throttle_policy(ev)
+    sup_active <- FALSE
+    sup_count <- 0L
+    if (is.finite(pol$max_immediate) && pol$seconds > 0 && nzchar(throttle_fp)) {
+      sup <- DBI::dbGetQuery(con,
+        "SELECT until, sent_count FROM suppression WHERE fingerprint = ?",
+        params = list(throttle_fp))
+      if (nrow(sup) > 0) {
+        until <- cops_notify_parse_time(sup$until[1])
+        sup_active <- !is.na(until) && until > Sys.time()
+        sup_count <- suppressWarnings(as.integer(sup$sent_count[1]))
+        if (is.na(sup_count)) sup_count <- 0L
+        if (sup_active && sup_count >= pol$max_immediate) {
+          cops_notify_log("throttled ", ev$event_type, " (", sup_count,
+                          "/", pol$max_immediate, " in window)")
+          return(NULL)
+        }
+      }
+    }
+
     template <- cops_notify_template_for(ev)
     if (is.null(template)) return(NULL)
     rendered <- cops_notification_render(template, ev, html = TRUE)
@@ -37,6 +81,20 @@ cops_notify_queue_event <- function(ev, con = NULL) {
         dedupe_key = paste("event", ev$event_id, template, tolower(recipient), sep = "|"), con = con)
       msg_ids <- c(msg_ids, msg_id)
       cops_notify_log("queued ", ev$event_type, " to ", recipient, " msg=", msg_id)
+    }
+    if (length(msg_ids) && is.finite(pol$max_immediate) && pol$seconds > 0 &&
+        nzchar(throttle_fp)) {
+      until_txt <- cops_notify_timestamp(Sys.time() + pol$seconds)
+      if (sup_active) {
+        DBI::dbExecute(con,
+          "UPDATE suppression SET sent_count = ? WHERE fingerprint = ?",
+          params = list(sup_count + 1L, throttle_fp))
+      } else {
+        DBI::dbExecute(con,
+          "INSERT OR REPLACE INTO suppression (fingerprint, until, reason, sent_count, window_started)
+           VALUES (?,?,?,?,?)",
+          params = list(throttle_fp, until_txt, rule$rule, 1L, cops_notify_timestamp()))
+      }
     }
     msg_ids
   })

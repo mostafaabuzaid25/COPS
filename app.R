@@ -162,6 +162,7 @@ ui <- fluidPage(
       });
     ")),
     tags$script(src = paste0("sol_terminal.js?v=", as.integer(file.info("www/sol_terminal.js")$mtime))),
+    tags$script(src = paste0("action-busy.js?v=", as.integer(file.info("www/action-busy.js")$mtime))),
     tags$script(src = paste0("network-topology.js?v=", as.integer(file.info("www/network-topology.js")$mtime))),
     tags$script(src = paste0("issues.js?v=", as.integer(file.info("www/issues.js")$mtime))),
 

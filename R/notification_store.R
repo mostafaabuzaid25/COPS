@@ -382,6 +382,8 @@ cops_notify_init_db <- function(con = NULL) {
     ,"ALTER TABLE notification_rule_transitions ADD COLUMN notify INTEGER DEFAULT 1"
     ,"ALTER TABLE notification_rule_transitions ADD COLUMN notification_kind TEXT DEFAULT 'TRIGGER'"
     ,"ALTER TABLE notification_rule_transitions ADD COLUMN recipient_group TEXT"
+    ,"ALTER TABLE suppression ADD COLUMN sent_count INTEGER DEFAULT 0"
+    ,"ALTER TABLE suppression ADD COLUMN window_started TEXT"
   )
   for (sql in migrate) {
     tryCatch(DBI::dbExecute(con, sql), error = function(e) NULL)
@@ -579,12 +581,16 @@ cops_notify_queue <- function(recipient, template, subject, body_text, body_html
     if (!is_test) {
       max_hour <- suppressWarnings(as.integer(COPS_NOTIFICATION_CFG$delivery$max_per_recipient_per_hour)[1])
       max_pending <- suppressWarnings(as.integer(COPS_NOTIFICATION_CFG$delivery$max_pending_per_recipient)[1])
-      recent <- DBI::dbGetQuery(con,
+      # Both caps are per (recipient, template): a flood in one feed (e.g.
+      # audit spam) must not starve maintenance/security/power notifications
+      # of their delivery budget.
+      same_lane <- DBI::dbGetQuery(con,
         "SELECT status, created_at, sent_at FROM outbox WHERE recipient = ? COLLATE NOCASE
-         AND test_mode = 0 AND status IN ('PENDING','RETRY','SENDING','SENT')", params = list(recipient))
-      pending <- sum(recent$status %in% c("PENDING", "RETRY", "SENDING"))
-      recent_count <- if (nrow(recent)) sum(vapply(seq_len(nrow(recent)), function(i) {
-        at <- cops_notify_parse_time(if (recent$status[i] == "SENT") recent$sent_at[i] else recent$created_at[i])
+         AND template = ? AND test_mode = 0 AND status IN ('PENDING','RETRY','SENDING','SENT')",
+        params = list(recipient, template))
+      pending <- sum(same_lane$status %in% c("PENDING", "RETRY", "SENDING"))
+      recent_count <- if (nrow(same_lane)) sum(vapply(seq_len(nrow(same_lane)), function(i) {
+        at <- cops_notify_parse_time(if (same_lane$status[i] == "SENT") same_lane$sent_at[i] else same_lane$created_at[i])
         !is.na(at) && as.numeric(difftime(Sys.time(), at, units = "secs")) <= 3600
       }, logical(1))) else 0L
       pending_cap <- length(max_pending) == 1L && !is.na(max_pending) && max_pending > 0 && pending >= max_pending
