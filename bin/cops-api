@@ -74,6 +74,7 @@ COMMANDS = {
     "power-on": {"action": True},
     "power-off": {"action": True},
     "power-cycle": {"action": True},
+    "power-reset": {"action": True},
     "power-stat": {"action": False},
     "slurm-drain": {"action": True},
     "slurm-resume": {"action": True},

@@ -73,6 +73,10 @@ COPS_NOTIFICATION_DEFAULTS <- list(
 
 COPS_NOTIFICATION_CFG <- COPS_NOTIFICATION_DEFAULTS
 COPS_NOTIFICATION_CONFIG_STATUS <- list(ok = TRUE, error = "", path = "")
+# File mtime of the last loaded routing config. Producers are separate
+# processes (Shiny app, API service, notify worker) — a save only updates the
+# writer's memory, so checks must refresh on file change.
+COPS_NOTIFICATION_CFG_MTIME <- NA_real_
 
 COPS_EMAIL_REGEX <- "^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$"
 
@@ -249,7 +253,21 @@ cops_load_notification_config <- function() {
     COPS_NOTIFICATION_CFG <<- result$config
     COPS_NOTIFICATION_CONFIG_STATUS <<- list(ok = TRUE, error = "", path = path)
   }
+  COPS_NOTIFICATION_CFG_MTIME <<- suppressWarnings(as.numeric(file.mtime(path)))
   COPS_NOTIFICATION_CFG
+}
+
+#' Reload routing config if the file changed since last load. A single stat()
+#' per call is cheap even in per-event loops, and it is the only way sibling
+# processes (API service, worker) see UI-saved changes without a restart.
+cops_notify_config_refresh <- function() {
+  path <- cops_notification_config_path()
+  mt <- suppressWarnings(as.numeric(file.mtime(path)))
+  if (!is.finite(mt)) return(invisible(FALSE))
+  if (!is.finite(COPS_NOTIFICATION_CFG_MTIME) || mt != COPS_NOTIFICATION_CFG_MTIME) {
+    invisible(cops_load_notification_config())
+  }
+  invisible(TRUE)
 }
 
 cops_save_notification_config <- function(cfg) {
@@ -296,6 +314,7 @@ cops_save_notification_config <- function(cfg) {
     if (!file.rename(tmp, path)) stop("cannot atomically replace routing file")
     COPS_NOTIFICATION_CFG <<- cfg
     COPS_NOTIFICATION_CONFIG_STATUS <<- list(ok = TRUE, error = "", path = path)
+    COPS_NOTIFICATION_CFG_MTIME <<- suppressWarnings(as.numeric(file.mtime(path)))
     TRUE
   }, error = function(e) {
     message("[COPS][notification] failed to save ", path, ": ", conditionMessage(e))
@@ -317,10 +336,12 @@ cops_merge_config <- function(base, override) {
 }
 
 cops_notify_enabled <- function() {
+  cops_notify_config_refresh()
   isTRUE(COPS_NOTIFICATION_CFG$enabled)
 }
 
 cops_notify_rule <- function(name) {
+  cops_notify_config_refresh()
   r <- COPS_NOTIFICATION_CFG$rules[[name]]
   if (is.null(r)) list(enabled = FALSE, immediate = FALSE) else r
 }

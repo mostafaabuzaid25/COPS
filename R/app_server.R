@@ -5466,6 +5466,63 @@ server <- function(input, output, session) {
                                  scrollX = TRUE))
   })
 
+  # --- Auth status & audit (Config > Auth Status) ----------------------------
+
+  output$auth_status_summary <- renderUI({
+    if (!cops_guard_capability(authenticated, session_user, "auth:audit:view", session,
+                               session_token)) return(NULL)
+    user <- cops_or_dash(session_user(), "unknown")
+    caps <- tryCatch(cops_user_capabilities(user), error = function(e) NULL)
+    tagList(
+      cops_ds_kv("Signed in as", user),
+      cops_ds_kv("Role", cops_or_dash(session_role(), "viewer")),
+      cops_ds_kv("Capabilities", if (length(caps)) paste0(length(caps), " granted") else "—"),
+      cops_ds_kv("Session", substr(cops_or_dash(session_id, "—"), 1, 12))
+    )
+  })
+
+  output$auth_mail_summary <- renderUI({
+    if (!cops_guard_capability(authenticated, session_user, "auth:audit:view", session,
+                               session_token)) return(NULL)
+    mail <- tryCatch(cops_discover_mail(), error = function(e) list(reason = conditionMessage(e)))
+    tagList(
+      cops_ds_kv("Transport", cops_or_dash(mail$transport, "unavailable")),
+      cops_ds_kv("Send capable", if (isTRUE(mail$send_capable)) "Yes" else "No"),
+      cops_ds_kv("Sendmail", cops_or_dash(mail$sendmail_path, "—")),
+      cops_ds_kv("Postfix", paste(if (isTRUE(mail$postfix_active)) "active" else "inactive",
+                                  if (isTRUE(mail$postfix_enabled)) "enabled" else "disabled")),
+      cops_ds_kv("Detail", cops_or_dash(mail$reason, "—"))
+    )
+  })
+
+  output$auth_audit_filters <- renderUI({
+    if (!cops_guard_capability(authenticated, session_user, "auth:audit:view", session,
+                               session_token)) return(NULL)
+    fluidRow(
+      column(4, textInput("auth_audit_user", "Username", value = "",
+                          placeholder = "username")),
+      column(4, textInput("auth_audit_event", "Event type", value = "",
+                          placeholder = "e.g. login")),
+      column(4, actionButton("auth_audit_refresh", "Refresh", class = "btn btn-sm"))
+    )
+  })
+
+  output$auth_audit_table <- DT::renderDT({
+    if (!cops_guard_capability(authenticated, session_user, "auth:audit:view", session,
+                               session_token)) return(NULL)
+    input$auth_audit_refresh
+    df <- tryCatch(
+      cops_auth_audit_query(
+        target_user = trimws(cops_or_dash(input$auth_audit_user, "")),
+        event = trimws(cops_or_dash(input$auth_audit_event, "")),
+        limit = 1000L),
+      error = function(e) data.frame(error = conditionMessage(e)))
+    DT::datatable(df, escape = TRUE,
+                  options = list(pageLength = 25,
+                                 order = list(list(0, "desc")),
+                                 scrollX = TRUE))
+  })
+
   # --- Users & Access admin --------------------------------------------------
 
   auth_user_search_rv <- reactiveVal("")
