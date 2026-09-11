@@ -28,7 +28,7 @@ expect(grepl('output$reports_page <- renderUI({\n    req(session_capability_cach
              app, fixed = TRUE),
        "report center requires its read capability")
 expect(grepl('session_data_allowed_fresh <- function', app, fixed = TRUE) &&
-       grepl('session_capability_cached("collection:run")', app, fixed = TRUE),
+       grepl('session_capability_cached("sensors:view")', app, fixed = TRUE),
        "read-only polling uses session-cached capabilities with a separate fresh guard")
 expect(grepl('), session_capability_cached, logical(1)))\n    req(can_open_config)',
              app, fixed = TRUE),
