@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "diagram_type": "lifecycle",
+  "meta": {
+    "title": "COPS Session Job Lifecycle",
+    "output": "docs/cops-job-lifecycle.html",
+    "viewBox": [900, 566],
+    "quality_profile": "showcase",
+    "views": [
+      { "id": "main-lifecycle", "label": "Main lifecycle", "focus": ["submitted", "running", "confirming", "done"], "note": "A job is submitted, runs the command, polls until the real state changes, then completes." },
+      { "id": "failures", "label": "Failures and timeouts", "focus": ["running", "failed", "timeout"], "note": "Backend errors or state-mismatch end the job in a terminal failed/timeout state." }
+    ]
+  },
+  "lanes": [
+    { "id": "main", "label": "Job phases" },
+    { "id": "failure", "label": "Terminal exits" }
+  ],
+  "states": [
+    { "id": "submitted", "type": "start", "label": "Submitted", "sublabel": "user triggers action", "lane": "main", "col": 0, "step": "01", "tag": "entry" },
+    { "id": "running", "type": "active", "label": "Running", "sublabel": "command sent to backend", "lane": "main", "col": 1, "step": "02", "tag": "work" },
+    { "id": "confirming", "type": "decision", "label": "Confirming", "sublabel": "poll until state changes", "lane": "main", "col": 2, "step": "03", "tag": "check" },
+    { "id": "done", "type": "success", "label": "Done", "sublabel": "state confirmed", "lane": "main", "col": 3, "step": "04", "tag": "done" },
+    { "id": "failed", "type": "failure", "label": "Failed", "sublabel": "backend rejected", "lane": "failure", "col": 0, "yOffset": 78, "tag": "terminal" },
+    { "id": "timeout", "type": "failure", "label": "Timeout", "sublabel": "state did not change in time", "lane": "failure", "col": 1, "yOffset": 78, "tag": "terminal" }
+  ],
+  "transitions": [
+    { "id": "submit-run", "from": "submitted", "to": "running", "variant": "default" },
+    { "id": "run-confirm", "from": "running", "to": "confirming", "variant": "default" },
+    { "id": "confirm-done", "from": "confirming", "to": "done", "variant": "emphasis" },
+    { "id": "run-failed", "from": "running", "to": "failed", "variant": "security", "route": "drop" },
+    { "id": "confirm-timeout", "from": "confirming", "to": "timeout", "variant": "security", "route": "drop" }
+  ],
+  "cards": [
+    {
+      "dot": "emerald",
+      "title": "State-aware execution",
+      "items": [
+        "Jobs send the command, retry on slow backend responses, then poll until the real state matches",
+        "Power and Slurm actions do not finish until the node/exporter reports the new state"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Terminal exits",
+      "items": [
+        "Failed: the backend rejected the command or the node stayed unreachable",
+        "Timeout: the state did not reach the target within the configured polling window"
+      ]
+    }
+  ]
+}

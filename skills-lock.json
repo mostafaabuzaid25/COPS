@@ -1,0 +1,227 @@
+{
+  "version": 1,
+  "skills": {
+    "archify": {
+      "source": "tt-a1i/archify",
+      "sourceType": "github",
+      "skillPath": "archify/SKILL.md",
+      "computedHash": "ecfe0a991f5e7d0a4418125730ee7cc7ccbf45f853f8165aa38449c222c9d4f5"
+    },
+    "localizegen": {
+      "source": "shinyorg/skills",
+      "sourceType": "github",
+      "skillPath": "plugins/shiny/skills/localizegen/SKILL.md",
+      "computedHash": "40ed0cdce9906e0c7d8f4e9ea9b5c2df531ce7ae3565c68032b1b770756f55aa"
+    },
+    "shiny-aiconversation": {
+      "source": "shinyorg/skills",
+      "sourceType": "github",
+      "skillPath": "plugins/shiny/skills/shiny-aiconversation/SKILL.md",
+      "computedHash": "5263473d5e4f7cb18869e6ece963ce78f51367406ec785d6c17c3b08f6e60b70"
+    },
+    "shiny-aspire-orleans": {
+      "source": "shinyorg/skills",
+      "sourceType": "github",
+      "skillPath": "plugins/shiny/skills/shiny-aspire-orleans/SKILL.md",
+      "computedHash": "b91f795ae64fd2b885bf49c680ae597399b31766b2c01f1c7f0ec2b142c51434"
+    },
+    "shiny-beacons": {
+      "source": "shinyorg/skills",
+      "sourceType": "github",
+      "skillPath": "plugins/shiny/skills/shiny-beacons/SKILL.md",
+      "computedHash": "283342a20c42f03e841a72bb36901659bd22e740bc658fb1bc44fcd5b369bc39"
+    },
+    "shiny-blazor-hosting": {
+      "source": "shinyorg/skills",
+      "sourceType": "github",
+      "skillPath": "plugins/shiny/skills/shiny-blazor-hosting/SKILL.md",
+      "computedHash": "ddbf0a37805a633029868e7bd0b7e6344433217bc75cbc83f30dbbfcf845db53"
+    },
+    "shiny-ble-hosting": {
+      "source": "shinyorg/skills",
+      "sourceType": "github",
+      "skillPath": "plugins/shiny/skills/shiny-ble-hosting/SKILL.md",
+      "computedHash": "5e4fa7ffb269ddf49e96059448249d2ed82d86237a424b4ba9524f96095ff786"
+    },
+    "shiny-bluetoothle": {
+      "source": "shinyorg/skills",
+      "sourceType": "github",
+      "skillPath": "plugins/shiny/skills/shiny-bluetoothle/SKILL.md",
+      "computedHash": "a9d315e4d408f9dd5532affe35c4d5154cf7075e13626d823889dcbdbdc412a3"
+    },
+    "shiny-calendarstore": {
+      "source": "shinyorg/skills",
+      "sourceType": "github",
+      "skillPath": "plugins/shiny/skills/shiny-calendarstore/SKILL.md",
+      "computedHash": "22daa580e4cd7cc42367af5c93e8846748a9aa0beccbcb4d29b90886ed63373d"
+    },
+    "shiny-contactstore": {
+      "source": "shinyorg/skills",
+      "sourceType": "github",
+      "skillPath": "plugins/shiny/skills/shiny-contactstore/SKILL.md",
+      "computedHash": "fd45e0d8d7dc2e2e7080efcdd9f659f9a94946bb05b4221b821f9195fa10f00d"
+    },
+    "shiny-core": {
+      "source": "shinyorg/skills",
+      "sourceType": "github",
+      "skillPath": "plugins/shiny/skills/shiny-core/SKILL.md",
+      "computedHash": "f75c772bada3cafeef3b3eb4e83ba0c205a03799b6ab3b863bc6dc9f47f75d26"
+    },
+    "shiny-data-sync": {
+      "source": "shinyorg/skills",
+      "sourceType": "github",
+      "skillPath": "plugins/shiny/skills/shiny-data-sync/SKILL.md",
+      "computedHash": "595bf67671e5cc765da8d318ef7a8d4acc8494b023db95df39cc5064d939439d"
+    },
+    "shiny-di": {
+      "source": "shinyorg/skills",
+      "sourceType": "github",
+      "skillPath": "plugins/shiny/skills/shiny-di/SKILL.md",
+      "computedHash": "7506af949b21533c004423ce833d02591d35e8797bdfd6a7712261d107f3ff4e"
+    },
+    "shiny-discovery": {
+      "source": "shinyorg/skills",
+      "sourceType": "github",
+      "skillPath": "plugins/shiny/skills/shiny-discovery/SKILL.md",
+      "computedHash": "e10a3e723188543a079d1d29fc38781eb14933d5754314804308b0ef4db1c007"
+    },
+    "shiny-extensions-push": {
+      "source": "shinyorg/skills",
+      "sourceType": "github",
+      "skillPath": "plugins/shiny/skills/shiny-extensions-push/SKILL.md",
+      "computedHash": "60f16fd778be2ccede5f054400a2b226bc30e6fcf9801a20ab992bd028b96368"
+    },
+    "shiny-firebase": {
+      "source": "shinyorg/skills",
+      "sourceType": "github",
+      "skillPath": "plugins/shiny/skills/shiny-firebase/SKILL.md",
+      "computedHash": "6e73d89a7543764d52a132fe5e807b8b38721ecd6644bc82f68724f849c06ff2"
+    },
+    "shiny-firestore-mobile": {
+      "source": "shinyorg/skills",
+      "sourceType": "github",
+      "skillPath": "plugins/shiny/skills/shiny-firestore-mobile/SKILL.md",
+      "computedHash": "385e84625244ac095632426cdc0ae78a91195d143e1667c46dc9689b9a0f6516"
+    },
+    "shiny-health": {
+      "source": "shinyorg/skills",
+      "sourceType": "github",
+      "skillPath": "plugins/shiny/skills/shiny-health/SKILL.md",
+      "computedHash": "d2616edb2ffd900da8799414bdd71bf89ab26e8174055a41e428d607d2db26d7"
+    },
+    "shiny-http-transfers": {
+      "source": "shinyorg/skills",
+      "sourceType": "github",
+      "skillPath": "plugins/shiny/skills/shiny-http-transfers/SKILL.md",
+      "computedHash": "526609e662b26ece5143fb9b444916e5a9197c1527bec2a26068f8f6c8ec6325"
+    },
+    "shiny-httpserver": {
+      "source": "shinyorg/skills",
+      "sourceType": "github",
+      "skillPath": "plugins/shiny/skills/shiny-httpserver/SKILL.md",
+      "computedHash": "897e3d239fd56b392039fc39e1f29c4411e0d3c2bafb3fb21e48ec1e8c896a9c"
+    },
+    "shiny-jobs": {
+      "source": "shinyorg/skills",
+      "sourceType": "github",
+      "skillPath": "plugins/shiny/skills/shiny-jobs/SKILL.md",
+      "computedHash": "3a2a1f5a55e8699e4709df4c1049743ae334e84ff91003c34ddd85780c157c4b"
+    },
+    "shiny-liveactivities": {
+      "source": "shinyorg/skills",
+      "sourceType": "github",
+      "skillPath": "plugins/shiny/skills/shiny-liveactivities/SKILL.md",
+      "computedHash": "e0baf00789a41359f77b2fc02fcad8a0e342d1643952efaa820cf9e569190639"
+    },
+    "shiny-locations": {
+      "source": "shinyorg/skills",
+      "sourceType": "github",
+      "skillPath": "plugins/shiny/skills/shiny-locations/SKILL.md",
+      "computedHash": "79bce1a6278fe96c2abe210e5230d4c09106208b0b9add349c996ad07b98f29e"
+    },
+    "shiny-maui-hosting": {
+      "source": "shinyorg/skills",
+      "sourceType": "github",
+      "skillPath": "plugins/shiny/skills/shiny-maui-hosting/SKILL.md",
+      "computedHash": "12f2149db11a3edeee206a22d9dee6122f9e12b87aede89de6dfac86a920c697"
+    },
+    "shiny-maui-shell": {
+      "source": "shinyorg/skills",
+      "sourceType": "github",
+      "skillPath": "plugins/shiny/skills/shiny-maui-shell/SKILL.md",
+      "computedHash": "4e04d67e4f40997842d32ef6305112f86729965fa751f653fc5f18afcacb5c7d"
+    },
+    "shiny-mediator": {
+      "source": "shinyorg/skills",
+      "sourceType": "github",
+      "skillPath": "plugins/shiny/skills/shiny-mediator/SKILL.md",
+      "computedHash": "adc9ce907cffcc394dfd7ab8d4f6a59078d47aa2c2cbbcc351f6a9cd23fd253b"
+    },
+    "shiny-notifications": {
+      "source": "shinyorg/skills",
+      "sourceType": "github",
+      "skillPath": "plugins/shiny/skills/shiny-notifications/SKILL.md",
+      "computedHash": "32ef7fbe9b9fb2f3306a690f36135071e88bf2671e4197eb0354b53d9df1b46d"
+    },
+    "shiny-obd": {
+      "source": "shinyorg/skills",
+      "sourceType": "github",
+      "skillPath": "plugins/shiny/skills/shiny-obd/SKILL.md",
+      "computedHash": "59e9e91a8085e13286a9805f97f311395065f313463706deec1ee66f66902e97"
+    },
+    "shiny-push": {
+      "source": "shinyorg/skills",
+      "sourceType": "github",
+      "skillPath": "plugins/shiny/skills/shiny-push/SKILL.md",
+      "computedHash": "4c9e4e1d33da536fd6500574bf507f20f93807fd8f7fba35bef84ebfb6d14026"
+    },
+    "shiny-reflector": {
+      "source": "shinyorg/skills",
+      "sourceType": "github",
+      "skillPath": "plugins/shiny/skills/shiny-reflector/SKILL.md",
+      "computedHash": "516493e6a53f2ee5a1701a0b39055f6f8ab4f6da1ba5e7572d5add50b9ebab0f"
+    },
+    "shiny-screenrecorder": {
+      "source": "shinyorg/skills",
+      "sourceType": "github",
+      "skillPath": "plugins/shiny/skills/shiny-screenrecorder/SKILL.md",
+      "computedHash": "838f7bec39ae7db20de3f834e9ca2f27ddd5f926c9aee779f68d7e6892a1d475"
+    },
+    "shiny-serialization": {
+      "source": "shinyorg/skills",
+      "sourceType": "github",
+      "skillPath": "plugins/shiny/skills/shiny-serialization/SKILL.md",
+      "computedHash": "c962aef65aab16f070dce23d8ccacdccbec671860d27fdbb4b0bb5a3e039b8e3"
+    },
+    "shiny-spatial": {
+      "source": "shinyorg/skills",
+      "sourceType": "github",
+      "skillPath": "plugins/shiny/skills/shiny-spatial/SKILL.md",
+      "computedHash": "2147ddfbc490d9cd7b6ecfbeffb38e6a5808b97f87a051ab7de58534d8907ea5"
+    },
+    "shiny-speech": {
+      "source": "shinyorg/skills",
+      "sourceType": "github",
+      "skillPath": "plugins/shiny/skills/shiny-speech/SKILL.md",
+      "computedHash": "7eb9039bb540462174135aa62af0e583fac6301e2ee85af8a86c9bf7b18fc7ff"
+    },
+    "shiny-stores": {
+      "source": "shinyorg/skills",
+      "sourceType": "github",
+      "skillPath": "plugins/shiny/skills/shiny-stores/SKILL.md",
+      "computedHash": "d1800f79f59f721795d3759fb1939d0a235b36580e43ca428c17adf77137445f"
+    },
+    "shiny-web-hosting": {
+      "source": "shinyorg/skills",
+      "sourceType": "github",
+      "skillPath": "plugins/shiny/skills/shiny-web-hosting/SKILL.md",
+      "computedHash": "8b91b557b4f9d843dcad21a6dbb7aa351317be8e6bf6e40d9a4c0bdc4e90272a"
+    },
+    "shiny-wifi": {
+      "source": "shinyorg/skills",
+      "sourceType": "github",
+      "skillPath": "plugins/shiny/skills/shiny-wifi/SKILL.md",
+      "computedHash": "b375e85c096dc4dbe02f6c5ea8a1b2e889660ca12b68892c57fa347a72657f5e"
+    }
+  }
+}
