@@ -6412,13 +6412,7 @@ server <- function(input, output, session) {
     job_id <- cops_job_add("fetch", "all", "FETCH DATA", actor = cops_or_dash(session_user(), ""))
     job_message <- ""
 
-    first_poll <- TRUE
     o <- observe({
-      if (first_poll) {
-        first_poll <<- FALSE
-      } else {
-        invalidateLater(1000, session)
-      }
       elapsed <- as.numeric(difftime(Sys.time(), start, units = "secs"))
       if (elapsed > timeout) {
         cops_job_finish(job_id, "failed", "FETCH DATA timed out")
@@ -6463,6 +6457,7 @@ server <- function(input, output, session) {
         o$destroy()
         return()
       }
+      invalidateLater(1000, session)
     })
     invisible(TRUE)
   }
@@ -6477,13 +6472,7 @@ server <- function(input, output, session) {
     cops_cache_refresh_now(mode)
 
     start <- Sys.time()
-    first_poll <- TRUE
     o <- observe({
-      if (first_poll) {
-        first_poll <<- FALSE
-      } else {
-        invalidateLater(1000, session)
-      }
       elapsed <- as.numeric(difftime(Sys.time(), start, units = "secs"))
       if (elapsed > timeout) {
         cops_job_finish(job_id, "failed", paste(toupper(mode), "refresh timed out"))
@@ -6512,6 +6501,7 @@ server <- function(input, output, session) {
       p <- 0.1 + 0.8 * min(elapsed / expected, 0.95)
       job_message <- sprintf("elapsed %ds", as.integer(elapsed))
       cops_job_update(job_id, "running", p, job_message)
+      invalidateLater(1000, session)
     })
     invisible(TRUE)
   }
