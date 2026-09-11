@@ -3821,13 +3821,14 @@ server <- function(input, output, session) {
   cops_job_counter <- reactiveVal(0L)
 
   cops_job_next_id <- function() {
-    cops_job_counter(cops_job_counter() + 1L)
-    sprintf("job-%d-%s", cops_job_counter(), format(Sys.time(), "%Y%m%d%H%M%OS3"))
+    n <- isolate(cops_job_counter()) + 1L
+    cops_job_counter(n)
+    sprintf("job-%d-%s", n, format(Sys.time(), "%Y%m%d%H%M%OS3"))
   }
 
   cops_job_add <- function(type, target, command, actor = "") {
     id <- cops_job_next_id()
-    jobs <- cops_session_jobs()
+    jobs <- isolate(cops_session_jobs())
     now <- Sys.time()
     jobs[[id]] <- list(
       id = id, type = type, target = target, command = command,
@@ -3840,7 +3841,7 @@ server <- function(input, output, session) {
   }
 
   cops_job_update <- function(id, status = NULL, progress = NULL, message = NULL) {
-    jobs <- cops_session_jobs()
+    jobs <- isolate(cops_session_jobs())
     if (!is.null(jobs[[id]])) {
       if (!is.null(status))   jobs[[id]]$status   <- status
       if (!is.null(progress)) jobs[[id]]$progress <- progress
@@ -3851,7 +3852,7 @@ server <- function(input, output, session) {
   }
 
   cops_job_finish <- function(id, status, message = "") {
-    jobs <- cops_session_jobs()
+    jobs <- isolate(cops_session_jobs())
     if (!is.null(jobs[[id]])) {
       jobs[[id]]$status   <- status
       jobs[[id]]$progress <- if (status == "done") 1 else 0
