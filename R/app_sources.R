@@ -58,6 +58,10 @@ source("R/network.R")
 source("R/network_ui.R")
 source("R/network_tree.R")
 source("R/docs_ui.R")
+# Keep catalog reconciliation immediately after the base docs catalog so the
+# live Shiny Documentation Center sees the same API-first entries/wording as
+# repository documentation and tests.
+source("R/zz_docs_catalog_api_first.R")
 source("R/docs_public.R")
 
 # --- API-first architecture modules -----------------------------------------
