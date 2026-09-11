@@ -1,7 +1,12 @@
 #!/usr/bin/env Rscript
 
 suppressPackageStartupMessages(library(shiny))
-for (file in sort(list.files("R", pattern = "[.]R$", full.names = TRUE))) source(file)
+
+# Source exactly the documentation modules needed by this test. Do not source
+# every R/*.R file alphabetically: the production app uses R/app_sources.R and
+# a broad alphabetical source loop can hide missing runtime wiring.
+source("R/docs_ui.R")
+source("R/zz_docs_catalog_api_first.R")
 
 expect <- function(ok, message) if (!isTRUE(ok)) stop(message, call. = FALSE)
 
@@ -13,6 +18,12 @@ expect("data-acquisition" %in% ids,
 collector <- docs[[which(ids == "collectors")[[1L]]]]
 expect(grepl("HTTP node exporters", collector$summary, fixed = TRUE),
        "Collectors catalog summary must describe the API-first exporter path")
+
+# The live Shiny app sources modules explicitly. Verify the catalog override is
+# wired into that real source order; this is what the previous test missed.
+app_sources_text <- paste(readLines("R/app_sources.R", warn = FALSE), collapse = "\n")
+expect(grepl('source("R/zz_docs_catalog_api_first.R")', app_sources_text, fixed = TRUE),
+       "R/app_sources.R must load the API-first Documentation Center catalog")
 
 mmd <- list.files("docs/infographics", pattern = "[.]mmd$", recursive = TRUE,
                   full.names = TRUE)
