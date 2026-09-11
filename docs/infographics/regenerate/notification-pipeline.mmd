@@ -1,8 +1,0 @@
-flowchart LR
-    M[Metric transitions] --> W[Single notification worker]
-    E[Built-in events] --> W
-    C[Custom command CSV fan-out] --> W
-    W --> B[Persistent state + batch]
-    B --> O[Durable outbox]
-    O --> S[Local sendmail]
-    S --> H[Responsive HTML + text email]
