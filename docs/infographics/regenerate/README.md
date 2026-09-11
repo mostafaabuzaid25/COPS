@@ -1,94 +1,81 @@
 # Regenerating COPS Infographics
 
-This directory contains the source files used to regenerate the portable SVG
-infographics. Sources are Mermaid (`.mmd`), Graphviz dot (`.dot`), or base R
-(`.R`) scripts. The matching `.svg` files are committed alongside the sources;
-regenerate them when the architecture or collection flow changes.
+This directory contains Mermaid (`.mmd`), Graphviz (`.dot`), and base-R (`.R`) sources for committed SVG documentation.
 
-## Mermaid sources
+Before regenerating architecture/collection visuals, read [`../../data-acquisition.md`](../../data-acquisition.md). The current default is HTTP exporter-first for node/Slurm telemetry, Redfish/LANplus for BMC, explicit legacy SSH fallback only, and no production SNMP provider yet.
 
-| Mermaid source | SVG | Subject |
+## Current source guidance
+
+| Source | Output | Status / subject |
 |---|---|---|
-| `architecture-overview.mmd` | `../architecture-overview.svg` | Three-layer COPS topology |
-| `collection-pipeline.mmd` | `../collection-pipeline.svg` | Redfish / IPMI / SSH / Slurm collection flow |
-| `node-drawer-tabs.mmd` | `../node-drawer-tabs.svg` | Current node drawer tab layout |
-| `network-topology-flow.mmd` | `../network-topology-flow.svg` | OS-first network discovery flow |
-| `security-model.mmd` | `../security-model.svg` | Authentication, authorization, and audit |
+| `collection-pipeline.mmd` | `../collection-pipeline.svg` | **Current API-first collection pipeline** |
+| `collection-pipeline.dot` | `../collection-pipeline.svg` | **Current API-first collection pipeline** |
+| `architecture-overview.mmd` | `../architecture-overview.svg` | Architecture overview; verify labels against current provider model before regeneration |
+| `architecture-stack.dot` | `../architecture-stack.svg` | Layer stack |
+| `network-topology-flow.mmd` | `../network-topology-flow.svg` | Network navigation/model flow |
+| `network-cache-flow.dot` | `../network-cache-flow.svg` | Network cache/model flow |
+| `network-topology-data-flow.R` | `../network-topology-data-flow.svg` | Node **HTTP exporter** network evidence flow |
+| `redfish-collector-path.dot` | `../redfish-collector-path.svg` | BMC Redfish/LANplus provider path |
+| `slurm-collector-path.dot` | `../slurm-collector-path.svg` | Slurm path; should show HTTP head exporter + local Slurm CLI |
+| `service-monitoring-flow.dot` | `../service-monitoring-flow.svg` | Service monitoring; current default is exporter HTTP |
+| `ssh-collector-path.dot` | `../ssh-collector-path.svg` | **Legacy collector only** — do not present as normal runtime |
+| `collection-fanout.R` | `../collection-fanout.svg` | Historical/fan-out visual; reconcile before using in current architecture docs |
+| `sequence-diagrams.R` | sequence SVGs | Contains multiple workflows; any telemetry sequence must distinguish current exporter flow from legacy SSH |
 
-## Graphviz dot sources
+Other UI/auth/report diagrams are independent of collector transport but should still be reviewed when their owning feature changes.
 
-| Dot source | SVG | Subject |
-|---|---|---|
-| `architecture-stack.dot` | `../architecture-stack.svg` | COPS three-layer architecture stack |
-| `codebase-architecture.dot` | `../codebase-architecture.svg` | Browser → tunnel → Shiny → collectors → noVNC |
-| `collection-pipeline.dot` | `../collection-pipeline.svg` | Collection sequence from inventory to cache |
-| `network-cache-flow.dot` | `../network-cache-flow.svg` | Network model/flow cache decision tree |
-| `node-record-tree.dot` | `../node-record-tree.svg` | Canonical merged node record structure |
-| `redfish-collector-path.dot` | `../redfish-collector-path.svg` | BMC path: Redfish first, IPMI fallback |
-| `runtime-architecture.dot` | `../runtime-architecture.svg` | Production runtime architecture |
-| `security-trust-boundaries.dot` | `../security-trust-boundaries.svg` | Security trust boundary flow |
-| `service-monitoring-flow.dot` | `../service-monitoring-flow.svg` | Service discovery and incident monitoring |
-| `auth-chain.dot` | `../auth-chain.svg` | Authentication chain |
-| `ssh-collector-path.dot` | `../ssh-collector-path.svg` | SSH collector path |
-| `slurm-collector-path.dot` | `../slurm-collector-path.svg` | Slurm collector path |
+## Mermaid
 
-## R sources
-
-| R source | SVG | Subject |
-|---|---|---|
-| `collection-fanout.R` | `../collection-fanout.svg` | Collector fan-out sequence |
-
-## Regenerate with mmdc
-
-Install the Mermaid CLI if it is not already present:
+Install Mermaid CLI if needed:
 
 ```bash
 npm install -g @mermaid-js/mermaid-cli
 ```
 
-Mermaid CLI uses Chromium. When running as root, Chromium requires
-`--no-sandbox`. Create a Puppeteer config file:
+When running Chromium in a constrained/root environment, use an approved Puppeteer configuration appropriate to the host. Example development configuration:
 
-```bash
-cat > /tmp/puppeteer.json <<'EOF'
+```json
 {
   "args": ["--no-sandbox", "--disable-setuid-sandbox"]
 }
-EOF
 ```
 
-Then regenerate every Mermaid diagram from its source:
+Regenerate a reviewed source explicitly rather than blindly regenerating every historical diagram:
 
 ```bash
 cd /opt/COPS/docs/infographics/regenerate
-for f in *.mmd; do
-  mmdc -i "$f" -o "../${f%.mmd}.svg" -b transparent --puppeteerConfigFile /tmp/puppeteer.json
-done
+mmdc -i collection-pipeline.mmd -o ../collection-pipeline.svg -b transparent --puppeteerConfigFile /tmp/puppeteer.json
 ```
 
-The generated SVGs can be committed. Do not remove this `regenerate/`
-directory; it is the canonical source of the diagrams.
-
-## Regenerate with dot
-
-Graphviz `dot` is installed on the management host. Regenerate dot-based
-infographics with:
+## Graphviz
 
 ```bash
 cd /opt/COPS/docs/infographics/regenerate
-for f in *.dot; do
-  dot -Tsvg "$f" -o "../${f%.dot}.svg"
-done
+dot -Tsvg collection-pipeline.dot -o ../collection-pipeline.svg
 ```
 
-## Regenerate with R
+For other `.dot` files, first confirm the source itself reflects the current architecture.
 
-The `collection-fanout.svg` sequence diagram is drawn by base R graphics so it
-does not require the Mermaid CLI:
+## R sources
+
+Example:
 
 ```bash
 cd /opt/COPS/docs/infographics/regenerate
-Rscript --vanilla collection-fanout.R
+Rscript --vanilla network-topology-data-flow.R
 ```
 
-The script writes to `../collection-fanout.svg`.
+Do not assume every older R diagram source is current merely because it still executes.
+
+## Review checklist
+
+Before committing a regenerated operational diagram:
+
+1. Node telemetry must show HTTP exporter/local execution.
+2. Slurm telemetry/actions must show the head exporter/local Slurm execution.
+3. BMC must be a separate Redfish/LANplus boundary.
+4. SSH telemetry must be labeled legacy/explicit opt-in.
+5. Interactive SSH/SOL console diagrams may show SSH/IPMI because those are intentional console workflows.
+6. Switch/PDU/UPS SNMP must be labeled future/not implemented until the provider exists.
+7. Generated SVG should include accessible title/description text where practical.
+8. Update the infographic index and owning Markdown doc together.
