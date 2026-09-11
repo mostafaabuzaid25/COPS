@@ -31,186 +31,108 @@ sum of complete configured PDU current, voltage, and phase ratings when that
 evidence exists. If those fields are incomplete, the dashed bar uses a 30 kW
 visual reference and does not claim that value as electrical capacity.
 
-Cluster-scoped users (e.g. `cluster:pioneer:view`) see only the slots holding
-permitted nodes; rack-wide draw and PDU/facilities values are redacted from
-their scope, so those headers intentionally show no power total.
+Cluster-scoped users see only the slots holding permitted nodes; rack-wide draw
+and PDU/facilities values are redacted from their scope.
 
 ## CSV-driven layout
 
-The rack layout is driven entirely by `racks.csv` (see
-[Configuration](configuration.md)). There is no rack/RU data source on the
-cluster (no xCAT, no genders attributes), so the file must be supplied by
-operators.
+The rack layout is driven by `racks.csv` (see [Configuration](configuration.md)).
+Rack/RU placement remains operator-maintained inventory rather than something
+COPS derives from Slurm or the node exporter.
 
-- The app does **not** fall back to the example file. With no `racks.csv`,
-  the Racks view states "rack layout not configured."
-- `config/racks.example.csv` documents the schema and is for development
-  only; its RU positions are invented.
-- Nodes in Slurm but absent from the layout appear in the Inventory tab as
-  "not in rack layout" rather than being hidden.
+- With no live `racks.csv`, the view reports that rack layout is not configured.
+- `config/racks.example.csv` is development/sample data only.
+- Scheduler nodes absent from the layout remain discoverable as not placed in a rack.
 
 ## RU placement
 
-Each row in `racks.csv` specifies a device's rack and RU position. A device
-at RU N with height H occupies RU N down through RU N−H+1.
+Each row specifies rack, RU, and height. A device at RU N with height H occupies
+RU N down through RU N-H+1.
 
-- Multi-RU devices (e.g. a 2U R760xa) are drawn as **one tall box**, not
-  repeated 1U rows. The `is_origin` flag marks the top RU so only one box
-  is rendered.
-- `height` is critical: an R760xa is 2U. Without it the drawing invents
-  empty slots that do not exist in the room.
-- Overlap detection: if two devices claim the same RU, the second is
-  auto-resolved to height 1 and an issue is recorded.
+Multi-RU devices render as one tall asset. Overlap and duplicate validation
+must remain fail-closed/visible rather than silently inventing physical state.
 
-## Node type colors
+## Node and cluster identity
 
-Each rack slot has a **left border bar** colored by node type:
+Node-type styling and cluster badges are presentation aids. Cluster color must
+not override current health, power, or scheduler meaning, and color is never the
+only signal.
 
-| Type | Color | Hex |
-|---|---|---|
-| GPU | Green | `#10b981` |
-| CPU | Blue | `#3b82f6` |
-| Head Node | Gold | `#c9a227` |
-| Storage / DTN | Purple | `#8b5cf6` |
-| Infrastructure | Gray | `#6b7280` |
-| Network / Switch | Steel | `#4a7fa8` |
-| PDU | Brown | `#a16207` |
-| Unknown | Dark gray | `#4A5160` |
+## Operational modes
 
-A type legend is rendered above the rack grid.
+Rack tabs are different views over the same normalized snapshot, not separate
+collectors.
 
-## Cluster color badges
-
-Each rack slot has a **right border** colored by cluster. Cluster colors are
-configured per-cluster in `clusters.json` (`color` field). A cluster legend
-with colored dots is rendered above the rack grid.
-
-If a cluster has no configured color, COPS auto-assigns one from a palette
-that deliberately avoids the green family (reserved for GPU/healthy/powered-on
-indicators).
-
-## Mode coloring
-
-The rack workspace lands on **Overview**, which shows node name, current
-`ON/OFF` state, compact server power such as `151W`, scheduler state, CPU
-utilization, GPU utilization, and the cluster badge together. It groups the
-remaining tabs by operator task:
-**Operations** (Scheduler, Health, Power State), **Facilities** (Thermal, Power Draw), and
-**Utilization** (CPU, GPU). These are recommended perspectives over the same
-physical layout, not separate data sources. Each view fills the slot body with
-a color derived from the node's telemetry:
-
-| Mode | Data source | Color scale |
-|---|---|---|
-| Overview | Current cross-source summary | ON/OFF, compact watts, scheduler state, CPU/GPU, and cluster |
-| Temperature | IPMI SDR inlet/exhaust | Dark green (cool) → amber → red (hot) |
-| Power | IPMI SDR power consumption | Dark green (low) → amber → red (high) |
-| CPU | IPMI SDR CPU usage % | Dark green → amber → red |
-| GPU | nvidia-smi utilization % | Dark green → amber → red |
-| Slurm | scontrol node state | Discrete colors per state |
-| Health | Derived from power + SSH + Slurm | Discrete colors per health state |
-| Power State | Current IPMI plus positive SSH/Slurm evidence | ON (green), OFF (dark) |
+| Mode | Evidence |
+|---|---|
+| Overview | Cross-source current summary |
+| Thermal | Current BMC/thermal evidence |
+| Power Draw | Current BMC power evidence where available |
+| CPU | Node-exporter/current normalized CPU utilization |
+| GPU | Node-exporter `nvidia-smi` evidence when GPUs are expected |
+| Scheduler | Slurm exporter evidence |
+| Health | Derived current BMC + node-exporter + Slurm evidence |
+| Power State | Current BMC plus positive node-exporter/Slurm evidence |
 
 ### Powered-off and offline nodes
 
-Physical availability has precedence in Overview. An explicit current BMC
-`off` result, or the absence of any positive BMC/SSH/scheduler evidence,
-renders `OFF`; unavailable CPU and GPU badges are omitted. Metric
-tabs show only node name, their selected current metric when available, and
-cluster. They never add `MISSING`, `FAILED`, `N/A`, `NO DATA`, or unrelated
-metric labels. Every node retains a cluster badge, including `UNASSIGNED`.
+Physical availability has precedence in Overview. An explicit **current** BMC
+`off` result can support an OFF display. Missing BMC evidence must not by itself
+hide positive current evidence from another source.
 
-Positive current evidence prevents false OFF labels: BMC `on`, a successful or
-authentication-reached SSH probe, or an operational Slurm state proves the
-host is alive. BMC failures remain visible in the tooltip, and a separately
-labelled last-known BMC state may be shown for context; it never overrides the
-current operating-state decision.
+Positive current evidence that prevents a false OFF classification includes:
 
-These rules are display semantics only. Power actions continue to use the
-independent fail-closed server-side authorization and Slurm maintenance
-interlocks documented in [Security](security.md).
+- BMC `on`;
+- a successful/current node-exporter OS observation (including compatibility
+  records whose schema field is historically named `ssh`);
+- an operational current Slurm state.
 
-### Slurm state colors
+The default telemetry transport is HTTP exporter. Historical `ssh` / `ssh_status`
+field names in the normalized snapshot are compatibility names and must not be
+interpreted as proof that an SSH probe ran.
 
-| State | Color | Hex |
-|---|---|---|
-| IDLE | Green | `#2E7D4F` |
-| MIXED / MIXED- | Blue | `#2F6E8F` |
-| ALLOCATED | Blue | `#3A5FA8` |
-| DRAIN / DRAINING / DRAINED | Amber | `#8A6D1F` |
-| DOWN / FAIL / FAILING | Red | `#B23434` |
-| RESERVED | Purple | `#6A5A9A` |
-| COMPLETING | Teal | `#5A7A8A` |
-| UNKNOWN | Dark gray | `#4A5160` |
+BMC failures remain visible in detail/tooltips. A separately labeled last-known
+BMC state may be shown for context, but it never overrides the current
+operating-state decision or authorizes a live action.
 
-### Health state colors
+These are display semantics only. Power actions use independent fail-closed
+server-side authorization and live safety/interlock checks.
 
-| State | Color | Hex |
-|---|---|---|
-| HEALTHY | Green | `#2E7D4F` |
-| WARNING | Amber | `#A5741B` |
-| CRITICAL | Red | `#B23434` |
-| OFF | Dark | `#1a1d24` |
-| SSH UNAVAILABLE | Purple | `#7A4A8A` |
-| BMC UNAVAILABLE | Purple | `#6A5A9A` |
-| GPU DRIVER ERROR | Magenta | `#A03A6A` |
-| STALE | Gray | `#5A6070` |
+## Scheduler state
 
-> **Color is never the only signal.** Every available value also renders text.
-> Unavailable metrics use neutral styling and remain explained in the tooltip,
-> without adding failure-label clutter to the rack.
+Drain/down/allocated/idle states come from normalized Slurm exporter evidence.
+After a successful drain/resume request the UI may optimistically reflect the
+action while COPS re-reads the head exporter and triggers a fast scheduler
+refresh. The confirmed scheduler snapshot remains authoritative.
 
-## Drain state
-
-Nodes in a DRAIN/DRAINED/DRAINING state are visually distinct:
-
-- The Slurm mode shows amber coloring
-- The node drawer header shows a DRAIN pill
-- The Maintenance tab shows "DRAIN — SAFE FOR MAINTENANCE" when no jobs are
-  running, or "DRAINING — jobs still running" otherwise
-
-After a successful **Drain** or **Resume** action in the drawer, the rack view
-is updated optimistically before the next scheduled collection refresh. The
-real state is reconciled when the scheduler collection completes.
+Current resume execution on the head exporter uses `State=UNDRAIN`.
 
 ## Clickable nodes
 
-Clicking any rack slot opens the **node drawer** (see
-[Node Viewer](node-viewer.md)). The click sends the node name to Shiny via
-`Shiny.setInputValue('node_click', ...)`, which triggers the drawer modal.
+Clicking a rack slot opens the node drawer. The rack/inventory name is resolved
+to the normalized snapshot identity rather than assuming rack and Slurm names
+are identical.
 
-Rack clicks carry the rack-CSV (legacy) name; snapshot keys are Slurm names.
-The drawer resolves the name with `cops_resolve_node()` before loading data.
+## PDU display versus live monitoring
 
-## Pagination
+Rack PDU bays and their ratings are currently inventory/configuration evidence.
+COPS does not yet have a production SNMP provider that polls those PDUs live.
+Do not interpret a configured rack PDU asset, amps, voltage, or phase as proof
+of an active SNMP session or real-time outlet telemetry.
 
-Page size choices are 2, 4, 6, or 8 racks, defaulting to 8. Each choice is
-balanced across two rows (1×2, 2×2, 3×2, or 4×2). Search and pagination share
-the same filtered rack list, so page counts remain correct when finding a rack
-or node. The workspace shows:
-
-- **<** / **>** buttons to navigate pages
-- A page label: "Page 1/5 · KH01–KH09"
-- A compact page-size selector; there is no separate row-layout toggle
+When a future `SnmpProvider` is implemented, live PDU evidence should remain
+distinguishable from configured nameplate/rating metadata.
 
 ## PDF export
 
-The toolbar includes two PDF export buttons:
-
-Both exports support the Overview mode, including ON/OFF state, compact watts,
-scheduler state, available CPU/GPU values, and cluster text.
-
-| Button | Output |
-|---|---|
-| Color PDF | Color rack layout with active-view coloring |
-| Print PDF | Black-and-white layout for printing |
-
-Both call `cops_export_racks_pdf()` in `R/rack_pdf.R`, passing either the
-color or black-and-white theme list as the `theme` argument.
+Rack PDF exports render the current normalized rack view. They do not trigger
+fresh infrastructure collection as part of PDF rendering.
 
 ## Related documentation
 
-- [Configuration](configuration.md) — racks.csv format
-- [Node Viewer](node-viewer.md) — Node drawer opened from rack clicks
-- [GPU](gpu.md) — GPU mode coloring
-- [Slurm](slurm.md) — Slurm state colors and drain
+- [Data Acquisition and Command Execution](data-acquisition.md)
+- [Configuration](configuration.md)
+- [Node Viewer](node-viewer.md)
+- [GPU Monitoring](gpu.md)
+- [Slurm](slurm.md)
+- [Architecture](architecture.md)
