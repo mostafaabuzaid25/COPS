@@ -431,3 +431,51 @@
   .cops-fetch-panel *::before,
   .cops-fetch-panel *::after { animation: none !important; transition-duration: 0.01ms !important; }
 }
+
+/* Thin non-blocking bar pinned to the bottom of the viewport while a
+   background collection cycle runs. Purely informational — it never
+   intercepts clicks (pointer-events: none). */
+.cops-bg-fetch {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 2000;
+  pointer-events: none;
+}
+.cops-bg-fetch-track {
+  height: 4px;
+  background: color-mix(in srgb, var(--cops-info) 18%, transparent);
+  overflow: hidden;
+}
+.cops-bg-fetch-fill {
+  height: 100%;
+  width: 0;
+  background: var(--cops-info);
+  transition: width 0.6s ease;
+}
+.cops-bg-fetch-fill.is-indeterminate {
+  width: 35% !important;
+  animation: cops-bg-fetch-slide 1.4s ease-in-out infinite;
+}
+@keyframes cops-bg-fetch-slide {
+  0%   { margin-left: -35%; }
+  100% { margin-left: 100%; }
+}
+.cops-bg-fetch.is-done .cops-bg-fetch-fill { background: var(--cops-good); }
+.cops-bg-fetch.is-failed .cops-bg-fetch-fill { background: var(--cops-bad); }
+.cops-bg-fetch.is-done .cops-bg-fetch-track,
+.cops-bg-fetch.is-failed .cops-bg-fetch-track { background: transparent; }
+.cops-bg-fetch-label {
+  display: inline-block;
+  padding: 3px 10px;
+  color: var(--cops-text-dim);
+  background: var(--cops-bg-2);
+  border: 1px solid var(--cops-border);
+  border-bottom: 0;
+  border-radius: 6px 6px 0 0;
+  font-size: 0.72rem;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cops-bg-fetch-fill.is-indeterminate { animation: none; }
+}

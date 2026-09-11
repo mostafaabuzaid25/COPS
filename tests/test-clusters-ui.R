@@ -41,8 +41,10 @@ expect(grepl("slurm_state_filter", workspace, fixed = TRUE),
        "combined page must add scheduler-state filtering")
 expect(grepl("slurm_table", workspace, fixed = TRUE) && grepl("jobs_table", workspace, fixed = TRUE),
        "node and job tables must share the Clusters workspace")
-expect(grepl("clusters_refresh_btn", workspace, fixed = TRUE),
-       "the workspace must expose an in-context Slurm refresh")
+expect(!grepl("clusters_refresh_btn", workspace, fixed = TRUE),
+       "Slurm-triggered refresh buttons were removed; collection is background-only")
+expect(grepl("clusters_refresh_status", workspace, fixed = TRUE),
+       "the workspace must still surface the snapshot/collection status")
 
 cards <- list(
   list(name = "Pioneer", head = "hpcmaster1", color = "#2563eb",

@@ -82,8 +82,6 @@ cops_clusters_workspace_ui <- function() {
         div(class = "cops-clusters-selected", uiOutput("slurm_cluster_indicator"))
       ),
       div(class = "cops-clusters-command-actions",
-        actionButton("clusters_refresh_btn", "Refresh Slurm",
-                     icon = shiny::icon("sync"), class = "btn btn-sm btn-primary"),
         uiOutput("clusters_refresh_status")
       )
     ),

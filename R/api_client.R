@@ -1546,16 +1546,6 @@ cops_api_slurm_resume <- function(node, actor = "") {
   list(ok = FALSE, output = cops_or_dash(res$error$message, "Resume action failed"))
 }
 
-#' POST /api/v1/commands refresh — start a background collection.
-cops_api_refresh <- function(mode = "fast", actor = "") {
-  mode <- match.arg(mode, c("fast", "full"))
-  # Fail fast: if the API is unreachable the local fallback takes over.  A long
-  # timeout here would stall the Shiny event loop while the collector runs.
-  res <- cops_call("refresh", as.character(mode), actor = actor, timeout = 5)
-  if (isTRUE(res$ok)) return(res)
-  list(ok = FALSE, output = cops_or_dash(res$error$message, "Refresh request failed"))
-}
-
 # --- asynchronous SEL refresh (R has no future package, so we background an
 # ssh process and poll it with later).
 

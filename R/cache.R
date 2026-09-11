@@ -248,40 +248,6 @@ cops_cache_start_refresh <- function(interval = 60) {
           stdout = log_file, stderr = log_file, wait = FALSE)
 }
 
-#' Trigger an immediate one-shot refresh (non-blocking).
-#' @param mode  "fast" = Slurm only (seconds), "full" = IPMI+SSH+Slurm (minutes)
-cops_cache_refresh_now <- function(mode = "fast") {
-  mode <- match.arg(mode, c("fast", "full"))
-
-  # API-first path: ask the local cops-api to start a background refresh.
-  # This keeps the Shiny worker from spawning heavy collectors directly.
-  if (nzchar(COPS_CONFIG$api_base) && exists("cops_api_refresh", mode = "function")) {
-    res <- tryCatch(cops_api_refresh(mode, actor = Sys.getenv("COPS_ACTOR", "")),
-                    error = function(e) list(ok = FALSE, output = conditionMessage(e)))
-    if (isTRUE(res$ok)) return(invisible(TRUE))
-  }
-
-  script <- file.path(getwd(), "bin", "cops-refresh")
-  collector <- COPS_CONFIG$collector
-  # Launch with reduced CPU/IO priority so a full refresh cannot starve the
-  # Shiny event loop (or the reverse proxy) on the management node.
-  if (mode == "full") {
-    if (!file.exists(script)) return(invisible(FALSE))
-    system2("nice", c("-n", "19", "ionice", "-c3", script, "once"),
-            stdout = cops_site()$refresh_log,
-            stderr = cops_site()$refresh_log,
-            wait = FALSE)
-  } else {
-    # Fast: Slurm only.  Run the collector directly, not the refresh daemon.
-    if (!file.exists(collector)) return(invisible(FALSE))
-    system2("nice", c("-n", "19", "ionice", "-c3", collector, "--slurm", "--force"),
-            stdout = cops_site()$refresh_log,
-            stderr = cops_site()$refresh_log,
-            wait = FALSE)
-  }
-  invisible(TRUE)
-}
-
 # =============================================================================
 # Safe in-memory cache for read-only app metadata
 # =============================================================================

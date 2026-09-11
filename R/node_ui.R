@@ -1086,6 +1086,17 @@ cops_tab_console <- function(node) {
   allowed <- cops_node_power_control_allowed(node)
   is_head <- cops_is_head_node(cops_or_dash(node$hostname, ""))
   bmc_ip <- cops_or_dash(node$bmc_ip, "")
+  busy <- if (is.list(node$cops_busy)) node$cops_busy else list()
+  maint_busy <- isTRUE(busy$maint)
+
+  drain_btn <- actionButton("maint_drain", "Drain node",
+                            class = "btn btn-sm btn-warning")
+  resume_btn <- actionButton("maint_resume", "Resume node",
+                             class = "btn btn-sm btn-success")
+  if (maint_busy) {
+    drain_btn <- tagAppendAttributes(drain_btn, disabled = "disabled")
+    resume_btn <- tagAppendAttributes(resume_btn, disabled = "disabled")
+  }
 
   tagList(
     uiOutput("confirm_action_ui"),
@@ -1100,10 +1111,10 @@ cops_tab_console <- function(node) {
           cops_control_row("Drain reason",
             textInput("drain_reason", label = NULL, value = "maintenance", width = "300px")),
           cops_control_actions(
-            actionButton("maint_drain", "Drain node",
-                         class = "btn btn-sm btn-warning"),
-            actionButton("maint_resume", "Resume node",
-                         class = "btn btn-sm btn-success"))
+            drain_btn, resume_btn,
+            if (maint_busy) tags$span(class = "cops-ds-spinner info",
+                                      style = "width:14px;height:14px;margin-left:6px;",
+                                      `aria-hidden` = "true") else NULL)
         ) else NULL,
         cops_kv("", uiOutput("maint_action_output"))
       ),
@@ -1164,6 +1175,25 @@ cops_tab_power <- function(node) {
   slurm <- node$slurm
   st <- if (is.null(slurm$state)) "unknown" else slurm$state
   is_head <- cops_is_head_node(cops_or_dash(node$hostname, ""))
+  busy <- if (is.list(node$cops_busy)) node$cops_busy else list()
+  power_busy <- isTRUE(busy$power)
+  maint_busy <- isTRUE(busy$maint)
+
+  pwr_on <- actionButton("power_on",   "Power ON",  class = "btn btn-success btn-sm")
+  pwr_off <- actionButton("power_off", "Power OFF", class = "btn btn-danger btn-sm")
+  drain_btn <- actionButton("maint_drain", "Drain node",
+                            class = "btn btn-sm btn-warning")
+  resume_btn <- actionButton("maint_resume", "Resume node",
+                             class = "btn btn-sm btn-success")
+  if (power_busy) {
+    pwr_on <- tagAppendAttributes(pwr_on, disabled = "disabled")
+    pwr_off <- tagAppendAttributes(pwr_off, disabled = "disabled")
+  }
+  if (maint_busy) {
+    drain_btn <- tagAppendAttributes(drain_btn, disabled = "disabled")
+    resume_btn <- tagAppendAttributes(resume_btn, disabled = "disabled")
+  }
+
   tagList(
     cops_section("IPMI Power State",
       cops_kv("Power state", pw$text),
@@ -1172,8 +1202,10 @@ cops_tab_power <- function(node) {
     cops_section("Power Control",
       if (allowed) {
         tagList(
-          actionButton("power_on",   "Power ON",  class = "btn btn-success btn-sm"),
-          actionButton("power_off",  "Power OFF", class = "btn btn-danger btn-sm"),
+          pwr_on, pwr_off,
+          if (power_busy) tags$span(class = "cops-ds-spinner info",
+                                    style = "width:14px;height:14px;margin-left:6px;",
+                                    `aria-hidden` = "true") else NULL,
           uiOutput("power_action_output")
         )
       } else {
@@ -1189,10 +1221,10 @@ cops_tab_power <- function(node) {
       cops_kv("Current Slurm state", cops_or_dash(st)),
       cops_kv("Reason", cops_or_dash(slurm$reason)),
       if (!is_head) tagList(
-        actionButton("maint_drain", "Drain node",
-                     class = "btn btn-sm btn-warning"),
-        actionButton("maint_resume", "Resume node",
-                     class = "btn btn-sm btn-success")
+        drain_btn, resume_btn,
+        if (maint_busy) tags$span(class = "cops-ds-spinner info",
+                                  style = "width:14px;height:14px;margin-left:6px;",
+                                  `aria-hidden` = "true") else NULL
       ) else p(class = "cops-muted", "Head/infrastructure node — Slurm drain/resume not applicable")
     )
   )

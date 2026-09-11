@@ -63,8 +63,11 @@ expect(grepl('cops_reports_build_public_site()', app, fixed = TRUE),
        "only the curated public report site is mapped")
 expect(grepl('session$sendCustomMessage("cops:flow-model", NULL)', app, fixed = TRUE),
        "network payload is cleared when authorization is lost")
-expect(grepl('session$sendCustomMessage("cops:fetch-progress", list(state = "hidden"',
-             app, fixed = TRUE),
-       "fetch progress is cleared when authorization is lost")
+expect(grepl('bg_fetch_status <- reactivePoll(1000, session,\n    checkFunc = function() {\n      if (!isTRUE(authenticated())) return("")',
+             app, fixed = TRUE) &&
+       grepl('valueFunc = function() {\n      if (!isTRUE(authenticated())) return(NULL)',
+             app, fixed = TRUE) &&
+       grepl('uiOutput("bg_fetch_bar")', app, fixed = TRUE),
+       "background collection progress is gated on authentication and cleared when lost")
 
 cat("application authorization surface tests: OK\n")

@@ -390,6 +390,220 @@ server <- function(input, output, session) {
   snapshot_hash <- reactiveVal("")
   cache_size <- reactiveVal(NULL)
 
+  # --- Optimistic action state ---------------------------------------------
+  # Drain/resume/power actions write their expected state here at trigger time
+  # so every view reflects the change immediately instead of waiting for the
+  # next collection cycle. Each entry carries the action timestamp; when a new
+  # backend snapshot loads, an override is dropped only if the node's
+  # per-source collected_at is NEWER than the action. Older or equal backend
+  # data is ignored, which prevents flicker back to stale values.
+  optimistic_states <- reactiveVal(list())
+
+  # Parse both timestamp shapes used by collectors: cops_timestamp() UTC
+  # ("...Z") and the legacy local-time "%z" variant written by earlier
+  # in-session mutations.
+  cops_flex_ts <- function(x) {
+    x <- cops_clean_scalar(x)
+    if (!nzchar(x)) return(as.POSIXct(NA))
+    ts <- cops_parse_timestamp(x)
+    if (!is.na(ts)) return(ts)
+    suppressWarnings(as.POSIXct(x, format = "%Y-%m-%dT%H:%M:%S%z"))
+  }
+
+  cops_mark_optimistic <- function(node, kind, values, previous = NULL) {
+    key <- cops_or_dash(node, "")
+    if (!nzchar(key)) return(invisible(FALSE))
+    ovs <- isolate(optimistic_states())
+    if (is.null(ovs[[key]])) ovs[[key]] <- list()
+    ovs[[key]][[kind]] <- list(ts = Sys.time(), values = values, previous = previous)
+    optimistic_states(ovs)
+    invisible(TRUE)
+  }
+
+  # Replace the expected values while keeping the original action timestamp —
+  # used when the backend confirms the action so later stale snapshots still
+  # cannot revert the label.
+  cops_update_optimistic_values <- function(node, kind, values) {
+    key <- cops_or_dash(node, "")
+    ovs <- isolate(optimistic_states())
+    if (is.null(ovs[[key]]) || is.null(ovs[[key]][[kind]])) return(invisible(FALSE))
+    ovs[[key]][[kind]]$values <- values
+    optimistic_states(ovs)
+    invisible(TRUE)
+  }
+
+  cops_clear_optimistic <- function(node, kind = NULL) {
+    key <- cops_or_dash(node, "")
+    ovs <- isolate(optimistic_states())
+    if (!nzchar(key) || is.null(ovs[[key]])) return(invisible(FALSE))
+    if (is.null(kind)) ovs[[key]] <- NULL else ovs[[key]][[kind]] <- NULL
+    if (!is.null(ovs[[key]]) && length(ovs[[key]]) == 0L) ovs[[key]] <- NULL
+    optimistic_states(ovs)
+    invisible(TRUE)
+  }
+
+  # Restore saved pre-action values onto one node record. "slurm" fields live
+  # under $slurm; "power" splits between $bmc$power_state and top-level $power.
+  cops_restore_prev <- function(nd, kind, prev) {
+    if (is.null(nd) || is.null(prev)) return(nd)
+    if (identical(kind, "slurm")) {
+      if (!is.list(nd$slurm)) return(nd)
+      for (f in names(prev)) nd$slurm[[f]] <- prev[[f]]
+    } else {
+      if (is.list(nd$bmc) && !is.null(prev$power_state)) nd$bmc$power_state <- prev$power_state
+      if (!is.null(prev$power)) nd$power <- prev$power
+    }
+    nd
+  }
+
+  # Action failed before reaching the backend: restore the pre-action values
+  # that were captured at trigger time, then drop the override.
+  cops_revert_optimistic <- function(node, kind) {
+    key0 <- cops_or_dash(node, "")
+    ov <- isolate(optimistic_states())[[key0]]
+    entry <- if (!is.null(ov)) ov[[kind]] else NULL
+    prev <- if (!is.null(entry)) entry$previous else NULL
+    if (!is.null(prev) && length(prev) > 0L) {
+      snap <- isolate(raw_snapshot())
+      skey <- if (!is.null(snap) && is.list(snap$nodes)) cops_resolve_node(node, snap$nodes) else NULL
+      if (!is.null(skey)) {
+        snap$nodes[[skey]] <- cops_restore_prev(snap$nodes[[skey]], kind, prev)
+        raw_snapshot(snap)
+        maint_revision(isolate(maint_revision()) + 1L)
+      }
+      nd <- isolate(node_data())
+      if (!is.null(nd) && identical(isolate(current_node()), node)) {
+        node_data(cops_restore_prev(nd, kind, prev))
+      }
+    }
+    cops_clear_optimistic(node, kind)
+    invisible(TRUE)
+  }
+
+  # Fold pending overrides into a freshly loaded snapshot. A backend record
+  # collected after the action timestamp is authoritative and clears the
+  # override; anything older keeps the optimistic label (spec items 7-8).
+  cops_merge_optimistic <- function(data) {
+    ovs <- isolate(optimistic_states())
+    if (length(ovs) == 0L || is.null(data) || !is.list(data$nodes)) return(data)
+    changed <- FALSE
+    for (nm in names(ovs)) {
+      ov <- ovs[[nm]]
+      key <- cops_resolve_node(nm, data$nodes)
+      if (is.null(key)) { ovs[[nm]] <- NULL; changed <- TRUE; next }
+      nd <- data$nodes[[key]]
+      if (!is.null(ov$slurm) && is.list(nd$slurm)) {
+        bts <- cops_flex_ts(nd$slurm$collected_at)
+        if (!is.na(bts) && bts > ov$slurm$ts) {
+          ov$slurm <- NULL
+          changed <- TRUE
+        } else {
+          for (f in names(ov$slurm$values)) nd$slurm[[f]] <- ov$slurm$values[[f]]
+          data$nodes[[key]] <- nd
+        }
+      }
+      if (!is.null(ov$power) && is.list(nd$bmc)) {
+        bts <- cops_flex_ts(nd$bmc$collected_at)
+        if (!is.na(bts) && bts > ov$power$ts) {
+          ov$power <- NULL
+          changed <- TRUE
+        } else {
+          # power_state renders from $bmc; $power is the top-level summary.
+          if (!is.null(ov$power$values$power_state)) nd$bmc$power_state <- ov$power$values$power_state
+          if (!is.null(ov$power$values$power)) nd$power <- ov$power$values$power
+          data$nodes[[key]] <- nd
+        }
+      }
+      if (length(ov) == 0L) {
+        ovs[[nm]] <- NULL
+      } else {
+        ovs[[nm]] <- ov
+      }
+    }
+    if (changed) optimistic_states(ovs)
+    data
+  }
+
+  # --- Background collection status -----------------------------------------
+  # The supervised service and FETCH DATA both run in the background; the app
+  # never blocks on them. This poll exposes "is a fetch/collection cycle
+  # running" plus FETCH DATA's current/total so a thin progress bar can render
+  # without freezing any UI.
+  cops_collect_lock_active <- function() {
+    lock_dir <- file.path(COPS_COLLECTION_DIR, ".collect.lock")
+    owner_file <- file.path(lock_dir, "pid")
+    if (!dir.exists(lock_dir) || !file.exists(owner_file)) return(FALSE)
+    owner <- suppressWarnings(as.integer(readLines(owner_file, n = 1, warn = FALSE)))
+    !is.na(owner) && file.exists(file.path("/proc", as.character(owner)))
+  }
+
+  bg_fetch_status <- reactivePoll(1000, session,
+    checkFunc = function() {
+      if (!isTRUE(authenticated())) return("")
+      path <- file.path(getwd(), "config", "fetch_status.json")
+      info <- if (file.exists(path)) file.info(path) else NULL
+      paste(cops_fetch_process_active(), cops_collect_lock_active(),
+            if (!is.null(info)) paste(as.numeric(info$mtime), info$size) else "none")
+    },
+    valueFunc = function() {
+      if (!isTRUE(authenticated())) return(NULL)
+      path <- file.path(getwd(), "config", "fetch_status.json")
+      st <- if (file.exists(path)) {
+        tryCatch(jsonlite::fromJSON(path, simplifyVector = FALSE), error = function(e) NULL)
+      } else NULL
+      fetch_active <- cops_fetch_process_active()
+      collect_active <- cops_collect_lock_active()
+      state <- cops_clean_scalar(st$state, "")
+      current <- suppressWarnings(as.integer(st$current)[1])
+      total <- suppressWarnings(as.integer(st$total)[1])
+      if (is.na(current)) current <- 0L
+      if (is.na(total) || total < 1L) total <- 0L
+      message <- cops_or_dash(st$message, "Collecting data...")
+      updated <- cops_flex_ts(st$updated_at)
+      fresh_terminal <- !is.na(updated) &&
+        as.numeric(difftime(Sys.time(), updated, units = "secs")) < 8
+      active <- fetch_active || collect_active
+      if (!active && !(state %in% c("done", "failed") && fresh_terminal)) return(NULL)
+      # A lock held by any collector means a cycle is running even when the
+      # last fetch status file still shows a terminal state.
+      if (active && !state %in% c("running", "waiting")) state <- "running"
+      # Percent is only meaningful while FETCH DATA is publishing counters.
+      if (!fetch_active) { current <- 0L; total <- 0L }
+      list(
+        active = active,
+        state = state,
+        pct = if (total > 0L) min(100, current / total * 100) else NA_real_,
+        detail = if (fetch_active) message else "Collection cycle running"
+      )
+    })
+
+  observe({
+    st <- bg_fetch_status()
+    active <- isTRUE(!is.null(st) && st$active)
+    if (!identical(active, isolate(refresh_in_progress()))) refresh_in_progress(active)
+  })
+
+  output$bg_fetch_bar <- renderUI({
+    st <- bg_fetch_status()
+    if (is.null(st)) return(NULL)
+    state <- cops_or_dash(st$state, if (isTRUE(st$active)) "running" else "done")
+    done <- identical(state, "done")
+    failed <- identical(state, "failed")
+    cls <- paste("cops-bg-fetch",
+                 if (failed) "is-failed" else if (done) "is-done" else "is-running")
+    pct <- st$pct
+    detail <- cops_or_dash(st$detail, "Collecting data...")
+    label <- if (done) "Collection complete"
+      else if (failed) "Collection stopped"
+      else if (!is.na(pct)) sprintf("%s (%.0f%%)", detail, pct)
+      else detail
+    div(class = cls, role = "status", `aria-live` = "polite",
+        div(class = "cops-bg-fetch-track",
+            div(class = paste("cops-bg-fetch-fill", if (is.na(pct)) "is-indeterminate"),
+                style = if (!is.na(pct)) sprintf("width:%.2f%%", pct))),
+        div(class = "cops-bg-fetch-label", label))
+  })
+
   cache_info <- reactivePoll(
     1000, session,
     checkFunc = function() {
@@ -419,7 +633,6 @@ server <- function(input, output, session) {
                       sprintf("Loaded %d nodes from snapshot", length(data$nodes)), "INFO",
                       list(node_count = length(data$nodes), mtime = as.character(info$mtime)),
                       dedupe_key = "snapshot_loaded", min_interval = 900)
-        if (isTRUE(refresh_in_progress())) refresh_in_progress(FALSE)
       }
       cache_mtime(info$mtime)
       data
@@ -432,7 +645,7 @@ server <- function(input, output, session) {
     # loop whenever the collector publishes a new file.
     if (!isTRUE(authenticated())) return()
     data <- cache_info()
-    if (!is.null(data)) raw_snapshot(data)
+    if (!is.null(data)) raw_snapshot(cops_merge_optimistic(data))
   })
 
   # Release the session's large snapshot reference on logout/revocation. The
@@ -459,21 +672,8 @@ server <- function(input, output, session) {
     cops_cache_file_id(cops_rack_pdu_path())
   })
 
-  # Manual fast refresh: Slurm only (seconds). Blocks the session with a
-  # progress bar until the live snapshot has actually been updated.
-  observeEvent(input$refresh, {
-    if (!cops_guard_capability(authenticated, session_user, "collection:run", session,
-                               session_token)) return()
-    cops_wait_for_refresh("fast")
-  }, ignoreInit = TRUE)
-
-  # Manual full refresh: IPMI + SSH + Slurm (minutes). Blocks the session with a
-  # progress bar until the live snapshot has actually been updated.
-  observeEvent(input$refresh_full, {
-    if (!cops_guard_capability(authenticated, session_user, "collection:run", session,
-                               session_token)) return()
-    cops_wait_for_refresh("full")
-  }, ignoreInit = TRUE)
+  # Manual Slurm/full refresh cycles were removed: collection is owned by the
+  # supervised background cycles only, so the UI never waits on a refresh.
 
   #' Data to render: raw snapshot merged with local rack layout.
   #' If no snapshot exists yet (fresh install), build a minimal structure
@@ -3224,16 +3424,10 @@ server <- function(input, output, session) {
     updateSelectInput(session, "slurm_cluster_filter", selected = selected)
   }, ignoreInit = TRUE)
 
-  observeEvent(input$clusters_refresh_btn, {
-    if (!cops_guard_capability(authenticated, session_user, "collection:run", session,
-                               session_token)) return()
-    cops_wait_for_refresh("fast")
-  }, ignoreInit = TRUE)
-
   output$clusters_refresh_status <- renderUI({
     if (isTRUE(refresh_in_progress())) {
       return(span(class = "cops-clusters-refresh-state is-running",
-                  shiny::icon("sync", class = "fa-spin"), "Refreshing"))
+                  shiny::icon("sync", class = "fa-spin"), "Collecting"))
     }
     stamp <- cache_mtime()
     if (is.null(stamp)) return(span(class = "cops-clusters-refresh-state", "Awaiting snapshot"))
@@ -3820,6 +4014,31 @@ server <- function(input, output, session) {
     state$attempt <- 1L
     state$current <- NULL
 
+    # Optimistic update: show the expected power state immediately; backend
+    # snapshots collected after this action reconcile it (see
+    # cops_merge_optimistic).
+    opt_power <- switch(cmd, on = "on", off = "off", reset = "rebooting", "on")
+    prev_power <- NULL
+    snap0 <- isolate(raw_snapshot())
+    skey0 <- if (!is.null(snap0) && is.list(snap0$nodes)) cops_resolve_node(node, snap0$nodes) else NULL
+    if (!is.null(skey0)) {
+      prev_power <- list(power_state = cops_or_dash(snap0$nodes[[skey0]]$bmc$power_state, ""),
+                         power = cops_or_dash(snap0$nodes[[skey0]]$power, ""))
+      if (is.list(snap0$nodes[[skey0]]$bmc)) snap0$nodes[[skey0]]$bmc$power_state <- opt_power
+      snap0$nodes[[skey0]]$power <- opt_power
+      raw_snapshot(snap0)
+      maint_revision(isolate(maint_revision()) + 1L)
+    }
+    cops_mark_optimistic(node, "power",
+                         values = list(power_state = opt_power, power = opt_power),
+                         previous = prev_power)
+    nd0 <- node_data()
+    if (!is.null(nd0) && identical(current_node(), node)) {
+      if (is.list(nd0$bmc)) nd0$bmc$power_state <- opt_power
+      nd0$cops_busy$power <- TRUE
+      node_data(nd0)
+    }
+
     power_step <- function() {
       if (identical(state$stage, "send")) {
         r <- cops_api_power(state$node, state$cmd, actor = state$actor, timeout = 30)
@@ -3911,36 +4130,58 @@ server <- function(input, output, session) {
                        actor = state$actor, session_id = session_id, email = FALSE)
         power_running(FALSE)
         if (res$ok) {
+          new_state <- cops_or_dash(res$state, if (state$cmd == "reset") "rebooting" else state$cmd)
+          # Confirmed by the backend: keep the override so an older snapshot
+          # cannot flicker the power label back to the pre-action value.
+          cops_update_optimistic_values(state$node, "power",
+                                        list(power_state = new_state, power = new_state))
+          snap <- isolate(raw_snapshot())
+          skey <- if (!is.null(snap) && is.list(snap$nodes)) cops_resolve_node(state$node, snap$nodes) else NULL
+          if (!is.null(skey)) {
+            if (is.list(snap$nodes[[skey]]$bmc)) snap$nodes[[skey]]$bmc$power_state <- new_state
+            snap$nodes[[skey]]$power <- new_state
+            raw_snapshot(snap)
+            maint_revision(isolate(maint_revision()) + 1L)
+          }
           nd <- node_data()
-          if (!is.null(nd)) {
-            old_state <- cops_or_dash(nd$bmc$power_state, "unknown")
-            new_state <- cops_or_dash(res$state, if (state$cmd == "reset") "rebooting" else state$cmd)
+          if (!is.null(nd) && identical(current_node(), state$node)) {
+            nd$cops_busy$power <- FALSE
             nd$bmc$power_state <- new_state
             node_data(nd)
-
-            if (isTRUE(cops_notify_rule("power_actions")$enabled)) {
-              tryCatch({
-                ev <- cops_notify_event(
-                  event_type = "IPMI_POWER",
-                  category = "POWER",
-                  severity = "WARNING",
-                  status = "OPEN",
-                  summary = paste0("Power ", state$cmd, " on ", cops_or_dash(nd$hostname, state$node)),
-                  details = cops_or_dash(res$output, ""),
-                  hostname = cops_or_dash(nd$hostname, state$node),
-                  cluster = cops_or_dash(nd$cluster, ""),
-                  component = "IPMI",
-                  previous_value = old_state,
-                  current_value = new_state,
-                  recommendation = "Verify node power state before further action.",
-                  snapshot_timestamp = format(Sys.time(), "%Y-%m-%d %H:%M:%S %Z")
-                )
-                cops_notify_queue_event(ev)
-                cops_notify_process_outbox(limit = 5)
-              }, error = function(e) {
-                cops_notify_log("power notify failed: ", conditionMessage(e))
-              })
-            }
+          }
+          if (isTRUE(cops_notify_rule("power_actions")$enabled)) {
+            host_nd <- if (!is.null(skey)) snap$nodes[[skey]] else NULL
+            prev_ov <- isolate(optimistic_states())[[state$node]]$power$previous
+            tryCatch({
+              ev <- cops_notify_event(
+                event_type = "IPMI_POWER",
+                category = "POWER",
+                severity = "WARNING",
+                status = "OPEN",
+                summary = paste0("Power ", state$cmd, " on ", cops_or_dash(host_nd$hostname, state$node)),
+                details = cops_or_dash(res$output, ""),
+                hostname = cops_or_dash(host_nd$hostname, state$node),
+                cluster = cops_or_dash(host_nd$cluster, ""),
+                component = "IPMI",
+                previous_value = cops_or_dash(prev_ov$power_state, "unknown"),
+                current_value = new_state,
+                recommendation = "Verify node power state before further action.",
+                snapshot_timestamp = format(Sys.time(), "%Y-%m-%d %H:%M:%S %Z")
+              )
+              cops_notify_queue_event(ev)
+              cops_notify_process_outbox(limit = 5)
+            }, error = function(e) {
+              cops_notify_log("power notify failed: ", conditionMessage(e))
+            })
+          }
+        } else {
+          # The command never took effect — silently restore the pre-action
+          # power label and unfreeze the controls.
+          cops_revert_optimistic(state$node, "power")
+          nd <- node_data()
+          if (!is.null(nd) && identical(current_node(), state$node)) {
+            nd$cops_busy$power <- FALSE
+            node_data(nd)
           }
         }
       }
@@ -4011,6 +4252,39 @@ server <- function(input, output, session) {
     state$target_drain <- target_drain
     state$attempt <- 1L
     state$r <- NULL
+
+    # Optimistic update: switch the visible Slurm label to the expected state
+    # now. cops_merge_optimistic() keeps it until a backend snapshot collected
+    # after this action arrives.
+    opt_state <- if (target_drain) "DRAINING" else "IDLE"
+    prev_slurm <- NULL
+    snap0 <- isolate(raw_snapshot())
+    skey0 <- if (!is.null(snap0) && is.list(snap0$nodes)) cops_resolve_node(node, snap0$nodes) else NULL
+    if (!is.null(skey0) && is.list(snap0$nodes[[skey0]]$slurm)) {
+      prev_slurm <- snap0$nodes[[skey0]]$slurm[c("state", "state_base", "state_flags", "reason")]
+      snap0$nodes[[skey0]]$slurm$state <- opt_state
+      snap0$nodes[[skey0]]$slurm$state_base <- opt_state
+      snap0$nodes[[skey0]]$slurm$state_flags <- character(0)
+      snap0$nodes[[skey0]]$slurm$reason <- if (target_drain) reason else ""
+      raw_snapshot(snap0)
+      maint_revision(isolate(maint_revision()) + 1L)
+    }
+    cops_mark_optimistic(node, "slurm",
+                         values = list(state = opt_state, state_base = opt_state,
+                                       state_flags = character(0),
+                                       reason = if (target_drain) reason else ""),
+                         previous = prev_slurm)
+    nd0 <- node_data()
+    if (!is.null(nd0) && identical(current_node(), node)) {
+      if (is.list(nd0$slurm)) {
+        nd0$slurm$state <- tolower(opt_state)
+        nd0$slurm$state_base <- opt_state
+        nd0$slurm$state_flags <- character(0)
+        if (target_drain) nd0$slurm$reason <- reason
+      }
+      nd0$cops_busy$maint <- TRUE
+      node_data(nd0)
+    }
 
     maintain_step <- function() {
       if (identical(state$stage, "precheck")) {
@@ -4121,50 +4395,65 @@ server <- function(input, output, session) {
         if (res$ok) {
           new_state <- tolower(cops_or_dash(res$state, if (state$action == "drain") "drain" else "idle"))
           new_state_upper <- toupper(new_state)
+          confirmed_flags <- if (!is.null(res$state_flags) && length(res$state_flags) > 0L) as.character(res$state_flags) else character(0)
+          confirmed_reason <- if (state$action == "drain") state$reason else cops_or_dash(res$reason, "")
+          # Backend confirmed the change: keep the override with the confirmed
+          # values so an older snapshot cannot flicker the label back.
+          cops_update_optimistic_values(state$node, "slurm",
+                                        list(state = new_state_upper,
+                                             state_base = new_state_upper,
+                                             state_flags = confirmed_flags,
+                                             reason = confirmed_reason))
+          snap <- isolate(raw_snapshot())
+          skey <- if (!is.null(snap) && is.list(snap$nodes)) cops_resolve_node(state$node, snap$nodes) else NULL
+          if (!is.null(skey) && is.list(snap$nodes[[skey]]$slurm)) {
+            snap$nodes[[skey]]$slurm$state <- new_state_upper
+            snap$nodes[[skey]]$slurm$state_base <- new_state_upper
+            snap$nodes[[skey]]$slurm$state_flags <- confirmed_flags
+            snap$nodes[[skey]]$slurm$reason <- confirmed_reason
+            raw_snapshot(snap)
+            snapshot_hash(cops_cache_content_id())
+            maint_revision(isolate(maint_revision()) + 1L)
+          }
           nd <- node_data()
-          if (!is.null(nd)) {
-            old_state <- cops_or_dash(nd$slurm$state, "")
+          if (!is.null(nd) && identical(current_node(), state$node)) {
+            nd$cops_busy$maint <- FALSE
             nd$slurm$state <- new_state
             node_data(nd)
-
-            snap <- isolate(raw_snapshot())
-            if (!is.null(snap) && is.list(snap$nodes) && !is.null(snap$nodes[[state$node]])) {
-              if (is.list(snap$nodes[[state$node]]$slurm)) {
-                snap$nodes[[state$node]]$slurm$state <- new_state_upper
-                snap$nodes[[state$node]]$slurm$state_base <- new_state_upper
-                snap$nodes[[state$node]]$slurm$state_flags <- if (!is.null(res$state_flags) && length(res$state_flags) > 0L) as.character(res$state_flags) else character(0)
-                snap$nodes[[state$node]]$slurm$reason <- if (state$action == "drain") state$reason else cops_or_dash(res$reason, "")
-                snap$nodes[[state$node]]$slurm$collected_at <- format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")
-              }
-              raw_snapshot(snap)
-              snapshot_hash(cops_cache_content_id())
-              maint_revision(isolate(maint_revision()) + 1L)
-              tryCatch(cops_cache_refresh_now("fast"), error = function(e) NULL)
-            }
-
-            if (isTRUE(cops_notify_rule("maintenance_actions")$enabled)) {
-              new_state <- toupper(state$action)
-              tryCatch({
-                ev <- cops_notify_event(
-                  event_type = "SLURM_MAINTAIN",
-                  category = "MAINT",
-                  severity = if (state$action == "drain") "WARNING" else "INFO",
-                  status = "OPEN",
-                  summary = paste0(cops_or_dash(nd$hostname, state$node), " ", state$action, "ed"),
-                  details = state$reason,
-                  hostname = cops_or_dash(nd$hostname, state$node),
-                  cluster = cops_or_dash(nd$cluster, ""),
-                  previous_value = old_state,
-                  current_value = new_state,
-                  recommendation = if (state$action == "drain") "Review Slurm state and drain reason." else "Node has resumed scheduling.",
-                  snapshot_timestamp = format(Sys.time(), "%Y-%m-%d %H:%M:%S %Z")
-                )
-                cops_notify_queue_event(ev)
-                cops_notify_process_outbox(limit = 5)
-              }, error = function(e) {
-                cops_notify_log("maintenance notify failed: ", conditionMessage(e))
-              })
-            }
+          }
+          if (isTRUE(cops_notify_rule("maintenance_actions")$enabled)) {
+            host_nd <- if (!is.null(skey)) snap$nodes[[skey]] else NULL
+            prev_ov <- isolate(optimistic_states())[[state$node]]$slurm$previous
+            new_state <- toupper(state$action)
+            tryCatch({
+              ev <- cops_notify_event(
+                event_type = "SLURM_MAINTAIN",
+                category = "MAINT",
+                severity = if (state$action == "drain") "WARNING" else "INFO",
+                status = "OPEN",
+                summary = paste0(cops_or_dash(host_nd$hostname, state$node), " ", state$action, "ed"),
+                details = state$reason,
+                hostname = cops_or_dash(host_nd$hostname, state$node),
+                cluster = cops_or_dash(host_nd$cluster, ""),
+                previous_value = cops_or_dash(prev_ov$state, ""),
+                current_value = new_state,
+                recommendation = if (state$action == "drain") "Review Slurm state and drain reason." else "Node has resumed scheduling.",
+                snapshot_timestamp = format(Sys.time(), "%Y-%m-%d %H:%M:%S %Z")
+              )
+              cops_notify_queue_event(ev)
+              cops_notify_process_outbox(limit = 5)
+            }, error = function(e) {
+              cops_notify_log("maintenance notify failed: ", conditionMessage(e))
+            })
+          }
+        } else {
+          # The action never took effect — silently restore the pre-action
+          # backend values and unfreeze the controls.
+          cops_revert_optimistic(state$node, "slurm")
+          nd <- node_data()
+          if (!is.null(nd) && identical(current_node(), state$node)) {
+            nd$cops_busy$maint <- FALSE
+            node_data(nd)
           }
         }
         maint_running(FALSE)
@@ -6474,8 +6763,8 @@ server <- function(input, output, session) {
         }
       }
     }, error = function(e) NULL)
-    # Re-merge so the snapshot reflects the removal
-    tryCatch(cops_cache_refresh_now(), error = function(e) NULL)
+    # The next standard collection cycle re-merges the snapshot; no
+    # UI-triggered refresh is launched here.
     cops_audit_log("cluster_remove", target = cl_name, result = "success",
                   actor = "user", session_id = session_id)
     showNotification(sprintf("Removed cluster '%s' — Slurm data cleaned up.", cl_name),
@@ -6524,7 +6813,7 @@ server <- function(input, output, session) {
           info <- isolate(cops_cache_info())
           data <- isolate(cops_cache_read())
           if (!is.null(data)) {
-            raw_snapshot(data)
+            raw_snapshot(cops_merge_optimistic(data))
             snapshot_hash(cops_cache_content_id())
             cache_mtime(info$mtime)
           }
@@ -6538,53 +6827,6 @@ server <- function(input, output, session) {
         o$destroy()
         return()
       }
-      invalidateLater(1000, session)
-    })
-    invisible(TRUE)
-  }
-
-  # Queue a refresh job and poll in the background. Do not block the session
-  # with withProgress; the reverse proxy will 502 before a full refresh ends.
-  cops_wait_for_refresh <- function(mode = "fast", timeout = 1200) {
-    start_info <- cops_cache_info()
-    start_sig <- if (!is.null(start_info)) paste(as.numeric(start_info$mtime), start_info$size) else ""
-    refresh_in_progress(TRUE)
-    job_id <- cops_job_add("refresh", mode, paste(toupper(mode), "refresh"), actor = cops_or_dash(session_user(), ""))
-    cops_cache_refresh_now(mode)
-
-    start <- Sys.time()
-    o <- observe({
-      elapsed <- as.numeric(difftime(Sys.time(), start, units = "secs"))
-      if (elapsed > timeout) {
-        cops_job_finish(job_id, "failed", paste(toupper(mode), "refresh timed out"))
-        showNotification(paste(toupper(mode), "refresh timed out"), type = "error", duration = 5)
-        refresh_in_progress(FALSE)
-        o$destroy()
-        return()
-      }
-      info <- isolate(cops_cache_info())
-      sig <- if (!is.null(info)) paste(as.numeric(info$mtime), info$size) else ""
-      if (nzchar(sig) && !identical(sig, start_sig)) {
-        data <- isolate(cops_cache_read())
-        # If the RDS companion is still being written by the collector, the
-        # read returns NULL; keep polling until the fast snapshot is ready
-        # rather than finishing the job on a stale JSON signature.
-        if (!is.null(data)) {
-          raw_snapshot(data)
-          snapshot_hash(cops_cache_content_id())
-          cache_mtime(info$mtime)
-          job_message <- paste(toupper(mode), "refresh complete")
-          cops_job_finish(job_id, "done", job_message)
-          showNotification(job_message, type = "message", duration = 3)
-          refresh_in_progress(FALSE)
-          o$destroy()
-          return()
-        }
-      }
-      expected <- if (mode == "fast") 60 else 600
-      p <- 0.1 + 0.8 * min(elapsed / expected, 0.95)
-      job_message <- sprintf("elapsed %ds", as.integer(elapsed))
-      cops_job_update(job_id, "running", p, job_message)
       invalidateLater(1000, session)
     })
     invisible(TRUE)
@@ -7315,8 +7557,9 @@ server <- function(input, output, session) {
 
   output$cfg_fetch_progress <- renderUI({
     req(fetch_progress_allowed())
-    if (!isTRUE(initiate_running())) return(div())
-    cops_fetch_progress_shell_ui()
+    st <- bg_fetch_status()
+    if (is.null(st) || !isTRUE(st$active)) return(div())
+    cops_fetch_progress_shell_ui(cops_or_dash(st$detail, "Collecting data..."))
   })
 
   # Page size selector

@@ -64,8 +64,9 @@ not the authorization boundary.
 ## Application navigation
 
 The top bar includes the COPS logo, collection status, light/dark theme toggle,
-**Refresh (Slurm)**, **Full Refresh**, and **Logout**. Refresh buttons are shown
-only to permitted roles.
+and **Logout**. Collection runs in the background on the standard cycles; the
+status badge shows SYNC while a cycle is running and a thin progress bar is
+pinned to the bottom of the window while a fetch is active.
 
 | Main tab | Use it for |
 |---|---|
@@ -272,15 +273,24 @@ does not hold the browser request open.
 
 ## Refreshing and collecting data
 
-### Refresh (Slurm)
+### Background collection
 
-Requests the fast scheduler-oriented refresh. Use it when workload or node-state
-evidence is stale but a full hardware sweep is unnecessary.
+The collection engine runs on the standard cycles in the background; there are
+no manual refresh buttons. Every view renders the latest available snapshot and
+is never blocked by a running cycle. While a cycle is active, a thin progress
+bar is pinned to the bottom of the window and the snapshot badge shows SYNC.
+When a cycle completes, the fresh snapshot replaces the current view and the
+bar shows "Collection complete" briefly before disappearing.
 
-### Full Refresh
+### Drain, resume, and power actions
 
-Requests the configured full collection and merge pipeline. Large fleets and
-slow BMCs can take several minutes.
+Drain, resume, and power buttons freeze and show a spinner while the action is
+in flight. The node's status label switches to the expected new state
+immediately (optimistic update) — the UI does not wait for a backend refresh.
+When the next snapshot arrives, backend data merges with the optimistic state:
+records collected after the action are authoritative, while older records are
+ignored so the label cannot flicker back to a stale value. If the action fails,
+the pre-action label is silently restored.
 
 ### Fetch Data progress
 
@@ -302,7 +312,7 @@ cycle is not complete until Snapshot and Complete succeed.
 ### Jobs tab
 
 Open **JOBS** to see a Proxmox-style session task queue for the current browser
-session. Every power, drain/resume, refresh, and FETCH DATA action becomes a row
+session. Every power, drain/resume, and FETCH DATA action becomes a row
 with the triggering user, a live status, and an inline progress bar. The
 progress bar stays visible until the action has actually finished and the UI has
 been updated. Jobs wait for the real state to be confirmed (power state, Slurm
