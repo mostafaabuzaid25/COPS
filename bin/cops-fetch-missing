@@ -83,7 +83,8 @@ run_fetch <- function() {
   force <- !"--no-force" %in% args
 
   racks <- cops_read_inventory()
-  servers <- cops_inventory_servers(racks)
+  # Exporter transport covers managed nodes without a configured BMC too.
+  servers <- cops_inventory_servers(racks, require_bmc = FALSE)
   targets <- if (is.data.frame(servers)) unique(as.character(servers$hostname)) else character(0)
   targets <- targets[nzchar(targets)]
   server_count <- length(targets)

@@ -258,13 +258,15 @@ def collect_ipmi():
             ("fru", ["fru", "print", "0"]),
             ("sel", ["sel", "elist", "last", "50"]),
             ("mc_info", ["mc", "info"]),
+            ("dcmi_power", ["dcmi", "power", "reading"]),
+            ("psu", ["sdr", "type", "power supply"]),
         ]:
             rc, out, err = run_ipmi_open(*subcmd)
             rec["%s_status" % key] = rc
             rec["%s_stdout_b64" % key] = b64(out)
             rec["%s_stderr_b64" % key] = b64(err)
     else:
-        for key in ["sdr", "sensors", "fru", "sel", "mc_info"]:
+        for key in ["sdr", "sensors", "fru", "sel", "mc_info", "dcmi_power", "psu"]:
             rec["%s_status" % key] = 255
             rec["%s_stdout_b64" % key] = ""
             rec["%s_stderr_b64" % key] = ""

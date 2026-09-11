@@ -571,7 +571,8 @@ cops_detail_psu <- function(d, node = NULL, telemetry = NULL, history = NULL) {
     pidx <- cops_or_num(p$index, 1L)
     ppw <- cops_or_num(p$power_w, NA)
     active <- is.finite(ppw) && ppw > 0.1
-    cops_kv(paste0("PSU", pidx), paste(cops_topo_value(ppw, "W", 1), if (active) cops_pill("Online", "good") else cops_pill("Standby", "muted")))
+    cops_kv(paste0("PSU", pidx), shiny::tagList(cops_topo_value(ppw, "W", 1), " ",
+                                                if (active) cops_pill("Online", "good") else cops_pill("Standby", "muted")))
   }))
 
   # Redundancy.
@@ -762,8 +763,8 @@ cops_detail_fan <- function(d, node = NULL, telemetry = NULL, history = NULL) {
 
   peers <- do.call(shiny::tagList, lapply(all, function(f) {
     fr <- cops_or_num(f$rpm, NA)
-    cops_kv(cops_or_dash(f$name), paste(cops_topo_value(fr, "RPM", 0),
-                                       if (is.finite(fr) && fr > 0) cops_pill("Running", "good") else cops_pill("Stopped", "bad")))
+    cops_kv(cops_or_dash(f$name), shiny::tagList(cops_topo_value(fr, "RPM", 0), " ",
+                                                if (is.finite(fr) && fr > 0) cops_pill("Running", "good") else cops_pill("Stopped", "bad")))
   }))
 
   summary <- shiny::div(class = "cops-topo-summary",

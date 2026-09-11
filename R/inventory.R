@@ -277,7 +277,9 @@ cops_normalize_inventory <- function(node) {
     any(is.finite(c(cops_or_num(p$current_a, NA_real_),
                     cops_or_num(p$voltage_v, NA_real_),
                     cops_or_num(p$power_w, NA_real_),
-                    cops_or_num(p$temperature_c, NA_real_))))
+                    cops_or_num(p$temperature_c, NA_real_)))) ||
+      # Discrete-only platforms: presence + health without numeric sensors.
+      isTRUE(p$present) || !identical(cops_or_empty(p$health, "unknown"), "unknown")
   }, logical(1)))
   if (psu_live) {
     for (i in seq_along(psu_info)) {

@@ -85,7 +85,7 @@ cops_psu_health <- function(statuses) {
   statuses[[1L]]
 }
 
-cops_psu_info <- function(sdr_raw) {
+cops_psu_info <- function(sdr_raw, psu_raw = "") {
   psus <- list()
   for (i in 1:12) {
     # Dell/iDRAC exposes 1-based Current/Voltage sensors. NVIDIA DGX A100
@@ -120,6 +120,28 @@ cops_psu_info <- function(sdr_raw) {
       current_a = cur, voltage_v = vol, power_w = pwr,
       temperature_c = temp, health = health, state = state, present = TRUE)
   }
+  # Some platforms (e.g. Supermicro storage heads) expose no numeric PSU
+  # sensors; `sdr type "power supply"` still reports PS1/PS2 presence and
+  # health as discrete entries collected separately by the exporter.
+  if (length(psus) == 0L && nzchar(cops_or_empty(psu_raw))) {
+    lines <- strsplit(as.character(psu_raw[1]), "\n", fixed = TRUE)[[1]]
+    hits <- grep("(?i)^\\s*(?:PS|PSU|Power Supply)[A-Z0-9]*\\s*Status\\s*\\|", lines,
+                 perl = TRUE, value = TRUE)
+    for (h in hits) {
+      parts <- trimws(strsplit(h, "\\|", perl = TRUE)[[1]])
+      if (length(parts) < 4L) next
+      health_word <- tolower(parts[3])
+      reading <- tolower(if (length(parts) >= 5L) parts[5] else parts[4])
+      health <- cops_psu_health(health_word)
+      psus[[length(psus) + 1L]] <- list(
+        current_a = NA_real_, voltage_v = NA_real_, power_w = NA_real_,
+        temperature_c = NA_real_, health = health,
+        state = if (grepl("presence detected|fully redundant|enabled", reading))
+          "online" else if (grepl("not present|absent|failed|lost", reading))
+          "fault" else "unknown",
+        present = grepl("presence detected|fully redundant|enabled", reading))
+    }
+  }
   if (length(psus) == 0) psus <- list(list(
     current_a = NA_real_, voltage_v = NA_real_, power_w = NA_real_,
     temperature_c = NA_real_, health = "unknown", state = "unknown",
@@ -130,17 +152,38 @@ cops_psu_info <- function(sdr_raw) {
 cops_fan_groups <- function(fans) {
   if (is.null(fans) || length(fans) == 0) return(NULL)
   groups <- list()
+  extra <- 0L
   for (f in fans) {
     nm <- cops_topology_or(f$name, "")
+    v <- suppressWarnings(as.numeric(cops_topology_or(f$rpm, NA)))
     m <- regmatches(nm, regexec("Fan([0-9]+)([A-Z])", nm, perl = TRUE))[[1]]
-    if (length(m) < 3) next
-    idx <- as.integer(m[2])
-    side <- m[3]
+    if (length(m) >= 3) {
+      idx <- as.integer(m[2])
+      side <- m[3]
+    } else {
+      # Supermicro-style names: FAN1, FAN2, ... or lettered rotors FANA/FANB.
+      up <- toupper(nm)
+      m2 <- regmatches(up, regexec("FAN[^0-9A-Z]*([0-9]+)", up, perl = TRUE))[[1]]
+      if (length(m2) >= 2) {
+        idx <- as.integer(m2[2])
+        side <- "A"
+      } else {
+        m3 <- regmatches(up, regexec("FAN[^0-9A-Z]*([A-Z])", up, perl = TRUE))[[1]]
+        if (length(m3) >= 2) {
+          idx <- 100L + match(m3[2], LETTERS)
+        } else {
+          idx <- 200L + (extra <- extra + 1L)
+        }
+        side <- "A"
+      }
+    }
     if (is.na(idx)) next
     key <- as.character(idx)
-    if (is.null(groups[[key]])) groups[[key]] <- list(idx = idx, a = NA_real_, b = NA_real_)
-    v <- suppressWarnings(as.numeric(cops_topology_or(f$rpm, NA)))
-    if (side == "A") groups[[key]]$a <- v
+    if (is.null(groups[[key]])) groups[[key]] <- list(idx = idx, a = NA_real_, b = NA_real_, name = "")
+    if (side == "A") {
+      groups[[key]]$a <- v
+      if (!nzchar(groups[[key]]$name)) groups[[key]]$name <- nm
+    }
     if (side == "B") groups[[key]]$b <- v
   }
   if (length(groups) == 0) return(NULL)
@@ -730,11 +773,14 @@ cops_server_counts <- function(node) {
   n_fans <- if (!is.null(fan_groups)) length(fan_groups) else 6L
 
   sdr_raw <- if (is.null(bmc$sdr)) "" else bmc$sdr$raw
-  psu_info <- cops_psu_info(sdr_raw)
+  psu_raw <- if (is.null(bmc$psu)) "" else cops_or_empty(bmc$psu$raw)
+  psu_info <- cops_psu_info(sdr_raw, psu_raw)
   n_psu <- length(psu_info)
 
-  # Fallback to model defaults when SDR has no live PSU data.
-  if (n_psu == 1L && is.na(psu_info[[1L]]$current_a) &&
+  # Fallback to model defaults when SDR has no live PSU data — including when
+  # the discrete PSU-status scan found a genuinely present supply.
+  if (n_psu == 1L && !isTRUE(psu_info[[1L]]$present) &&
+      is.na(psu_info[[1L]]$current_a) &&
       is.na(psu_info[[1L]]$voltage_v) && is.na(psu_info[[1L]]$power_w)) {
     n_psu <- if (grepl("xe9680|dgxa100|dgx", m)) 6L
              else if (grepl("esc4000", m)) 4L
@@ -1269,7 +1315,9 @@ cops_build_layout <- function(node, telemetry = NULL) {
 
   fan_pos <- cops_fan_wall_position(model, cops_or_empty(node$hardware$fan_wall, ""))
 
-  drive_cols <- if (n_drive <= 4L) 1L else 2L
+  drive_cols <- if (n_drive <= 4L) 1L
+                else if (n_drive <= 12L) 2L
+                else min(4L, as.integer(ceiling(n_drive / 8)))
   drive_col_w <- 60
   drive_gap_x <- 6
   drive_bay_w <- max(70L, as.integer(drive_cols * drive_col_w + (drive_cols - 1L) * drive_gap_x + 16))
@@ -1331,13 +1379,14 @@ cops_build_layout <- function(node, telemetry = NULL) {
   cpu_y0 <- top_y
   cpu_x0 <- cpu_start_x
 
-  components <- list()
-  components <- list(cops_topology_drive_bay_component(left_in, top_y, drive_bay_w, drive_bay_h, n_drive, layout_drives))
-
   cpu_dimm <- cops_topology_cpu_dimm_components(per_row, top_y, cpu_x0, cpu_y0, dimm_w, unit_gap,
                                                 layout_processors, layout_memory, n_cpu, n_dimm,
                                                 cpu_temps, cpu_util, telemetry)
-  components <- cpu_dimm$components
+  # The drive bay anchors the left edge; cpu_dimm returns its own list, so
+  # prepend the bay explicitly (assigning it first would discard it).
+  components <- c(
+    list(cops_topology_drive_bay_component(left_in, top_y, drive_bay_w, drive_bay_h, n_drive, layout_drives)),
+    cpu_dimm$components)
   row_h <- cpu_dimm$row_h
   max_cpu_y <- cpu_dimm$max_cpu_y
   row_height <- rows * (row_h + 20)

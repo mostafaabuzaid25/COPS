@@ -744,6 +744,13 @@ cops_process_raw_node_file <- function(path, profile_users = NULL) {
         raw = mc_raw,
         manufacturer = cops_first_match("Manufacturer Name\\s*:\\s*(.+)", mc_raw, ""),
         fw = cops_first_match("FW Revision\\s*:\\s*(.+)", mc_raw, ""))
+      # Older exporters do not emit these sections; %||% keeps the parse safe.
+      ipmi_rec$dcmi_power <- list(
+        status = as.integer(ipmi_raw$dcmi_power_status %||% 255L),
+        raw = read_b64(ipmi_raw$dcmi_power_stdout_b64 %||% ""))
+      ipmi_rec$psu <- list(
+        status = as.integer(ipmi_raw$psu_status %||% 255L),
+        raw = read_b64(ipmi_raw$psu_stdout_b64 %||% ""))
     } else {
       ipmi_rec$state <- "failed"
       ipmi_rec$bmc_check <- power
@@ -890,7 +897,7 @@ cops_collect_nodes <- function(racks = NULL) {
   profile_users <- cops_bmc_profile_usernames(creds$path)
 
   if (is.null(racks)) racks <- cops_read_inventory()
-  servers <- cops_inventory_servers(racks)
+  servers <- cops_inventory_servers(racks, require_bmc = FALSE)
   total <- nrow(servers)
   if (total == 0) {
     cops_write_source_state("ipmi", "done", total = 0, nodes = 0,
@@ -1326,7 +1333,7 @@ cops_bmc_map_entries <- function(path = NULL) {
   entries
 }
 
-cops_inventory_servers <- function(df) {
+cops_inventory_servers <- function(df, require_bmc = TRUE) {
   if (is.null(df)) return(character(0))
   type <- if ("type" %in% names(df)) tolower(df$type) else ""
   bmc <- if ("bmc_ip" %in% names(df)) vapply(df$bmc_ip, cops_clean_scalar, "") else rep("", nrow(df))
@@ -1342,7 +1349,11 @@ cops_inventory_servers <- function(df) {
     if (cops_validate_bmc_ipv4(resolved)) bmc[i] <- resolved
   }
   df$bmc_ip <- bmc
-  keep <- managed & vapply(bmc, cops_validate_bmc_ipv4, logical(1))
+  # require_bmc keeps the historical IPMI/SSH scope.  The HTTP exporter path
+  # passes require_bmc = FALSE so managed nodes without a configured BMC are
+  # still collected over HTTP instead of being dropped before any probe runs.
+  keep <- managed & (!isTRUE(require_bmc) |
+                       vapply(bmc, cops_validate_bmc_ipv4, logical(1)))
   df[keep, , drop = FALSE]
 }
 
@@ -3202,6 +3213,26 @@ cops_parse_ipmi_server_power <- function(sdr_raw) {
   NA_real_
 }
 
+# `ipmitool dcmi power reading` — most BMCs implement DCMI even when their SDR
+# exposes no power sensor (e.g. Supermicro storage heads report only temps and
+# fans). Wording varies across vendors; prefer the instantaneous reading and
+# fall back to the sample-period average.
+cops_parse_dcmi_power <- function(dcmi_raw) {
+  if (is.null(dcmi_raw) || !length(dcmi_raw)) return(NA_real_)
+  dcmi_raw <- as.character(dcmi_raw)[1]
+  if (is.na(dcmi_raw) || !nzchar(dcmi_raw)) return(NA_real_)
+  patterns <- c(
+    "(?im)Instantaneous power reading[^0-9]*([0-9.]+)[[:space:]]*(?:Watts?|W)\\b",
+    "(?im)Average power reading[^0-9]*([0-9.]+)[[:space:]]*(?:Watts?|W)\\b",
+    "(?im)(?:Current|System) power[^0-9:]*:[^0-9]*([0-9.]+)[[:space:]]*(?:Watts?|W)\\b"
+  )
+  for (pattern in patterns) {
+    value <- suppressWarnings(as.numeric(cops_first_match(pattern, dcmi_raw, "")))
+    if (length(value) == 1L && is.finite(value) && value > 0) return(value)
+  }
+  NA_real_
+}
+
 # ---------------------------------------------------------------------------
 # Slurm collector
 # ---------------------------------------------------------------------------
@@ -3901,6 +3932,15 @@ cops_derive_node_metrics <- function(merged, slurm, ipmi_current, ssh_current, s
   cpu_temp_max <- if (length(cpu_hits)) max(temp_values[cpu_hits]) else NA_real_
   sdr_raw <- if (!is.null(merged$sdr$raw)) merged$sdr$raw else ""
   server_power <- cops_parse_ipmi_server_power(sdr_raw)
+  power_source <- "ipmi_sdr"
+  if (!is.finite(server_power)) {
+    # No SDR power sensor — try the DCMI power reading collected in-band.
+    dcmi_w <- cops_parse_dcmi_power(if (is.list(merged$dcmi_power)) merged$dcmi_power$raw else "")
+    if (is.finite(dcmi_w)) {
+      server_power <- dcmi_w
+      power_source <- "ipmi_dcmi"
+    }
+  }
   cpu_txt <- cops_first_match("(?im)^CPU Usage[^\\n|]*\\|[[:space:]]*([0-9.]+)[[:space:]]*(?:percent|%)", sdr_raw, "")
   cpu_pct <- suppressWarnings(as.numeric(cpu_txt))
   mem_txt <- cops_first_match("(?im)^MEM Usage[^\\n|]*\\|[[:space:]]*([0-9.]+)[[:space:]]*(?:percent|%)", sdr_raw, "")
@@ -3960,7 +4000,7 @@ cops_derive_node_metrics <- function(merged, slurm, ipmi_current, ssh_current, s
   }
   merged$modes$temperature <- metric_mode(inlet_temp, "C", "ipmi_sdr", ipmi_at,
                                            source_state = merged$sources$ipmi$state)
-  merged$modes$power <- metric_mode(server_power, "W", "ipmi_sdr", ipmi_at,
+  merged$modes$power <- metric_mode(server_power, "W", power_source, ipmi_at,
                                     source_state = merged$sources$ipmi$state)
   merged$modes$gpu <- if (isTRUE(merged$has_gpu)) metric_mode(gpu_util, "%", "nvidia-smi", ssh_at,
                                                                source_state = merged$sources$ssh$state)
@@ -4049,6 +4089,8 @@ cops_merge_collection <- function() {
       if (!is.null(ipmi$fru)) merged$fru <- ipmi$fru
       if (!is.null(ipmi$sel)) merged$sel <- ipmi$sel
       if (!is.null(ipmi$mc_info)) merged$mc_info <- ipmi$mc_info
+      if (!is.null(ipmi$dcmi_power)) merged$dcmi_power <- ipmi$dcmi_power
+      if (!is.null(ipmi$psu)) merged$psu <- ipmi$psu
     }
 
     # SSH layer.
@@ -4121,6 +4163,8 @@ cops_merge_collection <- function() {
     if (!is.null(merged$fru)) merged$bmc$fru <- merged$fru
     if (!is.null(merged$sel)) merged$bmc$sel <- merged$sel
     if (!is.null(merged$mc_info)) merged$bmc$mc_info <- merged$mc_info
+    if (!is.null(merged$dcmi_power)) merged$bmc$dcmi_power <- merged$dcmi_power
+    if (!is.null(merged$psu)) merged$bmc$psu <- merged$psu
     if (!is.null(merged$sel)) merged$sel <- merged$sel
     merged$ssh <- list(
       state = merged$sources$ssh$state,

@@ -15,6 +15,7 @@ host <- trimws(args[1])
 base <- Sys.getenv("COPS_APP_DIR", Sys.getenv("COPS_BASE", "/opt/COPS"))
 setwd(base)
 source(file.path(base, "R", "retired_assets.R"))
+source(file.path(base, "R", "utils.R"))
 source(file.path(base, "R", "api_client.R"))
 source(file.path(base, "R", "ssh.R"))
 source(file.path(base, "R", "inventory.R"))
@@ -34,7 +35,8 @@ raw_file <- file.path(raw_dir, paste0(host, ".json"))
 started_file <- file.path(raw_dir, paste0(host, ".started"))
 
 racks <- cops_read_inventory()
-servers <- cops_inventory_servers(racks)
+# Exporter collection does not need a BMC — include managed nodes without one.
+servers <- cops_inventory_servers(racks, require_bmc = FALSE)
 idx <- which(servers$hostname == host)
 if (length(idx) == 0L) {
   stop(sprintf("host %s not found in rack inventory", host))
