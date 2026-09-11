@@ -663,6 +663,7 @@ cops_render_slot <- function(slot, nodes, mode, rack_name = "", search = "") {
   resolved_name <- cops_resolve_node(device_name, nodes)
   node <- if (!is.null(resolved_name)) nodes[[resolved_name]] else NULL
   operating_state <- if (!is.null(node)) cops_rack_node_operating_state(node) else "offline"
+  slot_busy <- !is.null(node) && is.list(node$cops_busy) && length(node$cops_busy) > 0L
 
   cluster_raw <- cops_rack_scalar(slot$cluster, "")
   if (!nzchar(cluster_raw) && !is.null(node)) cluster_raw <- cops_rack_scalar(node$cluster, "")
@@ -687,6 +688,7 @@ cops_render_slot <- function(slot, nodes, mode, rack_name = "", search = "") {
     classes <- c("cops-slot", "cops-slot-server", "cops-slot-overview")
     if (identical(slot$kind, "headnode")) classes <- c(classes, "cops-slot-headnode")
     if (operating_state %in% c("off", "offline")) classes <- c(classes, "cops-slot-nodata")
+    if (slot_busy) classes <- c(classes, "cops-slot-busy")
     if (cops_rack_search_hit(device_name, search)) classes <- c(classes, "cops-slot-search-hit")
 
     metric_spans <- lapply(overview$badges, function(b) {
@@ -712,6 +714,8 @@ cops_render_slot <- function(slot, nodes, mode, rack_name = "", search = "") {
             style = name_style, device_name),
         div(class = "cops-slot-value cops-slot-overview-values",
             metric_spans),
+        if (slot_busy) span(class = "cops-slot-busy-dot",
+                            title = "Action in progress") else NULL,
         cluster_badge
       )
     ))
@@ -732,6 +736,7 @@ cops_render_slot <- function(slot, nodes, mode, rack_name = "", search = "") {
   if (identical(slot$kind, "headnode")) classes <- c(classes, "cops-slot-headnode")
   if (isTRUE(look$unavailable)) classes <- c(classes, "cops-slot-nodata")
   if (is.null(node))            classes <- c(classes, "cops-slot-unknown")
+  if (slot_busy)                classes <- c(classes, "cops-slot-busy")
   if (cops_rack_search_hit(device_name, search)) classes <- c(classes, "cops-slot-search-hit")
 
   div(class = "cops-ru",
@@ -754,6 +759,8 @@ cops_render_slot <- function(slot, nodes, mode, rack_name = "", search = "") {
                  style = sprintf("color:#fff;background:%s;border:1px solid %s;max-width:100%%;overflow:hidden;text-overflow:ellipsis;", look$colour, look$colour),
                  look$text))
       } else NULL,
+      if (slot_busy) span(class = "cops-slot-busy-dot",
+                          title = "Action in progress") else NULL,
       cluster_badge
     )
   )

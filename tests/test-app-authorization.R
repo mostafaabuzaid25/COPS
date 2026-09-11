@@ -67,7 +67,8 @@ expect(grepl('bg_fetch_status <- reactivePoll(1000, session,\n    checkFunc = fu
              app, fixed = TRUE) &&
        grepl('valueFunc = function() {\n      if (!isTRUE(authenticated())) return(NULL)',
              app, fixed = TRUE) &&
-       grepl('uiOutput("bg_fetch_bar")', app, fixed = TRUE),
-       "background collection progress is gated on authentication and cleared when lost")
+       grepl('"SYNC" else "LIVE"', app, fixed = TRUE) &&
+       !grepl('uiOutput("bg_fetch_bar")', app, fixed = TRUE),
+       "collection status is gated on authentication and surfaces only via the SYNC badge")
 
 cat("application authorization surface tests: OK\n")

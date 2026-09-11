@@ -267,8 +267,7 @@ cops_hardware_issues_ui <- function(summary) {
                     onclick = "copsIssueResetFilters();", shiny::icon("undo"), " Reset")
       ),
       div(class = "cops-hardware-actions",
-        actionButton("issues_refresh_btn", "Refresh SEL", icon = shiny::icon("sync"), class = "btn btn-sm btn-primary"),
-        actionButton("issues_clear_btn", "Clear All SEL", icon = shiny::icon("trash"), class = "btn btn-sm btn-danger")
+        uiOutput("issues_action_buttons")
       ),
       div(class = "cops-hardware-action-status", uiOutput("issues_action_status"))
     ),

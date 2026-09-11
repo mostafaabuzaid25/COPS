@@ -28,7 +28,6 @@ Rscript --vanilla -e 'res <- parse("R/notification_rules.R"); cat("notification_
 Rscript --vanilla -e 'res <- parse("R/notification_delivery.R"); cat("notification_delivery.R parses OK\n")'
 Rscript --vanilla -e 'res <- parse("R/notification_engine.R"); cat("notification_engine.R parses OK\n")'
 Rscript --vanilla -e 'res <- parse("R/zzz_brand_email.R"); cat("zzz_brand_email.R parses OK\n")'
-Rscript --vanilla -e 'res <- parse("R/fetch_progress_ui.R"); cat("fetch_progress_ui.R parses OK\n")'
 Rscript --vanilla -e 'res <- parse("R/topology.R"); cat("topology.R parses OK\n")'
 Rscript --vanilla tests/test-rule-engine.R
 Rscript --vanilla tests/test-service-rules.R
@@ -40,7 +39,6 @@ Rscript --vanilla tests/test-docs.R
 Rscript --vanilla tests/test-docs-ui.R
 Rscript --vanilla tests/test-public-docs.R
 node --check www/network-topology.js
-node --check www/fetch-progress.js
 node --check www/docs.js
 node --check www/public-docs.js
 node --check www/sol_terminal.js

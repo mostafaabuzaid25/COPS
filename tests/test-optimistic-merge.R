@@ -43,13 +43,14 @@ expect_equal(length(server_def), 1L, "app_server.R must define one server functi
 body <- as.list(server_def[[1]][[3]][[3]])[-1L]
 wanted <- c("cops_flex_ts", "cops_mark_optimistic", "cops_update_optimistic_values",
             "cops_clear_optimistic", "cops_restore_prev", "cops_revert_optimistic",
-            "cops_merge_optimistic")
+            "cops_set_busy", "cops_merge_optimistic")
 defs <- Filter(function(expr) is_named_assign(expr, wanted), body)
 expect_equal(length(defs), length(wanted),
              "server() must define every optimistic-state helper")
 for (d in defs) eval(d, envir = environment())
 
 optimistic_states <- reactiveVal(list())
+busy_nodes <- reactiveVal(list())
 raw_snapshot <- reactiveVal(NULL)
 node_data <- reactiveVal(NULL)
 current_node <- reactiveVal(NULL)
@@ -151,5 +152,34 @@ cops_mark_optimistic("ghost-node", "slurm",
 merged <- cops_merge_optimistic(make_snapshot())
 expect_equal(length(isolate(optimistic_states())), 0L,
              "an override for a node missing from the snapshot must be dropped")
+
+# --- busy markers ride the snapshot so every view sees pending actions --------
+optimistic_states(list()); busy_nodes(list())
+raw_snapshot(make_snapshot()); node_data(NULL)
+cops_set_busy("comp340", "power", TRUE)
+expect(isTRUE(isolate(raw_snapshot())$nodes$comp340$cops_busy$power),
+       "busy marker must be stamped on the snapshot node (rack view)")
+merged <- cops_merge_optimistic(make_snapshot())
+expect(isTRUE(merged$nodes$comp340$cops_busy$power),
+       "merge must re-apply busy markers while the action is pending")
+cops_set_busy("comp340", "power", FALSE)
+expect(is.null(isolate(raw_snapshot())$nodes$comp340$cops_busy),
+       "clearing busy must remove the snapshot marker")
+merged <- cops_merge_optimistic(make_snapshot())
+expect(is.null(merged$nodes$comp340$cops_busy),
+       "merge must not resurrect cleared busy markers")
+
+# Backend confirmation drops the override and its busy marker together.
+cops_set_busy("comp340", "power", TRUE)
+cops_mark_optimistic("comp340", "power",
+                     values = list(power_state = "off", power = "off"),
+                     previous = list(power_state = "on", power = "on"))
+merged <- cops_merge_optimistic(make_snapshot(bmc_at = ts_ago(-10)))
+expect(is.null(merged$nodes$comp340$cops_busy),
+       "newer backend must clear the busy marker (backend confirmed)")
+expect_equal(merged$nodes$comp340$bmc$power_state, "on",
+             "newer backend must apply the confirmed state")
+expect(is.null(isolate(busy_nodes())$comp340),
+       "backend confirmation must clear the busy registry entry")
 
 cat("optimistic merge tests: OK\n")

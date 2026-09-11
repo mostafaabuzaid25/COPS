@@ -923,7 +923,7 @@ cops_tab_sel <- function(node) {
 }
 
 #' Render the SEL content from a collected result.
-cops_render_sel <- function(result, node_name, read_only = FALSE) {
+cops_render_sel <- function(result, node_name, read_only = FALSE, busy = FALSE) {
   if (is.null(result) || !isTRUE(result$ok)) {
     err <- if (!is.null(result)) result$error else NULL
     status <- if (!is.null(err)) cops_or_dash(err$status) else "unknown"
@@ -969,12 +969,21 @@ cops_render_sel <- function(result, node_name, read_only = FALSE) {
   actions <- if (isTRUE(read_only)) {
     div(class = "cops-note", "Archived SEL evidence from the final active snapshot. Controls are disabled for retired assets.")
   } else {
-    div(class = "cops-sel-actions",
-      actionButton("sel_refresh_btn", "Refresh", icon = icon("refresh"),
-                   class = "btn btn-sm"),
-      downloadButton("sel_export_btn", "Export CSV", class = "btn btn-sm"),
-      actionButton("sel_clear_btn", "Clear SEL", icon = icon("trash"),
+    refresh_btn <- actionButton("sel_refresh_btn",
+      if (busy) "Collecting" else "Refresh", icon = icon("refresh"),
+      class = "btn btn-sm")
+    clear_btn <- actionButton("sel_clear_btn", "Clear SEL", icon = icon("trash"),
                    class = "btn btn-sm btn-danger")
+    if (busy) {
+      refresh_btn <- tagAppendAttributes(refresh_btn, disabled = "disabled")
+      clear_btn <- tagAppendAttributes(clear_btn, disabled = "disabled")
+    }
+    div(class = "cops-sel-actions",
+      refresh_btn,
+      downloadButton("sel_export_btn", "Export CSV", class = "btn btn-sm"),
+      clear_btn,
+      if (busy) span(class = "cops-act-spin",
+                     icon("circle-notch", class = "fa-spin")) else NULL
     )
   }
 
@@ -1087,7 +1096,7 @@ cops_tab_console <- function(node) {
   is_head <- cops_is_head_node(cops_or_dash(node$hostname, ""))
   bmc_ip <- cops_or_dash(node$bmc_ip, "")
   busy <- if (is.list(node$cops_busy)) node$cops_busy else list()
-  maint_busy <- isTRUE(busy$maint)
+  maint_busy <- isTRUE(busy$slurm)
 
   drain_btn <- actionButton("maint_drain", "Drain node",
                             class = "btn btn-sm btn-warning")
@@ -1177,7 +1186,7 @@ cops_tab_power <- function(node) {
   is_head <- cops_is_head_node(cops_or_dash(node$hostname, ""))
   busy <- if (is.list(node$cops_busy)) node$cops_busy else list()
   power_busy <- isTRUE(busy$power)
-  maint_busy <- isTRUE(busy$maint)
+  maint_busy <- isTRUE(busy$slurm)
 
   pwr_on <- actionButton("power_on",   "Power ON",  class = "btn btn-success btn-sm")
   pwr_off <- actionButton("power_off", "Power OFF", class = "btn btn-danger btn-sm")
@@ -1468,13 +1477,22 @@ cops_node_header <- function(node, retired = FALSE) {
         if (isTRUE(slurm_applicable) &&
             length(node$slurm$active_jobs) > 0 && !is.null(node$slurm$active_jobs) && node$slurm$active_jobs[1] > 0)
           cops_ds_pill(sprintf("%s JOBS", node$slurm$active_jobs[1]), "info") else NULL),
-      if (!isTRUE(retired)) div(class = "cops-ds-drawer-actions",
-        actionButton("node_refresh", "REFRESH NODE", icon = icon("sync"),
-                     class = "btn btn-xs btn-primary"),
-        actionButton("edit_ru", "EDIT LAYOUT", icon = icon("edit"),
-                     class = "btn btn-xs btn-default"),
-        actionButton("retire_node", "RETIRE ASSET", icon = icon("archive"),
-                     class = "btn btn-xs btn-danger")) else NULL),
+      if (!isTRUE(retired)) {
+        busy <- if (is.list(node$cops_busy)) node$cops_busy else list()
+        refresh_busy <- isTRUE(busy$refresh)
+        refresh_btn <- actionButton("node_refresh",
+          if (refresh_busy) "REFRESHING" else "REFRESH NODE", icon = icon("sync"),
+          class = "btn btn-xs btn-primary")
+        if (refresh_busy) refresh_btn <- tagAppendAttributes(refresh_btn, disabled = "disabled")
+        div(class = "cops-ds-drawer-actions",
+          refresh_btn,
+          if (refresh_busy)
+            span(class = "cops-act-spin", icon("circle-notch", class = "fa-spin")) else NULL,
+          actionButton("edit_ru", "EDIT LAYOUT", icon = icon("edit"),
+                       class = "btn btn-xs btn-default"),
+          actionButton("retire_node", "RETIRE ASSET", icon = icon("archive"),
+                       class = "btn btn-xs btn-danger"))
+      } else NULL),
     div(class = "cops-node-hero-accent")
   )
 }

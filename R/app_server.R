@@ -420,6 +420,47 @@ server <- function(input, output, session) {
     invisible(TRUE)
   }
 
+  # --- Global busy state ----------------------------------------------------
+  # Any server-delayed action marks the node busy: the registry is the source
+  # of truth, mirrored onto the snapshot node (so the rack view and every other
+  # view sees it) and onto node_data (so the drawer freezes its controls).
+  # Kinds: "slurm", "power", "refresh", "sel", "snapshot".
+  busy_nodes <- reactiveVal(list())
+
+  cops_set_busy <- function(node, kind, on = TRUE) {
+    key <- cops_or_dash(node, "")
+    if (!nzchar(key) || !nzchar(cops_or_dash(kind, ""))) return(invisible(FALSE))
+    bz <- isolate(busy_nodes())
+    if (on) {
+      if (is.null(bz[[key]])) bz[[key]] <- list()
+      bz[[key]][[kind]] <- TRUE
+    } else {
+      if (!is.null(bz[[key]])) bz[[key]][[kind]] <- NULL
+      if (!is.null(bz[[key]]) && length(bz[[key]]) == 0L) bz[[key]] <- NULL
+    }
+    busy_nodes(bz)
+
+    snap <- isolate(raw_snapshot())
+    skey <- if (!is.null(snap) && is.list(snap$nodes)) cops_resolve_node(key, snap$nodes) else NULL
+    if (!is.null(skey)) {
+      cb <- snap$nodes[[skey]]$cops_busy
+      if (!is.list(cb)) cb <- list()
+      cb[[kind]] <- if (on) TRUE else NULL
+      snap$nodes[[skey]]$cops_busy <- if (length(cb)) cb else NULL
+      raw_snapshot(snap)
+      maint_revision(isolate(maint_revision()) + 1L)
+    }
+    nd <- isolate(node_data())
+    if (!is.null(nd) && identical(isolate(current_node()), key)) {
+      cb <- nd$cops_busy
+      if (!is.list(cb)) cb <- list()
+      cb[[kind]] <- if (on) TRUE else NULL
+      nd$cops_busy <- if (length(cb)) cb else NULL
+      node_data(nd)
+    }
+    invisible(TRUE)
+  }
+
   # Replace the expected values while keeping the original action timestamp —
   # used when the backend confirms the action so later stale snapshots still
   # cannot revert the label.
@@ -477,29 +518,40 @@ server <- function(input, output, session) {
       }
     }
     cops_clear_optimistic(node, kind)
+    cops_set_busy(node, kind, FALSE)
     invisible(TRUE)
   }
 
-  # Fold pending overrides into a freshly loaded snapshot. A backend record
-  # collected after the action timestamp is authoritative and clears the
-  # override; anything older keeps the optimistic label (spec items 7-8).
+  # Fold pending overrides and busy markers into a freshly loaded snapshot. A
+  # backend record collected after the action timestamp is authoritative: it
+  # clears both the override and that kind's busy marker (confirmation). Older
+  # backend data keeps the optimistic label and the busy state, which prevents
+  # flicker back to stale values while an action is in flight (spec items 7-8).
   cops_merge_optimistic <- function(data) {
     ovs <- isolate(optimistic_states())
-    if (length(ovs) == 0L || is.null(data) || !is.list(data$nodes)) return(data)
+    busy <- isolate(busy_nodes())
+    if (is.null(data) || !is.list(data$nodes)) return(data)
+    if (length(ovs) == 0L && length(busy) == 0L) return(data)
     changed <- FALSE
-    for (nm in names(ovs)) {
-      ov <- ovs[[nm]]
+    busy_changed <- FALSE
+    for (nm in unique(c(names(ovs), names(busy)))) {
       key <- cops_resolve_node(nm, data$nodes)
-      if (is.null(key)) { ovs[[nm]] <- NULL; changed <- TRUE; next }
+      if (is.null(key)) {
+        ovs[[nm]] <- NULL; busy[[nm]] <- NULL
+        changed <- busy_changed <- TRUE
+        next
+      }
       nd <- data$nodes[[key]]
+      ov <- ovs[[nm]]
+      bl <- busy[[nm]]
       if (!is.null(ov$slurm) && is.list(nd$slurm)) {
         bts <- cops_flex_ts(nd$slurm$collected_at)
         if (!is.na(bts) && bts > ov$slurm$ts) {
           ov$slurm <- NULL
           changed <- TRUE
+          if (!is.null(bl$slurm)) { bl$slurm <- NULL; busy_changed <- TRUE }
         } else {
           for (f in names(ov$slurm$values)) nd$slurm[[f]] <- ov$slurm$values[[f]]
-          data$nodes[[key]] <- nd
         }
       }
       if (!is.null(ov$power) && is.list(nd$bmc)) {
@@ -507,20 +559,20 @@ server <- function(input, output, session) {
         if (!is.na(bts) && bts > ov$power$ts) {
           ov$power <- NULL
           changed <- TRUE
+          if (!is.null(bl$power)) { bl$power <- NULL; busy_changed <- TRUE }
         } else {
           # power_state renders from $bmc; $power is the top-level summary.
           if (!is.null(ov$power$values$power_state)) nd$bmc$power_state <- ov$power$values$power_state
           if (!is.null(ov$power$values$power)) nd$power <- ov$power$values$power
-          data$nodes[[key]] <- nd
         }
       }
-      if (length(ov) == 0L) {
-        ovs[[nm]] <- NULL
-      } else {
-        ovs[[nm]] <- ov
-      }
+      if (!is.null(bl) && length(bl)) nd$cops_busy <- bl else nd$cops_busy <- NULL
+      data$nodes[[key]] <- nd
+      ovs[[nm]] <- if (!is.null(ov) && length(ov)) ov else NULL
+      busy[[nm]] <- if (!is.null(bl) && length(bl)) bl else NULL
     }
     if (changed) optimistic_states(ovs)
+    if (busy_changed) busy_nodes(busy)
     data
   }
 
@@ -581,27 +633,6 @@ server <- function(input, output, session) {
     st <- bg_fetch_status()
     active <- isTRUE(!is.null(st) && st$active)
     if (!identical(active, isolate(refresh_in_progress()))) refresh_in_progress(active)
-  })
-
-  output$bg_fetch_bar <- renderUI({
-    st <- bg_fetch_status()
-    if (is.null(st)) return(NULL)
-    state <- cops_or_dash(st$state, if (isTRUE(st$active)) "running" else "done")
-    done <- identical(state, "done")
-    failed <- identical(state, "failed")
-    cls <- paste("cops-bg-fetch",
-                 if (failed) "is-failed" else if (done) "is-done" else "is-running")
-    pct <- st$pct
-    detail <- cops_or_dash(st$detail, "Collecting data...")
-    label <- if (done) "Collection complete"
-      else if (failed) "Collection stopped"
-      else if (!is.na(pct)) sprintf("%s (%.0f%%)", detail, pct)
-      else detail
-    div(class = cls, role = "status", `aria-live` = "polite",
-        div(class = "cops-bg-fetch-track",
-            div(class = paste("cops-bg-fetch-fill", if (is.na(pct)) "is-indeterminate"),
-                style = if (!is.na(pct)) sprintf("width:%.2f%%", pct))),
-        div(class = "cops-bg-fetch-label", label))
   })
 
   cache_info <- reactivePoll(
@@ -2033,6 +2064,12 @@ server <- function(input, output, session) {
     selected <- if (!is.null(active) && active$snapshot_id %in% pp$points$snapshot_id[day_idx]) {
       active$snapshot_id
     } else pp$points$snapshot_id[day_idx[1L]]
+    cap_proc <- node_snapshot_capture_proc()
+    cap_running <- !is.null(cap_proc) &&
+      isTRUE(tryCatch(cap_proc$is_alive(), error = function(e) FALSE))
+    capture_btn <- actionButton("node_snapshot_capture", "CAPTURE", icon = icon("camera"),
+                 class = "btn btn-sm btn-default")
+    if (cap_running) capture_btn <- tagAppendAttributes(capture_btn, disabled = "disabled")
     div(class = "cops-appbar-time-machine",
         style = "display:inline-flex;align-items:center;gap:8px;",
         dateInput("tm_restore_date", label = NULL, value = sel_day,
@@ -2041,8 +2078,7 @@ server <- function(input, output, session) {
         selectInput("node_restore_snapshot", label = NULL,
                     choices = tm_restore_time_choices(pp, sel_day),
                     selected = selected, width = "210px", selectize = FALSE),
-        actionButton("node_snapshot_capture", "CAPTURE", icon = icon("camera"),
-                     class = "btn btn-sm btn-default"),
+        capture_btn,
         actionButton("node_restore_request", "RESTORE", icon = icon("clock-rotate-left"),
                      class = "btn btn-sm btn-warning"))
   })
@@ -2363,7 +2399,9 @@ server <- function(input, output, session) {
     }
     res <- sel_data()
     if (is.null(res) || is.null(current_node())) return(NULL)
-    cops_render_sel(res, current_node())
+    nd <- node_data()
+    cops_render_sel(res, current_node(),
+                    busy = isTRUE(if (is.list(nd$cops_busy)) nd$cops_busy$sel else FALSE))
   })
 
   observeEvent(input$node_click, {
@@ -2462,12 +2500,14 @@ server <- function(input, output, session) {
     if (is.null(node)) return()
     sel_loading(TRUE)
     sel_data(NULL)
-    job <- cops_sel_async_start(node, timeout = 15)
+    job <- cops_sel_async_start(node, timeout = 15,
+                                actor = cops_or_dash(session_user(), ""))
     if (is.null(job)) {
       sel_loading(FALSE)
       sel_data(cops_error("invalid_request", "Invalid node name"))
       return()
     }
+    cops_set_busy(node, "sel", TRUE)
     sel_job(job)
   }
 
@@ -2480,6 +2520,7 @@ server <- function(input, output, session) {
     if (isTRUE(check$running)) return()
     sel_job(NULL)
     sel_loading(FALSE)
+    cops_set_busy(job$node, "sel", FALSE)
     sel_data(cops_sel_async_parse(check))
     unlink(c(job$out, job$err, job$pidfile))
   })
@@ -2493,6 +2534,7 @@ server <- function(input, output, session) {
     if (isTRUE(check$running)) return()
     sel_clear_job(NULL)
     sel_loading(FALSE)
+    cops_set_busy(job$node, "sel", FALSE)
     parsed <- cops_sel_async_parse(check)
     sel_data(parsed)
     verified <- isTRUE(parsed$ok) && isTRUE(parsed$data$clear_verified)
@@ -2511,12 +2553,14 @@ server <- function(input, output, session) {
                                session_token)) return()
     node <- current_node()
     if (is.null(node) || !is.null(node_refresh_job())) return()
-    job <- cops_refresh_node_async_start(node, timeout = 360)
+    job <- cops_refresh_node_async_start(node, timeout = 360,
+                                         actor = cops_or_dash(session_user(), ""))
     if (is.null(job)) {
       showNotification("Could not start node refresh", type = "error", duration = 5)
       return()
     }
     node_refresh_job(job)
+    cops_set_busy(node, "refresh", TRUE)
     showNotification(sprintf("Refresh started for %s", node), type = "message", duration = 3)
   })
 
@@ -2527,6 +2571,7 @@ server <- function(input, output, session) {
     check <- cops_refresh_node_async_check(job)
     if (isTRUE(check$running)) return()
     node_refresh_job(NULL)
+    cops_set_busy(job$node, "refresh", FALSE)
     if (isTRUE(check$timeout)) {
       showNotification(sprintf("Refresh timed out for %s", job$node), type = "error", duration = 5)
     } else if (isTRUE(check$done)) {
@@ -2574,10 +2619,11 @@ server <- function(input, output, session) {
     cops_audit_log("sel_clear", target = node, result = "initiated",
                   actor = "user", session_id = session_id)
     # Clear SEL in background to avoid blocking the UI
-    job <- cops_sel_async_start_clear(node)
+    job <- cops_sel_async_start_clear(node, actor = cops_or_dash(session_user(), ""))
     if (is.null(job)) return()
     sel_loading(TRUE)
     sel_data(NULL)
+    cops_set_busy(node, "sel", TRUE)
     sel_clear_job(job)
   }, ignoreInit = TRUE)
 
@@ -3425,10 +3471,6 @@ server <- function(input, output, session) {
   }, ignoreInit = TRUE)
 
   output$clusters_refresh_status <- renderUI({
-    if (isTRUE(refresh_in_progress())) {
-      return(span(class = "cops-clusters-refresh-state is-running",
-                  shiny::icon("sync", class = "fa-spin"), "Collecting"))
-    }
     stamp <- cache_mtime()
     if (is.null(stamp)) return(span(class = "cops-clusters-refresh-state", "Awaiting snapshot"))
     span(class = "cops-clusters-refresh-state", shiny::icon("clock"),
@@ -3637,6 +3679,22 @@ server <- function(input, output, session) {
   issues_job_pidfile <- reactiveVal(NULL)
   issues_job_meta <- reactiveVal(NULL)
   issues_job_status <- reactiveVal("")
+
+  output$issues_action_buttons <- renderUI({
+    running <- nzchar(cops_or_dash(issues_job_pidfile(), ""))
+    refresh_btn <- actionButton("issues_refresh_btn",
+      if (running) "Collecting" else "Refresh SEL",
+      icon = shiny::icon("sync"), class = "btn btn-sm btn-primary")
+    clear_btn <- actionButton("issues_clear_btn", "Clear All SEL",
+      icon = shiny::icon("trash"), class = "btn btn-sm btn-danger")
+    if (running) {
+      refresh_btn <- tagAppendAttributes(refresh_btn, disabled = "disabled")
+      clear_btn <- tagAppendAttributes(clear_btn, disabled = "disabled")
+    }
+    tagList(refresh_btn, clear_btn,
+            if (running) span(class = "cops-act-spin",
+                              shiny::icon("circle-notch", class = "fa-spin")) else NULL)
+  })
 
   output$issues_action_status <- renderUI({
     input$issues_refresh_btn
@@ -4036,9 +4094,9 @@ server <- function(input, output, session) {
     nd0 <- node_data()
     if (!is.null(nd0) && identical(current_node(), node)) {
       if (is.list(nd0$bmc)) nd0$bmc$power_state <- opt_power
-      nd0$cops_busy$power <- TRUE
       node_data(nd0)
     }
+    cops_set_busy(node, "power", TRUE)
 
     power_step <- function() {
       if (identical(state$stage, "send")) {
@@ -4146,10 +4204,10 @@ server <- function(input, output, session) {
           }
           nd <- isolate(node_data())
           if (!is.null(nd) && identical(isolate(current_node()), state$node)) {
-            nd$cops_busy$power <- FALSE
             nd$bmc$power_state <- new_state
             node_data(nd)
           }
+          cops_set_busy(state$node, "power", FALSE)
           if (isTRUE(cops_notify_rule("power_actions")$enabled)) {
             host_nd <- if (!is.null(skey)) snap$nodes[[skey]] else NULL
             prev_ov <- isolate(optimistic_states())[[state$node]]$power$previous
@@ -4179,11 +4237,6 @@ server <- function(input, output, session) {
           # The command never took effect — silently restore the pre-action
           # power label and unfreeze the controls.
           cops_revert_optimistic(state$node, "power")
-          nd <- isolate(node_data())
-          if (!is.null(nd) && identical(isolate(current_node()), state$node)) {
-            nd$cops_busy$power <- FALSE
-            node_data(nd)
-          }
         }
       }
     }
@@ -4283,9 +4336,9 @@ server <- function(input, output, session) {
         nd0$slurm$state_flags <- character(0)
         if (target_drain) nd0$slurm$reason <- reason
       }
-      nd0$cops_busy$maint <- TRUE
       node_data(nd0)
     }
+    cops_set_busy(node, "slurm", TRUE)
 
     maintain_step <- function() {
       if (identical(state$stage, "precheck")) {
@@ -4418,10 +4471,10 @@ server <- function(input, output, session) {
           }
           nd <- isolate(node_data())
           if (!is.null(nd) && identical(isolate(current_node()), state$node)) {
-            nd$cops_busy$maint <- FALSE
             nd$slurm$state <- new_state
             node_data(nd)
           }
+          cops_set_busy(state$node, "slurm", FALSE)
           if (isTRUE(cops_notify_rule("maintenance_actions")$enabled)) {
             host_nd <- if (!is.null(skey)) snap$nodes[[skey]] else NULL
             prev_ov <- isolate(optimistic_states())[[state$node]]$slurm$previous
@@ -4451,11 +4504,6 @@ server <- function(input, output, session) {
           # The action never took effect — silently restore the pre-action
           # backend values and unfreeze the controls.
           cops_revert_optimistic(state$node, "slurm")
-          nd <- isolate(node_data())
-          if (!is.null(nd) && identical(isolate(current_node()), state$node)) {
-            nd$cops_busy$maint <- FALSE
-            node_data(nd)
-          }
         }
         maint_running(FALSE)
       }
@@ -5095,7 +5143,6 @@ server <- function(input, output, session) {
               actionButton("cfg_initiate", "FETCH DATA",
                            icon = icon("sync"), class = "btn btn-sm btn-success")
             ),
-            uiOutput("cfg_fetch_progress"),
             uiOutput("cfg_cluster_form")
           ),
           cops_config_panel("Node exporter",
@@ -7411,157 +7458,6 @@ server <- function(input, output, session) {
     cops_wait_for_fetch()
   })
 
-  # Poll per-node fetch progress summary
-  fetch_progress_allowed <- reactive({
-    session_capability_cached("collection:run")
-  })
-
-  fetch_progress <- reactivePoll(500, session,
-    checkFunc = function() {
-      if (!isTRUE(isolate(fetch_progress_allowed()))) return("unauthorized")
-      path <- file.path(getwd(), "config", "fetch_progress_summary.json")
-      if (!file.exists(path)) return("missing")
-      info <- file.info(path)
-      active <- cops_fetch_process_active()
-      state <- tryCatch({
-        fp <- jsonlite::fromJSON(path, simplifyVector = FALSE)
-        cops_clean_scalar(fp$state, "running")
-      }, error = function(e) "running")
-      # If an app/service restart kills a background fetch, keep polling long
-      # enough to reconcile the stale running record after its grace period.
-      stale_tick <- if (!active && !state %in% c("done", "failed")) {
-        floor(as.numeric(Sys.time()) / 5)
-      } else 0
-      paste(format(info$mtime, "%Y%m%d%H%M%OS6"), info$size, active, stale_tick, sep = ":")
-    },
-    valueFunc = function() {
-      if (!isTRUE(isolate(fetch_progress_allowed()))) return(NULL)
-      path <- file.path(getwd(), "config", "fetch_progress_summary.json")
-      if (!file.exists(path)) return(NULL)
-      progress <- tryCatch(jsonlite::fromJSON(path, simplifyVector = FALSE), error = function(e) NULL)
-      cops_fetch_progress_reconcile(progress, progress_path = path)
-    })
-
-  cops_fetch_progress_ui <- function(fp) {
-    if (is.null(fp)) return(NULL)
-
-    icon_for <- function(s) {
-      if (identical(s, "pending")) return("○")
-      if (identical(s, "queued")) return("◌")
-      if (identical(s, "connecting") || identical(s, "collecting")) return("●")
-      if (identical(s, "completed")) return("✓")
-      if (identical(s, "failed")) return("✕")
-      if (identical(s, "timeout")) return("!")
-      if (identical(s, "unreachable")) return("!")
-      "●"
-    }
-    class_for <- function(s) {
-      if (identical(s, "pending")) return("cops-state-pending")
-      if (identical(s, "queued")) return("cops-state-queued")
-      if (identical(s, "connecting") || identical(s, "collecting")) return("cops-state-active")
-      if (identical(s, "completed")) return("cops-state-ok")
-      if (identical(s, "failed")) return("cops-state-bad")
-      if (identical(s, "timeout") || identical(s, "unreachable")) return("cops-state-warn")
-      "cops-state-active"
-    }
-
-    total <- if (!is.null(fp$total) && length(fp$total) > 0) as.integer(fp$total[1]) else 1
-    finished <- if (!is.null(fp$finished) && length(fp$finished) > 0) as.integer(fp$finished[1]) else 0
-    counts <- if (!is.null(fp$counts)) fp$counts else list(completed = 0, failed = 0, timeout = 0, unreachable = 0)
-    completed <- if (!is.null(counts$completed)) as.integer(counts$completed) else 0
-    failed <- if (!is.null(counts$failed)) as.integer(counts$failed) else 0
-    timeout <- if (!is.null(counts$timeout)) as.integer(counts$timeout) else 0
-    unreachable <- if (!is.null(counts$unreachable)) as.integer(counts$unreachable) else 0
-    if (total < 1) total <- 1
-    if (finished < 0) finished <- 0
-    pct <- min(100, finished / total * 100)
-
-    state <- if (!is.null(fp$state)) as.character(fp$state) else "running"
-    phase <- cops_or_dash(if (!is.null(fp$phase)) as.character(fp$phase) else "")
-    active <- as.character(unlist(if (!is.null(fp$active)) fp$active else list()))
-    active <- active[nzchar(active)]
-    latest <- if (!is.null(fp$latest)) fp$latest else list(node = "", state = "", message = "")
-    latest_node <- if (!is.null(latest$node)) as.character(latest$node) else ""
-    latest_state <- if (!is.null(latest$state)) as.character(latest$state) else ""
-    latest_msg <- if (!is.null(latest$message)) as.character(latest$message) else ""
-    events <- if (!is.null(fp$events)) fp$events else list()
-
-    title <- if (identical(state, "done")) "Collection Complete" else
-              if (identical(state, "failed")) "Collection Failed" else
-              if (identical(state, "waiting")) "Collection Waiting" else
-              "Collecting node data..."
-    bar_color <- if (identical(state, "done")) "#10b981" else
-                 if (identical(state, "failed")) "#ef4444" else "#3b82f6"
-    bar_text <- if (nzchar(latest_node)) paste(icon_for(latest_state), latest_node, "—", latest_msg) else phase
-
-    active_panel <- if (length(active) > 0) {
-      active_text <- if (length(active) > 24) {
-        paste(c(active[1:24], sprintf("+ %d more", length(active) - 24)), collapse = ", ")
-      } else {
-        paste(active, collapse = ", ")
-      }
-      div(class = "cops-fetch-activity",
-          div(class = "cops-muted", sprintf("Active (%d)", length(active))),
-          div(class = "cops-fetch-active-list", active_text))
-    } else NULL
-
-    latest_panel <- if (nzchar(latest_node) && !latest_state %in% c("pending", "queued", "connecting", "collecting")) {
-      div(class = "cops-fetch-latest",
-          tags$span(class = class_for(latest_state), icon_for(latest_state)),
-          " ", latest_node, " ", latest_msg)
-    } else NULL
-
-    feed <- lapply(events, function(ev) {
-      s <- if (!is.null(ev$state)) as.character(ev$state) else ""
-      nm <- if (!is.null(ev$node)) as.character(ev$node) else ""
-      msg <- if (!is.null(ev$message)) as.character(ev$message) else ""
-      ts <- if (!is.null(ev$ts) && nzchar(ev$ts)) substr(as.character(ev$ts), 12, 19) else "--:--:--"
-      tags$div(class = "cops-fetch-feed-row",
-               tags$span(class = "cops-fetch-time", ts),
-               tags$span(class = class_for(s), icon_for(s)),
-               tags$span(class = "cops-fetch-node", nm),
-               tags$span(class = "cops-fetch-msg", msg))
-    })
-
-    div(class = "cops-fetch-panel",
-        div(class = "cops-ds-flex-row",
-            div(class = paste("cops-ds-spinner",
-                              if (identical(state, "done")) "good" else
-                              if (identical(state, "failed")) "bad" else "info")),
-            div(class = "cops-ds-stack-sm",
-                div(class = "cops-section-title cops-ds-mb-0", title),
-                if (nzchar(phase)) div(class = "cops-ds-text-dim", phase) else NULL,
-                div(class = "cops-ds-text-mute", style = "font-size:11px;",
-                    sprintf("%d / %d nodes (%.1f%%)", finished, total, pct))
-            )
-        ),
-        br(),
-        div(class = "cops-ds-flex-row",
-            tags$span(class = "cops-ds-text-dim", bar_text)),
-        br(),
-        active_panel,
-        latest_panel,
-        div(class = "cops-fetch-stats",
-            tags$table(class = "cops-table",
-                       tags$tbody(
-                         tags$tr(tags$td("Processed"), tags$td(sprintf("%d / %d", finished, total))),
-                         tags$tr(tags$td("Successful"), tags$td(completed)),
-                         tags$tr(tags$td("Failed"), tags$td(failed)),
-                         tags$tr(tags$td("Timeout"), tags$td(timeout)),
-                         tags$tr(tags$td("Unreachable"), tags$td(unreachable)),
-                         tags$tr(tags$td("Remaining"), tags$td(max(0, total - finished))))
-                       )),
-        div(class = "cops-fetch-feed",
-            div(class = "cops-section-title", "Live Activity"),
-            div(class = "cops-fetch-feed-rows", feed)))
-  }
-
-  output$cfg_fetch_progress <- renderUI({
-    req(fetch_progress_allowed())
-    st <- bg_fetch_status()
-    if (is.null(st) || !isTRUE(st$active)) return(div())
-    cops_fetch_progress_shell_ui(cops_or_dash(st$detail, "Collecting data..."))
-  })
 
   # Page size selector
   observeEvent(input$cfg_inv_page_size, {

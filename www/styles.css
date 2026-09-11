@@ -620,6 +620,28 @@ body {
 }
 .cops-slot-nodata .cops-slot-value { font-size: 10px; letter-spacing: 0.04em; }
 
+/* Server-delayed action in flight on this node */
+@keyframes cops-slot-busy-pulse {
+  0%, 100% { box-shadow: inset 0 0 0 2px rgba(88,166,255,0.55); }
+  50%      { box-shadow: inset 0 0 0 2px rgba(88,166,255,0.15); }
+}
+.cops-slot-busy {
+  position: relative;
+  animation: cops-slot-busy-pulse 1.4s ease-in-out infinite;
+}
+.cops-slot-busy-dot {
+  position: absolute; top: 2px; right: 2px;
+  width: 8px; height: 8px; border-radius: 50%;
+  border: 2px solid var(--cops-accent-dim); border-top-color: var(--cops-accent);
+  animation: cops-spin 0.8s linear infinite;
+  pointer-events: none;
+}
+.cops-act-spin {
+  display: inline-flex; align-items: center; margin-left: 4px;
+  color: var(--cops-accent); font-size: 12px;
+}
+.cops-act-spin .fa-spin { animation-duration: 0.9s; }
+
 /* --- legend ------------------------------------------------------------- */
 
 .cops-legend {

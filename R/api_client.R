@@ -1497,6 +1497,7 @@ cops_first_meaningful <- function(lines) {
     line <- trimws(raw)
     if (!nzchar(line)) next
     if (grepl("^\\*+$", line)) next
+    if (identical(line, JSON_BEGIN) || identical(line, JSON_END)) next
     low <- tolower(line)
     if (any(vapply(banner, function(b) grepl(b, low, fixed = TRUE),
                    logical(1)))) next
@@ -1559,9 +1560,53 @@ cops_start_background <- function(command, out, err, pidfile) {
   identical(as.integer(status), 0L) && file.exists(pidfile)
 }
 
-cops_sel_async_start <- function(node, timeout = 15) {
+#' Launch an allowlisted backend command through the COPS API in the background.
+#'
+#' The request itself is synchronous on the API side (dispatch runs the
+#' collector and returns its JSON envelope); we run the HTTP call under
+#' cops_start_background() so the Shiny event loop never blocks.  The job
+#' handle matches cops_sel_async_check()/cops_sel_async_parse(): the envelope
+#' lands in the .out file exactly as it did for direct collector spawns.
+#' Returns NULL when the API is not configured or the launch failed.
+cops_api_async_start <- function(command, args, tag, node = NULL, timeout = 180,
+                                 actor = "") {
+  api_base <- sub("/+$", "", trimws(cops_or_dash(COPS_CONFIG$api_base, "")))
+  if (!nzchar(api_base)) return(NULL)
+  if (!is.null(node)) {
+    node <- cops_validate_node(node)
+    if (is.null(node)) return(NULL)
+  }
+  stamp <- format(Sys.time(), "%Y%m%d_%H%M%OS3")
+  base <- file.path(tempdir(), sprintf("cops-api-%s-%s", tag, stamp))
+  out <- paste0(base, ".out")
+  err <- paste0(base, ".err")
+  pidfile <- paste0(base, ".pid")
+  body <- jsonlite::toJSON(
+    list(command = command,
+         args = as.list(as.character(args)),
+         actor = as.character(actor)[1]),
+    auto_unbox = TRUE, null = "null")
+  headers <- "Content-Type: application/json"
+  token <- cops_api_token()
+  if (nzchar(token)) headers <- c(headers, paste0("X-COPS-Token: ", token))
+  if (nzchar(actor)) headers <- c(headers, paste0("X-COPS-Actor: ", actor))
+  header_args <- paste(sprintf("-H %s", shQuote(headers)), collapse = " ")
+  url <- paste0(api_base, "/api/v1/commands")
+  # Frame the response between the shared sentinels so cops_extract_json()
+  # treats it exactly like direct collector output.
+  cmd <- sprintf("{ printf '%%s\\n' %s; curl -sS --max-time %d %s -d %s %s; printf '\\n%%s\\n' %s; }",
+                 shQuote(JSON_BEGIN), as.integer(timeout) + 30L, header_args,
+                 shQuote(as.character(body)), shQuote(url), shQuote(JSON_END))
+  if (!cops_start_background(cmd, out, err, pidfile)) return(NULL)
+  list(node = node, out = out, err = err, pidfile = pidfile,
+       start = Sys.time(), timeout = timeout)
+}
+
+cops_sel_async_start <- function(node, timeout = 15, actor = "") {
   node <- cops_validate_node(node)
   if (is.null(node)) return(NULL)
+  api_job <- cops_api_async_start("sel-refresh", node, "sel", node, timeout, actor)
+  if (!is.null(api_job)) return(api_job)
   stamp <- format(Sys.time(), "%Y%m%d_%H%M%OS3")
   base <- file.path(tempdir(), sprintf("cops-sel-%s-%s", node, stamp))
   out <- paste0(base, ".out")
@@ -1575,9 +1620,11 @@ cops_sel_async_start <- function(node, timeout = 15) {
 }
 
 #' Start an async SEL clear + verified refresh in the background.
-cops_sel_async_start_clear <- function(node, timeout = 90) {
+cops_sel_async_start_clear <- function(node, timeout = 90, actor = "") {
   node <- cops_validate_node(node)
   if (is.null(node)) return(NULL)
+  api_job <- cops_api_async_start("sel-clear", node, "selclear", node, timeout, actor)
+  if (!is.null(api_job)) return(api_job)
   stamp <- format(Sys.time(), "%Y%m%d_%H%M%OS3")
   base <- file.path(tempdir(), sprintf("cops-selclear-%s-%s", node, stamp))
   out <- paste0(base, ".out")
@@ -1616,9 +1663,11 @@ cops_sel_async_check <- function(job) {
 }
 
 #' Start an async single-node refresh (IPMI + SSH + merge) for the drawer.
-cops_refresh_node_async_start <- function(node, timeout = 360) {
+cops_refresh_node_async_start <- function(node, timeout = 360, actor = "") {
   node <- cops_validate_node(node)
   if (is.null(node)) return(NULL)
+  api_job <- cops_api_async_start("refresh-node", node, "refresh", node, timeout, actor)
+  if (!is.null(api_job)) return(api_job)
   stamp <- format(Sys.time(), "%Y%m%d_%H%M%OS3")
   base <- file.path(tempdir(), sprintf("cops-refresh-%s-%s", node, stamp))
   out <- paste0(base, ".out")

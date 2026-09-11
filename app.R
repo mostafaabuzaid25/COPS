@@ -136,7 +136,6 @@ ui <- fluidPage(
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("issues.css?v=", as.integer(file.info("www/issues.css")$mtime))),
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("reports.css?v=", as.integer(file.info("www/reports.css")$mtime))),
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("docs.css?v=", as.integer(file.info("www/docs.css")$mtime))),
-    tags$link(rel = "stylesheet", type = "text/css", href = paste0("fetch-progress.css?v=", as.integer(file.info("www/fetch-progress.css")$mtime))),
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("brand/cops-brand.css?v=", as.integer(file.info("www/brand/cops-brand.css")$mtime))),
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("theme.css?v=", as.integer(file.info("www/theme.css")$mtime))),
     tags$script(src = paste0("theme.js?v=", as.integer(file.info("www/theme.js")$mtime))),
@@ -265,7 +264,6 @@ cops_main_app_ui <- function() {
     ),
 
     uiOutput("global_alerts"),
-    uiOutput("bg_fetch_bar"),
     uiOutput("time_machine_banner"),
     uiOutput("global_cluster_indicator"),
 
