@@ -1,124 +1,186 @@
 # API-First Migration Map
 
-This document records the current transport paths, the `/api/v1` boundary,
-and the remaining migration stages. It is the authoritative map for the
-"remove SSH from the runtime path" effort.
+> [← Back to README](../README.md)
 
-## Envelope contract
+This document records the current API-first runtime boundary and the remaining migration/cleanup work.
 
-All API responses use the normalized envelope:
+The authoritative command-by-command reference is [Data Acquisition and Command Execution](data-acquisition.md).
+
+## Core principle
+
+> **COPS removes remote SSH execution from normal monitoring by moving inspection to local exporters.**
+
+API-first does not mean Linux/Slurm commands no longer exist. It means the management application requests normalized data over HTTP and the exporter executes bounded commands locally on the managed system.
+
+## Response envelope
+
+Structured APIs use:
 
 ```json
 {"ok": true, "data": {}, "error": null}
-{"ok": false, "data": null,
- "error": {"status": "timeout|not_found|unreachable|invalid_request|...",
-           "message": "human text", "detail": null}}
 ```
 
-Honesty rule: unreachable / missing / stale evidence is always reported as
-such — never replaced with fake success or placeholder values.
+or:
+
+```json
+{
+  "ok": false,
+  "data": null,
+  "error": {
+    "status": "timeout|not_found|unreachable|invalid_request|...",
+    "message": "human text",
+    "detail": null
+  }
+}
+```
+
+Unreachable/missing/stale evidence must remain explicit. No API layer may manufacture placeholder success.
 
 ## Components
 
-| Component | Role | Bind |
-| --- | --- | --- |
-| `bin/cops-api` (`cops-hpc-ops-api.service`) | Backend façade over `bin/cops-collect`; dispatch + audit | `127.0.0.1:8000`, token `X-COPS-Token` (`COPS_API_TOKEN` / `/etc/cops-hpc-ops/api.token`) |
-| `bin/cops-exporter` (per node) | Local read-only inspection + token-gated actions | node `:3835` (`COPS_EXPORTER_PORT`), network allow-list + `X-COPS-Token` for POST |
-| `bin/cops-collect-http` | Fleet HTTP collection → raw node JSON | — |
-| `bin/cops-sel-discover` / `bin/cops-sel-fanout` | In-band SEL over HTTP | — |
-| Shiny (`cops-hpc-ops-shiny`) | UI only; reads normalized objects | `127.0.0.1:3838` |
+| Component | Role |
+|---|---|
+| `bin/cops-api` | Loopback backend façade, allowlisted dispatch, audit, snapshot/actions |
+| `bin/cops-exporter` | Per-node local inspection and token-gated local actions |
+| `bin/cops-collect-http` | Fleet HTTP snapshot collection |
+| `bin/cops-sel-discover` / `bin/cops-sel-fanout` | Live SEL over exporter HTTP |
+| Shiny | UI/client of normalized backend objects and snapshot |
 
-## Backend `bin/cops-api` routes
+## Node exporter
 
-- `GET /api/v1/health`, `GET /api/v1/version`
-- `GET /api/v1/snapshot` — merged snapshot from `COPS_COLLECTION_FILE`
-- `GET /api/v1/nodes/<node>/sel`, `GET .../sel/export`, `DELETE .../sel`
-- `POST /api/v1/commands` — allowlisted dispatch (`sel`, `sel-clear`,
-  `sel-export`, `power-on|off|cycle|stat`, `slurm-drain|resume`) through the
-  existing framed collector output
+The exporter normally listens on `COPS_EXPORTER_PORT` (default `3835`). GET access can be restricted by `COPS_EXPORTER_ALLOW`; POST actions additionally require `COPS_EXPORTER_TOKEN` or `COPS_EXPORTER_TOKEN_FILE`. Missing action token fails closed.
 
-## Exporter `bin/cops-exporter` routes
+### Compatibility endpoints
 
-Legacy (unchanged):
+These endpoints retain older payload shapes but use HTTP transport:
 
-- `GET /?host=&ssh_target=&type=` — raw node JSON (local `ipmitool` + OS probe)
-- `GET /slurm` — framed `---COPS_<SECTION>_*---` batch text consumed by
-  `cops_parse_slurm_batch_output()`
-- `GET /health`, `GET /telemetry` — live CPU/NIC probe text consumed by
-  `cops_telemetry_parse()`
+- `GET /?host=&ssh_target=&type=` — full raw node compatibility record
+- `GET /slurm` — framed Slurm batch
+- `GET /health`
+- `GET /telemetry`
 
-Structured `/api/v1` (JSON envelope):
+The `ssh_target` parameter name is historical. `bin/cops-collect-http` uses it as an HTTP target alias; it does not imply SSH.
 
-- `GET /api/v1/health`, `/system`, `/cpu`, `/memory`, `/storage`,
-  `/network`, `/gpu`, `/inventory`, `/utilization`, `/telemetry`
-- `GET /api/v1/services`, `GET /api/v1/services/<unit>`,
-  `GET /api/v1/services?names=a.service,b.service`
-- `GET /api/v1/processes`, `/users` — sanitized (no argv; command lines can
-  carry secrets)
-- `GET /api/v1/policy/violations` — detection only on hosts marked
-  `COPS_EXPORTER_PROTECTED=1`; never kills or throttles
-- `GET /api/v1/sel` — in-band `ipmitool sel elist` with `__COPS_COLLECT_RC__`
-- `GET /api/v1/slurm/health|nodes|partitions|jobs|users|utilization|
-  accounting|cluster_name`
-- `GET /api/v1/slurm/jobs/<jobid>` — parsed `scontrol show job`
-- `GET /api/v1/slurm/jobs/<jobid>/script` — sbatch script (token-gated)
-- `POST /api/v1/slurm/nodes/<node>/drain|resume` — token-gated
-- `POST /api/v1/sel/clear` — token-gated, verified clear
+### Structured endpoints
 
-Exporter action token: `COPS_EXPORTER_TOKEN` or
-`/etc/cops-hpc-ops/exporter.token` (`COPS_EXPORTER_TOKEN_FILE`). Empty token
-fails closed — POST actions are refused.
+- `/api/v1/health`
+- `/api/v1/snapshot`
+- `/api/v1/system`
+- `/api/v1/cpu`
+- `/api/v1/memory`
+- `/api/v1/storage`
+- `/api/v1/network`
+- `/api/v1/gpu`
+- `/api/v1/services` and `/api/v1/services/<unit>`
+- `/api/v1/processes`
+- `/api/v1/users`
+- `/api/v1/utilization`
+- `/api/v1/inventory`
+- `/api/v1/policy/violations`
+- `/api/v1/sel`
+- `/api/v1/slurm/...` on scheduler hosts
 
-## Runtime transport after migration
+Token-gated action endpoints include Slurm drain/resume and SEL clear.
 
-| Path | Before | Now |
-| --- | --- | --- |
-| Slurm collection (`cops_collect_one_slurm_cluster`) | `ssh head "batch"` | `GET http://<head>:<port>/slurm` via `cops_slurm_exporter_batch()` |
-| Drain/resume (`cops_slurm_maintain`) | `system2("ssh", head, "scontrol ...")` | `POST /api/v1/slurm/nodes/<n>/drain|resume` via `cops_exporter_slurm_action()`; the UI re-reads the exporter node list to confirm the new state and triggers a fast Slurm-only refresh so the change is written to the global snapshot and reflected across all views |
-| Cluster-name discovery (Config add cluster) | `ssh head "scontrol show config"` | `GET /api/v1/slurm/cluster_name` via `cops_exporter_slurm_cluster_name()` |
-| Live node telemetry (`cops_telemetry_fetch_cpu`) | `ssh::ssh_connect` + probe | `GET /telemetry` on the node exporter |
-| Single-node refresh (`bin/cops-refresh-node`) | `cops-collect-one-node` (SSH) | `GET /` on the node exporter |
-| SEL live in-band (`bin/cops-sel-live`) | `ssh` discovery + `pdsh -R ssh` fan-out | `bin/cops-sel-discover` + `bin/cops-sel-fanout` over exporter HTTP |
-| Watched-service monitor (`cops_service_monitor_refresh`) | `pdsh` + `systemctl show` | `GET /api/v1/services?names=...` per host |
-| HTTP-miss node fallback (`cops_collect_nodes`) | automatic legacy SSH/IPMI retry, plus auto-install of the exporter | honest failed/missing records only; COPS never installs or upgrades the exporter at runtime; `COPS_USE_HTTP_COLLECTOR=0` enables explicit operator SSH/IPMI fallback |
+## Runtime transport migration
 
-## Remaining SSH (intentional)
+| Feature | Previous transport | Current default |
+|---|---|---|
+| Fleet node telemetry | SSH/pdsh probe | HTTP exporter compatibility snapshot |
+| Live CPU/NIC telemetry | SSH/R `ssh` package | exporter HTTP `/telemetry` / structured APIs |
+| GPU telemetry | remote SSH probe + `nvidia-smi` | HTTP exporter; local `nvidia-smi` |
+| Systemd service watch | pdsh + `systemctl` | `GET /api/v1/services?names=...` |
+| Single-node refresh | legacy SSH worker | HTTP exporter |
+| Slurm collection | SSH to head + Slurm CLI | HTTP `GET /slurm`; local Slurm CLI on head |
+| Slurm drain/resume | SSH to head + `scontrol` | token-gated exporter POST |
+| Slurm cluster-name discovery | SSH + `scontrol show config` | exporter `/api/v1/slurm/cluster_name` |
+| Live in-band SEL | SSH/pdsh | exporter GET/POST SEL endpoints |
+| Exporter miss | silent SSH/install fallback | explicit failed/missing evidence; optional legacy fallback only |
 
-- `cops_console_start_ssh()` / `xterm -e ssh` — interactive operator console
-  (interactive ops path, still authenticated + audited).
-- `bin/cops-exporter-install`, `bin/cops-exporter-standalone` and `bin/cops-tunnel-start`
-  are administrator-only bootstrap/deployment tooling and are never invoked by the COPS
-  runtime. The Config > Infrastructure & Collection > Node exporter panel now shows manual
-  deployment instructions instead of generating a downloadable installer.
-- `cops_collect_ssh()` / `cops-collect-one-node` / `exec_pdsh` legacy path —
-  only reachable via explicit `COPS_NODE_COLLECTOR=0` or
-  `COPS_USE_HTTP_COLLECTOR=0`, or the `COPS_LEGACY_SSH_FALLBACK=1` opt-in.
-- `bin/cops-sel-oob` — IPMI LANplus OOB SEL (BMC network, not SSH).
-- Dead code: `cops_ssh_term_start`/`cops_ssh_term_session_name` in
-  `R/api_client.R` and the `exec_single_ssh` stub in `R/ssh.R` have no call
-  sites; the `ssh_popup_*` observers in `app.R` are unreachable without the
-  start routine.
+## BMC is a separate provider boundary
 
-## Config keys
+BMC telemetry is not routed through the compute-node HTTP transport.
 
-- Cluster object: `exporter_host`, `exporter_port` override the
-  head/login-node default for Slurm + action endpoints.
-- `COPS_EXPORTER_PORT` (default 3835), `COPS_EXPORTER_TIMEOUT` (default 240).
-- `COPS_EXPORTER_TOKEN` / `COPS_EXPORTER_TOKEN_FILE`.
-- `COPS_EXPORTER_PROTECTED=1` + `COPS_EXPORTER_HEAD_CPU_PCT`,
-  `COPS_EXPORTER_HEAD_MEM_GB`, `COPS_EXPORTER_HEAD_MIN_SEC`,
-  `COPS_EXPORTER_SYSTEM_USERS` — protected head/login-node policy.
-- `COPS_API_BASE` / `COPS_CONFIG$api_base` — backend API base
-  (`http://127.0.0.1:8000` default).
+- Redfish HTTPS is used where supported for BMC telemetry.
+- LANplus fallback runs locally on `<COPS_MGMT>`.
+- Current BMC power mutation uses local LANplus/IPMI, not Redfish-first mutation.
+- SOL is a BMC/IPMI console workflow.
 
-## Remaining stages
+This is intentional: the BMC has a different trust/network boundary from the node OS.
 
-- SEL/SOL/power over Redfish where BMC firmware supports it (evaluate
-  `bin/cops-collect-one-node` Redfish path for promotion).
-- `bin/cops-api` route expansion: `/api/v1/nodes`, `/api/v1/source-states`,
-  `/api/v1/refresh`, `/api/v1/nodes/<node>/exporter`, rule/incident/outbox read APIs.
-- Interactive SSH console: move to a websockify-proxied terminal behind the
-  central API (`/api/v1/terminal/sessions`) so the browser never establishes a
-  direct SSH connection.
-- Exporter discovery/status UI: surface per-node exporter reachability, version,
-  and compatibility without running installation commands.
+## Current Slurm action commands
+
+Drain endpoint executes locally on the head:
+
+```bash
+scontrol update NodeName=<node> State=DRAIN Reason=<validated-reason>
+```
+
+Resume endpoint executes:
+
+```bash
+scontrol update NodeName=<node> State=UNDRAIN
+```
+
+Do not reintroduce `ssh <head> scontrol ...` into the Shiny/service path.
+
+## Compatibility source naming
+
+The normalized collection schema still contains historical `ssh` source/path/status names. Under the HTTP default, that is a schema compatibility layer and does not prove transport.
+
+Future cleanup may rename this logical source to `node`, `os`, or `exporter`, but any migration must preserve compatibility for stored snapshots/tests until a versioned schema transition is implemented.
+
+## Remaining intentional SSH
+
+SSH remains allowed for clearly separate workflows:
+
+- interactive operator SSH console;
+- reverse tunnel from `<COPS_MGMT>` to `<COPS_FND>`;
+- administrator-only exporter bootstrap/deployment;
+- custom rules that explicitly execute remote scripts;
+- explicit legacy collector fallback during transition.
+
+These uses must not be conflated with normal telemetry collection.
+
+## Legacy collector controls
+
+Legacy node collection remains reachable only by explicit operator configuration, including:
+
+- `COPS_USE_HTTP_COLLECTOR=0`
+- `COPS_LEGACY_SSH_FALLBACK=1`
+
+A default HTTP failure must be published as failure evidence rather than silently changing transports.
+
+## SNMP / non-server infrastructure
+
+There is currently no production SNMP provider in the Development branch for switches, PDUs, UPSs, or environmental devices.
+
+The planned provider architecture is:
+
+```text
+NodeProvider  -> cops-exporter HTTP
+SlurmProvider -> head-node exporter HTTP
+BmcProvider   -> Redfish / LANplus
+SnmpProvider  -> switch / PDU / UPS / environment
+```
+
+The SNMP provider should normalize data into the same evidence model without embedding SNMP polling inside Shiny render functions or node exporters.
+
+## Remaining migration / cleanup stages
+
+1. Introduce a versioned normalized `node/exporter` source name and eventually retire misleading SSH-era schema labels.
+2. Remove legacy SSH collector code once exporter coverage and rollback requirements allow it.
+3. Continue promoting structured `/api/v1` endpoints over compatibility text payloads where the migration has clear value.
+4. Add exporter reachability/version/compatibility visibility without automatic runtime installation.
+5. Evaluate Redfish action support separately from Redfish telemetry; do not change power action transport without vendor/live tests.
+6. Implement the dedicated SNMP provider for switches, PDUs, UPSs, and related infrastructure.
+7. Keep the browser out of direct infrastructure command execution.
+
+## Related documentation
+
+- [Data Acquisition and Command Execution](data-acquisition.md)
+- [Architecture](architecture.md)
+- [Collectors](collectors.md)
+- [Data Flow](data-flow.md)
+- [Slurm](slurm.md)
+- [BMC / Redfish / IPMI](ipmi.md)
