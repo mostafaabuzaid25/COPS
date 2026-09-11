@@ -325,7 +325,7 @@ cops_doc_prepare_markdown <- function(markdown) {
   }
 
   markdown <- paste(lines, collapse = "\n")
-  markdown <- gsub("\\]\\((?:docs/)?infographics/", "](/documentation-assets/",
+  markdown <- gsub("\\]\\((?:docs/)?infographics/", "](documentation-assets/",
                    markdown, perl = TRUE)
   list(markdown = markdown, headings = headings)
 }
