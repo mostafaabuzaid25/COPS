@@ -153,7 +153,12 @@ console, and power control:
     malformed, contradictory, draining, active-job, or control-plane evidence
 - **Power ON** / **Power OFF** / **Reset** buttons — only enabled when the
   drain interlock is satisfied
-- In-tab confirmation dialog with descriptive warning before execution
+- In-tab confirmation dialog for dashboard power controls; the SOL, KVM, and
+  iDRAC console pop-ups confirm the action directly in the console window with
+  a browser `confirm()` before execution
+- The action is not considered complete until the BMC reports the new power
+  state through a separate `power-stat` call; the progress bar stays open while
+  the state is polled
 - Action output displayed inline
 
 > The power interlock is a **hard fail-closed safety rule**. Confirmation is

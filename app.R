@@ -127,7 +127,7 @@ ui <- fluidPage(
     tags$link(rel = "apple-touch-icon", href = "brand/favicon/apple-touch-icon.png"),
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("design-system.css?v=", format(Sys.time(), "%s"))),
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("styles.css?v=", format(Sys.time(), "%s"))),
-    tags$link(rel = "stylesheet", type = "text/css", href = paste0("fetch-progress.css?v=", as.integer(file.info("www/fetch-progress.css")$mtime))),
+
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("topology.css?v=", as.integer(file.info("www/topology.css")$mtime))),
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("network-topology.css?v=", as.integer(file.info("www/network-topology.css")$mtime))),
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("clusters.css?v=", as.integer(file.info("www/clusters.css")$mtime))),
@@ -164,7 +164,7 @@ ui <- fluidPage(
     tags$script(src = paste0("sol_terminal.js?v=", as.integer(file.info("www/sol_terminal.js")$mtime))),
     tags$script(src = paste0("network-topology.js?v=", as.integer(file.info("www/network-topology.js")$mtime))),
     tags$script(src = paste0("issues.js?v=", as.integer(file.info("www/issues.js")$mtime))),
-    tags$script(src = paste0("fetch-progress.js?v=", as.integer(file.info("www/fetch-progress.js")$mtime))),
+
     tags$script(src = paste0("docs.js?v=", as.integer(file.info("www/docs.js")$mtime)))
   ),
 
@@ -291,6 +291,10 @@ cops_main_app_ui <- function() {
 
     tabPanel("REPORTS", value = "Reports",
       uiOutput("reports_page")
+    ),
+
+    tabPanel("JOBS", value = "Jobs",
+      uiOutput("jobs_view")
     ),
 
     tabPanel("DOCUMENTATION", value = "Documentation",

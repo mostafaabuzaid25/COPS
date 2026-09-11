@@ -845,7 +845,8 @@ cops_slurm_maintain <- function(node, action, reason = "", actor = "",
 
 cops_ipmi_power <- function(node, cmd, actor = "", skip_auth = FALSE,
                             expected_evidence_id = NULL,
-                            executor = exec_local_bash) {
+                            executor = exec_local_bash,
+                            timeout = NULL) {
   node <- cops_validate_node(node)
   if (is.null(node)) return(list(ok = FALSE, output = "Invalid node name"))
   if (!cmd %in% names(COPS_POWER_COMMANDS)) return(list(ok = FALSE, output = "Invalid power command"))
@@ -909,7 +910,7 @@ cops_ipmi_power <- function(node, cmd, actor = "", skip_auth = FALSE,
   # in order, exports IPMI_PASSWORD for ipmitool -E, and returns only stdout.
   subcmd <- paste("chassis power", ipmi_cmd)
   res <- executor(cops_ipmi_cmd(bmc_ip, creds_file, subcmd, key),
-                  timeout = COPS_CONFIG$ssh_timeout)
+                  timeout = if (is.null(timeout)) COPS_CONFIG$ssh_timeout else timeout)
   output <- if (is.character(res$stdout) && length(res$stdout) > 0) res$stdout[1] else ""
   if (is.character(res$stderr) && nzchar(res$stderr)) {
     output <- paste(output, res$stderr, sep = if (nzchar(output)) "\n" else "")
@@ -918,6 +919,8 @@ cops_ipmi_power <- function(node, cmd, actor = "", skip_auth = FALSE,
   list(ok = ok,
        command = paste("ipmitool power", cmd, key),
        output = output,
+       state = if (ok) cops_ipmi_power_state(output,
+                                             if (is.character(res$stderr) && length(res$stderr) > 0) res$stderr[1] else "") else "unknown",
        exit_code = res$status)
 }
 
@@ -1384,7 +1387,7 @@ cops_api_token <- function() {
 #' answers with a JSON envelope, so the body is framed between the shared
 #' sentinels for cops_extract_json() to pick up — even on HTTP errors, where
 #' the body carries the normalized error object.
-cops_transport_http <- function(args, actor = "", reason = "") {
+cops_transport_http <- function(args, actor = "", reason = "", timeout = NULL) {
   base <- sub("/+$", "", trimws(cops_or_dash(COPS_CONFIG$api_base, "")))
   if (!nzchar(base)) stop("COPS_API_BASE is not configured")
   url <- paste0(base, "/api/v1/commands")
@@ -1401,7 +1404,8 @@ cops_transport_http <- function(args, actor = "", reason = "") {
   if (!nzchar(actor)) actor <- Sys.getenv("COPS_API_ACTOR", "")
   if (nzchar(actor)) headers[["X-COPS-Actor"]] <- actor
 
-  handle <- curl::new_handle(timeout = max(5, COPS_CONFIG$ssh_timeout))
+  timeout_s <- if (is.null(timeout)) COPS_CONFIG$ssh_timeout else timeout
+  handle <- curl::new_handle(timeout = max(5, timeout_s))
   curl::handle_setheaders(handle, .list = headers)
   # Avoid stale persistent connections that can hang against the local cops-api.
   curl::handle_setopt(handle,
@@ -1442,12 +1446,12 @@ cops_error <- function(status, message, detail = NULL) {
 #' Always returns a list with $ok, $data, $error. Never throws for ordinary
 #' infrastructure failure, so the UI can render a normalized message instead of
 #' an SSH transcript.
-cops_call <- function(command, args = character(0), reason = "", actor = "") {
+cops_call <- function(command, args = character(0), reason = "", actor = "", timeout = NULL) {
   stopifnot(is.character(command), length(command) == 1)
   argv <- c(command, args)
 
   result <- tryCatch(
-    if (nzchar(COPS_CONFIG$api_base)) cops_transport_http(argv, actor = actor, reason = reason)
+    if (nzchar(COPS_CONFIG$api_base)) cops_transport_http(argv, actor = actor, reason = reason, timeout = timeout)
     else cops_transport_ssh(argv),
     error = function(e) list(lines = character(0), status = -1L,
                              message = conditionMessage(e))
@@ -1513,13 +1517,13 @@ cops_api_sel_export <- function(node) {
 }
 
 #' POST /api/v1/commands power-<cmd> — central API power action.
-cops_api_power <- function(node, cmd, actor = "") {
+cops_api_power <- function(node, cmd, actor = "", timeout = NULL) {
   node <- cops_validate_node(node)
   if (is.null(node)) return(list(ok = FALSE, output = "Invalid node name"))
   if (!cmd %in% names(COPS_POWER_COMMANDS)) {
     return(list(ok = FALSE, output = "Invalid power command"))
   }
-  res <- cops_call(paste0("power-", cmd), node, actor = actor)
+  res <- cops_call(paste0("power-", cmd), node, actor = actor, timeout = timeout)
   if (isTRUE(res$ok)) return(res)
   list(ok = FALSE, output = cops_or_dash(res$error$message, "Power action failed"))
 }

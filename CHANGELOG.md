@@ -47,8 +47,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `node:drain` / `node:resume` capabilities, so operators with only one of those
   capabilities can still drain or resume without needing the combined
   `slurm.admin` permission.
-- `R/app_server.R` node power actions continue to go through `cops_api_power()`
-  to the central API instead of calling `cops_ipmi_power()` directly.
+- `do_maintain()` now checks the live exporter state before sending a drain/resume
+  action and refuses to re-run when the node is already in the target state.
+- Slurm maintenance actions now re-snapshot to the correct cache content id and
+  bump a `maint_revision` key, so the rack view and node drawer update
+  immediately and are not clobbered by the next `reactivePoll` cycle. A fast
+  Slurm-only collection is also triggered so the change is written into the
+  on-disk snapshot and becomes visible globally across sessions.
+- `R/app_server.R` node power actions now run under `withProgress()` and, after
+  an `on|off|reset|cycle` command, send a second `power-stat` call to confirm the
+  actual chassis state. The confirmed state is shown in the drawer and used for
+  the notification.
+- `R/collect.R` partial node collections now preserve the last known `sdr`,
+  `sensors`, `fru`, and power evidence for missing/failed workers instead of
+  zeroing it out, so rack power and thermal values survive an incomplete full
+  refresh. `cops_collect_all()` and `cops_collect_nodes()` no longer treat an
+  `incomplete generation` with all workers accounted for as a fatal failure.
+- The streaming FETCH DATA progress UI (`fetch-progress.css/js`, per-worker
+  active/failed lists, and animated stages) was replaced with a single design
+  system spinner and status line. The progress JavaScript and CSS are no longer
+  loaded by `app.R`.
+- `input$cfg_initiate` (FETCH DATA) and `input$cfg_inv_fetch` (Fetch Missing Data)
+  now block the Shiny session under `withProgress()` and poll the background
+  process and `config/fetch_status.json` until the collection finishes, so the
+  progress bar stays visible until completion is confirmed.
+- Manual `Refresh`, `Full Refresh`, and the Clusters page `Refresh` button now use
+  `cops_wait_for_refresh()`, which keeps a `withProgress()` bar open and waits for
+  the live `all.json` mtime/size to change before clearing. The UI now waits for
+  confirmation that the refresh finished loading.
+- `output$power_action_output` now shows a spinning icon while the IPMI command is
+  in flight, matching `output$maint_action_output`, and displays the confirmed
+  power state text on success.
+- `cops_wait_for_refresh()` and `cops_wait_for_fetch()` now load the updated
+  `all.json` snapshot into `raw_snapshot()` before the `withProgress()` bar
+  closes, so the progress bar finishes only after the rack view and UI have
+  actually updated.
+- Power commands sent from the SOL, KVM, and iDRAC console pop-ups are now
+  confirmed with a `window.confirm()` inside `www/sol_terminal.js`.
+  `app_server.R` executes the action directly via `do_power()` instead of
+  staging it back to the node drawer confirmation box.
 - `R/collect.R` no longer defines the dead legacy helpers
   `cops_slurm_batch_command()` and `cops_read_slurm()`.
 - `app.R` cache loading is now driven by `reactivePoll` instead of a
@@ -123,6 +160,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   action by optimistically patching the live snapshot's Slurm state and
   invalidating the `view_data` cache, instead of waiting for the next collection
   refresh.
+- New **JOBS** tab shows a Proxmox-style session task queue. Each power,
+  Slurm drain/resume, refresh, and FETCH DATA action gets a row with status,
+  target, command, message, and an inline progress bar.
+- `do_power()` and `do_maintain()` no longer stop at the first `power-stat` or
+  `cops_slurm_confirm_state()` result. They poll the exporter or BMC until the
+  actual power/Slurm state matches the requested action, updating the in-row
+  progress bar and the top-of-page `withProgress()` bar as they wait.
+- The old hard "Backend did not respond within 180s" failure is now treated as
+  a slow response: the action retries briefly and then continues polling for the
+  state change instead of erroring immediately.
+- Power and Slurm actions are now asynchronous. `do_power()` and `do_maintain()`
+  schedule their work with `later::later()` and update the **JOBS** row between
+  each poll, so the main UI is never locked behind a `withProgress()` bar while
+  an action is in flight.
+- Each job row now records the actor/user who triggered it (like the audit log)
+  and the **JOBS** table displays a `User` column.
+- Power actions now pause before the first state confirmation poll (2s for `on`,
+  10s for `reset`/`cycle`, 12s for `off`) so the BMC/node has time to actually
+  change state before it is curled again.
+- `cops_wait_for_refresh()` and `cops_wait_for_fetch()` now register their work
+  in the session job queue so collection/refresh progress also appears in the
+  **JOBS** tab.
 
 ### Runtime SSH removed from collection and action paths
 

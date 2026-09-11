@@ -204,9 +204,24 @@ cops_write_missing_node_records <- function(hosts, reason = "worker_did_not_comp
     ipmi_path <- file.path(COPS_IPMI_DIR, paste0(host, ".json"))
     previous_ipmi <- if (file.exists(ipmi_path)) tryCatch(
       jsonlite::fromJSON(ipmi_path, simplifyVector = FALSE), error = function(e) NULL) else NULL
-    failed_ipmi <- cops_ipmi_with_last_known(list(
+    # Preserve the last known telemetry snapshot so rack power, thermal and FRU
+    # data survive a partial or failed full cycle without being zeroed out. The
+    # record is still explicitly marked failed so health rendering stays honest.
+    preserve <- c("sdr", "sensors", "fru", "mc_info", "sel", "temperatures",
+                  "bmc_ip", "bmc_user", "last_known_power_state",
+                  "last_known_power_at", "collected_at")
+    failed_ipmi <- list(
       hostname = host, state = "failed", power = "unknown",
-      collected_at = collected_at, error = reason), previous_ipmi)
+      collected_at = collected_at, error = reason)
+    if (!is.null(previous_ipmi) && is.list(previous_ipmi)) {
+      for (field in preserve) {
+        if (!is.null(previous_ipmi[[field]])) failed_ipmi[[field]] <- previous_ipmi[[field]]
+      }
+      if (nzchar(cops_or_dash(previous_ipmi$collected_at, ""))) {
+        failed_ipmi$collected_at <- previous_ipmi$collected_at
+      }
+    }
+    failed_ipmi <- cops_ipmi_with_last_known(failed_ipmi, previous_ipmi)
     cops_write_json_atomic(failed_ipmi, ipmi_path)
     cops_write_json_atomic(list(
       hostname = host, state = "failed", ssh_status = "service_error",
@@ -1201,7 +1216,7 @@ cops_collect_nodes <- function(racks = NULL) {
   }
   cops_fetch_progress_write(force = TRUE)
 
-  final_state <- if (timed_out || process_failed || length(missing_hosts)) "partial" else "done"
+  final_state <- if (timed_out || length(missing_hosts) > 0L) "partial" else "done"
   final_message <- if (identical(final_state, "done")) {
     "single-node collection complete"
   } else {
@@ -3883,9 +3898,15 @@ cops_derive_node_metrics <- function(merged, slurm, ipmi_current, ssh_current, s
     if (any(is.finite(values))) mean(values[is.finite(values)]) else NA_real_
   } else NA_real_
   ipmi_metric <- function(value, unit) {
-    if (!ipmi_current) return(list(value = NULL, status = merged$sources$ipmi$state, unit = unit))
-    if (is.finite(value)) list(value = value, status = "ok", unit = unit)
-    else list(value = NULL, status = "not_collected", unit = unit)
+    if (is.finite(value)) {
+      list(value = value,
+           status = if (ipmi_current) "ok" else as.character(merged$sources$ipmi$state),
+           unit = unit)
+    } else {
+      list(value = NULL,
+           status = if (ipmi_current) "not_collected" else as.character(merged$sources$ipmi$state),
+           unit = unit)
+    }
   }
   ssh_metric <- function(value, unit = NULL) {
     if (!ssh_current) return(list(value = NULL, status = merged$sources$ssh$state, unit = unit))
@@ -3998,6 +4019,11 @@ cops_merge_collection <- function() {
         collected_at = ipmi$collected_at
       )
       if (!is.null(ipmi$power)) merged$power <- ipmi$power
+      if (identical(merged$power, "unknown") &&
+          !is.null(ipmi$last_known_power_state) &&
+          tolower(cops_or_dash(ipmi$last_known_power_state, "")) %in% c("on", "off")) {
+        merged$power <- ipmi$last_known_power_state
+      }
       if (!is.null(ipmi$bmc_check)) merged$bmc_check <- ipmi$bmc_check
       if (!is.null(ipmi$bmc_ip) && nzchar(ipmi$bmc_ip)) {
         merged$ipmi_ip <- ipmi$bmc_ip
@@ -4330,14 +4356,14 @@ cops_collect_all <- function(sources = NULL, force = FALSE) {
   cops_fetch_progress_set_phase("Building merged data-center snapshot", source = "merge", phase_key = "merge")
   cops_merge_collection()
   if (!is.null(node_result) && !identical(node_result$state, "done")) {
-    stop(sprintf("node collection %s: %d target(s) missing current evidence",
-                 node_result$state, length(node_result$missing)))
+    warning(sprintf("node collection %s: %d target(s) missing current evidence",
+                    node_result$state, length(node_result$missing)))
   }
   if (isTRUE(slurm_needed) &&
       (is.null(slurm_outcome) || !slurm_outcome$state %in% c("done", "not_configured"))) {
     state <- if (is.null(slurm_outcome)) "failed" else cops_clean_scalar(slurm_outcome$state, "failed")
-    stop(sprintf("scheduler collection %s; last-known-good scheduler data was preserved",
-                 state))
+    warning(sprintf("scheduler collection %s; last-known-good scheduler data was preserved",
+                    state))
   }
   invisible(list(node = node_result, slurm = slurm_outcome, merged = TRUE))
 }

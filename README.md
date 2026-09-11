@@ -356,6 +356,13 @@ Current deliberate limitations include:
 - reports use current-snapshot evidence rather than long-term telemetry;
 - sendmail acceptance is not proof of final mailbox delivery.
 
+Recent UX improvements: in-dashboard and SOL/KVM/iDRAC console power
+confirmations wait for the confirmed state; power and Slurm actions are
+asynchronous, poll until the actual node state changes, and stay in the
+Proxmox-style **JOBS** tab so the UI is not locked; a **JOBS** tab shows each
+action with a status and inline progress bar; progress bars for collection/refresh
+now close after the live snapshot is loaded into the UI.
+
 See [`CHANGELOG.md`](CHANGELOG.md) for implementation history.
 
 ## Contributing and security

@@ -299,6 +299,19 @@ The panel shows complete, active, remaining, issues, throughput, ETA, active
 workers, and a bounded event feed. `349 / 349` means node fan-out finished; the
 cycle is not complete until Snapshot and Complete succeed.
 
+### Jobs tab
+
+Open **JOBS** to see a Proxmox-style session task queue for the current browser
+session. Every power, drain/resume, refresh, and FETCH DATA action becomes a row
+with the triggering user, a live status, and an inline progress bar. The
+progress bar stays visible until the action has actually finished and the UI has
+been updated. Jobs wait for the real state to be confirmed (power state, Slurm
+state, or the refreshed snapshot) before completing. Power actions pause briefly
+before the first confirmation poll so the chassis has time to shut off or reboot.
+
+For a visual overview of the job lifecycle, see
+[Job lifecycle diagram](cops-job-lifecycle.html).
+
 ## Notifications
 
 Open **Config → Notifications**. The workspace is lazy-loaded so delivery

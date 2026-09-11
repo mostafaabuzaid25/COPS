@@ -74,7 +74,7 @@ fails closed — POST actions are refused.
 | Path | Before | Now |
 | --- | --- | --- |
 | Slurm collection (`cops_collect_one_slurm_cluster`) | `ssh head "batch"` | `GET http://<head>:<port>/slurm` via `cops_slurm_exporter_batch()` |
-| Drain/resume (`cops_slurm_maintain`) | `system2("ssh", head, "scontrol ...")` | `POST /api/v1/slurm/nodes/<n>/drain|resume` via `cops_exporter_slurm_action()` |
+| Drain/resume (`cops_slurm_maintain`) | `system2("ssh", head, "scontrol ...")` | `POST /api/v1/slurm/nodes/<n>/drain|resume` via `cops_exporter_slurm_action()`; the UI re-reads the exporter node list to confirm the new state and triggers a fast Slurm-only refresh so the change is written to the global snapshot and reflected across all views |
 | Cluster-name discovery (Config add cluster) | `ssh head "scontrol show config"` | `GET /api/v1/slurm/cluster_name` via `cops_exporter_slurm_cluster_name()` |
 | Live node telemetry (`cops_telemetry_fetch_cpu`) | `ssh::ssh_connect` + probe | `GET /telemetry` on the node exporter |
 | Single-node refresh (`bin/cops-refresh-node`) | `cops-collect-one-node` (SSH) | `GET /` on the node exporter |
