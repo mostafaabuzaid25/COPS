@@ -3706,6 +3706,27 @@ server <- function(input, output, session) {
     invisible(TRUE)
   }
 
+  # Run a drain/resume action immediately without the confirmation box.
+  # The guard checks are the same ones the staged path used.
+  run_maintenance_action <- function(action, node = current_node()) {
+    capability <- if (identical(action, "drain")) "node:drain" else "node:resume"
+    if (!cops_guard_capability(authenticated, session_user, capability, session,
+                               session_token)) return(invisible(FALSE))
+    if (isTRUE(cops_cache_time_machine_active())) {
+      maint_result(list(ok = FALSE,
+                        output = "Maintenance actions are locked while Time Machine is active"))
+      return(invisible(FALSE))
+    }
+    clean <- cops_validate_node(node)
+    if (is.null(clean)) {
+      maint_result(list(ok = FALSE, output = "No valid node selected"))
+      return(invisible(FALSE))
+    }
+    do_maintain(list(type = "maint", action = action, node = clean,
+                     requested_by = cops_or_dash(session_user(), "")))
+    invisible(TRUE)
+  }
+
   # --- SOL console session state --------------------------------------------
   # The tmux session is keyed on the NODE name (Proxmox-style detachable
   # sandbox).  The Shiny token is no longer used for session naming.
@@ -3716,8 +3737,8 @@ server <- function(input, output, session) {
   observeEvent(input$power_on,    { stage_power_action("on") })
   observeEvent(input$power_off,   { stage_power_action("off") })
   observeEvent(input$power_reset, { stage_power_action("reset") })
-  observeEvent(input$maint_drain, { stage_maintenance_action("drain") })
-  observeEvent(input$maint_resume, { stage_maintenance_action("resume") })
+  observeEvent(input$maint_drain, { run_maintenance_action("drain") })
+  observeEvent(input$maint_resume, { run_maintenance_action("resume") })
 
   observeEvent(input$cancel_action, {
     pending_action(NULL)
