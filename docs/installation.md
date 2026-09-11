@@ -2,55 +2,51 @@
 
 > [← Back to README](../README.md)
 
-This is the reference production layout. Adapt package management, identity,
-PKI, firewall, and service accounts to local policy. Test first on an isolated
-host with sample inventory.
+This is the reference deployment model for the current API-first COPS runtime. Adapt identity, PKI, firewall, package, and service-account details to site policy and validate in an isolated environment before production use.
+
+See [Data Acquisition and Command Execution](data-acquisition.md) for the transport model.
 
 ## Deployment topology
 
 | Layer | Required behavior |
 |---|---|
-| Frontend | Nginx terminates HTTPS and WebSockets; HTTP is redirect-only; reverse-tunnel upstreams are loopback-only |
-| Management | R/Shiny, collection, cache, reports, notifications, actions, and consoles; Shiny binds loopback only |
-| Managed infrastructure | BMC access for IPMI, SSH access to compute/GPU nodes, SSH access to Slurm head nodes |
+| Frontend | Nginx terminates HTTPS/WebSockets and receives the constrained reverse tunnel; no collectors or infrastructure commands |
+| Management | R/Shiny, orchestration, merge/cache, BMC LANplus, reports, notifications, audit, consoles |
+| Managed Linux nodes | Native `cops-exporter` reachable from the management host over HTTP |
+| Slurm head/login hosts | Native `cops-exporter` with local Slurm CLI available |
+| BMC network | Redfish HTTPS and/or IPMI RMCP+ reachable directly from the management host |
 
-![Architecture](infographics/architecture-overview.svg)
+Normal node/Slurm telemetry does **not** require passwordless SSH to every managed host. SSH is required only for workflows that intentionally use it: interactive terminals, administrator bootstrap/exporter installation, reverse tunnel setup, custom remote rules, and explicit legacy fallback.
 
-## Prerequisites
+## Management-host prerequisites
 
-### Management host
+Typical requirements include:
 
-- Enterprise Linux 8/9 family or another tested Linux distribution.
-- R 4.3.3 or newer.
-- Git, compiler/toolchain, and development headers needed by `renv.lock`.
-- `ipmitool`, `pdsh`, GNU Parallel, OpenSSH client, `tmux`, `curl`, `jq`, and
-  standard Linux inventory/network tools.
-- Pandoc or Quarto and the R Markdown/plotting packages used by reports.
-- A local `sendmail`-compatible command when email is enabled.
-- Direct routes to intended BMC networks and SSH routes to managed hosts.
+- enterprise Linux 8/9 family or another tested Linux distribution;
+- R 4.3.3 or newer and packages restored from `renv.lock`;
+- `curl`;
+- `ipmitool` for BMC LANplus/SOL;
+- OpenSSH client + `tmux` for explicit console/bootstrap/tunnel workflows;
+- GNU Parallel/pdsh only for retained legacy/administrative paths;
+- report toolchain where reports are enabled;
+- local sendmail-compatible command where email is enabled;
+- network routes to exporter hosts and BMC subnets.
 
-Typical RHEL-family starting point:
+Example RHEL-family package baseline:
 
 ```bash
 sudo dnf install -y R R-devel git gcc gcc-c++ make \
-  ipmitool pdsh parallel openssh-clients tmux curl jq openssl
+  ipmitool parallel openssh-clients tmux curl jq openssl
 ```
 
-System library requirements vary by R package and distribution. Restore the
-project lockfile rather than maintaining a hand-written partial package list:
+Install `pdsh` only when the site needs the legacy collector/custom administrative workflows that use it.
+
+Restore the R environment from the lock file:
 
 ```bash
 Rscript --vanilla -e 'install.packages("renv")'
 Rscript --vanilla -e 'renv::restore()'
 ```
-
-### Frontend
-
-- Nginx with TLS and WebSocket proxy support.
-- SSH server accepting only the constrained reverse-tunnel key/path required
-  by the management host.
-- Approved server certificate/key. Any CA signing key remains outside the
-  frontend and outside the repository.
 
 ## Install source
 
@@ -59,267 +55,211 @@ sudo git clone https://github.com/mostafaabuzaid25/COPS.git /opt/COPS
 cd /opt/COPS
 ```
 
-Use a signed release/tag or an internally reviewed commit for production.
-Review the [public release checklist](public-release-checklist.md) before
-publishing or mirroring a deployment checkout.
+Use a reviewed commit/tag for production.
 
-## Runtime directories and secrets
+## Runtime data and secrets
 
-Create runtime paths outside the repository. The exact owner depends on the
-service account; sensitive files should normally be `0600` or `0640` with the
-narrowest group access.
+Keep live configuration and secrets outside git. Typical paths include:
 
 ```text
-/etc/cops/cops.env                         deployment environment
-/etc/cops-hpc/clusters/clusters.json      live cluster configuration
-/etc/cops-hpc/bmc_creds.json              BMC credential profiles
-/etc/cops-hpc-ops/racks.csv               live rack inventory
-/etc/cops-hpc-ops/bmc_map.txt             live node/BMC mapping
-/etc/cops-auth/auth.sqlite                 Password verifiers, access state, and sessions
-/var/lib/cops-auth/auth.sqlite             identity, access, sessions, audit
-/var/lib/cops/notifications.sqlite         notification state/outbox
-/var/lib/cops-pki/                         optional server PKI material
-/etc/cops-hpc-ops/collection/              collector records and merged snapshot
-/var/cache/cops-hpc-ops/reports/           published report library
-/var/log/cops-hpc-ops/                     service and audit logs
+/etc/cops/cops.env
+/etc/cops-hpc/clusters/clusters.json
+/etc/cops-hpc/bmc_creds.json
+/etc/cops-hpc-ops/racks.csv
+/etc/cops-hpc-ops/bmc_map.txt
+/etc/cops-hpc-ops/exporter.token
+/etc/cops-hpc-ops/collection/
+/var/lib/cops/notifications.sqlite
+/var/log/cops-hpc-ops/
 ```
 
-Never copy production credentials, private keys, databases, inventory, reports,
-or logs back into git.
-
-## Environment
-
-Install the template and edit every site value:
-
-```bash
-sudo install -d -m 0750 /etc/cops
-sudo install -m 0640 deploy/systemd/cops.env /etc/cops/cops.env
-sudoedit /etc/cops/cops.env
-```
-
-At minimum, verify:
-
-- `COPS_FND`, `COPS_TLS_HOSTNAME`, and HTTPS certificate names;
-- loopback `COPS_SHINY_HOST` and service ports;
-- cluster, rack, BMC-map, credential, cache, collection, report, log, and
-  database paths;
-- institutional domain, from address, administrators, and superusers;
-- tunnel identity and remote/local ports;
-- HTTPS hostname, server certificate/key, and trusted proxy-secret paths.
-
-See [`configuration.md`](configuration.md).
-
-## SSH setup
-
-Use a dedicated key and restrict it according to site policy.
-
-```bash
-sudo ssh-keygen -t ed25519 -f /root/.ssh/id_cops -N ""
-sudo ssh-copy-id -i /root/.ssh/id_cops.pub root@<SLURM_HEAD>
-sudo ssh -o BatchMode=yes root@<SLURM_HEAD> 'sinfo -V'
-sudo ssh -o BatchMode=yes <COMPUTE_NODE> 'printf OK'
-```
-
-Repeat for every configured head node and representative compute targets.
-Pre-populate or review host keys; do not globally disable host-key checking.
+Use the narrowest owner/group permissions possible. BMC and exporter tokens must never be committed, copied into rack CSVs, placed in command argv, or returned to browsers.
 
 ## BMC credentials
 
-Create the credential profile file outside git and restrict it:
+Create the root-only credential profile file outside git:
 
 ```bash
 sudo install -m 0600 /dev/null /etc/cops-hpc/bmc_creds.json
 sudoedit /etc/cops-hpc/bmc_creds.json
 ```
 
-COPS passes passwords through protected environment handling and
-`ipmitool -E`. Never use `ipmitool -P` or include passwords in inventory,
-arguments, logs, or screenshots.
+COPS supplies BMC passwords through `IPMI_PASSWORD` and `ipmitool -E`. Never use `ipmitool -P`.
 
-## Install services
+Verify BMC reachability from the management host rather than from the frontend.
 
-Install only the units required by the deployment:
+## Deploy the native node exporter
+
+The exporter is the default telemetry transport and must be installed on every managed Linux node that COPS should collect normally.
+
+COPS does not auto-install or auto-upgrade an unreachable exporter during collection.
+
+### Manual deployment
+
+Copy the exporter:
 
 ```bash
-sudo cp deploy/systemd/*.service deploy/systemd/*.timer /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now \
-  cops-hpc-ops-shiny.service \
-  cops-hpc-ops-refresh.service \
-  cops-hpc-ops-tunnel.service \
-  cops-hpc-ops-audit-tailer.service \
-  cops-hpc-ops-notify-worker.timer \
-  cops-hpc-ops-weekly-report.timer
+sudo install -m 0755 /opt/COPS/bin/cops-exporter /usr/local/bin/cops-exporter
 ```
 
-Enable `cops-hpc-ops-websockify.service` only when console workflows require
-it.
+Create a systemd unit on the managed node. Restrict the allow list to the COPS management network/host:
 
-Confirm Shiny remains loopback-only:
+```ini
+[Unit]
+Description=COPS native exporter
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/cops-exporter
+Environment="COPS_EXPORTER_ALLOW=<COPS_MGMT_CIDR>"
+Environment="COPS_EXPORTER_PORT=3835"
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Start it:
 
 ```bash
-systemctl is-active cops-hpc-ops-shiny cops-hpc-ops-refresh
+sudo systemctl daemon-reload
+sudo systemctl enable --now cops-exporter.service
+```
+
+From `<COPS_MGMT>` verify:
+
+```bash
+curl -sS http://<node>:3835/api/v1/health
+curl -sS http://<node>:3835/api/v1/system
+```
+
+### Action token
+
+Nodes that accept token-gated POST actions such as Slurm drain/resume or SEL clear require the shared exporter token file:
+
+```bash
+sudo install -d -m 0700 /etc/cops-hpc-ops
+sudo install -m 0600 /dev/null /etc/cops-hpc-ops/exporter.token
+```
+
+The exporter fails closed for action endpoints when no token is configured.
+
+### Administrator-assisted deployment
+
+`bin/cops-exporter-install --install` may use SSH as an explicit administrator bootstrap mechanism. That is deployment tooling, not the runtime monitoring architecture.
+
+If the Config UI exposes an Install Exporter action, treat it with the same administrative boundary. Normal refresh/FETCH DATA must not install, upgrade, restart, or repair remote exporters automatically.
+
+## Slurm head installation
+
+Install the same `cops-exporter` on each configured Slurm head/login/exporter host.
+
+The exporter service account/environment must be able to execute the site's read-only Slurm commands locally:
+
+```bash
+sinfo -N -l -r
+scontrol show nodes
+squeue
+sacct
+scontrol show partition
+```
+
+For drain/resume actions, configure the exporter token and ensure the exporter execution identity has the intended Slurm administrative authority.
+
+Verify from `<COPS_MGMT>`:
+
+```bash
+curl -sS http://<head>:3835/slurm
+curl -sS http://<head>:3835/api/v1/slurm/health
+```
+
+No passwordless SSH to the head is required for normal Slurm collection/actions.
+
+## Interactive SSH and legacy fallback
+
+If interactive SSH terminals are enabled, configure SSH key access according to site policy and keep host-key verification enabled.
+
+If the site intentionally needs the legacy collector during exporter rollout, configure it explicitly. Never rely on an undocumented silent fallback.
+
+Relevant migration controls include:
+
+```text
+COPS_USE_HTTP_COLLECTOR=0
+COPS_LEGACY_SSH_FALLBACK=1
+```
+
+These settings are transitional/legacy controls, not recommended steady-state architecture.
+
+## COPS services
+
+Install the systemd units required by the deployment, then verify Shiny remains loopback-only. Typical services include Shiny, refresh, reverse tunnel, notification worker, audit/report helpers, and optional console proxy.
+
+Example checks:
+
+```bash
+systemctl status cops-hpc-ops-shiny cops-hpc-ops-refresh cops-hpc-ops-tunnel
 ss -lntp | grep ':3838'
 curl -I http://127.0.0.1:3838/
 ```
 
-The listener must not be `0.0.0.0:3838` or `[::]:3838`.
+The Shiny listener must not be exposed directly to untrusted networks.
 
-## Deploy the node exporter
+## Frontend HTTPS and reverse tunnel
 
-COPS can deploy or upgrade the exporter on demand via **Config > Infrastructure >
-Install Exporter**, which runs `bin/cops-exporter-install --install`.  That
-button is the only COPS UI that triggers remote installation; the scheduled
-refresh service, the regular HTTP collector, and **Config > FETCH DATA** never
-call the installer.
+`<COPS_MGMT>` initiates the reverse SSH tunnel toward `<COPS_FND>`. The frontend terminates HTTPS and proxies WebSockets to the loopback tunnel endpoint.
 
-Administrators can also run the installer directly, or place the binary and
-service unit by hand.
+The frontend remains browser access only; do not give it compute/BMC collection duties.
 
-### One-click deployment from COPS
+## Firewall model
 
-1. Make sure the COPS management host has SSH key access to every target node.
-2. Go to **Config > Infrastructure > Node exporter** and click the
-   **Install Exporter** button.
-3. COPS will deploy/upgrade the exporter on the whole inventory in the
-   background.
+At minimum consider these flows:
 
-### Minimal manual deployment
-
-1. Copy the current binary to the node:
-
-   ```bash
-   sudo cp /opt/COPS/bin/cops-exporter /usr/local/bin/cops-exporter
-   sudo chmod 755 /usr/local/bin/cops-exporter
-   ```
-
-2. Install the runtime dependency. `ipmitool` is optional — the exporter still reports OS telemetry when local IPMI is unavailable.
-
-   ```bash
-   # EL/Fedora
-   sudo dnf install -y python3
-   # Debian/Ubuntu
-   sudo apt-get update && sudo apt-get install -y python3
-   ```
-
-3. Create `/etc/systemd/system/cops-exporter.service` on the node. Restrict `COPS_EXPORTER_ALLOW` to the COPS management host CIDRs:
-
-   ```ini
-   [Unit]
-   Description=COPS node exporter
-   After=network.target
-
-   [Service]
-   Type=simple
-   ExecStart=/usr/local/bin/cops-exporter
-   Environment="COPS_EXPORTER_ALLOW=10.0.0.0/8"
-   Restart=on-failure
-   RestartSec=5
-
-   [Install]
-   WantedBy=multi-user.target
-   ```
-
-4. If the node will accept Slurm drain/resume or SEL clear actions, write a shared token:
-
-   ```bash
-   sudo mkdir -p /etc/cops-hpc-ops
-   sudo install -m 600 /dev/null /etc/cops-hpc-ops/exporter.token
-   echo '<SHARED_TOKEN>' | sudo tee /etc/cops-hpc-ops/exporter.token >/dev/null
-   ```
-
-5. Open the exporter port (default `3835/tcp`) in the node firewall and start the service:
-
-   ```bash
-   sudo firewall-cmd --permanent --add-port=3835/tcp  # or equivalent for the site firewall
-   sudo systemctl daemon-reload
-   sudo systemctl enable --now cops-exporter.service
-   ```
-
-6. Verify the endpoint from the management host:
-
-   ```bash
-   curl -s http://<node>:3835/api/v1/health
-   ```
-
-The [API migration guide](api-migration.md) documents the structured exporter endpoints and the action token.
-
-## Frontend HTTPS and tunnel
-
-1. Constrain the reverse-tunnel key on the frontend with no agent/X11/PTY and
-   only the required forwarding permissions.
-2. Configure the management unit to initiate loopback remote forwards for
-   Shiny and any enabled console upstreams.
-3. Copy `deploy/nginx/cops-ssl.conf` to a site-owned template and replace
-   `cops.example.edu` and certificate paths.
-4. Create the shared proxy-secret include with restrictive permissions.
-5. Run `nginx -t`, reload Nginx, and confirm TCP 80 redirects while TCP 443
-   serves the application and upgrades WebSockets.
-
-```bash
-curl -I http://<COPS_FND>/
-curl -I https://<COPS_FND>/
-openssl s_client -connect <COPS_FND>:443 -servername <COPS_FND>
+```text
+Browser -> COPS_FND:443
+COPS_MGMT -> COPS_FND:ssh           reverse tunnel establishment
+COPS_MGMT -> managed-node:3835      node exporter
+COPS_MGMT -> Slurm-head:3835        Slurm exporter
+COPS_MGMT -> BMC:443                Redfish
+COPS_MGMT -> BMC:623/udp            IPMI RMCP+
 ```
 
-Public access to Shiny, websockify, tunnel-loopback ports, config,
-source, databases, keys, and internal health endpoints must be denied.
+Restrict exporter access to the management host/network. Do not expose exporter action endpoints broadly.
 
-## Initial collection and reports
+## Initial validation
 
-```bash
-sudo /opt/COPS/bin/cops-validate-inventory
-sudo /opt/COPS/bin/cops-collect
-sudo /opt/COPS/bin/cops-report-prewarm
-sudo /opt/COPS/bin/cops-notify status
-```
-
-Review collector state and confirm the merged snapshot is valid before opening
-the application to users.
-
-## Verification
-
-From the checkout:
+Before user exposure:
 
 ```bash
-for file in R/*.R app.R; do
-  Rscript --vanilla -e "invisible(parse('$file'))"
-done
 Rscript --vanilla tests/test-collection.R
-Rscript --vanilla tests/test-rule-engine.R
-Rscript --vanilla tests/test-notifications.R
-Rscript --vanilla tests/test-custom-rules.R
-Rscript --vanilla tests/test-network-tree.R
-Rscript --vanilla tests/test-network-flow.R
-Rscript --vanilla tests/test-report.R
-Rscript --vanilla tests/test-network-report.R
+Rscript --vanilla tests/test-api-first-migration.R
+Rscript --vanilla tests/test-power-safety.R
 Rscript --vanilla tests/test-docs.R
-node --check www/network-topology.js
-node --check www/fetch-progress.js
-Rscript --vanilla tests/test-https-security.R
-Rscript --vanilla tests/test-https-ca-onboarding.R
 ./bin/cops-sanity-check
 ```
 
-Then smoke-test password sign-in and forced change, each primary tab, node drawer navigation,
-authorized and denied actions, collection progress, topology expansion, rule
-test email, report regeneration/open/download, theme persistence, and logout.
+Then verify representative targets:
 
-## Upgrade and rollback
+- CPU exporter health/system/CPU/memory/storage/network;
+- GPU exporter `/api/v1/gpu`;
+- Slurm exporter `/slurm` and structured Slurm health;
+- Redfish/LANplus BMC reads;
+- one authorized and one denied action;
+- snapshot merge/publication;
+- notification/report workflows;
+- interactive SSH/SOL only if those features are enabled.
 
-Before upgrading, back up runtime configuration, databases, PKI,
-inventory, and collection state outside the checkout. Record the current
-release/commit and run the sanity checker. Apply the reviewed release, restore
-the R environment, run migrations/tests, restart services, and smoke
-test.
+## SNMP
 
-Rollback with a normal git revert or deployment of the last known-good release;
-do not use destructive history or filesystem commands on a live data path.
+No production SNMP provider is currently installed by COPS for switches, PDUs, UPSs, or environmental devices. Do not open SNMP firewall paths or configure community credentials “for COPS” until that provider is implemented and reviewed.
 
 ## Related documentation
 
-- [Configuration](configuration.md)
+- [Data Acquisition and Command Execution](data-acquisition.md)
 - [Architecture](architecture.md)
+- [Collectors](collectors.md)
+- [Configuration](configuration.md)
+- [API-First Migration](api-migration.md)
 - [Security](security.md)
 - [Troubleshooting](troubleshooting.md)
-- [Public Release Checklist](public-release-checklist.md)
