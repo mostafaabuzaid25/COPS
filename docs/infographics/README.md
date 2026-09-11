@@ -1,63 +1,54 @@
 # COPS Infographics & Graphical Abstracts
 
-Visual documentation for COPS. Diagram sources live in `regenerate/` and should be updated together with generated SVGs whenever architecture changes.
+Visual documentation for COPS. Published figures are **native SVG assets** under
+`docs/infographics/` so GitHub, the in-application Documentation Center, and the
+public documentation build all render the same files.
 
-The canonical runtime model is documented in [`../data-acquisition.md`](../data-acquisition.md): node and Slurm telemetry are HTTP-exporter-first; BMC uses Redfish/LANplus; SSH collection is legacy/explicit fallback; SNMP infrastructure polling is future work.
+**Mermaid is not used or stored in this repository.** Do not add `.mmd` files or
+Mermaid code blocks for COPS figures. Architecture and workflow figures should be
+maintained as native SVG, Graphviz DOT, or a small deterministic generator that
+produces native SVG without a browser/runtime dependency.
 
-## Current diagrams
+## Internal Documentation Center
+
+The Shiny application exposes this directory at `/documentation-assets/`.
+`R/docs_ui.R` rewrites Markdown image links such as
+`infographics/data-flow.svg` to that protected static path, so replacing a
+published SVG **at the same filename** updates both repository Markdown and the
+internal Documentation Center without a second asset copy.
+
+The API-first transport guide is also exposed directly in the Documentation
+Center as **Data Acquisition & Command Execution** (`docs/data-acquisition.md`).
+
+## Current architecture figure set
 
 | Infographic | Current meaning |
 |---|---|
-| [architecture-overview.svg](architecture-overview.svg) | Browser/frontend/management/infrastructure trust layers |
-| [architecture-stack.svg](architecture-stack.svg) | Three-layer architecture stack |
-| [data-flow.svg](data-flow.svg) | Published evidence → merge/cache → consumers; check labels against current provider model before regeneration |
-| [collection-pipeline.svg](collection-pipeline.svg) | **Current API-first pipeline:** node HTTP exporter + BMC provider + Slurm head exporter → merge |
-| [redfish-collector-path.svg](redfish-collector-path.svg) | BMC Redfish/LANplus path |
-| [slurm-collector-path.svg](slurm-collector-path.svg) | Slurm provider path; normal runtime should be interpreted as HTTP exporter/local Slurm CLI |
-| [network-topology-flow.svg](network-topology-flow.svg) | Network navigation/model flow |
-| [network-cache-flow.svg](network-cache-flow.svg) | Network model/cache decisions |
-| [rack-node-ui.svg](rack-node-ui.svg) | Rack/node UI concepts |
-| [gpu-monitoring.svg](gpu-monitoring.svg) | GPU UI/metric concepts; collection is exporter-local `nvidia-smi` |
-| [security-model.svg](security-model.svg) | Authorization, secrets, action guardrails |
-| [security-trust-boundaries.svg](security-trust-boundaries.svg) | Browser/frontend/management/provider trust boundaries |
-| [console-flow.svg](console-flow.svg) | Explicit SSH/SOL console workflows; not telemetry collection |
-| [notification-pipeline.svg](notification-pipeline.svg) | Notification/incident/outbox pipeline |
-| [report-center.svg](report-center.svg) | Snapshot → report publication |
+| `architecture-overview.svg` | Browser → frontend → management → HTTP exporters / BMC boundaries; SSH shown only as an explicit limited-use path |
+| `architecture-stack.svg` | Access, operations, and managed-infrastructure responsibilities |
+| `data-flow.svg` | Node HTTP provider + BMC provider + Slurm HTTP provider → normalized merge → consumers |
+| `collection-pipeline.svg` | Exporter-first target discovery, fan-out, normalization, publication, and consumption |
+| `collection-fanout.svg` | Parallel node/BMC/Slurm provider fan-out with independent failure domains |
+| `redfish-collector-path.svg` | Redfish telemetry plus management-host LANplus fallback; current BMC power executor uses local LANplus |
+| `slurm-collector-path.svg` | HTTP to the head-node exporter; Slurm CLI executes locally on the scheduler host |
+| `ssh-collector-path.svg` | **Legacy/explicit opt-in only** — not the normal telemetry path |
+| `gpu-monitoring.svg` | HTTP exporter request with local `nvidia-smi`; Slurm GRES determines GPU expectation |
+| `network-topology-data-flow.svg` | Exporter/OS network evidence + BMC/inventory enrichment → normalized topology model |
+| `network-topology-flow.svg` | Lazy domain → subnet → group/node → detail navigation |
+| `runtime-architecture.svg` | Production services and transport boundaries |
+| `security-trust-boundaries.svg` | Browser/frontend/management/exporter/BMC trust zones |
+| `service-monitoring-flow.svg` | HTTP service discovery/watch → cache → incident engine |
+| `notification-pipeline.svg` | Snapshot/service/action evidence → stateful incident engine → durable outbox |
+| `report-center.svg` | Published snapshot → report worker → HTML/PDF library |
+| `feature-overview.svg` | Observe / manage / report / notify over shared provider and security boundaries |
+| `codebase-architecture.svg` | UI → internal service layer → provider/transport → managed systems/state |
 
-## Legacy diagrams
-
-The following filenames remain in the repository because they document or support legacy compatibility paths. They are **not** authoritative descriptions of the default runtime:
-
-| Infographic | Status |
-|---|---|
-| `ssh-collector-path.svg` | Legacy SSH collector only; explicit fallback/transition |
-| `collection-fanout.svg` | May contain SSH-era fan-out concepts; use `collection-pipeline.svg` for the current default |
-| old sequence diagrams that show BMC power gating an SSH probe | Historical/legacy unless regenerated to the exporter model |
-
-Do not link a legacy diagram from a current architecture guide without labeling it as legacy.
+Other UI and sequence SVGs in this directory remain published assets and must
+follow the same no-Mermaid rule.
 
 ## Regeneration
 
-Sources may be Mermaid (`.mmd`), Graphviz (`.dot`), or R scripts.
-
-- Mermaid: render with Mermaid CLI according to site tooling.
-- Graphviz: `dot -Tsvg`.
-- R sources: `Rscript <source.R>`.
-
-`collection-pipeline.mmd`, `collection-pipeline.dot`, and the generated collection-pipeline SVG have been reconciled to the API-first architecture.
-
-## Diagram rules
-
-When adding/updating diagrams:
-
-1. Show node telemetry as `COPS_MGMT -> HTTP -> node exporter -> local commands`.
-2. Show Slurm as `COPS_MGMT -> HTTP -> head exporter -> local Slurm CLI`.
-3. Show BMC separately as Redfish/LANplus.
-4. Label SSH collector paths as legacy/explicit fallback unless the diagram is an interactive-console diagram.
-5. Do not show SNMP switch/PDU/UPS polling as current until `SnmpProvider` exists in code/tests.
-6. Keep browser/frontend outside privileged collection execution.
-7. Preserve current-failure/independent-source semantics when visualizing merge.
-
-## Design system
-
-Keep diagrams accessible in light/dark viewers, use text labels in addition to color, and provide SVG `<title>`/`<desc>` text where practical.
+See [`regenerate/README.md`](regenerate/README.md). New figures should avoid
+browser-dependent rendering toolchains. Keep labels concise, include a `<title>`
+and `<desc>` for accessibility, and never embed secrets or site-specific live
+addresses in documentation graphics.
