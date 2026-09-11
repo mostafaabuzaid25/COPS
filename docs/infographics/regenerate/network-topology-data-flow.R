@@ -1,29 +1,25 @@
 #!/usr/bin/env Rscript
-# Generate docs/infographics/network-topology-data-flow.svg from the
-# network-topology.md "Data Flow" text diagram.  Pure base R graphics.
+# Generate docs/infographics/network-topology-data-flow.svg.
+# Current architecture: node HTTP exporter first; SNMP provider is future work.
 
 out_file <- file.path(dirname(dirname(getwd())), "infographics", "network-topology-data-flow.svg")
 if (Sys.getenv("COPS_INF_OUT") != "") out_file <- Sys.getenv("COPS_INF_OUT")
 
 steps <- list(
-  list(title = "SSH / OS",
-       desc = "COPS_SSH_PROBE, ip/ethtool/bridge/bonding/nmcli/resolv.conf/hostname/lldp"),
-  list(title = "Network Collector",
-       desc = "cops_parse_ssh_inventory, R/network.R"),
-  list(title = "Normalization",
-       desc = "CIDR parsing, interface classification, route/gateway/VLAN/BMC/LLDP normalization"),
+  list(title = "Node HTTP Exporter",
+       desc = "Local /sys + ip/ethtool/bridge/bonding/nmcli/resolv.conf/hostname/lldp evidence"),
+  list(title = "Network Normalization",
+       desc = "R/network.R parses interface, link, route, gateway, VLAN, BMC and LLDP evidence"),
   list(title = "Subnet / Interface / Route Model",
-       desc = "per-node and global data frames, indexes, tree_index, findings maps"),
+       desc = "Per-node and global tables, CIDR classification, indexes, tree_index and findings maps"),
   list(title = "Lightweight Flow Model",
-       desc = "cached NOC flow, lazy subnet children, tables, health findings"),
+       desc = "Cached NOC flow, lazy subnet children, tables and health findings"),
   list(title = "Dashboard + Topology + Tables + Reports",
-       desc = "")
+       desc = "Current model is node-evidence first; switch/PDU/UPS SNMP polling is not implemented yet")
 )
 
-# Canvas dimensions (abstract coordinate space)
 W <- 100
 H <- 120
-
 desc_width <- 48
 line_height <- 2.2
 pad_y <- 1.4
@@ -38,14 +34,11 @@ wrap_text <- function(text, width = desc_width) {
 
 box_height <- function(desc) {
   desc_lines <- wrap_text(desc)
-  n_desc <- length(desc_lines)
-  # title line + a small gap + description lines, plus padding top/bottom
-  (1 + 0.4 + max(n_desc, 0.5)) * line_height + 2 * pad_y
+  (1 + 0.4 + max(length(desc_lines), 0.5)) * line_height + 2 * pad_y
 }
 
 heights <- vapply(steps, function(s) box_height(s$desc), numeric(1))
 arrow_h <- 4
-
 total_h <- sum(heights) + arrow_h * (length(steps) - 1)
 y_top <- (H + total_h) / 2
 
