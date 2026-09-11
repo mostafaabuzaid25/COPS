@@ -45,6 +45,7 @@ import os
 import re
 import socketserver
 import subprocess
+import threading
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import urlparse
@@ -75,6 +76,7 @@ COMMANDS = {
     "power-stat": {"action": False},
     "slurm-drain": {"action": True},
     "slurm-resume": {"action": True},
+    "refresh": {"action": True, "background": True},
 }
 
 
@@ -145,6 +147,40 @@ def dispatch(command, args, actor="", reason=""):
     if spec is None:
         return envelope(False, status="unsupported",
                         message="unknown API command", detail=command), 404
+
+    if command == "refresh":
+        mode = args[0] if args else "full"
+        if mode not in ("fast", "full"):
+            return envelope(False, status="invalid_request",
+                            message="invalid refresh mode", detail=mode), 400
+        if mode == "full":
+            argv = [os.path.join(BASE, "bin", "cops-refresh"), "once"]
+        else:
+            argv = [COLLECT, "--slurm", "--force"]
+        log_path = os.environ.get("COPS_REFRESH_LOG",
+                                  "/var/log/cops-hpc-ops/refresh.log")
+        try:
+            os.makedirs(os.path.dirname(log_path), exist_ok=True)
+        except OSError:
+            pass
+        try:
+            with open(log_path, "a", encoding="utf-8") as logf:
+                logf.write("\n[%s] cops-api refresh %s started\n" %
+                           (datetime.now(timezone.utc).isoformat(), mode))
+                proc = subprocess.Popen(argv, stdout=logf,
+                                        stderr=subprocess.STDOUT,
+                                        start_new_session=True,
+                                        close_fds=True)
+                threading.Thread(target=lambda p: p.wait(),
+                                 args=(proc,), daemon=True).start()
+            return envelope(True, data={"state": "started",
+                                        "mode": mode,
+                                        "pid": proc.pid}), 202
+        except OSError as e:
+            return envelope(False, status="backend_failure",
+                            message="could not start refresh",
+                            detail=str(e)), 500
+
     for a in args:
         if not isinstance(a, str) or not NODE_RE.match(a):
             return envelope(False, status="invalid_request",

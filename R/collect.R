@@ -2559,7 +2559,20 @@ cops_parse_net_ethtool <- function(txt) {
         }
       }
     }
-    out[[nm]] <- info
+    if (is.null(out[[nm]])) {
+      out[[nm]] <- info
+    } else {
+      existing <- out[[nm]]
+      if (is.finite(info$speed) && !is.finite(existing$speed)) existing$speed <- info$speed
+      if (nzchar(info$duplex) && !nzchar(existing$duplex)) existing$duplex <- info$duplex
+      if (!is.na(info$link_detected) && is.na(existing$link_detected)) existing$link_detected <- info$link_detected
+      if (nzchar(info$driver) && !nzchar(existing$driver)) existing$driver <- info$driver
+      if (nzchar(info$firmware_version) && !nzchar(existing$firmware_version)) existing$firmware_version <- info$firmware_version
+      if (nzchar(info$bus_info) && !nzchar(existing$bus_info)) existing$bus_info <- info$bus_info
+      if (nzchar(info$model) && !nzchar(existing$model)) existing$model <- info$model
+      if (nzchar(info$vendor) && !nzchar(existing$vendor)) existing$vendor <- info$vendor
+      out[[nm]] <- existing
+    }
   }
   out
 }
@@ -4207,6 +4220,19 @@ cops_merge_collection <- function() {
                                       auto_unbox = TRUE),
     "\n}")
   cops_write_text_atomic(snapshot, file.path(COPS_MERGED_DIR, "all.json"))
+
+  # Serialize the parsed object to a native RDS cache so the Shiny app can load
+  # the snapshot in a fraction of the time needed to reparse the JSON.  This
+  # removes the multi-second event-loop freeze that causes 502s on full refresh.
+  rds_path <- file.path(COPS_MERGED_DIR, "all.rds")
+  rds_tmp <- paste0(rds_path, ".tmp")
+  tryCatch({
+    saveRDS(list(nodes = all_nodes,
+                 generated_at = ts,
+                 meta = list(node_count = length(all_nodes), generated_at = ts)),
+            rds_tmp)
+    file.rename(rds_tmp, rds_path)
+  }, error = function(e) unlink(rds_tmp))
 
   cops_write_source_state("merge", "done", nodes = length(all_nodes), message = "complete")
   cops_update_inventory_facts(racks, all_nodes)

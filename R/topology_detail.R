@@ -713,6 +713,8 @@ cops_detail_nic <- function(d, node = NULL, telemetry = NULL, history = NULL) {
     cops_kv("Driver", cops_or_dash(d$driver)),
     cops_kv("Firmware", cops_or_dash(d$firmware_version)),
     cops_kv("Bus / PCI", cops_or_dash(d$bus_info)),
+    cops_kv("Speed", if (is.finite(speed_mbps)) paste0(if (speed_mbps >= 1000) speed_mbps / 1000 else speed_mbps, " ", if (speed_mbps >= 1000) "Gb/s" else "Mb/s") else "—"),
+    cops_kv("Duplex", cops_or_dash(duplex, "—")),
     cops_kv("IPv4", cops_or_dash(d$ipv4)),
     cops_kv("Network", cops_or_dash(network)),
     cops_kv("Gateway", cops_or_dash(d$gateway))

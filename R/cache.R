@@ -103,6 +103,31 @@ cops_cache_read_path <- function(path) {
       }
     }
     if (!is.finite(info$size) || info$size <= 0) return(NULL)
+
+    # Prefer a native RDS snapshot when available: it is parsed in a fraction
+    # of the time needed for a large JSON file and eliminates the multi-second
+    # UI freeze that causes the reverse proxy to 502 during a full refresh.
+    rds_path <- paste0(tools::file_path_sans_ext(path), ".rds")
+    rds_info <- if (file.exists(rds_path)) file.info(rds_path) else NULL
+    use_rds <- !is.null(rds_info) && is.finite(rds_info$size) &&
+               rds_info$size > 0 &&
+               as.numeric(difftime(rds_info$mtime, info$mtime, units = "secs")) >= -2
+    if (use_rds) {
+      data <- tryCatch(readRDS(rds_path), error = function(e) NULL)
+      if (is.list(data) && !is.null(data$nodes)) {
+        COPS_SNAPSHOT_CACHE[[key]] <- list(
+          file_id = file_id,
+          content_id = digest::digest(path, algo = "xxhash64", file = TRUE),
+          data = data,
+          accessed_at = Sys.time()
+        )
+        cops_snapshot_cache_prune()
+        COPS_CACHE_LAST <<- list(path = path, mtime = info$mtime, size = info$size,
+                                data = data)
+        return(data)
+      }
+    }
+
     # Let jsonlite stream from the file instead of allocating a second 47 MB
     # character vector and then pasting it into a third copy.
     envelope <- jsonlite::fromJSON(path, simplifyVector = FALSE,
@@ -221,20 +246,33 @@ cops_cache_start_refresh <- function(interval = 60) {
 #' Trigger an immediate one-shot refresh (non-blocking).
 #' @param mode  "fast" = Slurm only (seconds), "full" = IPMI+SSH+Slurm (minutes)
 cops_cache_refresh_now <- function(mode = "fast") {
+  mode <- match.arg(mode, c("fast", "full"))
+
+  # API-first path: ask the local cops-api to start a background refresh.
+  # This keeps the Shiny worker from spawning heavy collectors directly.
+  if (nzchar(COPS_CONFIG$api_base) && exists("cops_api_refresh", mode = "function")) {
+    res <- tryCatch(cops_api_refresh(mode, actor = Sys.getenv("COPS_ACTOR", "")),
+                    error = function(e) list(ok = FALSE, output = conditionMessage(e)))
+    if (isTRUE(res$ok)) return(invisible(TRUE))
+  }
+
   script <- file.path(getwd(), "bin", "cops-refresh")
-  if (!file.exists(script)) return()
+  collector <- COPS_CONFIG$collector
   if (mode == "full") {
+    if (!file.exists(script)) return(invisible(FALSE))
     system2(script, "once",
             stdout = cops_site()$refresh_log,
             stderr = cops_site()$refresh_log,
             wait = FALSE)
   } else {
-    # Fast: Slurm only.  Do not wait for the slow IPMI/SSH sweep.
-    system2(script, c("--slurm", "--force"),
+    # Fast: Slurm only.  Run the collector directly, not the refresh daemon.
+    if (!file.exists(collector)) return(invisible(FALSE))
+    system2(collector, c("--slurm", "--force"),
             stdout = cops_site()$refresh_log,
             stderr = cops_site()$refresh_log,
             wait = FALSE)
   }
+  invisible(TRUE)
 }
 
 # =============================================================================

@@ -3783,6 +3783,10 @@ server <- function(input, output, session) {
   })
 
   do_power <- function(act) {
+    if (isTRUE(power_running())) {
+      showNotification("A power action is already running for this session", type = "warning", duration = 4)
+      return()
+    }
     actor <- cops_or_dash(session_user(), "")
     decision <- cops_power_confirmation_validate(
       act, current_node = current_node(), actor = actor)
@@ -3806,108 +3810,149 @@ server <- function(input, output, session) {
     target_state <- switch(cmd, on = "on", off = "off", "on")
     showNotification(paste(toupper(cmd), "power queued for", node), type = "message", duration = 2)
 
-    on.exit(power_running(FALSE))
+    state <- new.env(parent = emptyenv())
+    state$stage <- "send"
+    state$cmd <- cmd
+    state$node <- node
+    state$actor <- actor
+    state$job_id <- job_id
+    state$target_state <- target_state
+    state$attempt <- 1L
+    state$current <- NULL
 
-    res <- withProgress(message = paste(toupper(cmd), "node power"),
-                        detail = "sending command...", value = 0, {
-      # Send the power command. If the backend is slow, retry briefly instead
-      # of failing immediately with the old 180s timeout message.
-      r <- cops_api_power(node, cmd, actor = actor, timeout = 30)
-      for (attempt in seq_len(12L)) {
-        if (isTRUE(r$ok)) break
-        if (!grepl("did not respond|timeout|pending|still processing",
-                   r$output, ignore.case = TRUE)) break
-        setProgress(0.1, detail = "backend is slow; retrying...")
-        cops_job_update(job_id, "running", 0.1, "backend is slow; retrying")
-        Sys.sleep(5)
-        r <- cops_api_power(node, cmd, actor = actor, timeout = 30)
+    power_step <- function() {
+      if (identical(state$stage, "send")) {
+        r <- cops_api_power(state$node, state$cmd, actor = state$actor, timeout = 30)
+        if (isTRUE(r$ok)) {
+          state$current <- r
+          wait_s <- switch(state$cmd, off = 12, reset = 10, cycle = 10, 2)
+          cops_job_update(state$job_id, "running", 0.25,
+                          paste0("waiting ", wait_s, "s before confirming..."))
+          state$stage <- "wait"
+          later::later(power_step, wait_s)
+          return()
+        }
+        if (state$attempt < 12L &&
+            grepl("did not respond|timeout|pending|still processing",
+                  r$output, ignore.case = TRUE)) {
+          state$attempt <- state$attempt + 1L
+          cops_job_update(state$job_id, "running", 0.1, "backend is slow; retrying...")
+          later::later(power_step, 5)
+          return()
+        }
+        state$current <- r
+        state$stage <- "finish"
+        power_step()
+        return()
       }
-      if (!isTRUE(r$ok)) return(r)
-
-      # Give the chassis time to actually change state before curling it
-      # again (especially important for off/reset/cycle).
-      wait_s <- switch(cmd, off = 12, reset = 10, cycle = 10, 2)
-      if (wait_s > 0L) {
-        setProgress(0.25, detail = paste0("waiting ", wait_s, "s before confirming..."))
-        cops_job_update(job_id, "running", 0.25,
-                        paste0("waiting ", wait_s, "s before confirming"))
-        Sys.sleep(wait_s)
+      if (identical(state$stage, "wait")) {
+        state$stage <- "confirm"
+        state$attempt <- 1L
+        cops_job_update(state$job_id, "running", 0.3, "confirming power state...")
+        later::later(power_step, 0)
+        return()
       }
-
-      # Wait until the actual power state matches the target.
-      current <- r
-      max_poll <- 60L
-      for (i in seq_len(max_poll)) {
-        if (i > 1L) current <- cops_api_power(node, "stat", actor = actor, timeout = 10)
+      if (identical(state$stage, "confirm")) {
+        max_poll <- 60L
+        if (state$attempt > max_poll) {
+          state$current <- list(
+            ok = FALSE,
+            output = paste0("Power state did not reach ", state$target_state,
+                            " within the polling window. Last state: ",
+                            cops_or_dash(state$current$state, "unknown")),
+            state = cops_or_dash(state$current$state, "unknown"))
+          state$stage <- "finish"
+          power_step()
+          return()
+        }
+        if (state$attempt > 1L) {
+          current <- cops_api_power(state$node, "stat", actor = state$actor, timeout = 10)
+        } else {
+          current <- state$current
+        }
         if (!isTRUE(current$ok)) {
-          setProgress(0.9, detail = "waiting for node to become accessible...")
-          cops_job_update(job_id, "running", 0.85,
-                          "waiting for node to become accessible")
-          Sys.sleep(3)
-          next
+          cops_job_update(state$job_id, "running", 0.85,
+                          "waiting for node to become accessible...")
+          state$current <- current
+          state$attempt <- state$attempt + 1L
+          later::later(power_step, 3)
+          return()
         }
-        pct <- 0.3 + 0.6 * (i / max_poll)
-        setProgress(pct, detail = paste0("state: ", current$state))
-        cops_job_update(job_id, "running", pct,
+        pct <- 0.3 + 0.6 * (state$attempt / max_poll)
+        cops_job_update(state$job_id, "running", pct,
                         paste0("state: ", current$state))
-        if (identical(current$state, target_state)) {
-          current$output <- paste0(toupper(cmd), " confirmed; power state is ", current$state)
-          return(current)
+        if (identical(current$state, state$target_state)) {
+          current$output <- paste0(toupper(state$cmd), " confirmed; power state is ", current$state)
+          state$current <- current
+          state$stage <- "finish"
+          power_step()
+          return()
         }
-        if (identical(cmd, "reset") && i > 30L && identical(current$state, "on")) {
+        if (identical(state$cmd, "reset") && state$attempt > 30L &&
+            identical(current$state, "on")) {
           current$output <- paste0("Reset confirmed; power state is ", current$state)
-          return(current)
+          state$current <- current
+          state$stage <- "finish"
+          power_step()
+          return()
         }
-        Sys.sleep(3)
+        state$current <- current
+        state$attempt <- state$attempt + 1L
+        later::later(power_step, 3)
+        return()
       }
-      list(ok = FALSE,
-           output = paste0("Power state did not reach ", target_state,
-                           " within the polling window. Last state: ",
-                           cops_or_dash(current$state, "unknown")),
-           state = cops_or_dash(current$state, "unknown"))
-    })
-    power_result(res)
-    cops_job_update(job_id, if (isTRUE(res$ok)) "done" else "failed",
-                    if (isTRUE(res$ok)) 1 else 0.95, res$output)
-    cops_audit_log("power_result", target = node, reason = cmd,
-                   result = if (isTRUE(res$ok)) "success" else "failed",
-                   actor = actor, session_id = session_id, email = FALSE)
-    if (res$ok) {
-      nd <- node_data()
-      if (!is.null(nd)) {
-        old_state <- cops_or_dash(nd$bmc$power_state, "unknown")
-        new_state <- cops_or_dash(res$state, if (cmd == "reset") "rebooting" else cmd)
-        nd$bmc$power_state <- new_state
-        node_data(nd)
+      if (identical(state$stage, "finish")) {
+        res <- state$current
+        power_result(res)
+        cops_job_update(state$job_id, if (isTRUE(res$ok)) "done" else "failed",
+                        if (isTRUE(res$ok)) 1 else 0.95, res$output)
+        cops_audit_log("power_result", target = state$node, reason = state$cmd,
+                       result = if (isTRUE(res$ok)) "success" else "failed",
+                       actor = state$actor, session_id = session_id, email = FALSE)
+        power_running(FALSE)
+        if (res$ok) {
+          nd <- node_data()
+          if (!is.null(nd)) {
+            old_state <- cops_or_dash(nd$bmc$power_state, "unknown")
+            new_state <- cops_or_dash(res$state, if (state$cmd == "reset") "rebooting" else state$cmd)
+            nd$bmc$power_state <- new_state
+            node_data(nd)
 
-        if (isTRUE(cops_notify_rule("power_actions")$enabled)) {
-          tryCatch({
-            ev <- cops_notify_event(
-              event_type = "IPMI_POWER",
-              category = "POWER",
-              severity = "WARNING",
-              status = "OPEN",
-              summary = paste0("Power ", cmd, " on ", cops_or_dash(nd$hostname, node)),
-              details = cops_or_dash(res$output, ""),
-              hostname = cops_or_dash(nd$hostname, node),
-              cluster = cops_or_dash(nd$cluster, ""),
-              component = "IPMI",
-              previous_value = old_state,
-              current_value = new_state,
-              recommendation = "Verify node power state before further action.",
-              snapshot_timestamp = format(Sys.time(), "%Y-%m-%d %H:%M:%S %Z")
-            )
-            cops_notify_queue_event(ev)
-            cops_notify_process_outbox(limit = 5)
-          }, error = function(e) {
-            cops_notify_log("power notify failed: ", conditionMessage(e))
-          })
+            if (isTRUE(cops_notify_rule("power_actions")$enabled)) {
+              tryCatch({
+                ev <- cops_notify_event(
+                  event_type = "IPMI_POWER",
+                  category = "POWER",
+                  severity = "WARNING",
+                  status = "OPEN",
+                  summary = paste0("Power ", state$cmd, " on ", cops_or_dash(nd$hostname, state$node)),
+                  details = cops_or_dash(res$output, ""),
+                  hostname = cops_or_dash(nd$hostname, state$node),
+                  cluster = cops_or_dash(nd$cluster, ""),
+                  component = "IPMI",
+                  previous_value = old_state,
+                  current_value = new_state,
+                  recommendation = "Verify node power state before further action.",
+                  snapshot_timestamp = format(Sys.time(), "%Y-%m-%d %H:%M:%S %Z")
+                )
+                cops_notify_queue_event(ev)
+                cops_notify_process_outbox(limit = 5)
+              }, error = function(e) {
+                cops_notify_log("power notify failed: ", conditionMessage(e))
+              })
+            }
+          }
         }
       }
     }
+    later::later(power_step, 0)
   }
 
   do_maintain <- function(act) {
+    if (isTRUE(maint_running())) {
+      showNotification("A maintenance action is already running for this session", type = "warning", duration = 4)
+      return()
+    }
     action <- act$action
     node <- act$node
     actor <- cops_or_dash(session_user(), "")
@@ -3954,142 +3999,178 @@ server <- function(input, output, session) {
     target_drain <- action == "drain"
     showNotification(paste(toupper(action), "Slurm queued for", node), type = "message", duration = 2)
 
-    on.exit(maint_running(FALSE))
+    state <- new.env(parent = emptyenv())
+    state$stage <- "precheck"
+    state$action <- action
+    state$node <- node
+    state$key <- key
+    state$cluster <- cluster
+    state$actor <- actor
+    state$reason <- reason
+    state$job_id <- job_id
+    state$target_drain <- target_drain
+    state$attempt <- 1L
+    state$r <- NULL
 
-    res <- withProgress(message = paste(toupper(action), "Slurm node"),
-                        detail = "checking current state...", value = 0, {
-      r <- NULL
-      current <- cops_slurm_confirm_state(key)
-      if (isTRUE(current$ok)) {
-        is_drain <- current$state %in% c("DRAIN", "DRAINED", "DRAINING") ||
-                    any(grepl("DRAIN", as.character(current$state_flags)))
-        if (action == "drain" && is_drain) {
-          r <- list(ok = FALSE, output = paste0(current$output, " - already drained"))
-        } else if (action == "resume" && !is_drain) {
-          r <- list(ok = FALSE, output = paste0(current$output, " - already resumed"))
-        }
-      }
-      if (is.null(r)) {
-        setProgress(0.2, detail = "contacting head node...")
-        r <- if (action == "drain") {
-          cops_svc_slurm_drain(cluster, key, reason, actor)
-        } else {
-          cops_svc_slurm_resume(cluster, key, actor)
-        }
-        # Retry briefly if the head node is slow, replacing the 180s hard error.
-        for (attempt in seq_len(12L)) {
-          if (isTRUE(r$ok)) break
-          if (!grepl("did not respond|timeout|pending|still processing",
-                     cops_or_dash(r$output, ""), ignore.case = TRUE)) break
-          setProgress(0.3, detail = "head node is slow; retrying...")
-          cops_job_update(job_id, "running", 0.25, "head node slow; retrying")
-          Sys.sleep(5)
-          r <- if (action == "drain") {
-            cops_svc_slurm_drain(cluster, key, reason, actor)
-          } else {
-            cops_svc_slurm_resume(cluster, key, actor)
+    maintain_step <- function() {
+      if (identical(state$stage, "precheck")) {
+        current <- cops_slurm_confirm_state(state$key)
+        if (isTRUE(current$ok)) {
+          is_drain <- current$state %in% c("DRAIN", "DRAINED", "DRAINING") ||
+                      any(grepl("DRAIN", as.character(current$state_flags)))
+          if (state$action == "drain" && is_drain) {
+            state$r <- list(ok = FALSE, output = paste0(current$output, " - already drained"))
+            state$stage <- "finish"
+            maintain_step()
+            return()
           }
+          if (state$action == "resume" && !is_drain) {
+            state$r <- list(ok = FALSE, output = paste0(current$output, " - already resumed"))
+            state$stage <- "finish"
+            maintain_step()
+            return()
+          }
+        }
+        state$stage <- "send"
+        state$attempt <- 1L
+        cops_job_update(state$job_id, "running", 0.2, "contacting head node...")
+        later::later(maintain_step, 0)
+        return()
+      }
+      if (identical(state$stage, "send")) {
+        r <- if (state$action == "drain") {
+          cops_svc_slurm_drain(state$cluster, state$key, state$reason, state$actor)
+        } else {
+          cops_svc_slurm_resume(state$cluster, state$key, state$actor)
         }
         if (isTRUE(r$ok)) {
-          # Poll the exporter until the real Slurm state matches.
-          max_poll <- 60L
-          for (i in seq_len(max_poll)) {
-            confirm <- cops_slurm_confirm_state(key)
-            if (isTRUE(confirm$ok)) {
-              is_drain <- confirm$state %in% c("DRAIN", "DRAINED", "DRAINING") ||
-                          any(grepl("DRAIN", as.character(confirm$state_flags)))
-              reached <- (target_drain && is_drain) || (!target_drain && !is_drain)
-              pct <- 0.4 + 0.55 * (i / max_poll)
-              setProgress(pct,
-                          detail = paste0("state: ", cops_or_dash(confirm$state, "unknown")))
-              cops_job_update(job_id, "running", pct,
-                              paste0("state: ", cops_or_dash(confirm$state, "unknown")))
-              if (reached) {
-                r$state <- confirm$state
-                r$state_flags <- confirm$state_flags
-                r$reason <- confirm$reason
-                r$output <- paste0(confirm$output,
-                                   if (nzchar(confirm$reason)) paste0(" (", confirm$reason, ")") else "")
-                return(r)
-              }
-            } else {
-              setProgress(0.9, detail = "waiting for node to become accessible...")
-              cops_job_update(job_id, "running", 0.85, "waiting for node")
-            }
-            Sys.sleep(3)
-          }
-          r <- list(ok = FALSE,
-                    output = paste0("Slurm state did not reach ",
-                                    if (target_drain) "DRAINED" else "IDLE/RESUMED",
-                                    " within the polling window"))
+          state$r <- r
+          state$stage <- "confirm"
+          state$attempt <- 1L
+          cops_job_update(state$job_id, "running", 0.4, "checking Slurm state...")
+          later::later(maintain_step, 0)
+          return()
         }
+        if (state$attempt < 12L &&
+            grepl("did not respond|timeout|pending|still processing",
+                  cops_or_dash(r$output, ""), ignore.case = TRUE)) {
+          state$attempt <- state$attempt + 1L
+          cops_job_update(state$job_id, "running", 0.25, "head node is slow; retrying...")
+          later::later(maintain_step, 5)
+          return()
+        }
+        state$r <- r
+        state$stage <- "finish"
+        maintain_step()
+        return()
       }
-      r
-    })
-    maint_result(res)
-    cops_job_update(job_id, if (isTRUE(res$ok)) "done" else "failed",
-                    if (isTRUE(res$ok)) 1 else 0.95, res$output)
-    cops_audit_log("slurm_maintain", target = node, reason = action,
-                   result = if (isTRUE(res$ok)) "success" else "failed",
-                   actor = actor, session_id = session_id, email = FALSE)
-    # Update the Slurm state from the exporter's confirmed state so the user
-    # sees the actual node state immediately, before the next collection refresh.
-    if (res$ok) {
-      new_state <- tolower(cops_or_dash(res$state, if (action == "drain") "drain" else "idle"))
-      new_state_upper <- toupper(new_state)
-      nd <- node_data()
-      if (!is.null(nd)) {
-        old_state <- cops_or_dash(nd$slurm$state, "")
-        nd$slurm$state <- new_state
-        node_data(nd)
-
-        # Update the global snapshot so rack view updates immediately.
-        snap <- isolate(raw_snapshot())
-        if (!is.null(snap) && is.list(snap$nodes) && !is.null(snap$nodes[[node]])) {
-          if (is.list(snap$nodes[[node]]$slurm)) {
-            snap$nodes[[node]]$slurm$state <- new_state_upper
-            snap$nodes[[node]]$slurm$state_base <- new_state_upper
-            snap$nodes[[node]]$slurm$state_flags <- if (!is.null(res$state_flags) && length(res$state_flags) > 0L) as.character(res$state_flags) else character(0)
-            snap$nodes[[node]]$slurm$reason <- if (action == "drain") reason else cops_or_dash(res$reason, "")
-            snap$nodes[[node]]$slurm$collected_at <- format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")
+      if (identical(state$stage, "confirm")) {
+        max_poll <- 60L
+        if (state$attempt > max_poll) {
+          state$r <- list(ok = FALSE,
+                          output = paste0("Slurm state did not reach ",
+                                          if (state$target_drain) "DRAINED" else "IDLE/RESUMED",
+                                          " within the polling window"))
+          state$stage <- "finish"
+          maintain_step()
+          return()
+        }
+        confirm <- cops_slurm_confirm_state(state$key)
+        if (isTRUE(confirm$ok)) {
+          is_drain <- confirm$state %in% c("DRAIN", "DRAINED", "DRAINING") ||
+                      any(grepl("DRAIN", as.character(confirm$state_flags)))
+          reached <- (state$target_drain && is_drain) || (!state$target_drain && !is_drain)
+          pct <- 0.4 + 0.55 * (state$attempt / max_poll)
+          cops_job_update(state$job_id, "running", pct,
+                          paste0("state: ", cops_or_dash(confirm$state, "unknown")))
+          if (reached) {
+            state$r <- confirm
+            state$r$state <- confirm$state
+            state$r$state_flags <- confirm$state_flags
+            state$r$reason <- confirm$reason
+            state$r$output <- paste0(confirm$output,
+                                     if (nzchar(confirm$reason)) paste0(" (", confirm$reason, ")") else "")
+            state$stage <- "finish"
+            maintain_step()
+            return()
           }
-          raw_snapshot(snap)
-          # Use the current on-disk content id as the hash so reactivePoll
-          # does not overwrite this manual update until the file itself changes.
-          snapshot_hash(cops_cache_content_id())
-          # Force an immediate recomputation of the cached rack view using the
-          # new raw_snapshot without changing the hash again.
-          maint_revision(isolate(maint_revision()) + 1L)
-          # Request a fast Slurm-only refresh so the on-disk snapshot is
-          # updated for all sessions/viewers, not just this browser session.
-          tryCatch(cops_cache_refresh_now("fast"), error = function(e) NULL)
+        } else {
+          cops_job_update(state$job_id, "running", 0.85, "waiting for node")
         }
+        if (state$attempt == max_poll) {
+          state$r <- list(ok = FALSE,
+                          output = paste0("Slurm state did not reach ",
+                                          if (state$target_drain) "DRAINED" else "IDLE/RESUMED",
+                                          " within the polling window"))
+          state$stage <- "finish"
+          maintain_step()
+          return()
+        }
+        state$attempt <- state$attempt + 1L
+        later::later(maintain_step, 3)
+        return()
+      }
+      if (identical(state$stage, "finish")) {
+        res <- if (is.null(state$r)) list(ok = FALSE, output = "Maintenance action did not produce a result") else state$r
+        maint_result(res)
+        cops_job_update(state$job_id, if (isTRUE(res$ok)) "done" else "failed",
+                        if (isTRUE(res$ok)) 1 else 0.95, res$output)
+        cops_audit_log("slurm_maintain", target = state$node, reason = state$action,
+                       result = if (isTRUE(res$ok)) "success" else "failed",
+                       actor = state$actor, session_id = session_id, email = FALSE)
+        if (res$ok) {
+          new_state <- tolower(cops_or_dash(res$state, if (state$action == "drain") "drain" else "idle"))
+          new_state_upper <- toupper(new_state)
+          nd <- node_data()
+          if (!is.null(nd)) {
+            old_state <- cops_or_dash(nd$slurm$state, "")
+            nd$slurm$state <- new_state
+            node_data(nd)
 
-        if (isTRUE(cops_notify_rule("maintenance_actions")$enabled)) {
-          new_state <- toupper(action)
-          tryCatch({
-            ev <- cops_notify_event(
-              event_type = "SLURM_MAINTAIN",
-              category = "MAINT",
-              severity = if (action == "drain") "WARNING" else "INFO",
-              status = "OPEN",
-              summary = paste0(cops_or_dash(nd$hostname, node), " ", action, "ed"),
-              details = reason,
-              hostname = cops_or_dash(nd$hostname, node),
-              cluster = cops_or_dash(nd$cluster, ""),
-              previous_value = old_state,
-              current_value = new_state,
-              recommendation = if (action == "drain") "Review Slurm state and drain reason." else "Node has resumed scheduling.",
-              snapshot_timestamp = format(Sys.time(), "%Y-%m-%d %H:%M:%S %Z")
-            )
-            cops_notify_queue_event(ev)
-            cops_notify_process_outbox(limit = 5)
-          }, error = function(e) {
-            cops_notify_log("maintenance notify failed: ", conditionMessage(e))
-          })
+            snap <- isolate(raw_snapshot())
+            if (!is.null(snap) && is.list(snap$nodes) && !is.null(snap$nodes[[state$node]])) {
+              if (is.list(snap$nodes[[state$node]]$slurm)) {
+                snap$nodes[[state$node]]$slurm$state <- new_state_upper
+                snap$nodes[[state$node]]$slurm$state_base <- new_state_upper
+                snap$nodes[[state$node]]$slurm$state_flags <- if (!is.null(res$state_flags) && length(res$state_flags) > 0L) as.character(res$state_flags) else character(0)
+                snap$nodes[[state$node]]$slurm$reason <- if (state$action == "drain") state$reason else cops_or_dash(res$reason, "")
+                snap$nodes[[state$node]]$slurm$collected_at <- format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z")
+              }
+              raw_snapshot(snap)
+              snapshot_hash(cops_cache_content_id())
+              maint_revision(isolate(maint_revision()) + 1L)
+              tryCatch(cops_cache_refresh_now("fast"), error = function(e) NULL)
+            }
+
+            if (isTRUE(cops_notify_rule("maintenance_actions")$enabled)) {
+              new_state <- toupper(state$action)
+              tryCatch({
+                ev <- cops_notify_event(
+                  event_type = "SLURM_MAINTAIN",
+                  category = "MAINT",
+                  severity = if (state$action == "drain") "WARNING" else "INFO",
+                  status = "OPEN",
+                  summary = paste0(cops_or_dash(nd$hostname, state$node), " ", state$action, "ed"),
+                  details = state$reason,
+                  hostname = cops_or_dash(nd$hostname, state$node),
+                  cluster = cops_or_dash(nd$cluster, ""),
+                  previous_value = old_state,
+                  current_value = new_state,
+                  recommendation = if (state$action == "drain") "Review Slurm state and drain reason." else "Node has resumed scheduling.",
+                  snapshot_timestamp = format(Sys.time(), "%Y-%m-%d %H:%M:%S %Z")
+                )
+                cops_notify_queue_event(ev)
+                cops_notify_process_outbox(limit = 5)
+              }, error = function(e) {
+                cops_notify_log("maintenance notify failed: ", conditionMessage(e))
+              })
+            }
+          }
         }
+        maint_running(FALSE)
       }
     }
+    later::later(maintain_step, 0)
   }
 
   # --- SOL console handlers -------------------------------------------------
