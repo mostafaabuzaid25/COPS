@@ -4,165 +4,142 @@
 
 ## Overview
 
-BMC collection provides out-of-band hardware telemetry: power state, sensor
-readings, system event log, field replaceable unit data, and management
-controller info. `bin/cops-collect-one-node` queries Redfish HTTPS first and
-falls back to `ipmitool -I lanplus` locally on <COPS_MGMT>, fanned out with
-`xargs -P` when the legacy fallback is used.
+BMC collection is out-of-band and independent of node OS telemetry.
 
-## Collection phases
+COPS uses two BMC-side mechanisms:
 
-### Phase 1: Power discovery
+1. **Redfish HTTPS** for supported telemetry/resources.
+2. **`ipmitool -I lanplus` from `<COPS_MGMT>`** as the compatibility/fallback path and for current power/SOL workflows.
 
-`cops_discover_ipmi_power()` queries `/redfish/v1/Systems` first, then falls
-back to `ipmitool chassis power status` against every BMC in the inventory.
-Each BMC is tried with configured Redfish or IPMI credential profiles until one
-succeeds. The matching profile ID is stored for subsequent telemetry passes.
+Normal BMC collection does not require SSH to the compute node.
 
-Power states:
+See [Data Acquisition and Command Execution](data-acquisition.md) for the complete execution matrix.
 
-| State | Detection |
-|---|---|
-| `on` | Redfish `PowerState: On` or output contains "Power is on" |
-| `off` | Redfish `PowerState: Off` or output contains "Power is off" |
-| `bmc_unreachable` | Timeout, no route, connection refused, cannot connect |
-| `unknown` | Unclassifiable response |
+## Redfish telemetry
 
-### Phase 2: Detailed telemetry
+Where the firmware exposes the required resources, COPS queries paths such as:
 
-`cops_collect_ipmi_details()` runs for nodes with `power=on` or `power=off`
-only. Each node gets Redfish Chassis/Thermal resources when available, plus five
-`ipmitool` subcommands as fallback, in a single worker:
+```text
+/redfish/v1/Systems
+/redfish/v1/Systems/<system>
+<chassis>/Thermal
+<manager resource>
+```
 
-| Source | Data collected |
-|---|---|
-| Redfish Thermal | Temperatures, fans, power — preferred, faster, and does not consume an IPMI session. |
-| Redfish Chassis | Product info, FRU, power state, managed-by links. |
-| `sdr list` (fallback) | IPMI sensor data records — temperatures, fans, power, CPU/MEM usage. Value+unit in field 2 (e.g. `8280 RPM`). |
-| `sdr type temperature` (fallback) | IPMI temperature records only (`Inlet Temp \| 04h \| ok \| 7.1 \| 24 degrees C`). Used for temperature parsing; replaced `sensor list`, which walked the full repository (~16 s vs ~2 s on iDRAC7/8). |
-| `fru print 0` (fallback) | Field replaceable unit — **only Builtin FRU Device (ID 0)** is the server. Parsing all FRU devices and letting the last win reports a NIC as the node model. |
-| `sel elist last 50` (fallback) | System event log — bounded to last 50 entries. Aged Dell BMCs hold thousands of entries; a full elist would dominate per-node cost. Redfish SEL is not universally available. |
-| `mc info` (fallback) | Management controller — manufacturer name, firmware revision. |
+Redfish can provide:
 
-> **Both `sdr list` and `sdr type temperature` are collected on purpose.**
-> `sdr list` (value+unit in field 2) feeds the fan parser and the
-> power/CPU/memory regexes. `sdr type temperature` feeds
-> `cops_ipmi_temperatures()`, which parses both the historical `sensor list`
-> format and the sdr-type format. Do not reintroduce `sensor list` in the
-> bulk pass — it walks the full sensor repository and costs ~16 s per node on
-> iDRAC7/8-era BMCs versus ~2 s for the per-type walk.
+- current power state
+- temperatures and fans
+- product/model/serial information
+- manufacturer
+- management-controller firmware
 
-## SEL bounding
+Redfish availability varies by BMC generation/vendor. Missing Redfish resources do not justify inventing values.
 
-Bulk SEL is bounded to `sel elist last 50`. Records carry `bounded = TRUE`
-and `window = 50`, so `sel$count` is a **recent-window size**, never a
-lifetime total. Full SEL is available on demand via the node drawer's SEL
-tab refresh button.
+## LANplus fallback
 
-> Every Dell node carries ≥1 benign SEL entry. Warning on SEL count alone
-> would mark all nodes WARNING, so only actual severities escalate.
+When Redfish cannot supply the required evidence, `ipmitool` executes locally on `<COPS_MGMT>`, which has direct network access to BMC subnets.
+
+Typical reads are:
+
+```bash
+ipmitool ... chassis power status
+ipmitool ... sdr list
+ipmitool ... sdr type temperature
+ipmitool ... fru print 0
+ipmitool ... sel elist last 50
+ipmitool ... mc info
+```
+
+The application frontend never directly executes `ipmitool`.
 
 ## Credential handling
 
-### Storage
+BMC credentials live in the configured root-only credential file outside git.
 
-BMC credentials live in a **root-only file** on <COPS_MGMT>
-(`<COPS_BMC_CREDS_FILE>`, mode `0600`), outside git. The file is
-referenced by path from `clusters.json` (`ipmi.creds_file`).
-
-### Transport
-
-The password **never** enters an R object, command argument, source record,
-or log. `ipmitool` receives it only through:
-
-1. <COPS_MGMT> reads the credential file with Python (`json.load`)
-2. The password is exported as `IPMI_PASSWORD` environment variable
-3. `ipmitool` reads it with `-E` (environment)
+The password is supplied through the environment:
 
 ```bash
-# Correct — password in environment, not visible in ps
-IPMI_PASSWORD=$(python3 -c "import json;print(json.load(open('$CREDS_FILE'))['password'])")
-export IPMI_PASSWORD
-ipmitool -I lanplus -H "$BMC" -U "$USER" -E chassis power status
-
-# WRONG — password visible in process list to any local user
-ipmitool -I lanplus -H "$BMC" -U "$USER" -P "$PASSWORD" chassis power status
+IPMI_PASSWORD=...
+ipmitool -I lanplus -H <bmc> -U <user> -E ...
 ```
 
-**Never use `-P`.** It puts the secret in the process list where any local
-user can read it with `ps`.
+Never use `-P`; it exposes the password in process arguments.
 
-### Profile rotation
+Credential material must not appear in:
 
-The credential file supports multiple profiles (username/password pairs).
-Power discovery tries each profile until one succeeds and stores the matching
-profile ID per node (`cops_remember_bmc_profiles()`). Subsequent telemetry
-passes use the remembered profile first, falling back to the first profile
-if the affinity is lost.
+- source code
+- browser responses
+- collection JSON
+- command argv
+- logs/audit text
+- rack/inventory CSVs
 
-### What never contains credentials
+## Current power actions
 
-- R source code
-- Shiny UI / browser responses
-- Rack CSV
-- Git repository
-- Command-line arguments (`ps` visible)
-- Audit logs
-- Collection JSON records
+The current power executor is local LANplus on `<COPS_MGMT>`.
 
-## In-band vs out-of-band access
+Supported command shapes include:
 
-### Out-of-band (OOB)
+```bash
+ipmitool ... chassis power on
+ipmitool ... chassis power off
+ipmitool ... chassis power reset
+ipmitool ... chassis power cycle
+ipmitool ... chassis power status
+```
 
-The primary path: Redfish HTTPS to `<BMC_IP>`. When Redfish is unavailable,
-the fallback is `ipmitool -I lanplus -H <BMC_IP>` run locally on <COPS_MGMT>.
-Both work for powered-on **and** powered-off nodes; `ipmitool` is required for
-SOL console.
+Do **not** describe current power mutation as Redfish-first. Redfish is used in collection where supported; the current action executor reuses the LANplus/IPMI command builder.
 
-### In-band
+Power mutation remains protected by the higher-level safety boundary: exact authorization, LIVE/fresh scheduler evidence, drain/job checks where required, confirmation binding, and audit.
 
-When in-band IPMI via `pdsh` is used as a fallback, it:
+## SEL
 
-- Runs `ipmitool` on the compute node itself (via local pdsh from <COPS_MGMT>)
-- Requires a running OS — **cannot** serve powered-off nodes or SOL console
-- Is tagged `source=ipmi_inband`, `access=in_band`, with a `limitation` string
+### Bulk OOB SEL
 
-## Power control
+The fleet/BMC collector uses a bounded recent window:
 
-Single-node power control (`cops_ipmi_power()`) prefers Redfish power control
-when available and falls back to `ipmitool chassis power <on|off|reset|status>`
-locally on <COPS_MGMT>. The BMC IP is resolved from
-`bmc_map.txt` using the **legacy** node name.
+```bash
+ipmitool ... sel elist last 50
+```
 
-### Drain interlock
+The result is a recent window, not a lifetime SEL count.
 
-State-changing power commands (`on`, `off`, `reset`) are only permitted when
-Slurm has intentionally removed the node from scheduling (DRAIN/DRAINED/
-DRAINING base state or +DRAIN flag). This is a hard safety rule enforced
-both in the UI and in `cops_ipmi_power()`.
+### Live in-band SEL
 
-| Slurm state | Power control |
-|---|---|
-| IDLE, MIXED, ALLOCATED, DOWN (without DRAIN) | **Locked** — "SCHEDULING ACTIVE · POWER CONTROL LOCKED" |
-| DRAIN, DRAINED, DRAINING, IDLE+DRAIN, DOWN+DRAIN | **Enabled** — "DRAINED · POWER CONTROL ENABLED" |
+For live node-side SEL, the normal runtime uses the node exporter:
 
-`stat` (power status refresh) is always allowed.
+```text
+GET /api/v1/sel
+POST /api/v1/sel/clear
+```
+
+Clear is token-gated and verified. This replaced the normal runtime SSH/pdsh in-band SEL fan-out.
+
+### OOB SEL utility
+
+`bin/cops-sel-oob` remains available for direct BMC LANplus SEL operations where appropriate.
+
+## SOL
+
+Serial-over-LAN remains a BMC/IPMI operation. The helper runs `ipmitool sol ...` locally on `<COPS_MGMT>` inside the controlled console workflow, using the root-only credential source and environment-based password handling.
+
+## Legacy in-band IPMI
+
+Older pdsh/SSH in-band IPMI paths may remain in the codebase for explicit fallback or compatibility. They are not the normal BMC architecture and cannot serve powered-off systems.
+
+## Failure semantics
+
+- Redfish/IPMI timeout or authentication failure remains a current BMC failure.
+- Exporter/OS success does not rewrite the BMC power observation.
+- Last-known power may be retained as explicitly historical context only.
+- Last-known state cannot satisfy a current safety interlock.
 
 ## Related documentation
 
-- [Collectors](collectors.md) — The three independent collectors
-- [Security](security.md) — Credential protection and authorization
-- [Node Viewer](node-viewer.md) — Power control UI and drain interlock
-- [Troubleshooting](troubleshooting.md) — IPMI authentication failure, BMC not found
-
-## Infographic
-
-![Security Model](infographics/security-model.svg)
-
-## IPMI collection sequence
-
-![IPMI collection sequence](infographics/sequence-ipmi-collection.svg)
-
-## SOL console sequence
-
-![SOL console sequence](infographics/sequence-sol-console.svg)
+- [Data Acquisition and Command Execution](data-acquisition.md)
+- [Collectors](collectors.md)
+- [Architecture](architecture.md)
+- [Data Flow](data-flow.md)
+- [Security](security.md)
+- [Node Viewer](node-viewer.md)
