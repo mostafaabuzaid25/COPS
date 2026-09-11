@@ -4,173 +4,151 @@
 
 ## Overview
 
-COPS integrates with Slurm through the native HTTP node exporter running on each
-cluster's Slurm head node. The head node exposes the Slurm batch output via the
-exporter; no SSH is used at runtime. Slurm 25.05.3 has no JSON serializer
-plugin (`--json` fails), so **text parsing is mandatory**.
+COPS integrates with Slurm through the native HTTP exporter running on each configured cluster head/login host. Normal scheduler collection and drain/resume actions do **not** require runtime SSH to the Slurm head.
+
+The management host requests scheduler data over HTTP; the exporter executes Slurm CLI commands locally on the head and returns normalized/framed results.
+
+See [Data Acquisition and Command Execution](data-acquisition.md) for the full command/transport reference.
+
+## Collection path
+
+```text
+<COPS_MGMT>
+    |
+    | HTTP GET /slurm
+    v
+Slurm head :3835
+    |
+    v
+cops-exporter
+    |
+    +--> local sinfo
+    +--> local scontrol
+    +--> local squeue
+    +--> local sacct
+```
+
+No normal runtime SSH is used for this path.
 
 ## Commands collected
 
-All commands are executed locally on the cluster's head node by the
-`cops-exporter` and returned as a framed batch over `GET /slurm`. The COPS
-collection worker on the management host fetches that batch over HTTP and parses
-it; no SSH is used.
+The exporter executes locally:
 
-| Command | Purpose | Parsed by |
-|---|---|---|
-| `sinfo -N -l -r` | Node list with long format | `cops_build_slurm_index()` |
-| `scontrol show nodes` | Detailed per-node state, resources, GRES | `cops_build_slurm_index()` |
-| `squeue -h -a -t RUNNING,COMPLETING` | Running/completing jobs, expanded per-node | `cops_build_slurm_index()` |
-| `sacct -X -S now-1day` | Recent job history (last 24 hours) | Stored raw |
-| `scontrol show partition` | Partition configuration | Stored raw |
+| Command | Purpose |
+|---|---|
+| `sinfo -N -l -r` | Node list and state summary |
+| `scontrol show nodes` | Detailed per-node resources/state/GRES |
+| `squeue -h -a -t RUNNING,COMPLETING -o ...` | Running/completing jobs |
+| `scontrol show hostnames <nodelist>` | Expand multi-node job placement |
+| `sacct -X -S now-1day --state=RUNNING,PENDING -n -P` | Recent accounting/job history evidence |
+| `scontrol show partition` | Partition configuration |
+
+The legacy framed `GET /slurm` response is kept because the R parser is stable and the current Slurm installation requires text parsing. Structured `/api/v1/slurm/...` endpoints are also available for live/detail/action workflows.
+
+## Structured Slurm endpoints
+
+The exporter exposes endpoints including:
+
+- `GET /api/v1/slurm/health`
+- `GET /api/v1/slurm/nodes`
+- `GET /api/v1/slurm/partitions`
+- `GET /api/v1/slurm/jobs`
+- `GET /api/v1/slurm/users`
+- `GET /api/v1/slurm/utilization`
+- `GET /api/v1/slurm/accounting`
+- `GET /api/v1/slurm/cluster_name`
+- `GET /api/v1/slurm/jobs/<jobid>`
+- `GET /api/v1/slurm/jobs/<jobid>/script`
+- token-gated `POST /api/v1/slurm/nodes/<node>/drain`
+- token-gated `POST /api/v1/slurm/nodes/<node>/resume`
 
 ## Node state parsing
 
-`scontrol show nodes` output is split into per-node blocks (separated by blank
-lines). Each block is parsed for:
+`scontrol show nodes` output is normalized into node records containing state, reason, CPU/memory resources, GRES, allocated TRES, partitions, boot/slurmd timestamps, and related scheduler evidence.
 
-| Field | scontrol key | Example |
-|---|---|---|
-| Node name | `NodeName` | `cpu-node-01` |
-| State | `State` | `IDLE+DRAIN` |
-| Reason | `Reason` | `maintenance [admin@2025-01-15T12:00:00]` |
-| CPU allocated | `CPUAlloc` | `0` |
-| CPU total | `CPUTot` | `128` |
-| CPU load | `CPULoad` | `0.05` |
-| Memory allocated | `AllocMem` | `0` |
-| Memory total | `RealMemory` | `257000` |
-| Memory free | `FreeMem` | `256000` |
-| GRES | `Gres` | `gpu:4` |
-| Allocated TRES | `AllocTRES` | `gres/gpu=2` |
-| Partitions | `Partitions` | `gpu,debug` |
-| Slurm version | `Version` | `25.05.3` |
-| Boot time | `BootTime` | `2025-01-10T08:00:00` |
-| slurmd start | `SlurmdStartTime` | `2025-01-10T08:01:00` |
-
-### State and flags
-
-The full `State` string (e.g. `IDLE+DRAIN`) is split into:
-
-- **Base state** — `IDLE`, `MIXED`, `ALLOCATED`, `DRAIN`, `DRAINED`,
-  `DRAINING`, `DOWN`, `FAIL`, `FAILING`, `RESERVED`, `COMPLETING`, `UNKNOWN`
-- **Flags** — everything after the first `+`, `-`, or `~` separator
-
-`DYNAMIC_NORM` (node-registration metadata) is filtered out of flags so
-`IDLE+DYNAMIC_NORM` displays as `IDLE`.
-
-### Gotchas encoded in the parser
-
-| Trap | Fix |
-|---|---|
-| `sinfo -N %R` returns the **partition**, not the reason | Use `%E` for the reason |
-| `mixed-` means `MIXED+PLANNED`, not draining | Take state from `scontrol`; keep base state separate from flags |
-| `DOWN+DRAIN` exists | DOWN wins for display; DRAIN stays visible in flags |
-| `scontrol` blocks split on blank line | Split on `\n\s*\n`, not look-ahead (which consumed the leading "N") |
+State is split into a base state plus flags so values such as `IDLE+DRAIN` do not lose their drain context.
 
 ## Job listing
 
-`squeue` output is expanded per-node on the head node (using
-`scontrol show hostnames`) so the drawer can index jobs without running any
-scheduler command when a node is clicked.
+`squeue` output is expanded per node on the Slurm head using `scontrol show hostnames`, so opening the COPS node drawer does not need to run a scheduler command.
 
-Format: `%i|%u|%a|%j|%T|%M|%l|%L|%C|%P|%b|%o|%Z|%N` (job ID, user, account,
-name, state, runtime, time limit, time left, CPUs, partition, GRES, command,
-working directory, nodelist).
-
-> Job names contain `,` and may contain `|`. The job name (`%j`) is kept
-> **last** in the squeue format and split with a bounded maxsplit so
-> embedded delimiters cannot corrupt parsing.
-
-Each job placement is indexed by node name in `cops_build_slurm_index()` and
-attached to the node's merged record as `node$jobs`.
+The compatibility format includes fields such as job ID, user, account, name, state, runtime, time limits, CPU count, partition, GRES, command, workdir, and node placement.
 
 ## Job detail
 
-Clicking a job opens a modal that shows the live scheduler record. Two
-exporter endpoints are used:
+Live job detail uses exporter endpoints rather than SSH:
 
-- `GET /api/v1/slurm/jobs/<jobid>` — parsed `scontrol show job <jobid>` with
-  sbatch parameters such as `NumNodes`, `NumCPUs`, `NumTasks`, `ReqTRES`,
-  `AllocTRES`, `Features`, `QOS`, `TimeLimit`, `SubmitTime`, `MailUser`, etc.
-- `GET /api/v1/slurm/jobs/<jobid>/script` — the original sbatch script content.
+- `GET /api/v1/slurm/jobs/<jobid>` for parsed `scontrol show job` detail
+- `GET /api/v1/slurm/jobs/<jobid>/script` for the original batch script where permitted
 
-Both are gated by the `jobs:details` capability. Users without that capability
-see a redaction notice instead of the command, working directory, parameters, and
-script.
+Sensitive job-detail visibility remains capability controlled.
 
 ## GRES / GPU allocation
 
-GRES (Generic Resource) strings are parsed for GPU counts:
-
-| scontrol field | Example | Parsed value |
-|---|---|---|
-| `Gres` | `gpu:4` | `gpu_total = 4` |
-| `AllocTRES` | `gres/gpu=2` | `gpu_allocated = 2` |
-
-Slurm `Gres` is the **authority** on whether GPUs are expected. `nvidia-smi`
-is installed on CPU nodes and fails there normally — treating that as a fault
-would raise ~150 false alarms. Only nodes with `gpu:N` in `Gres` are expected
-to have GPUs.
+Slurm GRES remains the scheduler authority for whether a node is expected to contain GPUs and for allocated GPU resources. Hardware telemetry from the node exporter is then reconciled with that scheduler expectation.
 
 ## Cluster configuration
 
-Clusters are configured in `clusters.json` (see [Configuration](configuration.md)).
-Each cluster entry specifies:
+Each cluster can define:
 
-- `name` — internal identifier (snapshot key)
-- `public_name` — display name
-- `head_node` / `login_node` — the exporter host for Slurm commands
-- `exporter_host` / `exporter_port` — optional override for the HTTP exporter
-  (default: `head_node` and `COPS_EXPORTER_PORT` / `3835`)
-- `ssh_username` — SSH user for legacy fallback paths only (default: `root`)
-- `naming` — node-name transform (`before`/`after`) mapping COPS inventory keys
-  to Slurm node names, e.g. `comp285` → `compt285`
-- `color` — UI badge color
+- internal and public names
+- `head_node` / `login_node`
+- optional `exporter_host` / `exporter_port`
+- naming transforms between inventory and Slurm node names
+- UI color/metadata
+- legacy SSH fields used only by explicit fallback/bootstrap paths
 
-When no clusters are configured, Slurm state is `not_configured` and the
-combined Clusters workspace shows "No cluster registered."
+When `exporter_host` is absent, COPS falls back to the configured head/login host and `COPS_EXPORTER_PORT` (default `3835`).
 
-## Drain / Resume actions
+## Drain / resume
 
-| Action | Command | Role required |
-|---|---|---|
-| Drain | `scontrol update nodename=<slurm_name> state=drain reason=<validated_reason>` | operator |
-| Resume | `scontrol update nodename=<slurm_name> state=resume` | operator |
+The browser does not run `scontrol`. COPS validates authorization and safety, then POSTs to the head-node exporter.
 
-### Validation
+### Drain
 
-- Node names are validated by `cops_validate_node()` (allowlist + trusted inventory)
-- Drain reasons are validated by `cops_validate_drain_reason()` — shell
-  metacharacters (`;$\|&<>!\"'{}()[]`) and control characters are rejected
-- Commands use `scontrol` with `shQuote()` for the reason, not shell string
-  interpolation
-- The **Slurm name** is used for scontrol actions; the **legacy name** is
-  used for IPMI power control
+```text
+POST /api/v1/slurm/nodes/<node>/drain
+```
 
-### Audit logging
+The exporter executes locally:
 
-All drain/resume actions are logged to `<COPS_AUDIT_LOG>` with
-timestamp, actor, action, target, reason, and result.
+```bash
+scontrol update NodeName=<node> State=DRAIN Reason=<validated-reason>
+```
 
-## Node name duality
+### Resume
 
-Node names exist in two forms and mixing them silently breaks features:
+```text
+POST /api/v1/slurm/nodes/<node>/resume
+```
 
-| Form | Example | Used by |
-|---|---|---|
-| Slurm | `compt285` | Snapshot keys, `scontrol`, `sinfo`, pdsh targets |
-| Legacy | `comp285` | Rack CSV, `bmc_map.txt` |
+The exporter executes locally:
 
-The transformation is configured by `clusters.json` `naming.before` and
-`naming.after`. For Pioneer, `before` is `t` (e.g. `comp285` → `compt285`).
-Always convert with
-`cops_slurm_name()` / `cops_legacy_name()` and resolve snapshot lookups with
-`cops_resolve_node()`. Never hand-roll the regex — appending `t`
-unconditionally yields `gpu-node-01` → `gpu-node-01t`, which matches nothing.
+```bash
+scontrol update NodeName=<node> State=UNDRAIN
+```
+
+`State=RESUME` is not the current implementation and must not be documented as the runtime command.
+
+After the action, COPS re-reads the exporter node state and triggers a fast Slurm-only refresh so the global snapshot converges on the confirmed scheduler state.
+
+## Node-name duality
+
+Inventory/BMC naming and Slurm naming can differ. Use the configured naming helpers instead of manually appending/removing characters.
+
+The historical documentation may mention pdsh targets in this context. Under the current default runtime, Slurm names are used for scheduler API/command identity, not because pdsh is required.
+
+## Legacy SSH
+
+Legacy Slurm-over-SSH code remains only for explicit transition/fallback use. The normal runtime path is exporter HTTP.
+
+Do not add new scheduler features by introducing fresh SSH command execution from Shiny. Add them to the Slurm exporter/provider boundary instead.
 
 ## Related documentation
 
-- [Collectors](collectors.md) — The three independent collectors
-- [GPU](gpu.md) — GPU monitoring and GRES-based detection
-- [Node Viewer](node-viewer.md) — Cluster / Groups evidence and maintenance actions
-- [Configuration](configuration.md) — clusters.json structure
+- [Data Acquisition and Command Execution](data-acquisition.md)
+- [Architecture](architecture.md)
+- [Collectors](collectors.md)
+- [Data Flow](data-flow.md)
+- [GPU Monitoring](gpu.md)
+- [Configuration](configuration.md)
