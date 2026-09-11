@@ -1,64 +1,63 @@
 # COPS Infographics & Graphical Abstracts
 
-Visual documentation for the COPS platform. The top-level SVG infographics
-render inline in GitHub Markdown and any modern browser. They should be treated
-as hand-written diagrams; regenerate them from the Mermaid (`.mmd`), Graphviz
-dot (`.dot`), or R sources in `regenerate/` when the architecture changes
-significantly.
+Visual documentation for COPS. Diagram sources live in `regenerate/` and should be updated together with generated SVGs whenever architecture changes.
 
-## Sources and portable SVGs
+The canonical runtime model is documented in [`../data-acquisition.md`](../data-acquisition.md): node and Slurm telemetry are HTTP-exporter-first; BMC uses Redfish/LANplus; SSH collection is legacy/explicit fallback; SNMP infrastructure polling is future work.
 
-The `regenerate/` directory contains canonical sources and portable SVG
-renderings for the diagrams used by the public and internal documentation. To
-re-render Mermaid-based variants, install the Mermaid CLI and run `mmdc` with a
-Puppeteer `--no-sandbox` configuration. To re-render dot-based variants, run
-`dot -Tsvg`. To re-render the R-based fan-out sequence, run `Rscript`. See
-[`regenerate/README.md`](regenerate/README.md) for the exact commands.
+## Current diagrams
 
-## Index
+| Infographic | Current meaning |
+|---|---|
+| [architecture-overview.svg](architecture-overview.svg) | Browser/frontend/management/infrastructure trust layers |
+| [architecture-stack.svg](architecture-stack.svg) | Three-layer architecture stack |
+| [data-flow.svg](data-flow.svg) | Published evidence → merge/cache → consumers; check labels against current provider model before regeneration |
+| [collection-pipeline.svg](collection-pipeline.svg) | **Current API-first pipeline:** node HTTP exporter + BMC provider + Slurm head exporter → merge |
+| [redfish-collector-path.svg](redfish-collector-path.svg) | BMC Redfish/LANplus path |
+| [slurm-collector-path.svg](slurm-collector-path.svg) | Slurm provider path; normal runtime should be interpreted as HTTP exporter/local Slurm CLI |
+| [network-topology-flow.svg](network-topology-flow.svg) | Network navigation/model flow |
+| [network-cache-flow.svg](network-cache-flow.svg) | Network model/cache decisions |
+| [rack-node-ui.svg](rack-node-ui.svg) | Rack/node UI concepts |
+| [gpu-monitoring.svg](gpu-monitoring.svg) | GPU UI/metric concepts; collection is exporter-local `nvidia-smi` |
+| [security-model.svg](security-model.svg) | Authorization, secrets, action guardrails |
+| [security-trust-boundaries.svg](security-trust-boundaries.svg) | Browser/frontend/management/provider trust boundaries |
+| [console-flow.svg](console-flow.svg) | Explicit SSH/SOL console workflows; not telemetry collection |
+| [notification-pipeline.svg](notification-pipeline.svg) | Notification/incident/outbox pipeline |
+| [report-center.svg](report-center.svg) | Snapshot → report publication |
 
-| Infographic | Description | Used In |
-|---|---|---|
-| [feature-overview.svg](feature-overview.svg) | Current product workspaces, collection, reports, notifications, and security | `README.md` |
-| [architecture-overview.svg](architecture-overview.svg) | HTTPS frontend → tunnel → management services → managed infrastructure (Redfish / IPMI) | `README.md`, `docs/architecture.md`, `HANDOVER.md` |
-| [architecture-stack.svg](architecture-stack.svg) | COPS three-layer architecture stack | `README.md`, `docs/architecture.md` |
-| [data-flow.svg](data-flow.svg) | Independent Redfish/IPMI/SSH/Slurm collection → atomic merge → UI, reports, and notifications | `README.md`, `docs/architecture.md`, `docs/data-flow.md` |
-| [collection-pipeline.svg](collection-pipeline.svg) | End-to-end collection sequence from inventory load to cache and consumers | `docs/data-flow.md` |
-| [collection-fanout.svg](collection-fanout.svg) | Redfish/IPMI/SSH collection fan-out from management to workers to targets | `docs/collectors.md` |
-| [redfish-collector-path.svg](redfish-collector-path.svg) | BMC collection path: Redfish first, legacy IPMI fallback | `docs/collectors.md` |
-| [ssh-collector-path.svg](ssh-collector-path.svg) | SSH collection path from management host to compute nodes | `docs/collectors.md` |
-| [slurm-collector-path.svg](slurm-collector-path.svg) | Slurm collection path from management host through head nodes | `docs/collectors.md` |
-| [network-topology-flow.svg](network-topology-flow.svg) | Domain → subnet → group → node → detail navigation | `README.md`, `docs/user-guide.md`, `docs/feature-reference.md`, `docs/network-topology.md` |
-| [network-cache-flow.svg](network-cache-flow.svg) | Network topology model/flow cache decision tree | `docs/data-flow.md`, `docs/CODEBASE_REFERENCE.md` |
-| [rack-node-ui.svg](rack-node-ui.svg) | Rack view slots + node drawer tabs with CPU diagram | `README.md`, `docs/node-viewer.md` |
-| [gpu-monitoring.svg](gpu-monitoring.svg) | GPU PCB cards, progress bars, dynamic badge states | `README.md`, `docs/gpu.md` |
-| [security-model.svg](security-model.svg) | RBAC, credential isolation, drain interlock, audit | `README.md`, `docs/security.md`, `docs/ipmi.md` |
-| [security-trust-boundaries.svg](security-trust-boundaries.svg) | Trust boundaries from browser through Nginx to management host and collectors | `docs/security.md` |
-| [auth-chain.svg](auth-chain.svg) | Linux/SSSD → access state → password → capabilities authentication chain | `docs/auth.md` |
-| [console-flow.svg](console-flow.svg) | SOL and SSH terminal connection + input handling | `README.md`, `docs/node-viewer.md`, `docs/security.md` |
-| [notification-pipeline.svg](notification-pipeline.svg) | Metric/event/custom-rule batching, outbox, and sendmail | `README.md`, `docs/user-guide.md`, `docs/notifications.md` |
-| [report-center.svg](report-center.svg) | Snapshot summarization and reusable HTML/PDF publishing | `README.md`, `docs/user-guide.md` |
-| [codebase-architecture.svg](codebase-architecture.svg) | End-to-end data flow from browser to reverse tunnel, Shiny, collectors, and noVNC | `docs/CODEBASE_REFERENCE.md` |
-| [node-record-tree.svg](node-record-tree.svg) | Canonical merged node record structure | `docs/CODEBASE_REFERENCE.md` |
-| [service-monitoring-flow.svg](service-monitoring-flow.svg) | Service discovery and incident monitoring planes | `docs/architecture.md` |
-| [runtime-architecture.svg](runtime-architecture.svg) | Production runtime architecture including collection and notification paths | `docs/PRODUCTION_READINESS_REVIEW.md` |
+## Legacy diagrams
 
-## In-document diagrams
+The following filenames remain in the repository because they document or support legacy compatibility paths. They are **not** authoritative descriptions of the default runtime:
 
-All visual flow diagrams in the documentation are now SVG references. There are
-no ` ```mermaid ` or inline ASCII flow diagrams in the current docs; any new
-diagrams should be added as portable SVGs and listed above.
+| Infographic | Status |
+|---|---|
+| `ssh-collector-path.svg` | Legacy SSH collector only; explicit fallback/transition |
+| `collection-fanout.svg` | May contain SSH-era fan-out concepts; use `collection-pipeline.svg` for the current default |
+| old sequence diagrams that show BMC power gating an SSH probe | Historical/legacy unless regenerated to the exporter model |
 
-## Design System
+Do not link a legacy diagram from a current architecture guide without labeling it as legacy.
 
-All infographics use a consistent dark-theme palette:
+## Regeneration
 
-| Color | Hex | Usage |
-|---|---|---|
-| Background | `#0d1117` / `#161b22` | Page background |
-| Blue | `#45b9ea` / `#1b4d6b` | COPS app, SSH, viewer role |
-| Green | `#3fb950` / `#2b5b2b` | Slurm, success, operator role |
-| Orange | `#e7b84b` / `#5b3a1b` | OOB, warnings, IPMI fallback |
-| Purple | `#bc8cff` / `#4a2b5b` | tmux, GPU, merge engine |
-| Red | `#ed6b6b` / `#331616` | BMC, admin role, errors |
-| Gray | `#8b949e` / `#343e4d` | Labels, borders, viewer role |
+Sources may be Mermaid (`.mmd`), Graphviz (`.dot`), or R scripts.
+
+- Mermaid: render with Mermaid CLI according to site tooling.
+- Graphviz: `dot -Tsvg`.
+- R sources: `Rscript <source.R>`.
+
+`collection-pipeline.mmd`, `collection-pipeline.dot`, and the generated collection-pipeline SVG have been reconciled to the API-first architecture.
+
+## Diagram rules
+
+When adding/updating diagrams:
+
+1. Show node telemetry as `COPS_MGMT -> HTTP -> node exporter -> local commands`.
+2. Show Slurm as `COPS_MGMT -> HTTP -> head exporter -> local Slurm CLI`.
+3. Show BMC separately as Redfish/LANplus.
+4. Label SSH collector paths as legacy/explicit fallback unless the diagram is an interactive-console diagram.
+5. Do not show SNMP switch/PDU/UPS polling as current until `SnmpProvider` exists in code/tests.
+6. Keep browser/frontend outside privileged collection execution.
+7. Preserve current-failure/independent-source semantics when visualizing merge.
+
+## Design system
+
+Keep diagrams accessible in light/dark viewers, use text labels in addition to color, and provide SVG `<title>`/`<desc>` text where practical.
