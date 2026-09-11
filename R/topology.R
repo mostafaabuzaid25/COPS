@@ -318,7 +318,7 @@ cops_arc_path <- function(cx, cy, r, start_deg, end_deg, large = 0, sweep = 1) {
 }
 
 cops_gauge <- function(cx, cy, r, value, max, label, color, unit = "") {
-  pct <- if (max > 0 && is.finite(value) && is.finite(max)) max(0, min(value / max, 1)) else 0
+  pct <- if (is.finite(max) && max > 0 && is.finite(value)) max(0, min(value / max, 1)) else 0
   v <- if (is.finite(value)) round(value) else NA
   v_str <- if (is.finite(v)) as.character(v) else "--"
   if (nzchar(unit) && is.finite(v)) v_str <- paste0(v_str, unit)
@@ -721,10 +721,10 @@ cops_server_counts <- function(node) {
   m <- tolower(cops_topology_or(hw$model, ""))
 
   gpus <- 0L
-  if (!is.null(sl$gpu_total) && is.numeric(sl$gpu_total) && sl$gpu_total > 0)
-    gpus <- as.integer(sl$gpu_total)
-  if (gpus == 0L && !is.null(gp$count) && is.numeric(gp$count) && gp$count > 0)
-    gpus <- as.integer(gp$count)
+  gpu_total <- cops_topology_num(sl$gpu_total, 0)
+  if (gpu_total > 0) gpus <- as.integer(gpu_total)
+  gpu_count <- cops_topology_num(gp$count, 0)
+  if (gpus == 0L && gpu_count > 0) gpus <- as.integer(gpu_count)
 
   fan_groups <- cops_fan_groups(bmc$fans)
   n_fans <- if (!is.null(fan_groups)) length(fan_groups) else 6L
@@ -743,8 +743,9 @@ cops_server_counts <- function(node) {
   }
 
   sockets <- 1L
-  if (!is.null(hw$cpu_sockets) && is.numeric(hw$cpu_sockets) && hw$cpu_sockets > 0) {
-    sockets <- as.integer(hw$cpu_sockets)
+  cpu_sockets <- cops_topology_num(hw$cpu_sockets, 0)
+  if (cpu_sockets > 0) {
+    sockets <- as.integer(cpu_sockets)
   } else if (nzchar(m)) {
     if (grepl("r730|r740|r740xd|r750|r760|r760xs|r760xa|r7525", m)) sockets <- 2L
     else if (grepl("r650|r660|r660xs", m)) sockets <- 2L

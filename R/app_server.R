@@ -4143,8 +4143,8 @@ server <- function(input, output, session) {
             raw_snapshot(snap)
             maint_revision(isolate(maint_revision()) + 1L)
           }
-          nd <- node_data()
-          if (!is.null(nd) && identical(current_node(), state$node)) {
+          nd <- isolate(node_data())
+          if (!is.null(nd) && identical(isolate(current_node()), state$node)) {
             nd$cops_busy$power <- FALSE
             nd$bmc$power_state <- new_state
             node_data(nd)
@@ -4178,8 +4178,8 @@ server <- function(input, output, session) {
           # The command never took effect — silently restore the pre-action
           # power label and unfreeze the controls.
           cops_revert_optimistic(state$node, "power")
-          nd <- node_data()
-          if (!is.null(nd) && identical(current_node(), state$node)) {
+          nd <- isolate(node_data())
+          if (!is.null(nd) && identical(isolate(current_node()), state$node)) {
             nd$cops_busy$power <- FALSE
             node_data(nd)
           }
@@ -4415,8 +4415,8 @@ server <- function(input, output, session) {
             snapshot_hash(cops_cache_content_id())
             maint_revision(isolate(maint_revision()) + 1L)
           }
-          nd <- node_data()
-          if (!is.null(nd) && identical(current_node(), state$node)) {
+          nd <- isolate(node_data())
+          if (!is.null(nd) && identical(isolate(current_node()), state$node)) {
             nd$cops_busy$maint <- FALSE
             nd$slurm$state <- new_state
             node_data(nd)
@@ -4450,8 +4450,8 @@ server <- function(input, output, session) {
           # The action never took effect — silently restore the pre-action
           # backend values and unfreeze the controls.
           cops_revert_optimistic(state$node, "slurm")
-          nd <- node_data()
-          if (!is.null(nd) && identical(current_node(), state$node)) {
+          nd <- isolate(node_data())
+          if (!is.null(nd) && identical(isolate(current_node()), state$node)) {
             nd$cops_busy$maint <- FALSE
             node_data(nd)
           }
