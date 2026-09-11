@@ -4,141 +4,99 @@
 
 ## Overview
 
-GPU telemetry is collected via `nvidia-smi` during the SSH probe pass. The
-probe runs `nvidia-smi --query-gpu` with a CSV format that captures per-GPU
-metrics in a single invocation. GPU data is only meaningful on nodes where
-Slurm's `Gres` advertises GPUs.
+GPU telemetry uses the same native HTTP exporter architecture as ordinary CPU-node telemetry. COPS requests GPU data from `cops-exporter`; the exporter then runs `nvidia-smi` **locally on the GPU node**.
+
+Normal GPU monitoring does not require COPS to open an SSH session to the node.
+
+See [Data Acquisition and Command Execution](data-acquisition.md) for the complete transport/command model.
 
 ## Collection
 
-The SSH probe (`COPS_SSH_PROBE`) includes:
+The structured endpoint is:
+
+```text
+GET /api/v1/gpu
+```
+
+When `nvidia-smi` is available, the exporter executes a bounded local query similar to:
 
 ```bash
 nvidia-smi --query-gpu=index,name,uuid,pci.bus_id,driver_version,\
 temperature.gpu,utilization.gpu,utilization.memory,memory.total,memory.used,\
-power.draw,power.limit,fan.speed,clocks.current.graphics,clocks.current.memory,\
-pstate --format=csv,noheader,nounits
+power.draw,power.limit,fan.speed,pstate --format=csv,noheader,nounits
 ```
 
-Output is parsed by `cops_parse_nvidia_smi()` into a structured GPU record.
+The full compatibility snapshot can also collect current graphics and memory clocks for the existing parser/data model.
+
+If `nvidia-smi` is absent, the structured endpoint returns an empty GPU list with an explanatory note rather than failing the entire node collection.
+
+## Transport model
+
+```text
+<COPS_MGMT>
+    |
+    | HTTP GET
+    v
+GPU node :3835
+    |
+    v
+cops-exporter
+    |
+    +--> local nvidia-smi
+```
+
+The historical compatibility payload/parser still contains SSH-era naming in places, but that does not mean the default transport is SSH.
+
+Legacy SSH collection remains available only through explicit fallback settings such as `COPS_USE_HTTP_COLLECTOR=0` or `COPS_LEGACY_SSH_FALLBACK=1`.
 
 ## Per-GPU metrics
 
 | Metric | Field | Unit | Description |
 |---|---|---|---|
-| Index | `index` | — | GPU index (0-based) |
-| Name | `name` / `brand` | — | GPU model name (e.g. L40S, H200) |
+| Index | `index` | — | GPU index |
+| Name | `name` / `brand` | — | GPU model |
 | UUID | `uuid` | — | GPU UUID |
 | PCI bus | `pci` | — | PCI bus ID |
 | Driver version | `driver_version` | — | NVIDIA driver version |
 | Temperature | `temperature_c` | °C | GPU die temperature |
 | Utilization | `utilization_pct` | % | SM utilization |
-| Memory utilization | `utilization_memory_pct` | % | Frame buffer utilization |
+| Memory utilization | `utilization_memory_pct` | % | Frame-buffer utilization |
 | Memory total | `memory_total_mb` | MB | Total VRAM |
 | Memory used | `memory_used_mb` | MB | Used VRAM |
-| Power draw | `power_w` | W | Current power consumption |
-| Power limit | `power_limit_w` | W | Configured power cap |
-| Fan speed | `fan_pct` | % | Fan duty cycle |
-| Graphics clock | `clock_gr_mhz` | MHz | Current graphics clock |
-| Memory clock | `clock_mem_mhz` | MHz | Current memory clock |
-| P-state | `pstate` | — | Performance state (P0–P12) |
+| Power draw | `power_w` | W | Current power draw |
+| Power limit | `power_limit_w` | W | Configured power limit |
+| Fan speed | `fan_pct` | % | Fan duty cycle when exposed |
+| Graphics clock | `clock_gr_mhz` | MHz | Compatibility snapshot/current graphics clock when collected |
+| Memory clock | `clock_mem_mhz` | MHz | Compatibility snapshot/current memory clock when collected |
+| P-state | `pstate` | — | NVIDIA performance state |
 
-## GPU card diagram
+## Expected-GPU authority
 
-The node drawer's **Overview** and **Topology** tabs render a **CSS-based GPU card diagram** for each
-GPU, showing a top-down PCB view:
+Slurm GRES remains the scheduler-side authority for whether a Slurm-managed node is expected to contain GPUs.
 
-| Component | Visual | Data source |
-|---|---|---|
-| GPU die (center) | Colored by utilization (green/amber/red); shows util% and temp | `utilization_pct`, `temperature_c` |
-| VRAM modules (around die) | 8 modules colored by memory usage | `utilization_memory_pct`, `memory_used_mb`, `memory_total_mb` |
-| Fan | Animated rotation; speed scales with fan% | `fan_pct` |
-| Power connector | Colored by power/cap ratio | `power_w`, `power_limit_w` |
-| PCIe gold fingers | Bottom of card | `pci` |
+This distinction matters because a common CPU image may contain `nvidia-smi` even when no usable GPU/driver exists. COPS should not classify every CPU node as a GPU fault merely because `nvidia-smi` cannot return device telemetry.
 
-All components have hover tooltips with live values.
-
-## Progress bars
-
-Each GPU card includes labeled progress bars with the numeric value rendered
-inside the fill:
-
-| Bar | Metric | Max | Palette |
-|---|---|---|---|
-| Utilization | `utilization_pct` | 100 | activity (blue) |
-| Memory | `utilization_memory_pct` | 100 | load (green→red) |
-| Temperature | `temperature_c` | 100 | load (green→red) |
-| Power | `power_w` | `power_limit_w` | activity (blue) |
-| Fan Speed | `fan_pct` | 100 | activity (blue) |
-
-Bar color thresholds: ≥90% = red (bad), ≥75% = amber (warn), otherwise green
-(good). Text is always visible alongside color — color is never the only
-signal.
-
-## Badges
-
-Each GPU card displays status badges:
-
-| Badge | Condition | Kind |
-|---|---|---|
-| BUSY | Utilization > 0 | good |
-| ACTIVE | Memory utilization > 0 (but GPU idle) | neutral |
-| IDLE | P-state ≠ P0 | muted |
-| AVAILABLE | Otherwise | good |
-| CRITICAL | Temperature ≥ 85°C | bad |
-| WARNING | Temperature ≥ 70°C | warn |
-| NORMAL | Temperature < 70°C | good |
-| PEAK | Power/cap ≥ 90% | bad |
-| HIGH | Power/cap ≥ 70% | warn |
-| NEAR FULL | Memory ≥ 90% | bad |
-| FREE | Memory = 0% | good |
-
-## Aggregate metrics
-
-The GPU card section also shows aggregate progress bars across all GPUs on the node:
-
-| Metric | Calculation |
-|---|---|
-| Mean Utilization | Average of `utilization_pct` across all GPUs |
-| Max Utilization | Maximum `utilization_pct` |
-| Max Temperature | Maximum `temperature_c` |
-| Total Power | Sum of `power_w` across all GPUs |
-
-## CPU-only nodes
-
-CPU-only nodes show **"CPU NODE"** with the message "No GPUs on this node."
-The GPU card diagram is **not rendered** for CPU-only nodes — it is only appended to
-the drawer tabset when `node$has_gpu == TRUE`.
-
-This is determined by Slurm `Gres` (the authority on whether GPUs are
-expected), not by the presence of `nvidia-smi` on the node. `nvidia-smi` is
-installed on CPU nodes (common image) and fails with "couldn't communicate
-with the NVIDIA driver" — treating that as a fault would raise ~150 false
-alarms.
-
-### GPU status values
+## GPU status semantics
 
 | Status | Meaning |
 |---|---|
-| `ok` | GPUs present, `nvidia-smi` succeeded |
-| `not_applicable` | CPU node — no GPUs expected |
-| `not_collected` | Node unreachable or powered off |
-| `nvidia_smi_failed` | Slurm advertises GPUs but `nvidia-smi` returned no data (driver may be down) |
+| `ok` | GPUs expected/present and telemetry succeeded |
+| `not_applicable` | No GPU expected for this node |
+| `not_collected` | Current node telemetry unavailable |
+| `nvidia_smi_failed` | GPU expected but local `nvidia-smi` did not return usable telemetry |
 
-> Missing telemetry is `null` + status, never `0`. A CPU node's GPU
-> utilization renders "CPU NODE", never "0%".
+Missing data is represented as unavailable/status metadata, not silently converted to zero utilization.
+
+## UI model
+
+The node drawer renders GPU evidence only when the normalized node model indicates GPU hardware/expectation. UI cards may show utilization, memory, temperature, power, fan, PCI identity, and status badges.
+
+The browser does not execute `nvidia-smi`; it renders normalized snapshot/live-exporter data produced on the managed node.
 
 ## Related documentation
 
-- [Node Viewer](node-viewer.md) — GPU details in the node drawer
-- [Slurm](slurm.md) — GRES/GPU allocation parsing
-- [Collectors](collectors.md) — SSH probe and nvidia-smi collection
-- [Data Flow](data-flow.md) — GPU telemetry in the collection sequence
-
-## Infographic
-
-![GPU Monitoring](infographics/gpu-monitoring.svg)
-
-## GPU data collection sequence
-
-![GPU data collection sequence](infographics/sequence-gpu-collection.svg)
+- [Data Acquisition and Command Execution](data-acquisition.md)
+- [Collectors](collectors.md)
+- [Data Flow](data-flow.md)
+- [Slurm](slurm.md)
+- [Node Viewer](node-viewer.md)
