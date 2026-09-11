@@ -489,10 +489,14 @@ server <- function(input, output, session) {
     if (is.null(nd) || is.null(prev)) return(nd)
     if (identical(kind, "slurm")) {
       if (!is.list(nd$slurm)) return(nd)
-      for (f in names(prev)) nd$slurm[[f]] <- prev[[f]]
+      for (f in setdiff(names(prev), "modes_label")) nd$slurm[[f]] <- prev[[f]]
+      if (!is.null(prev$modes_label) && is.list(nd$modes$slurm))
+        nd$modes$slurm$label <- prev$modes_label
     } else {
       if (is.list(nd$bmc) && !is.null(prev$power_state)) nd$bmc$power_state <- prev$power_state
       if (!is.null(prev$power)) nd$power <- prev$power
+      if (!is.null(prev$modes_label) && is.list(nd$modes$power_state))
+        nd$modes$power_state$label <- prev$modes_label
     }
     nd
   }
@@ -552,6 +556,12 @@ server <- function(input, output, session) {
           if (!is.null(bl$slurm)) { bl$slurm <- NULL; busy_changed <- TRUE }
         } else {
           for (f in names(ov$slurm$values)) nd$slurm[[f]] <- ov$slurm$values[[f]]
+          # Rack tiles render the collector's wrapped modes$slurm$label, not
+          # slurm$state, so keep the wrapped label in sync with the override.
+          if (is.list(nd$modes$slurm) && !is.null(ov$slurm$values$state)) {
+            nd$modes$slurm$label <- ov$slurm$values$state
+            nd$modes$slurm$status <- "ok"
+          }
         }
       }
       if (!is.null(ov$power) && is.list(nd$bmc)) {
@@ -564,6 +574,12 @@ server <- function(input, output, session) {
           # power_state renders from $bmc; $power is the top-level summary.
           if (!is.null(ov$power$values$power_state)) nd$bmc$power_state <- ov$power$values$power_state
           if (!is.null(ov$power$values$power)) nd$power <- ov$power$values$power
+          plabel <- if (!is.null(ov$power$values$power_state)) ov$power$values$power_state
+                    else ov$power$values$power
+          if (is.list(nd$modes$power_state) && !is.null(plabel)) {
+            nd$modes$power_state$label <- plabel
+            nd$modes$power_state$status <- "ok"
+          }
         }
       }
       if (!is.null(bl) && length(bl)) nd$cops_busy <- bl else nd$cops_busy <- NULL
@@ -4082,9 +4098,15 @@ server <- function(input, output, session) {
     skey0 <- if (!is.null(snap0) && is.list(snap0$nodes)) cops_resolve_node(node, snap0$nodes) else NULL
     if (!is.null(skey0)) {
       prev_power <- list(power_state = cops_or_dash(snap0$nodes[[skey0]]$bmc$power_state, ""),
-                         power = cops_or_dash(snap0$nodes[[skey0]]$power, ""))
+                         power = cops_or_dash(snap0$nodes[[skey0]]$power, ""),
+                         modes_label = if (is.list(snap0$nodes[[skey0]]$modes$power_state))
+                           snap0$nodes[[skey0]]$modes$power_state$label else NULL)
       if (is.list(snap0$nodes[[skey0]]$bmc)) snap0$nodes[[skey0]]$bmc$power_state <- opt_power
       snap0$nodes[[skey0]]$power <- opt_power
+      if (is.list(snap0$nodes[[skey0]]$modes$power_state)) {
+        snap0$nodes[[skey0]]$modes$power_state$label <- opt_power
+        snap0$nodes[[skey0]]$modes$power_state$status <- "ok"
+      }
       raw_snapshot(snap0)
       maint_revision(isolate(maint_revision()) + 1L)
     }
@@ -4199,6 +4221,10 @@ server <- function(input, output, session) {
           if (!is.null(skey)) {
             if (is.list(snap$nodes[[skey]]$bmc)) snap$nodes[[skey]]$bmc$power_state <- new_state
             snap$nodes[[skey]]$power <- new_state
+            if (is.list(snap$nodes[[skey]]$modes$power_state)) {
+              snap$nodes[[skey]]$modes$power_state$label <- new_state
+              snap$nodes[[skey]]$modes$power_state$status <- "ok"
+            }
             raw_snapshot(snap)
             maint_revision(isolate(maint_revision()) + 1L)
           }
@@ -4316,10 +4342,16 @@ server <- function(input, output, session) {
     skey0 <- if (!is.null(snap0) && is.list(snap0$nodes)) cops_resolve_node(node, snap0$nodes) else NULL
     if (!is.null(skey0) && is.list(snap0$nodes[[skey0]]$slurm)) {
       prev_slurm <- snap0$nodes[[skey0]]$slurm[c("state", "state_base", "state_flags", "reason")]
+      prev_slurm$modes_label <- if (is.list(snap0$nodes[[skey0]]$modes$slurm))
+        snap0$nodes[[skey0]]$modes$slurm$label else NULL
       snap0$nodes[[skey0]]$slurm$state <- opt_state
       snap0$nodes[[skey0]]$slurm$state_base <- opt_state
       snap0$nodes[[skey0]]$slurm$state_flags <- character(0)
       snap0$nodes[[skey0]]$slurm$reason <- if (target_drain) reason else ""
+      if (is.list(snap0$nodes[[skey0]]$modes$slurm)) {
+        snap0$nodes[[skey0]]$modes$slurm$label <- opt_state
+        snap0$nodes[[skey0]]$modes$slurm$status <- "ok"
+      }
       raw_snapshot(snap0)
       maint_revision(isolate(maint_revision()) + 1L)
     }
@@ -4465,6 +4497,10 @@ server <- function(input, output, session) {
             snap$nodes[[skey]]$slurm$state_base <- new_state_upper
             snap$nodes[[skey]]$slurm$state_flags <- confirmed_flags
             snap$nodes[[skey]]$slurm$reason <- confirmed_reason
+            if (is.list(snap$nodes[[skey]]$modes$slurm)) {
+              snap$nodes[[skey]]$modes$slurm$label <- new_state_upper
+              snap$nodes[[skey]]$modes$slurm$status <- "ok"
+            }
             raw_snapshot(snap)
             snapshot_hash(cops_cache_content_id())
             maint_revision(isolate(maint_revision()) + 1L)

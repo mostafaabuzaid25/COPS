@@ -65,7 +65,9 @@ make_snapshot <- function(slurm_state = "IDLE", slurm_at = ts_ago(600),
     slurm = list(state = slurm_state, state_base = slurm_state,
                  state_flags = character(0), reason = "", collected_at = slurm_at),
     bmc = list(power_state = power_state, collected_at = bmc_at),
-    power = power_state)))
+    power = power_state,
+    modes = list(slurm = list(value = NULL, status = "ok", label = slurm_state),
+                 power_state = list(value = NULL, status = "ok", label = power_state)))))
 }
 
 # --- stale backend keeps the optimistic label --------------------------------
@@ -78,6 +80,8 @@ cops_mark_optimistic("comp340", "slurm",
 merged <- cops_merge_optimistic(make_snapshot(slurm_at = ts_ago(600)))
 expect_equal(merged$nodes$comp340$slurm$state, "DRAINING",
              "stale backend record must not overwrite the optimistic Slurm state")
+expect_equal(merged$nodes$comp340$modes$slurm$label, "DRAINING",
+             "optimistic merge must sync the wrapped modes label used by rack tiles")
 expect_equal(merged$nodes$comp340$slurm$reason, "maint",
              "optimistic drain reason must surface while the backend is stale")
 expect_equal(length(isolate(optimistic_states())), 1L,
