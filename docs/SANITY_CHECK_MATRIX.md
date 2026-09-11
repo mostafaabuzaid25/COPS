@@ -1,31 +1,50 @@
 # COPS — Sanity Check Matrix
 
-**Date:** 2026-08-29.
+**Documentation reconciliation date:** 2026-09-11.
 
-| Subsystem | Expected | Actual | Status | Evidence |
-|-----------|----------|--------|--------|----------|
-| IPMI | Independent collector with power-first discovery | `cops_collect_ipmi()` runs `xargs -P` power discovery then details; `cops_collect_nodes()` invokes `bin/cops-collect-parallel` with a Python per-node worker. | PASS | `R/collect.R` |
-| SSH | Only valid targets (powered on / unknown / bmc_unreachable, not off) | `cops_collect_ssh()` skips only `power=off`; attempts `unknown` and `bmc_unreachable`. | PASS | `R/collect.R` |
-| Slurm | Independent from IPMI/SSH | `cops_collect_slurm()` fetches framed batch from the head-node `cops-exporter` `GET /slurm` and parses `scontrol`/`sinfo`/`squeue`/`sacct`; legacy SSH is an explicit opt-in (`COPS_USE_HTTP_COLLECTOR=0`). | PASS | `R/collect.R` |
-| Merge | Atomic, source states preserved, per-node + all.json | `cops_merge_collection()` uses `cops_write_json_atomic()` and keeps `sources` per source; `cops_update_inventory_facts()` uses a directory lock and only rewrites `racks.csv` when facts change. | PASS | `R/collect.R` |
-| Cache | Non-blocking UI, file polling, mtime/hash dedup | `app.R` polls every 1s; `cops_cache_read()` caches by mtime and hash. | PASS | `R/cache.R`, `app.R` |
-| Authentication | Password from environment/file | `cops_load_auth()` loads from env/file; SHA-256 compare in `app.R`. | PASS | `R/auth.R`, `app.R` |
-| Authorization | Server-side role enforcement on every mutation | `cops_guard()` now calls `cops_require_role()` and rejects unauthorized requests. | PASS | `R/auth.R` |
-| Console | Admin-protected, isolated sessions | All console `observeEvent` handlers call `cops_guard()` with role `admin`; SOL/SSH/iDRAC/KVM sessions are tmux-backed with per-node opaque tokens. | PASS | `R/zz_console.R`, `app.R` |
-| Rack | No overlap, no duplicates, sorted rendering | `cops_load_local_racks()` detects overlaps and duplicates and fails closed. | PASS | `R/rack_config.R` |
-| Sensors | Sensor data shown without a dedicated tab | The standalone `cops_tab_sensors()` was removed; temperatures, fans, and power now appear in the **Overview** tab and **Topology** component detail callouts. Capacity-only counts are marked with `*`. | PASS | `R/node_ui.R`, `R/topology.R` |
-| Documentation | Matches code | User guide, architecture, security, troubleshooting, node/rack/network docs, and infographics have been reconciled with the current drawer tabs, SEL archive workflow, and GNU-Parallel collection path. | PASS | `docs/user-guide.md`, `docs/node-viewer.md`, `docs/rack-view.md`, `README.md`, `docs/infographics/` |
-| Tests | Existing tests pass | `tests/test-collection.R`, `tests/test-rule-engine.R`, `tests/test-notifications.R`, `tests/test-network-tree.R`, `tests/test-network-flow.R` pass. | PASS | Runtime test runs |
-| Concurrency | No lost updates, lock-protected collection | `cops_collect_all()` uses a lock dir; `bin/cops-refresh` uses `flock`; console token file uses `cops_console_token_lock()`. | PASS | `R/collect.R`, `bin/cops-refresh`, `R/zz_console.R` |
-| Credentials | Never in command line, logs, or cache | `ipmitool` uses `-E` and `IPMI_PASSWORD` env; BMC passwords kept in root-only file. | PASS | `R/collect.R`, `bin/cops-collect-one-node` |
-| Power state gate | BMC/Redfish/IPMI off -> no SSH; unknown/bmc_unreachable -> try SSH | Implemented consistently in `cops_collect_ssh()` and `cops_process_raw_node_file()`. | PASS | `R/collect.R` |
+This matrix records the expected architectural boundaries after the API-first migration. It is not a substitute for live deployment validation.
 
----
+| Subsystem | Expected | Current model | Status | Evidence |
+|---|---|---|---|---|
+| Node telemetry | HTTP exporter is the default fleet transport | `cops_collect_nodes()` invokes `bin/cops-collect-http`; missed exporters become explicit missing/failed evidence | PASS | `R/collect.R`, `bin/cops-collect-http` |
+| Legacy SSH collection | Never a silent normal fallback | Only explicit `COPS_USE_HTTP_COLLECTOR=0` or `COPS_LEGACY_SSH_FALLBACK=1` enters legacy SSH/IPMI worker path | PASS | `R/collect.R` |
+| BMC telemetry | Redfish where supported, local LANplus fallback | BMC network is reached from `<COPS_MGMT>`; `ipmitool` fallback uses local LANplus | PASS | `R/collect.R`, `bin/cops-collect-one-node`, `R/services/bmc_service.R` |
+| BMC power | Current action transport accurately documented | Power executor uses local `ipmitool chassis power ...`; docs no longer claim Redfish-first mutation | PASS | `R/api_client.R`, `R/services/bmc_service.R` |
+| Slurm collection | HTTP to head-node exporter, local CLI on head | `GET /slurm`; exporter locally runs `sinfo`/`scontrol`/`squeue`/`sacct` | PASS | `bin/cops-exporter`, `R/collect.R` |
+| Slurm maintenance | Token-gated exporter action | Drain uses `State=DRAIN`; resume uses `State=UNDRAIN` | PASS | `bin/cops-exporter`, `R/services/slurm_service.R` |
+| GPU | HTTP exporter; local GPU command | `/api/v1/gpu` executes local bounded `nvidia-smi`; no normal SSH required | PASS | `bin/cops-exporter` |
+| Services | HTTP exporter, one bounded host request | `/api/v1/services?names=...`; legacy pdsh only in explicit legacy mode | PASS | `R/service_monitor.R`, `bin/cops-exporter` |
+| Live SEL | Exporter HTTP rather than pdsh | `GET /api/v1/sel`; token-gated verified `POST /api/v1/sel/clear` | PASS | `bin/cops-sel-discover`, `bin/cops-sel-fanout`, `bin/cops-exporter` |
+| Merge | Atomic/current source evidence preserved | `cops_merge_collection()` publishes per-node and fleet snapshots with source state/timestamps | PASS | `R/collect.R` |
+| Missing worker semantics | No stale success masquerading as current | incomplete generations become `partial`; missing workers receive current failure evidence | PASS | `R/collect.R` |
+| Frontend | Render path does not execute raw infrastructure commands | Shiny consumes normalized snapshot/service objects; explicit actions are separately authorized | PASS | `R/api_client.R`, `R/app_server.R` |
+| Interactive SSH | Separate from monitoring | SSH terminal remains an explicit operator console, not the normal telemetry path | PASS | `R/api_client.R`, console code |
+| Credentials | Not in argv/browser/cache | BMC password supplied via `IPMI_PASSWORD` + `-E`; exporter action token handled outside payload data | PASS | `R/collect.R`, `bin/cops-exporter` |
+| SNMP infrastructure | Documentation must match implementation | No production switch/PDU/UPS SNMP provider exists yet; documented as planned provider work | PASS | repository search, `docs/data-acquisition.md` |
+| Documentation | One consistent API-first model | architecture, collectors, data flow, API migration, BMC, Slurm, GPU and acquisition reference reconciled | PASS | `docs/*.md` |
+
+## Important schema note
+
+Historical source names such as `ssh`, `ssh_status`, `collection/ssh/`, and `state/ssh.json` still exist for compatibility. Under the default HTTP collector these names represent the OS telemetry source schema, not proof of SSH transport.
+
+## Current architecture summary
+
+```text
+CPU/GPU/login OS  <- HTTP -> node exporter -> local OS commands
+Slurm             <- HTTP -> head exporter -> local Slurm commands
+BMC telemetry     <- HTTPS Redfish / local LANplus from <COPS_MGMT>
+BMC power         <- local LANplus from <COPS_MGMT>
+Interactive shell <- explicit SSH console
+Legacy telemetry  <- SSH/pdsh only when explicitly enabled
+Switch/PDU/UPS    <- SNMP provider not implemented yet
+```
 
 ## Status counts
 
 | Status | Count |
-|--------|-------|
-| PASS | 15 |
+|---|---:|
+| PASS | 16 |
 | PARTIAL | 0 |
 | FAIL | 0 |
+
+Passing this documentation/code sanity matrix is not a production-readiness claim. Live connectivity, authorization, action safety, vendor BMC behavior, and deployment policy still require environment-specific validation.
