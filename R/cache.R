@@ -109,23 +109,28 @@ cops_cache_read_path <- function(path) {
     # UI freeze that causes the reverse proxy to 502 during a full refresh.
     rds_path <- paste0(tools::file_path_sans_ext(path), ".rds")
     rds_info <- if (file.exists(rds_path)) file.info(rds_path) else NULL
-    use_rds <- !is.null(rds_info) && is.finite(rds_info$size) &&
-               rds_info$size > 0 &&
-               as.numeric(difftime(rds_info$mtime, info$mtime, units = "secs")) >= -2
-    if (use_rds) {
-      data <- tryCatch(readRDS(rds_path), error = function(e) NULL)
-      if (is.list(data) && !is.null(data$nodes)) {
-        COPS_SNAPSHOT_CACHE[[key]] <- list(
-          file_id = file_id,
-          content_id = digest::digest(path, algo = "xxhash64", file = TRUE),
-          data = data,
-          accessed_at = Sys.time()
-        )
-        cops_snapshot_cache_prune()
-        COPS_CACHE_LAST <<- list(path = path, mtime = info$mtime, size = info$size,
-                                data = data)
-        return(data)
+    if (!is.null(rds_info)) {
+      # RDS companion exists; only accept it when it is at least as fresh as the
+      # JSON.  If it is still being written by the collector, return NULL so the
+      # next reactivePoll tick retries instead of paying the multi-second JSON
+      # parse cost that was freezing the event loop during a full refresh.
+      if (is.finite(rds_info$size) && rds_info$size > 0 &&
+          as.numeric(difftime(rds_info$mtime, info$mtime, units = "secs")) >= -2) {
+        data <- tryCatch(readRDS(rds_path), error = function(e) NULL)
+        if (is.list(data) && !is.null(data$nodes)) {
+          COPS_SNAPSHOT_CACHE[[key]] <- list(
+            file_id = file_id,
+            content_id = digest::digest(path, algo = "xxhash64", file = TRUE),
+            data = data,
+            accessed_at = Sys.time()
+          )
+          cops_snapshot_cache_prune()
+          COPS_CACHE_LAST <<- list(path = path, mtime = info$mtime, size = info$size,
+                                  data = data)
+          return(data)
+        }
       }
+      return(NULL)
     }
 
     # Let jsonlite stream from the file instead of allocating a second 47 MB
@@ -258,16 +263,18 @@ cops_cache_refresh_now <- function(mode = "fast") {
 
   script <- file.path(getwd(), "bin", "cops-refresh")
   collector <- COPS_CONFIG$collector
+  # Launch with reduced CPU/IO priority so a full refresh cannot starve the
+  # Shiny event loop (or the reverse proxy) on the management node.
   if (mode == "full") {
     if (!file.exists(script)) return(invisible(FALSE))
-    system2(script, "once",
+    system2("nice", c("-n", "19", "ionice", "-c3", script, "once"),
             stdout = cops_site()$refresh_log,
             stderr = cops_site()$refresh_log,
             wait = FALSE)
   } else {
     # Fast: Slurm only.  Run the collector directly, not the refresh daemon.
     if (!file.exists(collector)) return(invisible(FALSE))
-    system2(collector, c("--slurm", "--force"),
+    system2("nice", c("-n", "19", "ionice", "-c3", collector, "--slurm", "--force"),
             stdout = cops_site()$refresh_log,
             stderr = cops_site()$refresh_log,
             wait = FALSE)

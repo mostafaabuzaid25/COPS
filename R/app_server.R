@@ -6566,17 +6566,20 @@ server <- function(input, output, session) {
       sig <- if (!is.null(info)) paste(as.numeric(info$mtime), info$size) else ""
       if (nzchar(sig) && !identical(sig, start_sig)) {
         data <- isolate(cops_cache_read())
+        # If the RDS companion is still being written by the collector, the
+        # read returns NULL; keep polling until the fast snapshot is ready
+        # rather than finishing the job on a stale JSON signature.
         if (!is.null(data)) {
           raw_snapshot(data)
           snapshot_hash(cops_cache_content_id())
           cache_mtime(info$mtime)
+          job_message <- paste(toupper(mode), "refresh complete")
+          cops_job_finish(job_id, "done", job_message)
+          showNotification(job_message, type = "message", duration = 3)
+          refresh_in_progress(FALSE)
+          o$destroy()
+          return()
         }
-        job_message <- paste(toupper(mode), "refresh complete")
-        cops_job_finish(job_id, "done", job_message)
-        showNotification(job_message, type = "message", duration = 3)
-        refresh_in_progress(FALSE)
-        o$destroy()
-        return()
       }
       expected <- if (mode == "fast") 60 else 600
       p <- 0.1 + 0.8 * min(elapsed / expected, 0.95)

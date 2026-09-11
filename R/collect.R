@@ -4219,11 +4219,10 @@ cops_merge_collection <- function() {
     ",\n\"meta\": ", jsonlite::toJSON(list(node_count = length(node_jsons), generated_at = ts),
                                       auto_unbox = TRUE),
     "\n}")
-  cops_write_text_atomic(snapshot, file.path(COPS_MERGED_DIR, "all.json"))
-
-  # Serialize the parsed object to a native RDS cache so the Shiny app can load
-  # the snapshot in a fraction of the time needed to reparse the JSON.  This
-  # removes the multi-second event-loop freeze that causes 502s on full refresh.
+  # Serialize the parsed object to a native RDS cache before publishing the
+  # JSON.  The app reads the RDS first; writing it before all.json means the
+  # reactive poller never sees a fresh JSON paired with a stale/missing RDS and
+  # falls back to the multi-second jsonlite::fromJSON parse that caused 502s.
   rds_path <- file.path(COPS_MERGED_DIR, "all.rds")
   rds_tmp <- paste0(rds_path, ".tmp")
   tryCatch({
@@ -4233,6 +4232,8 @@ cops_merge_collection <- function() {
             rds_tmp)
     file.rename(rds_tmp, rds_path)
   }, error = function(e) unlink(rds_tmp))
+
+  cops_write_text_atomic(snapshot, file.path(COPS_MERGED_DIR, "all.json"))
 
   cops_write_source_state("merge", "done", nodes = length(all_nodes), message = "complete")
   cops_update_inventory_facts(racks, all_nodes)

@@ -153,10 +153,13 @@ def dispatch(command, args, actor="", reason=""):
         if mode not in ("fast", "full"):
             return envelope(False, status="invalid_request",
                             message="invalid refresh mode", detail=mode), 400
+        # Lower CPU/IO priority so a refresh cannot starve the API or the
+        # Shiny event loop on the management node.
+        nice_cmd = ["/usr/bin/nice", "-n", "19", "/usr/bin/ionice", "-c3"]
         if mode == "full":
-            argv = [os.path.join(BASE, "bin", "cops-refresh"), "once"]
+            argv = nice_cmd + [os.path.join(BASE, "bin", "cops-refresh"), "once"]
         else:
-            argv = [COLLECT, "--slurm", "--force"]
+            argv = nice_cmd + [COLLECT, "--slurm", "--force"]
         log_path = os.environ.get("COPS_REFRESH_LOG",
                                   "/var/log/cops-hpc-ops/refresh.log")
         try:
