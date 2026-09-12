@@ -16,19 +16,35 @@
 # root (unit default); no cops-agent account is required.
 
 set -u
-SERVER="${COPS_SERVER:-http://hpcmgmt1:8001}"
+# Simplest usage:
+#   curl http://<cops-host>/cops-agent.sh -o cops-agent.sh
+#   bash cops-agent.sh <TOKEN>
+# __DEFAULT_SERVER__ is rewritten to the fetching host when served as
+# /cops-agent.sh; the static repo copy falls back to the site default.
+SERVER="${COPS_SERVER:-__DEFAULT_SERVER__}"
+case "$SERVER" in *__DEFAULT_SERVER__*) SERVER="http://hpcmgmt1:8001" ;; esac
 PROFILE="${COPS_PROFILE:-compute}"
 TOKEN="${COPS_TOKEN:-}"
 TOKEN_FILE=/etc/cops-agent/enroll.token
 
+for a in "$@"; do
+    case "$a" in
+        enr-*) TOKEN="$a" ;;
+    esac
+done
 while [ $# -gt 0 ]; do
     case "$1" in
         --server)  SERVER="$2"; shift 2 ;;
         --profile) PROFILE="$2"; shift 2 ;;
         --token)   TOKEN="$2"; shift 2 ;;
+        enr-*)     shift ;;   # already captured
+        [0-9a-f-]*) [ -n "$TOKEN" ] && TOKEN="$TOKEN$1"; shift ;;  # wrapped-paste fragment
         *) echo "unknown arg: $1" >&2; exit 2 ;;
     esac
 done
+# tolerate line-wrapped pastes — tokens are single-line but may arrive
+# with embedded whitespace from terminal wraps
+TOKEN="$(printf '%s' "$TOKEN" | tr -d '[:space:]')"
 SERVER="${SERVER%/}"
 
 log() { echo "[cops-install] $*"; }
@@ -83,6 +99,10 @@ else
 fi
 
 # 4. Services; retire the legacy exporter if present.
+#    The agent runs as root with an empty CapabilityBoundingSet — the state
+#    dir must be root-owned or the agent cannot read its enrolled agent_id
+#    (silent fallback to a machine-hash identity = duplicate assets).
+chown -R root:root /var/lib/cops-agent /etc/cops-agent 2>/dev/null
 systemctl disable --now cops-exporter 2>/dev/null
 systemctl enable --now cops-privd cops-agent || { log "start FAILED"; exit 1; }
 

@@ -48,12 +48,18 @@ done
 [ "${#HOSTS[@]}" -eq 0 ] && usage 1
 SERVER="${SERVER%/}"
 
-REMOTE_CMD="curl -fsSL '$SERVER$INSTALL_URL_PATH' | COPS_SERVER='$SERVER' COPS_PROFILE='$PROFILE' COPS_TOKEN='\$COPS_BULK_TOKEN' bash"
-
 if [ "$PRINT_ONLY" -eq 1 ]; then
-    echo "TOKEN=\$(bin/cops-collect agent-enroll-token '{\"profile\":\"$PROFILE\",\"max_uses\":${#HOSTS[@]}}' | json-extract .data.token)"
-    echo "printf '%s\n' ${HOSTS[*]} | xargs -P $PARALLEL -I {} \\"
-    echo "  ssh -o BatchMode=yes {} \"curl -fsSL $SERVER$INSTALL_URL_PATH | COPS_TOKEN=\$TOKEN bash\""
+    cat <<EOF
+# 1) mint one bulk token (N=${#HOSTS[@]} uses):
+printf '{"profile":"$PROFILE","max_uses":${#HOSTS[@]},"ttl_sec":$((TTL_H*3600))}' > /tmp/bulk-token.json
+COPS_ACTOR=${COPS_ACTOR:-root} $COPS_BASE/bin/cops-collect agent-enroll-token /tmp/bulk-token.json
+#    -> copy data.token from the JSON block
+
+# 2) parallel install via ssh + xargs:
+printf '%s\n' ${HOSTS[*]} | xargs -P $PARALLEL -I {} \\
+  ssh -o BatchMode=yes -o ConnectTimeout=8 {} \\
+    "curl -fsSL $SERVER$INSTALL_URL_PATH | COPS_SERVER=$SERVER COPS_PROFILE=$PROFILE COPS_TOKEN='<token>' bash"
+EOF
     exit 0
 fi
 
@@ -78,14 +84,18 @@ fi
 export COPS_BULK_TOKEN SERVER PROFILE
 
 install_one() {
-    $SSH "$1" \
+    local out
+    out="$($SSH "$1" \
         "curl -fsSL '$SERVER$INSTALL_URL_PATH' | COPS_SERVER='$SERVER' COPS_PROFILE='$PROFILE' COPS_TOKEN='$COPS_BULK_TOKEN' bash" \
-        2>/dev/null | tail -2 | sed "s/^/$1: /"
-    $SSH "$1" 'systemctl is-active cops-agent 2>/dev/null' 2>/dev/null \
-        | grep -q active && echo "$1: OK" || echo "$1: NOT-ACTIVE"
+        2>&1 | tail -3)"
+    [ -n "$out" ] && printf '%s\n' "$out" | sed "s/^/$1: /"
+    case "$($SSH "$1" 'systemctl is-active cops-agent' 2>/dev/null)" in
+        active) echo "$1: OK" ;;
+        *) echo "$1: NOT-ACTIVE" ;;
+    esac
 }
 export -f install_one
-export SSH
+export SSH INSTALL_URL_PATH
 
 printf '%s\n' "${HOSTS[@]}" | xargs -P "$PARALLEL" -I {} \
     bash -c 'install_one "$@"' _ {}

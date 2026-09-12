@@ -10,7 +10,7 @@
 # or through the API: POST /api/v1/releases/publish {"path": ".../x.rpm"}
 
 Name:           cops-target-agent
-Version:        1.0.7
+Version:        1.0.8
 Release:        1%{?dist}
 Summary:        COPS Target Agent — telemetry, identity and lifecycle agent
 License:        Proprietary

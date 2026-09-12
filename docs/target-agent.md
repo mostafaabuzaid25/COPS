@@ -201,34 +201,43 @@ dispatch → VERIFYING → SUCCESS).
 ### Standardized install
 
 The canonical bootstrap is `packaging/agent-repo/install.sh`, published
-to `repo/files/install.sh` by `cops-repo-publish` on every publish:
+to `repo/files/install.sh` by `cops-repo-publish` on every publish and
+served directly (unauthenticated) at **`GET /cops-agent.sh`** on both
+API listeners.  The served copy embeds the request's `Host` as the
+default `COPS_SERVER`, so the node auto-enrolls against whatever URL it
+fetched the script from:
 
 ```bash
-# on the node — idempotent (no-op when already enrolled+active)
-curl -fsSL http://<mgmt>:8001/api/v1/repo/files/install.sh | bash
+# on the node — single command, token as positional arg:
+curl -fsSL http://hpcmgmt1:8001/cops-agent.sh -o cops-agent.sh
+bash cops-agent.sh '<enrollment-token>'
 ```
 
-Env/flags: `COPS_SERVER` (default `http://hpcmgmt1:8001`), `COPS_PROFILE`
-(default `compute`), `COPS_TOKEN` — or stage the one-time token at
-`/etc/cops-agent/enroll.token` first. The script configures the dnf repo,
-installs `cops-target-agent`, runs `cops-agent setup --non-interactive`,
-retires `cops-exporter`, and enables `cops-agent`+`cops-privd`.
+Env/flags: `COPS_SERVER` (default = fetch host), `COPS_AGENT_PROFILE`
+(default `compute`), `COPS_TOKEN` — or pass the token as `$1`. The
+script configures the dnf repo, installs `cops-target-agent`, runs
+`cops-agent setup --non-interactive`, retires `cops-exporter`, and
+enables `cops-agent`+`cops-privd`.  The legacy route
+`/api/v1/repo/files/install.sh` still serves the same file.
 
-`bin/cops-agent-deploy` automates it management-side — per host: mint a
-one-time token, stage it, run the installer over SSH:
+Bulk tokens (`max_uses>1`, `ttl_sec`) let one token enroll N nodes —
+mint via `bin/cops-collect agent-enroll-token <payload.json>` with
+`{"profile":"compute","max_uses":N,"ttl_sec":86400}`.
+
+`bin/cops-agent-deploy` automates it management-side — one bulk token
+for the whole list, parallel ssh/xargs:
 
 ```bash
 bin/cops-agent-deploy -P 10 -p compute comp341 comp342 ...
-bin/cops-agent-deploy -n host...          # stage tokens only (for pdsh)
-bin/cops-agent-deploy --pdsh              # print the pdsh line
+bin/cops-agent-deploy -n host...          # mint token only (print for manual use)
 ```
 
-pdsh trial pattern (tokens are strictly one-time → two phases):
+xargs trial pattern:
 
 ```bash
-bin/cops-agent-deploy -n classc013 classc014 classc015   # stage tokens
-pdsh -w 'classc[013-015]' \
-  'curl -fsSL http://hpcmgmt1:8001/api/v1/repo/files/install.sh | bash'
+TOK=$(bin/cops-collect agent-enroll-token /tmp/tok.json | grep -o 'enr-[a-z0-9-]*')
+printf '%s\n' comp346 comp347 | xargs -P 10 -I{} \
+  ssh -o BatchMode=yes {} "curl -fsSL http://hpcmgmt1:8001/cops-agent.sh | bash -s -- $TOK"
 ```
 
 ### Node images that purge local accounts

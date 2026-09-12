@@ -234,6 +234,13 @@ journalctl -u cops-hpc-ops-websockify -f
   `/var/lib/cops/agent-repo` + regenerates repodata from `rpm -qp` (no
   createrepo_c).  cops-api serves `GET /api/v1/repo/*` and
   `GET /api/v1/agents/ca` unauthenticated (agent-facing).
+  `GET /cops-agent.sh` serves `packaging/agent-repo/install.sh` on BOTH
+  listeners, with the request `Host` substituted as default COPS_SERVER —
+  one-line install: `curl -fsSL http://<mgmt>:8001/cops-agent.sh -o x.sh
+  && bash x.sh <token>`.  Enrollment tokens support `max_uses`/`ttl_sec`
+  for bulk install (consumed via atomic `use_count`; `used_at` set only
+  on final use).  `bin/cops-agent-deploy` drives bulk installs over
+  ssh/xargs (no pdsh).
   `cops-agent setup` writes `/etc/yum.repos.d/cops-agent.repo`;
   enrollment TLS verifies by default (`--ca-cert` / system trust /
   `--insecure` opt-out — no silent CERT_NONE).
