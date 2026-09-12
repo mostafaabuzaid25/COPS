@@ -300,7 +300,25 @@ journalctl -u cops-hpc-ops-websockify -f
 - Heartbeat desired-state is bounded: deterministic `desired-<version>`
   privd request id, skip while queued/running, 300s failure backoff;
   terminal job failure clears `desired_version` so the push stops.
+  Enrollment/heartbeat seed `installed_version`, `update_channel`
+  (production) and `update_policy` (manual) only when unset.
 - Agent Management UI: `R/agent_ui.R` (Config > Agent Management).
+  Fleet table carries Node/Role/State/Agent/Installed/Release/Channel/
+  Policy + a per-row Update button (`data-agent-update` →
+  `www/agent-fleet.js` → `input$row_update` → `cops_svc_agent_update`).
+  No identity-conflict resolution UI: agent-sourced merges overwrite
+  silently (`cops_identity_merge_field` treats heartbeat/enrollment/agent
+  as authoritative); the `identity.conflict_resolve` API route remains.
+- Agent→inventory sync: `cops_inventory_frame()` (R/rack_config.R) diffs
+  agent-written cells (`profile`, `type`) against the file and persists
+  them back to `racks.csv` via `cops_inventory_agent_sync()` — atomic
+  write, only agent-touched cells patched, physical placement and BMC
+  fields stay administrator-owned.  Idempotent (no rewrite once synced).
+- Job history: `R/job_store.R` journals every session job add/update/finish
+  to `<cache_dir>/jobs.jsonl` (last line per id wins, auto-compacts past
+  ~4000 lines keeping newest 500).  The Jobs view renders the journal —
+  dated, cross-session, survives restarts; records are never deleted on
+  completion.
 - Tests: `tests/test-agent-identity.R`, `tests/test-agent-host-actions.R`,
   `python3 tests/test_agent.py`.
 - comp340 (comp340t) is enrolled: asset `node-c7a93f5b`, profile compute,
