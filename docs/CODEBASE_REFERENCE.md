@@ -8,18 +8,7 @@ For the authoritative transport/command model, see [Data Acquisition and Command
 
 ## Core architecture
 
-```text
-Shiny/UI
-  |
-  +--> normalized snapshot/cache
-  +--> service/API wrappers for explicit actions
-
-Collection orchestration on <COPS_MGMT>
-  |
-  +--> HTTP node exporter       -> local Linux commands
-  +--> HTTP Slurm exporter      -> local Slurm CLI
-  +--> Redfish / local LANplus  -> BMC
-```
+![Shiny/UI](infographics/codebase_reference-shiny-ui-1.svg)
 
 Legacy SSH/pdsh collection remains only behind explicit migration/fallback settings.
 

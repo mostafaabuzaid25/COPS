@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="352" height="112" viewBox="0 0 352 112" role="img" aria-labelledby="title desc">
+<title id="title">NodeProvider  -&gt; HTTP exporter</title>
+<desc id="desc">ASCII diagram: NodeProvider  -&gt; HTTP exporter</desc>
+<rect width="100%" height="100%" fill="#0d1117"/>
+<text x="20" y="38" font-family="monospace,Consolas,Menlo,Liberation Mono,monospace" font-size="14" fill="#e6edf3" xml:space="preserve">
+<tspan x="20" dy="0">NodeProvider  -&gt; HTTP exporter</tspan>
+<tspan x="20" dy="18">SlurmProvider -&gt; HTTP exporter</tspan>
+<tspan x="20" dy="18">BmcProvider   -&gt; Redfish / LANplus</tspan>
+<tspan x="20" dy="18">SnmpProvider  -&gt; switches / PDUs / UPSs</tspan>
+</text>
+</svg>

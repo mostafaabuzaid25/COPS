@@ -157,12 +157,7 @@ There is currently no production SNMP provider in the Development branch for swi
 
 The planned provider architecture is:
 
-```text
-NodeProvider  -> cops-exporter HTTP
-SlurmProvider -> head-node exporter HTTP
-BmcProvider   -> Redfish / LANplus
-SnmpProvider  -> switch / PDU / UPS / environment
-```
+![NodeProvider  -> cops-exporter HTTP](infographics/api-migration-nodeprovider-cops-exporter-htt-1.svg)
 
 The SNMP provider should normalize data into the same evidence model without embedding SNMP polling inside Shiny render functions or node exporters.
 

@@ -216,14 +216,7 @@ The frontend remains browser access only; do not give it compute/BMC collection 
 
 At minimum consider these flows:
 
-```text
-Browser -> COPS_FND:443
-COPS_MGMT -> COPS_FND:ssh           reverse tunnel establishment
-COPS_MGMT -> managed-node:3835      node exporter
-COPS_MGMT -> Slurm-head:3835        Slurm exporter
-COPS_MGMT -> BMC:443                Redfish
-COPS_MGMT -> BMC:623/udp            IPMI RMCP+
-```
+![Browser -> COPS_FND:443](infographics/installation-browser-cops_fnd-443-3.svg)
 
 Restrict exporter access to the management host/network. Do not expose exporter action endpoints broadly.
 

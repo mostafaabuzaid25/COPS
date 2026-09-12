@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="224" height="274" viewBox="0 0 224 274" role="img" aria-labelledby="title desc">
+<title id="title">&lt;COPS_MGMT&gt;</title>
+<desc id="desc">ASCII diagram: &lt;COPS_MGMT&gt;</desc>
+<rect width="100%" height="100%" fill="#0d1117"/>
+<text x="20" y="38" font-family="monospace,Consolas,Menlo,Liberation Mono,monospace" font-size="14" fill="#e6edf3" xml:space="preserve">
+<tspan x="20" dy="0">&lt;COPS_MGMT&gt;</tspan>
+<tspan x="20" dy="18">    |</tspan>
+<tspan x="20" dy="18">    | HTTP GET /slurm</tspan>
+<tspan x="20" dy="18">    v</tspan>
+<tspan x="20" dy="18">Slurm head :3835</tspan>
+<tspan x="20" dy="18">    |</tspan>
+<tspan x="20" dy="18">    v</tspan>
+<tspan x="20" dy="18">cops-exporter</tspan>
+<tspan x="20" dy="18">    |</tspan>
+<tspan x="20" dy="18">    +--&gt; local sinfo</tspan>
+<tspan x="20" dy="18">    +--&gt; local scontrol</tspan>
+<tspan x="20" dy="18">    +--&gt; local squeue</tspan>
+<tspan x="20" dy="18">    +--&gt; local sacct</tspan>
+</text>
+</svg>

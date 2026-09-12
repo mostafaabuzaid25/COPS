@@ -29,15 +29,7 @@ Historical source names such as `ssh`, `ssh_status`, `collection/ssh/`, and `sta
 
 ## Current architecture summary
 
-```text
-CPU/GPU/login OS  <- HTTP -> node exporter -> local OS commands
-Slurm             <- HTTP -> head exporter -> local Slurm commands
-BMC telemetry     <- HTTPS Redfish / local LANplus from <COPS_MGMT>
-BMC power         <- local LANplus from <COPS_MGMT>
-Interactive shell <- explicit SSH console
-Legacy telemetry  <- SSH/pdsh only when explicitly enabled
-Switch/PDU/UPS    <- SNMP provider not implemented yet
-```
+![CPU/GPU/login OS  <- HTTP -> node exporter -> local OS commands](infographics/sanity_check_matrix-cpu-gpu-login-os-http-node-exp-1.svg)
 
 ## Status counts
 

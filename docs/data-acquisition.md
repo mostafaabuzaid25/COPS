@@ -12,29 +12,7 @@ For normal runtime telemetry COPS does not SSH to every compute node and execute
 
 ## Runtime model
 
-```text
-Browser
-   |
-   v
-Shiny / COPS application
-   |
-   +-- HTTP ----------> cops-exporter on CPU/GPU/login nodes
-   |                        |
-   |                        +-- local /proc and /sys reads
-   |                        +-- local Linux commands
-   |
-   +-- HTTP ----------> cops-exporter on Slurm head/login node
-   |                        |
-   |                        +-- local sinfo/scontrol/squeue/sacct
-   |
-   +-- HTTPS ---------> BMC / iDRAC / Redfish
-   |
-   +-- local ipmitool -I lanplus on <COPS_MGMT> ---> BMC
-   |
-   +-- SSH -----------> managed node only for an explicit interactive console,
-                        administrator bootstrap, custom-rule execution, or
-                        explicitly enabled legacy fallback
-```
+![Browser](infographics/data-acquisition-browser-1.svg)
 
 `<COPS_FND>` is only the browser-access layer. It is not a collector and is not a compute-node jump host.
 
@@ -364,14 +342,7 @@ The current Development branch does **not** yet contain a production SNMP collec
 
 The planned provider boundary should be:
 
-```text
-COPS provider layer
-   |
-   +-- NodeProvider  -> HTTP exporter
-   +-- SlurmProvider -> HTTP exporter on scheduler host
-   +-- BmcProvider   -> Redfish / LANplus
-   +-- SnmpProvider  -> switches / PDUs / UPSs / environmental devices
-```
+![COPS provider layer](infographics/data-acquisition-cops-provider-layer-7.svg)
 
 Until `SnmpProvider` exists in code and tests, documentation must not claim that COPS polls those devices through SNMP.
 

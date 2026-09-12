@@ -32,18 +32,7 @@ If `nvidia-smi` is absent, the structured endpoint returns an empty GPU list wit
 
 ## Transport model
 
-```text
-<COPS_MGMT>
-    |
-    | HTTP GET
-    v
-GPU node :3835
-    |
-    v
-cops-exporter
-    |
-    +--> local nvidia-smi
-```
+![<COPS_MGMT>](infographics/gpu-cops_mgmt-2.svg)
 
 The historical compatibility payload/parser still contains SSH-era naming in places, but that does not mean the default transport is SSH.
 

@@ -8,24 +8,7 @@ The normal data source is HTTP exporter telemetry—not an SSH probe.
 
 ## Data flow
 
-```text
-Node exporter HTTP
-   |
-   +-- /sys/class/net
-   +-- ip address / route / link / neigh
-   +-- bridge / bonding / VLAN
-   +-- ethtool
-   +-- nmcli
-   +-- LLDP when available
-   |
-   v
-Normalized node network evidence
-   |
-   +-- inventory rack/cluster/type
-   +-- BMC address/context
-   v
-Network model -> topology / findings / report
-```
+![Node exporter HTTP](infographics/network-topology-node-exporter-http-1.svg)
 
 See [Data Acquisition and Command Execution](data-acquisition.md) for the exact local command set.
 
@@ -90,12 +73,7 @@ Therefore:
 
 The planned architecture is:
 
-```text
-NodeProvider  -> node exporter HTTP
-BmcProvider   -> Redfish / LANplus
-SlurmProvider -> head exporter HTTP
-SnmpProvider  -> switches / PDUs / UPSs / environment   [future]
-```
+![NodeProvider  -> node exporter HTTP](infographics/network-topology-nodeprovider-node-exporter-htt-2.svg)
 
 ## Read-only boundary
 

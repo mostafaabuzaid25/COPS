@@ -12,21 +12,7 @@ See [Data Acquisition and Command Execution](data-acquisition.md) for the full c
 
 ## Collection path
 
-```text
-<COPS_MGMT>
-    |
-    | HTTP GET /slurm
-    v
-Slurm head :3835
-    |
-    v
-cops-exporter
-    |
-    +--> local sinfo
-    +--> local scontrol
-    +--> local squeue
-    +--> local sacct
-```
+![<COPS_MGMT>](infographics/slurm-cops_mgmt-1.svg)
 
 No normal runtime SSH is used for this path.
 

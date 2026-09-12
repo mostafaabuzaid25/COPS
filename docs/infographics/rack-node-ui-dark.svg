@@ -1,0 +1,208 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 600" font-family="'Segoe UI', Arial, sans-serif" role="img" aria-labelledby="title">
+  <title id="title">COPS rack view and node drawer</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0d1117"/>
+      <stop offset="100%" stop-color="#161b22"/>
+    </linearGradient>
+    <linearGradient id="rackG" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1a2332"/>
+      <stop offset="100%" stop-color="#0d1117"/>
+    </linearGradient>
+    <linearGradient id="drawerG" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#131a24"/>
+      <stop offset="100%" stop-color="#0d1117"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="900" height="600" fill="url(#bg)" rx="12"/>
+
+  <!-- Title -->
+  <text x="450" y="30" text-anchor="middle" fill="#f0f6fc" font-size="18" font-weight="700">Rack View &amp; Node Drawer</text>
+  <text x="450" y="48" text-anchor="middle" fill="#8b949e" font-size="11">Physical layout · Clickable slots · Tabbed drawer · Snapshot-based (no flicker)</text>
+
+  <!-- Rack View (left) -->
+  <text x="50" y="75" fill="#45b9ea" font-size="12" font-weight="700">RACK VIEW</text>
+  <rect x="50" y="85" width="380" height="490" rx="8" fill="url(#rackG)" stroke="#343e4d" stroke-width="1.5"/>
+
+  <!-- Rack name -->
+  <rect x="70" y="100" width="100" height="20" rx="3" fill="#0d1117" stroke="#343e4d"/>
+  <text x="120" y="114" text-anchor="middle" fill="#c9d1d9" font-size="10" font-weight="600">RACK-01</text>
+  <text x="180" y="114" fill="#8b949e" font-size="9">42U · 20 nodes</text>
+
+  <!-- Rack slots -->
+  <!-- GPU node (2U) -->
+  <rect x="70" y="130" width="340" height="28" rx="3" fill="#2b5c3a" stroke="#3fb950" stroke-width="1.5"/>
+  <text x="85" y="148" fill="#fff" font-size="10" font-weight="700">gpu-node-01</text>
+  <text x="200" y="148" fill="#8ede9f" font-size="9">GPU · IDLE</text>
+  <rect x="340" y="134" width="55" height="20" rx="3" fill="#102844" stroke="#1e4970"/>
+  <text x="367" y="148" text-anchor="middle" fill="#6fb3e8" font-size="8" font-weight="700">Cluster A</text>
+
+  <!-- CPU node (1U) busy -->
+  <rect x="70" y="162" width="340" height="16" rx="3" fill="#6b5520" stroke="#e7b84b" stroke-width="1.5"/>
+  <text x="85" y="174" fill="#fff" font-size="9" font-weight="700">node01</text>
+  <text x="200" y="174" fill="#f0cf87" font-size="8">CPU · MIXED</text>
+  <rect x="340" y="164" width="55" height="12" rx="2" fill="#102844" stroke="#1e4970"/>
+  <text x="367" y="173" text-anchor="middle" fill="#6fb3e8" font-size="7" font-weight="700">Cluster A</text>
+
+  <!-- CPU node (1U) idle -->
+  <rect x="70" y="182" width="340" height="16" rx="3" fill="#2b5c3a" stroke="#3fb950" stroke-width="1"/>
+  <text x="85" y="194" fill="#c9d1d9" font-size="9">node02</text>
+  <text x="200" y="194" fill="#8ede9f" font-size="8">CPU · IDLE</text>
+  <rect x="340" y="184" width="55" height="12" rx="2" fill="#102844" stroke="#1e4970"/>
+  <text x="367" y="193" text-anchor="middle" fill="#6fb3e8" font-size="7" font-weight="700">Cluster A</text>
+
+  <!-- Drained node -->
+  <rect x="70" y="202" width="340" height="16" rx="3" fill="#6b2a2a" stroke="#ed6b6b" stroke-width="1.5" stroke-dasharray="4,2"/>
+  <text x="85" y="214" fill="#fff" font-size="9" font-weight="700">node03</text>
+  <text x="200" y="214" fill="#f3a0a0" font-size="8">CPU · DRAIN</text>
+  <rect x="340" y="204" width="55" height="12" rx="2" fill="#102844" stroke="#1e4970"/>
+  <text x="367" y="213" text-anchor="middle" fill="#6fb3e8" font-size="7" font-weight="700">Cluster A</text>
+
+  <!-- Down node -->
+  <rect x="70" y="222" width="340" height="16" rx="3" fill="#331616" stroke="#6b2a2a" stroke-width="1.5"/>
+  <text x="85" y="234" fill="#f3a0a0" font-size="9" font-weight="700">node04</text>
+  <text x="200" y="234" fill="#ed6b6b" font-size="8">CPU · DOWN</text>
+  <rect x="340" y="224" width="55" height="12" rx="2" fill="#102844" stroke="#1e4970"/>
+  <text x="367" y="233" text-anchor="middle" fill="#6fb3e8" font-size="7" font-weight="700">Cluster A</text>
+
+  <!-- Powered off -->
+  <rect x="70" y="242" width="340" height="16" rx="3" fill="#1a1a2e" stroke="#39414f" stroke-width="1" stroke-dasharray="3,2"/>
+  <text x="85" y="254" fill="#a0aab8" font-size="9">node05</text>
+  <text x="200" y="254" fill="#6b7280" font-size="8">CPU · OFF</text>
+  <rect x="340" y="244" width="55" height="12" rx="2" fill="#102844" stroke="#1e4970"/>
+  <text x="367" y="253" text-anchor="middle" fill="#6fb3e8" font-size="7" font-weight="700">Cluster A</text>
+
+  <!-- Infrastructure -->
+  <rect x="70" y="262" width="340" height="16" rx="3" fill="#232936" stroke="#39414f" stroke-width="1" stroke-dasharray="2,2"/>
+  <text x="85" y="274" fill="#a0aab8" font-size="9">infra-01</text>
+  <text x="200" y="274" fill="#6b7280" font-size="8">DTN · INFRA</text>
+
+  <!-- Empty slots -->
+  <rect x="70" y="282" width="340" height="16" rx="3" fill="#0d1117" stroke="#21262d" stroke-width="1" stroke-dasharray="2,2"/>
+  <text x="240" y="294" text-anchor="middle" fill="#39414f" font-size="8">+ empty U38</text>
+
+  <rect x="70" y="302" width="340" height="16" rx="3" fill="#0d1117" stroke="#21262d" stroke-width="1" stroke-dasharray="2,2"/>
+  <text x="240" y="314" text-anchor="middle" fill="#39414f" font-size="8">+ empty U39</text>
+
+  <!-- Legend -->
+  <text x="70" y="340" fill="#8b949e" font-size="9" font-weight="700">LEGEND</text>
+  <rect x="70" y="348" width="14" height="10" rx="2" fill="#2b5c3a" stroke="#3fb950"/>
+  <text x="90" y="357" fill="#c9d1d9" font-size="8">IDLE</text>
+  <rect x="130" y="348" width="14" height="10" rx="2" fill="#6b5520" stroke="#e7b84b"/>
+  <text x="150" y="357" fill="#c9d1d9" font-size="8">MIXED/ALLOC</text>
+  <rect x="220" y="348" width="14" height="10" rx="2" fill="#6b2a2a" stroke="#ed6b6b" stroke-dasharray="2,1"/>
+  <text x="240" y="357" fill="#c9d1d9" font-size="8">DRAIN</text>
+  <rect x="290" y="348" width="14" height="10" rx="2" fill="#331616" stroke="#6b2a2a"/>
+  <text x="310" y="357" fill="#c9d1d9" font-size="8">DOWN</text>
+  <rect x="350" y="348" width="14" height="10" rx="2" fill="#1a1a2e" stroke="#39414f" stroke-dasharray="2,1"/>
+  <text x="370" y="357" fill="#c9d1d9" font-size="8">OFF</text>
+
+  <text x="70" y="380" fill="#8b949e" font-size="9" font-weight="700">CLUSTER COLORS</text>
+  <rect x="70" y="388" width="50" height="14" rx="2" fill="#102844" stroke="#1e4970"/>
+  <text x="95" y="398" text-anchor="middle" fill="#6fb3e8" font-size="7" font-weight="700">Cluster A</text>
+  <rect x="130" y="388" width="50" height="14" rx="2" fill="#33290f" stroke="#6b5520"/>
+  <text x="155" y="398" text-anchor="middle" fill="#f0cf87" font-size="7" font-weight="700">Cluster B</text>
+  <rect x="190" y="388" width="50" height="14" rx="2" fill="#16351f" stroke="#2b5c3a"/>
+  <text x="215" y="398" text-anchor="middle" fill="#8ede9f" font-size="7" font-weight="700">Cluster C</text>
+
+  <text x="70" y="425" fill="#8b949e" font-size="8">● Click any slot → opens Node Drawer</text>
+  <text x="70" y="440" fill="#8b949e" font-size="8">● Color = cluster · State = text label</text>
+  <text x="70" y="455" fill="#8b949e" font-size="8">● 7 mode colorings available</text>
+  <text x="70" y="470" fill="#8b949e" font-size="8">● PDF export (B/W and color)</text>
+
+  <!-- Node Drawer (right) -->
+  <text x="470" y="75" fill="#bc8cff" font-size="12" font-weight="700">NODE DRAWER (Modal)</text>
+  <rect x="470" y="85" width="400" height="490" rx="8" fill="url(#drawerG)" stroke="#343e4d" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <rect x="490" y="100" width="360" height="50" rx="4" fill="#1a2332" stroke="#343e4d"/>
+  <text x="510" y="120" fill="#f0f6fc" font-size="13" font-weight="700">node01</text>
+  <text x="510" y="135" fill="#8b949e" font-size="9">RACK-01 / U34 (1U) · CPU node</text>
+  <rect x="510" y="140" width="50" height="16" rx="2" fill="#16351f" stroke="#2b5c3a"/>
+  <text x="535" y="151" text-anchor="middle" fill="#8ede9f" font-size="7" font-weight="700">POWER ON</text>
+  <rect x="565" y="140" width="40" height="16" rx="2" fill="#6b5520" stroke="#e7b84b"/>
+  <text x="585" y="151" text-anchor="middle" fill="#f0cf87" font-size="7" font-weight="700">MIXED</text>
+  <rect x="610" y="140" width="35" height="16" rx="2" fill="#1b2634" stroke="#2e4a63"/>
+  <text x="627" y="151" text-anchor="middle" fill="#9fcff0" font-size="7" font-weight="700">SSH OK</text>
+  <rect x="650" y="140" width="55" height="16" rx="2" fill="#102844" stroke="#1e4970"/>
+  <text x="677" y="151" text-anchor="middle" fill="#6fb3e8" font-size="7" font-weight="700">Cluster A</text>
+
+  <!-- Tabs: Overview, Topology, Cluster/Groups, Jobs, SEL, BIOS/Hardware, Maintenance -->
+  <rect x="490" y="160" width="50" height="22" rx="3" fill="#1b4d6b" stroke="#45b9ea"/>
+  <text x="515" y="175" text-anchor="middle" fill="#9fcff0" font-size="8" font-weight="700">Overview</text>
+  <rect x="542" y="160" width="48" height="22" rx="3" fill="#0d1117" stroke="#343e4d"/>
+  <text x="566" y="175" text-anchor="middle" fill="#8b949e" font-size="8">Topology</text>
+  <rect x="593" y="160" width="48" height="22" rx="3" fill="#0d1117" stroke="#343e4d"/>
+  <text x="617" y="175" text-anchor="middle" fill="#8b949e" font-size="8">Cluster</text>
+  <rect x="644" y="160" width="35" height="22" rx="3" fill="#0d1117" stroke="#343e4d"/>
+  <text x="661" y="175" text-anchor="middle" fill="#8b949e" font-size="8">Jobs</text>
+  <rect x="682" y="160" width="28" height="22" rx="3" fill="#0d1117" stroke="#343e4d"/>
+  <text x="696" y="175" text-anchor="middle" fill="#8b949e" font-size="8">SEL</text>
+  <rect x="713" y="160" width="46" height="22" rx="3" fill="#0d1117" stroke="#343e4d"/>
+  <text x="736" y="175" text-anchor="middle" fill="#8b949e" font-size="8">BIOS/HW</text>
+  <rect x="762" y="160" width="45" height="22" rx="3" fill="#0d1117" stroke="#343e4d"/>
+  <text x="784" y="175" text-anchor="middle" fill="#8b949e" font-size="8">Maint</text>
+
+  <!-- Tab content -->
+  <rect x="490" y="190" width="360" height="370" rx="4" fill="#0d1117" stroke="#21262d"/>
+
+  <!-- CPU diagram -->
+  <text x="670" y="210" text-anchor="middle" fill="#8b949e" font-size="9" font-weight="600">CPU PACKAGE</text>
+  <rect x="530" y="215" width="280" height="60" rx="4" fill="#0f1620" stroke="#2a3a4e" stroke-width="2"/>
+  <!-- Core grid -->
+  <rect x="540" y="222" width="20" height="20" rx="2" fill="#2d5a3d" stroke="#3fb950"/>
+  <rect x="563" y="222" width="20" height="20" rx="2" fill="#2d5a3d" stroke="#3fb950"/>
+  <rect x="586" y="222" width="20" height="20" rx="2" fill="#5a4a1a" stroke="#e7b84b"/>
+  <rect x="609" y="222" width="20" height="20" rx="2" fill="#2d5a3d" stroke="#3fb950"/>
+  <rect x="632" y="222" width="20" height="20" rx="2" fill="#5a2a2a" stroke="#ed6b6b"/>
+  <rect x="655" y="222" width="20" height="20" rx="2" fill="#2d5a3d" stroke="#3fb950"/>
+  <rect x="678" y="222" width="20" height="20" rx="2" fill="#2d5a3d" stroke="#3fb950"/>
+  <rect x="701" y="222" width="20" height="20" rx="2" fill="#1e2530" stroke="#2a3a4e"/>
+  <rect x="724" y="222" width="20" height="20" rx="2" fill="#2d5a3d" stroke="#3fb950"/>
+  <rect x="747" y="222" width="20" height="20" rx="2" fill="#2d5a3d" stroke="#3fb950"/>
+  <rect x="770" y="222" width="20" height="20" rx="2" fill="#5a4a1a" stroke="#e7b84b"/>
+  <rect x="793" y="222" width="20" height="20" rx="2" fill="#2d5a3d" stroke="#3fb950"/>
+  <text x="670" y="260" text-anchor="middle" fill="#a0aab8" font-size="8">64 cores · 45% util · 62°C</text>
+
+  <!-- KV pairs -->
+  <text x="510" y="295" fill="#a0aab8" font-size="9" font-weight="600">Health</text>
+  <text x="620" y="295" fill="#8ede9f" font-size="9">OK</text>
+  <text x="510" y="310" fill="#a0aab8" font-size="9" font-weight="600">CPU usage</text>
+  <rect x="620" y="303" width="150" height="12" rx="2" fill="#242c39" stroke="#343e4d"/>
+  <rect x="620" y="303" width="67" height="12" rx="2" fill="url(#barGood)"/>
+  <text x="628" y="312" fill="#fff" font-size="7" font-weight="700">45%</text>
+  <text x="510" y="328" fill="#a0aab8" font-size="9" font-weight="600">Memory</text>
+  <rect x="620" y="321" width="150" height="12" rx="2" fill="#242c39" stroke="#343e4d"/>
+  <rect x="620" y="321" width="98" height="12" rx="2" fill="url(#barGood)"/>
+  <text x="628" y="330" fill="#fff" font-size="7" font-weight="700">65% · 192GB/256GB</text>
+  <text x="510" y="345" fill="#a0aab8" font-size="9" font-weight="600">Power</text>
+  <rect x="620" y="338" width="150" height="12" rx="2" fill="#242c39" stroke="#343e4d"/>
+  <rect x="620" y="338" width="45" height="12" rx="2" fill="url(#barAct)"/>
+  <text x="628" y="347" fill="#fff" font-size="7" font-weight="700">340W</text>
+  <text x="510" y="362" fill="#a0aab8" font-size="9" font-weight="600">Slurm state</text>
+  <text x="620" y="362" fill="#f0cf87" font-size="9">MIXED · 2 jobs running</text>
+  <text x="510" y="377" fill="#a0aab8" font-size="9" font-weight="600">BMC</text>
+  <text x="620" y="377" fill="#9fcff0" font-size="9">10.0.0.1 · ON</text>
+
+  <!-- Console section -->
+  <rect x="510" y="390" width="320" height="50" rx="4" fill="#1a2332" stroke="#343e4d"/>
+  <text x="525" y="408" fill="#a0aab8" font-size="9" font-weight="700">COMMUNICATION CONSOLE</text>
+  <rect x="525" y="415" width="90" height="18" rx="3" fill="#1b4d6b" stroke="#45b9ea"/>
+  <text x="570" y="427" text-anchor="middle" fill="#9fcff0" font-size="8" font-weight="700">Open Console</text>
+  <rect x="620" y="415" width="110" height="18" rx="3" fill="#1b4d6b" stroke="#45b9ea"/>
+  <text x="675" y="427" text-anchor="middle" fill="#9fcff0" font-size="8" font-weight="700">Open SSH Terminal</text>
+
+  <!-- Snapshot note -->
+  <rect x="510" y="450" width="320" height="40" rx="4" fill="#0d1117" stroke="#21262d"/>
+  <text x="525" y="468" fill="#8b949e" font-size="8" font-weight="700">SNAPSHOT-BASED RENDERING</text>
+  <text x="525" y="482" fill="#6b7280" font-size="8">Data captured on click · No re-render on cache poll · No flicker</text>
+
+  <!-- Features -->
+  <text x="490" y="510" fill="#8b949e" font-size="8">● 7 tabs (Overview, Topology, Cluster/Groups, Jobs, SEL, BIOS/Hardware, Maintenance)</text>
+  <text x="490" y="525" fill="#8b949e" font-size="8">● Detached SOL/SSH terminals (tmux-backed)</text>
+  <text x="490" y="540" fill="#8b949e" font-size="8">● Power control with drain interlock</text>
+  <text x="490" y="555" fill="#8b949e" font-size="8">● CPU/GPU interactive diagrams</text>
+  <text x="490" y="570" fill="#8b949e" font-size="8">● Tab state preserved across refreshes</text>
+</svg>

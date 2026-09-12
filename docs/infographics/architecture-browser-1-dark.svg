@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="664" height="346" viewBox="0 0 664 346" role="img" aria-labelledby="title desc">
+<title id="title">Browser</title>
+<desc id="desc">ASCII diagram: Browser</desc>
+<rect width="100%" height="100%" fill="#0d1117"/>
+<text x="20" y="38" font-family="monospace,Consolas,Menlo,Liberation Mono,monospace" font-size="14" fill="#e6edf3" xml:space="preserve">
+<tspan x="20" dy="0">Browser</tspan>
+<tspan x="20" dy="18">   |</tspan>
+<tspan x="20" dy="18">   | HTTPS</tspan>
+<tspan x="20" dy="18">   v</tspan>
+<tspan x="20" dy="18">&lt;COPS_FND&gt;</tspan>
+<tspan x="20" dy="18">   |</tspan>
+<tspan x="20" dy="18">   | reverse tunnel to loopback Shiny listener</tspan>
+<tspan x="20" dy="18">   v</tspan>
+<tspan x="20" dy="18">&lt;COPS_MGMT&gt;</tspan>
+<tspan x="20" dy="18">   |</tspan>
+<tspan x="20" dy="18">   +-- HTTP --&gt; node cops-exporter ------&gt; local Linux commands + /proc + /sys</tspan>
+<tspan x="20" dy="18">   |</tspan>
+<tspan x="20" dy="18">   +-- HTTP --&gt; Slurm head exporter -----&gt; local sinfo/scontrol/squeue/sacct</tspan>
+<tspan x="20" dy="18">   |</tspan>
+<tspan x="20" dy="18">   +-- HTTPS ----------------------------&gt; BMC Redfish</tspan>
+<tspan x="20" dy="18">   |</tspan>
+<tspan x="20" dy="18">   +-- local ipmitool -I lanplus --------&gt; BMC RMCP+</tspan>
+</text>
+</svg>

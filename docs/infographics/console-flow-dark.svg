@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 480" font-family="'Segoe UI', Arial, sans-serif" role="img" aria-labelledby="title">
+  <title id="title">COPS console and terminal architecture</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0d1117"/>
+      <stop offset="100%" stop-color="#161b22"/>
+    </linearGradient>
+    <marker id="arr" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+      <polygon points="0 0, 8 3, 0 6" fill="#58a6ff"/>
+    </marker>
+    <marker id="arrG" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+      <polygon points="0 0, 8 3, 0 6" fill="#3fb950"/>
+    </marker>
+    <marker id="arrR" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+      <polygon points="0 0, 8 3, 0 6" fill="#ed6b6b"/>
+    </marker>
+  </defs>
+
+  <rect width="900" height="480" fill="url(#bg)" rx="12"/>
+
+  <text x="450" y="30" text-anchor="middle" fill="#f0f6fc" font-size="18" font-weight="700">Console &amp; Terminal Architecture</text>
+  <text x="450" y="48" text-anchor="middle" fill="#8b949e" font-size="11">Detached tmux sessions · Proxmox-style pop-up · Node-keyed · Survives browser close</text>
+
+  <!-- SOL Flow -->
+  <text x="50" y="75" fill="#e7b84b" font-size="12" font-weight="700">SERIAL-over-LAN (SOL) CONSOLE</text>
+
+  <rect x="50" y="85" width="120" height="50" rx="6" fill="#1b4d6b" stroke="#45b9ea" stroke-width="2"/>
+  <text x="110" y="105" text-anchor="middle" fill="#9fcff0" font-size="10" font-weight="700">Browser</text>
+  <text x="110" y="120" text-anchor="middle" fill="#a0aab8" font-size="8">Pop-up window</text>
+
+  <line x1="170" y1="110" x2="210" y2="110" stroke="#58a6ff" stroke-width="2" marker-end="url(#arr)"/>
+
+  <rect x="215" y="85" width="120" height="50" rx="6" fill="#1a2332" stroke="#343e4d" stroke-width="2"/>
+  <text x="275" y="105" text-anchor="middle" fill="#c9d1d9" font-size="10" font-weight="700">Shiny Server</text>
+  <text x="275" y="120" text-anchor="middle" fill="#a0aab8" font-size="8">sendCustomMessage</text>
+
+  <line x1="335" y1="110" x2="375" y2="110" stroke="#58a6ff" stroke-width="2" marker-end="url(#arr)"/>
+
+  <rect x="380" y="85" width="120" height="50" rx="6" fill="#4a2b5b" stroke="#bc8cff" stroke-width="2"/>
+  <text x="440" y="105" text-anchor="middle" fill="#bc8cff" font-size="10" font-weight="700">tmux session</text>
+  <text x="440" y="120" text-anchor="middle" fill="#a0aab8" font-size="8">cops-sol-{node}</text>
+
+  <line x1="500" y1="110" x2="540" y2="110" stroke="#58a6ff" stroke-width="2" marker-end="url(#arr)"/>
+
+  <rect x="545" y="85" width="120" height="50" rx="6" fill="#5b3a1b" stroke="#e7b84b" stroke-width="2"/>
+  <text x="605" y="105" text-anchor="middle" fill="#f0cf87" font-size="10" font-weight="700">&lt;COPS_MGMT&gt;</text>
+  <text x="605" y="120" text-anchor="middle" fill="#a0aab8" font-size="8">ssh -t</text>
+
+  <line x1="665" y1="110" x2="705" y2="110" stroke="#ed6b6b" stroke-width="2" marker-end="url(#arrR)"/>
+
+  <rect x="710" y="85" width="140" height="50" rx="6" fill="#331616" stroke="#ed6b6b" stroke-width="2"/>
+  <text x="780" y="105" text-anchor="middle" fill="#f3a0a0" font-size="10" font-weight="700">BMC (IPMI)</text>
+  <text x="780" y="120" text-anchor="middle" fill="#a0aab8" font-size="8">sol activate</text>
+
+  <!-- SOL details -->
+  <rect x="50" y="145" width="800" height="50" rx="6" fill="#0d1117" stroke="#21262d"/>
+  <text x="70" y="165" fill="#8b949e" font-size="9" font-weight="700">SOL LIFECYCLE</text>
+  <text x="70" y="180" fill="#c9d1d9" font-size="9">▸ Deactivate before activate (dedup) ▸ IPMI_PASSWORD + -E ▸ Node-keyed tmux ▸ 500ms capture poll</text>
+  <text x="70" y="190" fill="#c9d1d9" font-size="9">▸ Explicit disconnect: kill tmux + sol deactivate ▸ Browser close does NOT kill session (detachable)</text>
+
+  <!-- SSH Terminal Flow -->
+  <text x="50" y="225" fill="#45b9ea" font-size="12" font-weight="700">SSH TERMINAL (Compute Node Shell)</text>
+
+  <rect x="50" y="235" width="120" height="50" rx="6" fill="#1b4d6b" stroke="#45b9ea" stroke-width="2"/>
+  <text x="110" y="255" text-anchor="middle" fill="#9fcff0" font-size="10" font-weight="700">Browser</text>
+  <text x="110" y="270" text-anchor="middle" fill="#a0aab8" font-size="8">Pop-up window</text>
+
+  <line x1="170" y1="260" x2="210" y2="260" stroke="#58a6ff" stroke-width="2" marker-end="url(#arr)"/>
+
+  <rect x="215" y="235" width="120" height="50" rx="6" fill="#1a2332" stroke="#343e4d" stroke-width="2"/>
+  <text x="275" y="255" text-anchor="middle" fill="#c9d1d9" font-size="10" font-weight="700">Shiny Server</text>
+  <text x="275" y="270" text-anchor="middle" fill="#a0aab8" font-size="8">cops_ssh_term_start</text>
+
+  <line x1="335" y1="260" x2="375" y2="260" stroke="#58a6ff" stroke-width="2" marker-end="url(#arr)"/>
+
+  <rect x="380" y="235" width="120" height="50" rx="6" fill="#4a2b5b" stroke="#bc8cff" stroke-width="2"/>
+  <text x="440" y="255" text-anchor="middle" fill="#bc8cff" font-size="10" font-weight="700">tmux session</text>
+  <text x="440" y="270" text-anchor="middle" fill="#a0aab8" font-size="8">cops-ssh-{node}</text>
+
+  <line x1="500" y1="260" x2="540" y2="260" stroke="#3fb950" stroke-width="2" marker-end="url(#arrG)"/>
+
+  <rect x="545" y="235" width="120" height="50" rx="6" fill="#5b3a1b" stroke="#e7b84b" stroke-width="2"/>
+  <text x="605" y="255" text-anchor="middle" fill="#f0cf87" font-size="10" font-weight="700">&lt;COPS_MGMT&gt;</text>
+  <text x="605" y="270" text-anchor="middle" fill="#a0aab8" font-size="8">ProxyJump -J</text>
+
+  <line x1="665" y1="260" x2="705" y2="260" stroke="#3fb950" stroke-width="2" marker-end="url(#arrG)"/>
+
+  <rect x="710" y="235" width="140" height="50" rx="6" fill="#1b4d6b" stroke="#45b9ea" stroke-width="2"/>
+  <text x="780" y="255" text-anchor="middle" fill="#9fcff0" font-size="10" font-weight="700">Compute Node</text>
+  <text x="780" y="270" text-anchor="middle" fill="#a0aab8" font-size="8">ssh -tt shell</text>
+
+  <!-- SSH details -->
+  <rect x="50" y="295" width="800" height="50" rx="6" fill="#0d1117" stroke="#21262d"/>
+  <text x="70" y="315" fill="#8b949e" font-size="9" font-weight="700">SSH TERMINAL LIFECYCLE</text>
+  <text x="70" y="330" fill="#c9d1d9" font-size="9">▸ Direct SSH: &lt;COPS_MGMT&gt; → compute node ▸ accept-new for private-net host keys</text>
+  <text x="70" y="340" fill="#c9d1d9" font-size="9">▸ Same route as SSH collector and SOL console ▸ 500ms capture poll ▸ Detachable (survives browser close)</text>
+
+  <!-- Input handling -->
+  <text x="50" y="375" fill="#bc8cff" font-size="12" font-weight="700">INPUT HANDLING (Both Consoles)</text>
+  <rect x="50" y="385" width="800" height="80" rx="6" fill="#0d1117" stroke="#21262d"/>
+
+  <rect x="70" y="395" width="110" height="24" rx="4" fill="#1a2332" stroke="#343e4d"/>
+  <text x="125" y="411" text-anchor="middle" fill="#c9d1d9" font-size="9" font-weight="600">Type text + Enter</text>
+  <line x1="180" y1="407" x2="210" y2="407" stroke="#58a6ff" stroke-width="2" marker-end="url(#arr)"/>
+  <rect x="215" y="395" width="110" height="24" rx="4" fill="#1a2332" stroke="#343e4d"/>
+  <text x="270" y="411" text-anchor="middle" fill="#c9d1d9" font-size="9" font-weight="600">Shiny setInputValue</text>
+  <line x1="325" y1="407" x2="355" y2="407" stroke="#58a6ff" stroke-width="2" marker-end="url(#arr)"/>
+  <rect x="360" y="395" width="110" height="24" rx="4" fill="#4a2b5b" stroke="#bc8cff"/>
+  <text x="415" y="411" text-anchor="middle" fill="#bc8cff" font-size="9" font-weight="600">tmux send-keys</text>
+  <line x1="470" y1="407" x2="500" y2="407" stroke="#58a6ff" stroke-width="2" marker-end="url(#arr)"/>
+  <rect x="505" y="395" width="110" height="24" rx="4" fill="#1a2332" stroke="#343e4d"/>
+  <text x="560" y="411" text-anchor="middle" fill="#c9d1d9" font-size="9" font-weight="600">tmux capture-pane</text>
+  <line x1="615" y1="407" x2="645" y2="407" stroke="#58a6ff" stroke-width="2" marker-end="url(#arr)"/>
+  <rect x="650" y="395" width="110" height="24" rx="4" fill="#1b4d6b" stroke="#45b9ea"/>
+  <text x="705" y="411" text-anchor="middle" fill="#9fcff0" font-size="9" font-weight="600">Pop-up update</text>
+
+  <text x="70" y="435" fill="#8b949e" font-size="8">▸ Ctrl+C sends C-c ▸ Escape sends Escape ▸ Enter sends typed text ▸ tryCatch guards all tmux ops</text>
+  <text x="70" y="450" fill="#8b949e" font-size="8">▸ Repeated sends use |seq suffix for Shiny dedup ▸ No inline console (pop-up only)</text>
+  <text x="70" y="463" fill="#ed6b6b" font-size="8" font-weight="600">Admin role required for both SOL and SSH terminal</text>
+</svg>

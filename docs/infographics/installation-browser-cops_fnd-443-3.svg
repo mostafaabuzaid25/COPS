@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="552" height="148" viewBox="0 0 552 148" role="img" aria-labelledby="title desc">
+<title id="title">Browser -&gt; COPS_FND:443</title>
+<desc id="desc">ASCII diagram: Browser -&gt; COPS_FND:443</desc>
+<rect width="100%" height="100%" fill="#ffffff"/>
+<text x="20" y="38" font-family="monospace,Consolas,Menlo,Liberation Mono,monospace" font-size="14" fill="#000000" xml:space="preserve">
+<tspan x="20" dy="0">Browser -&gt; COPS_FND:443</tspan>
+<tspan x="20" dy="18">COPS_MGMT -&gt; COPS_FND:ssh           reverse tunnel establishment</tspan>
+<tspan x="20" dy="18">COPS_MGMT -&gt; managed-node:3835      node exporter</tspan>
+<tspan x="20" dy="18">COPS_MGMT -&gt; Slurm-head:3835        Slurm exporter</tspan>
+<tspan x="20" dy="18">COPS_MGMT -&gt; BMC:443                Redfish</tspan>
+<tspan x="20" dy="18">COPS_MGMT -&gt; BMC:623/udp            IPMI RMCP+</tspan>
+</text>
+</svg>

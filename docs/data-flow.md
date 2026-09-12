@@ -8,17 +8,7 @@ For exact commands and execution locations, see [Data Acquisition and Command Ex
 
 ## Current collection sequence
 
-```text
-Inventory
-   |
-   +--> Node HTTP exporters --------------------+
-   |      local OS/hardware/GPU commands        |
-   |                                            |
-   +--> BMC Redfish / local LANplus ------------+--> Merge --> all.json --> Shiny
-   |                                            |
-   +--> Slurm head HTTP exporters --------------+
-          local Slurm CLI
-```
+![Inventory](infographics/data-flow-inventory-1.svg)
 
 These domains are independent. A scheduler outage does not erase OS/BMC evidence, and a BMC failure does not make an exporter-successful node disappear.
 

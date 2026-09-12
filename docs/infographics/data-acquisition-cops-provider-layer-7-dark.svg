@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="148" viewBox="0 0 600 148" role="img" aria-labelledby="title desc">
+<title id="title">COPS provider layer</title>
+<desc id="desc">ASCII diagram: COPS provider layer</desc>
+<rect width="100%" height="100%" fill="#0d1117"/>
+<text x="20" y="38" font-family="monospace,Consolas,Menlo,Liberation Mono,monospace" font-size="14" fill="#e6edf3" xml:space="preserve">
+<tspan x="20" dy="0">COPS provider layer</tspan>
+<tspan x="20" dy="18">   |</tspan>
+<tspan x="20" dy="18">   +-- NodeProvider  -&gt; HTTP exporter</tspan>
+<tspan x="20" dy="18">   +-- SlurmProvider -&gt; HTTP exporter on scheduler host</tspan>
+<tspan x="20" dy="18">   +-- BmcProvider   -&gt; Redfish / LANplus</tspan>
+<tspan x="20" dy="18">   +-- SnmpProvider  -&gt; switches / PDUs / UPSs / environmental devices</tspan>
+</text>
+</svg>

@@ -107,4 +107,51 @@
       document.addEventListener("shiny:connected", registerShinyHandler, { once: true });
     }
   }
+
+  function copsIsDarkTheme() {
+    var html = document.documentElement;
+    if (html.hasAttribute("data-theme")) {
+      return html.getAttribute("data-theme") === "dark";
+    }
+    if (window.matchMedia) {
+      return window.matchMedia("(prefers-color-scheme: dark)").matches;
+    }
+    return true;
+  }
+
+  function copsUpdateDocImages() {
+    var dark = copsIsDarkTheme();
+    var images = document.querySelectorAll(".cops-doc-markdown img");
+    Array.prototype.forEach.call(images, function (img) {
+      var src = img.getAttribute("src") || "";
+      var match = src.match(/^\/?(documentation-assets\/)([^\/]+?)(-dark)?(\.svg)$/);
+      if (!match) return;
+      var base = match[1] + match[2];
+      var suffix = match[4];
+      var newSrc = (dark ? base + "-dark" : base) + suffix;
+      if (src !== newSrc) {
+        img.setAttribute("src", newSrc);
+      }
+    });
+  }
+
+  function copsWatchDocImages() {
+    var target = document.querySelector(".cops-docs-workspace") || document.body;
+    if (!target) return;
+    var observer = new MutationObserver(function () { copsUpdateDocImages(); });
+    observer.observe(target, { childList: true, subtree: true });
+  }
+
+  function copsInitDocImages() {
+    copsUpdateDocImages();
+    copsWatchDocImages();
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", copsInitDocImages);
+  } else {
+    copsInitDocImages();
+  }
+
+  document.addEventListener("shiny:connected", copsInitDocImages, { once: true });
 })();

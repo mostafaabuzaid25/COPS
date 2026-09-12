@@ -1,3 +1,5 @@
+# Rules
+
 never rebooot 
 never shut down
 test node comp340

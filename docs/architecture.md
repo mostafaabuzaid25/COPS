@@ -18,25 +18,7 @@ See [Data Acquisition and Command Execution](data-acquisition.md) for the comman
 
 ## Topology
 
-```text
-Browser
-   |
-   | HTTPS
-   v
-<COPS_FND>
-   |
-   | reverse tunnel to loopback Shiny listener
-   v
-<COPS_MGMT>
-   |
-   +-- HTTP --> node cops-exporter ------> local Linux commands + /proc + /sys
-   |
-   +-- HTTP --> Slurm head exporter -----> local sinfo/scontrol/squeue/sacct
-   |
-   +-- HTTPS ----------------------------> BMC Redfish
-   |
-   +-- local ipmitool -I lanplus --------> BMC RMCP+
-```
+![Browser](infographics/architecture-browser-1.svg)
 
 ![COPS architecture layer stack](infographics/architecture-stack.svg)
 
@@ -131,12 +113,7 @@ Node/exporter unreachability and stale telemetry suppress dependent service chec
 
 The current Development branch does not yet implement production SNMP polling for switches, PDUs, UPSs, or environmental devices. The intended design is a separate provider:
 
-```text
-NodeProvider  -> HTTP exporter
-SlurmProvider -> HTTP exporter
-BmcProvider   -> Redfish / LANplus
-SnmpProvider  -> switches / PDUs / UPSs
-```
+![NodeProvider  -> HTTP exporter](infographics/architecture-nodeprovider-http-exporter-2.svg)
 
 SNMP must not be mixed into the node exporter merely because it is another monitoring protocol.
 

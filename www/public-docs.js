@@ -295,6 +295,23 @@
     });
   }
 
+  function updateArticleImages() {
+    var html = document.documentElement;
+    var dark = html.getAttribute("data-theme") === "dark" ||
+      (!html.hasAttribute("data-theme") && window.matchMedia &&
+       window.matchMedia("(prefers-color-scheme: dark)").matches);
+    var images = article.querySelectorAll(".cops-doc-markdown img");
+    Array.prototype.forEach.call(images, function (img) {
+      var src = img.getAttribute("src") || "";
+      var match = src.match(/^(\/?documentation-assets\/)([^\/]+?)(-dark)?(\.svg)$/);
+      if (!match) return;
+      var base = match[1] + match[2];
+      var suffix = match[4];
+      var newSrc = (dark ? base + "-dark" : base) + suffix;
+      if (src !== newSrc) img.setAttribute("src", newSrc);
+    });
+  }
+
   function setUrl(doc, replace) {
     var url = new URL(window.location.href);
     url.searchParams.set("doc", doc.id);
@@ -336,6 +353,7 @@
         article.classList.remove("cops-public-docs-loading");
         buildToc();
         bindArticleLinks();
+        updateArticleImages();
         setUrl(doc, !push);
         if (fragment) {
           window.setTimeout(function () {
@@ -390,6 +408,13 @@
     var id = new URL(window.location.href).searchParams.get("doc");
     activate(byId(id) || byId("documentation-center") || catalog[0], false);
   });
+
+  var copsThemeObserver = new MutationObserver(function (mutations) {
+    mutations.forEach(function (m) {
+      if (m.attributeName === "data-theme") updateArticleImages();
+    });
+  });
+  copsThemeObserver.observe(document.documentElement, { attributes: true });
 
   renderFeatures();
   renderNavigation();
