@@ -138,7 +138,7 @@ ui <- fluidPage(
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("docs.css?v=", as.integer(file.info("www/docs.css")$mtime))),
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("brand/cops-brand.css?v=", as.integer(file.info("www/brand/cops-brand.css")$mtime))),
     tags$link(rel = "stylesheet", type = "text/css", href = paste0("theme.css?v=", as.integer(file.info("www/theme.css")$mtime))),
-    tags$script(src = paste0("theme.js?v=", as.integer(file.info("www/theme.js")$mtime))),
+    tags$script(src = paste0("theme.js?v=", as.integer(file.info("www/theme.js")$mtime), "-", format(Sys.time(), "%s"))),
     tags$meta(name = "viewport", content = "width=device-width, initial-scale=1"),
     tags$script(HTML("
       // Native color input binding so palette edits are reported to Shiny.
@@ -166,7 +166,7 @@ ui <- fluidPage(
     tags$script(src = paste0("network-topology.js?v=", as.integer(file.info("www/network-topology.js")$mtime))),
     tags$script(src = paste0("issues.js?v=", as.integer(file.info("www/issues.js")$mtime))),
 
-    tags$script(src = paste0("docs.js?v=", as.integer(file.info("www/docs.js")$mtime)))
+    tags$script(src = paste0("docs.js?v=", as.integer(file.info("www/docs.js")$mtime), "-", format(Sys.time(), "%s")))
   ),
 
   # First-paint splash: covers the browser while Shiny establishes its initial

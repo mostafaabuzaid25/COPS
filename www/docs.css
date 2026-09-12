@@ -684,6 +684,12 @@
   background: var(--cops-bg-1);
 }
 
+/* Dark mode: if a light-variant infographic is shown (JS swap not applied),
+   invert it so text/lines stay readable on the dark card. */
+html:not([data-theme="light"]) .cops-doc-markdown img[src*="documentation-assets/"]:not([src*="-dark"]) {
+  filter: invert(0.92) hue-rotate(180deg);
+}
+
 .cops-doc-markdown details {
   padding: 11px 13px;
   border: 1px solid var(--cops-border);
