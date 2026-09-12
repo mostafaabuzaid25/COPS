@@ -218,7 +218,8 @@ cops_agent_sign_csr <- function(csr_pem, days = 730L) {
   ext_cmd <- paste0(
     "san=$(openssl req -in %s -noout -text | ",
     "grep -A1 'Subject Alternative Name' | tail -1 | ",
-    "tr -d ' ' | tr ',' '\\n' | grep '^DNS:' | paste -sd, -); ",
+    "tr -d ' ' | tr ',' '\\n' | grep -E '^(DNS|IPAddress):' | ",
+    "sed 's/^IPAddress:/IP:/' | paste -sd, -); ",
     "printf '[v3_req]\\n' > %s; ",
     "[ -n \"$san\" ] && printf 'subjectAltName=%%s\\n' \"$san\" >> %s || true")
   res <- exec_local_bash(sprintf(

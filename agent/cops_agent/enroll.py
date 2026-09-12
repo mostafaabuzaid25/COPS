@@ -18,6 +18,7 @@ management to run fully non-interactive.
 import getpass
 import json
 import os
+import re
 import socket
 import ssl
 import subprocess
@@ -67,12 +68,25 @@ def _run(cmd, **kw):
                           stderr=subprocess.PIPE, **kw)
 
 
+_IP_RE = re.compile(r"^\d+\.\d+\.\d+\.\d+$")
+
+
+def _local_ips():
+    """IPv4 addresses on this host — added as IP SANs so COPS can dial the
+    agent by address when a DNS route resolves to the wrong subnet."""
+    try:
+        out = _run(["hostname", "-I"]).stdout.decode("utf-8", "replace")
+    except OSError:
+        return []
+    return [ip for ip in out.split() if _IP_RE.match(ip)]
+
+
 def _gen_key_and_csr(key_path, csr_path, cn, sans=()):
-    """Generate key+CSR.  ``sans`` are extra DNS subjectAltNames so the
-    certificate verifies for every route COPS may dial (hostname, FQDN,
-    short names) — the route host is not necessarily the CN."""
+    """Generate key+CSR.  ``sans`` are extra subjectAltNames (DNS names and
+    IP: addresses) so the certificate verifies for every route COPS may
+    dial — the route host is not necessarily the CN."""
     names = []
-    for n in [cn] + list(sans):
+    for n in [cn] + list(sans) + _local_ips():
         if n and n not in names:
             names.append(n)
     cmd = ["/usr/bin/openssl", "req", "-new", "-newkey", "rsa:3072",
@@ -80,7 +94,9 @@ def _gen_key_and_csr(key_path, csr_path, cn, sans=()):
            "-subj", "/CN=%s/O=COPS/OU=TargetAgent" % cn]
     if names:
         cmd += ["-addext",
-                "subjectAltName=" + ",".join("DNS:%s" % n for n in names)]
+                "subjectAltName=" + ",".join(
+                    ("IP:%s" if _IP_RE.match(n) else "DNS:%s") % n
+                    for n in names)]
     p = _run(cmd)
     return p.returncode == 0
 

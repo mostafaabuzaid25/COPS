@@ -248,6 +248,30 @@ def main(argv):
     # anything else nodes fetch over the same transport.
     files_src = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                              "..", "packaging", "agent-repo")
+    # Non-RPM payload: tarball of agent/ + bin/ + packaging/ for the
+    # generic install path (Debian/Ubuntu, no dnf).  Rebuilt every publish
+    # so it always matches the newest RPM's sources.
+    try:
+        src_root = os.path.dirname(files_src.rstrip("/"))
+        src_root = os.path.dirname(src_root)          # repo root
+        spec = os.path.join(files_src, "..", "rpm",
+                            "cops-target-agent.spec")
+        ver = rel = ""
+        with open(spec) as sf:
+            for line in sf:
+                if line.startswith("Version:"):
+                    ver = line.split(":", 1)[1].strip()
+                elif line.startswith("Release:"):
+                    rel = line.split(":", 1)[1].strip().split("%")[0]
+        top = "cops-agent-%s" % (ver + ("-" + rel if rel else ""))
+        payload = os.path.join(repo, "files", "cops-agent-payload.tar.gz")
+        os.makedirs(os.path.dirname(payload), exist_ok=True)
+        subprocess.call(["tar", "czf", payload, "-C", src_root,
+                         "--transform", "s,^,%s/," % top,
+                         "agent", "bin", "packaging"],
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception:
+        pass
     if os.path.isdir(files_src):
         os.makedirs(os.path.join(repo, "files"), exist_ok=True)
         for base in sorted(os.listdir(files_src)):

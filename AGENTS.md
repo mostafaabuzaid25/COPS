@@ -247,7 +247,15 @@ journalctl -u cops-hpc-ops-websockify -f
   `cops_repo_key_valid`).  Legacy `enr-` tokens still work.
 - Install flow: `curl -fsSLk https://hpcmgmt1:3836/install.sh | bash -s
   -- <repo-key> <role>` — writes `/etc/cops-agent/repo.key`, the keyed
-  baseurl, installs the RPM, and enrolls when a role is given.
+  baseurl, installs the RPM, and enrolls when a role is given.  Non-dnf
+  systems (Ubuntu etc.) take the generic tarball
+  `repo/files/cops-agent-payload.tar.gz` (rebuilt by cops-repo-publish);
+  `agent.update` is RPM-only and correctly reports `failed` there.
+- Cert SANs: agent CSRs include hostname + FQDN + all local IPs
+  (`hostname -I` → `IP:` SANs); the signer keeps `DNS:` and `IP Address:`
+  entries.  Edge cert SANs likewise cover every local interface IP +
+  `COPS_AGENT_EDGE_SAN` extras.  Dial agents by their enrolled route
+  name or a SAN'd IP — never an alias resolving elsewhere.
   `cops-agent setup <role>` accepts roles compute/management/
   cluster-head/cluster-login/cpu/gpu/storage (+legacy profile names);
   `--key`, `COPS_REPO_KEY`, or `repo.key` supply the credential.

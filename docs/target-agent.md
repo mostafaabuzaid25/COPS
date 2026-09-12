@@ -221,6 +221,17 @@ curl -fsSLk https://hpcmgmt1:3836/install.sh | bash -s -- '<repo-key>'
 cops-agent setup <role>
 ```
 
+Non-RPM systems (Debian/Ubuntu, anything without `dnf`) take the same
+one-liner — install.sh detects the missing package manager and installs
+the generic payload `repo/files/cops-agent-payload.tar.gz` instead:
+same key gate (HTTP Basic), `/usr/lib/cops-agent` + `/usr/bin` launchers
++ systemd units + `/usr/share/cops-agent/VERSION`.  Requirements are just
+python3, openssl, and systemd.  `agent.update` remains RPM-only — on
+non-RPM hosts privd reports it `failed` (`/usr/bin/dnf` missing), which
+is the correct honest result until a deb path exists.  The payload
+tarball is rebuilt on every `cops-repo-publish` run so it always matches
+the newest RPM sources.
+
 Roles: `compute`, `cpu`, `gpu`, `storage`, `management`,
 `cluster-head`, `cluster-login` (+ legacy `login`, `controller`,
 `vm-guest`, `hypervisor`, `generic`).  The credential resolves from

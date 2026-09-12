@@ -22,8 +22,10 @@
 set -u
 # __DEFAULT_SERVER__ is rewritten to the fetching host when served as
 # /install.sh or /cops-agent.sh; the static repo copy falls back here.
+# NB: the fallback pattern must NOT contain the literal placeholder —
+# the edge rewrites every occurrence, including inside this case guard.
 SERVER="${COPS_SERVER:-__DEFAULT_SERVER__}"
-case "$SERVER" in *__DEFAULT_SERVER__*) SERVER="https://hpcmgmt1:3836" ;; esac
+case "$SERVER" in *DEFAULT*SERVER*) SERVER="https://hpcmgmt1:3836" ;; esac
 ROLE="${COPS_AGENT_PROFILE:-}"
 KEY="${COPS_REPO_KEY:-}"
 CA_PEM="${COPS_CA_PEM:-}"
@@ -84,11 +86,16 @@ if [ "${SERVER#https://}" != "$SERVER" ]; then
     CA_ARG="--ca-cert $CA_FILE"
 fi
 
-# 1. Keyed repo: the key rides in the baseurl userinfo so dnf/curl
-#    authenticate transparently.
+# 1. Package install.  RPM systems use the keyed dnf repo; anything else
+#    (Debian/Ubuntu/etc.) takes the generic payload tarball — same key
+#    gate, same enrollment flow.
 SCHEME="${SERVER%%://*}"
 HOSTPORT="${SERVER#*://}"
-cat > /etc/yum.repos.d/cops-agent.repo <<EOF
+CURL_KEY="--user cops:$KEY"
+[ -n "$CA_ARG" ] && CURL_KEY="--cacert $CA_FILE $CURL_KEY"
+
+if command -v dnf >/dev/null 2>&1; then
+    cat > /etc/yum.repos.d/cops-agent.repo <<EOF
 [cops-agent]
 name=COPS Target Agent repository
 baseurl=$SCHEME://cops:$KEY@$HOSTPORT/repo
@@ -96,9 +103,35 @@ enabled=1
 gpgcheck=0
 $( [ -n "$CA_ARG" ] && printf 'sslverify=1\nsslcacert=%s\n' "$CA_FILE" )
 EOF
-log "installing cops-target-agent from $SERVER"
-dnf --disablerepo='*' --enablerepo=cops-agent --refresh install -y \
-    cops-target-agent || { log "dnf install FAILED (bad repo key?)"; exit 1; }
+    log "installing cops-target-agent from $SERVER (rpm)"
+    dnf --disablerepo='*' --enablerepo=cops-agent --refresh install -y \
+        cops-target-agent || { log "dnf install FAILED (bad repo key?)"; exit 1; }
+else
+    log "no dnf — installing cops-agent from generic payload ($SERVER)"
+    command -v python3 >/dev/null 2>&1 || { log "python3 required"; exit 1; }
+    command -v openssl >/dev/null 2>&1 || { log "openssl required"; exit 1; }
+    PAYLOAD="$(mktemp -d)"
+    curl -fsSL $CURL_KEY "$SERVER/repo/files/cops-agent-payload.tar.gz" \
+        -o "$PAYLOAD/payload.tar.gz" \
+        || { log "payload fetch FAILED (bad repo key?)"; exit 1; }
+    tar xzf "$PAYLOAD/payload.tar.gz" -C "$PAYLOAD" \
+        || { log "payload extract FAILED"; exit 1; }
+    SRC="$(find "$PAYLOAD" -maxdepth 1 -type d -name 'cops-agent-*' | head -1)"
+    [ -n "$SRC" ] || { log "payload layout unexpected"; exit 1; }
+    mkdir -p /usr/lib/cops-agent /usr/share/cops-agent \
+             /var/lib/cops-agent /run/cops
+    cp -a "$SRC/agent/cops_agent" /usr/lib/cops-agent/
+    install -m 0755 "$SRC/bin/cops-agent" "$SRC/bin/cops-privd" /usr/bin/
+    sed '/^Group=cops-agent/d' "$SRC/packaging/rpm/systemd/cops-privd.service" \
+        > /etc/systemd/system/cops-privd.service
+    install -m 0644 "$SRC/packaging/rpm/systemd/cops-agent.service" \
+        /etc/systemd/system/
+    PVER="${SRC##*cops-agent-}"
+    printf '%s\n' "$PVER" > /usr/share/cops-agent/VERSION
+    rm -rf "$PAYLOAD"
+    systemctl daemon-reload
+    log "installed cops-agent $PVER (generic payload)"
+fi
 
 # 2. Enroll now when a role was given; otherwise leave `cops-agent setup
 #    <role>` for the operator (the repo key is already staged).
@@ -121,5 +154,6 @@ fi
 # 3. Report.
 sleep 1
 VER="$(rpm -q cops-target-agent --qf '%{VERSION}-%{RELEASE}' 2>/dev/null)"
+[ -n "$VER" ] || VER="$(cat /usr/share/cops-agent/VERSION 2>/dev/null)"
 STATE="$(systemctl is-active cops-agent 2>/dev/null)"
 log "done: cops-target-agent $VER  agent=$STATE"

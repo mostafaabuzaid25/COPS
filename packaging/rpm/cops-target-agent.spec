@@ -11,7 +11,7 @@
 
 Name:           cops-target-agent
 Version:        1.1.0
-Release:        0.dev2%{?dist}
+Release:        0.dev4%{?dist}
 Summary:        COPS Target Agent — telemetry, identity and lifecycle agent
 License:        Proprietary
 URL:            https://copmgmt/cops-repo

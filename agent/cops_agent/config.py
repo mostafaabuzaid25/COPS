@@ -48,7 +48,7 @@ PROFILE_COLLECTORS = {
                    "identity", "telemetry", "slurm_controller"),
     "vm-guest": ("system", "cpu", "memory", "storage", "network",
                  "services", "processes", "users", "utilization",
-                 "identity", "telemetry", "virt_guest"),
+                 "inventory", "identity", "telemetry", "virt_guest"),
     "hypervisor": ("system", "cpu", "memory", "storage", "network",
                    "services", "processes", "utilization", "inventory",
                    "identity", "telemetry", "virt_host"),

@@ -776,6 +776,19 @@ def _ensure_edge_cert(edge_host):
     names = ["DNS:%s" % socket.gethostname(),
              "DNS:%s" % socket.gethostname().split(".")[0],
              "DNS:copsmgmt", "DNS:copsmgmt.local"]
+    try:
+        local_ips = subprocess.check_output(
+            ["hostname", "-I"], universal_newlines=True).split()
+    except (OSError, subprocess.CalledProcessError):
+        local_ips = []
+    for ip in local_ips:
+        if re.match(r"^\d+\.\d+\.\d+\.\d+$", ip):
+            names.append("IP:%s" % ip)
+    extra = os.environ.get("COPS_AGENT_EDGE_SAN", "")
+    for item in extra.split(","):
+        item = item.strip()
+        if item:
+            names.append(item if ":" in item else "DNS:%s" % item)
     if re.match(r"^\d+\.\d+\.\d+\.\d+$", edge_host or ""):
         names.append("IP:%s" % edge_host)
     else:
