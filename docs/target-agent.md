@@ -29,7 +29,7 @@ COPS / copmgmt
       ┌───────┴────────┐
       │                │
   cops-agent       cops-privd
-  unprivileged        root
+     root             root
       │                │
   collection       fixed privileged
   identity         operations only
@@ -41,7 +41,11 @@ COPS / copmgmt
 
 ## Components
 
-### `cops-agent` (unprivileged)
+### `cops-agent` (root)
+
+Both units run as uid 0 — there is no `cops-agent` service account.  Node
+images that purge local accounts left an unprivileged deployment dead, so
+the package creates no user at all.
 
 Modular Python package (`agent/cops_agent/`):
 
@@ -152,6 +156,19 @@ telemetry.  The reply carries `desired_state` (e.g. a pending
 `desired_version`), so an offline agent picks up its queued update through
 the *same* API update flow when it reconnects.
 
+Cadence: the agent default is `heartbeat_sec: 300` (config/env
+`COPS_AGENT_HEARTBEAT_SEC`).  Each reply also carries the server-advised
+`heartbeat_sec` (site.yml `agent_heartbeat_sec`, default 300), which the
+agent adopts on the next beat — fleet cadence is tuned centrally without
+editing per-node files.  Intervals are jittered ±25% and the first beat
+after start is randomly spread over up to 60s, so a fleet-wide restart or
+edge outage recovery cannot synchronize into a burst.  Management labels
+assets Stale / Offline at `agent_stale_sec` / `agent_offline_sec`
+(defaults 900 / 7200).  The heartbeat also persists the agent's reported
+IPs into `routes_json.agent` — the signed cert covers them as IP SANs, so
+they serve as last-resort routes when no registered name passes TLS
+verification.
+
 Desired-state convergence is bounded: the agent dispatches
 `agent.update` to privd under the deterministic request id
 `desired-<version>`, skips while that job is queued/running/succeeded,
@@ -167,6 +184,20 @@ The agent validates the request (auth, target, expiry, replay), then asks
 `cops-privd` for the fixed `agent.update`.  Success requires agent
 reconnect + expected version + health — a zero dnf exit code alone is
 never success; a vanished agent is `UNCONFIRMED`.
+
+The dispatch tries every registered route in order (fqdn → ssh_host →
+os_hostname → inventory_name), so a name the agent certificate does not
+cover no longer sinks the action.  When the API path cannot deliver the
+update — dispatch failure, a failed privd job, or no job record after
+600s — a **manual SSH fallback** runs once per job: a detached worker
+(`bin/cops-collect agent-update-manual`) SSHes to the node and re-runs
+the edge installer in `--upgrade` mode, which refreshes the package on
+dnf *and* tarball installs while preserving enrollment.  The job is only
+marked `SUCCESS` after the agent API verifies version + health again;
+SSH/install errors land in the job detail, never a silent "ok".  Jobs
+are reconciled against privd records every refresh cycle
+(`rollout-tick` → `cops_agent_update_jobs_reconcile`), so a DISPATCHED
+job can no longer sit forever when nobody is watching the Updates tab.
 
 `POST /api/v1/agents/<asset_id>/profile` (command `agent-set-profile`)
 dispatches the fixed `agent.set_profile` op — the agent validates the
@@ -190,7 +221,7 @@ bin/cops-repo-publish RPMS/noarch/cops-target-agent-*.rpm    # or POST /api/v1/r
 ```
 
 One noarch RPM carries `cops-agent` + `cops-privd` + the exporter
-compatibility wrapper, systemd units, sysusers (`cops-agent` user),
+compatibility wrapper, systemd units (root-only, no service account),
 tmpfiles (`/var/lib/cops-agent`, `/run/cops`),
 `/etc/cops-agent/agent.yml`, and `/usr/share/cops-agent/VERSION` (so the
 reported `agent_version` always matches the installed package).
@@ -267,8 +298,8 @@ Bulk enrollment tokens (`enr-`, `max_uses`/`ttl_sec`, renew via
 Fleet-wide update: `bin/cops-collect agent-update-all
 '{"desired_version":"latest"}'` or the **Update All Agents** button in
 Agents → Updates.  Version-derived fleet states (Updating /
-Update Failed) are hidden while the agent is in dev — set
-`COPS_AGENT_VERSIONING=1` to re-enable them.
+Update Failed / Stale) are always surfaced — the former
+`COPS_AGENT_VERSIONING` dev gate was removed.
 
 Profile (re)assignment runs through the same privileged-action channel:
 the inventory PROFILE cell and the fleet Role column render a dropdown
@@ -330,7 +361,7 @@ bin/cops-privd             privileged broker launcher
 bin/cops-exporter          compatibility wrapper (transitional)
 bin/cops-agent-deploy      standardized rollout driver (token mint + stage + install)
 bin/cops-repo-publish      RPM repo publisher (repodata from rpm -qp; ships files/)
-packaging/rpm/             spec, systemd units, sysusers/tmpfiles, agent.yml
+packaging/rpm/             spec, systemd units, tmpfiles, agent.yml
 packaging/agent-repo/      install.sh — canonical node bootstrap (repo/files/)
 R/identity/                registry, resolver, discovery, correlation, conflicts
 R/agent_store.R            enrollment tokens, CA, heartbeats, fleet, jobs, releases

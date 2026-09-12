@@ -60,6 +60,12 @@ COPS_SITE_DEFAULTS <- list(
   agent_port = 3835L,
   agent_registry = "",
   agent_ca_dir = "/etc/cops-hpc-ops/agent-ca",
+  # Fleet heartbeat cadence advised to agents in the heartbeat reply, and the
+  # last_seen ages (seconds) at which an asset is labelled Stale / Offline.
+  # Stale must exceed the largest expected interval plus jitter.
+  agent_heartbeat_sec = 300L,
+  agent_stale_sec = 900L,
+  agent_offline_sec = 7200L,
   api_base = "http://127.0.0.1:8000",
   api_token_file = "/etc/cops-hpc-ops/api.token",
   exporter_token_file = "/etc/cops-hpc-ops/exporter.token",
@@ -151,6 +157,9 @@ cops_site_env <- function() {
                                        Sys.getenv("COPS_EXPORTER_PORT", "0"))),
     agent_registry = Sys.getenv("COPS_AGENT_REGISTRY", ""),
     agent_ca_dir = Sys.getenv("COPS_AGENT_CA_DIR", ""),
+    agent_heartbeat_sec = as.integer(Sys.getenv("COPS_AGENT_HEARTBEAT_SEC", "0")),
+    agent_stale_sec = as.integer(Sys.getenv("COPS_AGENT_STALE_SEC", "0")),
+    agent_offline_sec = as.integer(Sys.getenv("COPS_AGENT_OFFLINE_SEC", "0")),
     api_base = Sys.getenv("COPS_API_BASE", ""),
     api_token_file = Sys.getenv("COPS_API_TOKEN_FILE", ""),
     exporter_token_file = Sys.getenv("COPS_EXPORTER_TOKEN_FILE", ""),

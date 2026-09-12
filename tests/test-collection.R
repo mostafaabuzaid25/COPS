@@ -245,32 +245,58 @@ exec_local_bash <- function(script, timeout = NULL, env = NULL) {
   commands <<- c(commands, script)
   stop("Local command was attempted for a node outside the SSH-eligible set: ", script)
 }
-cops_validate_powered_on_ssh <- function(servers, workers = 20L) {
-  commands <<- c(commands, "validate")
-  # node_on: powered on but key rejected.  node_bmc: BMC unreachable yet the
-  # OS is up and SSH succeeds — a broken BMC must not hide a running node.
-  # node_unknown: no result (SSH genuinely not possible).
-  list(node_on = list(target = "node-on-target", status = 255L, stdout = "",
-                      stderr = "Permission denied (publickey)"),
-       node_bmc = list(target = "node-bmc-target", status = 0L, stdout = "node_bmc",
-                       stderr = "",
-                       probe = list(host = "node_bmc", os = 'ID="rhel"\nVERSION_ID="9.6"',
-                                    hw = "8\n---\nMem: 1 1 1 1 1 1\n---\n0.1 0.1 0.1 1/1 1",
-                                    fs = "", gpu = "",
-                                    detail = "sys_vendor=Dell Inc.\nkernel=5.14.0-570.el9.x86_64")))
-}
 
-cops_collect_ssh(inventory)
+# Node OS telemetry now arrives over the agent HTTP(S) API — the retired
+# in-band SSH collector is gone.  "ssh" records are what the node collector
+# writes from each raw agent response; fixtures stand in for them here.
+# node_on: powered on but exporter failed.  node_bmc: BMC unreachable yet
+# the agent answers — a broken BMC must not hide a running node.
+ssh_fixtures <- list(
+  node_on = list(ssh_status = "authentication_failed", state = "failed",
+                 reachable = FALSE, ssh_error = "Permission denied (publickey)"),
+  node_off = list(ssh_status = "not_attempted_powered_off", state = "collected"),
+  node_bmc = list(ssh_status = "reachable", state = "collected",
+                  reachable = TRUE, hostname_reported = "node_bmc",
+                  os = list(name = "rhel", version = "9.6")),
+  node_unknown = list(ssh_status = "not_attempted_power_unknown", state = "missing"))
+for (i in seq_len(nrow(inventory))) {
+  hn <- inventory$hostname[i]
+  rec <- c(list(hostname = hn, collected_at = cops_timestamp()),
+           ssh_fixtures[[hn]])
+  power <- c("on", "off", "bmc_unreachable", "unknown")[i]
+  rec$power <- power
+  cops_write_json_atomic(rec, file.path(COPS_SSH_DIR, paste0(hn, ".json")))
+}
 records <- lapply(inventory$hostname, cops_read_ssh)
 names(records) <- inventory$hostname
-expect_equal(records$node_on$ssh_status, "authentication_failed", "powered-on SSH failure")
-expect_equal(records$node_on$power, "on", "SSH failure must not overwrite power")
-expect_equal(records$node_off$ssh_status, "not_attempted_powered_off", "powered-off SSH gate")
-expect_equal(records$node_bmc$ssh_status, "reachable", "BMC-unreachable node with working SSH is collected")
-expect_equal(records$node_bmc$power, "bmc_unreachable", "SSH success must not overwrite BMC power state")
-expect_equal(records$node_bmc$state, "collected", "BMC-unreachable + SSH-reachable node is collected")
-expect_equal(records$node_unknown$ssh_status, "not_attempted_power_unknown", "unknown power without SSH result stays not_attempted")
-expect_equal(commands, "validate", "validation runs once for the eligible set")
+expect_equal(records$node_on$ssh_status, "authentication_failed", "powered-on agent failure")
+expect_equal(records$node_on$power, "on", "agent failure must not overwrite power")
+expect_equal(records$node_off$ssh_status, "not_attempted_powered_off", "powered-off agent gate")
+expect_equal(records$node_bmc$ssh_status, "reachable", "BMC-unreachable node with answering agent is collected")
+expect_equal(records$node_bmc$power, "bmc_unreachable", "agent data must not overwrite BMC power state")
+expect_equal(records$node_bmc$state, "collected", "BMC-unreachable + agent-reachable node is collected")
+expect_equal(records$node_unknown$ssh_status, "not_attempted_power_unknown", "unknown power without agent stays not_attempted")
+
+# Retired transport: the "ssh" source must dispatch to the HTTP node
+# collector, never to an SSH fan-out.  Stubs are restored afterwards — the
+# merge assertions below need the real cops_merge_collection.
+called <- character(0)
+.real_nodes <- cops_collect_nodes
+.real_ipmi <- cops_collect_ipmi
+.real_merge <- cops_merge_collection
+cops_collect_nodes <- function(racks = NULL) {
+  called <<- c(called, "nodes")
+  invisible(list(state = "done", processed = character(0), missing = character(0)))
+}
+cops_collect_ipmi <- function(racks = NULL) called <<- c(called, "ipmi")
+cops_merge_collection <- function() called <<- c(called, "merge")
+cops_collect_all(sources = "ssh", force = TRUE)
+cops_collect_nodes <- .real_nodes
+cops_collect_ipmi <- .real_ipmi
+cops_merge_collection <- .real_merge
+expect_equal(called, c("nodes", "merge"),
+             "ssh-only collection must use the HTTP node collector")
+expect(!any(grepl("ssh ", commands)), "no SSH fan-out may run for node telemetry")
 
 # Verify merge preserves independent source states and emits the frontend shape.
 write.csv(inventory, Sys.getenv("COPS_RACKS"), row.names = FALSE, quote = FALSE)

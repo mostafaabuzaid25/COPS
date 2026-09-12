@@ -232,6 +232,23 @@ class PrivdAllowlistTests(unittest.TestCase):
             server.server_close()
             privd_server.JOBS_DIR = saved
 
+    def test_secure_socket_root_fallback(self):
+        # No service account: when the legacy cops-agent group is absent the
+        # socket lands root:root 0660 — the agent unit runs as uid 0.
+        import grp
+        import stat
+        sock = os.path.join(tempfile.mkdtemp(prefix="privd-"), "s.sock")
+        open(sock, "w").close()
+        try:
+            expected_gid = grp.getgrnam(privd_server.AGENT_GROUP).gr_gid
+        except KeyError:
+            expected_gid = 0
+        privd_server._secure_socket(sock)
+        st = os.stat(sock)
+        self.assertEqual(st.st_uid, 0)
+        self.assertEqual(st.st_gid, expected_gid)
+        self.assertEqual(stat.S_IMODE(st.st_mode), 0o660)
+
 
 class EnrollmentTlsTests(unittest.TestCase):
     """Enroll POST TLS policy: verify by default, --insecure opts out,

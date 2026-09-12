@@ -399,6 +399,24 @@ cops_registry_aliases_for <- function(asset_id, con = NULL) {
   df
 }
 
+#' Every name (inventory name + aliases) belonging to an enrolled asset —
+#' i.e. one that completed enrollment and serves HTTPS-only on the agent
+#' port.  Used by the node collector to decide whether plain HTTP is even
+#' worth attempting for a target.
+cops_registry_enrolled_names <- function(con = NULL) {
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+  df <- cops_registry_query(con,
+    "SELECT a.alias FROM aliases a
+       JOIN assets s ON s.asset_id = a.asset_id
+      WHERE s.status != 'enrollment_pending'
+      UNION
+     SELECT s.inventory_name FROM assets s
+      WHERE s.status != 'enrollment_pending'")
+  unique(tolower(df$alias))
+}
+
 # ---------------------------------------------------------------------------
 # Provenance — where each durable fact came from
 # ---------------------------------------------------------------------------

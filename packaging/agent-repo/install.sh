@@ -30,6 +30,7 @@ ROLE="${COPS_AGENT_PROFILE:-}"
 KEY="${COPS_REPO_KEY:-}"
 CA_PEM="${COPS_CA_PEM:-}"
 CA_FILE=/etc/cops-agent/ca.crt
+UPGRADE=0
 ROLES="compute management cluster-head cluster-login cpu gpu storage smp oob dtn login controller vm-guest hypervisor generic auto"
 
 is_role() { case " $ROLES " in *" $1 "*) return 0 ;; esac; return 1; }
@@ -45,6 +46,7 @@ while [ $# -gt 0 ]; do
         --server)  SERVER="$2"; shift 2 ;;
         --key)     KEY="$2"; shift 2 ;;
         --ca)      CA_FILE="$2"; shift 2 ;;
+        --upgrade) UPGRADE=1; shift ;;      # in-place update, keep enrollment
         repo-*|enr-*) shift ;;              # already captured
         *) is_role "$1" && shift || { echo "unknown arg: $1" >&2; exit 2; } ;;
     esac
@@ -83,6 +85,12 @@ esac
 
 log() { echo "[cops-install] $*"; }
 
+# Upgrade mode reuses the staged repo key when none was passed — the node
+# is already enrolled, the key only unlocks the package repo.
+if [ -z "$KEY" ] && [ "$UPGRADE" = 1 ] && [ -s /etc/cops-agent/repo.key ]; then
+    KEY="$(tr -d '[:space:]' < /etc/cops-agent/repo.key)"
+fi
+
 if [ -z "$KEY" ]; then
     log "no repo key — mint one in Agent Management, then:"
     log "  curl -fsSLk $SERVER/install.sh | bash -s -- <repo-key> [role]"
@@ -91,8 +99,9 @@ fi
 
 # Auto-detect platform before installing: a VM guest never wants the
 # bare-metal collector surface.  Explicit role always wins; 'auto' lets
-# the management server resolve the profile from inventory.
-if [ -z "$ROLE" ]; then
+# the management server resolve the profile from inventory.  Skipped on
+# --upgrade: the enrolled profile is authoritative and must not change.
+if [ -z "$ROLE" ] && [ "$UPGRADE" != 1 ]; then
     VIRT="$(systemd-detect-virt 2>/dev/null || true)"
     if [ -z "$VIRT" ] || [ "$VIRT" = "none" ]; then
         VIRT="$(dmidecode -s system-product-name 2>/dev/null | head -1)"
@@ -115,8 +124,9 @@ if [ -z "$ROLE" ]; then
     fi
 fi
 
-# Already enrolled + running? nothing to do.
-if systemctl is-active --quiet cops-agent 2>/dev/null \
+# Already enrolled + running? nothing to do — unless this is an explicit
+# in-place upgrade, which proceeds to refresh the package and restart.
+if [ "$UPGRADE" != 1 ] && systemctl is-active --quiet cops-agent 2>/dev/null \
         && [ -s /var/lib/cops-agent/agent_id ]; then
     log "already installed and active — skipping"
     exit 0
@@ -175,7 +185,7 @@ else
              /var/lib/cops-agent /run/cops
     cp -a "$SRC/agent/cops_agent" /usr/lib/cops-agent/
     install -m 0755 "$SRC/bin/cops-agent" "$SRC/bin/cops-privd" /usr/bin/
-    sed '/^Group=cops-agent/d' "$SRC/packaging/rpm/systemd/cops-privd.service" \
+    sed '/^Group=/d' "$SRC/packaging/rpm/systemd/cops-privd.service" \
         > /etc/systemd/system/cops-privd.service
     install -m 0644 "$SRC/packaging/rpm/systemd/cops-agent.service" \
         /etc/systemd/system/
@@ -188,7 +198,17 @@ fi
 
 # 2. Enroll now when a role was given; otherwise leave `cops-agent setup
 #    <role>` for the operator (the repo key is already staged).
-if [ -n "$ROLE" ]; then
+#    --upgrade skips enrollment entirely — the existing identity, cert and
+#    profile are authoritative; only the package + services are refreshed.
+if [ "$UPGRADE" = 1 ]; then
+    log "upgrading in place (enrollment preserved)"
+    systemctl daemon-reload
+    systemctl enable cops-privd cops-agent >/dev/null 2>&1 || :
+    # restart (not --now): tarball installs overwrite files under a running
+    # agent, and dnf %postun only try-restarts active units.
+    systemctl restart cops-privd cops-agent \
+        || { log "restart FAILED"; exit 1; }
+elif [ -n "$ROLE" ]; then
     log "enrolling (role=$ROLE)"
     cops-agent setup "$ROLE" --non-interactive \
         --server "$SERVER" $CA_ARG || { log "setup FAILED"; exit 1; }

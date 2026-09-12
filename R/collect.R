@@ -914,6 +914,14 @@ cops_collect_nodes <- function(racks = NULL) {
   tsv <- tempfile("cops-collect-input-", fileext = ".tsv")
   con <- file(tsv, "w")
   targets <- character(total)
+  # Enrolled agents serve HTTPS-only — the collector skips the wasted plain
+  # HTTP attempt for them (a dead node would otherwise burn a full timeout
+  # twice per alias).  One registry query for the whole sweep.
+  enrolled_names <- character(0)
+  if (exists("cops_registry_enrolled_names")) {
+    enrolled_names <- tryCatch(cops_registry_enrolled_names(),
+                               error = function(e) character(0))
+  }
   for (i in seq_len(total)) {
     host <- cops_clean_scalar(servers$hostname[i])
     targets[i] <- host
@@ -936,11 +944,12 @@ cops_collect_nodes <- function(racks = NULL) {
     target_cands <- Filter(nzchar, lapply(target_cands, as.character))
     target_cands <- unique(unlist(target_cands, use.names = FALSE))
     ssh_target <- paste(target_cands, collapse = ",")
+    scheme <- if (any(tolower(target_cands) %in% enrolled_names)) "https" else "any"
     cluster <- cops_node_cluster(host, node_clusters, racks = servers)
     ssh_head <- if (!is.null(cluster)) cops_cluster_head_node(cluster, clusters_cfg) else ""
     if (is.null(ssh_head)) ssh_head <- ""
     node_profile <- if ("profile" %in% names(servers)) cops_clean_scalar(servers$profile[i]) else "cpu"
-    writeLines(paste(c(host, bmc_ip, ssh_target, ssh_head, node_profile), collapse = "\t"), con)
+    writeLines(paste(c(host, bmc_ip, ssh_target, ssh_head, node_profile, scheme), collapse = "\t"), con)
   }
   close(con)
 
@@ -1982,280 +1991,6 @@ cops_group_pdsh_lines <- function(stdout) {
   by_target
 }
 
-#' Validate SSH and collect node telemetry for the SSH-eligible set in ONE
-#' parallel pass run locally on the COPS management node.
-#'
-#' Eligible nodes are power=on PLUS power=bmc_unreachable/unknown: a broken or
-#' misconfigured BMC (e.g. wrong IPMI credentials) must not hide a running
-#' node from OS collection.  Only an explicit power=off excludes a node.
-#' SSH never infers or overwrites the IPMI power state.
-#'
-#' Each worker opens a single SSH session to a compute node that both proves
-#' reachability and emits every telemetry section, so N nodes cost N parallel
-#' SSH handshakes instead of 2N serial ones.
-#'
-#' @return named list per host: list(target, status, stdout, stderr, probe)
-cops_validate_powered_on_ssh <- function(servers, workers = 32L) {
-  rows <- list()
-  for (i in seq_len(nrow(servers))) {
-    host <- cops_clean_scalar(servers$hostname[i])
-    ipmi <- cops_ipmi_for_node(host)
-    power <- if (is.null(ipmi) || is.null(ipmi$power)) "unknown" else as.character(ipmi$power)[1]
-    if (!power %in% c("on", "bmc_unreachable", "unknown")) next
-    target <- if ("ssh_host" %in% names(servers)) cops_clean_scalar(servers$ssh_host[i]) else ""
-    if (!nzchar(target)) target <- host
-    rows[[length(rows) + 1]] <- list(host = host, target = target)
-  }
-  if (length(rows) == 0) return(list())
-  workers <- max(1L, min(128L, as.integer(workers)))
-
-  # base64 keeps the probe free of quoting hazards across the SSH hop.
-  probe_b64 <- gsub("\n", "", jsonlite::base64_enc(charToRaw(COPS_SSH_PROBE)), fixed = TRUE)
-  targets <- vapply(rows, function(r) r$target, character(1))
-  target_to_host <- setNames(vapply(rows, function(r) r$host, character(1)), targets)
-
-  # Pre-clean known_hosts for all powered-on targets so reimaged nodes can be
-  # re-enrolled without operator intervention.  StrictHostKeyChecking=accept-new
-  # then accepts the new key for first-seen hosts and rejects changed ones.
-  pre_clean <- paste0("for COPS_T in ", paste(shQuote(unique(targets)), collapse = " "), "; do ssh-keygen -R \"$COPS_T\" >/dev/null 2>&1; done")
-  exec_local_bash(pre_clean)
-
-  # Run the probe in one pdsh fanout.  Redirect remote stderr to /dev/null so
-  # missing commands (hostname, ip, nvidia-smi on CPU nodes, etc.) do not fail
-  # the whole session; the stdout markers are what prove reachability.
-  command <- sprintf("printf '%s' '%s' | base64 -d | /bin/sh 2>/dev/null", "%s", probe_b64)
-  res <- exec_pdsh(unique(targets), command, fanout = workers,
-                   command_timeout = 240, connect_timeout = 10)
-
-  by_target <- cops_group_pdsh_lines(res$stdout)
-
-  found <- list()
-  for (row in rows) {
-    host <- row$host
-    target <- row$target
-    if (is.null(by_target[[target]])) {
-      found[[host]] <- list(target = target, status = 255L, stdout = "",
-                            stderr = "pdsh produced no output for target",
-                            probe = NULL)
-      next
-    }
-    raw <- paste(by_target[[target]], collapse = "\n")
-    if (!grepl("__COPS_HOST__", raw, fixed = TRUE)) {
-      found[[host]] <- list(target = target, status = 255L, stdout = "",
-                            stderr = raw, probe = NULL)
-      next
-    }
-    sections <- cops_parse_probe_sections(raw)
-    reported <- if (!is.null(sections)) trimws(sections$host) else ""
-    if (!nzchar(reported)) reported <- target
-    found[[host]] <- list(target = target, status = 0L, stdout = reported,
-                          stderr = "", probe = sections)
-  }
-  found
-}
-
-
-#' Try to reach a node through its Slurm head node.
-#' Used when direct the COPS management node -> node SSH fails.  The head node must itself
-#' be able to SSH (or pdsh) to the target.
-cops_try_inband_ssh <- function(target, head) {
-  if (is.null(head) || !nzchar(head)) return(NULL)
-  probe_b64 <- gsub("\n", "", jsonlite::base64_enc(charToRaw(COPS_SSH_PROBE)), fixed = TRUE)
-  inner <- sprintf("printf '%s' '%s' | base64 -d | /bin/sh", "%s", probe_b64)
-  # Clear any old key for the target on the head node, then SSH to it.
-  head_cmd <- sprintf(
-    "ssh-keygen -R %s >/dev/null 2>&1; ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new %s %s 2>&1",
-    shQuote(target), shQuote(target), shQuote(inner)
-  )
-  outer <- sprintf(
-    "ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new %s %s 2>&1",
-    shQuote(head), shQuote(head_cmd)
-  )
-  probe <- exec_local_bash(outer, timeout = 240)
-  if (probe$status == 0) {
-    sections <- cops_parse_probe_sections(probe$stdout)
-    list(status = 0L, stdout = if (!is.null(sections)) trimws(sections$host) else "",
-         stderr = "", probe = sections)
-  } else {
-    list(status = probe$status, stdout = "", stderr = probe$stderr, probe = NULL)
-  }
-}
-
-cops_collect_ssh <- function(racks = NULL) {
-  cops_ensure_collection_dirs()
-  t0 <- Sys.time()
-  cops_write_source_state("ssh", "running", current = 0, total = 0,
-                         message = "starting local SSH node validation")
-
-  if (is.null(racks)) racks <- cops_read_inventory()
-  servers <- cops_inventory_servers(racks)
-  total <- nrow(servers)
-  if (total == 0) {
-    cops_write_source_state("ssh", "done", total = 0, nodes = 0,
-                           message = "no servers in inventory")
-    return(invisible(NULL))
-  }
-
-  cops_fetch_progress_set_phase("Collecting operating-system telemetry", source = "ssh", phase_key = "nodes")
-
-  reachable_count <- 0
-  skipped_count <- 0
-  unknown_skip_count <- 0
-  failed_count <- 0
-  cfg <- cops_load_clusters()
-  workers <- cops_worker_count("ssh", cfg)
-  cops_write_source_state("ssh", "running", current = 0, total = total, nodes = 0,
-                         message = sprintf("validating and probing powered-on nodes (%d parallel)",
-                                           workers))
-  validations <- cops_validate_powered_on_ssh(servers, workers)
-
-  # In-band fallback for direct SSH failures.  Uses the cached Slurm scontrol
-  # data to map a node to its cluster/head node, then retries the probe
-  # through the head node (the COPS management node -> head -> node).
-  node_clusters <- cops_slurm_node_clusters()
-  clusters_cfg <- cops_load_clusters()
-
-  for (i in seq_len(total)) {
-    hostname <- cops_clean_scalar(servers$hostname[i])
-    if (!nzchar(hostname)) next
-
-    cops_write_source_progress("ssh", "running", current = i, total = total,
-                              nodes = reachable_count,
-                              message = sprintf("recording %s", hostname))
-
-    cops_fetch_progress_update(node = hostname, state = "collecting",
-                              message = "Collecting node telemetry")
-
-    rec <- list(
-      hostname = hostname,
-      collected_at = cops_timestamp(),
-      state = "unknown",
-      ssh_status = "unknown"
-    )
-
-    # IPMI-first gate: an explicit power=off excludes a node from SSH.
-    # power=on is always attempted.  bmc_unreachable/unknown is ALSO attempted:
-    # a broken or misconfigured BMC (wrong IPMI credentials, dead iDRAC) must
-    # not hide a running node from OS collection.  SSH success never rewrites
-    # the power state — the IPMI record stays authoritative for power.
-    ipmi <- cops_ipmi_for_node(hostname)
-    power <- if (is.null(ipmi) || is.null(ipmi$power)) "unknown" else as.character(ipmi$power)[1]
-    rec$power <- power
-    if (identical(power, "off")) {
-      rec$ssh_status <- "not_attempted_powered_off"
-      rec$state <- "collected"
-      skipped_count <- skipped_count + 1
-    } else if (!identical(power, "on") && is.null(validations[[hostname]])) {
-      rec$ssh_status <- "not_attempted_power_unknown"
-      rec$state <- if (identical(power, "bmc_unreachable")) "failed" else "missing"
-      unknown_skip_count <- unknown_skip_count + 1
-    } else {
-      ssh_target <- if ("ssh_host" %in% names(servers)) cops_clean_scalar(servers$ssh_host[i]) else ""
-      if (!nzchar(ssh_target)) ssh_target <- hostname
-      # Basic reachability was validated for the complete powered-on set before
-      # this telemetry loop began.
-      res <- validations[[hostname]]
-      if (is.null(res)) res <- list(status = 255L, stdout = "", stderr = "SSH validation result missing")
-
-      # In-band Slurm fallback: direct the COPS management node -> node failed, try via head.
-      # Only for power=on nodes: the BMC proved an OS should be running, so a
-      # routing/key problem on the direct path is worth one serial retry.  For
-      # bmc_unreachable/unknown nodes a direct SSH failure almost always means
-      # the node is off — retrying each one serially through a head node would
-      # add ConnectTimeout seconds per dead node to every sweep.
-      if (identical(power, "on") && !(res$status == 0 && grepl("\\S", res$stdout))) {
-        cluster <- cops_node_cluster(hostname, node_clusters, racks = servers)
-        head <- if (!is.null(cluster)) cops_cluster_head_node(cluster, clusters_cfg) else NULL
-        if (!is.null(head) && nzchar(head)) {
-          retry <- cops_try_inband_ssh(ssh_target, head)
-          if (!is.null(retry) && retry$status == 0 && grepl("\\S", retry$stdout)) {
-            res <- retry
-          }
-        }
-      }
-
-      if (res$status == 0 && grepl("\\S", res$stdout)) {
-        rec$reachable <- TRUE
-        rec$ssh_status <- "reachable"
-        rec$hostname_reported <- trimws(res$stdout)
-
-        # Telemetry arrived with the reachability proof in the same parallel
-        # SSH session.  Only legacy/stubbed validators lack it, in which case
-        # we fall back to a single extra session for this node.
-        parts <- res$probe
-        probe_status <- 0L
-        if (is.null(parts)) {
-          probe_b64 <- gsub("\n", "", jsonlite::base64_enc(charToRaw(COPS_SSH_PROBE)), fixed = TRUE)
-          probe_cmd <- sprintf(
-            "ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new %s %s",
-            shQuote(ssh_target),
-            shQuote(sprintf("printf '%%s' '%s' | base64 -d | /bin/sh", probe_b64)))
-          probe <- exec_local_bash(probe_cmd, timeout = 240)
-          parts <- cops_parse_probe_sections(probe$stdout)
-          probe_status <- probe$status
-        }
-        rec <- cops_fill_ssh_record(rec, parts, rec$hostname_reported, probe_status)
-
-        reachable_count <- reachable_count + 1
-      } else {
-        rec$reachable <- FALSE
-        rec$ssh_status <- cops_classify_ssh_error(res$status, res$stderr)
-        rec$state <- "failed"
-        rec$ssh_error <- res$stderr
-        failed_count <- failed_count + 1
-      }
-    }
-
-    ssh_file <- file.path(COPS_SSH_DIR, paste0(hostname, ".json"))
-    cops_write_json_atomic(rec, ssh_file)
-
-    ssh_final_state <- "failed"
-    ssh_final_msg <- if (nzchar(rec$ssh_status)) rec$ssh_status else "SSH failed"
-    if (identical(rec$state, "collected") && identical(rec$ssh_status, "reachable")) {
-      ssh_final_state <- "completed"
-      ssh_final_msg <- "Hardware data received"
-    } else if (identical(rec$ssh_status, "timeout")) {
-      ssh_final_state <- "timeout"
-      ssh_final_msg <- "SSH timeout"
-    } else if (identical(rec$ssh_status, "unreachable")) {
-      ssh_final_state <- "unreachable"
-      ssh_final_msg <- "SSH unreachable"
-    } else if (identical(rec$ssh_status, "authentication_failed")) {
-      ssh_final_state <- "failed"
-      ssh_final_msg <- "SSH authentication failed"
-    } else if (identical(rec$ssh_status, "host_key_error")) {
-      ssh_final_state <- "failed"
-      ssh_final_msg <- "SSH host key error"
-    } else if (identical(rec$ssh_status, "connection_refused")) {
-      ssh_final_state <- "failed"
-      ssh_final_msg <- "SSH connection refused"
-    } else if (identical(rec$ssh_status, "network_unreachable")) {
-      ssh_final_state <- "unreachable"
-      ssh_final_msg <- "Network unreachable"
-    } else if (identical(rec$ssh_status, "dns_failure")) {
-      ssh_final_state <- "failed"
-      ssh_final_msg <- "DNS resolution failed"
-    } else if (identical(rec$ssh_status, "service_error")) {
-      ssh_final_state <- "failed"
-      ssh_final_msg <- "SSH service error"
-    } else if (identical(rec$ssh_status, "not_attempted_powered_off")) {
-      ssh_final_state <- "completed"
-      ssh_final_msg <- "SSH skipped: powered off"
-    } else if (identical(rec$ssh_status, "not_attempted_power_unknown")) {
-      ssh_final_state <- "unreachable"
-      ssh_final_msg <- "SSH skipped: BMC power state unknown"
-    }
-    cops_fetch_progress_update(node = hostname, state = ssh_final_state,
-                              message = ssh_final_msg)
-  }
-
-  cops_write_source_state("ssh", "done", current = total, total = total,
-                         nodes = reachable_count,
-                         message = sprintf("%d reachable, %d powered off, %d BMC power unknown/unreachable, %d SSH failed in %.1fs",
-                                           reachable_count, skipped_count, unknown_skip_count, failed_count,
-                                           as.numeric(difftime(Sys.time(), t0, units = "secs"))))
-  invisible(NULL)
-}
 
 cops_parse_probe_sections <- function(txt) {
   names <- c("host", "os", "hw", "fs", "gpu", "inventory", "services", "detail")
@@ -4414,7 +4149,10 @@ cops_collect_all <- function(sources = NULL, force = FALSE) {
     clusters <- cops_slurm_clusters_from_cache()
   }
 
-  ipmi_requested <- "ipmi" %in% sources || "ssh" %in% sources
+  # The "ssh" source is node OS telemetry over the agent HTTP(S) API — it no
+  # longer implies an IPMI pass: agent records carry their own power data and
+  # a dedicated BMC sweep is only needed when "ipmi" is explicitly requested.
+  ipmi_requested <- "ipmi" %in% sources
   ssh_requested <- "ssh" %in% sources
   slurm_requested <- "slurm" %in% sources
   ipmi_needed <- ipmi_requested &&
@@ -4454,8 +4192,11 @@ cops_collect_all <- function(sources = NULL, force = FALSE) {
   } else {
     if (ipmi_needed) cops_collect_ipmi(racks)
 
-    # SSH only for powered-on nodes.
-    if (ssh_needed) cops_collect_ssh(racks)
+    # Node OS telemetry is the agent/exporter HTTP fetch — the "ssh" source
+    # name is kept only for CLI/state compatibility.  The legacy in-band SSH
+    # probe path was retired; COPS_USE_HTTP_COLLECTOR=0 inside
+    # cops_collect_nodes remains the operator opt-in for the old workers.
+    if (ssh_needed) node_result <- cops_collect_nodes(racks)
   }
 
   if (!is.null(slurm_job)) {

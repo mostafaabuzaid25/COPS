@@ -519,6 +519,25 @@ cops_agent_heartbeat <- function(payload) {
     cops_registry_add_alias(asset_id, al, "heartbeat", "authoritative", con)
   }
 
+  # Persist the agent's self-reported IPs as routes — the signed cert covers
+  # them as IP SANs, so they are the last-resort route when no registered
+  # name passes TLS verification.
+  addrs_all <- unlist(payload$addresses %||% character(0))
+  addrs_all <- addrs_all[grepl("^[0-9.]+$", addrs_all)]
+  asset_routes <- cops_registry_get_asset(asset_id, con)
+  routes <- tryCatch(jsonlite::fromJSON(
+    as.character(asset_routes$routes_json %||% "{}")),
+    error = function(e) list())
+  if (length(addrs_all) &&
+      !identical(sort(unlist(routes$agent %||% character(0))),
+                 sort(addrs_all))) {
+    routes$agent <- as.list(addrs_all)
+    cops_registry_upsert_asset(list(
+      asset_id = asset_id,
+      routes_json = as.character(jsonlite::toJSON(routes, auto_unbox = TRUE))),
+      con)
+  }
+
   # Desired state: pending update request survives agent downtime.
   asset <- cops_registry_get_asset(asset_id, con)
   desired <- NULL
@@ -527,9 +546,17 @@ cops_agent_heartbeat <- function(payload) {
   if (!is.na(dv) && !identical(dv, iv)) {
     desired <- list(agent_version = dv)
   }
+  # Server-advised heartbeat cadence — lets management tune fleet load
+  # centrally without touching per-node config files.
+  hb <- if (exists("cops_site")) {
+    tryCatch(suppressWarnings(as.integer(cops_site()$agent_heartbeat_sec)),
+             error = function(e) NA_integer_)
+  } else NA_integer_
+  if (is.na(hb) || hb < 30L) hb <- 300L
   list(ok = TRUE, data = list(
     asset_id = asset_id, status = status,
-    desired_state = desired))
+    desired_state = desired,
+    heartbeat_sec = hb))
 }
 
 # ---------------------------------------------------------------------------
@@ -571,21 +598,31 @@ cops_agent_status_label <- function(a) {
   cert_days <- if (is.na(cert_exp)) Inf else
     as.numeric(difftime(cert_exp, Sys.time(), units = "days"))
   upd <- as.character(a$last_update_result %||% "")
+  # Thresholds follow the advised heartbeat cadence (site.yml
+  # agent_stale_sec/agent_offline_sec); defaults tolerate the 300s interval.
+  stale_sec <- 900
+  offline_sec <- 7200
+  if (exists("cops_site")) {
+    site <- tryCatch(cops_site(), error = function(e) NULL)
+    if (!is.null(site)) {
+      s <- suppressWarnings(as.integer(site$agent_stale_sec))
+      o <- suppressWarnings(as.integer(site$agent_offline_sec))
+      if (is.finite(s) && s > 0) stale_sec <- s
+      if (is.finite(o) && o > 0) offline_sec <- o
+    }
+  }
   if (identical(status, "identity_conflict")) return("Identity Conflict")
   if (identical(status, "enrollment_pending")) return("Enrollment Pending")
-  # Version gating is opt-in while the agent is in dev — set
-  # COPS_AGENT_VERSIONING=1 to surface Updating/Update Failed states.
-  versioning <- identical(Sys.getenv("COPS_AGENT_VERSIONING", ""), "1")
-  if (versioning && upd %in% c("QUEUED", "DISPATCHED", "ACCEPTED",
+  if (upd %in% c("QUEUED", "DISPATCHED", "ACCEPTED",
                  "DOWNLOADING", "INSTALLING", "RESTARTING", "VERIFYING"))
     return("Updating")
-  if (versioning && upd %in% c("FAILED", "UNCONFIRMED", "ROLLED_BACK"))
+  if (upd %in% c("FAILED", "UNCONFIRMED", "ROLLED_BACK"))
     return("Update Failed")
   if (cert_days < 30) return("Certificate Expiring")
-  if (is.finite(age) && age > 3600) return("Offline")
-  if (is.finite(age) && age > 300) return("Stale")
+  if (is.finite(age) && age > offline_sec) return("Offline")
+  if (is.finite(age) && age > stale_sec) return("Stale")
   if (nzchar(dv) && !identical(dv, iv)) return("Update Available")
-  if (identical(status, "healthy") || is.finite(age) && age <= 300)
+  if (identical(status, "healthy") || is.finite(age) && age <= stale_sec)
     return("Healthy")
   "Stale"
 }

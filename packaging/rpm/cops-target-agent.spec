@@ -11,7 +11,7 @@
 
 Name:           cops-target-agent
 Version:        1.1.0
-Release:        0.dev6%{?dist}
+Release:        0.dev7%{?dist}
 Summary:        COPS Target Agent — telemetry, identity and lifecycle agent
 License:        Proprietary
 URL:            https://copmgmt/cops-repo
@@ -20,12 +20,10 @@ BuildArch:      noarch
 Requires:       python3 >= 3.6
 Requires:       openssl
 Requires:       systemd
-Requires(pre):  shadow-utils
 
-# The unprivileged runtime account.  nologin, locked, no SSH keys, no sudo.
-# %sysusers_requires_compat comes from systemd-rpm-macros (EL9/Fedora); on
-# EL8 `Requires: systemd` above already pulls in systemd-sysusers.
-%{?sysusers_requires_compat}
+# No service account: the agent and privd both run as root.  Some node
+# images purge local accounts, which left a cops-agent-owned deployment
+# dead — uid 0 is the only identity guaranteed to exist.
 
 Source0:        cops-agent-%{version}.tar.gz
 
@@ -64,10 +62,8 @@ install -m 0644 packaging/rpm/systemd/cops-agent.service \
     %{buildroot}/%{_unitdir}/cops-agent.service
 install -m 0644 packaging/rpm/systemd/cops-privd.service \
     %{buildroot}/%{_unitdir}/cops-privd.service
-# sysusers + tmpfiles.
-mkdir -p %{buildroot}/%{_sysusersdir} %{buildroot}/%{_tmpfilesdir}
-install -m 0644 packaging/rpm/sysusers.d/cops-agent.conf \
-    %{buildroot}/%{_sysusersdir}/cops-agent.conf
+# tmpfiles (runtime/state dirs — root-owned, no service account).
+mkdir -p %{buildroot}/%{_tmpfilesdir}
 install -m 0644 packaging/rpm/tmpfiles.d/cops-agent.conf \
     %{buildroot}/%{_tmpfilesdir}/cops-agent.conf
 # Configuration skeleton (site overrides preserved by %config(noreplace)).
@@ -88,17 +84,17 @@ find %{buildroot}/usr/lib/cops-agent -type d -name __pycache__ -exec rm -rf {} +
 # or execute even inside comments (a `%sysusers_create_package` mention and a
 # `cops-agent setup` backtick once ran the interactive setup at install time).
 
-%pre
-systemd-sysusers %{_sysusersdir}/cops-agent.conf >/dev/null 2>&1 || :
-
 %post
-systemd-sysusers %{_sysusersdir}/cops-agent.conf >/dev/null 2>&1 || :
 systemd-tmpfiles --create cops-agent.conf >/dev/null 2>&1 || :
 systemctl daemon-reload >/dev/null 2>&1 || :
 if [ $1 -eq 1 ]; then
     systemctl --no-reload preset cops-agent.service cops-privd.service >/dev/null 2>&1 || :
 fi
+# Install right away: both units run as root — privd owns the privileged
+# socket, the agent serves the API immediately (enrollment happens later
+# via `cops-agent setup`, which restarts the unit).
 systemctl start cops-privd.service >/dev/null 2>&1 || :
+systemctl start cops-agent.service >/dev/null 2>&1 || :
 
 %preun
 if [ $1 -eq 0 ]; then
@@ -118,13 +114,18 @@ fi
 %{_bindir}/cops-exporter
 %{_unitdir}/cops-agent.service
 %{_unitdir}/cops-privd.service
-%{_sysusersdir}/cops-agent.conf
 %{_tmpfilesdir}/cops-agent.conf
-%config(noreplace) %attr(0640,root,cops-agent) %{_sysconfdir}/cops-agent/agent.yml
-%dir %attr(0750,cops-agent,cops-agent) %{_sharedstatedir}/cops-agent
+%config(noreplace) %attr(0640,root,root) %{_sysconfdir}/cops-agent/agent.yml
+%dir %attr(0750,root,root) %{_sharedstatedir}/cops-agent
 /usr/share/cops-agent/VERSION
 
 %changelog
+* Fri Sep 12 2026 COPS Team <ops@copmgmt> - 1.1.0-0.dev7
+- Root-only packaging: dropped the cops-agent service account (no
+  sysusers, no shadow-utils predep) — node images that purge local
+  accounts no longer kill the agent.  Both units run as uid 0; %post
+  starts the agent immediately at install, not only after enrollment.
+
 * Fri Sep 12 2026 COPS Team <ops@copmgmt> - 1.0.1-1
 - Enrollment hardening: TLS verification on by default (--insecure is an
   explicit opt-in), cops-agent yum repo written at setup, daemon heartbeat

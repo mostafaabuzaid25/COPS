@@ -15,8 +15,9 @@ argv, arbitrary systemctl unit, or arbitrary package name.  The operation
 set below is fixed at compile time — adding a new privileged operation
 requires a code change and review, never a new remote parameter.
 
-Privilege boundary: the socket is created root:cops-agent mode 0660 so only
-the unprivileged cops-agent account (and root) can submit operations.
+Privilege boundary: the socket is created root:root mode 0660 — only root
+can submit operations, and the agent unit runs as root.  (A legacy
+``cops-agent`` group is still honored when it exists on upgraded nodes.)
 """
 
 import json
@@ -189,8 +190,11 @@ class _Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
 def _secure_socket(path):
     try:
         gid = grp.getgrnam(AGENT_GROUP).gr_gid
+    except KeyError:
+        gid = 0
+    try:
         os.chown(path, 0, gid)
-    except (KeyError, OSError):
+    except OSError:
         pass
     os.chmod(path, 0o660)
 

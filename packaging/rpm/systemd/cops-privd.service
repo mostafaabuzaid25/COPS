@@ -7,9 +7,7 @@ Before=cops-agent.service
 [Service]
 Type=simple
 User=root
-# Group=cops-agent makes RuntimeDirectory root:cops-agent — the agent must
-# traverse /run/cops to reach privd.sock.  privd itself stays uid 0.
-Group=cops-agent
+Group=root
 Environment=PYTHONPATH=/usr/lib/cops-agent
 Environment=COPS_PRIVD_SOCKET=/run/cops/privd.sock
 ExecStart=/usr/bin/cops-privd --socket /run/cops/privd.sock

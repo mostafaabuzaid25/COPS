@@ -295,12 +295,14 @@ class AgentConfig(object):
                                     ["update_repo"], DEFAULT_REPO_ID))
         self.package_name = DEFAULT_PACKAGE
 
-        # Heartbeat.
-        hb = pick(["COPS_AGENT_HEARTBEAT_SEC"], ["heartbeat_sec"], 60)
+        # Heartbeat.  300s default keeps a multi-hundred-node fleet at ~2
+        # beats/sec on the edge; the management reply can advise a different
+        # interval (see heartbeat.py), so this is only the boot default.
+        hb = pick(["COPS_AGENT_HEARTBEAT_SEC"], ["heartbeat_sec"], 300)
         try:
             self.heartbeat_sec = int(hb)
         except (TypeError, ValueError):
-            self.heartbeat_sec = 60
+            self.heartbeat_sec = 300
 
         # Legacy policy thresholds (login profile process accounting).
         self.head_cpu_pct = int(pick(["COPS_AGENT_HEAD_CPU_PCT",

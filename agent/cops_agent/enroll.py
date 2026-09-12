@@ -167,7 +167,10 @@ def _write_yum_repo(server, key=""):
 
 
 def _service_group():
-    """GID of the unprivileged runtime group, when it exists (RPM install)."""
+    """GID of the legacy cops-agent group, when it exists (upgraded nodes).
+
+    The agent and privd both run as root — no service account is created —
+    so this only matters on hosts upgraded from the unprivileged layout."""
     try:
         import grp
         return grp.getgrnam("cops-agent").gr_gid
@@ -176,11 +179,11 @@ def _service_group():
 
 
 def _service_readable(path, mode):
-    """Make a credential/config file readable by the cops-agent service group.
+    """Make a credential/config file readable by the agent service.
 
-    setup runs as root but `cops-agent serve` runs as the unprivileged
-    cops-agent user, so files it must read (agent.yml, ca.crt, agent.crt,
-    agent.key) are group-chowned to cops-agent when that group exists."""
+    The agent runs as root, so root:root is sufficient; on hosts upgraded
+    from the unprivileged layout the files are still group-chowned to the
+    legacy cops-agent group when it exists."""
     os.chmod(path, mode)
     gid = _service_group()
     if gid is not None and os.geteuid() == 0:
@@ -197,7 +200,7 @@ def _write_agent_yml(path, profile, server):
         f.write("profile: %s\n" % profile)
         if server:
             f.write("server: %s\n" % server)
-        f.write("heartbeat_sec: 60\n")
+        f.write("heartbeat_sec: 300\n")
     _service_readable(path, 0o640)
 
 

@@ -102,6 +102,27 @@ if (length(args) > 0 && grepl("^(agent-|identity-|release-|rollout-|repo-)", arg
                             channel = p$channel %||% "production",
                             actor = actor)
     },
+    # Detached worker behind cops_agent_update_manual_start(): runs the
+    # manual SSH update for an asset whose API dispatch failed, then writes
+    # the terminal job state so the UI/reconcile sees the real outcome.
+    "agent-update-manual" = {
+      p <- read_payload(args[2])
+      jid <- p$job_id %||% ""
+      asset <- cops_registry_get_asset(p$asset_id %||% "")
+      if (is.null(asset) || !nzchar(jid)) {
+        cops_error("invalid_request", "asset_id + job_id required")
+      } else {
+        res <- tryCatch(
+          cops_agent_update_manual(asset, jid,
+                                   p$desired_version %||% "latest"),
+          error = function(e) list(ok = FALSE,
+                                   message = conditionMessage(e)))
+        cops_agent_update_job_state(
+          jid, if (isTRUE(res$ok)) "SUCCESS" else "FAILED",
+          cops_or_dash(res$message, ""))
+        list(ok = isTRUE(res$ok), data = res)
+      }
+    },
     "agent-set-profile" = {
       p <- read_payload(args[2])
       cops_svc_agent_set_profile(p$asset_id %||% args[2] %||% "",
@@ -139,12 +160,18 @@ if (length(args) > 0 && grepl("^(agent-|identity-|release-|rollout-|repo-)", arg
     # registered release.  cops-refresh invokes this after identity-refresh;
     # it is a no-op when no release exists or every ring is complete.
     "rollout-tick" = tryCatch({
+      # Reconcile open update jobs first — a DISPATCHED job is only as
+      # fresh as the last time someone asked the agent about it.
+      reconciled <- tryCatch(cops_agent_update_jobs_reconcile(),
+                             error = function(e) 0L)
       rel <- cops_agent_releases()
       if (is.null(rel) || !nrow(rel)) {
-        list(ok = TRUE, data = list(ring = NULL, reason = "no releases"))
+        list(ok = TRUE, data = list(ring = NULL, reason = "no releases",
+                                    reconciled = reconciled))
       } else {
         list(ok = TRUE, data = list(
           version = rel$version[1],
+          reconciled = reconciled,
           ring = cops_agent_rollout_tick(
             as.character(rel$version[1]),
             as.character(rel$channel[1] %||% "production"))))

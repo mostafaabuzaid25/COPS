@@ -1,0 +1,205 @@
+#!/usr/bin/env Rscript
+
+# Agent update flow tests — multi-candidate dispatch routing, the manual
+# SSH fallback path, and job reconciliation.  All transports are mocked:
+# no HTTP, SSH, dnf, or privd call ever leaves the process.
+
+repo <- getwd()
+tmp <- tempfile("cops-agent-update-test-")
+dir.create(tmp, recursive = TRUE)
+Sys.setenv(COPS_AGENT_REGISTRY = file.path(tmp, "agent-registry.sqlite"),
+           COPS_BASE = repo)
+
+source(file.path(repo, "R", "site.R"))
+source(file.path(repo, "R", "utils.R"))
+source(file.path(repo, "R", "auth.R"))
+source(file.path(repo, "R", "api_client.R"))
+source(file.path(repo, "R", "ssh.R"))
+source(file.path(repo, "R", "auth", "permissions.R"))
+source(file.path(repo, "R", "auth_permissions.R"))
+source(file.path(repo, "R", "identity", "identity_registry.R"))
+source(file.path(repo, "R", "identity", "identity_resolver.R"))
+source(file.path(repo, "R", "identity", "identity_conflicts.R"))
+source(file.path(repo, "R", "identity", "identity_correlation.R"))
+source(file.path(repo, "R", "identity", "identity_discovery.R"))
+source(file.path(repo, "R", "agent_store.R"))
+source(file.path(repo, "R", "services", "agent_update_service.R"))
+
+expect <- function(ok, message) if (!isTRUE(ok)) stop(message, call. = FALSE)
+expect_equal <- function(actual, expected, message) {
+  if (!identical(actual, expected)) stop(message, ": got ", deparse(actual),
+                                         ", expected ", deparse(expected),
+                                         call. = FALSE)
+}
+
+# Seed an asset whose first route candidate is a name the agent cert does
+# not cover — the dispatch must fall through to a SAN'd name.
+cops_registry_upsert_asset(list(
+  asset_id = "node-upd1", inventory_name = "upd-short",
+  os_hostname = "upd-node", fqdn = "upd-node.priv.example.edu",
+  ssh_host = "upd-ssh", agent_id = "agent-upd1",
+  certificate_serial = "0A1B", status = "healthy"))
+asset <- cops_registry_get_asset("node-upd1")
+
+# --- Route candidates ---------------------------------------------------------
+cands <- cops_agent_route_candidates(asset)
+expect_equal(cands[1], "upd-node.priv.example.edu",
+             "fqdn leads the route candidates")
+expect("upd-ssh" %in% cands && "upd-node" %in% cands &&
+         "upd-short" %in% cands,
+       "all registered names are candidates")
+expect_equal(length(cands), length(unique(cands)),
+             "candidates are deduplicated")
+
+urls <- cops_agent_url_candidates(asset, "/api/v1/agent/actions/update")
+expect(all(grepl("^https://", urls)),
+       "enrolled (cert) asset gets https candidate URLs")
+expect(grepl(":3835/api/v1/agent/actions/update$", urls[1]),
+       "candidate URL carries agent port + path")
+
+# --- Multi-candidate dispatch --------------------------------------------------
+env <- new.env()
+env$tried <- character(0)
+env$fail_first <- TRUE
+cops_curl_post_json <- function(url, token, body, raw = FALSE, ca = NULL,
+                                cert = NULL, key = NULL) {
+  env$tried <- c(env$tried, url)
+  if (env$fail_first && length(env$tried) == 1L) {
+    # Transport failure on the first candidate (e.g. curl status 51).
+    return(list(ok = FALSE, output = "curl: (51) SSL certificate verify failed"))
+  }
+  list(ok = TRUE,
+       output = list(ok = TRUE,
+                     data = list(accepted = TRUE, request_id = "rid-9")))
+}
+d <- cops_agent_dispatch_update(asset, "upd-job-1", "latest", "production")
+expect(isTRUE(d$ok), "dispatch falls through to a working candidate")
+expect(length(env$tried) >= 2, "dispatch retried after transport failure")
+expect_equal(d$request_id, "rid-9", "agent request_id is returned")
+
+env$fail_first <- FALSE
+env$fail_all <- TRUE
+cops_curl_post_json <- function(url, token, body, raw = FALSE, ca = NULL,
+                                cert = NULL, key = NULL) {
+  env$tried <- c(env$tried, url)
+  if (isTRUE(env$fail_all)) {
+    return(list(ok = FALSE, output = "curl: (7) connection refused"))
+  }
+  list(ok = TRUE, output = list(ok = TRUE,
+                                data = list(accepted = TRUE)))
+}
+env$tried <- character(0)
+d <- cops_agent_dispatch_update(asset, "upd-job-2", "latest", "production")
+expect(!isTRUE(d$ok), "all-dead candidates fail the dispatch")
+expect_equal(length(env$tried), length(urls),
+             "every candidate was attempted before failing")
+expect(grepl("curl", d$message), "the real transport error is reported")
+
+# --- svc update: dispatch failure -> manual fallback ---------------------------
+env$manual_started <- FALSE
+cops_agent_update_manual_start <- function(asset, job_id, desired_version) {
+  env$manual_started <- list(asset_id = asset$asset_id, job_id = job_id,
+                             desired_version = desired_version)
+  TRUE
+}
+cops_is_permitted <- function(actor, perm, roles = NULL) TRUE
+r <- cops_svc_agent_update("node-upd1", actor = "tester")
+expect(isTRUE(r$ok), "update returns ok while manual fallback runs")
+expect_equal(r$data$path, "manual", "fallback path is reported")
+expect(isTRUE(env$manual_started$asset_id == "node-upd1"),
+       "manual fallback was launched for the asset")
+con <- cops_registry_db(); cops_registry_init(con)
+job <- cops_registry_query(con,
+  "SELECT state, detail FROM update_jobs WHERE job_id = ?",
+  list(r$data$job_id))
+cops_registry_close(con)
+expect_equal(job$state[1], "DISPATCHED",
+             "manual fallback job stays open until the worker finishes")
+expect(grepl("manual", job$detail[1]), "job detail names the manual path")
+
+# Manual launch failure -> FAILED with the api error attached.
+cops_agent_update_manual_start <- function(...) FALSE
+r2 <- cops_svc_agent_update("node-upd1", actor = "tester")
+expect(!isTRUE(r2$ok), "no dispatch + no manual launch = failure")
+expect(grepl("connection refused", r2$error$message),
+       "failure carries the api dispatch error")
+
+# --- Manual worker -------------------------------------------------------------
+menv <- new.env()
+menv$hosts <- character(0)
+cops_agent_ssh_run <- function(host, remote) {
+  menv$hosts <- c(menv$hosts, host)
+  if (length(menv$hosts) == 1L) {
+    return(structure("ssh: connect to host x port 22: refused",
+                     status = 255L))
+  }
+  "[cops-install] done: cops-target-agent 1.1.0 agent=active"
+}
+cops_agent_get_first <- function(asset, path, timeout = 8L, query = "") {
+  if (grepl("version", path)) {
+    return(list(ok = TRUE, output = list(version = "1.1.0")))
+  }
+  list(ok = TRUE, output = list(status = "ok"))
+}
+m <- cops_agent_update_manual(asset, "upd-job-3", verify_wait_s = 5L)
+expect(isTRUE(m$ok), "manual update succeeds after a failed first host")
+expect(grepl("1.1.0", m$message), "manual success reports the version")
+expect(length(menv$hosts) >= 2, "manual update tried the next host")
+
+# All hosts dead -> real error, never silent success.
+cops_agent_ssh_run <- function(host, remote) {
+  structure("ssh: connect timed out", status = 255L)
+}
+m <- cops_agent_update_manual(asset, "upd-job-4", verify_wait_s = 5L)
+expect(!isTRUE(m$ok), "all-dead hosts fail the manual update")
+expect(grepl("timed out|refused", m$message),
+       "manual failure carries the ssh error")
+
+# Install ok but agent never verifies -> failure, not success.
+cops_agent_ssh_run <- function(host, remote) "[cops-install] done"
+cops_agent_get_first <- function(...) list(ok = FALSE, output = "timeout")
+m <- cops_agent_update_manual(asset, "upd-job-5", verify_wait_s = 1L)
+expect(!isTRUE(m$ok), "unverified install is not success")
+expect(grepl("did not answer verify", m$message),
+       "unverified install says why it failed")
+
+# --- Reconcile -----------------------------------------------------------------
+con <- cops_registry_db(); cops_registry_init(con)
+done <- cops_agent_update_jobs_reconcile()
+cops_registry_close(con)
+expect(is.numeric(done) || is.integer(done),
+       "reconcile returns the swept asset count")
+
+# --- Packaging invariants ------------------------------------------------------
+spec_lines <- readLines(file.path(repo, "packaging", "rpm",
+                                  "cops-target-agent.spec"), warn = FALSE)
+spec <- paste(spec_lines, collapse = "\n")
+code_lines <- spec_lines[!grepl("^\\s*#", spec_lines)]
+expect(!any(grepl("systemd-sysusers|%\\{?_sysusersdir|%sysusers_requires",
+                  code_lines)),
+       "spec must not install or invoke a sysusers account")
+expect(!any(grepl("Requires.*shadow-utils", code_lines)),
+       "spec must not require shadow-utils (no useradd)")
+expect(grepl("systemctl start cops-agent.service", spec, fixed = TRUE),
+       "spec %post must start the agent at install")
+
+privd_unit <- paste(readLines(file.path(
+  repo, "packaging", "rpm", "systemd", "cops-privd.service"),
+  warn = FALSE), collapse = "\n")
+expect(!grepl("Group=cops-agent", privd_unit, fixed = TRUE),
+       "privd unit must not reference the removed service group")
+agent_unit <- paste(readLines(file.path(
+  repo, "packaging", "rpm", "systemd", "cops-agent.service"),
+  warn = FALSE), collapse = "\n")
+expect(!grepl("^User=cops-agent", agent_unit),
+       "agent unit must run as root (no User=cops-agent)")
+
+install_sh <- paste(readLines(file.path(
+  repo, "packaging", "agent-repo", "install.sh"), warn = FALSE),
+  collapse = "\n")
+expect(grepl("--upgrade", install_sh, fixed = TRUE),
+       "install.sh must support the --upgrade in-place update mode")
+expect(grepl("enrollment preserved", install_sh, fixed = TRUE),
+       "--upgrade must keep the existing enrollment")
+
+cat("agent update flow tests: OK\n")

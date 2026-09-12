@@ -17,20 +17,24 @@ See [Data Acquisition and Command Execution](data-acquisition.md) for the exact 
 | Collector | Default path | Execution location | Legacy path | State / output |
 |---|---|---|---|---|
 | BMC / Redfish | `<COPS_MGMT>` → Redfish HTTPS, LANplus fallback | BMC or local `<COPS_MGMT>` `ipmitool` | no normal SSH requirement | `collection/ipmi/<host>.json`, `state/ipmi.json` |
-| Node telemetry / inventory | `<COPS_MGMT>` → HTTP → node `cops-exporter` | locally on managed node | SSH/pdsh static probe, explicit opt-in | compatibility node source, historically stored as `ssh` schema |
+| Node telemetry / inventory | `<COPS_MGMT>` → HTTPS → node `cops-agent` | locally on managed node | retired — no runtime SSH probe path | compatibility node source, historically stored as `ssh` schema |
 | Slurm | `<COPS_MGMT>` → HTTP → head-node `cops-exporter` | locally on Slurm head | SSH head collection, explicit opt-in only | `collection/slurm/<cluster>/slurm.json`, `state/slurm.json` |
 
 ## Node collection
 
-`cops_collect_nodes()` uses `bin/cops-collect-http` by default. For each inventory node it builds a priority list of resolvable aliases (agent-registry names, `ssh_host`, legacy name, hostname) and tries the node exporter over HTTP.
+`cops_collect_nodes()` uses `bin/cops-collect-http`. For each inventory node it builds a priority list of resolvable aliases (agent-registry names, `ssh_host`, legacy name, hostname, plus the agent's heartbeat-reported IP routes) and tries the node agent over HTTPS first.
 
-The historical variable name `ssh_target` is retained in parts of the compatibility payload and TSV format, but under the HTTP path it is simply an alias/target name for HTTP. It does **not** mean an SSH session is opened.
+Enrolled agents serve TLS only. For nodes whose registry asset completed enrollment the collector attempts **HTTPS only** — plain HTTP is never tried (an enrolled agent resets it anyway, and a dead node would burn a full timeout twice per alias). Unknown or `enrollment_pending` nodes get HTTPS first, then a plain-HTTP fallback for legacy exporters. HTTPS attempts verify against the enrollment CA and present the `cops-mgmt` client certificate so agents running `tls: require` are covered.
+
+The historical variable name `ssh_target` is retained in parts of the compatibility payload and TSV format, but under the HTTP path it is simply an alias/target name for HTTP(S). It does **not** mean an SSH session is opened.
 
 A typical request is:
 
 ```text
-GET http://<node>:3835/?host=<canonical-name>&ssh_target=<alias>
+GET https://<node>:3835/?host=<canonical-name>&ssh_target=<alias>
 ```
+
+Each attempt is bounded by `COPS_EXPORTER_CONNECT_TIMEOUT` (default 15s connect) and `COPS_EXPORTER_TIMEOUT` (default 240s total) so unreachable nodes fail fast instead of stalling a worker slot.
 
 The exporter returns the compatibility raw node record. The existing R parsers then normalize it without requiring a remote shell.
 
@@ -69,7 +73,7 @@ new: COPS -> HTTP API -> exporter -> local command
 
 If no configured alias answers the exporter request, `bin/cops-collect-http` writes an honest `.missing` record. The normal runtime does not silently SSH into that node and does not automatically install or restart the exporter.
 
-`COPS_LEGACY_SSH_FALLBACK=1` is an explicit operator opt-in for transition periods. `COPS_USE_HTTP_COLLECTOR=0` disables the default HTTP path and selects the legacy collector.
+The in-band SSH probe collector (`cops_collect_ssh`) has been removed from the codebase — the `--ssh` source flag is kept as a compatibility alias that routes to the HTTP node collector. `COPS_USE_HTTP_COLLECTOR=0` / `COPS_LEGACY_SSH_FALLBACK=1` remain explicit operator opt-ins that select the standalone legacy workers (`bin/cops-collect-one-node`) for transition periods; nothing invokes them by default.
 
 Missing workers are published as current failure evidence and cause a `partial` generation when appropriate. A prior successful node result is not allowed to remain looking current.
 

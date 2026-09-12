@@ -7226,7 +7226,7 @@ server <- function(input, output, session) {
   initiate_running <- reactiveVal(FALSE)
 
   # Queue FETCH DATA and poll in the background. Do not block the session.
-  cops_wait_for_fetch <- function(timeout = 1800) {
+  cops_wait_for_fetch <- function(timeout = 3600) {
     status_path <- cops_config_file("fetch_status.json")
     start <- Sys.time()
     job_id <- cops_job_add("fetch", "all", "FETCH DATA", actor = cops_or_dash(session_user(), ""))

@@ -120,26 +120,49 @@ run_fetch <- function() {
   write_log("Mode: one dispatcher, combined BMC/SSH, concurrent scheduler")
 
   started <- Sys.time()
+  # A fleet collection legitimately runs tens of minutes — wait for the
+  # in-flight run instead of failing after 60s.  If it publishes a fresh
+  # merged snapshot while we wait, adopt it rather than re-collecting.
+  wait_limit <- suppressWarnings(as.numeric(Sys.getenv("COPS_FETCH_WAIT_SECONDS", "3600")))
+  if (is.na(wait_limit) || wait_limit < 60) wait_limit <- 3600
+  merged_path <- file.path(COPS_MERGED_DIR, "all.json")
+  merged_at_start <- if (file.exists(merged_path)) file.info(merged_path)$mtime else as.POSIXct(NA)
+  adopted <- FALSE
   result <- NULL
-  for (attempt in seq_len(60L)) {
+  attempt <- 0L
+  repeat {
+    attempt <- attempt + 1L
     cops_fetch_progress_set_state("running", "")
     result <- tryCatch({
       cops_collect_all(sources = sources, force = force)
       NULL
     }, error = function(e) conditionMessage(e))
     if (is.null(result) || !grepl("collection already running", result, fixed = TRUE)) break
-    wait_message <- sprintf("Waiting for the active refresh (%d seconds)", attempt)
-    write_log(wait_message)
+    elapsed <- as.numeric(difftime(Sys.time(), started, units = "secs"))
+    if (elapsed >= wait_limit) break
+    if (file.exists(merged_path)) {
+      m <- file.info(merged_path)$mtime
+      if (!is.na(m) && (is.na(merged_at_start) || m > merged_at_start) &&
+          m > started) {
+        adopted <- TRUE
+        result <- NULL
+        break
+      }
+    }
+    wait_message <- sprintf("Waiting for the active refresh (%d seconds)",
+                            as.integer(elapsed))
+    if (attempt %% 15 == 1) write_log(wait_message)
     write_status("waiting", 1L, 5L, server_count, wait_message, "prepare")
     cops_fetch_progress_set_phase(wait_message, source = "all", phase_key = "prepare")
     cops_fetch_progress_set_state("waiting", wait_message)
-    Sys.sleep(1)
+    Sys.sleep(min(5L, max(1L, wait_limit - elapsed)))
   }
 
   if (!is.null(result)) {
     failure_message <- result
     return(1L)
   }
+  if (adopted) write_log("An in-flight collection published fresh data — adopting it")
 
   history_status <- system2(file.path(base, "bin", "cops-snapshot-record"),
                             c("interactive_collection", "wait"))

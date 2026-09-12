@@ -15,6 +15,7 @@ agent in "enrollment pending".
 """
 
 import json
+import random
 import ssl
 import sys
 import threading
@@ -117,11 +118,31 @@ class HeartbeatLoop(object):
         self._stop = threading.Event()
         self._thread = None
 
+    def _interval(self):
+        """Current heartbeat interval with +/-25% jitter.
+
+        Without jitter a fleet that restarts together (power event, mass
+        package update) heartbeats in phase forever — a synchronized burst
+        every period.  The jitter also self-heals phase alignment after the
+        management edge has been down and every agent retries at once.
+        """
+        base = max(30, int(self.cfg.heartbeat_sec or 300))
+        return max(10.0, base * random.uniform(0.8, 1.25))
+
     def _tick(self):
         reply = post_heartbeat(self.cfg, self.identity_fn, self.health_fn)
-        if reply and self.desired_state_fn:
-            desired = reply.get("desired_state") or \
-                (reply.get("data") or {}).get("desired_state")
+        if not reply:
+            return
+        data = reply.get("data") or {}
+        advised = data.get("heartbeat_sec") or reply.get("heartbeat_sec")
+        try:
+            advised = int(advised)
+        except (TypeError, ValueError):
+            advised = 0
+        if 30 <= advised <= 3600 and advised != self.cfg.heartbeat_sec:
+            self.cfg.heartbeat_sec = advised
+        if self.desired_state_fn:
+            desired = reply.get("desired_state") or data.get("desired_state")
             if desired:
                 try:
                     self.desired_state_fn(desired)
@@ -129,9 +150,12 @@ class HeartbeatLoop(object):
                     pass
 
     def _loop(self):
+        # Spread the first beat so a fleet-wide restart does not fire every
+        # agent at the edge in the same second.
+        self._stop.wait(random.uniform(0, min(60.0, self._interval())))
         while not self._stop.is_set():
             self._tick()
-            self._stop.wait(max(10, self.cfg.heartbeat_sec))
+            self._stop.wait(self._interval())
 
     def start(self):
         if not self.cfg.server:

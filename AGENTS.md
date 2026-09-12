@@ -191,8 +191,8 @@ journalctl -u cops-hpc-ops-websockify -f
 
 | Existing feature | Current transport | New transport | Required change | Status |
 | --- | --- | --- | --- | --- |
-| Node telemetry | `cops-collect-http` (exporter) | same | none; HTTP is default | Migrated |
-| Node SSH probe (`cops_collect_ssh`) | pdsh/SSH | HTTP exporter | gated by `COPS_USE_HTTP_COLLECTOR=0` / `COPS_LEGACY_SSH_FALLBACK=1` | Gated |
+| Node telemetry | `cops-collect-http` (agent HTTPS) | same | none; HTTPS is default | Migrated |
+| Node SSH probe (`cops_collect_ssh`) | pdsh/SSH | HTTP exporter | **removed** — `--ssh` routes to the node collector; `COPS_USE_HTTP_COLLECTOR=0`/`COPS_LEGACY_SSH_FALLBACK=1` still select the standalone legacy workers | Removed |
 | Slurm data | exporter `GET /slurm` | same | none | Migrated |
 | Slurm drain/resume | exporter `POST /api/v1/slurm/nodes/{n}/{action}` | same | none | Migrated |
 | IPMI power/SEL | local `ipmitool` via `cops_ipmi_*` | `R/services/bmc_service.R` | new service wrapper; no remote SSH | Migrated |
@@ -236,8 +236,8 @@ journalctl -u cops-hpc-ops-websockify -f
   refresh cycle); `bin/cops-api` gained `/api/v1/agents*` +
   `/api/v1/identity/*` routes and forwards `Authorization: Bearer` into
   the enroll payload.
-- RPM packaging: `packaging/rpm/` (spec, systemd units, sysusers,
-  tmpfiles, `agent.yml`).  Build: stage `agent/ bin/ packaging/` under
+- RPM packaging: `packaging/rpm/` (spec, systemd units, tmpfiles,
+  `agent.yml`).  Build: stage `agent/ bin/ packaging/` under
   `cops-agent-<ver>/`, `tar czf` into rpmbuild SOURCES, `rpmbuild -ba`.
 - Enrolled agents serve **HTTPS only** on 3835 (plain http resets).
   `cops_agent_scheme()`/`cops_agent_url()` pick http vs https per asset;
@@ -255,9 +255,11 @@ journalctl -u cops-hpc-ops-websockify -f
   → repo VERSION → `/opt/COPS/VERSION`.  The repo VERSION is the COPS *app*
   version — it must stay behind the package stamp or co-located installs
   misreport.
-- `cops-privd.service` sets `Group=cops-agent` so `RuntimeDirectory` makes
-  `/run/cops` root:cops-agent — without it systemd chowns root:root on every
-  privd restart and the agent loses the socket (caps drop agent.update).
+- No `cops-agent` service account: both `cops-agent.service` and
+  `cops-privd.service` run as root (no sysusers, no `Group=`).  The privd
+  socket lands root:root 0660 and the agent reaches it as uid 0; node
+  images that purge local accounts no longer kill the agent.  privd still
+  honors a legacy `cops-agent` group when one exists on upgraded nodes.
 - Agent edge listener: `COPS_AGENT_EDGE` (currently
   `192.168.207.215:3836` in `/etc/cops/cops.env`) — HTTPS via a CA-signed
   server cert (`agent-ca/edge.{crt,key}`, SAN covers bind IP + hostnames
@@ -279,6 +281,19 @@ journalctl -u cops-hpc-ops-websockify -f
   systems (Ubuntu etc.) take the generic tarball
   `repo/files/cops-agent-payload.tar.gz` (rebuilt by cops-repo-publish);
   `agent.update` is RPM-only and correctly reports `failed` there.
+- Heartbeat cadence: agent default `heartbeat_sec: 300`; each heartbeat
+  reply carries the server-advised interval (`site.yml
+  agent_heartbeat_sec` / `COPS_AGENT_HEARTBEAT_SEC`) which the agent
+  adopts at runtime — fleet cadence is tuned centrally.  Intervals are
+  jittered ±25% and the post-start beat is spread over ≤60s to prevent
+  synchronized bursts.  Fleet labels use `agent_stale_sec` (900) /
+  `agent_offline_sec` (7200).  Heartbeats persist reported IPs into
+  `routes_json.agent` — IP SANs make them last-resort TLS routes.
+- Node collection is HTTPS-first: `cops-collect-http` and
+  `bin/cops-refresh-node` verify against `agent_ca_dir/ca.crt` and present
+  `cops-mgmt.{crt,key}` for `tls: require` agents; enrolled assets are
+  never probed over plain HTTP (TSV scheme column `https` vs `any`).
+  `COPS_EXPORTER_CONNECT_TIMEOUT` (15s) bounds dead-node attempts.
 - Cert SANs: agent CSRs include hostname + FQDN + all local IPs
   (`hostname -I` → `IP:` SANs); the signer keeps `DNS:` and `IP Address:`
   entries.  Edge cert SANs likewise cover every local interface IP +

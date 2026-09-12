@@ -420,10 +420,13 @@ cops_registry_canonical_names <- function(name) {
     if (is.null(a)) return(character(0))
     asset <- cops_registry_get_asset(a$asset_id)
     if (is.null(asset)) return(character(0))
+    routes <- tryCatch(jsonlite::fromJSON(
+      as.character(asset$routes_json %||% "{}")), error = function(e) list())
     unique(c(cops_registry_str(asset$inventory_name),
              cops_registry_str(asset$os_hostname),
              cops_registry_str(asset$slurm_name),
-             cops_registry_str(asset$fqdn)))
+             cops_registry_str(asset$fqdn),
+             as.character(unlist(routes$agent %||% character(0)))))
   }, error = function(e) character(0))
   out <- out[!is.na(out) & nzchar(out)]
   .cops_registry_name_cache[[key]] <- out
@@ -641,16 +644,34 @@ cops_curl_post_json <- function(url, token, body, raw = FALSE, ca = NULL,
 # ---------------------------------------------------------------------------
 
 cops_agent_route <- function(asset) {
-  if (is.null(asset)) return(NULL)
+  cands <- cops_agent_route_candidates(asset)
+  if (!length(cands)) NULL else cands[1]
+}
+
+#' Every routable name/address for an asset, most-preferred first.
+#' Agent certs carry hostname + FQDN + IP SANs; when the preferred route is
+#' a name the cert does not cover (TLS verify fails) callers should retry
+#' the remaining candidates instead of failing the action outright.
+cops_agent_route_candidates <- function(asset) {
+  if (is.null(asset)) return(character(0))
   routes <- tryCatch(jsonlite::fromJSON(
     as.character(asset$routes_json %||% "{}")), error = function(e) list())
-  for (cand in c(routes$agent, asset$fqdn, asset$ssh_host,
-                 asset$os_hostname, asset$inventory_name)) {
-    if (!is.null(cand) && !is.na(cand) && nzchar(as.character(cand))) {
-      return(as.character(cand))
-    }
-  }
-  NULL
+  cands <- c(routes$agent, asset$fqdn, asset$ssh_host,
+             asset$os_hostname, asset$inventory_name)
+  cands <- vapply(cands, function(x) {
+    x <- cops_or_dash(as.character(x), "")
+    sub(":.*$", "", x)
+  }, character(1), USE.NAMES = FALSE)
+  unique(cands[nzchar(cands)])
+}
+
+#' All candidate URLs for an asset endpoint, most-preferred first.
+cops_agent_url_candidates <- function(asset, path, port = NULL) {
+  hosts <- cops_agent_route_candidates(asset)
+  if (!length(hosts)) return(character(0))
+  if (is.null(port)) port <- cops_agent_port()
+  scheme <- cops_agent_scheme(asset)
+  sprintf("%s://%s:%d%s", scheme, hosts, as.integer(port), path)
 }
 
 #' Enrolled agents wrap the whole listener in TLS; pre-enrollment endpoints
