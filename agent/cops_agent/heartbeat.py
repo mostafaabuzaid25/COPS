@@ -1,0 +1,138 @@
+"""Management heartbeat loop.
+
+The agent posts a small management record to the COPS Agent Registry:
+
+    POST {server}/api/v1/agents/heartbeat
+
+Payload: identity/lifecycle fields only — never full telemetry (COPS pulls
+telemetry separately).  When the response carries ``desired_state`` the
+agent runs the SAME authenticated update flow as a direct dispatch — there
+is no second updater.
+
+Transport: mTLS when enrolled (cert+key+CA present), else plain HTTP with
+the enrollment token as bearer credential so the registry can place the
+agent in "enrollment pending".
+"""
+
+import json
+import ssl
+import sys
+import threading
+import time
+import urllib.request
+
+from . import __version__
+
+
+def heartbeat_payload(cfg, identity_fn, health_fn):
+    ident = identity_fn() or {}
+    health = health_fn() or {}
+    os_ident = ident.get("os") or {}
+    asset = ident.get("asset") or {}
+    return {
+        "agent_id": ident.get("agent_id"),
+        "profile": cfg.profile,
+        "hostname": os_ident.get("hostname"),
+        "fqdn": os_ident.get("fqdn"),
+        "machine_id_hash": asset.get("machine_id_hash"),
+        "product_uuid": asset.get("product_uuid"),
+        "serial": asset.get("serial"),
+        "version": cfg.version,
+        "api_version": "v1",
+        "schema_version": "1",
+        "capabilities": health.get("capabilities") or
+        cfg.capabilities(privd_available=False),
+        "virtualization": ident.get("virtualization"),
+        "certificate_fingerprint": _cert_fingerprint(cfg.cert_file),
+        "health": health.get("status", "unknown"),
+        "collectors": health.get("collectors"),
+    }
+
+
+def _cert_fingerprint(cert_file):
+    if not cert_file:
+        return None
+    try:
+        import hashlib
+        der = ssl.PEM_cert_to_DER_cert(open(cert_file).read())
+        return "sha256:" + hashlib.sha256(der).hexdigest()
+    except Exception:
+        return None
+
+
+def _http_client(cfg):
+    """Return (opener, headers) — mTLS when material exists, else plain."""
+    headers = {"Content-Type": "application/json"}
+    url = cfg.server
+    if not url:
+        return None, headers
+    if url.startswith("https://") and cfg.has_mtls():
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        ctx.load_cert_chain(cfg.cert_file, cfg.key_file)
+        ctx.load_verify_locations(cfg.ca_file)
+        ctx.check_hostname = False  # identity by cert fingerprint, not CN
+        return urllib.request.build_opener(
+            urllib.request.HTTPSHandler(context=ctx)), headers
+    if cfg.enrollment_token:
+        headers["Authorization"] = "Bearer " + cfg.enrollment_token
+    if cfg.token:
+        headers["X-COPS-Token"] = cfg.token
+    return urllib.request.build_opener(), headers
+
+
+def post_heartbeat(cfg, identity_fn, health_fn):
+    """One heartbeat attempt.  Returns the parsed server reply or None."""
+    if not cfg.server:
+        return None
+    opener, headers = _http_client(cfg)
+    if opener is None:
+        return None
+    body = json.dumps(heartbeat_payload(cfg, identity_fn, health_fn))
+    req = urllib.request.Request(cfg.server + "/api/v1/agents/heartbeat",
+                                 data=body.encode("utf-8"),
+                                 headers=headers, method="POST")
+    try:
+        with opener.open(req, timeout=15) as resp:
+            raw = resp.read().decode("utf-8")
+        return json.loads(raw) if raw.strip() else {}
+    except Exception as e:
+        sys.stderr.write("heartbeat to %s failed: %s\n" % (cfg.server, e))
+        return None
+
+
+class HeartbeatLoop(object):
+    def __init__(self, cfg, identity_fn, health_fn, desired_state_fn=None):
+        self.cfg = cfg
+        self.identity_fn = identity_fn
+        self.health_fn = health_fn
+        self.desired_state_fn = desired_state_fn
+        self._stop = threading.Event()
+        self._thread = None
+
+    def _tick(self):
+        reply = post_heartbeat(self.cfg, self.identity_fn, self.health_fn)
+        if reply and self.desired_state_fn:
+            desired = reply.get("desired_state") or \
+                (reply.get("data") or {}).get("desired_state")
+            if desired:
+                try:
+                    self.desired_state_fn(desired)
+                except Exception:
+                    pass
+
+    def _loop(self):
+        while not self._stop.is_set():
+            self._tick()
+            self._stop.wait(max(10, self.cfg.heartbeat_sec))
+
+    def start(self):
+        if not self.cfg.server:
+            return
+        if self._thread is None:
+            self._thread = threading.Thread(target=self._loop, daemon=True)
+            self._thread.start()
+
+    def stop(self):
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=5)

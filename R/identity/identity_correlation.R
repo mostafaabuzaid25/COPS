@@ -1,0 +1,353 @@
+# R/identity/identity_correlation.R — correlate discovered identities into
+# canonical asset records.
+#
+# Only STRONG evidence correlates an agent/slurm identity to an asset:
+#   * agent_id match
+#   * machine_id_hash match
+#   * agent interface IP == Slurm NodeAddr
+#   * OS hostname == Slurm NodeHostName
+#   * FQDN match
+#   * explicit administrator mapping (inventory row)
+#
+# Name *similarity* (compt356 ~ comp356) is NEVER evidence — that is exactly
+# the heuristic this redesign removes.  inventory=blue-server-17,
+# OS=rhel-prod-a, slurm=computeXYZ correlate fine when evidence exists.
+
+if (!exists("%||%")) `%||%` <- function(a, b) if (is.null(a)) b else a
+
+# ---------------------------------------------------------------------------
+# Agent identity -> asset
+# ---------------------------------------------------------------------------
+
+#' Correlate an agent identity document to a canonical asset.
+#'
+#' Evidence order: agent_id -> machine_id_hash -> product_uuid -> strong
+#' network evidence (registered alias IPs / FQDN / hostname) -> inventory row.
+#' Creates a new asset when nothing matches.
+cops_correlate_agent_identity <- function(identity, source_host = "",
+                                          con = NULL) {
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+
+  agent_id <- cops_registry_str(identity$agent_id)
+  asset_id <- NULL
+  evidence <- character(0)
+
+  # 1. agent_id
+  if (!is.na(agent_id)) {
+    rows <- cops_registry_find_asset("agent_id", agent_id, con)
+    if (length(rows)) { asset_id <- rows[[1]]$asset_id; evidence <- "agent_id" }
+  }
+  # 2. machine_id_hash
+  mid <- cops_registry_str(identity$asset$machine_id_hash)
+  if (is.null(asset_id) && !is.na(mid)) {
+    rows <- cops_registry_find_asset("machine_id_hash", mid, con)
+    if (length(rows)) { asset_id <- rows[[1]]$asset_id; evidence <- "machine_id_hash" }
+  }
+  # 3. product_uuid
+  puuid <- cops_registry_str(identity$asset$product_uuid)
+  if (is.null(asset_id) && !is.na(puuid)) {
+    rows <- cops_registry_find_asset("product_uuid", puuid, con)
+    if (length(rows)) { asset_id <- rows[[1]]$asset_id; evidence <- "product_uuid" }
+  }
+  # 4. alias hits on FQDN/hostname/IPs
+  if (is.null(asset_id)) {
+    for (cand in cops_identity_alias_candidates(identity)) {
+      hit <- cops_registry_alias_lookup(cand, con)
+      if (!is.null(hit)) {
+        asset_id <- hit$asset_id; evidence <- "registry_alias"; break
+      }
+    }
+  }
+  # 5. inventory row by hostname/ip columns
+  inv <- NULL
+  if (is.null(asset_id)) {
+    inv <- cops_identity_match_inventory(identity)
+    if (!is.null(inv)) {
+      asset_id <- cops_registry_find_asset(
+        "inventory_name", as.character(inv$hostname), con)
+      asset_id <- if (length(asset_id)) asset_id[[1]]$asset_id else NULL
+      if (!is.null(asset_id)) evidence <- "inventory"
+    }
+  }
+  if (is.null(asset_id)) {
+    seed <- if (!is.na(mid)) mid else paste0(agent_id, source_host)
+    asset_id <- cops_asset_new_id(seed)
+    evidence <- "new_asset"
+  }
+
+  # Merge discovered fields (provenance-tracked; conflicts surfaced).
+  os_i <- identity$os %||% list()
+  agent <- identity$agent %||% list()
+  fields <- list(
+    asset_id = asset_id,
+    agent_id = agent_id,
+    os_hostname = cops_registry_str(os_i$hostname),
+    fqdn = cops_registry_str(os_i$fqdn),
+    profile = cops_registry_str(agent$profile),
+    machine_id_hash = mid,
+    product_uuid = puuid,
+    serial = cops_registry_str(identity$asset$serial),
+    agent_version = cops_registry_str(agent$version),
+    api_version = cops_registry_str(agent$api_version),
+    schema_version = cops_registry_str(agent$schema_version),
+    routes_json = identity$routes %||% NULL,
+    capabilities_json = agent$capabilities %||% NULL,
+    virt_json = identity$virtualization %||% NULL,
+    last_identity_refresh = cops_registry_now(),
+    status = "registered"
+  )
+  if (!is.null(inv)) fields$inventory_name <- cops_registry_str(inv$hostname)
+  cops_registry_upsert_asset(fields, con)
+
+  # Provenance for every discovered durable fact.
+  prov <- list(
+    os_hostname = os_i$hostname, fqdn = os_i$fqdn,
+    machine_id_hash = identity$asset$machine_id_hash,
+    product_uuid = identity$asset$product_uuid,
+    serial = identity$asset$serial,
+    profile = agent$profile,
+    agent_version = agent$version)
+  for (f in names(prov)) {
+    pv <- as.character(prov[[f]])[1L]
+    if (!is.null(prov[[f]]) && !is.na(pv) && nzchar(pv)) {
+      cops_registry_provenance_set(asset_id, f, as.character(prov[[f]])[1L],
+                                  "agent-identity", "authoritative", con)
+    }
+  }
+
+  # Aliases: hostname, fqdn, all reported IPs, slurm node name, agent_id.
+  for (al in cops_identity_alias_candidates(identity)) {
+    cops_registry_add_alias(asset_id, al, "agent-identity", "authoritative",
+                            con)
+  }
+
+  # Slurm self-reported node name -> provisional slurm_name (the controller
+  # identity-map remains authoritative and can upgrade provenance).
+  sl <- identity$slurm %||% list()
+  if (!is.null(sl$node_name) && nzchar(as.character(sl$node_name))) {
+    cops_identity_merge_field(asset_id, "slurm_name",
+                              as.character(sl$node_name),
+                              "agent-slurm-local", "validated", con)
+  }
+  if (!is.null(sl$cluster_name) && nzchar(as.character(sl$cluster_name))) {
+    cops_identity_merge_field(asset_id, "cluster",
+                              as.character(sl$cluster_name),
+                              "agent-slurm-local", "validated", con)
+  }
+
+  # Verified SSH route — management side selects, never the agent.
+  tryCatch(cops_identity_select_ssh_route(asset_id, identity, con = con),
+           error = function(e) NULL)
+
+  list(asset_id = asset_id, evidence = evidence)
+}
+
+#' Alias candidates from an agent identity document.
+cops_identity_alias_candidates <- function(identity) {
+  os_i <- identity$os %||% list()
+  ips <- character(0)
+  for (iface in identity$network$interfaces %||% list()) {
+    for (a in iface$addresses %||% list()) {
+      if (!is.null(a$address)) ips <- c(ips, as.character(a$address))
+    }
+  }
+  unique(c(
+    cops_registry_str(os_i$hostname),
+    cops_registry_str(os_i$fqdn),
+    cops_registry_str(identity$slurm$node_name),
+    cops_registry_str(identity$agent_id),
+    ips[!is.na(ips)]))
+}
+
+#' Match an agent identity to a racks.csv row using strong fields only.
+cops_identity_match_inventory <- function(identity, racks = NULL) {
+  racks <- racks %||% tryCatch(cops_read_inventory(), error = function(e) NULL)
+  if (is.null(racks) || !is.data.frame(racks) || nrow(racks) == 0L) return(NULL)
+  cands <- tolower(c(
+    cops_registry_str(identity$os$hostname),
+    cops_registry_str(identity$os$fqdn),
+    unlist(lapply(identity$network$interfaces %||% list(), function(i) {
+      vapply(i$addresses %||% list(),
+             function(a) as.character(a$address %||% ""), character(1))
+    }))))
+  cands <- cands[nzchar(cands) & !is.na(cands)]
+  if (!length(cands)) return(NULL)
+  for (col in intersect(c("hostname", "high_bw", "low_bw", "ssh_host",
+                          "fqdn", "os_hostname"), names(racks))) {
+    vals <- tolower(trimws(as.character(racks[[col]])))
+    hit <- which(vals %in% cands)[1L]
+    if (!is.na(hit)) return(as.list(racks[hit, , drop = FALSE]))
+  }
+  NULL
+}
+
+# ---------------------------------------------------------------------------
+# Slurm identity-map -> assets
+# ---------------------------------------------------------------------------
+
+#' Correlate a controller's authoritative Slurm identity-map.
+#'
+#' For each {node_name, node_hostname, node_addr}: find the asset by
+#' node_addr IP alias, node_hostname match, or fqdn; then write
+#' slurm_name/slurm_hostname/slurm_addr/cluster with authoritative
+#' provenance.  Never transforms names.
+cops_correlate_slurm_map <- function(map, source = "slurm-controller",
+                                     con = NULL) {
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+  cluster <- cops_registry_str(map$cluster_name)
+  matched <- 0L
+  for (node in map$nodes %||% list()) {
+    nn <- cops_registry_str(node$node_name)
+    nh <- cops_registry_str(node$node_hostname)
+    na <- cops_registry_str(node$node_addr)
+    if (is.na(nn)) next
+
+    asset_id <- NULL
+    for (cand in c(na, nh, nn)) {
+      if (is.na(cand)) next
+      hit <- cops_registry_alias_lookup(cand, con)
+      if (!is.null(hit)) { asset_id <- hit$asset_id; break }
+    }
+    if (is.null(asset_id) && !is.na(nh)) {
+      rows <- cops_registry_find_asset("os_hostname", nh, con)
+      if (!length(rows) && !is.na(na)) {
+        rows <- cops_registry_find_asset("slurm_addr", na, con)
+      }
+      if (length(rows)) asset_id <- rows[[1]]$asset_id
+    }
+    if (is.null(asset_id)) {
+      # Unmigrated node — create a stub asset keyed by the slurm node name
+      # so the mapping exists for correlation when its agent registers.
+      asset_id <- cops_asset_new_id(paste0("slurm:", nn))
+      cops_registry_upsert_asset(
+        list(asset_id = asset_id, status = "slurm_only"), con)
+    }
+
+    cops_identity_merge_field(asset_id, "slurm_name", nn, source,
+                              "authoritative", con)
+    if (!is.na(nh)) {
+      cops_identity_merge_field(asset_id, "slurm_hostname", nh, source,
+                                "authoritative", con)
+      cops_registry_add_alias(asset_id, nh, source, "authoritative", con)
+    }
+    if (!is.na(na)) {
+      cops_identity_merge_field(asset_id, "slurm_addr", na, source,
+                                "authoritative", con)
+      cops_registry_add_alias(asset_id, na, source, "authoritative", con)
+    }
+    if (!is.na(cluster)) {
+      cops_identity_merge_field(asset_id, "cluster", cluster, source,
+                                "authoritative", con)
+    }
+    cops_registry_add_alias(asset_id, nn, source, "authoritative", con)
+    matched <- matched + 1L
+  }
+  matched
+}
+
+#' Seed/refresh assets from racks.csv (administrator-maintained inventory).
+#'
+#' Inventory values are written with confidence "locked": they are the
+#' explicit manual tier of the priority model, so later authoritative
+#' discoveries that disagree open an identity conflict instead of silently
+#' rewriting the configured value.
+cops_identity_import_inventory <- function(racks = NULL, con = NULL) {
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+  racks <- racks %||% tryCatch(cops_read_inventory(), error = function(e) NULL)
+  if (is.null(racks) || !is.data.frame(racks) || nrow(racks) == 0L) {
+    return(0L)
+  }
+  imported <- 0L
+  for (i in seq_len(nrow(racks))) {
+    row <- as.list(racks[i, , drop = FALSE])
+    host <- cops_registry_str(row$hostname)
+    if (is.na(host)) next
+    asset <- cops_registry_alias_lookup(host, con)
+    asset_id <- asset$asset_id %||% NULL
+    if (is.null(asset_id)) {
+      hit <- cops_registry_find_asset("inventory_name", host, con)
+      asset_id <- if (length(hit)) hit[[1]]$asset_id else
+        cops_asset_new_id(paste0("inventory:", host))
+    }
+    cops_registry_upsert_asset(list(asset_id = asset_id,
+                                    inventory_name = host), con)
+    # Inventory-configured facts are the locked/manual tier — merged (not
+    # blindly upserted) so a disagreement with a discovered value still
+    # surfaces as an identity conflict.
+    for (f in c("cluster", "slurm_name", "ssh_host")) {
+      v <- cops_registry_str(row[[f]])
+      if (!is.na(v)) {
+        cops_identity_merge_field(asset_id, f, v, "inventory", "locked", con)
+      }
+    }
+    # Every resolvable inventory column becomes an alias for this asset.
+    for (f in intersect(c("hostname", "high_bw", "low_bw", "ssh_host",
+                          "slurm_name", "fqdn", "os_hostname"), names(row))) {
+      v <- cops_registry_str(row[[f]])
+      if (!is.na(v)) {
+        cops_registry_add_alias(asset_id, v, "inventory", "locked", con)
+      }
+    }
+    imported <- imported + 1L
+  }
+  imported
+}
+
+# ---------------------------------------------------------------------------
+# Field merge with conflict surfacing
+# ---------------------------------------------------------------------------
+
+#' Merge one durable identity field.
+#'
+#' Priority: locked/manual value > authoritative discovered > validated
+#' discovered > legacy heuristic.  A disagreement between a configured value
+#' and an authoritative discovery opens an identity conflict — it never
+#' silently rewrites the configured value.
+cops_identity_merge_field <- function(asset_id, field, value, source,
+                                      confidence = "discovered", con = NULL) {
+  value <- cops_registry_str(value)
+  if (is.na(value)) return(invisible(FALSE))
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+
+  asset <- cops_registry_get_asset(asset_id, con)
+  if (is.null(asset)) return(invisible(FALSE))
+  current <- cops_registry_str(asset[[field]])
+  prov <- cops_registry_provenance_get(asset_id, field, con)
+  locked <- !is.null(prov) && identical(prov$confidence, "locked")
+
+  if (!is.na(current) && !identical(current, value)) {
+    if (locked) {
+      cops_identity_conflict_upsert(asset_id, field, current, value,
+                                    source, con)
+      return(invisible(FALSE))
+    }
+    cur_conf <- prov$confidence %||% "discovered"
+    rank <- c(locked = 4, authoritative = 3, verified = 2,
+              validated = 1, discovered = 0, heuristic = -1)
+    if ((rank[[confidence]] %||% 0) < (rank[[cur_conf]] %||% 0)) {
+      cops_identity_conflict_upsert(asset_id, field, current, value,
+                                    source, con)
+      return(invisible(FALSE))
+    }
+    # Higher-confidence value wins; record the disagreement for visibility.
+    if (!identical(current, value)) {
+      cops_identity_conflict_upsert(asset_id, field, current, value,
+                                    source, con)
+    }
+  }
+
+  upd <- list(asset_id = asset_id)
+  upd[[field]] <- value
+  cops_registry_upsert_asset(upd, con)
+  cops_registry_provenance_set(asset_id, field, value, source, confidence,
+                              con)
+  invisible(TRUE)
+}

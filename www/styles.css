@@ -4067,3 +4067,10 @@ hr { border-color: var(--cops-border); }
   .cops-retired-form-row.is-three { grid-template-columns: 1fr; }
   .cops-asset-panel-tools { align-items: stretch; flex-direction: column; width: 100%; }
 }
+
+/* Agent-discovered hint inside inventory cells */
+.cops-asset-discovered {
+  display: block; margin-top: 2px;
+  font-size: 10px; color: var(--cops-ds-info, #4aa6e6);
+  opacity: 0.9; white-space: nowrap;
+}

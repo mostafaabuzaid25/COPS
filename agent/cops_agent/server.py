@@ -1,0 +1,621 @@
+"""HTTP request handler and route table for the COPS Target Agent.
+
+Preserves every endpoint the exporter served (legacy + ``/api/v1/*``) and
+adds the Agent Mode surface:
+
+    GET  /api/v1/agent|health|version|profile|capabilities|identity
+    GET  /api/v1/agent/user-activity          (login profile)
+    GET  /api/v1/agent/action-status
+    GET  /api/v1/slurm/identity|identity-map  (controller profile)
+    GET  /api/v1/vms                          (hypervisor profile)
+    GET  /metrics                             (OpenMetrics)
+    POST /api/v1/agent/actions/update|reboot|shutdown
+    POST /api/v1/vm/<name>/start|shutdown|stop|reset
+
+Profile gating: endpoints tagged to a collector return 404 when the active
+profile does not enable them — except Slurm endpoints, which additionally
+answer whenever local Slurm commands exist (exporter-era behavior).
+"""
+
+import hmac
+import http.server
+import ipaddress
+import json
+import os
+import re
+import socketserver
+import ssl
+import sys
+import threading
+import time
+from urllib.parse import urlparse
+
+from . import SCHEMA_VERSION
+from .actions import ActionValidator
+from .collectors import identity as identity_mod
+from .collectors import slurm as slurm_mod
+from .collectors import system as system_mod
+from .collectors import user_activity as ua_mod
+from .collectors import virt as virt_mod
+from .legacy import (TELEMETRY_PROBE, collect_node, collect_slurm)
+from .privd import call as privd_call, privd_available, PrivdError
+from .util import api, b64, now_iso, run
+
+
+def _parse_allow(nets):
+    out = []
+    for token in nets:
+        if token in ("*", "0.0.0.0/0", "::/0"):
+            return []
+        try:
+            out.append(ipaddress.ip_network(token, strict=False))
+        except Exception:
+            sys.stderr.write("cops-agent: ignoring invalid allow network %r\n"
+                             % token)
+    return out
+
+
+def _is_allowed(client_ip, networks):
+    if not networks:
+        return True
+    try:
+        addr = ipaddress.ip_address(client_ip)
+    except Exception:
+        return False
+    return any(addr in net for net in networks)
+
+
+# Operations the Agent API may relay to cops-privd — fixed mapping, the HTTP
+# surface can never invent a new broker operation.
+_ACTION_OPS = {
+    "update": "agent.update",
+    "reboot": "host.reboot",
+    "shutdown": "host.shutdown",
+}
+
+_VM_OPS = {
+    "start": "vm.start",
+    "shutdown": "vm.shutdown",
+    "stop": "vm.stop",
+    "reset": "vm.reset",
+}
+
+
+class AgentState(object):
+    """Shared runtime state passed to the handler via server attribute."""
+
+    def __init__(self, cfg, scheduler):
+        self.cfg = cfg
+        self.scheduler = scheduler
+        self.validator = ActionValidator(cfg)
+        self.allowed_networks = _parse_allow(cfg.allow_nets)
+        self._identity_cache = {"data": None, "at": 0}
+        self._lock = threading.Lock()
+
+    def identity(self, refresh=False):
+        with self._lock:
+            if (not refresh and self._identity_cache["data"] is not None and
+                    time.time() - self._identity_cache["at"] < 60):
+                return self._identity_cache["data"]
+        data = identity_mod.collect_identity(self.cfg)
+        with self._lock:
+            self._identity_cache = {"data": data, "at": time.time()}
+        return data
+
+    def cached(self, name, fn, max_age):
+        """Scheduler-backed freshness for hot telemetry endpoints."""
+        e = self.scheduler.get(name)
+        if e is not None and e.get("age_s", 1e9) <= max_age and \
+                e.get("data") is not None:
+            return e["data"]
+        self.scheduler.register(name, fn, "fast")
+        e = self.scheduler.collect_now(name)
+        return e["data"] if e else None
+
+    def health(self):
+        """Health payload shared by /api/v1/agent/health and the heartbeat
+        loop (cli.py consumes this — the handler method wraps it in the
+        HTTP envelope)."""
+        cfg = self.cfg
+        states = self.scheduler.snapshot_states()
+        privd_ok = privd_available(cfg.privd_socket)
+        status = "ok"
+        for name, s in states.items():
+            if s["state"] == "error":
+                status = "degraded"
+        return {
+            "status": status,
+            "service": "cops-agent",
+            "profile": cfg.profile,
+            "version": cfg.version,
+            "api_version": "v1",
+            "uptime_s": round(time.time() - _STARTED_AT, 1),
+            "privd": {"available": privd_ok,
+                      "socket": cfg.privd_socket if privd_ok else None},
+            "collectors": states,
+            "capabilities": cfg.capabilities(privd_available=privd_ok),
+            "time": now_iso(),
+        }
+
+    def token_ok(self, headers):
+        if not self.cfg.token:
+            return False  # fail closed when no token is configured
+        supplied = headers.get("X-COPS-Token", "") or ""
+        return hmac.compare_digest(supplied, self.cfg.token)
+
+    def tls_peer_ok(self, handler):
+        """True when the request arrived over an authenticated mTLS channel."""
+        sock = getattr(handler, "connection", None)
+        try:
+            cert = sock.getpeercert() if sock else None
+        except Exception:
+            cert = None
+        return bool(cert)
+
+    def action_authenticated(self, handler):
+        """mTLS peer cert when enrolled, else legacy action token."""
+        if self.tls_peer_ok(handler):
+            return True
+        return self.token_ok(handler.headers)
+
+    def privd_call(self, operation, request_id, timeout=30):
+        return privd_call(self.cfg.privd_socket, operation, request_id,
+                          timeout=timeout)
+
+
+class RequestHandler(http.server.BaseHTTPRequestHandler):
+    server_version = "cops-agent/1"
+
+    @property
+    def state(self):
+        return self.server.agent_state
+
+    # -- low-level senders ----------------------------------------------------
+    def _send_json(self, body, status=200):
+        if isinstance(body, (dict, list)):
+            data = json.dumps(body, separators=(",", ":")).encode("utf-8")
+        else:
+            data = body.encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _send_text(self, body, status=200,
+                   content_type="text/plain; charset=utf-8"):
+        data = body.encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _read_body(self):
+        length = int(self.headers.get("Content-Length", "0") or "0")
+        if not (0 < length <= (1 << 16)):
+            return None
+        try:
+            return json.loads(self.rfile.read(length).decode("utf-8"))
+        except Exception:
+            return None
+
+    # -- GET ------------------------------------------------------------------
+    def do_GET(self):
+        if not _is_allowed(self.client_address[0],
+                           self.state.allowed_networks):
+            self.send_error(403, "Forbidden")
+            return
+
+        path = self.path
+        q = ""
+        if "?" in path:
+            path, q = path.split("?", 1)
+        params = {}
+        for part in q.split("&"):
+            if "=" in part:
+                k, v = part.split("=", 1)
+                params[k] = v
+            elif part:
+                params[part] = ""
+
+        if path in ("/", ""):
+            if not self.state.cfg.exporter_compat:
+                return self._send_json(api(
+                    False, status="not_found",
+                    message="compat endpoint disabled"), status=404)
+            host = params.get("host", "")
+            ssh_target = params.get("ssh_target", "")
+            node_type = params.get("type", "cpu")
+            try:
+                rec = collect_node(host, ssh_target, node_type)
+                self._send_json(rec)
+            except Exception as e:
+                self._send_json({"error": str(e)}, status=500)
+        elif path == "/slurm":
+            if not (self.state.cfg.collector_enabled("slurm_controller") or
+                    slurm_mod._slurm_available() or
+                    self.state.cfg.exporter_compat):
+                return self._send_text("# ERROR: slurm not enabled on this "
+                                       "agent profile\n", status=404)
+            try:
+                self._send_text(collect_slurm())
+            except Exception as e:
+                self._send_text("# ERROR: %s" % e, status=500)
+        elif path == "/health":
+            self._send_text("ok")
+        elif path == "/telemetry":
+            try:
+                rc, out, err = run(["/bin/sh", "-c", TELEMETRY_PROBE],
+                                   timeout=30)
+                self._send_text(out, status=200 if rc == 0 else 500)
+            except Exception as e:
+                self._send_text("# ERROR: %s" % e, status=500)
+        elif path == "/metrics":
+            self._send_text(self._prometheus(),
+                            content_type="text/plain; version=0.0.4")
+        elif path.startswith("/api/v1/"):
+            self._route_api_get(path, params)
+        else:
+            self.send_response(404)
+            self.end_headers()
+
+    def _prometheus(self):
+        """Minimal OpenMetrics output — one of several agent outputs."""
+        lines = ["# HELP cops_agent_up Agent responding",
+                 "# TYPE cops_agent_up gauge",
+                 "cops_agent_up 1",
+                 "# HELP cops_agent_info Agent build info",
+                 "# TYPE cops_agent_info gauge",
+                 'cops_agent_info{version="%s",profile="%s"} 1' % (
+                     self.state.cfg.version, self.state.cfg.profile)]
+        try:
+            util = self.state.cached("utilization",
+                                     system_mod.api_utilization, 10)
+            if util:
+                for key, metric in (("cpu_utilization_pct",
+                                     "cops_cpu_utilization_pct"),
+                                    ("memory_used_pct",
+                                     "cops_memory_used_pct"),
+                                    ("load1", "cops_load1")):
+                    v = util.get(key)
+                    if v is not None:
+                        lines.append("# TYPE %s gauge\n%s %s" % (metric, metric, v))
+        except Exception:
+            pass
+        return "\n".join(lines) + "\n"
+
+    # -- /api/v1 GET routing ----------------------------------------------------
+
+    def _endpoint_allowed(self, path):
+        cfg = self.state.cfg
+        if cfg.endpoint_enabled(path):
+            return True
+        # Exporter-era compat: Slurm endpoints answer wherever local Slurm
+        # commands exist, regardless of profile.
+        if path.startswith("/api/v1/slurm/"):
+            return slurm_mod._slurm_available()
+        return False
+
+    def _route_api_get(self, path, params):
+        params = params or {}
+        cfg = self.state.cfg
+
+        # --- agent self-management endpoints (all profiles) -----------------
+        if path == "/api/v1/agent":
+            return self._send_json(self._api_agent_summary())
+        if path == "/api/v1/agent/health":
+            return self._send_json(self._api_agent_health())
+        if path == "/api/v1/agent/version":
+            return self._send_json(api(True, {
+                "version": cfg.version,
+                "build_sha": os.environ.get("COPS_AGENT_BUILD_SHA", ""),
+                "api_version": "v1",
+                "schema_version": SCHEMA_VERSION,
+            }))
+        if path == "/api/v1/agent/profile":
+            return self._send_json(api(True, {
+                "profile": cfg.profile,
+                "collectors": sorted(cfg.collectors()),
+                "capabilities": cfg.capabilities(
+                    privd_available=privd_available(cfg.privd_socket)),
+            }))
+        if path == "/api/v1/agent/capabilities":
+            return self._send_json(api(True, {
+                "capabilities": cfg.capabilities(
+                    privd_available=privd_available(cfg.privd_socket)),
+            }))
+        if path == "/api/v1/agent/identity":
+            refresh = params.get("refresh") in ("1", "true", "yes")
+            return self._send_json(api(True, self.state.identity(refresh)))
+        if path == "/api/v1/agent/action-status":
+            rid = params.get("request_id", "")
+            if not privd_available(cfg.privd_socket):
+                return self._send_json(api(
+                    False, status="unsupported",
+                    message="cops-privd not available"), status=404)
+            try:
+                reply = privd_call(cfg.privd_socket, "job.status", rid,
+                                   timeout=10)
+            except PrivdError as e:
+                return self._send_json(api(
+                    False, status="backend_failure", message=str(e)),
+                    status=502)
+            return self._send_json(api(reply.get("ok", False),
+                                       {"job": reply.get("job")},
+                                       status="not_found",
+                                       message=reply.get("error") or ""))
+
+        # --- profile-gated endpoints ----------------------------------------
+        if not self._endpoint_allowed(path):
+            return self._send_json(api(
+                False, status="not_found",
+                message="endpoint not enabled on profile '%s'" % cfg.profile),
+                status=404)
+
+        if path == "/api/v1/agent/user-activity":
+            e = self.state.scheduler.get("user_activity")
+            if e is None or e.get("age_s", 1e9) > 45:
+                self.state.scheduler.register(
+                    "user_activity",
+                    lambda: ua_mod.collect_user_activity(cfg), "medium")
+                e = self.state.scheduler.collect_now("user_activity")
+            return self._send_json(api(
+                e is not None and e.get("data") is not None,
+                e["data"] if e else None,
+                status="backend_failure",
+                message=(e or {}).get("error") or "collection failed"))
+
+        if path == "/api/v1/vms":
+            return self._send_json(virt_mod.api_vms(cfg))
+
+        if path == "/api/v1/slurm/identity":
+            return self._send_json(slurm_mod.api_slurm_identity())
+        if path == "/api/v1/slurm/identity-map":
+            e = self.state.scheduler.get("slurm_identity_map")
+            if e is None or e.get("age_s", 1e9) > 10:
+                self.state.scheduler.register(
+                    "slurm_identity_map",
+                    lambda: (slurm_mod.api_slurm_identity_map() or {})
+                    .get("data"), "slurm")
+                e = self.state.scheduler.collect_now("slurm_identity_map")
+            data = e["data"] if e else None
+            return self._send_json(api(data is not None, data,
+                                       status="backend_failure",
+                                       message=(e or {}).get("error") or
+                                       "collection failed"))
+
+        # --- legacy structured endpoints (unchanged contracts) ---------------
+        routes = {
+            "/api/v1/health": lambda: system_mod.api_health(cfg),
+            "/api/v1/system": system_mod.api_system,
+            "/api/v1/cpu": lambda: api_wrap(
+                self.state.cached("cpu", system_mod.api_cpu, 10)),
+            "/api/v1/memory": lambda: api_wrap(
+                self.state.cached("memory", system_mod.api_memory, 10)),
+            "/api/v1/storage": lambda: api_wrap(
+                self.state.cached("storage", system_mod.api_storage, 45)),
+            "/api/v1/network": lambda: api_wrap(
+                self.state.cached("network", system_mod.api_network, 10)),
+            "/api/v1/gpu": system_mod.api_gpu,
+            "/api/v1/processes": lambda: api_wrap(
+                self.state.cached("processes", system_mod.api_processes, 45)),
+            "/api/v1/users": lambda: api_wrap(
+                self.state.cached("users", system_mod.api_users, 45)),
+            "/api/v1/utilization": lambda: api_wrap(
+                self.state.cached("utilization",
+                                  system_mod.api_utilization, 10)),
+            "/api/v1/telemetry": lambda: api_wrap(
+                self.state.cached("utilization",
+                                  system_mod.api_utilization, 10)),
+            "/api/v1/inventory": lambda: api_wrap(
+                self.state.cached("inventory",
+                                  system_mod.api_inventory, 900)),
+            "/api/v1/policy/violations":
+                lambda: system_mod.api_policy_violations(cfg),
+            "/api/v1/sel": system_mod.api_sel,
+            "/api/v1/slurm/health": slurm_mod.api_slurm_health,
+            "/api/v1/slurm/cluster_name": slurm_mod.api_slurm_cluster_name,
+            "/api/v1/slurm/nodes": slurm_mod.api_slurm_nodes,
+            "/api/v1/slurm/partitions": slurm_mod.api_slurm_partitions,
+            "/api/v1/slurm/jobs": slurm_mod.api_slurm_jobs,
+            "/api/v1/slurm/users": slurm_mod.api_slurm_users,
+            "/api/v1/slurm/utilization": slurm_mod.api_slurm_utilization,
+            "/api/v1/slurm/accounting": slurm_mod.api_slurm_accounting,
+        }
+        handler = routes.get(path)
+        if handler is not None:
+            try:
+                return self._send_json(handler())
+            except Exception as e:
+                return self._send_json(api(
+                    False, status="backend_failure", message=str(e)),
+                    status=500)
+
+        if path == "/api/v1/services":
+            names = params.get("names")
+            if names:
+                names = [n for n in names.split(",") if n]
+            return self._send_json(system_mod.api_services(names))
+
+        if path == "/api/v1/snapshot":
+            if not cfg.exporter_compat:
+                return self._send_json(api(
+                    False, status="not_found",
+                    message="compat endpoint disabled"), status=404)
+            return self._send_json(system_mod.api_snapshot(
+                params.get("host", ""), params.get("ssh_target", ""),
+                params.get("type", "cpu")))
+
+        m = re.match(r"^/api/v1/services/([A-Za-z0-9_.@-]{1,128})$", path)
+        if m:
+            return self._send_json(system_mod.api_service_detail(m.group(1)))
+        m = re.match(r"^/api/v1/slurm/jobs/([0-9_]+)/script$", path)
+        if m:
+            if not self.state.token_ok(self.headers):
+                return self._send_json(api(
+                    False, status="authorization",
+                    message="job script requires X-COPS-Token"), status=403)
+            return self._send_json(slurm_mod.api_slurm_job_script(m.group(1)))
+        m = re.match(r"^/api/v1/slurm/jobs/([0-9_]+)$", path)
+        if m:
+            return self._send_json(slurm_mod.api_slurm_job(m.group(1)))
+        return self._send_json(api(False, status="not_found",
+                                   message="unknown endpoint"), status=404)
+
+    def _api_agent_summary(self):
+        cfg = self.state.cfg
+        ident = self.state.identity()
+        return api(True, {
+            "agent_id": ident.get("agent_id"),
+            "service": "cops-agent",
+            "version": cfg.version,
+            "api_version": "v1",
+            "schema_version": SCHEMA_VERSION,
+            "profile": cfg.profile,
+            "hostname": (ident.get("os") or {}).get("hostname"),
+            "uptime_s": round(time.time() - _STARTED_AT, 1),
+            "time": now_iso(),
+        })
+
+    def _api_agent_health(self):
+        return api(True, self.state.health())
+
+    # -- POST -------------------------------------------------------------------
+    def do_POST(self):
+        if not _is_allowed(self.client_address[0],
+                           self.state.allowed_networks):
+            self.send_error(403, "Forbidden")
+            return
+        path = self.path.split("?", 1)[0].rstrip("/")
+
+        # --- Agent Mode privileged actions -------------------------------------
+        m = re.match(r"^/api/v1/agent/actions/(update|reboot|shutdown)$", path)
+        if m:
+            return self._handle_agent_action(m.group(1))
+        m = re.match(r"^/api/v1/vm/([A-Za-z0-9._\-]{1,128})/"
+                     r"(start|shutdown|stop|reset)$", path)
+        if m:
+            return self._handle_vm_action(m.group(1), m.group(2))
+
+        # --- legacy token-gated actions (unchanged) -----------------------------
+        m = re.match(r"^/api/v1/slurm/nodes/([A-Za-z0-9._\-]{1,256})/"
+                     r"(drain|resume)$", path)
+        is_sel_clear = path == "/api/v1/sel/clear"
+        if not m and not is_sel_clear:
+            return self._send_json(api(False, status="not_found",
+                                       message="unknown endpoint"), status=404)
+        if not self.state.action_authenticated(self):
+            return self._send_json(api(
+                False, status="authorization",
+                message="action endpoints require X-COPS-Token or mTLS"),
+                status=403)
+        if is_sel_clear:
+            try:
+                return self._send_json(system_mod.api_sel_clear())
+            except Exception as e:
+                return self._send_json(api(
+                    False, status="backend_failure", message=str(e)),
+                    status=500)
+        node, action = m.group(1), m.group(2)
+        reason = ""
+        body = self._read_body()
+        if isinstance(body, dict):
+            reason = str(body.get("reason", ""))[:128]
+        try:
+            if action == "drain":
+                return self._send_json(slurm_mod.api_slurm_drain(node, reason))
+            return self._send_json(slurm_mod.api_slurm_resume(node))
+        except Exception as e:
+            return self._send_json(api(False, status="backend_failure",
+                                       message=str(e)), status=500)
+
+    def _handle_agent_action(self, action):
+        """Validated Agent Mode action → fixed cops-privd operation."""
+        cfg = self.state.cfg
+        if not privd_available(cfg.privd_socket):
+            return self._send_json(api(
+                False, status="unsupported",
+                message="cops-privd not available on this host"), status=404)
+        authenticated = self.state.action_authenticated(self)
+        body = self._read_body() or {}
+        ok, status, message, request_id = self.state.validator.validate(
+            _ACTION_OPS[action], body, self.state.identity(),
+            authenticated=authenticated)
+        if not ok:
+            return self._send_json(api(
+                False, status=status, message=message,
+            ), status=403 if status == "authorization" else 400)
+        try:
+            reply = self.state.privd_call(_ACTION_OPS[action], request_id,
+                                          timeout=30)
+        except PrivdError as e:
+            return self._send_json(api(False, status="backend_failure",
+                                       message=str(e)), status=502)
+        accepted = reply.get("accepted") or reply.get("ok")
+        return self._send_json(api(
+            bool(accepted),
+            {"request_id": request_id, "operation": _ACTION_OPS[action],
+             "accepted": bool(accepted), "state": "DISPATCHED" if accepted
+             else "REJECTED"},
+            status="command_failed" if not accepted else "",
+            message=reply.get("error") or ""),
+            status=200 if accepted else 502)
+
+    def _handle_vm_action(self, vm_name, action):
+        """Validated VM control → provider fixed operation (hypervisor only)."""
+        cfg = self.state.cfg
+        if not cfg.collector_enabled("virt_host"):
+            return self._send_json(api(
+                False, status="not_found",
+                message="vm control requires the hypervisor profile"),
+                status=404)
+        authenticated = self.state.action_authenticated(self)
+        body = self._read_body() or {}
+        ok, status, message, request_id = self.state.validator.validate(
+            _VM_OPS[action], body, self.state.identity(),
+            authenticated=authenticated)
+        if not ok:
+            return self._send_json(api(False, status=status, message=message),
+                                   status=403 if status == "authorization"
+                                   else 400)
+        return self._send_json(virt_mod.api_vm_action(
+            cfg, vm_name, _VM_OPS[action]))
+
+    def log_message(self, fmt, *args):
+        pass
+
+
+def api_wrap(env):
+    """Cached collectors return the whole envelope; wrap defensively."""
+    if isinstance(env, dict) and "ok" in env:
+        return env
+    return api(env is not None, env, status="backend_failure",
+               message="collection failed")
+
+
+_STARTED_AT = time.time()
+
+
+class ReusableTCPServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
+    """Threaded so slow collectors (the 240s probe, Slurm batch) don't
+    serialize against quick /api/v1/* reads."""
+    allow_reuse_address = True
+    daemon_threads = True
+
+
+def build_server(cfg, scheduler):
+    """Create the listening server (TLS-wrapped when enrolled)."""
+    state = AgentState(cfg, scheduler)
+    server = ReusableTCPServer((cfg.address, cfg.port), RequestHandler)
+    server.agent_state = state
+    if cfg.has_mtls() and cfg.tls:
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(cfg.cert_file, cfg.key_file)
+        ctx.load_verify_locations(cfg.ca_file)
+        ctx.verify_mode = (ssl.CERT_REQUIRED if cfg.tls_required
+                           else ssl.CERT_OPTIONAL)
+        server.socket = ctx.wrap_socket(server.socket, server_side=True)
+        sys.stderr.write("cops-agent: TLS enabled (mtls=%s)\n"
+                         % ("required" if cfg.tls_required else "optional"))
+    return server

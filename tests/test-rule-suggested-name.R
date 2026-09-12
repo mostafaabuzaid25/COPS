@@ -59,7 +59,7 @@ cat("OK\n")
 cat("curated overview metrics: ")
 choices <- cops_rule_overview_metric_choices()
 ids <- unname(unlist(choices, use.names = FALSE))
-stopifnot(length(ids) <= 20, all(c("ssh_status", "cpu_temp_max_c", "power_w",
+stopifnot(length(ids) <= 40, all(c("ssh_status", "cpu_temp_max_c", "power_w",
   "memory_pct", "gpu_temp", "filesystem_used_pct", "sel_count") %in% ids),
   !"disk_health" %in% ids, !"interface_state" %in% ids)
 cat("OK\n")

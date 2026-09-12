@@ -103,9 +103,12 @@ cops_service_exporter_collect <- function(hosts, services, fanout = 32L,
   names_param <- paste(utils::URLencode(services, reserved = TRUE), collapse = ",")
 
   fetch_host <- function(host) {
-    url <- sprintf("http://%s:%d/api/v1/services?names=%s", host, port, names_param)
+    url <- cops_agent_url_for_host(host, sprintf(
+      "/api/v1/services?names=%s", names_param), port)
+    ca <- cops_agent_ca()
     handle <- curl::new_handle(timeout = command_timeout,
-                               connecttimeout = connect_timeout)
+                               connecttimeout = connect_timeout,
+                               cainfo = if (!is.null(ca)) ca else NULL)
     resp <- tryCatch(curl::curl_fetch_memory(url, handle = handle),
                      error = function(e) e)
     if (inherits(resp, "error") || resp$status_code != 200L) {

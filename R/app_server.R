@@ -50,11 +50,10 @@ server <- function(input, output, session) {
       (identical(caps, "*") || capability %in% caps)
   }
 
-  # --- Monitoring Integration admin page module -------------------------------
-  # This module provides the "Exporter Setup" page under Config and only
-  # verifies HTTP connectivity; it never installs or modifies remote nodes.
-  cops_monitoring_integration_server("monitoring_integration",
-                                     token = cops_exporter_token())
+  # --- Agent Management admin page (Target Agent fleet/enrollment/updates) ---
+  # All operations flow through cops_svc_* with the session actor; Shiny
+  # never runs dnf/systemctl/ssh directly.
+  cops_agent_server("agent_mgmt", actor = session_user)
 
   session_data_allowed <- function(global_capability = "nodes:view") {
     # Preserve the exact capability strings issued by the backend. Do not
@@ -1953,7 +1952,8 @@ server <- function(input, output, session) {
     node_name <- current_node()
     nd <- node_data()
     if (is.null(node_name) || is.null(nd)) return(NULL)
-    cops_node_drawer(nd, topo_telemetry(), selected_tab = isolate(node_active_tab()))
+    cops_node_drawer(nd, topo_telemetry(), selected_tab = isolate(node_active_tab()),
+                     actor = cops_or_dash(session_user(), ""))
   })
 
   node_history_data <- reactive({
@@ -3680,7 +3680,11 @@ server <- function(input, output, session) {
     issues_refresh_trigger()  # re-render when Refresh is clicked
     data <- view_data()
     if (is.null(data)) return(div(class = "cops-empty", "Waiting for data\u2026"))
-    cops_hardware_issues_ui(cops_hardware_issues_summary(data))
+    summary <- cops_hardware_issues_summary(data)
+    if (exists("cops_agent_issues", mode = "function")) {
+      summary <- cops_issues_merge_agent(summary, cops_agent_issues())
+    }
+    cops_hardware_issues_ui(summary)
   })
 
   # --- Hardware Issues tab: refresh and clear-all ----------------------------
@@ -4009,6 +4013,150 @@ server <- function(input, output, session) {
   observeEvent(input$maint_drain, { run_maintenance_action("drain") })
   observeEvent(input$maint_resume, { run_maintenance_action("resume") })
 
+  # --- Target Agent host actions (graceful OS reboot/shutdown) --------------
+  # Same confirmation contract as BMC power, but dispatched to the agent's
+  # fixed cops-privd operation — never to ipmitool.  Physical reset stays OOB.
+  agent_action_result <- reactiveVal(NULL)
+
+  stage_agent_host_action <- function(action, node = current_node()) {
+    capability <- if (identical(action, "reboot")) "host:reboot" else
+      "host:shutdown"
+    if (!cops_guard_capability(authenticated, session_user, capability,
+                               session, session_token)) {
+      return(invisible(FALSE))
+    }
+    actor <- cops_or_dash(session_user(), "")
+    staged <- cops_svc_host_action_confirm(node, action, actor = actor)
+    cops_audit_log("host_action_request",
+                   target = cops_or_dash(node, ""), reason = action,
+                   result = if (isTRUE(staged$allowed))
+                     "confirmation_required" else "denied",
+                   actor = actor, session_id = session_id, email = FALSE)
+    if (!isTRUE(staged$allowed)) {
+      agent_action_result(list(
+        ok = FALSE,
+        output = cops_or_dash(staged$message, "host action denied"),
+        interlock_reason = staged$reason))
+      showNotification(cops_or_dash(staged$message,
+                                    "Host action is not permitted right now"),
+                       type = "error", duration = 6)
+      pending_action(NULL)
+      return(invisible(FALSE))
+    }
+    pending_action(list(type = "agent_host", action = action,
+                        node = cops_or_dash(staged$node, node),
+                        confirm = staged,
+                        requested_by = actor,
+                        requested_at = as.numeric(Sys.time())))
+    invisible(TRUE)
+  }
+
+  observeEvent(input$agent_reboot,   { stage_agent_host_action("reboot") })
+  observeEvent(input$agent_shutdown, { stage_agent_host_action("shutdown") })
+
+  # Drawer "Update Agent" → explicit modal (installed/target/channel), then
+  # a tracked update job through the service layer.  No editable commands.
+  agent_update_result <- reactiveVal(NULL)
+  observeEvent(input$agent_update_node, {
+    if (!cops_guard_capability(authenticated, session_user, "agent:update",
+                               session, session_token)) return()
+    node <- current_node()
+    det <- tryCatch(cops_agent_for_node(node), error = function(e) NULL)
+    if (is.null(det)) {
+      showNotification("No Target Agent registered for this node",
+                       type = "error", duration = 5)
+      return()
+    }
+    a <- det$asset
+    showModal(modalDialog(
+      title = sprintf("Update %s", cops_or_dash(a$inventory_name, node)),
+      cops_ds_dl(
+        cops_ds_kv("Installed version", cops_or_dash(a$installed_version)),
+        cops_ds_kv("Target version", cops_or_dash(a$desired_version,
+                                                  "latest")),
+        cops_ds_kv("Channel", cops_or_dash(a$update_channel,
+                                           "production"))),
+      p("The target will perform ", tags$code("dnf update cops-target-agent"),
+        " through the COPS Agent update API."),
+      footer = tagList(
+        modalButton("Cancel"),
+        actionButton("agent_update_confirm", "Update Agent",
+                     class = "btn btn-primary")),
+      easyClose = TRUE))
+  })
+
+  observeEvent(input$agent_update_confirm, {
+    removeModal()
+    node <- current_node()
+    det <- tryCatch(cops_agent_for_node(node), error = function(e) NULL)
+    if (is.null(det)) return()
+    actor <- cops_or_dash(session_user(), "")
+    res <- cops_svc_agent_update(det$asset$asset_id,
+                                 cops_or_dash(det$asset$desired_version,
+                                              "latest"),
+                                 cops_or_dash(det$asset$update_channel,
+                                              "production"),
+                                 actor = actor)
+    agent_update_result(res)
+    if (isTRUE(res$ok)) {
+      showNotification(sprintf("Agent update queued for %s (job %s)",
+                               node, res$data$job_id),
+                       type = "message", duration = 5)
+    } else {
+      showNotification(cops_or_dash(res$error$message,
+                                    "update request failed"),
+                       type = "error", duration = 6)
+    }
+  })
+
+  # Login-profile Activity and hypervisor VM lists load on demand — the
+  # drawer must never block on a live agent call at open time.
+  observeEvent(input$activity_load, {
+    node <- current_node()
+    det <- tryCatch(cops_agent_for_node(node), error = function(e) NULL)
+    if (is.null(det)) return()
+    actor <- cops_or_dash(session_user(), "")
+    res <- cops_svc_agent_user_activity(det$asset$asset_id, actor)
+    activity_data(if (isTRUE(res$ok)) res$data else
+      list(error = res$error$message %||% "unavailable"))
+  })
+  activity_data <- reactiveVal(NULL)
+  output$node_activity_body <- renderUI({
+    if (is.null(activity_data())) {
+      return(tagList(
+        div(class = "cops-ds-empty",
+          "Activity is fetched on demand from the node agent."),
+        actionButton("activity_load", "Load Activity",
+                     icon = icon("sync"), class = "btn btn-sm btn-default")))
+    }
+    d <- activity_data()
+    if (!is.null(d$error)) return(cops_ds_alert(d$error, "warn"))
+    cops_activity_body(d)
+  })
+
+  observeEvent(input$vms_load, {
+    node <- current_node()
+    det <- tryCatch(cops_agent_for_node(node), error = function(e) NULL)
+    if (is.null(det)) return()
+    actor <- cops_or_dash(session_user(), "")
+    res <- cops_svc_vm_list(det$asset$asset_id, actor)
+    vms_data(if (isTRUE(res$ok)) res$data else
+      list(error = res$error$message %||% "unavailable"))
+  })
+  vms_data <- reactiveVal(NULL)
+  output$node_vms_body <- renderUI({
+    if (is.null(vms_data())) {
+      return(tagList(
+        div(class = "cops-ds-empty",
+          "VM inventory is fetched on demand from the hypervisor agent."),
+        actionButton("vms_load", "Load VMs",
+                     icon = icon("sync"), class = "btn btn-sm btn-default")))
+    }
+    d <- vms_data()
+    if (!is.null(d$error)) return(cops_ds_alert(d$error, "warn"))
+    cops_vms_body(d)
+  })
+
   observeEvent(input$cancel_action, {
     pending_action(NULL)
   })
@@ -4046,6 +4194,35 @@ server <- function(input, output, session) {
           actionButton("cancel_action", "Cancel", class = "btn btn-sm btn-default")
         )
       }
+    } else if (act$type == "agent_host") {
+      labels <- c(reboot = "Reboot", shutdown = "Shutdown")
+      btn_class <- c(reboot = "btn-warning", shutdown = "btn-danger")[[act$action]]
+      nd <- node_data()
+      slurm_state <- toupper(cops_or_dash(cops_slurm_lookup(nd$slurm$state), "UNKNOWN"))
+      jobs <- suppressWarnings(as.integer(nd$slurm$active_jobs[1] %||% 0))
+      if (is.na(jobs)) jobs <- 0L
+      det <- tryCatch(cops_agent_for_node(node), error = function(e) NULL)
+      agent_state <- if (!is.null(det)) cops_agent_status_label(det$asset) else "Not Enrolled"
+      div(class = "cops-confirm-box",
+        strong(sprintf("%s %s?", labels[[act$action]], node)),
+        div(class = "cops-confirm-evidence",
+          div(class = "cops-confirm-row",
+            span("Slurm State"), strong(slurm_state)),
+          div(class = "cops-confirm-row",
+            span("Active Jobs"), strong(jobs)),
+          div(class = "cops-confirm-row",
+            span("Maintenance Safety"),
+            strong(if (identical(slurm_state, "DRAINED") && jobs == 0L)
+              "Verified" else "NOT SATISFIED")),
+          div(class = "cops-confirm-row",
+            span("Agent"), strong(agent_state)),
+          div(class = "cops-confirm-row",
+            span("Path"),
+            strong(sprintf("COPS API → agent cops-privd (host.%s)", act$action)))),
+        actionButton("confirm_action", labels[[act$action]],
+                     class = paste("btn btn-sm", btn_class)),
+        actionButton("cancel_action", "Cancel", class = "btn btn-sm btn-default")
+      )
     } else {
       div()
     }
@@ -4944,7 +5121,9 @@ server <- function(input, output, session) {
     act <- pending_action()
     if (is.null(act)) return()
     capability <- if (act$type == "power") "bmc:power" else
-      if (identical(act$action, "drain")) "node:drain" else "node:resume"
+      if (act$type == "agent_host") {
+        if (identical(act$action, "reboot")) "host:reboot" else "host:shutdown"
+      } else if (identical(act$action, "drain")) "node:drain" else "node:resume"
     if (!cops_guard_capability(authenticated, session_user, capability, session,
                                session_token)) {
       pending_action(NULL)
@@ -4956,9 +5135,35 @@ server <- function(input, output, session) {
     pending_action(NULL)
     if (act$type == "power") {
       do_power(act)
+    } else if (act$type == "agent_host") {
+      actor <- cops_or_dash(session_user(), "")
+      res <- cops_svc_host_action(act$node, act$action,
+                                  confirm = act$confirm, actor = actor)
+      agent_action_result(list(
+        ok = isTRUE(res$ok),
+        output = if (isTRUE(res$ok))
+          sprintf("%s dispatched (request %s)", act$action,
+                  res$data$request_id)
+        else cops_or_dash(res$error$message, "agent action failed")))
+      if (isTRUE(res$ok)) {
+        showNotification(sprintf("%s dispatched to %s via agent",
+                                 act$action, act$node),
+                         type = "message", duration = 5)
+      } else {
+        showNotification(cops_or_dash(res$error$message,
+                                      "agent action failed"),
+                         type = "error", duration = 6)
+      }
     } else if (act$type == "maint") {
       do_maintain(act)
     }
+  })
+
+  output$agent_action_output <- renderUI({
+    res <- agent_action_result()
+    if (is.null(res)) return(NULL)
+    div(class = if (isTRUE(res$ok)) "cops-ds-alert good" else "cops-ds-alert bad",
+        cops_or_dash(res$output, ""))
   })
 
   output$power_action_output <- renderUI({
@@ -5182,25 +5387,29 @@ server <- function(input, output, session) {
             ),
             uiOutput("cfg_cluster_form")
           ),
-          cops_config_panel("Node exporter",
-            subtitle = "Fleet-wide exporter deploy/upgrade is an explicit administrator action.",
+          cops_config_panel("Target Agent",
+            subtitle = "Nodes are enrolled once with a one-time token; everything after is API managed.",
             icon_name = "server",
             div(class = "cops-muted",
-              tags$strong("Fleet-wide: "), "Click the ", tags$strong("Install Exporter"), " button below. It runs ",
-              tags$code("bin/cops-exporter-install --install"), " on all inventory nodes.", tags$br(), tags$br(),
-              tags$strong("One-off node: "), "Run from the management host:", tags$br(),
-              tags$code("/opt/COPS/bin/cops-exporter-install --install --limit <node>"), tags$br(), tags$br(),
-              tags$strong("Verify: "), tags$code("curl -s --max-time 15 http://<node>:3835/api/v1/health")
+              tags$strong("Enroll a node: "), "Click ", tags$strong("Enroll Node"),
+              " below to mint a one-time enrollment token and see the bootstrap ",
+              "command.", tags$br(), tags$br(),
+              tags$strong("Bootstrap: "), tags$code("dnf install -y cops-target-agent"),
+              " then ", tags$code("cops-agent setup --profile compute --server https://copmgmt --enrollment-token '<token>'"),
+              tags$br(), tags$br(),
+              tags$strong("Fleet view: "), "See Config > Agent Management for ",
+              "fleet health, updates, certificates, and identity conflicts.", tags$br(), tags$br(),
+              tags$strong("Verify: "), tags$code("curl -s --max-time 15 http://<node>:3835/api/v1/agent/health")
             ),
             div(class = "cops-config-panel-footer",
-              actionButton("cfg_install_exporter", "Install Exporter",
-                           icon = icon("server"), class = "btn btn-sm btn-success")
+              actionButton("cfg_install_exporter", "Enroll Node",
+                           icon = icon("key"), class = "btn btn-sm btn-success")
             )
           )
         )),
 
-        tabPanel("Monitoring Integration",
-          cops_monitoring_integration_ui("monitoring_integration")
+        tabPanel("Agent Management",
+          cops_agent_ui("agent_mgmt")
         ),
 
         tabPanel("Time Machine",
@@ -6571,7 +6780,7 @@ server <- function(input, output, session) {
         conditionalPanel(
           condition = "input.cfg_cluster_kind == 'slurm'",
           div(class = "cops-muted",
-              "The app will query the exporter on the head node and discover the Slurm cluster name via its API. ")
+              "The app will query the Target Agent on the head node and discover the Slurm cluster name via its API. ")
         ),
         conditionalPanel(
           condition = "input.cfg_cluster_kind != 'slurm'",
@@ -6628,7 +6837,7 @@ server <- function(input, output, session) {
                        type = "message", duration = 3)
       name <- cops_exporter_slurm_cluster_name(head)
       if (is.null(name) || !nzchar(name)) {
-        showNotification(sprintf("No Slurm cluster found on %s (is the exporter running there?). Add Slurm head nodes only. OOB management node is configured separately in the Out-of-Band IPMI section.", head),
+        showNotification(sprintf("No Slurm cluster found on %s (is the Target Agent running there?). Add Slurm head nodes only. OOB management node is configured separately in the Out-of-Band IPMI section.", head),
                          type = "error", duration = 8)
         return()
       }
@@ -7039,28 +7248,57 @@ server <- function(input, output, session) {
     cops_wait_for_fetch()
   }, ignoreInit = TRUE)
 
-  # --- Install/upgrade the native node exporter on all inventory nodes ------
+  # --- Enroll a node: generate a one-time enrollment token ------------------
+  # The SSH/SCP exporter installer is retired — bootstrap is RPM + enrollment
+  # token, after which everything is API managed (mTLS).
+  cfg_enroll_token <- reactiveVal(NULL)
   observeEvent(input$cfg_install_exporter, {
-    if (!cops_guard_capability(authenticated, session_user, "collection:run", session,
-                               session_token)) return()
-    install_script <- file.path(getwd(), "bin", "cops-exporter-install")
-    if (!file.exists(install_script)) {
-      showNotification("Exporter installer not found", type = "error", duration = 5)
-      return()
-    }
-    stamp <- format(Sys.time(), "%Y%m%d_%H%M%OS3")
-    base <- file.path(tempdir(), paste0("cops-exporter-install-", stamp))
-    cmd <- sprintf("%s --install", install_script)
-    started <- cops_start_background(cmd,
-                                    paste0(base, ".out"), paste0(base, ".err"),
-                                    paste0(base, ".pid"))
-    if (!started) {
-      showNotification("Exporter install could not start", type = "error", duration = 5)
-      return()
-    }
-    showNotification("Exporter install/upgrade started in the background. Progress is written to the temp log; run a manual verify with --limit if testing a single node.",
-                     type = "message", duration = 5)
+    if (!cops_guard_capability(authenticated, session_user, "agent:enroll",
+                               session, session_token)) return()
+    cfg_enroll_token(NULL)
+    showModal(modalDialog(
+      title = "Enroll Agent",
+      selectInput("cfg_enroll_profile", "Agent profile",
+                  choices = c("compute", "login", "controller",
+                              "vm_guest", "hypervisor", "generic"),
+                  selected = "compute"),
+      uiOutput("cfg_enroll_body"),
+      easyClose = TRUE,
+      footer = tagList(
+        modalButton("Close"),
+        actionButton("cfg_enroll_generate", "Generate Enrollment Token",
+                     icon = icon("key"), class = "btn btn-success"))
+    ))
   }, ignoreInit = TRUE)
+
+  observeEvent(input$cfg_enroll_generate, {
+    if (!cops_guard_capability(authenticated, session_user, "agent:enroll",
+                               session, session_token)) return()
+    actor <- cops_or_dash(session_user(), "admin")
+    res <- cops_svc_agent_enroll_token(
+      cops_or_dash(input$cfg_enroll_profile, "compute"), actor = actor)
+    cfg_enroll_token(res)
+  }, ignoreInit = TRUE)
+
+  output$cfg_enroll_body <- renderUI({
+    res <- cfg_enroll_token()
+    if (is.null(res)) {
+      return(tags$p("Choose a profile and generate a one-time enrollment ",
+                    "token.  Install the RPM on the target node, then run ",
+                    "the bootstrap command once."))
+    }
+    if (!isTRUE(res$ok)) {
+      return(cops_ds_alert(cops_or_dash(res$error$message,
+                                      "Could not create enrollment token"),
+                           "bad"))
+    }
+    tagList(
+      tags$p(tags$strong("Token (shown once): "),
+             tags$code(res$data$token)),
+      tags$pre(style = "white-space: pre-wrap;", res$data$bootstrap),
+      tags$p(tags$em("After enrollment the agent is fully API managed — ",
+                     "no SSH/SCP is used for install, update, or config.")))
+  })
 
   # --- Config: inventory bulk input -----------------------------------------
 
@@ -7350,14 +7588,27 @@ server <- function(input, output, session) {
     })
     names(cluster_color_map) <- sapply(cfg$clusters, function(cl) cl$public_name)
 
-    inventory_cell <- function(value, extra_class = NULL) {
+    # Agent-discovered values fill gaps under empty configured cells —
+    # configured inventory stays authoritative; discovery is a hint, never
+    # an overwrite (rack/RU/height are always administrator-controlled).
+    discovery_map <- if (exists("cops_agent_discovery_map", mode = "function"))
+      cops_agent_discovery_map() else list()
+
+    inventory_cell <- function(value, extra_class = NULL,
+                               discovered = NULL) {
       value <- trimws(as.character(value)[1L])
       missing <- !nzchar(value) || identical(value, "—")
       span(
         class = paste(c("cops-asset-cell", extra_class,
                         if (missing) "is-missing" else NULL), collapse = " "),
         title = if (missing) "Not set" else value,
-        if (missing) "—" else value
+        if (missing) "—" else value,
+        if (missing && !is.null(discovered) &&
+            nzchar(cops_or_dash(discovered, "")))
+          tags$small(class = "cops-asset-discovered",
+            title = "Discovered by Target Agent",
+            icon("satellite-dish"), " ", discovered)
+        else NULL
       )
     }
 
@@ -7386,6 +7637,7 @@ server <- function(input, output, session) {
       } else {
         "good"
       }
+      disc <- discovery_map[[dev]]
       tags$tr(class = if (complete) "is-complete" else "needs-attention",
         tags$td(class = "cops-asset-record-state",
           span(class = paste("cops-asset-status", if (complete) "is-good" else "is-warn"),
@@ -7404,11 +7656,21 @@ server <- function(input, output, session) {
           span(class = paste("cops-asset-cluster", if (cl == "—") "is-missing" else NULL),
             span(class = "cops-asset-cluster-swatch",
               style = sprintf("background:%s;", cl_color)),
-            if (cl == "—") "Unassigned" else cl)
+            if (cl == "—") "Unassigned" else cl,
+            if (cl == "—" && !is.null(disc) &&
+                nzchar(cops_or_dash(disc$cluster, "")))
+              tags$small(class = "cops-asset-discovered",
+                title = "Discovered by Target Agent",
+                icon("satellite-dish"), " ", disc$cluster)
+            else NULL)
         ),
-        tags$td(inventory_cell(high, "is-mono")),
-        tags$td(inventory_cell(low, "is-mono")),
-        tags$td(inventory_cell(ssh, "is-mono")),
+        tags$td(inventory_cell(high, "is-mono",
+                               discovered = disc$slurm_name)),
+        tags$td(inventory_cell(low, "is-mono",
+                               discovered = disc$os_hostname)),
+        tags$td(inventory_cell(ssh, "is-mono",
+                               discovered = if (nzchar(cops_or_dash(disc$ssh_host, "")))
+                                 disc$ssh_host else disc$fqdn)),
         tags$td(span(class = paste("cops-asset-type", if (dtype == "—") "is-missing" else NULL), dtype)),
         tags$td(inventory_cell(bmcip, "is-mono")),
         tags$td(inventory_cell(bmcuser, "is-mono")),

@@ -1,0 +1,252 @@
+# R/services/agent_update_service.R — API-driven agent updates.
+#
+# Manual and automatic updates converge on ONE engine:
+#   update job (registry) -> POST /api/v1/agent/actions/update -> cops-privd
+#   -> dnf update -y cops-target-agent -> verify reconnect+version+health.
+#
+# DNF is never run by the management host and the package name is never a
+# remote parameter — the agent's privileged broker owns the fixed operation.
+# Success requires reconnection + expected version + health + snapshot —
+# a zero dnf exit code alone is never final success.
+
+AGENT_UPDATE_STATES <- c("QUEUED", "DISPATCHED", "ACCEPTED", "DOWNLOADING",
+                         "INSTALLING", "RESTARTING", "VERIFYING", "SUCCESS",
+                         "FAILED", "UNCONFIRMED", "ROLLED_BACK")
+
+#' Create + dispatch an update job for an asset.
+cops_svc_agent_update <- function(asset_id, desired_version = "latest",
+                                  channel = "production", actor = "") {
+  if (!cops_is_permitted(actor, COPS_PERMISSIONS$agent.update)) {
+    return(cops_error("forbidden", "Permission denied: agent.update"))
+  }
+  asset <- cops_registry_get_asset(asset_id)
+  if (is.null(asset)) return(cops_error("not_found", "unknown asset"))
+  job_id <- cops_agent_update_job_create(asset_id, actor,
+                                         desired_version, channel)
+  dispatch <- cops_agent_dispatch_update(asset, job_id, desired_version,
+                                         channel)
+  if (!isTRUE(dispatch$ok)) {
+    cops_agent_update_job_state(job_id, "FAILED", dispatch$message)
+    return(cops_error("backend_unreachable", dispatch$message))
+  }
+  cops_agent_update_job_state(job_id, "DISPATCHED",
+                              dispatch$request_id %||% "")
+  list(ok = TRUE, data = list(job_id = job_id, asset_id = asset_id,
+                              state = "DISPATCHED",
+                              request_id = dispatch$request_id))
+}
+
+#' POST the update action to the agent over its registered route.
+cops_agent_dispatch_update <- function(asset, job_id, desired_version,
+                                       channel) {
+  url <- cops_agent_url(asset, "/api/v1/agent/actions/update")
+  if (is.null(url)) {
+    return(list(ok = FALSE, message = "no agent route"))
+  }
+  body <- jsonlite::toJSON(list(
+    operation = "agent.update",
+    request_id = job_id,
+    target = asset$agent_id %||% asset$asset_id,
+    issued_at = as.numeric(Sys.time()),
+    expires_at = as.numeric(Sys.time()) + 300,
+    desired_version = desired_version,
+    channel = channel), auto_unbox = TRUE)
+  tls <- cops_agent_tls(asset)
+  res <- cops_curl_post_json(url, cops_exporter_token(),
+                             as.character(body), raw = TRUE,
+                             ca = tls$ca, cert = tls$cert, key = tls$key)
+  data <- res$output$data %||% list()
+  if (!isTRUE(res$ok) || !isTRUE(data$accepted)) {
+    msg <- cops_or_dash(res$output$error$message %||% res$output$message,
+                        "agent refused update")
+    return(list(ok = FALSE, message = msg))
+  }
+  list(ok = TRUE, request_id = data$request_id %||% job_id, message = "")
+}
+
+#' Verify an update job: reconnect + expected version + health + snapshot.
+#'
+#' Returns the terminal lifecycle state.  A disappeared agent is
+#' UNCONFIRMED, never SUCCESS.
+cops_agent_verify_update <- function(asset_id, job_id,
+                                     expected_version = NULL,
+                                     max_wait_s = 300L,
+                                     poll_s = 10L) {
+  asset <- cops_registry_get_asset(asset_id)
+  if (is.null(asset)) return("FAILED")
+  tls <- cops_agent_tls(asset)
+  ver_url <- cops_agent_url(asset, "/api/v1/agent/version")
+  health_url <- cops_agent_url(asset, "/api/v1/agent/health")
+  if (is.null(ver_url)) { cops_agent_update_job_state(job_id, "FAILED",
+    "no agent route"); return("FAILED") }
+  deadline <- Sys.time() + max_wait_s
+  cops_agent_update_job_state(job_id, "VERIFYING")
+  while (Sys.time() < deadline) {
+    ver <- cops_curl_get_json(ver_url, token = cops_exporter_token(),
+                              timeout = 10L, ca = tls$ca,
+                              cert = tls$cert, key = tls$key)
+    if (isTRUE(ver$ok)) {
+      health <- cops_curl_get_json(health_url, token = cops_exporter_token(),
+                                   timeout = 10L, ca = tls$ca,
+                                   cert = tls$cert, key = tls$key)
+      healthy <- isTRUE(health$ok) &&
+        identical(health$output$status %||% "", "ok")
+      version_ok <- is.null(expected_version) ||
+        identical(as.character(ver$output$version %||% ""),
+                  as.character(expected_version))
+      if (healthy && version_ok) {
+        cops_agent_update_job_state(job_id, "SUCCESS",
+          sprintf("version=%s health=ok",
+                  as.character(ver$output$version %||% "?")))
+        cops_registry_upsert_asset(list(
+          asset_id = asset_id,
+          installed_version = cops_registry_str(ver$output$version)))
+        return("SUCCESS")
+      }
+    }
+    Sys.sleep(poll_s)
+  }
+  cops_agent_update_job_state(job_id, "UNCONFIRMED",
+    "agent did not reconnect with expected version/health")
+  "UNCONFIRMED"
+}
+
+#' Job status for the UI/REST route.
+cops_svc_agent_update_status <- function(job_id, actor = "") {
+  if (!cops_is_permitted(actor, COPS_PERMISSIONS$agent.read)) {
+    return(cops_error("forbidden", "Permission denied: agent.read"))
+  }
+  con <- cops_registry_db(); cops_registry_init(con)
+  on.exit(cops_registry_close(con))
+  df <- cops_registry_query(con,
+    "SELECT * FROM update_jobs WHERE job_id = ?", list(job_id))
+  if (nrow(df) == 0L) return(cops_error("not_found", "unknown job"))
+  list(ok = TRUE, data = as.list(df[1L, , drop = FALSE]))
+}
+
+#' Release registration (release hook) — records the release, then returns
+#' the rollout plan.  It NEVER runs dnf itself.
+cops_svc_release_register <- function(version, channel = "production",
+                                      notes = "", actor = "") {
+  if (!cops_is_permitted(actor, COPS_PERMISSIONS$agent.update)) {
+    return(cops_error("forbidden", "Permission denied: agent.update"))
+  }
+  cops_agent_release_register(version, channel, notes, actor)
+  list(ok = TRUE, data = list(version = version, channel = channel,
+                              rollout = cops_agent_rollout_plan(version,
+                                                                channel)))
+}
+
+#' Rollout plan: which rings/assets a release should update, honoring
+#' per-asset update_policy (manual/notify/canary/automatic/pinned).
+cops_agent_rollout_plan <- function(version, channel = "production") {
+  fleet <- cops_agent_fleet()
+  rings <- list(ring0 = character(0), ring1 = character(0),
+                ring2 = character(0), ring3 = character(0),
+                ring4 = character(0), ring5 = character(0))
+  if (!is.data.frame(fleet) || !nrow(fleet)) return(rings)
+  for (i in seq_len(nrow(fleet))) {
+    a <- as.list(fleet[i, , drop = FALSE])
+    policy <- as.character(a$update_policy %||% "manual")
+    if (policy %in% c("manual", "pinned", "notify")) next
+    prof <- as.character(a$profile %||% "generic")
+    ring <- switch(prof,
+      controller = "ring5",
+      login = "ring4",
+      hypervisor = "ring4",
+      `vm-guest` = "ring3",
+      compute = if (identical(a$update_channel, "canary")) "ring1" else "ring2",
+      "ring0")
+    rings[[ring]] <- c(rings[[ring]], as.character(a$asset_id))
+  }
+  rings
+}
+
+# --- Automatic rollout advance ------------------------------------------------
+
+AGENT_UPDATE_TERMINAL <- c("SUCCESS", "FAILED", "UNCONFIRMED",
+                           "ROLLED_BACK")
+
+#' Latest update job for an asset+version, or NULL.
+cops_agent_update_job_for <- function(asset_id, version, con = NULL) {
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+  df <- cops_registry_query(con,
+    paste0("SELECT * FROM update_jobs WHERE asset_id = ? AND ",
+           "desired_version = ? ORDER BY created_at DESC LIMIT 1"),
+    list(asset_id, version))
+  if (nrow(df) == 0L) return(NULL)
+  as.list(df[1L, , drop = FALSE])
+}
+
+#' Advance one rollout step: dispatch update jobs for the FIRST incomplete
+#' ring only.  Completion is evidenced by heartbeats (installed_version +
+#' healthy status), never by a zero exit code.  One attempt per asset per
+#' version — a FAILED/UNCONFIRMED job stalls the ring for operator review
+#' instead of retrying forever.  Called once per refresh cycle; each call is
+#' O(fleet) registry reads with no blocking verification.
+#'
+#' Returns the ring that was dispatched (or NULL when everything is done).
+cops_agent_rollout_tick <- function(version, channel = "production",
+                                    max_dispatch = 25L) {
+  if (!nzchar(version %||% "")) return(invisible(NULL))
+  con <- cops_registry_db(); cops_registry_init(con)
+  on.exit(cops_registry_close(con))
+  plan <- cops_agent_rollout_plan(version, channel)
+  fleet <- cops_agent_fleet()
+  cur <- if (is.data.frame(fleet) && nrow(fleet)) {
+    stats::setNames(as.character(fleet$installed_version %||% ""),
+                    as.character(fleet$asset_id))
+  } else character(0)
+  dispatched <- 0L
+  for (ring in names(plan)) {
+    pending <- Filter(Negate(is.null), lapply(plan[[ring]], function(aid) {
+      if (identical(cur[[aid]], version)) return(NULL)   # already at version
+      job <- cops_agent_update_job_for(aid, version, con)
+      # One attempt per asset: any prior job (running or failed) stalls here.
+      if (!is.null(job)) return(NULL)
+      aid
+    }))
+    if (!length(pending)) next  # ring complete -> advance next tick
+    for (aid in pending) {
+      if (dispatched >= max_dispatch) break
+      asset <- cops_registry_get_asset(aid, con)
+      if (is.null(asset)) next
+      job_id <- cops_agent_update_job_create(aid, "rollout-engine",
+                                             version, channel)
+      d <- cops_agent_dispatch_update(asset, job_id, version, channel)
+      cops_agent_update_job_state(
+        job_id, if (isTRUE(d$ok)) "DISPATCHED" else "FAILED",
+        if (isTRUE(d$ok)) d$request_id %||% "" else d$message %||% "")
+      dispatched <- dispatched + 1L
+    }
+    return(invisible(ring))
+  }
+  invisible(NULL)
+}
+
+#' Rollout progress snapshot for the UI: per-ring counts for a version.
+cops_agent_rollout_status <- function(version, channel = "production") {
+  plan <- cops_agent_rollout_plan(version, channel)
+  con <- cops_registry_db(); cops_registry_init(con)
+  on.exit(cops_registry_close(con))
+  fleet <- cops_agent_fleet()
+  cur <- if (is.data.frame(fleet) && nrow(fleet)) {
+    stats::setNames(as.character(fleet$installed_version %||% ""),
+                    as.character(fleet$asset_id))
+  } else character(0)
+  lapply(names(plan), function(ring) {
+    aids <- plan[[ring]]
+    jobs <- lapply(aids, function(aid)
+      cops_agent_update_job_for(aid, version, con))
+    states <- vapply(jobs, function(j) if (is.null(j)) "" else
+      as.character(j$state %||% ""), character(1))
+    list(
+      ring = ring, total = length(aids),
+      done = sum(vapply(aids, function(aid)
+        identical(cur[[aid]], version), logical(1))),
+      in_flight = sum(!states %in% c("", AGENT_UPDATE_TERMINAL)),
+      failed = sum(states %in% c("FAILED", "UNCONFIRMED", "ROLLED_BACK")))
+  })
+}

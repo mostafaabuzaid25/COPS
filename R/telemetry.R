@@ -85,8 +85,10 @@ cops_telemetry_fetch_cpu <- function(node_or_target, user = "root", timeout = 15
   target <- sub("^[^@]+@", "", target)
   port <- suppressWarnings(as.integer(Sys.getenv("COPS_EXPORTER_PORT", "3835")))
   if (is.na(port) || port < 1L) port <- 3835L
-  url <- sprintf("http://%s:%d/telemetry", target, port)
-  handle <- curl::new_handle(timeout = timeout, connecttimeout = 5)
+  url <- cops_agent_url_for_host(target, "/telemetry", port)
+  ca <- cops_agent_ca()
+  handle <- curl::new_handle(timeout = timeout, connecttimeout = 5,
+                             cainfo = if (!is.null(ca)) ca else NULL)
   resp <- tryCatch(curl::curl_fetch_memory(url, handle = handle),
                    error = function(e) NULL)
   if (is.null(resp) || resp$status_code != 200L) return(NULL)

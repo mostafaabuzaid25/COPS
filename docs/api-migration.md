@@ -41,12 +41,21 @@ Unreachable/missing/stale evidence must remain explicit. No API layer may manufa
 | Component | Role |
 |---|---|
 | `bin/cops-api` | Loopback backend façade, allowlisted dispatch, audit, snapshot/actions |
-| `bin/cops-exporter` | Per-node local inspection and token-gated local actions |
+| `bin/cops-agent` | Per-node Target Agent: telemetry, identity, lifecycle actions |
+| `bin/cops-privd` | Root Unix-socket broker — fixed privileged ops only |
+| `bin/cops-exporter` | Compatibility wrapper → `cops-agent` (transitional) |
 | `bin/cops-collect-http` | Fleet HTTP snapshot collection |
 | `bin/cops-sel-discover` / `bin/cops-sel-fanout` | Live SEL over exporter HTTP |
+| `R/identity/` | Agent/Asset Registry + Identity Resolver (SQLite) |
+| `R/agent_store.R` | Enrollment tokens, CA, heartbeats, update jobs |
 | Shiny | UI/client of normalized backend objects and snapshot |
 
-## Node exporter
+> The exporter has evolved into the **COPS Target Agent**.  The telemetry
+> contract below is unchanged — see [Target Agent](target-agent.md) for
+> profiles, identity discovery, enrollment/mTLS, heartbeats, API-driven
+> updates, and fixed privileged operations.
+
+## Node exporter / Target Agent
 
 The exporter normally listens on `COPS_EXPORTER_PORT` (default `3835`). GET access can be restricted by `COPS_EXPORTER_ALLOW`; POST actions additionally require `COPS_EXPORTER_TOKEN` or `COPS_EXPORTER_TOKEN_FILE`. Missing action token fails closed.
 
@@ -81,6 +90,23 @@ The `ssh_target` parameter name is historical. `bin/cops-collect-http` uses it a
 - `/api/v1/slurm/...` on scheduler hosts
 
 Token-gated action endpoints include Slurm drain/resume and SEL clear.
+
+### Target Agent endpoints (new)
+
+- `GET /api/v1/agent`, `/agent/health`, `/agent/version`, `/agent/profile`, `/agent/capabilities`, `/agent/identity`
+- `GET /api/v1/slurm/identity`, `/api/v1/slurm/identity-map` (controller profile — authoritative `NodeName`/`NodeHostName`/`NodeAddr`)
+- `GET /api/v1/agent/user-activity` (login profile, `user.activity.read`)
+- `GET /api/v1/vms` (hypervisor profile)
+- `POST /api/v1/agent/actions/{update|reboot|shutdown}` — validated, expiry- and replay-protected, dispatched to `cops-privd`
+- `POST /api/v1/vm/<name>/{start|shutdown|stop|reset}` (hypervisor profile)
+
+Management-side endpoints (`bin/cops-api`):
+
+- `GET /api/v1/agents`, `GET /api/v1/agents/<id>`, `GET /api/v1/agents/resolve/<name>`
+- `POST /api/v1/agents/enroll` (one-time token → signed cert), `POST /api/v1/agents/enroll-token`
+- `POST /api/v1/agents/heartbeat` (agent-facing, own credential model)
+- `POST /api/v1/agents/<id>/update`, `POST /api/v1/releases`
+- `GET /api/v1/identity/conflicts`, `POST /api/v1/identity/refresh`
 
 ## Runtime transport migration
 

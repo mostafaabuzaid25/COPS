@@ -453,8 +453,17 @@ def main():
 
     if not args.install:
         log("cops-exporter-install: remote install/upgrade is disabled unless --install is supplied.")
-        log("See docs/installation.md for manual installation steps, or run with --install.")
+        log("DEPRECATED: the supported path is the cops-target-agent RPM plus a")
+        log("one-time enrollment token (Config > Agent Management > Enrollment):")
+        log("  dnf install -y cops-target-agent")
+        log("  cops-agent setup --profile <profile> --server https://copmgmt \\")
+        log("      --enrollment-token '<one-time-token>'")
+        log("After enrollment the agent is fully API managed (mTLS).")
         sys.exit(0)
+
+    log("WARNING: cops-exporter-install --install (SSH/SCP push) is DEPRECATED.")
+    log("New deployments should use the cops-target-agent RPM + enrollment")
+    log("token.  Continuing for migration compatibility only...")
 
     if args.verify:
         args.no_verify = False

@@ -16,6 +16,14 @@ monitoring:
   timeout: 5
   scrape_timeout: 240
 
+# COPS Target Agent platform (agent registry, enrollment, updates).
+agent:
+  enabled: true
+  server: ""                # external URL agents use to reach this COPS API
+  port: 3835                # agent listen port on managed nodes
+  update_channel: production
+  rollout: manual           # default update policy for new assets
+
 slurm:
   enabled: true
   api_url: ""               # cluster head node exporter; cluster name is appended

@@ -1,0 +1,426 @@
+# R/agent_store.R — Agent Registry service layer.
+#
+# Heartbeat intake, enrollment tokens, fleet listing, update job queue and
+# release registry on top of the identity_registry store.  All functions are
+# transport-agnostic: bin/cops-api supplies the HTTP body, services supply
+# permission checks.
+
+if (!exists("%||%")) `%||%` <- function(a, b) if (is.null(a)) b else a
+
+# ---------------------------------------------------------------------------
+# Enrollment tokens (one-time, hashed at rest)
+# ---------------------------------------------------------------------------
+
+#' Create a one-time enrollment token.  The raw token is returned once and
+#' only its SHA-256 is stored.
+cops_agent_enroll_token_create <- function(profile = "compute",
+                                           created_by = "",
+                                           ttl_sec = 86400L,
+                                           note = "") {
+  raw <- paste0("enr-", cops_registry_sha256(paste0(
+    runif(1L), Sys.time(), Sys.getpid(), "a")), "-",
+    substr(cops_registry_sha256(paste0(runif(1L), "b")), 1L, 8L))
+  con <- cops_registry_db(); cops_registry_init(con)
+  on.exit(cops_registry_close(con))
+  now <- as.numeric(Sys.time())
+  cops_registry_exec(con,
+    "INSERT INTO enrollment_tokens
+       (token_hash, profile, created_by, created_at, expires_at, note)
+     VALUES (?, ?, ?, ?, ?, ?)",
+    list(cops_registry_sha256(raw), profile, created_by,
+         format(as.POSIXct(now, origin = "1970-01-01", tz = "UTC"),
+                "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
+         format(as.POSIXct(now + ttl_sec, origin = "1970-01-01", tz = "UTC"),
+                "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
+         note))
+  list(token = raw, profile = profile, expires_in = ttl_sec)
+}
+
+#' Consume an enrollment token (one-shot).
+cops_agent_enroll_token_consume <- function(token) {
+  if (!nzchar(token %||% "")) return(NULL)
+  con <- cops_registry_db(); cops_registry_init(con)
+  on.exit(cops_registry_close(con))
+  df <- cops_registry_query(con,
+    "SELECT * FROM enrollment_tokens WHERE token_hash = ?",
+    list(cops_registry_sha256(token)))
+  if (nrow(df) == 0L) return(NULL)
+  row <- as.list(df[1L, ])
+  if (!is.na(cops_registry_str(row$used_at))) return(NULL)
+  exp <- as.POSIXct(row$expires_at, format = "%Y-%m-%dT%H:%M:%SZ",
+                    tz = "UTC")
+  if (!is.na(exp) && Sys.time() > exp) return(NULL)
+  cops_registry_exec(con,
+    "UPDATE enrollment_tokens SET used_at = ? WHERE token_hash = ?",
+    list(cops_registry_now(), cops_registry_sha256(token)))
+  row
+}
+
+# ---------------------------------------------------------------------------
+# Enrollment — sign the agent CSR with the COPS CA
+# ---------------------------------------------------------------------------
+
+cops_agent_ca_paths <- function() {
+  base <- Sys.getenv("COPS_AGENT_CA_DIR", "/etc/cops-hpc-ops/agent-ca")
+  list(ca_key = file.path(base, "ca.key"), ca_crt = file.path(base, "ca.crt"))
+}
+
+#' Ensure a COPS agent CA exists (self-signed, RSA-3072).  Returns paths.
+cops_agent_ca_ensure <- function(days = 3650L) {
+  p <- cops_agent_ca_paths()
+  if (file.exists(p$ca_key) && file.exists(p$ca_crt)) return(p)
+  dir.create(dirname(p$ca_key), recursive = TRUE, showWarnings = FALSE,
+             mode = "0700")
+  res <- exec_local_bash(sprintf(
+    paste0("openssl req -x509 -newkey rsa:3072 -nodes -days %d ",
+           "-keyout %s -out %s -subj '/CN=COPS Agent CA/O=COPS' ",
+           "&& chmod 600 %s"),
+    as.integer(days), shQuote(p$ca_key), shQuote(p$ca_crt),
+    shQuote(p$ca_key)))
+  if (res$status != 0L) return(NULL)
+  p
+}
+
+#' Sign an agent CSR -> list(certificate, serial, expiry).
+cops_agent_sign_csr <- function(csr_pem, days = 730L) {
+  ca <- cops_agent_ca_ensure()
+  if (is.null(ca)) return(NULL)
+  dir <- tempfile("cops-enroll-")
+  dir.create(dir, mode = "0700")
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  csr <- file.path(dir, "agent.csr")
+  crt <- file.path(dir, "agent.crt")
+  ext <- file.path(dir, "agent.ext")
+  writeLines(csr_pem, csr)
+  # openssl x509 -req does NOT copy CSR extensions — carry requested SANs
+  # (hostname/fqdn routes) into the signed cert via an extfile, else the
+  # cert only verifies for the CN and management calls fail hostname checks.
+  ext_cmd <- paste0(
+    "san=$(openssl req -in %s -noout -text | ",
+    "grep -A1 'Subject Alternative Name' | tail -1 | ",
+    "tr -d ' ' | tr ',' '\\n' | grep '^DNS:' | paste -sd, -); ",
+    "printf '[v3_req]\\n' > %s; ",
+    "[ -n \"$san\" ] && printf 'subjectAltName=%%s\\n' \"$san\" >> %s || true")
+  res <- exec_local_bash(sprintf(
+    paste0(ext_cmd, " && ",
+           "openssl x509 -req -in %s -CA %s -CAkey %s -CAcreateserial ",
+           "-out %s -days %d -sha256 -extfile %s -extensions v3_req && ",
+           "openssl x509 -in %s -noout -serial -enddate"),
+    shQuote(csr), shQuote(ext), shQuote(ext),
+    shQuote(csr), shQuote(ca$ca_crt), shQuote(ca$ca_key),
+    shQuote(crt), as.integer(days), shQuote(ext), shQuote(crt)))
+  if (res$status != 0L || !file.exists(crt)) return(NULL)
+  cert <- paste(readLines(crt, warn = FALSE), collapse = "\n")
+  # res$stdout is a single string; split before matching line-anchored fields
+  # (openssl x509 -req also emits "subject=..." lines on stdout).
+  info <- unlist(strsplit(res$stdout %||% "", "\n", fixed = TRUE))
+  serial <- sub("^serial=", "", grep("^serial=", info, value = TRUE)[1L] %||% "")
+  enddate <- sub("^notAfter=", "",
+                 grep("^notAfter=", info, value = TRUE)[1L] %||% "")
+  expiry <- tryCatch({
+    format(as.POSIXct(strptime(enddate, "%b %d %H:%M:%S %Y", tz = "UTC")),
+           "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+  }, error = function(e) enddate)
+  list(certificate = cert, serial = serial, expiry = expiry,
+       ca_certificate = paste(readLines(ca$ca_crt, warn = FALSE),
+                              collapse = "\n"))
+}
+
+#' COPS management client identity for mTLS agent actions.
+#'
+#' Enrolled agents authenticate management POSTs (update/reboot/shutdown/VM)
+#' by TLS peer certificate — there is no agent-side token.  This lazily
+#' issues a client cert (CN=cops-mgmt) signed by the agent CA and returns
+#' list(cert=, key=) file paths, or NULL when no CA exists (nothing enrolled).
+cops_agent_mgmt_identity <- function(days = 730L) {
+  ca <- cops_agent_ca_ensure()
+  if (is.null(ca)) return(NULL)
+  base <- dirname(ca$ca_crt)
+  key <- file.path(base, "cops-mgmt.key")
+  crt <- file.path(base, "cops-mgmt.crt")
+  if (file.exists(key) && file.exists(crt)) {
+    return(list(cert = crt, key = key))
+  }
+  dir.create(base, recursive = TRUE, showWarnings = FALSE, mode = "0700")
+  dir <- tempfile("cops-mgmt-")
+  dir.create(dir, mode = "0700")
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  csr <- file.path(dir, "cops-mgmt.csr")
+  res <- exec_local_bash(sprintf(
+    paste0("openssl req -new -newkey rsa:2048 -nodes ",
+           "-keyout %s -out %s -subj '/CN=cops-mgmt/O=COPS' && chmod 600 %s"),
+    shQuote(key), shQuote(csr), shQuote(key)))
+  if (res$status != 0L || !file.exists(key)) return(NULL)
+  signed <- cops_agent_sign_csr(paste(readLines(csr, warn = FALSE),
+                                      collapse = "\n"), days = days)
+  if (is.null(signed)) return(NULL)
+  writeLines(signed$certificate, crt)
+  Sys.chmod(crt, mode = "0644")
+  list(cert = crt, key = key)
+}
+
+#' Enroll an agent: validate token, sign CSR, register asset.
+cops_agent_enroll <- function(token, csr, profile = "", hostname = "",
+                              fqdn = "", agent_version = "") {
+  row <- cops_agent_enroll_token_consume(token)
+  if (is.null(row)) {
+    return(list(ok = FALSE, error = list(status = "authorization",
+                message = "invalid or expired enrollment token")))
+  }
+  signed <- cops_agent_sign_csr(csr)
+  if (is.null(signed)) {
+    return(list(ok = FALSE, error = list(status = "backend_failure",
+                message = "CA signing failed")))
+  }
+  con <- cops_registry_db(); cops_registry_init(con)
+  on.exit(cops_registry_close(con))
+  agent_id <- paste0("agent-", substr(cops_registry_sha256(csr), 1L, 12L))
+  # Bind to an existing asset when the enrolling host is already known via
+  # inventory aliases (e.g. SSH hostname), so enrollment upgrades the same
+  # asset instead of forking a second identity for one machine.
+  asset_id <- NULL
+  for (nm in c(hostname, fqdn)) {
+    hit <- cops_registry_alias_lookup(nm, con)
+    if (!is.null(hit) && nzchar(cops_registry_str(hit$asset_id) %||% "")) {
+      asset_id <- hit$asset_id
+      break
+    }
+  }
+  if (is.null(asset_id)) asset_id <- cops_asset_new_id(agent_id)
+  profile <- if (nzchar(profile)) profile else
+    cops_registry_str(row$profile) %||% "generic"
+  cops_registry_upsert_asset(list(
+    asset_id = asset_id, agent_id = agent_id,
+    os_hostname = cops_registry_str(hostname),
+    fqdn = cops_registry_str(fqdn),
+    profile = profile,
+    agent_version = cops_registry_str(agent_version),
+    certificate_serial = signed$serial,
+    certificate_expiry = signed$expiry,
+    status = "registered"), con)
+  for (al in c(hostname, fqdn, agent_id)) {
+    cops_registry_add_alias(asset_id, al, "enrollment", "authoritative", con)
+  }
+  cops_registry_exec(con,
+    "UPDATE enrollment_tokens SET asset_id = ? WHERE token_hash = ?",
+    list(asset_id, cops_registry_sha256(token)))
+  list(ok = TRUE, data = list(
+    agent_id = agent_id, asset_id = asset_id,
+    certificate = signed$certificate,
+    ca_certificate = signed$ca_certificate,
+    certificate_serial = signed$serial,
+    certificate_expiry = signed$expiry))
+}
+
+# ---------------------------------------------------------------------------
+# Heartbeat
+# ---------------------------------------------------------------------------
+
+#' Intake an agent heartbeat.  Returns the desired-state reply.
+cops_agent_heartbeat <- function(payload) {
+  con <- cops_registry_db(); cops_registry_init(con)
+  on.exit(cops_registry_close(con))
+  agent_id <- cops_registry_str(payload$agent_id)
+  if (is.na(agent_id)) {
+    return(list(ok = FALSE, error = list(status = "invalid_request",
+                message = "agent_id required")))
+  }
+  rows <- cops_registry_find_asset("agent_id", agent_id, con)
+  now <- cops_registry_now()
+  if (length(rows)) {
+    asset_id <- rows[[1]]$asset_id
+    status <- if (identical(rows[[1]]$status, "identity_conflict")) {
+      "identity_conflict" } else "healthy"
+  } else {
+    asset_id <- cops_asset_new_id(agent_id)
+    status <- "enrollment_pending"
+  }
+  cops_registry_upsert_asset(list(
+    asset_id = asset_id, agent_id = agent_id,
+    os_hostname = cops_registry_str(payload$hostname),
+    fqdn = cops_registry_str(payload$fqdn),
+    profile = cops_registry_str(payload$profile),
+    machine_id_hash = cops_registry_str(payload$machine_id_hash),
+    product_uuid = cops_registry_str(payload$product_uuid),
+    serial = cops_registry_str(payload$serial),
+    agent_version = cops_registry_str(payload$version),
+    api_version = cops_registry_str(payload$api_version),
+    schema_version = cops_registry_str(payload$schema_version),
+    installed_version = cops_registry_str(payload$version),
+    certificate_fingerprint = cops_registry_str(
+      payload$certificate_fingerprint),
+    capabilities_json = payload$capabilities %||% NULL,
+    health_json = payload$health %||% NULL,
+    virt_json = payload$virtualization %||% NULL,
+    status = status, last_seen = now), con)
+  for (al in c(payload$hostname, payload$fqdn, agent_id)) {
+    cops_registry_add_alias(asset_id, al, "heartbeat", "authoritative", con)
+  }
+
+  # Desired state: pending update request survives agent downtime.
+  asset <- cops_registry_get_asset(asset_id, con)
+  desired <- NULL
+  dv <- cops_registry_str(asset$desired_version %||% NA)
+  iv <- cops_registry_str(asset$installed_version %||% "")
+  if (!is.na(dv) && !identical(dv, iv)) {
+    desired <- list(agent_version = dv)
+  }
+  list(ok = TRUE, data = list(
+    asset_id = asset_id, status = status,
+    desired_state = desired))
+}
+
+# ---------------------------------------------------------------------------
+# Fleet view
+# ---------------------------------------------------------------------------
+
+#' Fleet table for the Agent Management UI.
+cops_agent_fleet <- function(con = NULL) {
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+  assets <- cops_registry_list_assets(con = con)
+  if (!nrow(assets)) return(assets)
+  conflicts <- cops_registry_query(con,
+    "SELECT asset_id, COUNT(*) n FROM identity_conflicts
+     WHERE status IN ('open','reopened') GROUP BY asset_id")
+  cmap <- setNames(conflicts$n, conflicts$asset_id)
+  assets$open_conflicts <- as.integer(cmap[assets$asset_id] %||% 0L)
+  assets$open_conflicts[is.na(assets$open_conflicts)] <- 0L
+  assets$state_label <- vapply(seq_len(nrow(assets)), function(i) {
+    cops_agent_status_label(as.list(assets[i, , drop = FALSE]))
+  }, character(1))
+  assets
+}
+
+#' Human fleet status badge.
+cops_agent_status_label <- function(a) {
+  status <- as.character(a$status %||% "enrollment_pending")
+  last_seen <- as.POSIXct(a$last_seen %||% NA,
+                          format = "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+  age <- if (is.na(last_seen)) Inf else
+    as.numeric(difftime(Sys.time(), last_seen, units = "secs"))
+  dv <- as.character(a$desired_version %||% "")
+  iv <- as.character(a$installed_version %||% "")
+  if (is.na(dv)) dv <- ""
+  if (is.na(iv)) iv <- ""
+  cert_exp <- as.POSIXct(a$certificate_expiry %||% NA,
+                         format = "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+  cert_days <- if (is.na(cert_exp)) Inf else
+    as.numeric(difftime(cert_exp, Sys.time(), units = "days"))
+  upd <- as.character(a$last_update_result %||% "")
+  if (identical(status, "identity_conflict")) return("Identity Conflict")
+  if (identical(status, "enrollment_pending")) return("Enrollment Pending")
+  if (upd %in% c("QUEUED", "DISPATCHED", "ACCEPTED", "DOWNLOADING",
+                 "INSTALLING", "RESTARTING", "VERIFYING")) return("Updating")
+  if (upd %in% c("FAILED", "UNCONFIRMED", "ROLLED_BACK")) return("Update Failed")
+  if (cert_days < 30) return("Certificate Expiring")
+  if (is.finite(age) && age > 3600) return("Offline")
+  if (is.finite(age) && age > 300) return("Stale")
+  if (nzchar(dv) && !identical(dv, iv)) return("Update Available")
+  if (identical(status, "healthy") || is.finite(age) && age <= 300)
+    return("Healthy")
+  "Stale"
+}
+
+#' Resolve the agent HTTP route for an asset ("host" or "host:port").
+#' Registry routes first, then fqdn/ssh_host/os_hostname; NA-aware.
+# Transport helpers (cops_agent_route/scheme/ca/url/url_for_host/tls) live
+# in R/api_client.R next to the curl layer — agent-facing call sites exist
+# below the registry layer and must resolve without this file loaded.
+
+# ---------------------------------------------------------------------------
+# Update jobs
+# ---------------------------------------------------------------------------
+
+cops_agent_update_job_create <- function(asset_id, requested_by,
+                                         desired_version = "latest",
+                                         channel = "production") {
+  job_id <- sprintf("upd-%s-%04d",
+                    format(Sys.time(), "%Y%m%d-%H%M%S"),
+                    sample.int(9999L, 1L))
+  con <- cops_registry_db(); cops_registry_init(con)
+  on.exit(cops_registry_close(con))
+  cops_registry_exec(con,
+    "INSERT INTO update_jobs
+       (job_id, asset_id, requested_by, desired_version, channel, state,
+        created_at)
+     VALUES (?, ?, ?, ?, ?, 'QUEUED', ?)",
+    list(job_id, asset_id, requested_by, desired_version, channel,
+         cops_registry_now()))
+  cops_registry_upsert_asset(list(
+    asset_id = asset_id, desired_version = desired_version,
+    update_channel = channel, last_update_job = job_id,
+    last_update_result = "QUEUED"), con)
+  job_id
+}
+
+cops_agent_update_job_state <- function(job_id, state, detail = "",
+                                        con = NULL) {
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+  now <- cops_registry_now()
+  terminal <- state %in% c("SUCCESS", "FAILED", "UNCONFIRMED", "ROLLED_BACK")
+  cops_registry_exec(con,
+    sprintf("UPDATE update_jobs SET state = ?, detail = ?%s
+             WHERE job_id = ?",
+            if (terminal) ", finished_at = ?" else
+              if (state == "DISPATCHED") ", dispatched_at = ?" else ""),
+    if (terminal || state == "DISPATCHED") {
+      list(state, detail, now, job_id)
+    } else {
+      list(state, detail, job_id)
+    })
+  df <- cops_registry_query(con,
+    "SELECT asset_id FROM update_jobs WHERE job_id = ?", list(job_id))
+  if (nrow(df)) {
+    upd <- list(asset_id = df$asset_id[1L], last_update_result = state)
+    # Terminal failure clears the desired version — heartbeat stops pushing
+    # it and the agent stops converging on a dead target.  SUCCESS leaves
+    # it set: installed_version catches up and the push stops naturally.
+    if (state %in% c("FAILED", "UNCONFIRMED", "ROLLED_BACK")) {
+      upd$desired_version <- NA
+    }
+    cops_registry_upsert_asset(upd, con)
+  }
+  invisible(TRUE)
+}
+
+cops_agent_update_jobs <- function(asset_id = NULL, con = NULL) {
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+  if (is.null(asset_id)) {
+    cops_registry_query(con,
+      "SELECT * FROM update_jobs ORDER BY created_at DESC LIMIT 200")
+  } else {
+    cops_registry_query(con,
+      "SELECT * FROM update_jobs WHERE asset_id = ?
+       ORDER BY created_at DESC LIMIT 50", list(asset_id))
+  }
+}
+
+#' Register a published release (release hook entry point — registration
+#' only, never fleet-wide dnf).
+cops_agent_release_register <- function(version, channel = "production",
+                                        notes = "", registered_by = "") {
+  con <- cops_registry_db(); cops_registry_init(con)
+  on.exit(cops_registry_close(con))
+  cops_registry_exec(con,
+    "INSERT INTO releases (version, channel, notes, registered_by,
+                           registered_at)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(version) DO UPDATE SET channel = excluded.channel,
+       notes = excluded.notes, registered_at = excluded.registered_at",
+    list(version, channel, notes, registered_by, cops_registry_now()))
+  invisible(version)
+}
+
+cops_agent_releases <- function(con = NULL) {
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+  cops_registry_query(con,
+    "SELECT * FROM releases ORDER BY registered_at DESC")
+}

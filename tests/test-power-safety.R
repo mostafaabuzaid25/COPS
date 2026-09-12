@@ -45,6 +45,17 @@ exec_local_bash <- function(...) {
 }
 eval(power_expression[[1L]], envir = environment())
 
+# cops_ipmi_power() also calls the pure output parser cops_ipmi_power_state()
+# (defined in collect.R).  Evaluate the real parser the same way so the test
+# keeps exercising production parsing without sourcing collect.R wholesale.
+state_expression <- Filter(function(expr) {
+  is.call(expr) && identical(as.character(expr[[1L]]), "<-") &&
+    identical(as.character(expr[[2L]]), "cops_ipmi_power_state")
+}, parse(file.path(repo, "R", "collect.R")))
+expect_equal(length(state_expression), 1L,
+             "collect.R must define exactly one cops_ipmi_power_state parser")
+eval(state_expression[[1L]], envir = environment())
+
 test_root <- tempfile("cops-power-safety-")
 dir.create(test_root, recursive = TRUE, mode = "0700")
 credential_fixture <- file.path(test_root, "credentials.fixture")

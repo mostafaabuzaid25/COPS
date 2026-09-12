@@ -1,0 +1,373 @@
+"""Agent configuration: environment variables + /etc/cops-agent/agent.yml.
+
+One binary, one RPM — the *profile* selects which collectors and endpoints
+are enabled.  Profiles:
+
+    compute      telemetry + identity + local Slurm node identity
+    login        compute + privacy-bounded user activity
+    controller   compute + authoritative Slurm identity-map APIs
+    vm-guest     compute minus in-band IPMI assumptions + guest facts
+    hypervisor   compute + VM inventory through the virt provider
+    generic      minimal telemetry + identity only
+
+The YAML reader accepts the small ``key: value`` subset we write ourselves;
+JSON is also accepted so configuration-management can emit either.
+"""
+
+import json
+import os
+import socket
+
+PROFILES = ("compute", "login", "controller", "vm-guest", "hypervisor", "generic")
+
+# Collectors each profile enables.  "base" is implicit for all profiles.
+PROFILE_COLLECTORS = {
+    "compute": ("system", "cpu", "memory", "storage", "network", "gpu",
+                "services", "processes", "users", "utilization",
+                "inventory", "ipmi", "identity", "policy", "slurm_local",
+                "telemetry"),
+    "login": ("system", "cpu", "memory", "storage", "network", "gpu",
+              "services", "processes", "users", "utilization",
+              "inventory", "identity", "policy", "telemetry",
+              "user_activity"),
+    "controller": ("system", "cpu", "memory", "storage", "network",
+                   "services", "processes", "utilization", "inventory",
+                   "identity", "telemetry", "slurm_controller"),
+    "vm-guest": ("system", "cpu", "memory", "storage", "network",
+                 "services", "processes", "users", "utilization",
+                 "identity", "telemetry", "virt_guest"),
+    "hypervisor": ("system", "cpu", "memory", "storage", "network",
+                   "services", "processes", "utilization", "inventory",
+                   "identity", "telemetry", "virt_host"),
+    # generic = exporter-parity floor: everything the old exporter exposed
+    # except scheduler/VM/user-activity specializations.  Unconfigured agents
+    # therefore keep serving the same endpoint surface they always did.
+    "generic": ("system", "cpu", "memory", "storage", "network", "gpu",
+                "services", "processes", "users", "utilization",
+                "inventory", "identity", "policy", "telemetry", "ipmi",
+                "slurm_local"),
+}
+
+# Endpoint -> required collector capability.  Anything not listed is always on.
+ENDPOINT_COLLECTOR = {
+    "/api/v1/gpu": "gpu",
+    "/api/v1/services": "services",
+    "/api/v1/processes": "processes",
+    "/api/v1/users": "users",
+    "/api/v1/utilization": "utilization",
+    "/api/v1/inventory": "inventory",
+    "/api/v1/policy/violations": "policy",
+    "/api/v1/sel": "ipmi",
+    "/api/v1/slurm/health": "slurm_controller",
+    "/api/v1/slurm/cluster_name": "slurm_controller",
+    "/api/v1/slurm/nodes": "slurm_controller",
+    "/api/v1/slurm/partitions": "slurm_controller",
+    "/api/v1/slurm/jobs": "slurm_controller",
+    "/api/v1/slurm/users": "slurm_controller",
+    "/api/v1/slurm/utilization": "slurm_controller",
+    "/api/v1/slurm/accounting": "slurm_controller",
+    "/api/v1/slurm/identity": "slurm_controller",
+    "/api/v1/slurm/identity-map": "slurm_controller",
+    "/api/v1/agent/user-activity": "user_activity",
+    "/api/v1/vms": "virt_host",
+    "/slurm": "slurm_controller",
+}
+
+DEFAULT_CONFIG_PATH = "/etc/cops-agent/agent.yml"
+DEFAULT_STATE_DIR = "/var/lib/cops-agent"
+DEFAULT_RUNTIME_DIR = "/run/cops"
+DEFAULT_PRIVD_SOCKET = "/run/cops/privd.sock"
+DEFAULT_CA_FILE = "/etc/cops-agent/ca.crt"
+DEFAULT_CERT_FILE = "/etc/cops-agent/agent.crt"
+DEFAULT_KEY_FILE = "/etc/cops-agent/agent.key"
+DEFAULT_AGENT_ID_FILE = "/var/lib/cops-agent/agent_id"
+DEFAULT_REPO_ID = "cops-agent"
+DEFAULT_PACKAGE = "cops-target-agent"
+
+
+def _parse_simple_yaml(text):
+    """Parse the flat ``key: value`` subset used for agent.yml.
+
+    Supports comments, blank lines, and one-level ``section:`` nesting so the
+    file can hold ``agent:`` / ``enrollment:`` groups.  Values may be plain
+    scalars or JSON arrays/objects.  Anything fancier should use JSON config.
+    """
+    out = {}
+    section = None
+    for raw in text.splitlines():
+        line = raw.split("#", 1)[0].rstrip()
+        if not line.strip():
+            continue
+        if ":" not in line:
+            continue
+        key, _, value = line.partition(":")
+        key = key.strip()
+        value = value.strip()
+        if not raw[:1].isspace() and not value:
+            section = key
+            out.setdefault(section, {})
+            continue
+        if value[:1] in ("[", "{"):
+            try:
+                value = json.loads(value)
+            except ValueError:
+                pass
+        elif value.lower() in ("true", "false"):
+            value = value.lower() == "true"
+        elif value and value == value.strip("\"'"):
+            try:
+                value = int(value)
+            except ValueError:
+                try:
+                    value = float(value)
+                except ValueError:
+                    pass
+        if section and raw[:1].isspace():
+            out.setdefault(section, {})[key] = value
+        else:
+            out[key] = value
+    return out
+
+
+def load_config_file(path):
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        return {}
+    try:
+        parsed = json.loads(text)
+        return parsed if isinstance(parsed, dict) else {}
+    except ValueError:
+        return _parse_simple_yaml(text)
+
+
+class AgentConfig(object):
+    """Resolved agent configuration (plain attributes, py3.6-safe)."""
+
+    def __init__(self, path=None, environ=None, file_cfg=None):
+        env = os.environ if environ is None else environ
+        from . import agent_version
+        self.version = agent_version()
+        self.config_path = path or env.get("COPS_AGENT_CONFIG",
+                                           DEFAULT_CONFIG_PATH)
+        cfg = load_config_file(self.config_path) if file_cfg is None else file_cfg
+
+        def pick(env_names, keys, default=None):
+            for name in env_names:
+                v = env.get(name, "")
+                if v:
+                    return v
+            for k in keys:
+                if k in cfg and cfg[k] not in (None, ""):
+                    return cfg[k]
+            return default
+
+        # Profile — env > file > generic.  "auto" resolves heuristically once,
+        # at startup, from local evidence (best-effort; explicit wins).
+        profile = pick(["COPS_AGENT_PROFILE"], ["profile"], "auto")
+        if profile not in PROFILES and profile != "auto":
+            profile = "generic"
+        self.profile = profile
+        self.profile_detected = profile == "auto"
+        if self.profile_detected:
+            self.profile = detect_profile()
+
+        # Listen address — exporter env names remain accepted for compat.
+        self.port = int(pick(["COPS_AGENT_PORT", "COPS_EXPORTER_PORT"],
+                             ["port"], 3835))
+        self.address = str(pick(["COPS_AGENT_ADDRESS", "COPS_EXPORTER_ADDRESS"],
+                                ["address"], "0.0.0.0"))
+
+        # Management server + enrollment material.
+        self.server = str(pick(["COPS_AGENT_SERVER"], ["server"], "")).rstrip("/")
+        self.enrollment_token = pick(["COPS_AGENT_ENROLLMENT_TOKEN"],
+                                     ["enrollment_token"], "")
+
+        # Action-token auth (shared with legacy exporter behavior).
+        self.token = pick(["COPS_AGENT_TOKEN", "COPS_EXPORTER_TOKEN"],
+                          ["token"], "")
+        token_file = pick(["COPS_AGENT_TOKEN_FILE", "COPS_EXPORTER_TOKEN_FILE"],
+                          ["token_file"], "/etc/cops-hpc-ops/exporter.token")
+        if not self.token and token_file:
+            try:
+                with open(token_file, "r", encoding="utf-8") as f:
+                    self.token = f.readline().strip()
+            except OSError:
+                pass
+        if not self.token:
+            for cand in ("/etc/cops-hpc-ops/exporter.token",
+                         "/etc/cops-agent/exporter.token"):
+                try:
+                    with open(cand, "r", encoding="utf-8") as f:
+                        self.token = f.readline().strip()
+                    if self.token:
+                        break
+                except OSError:
+                    continue
+
+        # Allowlist of management networks (same semantics as exporter).
+        allow = pick(["COPS_AGENT_ALLOW", "COPS_EXPORTER_ALLOW"],
+                     ["allow"], "")
+        allow_file = pick(["COPS_AGENT_ALLOW_FILE", "COPS_EXPORTER_ALLOW_FILE"],
+                          ["allow_file"], "")
+        if isinstance(allow, (list, tuple)):
+            nets = [str(n).strip() for n in allow if str(n).strip()]
+        else:
+            nets = [n.strip() for n in str(allow).split(",") if n.strip()]
+        if not nets and allow_file:
+            try:
+                with open(allow_file, "r", encoding="utf-8") as f:
+                    nets = [ln.strip() for ln in f
+                            if ln.strip() and not ln.lstrip().startswith("#")]
+            except OSError:
+                pass
+        if not nets:
+            for cand in ("/etc/cops-hpc-ops/exporter.allow",
+                         "/etc/cops-agent/exporter.allow"):
+                try:
+                    with open(cand, "r", encoding="utf-8") as f:
+                        nets = [ln.strip() for ln in f
+                                if ln.strip() and not ln.lstrip().startswith("#")]
+                    if nets:
+                        break
+                except OSError:
+                    continue
+        self.allow_nets = nets
+
+        # TLS / mTLS material (post-enrollment).
+        self.ca_file = pick(["COPS_AGENT_CA_FILE"], ["ca_file"], DEFAULT_CA_FILE)
+        self.cert_file = pick(["COPS_AGENT_CERT_FILE"], ["cert_file"],
+                              DEFAULT_CERT_FILE)
+        self.key_file = pick(["COPS_AGENT_KEY_FILE"], ["key_file"],
+                             DEFAULT_KEY_FILE)
+        tls_mode = str(pick(["COPS_AGENT_TLS"], ["tls"], "auto")).lower()
+        self.tls = tls_mode in ("1", "true", "yes", "on", "require", "auto")
+        self.tls_required = tls_mode in ("require", "required", "mtls")
+
+        # Identity / state.
+        self.state_dir = str(pick(["COPS_AGENT_STATE_DIR"], ["state_dir"],
+                                  DEFAULT_STATE_DIR))
+        self.runtime_dir = str(pick(["COPS_AGENT_RUNTIME_DIR"],
+                                    ["runtime_dir"], DEFAULT_RUNTIME_DIR))
+        self.agent_id_file = str(pick(["COPS_AGENT_AGENT_ID_FILE"],
+                                      ["agent_id_file"], DEFAULT_AGENT_ID_FILE))
+        self.privd_socket = str(pick(["COPS_AGENT_PRIVD_SOCKET"],
+                                     ["privd_socket"], DEFAULT_PRIVD_SOCKET))
+
+        # Update policy.
+        self.update_channel = str(pick(["COPS_AGENT_UPDATE_CHANNEL"],
+                                       ["update_channel"], "production"))
+        self.update_repo = str(pick(["COPS_AGENT_UPDATE_REPO"],
+                                    ["update_repo"], DEFAULT_REPO_ID))
+        self.package_name = DEFAULT_PACKAGE
+
+        # Heartbeat.
+        hb = pick(["COPS_AGENT_HEARTBEAT_SEC"], ["heartbeat_sec"], 60)
+        try:
+            self.heartbeat_sec = int(hb)
+        except (TypeError, ValueError):
+            self.heartbeat_sec = 60
+
+        # Legacy policy thresholds (login profile process accounting).
+        self.head_cpu_pct = int(pick(["COPS_AGENT_HEAD_CPU_PCT",
+                                      "COPS_EXPORTER_HEAD_CPU_PCT"],
+                                     ["head_cpu_pct"], 200))
+        self.head_mem_gb = int(pick(["COPS_AGENT_HEAD_MEM_GB",
+                                     "COPS_EXPORTER_HEAD_MEM_GB"],
+                                    ["head_mem_gb"], 32))
+        self.head_min_sec = int(pick(["COPS_AGENT_HEAD_MIN_SEC",
+                                      "COPS_EXPORTER_HEAD_MIN_SEC"],
+                                     ["head_min_sec"], 300))
+        self.system_users = set(u for u in str(pick(
+            ["COPS_AGENT_SYSTEM_USERS", "COPS_EXPORTER_SYSTEM_USERS"],
+            ["system_users"],
+            "root,daemon,dbus,systemd-resolve,polkitd,chrony,ntp,"
+            "sshd,postfix,slurm,munge")).split(",") if u)
+
+        # Protected marker toggles which profile exposes host_detail.
+        self.protected = str(pick(["COPS_AGENT_PROTECTED",
+                                   "COPS_EXPORTER_PROTECTED"],
+                                  ["protected"], "")).lower() in ("1", "true", "yes")
+
+        self.exporter_compat = str(pick(["COPS_AGENT_EXPORTER_COMPAT"],
+                                        ["exporter_compat"], "1")).lower() not in ("0", "false", "no")
+
+    # -- derived helpers ---------------------------------------------------
+    def collectors(self):
+        return set(PROFILE_COLLECTORS.get(self.profile, ()))
+
+    def collector_enabled(self, name):
+        return name in self.collectors()
+
+    def endpoint_enabled(self, path):
+        need = ENDPOINT_COLLECTOR.get(path)
+        if need is None:
+            return True
+        return self.collector_enabled(need)
+
+    def capabilities(self, privd_available=False):
+        caps = ["telemetry.read", "identity.read", "agent.health",
+                "agent.version", "agent.profile", "agent.capabilities"]
+        if self.collector_enabled("slurm_controller"):
+            caps += ["slurm.read", "slurm.identity", "slurm.control"]
+        if self.collector_enabled("slurm_local"):
+            caps.append("slurm.local_identity")
+        if self.collector_enabled("user_activity"):
+            caps.append("user.activity.read")
+        if self.collector_enabled("ipmi"):
+            caps += ["sel.read", "sel.clear"]
+        if self.collector_enabled("virt_host"):
+            caps += ["vm.read", "vm.control"]
+        if self.collector_enabled("virt_guest"):
+            caps.append("guest.read")
+        if privd_available:
+            caps += ["agent.update", "host.reboot", "host.shutdown"]
+        return sorted(set(caps))
+
+    def has_mtls(self):
+        return (self.cert_file and self.key_file and self.ca_file and
+                os.path.isfile(self.cert_file) and
+                os.path.isfile(self.key_file) and
+                os.path.isfile(self.ca_file))
+
+
+def detect_profile():
+    """Best-effort local profile detection for ``profile: auto``.
+
+    Explicit configuration always wins; auto is only a bootstrap convenience.
+    """
+    from .util import have, run  # local import to avoid cycles
+    try:
+        rc, out, _ = run(["systemd-detect-virt", "-q"], timeout=5)
+        if rc == 0:
+            return "vm-guest"
+    except Exception:
+        pass
+    if have("sacctmgr") and (os.path.isfile("/etc/slurm/slurm.conf") or
+                             have("scontrol")):
+        rc, out, _ = run(["systemctl", "is-enabled", "slurmctld"], timeout=5)
+        if rc == 0 and out.strip() == "enabled":
+            return "controller"
+        rc, out, _ = run(["pgrep", "-x", "slurmctld"], timeout=5)
+        if rc == 0:
+            return "controller"
+    if have("virsh") and (os.path.isdir("/etc/libvirt") or have("libvirtd")):
+        return "hypervisor"
+    if have("slurmd") or os.path.isfile("/etc/slurm/slurm.conf"):
+        return "compute"
+    return "generic"
+
+
+def hostname():
+    try:
+        return socket.gethostname().split(".")[0]
+    except Exception:
+        return "unknown"
+
+
+def fqdn():
+    try:
+        return socket.getfqdn()
+    except Exception:
+        return ""

@@ -20,6 +20,26 @@ cops_api_dispatch <- function(endpoint, params = list(), actor = "", session = "
     "console.close"       = cops_api_console_close(params, actor),
     "monitoring.status"   = cops_api_monitoring_status(params, actor),
     "monitoring.test"     = cops_api_monitoring_test(params, actor),
+    # Target Agent platform
+    "agents.list"            = cops_route_agents_list(params, actor),
+    "agents.get"             = cops_route_agents_get(params, actor),
+    "agents.enroll"          = cops_route_agents_enroll(params, actor),
+    "agents.heartbeat"       = cops_route_agents_heartbeat(params, actor),
+    "agents.enroll_csr"      = cops_route_agents_enroll_csr(params, actor),
+    "agents.user_activity"   = cops_route_agents_user_activity(params, actor),
+    "agents.update"          = cops_route_agents_update(params, actor),
+    "agents.update_status"   = cops_route_agents_update_status(params, actor),
+    "releases.register"      = cops_route_release_register(params, actor),
+    "releases.rollout"       = cops_route_release_rollout(params, actor),
+    "identity.resolve"       = cops_route_identity_resolve(params, actor),
+    "identity.refresh"       = cops_route_identity_refresh(params, actor),
+    "identity.conflicts"     = cops_route_identity_conflicts(params, actor),
+    "identity.conflict_resolve" = cops_route_identity_conflict_resolve(params, actor),
+    "identity.compat"        = cops_route_identity_compat(params, actor),
+    "host.action_confirm"    = cops_route_host_action_confirm(params, actor),
+    "host.action"            = cops_route_host_action(params, actor),
+    "vm.list"                = cops_route_vm_list(params, actor),
+    "vm.action"              = cops_route_vm_action(params, actor),
     list(ok = FALSE, error = list(status = "not_found", message = paste("Unknown endpoint:", endpoint)))
   )
 }

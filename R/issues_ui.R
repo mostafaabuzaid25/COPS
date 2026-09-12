@@ -134,6 +134,76 @@ cops_hardware_issue_kpi <- function(label, value, note, kind) {
   cops_ds_kpi(label, format(value, big.mark = ","), note, kind)
 }
 
+#' Agent-derived issue records in the same shape as SEL records.
+#'
+#' Reads the agent registry (fleet states + open identity conflicts) so
+#' agent problems surface in the existing Issues workspace — never a second
+#' alert center.  Returns list() when the registry is empty/unavailable.
+cops_agent_issues <- function() {
+  fleet <- tryCatch(cops_agent_fleet(), error = function(e) NULL)
+  if (is.null(fleet) || !is.data.frame(fleet) || !nrow(fleet)) {
+    return(list())
+  }
+  records <- list()
+  add <- function(node, severity, sensor, description, ts = "") {
+    records[[length(records) + 1L]] <<- list(
+      node = node, severity = severity, sensor = sensor,
+      description = description, count = 1L,
+      first_ts = cops_or_dash(ts, ""), last_ts = cops_or_dash(ts, ""))
+  }
+  for (i in seq_len(nrow(fleet))) {
+    a <- as.list(fleet[i, , drop = FALSE])
+    node <- cops_or_dash(a$inventory_name, cops_or_dash(a$asset_id, "?"))
+    st <- cops_or_dash(a$state_label, "")
+    seen <- cops_or_dash(a$last_seen, cops_or_dash(a$updated_at, ""))
+    if (st == "Offline") {
+      add(node, "critical", "agent", "Target Agent offline — no heartbeat", seen)
+    } else if (st == "Stale") {
+      add(node, "warning", "agent", "Target Agent stale — heartbeat overdue", seen)
+    } else if (st == "Certificate Expiring") {
+      add(node, "warning", "agent",
+          sprintf("Agent certificate expiring (%s)",
+                  cops_or_dash(a$certificate_expiry, "soon")), seen)
+    } else if (st == "Update Failed") {
+      add(node, "warning", "agent",
+          sprintf("Agent update failed: %s",
+                  cops_or_dash(a$last_update_result, "unknown")), seen)
+    } else if (st == "Incompatible") {
+      add(node, "warning", "agent",
+          "Agent version incompatible with COPS schema", seen)
+    }
+    nconf <- suppressWarnings(as.integer(a$open_conflicts %||% 0))
+    if (!is.na(nconf) && nconf > 0) {
+      add(node, "warning", "agent",
+          sprintf("%d open identity conflict%s — see Agent Management",
+                  nconf, if (nconf > 1) "s" else ""), seen)
+    }
+  }
+  records
+}
+
+#' Merge agent issue records into a hardware-issues summary.
+cops_issues_merge_agent <- function(summary, agent_records) {
+  if (!length(agent_records)) return(summary)
+  summary$records <- c(summary$records, agent_records)
+  severity_order <- c(critical = 1L, warning = 2L, recovered = 3L,
+                      info = 4L, other = 5L)
+  summary$records <- summary$records[order(
+    vapply(summary$records, function(r) severity_order[[r$severity]],
+           integer(1)),
+    tolower(vapply(summary$records, function(r) r$node, character(1))))]
+  for (r in agent_records) {
+    sev <- r$severity
+    summary$event_counts[[sev]] <- (summary$event_counts[[sev]] %||% 0L) + 1L
+    summary$alert_counts[[sev]] <- (summary$alert_counts[[sev]] %||% 0L) + 1L
+  }
+  summary$total_events <- summary$total_events + length(agent_records)
+  summary$unique_alerts <- length(summary$records)
+  summary$affected_nodes <- length(unique(vapply(
+    summary$records, function(r) r$node, character(1))))
+  summary
+}
+
 cops_hardware_issue_row_ui <- function(record) {
   severity <- cops_issue_severity(record$severity)
   search_text <- paste(record$node, record$sensor, record$description, record$first_ts, record$last_ts)

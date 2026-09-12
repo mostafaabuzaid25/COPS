@@ -41,6 +41,22 @@ default:
       - auth:mail:test
       - auth:sessions:revoke
       - security:manage
+    cops-agent-admin:
+      - agent:read
+      - agent:enroll
+      - agent:manage
+      - agent:update
+      - identity:read
+      - identity:manage
+      - user:activity:read
+      - host:reboot
+      - host:shutdown
+      - vm:read
+      - vm:control
+    cops-agent-viewer:
+      - agent:read
+      - identity:read
+      - vm:read
     cops-admin:
       - "*"
     root:

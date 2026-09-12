@@ -1,0 +1,1085 @@
+# R/agent_ui.R — "Agent Management" admin page + node-drawer agent rendering.
+#
+# The COPS Target Agent (cops-target-agent RPM) is the managed endpoint on
+# every node.  This module renders its fleet, enrollment, update, identity
+# and certificate surfaces inside the existing COPS design system — no
+# separate visual language.  All operations go through the service layer
+# (cops_svc_*) with the session actor — Shiny never runs dnf/systemctl/ssh.
+
+# ---------------------------------------------------------------------------
+# Shared helpers (used by the Agent Management page AND the node drawer)
+# ---------------------------------------------------------------------------
+
+#' Map a fleet state label to a cops_ds_* kind.
+cops_agent_state_kind <- function(label) {
+  s <- tolower(cops_or_dash(label, ""))
+  if (s %in% c("healthy", "ok")) return("good")
+  if (s %in% c("warning", "stale", "certificate expiring",
+               "update available", "updating")) return("warn")
+  if (s %in% c("offline", "update failed", "identity conflict",
+               "incompatible", "expired", "revoked")) return("bad")
+  if (s %in% c("enrollment pending", "not enrolled")) return("neutral")
+  "muted"
+}
+
+#' Compact agent-health pill for node cards / drawer header.
+cops_agent_pill <- function(label, prefix = "AGENT") {
+  txt <- cops_or_dash(label, "")
+  if (!nzchar(txt)) return(NULL)
+  short <- switch(tolower(txt),
+    "healthy" = "OK", "stale" = "STALE", "offline" = "OFFLINE",
+    "update available" = "UPDATE", "updating" = "UPDATING",
+    "update failed" = "UPD FAIL", "identity conflict" = "CONFLICT",
+    "certificate expiring" = "CERT", "enrollment pending" = "PENDING",
+    "incompatible" = "INCOMPAT", toupper(txt))
+  cops_ds_pill(paste(prefix, short), cops_agent_state_kind(txt))
+}
+
+#' Profile display label.
+cops_agent_profile_label <- function(profile) {
+  p <- tolower(cops_or_dash(profile, "generic"))
+  if (!nzchar(p)) p <- "generic"
+  switch(p,
+    "compute" = "Compute", "login" = "Login", "controller" = "Controller",
+    "vm_guest" = "VM Guest", "vm-guest" = "VM Guest",
+    "hypervisor" = "Hypervisor", "generic" = "Generic",
+    "auto" = "Auto", toupper(substring(p, 1, 1)) )
+}
+
+#' Certificate state (label + kind + days remaining).
+cops_agent_cert_state <- function(asset) {
+  exp <- cops_or_dash(asset$certificate_expiry, "")
+  serial <- cops_or_dash(asset$certificate_serial, "")
+  if (!nzchar(exp) && !nzchar(serial)) {
+    return(list(label = "Not Enrolled", kind = "muted", days = NA_real_))
+  }
+  t <- suppressWarnings(as.POSIXct(exp, format = "%Y-%m-%dT%H:%M:%SZ",
+                                 tz = "UTC"))
+  if (is.na(t)) return(list(label = "Unknown", kind = "muted",
+                          days = NA_real_))
+  days <- as.numeric(difftime(t, Sys.time(), units = "days"))
+  if (days < 0) return(list(label = "Expired", kind = "bad", days = days))
+  if (days < 30) return(list(label = sprintf("Expires in %d days",
+                                            ceiling(days)),
+                           kind = "warn", days = days))
+  list(label = sprintf("Valid — %d days left", ceiling(days)),
+       kind = "good", days = days)
+}
+
+#' Last-seen age as a short human string.
+cops_agent_seen_age <- function(ts) {
+  t <- suppressWarnings(as.POSIXct(cops_or_dash(ts, ""),
+                                 format = "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"))
+  if (is.na(t)) return("never")
+  s <- as.numeric(difftime(Sys.time(), t, units = "secs"))
+  if (s < 60) return(sprintf("%d sec ago", max(0, round(s))))
+  if (s < 3600) return(sprintf("%d min ago", round(s / 60)))
+  if (s < 86400) return(sprintf("%.1f h ago", s / 3600))
+  sprintf("%.1f d ago", s / 86400)
+}
+
+#' Provenance badge: where an identity fact came from.
+#'
+#' confidence tiers: locked/manual → "Configured", authoritative →
+#' "Authoritative", validated → "Verified", discovered → "Discovered",
+#' heuristic/legacy → "Fallback".  Rendered as a small muted pill with a
+#' tooltip naming the source.
+cops_agent_prov_badge <- function(source = "", confidence = "") {
+  conf <- tolower(cops_or_dash(confidence, "discovered"))
+  lab <- switch(conf,
+    "locked" = "Configured", "manual" = "Configured",
+    "authoritative" = "Authoritative",
+    "validated" = "Verified", "verified" = "Verified",
+    "discovered" = "Discovered",
+    "heuristic" = "Fallback", "legacy" = "Fallback",
+    "Discovered")
+  kind <- switch(conf,
+    "locked" = "info", "manual" = "info",
+    "authoritative" = "good", "validated" = "good", "verified" = "good",
+    "heuristic" = "warn", "legacy" = "warn",
+    "neutral")
+  src <- cops_or_dash(source, "")
+  span(class = "cops-agent-prov",
+       title = if (nzchar(src)) sprintf("Source: %s", src) else NULL,
+       cops_ds_pill(lab, kind))
+}
+
+#' Identity field row: label, value, provenance badge.
+#'
+#' @param prov  optional list(source=, confidence=) for the field.
+cops_agent_identity_kv <- function(label, value, prov = NULL) {
+  v <- cops_or_dash(value, "")
+  cops_ds_kv(label, tagList(
+    if (nzchar(v)) span(class = "cops-ds-value-mono", v)
+    else span(class = "cops-ds-na", "—"),
+    if (!is.null(prov) && nzchar(v)) cops_agent_prov_badge(
+      prov$source, prov$confidence) else NULL))
+}
+
+#' Look up provenance for one field from the provenance rows.
+cops_agent_field_prov <- function(provenance, field) {
+  if (is.null(provenance) || !is.data.frame(provenance) ||
+      !nrow(provenance)) return(NULL)
+  hit <- provenance[tolower(as.character(provenance$field)) ==
+                    tolower(field), , drop = FALSE]
+  if (!nrow(hit)) return(NULL)
+  list(source = cops_or_dash(hit$source[1], ""),
+       confidence = cops_or_dash(hit$confidence[1], ""))
+}
+
+#' Resolve a node name to its registry detail bundle for drawer rendering.
+#'
+#' One SQLite read — cheap, and safe to call on every drawer open.  Returns
+#' NULL when the node has no registry asset (unenrolled / pre-migration).
+cops_agent_for_node <- function(node_name, con = NULL) {
+  res <- tryCatch(cops_resolve_asset(node_name, con = con),
+                  error = function(e) NULL)
+  if (is.null(res) || is.null(res$asset)) return(NULL)
+  own <- is.null(con)
+  if (own) {
+    con <- tryCatch(cops_registry_db(), error = function(e) NULL)
+    if (is.null(con)) return(NULL)
+    tryCatch(cops_registry_init(con), error = function(e) NULL)
+    on.exit(cops_registry_close(con))
+  }
+  asset <- res$asset
+  list(
+    asset = asset,
+    canonical_name = res$canonical_name,
+    resolve_source = res$source,
+    aliases = tryCatch(cops_registry_aliases_for(asset$asset_id, con),
+                       error = function(e) NULL),
+    provenance = tryCatch(
+      cops_registry_provenance_get(asset$asset_id, con = con),
+      error = function(e) NULL),
+    conflicts = tryCatch(
+      cops_identity_conflicts_list(asset_id = asset$asset_id, con = con),
+      error = function(e) NULL),
+    update_jobs = tryCatch(cops_agent_update_jobs(asset$asset_id, con = con),
+                           error = function(e) NULL))
+}
+
+#' Capability groups from the asset's capabilities_json for profile display.
+cops_agent_capabilities <- function(asset) {
+  caps <- tryCatch(
+    jsonlite::fromJSON(cops_or_dash(asset$capabilities_json, "{}")),
+    error = function(e) NULL)
+  if (is.null(caps) || !length(caps)) return(NULL)
+  caps
+}
+
+#' Update lifecycle progress checklist from an update-job row.
+#'
+#' Lifecycle: QUEUED → DISPATCHED → ACCEPTED → DOWNLOADING → INSTALLING →
+#' RESTARTING → VERIFYING → HEALTHY|FAILED|UNCONFIRMED.  Renders the real
+#' backend states — an agent that vanishes mid-update reads
+#' "Update Unconfirmed", never "successful".
+cops_agent_update_steps <- function(job_state, message = "") {
+  states <- c("QUEUED", "DISPATCHED", "ACCEPTED", "DOWNLOADING",
+              "INSTALLING", "RESTARTING", "VERIFYING", "HEALTHY")
+  labels <- c("Request queued", "Dispatched to agent", "Request accepted",
+              "DNF transaction started", "Package installed",
+              "Agent restarted", "mTLS reconnected / version verified",
+              "Health verified")
+  cur <- match(toupper(cops_or_dash(job_state, "")), states)
+  failed <- toupper(cops_or_dash(job_state, "")) %in%
+    c("FAILED", "UNCONFIRMED", "ROLLED_BACK")
+  items <- lapply(seq_along(states), function(i) {
+    cls <- "cops-agent-step"
+    mark <- "\u25cb"
+    if (!is.na(cur) && i <= cur && !failed) { cls <- paste(cls, "done")
+      mark <- "\u2713" }
+    if (failed && !is.na(cur) && i == cur) { cls <- paste(cls, "failed")
+      mark <- "\u2717" }
+    div(class = cls, span(class = "cops-agent-step-mark", mark), labels[i])
+  })
+  tagList(
+    div(class = "cops-agent-steps", items),
+    if (failed) cops_ds_alert(
+      sprintf("Update %s%s", tolower(cops_or_dash(job_state, "failed")),
+              if (nzchar(message)) paste0(": ", message) else ""),
+      kind = "bad") else NULL)
+}
+
+# ---------------------------------------------------------------------------
+# Agent Management — Shiny UI
+# ---------------------------------------------------------------------------
+
+#' Shiny UI for the Agent Management page.
+cops_agent_ui <- function(id) {
+  ns <- shiny::NS(id)
+  shiny::tagList(
+    cops_config_workspace(
+      "Agent Management",
+      "The COPS Target Agent (cops-target-agent RPM) is the managed endpoint on every node. It reports telemetry, identity and health over its API, heartbeats to COPS, and runs only fixed privileged operations through cops-privd.",
+      icon_name = "server",
+      eyebrow = "Managed node agents",
+      badges = tagList(
+        cops_config_badge("API-first", "satellite-dish", "good"),
+        cops_config_badge("mTLS enrolled", "certificate", "info"),
+        cops_config_badge("Fixed privileged ops", "shield-halved", "neutral")),
+      class = "cops-config-agents",
+      actions = tagList(
+        shiny::actionButton(ns("refresh_fleet"), "Refresh",
+                            icon = shiny::icon("sync"),
+                            class = "btn btn-sm btn-default")),
+      shiny::tabsetPanel(
+        id = ns("agent_tabs"),
+        shiny::tabPanel(
+          "Fleet",
+          shiny::br(),
+          cops_config_panel(
+            "Agent fleet",
+            subtitle = "Registered Target Agents. Search matches every known identity — hostname, FQDN, SSH host, Slurm name, agent and asset ID.",
+            icon_name = "server",
+            shiny::fluidRow(
+              shiny::column(3, shiny::selectInput(
+                ns("fleet_state"), "Status",
+                choices = c("All", "Healthy", "Offline", "Stale",
+                            "Update Available", "Updating", "Update Failed",
+                            "Identity Conflict", "Certificate Expiring",
+                            "Enrollment Pending"))),
+              shiny::column(3, shiny::selectInput(
+                ns("fleet_profile"), "Profile",
+                choices = c("All", "Compute", "Login", "Controller",
+                            "VM Guest", "Hypervisor", "Generic"))),
+              shiny::column(3, shiny::selectInput(
+                ns("fleet_cluster"), "Cluster", choices = "All")),
+              shiny::column(3, shiny::selectInput(
+                ns("fleet_policy"), "Update policy",
+                choices = c("All", "manual", "notify", "canary",
+                            "automatic", "pinned")))),
+            shiny::uiOutput(ns("fleet_summary")),
+            DT::dataTableOutput(ns("fleet_table")),
+            shiny::br(),
+            shiny::uiOutput(ns("fleet_detail")))),
+        shiny::tabPanel(
+          "Enrollment",
+          shiny::br(),
+          cops_config_panel(
+            "Enroll an agent",
+            subtitle = "Install the RPM, bootstrap with a one-time token, and the agent appears in the fleet. COPS never SSHes to configure the agent.",
+            icon_name = "key",
+            shiny::fluidRow(
+              shiny::column(3, shiny::selectInput(
+                ns("enroll_profile"), "Profile",
+                choices = c("compute", "login", "controller",
+                            "vm_guest", "hypervisor", "generic"))),
+              shiny::column(3, shiny::br(), shiny::actionButton(
+                ns("gen_token"), "Generate Enrollment Token",
+                icon = shiny::icon("key"),
+                class = "btn btn-sm btn-success"))),
+            shiny::uiOutput(ns("enroll_out")),
+            shiny::hr(),
+            shiny::h5("Pending enrollment"),
+            shiny::p(class = "cops-muted",
+              "Assets that heartbeated or were imported but have not completed enrollment."),
+            DT::dataTableOutput(ns("pending_table")))),
+        shiny::tabPanel(
+          "Updates",
+          shiny::br(),
+          cops_config_panel(
+            "Release rollout",
+            subtitle = "Registered releases and per-channel rollout. Critical systems stay on manual/pinned policy — there is no fleet-wide update button.",
+            icon_name = "upload",
+            shiny::uiOutput(ns("rollout_summary"))),
+          cops_config_panel(
+            "Request an agent update",
+            subtitle = "The target performs dnf update cops-target-agent through the agent update API.",
+            icon_name = "arrow-up",
+            shiny::fluidRow(
+              shiny::column(3, shiny::uiOutput(ns("upd_asset_ui"))),
+              shiny::column(2, shiny::textInput(
+                ns("upd_version"), "Target version", value = "latest")),
+              shiny::column(2, shiny::selectInput(
+                ns("upd_channel"), "Channel",
+                choices = c("production", "canary", "development"))),
+              shiny::column(2, shiny::br(), shiny::actionButton(
+                ns("upd_go"), "Update Agent",
+                icon = shiny::icon("upload"),
+                class = "btn btn-sm btn-primary"))),
+            shiny::uiOutput(ns("upd_out")),
+            shiny::br(),
+            shiny::h5("Recent update jobs"),
+            DT::dataTableOutput(ns("jobs_table")))),
+        shiny::tabPanel(
+          "Identity",
+          shiny::br(),
+          cops_config_panel(
+            "Identity conflicts",
+            subtitle = "Configured values that disagree with authoritative discoveries — surfaced, never silently rewritten.",
+            icon_name = "fingerprint",
+            DT::dataTableOutput(ns("conflicts_table")),
+            shiny::br(),
+            shiny::fluidRow(
+              shiny::column(3, shiny::textInput(
+                ns("conflict_id"), "Conflict ID", value = "")),
+              shiny::column(3, shiny::selectInput(
+                ns("conflict_resolution"), "Resolution",
+                choices = c("Keep configured value" = "keep_configured",
+                            "Accept discovered value" = "accept_discovered",
+                            "Review later" = "dismiss"))),
+              shiny::column(3, shiny::br(), shiny::actionButton(
+                ns("conflict_resolve"), "Resolve",
+                icon = shiny::icon("check"),
+                class = "btn btn-sm btn-primary"))),
+            shiny::uiOutput(ns("conflict_out"))),
+          cops_config_panel(
+            "Compatibility fallback telemetry",
+            subtitle = "Naming-convention transforms that still fire — these must reach zero before legacy heuristics are removed.",
+            icon_name = "chart-line",
+            DT::dataTableOutput(ns("compat_table")))),
+        shiny::tabPanel(
+          "Policies",
+          shiny::br(),
+          cops_config_panel(
+            "Update policy",
+            subtitle = "Per-asset update policy and channel. Controllers default to manual/pinned.",
+            icon_name = "sliders-h",
+            shiny::fluidRow(
+              shiny::column(3, shiny::uiOutput(ns("pol_asset_ui"))),
+              shiny::column(2, shiny::selectInput(
+                ns("pol_policy"), "Policy",
+                choices = c("manual", "notify", "canary",
+                            "automatic", "pinned"))),
+              shiny::column(2, shiny::selectInput(
+                ns("pol_channel"), "Channel",
+                choices = c("production", "canary", "development"))),
+              shiny::column(2, shiny::br(), shiny::actionButton(
+                ns("pol_apply"), "Apply",
+                icon = shiny::icon("save"),
+                class = "btn btn-sm btn-primary"))),
+            shiny::uiOutput(ns("pol_out"))))))
+  )
+}
+
+# ---------------------------------------------------------------------------
+# Agent Management — Shiny server
+# ---------------------------------------------------------------------------
+
+#' Display-ready fleet table data frame (HTML pills pre-rendered).
+cops_agent_fleet_display <- function(agents, aliases_map = NULL) {
+  if (is.null(agents) || !is.data.frame(agents) || !nrow(agents)) {
+    return(data.frame())
+  }
+  node_names <- cops_or_dash_vec(agents$inventory_name)
+  node_names[node_names == "—"] <- cops_or_dash_vec(agents$asset_id)[
+    node_names == "—"]
+  out <- data.frame(
+    Node = node_names,
+    Profile = vapply(agents$profile %||% rep("", nrow(agents)),
+                     cops_agent_profile_label, character(1)),
+    State = vapply(seq_len(nrow(agents)), function(i) {
+      as.character(cops_ds_pill(agents$state_label[i],
+                                cops_agent_state_kind(agents$state_label[i])))
+    }, character(1)),
+    `Agent Version` = cops_or_dash_vec(agents$agent_version),
+    `Last Seen` = vapply(seq_len(nrow(agents)), function(i)
+      cops_agent_seen_age(agents$last_seen[i]), character(1)),
+    Cluster = cops_or_dash_vec(agents$cluster),
+    `Slurm Name` = cops_or_dash_vec(agents$slurm_name),
+    `SSH Host` = cops_or_dash_vec(agents$ssh_host),
+    Certificate = vapply(seq_len(nrow(agents)), function(i) {
+      cs <- cops_agent_cert_state(as.list(agents[i, , drop = FALSE]))
+      as.character(cops_ds_pill(cs$label, cs$kind))
+    }, character(1)),
+    Policy = cops_or_dash_vec(agents$update_policy),
+    check.names = FALSE, stringsAsFactors = FALSE)
+  # Every alias for the asset lands in a searchable identities column.
+  out$Identities <- vapply(seq_len(nrow(agents)), function(i) {
+    als <- if (!is.null(aliases_map)) aliases_map[[agents$asset_id[i]]] else NULL
+    blob <- unique(na.omit(c(agents$inventory_name[i], agents$os_hostname[i],
+                           agents$fqdn[i], agents$ssh_host[i],
+                           agents$slurm_name[i], agents$agent_id[i],
+                           agents$asset_id[i], als)))
+    paste(blob, collapse = " ")
+  }, character(1))
+  out
+}
+
+#' NA-safe vector → display character ("—" for empty).
+cops_or_dash_vec <- function(x) {
+  x <- as.character(x %||% character(0))
+  x[is.na(x) | !nzchar(x)] <- "—"
+  x
+}
+
+#' Fleet state map: every known name/alias → state_label.
+#'
+#' One SQLite read — used by the rack view to paint a single compact agent
+#' dot per node without per-slot lookups.  Empty map when the registry is
+#' unavailable.
+cops_agent_state_map <- function() {
+  tryCatch({
+    fleet <- cops_agent_fleet()
+    if (is.null(fleet) || !nrow(fleet)) return(list())
+    con <- cops_registry_db(); cops_registry_init(con)
+    on.exit(cops_registry_close(con))
+    als <- cops_registry_query(con, "SELECT asset_id, alias FROM aliases")
+    amap <- split(as.character(als$alias), as.character(als$asset_id))
+    m <- list()
+    for (i in seq_len(nrow(fleet))) {
+      lab <- as.character(fleet$state_label[i])
+      names_i <- unique(na.omit(c(
+        as.character(fleet$inventory_name[i]),
+        as.character(fleet$os_hostname[i]),
+        as.character(fleet$fqdn[i]),
+        as.character(fleet$ssh_host[i]),
+        as.character(fleet$slurm_name[i]),
+        amap[[fleet$asset_id[i]]])))
+      for (nm in names_i) if (nzchar(nm)) m[[nm]] <- lab
+    }
+    m
+  }, error = function(e) list())
+}
+
+#' Discovered-identity map: inventory name → discovered fields.
+#'
+#' Used by the inventory table to show agent-discovered values underneath
+#' empty configured cells (SSH host, OS hostname, FQDN, Slurm name,
+#' cluster).  Configured values always win; this map only fills gaps.
+cops_agent_discovery_map <- function() {
+  tryCatch({
+    con <- cops_registry_db(); cops_registry_init(con)
+    on.exit(cops_registry_close(con))
+    assets <- cops_registry_list_assets(con = con)
+    if (!nrow(assets)) return(list())
+    als <- cops_registry_query(con, "SELECT asset_id, alias FROM aliases")
+    amap <- split(as.character(als$alias), as.character(als$asset_id))
+    m <- list()
+    for (i in seq_len(nrow(assets))) {
+      a <- as.list(assets[i, , drop = FALSE])
+      rec <- list(
+        ssh_host = cops_or_dash(a$ssh_host, ""),
+        os_hostname = cops_or_dash(a$os_hostname, ""),
+        fqdn = cops_or_dash(a$fqdn, ""),
+        slurm_name = cops_or_dash(a$slurm_name, ""),
+        cluster = cops_or_dash(a$cluster, ""))
+      keys <- unique(na.omit(c(as.character(a$inventory_name),
+                               amap[[a$asset_id]])))
+      for (k in keys) if (nzchar(k)) m[[k]] <- rec
+    }
+    m
+  }, error = function(e) list())
+}
+
+#' Compact agent dot for a rack node name (NULL when no agent is known).
+cops_agent_rack_dot <- function(node_name, state_map) {
+  lab <- state_map[[node_name]]
+  if (is.null(lab) || !nzchar(lab)) return(NULL)
+  span(class = paste("cops-rack-agent-dot",
+                     cops_agent_state_kind(lab)),
+       title = sprintf("Agent: %s", lab))
+}
+
+#' Aliases grouped per asset_id for fleet search.
+cops_agent_alias_map <- function() {
+  tryCatch({
+    con <- cops_registry_db(); cops_registry_init(con)
+    on.exit(cops_registry_close(con))
+    df <- cops_registry_query(con, "SELECT asset_id, alias FROM aliases")
+    if (!nrow(df)) return(list())
+    split(as.character(df$alias), as.character(df$asset_id))
+  }, error = function(e) list())
+}
+
+#' Shiny server logic for the Agent Management page.
+#'
+#' @param actor  reactive returning the authenticated session username.
+cops_agent_server <- function(id, actor) {
+  shiny::moduleServer(id, function(input, output, session) {
+    who <- function() cops_or_dash(if (is.reactive(actor)) actor() else actor,
+                                   "admin")
+
+    fleet <- shiny::reactiveVal(data.frame())
+    fleet_error <- shiny::reactiveVal(NULL)
+    fleet_detail_rows <- shiny::reactiveVal(NULL)
+    conflicts <- shiny::reactiveVal(data.frame())
+    compat <- shiny::reactiveVal(data.frame())
+    alias_map <- shiny::reactiveVal(list())
+
+    refresh_all <- function() {
+      res <- cops_svc_agent_list(who())
+      if (isTRUE(res$ok)) {
+        fleet(res$data$agents %||% data.frame())
+        fleet_error(NULL)
+      } else {
+        fleet_error(res$error$message %||% "fleet unavailable")
+      }
+      alias_map(cops_agent_alias_map())
+      cres <- cops_svc_identity_conflicts(actor = who())
+      if (isTRUE(cres$ok)) {
+        conflicts(cres$data$conflicts %||% data.frame())
+      }
+      kres <- cops_svc_identity_compat_report(actor = who())
+      if (isTRUE(kres$ok)) {
+        compat(kres$data$fallbacks %||% data.frame())
+      }
+    }
+    shiny::observeEvent(input$refresh_fleet, refresh_all(), ignoreInit = FALSE)
+
+    fleet_filtered <- shiny::reactive({
+      df <- fleet()
+      if (!nrow(df)) return(df)
+      if (!is.null(input$fleet_state) && input$fleet_state != "All") {
+        df <- df[df$state_label == input$fleet_state, , drop = FALSE]
+      }
+      if (!is.null(input$fleet_profile) && input$fleet_profile != "All") {
+        pl <- vapply(df$profile, cops_agent_profile_label, character(1))
+        df <- df[pl == input$fleet_profile, , drop = FALSE]
+      }
+      if (!is.null(input$fleet_cluster) && input$fleet_cluster != "All") {
+        df <- df[cops_or_dash_vec(df$cluster) == input$fleet_cluster,
+                 , drop = FALSE]
+      }
+      if (!is.null(input$fleet_policy) && input$fleet_policy != "All") {
+        df <- df[cops_or_dash_vec(df$update_policy) == input$fleet_policy,
+                 , drop = FALSE]
+      }
+      df
+    })
+
+    shiny::observe({
+      df <- fleet()
+      clusters <- sort(unique(cops_or_dash_vec(df$cluster)))
+      clusters <- clusters[clusters != "—"]
+      shiny::updateSelectInput(session, "fleet_cluster",
+                               choices = c("All", clusters))
+      # Populate asset pickers for update/policy tabs.
+      if (nrow(df)) {
+        ch <- stats::setNames(df$asset_id,
+                              cops_or_dash_vec(df$inventory_name))
+        shiny::updateSelectInput(session, "upd_asset", choices = ch)
+        shiny::updateSelectInput(session, "pol_asset", choices = ch)
+      }
+    })
+
+    output$upd_asset_ui <- shiny::renderUI({
+      shiny::selectInput(session$ns("upd_asset"), "Asset", choices = "")
+    })
+    output$pol_asset_ui <- shiny::renderUI({
+      shiny::selectInput(session$ns("pol_asset"), "Asset", choices = "")
+    })
+
+    output$fleet_summary <- shiny::renderUI({
+      err <- fleet_error()
+      if (!is.null(err)) return(cops_ds_alert(err, "warn"))
+      df <- fleet()
+      if (!nrow(df)) {
+        return(shiny::p(class = "cops-muted",
+          "No registered agents yet. Inventory rows appear once identity ",
+          "refresh runs; enrolled agents heartbeat into the fleet."))
+      }
+      counts <- table(df$state_label)
+      tagList(
+        div(class = "cops-ds-kpi-grid",
+          cops_ds_kpi("Fleet", nrow(df), kind = "neutral"),
+          cops_ds_kpi("Healthy", sum(df$state_label == "Healthy"),
+                      kind = "good"),
+          cops_ds_kpi("Attention",
+                      sum(df$state_label %in% c("Offline", "Update Failed",
+                                                "Identity Conflict")),
+                      kind = if (any(df$state_label %in%
+                        c("Offline", "Update Failed", "Identity Conflict")))
+                        "bad" else "good"),
+          cops_ds_kpi("Updates", sum(df$state_label == "Update Available"),
+                      kind = "info"),
+          cops_ds_kpi("Pending", sum(df$state_label == "Enrollment Pending"),
+                      kind = "neutral")))
+    })
+
+    output$fleet_table <- DT::renderDataTable({
+      cops_agent_fleet_display(fleet_filtered(), alias_map())
+    }, escape = FALSE, selection = "single",
+       options = list(pageLength = 25, scrollX = TRUE),
+       rownames = FALSE)
+
+    output$fleet_detail <- shiny::renderUI({
+      sel <- input$fleet_table_rows_selected
+      df <- fleet_filtered()
+      if (is.null(sel) || !length(sel) || !nrow(df)) return(NULL)
+      asset_id <- df$asset_id[sel]
+      res <- cops_svc_agent_get(asset_id, who())
+      if (!isTRUE(res$ok)) {
+        return(cops_ds_alert(res$error$message %||% "lookup failed", "warn"))
+      }
+      cops_agent_detail_ui(res$data, show_actions = FALSE)
+    })
+
+    # --- Enrollment --------------------------------------------------------
+    enroll_state <- shiny::reactiveVal(NULL)
+    shiny::observeEvent(input$gen_token, {
+      res <- cops_svc_agent_enroll_token(input$enroll_profile, actor = who())
+      enroll_state(res)
+      refresh_all()
+    })
+    output$enroll_out <- shiny::renderUI({
+      res <- enroll_state()
+      if (is.null(res)) return(NULL)
+      if (!isTRUE(res$ok)) {
+        return(cops_ds_alert(res$error$message %||%
+                               "token generation failed", "bad"))
+      }
+      d <- res$data
+      tagList(
+        cops_ds_card(title = "One-time enrollment token", compact = TRUE,
+          cops_ds_dl(
+            cops_ds_kv("Profile", cops_agent_profile_label(d$profile)),
+            cops_ds_kv("Token", span(class = "cops-ds-value-mono",
+                                     d$token)),
+            cops_ds_kv("Expires", sprintf("%s (one-time use)",
+                                          cops_or_dash(d$expires_in,
+                                                       "10 minutes")))),
+          shiny::p(class = "cops-muted",
+            "Bootstrap on the target node — the token is shown once and ",
+            "cannot be recovered:"),
+          shiny::tags$pre(class = "cops-agent-bootstrap", d$bootstrap)))
+    })
+
+    output$pending_table <- DT::renderDataTable({
+      df <- fleet()
+      if (!nrow(df)) return(data.frame())
+      df <- df[df$status == "enrollment_pending", , drop = FALSE]
+      if (!nrow(df)) return(data.frame())
+      data.frame(Asset = cops_or_dash_vec(df$inventory_name),
+                 `Asset ID` = cops_or_dash_vec(df$asset_id),
+                 Cluster = cops_or_dash_vec(df$cluster),
+                 `First Seen` = cops_or_dash_vec(df$created_at),
+                 check.names = FALSE, stringsAsFactors = FALSE)
+    }, options = list(pageLength = 10, dom = "tip"), rownames = FALSE)
+
+    # --- Updates -----------------------------------------------------------
+    output$rollout_summary <- shiny::renderUI({
+      df <- fleet()
+      if (!nrow(df)) {
+        return(shiny::p(class = "cops-muted", "No agents registered."))
+      }
+      rings <- c("development", "canary", "production")
+      tagList(div(class = "cops-ds-kpi-grid",
+        lapply(rings, function(ring) {
+          sub <- df[tolower(cops_or_dash_vec(df$update_channel)) == ring,
+                    , drop = FALSE]
+          if (!nrow(sub)) {
+            return(cops_ds_kpi(tools::toTitleCase(ring), "0 assets",
+                               kind = "muted"))
+          }
+          current <- sum(cops_or_dash_vec(sub$installed_version) ==
+                         cops_or_dash_vec(sub$desired_version) &
+                         cops_or_dash_vec(sub$desired_version) != "—")
+          cops_ds_kpi(tools::toTitleCase(ring),
+            sprintf("%d / %d current", current, nrow(sub)),
+            note = sprintf("%d manual · %d pinned",
+              sum(cops_or_dash_vec(sub$update_policy) == "manual"),
+              sum(cops_or_dash_vec(sub$update_policy) == "pinned")),
+            kind = if (ring == "production") "warn" else "info")
+        })))
+    })
+
+    upd_state <- shiny::reactiveVal(NULL)
+    shiny::observeEvent(input$upd_go, {
+      df <- fleet()
+      aid <- input$upd_asset
+      name <- cops_or_dash_vec(df$inventory_name[df$asset_id == aid])[1]
+      res <- cops_svc_agent_update(aid, input$upd_version,
+                                   input$upd_channel, actor = who())
+      upd_state(list(res = res, name = name, version = input$upd_version,
+                     channel = input$upd_channel))
+      refresh_all()
+    })
+    output$upd_out <- shiny::renderUI({
+      st <- upd_state()
+      if (is.null(st)) return(NULL)
+      res <- st$res
+      if (!isTRUE(res$ok)) {
+        return(cops_ds_alert(res$error$message %||%
+                               "update request failed", "bad"))
+      }
+      cops_ds_card(title = sprintf("Update %s", cops_or_dash(st$name, "agent")),
+                   compact = TRUE,
+        cops_ds_dl(
+          cops_ds_kv("Target version", st$version),
+          cops_ds_kv("Channel", st$channel),
+          cops_ds_kv("Job", cops_or_dash(res$data$job_id)),
+          cops_ds_kv("State", cops_ds_pill(res$data$state %||% "QUEUED",
+                                           "info"))))
+    })
+
+    output$jobs_table <- DT::renderDataTable({
+      tryCatch({
+        con <- cops_registry_db(); cops_registry_init(con)
+        on.exit(cops_registry_close(con))
+        jobs <- cops_registry_query(con,
+          "SELECT job_id, asset_id, state, desired_version, channel,
+                  message, created_at, updated_at
+           FROM update_jobs ORDER BY updated_at DESC LIMIT 50")
+        if (!nrow(jobs)) return(data.frame())
+        data.frame(Job = cops_or_dash_vec(jobs$job_id),
+                   Asset = cops_or_dash_vec(jobs$asset_id),
+                   State = cops_or_dash_vec(jobs$state),
+                   Version = cops_or_dash_vec(jobs$desired_version),
+                   Channel = cops_or_dash_vec(jobs$channel),
+                   Updated = cops_or_dash_vec(jobs$updated_at),
+                   check.names = FALSE, stringsAsFactors = FALSE)
+      }, error = function(e) data.frame())
+    }, options = list(pageLength = 15, dom = "tip"), rownames = FALSE)
+
+    # --- Identity ----------------------------------------------------------
+    output$conflicts_table <- DT::renderDataTable({
+      cf <- conflicts()
+      if (!nrow(cf)) return(data.frame())
+      data.frame(ID = cops_or_dash_vec(cf$id),
+                 Asset = cops_or_dash_vec(cf$asset_id),
+                 Field = cops_or_dash_vec(cf$field),
+                 Configured = cops_or_dash_vec(cf$configured_value),
+                 Discovered = cops_or_dash_vec(cf$discovered_value),
+                 Source = cops_or_dash_vec(cf$source),
+                 Status = cops_or_dash_vec(cf$status),
+                 check.names = FALSE, stringsAsFactors = FALSE)
+    }, options = list(pageLength = 15, scrollX = TRUE), rownames = FALSE)
+
+    conflict_state <- shiny::reactiveVal(NULL)
+    shiny::observeEvent(input$conflict_resolve, {
+      res <- cops_svc_identity_conflict_resolve(
+        input$conflict_id, input$conflict_resolution, actor = who())
+      conflict_state(res)
+      refresh_all()
+    })
+    output$conflict_out <- shiny::renderUI({
+      res <- conflict_state()
+      if (is.null(res)) return(NULL)
+      if (isTRUE(res$ok)) return(cops_ds_alert("Conflict resolved.", "good"))
+      cops_ds_alert(res$error$message %||% "resolve failed", "bad")
+    })
+
+    output$compat_table <- DT::renderDataTable({
+      compat()
+    }, options = list(pageLength = 15, dom = "tip"), rownames = FALSE)
+
+    # --- Policies ----------------------------------------------------------
+    pol_state <- shiny::reactiveVal(NULL)
+    shiny::observeEvent(input$pol_apply, {
+      res <- cops_svc_agent_policy(input$pol_asset, input$pol_policy,
+                                   input$pol_channel, actor = who())
+      pol_state(res)
+      refresh_all()
+    })
+    output$pol_out <- shiny::renderUI({
+      res <- pol_state()
+      if (is.null(res)) return(NULL)
+      if (isTRUE(res$ok)) return(cops_ds_alert("Policy updated.", "good"))
+      cops_ds_alert(res$error$message %||% "policy update failed", "bad")
+    })
+  })
+}
+
+# ---------------------------------------------------------------------------
+# Shared detail renderer — used by the fleet detail panel AND the node drawer
+# ---------------------------------------------------------------------------
+
+#' Render one asset's Agent detail block (versions, cert, update, identity).
+#'
+#' @param detail list(asset=, aliases=, provenance=, conflicts=, update_jobs=)
+#' @param show_actions render Update/Reboot/Shutdown buttons (drawer only —
+#'   the management page edits policy, not per-node actions).
+cops_agent_detail_ui <- function(detail, show_actions = FALSE) {
+  a <- detail$asset %||% list()
+  prov <- detail$provenance
+  state <- cops_agent_status_label(a)
+  cert <- cops_agent_cert_state(a)
+  caps <- cops_agent_capabilities(a)
+
+  version_dl <- cops_ds_dl(
+    cops_ds_kv("Agent status",
+               cops_ds_pill(state, cops_agent_state_kind(state))),
+    cops_ds_kv("Agent version", cops_or_dash(a$agent_version)),
+    if (nzchar(cops_or_dash(a$build_sha, "")))
+      cops_ds_kv("Build SHA", cops_or_dash(a$build_sha)) else NULL,
+    cops_ds_kv("API version", cops_or_dash(a$api_version)),
+    cops_ds_kv("Schema version", cops_or_dash(a$schema_version)),
+    cops_ds_kv("Profile", cops_agent_profile_label(a$profile)),
+    cops_ds_kv("Last heartbeat", cops_agent_seen_age(a$last_seen)),
+    cops_ds_kv("Last identity refresh",
+               cops_agent_seen_age(a$last_identity_refresh)))
+
+  cert_dl <- cops_ds_dl(
+    cops_ds_kv("Certificate", cops_ds_pill(cert$label, cert$kind)),
+    cops_ds_kv("Expiry", cops_or_dash(a$certificate_expiry)),
+    cops_ds_kv("Serial", cops_or_dash(a$certificate_serial)))
+
+  update_dl <- cops_ds_dl(
+    cops_ds_kv("Update channel", cops_or_dash(a$update_channel)),
+    cops_ds_kv("Update policy", cops_or_dash(a$update_policy)),
+    cops_ds_kv("Installed", cops_or_dash(a$installed_version)),
+    cops_ds_kv("Available", cops_or_dash(a$desired_version)))
+
+  caps_ui <- NULL
+  if (!is.null(caps)) {
+    grp <- function(title, keys) {
+      present <- intersect(keys, names(caps))
+      if (!length(present)) return(NULL)
+      div(class = "cops-agent-caps-group",
+        div(class = "cops-agent-caps-title", title),
+        tagList(lapply(present, function(k) {
+          on <- isTRUE(caps[[k]])
+          span(class = paste("cops-agent-cap",
+                             if (on) "on" else "off"),
+               shiny::icon(if (on) "check" else "xmark"), " ", k)
+        })))
+    }
+    caps_ui <- cops_ds_card(title = "Capabilities", compact = TRUE,
+      grp("Collectors", c("system", "cpu", "memory", "network", "storage",
+                          "gpu", "hardware", "slurm", "identity",
+                          "user_activity", "virt")),
+      grp("Actions", c("agent_update", "reboot", "shutdown")),
+      grp("External", c("bmc", "hypervisor")))
+  }
+
+  jobs <- detail$update_jobs
+  update_progress <- NULL
+  if (!is.null(jobs) && is.data.frame(jobs) && nrow(jobs)) {
+    j <- as.list(jobs[1L, , drop = FALSE])
+    st <- toupper(cops_or_dash(j$state, ""))
+    if (st %in% c("QUEUED", "DISPATCHED", "ACCEPTED", "DOWNLOADING",
+                  "INSTALLING", "RESTARTING", "VERIFYING", "FAILED",
+                  "UNCONFIRMED", "ROLLED_BACK")) {
+      update_progress <- cops_ds_card(title = "Update progress",
+                                      compact = TRUE,
+        cops_agent_update_steps(j$state, cops_or_dash(j$message, "")))
+    }
+  }
+
+  tagList(
+    cops_ds_grid(cols = 3,
+      cops_ds_card(title = "Agent", compact = TRUE, version_dl),
+      cops_ds_card(title = "Certificate", compact = TRUE, cert_dl),
+      cops_ds_card(title = "Updates", compact = TRUE, update_dl)),
+    if (!is.null(update_progress)) update_progress else NULL,
+    if (!is.null(caps_ui)) caps_ui else NULL,
+    cops_agent_identity_card(a, prov, detail$aliases, detail$conflicts),
+    if (isTRUE(show_actions)) cops_agent_actions_ui(a) else NULL)
+}
+
+#' The independent-identity card — the centerpiece of the agent drawer.
+#'
+#' Shows Inventory Name / OS Hostname / FQDN / SSH Host / Slurm Name /
+#' Slurm NodeHostName / Slurm NodeAddr / Cluster as separate identities of
+#' one asset, each with provenance.  Naming-convention transforms are never
+#' displayed.
+cops_agent_identity_card <- function(asset, provenance = NULL,
+                                     aliases = NULL, conflicts = NULL) {
+  a <- asset %||% list()
+  fp <- function(f) cops_agent_field_prov(provenance, f)
+
+  conflict_banner <- NULL
+  if (!is.null(conflicts) && is.data.frame(conflicts) && nrow(conflicts)) {
+    open <- conflicts[tolower(cops_or_dash_vec(conflicts$status)) %in%
+                      c("open", "reopened"), , drop = FALSE]
+    if (nrow(open)) {
+      rows <- lapply(seq_len(nrow(open)), function(i) {
+        cops_ds_alert(
+          tagList(
+            tags$strong("IDENTITY CONFLICT — "),
+            sprintf("field %s: configured '%s' vs discovered '%s' (%s)",
+                    cops_or_dash(open$field[i], "?"),
+                    cops_or_dash(open$configured_value[i], "—"),
+                    cops_or_dash(open$discovered_value[i], "—"),
+                    cops_or_dash(open$source[i], "unknown source"))),
+          kind = "bad")
+      })
+      conflict_banner <- tagList(rows)
+    }
+  }
+
+  cops_ds_card(title = "Identity", compact = TRUE,
+    conflict_banner,
+    cops_ds_dl(
+      cops_agent_identity_kv("Inventory name", a$inventory_name,
+                             fp("inventory_name")),
+      cops_agent_identity_kv("OS hostname", a$os_hostname,
+                             fp("os_hostname")),
+      cops_agent_identity_kv("FQDN", a$fqdn, fp("fqdn")),
+      cops_agent_identity_kv("SSH host",
+                             if (nzchar(cops_or_dash(a$ssh_host, "")))
+                               sprintf("%s:%s", a$ssh_host,
+                                       cops_or_dash(a$ssh_port, "22"))
+                             else "", fp("ssh_host")),
+      cops_agent_identity_kv("Slurm NodeName", a$slurm_name,
+                             fp("slurm_name")),
+      cops_agent_identity_kv("Slurm NodeHostName", a$slurm_hostname,
+                             fp("slurm_hostname")),
+      cops_agent_identity_kv("Slurm NodeAddr", a$slurm_addr,
+                             fp("slurm_addr")),
+      cops_agent_identity_kv("Cluster", a$cluster, fp("cluster"))))
+}
+
+#' Action row rendered inside the node drawer Agent tab.
+#'
+#' OS reboot/shutdown live in the Maintenance tab's Operating System section
+#' where the safety interlock context is — the Agent tab only carries the
+#' update action to avoid duplicate input IDs.
+cops_agent_actions_ui <- function(asset) {
+  a <- asset %||% list()
+  caps <- cops_agent_capabilities(a)
+  can_update <- is.null(caps) || isTRUE(caps$agent_update)
+  if (!can_update) return(NULL)
+  cops_ds_card(title = "Agent actions", compact = TRUE,
+    shiny::p(class = "cops-muted",
+      "Actions run through the COPS API service layer — the browser never ",
+      "executes node commands.  Graceful reboot/shutdown are in the ",
+      "Maintenance tab."),
+    div(class = "cops-control-grid",
+      cops_control_actions(
+        shiny::actionButton("agent_update_node", "Update Agent",
+          icon = shiny::icon("upload"),
+          class = "btn btn-sm btn-primary"))))
+}
+
+#' Node drawer Agent tab content.
+cops_tab_agent <- function(node, detail = NULL, actor = "") {
+  if (is.null(detail)) {
+    return(tagList(
+      div(class = "cops-banner cops-banner-info",
+        shiny::icon("info-circle"),
+        " No Target Agent registered for this node. ",
+        "Enroll it from Config > Agent Management.")))
+  }
+  profile <- tolower(cops_or_dash(detail$asset$profile, ""))
+  tagList(
+    cops_agent_detail_ui(detail, show_actions = TRUE),
+    if (profile %in% c("vm_guest", "vm-guest"))
+      cops_vm_guest_card(detail$asset) else NULL)
+}
+
+#' Login-profile Activity tab content — privacy-bounded.
+cops_tab_activity <- function(node, detail = NULL, activity = NULL,
+                              permitted = FALSE) {
+  if (is.null(detail)) {
+    return(div(class = "cops-ds-empty",
+               "No agent registered for this node."))
+  }
+  if (!isTRUE(permitted)) {
+    return(div(class = "cops-banner cops-banner-info",
+      shiny::icon("lock"),
+      " Login user activity requires the user:activity:read permission."))
+  }
+  tagList(
+    div(class = "cops-banner cops-banner-info",
+      shiny::icon("shield-halved"),
+      " Aggregate session counters only — COPS never collects command ",
+      "history, terminal content, keystrokes, or process arguments."),
+    shiny::uiOutput("node_activity_body"))
+}
+
+#' Render fetched user-activity payload (privacy-bounded view).
+cops_activity_body <- function(data) {
+  if (is.null(data)) {
+    return(div(class = "cops-ds-empty",
+               "No activity data — press Load Activity."))
+  }
+  users <- data$users %||% list()
+  tagList(
+    cops_ds_kpi_grid(
+      cops_ds_kpi("Active users", cops_or_dash(data$active_users,
+                                             length(users)), kind = "info"),
+      cops_ds_kpi("Active sessions", cops_or_dash(data$active_sessions),
+                  kind = "info"),
+      cops_ds_kpi("Login rate /h", cops_or_dash(data$login_rate_per_hour),
+                  kind = "neutral"),
+      cops_ds_kpi("Auth failures /h",
+                  cops_or_dash(data$auth_failures_per_hour),
+                  kind = if (suppressWarnings(
+                    as.numeric(data$auth_failures_per_hour)) > 10)
+                    "warn" else "neutral")),
+    if (length(users)) {
+      rows <- lapply(users, function(u) {
+        tags$tr(
+          tags$td(tags$code(cops_or_dash(u$user))),
+          tags$td(cops_or_dash(u$sessions)),
+          tags$td(cops_or_dash(u$cpu_pct)),
+          tags$td(cops_or_dash(u$memory_mb)),
+          tags$td(cops_or_dash(u$processes)),
+          tags$td(cops_or_dash(u$longest_session)),
+          tags$td(cops_or_dash(u$source)))
+      })
+      div(class = "cops-table-wrap",
+        tags$table(class = "table table-condensed cops-ds-table",
+          tags$thead(tags$tr(
+            tags$th("User"), tags$th("Sessions"), tags$th("CPU %"),
+            tags$th("Memory MB"), tags$th("Processes"),
+            tags$th("Longest session"), tags$th("Source"))),
+          do.call(tags$tbody, rows)))
+    } else div(class = "cops-ds-empty", "No active user sessions."))
+}
+
+#' Hypervisor-profile Virtual Machines tab content.
+cops_tab_vms <- function(node, detail = NULL, vms = NULL,
+                         permitted = FALSE) {
+  if (is.null(detail)) {
+    return(div(class = "cops-ds-empty",
+               "No agent registered for this node."))
+  }
+  if (!isTRUE(permitted)) {
+    return(div(class = "cops-banner cops-banner-info",
+      shiny::icon("lock"),
+      " VM inventory requires the vm:read permission."))
+  }
+  tagList(
+    shiny::p(class = "cops-muted",
+      "VMs discovered by the hypervisor-profile agent. Actions are fixed ",
+      "operations via the COPS API — never raw virsh."),
+    shiny::uiOutput("node_vms_body"))
+}
+
+#' Render fetched VM list for the hypervisor tab.
+cops_vms_body <- function(data) {
+  if (is.null(data)) {
+    return(div(class = "cops-ds-empty",
+               "No VM data — press Load VMs."))
+  }
+  vms <- data$vms %||% data$domains %||% list()
+  if (!length(vms)) {
+    return(div(class = "cops-ds-empty", "No virtual machines reported."))
+  }
+  getf <- function(u, f) cops_or_dash(u[[f]])
+  running <- sum(vapply(vms, function(u)
+    tolower(getf(u, "state")) %in% c("running", "active", "on"), logical(1)))
+  stopped <- sum(vapply(vms, function(u)
+    tolower(getf(u, "state")) %in% c("shutoff", "stopped", "off",
+                                     "shut off"), logical(1)))
+  tagList(
+    cops_ds_kpi_grid(
+      cops_ds_kpi("VMs", length(vms), kind = "info"),
+      cops_ds_kpi("Running", running, kind = "good"),
+      cops_ds_kpi("Stopped", stopped, kind = "neutral"),
+      cops_ds_kpi("Other", length(vms) - running - stopped, kind = "warn")),
+    div(class = "cops-table-wrap",
+      tags$table(class = "table table-condensed cops-ds-table",
+        tags$thead(tags$tr(
+          tags$th("VM"), tags$th("State"), tags$th("vCPU"),
+          tags$th("Memory"), tags$th("Guest agent"), tags$th("OS"))),
+        do.call(tags$tbody, lapply(vms, function(u) {
+          tags$tr(
+            tags$td(tags$code(getf(u, "name"))),
+            tags$td(cops_ds_pill_state(getf(u, "state"))),
+            tags$td(getf(u, "vcpus")),
+            tags$td(getf(u, "memory_mb")),
+            tags$td(getf(u, "guest_agent")),
+            tags$td(getf(u, "os")))
+        })))))
+}
+
+#' VM-guest identity block (inside the Agent tab for vm_guest profile).
+cops_vm_guest_card <- function(asset) {
+  a <- asset %||% list()
+  virt <- tryCatch(jsonlite::fromJSON(cops_or_dash(a$virt_json, "{}")),
+                   error = function(e) list())
+  if (is.null(virt)) virt <- list()
+  cops_ds_card(title = "Virtual Machine", compact = TRUE,
+    cops_ds_dl(
+      cops_ds_kv("Type", cops_or_dash(virt$type %||% virt$hypervisor_type)),
+      cops_ds_kv("Guest UUID",
+                 cops_or_dash(virt$guest_uuid %||% virt$uuid)),
+      cops_ds_kv("Hypervisor",
+                 if (nzchar(cops_or_dash(virt$hypervisor, "")))
+                   virt$hypervisor else "Not discovered")))
+}

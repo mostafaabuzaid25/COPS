@@ -367,3 +367,73 @@
 }
 .cops-ds-toolbar-group { display: flex; align-items: center; gap: var(--cops-ds-space-2); }
 .cops-ds-toolbar-spacer { flex: 1; }
+
+/* ==========================================================================
+   Target Agent UI — fleet, identity provenance, update lifecycle
+   ========================================================================== */
+.cops-agent-prov { margin-left: var(--cops-ds-space-2); vertical-align: middle; }
+.cops-agent-prov .cops-ds-pill { font-size: 10px; padding: 1px 6px; }
+
+.cops-agent-caps-group { margin-bottom: var(--cops-ds-space-3); }
+.cops-agent-caps-group:last-child { margin-bottom: 0; }
+.cops-agent-caps-title {
+  font-size: 11px; font-weight: 700; letter-spacing: 0.06em;
+  text-transform: uppercase; color: var(--cops-ds-text-dim);
+  margin-bottom: var(--cops-ds-space-2);
+}
+.cops-agent-cap {
+  display: inline-flex; align-items: center; gap: 4px;
+  font-size: 11px; font-family: var(--cops-ds-mono, monospace);
+  padding: 2px 8px; margin: 0 6px 6px 0;
+  border: 1px solid var(--cops-ds-border-2);
+  border-radius: var(--cops-ds-radius-md);
+}
+.cops-agent-cap.on  { color: var(--cops-ds-good); border-color: rgba(47,180,109,0.35); }
+.cops-agent-cap.off { color: var(--cops-ds-text-mute); opacity: 0.6; }
+
+.cops-agent-steps { display: flex; flex-direction: column; gap: 4px; }
+.cops-agent-step {
+  display: flex; align-items: center; gap: var(--cops-ds-space-2);
+  font-size: 12px; color: var(--cops-ds-text-dim);
+}
+.cops-agent-step-mark {
+  width: 16px; text-align: center;
+  color: var(--cops-ds-text-mute); font-family: var(--cops-ds-mono, monospace);
+}
+.cops-agent-step.done { color: var(--cops-ds-good); }
+.cops-agent-step.done .cops-agent-step-mark { color: var(--cops-ds-good); }
+.cops-agent-step.failed { color: var(--cops-ds-bad); }
+.cops-agent-step.failed .cops-agent-step-mark { color: var(--cops-ds-bad); }
+
+.cops-agent-bootstrap {
+  background: var(--cops-ds-surface-3);
+  border: 1px solid var(--cops-ds-border-2);
+  border-radius: var(--cops-ds-radius-md);
+  padding: var(--cops-ds-space-3);
+  font-family: var(--cops-ds-mono, monospace);
+  font-size: 12px; white-space: pre-wrap; word-break: break-all;
+  color: var(--cops-ds-text);
+}
+
+.cops-confirm-evidence {
+  margin: var(--cops-ds-space-3) 0;
+  border: 1px solid var(--cops-ds-border-2);
+  border-radius: var(--cops-ds-radius-md);
+  background: var(--cops-ds-surface-2);
+}
+.cops-confirm-row {
+  display: flex; justify-content: space-between; gap: var(--cops-ds-space-4);
+  padding: 6px var(--cops-ds-space-3); font-size: 12px;
+  border-bottom: 1px solid var(--cops-ds-border-2);
+}
+.cops-confirm-row:last-child { border-bottom: none; }
+.cops-confirm-row span { color: var(--cops-ds-text-dim); }
+
+.cops-rack-agent-dot {
+  display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+  margin-left: 5px; vertical-align: middle;
+}
+.cops-rack-agent-dot.good { background: var(--cops-ds-good); }
+.cops-rack-agent-dot.warn { background: var(--cops-ds-warn); }
+.cops-rack-agent-dot.bad  { background: var(--cops-ds-bad); }
+.cops-rack-agent-dot.muted { background: var(--cops-ds-text-mute); opacity: 0.5; }

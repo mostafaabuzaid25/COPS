@@ -14,7 +14,7 @@ stopifnot(
   grepl("cops:ui-ready", app_source, fixed = TRUE),
   grepl('if (isTRUE(refreshing)) "SYNC" else "LIVE"', app_source, fixed = TRUE),
   !grepl("cops-refresh-badge-mark", app_source, fixed = TRUE),
-  grepl("html,body{margin:0;background:#ffffff", app_source, fixed = TRUE),
+  grepl("html,body{margin:0;background:#0b1017", app_source, fixed = TRUE),
   !grepl("cops-brand-splash", html, fixed = TRUE),
   !grepl("cops-login-card-waiting", html, fixed = TRUE),
   !grepl("cops_login_boot", html, fixed = TRUE),
@@ -43,7 +43,7 @@ stopifnot(
   grepl("cops-appbar-status", app_source, fixed = TRUE),
   grepl("cops-appbar-actions", app_source, fixed = TRUE),
   grepl("cops-main-navigation", app_source, fixed = TRUE),
-  grepl("cops-appbar-primary", app_source, fixed = TRUE),
+  grepl("cops-appbar-icon-btn", app_source, fixed = TRUE),
   grepl(".cops-main-navigation > .tabbable > .nav-tabs", shell_css, fixed = TRUE),
   grepl(".cops-appbar-meta .cops-appbar-logout", shell_css, fixed = TRUE)
 )

@@ -31,6 +31,107 @@ source(file.path(base, "R", "collect.R"))
 source(file.path(base, "R", "cache.R"))
 source(file.path(base, "R", "snapshot_history.R"))
 source(file.path(base, "R", "power_safety.R"))
+# Target Agent platform (registry, identity, agent store, services).
+# The auth stack is required so cops_is_permitted() can resolve real user
+# capabilities (user_capabilities table) for API-driven calls — without it
+# every permission check falls back to "viewer" and denies.  Mirrors the
+# auth source order in R/app_sources.R.
+source(file.path(base, "R", "auth_storage.R"))
+source(file.path(base, "R", "auth_identity.R"))
+source(file.path(base, "R", "auth_config.R"))
+source(file.path(base, "R", "auth_sessions.R"))
+source(file.path(base, "R", "auth_audit.R"))
+source(file.path(base, "R", "auth_access.R"))
+source(file.path(base, "R", "auth_password.R"))
+source(file.path(base, "R", "auth", "permissions.R"))
+source(file.path(base, "R", "auth_permissions.R"))
+source(file.path(base, "R", "identity", "identity_registry.R"))
+source(file.path(base, "R", "identity", "identity_resolver.R"))
+source(file.path(base, "R", "identity", "identity_conflicts.R"))
+source(file.path(base, "R", "identity", "identity_correlation.R"))
+source(file.path(base, "R", "identity", "identity_discovery.R"))
+source(file.path(base, "R", "agent_store.R"))
+source(file.path(base, "R", "services", "agent_service.R"))
+source(file.path(base, "R", "services", "agent_update_service.R"))
+source(file.path(base, "R", "services", "identity_service.R"))
+
+# --- Target Agent subcommands ------------------------------------------------
+# These back the cops-api agent routes.  JSON payloads arrive via a temp
+# file (never argv) so request bodies can carry CSRs and multi-field
+# heartbeats safely.
+if (length(args) > 0 && grepl("^(agent-|identity-|release-|rollout-)", args[1])) {
+  cmd <- args[1]
+  read_payload <- function(path) {
+    if (is.null(path) || !file.exists(path)) return(list())
+    tryCatch(jsonlite::fromJSON(paste(readLines(path, warn = FALSE),
+                                      collapse = "\n"),
+                              simplifyVector = FALSE),
+             error = function(e) list())
+  }
+  actor <- Sys.getenv("COPS_ACTOR", "")
+  result <- switch(cmd,
+    "agent-heartbeat" = cops_svc_agent_heartbeat(read_payload(args[2])),
+    "agent-enroll" = {
+      p <- read_payload(args[2])
+      cops_agent_enroll(p$token %||% "", p$csr %||% "",
+                        profile = p$profile %||% "",
+                        hostname = p$hostname %||% "",
+                        fqdn = p$fqdn %||% "",
+                        agent_version = p$agent_version %||% "")
+    },
+    "agent-enroll-token" = {
+      p <- read_payload(args[2])
+      cops_svc_agent_enroll_token(profile = p$profile %||% "compute",
+                                  actor = actor, note = p$note %||% "")
+    },
+    "agent-list" = cops_svc_agent_list(actor),
+    "agent-get" = cops_svc_agent_get(args[2], actor),
+    "agent-update" = {
+      p <- read_payload(args[2])
+      cops_svc_agent_update(p$asset_id %||% "",
+                            desired_version = p$desired_version %||% "latest",
+                            channel = p$channel %||% "production",
+                            actor = actor)
+    },
+    "agent-resolve" = {
+      res <- cops_resolve_asset(args[2])
+      if (is.null(res)) cops_error("not_found", "unresolvable name") else
+        list(ok = TRUE, data = res)
+    },
+    # System maintenance op — also invoked by cops-refresh after each full
+    # cycle where no user actor exists.  Authorization for the HTTP surface
+    # is the API service token; Shiny in-process calls use the svc wrapper.
+    "identity-refresh" = tryCatch(
+      list(ok = TRUE, data = cops_identity_refresh(actor = actor)),
+      error = function(e) cops_error("backend_failure", conditionMessage(e))),
+    # Automatic rollout advance: one ring step per call for the newest
+    # registered release.  cops-refresh invokes this after identity-refresh;
+    # it is a no-op when no release exists or every ring is complete.
+    "rollout-tick" = tryCatch({
+      rel <- cops_agent_releases()
+      if (is.null(rel) || !nrow(rel)) {
+        list(ok = TRUE, data = list(ring = NULL, reason = "no releases"))
+      } else {
+        list(ok = TRUE, data = list(
+          version = rel$version[1],
+          ring = cops_agent_rollout_tick(
+            as.character(rel$version[1]),
+            as.character(rel$channel[1] %||% "production"))))
+      }
+    }, error = function(e) cops_error("backend_failure", conditionMessage(e))),
+    "identity-conflicts" = cops_svc_identity_conflicts(actor = actor),
+    "release-register" = {
+      p <- read_payload(args[2])
+      cops_svc_release_register(p$version %||% "",
+                                channel = p$channel %||% "production",
+                                notes = p$notes %||% "", actor = actor)
+    },
+    cops_error("not_found", paste("unknown agent command:", cmd)))
+  out <- jsonlite::toJSON(result, auto_unbox = TRUE, pretty = FALSE,
+                          null = "null", dataframe = "rows")
+  cat(JSON_BEGIN, "\n", out, "\n", JSON_END, "\n", sep = "")
+  quit(save = "no", status = if (isTRUE(result$ok)) 0L else 1L)
+}
 
 # --- API-style subcommands ---------------------------------------------------
 if (length(args) > 0 && args[1] %in% c("sel", "sel-clear", "sel-export", "exporter-status",

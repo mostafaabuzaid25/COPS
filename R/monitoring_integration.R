@@ -99,17 +99,21 @@ cops_monitoring_integration_test <- function(node, token = "") {
 #' Return the recommended exporter configuration as a character vector.
 cops_monitoring_integration_instructions <- function() {
   c(
-    "COPS can deploy or upgrade the exporter from Config > Infrastructure > Install Exporter.",
-    "For a single node, run the installer directly from the management host:",
+    "Nodes run the COPS Target Agent (cops-target-agent RPM), which serves the",
+    "telemetry/identity API on port 3835 — the same surface the exporter had.",
     "",
-    "  /opt/COPS/bin/cops-exporter-install --install --limit <node>",
+    "Enroll a node: generate a one-time token from Config > Agent Management,",
+    "then bootstrap on the target:",
     "",
-    "Detailed manual setup steps are in docs/installation.md.",
+    "  dnf install -y cops-target-agent",
+    "  cops-agent setup --profile compute --server https://copmgmt \\",
+    "      --enrollment-token '<one-time-token>'",
+    "",
+    "After enrollment everything is API managed (mTLS) — COPS never SSHes to",
+    "install, update, or configure the agent.",
     "",
     "Validation command from the COPS management host:",
-    "  curl -s --max-time 15 http://<node>:3835/health",
-    "",
-    "Expected output: ok",
+    "  curl -s --max-time 15 http://<node>:3835/api/v1/agent/health",
     "",
     "The 'Test Connection' button on this page verifies HTTP connectivity only;",
     "it never installs or modifies the target node."
@@ -122,15 +126,13 @@ cops_monitoring_integration_instructions <- function() {
 cops_monitoring_integration_ui <- function(id) {
   ns <- shiny::NS(id)
   shiny::tagList(
-    shiny::h2("Monitoring Integration / Exporter Setup"),
-    shiny::p("COPS collects operating-system telemetry through a native HTTP exporter ",
-             "that must be installed and configured by the site administrator. ",
-             "Use Config > Infrastructure > ", shiny::tags$strong("Install Exporter"),
-             " to deploy/upgrade the exporter on the whole fleet, or run ",
-             shiny::tags$code("bin/cops-exporter-install --install --limit <node>"),
-             " for one-off manual deployment."),
+    shiny::h2("Agent Connectivity"),
+    shiny::p("COPS collects operating-system telemetry through the COPS Target ",
+             "Agent (cops-target-agent RPM) on every node.  Nodes enroll once ",
+             "with a one-time token — see Config > ", shiny::tags$strong("Agent Management"),
+             " for the fleet table, enrollment, updates, and identity conflicts."),
     shiny::hr(),
-    shiny::h3("Exporter Status"),
+    shiny::h3("Agent Status"),
     shiny::fluidRow(
       shiny::column(3, shiny::actionButton(ns("refresh"), "Refresh Status", icon = shiny::icon("sync"))),
       shiny::column(9, shiny::uiOutput(ns("summary")))

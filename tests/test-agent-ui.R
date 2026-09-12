@@ -1,0 +1,307 @@
+#!/usr/bin/env Rscript
+
+# Agent UI tests — fleet display, drawer integration, identity rendering,
+# provenance, profile-driven tabs, and the no-naming-convention guarantee.
+
+tmp <- tempfile("agent-ui-"); dir.create(tmp, recursive = TRUE)
+Sys.setenv(COPS_AGENT_REGISTRY = file.path(tmp, "registry.sqlite"))
+
+suppressPackageStartupMessages(library(shiny))
+for (file in sort(list.files("R", pattern = "\\.R$", full.names = TRUE))) source(file)
+
+expect <- function(ok, message) if (!isTRUE(ok)) stop(message, call. = FALSE)
+
+# --- Seed a registry asset with deliberately independent identities ---------
+con <- cops_registry_db(); cops_registry_init(con)
+cops_registry_upsert_asset(list(
+  asset_id = "node-alpha01", inventory_name = "alpha01",
+  os_hostname = "linux-host-x", fqdn = "admin-node.example.edu",
+  ssh_host = "admin-node.example.edu", ssh_port = "22",
+  slurm_name = "worker-Z9", slurm_hostname = "linux-host-x",
+  slurm_addr = "10.9.9.9", cluster = "researchA",
+  profile = "compute", agent_version = "1.2.0",
+  installed_version = "1.2.0", desired_version = "1.2.0",
+  update_channel = "production", update_policy = "manual",
+  certificate_expiry = format(Sys.time() + 200 * 86400,
+                              "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
+  certificate_serial = "0A1B",
+  last_seen = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
+  status = "healthy"), con)
+for (al in c("alpha01", "linux-host-x", "admin-node.example.edu",
+             "worker-Z9")) {
+  cops_registry_add_alias("node-alpha01", al, "test", "authoritative", con)
+}
+cops_registry_provenance_set("node-alpha01", "cluster", "researchA",
+                            "slurm-controller", "authoritative", con)
+cops_registry_provenance_set("node-alpha01", "ssh_host",
+                            "admin-node.example.edu",
+                            "agent+cops-validation", "validated", con)
+cops_registry_provenance_set("node-alpha01", "os_hostname", "linux-host-x",
+                            "agent", "authoritative", con)
+
+# Login + hypervisor assets for profile-tab coverage
+cops_registry_upsert_asset(list(
+  asset_id = "node-login01", inventory_name = "login01",
+  profile = "login", status = "healthy",
+  last_seen = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")), con)
+cops_registry_upsert_asset(list(
+  asset_id = "node-hv01", inventory_name = "hv01",
+  profile = "hypervisor", status = "healthy",
+  last_seen = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")), con)
+# Production assets always carry aliases (added at enrollment); mirror that.
+for (al in c("login01", "hv01")) {
+  cops_registry_add_alias(paste0("node-", al), al, "test",
+                          "authoritative", con)
+}
+cops_registry_close(con)
+
+# ---------------------------------------------------------------------------
+# 1. Resolution: every identity resolves to the same asset
+# ---------------------------------------------------------------------------
+for (nm in c("alpha01", "linux-host-x", "admin-node.example.edu",
+             "worker-Z9")) {
+  res <- cops_resolve_asset(nm)
+  expect(identical(res$asset_id, "node-alpha01"),
+         sprintf("'%s' must resolve to node-alpha01, got '%s'",
+                 nm, res$asset_id))
+}
+
+# ---------------------------------------------------------------------------
+# 2. Fleet display table
+# ---------------------------------------------------------------------------
+fleet <- cops_agent_fleet()
+expect(nrow(fleet) == 3L, sprintf("fleet must have 3 assets, got %d",
+                                  nrow(fleet)))
+disp <- cops_agent_fleet_display(fleet, cops_agent_alias_map())
+expect(all(c("Node", "Profile", "State", "Agent Version", "Last Seen",
+             "Cluster", "Slurm Name", "SSH Host", "Certificate", "Policy",
+             "Identities") %in% names(disp)),
+       "fleet display must expose the spec column set")
+row <- disp[disp$Node == "alpha01", ]
+expect(nrow(row) == 1L, "alpha01 must appear once in the fleet table")
+expect(identical(row$`Slurm Name`, "worker-Z9"),
+       sprintf("Slurm Name column must be the authoritative 'worker-Z9', got '%s'",
+               row$`Slurm Name`))
+expect(identical(row$`SSH Host`, "admin-node.example.edu"),
+       "SSH Host column must be the configured/discovered value")
+expect(identical(row$Cluster, "researchA"),
+       "Cluster column must be the authoritative cluster")
+# Every alias must be searchable through the Identities blob
+for (needle in c("alpha01", "linux-host-x", "admin-node.example.edu",
+                 "worker-Z9", "node-alpha01")) {
+  expect(grepl(needle, row$Identities, fixed = TRUE),
+         sprintf("Identities blob must contain '%s'", needle))
+}
+# State pill rendered as HTML
+expect(grepl("cops-ds-pill", row$State, fixed = TRUE),
+       "State column must render the design-system pill")
+
+# ---------------------------------------------------------------------------
+# 3. THE naming-convention regression: four independent identities render
+#    verbatim — no 't' insertion, no prefix transforms anywhere in the card
+# ---------------------------------------------------------------------------
+det <- cops_agent_for_node("alpha01")
+expect(!is.null(det), "cops_agent_for_node must resolve alpha01")
+ident_html <- as.character(cops_agent_identity_card(
+  det$asset, det$provenance, det$aliases, det$conflicts))
+for (needle in c("alpha01", "linux-host-x", "admin-node.example.edu",
+                 "worker-Z9", "researchA")) {
+  expect(grepl(needle, ident_html, fixed = TRUE),
+         sprintf("identity card must show '%s' verbatim", needle))
+}
+expect(!grepl("alphat01", ident_html, fixed = TRUE) &&
+       !grepl("linuxt-host", ident_html, fixed = TRUE) &&
+       !grepl("workert-Z9", ident_html, fixed = TRUE) &&
+       !grepl("workertZ9", ident_html, fixed = TRUE),
+       "identity card must never display naming-convention transforms")
+# Provenance badges present
+expect(grepl("Authoritative", ident_html, fixed = TRUE) &&
+       grepl("Verified", ident_html, fixed = TRUE),
+       "identity card must render provenance badges")
+
+# ---------------------------------------------------------------------------
+# 4. Detail UI: agent/cert/update sections + capabilities
+# ---------------------------------------------------------------------------
+detail_html <- as.character(cops_agent_detail_ui(det, show_actions = TRUE))
+expect(grepl("Agent version", detail_html, fixed = TRUE) &&
+       grepl("1.2.0", detail_html, fixed = TRUE),
+       "detail UI must show the agent version")
+expect(grepl("Certificate", detail_html, fixed = TRUE) &&
+       grepl("Valid", detail_html, fixed = TRUE),
+       "detail UI must show certificate state")
+expect(grepl("Update channel", detail_html, fixed = TRUE) &&
+       grepl("production", detail_html, fixed = TRUE),
+       "detail UI must show update channel/policy")
+expect(grepl("agent_update_node", detail_html, fixed = TRUE),
+       "detail UI must render the Update Agent action")
+expect(!grepl("agent_reboot", detail_html, fixed = TRUE),
+       "OS actions must not duplicate — they live in the Maintenance tab")
+
+# ---------------------------------------------------------------------------
+# 5. Certificate states
+# ---------------------------------------------------------------------------
+cs <- cops_agent_cert_state(list(certificate_expiry = "", certificate_serial = ""))
+expect(identical(cs$label, "Not Enrolled") && identical(cs$kind, "muted"),
+       "enrolled-less asset must show Not Enrolled")
+cs <- cops_agent_cert_state(list(
+  certificate_expiry = format(Sys.time() + 10 * 86400,
+                              "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
+  certificate_serial = "x"))
+expect(identical(cs$kind, "warn"), "cert < 30 days must warn")
+cs <- cops_agent_cert_state(list(
+  certificate_expiry = format(Sys.time() - 86400,
+                              "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
+  certificate_serial = "x"))
+expect(identical(cs$kind, "bad") && identical(cs$label, "Expired"),
+       "expired cert must be bad/Expired")
+
+# ---------------------------------------------------------------------------
+# 6. Update lifecycle steps — honest states incl. UNCONFIRMED
+# ---------------------------------------------------------------------------
+steps <- as.character(cops_agent_update_steps("INSTALLING"))
+expect(grepl("done", steps, fixed = TRUE) &&
+       grepl("Package installed", steps, fixed = TRUE),
+       "in-progress update must mark completed steps")
+steps_bad <- as.character(cops_agent_update_steps("UNCONFIRMED",
+                                                "agent did not reconnect"))
+expect(grepl("Update unconfirmed", steps_bad, ignore.case = TRUE),
+       "a vanished agent must read 'Update Unconfirmed', never 'successful'")
+
+# ---------------------------------------------------------------------------
+# 7. Node drawer integration — Agent tab + profile-driven tabs
+# ---------------------------------------------------------------------------
+mknode <- function(nm) list(
+  node = nm, cluster = "researchA", type = "CPU", power = "on",
+  has_gpu = FALSE, location = list(rack = "R1", rack_unit = 1L),
+  health = list(state = "HEALTHY"), ssh = list(status = "reachable"),
+  bmc = list(status = "ok", power_state = "on"),
+  os = list(), slurm = list(state = "IDLE", active_jobs = 0L),
+  gpu = list(), hardware = list(), jobs = list(), sources = list())
+
+dr <- as.character(cops_node_drawer(mknode("alpha01"), actor = "root"))
+expect(grepl(">Agent<", dr, fixed = TRUE),
+       "drawer must contain an Agent tab")
+expect(grepl("AGENT OK", dr, fixed = TRUE),
+       "drawer header must show the compact agent pill")
+expect(grepl("Slurm NodeName", dr, fixed = TRUE),
+       "drawer Agent tab must render the identity card")
+expect(!grepl(">Activity<", dr, fixed = TRUE) &&
+       !grepl("Virtual Machines", dr, fixed = TRUE),
+       "compute profile must not show Activity/VM tabs")
+
+dr_login <- as.character(cops_node_drawer(mknode("login01"), actor = "root"))
+expect(grepl(">Activity<", dr_login, fixed = TRUE),
+       "login profile must expose the Activity tab")
+expect(grepl("Aggregate session counters", dr_login, fixed = TRUE),
+       "Activity tab must state the privacy boundary")
+expect(!grepl("command history|keystrokes collected", dr_login),
+       "Activity tab must not imply invasive collection")
+
+dr_hv <- as.character(cops_node_drawer(mknode("hv01"), actor = "root"))
+expect(grepl("Virtual Machines", dr_hv, fixed = TRUE),
+       "hypervisor profile must expose the Virtual Machines tab")
+
+# Unregistered node → Agent tab shows the enrollment hint, not an error
+dr_none <- as.character(cops_node_drawer(mknode("ghost-node"), actor = "root"))
+expect(grepl("No Target Agent registered", dr_none, fixed = TRUE),
+       "unregistered nodes must show a friendly unenrolled state")
+expect(!grepl("AGENT OK", dr_none, fixed = TRUE),
+       "unregistered nodes must not show an agent health pill")
+
+# Maintenance tab: resolved SSH route + OS actions for registered nodes
+expect(grepl("SSH target", dr, fixed = TRUE) &&
+       grepl("admin-node.example.edu:22", dr, fixed = TRUE),
+       "console tab must display the resolved SSH route")
+expect(grepl("Operating System", dr, fixed = TRUE),
+       "console tab must show an Operating System section")
+# Fixture is IDLE → interlock must LOCK the buttons, not bypass silently
+expect(grepl("OS ACTIONS LOCKED", dr, fixed = TRUE) &&
+       !grepl("agent_reboot", dr, fixed = TRUE),
+       "OS actions must be locked when the node is not DRAINED")
+expect(grepl("Out-of-Band", dr, fixed = TRUE) ||
+       grepl("iDRAC|BMC", dr), "OOB section must remain visually distinct")
+
+# A DRAINED node with fresh collected evidence unlocks graceful OS actions
+drained <- mknode("alpha01")
+drained$hostname <- "alpha01"
+drained$slurm$state <- "DRAINED"
+drained$slurm$status <- "ok"
+drained$slurm$source_state <- "collected"
+drained$slurm$safe_for_maintenance <- TRUE
+drained$slurm$collected_at <- format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ",
+                                    tz = "UTC")
+drained$sources <- list(slurm = list(state = "collected",
+                                     collected_at = drained$slurm$collected_at))
+dr_drained <- as.character(cops_node_drawer(drained, actor = "root"))
+expect(grepl("agent_reboot", dr_drained, fixed = TRUE) &&
+       grepl("agent_shutdown", dr_drained, fixed = TRUE),
+       "a DRAINED node must expose graceful reboot/shutdown")
+
+# ---------------------------------------------------------------------------
+# 8. Issues integration
+# ---------------------------------------------------------------------------
+con <- cops_registry_db(); cops_registry_init(con)
+cops_registry_upsert_asset(list(
+  asset_id = "node-dead01", inventory_name = "dead01",
+  profile = "compute", status = "registered",
+  last_seen = format(Sys.time() - 7200, "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
+  last_update_result = ""), con)
+cops_registry_close(con)
+issues <- cops_agent_issues()
+dead <- Filter(function(r) identical(r$node, "dead01"), issues)
+expect(length(dead) == 1L && identical(dead[[1]]$severity, "critical") &&
+       grepl("offline", dead[[1]]$description, ignore.case = TRUE),
+       "an offline agent must produce a critical issue record")
+summary <- cops_issues_merge_agent(
+  list(records = list(), total_events = 0L, unique_alerts = 0L,
+       affected_nodes = 0L,
+       event_counts = c(critical = 0L, warning = 0L, recovered = 0L,
+                        info = 0L, other = 0L),
+       alert_counts = c(critical = 0L, warning = 0L, recovered = 0L,
+                        info = 0L, other = 0L),
+       stale_nodes = character(0), stale_node_count = 0L,
+       collected_at = ""), issues)
+expect(summary$total_events >= 1L && summary$unique_alerts >= 1L,
+       "agent records must merge into the issues summary counts")
+issues_html <- as.character(cops_hardware_issues_ui(summary))
+expect(grepl("dead01", issues_html, fixed = TRUE),
+       "agent issue must render in the standard issues table")
+
+# ---------------------------------------------------------------------------
+# 9. State labels and rack dot
+# ---------------------------------------------------------------------------
+sm <- cops_agent_state_map()
+expect(identical(sm[["alpha01"]], "Healthy") &&
+       identical(sm[["worker-Z9"]], "Healthy"),
+       "state map must resolve through aliases")
+dot <- cops_agent_rack_dot("alpha01", sm)
+expect(!is.null(dot) && grepl("cops-rack-agent-dot", as.character(dot)),
+       "rack dot must render for a known agent")
+expect(is.null(cops_agent_rack_dot("ghost-node", sm)),
+       "rack dot must be absent for unregistered nodes")
+
+# ---------------------------------------------------------------------------
+# 10. Privacy-bounded activity + VM renderers
+# ---------------------------------------------------------------------------
+act <- cops_activity_body(list(
+  active_users = 2, active_sessions = 3, login_rate_per_hour = 5,
+  auth_failures_per_hour = 0,
+  users = list(list(user = "abc123", sessions = 2, cpu_pct = "14%",
+                    memory_mb = "6800", processes = 28,
+                    longest_session = "03:21:17",
+                    source = "sshd"))))
+expect(grepl("abc123", act, fixed = TRUE) && grepl("03:21:17", act,
+                                                 fixed = TRUE),
+       "activity body must render per-user aggregates")
+expect(!grepl("command|argv|history", act, ignore.case = TRUE),
+       "activity body must never render command detail")
+
+vms <- cops_vms_body(list(vms = list(
+  list(name = "vm-a", state = "running", vcpus = 4, memory_mb = 8192,
+       guest_agent = "yes", os = "rhel9"),
+  list(name = "vm-b", state = "shutoff", vcpus = 2, memory_mb = 4096,
+       guest_agent = "no", os = ""))))
+expect(grepl("vm-a", vms, fixed = TRUE) && grepl("vm-b", vms, fixed = TRUE),
+       "VM body must render the guest list")
+
+cat("agent UI tests: OK\n")

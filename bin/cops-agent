@@ -1,0 +1,25 @@
+#!/usr/bin/env python3
+"""COPS Target Agent — launcher for the cops_agent package.
+
+This is the canonical node-side agent binary.  The package lives in
+``agent/cops_agent`` inside the repository (or ``/usr/lib/cops-agent`` when
+installed from the cops-target-agent RPM).
+"""
+
+import os
+import sys
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+for _cand in (os.path.join(_HERE, "..", "agent"),
+              "/usr/lib/cops-agent",
+              "/opt/COPS/agent"):
+    _pkg = os.path.abspath(_cand)
+    if os.path.isdir(os.path.join(_pkg, "cops_agent")):
+        if _pkg not in sys.path:
+            sys.path.insert(0, _pkg)
+        break
+
+from cops_agent.cli import main  # noqa: E402
+
+if __name__ == "__main__":
+    sys.exit(main())

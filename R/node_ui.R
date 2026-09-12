@@ -263,7 +263,7 @@ cops_inventory_status <- function(source) {
 
 # --- tab: Overview ----------------------------------------------------------
 
-cops_tab_overview <- function(node) {
+cops_tab_overview <- function(node, agent_detail = NULL) {
   slurm <- if (is.null(node$slurm)) list() else node$slurm
   gpu <- if (is.null(node$gpu)) list() else node$gpu
   bmc <- if (is.null(node$bmc)) list() else node$bmc
@@ -360,7 +360,15 @@ cops_tab_overview <- function(node) {
       cops_ds_kv("BMC telemetry collected", cops_or_dash(bmc$collected_at, "not collected")),
       cops_ds_kv("IPMI source state", cops_ds_pill_state(sources$ipmi$state)),
       cops_ds_kv("SSH source state", cops_ds_pill_state(sources$ssh$state)),
-      if (isTRUE(slurm_applicable)) cops_ds_kv("Slurm source state", cops_ds_pill_state(sources$slurm$state)) else NULL
+      if (isTRUE(slurm_applicable)) cops_ds_kv("Slurm source state", cops_ds_pill_state(sources$slurm$state)) else NULL,
+      if (!is.null(agent_detail)) {
+        st <- cops_agent_status_label(agent_detail$asset)
+        cops_ds_kv("COPS Agent", cops_ds_pill(
+          st, cops_agent_state_kind(st)))
+      } else NULL,
+      if (!is.null(agent_detail)) cops_ds_kv(
+        "Agent last seen", cops_agent_seen_age(agent_detail$asset$last_seen))
+      else NULL
     )
   )
 
@@ -1088,7 +1096,7 @@ cops_tab_bios <- function(node) {
   )
 }
 
-cops_tab_console <- function(node) {
+cops_tab_console <- function(node, agent_detail = NULL) {
   pw <- cops_power_label(node)
   slurm <- node$slurm
   st <- if (is.null(slurm$state)) "unknown" else slurm$state
@@ -1156,11 +1164,47 @@ cops_tab_console <- function(node) {
         "Power ON / OFF / Reset buttons are inside the SOL console window. Approval is required before any command is executed.")
     ),
 
+    # --- Operating System (via Target Agent) -------------------------------
+    if (!is.null(agent_detail) &&
+        exists("cops_agent_status_label", mode = "function")) {
+      a <- agent_detail$asset
+      agent_state <- cops_agent_status_label(a)
+      os_allowed <- cops_node_power_control_allowed(node)
+      cops_section("Operating System",
+        p(class = "cops-muted",
+          "Graceful OS lifecycle through the Target Agent (cops-privd). ",
+          "Physical power/reset remains Out-of-Band (BMC) below."),
+        div(class = "cops-control-grid",
+          cops_kv("Agent", cops_pill(agent_state,
+                                     cops_agent_state_kind(agent_state))),
+          cops_kv("Safety interlock", if (os_allowed)
+            cops_pill("DRAINED · OS ACTIONS ENABLED", "good")
+            else cops_pill("SCHEDULING ACTIVE · OS ACTIONS LOCKED", "bad")),
+          cops_control_actions(
+            if (os_allowed) tagList(
+              actionButton("agent_reboot", "Graceful Reboot",
+                           class = "btn btn-sm btn-warning"),
+              actionButton("agent_shutdown", "Shutdown",
+                           class = "btn btn-sm btn-danger"))
+            else span(class = "cops-muted",
+              "OS actions unlock when the node is Slurm-drained"),
+            uiOutput("agent_action_output"))))
+    } else NULL,
+
     # --- Serial / Shell ----------------------------------------------------
     cops_section("Serial / Shell",
       p(class = "cops-muted",
         "SOL serial console and SSH terminal. Requires admin role."),
       div(class = "cops-control-grid",
+        if (!is.null(agent_detail) &&
+            nzchar(cops_or_dash(agent_detail$asset$ssh_host, ""))) {
+          a <- agent_detail$asset
+          cops_kv("SSH target", tagList(
+            span(class = "cops-ds-value-mono",
+                 sprintf("%s:%s", a$ssh_host,
+                         cops_or_dash(a$ssh_port, "22"))),
+            cops_agent_prov_badge("agent+cops-validation", "verified")))
+        } else NULL,
         cops_control_actions(
           actionButton("sol_open_window", "Open SOL",
                        class = "btn btn-sm btn-info"),
@@ -1434,7 +1478,7 @@ cops_power_label <- function(node) {
          list(text = "POWER STATE UNAVAILABLE", kind = "warn"))
 }
 
-cops_node_header <- function(node, retired = FALSE) {
+cops_node_header <- function(node, retired = FALSE, agent = NULL) {
   loc_info <- if (is.null(node$location)) list(rack = NULL, rack_unit = NULL) else node$location
   loc <- if (is.null(loc_info$rack)) "unracked"
          else sprintf("%s / U%s", loc_info$rack, loc_info$rack_unit)
@@ -1474,6 +1518,8 @@ cops_node_header <- function(node, retired = FALSE) {
                           text = paste("SSH", cops_short_status(node$ssh$status, 18))),
         cops_ds_pill_state(tolower(cops_or_dash(node$bmc$status, "")),
                           text = paste("BMC", cops_short_status(node$bmc$status, 18))),
+        if (!is.null(agent) && exists("cops_agent_pill", mode = "function"))
+          cops_agent_pill(cops_agent_status_label(agent$asset)) else NULL,
         if (isTRUE(slurm_applicable) &&
             length(node$slurm$active_jobs) > 0 && !is.null(node$slurm$active_jobs) && node$slurm$active_jobs[1] > 0)
           cops_ds_pill(sprintf("%s JOBS", node$slurm$active_jobs[1]), "info") else NULL),
@@ -1574,15 +1620,38 @@ cops_tab_services <- function(node) {
 }
 
 #' Full node drawer with tabs (rule 17, plus Console listed as Phase 6).
+#'
+#' The Agent surface is a normal drawer tab, not a separate drawer — the
+#' registry asset is resolved once here and shared by the Agent, Activity
+#' and Virtual Machines tabs (profile-driven visibility).
 cops_node_drawer <- function(node, telemetry = NULL, selected_tab = "Overview",
-                             retired = FALSE, retirement_record = NULL) {
+                             retired = FALSE, retirement_record = NULL,
+                             actor = "") {
   node_tab <- function(value, icon_name, content) {
     tabPanel(title = tagList(icon(icon_name), span(value)), value = value,
              div(class = "cops-node-tab-pane", content))
   }
   slurm_applicable <- cops_slurm_applicable(node)
+  agent_detail <- if (!isTRUE(retired) &&
+                      exists("cops_agent_for_node", mode = "function")) {
+    tryCatch(cops_agent_for_node(node$node), error = function(e) NULL)
+  } else NULL
+  agent_profile <- tolower(cops_or_dash(agent_detail$asset$profile, ""))
   tabs <- list(
-    node_tab("Overview", "gauge-high", cops_tab_overview(node)),
+    node_tab("Overview", "gauge-high", cops_tab_overview(node, agent_detail)),
+    node_tab("Agent", "satellite-dish",
+             cops_tab_agent(node, agent_detail, actor = actor)),
+    if (identical(agent_profile, "login"))
+      node_tab("Activity", "users", cops_tab_activity(
+        node, agent_detail,
+        permitted = cops_is_permitted(actor,
+                                      COPS_PERMISSIONS$user.activity.read)))
+    else NULL,
+    if (identical(agent_profile, "hypervisor"))
+      node_tab("Virtual Machines", "layer-group", cops_tab_vms(
+        node, agent_detail,
+        permitted = cops_is_permitted(actor, COPS_PERMISSIONS$vm.read)))
+    else NULL,
     if (!isTRUE(retired)) node_tab("History", "clock-rotate-left", cops_tab_history(node)) else NULL,
     node_tab("Topology", "network-wired", cops_tab_topology(node, telemetry, read_only = retired)),
     if (isTRUE(slurm_applicable)) node_tab("Cluster / Groups", "layer-group", cops_tab_slurm(node)) else node_tab("Group", "layer-group", cops_tab_hardware_group(node)),
@@ -1594,12 +1663,12 @@ cops_node_drawer <- function(node, telemetry = NULL, selected_tab = "Overview",
       else cops_render_sel(result, node$node, read_only = TRUE)
     } else cops_tab_sel(node)),
     if (isTRUE(retired)) node_tab("Retirement", "archive", cops_tab_retirement(retirement_record))
-    else node_tab("Maintenance", "screwdriver-wrench", cops_tab_console(node))
+    else node_tab("Maintenance", "screwdriver-wrench", cops_tab_console(node, agent_detail))
   )
   tabs <- Filter(Negate(is.null), tabs)
   tagList(
     div(class = "cops-node-workspace",
-      cops_node_header(node, retired = retired),
+      cops_node_header(node, retired = retired, agent = agent_detail),
       div(class = "cops-ds-tabs cops-node-tabs",
         do.call(tabsetPanel, c(list(id = "node_tabs", type = "tabs", selected = selected_tab), tabs))))
   )

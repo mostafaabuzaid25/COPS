@@ -1,0 +1,24 @@
+# cops-target-agent configuration.
+# All values can also be set via COPS_AGENT_* environment variables, which
+# take precedence over this file.
+
+# Profile: auto | compute | login | controller | vm-guest | hypervisor | generic
+profile: auto
+
+# Listen address/port for the agent API.
+port: 3835
+address: 0.0.0.0
+
+# COPS management endpoint used by `cops-agent setup` + heartbeat.
+server: https://copmgmt
+
+# Enrollment state is written under /var/lib/cops-agent:
+#   agent.key      (private key — never leaves the node)
+#   agent.crt      (signed target certificate)
+#   ca.crt         (COPS CA chain)
+# Once enrolled the agent presents the certificate for mTLS; the shared
+# X-COPS-Token path is the migration-era fallback for unenrolled agents.
+
+# Optional network ACL for the API (CIDR list); empty = management net only
+# by site firewall.  Example: ["10.0.0.0/8", "192.168.0.0/16"]
+allow: []

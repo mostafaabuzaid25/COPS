@@ -42,6 +42,10 @@ node --check www/network-topology.js
 node --check www/docs.js
 node --check www/public-docs.js
 node --check www/sol_terminal.js
+Rscript --vanilla tests/test-agent-identity.R    # Target Agent identity/registry/resolver
+Rscript --vanilla tests/test-agent-host-actions.R # host action service (mocks)
+Rscript --vanilla tests/test-agent-ui.R           # Agent Management + drawer agent UI
+python3 tests/test_agent.py                      # agent profiles/actions/privd allowlist
 ```
 
 ### Sanity check
@@ -67,11 +71,14 @@ systemctl is-active cops-hpc-ops-shiny cops-hpc-ops-websockify cops-hpc-ops-refr
 
 - Backend API: `bin/cops-api` → `cops-hpc-ops-api.service`, `127.0.0.1:8000`,
   `X-COPS-Token` from `COPS_API_TOKEN` or `/etc/cops-hpc-ops/api.token`.
-- Node exporter: `bin/cops-exporter`, port 3835 (`COPS_EXPORTER_PORT`); serves
-  legacy `GET /`, `/slurm`, `/health`, `/telemetry` plus structured
-  `/api/v1/*` endpoints. POST actions (Slurm drain/resume, SEL clear) need
-  `X-COPS-Token` from `COPS_EXPORTER_TOKEN` or
-  `/etc/cops-hpc-ops/exporter.token` — see `docs/api-migration.md`.
+- Node agent: `bin/cops-agent` (the COPS Target Agent), port 3835
+  (`COPS_AGENT_PORT`/`COPS_EXPORTER_PORT`); `bin/cops-exporter` is a
+  compatibility wrapper.  Serves legacy `GET /`, `/slurm`, `/health`,
+  `/telemetry` plus structured `/api/v1/*` endpoints and the agent
+  endpoints (`/api/v1/agent/*`, `/api/v1/slurm/identity*`).
+  POST actions (Slurm drain/resume, SEL clear) need `X-COPS-Token` from
+  `COPS_EXPORTER_TOKEN` or `/etc/cops-hpc-ops/exporter.token` —
+  see `docs/api-migration.md` and `docs/target-agent.md`.
 
 ## Audit log tailer
 
@@ -173,3 +180,48 @@ journalctl -u cops-hpc-ops-websockify -f
 `R/api/api_server.R`, `R/api/routes_nodes.R`, `R/api/routes_metrics.R`,
 `R/api/routes_slurm.R`, `R/api/routes_bmc.R`, `R/api/routes_console.R`,
 `R/monitoring_integration.R`, `config/integrations.yml`.
+
+### Target Agent platform (evolved from cops-exporter)
+
+- Agent package: `agent/cops_agent/` (Python 3.6, EL8-compatible; no
+  dataclasses/walrus).  Launchers: `bin/cops-agent`, `bin/cops-privd`;
+  `bin/cops-exporter` is now a compatibility wrapper.
+- `cops-privd` is a root Unix-socket broker (`/run/cops/privd.sock`) with a
+  FIXED operation table: `agent.update`, `host.reboot`, `host.shutdown`.
+  It never accepts shell strings; new ops require code changes.
+- Identity subsystem: `R/identity/{identity_registry,identity_resolver,
+  identity_conflicts,identity_correlation,identity_discovery}.R` —
+  SQLite registry (`COPS_AGENT_REGISTRY`, default
+  `/var/lib/cops/agent-registry.sqlite`) with `asset_id`, aliases,
+  provenance, conflicts, and `compat_fallbacks` telemetry.
+- `R/agent_store.R`: enrollment tokens (one-shot, sha256-stored), COPS CA
+  signing, heartbeats, fleet, update jobs, releases.
+- Services: `R/services/{agent_service,agent_update_service,
+  identity_service,host_action_service,vm_service}.R`; routes in
+  `R/api/routes_{agents,agent_updates,identity,host_actions,vm}.R`.
+- `cops_resolve_node()`, `cops_node_cluster()`, Slurm maintenance, SSH
+  console and `cops_ssh_term_start` resolve through the identity layer
+  first; `cops_slurm_name()`/`cops_legacy_name()`/prefix heuristics are
+  compatibility-only and log to `compat_fallbacks`.
+- `bin/cops-collect` gained `agent-*`/`identity-*`/`release-*` subcommands
+  plus `rollout-tick` (auto-advances the newest release's rings once per
+  refresh cycle); `bin/cops-api` gained `/api/v1/agents*` +
+  `/api/v1/identity/*` routes and forwards `Authorization: Bearer` into
+  the enroll payload.
+- RPM packaging: `packaging/rpm/` (spec, systemd units, sysusers,
+  tmpfiles, `agent.yml`).  Build: stage `agent/ bin/ packaging/` under
+  `cops-agent-<ver>/`, `tar czf` into rpmbuild SOURCES, `rpmbuild -ba`.
+- Enrolled agents serve **HTTPS only** on 3835 (plain http resets).
+  `cops_agent_scheme()`/`cops_agent_url()` pick http vs https per asset;
+  `cops_agent_tls()` returns `ca` + the `CN=cops-mgmt` client cert that
+  authenticates management POSTs (enrolled agents have no action token).
+  `nzchar(NA)` is TRUE — always guard `cops_registry_str()` results with
+  `!is.na()` before `nzchar()`.
+- Heartbeat desired-state is bounded: deterministic `desired-<version>`
+  privd request id, skip while queued/running, 300s failure backoff;
+  terminal job failure clears `desired_version` so the push stops.
+- Agent Management UI: `R/agent_ui.R` (Config > Agent Management).
+- Tests: `tests/test-agent-identity.R`, `tests/test-agent-host-actions.R`,
+  `python3 tests/test_agent.py`.
+- comp340 (comp340t) is enrolled: asset `node-c7a93f5b`, profile compute,
+  agent serves mTLS on :3835, heartbeat lands in the registry.

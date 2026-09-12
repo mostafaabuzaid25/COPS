@@ -32,6 +32,14 @@ cops_default_permission_map <- function() {
                           "auth:enrollment", "auth:reset", "auth:audit:view",
                           "auth:mail:view", "auth:mail:test", "auth:sessions:revoke",
                           "security:manage"),
+    # Target Agent platform: agent fleet, enrollment, identity, updates and
+    # host lifecycle.  Kept in a dedicated group — membership in cops-admin
+    # is not required and BMC power stays a separate authority.
+    "cops-agent-admin" = c("agent:read", "agent:enroll", "agent:manage",
+                           "agent:update", "identity:read", "identity:manage",
+                           "user:activity:read", "host:reboot", "host:shutdown",
+                           "vm:read", "vm:control"),
+    "cops-agent-viewer" = c("agent:read", "identity:read", "vm:read"),
     "cops-admin" = "*",
     "root" = "*",
     "pioneer-users" = c("cluster:pioneer:view"),

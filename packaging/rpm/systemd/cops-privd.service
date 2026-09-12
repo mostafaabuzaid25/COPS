@@ -1,0 +1,24 @@
+[Unit]
+Description=COPS privileged operations broker (fixed ops only)
+Documentation=https://copmgmt/cops-repo
+After=local-fs.target
+Before=cops-agent.service
+
+[Service]
+Type=simple
+User=root
+Environment=PYTHONPATH=/usr/lib/cops-agent
+Environment=COPS_PRIVD_SOCKET=/run/cops/privd.sock
+ExecStart=/usr/bin/cops-privd --socket /run/cops/privd.sock
+Restart=on-failure
+RestartSec=3
+RuntimeDirectory=cops
+RuntimeDirectoryMode=0750
+
+# privd needs dnf/systemctl but nothing else.
+NoNewPrivileges=false
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

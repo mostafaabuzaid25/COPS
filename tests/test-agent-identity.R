@@ -1,0 +1,266 @@
+#!/usr/bin/env Rscript
+
+# Target Agent identity platform tests: registry, resolver, correlation,
+# conflicts, provenance, and compatibility-fallback telemetry.
+
+repo <- getwd()
+tmp <- tempfile("cops-agent-identity-test-")
+dir.create(tmp, recursive = TRUE)
+Sys.setenv(COPS_AGENT_REGISTRY = file.path(tmp, "agent-registry.sqlite"),
+           COPS_COLLECTION_DIR = file.path(tmp, "collection"),
+           COPS_RACKS = file.path(tmp, "racks.csv"),
+           COPS_BMC_CREDS = "/etc/cops-hpc/bmc_creds.json",
+           COPS_BMC_MAP_FILE = file.path(tmp, "bmc_map.txt"),
+           COPS_BASE = repo)
+
+# Inventory uses deliberately unrelated names — the redesign must NOT need
+# algorithmic name transforms to correlate them.
+writeLines(c(
+  "hostname,rack,ru,height,type,cluster,high_bw,low_bw,ssh_host,slurm_name",
+  "blue-server-17,rackA,1,1,compute,markov03,blue17-hb,blue17-lb,node17.admin.example.edu,",
+  "green-node-42,rackA,2,1,compute,,green42-hb,green42-lb,,"
+), Sys.getenv("COPS_RACKS"))
+
+source(file.path(repo, "R", "site.R"))
+source(file.path(repo, "R", "utils.R"))
+source(file.path(repo, "R", "auth.R"))
+source(file.path(repo, "R", "api_client.R"))
+source(file.path(repo, "R", "ssh.R"))
+source(file.path(repo, "R", "collect.R"))
+source(file.path(repo, "R", "auth", "permissions.R"))
+source(file.path(repo, "R", "identity", "identity_registry.R"))
+source(file.path(repo, "R", "identity", "identity_resolver.R"))
+source(file.path(repo, "R", "identity", "identity_conflicts.R"))
+source(file.path(repo, "R", "identity", "identity_correlation.R"))
+source(file.path(repo, "R", "identity", "identity_discovery.R"))
+source(file.path(repo, "R", "agent_store.R"))
+
+expect <- function(ok, message) if (!isTRUE(ok)) stop(message, call. = FALSE)
+expect_equal <- function(actual, expected, message) {
+  if (!identical(actual, expected)) stop(message, ": got ", deparse(actual),
+                                         ", expected ", deparse(expected),
+                                         call. = FALSE)
+}
+
+con <- cops_registry_db()
+cops_registry_init(con)
+
+# --- Registry basics ---------------------------------------------------------
+id <- cops_asset_new_id("machine-xyz")
+expect(grepl("^node-[0-9a-f]{8}$", id), "asset_id has node-<hash8> form")
+
+cops_registry_upsert_asset(list(
+  asset_id = "node-aaaa0001", inventory_name = "blue-server-17",
+  os_hostname = "rhel-prod-a", status = "registered"), con)
+a <- cops_registry_get_asset("node-aaaa0001", con)
+expect_equal(a$os_hostname, "rhel-prod-a", "upsert/get round-trip works")
+expect(is.na(cops_registry_str(a$cluster)), "unset fields stay NULL/NA")
+
+# Upsert never overwrites a set field with NULL.
+cops_registry_upsert_asset(list(asset_id = "node-aaaa0001", os_hostname = NULL),
+                           con)
+a <- cops_registry_get_asset("node-aaaa0001", con)
+expect_equal(a$os_hostname, "rhel-prod-a",
+             "NULL field does not erase stored value")
+
+# --- Aliases -----------------------------------------------------------------
+cops_registry_add_alias("node-aaaa0001", "ComputeXYZ", "test", "authoritative",
+                        con)
+cops_registry_add_alias("node-aaaa0001", "10.99.0.17", "test", "authoritative",
+                        con)
+hit <- cops_registry_alias_lookup("computexyz", con)
+expect_equal(hit$asset_id, "node-aaaa0001",
+             "alias lookup is case-insensitive and resolves to the asset")
+expect(is.null(cops_registry_alias_lookup("no-such-alias", con)),
+       "unknown alias returns NULL")
+als <- cops_registry_aliases_for("node-aaaa0001", con)
+expect(all(c("computexyz", "10.99.0.17") %in% als$alias),
+       "aliases_for returns every alias")
+
+# --- Agent identity correlation (arbitrary names) ----------------------------
+agent_identity <- list(
+  agent_id = "agent-6c8f", agent = list(profile = "compute", version = "1.0.0-1",
+                                        api_version = "1", schema_version = "1"),
+  asset = list(machine_id_hash = "sha256:abc123", product_uuid = "uuid-1",
+               serial = "SN-1"),
+  os = list(hostname = "rhel-prod-a", fqdn = "rhel-prod-a.example.edu"),
+  network = list(interfaces = list(
+    list(name = "eno1", addresses = list(list(address = "192.168.20.17"))),
+    list(name = "ens4f0", addresses = list(list(address = "10.16.4.17"))))),
+  ssh = list(enabled = TRUE, port = 22L,
+             candidates = list("rhel-prod-a.example.edu", "10.16.4.17")),
+  slurm = list(detected = TRUE, node_name = "computeXYZ",
+               cluster_name = "markov03"),
+  virtualization = list(type = "baremetal"))
+
+res <- cops_correlate_agent_identity(agent_identity, con = con)
+expect_equal(res$asset_id, "node-aaaa0001",
+             "agent identity correlates to the existing asset via alias/IP")
+a <- cops_registry_get_asset("node-aaaa0001", con)
+expect_equal(a$os_hostname, "rhel-prod-a",
+             "OS hostname stored verbatim from agent identity")
+expect_equal(a$slurm_name, "computeXYZ",
+             "Slurm NodeName stored verbatim — no 't' transform applied")
+expect_equal(a$cluster, "markov03",
+             "cluster discovered from agent-reported Slurm identity")
+
+# Aliases now include every reported identity form.
+for (al in c("rhel-prod-a", "rhel-prod-a.example.edu", "computexyz",
+             "10.16.4.17", "192.168.20.17", "agent-6c8f")) {
+  expect(!is.null(cops_registry_alias_lookup(al, con)),
+         paste("alias", al, "registered"))
+}
+
+# Provenance recorded for discovered facts.
+prov <- cops_registry_provenance_get("node-aaaa0001", "slurm_name", con)
+expect(!is.null(prov), "slurm_name provenance recorded")
+expect_equal(prov$source, "agent-slurm-local",
+             "slurm_name provenance names the discovery source")
+
+# --- Authoritative Slurm identity-map correlation ----------------------------
+# Controller reports NodeName/NodeHostName/NodeAddr — correlated by strong
+# evidence (IP alias), names stored verbatim.
+slurm_map <- list(cluster_name = "markov03", controller = "ctrl01",
+                  nodes = list(
+                    list(node_name = "computeXYZ",
+                         node_hostname = "rhel-prod-a",
+                         node_addr = "10.16.4.17"),
+                    list(node_name = "othernode7",
+                         node_hostname = "other-host7",
+                         node_addr = "10.16.4.77")))
+n <- cops_correlate_slurm_map(slurm_map, source = "slurm-controller:ctrl01",
+                              con = con)
+expect_equal(n, 2L, "every slurm-map node is processed")
+a <- cops_registry_get_asset("node-aaaa0001", con)
+expect_equal(a$slurm_name, "computeXYZ",
+             "authoritative map keeps identical slurm_name")
+expect_equal(a$slurm_hostname, "rhel-prod-a",
+             "slurm_hostname stored verbatim")
+expect_equal(a$slurm_addr, "10.16.4.17", "slurm_addr stored verbatim")
+prov <- cops_registry_provenance_get("node-aaaa0001", "slurm_name", con)
+expect_equal(prov$confidence, "authoritative",
+             "controller map upgrades slurm_name provenance to authoritative")
+
+# Unregistered node got a stub asset keyed by its slurm name.
+hit <- cops_registry_alias_lookup("othernode7", con)
+expect(!is.null(hit), "unmigrated slurm node gets a stub asset + aliases")
+
+# --- Resolver ----------------------------------------------------------------
+res <- cops_resolve_asset("computeXYZ", con = con)
+expect_equal(res$asset_id, "node-aaaa0001",
+             "resolver maps slurm name alias to canonical asset")
+expect_equal(res$canonical_name %||% res$asset$inventory_name,
+             "blue-server-17", "canonical inventory name surfaces")
+res2 <- cops_resolve_asset("10.16.4.17", con = con)
+expect_equal(res2$asset_id, "node-aaaa0001",
+             "resolver maps IP alias to canonical asset")
+expect(is.null(cops_resolve_asset("no-such-node", con = con)),
+       "unresolvable name returns NULL")
+
+expect_equal(cops_identity_slurm_name("blue-server-17"),
+             "computeXYZ",
+             "identity slurm_name resolver returns verbatim NodeName")
+
+# --- Conflicts: configured vs discovered -------------------------------------
+# blue-server-17 has configured cluster markov03 in inventory. Import it,
+# then discover a different cluster — a conflict must surface, not a
+# silent rewrite.
+imported <- cops_identity_import_inventory(con = con)
+expect_equal(imported, 2L, "inventory import seeds both rack rows")
+prov <- cops_registry_provenance_get("node-aaaa0001", "cluster", con)
+expect_equal(prov$confidence, "locked",
+             "inventory import marks configured cluster as locked/manual")
+a <- cops_registry_get_asset("node-aaaa0001", con)
+expect_equal(a$cluster, "markov03",
+             "locked inventory value retained over earlier discovered value")
+
+# Now an authoritative map reports a DIFFERENT cluster — conflict, no rewrite.
+matched <- cops_correlate_slurm_map(
+  list(cluster_name = "pioneer",
+       nodes = list(list(node_name = "computeXYZ",
+                         node_hostname = "rhel-prod-a",
+                         node_addr = "10.16.4.17"))),
+  source = "slurm-controller:ctrl02", con = con)
+a <- cops_registry_get_asset("node-aaaa0001", con)
+expect_equal(a$cluster, "markov03",
+             "locked configured cluster is NOT silently overwritten")
+conf <- cops_identity_conflicts_list(asset_id = "node-aaaa0001", con = con)
+expect(nrow(conf) >= 1L, "identity conflict recorded")
+expect("cluster" %in% conf$field, "cluster conflict names the field")
+
+# Resolve the conflict in favour of the discovered value.
+cid <- conf$id[conf$field == "cluster"][1L]
+expect(cops_identity_conflict_resolve(cid, "accept_discovered", "tester", con),
+       "conflict resolve works")
+conf2 <- cops_identity_conflicts_list(status = "open",
+                                      asset_id = "node-aaaa0001", con = con)
+expect(!("cluster" %in% conf2$field),
+       "resolved cluster conflict no longer open")
+
+# --- Compat fallback telemetry ------------------------------------------------
+# An unknown name that only prefix heuristics can place must be logged.
+cl <- cops_node_cluster("gpu099")
+expect_equal(cl, "pioneer", "prefix heuristic still works as fallback")
+rep <- cops_registry_compat_report(con)
+expect(nrow(rep) >= 1L && "cluster_prefix" %in% rep$field,
+       "cluster-prefix fallback recorded in compat telemetry")
+expect("gpu099" %in% rep$input, "compat telemetry records the input name")
+
+# Name-transform fallback is logged through the resolver path too.
+nodes <- list(compfaket01 = list(up = TRUE))
+key <- cops_resolve_node("compfake01", nodes)
+expect_equal(key, "compfaket01",
+             "legacy 't' transform still resolves unmigrated snapshot keys")
+rep <- cops_registry_compat_report(con)
+expect("snapshot_key" %in% rep$field,
+       "snapshot_key transform fallback recorded")
+
+# --- cops_resolve_node prefers registry ---------------------------------------
+nodes2 <- list(`blue-server-17` = list(up = TRUE))
+key <- cops_resolve_node("computexyz", nodes2)
+expect_equal(key, "blue-server-17",
+             "registry alias resolves to canonical snapshot key without transforms")
+
+cops_registry_close(con)
+
+# --- Agent store: enrollment + heartbeat --------------------------------------
+tok <- cops_agent_enroll_token_create(profile = "compute",
+                                      created_by = "tester")
+expect(nzchar(tok$token) && nchar(tok$token) >= 32L,
+       "enrollment token is generated")
+expect(!is.null(cops_agent_enroll_token_consume(tok$token)),
+       "one-time token can be consumed once")
+expect(is.null(cops_agent_enroll_token_consume(tok$token)),
+       "one-time token cannot be replayed")
+
+# Heartbeat on a registered asset updates last_seen + health.
+cops_registry_upsert_asset(list(asset_id = "node-hb1", agent_id = "agent-hb1",
+                                status = "registered"))
+hb <- cops_agent_heartbeat(list(
+  agent_id = "agent-hb1", profile = "compute", hostname = "rhel-prod-a",
+  version = "1.0.0-1", health = list(status = "ok")))
+expect(isTRUE(hb$ok), "heartbeat accepted for registered agent")
+expect_equal(hb$data$status, "healthy",
+             "registered agent heartbeat reports healthy")
+# An unenrolled agent that heartbeats is parked as enrollment_pending — the
+# stub is visible in the fleet for an admin to approve; it is not silently
+# treated as healthy.
+hb2 <- cops_agent_heartbeat(list(agent_id = "agent-new"))
+expect(isTRUE(hb2$ok), "heartbeat from unregistered agent is accepted")
+expect_equal(hb2$data$status, "enrollment_pending",
+             "unregistered agent parks as enrollment_pending")
+expect(is.null(hb2$data$desired_state),
+             "no desired state for a pending agent")
+
+fleet <- cops_agent_fleet()
+expect("node-hb1" %in% fleet$asset_id, "fleet lists registered agents")
+
+# Update job lifecycle records states in order.
+job_id <- cops_agent_update_job_create("node-hb1", "tester", "1.1.0-1")
+expect(is.character(job_id) && nzchar(job_id), "update job created")
+cops_agent_update_job_state(job_id, "DISPATCHED")
+cops_agent_update_job_state(job_id, "VERIFYING")
+jobs <- cops_agent_update_jobs("node-hb1")
+expect_equal(jobs$state[1L], "VERIFYING", "job state advances")
+
+cat("agent identity tests: OK\n")

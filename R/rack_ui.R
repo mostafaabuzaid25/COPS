@@ -493,11 +493,14 @@ cops_render_rack <- function(rack, nodes, mode = "overview", search = "") {
     return(div(class = "cops-empty", "Rack has no configured units"))
   }
 
+  agent_states <- if (exists("cops_agent_state_map", mode = "function"))
+    cops_agent_state_map() else list()
   rows <- lapply(slots, function(slot) {
     # Non-origin rows of a multi-RU device are skipped: the origin row is
     # drawn tall enough to cover them.
     if (!isTRUE(slot$is_origin)) return(NULL)
-    cops_render_slot(slot, nodes, mode, rack$rack, search = search)
+    cops_render_slot(slot, nodes, mode, rack$rack, search = search,
+                     agent_states = agent_states)
   })
   rows <- Filter(Negate(is.null), rows)
   pdu_slots <- rack$pdu_slots %||% cops_rack_pdu_slots(rack$rack)
@@ -596,7 +599,8 @@ cops_rack_summary_text <- function(rack) {
   paste(parts, collapse = "  \u00b7  ")
 }
 
-cops_render_slot <- function(slot, nodes, mode, rack_name = "", search = "") {
+cops_render_slot <- function(slot, nodes, mode, rack_name = "", search = "",
+                             agent_states = NULL) {
   ru     <- slot$ru
   height <- if (is.null(slot$height)) 1 else slot$height
   style  <- sprintf("height:%dpx;", height * COPS_UNIT_PX)
@@ -711,7 +715,10 @@ cops_render_slot <- function(slot, nodes, mode, rack_name = "", search = "") {
                           cops_js_string(device_name)),
         onkeydown = "if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}",
         div(class = "cops-slot-name cops-slot-hostname", title = device_name,
-            style = name_style, device_name),
+            style = name_style, device_name,
+            if (!is.null(agent_states) &&
+                exists("cops_agent_rack_dot", mode = "function"))
+              cops_agent_rack_dot(device_name, agent_states) else NULL),
         div(class = "cops-slot-value cops-slot-overview-values",
             metric_spans),
         if (slot_busy) span(class = "cops-slot-busy-dot",

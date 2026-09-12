@@ -48,19 +48,25 @@ expect(grepl("cops-hardware-workspace", html, fixed = TRUE), "issues page must u
 expect(grepl("cops-hardware-kpi-strip", html, fixed = TRUE), "issues page must expose severity KPIs")
 expect(grepl("cops_issues_search", html, fixed = TRUE), "issues page must expose client-side search")
 expect(grepl("cops_issues_severity", html, fixed = TRUE), "issues page must expose severity filtering")
-expect(grepl("issues_refresh_btn", html, fixed = TRUE), "live refresh action ID must remain stable")
-expect(grepl("issues_clear_btn", html, fixed = TRUE), "clear-all action ID must remain stable")
+expect(grepl("issues_action_buttons", html, fixed = TRUE),
+       "issues page must expose the action-button slot")
+# The refresh/clear buttons render server-side into uiOutput
+# ("issues_action_buttons") — the stable-ID contract is checked against the
+# app source below (app <- app.R + app_server.R).
 expect(grepl("node_click", html, fixed = TRUE), "node rows must continue to open the node drawer")
 expect(grepl("First detected", html, fixed = TRUE) && grepl("Last detected", html, fixed = TRUE),
        "grouped rows must expose separate first and last timestamps")
 
 empty_html <- as.character(cops_hardware_issues_ui(cops_hardware_issues_summary(NULL)))
 expect(grepl("No hardware events", empty_html, fixed = TRUE), "empty issue sets need a designed empty state")
-expect(grepl("issues_refresh_btn", empty_html, fixed = TRUE), "live refresh must remain available when the log is empty")
+expect(grepl("issues_action_buttons", empty_html, fixed = TRUE),
+       "live refresh slot must remain available when the log is empty")
 
 js <- paste(readLines("www/issues.js", warn = FALSE), collapse = "\n")
 css <- paste(readLines("www/issues.css", warn = FALSE), collapse = "\n")
 app <- paste(c(readLines("app.R", warn = FALSE), readLines("R/app_server.R", warn = FALSE)), collapse = "\n")
+expect(grepl("issues_refresh_btn", app, fixed = TRUE), "live refresh action ID must remain stable")
+expect(grepl("issues_clear_btn", app, fixed = TRUE), "clear-all action ID must remain stable")
 expect(grepl("copsIssueFilterTable", js, fixed = TRUE), "issue filtering must be implemented client-side")
 expect(grepl("row.hidden", js, fixed = TRUE), "issue filtering must hide nonmatching grouped rows")
 expect(grepl("cops-hardware-table th", css, fixed = TRUE), "issue table must use theme-aware styling")

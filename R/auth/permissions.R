@@ -23,7 +23,19 @@ COPS_PERMISSIONS <- list(
   config.admin    = "config.admin",
   monitoring.read = "monitoring.read",
   network.read    = "network.read",
-  lifecycle.read  = "lifecycle.read"
+  lifecycle.read  = "lifecycle.read",
+  # Target Agent platform
+  agent.read        = "agent.read",
+  agent.enroll      = "agent.enroll",
+  agent.manage      = "agent.manage",
+  agent.update      = "agent.update",
+  identity.read     = "identity.read",
+  identity.manage   = "identity.manage",
+  user.activity.read = "user.activity.read",
+  host.reboot       = "host.reboot",
+  host.shutdown     = "host.shutdown",
+  vm.read           = "vm.read",
+  vm.control        = "vm.control"
 )
 
 # Default role-to-permission map.  Site-specific auth (LDAP/AD/Keycloak) may
@@ -33,10 +45,12 @@ COPS_ROLE_PERMISSIONS <- list(
   operator = c("node.read", "metrics.read", "hardware.read", "slurm.read",
                "slurm.drain", "slurm.resume", "bmc.read", "sel.read",
                "console.open", "reports.read", "alerts.manage",
-               "monitoring.read", "network.read", "lifecycle.read"),
+               "monitoring.read", "network.read", "lifecycle.read",
+               "agent.read", "identity.read", "vm.read"),
   viewer = c("node.read", "metrics.read", "hardware.read", "slurm.read",
              "bmc.read", "sel.read", "reports.read", "monitoring.read",
-             "network.read", "lifecycle.read")
+             "network.read", "lifecycle.read",
+             "agent.read", "identity.read")
 )
 
 # Bridge from the legacy COPS_PERMISSIONS values to the new granular
@@ -65,7 +79,18 @@ COPS_PERMISSION_CAPABILITY_ONE <- list(
   alerts.manage   = "notifications:manage",
   config.admin    = "config:admin",
   network.read    = "network:read",
-  lifecycle.read  = "lifecycle:read"
+  lifecycle.read  = "lifecycle:read",
+  agent.read        = "agent:read",
+  agent.enroll      = "agent:enroll",
+  agent.manage      = "agent:manage",
+  agent.update      = "agent:update",
+  identity.read     = "identity:read",
+  identity.manage   = "identity:manage",
+  user.activity.read = "user:activity:read",
+  host.reboot       = "host:reboot",
+  host.shutdown     = "host:shutdown",
+  vm.read           = "vm:read",
+  vm.control        = "vm:control"
 )
 
 #' Return the permissions granted to a role.

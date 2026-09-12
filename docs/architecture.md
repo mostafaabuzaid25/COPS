@@ -32,8 +32,8 @@ See [Data Acquisition and Command Execution](data-acquisition.md) for the comman
 |---|---|---|
 | Frontend / Access | `<COPS_FND>` | Browser-facing HTTPS, reverse-tunnel termination, WebSocket proxying. No collectors and no infrastructure command execution. |
 | Application / Operations / Collection | `<COPS_MGMT>` | Shiny, collection orchestration, normalized snapshot, direct BMC-network access, local LANplus actions, merge/cache, reporting, notifications, audit, console helpers. |
-| Managed Linux nodes | CPU/GPU/login/utility nodes | Run `cops-exporter`; local exporter reads `/proc`, `/sys`, DMI and bounded OS commands. |
-| Slurm head nodes | configured `head_node` / `exporter_host` | Run `cops-exporter`; local exporter executes Slurm CLI and exposes scheduler APIs. |
+| Managed Linux nodes | CPU/GPU/login/utility nodes | Run the COPS Target Agent (`cops-agent`); it reads `/proc`, `/sys`, DMI and bounded OS commands locally. |
+| Slurm head nodes | configured `head_node` / `exporter_host` | Run the Target Agent (controller profile); the agent executes Slurm CLI locally and exposes scheduler + authoritative identity APIs. |
 | BMCs | iDRAC/BMC management controllers | Redfish HTTPS for supported telemetry; RMCP+ LANplus fallback from `<COPS_MGMT>`. |
 | Network/facility devices | switches, PDUs, UPSs | No production SNMP provider yet. Future `SnmpProvider` boundary. |
 
@@ -63,7 +63,9 @@ Actual SSH collection is legacy and requires explicit operator opt-in (`COPS_USE
 
 ### Linux nodes
 
-`<COPS_MGMT>` calls `cops-exporter` over HTTP. The exporter locally reads or executes bounded operations such as:
+`<COPS_MGMT>` calls the COPS Target Agent (`cops-agent`, the evolution of
+`cops-exporter`) over HTTP/mTLS on port 3835.  The agent locally reads or
+executes bounded operations such as:
 
 - `/proc/stat`, `/proc/loadavg`, `/proc/meminfo`, `/proc/uptime`
 - `/sys/class/net`, `/sys/class/dmi/id/*`

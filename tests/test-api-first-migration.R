@@ -176,14 +176,20 @@ expect_no_match(app_server_text, "cops_ipmi_power\\(|cops_slurm_maintain\\(",
                 "app_server.R no longer calls ipmitool or scontrol directly")
 expect_match(app_server_text, "cops_svc_console_start",
              "app_server.R uses cops_svc_console_start")
-expect_match(app_server_text, "cops_monitoring_integration_ui",
-             "app_server.R includes the Monitoring Integration UI module")
-expect_match(app_server_text, "cops-exporter-install",
-             "app_server.R references the exporter installer")
-expect_match(app_server_text, "--install",
-             "app_server.R passes --install to the exporter installer")
+# The standalone Monitoring Integration screen evolved into Agent
+# Management — the module stays for backend helpers, the UI tab is gone.
+expect_no_match(app_server_text, "cops_monitoring_integration_ui",
+                "app_server.R no longer mounts the legacy exporter page")
+# Target Agent architecture: the app no longer SSH-installs an exporter —
+# the Enroll Node button mints a one-time enrollment token instead.
+expect_no_match(app_server_text, "cops-exporter-install --install",
+                "app_server.R no longer invokes the SSH exporter installer")
+expect_match(app_server_text, "cops_svc_agent_enroll_token",
+             "app_server.R mints enrollment tokens through the service layer")
 expect_match(app_server_text, "cfg_install_exporter",
-             "app_server.R has a dedicated Install Exporter button")
+             "app_server.R has a dedicated Enroll Node button")
+expect_match(app_server_text, "cops_agent_ui",
+             "app_server.R includes the Agent Management UI module")
 expect_match(app_server_text, "cfg_initiate",
              "app_server.R has the existing FETCH DATA handler")
 expect_no_match(app_server_text, "cops-exporter-install --install.*cfg_initiate",

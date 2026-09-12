@@ -182,7 +182,13 @@ cops_console_start_ssh <- function(node, session_id) {
   if (is.null(key)) {
     stop("Node not in trusted inventory: ", node)
   }
-  host <- cops_or_dash(data$nodes[[key]]$high_bw, "")
+  # Verified SSH route from the Identity Resolver wins; merged high_bw is
+  # the fallback for unmigrated nodes.  Never derived from a Slurm name.
+  host <- ""
+  if (exists("cops_identity_ssh_host")) {
+    host <- tryCatch(cops_identity_ssh_host(node), error = function(e) "")
+  }
+  if (!nzchar(host)) host <- cops_or_dash(data$nodes[[key]]$high_bw, "")
   if (!nzchar(host)) host <- key
   if (!nzchar(host)) {
     stop("SSH host not known for node ", node)

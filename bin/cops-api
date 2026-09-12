@@ -80,6 +80,20 @@ COMMANDS = {
     "slurm-resume": {"action": True},
     "refresh": {"action": True, "background": True},
     "refresh-node": {"action": True, "timeout": 420, "raw": True},
+    # Target Agent platform — payload arrives via temp file, not argv.
+    "agent-list": {"action": False},
+    "agent-get": {"action": False},
+    "agent-update": {"action": True, "payload": True},
+    "agent-enroll-token": {"action": True, "payload": True},
+    "agent-resolve": {"action": False},
+    "identity-refresh": {"action": True},
+    "identity-conflicts": {"action": False},
+    "release-register": {"action": True, "payload": True},
+    # Agent-facing (credential is inside the payload, not X-COPS-Token):
+    "agent-heartbeat": {"action": False, "payload": True,
+                        "agent_facing": True},
+    "agent-enroll": {"action": False, "payload": True,
+                     "agent_facing": True},
 }
 
 
@@ -187,10 +201,18 @@ def dispatch(command, args, actor="", reason=""):
                             message="could not start refresh",
                             detail=str(e)), 500
 
-    for a in args:
-        if not isinstance(a, str) or not NODE_RE.match(a):
-            return envelope(False, status="invalid_request",
-                            message="invalid argument", detail=None), 400
+    if spec.get("payload"):
+        # Payload commands: args[0] is a temp file path we created ourselves
+        # in _dispatch_payload(); remaining args (rare) must still validate.
+        for a in args[1:]:
+            if not isinstance(a, str) or not NODE_RE.match(a):
+                return envelope(False, status="invalid_request",
+                                message="invalid argument", detail=None), 400
+    else:
+        for a in args:
+            if not isinstance(a, str) or not NODE_RE.match(a):
+                return envelope(False, status="invalid_request",
+                                message="invalid argument", detail=None), 400
     if command == "sel-refresh":
         argv = [COLLECT, "sel"] + list(args) + ["--no-cache"]
     elif command == "refresh-node":
@@ -230,6 +252,24 @@ def dispatch(command, args, actor="", reason=""):
     return envelope(True, data=payload), 200
 
 
+def dispatch_payload(command, body, actor="", reason=""):
+    """Dispatch a payload command: write JSON body to a private temp file,
+    pass the path to the collector, then clean up.  Payloads (CSRs,
+    heartbeats, update requests) are never put on argv."""
+    import tempfile
+    fd, path = tempfile.mkstemp(prefix="cops-api-payload-", suffix=".json")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(json.dumps(body))
+        os.chmod(path, 0o600)
+        return dispatch(command, [path], actor=actor, reason=reason)
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "cops-api/1.0"
     protocol_version = "HTTP/1.1"
@@ -257,6 +297,21 @@ class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, fmt, *args):  # quiet; journald captures stdout only
         pass
+
+    def _read_body(self, cap=1 << 20):
+        """Read and parse a JSON request body.  Returns {} for an empty body
+        and None when the body is malformed JSON."""
+        try:
+            length = int(self.headers.get("Content-Length", "0") or "0")
+        except ValueError:
+            length = 0
+        raw = self.rfile.read(min(length, cap)) if length > 0 else b""
+        if not raw:
+            return {}
+        try:
+            return json.loads(raw.decode("utf-8"))
+        except json.JSONDecodeError:
+            return None
 
     # -- routing -----------------------------------------------------------
 
@@ -286,6 +341,25 @@ class Handler(BaseHTTPRequestHandler):
             node = m.group(1)
             obj, code = dispatch("exporter-status", [node], actor=self._actor())
             return self._send(obj, code)
+        # -- Target Agent platform (read-only) -------------------------------
+        if path == "/api/v1/agents":
+            obj, code = dispatch("agent-list", [], actor=self._actor())
+            return self._send(obj, code)
+        if path == "/api/v1/identity/conflicts":
+            obj, code = dispatch("identity-conflicts", [],
+                                 actor=self._actor())
+            return self._send(obj, code)
+        m = re.match(r"^/api/v1/agents/resolve/([A-Za-z0-9._:-]{1,128})$",
+                     path)
+        if m:
+            obj, code = dispatch("agent-resolve", [m.group(1)],
+                                 actor=self._actor())
+            return self._send(obj, code)
+        m = re.match(r"^/api/v1/agents/([A-Za-z0-9._:-]{1,96})$", path)
+        if m:
+            obj, code = dispatch("agent-get", [m.group(1)],
+                                 actor=self._actor())
+            return self._send(obj, code)
         self._send(envelope(False, status="not_found",
                             message="unknown endpoint", detail=path), 404)
 
@@ -305,18 +379,77 @@ class Handler(BaseHTTPRequestHandler):
                             message="unknown endpoint", detail=path), 404)
 
     def do_POST(self):
+        path = urlparse(self.path).path.rstrip("/")
+        # Agent-facing endpoints carry their own credentials inside the body
+        # (one-time enrollment token / registered agent_id + mTLS upstream),
+        # so they intentionally bypass the X-COPS-Token service check.  The
+        # service layer still validates the payload credential.
+        if path == "/api/v1/agents/enroll":
+            req = self._read_body()
+            if req is None:
+                return self._send(envelope(
+                    False, status="malformed_response",
+                    message="request body is not JSON"), 400)
+            # The agent carries the one-time enrollment token in the
+            # Authorization header; the service contract expects it in the
+            # payload, so translate it here.
+            authz = self.headers.get("Authorization", "")
+            if authz.lower().startswith("bearer "):
+                req.setdefault("token", authz[7:].strip())
+            obj, code = dispatch_payload("agent-enroll", req,
+                                         actor="agent-enroll")
+            return self._send(obj, code)
+        if path == "/api/v1/agents/heartbeat":
+            req = self._read_body()
+            if req is None:
+                return self._send(envelope(
+                    False, status="malformed_response",
+                    message="request body is not JSON"), 400)
+            obj, code = dispatch_payload("agent-heartbeat", req,
+                                         actor="agent-heartbeat")
+            return self._send(obj, code)
         if not self._authorized():
             return self._unauthorized()
-        path = urlparse(self.path).path.rstrip("/")
+        # -- Target Agent platform (management) ------------------------------
+        if path == "/api/v1/identity/refresh":
+            obj, code = dispatch("identity-refresh", [], actor=self._actor())
+            audit(self._actor(), "identity_refresh", "*",
+                  "success" if obj.get("ok") else "failed",
+                  reason="api:/api/v1/identity/refresh")
+            return self._send(obj, code)
+        if path == "/api/v1/agents/enroll-token":
+            req = self._read_body() or {}
+            obj, code = dispatch_payload("agent-enroll-token", req,
+                                         actor=self._actor())
+            audit(self._actor(), "agent_enroll_token", "*",
+                  "success" if obj.get("ok") else "failed",
+                  reason="api:/api/v1/agents/enroll-token")
+            return self._send(obj, code)
+        if path == "/api/v1/releases":
+            req = self._read_body() or {}
+            obj, code = dispatch_payload("release-register", req,
+                                         actor=self._actor())
+            audit(self._actor(), "release_register",
+                  str(req.get("version", "")),
+                  "success" if obj.get("ok") else "failed",
+                  reason="api:/api/v1/releases")
+            return self._send(obj, code)
+        m = re.match(r"^/api/v1/agents/([A-Za-z0-9._:-]{1,96})/update$", path)
+        if m:
+            req = self._read_body() or {}
+            req["asset_id"] = m.group(1)
+            obj, code = dispatch_payload("agent-update", req,
+                                         actor=self._actor())
+            audit(self._actor(), "agent_update", m.group(1),
+                  "success" if obj.get("ok") else "failed",
+                  reason=str(req.get("desired_version", "")))
+            return self._send(obj, code)
         if path != "/api/v1/commands":
             return self._send(envelope(False, status="not_found",
                                        message="unknown endpoint",
                                        detail=path), 404)
-        length = int(self.headers.get("Content-Length", "0") or "0")
-        raw = self.rfile.read(min(length, 1 << 20)) if length > 0 else b""
-        try:
-            req = json.loads(raw.decode("utf-8")) if raw else {}
-        except json.JSONDecodeError:
+        req = self._read_body()
+        if req is None:
             return self._send(envelope(False, status="malformed_response",
                                        message="request body is not JSON"),
                               400)

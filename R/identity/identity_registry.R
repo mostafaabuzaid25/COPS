@@ -1,0 +1,453 @@
+# R/identity/identity_registry.R — COPS Agent/Asset Registry (SQLite).
+#
+# Canonical identity store for the Target Agent architecture.  Assets are
+# keyed by stable `asset_id` — never by hostname, slurm_name, or ssh_host.
+# Those live in `assets` columns plus the `aliases` table so many names can
+# resolve to one asset.
+#
+# Provenance: every discovered durable fact is recorded in `provenance`
+# (value + source + confidence + observed_at) so configured values are never
+# conflated with discovered ones.  Disagreements surface in
+# `identity_conflicts`, not silent overwrites.
+#
+# Concurrency: the registry is written by the Shiny process, the refresh
+# daemon, and the API heartbeat path.  SQLite with a busy timeout handles
+# the writer overlap the same way auth_storage.R does.
+
+# ---------------------------------------------------------------------------
+# Database plumbing
+# ---------------------------------------------------------------------------
+
+cops_registry_path <- function() {
+  env <- Sys.getenv("COPS_AGENT_REGISTRY", "")
+  if (nzchar(env)) return(env)
+  if (exists("cops_site")) {
+    site <- tryCatch(cops_site(), error = function(e) list())
+    lib <- as.character(site$lib_dir %||% "")[1L]
+    if (nzchar(lib)) return(file.path(lib, "agent-registry.sqlite"))
+  }
+  "/var/lib/cops/agent-registry.sqlite"
+}
+
+cops_registry_db <- function() {
+  dir.create(dirname(cops_registry_path()), recursive = TRUE,
+             showWarnings = FALSE, mode = "0750")
+  con <- DBI::dbConnect(RSQLite::SQLite(), cops_registry_path())
+  ready <- FALSE
+  on.exit({
+    if (!ready) tryCatch(DBI::dbDisconnect(con), error = function(e) NULL)
+  }, add = TRUE)
+  DBI::dbExecute(con, "PRAGMA busy_timeout = 15000")
+  DBI::dbExecute(con, "PRAGMA journal_mode = WAL")
+  DBI::dbExecute(con, "PRAGMA foreign_keys = ON")
+  ready <- TRUE
+  con
+}
+
+cops_registry_close <- function(con) {
+  tryCatch(DBI::dbDisconnect(con), error = function(e) NULL)
+}
+
+# ---------------------------------------------------------------------------
+# Schema
+# ---------------------------------------------------------------------------
+
+cops_registry_schema <- function() {
+  c(
+    "CREATE TABLE IF NOT EXISTS assets (
+      asset_id TEXT PRIMARY KEY,
+      agent_id TEXT,
+      inventory_name TEXT,
+      os_hostname TEXT,
+      fqdn TEXT,
+      ssh_host TEXT,
+      ssh_port INTEGER,
+      cluster TEXT,
+      slurm_name TEXT,
+      slurm_hostname TEXT,
+      slurm_addr TEXT,
+      profile TEXT DEFAULT 'generic',
+      machine_id_hash TEXT,
+      product_uuid TEXT,
+      serial TEXT,
+      agent_version TEXT,
+      api_version TEXT,
+      schema_version TEXT,
+      build_sha TEXT,
+      certificate_serial TEXT,
+      certificate_expiry TEXT,
+      certificate_fingerprint TEXT,
+      status TEXT DEFAULT 'enrollment_pending',
+      last_seen TEXT,
+      last_identity_refresh TEXT,
+      last_snapshot TEXT,
+      update_channel TEXT DEFAULT 'production',
+      update_policy TEXT DEFAULT 'manual',
+      desired_version TEXT,
+      installed_version TEXT,
+      last_update_job TEXT,
+      last_update_result TEXT,
+      routes_json TEXT,
+      capabilities_json TEXT,
+      health_json TEXT,
+      virt_json TEXT,
+      created_at TEXT,
+      updated_at TEXT
+    )",
+    "CREATE INDEX IF NOT EXISTS idx_assets_agent ON assets(agent_id)",
+    "CREATE INDEX IF NOT EXISTS idx_assets_cluster ON assets(cluster)",
+    "CREATE INDEX IF NOT EXISTS idx_assets_status ON assets(status)",
+    "CREATE TABLE IF NOT EXISTS aliases (
+      alias TEXT PRIMARY KEY,
+      asset_id TEXT NOT NULL REFERENCES assets(asset_id)
+        ON DELETE CASCADE,
+      source TEXT,
+      confidence TEXT DEFAULT 'discovered',
+      created_at TEXT
+    )",
+    "CREATE INDEX IF NOT EXISTS idx_aliases_asset ON aliases(asset_id)",
+    "CREATE TABLE IF NOT EXISTS provenance (
+      asset_id TEXT NOT NULL REFERENCES assets(asset_id)
+        ON DELETE CASCADE,
+      field TEXT NOT NULL,
+      value TEXT,
+      source TEXT,
+      confidence TEXT,
+      observed_at TEXT,
+      PRIMARY KEY (asset_id, field)
+    )",
+    "CREATE TABLE IF NOT EXISTS identity_conflicts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      asset_id TEXT NOT NULL,
+      field TEXT NOT NULL,
+      configured_value TEXT,
+      discovered_value TEXT,
+      source TEXT,
+      status TEXT DEFAULT 'open',
+      first_seen TEXT,
+      last_seen TEXT,
+      resolved_at TEXT,
+      resolution TEXT,
+      UNIQUE(asset_id, field, configured_value, discovered_value)
+    )",
+    "CREATE TABLE IF NOT EXISTS enrollment_tokens (
+      token_hash TEXT PRIMARY KEY,
+      profile TEXT,
+      created_by TEXT,
+      created_at TEXT,
+      expires_at TEXT,
+      used_at TEXT,
+      asset_id TEXT,
+      note TEXT
+    )",
+    "CREATE TABLE IF NOT EXISTS update_jobs (
+      job_id TEXT PRIMARY KEY,
+      asset_id TEXT NOT NULL,
+      requested_by TEXT,
+      desired_version TEXT,
+      channel TEXT,
+      state TEXT DEFAULT 'QUEUED',
+      detail TEXT,
+      created_at TEXT,
+      dispatched_at TEXT,
+      finished_at TEXT
+    )",
+    "CREATE INDEX IF NOT EXISTS idx_update_jobs_asset ON update_jobs(asset_id)",
+    "CREATE TABLE IF NOT EXISTS compat_fallbacks (
+      field TEXT NOT NULL,
+      input TEXT NOT NULL,
+      resolved TEXT,
+      hits INTEGER DEFAULT 1,
+      last_seen TEXT,
+      PRIMARY KEY (field, input)
+    )",
+    "CREATE TABLE IF NOT EXISTS releases (
+      version TEXT PRIMARY KEY,
+      channel TEXT,
+      notes TEXT,
+      registered_by TEXT,
+      registered_at TEXT
+    )"
+  )
+}
+
+cops_registry_init <- function(con = NULL) {
+  own <- is.null(con)
+  if (own) con <- cops_registry_db()
+  on.exit(if (own) cops_registry_close(con))
+  for (stmt in cops_registry_schema()) DBI::dbExecute(con, stmt)
+  # Additive column migrations: CREATE TABLE IF NOT EXISTS does not upgrade
+  # databases created by an older schema, so add any missing asset columns.
+  cols <- tryCatch(DBI::dbGetQuery(con, "PRAGMA table_info(assets)")$name,
+                   error = function(e) character(0))
+  for (col in setdiff(ASSET_COLUMNS, c(cols, "asset_id"))) {
+    type <- switch(col,
+      ssh_port = "INTEGER",
+      "TEXT")
+    tryCatch(
+      DBI::dbExecute(con, sprintf("ALTER TABLE assets ADD COLUMN %s %s",
+                                  col, type)),
+      error = function(e) NULL)
+  }
+  invisible(TRUE)
+}
+
+# ---------------------------------------------------------------------------
+# Small helpers
+# ---------------------------------------------------------------------------
+
+cops_registry_now <- function() {
+  format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+}
+
+cops_registry_str <- function(x) {
+  v <- as.character(x)[1L]
+  if (length(v) == 0L || is.na(v)) return(NA_character_)
+  v
+}
+
+cops_registry_exec <- function(con, sql, params = list()) {
+  if (length(params) == 0L) return(DBI::dbExecute(con, sql))
+  DBI::dbExecute(con, sql, params = unname(params))
+}
+
+cops_registry_query <- function(con, sql, params = list()) {
+  if (length(params) == 0L) return(DBI::dbGetQuery(con, sql))
+  DBI::dbGetQuery(con, sql, params = unname(params))
+}
+
+#' Generate a stable internal asset id.
+cops_asset_new_id <- function(seed = NULL) {
+  if (!is.null(seed) && nzchar(seed)) {
+    return(paste0("node-", substr(cops_registry_sha256(seed), 1L, 8L)))
+  }
+  paste0("node-", substr(cops_registry_sha256(
+    paste0(runif(1L), Sys.time(), Sys.getpid())), 1L, 8L))
+}
+
+cops_registry_sha256 <- function(text) {
+  if (requireNamespace("openssl", quietly = TRUE)) {
+    return(as.character(openssl::sha256(charToRaw(text))))
+  }
+  tmp <- tempfile()
+  on.exit(unlink(tmp), add = TRUE)
+  writeLines(text, tmp, useBytes = TRUE)
+  out <- tryCatch(
+    system2("sha256sum", tmp, stdout = TRUE, stderr = FALSE),
+    error = function(e) "")
+  sub("\\s+.*$", "", out[1L])
+}
+
+ASSET_COLUMNS <- c(
+  "asset_id", "agent_id", "inventory_name", "os_hostname", "fqdn",
+  "ssh_host", "ssh_port", "cluster", "slurm_name", "slurm_hostname",
+  "slurm_addr", "profile", "machine_id_hash", "product_uuid", "serial",
+  "agent_version", "api_version", "schema_version", "build_sha",
+  "certificate_serial", "certificate_expiry", "certificate_fingerprint",
+  "status", "last_seen", "last_identity_refresh", "last_snapshot",
+  "update_channel", "update_policy", "desired_version",
+  "installed_version", "last_update_job", "last_update_result",
+  "routes_json", "capabilities_json", "health_json", "virt_json",
+  "created_at", "updated_at")
+
+#' Insert or update an asset record.  Only supplied (non-NULL) fields are
+#' written — never blindly overwrite an administrator-set value with NULL.
+cops_registry_upsert_asset <- function(fields, con = NULL) {
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+  asset_id <- cops_registry_str(fields$asset_id)
+  if (is.na(asset_id)) stop("asset_id is required", call. = FALSE)
+  existing <- cops_registry_query(
+    con, "SELECT asset_id FROM assets WHERE asset_id = ?",
+    list(asset_id))
+  now <- cops_registry_now()
+  fields$updated_at <- now
+  if (nrow(existing) == 0L) {
+    fields$created_at <- now
+    cols <- intersect(names(fields), ASSET_COLUMNS)
+    vals <- lapply(cols, function(k) {
+      v <- fields[[k]]
+      if (is.list(v)) jsonlite::toJSON(v, auto_unbox = TRUE) else
+        cops_registry_str(v)
+    })
+    sql <- sprintf("INSERT INTO assets (%s) VALUES (%s)",
+                   paste(cols, collapse = ", "),
+                   paste(rep("?", length(cols)), collapse = ", "))
+    cops_registry_exec(con, sql, vals)
+  } else {
+    cols <- intersect(names(fields), ASSET_COLUMNS)
+    cols <- setdiff(cols, "asset_id")
+    cols <- cols[vapply(cols, function(k) !is.null(fields[[k]]),
+                        logical(1))]
+    if (length(cols)) {
+      vals <- lapply(cols, function(k) {
+        v <- fields[[k]]
+        if (is.list(v)) jsonlite::toJSON(v, auto_unbox = TRUE) else
+          cops_registry_str(v)
+      })
+      sql <- sprintf("UPDATE assets SET %s WHERE asset_id = ?",
+                     paste(sprintf("%s = ?", cols), collapse = ", "))
+      cops_registry_exec(con, sql, c(vals, list(asset_id)))
+    }
+  }
+  invisible(asset_id)
+}
+
+cops_registry_get_asset <- function(asset_id, con = NULL) {
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+  df <- cops_registry_query(
+    con, "SELECT * FROM assets WHERE asset_id = ?", list(asset_id))
+  if (nrow(df) == 0L) return(NULL)
+  as.list(df[1L, , drop = FALSE])
+}
+
+cops_registry_find_asset <- function(field, value, con = NULL) {
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+  if (!field %in% ASSET_COLUMNS) return(NULL)
+  df <- cops_registry_query(
+    con, sprintf("SELECT * FROM assets WHERE %s = ?", field), list(value))
+  if (nrow(df) == 0L) return(NULL)
+  lapply(seq_len(nrow(df)), function(i) as.list(df[i, , drop = FALSE]))
+}
+
+cops_registry_list_assets <- function(status = NULL, con = NULL) {
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+  if (!is.null(status)) {
+    cops_registry_query(con,
+      "SELECT * FROM assets WHERE status = ? ORDER BY inventory_name",
+      list(status))
+  } else {
+    cops_registry_query(con,
+      "SELECT * FROM assets ORDER BY inventory_name")
+  }
+}
+
+# ---------------------------------------------------------------------------
+# Aliases — many names, one asset
+# ---------------------------------------------------------------------------
+
+cops_registry_add_alias <- function(asset_id, alias, source = "discovered",
+                                    confidence = "discovered", con = NULL) {
+  alias <- tolower(trimws(cops_registry_str(alias) %||% ""))
+  if (!nzchar(alias) || alias == "na") return(invisible(FALSE))
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+  cops_registry_exec(con,
+    "INSERT INTO aliases (alias, asset_id, source, confidence, created_at)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(alias) DO UPDATE SET
+       asset_id = excluded.asset_id,
+       source = excluded.source,
+       confidence = excluded.confidence",
+    list(alias, asset_id, source, confidence, cops_registry_now()))
+  invisible(TRUE)
+}
+
+cops_registry_alias_lookup <- function(alias, con = NULL) {
+  alias <- tolower(trimws(cops_registry_str(alias) %||% ""))
+  if (!nzchar(alias)) return(NULL)
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+  df <- cops_registry_query(
+    con, "SELECT asset_id, source, confidence FROM aliases WHERE alias = ?",
+    list(alias))
+  if (nrow(df) == 0L) return(NULL)
+  as.list(df[1L, ])
+}
+
+cops_registry_aliases_for <- function(asset_id, con = NULL) {
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+  df <- cops_registry_query(
+    con, "SELECT alias, source, confidence FROM aliases WHERE asset_id = ?
+          ORDER BY alias", list(asset_id))
+  df
+}
+
+# ---------------------------------------------------------------------------
+# Provenance — where each durable fact came from
+# ---------------------------------------------------------------------------
+
+cops_registry_provenance_set <- function(asset_id, field, value, source,
+                                         confidence = "discovered",
+                                         con = NULL) {
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+  cops_registry_exec(con,
+    "INSERT INTO provenance (asset_id, field, value, source, confidence,
+                             observed_at)
+     VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT(asset_id, field) DO UPDATE SET
+       value = excluded.value,
+       source = excluded.source,
+       confidence = excluded.confidence,
+       observed_at = excluded.observed_at",
+    list(asset_id, field, cops_registry_str(value), source, confidence,
+         cops_registry_now()))
+  invisible(TRUE)
+}
+
+cops_registry_provenance_get <- function(asset_id, field = NULL, con = NULL) {
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+  if (is.null(field)) {
+    cops_registry_query(con,
+      "SELECT field, value, source, confidence, observed_at FROM provenance
+       WHERE asset_id = ? ORDER BY field", list(asset_id))
+  } else {
+    df <- cops_registry_query(con,
+      "SELECT field, value, source, confidence, observed_at FROM provenance
+       WHERE asset_id = ? AND field = ?", list(asset_id, field))
+    if (nrow(df) == 0L) NULL else as.list(df[1L, ])
+  }
+}
+
+# ---------------------------------------------------------------------------
+# Compatibility-fallback telemetry — how often legacy name transforms still
+# fire.  Drives the phase-18 removal decision.
+# ---------------------------------------------------------------------------
+
+cops_registry_compat_hit <- function(field, input, resolved = "", con = NULL) {
+  input <- cops_registry_str(input)
+  if (is.na(input)) return(invisible(FALSE))
+  own <- is.null(con)
+  if (own) {
+    con <- tryCatch(cops_registry_db(), error = function(e) NULL)
+    if (is.null(con)) return(invisible(FALSE))
+    tryCatch(cops_registry_init(con), error = function(e) NULL)
+  }
+  on.exit(if (own) cops_registry_close(con))
+  tryCatch({
+    cops_registry_exec(con,
+      "INSERT INTO compat_fallbacks (field, input, resolved, hits, last_seen)
+       VALUES (?, ?, ?, 1, ?)
+       ON CONFLICT(field, input) DO UPDATE SET
+         hits = hits + 1,
+         resolved = excluded.resolved,
+         last_seen = excluded.last_seen",
+      list(field, input, cops_registry_str(resolved),
+           cops_registry_now()))
+  }, error = function(e) NULL)
+  invisible(TRUE)
+}
+
+cops_registry_compat_report <- function(con = NULL) {
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+  cops_registry_query(con,
+    "SELECT field, input, resolved, hits, last_seen FROM compat_fallbacks
+     ORDER BY hits DESC")
+}

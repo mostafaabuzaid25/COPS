@@ -81,4 +81,26 @@ source("R/api/routes_metrics.R")
 source("R/api/routes_slurm.R")
 source("R/api/routes_bmc.R")
 source("R/api/routes_console.R")
+
+# --- Target Agent platform --------------------------------------------------
+# Agent/Asset Registry (SQLite), Identity Resolver, discovery/correlation,
+# agent store + service/route layers.  Loaded after auth/permissions so the
+# service wrappers can use cops_is_permitted() and cops_error().
+source("R/identity/identity_registry.R")
+source("R/identity/identity_resolver.R")
+source("R/identity/identity_conflicts.R")
+source("R/identity/identity_correlation.R")
+source("R/identity/identity_discovery.R")
+source("R/agent_store.R")
+source("R/services/agent_service.R")
+source("R/services/agent_update_service.R")
+source("R/services/identity_service.R")
+source("R/services/host_action_service.R")
+source("R/services/vm_service.R")
+source("R/api/routes_agents.R")
+source("R/api/routes_agent_updates.R")
+source("R/api/routes_identity.R")
+source("R/api/routes_host_actions.R")
+source("R/api/routes_vm.R")
+source("R/agent_ui.R")
 source("R/monitoring_integration.R")

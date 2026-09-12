@@ -1,0 +1,240 @@
+# COPS Target Agent
+
+> [← Back to README](../README.md)
+
+The **COPS Target Agent** (`cops-target-agent` RPM) is the managed endpoint
+on every node.  It evolves the old `cops-exporter`: same `/api/v1` telemetry
+surface on port 3835, plus identity discovery, profiles, heartbeats,
+enrollment, and a fixed set of privileged operations.
+
+## Architecture
+
+```
+COPS / copmgmt
+      │
+      ├── Agent Registry (SQLite: assets, aliases, provenance, conflicts)
+      ├── Agent Management API   (R/api/routes_agents.R)
+      ├── Collection API         (existing cops-collect-http path)
+      ├── Update API             (R/services/agent_update_service.R)
+      ├── Host Action API        (R/services/host_action_service.R)
+      ├── Slurm Provider         (authoritative identity maps)
+      ├── BMC Provider           (physical power/SEL — unchanged)
+      ├── Hypervisor Provider    (VM inventory/control — hypervisor profile)
+      └── SSH Console            (interactive terminal only)
+              │
+              │ mTLS / HTTPS (port 3835)
+              ▼
+      COPS Target Agent  (cops-target-agent.rpm)
+              │
+      ┌───────┴────────┐
+      │                │
+  cops-agent       cops-privd
+  unprivileged        root
+      │                │
+  collection       fixed privileged
+  identity         operations only
+  heartbeat            │
+  API                  ├─ agent.update  (dnf update -y cops-target-agent)
+                       ├─ host.reboot   (systemctl reboot)
+                       └─ host.shutdown (systemctl poweroff)
+```
+
+## Components
+
+### `cops-agent` (unprivileged)
+
+Modular Python package (`agent/cops_agent/`):
+
+| Module | Purpose |
+|---|---|
+| `server.py` | HTTP API: legacy endpoints + agent endpoints |
+| `collectors/system.py` | cpu/mem/storage/network/gpu/services/processes/users/utilization/inventory/SEL — same payload shapes as the exporter |
+| `collectors/identity.py` | OS/network/SSH/Slurm/virtualization identity |
+| `collectors/slurm.py` | Slurm telemetry + authoritative `NodeName`/`NodeHostName`/`NodeAddr` identity map (controller profile) |
+| `collectors/user_activity.py` | login-profile sessions/CPU/RAM/auth events (privacy-bounded) |
+| `collectors/virt.py` | VM guest + hypervisor (libvirt provider) discovery |
+| `scheduler.py` | local collection cache — FAST/MEDIUM/SLOW/SLURM cadences |
+| `actions.py` | action request validation: auth, target binding, expiry, replay |
+| `enroll.py` | `cops-agent setup` — profile + one-time-token enrollment, CSR |
+| `heartbeat.py` | periodic management heartbeat (desired-state pickup) |
+| `legacy.py` | `GET /`, `/slurm`, `/health`, `/telemetry` compatibility |
+
+### `cops-privd` (root)
+
+Unix socket only (`/run/cops/privd.sock`, root:cops-agent 0660).  Typed ops,
+never a shell string.  The operation table is fixed in code:
+
+| Operation | Implementation |
+|---|---|
+| `agent.update` | `dnf --disablerepo=* --enablerepo=cops-agent update -y cops-target-agent` |
+| `host.reboot` | `systemctl reboot` |
+| `host.shutdown` | `systemctl poweroff` |
+| `job.status` | read-only job query |
+
+Physical reset stays BMC-side; VM reset stays hypervisor-side.
+
+### Profiles
+
+One RPM, one binary.  `cops-agent setup --profile <p>` or `profile:` in
+`/etc/cops-agent/agent.yml` (default `auto`):
+
+| Profile | Adds |
+|---|---|
+| `compute` | full telemetry, GPU, IPMI/SEL, local Slurm identity |
+| `login` | + `user_activity` (sessions, per-user CPU/RAM, auth events) |
+| `controller` | + Slurm API surface incl. `/api/v1/slurm/identity-map` |
+| `vm-guest` | + guest discovery; **never** `vm.reset` |
+| `hypervisor` | + `virt_host` provider, `vm.read`/`vm.control` capabilities |
+| `generic` | exporter-parity floor (unconfigured nodes keep working) |
+
+### Identity (management side)
+
+`R/identity/` — the Identity Resolver replaces scattered naming logic:
+
+- `identity_registry.R` — SQLite registry: `asset_id`, aliases,
+  provenance, `compat_fallbacks` telemetry.
+- `identity_resolver.R` — `cops_resolve_asset()`, plus field resolvers
+  (`slurm_name`, `ssh_host`, `cluster`).
+- `identity_correlation.R` — strong-evidence correlation only
+  (agent_id, machine_id_hash, IP/hostname/FQDN match, inventory row).
+  Name similarity is never evidence.
+- `identity_conflicts.R` — configured-vs-discovered disagreements are
+  surfaced, never silently rewritten.
+- `identity_discovery.R` — agent identity pull + Slurm identity-map
+  refresh; COPS-side SSH reachability selects `ssh_host`, never the agent.
+
+Resolution order: `asset_id` → registry aliases → authoritative Slurm
+identity → validated inventory → compat transforms (`cops_slurm_name()` /
+`cops_legacy_name()` / prefix heuristics — every hit is logged to
+`compat_fallbacks` so phase-18 removal is data-driven).
+
+### Enrollment + mTLS
+
+```
+dnf install -y cops-target-agent
+cops-agent setup --profile compute --server https://copmgmt \
+    --enrollment-token '<one-time-token>' [--ca-cert /path/to/ca.crt]
+```
+
+`setup` generates the key/CSR on the node (private key never leaves), the
+COPS CA signs it via `POST /api/v1/agents/enroll`, and the agent presents
+the cert for mTLS.  `--ca-cert` pins the enrollment CA so bootstrap never
+runs `CERT_NONE`; without it the first enrollment is unauthenticated TLS
+(token-authenticated at the application layer).
+
+Signed certificates carry DNS SANs for the hostname, FQDN and short
+aliases (the CSR requests them; `cops_agent_sign_csr` copies them into the
+cert via an openssl extfile).  After enrollment the agent serves **HTTPS
+only** on 3835 — plain http connections reset, and every R-side call site
+(collection, Slurm, VM, host actions, identity discovery) selects
+`http`/`https` per asset via `cops_agent_scheme()` +
+`cops_agent_url()`/`cops_agent_url_for_host()`.
+
+Management POSTs (update / reboot / shutdown / VM) authenticate by TLS
+peer certificate — there is no agent-side action token on enrolled nodes.
+`cops_agent_mgmt_identity()` lazily issues a `CN=cops-mgmt` client cert
+signed by the agent CA (`/etc/cops-hpc-ops/agent-ca/`), and the curl
+helpers send `--cacert/--cert/--key` through `cops_agent_tls()`.  The
+shared `X-COPS-Token` remains only as the migration-era fallback for
+unenrolled exporters.
+
+### Heartbeat
+
+`POST /api/v1/agents/heartbeat` carries management state only (agent_id,
+profile, versions, capabilities, cert fingerprint, health) — never bulk
+telemetry.  The reply carries `desired_state` (e.g. a pending
+`desired_version`), so an offline agent picks up its queued update through
+the *same* API update flow when it reconnects.
+
+Desired-state convergence is bounded: the agent dispatches
+`agent.update` to privd under the deterministic request id
+`desired-<version>`, skips while that job is queued/running/succeeded,
+and backs off 300s after a failure.  On the management side a terminal
+job failure (`FAILED`/`UNCONFIRMED`/`ROLLED_BACK`) clears
+`desired_version`, stopping the push — retries require a new update job.
+
+### Agent updates
+
+`POST /api/v1/agents/<asset_id>/update` creates a registry job
+(`QUEUED → DISPATCHED → … → VERIFYING → SUCCESS|FAILED|UNCONFIRMED`).
+The agent validates the request (auth, target, expiry, replay), then asks
+`cops-privd` for the fixed `agent.update`.  Success requires agent
+reconnect + expected version + health — a zero dnf exit code alone is
+never success; a vanished agent is `UNCONFIRMED`.
+
+Rollout rings advance automatically: `cops-refresh` runs
+`cops-collect rollout-tick` each cycle, which dispatches the newest
+registered release to the first incomplete ring only (ring0 generic →
+ring1 canary compute → ring2 compute → ring3 vm-guest → ring4
+login/hypervisor → ring5 controller).  Completion is evidenced by
+heartbeats (`installed_version` + healthy), one attempt per asset per
+version — a failed ring stalls for operator review instead of retrying.
+
+### RPM build
+
+```
+tar czf cops-agent-1.0.0.tar.gz -C <stage> cops-agent-1.0.0   # agent/ bin/ packaging/
+rpmbuild -ba packaging/rpm/cops-target-agent.spec
+```
+
+One noarch RPM carries `cops-agent` + `cops-privd` + the exporter
+compatibility wrapper, systemd units, sysusers (`cops-agent` user),
+tmpfiles (`/var/lib/cops-agent`, `/run/cops`), and
+`/etc/cops-agent/agent.yml`.  Profiles are runtime-selectable — there is
+one RPM for every node role.
+
+### Host actions
+
+Graceful reboot/shutdown: `R/services/host_action_service.R` reuses the
+`power_safety.R` fail-closed contract (fresh evidence + DRAINED + zero
+jobs + one-shot actor/evidence-bound confirmation) and dispatches
+`host.reboot`/`host.shutdown` to the agent action endpoint.
+
+## Files
+
+```
+agent/cops_agent/          agent package (py3.6, EL8-compatible)
+bin/cops-agent             agent launcher
+bin/cops-privd             privileged broker launcher
+bin/cops-exporter          compatibility wrapper (transitional)
+packaging/rpm/             spec, systemd units, sysusers/tmpfiles, agent.yml
+R/identity/                registry, resolver, discovery, correlation, conflicts
+R/agent_store.R            enrollment tokens, CA, heartbeats, fleet, jobs, releases
+R/services/agent_*.R       service layer (perm-gated)
+R/api/routes_*.R           API dispatch
+R/agent_ui.R               Agent Management admin page + drawer agent rendering
+tests/test-agent-identity.R, test-agent-host-actions.R, test-agent-ui.R,
+tests/test_agent.py
+```
+
+## Operator UI
+
+The agent surfaces live inside the existing COPS experience — no separate
+visual language:
+
+- **Config > Agent Management** — fleet table (status pills, profile/cluster/
+  policy filters, all-identity search), enrollment-token flow, release
+  rollout by channel, update jobs, identity conflicts with resolution,
+  update policies, and compatibility-fallback telemetry.
+- **Node drawer > Agent tab** — agent status/versions/certificate/update
+  state, capabilities, and the identity card: Inventory Name, OS Hostname,
+  FQDN, SSH Host, Slurm NodeName/NodeHostName/NodeAddr and Cluster shown as
+  independent identities with provenance badges (Configured / Authoritative
+  / Verified / Discovered / Fallback).  Open conflicts surface as a banner.
+- **Profile-driven tabs** — `login` adds an Activity tab (aggregate session
+  counters only — never command history or terminal content), `hypervisor`
+  adds a Virtual Machines tab, `vm_guest` adds a guest-identity card.
+- **Node drawer > Maintenance** — the resolved SSH route (`ssh_host:port`,
+  verified) plus an Operating System section for graceful reboot/shutdown
+  through `host.*` agent actions.  The same DRAINED + zero-jobs + fresh
+  evidence interlock as BMC power applies; physical reset stays OOB.
+- **Issues** — agent offline/stale/certificate-expiring/update-failed/
+  identity-conflict records merge into the standard issues table.
+- **Rack view** — a single compact agent-health dot per node; detail stays
+  in the drawer.
+- **Inventory** — agent-discovered values render as hints under empty
+  configured cells (SSH host, high/low BW, cluster).  Configured values and
+  rack/RU/height remain administrator-controlled.
+- **Enrollment** — Config > Infrastructure > Enroll Node opens a
+  profile → one-time-token → bootstrap-command modal (`agent:enroll`
+  capability).  The retired SSH/SCP exporter installer is gone from the UI.

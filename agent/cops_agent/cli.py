@@ -1,0 +1,221 @@
+"""``cops-agent`` command-line entry point.
+
+Subcommands:
+    serve       run the agent HTTP/mTLS API (default)
+    setup       interactive or non-interactive profile+enrollment bootstrap
+    identity    print the discovered identity JSON (diagnostic)
+    heartbeat   send a single heartbeat to the management server
+    version     print agent version/build
+"""
+
+import argparse
+import json
+import sys
+
+from . import SCHEMA_VERSION, __version__
+from .config import AgentConfig, PROFILES
+from .scheduler import Scheduler
+
+
+def _register_collectors(cfg, scheduler):
+    """Wire profile collectors into the scheduler cache."""
+    from .collectors import system as system_mod
+    from .collectors import slurm as slurm_mod
+    from .collectors import identity as identity_mod
+    from .collectors import user_activity as ua_mod
+    from .collectors import virt as virt_mod
+
+    scheduler.register("cpu", system_mod.api_cpu, "fast")
+    scheduler.register("memory", system_mod.api_memory, "fast")
+    scheduler.register("network", system_mod.api_network, "fast")
+    scheduler.register("utilization", system_mod.api_utilization, "fast")
+    scheduler.register("storage", system_mod.api_storage, "medium")
+    scheduler.register("processes", system_mod.api_processes, "medium")
+    scheduler.register("users", system_mod.api_users, "medium")
+    scheduler.register("services",
+                       lambda: system_mod.api_services(None), "medium")
+    scheduler.register("inventory", system_mod.api_inventory, "slow")
+    scheduler.register("identity",
+                       lambda: identity_mod.collect_identity(cfg), "identity")
+    if cfg.collector_enabled("slurm_controller"):
+        scheduler.register(
+            "slurm_identity_map",
+            lambda: (slurm_mod.api_slurm_identity_map() or {}).get("data"),
+            "slurm")
+    if cfg.collector_enabled("user_activity"):
+        scheduler.register("user_activity",
+                           lambda: ua_mod.collect_user_activity(cfg), "medium")
+    if cfg.collector_enabled("virt_host"):
+        scheduler.register("vms",
+                           lambda: (virt_mod.api_vms(cfg) or {}).get("data"),
+                           "medium")
+
+
+def cmd_serve(args):
+    from .server import build_server
+    from .heartbeat import HeartbeatLoop
+    from .privd import privd_available
+
+    cfg = AgentConfig(path=args.config)
+    if args.port:
+        cfg.port = args.port
+    if args.address:
+        cfg.address = args.address
+    if args.profile:
+        cfg.profile = args.profile
+        cfg.profile_detected = False
+
+    scheduler = Scheduler()
+    _register_collectors(cfg, scheduler)
+    server = build_server(cfg, scheduler)
+    state = server.agent_state
+
+    hb = None
+    if cfg.server:
+        from .actions import _canonical_body  # noqa: F401
+        hb = HeartbeatLoop(
+            cfg,
+            lambda: state.identity(),
+            lambda: state.health(),
+            desired_state_fn=lambda d: _apply_desired_state(cfg, state, d))
+        hb.start()
+
+    scheduler.start()
+    sys.stderr.write(
+        "cops-agent listening on %s:%d (profile=%s version=%s privd=%s)\n"
+        % (cfg.address, cfg.port, cfg.profile, cfg.version,
+           privd_available(cfg.privd_socket)))
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        sys.stderr.write("Shutting down\n")
+    finally:
+        scheduler.stop()
+        if hb:
+            hb.stop()
+    return 0
+
+
+def _apply_desired_state(cfg, state, desired):
+    """Desired-state update — converges on the SAME authenticated update flow.
+
+    The heartbeat reply's desired agent_version triggers the identical
+    privd path a direct dispatch would use.  Only applied when the agent
+    has management-channel credentials (token or mTLS).
+    """
+    want = (desired or {}).get("agent_version")
+    if not want or str(want) == str(cfg.version):
+        return
+    if not (cfg.has_mtls() or cfg.token):
+        return
+    from .privd import privd_available, call
+    if not privd_available(cfg.privd_socket):
+        return
+    # Deterministic request_id — privd tracks one job per desired version,
+    # so the heartbeat can gate re-dispatch on job state instead of
+    # retrying a failing update every tick.
+    request_id = "desired-%s" % want
+    try:
+        st = call(cfg.privd_socket, "job.status", request_id, timeout=10)
+        job = (st or {}).get("job") or {}
+        jstate = job.get("state")
+        if jstate in ("queued", "running", "success"):
+            return
+        if jstate == "failed":
+            import time as _t
+            if _t.time() - float(job.get("updated_at") or 0) < 300:
+                return
+    except Exception:
+        pass
+    try:
+        call(cfg.privd_socket, "agent.update", request_id, timeout=30)
+        sys.stderr.write("cops-agent: desired-state update to %s accepted "
+                         "(%s)\n" % (want, request_id))
+    except Exception as e:
+        sys.stderr.write("cops-agent: desired-state update failed: %s\n" % e)
+
+
+def cmd_identity(args):
+    cfg = AgentConfig(path=args.config)
+    if args.profile:
+        cfg.profile = args.profile
+        cfg.profile_detected = False
+    from .collectors.identity import collect_identity
+    print(json.dumps(collect_identity(cfg), indent=2, sort_keys=True))
+    return 0
+
+
+def cmd_heartbeat(args):
+    cfg = AgentConfig(path=args.config)
+    if args.server:
+        cfg.server = args.server.rstrip("/")
+    if not cfg.server:
+        sys.stderr.write("no server configured (set --server or "
+                         "server: in agent.yml)\n")
+        return 2
+    from .collectors.identity import collect_identity
+    from .heartbeat import post_heartbeat
+    reply = post_heartbeat(cfg,
+                           lambda: collect_identity(cfg),
+                           lambda: {"status": "ok"})
+    print(json.dumps(reply if reply is not None else
+                     {"ok": False, "error": "no reply"}, indent=2))
+    return 0 if reply else 1
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="cops-agent",
+                                   description="COPS Target Agent")
+    parser.add_argument("--config", help="agent.yml path")
+    sub = parser.add_subparsers(dest="cmd")
+
+    p = sub.add_parser("serve", help="run the agent API")
+    p.add_argument("--port", type=int, help="listen port (default 3835)")
+    p.add_argument("--address", help="listen address")
+    p.add_argument("--profile", choices=PROFILES, help="override profile")
+    p.add_argument("--config", help="agent.yml path")
+
+    p = sub.add_parser("setup", help="profile + enrollment bootstrap")
+    p.add_argument("--profile", choices=PROFILES)
+    p.add_argument("--server")
+    p.add_argument("--ca-cert",
+                   help="CA certificate to verify the enrollment server "
+                        "with (installed as ca.crt); without it the "
+                        "bootstrap request is token-authenticated only")
+    p.add_argument("--enrollment-token")
+    p.add_argument("--non-interactive", action="store_true")
+    p.add_argument("--config", help="agent.yml path")
+    p.add_argument("--agent-id-file")
+    p.add_argument("--version")
+
+    p = sub.add_parser("identity", help="print discovered identity JSON")
+    p.add_argument("--profile", choices=PROFILES)
+    p.add_argument("--config")
+
+    p = sub.add_parser("heartbeat", help="send a single heartbeat")
+    p.add_argument("--server")
+    p.add_argument("--config")
+
+    sub.add_parser("version", help="print version")
+
+    args = parser.parse_args(argv)
+    cmd = args.cmd or "serve"
+    if cmd == "serve":
+        return cmd_serve(args)
+    if cmd == "setup":
+        from .enroll import cmd_setup
+        return cmd_setup(args)
+    if cmd == "identity":
+        return cmd_identity(args)
+    if cmd == "heartbeat":
+        return cmd_heartbeat(args)
+    if cmd == "version":
+        print("cops-agent %s (api v1, schema %s)" % (__version__,
+                                                   SCHEMA_VERSION))
+        return 0
+    parser.print_help()
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

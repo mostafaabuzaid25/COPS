@@ -92,6 +92,13 @@ run_fast_cycle() {
       echo "$(date -Iseconds) [cops-refresh] full cycle complete"
       notify_after_cycle=1
       start_report_prewarm
+      # Refresh the Target Agent identity registry from authoritative
+      # sources (Slurm identity map, registered agent identities).
+      "$BASE/bin/cops-collect" identity-refresh >/dev/null 2>&1 || true
+      # Advance the automatic agent-update rollout by one ring step.  No-op
+      # unless a release is registered and pending rings remain; policy
+      # manual/pinned/notify assets are never touched.
+      "$BASE/bin/cops-collect" rollout-tick >/dev/null 2>&1 || true
     fi
   fi
   # flock(1) keeps the lock on descriptor 9 until explicitly released. The

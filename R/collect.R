@@ -922,10 +922,17 @@ cops_collect_nodes <- function(racks = NULL) {
     low_bw <- if ("low_bw" %in% names(servers)) cops_clean_scalar(servers$low_bw[i]) else ""
     if (!nzchar(low_bw)) low_bw <- cops_legacy_name(host)
     if (!cops_validate_bmc_ipv4(bmc_ip)) bmc_ip <- cops_resolve_bmc_ip(host, low_bw)
-    # Exporter HTTP targets: all resolvable host aliases, tried in priority
-    # order (ssh_host, high_bw, low_bw, hostname).  This lets the HTTP
-    # collector fall back when only one alias is DNS-resolvable/routable.
+    # Agent/Exporter HTTP targets: all resolvable host aliases, tried in
+    # priority order.  Registry routes (verified agent/ssh endpoints) lead,
+    # then inventory aliases (ssh_host, high_bw, low_bw, hostname) — this
+    # lets the HTTP collector fall back when only one alias is routable.
+    reg_names <- character(0)
+    if (exists("cops_registry_canonical_names")) {
+      reg_names <- tryCatch(cops_registry_canonical_names(host),
+                            error = function(e) character(0))
+    }
     target_cands <- list(
+      reg_names,
       if ("ssh_host" %in% names(servers)) cops_clean_scalar(servers$ssh_host[i]) else "",
       if ("high_bw" %in% names(servers)) cops_clean_scalar(servers$high_bw[i]) else "",
       if ("low_bw" %in% names(servers)) cops_clean_scalar(servers$low_bw[i]) else "",
@@ -3359,8 +3366,11 @@ cops_slurm_exporter_batch <- function(host, port = 3835L, timeout = 300L) {
     return(list(ok = FALSE, message = "no exporter host configured",
                 stdout = "", status = 127L, stderr = "", timed_out = FALSE))
   }
-  url <- sprintf("http://%s:%d/slurm", host, as.integer(port))
-  handle <- curl::new_handle(timeout = timeout, connecttimeout = 10)
+  url <- cops_agent_url_for_host(host, "/slurm", port)
+  tls <- cops_agent_tls()
+  handle <- curl::new_handle(timeout = timeout, connecttimeout = 10,
+                           cainfo = tls$ca,
+                           sslcert = tls$cert, sslkey = tls$key)
   resp <- tryCatch(curl::curl_fetch_memory(url, handle = handle),
                    error = function(e) e)
   if (inherits(resp, "error")) {
@@ -3691,6 +3701,14 @@ cops_node_cluster <- function(hostname, node_clusters = NULL, racks = NULL) {
   slurm <- cops_slurm_name(hostname)
   legacy <- cops_legacy_name(hostname)
 
+  # Agent Registry cluster is authoritative when an agent/Slurm identity map
+  # has correlated this asset (Target Agent architecture).
+  if (exists("cops_identity_cluster")) {
+    reg <- tryCatch(cops_identity_cluster(hostname, node_clusters, racks),
+                    error = function(e) NULL)
+    if (!is.null(reg) && nzchar(reg)) return(reg)
+  }
+
   # Cached Slurm mapping is authoritative.
   if (!is.null(node_clusters) && length(node_clusters) > 0) {
     for (n in c(slurm, legacy, hostname)) {
@@ -3707,12 +3725,23 @@ cops_node_cluster <- function(hostname, node_clusters = NULL, racks = NULL) {
     }
   }
 
-  # Prefix heuristics for common node families (configuration-aware, but robust).
+  # COMPATIBILITY ONLY — prefix heuristics for unmigrated nodes.  Every hit
+  # is logged to the registry compat_fallbacks table; authoritative Slurm
+  # cluster membership (identity map) is the replacement.
   low <- tolower(slurm)
-  if (grepl("^(classct|classc)[0-9]", low)) return("markov")
-  if (grepl("^(class|comp)[0-9]", low) || grepl("^(smp|dtn|cgpu|cradle)[0-9]", low)) return("markov03")
-  if (grepl("^(gput|dgxt|cgput|aisct|aisciit)[0-9]", low)) return("pioneer")
-  if (grepl("^(gpu)[0-9]", low)) return("pioneer")
+  compat_cluster <- NULL
+  if (grepl("^(classct|classc)[0-9]", low)) compat_cluster <- "markov"
+  else if (grepl("^(class|comp)[0-9]", low) || grepl("^(smp|dtn|cgpu|cradle)[0-9]", low)) compat_cluster <- "markov03"
+  else if (grepl("^(gput|dgxt|cgput|aisct|aisciit)[0-9]", low)) compat_cluster <- "pioneer"
+  else if (grepl("^(gpu)[0-9]", low)) compat_cluster <- "pioneer"
+  if (!is.null(compat_cluster)) {
+    tryCatch({
+      if (exists("cops_compat_log")) {
+        cops_compat_log("cluster_prefix", hostname, compat_cluster)
+      }
+    }, error = function(e) NULL)
+    return(compat_cluster)
+  }
 
   NULL
 }

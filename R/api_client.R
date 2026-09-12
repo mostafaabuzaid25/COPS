@@ -119,7 +119,9 @@ cops_load_integrations <- function() {
     inventory = list(enabled = TRUE, api_url = "", timeout = 30),
     network = list(enabled = TRUE, api_url = "", timeout = 30),
     alerting = list(enabled = TRUE, api_url = "", timeout = 10),
-    reporting = list(enabled = TRUE, api_url = "", timeout = 60)
+    reporting = list(enabled = TRUE, api_url = "", timeout = 60),
+    agent = list(enabled = TRUE, server = "", port = 3835,
+                 update_channel = "production", rollout = "manual")
   )
   site <- if (exists("cops_site")) tryCatch(cops_site(), error = function(e) list()) else list()
   path <- file.path(Sys.getenv("COPS_APP_DIR", "/opt/COPS"), "config", "integrations.yml")
@@ -341,8 +343,11 @@ COPS_POWER_COMMANDS <- c("on" = "Power on", "off" = "Power off",
 # code appended 't' to prefixes that already ended in one, producing names
 # like `gputt063`, so the transform is now guarded in both directions.
 
-#' Convert a legacy/base name to its Slurm form (node01 -> nodet01).
-#' Names that are already in Slurm form are returned unchanged.
+#' DEPRECATED / COMPATIBILITY ONLY — legacy/base name to Slurm form
+#' (node01 -> nodet01).  Do NOT call this to produce an identity: the Target
+#' Agent + Slurm identity map provide authoritative NodeName.  This remains
+#' only as a lookup-key fallback for unmigrated nodes; every successful
+#' compat resolution is recorded in the registry compat_fallbacks table.
 cops_slurm_name <- function(node) {
   if (is.null(node) || !nzchar(node)) return(node)
   m <- regmatches(node, regexec("^([a-zA-Z]+)([0-9].*)$", node, perl = TRUE))[[1]]
@@ -355,8 +360,10 @@ cops_slurm_name <- function(node) {
   paste0(prefix, "t", rest)
 }
 
-#' Convert a Slurm name to its legacy form (nodet01 -> node01).
-#' Names with no 't' before the digits are returned unchanged.
+#' DEPRECATED / COMPATIBILITY ONLY — Slurm name to legacy form
+#' (nodet01 -> node01).  See cops_slurm_name(): lookup-key fallback only,
+#' never an identity authority.  Scheduled for removal in phase 18 once
+#' compat_fallbacks telemetry shows it is no longer needed.
 cops_legacy_name <- function(node) {
   if (is.null(node) || !nzchar(node)) return(node)
   m <- regmatches(node, regexec("^([a-zA-Z]+)t([0-9].*)$", node, perl = TRUE))[[1]]
@@ -369,16 +376,84 @@ cops_legacy_name <- function(node) {
 }
 
 #' Resolve any name form to the key actually present in the snapshot.
-#' Returns NULL when neither form exists, so callers can report honestly
+#' Resolution order: direct hit -> Agent Registry aliases (authoritative,
+#' short-TTL memoized) -> COMPAT naming-convention transforms (logged).
+#' Returns NULL when nothing resolves, so callers can report honestly
 #' instead of rendering an empty node.
 cops_resolve_node <- function(name, nodes) {
   if (is.null(name) || !nzchar(name) || is.null(nodes)) return(NULL)
   if (!is.null(nodes[[name]])) return(name)
+  reg <- cops_registry_canonical_names(name)
+  for (n in reg) {
+    if (!is.null(nodes[[n]])) return(n)
+  }
   slurm <- cops_slurm_name(name)
-  if (!identical(slurm, name) && !is.null(nodes[[slurm]])) return(slurm)
+  if (!identical(slurm, name) && !is.null(nodes[[slurm]])) {
+    cops_compat_log("snapshot_key", name, slurm)
+    return(slurm)
+  }
   legacy <- cops_legacy_name(name)
-  if (!identical(legacy, name) && !is.null(nodes[[legacy]])) return(legacy)
+  if (!identical(legacy, name) && !is.null(nodes[[legacy]])) {
+    cops_compat_log("snapshot_key", name, legacy)
+    return(legacy)
+  }
   NULL
+}
+
+# Memoized alias->canonical-names cache (registry may be absent in tests).
+.cops_registry_name_cache <- new.env(parent = emptyenv())
+.cops_registry_name_cache_time <- 0
+
+#' All canonical names an alias may map to (registry + its own forms).
+#' Returns character(0) quickly when the registry is unavailable.
+cops_registry_canonical_names <- function(name) {
+  if (!exists("cops_registry_alias_lookup") ||
+      !exists("cops_registry_get_asset")) return(character(0))
+  now <- as.numeric(Sys.time())
+  if (now - .cops_registry_name_cache_time > 5) {
+    rm(list = ls(.cops_registry_name_cache), envir = .cops_registry_name_cache)
+    .cops_registry_name_cache_time <- now
+  }
+  key <- tolower(as.character(name))
+  hit <- .cops_registry_name_cache[[key]]
+  if (!is.null(hit)) return(hit)
+  out <- tryCatch({
+    a <- cops_registry_alias_lookup(key)
+    if (is.null(a)) return(character(0))
+    asset <- cops_registry_get_asset(a$asset_id)
+    if (is.null(asset)) return(character(0))
+    unique(c(cops_registry_str(asset$inventory_name),
+             cops_registry_str(asset$os_hostname),
+             cops_registry_str(asset$slurm_name),
+             cops_registry_str(asset$fqdn)))
+  }, error = function(e) character(0))
+  out <- out[!is.na(out) & nzchar(out)]
+  .cops_registry_name_cache[[key]] <- out
+  out
+}
+
+#' Record a compatibility-fallback use (registry table + message).
+#' No-op when the registry isn't loaded — never breaks the runtime path.
+cops_compat_log <- function(field, input, resolved) {
+  tryCatch({
+    if (exists("cops_registry_compat_hit")) {
+      cops_registry_compat_hit(field, input, resolved)
+    }
+  }, error = function(e) NULL)
+  invisible(TRUE)
+}
+
+#' Authoritative Slurm NodeName for a node.
+#' Uses the Identity Resolver (registry slurm_name / identity-map alias)
+#' when the identity modules are loaded; falls back to the compatibility
+#' transform standalone.  Runtime callers must use THIS, never
+#' cops_slurm_name() directly.
+cops_resolve_slurm_node_name <- function(node) {
+  if (exists("cops_identity_slurm_name")) {
+    return(tryCatch(cops_identity_slurm_name(node),
+                    error = function(e) cops_slurm_name(node)))
+  }
+  cops_slurm_name(node)
 }
 
 
@@ -436,12 +511,15 @@ cops_exporter_slurm_action <- function(cluster, node, action, reason = "",
                                "(COPS_EXPORTER_TOKEN or",
                                "/etc/cops-hpc-ops/exporter.token)")))
   }
-  url <- sprintf("http://%s:%d/api/v1/slurm/nodes/%s/%s", ep$host, ep$port,
-                 utils::URLencode(node, reserved = TRUE), action)
+  url <- cops_agent_url_for_host(ep$host, sprintf(
+    "/api/v1/slurm/nodes/%s/%s",
+    utils::URLencode(node, reserved = TRUE), action), ep$port)
   body <- jsonlite::toJSON(list(reason = cops_or_dash(reason, ""),
                                 actor = cops_or_dash(actor, "")),
                            auto_unbox = TRUE)
-  res <- cops_curl_post_json(url, token, as.character(body))
+  tls <- cops_agent_tls()
+  res <- cops_curl_post_json(url, token, as.character(body),
+                             ca = tls$ca, cert = tls$cert, key = tls$key)
   list(ok = isTRUE(res$ok), output = res$output,
        exit_code = if (isTRUE(res$ok)) 0L else 1L)
 }
@@ -453,8 +531,10 @@ cops_exporter_slurm_nodes <- function(cluster) {
     return(list(ok = FALSE, output = sprintf("Cluster '%s' has no exporter host", cluster)))
   }
   token <- cops_exporter_token()
-  url <- sprintf("http://%s:%d/api/v1/slurm/nodes", ep$host, ep$port)
-  cops_curl_get_json(url, token = token, timeout = 30L)
+  url <- cops_agent_url_for_host(ep$host, "/api/v1/slurm/nodes", ep$port)
+  tls <- cops_agent_tls()
+  cops_curl_get_json(url, token = token, timeout = 30L,
+                     ca = tls$ca, cert = tls$cert, key = tls$key)
 }
 
 #' Confirm a node's Slurm state by re-reading the exporter node list.
@@ -476,7 +556,7 @@ cops_slurm_confirm_state <- function(node) {
   res <- cops_exporter_slurm_nodes(cluster)
   if (!isTRUE(res$ok)) return(list(ok = FALSE, state = "", reason = res$output))
 
-  slurm_node <- cops_slurm_name(node)
+  slurm_node <- cops_resolve_slurm_node_name(node)
   nodes <- if (is.list(res$output) && !is.null(res$output$nodes)) res$output$nodes else res$output
   if (!is.list(nodes) || length(nodes) == 0L) {
     return(list(ok = FALSE, state = "", reason = "Exporter returned empty node list"))
@@ -507,7 +587,8 @@ cops_slurm_confirm_state <- function(node) {
 }
 
 #' Lightweight POST helper using the system curl binary.
-cops_curl_post_json <- function(url, token, body) {
+cops_curl_post_json <- function(url, token, body, raw = FALSE, ca = NULL,
+                                cert = NULL, key = NULL) {
   bin <- Sys.which("curl")
   if (!nzchar(bin)) {
     return(list(ok = FALSE, output = "curl command not found"))
@@ -520,7 +601,13 @@ cops_curl_post_json <- function(url, token, body) {
   }, add = TRUE)
   writeLines(body, body_file)
   writeLines(paste0("X-COPS-Token: ", token), hdr_file)
+  ca_args <- if (!is.null(ca) && file.exists(ca))
+    c("--cacert", shQuote(ca)) else character(0)
+  cert_args <- if (!is.null(cert) && !is.null(key) &&
+                   file.exists(cert) && file.exists(key))
+    c("--cert", shQuote(cert), "--key", shQuote(key)) else character(0)
   args <- c("-s", "-S", "-m", "30", "--connect-timeout", "10",
+            ca_args, cert_args,
             "-X", "POST",
             "-H", shQuote("Content-Type: application/json"),
             "-H", shQuote(paste0("@", hdr_file)),
@@ -536,6 +623,9 @@ cops_curl_post_json <- function(url, token, body) {
   if (is.null(parsed)) {
     return(list(ok = FALSE, output = text))
   }
+  if (isTRUE(raw)) {
+    return(list(ok = isTRUE(parsed$ok), output = parsed))
+  }
   if (isTRUE(parsed$ok)) {
     msg <- if (!is.null(parsed$data$output)) parsed$data$output else text
     return(list(ok = TRUE, output = msg))
@@ -544,13 +634,100 @@ cops_curl_post_json <- function(url, token, body) {
   list(ok = FALSE, output = msg)
 }
 
+# ---------------------------------------------------------------------------
+# Agent transport helpers — scheme-aware URLs + TLS args for enrolled
+# agents.  These live here (not in agent_store.R) because agent-facing
+# call sites exist below the registry layer; optional registry/CA deps are
+# resolved through exists()/tryCatch so this file stays self-contained.
+# ---------------------------------------------------------------------------
+
+cops_agent_route <- function(asset) {
+  if (is.null(asset)) return(NULL)
+  routes <- tryCatch(jsonlite::fromJSON(
+    as.character(asset$routes_json %||% "{}")), error = function(e) list())
+  for (cand in c(routes$agent, asset$fqdn, asset$ssh_host,
+                 asset$os_hostname, asset$inventory_name)) {
+    if (!is.null(cand) && !is.na(cand) && nzchar(as.character(cand))) {
+      return(as.character(cand))
+    }
+  }
+  NULL
+}
+
+#' Enrolled agents wrap the whole listener in TLS; pre-enrollment endpoints
+#' are plain HTTP.  Scheme follows certificate presence on the asset record.
+cops_agent_scheme <- function(asset) {
+  if (is.null(asset)) return("http")
+  sstr <- if (exists("cops_registry_str")) cops_registry_str else as.character
+  serial <- tryCatch(sstr(asset$certificate_serial), error = function(e) NA)
+  fp <- tryCatch(sstr(asset$certificate_fingerprint), error = function(e) NA)
+  if ((!is.na(serial) && nzchar(serial)) ||
+      (!is.na(fp) && nzchar(fp))) {
+    return("https")
+  }
+  "http"
+}
+
+#' CA bundle used to verify agent certificates (the enrollment CA lives on
+#' the management host).  NULL when no CA exists yet -> plain http anyway.
+cops_agent_ca <- function() {
+  if (!exists("cops_agent_ca_paths")) return(NULL)
+  ca <- tryCatch(cops_agent_ca_paths()$ca_crt, error = function(e) NULL)
+  if (!is.null(ca) && file.exists(ca)) ca else NULL
+}
+
+#' Build the management-facing URL for an asset endpoint.  Uses the
+#' registered route, TLS when the asset is enrolled.
+cops_agent_url <- function(asset, path, port = 3835L) {
+  host <- cops_agent_route(asset)
+  if (is.null(host)) return(NULL)
+  host <- sub(":.*$", "", as.character(host))
+  sprintf("%s://%s:%d%s", cops_agent_scheme(asset), host,
+          as.integer(port), path)
+}
+
+#' Scheme-aware endpoint URL when only a host name/IP is known (legacy
+#' exporter call sites).  Enrolled agents serve TLS; everything else stays
+#' plain HTTP — identical to the pre-enrollment behaviour.
+cops_agent_url_for_host <- function(host, path, port = 3835L) {
+  host <- sub(":.*$", "", sub("^[^@]+@", "",
+                              cops_or_dash(as.character(host), "")))
+  scheme <- "http"
+  hit <- if (exists("cops_registry_alias_lookup")) {
+    tryCatch(cops_registry_alias_lookup(host), error = function(e) NULL)
+  }
+  if (!is.null(hit) && exists("cops_registry_get_asset")) {
+    asset <- tryCatch(cops_registry_get_asset(hit$asset_id),
+                      error = function(e) NULL)
+    if (!is.null(asset)) scheme <- cops_agent_scheme(asset)
+  }
+  sprintf("%s://%s:%d%s", scheme, host, as.integer(port), path)
+}
+
+#' TLS args for agent-facing curl calls: CA verify + management client
+#' identity for enrolled (https) assets; NULL set for plain-http legacy.
+#' cops_agent_mgmt_identity() is defined in R/agent_store.R — when it is
+#' unavailable this still returns the CA bundle alone.
+cops_agent_tls <- function(asset = NULL) {
+  if (!is.null(asset) && !identical(cops_agent_scheme(asset), "https")) {
+    return(list(ca = NULL, cert = NULL, key = NULL))
+  }
+  ca <- cops_agent_ca()
+  id <- if (exists("cops_agent_mgmt_identity")) {
+    tryCatch(cops_agent_mgmt_identity(), error = function(e) NULL)
+  }
+  if (is.null(id)) return(list(ca = ca, cert = NULL, key = NULL))
+  list(ca = ca, cert = id$cert, key = id$key)
+}
+
 #' Lightweight GET helper using the system curl binary.
 #'
 #' The R `curl` package can fail inside the Shiny process with libcurl
 #' "unknown option" errors on this host, while the system `curl` binary is
 #' reliable.  Headers with secrets are passed via a temp header file (-H @file)
 #' so the token never appears in a process list.
-cops_curl_get_json <- function(url, token = "", timeout = 30L) {
+cops_curl_get_json <- function(url, token = "", timeout = 30L, ca = NULL,
+                               cert = NULL, key = NULL) {
   bin <- Sys.which("curl")
   if (!nzchar(bin)) {
     return(list(ok = FALSE, output = "curl command not found"))
@@ -563,8 +740,13 @@ cops_curl_get_json <- function(url, token = "", timeout = 30L) {
     writeLines(paste0("X-COPS-Token: ", token), hdr)
     hdr_args <- c("-H", shQuote(paste0("@", hdr)))
   }
+  ca_args <- if (!is.null(ca) && file.exists(ca))
+    c("--cacert", shQuote(ca)) else character(0)
+  cert_args <- if (!is.null(cert) && !is.null(key) &&
+                   file.exists(cert) && file.exists(key))
+    c("--cert", shQuote(cert), "--key", shQuote(key)) else character(0)
   args <- c("-s", "-S", "-m", as.character(timeout), "--connect-timeout", "10",
-            hdr_args, url)
+            ca_args, cert_args, hdr_args, url)
   out <- system2(bin, args, stdout = TRUE, stderr = TRUE)
   if (!is.null(attr(out, "status"))) {
     return(list(ok = FALSE, output = paste(out, collapse = " ")))
@@ -619,8 +801,10 @@ cops_exporter_status_check <- function(host, port = NULL, token = "", timeout = 
     is.null(attr(out, "status")) && length(out) > 0L && nzchar(out[1L])
   }, error = function(e) TRUE)
 
-  url <- sprintf("http://%s:%d/api/v1/health", host, as.integer(port))
-  res <- cops_curl_get_json(url, token = token, timeout = timeout)
+  url <- cops_agent_url_for_host(host, "/api/v1/health", port)
+  tls <- cops_agent_tls()
+  res <- cops_curl_get_json(url, token = token, timeout = timeout,
+                            ca = tls$ca, cert = tls$cert, key = tls$key)
   if (!isTRUE(res$ok)) {
     txt <- tolower(cops_or_dash(res$output, ""))
     reason <- if (grepl("403|forbidden|unauthorized|authentication", txt)) {
@@ -739,8 +923,9 @@ cops_exporter_slurm_cluster_name <- function(host, port = NULL) {
     port <- suppressWarnings(as.integer(Sys.getenv("COPS_EXPORTER_PORT", "3835")))
     if (is.na(port) || port < 1L) port <- 3835L
   }
-  url <- sprintf("http://%s:%d/api/v1/slurm/cluster_name", host, as.integer(port))
-  res <- cops_curl_get_json(url)
+  url <- cops_agent_url_for_host(host, "/api/v1/slurm/cluster_name", port)
+  tls <- cops_agent_tls()
+  res <- cops_curl_get_json(url, ca = tls$ca, cert = tls$cert, key = tls$key)
   if (!isTRUE(res$ok)) return(NULL)
   name <- cops_or_dash(res$output$cluster_name, "")
   if (nzchar(name)) name else NULL
@@ -752,9 +937,11 @@ cops_exporter_slurm_job_detail <- function(cluster, jobid) {
   if (is.null(ep) || !nzchar(ep$host)) {
     return(list(ok = FALSE, output = sprintf("Cluster '%s' has no exporter host", cluster)))
   }
-  url <- sprintf("http://%s:%d/api/v1/slurm/jobs/%s", ep$host, ep$port,
-                 utils::URLencode(jobid, reserved = TRUE))
-  cops_curl_get_json(url)
+  url <- cops_agent_url_for_host(ep$host, sprintf(
+    "/api/v1/slurm/jobs/%s",
+    utils::URLencode(jobid, reserved = TRUE)), ep$port)
+  tls <- cops_agent_tls()
+  cops_curl_get_json(url, ca = tls$ca, cert = tls$cert, key = tls$key)
 }
 
 #' Fetch the original sbatch script for a job from a cluster head exporter.
@@ -767,9 +954,12 @@ cops_exporter_slurm_job_script <- function(cluster, jobid) {
   if (!nzchar(token)) {
     return(list(ok = FALSE, output = "Exporter token is not configured"))
   }
-  url <- sprintf("http://%s:%d/api/v1/slurm/jobs/%s/script", ep$host, ep$port,
-                 utils::URLencode(jobid, reserved = TRUE))
-  res <- cops_curl_get_json(url, token = token)
+  url <- cops_agent_url_for_host(ep$host, sprintf(
+    "/api/v1/slurm/jobs/%s/script",
+    utils::URLencode(jobid, reserved = TRUE)), ep$port)
+  tls <- cops_agent_tls()
+  res <- cops_curl_get_json(url, token = token, ca = tls$ca,
+                            cert = tls$cert, key = tls$key)
   if (!isTRUE(res$ok)) return(res)
   if (!is.null(res$output$script)) {
     return(list(ok = TRUE, output = res$output$script))
@@ -820,10 +1010,10 @@ cops_slurm_maintain <- function(node, action, reason = "", actor = "",
   # Exporter host resolution is delegated to cops_cluster_exporter() inside
   # cops_exporter_slurm_action(); no separate COPS_SLURM_HEADS lookup is needed.
 
-  # scontrol expects the Slurm name.  Callers now pass snapshot keys, which
-  # are already Slurm names, so this conversion is a no-op for them; it stays
-  # for callers that still hold a legacy name.
-  slurm_node <- cops_slurm_name(node)
+  # scontrol expects the authoritative Slurm NodeName.  The Identity
+  # Resolver supplies it when an agent/Slurm identity-map has registered;
+  # otherwise the compatibility transform applies (and is logged).
+  slurm_node <- cops_resolve_slurm_node_name(node)
 
   # Validate drain reason — reject shell metacharacters
   clean_reason <- ""
@@ -990,7 +1180,16 @@ cops_ssh_term_start <- function(node) {
   if (is.null(key)) {
     return(list(ok = FALSE, error = "Node not in trusted inventory"))
   }
-  ssh_target <- cops_or_dash(data$nodes[[key]]$high_bw, "")
+  # The Identity Resolver's verified ssh_host wins when an agent has
+  # registered one; merged high_bw remains the fallback for unmigrated nodes.
+  ssh_target <- ""
+  if (exists("cops_identity_ssh_host")) {
+    ssh_target <- tryCatch(cops_identity_ssh_host(node),
+                           error = function(e) "")
+  }
+  if (!nzchar(ssh_target)) {
+    ssh_target <- cops_or_dash(data$nodes[[key]]$high_bw, "")
+  }
   if (!nzchar(ssh_target)) ssh_target <- key
   if (!nzchar(ssh_target)) {
     return(list(ok = FALSE, error = "Cannot resolve SSH target"))

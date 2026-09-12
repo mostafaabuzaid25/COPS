@@ -20,10 +20,11 @@ For normal runtime telemetry COPS does not SSH to every compute node and execute
 
 | Managed target | Normal COPS transport | Where commands execute | Status |
 |---|---|---|---|
-| CPU compute node | HTTP to `cops-exporter` | Locally on that node | Current default |
-| GPU compute node | HTTP to `cops-exporter` | Locally on that node | Current default |
-| Login / utility node with exporter | HTTP to `cops-exporter` | Locally on that node | Current default |
-| Slurm head / controller | HTTP to head-node `cops-exporter` | Slurm CLI executes locally on the head | Current default |
+| CPU compute node | HTTP to `cops-agent` (Target Agent) | Locally on that node | Current default |
+| GPU compute node | HTTP to `cops-agent` | Locally on that node | Current default |
+| Login / utility node | HTTP to `cops-agent` | Locally on that node | Current default |
+| Slurm head / controller | HTTP to head-node `cops-agent` | Slurm CLI executes locally on the head | Current default |
+| Agent update / reboot / shutdown | Agent API → `cops-privd` Unix socket | Fixed ops locally on that node | Current default |
 | BMC / iDRAC telemetry | Redfish HTTPS, with LANplus fallback | Redfish runs on the BMC; `ipmitool` fallback runs locally on `<COPS_MGMT>` | Current |
 | BMC power action | COPS service → local LANplus | `ipmitool chassis power ...` runs on `<COPS_MGMT>` | Current |
 | Live in-band SEL | HTTP exporter | Local exporter invokes bounded in-band IPMI | Current |
