@@ -7,10 +7,12 @@
 # Idempotent: re-running on an enrolled, active node is a no-op.
 #
 # Configuration (env or flags):
-#   COPS_SERVER   management URL      (default http://hpcmgmt1:8001)
+#   COPS_SERVER   management URL      (default = host the script was fetched from)
 #   COPS_PROFILE  agent profile       (default compute)
-#   COPS_TOKEN    one-time enrollment token — or staged at
+#   COPS_TOKEN    enrollment token    — or staged at
 #                 /etc/cops-agent/enroll.token before running
+#   COPS_CA_PEM   CA cert PEM string  (pins TLS; else fetched once insecurely)
+#   --ca <file>   existing CA file    (skips the TOFU fetch)
 #
 # On nodes whose image purges local accounts the agent simply runs as
 # root (unit default); no cops-agent account is required.
@@ -25,6 +27,8 @@ SERVER="${COPS_SERVER:-__DEFAULT_SERVER__}"
 case "$SERVER" in *__DEFAULT_SERVER__*) SERVER="http://hpcmgmt1:8001" ;; esac
 PROFILE="${COPS_PROFILE:-compute}"
 TOKEN="${COPS_TOKEN:-}"
+CA_PEM="${COPS_CA_PEM:-}"
+CA_FILE=/etc/cops-agent/ca.crt
 TOKEN_FILE=/etc/cops-agent/enroll.token
 
 for a in "$@"; do
@@ -37,6 +41,7 @@ while [ $# -gt 0 ]; do
         --server)  SERVER="$2"; shift 2 ;;
         --profile) PROFILE="$2"; shift 2 ;;
         --token)   TOKEN="$2"; shift 2 ;;
+        --ca)      CA_FILE="$2"; shift 2 ;;
         enr-*)     shift ;;   # already captured
         [0-9a-f-]*) [ -n "$TOKEN" ] && TOKEN="$TOKEN$1"; shift ;;  # wrapped-paste fragment
         *) echo "unknown arg: $1" >&2; exit 2 ;;
@@ -56,15 +61,42 @@ if systemctl is-active --quiet cops-agent 2>/dev/null \
     exit 0
 fi
 
+mkdir -p /etc/cops-agent
+
+# 0. TLS trust first when the server is https (self-signed COPS CA):
+#    pinned CA from --ca/COPS_CA_PEM wins; else trust-on-first-use fetch.
+CA_ARG=""
+if [ "${SERVER#https://}" != "$SERVER" ]; then
+    if [ -n "$CA_PEM" ]; then
+        printf '%s\n' "$CA_PEM" > "$CA_FILE"
+    elif [ ! -s "$CA_FILE" ]; then
+        curl -fsSL --insecure "$SERVER/api/v1/agents/ca" -o "$CA_FILE" \
+            || { log "CA fetch FAILED"; exit 1; }
+    fi
+    CA_ARG="--ca-cert $CA_FILE"
+fi
+
 # 1. Package from the hosted repo (this also leaves the repo configured
 #    so `agent.update` can dnf-upgrade later).
-cat > /etc/yum.repos.d/cops-agent.repo <<EOF
+if [ -n "$CA_ARG" ]; then
+    cat > /etc/yum.repos.d/cops-agent.repo <<EOF
+[cops-agent]
+name=COPS Target Agent repository
+baseurl=$SERVER/api/v1/repo
+enabled=1
+gpgcheck=0
+sslverify=1
+sslcacert=$CA_FILE
+EOF
+else
+    cat > /etc/yum.repos.d/cops-agent.repo <<EOF
 [cops-agent]
 name=COPS Target Agent repository
 baseurl=$SERVER/api/v1/repo
 enabled=1
 gpgcheck=0
 EOF
+fi
 log "installing cops-target-agent from $SERVER"
 dnf --disablerepo='*' --enablerepo=cops-agent --refresh install -y \
     cops-target-agent || { log "dnf install FAILED"; exit 1; }
@@ -72,18 +104,6 @@ dnf --disablerepo='*' --enablerepo=cops-agent --refresh install -y \
 # 2. Enrollment token: env/flag, else staged file.
 if [ -z "$TOKEN" ] && [ -s "$TOKEN_FILE" ]; then
     TOKEN="$(cat "$TOKEN_FILE")"
-fi
-mkdir -p /etc/cops-agent
-
-# 3. Bootstrap.  Plain-http management needs no TLS flags; for https with
-#    the private COPS CA pin it explicitly (fetch CA first if missing).
-CA_ARG=""
-if [ "${SERVER#https://}" != "$SERVER" ]; then
-    if [ ! -s /etc/cops-agent/ca.crt ]; then
-        curl -fsSL "$SERVER/api/v1/agents/ca" -o /etc/cops-agent/ca.crt \
-            || { log "CA fetch FAILED"; exit 1; }
-    fi
-    CA_ARG="--ca-cert /etc/cops-agent/ca.crt"
 fi
 
 if [ -n "$TOKEN" ]; then

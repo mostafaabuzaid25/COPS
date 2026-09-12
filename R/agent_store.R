@@ -20,7 +20,7 @@ cops_agent_enroll_token_create <- function(profile = "compute",
                                            note = "",
                                            max_uses = 1L) {
   max_uses <- suppressWarnings(as.integer(max_uses))
-  if (is.na(max_uses) || max_uses < 1L) max_uses <- 1L
+  if (is.na(max_uses) || max_uses < 0L) max_uses <- 0L  # 0 = unlimited until expiry
   raw <- paste0("enr-", cops_registry_sha256(paste0(
     runif(1L), Sys.time(), Sys.getpid(), "a")), "-",
     substr(cops_registry_sha256(paste0(runif(1L), "b")), 1L, 8L))
@@ -39,7 +39,42 @@ cops_agent_enroll_token_create <- function(profile = "compute",
                 "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
          note, max_uses))
   list(token = raw, profile = profile, expires_in = ttl_sec,
-       max_uses = max_uses)
+       max_uses = max_uses,
+       ca_cert = cops_agent_ca_pem(),
+       ca_fingerprint = cops_agent_ca_fingerprint())
+}
+
+#' The agent CA certificate as a PEM string ("" when the CA does not exist).
+cops_agent_ca_pem <- function() {
+  p <- cops_agent_ca_paths()
+  if (!file.exists(p$ca_crt)) return("")
+  paste(readLines(p$ca_crt, warn = FALSE), collapse = "\n")
+}
+
+#' SHA256 fingerprint of the agent CA cert ("" when unavailable).
+cops_agent_ca_fingerprint <- function() {
+  p <- cops_agent_ca_paths()
+  if (!file.exists(p$ca_crt)) return("")
+  res <- exec_local_bash(sprintf(
+    "openssl x509 -in %s -noout -fingerprint -sha256", shQuote(p$ca_crt)))
+  sub("^.*=", "", trimws(res$stdout %||% ""))
+}
+
+#' Renew an enrollment token in place: pushes expires_at forward by
+#' `ttl_sec` and resets use_count so the same token string keeps working.
+#' Returns TRUE when the token existed.
+cops_agent_enroll_token_renew <- function(token, ttl_sec = 86400L) {
+  if (!nzchar(token %||% "")) return(FALSE)
+  con <- cops_registry_db(); cops_registry_init(con)
+  on.exit(cops_registry_close(con))
+  exp <- format(as.POSIXct(as.numeric(Sys.time()) + ttl_sec,
+                           origin = "1970-01-01", tz = "UTC"),
+                "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+  n <- cops_registry_exec(con,
+    "UPDATE enrollment_tokens SET expires_at = ?, use_count = 0,
+       used_at = NULL WHERE token_hash = ?",
+    list(exp, cops_registry_sha256(token)))
+  isTRUE(n > 0)
 }
 
 #' Consume an enrollment token.  One-time tokens (max_uses=1) die on first
@@ -61,7 +96,7 @@ cops_agent_enroll_token_consume <- function(token) {
   if (is.na(uses)) uses <- if (is.na(cops_registry_str(row$used_at))) 0L else 1L
   maxu <- suppressWarnings(as.integer(row$max_uses))
   if (is.na(maxu)) maxu <- 1L
-  if (uses >= maxu) return(NULL)
+  if (maxu > 0L && uses >= maxu) return(NULL)   # 0 = unlimited until expiry
   uses <- uses + 1L
   # used_at marks the moment the token became fully spent (or first use for
   # one-time tokens) — keeps legacy consumers' semantics intact.
@@ -69,7 +104,8 @@ cops_agent_enroll_token_consume <- function(token) {
     "UPDATE enrollment_tokens SET use_count = ?, used_at = ?
      WHERE token_hash = ?",
     list(uses,
-         if (uses >= maxu) cops_registry_now() else NA_character_,
+         if (maxu > 0L && uses >= maxu) cops_registry_now()
+         else NA_character_,
          cops_registry_sha256(token)))
   row
 }
@@ -349,9 +385,14 @@ cops_agent_status_label <- function(a) {
   upd <- as.character(a$last_update_result %||% "")
   if (identical(status, "identity_conflict")) return("Identity Conflict")
   if (identical(status, "enrollment_pending")) return("Enrollment Pending")
-  if (upd %in% c("QUEUED", "DISPATCHED", "ACCEPTED", "DOWNLOADING",
-                 "INSTALLING", "RESTARTING", "VERIFYING")) return("Updating")
-  if (upd %in% c("FAILED", "UNCONFIRMED", "ROLLED_BACK")) return("Update Failed")
+  # Version gating is opt-in while the agent is in dev — set
+  # COPS_AGENT_VERSIONING=1 to surface Updating/Update Failed states.
+  versioning <- identical(Sys.getenv("COPS_AGENT_VERSIONING", ""), "1")
+  if (versioning && upd %in% c("QUEUED", "DISPATCHED", "ACCEPTED",
+                 "DOWNLOADING", "INSTALLING", "RESTARTING", "VERIFYING"))
+    return("Updating")
+  if (versioning && upd %in% c("FAILED", "UNCONFIRMED", "ROLLED_BACK"))
+    return("Update Failed")
   if (cert_days < 30) return("Certificate Expiring")
   if (is.finite(age) && age > 3600) return("Offline")
   if (is.finite(age) && age > 300) return("Stale")

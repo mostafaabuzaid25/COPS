@@ -1586,8 +1586,11 @@ cops_api_token <- function() {
 #' answers with a JSON envelope, so the body is framed between the shared
 #' sentinels for cops_extract_json() to pick up — even on HTTP errors, where
 #' the body carries the normalized error object.
-cops_transport_http <- function(args, actor = "", reason = "", timeout = NULL) {
-  base <- sub("/+$", "", trimws(cops_or_dash(COPS_CONFIG$api_base, "")))
+cops_transport_http <- function(args, actor = "", reason = "", timeout = NULL,
+                                base = NULL) {
+  base <- sub("/+$", "", trimws(
+    if (length(base) && nzchar(as.character(base)[1L]))
+      as.character(base)[1L] else cops_or_dash(COPS_CONFIG$api_base, "")))
   if (!nzchar(base)) stop("COPS_API_BASE is not configured")
   url <- paste0(base, "/api/v1/commands")
   command <- as.character(args[1])
@@ -1645,12 +1648,15 @@ cops_error <- function(status, message, detail = NULL) {
 #' Always returns a list with $ok, $data, $error. Never throws for ordinary
 #' infrastructure failure, so the UI can render a normalized message instead of
 #' an SSH transcript.
-cops_call <- function(command, args = character(0), reason = "", actor = "", timeout = NULL) {
+cops_call <- function(command, args = character(0), reason = "", actor = "", timeout = NULL,
+                      base = NULL) {
   stopifnot(is.character(command), length(command) == 1)
   argv <- c(command, args)
 
   result <- tryCatch(
-    if (nzchar(COPS_CONFIG$api_base)) cops_transport_http(argv, actor = actor, reason = reason, timeout = timeout)
+    if (nzchar(cops_or_dash(base, "")) || nzchar(COPS_CONFIG$api_base))
+      cops_transport_http(argv, actor = actor, reason = reason,
+                          timeout = timeout, base = base)
     else cops_transport_ssh(argv),
     error = function(e) list(lines = character(0), status = -1L,
                              message = conditionMessage(e))

@@ -56,15 +56,27 @@ cops_svc_agent_enroll_token <- function(profile = "compute", actor = "",
   list(ok = TRUE, data = list(
     token = tok$token, profile = tok$profile,
     expires_in = tok$expires_in, max_uses = tok$max_uses,
+    ca_cert = tok$ca_cert, ca_fingerprint = tok$ca_fingerprint,
     bootstrap = sprintf(
-      paste0("dnf install -y cops-target-agent\n\n",
-             "cops-agent setup \\\n",
-             "  --server %s \\\n",
-             "  --profile %s \\\n",
-             "  --enrollment-token '%s'\n\n",
-             "systemctl enable --now cops-agent cops-privd"),
-      if (nzchar(server)) server else "https://copmgmt",
-      tok$profile, tok$token)))
+      paste0("curl -fsSLk https://<cops>:8001/cops-agent.sh ",
+             "-o cops-agent.sh\nbash cops-agent.sh '%s'"),
+      tok$token)))
+}
+
+#' Renew an enrollment token — same string keeps working for `ttl_sec`
+#' longer and its use_count resets.  This is the "one shared token that
+#' expires and gets re-updated" flow.
+cops_svc_agent_token_renew <- function(token, ttl_sec = 86400L,
+                                     actor = "") {
+  if (!cops_is_permitted(actor, COPS_PERMISSIONS$agent.enroll)) {
+    return(cops_error("forbidden", "Permission denied: agent.enroll"))
+  }
+  ttl_sec <- suppressWarnings(as.integer(ttl_sec))
+  if (is.na(ttl_sec) || ttl_sec < 60L) ttl_sec <- 86400L
+  if (!cops_agent_enroll_token_renew(token, ttl_sec)) {
+    return(cops_error("not_found", "unknown enrollment token"))
+  }
+  list(ok = TRUE, data = list(token = token, expires_in = ttl_sec))
 }
 
 #' Set an asset's update policy + channel (fleet Policies tab).

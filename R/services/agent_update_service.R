@@ -36,6 +36,44 @@ cops_svc_agent_update <- function(asset_id, desired_version = "latest",
                               request_id = dispatch$request_id))
 }
 
+#' Dispatch an update job to EVERY enrolled agent (fleet-wide "Update All").
+#' Skips enrollment-pending rows, pinned assets, and assets without an
+#' agent route.  Returns per-asset job ids + failure list.
+cops_svc_agent_update_all <- function(desired_version = "latest",
+                                      channel = "production", actor = "") {
+  if (!cops_is_permitted(actor, COPS_PERMISSIONS$agent.update)) {
+    return(cops_error("forbidden", "Permission denied: agent.update"))
+  }
+  fleet <- cops_agent_fleet()
+  if (!is.data.frame(fleet) || !nrow(fleet)) {
+    return(cops_error("not_found", "no enrolled agents"))
+  }
+  dispatched <- character(0)
+  failed <- list()
+  for (i in seq_len(nrow(fleet))) {
+    a <- as.list(fleet[i, , drop = FALSE])
+    aid <- as.character(a$asset_id %||% "")
+    if (!nzchar(cops_registry_str(a$agent_id))) next
+    if (identical(as.character(a$status), "enrollment_pending")) next
+    if (identical(as.character(a$update_policy %||% ""), "pinned")) next
+    job_id <- cops_agent_update_job_create(aid, actor,
+                                           desired_version, channel)
+    d <- cops_agent_dispatch_update(a, job_id, desired_version, channel)
+    if (isTRUE(d$ok)) {
+      cops_agent_update_job_state(job_id, "DISPATCHED",
+                                  d$request_id %||% "")
+      dispatched <- c(dispatched, job_id)
+    } else {
+      cops_agent_update_job_state(job_id, "FAILED", d$message %||% "")
+      failed[[aid]] <- d$message %||% "dispatch failed"
+    }
+  }
+  list(ok = TRUE, data = list(
+    desired_version = desired_version, channel = channel,
+    dispatched = length(dispatched), job_ids = dispatched,
+    failed = failed))
+}
+
 #' POST the update action to the agent over its registered route.
 cops_agent_dispatch_update <- function(asset, job_id, desired_version,
                                        channel) {

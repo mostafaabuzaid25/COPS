@@ -50,7 +50,9 @@ Environment:
 import json
 import os
 import re
+import socket
 import socketserver
+import ssl
 import subprocess
 import threading
 from datetime import datetime, timezone
@@ -62,6 +64,15 @@ COLLECT = os.path.join(BASE, "bin", "cops-collect")
 ADDRESS = os.environ.get("COPS_API_ADDRESS", "127.0.0.1")
 PORT = int(os.environ.get("COPS_API_PORT", "8000"))
 AGENT_EDGE = os.environ.get("COPS_AGENT_EDGE", "")
+
+# Read-only commands a remote UI may dispatch through the agent-edge listener.
+# These run as unprivileged reads against the registry — no action commands.
+EDGE_READ_COMMANDS = {
+    "agent-list",
+    "agent-get",
+    "agent-resolve",
+    "identity-conflicts",
+}
 CMD_TIMEOUT = int(os.environ.get("COPS_API_CMD_TIMEOUT", "180"))
 COLLECTION_FILE = os.environ.get(
     "COPS_COLLECTION_FILE", "/etc/cops-hpc-ops/collection/merged/all.json")
@@ -70,6 +81,11 @@ REPO_DIR = os.environ.get(
     "COPS_AGENT_REPO_DIR", "/var/lib/cops/agent-repo")
 AGENT_CA_FILE = os.environ.get(
     "COPS_AGENT_CA_FILE", "/etc/cops-hpc-ops/agent-ca/ca.crt")
+AGENT_CA_KEY = os.environ.get(
+    "COPS_AGENT_CA_KEY", "/etc/cops-hpc-ops/agent-ca/ca.key")
+EDGE_CERT = os.path.join(os.path.dirname(AGENT_CA_FILE), "edge.crt")
+EDGE_KEY = os.path.join(os.path.dirname(AGENT_CA_FILE), "edge.key")
+EDGE_TLS = os.environ.get("COPS_AGENT_EDGE_TLS", "1") != "0"
 
 JSON_BEGIN = "---COPS-JSON-BEGIN---"
 JSON_END = "---COPS-JSON-END---"
@@ -97,6 +113,8 @@ COMMANDS = {
     "agent-get": {"action": False},
     "agent-update": {"action": True, "payload": True},
     "agent-enroll-token": {"action": True, "payload": True},
+    "agent-enroll-renew": {"action": True, "payload": True},
+    "agent-update-all": {"action": True, "payload": True},
     "agent-resolve": {"action": False},
     "identity-refresh": {"action": True},
     "identity-conflicts": {"action": False},
@@ -339,8 +357,10 @@ class Handler(BaseHTTPRequestHandler):
         host = self.headers.get("Host", "").strip() or \
             "%s:%d" % (self.server.server_address[0],
                        self.server.server_address[1])
-        scheme = "https" if self.headers.get(
-            "X-Forwarded-Proto", "").lower() == "https" else "http"
+        scheme = "https" if (
+            isinstance(self.request, ssl.SSLSocket) or
+            self.headers.get("X-Forwarded-Proto", "").lower() == "https"
+        ) else "http"
         body = body.replace("__DEFAULT_SERVER__",
                             "%s://%s" % (scheme, host))
         data = body.encode("utf-8")
@@ -622,6 +642,29 @@ class AgentEdgeHandler(Handler):
 
     def do_POST(self):
         path = urlparse(self.path).path.rstrip("/")
+        # Read-only command dispatch for remote UI instances (OnDemand apps
+        # running on other hosts) that cannot reach the loopback API.  Only
+        # fleet/identity READ commands are allowed; everything else 404s.
+        if path == "/api/v1/commands":
+            req = self._read_body()
+            if req is None:
+                return self._send(envelope(
+                    False, status="malformed_response",
+                    message="request body is not JSON"), 400)
+            command = req.get("command", "")
+            args = req.get("args", [])
+            if command not in EDGE_READ_COMMANDS or not isinstance(args, list):
+                return self._send(envelope(
+                    False, status="not_found",
+                    message="agent-edge: command not served",
+                    detail=str(command)), 404)
+            actor = str(req.get("actor") or
+                        self.headers.get("X-COPS-Actor") or
+                        "ui-remote")[:64]
+            obj, code = dispatch(command, [str(a) for a in args],
+                                 actor=actor,
+                                 reason=str(req.get("reason", ""))[:256])
+            return self._send(obj, code)
         if path not in ("/api/v1/agents/enroll", "/api/v1/agents/heartbeat"):
             return self._send(envelope(False, status="not_found",
                                        message="agent-edge: route not served",
@@ -658,13 +701,80 @@ class ThreadedHTTPServer(socketserver.ThreadingMixIn, HTTPServer):
     allow_reuse_address = True
 
 
+def _ensure_edge_cert(edge_host):
+    """Generate an edge server cert signed by the agent CA (SAN covers the
+    bind address plus this host's names).  Returns True when edge.crt/edge.key
+    exist and are usable."""
+    if os.path.exists(EDGE_CERT) and os.path.exists(EDGE_KEY):
+        return True
+    if not (os.path.exists(AGENT_CA_FILE) and os.path.exists(AGENT_CA_KEY)):
+        return False
+    try:
+        import ssl  # noqa: F401  (sanity — needed below anyway)
+    except ImportError:
+        return False
+    names = ["DNS:%s" % socket.gethostname(),
+             "DNS:%s" % socket.gethostname().split(".")[0]]
+    if re.match(r"^\d+\.\d+\.\d+\.\d+$", edge_host or ""):
+        names.append("IP:%s" % edge_host)
+    else:
+        names.append("DNS:%s" % edge_host)
+    san = ",".join(sorted(set(names)))
+    csr = EDGE_CERT + ".csr"
+    cmd = ("openssl genrsa -out %(k)s 2048 && "
+           "openssl req -new -key %(k)s -subj '/CN=COPS Agent Edge/O=COPS' "
+           "-addext 'subjectAltName=%(san)s' -out %(csr)s && "
+           "openssl x509 -req -in %(csr)s -CA %(ca)s -CAkey %(ck)s "
+           "-CAcreateserial -out %(c)s -days 730 -sha256 "
+           "-extensions v3_req -extfile <(printf '[v3_req]\\n"
+           "subjectAltName=%(san)s\\n') && rm -f %(csr)s") % {
+               "k": EDGE_KEY, "san": san, "csr": csr,
+               "ca": AGENT_CA_FILE, "ck": AGENT_CA_KEY, "c": EDGE_CERT}
+    rc = subprocess.call(["/bin/bash", "-c", cmd],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return rc == 0 and os.path.exists(EDGE_CERT)
+
+
+def _edge_ssl_context():
+    import ssl
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(EDGE_CERT, EDGE_KEY)
+    return ctx
+
+
+class EdgeServer(ThreadedHTTPServer):
+    """Dual-stack edge listener: peeks at the first byte of each connection
+    and wraps in TLS when it looks like a ClientHello (0x16).  Keeps legacy
+    http:// agents working while new installs go https."""
+    ssl_ctx = None
+
+    def get_request(self):
+        sock, addr = self.socket.accept()
+        if self.ssl_ctx is not None:
+            try:
+                sock.settimeout(5)
+                first = sock.recv(1, socket.MSG_PEEK)
+                sock.settimeout(None)
+            except OSError:
+                sock.close()
+                raise
+            if first[:1] == b"\x16":
+                sock = self.ssl_ctx.wrap_socket(sock, server_side=True)
+        return sock, addr
+
+
 def main():
     servers = [ThreadedHTTPServer((ADDRESS, PORT), Handler)]
     if AGENT_EDGE:
         edge_host, _, edge_port = AGENT_EDGE.rpartition(":")
-        servers.append(ThreadedHTTPServer(
+        edge_srv = EdgeServer(
             (edge_host or "0.0.0.0", int(edge_port or "8001")),
-            AgentEdgeHandler))
+            AgentEdgeHandler)
+        if EDGE_TLS and _ensure_edge_cert(edge_host):
+            edge_srv.ssl_ctx = _edge_ssl_context()
+            print("cops-api agent-edge TLS enabled "
+                  "(cert=%s)" % EDGE_CERT, flush=True)
+        servers.append(edge_srv)
         print("cops-api agent-edge listening on %s "
               "(enroll/heartbeat/ca/repo only)" % AGENT_EDGE, flush=True)
     print("cops-api listening on %s:%d (token %s)" %

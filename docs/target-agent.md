@@ -203,15 +203,22 @@ dispatch → VERIFYING → SUCCESS).
 The canonical bootstrap is `packaging/agent-repo/install.sh`, published
 to `repo/files/install.sh` by `cops-repo-publish` on every publish and
 served directly (unauthenticated) at **`GET /cops-agent.sh`** on both
-API listeners.  The served copy embeds the request's `Host` as the
-default `COPS_SERVER`, so the node auto-enrolls against whatever URL it
-fetched the script from:
+API listeners.  The edge listener is **dual-stack**: it peeks at each
+connection and wraps TLS when it sees a ClientHello, so legacy `http://`
+agents keep working while new installs go `https://` against a server
+cert signed by the agent CA (SAN covers the bind IP + hostnames).
+The served copy embeds the request's `Host` as the default `COPS_SERVER`:
 
 ```bash
-# on the node — single command, token as positional arg:
-curl -fsSL http://hpcmgmt1:8001/cops-agent.sh -o cops-agent.sh
+# on the node — https bootstrap, token as the only argument:
+curl -fsSLk https://hpcmgmt1:8001/cops-agent.sh -o cops-agent.sh
 bash cops-agent.sh '<enrollment-token>'
 ```
+
+For https the installer pins the CA: `--ca <file>` or `COPS_CA_PEM` wins,
+else it fetches `/api/v1/agents/ca` once insecurely (TOFU) and then uses
+`--cacert` for dnf (`sslcacert`) and enrollment.  The minted token record
+carries `ca_cert` (PEM string) + `ca_fingerprint` for pinning.
 
 Env/flags: `COPS_SERVER` (default = fetch host), `COPS_AGENT_PROFILE`
 (default `compute`), `COPS_TOKEN` — or pass the token as `$1`. The
@@ -220,9 +227,23 @@ script configures the dnf repo, installs `cops-target-agent`, runs
 enables `cops-agent`+`cops-privd`.  The legacy route
 `/api/v1/repo/files/install.sh` still serves the same file.
 
-Bulk tokens (`max_uses>1`, `ttl_sec`) let one token enroll N nodes —
-mint via `bin/cops-collect agent-enroll-token <payload.json>` with
-`{"profile":"compute","max_uses":N,"ttl_sec":86400}`.
+Bulk tokens (`max_uses`>1, or **0 = unlimited until expiry**, `ttl_sec`)
+let one shared token enroll the whole fleet — mint via
+`bin/cops-collect agent-enroll-token <payload.json>` with
+`{"profile":"compute","max_uses":0,"ttl_sec":86400}`.  An expired/spent
+token renews in place (same string, use_count reset):
+`bin/cops-collect agent-enroll-renew '{"token":"enr-…","ttl_sec":86400}'`.
+
+Fleet-wide update: `bin/cops-collect agent-update-all
+'{"desired_version":"latest"}'` or the **Update All Agents** button in
+Agent Management → Updates.  Version-derived fleet states (Updating /
+Update Failed) are hidden while the agent is in dev — set
+`COPS_AGENT_VERSIONING=1` to re-enable them.
+
+Remote UI instances (OnDemand on other hosts) auto-detect an empty local
+registry and read the fleet through the edge listener's read-only
+command whitelist (`agent-list`, `agent-get`, `agent-resolve`,
+`identity-conflicts`); `COPS_AGENT_API=<url>` forces the mode.
 
 `bin/cops-agent-deploy` automates it management-side — one bulk token
 for the whole list, parallel ssh/xargs:
@@ -235,9 +256,9 @@ bin/cops-agent-deploy -n host...          # mint token only (print for manual us
 xargs trial pattern:
 
 ```bash
-TOK=$(bin/cops-collect agent-enroll-token /tmp/tok.json | grep -o 'enr-[a-z0-9-]*')
+TOK=$(bin/cops-collect agent-enroll-token /tmp/tok.json | grep -o 'enr-[a-z0-9-]*' | head -1)
 printf '%s\n' comp346 comp347 | xargs -P 10 -I{} \
-  ssh -o BatchMode=yes {} "curl -fsSL http://hpcmgmt1:8001/cops-agent.sh | bash -s -- $TOK"
+  ssh -o BatchMode=yes {} "curl -fsSLk https://hpcmgmt1:8001/cops-agent.sh | bash -s -- $TOK"
 ```
 
 ### Node images that purge local accounts

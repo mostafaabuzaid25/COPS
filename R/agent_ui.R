@@ -287,9 +287,10 @@ cops_agent_ui <- function(id) {
             icon_name = "terminal",
             div(class = "cops-ds-code-block", shiny::tags$pre(
               paste0(
-"# Single node — fetch the bootstrapper and pass an enrollment token\n",
-"# (generate one below; use max_uses>1 to reuse it across nodes)\n",
-"curl -fsSL http://<cops>:8001/cops-agent.sh -o cops-agent.sh\n",
+"# Single node — https bootstrap, token as the only argument\n",
+"# (generate one below; max_uses>1 or 0=unlimited shares it across nodes;\n",
+"#  the minted token record carries the CA cert string for pinning)\n",
+"curl -fsSLk https://<cops>:8001/cops-agent.sh -o cops-agent.sh\n",
 "bash cops-agent.sh '<token>'\n\n",
 "# Optional env overrides:\n",
 "#   COPS_AGENT_PROFILE=<compute|login|controller|vm_guest|hypervisor|generic>\n",
@@ -328,9 +329,15 @@ cops_agent_ui <- function(id) {
           shiny::br(),
           cops_config_panel(
             "Release rollout",
-            subtitle = "Registered releases and per-channel rollout. Critical systems stay on manual/pinned policy — there is no fleet-wide update button.",
+            subtitle = "Registered releases and per-channel rollout. Pinned assets are always skipped.",
             icon_name = "upload",
-            shiny::uiOutput(ns("rollout_summary"))),
+            shiny::uiOutput(ns("rollout_summary")),
+            shiny::fluidRow(
+              shiny::column(2, shiny::br(), shiny::actionButton(
+                ns("upd_all_go"), "Update All Agents",
+                icon = shiny::icon("rocket"),
+                class = "btn btn-sm btn-warning"))),
+            shiny::uiOutput(ns("upd_all_out"))),
           cops_config_panel(
             "Request an agent update",
             subtitle = "The target performs dnf update cops-target-agent through the agent update API.",
@@ -520,6 +527,61 @@ cops_agent_rack_dot <- function(node_name, state_map) {
        title = sprintf("Agent: %s", lab))
 }
 
+#' Agent read path: in-process services on the management host, or the
+#' read-only command whitelist on the agent-edge listener when the local
+#' registry is empty/absent (remote UI instances — e.g. OnDemand apps on
+#' other hosts — whose local registry is empty).  COPS_AGENT_API forces
+#' the mode explicitly: a URL for remote, "" for in-process.
+cops_registry_local_ready <- function() {
+  p <- tryCatch(cops_registry_path(), error = function(e) "")
+  if (!nzchar(p) || !file.exists(p)) return(FALSE)
+  tryCatch({
+    con <- DBI::dbConnect(RSQLite::SQLite(), p)
+    on.exit(DBI::dbDisconnect(con))
+    n <- tryCatch(
+      DBI::dbGetQuery(con, "SELECT COUNT(*) n FROM assets")$n[1],
+      error = function(e) 0L)
+    isTRUE(n > 0)
+  }, error = function(e) FALSE)
+}
+
+cops_agent_api_base <- function() {
+  env <- Sys.getenv("COPS_AGENT_API", NA)
+  if (!is.na(env)) return(trimws(env))
+  if (cops_registry_local_ready()) return("")
+  Sys.getenv("COPS_MGMT_EDGE", "http://hpcmgmt1:8001")
+}
+
+cops_agent_api <- function(local, command, args = character(0),
+                           actor = "") {
+  base <- cops_agent_api_base()
+  if (nzchar(base)) {
+    return(cops_call(command, args = args, actor = actor, base = base))
+  }
+  local()
+}
+
+#' Convert a simplifyVector=FALSE list-of-rows payload back to a
+#' data.frame (remote-mode responses arrive as JSON row lists).
+cops_rows_to_df <- function(rows) {
+  if (is.data.frame(rows)) return(rows)
+  if (!is.list(rows) || !length(rows)) return(data.frame())
+  nms <- unique(unlist(lapply(rows, names), use.names = FALSE))
+  if (!length(nms)) return(data.frame())
+  mat <- lapply(rows, function(r) {
+    lapply(nms, function(n) {
+      v <- r[[n]]
+      if (is.null(v) || !length(v)) return(NA)
+      if (is.list(v)) v <- as.character(jsonlite::toJSON(v, auto_unbox = TRUE))
+      v[[1]]
+    })
+  })
+  df <- as.data.frame(do.call(rbind, mat), stringsAsFactors = FALSE,
+                      check.names = FALSE)
+  names(df) <- nms
+  df
+}
+
 #' Aliases grouped per asset_id for fleet search.
 cops_agent_alias_map <- function() {
   tryCatch({
@@ -546,22 +608,30 @@ cops_agent_server <- function(id, actor) {
     compat <- shiny::reactiveVal(data.frame())
     alias_map <- shiny::reactiveVal(list())
 
+    remote <- function() nzchar(cops_agent_api_base())
     refresh_all <- function() {
-      res <- cops_svc_agent_list(who())
+      res <- cops_agent_api(function() cops_svc_agent_list(who()),
+                            "agent-list", actor = who())
       if (isTRUE(res$ok)) {
-        fleet(res$data$agents %||% data.frame())
+        fleet(cops_rows_to_df(res$data$agents))
         fleet_error(NULL)
       } else {
         fleet_error(res$error$message %||% "fleet unavailable")
       }
       alias_map(cops_agent_alias_map())
-      cres <- cops_svc_identity_conflicts(actor = who())
+      cres <- cops_agent_api(
+        function() cops_svc_identity_conflicts(actor = who()),
+        "identity-conflicts", actor = who())
       if (isTRUE(cres$ok)) {
-        conflicts(cres$data$conflicts %||% data.frame())
+        conflicts(cops_rows_to_df(cres$data$conflicts))
       }
-      kres <- cops_svc_identity_compat_report(actor = who())
-      if (isTRUE(kres$ok)) {
-        compat(kres$data$fallbacks %||% data.frame())
+      if (remote()) {
+        compat(data.frame())   # no read-only edge command yet
+      } else {
+        kres <- cops_svc_identity_compat_report(actor = who())
+        if (isTRUE(kres$ok)) {
+          compat(kres$data$fallbacks %||% data.frame())
+        }
       }
     }
     shiny::observeEvent(input$refresh_fleet, refresh_all(), ignoreInit = FALSE)
@@ -647,7 +717,8 @@ cops_agent_server <- function(id, actor) {
       df <- fleet_filtered()
       if (is.null(sel) || !length(sel) || !nrow(df)) return(NULL)
       asset_id <- df$asset_id[sel]
-      res <- cops_svc_agent_get(asset_id, who())
+      res <- cops_agent_api(function() cops_svc_agent_get(asset_id, who()),
+                            "agent-get", args = asset_id, actor = who())
       if (!isTRUE(res$ok)) {
         return(cops_ds_alert(res$error$message %||% "lookup failed", "warn"))
       }
@@ -721,6 +792,30 @@ cops_agent_server <- function(id, actor) {
               sum(cops_or_dash_vec(sub$update_policy) == "pinned")),
             kind = if (ring == "production") "warn" else "info")
         })))
+    })
+
+    upd_all_state <- shiny::reactiveVal(NULL)
+    shiny::observeEvent(input$upd_all_go, {
+      res <- cops_svc_agent_update_all(input$upd_version,
+                                       input$upd_channel, actor = who())
+      upd_all_state(res)
+      refresh_all()
+    })
+    output$upd_all_out <- shiny::renderUI({
+      res <- upd_all_state()
+      if (is.null(res)) return(NULL)
+      if (!isTRUE(res$ok)) {
+        return(cops_ds_alert(res$error$message %||%
+                               "fleet update failed", "bad"))
+      }
+      nfail <- length(res$data$failed %||% list())
+      cops_ds_alert(sprintf(
+        "Dispatched %d update jobs (%s / %s)%s",
+        res$data$dispatched %||% 0L,
+        cops_or_dash(res$data$desired_version, "latest"),
+        cops_or_dash(res$data$channel, "production"),
+        if (nfail) sprintf(" — %d failed dispatch", nfail) else ""),
+        if (nfail) "warn" else "good")
     })
 
     upd_state <- shiny::reactiveVal(NULL)
