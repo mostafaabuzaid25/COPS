@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="576" height="166" viewBox="0 0 576 166" role="img" aria-labelledby="title desc">
 <title id="title">CPU/GPU/login OS  &lt;- HTTP -&gt; node exporter -&gt; local OS commands</title>
 <desc id="desc">ASCII diagram: CPU/GPU/login OS  &lt;- HTTP -&gt; node exporter -&gt; local OS commands</desc>
-<rect width="100%" height="100%" fill="#0d1117"/>
-<text x="20" y="38" font-family="monospace,Consolas,Menlo,Liberation Mono,monospace" font-size="14" fill="#e6edf3" xml:space="preserve">
+<rect width="100%" height="100%" fill="#000000"/>
+<text x="20" y="38" font-family="monospace,Consolas,Menlo,Liberation Mono,monospace" font-size="14" fill="#ffffff" xml:space="preserve">
 <tspan x="20" dy="0">CPU/GPU/login OS  &lt;- HTTP -&gt; node exporter -&gt; local OS commands</tspan>
 <tspan x="20" dy="18">Slurm             &lt;- HTTP -&gt; head exporter -&gt; local Slurm commands</tspan>
 <tspan x="20" dy="18">BMC telemetry     &lt;- HTTPS Redfish / local LANplus from &lt;COPS_MGMT&gt;</tspan>

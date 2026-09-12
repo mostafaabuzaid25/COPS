@@ -8,49 +8,49 @@
  viewBox="0.00 0.00 568.93 288.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
 <g id="graph0" class="graph" transform="scale(.8834 .8834) rotate(0) translate(4 322)">
 <title>G</title>
-<polygon fill="#0d1117" stroke="transparent" points="-4,4 -4,-322 640,-322 640,4 -4,4"/>
+<polygon fill="#e8ecf2" stroke="transparent" points="-4,4 -4,-322 640,-322 640,4 -4,4"/>
 <!-- L -->
 <g id="node1" class="node">
 <title>L</title>
-<path fill="#161b22" stroke="#8b949e" stroke-width="1.2" d="M400,-318C400,-318 236,-318 236,-318 230,-318 224,-312 224,-306 224,-306 224,-294 224,-294 224,-288 230,-282 236,-282 236,-282 400,-282 400,-282 406,-282 412,-288 412,-294 412,-294 412,-306 412,-306 412,-312 406,-318 400,-318"/>
-<text text-anchor="middle" x="318" y="-296.6" font-family="system-ui" font-size="13.00" fill="#c9d1d9">Linux / SSSD identity eligibility</text>
+<path fill="#dde2e9" stroke="#616a74" stroke-width="1.2" d="M400,-318C400,-318 236,-318 236,-318 230,-318 224,-312 224,-306 224,-306 224,-294 224,-294 224,-288 230,-282 236,-282 236,-282 400,-282 400,-282 406,-282 412,-288 412,-294 412,-294 412,-306 412,-306 412,-312 406,-318 400,-318"/>
+<text text-anchor="middle" x="318" y="-296.6" font-family="system-ui" font-size="13.00" fill="#262e36">Linux / SSSD identity eligibility</text>
 </g>
 <!-- A -->
 <g id="node2" class="node">
 <title>A</title>
-<path fill="#161b22" stroke="#8b949e" stroke-width="1.2" d="M421,-224C421,-224 215,-224 215,-224 209,-224 203,-218 203,-212 203,-212 203,-200 203,-200 203,-194 209,-188 215,-188 215,-188 421,-188 421,-188 427,-188 433,-194 433,-200 433,-200 433,-212 433,-212 433,-218 427,-224 421,-224"/>
-<text text-anchor="middle" x="318" y="-209.6" font-family="system-ui" font-size="13.00" fill="#c9d1d9">COPS access state</text>
-<text text-anchor="middle" x="318" y="-195.6" font-family="system-ui" font-size="13.00" fill="#c9d1d9">pending / allowed / disabled / banned</text>
+<path fill="#dde2e9" stroke="#616a74" stroke-width="1.2" d="M421,-224C421,-224 215,-224 215,-224 209,-224 203,-218 203,-212 203,-212 203,-200 203,-200 203,-194 209,-188 215,-188 215,-188 421,-188 421,-188 427,-188 433,-194 433,-200 433,-200 433,-212 433,-212 433,-218 427,-224 421,-224"/>
+<text text-anchor="middle" x="318" y="-209.6" font-family="system-ui" font-size="13.00" fill="#262e36">COPS access state</text>
+<text text-anchor="middle" x="318" y="-195.6" font-family="system-ui" font-size="13.00" fill="#262e36">pending / allowed / disabled / banned</text>
 </g>
 <!-- L&#45;&gt;A -->
 <g id="edge1" class="edge">
 <title>L&#45;&gt;A</title>
-<path fill="none" stroke="#8b949e" stroke-width="1.5" d="M318,-281.8759C318,-268.3516 318,-249.6192 318,-234.1514"/>
-<polygon fill="#8b949e" stroke="#8b949e" stroke-width="1.5" points="321.5001,-234.0685 318,-224.0685 314.5001,-234.0685 321.5001,-234.0685"/>
+<path fill="none" stroke="#616a74" stroke-width="1.5" d="M318,-281.8759C318,-268.3516 318,-249.6192 318,-234.1514"/>
+<polygon fill="#616a74" stroke="#616a74" stroke-width="1.5" points="321.5001,-234.0685 318,-224.0685 314.5001,-234.0685 321.5001,-234.0685"/>
 </g>
 <!-- P -->
 <g id="node3" class="node">
 <title>P</title>
-<path fill="#161b22" stroke="#8b949e" stroke-width="1.2" d="M389,-130C389,-130 247,-130 247,-130 241,-130 235,-124 235,-118 235,-118 235,-106 235,-106 235,-100 241,-94 247,-94 247,-94 389,-94 389,-94 395,-94 401,-100 401,-106 401,-106 401,-118 401,-118 401,-124 395,-130 389,-130"/>
-<text text-anchor="middle" x="318" y="-108.6" font-family="system-ui" font-size="13.00" fill="#c9d1d9">COPS password credential</text>
+<path fill="#dde2e9" stroke="#616a74" stroke-width="1.2" d="M389,-130C389,-130 247,-130 247,-130 241,-130 235,-124 235,-118 235,-118 235,-106 235,-106 235,-100 241,-94 247,-94 247,-94 389,-94 389,-94 395,-94 401,-100 401,-106 401,-106 401,-118 401,-118 401,-124 395,-130 389,-130"/>
+<text text-anchor="middle" x="318" y="-108.6" font-family="system-ui" font-size="13.00" fill="#262e36">COPS password credential</text>
 </g>
 <!-- A&#45;&gt;P -->
 <g id="edge2" class="edge">
 <title>A&#45;&gt;P</title>
-<path fill="none" stroke="#8b949e" stroke-width="1.5" d="M318,-187.8759C318,-174.3516 318,-155.6192 318,-140.1514"/>
-<polygon fill="#8b949e" stroke="#8b949e" stroke-width="1.5" points="321.5001,-140.0685 318,-130.0685 314.5001,-140.0685 321.5001,-140.0685"/>
+<path fill="none" stroke="#616a74" stroke-width="1.5" d="M318,-187.8759C318,-174.3516 318,-155.6192 318,-140.1514"/>
+<polygon fill="#616a74" stroke="#616a74" stroke-width="1.5" points="321.5001,-140.0685 318,-130.0685 314.5001,-140.0685 321.5001,-140.0685"/>
 </g>
 <!-- C -->
 <g id="node4" class="node">
 <title>C</title>
-<path fill="#161b22" stroke="#8b949e" stroke-width="1.2" d="M379.5,-36C379.5,-36 256.5,-36 256.5,-36 250.5,-36 244.5,-30 244.5,-24 244.5,-24 244.5,-12 244.5,-12 244.5,-6 250.5,0 256.5,0 256.5,0 379.5,0 379.5,0 385.5,0 391.5,-6 391.5,-12 391.5,-12 391.5,-24 391.5,-24 391.5,-30 385.5,-36 379.5,-36"/>
-<text text-anchor="middle" x="318" y="-14.6" font-family="system-ui" font-size="13.00" fill="#c9d1d9">Server&#45;side capabilities</text>
+<path fill="#dde2e9" stroke="#616a74" stroke-width="1.2" d="M379.5,-36C379.5,-36 256.5,-36 256.5,-36 250.5,-36 244.5,-30 244.5,-24 244.5,-24 244.5,-12 244.5,-12 244.5,-6 250.5,0 256.5,0 256.5,0 379.5,0 379.5,0 385.5,0 391.5,-6 391.5,-12 391.5,-12 391.5,-24 391.5,-24 391.5,-30 385.5,-36 379.5,-36"/>
+<text text-anchor="middle" x="318" y="-14.6" font-family="system-ui" font-size="13.00" fill="#262e36">Server&#45;side capabilities</text>
 </g>
 <!-- P&#45;&gt;C -->
 <g id="edge3" class="edge">
 <title>P&#45;&gt;C</title>
-<path fill="none" stroke="#8b949e" stroke-width="1.5" d="M318,-93.8759C318,-80.3516 318,-61.6192 318,-46.1514"/>
-<polygon fill="#8b949e" stroke="#8b949e" stroke-width="1.5" points="321.5001,-46.0685 318,-36.0685 314.5001,-46.0685 321.5001,-46.0685"/>
+<path fill="none" stroke="#616a74" stroke-width="1.5" d="M318,-93.8759C318,-80.3516 318,-61.6192 318,-46.1514"/>
+<polygon fill="#616a74" stroke="#616a74" stroke-width="1.5" points="321.5001,-46.0685 318,-36.0685 314.5001,-46.0685 321.5001,-46.0685"/>
 </g>
 </g>
 </svg>
