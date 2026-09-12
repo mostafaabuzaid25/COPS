@@ -69,8 +69,13 @@ cops_docs_catalog <- function() {
          keywords = "ipmi bmc oob sel power sensor psu"),
     list(id = "collectors", title = "Collectors", path = "docs/collectors.md",
          category = "Infrastructure", audience = "Maintainers", icon = "satellite-dish",
-         summary = "Independent IPMI, SSH, and Slurm collectors and their state files.",
-         keywords = "collect fetch ssh slurm ipmi fanout snapshot"),
+         summary = "HTTP node exporters, BMC Redfish/LANplus, Slurm exporters, source state, and explicit legacy fallback.",
+         keywords = "collect exporter http api redfish lanplus bmc slurm legacy ssh fallback fanout snapshot"),
+    list(id = "data-acquisition", title = "Data Acquisition & Command Execution",
+         path = "docs/data-acquisition.md", category = "Infrastructure",
+         audience = "Maintainers", icon = "arrows-to-circle", featured = FALSE,
+         summary = "Canonical map of what COPS reads, which API/provider is used, and where every command executes.",
+         keywords = "api exporter http command execution cpu gpu linux slurm redfish ipmi lanplus ssh legacy snmp provider"),
     list(id = "data-flow", title = "Data Flow", path = "docs/data-flow.md",
          category = "Infrastructure", audience = "Maintainers", icon = "shuffle",
          summary = "Collection, normalization, merge, cache, report, and UI sequence.",
@@ -97,8 +102,8 @@ cops_docs_catalog <- function() {
 
     list(id = "architecture", title = "Architecture", path = "docs/architecture.md",
          category = "Engineering", audience = "Maintainers", icon = "sitemap",
-         summary = "Components, trust boundaries, process model, and dependencies.",
-         keywords = "architecture components design service tunnel"),
+         summary = "API-first runtime, provider boundaries, trust zones, process model, and explicit SSH exceptions.",
+         keywords = "architecture components design service tunnel exporter api provider redfish lanplus"),
     list(id = "development", title = "Development", path = "docs/development.md",
          category = "Engineering", audience = "Contributors", icon = "code",
          summary = "Local development, source layout, tests, and contribution workflow.",
@@ -142,9 +147,6 @@ cops_docs_catalog <- function() {
     doc
   })
 }
-
-# Backward-compatible name retained for callers and tests.
-cops_docs_list <- cops_docs_catalog
 
 cops_docs_find <- function(value, docs = cops_docs_catalog()) {
   if (is.null(value) || length(value) == 0L || !nzchar(as.character(value)[1])) return(NULL)

@@ -23,6 +23,8 @@ cops_registry_path <- function() {
   if (nzchar(env)) return(env)
   if (exists("cops_site")) {
     site <- tryCatch(cops_site(), error = function(e) list())
+    reg <- as.character(site$agent_registry %||% "")[1L]
+    if (nzchar(reg)) return(reg)
     lib <- as.character(site$lib_dir %||% "")[1L]
     if (nzchar(lib)) return(file.path(lib, "agent-registry.sqlite"))
   }

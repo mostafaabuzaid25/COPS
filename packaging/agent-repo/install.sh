@@ -25,7 +25,7 @@ set -u
 # NB: the fallback pattern must NOT contain the literal placeholder —
 # the edge rewrites every occurrence, including inside this case guard.
 SERVER="${COPS_SERVER:-__DEFAULT_SERVER__}"
-case "$SERVER" in *DEFAULT*SERVER*) SERVER="https://hpcmgmt1:3836" ;; esac
+case "$SERVER" in *DEFAULT*SERVER*) SERVER="https://copsmgmt:3836" ;; esac
 ROLE="${COPS_AGENT_PROFILE:-}"
 KEY="${COPS_REPO_KEY:-}"
 CA_PEM="${COPS_CA_PEM:-}"
@@ -60,9 +60,14 @@ SERVER="${SERVER%/}"
 # then enroll/heartbeat against a stable SAN'd name no matter which
 # fabric address they fetched through.
 MGMT_NAME=__COPS_MGMT__
-case "$MGMT_NAME" in *COPS*MGMT*) MGMT_NAME=hpcmgmt1t ;; esac
+case "$MGMT_NAME" in *COPS*MGMT*) MGMT_NAME=copsmgmt ;; esac
 MGMT_IP=__COPS_MGMT_IP__
 case "$MGMT_IP" in *COPS*) MGMT_IP="" ;; esac
+# Private cluster domain for the management FQDN — substituted by the
+# edge from site.yml mgmt_priv_domain; empty in a static repo copy.
+MGMT_DOMAIN=__COPS_MGMT_DOMAIN__
+case "$MGMT_DOMAIN" in *COPS*) MGMT_DOMAIN="" ;; esac
+MGMT_FQDN="$MGMT_NAME"; [ -n "$MGMT_DOMAIN" ] && MGMT_FQDN="$MGMT_NAME.$MGMT_DOMAIN"
 _HOSTPORT="${SERVER#*://}"; _HOSTPORT="${_HOSTPORT%%/*}"
 _IP="${_HOSTPORT%%:*}"; _PORT="${_HOSTPORT##*:}"; [ "$_PORT" = "$_HOSTPORT" ] && _PORT=443
 # Prefer the interface address the edge actually received us on; fall
@@ -71,7 +76,7 @@ case "$MGMT_IP" in *.*.*.*) ;; *) MGMT_IP="$_IP" ;; esac
 case "$MGMT_IP" in
     *.*.*.*)
         sed -i "/[[:space:]]$MGMT_NAME\([[:space:]]\|$\)/d" /etc/hosts 2>/dev/null
-        printf '%s\t%s %s\n' "$MGMT_IP" "$MGMT_NAME" "$MGMT_NAME.priv.cwru.edu" >> /etc/hosts
+        printf '%s\t%s %s\n' "$MGMT_IP" "$MGMT_NAME" "$MGMT_FQDN" >> /etc/hosts
         SERVER="${SERVER%%://*}://$MGMT_NAME:$_PORT"
         ;;
 esac

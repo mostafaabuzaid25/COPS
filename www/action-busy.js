@@ -1,16 +1,17 @@
 // Immediate action feedback: disable the clicked action button and attach a
 // spinner the instant it is pressed, before the server round-trip completes.
-// The server's busy-state re-render replaces the button; if no re-render
-// happens (e.g. a confirm dialog was cancelled) a safety timer restores it.
+//
+// Convention: any action control opts in by carrying data-cops-busy="action".
+// R emits it via cops_action_button(); JS-rendered controls can set the same
+// attribute.  No per-button id list is maintained here — new buttons get busy
+// feedback for free.
+//
+// The server's busy-state re-render (cops_set_busy) replaces the button and
+// is authoritative for the operation lifecycle; this handler only covers the
+// click -> server gap.  If no re-render happens (e.g. a confirm dialog was
+// cancelled) a safety timer restores the button.
 (function () {
-  var SELECTOR = [
-    '#maint_drain', '#maint_resume',
-    '#power_on', '#power_off', '#power_reset',
-    '#refresh_node', '#confirm_action',
-    '#open_kvm', '#open_idrac',
-    '#sol_open_window', '#sol_open_ssh',
-    '.cops-rack-action', '.cops-node-action'
-  ].join(',');
+  var SELECTOR = '[data-cops-busy="action"]';
   var RESTORE_MS = 30000;
 
   function spinner() {

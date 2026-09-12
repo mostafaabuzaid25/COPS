@@ -8,12 +8,27 @@ The current runtime is HTTP-exporter-first. Configuration names inherited from t
 
 See [Data Acquisition and Command Execution](data-acquisition.md).
 
+## Canonical site configuration
+
+`R/site.R` (`cops_site()`) is the single source of truth for
+deployment/runtime configuration.  `config/site.yml` is the operator-facing
+file: agent/API transport (`agent_port`, `api_base`, `api_token_file`,
+`exporter_token_file`, `agent_registry`, `agent_ca_dir`,
+`collector_command`), paths (`app_dir`, `cache_dir`, `collection_dir`,
+`lib_dir`, `config_dir`, `node_hosts_file`), management edge
+(`mgmt`, `mgmt_edge`, `mgmt_priv_domain`), and the compatibility
+`cluster_prefix_map`.  Implementation code reads `cops_site()$key` or an
+accessor (`cops_agent_port()`, `cops_config_file()`, `cops_mgmt_edge()`,
+`cops_registry_path()`); scattered `Sys.getenv()` defaults must not be
+added outside `cops_site_env()`.
+
 ## Precedence
 
 Typical precedence is:
 
-1. built-in safe defaults;
-2. repository sample configuration;
+1. built-in safe defaults (`COPS_SITE_DEFAULTS` in `R/site.R`);
+2. `config/site.yml` (located by `COPS_SITE_CONFIG`, then
+   `<cwd>/config/site.yml`, then `<app_dir>/config/site.yml`);
 3. `COPS_*` environment variables loaded by systemd/site policy;
 4. feature-specific live configuration/database state.
 
@@ -26,10 +41,10 @@ Give the service write access only to files it is expected to manage.
 | Site/identity | `COPS_MGMT`, `COPS_FND`, institutional domain/admin settings |
 | Shiny/tunnel | `COPS_SHINY_HOST`, `COPS_SHINY_PORT`, `COPS_TUNNEL_*` |
 | Inventory | `COPS_RACKS_FILE`, `COPS_RACK_PDUS_FILE`, `COPS_BMC_MAP_FILE` |
-| Cluster/scheduler | `COPS_CLUSTERS_CONFIG`, `COPS_EXPORTER_PORT`, exporter host/port fields |
+| Cluster/scheduler | `COPS_CLUSTERS_CONFIG`, `COPS_AGENT_PORT` (`COPS_EXPORTER_PORT` legacy alias), agent host/port fields |
 | BMC | `COPS_BMC_CREDS_FILE`, IPMI/Redfish settings |
 | Collection | `COPS_COLLECTION_DIR`, `COPS_COLLECTION_FILE`, cache/history paths |
-| Exporter | `COPS_EXPORTER_PORT`, `COPS_EXPORTER_TIMEOUT`, exporter allow/token settings |
+| Target Agent | `COPS_AGENT_PORT` (or legacy `COPS_EXPORTER_PORT`), `COPS_EXPORTER_TOKEN_FILE`, allow/token settings |
 | Authentication/audit | `COPS_AUTH_DB`, `COPS_AUTH_MODE_FILE`, `COPS_AUDIT_LOG` |
 | Notifications/reports | notification config, library/report directories, sender identity |
 
@@ -59,7 +74,7 @@ In production, keep `COPS_SHINY_HOST` loopback-only.
 
 ### Exporter host
 
-For normal Slurm collection/actions, `exporter_host`/`exporter_port` identify the HTTP exporter. When omitted, code may fall back to configured head/login host plus `COPS_EXPORTER_PORT` (default `3835`).
+For normal Slurm collection/actions, `exporter_host`/`exporter_port` identify the HTTP agent endpoint. When omitted, code falls back to the configured head/login host plus `cops_agent_port()` (`COPS_AGENT_PORT`, legacy alias `COPS_EXPORTER_PORT`, site.yml `agent_port`, default `3835`).
 
 `ssh_username` and related SSH fields may still exist for interactive/bootstrap/legacy paths. They are not the primary Slurm transport.
 

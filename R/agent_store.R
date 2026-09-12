@@ -181,7 +181,9 @@ cops_repo_key_revoke <- function(key) {
 # ---------------------------------------------------------------------------
 
 cops_agent_ca_paths <- function() {
-  base <- Sys.getenv("COPS_AGENT_CA_DIR", "/etc/cops-hpc-ops/agent-ca")
+  base <- Sys.getenv("COPS_AGENT_CA_DIR",
+                     if (exists("cops_site")) cops_site()$agent_ca_dir
+                     else "/etc/cops-hpc-ops/agent-ca")
   list(ca_key = file.path(base, "ca.key"), ca_crt = file.path(base, "ca.crt"))
 }
 
@@ -290,7 +292,8 @@ cops_agent_inventory_profile <- function(names) {
   names <- names[!is.na(names) & nzchar(names)]
   if (!length(names)) return(NULL)
   cfg_dir <- Sys.getenv("COPS_CONFIG_DIR",
-                        file.path(getwd(), "config"))
+                        if (exists("cops_site")) cops_site()$config_dir
+                        else file.path(getwd(), "config"))
   read_json <- function(f) tryCatch(
     jsonlite::fromJSON(file.path(cfg_dir, f), simplifyVector = FALSE),
     error = function(e) NULL)
@@ -467,11 +470,27 @@ cops_agent_heartbeat <- function(payload) {
     addr <- if (length(ent)) sub("\\s.*", "", ent[1L]) else NULL
   }
   if (!is.na(hb_host) && nzchar(hb_host)) {
-    cops_registry_upsert_asset(list(
-      asset_id = asset_id,
-      slurm_name = hb_host,
-      slurm_hostname = hb_host,
-      slurm_addr = cops_registry_str(addr)), con)
+    # Self-reported Slurm identity is a bootstrap hint only: it seeds the
+    # registry when nothing is known yet, but the controller identity-map
+    # (authoritative provenance) owns slurm_* once populated.  Writing it
+    # unconditionally made heartbeat and controller values flap on nodes
+    # where NodeName != os_hostname (e.g. comp340 vs compt340).
+    asset_now <- cops_registry_get_asset(asset_id, con)
+    seed_field <- function(field, value) {
+      cur <- cops_registry_str(asset_now[[field]])
+      if (!is.na(cur) && nzchar(cur)) return(invisible(FALSE))
+      if (exists("cops_identity_merge_field")) {
+        return(cops_identity_merge_field(asset_id, field, value,
+                                         "agent-slurm-local", "validated", con))
+      }
+      upd <- list(asset_id = asset_id)
+      upd[[field]] <- cops_registry_str(value)
+      if (!is.na(upd[[field]])) cops_registry_upsert_asset(upd, con)
+      invisible(TRUE)
+    }
+    seed_field("slurm_name", hb_host)
+    seed_field("slurm_hostname", hb_host)
+    seed_field("slurm_addr", cops_registry_str(addr))
   }
   for (al in c(payload$hostname, payload$fqdn, agent_id)) {
     cops_registry_add_alias(asset_id, al, "heartbeat", "authoritative", con)

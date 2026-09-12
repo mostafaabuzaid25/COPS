@@ -238,10 +238,12 @@ Roles: `compute`, `cpu`, `gpu`, `storage`, `management`,
 `--key`, `COPS_REPO_KEY`, `/etc/cops-agent/repo.key` (staged by
 install.sh), or legacy `--enrollment-token`.
 
-All node→management traffic goes over the `COPS_MGMT` interface only:
-the served install.sh pins that name (`hpcmgmt1t`) to the fabric IP the
-request arrived on in `/etc/hosts`, then rewrites the server URL to
-`https://hpcmgmt1t:3836`.  The edge cert carries `hpcmgmt1t` SANs, so
+All node→management traffic goes over the management name only: the
+served install.sh pins that name (resolved from `COPS_MGMT`, then
+`config/site.yml` `mgmt`, else the `copsmgmt` fabric alias) to the fabric
+IP the request arrived on in `/etc/hosts` — with the
+`mgmt_priv_domain` FQDN appended — then rewrites the server URL to
+`https://<mgmt>:3836`.  The edge cert carries the management-name SANs, so
 CA fetch, keyed repo, enrollment, and heartbeats all verify under the
 stable name regardless of which fabric IP a node fetched through.
 

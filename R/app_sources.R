@@ -58,19 +58,14 @@ source("R/network.R")
 source("R/network_ui.R")
 source("R/network_tree.R")
 source("R/docs_ui.R")
-# Keep catalog reconciliation immediately after the base docs catalog so the
-# live Shiny Documentation Center sees the same API-first entries/wording as
-# repository documentation and tests.
-source("R/zz_docs_catalog_api_first.R")
 source("R/docs_public.R")
 
 # --- API-first architecture modules -----------------------------------------
-# These modules implement the target architecture: auth, audit, cache,
-# service, and API route layers.  They are loaded after the existing modules
-# so the shared helpers (cops_or_dash, cops_error, etc.) are already defined.
+# These modules implement the target architecture: auth, audit, service, and
+# API route layers.  They are loaded after the existing modules so the shared
+# helpers (cops_or_dash, cops_error, etc.) are already defined.
 source("R/auth/permissions.R")
 source("R/audit/audit_logger.R")
-source("R/cache/cache_manager.R")
 source("R/services/monitoring_service.R")
 source("R/services/slurm_service.R")
 source("R/services/bmc_service.R")

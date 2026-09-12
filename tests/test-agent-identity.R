@@ -252,6 +252,41 @@ expect_equal(hb2$data$status, "enrollment_pending",
 expect(is.null(hb2$data$desired_state),
              "no desired state for a pending agent")
 
+# --- Heartbeat slurm_* precedence ---------------------------------------------
+# Once the controller identity-map owns slurm_* (authoritative), a heartbeat
+# reporting a different os_hostname must not overwrite it and must not spam
+# the conflicts table — heartbeat values are bootstrap hints, not authority.
+con2 <- cops_registry_db(); cops_registry_init(con2)
+cops_registry_upsert_asset(list(asset_id = "node-hb2", agent_id = "agent-hb2",
+                                status = "registered"))
+hb3 <- cops_agent_heartbeat(list(
+  agent_id = "agent-hb2", profile = "compute", hostname = "os-name-7",
+  version = "1.0.0-1", health = list(status = "ok")))
+expect(isTRUE(hb3$ok), "second agent heartbeat accepted")
+a2 <- cops_registry_get_asset("node-hb2", con2)
+expect_equal(a2$slurm_name, "os-name-7",
+             "empty slurm_name is seeded from the heartbeat hostname")
+
+# Controller identity-map now supplies the authoritative NodeName.
+cops_identity_merge_field("node-hb2", "slurm_name", "slurmNode7",
+                          "slurm-controller:ctrl01", "authoritative", con2)
+a2 <- cops_registry_get_asset("node-hb2", con2)
+expect_equal(a2$slurm_name, "slurmNode7",
+             "authoritative controller map owns slurm_name")
+
+# Heartbeat flap check: agent still reports its os hostname — the
+# authoritative value must survive repeated beats with no conflict spam.
+n_conf <- nrow(cops_identity_conflicts_list(asset_id = "node-hb2", con = con2))
+for (i in 1:3) cops_agent_heartbeat(list(
+  agent_id = "agent-hb2", profile = "compute", hostname = "os-name-7",
+  version = "1.0.0-1", health = list(status = "ok")))
+a2 <- cops_registry_get_asset("node-hb2", con2)
+expect_equal(a2$slurm_name, "slurmNode7",
+             "heartbeat cannot overwrite authoritative slurm_name")
+n_conf2 <- nrow(cops_identity_conflicts_list(asset_id = "node-hb2", con = con2))
+expect_equal(n_conf2, n_conf,
+             "repeated losing heartbeats do not spam the conflicts table")
+
 fleet <- cops_agent_fleet()
 expect("node-hb1" %in% fleet$asset_id, "fleet lists registered agents")
 

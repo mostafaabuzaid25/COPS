@@ -83,9 +83,7 @@ cops_telemetry_fetch_cpu <- function(node_or_target, user = "root", timeout = 15
   }
   if (is.null(target) || !nzchar(target)) return(NULL)
   target <- sub("^[^@]+@", "", target)
-  port <- suppressWarnings(as.integer(Sys.getenv("COPS_EXPORTER_PORT", "3835")))
-  if (is.na(port) || port < 1L) port <- 3835L
-  url <- cops_agent_url_for_host(target, "/telemetry", port)
+  url <- cops_agent_url_for_host(target, "/telemetry", cops_agent_port())
   ca <- cops_agent_ca()
   handle <- curl::new_handle(timeout = timeout, connecttimeout = 5,
                              cainfo = if (!is.null(ca)) ca else NULL)

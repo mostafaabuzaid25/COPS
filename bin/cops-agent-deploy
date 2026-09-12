@@ -12,7 +12,7 @@
 #               management cluster-head cluster-login login controller
 #               vm-guest hypervisor generic)
 #   -s URL      management URL nodes enroll against
-#               (default https://hpcmgmt1:3836 — the agent-edge listener)
+#               (default: site.yml mgmt_edge, else https://copsmgmt:3836)
 #   --print     print the xargs command line and exit
 #
 # Nodes that purge local accounts need no special handling — the agent
@@ -25,7 +25,15 @@ set -u
 COPS_BASE="${COPS_BASE:-/opt/COPS}"
 PARALLEL=8
 ROLE=compute
-SERVER="${COPS_AGENT_SERVER:-https://hpcmgmt1:3836}"
+# Default server: COPS_AGENT_SERVER env, then site.yml mgmt_edge, then the
+# neutral fabric alias.
+SITE_YML="${COPS_SITE_YML:-$COPS_BASE/config/site.yml}"
+SERVER="${COPS_AGENT_SERVER:-}"
+if [ -z "$SERVER" ] && [ -r "$SITE_YML" ]; then
+    SERVER="$(sed -n 's/^mgmt_edge:[[:space:]]*["'\'']*\([^"'\''#]*\)["'\'']*.*/\1/p' \
+              "$SITE_YML" | head -1 | tr -d '[:space:]')"
+fi
+[ -n "$SERVER" ] || SERVER="https://copsmgmt:3836"
 SSH="ssh -o BatchMode=yes -o ConnectTimeout=8"
 INSTALL_URL_PATH="/install.sh"
 

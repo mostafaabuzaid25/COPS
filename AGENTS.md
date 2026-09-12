@@ -46,6 +46,7 @@ Rscript --vanilla tests/test-agent-identity.R    # Target Agent identity/registr
 Rscript --vanilla tests/test-agent-host-actions.R # host action service (mocks)
 Rscript --vanilla tests/test-agent-ui.R           # Agent Management + drawer agent UI
 python3 tests/test_agent.py                      # agent profiles/actions/privd allowlist
+Rscript --vanilla tests/test-site-config.R       # site.yml/env precedence + accessors
 ```
 
 ### Sanity check
@@ -61,6 +62,32 @@ Exit codes:
 | `0` | Overall PASS |
 | `1` | Overall WARN (no FAIL) |
 | `2` | Overall FAIL |
+
+## Configuration (single source of truth)
+
+- `R/site.R` / `cops_site()` is the canonical deployment/runtime configuration
+  boundary.  Precedence: built-in `COPS_SITE_DEFAULTS` < `config/site.yml`
+  (`$COPS_SITE_CONFIG`, then `<cwd>/config/site.yml`) < `COPS_*` environment
+  variables.  Do not add new `Sys.getenv()` reads outside `cops_site_env()` —
+  register the env var there and read `cops_site()$key` or an accessor.
+- Accessors: `cops_agent_port()` (agent/edge port; `COPS_AGENT_PORT` >
+  `COPS_EXPORTER_PORT` alias > site.yml `agent_port`), `cops_config_file()`
+  (paths under `config_dir`), `cops_mgmt_edge()` (agent edge URL),
+  `cops_registry_path()` in `R/identity/identity_registry.R`
+  (`COPS_AGENT_REGISTRY` > `site$lib_dir/agent-registry.sqlite`).
+- `bin/cops-api` reads the same `config/site.yml` with a minimal flat parser
+  (`_site_conf`) for `mgmt`, `mgmt_priv_domain`; `COPS_MGMT`,
+  `COPS_MGMT_PRIV_DOMAIN`, `COPS_SITE_YML` override.  `packaging/agent-repo/install.sh`
+  placeholders `__COPS_MGMT__`, `__COPS_MGMT_IP__`, `__COPS_MGMT_DOMAIN__`
+  are substituted by the edge when served.
+- Busy UI: action buttons opt into immediate client feedback via
+  `cops_action_button()` (emits `data-cops-busy="action"`); `www/action-busy.js`
+  selects that attribute — no per-button id list.  Server-side
+  `cops_set_busy()` remains authoritative for the operation lifecycle.
+- Long-running actions (power, Slurm drain/resume, host reboot/shutdown) run
+  as detached background jobs (`cops_start_background()` + poll helpers in
+  `R/api_client.R`); never block the Shiny event loop on agent HTTP or
+  ipmitool.
 
 ## Services
 
@@ -154,8 +181,8 @@ journalctl -u cops-hpc-ops-websockify -f
 - New `R/monitoring_integration.R` module provides the "Monitoring Integration"
   admin page data and Shiny UI; it only verifies exporter connectivity.
 - New canonical permission list lives in `R/auth/permissions.R`; audit helpers
-  live in `R/audit/audit_logger.R`; TTL cache helpers live in
-  `R/cache/cache_manager.R`.
+  live in `R/audit/audit_logger.R`; snapshot/app cache helpers live in
+  `R/cache.R`.
 - SSH remains available only for the interactive Console/Terminal feature
   (`console.open` permission, `R/services/console_service.R`).
 
@@ -174,7 +201,7 @@ journalctl -u cops-hpc-ops-websockify -f
 
 ### New source files (load order in `R/app_sources.R`)
 
-`R/auth/permissions.R`, `R/audit/audit_logger.R`, `R/cache/cache_manager.R`,
+`R/auth/permissions.R`, `R/audit/audit_logger.R`, `R/cache.R`,
 `R/services/monitoring_service.R`, `R/services/slurm_service.R`,
 `R/services/bmc_service.R`, `R/services/console_service.R`,
 `R/api/api_server.R`, `R/api/routes_nodes.R`, `R/api/routes_metrics.R`,

@@ -92,7 +92,7 @@ COPS_NOTIFY_SUPPRESS_LOG_TIME <- list(
 # fallback so a clean clone works without privileged filesystem access.
 cops_notification_config_path <- function() {
   configured <- trimws(Sys.getenv("COPS_NOTIFICATIONS_CONFIG", ""))
-  if (nzchar(configured)) configured else file.path(getwd(), "config", "notifications.yml")
+  if (nzchar(configured)) configured else cops_config_file("notifications.yml")
 }
 
 #' Validate a single email address with a basic RFC-style regex.

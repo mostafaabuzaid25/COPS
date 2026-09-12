@@ -255,7 +255,7 @@ cops_tab_history <- function(node) {
                         choices = c("Last hour"="1h", "Last 6 hours"="6h", "Last 24 hours"="24h",
                                     "Last 7 days"="7d", "Last 30 days"="30d"),
                         selected = "24h", width = "170px"),
-            actionButton("node_history_refresh", "REFRESH", icon = icon("rotate"),
+            cops_action_button("node_history_refresh", "REFRESH", icon = icon("rotate"),
                          class = "btn btn-sm btn-default"))),
         uiOutput("node_history_chart")),
     )

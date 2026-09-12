@@ -146,7 +146,7 @@ for (needle in c('id = "cfg_inventory_asset_tabs"', 'tabPanel("Retired Assets"',
 }
 expect(!grepl('tabPanel("INVENTORY"', app_text, fixed = TRUE),
        "retirement UI must stay inside Config rather than adding a main navigation tab")
-for (needle in c('actionButton("retire_node"', '"RETIRED ASSET"',
+for (needle in c('cops_action_button("retire_node"', '"RETIRED ASSET"',
                  'retired = FALSE', 'cops_tab_retirement')) {
   expect(grepl(needle, node_ui_text, fixed = TRUE), paste("drawer wiring missing", needle))
 }

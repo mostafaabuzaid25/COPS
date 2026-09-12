@@ -22,12 +22,12 @@ cops_svc_host_action_confirm <- function(node, action, actor = "") {
   cops_power_confirmation_create(node, cmd, actor)
 }
 
-#' Graceful host action (reboot|shutdown) through the Target Agent.
-#'
-#' @param confirm  confirmation action object from
-#'   cops_svc_host_action_confirm() — required, actor- and evidence-bound,
-#'   exactly like BMC power.
-cops_svc_host_action <- function(node, action, confirm = NULL, actor = "") {
+#' Validate + build a host-action request.  Shared by the synchronous
+#' cops_svc_host_action() and the async begin/finish pair used by the Shiny
+#' action state machine so the event loop never blocks on the agent POST.
+#' Returns a cops_error() or the prepared request list.
+cops_svc_host_action_prepare <- function(node, action, confirm = NULL,
+                                         actor = "") {
   action <- as.character(action)[1L]
   perm <- switch(action,
                  reboot = COPS_PERMISSIONS$host.reboot,
@@ -65,7 +65,7 @@ cops_svc_host_action <- function(node, action, confirm = NULL, actor = "") {
     host <- inv$ssh_host %||% inv$high_bw %||% res$canonical_name %||% node
     host <- sub(":.*$", "", as.character(host))
     url <- sprintf("http://%s:%d/api/v1/agent/actions/%s",
-                   host, 3835L, action)
+                   host, cops_agent_port(), action)
   }
   request_id <- sprintf("%s-%s-%d", action, node,
                         as.integer(Sys.time()))
@@ -77,24 +77,78 @@ cops_svc_host_action <- function(node, action, confirm = NULL, actor = "") {
     expires_at = as.numeric(Sys.time()) + 120,
     actor = actor), auto_unbox = TRUE)
   tls <- cops_agent_tls(res$asset)
-  ans <- cops_curl_post_json(url, cops_exporter_token(), as.character(body),
-                             raw = TRUE, ca = tls$ca,
-                             cert = tls$cert, key = tls$key)
-  ans_data <- ans$output$data %||% list()
-  ok <- isTRUE(ans$ok) && isTRUE(ans_data$accepted)
+  list(node = node, action = action, request_id = request_id,
+       url = url, body = as.character(body), tls = tls)
+}
+
+#' Shared completion for the host action: decode the {ok,data} envelope,
+#' audit, and normalize to the service result shape.
+cops_svc_host_action_result <- function(prep, parsed_ok, data,
+                                        error_message = "") {
+  ans_data <- data %||% list()
+  ok <- isTRUE(parsed_ok) && isTRUE(ans_data$accepted)
   tryCatch(cops_audit_api_action(
-    actor, node, sprintf("host.%s", action),
-    sprintf("/api/v1/agent/actions/%s", action),
+    prep$actor, prep$node, sprintf("host.%s", prep$action),
+    sprintf("/api/v1/agent/actions/%s", prep$action),
     if (ok) "ok" else "error",
-    cops_or_dash(ans$output$error$message %||% ans$output$message, "")),
-    error = function(e) NULL)
+    cops_or_dash(error_message, "")), error = function(e) NULL)
   if (!ok) {
     return(cops_error("backend_unreachable",
-                      cops_or_dash(ans$output$error$message %||%
-                                     ans$output$message,
-                                   "agent action failed")))
+                      cops_or_dash(error_message, "agent action failed")))
   }
-  list(ok = TRUE, data = list(node = node, action = action,
-                              request_id = request_id,
+  list(ok = TRUE, data = list(node = prep$node, action = prep$action,
+                              request_id = prep$request_id,
                               state = "DISPATCHED"))
+}
+
+#' Graceful host action (reboot|shutdown) through the Target Agent.
+#'
+#' @param confirm  confirmation action object from
+#'   cops_svc_host_action_confirm() — required, actor- and evidence-bound,
+#'   exactly like BMC power.
+cops_svc_host_action <- function(node, action, confirm = NULL, actor = "") {
+  prep <- cops_svc_host_action_prepare(node, action, confirm, actor)
+  if (is.null(prep$url)) return(prep)    # cops_error() result
+  ans <- cops_curl_post_json(prep$url, cops_exporter_token(), prep$body,
+                             raw = TRUE, ca = prep$tls$ca,
+                             cert = prep$tls$cert, key = prep$tls$key)
+  prep$actor <- actor
+  ans_data <- if (is.list(ans$output)) ans$output$data %||% list() else list()
+  msg <- if (is.list(ans$output)) {
+    cops_or_dash(ans$output$error$message %||% ans$output$message, "")
+  } else cops_or_dash(ans$output, "")
+  cops_svc_host_action_result(prep, isTRUE(ans$ok), ans_data, msg)
+}
+
+#' Async variant for the Shiny action state machine.  `_begin` performs the
+#' permission/confirmation gate and launches the agent POST in the
+#' background; `_finish` decodes the reply (NULL while still running).
+cops_svc_host_action_begin <- function(node, action, confirm = NULL,
+                                       actor = "") {
+  prep <- cops_svc_host_action_prepare(node, action, confirm, actor)
+  if (is.null(prep$url)) return(prep)    # cops_error() result
+  prep$actor <- actor
+  job <- cops_http_async_start(prep$url, "POST", body = prep$body,
+                               token = cops_exporter_token(), timeout = 20L,
+                               ca = prep$tls$ca, cert = prep$tls$cert,
+                               key = prep$tls$key, tag = "host-action")
+  if (is.null(job)) {
+    return(cops_error("backend_unreachable",
+                      "failed to launch agent request"))
+  }
+  prep$job <- job
+  prep
+}
+
+cops_svc_host_action_finish <- function(begun) {
+  res <- cops_http_async_parse(NULL, begun$job, mode = "data")
+  if (is.null(res)) return(NULL)
+  if (isTRUE(res$ok)) {
+    data <- res$output %||% list()
+    msg <- cops_or_dash(data$message, "")
+  } else {
+    data <- list()
+    msg <- cops_or_dash(res$output, "")
+  }
+  cops_svc_host_action_result(begun, isTRUE(res$ok), data, msg)
 }

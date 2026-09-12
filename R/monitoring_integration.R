@@ -26,8 +26,7 @@ cops_monitoring_integration_status <- function(token = "", timeout = 15L, rds = 
       stringsAsFactors = FALSE
     ))
   }
-  port <- suppressWarnings(as.integer(Sys.getenv("COPS_EXPORTER_PORT", "3835")))
-  if (is.na(port) || port < 1L) port <- 3835L
+  port <- cops_agent_port()
 
   save_progress <- function(df) {
     if (is.null(rds) || !nzchar(rds)) return()
@@ -91,9 +90,7 @@ cops_monitoring_integration_test <- function(node, token = "") {
   }
   host <- as.character(st$data$host)[1L]
   if (!nzchar(host)) host <- node
-  port <- suppressWarnings(as.integer(Sys.getenv("COPS_EXPORTER_PORT", "3835")))
-  if (is.na(port) || port < 1L) port <- 3835L
-  cops_svc_monitoring_test(host, port = port, token = token)
+  cops_svc_monitoring_test(host, port = cops_agent_port(), token = token)
 }
 
 #' Return the recommended exporter configuration as a character vector.

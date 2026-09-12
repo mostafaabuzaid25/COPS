@@ -625,14 +625,14 @@ server <- function(input, output, session) {
   bg_fetch_status <- reactivePoll(1000, session,
     checkFunc = function() {
       if (!isTRUE(authenticated())) return("")
-      path <- file.path(getwd(), "config", "fetch_status.json")
+      path <- cops_config_file("fetch_status.json")
       info <- if (file.exists(path)) file.info(path) else NULL
       paste(cops_fetch_process_active(), cops_collect_lock_active(),
             if (!is.null(info)) paste(as.numeric(info$mtime), info$size) else "none")
     },
     valueFunc = function() {
       if (!isTRUE(authenticated())) return(NULL)
-      path <- file.path(getwd(), "config", "fetch_status.json")
+      path <- cops_config_file("fetch_status.json")
       st <- if (file.exists(path)) {
         tryCatch(jsonlite::fromJSON(path, simplifyVector = FALSE), error = function(e) NULL)
       } else NULL
@@ -1530,7 +1530,7 @@ server <- function(input, output, session) {
       cops_commission_modal(rack, ru, height, rack_opts),
       footer = tagList(
         modalButton("Cancel"),
-        actionButton("commission_run", "Commission", class = "btn btn-success")
+        cops_action_button("commission_run", "Commission", class = "btn btn-success")
       )
     ))
   })
@@ -1855,7 +1855,7 @@ server <- function(input, output, session) {
       ),
       footer = tagList(
         modalButton("Cancel"),
-        actionButton("retire_confirm", "Retire asset", icon = icon("archive"),
+        cops_action_button("retire_confirm", "Retire asset", icon = icon("archive"),
                      class = "btn btn-sm btn-danger")
       ),
       easyClose = TRUE
@@ -2099,7 +2099,7 @@ server <- function(input, output, session) {
     cap_proc <- node_snapshot_capture_proc()
     cap_running <- !is.null(cap_proc) &&
       isTRUE(tryCatch(cap_proc$is_alive(), error = function(e) FALSE))
-    capture_btn <- actionButton("node_snapshot_capture", "CAPTURE", icon = icon("camera"),
+    capture_btn <- cops_action_button("node_snapshot_capture", "CAPTURE", icon = icon("camera"),
                  class = "btn btn-sm btn-default")
     if (cap_running) capture_btn <- tagAppendAttributes(capture_btn, disabled = "disabled")
     div(class = "cops-appbar-time-machine",
@@ -2111,7 +2111,7 @@ server <- function(input, output, session) {
                     choices = tm_restore_time_choices(pp, sel_day),
                     selected = selected, width = "210px", selectize = FALSE),
         capture_btn,
-        actionButton("node_restore_request", "RESTORE", icon = icon("clock-rotate-left"),
+        cops_action_button("node_restore_request", "RESTORE", icon = icon("clock-rotate-left"),
                      class = "btn btn-sm btn-warning"))
   })
 
@@ -2198,7 +2198,7 @@ server <- function(input, output, session) {
           cops_kv("Restore ID", point$snapshot_id[1L])),
         p("COPS automatically captures the current live observation as a rollback point before activation. A persistent banner remains visible until an administrator returns to live.")),
       footer = tagList(modalButton("Cancel"),
-        actionButton("node_restore_confirm", "ACTIVATE TIME MACHINE", icon = icon("clock-rotate-left"),
+        cops_action_button("node_restore_confirm", "ACTIVATE TIME MACHINE", icon = icon("clock-rotate-left"),
                      class = "btn btn-warning"))))
   }, ignoreInit = TRUE)
 
@@ -2481,7 +2481,7 @@ server <- function(input, output, session) {
               cops_pill("NOT IN SNAPSHOT", "bad"),
               actionButton("edit_ru", "Edit layout", icon = icon("edit"),
                            class = "btn btn-xs btn-default"),
-              actionButton("retire_node", "RETIRE ASSET", icon = icon("archive"),
+              cops_action_button("retire_node", "RETIRE ASSET", icon = icon("archive"),
                            class = "btn btn-xs btn-danger")
             )
           ),
@@ -3249,7 +3249,7 @@ server <- function(input, output, session) {
               cops_pill("NOT IN SNAPSHOT", "bad"),
               actionButton("edit_ru", "Edit layout", icon = icon("edit"),
                            class = "btn btn-xs btn-default"),
-              actionButton("retire_node", "RETIRE ASSET", icon = icon("archive"),
+              cops_action_button("retire_node", "RETIRE ASSET", icon = icon("archive"),
                            class = "btn btn-xs btn-danger")
             )
           ),
@@ -4108,7 +4108,7 @@ server <- function(input, output, session) {
         " through the COPS Agent update API."),
       footer = tagList(
         modalButton("Cancel"),
-        actionButton("agent_update_confirm", "Update Agent",
+        cops_action_button("agent_update_confirm", "Update Agent",
                      class = "btn btn-primary")),
       easyClose = TRUE))
   })
@@ -4203,7 +4203,7 @@ server <- function(input, output, session) {
         reset = sprintf("Hard reset %s? This is equivalent to pressing the reset button.", node))
       div(class = "cops-confirm-box",
         strong(desc),
-        actionButton("confirm_action", labels[[act$cmd]], class = paste("btn btn-sm", btn_class)),
+        cops_action_button("confirm_action", labels[[act$cmd]], class = paste("btn btn-sm", btn_class)),
         actionButton("cancel_action", "Cancel", class = "btn btn-sm btn-default")
       )
     } else if (act$type == "maint") {
@@ -4212,13 +4212,13 @@ server <- function(input, output, session) {
         div(class = "cops-confirm-box",
           strong(sprintf("Drain %s from Slurm scheduling?", node)),
           p("Reason: ", reason),
-          actionButton("confirm_action", "Drain", class = "btn btn-sm btn-warning"),
+          cops_action_button("confirm_action", "Drain", class = "btn btn-sm btn-warning"),
           actionButton("cancel_action", "Cancel", class = "btn btn-sm btn-default")
         )
       } else {
         div(class = "cops-confirm-box",
           strong(sprintf("Resume %s to Slurm scheduling?", node)),
-          actionButton("confirm_action", "Resume", class = "btn btn-sm btn-success"),
+          cops_action_button("confirm_action", "Resume", class = "btn btn-sm btn-success"),
           actionButton("cancel_action", "Cancel", class = "btn btn-sm btn-default")
         )
       }
@@ -4247,7 +4247,7 @@ server <- function(input, output, session) {
           div(class = "cops-confirm-row",
             span("Path"),
             strong(sprintf("COPS API → agent cops-privd (host.%s)", act$action)))),
-        actionButton("confirm_action", labels[[act$action]],
+        cops_action_button("confirm_action", labels[[act$action]],
                      class = paste("btn btn-sm", btn_class)),
         actionButton("cancel_action", "Cancel", class = "btn btn-sm btn-default")
       )
@@ -4293,6 +4293,7 @@ server <- function(input, output, session) {
     state$target_state <- target_state
     state$attempt <- 1L
     state$current <- NULL
+    state$job <- NULL
 
     # Optimistic update: show the expected power state immediately; backend
     # snapshots collected after this action reconcile it (see
@@ -4327,7 +4328,26 @@ server <- function(input, output, session) {
 
     power_step <- function() {
       if (identical(state$stage, "send")) {
-        r <- cops_api_power(state$node, state$cmd, actor = state$actor, timeout = 30)
+        if (is.null(state$job)) {
+          j <- cops_api_async_start(paste0("power-", state$cmd), state$node,
+                                    "power", state$node, 30, state$actor)
+          if (is.null(j)) {
+            state$current <- list(ok = FALSE,
+                                  output = "Failed to launch power request")
+            state$stage <- "finish"
+            power_step()
+            return()
+          }
+          state$job <- j
+          later::later(power_step, 0.3)
+          return()
+        }
+        r <- cops_api_async_result(state$job)
+        if (is.null(r)) {
+          later::later(power_step, 0.5)
+          return()
+        }
+        state$job <- NULL
         if (isTRUE(r$ok)) {
           state$current <- r
           wait_s <- switch(state$cmd, off = 12, reset = 10, cycle = 10, 2)
@@ -4371,7 +4391,26 @@ server <- function(input, output, session) {
           return()
         }
         if (state$attempt > 1L) {
-          current <- cops_api_power(state$node, "stat", actor = state$actor, timeout = 10)
+          if (is.null(state$job)) {
+            j <- cops_api_async_start("power-stat", state$node, "power",
+                                      state$node, 10, state$actor)
+            if (is.null(j)) {
+              current <- list(ok = FALSE,
+                              output = "Failed to launch status request")
+            } else {
+              state$job <- j
+              later::later(power_step, 0.3)
+              return()
+            }
+          } else {
+            res <- cops_api_async_result(state$job)
+            if (is.null(res)) {
+              later::later(power_step, 0.5)
+              return()
+            }
+            state$job <- NULL
+            current <- res
+          }
         } else {
           current <- state$current
         }
@@ -4537,6 +4576,7 @@ server <- function(input, output, session) {
     state$target_drain <- target_drain
     state$attempt <- 1L
     state$r <- NULL
+    state$job <- NULL
 
     # Optimistic update: switch the visible Slurm label to the expected state
     # now. cops_merge_optimistic() keeps it until a backend snapshot collected
@@ -4579,7 +4619,23 @@ server <- function(input, output, session) {
 
     maintain_step <- function() {
       if (identical(state$stage, "precheck")) {
-        current <- cops_slurm_confirm_state(state$key)
+        if (is.null(state$job)) {
+          s <- cops_slurm_confirm_state_start(state$key)
+          if (!isTRUE(s$started)) {
+            current <- s$result
+          } else {
+            state$job <- s
+            later::later(maintain_step, 0.3)
+            return()
+          }
+        } else {
+          current <- cops_slurm_confirm_state_finish(state$job)
+          if (is.null(current)) {
+            later::later(maintain_step, 0.5)
+            return()
+          }
+          state$job <- NULL
+        }
         if (isTRUE(current$ok)) {
           is_drain <- current$state %in% c("DRAIN", "DRAINED", "DRAINING") ||
                       any(grepl("DRAIN", as.character(current$state_flags)))
@@ -4603,11 +4659,27 @@ server <- function(input, output, session) {
         return()
       }
       if (identical(state$stage, "send")) {
-        r <- if (state$action == "drain") {
-          cops_svc_slurm_drain(state$cluster, state$key, state$reason, state$actor)
-        } else {
-          cops_svc_slurm_resume(state$cluster, state$key, state$actor)
+        if (is.null(state$job)) {
+          r <- cops_svc_slurm_action_begin(state$cluster, state$key,
+                                           state$action, state$reason,
+                                           state$actor)
+          if (!isTRUE(r$ok)) {
+            state$r <- r
+            state$stage <- "finish"
+            maintain_step()
+            return()
+          }
+          state$job <- r
+          later::later(maintain_step, 0.3)
+          return()
         }
+        r <- cops_svc_slurm_action_finish(state$job, state$key, state$action,
+                                          state$actor)
+        if (is.null(r)) {
+          later::later(maintain_step, 0.5)
+          return()
+        }
+        state$job <- NULL
         if (isTRUE(r$ok)) {
           state$r <- r
           state$stage <- "confirm"
@@ -4640,7 +4712,23 @@ server <- function(input, output, session) {
           maintain_step()
           return()
         }
-        confirm <- cops_slurm_confirm_state(state$key)
+        if (is.null(state$job)) {
+          s <- cops_slurm_confirm_state_start(state$key)
+          if (!isTRUE(s$started)) {
+            confirm <- s$result
+          } else {
+            state$job <- s
+            later::later(maintain_step, 0.3)
+            return()
+          }
+        } else {
+          confirm <- cops_slurm_confirm_state_finish(state$job)
+          if (is.null(confirm)) {
+            later::later(maintain_step, 0.5)
+            return()
+          }
+          state$job <- NULL
+        }
         if (isTRUE(confirm$ok)) {
           is_drain <- confirm$state %in% c("DRAIN", "DRAINED", "DRAINING") ||
                       any(grepl("DRAIN", as.character(confirm$state_flags)))
@@ -4776,7 +4864,7 @@ server <- function(input, output, session) {
     } else {
       div(class = "cops-sol-status",
         cops_pill("CONNECTED", "good"),
-        actionButton("sol_disconnect", "Disconnect",
+        cops_action_button("sol_disconnect", "Disconnect",
                      class = "btn btn-sm btn-danger"))
     }
   })
@@ -5165,22 +5253,41 @@ server <- function(input, output, session) {
       do_power(act)
     } else if (act$type == "agent_host") {
       actor <- cops_or_dash(session_user(), "")
-      res <- cops_svc_host_action(act$node, act$action,
-                                  confirm = act$confirm, actor = actor)
-      agent_action_result(list(
-        ok = isTRUE(res$ok),
-        output = if (isTRUE(res$ok))
-          sprintf("%s dispatched (request %s)", act$action,
-                  res$data$request_id)
-        else cops_or_dash(res$error$message, "agent action failed")))
-      if (isTRUE(res$ok)) {
-        showNotification(sprintf("%s dispatched to %s via agent",
-                                 act$action, act$node),
-                         type = "message", duration = 5)
+      # The agent POST runs in a detached background job — the event loop
+      # stays responsive while the result is polled.
+      begun <- cops_svc_host_action_begin(act$node, act$action,
+                                          confirm = act$confirm,
+                                          actor = actor)
+      host_finish <- function(res) {
+        agent_action_result(list(
+          ok = isTRUE(res$ok),
+          output = if (isTRUE(res$ok))
+            sprintf("%s dispatched (request %s)", act$action,
+                    res$data$request_id)
+          else cops_or_dash(res$error$message, "agent action failed")))
+        if (isTRUE(res$ok)) {
+          showNotification(sprintf("%s dispatched to %s via agent",
+                                   act$action, act$node),
+                           type = "message", duration = 5)
+        } else {
+          showNotification(cops_or_dash(res$error$message,
+                                        "agent action failed"),
+                           type = "error", duration = 6)
+        }
+      }
+      if (is.null(begun$job)) {
+        host_finish(begun)   # permission/confirmation/launch failure
       } else {
-        showNotification(cops_or_dash(res$error$message,
-                                      "agent action failed"),
-                         type = "error", duration = 6)
+        agent_action_result(list(ok = NA, output = "Dispatching..."))
+        host_poll <- function() {
+          res <- cops_svc_host_action_finish(begun)
+          if (is.null(res)) {
+            later::later(host_poll, 0.5)
+            return()
+          }
+          host_finish(res)
+        }
+        later::later(host_poll, 0.3)
       }
     } else if (act$type == "maint") {
       do_maintain(act)
@@ -5190,8 +5297,8 @@ server <- function(input, output, session) {
   output$agent_action_output <- renderUI({
     res <- agent_action_result()
     if (is.null(res)) return(NULL)
-    div(class = if (isTRUE(res$ok)) "cops-ds-alert good" else "cops-ds-alert bad",
-        cops_or_dash(res$output, ""))
+    cls <- if (isTRUE(res$ok)) "good" else if (isTRUE(is.na(res$ok))) "" else "bad"
+    div(class = paste("cops-ds-alert", cls), cops_or_dash(res$output, ""))
   })
 
   output$power_action_output <- renderUI({
@@ -5430,7 +5537,7 @@ server <- function(input, output, session) {
               tags$strong("Verify: "), tags$code("curl -s --max-time 15 http://<node>:3835/api/v1/agent/health")
             ),
             div(class = "cops-config-panel-footer",
-              actionButton("cfg_install_exporter", "Enroll Node",
+              cops_action_button("cfg_install_exporter", "Enroll Node",
                            icon = icon("key"), class = "btn btn-sm btn-success")
             )
           )
@@ -7156,7 +7263,7 @@ server <- function(input, output, session) {
 
   # Queue FETCH DATA and poll in the background. Do not block the session.
   cops_wait_for_fetch <- function(timeout = 1800) {
-    status_path <- file.path(getwd(), "config", "fetch_status.json")
+    status_path <- cops_config_file("fetch_status.json")
     start <- Sys.time()
     job_id <- cops_job_add("fetch", "all", "FETCH DATA", actor = cops_or_dash(session_user(), ""))
     job_message <- ""
@@ -7257,7 +7364,7 @@ server <- function(input, output, session) {
       return()
     }
     # --- One-button FETCH DATA --------------------------------------------
-    script <- file.path(getwd(), "bin", "cops-fetch-missing")
+    script <- file.path(cops_site()$app_dir, "bin", "cops-fetch-missing")
     if (!file.exists(script)) {
       showNotification("Fetch script not found", type = "error", duration = 5)
       return()
@@ -7337,7 +7444,7 @@ server <- function(input, output, session) {
     }
     p <- Sys.getenv("COPS_RACKS_FILE",
                     Sys.getenv("COPS_RACKS", ""))
-    if (!nzchar(p)) p <- file.path(getwd(), "config", "racks.csv")
+    if (!nzchar(p)) p <- cops_site()$racks_file
     p
   }
 
@@ -7818,7 +7925,7 @@ server <- function(input, output, session) {
       showNotification("FETCH DATA is already running", type = "warning")
       return()
     }
-    script <- file.path(getwd(), "bin", "cops-fetch-missing")
+    script <- file.path(cops_site()$app_dir, "bin", "cops-fetch-missing")
     if (!file.exists(script)) {
       showNotification("Fetch script not found", type = "error", duration = 5)
       return()
@@ -8287,228 +8394,6 @@ server <- function(input, output, session) {
   })
 
 
-  # --- Config: test all lanplus ---------------------------------------------
-
-  observeEvent(input$cfg_test_lanplus_all, {
-    if (!cops_guard_capability(authenticated, session_user, "*", session,
-                               session_token)) return()
-    # Load all inventory nodes with BMC IPs from node_hosts.json
-    hosts_path <- file.path(getwd(), "config", "node_hosts.json")
-    if (!file.exists(hosts_path)) {
-      showNotification("No node_hosts.json found. Run inventory first.", type = "error")
-      return()
-    }
-    tryCatch({
-      node_hosts <- jsonlite::fromJSON(hosts_path, simplifyDataFrame = FALSE)
-    }, error = function(e) {
-      showNotification("Cannot read node_hosts.json", type = "error")
-      return()
-    })
-    # Filter to nodes with BMC IPs
-    test_nodes <- list()
-    for (nm in names(node_hosts)) {
-      rec <- node_hosts[[nm]]
-      if (!is.null(rec$ipmi_ip) && nzchar(rec$ipmi_ip)) {
-        test_nodes[[nm]] <- rec
-      }
-    }
-    if (length(test_nodes) == 0) {
-      showNotification("No nodes with BMC IPs found in inventory", type = "error")
-      return()
-    }
-    n_total <- length(test_nodes)
-    showNotification(sprintf("Testing lanplus for %d nodes (parallel)...", n_total),
-                     type = "message", duration = 5)
-
-    creds_file <- COPS_CLUSTERS_CFG$ipmi$creds_file
-    if (!nzchar(creds_file)) creds_file <- COPS_BMC_CREDS
-
-    # Build a data frame of nodes with BMC IPs and run the collector's
-    # parallel lanplus test.  Credentials are read by a Python helper inside
-    # the worker shell; the Shiny process never sees a password.
-    servers <- data.frame(
-      hostname = names(test_nodes),
-      bmc_ip = vapply(test_nodes, function(x) x$ipmi_ip, ""),
-      stringsAsFactors = FALSE
-    )
-
-    result <- tryCatch({
-      cops_lanplus_test_all(servers, creds_file, workers = 100L)
-    }, error = function(e) {
-      sprintf("Error: %s", conditionMessage(e))
-    })
-
-    # Parse results: "node|ip|OK|detail" or "node|ip|FAIL|detail"
-    # OK detail contains "Chassis Power is on" or "Chassis Power is off"
-    results <- list()
-    on_names <- character(0)
-    off_names <- character(0)
-    fail_names <- character(0)
-    result_lines <- strsplit(result, "\n")[[1]]
-    for (rl in result_lines) {
-      rl <- trimws(rl)
-      if (!nzchar(rl)) next
-      parts <- strsplit(rl, "\\|")[[1]]
-      if (length(parts) < 3) next
-      nm <- parts[1]
-      ip <- parts[2]
-      status <- parts[3]
-      detail <- if (length(parts) >= 4) paste(parts[-(1:3)], collapse = "|") else ""
-      results[[nm]] <- list(ip = ip, status = status, detail = detail)
-      if (status == "OK") {
-        if (grepl("power is on", detail, ignore.case = TRUE)) {
-          on_names <- c(on_names, nm)
-        } else if (grepl("power is off", detail, ignore.case = TRUE)) {
-          off_names <- c(off_names, nm)
-        } else {
-          on_names <- c(on_names, nm)  # default to on if unclear
-        }
-      } else {
-        fail_names <- c(fail_names, nm)
-      }
-    }
-
-    # Group results by prefix, then compress each group into ranges
-    group_results <- function(names_vec, results_list, power_state) {
-      if (length(names_vec) == 0) return(list())
-      parsed <- lapply(names_vec, function(n) {
-        m <- regmatches(n, regexec("^([a-zA-Z]+)([0-9]+)$", n, perl = TRUE))[[1]]
-        if (length(m) == 3) list(prefix = m[2], num = as.integer(m[3]), pad = nchar(m[3]), name = n)
-        else list(prefix = n, num = NA, pad = 0, name = n)
-      })
-      prefixes <- sapply(parsed, function(p) p$prefix)
-      groups <- list()
-      for (pf in unique(prefixes)) {
-        idx <- which(prefixes == pf)
-        pf_parsed <- parsed[idx]
-        pf_names <- names_vec[idx]
-        nums <- sapply(pf_parsed, function(p) p$num)
-        if (any(is.na(nums))) {
-          for (p in pf_parsed) {
-            r <- results_list[[p$name]]
-            groups[[length(groups) + 1]] <- list(
-              range = p$name, count = 1, power = power_state,
-              ip = r$ip, detail = r$detail)
-          }
-        } else {
-          ord <- order(nums)
-          pf_parsed <- pf_parsed[ord]
-          pf_names <- pf_names[ord]
-          nums <- nums[ord]
-          pads <- sapply(pf_parsed, function(p) p$pad)
-          run_start <- 1
-          if (length(nums) > 1) {
-            for (i in 2:length(nums)) {
-              if (nums[i] != nums[i-1] + 1) {
-                run_names <- pf_names[run_start:(i-1)]
-                pad <- pads[run_start]
-                if (length(run_names) == 1) {
-                  range_str <- run_names[1]
-                } else {
-                  range_str <- sprintf("%s[%0*d-%d]", pf, pad, nums[run_start], nums[i-1])
-                }
-                r <- results_list[[run_names[1]]]
-                groups[[length(groups) + 1]] <- list(
-                  range = range_str, count = length(run_names),
-                  power = power_state, ip = r$ip, detail = r$detail)
-                run_start <- i
-              }
-            }
-          }
-          run_names <- pf_names[run_start:length(nums)]
-          pad <- pads[run_start]
-          if (length(run_names) == 1) {
-            range_str <- run_names[1]
-          } else {
-            range_str <- sprintf("%s[%0*d-%d]", pf, pad, nums[run_start], nums[length(nums)])
-          }
-          r <- results_list[[run_names[1]]]
-          groups[[length(groups) + 1]] <- list(
-            range = range_str, count = length(run_names),
-            power = power_state, ip = r$ip, detail = r$detail)
-        }
-      }
-      groups
-    }
-
-    on_groups <- group_results(on_names, results, "ON")
-    off_groups <- group_results(off_names, results, "OFF")
-    fail_groups <- group_results(fail_names, results, "FAILED")
-
-    build_group_rows <- function(groups) {
-      lapply(groups, function(g) {
-        cls <- switch(g$power,
-          ON = "cops-ok", OFF = "cops-warn", FAILED = "cops-error", "cops-muted")
-        tags$tr(
-          tags$td(tags$strong(g$range)),
-          tags$td(class = "cops-muted", sprintf("%d", g$count)),
-          tags$td(class = cls, g$power),
-          tags$td(class = "cops-muted", tags$code(substr(g$detail, 1, 80)))
-        )
-      })
-    }
-
-    on_rows <- build_group_rows(on_groups)
-    off_rows <- build_group_rows(off_groups)
-    fail_rows <- build_group_rows(fail_groups)
-
-    output$cfg_test_lanplus_result <- renderUI({
-      tagList(
-        div(class = "cops-banner",
-          strong(sprintf("Tested %d nodes: %d ON, %d OFF, %d FAILED",
-                         length(results), length(on_names), length(off_names), length(fail_names)))
-        ),
-        br(),
-        if (length(on_rows) > 0) {
-          tagList(
-            div(class = "cops-section-title",
-                sprintf("ON — %d node%s in %d group%s",
-                        length(on_names), if (length(on_names) > 1) "s" else "",
-                        length(on_groups), if (length(on_groups) > 1) "s" else "")),
-            tags$table(class = "cops-table",
-              tags$thead(tags$tr(
-                tags$th("Node Range"), tags$th("Count"),
-                tags$th("Power"), tags$th("Detail"))),
-              tags$tbody(on_rows)
-            ),
-            br()
-          )
-        },
-        if (length(off_rows) > 0) {
-          tagList(
-            div(class = "cops-section-title",
-                sprintf("OFF — %d node%s in %d group%s",
-                        length(off_names), if (length(off_names) > 1) "s" else "",
-                        length(off_groups), if (length(off_groups) > 1) "s" else "")),
-            tags$table(class = "cops-table",
-              tags$thead(tags$tr(
-                tags$th("Node Range"), tags$th("Count"),
-                tags$th("Power"), tags$th("Detail"))),
-              tags$tbody(off_rows)
-            ),
-            br()
-          )
-        },
-        if (length(fail_rows) > 0) {
-          tagList(
-            div(class = "cops-section-title",
-                sprintf("FAILED — %d node%s in %d group%s",
-                        length(fail_names), if (length(fail_names) > 1) "s" else "",
-                        length(fail_groups), if (length(fail_groups) > 1) "s" else "")),
-            tags$table(class = "cops-table",
-              tags$thead(tags$tr(
-                tags$th("Node Range"), tags$th("Count"),
-                tags$th("Power"), tags$th("Detail"))),
-              tags$tbody(fail_rows)
-            )
-          )
-        }
-      )
-    })
-    showNotification(sprintf("Test complete: %d ON, %d OFF, %d FAILED",
-                             length(on_names), length(off_names), length(fail_names)),
-                     type = if (length(fail_names) == 0) "message" else "warning", duration = 5)
-  })
 
   # --- Config: edit IPMI settings -------------------------------------------
 

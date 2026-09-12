@@ -474,16 +474,3 @@ cops_rule_extract_metric <- function(node, metric_id, nodes = NULL, meta = NULL,
   list(value = NA, raw = NA, unit = def$unit, status = "not_collected")
 }
 
-#' Flatten registry into grouped selectInput choices.
-cops_rule_metric_choices <- function(reg = COPS_RULE_METRICS) {
-  cats <- unique(vapply(reg, function(m) m$category %||% "General", ""))
-  opts <- list()
-  for (c in cats) {
-    ms <- Filter(function(m) identical(m$category %||% "General", c), reg)
-    if (length(ms) == 0) next
-    vals <- vapply(ms, function(m) m$id, "")
-    labs <- vapply(ms, function(m) m$label %||% m$id, "")
-    opts[[c]] <- setNames(vals, labs)
-  }
-  opts
-}

@@ -449,23 +449,6 @@ cops_rule_import_modal <- function() {
 }
 
 # Choice helpers for UI inputs
-cops_rule_metric_choices <- function(metrics = COPS_RULE_METRICS, data = NULL,
-                                     top_n = NULL, selected = NULL) {
-  if (!is.null(top_n)) return(cops_rule_overview_metric_choices(selected))
-  cats <- unique(vapply(metrics, function(m) cops_or_dash(m$category, "General"), ""))
-  opts <- list()
-  for (c in cats) {
-    ms <- Filter(function(m) identical(cops_or_dash(m$category, "General"), c), metrics)
-    if (length(ms) == 0) next
-    .tmp <- setNames(
-      vapply(ms, function(m) m$id, ""),
-      vapply(ms, function(m) m$label, "")
-    )
-    opts[[c]] <- .tmp
-  }
-  opts
-}
-
 cops_rule_operator_choices <- function(metric = NULL) {
   numeric_choices <- c(
     ">" = ">", ">=" = ">=", "<" = "<", "<=" = "<=",

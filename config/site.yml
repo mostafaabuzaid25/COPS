@@ -38,3 +38,33 @@ notify_snapshot: "/var/cache/cops-hpc-ops/notify-prev-snapshot.rds"
 ipmi_cycle_file: "/etc/cops-hpc-ops/collection/cycle_min"
 slurm_head_example: "cluster-head"
 lib_dir: "/var/lib/cops"
+
+# Target Agent / API transport (agent_port also honours COPS_AGENT_PORT;
+# the legacy COPS_EXPORTER_PORT variable is still accepted).
+agent_port: 3835
+agent_registry: "/var/lib/cops/agent-registry.sqlite"
+agent_ca_dir: "/etc/cops-hpc-ops/agent-ca"
+api_base: "http://127.0.0.1:8000"
+api_token_file: "/etc/cops-hpc-ops/api.token"
+exporter_token_file: "/etc/cops-hpc-ops/exporter.token"
+collector_command: "/opt/COPS/bin/cops-collect"
+ssh_timeout: 180
+
+# Management edge listener advertised to agents (enrollment + repo), and the
+# private cluster domain used for host entries / certificate SANs.
+mgmt_edge: "https://192.168.207.215:3836"
+mgmt_priv_domain: "priv.cwru.edu"
+
+node_hosts_file: "/opt/COPS/config/node_hosts.json"
+
+# COMPATIBILITY ONLY — hostname-prefix -> cluster hints for nodes that have
+# not yet been claimed by the Slurm controller identity map.  Each hit is
+# logged to the registry compat_fallbacks table; delete entries as coverage
+# becomes authoritative.
+cluster_prefix_map:
+  markov:
+    - "^(classct|classc)[0-9]"
+  markov03:
+    - "^(class|comp|smp|dtn|cgpu|cradle)[0-9]"
+  pioneer:
+    - "^(gput|dgxt|cgput|aisct|aisciit|gpu)[0-9]"

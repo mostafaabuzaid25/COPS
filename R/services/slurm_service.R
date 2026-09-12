@@ -40,6 +40,47 @@ cops_svc_slurm_job <- function(cluster, jobid) {
   cops_exporter_slurm_job_detail(cluster, jobid)
 }
 
+#' Shared permission gate for Slurm maintenance actions.  Returns NULL when
+#' the actor is allowed, or the denial result to return to the caller.
+cops_svc_slurm_action_perm <- function(action, actor) {
+  perm <- switch(action, drain = COPS_PERMISSIONS$slurm.drain,
+                 resume = COPS_PERMISSIONS$slurm.resume, NULL)
+  if (is.null(perm)) {
+    return(list(ok = FALSE, output = "unsupported slurm action"))
+  }
+  if (!cops_is_permitted(actor, perm)) {
+    cops_audit_api_action(actor, "", sprintf("slurm.%s", action),
+                          sprintf("api/v1/slurm/nodes/{n}/%s", action), "denied")
+    return(list(ok = FALSE,
+                output = sprintf("Permission denied: %s required", perm)))
+  }
+  NULL
+}
+
+#' Async maintenance action: the permission gate and node-name resolution
+#' run synchronously; only the exporter POST runs in the background so the
+#' Shiny event loop never blocks on a slow controller.
+#' Finish with cops_svc_slurm_action_finish().
+cops_svc_slurm_action_begin <- function(cluster, node, action, reason = "",
+                                        actor = "") {
+  denied <- cops_svc_slurm_action_perm(action, actor)
+  if (!is.null(denied)) return(denied)
+  cops_exporter_slurm_action_start(
+    cluster, cops_resolve_slurm_node_name(node), action,
+    reason = reason, actor = actor)
+}
+
+#' Complete a cops_svc_slurm_action_begin() call.  Returns NULL while the
+#' request is in flight; otherwise audits and returns the result.
+cops_svc_slurm_action_finish <- function(started, node, action, actor = "") {
+  res <- cops_exporter_slurm_action_finish(started)
+  if (is.null(res)) return(NULL)
+  cops_audit_api_action(actor, node, sprintf("slurm.%s", action),
+                        sprintf("api/v1/slurm/nodes/{n}/%s", action),
+                        if (res$ok) "ok" else "error", res$output)
+  res
+}
+
 cops_svc_slurm_drain <- function(cluster, node, reason, actor) {
   if (!cops_is_permitted(actor, COPS_PERMISSIONS$slurm.drain)) {
     cops_audit_api_action(actor, node, "slurm.drain", "api/v1/slurm/nodes/{n}/drain", "denied")

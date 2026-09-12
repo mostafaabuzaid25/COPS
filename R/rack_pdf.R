@@ -540,7 +540,7 @@ cops_pdf_draw_page <- function(page_racks, page_num, total_pages, nodes, mode, t
 cops_export_racks_pdf <- function(data, mode, output_file, theme = COPS_PDF_THEME_COLOR) {
   csv_path <- COPS_CONFIG$racks_file
   if (!nzchar(csv_path) || !file.exists(csv_path)) {
-    csv_path <- file.path(getwd(), "config", "racks.csv")
+    csv_path <- cops_site()$racks_file
   }
   if (!file.exists(csv_path)) {
     stop("Racks CSV file not found")

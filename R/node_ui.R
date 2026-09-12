@@ -215,6 +215,23 @@ cops_control_actions <- function(...) {
     div(class = "cops-action-row", ...))
 }
 
+#' Action button that participates in the client-side busy convention.
+#'
+#' Marks the control with `data-cops-busy="action"` so www/action-busy.js
+#' can give immediate feedback without maintaining a per-button id list —
+#' any new action button opts in simply by using this helper.  Server-side
+#' busy state (cops_set_busy) remains authoritative; the JS affordance only
+#' covers the click -> server round-trip gap and is released by the
+#' server-driven re-render.
+cops_action_button <- function(inputId, label, icon = NULL,
+                               class = "btn btn-sm btn-default",
+                               disabled = FALSE) {
+  btn <- actionButton(inputId, label, icon = icon,
+                      class = paste(class, "cops-action"),
+                      disabled = disabled)
+  tagAppendAttributes(btn, `data-cops-busy` = "action")
+}
+
 cops_section <- function(title, ...) {
   div(class = "cops-section", div(class = "cops-section-title", title), ...)
 }
@@ -1157,9 +1174,9 @@ cops_tab_console <- function(node, agent_detail = NULL) {
   busy <- if (is.list(node$cops_busy)) node$cops_busy else list()
   maint_busy <- isTRUE(busy$slurm)
 
-  drain_btn <- actionButton("maint_drain", "Drain node",
+  drain_btn <- cops_action_button("maint_drain", "Drain node",
                             class = "btn btn-sm btn-warning")
-  resume_btn <- actionButton("maint_resume", "Resume node",
+  resume_btn <- cops_action_button("maint_resume", "Resume node",
                              class = "btn btn-sm btn-success")
   if (maint_busy) {
     drain_btn <- tagAppendAttributes(drain_btn, disabled = "disabled")
@@ -1198,9 +1215,9 @@ cops_tab_console <- function(node, agent_detail = NULL) {
         cops_control_actions(
           if (nzchar(bmc_ip)) {
             tagList(
-              actionButton("open_kvm", "Open KVM",
+              cops_action_button("open_kvm", "Open KVM",
                            class = "btn btn-sm btn-info"),
-              actionButton("open_idrac", "Open iDRAC",
+              cops_action_button("open_idrac", "Open iDRAC",
                            class = "btn btn-sm btn-info")
             )
           } else span(class = "cops-muted", "BMC IP not known")
@@ -1233,9 +1250,9 @@ cops_tab_console <- function(node, agent_detail = NULL) {
             else cops_pill("SCHEDULING ACTIVE · OS ACTIONS LOCKED", "bad")),
           cops_control_actions(
             if (os_allowed) tagList(
-              actionButton("agent_reboot", "Graceful Reboot",
+              cops_action_button("agent_reboot", "Graceful Reboot",
                            class = "btn btn-sm btn-warning"),
-              actionButton("agent_shutdown", "Shutdown",
+              cops_action_button("agent_shutdown", "Shutdown",
                            class = "btn btn-sm btn-danger"))
             else span(class = "cops-muted",
               "OS actions unlock when the node is Slurm-drained"),
@@ -1257,9 +1274,9 @@ cops_tab_console <- function(node, agent_detail = NULL) {
             cops_agent_prov_badge("agent+cops-validation", "verified")))
         } else NULL,
         cops_control_actions(
-          actionButton("sol_open_window", "Open SOL",
+          cops_action_button("sol_open_window", "Open SOL",
                        class = "btn btn-sm btn-info"),
-          actionButton("sol_open_ssh", "Open SSH Terminal",
+          cops_action_button("sol_open_ssh", "Open SSH Terminal",
                        class = "btn btn-sm btn-info")
         ),
         cops_kv("", uiOutput("sol_console_ui"))
@@ -1283,11 +1300,11 @@ cops_tab_power <- function(node) {
   power_busy <- isTRUE(busy$power)
   maint_busy <- isTRUE(busy$slurm)
 
-  pwr_on <- actionButton("power_on",   "Power ON",  class = "btn btn-success btn-sm")
-  pwr_off <- actionButton("power_off", "Power OFF", class = "btn btn-danger btn-sm")
-  drain_btn <- actionButton("maint_drain", "Drain node",
+  pwr_on <- cops_action_button("power_on",   "Power ON",  class = "btn btn-success btn-sm")
+  pwr_off <- cops_action_button("power_off", "Power OFF", class = "btn btn-danger btn-sm")
+  drain_btn <- cops_action_button("maint_drain", "Drain node",
                             class = "btn btn-sm btn-warning")
-  resume_btn <- actionButton("maint_resume", "Resume node",
+  resume_btn <- cops_action_button("maint_resume", "Resume node",
                              class = "btn btn-sm btn-success")
   if (power_busy) {
     pwr_on <- tagAppendAttributes(pwr_on, disabled = "disabled")
@@ -1577,7 +1594,7 @@ cops_node_header <- function(node, retired = FALSE, agent = NULL) {
       if (!isTRUE(retired)) {
         busy <- if (is.list(node$cops_busy)) node$cops_busy else list()
         refresh_busy <- isTRUE(busy$refresh)
-        refresh_btn <- actionButton("node_refresh",
+        refresh_btn <- cops_action_button("node_refresh",
           if (refresh_busy) "REFRESHING" else "REFRESH NODE", icon = icon("sync"),
           class = "btn btn-xs btn-primary")
         if (refresh_busy) refresh_btn <- tagAppendAttributes(refresh_btn, disabled = "disabled")
@@ -1587,7 +1604,7 @@ cops_node_header <- function(node, retired = FALSE, agent = NULL) {
             span(class = "cops-act-spin", icon("circle-notch", class = "fa-spin")) else NULL,
           actionButton("edit_ru", "EDIT LAYOUT", icon = icon("edit"),
                        class = "btn btn-xs btn-default"),
-          actionButton("retire_node", "RETIRE ASSET", icon = icon("archive"),
+          cops_action_button("retire_node", "RETIRE ASSET", icon = icon("archive"),
                        class = "btn btn-xs btn-danger"))
       } else NULL),
     div(class = "cops-node-hero-accent")

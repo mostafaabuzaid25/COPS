@@ -341,8 +341,8 @@ cops_fetch_process_active <- function(lock_dir = "/run/cops-fetch-missing.lock")
 
 cops_fetch_progress_reconcile <- function(
     progress,
-    progress_path = file.path(getwd(), "config", "fetch_progress_summary.json"),
-    status_path = file.path(getwd(), "config", "fetch_status.json"),
+    progress_path = cops_config_file("fetch_progress_summary.json"),
+    status_path = cops_config_file("fetch_status.json"),
     snapshot_path = file.path(COPS_MERGED_DIR, "all.json"),
     lock_dir = "/run/cops-fetch-missing.lock",
     stale_after = 15,
@@ -974,8 +974,8 @@ cops_collect_nodes <- function(racks = NULL) {
   joblog <- tempfile("cops-parallel-joblog-")
   parallel_tmp <- file.path(tempdir(), "cops-parallel-tmp")
   dir.create(parallel_tmp, showWarnings = FALSE, recursive = TRUE)
-  worker <- file.path(Sys.getenv("COPS_BASE", getwd()), "bin", "cops-collect-one-node")
-  driver <- file.path(Sys.getenv("COPS_BASE", getwd()), "bin", "cops-collect-parallel")
+  worker <- file.path(cops_site()$app_dir, "bin", "cops-collect-one-node")
+  driver <- file.path(cops_site()$app_dir, "bin", "cops-collect-parallel")
 
   legacy_cmd <- function(input_tsv) {
     paste(
@@ -994,7 +994,7 @@ cops_collect_nodes <- function(racks = NULL) {
   }
 
   if (use_http) {
-    http_collector <- file.path(Sys.getenv("COPS_BASE", getwd()), "bin", "cops-collect-http")
+    http_collector <- file.path(cops_site()$app_dir, "bin", "cops-collect-http")
     cmd <- paste(
       shQuote(timeout_bin), "--signal=TERM", "--kill-after=15s", shQuote(sprintf("%ds", timeout_secs)),
       shQuote(http_collector),
@@ -1511,50 +1511,6 @@ cops_discover_ipmi_power <- function(servers, creds_file, workers = 10L) {
   found
 }
 
-#' Test lanplus connectivity to a set of BMCs in parallel.
-#'
-#' Reuses the collector credential reader so the credential file is read by the
-#' Python helper and IPMI_PASSWORD is exported in the worker shells; it is never
-#' passed through R strings or argv.  The returned lines have the same format
-#' the UI expects: `host|ip|OK|power|SEL=...|temp` or `host|ip|FAIL|error`.
-cops_lanplus_test_all <- function(servers, creds_file, workers = 100L) {
-  if (nrow(servers) == 0) return("No nodes with BMC IPs found in inventory")
-  rows <- vapply(seq_len(nrow(servers)), function(i) {
-    paste(cops_clean_scalar(servers$hostname[i]), cops_clean_scalar(servers$bmc_ip[i]))
-  }, "")
-  rows <- rows[nzchar(rows) & grepl(" [0-9.]+$", rows)]
-  if (length(rows) == 0) return("No nodes with BMC IPs found in inventory")
-  workers <- max(1L, min(100L, as.integer(workers)))
-  py <- cops_bmc_profile_reader(creds_file)
-  worker <- paste(
-    "host=$1; ip=$2; COPS_NODE=$host; export COPS_NODE;",
-    "profiles=$(/usr/bin/python3 -c \"$COPS_CREDS_PY\");",
-    "while IFS='|' read -r cid u64 p64; do",
-    "[ -n \"$p64\" ] || continue;",
-    "IPMI_USER=$(printf '%s' \"$u64\" | base64 -d);",
-    "IPMI_PASSWORD=$(printf '%s' \"$p64\" | base64 -d); export IPMI_PASSWORD;",
-    "out=$(/usr/bin/timeout 5 /usr/bin/ipmitool -I lanplus -H \"$ip\" -U \"$IPMI_USER\" -E chassis power status 2>&1 | tr -d '\\n' | tr -s ' ');",
-    "if ! echo \"$out\" | grep -q 'Chassis Power is'; then echo \"$host|$ip|FAIL|$out\"; exit 0; fi;",
-    "temp=$(/usr/bin/timeout 5 /usr/bin/ipmitool -I lanplus -H \"$ip\" -U \"$IPMI_USER\" -E sdr 2>/dev/null | grep -iE 'temp|inlet|exhaust' | head -3 | tr '\\n' ';' | tr -s ' ');",
-    "sel=$(/usr/bin/timeout 5 /usr/bin/ipmitool -I lanplus -H \"$ip\" -U \"$IPMI_USER\" -E sel info 2>/dev/null | grep 'Entries' | awk '{print $3}' | tr -d '\\n');",
-    "[ -z \"$sel\" ] && sel='-';",
-    "echo \"$host|$ip|OK|$out|SEL=$sel|${temp}\"; exit 0;",
-    "done <<COPS_PROFILES",
-    "$profiles", "COPS_PROFILES",
-    "echo \"$host|$ip|FAIL|Unable to establish IPMI session\"",
-    sep = "\n"
-  )
-  cmd <- sprintf(paste(
-    "COPS_CREDS_PY=%s; export COPS_CREDS_PY;",
-    "cat <<'COPS_IPMI_TARGETS' | xargs -r -P %d -n 2 sh -c %s _",
-    "%s", "COPS_IPMI_TARGETS", sep = "\n"
-  ), shQuote(py), workers, shQuote(worker), paste(rows, collapse = "\n"))
-  res <- exec_local_bash(cmd)
-  if (res$status != 0L && !nzchar(res$stdout)) {
-    return(sprintf("lanplus test failed: %s", res$stderr))
-  }
-  paste(res$stdout, collapse = "\n")
-}
 
 cops_collect_ipmi_details <- function(servers, power_results, creds_file, workers = 10L) {
   eligible <- vapply(seq_len(nrow(servers)), function(i) {
@@ -3365,12 +3321,13 @@ cops_write_slurm_attempt <- function(record, out_dir) {
 # / _STATUS / _END_ markers the R-side parser expects, so the output feeds
 # cops_parse_slurm_batch_output() unchanged.  Returns a list shaped like
 # exec_remote() output plus `ok`, `message` and `timed_out`.
-cops_slurm_exporter_batch <- function(host, port = 3835L, timeout = 300L) {
+cops_slurm_exporter_batch <- function(host, port = NULL, timeout = 300L) {
   host <- sub("^[^@]+@", "", cops_or_dash(host, ""))
   if (!nzchar(host)) {
     return(list(ok = FALSE, message = "no exporter host configured",
                 stdout = "", status = 127L, stderr = "", timed_out = FALSE))
   }
+  if (is.null(port)) port <- cops_agent_port()
   url <- cops_agent_url_for_host(host, "/slurm", port)
   tls <- cops_agent_tls()
   # The R curl handle fails with "unknown option" on this host's libcurl;
@@ -3417,10 +3374,7 @@ cops_collect_one_slurm_cluster <- function(cl, i, total, keyfile = NULL) {
   # an unreachable exporter yields an honest "failed" source state rather
   # than a silent fallback.
   port <- suppressWarnings(as.integer(cl$exporter_port %||% ""))
-  if (is.null(port) || is.na(port) || port < 1L) {
-    port <- suppressWarnings(as.integer(Sys.getenv("COPS_EXPORTER_PORT", "3835")))
-  }
-  if (is.na(port) || port < 1L) port <- 3835L
+  if (is.null(port) || is.na(port) || port < 1L) port <- cops_agent_port()
   http_host <- sub("^[^@]+@", "", cops_or_dash(
     cl$exporter_host %||% login, ""))
 
@@ -3724,15 +3678,22 @@ cops_node_cluster <- function(hostname, node_clusters = NULL, racks = NULL) {
     }
   }
 
-  # COMPATIBILITY ONLY — prefix heuristics for unmigrated nodes.  Every hit
-  # is logged to the registry compat_fallbacks table; authoritative Slurm
-  # cluster membership (identity map) is the replacement.
+  # COMPATIBILITY ONLY — prefix heuristics for unmigrated nodes.  The map is
+  # deployment-owned (site.yml `cluster_prefix_map`); every hit is logged to
+  # the registry compat_fallbacks table.  Authoritative Slurm cluster
+  # membership (identity map) is the replacement.
   low <- tolower(slurm)
+  prefix_map <- tryCatch(cops_site()$cluster_prefix_map, error = function(e) NULL)
   compat_cluster <- NULL
-  if (grepl("^(classct|classc)[0-9]", low)) compat_cluster <- "markov"
-  else if (grepl("^(class|comp)[0-9]", low) || grepl("^(smp|dtn|cgpu|cradle)[0-9]", low)) compat_cluster <- "markov03"
-  else if (grepl("^(gput|dgxt|cgput|aisct|aisciit)[0-9]", low)) compat_cluster <- "pioneer"
-  else if (grepl("^(gpu)[0-9]", low)) compat_cluster <- "pioneer"
+  if (is.list(prefix_map) && length(prefix_map) > 0) {
+    for (cl_name in names(prefix_map)) {
+      pats <- as.character(prefix_map[[cl_name]])
+      if (any(vapply(pats, function(p) grepl(p, low), logical(1)))) {
+        compat_cluster <- cl_name
+        break
+      }
+    }
+  }
   if (!is.null(compat_cluster)) {
     tryCatch({
       if (exists("cops_compat_log")) {

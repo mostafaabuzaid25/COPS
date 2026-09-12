@@ -98,8 +98,7 @@ cops_service_monitor_command <- function(services) {
 cops_service_exporter_collect <- function(hosts, services, fanout = 32L,
                                           connect_timeout = 8,
                                           command_timeout = 20) {
-  port <- suppressWarnings(as.integer(Sys.getenv("COPS_EXPORTER_PORT", "3835")))
-  if (is.na(port) || port < 1L) port <- 3835L
+  port <- cops_agent_port()
   names_param <- paste(utils::URLencode(services, reserved = TRUE), collapse = ",")
 
   fetch_host <- function(host) {

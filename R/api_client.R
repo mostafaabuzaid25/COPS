@@ -21,27 +21,25 @@
 #   * StrictHostKeyChecking is never disabled (rule 47).  Compute-node SSH
 #     uses accept-new (auto-enrol first key, reject changed keys).
 
-site <- if (exists("cops_site")) cops_site() else list()
-cluster_file <- if (!is.null(site$clusters_config) && nzchar(as.character(site$clusters_config[1]))) {
-  as.character(site$clusters_config[1])
-} else {
-  Sys.getenv("COPS_CLUSTERS_CONFIG",
-             Sys.getenv("COPS_CLUSTERS_CONFIG", "/etc/cops-hpc/clusters/clusters.json"))
+# Thin view over cops_site(): the site configuration is the single source of
+# truth for these deployment values.  Environment overrides still win at read
+# time inside cops_site() and in the *_base accessor below.
+.cops_cfg_site <- if (exists("cops_site")) cops_site() else list()
+.cops_cfg <- function(key, default) {
+  v <- .cops_cfg_site[[key]]
+  if (is.null(v) || length(v) == 0L || !nzchar(as.character(v)[1L])) default
+  else v
 }
-default_app_dir <- Sys.getenv("COPS_APP_DIR", "/opt/COPS")
 COPS_CONFIG <- list(
-  collector    = Sys.getenv("COPS_COLLECTOR",
-                            Sys.getenv("COPS_COLLECTOR",
-                                       file.path(default_app_dir, "bin", "cops-collect"))),
-  racks_file   = Sys.getenv("COPS_RACKS_FILE",
-                            Sys.getenv("COPS_RACKS", file.path(default_app_dir, "config", "racks.csv"))),
-  ssh_timeout  = as.numeric(Sys.getenv("COPS_SSH_TIMEOUT",
-                                       Sys.getenv("COPS_SSH_TIMEOUT", "180"))),
-  # Phase 6 switch: set COPS_API_BASE to move to the FastAPI transport.
-  api_base     = Sys.getenv("COPS_API_BASE",
-                            Sys.getenv("COPS_API_BASE", "http://127.0.0.1:8000")),
+  collector    = as.character(.cops_cfg("collector_command",
+                                        file.path("/opt/COPS", "bin", "cops-collect"))),
+  racks_file   = as.character(.cops_cfg("racks_file",
+                                        file.path("/opt/COPS", "config", "racks.csv"))),
+  ssh_timeout  = as.numeric(.cops_cfg("ssh_timeout", 180)),
+  api_base     = as.character(.cops_cfg("api_base", "http://127.0.0.1:8000")),
   # Global cluster config (editable from the Config page)
-  clusters_file = cluster_file
+  clusters_file = as.character(.cops_cfg("clusters_config",
+                                         "/etc/cops-hpc/clusters/clusters.json"))
 )
 
 # Load cluster configuration from JSON. Falls back to hardcoded defaults
@@ -464,7 +462,9 @@ cops_resolve_slurm_node_name <- function(node) {
 cops_exporter_token <- function() {
   tok <- Sys.getenv("COPS_EXPORTER_TOKEN", "")
   if (nzchar(tok)) return(tok)
-  f <- Sys.getenv("COPS_EXPORTER_TOKEN_FILE", "/etc/cops-hpc-ops/exporter.token")
+  f <- Sys.getenv("COPS_EXPORTER_TOKEN_FILE",
+                  if (exists("cops_site")) cops_site()$exporter_token_file
+                  else "/etc/cops-hpc-ops/exporter.token")
   if (nzchar(f) && file.exists(f)) trimws(readLines(f, warn = FALSE, n = 1L)) else ""
 }
 
@@ -484,9 +484,8 @@ cops_cluster_exporter <- function(cluster) {
     suppressWarnings(as.integer(raw_port[1L]))
   } else NA_integer_
   if (length(port) == 0L || is.null(port) || is.na(port) || port < 1L) {
-    port <- suppressWarnings(as.integer(Sys.getenv("COPS_EXPORTER_PORT", "3835")))
+    port <- cops_agent_port()
   }
-  if (length(port) == 0L || is.null(port) || is.na(port) || port < 1L) port <- 3835L
   host <- cops_or_dash(host, "")
   list(host = sub("^[^@]+@", "", host), port = port)
 }
@@ -678,10 +677,11 @@ cops_agent_ca <- function() {
 
 #' Build the management-facing URL for an asset endpoint.  Uses the
 #' registered route, TLS when the asset is enrolled.
-cops_agent_url <- function(asset, path, port = 3835L) {
+cops_agent_url <- function(asset, path, port = NULL) {
   host <- cops_agent_route(asset)
   if (is.null(host)) return(NULL)
   host <- sub(":.*$", "", as.character(host))
+  if (is.null(port)) port <- cops_agent_port()
   sprintf("%s://%s:%d%s", cops_agent_scheme(asset), host,
           as.integer(port), path)
 }
@@ -689,9 +689,10 @@ cops_agent_url <- function(asset, path, port = 3835L) {
 #' Scheme-aware endpoint URL when only a host name/IP is known (legacy
 #' exporter call sites).  Enrolled agents serve TLS; everything else stays
 #' plain HTTP — identical to the pre-enrollment behaviour.
-cops_agent_url_for_host <- function(host, path, port = 3835L) {
+cops_agent_url_for_host <- function(host, path, port = NULL) {
   host <- sub(":.*$", "", sub("^[^@]+@", "",
                               cops_or_dash(as.character(host), "")))
+  if (is.null(port)) port <- cops_agent_port()
   scheme <- "http"
   hit <- if (exists("cops_registry_alias_lookup")) {
     tryCatch(cops_registry_alias_lookup(host), error = function(e) NULL)
@@ -827,10 +828,7 @@ cops_exporter_status_check <- function(host, port = NULL, token = "", timeout = 
   if (is.null(host) || !nzchar(host)) {
     return(base_status("no host configured"))
   }
-  if (is.null(port)) {
-    port <- suppressWarnings(as.integer(Sys.getenv("COPS_EXPORTER_PORT", "3835")))
-    if (is.na(port) || port < 1L) port <- 3835L
-  }
+  if (is.null(port)) port <- cops_agent_port()
   port <- as.integer(port)
 
   # DNS resolution check (best-effort; curl will also report DNS failures).
@@ -890,7 +888,7 @@ cops_exporter_status_check <- function(host, port = NULL, token = "", timeout = 
 #' Reuses the last `cops_exporter_status_check()` result for the same
 #' host/port for `ttl_seconds` to avoid discovery storms during UI polling.
 cops_exporter_status <- function(host, port = NULL, token = "", ttl_seconds = 30) {
-  key <- paste(cops_or_dash(host, ""), as.integer(port %||% 3835L), sep = ":")
+  key <- paste(cops_or_dash(host, ""), as.integer(port %||% cops_agent_port()), sep = ":")
   now <- as.numeric(Sys.time())
   old <- .cops_exporter_status_cache[[key]]
   if (!is.null(old) && !isTRUE(old$force) && (now - old$time) < ttl_seconds) {
@@ -912,8 +910,7 @@ cops_node_exporter_status <- function(node, token = "", timeout = 15L) {
     return(list(ok = FALSE, error = list(status = "invalid_request",
                                          message = "invalid node name")))
   }
-  port <- suppressWarnings(as.integer(Sys.getenv("COPS_EXPORTER_PORT", "3835")))
-  if (is.na(port) || port < 1L) port <- 3835L
+  port <- cops_agent_port()
 
   hosts <- character(0)
   if (exists("cops_read_inventory", mode = "function")) {
@@ -959,10 +956,7 @@ cops_node_exporter_status <- function(node, token = "", timeout = 15L) {
 cops_exporter_slurm_cluster_name <- function(host, port = NULL) {
   host <- sub("^[^@]+@", "", cops_or_dash(host, ""))
   if (!nzchar(host)) return(NULL)
-  if (is.null(port)) {
-    port <- suppressWarnings(as.integer(Sys.getenv("COPS_EXPORTER_PORT", "3835")))
-    if (is.na(port) || port < 1L) port <- 3835L
-  }
+  if (is.null(port)) port <- cops_agent_port()
   url <- cops_agent_url_for_host(host, "/api/v1/slurm/cluster_name", port)
   tls <- cops_agent_tls()
   res <- cops_curl_get_json(url, ca = tls$ca, cert = tls$cert, key = tls$key)
@@ -1610,7 +1604,9 @@ cops_transport_ssh <- function(args) {
 cops_api_token <- function() {
   tok <- Sys.getenv("COPS_API_TOKEN", "")
   if (nzchar(tok)) return(tok)
-  f <- Sys.getenv("COPS_API_TOKEN_FILE", "/etc/cops-hpc-ops/api.token")
+  f <- Sys.getenv("COPS_API_TOKEN_FILE",
+                  if (exists("cops_site")) cops_site()$api_token_file
+                  else "/etc/cops-hpc-ops/api.token")
   if (nzchar(f) && file.exists(f)) {
     line <- tryCatch(readLines(f, warn = FALSE, n = 1L), error = function(e) "")
     return(trimws(line))
@@ -1918,8 +1914,8 @@ cops_refresh_node_async_start <- function(node, timeout = 360, actor = "") {
   out <- paste0(base, ".out")
   err <- paste0(base, ".err")
   pidfile <- paste0(base, ".pid")
-  base_dir <- Sys.getenv("COPS_APP_DIR",
-                          Sys.getenv("COPS_BASE", "/opt/COPS"))
+  base_dir <- if (exists("cops_site")) cops_site()$app_dir
+              else Sys.getenv("COPS_APP_DIR", "/opt/COPS")
   script <- file.path(base_dir, "bin", "cops-refresh-node")
   cmd <- sprintf("%s %s", shQuote(script), shQuote(node))
   if (!cops_start_background(cmd, out, err, pidfile)) return(NULL)
@@ -1959,4 +1955,269 @@ cops_sel_async_parse <- function(check) {
   cops_error(if (!is.null(err$status)) err$status else "command_failed",
             if (!is.null(err$message)) err$message else "Backend reported an error",
             err$detail)
+}
+
+# ---------------------------------------------------------------------------
+# Generic background HTTP jobs
+#
+# The Shiny action state machines (power, Slurm maintenance, host actions,
+# lanplus sweep) must never block the event loop on a slow BMC/agent/
+# controller round-trip.  These helpers run curl detached via
+# cops_start_background(); the caller polls with cops_sel_async_check() and
+# decodes the finished job with cops_http_async_parse()/cops_api_async_result().
+# ---------------------------------------------------------------------------
+
+#' Launch an HTTP(S) request in a detached background process.
+#'
+#' Returns a job handle (list) compatible with cops_sel_async_check(), or
+#' NULL when the launch itself failed.  `timeout` bounds curl itself; the
+#' handle's own watchdog is timeout + 15s so curl's error surfaces before a
+#' kill.  Header/body helper files live beside the job files and are removed
+#' by cops_http_async_parse().
+cops_http_async_start <- function(url, method = "GET", body = NULL,
+                                  token = "", timeout = 30L,
+                                  ca = NULL, cert = NULL, key = NULL,
+                                  tag = "http") {
+  url <- cops_or_dash(as.character(url)[1L], "")
+  if (!nzchar(url)) return(NULL)
+  stamp <- format(Sys.time(), "%Y%m%d_%H%M%OS3")
+  basef <- file.path(tempdir(), sprintf("cops-http-%s-%s", tag, stamp))
+  out <- paste0(basef, ".out")
+  err <- paste0(basef, ".err")
+  pidfile <- paste0(basef, ".pid")
+  aux <- character(0)
+
+  args <- c("-sS", "--max-time", as.character(as.integer(timeout)),
+            "--connect-timeout", "10")
+  if (!is.null(ca) && file.exists(ca)) args <- c(args, "--cacert", shQuote(ca))
+  if (!is.null(cert) && !is.null(key) && file.exists(cert) && file.exists(key))
+    args <- c(args, "--cert", shQuote(cert), "--key", shQuote(key))
+  if (toupper(method) != "GET") args <- c(args, "-X", shQuote(toupper(method)))
+
+  hdrs <- character(0)
+  if (nzchar(token)) hdrs <- c(hdrs, paste0("X-COPS-Token: ", token))
+  if (!is.null(body)) hdrs <- c(hdrs, "Content-Type: application/json")
+  if (length(hdrs)) {
+    hdr_file <- paste0(basef, ".hdr")
+    writeLines(hdrs, hdr_file)
+    aux <- c(aux, hdr_file)
+    args <- c(args, "-H", shQuote(paste0("@", hdr_file)))
+  }
+  if (!is.null(body)) {
+    body_file <- paste0(basef, ".body")
+    writeLines(as.character(body), body_file)
+    aux <- c(aux, body_file)
+    args <- c(args, "-d", shQuote(paste0("@", body_file)))
+  }
+
+  cmd <- paste(c("curl", args, shQuote(url)), collapse = " ")
+  if (!cops_start_background(cmd, out, err, pidfile)) {
+    unlink(aux)
+    return(NULL)
+  }
+  list(out = out, err = err, pidfile = pidfile, aux = aux,
+       start = Sys.time(), timeout = as.integer(timeout) + 15L)
+}
+
+#' Decode a finished cops_http_async_start() job into the same
+#' list(ok, output) shape the synchronous cops_curl_* helpers produce.
+#' `mode = "data"` returns parsed$data (GET endpoints); `mode = "message"`
+#' returns parsed$data$output or the raw text (POST action endpoints).
+#' Returns NULL while the job is still running.
+cops_http_async_parse <- function(check, job, mode = c("data", "message")) {
+  if (is.null(job)) return(list(ok = FALSE, output = "request failed to launch"))
+  if (is.null(check)) check <- cops_sel_async_check(job)
+  if (isTRUE(check$running)) return(NULL)
+  on.exit(unlink(c(job$aux, job$out, job$err, job$pidfile)), add = TRUE)
+  mode <- match.arg(mode)
+  if (isTRUE(check$timeout)) {
+    return(list(ok = FALSE, output = "Request timed out", timed_out = TRUE))
+  }
+  txt <- paste(check$out, collapse = "\n")
+  if (!nzchar(txt)) {
+    detail <- cops_or_dash(cops_first_meaningful(c(check$out, check$err)),
+                           "no response")
+    return(list(ok = FALSE, output = detail))
+  }
+  parsed <- tryCatch(jsonlite::fromJSON(txt, simplifyVector = FALSE),
+                     error = function(e) NULL)
+  if (is.null(parsed)) return(list(ok = FALSE, output = txt))
+  if (isTRUE(parsed$ok)) {
+    if (mode == "message") {
+      msg <- parsed$data$output %||% parsed$message %||% txt
+      return(list(ok = TRUE, output = msg, data = parsed$data))
+    }
+    return(list(ok = TRUE, output = parsed$data))
+  }
+  msg <- parsed$error$message %||% parsed$message %||% txt
+  list(ok = FALSE, output = msg,
+       status = cops_or_dash(parsed$error$status, "command_failed"))
+}
+
+#' Decode a finished cops_api_async_start() job into the synchronous
+#' cops_call() result shape: the parsed collector envelope on success
+#' ({ok, output, state, ...}) or list(ok = FALSE, output = <message>).
+#' Returns NULL while the job is still running.
+cops_api_async_result <- function(job) {
+  check <- cops_sel_async_check(job)
+  if (isTRUE(check$running)) return(NULL)
+  on.exit(unlink(c(job$out, job$err, job$pidfile)), add = TRUE)
+  if (isTRUE(check$timeout)) {
+    return(list(ok = FALSE, output = "Backend request timed out",
+                timed_out = TRUE))
+  }
+  json <- cops_extract_json(check$out)
+  if (is.null(json)) {
+    detail <- cops_or_dash(cops_first_meaningful(c(check$out, check$err)),
+                           "Backend produced no output")
+    return(list(ok = FALSE, output = detail))
+  }
+  parsed <- tryCatch(jsonlite::fromJSON(json, simplifyVector = FALSE),
+                     error = function(e) NULL)
+  if (is.null(parsed)) {
+    return(list(ok = FALSE, output = "Backend returned unparseable JSON"))
+  }
+  if (isTRUE(parsed$ok)) return(parsed)
+  list(ok = FALSE,
+       output = cops_or_dash(parsed$error$message %||% parsed$output,
+                             "Backend reported an error"),
+       status = cops_or_dash(parsed$error$status, "command_failed"))
+}
+
+#' Begin an async Slurm drain/resume POST against the cluster head agent.
+#'
+#' Permission, confirmation and audit stay in the caller.  Returns
+#' list(ok = TRUE, job = <handle>) or the immediate failure result
+#' list(ok = FALSE, output = ...) when nothing could be launched —
+#' identical messages to cops_exporter_slurm_action().
+cops_exporter_slurm_action_start <- function(cluster, node, action,
+                                             reason = "", actor = "",
+                                             timeout = 30L) {
+  ep <- cops_cluster_exporter(cluster)
+  if (!nzchar(ep$host)) {
+    return(list(ok = FALSE,
+                output = sprintf("Cluster '%s' has no exporter host", cluster)))
+  }
+  token <- cops_exporter_token()
+  if (!nzchar(token)) {
+    return(list(ok = FALSE,
+                output = paste("Exporter action token is not configured",
+                               "(COPS_EXPORTER_TOKEN or",
+                               "/etc/cops-hpc-ops/exporter.token)")))
+  }
+  url <- cops_agent_url_for_host(ep$host, sprintf(
+    "/api/v1/slurm/nodes/%s/%s",
+    utils::URLencode(node, reserved = TRUE), action), ep$port)
+  body <- jsonlite::toJSON(list(reason = cops_or_dash(reason, ""),
+                                actor = cops_or_dash(actor, "")),
+                           auto_unbox = TRUE)
+  tls <- cops_agent_tls()
+  job <- cops_http_async_start(url, "POST", body = as.character(body),
+                               token = token, timeout = timeout,
+                               ca = tls$ca, cert = tls$cert, key = tls$key,
+                               tag = sprintf("slurm-%s", action))
+  if (is.null(job)) {
+    return(list(ok = FALSE, output = "Failed to launch exporter request"))
+  }
+  list(ok = TRUE, job = job)
+}
+
+#' Finish a cops_exporter_slurm_action_start() job.  Returns NULL while the
+#' request is still in flight; otherwise the same result shape as
+#' cops_exporter_slurm_action().
+cops_exporter_slurm_action_finish <- function(started) {
+  job <- if (!is.null(started$job)) started$job else started
+  res <- cops_http_async_parse(NULL, job, mode = "message")
+  if (is.null(res)) return(NULL)
+  list(ok = isTRUE(res$ok), output = res$output,
+       exit_code = if (isTRUE(res$ok)) 0L else 1L)
+}
+
+#' Async two-phase variant of cops_slurm_confirm_state().
+#'
+#' `_start` performs the local resolution (node validation, cache read,
+#' cluster/endpoint lookup) synchronously and launches only the exporter
+#' GET in the background.  It returns either a started handle
+#' list(started = TRUE, job, slurm_node) or the immediate failure result
+#' list(started = FALSE, result = list(ok = FALSE, ...)) — never blocks.
+cops_slurm_confirm_state_start <- function(node, timeout = 30L) {
+  node <- cops_validate_node(node)
+  if (is.null(node)) {
+    return(list(started = FALSE,
+                result = list(ok = FALSE, state = "", reason = "Invalid node name")))
+  }
+  data <- cops_cache_read_live()
+  key <- if (!is.null(data) && is.list(data$nodes)) cops_resolve_node(node, data$nodes) else NULL
+  if (is.null(key)) {
+    return(list(started = FALSE,
+                result = list(ok = FALSE, state = "", reason = "Node not in trusted inventory")))
+  }
+  node <- key
+  raw_cluster <- cops_or_dash(data$nodes[[node]]$cluster, "")
+  cluster <- cops_cluster_internal(raw_cluster)
+  if (is.null(cluster)) {
+    return(list(started = FALSE,
+                result = list(ok = FALSE, state = "",
+                              reason = sprintf("Cluster '%s' has no known Slurm head host",
+                                               if (nzchar(raw_cluster)) raw_cluster else "unknown"))))
+  }
+  ep <- cops_cluster_exporter(cluster)
+  if (!nzchar(ep$host)) {
+    return(list(started = FALSE,
+                result = list(ok = FALSE, state = "",
+                              reason = sprintf("Cluster '%s' has no exporter host", cluster))))
+  }
+  token <- cops_exporter_token()
+  url <- cops_agent_url_for_host(ep$host, "/api/v1/slurm/nodes", ep$port)
+  tls <- cops_agent_tls()
+  job <- cops_http_async_start(url, "GET", token = token, timeout = timeout,
+                               ca = tls$ca, cert = tls$cert, key = tls$key,
+                               tag = "slurm-nodes")
+  if (is.null(job)) {
+    return(list(started = FALSE,
+                result = list(ok = FALSE, state = "",
+                              reason = "Failed to launch exporter request")))
+  }
+  list(started = TRUE, job = job,
+       slurm_node = cops_resolve_slurm_node_name(node))
+}
+
+#' Finish a cops_slurm_confirm_state_start() handle.  Returns NULL while the
+#' request is in flight; otherwise the same result shape as
+#' cops_slurm_confirm_state().
+cops_slurm_confirm_state_finish <- function(started) {
+  if (!isTRUE(started$started)) return(started$result)
+  res <- cops_http_async_parse(NULL, started$job, mode = "data")
+  if (is.null(res)) return(NULL)
+  if (!isTRUE(res$ok)) {
+    return(list(ok = FALSE, state = "", reason = res$output))
+  }
+  slurm_node <- started$slurm_node
+  nodes <- if (is.list(res$output) && !is.null(res$output$nodes)) res$output$nodes else res$output
+  if (!is.list(nodes) || length(nodes) == 0L) {
+    return(list(ok = FALSE, state = "", reason = "Exporter returned empty node list"))
+  }
+  # exporter rows are named lists; node may be in $node or $name field
+  names_found <- vapply(nodes, function(x) {
+    nm <- if (!is.null(x$node)) x$node else x$name
+    as.character(nm)[1L]
+  }, character(1), USE.NAMES = FALSE)
+  hit <- which(tolower(names_found) == tolower(slurm_node))
+  if (length(hit) == 0L) {
+    return(list(ok = FALSE, state = "",
+                reason = paste("Node", slurm_node, "not found in exporter response")))
+  }
+  rec <- nodes[[hit[1L]]]
+  state_raw <- toupper(as.character(rec$state)[1L])
+  state_base <- sub("([^A-Za-z].*)$", "", state_raw)
+  if (!nzchar(state_base)) state_base <- state_raw
+  state_flags <- if (nchar(state_raw) > nchar(state_base))
+    substring(state_raw, nchar(state_base) + 1L) else ""
+  reason <- as.character(rec$reason %||% "")[1L]
+  list(ok = TRUE,
+       state = state_base,
+       state_flags = if (nzchar(state_flags)) state_flags else character(0),
+       reason = reason,
+       output = paste0(slurm_node, " is ", state_base,
+                       if (nzchar(state_flags)) paste0(" (", state_flags, ")") else ""))
 }

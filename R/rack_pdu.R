@@ -12,7 +12,7 @@ cops_rack_pdu_path <- function() {
   if (!nzchar(racks_file) && exists("COPS_CONFIG", inherits = TRUE)) {
     racks_file <- cops_or_dash(COPS_CONFIG$racks_file, "")
   }
-  if (!nzchar(racks_file)) racks_file <- file.path(getwd(), "config", "racks.csv")
+  if (!nzchar(racks_file)) racks_file <- cops_config_file("racks.csv")
   file.path(dirname(racks_file), "rack_pdus.csv")
 }
 

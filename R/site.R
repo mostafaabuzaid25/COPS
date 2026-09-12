@@ -4,51 +4,92 @@
 # be distributed and installed on different management/frontend pairs without
 # source edits.  Override them via config/site.yml or COPS_* environment
 # variables.
+#
+# Resolution order (lowest to highest precedence):
+#   1. COPS_SITE_DEFAULTS below (immutable, no environment reads).
+#   2. config/site.yml — located by $COPS_SITE_CONFIG, then
+#      <cwd>/config/site.yml, then <app_dir>/config/site.yml.
+#   3. COPS_* environment variables (parsed once, in cops_site()).
+#
+# The merged result is cached in the read-only COPS_SITE object; accessors
+# throughout the codebase follow the convention
+#   Sys.getenv("COPS_FOO", cops_site()$foo)
+# so an environment override still wins at read time for hot-reloadable
+# settings.
 
 COPS_SITE_DEFAULTS <- list(
-  mgmt = Sys.getenv("COPS_MGMT", "cops-mgmt"),
-  fnd  = Sys.getenv("COPS_FND", "cops.example.edu"),
-  tls_hostname = Sys.getenv("COPS_TLS_HOSTNAME", Sys.getenv("COPS_FND", "cops.example.edu")),
-  fnd_port = as.integer(Sys.getenv("COPS_FND_PORT", "3838")),
-  shiny_port = as.integer(Sys.getenv("COPS_SHINY_PORT", "3838")),
-  websockify_port = as.integer(Sys.getenv("COPS_WEBSOCKIFY_PORT", "6080")),
-  tunnel_port = as.integer(Sys.getenv("COPS_TUNNEL_PORT", "3837")),
-  ssh_user = Sys.getenv("COPS_SSH_USER", "root"),
-  admin_email = Sys.getenv("COPS_ADMIN_EMAIL", "admin@example.edu"),
-  institutional_domain = Sys.getenv("COPS_INSTITUTIONAL_DOMAIN", "example.edu"),
-  from_name = Sys.getenv("COPS_FROM_NAME", "COPS Cluster Operations"),
-  from_address = Sys.getenv("COPS_FROM_ADDRESS", "cops@example.edu"),
-  superusers = Sys.getenv("COPS_SUPERUSERS", "root,admin"),
-  bootstrap_admins = Sys.getenv("COPS_BOOTSTRAP_ADMINS", "root,admin"),
-  clusters_config = Sys.getenv("COPS_CLUSTERS_CONFIG", "/etc/cops-hpc/clusters/clusters.json"),
-  bmc_creds_file = Sys.getenv("COPS_BMC_CREDS_FILE", "/etc/cops-hpc/bmc_creds.json"),
-  racks_file = Sys.getenv("COPS_RACKS_FILE",
-                          file.path(Sys.getenv("COPS_APP_DIR", "/opt/COPS"), "config", "racks.csv")),
-  bmc_map_file = Sys.getenv("COPS_BMC_MAP_FILE",
-                            file.path(Sys.getenv("COPS_APP_DIR", "/opt/COPS"), "config", "bmc_map.txt")),
-  auth_db = Sys.getenv("COPS_AUTH_DB", "/var/lib/cops-auth/auth.sqlite"),
-  auth_mode_file = Sys.getenv("COPS_AUTH_MODE_FILE", "/var/lib/cops-auth/control/auth-mode.json"),
-  audit_log = Sys.getenv("COPS_AUDIT_LOG", "/var/log/cops-hpc-ops/audit.log"),
-  sel_archive_dir = Sys.getenv("COPS_SEL_ARCHIVE_DIR", "/var/lib/cops/sel-archive"),
-  retired_assets_dir = Sys.getenv("COPS_RETIRED_ASSETS_DIR", ""),
-  app_dir = Sys.getenv("COPS_APP_DIR", "/opt/COPS"),
-  cache_dir = Sys.getenv("COPS_CACHE_DIR", "/var/cache/cops-hpc-ops"),
-  collection_dir = Sys.getenv("COPS_COLLECTION_DIR", "/etc/cops-hpc-ops/collection"),
-  collection_merged_file = Sys.getenv("COPS_COLLECTION_FILE", "/etc/cops-hpc-ops/collection/merged/all.json"),
-  log_dir = Sys.getenv("COPS_LOG_DIR", "/var/log/cops-hpc-ops"),
-  console_token_file = Sys.getenv("COPS_CONSOLE_TOKEN_FILE", "/etc/cops-hpc-ops/console-tokens"),
-  console_ttl = as.integer(Sys.getenv("COPS_CONSOLE_TTL", "3600")),
-  console_log_dir = Sys.getenv("COPS_CONSOLE_LOG_DIR", "/var/log/cops-hpc-ops"),
-  refresh_log = Sys.getenv("COPS_REFRESH_LOG", ""),
-  reports_dir = Sys.getenv("COPS_REPORTS_DIR", ""),
-  public_docs_dir = Sys.getenv("COPS_PUBLIC_DOCS_DIR", ""),
-  notify_snapshot = Sys.getenv("COPS_NOTIFY_SNAPSHOT", ""),
-  ipmi_cycle_file = Sys.getenv("COPS_IPMI_CYCLE_FILE", "/etc/cops-hpc-ops/collection/cycle_min"),
-  slurm_head_example = Sys.getenv("COPS_SLURM_HEAD_EXAMPLE", "cluster-head"),
-  lib_dir = Sys.getenv("COPS_LIB_DIR", "/var/lib/cops")
+  mgmt = "cops-mgmt",
+  fnd  = "cops.example.edu",
+  tls_hostname = "cops.example.edu",
+  fnd_port = 3838L,
+  shiny_port = 3838L,
+  websockify_port = 6080L,
+  tunnel_port = 3837L,
+  ssh_user = "root",
+  admin_email = "admin@example.edu",
+  institutional_domain = "example.edu",
+  from_name = "COPS Cluster Operations",
+  from_address = "cops@example.edu",
+  superusers = "root,admin",
+  bootstrap_admins = "root,admin",
+  clusters_config = "/etc/cops-hpc/clusters/clusters.json",
+  bmc_creds_file = "/etc/cops-hpc/bmc_creds.json",
+  racks_file = "",
+  bmc_map_file = "",
+  auth_db = "/var/lib/cops-auth/auth.sqlite",
+  auth_mode_file = "/var/lib/cops-auth/control/auth-mode.json",
+  audit_log = "/var/log/cops-hpc-ops/audit.log",
+  sel_archive_dir = "/var/lib/cops/sel-archive",
+  retired_assets_dir = "",
+  app_dir = "/opt/COPS",
+  cache_dir = "/var/cache/cops-hpc-ops",
+  collection_dir = "/etc/cops-hpc-ops/collection",
+  collection_merged_file = "/etc/cops-hpc-ops/collection/merged/all.json",
+  log_dir = "/var/log/cops-hpc-ops",
+  console_token_file = "/etc/cops-hpc-ops/console-tokens",
+  console_ttl = 3600L,
+  console_log_dir = "/var/log/cops-hpc-ops",
+  refresh_log = "",
+  reports_dir = "",
+  public_docs_dir = "",
+  notify_snapshot = "",
+  ipmi_cycle_file = "/etc/cops-hpc-ops/collection/cycle_min",
+  slurm_head_example = "cluster-head",
+  lib_dir = "/var/lib/cops",
+  # Target Agent / API transport
+  agent_port = 3835L,
+  agent_registry = "",
+  agent_ca_dir = "/etc/cops-hpc-ops/agent-ca",
+  api_base = "http://127.0.0.1:8000",
+  api_token_file = "/etc/cops-hpc-ops/api.token",
+  exporter_token_file = "/etc/cops-hpc-ops/exporter.token",
+  collector_command = "",
+  ssh_timeout = 180,
+  # Edge listener (agent enrollment/repo) advertised to nodes; the private
+  # cluster domain appended to host entries/SANs.
+  mgmt_edge = "",
+  mgmt_priv_domain = "",
+  config_dir = "",
+  node_hosts_file = "",
+  # COMPATIBILITY: prefix -> cluster hints for nodes the Slurm identity map
+  # has not covered yet.  Deployment-owned: configure in site.yml as
+  #   cluster_prefix_map: {cluster_name: ["^prefixregex", ...]}
+  # Empty by default; a site without the key gets no heuristic mapping.
+  cluster_prefix_map = list()
 )
 
-COPS_SITE <- COPS_SITE_DEFAULTS
+#' Locate the site.yml file: $COPS_SITE_CONFIG, then alongside the working
+#' directory, then under the application directory ($COPS_APP_DIR, then
+#' $COPS_BASE as set by the bin/ launchers, then the built-in default).
+cops_site_config_path <- function() {
+  env <- Sys.getenv("COPS_SITE_CONFIG", "")
+  if (nzchar(env) && file.exists(env)) return(env)
+  cwd_path <- file.path(getwd(), "config", "site.yml")
+  if (file.exists(cwd_path)) return(cwd_path)
+  app_dir <- Sys.getenv("COPS_APP_DIR",
+                        Sys.getenv("COPS_BASE", COPS_SITE_DEFAULTS$app_dir))
+  file.path(app_dir, "config", "site.yml")
+}
 
 cops_merge_site <- function(base, override) {
   if (!is.list(override) || length(override) == 0) return(base)
@@ -64,19 +105,13 @@ cops_merge_site <- function(base, override) {
   res
 }
 
-cops_site <- function() {
-  if (exists("COPS_SITE", envir = .GlobalEnv)) {
-    cached <- get("COPS_SITE", envir = .GlobalEnv)
-    if (!is.null(cached) && is.list(cached)) return(cached)
-  }
-
-  cfg <- COPS_SITE_DEFAULTS
-
-  # Environment variables override defaults.
+#' Environment variables that override site.yml keys.  Parsed exactly once
+#' here; empty values are dropped so they cannot erase configured values.
+cops_site_env <- function() {
   env <- list(
     mgmt = Sys.getenv("COPS_MGMT", ""),
     fnd  = Sys.getenv("COPS_FND", ""),
-    tls_hostname = Sys.getenv("COPS_TLS_HOSTNAME", ""),
+    tls_hostname = Sys.getenv("COPS_TLS_HOSTNAME", Sys.getenv("COPS_FND", "")),
     fnd_port = as.integer(Sys.getenv("COPS_FND_PORT", "0")),
     shiny_port = as.integer(Sys.getenv("COPS_SHINY_PORT", "0")),
     websockify_port = as.integer(Sys.getenv("COPS_WEBSOCKIFY_PORT", "0")),
@@ -90,14 +125,14 @@ cops_site <- function() {
     bootstrap_admins = Sys.getenv("COPS_BOOTSTRAP_ADMINS", ""),
     clusters_config = Sys.getenv("COPS_CLUSTERS_CONFIG", ""),
     bmc_creds_file = Sys.getenv("COPS_BMC_CREDS_FILE", ""),
-    racks_file = Sys.getenv("COPS_RACKS_FILE", ""),
+    racks_file = Sys.getenv("COPS_RACKS_FILE", Sys.getenv("COPS_RACKS", "")),
     bmc_map_file = Sys.getenv("COPS_BMC_MAP_FILE", ""),
     auth_db = Sys.getenv("COPS_AUTH_DB", ""),
     auth_mode_file = Sys.getenv("COPS_AUTH_MODE_FILE", ""),
     audit_log = Sys.getenv("COPS_AUDIT_LOG", ""),
     sel_archive_dir = Sys.getenv("COPS_SEL_ARCHIVE_DIR", ""),
     retired_assets_dir = Sys.getenv("COPS_RETIRED_ASSETS_DIR", ""),
-    app_dir = Sys.getenv("COPS_APP_DIR", ""),
+    app_dir = Sys.getenv("COPS_APP_DIR", Sys.getenv("COPS_BASE", "")),
     cache_dir = Sys.getenv("COPS_CACHE_DIR", ""),
     collection_dir = Sys.getenv("COPS_COLLECTION_DIR", ""),
     collection_merged_file = Sys.getenv("COPS_COLLECTION_FILE", ""),
@@ -111,37 +146,106 @@ cops_site <- function() {
     notify_snapshot = Sys.getenv("COPS_NOTIFY_SNAPSHOT", ""),
     ipmi_cycle_file = Sys.getenv("COPS_IPMI_CYCLE_FILE", ""),
     slurm_head_example = Sys.getenv("COPS_SLURM_HEAD_EXAMPLE", ""),
-    lib_dir = Sys.getenv("COPS_LIB_DIR", "")
+    lib_dir = Sys.getenv("COPS_LIB_DIR", ""),
+    agent_port = as.integer(Sys.getenv("COPS_AGENT_PORT",
+                                       Sys.getenv("COPS_EXPORTER_PORT", "0"))),
+    agent_registry = Sys.getenv("COPS_AGENT_REGISTRY", ""),
+    agent_ca_dir = Sys.getenv("COPS_AGENT_CA_DIR", ""),
+    api_base = Sys.getenv("COPS_API_BASE", ""),
+    api_token_file = Sys.getenv("COPS_API_TOKEN_FILE", ""),
+    exporter_token_file = Sys.getenv("COPS_EXPORTER_TOKEN_FILE", ""),
+    collector_command = Sys.getenv("COPS_COLLECTOR", ""),
+    ssh_timeout = as.numeric(Sys.getenv("COPS_SSH_TIMEOUT", "0")),
+    mgmt_edge = Sys.getenv("COPS_MGMT_EDGE", Sys.getenv("COPS_AGENT_EDGE", "")),
+    mgmt_priv_domain = Sys.getenv("COPS_MGMT_PRIV_DOMAIN", ""),
+    config_dir = Sys.getenv("COPS_CONFIG_DIR", ""),
+    node_hosts_file = Sys.getenv("COPS_NODE_HOSTS_FILE", "")
   )
-
-  # Drop empty env values so they don't overwrite defaults.
-  env <- env[vapply(names(env), function(n) {
+  env[vapply(names(env), function(n) {
     v <- env[[n]]
-    if (is.integer(v)) return(v > 0)
+    if (is.numeric(v)) return(is.finite(v) && v > 0)
     !is.null(v) && nzchar(as.character(v))
   }, logical(1))]
+}
+
+cops_site <- function() {
+  if (exists("COPS_SITE", envir = .GlobalEnv)) {
+    cached <- get("COPS_SITE", envir = .GlobalEnv)
+    if (!is.null(cached) && is.list(cached)) return(cached)
+  }
+
+  cfg <- COPS_SITE_DEFAULTS
 
   # config/site.yml provides the base deployment configuration.
-  path <- file.path(getwd(), "config", "site.yml")
+  path <- cops_site_config_path()
   if (file.exists(path)) {
     tryCatch({
       y <- yaml::read_yaml(path)
       if (is.list(y) && length(y) > 0) cfg <- cops_merge_site(cfg, y)
     }, error = function(e) {
-      message("[COPS][site] failed to load config/site.yml: ", conditionMessage(e))
+      message("[COPS][site] failed to load ", path, ": ", conditionMessage(e))
     })
   }
 
   # Environment variables override site.yml for ops/runtime reconfiguration.
+  env <- cops_site_env()
   if (length(env) > 0) cfg <- cops_merge_site(cfg, env)
 
-  # Derive cache-derived paths when not explicitly configured.
-  if (!nzchar(as.character(cfg$refresh_log))) cfg$refresh_log <- file.path(cfg$cache_dir, "refresh.log")
-  if (!nzchar(as.character(cfg$reports_dir))) cfg$reports_dir <- file.path(cfg$cache_dir, "reports")
-  if (!nzchar(as.character(cfg$public_docs_dir))) cfg$public_docs_dir <- file.path(cfg$cache_dir, "public-docs")
-  if (!nzchar(as.character(cfg$notify_snapshot))) cfg$notify_snapshot <- file.path(cfg$cache_dir, "notify-prev-snapshot.rds")
-  if (!nzchar(as.character(cfg$retired_assets_dir))) cfg$retired_assets_dir <- file.path(cfg$lib_dir, "retired-assets")
+  # Derive paths from the resolved base directories when not configured.
+  if (!nzchar(as.character(cfg$config_dir)))
+    cfg$config_dir <- file.path(cfg$app_dir, "config")
+  if (!nzchar(as.character(cfg$racks_file)))
+    cfg$racks_file <- file.path(cfg$config_dir, "racks.csv")
+  if (!nzchar(as.character(cfg$bmc_map_file)))
+    cfg$bmc_map_file <- file.path(cfg$config_dir, "bmc_map.txt")
+  if (!nzchar(as.character(cfg$node_hosts_file)))
+    cfg$node_hosts_file <- file.path(cfg$config_dir, "node_hosts.json")
+  if (!nzchar(as.character(cfg$refresh_log)))
+    cfg$refresh_log <- file.path(cfg$cache_dir, "refresh.log")
+  if (!nzchar(as.character(cfg$reports_dir)))
+    cfg$reports_dir <- file.path(cfg$cache_dir, "reports")
+  if (!nzchar(as.character(cfg$public_docs_dir)))
+    cfg$public_docs_dir <- file.path(cfg$cache_dir, "public-docs")
+  if (!nzchar(as.character(cfg$notify_snapshot)))
+    cfg$notify_snapshot <- file.path(cfg$cache_dir, "notify-prev-snapshot.rds")
+  if (!nzchar(as.character(cfg$retired_assets_dir)))
+    cfg$retired_assets_dir <- file.path(cfg$lib_dir, "retired-assets")
+  if (!nzchar(as.character(cfg$agent_registry)))
+    cfg$agent_registry <- file.path(cfg$lib_dir, "agent-registry.sqlite")
+  if (!nzchar(as.character(cfg$collector_command)))
+    cfg$collector_command <- file.path(cfg$app_dir, "bin", "cops-collect")
 
   assign("COPS_SITE", cfg, envir = .GlobalEnv)
   cfg
 }
+
+#' Canonical accessor for the Target Agent/edge port.  The legacy
+#' COPS_EXPORTER_PORT variable is still honoured for one release.
+cops_agent_port <- function() {
+  port <- suppressWarnings(as.integer(Sys.getenv(
+    "COPS_AGENT_PORT", Sys.getenv("COPS_EXPORTER_PORT", ""))))
+  if (length(port) == 0L || is.na(port) || port < 1L)
+    port <- suppressWarnings(as.integer(cops_site()$agent_port))
+  if (length(port) == 0L || is.na(port) || port < 1L) port <- 3835L
+  port
+}
+
+#' Path to a file inside the deployment configuration directory
+#' (<app_dir>/config unless overridden).  Use this instead of
+#' file.path(getwd(), "config", ...) so background collectors launched from
+#' other working directories resolve the same files.
+cops_config_file <- function(name) {
+  file.path(cops_site()$config_dir, name)
+}
+
+#' The management edge listener URL advertised to agents (enrollment, repo).
+cops_mgmt_edge <- function() {
+  edge <- Sys.getenv("COPS_MGMT_EDGE", Sys.getenv("COPS_AGENT_EDGE", ""))
+  if (nzchar(edge)) return(edge)
+  as.character(cops_site()$mgmt_edge %||% "")
+}
+
+# Eagerly resolve once so COPS_SITE exists for direct readers/tests; this is
+# also what makes config/site.yml effective (a bare `COPS_SITE <-
+# COPS_SITE_DEFAULTS` assignment here would short-circuit all merging).
+invisible(cops_site())

@@ -575,7 +575,7 @@ cops_agent_api_base <- function() {
   env <- Sys.getenv("COPS_AGENT_API", NA)
   if (!is.na(env)) return(trimws(env))
   if (cops_registry_local_ready()) return("")
-  Sys.getenv("COPS_MGMT_EDGE", "http://hpcmgmt1:8001")
+  cops_mgmt_edge()
 }
 
 cops_agent_api <- function(local, command, args = character(0),

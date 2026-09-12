@@ -92,6 +92,34 @@ EDGE_TLS = os.environ.get("COPS_AGENT_EDGE_TLS", "1") != "0"
 REGISTRY_DB = os.environ.get(
     "COPS_AGENT_REGISTRY", "/var/lib/cops/agent-registry.sqlite")
 
+SITE_YML = os.environ.get(
+    "COPS_SITE_YML", os.path.join(BASE, "config", "site.yml"))
+
+
+def _site_conf(key, default=""):
+    """Read a flat ``key: "value"`` entry from config/site.yml — the same
+    canonical deployment map R/site.R loads.  A tiny parser keeps the API
+    daemon free of a yaml dependency; only top-level scalars are read."""
+    try:
+        with open(SITE_YML, "r", encoding="utf-8") as f:
+            for line in f:
+                m = re.match(r"^%s:\s*[\"']?([^\"'#\n]+?)[\"']?\s*$"
+                             % re.escape(key), line.strip())
+                if m:
+                    return m.group(1).strip()
+    except OSError:
+        pass
+    return default
+
+
+# Canonical management hostname pinned into node /etc/hosts and the edge
+# cert SANs.  Precedence: COPS_MGMT env, site.yml `mgmt`, the neutral
+# fabric alias (already carried in the SAN list).
+MGMT_NAME = (os.environ.get("COPS_MGMT", "").strip()
+             or _site_conf("mgmt", "copsmgmt"))
+MGMT_PRIV_DOMAIN = (os.environ.get("COPS_MGMT_PRIV_DOMAIN", "").strip()
+                    or _site_conf("mgmt_priv_domain", ""))
+
 
 def _repo_key_ok(key):
     """Check a presented repo key against the registry's repo_keys table
@@ -402,9 +430,9 @@ class Handler(BaseHTTPRequestHandler):
         body = body.replace("__DEFAULT_SERVER__",
                             "%s://%s" % (scheme, host))
         # Canonical management name pinned into node /etc/hosts —
-        # COPS_MGMT from cops.env, fallback the fabric convention.
-        mgmt = os.environ.get("COPS_MGMT", "hpcmgmt1t").strip() or "hpcmgmt1t"
-        body = body.replace("__COPS_MGMT__", mgmt)
+        # resolved once at startup from env -> site.yml -> fabric alias.
+        body = body.replace("__COPS_MGMT__", MGMT_NAME)
+        body = body.replace("__COPS_MGMT_DOMAIN__", MGMT_PRIV_DOMAIN)
         # Local interface address this request arrived on — the correct
         # fabric IP to pin the management name to for this client.
         try:
@@ -787,12 +815,10 @@ def _ensure_edge_cert(edge_host):
     names = ["DNS:%s" % socket.gethostname(),
              "DNS:%s" % socket.gethostname().split(".")[0],
              "DNS:copsmgmt", "DNS:copsmgmt.local",
-             # fabric alias the installer pins into node /etc/hosts
-             "DNS:hpcmgmt1t", "DNS:hpcmgmt1t.priv.cwru.edu"]
-    mgmt = os.environ.get("COPS_MGMT", "").strip()
-    if mgmt:
-        names.append("DNS:%s" % mgmt)
-        names.append("DNS:%s.priv.cwru.edu" % mgmt.split(".")[0])
+             # fabric management name the installer pins into /etc/hosts
+             "DNS:%s" % MGMT_NAME]
+    if MGMT_PRIV_DOMAIN and "." not in MGMT_NAME:
+        names.append("DNS:%s.%s" % (MGMT_NAME, MGMT_PRIV_DOMAIN))
     try:
         local_ips = subprocess.check_output(
             ["hostname", "-I"], universal_newlines=True).split()

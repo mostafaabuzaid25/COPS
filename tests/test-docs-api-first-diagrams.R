@@ -6,7 +6,6 @@ suppressPackageStartupMessages(library(shiny))
 # every R/*.R file alphabetically: the production app uses R/app_sources.R and
 # a broad alphabetical source loop can hide missing runtime wiring.
 source("R/docs_ui.R")
-source("R/zz_docs_catalog_api_first.R")
 
 expect <- function(ok, message) if (!isTRUE(ok)) stop(message, call. = FALSE)
 
@@ -19,11 +18,13 @@ collector <- docs[[which(ids == "collectors")[[1L]]]]
 expect(grepl("HTTP node exporters", collector$summary, fixed = TRUE),
        "Collectors catalog summary must describe the API-first exporter path")
 
-# The live Shiny app sources modules explicitly. Verify the catalog override is
-# wired into that real source order; this is what the previous test missed.
+# There is exactly one catalog implementation: no source-order override file
+# may shadow cops_docs_catalog().
 app_sources_text <- paste(readLines("R/app_sources.R", warn = FALSE), collapse = "\n")
-expect(grepl('source("R/zz_docs_catalog_api_first.R")', app_sources_text, fixed = TRUE),
-       "R/app_sources.R must load the API-first Documentation Center catalog")
+expect(!grepl("zz_docs_catalog", app_sources_text, fixed = TRUE),
+       "R/app_sources.R must not load a shadowing docs catalog module")
+expect(!file.exists("R/zz_docs_catalog_api_first.R"),
+       "the docs catalog reconciliation lives in R/docs_ui.R, not an override file")
 
 mmd <- list.files("docs/infographics", pattern = "[.]mmd$", recursive = TRUE,
                   full.names = TRUE)
