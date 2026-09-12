@@ -45,8 +45,10 @@ JOB_TTL_S = 86400
 
 def _op_agent_update(env):
     repo = env.get("COPS_PRIVD_REPO", DEFAULT_REPO)
+    # --refresh forces metadata re-fetch: node caches otherwise hide newly
+    # published packages ("Nothing to do" while an update exists).
     return ["/usr/bin/dnf", "--disablerepo=*", "--enablerepo=%s" % repo,
-            "update", "-y", AGENT_PACKAGE]
+            "--refresh", "update", "-y", AGENT_PACKAGE]
 
 
 def _op_host_reboot(env):
