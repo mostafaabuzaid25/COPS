@@ -124,11 +124,9 @@
     var images = document.querySelectorAll(".cops-doc-markdown img");
     Array.prototype.forEach.call(images, function (img) {
       var src = img.getAttribute("src") || "";
-      var match = src.match(/^\/?(documentation-assets\/)([^\/]+?)(-dark)?(\.svg)$/);
+      var match = src.match(/^(?:\.?\/)?documentation-assets\/([^\/]+?)(-dark)?(\.svg)$/);
       if (!match) return;
-      var base = match[1] + match[2];
-      var suffix = match[4];
-      var newSrc = (dark ? base + "-dark" : base) + suffix;
+      var newSrc = "./documentation-assets/" + match[1] + (dark ? "-dark" : "") + match[3];
       if (src !== newSrc) {
         img.setAttribute("src", newSrc);
       }

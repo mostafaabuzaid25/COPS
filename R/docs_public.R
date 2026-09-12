@@ -79,6 +79,10 @@ cops_docs_public_article <- function(doc) {
                     collapse = "\n")
   prepared <- cops_doc_prepare_markdown(markdown)
   rendered <- cops_doc_render_markdown(prepared$markdown)
+  # The public site is mounted at the domain root (/documentation/), so asset
+  # URLs must stay absolute there even though the app emits relative paths.
+  rendered <- gsub('src="./documentation-assets/', 'src="/documentation-assets/',
+                   rendered, fixed = TRUE)
   stats <- cops_docs_file_stats(doc$path)
   updated <- if (is.null(stats$modified)) "Unknown" else format(stats$modified, "%b %d, %Y")
   escape <- htmltools::htmlEscape
