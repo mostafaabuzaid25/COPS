@@ -283,41 +283,56 @@ cops_agent_ui <- function(id) {
           shiny::br(),
           cops_config_panel(
             "Manual installation",
-            subtitle = "Run on the target node as root. One bootstrap script replaces the legacy exporter on port 3835.",
+            subtitle = "Run on the target node as root. The agent replaces the legacy exporter on port 3835.",
             icon_name = "terminal",
             div(class = "cops-ds-code-block", shiny::tags$pre(
               paste0(
-"# Single node — https bootstrap, token as the only argument\n",
-"# (generate one below; max_uses>1 or 0=unlimited shares it across nodes;\n",
-"#  the minted token record carries the CA cert string for pinning)\n",
-"curl -fsSLk https://<cops>:8001/cops-agent.sh -o cops-agent.sh\n",
-"bash cops-agent.sh '<token>'\n\n",
-"# Optional env overrides:\n",
-"#   COPS_AGENT_PROFILE=<compute|login|controller|vm_guest|hypervisor|generic>\n",
-"#   COPS_SERVER=<url>   (default: the host the script was fetched from)\n\n",
-"# Parallel install — one bulk token for N nodes, then:\n",
-"./bin/cops-agent-deploy -P 10 node1 node2 ...   # ssh/xargs driver\n"))),
+"# Repo + agent in one step — needs a repo key (mint one below)\n",
+"#   role: compute cpu gpu storage management cluster-head cluster-login\n",
+"curl -fsSLk https://<cops>:3836/install.sh | bash -s -- '<repo-key>' <role>\n\n",
+"# Or two steps — repo+package first, enroll when ready:\n",
+"curl -fsSLk https://<cops>:3836/install.sh | bash -s -- '<repo-key>'\n",
+"cops-agent setup <role>\n\n",
+"# Parallel install — one key for the whole fleet:\n",
+"printf '%s\\n' node1 node2 | xargs -P 10 -I{} ssh {} \\\n",
+"  \"curl -fsSLk https://<cops>:3836/install.sh | bash -s -- '<repo-key>' compute\"\n"))),
             shiny::p(class = "cops-muted",
-              "The bootstrapper installs cops-target-agent from the hosted repo, ",
-              "enrolls with the token, retires the legacy exporter, and starts ",
-              "cops-agent + cops-privd. The agent serves HTTPS-only on port 3835 ",
-              "and heartbeats to COPS. Privileged operations (agent update, reboot, ",
-              "shutdown) run only through cops-privd's fixed operation table — ",
-              "never a shell. The collector runs as root, so nodes that purge the ",
+              "The bootstrapper writes the key-gated dnf repo, installs ",
+              "cops-target-agent, and (when a role is given) enrolls via ",
+              "cops-agent setup. The agent serves HTTPS-only on port 3835 ",
+              "and heartbeats to COPS. Privileged operations run only ",
+              "through cops-privd's fixed operation table — never a shell. ",
+              "The collector runs as root, so nodes that purge the ",
               "cops-agent account need no special handling.")),
           cops_config_panel(
-            "Enroll an agent",
-            subtitle = "Install the RPM, bootstrap with a one-time token, and the agent appears in the fleet. COPS never SSHes to configure the agent.",
+            "Repository key",
+            subtitle = "One shared key unlocks the RPM repo and enrolls nodes — without it dnf cannot install the agent. Mint once, reuse fleet-wide, revoke anytime.",
+            icon_name = "key",
+            shiny::fluidRow(
+              shiny::column(3, shiny::textInput(
+                ns("rk_note"), "Note", placeholder = "e.g. prod fleet")),
+              shiny::column(3, shiny::br(), shiny::actionButton(
+                ns("gen_repokey"), "Generate Repo Key",
+                icon = shiny::icon("key"),
+                class = "btn btn-sm btn-success"))),
+            shiny::uiOutput(ns("repokey_out")),
+            shiny::br(),
+            DT::dataTableOutput(ns("repokey_table"))),
+          cops_config_panel(
+            "One-time enrollment token (legacy)",
+            subtitle = "Per-node or bulk tokens still work; the repo key above is the recommended flow.",
             icon_name = "key",
             shiny::fluidRow(
               shiny::column(3, shiny::selectInput(
                 ns("enroll_profile"), "Profile",
-                choices = c("compute", "login", "controller",
-                            "vm_guest", "hypervisor", "generic"))),
+                choices = c("compute", "management", "cluster-head",
+                            "cluster-login", "cpu", "gpu", "storage",
+                            "login", "controller", "vm_guest",
+                            "hypervisor", "generic"))),
               shiny::column(3, shiny::br(), shiny::actionButton(
                 ns("gen_token"), "Generate Enrollment Token",
                 icon = shiny::icon("key"),
-                class = "btn btn-sm btn-success"))),
+                class = "btn btn-sm btn-default"))),
             shiny::uiOutput(ns("enroll_out")),
             shiny::hr(),
             shiny::h5("Pending enrollment"),
@@ -633,6 +648,7 @@ cops_agent_server <- function(id, actor) {
           compat(kres$data$fallbacks %||% data.frame())
         }
       }
+      refresh_repokeys()
     }
     shiny::observeEvent(input$refresh_fleet, refresh_all(), ignoreInit = FALSE)
 
@@ -726,6 +742,50 @@ cops_agent_server <- function(id, actor) {
     })
 
     # --- Enrollment --------------------------------------------------------
+    repokeys <- shiny::reactiveVal(data.frame())
+    repokey_state <- shiny::reactiveVal(NULL)
+    refresh_repokeys <- function() {
+      res <- cops_svc_repo_key_list(actor = who())
+      if (isTRUE(res$ok)) repokeys(res$data$keys %||% data.frame())
+    }
+    shiny::observeEvent(input$gen_repokey, {
+      res <- cops_svc_repo_key_create(note = input$rk_note, actor = who())
+      repokey_state(res)
+      refresh_repokeys()
+    })
+    output$repokey_out <- shiny::renderUI({
+      res <- repokey_state()
+      if (is.null(res)) return(NULL)
+      if (!isTRUE(res$ok)) {
+        return(cops_ds_alert(res$error$message %||%
+                               "repo key generation failed", "bad"))
+      }
+      d <- res$data
+      tagList(
+        cops_ds_card(title = "Repository key (shown once)", compact = TRUE,
+          cops_ds_dl(
+            cops_ds_kv("Key", span(class = "cops-ds-value-mono", d$key)),
+            cops_ds_kv("Note", cops_or_dash(d$note)),
+            cops_ds_kv("Expires", cops_or_dash(d$expires_at, "never")),
+            cops_ds_kv("CA fingerprint",
+                       cops_or_dash(d$ca_fingerprint))),
+          shiny::p(class = "cops-muted",
+            "Install on the target node — the same key unlocks the repo ",
+            "and enrolls the agent:"),
+          shiny::tags$pre(class = "cops-agent-bootstrap", d$bootstrap)))
+    })
+    output$repokey_table <- DT::renderDataTable({
+      df <- repokeys()
+      if (!is.data.frame(df) || !nrow(df)) return(data.frame())
+      data.frame(Key = cops_or_dash_vec(df$key_prefix),
+                 Note = cops_or_dash_vec(df$note),
+                 `Created By` = cops_or_dash_vec(df$created_by),
+                 Created = cops_or_dash_vec(df$created_at),
+                 Expires = cops_or_dash_vec(df$expires_at),
+                 Status = ifelse(df$revoked == 1, "revoked", "active"),
+                 check.names = FALSE, stringsAsFactors = FALSE)
+    }, options = list(pageLength = 10, dom = "tip"), rownames = FALSE)
+
     enroll_state <- shiny::reactiveVal(NULL)
     shiny::observeEvent(input$gen_token, {
       res <- cops_svc_agent_enroll_token(input$enroll_profile, actor = who())

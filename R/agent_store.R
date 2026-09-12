@@ -111,6 +111,72 @@ cops_agent_enroll_token_consume <- function(token) {
 }
 
 # ---------------------------------------------------------------------------
+# Repository keys — long-lived shared credentials minted in Agent Management.
+# One key unlocks the RPM repo AND enrolls nodes (no per-node token).
+# ---------------------------------------------------------------------------
+
+#' Mint a repo key.  Raw key returned once; only the hash is stored.
+cops_repo_key_create <- function(note = "", created_by = "",
+                                 ttl_sec = 0L) {
+  raw <- paste0("repo-", cops_registry_sha256(paste0(
+    runif(1L), Sys.time(), Sys.getpid(), "k")), "-",
+    substr(cops_registry_sha256(paste0(runif(1L), "k2")), 1L, 8L))
+  con <- cops_registry_db(); cops_registry_init(con)
+  on.exit(cops_registry_close(con))
+  now <- as.numeric(Sys.time())
+  ttl_sec <- suppressWarnings(as.numeric(ttl_sec))
+  exp <- if (is.na(ttl_sec) || ttl_sec <= 0) NA_character_ else
+    format(as.POSIXct(now + ttl_sec, origin = "1970-01-01", tz = "UTC"),
+           "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+  cops_registry_exec(con,
+    "INSERT INTO repo_keys (key_hash, note, created_by, created_at,
+       expires_at, revoked) VALUES (?, ?, ?, ?, ?, 0)",
+    list(cops_registry_sha256(raw), note, created_by,
+         format(as.POSIXct(now, origin = "1970-01-01", tz = "UTC"),
+                "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
+         exp))
+  list(key = raw, expires_at = exp, note = note)
+}
+
+#' Is this repo key currently valid (exists, not revoked, not expired)?
+cops_repo_key_valid <- function(key, con = NULL) {
+  if (!nzchar(key %||% "")) return(FALSE)
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+  df <- cops_registry_query(con,
+    "SELECT expires_at, revoked FROM repo_keys WHERE key_hash = ?",
+    list(cops_registry_sha256(key)))
+  if (!nrow(df)) return(FALSE)
+  if (isTRUE(as.integer(df$revoked[1]) == 1L)) return(FALSE)
+  exp <- as.POSIXct(df$expires_at[1], format = "%Y-%m-%dT%H:%M:%SZ",
+                    tz = "UTC")
+  if (!is.na(exp) && Sys.time() > exp) return(FALSE)
+  TRUE
+}
+
+cops_repo_key_list <- function(con = NULL) {
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+  df <- cops_registry_query(con,
+    "SELECT key_hash, note, created_by, created_at, expires_at, revoked
+     FROM repo_keys ORDER BY created_at DESC")
+  df$key_prefix <- paste0(substr(df$key_hash, 1L, 12L), "…")
+  df[, c("key_prefix", "note", "created_by", "created_at",
+         "expires_at", "revoked"), drop = FALSE]
+}
+
+cops_repo_key_revoke <- function(key) {
+  con <- cops_registry_db(); cops_registry_init(con)
+  on.exit(cops_registry_close(con))
+  n <- cops_registry_exec(con,
+    "UPDATE repo_keys SET revoked = 1 WHERE key_hash = ?",
+    list(cops_registry_sha256(key)))
+  isTRUE(n > 0)
+}
+
+# ---------------------------------------------------------------------------
 # Enrollment — sign the agent CSR with the COPS CA
 # ---------------------------------------------------------------------------
 
@@ -213,13 +279,19 @@ cops_agent_mgmt_identity <- function(days = 730L) {
   list(cert = crt, key = key)
 }
 
-#' Enroll an agent: validate token, sign CSR, register asset.
+#' Enroll an agent: validate credential, sign CSR, register asset.
+#' The credential may be a one-time/bulk enrollment token OR a repo key
+#' (the Agent Management "install key" doubles as the enrollment
+#' credential — unlimited uses, revocable, optional expiry).
 cops_agent_enroll <- function(token, csr, profile = "", hostname = "",
                               fqdn = "", agent_version = "") {
   row <- cops_agent_enroll_token_consume(token)
   if (is.null(row)) {
-    return(list(ok = FALSE, error = list(status = "authorization",
-                message = "invalid or expired enrollment token")))
+    if (!cops_repo_key_valid(token)) {
+      return(list(ok = FALSE, error = list(status = "authorization",
+                  message = "invalid or expired enrollment credential")))
+    }
+    row <- list(profile = profile)   # repo-key enrollment: profile from payload
   }
   signed <- cops_agent_sign_csr(csr)
   if (is.null(signed)) {

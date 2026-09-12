@@ -230,17 +230,35 @@ journalctl -u cops-hpc-ops-websockify -f
 - `cops-privd.service` sets `Group=cops-agent` so `RuntimeDirectory` makes
   `/run/cops` root:cops-agent — without it systemd chowns root:root on every
   privd restart and the agent loses the socket (caps drop agent.update).
+- Agent edge listener: `COPS_AGENT_EDGE` (currently
+  `192.168.207.215:3836` in `/etc/cops/cops.env`) — HTTPS via a CA-signed
+  server cert (`agent-ca/edge.{crt,key}`, SAN covers bind IP + hostnames
+  + `copsmgmt`), dual-stack TLS sniffing so plain-http still answers.
+  Open routes: `/install.sh` (`/cops-agent.sh`), `/api/v1/agents/ca`
+  (`/ca.crt`), enroll/heartbeat POSTs, read-only `/api/v1/commands`
+  whitelist.  **Repo is key-gated**: `/repo/*` (and legacy
+  `/api/v1/repo/*`) require a valid `repo_keys` entry — presented as
+  HTTP Basic password (`https://cops:<key>@host:3836/repo`), Bearer, or
+  `?key=`; checked by `bin/cops-api` against sqlite directly.
+- Repo keys (`repo-<hex>`) replace per-node tokens: mint in Agent
+  Management → Enrollment or `cops-collect repo-key-create '{"note":..}'`;
+  unlimited use, optional `ttl_sec`, revocable (`repo-key-revoke`).
+  The same key enrolls (`cops_agent_enroll` falls back to
+  `cops_repo_key_valid`).  Legacy `enr-` tokens still work.
+- Install flow: `curl -fsSLk https://hpcmgmt1:3836/install.sh | bash -s
+  -- <repo-key> <role>` — writes `/etc/cops-agent/repo.key`, the keyed
+  baseurl, installs the RPM, and enrolls when a role is given.
+  `cops-agent setup <role>` accepts roles compute/management/
+  cluster-head/cluster-login/cpu/gpu/storage (+legacy profile names);
+  `--key`, `COPS_REPO_KEY`, or `repo.key` supply the credential.
+- Dev versioning: spec `Version: 1.1.0`, `Release: 0.devN%{?dist}`
+  (prerelease ordering — bump devN each build).
+- `enroll.py` pitfall: `--ca-cert` pointing AT `/etc/cops-agent/ca.crt`
+  used to self-truncate (open wb before rb read) — now path-compared.
 - Agent yum repo: `bin/cops-repo-publish <rpm>` publishes to
   `/var/lib/cops/agent-repo` + regenerates repodata from `rpm -qp` (no
-  createrepo_c).  cops-api serves `GET /api/v1/repo/*` and
-  `GET /api/v1/agents/ca` unauthenticated (agent-facing).
-  `GET /cops-agent.sh` serves `packaging/agent-repo/install.sh` on BOTH
-  listeners, with the request `Host` substituted as default COPS_SERVER —
-  one-line install: `curl -fsSL http://<mgmt>:8001/cops-agent.sh -o x.sh
-  && bash x.sh <token>`.  Enrollment tokens support `max_uses`/`ttl_sec`
-  for bulk install (consumed via atomic `use_count`; `used_at` set only
-  on final use).  `bin/cops-agent-deploy` drives bulk installs over
-  ssh/xargs (no pdsh).
+  createrepo_c).  `bin/cops-agent-deploy` drives bulk installs over
+  ssh/xargs with one shared repo key.
   `cops-agent setup` writes `/etc/yum.repos.d/cops-agent.repo`;
   enrollment TLS verifies by default (`--ca-cert` / system trust /
   `--insecure` opt-out — no silent CERT_NONE).

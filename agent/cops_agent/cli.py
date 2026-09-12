@@ -176,7 +176,13 @@ def main(argv=None):
     p.add_argument("--config", help="agent.yml path")
 
     p = sub.add_parser("setup", help="profile + enrollment bootstrap")
+    p.add_argument("role", nargs="?", choices=PROFILES,
+                   help="node role: compute, management, cluster-head, "
+                        "cluster-login, cpu, gpu, storage")
     p.add_argument("--profile", choices=PROFILES)
+    p.add_argument("--key", help="repo key (enrollment credential); also "
+                                 "read from /etc/cops-agent/repo.key or "
+                                 "COPS_REPO_KEY")
     p.add_argument("--server")
     p.add_argument("--ca-cert",
                    help="CA certificate to verify the enrollment server "

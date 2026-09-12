@@ -30,12 +30,36 @@ CONFIG_DIR = "/etc/cops-agent"
 
 PROFILE_MENU = [
     ("1", "compute", "Compute Node"),
-    ("2", "login", "Login Node"),
-    ("3", "controller", "Slurm Controller"),
-    ("4", "vm-guest", "VM Guest"),
-    ("5", "hypervisor", "Hypervisor"),
-    ("6", "generic", "Generic Linux"),
+    ("2", "cpu", "CPU Node"),
+    ("3", "gpu", "GPU Node"),
+    ("4", "storage", "Storage Node"),
+    ("5", "management", "Management Node"),
+    ("6", "cluster-head", "Cluster Head / Slurm Controller"),
+    ("7", "cluster-login", "Cluster Login Node"),
+    ("8", "generic", "Generic Linux"),
 ]
+
+REPO_KEY_FILE = os.path.join(CONFIG_DIR, "repo.key")
+
+
+def _load_repo_key(args):
+    """Enrollment credential: --key flag > COPS_REPO_KEY > the repo.key
+    file install.sh drops next to agent.yml > legacy --enrollment-token /
+    COPS_AGENT_ENROLLMENT_TOKEN."""
+    for v in (getattr(args, "key", None),
+              os.environ.get("COPS_REPO_KEY"),
+              None):  # sentinel: file read below
+        if v:
+            return v.strip()
+    try:
+        with open(REPO_KEY_FILE, "r", encoding="utf-8") as f:
+            v = f.read().strip()
+            if v:
+                return v
+    except OSError:
+        pass
+    return (args.enrollment_token or
+            os.environ.get("COPS_AGENT_ENROLLMENT_TOKEN", ""))
 
 
 def _run(cmd, **kw):
@@ -91,17 +115,21 @@ def _post_enroll(server, token, payload, ca_file=None, insecure=False):
     return json.loads(raw)
 
 
-def _write_yum_repo(server):
+def _write_yum_repo(server, key=""):
     """Install the cops-agent dnf repo pointing at this management server.
 
     cops-privd's fixed agent.update op resolves the `cops-agent` repo id;
     enrollment is the moment the server URL is known, so the repo file is
-    written here.  baseurl is the API's repo endpoint — the same service
-    the agent already heartbeats to.
+    written here.  The repo is key-gated: the key travels in the baseurl's
+    userinfo so dnf/curl authenticate transparently.
     """
     if not server:
         return
-    baseurl = server.rstrip("/") + "/api/v1/repo"
+    scheme, _, hostport = server.rstrip("/").partition("://")
+    if key:
+        baseurl = "%s://cops:%s@%s/repo" % (scheme, key, hostport)
+    else:
+        baseurl = server.rstrip("/") + "/repo"
     tls = server.startswith("https://")
     body = ("[cops-agent]\n"
             "name=COPS Target Agent repository\n"
@@ -173,10 +201,9 @@ def _interactive_profile():
 
 
 def cmd_setup(args):
-    profile = args.profile
+    profile = getattr(args, "role", None) or args.profile
     server = (args.server or "").rstrip("/")
-    token = args.enrollment_token or os.environ.get(
-        "COPS_AGENT_ENROLLMENT_TOKEN", "")
+    token = _load_repo_key(args)
     config_path = args.config or DEFAULT_CONFIG_PATH
 
     if not args.non_interactive:
@@ -191,7 +218,7 @@ def cmd_setup(args):
         if not token:
             try:
                 token = getpass.getpass(
-                    "One-time enrollment token (blank = local setup only): "
+                    "Repo key (blank = local setup only): "
                 ).strip()
             except EOFError:
                 token = ""
@@ -224,8 +251,11 @@ def cmd_setup(args):
             sys.stderr.write("error: --ca-cert file not found: %s\n" % ca_arg)
             return 65
         os.makedirs(CONFIG_DIR, exist_ok=True)
-        with open(ca_arg, "rb") as src, open(ca_path, "wb") as dst:
-            dst.write(src.read())
+        if os.path.abspath(ca_arg) != os.path.abspath(ca_path):
+            with open(ca_arg, "rb") as src:
+                pem = src.read()
+            with open(ca_path, "wb") as dst:
+                dst.write(pem)
         _service_readable(ca_path, 0o644)
     cn = socket.gethostname()
     fqdn = socket.getfqdn()
@@ -291,7 +321,7 @@ def cmd_setup(args):
         os.unlink(csr_path)
     except OSError:
         pass
-    _write_yum_repo(server)
+    _write_yum_repo(server, key=token)
     print("enrolled: agent_id=%s serial=%s" %
           (agent_id or "?", data.get("certificate_serial", "?")))
     print("next: systemctl enable --now cops-agent cops-privd")

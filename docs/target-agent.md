@@ -200,39 +200,41 @@ dispatch → VERIFYING → SUCCESS).
 
 ### Standardized install
 
-The canonical bootstrap is `packaging/agent-repo/install.sh`, published
-to `repo/files/install.sh` by `cops-repo-publish` on every publish and
-served directly (unauthenticated) at **`GET /cops-agent.sh`** on both
-API listeners.  The edge listener is **dual-stack**: it peeks at each
-connection and wraps TLS when it sees a ClientHello, so legacy `http://`
-agents keep working while new installs go `https://` against a server
-cert signed by the agent CA (SAN covers the bind IP + hostnames).
-The served copy embeds the request's `Host` as the default `COPS_SERVER`:
+The agent edge lives at **`https://hpcmgmt1:3836`** (a.k.a. `copsmgmt`
+once that name is in DNS/hosts — it is in the edge cert's SAN).  The
+listener is dual-stack: TLS ClientHello connections get the CA-signed
+server cert; plain http still answers for legacy callers.
+
+**Repo keys replace tokens.**  Mint one in Agent Management → Enrollment
+(or `cops-collect repo-key-create`); the same `repo-<hex>` string both
+unlocks the RPM repo (HTTP Basic / `?key=`) and enrolls agents — without
+a valid key the repo returns 401.  Unlimited use, optional `ttl_sec`,
+revocable via `repo-key-revoke`.  The mint response carries `ca_cert` +
+`ca_fingerprint` for pinning.
 
 ```bash
-# on the node — https bootstrap, token as the only argument:
-curl -fsSLk https://hpcmgmt1:8001/cops-agent.sh -o cops-agent.sh
-bash cops-agent.sh '<enrollment-token>'
+# on the node — repo + package + enroll in one line:
+curl -fsSLk https://hpcmgmt1:3836/install.sh | bash -s -- '<repo-key>' <role>
+
+# or split: install first, enroll when ready
+curl -fsSLk https://hpcmgmt1:3836/install.sh | bash -s -- '<repo-key>'
+cops-agent setup <role>
 ```
 
-For https the installer pins the CA: `--ca <file>` or `COPS_CA_PEM` wins,
-else it fetches `/api/v1/agents/ca` once insecurely (TOFU) and then uses
-`--cacert` for dnf (`sslcacert`) and enrollment.  The minted token record
-carries `ca_cert` (PEM string) + `ca_fingerprint` for pinning.
+Roles: `compute`, `cpu`, `gpu`, `storage`, `management`,
+`cluster-head`, `cluster-login` (+ legacy `login`, `controller`,
+`vm-guest`, `hypervisor`, `generic`).  The credential resolves from
+`--key`, `COPS_REPO_KEY`, `/etc/cops-agent/repo.key` (staged by
+install.sh), or legacy `--enrollment-token`.
 
-Env/flags: `COPS_SERVER` (default = fetch host), `COPS_AGENT_PROFILE`
-(default `compute`), `COPS_TOKEN` — or pass the token as `$1`. The
-script configures the dnf repo, installs `cops-target-agent`, runs
-`cops-agent setup --non-interactive`, retires `cops-exporter`, and
-enables `cops-agent`+`cops-privd`.  The legacy route
-`/api/v1/repo/files/install.sh` still serves the same file.
+The installer writes the keyed baseurl
+(`https://cops:<key>@host:3836/repo` + `sslverify`/`sslcacert`), installs
+`cops-target-agent`, retires `cops-exporter`, and starts
+`cops-agent`+`cops-privd` on :3835.  Dev builds use prerelease numbering
+(`1.1.0-0.devN.el8`).
 
-Bulk tokens (`max_uses`>1, or **0 = unlimited until expiry**, `ttl_sec`)
-let one shared token enroll the whole fleet — mint via
-`bin/cops-collect agent-enroll-token <payload.json>` with
-`{"profile":"compute","max_uses":0,"ttl_sec":86400}`.  An expired/spent
-token renews in place (same string, use_count reset):
-`bin/cops-collect agent-enroll-renew '{"token":"enr-…","ttl_sec":86400}'`.
+Bulk enrollment tokens (`enr-`, `max_uses`/`ttl_sec`, renew via
+`agent-enroll-renew`) remain supported as a legacy credential.
 
 Fleet-wide update: `bin/cops-collect agent-update-all
 '{"desired_version":"latest"}'` or the **Update All Agents** button in

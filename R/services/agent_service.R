@@ -79,6 +79,39 @@ cops_svc_agent_token_renew <- function(token, ttl_sec = 86400L,
   list(ok = TRUE, data = list(token = token, expires_in = ttl_sec))
 }
 
+#' Mint a repo key — the shared credential that unlocks the RPM repo and
+#' enrolls agents (Agent Management → Enrollment).  Raw key shown once.
+cops_svc_repo_key_create <- function(note = "", ttl_sec = 0L, actor = "") {
+  if (!cops_is_permitted(actor, COPS_PERMISSIONS$agent.enroll)) {
+    return(cops_error("forbidden", "Permission denied: agent.enroll"))
+  }
+  k <- cops_repo_key_create(note = note, created_by = actor,
+                            ttl_sec = ttl_sec)
+  list(ok = TRUE, data = list(
+    key = k$key, note = k$note, expires_at = k$expires_at,
+    ca_cert = cops_agent_ca_pem(), ca_fingerprint = cops_agent_ca_fingerprint(),
+    bootstrap = sprintf(
+      paste0("curl -fsSLk https://<cops>:3836/install.sh ",
+             "| bash -s -- '%s' <role>"), k$key)))
+}
+
+cops_svc_repo_key_list <- function(actor = "") {
+  if (!cops_is_permitted(actor, COPS_PERMISSIONS$agent.read)) {
+    return(cops_error("forbidden", "Permission denied: agent.read"))
+  }
+  list(ok = TRUE, data = list(keys = cops_repo_key_list()))
+}
+
+cops_svc_repo_key_revoke <- function(key, actor = "") {
+  if (!cops_is_permitted(actor, COPS_PERMISSIONS$agent.enroll)) {
+    return(cops_error("forbidden", "Permission denied: agent.enroll"))
+  }
+  if (!cops_repo_key_revoke(key)) {
+    return(cops_error("not_found", "unknown repo key"))
+  }
+  list(ok = TRUE, data = list(revoked = TRUE))
+}
+
 #' Set an asset's update policy + channel (fleet Policies tab).
 cops_svc_agent_policy <- function(asset_id, policy, channel, actor = "") {
   if (!cops_is_permitted(actor, COPS_PERMISSIONS$agent.manage)) {

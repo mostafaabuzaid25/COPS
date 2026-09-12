@@ -50,8 +50,11 @@ Environment:
 import json
 import os
 import re
+import base64
+import hashlib
 import socket
 import socketserver
+import sqlite3
 import ssl
 import subprocess
 import threading
@@ -86,6 +89,38 @@ AGENT_CA_KEY = os.environ.get(
 EDGE_CERT = os.path.join(os.path.dirname(AGENT_CA_FILE), "edge.crt")
 EDGE_KEY = os.path.join(os.path.dirname(AGENT_CA_FILE), "edge.key")
 EDGE_TLS = os.environ.get("COPS_AGENT_EDGE_TLS", "1") != "0"
+REGISTRY_DB = os.environ.get(
+    "COPS_AGENT_REGISTRY", "/var/lib/cops/agent-registry.sqlite")
+
+
+def _repo_key_ok(key):
+    """Check a presented repo key against the registry's repo_keys table
+    (sha256-hashed, revocable, optional expiry).  The same key both unlocks
+    the RPM repo and enrolls agents."""
+    if not key:
+        return False
+    try:
+        con = sqlite3.connect("file:%s?mode=ro" % REGISTRY_DB, uri=True,
+                              timeout=2)
+        try:
+            row = con.execute(
+                "SELECT expires_at, revoked FROM repo_keys WHERE key_hash=?",
+                (hashlib.sha256(key.encode()).hexdigest(),)).fetchone()
+        finally:
+            con.close()
+    except Exception:
+        return False
+    if not row or row[1]:
+        return False
+    if row[0]:
+        try:
+            exp = datetime.strptime(row[0], "%Y-%m-%dT%H:%M:%SZ") \
+                .replace(tzinfo=timezone.utc)
+        except ValueError:
+            return False
+        if datetime.now(timezone.utc) > exp:
+            return False
+    return True
 
 JSON_BEGIN = "---COPS-JSON-BEGIN---"
 JSON_END = "---COPS-JSON-END---"
@@ -114,6 +149,9 @@ COMMANDS = {
     "agent-update": {"action": True, "payload": True},
     "agent-enroll-token": {"action": True, "payload": True},
     "agent-enroll-renew": {"action": True, "payload": True},
+    "repo-key-create": {"action": True, "payload": True},
+    "repo-key-list": {"action": False},
+    "repo-key-revoke": {"action": True, "payload": True},
     "agent-update-all": {"action": True, "payload": True},
     "agent-resolve": {"action": False},
     "identity-refresh": {"action": True},
@@ -607,9 +645,31 @@ class AgentEdgeHandler(Handler):
     def _edge_get_ca(self):
         return self._send_file(AGENT_CA_FILE, "application/x-pem-file")
 
+    def _edge_repo_key(self):
+        """Presented repo key: HTTP Basic password, Bearer token, or ?key=."""
+        authz = self.headers.get("Authorization", "")
+        if authz.lower().startswith("bearer "):
+            return authz[7:].strip()
+        if authz.lower().startswith("basic "):
+            try:
+                dec = base64.b64decode(authz[6:].strip()).decode()
+                return dec.split(":", 1)[1] if ":" in dec else dec
+            except Exception:
+                return ""
+        q = urlparse(self.path).query
+        for part in q.split("&"):
+            if part.startswith("key="):
+                return part[4:].strip()
+        return ""
+
     def _edge_get_repo(self, path):
+        if not _repo_key_ok(self._edge_repo_key()):
+            return self._send(envelope(
+                False, status="unauthorized",
+                message="repo key required — mint one in Agent Management"),
+                401)
         m = re.match(
-            r"^/api/v1/repo/(repodata/[A-Za-z0-9._-]{1,64}|"
+            r"^/(?:api/v1/)?repo/(repodata/[A-Za-z0-9._-]{1,64}|"
             r"files/[A-Za-z0-9._-]{1,64}|"
             r"[A-Za-z0-9._+-]{1,128}\.rpm)$", path)
         if not m:
@@ -626,11 +686,11 @@ class AgentEdgeHandler(Handler):
 
     def do_GET(self):
         path = urlparse(self.path).path.rstrip("/") or "/"
-        if path == "/cops-agent.sh":
+        if path in ("/cops-agent.sh", "/install.sh"):
             return self._send_install_script()
-        if path == "/api/v1/agents/ca":
+        if path == "/api/v1/agents/ca" or path == "/ca.crt":
             return self._edge_get_ca()
-        if path.startswith("/api/v1/repo/"):
+        if path.startswith("/api/v1/repo/") or path.startswith("/repo/"):
             return self._edge_get_repo(path)
         if path == "/api/v1/health":
             return self._send(envelope(True, data={
@@ -714,7 +774,8 @@ def _ensure_edge_cert(edge_host):
     except ImportError:
         return False
     names = ["DNS:%s" % socket.gethostname(),
-             "DNS:%s" % socket.gethostname().split(".")[0]]
+             "DNS:%s" % socket.gethostname().split(".")[0],
+             "DNS:copsmgmt", "DNS:copsmgmt.local"]
     if re.match(r"^\d+\.\d+\.\d+\.\d+$", edge_host or ""):
         names.append("IP:%s" % edge_host)
     else:

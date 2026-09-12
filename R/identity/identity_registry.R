@@ -142,6 +142,14 @@ cops_registry_schema <- function() {
       max_uses INTEGER DEFAULT 1,
       use_count INTEGER DEFAULT 0
     )",
+    "CREATE TABLE IF NOT EXISTS repo_keys (
+      key_hash TEXT PRIMARY KEY,
+      note TEXT,
+      created_by TEXT,
+      created_at TEXT,
+      expires_at TEXT,
+      revoked INTEGER DEFAULT 0
+    )",
     "CREATE TABLE IF NOT EXISTS update_jobs (
       job_id TEXT PRIMARY KEY,
       asset_id TEXT NOT NULL,

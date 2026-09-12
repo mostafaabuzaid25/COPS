@@ -18,7 +18,20 @@ import json
 import os
 import socket
 
-PROFILES = ("compute", "login", "controller", "vm-guest", "hypervisor", "generic")
+PROFILES = ("compute", "login", "controller", "vm-guest", "hypervisor",
+            "generic",
+            # Operator-facing node roles (map onto the same collector sets)
+            "management", "cluster-head", "cluster-login",
+            "cpu", "gpu", "storage")
+
+# Role name -> collector profile (setup accepts either form; the stored
+# profile is the role name so the fleet UI shows the operator's intent).
+ROLE_PROFILE = {
+    "management": "generic",
+    "cluster-head": "controller",
+    "cluster-login": "login",
+    "cpu": "compute", "gpu": "compute", "storage": "compute",
+}
 
 # Collectors each profile enables.  "base" is implicit for all profiles.
 PROFILE_COLLECTORS = {
@@ -47,6 +60,9 @@ PROFILE_COLLECTORS = {
                 "inventory", "identity", "policy", "telemetry", "ipmi",
                 "slurm_local"),
 }
+# Role aliases resolve onto the same collector sets.
+PROFILE_COLLECTORS.update({r: PROFILE_COLLECTORS[p]
+                           for r, p in ROLE_PROFILE.items()})
 
 # Endpoint -> required collector capability.  Anything not listed is always on.
 ENDPOINT_COLLECTOR = {
