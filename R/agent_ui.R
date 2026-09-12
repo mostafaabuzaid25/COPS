@@ -160,11 +160,36 @@ cops_agent_for_node <- function(node_name, con = NULL) {
 }
 
 #' Capability groups from the asset's capabilities_json for profile display.
+#'
+#' The agent reports a flat JSON array of dotted names
+#' (["agent.update","vm.read","slurm.control",...]).  fromJSON() turns that
+#' into an atomic character vector — normalize it into a named logical list
+#' so consumers can do caps$agent_update / caps[[k]] safely.  An object form
+#' ({"key": true}) is also accepted and used verbatim.
 cops_agent_capabilities <- function(asset) {
-  caps <- tryCatch(
-    jsonlite::fromJSON(cops_or_dash(asset$capabilities_json, "{}")),
+  raw <- tryCatch(
+    jsonlite::fromJSON(cops_or_dash(asset$capabilities_json, "[]")),
     error = function(e) NULL)
-  if (is.null(caps) || !length(caps)) return(NULL)
+  if (is.null(raw) || !length(raw)) return(NULL)
+  if (is.list(raw) && !is.null(names(raw)) && any(nzchar(names(raw)))) {
+    return(raw)
+  }
+  keys <- gsub("[^a-z0-9]+", "_", tolower(as.character(raw)))
+  keys <- gsub("^_+|_+$", "", keys)
+  keys <- keys[nzchar(keys)]
+  if (!length(keys)) return(NULL)
+  caps <- as.list(stats::setNames(rep(TRUE, length(keys)), keys))
+  has <- function(p) any(grepl(p, keys))
+  # Roll reported names up into the groups the UI clusters on.
+  if (has("^slurm")) caps$slurm <- TRUE
+  if (has("^identity")) caps$identity <- TRUE
+  if (has("^telemetry") || has("^agent_")) caps$system <- TRUE
+  if (has("^user_activity")) caps$user_activity <- TRUE
+  if (has("^sel_")) caps$bmc <- TRUE
+  if (has("^vm_")) { caps$virt <- TRUE; caps$hypervisor <- TRUE }
+  if (has("^guest")) caps$virt <- TRUE
+  if (has("^host_reboot")) caps$reboot <- TRUE
+  if (has("^host_shutdown")) caps$shutdown <- TRUE
   caps
 }
 
@@ -256,6 +281,30 @@ cops_agent_ui <- function(id) {
         shiny::tabPanel(
           "Enrollment",
           shiny::br(),
+          cops_config_panel(
+            "Manual installation",
+            subtitle = "Run on the target node as root. The agent package installs the unprivileged collector plus the fixed privileged broker.",
+            icon_name = "terminal",
+            div(class = "cops-ds-code-block", shiny::tags$pre(
+              paste0(
+"# 1. Install the package straight from the COPS-hosted repo\n",
+"dnf install -y http://<cops>:8000/api/v1/repo/cops-target-agent-<ver>-1.el8.noarch.rpm\n",
+"   (setup then writes /etc/yum.repos.d/cops-agent.repo so later updates\n",
+"    resolve through the normal cops-agent repo)\n\n",
+"# 2. Bootstrap with a one-time token (generated below)\n",
+"cops-agent setup \\\n",
+"  --server http://<cops>:8000 \\\n",
+"  --profile <compute|login|controller|vm_guest|hypervisor|generic> \\\n",
+"  --enrollment-token '<token>'\n",
+"   (add --ca-cert /etc/cops-agent/ca.crt for https servers; the CA is\n",
+"    published at /api/v1/agents/ca)\n\n",
+"# 3. Start the collector + privileged broker\n",
+"systemctl enable --now cops-agent cops-privd")),
+            shiny::p(class = "cops-muted",
+              "Enrollment issues a per-node mTLS certificate; the agent then ",
+              "serves HTTPS-only on port 3835 and heartbeats to COPS. ",
+              "Privileged operations (agent update, reboot, shutdown) run only ",
+              "through cops-privd's fixed operation table — never a shell.")),
           cops_config_panel(
             "Enroll an agent",
             subtitle = "Install the RPM, bootstrap with a one-time token, and the agent appears in the fleet. COPS never SSHes to configure the agent.",

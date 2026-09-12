@@ -39,9 +39,12 @@ def agent_version():
             return v
     base = os.path.dirname(os.path.dirname(os.path.dirname(
         os.path.abspath(__file__))))
-    for cand in (os.path.join(base, "VERSION"),
-                 "/opt/COPS/VERSION",
-                 "/usr/share/cops-agent/VERSION"):
+    # The RPM-stamped VERSION is authoritative for an installed agent; the
+    # repository VERSION (the COPS *app* version) is only a dev fallback and
+    # must not shadow the package version on co-located hosts.
+    for cand in ("/usr/share/cops-agent/VERSION",
+                 os.path.join(base, "VERSION"),
+                 "/opt/COPS/VERSION"):
         try:
             with open(cand, "r", encoding="utf-8") as f:
                 v = f.readline().strip()

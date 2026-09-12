@@ -137,6 +137,30 @@ expect(grepl("agent_update_node", detail_html, fixed = TRUE),
 expect(!grepl("agent_reboot", detail_html, fixed = TRUE),
        "OS actions must not duplicate — they live in the Maintenance tab")
 
+# The agent reports capabilities as a JSON *array* of dotted names — the
+# detail UI must not crash on it and must still expose agent.update.
+det_arr <- det
+det_arr$asset$capabilities_json <- paste0(
+  '["agent.capabilities","agent.health","identity.read","telemetry.read",',
+  '"slurm.local_identity","sel.read","sel.clear",',
+  '"agent.update","host.reboot","host.shutdown"]')
+caps <- cops_agent_capabilities(det_arr$asset)
+expect(is.list(caps) && isTRUE(caps$agent_update) && isTRUE(caps$slurm) &&
+       isTRUE(caps$reboot) && isTRUE(caps$bmc),
+       "array-form capabilities must normalize to a named logical list")
+arr_html <- as.character(cops_agent_detail_ui(det_arr, show_actions = TRUE))
+expect(grepl("agent_update_node", arr_html, fixed = TRUE),
+       "array-form capabilities must not break the Agent tab")
+expect(grepl("Capabilities", arr_html, fixed = TRUE),
+       "capability card must render for array-form caps")
+# Object form and junk stay safe too.
+expect(isTRUE(cops_agent_capabilities(
+  list(capabilities_json = '{"agent_update": true}'))$agent_update),
+  "object-form capabilities still work")
+expect(is.null(cops_agent_capabilities(list(capabilities_json = "[]"))) &&
+       is.null(cops_agent_capabilities(list(capabilities_json = "junk"))),
+       "empty/invalid capabilities must degrade to NULL, never crash")
+
 # ---------------------------------------------------------------------------
 # 5. Certificate states
 # ---------------------------------------------------------------------------

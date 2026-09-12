@@ -219,6 +219,17 @@ journalctl -u cops-hpc-ops-websockify -f
   agent-facing call sites must not depend on `agent_store.R` being loaded.
   `nzchar(NA)` is TRUE — always guard `cops_registry_str()` results with
   `!is.na()` before `nzchar()`.
+- Agent capabilities: the agent reports a JSON **array** of dotted names
+  (`["agent.update","vm.read"]`) — `fromJSON` gives an atomic vector, never
+  `caps$field` on it.  `cops_agent_capabilities()` normalizes array→named
+  logical list (plus group rollups); object form is also accepted.
+- `agent_version()` order: env → `/usr/share/cops-agent/VERSION` (RPM stamp)
+  → repo VERSION → `/opt/COPS/VERSION`.  The repo VERSION is the COPS *app*
+  version — it must stay behind the package stamp or co-located installs
+  misreport.
+- `cops-privd.service` sets `Group=cops-agent` so `RuntimeDirectory` makes
+  `/run/cops` root:cops-agent — without it systemd chowns root:root on every
+  privd restart and the agent loses the socket (caps drop agent.update).
 - Agent yum repo: `bin/cops-repo-publish <rpm>` publishes to
   `/var/lib/cops/agent-repo` + regenerates repodata from `rpm -qp` (no
   createrepo_c).  cops-api serves `GET /api/v1/repo/*` and
