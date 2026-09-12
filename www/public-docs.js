@@ -297,9 +297,8 @@
 
   function updateArticleImages() {
     var html = document.documentElement;
-    var dark = html.getAttribute("data-theme") === "dark" ||
-      (!html.hasAttribute("data-theme") && window.matchMedia &&
-       window.matchMedia("(prefers-color-scheme: dark)").matches);
+    // Only data-theme="light" selects light styles; :root defaults are dark.
+    var dark = html.getAttribute("data-theme") !== "light";
     var images = article.querySelectorAll(".cops-doc-markdown img");
     Array.prototype.forEach.call(images, function (img) {
       var src = img.getAttribute("src") || "";

@@ -109,14 +109,9 @@
   }
 
   function copsIsDarkTheme() {
-    var html = document.documentElement;
-    if (html.hasAttribute("data-theme")) {
-      return html.getAttribute("data-theme") === "dark";
-    }
-    if (window.matchMedia) {
-      return window.matchMedia("(prefers-color-scheme: dark)").matches;
-    }
-    return true;
+    // theme.css: only data-theme="light" triggers light styles; the :root
+    // defaults (attribute absent or "dark") render the dark UI.
+    return document.documentElement.getAttribute("data-theme") !== "light";
   }
 
   function copsUpdateDocImages() {

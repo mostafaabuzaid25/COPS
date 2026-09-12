@@ -120,7 +120,7 @@ ui <- fluidPage(
   tags$head(
     # Prevent a light browser canvas before external styles and Shiny outputs
     # arrive. The static splash below is present in the first HTML response.
-    tags$style(HTML("html,body{margin:0;background:#ffffff;color:#1f2328}")),
+    tags$style(HTML("html,body{margin:0;background:#0b1017;color:#f4f7fb}html[data-theme=\"light\"],html[data-theme=\"light\"] body{background:#f6f8fa;color:#1f2328}")),
     tags$script(HTML("document.documentElement.setAttribute('data-theme','light');")),
     tags$link(rel = "icon", type = "image/svg+xml", href = paste0("brand/favicon/favicon.svg?v=", as.integer(file.info("www/brand/favicon/favicon.svg")$mtime))),
     tags$link(rel = "icon", type = "image/x-icon", href = "favicon.ico"),
