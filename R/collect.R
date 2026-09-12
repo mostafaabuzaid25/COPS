@@ -1512,6 +1512,59 @@ cops_discover_ipmi_power <- function(servers, creds_file, workers = 10L) {
 }
 
 
+#' Test lanplus connectivity to a set of BMCs in parallel.
+#'
+#' Reuses the collector credential reader so the credential file is read by the
+#' Python helper and IPMI_PASSWORD is exported in the worker shells; it is never
+#' passed through R strings or argv.  The returned lines have the same format
+#' the UI expects: `host|ip|OK|power|SEL=...|temp` or `host|ip|FAIL|error`.
+#' Build the lanplus sweep shell command.  Split from
+#' cops_lanplus_test_all() so the Shiny observer can run it detached via
+#' cops_start_background() instead of blocking the event loop.
+cops_lanplus_test_cmd <- function(servers, creds_file, workers = 100L) {
+  if (nrow(servers) == 0) return(NULL)
+  rows <- vapply(seq_len(nrow(servers)), function(i) {
+    paste(cops_clean_scalar(servers$hostname[i]), cops_clean_scalar(servers$bmc_ip[i]))
+  }, "")
+  rows <- rows[nzchar(rows) & grepl(" [0-9.]+$", rows)]
+  if (length(rows) == 0) return(NULL)
+  workers <- max(1L, min(100L, as.integer(workers)))
+  py <- cops_bmc_profile_reader(creds_file)
+  worker <- paste(
+    "host=$1; ip=$2; COPS_NODE=$host; export COPS_NODE;",
+    "profiles=$(/usr/bin/python3 -c \"$COPS_CREDS_PY\");",
+    "while IFS='|' read -r cid u64 p64; do",
+    "[ -n \"$p64\" ] || continue;",
+    "IPMI_USER=$(printf '%s' \"$u64\" | base64 -d);",
+    "IPMI_PASSWORD=$(printf '%s' \"$p64\" | base64 -d); export IPMI_PASSWORD;",
+    "out=$(/usr/bin/timeout 5 /usr/bin/ipmitool -I lanplus -H \"$ip\" -U \"$IPMI_USER\" -E chassis power status 2>&1 | tr -d '\\n' | tr -s ' ');",
+    "if ! echo \"$out\" | grep -q 'Chassis Power is'; then echo \"$host|$ip|FAIL|$out\"; exit 0; fi;",
+    "temp=$(/usr/bin/timeout 5 /usr/bin/ipmitool -I lanplus -H \"$ip\" -U \"$IPMI_USER\" -E sdr 2>/dev/null | grep -iE 'temp|inlet|exhaust' | head -3 | tr '\\n' ';' | tr -s ' ');",
+    "sel=$(/usr/bin/timeout 5 /usr/bin/ipmitool -I lanplus -H \"$ip\" -U \"$IPMI_USER\" -E sel info 2>/dev/null | grep 'Entries' | awk '{print $3}' | tr -d '\\n');",
+    "[ -z \"$sel\" ] && sel='-';",
+    "echo \"$host|$ip|OK|$out|SEL=$sel|${temp}\"; exit 0;",
+    "done <<COPS_PROFILES",
+    "$profiles", "COPS_PROFILES",
+    "echo \"$host|$ip|FAIL|Unable to establish IPMI session\"",
+    sep = "\n"
+  )
+  sprintf(paste(
+    "COPS_CREDS_PY=%s; export COPS_CREDS_PY;",
+    "cat <<'COPS_IPMI_TARGETS' | xargs -r -P %d -n 2 sh -c %s _",
+    "%s", "COPS_IPMI_TARGETS", sep = "\n"
+  ), shQuote(py), workers, shQuote(worker), paste(rows, collapse = "\n"))
+}
+
+cops_lanplus_test_all <- function(servers, creds_file, workers = 100L) {
+  cmd <- cops_lanplus_test_cmd(servers, creds_file, workers)
+  if (is.null(cmd)) return("No nodes with BMC IPs found in inventory")
+  res <- exec_local_bash(cmd)
+  if (res$status != 0L && !nzchar(res$stdout)) {
+    return(sprintf("lanplus test failed: %s", res$stderr))
+  }
+  paste(res$stdout, collapse = "\n")
+}
+
 cops_collect_ipmi_details <- function(servers, power_results, creds_file, workers = 10L) {
   eligible <- vapply(seq_len(nrow(servers)), function(i) {
     host <- cops_clean_scalar(servers$hostname[i])

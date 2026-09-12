@@ -3943,6 +3943,7 @@ server <- function(input, output, session) {
       started_at = now, updated_at = now
     )
     cops_session_jobs(jobs)
+    cops_job_journal_write(jobs[[id]])
     id
   }
 
@@ -3954,6 +3955,7 @@ server <- function(input, output, session) {
       if (!is.null(message))  jobs[[id]]$message  <- message
       jobs[[id]]$updated_at <- Sys.time()
       cops_session_jobs(jobs)
+      cops_job_journal_write(jobs[[id]])
     }
   }
 
@@ -3964,7 +3966,9 @@ server <- function(input, output, session) {
       jobs[[id]]$progress <- if (status == "done") 1 else 0
       jobs[[id]]$message  <- message
       jobs[[id]]$updated_at <- Sys.time()
+      jobs[[id]]$finished_at <- Sys.time()
       cops_session_jobs(jobs)
+      cops_job_journal_write(jobs[[id]])
     }
   }
 
@@ -5540,6 +5544,17 @@ server <- function(input, output, session) {
               cops_action_button("cfg_install_exporter", "Enroll Node",
                            icon = icon("key"), class = "btn btn-sm btn-success")
             )
+          ),
+          cops_config_panel("BMC reachability",
+            subtitle = "Sweep every inventoried BMC over IPMI LANplus — power state, SEL entry count, and inlet temps — grouped ON/OFF/FAILED.",
+            icon_name = "satellite-dish",
+            div(class = "cops-muted",
+              "Runs detached in the background and reports here when complete; the rest of the UI stays responsive."),
+            div(class = "cops-config-panel-footer",
+              cops_action_button("cfg_test_lanplus_all", "Test all BMCs (LANplus)",
+                           icon = icon("plug"), class = "btn btn-sm btn-default")
+            ),
+            uiOutput("cfg_test_lanplus_result")
           )
         )),
 
@@ -7761,12 +7776,36 @@ server <- function(input, output, session) {
       complete <- isTRUE(page_frame$complete[i])
       bmc_state <- if (identical(bmc_check, "—")) {
         "missing"
-      } else if (grepl("fail|unreach|error|unknown", bmc_check, ignore.case = TRUE)) {
+      } else if (grepl("fail|unreach|error|down|timeout|denied|closed",
+                       bmc_check, ignore.case = TRUE)) {
         "bad"
-      } else {
+      } else if (grepl("ok|pass|reach|up|on|lanplus", bmc_check,
+                       ignore.case = TRUE)) {
         "good"
+      } else {
+        "unknown"
       }
       disc <- discovery_map[[dev]]
+      # Reduced row format: secondary fields fold into their primary cell.
+      route_line <- function(label, value, discovered = NULL) {
+        value <- trimws(as.character(value)[1L])
+        missing <- !nzchar(value) || identical(value, "—")
+        disc_val <- cops_or_dash(discovered, "")
+        div(class = "cops-asset-route",
+          span(class = "cops-asset-route-label", label),
+          span(class = paste("cops-asset-route-value",
+                             if (missing) "is-missing" else NULL),
+            title = if (missing) "Not set" else value,
+            if (missing) "—" else value),
+          if (missing && nzchar(disc_val))
+            tags$small(class = "cops-asset-discovered",
+              title = "Discovered by Target Agent",
+              icon("satellite-dish"), " ", disc_val)
+          else NULL)
+      }
+      loc_missing <- rack == "—" && ru == "—" && hgt == "—"
+      location <- if (loc_missing) "—" else
+        sprintf("%s · U%s · %sU", rack, ru, hgt)
       tags$tr(class = if (complete) "is-complete" else "needs-attention",
         tags$td(class = "cops-asset-record-state",
           span(class = paste("cops-asset-status", if (complete) "is-good" else "is-warn"),
@@ -7778,9 +7817,9 @@ server <- function(input, output, session) {
             div(tags$strong(HTML(cops_cluster_node_link(dev))),
                 tags$small(if (dtype == "—") "Unclassified asset" else dtype))
           )),
-        tags$td(inventory_cell(rack, "is-mono")),
-        tags$td(inventory_cell(ru, "is-mono is-numeric")),
-        tags$td(inventory_cell(hgt, "is-mono is-numeric")),
+        tags$td(span(class = paste("cops-asset-cell", "is-mono",
+                      if (identical(location, "—")) "is-missing" else NULL),
+                    location)),
         tags$td(
           span(class = paste("cops-asset-cluster", if (cl == "—") "is-missing" else NULL),
             span(class = "cops-asset-cluster-swatch",
@@ -7793,20 +7832,23 @@ server <- function(input, output, session) {
                 icon("satellite-dish"), " ", disc$cluster)
             else NULL)
         ),
-        tags$td(inventory_cell(high, "is-mono",
-                               discovered = disc$slurm_name)),
-        tags$td(inventory_cell(low, "is-mono",
-                               discovered = disc$os_hostname)),
-        tags$td(inventory_cell(ssh, "is-mono",
-                               discovered = if (nzchar(cops_or_dash(disc$ssh_host, "")))
-                                 disc$ssh_host else disc$fqdn)),
-        tags$td(span(class = paste("cops-asset-type", if (dtype == "—") "is-missing" else NULL), dtype)),
+        tags$td(class = "cops-asset-routes",
+          route_line("HIGH", high, disc$slurm_name),
+          route_line("LOW",  low,  disc$os_hostname),
+          route_line("SSH",  ssh,
+                     if (nzchar(cops_or_dash(disc$ssh_host, "")))
+                       disc$ssh_host else disc$fqdn)),
         tags$td(inventory_cell(cops_or_dash(page_frame$profile[i]), "is-mono")),
-        tags$td(inventory_cell(bmcip, "is-mono")),
-        tags$td(inventory_cell(bmcuser, "is-mono")),
         tags$td(
-          span(class = paste("cops-asset-bmc", paste0("is-", bmc_state)),
-            span(class = "cops-asset-bmc-dot"), bmc_check)
+          div(class = "cops-asset-bmc-cell",
+            span(class = "cops-asset-cell is-mono", bmcip),
+            span(class = paste("cops-asset-bmc", paste0("is-", bmc_state)),
+              span(class = "cops-asset-bmc-dot"), bmc_check),
+            if (!identical(bmcuser, "—"))
+              tags$small(class = "cops-asset-route",
+                span(class = "cops-asset-route-label", "USER"),
+                span(class = "cops-asset-route-value is-mono", bmcuser))
+            else NULL)
         ),
         tags$td(class = "cops-asset-row-actions",
           div(class = "cops-asset-action-buttons",
@@ -8395,6 +8437,256 @@ server <- function(input, output, session) {
 
 
 
+  # --- Config: test all lanplus ---------------------------------------------
+
+  observeEvent(input$cfg_test_lanplus_all, {
+    if (!cops_guard_capability(authenticated, session_user, "*", session,
+                               session_token)) return()
+    # Load all inventory nodes with BMC IPs from node_hosts.json
+    hosts_path <- cops_site()$node_hosts_file
+    if (!file.exists(hosts_path)) {
+      showNotification("No node_hosts.json found. Run inventory first.", type = "error")
+      return()
+    }
+    tryCatch({
+      node_hosts <- jsonlite::fromJSON(hosts_path, simplifyDataFrame = FALSE)
+    }, error = function(e) {
+      showNotification("Cannot read node_hosts.json", type = "error")
+      return()
+    })
+    # Filter to nodes with BMC IPs
+    test_nodes <- list()
+    for (nm in names(node_hosts)) {
+      rec <- node_hosts[[nm]]
+      if (!is.null(rec$ipmi_ip) && nzchar(rec$ipmi_ip)) {
+        test_nodes[[nm]] <- rec
+      }
+    }
+    if (length(test_nodes) == 0) {
+      showNotification("No nodes with BMC IPs found in inventory", type = "error")
+      return()
+    }
+    n_total <- length(test_nodes)
+    showNotification(sprintf("Testing lanplus for %d nodes (parallel)...", n_total),
+                     type = "message", duration = 5)
+
+    creds_file <- COPS_CLUSTERS_CFG$ipmi$creds_file
+    if (!nzchar(creds_file)) creds_file <- COPS_BMC_CREDS
+
+    # Build a data frame of nodes with BMC IPs and run the collector's
+    # parallel lanplus test.  Credentials are read by a Python helper inside
+    # the worker shell; the Shiny process never sees a password.
+    servers <- data.frame(
+      hostname = names(test_nodes),
+      bmc_ip = vapply(test_nodes, function(x) x$ipmi_ip, ""),
+      stringsAsFactors = FALSE
+    )
+
+    cmd <- tryCatch(cops_lanplus_test_cmd(servers, creds_file, workers = 100L),
+                    error = function(e) NULL)
+    if (is.null(cmd)) {
+      showNotification("Could not build lanplus test command", type = "error")
+      return()
+    }
+    # The fanout runs detached — the sweep can take minutes and must not
+    # block the Shiny event loop for other sessions.
+    stamp <- format(Sys.time(), "%Y%m%d_%H%M%OS3")
+    job_base <- file.path(tempdir(), paste0("cops-lanplus-", stamp))
+    job <- list(out = paste0(job_base, ".out"), err = paste0(job_base, ".err"),
+                pidfile = paste0(job_base, ".pid"),
+                start = Sys.time(), timeout = 300L)
+    if (!cops_start_background(cmd, job$out, job$err, job$pidfile)) {
+      showNotification("Failed to launch lanplus test", type = "error")
+      return()
+    }
+    job_id <- cops_job_add("lanplus", "all", "LANPLUS TEST",
+                 actor = cops_or_dash(session_user(), ""))
+    output$cfg_test_lanplus_result <- renderUI({
+      div(class = "cops-banner cops-banner-info",
+        icon("circle-notch", class = "fa-spin"),
+        sprintf(" LANplus sweep running: %d BMCs…", n_total))
+    })
+
+    lanplus_poll <- function() {
+      chk <- cops_sel_async_check(job)
+      if (isTRUE(chk$running)) {
+        later::later(lanplus_poll, 2)
+        return()
+      }
+      if (isTRUE(chk$timeout) || length(chk$out) == 0L) {
+        err_detail <- cops_first_meaningful(chk$err)
+        msg <- cops_or_dash(err_detail, "lanplus test produced no output")
+        cops_job_finish(job_id, "failed", msg)
+        lanplus_render_results(sprintf("Error: %s", msg))
+        return()
+      }
+      cops_job_finish(job_id, "done",
+                      sprintf("%d BMCs tested", n_total))
+      lanplus_render_results(paste(chk$out, collapse = "\n"))
+    }
+    later::later(lanplus_poll, 2)
+  })
+
+  lanplus_render_results <- function(result) {
+    # Parse results: "node|ip|OK|detail" or "node|ip|FAIL|detail"
+    # OK detail contains "Chassis Power is on" or "Chassis Power is off"
+    results <- list()
+    on_names <- character(0)
+    off_names <- character(0)
+    fail_names <- character(0)
+    other_names <- character(0)
+    result_lines <- strsplit(result, "\n")[[1]]
+    for (rl in result_lines) {
+      rl <- trimws(rl)
+      if (!nzchar(rl)) next
+      parts <- strsplit(rl, "\\|")[[1]]
+      if (length(parts) < 3) next
+      nm <- parts[1]
+      ip <- parts[2]
+      status <- parts[3]
+      detail <- if (length(parts) >= 4) paste(parts[-(1:3)], collapse = "|") else ""
+      results[[nm]] <- list(ip = ip, status = status, detail = detail)
+      if (status == "OK") {
+        if (grepl("power is on", detail, ignore.case = TRUE)) {
+          on_names <- c(on_names, nm)
+        } else if (grepl("power is off", detail, ignore.case = TRUE)) {
+          off_names <- c(off_names, nm)
+        } else {
+          other_names <- c(other_names, nm)
+        }
+      } else {
+        fail_names <- c(fail_names, nm)
+      }
+    }
+
+    # Group into node ranges for compact display
+    parse_node <- function(nm) {
+      m <- regmatches(nm, regexec("^([a-zA-Z-]+)([0-9]+.*)$", nm))
+      if (length(m[[1]]) >= 3) list(prefix = m[[1]][2], num = m[[1]][3]) else NULL
+    }
+    group_results <- function(names_vec, results_list, power_state) {
+      if (length(names_vec) == 0) return(list())
+      groups <- list()
+      parsed <- lapply(names_vec, function(n) {
+        list(name = n, ip = results_list[[n]]$ip,
+             detail = results_list[[n]]$detail,
+             parsed = parse_node(n))
+      })
+      prefixes <- sapply(parsed, function(p) p$parsed$prefix %||% "other")
+      for (pf in unique(prefixes)) {
+        pf_rows <- parsed[prefixes == pf]
+        pf_names <- sapply(pf_rows, function(p) p$name)
+        pf_parsed <- lapply(pf_rows, function(p) p$parsed)
+        nums <- sapply(pf_parsed, function(p) as.numeric(p$num) %||% NA)
+        groups[[length(groups) + 1]] <- list(
+          range = sprintf("%s (%d node%s)", pf, length(pf_names),
+                          if (length(pf_names) > 1) "s" else ""),
+          count = length(pf_names),
+          power = power_state,
+          detail = paste(head(pf_names, 10), collapse = ", "),
+          names = pf_names
+        )
+      }
+      groups
+    }
+
+    on_groups <- group_results(on_names, results, "ON")
+    off_groups <- group_results(off_names, results, "OFF")
+    fail_groups <- group_results(fail_names, results, "FAILED")
+    other_groups <- group_results(other_names, results, "UNKNOWN")
+
+    build_group_rows <- function(groups) {
+      lapply(groups, function(g) {
+        cls <- switch(g$power,
+          ON = "cops-ok", OFF = "cops-warn", FAILED = "cops-error",
+          UNKNOWN = "cops-muted", "cops-muted")
+        tags$tr(
+          tags$td(tags$strong(g$range)),
+          tags$td(class = "cops-muted", sprintf("%d", g$count)),
+          tags$td(class = cls, g$power),
+          tags$td(class = "cops-muted", tags$code(substr(g$detail, 1, 80)))
+        )
+      })
+    }
+
+    on_rows <- build_group_rows(on_groups)
+    off_rows <- build_group_rows(off_groups)
+    fail_rows <- build_group_rows(fail_groups)
+    other_rows <- build_group_rows(other_groups)
+
+    output$cfg_test_lanplus_result <- renderUI({
+      tagList(
+        div(class = "cops-banner",
+          strong(sprintf("Tested %d nodes: %d ON, %d OFF, %d FAILED, %d UNKNOWN",
+                         length(results), length(on_names), length(off_names),
+                         length(fail_names), length(other_names)))
+        ),
+        br(),
+        if (length(on_rows) > 0) {
+          tagList(
+            div(class = "cops-section-title",
+                sprintf("ON — %d node%s in %d group%s",
+                        length(on_names), if (length(on_names) > 1) "s" else "",
+                        length(on_groups), if (length(on_groups) > 1) "s" else "")),
+            tags$table(class = "cops-table",
+              tags$thead(tags$tr(
+                tags$th("Node Range"), tags$th("Count"),
+                tags$th("Power"), tags$th("Detail"))),
+              tags$tbody(on_rows)
+            ),
+            br()
+          )
+        },
+        if (length(off_rows) > 0) {
+          tagList(
+            div(class = "cops-section-title",
+                sprintf("OFF — %d node%s in %d group%s",
+                        length(off_names), if (length(off_names) > 1) "s" else "",
+                        length(off_groups), if (length(off_groups) > 1) "s" else "")),
+            tags$table(class = "cops-table",
+              tags$thead(tags$tr(
+                tags$th("Node Range"), tags$th("Count"),
+                tags$th("Power"), tags$th("Detail"))),
+              tags$tbody(off_rows)
+            ),
+            br()
+          )
+        },
+        if (length(fail_rows) > 0) {
+          tagList(
+            div(class = "cops-section-title",
+                sprintf("FAILED — %d node%s in %d group%s",
+                        length(fail_names), if (length(fail_names) > 1) "s" else "",
+                        length(fail_groups), if (length(fail_groups) > 1) "s" else "")),
+            tags$table(class = "cops-table",
+              tags$thead(tags$tr(
+                tags$th("Node Range"), tags$th("Count"),
+                tags$th("Power"), tags$th("Detail"))),
+              tags$tbody(fail_rows)
+            )
+          )
+        },
+        if (length(other_rows) > 0) {
+          tagList(
+            div(class = "cops-section-title",
+                sprintf("UNKNOWN — %d node%s responded but reported an unrecognized power state",
+                        length(other_names), if (length(other_names) > 1) "s" else "")),
+            tags$table(class = "cops-table",
+              tags$thead(tags$tr(
+                tags$th("Node Range"), tags$th("Count"),
+                tags$th("Power"), tags$th("Detail"))),
+              tags$tbody(other_rows)
+            )
+          )
+        }
+      )
+    })
+    showNotification(sprintf("Test complete: %d ON, %d OFF, %d FAILED, %d UNKNOWN",
+                             length(on_names), length(off_names),
+                             length(fail_names), length(other_names)),
+                     type = if (length(fail_names) == 0) "message" else "warning", duration = 5)
+  }
+
   # --- Config: edit IPMI settings -------------------------------------------
 
   # Number of credential-profile rows currently shown in the Edit IPMI modal.
@@ -8940,25 +9232,35 @@ server <- function(input, output, session) {
 
   cops_jobs_table_ui <- function(jobs) {
     if (length(jobs) == 0) {
-      return(div(class = "cops-muted", "No background jobs in this session."))
+      return(div(class = "cops-muted", "No background jobs recorded."))
     }
-    rows <- lapply(rev(jobs), function(j) {
+    fmt_started <- function(x) {
+      if (inherits(x, "POSIXt")) return(format(x, "%Y-%m-%d %H:%M:%S"))
+      x <- as.character(x %||% "")
+      if (!nzchar(x)) "—" else sub("T", " ", sub("\\..*$", "", x))
+    }
+    rows <- lapply(jobs, function(j) {
+      st <- tolower(cops_or_dash(j$status, "unknown"))
+      pill_kind <- if (st == "done") "good" else
+        if (st %in% c("failed", "cancelled", "timeout")) "bad" else
+          if (st %in% c("running", "queued", "pending")) "info" else "warn"
       tags$tr(
-        tags$td(format(j$started_at, "%H:%M:%S")),
+        tags$td(fmt_started(j$started_at)),
+        tags$td(fmt_started(if (nzchar(cops_or_dash(j$finished_at, "")))
+          j$finished_at else j$updated_at)),
         tags$td(cops_or_dash(j$actor, "")),
-        tags$td(toupper(j$type)),
+        tags$td(toupper(cops_or_dash(j$type, "job"))),
         tags$td(j$target),
         tags$td(j$command),
-        tags$td(cops_pill(toupper(j$status),
-                          if (j$status == "done") "good" else
-                            if (j$status == "failed") "bad" else "info")),
-        tags$td(cops_job_progress_bar(j$progress, j$status)),
+        tags$td(cops_pill(toupper(st), pill_kind)),
+        tags$td(cops_job_progress_bar(as.numeric(j$progress %||% 0), j$status)),
         tags$td(cops_or_dash(j$message, ""))
       )
     })
     tags$table(class = "table table-striped table-condensed cops-jobs-table",
       tags$thead(tags$tr(
         tags$th("Started"),
+        tags$th("Finished / Updated"),
         tags$th("User"),
         tags$th("Type"),
         tags$th("Target"),
@@ -8973,7 +9275,12 @@ server <- function(input, output, session) {
 
   output$jobs_view <- renderUI({
     req(authenticated())
-    cops_jobs_table_ui(cops_session_jobs())
+    cops_session_jobs()  # live session updates invalidate the view
+    tagList(
+      div(class = "cops-banner cops-banner-info",
+        strong("Job history. "),
+        "Background actions are journaled and dated — records persist across sessions and restarts."),
+      cops_jobs_table_ui(cops_job_history(500L)))
   })
 
   output$docs_view <- renderUI({ cops_docs_ui() })

@@ -98,8 +98,10 @@ One RPM, one binary.  `cops-agent setup --profile <p>` or `profile:` in
 - `identity_correlation.R` — strong-evidence correlation only
   (agent_id, machine_id_hash, IP/hostname/FQDN match, inventory row).
   Name similarity is never evidence.
-- `identity_conflicts.R` — configured-vs-discovered disagreements are
-  surfaced, never silently rewritten.
+- `identity_conflicts.R` — non-agent disagreements are recorded, but
+  agent-sourced values (heartbeat/enrollment/agent) always overwrite
+  silently: the agent is authoritative on first discovery, which makes
+  migration to the agent platform converge without manual resolution.
 - `identity_discovery.R` — agent identity pull + Slurm identity-map
   refresh; COPS-side SSH reachability selects `ssh_host`, never the agent.
 
@@ -325,10 +327,13 @@ tests/test_agent.py
 The agent surfaces live inside the existing COPS experience — no separate
 visual language:
 
-- **Config > Agent Management** — fleet table (status pills, profile/cluster/
-  policy filters, all-identity search), enrollment-token flow, release
-  rollout by channel, update jobs, identity conflicts with resolution,
-  update policies, and compatibility-fallback telemetry.
+- **Config > Agent Management** — fleet table (status pills, role/cluster/
+  policy filters, all-identity search, per-row Update button, installed/
+  release/channel columns), enrollment-token flow, release rollout by
+  channel, dated update jobs, update policies, and compatibility-fallback
+  telemetry.  Identity conflicts no longer have a manual-resolution UI —
+  agent discovery is authoritative and overwrites stale values on first
+  contact; the REST route remains for programmatic use.
 - **Node drawer > Agent tab** — agent status/versions/certificate/update
   state, capabilities, and the identity card: Inventory Name, OS Hostname,
   FQDN, SSH Host, Slurm NodeName/NodeHostName/NodeAddr and Cluster shown as

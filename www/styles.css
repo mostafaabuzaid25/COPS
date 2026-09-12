@@ -266,7 +266,10 @@ body {
 }
 .cops-banner-bad { border-left-color: var(--cops-bad); background: #2a1618;
                   color: #f0cdcd; }
+.cops-banner-info { border-left-color: var(--cops-accent, #4d9fff);
+                    background: #141c26; color: #c2d6ee; }
 .cops-banner strong { color: #fff; }
+.cops-banner-info strong { color: #fff; }
 
 /* --- sticky toolbar ----------------------------------------------------- */
 
@@ -2473,6 +2476,17 @@ hr { border-color: var(--cops-border); }
 .cops-asset-bmc.is-bad { color: var(--cops-bad); }
 .cops-asset-bmc.is-bad .cops-asset-bmc-dot { background: var(--cops-bad); }
 .cops-asset-bmc.is-missing { color: var(--cops-text-mute); }
+.cops-asset-bmc.is-unknown { color: var(--cops-warn); }
+.cops-asset-bmc.is-unknown .cops-asset-bmc-dot { background: var(--cops-warn); }
+
+/* Reduced inventory format: stacked route lines + combined BMC cell */
+.cops-asset-routes { min-width: 150px; }
+.cops-asset-route { display: flex; align-items: baseline; gap: 6px; line-height: 1.5; }
+.cops-asset-route-label { font-size: 7px; font-weight: 800; letter-spacing: .08em; color: var(--cops-text-mute); min-width: 26px; text-transform: uppercase; }
+.cops-asset-route-value { font-family: var(--cops-mono); font-size: 10px; color: var(--cops-text); max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cops-asset-route-value.is-missing { color: var(--cops-text-mute); font-style: italic; opacity: .78; }
+.cops-asset-bmc-cell { display: flex; flex-direction: column; gap: 3px; align-items: flex-start; }
+.cops-asset-bmc-cell .cops-asset-bmc { display: inline-flex; align-items: center; gap: 5px; }
 
 .cops-asset-action-buttons { display: flex; justify-content: flex-end; gap: 5px; }
 .cops-asset-action-buttons .btn { min-height: 27px; padding: 4px 7px; border-radius: 4px; font-size: 9px; font-weight: 700; }

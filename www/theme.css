@@ -189,6 +189,20 @@ html[data-theme="light"] .cops-banner {
   color: #7d4e00;
 }
 
+html[data-theme="light"] .cops-banner strong {
+  color: #6b4300;
+}
+
+html[data-theme="light"] .cops-banner-info {
+  border-left-color: var(--cops-accent, #0969da);
+  background: #ddf4ff;
+  color: #0550ae;
+}
+
+html[data-theme="light"] .cops-banner-info strong {
+  color: #033d8b;
+}
+
 html[data-theme="light"] .cops-banner-bad {
   border-left-color: var(--cops-bad);
   background: #ffebe9;

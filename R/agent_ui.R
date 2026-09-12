@@ -280,7 +280,9 @@ cops_agent_ui <- function(id) {
                 choices = c("All", "manual", "notify", "canary",
                             "automatic", "pinned")))),
             shiny::uiOutput(ns("fleet_summary")),
-            DT::dataTableOutput(ns("fleet_table")),
+            shiny::div(`data-update-input` = ns("row_update"),
+                       DT::dataTableOutput(ns("fleet_table"))),
+            shiny::uiOutput(ns("row_update_out")),
             shiny::br(),
             shiny::uiOutput(ns("fleet_detail")))),
         shiny::tabPanel(
@@ -381,25 +383,6 @@ cops_agent_ui <- function(id) {
           "Identity",
           shiny::br(),
           cops_config_panel(
-            "Identity conflicts",
-            subtitle = "Configured values that disagree with authoritative discoveries — surfaced, never silently rewritten.",
-            icon_name = "fingerprint",
-            DT::dataTableOutput(ns("conflicts_table")),
-            shiny::br(),
-            shiny::fluidRow(
-              shiny::column(3, shiny::textInput(
-                ns("conflict_id"), "Conflict ID", value = "")),
-              shiny::column(3, shiny::selectInput(
-                ns("conflict_resolution"), "Resolution",
-                choices = c("Keep configured value" = "keep_configured",
-                            "Accept discovered value" = "accept_discovered",
-                            "Review later" = "dismiss"))),
-              shiny::column(3, shiny::br(), shiny::actionButton(
-                ns("conflict_resolve"), "Resolve",
-                icon = shiny::icon("check"),
-                class = "btn btn-sm btn-primary"))),
-            shiny::uiOutput(ns("conflict_out"))),
-          cops_config_panel(
             "Compatibility fallback telemetry",
             subtitle = "Naming-convention transforms that still fire — these must reach zero before legacy heuristics are removed.",
             icon_name = "chart-line",
@@ -446,15 +429,23 @@ cops_agent_fleet_display <- function(agents, aliases_map = NULL) {
   }
   node_names[node_names == "—"] <- cops_or_dash_vec(agents$asset_id)[
     node_names == "—"]
+  # Missing-column safe accessor — remote API rows may omit newer fields.
+  colv <- function(nm) {
+    if (nm %in% names(agents)) agents[[nm]] else rep("", nrow(agents))
+  }
   out <- data.frame(
     Node = node_names,
-    Profile = vapply(agents$profile %||% rep("", nrow(agents)),
-                     cops_agent_profile_label, character(1)),
+    Role = vapply(colv("profile"),
+                  cops_agent_profile_label, character(1)),
     State = vapply(seq_len(nrow(agents)), function(i) {
-      as.character(cops_ds_pill(agents$state_label[i],
-                                cops_agent_state_kind(agents$state_label[i])))
+      as.character(cops_ds_pill(colv("state_label")[i],
+                                cops_agent_state_kind(colv("state_label")[i])))
     }, character(1)),
-    `Agent Version` = cops_or_dash_vec(agents$agent_version),
+    `Agent` = cops_or_dash_vec(colv("agent_version")),
+    Installed = cops_or_dash_vec(colv("installed_version")),
+    Release = cops_or_dash_vec(colv("desired_version")),
+    Channel = cops_or_dash_vec(colv("update_channel")),
+    Policy = cops_or_dash_vec(colv("update_policy")),
     `Last Seen` = vapply(seq_len(nrow(agents)), function(i)
       cops_agent_seen_age(agents$last_seen[i]), character(1)),
     Cluster = cops_or_dash_vec(agents$cluster),
@@ -464,7 +455,17 @@ cops_agent_fleet_display <- function(agents, aliases_map = NULL) {
       cs <- cops_agent_cert_state(as.list(agents[i, , drop = FALSE]))
       as.character(cops_ds_pill(cs$label, cs$kind))
     }, character(1)),
-    Policy = cops_or_dash_vec(agents$update_policy),
+    Update = vapply(seq_len(nrow(agents)), function(i) {
+      st <- as.character(colv("status")[i] %||% "")
+      aid_agent <- cops_registry_str(colv("agent_id")[i] %||% NA)
+      has_route <- !is.na(aid_agent) && nzchar(aid_agent)
+      if (!has_route || identical(st, "enrollment_pending"))
+        return('<span class="cops-muted">—</span>')
+      sprintf(paste0('<button type="button" ',
+                     'class="btn btn-xs btn-primary" ',
+                     'data-agent-update="%s">Update</button>'),
+              htmltools::htmlEscape(agents$asset_id[i]))
+    }, character(1)),
     check.names = FALSE, stringsAsFactors = FALSE)
   # Every alias for the asset lands in a searchable identities column.
   out$Identities <- vapply(seq_len(nrow(agents)), function(i) {
@@ -630,7 +631,6 @@ cops_agent_server <- function(id, actor) {
     fleet <- shiny::reactiveVal(data.frame())
     fleet_error <- shiny::reactiveVal(NULL)
     fleet_detail_rows <- shiny::reactiveVal(NULL)
-    conflicts <- shiny::reactiveVal(data.frame())
     compat <- shiny::reactiveVal(data.frame())
     alias_map <- shiny::reactiveVal(list())
 
@@ -645,12 +645,6 @@ cops_agent_server <- function(id, actor) {
         fleet_error(res$error$message %||% "fleet unavailable")
       }
       alias_map(cops_agent_alias_map())
-      cres <- cops_agent_api(
-        function() cops_svc_identity_conflicts(actor = who()),
-        "identity-conflicts", actor = who())
-      if (isTRUE(cres$ok)) {
-        conflicts(cops_rows_to_df(cres$data$conflicts))
-      }
       if (remote()) {
         compat(data.frame())   # no read-only edge command yet
       } else {
@@ -918,6 +912,37 @@ cops_agent_server <- function(id, actor) {
                                            "info"))))
     })
 
+    # Per-row Update button in the fleet table — dispatches "latest" on the
+    # asset's own channel (same service call as the Updates tab form).
+    row_update_state <- shiny::reactiveVal(NULL)
+    shiny::observeEvent(input$row_update, {
+      aid <- input$row_update
+      if (!nzchar(aid %||% "")) return()
+      df <- fleet()
+      row <- df[df$asset_id == aid, , drop = FALSE]
+      channel <- if (nrow(row)) {
+        ch <- cops_or_dash_vec(row$update_channel)[1]
+        if (ch %in% c("production", "canary", "development")) ch
+        else "production"
+      } else "production"
+      res <- cops_svc_agent_update(aid, "latest", channel, actor = who())
+      row_update_state(list(res = res,
+                            name = cops_or_dash_vec(row$inventory_name)[1]))
+      refresh_all()
+    }, ignoreInit = TRUE)
+    output$row_update_out <- shiny::renderUI({
+      st <- row_update_state()
+      if (is.null(st)) return(NULL)
+      res <- st$res
+      if (!isTRUE(res$ok)) {
+        return(cops_ds_alert(res$error$message %||%
+                               "update request failed", "bad"))
+      }
+      cops_ds_alert(sprintf("Update dispatched to %s (job %s).",
+                            cops_or_dash(st$name, "agent"),
+                            cops_or_dash(res$data$job_id)), "good")
+    })
+
     output$jobs_table <- DT::renderDataTable({
       tryCatch({
         con <- cops_registry_db(); cops_registry_init(con)
@@ -932,39 +957,16 @@ cops_agent_server <- function(id, actor) {
                    State = cops_or_dash_vec(jobs$state),
                    Version = cops_or_dash_vec(jobs$desired_version),
                    Channel = cops_or_dash_vec(jobs$channel),
+                   Created = cops_or_dash_vec(jobs$created_at),
                    Updated = cops_or_dash_vec(jobs$updated_at),
+                   Message = cops_or_dash_vec(jobs$message),
                    check.names = FALSE, stringsAsFactors = FALSE)
       }, error = function(e) data.frame())
     }, options = list(pageLength = 15, dom = "tip"), rownames = FALSE)
 
     # --- Identity ----------------------------------------------------------
-    output$conflicts_table <- DT::renderDataTable({
-      cf <- conflicts()
-      if (!nrow(cf)) return(data.frame())
-      data.frame(ID = cops_or_dash_vec(cf$id),
-                 Asset = cops_or_dash_vec(cf$asset_id),
-                 Field = cops_or_dash_vec(cf$field),
-                 Configured = cops_or_dash_vec(cf$configured_value),
-                 Discovered = cops_or_dash_vec(cf$discovered_value),
-                 Source = cops_or_dash_vec(cf$source),
-                 Status = cops_or_dash_vec(cf$status),
-                 check.names = FALSE, stringsAsFactors = FALSE)
-    }, options = list(pageLength = 15, scrollX = TRUE), rownames = FALSE)
-
-    conflict_state <- shiny::reactiveVal(NULL)
-    shiny::observeEvent(input$conflict_resolve, {
-      res <- cops_svc_identity_conflict_resolve(
-        input$conflict_id, input$conflict_resolution, actor = who())
-      conflict_state(res)
-      refresh_all()
-    })
-    output$conflict_out <- shiny::renderUI({
-      res <- conflict_state()
-      if (is.null(res)) return(NULL)
-      if (isTRUE(res$ok)) return(cops_ds_alert("Conflict resolved.", "good"))
-      cops_ds_alert(res$error$message %||% "resolve failed", "bad")
-    })
-
+    # Identity conflicts are resolved authoritatively by agent discovery —
+    # no manual resolution UI (first-time migration overwrites stale values).
     output$compat_table <- DT::renderDataTable({
       compat()
     }, options = list(pageLength = 15, dom = "tip"), rownames = FALSE)

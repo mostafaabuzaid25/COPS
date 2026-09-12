@@ -49,9 +49,11 @@ COPS_INVENTORY_DERIVED <- c("cluster", "high_bw", "low_bw", "ssh_host")
 COPS_INVENTORY_COLUMNS <- c(COPS_INVENTORY_FILE_COLUMNS,
                             COPS_INVENTORY_DERIVED)
 # Display order matches the inventory table's body-cell order exactly.
-COPS_INVENTORY_DISPLAY <- c("HOSTNAME", "RACK", "RU", "HEIGHT", "CLUSTER",
-                           "HIGH-BW", "LOW-BW", "SSH-HOST", "TYPE", "PROFILE",
-                           "BMC IP", "BMC USER", "BMC Check")
+# Reduced format: secondary fields fold into their primary cell (type under
+# the asset name, RU/height into location, all three routes stacked, BMC
+# user/check under the BMC address) so the table stays compact.
+COPS_INVENTORY_DISPLAY <- c("ASSET", "LOCATION", "CLUSTER", "ROUTES",
+                           "PROFILE", "BMC")
 
 cops_inventory_frame <- function(path) {
   if (!nzchar(path) || !file.exists(path)) {
@@ -63,7 +65,16 @@ cops_inventory_frame <- function(path) {
                     error = function(e) NULL)
   if (is.null(frame)) return(NULL)
   if (!"hostname" %in% names(frame) && "device" %in% names(frame)) frame$hostname <- frame$device
+  # Snapshot the file columns before derivation so agent-written values can
+  # be detected and persisted back (first-time migration overwrite).
+  before <- frame
+  before[is.na(before)] <- ""
+  for (column in COPS_INVENTORY_FILE_COLUMNS)
+    if (!column %in% names(before)) before[[column]] <- ""
+  before <- before[, COPS_INVENTORY_FILE_COLUMNS, drop = FALSE]
   frame <- cops_inventory_derive(frame)
+  tryCatch(cops_inventory_agent_sync(before, frame, path),
+           error = function(e) NULL)
   for (column in COPS_INVENTORY_COLUMNS) if (!column %in% names(frame)) frame[[column]] <- ""
   frame[, COPS_INVENTORY_COLUMNS, drop = FALSE]
 }
@@ -133,6 +144,10 @@ cops_inventory_derive <- function(frame) {
              rds = "storage", headnode = "management",
              switch = "oob", pdu = "oob", rack_pdu = "oob",
              infrastructure = "oob")
+  # Cells the agent actually wrote — only these may persist back to the
+  # CSV (name-heuristic fills must not silently land in the source file).
+  agent_set <- list(profile = rep(FALSE, nrow(frame)),
+                    type    = rep(FALSE, nrow(frame)))
   for (i in seq_len(nrow(frame))) {
     hn <- tolower(trimws(frame$hostname[i]))
     a <- amap[[hn]]
@@ -140,10 +155,14 @@ cops_inventory_derive <- function(frame) {
       # Agent is the source of truth: profile, cluster and routes silently
       # overwrite whatever the file carried.
       prof <- tolower(cops_registry_str(a$profile) %||% "")
-      if (!is.na(prof) && nzchar(prof) && prof != "generic")
+      if (!is.na(prof) && nzchar(prof) && prof != "generic") {
         frame$profile[i] <- prof
-      if (!is.na(prof) && nzchar(prof) && prof %in% names(ptype))
+        agent_set$profile[i] <- TRUE
+      }
+      if (!is.na(prof) && nzchar(prof) && prof %in% names(ptype)) {
         frame$type[i] <- ptype[[prof]]
+        agent_set$type[i] <- TRUE
+      }
       cl <- cops_registry_str(a$cluster)
       if (!is.na(cl) && nzchar(cl)) frame$cluster[i] <- cl
       route <- cops_registry_str(a$slurm_name)
@@ -179,7 +198,37 @@ cops_inventory_derive <- function(frame) {
     if (!nzchar(trimws(frame$low_bw[i])))
       frame$low_bw[i] <- frame$hostname[i]
   }
+  attr(frame, "agent_set") <- agent_set
   frame
+}
+
+#' Persist agent-discovered inventory fields back to the CSV.
+#'
+#' First-time migration rule: when a live agent claims an inventory row, the
+#' values it authoritatively reported (profile, type) overwrite the on-disk
+#' record so racks.csv converges to current reality.  Physical placement
+#' (rack/ru/height), hostname, and BMC fields are administrator-owned and
+#' never rewritten here.  Only rows the agent actually set are patched;
+#' unrelated rows and non-agent heuristic fills are preserved byte-for-byte.
+#' The write is atomic (tmp + rename) and no-ops when nothing changed.
+cops_inventory_agent_sync <- function(before, after, path) {
+  agent_set <- attr(after, "agent_set")
+  if (is.null(agent_set) || is.null(before) || is.null(after) ||
+      !nzchar(path) || !file.exists(path)) {
+    return(invisible(FALSE))
+  }
+  changed <- FALSE
+  for (col in names(agent_set)) {
+    idx <- which(agent_set[[col]] &
+                 !is.na(after[[col]]) &
+                 before[[col]] != after[[col]])
+    if (length(idx)) {
+      before[[col]][idx] <- after[[col]][idx]
+      changed <- TRUE
+    }
+  }
+  if (changed) cops_inventory_write(before, path)
+  invisible(changed)
 }
 
 cops_inventory_write <- function(frame, path) {

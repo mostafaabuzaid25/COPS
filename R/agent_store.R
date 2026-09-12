@@ -397,6 +397,19 @@ cops_agent_enroll <- function(token, csr, profile = "", hostname = "",
     certificate_serial = signed$serial,
     certificate_expiry = signed$expiry,
     status = "registered"), con)
+  # Seed update-plane defaults when unset (re-enrollment must not clobber
+  # a policy/channel the operator already configured).
+  seeded <- cops_registry_get_asset(asset_id, con)
+  if (!is.null(seeded)) {
+    fill <- list(asset_id = asset_id)
+    if (is.na(cops_registry_str(seeded$installed_version)))
+      fill$installed_version <- cops_registry_str(agent_version)
+    if (is.na(cops_registry_str(seeded$update_channel)))
+      fill$update_channel <- "production"
+    if (is.na(cops_registry_str(seeded$update_policy)))
+      fill$update_policy <- "manual"
+    if (length(fill) > 1L) cops_registry_upsert_asset(fill, con)
+  }
   for (al in c(hostname, fqdn, agent_id)) {
     cops_registry_add_alias(asset_id, al, "enrollment", "authoritative", con)
   }
@@ -469,13 +482,23 @@ cops_agent_heartbeat <- function(payload) {
                     error = function(e) character(0))
     addr <- if (length(ent)) sub("\\s.*", "", ent[1L]) else NULL
   }
+  # Update-plane defaults for assets enrolled before these fields were
+  # seeded — set once, never overwrite operator choices.
+  asset_now <- cops_registry_get_asset(asset_id, con)
+  if (!is.null(asset_now)) {
+    fill <- list(asset_id = asset_id)
+    if (is.na(cops_registry_str(asset_now$update_channel)))
+      fill$update_channel <- "production"
+    if (is.na(cops_registry_str(asset_now$update_policy)))
+      fill$update_policy <- "manual"
+    if (length(fill) > 1L) cops_registry_upsert_asset(fill, con)
+  }
   if (!is.na(hb_host) && nzchar(hb_host)) {
     # Self-reported Slurm identity is a bootstrap hint only: it seeds the
     # registry when nothing is known yet, but the controller identity-map
     # (authoritative provenance) owns slurm_* once populated.  Writing it
     # unconditionally made heartbeat and controller values flap on nodes
     # where NodeName != os_hostname (e.g. comp340 vs compt340).
-    asset_now <- cops_registry_get_asset(asset_id, con)
     seed_field <- function(field, value) {
       cur <- cops_registry_str(asset_now[[field]])
       if (!is.na(cur) && nzchar(cur)) return(invisible(FALSE))

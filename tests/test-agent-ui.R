@@ -73,9 +73,10 @@ fleet <- cops_agent_fleet()
 expect(nrow(fleet) == 3L, sprintf("fleet must have 3 assets, got %d",
                                   nrow(fleet)))
 disp <- cops_agent_fleet_display(fleet, cops_agent_alias_map())
-expect(all(c("Node", "Profile", "State", "Agent Version", "Last Seen",
-             "Cluster", "Slurm Name", "SSH Host", "Certificate", "Policy",
-             "Identities") %in% names(disp)),
+expect(all(c("Node", "Role", "State", "Agent", "Installed", "Release",
+             "Channel", "Policy", "Last Seen", "Cluster", "Slurm Name",
+             "SSH Host", "Certificate", "Update", "Identities") %in%
+             names(disp)),
        "fleet display must expose the spec column set")
 row <- disp[disp$Node == "alpha01", ]
 expect(nrow(row) == 1L, "alpha01 must appear once in the fleet table")
