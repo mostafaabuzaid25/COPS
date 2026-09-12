@@ -114,7 +114,9 @@ if [ -r "$BMC_CREDS" ] && [ -x "${APP_DIR}/bin/cops-sel-oob" ]; then
 import ipaddress, json, re, sys
 
 snapshot_path, targets_path, exclude_path = sys.argv[1:4]
-allowed = {"CPU", "GPU", "SMP", "HEADNODE", "RDS", "STORAGE"}
+allowed = {"CPU", "GPU", "SMP", "COMPUTE", "HEADNODE", "MANAGEMENT",
+           "CLUSTER-HEAD", "CLUSTER-LOGIN", "LOGIN", "CONTROLLER",
+           "HYPERVISOR", "VM-GUEST", "DTN", "RDS", "STORAGE"}
 
 def valid(value):
     try:
@@ -138,7 +140,8 @@ with open(snapshot_path, encoding="utf-8") as handle:
 nodes = snapshot.get("nodes") or snapshot.get("data", {}).get("nodes", {})
 targets, aliases = [], set()
 for hostname, node in nodes.items():
-    if not isinstance(node, dict) or str(node.get("type") or "").upper() not in allowed:
+    if not isinstance(node, dict) or \
+            str(node.get("profile") or node.get("type") or "").upper() not in allowed:
         continue
     bmc_ip = node.get("bmc_ip") or (node.get("bmc") or {}).get("bmc_ip")
     if not valid(bmc_ip):

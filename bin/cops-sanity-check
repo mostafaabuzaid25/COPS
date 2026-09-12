@@ -213,7 +213,7 @@ check_configuration <- function() {
   if (file_exists(racks_file)) {
     tryCatch({
       racks <- read.csv(racks_file, stringsAsFactors = FALSE, check.names = FALSE, colClasses = "character")
-      req <- c("hostname", "rack", "ru", "height", "cluster")
+      req <- c("hostname", "rack", "ru", "height", "profile")
       missing <- setdiff(req, tolower(names(racks)))
       if (length(missing) == 0L) {
         pass("rack inventory parses with required columns: ", racks_file)

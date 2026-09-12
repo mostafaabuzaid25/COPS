@@ -52,7 +52,7 @@ COPS_BMC_IPV4_RE <- paste0(
 #' Removes spaces, hyphens and underscores and lower-cases.
 cops_inventory_token <- function(x) {
   x <- tolower(trimws(as.character(x)))
-  x <- gsub("[\\s\\-_]", "", x)
+  x <- gsub("[[:space:]_-]+", "", x)
   x
 }
 
@@ -86,7 +86,9 @@ cops_inventory_header_detect <- function(line) {
   legacy <- cops_inventory_legacy_tokens()
   # Legacy used `device` instead of `hostname`.
   tokens[tokens == "device"] <- "hostname"
-  if (all(tokens == canonical) || all(tokens == legacy)) return(TRUE)
+  if ((length(parts) == length(canonical) && all(tokens == canonical)) ||
+      (length(parts) == length(legacy) && all(tokens == legacy)))
+    return(TRUE)
   # Heuristic: if the first token is clearly a header word and the second is
   # rack/ru, the file probably has a malformed header.
   if ((tokens[1] %in% c("hostname", "host", "name", "device")) &&
@@ -107,8 +109,10 @@ cops_inventory_header_kind <- function(line) {
   canonical <- cops_inventory_canonical_tokens()
   legacy <- cops_inventory_legacy_tokens()
   tokens[tokens == "device"] <- "hostname"
-  if (all(tokens == canonical)) return("canonical")
-  if (all(tokens == legacy)) return("legacy")
+  if (length(parts) == length(canonical) && all(tokens == canonical))
+    return("canonical")
+  if (length(parts) == length(legacy) && all(tokens == legacy))
+    return("legacy")
   "malformed"
 }
 

@@ -180,7 +180,7 @@ expect(cops_validate_bmc_ipv4("192.168.180.84") && !cops_validate_bmc_ipv4("0.0.
        "BMC address validation rejects placeholders and malformed inventory values")
 mapped_inventory <- data.frame(
   hostname = c("gpu075", "comp293", "furniture"), low_bw = c("gpu075", "drac-comp293", "furniture"),
-  type = c("gpu", "cpu", "infrastructure"), bmc_ip = c("", "root", ""),
+  profile = c("gpu", "cpu", "infrastructure"), bmc_ip = c("", "root", ""),
   stringsAsFactors = FALSE)
 mapped_servers <- cops_inventory_servers(mapped_inventory)
 expect_equal(mapped_servers$hostname, c("gpu075", "comp293"),
@@ -193,11 +193,11 @@ os <- cops_parse_os_release('NAME="Red Hat Enterprise Linux"\nID="rhel"\nVERSION
 expect_equal(os$name, "rhel", "OS ID parser must find non-leading ID")
 expect_equal(os$version, "8.10", "OS version parser must find non-leading VERSION_ID")
 source(file.path(repo, "R", "rack_config.R"))
-expect_equal(cops_kind_from_type("CPU", "cable-management-kh10-u39"),
+expect_equal(cops_kind_from_profile("cpu", "cable-management-kh10-u39"),
              "infrastructure", "rack furniture classification")
 helper_path <- file.path(tmp, "inventory-helper.csv")
 helper <- data.frame(hostname = "comp1", rack = "T", ru = "1", height = "1",
-  type = "CPU", profile = "cpu",
+  profile = "cpu",
   bmc_ip = "10.0.0.1", bmc_user = "root", bmc_check = "lanplus",
   stringsAsFactors = FALSE)
 expect(cops_inventory_write(helper, helper_path), "canonical inventory atomic write")
@@ -229,7 +229,7 @@ inventory <- data.frame(
   rack = "T", ru = as.character(4:1), height = "1", cluster = "",
   high_bw = c("node-on-target", "node-off-target", "node-bmc-target", "node-unknown-target"),
   low_bw = c("node_on", "node_off", "node_bmc", "node_unknown"),
-  type = "cpu", bmc_ip = c("10.0.0.1", "10.0.0.2", "10.0.0.3", "10.0.0.4"),
+  profile = "cpu", bmc_ip = c("10.0.0.1", "10.0.0.2", "10.0.0.3", "10.0.0.4"),
   bmc_user = "root", bmc_check = "", stringsAsFactors = FALSE)
 
 cops_ensure_collection_dirs()

@@ -80,7 +80,7 @@ make_node <- function(hostname, reachable = TRUE, services = character()) {
     sub_state = "running", unit_file_state = "enabled", result = "success",
     normalized_state = "RUNNING"))
   list(node = hostname, hostname = hostname, cluster = "Pioneer", rack = "KH01",
-    type = "CPU", has_gpu = FALSE, power = "on",
+    profile = "cpu", has_gpu = FALSE, power = "on",
     ssh_status = if (reachable) "reachable" else "unreachable",
     sources = list(ssh = list(state = if (reachable) "collected" else "missing")),
     services = list(status = if (reachable) "COLLECTED" else "NODE_UNREACHABLE",

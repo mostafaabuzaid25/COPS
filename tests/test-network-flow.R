@@ -34,7 +34,7 @@ telemetry_snapshot$nodes[[first_name]]$cpu_usage <- runif(1)
 expect(identical(structure_id, cops_network_snapshot_id(telemetry_snapshot)),
        "unrelated telemetry must not change the network structural fingerprint")
 hardware_snapshot <- unserialize(serialize(snapshot, NULL))
-hardware_snapshot$nodes[[first_name]]$type <- paste0(cops_net_or(hardware_snapshot$nodes[[first_name]]$type, "cpu"), "-changed")
+hardware_snapshot$nodes[[first_name]]$profile <- paste0(cops_net_or(hardware_snapshot$nodes[[first_name]]$profile %||% hardware_snapshot$nodes[[first_name]]$type, "cpu"), "-changed")
 expect(!identical(flow_structure_id, cops_network_flow_snapshot_id(hardware_snapshot)),
        "hardware-type changes must refresh the hardware-group flow hierarchy")
 

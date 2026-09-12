@@ -6,7 +6,7 @@ for (file in sort(list.files("R", pattern = "\\.R$", full.names = TRUE))) source
 expect <- function(ok, message) if (!isTRUE(ok)) stop(message, call. = FALSE)
 
 node <- list(
-  node = "node01", cluster = "test", type = "GPU", power = "on", has_gpu = FALSE,
+  node = "node01", cluster = "test", profile = "gpu", power = "on", has_gpu = FALSE,
   location = list(rack = "KH01", rack_unit = 10L), health = list(state = "HEALTHY"),
   ssh = list(status = "reachable", collected_at = "2026-08-31T08:00:00Z"),
   bmc = list(status = "ok", power_state = "on", collected_at = "2026-08-31T08:00:00Z",

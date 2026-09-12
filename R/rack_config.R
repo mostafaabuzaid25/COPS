@@ -113,11 +113,12 @@ cops_inventory_frame <- function(path) {
   before[is.na(before)] <- ""
   # Keep a legacy `type` column out of the written schema but let the sync
   # use it to seed blank profile cells during the one-time migration.
-  attr(before, "file_type") <-
-    if ("type" %in% names(before)) as.character(before$type) else NULL
+  # (data.frame subsetting drops custom attributes — attach afterwards.)
+  file_type <- if ("type" %in% names(before)) as.character(before$type) else NULL
   for (column in COPS_INVENTORY_FILE_COLUMNS)
     if (!column %in% names(before)) before[[column]] <- ""
   before <- before[, COPS_INVENTORY_FILE_COLUMNS, drop = FALSE]
+  attr(before, "file_type") <- file_type
   frame <- cops_inventory_derive(frame)
   synced <- tryCatch(cops_inventory_agent_sync(before, frame, path),
                      error = function(e) FALSE)
@@ -302,21 +303,11 @@ cops_inventory_derive <- function(frame) {
 #' are preserved byte-for-byte.  The write is atomic (tmp + rename) and
 #' no-ops when nothing changed.
 cops_inventory_agent_sync <- function(before, after, path) {
-  agent_set <- attr(after, "agent_set")
-  if (is.null(agent_set) || is.null(before) || is.null(after) ||
+  if (is.null(before) || is.null(after) ||
       !nzchar(path) || !cops_fs_exists(path)) {
     return(invisible(FALSE))
   }
   changed <- FALSE
-  for (col in names(agent_set)) {
-    idx <- which(agent_set[[col]] &
-                 !is.na(after[[col]]) &
-                 before[[col]] != after[[col]])
-    if (length(idx)) {
-      before[[col]][idx] <- after[[col]][idx]
-      changed <- TRUE
-    }
-  }
 
   # One-time schema migration fills: `compute` normalizes to `cpu`, and a
   # legacy `type` column (kept on `before` as an attribute) seeds blank
@@ -333,6 +324,19 @@ cops_inventory_agent_sync <- function(before, after, path) {
     if (any(fill)) {
       before$profile[fill] <-
         unname(COPS_TYPE_PROFILE[tolower(trimws(file_type[fill]))])
+    }
+    # A legacy schema on disk is itself a change: rewrite canonically so
+    # `type` never survives in the file even when nothing else changed.
+    changed <- TRUE
+  }
+
+  agent_set <- attr(after, "agent_set")
+  if (!is.null(agent_set)) for (col in names(agent_set)) {
+    idx <- which(agent_set[[col]] &
+                 !is.na(after[[col]]) &
+                 before[[col]] != after[[col]])
+    if (length(idx)) {
+      before[[col]][idx] <- after[[col]][idx]
       changed <- TRUE
     }
   }
@@ -398,7 +402,10 @@ cops_kind_from_profile <- function(profile, device) {
   if (tp == "infra") return("infrastructure")
   kind_names <- gsub("_", "", names(COPS_PROFILE_KIND))
   hit <- which(kind_names == token)[1]
-  if (!is.na(hit)) return(unname(COPS_PROFILE_KIND[[hit]]))
+  if (!is.na(hit)) {
+    kind <- unname(COPS_PROFILE_KIND[[hit]])
+    if (kind != "server") return(kind)
+  }
   if (grepl("cable-management|ipkvm|(^|-)300d($|-)|(^|-)600e($|-)", dev))
     return("infrastructure")
   if (grepl("pdu", dev)) return("pdu")

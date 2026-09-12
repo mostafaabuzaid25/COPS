@@ -24,9 +24,9 @@ fail <- function(msg) { cat("FAIL:", msg, "\n"); q("no", status = 1) }
 
 snapshot <- list(nodes = list(
   node1 = list(node = "node1", hostname = "node1", ssh_host = "node1t",
-               cluster = "alpha", rack = "R1", type = "CPU"),
+               cluster = "alpha", rack = "R1", profile = "cpu"),
   node2 = list(node = "node2", hostname = "node2", ssh_host = "node2t",
-               cluster = "alpha", rack = "R2", type = "GPU")
+               cluster = "alpha", rack = "R2", profile = "gpu")
 ))
 fanout_hello <- function(rule, targets) {
   nodes <- setNames(lapply(seq_len(nrow(targets)), function(i)

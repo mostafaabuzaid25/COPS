@@ -2,9 +2,11 @@
 
 # Agent-discovery -> racks.csv synchronization tests.
 # When a live agent claims an inventory row, the fields it authoritatively
-# reports (profile, and the type derived from that profile) are persisted
-# back to racks.csv.  Physical placement and BMC fields stay
-# administrator-owned; unrelated rows are preserved.
+# reports (profile, hostname) are persisted back to racks.csv.  `profile` is
+# the single classification column — there is no `type` column anymore; a
+# legacy file's `type` column seeds blank profiles once and is then dropped.
+# Physical placement and BMC fields stay administrator-owned; unrelated
+# rows are preserved.
 
 repo <- getwd()
 tmp <- tempfile("cops-inventory-sync-test-")
@@ -14,12 +16,14 @@ Sys.setenv(COPS_AGENT_REGISTRY = file.path(tmp, "agent-registry.sqlite"),
            COPS_BASE = repo)
 
 csv <- file.path(tmp, "racks.csv")
+# Legacy 9-column file (with `type`) — exercising the migration path.
 writeLines(c(
   "hostname,rack,ru,height,type,profile,bmc_ip,bmc_user,bmc_check",
   "comp340,RACK-01,24,1,CPU,,10.0.1.40,root,lanplus",
   "comp341,RACK-01,23,1,CPU,cpu,10.0.1.41,root,lanplus",
-  "compt999,RACK-01,22,1,CPU,cpu,10.0.1.99,root,lanplus",
-  "sw-leaf-01,RACK-01,42,1,switch,oob,10.0.2.1,admin,lanplus"
+  "compt999,RACK-01,22,1,CPU,compute,10.0.1.99,root,lanplus",
+  "sw-leaf-01,RACK-01,42,1,switch,,10.0.2.1,admin,lanplus",
+  "pdu-01,RACK-01,,1,pdu,,,,"
 ), csv)
 
 source(file.path(repo, "R", "site.R"))
@@ -62,19 +66,30 @@ cops_registry_upsert_asset(list(
 cops_registry_close(con)
 
 frame <- cops_inventory_frame(csv)
-expect(!is.null(frame) && nrow(frame) == 4L, "inventory frame loads")
+expect(!is.null(frame) && nrow(frame) == 5L, "inventory frame loads")
+expect(!("type" %in% names(frame)), "no type column on the frame")
 expect_equal(frame$profile[frame$hostname == "comp340"], "gpu",
              "agent profile overwrites blank inventory profile in-frame")
 
+# Schema migration: type column dropped, compute normalized to cpu, blank
+# profiles filled from the legacy type value.
+on_disk <- read.csv(csv, stringsAsFactors = FALSE, check.names = FALSE)
+expect(!("type" %in% names(on_disk)),
+       "type column removed from racks.csv")
+expect_equal(ncol(on_disk), 8L, "canonical 8-column schema")
+expect_equal(on_disk$profile[on_disk$hostname == "comp999"], "gpu",
+             "agent profile wins over legacy compute value")
+expect_equal(on_disk$profile[on_disk$hostname == "sw-leaf-01"], "network",
+             "blank profile filled from legacy switch type")
+expect_equal(on_disk$profile[on_disk$hostname == "pdu-01"], "pdu",
+             "blank profile filled from legacy pdu type")
+
 # Hostname normalization: the row keyed by the Slurm alias adopts the
 # agent's real os_hostname, in-frame and on disk.
-on_disk <- read.csv(csv, stringsAsFactors = FALSE, check.names = FALSE)
 row999 <- on_disk[on_disk$hostname == "comp999", , drop = FALSE]
 expect(nrow(row999) == 1L &&
          !any(on_disk$hostname == "compt999"),
        "row hostname normalizes to the agent os_hostname")
-expect_equal(row999$profile, "gpu",
-             "alias-matched row takes the agent profile")
 expect_equal(row999$rack, "RACK-01",
              "alias-matched row keeps physical placement")
 
@@ -88,8 +103,6 @@ expect(!any(frame$agent_asset_id == "node-offline1"),
 row340 <- on_disk[on_disk$hostname == "comp340", , drop = FALSE]
 expect_equal(row340$profile, "gpu",
              "agent-discovered profile persisted to racks.csv")
-expect_equal(row340$type, "gpu",
-             "agent-derived type persisted to racks.csv")
 expect_equal(row340$rack, "RACK-01",
              "physical placement untouched")
 expect_equal(as.character(row340$ru), "24",
@@ -97,13 +110,10 @@ expect_equal(as.character(row340$ru), "24",
 expect_equal(row340$bmc_ip, "10.0.1.40",
              "BMC fields untouched")
 
-# Unrelated rows must be preserved exactly.
+# Unrelated rows must be preserved exactly (minus the removed type column).
 row341 <- on_disk[on_disk$hostname == "comp341", , drop = FALSE]
 expect_equal(row341$profile, "cpu", "unclaimed row keeps file profile")
-rowsw <- on_disk[on_disk$hostname == "sw-leaf-01", , drop = FALSE]
-expect_equal(rowsw$type, "switch", "non-agent row type preserved")
-expect_equal(rowsw$profile, "oob", "non-agent row profile preserved")
-expect_equal(ncol(on_disk), 9L, "canonical header columns preserved")
+expect_equal(row341$rack, "RACK-01", "unclaimed row keeps placement")
 expect_equal(names(on_disk)[1], "hostname", "header order preserved")
 
 # Idempotent: a second load sees no diff and must not rewrite.
@@ -115,18 +125,17 @@ expect(identical(file.info(csv)$mtime, mtime1),
 
 # A stale file value loses to the agent too (first-time migration).
 writeLines(c(
-  "hostname,rack,ru,height,type,profile,bmc_ip,bmc_user,bmc_check",
-  "comp340,RACK-01,24,1,CPU,cpu,10.0.1.40,root,lanplus"
+  "hostname,rack,ru,height,profile,bmc_ip,bmc_user,bmc_check",
+  "comp340,RACK-01,24,1,cpu,10.0.1.40,root,lanplus"
 ), csv)
 frame3 <- cops_inventory_frame(csv)
 on_disk3 <- read.csv(csv, stringsAsFactors = FALSE, check.names = FALSE)
 expect_equal(on_disk3$profile[1], "gpu",
              "stale configured profile overwritten by agent on migration")
-expect_equal(on_disk3$type[1], "gpu",
-             "stale configured type overwritten by agent on migration")
+expect(!("type" %in% names(on_disk3)), "type stays absent")
 
 # Self-registration: an enrolled agent with no inventory row gets an
-# initial record appended (hostname + agent profile/type; placement blank).
+# initial record appended (hostname + agent profile; placement blank).
 con <- cops_registry_db(); cops_registry_init(con)
 cops_registry_upsert_asset(list(
   asset_id = "node-selfreg1", agent_id = "agent-comp555",
@@ -140,7 +149,6 @@ on_disk4 <- read.csv(csv, stringsAsFactors = FALSE, check.names = FALSE)
 new_row <- on_disk4[on_disk4$hostname == "comp555", , drop = FALSE]
 expect(nrow(new_row) == 1L, "enrolled agent self-registers an inventory row")
 expect_equal(new_row$profile, "cpu", "self-registered row carries agent profile")
-expect_equal(new_row$type, "cpu", "self-registered row carries derived type")
 expect(!nzchar(trimws(new_row$rack %||% "")),
        "self-registered row leaves placement for the operator")
 expect_equal(frame4$agent_asset_id[frame4$hostname == "comp555"],

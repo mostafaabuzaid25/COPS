@@ -19,7 +19,7 @@ snapshot <- list(
   meta = list(generated_at = "2026-08-28T16:00:00Z"),
   nodes = list(
     cpu01 = list(
-      node = "cpu01", rack = "R1", ru = 1, type = "CPU", cluster = "alpha",
+      node = "cpu01", rack = "R1", ru = 1, profile = "cpu", cluster = "alpha",
       power = "on", ssh_status = "reachable", modes = base_modes,
       hardware = list(cpu_cores = 64, memory_mb = list(total = 524288), manufacturer = "Dell",
                       model = "PowerEdge R760", serial = "CPU001", kernel = "5.14.0"),
@@ -37,7 +37,7 @@ snapshot <- list(
                  inlet_temp_c = list(value = 21))
     ),
     gpu01 = list(
-      node = "gpu01", rack = "R1", ru = 3, type = "GPU", cluster = "alpha",
+      node = "gpu01", rack = "R1", ru = 3, profile = "gpu", cluster = "alpha",
       power = "on", ssh_status = "reachable", modes = base_modes,
       hardware = list(cpu_cores = 48, memory_mb = list(total = 262144), manufacturer = "Dell",
                       model = "PowerEdge R760xa", serial = "GPU001", kernel = "5.14.0"),
@@ -58,12 +58,12 @@ snapshot <- list(
                  inlet_temp_c = list(value = 22))
     ),
     cpu_missing = list(
-      node = "cpu_missing", rack = "R2", ru = 1, type = "CPU", cluster = "",
+      node = "cpu_missing", rack = "R2", ru = 1, profile = "cpu", cluster = "",
       power = "unknown", ssh_status = "unreachable", modes = list(),
       bmc = list(status = "missing")
     ),
     sw01 = list(
-      node = "sw01", rack = "R1", ru = 40, type = "SWITCH", cluster = "",
+      node = "sw01", rack = "R1", ru = 40, profile = "network", cluster = "",
       power = "on", ssh_status = "reachable", modes = base_modes,
       bmc = list(status = "ok", bmc_ip = "192.168.1.100", power_state = "on")
     )
@@ -75,7 +75,7 @@ d <- rp$nodes_dt
 
 assert(rp$node_count == 4L, "managed-asset count is wrong")
 assert(rp$server_count == 3L && rp$infrastructure_count == 1L, "server cohort is wrong")
-assert(all(c("CPU", "GPU", "SWITCH") %in% d$type), "asset types must be normalized to uppercase")
+assert(all(c("CPU", "GPU", "NETWORK") %in% d$profile), "asset profiles must be normalized to uppercase")
 assert(d[hostname == "cpu01"]$cpu_model == "Xeon Gold", "processor model extraction is wrong")
 assert(d[hostname == "cpu01"]$cpu_cores == 64, "CPU core extraction is wrong")
 assert(d[hostname == "cpu01"]$memory_total_mb == 524288, "memory extraction is wrong")
@@ -120,7 +120,7 @@ recommendation_summary <- as.character(cops_table_recommendation_summary(rp$recs
 assert(grepl("Affected assets", recommendation_summary, fixed = TRUE),
        "recommendation summary does not report affected assets")
 hardware_summary <- as.character(cops_table_hardware_summary(rp$nodes_dt))
-assert(grepl("Hardware type", hardware_summary, fixed = TRUE),
+assert(grepl("Hardware profile", hardware_summary, fixed = TRUE),
        "hardware summary is missing its cohort key")
 rack_summary <- as.character(cops_table_rack_distribution(rp$rack_dt))
 assert(grepl("Fleet total / weighted rate", rack_summary, fixed = TRUE),

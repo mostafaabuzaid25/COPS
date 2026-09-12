@@ -45,7 +45,7 @@ cops_an_peer_percentile <- function(x, cohort) {
 
 cops_an_outliers <- function(d, metric, cohort = "cluster") {
   if (!(metric %in% names(d))) return(data.table())
-  result <- as.data.table(copy(d))[, .(hostname, cluster, type, value = cops_an_numeric(get(metric)))]
+  result <- as.data.table(copy(d))[, .(hostname, cluster, profile, value = cops_an_numeric(get(metric)))]
   result[, group := if (cohort %in% names(d)) as.character(d[[cohort]]) else "All"]
   result[, robust_z := NA_real_]
   for (group_value in unique(result$group)) {
@@ -59,7 +59,7 @@ cops_an_outliers <- function(d, metric, cohort = "cluster") {
   result[, level := fifelse(abs(robust_z) >= 5, "Extreme",
                             fifelse(abs(robust_z) >= 3.5, "Unusual", "Within peer range"))]
   result[is.finite(robust_z) & abs(robust_z) >= 3.5,
-         .(hostname, cluster, type, metric, value, robust_z = round(robust_z, 2), level)]
+         .(hostname, cluster, profile, metric, value, robust_z = round(robust_z, 2), level)]
 }
 
 cops_an_correlations <- function(d) {
@@ -139,9 +139,9 @@ cops_report_analytics <- function(rp) {
                median_ci_low = interval[1], median_ci_high = interval[2])
   }), fill = TRUE)
 
-  d[, cpu_temp_percentile := cops_an_peer_percentile(cpu_temp_c, type)]
-  d[, power_percentile := cops_an_peer_percentile(power_w, type)]
-  d[, allocation_percentile := cops_an_peer_percentile(allocation_pct, type)]
+  d[, cpu_temp_percentile := cops_an_peer_percentile(cpu_temp_c, profile)]
+  d[, power_percentile := cops_an_peer_percentile(power_w, profile)]
+  d[, allocation_percentile := cops_an_peer_percentile(allocation_pct, profile)]
 
   outliers <- rbindlist(list(
     cops_an_outliers(server, "power_w"),

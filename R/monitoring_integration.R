@@ -103,7 +103,7 @@ cops_monitoring_integration_instructions <- function() {
     "then bootstrap on the target:",
     "",
     "  dnf install -y cops-target-agent",
-    "  cops-agent setup --profile compute --server https://copmgmt \\",
+    "  cops-agent setup --profile cpu --server https://copmgmt \\",
     "      --enrollment-token '<one-time-token>'",
     "",
     "After enrollment everything is API managed (mTLS) — COPS never SSHes to",

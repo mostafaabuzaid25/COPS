@@ -16,7 +16,9 @@ import subprocess
 import tempfile
 
 
-ALLOWED_TYPES = {"CPU", "GPU", "SMP", "HEADNODE", "RDS", "STORAGE"}
+ALLOWED_TYPES = {"CPU", "GPU", "SMP", "COMPUTE", "HEADNODE", "MANAGEMENT",
+                 "CLUSTER-HEAD", "CLUSTER-LOGIN", "LOGIN", "CONTROLLER",
+                 "HYPERVISOR", "VM-GUEST", "DTN", "RDS", "STORAGE"}
 RESET_PATTERN = re.compile(r"log\s+area\s+(?:reset|cleared)|sel.*(?:reset|cleared)", re.I)
 NETWORK_PATTERN = re.compile(
     r"timed? out|no route|could not open socket|connection refused|network is unreachable", re.I
@@ -37,7 +39,7 @@ def inventory(snapshot):
     for hostname, node in nodes.items():
         if not isinstance(node, dict):
             continue
-        node_type = str(node.get("type") or "").upper()
+        node_type = str(node.get("profile") or node.get("type") or "").upper()
         bmc_ip = node.get("bmc_ip") or (node.get("bmc") or {}).get("bmc_ip")
         if node_type in ALLOWED_TYPES and valid_bmc(bmc_ip):
             selected[hostname] = str(bmc_ip)

@@ -196,7 +196,7 @@ expect(grepl("Update unconfirmed", steps_bad, ignore.case = TRUE),
 # 7. Node drawer integration — Agent tab + profile-driven tabs
 # ---------------------------------------------------------------------------
 mknode <- function(nm) list(
-  node = nm, cluster = "researchA", type = "CPU", power = "on",
+  node = nm, cluster = "researchA", profile = "cpu", power = "on",
   has_gpu = FALSE, location = list(rack = "R1", rack_unit = 1L),
   health = list(state = "HEALTHY"), ssh = list(status = "reachable"),
   bmc = list(status = "ok", power_state = "on"),

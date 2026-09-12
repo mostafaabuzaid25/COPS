@@ -33,9 +33,9 @@ Sys.chmod(ipmitool, "0755")
 
 snapshot <- file.path(root, "all.json")
 writeLines(toJSON(list(nodes = list(
-  node01 = list(hostname = "node01", type = "GPU", bmc_ip = "192.0.2.11"),
-  node02 = list(hostname = "node02", type = "SWITCH", bmc_ip = "192.0.2.12"),
-  node03 = list(hostname = "node03", type = "CPU", bmc_ip = "0.0.0.0")
+  node01 = list(hostname = "node01", profile = "gpu", bmc_ip = "192.0.2.11"),
+  node02 = list(hostname = "node02", profile = "network", bmc_ip = "192.0.2.12"),
+  node03 = list(hostname = "node03", profile = "cpu", bmc_ip = "0.0.0.0")
 )), auto_unbox = TRUE, pretty = TRUE), snapshot)
 
 secret <- "unit-test-password-must-not-leak"

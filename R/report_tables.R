@@ -44,7 +44,7 @@ cops_table_clusters <- function(cluster_dt, caption = NULL) {
 }
 
 cops_table_inventory <- function(nodes_dt, caption = NULL, max_rows = Inf) {
-  d <- nodes_dt[, .(Hostname = hostname, Rack = rack, RU = ru, Type = type,
+  d <- nodes_dt[, .(Hostname = hostname, Rack = rack, RU = ru, Profile = profile,
                     `Assignment group` = cluster, Power = power_state, SSH = ssh_status, BMC = bmc_status,
                     Vendor = manufacturer, Model = model, Serial = serial, `CPU model` = cpu_model,
                     Cores = cpu_cores, `Memory GB` = memory_total_mb / 1024, GPUs = gpu_count,
@@ -116,8 +116,8 @@ cops_table_hardware_summary <- function(nodes_dt, caption = NULL) {
       format(sum(gpu_count, na.rm = TRUE), big.mark = ",", scientific = FALSE)),
     `Cores per asset, median [Q1–Q3]` = cops_table_interval(cpu_cores, 0),
     `Memory GB per asset, median [Q1–Q3]` = cops_table_interval(memory_total_mb / 1024, 0)
-  ), by = .(`Hardware type` = type)]
-  cops_table_html(d[order(-Assets, `Hardware type`)], caption)
+  ), by = .(`Hardware profile` = profile)]
+  cops_table_html(d[order(-Assets, `Hardware profile`)], caption)
 }
 
 #' Distribution of rack-level totals. This retains the spread and outliers
@@ -193,7 +193,7 @@ cops_table_lifecycle_summary <- function(nodes_dt, caption = NULL) {
 
 cops_table_lifecycle_nodes <- function(nodes_dt, caption = NULL, max_rows = 100L) {
   d <- nodes_dt[retirement_eligible == TRUE, .(
-    Hostname = hostname, `Assignment group` = cluster, Rack = rack, Type = type,
+    Hostname = hostname, `Assignment group` = cluster, Rack = rack, Profile = profile,
     Model = model, `CPU model` = cpu_model, GPUs = gpu_count,
     Score = evaluation_score, `Score range` = ifelse(is.finite(score_low), sprintf("%.1f–%.1f", score_low, score_high), "—"),
     Screen = retirement_class, Confidence = retirement_confidence,
@@ -207,7 +207,7 @@ cops_table_lifecycle_nodes <- function(nodes_dt, caption = NULL, max_rows = 100L
 cops_table_lifecycle_candidates <- function(nodes_dt, caption = NULL, max_rows = 50L) {
   classes <- c("Retirement Review", "Remediate Before Lifecycle Decision", "Lifecycle Review")
   d <- nodes_dt[retirement_eligible == TRUE & retirement_class %in% classes, .(
-    Hostname = hostname, `Assignment group` = cluster, Rack = rack, Type = type, Model = model,
+    Hostname = hostname, `Assignment group` = cluster, Rack = rack, Profile = profile, Model = model,
     Score = evaluation_score, `Score range` = sprintf("%.1f–%.1f", score_low, score_high),
     Screen = retirement_class, Confidence = retirement_confidence,
     `Observed allocation %` = allocation_pct, `Observed power W` = power_w,

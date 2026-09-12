@@ -107,17 +107,17 @@ cops_report_lifecycle <- function(data, nodes_dt = NULL) {
   d <- as.data.table(copy(nodes_dt))
   if (!nrow(d)) return(d)
 
-  d[, core_peer_score := cops_lc_percentile(cpu_cores, type)]
-  d[, memory_peer_score := cops_lc_percentile(memory_total_mb, type)]
+  d[, core_peer_score := cops_lc_percentile(cpu_cores, profile)]
+  d[, memory_peer_score := cops_lc_percentile(memory_total_mb, profile)]
   d[, gpu_model_score := cops_lc_gpu_score(gpu_models)]
-  d[, gpu_count_score := cops_lc_percentile(gpu_count, type)]
+  d[, gpu_count_score := cops_lc_percentile(gpu_count, profile)]
 
   cpu_cap <- cops_lc_weighted(d[, .(core_peer_score, memory_peer_score)],
                               c(core_peer_score = 0.55, memory_peer_score = 0.45))
   gpu_cap <- cops_lc_weighted(d[, .(gpu_model_score, gpu_count_score, core_peer_score, memory_peer_score)],
                               c(gpu_model_score = 0.50, gpu_count_score = 0.20,
                                 core_peer_score = 0.15, memory_peer_score = 0.15))
-  d[, capability_score := ifelse(type == "GPU", gpu_cap, cpu_cap)]
+  d[, capability_score := ifelse(profile == "GPU", gpu_cap, cpu_cap)]
 
   d[, health_component := fifelse(health_state %in% c("HEALTHY", "OK"), 100,
                                   fifelse(health_state %in% c("WARNING", "DEGRADED"), 60,
@@ -143,7 +143,7 @@ cops_report_lifecycle <- function(data, nodes_dt = NULL) {
   d[, capacity_per_current_watt := fifelse(is.finite(power_w) & power_w > 0 & is.finite(cpu_cores),
                                            (cpu_cores + fifelse(is.finite(gpu_count), gpu_count * 32, 0)) / power_w,
                                            NA_real_)]
-  d[, efficiency_proxy_score := cops_lc_percentile(capacity_per_current_watt, type)]
+  d[, efficiency_proxy_score := cops_lc_percentile(capacity_per_current_watt, profile)]
   d[, compute_per_watt := capacity_per_current_watt]
 
   component_names <- c("capability_score", "operational_score", "platform_score",

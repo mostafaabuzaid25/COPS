@@ -44,8 +44,8 @@ inventory_path <- tempfile("cops-rack-pdu-inventory-", fileext = ".csv")
 on.exit(unlink(inventory_path), add = TRUE)
 writeLines(c(
   COPS_INVENTORY_HEADER,
-  "node01,KH12,10,1,CPU,cpu,10.0.0.1,root,lanplus",
-  "pdu-kh12-u10,KH12,10,2,PDU,oob,,,-"
+  "node01,KH12,10,1,cpu,10.0.0.1,root,lanplus",
+  "pdu-kh12-u10,KH12,10,2,pdu,,,-"
 ), inventory_path)
 layout <- cops_load_local_racks(inventory_path)
 expect(isTRUE(layout$configured),
@@ -59,7 +59,7 @@ multi_u_path <- tempfile("cops-rack-multi-u-power-", fileext = ".csv")
 on.exit(unlink(multi_u_path), add = TRUE)
 writeLines(c(
   COPS_INVENTORY_HEADER,
-  "dgx01,KH04,6,6,GPU,gpu,10.0.0.2,admin,lanplus"
+  "dgx01,KH04,6,6,gpu,10.0.0.2,admin,lanplus"
 ), multi_u_path)
 multi_u_layout <- cops_load_local_racks(multi_u_path)
 multi_u_data <- list(nodes = list(dgx01 = list(
@@ -74,7 +74,7 @@ rack_mount_path <- tempfile("cops-rack-mount-pdu-", fileext = ".csv")
 on.exit(unlink(rack_mount_path), add = TRUE)
 writeLines(c(
   COPS_INVENTORY_HEADER,
-  "pdu-kh13-rack,KH13,20,2,RACK_PDU,oob,,,-"
+  "pdu-kh13-rack,KH13,20,2,rack_pdu,,,-"
 ), rack_mount_path)
 rack_mount <- cops_load_local_racks(rack_mount_path)
 expect(isTRUE(rack_mount$configured), "rack-mounted PDU inventory must load")
@@ -88,19 +88,19 @@ rack_mount_html <- as.character(cops_render_slot(rack_mount_origin, list(), "ove
 expect(grepl("cops-slot-rack-pdu", rack_mount_html, fixed = TRUE) &&
        grepl("height:34px", rack_mount_html, fixed = TRUE),
        "rack-mounted PDUs must render as height-aware equipment-column assets")
-expect(identical(cops_kind_from_type("Rack-mounted PDU", "power-a"), "rack_pdu") &&
-       identical(cops_inventory_type_normalize("horizontal pdu"), "RACK_PDU"),
+expect(identical(cops_kind_from_profile("Rack-mounted PDU", "power-a"), "rack_pdu") &&
+       identical(cops_inventory_profile_normalize("horizontal pdu"), "rack_pdu"),
        "rack-mounted PDU aliases must normalize to the canonical rack kind")
 rack_mount_validation <- cops_inventory_validate(rack_mount_path)
-expect(identical(rack_mount_validation$rows$type[[1L]], "RACK_PDU"),
-       "inventory validation must preserve the canonical rack-mounted PDU type")
+expect(identical(rack_mount_validation$rows$profile[[1L]], "rack_pdu"),
+       "inventory validation must preserve the canonical rack-mounted PDU profile")
 
 rack_mount_overlap_path <- tempfile("cops-rack-mount-pdu-overlap-", fileext = ".csv")
 on.exit(unlink(rack_mount_overlap_path), add = TRUE)
 writeLines(c(
   COPS_INVENTORY_HEADER,
-  "pdu-kh13-rack,KH13,20,2,RACK_PDU,oob,,,-",
-  "node-kh13-u19,KH13,19,1,CPU,cpu,,,-"
+  "pdu-kh13-rack,KH13,20,2,rack_pdu,,,-",
+  "node-kh13-u19,KH13,19,1,cpu,,,-"
 ), rack_mount_overlap_path)
 rack_mount_overlap <- cops_load_local_racks(rack_mount_overlap_path)
 expect(!isTRUE(rack_mount_overlap$configured) &&

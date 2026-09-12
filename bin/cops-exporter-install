@@ -193,14 +193,16 @@ def discover_nodes(inventory, limit, exclude_types):
                 continue
             if limit and hostname not in limit:
                 continue
-            node_type = (row.get("type") or "").strip().lower()
+            node_type = (row.get("profile") or row.get("type") or "").strip().lower()
+            if node_type == "compute":
+                node_type = "cpu"
             if node_type in exclude_types:
                 continue
             ssh_host = (row.get("ssh_host") or row.get("high_bw") or hostname).strip()
             nodes.append({
                 "hostname": hostname,
                 "ssh_host": ssh_host or hostname,
-                "type": node_type,
+                "profile": node_type,
             })
     return nodes
 

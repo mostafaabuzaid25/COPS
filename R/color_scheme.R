@@ -39,14 +39,27 @@ COPS_HEALTH_DEFAULTS <- c(
   UNKNOWN = "#6F7D90"
 )
 
+# Keyed by profile value — profile is the single asset classification.
 COPS_TYPE_DEFAULTS <- c(
   gpu            = "#009E73",
   cpu            = "#0072B2",
+  compute        = "#0072B2",
   smp            = "#0072B2",
+  `vm-guest`     = "#0072B2",
+  hypervisor     = "#0072B2",
+  generic        = "#0072B2",
+  auto           = "#0072B2",
   headnode       = "#D55E00",
+  management     = "#D55E00",
+  `cluster-head` = "#D55E00",
+  `cluster-login`= "#D55E00",
+  login          = "#D55E00",
+  controller     = "#D55E00",
+  dtn            = "#D55E00",
   storage        = "#CC79A7",
   rds            = "#CC79A7",
   infrastructure = "#999999",
+  oob            = "#999999",
   network        = "#56B4E9",
   switch         = "#E69F00",
   pdu            = "#F0E442",
