@@ -10,6 +10,13 @@
 # Shared helpers (used by the Agent Management page AND the node drawer)
 # ---------------------------------------------------------------------------
 
+#' Canonical agent profiles — mirrors PROFILES in agent/cops_agent/config.py.
+#' "auto" lets the agent re-resolve its own profile on restart.
+COPS_AGENT_PROFILES <- c("auto", "compute", "cpu", "gpu", "smp", "storage",
+                         "management", "cluster-head", "cluster-login",
+                         "login", "controller", "vm-guest", "hypervisor",
+                         "generic", "oob", "dtn")
+
 #' Map a fleet state label to a cops_ds_* kind.
 cops_agent_state_kind <- function(label) {
   s <- tolower(cops_or_dash(label, ""))
@@ -49,6 +56,35 @@ cops_agent_profile_label <- function(profile) {
     "cpu" = "CPU", "gpu" = "GPU", "smp" = "SMP",
     "storage" = "Storage", "oob" = "OOB", "dtn" = "DTN",
     "auto" = "Auto", tools::toTitleCase(gsub("[-_]", " ", p)))
+}
+
+#' Per-row profile <select> HTML.  The wrapping container carries
+#' data-profile-input="<namespaced input id>"; agent-fleet.js delegates the
+#' change event and reports list(asset, profile) to Shiny.  Changing the
+#' value calls cops_svc_agent_set_profile -> agent actions/set-profile ->
+#' cops-agent setup <profile> + restart (re-install on change).
+cops_agent_profile_select <- function(asset_id, current = "") {
+  cur <- tolower(cops_or_dash(current, ""))
+  cur <- gsub("_", "-", cur)
+  opts <- COPS_AGENT_PROFILES
+  if (nzchar(cur) && !(cur %in% opts)) opts <- c(opts, cur)
+  options_html <- character(0)
+  if (!nzchar(cur)) {
+    options_html <- c(options_html,
+      '<option value="" selected disabled>Assign profile…</option>')
+  }
+  for (p in opts) {
+    sel <- if (identical(p, cur)) " selected" else ""
+    options_html <- c(options_html, sprintf(
+      '<option value="%s"%s>%s</option>',
+      htmltools::htmlEscape(p, attribute = TRUE), sel,
+      htmltools::htmlEscape(cops_agent_profile_label(p))))
+  }
+  sprintf(paste0('<select class="cops-profile-select" ',
+                 'data-agent-profile="%s" ',
+                 'title="Assign agent profile — installs on the node">%s</select>'),
+          htmltools::htmlEscape(asset_id, attribute = TRUE),
+          paste(options_html, collapse = ""))
 }
 
 #' Certificate state (label + kind + days remaining).
@@ -281,6 +317,7 @@ cops_agent_ui <- function(id) {
                             "automatic", "pinned")))),
             shiny::uiOutput(ns("fleet_summary")),
             shiny::div(`data-update-input` = ns("row_update"),
+                       `data-profile-input` = ns("profile_set"),
                        DT::dataTableOutput(ns("fleet_table"))),
             shiny::uiOutput(ns("row_update_out")),
             shiny::br(),
@@ -435,8 +472,19 @@ cops_agent_fleet_display <- function(agents, aliases_map = NULL) {
   }
   out <- data.frame(
     Node = node_names,
-    Role = vapply(colv("profile"),
-                  cops_agent_profile_label, character(1)),
+    Role = vapply(seq_len(nrow(agents)), function(i) {
+      # Enrolled agents get a profile dropdown — changing it dispatches
+      # set-profile (agent re-installs with the new profile).  Pending /
+      # route-less rows keep the plain label.
+      st <- as.character(colv("status")[i] %||% "")
+      aid_agent <- cops_registry_str(colv("agent_id")[i] %||% NA)
+      if (!is.na(aid_agent) && nzchar(aid_agent) &&
+          !identical(st, "enrollment_pending")) {
+        return(cops_agent_profile_select(agents$asset_id[i],
+                                         colv("profile")[i]))
+      }
+      cops_agent_profile_label(colv("profile")[i])
+    }, character(1)),
     State = vapply(seq_len(nrow(agents)), function(i) {
       as.character(cops_ds_pill(colv("state_label")[i],
                                 cops_agent_state_kind(colv("state_label")[i])))
@@ -938,10 +986,30 @@ cops_agent_server <- function(id, actor) {
         return(cops_ds_alert(res$error$message %||%
                                "update request failed", "bad"))
       }
+      if (identical(st$kind, "profile")) {
+        return(cops_ds_alert(sprintf(
+          "Profile '%s' install dispatched to %s — the agent will reconfigure and restart.",
+          cops_or_dash(st$profile, ""), cops_or_dash(st$name, "agent")), "good"))
+      }
       cops_ds_alert(sprintf("Update dispatched to %s (job %s).",
                             cops_or_dash(st$name, "agent"),
                             cops_or_dash(res$data$job_id)), "good")
     })
+
+    # Per-row profile dropdown — manual assignment / re-assignment calls the
+    # agent set-profile action (agent runs `cops-agent setup <profile>`).
+    shiny::observeEvent(input$profile_set, {
+      req_in <- input$profile_set
+      aid <- cops_or_dash(req_in$asset, "")
+      prof <- cops_or_dash(req_in$profile, "")
+      if (!nzchar(aid) || !nzchar(prof)) return()
+      df <- fleet()
+      row <- df[df$asset_id == aid, , drop = FALSE]
+      res <- cops_svc_agent_set_profile(aid, prof, actor = who())
+      row_update_state(list(res = res, kind = "profile", profile = prof,
+                            name = cops_or_dash_vec(row$inventory_name)[1]))
+      refresh_all()
+    }, ignoreInit = TRUE)
 
     output$jobs_table <- DT::renderDataTable({
       tryCatch({

@@ -45,8 +45,7 @@ if (!exists("cops_parse_service_discovery", mode = "function")) {
 }
 
 site <- if (exists("cops_site")) cops_site() else list()
-COPS_COLLECTION_DIR <- if (!is.null(site$collection_dir) && nzchar(as.character(site$collection_dir[1]))) as.character(site$collection_dir[1]) else Sys.getenv("COPS_COLLECTION_DIR",
-                                                                                                                                                            Sys.getenv("COPS_COLLECTION_DIR", "/etc/cops-hpc-ops/collection"))
+COPS_COLLECTION_DIR <- if (!is.null(site$collection_dir) && nzchar(as.character(site$collection_dir[1]))) as.character(site$collection_dir[1]) else Sys.getenv("COPS_COLLECTION_DIR", "/etc/cops-hpc-ops/collection")
 COPS_STATE_DIR <- file.path(COPS_COLLECTION_DIR, "state")
 COPS_IPMI_DIR <- file.path(COPS_COLLECTION_DIR, "ipmi")
 COPS_SSH_DIR <- file.path(COPS_COLLECTION_DIR, "ssh")
@@ -126,9 +125,9 @@ cops_collection_lock_acquire <- function(
   if (acquire()) return(lock_dir)
 
   owner_file <- file.path(lock_dir, "pid")
-  owner <- suppressWarnings(as.integer(if (file.exists(owner_file))
+  owner <- suppressWarnings(as.integer(if (cops_fs_exists(owner_file))
     readLines(owner_file, warn = FALSE, n = 1) else NA_character_))
-  owner_alive <- !is.na(owner) && file.exists(file.path("/proc", as.character(owner)))
+  owner_alive <- !is.na(owner) && cops_fs_exists(file.path("/proc", as.character(owner)))
   info <- file.info(lock_dir)
   age <- suppressWarnings(as.numeric(difftime(Sys.time(), info$mtime, units = "hours")))
   if (owner_alive && (is.na(age) || age <= stale_hours)) stop("collection already running")
@@ -139,11 +138,11 @@ cops_collection_lock_acquire <- function(
 }
 
 cops_collection_lock_release <- function(lock_dir) {
-  if (is.null(lock_dir) || !nzchar(lock_dir) || !dir.exists(lock_dir)) {
+  if (is.null(lock_dir) || !nzchar(lock_dir) || !cops_fs_dir_exists(lock_dir)) {
     return(invisible(FALSE))
   }
   owner_file <- file.path(lock_dir, "pid")
-  owner <- suppressWarnings(as.integer(if (file.exists(owner_file))
+  owner <- suppressWarnings(as.integer(if (cops_fs_exists(owner_file))
     readLines(owner_file, warn = FALSE, n = 1) else NA_character_))
   if (!is.na(owner) && identical(owner, as.integer(Sys.getpid()))) {
     unlink(lock_dir, recursive = TRUE)
@@ -202,7 +201,7 @@ cops_write_missing_node_records <- function(hosts, reason = "worker_did_not_comp
   hosts <- hosts[nzchar(hosts)]
   for (host in hosts) {
     ipmi_path <- file.path(COPS_IPMI_DIR, paste0(host, ".json"))
-    previous_ipmi <- if (file.exists(ipmi_path)) tryCatch(
+    previous_ipmi <- if (cops_fs_exists(ipmi_path)) tryCatch(
       jsonlite::fromJSON(ipmi_path, simplifyVector = FALSE), error = function(e) NULL) else NULL
     # Preserve the last known telemetry snapshot so rack power, thermal and FRU
     # data survive a partial or failed full cycle without being zeroed out. The
@@ -297,7 +296,7 @@ cops_write_source_progress <- function(source, state, current = 0, total = 0,
 
 cops_read_source_states <- function() {
   states <- list()
-  if (!dir.exists(COPS_STATE_DIR)) return(states)
+  if (!cops_fs_dir_exists(COPS_STATE_DIR)) return(states)
   for (f in list.files(COPS_STATE_DIR, pattern = "\\.json$", full.names = TRUE)) {
     key <- tools::file_path_sans_ext(basename(f))
     states[[key]] <- tryCatch(jsonlite::fromJSON(f, simplifyVector = FALSE),
@@ -333,10 +332,10 @@ cops_fetch_progress_path <- function(name) {
 }
 
 cops_fetch_process_active <- function(lock_dir = "/run/cops-fetch-missing.lock") {
-  owner_file <- file.path(lock_dir, "pid")
-  if (!dir.exists(lock_dir) || !file.exists(owner_file)) return(FALSE)
+  owner_file <- cops_fs_join(lock_dir, "pid")
+  if (!cops_fs_dir_exists(lock_dir) || !cops_fs_exists(owner_file)) return(FALSE)
   owner <- suppressWarnings(as.integer(readLines(owner_file, n = 1, warn = FALSE)))
-  !is.na(owner) && file.exists(file.path("/proc", as.character(owner)))
+  !is.na(owner) && cops_fs_exists(file.path("/proc", as.character(owner)))
 }
 
 cops_fetch_progress_reconcile <- function(
@@ -365,7 +364,7 @@ cops_fetch_progress_reconcile <- function(
   if (is.na(total)) total <- 0L
   if (is.na(finished)) finished <- 0L
   started <- cops_parse_timestamp(cops_clean_scalar(progress$started_at))
-  snapshot_info <- if (file.exists(snapshot_path)) file.info(snapshot_path) else NULL
+  snapshot_info <- if (cops_fs_exists(snapshot_path)) file.info(snapshot_path) else NULL
   snapshot_fresh <- !is.null(snapshot_info) && !is.na(snapshot_info$mtime) &&
     (is.na(started) || snapshot_info$mtime >= started)
   complete <- total > 0L && finished >= total && snapshot_fresh
@@ -395,10 +394,10 @@ cops_fetch_progress_reconcile <- function(
   progress$events <- tail(events, 30L)
 
   owner_file <- file.path(lock_dir, "pid")
-  owner <- suppressWarnings(as.integer(if (file.exists(owner_file)) {
+  owner <- suppressWarnings(as.integer(if (cops_fs_exists(owner_file)) {
     readLines(owner_file, n = 1, warn = FALSE)
   } else NA_character_))
-  if (dir.exists(lock_dir) && (is.na(owner) || !file.exists(file.path("/proc", as.character(owner))))) {
+  if (cops_fs_dir_exists(lock_dir) && (is.na(owner) || !cops_fs_exists(file.path("/proc", as.character(owner))))) {
     unlink(lock_dir, recursive = TRUE)
   }
 
@@ -406,7 +405,7 @@ cops_fetch_progress_reconcile <- function(
     cops_write_text_atomic(
       jsonlite::toJSON(progress, auto_unbox = TRUE, null = "null", na = "null"),
       progress_path)
-    status <- if (file.exists(status_path)) {
+    status <- if (cops_fs_exists(status_path)) {
       tryCatch(jsonlite::fromJSON(status_path, simplifyVector = FALSE), error = function(e) list())
     } else list()
     snapshot_nodes <- if (snapshot_fresh) {
@@ -656,7 +655,7 @@ cops_process_raw_node_file <- function(path, profile_users = NULL) {
 
   creds <- cops_bmc_creds()
   if (is.null(profile_users)) {
-    profile_users <- if (file.exists(creds$path)) cops_bmc_profile_usernames(creds$path) else character(0)
+    profile_users <- if (cops_fs_exists(creds$path)) cops_bmc_profile_usernames(creds$path) else character(0)
   }
 
   # ----- IPMI record ---------------------------------------------------------
@@ -758,7 +757,7 @@ cops_process_raw_node_file <- function(path, profile_users = NULL) {
   }
 
   ipmi_path <- file.path(COPS_IPMI_DIR, paste0(host, ".json"))
-  previous_ipmi <- if (file.exists(ipmi_path)) tryCatch(
+  previous_ipmi <- if (cops_fs_exists(ipmi_path)) tryCatch(
     jsonlite::fromJSON(ipmi_path, simplifyVector = FALSE), error = function(e) NULL) else NULL
   ipmi_rec <- cops_ipmi_with_last_known(ipmi_rec, previous_ipmi)
   cops_write_json_atomic(ipmi_rec, ipmi_path)
@@ -889,7 +888,7 @@ cops_collect_nodes <- function(racks = NULL) {
   on.exit(unlink(raw_dir, recursive = TRUE), add = TRUE)
 
   creds <- cops_bmc_creds()
-  if (!file.exists(creds$path)) {
+  if (!cops_fs_exists(creds$path)) {
     cops_write_source_state("ipmi", "failed", message = "BMC credential file unavailable")
     cops_write_source_state("ssh", "failed", message = "BMC credential file unavailable")
     return(invisible(list(state = "failed", processed = character(0), missing = character(0))))
@@ -965,7 +964,7 @@ cops_collect_nodes <- function(racks = NULL) {
   } else {
     min(timeout_config, 21600L)
   }
-  timeout_bin <- if (file.exists("/usr/bin/timeout")) "/usr/bin/timeout" else "timeout"
+  timeout_bin <- if (cops_fs_exists("/usr/bin/timeout")) "/usr/bin/timeout" else "timeout"
 
   # The native HTTP exporter is the default collector. Set
   # COPS_USE_HTTP_COLLECTOR=0 to use the legacy SSH/IPMI path.
@@ -1249,7 +1248,7 @@ cops_collect_nodes <- function(racks = NULL) {
 # ---------------------------------------------------------------------------
 
 cops_read_inventory <- function(path = COPS_RACKS_PATH) {
-  if (!file.exists(path)) return(NULL)
+  if (!cops_fs_exists(path)) return(NULL)
   df <- tryCatch(
     read.csv(path, stringsAsFactors = FALSE, strip.white = TRUE,
              na.strings = c("", "NA"), colClasses = "character"),
@@ -1331,7 +1330,7 @@ cops_bmc_map_entries <- function(path = NULL) {
       Sys.getenv("COPS_BMC_MAP_FILE", "/opt/COPS/config/bmc_map.txt")
     }
   }
-  if (!file.exists(path)) return(character(0))
+  if (!cops_fs_exists(path)) return(character(0))
   entries <- character(0)
   for (line in readLines(path, warn = FALSE)) {
     line <- trimws(line)
@@ -1398,7 +1397,7 @@ cops_bmc_profile_reader <- function(creds_file) {
 # into R.  The Python helper prints only id|base64(username); passwords stay in
 # the root-only file and never enter cache/inventory/browser data.
 cops_bmc_profile_usernames <- function(creds_file) {
-  if (!file.exists(creds_file)) return(character(0))
+  if (!cops_fs_exists(creds_file)) return(character(0))
   py <- paste0(
     "import json,sys,base64; c=json.load(open(sys.argv[1])); ",
     "[(print(str(x.get('id',''))+'|'+base64.b64encode(str(x.get('username','')).encode()).decode())) for x in (c.get('profiles') or [])]"
@@ -1681,7 +1680,7 @@ cops_collect_ipmi <- function(racks = NULL) {
                          message = "starting local IPMI power discovery")
 
   creds <- cops_bmc_creds()
-  if (!file.exists(creds$path)) {
+  if (!cops_fs_exists(creds$path)) {
     cops_write_source_state("ipmi", "failed", message = "BMC credential file unavailable")
     return(invisible(NULL))
   }
@@ -1797,7 +1796,7 @@ cops_collect_ipmi <- function(racks = NULL) {
     }
 
     ipmi_file <- file.path(COPS_IPMI_DIR, paste0(hostname, ".json"))
-    previous_ipmi <- if (file.exists(ipmi_file)) tryCatch(
+    previous_ipmi <- if (cops_fs_exists(ipmi_file)) tryCatch(
       jsonlite::fromJSON(ipmi_file, simplifyVector = FALSE), error = function(e) NULL) else NULL
     rec <- cops_ipmi_with_last_known(rec, previous_ipmi)
     cops_write_json_atomic(rec, ipmi_file)
@@ -1894,7 +1893,7 @@ cops_ipmi_fans <- function(txt) {
 #' Read existing IPMI result to decide whether to attempt SSH.
 cops_ipmi_for_node <- function(hostname) {
   ipmi_file <- file.path(COPS_IPMI_DIR, paste0(hostname, ".json"))
-  if (!file.exists(ipmi_file)) return(NULL)
+  if (!cops_fs_exists(ipmi_file)) return(NULL)
   tryCatch(jsonlite::fromJSON(ipmi_file, simplifyVector = FALSE),
            error = function(e) NULL)
 }
@@ -3581,7 +3580,7 @@ cops_collect_slurm_batch <- function(indices, groups, keyfile = NULL,
       }
       Sys.sleep(0.05)
       for (pid in pending) {
-        if (file.exists(file.path("/proc", pid))) {
+        if (cops_fs_exists(file.path("/proc", pid))) {
           suppressWarnings(try(tools::pskill(as.integer(pid), tools::SIGKILL), silent = TRUE))
         }
         idx <- pid_index[[pid]]
@@ -3778,13 +3777,13 @@ cops_cluster_head_node <- function(cluster_name, clusters = cops_load_clusters()
 
 cops_read_ipmi <- function(hostname) {
   f <- file.path(COPS_IPMI_DIR, paste0(hostname, ".json"))
-  if (!file.exists(f)) return(NULL)
+  if (!cops_fs_exists(f)) return(NULL)
   tryCatch(jsonlite::fromJSON(f, simplifyVector = FALSE), error = function(e) NULL)
 }
 
 cops_read_ssh <- function(hostname) {
   f <- file.path(COPS_SSH_DIR, paste0(hostname, ".json"))
-  if (!file.exists(f)) return(NULL)
+  if (!cops_fs_exists(f)) return(NULL)
   tryCatch({
     data <- jsonlite::fromJSON(f, simplifyVector = FALSE)
     # Strip ethtool_stats from legacy collection files.  This field is a raw
@@ -4506,7 +4505,7 @@ cops_node_bmc_info <- function(node) {
 #' Return a cached SEL envelope from the merged snapshot, or NULL if missing.
 cops_cached_sel <- function(node) {
   path <- file.path(COPS_MERGED_DIR, "all.json")
-  if (!file.exists(path)) return(NULL)
+  if (!cops_fs_exists(path)) return(NULL)
   snap <- tryCatch(jsonlite::fromJSON(path, simplifyVector = FALSE),
                    error = function(e) NULL)
   if (is.null(snap) || is.null(snap$nodes) || is.null(snap$nodes[[node]]$sel))
@@ -4543,7 +4542,7 @@ cops_collect_sel <- function(node, use_cache = TRUE) {
     return(cops_error("not_found", "BMC IP not found for node"))
 
   creds <- cops_bmc_creds()
-  if (!file.exists(creds$path))
+  if (!cops_fs_exists(creds$path))
     return(cops_error("backend_unreachable", "BMC credential file unavailable"))
 
   res <- cops_ipmi_sel(info$bmc_ip, creds, info$hostname)
@@ -4580,7 +4579,7 @@ cops_collect_sel_clear <- function(node) {
     return(cops_error("not_found", "BMC IP not found for node"))
 
   creds <- cops_bmc_creds()
-  if (!file.exists(creds$path))
+  if (!cops_fs_exists(creds$path))
     return(cops_error("backend_unreachable", "BMC credential file unavailable"))
 
   # Preserve the node's current evidence before sending the destructive clear.

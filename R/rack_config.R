@@ -48,15 +48,26 @@ COPS_INVENTORY_FILE_COLUMNS <- unlist(strsplit(COPS_INVENTORY_HEADER, ","))
 COPS_INVENTORY_DERIVED <- c("cluster", "high_bw", "low_bw", "ssh_host")
 COPS_INVENTORY_COLUMNS <- c(COPS_INVENTORY_FILE_COLUMNS,
                             COPS_INVENTORY_DERIVED)
+#' Live agent linkage carried alongside the derived columns (never written
+#' to the CSV — `cops_inventory_write` subsets to FILE_COLUMNS only).
+COPS_INVENTORY_AGENT_COLS <- c("agent_id", "agent_asset_id", "agent_state")
 # Display order matches the inventory table's body-cell order exactly.
 # Reduced format: secondary fields fold into their primary cell (type under
 # the asset name, RU/height into location, all three routes stacked, BMC
 # user/check under the BMC address) so the table stays compact.
+#' Agent profile -> hardware type (used when a record has no type yet).
+COPS_PROFILE_TYPE <- c(cpu = "cpu", compute = "cpu", gpu = "gpu", smp = "smp",
+                       storage = "storage", rds = "rds", `vm-guest` = "cpu",
+                       `cluster-head` = "headnode", `cluster-login` = "headnode",
+                       management = "headnode", dtn = "headnode", oob = "headnode",
+                       hypervisor = "cpu", generic = "cpu", controller = "headnode",
+                       login = "headnode")
+
 COPS_INVENTORY_DISPLAY <- c("ASSET", "LOCATION", "CLUSTER", "ROUTES",
                            "PROFILE", "BMC")
 
 cops_inventory_frame <- function(path) {
-  if (!nzchar(path) || !file.exists(path)) {
+  if (!nzchar(path) || !cops_fs_exists(path)) {
     return(as.data.frame(setNames(replicate(length(COPS_INVENTORY_COLUMNS),
       character(0), simplify = FALSE), COPS_INVENTORY_COLUMNS), stringsAsFactors = FALSE))
   }
@@ -73,10 +84,20 @@ cops_inventory_frame <- function(path) {
     if (!column %in% names(before)) before[[column]] <- ""
   before <- before[, COPS_INVENTORY_FILE_COLUMNS, drop = FALSE]
   frame <- cops_inventory_derive(frame)
-  tryCatch(cops_inventory_agent_sync(before, frame, path),
-           error = function(e) NULL)
-  for (column in COPS_INVENTORY_COLUMNS) if (!column %in% names(frame)) frame[[column]] <- ""
-  frame[, COPS_INVENTORY_COLUMNS, drop = FALSE]
+  synced <- tryCatch(cops_inventory_agent_sync(before, frame, path),
+                     error = function(e) FALSE)
+  if (isTRUE(synced)) {
+    # Self-registration may have appended rows — re-read so callers see the
+    # new record in the same load that created it.
+    frame <- tryCatch(read.csv(path, stringsAsFactors = FALSE,
+                               colClasses = "character", check.names = FALSE),
+                      error = function(e) NULL)
+    if (is.null(frame)) return(NULL)
+    frame <- cops_inventory_derive(frame)
+  }
+  for (column in c(COPS_INVENTORY_COLUMNS, COPS_INVENTORY_AGENT_COLS))
+    if (!column %in% names(frame)) frame[[column]] <- ""
+  frame[, c(COPS_INVENTORY_COLUMNS, COPS_INVENTORY_AGENT_COLS), drop = FALSE]
 }
 
 #' Fabric-name convention without depending on api_client.R load order:
@@ -102,7 +123,8 @@ cops_inventory_fabric_name <- function(name) {
 #' never mistaken for managed nodes.
 cops_inventory_derive <- function(frame) {
   if (is.null(frame) || !nrow(frame)) return(frame)
-  for (col in c(COPS_INVENTORY_DERIVED, "type", "profile")) {
+  for (col in c(COPS_INVENTORY_DERIVED, "type", "profile",
+                "agent_id", "agent_asset_id", "agent_state")) {
     if (!col %in% names(frame)) frame[[col]] <- ""
   }
   frame[is.na(frame)] <- ""
@@ -133,12 +155,7 @@ cops_inventory_derive <- function(frame) {
   }
 
   # Agent profile -> hardware type, used only when the file left type blank.
-  ptype <- c(cpu = "cpu", compute = "cpu", gpu = "gpu", smp = "smp",
-             storage = "storage", rds = "rds", `vm-guest` = "cpu",
-             `cluster-head` = "headnode", `cluster-login` = "headnode",
-             management = "headnode", dtn = "headnode", oob = "headnode",
-             hypervisor = "cpu", generic = "cpu", controller = "headnode",
-             login = "headnode")
+  ptype <- COPS_PROFILE_TYPE
   # Hardware type -> default profile, for rows the agent has not claimed.
   tprof <- c(cpu = "cpu", gpu = "gpu", smp = "smp", storage = "storage",
              rds = "storage", headnode = "management",
@@ -148,10 +165,20 @@ cops_inventory_derive <- function(frame) {
   # CSV (name-heuristic fills must not silently land in the source file).
   agent_set <- list(profile = rep(FALSE, nrow(frame)),
                     type    = rep(FALSE, nrow(frame)))
+  matched_assets <- character(0)
   for (i in seq_len(nrow(frame))) {
     hn <- tolower(trimws(frame$hostname[i]))
     a <- amap[[hn]]
     if (!is.null(a)) {
+      matched_assets <- unique(c(matched_assets,
+                                 cops_registry_str(a$asset_id)))
+      frame$agent_id[i]       <- cops_registry_str(a$agent_id)
+      frame$agent_asset_id[i] <- cops_registry_str(a$asset_id)
+      frame$agent_state[i]    <-
+        if (exists("cops_agent_status_label", mode = "function")) {
+          tryCatch(cops_agent_status_label(a), error = function(e)
+            cops_registry_str(a$status))
+        } else cops_registry_str(a$status)
       # Agent is the source of truth: profile, cluster and routes silently
       # overwrite whatever the file carried.
       prof <- tolower(cops_registry_str(a$profile) %||% "")
@@ -199,6 +226,18 @@ cops_inventory_derive <- function(frame) {
       frame$low_bw[i] <- frame$hostname[i]
   }
   attr(frame, "agent_set") <- agent_set
+  # Live agents that matched no inventory row — candidates for automatic
+  # registration (a new record with basic node info) by the sync step.
+  unmatched <- list()
+  if (!is.null(assets) && nrow(assets)) {
+    for (i in seq_len(nrow(assets))) {
+      aid <- cops_registry_str(assets$asset_id[i])
+      if (!is.na(aid) && nzchar(aid) && !(aid %in% matched_assets)) {
+        unmatched[[aid]] <- as.list(assets[i, , drop = FALSE])
+      }
+    }
+  }
+  attr(frame, "agent_unmatched") <- unmatched
   frame
 }
 
@@ -206,15 +245,19 @@ cops_inventory_derive <- function(frame) {
 #'
 #' First-time migration rule: when a live agent claims an inventory row, the
 #' values it authoritatively reported (profile, type) overwrite the on-disk
-#' record so racks.csv converges to current reality.  Physical placement
-#' (rack/ru/height), hostname, and BMC fields are administrator-owned and
-#' never rewritten here.  Only rows the agent actually set are patched;
-#' unrelated rows and non-agent heuristic fills are preserved byte-for-byte.
-#' The write is atomic (tmp + rename) and no-ops when nothing changed.
+#' record so racks.csv converges to current reality.  A live agent whose
+#' names match no existing row self-registers: a new record carrying its
+#' hostname, profile and derived type is appended (physical placement and
+#' BMC fields stay blank for the operator to fill).  Physical placement
+#' (rack/ru/height), hostname, and BMC fields of existing rows are
+#' administrator-owned and never rewritten here.  Only rows the agent
+#' actually set are patched; unrelated rows and non-agent heuristic fills
+#' are preserved byte-for-byte.  The write is atomic (tmp + rename) and
+#' no-ops when nothing changed.
 cops_inventory_agent_sync <- function(before, after, path) {
   agent_set <- attr(after, "agent_set")
   if (is.null(agent_set) || is.null(before) || is.null(after) ||
-      !nzchar(path) || !file.exists(path)) {
+      !nzchar(path) || !cops_fs_exists(path)) {
     return(invisible(FALSE))
   }
   changed <- FALSE
@@ -226,6 +269,34 @@ cops_inventory_agent_sync <- function(before, after, path) {
       before[[col]][idx] <- after[[col]][idx]
       changed <- TRUE
     }
+  }
+
+  # Self-registration: an enrolled agent that matched no row gets an
+  # initial record with basic node info.
+  unmatched <- attr(after, "agent_unmatched") %||% list()
+  existing <- tolower(trimws(as.character(before$hostname %||% character(0))))
+  existing[is.na(existing)] <- ""
+  for (a in unmatched) {
+    hostname <- cops_or_dash(a$inventory_name, "")
+    if (!nzchar(hostname)) hostname <- cops_or_dash(a$os_hostname, "")
+    if (!nzchar(hostname)) hostname <- cops_or_dash(a$slurm_name, "")
+    if (!nzchar(hostname)) hostname <- cops_or_dash(a$fqdn, "")
+    hostname <- sub("\\..*$", "", hostname)
+    if (!nzchar(hostname) || tolower(hostname) %in% existing) next
+    prof <- tolower(cops_or_dash(a$profile, ""))
+    row <- as.data.frame(
+      stats::setNames(rep(list(""), length(COPS_INVENTORY_FILE_COLUMNS)),
+                      COPS_INVENTORY_FILE_COLUMNS),
+      stringsAsFactors = FALSE, check.names = FALSE)
+    row$hostname <- hostname
+    if (nzchar(prof) && prof != "generic") {
+      row$profile <- prof
+      if (prof %in% names(COPS_PROFILE_TYPE))
+        row$type <- COPS_PROFILE_TYPE[[prof]]
+    }
+    before <- rbind(before[, COPS_INVENTORY_FILE_COLUMNS, drop = FALSE], row)
+    existing <- c(existing, tolower(hostname))
+    changed <- TRUE
   }
   if (changed) cops_inventory_write(before, path)
   invisible(changed)
@@ -282,7 +353,7 @@ cops_kind_from_type <- function(type, device) {
 #'   device_rack - named list: device_name -> list(rack, ru, height)
 #'   issues      - character vector of problems
 cops_load_local_racks <- function(path) {
-  if (!nzchar(path) || !file.exists(path)) {
+  if (!nzchar(path) || !cops_fs_exists(path)) {
     return(list(configured = FALSE, path = path, racks = list(),
                 device_rack = list(), issues = character(0)))
   }

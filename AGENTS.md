@@ -43,6 +43,7 @@ node --check www/docs.js
 node --check www/public-docs.js
 node --check www/sol_terminal.js
 Rscript --vanilla tests/test-agent-identity.R    # Target Agent identity/registry/resolver
+Rscript --vanilla tests/test-inventory-sync.R    # agent-discovery -> racks.csv sync
 Rscript --vanilla tests/test-agent-host-actions.R # host action service (mocks)
 Rscript --vanilla tests/test-agent-ui.R           # Agent Management + drawer agent UI
 python3 tests/test_agent.py                      # agent profiles/actions/privd allowlist
@@ -306,6 +307,15 @@ journalctl -u cops-hpc-ops-websockify -f
   Fleet table carries Node/Role/State/Agent/Installed/Release/Channel/
   Policy + a per-row Update button (`data-agent-update` →
   `www/agent-fleet.js` → `input$row_update` → `cops_svc_agent_update`).
+  The Role cell is a profile dropdown for enrolled agents and the
+  inventory PROFILE cell shows AGENT state + the same dropdown
+  (`data-agent-profile` → `agent-fleet.js` change delegation →
+  `input$profile_set`/`input$inv_profile_set` →
+  `cops_svc_agent_set_profile` → agent `actions/set-profile` →
+  cops-privd `agent.set_profile` → `cops-agent setup <profile>` +
+  restart).  Changing the value later re-installs with the new profile.
+  REST: `POST /api/v1/agents/<id>/profile` (`agent-set-profile` command);
+  R API: `agents.set_profile`.
   No identity-conflict resolution UI: agent-sourced merges overwrite
   silently (`cops_identity_merge_field` treats heartbeat/enrollment/agent
   as authoritative); the `identity.conflict_resolve` API route remains.
@@ -314,6 +324,15 @@ journalctl -u cops-hpc-ops-websockify -f
   them back to `racks.csv` via `cops_inventory_agent_sync()` — atomic
   write, only agent-touched cells patched, physical placement and BMC
   fields stay administrator-owned.  Idempotent (no rewrite once synced).
+  An enrolled agent whose names match no row self-registers: a record
+  with hostname + agent profile/type is appended (placement/BMC blank,
+  renders needs-attention until the operator fills it).  Live linkage
+  rides the frame as `agent_id`/`agent_asset_id`/`agent_state`
+  (`COPS_INVENTORY_AGENT_COLS`, never written to the CSV).
+- Scalar-safe filesystem checks: `cops_fs_exists`/`cops_fs_dir_exists`/
+  `cops_fs_join` (R/utils.R) return FALSE/"" for NULL/empty/NA paths —
+  use them inside reactive polls; bare `file.exists()` on a length-0
+  path crashes `if` with "argument is of length zero".
 - Job history: `R/job_store.R` journals every session job add/update/finish
   to `<cache_dir>/jobs.jsonl` (last line per id wins, auto-compacts past
   ~4000 lines keeping newest 500).  The Jobs view renders the journal —

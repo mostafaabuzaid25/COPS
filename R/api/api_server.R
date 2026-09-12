@@ -29,6 +29,7 @@ cops_api_dispatch <- function(endpoint, params = list(), actor = "", session = "
     "agents.user_activity"   = cops_route_agents_user_activity(params, actor),
     "agents.update"          = cops_route_agents_update(params, actor),
     "agents.update_status"   = cops_route_agents_update_status(params, actor),
+    "agents.set_profile"     = cops_route_agents_set_profile(params, actor),
     "releases.register"      = cops_route_release_register(params, actor),
     "releases.rollout"       = cops_route_release_rollout(params, actor),
     "identity.resolve"       = cops_route_identity_resolve(params, actor),

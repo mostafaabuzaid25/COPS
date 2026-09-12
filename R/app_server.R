@@ -615,25 +615,25 @@ server <- function(input, output, session) {
   # running" plus FETCH DATA's current/total so a thin progress bar can render
   # without freezing any UI.
   cops_collect_lock_active <- function() {
-    lock_dir <- file.path(COPS_COLLECTION_DIR, ".collect.lock")
-    owner_file <- file.path(lock_dir, "pid")
-    if (!dir.exists(lock_dir) || !file.exists(owner_file)) return(FALSE)
+    lock_dir <- cops_fs_join(COPS_COLLECTION_DIR, ".collect.lock")
+    owner_file <- cops_fs_join(lock_dir, "pid")
+    if (!cops_fs_dir_exists(lock_dir) || !cops_fs_exists(owner_file)) return(FALSE)
     owner <- suppressWarnings(as.integer(readLines(owner_file, n = 1, warn = FALSE)))
-    !is.na(owner) && file.exists(file.path("/proc", as.character(owner)))
+    !is.na(owner) && cops_fs_exists(file.path("/proc", as.character(owner)))
   }
 
   bg_fetch_status <- reactivePoll(1000, session,
     checkFunc = function() {
       if (!isTRUE(authenticated())) return("")
       path <- cops_config_file("fetch_status.json")
-      info <- if (file.exists(path)) file.info(path) else NULL
+      info <- if (cops_fs_exists(path)) file.info(path) else NULL
       paste(cops_fetch_process_active(), cops_collect_lock_active(),
             if (!is.null(info)) paste(as.numeric(info$mtime), info$size) else "none")
     },
     valueFunc = function() {
       if (!isTRUE(authenticated())) return(NULL)
       path <- cops_config_file("fetch_status.json")
-      st <- if (file.exists(path)) {
+      st <- if (cops_fs_exists(path)) {
         tryCatch(jsonlite::fromJSON(path, simplifyVector = FALSE), error = function(e) NULL)
       } else NULL
       fetch_active <- cops_fetch_process_active()
@@ -722,7 +722,7 @@ server <- function(input, output, session) {
   # (after edits). No polling — the trigger fires explicitly on save.
   rack_layout <- reactive({
     layout_trigger()  # invalidate on manual trigger after edits
-    if (!nzchar(COPS_CONFIG$racks_file) || !file.exists(COPS_CONFIG$racks_file)) {
+    if (!nzchar(COPS_CONFIG$racks_file) || !cops_fs_exists(COPS_CONFIG$racks_file)) {
       return(NULL)
     }
     cops_load_local_racks(COPS_CONFIG$racks_file)
@@ -1070,7 +1070,7 @@ server <- function(input, output, session) {
     name <- toupper(gsub("\\s+", "", name))
 
     rack_file <- COPS_CONFIG$racks_file
-    if (!nzchar(rack_file) || !file.exists(rack_file)) {
+    if (!nzchar(rack_file) || !cops_fs_exists(rack_file)) {
       output$add_rack_result <- renderUI(
         div(class = "cops-commission-error", "Racks file not found."))
       return()
@@ -1145,7 +1145,7 @@ server <- function(input, output, session) {
     }
 
     rack_file <- COPS_CONFIG$racks_file
-    if (!nzchar(rack_file) || !file.exists(rack_file)) {
+    if (!nzchar(rack_file) || !cops_fs_exists(rack_file)) {
       output$remove_rack_result <- renderUI(
         div(class = "cops-commission-error", "Racks file not found."))
       return()
@@ -1656,7 +1656,7 @@ server <- function(input, output, session) {
   find_node_rack_slot <- function(data, node_name) {
     # Read the CSV directly for accurate rack/ru/height/kind/cluster/class values.
     rack_file <- COPS_CONFIG$racks_file
-    if (!nzchar(rack_file) || !file.exists(rack_file)) return(NULL)
+    if (!nzchar(rack_file) || !cops_fs_exists(rack_file)) return(NULL)
     inventory <- cops_inventory_frame(rack_file)
     if (is.null(inventory)) return(NULL)
     hit <- which(cops_inventory_match(inventory, node_name))
@@ -1770,7 +1770,7 @@ server <- function(input, output, session) {
         "No local racks file configured (COPS_RACKS)."))
       return()
     }
-    if (!file.exists(rack_file)) {
+    if (!cops_fs_exists(rack_file)) {
       output$edit_ru_result <- renderUI(div(class = "cops-commission-error",
         "Racks file not found."))
       return()
@@ -3842,15 +3842,15 @@ server <- function(input, output, session) {
     invalidateLater(3000)
     pid <- tryCatch(trimws(readLines(pidfile, warn = FALSE)),
                     error = function(e) "")
-    if (nzchar(pid) && file.exists(file.path("/proc", pid))) {
+    if (nzchar(pid) && cops_fs_exists(file.path("/proc", pid))) {
       return()
     }
     job <- issues_job_meta()
-    out_lines <- if (!is.null(job) && file.exists(job$out))
+    out_lines <- if (!is.null(job) && cops_fs_exists(job$out))
       tryCatch(readLines(job$out, warn = FALSE), error = function(e) character(0)) else character(0)
-    err_lines <- if (!is.null(job) && file.exists(job$err))
+    err_lines <- if (!is.null(job) && cops_fs_exists(job$err))
       tryCatch(readLines(job$err, warn = FALSE), error = function(e) character(0)) else character(0)
-    exit_code <- if (!is.null(job) && file.exists(job$exit))
+    exit_code <- if (!is.null(job) && cops_fs_exists(job$exit))
       suppressWarnings(as.integer(trimws(readLines(job$exit, warn = FALSE)[1L]))) else NA_integer_
     result <- cops_sel_live_result(out_lines)
     action <- if (!is.null(job)) cops_or_dash(job$action, "refresh") else "refresh"
@@ -5366,7 +5366,7 @@ server <- function(input, output, session) {
     config_reload()  # refresh when config changes
     layout_trigger()  # refresh when rack layout changes
     racks_path <- cops_racks_path()
-    if (!file.exists(racks_path)) return("")
+    if (!cops_fs_exists(racks_path)) return("")
     # Use the merged snapshot nodes (already in memory) instead of reading
     # individual per-node JSON files from disk.
     snap <- isolate(raw_snapshot())
@@ -5374,7 +5374,7 @@ server <- function(input, output, session) {
     # Load BMC map
     bmc_path <- cops_bmc_map_path()
     bmc_map <- list()
-    if (file.exists(bmc_path)) {
+    if (cops_fs_exists(bmc_path)) {
       for (bl in readLines(bmc_path, warn = FALSE)) {
         bt <- trimws(bl)
         if (!nzchar(bt) || startsWith(bt, "#")) next
@@ -5385,7 +5385,7 @@ server <- function(input, output, session) {
     # Default BMC user from configured credentials
     cfg <- cops_load_clusters()
     creds_file <- if (!is.null(cfg$ipmi) && !is.null(cfg$ipmi$creds_file)) cfg$ipmi$creds_file else COPS_BMC_CREDS
-    bmc_user_default <- if (file.exists(creds_file)) {
+    bmc_user_default <- if (cops_fs_exists(creds_file)) {
       tryCatch({
         c <- jsonlite::fromJSON(creds_file, simplifyVector = FALSE)
         if (!is.null(c$username) && nzchar(c$username)) c$username else "root"
@@ -6788,7 +6788,9 @@ server <- function(input, output, session) {
                     choices = c(10, 25, 50, 100), selected = 10)
                 )
               ),
-              div(class = "cops-asset-table-wrap", uiOutput("cfg_inventory_table")),
+              div(class = "cops-asset-table-wrap",
+                  `data-profile-input` = "inv_profile_set",
+                  uiOutput("cfg_inventory_table")),
               uiOutput("cfg_inventory_result")
             )
           ),
@@ -7233,10 +7235,10 @@ server <- function(input, output, session) {
     tryCatch({
       # Remove cluster file (try exact name, then case-insensitive search)
       cl_file <- file.path(collection_dir, "cluster", paste0(cl_name, ".json"))
-      if (!file.exists(cl_file)) {
+      if (!cops_fs_exists(cl_file)) {
         # Case-insensitive search
         cl_dir <- file.path(collection_dir, "cluster")
-        if (dir.exists(cl_dir)) {
+        if (cops_fs_dir_exists(cl_dir)) {
           candidates <- list.files(cl_dir, pattern = "\\.json$", full.names = TRUE)
           for (cand in candidates) {
             if (tolower(basename(cand)) == tolower(paste0(cl_name, ".json"))) {
@@ -7250,7 +7252,7 @@ server <- function(input, output, session) {
       }
       # Remove node files belonging to this cluster
       node_dir <- file.path(collection_dir, "slurm_nodes")
-      if (dir.exists(node_dir)) {
+      if (cops_fs_dir_exists(node_dir)) {
         node_files <- list.files(node_dir, pattern = "\\.json$", full.names = TRUE)
         for (nf in node_files) {
           tryCatch({
@@ -7292,7 +7294,7 @@ server <- function(input, output, session) {
         return()
       }
       active <- cops_fetch_process_active()
-      st <- if (file.exists(status_path)) {
+      st <- if (cops_fs_exists(status_path)) {
         tryCatch(jsonlite::fromJSON(status_path, simplifyVector = FALSE),
                  error = function(e) NULL)
       } else NULL
@@ -7380,7 +7382,7 @@ server <- function(input, output, session) {
     }
     # --- One-button FETCH DATA --------------------------------------------
     script <- file.path(cops_site()$app_dir, "bin", "cops-fetch-missing")
-    if (!file.exists(script)) {
+    if (!cops_fs_exists(script)) {
       showNotification("Fetch script not found", type = "error", duration = 5)
       return()
     }
@@ -7460,7 +7462,7 @@ server <- function(input, output, session) {
     p <- Sys.getenv("COPS_RACKS_FILE",
                     Sys.getenv("COPS_RACKS", ""))
     if (!nzchar(p)) p <- cops_site()$racks_file
-    p
+    cops_or_dash(p, "")
   }
 
   # Get the BMC map path
@@ -7474,7 +7476,7 @@ server <- function(input, output, session) {
                             file.path(Sys.getenv("COPS_APP_DIR", "/opt/COPS"),
                                       "config", "bmc_map.txt")))
     }
-    p
+    cops_or_dash(p, "")
   }
 
   # --- Inventory table (single source of truth: racks.csv) ---------------
@@ -7488,11 +7490,11 @@ server <- function(input, output, session) {
     2000, session,
     checkFunc = function() {
       path <- cops_racks_path()
-      if (file.exists(path)) file.info(path)$mtime else as.POSIXct(NA)
+      if (cops_fs_exists(path)) file.info(path)$mtime else as.POSIXct(NA)
     },
     valueFunc = function() {
       path <- cops_racks_path()
-      if (file.exists(path)) file.info(path)$mtime else as.POSIXct(NA)
+      if (cops_fs_exists(path)) file.info(path)$mtime else as.POSIXct(NA)
     }
   )
 
@@ -7507,7 +7509,7 @@ server <- function(input, output, session) {
     layout_trigger()
     inv_file_version()
     racks_path <- cops_racks_path()
-    if (!file.exists(racks_path)) return(NULL)
+    if (!cops_fs_exists(racks_path)) return(NULL)
 
     # Enrichment: use the merged snapshot nodes (already in memory via
     # raw_snapshot) instead of reading 575 individual JSON files from
@@ -7518,7 +7520,7 @@ server <- function(input, output, session) {
 
     bmc_path <- cops_bmc_map_path()
     bmc_map <- list()
-    if (file.exists(bmc_path)) {
+    if (cops_fs_exists(bmc_path)) {
       for (bl in readLines(bmc_path, warn = FALSE)) {
         bt <- trimws(bl)
         if (!nzchar(bt) || startsWith(bt, "#")) next
@@ -7528,7 +7530,7 @@ server <- function(input, output, session) {
     }
     cfg <- cops_load_clusters()
     creds_file <- if (!is.null(cfg$ipmi) && !is.null(cfg$ipmi$creds_file)) cfg$ipmi$creds_file else COPS_BMC_CREDS
-    bmc_user <- if (file.exists(creds_file)) {
+    bmc_user <- if (cops_fs_exists(creds_file)) {
       tryCatch({
         c <- jsonlite::fromJSON(creds_file, simplifyVector = FALSE)
         if (!is.null(c$username) && nzchar(c$username)) c$username else "root"
@@ -7546,12 +7548,13 @@ server <- function(input, output, session) {
       hostname <- trimws(parsed$hostname[i])
       if (is.na(hostname) || !nzchar(hostname)) next
       rack <- trimws(parsed$rack[i])
+      # Missing/invalid RU renders as needs-attention instead of silently
+      # dropping the record — self-registered agents land here until an
+      # operator assigns physical placement.
       ru <- suppressWarnings(as.integer(parsed$ru[i]))
-      if (is.na(ru)) next
 
       kind <- cops_kind_from_type(parsed$type[i], hostname)
       height <- suppressWarnings(as.integer(parsed$height[i]))
-      if (is.na(height) || height < 1) height <- 1
       cluster <- trimws(parsed$cluster[i])
       high_bw <- trimws(parsed$high_bw[i])
       low_bw  <- trimws(parsed$low_bw[i])
@@ -7598,15 +7601,18 @@ server <- function(input, output, session) {
 
       # Complete = physical placement + BMC facts.  Cluster/profile/routes
       # are agent-populated and no longer gate record health.
-      complete <- nzchar(rack) && nzchar(ru) &&
+      complete <- isTRUE(nzchar(rack) && !is.na(ru) &&
                   nzchar(parsed$type[i]) && nzchar(parsed$bmc_ip[i]) &&
-                  nzchar(parsed$bmc_user[i]) && nzchar(parsed$bmc_check[i])
+                  nzchar(parsed$bmc_user[i]) && nzchar(parsed$bmc_check[i]))
 
       rows[[length(rows) + 1]] <- data.frame(
         hostname = hostname,
         rack = rack,
-        ru = as.character(ru),
-        height = as.character(height),
+        ru = if (is.na(ru)) "" else as.character(ru),
+        height = if (is.na(height) || height < 1) "" else as.character(height),
+        agent_id = cops_or_dash(parsed$agent_id[i], ""),
+        agent_asset_id = cops_or_dash(parsed$agent_asset_id[i], ""),
+        agent_state = cops_or_dash(parsed$agent_state[i], ""),
         cluster = cops_cluster_display(cluster),
         high_bw = high_bw,
         low_bw = low_bw,
@@ -7838,7 +7844,21 @@ server <- function(input, output, session) {
           route_line("SSH",  ssh,
                      if (nzchar(cops_or_dash(disc$ssh_host, "")))
                        disc$ssh_host else disc$fqdn)),
-        tags$td(inventory_cell(cops_or_dash(page_frame$profile[i]), "is-mono")),
+        tags$td({
+          aid <- cops_or_dash(page_frame$agent_asset_id[i], "")
+          astate <- cops_or_dash(page_frame$agent_state[i], "")
+          if (nzchar(aid) && exists("cops_agent_profile_select",
+                                    mode = "function")) {
+            # Live agent: live-state pill + profile dropdown — changing the
+            # value dispatches set-profile to the agent (re-install).
+            tagList(
+              if (nzchar(astate)) cops_agent_pill(astate) else NULL,
+              HTML(cops_agent_profile_select(
+                aid, cops_or_dash(page_frame$profile[i], ""))))
+          } else {
+            inventory_cell(cops_or_dash(page_frame$profile[i]), "is-mono")
+          }
+        }),
         tags$td(
           div(class = "cops-asset-bmc-cell",
             span(class = "cops-asset-cell is-mono", bmcip),
@@ -7869,6 +7889,28 @@ server <- function(input, output, session) {
       tags$tbody(body_rows)
     )
   })
+
+  # Per-row profile dropdown — manual assignment dispatches the agent
+  # set-profile action (agent runs `cops-agent setup <profile>` and
+  # restarts; the next heartbeat reports the new profile back).
+  observeEvent(input$inv_profile_set, {
+    req_in <- input$inv_profile_set
+    aid <- cops_or_dash(req_in$asset, "")
+    prof <- cops_or_dash(req_in$profile, "")
+    if (!nzchar(aid) || !nzchar(prof)) return()
+    res <- tryCatch(
+      cops_svc_agent_set_profile(aid, prof,
+                                 actor = cops_or_dash(session_user(), "user")),
+      error = function(e) cops_error("backend_failure", conditionMessage(e)))
+    if (isTRUE(res$ok)) {
+      showNotification(sprintf("Profile '%s' install dispatched — agent will reconfigure and restart.", prof),
+                       type = "message", duration = 6)
+    } else {
+      showNotification(res$error$message %||% "profile change refused",
+                       type = "error", duration = 8)
+    }
+    inv_table_trigger(inv_table_trigger() + 1L)
+  }, ignoreInit = TRUE)
 
   # Track which inventory row is being edited
   inv_edit_idx <- reactiveVal(NULL)
@@ -7912,7 +7954,7 @@ server <- function(input, output, session) {
     # Load current inventory as text
     racks_path <- cops_racks_path()
     current_text <- ""
-    if (file.exists(racks_path)) {
+    if (cops_fs_exists(racks_path)) {
       inventory <- tryCatch(read.csv(racks_path, stringsAsFactors = FALSE,
                                      colClasses = "character", check.names = FALSE),
                             error = function(e) NULL)
@@ -7968,7 +8010,7 @@ server <- function(input, output, session) {
       return()
     }
     script <- file.path(cops_site()$app_dir, "bin", "cops-fetch-missing")
-    if (!file.exists(script)) {
+    if (!cops_fs_exists(script)) {
       showNotification("Fetch script not found", type = "error", duration = 5)
       return()
     }
@@ -8095,7 +8137,7 @@ server <- function(input, output, session) {
     }
 
     racks_path <- cops_racks_path()
-    lines <- if (file.exists(racks_path)) readLines(racks_path, warn = FALSE) else character(0)
+    lines <- if (cops_fs_exists(racks_path)) readLines(racks_path, warn = FALSE) else character(0)
     out <- COPS_INVENTORY_HEADER
     edit_idx <- inv_edit_idx()
 
@@ -8258,7 +8300,7 @@ server <- function(input, output, session) {
       return()
     }
     racks_path <- cops_racks_path()
-    if (!file.exists(racks_path)) {
+    if (!cops_fs_exists(racks_path)) {
       removeModal()
       return()
     }
@@ -8386,7 +8428,7 @@ server <- function(input, output, session) {
     if (length(bmc_entries) > 0) {
       existing_bmc <- character(0)
       existing_names <- character(0)
-      if (file.exists(bmc_path)) {
+      if (cops_fs_exists(bmc_path)) {
         bmc_lines <- readLines(bmc_path, warn = FALSE)
         for (bl in bmc_lines) {
           bt <- trimws(bl)
@@ -8424,7 +8466,7 @@ server <- function(input, output, session) {
     writeLines(COPS_INVENTORY_HEADER, racks_path)
     # Clear the BMC map too
     bmc_path <- cops_bmc_map_path()
-    if (file.exists(bmc_path)) writeLines(character(0), bmc_path)
+    if (cops_fs_exists(bmc_path)) writeLines(character(0), bmc_path)
     # Clear the text area
     updateTextAreaInput(session, "cfg_inventory_bulk", value = "")
     # Trigger rack layout reload so rack view disappears
@@ -8444,7 +8486,7 @@ server <- function(input, output, session) {
                                session_token)) return()
     # Load all inventory nodes with BMC IPs from node_hosts.json
     hosts_path <- cops_site()$node_hosts_file
-    if (!file.exists(hosts_path)) {
+    if (!cops_fs_exists(hosts_path)) {
       showNotification("No node_hosts.json found. Run inventory first.", type = "error")
       return()
     }
@@ -8842,7 +8884,7 @@ server <- function(input, output, session) {
       }
       # Install the validated credential file atomically.
       creds_dir <- dirname(creds_file)
-      if (!dir.exists(creds_dir)) dir.create(creds_dir, recursive = TRUE, mode = "0700")
+      if (!cops_fs_dir_exists(creds_dir)) dir.create(creds_dir, recursive = TRUE, mode = "0700")
       cops_write_json_atomic(jsonlite::fromJSON(creds_json, simplifyVector = FALSE),
                             creds_file)
       Sys.chmod(creds_file, mode = "0600")
@@ -8852,7 +8894,7 @@ server <- function(input, output, session) {
     cops_save_clusters(cfg)
     cycle_file <- cops_site()$ipmi_cycle_file
     cycle_dir <- dirname(cycle_file)
-    if (!dir.exists(cycle_dir)) dir.create(cycle_dir, recursive = TRUE, mode = "0700")
+    if (!cops_fs_dir_exists(cycle_dir)) dir.create(cycle_dir, recursive = TRUE, mode = "0700")
     cycle_min <- as.integer(input$cfg_ipmi_cycle_min)
     if (length(cycle_min) == 0L || is.na(cycle_min) || cycle_min < 1L) cycle_min <- 10L
     writeLines(as.character(cycle_min), cycle_file)
@@ -8939,7 +8981,7 @@ server <- function(input, output, session) {
     }
 
     script <- file.path(cops_site()$app_dir, "bin", "cops-report-prewarm")
-    if (!file.exists(script) || file.access(script, 1L) != 0L) {
+    if (!cops_fs_exists(script) || file.access(script, 1L) != 0L) {
       report_regeneration_state(list(status = "error", message = "The report generator is unavailable."))
       return()
     }
@@ -9332,7 +9374,7 @@ server <- function(input, output, session) {
     },
     content = function(file) {
       doc <- docs_active()
-      if (is.null(doc) || !file.exists(doc$path)) stop("Documentation file is unavailable")
+      if (is.null(doc) || !cops_fs_exists(doc$path)) stop("Documentation file is unavailable")
       if (!file.copy(doc$path, file, overwrite = TRUE)) stop("Unable to prepare Markdown download")
     },
     contentType = "text/markdown; charset=utf-8"

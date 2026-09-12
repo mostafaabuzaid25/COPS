@@ -2488,6 +2488,14 @@ hr { border-color: var(--cops-border); }
 .cops-asset-bmc-cell { display: flex; flex-direction: column; gap: 3px; align-items: flex-start; }
 .cops-asset-bmc-cell .cops-asset-bmc { display: inline-flex; align-items: center; gap: 5px; }
 
+.cops-profile-select {
+  display: block; margin-top: 4px; max-width: 140px;
+  padding: 2px 4px; border: 1px solid var(--cops-border); border-radius: 4px;
+  background: var(--cops-bg-2); color: var(--cops-text);
+  font-family: var(--cops-mono); font-size: 10px;
+}
+.cops-profile-select:focus { border-color: var(--cops-accent); outline: none; }
+
 .cops-asset-action-buttons { display: flex; justify-content: flex-end; gap: 5px; }
 .cops-asset-action-buttons .btn { min-height: 27px; padding: 4px 7px; border-radius: 4px; font-size: 9px; font-weight: 700; }
 

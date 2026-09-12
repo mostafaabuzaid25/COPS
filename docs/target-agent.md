@@ -168,6 +168,11 @@ The agent validates the request (auth, target, expiry, replay), then asks
 reconnect + expected version + health — a zero dnf exit code alone is
 never success; a vanished agent is `UNCONFIRMED`.
 
+`POST /api/v1/agents/<asset_id>/profile` (command `agent-set-profile`)
+dispatches the fixed `agent.set_profile` op — the agent validates the
+profile against its own allowlist, runs `cops-agent setup <profile>`,
+and restarts.  Use `auto` to let the agent re-detect its profile.
+
 Rollout rings advance automatically: `cops-refresh` runs
 `cops-collect rollout-tick` each cycle, which dispatches the newest
 registered release to the first incomplete ring only (ring0 generic →
@@ -263,6 +268,19 @@ Fleet-wide update: `bin/cops-collect agent-update-all
 Agent Management → Updates.  Version-derived fleet states (Updating /
 Update Failed) are hidden while the agent is in dev — set
 `COPS_AGENT_VERSIONING=1` to re-enable them.
+
+Profile (re)assignment runs through the same privileged-action channel:
+the inventory PROFILE cell and the fleet Role column render a dropdown
+for enrolled agents; changing it calls
+`cops_svc_agent_set_profile` → `POST /api/v1/agent/actions/set-profile`
+→ cops-privd `agent.set_profile` → `cops-agent setup <profile>` +
+`systemctl try-restart cops-agent.service`.  The next heartbeat reports
+the new profile, which `cops_inventory_agent_sync` persists back to
+`racks.csv`.  API equivalents: `POST /api/v1/agents/<id>/profile` or
+`bin/cops-collect agent-set-profile '{"asset_id":"…","profile":"gpu"}'`.
+An enrolled agent that matches no inventory row self-registers — a
+record is appended with its hostname + agent profile/type, and shows
+needs-attention until an operator assigns physical placement.
 
 Remote UI instances (OnDemand on other hosts) auto-detect an empty local
 registry and read the fleet through the edge listener's read-only

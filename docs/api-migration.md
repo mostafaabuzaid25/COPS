@@ -105,7 +105,7 @@ Management-side endpoints (`bin/cops-api`):
 - `GET /api/v1/agents`, `GET /api/v1/agents/<id>`, `GET /api/v1/agents/resolve/<name>`
 - `POST /api/v1/agents/enroll` (one-time token → signed cert), `POST /api/v1/agents/enroll-token`
 - `POST /api/v1/agents/heartbeat` (agent-facing, own credential model)
-- `POST /api/v1/agents/<id>/update`, `POST /api/v1/releases`
+- `POST /api/v1/agents/<id>/update`, `POST /api/v1/agents/<id>/profile`, `POST /api/v1/releases`
 - `GET /api/v1/identity/conflicts`, `POST /api/v1/identity/refresh`
 
 ## Runtime transport migration

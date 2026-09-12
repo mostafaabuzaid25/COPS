@@ -12,6 +12,17 @@ cops_route_agents_update <- function(params, actor) {
     actor = actor)
 }
 
+cops_route_agents_set_profile <- function(params, actor) {
+  asset_id <- as.character(params$asset_id)[1L]
+  if (!nzchar(asset_id)) {
+    return(cops_error("invalid_request", "asset_id required"))
+  }
+  cops_svc_agent_set_profile(
+    asset_id,
+    profile = as.character(params$profile %||% "")[1L],
+    actor = actor)
+}
+
 cops_route_agents_update_status <- function(params, actor) {
   job_id <- as.character(params$job_id)[1L]
   if (!nzchar(job_id)) return(cops_error("invalid_request", "job_id required"))

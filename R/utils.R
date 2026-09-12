@@ -80,6 +80,30 @@ cops_path_is_under <- function(path, root) {
   identical(dir, abs_root) || startsWith(dir, paste0(abs_root, .Platform$file.sep))
 }
 
+#' Scalar-safe filesystem checks: NULL/empty/NA paths answer FALSE instead of
+#' producing logical(0), which would crash `if`/`||` in reactive polls.
+cops_fs_exists <- function(path) {
+  if (is.null(path) || length(path) == 0L) return(FALSE)
+  p <- as.character(path[1L])
+  if (is.na(p) || !nzchar(p)) return(FALSE)
+  isTRUE(file.exists(p))
+}
+
+cops_fs_dir_exists <- function(path) {
+  if (is.null(path) || length(path) == 0L) return(FALSE)
+  p <- as.character(path[1L])
+  if (is.na(p) || !nzchar(p)) return(FALSE)
+  isTRUE(dir.exists(p))
+}
+
+#' Scalar path join: never returns character(0) for empty components.
+cops_fs_join <- function(...) {
+  parts <- Filter(function(x) !is.null(x) && length(x) &&
+                    !is.na(x[1L]) && nzchar(x[1L]), list(...))
+  if (!length(parts)) return("")
+  do.call(file.path, lapply(parts, function(x) as.character(x[1L])))
+}
+
 #' Safe numeric extraction: return default for NULL/empty/NA/non-finite.
 cops_safe_num <- function(x, default = NA_real_) {
   if (is.null(x)) return(default)

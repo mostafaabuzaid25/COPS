@@ -92,4 +92,35 @@ expect_equal(on_disk3$profile[1], "gpu",
 expect_equal(on_disk3$type[1], "gpu",
              "stale configured type overwritten by agent on migration")
 
+# Self-registration: an enrolled agent with no inventory row gets an
+# initial record appended (hostname + agent profile/type; placement blank).
+con <- cops_registry_db(); cops_registry_init(con)
+cops_registry_upsert_asset(list(
+  asset_id = "node-selfreg1", agent_id = "agent-comp555",
+  inventory_name = "comp555", os_hostname = "comp555",
+  profile = "cpu", status = "healthy"), con)
+cops_registry_close(con)
+
+frame4 <- cops_inventory_frame(csv)
+on_disk4 <- read.csv(csv, stringsAsFactors = FALSE, check.names = FALSE)
+new_row <- on_disk4[on_disk4$hostname == "comp555", , drop = FALSE]
+expect(nrow(new_row) == 1L, "enrolled agent self-registers an inventory row")
+expect_equal(new_row$profile, "cpu", "self-registered row carries agent profile")
+expect_equal(new_row$type, "cpu", "self-registered row carries derived type")
+expect(!nzchar(trimws(new_row$rack %||% "")),
+       "self-registered row leaves placement for the operator")
+expect_equal(frame4$agent_asset_id[frame4$hostname == "comp555"],
+             "node-selfreg1", "agent linkage carried on the frame")
+expect(nzchar(frame4$agent_state[frame4$hostname == "comp555"]),
+       "live agent state carried on the frame")
+
+# Re-load: the appended row is now matched — no churn, no duplicate.
+mtime2 <- file.info(csv)$mtime
+Sys.sleep(0.05)
+frame5 <- cops_inventory_frame(csv)
+expect(identical(file.info(csv)$mtime, mtime2),
+       "self-registered row is stable on reload")
+expect_equal(sum(on_disk4$hostname == "comp555"), 1L,
+             "no duplicate self-registration")
+
 cat("inventory sync tests: OK\n")

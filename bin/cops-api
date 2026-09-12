@@ -175,6 +175,7 @@ COMMANDS = {
     "agent-list": {"action": False},
     "agent-get": {"action": False},
     "agent-update": {"action": True, "payload": True},
+    "agent-set-profile": {"action": True, "payload": True},
     "agent-enroll-token": {"action": True, "payload": True},
     "agent-enroll-renew": {"action": True, "payload": True},
     "repo-key-create": {"action": True, "payload": True},
@@ -626,6 +627,16 @@ class Handler(BaseHTTPRequestHandler):
             audit(self._actor(), "agent_update", m.group(1),
                   "success" if obj.get("ok") else "failed",
                   reason=str(req.get("desired_version", "")))
+            return self._send(obj, code)
+        m = re.match(r"^/api/v1/agents/([A-Za-z0-9._:-]{1,96})/profile$", path)
+        if m:
+            req = self._read_body() or {}
+            req["asset_id"] = m.group(1)
+            obj, code = dispatch_payload("agent-set-profile", req,
+                                         actor=self._actor())
+            audit(self._actor(), "agent_set_profile", m.group(1),
+                  "success" if obj.get("ok") else "failed",
+                  reason=str(req.get("profile", "")))
             return self._send(obj, code)
         if path != "/api/v1/commands":
             return self._send(envelope(False, status="not_found",
