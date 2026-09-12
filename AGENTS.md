@@ -215,8 +215,17 @@ journalctl -u cops-hpc-ops-websockify -f
   `cops_agent_scheme()`/`cops_agent_url()` pick http vs https per asset;
   `cops_agent_tls()` returns `ca` + the `CN=cops-mgmt` client cert that
   authenticates management POSTs (enrolled agents have no action token).
+  These helpers live in `R/api_client.R` (with `exists()` fallbacks) —
+  agent-facing call sites must not depend on `agent_store.R` being loaded.
   `nzchar(NA)` is TRUE — always guard `cops_registry_str()` results with
   `!is.na()` before `nzchar()`.
+- Agent yum repo: `bin/cops-repo-publish <rpm>` publishes to
+  `/var/lib/cops/agent-repo` + regenerates repodata from `rpm -qp` (no
+  createrepo_c).  cops-api serves `GET /api/v1/repo/*` and
+  `GET /api/v1/agents/ca` unauthenticated (agent-facing).
+  `cops-agent setup` writes `/etc/yum.repos.d/cops-agent.repo`;
+  enrollment TLS verifies by default (`--ca-cert` / system trust /
+  `--insecure` opt-out — no silent CERT_NONE).
 - Heartbeat desired-state is bounded: deterministic `desired-<version>`
   privd request id, skip while queued/running, 300s failure backoff;
   terminal job failure clears `desired_version` so the push stops.

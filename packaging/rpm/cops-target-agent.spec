@@ -5,12 +5,12 @@
 #
 # Build:
 #   rpmbuild -ba packaging/rpm/cops-target-agent.spec
-# Publish:
-#   cp RPMS/noarch/cops-target-agent-*.rpm /srv/cops-repo/<channel>/
-#   createrepo_c --update /srv/cops-repo/<channel>
+# Publish (management host):
+#   bin/cops-repo-publish RPMS/noarch/cops-target-agent-*.rpm
+# or through the API: POST /api/v1/releases/publish {"path": ".../x.rpm"}
 
 Name:           cops-target-agent
-Version:        1.0.0
+Version:        1.0.1
 Release:        1%{?dist}
 Summary:        COPS Target Agent — telemetry, identity and lifecycle agent
 License:        Proprietary
@@ -73,6 +73,10 @@ install -m 0644 packaging/rpm/tmpfiles.d/cops-agent.conf \
 # Configuration skeleton (site overrides preserved by %config(noreplace)).
 mkdir -p %{buildroot}/%{_sysconfdir}/cops-agent
 install -m 0640 packaging/rpm/agent.yml %{buildroot}/%{_sysconfdir}/cops-agent/agent.yml
+# Version marker — agent_version() reports this so installed_version in the
+# registry always matches the package, not a hardcoded fallback.
+mkdir -p %{buildroot}/usr/share/cops-agent
+echo "%{version}" > %{buildroot}/usr/share/cops-agent/VERSION
 # State dirs.
 mkdir -p %{buildroot}/%{_sharedstatedir}/cops-agent
 # Do not ship byte-compiled files: .pyc artifacts would pin the package to the
@@ -107,8 +111,14 @@ systemctl start cops-privd.service >/dev/null 2>&1 || :
 %{_tmpfilesdir}/cops-agent.conf
 %config(noreplace) %attr(0640,root,cops-agent) %{_sysconfdir}/cops-agent/agent.yml
 %dir %attr(0750,cops-agent,cops-agent) %{_sharedstatedir}/cops-agent
+/usr/share/cops-agent/VERSION
 
 %changelog
+* Fri Sep 12 2026 COPS Team <ops@copmgmt> - 1.0.1-1
+- Enrollment hardening: TLS verification on by default (--insecure is an
+  explicit opt-in), cops-agent yum repo written at setup, daemon heartbeat
+  health fix, bounded desired-state updates.
+
 * Fri Sep 12 2026 COPS Team <ops@copmgmt> - 1.0.0-1
 - Initial cops-target-agent packaging: cops-agent + cops-privd, profiles,
   identity/heartbeat endpoints, enrollment hooks, exporter compat wrapper.

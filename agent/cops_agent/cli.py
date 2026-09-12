@@ -180,8 +180,12 @@ def main(argv=None):
     p.add_argument("--server")
     p.add_argument("--ca-cert",
                    help="CA certificate to verify the enrollment server "
-                        "with (installed as ca.crt); without it the "
-                        "bootstrap request is token-authenticated only")
+                        "with (installed as ca.crt; fetch it from "
+                        "GET /api/v1/agents/ca).  Required for private-CA "
+                        "servers unless --insecure is given")
+    p.add_argument("--insecure", action="store_true",
+                   help="disable enrollment TLS verification (explicit "
+                        "opt-in; logs a warning)")
     p.add_argument("--enrollment-token")
     p.add_argument("--non-interactive", action="store_true")
     p.add_argument("--config", help="agent.yml path")

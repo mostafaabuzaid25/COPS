@@ -61,18 +61,26 @@ def _gen_key_and_csr(key_path, csr_path, cn, sans=()):
     return p.returncode == 0
 
 
-def _post_enroll(server, token, payload, ca_file=None):
+def _post_enroll(server, token, payload, ca_file=None, insecure=False):
     url = server.rstrip("/") + "/api/v1/agents/enroll"
     headers = {"Content-Type": "application/json",
                "Authorization": "Bearer " + token}
     ctx = None
     if url.startswith("https://"):
-        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         if ca_file and os.path.isfile(ca_file):
-            ctx.load_verify_locations(ca_file)
-        else:
+            ctx = ssl.create_default_context(cafile=ca_file)
+        elif insecure:
+            sys.stderr.write(
+                "warning: --insecure disables enrollment TLS verification "
+                "(token-authenticated only)\n")
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
             ctx.check_hostname = False
-            ctx.verify_mode = ssl.CERT_NONE  # bootstrap: token is the auth
+            ctx.verify_mode = ssl.CERT_NONE
+        else:
+            # Default: verify against the system trust store.  Private COPS
+            # CA endpoints need --ca-cert (fetch /api/v1/agents/ca first) —
+            # there is no silent CERT_NONE bootstrap.
+            ctx = ssl.create_default_context()
     req = urllib.request.Request(url, data=json.dumps(payload).encode(),
                                  headers=headers, method="POST")
     opener = urllib.request.build_opener(
@@ -81,6 +89,37 @@ def _post_enroll(server, token, payload, ca_file=None):
     with opener.open(req, timeout=30) as resp:
         raw = resp.read().decode("utf-8")
     return json.loads(raw)
+
+
+def _write_yum_repo(server):
+    """Install the cops-agent dnf repo pointing at this management server.
+
+    cops-privd's fixed agent.update op resolves the `cops-agent` repo id;
+    enrollment is the moment the server URL is known, so the repo file is
+    written here.  baseurl is the API's repo endpoint — the same service
+    the agent already heartbeats to.
+    """
+    if not server:
+        return
+    baseurl = server.rstrip("/") + "/api/v1/repo"
+    tls = server.startswith("https://")
+    body = ("[cops-agent]\n"
+            "name=COPS Target Agent repository\n"
+            "baseurl=%s\n"
+            "enabled=1\n"
+            "gpgcheck=0\n" % baseurl)
+    if tls:
+        # The enrollment CA doubles as the repo trust anchor; it is the
+        # same service cert chain the agent already trusts.
+        body += ("sslverify=1\n"
+                 "sslcacert=%s\n" % os.path.join(CONFIG_DIR, "ca.crt"))
+    path = "/etc/yum.repos.d/cops-agent.repo"
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(body)
+        os.chmod(path, 0o644)
+    except OSError as e:
+        sys.stderr.write("warning: could not write %s: %s\n" % (path, e))
 
 
 def _service_group():
@@ -210,9 +249,17 @@ def cmd_setup(args):
     }
     try:
         reply = _post_enroll(server, token, payload,
-                             ca_file=ca_path if os.path.isfile(ca_path) else None)
+                             ca_file=ca_path if os.path.isfile(ca_path)
+                             else None,
+                             insecure=getattr(args, "insecure", False))
     except Exception as e:
         sys.stderr.write("error: enrollment request failed: %s\n" % e)
+        if isinstance(e, ssl.SSLError) or "CERTIFICATE_VERIFY_FAILED" \
+                in str(e):
+            sys.stderr.write(
+                "hint: fetch the CA with 'curl -o ca.crt "
+                "%s/api/v1/agents/ca' and pass --ca-cert ca.crt, or use "
+                "--insecure to opt out of verification\n" % server)
         return 69
     if not reply.get("ok"):
         err = reply.get("error") or {}
@@ -244,6 +291,7 @@ def cmd_setup(args):
         os.unlink(csr_path)
     except OSError:
         pass
+    _write_yum_repo(server)
     print("enrolled: agent_id=%s serial=%s" %
           (agent_id or "?", data.get("certificate_serial", "?")))
     print("next: systemctl enable --now cops-agent cops-privd")

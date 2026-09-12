@@ -1,0 +1,268 @@
+#!/usr/bin/env python3
+"""cops-repo-publish — publish RPMs into the COPS agent yum repository.
+
+Copies .rpm files into the repository directory (default
+/var/lib/cops/agent-repo, override with COPS_AGENT_REPO_DIR or --dir) and
+regenerates repodata/ so enrolled agents can consume the fixed
+`dnf --enablerepo=cops-agent update -y cops-target-agent` operation.
+
+The repo is served by cops-api at GET /api/v1/repo/<path>; enrollment
+writes /etc/yum.repos.d/cops-agent.repo with baseurl=<server>/api/v1/repo.
+
+Repodata is generated directly from `rpm -qp` queries — no createrepo_c
+dependency.  Output is a JSON envelope on stdout so both cops-collect
+(release-publish) and humans get the same machine-readable result.
+
+Usage:
+    cops-repo-publish <file.rpm> [<file2.rpm> ...]
+    cops-repo-publish --reindex            # rebuild repodata only
+"""
+
+import gzip
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import xml.etree.ElementTree as ET
+
+REPO_DIR = os.environ.get("COPS_AGENT_REPO_DIR", "/var/lib/cops/agent-repo")
+PKG_RE = re.compile(r"^[A-Za-z0-9._+-]+\.rpm$")
+
+# rpm --queryformat placeholders for fields that may be empty on simple
+# packages (epoch is frequently absent).
+Q_PKG = ("%{NAME}\t%{EPOCH}\t%{VERSION}\t%{RELEASE}\t%{ARCH}\t"
+         "%{SUMMARY}\t%{DESCRIPTION}\t%{LICENSE}\t%{GROUP}\t%{VENDOR}\t"
+         "%{SOURCERPM}\t%{BUILDHOST}\t%{BUILDTIME}\t%{SIZE}\t"
+         "%{ARCHIVESIZE}\t%{INSTALLTID}")
+Q_DEPS = "[%{FILENAMES}\n]"
+Q_REQ = "[%{REQUIRENAME}\t%{REQUIREFLAGS}\t%{REQUIREVERSION}\n]"
+Q_PROV = "[%{PROVIDENAME}\t%{PROVIDEFLAGS}\t%{PROVIDEVERSION}\n]"
+
+
+def _err(msg, detail=None):
+    print(json.dumps({"ok": False, "error": {
+        "status": "publish_failure", "message": msg,
+        "detail": detail}}, separators=(",", ":")))
+    return 1
+
+
+def _rpm_query(path, qf):
+    p = subprocess.run(["/usr/bin/rpm", "-qp", "--queryformat", qf, path],
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if p.returncode != 0:
+        raise RuntimeError("rpm -qp failed for %s: %s"
+                           % (path, p.stderr.decode("utf-8", "replace")))
+    return p.stdout.decode("utf-8", "replace")
+
+
+def _sha256(path, chunks=None):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+def _esc(text):
+    return ("" if text is None else str(text)).replace("&", "&amp;") \
+        .replace("<", "&lt;").replace(">", "&gt;") \
+        .replace('"', "&quot;")
+
+
+# rpm REQUIRE/PROVIDE flag bitmask → repo-format flags (2=LT 4=GT 8=EQ;
+# scriptlet/prereq sense bits surface as pre="1").
+def _dep_flags(depnum):
+    try:
+        f = int(depnum)
+    except (TypeError, ValueError):
+        return "", False
+    sense = f & 0x0E  # 2 LT, 4 GT, 8 EQ
+    flags = {12: "GE", 10: "LE", 8: "EQ", 4: "GT", 2: "LT"}.get(sense, "")
+    pre = bool(f & (64 | 128 | 256 | 512 | 1024 | 2048))
+    return flags, pre
+
+
+def _parse_rows(text):
+    for line in text.splitlines():
+        line = line.rstrip("\n")
+        if line.strip():
+            yield line.split("\t")
+
+
+def _package_entry(path, basename):
+    cols = _rpm_query(path, Q_PKG).rstrip("\n").split("\t")
+    cols += [""] * (16 - len(cols))
+    (name, epoch, ver, rel, arch, summary, desc, lic, group, vendor,
+     srpm, buildhost, buildtime, size, archive, installtid) = cols[:16]
+    epoch = epoch if epoch.isdigit() else "0"
+    checksum = _sha256(path)
+    pkg_size = os.path.getsize(path)
+    header_range = ""
+    try:
+        p = subprocess.run(["/usr/bin/rpm", "-qp", "--queryformat",
+                            "%{HEADERSTART} %{HEADEREND}", path],
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if p.returncode == 0:
+            hs, he = p.stdout.decode().split()[:2]
+            header_range = ('<rpm:header-range start="%s" end="%s"/>'
+                            % (hs, he))
+    except Exception:
+        pass
+    fmt = []
+    fmt.append("<rpm:license>%s</rpm:license>" % _esc(lic))
+    fmt.append("<rpm:vendor>%s</rpm:vendor>" % _esc(vendor))
+    fmt.append("<rpm:group>%s</rpm:group>" % _esc(group))
+    fmt.append("<rpm:buildhost>%s</rpm:buildhost>" % _esc(buildhost))
+    fmt.append("<rpm:sourcerpm>%s</rpm:sourcerpm>" % _esc(srpm))
+    fmt.append(header_range)
+    for tag, qf in (("requires", Q_REQ), ("provides", Q_PROV)):
+        entries = set()
+        for row in _parse_rows(_rpm_query(path, qf)):
+            if not row or not row[0]:
+                continue
+            nm, flags_s, ver_s = (row + ["", "", ""])[:3]
+            flags, pre = _dep_flags(flags_s)
+            attrs = ' name="%s"' % _esc(nm)
+            if flags:
+                ev, _, erel = ver_s.partition("-")
+                attrs += ' flags="%s" epoch="%s" ver="%s"' % (
+                    flags, epoch, _esc(ev))
+                if erel:
+                    attrs += ' rel="%s"' % _esc(erel)
+            if pre:
+                attrs += ' pre="1"'
+            entries.add("<rpm:entry%s/>" % attrs)
+        fmt.append("<rpm:%s>\n%s\n</rpm:%s>"
+                   % (tag, "\n".join(sorted(entries)), tag))
+    # filelists: every packaged path
+    files = [r[0] for r in _parse_rows(_rpm_query(path, Q_DEPS))]
+    pkg = [
+        '<package type="rpm">',
+        "<name>%s</name>" % _esc(name),
+        "<arch>%s</arch>" % _esc(arch),
+        '<version epoch="%s" ver="%s" rel="%s"/>' % (epoch, _esc(ver),
+                                                     _esc(rel)),
+        '<checksum type="sha256" pkgid="YES">%s</checksum>' % checksum,
+        "<summary>%s</summary>" % _esc(summary),
+        "<description>%s</description>" % _esc(desc),
+        "<packager></packager>",
+        "<url>https://devin.ai</url>",
+        '<time file="%d" build="%s"/>' % (int(time.time()),
+                                          _esc(buildtime)),
+        '<size package="%d" installed="%s" archive="%s"/>' % (
+            pkg_size, _esc(size), _esc(archive or "0")),
+        '<location href="%s"/>' % _esc(basename),
+        "<format>%s</format>" % "".join(fmt),
+        "</package>",
+    ]
+    return "\n".join(pkg), files, (name, arch, epoch, ver, rel, checksum)
+
+
+def _write_repodata(repo_dir, packages):
+    repodata = os.path.join(repo_dir, "repodata")
+    os.makedirs(repodata, exist_ok=True)
+    primary = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<metadata xmlns="http://linux.duke.edu/metadata/common" '
+        'xmlns:rpm="http://linux.duke.edu/metadata/rpm" packages="%d">'
+        % len(packages)]
+    filelists = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<filelists xmlns="http://linux.duke.edu/metadata/filelists" '
+        'packages="%d">' % len(packages)]
+    other = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<otherdata xmlns="http://linux.duke.edu/metadata/other" '
+        'packages="%d">' % len(packages)]
+    for pkg_xml, files, (name, arch, epoch, ver, rel, checksum) in packages:
+        primary.append(pkg_xml)
+        filelists.append(
+            '<package pkgid="%s" name="%s" arch="%s">'
+            '<version epoch="%s" ver="%s" rel="%s"/>%s</package>'
+            % (checksum, _esc(name), _esc(arch), epoch, _esc(ver),
+               _esc(rel),
+               "".join("<file>%s</file>" % _esc(f) for f in files)))
+        other.append(
+            '<package pkgid="%s" name="%s" arch="%s">'
+            '<version epoch="%s" ver="%s" rel="%s"/></package>'
+            % (checksum, _esc(name), _esc(arch), epoch, _esc(ver),
+               _esc(rel)))
+    primary.append("</metadata>")
+    filelists.append("</filelists>")
+    other.append("</otherdata>")
+
+    blobs = {}
+    for kind, text in (("primary", "\n".join(primary)),
+                       ("filelists", "\n".join(filelists)),
+                       ("other", "\n".join(other))):
+        raw = text.encode("utf-8")
+        gz_path = os.path.join(repodata, "%s.xml.gz" % kind)
+        with gzip.open(gz_path, "wb", compresslevel=9) as g:
+            g.write(raw)
+        blobs[kind] = {"path": gz_path,
+                       "open_size": len(raw),
+                       "open_sum": hashlib.sha256(raw).hexdigest()}
+
+    data = ['<?xml version="1.0" encoding="UTF-8"?>',
+            '<repomd xmlns="http://linux.duke.edu/metadata/repo">']
+    for kind in ("primary", "filelists", "other"):
+        b = blobs[kind]
+        data.append(
+            '<data type="%s"><location href="repodata/%s.xml.gz"/>'
+            '<checksum type="sha256">%s</checksum><timestamp>%d</timestamp>'
+            '<size>%d</size><open-size>%d</open-size>'
+            '<open-checksum type="sha256">%s</open-checksum></data>'
+            % (kind, kind, _sha256(b["path"]), int(time.time()),
+               os.path.getsize(b["path"]), b["open_size"], b["open_sum"]))
+    data.append("</repomd>")
+    with open(os.path.join(repodata, "repomd.xml"), "w",
+              encoding="utf-8") as f:
+        f.write("\n".join(data))
+
+
+def main(argv):
+    import argparse
+    ap = argparse.ArgumentParser(prog="cops-repo-publish")
+    ap.add_argument("rpms", nargs="*", help=".rpm files to publish")
+    ap.add_argument("--dir", default=REPO_DIR, help="repository directory")
+    ap.add_argument("--reindex", action="store_true",
+                    help="rebuild repodata without adding packages")
+    args = ap.parse_args(argv)
+
+    repo = args.dir
+    os.makedirs(repo, exist_ok=True)
+    added = []
+    for src in args.rpms:
+        base = os.path.basename(src)
+        if not PKG_RE.match(base) or not os.path.isfile(src):
+            return _err("not an RPM file", src)
+        shutil.copyfile(src, os.path.join(repo, base))
+        os.chmod(os.path.join(repo, base), 0o644)
+        added.append(base)
+
+    packages = []
+    for base in sorted(os.listdir(repo)):
+        if not PKG_RE.match(base):
+            continue
+        path = os.path.join(repo, base)
+        try:
+            packages.append(_package_entry(path, base))
+        except Exception as e:
+            return _err("repodata generation failed", "%s: %s" % (base, e))
+    _write_repodata(repo, packages)
+
+    print(json.dumps({"ok": True, "data": {
+        "repo": repo, "added": added,
+        "packages": sorted(f for f in os.listdir(repo)
+                           if f.endswith(".rpm")),
+        "repodata": sorted(os.listdir(os.path.join(repo, "repodata")))}},
+        separators=(",", ":")))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

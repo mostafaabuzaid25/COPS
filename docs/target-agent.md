@@ -118,9 +118,13 @@ cops-agent setup --profile compute --server https://copmgmt \
 
 `setup` generates the key/CSR on the node (private key never leaves), the
 COPS CA signs it via `POST /api/v1/agents/enroll`, and the agent presents
-the cert for mTLS.  `--ca-cert` pins the enrollment CA so bootstrap never
-runs `CERT_NONE`; without it the first enrollment is unauthenticated TLS
-(token-authenticated at the application layer).
+the cert for mTLS.  Enrollment TLS **verifies by default**: `--ca-cert`
+pins the enrollment CA (fetch it from `GET /api/v1/agents/ca` — a public
+trust anchor), the system trust store is used otherwise, and `--insecure`
+is the explicit, logged opt-out — there is no silent `CERT_NONE`
+bootstrap.  `setup` also writes `/etc/yum.repos.d/cops-agent.repo` with
+`baseurl=<server>/api/v1/repo` so the fixed `agent.update` op can resolve
+packages from the management host.
 
 Signed certificates carry DNS SANs for the hostname, FQDN and short
 aliases (the CSR requests them; `cops_agent_sign_csr` copies them into the
@@ -170,18 +174,29 @@ login/hypervisor → ring5 controller).  Completion is evidenced by
 heartbeats (`installed_version` + healthy), one attempt per asset per
 version — a failed ring stalls for operator review instead of retrying.
 
-### RPM build
+### RPM build + repo publish
 
 ```
-tar czf cops-agent-1.0.0.tar.gz -C <stage> cops-agent-1.0.0   # agent/ bin/ packaging/
+tar czf cops-agent-<ver>.tar.gz -C <stage> cops-agent-<ver>   # agent/ bin/ packaging/
 rpmbuild -ba packaging/rpm/cops-target-agent.spec
+bin/cops-repo-publish RPMS/noarch/cops-target-agent-*.rpm    # or POST /api/v1/releases/publish
 ```
 
 One noarch RPM carries `cops-agent` + `cops-privd` + the exporter
 compatibility wrapper, systemd units, sysusers (`cops-agent` user),
-tmpfiles (`/var/lib/cops-agent`, `/run/cops`), and
-`/etc/cops-agent/agent.yml`.  Profiles are runtime-selectable — there is
-one RPM for every node role.
+tmpfiles (`/var/lib/cops-agent`, `/run/cops`),
+`/etc/cops-agent/agent.yml`, and `/usr/share/cops-agent/VERSION` (so the
+reported `agent_version` always matches the installed package).
+Profiles are runtime-selectable — there is one RPM for every node role.
+
+`cops-repo-publish` (management side, `bin/cops-repo-publish`) copies
+RPMs into `$COPS_AGENT_REPO_DIR` (default `/var/lib/cops/agent-repo`) and
+regenerates `repodata/` straight from `rpm -qp` metadata — no
+`createrepo_c` dependency.  `bin/cops-api` serves it unauthenticated at
+`GET /api/v1/repo/<path>` (strict path allowlist: `*.rpm` +
+`repodata/*`).  The agent's fixed `dnf --enablerepo=cops-agent update -y`
+op resolves it; verified live on comp340 (1.0.0 → 1.0.1 via rollout ring
+dispatch → VERIFYING → SUCCESS).
 
 ### Host actions
 

@@ -18,6 +18,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, "agent"))
 
 from cops_agent import actions, config, privd, privd_server  # noqa: E402
+from cops_agent import enroll  # noqa: E402
 from cops_agent.collectors import identity as ident  # noqa: E402
 
 
@@ -214,6 +215,80 @@ class PrivdAllowlistTests(unittest.TestCase):
             server.shutdown()
             server.server_close()
             privd_server.JOBS_DIR = saved
+
+
+class EnrollmentTlsTests(unittest.TestCase):
+    """Enroll POST TLS policy: verify by default, --insecure opts out,
+    --ca-cert pins the private CA.  Exercises a real TLS listener so
+    verification behaviour is proven, not assumed."""
+
+    @classmethod
+    def setUpClass(cls):
+        import http.server
+        import ssl
+        import subprocess
+        cls.dir = tempfile.mkdtemp(prefix="enroll-tls-")
+        key = os.path.join(cls.dir, "key.pem")
+        crt = os.path.join(cls.dir, "crt.pem")
+        subprocess.run([
+            "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+            "-days", "1", "-subj", "/CN=localhost",
+            "-keyout", key, "-out", crt], check=True,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        cls.ca = crt
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                n = int(self.headers.get("Content-Length", "0"))
+                self.rfile.read(n)
+                body = json.dumps({"ok": True, "data": {
+                    "certificate": "x", "agent_id": "agent-t"}}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *a):
+                pass
+
+        cls.server = http.server.HTTPServer(("127.0.0.1", 0), H)
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(crt, key)
+        cls.server.socket = ctx.wrap_socket(cls.server.socket,
+                                            server_side=True)
+        cls.port = cls.server.socket.getsockname()[1]
+        cls.thread = threading.Thread(target=cls.server.serve_forever,
+                                      daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+
+    def _post(self, **kw):
+        # CN=localhost cert — connect by name so hostname verification
+        # (a real part of the --ca-cert path) is exercised too.
+        return enroll._post_enroll(
+            "https://localhost:%d" % self.port, "tok", {"csr": "x"}, **kw)
+
+    def test_default_verifies_no_cert_none(self):
+        # No --ca-cert, no --insecure: system-trust verification is applied
+        # and a private self-signed cert is rejected (never CERT_NONE).
+        import ssl
+        with self.assertRaises((ssl.SSLError, Exception)) as cm:
+            self._post()
+        self.assertIn("CERTIFICATE_VERIFY_FAILED", str(cm.exception))
+
+    def test_insecure_opt_in_proceeds(self):
+        res = self._post(insecure=True)
+        self.assertTrue(res.get("ok"))
+
+    def test_ca_cert_pins_and_passes(self):
+        res = self._post(ca_file=self.ca)
+        self.assertTrue(res.get("ok"))
+        self.assertEqual(res["data"]["agent_id"], "agent-t")
 
 
 class IdentityTests(unittest.TestCase):
