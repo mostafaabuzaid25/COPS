@@ -7,8 +7,9 @@ Requires=cops-privd.service
 
 [Service]
 Type=simple
-User=cops-agent
-Group=cops-agent
+# Runs as root: some node images purge the unprivileged cops-agent account,
+# which left the agent dead. privd stays the fixed-privilege broker; the
+# unit hardening below still confines the agent process.
 Environment=PYTHONPATH=/usr/lib/cops-agent
 Environment=COPS_AGENT_CONFIG=/etc/cops-agent/agent.yml
 Environment=COPS_AGENT_STATE_DIR=/var/lib/cops-agent

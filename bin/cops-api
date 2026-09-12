@@ -38,6 +38,13 @@ Environment:
     COPS_COLLECTION_FILE    merged snapshot (default
                             /etc/cops-hpc-ops/collection/merged/all.json)
     COPS_AUDIT_LOG          audit JSONL (default /var/log/cops-hpc-ops/audit.log)
+    COPS_AGENT_EDGE         optional "host:port" — starts a SECOND listener
+                            restricted to the agent-facing routes only
+                            (POST enroll/heartbeat, GET agents/ca,
+                            GET repo/*, GET health).  Management routes
+                            stay unreachable on it, so it is safe to bind
+                            on a cluster-facing interface for enrolled
+                            nodes.
 """
 
 import json
@@ -54,6 +61,7 @@ BASE = os.environ.get("COPS_BASE", "/opt/COPS")
 COLLECT = os.path.join(BASE, "bin", "cops-collect")
 ADDRESS = os.environ.get("COPS_API_ADDRESS", "127.0.0.1")
 PORT = int(os.environ.get("COPS_API_PORT", "8000"))
+AGENT_EDGE = os.environ.get("COPS_AGENT_EDGE", "")
 CMD_TIMEOUT = int(os.environ.get("COPS_API_CMD_TIMEOUT", "180"))
 COLLECTION_FILE = os.environ.get(
     "COPS_COLLECTION_FILE", "/etc/cops-hpc-ops/collection/merged/all.json")
@@ -345,14 +353,16 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_file(AGENT_CA_FILE, "application/x-pem-file")
         m = re.match(
             r"^/api/v1/repo/(repodata/[A-Za-z0-9._-]{1,64}|"
+            r"files/[A-Za-z0-9._-]{1,64}|"
             r"[A-Za-z0-9._+-]{1,128}\.rpm)$", path)
         if m:
             return self._send_file(
                 os.path.join(REPO_DIR, m.group(1)),
                 "application/x-redhat-package-manager"
                 if path.endswith(".rpm") else
-                ("application/xml" if path.endswith(".xml") else
-                 "application/gzip"))
+                ("text/x-sh" if path.endswith(".sh") else
+                 ("application/xml" if path.endswith(".xml") else
+                  "application/gzip")))
         if not self._authorized():
             return self._unauthorized()
         path = urlparse(self.path).path.rstrip("/") or "/"
@@ -537,18 +547,102 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(envelope(True, data=data))
 
 
+class AgentEdgeHandler(Handler):
+    """Agent-facing listener: only the four routes an enrolled (or enrolling)
+    node legitimately needs.  Management commands are unreachable here, so
+    this listener is safe to bind on a cluster-facing interface — agents can
+    then enroll, heartbeat, fetch the CA and pull packages without exposing
+    the management surface outside loopback."""
+
+    def _edge_get_ca(self):
+        return self._send_file(AGENT_CA_FILE, "application/x-pem-file")
+
+    def _edge_get_repo(self, path):
+        m = re.match(
+            r"^/api/v1/repo/(repodata/[A-Za-z0-9._-]{1,64}|"
+            r"files/[A-Za-z0-9._-]{1,64}|"
+            r"[A-Za-z0-9._+-]{1,128}\.rpm)$", path)
+        if not m:
+            return self._send(envelope(False, status="not_found",
+                                       message="unknown endpoint",
+                                       detail=path), 404)
+        return self._send_file(
+            os.path.join(REPO_DIR, m.group(1)),
+            "application/x-redhat-package-manager"
+            if path.endswith(".rpm") else
+            ("text/x-sh" if path.endswith(".sh") else
+             ("application/xml" if path.endswith(".xml") else
+              "application/gzip")))
+
+    def do_GET(self):
+        path = urlparse(self.path).path.rstrip("/") or "/"
+        if path == "/api/v1/agents/ca":
+            return self._edge_get_ca()
+        if path.startswith("/api/v1/repo/"):
+            return self._edge_get_repo(path)
+        if path == "/api/v1/health":
+            return self._send(envelope(True, data={
+                "status": "up", "version": "1", "edge": True,
+                "time": datetime.now(timezone.utc).isoformat()}))
+        return self._send(envelope(False, status="not_found",
+                                   message="agent-edge: route not served",
+                                   detail=path), 404)
+
+    def do_POST(self):
+        path = urlparse(self.path).path.rstrip("/")
+        if path not in ("/api/v1/agents/enroll", "/api/v1/agents/heartbeat"):
+            return self._send(envelope(False, status="not_found",
+                                       message="agent-edge: route not served",
+                                       detail=path), 404)
+        req = self._read_body()
+        if req is None:
+            return self._send(envelope(
+                False, status="malformed_response",
+                message="request body is not JSON"), 400)
+        if path == "/api/v1/agents/enroll":
+            authz = self.headers.get("Authorization", "")
+            if authz.lower().startswith("bearer "):
+                req.setdefault("token", authz[7:].strip())
+            obj, code = dispatch_payload("agent-enroll", req,
+                                         actor="agent-enroll")
+        else:
+            obj, code = dispatch_payload("agent-heartbeat", req,
+                                         actor="agent-heartbeat")
+        return self._send(obj, code)
+
+    def do_DELETE(self):
+        return self._send(envelope(False, status="not_found",
+                                   message="agent-edge: route not served"),
+                          404)
+
+    def do_PUT(self):
+        return self._send(envelope(False, status="not_found",
+                                   message="agent-edge: route not served"),
+                          404)
+
+
 class ThreadedHTTPServer(socketserver.ThreadingMixIn, HTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
 
 def main():
-    server = ThreadedHTTPServer((ADDRESS, PORT), Handler)
+    servers = [ThreadedHTTPServer((ADDRESS, PORT), Handler)]
+    if AGENT_EDGE:
+        edge_host, _, edge_port = AGENT_EDGE.rpartition(":")
+        servers.append(ThreadedHTTPServer(
+            (edge_host or "0.0.0.0", int(edge_port or "8001")),
+            AgentEdgeHandler))
+        print("cops-api agent-edge listening on %s "
+              "(enroll/heartbeat/ca/repo only)" % AGENT_EDGE, flush=True)
     print("cops-api listening on %s:%d (token %s)" %
           (ADDRESS, PORT, "required" if TOKEN else "not configured"),
           flush=True)
+    import threading
+    for srv in servers[1:]:
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
-        server.serve_forever()
+        servers[0].serve_forever()
     except KeyboardInterrupt:
         pass
 

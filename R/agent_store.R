@@ -11,12 +11,16 @@ if (!exists("%||%")) `%||%` <- function(a, b) if (is.null(a)) b else a
 # Enrollment tokens (one-time, hashed at rest)
 # ---------------------------------------------------------------------------
 
-#' Create a one-time enrollment token.  The raw token is returned once and
-#' only its SHA-256 is stored.
+#' Create an enrollment token.  The raw token is returned once and only its
+#' SHA-256 is stored.  `max_uses` = 1 keeps the classic one-time semantics;
+#' >1 mints a bulk token for parallel installs (still TTL-bound).
 cops_agent_enroll_token_create <- function(profile = "compute",
                                            created_by = "",
                                            ttl_sec = 86400L,
-                                           note = "") {
+                                           note = "",
+                                           max_uses = 1L) {
+  max_uses <- suppressWarnings(as.integer(max_uses))
+  if (is.na(max_uses) || max_uses < 1L) max_uses <- 1L
   raw <- paste0("enr-", cops_registry_sha256(paste0(
     runif(1L), Sys.time(), Sys.getpid(), "a")), "-",
     substr(cops_registry_sha256(paste0(runif(1L), "b")), 1L, 8L))
@@ -25,18 +29,22 @@ cops_agent_enroll_token_create <- function(profile = "compute",
   now <- as.numeric(Sys.time())
   cops_registry_exec(con,
     "INSERT INTO enrollment_tokens
-       (token_hash, profile, created_by, created_at, expires_at, note)
-     VALUES (?, ?, ?, ?, ?, ?)",
+       (token_hash, profile, created_by, created_at, expires_at, note,
+        max_uses, use_count)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 0)",
     list(cops_registry_sha256(raw), profile, created_by,
          format(as.POSIXct(now, origin = "1970-01-01", tz = "UTC"),
                 "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
          format(as.POSIXct(now + ttl_sec, origin = "1970-01-01", tz = "UTC"),
                 "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
-         note))
-  list(token = raw, profile = profile, expires_in = ttl_sec)
+         note, max_uses))
+  list(token = raw, profile = profile, expires_in = ttl_sec,
+       max_uses = max_uses)
 }
 
-#' Consume an enrollment token (one-shot).
+#' Consume an enrollment token.  One-time tokens (max_uses=1) die on first
+#' use; bulk tokens stay valid until use_count reaches max_uses or the TTL
+#' lapses.  Returns the token row (or NULL when invalid/exhausted).
 cops_agent_enroll_token_consume <- function(token) {
   if (!nzchar(token %||% "")) return(NULL)
   con <- cops_registry_db(); cops_registry_init(con)
@@ -46,13 +54,23 @@ cops_agent_enroll_token_consume <- function(token) {
     list(cops_registry_sha256(token)))
   if (nrow(df) == 0L) return(NULL)
   row <- as.list(df[1L, ])
-  if (!is.na(cops_registry_str(row$used_at))) return(NULL)
   exp <- as.POSIXct(row$expires_at, format = "%Y-%m-%dT%H:%M:%SZ",
                     tz = "UTC")
   if (!is.na(exp) && Sys.time() > exp) return(NULL)
+  uses <- suppressWarnings(as.integer(row$use_count))
+  if (is.na(uses)) uses <- if (is.na(cops_registry_str(row$used_at))) 0L else 1L
+  maxu <- suppressWarnings(as.integer(row$max_uses))
+  if (is.na(maxu)) maxu <- 1L
+  if (uses >= maxu) return(NULL)
+  uses <- uses + 1L
+  # used_at marks the moment the token became fully spent (or first use for
+  # one-time tokens) — keeps legacy consumers' semantics intact.
   cops_registry_exec(con,
-    "UPDATE enrollment_tokens SET used_at = ? WHERE token_hash = ?",
-    list(cops_registry_now(), cops_registry_sha256(token)))
+    "UPDATE enrollment_tokens SET use_count = ?, used_at = ?
+     WHERE token_hash = ?",
+    list(uses,
+         if (uses >= maxu) cops_registry_now() else NA_character_,
+         cops_registry_sha256(token)))
   row
 }
 
@@ -177,12 +195,32 @@ cops_agent_enroll <- function(token, csr, profile = "", hostname = "",
   agent_id <- paste0("agent-", substr(cops_registry_sha256(csr), 1L, 12L))
   # Bind to an existing asset when the enrolling host is already known via
   # inventory aliases (e.g. SSH hostname), so enrollment upgrades the same
-  # asset instead of forking a second identity for one machine.
+  # asset instead of forking a second identity for one machine.  The site's
+  # legacy naming transforms (class21t -> class21, compt340 -> comp340) are
+  # used as lookup KEYS only — never as identity — and each hit is logged
+  # to compat_fallbacks like every other transform use.
   asset_id <- NULL
-  for (nm in c(hostname, fqdn)) {
+  names <- unique(c(hostname, fqdn))
+  candidates <- names
+  for (nm in names) {
+    for (fn in c("cops_legacy_name", "cops_slurm_name")) {
+      if (exists(fn, mode = "function")) {
+        t <- tryCatch(get(fn)(nm), error = function(e) nm)
+        if (!is.null(t) && nzchar(as.character(t)))
+          candidates <- unique(c(candidates, as.character(t)))
+      }
+    }
+    short <- sub("\\..*$", "", nm)
+    if (nzchar(short)) candidates <- unique(c(candidates, short))
+  }
+  for (nm in candidates) {
     hit <- cops_registry_alias_lookup(nm, con)
     if (!is.null(hit) && nzchar(cops_registry_str(hit$asset_id) %||% "")) {
       asset_id <- hit$asset_id
+      if (!(nm %in% names)) {
+        tryCatch(cops_registry_compat_hit("enroll_alias", hostname, nm, con),
+                 error = function(e) NULL)
+      }
       break
     }
   }

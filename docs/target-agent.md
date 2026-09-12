@@ -193,10 +193,53 @@ Profiles are runtime-selectable — there is one RPM for every node role.
 RPMs into `$COPS_AGENT_REPO_DIR` (default `/var/lib/cops/agent-repo`) and
 regenerates `repodata/` straight from `rpm -qp` metadata — no
 `createrepo_c` dependency.  `bin/cops-api` serves it unauthenticated at
-`GET /api/v1/repo/<path>` (strict path allowlist: `*.rpm` +
-`repodata/*`).  The agent's fixed `dnf --enablerepo=cops-agent update -y`
+`GET /api/v1/repo/<path>` (strict path allowlist: `*.rpm` + `repodata/*`
++ `files/*`).  The agent's fixed `dnf --enablerepo=cops-agent update -y`
 op resolves it; verified live on comp340 (1.0.0 → 1.0.1 via rollout ring
 dispatch → VERIFYING → SUCCESS).
+
+### Standardized install
+
+The canonical bootstrap is `packaging/agent-repo/install.sh`, published
+to `repo/files/install.sh` by `cops-repo-publish` on every publish:
+
+```bash
+# on the node — idempotent (no-op when already enrolled+active)
+curl -fsSL http://<mgmt>:8001/api/v1/repo/files/install.sh | bash
+```
+
+Env/flags: `COPS_SERVER` (default `http://hpcmgmt1:8001`), `COPS_PROFILE`
+(default `compute`), `COPS_TOKEN` — or stage the one-time token at
+`/etc/cops-agent/enroll.token` first. The script configures the dnf repo,
+installs `cops-target-agent`, runs `cops-agent setup --non-interactive`,
+retires `cops-exporter`, and enables `cops-agent`+`cops-privd`.
+
+`bin/cops-agent-deploy` automates it management-side — per host: mint a
+one-time token, stage it, run the installer over SSH:
+
+```bash
+bin/cops-agent-deploy -P 10 -p compute comp341 comp342 ...
+bin/cops-agent-deploy -n host...          # stage tokens only (for pdsh)
+bin/cops-agent-deploy --pdsh              # print the pdsh line
+```
+
+pdsh trial pattern (tokens are strictly one-time → two phases):
+
+```bash
+bin/cops-agent-deploy -n classc013 classc014 classc015   # stage tokens
+pdsh -w 'classc[013-015]' \
+  'curl -fsSL http://hpcmgmt1:8001/api/v1/repo/files/install.sh | bash'
+```
+
+### Node images that purge local accounts
+
+The agent unit runs as **root** (no `User=`): some classroom images purge
+the `cops-agent` account mid-run, which killed the service and — worse —
+made `_agent_id()` fall back to a machine-hash identity, so heartbeats
+minted duplicate registry assets.  Root + empty `CapabilityBoundingSet`
+means the agent has no DAC override, so `/var/lib/cops-agent` and
+`/etc/cops-agent` must be traversable by uid 0 (tmpfiles keeps them
+`root`-owned).
 
 ### Host actions
 
@@ -212,7 +255,10 @@ agent/cops_agent/          agent package (py3.6, EL8-compatible)
 bin/cops-agent             agent launcher
 bin/cops-privd             privileged broker launcher
 bin/cops-exporter          compatibility wrapper (transitional)
+bin/cops-agent-deploy      standardized rollout driver (token mint + stage + install)
+bin/cops-repo-publish      RPM repo publisher (repodata from rpm -qp; ships files/)
 packaging/rpm/             spec, systemd units, sysusers/tmpfiles, agent.yml
+packaging/agent-repo/      install.sh — canonical node bootstrap (repo/files/)
 R/identity/                registry, resolver, discovery, correlation, conflicts
 R/agent_store.R            enrollment tokens, CA, heartbeats, fleet, jobs, releases
 R/services/agent_*.R       service layer (perm-gated)

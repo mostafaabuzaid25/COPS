@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# cops-agent-deploy — standard, reproducible Target Agent rollout.
+#
+# Mints ONE bulk enrollment token (max_uses = host count), then installs
+# in parallel over ssh+xargs — the same token is valid on every host.
+#
+#   cops-agent-deploy [options] host [host...]
+#
+#   -P N        parallel installs (default 8)
+#   -p PROFILE  agent profile (default compute)
+#   -s URL      management URL nodes enroll against
+#               (default http://hpcmgmt1:8001 — the agent-edge listener)
+#   -t HOURS    bulk-token TTL in hours (default 24)
+#   --print     print the xargs command line and exit
+#
+# Nodes that purge local accounts need no special handling — the agent
+# unit runs as root directly.
+#
+# Requires ssh access to targets; token minting goes through
+# bin/cops-collect (set COPS_ACTOR if the API is actor-gated).
+
+set -u
+COPS_BASE="${COPS_BASE:-/opt/COPS}"
+PARALLEL=8
+PROFILE=compute
+SERVER="${COPS_AGENT_SERVER:-http://hpcmgmt1:8001}"
+TTL_H=24
+SSH="ssh -o BatchMode=yes -o ConnectTimeout=8"
+INSTALL_URL_PATH="/api/v1/repo/files/install.sh"
+
+usage() { sed -n '2,19p' "$0"; exit "${1:-0}"; }
+
+HOSTS=()
+PRINT_ONLY=0
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -P) PARALLEL="$2"; shift 2 ;;
+        -p) PROFILE="$2"; shift 2 ;;
+        -s) SERVER="$2"; shift 2 ;;
+        -t) TTL_H="$2"; shift 2 ;;
+        --print) PRINT_ONLY=1; shift ;;
+        -h|--help) usage 0 ;;
+        --) shift; HOSTS+=("$@"); break ;;
+        -*) echo "unknown option: $1" >&2; usage 1 ;;
+        *) HOSTS+=("$1"); shift ;;
+    esac
+done
+[ "${#HOSTS[@]}" -eq 0 ] && usage 1
+SERVER="${SERVER%/}"
+
+REMOTE_CMD="curl -fsSL '$SERVER$INSTALL_URL_PATH' | COPS_SERVER='$SERVER' COPS_PROFILE='$PROFILE' COPS_TOKEN='\$COPS_BULK_TOKEN' bash"
+
+if [ "$PRINT_ONLY" -eq 1 ]; then
+    echo "TOKEN=\$(bin/cops-collect agent-enroll-token '{\"profile\":\"$PROFILE\",\"max_uses\":${#HOSTS[@]}}' | json-extract .data.token)"
+    echo "printf '%s\n' ${HOSTS[*]} | xargs -P $PARALLEL -I {} \\"
+    echo "  ssh -o BatchMode=yes {} \"curl -fsSL $SERVER$INSTALL_URL_PATH | COPS_TOKEN=\$TOKEN bash\""
+    exit 0
+fi
+
+mint_bulk_token() {
+    local n="$1" out pf
+    pf="$(mktemp /tmp/cops-bulk-token.XXXXXX.json)"
+    printf '{"profile":"%s","max_uses":%s,"ttl_sec":%s,"note":"bulk deploy x%s"}' \
+        "$PROFILE" "$n" "$((TTL_H*3600))" "$n" > "$pf"
+    out="$(COPS_ACTOR="${COPS_ACTOR:-root}" "$COPS_BASE/bin/cops-collect" \
+        agent-enroll-token "$pf" 2>/dev/null)"
+    rm -f "$pf"
+    printf '%s' "$out" | sed -n '/---COPS-JSON-BEGIN---/,/---COPS-JSON-END---/p' \
+        | sed '1d;$d' | python3 -c \
+        'import sys,json; print(json.load(sys.stdin)["data"]["token"])' 2>/dev/null
+}
+
+echo "[deploy] minting bulk token for ${#HOSTS[@]} host(s) (ttl=${TTL_H}h)" >&2
+COPS_BULK_TOKEN="$(mint_bulk_token "${#HOSTS[@]}")"
+if [ -z "$COPS_BULK_TOKEN" ]; then
+    echo "[deploy] token mint FAILED" >&2; exit 1
+fi
+export COPS_BULK_TOKEN SERVER PROFILE
+
+install_one() {
+    $SSH "$1" \
+        "curl -fsSL '$SERVER$INSTALL_URL_PATH' | COPS_SERVER='$SERVER' COPS_PROFILE='$PROFILE' COPS_TOKEN='$COPS_BULK_TOKEN' bash" \
+        2>/dev/null | tail -2 | sed "s/^/$1: /"
+    $SSH "$1" 'systemctl is-active cops-agent 2>/dev/null' 2>/dev/null \
+        | grep -q active && echo "$1: OK" || echo "$1: NOT-ACTIVE"
+}
+export -f install_one
+export SSH
+
+printf '%s\n' "${HOSTS[@]}" | xargs -P "$PARALLEL" -I {} \
+    bash -c 'install_one "$@"' _ {}

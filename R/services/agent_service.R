@@ -36,20 +36,26 @@ cops_svc_agent_get <- function(asset_id, actor = "") {
     update_jobs = cops_agent_update_jobs(asset$asset_id, con = con)))
 }
 
-#' Issue a one-time enrollment token + bootstrap instructions.
+#' Issue an enrollment token + bootstrap instructions.  `max_uses` > 1
+#' mints a bulk token for parallel installs (TTL still applies).
 cops_svc_agent_enroll_token <- function(profile = "compute", actor = "",
-                                        note = "") {
+                                        note = "", max_uses = 1L,
+                                        ttl_sec = 86400L) {
   if (!cops_is_permitted(actor, COPS_PERMISSIONS$agent.enroll)) {
     return(cops_error("forbidden", "Permission denied: agent.enroll"))
   }
+  ttl_sec <- suppressWarnings(as.integer(ttl_sec))
+  if (is.na(ttl_sec) || ttl_sec < 60L) ttl_sec <- 86400L
   tok <- cops_agent_enroll_token_create(profile = profile,
-                                        created_by = actor, note = note)
+                                        created_by = actor, note = note,
+                                        max_uses = max_uses,
+                                        ttl_sec = ttl_sec)
   server <- tryCatch(
     if (exists("COPS_INTEGRATIONS")) COPS_INTEGRATIONS$agent$server %||% "" else "",
     error = function(e) "")
   list(ok = TRUE, data = list(
     token = tok$token, profile = tok$profile,
-    expires_in = tok$expires_in,
+    expires_in = tok$expires_in, max_uses = tok$max_uses,
     bootstrap = sprintf(
       paste0("dnf install -y cops-target-agent\n\n",
              "cops-agent setup \\\n",

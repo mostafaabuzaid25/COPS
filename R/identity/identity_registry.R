@@ -138,7 +138,9 @@ cops_registry_schema <- function() {
       expires_at TEXT,
       used_at TEXT,
       asset_id TEXT,
-      note TEXT
+      note TEXT,
+      max_uses INTEGER DEFAULT 1,
+      use_count INTEGER DEFAULT 0
     )",
     "CREATE TABLE IF NOT EXISTS update_jobs (
       job_id TEXT PRIMARY KEY,
@@ -188,6 +190,19 @@ cops_registry_init <- function(con = NULL) {
       DBI::dbExecute(con, sprintf("ALTER TABLE assets ADD COLUMN %s %s",
                                   col, type)),
       error = function(e) NULL)
+  }
+  # Same additive pattern for enrollment_tokens (bulk-install tokens).
+  tcols <- tryCatch(DBI::dbGetQuery(
+    con, "PRAGMA table_info(enrollment_tokens)")$name,
+    error = function(e) character(0))
+  for (tc in c("max_uses INTEGER DEFAULT 1", "use_count INTEGER DEFAULT 0")) {
+    cname <- strsplit(tc, " ")[[1L]][1L]
+    if (!(cname %in% tcols)) {
+      tryCatch(
+        DBI::dbExecute(con, sprintf(
+          "ALTER TABLE enrollment_tokens ADD COLUMN %s", tc)),
+        error = function(e) NULL)
+    }
   }
   invisible(TRUE)
 }

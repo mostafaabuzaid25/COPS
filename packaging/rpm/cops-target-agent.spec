@@ -10,7 +10,7 @@
 # or through the API: POST /api/v1/releases/publish {"path": ".../x.rpm"}
 
 Name:           cops-target-agent
-Version:        1.0.1
+Version:        1.0.7
 Release:        1%{?dist}
 Summary:        COPS Target Agent — telemetry, identity and lifecycle agent
 License:        Proprietary
@@ -84,21 +84,32 @@ mkdir -p %{buildroot}/%{_sharedstatedir}/cops-agent
 # regenerated on first run on the target.
 find %{buildroot}/usr/lib/cops-agent -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || :
 
+# NOTE: keep scriptlets free of rpm-macro names and backticks — both expand
+# or execute even inside comments (a `%sysusers_create_package` mention and a
+# `cops-agent setup` backtick once ran the interactive setup at install time).
+
 %pre
-%sysusers_create_package %{name}
+systemd-sysusers %{_sysusersdir}/cops-agent.conf >/dev/null 2>&1 || :
 
 %post
-%tmpfiles_create cops-agent.conf || :
-%systemd_post cops-agent.service cops-privd.service
-# Enable but do not force-start: enrollment happens via `cops-agent setup`.
-systemctl preset cops-agent.service cops-privd.service >/dev/null 2>&1 || :
+systemd-sysusers %{_sysusersdir}/cops-agent.conf >/dev/null 2>&1 || :
+systemd-tmpfiles --create cops-agent.conf >/dev/null 2>&1 || :
+systemctl daemon-reload >/dev/null 2>&1 || :
+if [ $1 -eq 1 ]; then
+    systemctl --no-reload preset cops-agent.service cops-privd.service >/dev/null 2>&1 || :
+fi
 systemctl start cops-privd.service >/dev/null 2>&1 || :
 
 %preun
-%systemd_preun cops-agent.service cops-privd.service
+if [ $1 -eq 0 ]; then
+    systemctl --no-reload disable --now cops-agent.service cops-privd.service >/dev/null 2>&1 || :
+fi
 
 %postun
-%systemd_postun_with_restart cops-agent.service cops-privd.service
+if [ $1 -ge 1 ]; then
+    systemctl daemon-reload >/dev/null 2>&1 || :
+    systemctl try-restart cops-agent.service cops-privd.service >/dev/null 2>&1 || :
+fi
 
 %files
 /usr/lib/cops-agent/cops_agent

@@ -244,6 +244,19 @@ def main(argv):
         os.chmod(os.path.join(repo, base), 0o644)
         added.append(base)
 
+    # Support files under repo/files/ — the canonical node installer and
+    # anything else nodes fetch over the same transport.
+    files_src = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                             "..", "packaging", "agent-repo")
+    if os.path.isdir(files_src):
+        os.makedirs(os.path.join(repo, "files"), exist_ok=True)
+        for base in sorted(os.listdir(files_src)):
+            src = os.path.join(files_src, base)
+            if os.path.isfile(src):
+                dst = os.path.join(repo, "files", base)
+                shutil.copyfile(src, dst)
+                os.chmod(dst, 0o644)
+
     packages = []
     for base in sorted(os.listdir(repo)):
         if not PKG_RE.match(base):
