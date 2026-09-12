@@ -14,7 +14,7 @@ cops_monitoring_integration_status <- function(token = "", timeout = 15L, rds = 
     return(data.frame(
       node = character(0),
       host = character(0),
-      type = character(0),
+      profile = character(0),
       configured = logical(0),
       dns_resolved = logical(0),
       tcp_reachable = logical(0),
@@ -38,7 +38,7 @@ cops_monitoring_integration_status <- function(token = "", timeout = 15L, rds = 
   }
 
   empty <- data.frame(
-    node = character(0), host = character(0), type = character(0),
+    node = character(0), host = character(0), profile = character(0),
     configured = logical(0), dns_resolved = logical(0),
     tcp_reachable = logical(0), http_reachable = logical(0),
     healthy = logical(0), version = character(0),
@@ -57,11 +57,11 @@ cops_monitoring_integration_status <- function(token = "", timeout = 15L, rds = 
       tcp_reachable = FALSE, http_reachable = FALSE, healthy = FALSE,
       version = "", last_success = "", failure_reason = "not_checked"
     )
-    type <- if ("type" %in% names(racks)) as.character(racks$type[i]) else ""
+    profile <- if ("profile" %in% names(racks)) as.character(racks$profile[i]) else ""
     row <- data.frame(
       node = node,
       host = if (!is.null(d$host)) as.character(d$host) else "",
-      type = type,
+      profile = profile,
       configured = isTRUE(d$configured),
       dns_resolved = isTRUE(d$dns_resolved),
       tcp_reachable = isTRUE(d$tcp_reachable),
@@ -155,7 +155,7 @@ cops_monitoring_integration_server <- function(id, token = "") {
     ns <- session$ns
 
     empty_status <- data.frame(
-      node = character(0), host = character(0), type = character(0),
+      node = character(0), host = character(0), profile = character(0),
       configured = logical(0), dns_resolved = logical(0),
       tcp_reachable = logical(0), http_reachable = logical(0),
       healthy = logical(0), version = character(0),

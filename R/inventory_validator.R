@@ -7,27 +7,31 @@
 # Slurm, or network access.
 #
 # Canonical header:
-#   HOSTNAME,RACK,RU,HEIGHT,CLUSTER,HIGH-BW,LOW-BW,SSH-HOST,TYPE,BMC IP,BMC USER,BMC CHECK
+#   HOSTNAME,RACK,RU,HEIGHT,PROFILE,BMC IP,BMC USER,BMC CHECK
 # =============================================================================
 
 # --- constants ---------------------------------------------------------------
 
-COPS_INVENTORY_CANONICAL_HEADER <- "HOSTNAME,RACK,RU,HEIGHT,TYPE,PROFILE,BMC IP,BMC USER,BMC CHECK"
+COPS_INVENTORY_CANONICAL_HEADER <- "HOSTNAME,RACK,RU,HEIGHT,PROFILE,BMC IP,BMC USER,BMC CHECK"
 COPS_INVENTORY_LEGACY_HEADER <- "hostname,rack,ru,height,type,profile,bmc_ip,bmc_user,bmc_check"
 
 COPS_INVENTORY_VALIDATOR_COLUMNS <- c(
-  "hostname", "rack", "ru", "height", "type", "profile",
+  "hostname", "rack", "ru", "height", "profile",
   "bmc_ip", "bmc_user", "bmc_check"
 )
 
 COPS_INVENTORY_VALIDATOR_DISPLAY <- c(
-  "HOSTNAME", "RACK", "RU", "HEIGHT", "TYPE", "PROFILE",
+  "HOSTNAME", "RACK", "RU", "HEIGHT", "PROFILE",
   "BMC IP", "BMC USER", "BMC CHECK"
 )
 
-COPS_INVENTORY_TYPES <- c(
-  "CPU", "GPU", "SMP", "STORAGE", "RDS", "HEADNODE", "SWITCH", "PDU",
-  "RACK_PDU", "INFRASTRUCTURE"
+# Valid profile values — the single classification field covering both
+# agent roles and device roles.
+COPS_INVENTORY_PROFILES <- c(
+  "cpu", "compute", "gpu", "smp", "storage", "rds", "management",
+  "headnode", "cluster-head", "cluster-login", "login", "controller",
+  "dtn", "oob", "network", "switch", "pdu", "rack_pdu", "infrastructure",
+  "vm-guest", "hypervisor", "generic", "auto"
 )
 
 COPS_BMC_STATES <- c("lanplus", "open", "redfish", "unknown", "bmc_unreachable", "-")
@@ -71,7 +75,9 @@ cops_inventory_header_detect <- function(line) {
   line <- trimws(line)
   if (!nzchar(line) || startsWith(line, "#")) return(NA)
   parts <- strsplit(line, ",")[[1]]
-  if (length(parts) != length(COPS_INVENTORY_VALIDATOR_COLUMNS)) {
+  # Legacy headers carry one extra column (`type` at position 5).
+  if (length(parts) != length(COPS_INVENTORY_VALIDATOR_COLUMNS) &&
+      length(parts) != length(COPS_INVENTORY_VALIDATOR_COLUMNS) + 1L) {
     # A data row with != expected column count is not a header; let validation catch it.
     return(FALSE)
   }
@@ -94,7 +100,9 @@ cops_inventory_header_kind <- function(line) {
   line <- trimws(line)
   if (!nzchar(line) || startsWith(line, "#")) return("none")
   parts <- strsplit(line, ",")[[1]]
-  if (length(parts) != length(COPS_INVENTORY_VALIDATOR_COLUMNS)) return("none")
+  if (length(parts) != length(COPS_INVENTORY_VALIDATOR_COLUMNS) &&
+      length(parts) != length(COPS_INVENTORY_VALIDATOR_COLUMNS) + 1L)
+    return("none")
   tokens <- cops_inventory_token(parts)
   canonical <- cops_inventory_canonical_tokens()
   legacy <- cops_inventory_legacy_tokens()
@@ -106,23 +114,33 @@ cops_inventory_header_kind <- function(line) {
 
 # --- low-level helpers -------------------------------------------------------
 
-cops_inventory_is_managed <- function(type) {
-  tolower(type) %in% c("cpu", "gpu", "smp", "headnode", "rds", "storage")
+cops_inventory_is_managed <- function(profile) {
+  p <- tolower(trimws(as.character(profile)))
+  p %in% c("cpu", "compute", "gpu", "smp", "headnode", "management",
+           "cluster-head", "cluster-login", "login", "controller", "dtn",
+           "rds", "storage", "vm-guest", "hypervisor", "generic", "auto")
 }
 
-cops_inventory_is_infra <- function(type) {
-  normalized <- tolower(gsub("[[:space:]-]+", "_", trimws(as.character(type))))
-  normalized %in% c("switch", "pdu", "rack_pdu", "infrastructure", "rds", "storage")
+cops_inventory_is_infra <- function(profile) {
+  normalized <- tolower(gsub("[[:space:]-]+", "_", trimws(as.character(profile))))
+  normalized %in% c("switch", "network", "pdu", "rack_pdu", "infrastructure",
+                    "oob")
 }
 
-#' Normalize readable/legacy rack-mounted PDU spellings to the canonical type.
-cops_inventory_type_normalize <- function(type) {
-  if (is.null(type) || !length(type) || is.na(type[[1L]])) return("")
-  value <- toupper(trimws(as.character(type[[1L]])))
+#' Normalize readable/legacy spellings to the canonical profile name.
+cops_inventory_profile_normalize <- function(profile) {
+  if (is.null(profile) || !length(profile) || is.na(profile[[1L]])) return("")
+  value <- tolower(trimws(as.character(profile[[1L]])))
   token <- gsub("[[:space:]_-]+", "", value)
-  if (token %in% c("RACKPDU", "RACKMOUNTPDU", "RACKMOUNTEDPDU", "HORIZONTALPDU")) {
-    return("RACK_PDU")
+  if (token %in% c("rackpdu", "rackmountpdu", "rackmountedpdu",
+                   "horizontalpdu")) {
+    return("rack_pdu")
   }
+  if (token == "verticalpdu") return("pdu")
+  if (token %in% c("switch", "sw")) return("network")
+  if (token == "compute") return("cpu")
+  if (token == "infra") return("infrastructure")
+  if (token == "rds") return("storage")
   value
 }
 
@@ -232,7 +250,7 @@ cops_inventory_ru_validate <- function(ru, height, rack_height = COPS_DEFAULT_RA
 #' Detect suspicious hostname / high-bw / low-bw mappings.
 #'
 #' Returns a list with `ok`, `message`, `proposed`.
-cops_inventory_hostname_check <- function(hostname, high_bw, low_bw, type) {
+cops_inventory_hostname_check <- function(hostname, high_bw, low_bw, profile) {
   out <- list(ok = TRUE, message = NULL, proposed = NULL)
   if (is.null(hostname) || !nzchar(as.character(hostname))) return(out)
   h <- as.character(hostname)
@@ -257,7 +275,7 @@ cops_inventory_hostname_check <- function(hostname, high_bw, low_bw, type) {
   # prefix+t+number (nodet01) or base+t appended at the end (nodet).
   if (nzchar(hi) && nzchar(lo) && h == lo && hi != lo &&
       grepl("^([a-z]+)([0-9]+)$", lo, perl = TRUE) &&
-      !cops_inventory_is_infra(type)) {
+      !cops_inventory_is_infra(profile)) {
     expected_hi <- c(
       sub("([0-9]+)", "t\\1", lo, perl = TRUE),  # nodet01 style
       sub("^([a-z]+)([0-9]+)$", "\\1t\\2", lo, perl = TRUE),  # nodet style
@@ -364,6 +382,10 @@ cops_inventory_read_raw <- function(path) {
       line <- data_lines[i]
       fields <- strsplit(line, ",")[[1]]
       fields <- trimws(fields)
+      # Legacy rows carry the removed `type` column at position 5 — drop it
+      # silently rather than flagging a width error during migration.
+      if (length(fields) == length(COPS_INVENTORY_VALIDATOR_COLUMNS) + 1L)
+        fields <- fields[-5L]
       # Remove leading/trailing empty strings? No: empty fields are meaningful.
       if (length(fields) != length(COPS_INVENTORY_VALIDATOR_COLUMNS)) {
         issues[[length(issues) + 1L]] <- list(
@@ -433,7 +455,7 @@ cops_inventory_validate <- function(path, rack_heights = list(), ru_is_top = NUL
   if (nrow(rows) == 0L) {
     summary <- list(
       total = 0L, errors = 0L, warnings = 0L, info = 0L,
-      rack_count = 0L, type_counts = integer(0), cluster_count = 0L,
+      rack_count = 0L, profile_counts = integer(0), cluster_count = 0L,
       missing_bmc = 0L, unknown_bmc = 0L, unreachable_bmc = 0L,
       duplicate_hostnames = character(0), duplicate_bmc_ips = character(0),
       invalid_ru = 0L, overlaps = 0L
@@ -502,17 +524,18 @@ cops_inventory_validate <- function(path, rack_heights = list(), ru_is_top = NUL
     row$high_bw <- ""
     row$low_bw <- ""
 
-    # --- TYPE ---
-    type <- cops_inventory_type_normalize(row$type)
-    if (!nzchar(type)) {
-      issues <- cops_issue(issues, "error", row$line_no, hostname, "type",
-                          "missing TYPE")
-      type <- ""
-    } else if (!(type %in% COPS_INVENTORY_TYPES)) {
-      issues <- cops_issue(issues, "warning", row$line_no, hostname, "type",
-                          sprintf("unknown TYPE '%s'", row$type))
+    # --- PROFILE --- the single classification field (agent and device
+    # roles share the namespace).
+    profile <- cops_inventory_profile_normalize(row$profile)
+    if (!nzchar(profile)) {
+      issues <- cops_issue(issues, "error", row$line_no, hostname, "profile",
+                          "missing PROFILE")
+      profile <- ""
+    } else if (!(profile %in% COPS_INVENTORY_PROFILES)) {
+      issues <- cops_issue(issues, "warning", row$line_no, hostname, "profile",
+                          sprintf("unknown PROFILE '%s'", row$profile))
     }
-    row$type <- type
+    row$profile <- profile
 
     # --- BMC fields ---
     bmc_ip <- cops_or_dash(row$bmc_ip, "")
@@ -561,7 +584,7 @@ cops_inventory_validate <- function(path, rack_heights = list(), ru_is_top = NUL
 
     # --- duplicates and overlaps ---
     if (nzchar(hostname) && nzchar(rack) && !is.na(row$ru_low)) {
-      if (type %in% c("CPU", "GPU", "SMP", "HEADNODE")) {
+      if (cops_inventory_is_managed(profile)) {
         seen_managers[[hostname]] <- c(
           seen_managers[[hostname]],
           list(list(rack = rack, ru_low = row$ru_low)))
@@ -577,8 +600,8 @@ cops_inventory_validate <- function(path, rack_heights = list(), ru_is_top = NUL
     }
 
     # Horizontal overlap detection uses the lowest..highest RU range. Only
-    # TYPE=PDU is zero-U; TYPE=RACK_PDU is normal RU-mounted equipment.
-    if (!identical(type, "PDU") && nzchar(rack) && !is.na(row$ru_low) && !is.na(row$ru_high)) {
+    # profile `pdu` is zero-U; `rack_pdu` is normal RU-mounted equipment.
+    if (!identical(profile, "pdu") && nzchar(rack) && !is.na(row$ru_low) && !is.na(row$ru_high)) {
       if (is.null(occupancy[[rack]])) occupancy[[rack]] <- list()
       overlap <- FALSE
       for (ru in seq(row$ru_low, row$ru_high)) {
@@ -650,7 +673,7 @@ cops_inventory_validate <- function(path, rack_heights = list(), ru_is_top = NUL
   warnings <- issues[severities == "warning"]
   info <- issues[severities == "info"]
 
-  type_counts <- table(toupper(df$type))
+  profile_counts <- table(toupper(df$profile))
   missing_bmc <- sum(df$bmc_check == "-" | df$bmc_check == "")
   unknown_bmc <- sum(df$bmc_check == "unknown")
   unreachable_bmc <- sum(df$bmc_check == "bmc_unreachable")
@@ -661,7 +684,7 @@ cops_inventory_validate <- function(path, rack_heights = list(), ru_is_top = NUL
     warnings = length(warnings),
     info = length(info),
     rack_count = length(unique(df$rack[df$rack != ""])),
-    type_counts = type_counts,
+    profile_counts = profile_counts,
     cluster_count = length(unique(df$cluster[df$cluster != "" & df$cluster != "unassigned"])),
     missing_bmc = missing_bmc,
     unknown_bmc = unknown_bmc,
@@ -698,9 +721,9 @@ cops_inventory_validate_report <- function(result, path = "") {
     sprintf("Info:     %d", s$info),
     "",
     "Type counts:")
-  if (length(s$type_counts) > 0) {
-    for (nm in names(s$type_counts)) {
-      lines <- c(lines, sprintf("  %-15s %d", nm, as.integer(s$type_counts[nm])))
+  if (length(s$profile_counts) > 0) {
+    for (nm in names(s$profile_counts)) {
+      lines <- c(lines, sprintf("  %-15s %d", nm, as.integer(s$profile_counts[nm])))
     }
   } else {
     lines <- c(lines, "  (none)")

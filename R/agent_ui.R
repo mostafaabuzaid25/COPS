@@ -10,12 +10,18 @@
 # Shared helpers (used by the Agent Management page AND the node drawer)
 # ---------------------------------------------------------------------------
 
-#' Canonical agent profiles — mirrors PROFILES in agent/cops_agent/config.py.
+#' Canonical profiles — mirrors PROFILES in agent/cops_agent/config.py.
+#' `profile` is the single inventory classification field: it covers agent
+#' roles and device roles (network/pdu/rack_pdu/infrastructure) alike.
+#' "compute" is intentionally absent — CPU is the operator-facing name and
+#' the UI normalizes compute -> cpu on display and persist.
 #' "auto" lets the agent re-resolve its own profile on restart.
-COPS_AGENT_PROFILES <- c("auto", "compute", "cpu", "gpu", "smp", "storage",
+COPS_AGENT_PROFILES <- c("auto", "cpu", "gpu", "smp", "storage",
                          "management", "cluster-head", "cluster-login",
                          "login", "controller", "vm-guest", "hypervisor",
-                         "generic", "oob", "dtn")
+                         "generic", "oob", "dtn",
+                         "network", "pdu", "rack_pdu", "infrastructure",
+                         "headnode")
 
 #' Map a fleet state label to a cops_ds_* kind.
 cops_agent_state_kind <- function(label) {
@@ -47,7 +53,10 @@ cops_agent_profile_label <- function(profile) {
   p <- tolower(cops_or_dash(profile, "generic"))
   if (!nzchar(p)) p <- "generic"
   switch(p,
-    "compute" = "Compute", "login" = "Login", "controller" = "Controller",
+    "compute" = "CPU", "login" = "Login", "controller" = "Controller",
+    "network" = "Network", "pdu" = "PDU", "rack_pdu" = "Rack PDU",
+    "rack-pdu" = "Rack PDU", "infrastructure" = "Infrastructure",
+    "headnode" = "Headnode",
     "vm_guest" = "VM Guest", "vm-guest" = "VM Guest",
     "hypervisor" = "Hypervisor", "generic" = "Generic",
     "management" = "Management", "cluster-head" = "Cluster Head",
@@ -66,6 +75,10 @@ cops_agent_profile_label <- function(profile) {
 cops_agent_profile_select <- function(asset_id, current = "") {
   cur <- tolower(cops_or_dash(current, ""))
   cur <- gsub("_", "-", cur)
+  # `compute` is the legacy collector profile name — the operator-facing
+  # role is CPU.
+  if (identical(cur, "compute")) cur <- "cpu"
+  if (identical(cur, "rack-pdu")) cur <- "rack_pdu"
   opts <- COPS_AGENT_PROFILES
   if (nzchar(cur) && !(cur %in% opts)) opts <- c(opts, cur)
   options_html <- character(0)

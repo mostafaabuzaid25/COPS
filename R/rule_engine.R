@@ -312,10 +312,13 @@ cops_rule_node_in_scope <- function(node, rule, nodes = NULL) {
     return(tolower(as.character(node$cluster)) %in% targets)
   }
   if (identical(st, "rack")) return(tolower(as.character(node$rack)) == tolower(sv))
-  if (identical(st, "node_type")) return(tolower(as.character(node$type)) == tolower(sv))
+  if (st %in% c("node_type", "node_profile"))
+    return(tolower(as.character(node$profile %||% node$type)) == tolower(sv))
   if (identical(st, "has_gpu")) return(isTRUE(node$has_gpu))
-  if (identical(st, "cpu_nodes")) return(tolower(as.character(node$type)) == "cpu")
-  if (identical(st, "gpu_nodes")) return(tolower(as.character(node$type)) == "gpu")
+  if (identical(st, "cpu_nodes"))
+    return(tolower(as.character(node$profile %||% node$type)) == "cpu")
+  if (identical(st, "gpu_nodes"))
+    return(tolower(as.character(node$profile %||% node$type)) == "gpu")
   FALSE
 }
 

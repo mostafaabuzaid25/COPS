@@ -679,7 +679,7 @@ cops_network_flow_model <- function(model) {
   for (iface in model$interfaces) {
     host <- cops_net_or(iface$hostname, "")
     if (!nzchar(host) || host %in% names(host_hardware)) next
-    hardware <- toupper(cops_net_or(iface$node_type, ""))
+    hardware <- toupper(cops_net_or(iface$node_profile %||% iface$node_type, ""))
     host_hardware[[host]] <- if (nzchar(hardware)) hardware else "UNSPECIFIED"
   }
 

@@ -45,9 +45,7 @@ cops_rack_text <- function(x, default = "") {
 # it blank and name-based classification covers non-agented rows.
 COPS_INVENTORY_HEADER <- "hostname,rack,ru,height,profile,bmc_ip,bmc_user,bmc_check"
 COPS_INVENTORY_FILE_COLUMNS <- unlist(strsplit(COPS_INVENTORY_HEADER, ","))
-# `type` is derived (from profile) in-memory only — never written to the
-# CSV — so rack kind/node_class consumers keep working.
-COPS_INVENTORY_DERIVED <- c("cluster", "high_bw", "low_bw", "ssh_host", "type")
+COPS_INVENTORY_DERIVED <- c("cluster", "high_bw", "low_bw", "ssh_host")
 COPS_INVENTORY_COLUMNS <- c(COPS_INVENTORY_FILE_COLUMNS,
                             COPS_INVENTORY_DERIVED)
 #' Live agent linkage carried alongside the derived columns (never written
@@ -57,16 +55,17 @@ COPS_INVENTORY_AGENT_COLS <- c("agent_id", "agent_asset_id", "agent_state")
 # Reduced format: secondary fields fold into their primary cell (type under
 # the asset name, RU/height into location, all three routes stacked, BMC
 # user/check under the BMC address) so the table stays compact.
-#' Profile -> derived hardware type.  `type` is no longer stored in the
-#' CSV — it is computed from profile so downstream rack/kind consumers keep
-#' working.  The profile namespace covers device roles too (network, pdu,
-#' rack_pdu, infrastructure) so every asset kind has a profile.
-COPS_PROFILE_TYPE <- c(cpu = "cpu", compute = "cpu", gpu = "gpu", smp = "smp",
-                       storage = "storage", rds = "rds", `vm-guest` = "cpu",
+#' Profile -> rack kind.  `profile` is the single classification column —
+#' it covers both agent roles and device roles (network, pdu, rack_pdu,
+#' infrastructure) so every asset kind has a profile.
+COPS_PROFILE_KIND <- c(cpu = "server", compute = "server", gpu = "server",
+                       smp = "server", `vm-guest` = "server",
+                       hypervisor = "server", generic = "server",
+                       auto = "server", headnode = "headnode",
                        `cluster-head` = "headnode", `cluster-login` = "headnode",
                        management = "headnode", dtn = "headnode",
-                       hypervisor = "cpu", generic = "cpu", controller = "headnode",
-                       login = "headnode", auto = "cpu",
+                       controller = "headnode", login = "headnode",
+                       storage = "storage", rds = "storage",
                        network = "switch", switch = "switch",
                        pdu = "pdu", rack_pdu = "rack_pdu",
                        oob = "infrastructure", infrastructure = "infrastructure")
@@ -159,7 +158,7 @@ cops_inventory_fabric_name <- function(name) {
 #' never mistaken for managed nodes.
 cops_inventory_derive <- function(frame) {
   if (is.null(frame) || !nrow(frame)) return(frame)
-  for (col in c(COPS_INVENTORY_DERIVED, "type", "profile",
+  for (col in c(COPS_INVENTORY_DERIVED, "profile",
                 "agent_id", "agent_asset_id", "agent_state")) {
     if (!col %in% names(frame)) frame[[col]] <- ""
   }
@@ -240,26 +239,24 @@ cops_inventory_derive <- function(frame) {
         frame$low_bw[i]  <- route
       }
     }
-    # `type` survives only as an in-memory derived column: profile is the
-    # canonical role field.  A legacy file's type column can still seed a
-    # blank profile; a hostname heuristic is the last resort.
-    legacy_type <- tolower(trimws(frame$type[i]))
+    # `profile` is the single classification field.  A legacy file's `type`
+    # column can still seed a blank profile (one-time migration fill);
+    # a hostname-derived kind is the last resort.
+    legacy_type <- if ("type" %in% names(frame))
+      tolower(trimws(frame$type[i])) else ""
     if (is.na(legacy_type)) legacy_type <- ""
     if (!nzchar(trimws(frame$profile[i]))) {
       frame$profile[i] <- if (nzchar(legacy_type) &&
                               legacy_type %in% names(COPS_TYPE_PROFILE)) {
         COPS_TYPE_PROFILE[[legacy_type]]
       } else {
-        kind <- cops_kind_from_type("", hn)
+        kind <- cops_kind_from_profile("", hn)
         if (kind %in% names(COPS_TYPE_PROFILE))
           COPS_TYPE_PROFILE[[kind]] else "cpu"
       }
     }
     if (identical(tolower(trimws(frame$profile[i])), "compute"))
       frame$profile[i] <- "cpu"
-    prof_t <- tolower(trimws(frame$profile[i]))
-    frame$type[i] <- if (prof_t %in% names(COPS_PROFILE_TYPE))
-      COPS_PROFILE_TYPE[[prof_t]] else "cpu"
     # No agent and no file route: fall back to the fabric-name convention
     # (comp254 -> compt254) so aliases/SSH keep resolving pre-enrollment.
     fabric <- cops_inventory_fabric_name(frame$hostname[i])
@@ -272,6 +269,8 @@ cops_inventory_derive <- function(frame) {
       frame$low_bw[i] <- frame$hostname[i]
   }
   attr(frame, "agent_set") <- agent_set
+  # `type` is fully removed — `profile` is the single classification field.
+  frame$type <- NULL
   # Live agents that matched no inventory row — candidates for automatic
   # registration (a new record with basic node info) by the sync step.
   unmatched <- list()
@@ -292,11 +291,11 @@ cops_inventory_derive <- function(frame) {
 #' Persist agent-discovered inventory fields back to the CSV.
 #'
 #' First-time migration rule: when a live agent claims an inventory row, the
-#' values it authoritatively reported (profile, type) overwrite the on-disk
-#' record so racks.csv converges to current reality.  A live agent whose
-#' names match no existing row self-registers: a new record carrying its
-#' hostname, profile and derived type is appended (physical placement and
-#' BMC fields stay blank for the operator to fill).  Physical placement
+#' values it authoritatively reported (profile, hostname) overwrite the
+#' on-disk record so racks.csv converges to current reality.  A live agent
+#' whose names match no existing row self-registers: a new record carrying
+#' its hostname and profile is appended (physical placement and BMC fields
+#' stay blank for the operator to fill).  Physical placement
 #' (rack/ru/height), hostname, and BMC fields of existing rows are
 #' administrator-owned and never rewritten here.  Only rows the agent
 #' actually set are patched; unrelated rows and non-agent heuristic fills
@@ -385,19 +384,21 @@ cops_inventory_match <- function(frame, node) {
 
 #' Derive the internal rack kind from the human-friendly type and hostname.
 #' Canonical files may omit kind (it is redundant with type).
-cops_kind_from_type <- function(type, device) {
+#' Derive the internal rack kind from the asset profile and hostname.
+#' Accepts canonical profile names plus legacy display/type tokens.
+cops_kind_from_profile <- function(profile, device) {
   dev <- tolower(trimws(as.character(device[1])))
-  tp  <- tolower(trimws(as.character(type[1])))
+  tp  <- tolower(trimws(as.character(profile[1])))
   if (is.na(dev)) dev <- ""
   if (is.na(tp))  tp  <- ""
-  type_token <- gsub("[[:space:]_-]+", "", tp)
-  if (tp == "headnode") return("headnode")
-  if (tp == "switch")   return("switch")
-  if (type_token %in% c("rackpdu", "rackmountpdu", "rackmountedpdu", "horizontalpdu"))
-    return("rack_pdu")
-  if (tp == "pdu")      return("pdu")
-  if (tp == "rds" || tp == "storage") return("storage")
-  if (tp == "infra" || tp == "infrastructure") return("infrastructure")
+  token <- gsub("[[:space:]_-]+", "", tp)
+  if (token %in% c("rackpdu", "rackmountpdu", "rackmountedpdu",
+                   "horizontalpdu", "verticalpdu"))
+    return(if (token == "verticalpdu") "pdu" else "rack_pdu")
+  if (tp == "infra") return("infrastructure")
+  kind_names <- gsub("_", "", names(COPS_PROFILE_KIND))
+  hit <- which(kind_names == token)[1]
+  if (!is.na(hit)) return(unname(COPS_PROFILE_KIND[[hit]]))
   if (grepl("cable-management|ipkvm|(^|-)300d($|-)|(^|-)600e($|-)", dev))
     return("infrastructure")
   if (grepl("pdu", dev)) return("pdu")
@@ -451,22 +452,24 @@ cops_load_local_racks <- function(path) {
     parsed$device <- parsed$hostname
   }
 
-  # `type` is no longer a file column — `profile` is canonical.  When a
-  # legacy file still carries type it is used as-is; otherwise type is
-  # derived from profile.  `kind` is the internal rack kind.  node_class
-  # comes from type.
-  if (!("type" %in% names(parsed)) && "profile" %in% names(parsed)) {
-    profs <- tolower(trimws(as.character(parsed$profile)))
-    parsed$type <- vapply(profs, function(p)
-      if (p %in% names(COPS_PROFILE_TYPE)) COPS_PROFILE_TYPE[[p]] else "",
-      character(1))
+  # `profile` is the single classification column.  `kind` is the internal
+  # rack kind derived from it; `node_class` carries the profile value for
+  # downstream node records.  A legacy `type` column, if still present in
+  # the file, seeds a blank profile first.
+  if (!"profile" %in% names(parsed)) parsed$profile <- ""
+  if ("type" %in% names(parsed)) {
+    blank <- !nzchar(trimws(parsed$profile))
+    lt <- tolower(trimws(as.character(parsed$type)))
+    fill <- blank & lt %in% names(COPS_TYPE_PROFILE)
+    parsed$profile[fill] <- unname(COPS_TYPE_PROFILE[lt[fill]])
+    parsed$type <- NULL
   }
-  if ("type" %in% names(parsed) && !("kind" %in% names(parsed))) {
-    parsed$kind <- apply(parsed[, c("type", "device")], 1,
-                         function(x) cops_kind_from_type(x[1], x[2]))
+  if (!("kind" %in% names(parsed))) {
+    parsed$kind <- apply(parsed[, c("profile", "device")], 1,
+                         function(x) cops_kind_from_profile(x[1], x[2]))
   }
-  if ("type" %in% names(parsed) && !("node_class" %in% names(parsed))) {
-    parsed$node_class <- tolower(trimws(parsed$type))
+  if (!("node_class" %in% names(parsed))) {
+    parsed$node_class <- tolower(trimws(parsed$profile))
   }
 
   required <- c("rack", "ru", "device", "kind")
@@ -741,11 +744,11 @@ cops_merge_local_racks <- function(data, local_layout) {
     if (!is.null(loc)) {
       data$nodes[[node_name]]$location <- list(
         rack = loc$rack, rack_unit = loc$ru, height = loc$height)
-      # Apply node class override if set
+      # Apply the inventory profile override if set
       if (!is.null(loc$node_class) && nzchar(loc$node_class)) {
-        data$nodes[[node_name]]$type <- loc$node_class
-        data$nodes[[node_name]]$node_type <- loc$node_class
-        data$nodes[[node_name]]$type_source <- "operator_override"
+        data$nodes[[node_name]]$profile <- loc$node_class
+        data$nodes[[node_name]]$node_profile <- loc$node_class
+        data$nodes[[node_name]]$profile_source <- "operator_override"
         if (loc$node_class == "gpu") data$nodes[[node_name]]$has_gpu <- TRUE
         if (loc$node_class == "cpu") data$nodes[[node_name]]$has_gpu <- FALSE
       }

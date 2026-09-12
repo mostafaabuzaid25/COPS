@@ -246,7 +246,7 @@ cops_node_interfaces <- function(node) {
   hostname <- cops_net_or(node$hostname, "")
   cluster <- cops_net_or(node$cluster, "")
   rack <- cops_net_or(node$rack, "")
-  node_type <- cops_net_or(node$type, "")
+  node_profile <- cops_net_or(node$profile %||% node$type, "")
   bmc_ip <- cops_net_or(node$bmc_ip, "")
 
   inv <- if (!is.null(node$inventory)) node$inventory else list()
@@ -266,7 +266,7 @@ cops_node_interfaces <- function(node) {
       hostname = hostname,
       cluster = cluster,
       rack = rack,
-      node_type = node_type,
+      node_profile = node_profile,
       interface = cops_net_or(nic$name, ""),
       mac = cops_net_or(nic$mac, ""),
       state = tolower(cops_net_or(nic$state, "")),
@@ -478,7 +478,7 @@ cops_network_snapshot_id <- function(data, include_layout = TRUE) {
       rack = if (isTRUE(include_layout)) node$rack else NULL,
       # Hardware type is part of the flow hierarchy even when rack placement
       # and reachability are intentionally excluded from its fingerprint.
-      type = node$type,
+      profile = cops_net_or(node$profile %||% node$type, ""),
       bmc_ip = node$bmc_ip,
       ssh_status = if (isTRUE(include_layout)) node$ssh_status else NULL,
       nics = nics
@@ -999,7 +999,7 @@ cops_network_nodes_edges <- function(model) {
       nid <- paste0("node:", i$hostname)
       if (is.null(seen_nodes[[nid]])) {
         seen_nodes[[nid]] <- TRUE
-        node_group <- if (i$node_type %in% c("GPU", "gpu")) "gpu" else "cpu"
+        node_group <- if (i$node_profile %in% c("GPU", "gpu")) "gpu" else "cpu"
         node_rows[[length(node_rows) + 1L]] <- data.frame(
           id = nid,
           label = i$hostname,

@@ -1545,16 +1545,16 @@ server <- function(input, output, session) {
     ))
   })
 
-  output$commission_custom_type <- renderUI({
-    if (identical(input$commission_type, "custom"))
-      textInput("commission_custom_val", "Custom type",
+  output$commission_custom_profile <- renderUI({
+    if (identical(input$commission_profile, "custom"))
+      textInput("commission_profile_custom", "Custom profile",
                 placeholder = "e.g. storage, network, infrastructure", width = "180px")
     else NULL
   })
 
-  output$edit_ru_custom_type <- renderUI({
-    if (identical(input$edit_ru_type, "custom"))
-      textInput("edit_ru_custom_val", "Custom type",
+  output$edit_ru_custom_profile <- renderUI({
+    if (identical(input$edit_ru_profile, "custom"))
+      textInput("edit_ru_profile_custom", "Custom profile",
                 placeholder = "e.g. storage, network, infrastructure", width = "180px")
     else NULL
   })
@@ -1585,30 +1585,17 @@ server <- function(input, output, session) {
     rack <- cops_or_dash(input$commission_rack, "")
     ru <- as.integer(input$commission_ru)
     height <- as.integer(input$commission_height)
-    node_type <- cops_or_dash(input$commission_type, "gpu")
-    if (!nzchar(node_type)) node_type <- "gpu"
-    # Handle custom type
-    if (identical(node_type, "custom")) {
-      node_type <- tolower(trimws(cops_or_dash(input$commission_custom_val, "")))
-      if (!nzchar(node_type)) {
+    node_profile <- cops_or_dash(input$commission_profile, "gpu")
+    if (!nzchar(node_profile)) node_profile <- "gpu"
+    # Handle custom profile
+    if (identical(node_profile, "custom")) {
+      node_profile <- tolower(trimws(cops_or_dash(input$commission_profile_custom, "")))
+      if (!nzchar(node_profile)) {
         output$commission_result <- renderUI(div(class = "cops-commission-error",
-          "Enter a custom type name."))
+          "Enter a custom profile name."))
         return()
       }
     }
-
-    # Map type to rack CSV kind + node_class
-    kind <- switch(node_type,
-      "headnode" = "headnode",
-      "switch" = "switch",
-      "pdu" = "pdu",
-      "rack_pdu" = "rack_pdu",
-      "network" = "network",
-      "rds" = "storage",
-      "storage" = "storage",
-      "infrastructure" = "infrastructure",
-      "server")  # gpu, cpu, smp, custom -> server
-    node_class <- node_type
 
     if (!nzchar(rack) || is.na(ru) || ru < 1 ||
         is.na(height) || height < 1 || (ru - height + 1) < 1) {
@@ -1642,7 +1629,7 @@ server <- function(input, output, session) {
       row <- data.frame(hostname = base, rack = rack, ru = as.character(ru),
         height = as.character(height), cluster = cluster,
         high_bw = high_bw, low_bw = low_bw, ssh_host = ssh_host,
-        type = toupper(node_class),
+        profile = node_profile,
         bmc_ip = trimws(cops_or_dash(input$commission_bmc_ip, "")),
         bmc_user = trimws(cops_or_dash(input$commission_bmc_user, "")),
         bmc_check = trimws(cops_or_dash(input$commission_bmc_check, "")),
@@ -1657,7 +1644,7 @@ server <- function(input, output, session) {
     }
 
     removeModal()
-    showNotification(sprintf("Commissioned %s: %s U%d (%dU, %s, %s)", base, rack, ru, height, node_type, cluster),
+    showNotification(sprintf("Commissioned %s: %s U%d (%dU, %s, %s)", base, rack, ru, height, node_profile, cluster),
                      type = "message", duration = 3)
   })
 
@@ -1673,9 +1660,9 @@ server <- function(input, output, session) {
     if (length(hit)) {
       row <- inventory[hit[1], , drop = FALSE]
       return(list(rack = row$rack, ru = as.integer(row$ru),
-                  kind = cops_kind_from_type(row$type, row$hostname),
+                  kind = cops_kind_from_profile(row$profile, row$hostname),
                   height = as.integer(row$height), cluster = row$cluster,
-                  node_class = tolower(row$type)))
+                  node_class = tolower(row$profile)))
     }
     NULL
   }
@@ -1707,8 +1694,8 @@ server <- function(input, output, session) {
                         choices = rack_opts, selected = rack_opts[1])
       updateNumericInput(session, "edit_ru_u", value = 1)
       updateNumericInput(session, "edit_ru_height", value = 2)
-      updateSelectInput(session, "edit_ru_type",
-                        choices = COPS_TYPE_CHOICES, selected = "gpu")
+      updateSelectInput(session, "edit_ru_profile",
+                        choices = COPS_PROFILE_CHOICES, selected = "gpu")
     } else {
       showModal(modalDialog(
         title = sprintf("Edit layout: %s", node),
@@ -1735,10 +1722,10 @@ server <- function(input, output, session) {
                         choices = rack_opts, selected = slot$rack)
       updateNumericInput(session, "edit_ru_u", value = slot$ru)
       updateNumericInput(session, "edit_ru_height", value = slot$height)
-      type_val <- if (nzchar(slot$node_class) && slot$node_class %in% unlist(COPS_TYPE_CHOICES)) {
+      prof_val <- if (nzchar(slot$node_class) && slot$node_class %in% unlist(COPS_PROFILE_CHOICES)) {
         slot$node_class
-      } else if (identical(slot$kind, "headnode")) "headnode"
-      else if (identical(slot$kind, "switch")) "switch"
+      } else if (identical(slot$kind, "headnode")) "management"
+      else if (identical(slot$kind, "switch")) "network"
       else if (identical(slot$kind, "pdu")) "pdu"
       else if (identical(slot$kind, "rack_pdu")) "rack_pdu"
       else if (identical(slot$kind, "network")) "network"
@@ -1746,8 +1733,8 @@ server <- function(input, output, session) {
       else if (identical(slot$kind, "infrastructure")) "infrastructure"
       else if (nzchar(slot$node_class)) "custom"
       else "gpu"
-      updateSelectInput(session, "edit_ru_type",
-                        choices = COPS_TYPE_CHOICES, selected = type_val)
+      updateSelectInput(session, "edit_ru_profile",
+                        choices = COPS_PROFILE_CHOICES, selected = prof_val)
     }
   })
 
@@ -1801,14 +1788,14 @@ server <- function(input, output, session) {
                      cops_inventory_match(inventory, new_name))
     existing <- if (length(matched)) inventory[matched[1], , drop = FALSE] else NULL
     if (length(matched)) inventory <- inventory[-matched, , drop = FALSE]
-    new_type <- cops_or_dash(input$edit_ru_type, "gpu")
-    if (!nzchar(new_type)) new_type <- "gpu"
-    # Handle custom type
-    if (identical(new_type, "custom")) {
-      new_type <- tolower(trimws(cops_or_dash(input$edit_ru_custom_val, "")))
-      if (!nzchar(new_type)) {
+    new_profile <- cops_or_dash(input$edit_ru_profile, "gpu")
+    if (!nzchar(new_profile)) new_profile <- "gpu"
+    # Handle custom profile
+    if (identical(new_profile, "custom")) {
+      new_profile <- tolower(trimws(cops_or_dash(input$edit_ru_profile_custom, "")))
+      if (!nzchar(new_profile)) {
         output$edit_ru_result <- renderUI(div(class = "cops-commission-error",
-          "Enter a custom type name."))
+          "Enter a custom profile name."))
         return()
       }
     }
@@ -1820,7 +1807,7 @@ server <- function(input, output, session) {
       high_bw = if (!is.null(existing) && identical(new_name, old_name)) existing$high_bw else generated$slurm,
       low_bw = if (!is.null(existing) && identical(new_name, old_name)) existing$low_bw else generated$ipmi,
       ssh_host = if (!is.null(existing) && identical(new_name, old_name)) existing$ssh_host else "",
-      type = toupper(new_type),
+      profile = tolower(new_profile),
       bmc_ip = if (!is.null(existing)) existing$bmc_ip else "",
       bmc_user = if (!is.null(existing)) existing$bmc_user else "",
       bmc_check = if (!is.null(existing)) existing$bmc_check else "",
@@ -1833,7 +1820,7 @@ server <- function(input, output, session) {
     }
     layout_trigger(layout_trigger() + 1)
     removeModal()
-    showNotification(sprintf("Saved %s: %s U%d (%dU, %s, %s)", new_name, new_rack, new_ru, new_height, new_type, new_cluster),
+    showNotification(sprintf("Saved %s: %s U%d (%dU, %s, %s)", new_name, new_rack, new_ru, new_height, new_profile, new_cluster),
                      type = "message", duration = 3)
   })
 
@@ -2500,7 +2487,7 @@ server <- function(input, output, session) {
             cops_kv("Node", node_name),
             cops_kv("Rack / RU", sprintf("%s / U%d", slot$rack, slot$ru)),
             cops_kv("Height", sprintf("%dU", slot$height)),
-            cops_kv("Type", toupper(cops_or_dash(slot$node_class, slot$kind))),
+            cops_kv("Profile", toupper(cops_or_dash(slot$node_class, slot$kind))),
             cops_kv("Cluster", cops_or_dash(slot$cluster, "unassigned")),
             cops_kv("Status", "Node not found in current snapshot. It may be powered off, undiscovered, or decommissioned.")
           )
@@ -2808,14 +2795,14 @@ server <- function(input, output, session) {
     rows <- lapply(data$nodes, function(n) {
       loc <- n$location
       if (is.null(loc)) loc <- list(rack = NULL, rack_unit = NULL)
-      node_type <- cops_or_dash(n$type)
-      if (!nzchar(node_type)) {
+      node_profile <- cops_or_dash(n$profile %||% n$type)
+      if (!nzchar(node_profile)) {
         nm <- tolower(cops_or_dash(n$node))
-        if (grepl("gput|dgxt|cgput|aisct|aisciit|cradle", nm)) node_type <- "GPU"
-        else if (grepl("smpt", nm)) node_type <- "SMP"
-        else if (grepl("dtn|hpc|transfer", nm)) node_type <- "Storage/DTN"
-        else if (grepl("comp|aisc[0-9]|aiscii", nm)) node_type <- "CPU"
-        else node_type <- "Other"
+        if (grepl("gput|dgxt|cgput|aisct|aisciit|cradle", nm)) node_profile <- "GPU"
+        else if (grepl("smpt", nm)) node_profile <- "SMP"
+        else if (grepl("dtn|hpc|transfer", nm)) node_profile <- "Storage/DTN"
+        else if (grepl("comp|aisc[0-9]|aiscii", nm)) node_profile <- "CPU"
+        else node_profile <- "Other"
       }
       bmc_ip <- cops_inventory_bmc_ip(cops_or_dash(n$node), n)
       bmc_st <- cops_inventory_status(n$bmc)
@@ -2824,7 +2811,7 @@ server <- function(input, output, session) {
       data.frame(
         Node        = cops_or_dash(n$node),
         Cluster     = cops_cluster_display(cops_or_dash(n$cluster)),
-        Type        = node_type,
+        Profile     = node_profile,
         BMC         = bmc_st$label,
         `BMC IP`    = if (nzchar(bmc_ip)) bmc_ip else "—",
         SSH         = ssh_st$label,
@@ -2923,7 +2910,8 @@ server <- function(input, output, session) {
         Rack = cops_retired_text(inventory$rack, "—"),
         RU = cops_retired_text(inventory$ru, "—"),
         Cluster = cops_cluster_display(cops_retired_text(inventory$cluster, cops_retired_text(snapshot$cluster, "—"))),
-        Type = cops_retired_text(inventory$type, cops_retired_text(snapshot$type, "—")),
+        Profile = cops_retired_text(inventory$profile,
+              cops_retired_text(snapshot$profile, cops_retired_text(snapshot$type, "—"))),
         Model = cops_retired_text(hardware$model, cops_retired_text(hardware$product_name, "—")),
         Serial = cops_retired_text(hardware$serial, cops_retired_text(hardware$serial_number, "—")),
         `Final Snapshot` = cops_retired_text(snapshot$collected_at, "—"),
@@ -3059,8 +3047,9 @@ server <- function(input, output, session) {
                           rows = 4, resize = "vertical",
                           placeholder = "One hostname or alias per line"),
             div(class = "cops-retired-form-row",
-              textInput("retired_form_type", "Asset type",
-                        value = cops_retired_text(row$type, cops_retired_text(snapshot$type, "UNKNOWN"))),
+              textInput("retired_form_profile", "Profile",
+                        value = cops_retired_text(row$profile,
+              cops_retired_text(snapshot$profile, cops_retired_text(snapshot$type, "UNKNOWN")))),
               textInput("retired_form_cluster", "Cluster / group",
                         value = cops_retired_text(row$cluster, cops_retired_text(snapshot$cluster)))
             )
@@ -3144,7 +3133,7 @@ server <- function(input, output, session) {
     fields <- list(
       asset_name = input$retired_form_asset_name,
       aliases = input$retired_form_aliases,
-      type = input$retired_form_type,
+      profile = input$retired_form_profile,
       cluster = input$retired_form_cluster,
       rack = input$retired_form_rack,
       ru = input$retired_form_ru,
@@ -5402,60 +5391,43 @@ server <- function(input, output, session) {
       }, error = function(e) "root")
     } else "root"
 
-    lines <- readLines(racks_path, warn = FALSE)
-    header <- "HOSTNAME,RACK,RU,HEIGHT,TYPE,CLUSTER,HIGH-BW,LOW-BW,SSH-HOST,BMC IP,BMC USER,BMC Check"
+    # Canonical frame: hostname,rack,ru,height,profile + live-derived
+    # cluster/routes — `type` is gone, profile is the single classification.
+    inv <- cops_inventory_frame(racks_path)
+    if (is.null(inv)) return("")
+    header <- "HOSTNAME,RACK,RU,HEIGHT,PROFILE,CLUSTER,HIGH-BW,LOW-BW,SSH-HOST,BMC IP,BMC USER,BMC Check"
     exported <- c(exported, header)
-    for (line in lines) {
-      trimmed <- trimws(line)
-      if (startsWith(trimmed, "#") || !nzchar(trimmed) || startsWith(trimmed, "rack,")) next
-      fields <- strsplit(trimmed, ",")[[1]]
-      fields <- trimws(fields)
-      if (length(fields) < 3) next
-      rack <- fields[1]
-      ru <- fields[2]
-      device <- fields[3]
-      kind <- if (length(fields) >= 4) tolower(fields[4]) else "server"
-      height <- if (length(fields) >= 5) fields[5] else "1"
-      cluster <- if (length(fields) >= 6) fields[6] else ""
-      # Map kind to type
-      dev_type <- ""
-      if (kind == "headnode") dev_type <- "HEADNODE"
-      else if (kind == "switch" || kind == "network") dev_type <- "SWITCH"
-      else if (kind == "pdu") dev_type <- "PDU"
-      else if (kind == "storage") dev_type <- "STORAGE"
-      else if (kind == "infrastructure") dev_type <- "INFRA"
-      else if (kind == "server") {
-        if (grepl("gput|dgxt|aisct|aisciit|cradle", device, ignore.case = TRUE)) dev_type <- "GPU"
-        else if (grepl("smpt", device, ignore.case = TRUE)) dev_type <- "SMP"
-        else dev_type <- "CPU"
-      }
+    for (i in seq_len(nrow(inv))) {
+      device <- trimws(inv$hostname[i])
+      if (!nzchar(device)) next
+      rack <- trimws(inv$rack[i])
+      ru <- trimws(inv$ru[i])
+      height <- trimws(inv$height[i])
+      profile <- trimws(inv$profile[i])
+      cluster <- trimws(inv$cluster[i])
+      high_bw <- trimws(inv$high_bw[i])
+      low_bw <- trimws(inv$low_bw[i])
+      ssh_host <- trimws(inv$ssh_host[i])
+      ipmi_ip <- trimws(inv$bmc_ip[i])
+      bmc_user <- trimws(inv$bmc_user[i])
+      bmc_check <- trimws(inv$bmc_check[i])
       # Determine base name for hosts lookup
       base_name <- device
       if (grepl("t[0-9]", device)) {
         base_name <- sub("t(?=[0-9])", "", device, perl = TRUE)
       }
-      # Look up in node_hosts for high_bw, low_bw, ipmi_ip
       host_rec <- node_hosts[[base_name]]
-      if (is.null(host_rec)) {
-        # Try device name directly
-        host_rec <- node_hosts[[device]]
-      }
+      if (is.null(host_rec)) host_rec <- node_hosts[[device]]
       if (!is.null(host_rec)) {
-        high_bw <- host_rec$high_bw
-        low_bw <- host_rec$low_bw
-        ssh_host <- if (!is.null(host_rec$ssh_host)) as.character(host_rec$ssh_host) else high_bw
-        ipmi_ip <- host_rec$ipmi_ip
-      } else {
-        # Fallback: derive from name pattern
-        high_bw <- device
-        low_bw <- device
-        ssh_host <- device
-        if (grepl("t[0-9]", device)) {
-          low_bw <- sub("t(?=[0-9])", "", device, perl = TRUE)
-        } else if (grepl("^(comp|smp|gpu|cgpu|aisc|aiscii)[0-9]", device)) {
-          high_bw <- sub("([a-z]+)([0-9])", "\\1t\\2", device, perl = TRUE)
-        }
-        ipmi_ip <- ""
+        if (!nzchar(high_bw)) high_bw <- host_rec$high_bw
+        if (!nzchar(low_bw)) low_bw <- host_rec$low_bw
+        if (!nzchar(ssh_host))
+          ssh_host <- if (!is.null(host_rec$ssh_host)) as.character(host_rec$ssh_host) else high_bw
+        if (!nzchar(ipmi_ip)) ipmi_ip <- host_rec$ipmi_ip
+        if (!nzchar(bmc_user) && !is.null(host_rec$bmc_user))
+          bmc_user <- as.character(host_rec$bmc_user)
+        if (!nzchar(bmc_check) && !is.null(host_rec$bmc_check))
+          bmc_check <- as.character(host_rec$bmc_check)
       }
       # IPMI IP: prefer node_hosts, then BMC map
       if (!nzchar(ipmi_ip)) {
@@ -5465,12 +5437,9 @@ server <- function(input, output, session) {
           ipmi_ip <- bmc_map[[low_bw]]
         }
       }
-      # BMC user/check come from the fetch result, otherwise leave blank/fail
-      bmc_user <- if (!is.null(host_rec) && !is.null(host_rec$bmc_user)) as.character(host_rec$bmc_user) else ""
-      bmc_check <- if (!is.null(host_rec) && !is.null(host_rec$bmc_check)) as.character(host_rec$bmc_check) else ""
       exported <- c(exported, sprintf("%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s",
-        device, rack, ru, height, dev_type, cluster, high_bw, low_bw, ssh_host, ipmi_ip, bmc_user,
-        bmc_check))
+        device, rack, ru, height, profile, cluster, high_bw, low_bw, ssh_host,
+        ipmi_ip, bmc_user, bmc_check))
     }
     paste(exported, collapse = "\n")
   })
@@ -7567,26 +7536,12 @@ server <- function(input, output, session) {
       # operator assigns physical placement.
       ru <- suppressWarnings(as.integer(parsed$ru[i]))
 
-      kind <- cops_kind_from_type(parsed$type[i], hostname)
+      kind <- cops_kind_from_profile(parsed$profile[i], hostname)
       height <- suppressWarnings(as.integer(parsed$height[i]))
       cluster <- trimws(parsed$cluster[i])
       high_bw <- trimws(parsed$high_bw[i])
       low_bw  <- trimws(parsed$low_bw[i])
       ssh_host <- trimws(parsed$ssh_host[i])
-
-      dev_type <- toupper(trimws(parsed$type[i]))
-      if (is.na(dev_type) || !nzchar(dev_type)) {
-        if (kind == "headnode") dev_type <- "HEADNODE"
-        else if (kind %in% c("switch", "network")) dev_type <- "SWITCH"
-        else if (kind == "pdu") dev_type <- "PDU"
-        else if (kind == "storage") dev_type <- "STORAGE"
-        else if (kind == "infrastructure") dev_type <- "INFRA"
-        else if (kind == "server") {
-          if (grepl("gput|dgxt|aisct|aisciit|cradle", hostname, ignore.case = TRUE)) dev_type <- "GPU"
-          else if (grepl("smpt", hostname, ignore.case = TRUE)) dev_type <- "SMP"
-          else dev_type <- "CPU"
-        }
-      }
 
       # Resolve high/low BW and IPMI IP from fetch or derive
       base_name <- hostname
@@ -7631,7 +7586,6 @@ server <- function(input, output, session) {
         high_bw = high_bw,
         low_bw = low_bw,
         ssh_host = ssh_host,
-        type = dev_type,
         profile = trimws(parsed$profile[i]),
         bmc_ip = parsed$bmc_ip[i],
         bmc_user = parsed$bmc_user[i],
@@ -7904,9 +7858,8 @@ server <- function(input, output, session) {
       textInput("inv_form_rack", "Rack", value = "", placeholder = "e.g. RACK-01"),
       textInput("inv_form_ru", "RU", value = "", placeholder = "e.g. 36"),
       textInput("inv_form_height", "Height (U)", value = "", placeholder = "e.g. 1"),
-      textInput("inv_form_type", "Type", value = "", placeholder = "e.g. CPU"),
       textInput("inv_form_profile", "Profile", value = "",
-                placeholder = "e.g. cpu / gpu / smp / storage / management (agent overrides)"),
+                placeholder = "e.g. cpu / gpu / smp / storage / network / pdu / management"),
       textInput("inv_form_bmc_ip", "BMC IP", value = "", placeholder = "e.g. 10.0.0.1"),
       textInput("inv_form_bmc_user", "BMC User", value = "", placeholder = "e.g. root"),
       textInput("inv_form_bmc_check", "BMC Check", value = "", placeholder = "e.g. lanplus / OK / FAIL")
@@ -8078,8 +8031,8 @@ server <- function(input, output, session) {
     rack      <- trimws(input$inv_form_rack)
     ru        <- suppressWarnings(as.integer(trimws(input$inv_form_ru)))
     height    <- suppressWarnings(as.integer(trimws(input$inv_form_height)))
-    type      <- toupper(trimws(input$inv_form_type))
     profile   <- tolower(trimws(input$inv_form_profile %||% ""))
+    if (identical(profile, "compute")) profile <- "cpu"
     bmc_ip    <- trimws(input$inv_form_bmc_ip)
     bmc_user  <- trimws(input$inv_form_bmc_user)
     bmc_check <- trimws(input$inv_form_bmc_check)
@@ -8098,8 +8051,8 @@ server <- function(input, output, session) {
     if (is.na(height) || height < 1) {
       height <- 1
     }
-    if (!nzchar(type)) {
-      showNotification("Type is required", type = "error")
+    if (!nzchar(profile)) {
+      showNotification("Profile is required", type = "error")
       return()
     }
 
@@ -8116,19 +8069,22 @@ server <- function(input, output, session) {
       fields <- strsplit(trimmed, ",")[[1]]
       # Skip the row being edited (overwrite)
       if (!is.null(edit_idx) && length(fields) >= 1 && trimws(fields[1]) == edit_idx) next
-      out <- c(out, trimmed)
+      # Migrate legacy rows carrying the removed `type` column (position 5).
+      if (length(fields) == length(COPS_INVENTORY_FILE_COLUMNS) + 1L)
+        fields <- fields[-5L]
+      out <- c(out, paste(trimws(fields), collapse = ","))
     }
     # Add the new/edited row in canonical file order — identity columns are
     # derived live from the agent registry, never persisted here.
     out <- c(out, paste(
-      c(hostname, rack, as.integer(ru), as.integer(height), type,
+      c(hostname, rack, as.integer(ru), as.integer(height),
         profile, bmc_ip, bmc_user, bmc_check),
       collapse = ","))
     writeLines(out, racks_path)
     layout_trigger(layout_trigger() + 1)
     inv_table_trigger(inv_table_trigger() + 1)
     removeModal()
-    showNotification(sprintf("Saved %s: %s U%d (%dU, %s)", hostname, rack, ru, height, type),
+    showNotification(sprintf("Saved %s: %s U%d (%dU, %s)", hostname, rack, ru, height, profile),
                      type = "message", duration = 3)
   })
 
@@ -8176,7 +8132,9 @@ server <- function(input, output, session) {
         errors <- c(errors, sprintf("Line %d: need at least hostname,rack,ru (got %d fields)", i, length(fields)))
         next
       }
-      # Pad to canonical width; do not accept extra fields
+      # Legacy rows carrying the removed `type` column are tolerated —
+      # field 5 is dropped.  Anything wider is rejected.
+      if (length(fields) == n_cols + 1L) fields <- fields[-5L]
       if (length(fields) > n_cols) {
         errors <- c(errors, sprintf("Line %d: too many fields (got %d, expected %d)", i, length(fields), n_cols))
         next
@@ -8209,7 +8167,6 @@ server <- function(input, output, session) {
         rack_val   <- frame$rack[idx]
         ru_val     <- frame$ru[idx]
         hgt_val    <- frame$height[idx]
-        type_val   <- frame$type[idx]
         prof_val   <- frame$profile[idx]
         bmc_ip_val <- frame$bmc_ip[idx]
         bmc_user_val <- frame$bmc_user[idx]
@@ -8230,7 +8187,6 @@ server <- function(input, output, session) {
             textInput("inv_form_rack", "Rack", value = as.character(rack_val)),
             textInput("inv_form_ru", "RU", value = as.character(ru_val)),
             textInput("inv_form_height", "Height (U)", value = as.character(hgt_val)),
-            textInput("inv_form_type", "Type", value = as.character(type_val)),
             textInput("inv_form_profile", "Profile", value = as.character(prof_val)),
             textInput("inv_form_bmc_ip", "BMC IP", value = as.character(bmc_ip_val)),
             textInput("inv_form_bmc_user", "BMC User", value = as.character(bmc_user_val)),
@@ -8307,7 +8263,8 @@ server <- function(input, output, session) {
       showNotification("No valid rows found", type = "error")
       return()
     }
-    # Parse each line in the canonical 9-column file format
+    # Parse each line in the canonical file format (a legacy `type` column
+    # at position 5 is tolerated and dropped).
     n_cols <- length(COPS_INVENTORY_FILE_COLUMNS)
     rows <- list()
     bmc_entries <- list()
@@ -8319,6 +8276,7 @@ server <- function(input, output, session) {
         errors <- c(errors, sprintf("Line %d: need at least hostname,rack,ru (got %d fields)", i, length(fields)))
         next
       }
+      if (length(fields) == n_cols + 1L) fields <- fields[-5L]
       if (length(fields) > n_cols) {
         errors <- c(errors, sprintf("Line %d: too many fields (got %d, expected %d)", i, length(fields), n_cols))
         next
@@ -8336,16 +8294,15 @@ server <- function(input, output, session) {
       }
       height <- suppressWarnings(as.integer(fields[4]))
       if (is.na(height) || height < 1) height <- 1
-      dev_type <- toupper(fields[5])
-      kind <- cops_kind_from_type(dev_type, device)
-      profile <- tolower(fields[6])
-      ipmi_ip <- trimws(fields[7])
-      ipmi_user <- trimws(fields[8])
+      profile <- tolower(fields[5])
+      if (identical(profile, "compute")) profile <- "cpu"
+      ipmi_ip <- trimws(fields[6])
+      ipmi_user <- trimws(fields[7])
       rows[[length(rows) + 1]] <- list(
         hostname = device, rack = fields[2], ru = ru,
-        height = height, type = dev_type, profile = profile,
+        height = height, profile = profile,
         bmc_ip = ipmi_ip, bmc_user = ipmi_user,
-        bmc_check = fields[9])
+        bmc_check = fields[8])
       # Build BMC map entry if IP is provided
       if (nzchar(ipmi_ip)) {
         bmc_entries[[device]] <- ipmi_ip
@@ -8371,7 +8328,7 @@ server <- function(input, output, session) {
     for (r in rows) {
       csv_lines <- c(csv_lines, paste(c(
         r$hostname, r$rack, as.integer(r$ru), as.integer(r$height),
-        r$type, r$profile, r$bmc_ip, r$bmc_user,
+        r$profile, r$bmc_ip, r$bmc_user,
         r$bmc_check), collapse = ","))
     }
     tmp <- tempfile(pattern = ".racks.verify.", tmpdir = dirname(racks_path))

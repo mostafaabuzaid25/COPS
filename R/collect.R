@@ -943,8 +943,8 @@ cops_collect_nodes <- function(racks = NULL) {
     cluster <- cops_node_cluster(host, node_clusters, racks = servers)
     ssh_head <- if (!is.null(cluster)) cops_cluster_head_node(cluster, clusters_cfg) else ""
     if (is.null(ssh_head)) ssh_head <- ""
-    node_type <- if ("type" %in% names(servers)) cops_clean_scalar(servers$type[i]) else "cpu"
-    writeLines(paste(c(host, bmc_ip, ssh_target, ssh_head, node_type), collapse = "\t"), con)
+    node_profile <- if ("profile" %in% names(servers)) cops_clean_scalar(servers$profile[i]) else "cpu"
+    writeLines(paste(c(host, bmc_ip, ssh_target, ssh_head, node_profile), collapse = "\t"), con)
   }
   close(con)
 
@@ -1181,8 +1181,8 @@ cops_collect_nodes <- function(racks = NULL) {
       cluster <- cops_node_cluster(host, node_clusters, racks = servers)
       ssh_head <- if (!is.null(cluster)) cops_cluster_head_node(cluster, clusters_cfg) else ""
       if (is.null(ssh_head)) ssh_head <- ""
-      node_type <- if ("type" %in% names(servers)) cops_clean_scalar(servers$type[i]) else "cpu"
-      writeLines(paste(c(host, bmc_ip, ssh_target, ssh_head, node_type), collapse = "\t"), con)
+      node_profile <- if ("profile" %in% names(servers)) cops_clean_scalar(servers$profile[i]) else "cpu"
+      writeLines(paste(c(host, bmc_ip, ssh_target, ssh_head, node_profile), collapse = "\t"), con)
     }
     close(con)
 
@@ -1271,8 +1271,8 @@ cops_read_inventory <- function(path = COPS_RACKS_PATH) {
   if (exists("cops_inventory_derive", mode = "function")) {
     df <- tryCatch(cops_inventory_derive(df), error = function(e) df)
   }
-  # Normalize type to lower case for classification.
-  if ("type" %in% names(df)) df$type <- tolower(df$type)
+  # Normalize profile to lower case for classification.
+  if ("profile" %in% names(df)) df$profile <- tolower(df$profile)
   # Defense in depth: an archived asset is never a collection target, even if
   # a stale or manually restored CSV row temporarily still references it.
   if (exists("cops_retired_filter_inventory", mode = "function")) {
@@ -1346,9 +1346,12 @@ cops_bmc_map_entries <- function(path = NULL) {
 
 cops_inventory_servers <- function(df, require_bmc = TRUE) {
   if (is.null(df)) return(character(0))
-  type <- if ("type" %in% names(df)) tolower(df$type) else ""
+  profile <- if ("profile" %in% names(df)) tolower(df$profile) else ""
   bmc <- if ("bmc_ip" %in% names(df)) vapply(df$bmc_ip, cops_clean_scalar, "") else rep("", nrow(df))
-  managed <- type %in% c("cpu", "gpu", "smp", "headnode", "rds", "storage")
+  managed <- profile %in% c("cpu", "compute", "gpu", "smp", "headnode",
+                            "management", "cluster-head", "cluster-login",
+                            "login", "controller", "dtn", "storage", "rds",
+                            "hypervisor", "vm-guest", "generic", "auto")
   # The canonical BMC map remains an accepted address source. Requiring the
   # denormalized racks.csv field alone silently removed previously monitored
   # controllers from collection whenever that field was blank or malformed.
@@ -4084,7 +4087,7 @@ cops_merge_collection <- function() {
       hostname = hostname,
       rack = if ("rack" %in% names(racks)) cops_clean_scalar(racks$rack[i]) else "",
       ru = if ("ru" %in% names(racks)) cops_clean_scalar(racks$ru[i]) else "",
-      type = if ("type" %in% names(racks)) toupper(cops_clean_scalar(racks$type[i])) else "",
+      profile = if ("profile" %in% names(racks)) toupper(cops_clean_scalar(racks$profile[i])) else "",
       cluster = if ("cluster" %in% names(racks)) cops_clean_scalar(racks$cluster[i]) else "",
       high_bw = if ("high_bw" %in% names(racks)) cops_clean_scalar(racks$high_bw[i]) else "",
       low_bw = if ("low_bw" %in% names(racks)) cops_clean_scalar(racks$low_bw[i]) else "",

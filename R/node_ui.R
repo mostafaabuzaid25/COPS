@@ -320,11 +320,11 @@ cops_tab_overview <- function(node, agent_detail = NULL) {
       cops_ds_kv("Node", node$node),
       cops_ds_kv("Rack / RU", loc),
       if (isTRUE(slurm_applicable)) cops_ds_kv("Cluster", cops_or_dash(node$cluster)) else NULL,
-      cops_ds_kv("Type", cops_or_dash(node$type)),
-      if (!is.null(node$type_source) && nzchar(node$type_source))
-        cops_ds_kv("Type source", cops_or_dash(node$type_source)) else NULL,
+      cops_ds_kv("Profile", cops_or_dash(node$profile %||% node$type)),
+      if (!is.null(node$profile_source) && nzchar(node$profile_source))
+        cops_ds_kv("Profile source", cops_or_dash(node$profile_source)) else NULL,
       if (!is.null(node$type_conflict))
-        cops_ds_kv("Type conflict", span(class = "cops-ds-text-warn", node$type_conflict)) else NULL,
+        cops_ds_kv("Profile conflict", span(class = "cops-ds-text-warn", node$type_conflict)) else NULL,
       if (!is.null(os$name) && nzchar(os$name)) {
         os_label <- if (!is.null(os$version) && nzchar(os$version)) paste(os$name, os$version) else os$name
         cops_ds_kv("OS", os_label)
@@ -1367,16 +1367,19 @@ cops_generate_names <- function(base) {
   list(base = base, slurm = slurm, ipmi = ipmi)
 }
 
-# Shared type choices for commission and edit modals.
-COPS_TYPE_CHOICES <- c(
+# Shared profile choices for commission and edit modals.  `profile` is the
+# single asset classification field — it covers agent roles and device
+# roles (network, pdu, rack_pdu, infrastructure) alike.
+COPS_PROFILE_CHOICES <- c(
   "GPU" = "gpu",
   "CPU" = "cpu",
   "SMP" = "smp",
-  "HEADNODE" = "headnode",
-  "SWITCH" = "switch",
+  "Management / Headnode" = "management",
+  "Network / Switch" = "network",
   "Vertical PDU (0U)" = "pdu",
   "Rack-mounted PDU" = "rack_pdu",
-  "STORAGE" = "storage",
+  "Storage" = "storage",
+  "Infrastructure" = "infrastructure",
   "Other (custom)" = "custom")
 
 # Build rack name choices from the loaded layout.
@@ -1405,10 +1408,10 @@ cops_commission_modal <- function(rack, ru, height, rack_choices = character(0))
       fluidRow(
         column(6, selectInput("commission_cluster", "Cluster",
                  choices = cluster_opts, selected = "unassigned", width = "100%")),
-        column(6, selectInput("commission_type", "Type",
-                 choices = COPS_TYPE_CHOICES, selected = "gpu", width = "100%"))
+        column(6, selectInput("commission_profile", "Profile",
+                 choices = COPS_PROFILE_CHOICES, selected = "gpu", width = "100%"))
       ),
-      uiOutput("commission_custom_type"),
+      uiOutput("commission_custom_profile"),
       textInput("commission_base", "Hostname",
                 placeholder = "e.g. comp333", width = "100%"),
       uiOutput("commission_names"),
@@ -1438,19 +1441,17 @@ cops_commission_modal <- function(rack, ru, height, rack_choices = character(0))
 
 cops_edit_ru_modal <- function(node, rack, ru, height, kind = "server", cluster = "", node_class = "",
                               rack_choices = character(0)) {
-  # Map kind+node_class to a single type value for the dropdown
-  type_val <- if (nzchar(node_class) && node_class %in% unlist(COPS_TYPE_CHOICES)) {
+  # Map kind+node_class (the stored profile) to a dropdown selection
+  prof_val <- if (nzchar(node_class) && node_class %in% unlist(COPS_PROFILE_CHOICES)) {
     node_class
   } else if (identical(kind, "headnode")) {
-    "headnode"
-  } else if (identical(kind, "switch")) {
-    "switch"
+    "management"
+  } else if (identical(kind, "switch") || identical(kind, "network")) {
+    "network"
   } else if (identical(kind, "pdu")) {
     "pdu"
   } else if (identical(kind, "rack_pdu")) {
     "rack_pdu"
-  } else if (identical(kind, "network")) {
-    "network"
   } else if (identical(kind, "storage")) {
     "storage"
   } else if (identical(kind, "infrastructure")) {
@@ -1487,10 +1488,10 @@ cops_edit_ru_modal <- function(node, rack, ru, height, kind = "server", cluster 
                    choices = cluster_opts,
                    selected = cluster_sel,
                    width = "180px"),
-      selectInput("edit_ru_type", "Type",
-                   choices = COPS_TYPE_CHOICES,
-                   selected = type_val, width = "180px"),
-      uiOutput("edit_ru_custom_type"),
+      selectInput("edit_ru_profile", "Profile",
+                   choices = COPS_PROFILE_CHOICES,
+                   selected = prof_val, width = "180px"),
+      uiOutput("edit_ru_custom_profile"),
       uiOutput("edit_ru_result")
     )
   )
@@ -1572,7 +1573,7 @@ cops_node_header <- function(node, retired = FALSE, agent = NULL) {
             style = sprintf("--node-cluster-color:%s;", cluster_color), cluster) else NULL),
         div(class = "cops-ds-drawer-sub",
           span(icon("location-dot"), loc),
-          span(icon("microchip"), toupper(cops_or_dash(node$type, "unknown type"))),
+          span(icon("microchip"), toupper(cops_or_dash(node$profile %||% node$type, "unknown profile"))),
           span(icon("clock"), paste("freshest source", freshest)))
       )),
     div(class = "cops-node-hero-status",
@@ -1632,7 +1633,7 @@ cops_tab_retirement <- function(record) {
       cops_kv("Rack / RU", sprintf("%s / U%s", cops_or_dash(row$rack, "—"), cops_or_dash(row$ru, "—"))),
       cops_kv("Height", if (nzchar(cops_or_dash(row$height, ""))) paste0(row$height, "U") else "—"),
       cops_kv("Cluster", cops_or_dash(row$cluster, "—")),
-      cops_kv("Type", cops_or_dash(row$type, "—")),
+      cops_kv("Profile", cops_or_dash(row$profile %||% row$type, "—")),
       cops_kv("High-bandwidth name", cops_or_dash(row$high_bw, "—")),
       cops_kv("Low-bandwidth name", cops_or_dash(row$low_bw, "—")),
       cops_kv("SSH host", cops_or_dash(row$ssh_host, "—")),

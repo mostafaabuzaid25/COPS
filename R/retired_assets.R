@@ -171,7 +171,8 @@ cops_retired_record_from_fields <- function(fields, actor = "", existing = NULL)
   ru <- cops_retired_form_number(fields$ru, "Rack unit", 1L, 100L)
   height <- cops_retired_form_number(fields$height, "Height", 1L, 100L, "1")
   cluster <- cops_retired_text(fields$cluster)
-  type <- toupper(cops_retired_text(fields$type, "UNKNOWN"))
+  profile <- tolower(cops_retired_text(fields$profile,
+                             cops_retired_text(fields$type, "unknown")))
   aliases <- unique(c(asset_name, cops_retired_form_aliases(fields$aliases),
                       cops_retired_text(fields$high_bw),
                       cops_retired_text(fields$low_bw),
@@ -187,7 +188,7 @@ cops_retired_record_from_fields <- function(fields, actor = "", existing = NULL)
     high_bw = cops_retired_text(fields$high_bw),
     low_bw = cops_retired_text(fields$low_bw),
     ssh_host = cops_retired_text(fields$ssh_host),
-    type = type,
+    profile = profile,
     bmc_ip = cops_retired_text(fields$bmc_ip),
     bmc_user = cops_retired_text(fields$bmc_user),
     bmc_check = cops_retired_text(fields$bmc_check)
@@ -197,7 +198,8 @@ cops_retired_record_from_fields <- function(fields, actor = "", existing = NULL)
   snapshot$node <- asset_name
   snapshot$hostname <- asset_name
   snapshot$cluster <- cluster
-  snapshot$type <- type
+  snapshot$profile <- profile
+  snapshot$type <- NULL
   if (is.null(snapshot$collected_at)) snapshot$collected_at <- retired_at
   snapshot$location <- modifyList(
     if (is.list(snapshot$location)) snapshot$location else list(),
@@ -448,7 +450,10 @@ cops_retired_node <- function(record) {
   node$node <- cops_retired_text(node$node, cops_retired_text(node$hostname, record$asset_name))
   node$hostname <- cops_retired_text(node$hostname, node$node)
   node$cluster <- cops_retired_text(node$cluster, cops_retired_text(row$cluster))
-  node$type <- cops_retired_text(node$type, cops_retired_text(row$type, "unknown"))
+  node$profile <- cops_retired_text(node$profile,
+    cops_retired_text(node$type, cops_retired_text(row$profile,
+      cops_retired_text(row$type, "unknown"))))
+  node$type <- NULL
   if (is.null(node$location)) {
     node$location <- list(rack = cops_retired_text(row$rack), rack_unit = cops_retired_text(row$ru),
                           height = cops_retired_text(row$height))

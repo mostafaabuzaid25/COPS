@@ -194,9 +194,10 @@ cops_custom_rule_scope_targets <- function(rule, data = NULL) {
     if (!nzchar(target) && !is.null(node$ssh)) target <- cops_or_dash(node$ssh$target, "")
     if (!nzchar(target)) target <- cops_or_dash(node$high_bw, "")
     if (!nzchar(target)) target <- hostname
-    type <- toupper(cops_or_dash(node$type, ""))
+    profile <- toupper(cops_or_dash(node$profile %||% node$type, ""))
     ssh_managed <- nzchar(cops_or_dash(node$ssh_host, "")) ||
-      type %in% c("CPU", "GPU", "STORAGE", "HEADNODE", "SMP")
+      profile %in% c("CPU", "GPU", "STORAGE", "HEADNODE", "SMP", "MANAGEMENT",
+                     "CLUSTER-HEAD", "CONTROLLER")
     data.frame(Hostname = hostname, Target = target, SSHManaged = ssh_managed,
                stringsAsFactors = FALSE)
   })

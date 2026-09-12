@@ -22,7 +22,10 @@ PROFILES = ("compute", "login", "controller", "vm-guest", "hypervisor",
             "generic",
             # Operator-facing node roles (map onto the same collector sets)
             "management", "cluster-head", "cluster-login",
-            "cpu", "gpu", "storage", "smp", "oob", "dtn")
+            "cpu", "gpu", "storage", "smp", "oob", "dtn",
+            # Device roles — inventory classification merged into profile
+            # (switches, PDUs and rack infrastructure can carry an agent).
+            "network", "pdu", "rack_pdu", "infrastructure", "headnode")
 
 # Role name -> collector profile (setup accepts either form; the stored
 # profile is the role name so the fleet UI shows the operator's intent).
@@ -32,6 +35,10 @@ ROLE_PROFILE = {
     "cluster-login": "login",
     "cpu": "compute", "gpu": "compute", "storage": "compute",
     "smp": "compute", "auto": "generic",
+    # Device roles run the out-of-band collector surface (host health +
+    # SEL only — no workload/scheduler data).
+    "network": "oob", "pdu": "oob", "rack_pdu": "oob",
+    "infrastructure": "oob", "headnode": "controller",
 }
 
 # Collectors each profile enables.  "base" is implicit for all profiles.

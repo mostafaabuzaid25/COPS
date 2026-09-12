@@ -375,7 +375,8 @@ cops_pdf_draw_rack <- function(rack, x, y, w, h, nodes, mode, theme = COPS_PDF_T
 
     resolved <- if (nzchar(device)) tryCatch(cops_resolve_node(device, nodes), error = function(e) NULL) else NULL
     node <- if (!is.null(resolved)) nodes[[resolved]] else NULL
-    node_type <- if (!is.null(node)) cops_rack_scalar(node$type, slot$node_class) else
+    node_type <- if (!is.null(node))
+      cops_rack_scalar(node$profile %||% node$type, slot$node_class) else
       cops_rack_scalar(slot$node_class, kind)
     type_color <- if (is_bw) '#222222' else cops_type_color(node_type)
     slot_fill <- if (is_server) {

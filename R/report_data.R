@@ -134,8 +134,10 @@ cops_flatten_node <- function(hostname, node) {
 
   processor <- cops_rd_processor_summary(inventory, hardware)
   gpu <- cops_rd_gpu_summary(node)
-  type <- toupper(cops_rd_first_text(node$type, "UNKNOWN"))
-  server_types <- c("CPU", "GPU", "SMP", "HEADNODE", "STORAGE", "RDS")
+  type <- toupper(cops_rd_first_text(node$profile %||% node$type, "UNKNOWN"))
+  server_types <- c("CPU", "GPU", "SMP", "STORAGE",
+                    "MANAGEMENT", "CLUSTER-HEAD", "CLUSTER-LOGIN", "LOGIN",
+                    "CONTROLLER", "DTN", "HYPERVISOR", "VM-GUEST")
   cluster_raw <- cops_rd_text(node$cluster)
   ssh_status <- tolower(cops_rd_first_text(node[["ssh_status"]], ssh$status, "unknown"))
   bmc_status <- tolower(cops_rd_first_text(bmc$status, "missing"))
@@ -159,7 +161,7 @@ cops_flatten_node <- function(hostname, node) {
     rack = cops_rd_text(node$rack),
     ru = cops_rd_num(node$ru),
     height = cops_rd_num(node$height),
-    type = type,
+    profile = type,
     asset_scope = if (type %in% server_types) "Server" else "Infrastructure",
     retirement_eligible = type %in% server_types,
     cluster = if (is.na(cluster_raw)) "Not assigned" else cluster_raw,
@@ -221,7 +223,7 @@ cops_rd_coverage <- function(nodes_dt) {
   all_text <- function(column) !is.na(column) & nzchar(trimws(as.character(column)))
   rows <- list(
     make_row("Rack", all_text(nodes_dt$rack), "All managed assets", nrow(nodes_dt)),
-    make_row("Asset type", all_text(nodes_dt$type) & nodes_dt$type != "UNKNOWN", "All managed assets", nrow(nodes_dt)),
+    make_row("Asset profile", all_text(nodes_dt$profile) & nodes_dt$profile != "UNKNOWN", "All managed assets", nrow(nodes_dt)),
     make_row("Cluster assignment", nodes_dt$cluster_assigned, "All managed assets", nrow(nodes_dt)),
     make_row("BMC address", all_text(nodes_dt$bmc_ip), "All managed assets", nrow(nodes_dt)),
     make_row("Manufacturer", all_text(server$manufacturer), "Server assets", nrow(server)),

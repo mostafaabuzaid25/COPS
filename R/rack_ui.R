@@ -682,8 +682,9 @@ cops_render_slot <- function(slot, nodes, mode, rack_name = "", search = "",
        title = sprintf("Cluster: %s", cluster_disp),
        style = sprintf("color:#fff;background:%s;border:1px solid %s;", bg, bg),
        cluster_disp)
-  node_type <- if (!is.null(node) && !is.null(node$type)) node$type else slot$node_class
-  type_colour <- cops_type_color(node_type)
+  node_profile <- if (!is.null(node) && !is.null(node$profile)) node$profile else
+    if (!is.null(node) && !is.null(node$type)) node$type else slot$node_class
+  type_colour <- cops_type_color(node_profile)
   slot_style <- sprintf("%s border-left-color:%s !important;", style, type_colour)
   name_style <- sprintf("color:#fff;background:%s;padding:1px 5px;border-radius:2px;text-shadow:none;width:max-content;max-width:none;flex:0 0 auto;", type_colour)
 
@@ -815,7 +816,7 @@ cops_slot_tooltip <- function(device, node, mode_value) {
   if (identical(rack_state, "offline")) {
     bits <- c(bits, "power: OFF (offline; no positive BMC, SSH, or scheduler evidence)")
   }
-  if (!is.null(node$type)) bits <- c(bits, sprintf("type: %s", node$type))
+  if (!is.null(node$profile)) bits <- c(bits, sprintf("profile: %s", node$profile))
   if (!is.null(node$slurm$state)) {
     st <- node$slurm$state
     base <- cops_or_dash(node$slurm$state_base, st)
