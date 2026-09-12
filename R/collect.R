@@ -3368,32 +3368,26 @@ cops_slurm_exporter_batch <- function(host, port = 3835L, timeout = 300L) {
   }
   url <- cops_agent_url_for_host(host, "/slurm", port)
   tls <- cops_agent_tls()
-  handle <- curl::new_handle(timeout = timeout, connecttimeout = 10,
-                           cainfo = tls$ca,
-                           sslcert = tls$cert, sslkey = tls$key)
-  resp <- tryCatch(curl::curl_fetch_memory(url, handle = handle),
-                   error = function(e) e)
-  if (inherits(resp, "error")) {
-    msg <- conditionMessage(resp)
+  # The R curl handle fails with "unknown option" on this host's libcurl;
+  # the system curl binary is the reliable path.  GET /slurm returns a raw
+  # framed body, not the {ok,data} JSON envelope.
+  resp <- cops_curl_get_text(url, timeout = timeout,
+                             ca = tls$ca, cert = tls$cert, key = tls$key)
+  if (!isTRUE(resp$ok)) {
+    msg <- cops_or_dash(resp$output, "unknown error")
     timed <- grepl("timed? ?out", msg, ignore.case = TRUE)
+    status <- as.integer(resp$http_status %||% 0L)
     return(list(ok = FALSE,
-                message = sprintf("exporter http://%s:%d %s: %s", host,
+                message = sprintf("exporter %s:%d %s: %s", host,
                                   as.integer(port),
-                                  if (timed) "timed out" else "unreachable",
+                                  if (timed) "timed out"
+                                  else if (status > 0L) sprintf("HTTP %d", status)
+                                  else "unreachable",
                                   msg),
-                stdout = "", status = if (timed) 124L else 255L,
+                stdout = resp$text, status = if (timed) 124L else if (status > 0L) status else 255L,
                 stderr = msg, timed_out = timed))
   }
-  text <- rawToChar(resp$content)
-  Encoding(text) <- "UTF-8"
-  if (resp$status_code != 200L) {
-    return(list(ok = FALSE,
-                message = sprintf("exporter http://%s:%d returned HTTP %d",
-                                  host, as.integer(port), resp$status_code),
-                stdout = text, status = as.integer(resp$status_code),
-                stderr = "", timed_out = FALSE))
-  }
-  list(ok = TRUE, stdout = text, status = 0L, stderr = "", timed_out = FALSE)
+  list(ok = TRUE, stdout = resp$text, status = 0L, stderr = "", timed_out = FALSE)
 }
 
 #' Collect Slurm data from a single cluster. Designed to run in its own

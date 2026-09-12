@@ -764,6 +764,46 @@ cops_curl_get_json <- function(url, token = "", timeout = 30L, ca = NULL,
   list(ok = FALSE, output = msg)
 }
 
+#' Raw-text variant of cops_curl_get_json for legacy endpoints that return
+#' framed/plain bodies rather than the {ok,data} envelope (GET /slurm, /health,
+#' /telemetry).  Returns list(ok, text, http_status).
+cops_curl_get_text <- function(url, token = "", timeout = 30L, ca = NULL,
+                               cert = NULL, key = NULL) {
+  bin <- Sys.which("curl")
+  if (!nzchar(bin)) {
+    return(list(ok = FALSE, text = "", http_status = 0L,
+                output = "curl command not found"))
+  }
+  hdr <- NULL
+  hdr_args <- character(0)
+  if (nzchar(token)) {
+    hdr <- tempfile("cops_hdr_")
+    on.exit(unlink(hdr), add = TRUE)
+    writeLines(paste0("X-COPS-Token: ", token), hdr)
+    hdr_args <- c("-H", shQuote(paste0("@", hdr)))
+  }
+  ca_args <- if (!is.null(ca) && file.exists(ca))
+    c("--cacert", shQuote(ca)) else character(0)
+  cert_args <- if (!is.null(cert) && !is.null(key) &&
+                   file.exists(cert) && file.exists(key))
+    c("--cert", shQuote(cert), "--key", shQuote(key)) else character(0)
+  marker <- "___COPS_HTTP_%{http_code}"
+  args <- c("-s", "-S", "-m", as.character(timeout), "--connect-timeout", "10",
+            "-w", marker,
+            ca_args, cert_args, hdr_args, url)
+  out <- system2(bin, args, stdout = TRUE, stderr = TRUE)
+  if (!is.null(attr(out, "status"))) {
+    return(list(ok = FALSE, text = "", http_status = 0L,
+                output = paste(out, collapse = " ")))
+  }
+  text <- paste(out, collapse = "\n")
+  status <- suppressWarnings(as.integer(sub(".*___COPS_HTTP_", "", text)))
+  if (is.na(status)) status <- 200L
+  body <- sub("___COPS_HTTP_[0-9]+$", "", text)
+  list(ok = status >= 200L && status < 300L, text = body,
+       http_status = status, output = body)
+}
+
 #' In-memory cache for per-node exporter discovery status.
 .cops_exporter_status_cache <- new.env(parent = emptyenv())
 
