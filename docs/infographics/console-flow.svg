@@ -17,7 +17,7 @@
     </marker>
   </defs>
 
-  <rect width="900" height="480" fill="url(#bg)" rx="12"/>
+  
 
   <text x="450" y="30" text-anchor="middle" fill="#03090f" font-size="18" font-weight="700">Console &amp; Terminal Architecture</text>
   <text x="450" y="48" text-anchor="middle" fill="#616a74" font-size="11">Detached tmux sessions · Proxmox-style pop-up · Node-keyed · Survives browser close</text>

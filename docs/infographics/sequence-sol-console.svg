@@ -297,7 +297,7 @@
 </g>
 </defs>
 <g id="surface26">
-<rect x="0" y="0" width="864" height="648" style="fill:rgb(100%,100%,100%);fill-opacity:1;stroke:none;"/>
+
 <path style="fill-rule:nonzero;fill:rgb(94.901961%,94.901961%,94.901961%);fill-opacity:1;stroke-width:0.75;stroke-linecap:round;stroke-linejoin:round;stroke:rgb(20%,20%,20%);stroke-opacity:1;stroke-miterlimit:10;" d="M 62.835938 78.441406 L 172.800781 78.441406 L 172.800781 30.695312 L 62.835938 30.695312 Z M 62.835938 78.441406 "/>
 <g style="fill:rgb(0%,0%,0%);fill-opacity:1;">
   <use xlink:href="#glyph0-1" x="108.316406" y="53.537109"/>

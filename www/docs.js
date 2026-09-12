@@ -109,8 +109,17 @@
   }
 
   function copsIsDarkTheme() {
-    // theme.css: only data-theme="light" triggers light styles; the :root
-    // defaults (attribute absent or "dark") render the dark UI.
+    // Measure the rendered page background rather than trusting the
+    // data-theme attribute — it reflects the theme actually on screen.
+    if (window.getComputedStyle && document.body) {
+      var probe = document.createElement("div");
+      probe.style.cssText = "position:absolute;visibility:hidden;background:var(--cops-bg,#0b1017)";
+      document.body.appendChild(probe);
+      var bg = window.getComputedStyle(probe).backgroundColor;
+      probe.parentNode.removeChild(probe);
+      var m = (bg || "").match(/rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/);
+      if (m) return (0.299 * +m[1] + 0.587 * +m[2] + 0.114 * +m[3]) < 128;
+    }
     return document.documentElement.getAttribute("data-theme") !== "light";
   }
 

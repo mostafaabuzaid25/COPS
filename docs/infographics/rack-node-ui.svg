@@ -16,7 +16,7 @@
     </linearGradient>
   </defs>
 
-  <rect width="900" height="600" fill="url(#bg)" rx="12"/>
+  
 
   <!-- Title -->
   <text x="450" y="30" text-anchor="middle" fill="#03090f" font-size="18" font-weight="700">Rack View &amp; Node Drawer</text>
