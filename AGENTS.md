@@ -308,7 +308,7 @@ journalctl -u cops-hpc-ops-websockify -f
   Policy + a per-row Update button (`data-agent-update` →
   `www/agent-fleet.js` → `input$row_update` → `cops_svc_agent_update`).
   The Role cell is a profile dropdown for enrolled agents and the
-  inventory PROFILE cell shows AGENT state + the same dropdown
+  inventory PROFILE cell carries the same dropdown for live agents
   (`data-agent-profile` → `agent-fleet.js` change delegation →
   `input$profile_set`/`input$inv_profile_set` →
   `cops_svc_agent_set_profile` → agent `actions/set-profile` →
@@ -316,19 +316,28 @@ journalctl -u cops-hpc-ops-websockify -f
   restart).  Changing the value later re-installs with the new profile.
   REST: `POST /api/v1/agents/<id>/profile` (`agent-set-profile` command);
   R API: `agents.set_profile`.
+- Inventory table contract (Config > Managed assets): exactly the nine
+  file columns HOSTNAME, RACK, RU, HEIGHT, TYPE, PROFILE, BMC IP,
+  BMC USER, BMC Check (+Actions).  Agent linkage rides as an AGENT state
+  pill under the hostname; `COPS_INVENTORY_DISPLAY` pins the order.
   No identity-conflict resolution UI: agent-sourced merges overwrite
   silently (`cops_identity_merge_field` treats heartbeat/enrollment/agent
   as authoritative); the `identity.conflict_resolve` API route remains.
 - Agent→inventory sync: `cops_inventory_frame()` (R/rack_config.R) diffs
-  agent-written cells (`profile`, `type`) against the file and persists
-  them back to `racks.csv` via `cops_inventory_agent_sync()` — atomic
-  write, only agent-touched cells patched, physical placement and BMC
-  fields stay administrator-owned.  Idempotent (no rewrite once synced).
-  An enrolled agent whose names match no row self-registers: a record
-  with hostname + agent profile/type is appended (placement/BMC blank,
-  renders needs-attention until the operator fills it).  Live linkage
-  rides the frame as `agent_id`/`agent_asset_id`/`agent_state`
-  (`COPS_INVENTORY_AGENT_COLS`, never written to the CSV).
+  agent-written cells (`hostname` normalization, `profile`, `type`)
+  against the file and persists them back to `racks.csv` via
+  `cops_inventory_agent_sync()` — atomic write, only agent-touched cells
+  patched, physical placement and BMC fields stay administrator-owned.
+  Idempotent (no rewrite once synced).  **Live agents only** —
+  `cops_inventory_agent_live()` (status not pending/revoked/offline and
+  last_seen within 3600s) gates every CSV write; offline agents are
+  ignored entirely.  A live agent whose names match no row
+  self-registers: a record with its `os_hostname` + agent profile/type is
+  appended (placement/BMC blank, renders needs-attention).  A row matched
+  only via an alias adopts the agent's `os_hostname` as its hostname.
+  Live linkage rides the frame as `agent_id`/`agent_asset_id`/
+  `agent_state` (`COPS_INVENTORY_AGENT_COLS`, never written to the CSV).
+  The "Sync live agents" toolbar button forces a rebuild pass.
 - Scalar-safe filesystem checks: `cops_fs_exists`/`cops_fs_dir_exists`/
   `cops_fs_join` (R/utils.R) return FALSE/"" for NULL/empty/NA paths —
   use them inside reactive polls; bare `file.exists()` on a length-0

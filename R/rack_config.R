@@ -43,9 +43,11 @@ cops_rack_text <- function(x, default = "") {
 # ssh_host) are derived live from the agent registry — the agent is the
 # source of truth; profile is filled from the agent when the file leaves
 # it blank and name-based classification covers non-agented rows.
-COPS_INVENTORY_HEADER <- "hostname,rack,ru,height,type,profile,bmc_ip,bmc_user,bmc_check"
+COPS_INVENTORY_HEADER <- "hostname,rack,ru,height,profile,bmc_ip,bmc_user,bmc_check"
 COPS_INVENTORY_FILE_COLUMNS <- unlist(strsplit(COPS_INVENTORY_HEADER, ","))
-COPS_INVENTORY_DERIVED <- c("cluster", "high_bw", "low_bw", "ssh_host")
+# `type` is derived (from profile) in-memory only — never written to the
+# CSV — so rack kind/node_class consumers keep working.
+COPS_INVENTORY_DERIVED <- c("cluster", "high_bw", "low_bw", "ssh_host", "type")
 COPS_INVENTORY_COLUMNS <- c(COPS_INVENTORY_FILE_COLUMNS,
                             COPS_INVENTORY_DERIVED)
 #' Live agent linkage carried alongside the derived columns (never written
@@ -55,16 +57,46 @@ COPS_INVENTORY_AGENT_COLS <- c("agent_id", "agent_asset_id", "agent_state")
 # Reduced format: secondary fields fold into their primary cell (type under
 # the asset name, RU/height into location, all three routes stacked, BMC
 # user/check under the BMC address) so the table stays compact.
-#' Agent profile -> hardware type (used when a record has no type yet).
+#' Profile -> derived hardware type.  `type` is no longer stored in the
+#' CSV — it is computed from profile so downstream rack/kind consumers keep
+#' working.  The profile namespace covers device roles too (network, pdu,
+#' rack_pdu, infrastructure) so every asset kind has a profile.
 COPS_PROFILE_TYPE <- c(cpu = "cpu", compute = "cpu", gpu = "gpu", smp = "smp",
                        storage = "storage", rds = "rds", `vm-guest` = "cpu",
                        `cluster-head` = "headnode", `cluster-login` = "headnode",
-                       management = "headnode", dtn = "headnode", oob = "headnode",
+                       management = "headnode", dtn = "headnode",
                        hypervisor = "cpu", generic = "cpu", controller = "headnode",
-                       login = "headnode")
+                       login = "headnode", auto = "cpu",
+                       network = "switch", switch = "switch",
+                       pdu = "pdu", rack_pdu = "rack_pdu",
+                       oob = "infrastructure", infrastructure = "infrastructure")
 
-COPS_INVENTORY_DISPLAY <- c("ASSET", "LOCATION", "CLUSTER", "ROUTES",
-                           "PROFILE", "BMC")
+#' Legacy `type` column -> profile, used when a file still carries type and
+#' the profile cell is blank (one-time migration fill).
+COPS_TYPE_PROFILE <- c(cpu = "cpu", compute = "cpu", gpu = "gpu", smp = "smp",
+                       storage = "storage", rds = "storage",
+                       headnode = "management", switch = "network",
+                       pdu = "pdu", rack_pdu = "rack_pdu",
+                       infrastructure = "infrastructure", server = "cpu")
+
+COPS_INVENTORY_DISPLAY <- c("HOSTNAME", "RACK", "RU", "HEIGHT",
+                            "PROFILE", "BMC IP", "BMC USER", "BMC Check")
+
+#' An agent counts as live for inventory writes only while it is not
+#' offline — mirrors cops_agent_status_label's 3600s cutoff and never
+#' treats enrollment-pending/revoked records as live.  Offline agents are
+#' ignored entirely for CSV sync (display still shows their last data).
+cops_inventory_agent_live <- function(a) {
+  status <- tolower(cops_registry_str(a$status) %||% "")
+  if (status %in% c("enrollment_pending", "revoked", "offline")) {
+    return(FALSE)
+  }
+  last_seen <- suppressWarnings(as.POSIXct(cops_registry_str(a$last_seen),
+                                           format = "%Y-%m-%dT%H:%M:%SZ",
+                                           tz = "UTC"))
+  is.na(last_seen) ||
+    as.numeric(difftime(Sys.time(), last_seen, units = "secs")) <= 3600
+}
 
 cops_inventory_frame <- function(path) {
   if (!nzchar(path) || !cops_fs_exists(path)) {
@@ -80,6 +112,10 @@ cops_inventory_frame <- function(path) {
   # be detected and persisted back (first-time migration overwrite).
   before <- frame
   before[is.na(before)] <- ""
+  # Keep a legacy `type` column out of the written schema but let the sync
+  # use it to seed blank profile cells during the one-time migration.
+  attr(before, "file_type") <-
+    if ("type" %in% names(before)) as.character(before$type) else NULL
   for (column in COPS_INVENTORY_FILE_COLUMNS)
     if (!column %in% names(before)) before[[column]] <- ""
   before <- before[, COPS_INVENTORY_FILE_COLUMNS, drop = FALSE]
@@ -154,22 +190,18 @@ cops_inventory_derive <- function(frame) {
     }
   }
 
-  # Agent profile -> hardware type, used only when the file left type blank.
-  ptype <- COPS_PROFILE_TYPE
-  # Hardware type -> default profile, for rows the agent has not claimed.
-  tprof <- c(cpu = "cpu", gpu = "gpu", smp = "smp", storage = "storage",
-             rds = "storage", headnode = "management",
-             switch = "oob", pdu = "oob", rack_pdu = "oob",
-             infrastructure = "oob")
   # Cells the agent actually wrote — only these may persist back to the
   # CSV (name-heuristic fills must not silently land in the source file).
+  # Flags are set only for LIVE agents: offline nodes are ignored for
+  # inventory writes entirely.
   agent_set <- list(profile = rep(FALSE, nrow(frame)),
-                    type    = rep(FALSE, nrow(frame)))
+                    hostname = rep(FALSE, nrow(frame)))
   matched_assets <- character(0)
   for (i in seq_len(nrow(frame))) {
     hn <- tolower(trimws(frame$hostname[i]))
     a <- amap[[hn]]
     if (!is.null(a)) {
+      live <- cops_inventory_agent_live(a)
       matched_assets <- unique(c(matched_assets,
                                  cops_registry_str(a$asset_id)))
       frame$agent_id[i]       <- cops_registry_str(a$agent_id)
@@ -179,16 +211,24 @@ cops_inventory_derive <- function(frame) {
           tryCatch(cops_agent_status_label(a), error = function(e)
             cops_registry_str(a$status))
         } else cops_registry_str(a$status)
+      # The inventory hostname must match the agent's own hostname — a row
+      # matched only via an alias (Slurm/fabric name) is normalized.
+      os_hn <- cops_registry_str(a$os_hostname)
+      if (is.na(os_hn) || !nzchar(os_hn))
+        os_hn <- cops_registry_str(a$inventory_name)
+      if (live && !is.na(os_hn) && nzchar(os_hn) &&
+          !identical(tolower(os_hn), hn)) {
+        frame$hostname[i] <- os_hn
+        agent_set$hostname[i] <- TRUE
+      }
       # Agent is the source of truth: profile, cluster and routes silently
-      # overwrite whatever the file carried.
+      # overwrite whatever the file carried.  `compute` normalizes to `cpu`
+      # — the operator-facing role name.
       prof <- tolower(cops_registry_str(a$profile) %||% "")
+      if (identical(prof, "compute")) prof <- "cpu"
       if (!is.na(prof) && nzchar(prof) && prof != "generic") {
         frame$profile[i] <- prof
-        agent_set$profile[i] <- TRUE
-      }
-      if (!is.na(prof) && nzchar(prof) && prof %in% names(ptype)) {
-        frame$type[i] <- ptype[[prof]]
-        agent_set$type[i] <- TRUE
+        if (live) agent_set$profile[i] <- TRUE
       }
       cl <- cops_registry_str(a$cluster)
       if (!is.na(cl) && nzchar(cl)) frame$cluster[i] <- cl
@@ -200,20 +240,26 @@ cops_inventory_derive <- function(frame) {
         frame$low_bw[i]  <- route
       }
     }
-    if (!nzchar(trimws(frame$type[i]))) {
-      frame$type[i] <- if (grepl("s3048|_leaf_|^ibsw|_sw\\b|switch", hn))
-        "switch"
-      else if (grepl("pdu", hn)) "pdu"
-      else if (grepl("cable-management|ipkvm|^300d|^600e|^ups|blank", hn))
-        "infrastructure"
-      else if (grepl("^rds|^n[0-9]|vast|stor|nas|nfs|lustre|beegfs|dbox", hn))
-        "storage"
-      else "cpu"
-    }
+    # `type` survives only as an in-memory derived column: profile is the
+    # canonical role field.  A legacy file's type column can still seed a
+    # blank profile; a hostname heuristic is the last resort.
+    legacy_type <- tolower(trimws(frame$type[i]))
+    if (is.na(legacy_type)) legacy_type <- ""
     if (!nzchar(trimws(frame$profile[i]))) {
-      t <- tolower(trimws(frame$type[i]))
-      frame$profile[i] <- if (t %in% names(tprof)) tprof[[t]] else "cpu"
+      frame$profile[i] <- if (nzchar(legacy_type) &&
+                              legacy_type %in% names(COPS_TYPE_PROFILE)) {
+        COPS_TYPE_PROFILE[[legacy_type]]
+      } else {
+        kind <- cops_kind_from_type("", hn)
+        if (kind %in% names(COPS_TYPE_PROFILE))
+          COPS_TYPE_PROFILE[[kind]] else "cpu"
+      }
     }
+    if (identical(tolower(trimws(frame$profile[i])), "compute"))
+      frame$profile[i] <- "cpu"
+    prof_t <- tolower(trimws(frame$profile[i]))
+    frame$type[i] <- if (prof_t %in% names(COPS_PROFILE_TYPE))
+      COPS_PROFILE_TYPE[[prof_t]] else "cpu"
     # No agent and no file route: fall back to the fabric-name convention
     # (comp254 -> compt254) so aliases/SSH keep resolving pre-enrollment.
     fabric <- cops_inventory_fabric_name(frame$hostname[i])
@@ -232,8 +278,10 @@ cops_inventory_derive <- function(frame) {
   if (!is.null(assets) && nrow(assets)) {
     for (i in seq_len(nrow(assets))) {
       aid <- cops_registry_str(assets$asset_id[i])
-      if (!is.na(aid) && nzchar(aid) && !(aid %in% matched_assets)) {
-        unmatched[[aid]] <- as.list(assets[i, , drop = FALSE])
+      a <- as.list(assets[i, , drop = FALSE])
+      if (!is.na(aid) && nzchar(aid) && !(aid %in% matched_assets) &&
+          cops_inventory_agent_live(a)) {
+        unmatched[[aid]] <- a
       }
     }
   }
@@ -271,29 +319,46 @@ cops_inventory_agent_sync <- function(before, after, path) {
     }
   }
 
+  # One-time schema migration fills: `compute` normalizes to `cpu`, and a
+  # legacy `type` column (kept on `before` as an attribute) seeds blank
+  # profile cells before the column is dropped on write.
+  is_compute <- tolower(before$profile) == "compute"
+  if (any(is_compute)) {
+    before$profile[is_compute] <- "cpu"
+    changed <- TRUE
+  }
+  file_type <- attr(before, "file_type")
+  if (!is.null(file_type)) {
+    fill <- !nzchar(trimws(before$profile)) &
+      tolower(trimws(file_type)) %in% names(COPS_TYPE_PROFILE)
+    if (any(fill)) {
+      before$profile[fill] <-
+        unname(COPS_TYPE_PROFILE[tolower(trimws(file_type[fill]))])
+      changed <- TRUE
+    }
+  }
+
   # Self-registration: an enrolled agent that matched no row gets an
   # initial record with basic node info.
   unmatched <- attr(after, "agent_unmatched") %||% list()
   existing <- tolower(trimws(as.character(before$hostname %||% character(0))))
   existing[is.na(existing)] <- ""
   for (a in unmatched) {
-    hostname <- cops_or_dash(a$inventory_name, "")
-    if (!nzchar(hostname)) hostname <- cops_or_dash(a$os_hostname, "")
+    # The record hostname is the agent's own hostname — not an alias.
+    hostname <- cops_or_dash(a$os_hostname, "")
+    if (!nzchar(hostname)) hostname <- cops_or_dash(a$inventory_name, "")
     if (!nzchar(hostname)) hostname <- cops_or_dash(a$slurm_name, "")
     if (!nzchar(hostname)) hostname <- cops_or_dash(a$fqdn, "")
     hostname <- sub("\\..*$", "", hostname)
     if (!nzchar(hostname) || tolower(hostname) %in% existing) next
     prof <- tolower(cops_or_dash(a$profile, ""))
+    if (identical(prof, "compute")) prof <- "cpu"
     row <- as.data.frame(
       stats::setNames(rep(list(""), length(COPS_INVENTORY_FILE_COLUMNS)),
                       COPS_INVENTORY_FILE_COLUMNS),
       stringsAsFactors = FALSE, check.names = FALSE)
     row$hostname <- hostname
-    if (nzchar(prof) && prof != "generic") {
-      row$profile <- prof
-      if (prof %in% names(COPS_PROFILE_TYPE))
-        row$type <- COPS_PROFILE_TYPE[[prof]]
-    }
+    if (nzchar(prof) && prof != "generic") row$profile <- prof
     before <- rbind(before[, COPS_INVENTORY_FILE_COLUMNS, drop = FALSE], row)
     existing <- c(existing, tolower(hostname))
     changed <- TRUE
@@ -386,8 +451,16 @@ cops_load_local_racks <- function(path) {
     parsed$device <- parsed$hostname
   }
 
-  # `type` is the human-friendly column; `kind` is the internal rack kind.
-  # If only one is present, derive the other.  node_class comes from type.
+  # `type` is no longer a file column — `profile` is canonical.  When a
+  # legacy file still carries type it is used as-is; otherwise type is
+  # derived from profile.  `kind` is the internal rack kind.  node_class
+  # comes from type.
+  if (!("type" %in% names(parsed)) && "profile" %in% names(parsed)) {
+    profs <- tolower(trimws(as.character(parsed$profile)))
+    parsed$type <- vapply(profs, function(p)
+      if (p %in% names(COPS_PROFILE_TYPE)) COPS_PROFILE_TYPE[[p]] else "",
+      character(1))
+  }
   if ("type" %in% names(parsed) && !("kind" %in% names(parsed))) {
     parsed$kind <- apply(parsed[, c("type", "device")], 1,
                          function(x) cops_kind_from_type(x[1], x[2]))

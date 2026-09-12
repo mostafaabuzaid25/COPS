@@ -18,6 +18,7 @@ writeLines(c(
   "hostname,rack,ru,height,type,profile,bmc_ip,bmc_user,bmc_check",
   "comp340,RACK-01,24,1,CPU,,10.0.1.40,root,lanplus",
   "comp341,RACK-01,23,1,CPU,cpu,10.0.1.41,root,lanplus",
+  "compt999,RACK-01,22,1,CPU,cpu,10.0.1.99,root,lanplus",
   "sw-leaf-01,RACK-01,42,1,switch,oob,10.0.2.1,admin,lanplus"
 ), csv)
 
@@ -42,16 +43,48 @@ cops_registry_init(con)
 cops_registry_upsert_asset(list(
   asset_id = "node-sync0001", agent_id = "agent-comp340",
   inventory_name = "comp340", os_hostname = "comp340",
-  profile = "gpu", status = "healthy"), con)
+  profile = "gpu", status = "healthy",
+  last_seen = cops_registry_now()), con)
+# An OFFLINE agent — must be ignored entirely for inventory writes.
+cops_registry_upsert_asset(list(
+  asset_id = "node-offline1", agent_id = "agent-dead99",
+  inventory_name = "dead99", os_hostname = "dead99",
+  profile = "gpu", status = "healthy",
+  last_seen = format(Sys.time() - 7200, "%Y-%m-%dT%H:%M:%SZ",
+                     tz = "UTC")), con)
+# A live agent reachable only via its Slurm/fabric alias — the row's
+# hostname must normalize to the agent's own hostname.
+cops_registry_upsert_asset(list(
+  asset_id = "node-alias001", agent_id = "agent-comp341",
+  os_hostname = "comp999", slurm_name = "compt999",
+  profile = "gpu", status = "healthy",
+  last_seen = cops_registry_now()), con)
 cops_registry_close(con)
 
 frame <- cops_inventory_frame(csv)
-expect(!is.null(frame) && nrow(frame) == 3L, "inventory frame loads")
+expect(!is.null(frame) && nrow(frame) == 4L, "inventory frame loads")
 expect_equal(frame$profile[frame$hostname == "comp340"], "gpu",
              "agent profile overwrites blank inventory profile in-frame")
 
-# The derived value must have been written back to the CSV on load.
+# Hostname normalization: the row keyed by the Slurm alias adopts the
+# agent's real os_hostname, in-frame and on disk.
 on_disk <- read.csv(csv, stringsAsFactors = FALSE, check.names = FALSE)
+row999 <- on_disk[on_disk$hostname == "comp999", , drop = FALSE]
+expect(nrow(row999) == 1L &&
+         !any(on_disk$hostname == "compt999"),
+       "row hostname normalizes to the agent os_hostname")
+expect_equal(row999$profile, "gpu",
+             "alias-matched row takes the agent profile")
+expect_equal(row999$rack, "RACK-01",
+             "alias-matched row keeps physical placement")
+
+# Offline agent is ignored: no row created, nothing persisted.
+expect(!any(on_disk$hostname == "dead99"),
+       "offline agent does not self-register")
+expect(!any(frame$agent_asset_id == "node-offline1"),
+       "offline agent does not claim a row")
+
+# The derived value must have been written back to the CSV on load.
 row340 <- on_disk[on_disk$hostname == "comp340", , drop = FALSE]
 expect_equal(row340$profile, "gpu",
              "agent-discovered profile persisted to racks.csv")
@@ -98,7 +131,8 @@ con <- cops_registry_db(); cops_registry_init(con)
 cops_registry_upsert_asset(list(
   asset_id = "node-selfreg1", agent_id = "agent-comp555",
   inventory_name = "comp555", os_hostname = "comp555",
-  profile = "cpu", status = "healthy"), con)
+  profile = "cpu", status = "healthy",
+  last_seen = cops_registry_now()), con)
 cops_registry_close(con)
 
 frame4 <- cops_inventory_frame(csv)

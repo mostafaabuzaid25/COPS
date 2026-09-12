@@ -171,11 +171,21 @@ server <- function(input, output, session) {
     authenticated(TRUE)
   }, ignoreInit = TRUE)
 
+  # later::later callbacks run without a reactive domain — showNotification,
+  # update*Inputs and friends crash with "attempt to apply non-function"
+  # (killing the app) unless the session domain is restored.  Route every
+  # deferred callback through cops_later so the domain travels with it.
+  cops_later <- function(fn, delay = 0) {
+    later::later(function() {
+      shiny::withReactiveDomain(session, fn())
+    }, delay = delay)
+  }
+
   # A browser normally reports its saved-token state immediately after Shiny
   # initializes. Keep a server fallback so blocked localStorage or an extension
   # can never leave both login_page and main_app empty.
   session$onFlushed(function() {
-    later::later(function() {
+    cops_later(function() {
       if (!isTRUE(session$isClosed()) && !isTRUE(isolate(auth_ready()))) {
         auth_ready(TRUE)
       }
@@ -2339,7 +2349,7 @@ server <- function(input, output, session) {
       error = function(e) NULL
     )
     if (!is.null(proc)) {
-      later::later(function() {
+      cops_later(function() {
         tryCatch({
           if (proc$is_alive()) {
             proc$kill()
@@ -3905,7 +3915,7 @@ server <- function(input, output, session) {
 
     # Keep the outcome visible long enough for an operator to read it.
     tryCatch(
-      later::later(function() {
+      cops_later(function() {
         tryCatch(issues_job_status(""), error = function(e) NULL)
       }, delay = 12),
       error = function(e) NULL
@@ -4343,12 +4353,12 @@ server <- function(input, output, session) {
             return()
           }
           state$job <- j
-          later::later(power_step, 0.3)
+          cops_later(power_step, 0.3)
           return()
         }
         r <- cops_api_async_result(state$job)
         if (is.null(r)) {
-          later::later(power_step, 0.5)
+          cops_later(power_step, 0.5)
           return()
         }
         state$job <- NULL
@@ -4358,7 +4368,7 @@ server <- function(input, output, session) {
           cops_job_update(state$job_id, "running", 0.25,
                           paste0("waiting ", wait_s, "s before confirming..."))
           state$stage <- "wait"
-          later::later(power_step, wait_s)
+          cops_later(power_step, wait_s)
           return()
         }
         if (state$attempt < 12L &&
@@ -4366,7 +4376,7 @@ server <- function(input, output, session) {
                   r$output, ignore.case = TRUE)) {
           state$attempt <- state$attempt + 1L
           cops_job_update(state$job_id, "running", 0.1, "backend is slow; retrying...")
-          later::later(power_step, 5)
+          cops_later(power_step, 5)
           return()
         }
         state$current <- r
@@ -4378,7 +4388,7 @@ server <- function(input, output, session) {
         state$stage <- "confirm"
         state$attempt <- 1L
         cops_job_update(state$job_id, "running", 0.3, "confirming power state...")
-        later::later(power_step, 0)
+        cops_later(power_step, 0)
         return()
       }
       if (identical(state$stage, "confirm")) {
@@ -4403,13 +4413,13 @@ server <- function(input, output, session) {
                               output = "Failed to launch status request")
             } else {
               state$job <- j
-              later::later(power_step, 0.3)
+              cops_later(power_step, 0.3)
               return()
             }
           } else {
             res <- cops_api_async_result(state$job)
             if (is.null(res)) {
-              later::later(power_step, 0.5)
+              cops_later(power_step, 0.5)
               return()
             }
             state$job <- NULL
@@ -4423,7 +4433,7 @@ server <- function(input, output, session) {
                           "waiting for node to become accessible...")
           state$current <- current
           state$attempt <- state$attempt + 1L
-          later::later(power_step, 3)
+          cops_later(power_step, 3)
           return()
         }
         pct <- 0.3 + 0.6 * (state$attempt / max_poll)
@@ -4446,7 +4456,7 @@ server <- function(input, output, session) {
         }
         state$current <- current
         state$attempt <- state$attempt + 1L
-        later::later(power_step, 3)
+        cops_later(power_step, 3)
         return()
       }
       if (identical(state$stage, "finish")) {
@@ -4514,7 +4524,7 @@ server <- function(input, output, session) {
         }
       }
     }
-    later::later(power_step, 0)
+    cops_later(power_step, 0)
   }
 
   do_maintain <- function(act) {
@@ -4629,13 +4639,13 @@ server <- function(input, output, session) {
             current <- s$result
           } else {
             state$job <- s
-            later::later(maintain_step, 0.3)
+            cops_later(maintain_step, 0.3)
             return()
           }
         } else {
           current <- cops_slurm_confirm_state_finish(state$job)
           if (is.null(current)) {
-            later::later(maintain_step, 0.5)
+            cops_later(maintain_step, 0.5)
             return()
           }
           state$job <- NULL
@@ -4659,7 +4669,7 @@ server <- function(input, output, session) {
         state$stage <- "send"
         state$attempt <- 1L
         cops_job_update(state$job_id, "running", 0.2, "contacting head node...")
-        later::later(maintain_step, 0)
+        cops_later(maintain_step, 0)
         return()
       }
       if (identical(state$stage, "send")) {
@@ -4674,13 +4684,13 @@ server <- function(input, output, session) {
             return()
           }
           state$job <- r
-          later::later(maintain_step, 0.3)
+          cops_later(maintain_step, 0.3)
           return()
         }
         r <- cops_svc_slurm_action_finish(state$job, state$key, state$action,
                                           state$actor)
         if (is.null(r)) {
-          later::later(maintain_step, 0.5)
+          cops_later(maintain_step, 0.5)
           return()
         }
         state$job <- NULL
@@ -4689,7 +4699,7 @@ server <- function(input, output, session) {
           state$stage <- "confirm"
           state$attempt <- 1L
           cops_job_update(state$job_id, "running", 0.4, "checking Slurm state...")
-          later::later(maintain_step, 0)
+          cops_later(maintain_step, 0)
           return()
         }
         if (state$attempt < 12L &&
@@ -4697,7 +4707,7 @@ server <- function(input, output, session) {
                   cops_or_dash(r$output, ""), ignore.case = TRUE)) {
           state$attempt <- state$attempt + 1L
           cops_job_update(state$job_id, "running", 0.25, "head node is slow; retrying...")
-          later::later(maintain_step, 5)
+          cops_later(maintain_step, 5)
           return()
         }
         state$r <- r
@@ -4722,13 +4732,13 @@ server <- function(input, output, session) {
             confirm <- s$result
           } else {
             state$job <- s
-            later::later(maintain_step, 0.3)
+            cops_later(maintain_step, 0.3)
             return()
           }
         } else {
           confirm <- cops_slurm_confirm_state_finish(state$job)
           if (is.null(confirm)) {
-            later::later(maintain_step, 0.5)
+            cops_later(maintain_step, 0.5)
             return()
           }
           state$job <- NULL
@@ -4764,7 +4774,7 @@ server <- function(input, output, session) {
           return()
         }
         state$attempt <- state$attempt + 1L
-        later::later(maintain_step, 3)
+        cops_later(maintain_step, 3)
         return()
       }
       if (identical(state$stage, "finish")) {
@@ -4842,7 +4852,7 @@ server <- function(input, output, session) {
         maint_running(FALSE)
       }
     }
-    later::later(maintain_step, 0)
+    cops_later(maintain_step, 0)
   }
 
   # --- SOL console handlers -------------------------------------------------
@@ -5286,12 +5296,12 @@ server <- function(input, output, session) {
         host_poll <- function() {
           res <- cops_svc_host_action_finish(begun)
           if (is.null(res)) {
-            later::later(host_poll, 0.5)
+            cops_later(host_poll, 0.5)
             return()
           }
           host_finish(res)
         }
-        later::later(host_poll, 0.3)
+        cops_later(host_poll, 0.3)
       }
     } else if (act$type == "maint") {
       do_maintain(act)
@@ -6761,7 +6771,11 @@ server <- function(input, output, session) {
                                  class = "btn btn-sm btn-default",
                                  icon = icon("download")),
                   actionButton("cfg_inv_import_show", "Import",
-                               class = "btn btn-sm btn-default", icon = icon("upload"))
+                               class = "btn btn-sm btn-default", icon = icon("upload")),
+                  actionButton("cfg_inv_agent_sync", "Sync live agents",
+                               class = "btn btn-sm btn-default",
+                               icon = icon("satellite-dish"),
+                               title = "Rebuild inventory from live agents — offline nodes are ignored")
                 ),
                 div(class = "cops-asset-filters",
                   div(class = "cops-asset-search",
@@ -7599,10 +7613,10 @@ server <- function(input, output, session) {
       }
       if (!nzchar(parsed$bmc_user[i])) parsed$bmc_user[i] <- bmc_user
 
-      # Complete = physical placement + BMC facts.  Cluster/profile/routes
-      # are agent-populated and no longer gate record health.
+      # Complete = physical placement + role (profile) + BMC facts.
+      # Cluster/routes are agent-populated and do not gate record health.
       complete <- isTRUE(nzchar(rack) && !is.na(ru) &&
-                  nzchar(parsed$type[i]) && nzchar(parsed$bmc_ip[i]) &&
+                  nzchar(parsed$profile[i]) && nzchar(parsed$bmc_ip[i]) &&
                   nzchar(parsed$bmc_user[i]) && nzchar(parsed$bmc_check[i]))
 
       rows[[length(rows) + 1]] <- data.frame(
@@ -7732,18 +7746,6 @@ server <- function(input, output, session) {
     # Build table rows with Edit/Remove buttons for the current page only.
     # Button IDs use the GLOBAL row index (lo + i - 1) so the edit/remove
     # handlers can find the right device name in the full frame.
-    cfg <- cops_load_clusters()
-    cluster_color_map <- sapply(cfg$clusters, function(cl) {
-      if (!is.null(cl$color) && is.character(cl$color) && length(cl$color) > 0 && nzchar(cl$color[1])) cl$color[1] else cops_cluster_color(cl$name)
-    })
-    names(cluster_color_map) <- sapply(cfg$clusters, function(cl) cl$public_name)
-
-    # Agent-discovered values fill gaps under empty configured cells —
-    # configured inventory stays authoritative; discovery is a hint, never
-    # an overwrite (rack/RU/height are always administrator-controlled).
-    discovery_map <- if (exists("cops_agent_discovery_map", mode = "function"))
-      cops_agent_discovery_map() else list()
-
     inventory_cell <- function(value, extra_class = NULL,
                                discovered = NULL) {
       value <- trimws(as.character(value)[1L])
@@ -7768,17 +7770,13 @@ server <- function(input, output, session) {
       rack     <- cops_or_dash(page_frame$rack[i])
       ru       <- cops_or_dash(page_frame$ru[i])
       hgt      <- cops_or_dash(page_frame$height[i])
-      cl       <- cops_or_dash(page_frame$cluster[i])
-      high     <- cops_or_dash(page_frame$high_bw[i])
-      low      <- cops_or_dash(page_frame$low_bw[i])
-      ssh      <- cops_or_dash(page_frame$ssh_host[i])
-      dtype    <- cops_or_dash(page_frame$type[i])
+      prof     <- cops_or_dash(page_frame$profile[i])
       bmcip    <- cops_or_dash(page_frame$bmc_ip[i])
       bmcuser  <- cops_or_dash(page_frame$bmc_user[i])
       bmc_check <- cops_or_dash(page_frame$bmc_check[i])
-      # Cluster color swatch
-      cl_color <- if (cl %in% names(cluster_color_map))
-                    cluster_color_map[[cl]] else "#4A5160"
+      aid      <- cops_or_dash(page_frame$agent_asset_id[i], "")
+      astate   <- cops_or_dash(page_frame$agent_state[i], "")
+      agent_live <- nzchar(aid) && !identical(astate, "Offline")
       complete <- isTRUE(page_frame$complete[i])
       bmc_state <- if (identical(bmc_check, "—")) {
         "missing"
@@ -7791,85 +7789,30 @@ server <- function(input, output, session) {
       } else {
         "unknown"
       }
-      disc <- discovery_map[[dev]]
-      # Reduced row format: secondary fields fold into their primary cell.
-      route_line <- function(label, value, discovered = NULL) {
-        value <- trimws(as.character(value)[1L])
-        missing <- !nzchar(value) || identical(value, "—")
-        disc_val <- cops_or_dash(discovered, "")
-        div(class = "cops-asset-route",
-          span(class = "cops-asset-route-label", label),
-          span(class = paste("cops-asset-route-value",
-                             if (missing) "is-missing" else NULL),
-            title = if (missing) "Not set" else value,
-            if (missing) "—" else value),
-          if (missing && nzchar(disc_val))
-            tags$small(class = "cops-asset-discovered",
-              title = "Discovered by Target Agent",
-              icon("satellite-dish"), " ", disc_val)
-          else NULL)
-      }
-      loc_missing <- rack == "—" && ru == "—" && hgt == "—"
-      location <- if (loc_missing) "—" else
-        sprintf("%s · U%s · %sU", rack, ru, hgt)
       tags$tr(class = if (complete) "is-complete" else "needs-attention",
-        tags$td(class = "cops-asset-record-state",
-          span(class = paste("cops-asset-status", if (complete) "is-good" else "is-warn"),
-            icon(if (complete) "circle-check" else "triangle-exclamation"),
-            if (complete) "Complete" else "Needs attention")),
         tags$td(class = "cops-asset-identity-cell",
           div(class = "cops-asset-identity",
             span(class = "cops-asset-device-icon", icon("server")),
             div(tags$strong(HTML(cops_cluster_node_link(dev))),
-                tags$small(if (dtype == "—") "Unclassified asset" else dtype))
+                if (nzchar(aid)) cops_agent_pill(astate) else NULL)
           )),
-        tags$td(span(class = paste("cops-asset-cell", "is-mono",
-                      if (identical(location, "—")) "is-missing" else NULL),
-                    location)),
+        tags$td(inventory_cell(rack, "is-mono")),
+        tags$td(inventory_cell(ru, "is-mono")),
+        tags$td(inventory_cell(hgt, "is-mono")),
         tags$td(
-          span(class = paste("cops-asset-cluster", if (cl == "—") "is-missing" else NULL),
-            span(class = "cops-asset-cluster-swatch",
-              style = sprintf("background:%s;", cl_color)),
-            if (cl == "—") "Unassigned" else cl,
-            if (cl == "—" && !is.null(disc) &&
-                nzchar(cops_or_dash(disc$cluster, "")))
-              tags$small(class = "cops-asset-discovered",
-                title = "Discovered by Target Agent",
-                icon("satellite-dish"), " ", disc$cluster)
-            else NULL)
-        ),
-        tags$td(class = "cops-asset-routes",
-          route_line("HIGH", high, disc$slurm_name),
-          route_line("LOW",  low,  disc$os_hostname),
-          route_line("SSH",  ssh,
-                     if (nzchar(cops_or_dash(disc$ssh_host, "")))
-                       disc$ssh_host else disc$fqdn)),
-        tags$td({
-          aid <- cops_or_dash(page_frame$agent_asset_id[i], "")
-          astate <- cops_or_dash(page_frame$agent_state[i], "")
-          if (nzchar(aid) && exists("cops_agent_profile_select",
-                                    mode = "function")) {
-            # Live agent: live-state pill + profile dropdown — changing the
-            # value dispatches set-profile to the agent (re-install).
-            tagList(
-              if (nzchar(astate)) cops_agent_pill(astate) else NULL,
-              HTML(cops_agent_profile_select(
-                aid, cops_or_dash(page_frame$profile[i], ""))))
+          if (agent_live && exists("cops_agent_profile_select",
+                                   mode = "function")) {
+            # Live agent: profile dropdown — changing it dispatches
+            # set-profile to the agent (re-install).
+            HTML(cops_agent_profile_select(aid, page_frame$profile[i]))
           } else {
-            inventory_cell(cops_or_dash(page_frame$profile[i]), "is-mono")
-          }
-        }),
+            inventory_cell(prof, "is-mono")
+          }),
+        tags$td(inventory_cell(bmcip, "is-mono")),
+        tags$td(inventory_cell(bmcuser, "is-mono")),
         tags$td(
-          div(class = "cops-asset-bmc-cell",
-            span(class = "cops-asset-cell is-mono", bmcip),
-            span(class = paste("cops-asset-bmc", paste0("is-", bmc_state)),
-              span(class = "cops-asset-bmc-dot"), bmc_check),
-            if (!identical(bmcuser, "—"))
-              tags$small(class = "cops-asset-route",
-                span(class = "cops-asset-route-label", "USER"),
-                span(class = "cops-asset-route-value is-mono", bmcuser))
-            else NULL)
-        ),
+          span(class = paste("cops-asset-bmc", paste0("is-", bmc_state)),
+            span(class = "cops-asset-bmc-dot"), bmc_check)),
         tags$td(class = "cops-asset-row-actions",
           div(class = "cops-asset-action-buttons",
           actionButton(paste0("inv_edit_", global_i), "Edit",
@@ -7883,12 +7826,36 @@ server <- function(input, output, session) {
 
     tags$table(class = "table table-condensed cops-inv-table",
       tags$thead(do.call(tags$tr, c(
-        list(tags$th("Record health")),
         lapply(COPS_INVENTORY_DISPLAY, tags$th),
         list(tags$th("Actions"))))),
       tags$tbody(body_rows)
     )
   })
+
+  # Bulk rebuild: every live agent is treated as a bulk inventory input —
+  # matched rows get agent-normalized hostname/profile/type, unmatched live
+  # agents self-register a new record.  Offline agents are ignored.
+  observeEvent(input$cfg_inv_agent_sync, {
+    if (!cops_guard_capability(authenticated, session_user, "*", session,
+                               session_token)) return()
+    racks_path <- cops_racks_path()
+    if (!cops_fs_exists(racks_path)) {
+      showNotification("Inventory file not found", type = "error",
+                       duration = 5)
+      return()
+    }
+    n0 <- nrow(suppressWarnings(read.csv(racks_path,
+                                         stringsAsFactors = FALSE)))
+    cops_inventory_frame(racks_path)
+    n1 <- nrow(suppressWarnings(read.csv(racks_path,
+                                         stringsAsFactors = FALSE)))
+    added <- max(0L, n1 - n0)
+    showNotification(
+      sprintf("Agent sync complete — %d new record%s, %d total.",
+              added, if (added == 1L) "" else "s", n1),
+      type = "message", duration = 6)
+    inv_table_trigger(inv_table_trigger() + 1L)
+  }, ignoreInit = TRUE)
 
   # Per-row profile dropdown — manual assignment dispatches the agent
   # set-profile action (agent runs `cops-agent setup <profile>` and
@@ -8552,7 +8519,7 @@ server <- function(input, output, session) {
     lanplus_poll <- function() {
       chk <- cops_sel_async_check(job)
       if (isTRUE(chk$running)) {
-        later::later(lanplus_poll, 2)
+        cops_later(lanplus_poll, 2)
         return()
       }
       if (isTRUE(chk$timeout) || length(chk$out) == 0L) {
@@ -8566,7 +8533,7 @@ server <- function(input, output, session) {
                       sprintf("%d BMCs tested", n_total))
       lanplus_render_results(paste(chk$out, collapse = "\n"))
     }
-    later::later(lanplus_poll, 2)
+    cops_later(lanplus_poll, 2)
   })
 
   lanplus_render_results <- function(result) {
