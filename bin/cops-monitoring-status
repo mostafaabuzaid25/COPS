@@ -21,6 +21,7 @@ setwd(repo)
 
 source("R/site.R")
 source("R/utils.R")
+source("R/rack_config.R")
 source("R/collect.R")
 source("R/api_client.R")
 source("R/monitoring_integration.R")

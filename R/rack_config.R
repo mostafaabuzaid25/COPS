@@ -529,14 +529,10 @@ cops_load_local_racks <- function(path) {
     if (is.na(height) || height < 1) height <- 1
     line_no <- if (is.null(parsed$line_no)) i else as.integer(parsed$line_no[i])
 
-    if (!nzchar(rack)) {
-      issues <- c(issues, sprintf("line %d: empty rack name", line_no))
-      next
-    }
-    if (is.na(ru) || ru < 1) {
-      issues <- c(issues, sprintf("line %d: invalid RU for '%s'", line_no, device))
-      next
-    }
+    # Rows without a rack/RU are unplaced inventory (self-registered agents,
+    # not-yet-racked records) — not layout errors.  They render under the
+    # unracked list instead of invalidating the whole view.
+    if (!nzchar(rack) || is.na(ru) || ru < 1) next
 
     # Reject duplicate entries (same rack+RU+device) so bulk edits fail closed.
     key <- paste(rack, ru, device, sep = "|")
