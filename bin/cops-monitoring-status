@@ -29,7 +29,7 @@ df <- tryCatch(
   cops_monitoring_integration_status(token, timeout = 5L, rds = rds),
   error = function(e) {
     data.frame(
-      node = "ERROR", host = "", type = "",
+      node = "ERROR", host = "", profile = "",
       configured = FALSE, dns_resolved = FALSE,
       tcp_reachable = FALSE, http_reachable = FALSE,
       healthy = FALSE, version = "", last_success = "",

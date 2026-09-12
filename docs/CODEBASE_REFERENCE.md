@@ -65,7 +65,7 @@ The exporter reads local kernel/system files and invokes bounded commands locall
 Default behavior:
 
 1. load managed inventory without requiring a valid BMC for HTTP eligibility;
-2. build alias candidates (`ssh_host`, `high_bw`, `low_bw`, hostname);
+2. build alias candidates (registry names, `ssh_host`, legacy name, hostname);
 3. call `bin/cops-collect-http`;
 4. accept current raw compatibility records;
 5. turn exporter misses into explicit current failure evidence;

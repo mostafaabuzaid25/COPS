@@ -212,7 +212,8 @@ once that name is in DNS/hosts — it is in the edge cert's SAN).  The
 listener is dual-stack: TLS ClientHello connections get the CA-signed
 server cert; plain http still answers for legacy callers.
 
-**Repo keys replace tokens.**  Mint one in Agent Management → Enrollment
+**Repo keys replace tokens.**  Mint one in Config > Infrastructure > Agents
+→ Enrollment
 (or `cops-collect repo-key-create`); the same `repo-<hex>` string both
 unlocks the RPM repo (HTTP Basic / `?key=`) and enrolls agents — without
 a valid key the repo returns 401.  Unlimited use, optional `ttl_sec`,
@@ -265,7 +266,7 @@ Bulk enrollment tokens (`enr-`, `max_uses`/`ttl_sec`, renew via
 
 Fleet-wide update: `bin/cops-collect agent-update-all
 '{"desired_version":"latest"}'` or the **Update All Agents** button in
-Agent Management → Updates.  Version-derived fleet states (Updating /
+Agents → Updates.  Version-derived fleet states (Updating /
 Update Failed) are hidden while the agent is in dev — set
 `COPS_AGENT_VERSIONING=1` to re-enable them.
 
@@ -345,7 +346,7 @@ tests/test_agent.py
 The agent surfaces live inside the existing COPS experience — no separate
 visual language:
 
-- **Config > Agent Management** — fleet table (status pills, role/cluster/
+- **Config > Infrastructure > Agents** — fleet table (status pills, role/cluster/
   policy filters, all-identity search, per-row Update button, installed/
   release/channel columns), enrollment-token flow, release rollout by
   channel, dated update jobs, update policies, and compatibility-fallback
@@ -369,8 +370,9 @@ visual language:
 - **Rack view** — a single compact agent-health dot per node; detail stays
   in the drawer.
 - **Inventory** — agent-discovered values render as hints under empty
-  configured cells (SSH host, high/low BW, cluster).  Configured values and
+  configured cells (SSH host, cluster).  Configured values and
   rack/RU/height remain administrator-controlled.
-- **Enrollment** — Config > Infrastructure > Enroll Node opens a
-  profile → one-time-token → bootstrap-command modal (`agent:enroll`
-  capability).  The retired SSH/SCP exporter installer is gone from the UI.
+- **Enrollment** — Config > Infrastructure > Agents > Enrollment mints a
+  repo key or a one-time token and shows the bootstrap command
+  (`agent:enroll` capability).  The retired SSH/SCP exporter installer is
+  gone from the UI.

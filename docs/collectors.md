@@ -22,7 +22,7 @@ See [Data Acquisition and Command Execution](data-acquisition.md) for the exact 
 
 ## Node collection
 
-`cops_collect_nodes()` uses `bin/cops-collect-http` by default. For each inventory node it builds a priority list of resolvable aliases (`ssh_host`, `high_bw`, `low_bw`, hostname) and tries the node exporter over HTTP.
+`cops_collect_nodes()` uses `bin/cops-collect-http` by default. For each inventory node it builds a priority list of resolvable aliases (agent-registry names, `ssh_host`, legacy name, hostname) and tries the node exporter over HTTP.
 
 The historical variable name `ssh_target` is retained in parts of the compatibility payload and TSV format, but under the HTTP path it is simply an alias/target name for HTTP. It does **not** mean an SSH session is opened.
 

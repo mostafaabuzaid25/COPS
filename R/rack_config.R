@@ -39,13 +39,13 @@ cops_rack_text <- function(x, default = "") {
 }
 
 # Canonical inventory CSV schema: physical placement + hardware type +
-# desired profile + BMC facts.  Identity columns (cluster, high_bw, low_bw,
+# desired profile + BMC facts.  Identity columns (cluster and ssh_host)
 # ssh_host) are derived live from the agent registry — the agent is the
 # source of truth; profile is filled from the agent when the file leaves
 # it blank and name-based classification covers non-agented rows.
 COPS_INVENTORY_HEADER <- "hostname,rack,ru,height,profile,bmc_ip,bmc_user,bmc_check"
 COPS_INVENTORY_FILE_COLUMNS <- unlist(strsplit(COPS_INVENTORY_HEADER, ","))
-COPS_INVENTORY_DERIVED <- c("cluster", "high_bw", "low_bw", "ssh_host")
+COPS_INVENTORY_DERIVED <- c("cluster", "ssh_host")
 COPS_INVENTORY_COLUMNS <- c(COPS_INVENTORY_FILE_COLUMNS,
                             COPS_INVENTORY_DERIVED)
 #' Live agent linkage carried alongside the derived columns (never written
@@ -119,6 +119,17 @@ cops_inventory_frame <- function(path) {
     if (!column %in% names(before)) before[[column]] <- ""
   before <- before[, COPS_INVENTORY_FILE_COLUMNS, drop = FALSE]
   attr(before, "file_type") <- file_type
+  # Configured identity columns (cluster/slurm_name/ssh_host) are not part
+  # of the canonical file schema — import them into the registry before the
+  # canonical rewrite strips them, so configured facts survive as locked
+  # provenance rather than being lost.
+  extras <- setdiff(names(frame), c(COPS_INVENTORY_FILE_COLUMNS,
+                                    "device", "type"))
+  attr(before, "file_extras") <- extras
+  if (length(extras) && exists("cops_identity_import_inventory",
+                             mode = "function")) {
+    tryCatch(cops_identity_import_inventory(frame), error = function(e) NULL)
+  }
   frame <- cops_inventory_derive(frame)
   synced <- tryCatch(cops_inventory_agent_sync(before, frame, path),
                      error = function(e) FALSE)
@@ -150,8 +161,8 @@ cops_inventory_fabric_name <- function(name) {
 }
 
 #' Populate the derived/live columns of an inventory frame.  The file only
-#' carries hostname/rack/ru/height/type/profile/bmc_*; this fills cluster,
-#' high_bw, low_bw, ssh_host live and lets a registered agent override
+#' carries hostname/rack/ru/height/profile/bmc_*; this fills cluster and
+#' ssh_host live and lets a registered agent override
 #' profile and supply routes.  Only assets with a real agent_id count —
 #' phantom enrollment-pending placeholders must not drive classification.
 #' Rows with no agent keep the file type/profile, falling back to
@@ -234,11 +245,7 @@ cops_inventory_derive <- function(frame) {
       if (!is.na(cl) && nzchar(cl)) frame$cluster[i] <- cl
       route <- cops_registry_str(a$slurm_name)
       if (is.na(route) || !nzchar(route)) route <- cops_registry_str(a$os_hostname)
-      if (!is.na(route) && nzchar(route)) {
-        frame$ssh_host[i] <- route
-        frame$high_bw[i] <- route
-        frame$low_bw[i]  <- route
-      }
+      if (!is.na(route) && nzchar(route)) frame$ssh_host[i] <- route
     }
     # `profile` is the single classification field.  A legacy file's `type`
     # column can still seed a blank profile (one-time migration fill);
@@ -258,16 +265,13 @@ cops_inventory_derive <- function(frame) {
     }
     if (identical(tolower(trimws(frame$profile[i])), "compute"))
       frame$profile[i] <- "cpu"
-    # No agent and no file route: fall back to the fabric-name convention
-    # (comp254 -> compt254) so aliases/SSH keep resolving pre-enrollment.
+    # No agent route: fall back to the fabric-name convention
+    # (comp254 -> compt254) so the SSH/console alias keeps resolving
+    # pre-enrollment.
     fabric <- cops_inventory_fabric_name(frame$hostname[i])
     if (!nzchar(fabric)) fabric <- frame$hostname[i]
-    for (col in c("ssh_host", "high_bw")) {
-      if (!nzchar(trimws(frame[[col]][i])))
-        frame[[col]][i] <- fabric
-    }
-    if (!nzchar(trimws(frame$low_bw[i])))
-      frame$low_bw[i] <- frame$hostname[i]
+    if (!nzchar(trimws(frame$ssh_host[i])))
+      frame$ssh_host[i] <- fabric
   }
   attr(frame, "agent_set") <- agent_set
   # `type` is fully removed — `profile` is the single classification field.
@@ -329,6 +333,10 @@ cops_inventory_agent_sync <- function(before, after, path) {
     # `type` never survives in the file even when nothing else changed.
     changed <- TRUE
   }
+  # Non-canonical extra columns (legacy cluster/slurm_name/high_bw/low_bw)
+  # are stripped on the same rewrite; their configured values were already
+  # imported into the identity registry by cops_inventory_frame.
+  if (length(attr(before, "file_extras"))) changed <- TRUE
 
   agent_set <- attr(after, "agent_set")
   if (!is.null(agent_set)) for (col in names(agent_set)) {
@@ -383,11 +391,9 @@ cops_inventory_write <- function(frame, path) {
 
 cops_inventory_match <- function(frame, node) {
   if (is.null(frame) || !nrow(frame) || is.null(node) || !nzchar(node)) return(logical(nrow(frame)))
-  (frame$hostname == node) | (frame$high_bw == node) | (frame$low_bw == node) | (frame$ssh_host == node)
+  (frame$hostname == node) | (frame$ssh_host == node)
 }
 
-#' Derive the internal rack kind from the human-friendly type and hostname.
-#' Canonical files may omit kind (it is redundant with type).
 #' Derive the internal rack kind from the asset profile and hostname.
 #' Accepts canonical profile names plus legacy display/type tokens.
 cops_kind_from_profile <- function(profile, device) {

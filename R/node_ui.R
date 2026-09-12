@@ -1351,22 +1351,6 @@ cops_tab_power <- function(node) {
   )
 }
 
-cops_generate_names <- function(base) {
-  if (!nzchar(base)) return(list(base = "", slurm = "", ipmi = ""))
-  # Insert a trailing 't' into the leading non-digit prefix.
-  m <- regexpr("[0-9]", base, perl = TRUE)
-  if (m == -1) {
-    slurm <- base
-  } else {
-    pos <- as.integer(m)
-    prefix <- substr(base, 1, pos - 1)
-    number <- substr(base, pos, nchar(base))
-    slurm <- paste0(prefix, "t", number)
-  }
-  ipmi <- paste0("drac-", base)
-  list(base = base, slurm = slurm, ipmi = ipmi)
-}
-
 # Shared profile choices for commission and edit modals.  `profile` is the
 # single asset classification field — it covers agent roles and device
 # roles (network, pdu, rack_pdu, infrastructure) alike.
@@ -1416,14 +1400,8 @@ cops_commission_modal <- function(rack, ru, height, rack_choices = character(0))
                 placeholder = "e.g. comp333", width = "100%"),
       uiOutput("commission_names"),
       div(class = "cops-commission-note",
-          "Remaining fields match Add Inventory Entry. Blank HIGH-BW, LOW-BW and",
-          "SSH-HOST auto-fill from the hostname; BMC fields stay optional."),
-      fluidRow(
-        column(6, textInput("commission_high_bw", "High-BW", value = "",
-                            placeholder = "auto from hostname")),
-        column(6, textInput("commission_low_bw", "Low-BW", value = "",
-                            placeholder = "auto from hostname"))
-      ),
+          "Remaining fields match Add Inventory Entry. Blank SSH-HOST",
+          "auto-fills from the hostname; BMC fields stay optional."),
       textInput("commission_ssh_host", "SSH Host", value = "",
                 placeholder = "defaults to hostname", width = "100%"),
       fluidRow(
@@ -1634,8 +1612,6 @@ cops_tab_retirement <- function(record) {
       cops_kv("Height", if (nzchar(cops_or_dash(row$height, ""))) paste0(row$height, "U") else "—"),
       cops_kv("Cluster", cops_or_dash(row$cluster, "—")),
       cops_kv("Profile", cops_or_dash(row$profile %||% row$type, "—")),
-      cops_kv("High-bandwidth name", cops_or_dash(row$high_bw, "—")),
-      cops_kv("Low-bandwidth name", cops_or_dash(row$low_bw, "—")),
       cops_kv("SSH host", cops_or_dash(row$ssh_host, "—")),
       cops_kv("BMC IP", cops_or_dash(row$bmc_ip, "—"))
     )

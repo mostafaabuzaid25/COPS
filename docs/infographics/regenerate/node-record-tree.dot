@@ -4,7 +4,7 @@ digraph G {
   edge [color="#8b949e", fontcolor="#8b949e", fontname="system-ui", fontsize=9, penwidth=1.0];
 
   N [label="node (canonical record)", shape=box, style="filled,rounded", fillcolor="#1f2937", penwidth=1.5];
-  Core [label="core\nhostname · node · rack · ru · type · cluster · high_bw · low_bw · bmc_ip · bmc_user"];
+  Core [label="core\nhostname · node · rack · ru · profile · cluster · ssh_host · bmc_ip · bmc_user"];
   Power [label="power\nfrom BMC"];
   SshStatus [label="ssh_status\nfrom SSH"];
   Sources [label="sources\nipmi · ssh · slurm"];

@@ -198,7 +198,7 @@ def discover_nodes(inventory, limit, exclude_types):
                 node_type = "cpu"
             if node_type in exclude_types:
                 continue
-            ssh_host = (row.get("ssh_host") or row.get("high_bw") or hostname).strip()
+            ssh_host = (row.get("ssh_host") or hostname).strip()
             nodes.append({
                 "hostname": hostname,
                 "ssh_host": ssh_host or hostname,
@@ -210,7 +210,7 @@ def discover_nodes(inventory, limit, exclude_types):
 def extra_hosts(hosts):
     """Explicit out-of-inventory targets (e.g. Slurm head nodes that are not
     racked inventory): --hosts hpcmaster1,login2."""
-    return [{"hostname": h, "ssh_host": h, "type": "extra"}
+    return [{"hostname": h, "ssh_host": h, "profile": "extra"}
             for h in hosts if h]
 
 
@@ -444,8 +444,12 @@ def main():
     parser.add_argument("--token-file", default=DEFAULT_TOKEN_FILE,
                         help="local exporter action token deployed to nodes "
                              "(default %s; skipped when absent)" % DEFAULT_TOKEN_FILE)
-    parser.add_argument("--exclude-type", default="SWITCH,NETWORK",
-                        help="comma-separated node types to skip (default: SWITCH,NETWORK)")
+    parser.add_argument("--exclude-profile", "--exclude-type",
+                        dest="exclude_profile",
+                        default="network,pdu,rack_pdu,infrastructure,oob",
+                        help="comma-separated inventory profiles to skip "
+                             "(default: network,pdu,rack_pdu,infrastructure,oob; "
+                             "--exclude-type kept as a deprecated alias)")
     parser.add_argument("--workers", type=int, default=32, help="parallel install workers")
     parser.add_argument("--ssh-timeout", type=int, default=10, help="SSH connect/operation timeout")
     parser.add_argument("--verbose", action="store_true", help="log every node including unreachable")
@@ -470,7 +474,12 @@ def main():
     if args.verify:
         args.no_verify = False
 
-    exclude_types = set(t.strip().lower() for t in args.exclude_type.split(",") if t.strip())
+    exclude_types = set(t.strip().lower() for t in args.exclude_profile.split(",") if t.strip())
+    # Legacy vocabulary still excludes the right rows: SWITCH folded into
+    # `network`, COMPUTE nodes are ordinary cpu targets.
+    if "switch" in exclude_types:
+        exclude_types.discard("switch")
+        exclude_types.add("network")
     limit = set(h.strip() for h in args.limit.split(",") if h.strip()) if args.limit else None
     if args.limit_file:
         with open(args.limit_file, "r", encoding="utf-8") as f:

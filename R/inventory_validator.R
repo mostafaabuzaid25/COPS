@@ -251,50 +251,8 @@ cops_inventory_ru_validate <- function(ru, height, rack_height = COPS_DEFAULT_RA
   return(out)
 }
 
-#' Detect suspicious hostname / high-bw / low-bw mappings.
-#'
-#' Returns a list with `ok`, `message`, `proposed`.
-cops_inventory_hostname_check <- function(hostname, high_bw, low_bw, profile) {
-  out <- list(ok = TRUE, message = NULL, proposed = NULL)
-  if (is.null(hostname) || !nzchar(as.character(hostname))) return(out)
-  h <- as.character(hostname)
-  hi <- cops_or_dash(high_bw, "")
-  lo <- cops_or_dash(low_bw, "")
-
-  # Managed nodes often use high_bw = prefix+t+number, low_bw = prefix+number.
-  m_hi <- grepl("^([a-z]+)t([0-9]+)$", h, perl = TRUE)
-  m_lo <- grepl("^([a-z]+)([0-9]+)$", h, perl = TRUE)
-  if (m_hi && !m_lo && nzchar(lo) && !nzchar(hi)) {
-    # hostname looks like the high-BW form, low_bw is the base name.
-    # Propose hostname <- low_bw, high_bw <- old hostname.
-    out$ok <- FALSE
-    out$message <- sprintf(
-      "hostname '%s' looks like the high-bandwidth name (low-bandwidth is '%s')",
-      h, lo)
-    out$proposed <- list(hostname = lo, high_bw = h, low_bw = lo)
-    return(out)
-  }
-  # Flag if high_bw is present and hostname == low_bw, but high_bw does not
-  # look like a valid high-bandwidth variant of low_bw.  Accept either
-  # prefix+t+number (nodet01) or base+t appended at the end (nodet).
-  if (nzchar(hi) && nzchar(lo) && h == lo && hi != lo &&
-      grepl("^([a-z]+)([0-9]+)$", lo, perl = TRUE) &&
-      !cops_inventory_is_infra(profile)) {
-    expected_hi <- c(
-      sub("([0-9]+)", "t\\1", lo, perl = TRUE),  # nodet01 style
-      sub("^([a-z]+)([0-9]+)$", "\\1t\\2", lo, perl = TRUE),  # nodet style
-      paste0(lo, "t")  # alternate append style
-    )
-    if (!(hi %in% expected_hi)) {
-      out$ok <- FALSE
-      out$message <- sprintf(
-        "high-bandwidth name '%s' is not a recognised variant of low-bandwidth '%s'",
-        hi, lo)
-      return(out)
-    }
-  }
-  out
-}
+# The historical high-BW/low-BW hostname-consistency check was removed with
+# the low_bw/high_bw columns — agent registry aliases own name resolution now.
 
 # --- parsing -----------------------------------------------------------------
 
@@ -525,8 +483,6 @@ cops_inventory_validate <- function(path, rack_heights = list(), ru_is_top = NUL
 
     # Cluster and routes are agent-populated — no longer file fields.
     row$cluster <- ""
-    row$high_bw <- ""
-    row$low_bw <- ""
 
     # --- PROFILE --- the single classification field (agent and device
     # roles share the namespace).

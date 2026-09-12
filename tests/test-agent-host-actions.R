@@ -10,8 +10,8 @@ Sys.setenv(COPS_AGENT_REGISTRY = file.path(tmp, "agent-registry.sqlite"),
            COPS_COLLECTION_DIR = file.path(tmp, "collection"),
            COPS_RACKS = file.path(tmp, "racks.csv"),
            COPS_BASE = repo)
-writeLines(c("hostname,rack,ru,height,type,high_bw,low_bw",
-             "action-node-1,rackA,1,1,compute,act1-hb,act1-lb"),
+writeLines(c("hostname,rack,ru,height,profile,bmc_ip,bmc_user,bmc_check",
+             "action-node-1,rackA,1,1,cpu,,,"),
            Sys.getenv("COPS_RACKS"))
 
 source(file.path(repo, "R", "site.R"))

@@ -20,7 +20,7 @@
 <title>Core</title>
 <path fill="#161b22" stroke="#8b949e" d="M400,-385C400,-385 12,-385 12,-385 6,-385 0,-379 0,-373 0,-373 0,-361 0,-361 0,-355 6,-349 12,-349 12,-349 400,-349 400,-349 406,-349 412,-355 412,-361 412,-361 412,-373 412,-373 412,-379 406,-385 400,-385"/>
 <text text-anchor="middle" x="206" y="-370.2" font-family="system-ui" font-size="11.00" fill="#c9d1d9">core</text>
-<text text-anchor="middle" x="206" y="-358.2" font-family="system-ui" font-size="11.00" fill="#c9d1d9">hostname · node · rack · ru · type · cluster · high_bw · low_bw · bmc_ip · bmc_user</text>
+<text text-anchor="middle" x="206" y="-358.2" font-family="system-ui" font-size="11.00" fill="#c9d1d9">hostname · node · rack · ru · profile · cluster · ssh_host · bmc_ip · bmc_user</text>
 </g>
 <!-- N&#45;&gt;Core -->
 <g id="edge1" class="edge">

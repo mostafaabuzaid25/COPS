@@ -32,11 +32,11 @@ def api_health(cfg):
     })
 
 
-def api_snapshot(host="", ssh_target="", node_type="cpu"):
+def api_snapshot(host="", ssh_target="", node_profile="cpu"):
     """Full node record — identical payload to legacy GET / plus envelope."""
     from ..legacy import collect_node
     try:
-        return api(True, collect_node(host, ssh_target, node_type))
+        return api(True, collect_node(host, ssh_target, node_profile))
     except Exception as e:
         return api(False, status="backend_failure", message=str(e))
 

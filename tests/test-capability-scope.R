@@ -16,7 +16,7 @@ fixture <- list(
   meta = list(generated_at = "2026-08-31T12:00:00Z", node_count = 3L,
               secret_future_field = "must not cross scope"),
   nodes = list(
-    p01 = list(hostname = "p01", high_bw = "p01t", cluster = "Pioneer", secret = "p",
+    p01 = list(hostname = "p01", ssh_host = "p01t", cluster = "Pioneer", secret = "p",
                bmc_ip = "192.0.2.10", bmc_user = "admin",
                bmc = list(status = "ok", bmc_ip = "192.0.2.10",
                           sensors = list(power = 500)),

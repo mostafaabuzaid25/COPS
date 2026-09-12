@@ -279,7 +279,7 @@ def run_ssh_probe(target, head="", original=""):
             "/bin/sh",
         ]
 
-    # 1. Try the primary SSH target (usually high-bandwidth / high_bw name).
+    # 1. Try the primary SSH target (usually the scheduling/ssh_host name).
     rc, out, err = run(_direct(target), timeout=SSH_TIMEOUT, stdin=probe)
     used = target
     if rc == 0 and re.search(r"\S", out):
@@ -318,9 +318,9 @@ def run_ssh_probe(target, head="", original=""):
 
 def main():
     if len(sys.argv) < 6:
-        print("usage: cops-collect-one-node <host> <bmc_ip> <ssh_target> <ssh_head> <type>", file=sys.stderr)
+        print("usage: cops-collect-one-node <host> <bmc_ip> <ssh_target> <ssh_head> <profile>", file=sys.stderr)
         sys.exit(2)
-    host, bmc_ip, ssh_target, ssh_head, node_type = sys.argv[1:6]
+    host, bmc_ip, ssh_target, ssh_head, node_profile = sys.argv[1:6]
 
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}", host) or ".." in host:
         raise SystemExit("invalid node name")
@@ -348,7 +348,7 @@ def main():
     rec = {
         "hostname": host,
         "collected_at": now_iso(),
-        "type": node_type,
+        "profile": node_profile,
         "ipmi": {
             "bmc_ip": bmc_ip,
             "credential_profile": "",

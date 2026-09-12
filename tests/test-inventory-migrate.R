@@ -31,7 +31,6 @@ expect_equal <- function(actual, expected, message) {
 inventory <- data.frame(
   hostname = c("node01", "node02"), rack = c("KH01", "KH01"), ru = c("10", "8"),
   height = c("2", "2"), cluster = c("alpha", "alpha"),
-  high_bw = c("nodet01", "nodet02"), low_bw = c("node01", "node02"),
   ssh_host = c("nodet01", "nodet02"), profile = c("gpu", "cpu"),
   bmc_ip = c("192.0.2.10", "192.0.2.11"), bmc_user = c("admin", "admin"),
   bmc_check = c("lanplus", "lanplus"), stringsAsFactors = FALSE

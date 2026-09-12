@@ -62,8 +62,11 @@ expect(!is.null(detail$type) && detail$type == "ip",
 expect(!is.null(detail$fields) && length(detail$fields) > 0,
        "ip detail must contain fields")
 
-# Search indexes must cover hostnames, IPs, and CIDRs.
-host_hits <- cops_network_tree_search(m, "comp361")
+# Search indexes must cover hostnames, IPs, and CIDRs.  The hostname is
+# taken from the live snapshot because agent-first identity normalizes
+# inventory names (e.g. comp361 -> compt361) — a hardcoded name goes stale.
+known_host <- cops_net_or(m$interfaces[[1]]$hostname, "")
+host_hits <- cops_network_tree_search(m, known_host)
 expect(length(host_hits) > 0, "search for a known hostname must return hits")
 
 # Find an IP leaf by searching for a dotted prefix.

@@ -148,7 +148,7 @@ for hostname, node in nodes.items():
         continue
     targets.append(hostname)
     values = [hostname] + [node.get(field) for field in
-        ("hostname", "high_bw", "low_bw", "ssh_host", "slurm_name", "node")]
+        ("hostname", "ssh_host", "slurm_name", "node")]
     for value in values:
         aliases.update(forms(value))
 with open(targets_path, "w", encoding="utf-8") as handle:
@@ -286,8 +286,8 @@ for canonical, result in results.items():
     if result.get("ok") or canonical not in nodes:
         continue
     node = nodes[canonical]
-    candidates = [node.get("ssh_host"), node.get("high_bw"),
-                  node.get("hostname"), node.get("low_bw"), canonical]
+    candidates = [node.get("ssh_host"),
+                  node.get("hostname"), canonical]
     target = next((str(value).strip() for value in candidates
                    if value is not None and str(value).strip()), "")
     if target:
@@ -502,7 +502,7 @@ for key, node_data in nodes.items():
     values = [key]
     if isinstance(node_data, dict):
         values.extend(node_data.get(field) for field in
-                      ("hostname", "high_bw", "low_bw", "ssh_host", "slurm_name", "node"))
+                      ("hostname", "ssh_host", "slurm_name", "node"))
     for value in values:
         for form in canonical_forms(value):
             aliases.setdefault(form, key)

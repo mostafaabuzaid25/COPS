@@ -243,7 +243,7 @@ cops_filter_snapshot_for_capabilities <- function(data, capabilities) {
 
   identifiers <- unique(tolower(unlist(lapply(names(scoped_nodes), function(key) {
     node <- scoped_nodes[[key]]
-    values <- c(key, node$node, node$hostname, node$high_bw, node$low_bw,
+    values <- c(key, node$node, node$hostname,
                 node$ssh_host, node$slurm_name)
     values <- trimws(as.character(values[!vapply(values, is.null, logical(1))]))
     c(values[nzchar(values)], sub("t(?=[0-9]+$)", "", values[nzchar(values)], perl = TRUE))

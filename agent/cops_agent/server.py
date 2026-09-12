@@ -227,7 +227,7 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
                     message="compat endpoint disabled"), status=404)
             host = params.get("host", "")
             ssh_target = params.get("ssh_target", "")
-            node_type = params.get("type", "cpu")
+            node_type = params.get("profile") or params.get("type", "cpu")
             try:
                 rec = collect_node(host, ssh_target, node_type)
                 self._send_json(rec)
@@ -446,7 +446,7 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
                     message="compat endpoint disabled"), status=404)
             return self._send_json(system_mod.api_snapshot(
                 params.get("host", ""), params.get("ssh_target", ""),
-                params.get("type", "cpu")))
+                params.get("profile") or params.get("type", "cpu")))
 
         m = re.match(r"^/api/v1/services/([A-Za-z0-9_.@-]{1,128})$", path)
         if m:

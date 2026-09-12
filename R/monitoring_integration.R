@@ -99,7 +99,7 @@ cops_monitoring_integration_instructions <- function() {
     "Nodes run the COPS Target Agent (cops-target-agent RPM), which serves the",
     "telemetry/identity API on port 3835 — the same surface the exporter had.",
     "",
-    "Enroll a node: generate a one-time token from Config > Agent Management,",
+    "Enroll a node: generate a one-time token from Config > Infrastructure > Agents,",
     "then bootstrap on the target:",
     "",
     "  dnf install -y cops-target-agent",

@@ -57,7 +57,7 @@ cops_retired_record_aliases <- function(record) {
   rows <- record$inventory_rows
   if (is.list(rows) && length(rows)) {
     for (row in rows) {
-      aliases <- c(aliases, row$hostname, row$high_bw, row$low_bw, row$ssh_host)
+      aliases <- c(aliases, row$hostname, row$ssh_host)
     }
   }
   cops_retired_alias_key(aliases)
@@ -174,8 +174,6 @@ cops_retired_record_from_fields <- function(fields, actor = "", existing = NULL)
   profile <- tolower(cops_retired_text(fields$profile,
                              cops_retired_text(fields$type, "unknown")))
   aliases <- unique(c(asset_name, cops_retired_form_aliases(fields$aliases),
-                      cops_retired_text(fields$high_bw),
-                      cops_retired_text(fields$low_bw),
                       cops_retired_text(fields$ssh_host)))
   aliases <- aliases[nzchar(aliases)]
 
@@ -185,8 +183,6 @@ cops_retired_record_from_fields <- function(fields, actor = "", existing = NULL)
     ru = ru,
     height = height,
     cluster = cluster,
-    high_bw = cops_retired_text(fields$high_bw),
-    low_bw = cops_retired_text(fields$low_bw),
     ssh_host = cops_retired_text(fields$ssh_host),
     profile = profile,
     bmc_ip = cops_retired_text(fields$bmc_ip),
@@ -350,7 +346,7 @@ cops_retired_filter_inventory <- function(frame, records = NULL, root = NULL) {
   if (is.null(records)) records <- cops_retired_records(root)
   if (!length(records)) return(frame)
   retired <- unique(unlist(lapply(records, cops_retired_record_aliases), use.names = FALSE))
-  identity_columns <- intersect(c("hostname", "device", "high_bw", "low_bw", "ssh_host"), names(frame))
+  identity_columns <- intersect(c("hostname", "device", "ssh_host"), names(frame))
   if (!length(identity_columns)) return(frame)
   drop <- vapply(seq_len(nrow(frame)), function(i) {
     aliases <- cops_retired_alias_key(unlist(frame[i, identity_columns, drop = FALSE], use.names = FALSE))
@@ -365,7 +361,7 @@ cops_retired_filter_snapshot <- function(snapshot, records = NULL, root = NULL) 
   if (!length(records)) return(snapshot)
   keep <- vapply(names(snapshot$nodes), function(key) {
     node <- snapshot$nodes[[key]]
-    aliases <- c(key, node$node, node$hostname, node$high_bw, node$low_bw, node$ssh_host)
+    aliases <- c(key, node$node, node$hostname, node$ssh_host)
     !any(vapply(aliases, cops_retired_is, logical(1), records = records))
   }, logical(1))
   snapshot$nodes <- snapshot$nodes[keep]
@@ -378,7 +374,7 @@ cops_retired_inventory_rows <- function(frame, node) {
   if (is.null(frame) || !nrow(frame)) return(integer(0))
   key <- cops_retired_alias_key(node)
   if (!length(key)) return(integer(0))
-  identity_columns <- intersect(c("hostname", "high_bw", "low_bw", "ssh_host"), names(frame))
+  identity_columns <- intersect(c("hostname", "ssh_host"), names(frame))
   which(vapply(seq_len(nrow(frame)), function(i) {
     aliases <- cops_retired_alias_key(unlist(frame[i, identity_columns, drop = FALSE], use.names = FALSE))
     key[1L] %in% aliases
@@ -410,8 +406,8 @@ cops_retire_asset <- function(node, inventory_path, snapshot = NULL, actor = "",
   canonical <- if (length(rows)) cops_retired_text(rows[[1L]]$hostname, node) else node
   aliases <- unique(c(
     node, canonical,
-    unlist(lapply(rows, function(row) c(row$hostname, row$high_bw, row$low_bw, row$ssh_host)), use.names = FALSE),
-    snapshot$node, snapshot$hostname, snapshot$high_bw, snapshot$low_bw, snapshot$ssh_host
+    unlist(lapply(rows, function(row) c(row$hostname, row$ssh_host)), use.names = FALSE),
+    snapshot$node, snapshot$hostname, snapshot$ssh_host
   ))
   aliases <- as.character(aliases[!is.na(aliases) & nzchar(trimws(as.character(aliases)))])
 

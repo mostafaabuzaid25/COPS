@@ -147,14 +147,14 @@
 | Severity | High |
 | File | `R/zz_console.R` |
 | Function | `cops_console_start_ssh()` |
-| Evidence | `R/zz_console.R:91` does `host <- cops_slurm_name(node)`; this can produce names like `gpu-node-01t` for GPU nodes and break SSH. The correct target is `high_bw` from the merged cache. |
+| Evidence | `R/zz_console.R:91` does `host <- cops_slurm_name(node)`; this can produce names like `gpu-node-01t` for GPU nodes and break SSH. The correct target is the fabric/`ssh_host` name from the merged cache. |
 | Observed | SSH console may fail for names already in Slurm form. |
-| Expected | Use `cops_resolve_node()` + `node$high_bw` like `cops_ssh_term_start()`. |
+| Expected | Use `cops_resolve_node()` + `node$ssh_host` like `cops_ssh_term_start()`. |
 | Root cause | Reusing the fragile `t`-insertion name function. |
-| Recommended fix | Resolve from `cops_cache_read()` and use `high_bw` or legacy hostname. |
+| Recommended fix | Resolve from `cops_cache_read()` and use `ssh_host` or legacy hostname. |
 | Regression risk | Low. |
 | Required tests | Open SSH console for `cpu-node-02`, `aiscii04`, `gput033`. |
-| Status | Fixed in `R/zz_console.R`: `cops_console_start_ssh()` now resolves the node via `cops_resolve_node()` and uses `data$nodes[[key]]$high_bw` (falling back to the key itself) instead of `cops_slurm_name()`. |
+| Status | Fixed in `R/zz_console.R`: `cops_console_start_ssh()` now resolves the node via `cops_resolve_node()`/`cops_identity_ssh_host()` and uses `data$nodes[[key]]$ssh_host` (falling back to the key itself) instead of `cops_slurm_name()`. |
 
 ---
 

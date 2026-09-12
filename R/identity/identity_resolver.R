@@ -7,7 +7,7 @@
 #   1. asset_id direct hit
 #   2. Agent Registry aliases (agent-reported + correlated)
 #   3. authoritative Slurm identity aliases (already in the registry)
-#   4. inventory aliases (racks.csv: hostname/high_bw/low_bw/ssh_host/slurm_name)
+#   4. inventory aliases (racks.csv: hostname/ssh_host/slurm_name)
 #   5. merged-snapshot keys
 #   6. COMPATIBILITY naming-convention transforms (cops_slurm_name /
 #      cops_legacy_name) — logged to compat_fallbacks so remaining
@@ -98,7 +98,7 @@ cops_identity_inventory_lookup <- function(name, racks = NULL) {
   racks <- racks %||% tryCatch(cops_read_inventory(), error = function(e) NULL)
   if (is.null(racks) || !is.data.frame(racks) || nrow(racks) == 0L) return(NULL)
   lname <- tolower(name)
-  for (col in c("hostname", "high_bw", "low_bw", "ssh_host", "slurm_name")) {
+  for (col in c("hostname", "ssh_host", "slurm_name")) {
     if (!col %in% names(racks)) next
     vals <- tolower(trimws(as.character(racks[[col]])))
     hit <- which(vals == lname & !is.na(vals) & nzchar(vals))[1L]
@@ -179,7 +179,7 @@ cops_identity_slurm_name <- function(name, nodes = NULL, racks = NULL) {
 
 #' Verified SSH route for an asset — never derived from a Slurm name.
 #'
-#' Order: registry ssh_host -> inventory ssh_host -> high_bw -> COMPAT
+#' Order: registry ssh_host -> inventory ssh_host -> COMPAT
 #' (canonical name as-is, logged).
 cops_identity_ssh_host <- function(name, nodes = NULL, racks = NULL) {
   res <- cops_resolve_asset(name, nodes = nodes, racks = racks)
@@ -189,7 +189,7 @@ cops_identity_ssh_host <- function(name, nodes = NULL, racks = NULL) {
   }
   inv <- if (!is.null(res)) res$inventory else
     cops_identity_inventory_lookup(name, racks)
-  for (f in c("ssh_host", "high_bw", "hostname")) {
+  for (f in c("ssh_host", "hostname")) {
     v <- as.character(inv[[f]] %||% "")[1L]
     if (nzchar(v) && !is.na(v)) return(v)
   }

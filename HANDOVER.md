@@ -39,7 +39,7 @@ Do not reintroduce normal monitoring as `ssh <node> <command>` or `ssh <head> sc
 
 `cops_collect_nodes()` → `bin/cops-collect-http` → native `cops-exporter`.
 
-Exporter target aliases are tried over HTTP in priority order from available inventory fields (`ssh_host`, `high_bw`, `low_bw`, hostname). The historical `ssh_target` field/query name is compatibility naming only.
+Exporter target aliases are tried over HTTP in priority order from available inventory fields (agent-registry names, `ssh_host`, legacy name, hostname). The historical `ssh_target` field/query name is compatibility naming only.
 
 Exporter misses become explicit missing/failed current evidence. There is no silent SSH fallback.
 

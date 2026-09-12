@@ -15,7 +15,7 @@
 <tspan x="20" dy="18">   v</tspan>
 <tspan x="20" dy="18">Normalized node network evidence</tspan>
 <tspan x="20" dy="18">   |</tspan>
-<tspan x="20" dy="18">   +-- inventory rack/cluster/type</tspan>
+<tspan x="20" dy="18">   +-- inventory rack/cluster/profile</tspan>
 <tspan x="20" dy="18">   +-- BMC address/context</tspan>
 <tspan x="20" dy="18">   v</tspan>
 <tspan x="20" dy="18">Network model -&gt; topology / findings / report</tspan>

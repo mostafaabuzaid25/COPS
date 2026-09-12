@@ -183,10 +183,13 @@ expect_no_match(app_server_text, "cops_monitoring_integration_ui",
 # the Enroll Node button mints a one-time enrollment token instead.
 expect_no_match(app_server_text, "cops-exporter-install --install",
                 "app_server.R no longer invokes the SSH exporter installer")
-expect_match(app_server_text, "cops_svc_agent_enroll_token",
-             "app_server.R mints enrollment tokens through the service layer")
-expect_match(app_server_text, "cfg_install_exporter",
-             "app_server.R has a dedicated Enroll Node button")
+expect_no_match(app_server_text, "cfg_install_exporter",
+                "app_server.R no longer duplicates the enroll-token modal")
+agent_ui_text <- paste(readLines("R/agent_ui.R"), collapse = "\n")
+expect_match(agent_ui_text, "cops_svc_agent_enroll_token",
+             "agent_ui.R mints enrollment tokens through the service layer")
+expect_match(agent_ui_text, "gen_token",
+             "agent_ui.R has the dedicated Generate Enrollment Token button")
 expect_match(app_server_text, "cops_agent_ui",
              "app_server.R includes the Agent Management UI module")
 expect_match(app_server_text, "cfg_initiate",

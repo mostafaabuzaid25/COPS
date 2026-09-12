@@ -22,11 +22,10 @@ This is important: lack of BMC configuration no longer drops a node before OS co
 
 For each managed node, `cops_collect_nodes()` builds an ordered alias set from available inventory fields such as:
 
-1. `ssh_host`
-2. `high_bw`
-3. `low_bw`
-4. legacy/derived low-bandwidth name
-5. canonical hostname
+1. agent-registry canonical names (verified routes lead)
+2. `ssh_host`
+3. fabric/legacy hostname form (`cops_legacy_name`)
+4. canonical hostname
 
 The historical field name `ssh_target` remains in the collector TSV and compatibility query, but on the default path these aliases are tried over **HTTP**, not SSH.
 

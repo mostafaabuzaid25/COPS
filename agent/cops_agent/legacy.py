@@ -206,15 +206,15 @@ def collect_ssh():
     }
 
 
-def collect_node(host, ssh_target, node_type="cpu"):
+def collect_node(host, ssh_target, node_profile="cpu"):
     if not host:
         rc, host, _ = run(["hostname", "-s"], timeout=5)
         host = (host or "unknown").strip()
     if not ssh_target:
         rc, target, _ = run(["hostname"], timeout=5)
         ssh_target = (target or host).strip()
-    if not node_type:
-        node_type = "cpu"
+    if not node_profile:
+        node_profile = "cpu"
 
     # IPMI details and the OS probe can run concurrently.
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -234,7 +234,7 @@ def collect_node(host, ssh_target, node_type="cpu"):
     return {
         "hostname": host,
         "collected_at": now_iso(),
-        "type": node_type,
+        "profile": node_profile,
         "ipmi": ipmi,
         "ssh": ssh,
     }

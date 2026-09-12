@@ -174,7 +174,7 @@ cops_identity_match_inventory <- function(identity, racks = NULL) {
     }))))
   cands <- cands[nzchar(cands) & !is.na(cands)]
   if (!length(cands)) return(NULL)
-  for (col in intersect(c("hostname", "high_bw", "low_bw", "ssh_host",
+  for (col in intersect(c("hostname", "ssh_host",
                           "fqdn", "os_hostname"), names(racks))) {
     vals <- tolower(trimws(as.character(racks[[col]])))
     hit <- which(vals %in% cands)[1L]
@@ -287,7 +287,7 @@ cops_identity_import_inventory <- function(racks = NULL, con = NULL) {
       }
     }
     # Every resolvable inventory column becomes an alias for this asset.
-    for (f in intersect(c("hostname", "high_bw", "low_bw", "ssh_host",
+    for (f in intersect(c("hostname", "ssh_host",
                           "slurm_name", "fqdn", "os_hostname"), names(row))) {
       v <- cops_registry_str(row[[f]])
       if (!is.na(v)) {

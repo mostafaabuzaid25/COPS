@@ -179,7 +179,7 @@ expect(cops_validate_bmc_ipv4("192.168.180.84") && !cops_validate_bmc_ipv4("0.0.
          !cops_validate_bmc_ipv4("root"),
        "BMC address validation rejects placeholders and malformed inventory values")
 mapped_inventory <- data.frame(
-  hostname = c("gpu075", "comp293", "furniture"), low_bw = c("gpu075", "drac-comp293", "furniture"),
+  hostname = c("gpu075", "comp293", "furniture"),
   profile = c("gpu", "cpu", "infrastructure"), bmc_ip = c("", "root", ""),
   stringsAsFactors = FALSE)
 mapped_servers <- cops_inventory_servers(mapped_inventory)
@@ -211,7 +211,7 @@ expect_equal(helper_read$ssh_host[1], "compt1",
 # Latest merged cache facts synchronize back to the canonical inventory CSV.
 # Only BMC facts persist — identity/routing is agent-populated and derived.
 cache_facts <- list(comp1 = list(
-  cluster = "test-live", high_bw = "compt1", low_bw = "comp1",
+  cluster = "test-live", ssh_host = "compt1",
   bmc_ip = "10.0.0.9", bmc_user = "admin", bmc_check = "lanplus"))
 expect(cops_update_inventory_facts(helper_read, cache_facts, helper_path),
        "inventory facts update must succeed")
@@ -219,7 +219,7 @@ helper_updated <- cops_inventory_frame(helper_path)
 expect_equal(helper_updated$bmc_ip[1], "10.0.0.9", "inventory BMC IP synced from cache")
 expect_equal(helper_updated$bmc_user[1], "admin", "inventory matched BMC username synced from cache")
 expect_equal(helper_updated$bmc_check[1], "lanplus", "inventory BMC check synced from cache")
-expect_equal(helper_updated$high_bw[1], "compt1", "inventory high-BW host derived")
+expect_equal(helper_updated$ssh_host[1], "compt1", "inventory SSH host derived")
 expect(!"password" %in% names(helper_updated), "inventory must never contain BMC passwords")
 expect_equal(cops_update_inventory_facts(helper_updated, cache_facts, helper_path), FALSE,
              "unchanged cache facts must not rewrite inventory")
@@ -227,8 +227,7 @@ expect_equal(cops_update_inventory_facts(helper_updated, cache_facts, helper_pat
 inventory <- data.frame(
   hostname = c("node_on", "node_off", "node_bmc", "node_unknown"),
   rack = "T", ru = as.character(4:1), height = "1", cluster = "",
-  high_bw = c("node-on-target", "node-off-target", "node-bmc-target", "node-unknown-target"),
-  low_bw = c("node_on", "node_off", "node_bmc", "node_unknown"),
+  ssh_host = c("node-on-target", "node-off-target", "node-bmc-target", "node-unknown-target"),
   profile = "cpu", bmc_ip = c("10.0.0.1", "10.0.0.2", "10.0.0.3", "10.0.0.4"),
   bmc_user = "root", bmc_check = "", stringsAsFactors = FALSE)
 

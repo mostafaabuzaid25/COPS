@@ -92,14 +92,14 @@ old_event <- list(
   sensor = "Power Supply", description = "Old failure", state = "Asserted"
 )
 snapshot_fixture <- function() list(nodes = list(
-  node01 = list(hostname = "node01", high_bw = "node01t", bmc = list(sel_count = 1L),
+  node01 = list(hostname = "node01", ssh_host = "node01t", bmc = list(sel_count = 1L),
                 sel = list(status = "ok", entries = 1L, events = list(old_event),
                            raw = "0001 | 08/30/2026 | 01:00:00 | Power Supply | Old failure | Asserted")),
-  node02 = list(hostname = "node02", high_bw = "nodet02", bmc = list(sel_count = 1L),
+  node02 = list(hostname = "node02", ssh_host = "nodet02", bmc = list(sel_count = 1L),
                 sel = list(status = "ok", entries = 1L, events = list(old_event),
                            raw = "0001 | 08/30/2026 | 01:00:00 | Power Supply | Old failure | Asserted")),
   node03 = list(hostname = "node03", profile = "gpu", bmc_ip = "192.0.2.33",
-                high_bw = "node03t", bmc = list(sel_count = 1L),
+                ssh_host = "node03t", bmc = list(sel_count = 1L),
                 sel = list(status = "ok", entries = 1L, events = list(old_event),
                            raw = "0001 | 08/30/2026 | 01:00:00 | Power Supply | Old failure | Asserted")),
   node04 = list(hostname = "node04", profile = "gpu", bmc_ip = "192.0.2.44",

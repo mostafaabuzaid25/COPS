@@ -175,7 +175,7 @@ cops_agent_issues <- function() {
     nconf <- suppressWarnings(as.integer(a$open_conflicts %||% 0))
     if (!is.na(nconf) && nconf > 0) {
       add(node, "warning", "agent",
-          sprintf("%d open identity conflict%s — see Agent Management",
+          sprintf("%d open identity conflict%s — see Config > Infrastructure > Agents",
                   nconf, if (nconf > 1) "s" else ""), seen)
     }
   }

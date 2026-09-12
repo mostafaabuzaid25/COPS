@@ -26,15 +26,14 @@ expect <- function(value, message) if (!isTRUE(value)) stop(message, call. = FAL
 inventory <- data.frame(
   hostname = c("node01", "node02"), rack = c("KH01", "KH01"), ru = c("10", "8"),
   height = c("2", "2"), cluster = c("alpha", "alpha"),
-  high_bw = c("nodet01", "nodet02"), low_bw = c("node01", "node02"),
-  ssh_host = c("nodet01", "nodet02"), type = c("GPU", "CPU"),
+  ssh_host = c("nodet01", "nodet02"), profile = c("gpu", "cpu"),
   bmc_ip = c("192.0.2.10", "192.0.2.11"), bmc_user = c("admin", "admin"),
   bmc_check = c("lanplus", "lanplus"), stringsAsFactors = FALSE
 )
 expect(cops_inventory_write(inventory, inventory_path), "test inventory write")
 
 snapshot <- list(
-  node = "nodet01", hostname = "node01", cluster = "alpha", type = "GPU",
+  node = "nodet01", hostname = "node01", cluster = "alpha", profile = "gpu",
   collected_at = "2026-08-30T20:00:00Z",
   location = list(rack = "KH01", rack_unit = "10", height = "2"),
   hardware = list(status = "ok", manufacturer = "Example", model = "GX-1",
@@ -97,8 +96,8 @@ legacy_fields <- list(
   asset_name = "legacy-gpu01", aliases = "legacy-gpu-old\nlegacy-gpu-mgmt",
   retired_at = "2019-04-12", retired_by = "facilities", reason = "Predates COPS",
   rack = "KH09", ru = "14", height = "4", cluster = "historical",
-  type = "GPU", high_bw = "legacy-gput01", low_bw = "legacy-gpu01",
-  ssh_host = "legacy-gput01", bmc_ip = "192.0.2.90", bmc_user = "admin",
+  profile = "gpu", ssh_host = "legacy-gput01",
+  bmc_ip = "192.0.2.90", bmc_user = "admin",
   bmc_check = "lanplus", manufacturer = "Example", model = "Legacy GX",
   serial = "LEG-001"
 )

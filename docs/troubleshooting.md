@@ -21,7 +21,7 @@ curl -sS --connect-timeout 5 http://<node>:3835/api/v1/health
 curl -sS --connect-timeout 5 http://<node>:3835/api/v1/system
 ```
 
-If the canonical hostname fails, test the aliases present in inventory (`ssh_host`, `high_bw`, `low_bw`, hostname). The current HTTP collector tries those aliases in priority order.
+If the canonical hostname fails, test the aliases present in inventory (`ssh_host`, legacy/fabric name, hostname). The current HTTP collector tries those aliases in priority order.
 
 ### Common causes
 

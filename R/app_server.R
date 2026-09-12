@@ -1562,13 +1562,8 @@ server <- function(input, output, session) {
   output$commission_names <- renderUI({
     base <- cops_or_dash(input$commission_base, "")
     if (!nzchar(base)) return(div(class = "cops-commission-note",
-      "Type a hostname to auto-fill HIGH-BW, LOW-BW and SSH-HOST defaults."))
-    names <- cops_generate_names(base)
+      "Type a hostname to see the derived SSH-HOST default."))
     div(class = "cops-commission-names",
-      div(class = "cops-commission-row",
-        span("HIGH-BW (SLURM)"), span(class = "cops-commission-val", names$slurm)),
-      div(class = "cops-commission-row",
-        span("LOW-BW (IPMI)"), span(class = "cops-commission-val", names$ipmi)),
       div(class = "cops-commission-row",
         span("SSH-HOST"), span(class = "cops-commission-val", base)))
   })
@@ -1617,18 +1612,11 @@ server <- function(input, output, session) {
         return()
       }
       inventory <- inventory[!cops_inventory_match(inventory, base), , drop = FALSE]
-      generated <- cops_generate_names(base)
-      # Optional fields mirror the Add Inventory Entry form: blank HIGH-BW,
-      # LOW-BW and SSH-HOST auto-fill from the generated/hostname defaults.
-      high_bw <- trimws(cops_or_dash(input$commission_high_bw, ""))
-      low_bw <- trimws(cops_or_dash(input$commission_low_bw, ""))
       ssh_host <- trimws(cops_or_dash(input$commission_ssh_host, ""))
-      if (!nzchar(high_bw)) high_bw <- generated$slurm
-      if (!nzchar(low_bw)) low_bw <- generated$ipmi
       if (!nzchar(ssh_host)) ssh_host <- base
       row <- data.frame(hostname = base, rack = rack, ru = as.character(ru),
         height = as.character(height), cluster = cluster,
-        high_bw = high_bw, low_bw = low_bw, ssh_host = ssh_host,
+        ssh_host = ssh_host,
         profile = node_profile,
         bmc_ip = trimws(cops_or_dash(input$commission_bmc_ip, "")),
         bmc_user = trimws(cops_or_dash(input$commission_bmc_user, "")),
@@ -1801,11 +1789,8 @@ server <- function(input, output, session) {
     }
     new_cluster <- cops_or_dash(input$edit_ru_cluster, "unassigned")
     if (!nzchar(new_cluster)) new_cluster <- "unassigned"
-    generated <- cops_generate_names(new_name)
     row <- data.frame(hostname = new_name, rack = new_rack, ru = as.character(new_ru),
       height = as.character(new_height), cluster = new_cluster,
-      high_bw = if (!is.null(existing) && identical(new_name, old_name)) existing$high_bw else generated$slurm,
-      low_bw = if (!is.null(existing) && identical(new_name, old_name)) existing$low_bw else generated$ipmi,
       ssh_host = if (!is.null(existing) && identical(new_name, old_name)) existing$ssh_host else "",
       profile = tolower(new_profile),
       bmc_ip = if (!is.null(existing)) existing$bmc_ip else "",
@@ -3083,8 +3068,6 @@ server <- function(input, output, session) {
           div(class = "cops-retired-editor-section cops-retired-editor-network",
             div(class = "cops-retired-editor-title", icon("network-wired"), "Network & management identity"),
             div(class = "cops-retired-form-row is-three",
-              textInput("retired_form_high_bw", "High-bandwidth host", value = cops_retired_text(row$high_bw)),
-              textInput("retired_form_low_bw", "Low-bandwidth host", value = cops_retired_text(row$low_bw)),
               textInput("retired_form_ssh_host", "SSH host", value = cops_retired_text(row$ssh_host))
             ),
             div(class = "cops-retired-form-row is-three",
@@ -3144,8 +3127,6 @@ server <- function(input, output, session) {
       manufacturer = input$retired_form_manufacturer,
       model = input$retired_form_model,
       serial = input$retired_form_serial,
-      high_bw = input$retired_form_high_bw,
-      low_bw = input$retired_form_low_bw,
       ssh_host = input$retired_form_ssh_host,
       bmc_ip = input$retired_form_bmc_ip,
       bmc_user = input$retired_form_bmc_user,
@@ -3155,7 +3136,7 @@ server <- function(input, output, session) {
     active_aliases <- if (is.list(snapshot) && is.list(snapshot$nodes)) {
       unique(unlist(lapply(names(snapshot$nodes), function(name) {
         node <- snapshot$nodes[[name]]
-        c(name, node$node, node$hostname, node$high_bw, node$low_bw, node$ssh_host)
+        c(name, node$node, node$hostname, node$ssh_host)
       }), use.names = FALSE))
     } else character(0)
     edit_id <- retired_edit_id()
@@ -5395,7 +5376,7 @@ server <- function(input, output, session) {
     # cluster/routes — `type` is gone, profile is the single classification.
     inv <- cops_inventory_frame(racks_path)
     if (is.null(inv)) return("")
-    header <- "HOSTNAME,RACK,RU,HEIGHT,PROFILE,CLUSTER,HIGH-BW,LOW-BW,SSH-HOST,BMC IP,BMC USER,BMC Check"
+    header <- "HOSTNAME,RACK,RU,HEIGHT,PROFILE,CLUSTER,SSH-HOST,BMC IP,BMC USER,BMC Check"
     exported <- c(exported, header)
     for (i in seq_len(nrow(inv))) {
       device <- trimws(inv$hostname[i])
@@ -5405,8 +5386,6 @@ server <- function(input, output, session) {
       height <- trimws(inv$height[i])
       profile <- trimws(inv$profile[i])
       cluster <- trimws(inv$cluster[i])
-      high_bw <- trimws(inv$high_bw[i])
-      low_bw <- trimws(inv$low_bw[i])
       ssh_host <- trimws(inv$ssh_host[i])
       ipmi_ip <- trimws(inv$bmc_ip[i])
       bmc_user <- trimws(inv$bmc_user[i])
@@ -5419,26 +5398,24 @@ server <- function(input, output, session) {
       host_rec <- node_hosts[[base_name]]
       if (is.null(host_rec)) host_rec <- node_hosts[[device]]
       if (!is.null(host_rec)) {
-        if (!nzchar(high_bw)) high_bw <- host_rec$high_bw
-        if (!nzchar(low_bw)) low_bw <- host_rec$low_bw
         if (!nzchar(ssh_host))
-          ssh_host <- if (!is.null(host_rec$ssh_host)) as.character(host_rec$ssh_host) else high_bw
+          ssh_host <- if (!is.null(host_rec$ssh_host)) as.character(host_rec$ssh_host) else ""
         if (!nzchar(ipmi_ip)) ipmi_ip <- host_rec$ipmi_ip
         if (!nzchar(bmc_user) && !is.null(host_rec$bmc_user))
           bmc_user <- as.character(host_rec$bmc_user)
         if (!nzchar(bmc_check) && !is.null(host_rec$bmc_check))
           bmc_check <- as.character(host_rec$bmc_check)
       }
-      # IPMI IP: prefer node_hosts, then BMC map
+      # IPMI IP: prefer node_hosts, then BMC map (hostname or drac- alias)
       if (!nzchar(ipmi_ip)) {
-        if (!is.null(bmc_map[[device]])) {
-          ipmi_ip <- bmc_map[[device]]
-        } else if (!is.null(bmc_map[[low_bw]])) {
-          ipmi_ip <- bmc_map[[low_bw]]
+        legacy <- if (exists("cops_legacy_name", mode = "function"))
+          cops_legacy_name(device) else device
+        for (key in unique(c(device, sub("^drac-", "", legacy, ignore.case = TRUE)))) {
+          if (!is.null(bmc_map[[key]])) { ipmi_ip <- bmc_map[[key]]; break }
         }
       }
-      exported <- c(exported, sprintf("%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s",
-        device, rack, ru, height, profile, cluster, high_bw, low_bw, ssh_host,
+      exported <- c(exported, sprintf("%s,%s,%s,%s,%s,%s,%s,%s,%s,%s",
+        device, rack, ru, height, profile, cluster, ssh_host,
         ipmi_ip, bmc_user, bmc_check))
     }
     paste(exported, collapse = "\n")
@@ -5455,7 +5432,53 @@ server <- function(input, output, session) {
     req(can_open_config)
     div(class = "cops-config-root",
       tabsetPanel(id = "config_tabs", type = "tabs",
-        tabPanel("Inventory", uiOutput("inventory_view")),
+        # One unified infrastructure workspace: rack inventory, the agent
+        # fleet (enrollment/updates/identity/policies), and the collection
+        # pipeline live together — enrollment exists only under Agents.
+        tabPanel("Infrastructure",
+          tabsetPanel(id = "cfg_infra_tabs", type = "pills",
+            tabPanel("Inventory",
+              uiOutput("inventory_view")),
+            tabPanel("Agents",
+              cops_agent_ui("agent_mgmt")),
+            tabPanel("Collection", cops_config_workspace(
+              "Infrastructure & Collection",
+              "Configure direct BMC access and hardware chassis groups, then run the streamed data-center collection pipeline.",
+              icon_name = "network-wired",
+              eyebrow = "Collection infrastructure",
+              badges = tagList(
+                cops_config_badge("Direct IPMI", "server", "good"),
+                cops_config_badge("Parallel collection", "project-diagram", "info"),
+                cops_config_badge("Streamed progress", "stream", "neutral")
+              ),
+              class = "cops-config-infrastructure",
+              uiOutput("cfg_ipmi_summary"),
+              cops_config_panel("Hardware chassis groups",
+                subtitle = "Define Slurm and bare-metal groups, access heads, and visual identity before collection.",
+                icon_name = "cubes",
+                uiOutput("cfg_cluster_table"),
+                div(class = "cops-config-panel-footer",
+                  actionButton("cfg_add_cluster", "Add Group",
+                               icon = icon("plus"), class = "btn btn-sm btn-primary"),
+                  actionButton("cfg_initiate", "FETCH DATA",
+                               icon = icon("sync"), class = "btn btn-sm btn-success")
+                ),
+                uiOutput("cfg_cluster_form")
+              ),
+              cops_config_panel("BMC reachability",
+                subtitle = "Sweep every inventoried BMC over IPMI LANplus — power state, SEL entry count, and inlet temps — grouped ON/OFF/FAILED.",
+                icon_name = "satellite-dish",
+                div(class = "cops-muted",
+                  "Runs detached in the background and reports here when complete; the rest of the UI stays responsive."),
+                div(class = "cops-config-panel-footer",
+                  cops_action_button("cfg_test_lanplus_all", "Test all BMCs (LANplus)",
+                               icon = icon("plug"), class = "btn btn-sm btn-default")
+                ),
+                uiOutput("cfg_test_lanplus_result")
+              )
+            ))
+          )
+        ),
         tabPanel("Auth Status", cops_auth_config_ui()),
         tabPanel("Security", cops_security_config_ui()),
         tabPanel("Users & Access", cops_user_access_ui()),
@@ -5481,65 +5504,6 @@ server <- function(input, output, session) {
           )
         ),
         tabPanel("Notifications", cops_notify_config_ui()),
-        tabPanel("Infrastructure", cops_config_workspace(
-          "Infrastructure & Collection",
-          "Configure direct BMC access and hardware chassis groups, then run the streamed data-center collection pipeline.",
-          icon_name = "network-wired",
-          eyebrow = "Collection infrastructure",
-          badges = tagList(
-            cops_config_badge("Direct IPMI", "server", "good"),
-            cops_config_badge("Parallel collection", "project-diagram", "info"),
-            cops_config_badge("Streamed progress", "stream", "neutral")
-          ),
-          class = "cops-config-infrastructure",
-          uiOutput("cfg_ipmi_summary"),
-          cops_config_panel("Hardware chassis groups",
-            subtitle = "Define Slurm and bare-metal groups, access heads, and visual identity before collection.",
-            icon_name = "cubes",
-            uiOutput("cfg_cluster_table"),
-            div(class = "cops-config-panel-footer",
-              actionButton("cfg_add_cluster", "Add Group",
-                           icon = icon("plus"), class = "btn btn-sm btn-primary"),
-              actionButton("cfg_initiate", "FETCH DATA",
-                           icon = icon("sync"), class = "btn btn-sm btn-success")
-            ),
-            uiOutput("cfg_cluster_form")
-          ),
-          cops_config_panel("Target Agent",
-            subtitle = "Nodes are enrolled once with a one-time token; everything after is API managed.",
-            icon_name = "server",
-            div(class = "cops-muted",
-              tags$strong("Enroll a node: "), "Click ", tags$strong("Enroll Node"),
-              " below to mint a one-time enrollment token and see the bootstrap ",
-              "command.", tags$br(), tags$br(),
-              tags$strong("Bootstrap: "), tags$code("dnf install -y cops-target-agent"),
-              " then ", tags$code("cops-agent setup --profile compute --server https://copmgmt --enrollment-token '<token>'"),
-              tags$br(), tags$br(),
-              tags$strong("Fleet view: "), "See Config > Agent Management for ",
-              "fleet health, updates, certificates, and identity conflicts.", tags$br(), tags$br(),
-              tags$strong("Verify: "), tags$code("curl -s --max-time 15 http://<node>:3835/api/v1/agent/health")
-            ),
-            div(class = "cops-config-panel-footer",
-              cops_action_button("cfg_install_exporter", "Enroll Node",
-                           icon = icon("key"), class = "btn btn-sm btn-success")
-            )
-          ),
-          cops_config_panel("BMC reachability",
-            subtitle = "Sweep every inventoried BMC over IPMI LANplus — power state, SEL entry count, and inlet temps — grouped ON/OFF/FAILED.",
-            icon_name = "satellite-dish",
-            div(class = "cops-muted",
-              "Runs detached in the background and reports here when complete; the rest of the UI stays responsive."),
-            div(class = "cops-config-panel-footer",
-              cops_action_button("cfg_test_lanplus_all", "Test all BMCs (LANplus)",
-                           icon = icon("plug"), class = "btn btn-sm btn-default")
-            ),
-            uiOutput("cfg_test_lanplus_result")
-          )
-        )),
-
-        tabPanel("Agent Management",
-          cops_agent_ui("agent_mgmt")
-        ),
 
         tabPanel("Time Machine",
           cops_config_workspace(
@@ -7386,55 +7350,6 @@ server <- function(input, output, session) {
   # --- Enroll a node: generate a one-time enrollment token ------------------
   # The SSH/SCP exporter installer is retired — bootstrap is RPM + enrollment
   # token, after which everything is API managed (mTLS).
-  cfg_enroll_token <- reactiveVal(NULL)
-  observeEvent(input$cfg_install_exporter, {
-    if (!cops_guard_capability(authenticated, session_user, "agent:enroll",
-                               session, session_token)) return()
-    cfg_enroll_token(NULL)
-    showModal(modalDialog(
-      title = "Enroll Agent",
-      selectInput("cfg_enroll_profile", "Agent profile",
-                  choices = c("compute", "login", "controller",
-                              "vm_guest", "hypervisor", "generic"),
-                  selected = "compute"),
-      uiOutput("cfg_enroll_body"),
-      easyClose = TRUE,
-      footer = tagList(
-        modalButton("Close"),
-        actionButton("cfg_enroll_generate", "Generate Enrollment Token",
-                     icon = icon("key"), class = "btn btn-success"))
-    ))
-  }, ignoreInit = TRUE)
-
-  observeEvent(input$cfg_enroll_generate, {
-    if (!cops_guard_capability(authenticated, session_user, "agent:enroll",
-                               session, session_token)) return()
-    actor <- cops_or_dash(session_user(), "admin")
-    res <- cops_svc_agent_enroll_token(
-      cops_or_dash(input$cfg_enroll_profile, "compute"), actor = actor)
-    cfg_enroll_token(res)
-  }, ignoreInit = TRUE)
-
-  output$cfg_enroll_body <- renderUI({
-    res <- cfg_enroll_token()
-    if (is.null(res)) {
-      return(tags$p("Choose a profile and generate a one-time enrollment ",
-                    "token.  Install the RPM on the target node, then run ",
-                    "the bootstrap command once."))
-    }
-    if (!isTRUE(res$ok)) {
-      return(cops_ds_alert(cops_or_dash(res$error$message,
-                                      "Could not create enrollment token"),
-                           "bad"))
-    }
-    tagList(
-      tags$p(tags$strong("Token (shown once): "),
-             tags$code(res$data$token)),
-      tags$pre(style = "white-space: pre-wrap;", res$data$bootstrap),
-      tags$p(tags$em("After enrollment the agent is fully API managed — ",
-                     "no SSH/SCP is used for install, update, or config.")))
-  })
-
   # --- Config: inventory bulk input -----------------------------------------
 
   # Get the rack CSV path
@@ -7497,7 +7412,7 @@ server <- function(input, output, session) {
     # Enrichment: use the merged snapshot nodes (already in memory via
     # raw_snapshot) instead of reading 575 individual JSON files from
     # <COPS_COLLECTION_DIR>/nodes/. The snapshot contains the same
-    # high_bw, low_bw, ssh_host, ipmi_ip, bmc_user, bmc_check fields.
+    # ssh_host, ipmi_ip, bmc_user, bmc_check fields.
     snap <- isolate(raw_snapshot())
     node_hosts <- if (!is.null(snap) && !is.null(snap$nodes)) snap$nodes else list()
 
@@ -7539,32 +7454,25 @@ server <- function(input, output, session) {
       kind <- cops_kind_from_profile(parsed$profile[i], hostname)
       height <- suppressWarnings(as.integer(parsed$height[i]))
       cluster <- trimws(parsed$cluster[i])
-      high_bw <- trimws(parsed$high_bw[i])
-      low_bw  <- trimws(parsed$low_bw[i])
       ssh_host <- trimws(parsed$ssh_host[i])
 
-      # Resolve high/low BW and IPMI IP from fetch or derive
+      # Resolve routes and IPMI IP from fetch
       base_name <- hostname
       if (grepl("t[0-9]", hostname)) base_name <- sub("t(?=[0-9])", "", hostname, perl = TRUE)
       host_rec <- node_hosts[[base_name]]
       if (is.null(host_rec)) host_rec <- node_hosts[[hostname]]
       if (!is.null(host_rec)) {
-        if (!nzchar(high_bw)) high_bw <- as.character(host_rec$high_bw)[1]
-        if (!nzchar(low_bw))  low_bw  <- as.character(host_rec$low_bw)[1]
         if (!nzchar(ssh_host)) ssh_host <- as.character(host_rec$ssh_host)[1]
         if (!nzchar(parsed$bmc_ip[i]))   parsed$bmc_ip[i]   <- as.character(host_rec$ipmi_ip)[1]
         if (!nzchar(parsed$bmc_user[i])) parsed$bmc_user[i] <- as.character(host_rec$bmc_user)[1]
         if (!nzchar(parsed$bmc_check[i])) parsed$bmc_check[i] <- as.character(host_rec$bmc_check)[1]
-      } else if (!nzchar(high_bw) && !nzchar(low_bw) && !nzchar(ssh_host)) {
-        if (grepl("t[0-9]", hostname)) {
-          low_bw <- sub("t(?=[0-9])", "", hostname, perl = TRUE)
-        } else if (grepl("^(comp|smp|gpu|cgpu|aisc|aiscii)[0-9]", hostname)) {
-          high_bw <- sub("([a-z]+)([0-9])", "\\1t\\2", hostname, perl = TRUE)
-        }
       }
       if (!nzchar(parsed$bmc_ip[i])) {
-        if (!is.null(bmc_map[[hostname]])) parsed$bmc_ip[i] <- bmc_map[[hostname]]
-        else if (!is.null(bmc_map[[low_bw]])) parsed$bmc_ip[i] <- bmc_map[[low_bw]]
+        legacy <- if (exists("cops_legacy_name", mode = "function"))
+          cops_legacy_name(hostname) else hostname
+        for (key in unique(c(hostname, sub("^drac-", "", legacy, ignore.case = TRUE)))) {
+          if (!is.null(bmc_map[[key]])) { parsed$bmc_ip[i] <- bmc_map[[key]]; break }
+        }
       }
       if (!nzchar(parsed$bmc_user[i])) parsed$bmc_user[i] <- bmc_user
 
@@ -7583,8 +7491,6 @@ server <- function(input, output, session) {
         agent_asset_id = cops_or_dash(parsed$agent_asset_id[i], ""),
         agent_state = cops_or_dash(parsed$agent_state[i], ""),
         cluster = cops_cluster_display(cluster),
-        high_bw = high_bw,
-        low_bw = low_bw,
         ssh_host = ssh_host,
         profile = trimws(parsed$profile[i]),
         bmc_ip = parsed$bmc_ip[i],
@@ -7850,7 +7756,7 @@ server <- function(input, output, session) {
         actionButton("inv_save", "Save", class = "btn btn-success")
       ),
       div(class = "cops-muted",
-          "Enter the inventory row below. Fields: HOSTNAME, RACK, RU, HEIGHT, TYPE, PROFILE, BMC IP, BMC USER, BMC Check. ",
+          "Enter the inventory row below. Fields: HOSTNAME, RACK, RU, HEIGHT, PROFILE, BMC IP, BMC USER, BMC Check. ",
           "Cluster, routes and identity are populated live by the enrolled agent."),
       br(),
       textInput("inv_form_hostname", "Hostname", value = "",
@@ -7900,9 +7806,9 @@ server <- function(input, output, session) {
           "Edit all inventory rows below. This REPLACES the entire inventory."),
       br(),
       div(class = "cops-inventory-headers",
-        "HOSTNAME | RACK | RU | HEIGHT | TYPE | PROFILE | BMC IP | BMC USER | BMC Check"),
+        "HOSTNAME | RACK | RU | HEIGHT | PROFILE | BMC IP | BMC USER | BMC Check"),
       div(class = "cops-inventory-example",
-        "node01,RACK-01,24,1,CPU,cpu,10.0.0.1,root,lanplus"),
+        "node01,RACK-01,24,1,cpu,10.0.0.1,root,lanplus"),
       br(),
       div(class = "cops-muted",
           "Fields are comma-separated. HOSTNAME, RACK and RU are required. ",

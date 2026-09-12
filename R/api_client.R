@@ -921,7 +921,7 @@ cops_node_exporter_status <- function(node, token = "", timeout = 15L) {
         row <- racks[racks$hostname == node, , drop = FALSE]
       }
       if (nrow(row) > 0L) {
-        for (field in c("ssh_host", "high_bw", "low_bw", "hostname")) {
+        for (field in c("ssh_host", "hostname")) {
           if (field %in% names(row)) {
             h <- cops_or_dash(row[[field]][1L], "")
             if (nzchar(h) && !h %in% hosts) hosts <- c(hosts, h)
@@ -1202,7 +1202,7 @@ cops_ssh_term_start <- function(node) {
     return(list(ok = TRUE, session = session, output = "SSH session already running (reattached)"))
   }
 
-  # Resolve the SSH target from the merged cache.  high_bw is the actual
+  # Resolve the SSH target from the merged cache.  ssh_host is the actual
   # Slurm/scheduling host name (and for head/infrastructure nodes it is
   # usually the same as the host name).  Do not use cops_slurm_name(), which
   # blindly appends a 't' and breaks names like gpunode01 -> gpunodett01.
@@ -1215,14 +1215,14 @@ cops_ssh_term_start <- function(node) {
     return(list(ok = FALSE, error = "Node not in trusted inventory"))
   }
   # The Identity Resolver's verified ssh_host wins when an agent has
-  # registered one; merged high_bw remains the fallback for unmigrated nodes.
+  # registered one; the merged ssh_host remains the fallback.
   ssh_target <- ""
   if (exists("cops_identity_ssh_host")) {
     ssh_target <- tryCatch(cops_identity_ssh_host(node),
                            error = function(e) "")
   }
   if (!nzchar(ssh_target)) {
-    ssh_target <- cops_or_dash(data$nodes[[key]]$high_bw, "")
+    ssh_target <- cops_or_dash(data$nodes[[key]]$ssh_host, "")
   }
   if (!nzchar(ssh_target)) ssh_target <- key
   if (!nzchar(ssh_target)) {

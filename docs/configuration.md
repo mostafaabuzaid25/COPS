@@ -136,27 +136,30 @@ Do not enable them by default and do not treat them as a silent recovery mechani
 
 ## Rack inventory
 
-The rack CSV contains physical placement and target aliases. A representative schema is:
+The rack CSV contains physical placement and the node profile. The canonical schema is:
 
 ```csv
-hostname,rack,ru,height,cluster,high_bw,low_bw,ssh_host,type,bmc_ip,bmc_user,bmc_check
-node01,RACK-01,24,1,CLUSTER1,node01,node01,node01,CPU,10.0.1.1,root,OK
+hostname,rack,ru,height,profile,bmc_ip,bmc_user,bmc_check
+node01,RACK-01,24,1,cpu,10.0.1.1,root,OK
 ```
 
 Important fields:
 
 | Column | Meaning |
 |---|---|
-| `hostname` | canonical COPS inventory identity |
+| `hostname` | canonical COPS inventory identity (matches the agent's `os_hostname`) |
 | `rack`, `ru`, `height` | physical placement |
-| `cluster` | scheduler/group association |
-| `high_bw`, `low_bw` | site aliases/address forms |
-| `ssh_host` | historical target alias used by console/legacy paths and also considered as an HTTP exporter alias by current collection |
-| `type` | CPU/GPU/SMP/head/storage/infrastructure classification |
+| `profile` | single classification field: `cpu`, `gpu`, `smp`, `storage`, `network`, `pdu`, `rack_pdu`, `infrastructure`, `management`, `cluster-head`, `cluster-login`, `controller`, `login`, `hypervisor`, `vm-guest`, `dtn`, `oob`, `generic` |
 | `bmc_ip` | BMC address when configured |
 | `bmc_user` | username reference only; never a password |
 
-The current HTTP collector may try `ssh_host`, `high_bw`, `low_bw`, and hostname as **HTTP aliases**. The column name does not mean SSH is used for telemetry.
+Derived columns (`cluster`, `ssh_host`) are populated at
+load time from the agent registry and fabric-name conventions — they are never
+persisted. A legacy `type` column is read once for migration (`SWITCH`→`network`,
+`PDU`→`pdu`, `compute`→`cpu`, etc.) and is dropped on the next write.
+The collector may try `ssh_host`, the fabric/legacy hostname forms, and the
+canonical hostname as **HTTP aliases** — the names do not imply SSH is used
+for telemetry.
 
 Do not place credentials in this CSV.
 

@@ -18,8 +18,7 @@
 #' Return a reachable SSH target for a node record.
 cops_telemetry_target <- function(node) {
   if (is.null(node)) return(NULL)
-  target <- cops_or_empty(node$low_bw, "")
-  if (!nzchar(target)) target <- cops_or_empty(node$high_bw, "")
+  target <- cops_or_empty(node$ssh_host, "")
   if (!nzchar(target)) target <- cops_or_empty(node$hostname, "")
   if (!nzchar(target)) target <- cops_or_empty(node$node, "")
   if (!nzchar(target)) return(NULL)

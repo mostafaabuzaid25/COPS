@@ -192,7 +192,6 @@ cops_custom_rule_scope_targets <- function(rule, data = NULL) {
     node <- data$nodes[[hostname]]
     target <- cops_or_dash(node$ssh_host, "")
     if (!nzchar(target) && !is.null(node$ssh)) target <- cops_or_dash(node$ssh$target, "")
-    if (!nzchar(target)) target <- cops_or_dash(node$high_bw, "")
     if (!nzchar(target)) target <- hostname
     profile <- toupper(cops_or_dash(node$profile %||% node$type, ""))
     ssh_managed <- nzchar(cops_or_dash(node$ssh_host, "")) ||

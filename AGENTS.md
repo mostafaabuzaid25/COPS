@@ -172,8 +172,8 @@ journalctl -u cops-hpc-ops-websockify -f
   and console.  Direct SSH/pdsh/SCP/rpms are no longer automatic fallbacks.
 - `bin/cops-exporter-install` requires the `--install` flag to actually deploy
   or upgrade the exporter on remote nodes.  Without the flag it only prints
-  the manual installation steps and exits.  The only COPS UI that calls it
-  with `--install` is the **Config > Infrastructure > Install Exporter** button;
+  the manual installation steps and exits.  No COPS UI invokes it anymore —
+  enrollment is token/repo-key based under Config > Infrastructure > Agents;
   scheduled refresh, FETCH DATA, and the regular HTTP collector never invoke it.
 - `cops_transport_ssh()` now requires `COPS_USE_TRANSPORT_SSH=1`.  Without it
   the legacy SSH transport is disabled and returns an error.
@@ -303,7 +303,12 @@ journalctl -u cops-hpc-ops-websockify -f
   terminal job failure clears `desired_version` so the push stops.
   Enrollment/heartbeat seed `installed_version`, `update_channel`
   (production) and `update_policy` (manual) only when unset.
-- Agent Management UI: `R/agent_ui.R` (Config > Agent Management).
+- Config tabs: Inventory, Agent Management, and the old Infrastructure tab
+  are merged into one **Config > Infrastructure** tab with sub-tabs
+  `cfg_infra_tabs` = Inventory / Agents / Collection.  The duplicated
+  "Target Agent / Enroll Node" modal (`cfg_install_exporter`) was removed —
+  enrollment lives only in Agents > Enrollment.
+- Agent Management UI: `R/agent_ui.R` (Config > Infrastructure > Agents).
   Fleet table carries Node/Role/State/Agent/Installed/Release/Channel/
   Policy + a per-row Update button (`data-agent-update` →
   `www/agent-fleet.js` → `input$row_update` → `cops_svc_agent_update`).
@@ -316,15 +321,24 @@ journalctl -u cops-hpc-ops-websockify -f
   restart).  Changing the value later re-installs with the new profile.
   REST: `POST /api/v1/agents/<id>/profile` (`agent-set-profile` command);
   R API: `agents.set_profile`.
-- Inventory table contract (Config > Managed assets): exactly the nine
-  file columns HOSTNAME, RACK, RU, HEIGHT, TYPE, PROFILE, BMC IP,
+- Inventory table contract (Config > Infrastructure > Inventory): exactly the eight
+  file columns HOSTNAME, RACK, RU, HEIGHT, PROFILE, BMC IP,
   BMC USER, BMC Check (+Actions).  Agent linkage rides as an AGENT state
   pill under the hostname; `COPS_INVENTORY_DISPLAY` pins the order.
+  `type` is gone entirely — `profile` is the single classification field
+  (`cpu`, `gpu`, `smp`, `storage`, `network`, `pdu`, `rack_pdu`,
+  `infrastructure`, `management`, `cluster-head`, `cluster-login`, …);
+  `cops_kind_from_profile()` derives the internal rack kind for layout.
+  A legacy `type` column is folded into blank `profile` cells once and
+  dropped on the next write; `compute` normalizes to `cpu`.
+  `high_bw`/`low_bw` are gone entirely — they only existed to pick SSH
+  hostnames for legacy SSH collection; name resolution now runs through
+  the agent registry aliases + `ssh_host`/`cops_legacy_name()`.
   No identity-conflict resolution UI: agent-sourced merges overwrite
   silently (`cops_identity_merge_field` treats heartbeat/enrollment/agent
   as authoritative); the `identity.conflict_resolve` API route remains.
 - Agent→inventory sync: `cops_inventory_frame()` (R/rack_config.R) diffs
-  agent-written cells (`hostname` normalization, `profile`, `type`)
+  agent-written cells (`hostname` normalization, `profile`)
   against the file and persists them back to `racks.csv` via
   `cops_inventory_agent_sync()` — atomic write, only agent-touched cells
   patched, physical placement and BMC fields stay administrator-owned.
@@ -332,7 +346,7 @@ journalctl -u cops-hpc-ops-websockify -f
   `cops_inventory_agent_live()` (status not pending/revoked/offline and
   last_seen within 3600s) gates every CSV write; offline agents are
   ignored entirely.  A live agent whose names match no row
-  self-registers: a record with its `os_hostname` + agent profile/type is
+  self-registers: a record with its `os_hostname` + agent profile is
   appended (placement/BMC blank, renders needs-attention).  A row matched
   only via an alias adopts the agent's `os_hostname` as its hostname.
   Live linkage rides the frame as `agent_id`/`agent_asset_id`/

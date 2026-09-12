@@ -918,13 +918,11 @@ cops_collect_nodes <- function(racks = NULL) {
     host <- cops_clean_scalar(servers$hostname[i])
     targets[i] <- host
     bmc_ip <- if ("bmc_ip" %in% names(servers)) cops_clean_scalar(servers$bmc_ip[i]) else ""
-    low_bw <- if ("low_bw" %in% names(servers)) cops_clean_scalar(servers$low_bw[i]) else ""
-    if (!nzchar(low_bw)) low_bw <- cops_legacy_name(host)
-    if (!cops_validate_bmc_ipv4(bmc_ip)) bmc_ip <- cops_resolve_bmc_ip(host, low_bw)
+    if (!cops_validate_bmc_ipv4(bmc_ip)) bmc_ip <- cops_resolve_bmc_ip(host)
     # Agent/Exporter HTTP targets: all resolvable host aliases, tried in
     # priority order.  Registry routes (verified agent/ssh endpoints) lead,
-    # then inventory aliases (ssh_host, high_bw, low_bw, hostname) — this
-    # lets the HTTP collector fall back when only one alias is routable.
+    # then the inventory ssh alias and hostname — this lets the HTTP
+    # collector fall back when only one alias is routable.
     reg_names <- character(0)
     if (exists("cops_registry_canonical_names")) {
       reg_names <- tryCatch(cops_registry_canonical_names(host),
@@ -933,9 +931,7 @@ cops_collect_nodes <- function(racks = NULL) {
     target_cands <- list(
       reg_names,
       if ("ssh_host" %in% names(servers)) cops_clean_scalar(servers$ssh_host[i]) else "",
-      if ("high_bw" %in% names(servers)) cops_clean_scalar(servers$high_bw[i]) else "",
-      if ("low_bw" %in% names(servers)) cops_clean_scalar(servers$low_bw[i]) else "",
-      low_bw,
+      cops_legacy_name(host),
       host)
     target_cands <- Filter(nzchar, lapply(target_cands, as.character))
     target_cands <- unique(unlist(target_cands, use.names = FALSE))
@@ -1172,11 +1168,9 @@ cops_collect_nodes <- function(racks = NULL) {
       if (!(targets[i] %in% missing_hosts)) next
       host <- cops_clean_scalar(servers$hostname[i])
       bmc_ip <- if ("bmc_ip" %in% names(servers)) cops_clean_scalar(servers$bmc_ip[i]) else ""
-      low_bw <- if ("low_bw" %in% names(servers)) cops_clean_scalar(servers$low_bw[i]) else ""
-      if (!nzchar(low_bw)) low_bw <- cops_legacy_name(host)
-      if (!cops_validate_bmc_ipv4(bmc_ip)) bmc_ip <- cops_resolve_bmc_ip(host, low_bw)
+      if (!cops_validate_bmc_ipv4(bmc_ip)) bmc_ip <- cops_resolve_bmc_ip(host)
       ssh_target <- if ("ssh_host" %in% names(servers)) cops_clean_scalar(servers$ssh_host[i]) else ""
-      if (!nzchar(ssh_target)) ssh_target <- if ("high_bw" %in% names(servers)) cops_clean_scalar(servers$high_bw[i]) else ""
+      if (!nzchar(ssh_target)) ssh_target <- cops_legacy_name(host)
       if (!nzchar(ssh_target)) ssh_target <- host
       cluster <- cops_node_cluster(host, node_clusters, racks = servers)
       ssh_head <- if (!is.null(cluster)) cops_cluster_head_node(cluster, clusters_cfg) else ""
@@ -1358,8 +1352,7 @@ cops_inventory_servers <- function(df, require_bmc = TRUE) {
   bmc_map <- cops_bmc_map_entries()
   for (i in which(managed & !vapply(bmc, cops_validate_bmc_ipv4, logical(1)))) {
     hostname <- cops_clean_scalar(df$hostname[i])
-    low_bw <- if ("low_bw" %in% names(df)) cops_clean_scalar(df$low_bw[i]) else ""
-    resolved <- cops_resolve_bmc_ip(hostname, low_bw, bmc_map = bmc_map)
+    resolved <- cops_resolve_bmc_ip(hostname, bmc_map = bmc_map)
     if (cops_validate_bmc_ipv4(resolved)) bmc[i] <- resolved
   }
   df$bmc_ip <- bmc
@@ -1657,16 +1650,18 @@ cops_worker_count <- function(kind = c("ipmi", "ssh"), cfg = NULL) {
 
 #' Resolve a BMC IP for a node from the bmc_map file or inventory.
 #'
-#' bmc_map.txt is commonly keyed by legacy names (node01), but current,
-#' low-bandwidth, and `drac-` aliases are also checked. Returns "" when no
-#' valid mapped IPv4 address is found.
-cops_resolve_bmc_ip <- function(hostname, low_bw = NULL, bmc_map = NULL) {
-  if (is.null(low_bw) || !nzchar(low_bw)) low_bw <- cops_legacy_name(hostname)
+#' bmc_map.txt is commonly keyed by legacy names (node01); the hostname and
+#' `drac-`-stripped aliases are also checked. Returns "" when no valid
+#' mapped IPv4 address is found.
+cops_resolve_bmc_ip <- function(hostname, bmc_map = NULL) {
+  hostname <- cops_clean_scalar(hostname)
+  legacy <- cops_legacy_name(hostname)
   if (is.null(bmc_map)) bmc_map <- cops_bmc_map_entries()
+  # bmc_map keys may be plain hostnames, fabric names, or drac-<name>.
+  base <- c(hostname, legacy)
   candidates <- unique(tolower(c(
-    cops_clean_scalar(low_bw), cops_clean_scalar(hostname),
-    cops_legacy_name(cops_clean_scalar(hostname)),
-    sub("^drac-", "", cops_clean_scalar(low_bw), ignore.case = TRUE)
+    base, paste0("drac-", base),
+    sub("^drac-", "", base, ignore.case = TRUE)
   )))
   candidates <- candidates[nzchar(candidates)]
   for (candidate in candidates) {
@@ -1750,9 +1745,7 @@ cops_collect_ipmi <- function(racks = NULL) {
     )
 
     bmc_ip <- if ("bmc_ip" %in% names(servers)) cops_clean_scalar(servers$bmc_ip[i]) else ""
-    low_bw <- if ("low_bw" %in% names(servers)) cops_clean_scalar(servers$low_bw[i]) else ""
-    if (!nzchar(low_bw)) low_bw <- cops_legacy_name(hostname)
-    if (!cops_validate_bmc_ipv4(bmc_ip)) bmc_ip <- cops_resolve_bmc_ip(hostname, low_bw)
+    if (!cops_validate_bmc_ipv4(bmc_ip)) bmc_ip <- cops_resolve_bmc_ip(hostname)
 
     rec$bmc_ip <- bmc_ip
 
@@ -2010,7 +2003,6 @@ cops_validate_powered_on_ssh <- function(servers, workers = 32L) {
     power <- if (is.null(ipmi) || is.null(ipmi$power)) "unknown" else as.character(ipmi$power)[1]
     if (!power %in% c("on", "bmc_unreachable", "unknown")) next
     target <- if ("ssh_host" %in% names(servers)) cops_clean_scalar(servers$ssh_host[i]) else ""
-    if (!nzchar(target)) target <- if ("high_bw" %in% names(servers)) cops_clean_scalar(servers$high_bw[i]) else ""
     if (!nzchar(target)) target <- host
     rows[[length(rows) + 1]] <- list(host = host, target = target)
   }
@@ -2159,7 +2151,6 @@ cops_collect_ssh <- function(racks = NULL) {
       unknown_skip_count <- unknown_skip_count + 1
     } else {
       ssh_target <- if ("ssh_host" %in% names(servers)) cops_clean_scalar(servers$ssh_host[i]) else ""
-      if (!nzchar(ssh_target)) ssh_target <- if ("high_bw" %in% names(servers)) cops_clean_scalar(servers$high_bw[i]) else ""
       if (!nzchar(ssh_target)) ssh_target <- hostname
       # Basic reachability was validated for the complete powered-on set before
       # this telemetry loop began.
@@ -4089,8 +4080,6 @@ cops_merge_collection <- function() {
       ru = if ("ru" %in% names(racks)) cops_clean_scalar(racks$ru[i]) else "",
       profile = if ("profile" %in% names(racks)) toupper(cops_clean_scalar(racks$profile[i])) else "",
       cluster = if ("cluster" %in% names(racks)) cops_clean_scalar(racks$cluster[i]) else "",
-      high_bw = if ("high_bw" %in% names(racks)) cops_clean_scalar(racks$high_bw[i]) else "",
-      low_bw = if ("low_bw" %in% names(racks)) cops_clean_scalar(racks$low_bw[i]) else "",
       ssh_host = if ("ssh_host" %in% names(racks)) cops_clean_scalar(racks$ssh_host[i]) else "",
       bmc_ip = if ("bmc_ip" %in% names(racks)) cops_clean_scalar(racks$bmc_ip[i]) else "",
       bmc_user = if ("bmc_user" %in% names(racks)) cops_clean_scalar(racks$bmc_user[i]) else "",
@@ -4366,12 +4355,37 @@ cops_update_inventory_facts <- function(racks, nodes, path = COPS_RACKS_PATH) {
   # Avoid rewriting racks.csv on every fast Slurm merge when no fact changed;
   # preserving mtime prevents unnecessary config-page/rack reloads.
   compare_columns <- intersect(names(disk), names(racks))
-  if (identical(disk[, compare_columns, drop = FALSE],
-                racks[, compare_columns, drop = FALSE])) return(invisible(FALSE))
-  tmp <- tempfile(pattern = ".racks.", tmpdir = dirname(path))
-  on.exit(unlink(tmp), add = TRUE)
-  write.csv(racks, tmp, row.names = FALSE, na = "", quote = FALSE)
-  if (!file.rename(tmp, path)) stop("cannot atomically update inventory: ", path)
+  canonical <- !identical(sort(names(disk)),
+                          sort(COPS_INVENTORY_FILE_COLUMNS))
+  if (!canonical &&
+      identical(disk[, compare_columns, drop = FALSE],
+                racks[, compare_columns, drop = FALSE])) {
+    return(invisible(FALSE))
+  }
+  # Canonical write: legacy `type`/extra columns are dropped on the way out
+  # (configured identity extras were already imported by cops_inventory_frame).
+  # Fold a legacy `type` column into blank profile cells before dropping it.
+  if ("type" %in% names(racks)) {
+    lt <- tolower(trimws(as.character(racks$type)))
+    lt[is.na(lt)] <- ""
+    prof <- tolower(trimws(as.character(racks$profile)))
+    prof[is.na(prof)] <- ""
+    fill <- !nzchar(prof) & lt %in% names(COPS_TYPE_PROFILE)
+    if (any(fill)) racks$profile[fill] <- unname(COPS_TYPE_PROFILE[lt[fill]])
+  }
+  is_compute <- !is.na(racks$profile) &
+    tolower(trimws(as.character(racks$profile))) == "compute"
+  if (any(is_compute)) racks$profile[is_compute] <- "cpu"
+  if (is.function(cops_inventory_write)) {
+    cops_inventory_write(racks, path)
+  } else {
+    tmp <- tempfile(pattern = ".racks.", tmpdir = dirname(path))
+    on.exit(unlink(tmp), add = TRUE)
+    keep <- intersect(COPS_INVENTORY_FILE_COLUMNS, names(racks))
+    write.csv(racks[, keep, drop = FALSE], tmp,
+              row.names = FALSE, na = "", quote = FALSE)
+    if (!file.rename(tmp, path)) stop("cannot atomically update inventory: ", path)
+  }
   invisible(TRUE)
 }
 
@@ -4493,16 +4507,12 @@ cops_node_bmc_info <- function(node) {
   servers <- cops_inventory_servers(racks)
   if (nrow(servers) == 0L) return(NULL)
   match <- servers$hostname == node
-  if ("high_bw" %in% names(servers)) match <- match | servers$high_bw == node
-  if ("low_bw" %in% names(servers))  match <- match | servers$low_bw == node
   if ("ssh_host" %in% names(servers)) match <- match | servers$ssh_host == node
   if (!any(match)) return(NULL)
   i <- which(match)[1L]
   bmc_ip <- if ("bmc_ip" %in% names(servers)) cops_clean_scalar(servers$bmc_ip[i]) else ""
-  low_bw <- if ("low_bw" %in% names(servers)) cops_clean_scalar(servers$low_bw[i]) else ""
-  if (!nzchar(low_bw)) low_bw <- cops_legacy_name(node)
-  if (!cops_validate_bmc_ipv4(bmc_ip)) bmc_ip <- cops_resolve_bmc_ip(node, low_bw)
-  list(hostname = node, bmc_ip = bmc_ip, low_bw = low_bw)
+  if (!cops_validate_bmc_ipv4(bmc_ip)) bmc_ip <- cops_resolve_bmc_ip(node)
+  list(hostname = node, bmc_ip = bmc_ip)
 }
 
 #' Return a cached SEL envelope from the merged snapshot, or NULL if missing.

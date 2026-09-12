@@ -62,7 +62,7 @@ cops_svc_host_action_prepare <- function(node, action, confirm = NULL,
   }
   if (is.null(url)) {
     inv <- cops_identity_inventory_lookup(res$canonical_name %||% node)
-    host <- inv$ssh_host %||% inv$high_bw %||% res$canonical_name %||% node
+    host <- inv$ssh_host %||% res$canonical_name %||% node
     host <- sub(":.*$", "", as.character(host))
     url <- sprintf("http://%s:%d/api/v1/agent/actions/%s",
                    host, cops_agent_port(), action)

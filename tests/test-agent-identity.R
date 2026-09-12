@@ -16,9 +16,9 @@ Sys.setenv(COPS_AGENT_REGISTRY = file.path(tmp, "agent-registry.sqlite"),
 # Inventory uses deliberately unrelated names — the redesign must NOT need
 # algorithmic name transforms to correlate them.
 writeLines(c(
-  "hostname,rack,ru,height,type,cluster,high_bw,low_bw,ssh_host,slurm_name",
-  "blue-server-17,rackA,1,1,compute,markov03,blue17-hb,blue17-lb,node17.admin.example.edu,",
-  "green-node-42,rackA,2,1,compute,,green42-hb,green42-lb,,"
+  "hostname,rack,ru,height,profile,bmc_ip,bmc_user,bmc_check,cluster,ssh_host,slurm_name",
+  "blue-server-17,rackA,1,1,cpu,,,,markov03,node17.admin.example.edu,",
+  "green-node-42,rackA,2,1,cpu,,,,,,"
 ), Sys.getenv("COPS_RACKS"))
 
 source(file.path(repo, "R", "site.R"))

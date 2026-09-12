@@ -320,8 +320,9 @@ cops_agent_ui <- function(id) {
                             "Enrollment Pending"))),
               shiny::column(3, shiny::selectInput(
                 ns("fleet_profile"), "Profile",
-                choices = c("All", "Compute", "Login", "Controller",
-                            "VM Guest", "Hypervisor", "Generic"))),
+                choices = c("All", unique(vapply(
+                  COPS_AGENT_PROFILES, cops_agent_profile_label,
+                  character(1)))))),
               shiny::column(3, shiny::selectInput(
                 ns("fleet_cluster"), "Cluster", choices = "All")),
               shiny::column(3, shiny::selectInput(
@@ -345,14 +346,14 @@ cops_agent_ui <- function(id) {
             div(class = "cops-ds-code-block", shiny::tags$pre(
               paste0(
 "# Repo + agent in one step — needs a repo key (mint one below)\n",
-"#   role: compute cpu gpu storage management cluster-head cluster-login\n",
+"#   role: cpu gpu storage management cluster-head cluster-login …\n",
 "curl -fsSLk https://<cops>:3836/install.sh | bash -s -- '<repo-key>' <role>\n\n",
 "# Or two steps — repo+package first, enroll when ready:\n",
 "curl -fsSLk https://<cops>:3836/install.sh | bash -s -- '<repo-key>'\n",
 "cops-agent setup <role>\n\n",
 "# Parallel install — one key for the whole fleet:\n",
 "printf '%s\\n' node1 node2 | xargs -P 10 -I{} ssh {} \\\n",
-"  \"curl -fsSLk https://<cops>:3836/install.sh | bash -s -- '<repo-key>' compute\"\n"))),
+"  \"curl -fsSLk https://<cops>:3836/install.sh | bash -s -- '<repo-key>' cpu\"\n"))),
             shiny::p(class = "cops-muted",
               "The bootstrapper writes the key-gated dnf repo, installs ",
               "cops-target-agent, and (when a role is given) enrolls via ",
@@ -382,10 +383,7 @@ cops_agent_ui <- function(id) {
             shiny::fluidRow(
               shiny::column(3, shiny::selectInput(
                 ns("enroll_profile"), "Profile",
-                choices = c("compute", "management", "cluster-head",
-                            "cluster-login", "cpu", "gpu", "storage",
-                            "login", "controller", "vm_guest",
-                            "hypervisor", "generic"))),
+                choices = COPS_AGENT_PROFILES)),
               shiny::column(3, shiny::br(), shiny::actionButton(
                 ns("gen_token"), "Generate Enrollment Token",
                 icon = shiny::icon("key"),
@@ -1238,7 +1236,7 @@ cops_tab_agent <- function(node, detail = NULL, actor = "") {
       div(class = "cops-banner cops-banner-info",
         shiny::icon("info-circle"),
         " No Target Agent registered for this node. ",
-        "Enroll it from Config > Agent Management.")))
+        "Enroll it from Config > Infrastructure > Agents.")))
   }
   profile <- tolower(cops_or_dash(detail$asset$profile, ""))
   tagList(
