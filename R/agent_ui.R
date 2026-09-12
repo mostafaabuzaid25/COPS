@@ -299,7 +299,7 @@ cops_agent_ui <- function(id) {
 "   (add --ca-cert /etc/cops-agent/ca.crt for https servers; the CA is\n",
 "    published at /api/v1/agents/ca)\n\n",
 "# 3. Start the collector + privileged broker\n",
-"systemctl enable --now cops-agent cops-privd")),
+"systemctl enable --now cops-agent cops-privd"))),
             shiny::p(class = "cops-muted",
               "Enrollment issues a per-node mTLS certificate; the agent then ",
               "serves HTTPS-only on port 3835 and heartbeats to COPS. ",
