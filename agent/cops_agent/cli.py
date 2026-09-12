@@ -75,7 +75,8 @@ def cmd_serve(args):
         from .actions import _canonical_body  # noqa: F401
         hb = HeartbeatLoop(
             cfg,
-            lambda: state.identity(),
+            lambda: state.identity(
+                max_age=max(600, int(cfg.heartbeat_sec) * 2)),
             lambda: state.health(),
             desired_state_fn=lambda d: _apply_desired_state(cfg, state, d))
         hb.start()

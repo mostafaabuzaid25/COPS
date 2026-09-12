@@ -169,6 +169,15 @@ IPs into `routes_json.agent` — the signed cert covers them as IP SANs, so
 they serve as last-resort routes when no registered name passes TLS
 verification.
 
+Cost: the edge applies each heartbeat directly to the registry sqlite
+(liveness + desired-state reply, ~1ms) instead of spawning an Rscript per
+beat.  Only payloads whose identity fields changed are queued to
+`heartbeat_queue` and deep-merged by `cops_identity_refresh` once per
+refresh cycle — a batch, not a process per beat.  The R dispatch remains
+as automatic fallback if the fast path errors.  Agent-side, the identity
+snapshot is cached for `2 × heartbeat_sec` and the cert fingerprint is
+cached by file mtime.
+
 Desired-state convergence is bounded: the agent dispatches
 `agent.update` to privd under the deterministic request id
 `desired-<version>`, skips while that job is queued/running/succeeded,

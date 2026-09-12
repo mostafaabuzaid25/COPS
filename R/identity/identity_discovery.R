@@ -165,6 +165,11 @@ cops_identity_refresh_slurm_maps <- function(port = 3835L, token = "",
 #' Slurm identity maps.  Used by cops-refresh (no user actor) and by
 #' cops_svc_identity_refresh (permission-gated API path).
 cops_identity_refresh <- function(port = 3835L, token = "", actor = "") {
+  # Deep-process queued heartbeat payloads first — the edge applies
+  # liveness natively and only queues beats whose identity changed.
+  queued <- if (exists("cops_agent_heartbeat_drain")) {
+    tryCatch(cops_agent_heartbeat_drain(), error = function(e) 0L)
+  } else 0L
   imported <- tryCatch(cops_identity_import_inventory(),
                        error = function(e) 0L)
   agents <- tryCatch(cops_identity_refresh_agents(port = port, token = token),
@@ -172,5 +177,5 @@ cops_identity_refresh <- function(port = 3835L, token = "", actor = "") {
   maps <- tryCatch(cops_identity_refresh_slurm_maps(port = port, token = token),
                    error = function(e) 0L)
   list(inventory_imported = imported, agents_refreshed = agents,
-       slurm_maps = maps)
+       slurm_maps = maps, heartbeats_merged = queued)
 }

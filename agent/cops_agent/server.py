@@ -93,10 +93,17 @@ class AgentState(object):
         self._identity_cache = {"data": None, "at": 0}
         self._lock = threading.Lock()
 
-    def identity(self, refresh=False):
+    def identity(self, refresh=False, max_age=60):
+        """Identity payload, cached for max_age seconds (default 60).
+
+        The heartbeat passes a longer max_age — it only needs the identity
+        subset (hostname/fqdn/addresses/asset IDs) which changes rarely, so
+        running the full collector set (network/ssh/slurm/virt probes) every
+        beat is wasted per-node CPU.
+        """
         with self._lock:
             if (not refresh and self._identity_cache["data"] is not None and
-                    time.time() - self._identity_cache["at"] < 60):
+                    time.time() - self._identity_cache["at"] < max_age):
                 return self._identity_cache["data"]
         data = identity_mod.collect_identity(self.cfg)
         with self._lock:

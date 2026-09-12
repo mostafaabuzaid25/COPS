@@ -559,6 +559,40 @@ cops_agent_heartbeat <- function(payload) {
     heartbeat_sec = hb))
 }
 
+#' Drain the edge heartbeat queue.  cops-api applies hot-path heartbeats
+#' (liveness + desired-state reply) directly in sqlite and queues only the
+#' payloads whose identity fields changed; this runs each through the full
+#' R merge once per refresh cycle — batched, not one Rscript per beat.
+#' Latest payload per agent_id wins; earlier duplicates are discarded.
+cops_agent_heartbeat_drain <- function(con = NULL) {
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+  rows <- tryCatch(cops_registry_query(con,
+    "SELECT id, payload FROM heartbeat_queue ORDER BY id"),
+    error = function(e) data.frame())
+  if (!nrow(rows)) return(0L)
+  payloads <- vector("list", nrow(rows))
+  for (i in seq_len(nrow(rows))) {
+    payloads[[i]] <- tryCatch(
+      jsonlite::fromJSON(rows$payload[i], simplifyVector = FALSE),
+      error = function(e) NULL)
+  }
+  agent_ids <- vapply(payloads, function(p) {
+    if (is.null(p)) "" else cops_or_dash(p$agent_id, "")
+  }, character(1))
+  keep <- !duplicated(agent_ids, fromLast = TRUE) & nzchar(agent_ids)
+  processed_ids <- rows$id
+  for (i in which(keep)) {
+    tryCatch(cops_agent_heartbeat(payloads[[i]]),
+             error = function(e) NULL)
+  }
+  cops_registry_exec(con,
+    sprintf("DELETE FROM heartbeat_queue WHERE id IN (%s)",
+            paste(processed_ids, collapse = ",")))
+  sum(keep)
+}
+
 # ---------------------------------------------------------------------------
 # Fleet view
 # ---------------------------------------------------------------------------

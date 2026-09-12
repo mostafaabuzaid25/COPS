@@ -290,6 +290,28 @@ expect_equal(n_conf2, n_conf,
 fleet <- cops_agent_fleet()
 expect("node-hb1" %in% fleet$asset_id, "fleet lists registered agents")
 
+# Edge heartbeat queue: the API fast path queues identity-changed payloads;
+# the drain deep-merges the latest payload per agent and clears the queue.
+con3 <- cops_registry_db()
+cops_registry_exec(con3,
+  "INSERT INTO heartbeat_queue (payload, queued_at) VALUES (?, ?), (?, ?)",
+  list(jsonlite::toJSON(list(agent_id = "agent-q1", hostname = "queued-1",
+                            version = "1.0.0-1"), auto_unbox = TRUE),
+       "2026-01-01T00:00:00Z",
+       jsonlite::toJSON(list(agent_id = "agent-q1", hostname = "queued-1b",
+                            version = "1.0.0-2"), auto_unbox = TRUE),
+       "2026-01-01T00:00:01Z"))
+DBI::dbDisconnect(con3)
+expect_equal(cops_agent_heartbeat_drain(), 1L,
+             "drain processes latest payload per agent only")
+con4 <- cops_registry_db()
+expect_equal(DBI::dbGetQuery(con4,
+  "SELECT COUNT(*) n FROM heartbeat_queue")$n, 0L, "queue emptied")
+aq <- cops_registry_find_asset("agent_id", "agent-q1", con4)
+expect_equal(aq[[1]]$os_hostname, "queued-1b",
+             "drain applied the newest queued identity")
+DBI::dbDisconnect(con4)
+
 # Update job lifecycle records states in order.
 job_id <- cops_agent_update_job_create("node-hb1", "tester", "1.1.0-1")
 expect(is.character(job_id) && nzchar(job_id), "update job created")

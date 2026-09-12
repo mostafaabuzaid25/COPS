@@ -108,6 +108,14 @@ cops_registry_schema <- function() {
       created_at TEXT
     )",
     "CREATE INDEX IF NOT EXISTS idx_aliases_asset ON aliases(asset_id)",
+    # Hot-path heartbeats land via cops-api's native sqlite path; payloads
+    # whose identity fields changed are queued here for the deep merge,
+    # drained once per refresh cycle by cops_agent_heartbeat_drain().
+    "CREATE TABLE IF NOT EXISTS heartbeat_queue (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      payload TEXT NOT NULL,
+      queued_at TEXT NOT NULL
+    )",
     "CREATE TABLE IF NOT EXISTS provenance (
       asset_id TEXT NOT NULL REFERENCES assets(asset_id)
         ON DELETE CASCADE,

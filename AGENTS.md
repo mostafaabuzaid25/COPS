@@ -289,6 +289,11 @@ journalctl -u cops-hpc-ops-websockify -f
   synchronized bursts.  Fleet labels use `agent_stale_sec` (900) /
   `agent_offline_sec` (7200).  Heartbeats persist reported IPs into
   `routes_json.agent` — IP SANs make them last-resort TLS routes.
+  `bin/cops-api` applies beats directly to the registry sqlite (no
+  per-beat Rscript spawn — ~1.5s CPU each at fleet scale); beats whose
+  identity fields changed are queued to `heartbeat_queue` and deep-merged
+  by `cops_identity_refresh` each cycle.  Rscript dispatch remains the
+  error fallback.
 - Node collection is HTTPS-first: `cops-collect-http` and
   `bin/cops-refresh-node` verify against `agent_ca_dir/ca.crt` and present
   `cops-mgmt.{crt,key}` for `tls: require` agents; enrolled assets are

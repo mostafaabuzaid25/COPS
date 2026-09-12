@@ -11,7 +11,7 @@
 
 Name:           cops-target-agent
 Version:        1.1.0
-Release:        0.dev7%{?dist}
+Release:        0.dev8%{?dist}
 Summary:        COPS Target Agent — telemetry, identity and lifecycle agent
 License:        Proprietary
 URL:            https://copmgmt/cops-repo
@@ -120,6 +120,11 @@ fi
 /usr/share/cops-agent/VERSION
 
 %changelog
+* Fri Sep 12 2026 COPS Team <ops@copmgmt> - 1.1.0-0.dev8
+- Heartbeat overhead: interval default 60s -> 300s, jittered +/-25% with a
+  spread first beat; server-advised cadence from the heartbeat reply; cert
+  fingerprint cached by mtime; identity snapshot reused across beats.
+
 * Fri Sep 12 2026 COPS Team <ops@copmgmt> - 1.1.0-0.dev7
 - Root-only packaging: dropped the cops-agent service account (no
   sysusers, no shadow-utils predep) — node images that purge local

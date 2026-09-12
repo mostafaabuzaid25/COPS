@@ -58,13 +58,25 @@ def heartbeat_payload(cfg, identity_fn, health_fn):
     }
 
 
+_fp_cache = {}
+
+
 def _cert_fingerprint(cert_file):
+    """sha256 of the agent cert, cached by file mtime — the cert only
+    changes on (re)enrollment, so parsing PEM every beat is wasted CPU."""
     if not cert_file:
         return None
     try:
         import hashlib
+        import os
+        mtime = os.path.getmtime(cert_file)
+        cached = _fp_cache.get(cert_file)
+        if cached and cached[0] == mtime:
+            return cached[1]
         der = ssl.PEM_cert_to_DER_cert(open(cert_file).read())
-        return "sha256:" + hashlib.sha256(der).hexdigest()
+        fp = "sha256:" + hashlib.sha256(der).hexdigest()
+        _fp_cache[cert_file] = (mtime, fp)
+        return fp
     except Exception:
         return None
 

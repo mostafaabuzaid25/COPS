@@ -57,6 +57,7 @@ import socketserver
 import sqlite3
 import ssl
 import subprocess
+import sys
 import threading
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -350,6 +351,173 @@ def dispatch(command, args, actor="", reason=""):
     return envelope(True, data=payload), 200
 
 
+def _reg_now():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _edge_heartbeat(payload):
+    """Hot-path agent heartbeat applied directly to the registry sqlite.
+
+    A heartbeat arrives every heartbeat_sec from every enrolled node; running
+    each one through `bin/cops-collect` costs a full Rscript spawn (~1.5s CPU)
+    — a fleet of a few hundred agents keeps multiple cores busy on heartbeats
+    alone.  The hot path only needs liveness + the desired-state reply, so it
+    does plain sqlite I/O (~1ms) instead.
+
+    Deep registry work (identity merge, Slurm seeding, provenance) still runs
+    through the R path — but only when identity fields actually change, and
+    batched: the payload is queued in `heartbeat_queue` and drained once per
+    refresh cycle by cops_identity_refresh().
+
+    Any failure falls back to the original Rscript dispatch so correctness
+    never depends on this fast path.
+    """
+    agent_id = str(payload.get("agent_id") or "").strip()
+    if not agent_id:
+        return envelope(False, status="invalid_request",
+                        message="agent_id required"), 200
+    con = sqlite3.connect(REGISTRY_DB, timeout=15)
+    try:
+        con.execute("PRAGMA busy_timeout = 15000")
+        con.execute(
+            "CREATE TABLE IF NOT EXISTS heartbeat_queue ("
+            "  id INTEGER PRIMARY KEY AUTOINCREMENT,"
+            "  payload TEXT NOT NULL,"
+            "  queued_at TEXT NOT NULL)")
+        con.row_factory = sqlite3.Row
+        row = con.execute(
+            "SELECT * FROM assets WHERE agent_id = ?", (agent_id,)).fetchone()
+        now = _reg_now()
+        version = payload.get("version")
+        hostname = str(payload.get("hostname") or "").strip() or None
+        fqdn = str(payload.get("fqdn") or "").strip() or None
+
+        if row is None:
+            asset_id = "node-" + hashlib.sha256(
+                agent_id.encode("utf-8")).hexdigest()[:8]
+            status = "enrollment_pending"
+            dirty = True
+        else:
+            asset_id = row["asset_id"]
+            status = ("identity_conflict"
+                      if row["status"] == "identity_conflict" else "healthy")
+            dirty = row["status"] == "enrollment_pending" or any(
+                (row[k] or None) != v for k, v in (
+                    ("os_hostname", hostname),
+                    ("fqdn", fqdn),
+                    ("profile", payload.get("profile")),
+                    ("machine_id_hash", payload.get("machine_id_hash")),
+                    ("product_uuid", payload.get("product_uuid")),
+                    ("serial", payload.get("serial")),
+                    ("certificate_fingerprint",
+                     payload.get("certificate_fingerprint"))))
+
+        # routes_json: agent self-reported IPs are IP SANs on its cert — the
+        # last-resort route when no registered name verifies.
+        routes = {}
+        if row is not None and row["routes_json"]:
+            try:
+                routes = json.loads(row["routes_json"])
+            except (ValueError, TypeError):
+                routes = {}
+        addrs = [a for a in (payload.get("addresses") or [])
+                 if re.match(r"^[0-9.]+$", str(a))]
+        if addrs and sorted(routes.get("agent") or []) != sorted(addrs):
+            routes["agent"] = sorted(set(addrs))
+
+        fields = {
+            "agent_id": agent_id,
+            "os_hostname": hostname,
+            "fqdn": fqdn,
+            "profile": payload.get("profile"),
+            "machine_id_hash": payload.get("machine_id_hash"),
+            "product_uuid": payload.get("product_uuid"),
+            "serial": payload.get("serial"),
+            "agent_version": version,
+            "api_version": payload.get("api_version"),
+            "schema_version": payload.get("schema_version"),
+            "installed_version": version,
+            "certificate_fingerprint": payload.get("certificate_fingerprint"),
+            "capabilities_json": (
+                json.dumps(payload["capabilities"])
+                if payload.get("capabilities") is not None else None),
+            "health_json": (
+                json.dumps(payload["health"])
+                if payload.get("health") is not None else None),
+            "virt_json": (
+                json.dumps(payload["virtualization"])
+                if payload.get("virtualization") is not None else None),
+            "status": status,
+            "last_seen": now,
+            "updated_at": now,
+        }
+        if routes:
+            fields["routes_json"] = json.dumps(routes)
+
+        if row is None:
+            cols = ["asset_id", "created_at", "update_channel",
+                    "update_policy"] + sorted(fields)
+            vals = [asset_id, now, "production", "manual"] + [
+                fields[c] for c in sorted(fields)]
+            con.execute(
+                "INSERT INTO assets (%s) VALUES (%s)" % (
+                    ", ".join(cols), ", ".join("?" * len(cols))), vals)
+        else:
+            sets = ", ".join("%s = ?" % c for c in sorted(fields))
+            con.execute(
+                "UPDATE assets SET %s, "
+                "update_channel = COALESCE(update_channel, 'production'), "
+                "update_policy = COALESCE(update_policy, 'manual') "
+                "WHERE asset_id = ?" % sets,
+                [fields[c] for c in sorted(fields)] + [asset_id])
+
+        for alias in (hostname, fqdn, agent_id):
+            if not alias:
+                continue
+            con.execute(
+                "INSERT INTO aliases (alias, asset_id, source, confidence,"
+                " created_at) VALUES (?, ?, 'heartbeat', 'authoritative', ?)"
+                " ON CONFLICT(alias) DO UPDATE SET asset_id = excluded.asset_id,"
+                " source = excluded.source, confidence = excluded.confidence",
+                (alias.lower(), asset_id, now))
+
+        if dirty:
+            con.execute(
+                "INSERT INTO heartbeat_queue (payload, queued_at)"
+                " VALUES (?, ?)", (json.dumps(payload), now))
+
+        desired = None
+        dv = (row["desired_version"] if row is not None else None) or ""
+        iv = version or ""
+        if dv and dv != iv:
+            desired = {"agent_version": dv}
+        con.commit()
+    finally:
+        con.close()
+
+    try:
+        hb_sec = int(os.environ.get("COPS_AGENT_HEARTBEAT_SEC", "")
+                     or _site_conf("agent_heartbeat_sec", "300") or 300)
+    except (TypeError, ValueError):
+        hb_sec = 300
+    if hb_sec < 30:
+        hb_sec = 300
+    return envelope(True, data={
+        "asset_id": asset_id, "status": status,
+        "desired_state": desired, "heartbeat_sec": hb_sec}), 200
+
+
+def agent_heartbeat(payload):
+    """Heartbeat entry point: fast native path, Rscript fallback on error."""
+    try:
+        return _edge_heartbeat(payload)
+    except Exception as e:
+        sys.stderr.write("edge heartbeat fast path failed (%s); "
+                         "falling back to collector\n" % e)
+        return dispatch_payload("agent-heartbeat", payload,
+                                actor="agent-heartbeat")
+
+
 def dispatch_payload(command, body, actor="", reason=""):
     """Dispatch a payload command: write JSON body to a private temp file,
     pass the path to the collector, then clean up.  Payloads (CSRs,
@@ -580,8 +748,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(envelope(
                     False, status="malformed_response",
                     message="request body is not JSON"), 400)
-            obj, code = dispatch_payload("agent-heartbeat", req,
-                                         actor="agent-heartbeat")
+            obj, code = agent_heartbeat(req)
             return self._send(obj, code)
         if not self._authorized():
             return self._unauthorized()
@@ -791,8 +958,7 @@ class AgentEdgeHandler(Handler):
             obj, code = dispatch_payload("agent-enroll", req,
                                          actor="agent-enroll")
         else:
-            obj, code = dispatch_payload("agent-heartbeat", req,
-                                         actor="agent-heartbeat")
+            obj, code = agent_heartbeat(req)
         return self._send(obj, code)
 
     def do_DELETE(self):
