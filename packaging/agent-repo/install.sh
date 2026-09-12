@@ -30,7 +30,7 @@ ROLE="${COPS_AGENT_PROFILE:-}"
 KEY="${COPS_REPO_KEY:-}"
 CA_PEM="${COPS_CA_PEM:-}"
 CA_FILE=/etc/cops-agent/ca.crt
-ROLES="compute management cluster-head cluster-login cpu gpu storage login controller vm-guest hypervisor generic"
+ROLES="compute management cluster-head cluster-login cpu gpu storage smp oob dtn login controller vm-guest hypervisor generic auto"
 
 is_role() { case " $ROLES " in *" $1 "*) return 0 ;; esac; return 1; }
 
@@ -82,6 +82,32 @@ if [ -z "$KEY" ]; then
     log "no repo key — mint one in Agent Management, then:"
     log "  curl -fsSLk $SERVER/install.sh | bash -s -- <repo-key> [role]"
     exit 2
+fi
+
+# Auto-detect platform before installing: a VM guest never wants the
+# bare-metal collector surface.  Explicit role always wins; 'auto' lets
+# the management server resolve the profile from inventory.
+if [ -z "$ROLE" ]; then
+    VIRT="$(systemd-detect-virt 2>/dev/null || true)"
+    if [ -z "$VIRT" ] || [ "$VIRT" = "none" ]; then
+        VIRT="$(dmidecode -s system-product-name 2>/dev/null | head -1)"
+        case "$VIRT" in
+            *VMware*|*Virtual*|*KVM*|*QEMU*|*Hyper-V*|*Xen*) VIRT=vm ;;
+            *) VIRT=none ;;
+        esac
+    fi
+    if [ "$VIRT" != "none" ]; then
+        ROLE=vm-guest
+        log "virtual machine detected ($VIRT) — role=vm-guest"
+    elif command -v nvidia-smi >/dev/null 2>&1 \
+            || ls /dev/nvidia* >/dev/null 2>&1 \
+            || lspci 2>/dev/null | grep -qi 'nvidia\|3d controller'; then
+        ROLE=gpu
+        log "NVIDIA hardware detected — role=gpu"
+    else
+        ROLE=auto
+        log "bare-metal detected — role=auto (server resolves from inventory)"
+    fi
 fi
 
 # Already enrolled + running? nothing to do.

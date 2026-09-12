@@ -27,6 +27,10 @@ cops_svc_agent_get <- function(asset_id, actor = "") {
     if (!is.null(res) && !is.null(res$asset)) asset <- res$asset
   }
   if (is.null(asset)) return(cops_error("not_found", "unknown asset"))
+  # Poll the agent for results of any in-flight update jobs — the agent
+  # cannot push job outcomes back, so DISPATCHED would otherwise stick.
+  tryCatch(cops_agent_update_jobs_refresh(asset, con = con),
+           error = function(e) NULL)
   list(ok = TRUE, data = list(
     asset = asset,
     aliases = cops_registry_aliases_for(asset$asset_id, con),

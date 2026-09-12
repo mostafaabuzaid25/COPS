@@ -38,15 +38,20 @@ cops_rack_text <- function(x, default = "") {
   if (!nzchar(out) || toupper(out) == "NA") default else out
 }
 
-# Single canonical inventory CSV schema used by the frontend, the rack loader,
-# the BMC fetcher, and the commissioning flow.  The CSV is the source of truth.
-# Fetched-only fields (lanplus/inband/user_fb/pass_fb) are NOT in this file;
-# they live in per-node JSON under /etc/cops-hpc/nodes.
-COPS_INVENTORY_HEADER <- "hostname,rack,ru,height,cluster,high_bw,low_bw,ssh_host,type,bmc_ip,bmc_user,bmc_check"
-COPS_INVENTORY_COLUMNS <- unlist(strsplit(COPS_INVENTORY_HEADER, ","))
+# Canonical inventory CSV schema: physical placement + hardware type +
+# desired profile + BMC facts.  Identity columns (cluster, high_bw, low_bw,
+# ssh_host) are derived live from the agent registry — the agent is the
+# source of truth; profile is filled from the agent when the file leaves
+# it blank and name-based classification covers non-agented rows.
+COPS_INVENTORY_HEADER <- "hostname,rack,ru,height,type,profile,bmc_ip,bmc_user,bmc_check"
+COPS_INVENTORY_FILE_COLUMNS <- unlist(strsplit(COPS_INVENTORY_HEADER, ","))
+COPS_INVENTORY_DERIVED <- c("cluster", "high_bw", "low_bw", "ssh_host")
+COPS_INVENTORY_COLUMNS <- c(COPS_INVENTORY_FILE_COLUMNS,
+                            COPS_INVENTORY_DERIVED)
+# Display order matches the inventory table's body-cell order exactly.
 COPS_INVENTORY_DISPLAY <- c("HOSTNAME", "RACK", "RU", "HEIGHT", "CLUSTER",
-                           "HIGH-BW", "LOW-BW", "SSH-HOST", "TYPE", "BMC IP",
-                           "BMC USER", "BMC Check")
+                           "HIGH-BW", "LOW-BW", "SSH-HOST", "TYPE", "PROFILE",
+                           "BMC IP", "BMC USER", "BMC Check")
 
 cops_inventory_frame <- function(path) {
   if (!nzchar(path) || !file.exists(path)) {
@@ -58,15 +63,130 @@ cops_inventory_frame <- function(path) {
                     error = function(e) NULL)
   if (is.null(frame)) return(NULL)
   if (!"hostname" %in% names(frame) && "device" %in% names(frame)) frame$hostname <- frame$device
+  frame <- cops_inventory_derive(frame)
   for (column in COPS_INVENTORY_COLUMNS) if (!column %in% names(frame)) frame[[column]] <- ""
   frame[, COPS_INVENTORY_COLUMNS, drop = FALSE]
+}
+
+#' Fabric-name convention without depending on api_client.R load order:
+#' comp254 -> compt254 (same transform as cops_slurm_name).
+cops_inventory_fabric_name <- function(name) {
+  name <- trimws(as.character(name %||% ""))
+  if (!nzchar(name)) return("")
+  if (exists("cops_slurm_name", mode = "function")) {
+    out <- tryCatch(cops_slurm_name(name), error = function(e) "")
+    if (nzchar(out)) return(out)
+  }
+  m <- regmatches(name, regexec("^([a-zA-Z]+)([0-9].*)$", name, perl = TRUE))[[1]]
+  if (length(m) == 3 && !grepl("t$", m[2])) paste0(m[2], "t", m[3]) else name
+}
+
+#' Populate the derived/live columns of an inventory frame.  The file only
+#' carries hostname/rack/ru/height/type/profile/bmc_*; this fills cluster,
+#' high_bw, low_bw, ssh_host live and lets a registered agent override
+#' profile and supply routes.  Only assets with a real agent_id count —
+#' phantom enrollment-pending placeholders must not drive classification.
+#' Rows with no agent keep the file type/profile, falling back to
+#' name-based classification so switches, PDUs and rack infrastructure are
+#' never mistaken for managed nodes.
+cops_inventory_derive <- function(frame) {
+  if (is.null(frame) || !nrow(frame)) return(frame)
+  for (col in c(COPS_INVENTORY_DERIVED, "type", "profile")) {
+    if (!col %in% names(frame)) frame[[col]] <- ""
+  }
+  frame[is.na(frame)] <- ""
+
+  # Registry lookup keyed by every name a live agent claims.
+  amap <- list()
+  assets <- tryCatch(
+    if (exists("cops_registry_db", mode = "function")) {
+      con <- cops_registry_db()
+      on.exit(cops_registry_close(con))
+      cops_registry_init(con)
+      cops_registry_list_assets(con = con)
+    } else NULL, error = function(e) NULL)
+  if (!is.null(assets) && nrow(assets)) {
+    live <- !is.na(assets$agent_id) & nzchar(assets$agent_id %||% "")
+    assets <- assets[live, , drop = FALSE]
+  }
+  if (!is.null(assets) && nrow(assets)) {
+    for (i in seq_len(nrow(assets))) {
+      a <- as.list(assets[i, , drop = FALSE])
+      for (nm in unique(tolower(c(cops_registry_str(a$inventory_name),
+                                cops_registry_str(a$os_hostname),
+                                cops_registry_str(a$slurm_name),
+                                cops_registry_str(a$fqdn))))) {
+        if (!is.na(nm) && nzchar(nm)) amap[[nm]] <- a
+      }
+    }
+  }
+
+  # Agent profile -> hardware type, used only when the file left type blank.
+  ptype <- c(cpu = "cpu", compute = "cpu", gpu = "gpu", smp = "smp",
+             storage = "storage", rds = "rds", `vm-guest` = "cpu",
+             `cluster-head` = "headnode", `cluster-login` = "headnode",
+             management = "headnode", dtn = "headnode", oob = "headnode",
+             hypervisor = "cpu", generic = "cpu", controller = "headnode",
+             login = "headnode")
+  # Hardware type -> default profile, for rows the agent has not claimed.
+  tprof <- c(cpu = "cpu", gpu = "gpu", smp = "smp", storage = "storage",
+             rds = "storage", headnode = "management",
+             switch = "oob", pdu = "oob", rack_pdu = "oob",
+             infrastructure = "oob")
+  for (i in seq_len(nrow(frame))) {
+    hn <- tolower(trimws(frame$hostname[i]))
+    a <- amap[[hn]]
+    if (!is.null(a)) {
+      # Agent is the source of truth: profile, cluster and routes silently
+      # overwrite whatever the file carried.
+      prof <- tolower(cops_registry_str(a$profile) %||% "")
+      if (!is.na(prof) && nzchar(prof) && prof != "generic")
+        frame$profile[i] <- prof
+      if (!is.na(prof) && nzchar(prof) && prof %in% names(ptype))
+        frame$type[i] <- ptype[[prof]]
+      cl <- cops_registry_str(a$cluster)
+      if (!is.na(cl) && nzchar(cl)) frame$cluster[i] <- cl
+      route <- cops_registry_str(a$slurm_name)
+      if (is.na(route) || !nzchar(route)) route <- cops_registry_str(a$os_hostname)
+      if (!is.na(route) && nzchar(route)) {
+        frame$ssh_host[i] <- route
+        frame$high_bw[i] <- route
+        frame$low_bw[i]  <- route
+      }
+    }
+    if (!nzchar(trimws(frame$type[i]))) {
+      frame$type[i] <- if (grepl("s3048|_leaf_|^ibsw|_sw\\b|switch", hn))
+        "switch"
+      else if (grepl("pdu", hn)) "pdu"
+      else if (grepl("cable-management|ipkvm|^300d|^600e|^ups|blank", hn))
+        "infrastructure"
+      else if (grepl("^rds|^n[0-9]|vast|stor|nas|nfs|lustre|beegfs|dbox", hn))
+        "storage"
+      else "cpu"
+    }
+    if (!nzchar(trimws(frame$profile[i]))) {
+      t <- tolower(trimws(frame$type[i]))
+      frame$profile[i] <- if (t %in% names(tprof)) tprof[[t]] else "cpu"
+    }
+    # No agent and no file route: fall back to the fabric-name convention
+    # (comp254 -> compt254) so aliases/SSH keep resolving pre-enrollment.
+    fabric <- cops_inventory_fabric_name(frame$hostname[i])
+    if (!nzchar(fabric)) fabric <- frame$hostname[i]
+    for (col in c("ssh_host", "high_bw")) {
+      if (!nzchar(trimws(frame[[col]][i])))
+        frame[[col]][i] <- fabric
+    }
+    if (!nzchar(trimws(frame$low_bw[i])))
+      frame$low_bw[i] <- frame$hostname[i]
+  }
+  frame
 }
 
 cops_inventory_write <- function(frame, path) {
   if (is.null(frame)) return(FALSE)
   frame <- as.data.frame(frame, stringsAsFactors = FALSE, check.names = FALSE)
-  for (col in COPS_INVENTORY_COLUMNS) if (!(col %in% names(frame))) frame[[col]] <- ""
-  frame <- frame[, COPS_INVENTORY_COLUMNS, drop = FALSE]
+  for (col in COPS_INVENTORY_FILE_COLUMNS) if (!(col %in% names(frame))) frame[[col]] <- ""
+  frame <- frame[, COPS_INVENTORY_FILE_COLUMNS, drop = FALSE]
   tmp <- tempfile(pattern = ".racks.", tmpdir = dirname(path))
   on.exit(unlink(tmp), add = TRUE)
   write.csv(frame, tmp, row.names = FALSE, quote = FALSE, na = "")

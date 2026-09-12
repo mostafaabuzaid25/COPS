@@ -29,11 +29,19 @@ def heartbeat_payload(cfg, identity_fn, health_fn):
     health = health_fn() or {}
     os_ident = ident.get("os") or {}
     asset = ident.get("asset") or {}
+    addrs = []
+    for iface in ((ident.get("network") or {}).get("interfaces") or []):
+        for a in iface.get("addresses") or []:
+            if (a.get("family") == "inet" and
+                    a.get("scope") in (None, "global") and
+                    a.get("address")):
+                addrs.append(a["address"])
     return {
         "agent_id": ident.get("agent_id"),
         "profile": cfg.profile,
         "hostname": os_ident.get("hostname"),
         "fqdn": os_ident.get("fqdn"),
+        "addresses": addrs,
         "machine_id_hash": asset.get("machine_id_hash"),
         "product_uuid": asset.get("product_uuid"),
         "serial": asset.get("serial"),

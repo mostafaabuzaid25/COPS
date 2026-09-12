@@ -1691,7 +1691,7 @@ cops_node_drawer <- function(node, telemetry = NULL, selected_tab = "Overview",
   # Profile-driven surfaces: non-scheduler roles never get Slurm tabs;
   # head/controller nodes get the cluster summary instead.
   non_slurm <- agent_profile %in% c("storage", "management", "vm-guest",
-                                    "vm_guest", "hypervisor")
+                                    "vm_guest", "hypervisor", "oob", "dtn")
   slurm_tabs <- isTRUE(slurm_applicable) && !non_slurm
   is_head <- agent_profile %in% c("cluster-head", "cluster_head",
                                   "controller")

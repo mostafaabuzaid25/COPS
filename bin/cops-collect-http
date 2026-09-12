@@ -54,31 +54,41 @@ def fetch_one(host, ssh_targets, node_type, raw_dir, port, timeout):
 
     out = os.path.join(raw_dir, host + ".json")
     err_log = []
+    # Enrolled Target Agents serve HTTPS only; legacy exporters serve HTTP.
+    # Try the CA-verified HTTPS endpoint first, then plain HTTP.
+    ca = os.environ.get(
+        "COPS_AGENT_CA",
+        "/etc/cops-hpc-ops/agent-ca/ca.crt")
+    schemes = ["https", "http"] if os.path.exists(ca) else ["http"]
     for ssh_target in ssh_targets:
-        tmp = out + ".tmp"
-        url = "http://%s:%s/?host=%s&ssh_target=%s" % (ssh_target, port, host, ssh_target)
-        cmd = [
-            "curl", "-s", "-S", "-f",
-            "--max-time", str(timeout),
-            "-o", tmp,
-            url,
-        ]
-        try:
-            p = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=timeout + 5)
-            if p.returncode == 0:
-                os.rename(tmp, out)
-                return host, "ok", ""
-            err = p.stderr.decode("utf-8", errors="replace").strip()[:200]
-            err_log.append("%s: %s" % (ssh_target, err))
-        except subprocess.TimeoutExpired:
-            err_log.append("%s: curl timed out" % ssh_target)
-        except Exception as e:
-            err_log.append("%s: %s" % (ssh_target, e))
-        # Clean up any partial temp file before trying the next alias.
-        try:
-            os.unlink(tmp)
-        except FileNotFoundError:
-            pass
+        for scheme in schemes:
+            tmp = out + ".tmp"
+            url = "%s://%s:%s/?host=%s&ssh_target=%s" % (
+                scheme, ssh_target, port, host, ssh_target)
+            cmd = [
+                "curl", "-s", "-S", "-f",
+                "--max-time", str(timeout),
+                "-o", tmp,
+            ]
+            if scheme == "https":
+                cmd += ["--cacert", ca]
+            cmd.append(url)
+            try:
+                p = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=timeout + 5)
+                if p.returncode == 0:
+                    os.rename(tmp, out)
+                    return host, "ok", ""
+                err = p.stderr.decode("utf-8", errors="replace").strip()[:200]
+                err_log.append("%s: %s" % (ssh_target, err))
+            except subprocess.TimeoutExpired:
+                err_log.append("%s: curl timed out" % ssh_target)
+            except Exception as e:
+                err_log.append("%s: %s" % (ssh_target, e))
+            # Clean up any partial temp file before trying the next alias.
+            try:
+                os.unlink(tmp)
+            except FileNotFoundError:
+                pass
 
     # No alias succeeded — write an honest missing record so the parent can
     # distinguish unreachable exporters from missing nodes.

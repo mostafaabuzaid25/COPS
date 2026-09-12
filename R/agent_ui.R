@@ -46,7 +46,8 @@ cops_agent_profile_label <- function(profile) {
     "management" = "Management", "cluster-head" = "Cluster Head",
     "cluster_head" = "Cluster Head",
     "cluster-login" = "Cluster Login", "cluster_login" = "Cluster Login",
-    "cpu" = "CPU", "gpu" = "GPU", "storage" = "Storage",
+    "cpu" = "CPU", "gpu" = "GPU", "smp" = "SMP",
+    "storage" = "Storage", "oob" = "OOB", "dtn" = "DTN",
     "auto" = "Auto", tools::toTitleCase(gsub("[-_]", " ", p)))
 }
 

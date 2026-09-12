@@ -1101,9 +1101,7 @@ server <- function(input, output, session) {
     placeholder$height <- as.character(height)
     inventory <- rbind(inventory[, COPS_INVENTORY_COLUMNS, drop = FALSE],
                        as.data.frame(placeholder, stringsAsFactors = FALSE))
-    tmp <- tempfile(pattern = ".racks.", tmpdir = dirname(rack_file))
-    write.csv(inventory, tmp, row.names = FALSE, quote = FALSE, na = "")
-    file.rename(tmp, rack_file)
+    cops_inventory_write(inventory, rack_file)
     layout_trigger(layout_trigger() + 1)
     removeModal()
     showNotification(sprintf("Added rack %s (%dU)", name, height),
@@ -7415,19 +7413,10 @@ server <- function(input, output, session) {
       }, error = function(e) "root")
     } else "root"
 
-    parsed <- tryCatch(
-      read.csv(racks_path, stringsAsFactors = FALSE, strip.white = TRUE,
-               na.strings = c("", "NA"), colClasses = "character"),
-      error = function(e) NULL)
+    # Read through the deriving frame so cluster/routes/profile come live
+    # from the agent registry, not the on-disk file.
+    parsed <- cops_inventory_frame(racks_path)
     if (is.null(parsed) || nrow(parsed) == 0) return(NULL)
-
-    # Ensure canonical columns and order
-    for (col in COPS_INVENTORY_COLUMNS) {
-      if (!(col %in% names(parsed))) parsed[[col]] <- ""
-    }
-    parsed <- parsed[, COPS_INVENTORY_COLUMNS, drop = FALSE]
-    # Replace read.csv NA blanks with empty strings so all !nzchar() checks
-    # and grepl() calls behave.
     parsed[is.na(parsed)] <- ""
 
     rows <- list()
@@ -7485,7 +7474,9 @@ server <- function(input, output, session) {
       }
       if (!nzchar(parsed$bmc_user[i])) parsed$bmc_user[i] <- bmc_user
 
-      complete <- nzchar(rack) && nzchar(ru) && nzchar(cluster) &&
+      # Complete = physical placement + BMC facts.  Cluster/profile/routes
+      # are agent-populated and no longer gate record health.
+      complete <- nzchar(rack) && nzchar(ru) &&
                   nzchar(parsed$type[i]) && nzchar(parsed$bmc_ip[i]) &&
                   nzchar(parsed$bmc_user[i]) && nzchar(parsed$bmc_check[i])
 
@@ -7499,6 +7490,7 @@ server <- function(input, output, session) {
         low_bw = low_bw,
         ssh_host = ssh_host,
         type = dev_type,
+        profile = trimws(parsed$profile[i]),
         bmc_ip = parsed$bmc_ip[i],
         bmc_user = parsed$bmc_user[i],
         bmc_check = parsed$bmc_check[i],
@@ -7702,6 +7694,7 @@ server <- function(input, output, session) {
                                discovered = if (nzchar(cops_or_dash(disc$ssh_host, "")))
                                  disc$ssh_host else disc$fqdn)),
         tags$td(span(class = paste("cops-asset-type", if (dtype == "—") "is-missing" else NULL), dtype)),
+        tags$td(inventory_cell(cops_or_dash(page_frame$profile[i]), "is-mono")),
         tags$td(inventory_cell(bmcip, "is-mono")),
         tags$td(inventory_cell(bmcuser, "is-mono")),
         tags$td(
@@ -7745,18 +7738,17 @@ server <- function(input, output, session) {
         actionButton("inv_save", "Save", class = "btn btn-success")
       ),
       div(class = "cops-muted",
-          "Enter the inventory row below. Fields: HOSTNAME, RACK, RU, HEIGHT, CLUSTER, HIGH-BW, LOW-BW, SSH-HOST, TYPE, BMC IP, BMC USER, BMC Check."),
+          "Enter the inventory row below. Fields: HOSTNAME, RACK, RU, HEIGHT, TYPE, PROFILE, BMC IP, BMC USER, BMC Check. ",
+          "Cluster, routes and identity are populated live by the enrolled agent."),
       br(),
       textInput("inv_form_hostname", "Hostname", value = "",
                 placeholder = "e.g. node01"),
       textInput("inv_form_rack", "Rack", value = "", placeholder = "e.g. RACK-01"),
       textInput("inv_form_ru", "RU", value = "", placeholder = "e.g. 36"),
       textInput("inv_form_height", "Height (U)", value = "", placeholder = "e.g. 1"),
-      textInput("inv_form_cluster", "Cluster", value = "", placeholder = "e.g. CLUSTER1"),
-      textInput("inv_form_high_bw", "High-BW", value = "", placeholder = "e.g. node01"),
-      textInput("inv_form_low_bw", "Low-BW", value = "", placeholder = "e.g. node01"),
-      textInput("inv_form_ssh_host", "SSH Host", value = "", placeholder = "e.g. node01"),
       textInput("inv_form_type", "Type", value = "", placeholder = "e.g. CPU"),
+      textInput("inv_form_profile", "Profile", value = "",
+                placeholder = "e.g. cpu / gpu / smp / storage / management (agent overrides)"),
       textInput("inv_form_bmc_ip", "BMC IP", value = "", placeholder = "e.g. 10.0.0.1"),
       textInput("inv_form_bmc_user", "BMC User", value = "", placeholder = "e.g. root"),
       textInput("inv_form_bmc_check", "BMC Check", value = "", placeholder = "e.g. lanplus / OK / FAIL")
@@ -7778,9 +7770,9 @@ server <- function(input, output, session) {
       if (!is.null(inventory) && nrow(inventory) > 0) {
         if (!"hostname" %in% names(inventory) && "device" %in% names(inventory))
           inventory$hostname <- inventory$device
-        for (column in COPS_INVENTORY_COLUMNS)
+        for (column in COPS_INVENTORY_FILE_COLUMNS)
           if (!column %in% names(inventory)) inventory[[column]] <- ""
-        inventory <- inventory[, COPS_INVENTORY_COLUMNS, drop = FALSE]
+        inventory <- inventory[, COPS_INVENTORY_FILE_COLUMNS, drop = FALSE]
         data_lines <- apply(inventory, 1, function(row) paste(row, collapse = ","))
         current_text <- paste(data_lines, collapse = "\n")
       }
@@ -7797,17 +7789,18 @@ server <- function(input, output, session) {
           "Edit all inventory rows below. This REPLACES the entire inventory."),
       br(),
       div(class = "cops-inventory-headers",
-        paste(COPS_INVENTORY_DISPLAY, collapse = " | ")),
+        "HOSTNAME | RACK | RU | HEIGHT | TYPE | PROFILE | BMC IP | BMC USER | BMC Check"),
       div(class = "cops-inventory-example",
-        "node01,RACK-01,24,1,CLUSTER1,node01,node01,CPU,10.0.0.1,root,—"),
+        "node01,RACK-01,24,1,CPU,cpu,10.0.0.1,root,lanplus"),
       br(),
       div(class = "cops-muted",
           "Fields are comma-separated. HOSTNAME, RACK and RU are required. ",
-          "All other fields may be left blank; use the Fetch Missing Data button to auto-fill."),
+          "CLUSTER, HIGH-BW, LOW-BW and SSH-HOST are no longer stored here — ",
+          "the enrolled agent populates them live and overwrites legacy values."),
       br(),
       textAreaInput("inv_bulk_text", NULL,
         value = current_text, rows = 20, width = "100%",
-        placeholder = "node01,RACK-01,24,1,CLUSTER1,node01,node01,CPU,10.0.0.1,root,—")
+        placeholder = "node01,RACK-01,24,1,CPU,cpu,10.0.0.1,root,lanplus")
     ))
   })
 
@@ -7928,10 +7921,7 @@ server <- function(input, output, session) {
     ru        <- suppressWarnings(as.integer(trimws(input$inv_form_ru)))
     height    <- suppressWarnings(as.integer(trimws(input$inv_form_height)))
     type      <- toupper(trimws(input$inv_form_type))
-    cluster   <- trimws(input$inv_form_cluster)
-    high_bw   <- trimws(input$inv_form_high_bw)
-    low_bw    <- trimws(input$inv_form_low_bw)
-    ssh_host  <- trimws(input$inv_form_ssh_host)
+    profile   <- tolower(trimws(input$inv_form_profile %||% ""))
     bmc_ip    <- trimws(input$inv_form_bmc_ip)
     bmc_user  <- trimws(input$inv_form_bmc_user)
     bmc_check <- trimws(input$inv_form_bmc_check)
@@ -7970,10 +7960,11 @@ server <- function(input, output, session) {
       if (!is.null(edit_idx) && length(fields) >= 1 && trimws(fields[1]) == edit_idx) next
       out <- c(out, trimmed)
     }
-    # Add the new/edited row in canonical 12-column order
+    # Add the new/edited row in canonical file order — identity columns are
+    # derived live from the agent registry, never persisted here.
     out <- c(out, paste(
-      c(hostname, rack, as.integer(ru), as.integer(height), cluster,
-        high_bw, low_bw, ssh_host, type, bmc_ip, bmc_user, bmc_check),
+      c(hostname, rack, as.integer(ru), as.integer(height), type,
+        profile, bmc_ip, bmc_user, bmc_check),
       collapse = ","))
     writeLines(out, racks_path)
     layout_trigger(layout_trigger() + 1)
@@ -8010,7 +8001,7 @@ server <- function(input, output, session) {
       showNotification("No valid rows found", type = "error")
       return()
     }
-    n_cols <- length(COPS_INVENTORY_COLUMNS)
+    n_cols <- length(COPS_INVENTORY_FILE_COLUMNS)
     errors <- character(0)
     valid <- character(0)
     for (i in seq_along(lines)) {
@@ -8061,10 +8052,7 @@ server <- function(input, output, session) {
         ru_val     <- frame$ru[idx]
         hgt_val    <- frame$height[idx]
         type_val   <- frame$type[idx]
-        cl_val     <- frame$cluster[idx]
-        high_val   <- frame$high_bw[idx]
-        low_val    <- frame$low_bw[idx]
-        ssh_val    <- frame$ssh_host[idx]
+        prof_val   <- frame$profile[idx]
         bmc_ip_val <- frame$bmc_ip[idx]
         bmc_user_val <- frame$bmc_user[idx]
         bmc_check_val <- frame$bmc_check[idx]
@@ -8084,11 +8072,8 @@ server <- function(input, output, session) {
             textInput("inv_form_rack", "Rack", value = as.character(rack_val)),
             textInput("inv_form_ru", "RU", value = as.character(ru_val)),
             textInput("inv_form_height", "Height (U)", value = as.character(hgt_val)),
-            textInput("inv_form_cluster", "Cluster", value = as.character(cl_val)),
-            textInput("inv_form_high_bw", "High-BW", value = as.character(high_val)),
-            textInput("inv_form_low_bw", "Low-BW", value = as.character(low_val)),
-            textInput("inv_form_ssh_host", "SSH Host", value = as.character(ssh_val)),
             textInput("inv_form_type", "Type", value = as.character(type_val)),
+            textInput("inv_form_profile", "Profile", value = as.character(prof_val)),
             textInput("inv_form_bmc_ip", "BMC IP", value = as.character(bmc_ip_val)),
             textInput("inv_form_bmc_user", "BMC User", value = as.character(bmc_user_val)),
             textInput("inv_form_bmc_check", "BMC Check", value = as.character(bmc_check_val))
@@ -8164,8 +8149,8 @@ server <- function(input, output, session) {
       showNotification("No valid rows found", type = "error")
       return()
     }
-    # Parse each line in the same canonical 15-column format used by the CSV
-    n_cols <- length(COPS_INVENTORY_COLUMNS)
+    # Parse each line in the canonical 9-column file format
+    n_cols <- length(COPS_INVENTORY_FILE_COLUMNS)
     rows <- list()
     bmc_entries <- list()
     errors <- character(0)
@@ -8193,17 +8178,16 @@ server <- function(input, output, session) {
       }
       height <- suppressWarnings(as.integer(fields[4]))
       if (is.na(height) || height < 1) height <- 1
-      dev_type <- toupper(fields[8])
+      dev_type <- toupper(fields[5])
       kind <- cops_kind_from_type(dev_type, device)
-      cluster <- trimws(fields[5])
-      ipmi_ip <- trimws(fields[9])
-      ipmi_user <- trimws(fields[10])
+      profile <- tolower(fields[6])
+      ipmi_ip <- trimws(fields[7])
+      ipmi_user <- trimws(fields[8])
       rows[[length(rows) + 1]] <- list(
         hostname = device, rack = fields[2], ru = ru,
-        height = height, cluster = cluster,
-        high_bw = fields[6], low_bw = fields[7], type = dev_type,
+        height = height, type = dev_type, profile = profile,
         bmc_ip = ipmi_ip, bmc_user = ipmi_user,
-        bmc_check = fields[11])
+        bmc_check = fields[9])
       # Build BMC map entry if IP is provided
       if (nzchar(ipmi_ip)) {
         bmc_entries[[device]] <- ipmi_ip
@@ -8229,7 +8213,7 @@ server <- function(input, output, session) {
     for (r in rows) {
       csv_lines <- c(csv_lines, paste(c(
         r$hostname, r$rack, as.integer(r$ru), as.integer(r$height),
-        r$cluster, r$high_bw, r$low_bw, r$type, r$bmc_ip, r$bmc_user,
+        r$type, r$profile, r$bmc_ip, r$bmc_user,
         r$bmc_check), collapse = ","))
     }
     tmp <- tempfile(pattern = ".racks.verify.", tmpdir = dirname(racks_path))

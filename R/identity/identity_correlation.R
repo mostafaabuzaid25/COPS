@@ -305,10 +305,12 @@ cops_identity_import_inventory <- function(racks = NULL, con = NULL) {
 
 #' Merge one durable identity field.
 #'
-#' Priority: locked/manual value > authoritative discovered > validated
-#' discovered > legacy heuristic.  A disagreement between a configured value
-#' and an authoritative discovery opens an identity conflict — it never
-#' silently rewrites the configured value.
+#' Priority: agent-reported (heartbeat/enrollment) > locked/manual >
+#' authoritative discovered > validated discovered > legacy heuristic.
+#' The agent is the primary source of truth: an agent-reported value always
+#' wins and overwrites silently — no conflict is raised for it.  Only
+#' non-agent disagreements (locked values, lower-confidence overwrites)
+#' open an identity conflict.
 cops_identity_merge_field <- function(asset_id, field, value, source,
                                       confidence = "discovered", con = NULL) {
   value <- cops_registry_str(value)
@@ -322,9 +324,10 @@ cops_identity_merge_field <- function(asset_id, field, value, source,
   current <- cops_registry_str(asset[[field]])
   prov <- cops_registry_provenance_get(asset_id, field, con)
   locked <- !is.null(prov) && identical(prov$confidence, "locked")
+  agent_sourced <- source %in% c("heartbeat", "enrollment", "agent")
 
   if (!is.na(current) && !identical(current, value)) {
-    if (locked) {
+    if (locked && !agent_sourced) {
       cops_identity_conflict_upsert(asset_id, field, current, value,
                                     source, con)
       return(invisible(FALSE))
@@ -332,16 +335,13 @@ cops_identity_merge_field <- function(asset_id, field, value, source,
     cur_conf <- prov$confidence %||% "discovered"
     rank <- c(locked = 4, authoritative = 3, verified = 2,
               validated = 1, discovered = 0, heuristic = -1)
-    if ((rank[[confidence]] %||% 0) < (rank[[cur_conf]] %||% 0)) {
+    if (!agent_sourced &&
+        (rank[[confidence]] %||% 0) < (rank[[cur_conf]] %||% 0)) {
       cops_identity_conflict_upsert(asset_id, field, current, value,
                                     source, con)
       return(invisible(FALSE))
     }
-    # Higher-confidence value wins; record the disagreement for visibility.
-    if (!identical(current, value)) {
-      cops_identity_conflict_upsert(asset_id, field, current, value,
-                                    source, con)
-    }
+    # Higher-confidence or agent-sourced value wins — written silently.
   }
 
   upd <- list(asset_id = asset_id)

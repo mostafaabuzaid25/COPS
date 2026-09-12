@@ -197,27 +197,29 @@ expect_equal(cops_kind_from_type("CPU", "cable-management-kh10-u39"),
              "infrastructure", "rack furniture classification")
 helper_path <- file.path(tmp, "inventory-helper.csv")
 helper <- data.frame(hostname = "comp1", rack = "T", ru = "1", height = "1",
-  cluster = "test", high_bw = "compt1", low_bw = "comp1", type = "CPU",
+  type = "CPU", profile = "cpu",
   bmc_ip = "10.0.0.1", bmc_user = "root", bmc_check = "lanplus",
   stringsAsFactors = FALSE)
 expect(cops_inventory_write(helper, helper_path), "canonical inventory atomic write")
 helper_read <- cops_inventory_frame(helper_path)
+# Identity columns are derived live: comp1 -> compt1 fabric convention.
 expect_equal(which(cops_inventory_match(helper_read, "compt1")), 1L,
              "inventory aliases must resolve to canonical row")
+expect_equal(helper_read$ssh_host[1], "compt1",
+             "derived ssh_host follows the fabric-name convention")
 
 # Latest merged cache facts synchronize back to the canonical inventory CSV.
-# Only non-secret routing/identity data belongs there; credentials never do.
+# Only BMC facts persist — identity/routing is agent-populated and derived.
 cache_facts <- list(comp1 = list(
   cluster = "test-live", high_bw = "compt1", low_bw = "comp1",
   bmc_ip = "10.0.0.9", bmc_user = "admin", bmc_check = "lanplus"))
 expect(cops_update_inventory_facts(helper_read, cache_facts, helper_path),
        "inventory facts update must succeed")
 helper_updated <- cops_inventory_frame(helper_path)
-expect_equal(helper_updated$cluster[1], "test-live", "inventory cluster synced from cache")
 expect_equal(helper_updated$bmc_ip[1], "10.0.0.9", "inventory BMC IP synced from cache")
 expect_equal(helper_updated$bmc_user[1], "admin", "inventory matched BMC username synced from cache")
 expect_equal(helper_updated$bmc_check[1], "lanplus", "inventory BMC check synced from cache")
-expect_equal(helper_updated$high_bw[1], "compt1", "inventory high-BW host synced from cache")
+expect_equal(helper_updated$high_bw[1], "compt1", "inventory high-BW host derived")
 expect(!"password" %in% names(helper_updated), "inventory must never contain BMC passwords")
 expect_equal(cops_update_inventory_facts(helper_updated, cache_facts, helper_path), FALSE,
              "unchanged cache facts must not rewrite inventory")

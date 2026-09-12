@@ -240,7 +240,7 @@ def cmd_setup(args):
                 token = ""
     if not profile:
         profile = "compute"
-    if profile not in PROFILES:
+    if profile not in PROFILES and profile != "auto":
         sys.stderr.write("error: unknown profile %r (choose from %s)\n"
                          % (profile, ", ".join(PROFILES)))
         return 2
@@ -338,6 +338,14 @@ def cmd_setup(args):
     except OSError:
         pass
     _write_yum_repo(server, key=token)
+    # The server may resolve an "auto"/generic role to the inventory-known
+    # profile (compute/gpu/storage/cluster-head/...).  Adopt it so the
+    # local endpoint surface matches what management recorded.
+    resolved = data.get("profile")
+    if resolved and resolved != profile and resolved in PROFILES:
+        _write_agent_yml(config_path, resolved, server)
+        print("profile resolved: %s -> %s" % (profile, resolved))
+        profile = resolved
     print("enrolled: agent_id=%s serial=%s" %
           (agent_id or "?", data.get("certificate_serial", "?")))
     print("next: systemctl enable --now cops-agent cops-privd")

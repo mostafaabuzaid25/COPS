@@ -303,12 +303,15 @@ cops_agent_inventory_profile <- function(names) {
   inv_names <- tolower(names(inv) %||% character(0))
   for (nm in names) {
     if (grepl("^(gpu|cgpu|dgx|h100|a100|l40)", nm)) return("gpu")
+    if (grepl("^smp[0-9]*$", nm)) return("smp")
     if (grepl("login|frontend|ondemand", nm)) return("cluster-login")
     if (grepl("head|master", nm)) return("cluster-head")
     if (grepl("stor|nas|nfs|lustre|beegfs", nm)) return("storage")
+    if (grepl("dtn|transfer|globus|gridftp", nm)) return("dtn")
+    if (grepl("oob|idrac|ilo|ipmi", nm)) return("oob")
     if (grepl("mgmt|admin|ops", nm)) return("management")
   }
-  if (any(names %in% inv_names)) return("compute")
+  if (any(names %in% inv_names)) return("cpu")
   NULL
 }
 
@@ -399,6 +402,7 @@ cops_agent_enroll <- function(token, csr, profile = "", hostname = "",
     list(asset_id, cops_registry_sha256(token)))
   list(ok = TRUE, data = list(
     agent_id = agent_id, asset_id = asset_id,
+    profile = profile,
     certificate = signed$certificate,
     ca_certificate = signed$ca_certificate,
     certificate_serial = signed$serial,
@@ -446,6 +450,29 @@ cops_agent_heartbeat <- function(payload) {
     health_json = payload$health %||% NULL,
     virt_json = payload$virtualization %||% NULL,
     status = status, last_seen = now), con)
+
+  # Slurm identity mapping — the agent is the source of truth:
+  # NodeName/NodeHostName = agent hostname, NodeAddr = primary fabric IP.
+  hb_host <- cops_registry_str(payload$hostname)
+  addrs <- unlist(payload$addresses %||% character(0))
+  priv <- addrs[grepl("^192\\.168\\.|^10\\.|^172\\.(1[6-9]|2[0-9]|3[01])\\.",
+                      addrs)]
+  addr <- if (length(priv)) priv[1L] else
+    if (length(addrs)) addrs[1L] else NULL
+  if (is.null(addr) && !is.na(hb_host) && nzchar(hb_host)) {
+    # Older agents don't send addresses — resolve the reported hostname.
+    ent <- tryCatch(system2("getent", c("ahostsv4", shQuote(hb_host)),
+                            stdout = TRUE, stderr = FALSE, timeout = 3),
+                    error = function(e) character(0))
+    addr <- if (length(ent)) sub("\\s.*", "", ent[1L]) else NULL
+  }
+  if (!is.na(hb_host) && nzchar(hb_host)) {
+    cops_registry_upsert_asset(list(
+      asset_id = asset_id,
+      slurm_name = hb_host,
+      slurm_hostname = hb_host,
+      slurm_addr = cops_registry_str(addr)), con)
+  }
   for (al in c(payload$hostname, payload$fqdn, agent_id)) {
     cops_registry_add_alias(asset_id, al, "heartbeat", "authoritative", con)
   }

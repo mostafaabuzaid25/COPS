@@ -59,10 +59,25 @@ def _op_host_shutdown(env):
     return ["/usr/bin/systemctl", "poweroff"]
 
 
+def _op_agent_set_profile(env, params):
+    # Profile is validated against the agent's own allowlist before the op
+    # is built — params never flow into argv unchecked.
+    from .config import PROFILES
+    profile = (params or {}).get("profile") or ""
+    if profile not in list(PROFILES) + ["auto"]:
+        raise ValueError("invalid profile %r" % profile)
+    return [["/usr/bin/cops-agent", "setup", profile],
+            ["/usr/bin/systemctl", "try-restart", "cops-agent.service"]]
+
+
+# Operations that take a params dict from the request.
+_OPS_WITH_PARAMS = {"agent.set_profile"}
+
 OPERATIONS = {
     "agent.update": _op_agent_update,
     "host.reboot": _op_host_reboot,
     "host.shutdown": _op_host_shutdown,
+    "agent.set_profile": _op_agent_set_profile,
 }
 
 # Job metadata states (COPS maps these onto the update lifecycle).
@@ -96,20 +111,32 @@ def job_status(request_id):
         return None
 
 
-def _run_operation(operation, request_id):
+def _run_operation(operation, request_id, params=None):
     builder = OPERATIONS.get(operation)
     if builder is None:
         _job_write(request_id, "failed", "unknown operation", rc=2)
         return
-    argv = builder(os.environ)
-    _job_write(request_id, "running", " ".join(argv))
     try:
-        p = subprocess.run(argv, stdout=subprocess.PIPE,
-                           stderr=subprocess.PIPE, timeout=1800)
-        detail = (p.stdout + p.stderr).decode("utf-8", errors="replace")[-4000:]
-        _job_write(request_id,
-                   "success" if p.returncode == 0 else "failed",
-                   detail, rc=p.returncode)
+        argv = builder(os.environ, params) if operation in _OPS_WITH_PARAMS \
+            else builder(os.environ)
+    except Exception as e:
+        _job_write(request_id, "failed",
+                   "%s: %s" % (type(e).__name__, e), rc=2)
+        return
+    commands = argv if argv and isinstance(argv[0], list) else [argv]
+    detail = " ; ".join(" ".join(a) for a in commands)
+    _job_write(request_id, "running", detail)
+    try:
+        for cmd in commands:
+            p = subprocess.run(cmd, stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE, timeout=1800)
+            detail += "\n" + (p.stdout + p.stderr).decode(
+                "utf-8", errors="replace")[-4000:]
+            if p.returncode != 0:
+                _job_write(request_id, "failed", detail[-4000:],
+                           rc=p.returncode)
+                return
+        _job_write(request_id, "success", detail[-4000:], rc=0)
     except subprocess.TimeoutExpired:
         _job_write(request_id, "failed", "operation timed out", rc=124)
     except Exception as e:
@@ -146,7 +173,8 @@ class _Handler(socketserver.StreamRequestHandler):
             return
         _job_write(request_id, "queued")
         threading.Thread(target=_run_operation,
-                         args=(operation, request_id), daemon=True).start()
+                         args=(operation, request_id,
+                               req.get("params")), daemon=True).start()
         self._reply({"ok": True, "request_id": request_id,
                      "accepted": True, "operation": operation})
 

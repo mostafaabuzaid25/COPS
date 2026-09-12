@@ -166,13 +166,29 @@ class ActionValidationTests(unittest.TestCase):
 class PrivdAllowlistTests(unittest.TestCase):
     def test_only_fixed_operations(self):
         self.assertEqual(sorted(privd_server.OPERATIONS),
-                         ["agent.update", "host.reboot", "host.shutdown"])
+                         ["agent.set_profile", "agent.update",
+                          "host.reboot", "host.shutdown"])
 
     def test_update_command_is_hardcoded(self):
         argv = privd_server._op_agent_update({})
         self.assertEqual(argv[0], "/usr/bin/dnf")
         self.assertIn("--disablerepo=*", argv)
         self.assertIn("--enablerepo=cops-agent", argv)
+
+    def test_set_profile_validates_allowlist(self):
+        cmds = privd_server._op_agent_set_profile({}, {"profile": "gpu"})
+        self.assertEqual(cmds[0], ["/usr/bin/cops-agent", "setup", "gpu"])
+        self.assertEqual(cmds[1],
+                         ["/usr/bin/systemctl", "try-restart",
+                          "cops-agent.service"])
+        for bad in ("", "compute; rm -rf /", "$(whoami)", "../x"):
+            with self.assertRaises(ValueError):
+                privd_server._op_agent_set_profile({}, {"profile": bad})
+        with self.assertRaises(ValueError):
+            privd_server._op_agent_set_profile({}, None)
+
+    def test_update_package_name_is_hardcoded(self):
+        argv = privd_server._op_agent_update({})
         self.assertEqual(argv[-1], "cops-target-agent")
         # No format placeholders, no remote-supplied package/repo.
         self.assertNotIn("{", " ".join(argv))

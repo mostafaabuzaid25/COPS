@@ -1267,6 +1267,11 @@ cops_read_inventory <- function(path = COPS_RACKS_PATH) {
                tolower(trimws(df$ru[1])) == "ru"
   if (is_header) df <- df[-1, , drop = FALSE]
 
+  # Derived identity columns come from the agent registry (primary source of
+  # truth) plus name classification for non-agented infrastructure rows.
+  if (exists("cops_inventory_derive", mode = "function")) {
+    df <- tryCatch(cops_inventory_derive(df), error = function(e) df)
+  }
   # Normalize type to lower case for classification.
   if ("type" %in% names(df)) df$type <- tolower(df$type)
   # Defense in depth: an archived asset is never a collection target, even if
@@ -4324,7 +4329,7 @@ cops_update_inventory_facts <- function(racks, nodes, path = COPS_RACKS_PATH) {
   if (is.null(disk) || nrow(disk) == 0) return(invisible(FALSE))
   if (!"hostname" %in% names(disk) && "device" %in% names(disk)) disk$hostname <- disk$device
   racks <- disk
-  sync_columns <- c("cluster", "high_bw", "low_bw", "bmc_ip", "bmc_user", "bmc_check")
+  sync_columns <- c("bmc_ip", "bmc_user", "bmc_check")
   for (column in sync_columns) {
     if (!column %in% names(racks)) racks[[column]] <- ""
   }
@@ -4333,9 +4338,6 @@ cops_update_inventory_facts <- function(racks, nodes, path = COPS_RACKS_PATH) {
     node <- nodes[[hostname]]
     if (is.null(node)) next
     facts <- list(
-      cluster = node$cluster,
-      high_bw = node$high_bw,
-      low_bw = node$low_bw,
       bmc_ip = if (!is.null(node$bmc_ip)) node$bmc_ip else node$ipmi_ip,
       bmc_user = node$bmc_user,
       bmc_check = node$bmc_check

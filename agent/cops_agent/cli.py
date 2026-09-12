@@ -176,9 +176,11 @@ def main(argv=None):
     p.add_argument("--config", help="agent.yml path")
 
     p = sub.add_parser("setup", help="profile + enrollment bootstrap")
-    p.add_argument("role", nargs="?", choices=PROFILES,
+    p.add_argument("role", nargs="?", choices=list(PROFILES) + ["auto"],
                    help="node role: compute, management, cluster-head, "
-                        "cluster-login, cpu, gpu, storage")
+                        "cluster-login, cpu, gpu, storage, smp, oob, "
+                        "vm-guest, hypervisor, or 'auto' to let the "
+                        "management server resolve it from inventory")
     p.add_argument("--profile", choices=PROFILES)
     p.add_argument("--key", help="repo key (enrollment credential); also "
                                  "read from /etc/cops-agent/repo.key or "

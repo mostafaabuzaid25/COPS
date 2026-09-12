@@ -71,6 +71,7 @@ _ACTION_OPS = {
     "update": "agent.update",
     "reboot": "host.reboot",
     "shutdown": "host.shutdown",
+    "set-profile": "agent.set_profile",
 }
 
 _VM_OPS = {
@@ -158,9 +159,9 @@ class AgentState(object):
             return True
         return self.token_ok(handler.headers)
 
-    def privd_call(self, operation, request_id, timeout=30):
+    def privd_call(self, operation, request_id, timeout=30, params=None):
         return privd_call(self.cfg.privd_socket, operation, request_id,
-                          timeout=timeout)
+                          timeout=timeout, params=params)
 
 
 class RequestHandler(http.server.BaseHTTPRequestHandler):
@@ -490,7 +491,7 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
         path = self.path.split("?", 1)[0].rstrip("/")
 
         # --- Agent Mode privileged actions -------------------------------------
-        m = re.match(r"^/api/v1/agent/actions/(update|reboot|shutdown)$", path)
+        m = re.match(r"^/api/v1/agent/actions/(update|reboot|shutdown|set-profile)$", path)
         if m:
             return self._handle_agent_action(m.group(1))
         m = re.match(r"^/api/v1/vm/([A-Za-z0-9._\-]{1,128})/"
@@ -546,9 +547,12 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
             return self._send_json(api(
                 False, status=status, message=message,
             ), status=403 if status == "authorization" else 400)
+        params = None
+        if action == "set-profile":
+            params = {"profile": body.get("profile")}
         try:
             reply = self.state.privd_call(_ACTION_OPS[action], request_id,
-                                          timeout=30)
+                                          timeout=30, params=params)
         except PrivdError as e:
             return self._send_json(api(False, status="backend_failure",
                                        message=str(e)), status=502)

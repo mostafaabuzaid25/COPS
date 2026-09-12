@@ -44,8 +44,8 @@ inventory_path <- tempfile("cops-rack-pdu-inventory-", fileext = ".csv")
 on.exit(unlink(inventory_path), add = TRUE)
 writeLines(c(
   COPS_INVENTORY_HEADER,
-  "node01,KH12,10,1,cluster,node01,node01,node01,CPU,10.0.0.1,root,lanplus",
-  "pdu-kh12-u10,KH12,10,2,pdu,pdu-kh12-u10,pdu-kh12-u10,,PDU,,,-"
+  "node01,KH12,10,1,CPU,cpu,10.0.0.1,root,lanplus",
+  "pdu-kh12-u10,KH12,10,2,PDU,oob,,,-"
 ), inventory_path)
 layout <- cops_load_local_racks(inventory_path)
 expect(isTRUE(layout$configured),
@@ -59,7 +59,7 @@ multi_u_path <- tempfile("cops-rack-multi-u-power-", fileext = ".csv")
 on.exit(unlink(multi_u_path), add = TRUE)
 writeLines(c(
   COPS_INVENTORY_HEADER,
-  "dgx01,KH04,6,6,pioneer,dgx01,dgx01,dgx01,GPU,10.0.0.2,admin,lanplus"
+  "dgx01,KH04,6,6,GPU,gpu,10.0.0.2,admin,lanplus"
 ), multi_u_path)
 multi_u_layout <- cops_load_local_racks(multi_u_path)
 multi_u_data <- list(nodes = list(dgx01 = list(
@@ -74,7 +74,7 @@ rack_mount_path <- tempfile("cops-rack-mount-pdu-", fileext = ".csv")
 on.exit(unlink(rack_mount_path), add = TRUE)
 writeLines(c(
   COPS_INVENTORY_HEADER,
-  "pdu-kh13-rack,KH13,20,2,pdu,pdu-kh13-rack,pdu-kh13-rack,,RACK_PDU,,,-"
+  "pdu-kh13-rack,KH13,20,2,RACK_PDU,oob,,,-"
 ), rack_mount_path)
 rack_mount <- cops_load_local_racks(rack_mount_path)
 expect(isTRUE(rack_mount$configured), "rack-mounted PDU inventory must load")
@@ -99,8 +99,8 @@ rack_mount_overlap_path <- tempfile("cops-rack-mount-pdu-overlap-", fileext = ".
 on.exit(unlink(rack_mount_overlap_path), add = TRUE)
 writeLines(c(
   COPS_INVENTORY_HEADER,
-  "pdu-kh13-rack,KH13,20,2,pdu,pdu-kh13-rack,pdu-kh13-rack,,RACK_PDU,,,-",
-  "node-kh13-u19,KH13,19,1,cluster,node-kh13-u19,node-kh13-u19,,CPU,,,-"
+  "pdu-kh13-rack,KH13,20,2,RACK_PDU,oob,,,-",
+  "node-kh13-u19,KH13,19,1,CPU,cpu,,,-"
 ), rack_mount_overlap_path)
 rack_mount_overlap <- cops_load_local_racks(rack_mount_overlap_path)
 expect(!isTRUE(rack_mount_overlap$configured) &&

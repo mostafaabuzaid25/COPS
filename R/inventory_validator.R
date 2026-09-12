@@ -12,17 +12,17 @@
 
 # --- constants ---------------------------------------------------------------
 
-COPS_INVENTORY_CANONICAL_HEADER <- "HOSTNAME,RACK,RU,HEIGHT,CLUSTER,HIGH-BW,LOW-BW,SSH-HOST,TYPE,BMC IP,BMC USER,BMC CHECK"
-COPS_INVENTORY_LEGACY_HEADER <- "hostname,rack,ru,height,cluster,high_bw,low_bw,ssh_host,type,bmc_ip,bmc_user,bmc_check"
+COPS_INVENTORY_CANONICAL_HEADER <- "HOSTNAME,RACK,RU,HEIGHT,TYPE,PROFILE,BMC IP,BMC USER,BMC CHECK"
+COPS_INVENTORY_LEGACY_HEADER <- "hostname,rack,ru,height,type,profile,bmc_ip,bmc_user,bmc_check"
 
-COPS_INVENTORY_COLUMNS <- c(
-  "hostname", "rack", "ru", "height", "cluster",
-  "high_bw", "low_bw", "ssh_host", "type", "bmc_ip", "bmc_user", "bmc_check"
+COPS_INVENTORY_VALIDATOR_COLUMNS <- c(
+  "hostname", "rack", "ru", "height", "type", "profile",
+  "bmc_ip", "bmc_user", "bmc_check"
 )
 
-COPS_INVENTORY_DISPLAY <- c(
-  "HOSTNAME", "RACK", "RU", "HEIGHT", "CLUSTER",
-  "HIGH-BW", "LOW-BW", "SSH-HOST", "TYPE", "BMC IP", "BMC USER", "BMC CHECK"
+COPS_INVENTORY_VALIDATOR_DISPLAY <- c(
+  "HOSTNAME", "RACK", "RU", "HEIGHT", "TYPE", "PROFILE",
+  "BMC IP", "BMC USER", "BMC CHECK"
 )
 
 COPS_INVENTORY_TYPES <- c(
@@ -53,7 +53,7 @@ cops_inventory_token <- function(x) {
 }
 
 cops_inventory_canonical_tokens <- function() {
-  cops_inventory_token(COPS_INVENTORY_DISPLAY)
+  cops_inventory_token(COPS_INVENTORY_VALIDATOR_DISPLAY)
 }
 
 cops_inventory_legacy_tokens <- function() {
@@ -71,8 +71,8 @@ cops_inventory_header_detect <- function(line) {
   line <- trimws(line)
   if (!nzchar(line) || startsWith(line, "#")) return(NA)
   parts <- strsplit(line, ",")[[1]]
-  if (length(parts) != 12) {
-    # A data row with != 12 columns is not a header; let validation catch it.
+  if (length(parts) != length(COPS_INVENTORY_VALIDATOR_COLUMNS)) {
+    # A data row with != expected column count is not a header; let validation catch it.
     return(FALSE)
   }
   tokens <- cops_inventory_token(parts)
@@ -94,7 +94,7 @@ cops_inventory_header_kind <- function(line) {
   line <- trimws(line)
   if (!nzchar(line) || startsWith(line, "#")) return("none")
   parts <- strsplit(line, ",")[[1]]
-  if (length(parts) != 12) return("none")
+  if (length(parts) != length(COPS_INVENTORY_VALIDATOR_COLUMNS)) return("none")
   tokens <- cops_inventory_token(parts)
   canonical <- cops_inventory_canonical_tokens()
   legacy <- cops_inventory_legacy_tokens()
@@ -352,11 +352,11 @@ cops_inventory_read_raw <- function(path) {
 
   n <- length(data_lines)
   rows <- if (n > 0L) {
-    matrix("", nrow = n, ncol = length(COPS_INVENTORY_COLUMNS))
+    matrix("", nrow = n, ncol = length(COPS_INVENTORY_VALIDATOR_COLUMNS))
   } else {
-    matrix(character(0), nrow = 0, ncol = length(COPS_INVENTORY_COLUMNS))
+    matrix(character(0), nrow = 0, ncol = length(COPS_INVENTORY_VALIDATOR_COLUMNS))
   }
-  colnames(rows) <- COPS_INVENTORY_COLUMNS
+  colnames(rows) <- COPS_INVENTORY_VALIDATOR_COLUMNS
 
   if (n > 0L) {
     for (i in seq_len(n)) {
@@ -365,21 +365,23 @@ cops_inventory_read_raw <- function(path) {
       fields <- strsplit(line, ",")[[1]]
       fields <- trimws(fields)
       # Remove leading/trailing empty strings? No: empty fields are meaningful.
-      if (length(fields) != 12) {
+      if (length(fields) != length(COPS_INVENTORY_VALIDATOR_COLUMNS)) {
         issues[[length(issues) + 1L]] <- list(
           severity = "error",
           line = ln,
           hostname = if (length(fields) >= 1) fields[1] else "",
           field = "columns",
           message = sprintf(
-            "expected 12 columns, got %d (line %d, hostname '%s')",
-            length(fields), ln,
+            "expected %d columns, got %d (line %d, hostname '%s')",
+            length(COPS_INVENTORY_VALIDATOR_COLUMNS), length(fields), ln,
             if (length(fields) >= 1) fields[1] else ""
           )
         )
         # Pad or truncate so the rest of validation can continue.
-        if (length(fields) < 12) fields <- c(fields, rep("", 12 - length(fields)))
-        if (length(fields) > 12) fields <- fields[1:12]
+        if (length(fields) < length(COPS_INVENTORY_VALIDATOR_COLUMNS))
+          fields <- c(fields, rep("", length(COPS_INVENTORY_VALIDATOR_COLUMNS) - length(fields)))
+        if (length(fields) > length(COPS_INVENTORY_VALIDATOR_COLUMNS))
+          fields <- fields[seq_len(length(COPS_INVENTORY_VALIDATOR_COLUMNS))]
       }
       rows[i, ] <- fields
     }
@@ -458,7 +460,7 @@ cops_inventory_validate <- function(path, rack_heights = list(), ru_is_top = NUL
   out_rows <- list()
 
   for (i in seq_len(nrow(rows))) {
-    row <- as.list(rows[i, COPS_INVENTORY_COLUMNS, drop = FALSE])
+    row <- as.list(rows[i, COPS_INVENTORY_VALIDATOR_COLUMNS, drop = FALSE])
     row$line_no <- rows$line_no[i]
     row$raw <- as.character(rows$raw[i])
 
@@ -495,39 +497,10 @@ cops_inventory_validate <- function(path, rack_heights = list(), ru_is_top = NUL
     row$ru <- as.character(row$ru_low)
     row$height <- as.character(ru_val$ru_high - ru_val$ru_low + 1L)
 
-    # --- CLUSTER ---
-    cluster <- cops_canonical_cluster(row$cluster)
-    if (nzchar(row$cluster) && tolower(trimws(as.character(row$cluster))) != cluster) {
-      issues <- cops_issue(issues, "warning", row$line_no, hostname, "cluster",
-                          sprintf("cluster '%s' normalised to '%s'",
-                                  as.character(row$cluster), cluster))
-    }
-    if (cluster == "unassigned") {
-      issues <- cops_issue(issues, "info", row$line_no, hostname, "cluster",
-                          "device is unassigned")
-    } else if (!nzchar(cluster)) {
-      issues <- cops_issue(issues, "info", row$line_no, hostname, "cluster",
-                          "blank cluster (intentionally not in a Slurm cluster)")
-    }
-    row$cluster <- cluster
-
-    # --- HIGH-BW / LOW-BW ---
-    high_bw <- cops_or_dash(row$high_bw, "")
-    low_bw <- cops_or_dash(row$low_bw, "")
-    row$high_bw <- high_bw
-    row$low_bw <- low_bw
-    if (!nzchar(high_bw) && !nzchar(low_bw)) {
-      issues <- cops_issue(issues, "warning", row$line_no, hostname, "high_bw",
-                          "both HIGH-BW and LOW-BW are empty")
-    }
-    if (nzchar(hostname)) {
-      host_check <- cops_inventory_hostname_check(hostname, high_bw, low_bw, row$type)
-      if (!isTRUE(host_check$ok)) {
-        sev <- if (cops_inventory_is_managed(row$type) && tolower(row$type) != "headnode") "warning" else "warning"
-        issues <- cops_issue(issues, sev, row$line_no, hostname, "hostname",
-                            host_check$message)
-      }
-    }
+    # Cluster and routes are agent-populated — no longer file fields.
+    row$cluster <- ""
+    row$high_bw <- ""
+    row$low_bw <- ""
 
     # --- TYPE ---
     type <- cops_inventory_type_normalize(row$type)
@@ -659,7 +632,7 @@ cops_inventory_validate <- function(path, rack_heights = list(), ru_is_top = NUL
 
   # Build data frame from out_rows for convenient consumption.
   df <- if (length(out_rows) > 0L) {
-    cols <- COPS_INVENTORY_COLUMNS
+    cols <- COPS_INVENTORY_VALIDATOR_COLUMNS
     m <- do.call(rbind, lapply(out_rows, function(r) as.character(r[cols])))
     m <- as.data.frame(m, stringsAsFactors = FALSE, check.names = FALSE)
     names(m) <- cols

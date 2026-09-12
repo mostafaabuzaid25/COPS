@@ -50,6 +50,7 @@ source(file.path(base, "R", "identity", "identity_resolver.R"))
 source(file.path(base, "R", "identity", "identity_conflicts.R"))
 source(file.path(base, "R", "identity", "identity_correlation.R"))
 source(file.path(base, "R", "identity", "identity_discovery.R"))
+source(file.path(base, "R", "rack_config.R"))
 source(file.path(base, "R", "agent_store.R"))
 source(file.path(base, "R", "services", "agent_service.R"))
 source(file.path(base, "R", "services", "agent_update_service.R"))
@@ -100,6 +101,12 @@ if (length(args) > 0 && grepl("^(agent-|identity-|release-|rollout-|repo-)", arg
                             desired_version = p$desired_version %||% "latest",
                             channel = p$channel %||% "production",
                             actor = actor)
+    },
+    "agent-set-profile" = {
+      p <- read_payload(args[2])
+      cops_svc_agent_set_profile(p$asset_id %||% args[2] %||% "",
+                                 p$profile %||% args[3] %||% "",
+                                 actor = actor)
     },
     "agent-update-all" = {
       p <- read_payload(args[2])

@@ -22,7 +22,7 @@ PROFILES = ("compute", "login", "controller", "vm-guest", "hypervisor",
             "generic",
             # Operator-facing node roles (map onto the same collector sets)
             "management", "cluster-head", "cluster-login",
-            "cpu", "gpu", "storage")
+            "cpu", "gpu", "storage", "smp", "oob", "dtn")
 
 # Role name -> collector profile (setup accepts either form; the stored
 # profile is the role name so the fleet UI shows the operator's intent).
@@ -31,6 +31,7 @@ ROLE_PROFILE = {
     "cluster-head": "controller",
     "cluster-login": "login",
     "cpu": "compute", "gpu": "compute", "storage": "compute",
+    "smp": "compute", "auto": "generic",
 }
 
 # Collectors each profile enables.  "base" is implicit for all profiles.
@@ -59,6 +60,15 @@ PROFILE_COLLECTORS = {
                 "services", "processes", "users", "utilization",
                 "inventory", "identity", "policy", "telemetry", "ipmi",
                 "slurm_local"),
+    # oob = out-of-band/management fabric nodes: host health + SEL only,
+    # no workload, user, or scheduler surface.
+    "oob": ("system", "network", "inventory", "identity", "telemetry",
+            "ipmi"),
+    # dtn = data transfer nodes (Globus/GridFTP movers): network/storage-
+    # heavy surface, no scheduler, no interactive user-activity tracking.
+    "dtn": ("system", "cpu", "memory", "storage", "network", "services",
+            "processes", "users", "utilization", "inventory", "identity",
+            "policy", "telemetry"),
 }
 # Role aliases resolve onto the same collector sets.
 PROFILE_COLLECTORS.update({r: PROFILE_COLLECTORS[p]

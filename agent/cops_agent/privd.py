@@ -19,9 +19,11 @@ def privd_available(socket_path):
     return bool(socket_path) and os.path.exists(socket_path)
 
 
-def call(socket_path, operation, request_id, timeout=660):
+def call(socket_path, operation, request_id, timeout=660, params=None):
     """Invoke a fixed broker operation.  Returns the broker's reply dict."""
     req = {"operation": operation, "request_id": request_id}
+    if params:
+        req["params"] = params
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     s.settimeout(timeout)
     try:

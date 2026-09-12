@@ -102,6 +102,69 @@ cops_agent_dispatch_update <- function(asset, job_id, desired_version,
   list(ok = TRUE, request_id = data$request_id %||% job_id, message = "")
 }
 
+#' Remotely change an agent's profile: POST actions/set-profile -> privd
+#' runs `cops-agent setup <profile>` + restarts the agent.  The profile is
+#' validated against the agent-side allowlist; 'auto' re-resolves at the
+#' agent on restart.
+cops_svc_agent_set_profile <- function(asset_id, profile, actor = "") {
+  if (!cops_is_permitted(actor, COPS_PERMISSIONS$agent.manage %||%
+                             "agent.manage")) {
+    return(cops_error("forbidden", "Permission denied: agent.manage"))
+  }
+  profile <- tolower(cops_or_dash(profile, ""))
+  if (!nzchar(profile)) {
+    return(cops_error("invalid_request", "profile required"))
+  }
+  asset <- cops_registry_get_asset(asset_id)
+  if (is.null(asset) || !nzchar(cops_registry_str(asset$agent_id))) {
+    # allow lookup by name too
+    hit <- cops_registry_alias_lookup(asset_id)
+    if (!is.null(hit)) asset <- cops_registry_get_asset(hit$asset_id)
+  }
+  if (is.null(asset)) {
+    return(cops_error("not_found", "no such asset/agent"))
+  }
+  d <- cops_agent_dispatch_set_profile(asset, profile)
+  if (!isTRUE(d$ok)) {
+    return(cops_error("command_failed", d$message))
+  }
+  cops_registry_upsert_asset(list(asset_id = asset$asset_id,
+                                  profile = profile))
+  list(ok = TRUE, data = list(asset_id = asset$asset_id,
+                              agent_id = asset$agent_id,
+                              profile = profile,
+                              request_id = d$request_id))
+}
+
+cops_agent_dispatch_set_profile <- function(asset, profile) {
+  url <- cops_agent_url(asset, "/api/v1/agent/actions/set-profile")
+  if (is.null(url)) {
+    return(list(ok = FALSE, message = "no agent route"))
+  }
+  job_id <- sprintf("setprof-%s-%d",
+                    substr(cops_registry_sha256(paste0(asset$asset_id,
+                                                       Sys.time())), 1, 8),
+                    as.integer(Sys.time()))
+  body <- jsonlite::toJSON(list(
+    operation = "agent.set_profile",
+    request_id = job_id,
+    target = asset$agent_id %||% asset$asset_id,
+    issued_at = as.numeric(Sys.time()),
+    expires_at = as.numeric(Sys.time()) + 300,
+    profile = profile), auto_unbox = TRUE)
+  tls <- cops_agent_tls(asset)
+  res <- cops_curl_post_json(url, cops_exporter_token(),
+                             as.character(body), raw = TRUE,
+                             ca = tls$ca, cert = tls$cert, key = tls$key)
+  data <- res$output$data %||% list()
+  if (!isTRUE(res$ok) || !isTRUE(data$accepted)) {
+    msg <- cops_or_dash(res$output$error$message %||% res$output$message,
+                        "agent refused set-profile")
+    return(list(ok = FALSE, message = msg))
+  }
+  list(ok = TRUE, request_id = data$request_id %||% job_id, message = "")
+}
+
 #' Verify an update job: reconnect + expected version + health + snapshot.
 #'
 #' Returns the terminal lifecycle state.  A disappeared agent is
@@ -149,6 +212,84 @@ cops_agent_verify_update <- function(asset_id, job_id,
   "UNCONFIRMED"
 }
 
+#' Reconcile non-terminal update jobs for an asset against the agent's own
+#' privd job records (GET /api/v1/agent/action-status?request_id=<job_id>).
+#' Without this a job stays DISPATCHED forever — the agent has no channel to
+#' push results back.  Maps privd states onto the server lifecycle:
+#'   queued -> ACCEPTED, running -> INSTALLING, success -> SUCCESS (after a
+#'   one-shot version+health check), failed -> FAILED, no record older than
+#'   600s -> UNCONFIRMED.
+cops_agent_update_jobs_refresh <- function(asset, con = NULL) {
+  if (is.null(asset)) return(invisible(FALSE))
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+  jobs <- cops_agent_update_jobs(asset$asset_id, con = con)
+  if (!is.data.frame(jobs) || !nrow(jobs)) return(invisible(FALSE))
+  open <- jobs[!jobs$state %in% AGENT_UPDATE_TERMINAL, , drop = FALSE]
+  if (!nrow(open)) return(invisible(FALSE))
+  tls <- cops_agent_tls(asset)
+  base <- cops_agent_url(asset, "/api/v1/agent/action-status")
+  if (is.null(base)) return(invisible(FALSE))
+  now <- Sys.time()
+  for (i in seq_len(nrow(open))) {
+    job <- as.list(open[i, , drop = FALSE])
+    url <- sprintf("%s?request_id=%s", base,
+                   utils::URLencode(as.character(job$job_id)))
+    res <- cops_curl_get_json(url, token = cops_exporter_token(),
+                              timeout = 8L, ca = tls$ca,
+                              cert = tls$cert, key = tls$key)
+    pj <- if (isTRUE(res$ok)) res$output$job %||% NULL else NULL
+    dispatched_at <- as.POSIXct(job$dispatched_at %||% job$created_at %||% NA,
+                                format = "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+    age <- if (is.na(dispatched_at)) Inf else
+      as.numeric(difftime(now, dispatched_at, units = "secs"))
+    if (is.null(pj)) {
+      if (is.finite(age) && age > 600) {
+        cops_agent_update_job_state(job$job_id, "UNCONFIRMED",
+          "no privd job record on agent", con = con)
+      }
+      next
+    }
+    st <- as.character(pj$state %||% "")
+    if (st == "queued") {
+      cops_agent_update_job_state(job$job_id, "ACCEPTED", "", con = con)
+    } else if (st == "running") {
+      cops_agent_update_job_state(job$job_id, "INSTALLING", "", con = con)
+    } else if (st == "failed") {
+      cops_agent_update_job_state(job$job_id, "FAILED",
+        substr(as.character(pj$detail %||% "dnf transaction failed"),
+               1, 500), con = con)
+    } else if (st == "success") {
+      ver <- cops_curl_get_json(
+        cops_agent_url(asset, "/api/v1/agent/version"),
+        token = cops_exporter_token(), timeout = 8L, ca = tls$ca,
+        cert = tls$cert, key = tls$key)
+      health <- cops_curl_get_json(
+        cops_agent_url(asset, "/api/v1/agent/health"),
+        token = cops_exporter_token(), timeout = 8L, ca = tls$ca,
+        cert = tls$cert, key = tls$key)
+      if (isTRUE(ver$ok) && isTRUE(health$ok)) {
+        cops_agent_update_job_state(job$job_id, "SUCCESS",
+          sprintf("version=%s health=ok",
+                  as.character(ver$output$version %||% ver$output$data$version %||% "?")),
+          con = con)
+        cops_registry_upsert_asset(list(
+          asset_id = asset$asset_id,
+          installed_version = cops_registry_str(
+            ver$output$version %||% ver$output$data$version %||% NA)),
+          con = con)
+      } else if (is.finite(age) && age > 600) {
+        cops_agent_update_job_state(job$job_id, "UNCONFIRMED",
+          "privd job succeeded but agent did not answer verify", con = con)
+      } else {
+        cops_agent_update_job_state(job$job_id, "VERIFYING", "", con = con)
+      }
+    }
+  }
+  invisible(TRUE)
+}
+
 #' Job status for the UI/REST route.
 cops_svc_agent_update_status <- function(job_id, actor = "") {
   if (!cops_is_permitted(actor, COPS_PERMISSIONS$agent.read)) {
@@ -159,6 +300,13 @@ cops_svc_agent_update_status <- function(job_id, actor = "") {
   df <- cops_registry_query(con,
     "SELECT * FROM update_jobs WHERE job_id = ?", list(job_id))
   if (nrow(df) == 0L) return(cops_error("not_found", "unknown job"))
+  if (!df$state[1L] %in% AGENT_UPDATE_TERMINAL) {
+    asset <- cops_registry_get_asset(df$asset_id[1L], con)
+    tryCatch(cops_agent_update_jobs_refresh(asset, con = con),
+             error = function(e) NULL)
+    df <- cops_registry_query(con,
+      "SELECT * FROM update_jobs WHERE job_id = ?", list(job_id))
+  }
   list(ok = TRUE, data = as.list(df[1L, , drop = FALSE]))
 }
 
