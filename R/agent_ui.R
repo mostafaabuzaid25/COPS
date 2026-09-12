@@ -43,7 +43,11 @@ cops_agent_profile_label <- function(profile) {
     "compute" = "Compute", "login" = "Login", "controller" = "Controller",
     "vm_guest" = "VM Guest", "vm-guest" = "VM Guest",
     "hypervisor" = "Hypervisor", "generic" = "Generic",
-    "auto" = "Auto", toupper(substring(p, 1, 1)) )
+    "management" = "Management", "cluster-head" = "Cluster Head",
+    "cluster_head" = "Cluster Head",
+    "cluster-login" = "Cluster Login", "cluster_login" = "Cluster Login",
+    "cpu" = "CPU", "gpu" = "GPU", "storage" = "Storage",
+    "auto" = "Auto", tools::toTitleCase(gsub("[-_]", " ", p)))
 }
 
 #' Certificate state (label + kind + days remaining).
@@ -433,6 +437,12 @@ cops_agent_fleet_display <- function(agents, aliases_map = NULL) {
     return(data.frame())
   }
   node_names <- cops_or_dash_vec(agents$inventory_name)
+  # Prefer real hostnames over asset_ids — an agent-minted asset still
+  # has a usable identity even when it never joined the inventory.
+  for (fb in c("os_hostname", "fqdn", "ssh_host")) {
+    miss <- node_names == "—"
+    node_names[miss] <- cops_or_dash_vec(agents[[fb]])[miss]
+  }
   node_names[node_names == "—"] <- cops_or_dash_vec(agents$asset_id)[
     node_names == "—"]
   out <- data.frame(

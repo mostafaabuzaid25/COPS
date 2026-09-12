@@ -274,6 +274,8 @@ cops_main_app_ui <- function() {
     # Racks is the default operational view (rule 52).
     tabPanel("RACKS", value = "Racks", cops_racks_workspace_ui()),
 
+    tabPanel("VMs", value = "VMs", cops_vms_workspace_ui()),
+
     tabPanel("CLUSTERS", value = "Slurm",
       cops_clusters_workspace_ui()
     ),

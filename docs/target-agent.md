@@ -238,6 +238,13 @@ Roles: `compute`, `cpu`, `gpu`, `storage`, `management`,
 `--key`, `COPS_REPO_KEY`, `/etc/cops-agent/repo.key` (staged by
 install.sh), or legacy `--enrollment-token`.
 
+All node→management traffic goes over the `COPS_MGMT` interface only:
+the served install.sh pins that name (`hpcmgmt1t`) to the fabric IP the
+request arrived on in `/etc/hosts`, then rewrites the server URL to
+`https://hpcmgmt1t:3836`.  The edge cert carries `hpcmgmt1t` SANs, so
+CA fetch, keyed repo, enrollment, and heartbeats all verify under the
+stable name regardless of which fabric IP a node fetched through.
+
 The installer writes the keyed baseurl
 (`https://cops:<key>@host:3836/repo` + `sslverify`/`sslcacert`), installs
 `cops-target-agent`, retires `cops-exporter`, and starts

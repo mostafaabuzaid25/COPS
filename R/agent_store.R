@@ -280,6 +280,38 @@ cops_agent_mgmt_identity <- function(days = 730L) {
   list(cert = crt, key = key)
 }
 
+#' Inventory-driven profile detection.  Given candidate names for an
+#' enrolling host, consult the live inventory (node_hosts.json) and
+#' cluster config (clusters.json head_node) plus name conventions.
+#' Returns a profile string or NULL when nothing matches — the caller
+#' keeps the reported/default profile.
+cops_agent_inventory_profile <- function(names) {
+  names <- unique(tolower(sub("\\..*$", "", cops_registry_str(names))))
+  names <- names[!is.na(names) & nzchar(names)]
+  if (!length(names)) return(NULL)
+  cfg_dir <- Sys.getenv("COPS_CONFIG_DIR",
+                        file.path(getwd(), "config"))
+  read_json <- function(f) tryCatch(
+    jsonlite::fromJSON(file.path(cfg_dir, f), simplifyVector = FALSE),
+    error = function(e) NULL)
+  cl <- read_json("clusters.json")
+  heads <- tolower(vapply(cl$clusters %||% list(),
+                          function(c) as.character(c$head_node %||% ""),
+                          character(1)))
+  if (any(names %in% heads)) return("cluster-head")
+  inv <- read_json("node_hosts.json")
+  inv_names <- tolower(names(inv) %||% character(0))
+  for (nm in names) {
+    if (grepl("^(gpu|cgpu|dgx|h100|a100|l40)", nm)) return("gpu")
+    if (grepl("login|frontend|ondemand", nm)) return("cluster-login")
+    if (grepl("head|master", nm)) return("cluster-head")
+    if (grepl("stor|nas|nfs|lustre|beegfs", nm)) return("storage")
+    if (grepl("mgmt|admin|ops", nm)) return("management")
+  }
+  if (any(names %in% inv_names)) return("compute")
+  NULL
+}
+
 #' Enroll an agent: validate credential, sign CSR, register asset.
 #' The credential may be a one-time/bulk enrollment token OR a repo key
 #' (the Agent Management "install key" doubles as the enrollment
@@ -336,6 +368,20 @@ cops_agent_enroll <- function(token, csr, profile = "", hostname = "",
   if (is.null(asset_id)) asset_id <- cops_asset_new_id(agent_id)
   profile <- if (nzchar(profile)) profile else
     cops_registry_str(row$profile) %||% "generic"
+  # Inventory-driven type detection: an "auto"/generic profile upgrades
+  # to the inventory-known role (cluster head node, gpu/storage names,
+  # management hosts) — explicit roles always win.
+  if (profile %in% c("auto", "generic")) {
+    inv_name <- NULL
+    if (!is.null(asset_id)) {
+      row_a <- tryCatch(cops_registry_get_asset(asset_id, con),
+                        error = function(e) NULL)
+      inv_name <- cops_registry_str(row_a$inventory_name)
+    }
+    inv_p <- cops_agent_inventory_profile(
+      c(cops_registry_str(hostname), cops_registry_str(fqdn), inv_name))
+    if (!is.null(inv_p) && nzchar(inv_p)) profile <- inv_p
+  }
   cops_registry_upsert_asset(list(
     asset_id = asset_id, agent_id = agent_id,
     os_hostname = cops_registry_str(hostname),

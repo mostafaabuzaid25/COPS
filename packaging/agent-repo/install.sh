@@ -54,6 +54,28 @@ done
 KEY="$(printf '%s' "$KEY" | tr -d '[:space:]')"
 SERVER="${SERVER%/}"
 
+# Canonical fabric name: when the server URL is a raw IP, pin the
+# management name (COPS_MGMT on the server; rewritten by the edge when
+# served) to it in /etc/hosts and switch SERVER to that name.  Nodes
+# then enroll/heartbeat against a stable SAN'd name no matter which
+# fabric address they fetched through.
+MGMT_NAME=__COPS_MGMT__
+case "$MGMT_NAME" in *COPS*MGMT*) MGMT_NAME=hpcmgmt1t ;; esac
+MGMT_IP=__COPS_MGMT_IP__
+case "$MGMT_IP" in *COPS*) MGMT_IP="" ;; esac
+_HOSTPORT="${SERVER#*://}"; _HOSTPORT="${_HOSTPORT%%/*}"
+_IP="${_HOSTPORT%%:*}"; _PORT="${_HOSTPORT##*:}"; [ "$_PORT" = "$_HOSTPORT" ] && _PORT=443
+# Prefer the interface address the edge actually received us on; fall
+# back to a raw-IP fetch host.
+case "$MGMT_IP" in *.*.*.*) ;; *) MGMT_IP="$_IP" ;; esac
+case "$MGMT_IP" in
+    *.*.*.*)
+        sed -i "/[[:space:]]$MGMT_NAME\([[:space:]]\|$\)/d" /etc/hosts 2>/dev/null
+        printf '%s\t%s %s\n' "$MGMT_IP" "$MGMT_NAME" "$MGMT_NAME.priv.cwru.edu" >> /etc/hosts
+        SERVER="${SERVER%%://*}://$MGMT_NAME:$_PORT"
+        ;;
+esac
+
 log() { echo "[cops-install] $*"; }
 
 if [ -z "$KEY" ]; then

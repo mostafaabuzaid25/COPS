@@ -1,0 +1,76 @@
+# vm_ui.R — Virtual Machines workspace: kanban board of discovered VMs.
+#
+# Data comes from the agent registry: vm-guest agents ARE the VMs
+# (virt_json carries hypervisor/type/uuid); hypervisor agents report
+# their guests too (surfaced as cards under their host column).
+# Cards are clickable — they open the standard node drawer.
+
+#' UI shell for the VMs tab (kanban board).
+cops_vms_workspace_ui <- function() {
+  div(class = "cops-vms-workspace", style = "padding: 12px 14px;",
+    div(class = "cops-ds-flex-row", style = "margin-bottom: 10px;",
+        shiny::actionButton("vms_refresh", "Refresh",
+                            icon = shiny::icon("rotate"))),
+    shiny::uiOutput("vms_board"))
+}
+
+#' Kanban board body: columns per hypervisor (+ "Standalone"), one card
+#' per VM.  `fleet` is the agent fleet data.frame.
+cops_vms_board <- function(fleet) {
+  if (is.null(fleet) || !is.data.frame(fleet) || !nrow(fleet)) {
+    return(div(class = "cops-ds-empty",
+               "No agents registered — enroll a vm-guest or hypervisor agent."))
+  }
+  prof <- tolower(cops_or_dash_vec(fleet$profile))
+  virt <- lapply(fleet$virt_json %||% rep("{}", nrow(fleet)), function(v)
+    tryCatch(jsonlite::fromJSON(cops_or_dash(v, "{}")),
+             error = function(e) list()))
+  is_vm <- prof %in% c("vm-guest", "vm_guest") |
+    vapply(virt, function(v) {
+      t <- tolower(cops_or_dash(v$type %||% v$hypervisor_type %||% "", ""))
+      nzchar(t) && !(t %in% c("baremetal", "none", "physical", "host"))
+    }, logical(1))
+  vms <- which(is_vm)
+  if (!length(vms)) {
+    return(div(class = "cops-ds-empty",
+               "No virtual machines discovered yet."))
+  }
+  col_name <- function(i) {
+    h <- cops_or_dash(virt[[i]]$hypervisor %||% virt[[i]]$host, "")
+    if (nzchar(h)) h else "Standalone"
+  }
+  groups <- split(vms, vapply(vms, col_name, character(1)))
+  card <- function(i) {
+    nm <- cops_or_dash(c(fleet$os_hostname[i], fleet$inventory_name[i],
+                         fleet$fqdn[i], fleet$agent_id[i]), "vm")
+    click <- sprintf(
+      "Shiny.setInputValue('node_click','%s',{priority:'event'})",
+      gsub("'", "", nm))
+    state <- cops_or_dash(fleet$state_label[i], "")
+    div(class = "cops-vm-card cops-ds-card", onclick = click,
+        style = "cursor:pointer;",
+        div(class = "cops-vm-card-title",
+            shiny::icon("desktop"), tags$strong(nm)),
+        div(class = "cops-vm-card-meta",
+            span(class = "cops-muted",
+                 cops_or_dash(virt[[i]]$type %||% virt[[i]]$hypervisor_type,
+                              "vm")),
+            cops_ds_pill(state, cops_agent_state_kind(state))),
+        div(class = "cops-muted cops-vm-card-sub",
+            cops_or_dash(fleet$fqdn[i], "")))
+  }
+  div(class = "cops-vm-kanban",
+      style = "display:flex; gap:12px; align-items:flex-start; flex-wrap:wrap;",
+      lapply(names(groups), function(g) {
+        div(class = "cops-vm-col",
+            style = paste("min-width:220px; flex:1; max-width:320px;",
+                          "background:rgba(127,127,127,.06);",
+                          "border-radius:8px; padding:8px;"),
+            div(class = "cops-vm-col-head",
+                style = "font-weight:600; margin:2px 4px 8px;",
+                shiny::icon("server"), " ", g,
+                span(class = "cops-muted",
+                     sprintf(" (%d)", length(groups[[g]])))),
+            lapply(groups[[g]], card))
+      }))
+}

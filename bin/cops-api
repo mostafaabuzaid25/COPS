@@ -401,6 +401,17 @@ class Handler(BaseHTTPRequestHandler):
         ) else "http"
         body = body.replace("__DEFAULT_SERVER__",
                             "%s://%s" % (scheme, host))
+        # Canonical management name pinned into node /etc/hosts —
+        # COPS_MGMT from cops.env, fallback the fabric convention.
+        mgmt = os.environ.get("COPS_MGMT", "hpcmgmt1t").strip() or "hpcmgmt1t"
+        body = body.replace("__COPS_MGMT__", mgmt)
+        # Local interface address this request arrived on — the correct
+        # fabric IP to pin the management name to for this client.
+        try:
+            lip = self.request.getsockname()[0]
+        except OSError:
+            lip = ""
+        body = body.replace("__COPS_MGMT_IP__", lip)
         data = body.encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "text/x-sh")
@@ -775,7 +786,13 @@ def _ensure_edge_cert(edge_host):
         return False
     names = ["DNS:%s" % socket.gethostname(),
              "DNS:%s" % socket.gethostname().split(".")[0],
-             "DNS:copsmgmt", "DNS:copsmgmt.local"]
+             "DNS:copsmgmt", "DNS:copsmgmt.local",
+             # fabric alias the installer pins into node /etc/hosts
+             "DNS:hpcmgmt1t", "DNS:hpcmgmt1t.priv.cwru.edu"]
+    mgmt = os.environ.get("COPS_MGMT", "").strip()
+    if mgmt:
+        names.append("DNS:%s" % mgmt)
+        names.append("DNS:%s.priv.cwru.edu" % mgmt.split(".")[0])
     try:
         local_ips = subprocess.check_output(
             ["hostname", "-I"], universal_newlines=True).split()

@@ -276,7 +276,9 @@ cops_tab_overview <- function(node, agent_detail = NULL) {
     "unracked"
   } else sprintf("%s / U%s", node$location$rack, node$location$rack_unit)
 
-  slurm_applicable <- cops_slurm_applicable(node)
+  slurm_applicable <- cops_slurm_applicable(node) &&
+    !(tolower(cops_or_dash(agent_detail$asset$profile, "")) %in%
+        c("storage", "management", "vm-guest", "vm_guest", "hypervisor"))
 
   has_gpu <- isTRUE(node$has_gpu) && isTRUE(!is.null(gpu$status) && identical(gpu$status, "ok"))
 
@@ -355,22 +357,8 @@ cops_tab_overview <- function(node, agent_detail = NULL) {
     )
   )
 
-  sources_card <- cops_ds_card(title = "Data sources", compact = TRUE,
-    cops_ds_dl(
-      cops_ds_kv("BMC telemetry collected", cops_or_dash(bmc$collected_at, "not collected")),
-      cops_ds_kv("IPMI source state", cops_ds_pill_state(sources$ipmi$state)),
-      cops_ds_kv("SSH source state", cops_ds_pill_state(sources$ssh$state)),
-      if (isTRUE(slurm_applicable)) cops_ds_kv("Slurm source state", cops_ds_pill_state(sources$slurm$state)) else NULL,
-      if (!is.null(agent_detail)) {
-        st <- cops_agent_status_label(agent_detail$asset)
-        cops_ds_kv("COPS Agent", cops_ds_pill(
-          st, cops_agent_state_kind(st)))
-      } else NULL,
-      if (!is.null(agent_detail)) cops_ds_kv(
-        "Agent last seen", cops_agent_seen_age(agent_detail$asset$last_seen))
-      else NULL
-    )
-  )
+  # Data-source indicators are intentionally not rendered — collection
+  # provenance is an implementation detail, not operator surface.
 
   tagList(
     div(class = "cops-ds-drawer-body",
@@ -391,13 +379,76 @@ cops_tab_overview <- function(node, agent_detail = NULL) {
       ),
       cops_ds_grid(cols = 2, identity_card, utilization_card),
       if (!is.null(gpu_card)) cops_ds_grid(cols = 1, gpu_card) else NULL,
-      cops_ds_grid(cols = 2, power_card, thermal_card),
-      sources_card
+      cops_ds_grid(cols = 2, power_card, thermal_card)
     )
   )
 }
 
 # --- tab: Slurm -------------------------------------------------------------
+
+#' Cluster summary tab for head/controller-profile agents — queries the
+#' node's own agent for scheduler-wide state (name, version, job-state
+#' rollup, node/partition counts) instead of per-node drain state.
+cops_tab_cluster_summary <- function(node, detail = NULL) {
+  asset <- detail$asset %||% NULL
+  if (is.null(asset)) {
+    return(div(class = "cops-ds-empty",
+               "No agent registered for this node."))
+  }
+  tls <- cops_agent_tls(asset)
+  get <- function(path) {
+    url <- cops_agent_url(asset, path)
+    if (is.null(url)) return(NULL)
+    res <- tryCatch(cops_curl_get_json(
+      url, ca = tls$ca, cert = tls$cert, key = tls$key),
+      error = function(e) NULL)
+    if (!isTRUE(res$ok)) NULL else res$output$data
+  }
+  cname <- get("/api/v1/slurm/cluster_name")
+  health <- get("/api/v1/slurm/health")
+  jobs <- get("/api/v1/slurm/jobs")
+  nodes <- get("/api/v1/slurm/nodes")
+  parts <- get("/api/v1/slurm/partitions")
+  if (is.null(health) && is.null(cname)) {
+    return(div(class = "cops-ds-empty",
+               "Cluster summary unavailable — agent did not answer slurm endpoints."))
+  }
+  job_states <- jobs$jobs %||% jobs %||% list()
+  if (is.data.frame(job_states)) job_states <- split(job_states, seq_len(nrow(job_states)))
+  state_of <- function(j) tolower(cops_or_dash(j$state %||% j$job_state, ""))
+  counts <- table(vapply(job_states, state_of, character(1)))
+  node_rows <- nodes$nodes %||% nodes %||% list()
+  if (is.data.frame(node_rows)) node_rows <- split(node_rows, seq_len(nrow(node_rows)))
+  part_rows <- parts$partitions %||% parts %||% list()
+  if (is.data.frame(part_rows)) part_rows <- split(part_rows, seq_len(nrow(part_rows)))
+  tagList(
+    cops_ds_kpi_grid(
+      cops_ds_kpi("Cluster", cops_or_dash(
+        cname$cluster_name %||% cname$name %||% node$cluster, "—"),
+        kind = "info"),
+      cops_ds_kpi("Slurm", cops_or_dash(
+        health$version %||% health$slurm_version %||% health$status),
+        kind = cops_ds_state_kind(tolower(cops_or_dash(health$status, "")))),
+      cops_ds_kpi("Nodes", length(node_rows), kind = "info"),
+      cops_ds_kpi("Partitions", length(part_rows), kind = "info"),
+      cops_ds_kpi("Jobs", length(job_states), kind = "info")),
+    cops_ds_card(title = "Job states", compact = TRUE,
+      if (length(counts)) {
+        div(class = "cops-ds-flex-row",
+            lapply(names(counts), function(s)
+              cops_ds_pill(sprintf("%s: %d", toupper(s), counts[[s]]),
+                           cops_ds_state_kind(s))))
+      } else span(class = "cops-muted", "No jobs reported")),
+    cops_ds_card(title = "Partitions", compact = TRUE,
+      if (length(part_rows)) {
+        tagList(lapply(part_rows, function(p) {
+          nm <- cops_or_dash(p$name %||% p$partition, "?")
+          st <- cops_or_dash(p$state %||% p$availability, "")
+          div(class = "cops-ds-flex-row",
+              tags$code(nm), cops_ds_pill_state(st))
+        }))
+      } else span(class = "cops-muted", "No partitions reported")))
+}
 
 cops_tab_slurm <- function(node) {
   slurm <- node$slurm
@@ -1637,11 +1688,22 @@ cops_node_drawer <- function(node, telemetry = NULL, selected_tab = "Overview",
     tryCatch(cops_agent_for_node(node$node), error = function(e) NULL)
   } else NULL
   agent_profile <- tolower(cops_or_dash(agent_detail$asset$profile, ""))
+  # Profile-driven surfaces: non-scheduler roles never get Slurm tabs;
+  # head/controller nodes get the cluster summary instead.
+  non_slurm <- agent_profile %in% c("storage", "management", "vm-guest",
+                                    "vm_guest", "hypervisor")
+  slurm_tabs <- isTRUE(slurm_applicable) && !non_slurm
+  is_head <- agent_profile %in% c("cluster-head", "cluster_head",
+                                  "controller")
   tabs <- list(
     node_tab("Overview", "gauge-high", cops_tab_overview(node, agent_detail)),
     node_tab("Agent", "satellite-dish",
              cops_tab_agent(node, agent_detail, actor = actor)),
-    if (identical(agent_profile, "login"))
+    if (is_head)
+      node_tab("Cluster", "layer-group",
+               cops_tab_cluster_summary(node, agent_detail))
+    else NULL,
+    if (agent_profile %in% c("login", "cluster-login", "cluster_login"))
       node_tab("Activity", "users", cops_tab_activity(
         node, agent_detail,
         permitted = cops_is_permitted(actor,
@@ -1654,8 +1716,8 @@ cops_node_drawer <- function(node, telemetry = NULL, selected_tab = "Overview",
     else NULL,
     if (!isTRUE(retired)) node_tab("History", "clock-rotate-left", cops_tab_history(node)) else NULL,
     node_tab("Topology", "network-wired", cops_tab_topology(node, telemetry, read_only = retired)),
-    if (isTRUE(slurm_applicable)) node_tab("Cluster / Groups", "layer-group", cops_tab_slurm(node)) else node_tab("Group", "layer-group", cops_tab_hardware_group(node)),
-    if (isTRUE(slurm_applicable)) node_tab("Jobs", "briefcase", cops_tab_jobs(node)) else NULL,
+    if (isTRUE(slurm_tabs)) node_tab("Cluster / Groups", "layer-group", cops_tab_slurm(node)) else node_tab("Group", "layer-group", cops_tab_hardware_group(node)),
+    if (isTRUE(slurm_tabs)) node_tab("Jobs", "briefcase", cops_tab_jobs(node)) else NULL,
     node_tab("Services", "gears", cops_tab_services(node)),
     node_tab("SEL", "list", if (isTRUE(retired)) {
       result <- cops_sel_from_node(node)

@@ -55,6 +55,24 @@ server <- function(input, output, session) {
   # never runs dnf/systemctl/ssh directly.
   cops_agent_server("agent_mgmt", actor = session_user)
 
+  # --- VMs kanban board (vm-guest / hypervisor agents) ---------------
+  vms_fleet_trigger <- reactiveVal(0)
+  observeEvent(input$vms_refresh, {
+    vms_fleet_trigger(vms_fleet_trigger() + 1)
+  }, ignoreInit = FALSE)
+  output$vms_board <- renderUI({
+    vms_fleet_trigger()
+    res <- tryCatch(
+      cops_agent_api(function() cops_svc_agent_list(
+                       cops_or_dash(session_user(), "")),
+                     "agent-list",
+                     actor = cops_or_dash(session_user(), "")),
+      error = function(e) NULL)
+    df <- if (isTRUE(res$ok)) cops_rows_to_df(res$data$agents) else
+      data.frame()
+    cops_vms_board(df)
+  })
+
   session_data_allowed <- function(global_capability = "nodes:view") {
     # Preserve the exact capability strings issued by the backend. Do not
     # reconstruct them from normalized cluster names; this cache gates only
@@ -2480,6 +2498,18 @@ server <- function(input, output, session) {
           )
         ))
       } else {
+        # Not in snapshot or rack layout — if a Target Agent asset claims
+        # this name, open its agent drawer instead of erroring.
+        agent_detail <- if (exists("cops_agent_for_node", mode = "function"))
+          tryCatch(cops_agent_for_node(node_name), error = function(e) NULL)
+          else NULL
+        if (!is.null(agent_detail)) {
+          showModal(modalDialog(
+            title = node_name, size = "l", easyClose = TRUE,
+            footer = modalButton("Close"),
+            cops_agent_detail_ui(agent_detail, show_actions = FALSE)))
+          return()
+        }
         current_node(node_name)
         node_data(NULL)
         showModal(modalDialog(title = node_name, size = "l", easyClose = TRUE,
