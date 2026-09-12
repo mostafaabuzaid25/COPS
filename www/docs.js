@@ -135,9 +135,16 @@
 
   function copsWatchDocImages() {
     var target = document.querySelector(".cops-docs-workspace") || document.body;
-    if (!target) return;
-    var observer = new MutationObserver(function () { copsUpdateDocImages(); });
-    observer.observe(target, { childList: true, subtree: true });
+    if (target) {
+      var observer = new MutationObserver(function () { copsUpdateDocImages(); });
+      observer.observe(target, { childList: true, subtree: true });
+    }
+    var themeObserver = new MutationObserver(function (mutations) {
+      mutations.forEach(function (m) {
+        if (m.attributeName === "data-theme") copsUpdateDocImages();
+      });
+    });
+    themeObserver.observe(document.documentElement, { attributes: true });
   }
 
   function copsInitDocImages() {
