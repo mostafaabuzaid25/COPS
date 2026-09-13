@@ -2,6 +2,96 @@
 
 Useful commands and runtime details discovered while working on this repo.
 
+## Session start
+
+At the start of every session, refresh memory before acting: read
+`global_rules.md` (user rules) + this file + `HANDOVER.md`, and scan the
+skill index (`.devin/skills/*/SKILL.md`, `.agents/skills/*/SKILL.md` —
+especially `cops-ops`, `r-code`, `tdd-workflow`, `session-guard`,
+`ai-debt-detector`, `visual-edit-precision`). Re-read after context
+compaction; do not trust memory for rules or prior decisions.
+
+## Rules (mirrored from global_rules.md — keep in sync)
+
+### Environment
+
+This is a **production-test environment**. Be conservative with anything
+that touches real infrastructure.
+
+### Safety
+
+- **Never reboot any server or VM.**
+- **Never shut down or power-cycle any server or VM.**
+- Use **`comp340`** for real node testing.
+- Do not run infrastructure-changing tests on other nodes unless
+  explicitly approved.
+
+### COPS repository
+
+Normal development inside the COPS repository does **not** require
+permission: edit source, create/remove files, refactor, fix bugs, add
+features, modify tests, update API code, config/templates, docs, SVG
+diagrams. Do not ask permission for normal COPS development work.
+
+### External system changes
+
+Ask permission **before changing anything outside the COPS development
+repository**: restart/reload services, modify `/etc`, install/remove/
+upgrade system packages, change systemd/firewall/SELinux, change Slurm,
+xCAT, LDAP, Kerberos, SSO, nginx, Apache, network, storage, BMC, PDU,
+switch, VM, or hypervisor configuration, deploy/replace software on
+another server, or execute state-changing API calls against real
+infrastructure. Read-only inspection is allowed.
+
+### Git
+
+Do not automatically `git commit` / `push` / `merge` / `rebase`. Make the
+changes, show diff/status, leave the final commit to the user unless
+explicitly requested.
+
+### R development
+
+- use `pkgskill` and other relevant available coding skills
+- follow existing COPS architecture and coding conventions
+- keep functions modular and testable
+- avoid blocking Shiny operations
+- handle API errors, timeouts, and retries properly
+- never hard-code credentials
+- never hardcode strings — keep global variables for inputs
+- echo a copy of terminal cmdline/stdin/stdout to `/var/log/cops/session.log`
+
+### Architecture
+
+COPS is **API-first**. Do not reintroduce SSH-based monitoring or
+collection when an API exists. SSH terminal functionality stays separate
+from normal data collection.
+
+### Reverse proxy
+
+All web changes must work behind a reverse proxy: HTTPS termination,
+WebSockets/Shiny WebSockets, forwarded headers, sub-path deployment,
+auth redirects, cookies, API URLs. Do not assume `/` or ports 3838/3839.
+
+### Documentation
+
+Whenever behavior or architecture changes: update the relevant docs and
+affected SVG architecture diagrams.
+
+### Testing
+
+`unit test → mock API → local/dev test → read-only integration → comp340`.
+Reboot/shutdown/reset/power-cycle: **mocks or dry-run only**.
+
+### Core rule
+
+```text
+COPS code change            → proceed
+Read-only inspection        → proceed
+Real infrastructure change  → ask permission
+Reboot/shutdown             → never
+Git commit/push             → never automatically
+```
+
 ## Verification
 
 ```bash
