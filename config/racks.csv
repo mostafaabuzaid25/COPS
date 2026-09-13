@@ -1,10 +1,10 @@
 hostname,rack,ru,height,profile,bmc_ip,bmc_user,bmc_check
-glpi,,,,vm-guest,,,
-hpc-db3t,,,,cpu,,,
-hpcmaster1,,,,cluster-head,,,
+glpi,,,,vm-guest,,root,bmc_unreachable
+hpc-db3t,,,,cpu,,root,open
+hpcmaster1,,,,cluster-head,,root,open
 hpc8,,,,cluster-login,,root,open
-sdle3101t,KH07,24,2,cpu,,,
-sdle3102t,KH07,26,2,cpu,,,
+sdle3101t,KH07,24,2,cpu,,root,open
+sdle3102t,KH07,26,2,cpu,,root,open
 aisct01,KH04,6,6,cpu,,root,open
 aisct02,KH04,12,6,cpu,,root,open
 aisct03,KH04,18,6,cpu,,root,open

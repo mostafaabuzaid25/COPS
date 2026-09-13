@@ -4068,7 +4068,7 @@ server <- function(input, output, session) {
 
   # Drawer "Update Agent" → explicit modal (installed/target/channel), then
   # a tracked update job through the service layer.  No editable commands.
-  agent_update_result <- reactiveVal(NULL)
+  agent_update_job <- reactiveVal(NULL)
   observeEvent(input$agent_update_node, {
     if (!cops_guard_capability(authenticated, session_user, "agent:update",
                                session, session_token)) return()
@@ -4079,29 +4079,6 @@ server <- function(input, output, session) {
                        type = "error", duration = 5)
       return()
     }
-    a <- det$asset
-    showModal(modalDialog(
-      title = sprintf("Update %s", cops_or_dash(a$inventory_name, node)),
-      cops_ds_dl(
-        cops_ds_kv("Installed version", cops_or_dash(a$installed_version)),
-        cops_ds_kv("Target version", cops_or_dash(a$desired_version,
-                                                  "latest")),
-        cops_ds_kv("Channel", cops_or_dash(a$update_channel,
-                                           "production"))),
-      p("cops-updater will run ", tags$code("pip install --upgrade cops-agent"),
-        " and restart the agent through the update API."),
-      footer = tagList(
-        modalButton("Cancel"),
-        cops_action_button("agent_update_confirm", "Update Agent",
-                     class = "btn btn-primary")),
-      easyClose = TRUE))
-  })
-
-  observeEvent(input$agent_update_confirm, {
-    removeModal()
-    node <- current_node()
-    det <- tryCatch(cops_agent_for_node(node), error = function(e) NULL)
-    if (is.null(det)) return()
     actor <- cops_or_dash(session_user(), "")
     res <- cops_svc_agent_update(det$asset$asset_id,
                                  cops_or_dash(det$asset$desired_version,
@@ -4109,16 +4086,76 @@ server <- function(input, output, session) {
                                  cops_or_dash(det$asset$update_channel,
                                               "production"),
                                  actor = actor)
-    agent_update_result(res)
     if (isTRUE(res$ok)) {
-      showNotification(sprintf("Agent update queued for %s (job %s)",
-                               node, res$data$job_id),
-                       type = "message", duration = 5)
+      # Inline tracked job — the drawer card renders live stages; no modal.
+      agent_update_job(list(id = res$data$job_id, node = node,
+                            state = "DISPATCHED", detail = "",
+                            channel = "",
+                            desired_version =
+                              cops_or_dash(det$asset$desired_version, ""),
+                            created_at = format(Sys.time(), tz = "UTC",
+                                                "%Y-%m-%dT%H:%M:%SZ"),
+                            done = FALSE))
     } else {
       showNotification(cops_or_dash(res$error$message,
                                     "update request failed"),
                        type = "error", duration = 6)
     }
+  })
+
+  # Live stage tracking: poll the job until it lands in a terminal state.
+  # Every status call also drives server-side reconcile for this job, so
+  # the UI is never waiting on the next refresh tick.
+  observe({
+    j <- agent_update_job()
+    if (is.null(j) || isTRUE(j$done)) return()
+    invalidateLater(2500, session)
+    st <- tryCatch(cops_svc_agent_update_status(
+      j$id, actor = cops_or_dash(session_user(), "")),
+      error = function(e) NULL)
+    d <- if (isTRUE(st$ok)) st$data else tryCatch({
+      con <- cops_registry_db(); cops_registry_init(con)
+      on.exit(cops_registry_close(con))
+      df <- cops_registry_query(con,
+        "SELECT * FROM update_jobs WHERE job_id = ?", list(j$id))
+      if (nrow(df)) as.list(df[1L, , drop = FALSE]) else NULL
+    }, error = function(e) NULL)
+    if (!is.null(d)) {
+      agent_update_job(modifyList(j, list(
+        state = cops_or_dash(d$state, j$state),
+        detail = cops_or_dash(d$detail, ""),
+        channel = cops_or_dash(d$channel, ""),
+        desired_version = cops_or_dash(d$desired_version, ""),
+        created_at = cops_or_dash(d$created_at, j$created_at),
+        dispatched_at = cops_or_dash(d$dispatched_at, ""),
+        finished_at = cops_or_dash(d$finished_at, ""),
+        done = toupper(cops_or_dash(d$state, "")) %in%
+          c("SUCCESS", "FAILED", "UNCONFIRMED", "ROLLED_BACK"))))
+    }
+  })
+
+  # Inline update-progress card inside the drawer's Agent actions card —
+  # no modal; it stays visible while the tracked job runs and after it
+  # settles.  Re-rendering is driven by the poller above.
+  output$agent_update_inline <- renderUI({
+    j <- agent_update_job()
+    if (is.null(j) || !identical(j$node, current_node())) return(NULL)
+    cops_ds_card(title = "Update progress", compact = TRUE,
+      cops_agent_update_steps(j$state, cops_or_dash(j$detail, ""),
+                              job = list(job_id = j$id,
+                                         desired_version = j$desired_version,
+                                         channel = j$channel,
+                                         created_at = j$created_at,
+                                         dispatched_at = j$dispatched_at,
+                                         finished_at = j$finished_at)),
+      if (identical(j$channel, "manual") && !isTRUE(j$done))
+        cops_ds_alert(
+          "API dispatch unreachable — manual install via install.sh --migrate in progress (agent migrates to the pip stack).",
+          kind = "warn") else NULL,
+      if (isTRUE(j$done)) NULL else
+        p(class = "cops-muted", style = "margin-top:8px",
+          shiny::icon("sync", class = "fa-spin"),
+          " Tracking job ", j$id, " — updates every few seconds."))
   })
 
   # Login-profile Activity and hypervisor VM lists load on demand — the
@@ -7347,9 +7384,9 @@ server <- function(input, output, session) {
     cops_wait_for_fetch()
   }, ignoreInit = TRUE)
 
-  # --- Enroll a node: generate a one-time enrollment token ------------------
-  # The SSH/SCP exporter installer is retired — bootstrap is RPM + enrollment
-  # token, after which everything is API managed (mTLS).
+  # --- Enroll a node -------------------------------------------------------
+  # The SSH/SCP exporter installer is retired — bootstrap is install.sh +
+  # repo key (pip packages, invisible mTLS enrollment).
   # --- Config: inventory bulk input -----------------------------------------
 
   # Get the rack CSV path

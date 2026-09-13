@@ -402,8 +402,19 @@
 }
 .cops-agent-step.done { color: var(--cops-ds-good); }
 .cops-agent-step.done .cops-agent-step-mark { color: var(--cops-ds-good); }
+.cops-agent-step.active { color: var(--cops-ds-text); }
+.cops-agent-step.active .cops-agent-step-mark { color: var(--cops-ds-accent); }
 .cops-agent-step.failed { color: var(--cops-ds-bad); }
 .cops-agent-step.failed .cops-agent-step-mark { color: var(--cops-ds-bad); }
+.cops-agent-step-header {
+  display: flex; align-items: center; gap: var(--cops-ds-space-2);
+  font-size: 11px; margin-bottom: var(--cops-ds-space-2);
+}
+.cops-agent-step-footer {
+  display: flex; gap: var(--cops-ds-space-3); flex-wrap: wrap;
+  font-size: 11px; margin-top: var(--cops-ds-space-2);
+}
+.cops-agent-step-detail { font-size: 11px; margin-top: var(--cops-ds-space-1); }
 
 .cops-agent-bootstrap {
   background: var(--cops-ds-surface-3);

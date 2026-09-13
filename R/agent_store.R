@@ -695,6 +695,8 @@ cops_agent_update_job_create <- function(asset_id, requested_by,
     asset_id = asset_id, desired_version = desired_version,
     update_channel = channel, last_update_job = job_id,
     last_update_result = "QUEUED"), con)
+  cops_agent_update_journal(job_id, "QUEUED",
+                            "update job created", con)
   job_id
 }
 
@@ -727,6 +729,50 @@ cops_agent_update_job_state <- function(job_id, state, detail = "",
     }
     cops_registry_upsert_asset(upd, con)
   }
+  cops_agent_update_journal(job_id, state, detail, con)
+  invisible(TRUE)
+}
+
+#' Mirror an update-job state change into the Jobs-tab journal so agent
+#' updates appear in the dated job history alongside drains/fetches.
+#' Never fails the caller — the registry row remains authoritative.
+cops_agent_update_journal <- function(job_id, state, detail = "",
+                                      con = NULL) {
+  if (!exists("cops_job_journal_write")) return(invisible(FALSE))
+  tryCatch({
+    own <- is.null(con)
+    if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+    on.exit(if (own) cops_registry_close(con))
+    job <- cops_registry_query(con,
+      paste0("SELECT j.asset_id, j.requested_by, j.desired_version, ",
+             "j.created_at, a.inventory_name, a.os_hostname ",
+             "FROM update_jobs j LEFT JOIN assets a ON a.asset_id = j.asset_id ",
+             "WHERE j.job_id = ?"), list(job_id))
+    if (!nrow(job)) return(invisible(FALSE))
+    target <- cops_or_dash(job$inventory_name[1],
+      cops_or_dash(job$os_hostname[1], job$asset_id[1]))
+    prog <- switch(as.character(state),
+      QUEUED = 0.05, DISPATCHED = 0.15, ACCEPTED = 0.25,
+      DOWNLOADING = 0.45, INSTALLING = 0.65, RESTARTING = 0.8,
+      VERIFYING = 0.9, SUCCESS = 1, 0.5)
+    status <- if (state == "SUCCESS") "done"
+      else if (state %in% c("FAILED", "UNCONFIRMED", "ROLLED_BACK")) "failed"
+      else "running"
+    ver <- cops_registry_str(job$desired_version[1] %||% "")
+    cops_job_journal_write(list(
+      id = as.character(job_id),
+      type = "agent",
+      target = target,
+      command = sprintf("AGENT UPDATE%s",
+                        if (nzchar(ver) && !identical(ver, "latest"))
+                          sprintf(" -> %s", ver) else ""),
+      actor = cops_or_dash(job$requested_by[1], ""),
+      status = status,
+      progress = prog,
+      message = cops_or_dash(detail, tolower(state)),
+      started_at = job$created_at[1],
+      finished_at = if (status != "running") Sys.time() else NULL))
+  }, error = function(e) NULL)
   invisible(TRUE)
 }
 

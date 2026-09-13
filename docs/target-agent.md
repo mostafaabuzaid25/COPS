@@ -215,7 +215,13 @@ job failure (`FAILED`/`UNCONFIRMED`/`ROLLED_BACK`) clears
 `POST /api/v1/agents/<asset_id>/update` creates a registry job
 (`QUEUED → DISPATCHED → … → VERIFYING → SUCCESS|FAILED|UNCONFIRMED`).
 The request is validated (mTLS peer, target, expiry, replay) and handed
-to `cops-updater` for the fixed `agent.update`.  The updater never runs
+to `cops-updater` for the fixed `agent.update`.  The dispatch payload
+carries a **short-TTL repo key** minted per job plus the canonical edge
+URL; the updater writes them into a root-only job environment file the
+staged script sources, so the pip download is always credentialed even
+when the node's on-disk `repo.key`/`pip-repo.conf` is missing or stale —
+and the key never appears in the UI or job detail.  The updater never
+runs
 pip in a request thread — it stages the update as a **transient systemd
 unit** (`cops-update-<request_id>`) that survives the service restart it
 performs: resolve the keyed `PIP_INDEX_URL` → `pip install --upgrade
@@ -243,16 +249,22 @@ update — dispatch failure, a failed updater job, or a stalled update — a
 the edge installer in `--migrate` mode, which installs the pip packages,
 removes the legacy RPM/privd when present, and preserves enrollment.  The worker
 downloads `install.sh` to a file before running it (a `curl | bash`
-pipe would mask an unroutable edge as a successful no-op) and tries
+pipe would mask an unroutable edge as a successful no-op), tries
 both the configured edge URL and `https://<mgmt-name>:<edge-port>` —
 segments that cannot route the edge bind IP often still resolve the
-management name to a reachable address.  The job is marked `SUCCESS`
-when the agent API verifies version + health again, or — for nodes
+management name to a reachable address — and asserts the migrated
+end-state (RPM absent + `cops-updater` active), retrying the installer
+once when a run comes up half-applied.  The job is marked `SUCCESS`
+only when the agent API verifies **the desired version** + health
+("latest" resolves to the newest published wheel — a healthy answer
+from the still-running old build is not success), or — for nodes
 whose agent API is unreachable by definition — when a post-install
 heartbeat lands with the desired version; SSH/install errors land in
 the job detail, never a silent "ok".  Jobs
 are reconciled against updater records every refresh cycle
-(`rollout-tick` → `cops_agent_update_jobs_reconcile`), so a DISPATCHED
+(`rollout-tick` → `cops_agent_update_jobs_reconcile`), oldest-open-job
+first — beyond the 32-asset sweep cap the queue drains FIFO so no asset
+starves — so a DISPATCHED
 job can no longer sit forever when nobody is watching the Updates tab.
 
 `POST /api/v1/agents/<asset_id>/profile` (command `agent-set-profile`)

@@ -240,8 +240,13 @@ def main(argv):
             src = os.path.join(files_src, base)
             if os.path.isfile(src):
                 dst = os.path.join(repo, "files", base)
-                shutil.copyfile(src, dst)
-                os.chmod(dst, 0o644)
+                # Atomic publish — a node fetching mid-copy must never get
+                # a truncated install.sh (a half-script can install
+                # packages yet skip the migrate block entirely).
+                tmp = dst + ".tmp"
+                shutil.copyfile(src, tmp)
+                os.chmod(tmp, 0o644)
+                os.replace(tmp, dst)
 
     projects = write_index(repo)
     print(json.dumps({"ok": True, "data": {

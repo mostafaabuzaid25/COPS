@@ -57,10 +57,11 @@ expect(all(grepl("^https://", urls)),
        "enrolled (cert) asset gets https candidate URLs")
 expect(grepl(":3837/api/update-agent$", urls[1]),
        "candidate URL carries updater port + path")
-# The dispatch order: every updater :3837 candidate first, then the agent
-# :3835 action endpoints for transition nodes.
-urls <- c(urls, cops_agent_url_candidates(
-  asset, "/api/v1/agent/actions/update"))
+# Update dispatch targets only the updater :3837 candidates — an RPM-era
+# node without cops-updater must NOT be handed to the retired privd/dnf
+# path; dispatch failure routes it to the install.sh --migrate fallback.
+expect(!any(grepl(":3835/api/v1/agent/actions", urls)),
+       "no privd-era :3835 action endpoint survives in update dispatch")
 
 # --- Multi-candidate dispatch --------------------------------------------------
 env <- new.env()
@@ -130,6 +131,7 @@ expect(grepl("connection refused", r2$error$message),
        "failure carries the api dispatch error")
 
 # --- Manual worker -------------------------------------------------------------
+cops_agent_latest_published_version <- function() "1.1.0"
 menv <- new.env()
 menv$hosts <- character(0)
 cops_agent_ssh_run <- function(host, remote) {
@@ -147,10 +149,25 @@ cops_agent_get_first <- function(asset, path, timeout = 8L, query = "",
   }
   list(ok = TRUE, output = list(status = "ok"))
 }
-m <- cops_agent_update_manual(asset, "upd-job-3", verify_wait_s = 5L)
+m <- cops_agent_update_manual(asset, "upd-job-3",
+                              desired_version = "1.1.0", verify_wait_s = 5L)
 expect(isTRUE(m$ok), "manual update succeeds after a failed first host")
 expect(grepl("1.1.0", m$message), "manual success reports the version")
 expect(length(menv$hosts) >= 2, "manual update tried the next host")
+
+# Healthy answer carrying the OLD version is not success — the agent
+# answering mid-migrate still reports the pre-update build; the verify
+# loop must keep waiting rather than crediting the job.
+cops_agent_get_first <- function(asset, path, timeout = 8L, query = "",
+                                 port = NULL) {
+  if (grepl("version", path)) {
+    return(list(ok = TRUE, output = list(version = "1.0.9")))
+  }
+  list(ok = TRUE, output = list(status = "ok"))
+}
+m <- cops_agent_update_manual(asset, "upd-job-3b",
+                              desired_version = "1.1.0", verify_wait_s = 1L)
+expect(!isTRUE(m$ok), "stale version answer is not a successful update")
 
 # All hosts dead -> real error, never silent success.
 cops_agent_ssh_run <- function(host, remote) {

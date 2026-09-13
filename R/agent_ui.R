@@ -252,33 +252,67 @@ cops_agent_capabilities <- function(asset) {
 #' Lifecycle: QUEUED → DISPATCHED → ACCEPTED → DOWNLOADING → INSTALLING →
 #' RESTARTING → VERIFYING → HEALTHY|FAILED|UNCONFIRMED.  Renders the real
 #' backend states — an agent that vanishes mid-update reads
-#' "Update Unconfirmed", never "successful".
-cops_agent_update_steps <- function(job_state, message = "") {
+#' "Update Unconfirmed", never "successful".  `job` may carry the job row
+#' fields (job_id, desired_version, channel, created_at, dispatched_at,
+#' finished_at) for a header line and timestamps footer.
+cops_agent_update_steps <- function(job_state, message = "", job = NULL) {
   states <- c("QUEUED", "DISPATCHED", "ACCEPTED", "DOWNLOADING",
               "INSTALLING", "RESTARTING", "VERIFYING", "HEALTHY")
   labels <- c("Request queued", "Dispatched to agent", "Request accepted",
-              "DNF transaction started", "Package installed",
+              "Package download (pip)", "Package installed",
               "Agent restarted", "mTLS reconnected / version verified",
               "Health verified")
-  cur <- match(toupper(cops_or_dash(job_state, "")), states)
-  failed <- toupper(cops_or_dash(job_state, "")) %in%
-    c("FAILED", "UNCONFIRMED", "ROLLED_BACK")
+  st <- toupper(cops_or_dash(job_state, ""))
+  # SUCCESS is terminal-complete: light every stage.
+  cur <- if (st %in% c("SUCCESS", "HEALTHY")) length(states) else
+    match(st, states)
+  failed <- st %in% c("FAILED", "UNCONFIRMED", "ROLLED_BACK")
   items <- lapply(seq_along(states), function(i) {
     cls <- "cops-agent-step"
     mark <- "\u25cb"
-    if (!is.na(cur) && i <= cur && !failed) { cls <- paste(cls, "done")
-      mark <- "\u2713" }
+    if (!is.na(cur) && !failed) {
+      if (i < cur || (i == cur && cur == length(states))) {
+        cls <- paste(cls, "done"); mark <- "\u2713"
+      } else if (i == cur) {
+        cls <- paste(cls, "active")
+        mark <- shiny::icon("sync", class = "fa-spin")
+      }
+    }
     if (failed && !is.na(cur) && i == cur) { cls <- paste(cls, "failed")
       mark <- "\u2717" }
     div(class = cls, span(class = "cops-agent-step-mark", mark), labels[i])
   })
+  header <- NULL
+  footer <- NULL
+  if (!is.null(job)) {
+    ver <- cops_registry_str(job$desired_version %||% "")
+    chan <- cops_registry_str(job$channel %||% "")
+    header <- div(class = "cops-agent-step-header",
+      span(class = "cops-ds-value-mono",
+           cops_or_dash(job$job_id, "")),
+      if (nzchar(ver) && !identical(ver, "latest"))
+        cops_ds_pill(sprintf("-> %s", ver), "info") else NULL,
+      if (nzchar(chan)) cops_ds_pill(chan, "neutral") else NULL)
+    ts_line <- function(lbl, v) {
+      v <- cops_registry_str(v %||% "")
+      if (!nzchar(v)) return(NULL)
+      span(class = "cops-agent-step-ts",
+           sprintf("%s %s", lbl, sub("T", " ", sub("\\..*$", "", v))))
+    }
+    footer <- div(class = "cops-agent-step-footer cops-muted",
+      ts_line("queued", job$created_at),
+      ts_line("dispatched", job$dispatched_at),
+      ts_line("finished", job$finished_at))
+  }
   tagList(
+    header,
     div(class = "cops-agent-steps", items),
     if (failed) cops_ds_alert(
       sprintf("Update %s%s", tolower(cops_or_dash(job_state, "failed")),
               if (nzchar(message)) paste0(": ", message) else ""),
       kind = "bad") else if (nzchar(message)) div(
-        class = "cops-agent-step-detail text-muted", message))
+        class = "cops-agent-step-detail text-muted", message),
+    footer)
 }
 
 # ---------------------------------------------------------------------------
@@ -379,22 +413,9 @@ cops_agent_ui <- function(id) {
             shiny::br(),
             DT::dataTableOutput(ns("repokey_table"))),
           cops_config_panel(
-            "One-time enrollment token (legacy)",
-            subtitle = "Per-node or bulk tokens still work; the repo key above is the recommended flow.",
-            icon_name = "key",
-            shiny::fluidRow(
-              shiny::column(3, shiny::selectInput(
-                ns("enroll_profile"), "Profile",
-                choices = COPS_AGENT_PROFILES)),
-              shiny::column(3, shiny::br(), shiny::actionButton(
-                ns("gen_token"), "Generate Enrollment Token",
-                icon = shiny::icon("key"),
-                class = "btn btn-sm btn-default"))),
-            shiny::uiOutput(ns("enroll_out")),
-            shiny::hr(),
-            shiny::h5("Pending enrollment"),
-            shiny::p(class = "cops-muted",
-              "Assets that heartbeated or were imported but have not completed enrollment."),
+            "Pending enrollment",
+            subtitle = "Assets that heartbeated or were imported but have not completed enrollment.",
+            icon_name = "hourglass-half",
             DT::dataTableOutput(ns("pending_table")))),
         shiny::tabPanel(
           "Updates",
@@ -852,35 +873,6 @@ cops_agent_server <- function(id, actor) {
                  check.names = FALSE, stringsAsFactors = FALSE)
     }, options = list(pageLength = 10, dom = "tip"), rownames = FALSE)
 
-    enroll_state <- shiny::reactiveVal(NULL)
-    shiny::observeEvent(input$gen_token, {
-      res <- cops_svc_agent_enroll_token(input$enroll_profile, actor = who())
-      enroll_state(res)
-      refresh_all()
-    })
-    output$enroll_out <- shiny::renderUI({
-      res <- enroll_state()
-      if (is.null(res)) return(NULL)
-      if (!isTRUE(res$ok)) {
-        return(cops_ds_alert(res$error$message %||%
-                               "token generation failed", "bad"))
-      }
-      d <- res$data
-      tagList(
-        cops_ds_card(title = "One-time enrollment token", compact = TRUE,
-          cops_ds_dl(
-            cops_ds_kv("Profile", cops_agent_profile_label(d$profile)),
-            cops_ds_kv("Token", span(class = "cops-ds-value-mono",
-                                     d$token)),
-            cops_ds_kv("Expires", sprintf("%s (one-time use)",
-                                          cops_or_dash(d$expires_in,
-                                                       "10 minutes")))),
-          shiny::p(class = "cops-muted",
-            "Bootstrap on the target node — the token is shown once and ",
-            "cannot be recovered:"),
-          shiny::tags$pre(class = "cops-agent-bootstrap", d$bootstrap)))
-    })
-
     output$pending_table <- DT::renderDataTable({
       df <- fleet()
       if (!nrow(df)) return(data.frame())
@@ -1141,7 +1133,8 @@ cops_agent_detail_ui <- function(detail, show_actions = FALSE) {
                   "UNCONFIRMED", "ROLLED_BACK")) {
       update_progress <- cops_ds_card(title = "Update progress",
                                       compact = TRUE,
-        cops_agent_update_steps(j$state, cops_or_dash(j$detail, "")))
+        cops_agent_update_steps(j$state, cops_or_dash(j$detail, ""),
+                                job = j))
     }
   }
 
@@ -1226,9 +1219,10 @@ cops_agent_actions_ui <- function(asset) {
       "Maintenance tab."),
     div(class = "cops-control-grid",
       cops_control_actions(
-        shiny::actionButton("agent_update_node", "Update Agent",
+        cops_action_button("agent_update_node", "Update Agent",
           icon = shiny::icon("upload"),
-          class = "btn btn-sm btn-primary"))))
+          class = "btn btn-sm btn-primary")),
+      shiny::uiOutput("agent_update_inline")))
 }
 
 #' Node drawer Agent tab content.

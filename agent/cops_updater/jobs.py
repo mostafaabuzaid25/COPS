@@ -124,9 +124,13 @@ if [ "$VER" = "latest" ]; then SPEC="$PKG"; else SPEC="$PKG==$VER"; fi
 CONF=/etc/cops-agent/pip-repo.conf
 INDEX=$(sed -n 's/^index_url=//p' $CONF 2>/dev/null | head -1)
 if [ -z "$INDEX" ]; then
-  KEY=$(tr -d '[:space:]' < /etc/cops-agent/repo.key 2>/dev/null)
+  # The dispatch may carry a short-TTL repo key (reproducible even when
+  # pip-repo.conf/repo.key are absent); the staged env file holds it.
+  KEY=""; [ -f $JOBS/$REQ.env ] && . $JOBS/$REQ.env && KEY="$REPO_KEY"
+  [ -z "$KEY" ] && KEY=$(tr -d '[:space:]' < /etc/cops-agent/repo.key 2>/dev/null)
   HOST=$(echo "$SERVER" | sed 's|^[a-z]*://||; s|/.*||')
-  INDEX="https://cops:$KEY@$HOST/pypi/simple"
+  SCHEME=$(echo "$SERVER" | sed 's|://.*||'); [ -z "$SCHEME" ] && SCHEME=https
+  INDEX="$SCHEME://cops:$KEY@$HOST/pypi/simple"
 fi
 export PIP_CERT=/etc/cops-agent/ca.crt PIP_DISABLE_PIP_VERSION_CHECK=1
 export PIP_INDEX_URL="$INDEX"
@@ -167,20 +171,30 @@ step "done"
 """
 
 
-def stage_update(request_id, package, desired_version, server):
+def stage_update(request_id, package, desired_version, server, repo_key=""):
     """Stage a detached pip update for ``package`` (cops-agent|cops-updater).
 
     Always a clean ``pip install --upgrade`` — pip resolves the package
     atomically, no partial remove state.  The transient unit outlives
-    the service restart it performs.
+    the service restart it performs.  ``repo_key`` (a short-TTL key the
+    management side mints per dispatch) is written to the job env file so
+    the download works even on nodes whose pip-repo.conf/repo.key are
+    missing — the update flow stays reproducible.
     """
     if package not in ("cops-agent", "cops-updater"):
         return {"accepted": False, "error": "unknown package %r" % package}
-    if not server:
+    if not server or "://" not in str(server):
         return {"accepted": False, "error": "no server configured"}
     ver = str(desired_version or "latest")
     if not re.match(r"^[A-Za-z0-9.\-+_]{1,64}$", ver):
         return {"accepted": False, "error": "invalid desired_version"}
+    if repo_key:
+        if not re.match(r"^repo-[A-Za-z0-9\-]{4,80}$", repo_key):
+            return {"accepted": False, "error": "invalid repo_key"}
+        envp = os.path.join(JOBS_DIR, request_id + ".env")
+        with open(envp, "w", encoding="utf-8") as f:
+            f.write("REPO_KEY=%s\n" % repo_key)
+        os.chmod(envp, 0o600)
     script = _write_script("update.sh", _UPDATE_SCRIPT)
     save_job(request_id, state="queued", op=package + ".update",
              target=ver,

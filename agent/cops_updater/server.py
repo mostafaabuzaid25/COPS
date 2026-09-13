@@ -198,10 +198,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     False, status="conflict",
                     message="update %s already in flight"
                     % open_job.get("request_id")), status=409)
+            # The dispatch's server is authoritative — agent.yml can carry
+            # a stale edge value until the heartbeat self-heal rewrites it.
+            srv = str(body.get("server") or "").strip() or \
+                self.server.cfg.server
             result = stage_update(
                 request_id, package,
                 body.get("desired_version") or body.get("version"),
-                self.server.cfg.server)
+                srv, repo_key=str(body.get("repo_key") or ""))
         else:
             params = None
             if operation == "agent.set_profile":

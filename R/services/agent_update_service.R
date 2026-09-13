@@ -159,18 +159,28 @@ cops_updater_job_status <- function(asset, request_id, timeout = 8L) {
   res
 }
 
-#' POST the update action over the node's registered routes — the updater
-#' API (:3837) first, the agent action endpoint (:3835) second so a
-#' mixed fleet during migration still converges.
+#' POST the update action to the cops-updater API (:3837) over the node's
+#' registered routes.  The body carries everything the staged pip install
+#' needs — a short-TTL repo key and the canonical edge URL — so the update
+#' is reproducible even on nodes whose pip-repo.conf/repo.key are missing
+#' or whose agent.yml still holds a stale server.  Nodes without a running
+#' updater (the RPM fleet) fail dispatch fast and take the manual
+#' install.sh --migrate path instead of a dead dnf transaction.
 cops_agent_dispatch_update <- function(asset, job_id, desired_version,
                                        channel) {
-  urls <- c(
-    cops_agent_url_candidates(asset, "/api/update-agent",
-                              port = cops_updater_port()),
-    cops_agent_url_candidates(asset, "/api/v1/agent/actions/update"))
+  urls <- cops_agent_url_candidates(asset, "/api/update-agent",
+                                    port = cops_updater_port())
   if (!length(urls)) {
     return(list(ok = FALSE, message = "no agent route"))
   }
+  # A fresh short-TTL repo key rides inside the request — the updater
+  # stages it for the pip download, so the package fetch always has a
+  # credential even when the node's on-disk key is absent or revoked.
+  repo_key <- tryCatch(
+    cops_repo_key_create(note = sprintf("update %s", job_id),
+                         created_by = "agent-update",
+                         ttl_sec = 3600L)$key,
+    error = function(e) "")
   body <- jsonlite::toJSON(list(
     operation = "agent.update",
     request_id = job_id,
@@ -178,7 +188,10 @@ cops_agent_dispatch_update <- function(asset, job_id, desired_version,
     issued_at = as.numeric(Sys.time()),
     expires_at = as.numeric(Sys.time()) + 300,
     desired_version = desired_version,
-    channel = channel), auto_unbox = TRUE)
+    channel = channel,
+    server = cops_or_dash(tryCatch(cops_mgmt_edge(),
+                                   error = function(e) ""), ""),
+    repo_key = repo_key), auto_unbox = TRUE)
   tls <- cops_agent_tls(asset)
   last_msg <- "agent refused update"
   for (url in urls) {
@@ -338,7 +351,10 @@ cops_agent_update_jobs_refresh <- function(asset, con = NULL) {
   for (i in seq_len(nrow(open))) {
     job <- as.list(open[i, , drop = FALSE])
     res <- cops_updater_job_status(asset, job$job_id, timeout = 8L)
-    pj <- if (isTRUE(res$ok)) res$output$job %||% NULL else NULL
+    # Updater envelope is {ok, data:{job}}; the legacy action-status
+    # endpoint returned {ok, job} — accept either nesting.
+    pj <- if (isTRUE(res$ok))
+      res$output$job %||% res$output$data$job %||% NULL else NULL
     # Registry timestamps are ISO ("YYYY-MM-DDTHH:MM:SSZ"); rows touched by
     # raw SQL may carry sqlite's "YYYY-MM-DD HH:MM:SS" — accept both.
     parse_ts <- function(x) {
@@ -529,8 +545,11 @@ cops_agent_update_jobs_reconcile <- function(max_assets = 32L,
                                              budget_s = 120L) {
   con <- cops_registry_db(); cops_registry_init(con)
   on.exit(cops_registry_close(con))
+  # FIFO by oldest open job per asset — an unordered DISTINCT returns the
+  # same 32 rows every pass, so beyond-cap assets starve forever.
   open <- tryCatch(cops_registry_query(con, sprintf(
-    "SELECT DISTINCT asset_id FROM update_jobs WHERE state NOT IN (%s)",
+    paste0("SELECT asset_id, MIN(created_at) AS first_open FROM update_jobs ",
+           "WHERE state NOT IN (%s) GROUP BY asset_id ORDER BY first_open"),
     paste(sprintf("'%s'", AGENT_UPDATE_TERMINAL), collapse = ","))),
     error = function(e) NULL)
   if (is.null(open) || !nrow(open)) return(invisible(0L))
@@ -581,6 +600,28 @@ cops_agent_update_manual_start <- function(asset, job_id,
             shQuote(payload)),
     paste0(prefix, ".out"), paste0(prefix, ".err"),
     paste0(prefix, ".pid"))
+}
+
+#' Newest cops-agent version published to the package repo — the source
+#' of truth for "latest" on dev builds (the releases table only tracks
+#' registered production/canary releases).  "" when unreadable.
+cops_agent_latest_published_version <- function() {
+  pkg_dir <- file.path(
+    Sys.getenv("COPS_AGENT_REPO_DIR", "/var/lib/cops/agent-repo"),
+    "pypi", "packages")
+  whl <- basename(Sys.glob(file.path(pkg_dir, "cops_agent-*.whl")))
+  vers <- sub("^cops_agent-([^-]+)-.*$", "\\1", whl)
+  vers <- vers[grepl("^[0-9]", vers)]
+  if (!length(vers)) return("")
+  vers[order(numeric_version(sub("\\.dev(\\d+)$", ".0.\\1", vers)),
+             decreasing = TRUE)][1]
+}
+
+#' Version equality across packaging eras — the RPM agent reported
+#' "1.1.0-0.dev10" where pip reports "1.1.0.dev10" for the same build.
+cops_agent_version_eq <- function(a, b) {
+  norm <- function(x) gsub("-0\\.", ".", cops_registry_str(x %||% ""))
+  identical(norm(a), norm(b))
 }
 
 #' One SSH hop to a node running the remote installer command — extracted
@@ -638,10 +679,32 @@ cops_agent_update_manual <- function(asset, job_id,
   remote <- sprintf(paste0(
     "rc=1; for e in %s; do ",
     "curl -fsSLk --connect-timeout 10 \"$e/install.sh\" ",
-    "-o /tmp/.cops-agent-install.sh ",
-    "&& bash /tmp/.cops-agent-install.sh --migrate && rc=0 && break; ",
+    "-o /tmp/.cops-agent-install.sh || continue; ",
+    "for try in 1 2; do ",
+    "bash /tmp/.cops-agent-install.sh --migrate || continue; ",
+    # Assert the migrated end-state — a run that leaves the RPM/privd in
+    # place while pip lands is a partial install, not a migration.
+    "rpm -q cops-target-agent >/dev/null 2>&1 && continue; ",
+    "systemctl is-active --quiet cops-updater || continue; ",
+    "rc=0; break; done; [ $rc = 0 ] && break; ",
     "done; rm -f /tmp/.cops-agent-install.sh; exit $rc"),
     paste(edges, collapse = " "))
+  # Resolve "latest" against the published wheel index so verification
+  # compares a concrete version — accepting any healthy answer credited a
+  # job whose install silently never ran (the pre-update agent answers
+  # fine while the migrate is still mid-flight).
+  want <- as.character(desired_version %||% "latest")
+  if (identical(want, "latest"))
+    want <- cops_agent_latest_published_version()
+  pre_ver <- cops_registry_str(asset$installed_version %||% "")
+  version_ok <- function(v) {
+    v <- cops_registry_str(v %||% "")
+    if (!nzchar(v) || identical(v, "?")) return(FALSE)
+    if (nzchar(want)) return(cops_agent_version_eq(v, want))
+    # "latest" unresolvable (repo unreadable): require the version to at
+    # least differ from what ran before the install.
+    !identical(v, pre_ver)
+  }
   last_err <- "manual update failed"
   for (host in hosts) {
     install_started <- Sys.time()
@@ -664,12 +727,17 @@ cops_agent_update_manual <- function(asset, job_id,
                                      timeout = 8L)
       if (isTRUE(ver$ok) && isTRUE(health$ok)) {
         v <- as.character(ver$output$version %||% "?")
-        tryCatch(cops_registry_upsert_asset(list(
-          asset_id = asset$asset_id,
-          installed_version = cops_registry_str(v))), error = function(e) NULL)
-        return(list(ok = TRUE,
-                    message = sprintf("%s updated to %s via %s",
-                                      host, v, edge)))
+        if (version_ok(v)) {
+          tryCatch(cops_registry_upsert_asset(list(
+            asset_id = asset$asset_id,
+            installed_version = cops_registry_str(v))),
+            error = function(e) NULL)
+          return(list(ok = TRUE,
+                      message = sprintf("%s updated to %s via %s",
+                                        host, v, edge)))
+        }
+        # Healthy but still the old build — the staged install/restart is
+        # still in flight; keep polling until the deadline.
       }
       fresh <- tryCatch(cops_registry_get_asset(asset$asset_id),
                         error = function(e) NULL)
@@ -677,9 +745,7 @@ cops_agent_update_manual <- function(asset, job_id,
       fts <- suppressWarnings(as.numeric(as.POSIXct(
         as.character(fresh$last_seen %||% ""), tz = "UTC")))
       if (nzchar(fv) && !is.na(fts) &&
-          fts > as.numeric(install_started) - 30 &&
-          (identical(desired_version, "latest") ||
-           identical(fv, desired_version))) {
+          fts > as.numeric(install_started) - 30 && version_ok(fv)) {
         return(list(ok = TRUE, message = sprintf(
           "%s updated to %s via %s (heartbeat-verified)", host, fv, edge)))
       }
