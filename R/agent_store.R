@@ -660,7 +660,15 @@ cops_agent_status_label <- function(a) {
   if (cert_days < 30) return("Certificate Expiring")
   if (is.finite(age) && age > offline_sec) return("Offline")
   if (is.finite(age) && age > stale_sec) return("Stale")
-  if (nzchar(dv) && !identical(dv, iv)) return("Update Available")
+  # "latest" is a moving target — resolve it against the published wheels
+  # or every agent shows Update Available forever.
+  if (nzchar(dv)) {
+    want <- if (identical(dv, "latest"))
+      cops_agent_latest_published() else dv
+    norm <- function(x) gsub("-0\\.", ".", cops_registry_str(x %||% ""))
+    if (nzchar(want) && !identical(norm(want), norm(iv)))
+      return("Update Available")
+  }
   if (identical(status, "healthy") || is.finite(age) && age <= stale_sec)
     return("Healthy")
   "Stale"
@@ -698,6 +706,24 @@ cops_agent_update_job_create <- function(asset_id, requested_by,
   cops_agent_update_journal(job_id, "QUEUED",
                             "update job created", con)
   job_id
+}
+
+#' Newest published cops-agent wheel version, memoized ~30s — fleet
+#' status labelling calls this per row and cannot stat the repo each time.
+.cops_latest_pub_cache <- new.env(parent = emptyenv())
+cops_agent_latest_published <- function() {
+  now <- Sys.time()
+  cached <- .cops_latest_pub_cache$v
+  if (!is.null(cached) &&
+      as.numeric(difftime(now, .cops_latest_pub_cache$t,
+                          units = "secs")) < 30)
+    return(cached)
+  v <- if (exists("cops_agent_latest_published_version"))
+    tryCatch(cops_agent_latest_published_version(), error = function(e) "")
+    else ""
+  .cops_latest_pub_cache$v <- v
+  .cops_latest_pub_cache$t <- now
+  v
 }
 
 cops_agent_update_job_state <- function(job_id, state, detail = "",

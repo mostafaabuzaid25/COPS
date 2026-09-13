@@ -538,7 +538,11 @@ cops_agent_fleet_display <- function(agents, aliases_map = NULL) {
     }, character(1)),
     `Agent` = cops_or_dash_vec(colv("agent_version")),
     Installed = cops_or_dash_vec(colv("installed_version")),
-    Release = cops_or_dash_vec(colv("desired_version")),
+    Release = vapply(colv("desired_version"), function(v) {
+      if (identical(cops_registry_str(v %||% ""), "latest"))
+        cops_or_dash(cops_agent_latest_published(), "latest")
+      else cops_or_dash(v)
+    }, character(1)),
     Channel = cops_or_dash_vec(colv("update_channel")),
     Policy = cops_or_dash_vec(colv("update_policy")),
     `Last Seen` = vapply(seq_len(nrow(agents)), function(i)
@@ -1112,7 +1116,11 @@ cops_agent_detail_ui <- function(detail, show_actions = FALSE) {
     cops_ds_kv("Update channel", cops_or_dash(a$update_channel)),
     cops_ds_kv("Update policy", cops_or_dash(a$update_policy)),
     cops_ds_kv("Installed", cops_or_dash(a$installed_version)),
-    cops_ds_kv("Available", cops_or_dash(a$desired_version)))
+    cops_ds_kv("Available", {
+      dv <- cops_registry_str(a$desired_version %||% "")
+      if (identical(dv, "latest"))
+        cops_or_dash(cops_agent_latest_published(), "latest")
+      else cops_or_dash(dv)}))
 
   caps_ui <- NULL
   if (!is.null(caps)) {

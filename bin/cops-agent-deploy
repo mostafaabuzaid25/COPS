@@ -7,7 +7,10 @@
 #
 #   cops-agent-deploy [options] host [host...]
 #
-#   -P N        parallel installs (default 8)
+#   -P N        parallel installs (default 30)
+#   -t SECONDS  per-host timeout for the whole install (default 600);
+#               a stalled node forfeits its slot instead of hanging the
+#               batch
 #   -r ROLE     node role (default compute; also: cpu gpu storage
 #               management cluster-head cluster-login login controller
 #               vm-guest hypervisor generic)
@@ -25,9 +28,10 @@
 
 set -u
 COPS_BASE="${COPS_BASE:-/opt/COPS}"
-PARALLEL=8
+PARALLEL=30
 ROLE=compute
 MIGRATE=0
+HOST_TIMEOUT="${COPS_DEPLOY_HOST_TIMEOUT:-600}"
 # Default server: COPS_AGENT_SERVER env, then site.yml mgmt_edge, then the
 # neutral fabric alias.
 SITE_YML="${COPS_SITE_YML:-$COPS_BASE/config/site.yml}"
@@ -37,7 +41,7 @@ if [ -z "$SERVER" ] && [ -r "$SITE_YML" ]; then
               "$SITE_YML" | head -1 | tr -d '[:space:]')"
 fi
 [ -n "$SERVER" ] || SERVER="https://copsmgmt:3836"
-SSH="ssh -o BatchMode=yes -o ConnectTimeout=8"
+SSH="ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=10 -o ServerAliveCountMax=2"
 INSTALL_URL_PATH="/install.sh"
 
 usage() { sed -n '2,22p' "$0"; exit "${1:-0}"; }
@@ -47,6 +51,7 @@ PRINT_ONLY=0
 while [ $# -gt 0 ]; do
     case "$1" in
         -P) PARALLEL="$2"; shift 2 ;;
+        -t) HOST_TIMEOUT="$2"; shift 2 ;;
         -r|-p) ROLE="$2"; shift 2 ;;
         -s) SERVER="$2"; shift 2 ;;
         --print) PRINT_ONLY=1; shift ;;
@@ -104,19 +109,22 @@ install_one() {
     # Download-then-run: `curl | bash` masks a failed fetch (bash exits 0
     # on empty stdin) — only credit the install when curl AND the
     # installer both succeed.
-    out="$($SSH "$1" \
+    out="$(timeout "$HOST_TIMEOUT" $SSH "$1" \
         "curl -fsSLk '$SERVER$INSTALL_URL_PATH' -o /tmp/.cops-install.sh \
          && bash /tmp/.cops-install.sh '$COPS_REPO_KEY' '$ROLE' $MIGRATE_FLAG; \
          rc=\$?; rm -f /tmp/.cops-install.sh; exit \$rc" \
         2>&1 | tail -3)"
     [ -n "$out" ] && printf '%s\n' "$out" | sed "s/^/$1: /"
-    case "$($SSH "$1" 'systemctl is-active cops-agent' 2>/dev/null)" in
+    # A still-running legacy agent is NOT success — migrate requires the
+    # new updater unit too (RPM removal alone leaves cops-agent active).
+    case "$(timeout 30 $SSH "$1" \
+        'systemctl is-active cops-agent cops-updater' 2>/dev/null | sort -u)" in
         active) echo "$1: OK" ;;
         *) echo "$1: NOT-ACTIVE" ;;
     esac
 }
 export -f install_one
-export SSH INSTALL_URL_PATH
+export SSH INSTALL_URL_PATH HOST_TIMEOUT
 
 printf '%s\n' "${HOSTS[@]}" | xargs -P "$PARALLEL" -I {} \
     bash -c 'install_one "$@"' _ {}
