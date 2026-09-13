@@ -2,12 +2,17 @@
 #
 # Manual and automatic updates converge on ONE engine:
 #   update job (registry) -> POST /api/v1/agent/actions/update -> cops-privd
-#   -> dnf update -y cops-target-agent -> verify reconnect+version+health.
+#   -> staged transient systemd unit (dnf remove + install staged rpm +
+#      service restart, survives the privd/agent restart it performs)
+#   -> verify: heartbeat carrying the desired version, or agent API
+#      version+health when reachable.
 #
 # DNF is never run by the management host and the package name is never a
 # remote parameter — the agent's privileged broker owns the fixed operation.
-# Success requires reconnection + expected version + health + snapshot —
-# a zero dnf exit code alone is never final success.
+# Success requires reconnection + expected version + health — a zero dnf
+# exit code alone is never final success.  Jobs never time out while a
+# heartbeat can still prove the outcome; a silent agent waits to the
+# offline threshold before UNCONFIRMED.
 
 AGENT_UPDATE_STATES <- c("QUEUED", "DISPATCHED", "ACCEPTED", "DOWNLOADING",
                          "INSTALLING", "RESTARTING", "VERIFYING", "SUCCESS",
@@ -305,10 +310,40 @@ cops_agent_update_jobs_refresh <- function(asset, con = NULL) {
                                 query = sprintf("request_id=%s",
                                   utils::URLencode(as.character(job$job_id))))
     pj <- if (isTRUE(res$ok)) res$output$job %||% NULL else NULL
-    dispatched_at <- as.POSIXct(job$dispatched_at %||% job$created_at %||% NA,
-                                format = "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+    # Registry timestamps are ISO ("YYYY-MM-DDTHH:MM:SSZ"); rows touched by
+    # raw SQL may carry sqlite's "YYYY-MM-DD HH:MM:SS" — accept both.
+    parse_ts <- function(x) {
+      t <- suppressWarnings(as.POSIXct(x, format = "%Y-%m-%dT%H:%M:%SZ",
+                                     tz = "UTC"))
+      if (is.na(t)) t <- suppressWarnings(as.POSIXct(
+        x, format = "%Y-%m-%d %H:%M:%S", tz = "UTC"))
+      t
+    }
+    dispatched_at <- parse_ts(job$dispatched_at %||% job$created_at %||% NA)
     age <- if (is.na(dispatched_at)) Inf else
       as.numeric(difftime(now, dispatched_at, units = "secs"))
+    # Heartbeat evidence is authoritative and needs no agent API at all —
+    # the whole point of a manual/dark update is that :3835 may never
+    # answer.  A post-dispatch beat carrying the desired version is
+    # SUCCESS; for "latest" jobs a post-dispatch beat from a restarted
+    # process (agent_uptime_s < job age) proves the update ran its course.
+    want <- cops_registry_str(job$desired_version %||% "")
+    iv <- cops_registry_str(asset$installed_version %||% "")
+    ls_ts <- parse_ts(asset$last_seen %||% NA)
+    beat_after_dispatch <- !is.na(ls_ts) && !is.na(dispatched_at) &&
+      as.numeric(difftime(ls_ts, dispatched_at, units = "secs")) > -30
+    up <- suppressWarnings(as.numeric(asset$agent_uptime_s %||% NA))
+    restarted <- is.finite(up) && is.finite(age) && up < max(age - 15, 0)
+    version_match <- !is.na(want) && nzchar(want) &&
+      !identical(want, "latest") && !is.na(iv) && identical(iv, want)
+    if (beat_after_dispatch &&
+        (version_match ||
+         (identical(want, "latest") && restarted &&
+          !is.na(iv) && nzchar(iv)))) {
+      cops_agent_update_job_state(job$job_id, "SUCCESS",
+        sprintf("heartbeat verified version=%s", iv), con = con)
+      next
+    }
     # One manual attempt per job: channel flips to 'manual' when the
     # fallback is launched, which also stops reconcile re-launching it.
     is_manual <- identical(as.character(job$channel %||% ""), "manual")
@@ -363,6 +398,8 @@ cops_agent_update_jobs_refresh <- function(asset, con = NULL) {
       if (is_manual) {
         # The manual worker writes the terminal state itself; reconcile
         # settles it only if the worker died or its result never verified.
+        # Heartbeat evidence at the top of the loop already settled any
+        # job whose agent came back beating the desired version.
         if (is.finite(age) && age > 900) {
           if (agent_up) {
             cops_agent_update_job_state(job$job_id, "FAILED",
@@ -376,10 +413,29 @@ cops_agent_update_jobs_refresh <- function(asset, con = NULL) {
         }
         next
       }
-      if (is.finite(age) && age > 600) {
-        if (!launch_manual("no privd job record on agent")) {
+      # Wait-for-heartbeat policy — a privd-less job is never timed out on
+      # the API poll alone:
+      #   * agent still beating the OLD version: the update either never
+      #     started or finished without taking.  A restart detected via
+      #     agent_uptime_s, or a long grace window, -> manual fallback.
+      #   * agent fully dark since dispatch: mid remove+install or dead —
+      #     keep waiting until the beat gap exceeds the offline threshold.
+      if (beat_after_dispatch) {
+        still_old <- !is.na(iv) && nzchar(iv) &&
+          !(identical(want, "latest") || identical(iv, want))
+        if (still_old && ((restarted && age > 180) ||
+                          (is.finite(age) && age > 900))) {
+          launch_manual(sprintf(
+            "agent still reports version=%s; no privd job record", iv))
+        }
+      } else if (is.finite(age) && age > 900) {
+        offline <- as.numeric(cops_site()$agent_offline_sec %||% 7200)
+        dark <- if (is.na(ls_ts)) Inf else
+          as.numeric(difftime(now, ls_ts, units = "secs"))
+        if (dark > offline &&
+            !launch_manual("no privd record and no heartbeat since dispatch")) {
           cops_agent_update_job_state(job$job_id, "UNCONFIRMED",
-            "no privd job record on agent", con = con)
+            "no privd record and no heartbeat since dispatch", con = con)
         }
       }
       next
@@ -388,7 +444,14 @@ cops_agent_update_jobs_refresh <- function(asset, con = NULL) {
     if (st == "queued") {
       cops_agent_update_job_state(job$job_id, "ACCEPTED", "", con = con)
     } else if (st == "running") {
-      cops_agent_update_job_state(job$job_id, "INSTALLING", "", con = con)
+      # The staged update script reports its phase in the job detail —
+      # map it onto the lifecycle so the UI shows real progress.
+      pjd <- substr(as.character(pj$detail %||% ""), 1, 200)
+      phase <- if (grepl("restarting services", pjd)) "RESTARTING" else
+        if (grepl("dnf (remove|install)", pjd)) "INSTALLING" else
+        if (grepl("metadata|download|staged as", pjd)) "DOWNLOADING" else
+        "INSTALLING"
+      cops_agent_update_job_state(job$job_id, phase, pjd, con = con)
     } else if (st == "failed") {
       detail <- substr(as.character(
         pj$detail %||% "dnf transaction failed"), 1, 500)

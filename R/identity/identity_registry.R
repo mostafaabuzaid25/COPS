@@ -280,6 +280,7 @@ ASSET_COLUMNS <- c(
   "status", "last_seen", "last_identity_refresh", "last_snapshot",
   "update_channel", "update_policy", "desired_version",
   "installed_version", "last_update_job", "last_update_result",
+  "agent_uptime_s",
   "routes_json", "capabilities_json", "health_json", "virt_json",
   "created_at", "updated_at")
 

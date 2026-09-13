@@ -170,6 +170,82 @@ cops_registry_close(con)
 expect(is.numeric(done) || is.integer(done),
        "reconcile returns the swept asset count")
 
+# Heartbeat-verified success: privd and the agent API are both dark, but a
+# post-dispatch beat already carries the desired version -> SUCCESS.
+con <- cops_registry_db(); cops_registry_init(con)
+cops_registry_exec(con,
+  "INSERT INTO update_jobs (job_id, asset_id, requested_by,
+    desired_version, channel, state, detail, created_at, dispatched_at)
+   VALUES ('upd-hb-ok','node-upd1','t','1.1.0-0.dev9','production',
+           'DISPATCHED','rid', datetime('now','-400 seconds'),
+           datetime('now','-400 seconds'))", list())
+cops_registry_upsert_asset(list(
+  asset_id = "node-upd1", installed_version = "1.1.0-0.dev9",
+  last_seen = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")),
+  con)
+cops_agent_get_first <- function(asset, path, timeout = 8L, query = "") {
+  list(ok = FALSE, output = "curl: (7) connection refused")
+}
+cops_agent_update_jobs_refresh(
+  cops_registry_get_asset("node-upd1", con), con = con)
+j <- cops_registry_query(con,
+  "SELECT state, detail FROM update_jobs WHERE job_id='upd-hb-ok'", list())
+expect_equal(j$state[1], "SUCCESS",
+             "post-dispatch heartbeat with desired version settles SUCCESS")
+expect(grepl("heartbeat verified", j$detail[1]),
+       "success detail names the heartbeat evidence")
+
+# Wait-for-heartbeat: still beating the OLD version but the process
+# restarted after dispatch (uptime < job age) -> update ran its course
+# without taking -> manual fallback, not a silent timeout.
+cops_registry_exec(con,
+  "INSERT INTO update_jobs (job_id, asset_id, requested_by,
+    desired_version, channel, state, detail, created_at, dispatched_at)
+   VALUES ('upd-hb-old','node-upd1','t','1.1.0-0.dev9','production',
+           'DISPATCHED','rid', datetime('now','-400 seconds'),
+           datetime('now','-400 seconds'))", list())
+cops_registry_upsert_asset(list(
+  asset_id = "node-upd1", installed_version = "1.1.0-0.dev8",
+  agent_uptime_s = "120",
+  last_seen = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")),
+  con)
+env$manual_started <- NULL
+cops_agent_update_manual_start <- function(asset, job_id, desired_version) {
+  env$manual_started <- job_id; TRUE
+}
+cops_agent_update_jobs_refresh(
+  cops_registry_get_asset("node-upd1", con), con = con)
+j <- cops_registry_query(con,
+  "SELECT state, channel FROM update_jobs WHERE job_id='upd-hb-old'",
+  list())
+expect_equal(env$manual_started, "upd-hb-old",
+             "restarted agent still on old version triggers manual fallback")
+expect_equal(j$channel[1], "manual",
+             "job channel flipped to manual")
+
+# Agent fully dark since dispatch (mid remove+install or dead): stays open
+# until the beat gap exceeds the offline threshold — never an early FAILED.
+cops_registry_exec(con,
+  "INSERT INTO update_jobs (job_id, asset_id, requested_by,
+    desired_version, channel, state, detail, created_at, dispatched_at)
+   VALUES ('upd-hb-dark','node-upd1','t','1.1.0-0.dev9','production',
+           'DISPATCHED','rid', datetime('now','-400 seconds'),
+           datetime('now','-400 seconds'))", list())
+cops_registry_upsert_asset(list(
+  asset_id = "node-upd1",
+  last_seen = format(Sys.time() - 3600, "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")),
+  con)
+env$manual_started <- NULL
+cops_agent_update_jobs_refresh(
+  cops_registry_get_asset("node-upd1", con), con = con)
+j <- cops_registry_query(con,
+  "SELECT state FROM update_jobs WHERE job_id='upd-hb-dark'", list())
+expect_equal(j$state[1], "DISPATCHED",
+             "dark agent inside the offline window keeps the job open")
+expect(is.null(env$manual_started),
+       "no manual fallback while the agent may still be mid-transaction")
+cops_registry_close(con)
+
 # --- Packaging invariants ------------------------------------------------------
 spec_lines <- readLines(file.path(repo, "packaging", "rpm",
                                   "cops-target-agent.spec"), warn = FALSE)

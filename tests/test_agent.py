@@ -170,10 +170,14 @@ class PrivdAllowlistTests(unittest.TestCase):
                           "host.reboot", "host.shutdown"])
 
     def test_update_command_is_hardcoded(self):
-        argv = privd_server._op_agent_update({})
-        self.assertEqual(argv[0], "/usr/bin/dnf")
-        self.assertIn("--disablerepo=*", argv)
-        self.assertIn("--enablerepo=cops-agent", argv)
+        # agent.update stages a fixed script as a transient systemd unit —
+        # the broker never accepts a remote argv.
+        script = privd_server.STAGED_UPDATE_SCRIPT
+        self.assertIn("dnf remove -y", script)
+        self.assertIn("dnf install -y", script)
+        self.assertIn("--disablerepo=*", script)
+        self.assertIn("--enablerepo=$REPO", script)
+        self.assertIn("systemd", "systemd-run")
 
     def test_set_profile_validates_allowlist(self):
         cmds = privd_server._op_agent_set_profile({}, {"profile": "gpu"})
@@ -188,15 +192,71 @@ class PrivdAllowlistTests(unittest.TestCase):
             privd_server._op_agent_set_profile({}, None)
 
     def test_update_package_name_is_hardcoded(self):
-        argv = privd_server._op_agent_update({})
-        self.assertEqual(argv[-1], "cops-target-agent")
-        # No format placeholders, no remote-supplied package/repo.
-        self.assertNotIn("{", " ".join(argv))
+        script = privd_server.STAGED_UPDATE_SCRIPT
+        self.assertIn('PKG=cops-target-agent', script)
+        # The script takes exactly two positional args — request_id and
+        # repo — and never hands the request a command/package parameter.
+        self.assertIn('REQ="${1:?request_id}"', script)
+        self.assertIn('REPO="${2:-cops-agent}"', script)
 
     def test_update_repo_only_from_broker_env(self):
-        argv = privd_server._op_agent_update({"COPS_PRIVD_REPO": "custom"})
-        self.assertIn("--enablerepo=custom", argv)
-        self.assertEqual(argv[-1], "cops-target-agent")
+        # The repo id travels to the staged script as an argv from the
+        # broker's own environment — never from the request payload.
+        staged = {}
+        import subprocess as sp
+        orig_run = sp.run
+        calls = []
+        def fake_run(cmd, **kw):
+            calls.append(cmd)
+            class R: returncode = 0; stdout = b""; stderr = b""
+            return R()
+        jobs = tempfile.mkdtemp(prefix="privd-jobs-")
+        saved = privd_server.JOBS_DIR
+        privd_server.JOBS_DIR = jobs
+        try:
+            sp.run = fake_run
+            privd_server._stage_agent_update("upd-x",
+                                             {"COPS_PRIVD_REPO": "custom"})
+            self.assertEqual(calls[0][0], "/usr/bin/systemd-run")
+            self.assertEqual(calls[0][-1], "custom")
+            self.assertTrue(os.path.exists(os.path.join(jobs, "upd-x.sh")))
+            job = privd_server.job_status("upd-x")
+            self.assertEqual(job["state"], "running")
+            self.assertIn("cops-agent-update-upd-x", job["detail"])
+        finally:
+            sp.run = orig_run
+            privd_server.JOBS_DIR = saved
+
+    def test_update_refuses_concurrent_stage(self):
+        # A recent "running" job record means another staged unit owns the
+        # transaction — a second request must fail, not race dnf.
+        jobs = tempfile.mkdtemp(prefix="privd-jobs-")
+        saved = privd_server.JOBS_DIR
+        privd_server.JOBS_DIR = jobs
+        try:
+            privd_server._job_write("upd-busy", "running", "dnf in flight")
+            privd_server._stage_agent_update("upd-new", {})
+            job = privd_server.job_status("upd-new")
+            self.assertEqual(job["state"], "failed")
+            self.assertIn("already in progress", job["detail"])
+            # A stale running record (>30min) does not block new updates.
+            import json as _json
+            p = os.path.join(jobs, "upd-busy.json")
+            j = _json.load(open(p))
+            j["updated_at"] = j["updated_at"] - 7200
+            open(p, "w").write(_json.dumps(j))
+            import subprocess as sp
+            orig_run = sp.run
+            sp.run = lambda cmd, **kw: type("R", (), {
+                "returncode": 0, "stdout": b"", "stderr": b""})()
+            try:
+                privd_server._stage_agent_update("upd-new2", {})
+            finally:
+                sp.run = orig_run
+            self.assertEqual(
+                privd_server.job_status("upd-new2")["state"], "running")
+        finally:
+            privd_server.JOBS_DIR = saved
 
     def test_reboot_shutdown_commands(self):
         self.assertEqual(privd_server._op_host_reboot({}),

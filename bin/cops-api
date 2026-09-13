@@ -444,6 +444,7 @@ def _edge_heartbeat(payload):
             "health_json": (
                 json.dumps(payload["health"])
                 if payload.get("health") is not None else None),
+            "agent_uptime_s": payload.get("agent_uptime_s"),
             "virt_json": (
                 json.dumps(payload["virtualization"])
                 if payload.get("virtualization") is not None else None),

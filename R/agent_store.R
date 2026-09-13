@@ -464,6 +464,7 @@ cops_agent_heartbeat <- function(payload) {
       payload$certificate_fingerprint),
     capabilities_json = payload$capabilities %||% NULL,
     health_json = payload$health %||% NULL,
+    agent_uptime_s = cops_registry_str(payload$agent_uptime_s),
     virt_json = payload$virtualization %||% NULL,
     status = status, last_seen = now), con)
 

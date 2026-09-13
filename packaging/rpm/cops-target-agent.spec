@@ -11,7 +11,7 @@
 
 Name:           cops-target-agent
 Version:        1.1.0
-Release:        0.dev9%{?dist}
+Release:        0.dev10%{?dist}
 Summary:        COPS Target Agent — telemetry, identity and lifecycle agent
 License:        Proprietary
 URL:            https://copmgmt/cops-repo
@@ -121,6 +121,17 @@ fi
 /usr/share/cops-agent/VERSION
 
 %changelog
+* Sat Sep 12 2026 COPS Team <ops@copmgmt> - 1.1.0-0.dev10
+- agent.update is staged as a transient systemd unit performing
+  `dnf remove` + install of a locally staged rpm + service restart —
+  it survives the privd/agent restart the transaction performs, and the
+  staged script writes the terminal job record itself.  The package is
+  pre-downloaded before the remove so the agentless window has no repo
+  dependency; agent.yml is preserved across the erase; concurrent
+  updates are refused while one is in flight.
+- Heartbeat payload carries agent_uptime_s so the management side can
+  prove a mid-update restart from beats alone.
+
 * Fri Sep 12 2026 COPS Team <ops@copmgmt> - 1.1.0-0.dev9
 - Fleet self-heal: portless `server:` values default to the edge port
   instead of 443; heartbeats fall back to the repo file's recorded edge

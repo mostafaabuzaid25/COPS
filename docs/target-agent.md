@@ -205,15 +205,30 @@ job failure (`FAILED`/`UNCONFIRMED`/`ROLLED_BACK`) clears
 `POST /api/v1/agents/<asset_id>/update` creates a registry job
 (`QUEUED → DISPATCHED → … → VERIFYING → SUCCESS|FAILED|UNCONFIRMED`).
 The agent validates the request (auth, target, expiry, replay), then asks
-`cops-privd` for the fixed `agent.update`.  Success requires agent
-reconnect + expected version + health — a zero dnf exit code alone is
-never success; a vanished agent is `UNCONFIRMED`.
+`cops-privd` for the fixed `agent.update`.  privd does NOT run dnf in a
+broker thread — the package's own scriptlets restart cops-privd
+mid-transaction and would kill the job before it could record an
+outcome.  Instead privd stages the update as a **transient systemd unit**
+(`cops-agent-update-<request_id>`) that survives the restart it performs:
+refresh repo metadata → pre-download the rpm into the job dir → `dnf
+remove` → `dnf install` of the staged file → restore `agent.yml` →
+re-enable + restart both services → write the terminal job record.  A
+second update while one is in flight is refused.  On the management side
+success requires agent reconnect + expected version + health — a zero
+dnf exit code alone is never success; a vanished agent is `UNCONFIRMED`.
 
 The dispatch tries every registered route in order (fqdn → ssh_host →
 os_hostname → inventory_name), so a name the agent certificate does not
-cover no longer sinks the action.  When the API path cannot deliver the
-update — dispatch failure, a failed privd job, or no job record after
-600s — a **manual SSH fallback** runs once per job: a detached worker
+cover no longer sinks the action.  Reconciliation is
+**heartbeat-driven, not a fixed timeout**: a post-dispatch beat carrying
+the desired version settles `SUCCESS` even when privd and the agent API
+are unreachable; a beat showing the process restarted
+(`agent_uptime_s` < job age) but still on the old version proves the
+update ran its course without taking and triggers fallback; an agent
+that goes fully dark mid-transaction waits to the offline threshold
+before `UNCONFIRMED`.  When the API path cannot deliver the
+update — dispatch failure, a failed privd job, or a stalled update — a
+**manual SSH fallback** runs once per job: a detached worker
 (`bin/cops-collect agent-update-manual`) SSHes to the node and re-runs
 the edge installer in `--upgrade` mode, which refreshes the package on
 dnf *and* tarball installs while preserving enrollment.  The worker

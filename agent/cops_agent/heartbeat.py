@@ -104,6 +104,10 @@ def heartbeat_payload(cfg, identity_fn, health_fn):
         "virtualization": ident.get("virtualization"),
         "certificate_fingerprint": _cert_fingerprint(cfg.cert_file),
         "health": health.get("status", "unknown"),
+        # Process uptime — reconcile uses it to prove an agent restarted
+        # mid-update (uptime < job age), the heartbeat-only evidence path
+        # for nodes whose agent API is unreachable.
+        "agent_uptime_s": health.get("uptime_s"),
         "collectors": health.get("collectors"),
     }
 

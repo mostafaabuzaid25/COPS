@@ -277,7 +277,8 @@ cops_agent_update_steps <- function(job_state, message = "") {
     if (failed) cops_ds_alert(
       sprintf("Update %s%s", tolower(cops_or_dash(job_state, "failed")),
               if (nzchar(message)) paste0(": ", message) else ""),
-      kind = "bad") else NULL)
+      kind = "bad") else if (nzchar(message)) div(
+        class = "cops-agent-step-detail text-muted", message))
 }
 
 # ---------------------------------------------------------------------------
@@ -1139,7 +1140,7 @@ cops_agent_detail_ui <- function(detail, show_actions = FALSE) {
                   "UNCONFIRMED", "ROLLED_BACK")) {
       update_progress <- cops_ds_card(title = "Update progress",
                                       compact = TRUE,
-        cops_agent_update_steps(j$state, cops_or_dash(j$message, "")))
+        cops_agent_update_steps(j$state, cops_or_dash(j$detail, "")))
     }
   }
 
