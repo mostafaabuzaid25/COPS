@@ -87,7 +87,8 @@ COPS_INVENTORY_DISPLAY <- c("HOSTNAME", "RACK", "RU", "HEIGHT",
 #' ignored entirely for CSV sync (display still shows their last data).
 cops_inventory_agent_live <- function(a) {
   status <- tolower(cops_registry_str(a$status) %||% "")
-  if (status %in% c("enrollment_pending", "revoked", "offline")) {
+  if (status %in% c("enrollment_pending", "inventory_only", "slurm_only",
+                    "revoked", "offline")) {
     return(FALSE)
   }
   last_seen <- suppressWarnings(as.POSIXct(cops_registry_str(a$last_seen),

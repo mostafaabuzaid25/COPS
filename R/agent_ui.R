@@ -1028,8 +1028,8 @@ cops_agent_server <- function(id, actor) {
         on.exit(cops_registry_close(con))
         jobs <- cops_registry_query(con,
           "SELECT job_id, asset_id, state, desired_version, channel,
-                  message, created_at, updated_at
-           FROM update_jobs ORDER BY updated_at DESC LIMIT 50")
+                  detail, created_at, dispatched_at, finished_at
+           FROM update_jobs ORDER BY created_at DESC LIMIT 50")
         if (!nrow(jobs)) return(data.frame())
         data.frame(Job = cops_or_dash_vec(jobs$job_id),
                    Asset = cops_or_dash_vec(jobs$asset_id),
@@ -1037,8 +1037,8 @@ cops_agent_server <- function(id, actor) {
                    Version = cops_or_dash_vec(jobs$desired_version),
                    Channel = cops_or_dash_vec(jobs$channel),
                    Created = cops_or_dash_vec(jobs$created_at),
-                   Updated = cops_or_dash_vec(jobs$updated_at),
-                   Message = cops_or_dash_vec(jobs$message),
+                   Finished = cops_or_dash_vec(jobs$finished_at),
+                   Detail = cops_or_dash_vec(jobs$detail),
                    check.names = FALSE, stringsAsFactors = FALSE)
       }, error = function(e) data.frame())
     }, options = list(pageLength = 15, dom = "tip"), rownames = FALSE)

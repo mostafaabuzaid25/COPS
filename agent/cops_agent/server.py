@@ -615,6 +615,47 @@ class ReusableTCPServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
     daemon_threads = True
 
 
+def _selfheal_identity(cfg):
+    """cert/key pair on disk is inconsistent (KEY_VALUES_MISMATCH) — a
+    partial re-enroll or clobbered write leaves the agent unable to serve
+    AND unable to heartbeat (the same pair is the mTLS client identity).
+    Re-enroll once with the stored repo key to get a fresh pair.  Returns
+    True when a new pair was fetched."""
+    try:
+        import subprocess
+    except Exception:
+        return False
+    agent_bin = None
+    for cand in (os.path.join(os.path.dirname(sys.argv[0]), "cops-agent"),
+                 "/usr/bin/cops-agent", "/usr/local/bin/cops-agent"):
+        if os.path.isfile(cand) and os.access(cand, os.X_OK):
+            agent_bin = cand
+            break
+    if not agent_bin:
+        return False
+    # Candidate edge URLs: configured server first, then the repo file's
+    # recorded edge — a stale agent.yml server must not block the heal.
+    from .heartbeat import _edge_from_repo
+    servers = []
+    for cand in (getattr(cfg, "server", "") or "", _edge_from_repo()):
+        cand = cand.rstrip("/")
+        if cand and cand not in servers:
+            servers.append(cand)
+    profile = getattr(cfg, "profile", "") or "compute"
+    for server in servers:
+        try:
+            rc = subprocess.call(
+                [agent_bin, "setup", profile, "--server", server,
+                 "--non-interactive"],
+                stdout=sys.stderr, stderr=sys.stderr)
+            if rc == 0:
+                return True
+        except Exception as e:
+            sys.stderr.write("identity self-heal failed: %s\n" % e)
+            return False
+    return False
+
+
 def build_server(cfg, scheduler):
     """Create the listening server (TLS-wrapped when enrolled)."""
     state = AgentState(cfg, scheduler)
@@ -622,7 +663,15 @@ def build_server(cfg, scheduler):
     server.agent_state = state
     if cfg.has_mtls() and cfg.tls:
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        ctx.load_cert_chain(cfg.cert_file, cfg.key_file)
+        try:
+            ctx.load_cert_chain(cfg.cert_file, cfg.key_file)
+        except ssl.SSLError:
+            sys.stderr.write(
+                "agent certificate/key mismatch — attempting one "
+                "self-heal re-enrollment\n")
+            if not _selfheal_identity(cfg):
+                raise
+            ctx.load_cert_chain(cfg.cert_file, cfg.key_file)
         ctx.load_verify_locations(cfg.ca_file)
         ctx.verify_mode = (ssl.CERT_REQUIRED if cfg.tls_required
                            else ssl.CERT_OPTIONAL)

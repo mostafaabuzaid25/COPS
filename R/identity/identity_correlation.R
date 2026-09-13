@@ -270,13 +270,31 @@ cops_identity_import_inventory <- function(racks = NULL, con = NULL) {
     if (is.na(host)) next
     asset <- cops_registry_alias_lookup(host, con)
     asset_id <- asset$asset_id %||% NULL
+    created <- FALSE
     if (is.null(asset_id)) {
       hit <- cops_registry_find_asset("inventory_name", host, con)
-      asset_id <- if (length(hit)) hit[[1]]$asset_id else
+      asset_id <- if (length(hit)) hit[[1]]$asset_id else {
+        created <- TRUE
         cops_asset_new_id(paste0("inventory:", host))
+      }
     }
-    cops_registry_upsert_asset(list(asset_id = asset_id,
-                                    inventory_name = host), con)
+    fields <- list(asset_id = asset_id, inventory_name = host)
+    # Inventory-only stubs are not agents awaiting enrollment — keep them
+    # out of the "Enrollment Pending" lifecycle bucket.  Status is set on
+    # create, and heals on re-import for stubs created before this split
+    # (enrollment_pending + no agent ever registered = still just a row).
+    if (created) {
+      fields$status <- "inventory_only"
+    } else {
+      prev <- tryCatch(cops_registry_get_asset(asset_id, con),
+                       error = function(e) NULL)
+      if (!is.null(prev) &&
+          identical(as.character(prev$status %||% ""), "enrollment_pending") &&
+          is.na(cops_registry_str(prev$agent_id))) {
+        fields$status <- "inventory_only"
+      }
+    }
+    cops_registry_upsert_asset(fields, con)
     # Inventory-configured facts are the locked/manual tier — merged (not
     # blindly upserted) so a disagreement with a discovered value still
     # surfaces as an identity conflict.

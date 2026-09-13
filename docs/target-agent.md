@@ -169,6 +169,21 @@ IPs into `routes_json.agent` — the signed cert covers them as IP SANs, so
 they serve as last-resort routes when no registered name passes TLS
 verification.
 
+Self-heal: a `server:` value without an explicit port gets the edge port
+`:3836` appended (bare `https://name` would otherwise hit 443 and never
+reach the edge).  When the configured edge is unreachable the heartbeat
+falls back to the edge recorded in `/etc/yum.repos.d/cops-agent.repo`
+(the URL install.sh wrote at install time), adopts it when it answers,
+and persists it back to `agent.yml` — a stale `server:` value therefore
+cannot silence a node permanently.  Separately, if the agent's on-disk
+cert/key pair is inconsistent (e.g. `KEY_VALUES_MISMATCH` after a partial
+re-enroll), startup attempts one re-enrollment via `cops-agent setup`
+with the stored repo key before failing — the same broken pair would also
+break the mTLS heartbeat, so nothing would ever recover silently.
+privd job records live in `/var/lib/cops-agent/privd-jobs` (not
+`/run/cops`), so they survive the service restart a successful
+`agent.update` performs — reconcile can still read the real outcome.
+
 Cost: the edge applies each heartbeat directly to the registry sqlite
 (liveness + desired-state reply, ~1ms) instead of spawning an Rscript per
 beat.  Only payloads whose identity fields changed are queued to
@@ -201,9 +216,16 @@ update — dispatch failure, a failed privd job, or no job record after
 600s — a **manual SSH fallback** runs once per job: a detached worker
 (`bin/cops-collect agent-update-manual`) SSHes to the node and re-runs
 the edge installer in `--upgrade` mode, which refreshes the package on
-dnf *and* tarball installs while preserving enrollment.  The job is only
-marked `SUCCESS` after the agent API verifies version + health again;
-SSH/install errors land in the job detail, never a silent "ok".  Jobs
+dnf *and* tarball installs while preserving enrollment.  The worker
+downloads `install.sh` to a file before running it (a `curl | bash`
+pipe would mask an unroutable edge as a successful no-op) and tries
+both the configured edge URL and `https://<mgmt-name>:<edge-port>` —
+segments that cannot route the edge bind IP often still resolve the
+management name to a reachable address.  The job is marked `SUCCESS`
+when the agent API verifies version + health again, or — for nodes
+whose agent API is unreachable by definition — when a post-install
+heartbeat lands with the desired version; SSH/install errors land in
+the job detail, never a silent "ok".  Jobs
 are reconciled against privd records every refresh cycle
 (`rollout-tick` → `cops_agent_update_jobs_reconcile`), so a DISPATCHED
 job can no longer sit forever when nobody is watching the Updates tab.

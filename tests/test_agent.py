@@ -343,5 +343,78 @@ class IdentityTests(unittest.TestCase):
         self.assertNotIn("PRIVATE KEY", blob)
 
 
+class HeartbeatEdgeTests(unittest.TestCase):
+    """Fleet self-heal: portless server URLs, repo-derived edge fallback,
+    persisted heal, and privd job records that survive service restarts."""
+
+    def test_portless_server_gets_edge_port(self):
+        cfg = make_cfg(COPS_AGENT_SERVER="https://copmgmt")
+        self.assertEqual(cfg.server, "https://copmgmt:3836")
+
+    def test_server_with_port_untouched(self):
+        cfg = make_cfg(COPS_AGENT_SERVER="https://hpcmgmt1t:3836")
+        self.assertEqual(cfg.server, "https://hpcmgmt1t:3836")
+
+    def test_empty_server_stays_empty(self):
+        with tempfile.NamedTemporaryFile(
+                "w", suffix=".yml", delete=False) as f:
+            f.write("profile: compute\nserver: \"\"\n")
+            path = f.name
+        try:
+            cfg = make_cfg(COPS_AGENT_SERVER="", COPS_AGENT_CONFIG=path)
+            self.assertEqual(cfg.server, "")
+        finally:
+            os.unlink(path)
+
+    def test_edge_from_repo_strips_userinfo(self):
+        from cops_agent import heartbeat
+        with tempfile.NamedTemporaryFile(
+                "w", suffix=".repo", delete=False) as f:
+            f.write("[cops-agent]\nbaseurl=https://cops:repo-abc@"
+                    "hpcmgmt1t:3836/repo\nenabled=1\n")
+            path = f.name
+        saved = heartbeat.REPO_FILE
+        heartbeat.REPO_FILE = path
+        try:
+            self.assertEqual(heartbeat._edge_from_repo(),
+                             "https://hpcmgmt1t:3836")
+        finally:
+            heartbeat.REPO_FILE = saved
+            os.unlink(path)
+
+    def test_edge_from_repo_missing(self):
+        from cops_agent import heartbeat
+        saved = heartbeat.REPO_FILE
+        heartbeat.REPO_FILE = "/nonexistent/cops-agent.repo"
+        try:
+            self.assertEqual(heartbeat._edge_from_repo(), "")
+        finally:
+            heartbeat.REPO_FILE = saved
+
+    def test_persist_server_rewrites_agent_yml(self):
+        from cops_agent import heartbeat
+        with tempfile.NamedTemporaryFile(
+                "w", suffix=".yml", delete=False) as f:
+            f.write("profile: compute\nserver: https://copmgmt\n"
+                    "heartbeat_sec: 300\n")
+            path = f.name
+        try:
+            cfg = make_cfg()
+            cfg.config_path = path
+            heartbeat._persist_server(cfg, "https://hpcmgmt1t:3836")
+            with open(path) as fh:
+                body = fh.read()
+            self.assertIn("server: https://hpcmgmt1t:3836", body)
+            self.assertNotIn("copmgmt\n", body.replace(
+                "hpcmgmt1t:3836", ""))
+            self.assertIn("heartbeat_sec: 300", body)
+        finally:
+            os.unlink(path)
+
+    def test_privd_jobs_survive_restart(self):
+        self.assertTrue(privd_server.JOBS_DIR.startswith("/var/lib/"),
+                        "job records must live off tmpfs /run")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

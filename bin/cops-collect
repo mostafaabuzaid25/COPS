@@ -117,9 +117,20 @@ if (length(args) > 0 && grepl("^(agent-|identity-|release-|rollout-|repo-)", arg
                                    p$desired_version %||% "latest"),
           error = function(e) list(ok = FALSE,
                                    message = conditionMessage(e)))
-        cops_agent_update_job_state(
-          jid, if (isTRUE(res$ok)) "SUCCESS" else "FAILED",
-          cops_or_dash(res$message, ""))
+        # Reconcile can settle the job while the worker runs — never
+        # overwrite a terminal state (e.g. an API-verified SUCCESS).
+        cur_state <- tryCatch({
+          con <- cops_registry_db(); cops_registry_init(con)
+          on.exit(cops_registry_close(con))
+          cur <- cops_registry_query(con,
+            "SELECT state FROM update_jobs WHERE job_id = ?", list(jid))
+          if (nrow(cur)) as.character(cur$state[1L]) else ""
+        }, error = function(e) "")
+        if (!cur_state %in% AGENT_UPDATE_TERMINAL) {
+          cops_agent_update_job_state(
+            jid, if (isTRUE(res$ok)) "SUCCESS" else "FAILED",
+            cops_or_dash(res$message, ""))
+        }
         list(ok = isTRUE(res$ok), data = res)
       }
     },

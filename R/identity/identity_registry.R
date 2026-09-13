@@ -418,10 +418,10 @@ cops_registry_enrolled_names <- function(con = NULL) {
   df <- cops_registry_query(con,
     "SELECT a.alias FROM aliases a
        JOIN assets s ON s.asset_id = a.asset_id
-      WHERE s.status != 'enrollment_pending'
+      WHERE s.status NOT IN ('enrollment_pending','inventory_only','slurm_only')
       UNION
      SELECT s.inventory_name FROM assets s
-      WHERE s.status != 'enrollment_pending'")
+      WHERE s.status NOT IN ('enrollment_pending','inventory_only','slurm_only')")
   unique(tolower(df$alias))
 }
 

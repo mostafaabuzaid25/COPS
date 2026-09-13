@@ -647,6 +647,10 @@ cops_agent_status_label <- function(a) {
   }
   if (identical(status, "identity_conflict")) return("Identity Conflict")
   if (identical(status, "enrollment_pending")) return("Enrollment Pending")
+  # Agentless stubs (racks.csv rows, Slurm-only nodes) are not pending
+  # agents — they may never run an agent at all.
+  if (status %in% c("inventory_only", "slurm_only"))
+    return("No Agent")
   if (upd %in% c("QUEUED", "DISPATCHED", "ACCEPTED",
                  "DOWNLOADING", "INSTALLING", "RESTARTING", "VERIFYING"))
     return("Updating")

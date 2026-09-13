@@ -10,7 +10,10 @@ port: 3835
 address: 0.0.0.0
 
 # COPS management endpoint used by `cops-agent setup` + heartbeat.
-server: https://copmgmt
+# Empty by default: a placeholder name ships nowhere and would silently
+# black-hole heartbeats.  install.sh / `cops-agent setup --server` write
+# the real edge URL (scheme + host + port) at enrollment time.
+server: ""
 
 # Enrollment state is written under /var/lib/cops-agent:
 #   agent.key      (private key — never leaves the node)

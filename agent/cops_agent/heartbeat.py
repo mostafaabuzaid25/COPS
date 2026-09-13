@@ -15,7 +15,9 @@ agent in "enrollment pending".
 """
 
 import json
+import os
 import random
+import re
 import ssl
 import sys
 import threading
@@ -23,6 +25,54 @@ import time
 import urllib.request
 
 from . import __version__
+
+REPO_FILE = "/etc/yum.repos.d/cops-agent.repo"
+
+
+def _edge_from_repo():
+    """Derive the management edge from the installed repo file's baseurl.
+
+    install.sh writes the repo URL from the live edge, so it stays correct
+    when agent.yml carries a stale or placeholder ``server:`` value — the
+    fallback lets a fleet RPM update alone heal a silenced node without
+    touching its config first."""
+    try:
+        with open(REPO_FILE, "r", encoding="utf-8") as f:
+            for line in f:
+                if not line.strip().startswith("baseurl"):
+                    continue
+                url = line.split("=", 1)[1].strip()
+                m = re.match(r"(https?)://(?:[^@/]*@)?([^/]+)", url)
+                if m:
+                    return "%s://%s" % (m.group(1), m.group(2))
+    except OSError:
+        pass
+    return ""
+
+
+def _persist_server(cfg, url):
+    """Write the working edge URL back to agent.yml so the heal survives
+    restarts."""
+    path = getattr(cfg, "config_path", "") or "/etc/cops-agent/agent.yml"
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        lines = []
+    out, done = [], False
+    for ln in lines:
+        if not done and ln.strip().startswith("server:"):
+            out.append("server: %s" % url)
+            done = True
+        else:
+            out.append(ln)
+    if not done:
+        out.append("server: %s" % url)
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("\n".join(out) + "\n")
+    except OSError:
+        pass
 
 
 def heartbeat_payload(cfg, identity_fn, health_fn):
@@ -81,10 +131,9 @@ def _cert_fingerprint(cert_file):
         return None
 
 
-def _http_client(cfg):
+def _http_client(cfg, url):
     """Return (opener, headers) — mTLS when material exists, else plain."""
     headers = {"Content-Type": "application/json"}
-    url = cfg.server
     if not url:
         return None, headers
     if url.startswith("https://") and cfg.has_mtls():
@@ -101,15 +150,16 @@ def _http_client(cfg):
     return urllib.request.build_opener(), headers
 
 
-def post_heartbeat(cfg, identity_fn, health_fn):
+def post_heartbeat(cfg, identity_fn, health_fn, server=None):
     """One heartbeat attempt.  Returns the parsed server reply or None."""
-    if not cfg.server:
+    url = (server or cfg.server or "").rstrip("/")
+    if not url:
         return None
-    opener, headers = _http_client(cfg)
+    opener, headers = _http_client(cfg, url)
     if opener is None:
         return None
     body = json.dumps(heartbeat_payload(cfg, identity_fn, health_fn))
-    req = urllib.request.Request(cfg.server + "/api/v1/agents/heartbeat",
+    req = urllib.request.Request(url + "/api/v1/agents/heartbeat",
                                  data=body.encode("utf-8"),
                                  headers=headers, method="POST")
     try:
@@ -117,7 +167,7 @@ def post_heartbeat(cfg, identity_fn, health_fn):
             raw = resp.read().decode("utf-8")
         return json.loads(raw) if raw.strip() else {}
     except Exception as e:
-        sys.stderr.write("heartbeat to %s failed: %s\n" % (cfg.server, e))
+        sys.stderr.write("heartbeat to %s failed: %s\n" % (url, e))
         return None
 
 
@@ -143,6 +193,19 @@ class HeartbeatLoop(object):
 
     def _tick(self):
         reply = post_heartbeat(self.cfg, self.identity_fn, self.health_fn)
+        if not reply:
+            # Configured edge unreachable — the repo file records the edge
+            # this node was actually installed from; try it once before
+            # giving up, and adopt+persist it when it answers.
+            alt = _edge_from_repo()
+            if alt and alt != (self.cfg.server or "").rstrip("/"):
+                reply = post_heartbeat(self.cfg, self.identity_fn,
+                                       self.health_fn, server=alt)
+                if reply:
+                    sys.stderr.write(
+                        "heartbeat recovered via repo edge %s\n" % alt)
+                    self.cfg.server = alt
+                    _persist_server(self.cfg, alt)
         if not reply:
             return
         data = reply.get("data") or {}
@@ -170,7 +233,9 @@ class HeartbeatLoop(object):
             self._stop.wait(self._interval())
 
     def start(self):
-        if not self.cfg.server:
+        # Start whenever an edge is discoverable — the configured server
+        # or, failing that, the repo file's recorded edge (fallback).
+        if not self.cfg.server and not _edge_from_repo():
             return
         if self._thread is None:
             self._thread = threading.Thread(target=self._loop, daemon=True)

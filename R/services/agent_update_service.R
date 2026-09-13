@@ -74,8 +74,12 @@ cops_svc_agent_update_all <- function(desired_version = "latest",
   for (i in seq_len(nrow(fleet))) {
     a <- as.list(fleet[i, , drop = FALSE])
     aid <- as.character(a$asset_id %||% "")
-    if (!nzchar(cops_registry_str(a$agent_id))) next
-    if (identical(as.character(a$status), "enrollment_pending")) next
+    # nzchar(NA) is TRUE — agentless stubs (inventory_only/slurm_only rows
+    # with NA agent_id) must not produce doomed "no agent route" jobs.
+    agid <- cops_registry_str(a$agent_id)
+    if (is.na(agid) || !nzchar(agid)) next
+    if (as.character(a$status) %in%
+        c("enrollment_pending", "inventory_only", "slurm_only")) next
     if (identical(as.character(a$update_policy %||% ""), "pinned")) next
     job_id <- cops_agent_update_job_create(aid, actor,
                                            desired_version, channel)
@@ -85,7 +89,23 @@ cops_svc_agent_update_all <- function(desired_version = "latest",
                                   d$request_id %||% "")
       dispatched <- c(dispatched, job_id)
     } else {
-      cops_agent_update_job_state(job_id, "FAILED", d$message %||% "")
+      # Same fallback as the single-asset path: unreachable/TLS-refused
+      # agents get one detached SSH update attempt instead of a dead end.
+      launched <- tryCatch(
+        cops_agent_update_manual_start(a, job_id, desired_version),
+        error = function(e) FALSE)
+      if (isTRUE(launched)) {
+        con2 <- cops_registry_db(); cops_registry_init(con2)
+        cops_registry_exec(con2,
+          "UPDATE update_jobs SET channel = 'manual' WHERE job_id = ?",
+          list(job_id))
+        cops_registry_close(con2)
+        cops_agent_update_job_state(job_id, "DISPATCHED",
+          sprintf("api unreachable (%s); manual ssh update in progress",
+                  cops_or_dash(d$message, "dispatch failed")))
+      } else {
+        cops_agent_update_job_state(job_id, "FAILED", d$message %||% "")
+      }
       failed[[aid]] <- d$message %||% "dispatch failed"
     }
   }
@@ -309,6 +329,53 @@ cops_agent_update_jobs_refresh <- function(asset, con = NULL) {
       isTRUE(launched)
     }
     if (is.null(pj)) {
+      # No privd record.  Two causes: the job never reached the agent, or
+      # it DID succeed — a successful agent.update restarts the services
+      # and privd's job dir (/run/cops, RuntimeDirectory) is wiped, so the
+      # record is gone.  Failed jobs keep their record (no restart), so
+      # "no record" is the NORMAL terminal shape of a successful update.
+      # Verify the agent's own API answer before deciding anything.
+      ver <- cops_agent_get_first(asset, "/api/v1/agent/version",
+                                  timeout = 8L)
+      health <- cops_agent_get_first(asset, "/api/v1/agent/health",
+                                     timeout = 8L)
+      agent_up <- isTRUE(ver$ok) && isTRUE(health$ok)
+      if (agent_up) {
+        v <- as.character(ver$output$version %||%
+                          ver$output$data$version %||% "")
+        want <- as.character(job$desired_version %||% "")
+        up <- suppressWarnings(as.numeric(
+          health$output$uptime_s %||% health$output$data$uptime_s %||% NA))
+        ok_ver <- if (nzchar(want) && !identical(want, "latest"))
+          identical(v, want)
+        else is.finite(up) && is.finite(age) && up < age  # restarted mid-job
+        if (ok_ver) {
+          cops_agent_update_job_state(job$job_id, "SUCCESS",
+            sprintf("version=%s health=ok%s", v,
+                    if (is_manual) " (manual verify)" else ""),
+            con = con)
+          cops_registry_upsert_asset(list(
+            asset_id = asset$asset_id,
+            installed_version = cops_registry_str(v)), con = con)
+          next
+        }
+      }
+      if (is_manual) {
+        # The manual worker writes the terminal state itself; reconcile
+        # settles it only if the worker died or its result never verified.
+        if (is.finite(age) && age > 900) {
+          if (agent_up) {
+            cops_agent_update_job_state(job$job_id, "FAILED",
+              sprintf("manual update did not take; agent reports version=%s",
+                      v), con = con)
+          } else {
+            cops_agent_update_job_state(job$job_id, "UNCONFIRMED",
+              "manual update worker exited without a result and agent is unreachable",
+              con = con)
+          }
+        }
+        next
+      }
       if (is.finite(age) && age > 600) {
         if (!launch_manual("no privd job record on agent")) {
           cops_agent_update_job_state(job$job_id, "UNCONFIRMED",
@@ -394,8 +461,17 @@ cops_agent_update_manual_start <- function(asset, job_id,
                                            desired_version = "latest") {
   base <- tryCatch(cops_site()$app_dir, error = function(e) "")
   if (!nzchar(cops_or_dash(base, ""))) base <- "/opt/COPS"
+  # NOT tempdir() — R deletes a process's tempdir on exit, and the spawning
+  # process (rollout-tick, Shiny) exits while the detached worker is still
+  # starting: the payload AND its out/err redirect targets vanish and the
+  # worker dies before it can write a terminal state.
+  state <- tryCatch(cops_site()$lib_dir, error = function(e) "")
+  if (!nzchar(cops_or_dash(state, ""))) state <- "/var/lib/cops"
+  workdir <- file.path(state, "agent-manual")
+  dir.create(workdir, recursive = TRUE, showWarnings = FALSE)
   stamp <- format(Sys.time(), "%Y%m%d_%H%M%OS3")
-  prefix <- file.path(tempdir(), sprintf("cops-agent-manual-%s", stamp))
+  prefix <- file.path(workdir, sprintf("cops-agent-manual-%s-%s",
+                                       stamp, job_id))
   payload <- paste0(prefix, ".json")
   jsonlite::write_json(list(
     asset_id = as.character(asset$asset_id),
@@ -448,9 +524,29 @@ cops_agent_update_manual <- function(asset, job_id,
   if (!nzchar(ssh)) {
     return(list(ok = FALSE, message = "ssh client not found"))
   }
-  remote <- sprintf("curl -fsSLk %s/install.sh | bash -s -- --upgrade", edge)
+  # Edge candidates: the configured URL (often a bind IP) may be unroutable
+  # from the node's segment while the management hostname still resolves to
+  # a reachable address — try both.  The edge rewrites install.sh's default
+  # server to the fetching host, so each candidate is self-consistent.
+  e_hostport <- sub("/.*$", "", sub("^https?://", "", edge))
+  e_port <- if (grepl(":", e_hostport)) sub("^.*:", "", e_hostport) else "443"
+  mgmt <- cops_registry_str(tryCatch(cops_site()$mgmt,
+                                     error = function(e) "") %||% "")
+  edges <- unique(c(edge, if (nzchar(mgmt))
+    sprintf("https://%s:%s", mgmt, e_port)))
+  # Download-then-run: `curl | bash` masks a failed fetch (bash exits 0 on
+  # empty stdin) — the install must only be credited when curl AND the
+  # installer both succeed.
+  remote <- sprintf(paste0(
+    "rc=1; for e in %s; do ",
+    "curl -fsSLk --connect-timeout 10 \"$e/install.sh\" ",
+    "-o /tmp/.cops-agent-install.sh ",
+    "&& bash /tmp/.cops-agent-install.sh --upgrade && rc=0 && break; ",
+    "done; rm -f /tmp/.cops-agent-install.sh; exit $rc"),
+    paste(edges, collapse = " "))
   last_err <- "manual update failed"
   for (host in hosts) {
+    install_started <- Sys.time()
     out <- cops_agent_ssh_run(host, remote)
     rc <- attr(out, "status") %||% 0L
     if (!identical(as.integer(rc), 0L)) {
@@ -459,7 +555,9 @@ cops_agent_update_manual <- function(asset, job_id,
       next
     }
     # The installer's own output is evidence, not success — verify over the
-    # API that the agent came back healthy with a version.
+    # API that the agent came back healthy with a version.  Nodes needing
+    # manual fallback are often API-unreachable by definition, so also
+    # accept a fresh post-install heartbeat carrying the desired version.
     deadline <- Sys.time() + verify_wait_s
     repeat {
       ver <- cops_agent_get_first(asset, "/api/v1/agent/version",
@@ -474,6 +572,18 @@ cops_agent_update_manual <- function(asset, job_id,
         return(list(ok = TRUE,
                     message = sprintf("%s updated to %s via %s",
                                       host, v, edge)))
+      }
+      fresh <- tryCatch(cops_registry_get_asset(asset$asset_id),
+                        error = function(e) NULL)
+      fv <- cops_registry_str(fresh$installed_version %||% "")
+      fts <- suppressWarnings(as.numeric(as.POSIXct(
+        as.character(fresh$last_seen %||% ""), tz = "UTC")))
+      if (nzchar(fv) && !is.na(fts) &&
+          fts > as.numeric(install_started) - 30 &&
+          (identical(desired_version, "latest") ||
+           identical(fv, desired_version))) {
+        return(list(ok = TRUE, message = sprintf(
+          "%s updated to %s via %s (heartbeat-verified)", host, fv, edge)))
       }
       if (Sys.time() > deadline) break
       Sys.sleep(5)

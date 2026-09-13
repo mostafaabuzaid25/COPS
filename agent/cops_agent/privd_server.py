@@ -33,7 +33,11 @@ import threading
 import time
 
 DEFAULT_SOCKET = "/run/cops/privd.sock"
-JOBS_DIR = "/run/cops/privd-jobs"
+# Job records must survive the service restarts that a successful
+# agent.update itself triggers — under RuntimeDirectory (/run/cops) a
+# restart wiped the table and every success later reported "unknown
+# request_id".  /var/lib/cops-agent persists across restarts and reboots.
+JOBS_DIR = "/var/lib/cops-agent/privd-jobs"
 AGENT_GROUP = "cops-agent"
 AGENT_PACKAGE = "cops-target-agent"
 DEFAULT_REPO = "cops-agent"

@@ -147,6 +147,9 @@ def _parse_simple_yaml(text):
                 pass
         elif value.lower() in ("true", "false"):
             value = value.lower() == "true"
+        elif len(value) >= 2 and value[:1] in "\"'" \
+                and value[-1:] == value[:1]:
+            value = value[1:-1]
         elif value and value == value.strip("\"'"):
             try:
                 value = int(value)
@@ -212,8 +215,14 @@ class AgentConfig(object):
         self.address = str(pick(["COPS_AGENT_ADDRESS", "COPS_EXPORTER_ADDRESS"],
                                 ["address"], "0.0.0.0"))
 
-        # Management server + enrollment material.
+        # Management server + enrollment material.  A URL with no port can
+        # never reach the edge (it would hit 443) — default to the agent
+        # edge port so 'server: https://name' alone is still usable.
         self.server = str(pick(["COPS_AGENT_SERVER"], ["server"], "")).rstrip("/")
+        if self.server:
+            _hostpart = self.server.split("://", 1)[-1].split("/", 1)[0]
+            if ":" not in _hostpart.strip("[]"):
+                self.server = self.server + ":3836"
         self.enrollment_token = pick(["COPS_AGENT_ENROLLMENT_TOKEN"],
                                      ["enrollment_token"], "")
 

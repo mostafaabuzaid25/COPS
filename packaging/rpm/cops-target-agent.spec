@@ -11,7 +11,7 @@
 
 Name:           cops-target-agent
 Version:        1.1.0
-Release:        0.dev8%{?dist}
+Release:        0.dev9%{?dist}
 Summary:        COPS Target Agent — telemetry, identity and lifecycle agent
 License:        Proprietary
 URL:            https://copmgmt/cops-repo
@@ -70,9 +70,10 @@ install -m 0644 packaging/rpm/tmpfiles.d/cops-agent.conf \
 mkdir -p %{buildroot}/%{_sysconfdir}/cops-agent
 install -m 0640 packaging/rpm/agent.yml %{buildroot}/%{_sysconfdir}/cops-agent/agent.yml
 # Version marker — agent_version() reports this so installed_version in the
-# registry always matches the package, not a hardcoded fallback.
+# registry always matches the package, not a hardcoded fallback.  Includes
+# the release (minus dist) so dev builds are distinguishable: 1.1.0-0.dev9.
 mkdir -p %{buildroot}/usr/share/cops-agent
-echo "%{version}" > %{buildroot}/usr/share/cops-agent/VERSION
+echo "%{version}-%{release}" | sed 's/\.el[0-9]*$//' > %{buildroot}/usr/share/cops-agent/VERSION
 # State dirs.
 mkdir -p %{buildroot}/%{_sharedstatedir}/cops-agent
 # Do not ship byte-compiled files: .pyc artifacts would pin the package to the
@@ -120,6 +121,16 @@ fi
 /usr/share/cops-agent/VERSION
 
 %changelog
+* Fri Sep 12 2026 COPS Team <ops@copmgmt> - 1.1.0-0.dev9
+- Fleet self-heal: portless `server:` values default to the edge port
+  instead of 443; heartbeats fall back to the repo file's recorded edge
+  (then persist it), so stale agent.yml server values no longer silence a
+  node; a cert/key mismatch on disk triggers one re-enrollment instead of
+  crash-looping; privd job records moved to /var/lib/cops-agent so they
+  survive the service restart a successful update performs.
+- Shipped agent.yml defaults to server:"" — a placeholder URL would only
+  black-hole heartbeats.
+
 * Fri Sep 12 2026 COPS Team <ops@copmgmt> - 1.1.0-0.dev8
 - Heartbeat overhead: interval default 60s -> 300s, jittered +/-25% with a
   spread first beat; server-advised cadence from the heartbeat reply; cert
