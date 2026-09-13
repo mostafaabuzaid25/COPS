@@ -4144,7 +4144,7 @@ server <- function(input, output, session) {
   output$agent_update_inline <- renderUI({
     j <- agent_update_job()
     if (!is.null(j) && identical(j$node, current_node())) {
-      return(cops_ds_card(title = "Update progress", compact = TRUE,
+      return(tagList(
         cops_agent_update_steps(j$state, cops_or_dash(j$detail, ""),
           job = list(job_id = j$id,
                      desired_version = j$desired_version,
@@ -4172,8 +4172,7 @@ server <- function(input, output, session) {
     if (!st %in% c("QUEUED", "DISPATCHED", "ACCEPTED", "DOWNLOADING",
                    "INSTALLING", "RESTARTING", "VERIFYING", "FAILED",
                    "UNCONFIRMED", "ROLLED_BACK")) return(NULL)
-    cops_ds_card(title = "Update progress", compact = TRUE,
-      cops_agent_update_steps(j$state, cops_or_dash(j$detail, ""), job = j))
+    cops_agent_update_steps(j$state, cops_or_dash(j$detail, ""), job = j)
   })
 
   # Login-profile Activity and hypervisor VM lists load on demand — the

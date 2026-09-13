@@ -1212,17 +1212,14 @@ cops_agent_actions_ui <- function(asset) {
   caps <- cops_agent_capabilities(a)
   can_update <- is.null(caps) || isTRUE(caps$agent_update)
   if (!can_update) return(NULL)
-  cops_ds_card(title = "Agent actions", compact = TRUE,
+  cops_ds_card(title = "Update progress", compact = TRUE,
     shiny::p(class = "cops-muted",
-      "Actions run through the COPS API service layer — the browser never ",
-      "executes node commands.  Graceful reboot/shutdown are in the ",
-      "Maintenance tab."),
-    div(class = "cops-control-grid",
-      cops_control_actions(
-        cops_action_button("agent_update_node", "Update Agent",
-          icon = shiny::icon("upload"),
-          class = "btn btn-sm btn-primary")),
-      shiny::uiOutput("agent_update_inline")))
+      "Updates run through cops-updater (pip install --upgrade) via the ",
+      "COPS API — the browser never executes node commands."),
+    cops_action_button("agent_update_node", "Update Agent",
+      icon = shiny::icon("upload"),
+      class = "btn btn-sm btn-primary"),
+    shiny::uiOutput("agent_update_inline"))
 }
 
 #' Node drawer Agent tab content.
