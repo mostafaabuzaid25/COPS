@@ -19,6 +19,35 @@ COPS_JOBS_JOURNAL_KEEP      <- 500L
 
 #' Serialize and append one job record.  Never fails the caller — a
 #' read-only cache dir just means history is unavailable this run.
+#' Redact secrets before any job text is persisted.  Applied centrally in
+#' cops_job_journal_write so every producer is covered — UI redaction alone
+#' is not sufficient.
+cops_job_sanitize <- function(x) {
+  if (is.null(x) || !nzchar(x %||% "")) return(x)
+  x <- as.character(x)
+  # key=value / "key": "value" / key: value credential fields
+  x <- gsub(
+    paste0("(?i)(password|passwd|pwd|token|api[_-]?key|repo[_-]?key|",
+           "enrollment[_-]?key|enrollment[_-]?token|secret|private[_-]?key|",
+           "session[_-]?token|cookie|bmc[_-]?(pass(word)?|cred)|",
+           "client[_-]?secret)",
+           "(\\s*[=:]\\s*|\\\\?\"\\s*:\\s*\\\\?\")[^\\s,;\\\\\"}]+"),
+    "\\1\\2[REDACTED]", x, perl = TRUE)
+  # Authorization headers and bearer tokens
+  x <- gsub("(?i)(authorization\\s*[=:]\\s*)(basic|bearer)\\s+\\S+",
+            "\\1\\2 [REDACTED]", x, perl = TRUE)
+  x <- gsub("(?i)bearer\\s+[A-Za-z0-9._~+/-]{8,}", "Bearer [REDACTED]",
+            x, perl = TRUE)
+  # COPS token/key material shapes
+  x <- gsub("\\brepo-[0-9a-f]{8,}\\b", "repo-[REDACTED]", x, perl = TRUE)
+  x <- gsub("(?i)X-COPS-Token\\s*[=:]\\s*\\S+", "X-COPS-Token: [REDACTED]",
+            x, perl = TRUE)
+  # PEM / private key blocks
+  x <- gsub("-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----",
+            "[REDACTED PRIVATE KEY]", x, perl = TRUE)
+  x
+}
+
 cops_job_journal_write <- function(job) {
   tryCatch({
     path <- cops_job_journal_path()
@@ -41,10 +70,10 @@ cops_job_journal_write <- function(job) {
       status = as.character(job$status %||% ""),
       state = as.character(job$state %||% job$status %||% ""),
       progress = as.numeric(job$progress %||% 0),
-      message = as.character(job$message %||% ""),
+      message = cops_job_sanitize(as.character(job$message %||% "")),
       exit_code = if (is.null(job$exit_code)) "" else as.character(job$exit_code),
       error_code = as.character(job$error_code %||% ""),
-      log = as.character(job$log %||% ""),
+      log = cops_job_sanitize(as.character(job$log %||% "")),
       created_at = fmt(job$created_at %||% job$started_at %||% Sys.time()),
       started_at = fmt(job$started_at %||% Sys.time()),
       updated_at = fmt(job$updated_at %||% Sys.time()),
@@ -82,7 +111,9 @@ cops_job_history <- function(limit = 500L) {
 #' state; active jobs block duplicates.
 COPS_JOB_ACTIVE_STATES   <- c("queued", "dispatched", "running", "verifying",
                               "pending")
-COPS_JOB_TERMINAL_STATES <- c("done", "failed", "cancelled", "timeout")
+COPS_JOB_TERMINAL_STATES <- c("done", "success", "failed", "cancelled",
+                              "canceled", "timeout", "unconfirmed",
+                              "rolled_back", "partial")
 
 cops_job_is_active <- function(job) {
   st <- tolower(as.character(job$status %||% job$state %||% ""))
@@ -123,11 +154,16 @@ cops_job_parent_rollup <- function(parent_job_id, jobs = NULL) {
   states <- tolower(vapply(kids, function(k)
     as.character(k$status %||% k$state %||% ""), ""))
   done <- sum(states %in% COPS_JOB_TERMINAL_STATES)
-  failed <- sum(states == "failed")
+  # Any non-success terminal child fails the parent — cancelled/timeout/
+  # unconfirmed children must never let a parent report DONE.
+  failed <- sum(states %in%
+    c("failed", "timeout", "cancelled", "canceled", "unconfirmed",
+      "rolled_back"))
   total <- length(kids)
   progress <- mean(vapply(kids, function(k)
     as.numeric(k$progress %||% 0), numeric(1)))
-  status <- if (done == total) (if (failed) "failed" else "done")
+  status <- if (done == total)
+    (if (failed == total) "failed" else if (failed) "partial" else "done")
     else if (any(states %in% c("running", "dispatched", "verifying"))) "running"
     else "queued"
   list(done = done, total = total, failed = failed,

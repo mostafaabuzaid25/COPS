@@ -141,17 +141,8 @@ cops_inventory_frame <- function(path) {
     tryCatch(cops_inventory_reconcile(frame), error = function(e) NULL)
   }
   frame <- cops_inventory_derive(frame)
-  synced <- tryCatch(cops_inventory_agent_sync(before, frame, path),
-                     error = function(e) FALSE)
-  if (isTRUE(synced)) {
-    # Self-registration may have appended rows — re-read so callers see the
-    # new record in the same load that created it.
-    frame <- tryCatch(read.csv(path, stringsAsFactors = FALSE,
-                               colClasses = "character", check.names = FALSE),
-                      error = function(e) NULL)
-    if (is.null(frame)) return(NULL)
-    frame <- cops_inventory_derive(frame)
-  }
+  tryCatch(cops_inventory_agent_sync(before, frame, path),
+           error = function(e) FALSE)
   for (column in c(COPS_INVENTORY_COLUMNS, COPS_INVENTORY_AGENT_COLS))
     if (!column %in% names(frame)) frame[[column]] <- ""
   frame[, c(COPS_INVENTORY_COLUMNS, COPS_INVENTORY_AGENT_COLS), drop = FALSE]
@@ -280,10 +271,10 @@ cops_inventory_derive <- function(frame) {
 #'
 #' First-time migration rule: when a live agent claims an inventory row, the
 #' values it authoritatively reported (profile, hostname) overwrite the
-#' on-disk record so racks.csv converges to current reality.  A live agent
-#' whose names match no existing row self-registers: a new record carrying
-#' its hostname and profile is appended (physical placement and BMC fields
-#' stay blank for the operator to fill).  Physical placement
+#' on-disk record so racks.csv converges to current reality.  An agent that
+#' matches no row stays UNPLACED in the registry — this function NEVER
+#' appends new production inventory rows; commissioning is an explicit
+#' operator action.  Physical placement
 #' (rack/ru/height), hostname, and BMC fields of existing rows are
 #' administrator-owned and never rewritten here.  Only rows the agent
 #' actually set are patched; unrelated rows and non-agent heuristic fills

@@ -111,6 +111,19 @@ cops_correlate_agent_identity <- function(identity, source_host = "",
     evidence <- "new_asset"
   }
 
+  # The agent may have heartbeated before correlation and parked its
+  # agent_id on a stub asset.  When evidence now selects a different asset
+  # (e.g. the commissioned inventory row), merge the stub in so there is
+  # exactly ONE asset per physical machine.
+  if (!is.na(agent_id) && exists("cops_asset_merge", mode = "function")) {
+    holders <- cops_registry_find_asset("agent_id", agent_id, con)
+    for (h in holders) {
+      if (!identical(h$asset_id, asset_id))
+        cops_asset_merge(asset_id, h$asset_id,
+                         evidence = evidence, con = con)
+    }
+  }
+
   # Merge discovered fields (provenance-tracked; losers skipped).
   os_i <- identity$os %||% list()
   agent <- identity$agent %||% list()

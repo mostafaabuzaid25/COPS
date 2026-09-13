@@ -150,6 +150,9 @@ cops_registry_schema <- function() {
        ON asset_history(asset_id, valid_from)",
     "CREATE INDEX IF NOT EXISTS idx_asset_history_time
        ON asset_history(valid_from, valid_to)",
+    # Temporal invariant: at most ONE open row (valid_to IS NULL) per asset.
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_asset_history_open
+       ON asset_history(asset_id) WHERE valid_to IS NULL",
     # Hot-path heartbeats land via cops-api's native sqlite path; payloads
     # whose identity fields changed are queued here for the deep merge,
     # drained once per refresh cycle by cops_agent_heartbeat_drain().
@@ -167,20 +170,6 @@ cops_registry_schema <- function() {
       confidence TEXT,
       observed_at TEXT,
       PRIMARY KEY (asset_id, field)
-    )",
-    "CREATE TABLE IF NOT EXISTS identity_conflicts (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      asset_id TEXT NOT NULL,
-      field TEXT NOT NULL,
-      configured_value TEXT,
-      discovered_value TEXT,
-      source TEXT,
-      status TEXT DEFAULT 'open',
-      first_seen TEXT,
-      last_seen TEXT,
-      resolved_at TEXT,
-      resolution TEXT,
-      UNIQUE(asset_id, field, configured_value, discovered_value)
     )",
     "CREATE TABLE IF NOT EXISTS enrollment_tokens (
       token_hash TEXT PRIMARY KEY,
@@ -215,14 +204,6 @@ cops_registry_schema <- function() {
       finished_at TEXT
     )",
     "CREATE INDEX IF NOT EXISTS idx_update_jobs_asset ON update_jobs(asset_id)",
-    "CREATE TABLE IF NOT EXISTS compat_fallbacks (
-      field TEXT NOT NULL,
-      input TEXT NOT NULL,
-      resolved TEXT,
-      hits INTEGER DEFAULT 1,
-      last_seen TEXT,
-      PRIMARY KEY (field, input)
-    )",
     "CREATE TABLE IF NOT EXISTS releases (
       version TEXT PRIMARY KEY,
       channel TEXT,
