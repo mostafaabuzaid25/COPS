@@ -240,8 +240,10 @@ cops_inventory_derive <- function(frame) {
       }
       cl <- cops_registry_str(a$cluster)
       if (!is.na(cl) && nzchar(cl)) frame$cluster[i] <- cl
-      route <- cops_registry_str(a$slurm_name)
-      if (is.na(route) || !nzchar(route)) route <- cops_registry_str(a$os_hostname)
+      # ssh_host is a VERIFIED SSH route only — populated by the SSH
+      # reachability check at enrollment/refresh, never derived from
+      # slurm_name/os_hostname.
+      route <- cops_registry_str(a$ssh_host)
       if (!is.na(route) && nzchar(route)) frame$ssh_host[i] <- route
     }
     # `profile` is the single classification field.  A legacy file's `type`
@@ -269,20 +271,8 @@ cops_inventory_derive <- function(frame) {
   attr(frame, "agent_set") <- agent_set
   # `type` is fully removed — `profile` is the single classification field.
   frame$type <- NULL
-  # Live agents that matched no inventory row — candidates for automatic
-  # registration (a new record with basic node info) by the sync step.
-  unmatched <- list()
-  if (!is.null(assets) && nrow(assets)) {
-    for (i in seq_len(nrow(assets))) {
-      aid <- cops_registry_str(assets$asset_id[i])
-      a <- as.list(assets[i, , drop = FALSE])
-      if (!is.na(aid) && nzchar(aid) && !(aid %in% matched_assets) &&
-          cops_inventory_agent_live(a)) {
-        unmatched[[aid]] <- a
-      }
-    }
-  }
-  attr(frame, "agent_unmatched") <- unmatched
+  # Agents matching no row stay UNPLACED in the registry — the sync step
+  # never appends them to racks.csv (operator commissions explicitly).
   frame
 }
 
@@ -342,31 +332,9 @@ cops_inventory_agent_sync <- function(before, after, path) {
     }
   }
 
-  # Self-registration: an enrolled agent that matched no row gets an
-  # initial record with basic node info.
-  unmatched <- attr(after, "agent_unmatched") %||% list()
-  existing <- tolower(trimws(as.character(before$hostname %||% character(0))))
-  existing[is.na(existing)] <- ""
-  for (a in unmatched) {
-    # The record hostname is the agent's own hostname — not an alias.
-    hostname <- cops_or_dash(a$os_hostname, "")
-    if (!nzchar(hostname)) hostname <- cops_or_dash(a$inventory_name, "")
-    if (!nzchar(hostname)) hostname <- cops_or_dash(a$slurm_name, "")
-    if (!nzchar(hostname)) hostname <- cops_or_dash(a$fqdn, "")
-    hostname <- sub("\\..*$", "", hostname)
-    if (!nzchar(hostname) || tolower(hostname) %in% existing) next
-    prof <- tolower(cops_or_dash(a$profile, ""))
-    if (identical(prof, "compute")) prof <- "cpu"
-    row <- as.data.frame(
-      stats::setNames(rep(list(""), length(COPS_INVENTORY_FILE_COLUMNS)),
-                      COPS_INVENTORY_FILE_COLUMNS),
-      stringsAsFactors = FALSE, check.names = FALSE)
-    row$hostname <- hostname
-    if (nzchar(prof) && prof != "generic") row$profile <- prof
-    before <- rbind(before[, COPS_INVENTORY_FILE_COLUMNS, drop = FALSE], row)
-    existing <- c(existing, tolower(hostname))
-    changed <- TRUE
-  }
+  # No self-registration: an uncorrelated agent must NEVER append itself to
+  # production inventory.  It stays a registry asset (UNPLACED) until the
+  # operator explicitly commissions it.
   if (changed) cops_inventory_write(before, path)
   invisible(changed)
 }

@@ -135,7 +135,7 @@ cops_inventory_reconcile <- function(racks = NULL, actor = "inventory",
        SELECT a.asset_id, a.rack, a.ru,
               COALESCE(NULLIF(a.canonical_hostname,''), a.inventory_name,
                        a.os_hostname) hostname
-         FROM assets a WHERE a.in_inventory = 1)")
+         FROM assets a WHERE a.in_inventory = 1 OR a.inventory_present = 1)")
   for (i in seq_len(nrow(flagged))) {
     a <- flagged[i, , drop = FALSE]
     nm <- tolower(cops_registry_str(a$hostname) %||% "")
@@ -144,7 +144,8 @@ cops_inventory_reconcile <- function(racks = NULL, actor = "inventory",
     if (nzchar(nm) && nm %in% present) next
     if (nzchar(inv) && inv %in% present) next
     cops_registry_upsert_asset(
-      list(asset_id = a$asset_id, in_inventory = 0L), con)
+      list(asset_id = a$asset_id, in_inventory = 0L,
+           inventory_present = 0L), con)
     cur <- cops_registry_get_asset(a$asset_id, con)
     cops_asset_history_write(a$asset_id, "removed_from_inventory",
       state = .cops_asset_hist_state(cur), changed_by = actor,
@@ -181,15 +182,19 @@ cops_inventory_apply_row <- function(row, actor = "inventory", job_id = "",
     hit <- cops_registry_find_asset("inventory_name", host, con)
     asset_id <- if (length(hit)) hit[[1]]$asset_id else NULL
   }
-  # Recommission: a retired/removed asset row returning to racks.csv reuses
-  # its durable asset_id — identity continuity, new lifecycle version.
+  # Recommission is NEVER implicit: a retired asset whose row reappears in
+  # racks.csv stays retired — the row is an operator-visible inconsistency
+  # (RETIRED / INVENTORY PRESENT), not an auto-reactivation.  Placement
+  # fields are still tracked so the inconsistency stays accurate.
   prev <- if (!is.null(asset_id))
     cops_registry_get_asset(asset_id, con) else NULL
+  retired <- !is.null(prev) &&
+    identical(cops_registry_str(prev$lifecycle_state), "retired")
   created <- is.null(asset_id)
   if (created) asset_id <- cops_asset_new_id(paste0("inventory:", host))
 
   fields <- list(asset_id = asset_id, inventory_name = host,
-                 in_inventory = 1L)
+                 in_inventory = 1L, inventory_present = 1L)
   for (f in c("rack", "ru", "height", "profile", "bmc_ip")) {
     v <- cops_registry_str(row[[f]])
     if (!is.na(v)) fields[[f]] <- v
@@ -201,8 +206,11 @@ cops_inventory_apply_row <- function(row, actor = "inventory", job_id = "",
     if (identical(cops_registry_str(prev$status), "enrollment_pending") &&
         is.na(cops_registry_str(prev$agent_id)))
       fields$status <- "inventory_only"
-    if (identical(cops_registry_str(prev$lifecycle_state), "retired"))
-      fields$lifecycle_state <- "active"
+    # in_inventory stays 0 for retired assets — the flag means "current
+    # production inventory" and a retired asset is never that.
+    # inventory_present still records that the row physically exists so the
+    # UI can surface RETIRED / INVENTORY PRESENT.
+    if (retired) fields$in_inventory <- 0L
   }
   cops_registry_upsert_asset(fields, con)
 
@@ -210,10 +218,8 @@ cops_inventory_apply_row <- function(row, actor = "inventory", job_id = "",
   now <- cops_registry_get_asset(asset_id, con)
   change <- NULL
   if (created) change <- "commissioned"
-  else if (!is.null(prev)) {
-    if (identical(cops_registry_str(prev$lifecycle_state), "retired"))
-      change <- "recommissioned"
-    else if (!identical(cops_registry_str(prev$rack),
+  else if (!is.null(prev) && !retired) {
+    if (!identical(cops_registry_str(prev$rack),
                         cops_registry_str(now$rack)))
       change <- "rack_moved"
     else if (!identical(cops_registry_str(prev$ru),
@@ -263,14 +269,48 @@ cops_asset_retire <- function(asset_id, actor = "", job_id = "",
   TRUE
 }
 
+#' Explicit recommission — the ONLY path back from retired.  Journals a job
+#' record and writes a lifecycle history event.  Returns the job id.
+cops_asset_recommission <- function(asset_id, actor = "", con = NULL) {
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+  a <- cops_registry_get_asset(asset_id, con)
+  if (is.null(a)) return(NULL)
+  if (!identical(cops_registry_str(a$lifecycle_state), "retired"))
+    return(NULL)
+  job_id <- sprintf("recommission-%s-%d", asset_id, as.integer(Sys.time()))
+  tryCatch(cops_job_journal_write(list(
+    id = job_id, job_id = job_id, type = "asset", target = asset_id,
+    command = "RECOMMISSION", actor = actor, requested_by = actor,
+    status = "done", state = "done", progress = 1,
+    idempotency_key = paste0("asset.recommission:", asset_id),
+    created_at = Sys.time(), started_at = Sys.time(),
+    updated_at = Sys.time(), finished_at = Sys.time(),
+    message = "asset recommissioned")), error = function(e) NULL)
+  cops_registry_upsert_asset(list(
+    asset_id = asset_id, lifecycle_state = "active",
+    status = if (is.na(cops_registry_str(a$agent_id)))
+      "inventory_only" else "registered"), con)
+  cur <- cops_registry_get_asset(asset_id, con)
+  cops_asset_history_write(asset_id, "recommissioned",
+    state = .cops_asset_hist_state(cur), changed_by = actor,
+    job_id = job_id, con = con)
+  job_id
+}
+
 # ---------------------------------------------------------------------------
 # Active scope — the single contract for "what exists right now"
 # ---------------------------------------------------------------------------
 
 #' Is an agent heartbeat recent enough to count as live?
 cops_agent_live <- function(asset_row, stale_sec = NULL, offline_sec = NULL) {
-  stale_sec <- stale_sec %||% 900L
-  offline_sec <- offline_sec %||% 86400L
+  if (is.null(stale_sec) || is.null(offline_sec)) {
+    th <- if (exists("cops_agent_thresholds", mode = "function"))
+      cops_agent_thresholds() else list(stale_sec = 900L, offline_sec = 7200L)
+    stale_sec <- stale_sec %||% th$stale_sec
+    offline_sec <- offline_sec %||% th$offline_sec
+  }
   seen <- suppressWarnings(as.POSIXct(
     cops_registry_str(asset_row$last_seen),
     format = "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"))
@@ -294,6 +334,8 @@ cops_asset_scope <- function(asset_row, now = Sys.time()) {
              identical(cops_registry_str(asset_row$status), "retired")
   observable <- in_inv || live
   list(in_inventory = in_inv, agent_live = live, retired = retired,
+       retired_in_inventory = retired &&
+         isTRUE(as.integer(asset_row$inventory_present %||% 0L) == 1L),
        observable_now = observable, alertable = observable && !retired,
        unplaced = live && !in_inv)
 }
@@ -301,7 +343,11 @@ cops_asset_scope <- function(asset_row, now = Sys.time()) {
 #' Vectorized scope flags for a fleet frame — one pass, no per-row queries.
 #' Adds columns: scope_observable, scope_alertable, scope_unplaced.
 cops_assets_scope <- function(assets, now = Sys.time(),
-                              offline_sec = 86400L) {
+                              offline_sec = NULL) {
+  if (is.null(offline_sec)) {
+    offline_sec <- if (exists("cops_agent_thresholds", mode = "function"))
+      cops_agent_thresholds()$offline_sec else 7200L
+  }
   if (is.null(assets) || !nrow(assets)) {
     for (c in c("scope_observable", "scope_alertable", "scope_unplaced",
                 "scope_in_inventory", "scope_live"))
@@ -316,13 +362,13 @@ cops_assets_scope <- function(assets, now = Sys.time(),
   live <- !is.na(seen) &
           as.numeric(difftime(now, seen, units = "secs")) <= offline_sec
   strv <- function(x) ifelse(is.na(x), "", tolower(as.character(x)))
-  retired <- strv(assets$lifecycle_state) == "retired" |
-             strv(assets$status) == "retired"
+  parked <- strv(assets$lifecycle_state) %in% c("retired", "merged") |
+            strv(assets$status) %in% c("retired", "merged")
   assets$scope_in_inventory <- inv
   assets$scope_live <- live
   assets$scope_observable <- inv | live
   assets$scope_unplaced <- live & !inv
-  assets$scope_alertable <- assets$scope_observable & !retired
+  assets$scope_alertable <- assets$scope_observable & !parked
   assets
 }
 
@@ -375,4 +421,73 @@ cops_bmc_map_migrate <- function(bmc_map = NULL, actor = "bmc-migration",
     }
   }
   invisible(migrated)
+}
+
+# ---------------------------------------------------------------------------
+# Asset merge — strong evidence proved two registry rows are one machine
+# ---------------------------------------------------------------------------
+
+#' Merge `duplicate_id` into `primary_id`.  The primary keeps its durable
+#' asset_id and inventory binding; the duplicate's agent linkage, hardware
+#' facts, aliases and update jobs move over, then it is parked as
+#' status="merged" (never deleted — history must stay reconstructable).
+cops_asset_merge <- function(primary_id, duplicate_id, evidence = "",
+                             actor = "correlation", con = NULL) {
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+  if (is.null(primary_id) || is.null(duplicate_id) ||
+      identical(primary_id, duplicate_id)) return(invisible(FALSE))
+  pri <- cops_registry_get_asset(primary_id, con)
+  dup <- cops_registry_get_asset(duplicate_id, con)
+  if (is.null(pri) || is.null(dup)) return(invisible(FALSE))
+
+  # Carry over fields the primary lacks (agent/hardware/runtime facts).
+  carry <- c("agent_id", "os_hostname", "canonical_hostname", "fqdn",
+             "machine_id_hash", "product_uuid", "serial", "agent_version",
+             "api_version", "schema_version", "installed_version",
+             "certificate_fingerprint", "certificate_serial",
+             "certificate_expiry", "last_seen", "agent_uptime_s",
+             "routes_json", "capabilities_json", "health_json", "virt_json",
+             "slurm_name", "slurm_hostname", "slurm_addr", "cluster",
+             "ssh_host", "ssh_port", "desired_version", "update_channel",
+             "update_policy", "last_update_job", "last_update_result")
+  fields <- list(asset_id = primary_id)
+  for (f in carry) {
+    pv <- cops_registry_str(pri[[f]]); dv <- cops_registry_str(dup[[f]])
+    if ((is.na(pv) || !nzchar(pv)) && !is.na(dv) && nzchar(dv))
+      fields[[f]] <- dv
+  }
+  if (cops_registry_str(pri$status) %in%
+      c("inventory_only", "slurm_only", "enrollment_pending")) {
+    ds <- cops_registry_str(dup$status)
+    if (!is.na(ds) && ds %in% c("registered", "healthy", "enrollment_pending"))
+      fields$status <- ds
+  }
+  cops_registry_upsert_asset(fields, con)
+
+  # Move the duplicate's aliases + update jobs to the primary.
+  cops_registry_exec(con,
+    "UPDATE aliases SET asset_id = ? WHERE asset_id = ?",
+    list(primary_id, duplicate_id))
+  tryCatch(cops_registry_exec(con,
+    "UPDATE update_jobs SET asset_id = ? WHERE asset_id = ?",
+    list(primary_id, duplicate_id)), error = function(e) NULL)
+
+  # Park the duplicate: unlinked, unalertable, still queryable.
+  cops_registry_upsert_asset(list(
+    asset_id = duplicate_id, status = "merged", lifecycle_state = "merged",
+    in_inventory = 0L, inventory_present = 0L, agent_id = NULL), con)
+  # agent_id NULL would skip the column — clear it explicitly.
+  cops_registry_exec(con,
+    "UPDATE assets SET agent_id = NULL, last_seen = NULL WHERE asset_id = ?",
+    list(duplicate_id))
+
+  note <- sprintf("merged into %s (%s)", primary_id, evidence)
+  cops_asset_history_write(duplicate_id, "merged",
+    state = .cops_asset_hist_state(dup), changed_by = actor, con = con)
+  cops_asset_history_write(primary_id, "absorbed_duplicate",
+    state = .cops_asset_hist_state(cops_registry_get_asset(primary_id, con)),
+    changed_by = paste(actor, note), con = con)
+  invisible(TRUE)
 }

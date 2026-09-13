@@ -95,6 +95,7 @@ cops_registry_schema <- function() {
       bmc_ip TEXT,
       lifecycle_state TEXT DEFAULT 'active',
       in_inventory INTEGER DEFAULT 0,
+      inventory_present INTEGER DEFAULT 0,
       canonical_hostname TEXT,
       routes_json TEXT,
       capabilities_json TEXT,
@@ -107,7 +108,8 @@ cops_registry_schema <- function() {
     "CREATE INDEX IF NOT EXISTS idx_assets_cluster ON assets(cluster)",
     "CREATE INDEX IF NOT EXISTS idx_assets_status ON assets(status)",
     "CREATE TABLE IF NOT EXISTS aliases (
-      alias TEXT PRIMARY KEY,
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      alias TEXT NOT NULL,
       asset_id TEXT NOT NULL REFERENCES assets(asset_id)
         ON DELETE CASCADE,
       kind TEXT,
@@ -120,6 +122,8 @@ cops_registry_schema <- function() {
       last_seen TEXT,
       created_at TEXT
     )",
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_aliases_active
+       ON aliases(alias) WHERE active = 1",
     "CREATE INDEX IF NOT EXISTS idx_aliases_asset ON aliases(asset_id)",
     "CREATE INDEX IF NOT EXISTS idx_aliases_kind ON aliases(kind, active)",
     # Append-only temporal inventory: every current-state change closes the
@@ -273,6 +277,40 @@ cops_registry_init <- function(con = NULL) {
         error = function(e) NULL)
     }
   }
+  # Schema rebuild: pre-hardening databases have `alias TEXT PRIMARY KEY`,
+  # which let a new claim silently steal an alias.  Rebuild into the id-keyed
+  # schema (data preserved), where a partial unique index guarantees at most
+  # one ACTIVE owner per alias while history rows remain queryable.
+  a_sql <- tryCatch(DBI::dbGetQuery(con,
+    "SELECT sql FROM sqlite_master WHERE type='table' AND name='aliases'")$sql,
+    error = function(e) "")
+  if (length(a_sql) && grepl("alias\\s+TEXT\\s+PRIMARY\\s+KEY", a_sql)) {
+    tryCatch(DBI::dbWithTransaction(con, {
+      DBI::dbExecute(con, "CREATE TABLE aliases_mig (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        alias TEXT NOT NULL,
+        asset_id TEXT NOT NULL,
+        kind TEXT, interface TEXT, source TEXT,
+        confidence TEXT DEFAULT 'discovered',
+        verified INTEGER DEFAULT 0, active INTEGER DEFAULT 1,
+        first_seen TEXT, last_seen TEXT, created_at TEXT)")
+      DBI::dbExecute(con, "INSERT INTO aliases_mig
+        (alias, asset_id, kind, interface, source, confidence, verified,
+         active, first_seen, last_seen, created_at)
+        SELECT alias, asset_id, kind, interface, source, confidence,
+               COALESCE(verified,0), COALESCE(active,1),
+               COALESCE(first_seen,created_at), COALESCE(last_seen,created_at),
+               created_at FROM aliases")
+      DBI::dbExecute(con, "DROP TABLE aliases")
+      DBI::dbExecute(con, "ALTER TABLE aliases_mig RENAME TO aliases")
+      DBI::dbExecute(con, "CREATE UNIQUE INDEX IF NOT EXISTS idx_aliases_active
+        ON aliases(alias) WHERE active = 1")
+      DBI::dbExecute(con, "CREATE INDEX IF NOT EXISTS idx_aliases_asset
+        ON aliases(asset_id)")
+      DBI::dbExecute(con, "CREATE INDEX IF NOT EXISTS idx_aliases_kind
+        ON aliases(kind, active)")
+    }), error = function(e) NULL)
+  }
   # Backfill alias kind/first_seen for rows created before the kinded model.
   tryCatch(DBI::dbExecute(con,
     "UPDATE aliases SET first_seen = created_at WHERE first_seen IS NULL"),
@@ -341,7 +379,7 @@ ASSET_COLUMNS <- c(
   "update_channel", "update_policy", "desired_version",
   "installed_version", "last_update_job", "last_update_result",
   "rack", "ru", "height", "bmc_ip", "lifecycle_state", "in_inventory",
-  "canonical_hostname",
+  "inventory_present", "canonical_hostname",
   "agent_uptime_s",
   "routes_json", "capabilities_json", "health_json", "virt_json",
   "created_at", "updated_at")
@@ -438,7 +476,7 @@ cops_registry_list_assets <- function(status = NULL, con = NULL) {
 cops_registry_add_alias <- function(asset_id, alias, source = "discovered",
                                     confidence = "discovered", con = NULL,
                                     kind = NULL, interface = NULL,
-                                    verified = NULL) {
+                                    verified = NULL, active = NULL) {
   alias <- tolower(trimws(cops_registry_str(alias) %||% ""))
   if (!nzchar(alias) || alias == "na") return(invisible(FALSE))
   own <- is.null(con)
@@ -451,22 +489,68 @@ cops_registry_add_alias <- function(asset_id, alias, source = "discovered",
   verified <- if (is.null(verified))
     as.integer(confidence %in% c("authoritative", "verified", "locked"))
   else as.integer(verified)
-  cops_registry_exec(con,
-    "INSERT INTO aliases
-       (alias, asset_id, kind, interface, source, confidence, verified,
-        active, first_seen, last_seen, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
-     ON CONFLICT(alias) DO UPDATE SET
-       asset_id = excluded.asset_id,
-       kind = excluded.kind,
-       interface = COALESCE(excluded.interface, aliases.interface),
-       source = excluded.source,
-       confidence = excluded.confidence,
-       verified = MAX(aliases.verified, excluded.verified),
-       active = 1,
-       last_seen = excluded.last_seen",
-    list(alias, asset_id, kind, interface, source, confidence, verified,
-         now, now, now))
+  # Old hostnames are history, never live routes.
+  if (is.null(active))
+    active <- if (identical(kind, "old_hostname")) 0L else 1L
+  active <- as.integer(active)
+
+  rows <- cops_registry_query(con,
+    "SELECT id, asset_id, active FROM aliases WHERE alias = ?", list(alias))
+  own_rows <- rows[rows$asset_id == asset_id, , drop = FALSE]
+  active_row <- rows[rows$active == 1L, , drop = FALSE]
+
+  insert_row <- function(act) {
+    cops_registry_exec(con,
+      "INSERT INTO aliases
+         (alias, asset_id, kind, interface, source, confidence, verified,
+          active, first_seen, last_seen, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      list(alias, asset_id, kind, interface, source, confidence, verified,
+           act, now, now, now))
+  }
+
+  if (nrow(own_rows)) {
+    # Same asset already claims this alias — refresh; reactivate only when
+    # the claim is active and no other asset holds the active row.
+    can_activate <- active == 1L &&
+      (!nrow(active_row) || active_row$asset_id[1] == asset_id)
+    cops_registry_exec(con,
+      "UPDATE aliases SET kind = ?, source = ?, confidence = ?,
+         verified = MAX(verified, ?), last_seen = ?,
+         active = CASE WHEN ? THEN 1 ELSE active END
+       WHERE alias = ? AND asset_id = ?",
+      list(kind, source, confidence, verified, now,
+           as.integer(can_activate), alias, asset_id))
+    return(invisible(TRUE))
+  }
+
+  if (nrow(active_row) && active_row$asset_id[1] != asset_id) {
+    # Another asset holds the ACTIVE alias.  Strong evidence transfers
+    # ownership (old row goes inactive + journaled); weak evidence is
+    # recorded as an inactive claim only — never a silent steal.
+    strong <- verified == 1L ||
+      confidence %in% c("authoritative", "verified", "locked")
+    if (strong) {
+      prev_owner <- active_row$asset_id[1]
+      cops_registry_exec(con,
+        "UPDATE aliases SET active = 0, last_seen = ? WHERE id = ?",
+        list(now, active_row$id[1]))
+      insert_row(active)
+      if (exists("cops_asset_history_write", mode = "function"))
+        tryCatch(cops_asset_history_write(asset_id, "alias_transferred",
+        state = list(hostname = alias),
+        changed_by = source, con = con), error = function(e) NULL)
+      if (exists("cops_asset_history_write", mode = "function"))
+        tryCatch(cops_asset_history_write(prev_owner, "alias_released",
+        state = list(hostname = alias),
+        changed_by = source, con = con), error = function(e) NULL)
+    } else {
+      insert_row(0L)
+    }
+    return(invisible(TRUE))
+  }
+
+  insert_row(active)
   invisible(TRUE)
 }
 
@@ -499,8 +583,9 @@ cops_registry_alias_lookup <- function(alias, con = NULL) {
   if (own) { con <- cops_registry_db(); cops_registry_init(con) }
   on.exit(if (own) cops_registry_close(con))
   df <- cops_registry_query(
-    con, "SELECT asset_id, source, confidence FROM aliases WHERE alias = ?",
-    list(alias))
+    con, "SELECT asset_id, source, confidence, active, last_seen
+          FROM aliases WHERE alias = ?
+          ORDER BY active DESC, last_seen DESC", list(alias))
   if (nrow(df) == 0L) return(NULL)
   as.list(df[1L, ])
 }

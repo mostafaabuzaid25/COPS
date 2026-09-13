@@ -448,11 +448,15 @@ cops_agent_heartbeat <- function(payload) {
   hostname_changed <- !is.null(prev) && !is.na(hb_host_in) &&
     nzchar(hb_host_in) && !is.na(canon_field) &&
     !identical(tolower(hb_host_in), tolower(canon_field))
+  # Retired assets: record forensic facts but never reactivate — status and
+  # lifecycle stay retired, canonical hostname does not move.
+  is_retired <- !is.null(prev) &&
+    identical(cops_registry_str(prev$lifecycle_state), "retired")
   cops_registry_upsert_asset(list(
     asset_id = asset_id, agent_id = agent_id,
     os_hostname = cops_registry_str(payload$hostname),
-    canonical_hostname = if (!is.na(hb_host_in) && nzchar(hb_host_in))
-      hb_host_in else NULL,
+    canonical_hostname = if (!is_retired && !is.na(hb_host_in) &&
+      nzchar(hb_host_in)) hb_host_in else NULL,
     fqdn = cops_registry_str(payload$fqdn),
     profile = cops_registry_str(payload$profile),
     machine_id_hash = cops_registry_str(payload$machine_id_hash),
@@ -468,7 +472,9 @@ cops_agent_heartbeat <- function(payload) {
     health_json = payload$health %||% NULL,
     agent_uptime_s = cops_registry_str(payload$agent_uptime_s),
     virt_json = payload$virtualization %||% NULL,
-    status = status, last_seen = now), con)
+    status = if (is_retired) "retired" else status,
+    lifecycle_state = if (is_retired) "retired" else NULL,
+    last_seen = now), con)
 
   # Slurm identity mapping — the agent is the source of truth:
   # NodeName/NodeHostName = agent hostname, NodeAddr = primary fabric IP.
@@ -529,13 +535,17 @@ cops_agent_heartbeat <- function(payload) {
       cops_registry_add_alias(asset_id, a, "heartbeat", "authoritative",
                               con, kind = "ip")
   }
-  # Hostname change: keep the old canonical as an old_hostname alias and
-  # journal the lifecycle event — no warning, no conflict.
+  # Hostname change: keep the old canonical as an INACTIVE old_hostname
+  # alias and journal the lifecycle event — no warning, no conflict.
+  # Retired assets keep forensic alias evidence but get no lifecycle event
+  # and never reactivate.
   if (isTRUE(hostname_changed)) {
     cops_registry_add_alias(asset_id, canon_field, "heartbeat",
-                            "authoritative", con, kind = "old_hostname")
-    if (exists("cops_asset_history_write")) {
-      cur <- cops_registry_get_asset(asset_id, con)
+                            "authoritative", con, kind = "old_hostname",
+                            active = 0L)
+    cur <- cops_registry_get_asset(asset_id, con)
+    retired <- identical(cops_registry_str(cur$lifecycle_state), "retired")
+    if (exists("cops_asset_history_write") && !retired) {
       cops_asset_history_write(asset_id, "hostname_changed",
         state = list(hostname = hb_host_in,
                      rack = cops_registry_str(cur$rack),
@@ -543,7 +553,8 @@ cops_agent_heartbeat <- function(payload) {
                      height = cops_registry_str(cur$height),
                      profile = cops_registry_str(cur$profile),
                      bmc_ip = cops_registry_str(cur$bmc_ip),
-                     lifecycle_state = "active"),
+                     lifecycle_state =
+                       cops_registry_str(cur$lifecycle_state) %||% "active"),
         changed_by = "agent-heartbeat", con = con)
     }
   }
@@ -649,6 +660,23 @@ cops_agent_fleet <- function(con = NULL) {
   assets
 }
 
+#' Single liveness contract — every consumer (scope, status labels, issues,
+#' notifications, dashboards) reads these values.  Defaults match site.yml;
+#' COPS_AGENT_STALE_SEC / COPS_AGENT_OFFLINE_SEC override via cops_site().
+cops_agent_thresholds <- function() {
+  stale <- 900L; offline <- 7200L
+  if (exists("cops_site", mode = "function")) {
+    site <- tryCatch(cops_site(), error = function(e) NULL)
+    if (!is.null(site)) {
+      s <- suppressWarnings(as.integer(site$agent_stale_sec))
+      o <- suppressWarnings(as.integer(site$agent_offline_sec))
+      if (is.finite(s) && s > 0) stale <- s
+      if (is.finite(o) && o > 0) offline <- o
+    }
+  }
+  list(stale_sec = stale, offline_sec = offline)
+}
+
 #' Human fleet status badge.
 cops_agent_status_label <- function(a) {
   status <- as.character(a$status %||% "enrollment_pending")
@@ -665,19 +693,8 @@ cops_agent_status_label <- function(a) {
   cert_days <- if (is.na(cert_exp)) Inf else
     as.numeric(difftime(cert_exp, Sys.time(), units = "days"))
   upd <- as.character(a$last_update_result %||% "")
-  # Thresholds follow the advised heartbeat cadence (site.yml
-  # agent_stale_sec/agent_offline_sec); defaults tolerate the 300s interval.
-  stale_sec <- 900
-  offline_sec <- 7200
-  if (exists("cops_site")) {
-    site <- tryCatch(cops_site(), error = function(e) NULL)
-    if (!is.null(site)) {
-      s <- suppressWarnings(as.integer(site$agent_stale_sec))
-      o <- suppressWarnings(as.integer(site$agent_offline_sec))
-      if (is.finite(s) && s > 0) stale_sec <- s
-      if (is.finite(o) && o > 0) offline_sec <- o
-    }
-  }
+  th <- cops_agent_thresholds()
+  stale_sec <- th$stale_sec; offline_sec <- th$offline_sec
   if (identical(status, "retired") ||
       identical(tolower(as.character(a$lifecycle_state %||% "")),
                 "retired")) return("Retired")

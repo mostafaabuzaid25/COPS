@@ -9,6 +9,22 @@
 #   * FQDN match
 #   * explicit administrator mapping (inventory row)
 #
+# Generic serial placeholders are never evidence — vendors ship blanks and
+# boilerplate that would falsely correlate unrelated machines.
+cops_serial_is_strong <- function(serial) {
+  s <- trimws(cops_registry_str(serial) %||% "")
+  if (is.na(s) || !nzchar(s) || nchar(s) < 4) return(FALSE)
+  low <- tolower(s)
+  if (low %in% c("na", "n/a", "none", "null", "unknown", "0", "0123456789",
+                 "to be filled by o.e.m.", "to be filled by o.e.m",
+                 "system serial number", "serial number", "not specified",
+                 "not available", "default string")) return(FALSE)
+  # All-identical or all-numeric-zero serials are placeholders.
+  if (length(unique(strsplit(gsub("[^a-zA-Z0-9]", "", s), "")[[1]])) <= 1L)
+    return(FALSE)
+  TRUE
+}
+
 # Name *similarity* (compt356 ~ comp356) is NEVER evidence — that is exactly
 # the heuristic this redesign removes.  inventory=blue-server-17,
 # OS=rhel-prod-a, slurm=computeXYZ correlate fine when evidence exists.
@@ -51,7 +67,25 @@ cops_correlate_agent_identity <- function(identity, source_host = "",
     rows <- cops_registry_find_asset("product_uuid", puuid, con)
     if (length(rows)) { asset_id <- rows[[1]]$asset_id; evidence <- "product_uuid" }
   }
-  # 4. alias hits on FQDN/hostname/IPs
+  # 4. hardware serial / chassis serial — strong when non-generic
+  serial <- cops_registry_str(identity$asset$serial %||% identity$asset$chassis_serial)
+  if (is.null(asset_id) && cops_serial_is_strong(serial)) {
+    rows <- cops_registry_find_asset("serial", serial, con)
+    if (length(rows)) { asset_id <- rows[[1]]$asset_id; evidence <- "serial" }
+  }
+  # 5. verified BMC relationship: the agent reports a BMC address already
+  # bound to an asset (from racks.csv or the bmc-map migration).  BMC alone
+  # is not proof — it only selects the expected asset; stronger facts above
+  # still win, and a blank/generic report is ignored.
+  if (is.null(asset_id)) {
+    bmc_ip <- cops_registry_str(
+      identity$bmc$ip %||% identity$bmc$address %||% identity$bmc_ip)
+    if (!is.na(bmc_ip) && grepl("^[0-9.]+$", bmc_ip)) {
+      rows <- cops_registry_find_asset("bmc_ip", bmc_ip, con)
+      if (length(rows)) { asset_id <- rows[[1]]$asset_id; evidence <- "bmc" }
+    }
+  }
+  # 6. alias hits on FQDN/hostname/IPs
   if (is.null(asset_id)) {
     for (cand in cops_identity_alias_candidates(identity)) {
       hit <- cops_registry_alias_lookup(cand, con)
