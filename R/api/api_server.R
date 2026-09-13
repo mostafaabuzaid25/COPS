@@ -34,9 +34,7 @@ cops_api_dispatch <- function(endpoint, params = list(), actor = "", session = "
     "releases.rollout"       = cops_route_release_rollout(params, actor),
     "identity.resolve"       = cops_route_identity_resolve(params, actor),
     "identity.refresh"       = cops_route_identity_refresh(params, actor),
-    "identity.conflicts"     = cops_route_identity_conflicts(params, actor),
-    "identity.conflict_resolve" = cops_route_identity_conflict_resolve(params, actor),
-    "identity.compat"        = cops_route_identity_compat(params, actor),
+
     "host.action_confirm"    = cops_route_host_action_confirm(params, actor),
     "host.action"            = cops_route_host_action(params, actor),
     "vm.list"                = cops_route_vm_list(params, actor),

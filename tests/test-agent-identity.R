@@ -1,7 +1,7 @@
 #!/usr/bin/env Rscript
 
 # Target Agent identity platform tests: registry, resolver, correlation,
-# conflicts, provenance, and compatibility-fallback telemetry.
+# provenance, and temporal asset lifecycle.
 
 repo <- getwd()
 tmp <- tempfile("cops-agent-identity-test-")
@@ -30,9 +30,9 @@ source(file.path(repo, "R", "collect.R"))
 source(file.path(repo, "R", "auth", "permissions.R"))
 source(file.path(repo, "R", "identity", "identity_registry.R"))
 source(file.path(repo, "R", "identity", "identity_resolver.R"))
-source(file.path(repo, "R", "identity", "identity_conflicts.R"))
 source(file.path(repo, "R", "identity", "identity_correlation.R"))
 source(file.path(repo, "R", "identity", "identity_discovery.R"))
+source(file.path(repo, "R", "asset_lifecycle.R"))
 source(file.path(repo, "R", "agent_store.R"))
 
 expect <- function(ok, message) if (!isTRUE(ok)) stop(message, call. = FALSE)
@@ -163,7 +163,7 @@ expect_equal(cops_identity_slurm_name("blue-server-17"),
 
 # --- Conflicts: configured vs discovered -------------------------------------
 # blue-server-17 has configured cluster markov03 in inventory. Import it,
-# then discover a different cluster — a conflict must surface, not a
+# then discover a different cluster — the discovered value must not overwrite,
 # silent rewrite.
 imported <- cops_identity_import_inventory(con = con)
 expect_equal(imported, 2L, "inventory import seeds both rack rows")
@@ -174,7 +174,7 @@ a <- cops_registry_get_asset("node-aaaa0001", con)
 expect_equal(a$cluster, "markov03",
              "locked inventory value retained over earlier discovered value")
 
-# Now an authoritative map reports a DIFFERENT cluster — conflict, no rewrite.
+# Now an authoritative map reports a DIFFERENT cluster — controlled skip, no rewrite.
 matched <- cops_correlate_slurm_map(
   list(cluster_name = "pioneer",
        nodes = list(list(node_name = "computeXYZ",
@@ -184,36 +184,21 @@ matched <- cops_correlate_slurm_map(
 a <- cops_registry_get_asset("node-aaaa0001", con)
 expect_equal(a$cluster, "markov03",
              "locked configured cluster is NOT silently overwritten")
-conf <- cops_identity_conflicts_list(asset_id = "node-aaaa0001", con = con)
-expect(nrow(conf) >= 1L, "identity conflict recorded")
-expect("cluster" %in% conf$field, "cluster conflict names the field")
+# No identity-conflict records exist in the new model — divergence is a
+# silent/controlled skip, not an operator action.
+expect(!exists("cops_identity_conflicts_list", mode = "function") ||
+         nrow(cops_identity_conflicts_list(asset_id = "node-aaaa0001",
+                                           con = con)) == 0L,
+       "no identity conflict is recorded for discovered divergence")
 
-# Resolve the conflict in favour of the discovered value.
-cid <- conf$id[conf$field == "cluster"][1L]
-expect(cops_identity_conflict_resolve(cid, "accept_discovered", "tester", con),
-       "conflict resolve works")
-conf2 <- cops_identity_conflicts_list(status = "open",
-                                      asset_id = "node-aaaa0001", con = con)
-expect(!("cluster" %in% conf2$field),
-       "resolved cluster conflict no longer open")
-
-# --- Compat fallback telemetry ------------------------------------------------
-# An unknown name that only prefix heuristics can place must be logged.
+# --- No naming transforms ------------------------------------------------------
+# Prefix heuristics and 't'-insertion are retired: an unknown name resolves
+# to nothing rather than a guessed cluster or transformed key.
 cl <- cops_node_cluster("gpu099")
-expect_equal(cl, "pioneer", "prefix heuristic still works as fallback")
-rep <- cops_registry_compat_report(con)
-expect(nrow(rep) >= 1L && "cluster_prefix" %in% rep$field,
-       "cluster-prefix fallback recorded in compat telemetry")
-expect("gpu099" %in% rep$input, "compat telemetry records the input name")
-
-# Name-transform fallback is logged through the resolver path too.
+expect(is.null(cl), "unknown name gets no prefix-heuristic cluster")
 nodes <- list(compfaket01 = list(up = TRUE))
 key <- cops_resolve_node("compfake01", nodes)
-expect_equal(key, "compfaket01",
-             "legacy 't' transform still resolves unmigrated snapshot keys")
-rep <- cops_registry_compat_report(con)
-expect("snapshot_key" %in% rep$field,
-       "snapshot_key transform fallback recorded")
+expect(is.null(key), "no 't' transform resolves unknown snapshot keys")
 
 # --- cops_resolve_node prefers registry ---------------------------------------
 nodes2 <- list(`blue-server-17` = list(up = TRUE))
@@ -255,7 +240,7 @@ expect(is.null(hb2$data$desired_state),
 # --- Heartbeat slurm_* precedence ---------------------------------------------
 # Once the controller identity-map owns slurm_* (authoritative), a heartbeat
 # reporting a different os_hostname must not overwrite it and must not spam
-# the conflicts table — heartbeat values are bootstrap hints, not authority.
+# authoritative fields — heartbeat values are bootstrap hints, not authority.
 con2 <- cops_registry_db(); cops_registry_init(con2)
 cops_registry_upsert_asset(list(asset_id = "node-hb2", agent_id = "agent-hb2",
                                 status = "registered"))
@@ -275,17 +260,13 @@ expect_equal(a2$slurm_name, "slurmNode7",
              "authoritative controller map owns slurm_name")
 
 # Heartbeat flap check: agent still reports its os hostname — the
-# authoritative value must survive repeated beats with no conflict spam.
-n_conf <- nrow(cops_identity_conflicts_list(asset_id = "node-hb2", con = con2))
+# authoritative value must survive repeated beats.
 for (i in 1:3) cops_agent_heartbeat(list(
   agent_id = "agent-hb2", profile = "compute", hostname = "os-name-7",
   version = "1.0.0-1", health = list(status = "ok")))
 a2 <- cops_registry_get_asset("node-hb2", con2)
 expect_equal(a2$slurm_name, "slurmNode7",
              "heartbeat cannot overwrite authoritative slurm_name")
-n_conf2 <- nrow(cops_identity_conflicts_list(asset_id = "node-hb2", con = con2))
-expect_equal(n_conf2, n_conf,
-             "repeated losing heartbeats do not spam the conflicts table")
 
 fleet <- cops_agent_fleet()
 expect("node-hb1" %in% fleet$asset_id, "fleet lists registered agents")

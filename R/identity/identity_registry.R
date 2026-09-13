@@ -8,7 +8,7 @@
 # Provenance: every discovered durable fact is recorded in `provenance`
 # (value + source + confidence + observed_at) so configured values are never
 # conflated with discovered ones.  Disagreements surface in
-# `identity_conflicts`, not silent overwrites.
+# not silent overwrites.
 #
 # Concurrency: the registry is written by the Shiny process, the refresh
 # daemon, and the API heartbeat path.  SQLite with a busy timeout handles
@@ -89,6 +89,13 @@ cops_registry_schema <- function() {
       installed_version TEXT,
       last_update_job TEXT,
       last_update_result TEXT,
+      rack TEXT,
+      ru TEXT,
+      height TEXT,
+      bmc_ip TEXT,
+      lifecycle_state TEXT DEFAULT 'active',
+      in_inventory INTEGER DEFAULT 0,
+      canonical_hostname TEXT,
       routes_json TEXT,
       capabilities_json TEXT,
       health_json TEXT,
@@ -103,11 +110,42 @@ cops_registry_schema <- function() {
       alias TEXT PRIMARY KEY,
       asset_id TEXT NOT NULL REFERENCES assets(asset_id)
         ON DELETE CASCADE,
+      kind TEXT,
+      interface TEXT,
       source TEXT,
       confidence TEXT DEFAULT 'discovered',
+      verified INTEGER DEFAULT 0,
+      active INTEGER DEFAULT 1,
+      first_seen TEXT,
+      last_seen TEXT,
       created_at TEXT
     )",
     "CREATE INDEX IF NOT EXISTS idx_aliases_asset ON aliases(asset_id)",
+    "CREATE INDEX IF NOT EXISTS idx_aliases_kind ON aliases(kind, active)",
+    # Append-only temporal inventory: every current-state change closes the
+    # open row (valid_to) and inserts a new one (valid_to NULL).  Time
+    # Machine reconstructs state at a timestamp by selecting the row whose
+    # [valid_from, valid_to) window contains it.
+    "CREATE TABLE IF NOT EXISTS asset_history (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      asset_id TEXT NOT NULL,
+      valid_from TEXT NOT NULL,
+      valid_to TEXT,
+      hostname TEXT,
+      rack TEXT,
+      ru TEXT,
+      height TEXT,
+      profile TEXT,
+      bmc_ip TEXT,
+      lifecycle_state TEXT,
+      change_type TEXT,
+      changed_by TEXT,
+      job_id TEXT
+    )",
+    "CREATE INDEX IF NOT EXISTS idx_asset_history_asset
+       ON asset_history(asset_id, valid_from)",
+    "CREATE INDEX IF NOT EXISTS idx_asset_history_time
+       ON asset_history(valid_from, valid_to)",
     # Hot-path heartbeats land via cops-api's native sqlite path; payloads
     # whose identity fields changed are queued here for the deep merge,
     # drained once per refresh cycle by cops_agent_heartbeat_drain().
@@ -222,6 +260,26 @@ cops_registry_init <- function(con = NULL) {
         error = function(e) NULL)
     }
   }
+  # Same additive pattern for aliases (kinded route model).
+  acols <- tryCatch(DBI::dbGetQuery(
+    con, "PRAGMA table_info(aliases)")$name, error = function(e) character(0))
+  for (ac in c("kind TEXT", "interface TEXT", "verified INTEGER DEFAULT 0",
+               "active INTEGER DEFAULT 1", "first_seen TEXT",
+               "last_seen TEXT")) {
+    cname <- strsplit(ac, " ")[[1L]][1L]
+    if (!(cname %in% acols)) {
+      tryCatch(
+        DBI::dbExecute(con, sprintf("ALTER TABLE aliases ADD COLUMN %s", ac)),
+        error = function(e) NULL)
+    }
+  }
+  # Backfill alias kind/first_seen for rows created before the kinded model.
+  tryCatch(DBI::dbExecute(con,
+    "UPDATE aliases SET first_seen = created_at WHERE first_seen IS NULL"),
+    error = function(e) NULL)
+  tryCatch(DBI::dbExecute(con,
+    "UPDATE aliases SET last_seen = created_at WHERE last_seen IS NULL"),
+    error = function(e) NULL)
   invisible(TRUE)
 }
 
@@ -230,7 +288,9 @@ cops_registry_init <- function(con = NULL) {
 # ---------------------------------------------------------------------------
 
 cops_registry_now <- function() {
-  format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+  # Millisecond precision — temporal history windows (valid_from/valid_to)
+  # must order correctly for changes written inside the same second.
+  format(Sys.time(), "%Y-%m-%dT%H:%M:%OS3Z", tz = "UTC")
 }
 
 cops_registry_str <- function(x) {
@@ -280,6 +340,8 @@ ASSET_COLUMNS <- c(
   "status", "last_seen", "last_identity_refresh", "last_snapshot",
   "update_channel", "update_policy", "desired_version",
   "installed_version", "last_update_job", "last_update_result",
+  "rack", "ru", "height", "bmc_ip", "lifecycle_state", "in_inventory",
+  "canonical_hostname",
   "agent_uptime_s",
   "routes_json", "capabilities_json", "health_json", "virt_json",
   "created_at", "updated_at")
@@ -367,21 +429,66 @@ cops_registry_list_assets <- function(status = NULL, con = NULL) {
 # Aliases — many names, one asset
 # ---------------------------------------------------------------------------
 
+#' Register an alias/route for an asset.  `kind` classifies the alias
+#' (os_hostname, fqdn, ip, nic_hostname, old_hostname, slurm_nodename,
+#' slurm_nodehostname, slurm_nodeaddr, management, api_route); `interface`
+#' records which NIC reported an IP alias.  Re-seeing an alias refreshes
+#' last_seen and marks it active; the row is never deleted — old hostnames
+#' stay queryable as inactive/history aliases.
 cops_registry_add_alias <- function(asset_id, alias, source = "discovered",
-                                    confidence = "discovered", con = NULL) {
+                                    confidence = "discovered", con = NULL,
+                                    kind = NULL, interface = NULL,
+                                    verified = NULL) {
   alias <- tolower(trimws(cops_registry_str(alias) %||% ""))
   if (!nzchar(alias) || alias == "na") return(invisible(FALSE))
   own <- is.null(con)
   if (own) { con <- cops_registry_db(); cops_registry_init(con) }
   on.exit(if (own) cops_registry_close(con))
+  now <- cops_registry_now()
+  na1 <- function(x) { x <- cops_registry_str(x); if (is.na(x)) NA_character_ else x }
+  kind <- if (is.null(kind)) cops_alias_guess_kind(alias) else na1(kind)
+  interface <- na1(interface)
+  verified <- if (is.null(verified))
+    as.integer(confidence %in% c("authoritative", "verified", "locked"))
+  else as.integer(verified)
   cops_registry_exec(con,
-    "INSERT INTO aliases (alias, asset_id, source, confidence, created_at)
-     VALUES (?, ?, ?, ?, ?)
+    "INSERT INTO aliases
+       (alias, asset_id, kind, interface, source, confidence, verified,
+        active, first_seen, last_seen, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
      ON CONFLICT(alias) DO UPDATE SET
        asset_id = excluded.asset_id,
+       kind = excluded.kind,
+       interface = COALESCE(excluded.interface, aliases.interface),
        source = excluded.source,
-       confidence = excluded.confidence",
-    list(alias, asset_id, source, confidence, cops_registry_now()))
+       confidence = excluded.confidence,
+       verified = MAX(aliases.verified, excluded.verified),
+       active = 1,
+       last_seen = excluded.last_seen",
+    list(alias, asset_id, kind, interface, source, confidence, verified,
+         now, now, now))
+  invisible(TRUE)
+}
+
+#' Kind heuristic for legacy alias rows: numeric IP -> ip, dotted -> fqdn,
+#' else hostname-ish.
+cops_alias_guess_kind <- function(alias) {
+  a <- as.character(alias %||% "")
+  if (grepl("^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$", a)) return("ip")
+  if (grepl("\\.", a)) return("fqdn")
+  "os_hostname"
+}
+
+#' Deactivate an alias without deleting it (keeps history resolvable).
+cops_registry_deactivate_alias <- function(alias, con = NULL) {
+  alias <- tolower(trimws(cops_registry_str(alias) %||% ""))
+  if (!nzchar(alias)) return(invisible(FALSE))
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+  cops_registry_exec(con,
+    "UPDATE aliases SET active = 0, last_seen = ? WHERE alias = ?",
+    list(cops_registry_now(), alias))
   invisible(TRUE)
 }
 
@@ -403,8 +510,9 @@ cops_registry_aliases_for <- function(asset_id, con = NULL) {
   if (own) { con <- cops_registry_db(); cops_registry_init(con) }
   on.exit(if (own) cops_registry_close(con))
   df <- cops_registry_query(
-    con, "SELECT alias, source, confidence FROM aliases WHERE asset_id = ?
-          ORDER BY alias", list(asset_id))
+    con, "SELECT alias, kind, interface, source, confidence, verified,
+                 active, first_seen, last_seen
+          FROM aliases WHERE asset_id = ? ORDER BY alias", list(asset_id))
   df
 }
 
@@ -466,40 +574,3 @@ cops_registry_provenance_get <- function(asset_id, field = NULL, con = NULL) {
   }
 }
 
-# ---------------------------------------------------------------------------
-# Compatibility-fallback telemetry — how often legacy name transforms still
-# fire.  Drives the phase-18 removal decision.
-# ---------------------------------------------------------------------------
-
-cops_registry_compat_hit <- function(field, input, resolved = "", con = NULL) {
-  input <- cops_registry_str(input)
-  if (is.na(input)) return(invisible(FALSE))
-  own <- is.null(con)
-  if (own) {
-    con <- tryCatch(cops_registry_db(), error = function(e) NULL)
-    if (is.null(con)) return(invisible(FALSE))
-    tryCatch(cops_registry_init(con), error = function(e) NULL)
-  }
-  on.exit(if (own) cops_registry_close(con))
-  tryCatch({
-    cops_registry_exec(con,
-      "INSERT INTO compat_fallbacks (field, input, resolved, hits, last_seen)
-       VALUES (?, ?, ?, 1, ?)
-       ON CONFLICT(field, input) DO UPDATE SET
-         hits = hits + 1,
-         resolved = excluded.resolved,
-         last_seen = excluded.last_seen",
-      list(field, input, cops_registry_str(resolved),
-           cops_registry_now()))
-  }, error = function(e) NULL)
-  invisible(TRUE)
-}
-
-cops_registry_compat_report <- function(con = NULL) {
-  own <- is.null(con)
-  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
-  on.exit(if (own) cops_registry_close(con))
-  cops_registry_query(con,
-    "SELECT field, input, resolved, hits, last_seen FROM compat_fallbacks
-     ORDER BY hits DESC")
-}

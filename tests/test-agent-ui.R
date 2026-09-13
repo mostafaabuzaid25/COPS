@@ -15,6 +15,7 @@ expect <- function(ok, message) if (!isTRUE(ok)) stop(message, call. = FALSE)
 con <- cops_registry_db(); cops_registry_init(con)
 cops_registry_upsert_asset(list(
   asset_id = "node-alpha01", inventory_name = "alpha01",
+  in_inventory = 1L,
   os_hostname = "linux-host-x", fqdn = "admin-node.example.edu",
   ssh_host = "admin-node.example.edu", ssh_port = "22",
   slurm_name = "worker-Z9", slurm_hostname = "linux-host-x",
@@ -42,10 +43,12 @@ cops_registry_provenance_set("node-alpha01", "os_hostname", "linux-host-x",
 # Login + hypervisor assets for profile-tab coverage
 cops_registry_upsert_asset(list(
   asset_id = "node-login01", inventory_name = "login01",
+  in_inventory = 1L,
   profile = "login", status = "healthy",
   last_seen = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")), con)
 cops_registry_upsert_asset(list(
   asset_id = "node-hv01", inventory_name = "hv01",
+  in_inventory = 1L,
   profile = "hypervisor", status = "healthy",
   last_seen = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")), con)
 # Production assets always carry aliases (added at enrollment); mirror that.
@@ -104,7 +107,7 @@ expect(grepl("cops-ds-pill", row$State, fixed = TRUE),
 det <- cops_agent_for_node("alpha01")
 expect(!is.null(det), "cops_agent_for_node must resolve alpha01")
 ident_html <- as.character(cops_agent_identity_card(
-  det$asset, det$provenance, det$aliases, det$conflicts))
+  det$asset, det$provenance, det$aliases))
 for (needle in c("alpha01", "linux-host-x", "admin-node.example.edu",
                  "worker-Z9", "researchA")) {
   expect(grepl(needle, ident_html, fixed = TRUE),

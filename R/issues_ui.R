@@ -136,7 +136,7 @@ cops_hardware_issue_kpi <- function(label, value, note, kind) {
 
 #' Agent-derived issue records in the same shape as SEL records.
 #'
-#' Reads the agent registry (fleet states + open identity conflicts) so
+#' Reads the agent registry (fleet states) so
 #' agent problems surface in the existing Issues workspace — never a second
 #' alert center.  Returns list() when the registry is empty/unavailable.
 cops_agent_issues <- function() {
@@ -144,6 +144,12 @@ cops_agent_issues <- function() {
   if (is.null(fleet) || !is.data.frame(fleet) || !nrow(fleet)) {
     return(list())
   }
+  # Single scope contract: only assets that are current-inventory or have a
+  # live agent may raise issues.  Registry-only ghosts (removed from
+  # racks.csv, dead agent) and retired assets are silent.
+  fleet <- cops_assets_scope(fleet)
+  fleet <- fleet[fleet$scope_alertable, , drop = FALSE]
+  if (!nrow(fleet)) return(list())
   records <- list()
   add <- function(node, severity, sensor, description, ts = "") {
     records[[length(records) + 1L]] <<- list(
@@ -171,12 +177,6 @@ cops_agent_issues <- function() {
     } else if (st == "Incompatible") {
       add(node, "warning", "agent",
           "Agent version incompatible with COPS schema", seen)
-    }
-    nconf <- suppressWarnings(as.integer(a$open_conflicts %||% 0))
-    if (!is.na(nconf) && nconf > 0) {
-      add(node, "warning", "agent",
-          sprintf("%d open identity conflict%s — see Config > Infrastructure > Agents",
-                  nconf, if (nconf > 1) "s" else ""), seen)
     }
   }
   records

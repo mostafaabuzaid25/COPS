@@ -13,7 +13,7 @@ operations owned by `cops-updater` on :3837.
 ```
 COPS / copmgmt
       │
-      ├── Agent Registry (SQLite: assets, aliases, provenance, conflicts)
+      ├── Agent Registry (SQLite: assets, kinded aliases, provenance,
       ├── Agent Management API   (R/api/routes_agents.R)
       ├── Collection API         (existing cops-collect-http path)
       ├── Update API             (R/services/agent_update_service.R)
@@ -111,17 +111,25 @@ One wheel, one binary.  `cops-agent setup --profile <p>` or `profile:` in
 - `identity_correlation.R` — strong-evidence correlation only
   (agent_id, machine_id_hash, IP/hostname/FQDN match, inventory row).
   Name similarity is never evidence.
-- `identity_conflicts.R` — non-agent disagreements are recorded, but
-  agent-sourced values (heartbeat/enrollment/agent) always overwrite
-  silently: the agent is authoritative on first discovery, which makes
-  migration to the agent platform converge without manual resolution.
+- Temporal asset history (`asset_history` table) records every
+  current-state change — commission, rack/RU moves, hostname changes,
+  removal, retirement, recommission — so Time Machine can reconstruct
+  inventory at any timestamp.  racks.csv is the desired CURRENT state;
+  `cops_inventory_reconcile()` applies it on every load.
+- Agent-sourced values (heartbeat/enrollment/agent) are authoritative on
+  first discovery and converge identity without manual resolution —
+  there is no identity-conflict concept.  Discovered values that lose
+  precedence to a locked/authoritative field are skipped, never queued
+  for operator adjudication.
 - `identity_discovery.R` — agent identity pull + Slurm identity-map
   refresh; COPS-side SSH reachability selects `ssh_host`, never the agent.
 
 Resolution order: `asset_id` → registry aliases → authoritative Slurm
-identity → validated inventory → compat transforms (`cops_slurm_name()` /
-`cops_legacy_name()` / prefix heuristics — every hit is logged to
-`compat_fallbacks` so phase-18 removal is data-driven).
+identity → validated inventory.  Naming-convention transforms
+(`cops_slurm_name()` / `cops_legacy_name()` / prefix heuristics) are
+removed — an unknown name resolves to nothing rather than a guessed
+name.  `cops_bmc_map_migrate()` binds historical bmc_map.txt entries to
+stable assets so BMC resolution needs no transforms either.
 
 ### Enrollment + mTLS
 
@@ -388,8 +396,8 @@ needs-attention until an operator assigns physical placement.
 
 Remote UI instances (OnDemand on other hosts) auto-detect an empty local
 registry and read the fleet through the edge listener's read-only
-command whitelist (`agent-list`, `agent-get`, `agent-resolve`,
-`identity-conflicts`); `COPS_AGENT_API=<url>` forces the mode.
+command whitelist (`agent-list`, `agent-get`, `agent-resolve`);
+`COPS_AGENT_API=<url>` forces the mode.
 
 `bin/cops-agent-deploy` automates it management-side — one repo key for
 the whole list, parallel ssh/xargs (`--migrate` flips each host's
@@ -437,7 +445,7 @@ bin/cops-agent-deploy      standardized rollout driver (token mint + stage + ins
 bin/cops-repo-publish      wheel builder + PEP 503 index publisher
 packaging/pypi/            per-dist pyproject metadata (wheel source)
 packaging/agent-repo/      install.sh — canonical node bootstrap (repo/files/)
-R/identity/                registry, resolver, discovery, correlation, conflicts
+R/identity/                registry, resolver, discovery, correlation
 R/agent_store.R            enrollment tokens, CA, heartbeats, fleet, jobs, releases
 R/services/agent_*.R       service layer (perm-gated)
 R/api/routes_*.R           API dispatch
@@ -455,14 +463,17 @@ visual language:
   policy filters, all-identity search, per-row Update button, installed/
   release/channel columns), enrollment-token flow, release rollout by
   channel, dated update jobs, update policies, and compatibility-fallback
-  telemetry.  Identity conflicts no longer have a manual-resolution UI —
-  agent discovery is authoritative and overwrites stale values on first
-  contact; the REST route remains for programmatic use.
+  telemetry.  There is no identity-conflict surface anywhere —
+  agent discovery is authoritative and converges stale values on first
+  contact.
 - **Node drawer > Agent tab** — agent status/versions/certificate/update
   state, capabilities, and the identity card: Inventory Name, OS Hostname,
   FQDN, SSH Host, Slurm NodeName/NodeHostName/NodeAddr and Cluster shown as
   independent identities with provenance badges (Configured / Authoritative
-  / Verified / Discovered / Fallback).  Open conflicts surface as a banner.
+  / Verified / Discovered).  Below it: an Aliases & Routes table
+  (kinded aliases — FQDN, IP, Slurm names, management, old hostnames)
+  and a History card (lifecycle events from asset_history).  A live
+  agent outside racks.csv badges UNPLACED, never a conflict.
 - **Profile-driven tabs** — `login` adds an Activity tab (aggregate session
   counters only — never command history or terminal content), `hypervisor`
   adds a Virtual Machines tab, `vm_guest` adds a guest-identity card.
@@ -470,8 +481,10 @@ visual language:
   verified) plus an Operating System section for graceful reboot/shutdown
   through `host.*` agent actions.  The same DRAINED + zero-jobs + fresh
   evidence interlock as BMC power applies; physical reset stays OOB.
-- **Issues** — agent offline/stale/certificate-expiring/update-failed/
-  identity-conflict records merge into the standard issues table.
+- **Issues** — agent offline/stale/certificate-expiring/update-failed
+  records merge into the standard issues table, scoped by
+  `cops_asset_scope()`: only in-inventory or live-agent assets that are
+  not retired can alert — registry ghosts are silent.
 - **Rack view** — a single compact agent-health dot per node; detail stays
   in the drawer.
 - **Inventory** — agent-discovered values render as hints under empty

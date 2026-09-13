@@ -342,21 +342,13 @@ cops_agent_enroll <- function(token, csr, profile = "", hostname = "",
   agent_id <- paste0("agent-", substr(cops_registry_sha256(csr), 1L, 12L))
   # Bind to an existing asset when the enrolling host is already known via
   # inventory aliases (e.g. SSH hostname), so enrollment upgrades the same
-  # asset instead of forking a second identity for one machine.  The site's
-  # legacy naming transforms (class21t -> class21, compt340 -> comp340) are
-  # used as lookup KEYS only — never as identity — and each hit is logged
-  # to compat_fallbacks like every other transform use.
+  # asset instead of forking a second identity for one machine.  Only real
+  # names resolve (reported hostname/fqdn + short form) — no naming
+  # transforms; an alias hit means the name was verified by its source.
   asset_id <- NULL
   names <- unique(c(hostname, fqdn))
   candidates <- names
   for (nm in names) {
-    for (fn in c("cops_legacy_name", "cops_slurm_name")) {
-      if (exists(fn, mode = "function")) {
-        t <- tryCatch(get(fn)(nm), error = function(e) nm)
-        if (!is.null(t) && nzchar(as.character(t)))
-          candidates <- unique(c(candidates, as.character(t)))
-      }
-    }
     short <- sub("\\..*$", "", nm)
     if (nzchar(short)) candidates <- unique(c(candidates, short))
   }
@@ -364,10 +356,6 @@ cops_agent_enroll <- function(token, csr, profile = "", hostname = "",
     hit <- cops_registry_alias_lookup(nm, con)
     if (!is.null(hit) && nzchar(cops_registry_str(hit$asset_id) %||% "")) {
       asset_id <- hit$asset_id
-      if (!(nm %in% names)) {
-        tryCatch(cops_registry_compat_hit("enroll_alias", hostname, nm, con),
-                 error = function(e) NULL)
-      }
       break
     }
   }
@@ -440,17 +428,31 @@ cops_agent_heartbeat <- function(payload) {
   }
   rows <- cops_registry_find_asset("agent_id", agent_id, con)
   now <- cops_registry_now()
-  if (length(rows)) {
-    asset_id <- rows[[1]]$asset_id
-    status <- if (identical(rows[[1]]$status, "identity_conflict")) {
-      "identity_conflict" } else "healthy"
+  prev <- if (length(rows)) rows[[1]] else NULL
+  if (!is.null(prev)) {
+    asset_id <- prev$asset_id
+    status <- if (identical(cops_registry_str(prev$lifecycle_state),
+                            "retired")) "retired" else "healthy"
   } else {
     asset_id <- cops_asset_new_id(agent_id)
     status <- "enrollment_pending"
   }
+  hb_host_in <- cops_registry_str(payload$hostname)
+  # Canonical hostname convergence: the bound agent's OS hostname is the
+  # canonical name.  A change is a fact, not a conflict — the old name
+  # becomes an old_hostname alias and the move is journaled to history.
+  canon_field <- if (!is.null(prev)) {
+    prev_c <- cops_registry_str(prev$canonical_hostname)
+    if (is.na(prev_c)) cops_registry_str(prev$os_hostname) else prev_c
+  } else NA_character_
+  hostname_changed <- !is.null(prev) && !is.na(hb_host_in) &&
+    nzchar(hb_host_in) && !is.na(canon_field) &&
+    !identical(tolower(hb_host_in), tolower(canon_field))
   cops_registry_upsert_asset(list(
     asset_id = asset_id, agent_id = agent_id,
     os_hostname = cops_registry_str(payload$hostname),
+    canonical_hostname = if (!is.na(hb_host_in) && nzchar(hb_host_in))
+      hb_host_in else NULL,
     fqdn = cops_registry_str(payload$fqdn),
     profile = cops_registry_str(payload$profile),
     machine_id_hash = cops_registry_str(payload$machine_id_hash),
@@ -518,6 +520,32 @@ cops_agent_heartbeat <- function(payload) {
   }
   for (al in c(payload$hostname, payload$fqdn, agent_id)) {
     cops_registry_add_alias(asset_id, al, "heartbeat", "authoritative", con)
+  }
+  # Every agent-reported address is an ip alias (route + node UI).  NIC
+  # names arrive in the identity document's interfaces; heartbeats carry
+  # the flat address list.
+  for (a in addrs_all <- unlist(payload$addresses %||% character(0))) {
+    if (grepl("^[0-9.]+$", a))
+      cops_registry_add_alias(asset_id, a, "heartbeat", "authoritative",
+                              con, kind = "ip")
+  }
+  # Hostname change: keep the old canonical as an old_hostname alias and
+  # journal the lifecycle event — no warning, no conflict.
+  if (isTRUE(hostname_changed)) {
+    cops_registry_add_alias(asset_id, canon_field, "heartbeat",
+                            "authoritative", con, kind = "old_hostname")
+    if (exists("cops_asset_history_write")) {
+      cur <- cops_registry_get_asset(asset_id, con)
+      cops_asset_history_write(asset_id, "hostname_changed",
+        state = list(hostname = hb_host_in,
+                     rack = cops_registry_str(cur$rack),
+                     ru = cops_registry_str(cur$ru),
+                     height = cops_registry_str(cur$height),
+                     profile = cops_registry_str(cur$profile),
+                     bmc_ip = cops_registry_str(cur$bmc_ip),
+                     lifecycle_state = "active"),
+        changed_by = "agent-heartbeat", con = con)
+    }
   }
 
   # Persist the agent's self-reported IPs as routes — the signed cert covers
@@ -605,15 +633,19 @@ cops_agent_fleet <- function(con = NULL) {
   on.exit(if (own) cops_registry_close(con))
   assets <- cops_registry_list_assets(con = con)
   if (!nrow(assets)) return(assets)
-  conflicts <- cops_registry_query(con,
-    "SELECT asset_id, COUNT(*) n FROM identity_conflicts
-     WHERE status IN ('open','reopened') GROUP BY asset_id")
-  cmap <- setNames(conflicts$n, conflicts$asset_id)
-  assets$open_conflicts <- as.integer(cmap[assets$asset_id] %||% 0L)
-  assets$open_conflicts[is.na(assets$open_conflicts)] <- 0L
   assets$state_label <- vapply(seq_len(nrow(assets)), function(i) {
     cops_agent_status_label(as.list(assets[i, , drop = FALSE]))
   }, character(1))
+  # Scope contract: a live agent not in racks.csv is UNPLACED, never a
+  # conflict; registry-only ghosts keep their liveness label but are
+  # filtered out of alertable surfaces by cops_assets_scope().
+  if (exists("cops_assets_scope")) {
+    assets <- cops_assets_scope(assets)
+    unplaced <- assets$scope_unplaced & !assets$state_label %in%
+      c("Retired", "Enrollment Pending", "No Agent", "Updating",
+        "Update Failed", "Offline")
+    assets$state_label[unplaced] <- "Unplaced"
+  }
   assets
 }
 
@@ -646,7 +678,9 @@ cops_agent_status_label <- function(a) {
       if (is.finite(o) && o > 0) offline_sec <- o
     }
   }
-  if (identical(status, "identity_conflict")) return("Identity Conflict")
+  if (identical(status, "retired") ||
+      identical(tolower(as.character(a$lifecycle_state %||% "")),
+                "retired")) return("Retired")
   if (identical(status, "enrollment_pending")) return("Enrollment Pending")
   # Agentless stubs (racks.csv rows, Slurm-only nodes) are not pending
   # agents — they may never run an agent at all.
@@ -838,4 +872,29 @@ cops_agent_releases <- function(con = NULL) {
   on.exit(if (own) cops_registry_close(con))
   cops_registry_query(con,
     "SELECT * FROM releases ORDER BY registered_at DESC")
+}
+
+#' Active (non-terminal) update job for an asset + desired version — the
+#' server-side operation lock behind agent.update idempotency.
+if (!exists("AGENT_UPDATE_TERMINAL"))
+  AGENT_UPDATE_TERMINAL <- c("SUCCESS", "FAILED", "UNCONFIRMED",
+                             "ROLLED_BACK", "CANCELLED")
+cops_agent_update_active_job <- function(asset_id, desired_version = NULL,
+                                         con = NULL) {
+  own <- is.null(con)
+  if (own) { con <- cops_registry_db(); cops_registry_init(con) }
+  on.exit(if (own) cops_registry_close(con))
+  jobs <- cops_agent_update_jobs(asset_id, con = con)
+  if (!is.data.frame(jobs) || !nrow(jobs)) return(NULL)
+  open <- jobs[!jobs$state %in% AGENT_UPDATE_TERMINAL, , drop = FALSE]
+  if (!nrow(open)) return(NULL)
+  if (!is.null(desired_version)) {
+    want <- as.character(desired_version)
+    keep <- cops_registry_str(open$desired_version) == want
+    if (identical(want, "latest"))
+      keep <- keep | cops_registry_str(open$desired_version) == "latest"
+    open <- open[!is.na(keep) & keep, , drop = FALSE]
+  }
+  if (!nrow(open)) return(NULL)
+  as.list(open[1L, , drop = FALSE])
 }

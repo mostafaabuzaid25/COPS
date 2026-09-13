@@ -29,9 +29,10 @@ cops_agent_state_kind <- function(label) {
   if (s %in% c("healthy", "ok")) return("good")
   if (s %in% c("warning", "stale", "certificate expiring",
                "update available", "updating")) return("warn")
-  if (s %in% c("offline", "update failed", "identity conflict",
-               "incompatible", "expired", "revoked")) return("bad")
-  if (s %in% c("enrollment pending", "not enrolled")) return("neutral")
+  if (s %in% c("offline", "update failed", "incompatible",
+               "expired", "revoked")) return("bad")
+  if (s %in% c("enrollment pending", "not enrolled", "unplaced",
+               "uncommissioned")) return("neutral")
   "muted"
 }
 
@@ -42,7 +43,7 @@ cops_agent_pill <- function(label, prefix = "AGENT") {
   short <- switch(tolower(txt),
     "healthy" = "OK", "stale" = "STALE", "offline" = "OFFLINE",
     "update available" = "UPDATE", "updating" = "UPDATING",
-    "update failed" = "UPD FAIL", "identity conflict" = "CONFLICT",
+    "update failed" = "UPD FAIL",
     "certificate expiring" = "CERT", "enrollment pending" = "PENDING",
     "incompatible" = "INCOMPAT", toupper(txt))
   cops_ds_pill(paste(prefix, short), cops_agent_state_kind(txt))
@@ -206,8 +207,9 @@ cops_agent_for_node <- function(node_name, con = NULL) {
     provenance = tryCatch(
       cops_registry_provenance_get(asset$asset_id, con = con),
       error = function(e) NULL),
-    conflicts = tryCatch(
-      cops_identity_conflicts_list(asset_id = asset$asset_id, con = con),
+    history = tryCatch(
+      if (exists("cops_asset_history"))
+        cops_asset_history(asset$asset_id, con = con) else NULL,
       error = function(e) NULL),
     update_jobs = tryCatch(cops_agent_update_jobs(asset$asset_id, con = con),
                            error = function(e) NULL))
@@ -463,14 +465,6 @@ sprintf("curl -fsSLk %s/install.sh | bash -s -- --migrate\n\n",
             shiny::br(),
             shiny::h5("Recent update jobs"),
             DT::dataTableOutput(ns("jobs_table")))),
-        shiny::tabPanel(
-          "Identity",
-          shiny::br(),
-          cops_config_panel(
-            "Compatibility fallback telemetry",
-            subtitle = "Naming-convention transforms that still fire — these must reach zero before legacy heuristics are removed.",
-            icon_name = "chart-line",
-            DT::dataTableOutput(ns("compat_table")))),
         shiny::tabPanel(
           "Policies",
           shiny::br(),
@@ -730,7 +724,6 @@ cops_agent_server <- function(id, actor) {
     fleet <- shiny::reactiveVal(data.frame())
     fleet_error <- shiny::reactiveVal(NULL)
     fleet_detail_rows <- shiny::reactiveVal(NULL)
-    compat <- shiny::reactiveVal(data.frame())
     alias_map <- shiny::reactiveVal(list())
 
     remote <- function() nzchar(cops_agent_api_base())
@@ -744,14 +737,6 @@ cops_agent_server <- function(id, actor) {
         fleet_error(res$error$message %||% "fleet unavailable")
       }
       alias_map(cops_agent_alias_map())
-      if (remote()) {
-        compat(data.frame())   # no read-only edge command yet
-      } else {
-        kres <- cops_svc_identity_compat_report(actor = who())
-        if (isTRUE(kres$ok)) {
-          compat(kres$data$fallbacks %||% data.frame())
-        }
-      }
       refresh_repokeys()
     }
     shiny::observeEvent(input$refresh_fleet, refresh_all(), ignoreInit = FALSE)
@@ -1054,13 +1039,6 @@ cops_agent_server <- function(id, actor) {
       }, error = function(e) data.frame())
     }, options = list(pageLength = 15, dom = "tip"), rownames = FALSE)
 
-    # --- Identity ----------------------------------------------------------
-    # Identity conflicts are resolved authoritatively by agent discovery —
-    # no manual resolution UI (first-time migration overwrites stale values).
-    output$compat_table <- DT::renderDataTable({
-      compat()
-    }, options = list(pageLength = 15, dom = "tip"), rownames = FALSE)
-
     # --- Policies ----------------------------------------------------------
     pol_state <- shiny::reactiveVal(NULL)
     shiny::observeEvent(input$pol_apply, {
@@ -1084,7 +1062,7 @@ cops_agent_server <- function(id, actor) {
 
 #' Render one asset's Agent detail block (versions, cert, update, identity).
 #'
-#' @param detail list(asset=, aliases=, provenance=, conflicts=, update_jobs=)
+#' @param detail list(asset=, aliases=, provenance=, update_jobs=)
 #' @param show_actions render Update/Reboot/Shutdown buttons (drawer only —
 #'   the management page edits policy, not per-node actions).
 cops_agent_detail_ui <- function(detail, show_actions = FALSE) {
@@ -1153,8 +1131,65 @@ cops_agent_detail_ui <- function(detail, show_actions = FALSE) {
       cops_ds_card(title = "Certificate", compact = TRUE, cert_dl),
       cops_ds_card(title = "Updates", compact = TRUE, update_dl)),
     if (!is.null(caps_ui)) caps_ui else NULL,
-    cops_agent_identity_card(a, prov, detail$aliases, detail$conflicts),
+    cops_agent_identity_card(a, prov, detail$aliases),
+    cops_agent_aliases_card(detail$aliases),
+    cops_agent_history_card(detail$history),
     if (isTRUE(show_actions)) cops_agent_actions_ui(a) else NULL)
+}
+
+#' Aliases & Routes card — every verified alternate name/route for the
+#' asset, kept out of the node title (exactly one canonical hostname).
+cops_agent_aliases_card <- function(aliases = NULL) {
+  if (is.null(aliases) || !is.data.frame(aliases) || !nrow(aliases))
+    return(NULL)
+  fmt_ts <- function(x) {
+    x <- cops_or_dash(x, "")
+    if (!nzchar(x)) "—" else sub("T", " ", sub("\\..*$", "", x))
+  }
+  rows <- lapply(seq_len(nrow(aliases)), function(i) {
+    r <- aliases[i, , drop = FALSE]
+    tags$tr(
+      tags$td(r$alias),
+      tags$td(cops_or_dash(gsub("_", " ", r$kind), "")),
+      tags$td(cops_or_dash(if (nzchar(cops_or_dash(r$interface, "")))
+        r$interface else r$source, "")),
+      tags$td(if (isTRUE(as.integer(r$active %||% 0L) == 1L))
+        cops_pill("ACTIVE", "good") else cops_pill("INACTIVE", "muted")),
+      tags$td(fmt_ts(r$last_seen)))
+  })
+  cops_ds_card(title = "Aliases & Routes", compact = TRUE,
+    tags$table(class = "table table-condensed cops-aliases-table",
+      tags$thead(tags$tr(tags$th("Value"), tags$th("Kind"),
+                         tags$th("Source"), tags$th("State"),
+                         tags$th("Last seen"))),
+      tags$tbody(rows)))
+}
+
+#' Lifecycle history card — commissioned/moved/renamed/retired events from
+#' the temporal asset_history table.
+cops_agent_history_card <- function(history = NULL) {
+  if (is.null(history) || !is.data.frame(history) || !nrow(history))
+    return(NULL)
+  fmt_ts <- function(x) {
+    x <- cops_or_dash(x, "")
+    if (!nzchar(x)) "—" else sub("T", " ", sub("\\..*$", "", x))
+  }
+  rows <- lapply(seq_len(nrow(history)), function(i) {
+    r <- history[i, , drop = FALSE]
+    tags$tr(
+      tags$td(fmt_ts(r$valid_from)),
+      tags$td(cops_or_dash(gsub("_", " ", r$change_type), "")),
+      tags$td(paste(c(cops_or_dash(r$hostname, ""),
+                      if (nzchar(cops_or_dash(r$rack, "")))
+                        sprintf("%s RU%s", r$rack, cops_or_dash(r$ru, "?"))),
+                    collapse = " — ")),
+      tags$td(cops_or_dash(r$changed_by, "")))
+  })
+  cops_ds_card(title = "History", compact = TRUE,
+    tags$table(class = "table table-condensed cops-history-table",
+      tags$thead(tags$tr(tags$th("When"), tags$th("Change"),
+                         tags$th("State"), tags$th("By"))),
+      tags$tbody(rows)))
 }
 
 #' The independent-identity card — the centerpiece of the agent drawer.
@@ -1164,32 +1199,11 @@ cops_agent_detail_ui <- function(detail, show_actions = FALSE) {
 #' one asset, each with provenance.  Naming-convention transforms are never
 #' displayed.
 cops_agent_identity_card <- function(asset, provenance = NULL,
-                                     aliases = NULL, conflicts = NULL) {
+                                     aliases = NULL) {
   a <- asset %||% list()
   fp <- function(f) cops_agent_field_prov(provenance, f)
 
-  conflict_banner <- NULL
-  if (!is.null(conflicts) && is.data.frame(conflicts) && nrow(conflicts)) {
-    open <- conflicts[tolower(cops_or_dash_vec(conflicts$status)) %in%
-                      c("open", "reopened"), , drop = FALSE]
-    if (nrow(open)) {
-      rows <- lapply(seq_len(nrow(open)), function(i) {
-        cops_ds_alert(
-          tagList(
-            tags$strong("IDENTITY CONFLICT — "),
-            sprintf("field %s: configured '%s' vs discovered '%s' (%s)",
-                    cops_or_dash(open$field[i], "?"),
-                    cops_or_dash(open$configured_value[i], "—"),
-                    cops_or_dash(open$discovered_value[i], "—"),
-                    cops_or_dash(open$source[i], "unknown source"))),
-          kind = "bad")
-      })
-      conflict_banner <- tagList(rows)
-    }
-  }
-
   cops_ds_card(title = "Identity", compact = TRUE,
-    conflict_banner,
     cops_ds_dl(
       cops_agent_identity_kv("Inventory name", a$inventory_name,
                              fp("inventory_name")),

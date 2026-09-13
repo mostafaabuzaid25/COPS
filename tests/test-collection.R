@@ -172,9 +172,11 @@ expect_equal(cops_classify_ssh_error(255, "Could not resolve hostname"), "dns_fa
 expect_equal(cops_classify_ssh_error(1, "some other ssh error"), "service_error",
              "SSH generic service error classification")
 expect(!is.na(cops_parse_timestamp("2026-08-19T04:57:45Z")), "ISO timestamp parser")
-expect_equal(cops_legacy_name("compt356"), "comp356", "infix Slurm name conversion")
-expect_equal(cops_legacy_name("classc022t"), "classc022", "trailing Slurm name conversion")
-expect_equal(cops_legacy_name("class19t"), "class19", "trailing GPU name conversion")
+# Naming transforms are retired: names pass through verbatim.
+expect(!exists("cops_legacy_name", mode = "function"),
+       "cops_legacy_name removed — no infix/trailing 't' conversion")
+expect(!exists("cops_slurm_name", mode = "function"),
+       "cops_slurm_name removed")
 expect(cops_validate_bmc_ipv4("192.168.180.84") && !cops_validate_bmc_ipv4("0.0.0.0") &&
          !cops_validate_bmc_ipv4("root"),
        "BMC address validation rejects placeholders and malformed inventory values")
@@ -202,11 +204,14 @@ helper <- data.frame(hostname = "comp1", rack = "T", ru = "1", height = "1",
   stringsAsFactors = FALSE)
 expect(cops_inventory_write(helper, helper_path), "canonical inventory atomic write")
 helper_read <- cops_inventory_frame(helper_path)
-# Identity columns are derived live: comp1 -> compt1 fabric convention.
-expect_equal(which(cops_inventory_match(helper_read, "compt1")), 1L,
-             "inventory aliases must resolve to canonical row")
-expect_equal(helper_read$ssh_host[1], "compt1",
-             "derived ssh_host follows the fabric-name convention")
+# No fabricated routes: ssh_host stays empty until a verified route exists,
+# and matching is exact/alias-driven — 'compt1' does NOT match 'comp1'.
+expect_equal(which(cops_inventory_match(helper_read, "comp1")), 1L,
+             "inventory match resolves the canonical row verbatim")
+expect_equal(length(which(cops_inventory_match(helper_read, "compt1"))), 0L,
+             "no naming-convention match without a real alias")
+expect(!nzchar(helper_read$ssh_host[1]) || is.na(helper_read$ssh_host[1]),
+       "ssh_host is not fabricated by a naming convention")
 
 # Latest merged cache facts synchronize back to the canonical inventory CSV.
 # Only BMC facts persist — identity/routing is agent-populated and derived.
@@ -219,7 +224,8 @@ helper_updated <- cops_inventory_frame(helper_path)
 expect_equal(helper_updated$bmc_ip[1], "10.0.0.9", "inventory BMC IP synced from cache")
 expect_equal(helper_updated$bmc_user[1], "admin", "inventory matched BMC username synced from cache")
 expect_equal(helper_updated$bmc_check[1], "lanplus", "inventory BMC check synced from cache")
-expect_equal(helper_updated$ssh_host[1], "compt1", "inventory SSH host derived")
+expect(is.na(helper_updated$ssh_host[1]) || !nzchar(helper_updated$ssh_host[1]),
+       "ssh_host is a live registry route, not a persisted file fact")
 expect(!"password" %in% names(helper_updated), "inventory must never contain BMC passwords")
 expect_equal(cops_update_inventory_facts(helper_updated, cache_facts, helper_path), FALSE,
              "unchanged cache facts must not rewrite inventory")

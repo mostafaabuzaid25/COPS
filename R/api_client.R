@@ -341,59 +341,16 @@ COPS_POWER_COMMANDS <- c("on" = "Power on", "off" = "Power off",
 # code appended 't' to prefixes that already ended in one, producing names
 # like `gputt063`, so the transform is now guarded in both directions.
 
-#' DEPRECATED / COMPATIBILITY ONLY — legacy/base name to Slurm form
-#' (node01 -> nodet01).  Do NOT call this to produce an identity: the Target
-#' Agent + Slurm identity map provide authoritative NodeName.  This remains
-#' only as a lookup-key fallback for unmigrated nodes; every successful
-#' compat resolution is recorded in the registry compat_fallbacks table.
-cops_slurm_name <- function(node) {
-  if (is.null(node) || !nzchar(node)) return(node)
-  m <- regmatches(node, regexec("^([a-zA-Z]+)([0-9].*)$", node, perl = TRUE))[[1]]
-  if (length(m) != 3) return(node)
-  prefix <- m[2]
-  rest <- m[3]
-  # Already a Slurm name (prefix ends in 't'): inserting another would give
-  # gpunode01 -> gpunodett01, which matches nothing.
-  if (grepl("t$", prefix)) return(node)
-  paste0(prefix, "t", rest)
-}
-
-#' DEPRECATED / COMPATIBILITY ONLY — Slurm name to legacy form
-#' (nodet01 -> node01).  See cops_slurm_name(): lookup-key fallback only,
-#' never an identity authority.  Scheduled for removal in phase 18 once
-#' compat_fallbacks telemetry shows it is no longer needed.
-cops_legacy_name <- function(node) {
-  if (is.null(node) || !nzchar(node)) return(node)
-  m <- regmatches(node, regexec("^([a-zA-Z]+)t([0-9].*)$", node, perl = TRUE))[[1]]
-  if (length(m) == 3) return(paste0(m[2], m[3]))
-  # Some clusters use a second convention with the marker after the numeric
-  # suffix (node001t -> node001, node19t -> node19).
-  m <- regmatches(node, regexec("^([a-zA-Z]+[0-9]+)t$", node, perl = TRUE))[[1]]
-  if (length(m) == 2) return(m[2])
-  node
-}
-
 #' Resolve any name form to the key actually present in the snapshot.
 #' Resolution order: direct hit -> Agent Registry aliases (authoritative,
-#' short-TTL memoized) -> COMPAT naming-convention transforms (logged).
-#' Returns NULL when nothing resolves, so callers can report honestly
-#' instead of rendering an empty node.
+#' short-TTL memoized).  No naming-convention transforms — a miss returns
+#' NULL so callers can report honestly instead of guessing an identity.
 cops_resolve_node <- function(name, nodes) {
   if (is.null(name) || !nzchar(name) || is.null(nodes)) return(NULL)
   if (!is.null(nodes[[name]])) return(name)
   reg <- cops_registry_canonical_names(name)
   for (n in reg) {
     if (!is.null(nodes[[n]])) return(n)
-  }
-  slurm <- cops_slurm_name(name)
-  if (!identical(slurm, name) && !is.null(nodes[[slurm]])) {
-    cops_compat_log("snapshot_key", name, slurm)
-    return(slurm)
-  }
-  legacy <- cops_legacy_name(name)
-  if (!identical(legacy, name) && !is.null(nodes[[legacy]])) {
-    cops_compat_log("snapshot_key", name, legacy)
-    return(legacy)
   }
   NULL
 }
@@ -433,28 +390,14 @@ cops_registry_canonical_names <- function(name) {
   out
 }
 
-#' Record a compatibility-fallback use (registry table + message).
-#' No-op when the registry isn't loaded — never breaks the runtime path.
-cops_compat_log <- function(field, input, resolved) {
-  tryCatch({
-    if (exists("cops_registry_compat_hit")) {
-      cops_registry_compat_hit(field, input, resolved)
-    }
-  }, error = function(e) NULL)
-  invisible(TRUE)
-}
-
-#' Authoritative Slurm NodeName for a node.
-#' Uses the Identity Resolver (registry slurm_name / identity-map alias)
-#' when the identity modules are loaded; falls back to the compatibility
-#' transform standalone.  Runtime callers must use THIS, never
-#' cops_slurm_name() directly.
+#' Authoritative Slurm NodeName for a node — a scheduler fact resolved via
+#' the registry/inventory only; never a name transform.
 cops_resolve_slurm_node_name <- function(node) {
   if (exists("cops_identity_slurm_name")) {
     return(tryCatch(cops_identity_slurm_name(node),
-                    error = function(e) cops_slurm_name(node)))
+                    error = function(e) node))
   }
-  cops_slurm_name(node)
+  node
 }
 
 
@@ -1332,7 +1275,7 @@ cops_ssh_term_send <- function(node, key, literal = FALSE) {
 #' same node reattaches to the existing session.  Only an explicit "Stop SOL"
 #' tears down the tmux session and deactivates SOL on the BMC.
 cops_sol_session_name <- function(node) {
-  node <- cops_legacy_name(node)
+  node <- cops_canonical_node_name(node)
   if (is.null(node) || !nzchar(node)) node <- "0"
   node <- gsub("[^A-Za-z0-9_.:-]", "", node)
   if (!nzchar(node)) node <- "0"
@@ -1350,9 +1293,34 @@ cops_sol_session_name <- function(node) {
 #' reads the root-only credential file is already `shQuote()`d so the shell
 #' parses it as a single argument.  The password is exported for `ipmitool -E`
 #' and never appears on a command line.
+cops_asset_name_candidates <- function(node) {
+  # Every name an asset may be keyed under in flat config files
+  # (bmc_map.txt, bmc_creds.json): canonical + registry facts + aliases.
+  cands <- c(node)
+  if (exists("cops_registry_canonical_names"))
+    cands <- c(cands, tryCatch(cops_registry_canonical_names(node),
+                             error = function(e) character(0)))
+  if (exists("cops_resolve_asset")) {
+    res <- tryCatch(cops_resolve_asset(node), error = function(e) NULL)
+    a <- res$asset %||% NULL
+    if (!is.null(a)) {
+      cands <- c(cands,
+        cops_registry_str(a$inventory_name), cops_registry_str(a$os_hostname),
+        cops_registry_str(a$slurm_name), cops_registry_str(a$slurm_hostname),
+        cops_registry_str(a$fqdn), cops_registry_str(a$ssh_host))
+      al <- tryCatch(cops_registry_aliases_for(a$asset_id),
+                     error = function(e) NULL)
+      if (!is.null(al) && nrow(al)) cands <- c(cands, al$alias)
+    }
+  }
+  unique(cands[!is.na(cands) & nzchar(cands)])
+}
+
 cops_sol_remote_command <- function(node, op = "activate") {
   cfg <- cops_load_clusters()
-  bmc_key <- cops_legacy_name(node)
+  bmc_keys <- cops_asset_name_candidates(node)
+  bmc_key <- bmc_keys[1L]
+  bmc_key_list <- paste(bmc_keys, collapse = " ")
   creds_file <- if (!is.null(cfg$ipmi$creds_file) && nzchar(cfg$ipmi$creds_file)) cfg$ipmi$creds_file else if (exists("cops_site")) cops_site()$bmc_creds_file else "/etc/cops-hpc/bmc_creds.json"
   bmc_map <- if (!is.null(cfg$bmc_map_file) && nzchar(cfg$bmc_map_file)) cfg$bmc_map_file else if (exists("cops_site")) cops_site()$bmc_map_file else Sys.getenv("COPS_BMC_MAP_FILE", "/opt/COPS/config/bmc_map.txt")
 
@@ -1367,7 +1335,9 @@ cops_sol_remote_command <- function(node, op = "activate") {
 
   profile_py <- paste0(
     "import json,base64; c=json.load(open('", creds_file, "')); ",
-    "want=(c.get('node_credentials') or {}).get('", bmc_key, "'); ",
+    "ks='", bmc_key_list, "'.split(); ",
+    "nc=c.get('node_credentials') or {}; ",
+    "want=next((nc[k] for k in ks if k in nc), None); ",
     "p=next((x for x in (c.get('profiles') or []) if x.get('id')==want),{}); ",
     "u=str(p.get('username',c.get('username','root'))); pw=str(p.get('password',c.get('password',''))); ",
     "print(base64.b64encode(u.encode()).decode()+'|'+base64.b64encode(pw.encode()).decode())"
@@ -1377,12 +1347,12 @@ cops_sol_remote_command <- function(node, op = "activate") {
     "USER=$(printf '%%s' \"${PROFILE%%%%|*}\" | base64 -d); ",
     "IPMI_PASSWORD=$(printf '%%s' \"${PROFILE#*|}\" | base64 -d); export IPMI_PASSWORD; ",
     "[ -z \"$USER\" ] && USER=root; ",
-    "BMC=$(grep \"^%s:\" %s | cut -d: -f2); ",
+    "BMC=''; for k in %s; do BMC=$(grep \"^$k:\" %s | cut -d: -f2); [ -n \"$BMC\" ] && break; done; ",
     "[ -z \"$BMC\" ] && { echo \"BMC not found for %s\" >&2; exit 1; }; ",
     prefix,
     "/usr/bin/ipmitool -I lanplus -H \"$BMC\" -U \"$USER\" -E -N 10 -R 2 sol %s"
   ) -> script
-  sprintf(script, bmc_key, bmc_map, bmc_key, op)
+  sprintf(script, bmc_key_list, bmc_map, bmc_key, op)
 }
 
 #' Start (or reattach to) a SOL tmux session for `node`.

@@ -47,7 +47,7 @@ source(file.path(base, "R", "auth", "permissions.R"))
 source(file.path(base, "R", "auth_permissions.R"))
 source(file.path(base, "R", "identity", "identity_registry.R"))
 source(file.path(base, "R", "identity", "identity_resolver.R"))
-source(file.path(base, "R", "identity", "identity_conflicts.R"))
+source(file.path(base, "R", "asset_lifecycle.R"))
 source(file.path(base, "R", "identity", "identity_correlation.R"))
 source(file.path(base, "R", "identity", "identity_discovery.R"))
 source(file.path(base, "R", "rack_config.R"))
@@ -168,6 +168,12 @@ if (length(args) > 0 && grepl("^(agent-|identity-|release-|rollout-|repo-)", arg
     "identity-refresh" = tryCatch(
       list(ok = TRUE, data = cops_identity_refresh(actor = actor)),
       error = function(e) cops_error("backend_failure", conditionMessage(e))),
+    # One-time (idempotent) migration: resolve bmc_map.txt entries to stable
+    # assets so runtime BMC resolution needs no name transforms.
+    "bmc-map-migrate" = tryCatch(
+      list(ok = TRUE, data = list(
+        migrated = cops_bmc_map_migrate(actor = actor))),
+      error = function(e) cops_error("backend_failure", conditionMessage(e))),
     # Automatic rollout advance: one ring step per call for the newest
     # registered release.  cops-refresh invokes this after identity-refresh;
     # it is a no-op when no release exists or every ring is complete.
@@ -189,7 +195,6 @@ if (length(args) > 0 && grepl("^(agent-|identity-|release-|rollout-|repo-)", arg
             as.character(rel$channel[1] %||% "production"))))
       }
     }, error = function(e) cops_error("backend_failure", conditionMessage(e))),
-    "identity-conflicts" = cops_svc_identity_conflicts(actor = actor),
     "release-register" = {
       p <- read_payload(args[2])
       cops_svc_release_register(p$version %||% "",

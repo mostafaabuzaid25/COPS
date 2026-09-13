@@ -1882,6 +1882,13 @@ server <- function(input, output, session) {
     }
     cops_audit_log("asset_retire", target = node, reason = reason,
                    result = "success", actor = actor, session_id = session_id)
+    # Registry lifecycle: mark the asset retired so it leaves every active
+    # scope and stops generating alerts/jobs.  History is preserved.
+    tryCatch({
+      res <- cops_resolve_asset(node)
+      if (!is.null(res) && exists("cops_asset_retire"))
+        cops_asset_retire(res$asset_id, actor = actor)
+    }, error = function(e) NULL)
     layout_trigger(layout_trigger() + 1L)
     inv_table_trigger(inv_table_trigger() + 1L)
     retired_trigger(retired_trigger() + 1L)
@@ -3912,15 +3919,31 @@ server <- function(input, output, session) {
     sprintf("job-%d-%s", n, format(Sys.time(), "%Y%m%d%H%M%OS3"))
   }
 
-  cops_job_add <- function(type, target, command, actor = "") {
+  cops_job_add <- function(type, target, command, actor = "",
+                         parent_job_id = "", request_id = "",
+                         idempotency_key = "", status = "running") {
+    # Idempotency / operation lock: an identical active operation returns
+    # the existing job instead of forking a duplicate.
+    if (nzchar(idempotency_key)) {
+      existing <- cops_job_active_find(idempotency_key,
+                                       isolate(cops_session_jobs()))
+      if (is.null(existing))
+        existing <- cops_job_active_find(idempotency_key)  # journal scan
+      if (!is.null(existing)) {
+        attr(existing, "duplicate") <- TRUE
+        return(existing$id %||% existing$job_id)
+      }
+    }
     id <- cops_job_next_id()
     jobs <- isolate(cops_session_jobs())
     now <- Sys.time()
     jobs[[id]] <- list(
-      id = id, type = type, target = target, command = command,
-      actor = cops_or_dash(actor, "unknown"),
-      status = "running", progress = 0, message = "started",
-      started_at = now, updated_at = now
+      id = id, job_id = id, type = type, target = target, command = command,
+      actor = cops_or_dash(actor, "unknown"), requested_by = actor,
+      parent_job_id = parent_job_id, request_id = request_id,
+      idempotency_key = idempotency_key,
+      status = status, state = status, progress = 0, message = "started",
+      created_at = now, started_at = now, updated_at = now
     )
     cops_session_jobs(jobs)
     cops_job_journal_write(jobs[[id]])
@@ -3930,12 +3953,26 @@ server <- function(input, output, session) {
   cops_job_update <- function(id, status = NULL, progress = NULL, message = NULL) {
     jobs <- isolate(cops_session_jobs())
     if (!is.null(jobs[[id]])) {
-      if (!is.null(status))   jobs[[id]]$status   <- status
+      if (!is.null(status))   { jobs[[id]]$status <- status; jobs[[id]]$state <- status }
       if (!is.null(progress)) jobs[[id]]$progress <- progress
       if (!is.null(message))  jobs[[id]]$message  <- message
       jobs[[id]]$updated_at <- Sys.time()
       cops_session_jobs(jobs)
       cops_job_journal_write(jobs[[id]])
+      # Parent rollup: a child transition refreshes the parent's derived
+      # progress/status in the journal.
+      pid <- jobs[[id]]$parent_job_id
+      if (!is.null(pid) && nzchar(pid %||% "")) {
+        roll <- cops_job_parent_rollup(pid, cops_job_history(500L))
+        pj <- isolate(cops_session_jobs())[[pid]]
+        if (!is.null(pj)) {
+          pj$progress <- roll$progress; pj$status <- roll$status
+          pj$state <- roll$status; pj$updated_at <- Sys.time()
+          pj$message <- sprintf("%d/%d", roll$done, roll$total)
+          jj <- isolate(cops_session_jobs()); jj[[pid]] <- pj
+          cops_session_jobs(jj); cops_job_journal_write(pj)
+        }
+      }
     }
   }
 
@@ -4318,7 +4355,8 @@ server <- function(input, output, session) {
 
     power_running(TRUE)
     power_result(NULL)
-    job_id <- cops_job_add("power", node, toupper(cmd), actor = actor)
+    job_id <- cops_job_add("power", node, toupper(cmd), actor = actor,
+      idempotency_key = paste("power", node, cmd, sep = ":"))
     target_state <- switch(cmd, on = "on", off = "off", "on")
     showNotification(paste(toupper(cmd), "power queued for", node), type = "message", duration = 2)
 
@@ -4598,7 +4636,8 @@ server <- function(input, output, session) {
 
     maint_running(TRUE)
     maint_result(NULL)
-    job_id <- cops_job_add("slurm", node, toupper(action), actor = actor)
+    job_id <- cops_job_add("slurm", node, toupper(action), actor = actor,
+      idempotency_key = paste("slurm", node, action, sep = ":"))
     target_drain <- action == "drain"
     showNotification(paste(toupper(action), "Slurm queued for", node), type = "message", duration = 2)
 
@@ -5341,7 +5380,25 @@ server <- function(input, output, session) {
 
   output$power_action_output <- renderUI({
     res <- power_result()
+    # Busy state is job-driven: a refresh reconstructs "in flight" from the
+    # active backend journal job, not from the session flag alone.
+    node_now <- current_node()
+    if (!isTRUE(power_running()) && !is.null(node_now) &&
+        !is.null(cops_job_active_for("power", node_now))) {
+      power_running(TRUE)
+    }
+    # Release a recovered busy flag once the backend job goes terminal —
+    # the session that launched it may be gone, so the journal is truth.
+    # A session-launched job is always in the journal before
+    # power_running is set, so this never releases early.
+    if (isTRUE(power_running()) && !is.null(node_now) &&
+        is.null(cops_job_active_for("power", node_now))) {
+      power_running(FALSE)
+    }
     if (power_running()) {
+      # Poll the journal so a job finished in another session releases the
+      # spinner here.
+      invalidateLater(2500, session)
       return(div(class = "cops-muted",
                  icon("spinner", class = "fa-spin"),
                  " Running IPMI power command, please wait..."))
@@ -5460,12 +5517,14 @@ server <- function(input, output, session) {
         if (!nzchar(bmc_check) && !is.null(host_rec$bmc_check))
           bmc_check <- as.character(host_rec$bmc_check)
       }
-      # IPMI IP: prefer node_hosts, then BMC map (hostname or drac- alias)
+      # IPMI IP: prefer node_hosts, then BMC map by exact/alias name
       if (!nzchar(ipmi_ip)) {
-        legacy <- if (exists("cops_legacy_name", mode = "function"))
-          cops_legacy_name(device) else device
-        for (key in unique(c(device, sub("^drac-", "", legacy, ignore.case = TRUE)))) {
-          if (!is.null(bmc_map[[key]])) { ipmi_ip <- bmc_map[[key]]; break }
+        keys <- device
+        if (exists("cops_asset_name_candidates"))
+          keys <- tryCatch(cops_asset_name_candidates(device),
+                           error = function(e) device)
+        for (key in unique(c(keys, sub("^drac-", "", keys, ignore.case = TRUE)))) {
+          if (!is.null(bmc_map[[tolower(key)]])) { ipmi_ip <- bmc_map[[tolower(key)]]; break }
         }
       }
       exported <- c(exported, sprintf("%s,%s,%s,%s,%s,%s,%s,%s,%s,%s",
@@ -7283,7 +7342,9 @@ server <- function(input, output, session) {
   cops_wait_for_fetch <- function(timeout = 3600) {
     status_path <- cops_config_file("fetch_status.json")
     start <- Sys.time()
-    job_id <- cops_job_add("fetch", "all", "FETCH DATA", actor = cops_or_dash(session_user(), ""))
+    job_id <- cops_job_add("fetch", "all", "FETCH DATA",
+      actor = cops_or_dash(session_user(), ""),
+      idempotency_key = "snapshot.fetch:all")
     job_message <- ""
 
     o <- observe({
@@ -7522,10 +7583,12 @@ server <- function(input, output, session) {
         if (!nzchar(parsed$bmc_check[i])) parsed$bmc_check[i] <- as.character(host_rec$bmc_check)[1]
       }
       if (!nzchar(parsed$bmc_ip[i])) {
-        legacy <- if (exists("cops_legacy_name", mode = "function"))
-          cops_legacy_name(hostname) else hostname
-        for (key in unique(c(hostname, sub("^drac-", "", legacy, ignore.case = TRUE)))) {
-          if (!is.null(bmc_map[[key]])) { parsed$bmc_ip[i] <- bmc_map[[key]]; break }
+        keys <- hostname
+        if (exists("cops_asset_name_candidates"))
+          keys <- tryCatch(cops_asset_name_candidates(hostname),
+                           error = function(e) hostname)
+        for (key in unique(c(keys, sub("^drac-", "", keys, ignore.case = TRUE)))) {
+          if (!is.null(bmc_map[[tolower(key)]])) { parsed$bmc_ip[i] <- bmc_map[[tolower(key)]]; break }
         }
       }
       if (!nzchar(parsed$bmc_user[i])) parsed$bmc_user[i] <- bmc_user
@@ -8426,6 +8489,7 @@ server <- function(input, output, session) {
       return()
     }
     job_id <- cops_job_add("lanplus", "all", "LANPLUS TEST",
+      idempotency_key = "lanplus.test:all",
                  actor = cops_or_dash(session_user(), ""))
     output$cfg_test_lanplus_result <- renderUI({
       div(class = "cops-banner cops-banner-info",
@@ -9156,6 +9220,8 @@ server <- function(input, output, session) {
     )
   }
 
+  jobs_selected <- reactiveVal(NULL)
+
   cops_jobs_table_ui <- function(jobs) {
     if (length(jobs) == 0) {
       return(div(class = "cops-muted", "No background jobs recorded."))
@@ -9169,12 +9235,16 @@ server <- function(input, output, session) {
       st <- tolower(cops_or_dash(j$status, "unknown"))
       pill_kind <- if (st == "done") "good" else
         if (st %in% c("failed", "cancelled", "timeout")) "bad" else
-          if (st %in% c("running", "queued", "pending")) "info" else "warn"
-      tags$tr(
+          if (st %in% c("running", "queued", "pending", "dispatched",
+                        "verifying")) "info" else "warn"
+      jid <- as.character(j$id %||% j$job_id %||% "")
+      tags$tr(`data-job-id` = jid, class = "cops-job-row",
+        onclick = sprintf(
+          "Shiny.setInputValue('jobs_row','%s',{priority:'event'})", jid),
         tags$td(fmt_started(j$started_at)),
         tags$td(fmt_started(if (nzchar(cops_or_dash(j$finished_at, "")))
           j$finished_at else j$updated_at)),
-        tags$td(cops_or_dash(j$actor, "")),
+        tags$td(cops_or_dash(j$actor %||% j$requested_by, "")),
         tags$td(toupper(cops_or_dash(j$type, "job"))),
         tags$td(j$target),
         tags$td(j$command),
@@ -9199,14 +9269,123 @@ server <- function(input, output, session) {
     )
   }
 
+  cops_jobs_detail_ui <- function(job, all_jobs) {
+    if (is.null(job)) return(NULL)
+    st <- tolower(cops_or_dash(job$status %||% job$state, "unknown"))
+    fmt <- function(x) {
+      x <- as.character(x %||% "")
+      if (!nzchar(x)) "—" else sub("T", " ", sub("\\..*$", "", x))
+    }
+    dur <- tryCatch({
+      s <- as.POSIXct(fmt(job$started_at), tz = "UTC")
+      e <- as.POSIXct(fmt(job$finished_at), tz = "UTC")
+      if (is.na(e)) e <- Sys.time()
+      if (is.na(s)) "—" else sprintf("%.0fs", as.numeric(difftime(e, s, units = "secs")))
+    }, error = function(e) "—")
+    stages <- c("queued", "dispatched", "running", "verifying",
+                if (st %in% c("done", "failed")) st else "done")
+    reached <- which(stages == st)
+    if (!length(reached)) reached <- length(stages)
+    timeline <- tags$div(class = "cops-job-timeline",
+      lapply(seq_along(stages), function(i) {
+        cls <- if (i < reached) "done" else if (i == reached)
+          (if (st %in% c("failed", "cancelled", "timeout")) "failed" else "active")
+          else "pending"
+        tags$span(class = paste("cops-job-stage", cls), toupper(stages[i]))
+      }))
+    kids <- cops_jobs_children(job$id %||% job$job_id, all_jobs)
+    parent <- job$parent_job_id
+    log_txt <- cops_or_dash(job$log %||% job$message, "")
+    cops_ds_card(title = paste("Job", job$id %||% job$job_id), compact = TRUE,
+      cops_ds_dl(list(
+        "Job ID" = job$id %||% job$job_id,
+        "Request ID" = job$request_id,
+        "Parent Job" = job$parent_job_id,
+        "User" = job$actor %||% job$requested_by,
+        "Type" = toupper(cops_or_dash(job$type, "job")),
+        "Target" = job$target,
+        "Command" = job$command,
+        "Created" = fmt(job$created_at),
+        "Started" = fmt(job$started_at),
+        "Finished" = fmt(job$finished_at),
+        "Duration" = dur,
+        "Status" = toupper(st),
+        "Progress" = sprintf("%.0f%%", 100 * as.numeric(job$progress %||% 0)))),
+      timeline,
+      if (st %in% c("failed", "timeout", "cancelled"))
+        div(class = "cops-banner cops-banner-error",
+          strong("Error. "),
+          paste(c(if (nzchar(cops_or_dash(job$error_code, "")))
+                    paste0("[", job$error_code, "]"),
+                  if (nzchar(cops_or_dash(job$exit_code, "")))
+                    paste0("exit ", job$exit_code),
+                  cops_or_dash(job$message, "")), collapse = " ")),
+      if (length(kids)) tagList(
+        h5(sprintf("Children (%d)", length(kids))),
+        cops_jobs_table_ui(kids)),
+      if (nzchar(log_txt)) tagList(
+        h5("Log"),
+        tags$pre(class = "cops-job-log", log_txt),
+        tags$button(class = "btn btn-default btn-xs",
+          onclick = sprintf("navigator.clipboard&&navigator.clipboard.writeText(%s)",
+            jsonlite::toJSON(log_txt)), "Copy Log")))
+  }
+
+  observeEvent(input$jobs_row, {
+    jobs_selected(input$jobs_row)
+  }, ignoreInit = TRUE)
+
   output$jobs_view <- renderUI({
     req(authenticated())
     cops_session_jobs()  # live session updates invalidate the view
+    all_jobs <- cops_job_history(500L)
+    st <- vapply(all_jobs, function(j) tolower(cops_or_dash(j$status, "")), "")
+    today <- vapply(all_jobs, function(j)
+      grepl(format(Sys.Date(), "%Y-%m-%d"),
+            as.character(j$finished_at %||% j$updated_at %||% "")), logical(1))
+    kpis <- list(
+      Active = sum(st %in% COPS_JOB_ACTIVE_STATES),
+      Failed = sum(st == "failed"),
+      `Completed Today` = sum(st == "done" & today),
+      Queued = sum(st == "queued"))
+    q <- tolower(trimws(input$jobs_search %||% ""))
+    ftype <- input$jobs_type %||% ""
+    fstatus <- input$jobs_status %||% ""
+    shown <- Filter(function(j) {
+      if (nzchar(q)) {
+        hay <- tolower(paste(j$target, j$command, j$message,
+                             j$actor, j$id, collapse = " "))
+        if (!grepl(q, hay, fixed = TRUE)) return(FALSE)
+      }
+      if (nzchar(ftype) && !identical(tolower(j$type), tolower(ftype)))
+        return(FALSE)
+      if (nzchar(fstatus) &&
+          !identical(tolower(j$status), tolower(fstatus))) return(FALSE)
+      TRUE
+    }, all_jobs)
+    types <- sort(unique(toupper(vapply(all_jobs, function(j)
+      cops_or_dash(j$type, "job"), ""))))
+    sel <- jobs_selected()
+    sel_job <- if (!is.null(sel))
+      Filter(function(j) identical(as.character(j$id %||% j$job_id), sel),
+             all_jobs)[[1]] %||% NULL else NULL
     tagList(
       div(class = "cops-banner cops-banner-info",
         strong("Job history. "),
         "Background actions are journaled and dated — records persist across sessions and restarts."),
-      cops_jobs_table_ui(cops_job_history(500L)))
+      div(class = "cops-kpi-row",
+        lapply(names(kpis), function(nm)
+          div(class = "cops-kpi",
+            div(class = "cops-kpi-value", kpis[[nm]]),
+            div(class = "cops-kpi-label", nm)))),
+      div(class = "cops-jobs-filters form-inline",
+        textInput("jobs_search", NULL, placeholder = "Search jobs…"),
+        selectInput("jobs_type", NULL, choices = c("All types" = "", types)),
+        selectInput("jobs_status", NULL,
+          choices = c("All states" = "", "queued", "dispatched", "running",
+                      "verifying", "done", "failed", "cancelled", "timeout"))),
+      cops_jobs_table_ui(shown),
+      cops_jobs_detail_ui(sel_job, all_jobs))
   })
 
   output$docs_view <- renderUI({ cops_docs_ui() })

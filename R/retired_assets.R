@@ -401,7 +401,26 @@ cops_retire_asset <- function(node, inventory_path, snapshot = NULL, actor = "",
 
   inventory <- cops_inventory_frame(inventory_path)
   if (is.null(inventory)) stop("Active inventory is malformed")
-  matched <- cops_retired_inventory_rows(inventory, node)
+  # Match the retiring node against inventory rows by every REAL name for
+  # the asset: registry aliases/canonical names plus the snapshot's own
+  # hostname — never naming-convention transforms.
+  match_names <- cops_retired_alias_key(c(
+    node, snapshot$hostname, snapshot$node))
+  if (exists("cops_resolve_asset", mode = "function")) {
+    res <- tryCatch(cops_resolve_asset(node), error = function(e) NULL)
+    if (!is.null(res)) {
+      a <- res$asset
+      match_names <- cops_retired_alias_key(c(match_names,
+        a$inventory_name, a$os_hostname, a$canonical_hostname,
+        tryCatch(cops_registry_aliases_for(res$asset_id)$alias,
+                 error = function(e) NULL)))
+    }
+  }
+  matched <- integer(0)
+  for (nm in match_names) {
+    matched <- c(matched, cops_retired_inventory_rows(inventory, nm))
+  }
+  matched <- unique(matched)
   rows <- if (length(matched)) lapply(matched, function(i) as.list(inventory[i, , drop = FALSE])) else list()
   canonical <- if (length(rows)) cops_retired_text(rows[[1L]]$hostname, node) else node
   aliases <- unique(c(

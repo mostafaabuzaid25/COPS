@@ -939,7 +939,6 @@ cops_collect_nodes <- function(racks = NULL) {
     target_cands <- list(
       reg_names,
       if ("ssh_host" %in% names(servers)) cops_clean_scalar(servers$ssh_host[i]) else "",
-      cops_legacy_name(host),
       host)
     target_cands <- Filter(nzchar, lapply(target_cands, as.character))
     target_cands <- unique(unlist(target_cands, use.names = FALSE))
@@ -1179,7 +1178,6 @@ cops_collect_nodes <- function(racks = NULL) {
       bmc_ip <- if ("bmc_ip" %in% names(servers)) cops_clean_scalar(servers$bmc_ip[i]) else ""
       if (!cops_validate_bmc_ipv4(bmc_ip)) bmc_ip <- cops_resolve_bmc_ip(host)
       ssh_target <- if ("ssh_host" %in% names(servers)) cops_clean_scalar(servers$ssh_host[i]) else ""
-      if (!nzchar(ssh_target)) ssh_target <- cops_legacy_name(host)
       if (!nzchar(ssh_target)) ssh_target <- host
       cluster <- cops_node_cluster(host, node_clusters, racks = servers)
       ssh_head <- if (!is.null(cluster)) cops_cluster_head_node(cluster, clusters_cfg) else ""
@@ -1664,10 +1662,23 @@ cops_worker_count <- function(kind = c("ipmi", "ssh"), cfg = NULL) {
 #' mapped IPv4 address is found.
 cops_resolve_bmc_ip <- function(hostname, bmc_map = NULL) {
   hostname <- cops_clean_scalar(hostname)
-  legacy <- cops_legacy_name(hostname)
+  # The migrated asset relationship wins: racks.csv bmc_ip was reconciled
+  # into the registry, and bmc_map entries were attached as management
+  # aliases by cops_bmc_map_migrate().
+  if (exists("cops_resolve_asset")) {
+    res <- tryCatch(cops_resolve_asset(hostname), error = function(e) NULL)
+    a <- res$asset %||% NULL
+    if (!is.null(a)) {
+      ip <- cops_registry_str(a$bmc_ip)
+      if (!is.na(ip) && cops_validate_bmc_ipv4(ip)) return(ip)
+    }
+  }
   if (is.null(bmc_map)) bmc_map <- cops_bmc_map_entries()
-  # bmc_map keys may be plain hostnames, fabric names, or drac-<name>.
-  base <- c(hostname, legacy)
+  # Exact-key fallback over the asset's real names/aliases only.
+  base <- c(hostname)
+  if (exists("cops_asset_name_candidates"))
+    base <- tryCatch(cops_asset_name_candidates(hostname),
+                     error = function(e) base)
   candidates <- unique(tolower(c(
     base, paste0("drac-", base),
     sub("^drac-", "", base, ignore.case = TRUE)
@@ -3432,9 +3443,6 @@ cops_slurm_node_clusters <- function() {
 #' Tries the cached node->cluster map, then the inventory cluster column,
 #' then falls back to matching the node prefix heuristically.
 cops_node_cluster <- function(hostname, node_clusters = NULL, racks = NULL) {
-  slurm <- cops_slurm_name(hostname)
-  legacy <- cops_legacy_name(hostname)
-
   # Agent Registry cluster is authoritative when an agent/Slurm identity map
   # has correlated this asset (Target Agent architecture).
   if (exists("cops_identity_cluster")) {
@@ -3443,45 +3451,35 @@ cops_node_cluster <- function(hostname, node_clusters = NULL, racks = NULL) {
     if (!is.null(reg) && nzchar(reg)) return(reg)
   }
 
+  # Real name forms only — canonical + registry aliases/slurm names, never
+  # transforms.
+  names <- c(hostname)
+  if (exists("cops_registry_canonical_names"))
+    names <- c(names, tryCatch(cops_registry_canonical_names(hostname),
+                             error = function(e) character(0)))
+  if (exists("cops_resolve_asset")) {
+    res <- tryCatch(cops_resolve_asset(hostname), error = function(e) NULL)
+    a <- res$asset %||% NULL
+    if (!is.null(a))
+      names <- c(names, cops_registry_str(a$slurm_name),
+                 cops_registry_str(a$slurm_hostname))
+  }
+  names <- unique(names[!is.na(names) & nzchar(names)])
+
   # Cached Slurm mapping is authoritative.
   if (!is.null(node_clusters) && length(node_clusters) > 0) {
-    for (n in c(slurm, legacy, hostname)) {
+    for (n in names) {
       if (n %in% names(node_clusters)) return(node_clusters[[n]])
     }
   }
 
   # Inventory cluster column.
   if (!is.null(racks) && is.data.frame(racks) && "cluster" %in% names(racks)) {
-    matches <- which(tolower(racks$hostname) %in% tolower(c(slurm, legacy, hostname)))
+    matches <- which(tolower(racks$hostname) %in% tolower(names))
     if (length(matches) > 0) {
       cl <- cops_clean_scalar(racks$cluster[matches[1]])
       if (nzchar(cl)) return(cl)
     }
-  }
-
-  # COMPATIBILITY ONLY — prefix heuristics for unmigrated nodes.  The map is
-  # deployment-owned (site.yml `cluster_prefix_map`); every hit is logged to
-  # the registry compat_fallbacks table.  Authoritative Slurm cluster
-  # membership (identity map) is the replacement.
-  low <- tolower(slurm)
-  prefix_map <- tryCatch(cops_site()$cluster_prefix_map, error = function(e) NULL)
-  compat_cluster <- NULL
-  if (is.list(prefix_map) && length(prefix_map) > 0) {
-    for (cl_name in names(prefix_map)) {
-      pats <- as.character(prefix_map[[cl_name]])
-      if (any(vapply(pats, function(p) grepl(p, low), logical(1)))) {
-        compat_cluster <- cl_name
-        break
-      }
-    }
-  }
-  if (!is.null(compat_cluster)) {
-    tryCatch({
-      if (exists("cops_compat_log")) {
-        cops_compat_log("cluster_prefix", hostname, compat_cluster)
-      }
-    }, error = function(e) NULL)
-    return(compat_cluster)
   }
 
   NULL
@@ -3655,7 +3653,11 @@ cops_build_slurm_index <- function() {
                   boot_time = cops_or_empty(fields$BootTime, ""),
                   slurmd_start_time = cops_or_empty(fields$SlurmdStartTime, ""),
                   active_jobs = length(jobs), users = users, jobs = jobs, raw = block)
-      for (key in unique(c(name, cops_legacy_name(name), cops_slurm_name(name)))) index[[key]] <- rec
+      keys <- c(name)
+      if (exists("cops_registry_canonical_names"))
+        keys <- c(keys, tryCatch(cops_registry_canonical_names(name),
+                               error = function(e) character(0)))
+      for (key in unique(keys)) index[[key]] <- rec
     }
   }
   index

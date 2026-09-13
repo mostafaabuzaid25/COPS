@@ -75,7 +75,6 @@ EDGE_READ_COMMANDS = {
     "agent-list",
     "agent-get",
     "agent-resolve",
-    "identity-conflicts",
 }
 CMD_TIMEOUT = int(os.environ.get("COPS_API_CMD_TIMEOUT", "180"))
 COLLECTION_FILE = os.environ.get(
@@ -185,7 +184,6 @@ COMMANDS = {
     "agent-update-all": {"action": True, "payload": True},
     "agent-resolve": {"action": False},
     "identity-refresh": {"action": True},
-    "identity-conflicts": {"action": False},
     "release-register": {"action": True, "payload": True},
     "release-publish": {"action": True, "payload": True},
     # Agent-facing (credential is inside the payload, not X-COPS-Token):
@@ -399,8 +397,7 @@ def _edge_heartbeat(payload):
             dirty = True
         else:
             asset_id = row["asset_id"]
-            status = ("identity_conflict"
-                      if row["status"] == "identity_conflict" else "healthy")
+            status = "healthy"
             dirty = row["status"] == "enrollment_pending" or any(
                 (row[k] or None) != v for k, v in (
                     ("os_hostname", hostname),
@@ -694,10 +691,6 @@ class Handler(BaseHTTPRequestHandler):
         # -- Target Agent platform (read-only) -------------------------------
         if path == "/api/v1/agents":
             obj, code = dispatch("agent-list", [], actor=self._actor())
-            return self._send(obj, code)
-        if path == "/api/v1/identity/conflicts":
-            obj, code = dispatch("identity-conflicts", [],
-                                 actor=self._actor())
             return self._send(obj, code)
         m = re.match(r"^/api/v1/agents/resolve/([A-Za-z0-9._:-]{1,128})$",
                      path)

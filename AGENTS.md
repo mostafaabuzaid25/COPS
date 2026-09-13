@@ -313,10 +313,13 @@ journalctl -u cops-hpc-ops-websockify -f
   require code changes.  The agent delegates `/api/self-update` and the
   legacy `/api/v1/agent/actions/*` endpoints to it over loopback mTLS.
 - Identity subsystem: `R/identity/{identity_registry,identity_resolver,
-  identity_conflicts,identity_correlation,identity_discovery}.R` —
+  identity_correlation,identity_discovery}.R` + `R/asset_lifecycle.R` —
   SQLite registry (`COPS_AGENT_REGISTRY`, default
-  `/var/lib/cops/agent-registry.sqlite`) with `asset_id`, aliases,
-  provenance, conflicts, and `compat_fallbacks` telemetry.
+  `/var/lib/cops/agent-registry.sqlite`) with `asset_id`, kinded aliases,
+  provenance, and append-only `asset_history` (temporal inventory).
+  There is no identity-conflict runtime: the agent is authoritative and
+  losing values are skipped.  `cops_asset_scope()` is the single
+  active-scope contract (in_inventory OR live agent, minus retired).
 - `R/agent_store.R`: enrollment tokens (one-shot, sha256-stored), COPS CA
   signing, heartbeats, fleet, update jobs, releases.
 - Services: `R/services/{agent_service,agent_update_service,
@@ -324,8 +327,9 @@ journalctl -u cops-hpc-ops-websockify -f
   `R/api/routes_{agents,agent_updates,identity,host_actions,vm}.R`.
 - `cops_resolve_node()`, `cops_node_cluster()`, Slurm maintenance, SSH
   console and `cops_ssh_term_start` resolve through the identity layer
-  first; `cops_slurm_name()`/`cops_legacy_name()`/prefix heuristics are
-  compatibility-only and log to `compat_fallbacks`.
+  only: direct key → registry aliases/canonical names → NULL.  Naming
+  transforms (`cops_slurm_name()`/`cops_legacy_name()`/prefix heuristics)
+  are removed; `cops_bmc_map_migrate()` binds bmc_map.txt to assets.
 - `bin/cops-collect` gained `agent-*`/`identity-*`/`release-*` subcommands
   plus `rollout-tick` (auto-advances the newest release's rings once per
   refresh cycle); `bin/cops-api` gained `/api/v1/agents*` +
@@ -453,11 +457,11 @@ journalctl -u cops-hpc-ops-websockify -f
   A legacy `type` column is folded into blank `profile` cells once and
   dropped on the next write; `compute` normalizes to `cpu`.
   `high_bw`/`low_bw` are gone entirely — they only existed to pick SSH
-  hostnames for legacy SSH collection; name resolution now runs through
-  the agent registry aliases + `ssh_host`/`cops_legacy_name()`.
-  No identity-conflict resolution UI: agent-sourced merges overwrite
-  silently (`cops_identity_merge_field` treats heartbeat/enrollment/agent
-  as authoritative); the `identity.conflict_resolve` API route remains.
+  hostnames for legacy SSH collection; name resolution runs through the
+  agent registry aliases and verified routes only.
+  No identity-conflict concept anywhere: agent-sourced merges are
+  authoritative; losing discovered values are skipped, never queued for
+  operator adjudication.
 - Agent→inventory sync: `cops_inventory_frame()` (R/rack_config.R) diffs
   agent-written cells (`hostname` normalization, `profile`)
   against the file and persists them back to `racks.csv` via

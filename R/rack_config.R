@@ -131,6 +131,15 @@ cops_inventory_frame <- function(path) {
                              mode = "function")) {
     tryCatch(cops_identity_import_inventory(frame), error = function(e) NULL)
   }
+  # racks.csv is the desired CURRENT inventory: reconcile it into the
+  # registry (commission/placement/history/removal) on every load of the
+  # canonical file.  Helper/export CSVs loaded by path are not reconciled.
+  canonical <- exists("COPS_RACKS_PATH") &&
+    identical(normalizePath(path, mustWork = FALSE),
+              normalizePath(COPS_RACKS_PATH, mustWork = FALSE))
+  if (canonical && exists("cops_inventory_reconcile", mode = "function")) {
+    tryCatch(cops_inventory_reconcile(frame), error = function(e) NULL)
+  }
   frame <- cops_inventory_derive(frame)
   synced <- tryCatch(cops_inventory_agent_sync(before, frame, path),
                      error = function(e) FALSE)
@@ -146,19 +155,6 @@ cops_inventory_frame <- function(path) {
   for (column in c(COPS_INVENTORY_COLUMNS, COPS_INVENTORY_AGENT_COLS))
     if (!column %in% names(frame)) frame[[column]] <- ""
   frame[, c(COPS_INVENTORY_COLUMNS, COPS_INVENTORY_AGENT_COLS), drop = FALSE]
-}
-
-#' Fabric-name convention without depending on api_client.R load order:
-#' comp254 -> compt254 (same transform as cops_slurm_name).
-cops_inventory_fabric_name <- function(name) {
-  name <- trimws(as.character(name %||% ""))
-  if (!nzchar(name)) return("")
-  if (exists("cops_slurm_name", mode = "function")) {
-    out <- tryCatch(cops_slurm_name(name), error = function(e) "")
-    if (nzchar(out)) return(out)
-  }
-  m <- regmatches(name, regexec("^([a-zA-Z]+)([0-9].*)$", name, perl = TRUE))[[1]]
-  if (length(m) == 3 && !grepl("t$", m[2])) paste0(m[2], "t", m[3]) else name
 }
 
 #' Populate the derived/live columns of an inventory frame.  The file only
@@ -266,13 +262,9 @@ cops_inventory_derive <- function(frame) {
     }
     if (identical(tolower(trimws(frame$profile[i])), "compute"))
       frame$profile[i] <- "cpu"
-    # No agent route: fall back to the fabric-name convention
-    # (comp254 -> compt254) so the SSH/console alias keeps resolving
-    # pre-enrollment.
-    fabric <- cops_inventory_fabric_name(frame$hostname[i])
-    if (!nzchar(fabric)) fabric <- frame$hostname[i]
-    if (!nzchar(trimws(frame$ssh_host[i])))
-      frame$ssh_host[i] <- fabric
+    # No fabricated SSH name: ssh_host is a verified route populated by
+    # the registry (agent enrollment / reachability check), never a
+    # naming-convention guess.
   }
   attr(frame, "agent_set") <- agent_set
   # `type` is fully removed — `profile` is the single classification field.
@@ -680,14 +672,9 @@ cops_build_local_rack_slots <- function(rack_entry) {
 cops_merge_local_racks <- function(data, local_layout) {
   if (!local_layout$configured) return(data)
 
-  # Rack CSVs are maintained with legacy names (node01) while snapshot keys
-  # are Slurm names (nodet01).  Build the reverse map once so both rack
-  # lookups and the unracked calculation agree on identity.
+  # Snapshot keys and racks.csv hostnames are both canonical names; alias
+  # resolution (registry) covers any divergence — no name transforms.
   slurm_to_legacy <- list()
-  for (node_name in names(data$nodes)) {
-    legacy <- cops_legacy_name(node_name)
-    if (!identical(legacy, node_name)) slurm_to_legacy[[node_name]] <- legacy
-  }
 
   # Build rack view objects with slots
   rack_views <- list()

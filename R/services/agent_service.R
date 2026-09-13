@@ -35,8 +35,8 @@ cops_svc_agent_get <- function(asset_id, actor = "") {
     asset = asset,
     aliases = cops_registry_aliases_for(asset$asset_id, con),
     provenance = cops_registry_provenance_get(asset$asset_id, con = con),
-    conflicts = cops_identity_conflicts_list(asset_id = asset$asset_id,
-                                             con = con),
+    history = if (exists("cops_asset_history"))
+      cops_asset_history(asset$asset_id, con = con) else NULL,
     update_jobs = cops_agent_update_jobs(asset$asset_id, con = con)))
 }
 

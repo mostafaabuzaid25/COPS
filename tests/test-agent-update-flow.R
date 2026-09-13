@@ -19,7 +19,6 @@ source(file.path(repo, "R", "auth", "permissions.R"))
 source(file.path(repo, "R", "auth_permissions.R"))
 source(file.path(repo, "R", "identity", "identity_registry.R"))
 source(file.path(repo, "R", "identity", "identity_resolver.R"))
-source(file.path(repo, "R", "identity", "identity_conflicts.R"))
 source(file.path(repo, "R", "identity", "identity_correlation.R"))
 source(file.path(repo, "R", "identity", "identity_discovery.R"))
 source(file.path(repo, "R", "agent_store.R"))
@@ -123,11 +122,21 @@ expect_equal(job$state[1], "DISPATCHED",
              "manual fallback job stays open until the worker finishes")
 expect(grepl("manual", job$detail[1]), "job detail names the manual path")
 
-# Manual launch failure -> FAILED with the api error attached.
+# Identical in-flight update -> idempotent return of the existing job, not
+# a duplicate and not a failure.
 cops_agent_update_manual_start <- function(...) FALSE
 r2 <- cops_svc_agent_update("node-upd1", actor = "tester")
-expect(!isTRUE(r2$ok), "no dispatch + no manual launch = failure")
-expect(grepl("connection refused", r2$error$message),
+expect(isTRUE(r2$ok) && isTRUE(r2$duplicate),
+       "duplicate active request returns the existing job")
+expect_equal(r2$data$job_id, r$data$job_id,
+             "idempotent return carries the in-flight job id")
+
+# A DIFFERENT desired version is a new operation — dispatch failure with no
+# manual launch = failure.
+r3 <- cops_svc_agent_update("node-upd1", desired_version = "9.9.9",
+                            actor = "tester")
+expect(!isTRUE(r3$ok), "no dispatch + no manual launch = failure")
+expect(grepl("connection refused", r3$error$message),
        "failure carries the api dispatch error")
 
 # --- Manual worker -------------------------------------------------------------

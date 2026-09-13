@@ -77,7 +77,7 @@ cops_correlate_agent_identity <- function(identity, source_host = "",
     evidence <- "new_asset"
   }
 
-  # Merge discovered fields (provenance-tracked; conflicts surfaced).
+  # Merge discovered fields (provenance-tracked; losers skipped).
   os_i <- identity$os %||% list()
   agent <- identity$agent %||% list()
   fields <- list(
@@ -253,7 +253,7 @@ cops_correlate_slurm_map <- function(map, source = "slurm-controller",
 #'
 #' Inventory values are written with confidence "locked": they are the
 #' explicit manual tier of the priority model, so later authoritative
-#' discoveries that disagree open an identity conflict instead of silently
+#' discoveries that disagree are skipped (provenance kept) instead of silently
 #' rewriting the configured value.
 cops_identity_import_inventory <- function(racks = NULL, con = NULL) {
   own <- is.null(con)
@@ -297,7 +297,7 @@ cops_identity_import_inventory <- function(racks = NULL, con = NULL) {
     cops_registry_upsert_asset(fields, con)
     # Inventory-configured facts are the locked/manual tier — merged (not
     # blindly upserted) so a disagreement with a discovered value still
-    # surfaces as an identity conflict.
+    # does not silently overwrite.
     for (f in c("cluster", "slurm_name", "ssh_host")) {
       v <- cops_registry_str(row[[f]])
       if (!is.na(v)) {
@@ -318,17 +318,17 @@ cops_identity_import_inventory <- function(racks = NULL, con = NULL) {
 }
 
 # ---------------------------------------------------------------------------
-# Field merge with conflict surfacing
+# Field merge with controlled-skip semantics
 # ---------------------------------------------------------------------------
 
 #' Merge one durable identity field.
 #'
 #' Priority: agent-reported (heartbeat/enrollment) > locked/manual >
-#' authoritative discovered > validated discovered > legacy heuristic.
+#' authoritative discovered > validated discovered > heuristic.
 #' The agent is the primary source of truth: an agent-reported value always
-#' wins and overwrites silently — no conflict is raised for it.  Only
-#' non-agent disagreements (locked values, lower-confidence overwrites)
-#' open an identity conflict.
+#' wins and overwrites silently.  A lower-confidence disagreement is simply
+#' skipped — there is no conflict concept; operators never adjudicate
+#' hostname disagreement.
 cops_identity_merge_field <- function(asset_id, field, value, source,
                                       confidence = "discovered", con = NULL) {
   value <- cops_registry_str(value)
@@ -341,25 +341,15 @@ cops_identity_merge_field <- function(asset_id, field, value, source,
   if (is.null(asset)) return(invisible(FALSE))
   current <- cops_registry_str(asset[[field]])
   prov <- cops_registry_provenance_get(asset_id, field, con)
-  locked <- !is.null(prov) && identical(prov$confidence, "locked")
   agent_sourced <- source %in% c("heartbeat", "enrollment", "agent")
 
-  if (!is.na(current) && !identical(current, value)) {
-    if (locked && !agent_sourced) {
-      cops_identity_conflict_upsert(asset_id, field, current, value,
-                                    source, con)
-      return(invisible(FALSE))
-    }
+  if (!is.na(current) && !identical(current, value) && !agent_sourced) {
     cur_conf <- prov$confidence %||% "discovered"
     rank <- c(locked = 4, authoritative = 3, verified = 2,
               validated = 1, discovered = 0, heuristic = -1)
-    if (!agent_sourced &&
-        (rank[[confidence]] %||% 0) < (rank[[cur_conf]] %||% 0)) {
-      cops_identity_conflict_upsert(asset_id, field, current, value,
-                                    source, con)
+    if ((rank[[confidence]] %||% 0) < (rank[[cur_conf]] %||% 0))
       return(invisible(FALSE))
-    }
-    # Higher-confidence or agent-sourced value wins — written silently.
+    # Higher-confidence value wins — written silently.
   }
 
   upd <- list(asset_id = asset_id)

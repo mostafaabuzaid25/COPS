@@ -28,14 +28,24 @@ cops_job_journal_write <- function(job) {
       else as.character(x %||% "")
     }
     rec <- list(
-      id = as.character(job$id %||% ""),
+      id = as.character(job$id %||% job$job_id %||% ""),
+      job_id = as.character(job$job_id %||% job$id %||% ""),
+      parent_job_id = as.character(job$parent_job_id %||% ""),
+      request_id = as.character(job$request_id %||% ""),
+      idempotency_key = as.character(job$idempotency_key %||% ""),
       type = as.character(job$type %||% ""),
       target = as.character(job$target %||% ""),
       command = as.character(job$command %||% ""),
-      actor = as.character(job$actor %||% ""),
+      actor = as.character(job$actor %||% job$requested_by %||% ""),
+      requested_by = as.character(job$requested_by %||% job$actor %||% ""),
       status = as.character(job$status %||% ""),
+      state = as.character(job$state %||% job$status %||% ""),
       progress = as.numeric(job$progress %||% 0),
       message = as.character(job$message %||% ""),
+      exit_code = if (is.null(job$exit_code)) "" else as.character(job$exit_code),
+      error_code = as.character(job$error_code %||% ""),
+      log = as.character(job$log %||% ""),
+      created_at = fmt(job$created_at %||% job$started_at %||% Sys.time()),
       started_at = fmt(job$started_at %||% Sys.time()),
       updated_at = fmt(job$updated_at %||% Sys.time()),
       finished_at = fmt(job$finished_at %||% ""))
@@ -67,6 +77,83 @@ cops_job_history <- function(limit = 500L) {
                decreasing = TRUE)
   utils::head(out[ord], limit)
 }
+
+#' Job lifecycle states.  Terminal jobs release idempotency keys and busy
+#' state; active jobs block duplicates.
+COPS_JOB_ACTIVE_STATES   <- c("queued", "dispatched", "running", "verifying",
+                              "pending")
+COPS_JOB_TERMINAL_STATES <- c("done", "failed", "cancelled", "timeout")
+
+cops_job_is_active <- function(job) {
+  st <- tolower(as.character(job$status %||% job$state %||% ""))
+  st %in% COPS_JOB_ACTIVE_STATES
+}
+
+#' Idempotency / operation lock: find the ACTIVE journal job matching an
+#' idempotency key ("agent.update:A340:1.1.0.dev14").  A second click while
+#' the operation is queued/running/verifying returns the existing job
+#' instead of creating a duplicate; terminal keys are free to be reused.
+cops_job_active_find <- function(idempotency_key, jobs = NULL) {
+  key <- as.character(idempotency_key %||% "")
+  if (!nzchar(key)) return(NULL)
+  jobs <- jobs %||% cops_job_history(500L)
+  for (j in jobs) {
+    if (identical(as.character(j$idempotency_key %||% ""), key) &&
+        cops_job_is_active(j)) return(j)
+  }
+  NULL
+}
+
+#' Direct children of a parent job (bulk/fleet operations).
+cops_jobs_children <- function(parent_job_id, jobs = NULL) {
+  pid <- as.character(parent_job_id %||% "")
+  if (!nzchar(pid)) return(list())
+  jobs <- jobs %||% cops_job_history(500L)
+  Filter(function(j) identical(as.character(j$parent_job_id %||% ""), pid),
+         jobs)
+}
+
+#' Derive a parent's progress/state rollup from its children.  Returns a
+#' list(done, total, progress, status) — the parent's own status is only a
+#' fallback when it has no children.
+cops_job_parent_rollup <- function(parent_job_id, jobs = NULL) {
+  kids <- cops_jobs_children(parent_job_id, jobs)
+  if (!length(kids))
+    return(list(done = 0L, total = 0L, progress = 0, status = "queued"))
+  states <- tolower(vapply(kids, function(k)
+    as.character(k$status %||% k$state %||% ""), ""))
+  done <- sum(states %in% COPS_JOB_TERMINAL_STATES)
+  failed <- sum(states == "failed")
+  total <- length(kids)
+  progress <- mean(vapply(kids, function(k)
+    as.numeric(k$progress %||% 0), numeric(1)))
+  status <- if (done == total) (if (failed) "failed" else "done")
+    else if (any(states %in% c("running", "dispatched", "verifying"))) "running"
+    else "queued"
+  list(done = done, total = total, failed = failed,
+       progress = progress, status = status)
+}
+
+#' Any ACTIVE journal job for a type+target pair — used to reconstruct
+#' button busy state after a browser/session refresh when the exact
+#' idempotency key is not known.
+cops_job_active_for <- function(type, target, jobs = NULL) {
+  jobs <- jobs %||% cops_job_history(500L)
+  for (j in jobs) {
+    if (identical(tolower(as.character(j$type %||% "")), tolower(type)) &&
+        identical(as.character(j$target %||% ""), as.character(target)) &&
+        cops_job_is_active(j)) return(j)
+  }
+  NULL
+}
+
+#' Reconstruct busy state after a browser refresh: given an idempotency
+#' key, return the active backend job (or NULL).  This is the server-side
+#' truth the UI binds buttons to — not the click response.
+cops_job_busy_state <- function(idempotency_key) {
+  cops_job_active_find(idempotency_key)
+}
+
 
 #' Compact the journal when it exceeds the line bound: keep the newest
 #' COPS_JOBS_JOURNAL_KEEP records.  Best-effort; runs rarely.

@@ -125,7 +125,7 @@ cops_monitoring_integration_ui <- function(id) {
     shiny::p("COPS collects operating-system telemetry through the COPS Target ",
              "Agent (pip package cops-agent) on every node.  Nodes enroll once ",
              "with a repo key — see Config > ", shiny::tags$strong("Agent Management"),
-             " for the fleet table, enrollment, updates, and identity conflicts."),
+             " for the fleet table, enrollment, and updates."),
     shiny::hr(),
     shiny::h3("Agent Status"),
     shiny::fluidRow(

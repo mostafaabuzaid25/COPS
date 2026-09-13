@@ -28,6 +28,16 @@ cops_svc_agent_update <- function(asset_id, desired_version = "latest",
   }
   asset <- cops_registry_get_asset(asset_id)
   if (is.null(asset)) return(cops_error("not_found", "unknown asset"))
+  # Idempotency: an identical update already in flight returns that job
+  # instead of forking a duplicate (operation lock = type+asset+version).
+  existing <- tryCatch(cops_agent_update_active_job(
+    asset_id, desired_version), error = function(e) NULL)
+  if (!is.null(existing)) {
+    return(list(ok = TRUE, duplicate = TRUE, data = list(
+      job_id = existing$job_id, asset_id = asset_id,
+      state = as.character(existing$state), request_id = existing$job_id,
+      message = "Already running")))
+  }
   job_id <- cops_agent_update_job_create(asset_id, actor,
                                          desired_version, channel)
   dispatch <- cops_agent_dispatch_update(asset, job_id, desired_version,

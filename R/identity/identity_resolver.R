@@ -9,12 +9,9 @@
 #   3. authoritative Slurm identity aliases (already in the registry)
 #   4. inventory aliases (racks.csv: hostname/ssh_host/slurm_name)
 #   5. merged-snapshot keys
-#   6. COMPATIBILITY naming-convention transforms (cops_slurm_name /
-#      cops_legacy_name) — logged to compat_fallbacks so remaining
-#      dependencies are measurable and the heuristics can later be removed.
 #
-# Naming-convention functions are never authoritative — they are a fallback
-# for unmigrated nodes only, and every use is recorded.
+# There is no naming-convention tier: hostname strings are never transformed
+# to guess identity.
 
 if (!exists("%||%")) `%||%` <- function(a, b) if (is.null(a)) b else a
 
@@ -85,11 +82,6 @@ cops_resolve_asset <- function(name, nodes = NULL, racks = NULL,
     return(list(asset_id = NA_character_, canonical_name = name,
                 source = "snapshot", asset = NULL))
   }
-
-  # 6. COMPATIBILITY ONLY — legacy transforms, logged.
-  compat <- cops_identity_compat_resolve(name, nodes = nodes, racks = racks,
-                                         con = con)
-  if (!is.null(compat)) return(compat)
   NULL
 }
 
@@ -111,70 +103,26 @@ cops_identity_inventory_lookup <- function(name, racks = NULL) {
   NULL
 }
 
-#' COMPATIBILITY-ONLY legacy transform resolution.
-#'
-#' Uses cops_slurm_name()/cops_legacy_name() ONLY to probe whether the
-#' transformed form exists in inventory/snapshot — the transform output is
-#' never trusted as an identity, only as a lookup key, and every hit is
-#' recorded in compat_fallbacks.
-cops_identity_compat_resolve <- function(name, nodes = NULL, racks = NULL,
-                                         con = NULL) {
-  candidates <- unique(c(name,
-    tryCatch(cops_slurm_name(name), error = function(e) name),
-    tryCatch(cops_legacy_name(name), error = function(e) name)))
-  candidates <- setdiff(candidates[nzchar(candidates)], name)
-  for (cand in candidates) {
-    inv <- cops_identity_inventory_lookup(cand, racks)
-    if (!is.null(inv)) {
-      tryCatch(cops_registry_compat_hit("inventory_alias", name,
-                                        inv$hostname, con),
-               error = function(e) NULL)
-      return(list(asset_id = NA_character_,
-                  canonical_name = inv$hostname,
-                  source = "compat_transform", asset = NULL,
-                  inventory = inv))
-    }
-    if (!is.null(nodes) && is.list(nodes) && cand %in% names(nodes)) {
-      tryCatch(cops_registry_compat_hit("snapshot_key", name, cand, con),
-               error = function(e) NULL)
-      return(list(asset_id = NA_character_, canonical_name = cand,
-                  source = "compat_transform", asset = NULL))
-    }
-  }
-  NULL
-}
-
 # ---------------------------------------------------------------------------
 # Field resolvers used by runtime paths
 # ---------------------------------------------------------------------------
 
-#' Authoritative Slurm NodeName for an asset.
+#' Authoritative Slurm NodeName for an asset — scheduler fact only.
 #'
-#' Order: registry slurm_name -> slurm identity-map alias -> COMPAT
-#' cops_slurm_name() transform (logged).
+#' Order: registry slurm_name -> slurm identity-map alias -> inventory
+#' slurm_name column.  Returns the input unchanged when nothing is known —
+#' names are never transformed to guess a Slurm name.
 cops_identity_slurm_name <- function(name, nodes = NULL, racks = NULL) {
   res <- cops_resolve_asset(name, nodes = nodes, racks = racks)
   if (!is.null(res$asset)) {
     sn <- cops_registry_str(res$asset$slurm_name)
     if (!is.na(sn)) return(sn)
   }
-  if (!is.null(res) && identical(res$source, "compat_transform")) {
-    # Resolution itself was a transform hit; canonical is the slurm-side form
-    # only when it matched a slurm_name column.
-    inv <- res$inventory %||% list()
-    sn <- as.character(inv$slurm_name %||% "")[1L]
-    if (!is.na(sn) && nzchar(sn)) return(sn)
-  }
-  # COMPAT fallback — transform (this is what we're migrating away from).
-  sn <- tryCatch(cops_slurm_name(name), error = function(e) name)
-  if (!identical(sn, name)) {
-    tryCatch(cops_registry_compat_hit("slurm_name", name, sn),
-             error = function(e) NULL)
-    message("cops-identity: slurm_name compat transform used for '", name,
-            "' -> '", sn, "' (register an agent/Slurm identity map to "
-            , "eliminate this fallback)")
-  }
-  sn
+  inv <- if (!is.null(res)) res$inventory else
+    cops_identity_inventory_lookup(name, racks)
+  sn <- as.character(inv$slurm_name %||% "")[1L]
+  if (nzchar(sn) && !is.na(sn)) return(sn)
+  name
 }
 
 #' Verified SSH route for an asset — never derived from a Slurm name.
