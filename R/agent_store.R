@@ -745,7 +745,7 @@ cops_agent_update_jobs <- function(asset_id = NULL, con = NULL) {
 }
 
 #' Register a published release (release hook entry point — registration
-#' only, never fleet-wide dnf).
+#' only, never a fleet-wide package push).
 cops_agent_release_register <- function(version, channel = "production",
                                         notes = "", registered_by = "") {
   con <- cops_registry_db(); cops_registry_init(con)

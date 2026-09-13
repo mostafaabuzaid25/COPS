@@ -51,11 +51,16 @@ expect("upd-ssh" %in% cands && "upd-node" %in% cands &&
 expect_equal(length(cands), length(unique(cands)),
              "candidates are deduplicated")
 
-urls <- cops_agent_url_candidates(asset, "/api/v1/agent/actions/update")
+urls <- cops_agent_url_candidates(asset, "/api/update-agent",
+                                  port = cops_updater_port())
 expect(all(grepl("^https://", urls)),
        "enrolled (cert) asset gets https candidate URLs")
-expect(grepl(":3835/api/v1/agent/actions/update$", urls[1]),
-       "candidate URL carries agent port + path")
+expect(grepl(":3837/api/update-agent$", urls[1]),
+       "candidate URL carries updater port + path")
+# The dispatch order: every updater :3837 candidate first, then the agent
+# :3835 action endpoints for transition nodes.
+urls <- c(urls, cops_agent_url_candidates(
+  asset, "/api/v1/agent/actions/update"))
 
 # --- Multi-candidate dispatch --------------------------------------------------
 env <- new.env()
@@ -133,9 +138,10 @@ cops_agent_ssh_run <- function(host, remote) {
     return(structure("ssh: connect to host x port 22: refused",
                      status = 255L))
   }
-  "[cops-install] done: cops-target-agent 1.1.0 agent=active"
+  "[cops-install] done: cops-agent 1.1.0 agent=active"
 }
-cops_agent_get_first <- function(asset, path, timeout = 8L, query = "") {
+cops_agent_get_first <- function(asset, path, timeout = 8L, query = "",
+                                 port = NULL) {
   if (grepl("version", path)) {
     return(list(ok = TRUE, output = list(version = "1.1.0")))
   }
@@ -170,7 +176,7 @@ cops_registry_close(con)
 expect(is.numeric(done) || is.integer(done),
        "reconcile returns the swept asset count")
 
-# Heartbeat-verified success: privd and the agent API are both dark, but a
+# Heartbeat-verified success: updater and the agent API are both dark, but a
 # post-dispatch beat already carries the desired version -> SUCCESS.
 con <- cops_registry_db(); cops_registry_init(con)
 cops_registry_exec(con,
@@ -183,7 +189,8 @@ cops_registry_upsert_asset(list(
   asset_id = "node-upd1", installed_version = "1.1.0-0.dev9",
   last_seen = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")),
   con)
-cops_agent_get_first <- function(asset, path, timeout = 8L, query = "") {
+cops_agent_get_first <- function(asset, path, timeout = 8L, query = "",
+                                 port = NULL) {
   list(ok = FALSE, output = "curl: (7) connection refused")
 }
 cops_agent_update_jobs_refresh(
@@ -247,35 +254,39 @@ expect(is.null(env$manual_started),
 cops_registry_close(con)
 
 # --- Packaging invariants ------------------------------------------------------
-spec_lines <- readLines(file.path(repo, "packaging", "rpm",
-                                  "cops-target-agent.spec"), warn = FALSE)
-spec <- paste(spec_lines, collapse = "\n")
-code_lines <- spec_lines[!grepl("^\\s*#", spec_lines)]
-expect(!any(grepl("systemd-sysusers|%\\{?_sysusersdir|%sysusers_requires",
-                  code_lines)),
-       "spec must not install or invoke a sysusers account")
-expect(!any(grepl("Requires.*shadow-utils", code_lines)),
-       "spec must not require shadow-utils (no useradd)")
-expect(grepl("systemctl start cops-agent.service", spec, fixed = TRUE),
-       "spec %post must start the agent at install")
-
-privd_unit <- paste(readLines(file.path(
-  repo, "packaging", "rpm", "systemd", "cops-privd.service"),
-  warn = FALSE), collapse = "\n")
-expect(!grepl("Group=cops-agent", privd_unit, fixed = TRUE),
-       "privd unit must not reference the removed service group")
-agent_unit <- paste(readLines(file.path(
-  repo, "packaging", "rpm", "systemd", "cops-agent.service"),
-  warn = FALSE), collapse = "\n")
-expect(!grepl("^User=cops-agent", agent_unit),
-       "agent unit must run as root (no User=cops-agent)")
+# The pip era: unit templates live in agent/cops_agent/units.py (single
+# source, written by `cops-agent setup`/`cops-agent units`).
+units_py <- paste(readLines(file.path(
+  repo, "agent", "cops_agent", "units.py"), warn = FALSE),
+  collapse = "\n")
+expect(grepl("cops-updater.service", units_py, fixed = TRUE),
+       "units.py must render a cops-updater.service unit")
+expect(grepl("cops-agent.service", units_py, fixed = TRUE),
+       "units.py must render a cops-agent.service unit")
+expect(!grepl("User=cops-agent", units_py),
+       "units must run as root (no User=cops-agent)")
+expect(!grepl("privd", units_py),
+       "no cops-privd unit may survive in the pip packaging")
 
 install_sh <- paste(readLines(file.path(
   repo, "packaging", "agent-repo", "install.sh"), warn = FALSE),
   collapse = "\n")
 expect(grepl("--upgrade", install_sh, fixed = TRUE),
        "install.sh must support the --upgrade in-place update mode")
+expect(grepl("--migrate", install_sh, fixed = TRUE),
+       "install.sh must support the --migrate RPM->pip transition")
+expect(grepl("pip install --upgrade cops-agent cops-updater",
+             install_sh, fixed = TRUE),
+       "install.sh must install both packages from the pip index")
 expect(grepl("enrollment preserved", install_sh, fixed = TRUE),
        "--upgrade must keep the existing enrollment")
+expect(!grepl("cops-target-agent\\s*$|dnf install -y cops-target-agent",
+              install_sh),
+       "install.sh must not install the retired RPM")
+
+# No active RPM packaging path may remain in the tree.
+expect(!file.exists(file.path(repo, "packaging", "rpm",
+                              "cops-target-agent.spec")),
+       "the RPM spec must be deleted")
 
 cat("agent update flow tests: OK\n")

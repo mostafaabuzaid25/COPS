@@ -54,7 +54,7 @@ def _register_collectors(cfg, scheduler):
 def cmd_serve(args):
     from .server import build_server
     from .heartbeat import HeartbeatLoop
-    from .privd import privd_available
+    from .updater import updater_available
 
     cfg = AgentConfig(path=args.config)
     if args.port:
@@ -83,9 +83,9 @@ def cmd_serve(args):
 
     scheduler.start()
     sys.stderr.write(
-        "cops-agent listening on %s:%d (profile=%s version=%s privd=%s)\n"
+        "cops-agent listening on %s:%d (profile=%s version=%s updater=%s)\n"
         % (cfg.address, cfg.port, cfg.profile, cfg.version,
-           privd_available(cfg.privd_socket)))
+           updater_available(cfg)))
     try:
         server.serve_forever()
     except KeyboardInterrupt:
@@ -101,24 +101,24 @@ def _apply_desired_state(cfg, state, desired):
     """Desired-state update — converges on the SAME authenticated update flow.
 
     The heartbeat reply's desired agent_version triggers the identical
-    privd path a direct dispatch would use.  Only applied when the agent
-    has management-channel credentials (token or mTLS).
+    cops-updater path a direct dispatch would use.  Only applied when the
+    agent has management-channel credentials (token or mTLS).
     """
     want = (desired or {}).get("agent_version")
     if not want or str(want) == str(cfg.version):
         return
     if not (cfg.has_mtls() or cfg.token):
         return
-    from .privd import privd_available, call
-    if not privd_available(cfg.privd_socket):
+    from .updater import updater_available, job_status, update_agent
+    if not updater_available(cfg):
         return
-    # Deterministic request_id — privd tracks one job per desired version,
-    # so the heartbeat can gate re-dispatch on job state instead of
-    # retrying a failing update every tick.
+    # Deterministic request_id — the updater tracks one job per desired
+    # version, so the heartbeat can gate re-dispatch on job state instead
+    # of retrying a failing update every tick.
     request_id = "desired-%s" % want
     try:
-        st = call(cfg.privd_socket, "job.status", request_id, timeout=10)
-        job = (st or {}).get("job") or {}
+        st = job_status(cfg, request_id, timeout=10)
+        job = ((st or {}).get("data") or {}).get("job") or {}
         jstate = job.get("state")
         if jstate in ("queued", "running", "success"):
             return
@@ -129,7 +129,7 @@ def _apply_desired_state(cfg, state, desired):
     except Exception:
         pass
     try:
-        call(cfg.privd_socket, "agent.update", request_id, timeout=30)
+        update_agent(cfg, request_id, desired_version=want, timeout=30)
         sys.stderr.write("cops-agent: desired-state update to %s accepted "
                          "(%s)\n" % (want, request_id))
     except Exception as e:
@@ -211,6 +211,8 @@ def main(argv=None):
 
     sub.add_parser("version", help="print version")
 
+    sub.add_parser("units", help="(re)write the systemd unit files")
+
     args = parser.parse_args(argv)
     cmd = args.cmd or "serve"
     if cmd == "serve":
@@ -225,6 +227,14 @@ def main(argv=None):
     if cmd == "version":
         print("cops-agent %s (api v1, schema %s)" % (__version__,
                                                    SCHEMA_VERSION))
+        return 0
+    if cmd == "units":
+        from .units import ensure_units
+        written = ensure_units()
+        for path in written:
+            print("wrote %s" % path)
+        if not written:
+            print("units already current")
         return 0
     parser.print_help()
     return 2

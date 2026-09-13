@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""COPS Target Agent tests — profiles, action validation, privd allowlist.
+"""COPS Target Agent tests — profiles, action validation, updater allowlist.
 
 Run: python3 tests/test_agent.py
-No privileged operation is ever executed: privd tests exercise the operation
-table, socket round-trips for read-only/unknown requests, and validation only.
+No privileged operation is ever executed: updater tests exercise the
+operation table, staged-script content, and validation only.
 """
 
 import json
@@ -17,9 +17,11 @@ import unittest
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, "agent"))
 
-from cops_agent import actions, config, privd, privd_server  # noqa: E402
+from cops_agent import actions, config  # noqa: E402
 from cops_agent import enroll  # noqa: E402
 from cops_agent.collectors import identity as ident  # noqa: E402
+from cops_updater import jobs as updater_jobs  # noqa: E402
+from cops_updater import server as updater_server  # noqa: E402
 
 
 def make_cfg(profile="compute", **kw):
@@ -54,7 +56,7 @@ class ProfileTests(unittest.TestCase):
     def test_vm_guest_no_vm_reset_capability(self):
         cfg = make_cfg("vm-guest")
         self.assertIn("virt_guest", cfg.collectors())
-        caps = cfg.capabilities(privd_available=True)
+        caps = cfg.capabilities(updater_available=True)
         self.assertIn("guest.read", caps)
         self.assertNotIn("vm.control", caps,
                          "a guest can never hard-reset/control VMs")
@@ -62,7 +64,7 @@ class ProfileTests(unittest.TestCase):
     def test_hypervisor_vm_ops(self):
         cfg = make_cfg("hypervisor")
         self.assertIn("virt_host", cfg.collectors())
-        caps = cfg.capabilities(privd_available=False)
+        caps = cfg.capabilities(updater_available=False)
         self.assertIn("vm.read", caps)
         self.assertIn("vm.control", caps)
 
@@ -76,12 +78,12 @@ class ProfileTests(unittest.TestCase):
     def test_profile_invalid_falls_back(self):
         self.assertEqual(make_cfg("bogus-profile").profile, "generic")
 
-    def test_privd_capabilities_gated(self):
+    def test_updater_capabilities_gated(self):
         cfg = make_cfg("compute")
         self.assertNotIn("agent.update",
-                         cfg.capabilities(privd_available=False))
+                         cfg.capabilities(updater_available=False))
         for cap in ("agent.update", "host.reboot", "host.shutdown"):
-            self.assertIn(cap, cfg.capabilities(privd_available=True))
+            self.assertIn(cap, cfg.capabilities(updater_available=True))
 
 
 class ActionValidationTests(unittest.TestCase):
@@ -163,151 +165,134 @@ class ActionValidationTests(unittest.TestCase):
         self.assertEqual(status, "invalid_request")
 
 
-class PrivdAllowlistTests(unittest.TestCase):
+class UpdaterOpsTests(unittest.TestCase):
+    """cops-updater: fixed op table, staged pip update, validation only —
+    no privileged operation is ever executed."""
+
+    def _patch_jobs(self, fn):
+        jobs = tempfile.mkdtemp(prefix="updater-jobs-")
+        saved_j, saved_s = updater_jobs.JOBS_DIR, updater_server.JOBS_DIR
+        updater_jobs.JOBS_DIR = updater_server.JOBS_DIR = jobs
+        try:
+            return fn(jobs)
+        finally:
+            updater_jobs.JOBS_DIR = saved_j
+            updater_server.JOBS_DIR = saved_s
+
     def test_only_fixed_operations(self):
-        self.assertEqual(sorted(privd_server.OPERATIONS),
-                         ["agent.set_profile", "agent.update",
-                          "host.reboot", "host.shutdown"])
+        # Immediate ops only — updates are staged through stage_update.
+        self.assertEqual(sorted(updater_jobs.OPERATIONS),
+                         ["agent.set_profile", "host.reboot",
+                          "host.shutdown"])
 
-    def test_update_command_is_hardcoded(self):
-        # agent.update stages a fixed script as a transient systemd unit —
-        # the broker never accepts a remote argv.
-        script = privd_server.STAGED_UPDATE_SCRIPT
-        self.assertIn("dnf remove -y", script)
-        self.assertIn("dnf install -y", script)
-        self.assertIn("--disablerepo=*", script)
-        self.assertIn("--enablerepo=$REPO", script)
-        self.assertIn("systemd", "systemd-run")
+    def test_update_script_is_pip_not_dnf(self):
+        script = updater_jobs._UPDATE_SCRIPT
+        self.assertIn("pip install --upgrade", script)
+        self.assertIn("PIP_INDEX_URL", script)
+        self.assertIn("pip-repo.conf", script)
+        self.assertIn("systemctl restart cops-agent", script)
+        self.assertIn("systemctl restart cops-updater", script)
+        self.assertNotIn("dnf", script)
+        self.assertNotIn("rpm -", script)
 
-    def test_set_profile_validates_allowlist(self):
-        cmds = privd_server._op_agent_set_profile({}, {"profile": "gpu"})
-        self.assertEqual(cmds[0], ["/usr/bin/cops-agent", "setup", "gpu"])
-        self.assertEqual(cmds[1],
-                         ["/usr/bin/systemctl", "try-restart",
-                          "cops-agent.service"])
-        for bad in ("", "compute; rm -rf /", "$(whoami)", "../x"):
-            with self.assertRaises(ValueError):
-                privd_server._op_agent_set_profile({}, {"profile": bad})
-        with self.assertRaises(ValueError):
-            privd_server._op_agent_set_profile({}, None)
+    def test_stage_update_validates_package_and_version(self):
+        res = updater_jobs.stage_update("r1", "bash", "1.0", "https://x")
+        self.assertFalse(res["accepted"])
+        res = updater_jobs.stage_update("r2", "cops-agent",
+                                        "1.0; rm -rf /", "https://x")
+        self.assertFalse(res["accepted"])
+        res = updater_jobs.stage_update("r3", "cops-agent", "1.0", "")
+        self.assertFalse(res["accepted"])
 
-    def test_update_package_name_is_hardcoded(self):
-        script = privd_server.STAGED_UPDATE_SCRIPT
-        self.assertIn('PKG=cops-target-agent', script)
-        # The script takes exactly two positional args — request_id and
-        # repo — and never hands the request a command/package parameter.
-        self.assertIn('REQ="${1:?request_id}"', script)
-        self.assertIn('REPO="${2:-cops-agent}"', script)
-
-    def test_update_repo_only_from_broker_env(self):
-        # The repo id travels to the staged script as an argv from the
-        # broker's own environment — never from the request payload.
-        staged = {}
+    def test_stage_update_launches_transient_unit(self):
         import subprocess as sp
-        orig_run = sp.run
         calls = []
-        def fake_run(cmd, **kw):
-            calls.append(cmd)
-            class R: returncode = 0; stdout = b""; stderr = b""
-            return R()
-        jobs = tempfile.mkdtemp(prefix="privd-jobs-")
-        saved = privd_server.JOBS_DIR
-        privd_server.JOBS_DIR = jobs
+        orig_call = sp.call
+        sp.call = lambda argv, **kw: calls.append(argv) or 0
+
+        def go(jobs):
+            res = updater_jobs.stage_update(
+                "upd-x", "cops-agent", "1.1.0.dev11",
+                "https://hpcmgmt1t:3836")
+            self.assertTrue(res["accepted"])
+            self.assertEqual(calls[0][0], "systemd-run")
+            self.assertIn("cops-update-upd-x", calls[0])
+            self.assertIn("cops-agent", calls[0])
+            self.assertIn("1.1.0.dev11", calls[0])
+            job = updater_jobs.job_state("upd-x")
+            self.assertEqual(job["state"], "queued")
+            self.assertEqual(job["op"], "cops-agent.update")
         try:
-            sp.run = fake_run
-            privd_server._stage_agent_update("upd-x",
-                                             {"COPS_PRIVD_REPO": "custom"})
-            self.assertEqual(calls[0][0], "/usr/bin/systemd-run")
-            self.assertEqual(calls[0][-1], "custom")
-            self.assertTrue(os.path.exists(os.path.join(jobs, "upd-x.sh")))
-            job = privd_server.job_status("upd-x")
-            self.assertEqual(job["state"], "running")
-            self.assertIn("cops-agent-update-upd-x", job["detail"])
+            self._patch_jobs(go)
         finally:
-            sp.run = orig_run
-            privd_server.JOBS_DIR = saved
+            sp.call = orig_call
 
-    def test_update_refuses_concurrent_stage(self):
-        # A recent "running" job record means another staged unit owns the
-        # transaction — a second request must fail, not race dnf.
-        jobs = tempfile.mkdtemp(prefix="privd-jobs-")
-        saved = privd_server.JOBS_DIR
-        privd_server.JOBS_DIR = jobs
-        try:
-            privd_server._job_write("upd-busy", "running", "dnf in flight")
-            privd_server._stage_agent_update("upd-new", {})
-            job = privd_server.job_status("upd-new")
-            self.assertEqual(job["state"], "failed")
-            self.assertIn("already in progress", job["detail"])
-            # A stale running record (>30min) does not block new updates.
-            import json as _json
-            p = os.path.join(jobs, "upd-busy.json")
-            j = _json.load(open(p))
-            j["updated_at"] = j["updated_at"] - 7200
-            open(p, "w").write(_json.dumps(j))
-            import subprocess as sp
-            orig_run = sp.run
-            sp.run = lambda cmd, **kw: type("R", (), {
-                "returncode": 0, "stdout": b"", "stderr": b""})()
-            try:
-                privd_server._stage_agent_update("upd-new2", {})
-            finally:
-                sp.run = orig_run
-            self.assertEqual(
-                privd_server.job_status("upd-new2")["state"], "running")
-        finally:
-            privd_server.JOBS_DIR = saved
+    def test_update_in_flight_guard(self):
+        def go(jobs):
+            updater_jobs.save_job("upd-busy", state="running",
+                                  op="cops-agent.update")
+            rec = updater_server._update_in_flight()
+            self.assertEqual(rec["request_id"], "upd-busy")
+            # A failed update does not block the next one.
+            updater_jobs.save_job("upd-busy", state="failed")
+            self.assertIsNone(updater_server._update_in_flight())
+            # Host ops never block updates.
+            updater_jobs.save_job("rb-1", state="running",
+                                  op="host.reboot")
+            self.assertIsNone(updater_server._update_in_flight())
+        self._patch_jobs(go)
 
-    def test_reboot_shutdown_commands(self):
-        self.assertEqual(privd_server._op_host_reboot({}),
-                         ["/usr/bin/systemctl", "reboot"])
-        self.assertEqual(privd_server._op_host_shutdown({}),
-                         ["/usr/bin/systemctl", "poweroff"])
-
-    def test_socket_rejects_unknown_and_handles_status(self):
-        sock = os.path.join(tempfile.mkdtemp(prefix="privd-"), "privd.sock")
-        jobs = os.path.join(os.path.dirname(sock), "jobs")
-        os.makedirs(jobs)
-        saved = privd_server.JOBS_DIR
-        privd_server.JOBS_DIR = jobs
-        server = privd_server._Server(sock, privd_server._Handler)
-        t = threading.Thread(target=server.serve_forever, daemon=True)
-        t.start()
-        try:
-            # Unknown operation rejected — never dispatched.
-            res = privd.call(sock, "shell.exec", "req-x", timeout=5)
+    def test_run_operation_rejects_unknown(self):
+        def go(jobs):
+            res = updater_jobs.run_operation("shell.exec", "req-x")
             self.assertFalse(res["ok"])
-            self.assertIn("unsupported", res["error"])
-            # Shell-string-as-operation rejected identically.
-            res = privd.call(sock, "reboot; rm -rf /", "req-y", timeout=5)
+            res = updater_jobs.run_operation("reboot; rm -rf /", "req-y")
             self.assertFalse(res["ok"])
-            # job.status is read-only and safe.
-            res = privd.call(sock, "job.status", "req-x", timeout=5)
-            self.assertFalse(res["ok"])
-            self.assertIn("unknown request_id", res["error"])
-            # Nothing was ever written for the rejected ops.
+            res = updater_jobs.run_operation("agent.update", "req-z")
+            self.assertFalse(res["ok"])   # updates must stage, not run
             self.assertEqual(os.listdir(jobs), [])
-        finally:
-            server.shutdown()
-            server.server_close()
-            privd_server.JOBS_DIR = saved
+        self._patch_jobs(go)
 
-    def test_secure_socket_root_fallback(self):
-        # No service account: when the legacy cops-agent group is absent the
-        # socket lands root:root 0660 — the agent unit runs as uid 0.
-        import grp
-        import stat
-        sock = os.path.join(tempfile.mkdtemp(prefix="privd-"), "s.sock")
-        open(sock, "w").close()
+    def test_reboot_shutdown_detached(self):
+        import subprocess as sp
+        calls = []
+        orig_call = sp.call
+        sp.call = lambda argv, **kw: calls.append(argv) or 0
+
+        def go(jobs):
+            res = updater_jobs.run_operation("host.reboot", "rb-1")
+            self.assertTrue(res["ok"])
+            self.assertEqual(calls[0][:2],
+                             ["systemd-run", "--unit"])
+            self.assertIn("systemctl", calls[0])
+            self.assertIn("reboot", calls[0])
+            job = updater_jobs.job_state("rb-1")
+            self.assertEqual(job["state"], "running")
         try:
-            expected_gid = grp.getgrnam(privd_server.AGENT_GROUP).gr_gid
-        except KeyError:
-            expected_gid = 0
-        privd_server._secure_socket(sock)
-        st = os.stat(sock)
-        self.assertEqual(st.st_uid, 0)
-        self.assertEqual(st.st_gid, expected_gid)
-        self.assertEqual(stat.S_IMODE(st.st_mode), 0o660)
+            self._patch_jobs(go)
+        finally:
+            sp.call = orig_call
+
+    def test_set_profile_validates(self):
+        import subprocess as sp
+        calls = []
+        orig_call = sp.call
+        sp.call = lambda argv, **kw: calls.append(argv) or 0
+
+        def go(jobs):
+            res = updater_jobs.run_operation(
+                "agent.set_profile", "sp-1", params={"profile": "gpu"})
+            self.assertTrue(res["ok"])
+            self.assertIn("setup", calls[0])
+            self.assertIn("gpu", calls[0])
+            res = updater_jobs.run_operation(
+                "agent.set_profile", "sp-2",
+                params={"profile": "gpu; rm -rf /"})
+            self.assertFalse(res["ok"])
+        try:
+            self._patch_jobs(go)
+        finally:
+            sp.call = orig_call
 
 
 class EnrollmentTlsTests(unittest.TestCase):
@@ -405,7 +390,7 @@ class IdentityTests(unittest.TestCase):
 
 class HeartbeatEdgeTests(unittest.TestCase):
     """Fleet self-heal: portless server URLs, repo-derived edge fallback,
-    persisted heal, and privd job records that survive service restarts."""
+    persisted heal, and updater job records that survive restarts."""
 
     def test_portless_server_gets_edge_port(self):
         cfg = make_cfg(COPS_AGENT_SERVER="https://copmgmt")
@@ -429,9 +414,9 @@ class HeartbeatEdgeTests(unittest.TestCase):
     def test_edge_from_repo_strips_userinfo(self):
         from cops_agent import heartbeat
         with tempfile.NamedTemporaryFile(
-                "w", suffix=".repo", delete=False) as f:
-            f.write("[cops-agent]\nbaseurl=https://cops:repo-abc@"
-                    "hpcmgmt1t:3836/repo\nenabled=1\n")
+                "w", suffix=".conf", delete=False) as f:
+            f.write("index_url=https://cops:repo-abc@"
+                    "hpcmgmt1t:3836/pypi/simple\n")
             path = f.name
         saved = heartbeat.REPO_FILE
         heartbeat.REPO_FILE = path
@@ -445,7 +430,7 @@ class HeartbeatEdgeTests(unittest.TestCase):
     def test_edge_from_repo_missing(self):
         from cops_agent import heartbeat
         saved = heartbeat.REPO_FILE
-        heartbeat.REPO_FILE = "/nonexistent/cops-agent.repo"
+        heartbeat.REPO_FILE = "/nonexistent/pip-repo.conf"
         try:
             self.assertEqual(heartbeat._edge_from_repo(), "")
         finally:
@@ -471,8 +456,8 @@ class HeartbeatEdgeTests(unittest.TestCase):
         finally:
             os.unlink(path)
 
-    def test_privd_jobs_survive_restart(self):
-        self.assertTrue(privd_server.JOBS_DIR.startswith("/var/lib/"),
+    def test_updater_jobs_survive_restart(self):
+        self.assertTrue(updater_jobs.JOBS_DIR.startswith("/var/lib/"),
                         "job records must live off tmpfs /run")
 
 

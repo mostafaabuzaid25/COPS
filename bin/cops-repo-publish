@@ -1,25 +1,34 @@
 #!/usr/bin/env python3
-"""cops-repo-publish — publish RPMs into the COPS agent yum repository.
+"""cops-repo-publish — build and publish the cops wheels + pip index.
 
-Copies .rpm files into the repository directory (default
-/var/lib/cops/agent-repo, override with COPS_AGENT_REPO_DIR or --dir) and
-regenerates repodata/ so enrolled agents can consume the fixed
-`dnf --enablerepo=cops-agent update -y cops-target-agent` operation.
+Builds cops-agent and cops-updater wheels straight from ``agent/`` (the
+build host has no setuptools/wheel — a wheel is just a zip with dist-info
+metadata, so the builder is dependency-free and deterministic) and
+regenerates a PEP 503 "simple" index:
 
-The repo is served by cops-api at GET /api/v1/repo/<path>; enrollment
-writes /etc/yum.repos.d/cops-agent.repo with baseurl=<server>/api/v1/repo.
+    <repo>/pypi/simple/index.html
+    <repo>/pypi/simple/<package>/index.html
+    <repo>/pypi/packages/<wheel files>
 
-Repodata is generated directly from `rpm -qp` queries — no createrepo_c
-dependency.  Output is a JSON envelope on stdout so both cops-collect
-(release-publish) and humans get the same machine-readable result.
+The index is served by cops-api at /pypi/* gated on a repo key, so nodes
+install with:
+
+    pip install cops-agent cops-updater \
+        --index-url https://cops:<key>@<edge>:3836/pypi/simple \
+        --cert /etc/cops-agent/ca.crt        (PIP_CERT)
+
+Versions come from packaging/pypi/<dist>/pyproject.toml; --version or
+--dev N override both packages for a release cut.
 
 Usage:
-    cops-repo-publish <file.rpm> [<file2.rpm> ...]
-    cops-repo-publish --reindex            # rebuild repodata only
+    cops-repo-publish [--dir /var/lib/cops/agent-repo]
+                      [--version X.Y.Z[.devN] | --dev N]
+    cops-repo-publish --reindex          # rebuild the index only
 """
 
-import gzip
 import hashlib
+import html
+import io
 import json
 import os
 import re
@@ -27,20 +36,30 @@ import shutil
 import subprocess
 import sys
 import time
-import xml.etree.ElementTree as ET
+import zipfile
 
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO_DIR = os.environ.get("COPS_AGENT_REPO_DIR", "/var/lib/cops/agent-repo")
-PKG_RE = re.compile(r"^[A-Za-z0-9._+-]+\.rpm$")
 
-# rpm --queryformat placeholders for fields that may be empty on simple
-# packages (epoch is frequently absent).
-Q_PKG = ("%{NAME}\t%{EPOCH}\t%{VERSION}\t%{RELEASE}\t%{ARCH}\t"
-         "%{SUMMARY}\t%{DESCRIPTION}\t%{LICENSE}\t%{GROUP}\t%{VENDOR}\t"
-         "%{SOURCERPM}\t%{BUILDHOST}\t%{BUILDTIME}\t%{SIZE}\t"
-         "%{ARCHIVESIZE}\t%{INSTALLTID}")
-Q_DEPS = "[%{FILENAMES}\n]"
-Q_REQ = "[%{REQUIRENAME}\t%{REQUIREFLAGS}\t%{REQUIREVERSION}\n]"
-Q_PROV = "[%{PROVIDENAME}\t%{PROVIDEFLAGS}\t%{PROVIDEVERSION}\n]"
+# dist name -> (source package dir, console scripts, summary)
+DISTRIBUTIONS = {
+    "cops-agent": {
+        "src": "cops_agent",
+        "summary": "COPS Target Agent - telemetry, identity, lifecycle API",
+        "scripts": {"cops-agent": "cops_agent.cli:main",
+                    "cops-exporter": "cops_agent.cli:main"},
+    },
+    "cops-updater": {
+        "src": "cops_updater",
+        "summary": "COPS update controller and privileged operations broker",
+        "scripts": {"cops-updater": "cops_updater.cli:main"},
+        # The updater reuses cops_agent config/identity/actions modules.
+        "requires": ["cops-agent"],
+    },
+}
+
+WHEEL_RE = re.compile(
+    r"^([a-z0-9_]+)-([0-9][A-Za-z0-9.\-+]*)-py3-none-any\.whl$")
 
 
 def _err(msg, detail=None):
@@ -50,16 +69,7 @@ def _err(msg, detail=None):
     return 1
 
 
-def _rpm_query(path, qf):
-    p = subprocess.run(["/usr/bin/rpm", "-qp", "--queryformat", qf, path],
-                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    if p.returncode != 0:
-        raise RuntimeError("rpm -qp failed for %s: %s"
-                           % (path, p.stderr.decode("utf-8", "replace")))
-    return p.stdout.decode("utf-8", "replace")
-
-
-def _sha256(path, chunks=None):
+def _sha256(path):
     h = hashlib.sha256()
     with open(path, "rb") as f:
         for b in iter(lambda: f.read(1 << 20), b""):
@@ -67,211 +77,163 @@ def _sha256(path, chunks=None):
     return h.hexdigest()
 
 
-def _esc(text):
-    return ("" if text is None else str(text)).replace("&", "&amp;") \
-        .replace("<", "&lt;").replace(">", "&gt;") \
-        .replace('"', "&quot;")
+def _norm(name):
+    """PEP 503 normalized project name."""
+    return re.sub(r"[-_.]+", "-", name).lower()
 
 
-# rpm REQUIRE/PROVIDE flag bitmask → repo-format flags (2=LT 4=GT 8=EQ;
-# scriptlet/prereq sense bits surface as pre="1").
-def _dep_flags(depnum):
+def _pyproject_version(dist):
+    path = os.path.join(REPO_ROOT, "packaging", "pypi", dist,
+                        "pyproject.toml")
     try:
-        f = int(depnum)
-    except (TypeError, ValueError):
-        return "", False
-    sense = f & 0x0E  # 2 LT, 4 GT, 8 EQ
-    flags = {12: "GE", 10: "LE", 8: "EQ", 4: "GT", 2: "LT"}.get(sense, "")
-    pre = bool(f & (64 | 128 | 256 | 512 | 1024 | 2048))
-    return flags, pre
-
-
-def _parse_rows(text):
-    for line in text.splitlines():
-        line = line.rstrip("\n")
-        if line.strip():
-            yield line.split("\t")
-
-
-def _package_entry(path, basename):
-    cols = _rpm_query(path, Q_PKG).rstrip("\n").split("\t")
-    cols += [""] * (16 - len(cols))
-    (name, epoch, ver, rel, arch, summary, desc, lic, group, vendor,
-     srpm, buildhost, buildtime, size, archive, installtid) = cols[:16]
-    epoch = epoch if epoch.isdigit() else "0"
-    checksum = _sha256(path)
-    pkg_size = os.path.getsize(path)
-    header_range = ""
-    try:
-        p = subprocess.run(["/usr/bin/rpm", "-qp", "--queryformat",
-                            "%{HEADERSTART} %{HEADEREND}", path],
-                           stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        if p.returncode == 0:
-            hs, he = p.stdout.decode().split()[:2]
-            header_range = ('<rpm:header-range start="%s" end="%s"/>'
-                            % (hs, he))
-    except Exception:
+        with open(path, "r", encoding="utf-8") as f:
+            for line in f:
+                m = re.match(r'\s*version\s*=\s*"([^"]+)"', line)
+                if m:
+                    return m.group(1)
+    except OSError:
         pass
-    fmt = []
-    fmt.append("<rpm:license>%s</rpm:license>" % _esc(lic))
-    fmt.append("<rpm:vendor>%s</rpm:vendor>" % _esc(vendor))
-    fmt.append("<rpm:group>%s</rpm:group>" % _esc(group))
-    fmt.append("<rpm:buildhost>%s</rpm:buildhost>" % _esc(buildhost))
-    fmt.append("<rpm:sourcerpm>%s</rpm:sourcerpm>" % _esc(srpm))
-    fmt.append(header_range)
-    for tag, qf in (("requires", Q_REQ), ("provides", Q_PROV)):
-        entries = set()
-        for row in _parse_rows(_rpm_query(path, qf)):
-            if not row or not row[0]:
+    return ""
+
+
+def _record_line(arcname, data):
+    digest = hashlib.sha256(data).digest()
+    import base64
+    b64 = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+    return "%s,sha256=%s,%d" % (arcname, b64, len(data))
+
+
+def build_wheel(dist, version, out_dir):
+    """Build a py3-none-any wheel for ``dist`` from agent/<src_pkg>.
+
+    Hand-rolled: zip the package .py files + a generated dist-info.
+    Deterministic — file order sorted, no timestamps in content.
+    """
+    spec = DISTRIBUTIONS[dist]
+    src_pkg = spec["src"]
+    src_dir = os.path.join(REPO_ROOT, "agent", src_pkg)
+    if not os.path.isdir(src_dir):
+        raise RuntimeError("missing package source %s" % src_dir)
+    norm = dist.replace("-", "_")
+    tag = "%s-%s.dist-info" % (norm, version)
+
+    entries = {}
+    for root, _dirs, files in os.walk(src_dir):
+        for fn in sorted(files):
+            if not fn.endswith(".py"):
                 continue
-            nm, flags_s, ver_s = (row + ["", "", ""])[:3]
-            flags, pre = _dep_flags(flags_s)
-            attrs = ' name="%s"' % _esc(nm)
-            if flags:
-                ev, _, erel = ver_s.partition("-")
-                attrs += ' flags="%s" epoch="%s" ver="%s"' % (
-                    flags, epoch, _esc(ev))
-                if erel:
-                    attrs += ' rel="%s"' % _esc(erel)
-            if pre:
-                attrs += ' pre="1"'
-            entries.add("<rpm:entry%s/>" % attrs)
-        fmt.append("<rpm:%s>\n%s\n</rpm:%s>"
-                   % (tag, "\n".join(sorted(entries)), tag))
-    # filelists: every packaged path
-    files = [r[0] for r in _parse_rows(_rpm_query(path, Q_DEPS))]
-    pkg = [
-        '<package type="rpm">',
-        "<name>%s</name>" % _esc(name),
-        "<arch>%s</arch>" % _esc(arch),
-        '<version epoch="%s" ver="%s" rel="%s"/>' % (epoch, _esc(ver),
-                                                     _esc(rel)),
-        '<checksum type="sha256" pkgid="YES">%s</checksum>' % checksum,
-        "<summary>%s</summary>" % _esc(summary),
-        "<description>%s</description>" % _esc(desc),
-        "<packager></packager>",
-        "<url>https://devin.ai</url>",
-        '<time file="%d" build="%s"/>' % (int(time.time()),
-                                          _esc(buildtime)),
-        '<size package="%d" installed="%s" archive="%s"/>' % (
-            pkg_size, _esc(size), _esc(archive or "0")),
-        '<location href="%s"/>' % _esc(basename),
-        "<format>%s</format>" % "".join(fmt),
-        "</package>",
-    ]
-    return "\n".join(pkg), files, (name, arch, epoch, ver, rel, checksum)
+            full = os.path.join(root, fn)
+            rel = os.path.relpath(full, src_dir)
+            arc = os.path.join(src_pkg, rel).replace(os.sep, "/")
+            with open(full, "rb") as f:
+                entries[arc] = f.read()
+
+    requires = "".join("Requires-Dist: %s\n" % r
+                       for r in spec.get("requires", ()))
+    entries["%s/METADATA" % tag] = (
+        "Metadata-Version: 2.1\n"
+        "Name: %s\n"
+        "Version: %s\n"
+        "Summary: %s\n"
+        "%s" % (dist, version, spec["summary"], requires)
+    ).encode("utf-8")
+    entries["%s/WHEEL" % tag] = (
+        "Wheel-Version: 1.0\n"
+        "Generator: cops-repo-publish\n"
+        "Root-Is-Purelib: true\n"
+        "Tag: py3-none-any\n"
+    ).encode("utf-8")
+    scripts = "".join("%s = %s\n" % kv
+                      for kv in sorted(spec["scripts"].items()))
+    entries["%s/entry_points.txt" % tag] = (
+        "[console_scripts]\n%s" % scripts).encode("utf-8")
+    top = src_pkg.split("/")[0]
+    entries["%s/top_level.txt" % tag] = (top + "\n").encode("utf-8")
+
+    record = [_record_line(a, d) for a, d in sorted(entries.items())]
+    record.append("%s/RECORD,," % tag)
+    entries["%s/RECORD" % tag] = ("\n".join(record) + "\n").encode("utf-8")
+
+    os.makedirs(out_dir, exist_ok=True)
+    fname = "%s-%s-py3-none-any.whl" % (norm, version)
+    path = os.path.join(out_dir, fname)
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        for arc in sorted(entries):
+            z.writestr(arc, entries[arc])
+    return path
 
 
-def _write_repodata(repo_dir, packages):
-    repodata = os.path.join(repo_dir, "repodata")
-    os.makedirs(repodata, exist_ok=True)
-    primary = [
-        '<?xml version="1.0" encoding="UTF-8"?>',
-        '<metadata xmlns="http://linux.duke.edu/metadata/common" '
-        'xmlns:rpm="http://linux.duke.edu/metadata/rpm" packages="%d">'
-        % len(packages)]
-    filelists = [
-        '<?xml version="1.0" encoding="UTF-8"?>',
-        '<filelists xmlns="http://linux.duke.edu/metadata/filelists" '
-        'packages="%d">' % len(packages)]
-    other = [
-        '<?xml version="1.0" encoding="UTF-8"?>',
-        '<otherdata xmlns="http://linux.duke.edu/metadata/other" '
-        'packages="%d">' % len(packages)]
-    for pkg_xml, files, (name, arch, epoch, ver, rel, checksum) in packages:
-        primary.append(pkg_xml)
-        filelists.append(
-            '<package pkgid="%s" name="%s" arch="%s">'
-            '<version epoch="%s" ver="%s" rel="%s"/>%s</package>'
-            % (checksum, _esc(name), _esc(arch), epoch, _esc(ver),
-               _esc(rel),
-               "".join("<file>%s</file>" % _esc(f) for f in files)))
-        other.append(
-            '<package pkgid="%s" name="%s" arch="%s">'
-            '<version epoch="%s" ver="%s" rel="%s"/></package>'
-            % (checksum, _esc(name), _esc(arch), epoch, _esc(ver),
-               _esc(rel)))
-    primary.append("</metadata>")
-    filelists.append("</filelists>")
-    other.append("</otherdata>")
+def _index_page(anchors):
+    """Minimal PEP 503 index page."""
+    body = "".join(
+        '    <a href="%s">%s</a><br/>\n' % (href, html.escape(text))
+        for href, text in anchors)
+    return ("<!DOCTYPE html>\n<html>\n  <head>\n"
+            "    <title>Simple index</title>\n"
+            "    <meta name=\"pypi:repository-version\" content=\"1.0\">\n"
+            "  </head>\n  <body>\n%s  </body>\n</html>\n" % body)
 
-    blobs = {}
-    for kind, text in (("primary", "\n".join(primary)),
-                       ("filelists", "\n".join(filelists)),
-                       ("other", "\n".join(other))):
-        raw = text.encode("utf-8")
-        gz_path = os.path.join(repodata, "%s.xml.gz" % kind)
-        with gzip.open(gz_path, "wb", compresslevel=9) as g:
-            g.write(raw)
-        blobs[kind] = {"path": gz_path,
-                       "open_size": len(raw),
-                       "open_sum": hashlib.sha256(raw).hexdigest()}
 
-    data = ['<?xml version="1.0" encoding="UTF-8"?>',
-            '<repomd xmlns="http://linux.duke.edu/metadata/repo">']
-    for kind in ("primary", "filelists", "other"):
-        b = blobs[kind]
-        data.append(
-            '<data type="%s"><location href="repodata/%s.xml.gz"/>'
-            '<checksum type="sha256">%s</checksum><timestamp>%d</timestamp>'
-            '<size>%d</size><open-size>%d</open-size>'
-            '<open-checksum type="sha256">%s</open-checksum></data>'
-            % (kind, kind, _sha256(b["path"]), int(time.time()),
-               os.path.getsize(b["path"]), b["open_size"], b["open_sum"]))
-    data.append("</repomd>")
-    with open(os.path.join(repodata, "repomd.xml"), "w",
+def write_index(repo_dir):
+    """Regenerate pypi/simple/* from the wheels in pypi/packages/."""
+    pkg_dir = os.path.join(repo_dir, "pypi", "packages")
+    simple = os.path.join(repo_dir, "pypi", "simple")
+    os.makedirs(simple, exist_ok=True)
+    projects = {}
+    if os.path.isdir(pkg_dir):
+        for fn in sorted(os.listdir(pkg_dir)):
+            m = WHEEL_RE.match(fn)
+            if not m:
+                continue
+            projects.setdefault(m.group(1).replace("_", "-"), []).append(fn)
+
+    for pkg in projects:
+        pdir = os.path.join(simple, pkg)
+        os.makedirs(pdir, exist_ok=True)
+        anchors = []
+        for fn in sorted(projects[pkg]):
+            digest = _sha256(os.path.join(pkg_dir, fn))
+            anchors.append(("../../packages/%s#sha256=%s" % (fn, digest),
+                            fn))
+        with open(os.path.join(pdir, "index.html"), "w",
+                  encoding="utf-8") as f:
+            f.write(_index_page(anchors))
+
+    with open(os.path.join(simple, "index.html"), "w",
               encoding="utf-8") as f:
-        f.write("\n".join(data))
+        f.write(_index_page([("./%s/" % p, p) for p in sorted(projects)]))
+    return sorted(projects)
 
 
 def main(argv):
     import argparse
     ap = argparse.ArgumentParser(prog="cops-repo-publish")
-    ap.add_argument("rpms", nargs="*", help=".rpm files to publish")
     ap.add_argument("--dir", default=REPO_DIR, help="repository directory")
+    ap.add_argument("--version",
+                    help="override version for both distributions")
+    ap.add_argument("--dev", type=int,
+                    help="stamp <base>.devN (base from pyproject)")
     ap.add_argument("--reindex", action="store_true",
-                    help="rebuild repodata without adding packages")
+                    help="rebuild the simple index only")
     args = ap.parse_args(argv)
 
     repo = args.dir
-    os.makedirs(repo, exist_ok=True)
+    pkg_dir = os.path.join(repo, "pypi", "packages")
+    os.makedirs(pkg_dir, exist_ok=True)
     added = []
-    for src in args.rpms:
-        base = os.path.basename(src)
-        if not PKG_RE.match(base) or not os.path.isfile(src):
-            return _err("not an RPM file", src)
-        shutil.copyfile(src, os.path.join(repo, base))
-        os.chmod(os.path.join(repo, base), 0o644)
-        added.append(base)
 
-    # Support files under repo/files/ — the canonical node installer and
-    # anything else nodes fetch over the same transport.
-    files_src = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                             "..", "packaging", "agent-repo")
-    # Non-RPM payload: tarball of agent/ + bin/ + packaging/ for the
-    # generic install path (Debian/Ubuntu, no dnf).  Rebuilt every publish
-    # so it always matches the newest RPM's sources.
-    try:
-        src_root = os.path.dirname(files_src.rstrip("/"))
-        src_root = os.path.dirname(src_root)          # repo root
-        spec = os.path.join(files_src, "..", "rpm",
-                            "cops-target-agent.spec")
-        ver = rel = ""
-        with open(spec) as sf:
-            for line in sf:
-                if line.startswith("Version:"):
-                    ver = line.split(":", 1)[1].strip()
-                elif line.startswith("Release:"):
-                    rel = line.split(":", 1)[1].strip().split("%")[0]
-        top = "cops-agent-%s" % (ver + ("-" + rel if rel else ""))
-        payload = os.path.join(repo, "files", "cops-agent-payload.tar.gz")
-        os.makedirs(os.path.dirname(payload), exist_ok=True)
-        subprocess.call(["tar", "czf", payload, "-C", src_root,
-                         "--transform", "s,^,%s/," % top,
-                         "agent", "bin", "packaging"],
-                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except Exception:
-        pass
+    if not args.reindex:
+        for dist in DISTRIBUTIONS:
+            version = args.version or _pyproject_version(dist) or "1.0.0"
+            if args.dev is not None:
+                version = re.sub(r"\.dev\d+$", "", version)
+                version = "%s.dev%d" % (version, args.dev)
+            path = build_wheel(dist, version, pkg_dir)
+            added.append(os.path.basename(path))
+
+    # Support files under files/ — the node installer and anything else
+    # nodes fetch over the same keyed transport.
+    files_src = os.path.join(REPO_ROOT, "packaging", "agent-repo")
     if os.path.isdir(files_src):
         os.makedirs(os.path.join(repo, "files"), exist_ok=True)
         for base in sorted(os.listdir(files_src)):
@@ -281,22 +243,10 @@ def main(argv):
                 shutil.copyfile(src, dst)
                 os.chmod(dst, 0o644)
 
-    packages = []
-    for base in sorted(os.listdir(repo)):
-        if not PKG_RE.match(base):
-            continue
-        path = os.path.join(repo, base)
-        try:
-            packages.append(_package_entry(path, base))
-        except Exception as e:
-            return _err("repodata generation failed", "%s: %s" % (base, e))
-    _write_repodata(repo, packages)
-
+    projects = write_index(repo)
     print(json.dumps({"ok": True, "data": {
-        "repo": repo, "added": added,
-        "packages": sorted(f for f in os.listdir(repo)
-                           if f.endswith(".rpm")),
-        "repodata": sorted(os.listdir(os.path.join(repo, "repodata")))}},
+        "repo": repo, "added": added, "projects": projects,
+        "packages": sorted(os.listdir(pkg_dir))}},
         separators=(",", ":")))
     return 0
 

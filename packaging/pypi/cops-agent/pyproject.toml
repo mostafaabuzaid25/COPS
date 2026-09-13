@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=40"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cops-agent"
+version = "1.1.0.dev13"
+description = "COPS Target Agent — telemetry, identity, and lifecycle API"
+requires-python = ">=3.6"
+
+# The package sources live in <repo>/agent/cops_agent.  cops-repo-publish
+# builds the wheel directly (no setuptools dependency on the build host);
+# this file is the canonical metadata and the fallback for hosts that can
+# run a normal PEP 517 build.
+
+[project.scripts]
+cops-agent = "cops_agent.cli:main"
+cops-exporter = "cops_agent.cli:main"

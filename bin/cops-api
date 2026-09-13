@@ -41,7 +41,7 @@ Environment:
     COPS_AGENT_EDGE         optional "host:port" — starts a SECOND listener
                             restricted to the agent-facing routes only
                             (POST enroll/heartbeat, GET agents/ca,
-                            GET repo/*, GET health).  Management routes
+                            GET pypi/*, GET health).  Management routes
                             stay unreachable on it, so it is safe to bind
                             on a cluster-facing interface for enrolled
                             nodes.
@@ -125,7 +125,7 @@ MGMT_PRIV_DOMAIN = (os.environ.get("COPS_MGMT_PRIV_DOMAIN", "").strip()
 def _repo_key_ok(key):
     """Check a presented repo key against the registry's repo_keys table
     (sha256-hashed, revocable, optional expiry).  The same key both unlocks
-    the RPM repo and enrolls agents."""
+    the pip index and enrolls agents."""
     if not key:
         return False
     try:
@@ -642,24 +642,30 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path.rstrip("/") or "/"
         # Agent-facing unauthenticated endpoints: the enrollment CA is a
         # public trust anchor (like an SSH CA public key — fetched for
-        # `cops-agent setup --ca-cert`), and the yum repo carries our own
-        # unsigned packages that dnf must reach without service auth.
+        # `cops-agent setup --ca-cert`).  The pip index is key-gated — the
+        # key travels in the index URL's userinfo.
         if path == "/api/v1/agents/ca":
             return self._send_file(AGENT_CA_FILE, "application/x-pem-file")
         if path == "/cops-agent.sh":
             return self._send_install_script()
         m = re.match(
-            r"^/api/v1/repo/(repodata/[A-Za-z0-9._-]{1,64}|"
-            r"files/[A-Za-z0-9._-]{1,64}|"
-            r"[A-Za-z0-9._+-]{1,128}\.rpm)$", path)
+            r"^/api/v1/pypi/(simple(?:/[A-Za-z0-9._-]{1,64})?/?|"
+            r"packages/[A-Za-z0-9._+-]{1,128}\.(?:whl|tar\.gz)|"
+            r"files/[A-Za-z0-9._-]{1,64})$", path)
         if m:
+            if not _repo_key_ok(self._edge_repo_key()):
+                return self._send(envelope(
+                    False, status="unauthorized",
+                    message="repo key required"), 401)
+            rel = m.group(1)
+            if rel.startswith("simple") and not rel.endswith(".html"):
+                rel = rel.rstrip("/") + "/index.html"
             return self._send_file(
-                os.path.join(REPO_DIR, m.group(1)),
-                "application/x-redhat-package-manager"
-                if path.endswith(".rpm") else
-                ("text/x-sh" if path.endswith(".sh") else
-                 ("application/xml" if path.endswith(".xml") else
-                  "application/gzip")))
+                os.path.join(REPO_DIR, "pypi", rel),
+                "text/html" if rel.endswith(".html") else
+                "application/octet-stream" if rel.endswith(".whl") else
+                "text/x-sh" if rel.endswith(".sh") else
+                "application/gzip")
         if not self._authorized():
             return self._unauthorized()
         path = urlparse(self.path).path.rstrip("/") or "/"
@@ -880,27 +886,30 @@ class AgentEdgeHandler(Handler):
                 return part[4:].strip()
         return ""
 
-    def _edge_get_repo(self, path):
+    def _edge_get_pypi(self, path):
+        """Key-gated PEP 503 index + wheel files + support files."""
         if not _repo_key_ok(self._edge_repo_key()):
             return self._send(envelope(
                 False, status="unauthorized",
                 message="repo key required — mint one in Agent Management"),
                 401)
         m = re.match(
-            r"^/(?:api/v1/)?repo/(repodata/[A-Za-z0-9._-]{1,64}|"
-            r"files/[A-Za-z0-9._-]{1,64}|"
-            r"[A-Za-z0-9._+-]{1,128}\.rpm)$", path)
+            r"^/(?:api/v1/)?pypi/(simple(?:/[A-Za-z0-9._-]{1,64})?/?|"
+            r"packages/[A-Za-z0-9._+-]{1,128}\.(?:whl|tar\.gz)|"
+            r"files/[A-Za-z0-9._-]{1,64})$", path)
         if not m:
             return self._send(envelope(False, status="not_found",
                                        message="unknown endpoint",
                                        detail=path), 404)
-        return self._send_file(
-            os.path.join(REPO_DIR, m.group(1)),
-            "application/x-redhat-package-manager"
-            if path.endswith(".rpm") else
-            ("text/x-sh" if path.endswith(".sh") else
-             ("application/xml" if path.endswith(".xml") else
-              "application/gzip")))
+        rel = m.group(1)
+        # Directory index for simple/ paths.
+        if rel.startswith("simple") and not rel.endswith(".html"):
+            rel = rel.rstrip("/") + "/index.html"
+        ctype = ("text/html" if rel.endswith(".html") else
+                 "application/octet-stream" if rel.endswith(".whl") else
+                 "text/x-sh" if rel.endswith(".sh") else
+                 "application/gzip")
+        return self._send_file(os.path.join(REPO_DIR, "pypi", rel), ctype)
 
     def do_GET(self):
         path = urlparse(self.path).path.rstrip("/") or "/"
@@ -908,8 +917,8 @@ class AgentEdgeHandler(Handler):
             return self._send_install_script()
         if path == "/api/v1/agents/ca" or path == "/ca.crt":
             return self._edge_get_ca()
-        if path.startswith("/api/v1/repo/") or path.startswith("/repo/"):
-            return self._edge_get_repo(path)
+        if path.startswith("/api/v1/pypi/") or path.startswith("/pypi/"):
+            return self._edge_get_pypi(path)
         if path == "/api/v1/health":
             return self._send(envelope(True, data={
                 "status": "up", "version": "1", "edge": True,
@@ -1071,7 +1080,7 @@ def main():
                   "(cert=%s)" % EDGE_CERT, flush=True)
         servers.append(edge_srv)
         print("cops-api agent-edge listening on %s "
-              "(enroll/heartbeat/ca/repo only)" % AGENT_EDGE, flush=True)
+              "(enroll/heartbeat/ca/pypi only)" % AGENT_EDGE, flush=True)
     print("cops-api listening on %s:%d (token %s)" %
           (ADDRESS, PORT, "required" if TOKEN else "not configured"),
           flush=True)

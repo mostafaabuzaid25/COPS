@@ -38,7 +38,8 @@ from .collectors import system as system_mod
 from .collectors import user_activity as ua_mod
 from .collectors import virt as virt_mod
 from .legacy import (TELEMETRY_PROBE, collect_node, collect_slurm)
-from .privd import call as privd_call, privd_available, PrivdError
+from .updater import (call as updater_call, updater_available,
+                      UpdaterError)
 from .util import api, b64, now_iso, run
 
 
@@ -65,13 +66,14 @@ def _is_allowed(client_ip, networks):
     return any(addr in net for net in networks)
 
 
-# Operations the Agent API may relay to cops-privd — fixed mapping, the HTTP
-# surface can never invent a new broker operation.
+# Operations the Agent API may relay to cops-updater — fixed mapping, the
+# HTTP surface can never invent a new broker operation.  Each action maps
+# to an updater endpoint path.
 _ACTION_OPS = {
-    "update": "agent.update",
-    "reboot": "host.reboot",
-    "shutdown": "host.shutdown",
-    "set-profile": "agent.set_profile",
+    "update": ("agent.update", "/api/update-agent"),
+    "reboot": ("host.reboot", "/api/host-reboot"),
+    "shutdown": ("host.shutdown", "/api/host-shutdown"),
+    "set-profile": ("agent.set_profile", "/api/agent/set-profile"),
 }
 
 _VM_OPS = {
@@ -126,7 +128,7 @@ class AgentState(object):
         HTTP envelope)."""
         cfg = self.cfg
         states = self.scheduler.snapshot_states()
-        privd_ok = privd_available(cfg.privd_socket)
+        updater_ok = updater_available(cfg)
         status = "ok"
         for name, s in states.items():
             if s["state"] == "error":
@@ -138,10 +140,10 @@ class AgentState(object):
             "version": cfg.version,
             "api_version": "v1",
             "uptime_s": round(time.time() - _STARTED_AT, 1),
-            "privd": {"available": privd_ok,
-                      "socket": cfg.privd_socket if privd_ok else None},
+            "updater": {"available": updater_ok,
+                        "port": cfg.updater_port if updater_ok else None},
             "collectors": states,
-            "capabilities": cfg.capabilities(privd_available=privd_ok),
+            "capabilities": cfg.capabilities(updater_available=updater_ok),
             "time": now_iso(),
         }
 
@@ -166,9 +168,10 @@ class AgentState(object):
             return True
         return self.token_ok(handler.headers)
 
-    def privd_call(self, operation, request_id, timeout=30, params=None):
-        return privd_call(self.cfg.privd_socket, operation, request_id,
-                          timeout=timeout, params=params)
+    def updater_call(self, path, request_id, timeout=30, params=None,
+                     method="POST"):
+        return updater_call(self.cfg, path, request_id,
+                            timeout=timeout, params=params, method=method)
 
 
 class RequestHandler(http.server.BaseHTTPRequestHandler):
@@ -326,33 +329,34 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
                 "profile": cfg.profile,
                 "collectors": sorted(cfg.collectors()),
                 "capabilities": cfg.capabilities(
-                    privd_available=privd_available(cfg.privd_socket)),
+                    updater_available=updater_available(cfg)),
             }))
         if path == "/api/v1/agent/capabilities":
             return self._send_json(api(True, {
                 "capabilities": cfg.capabilities(
-                    privd_available=privd_available(cfg.privd_socket)),
+                    updater_available=updater_available(cfg)),
             }))
         if path == "/api/v1/agent/identity":
             refresh = params.get("refresh") in ("1", "true", "yes")
             return self._send_json(api(True, self.state.identity(refresh)))
         if path == "/api/v1/agent/action-status":
             rid = params.get("request_id", "")
-            if not privd_available(cfg.privd_socket):
+            if not updater_available(cfg):
                 return self._send_json(api(
                     False, status="unsupported",
-                    message="cops-privd not available"), status=404)
+                    message="cops-updater not available"), status=404)
             try:
-                reply = privd_call(cfg.privd_socket, "job.status", rid,
-                                   timeout=10)
-            except PrivdError as e:
+                reply = updater_call(cfg, "/api/job-status", rid,
+                                     timeout=10, method="GET")
+            except UpdaterError as e:
                 return self._send_json(api(
                     False, status="backend_failure", message=str(e)),
                     status=502)
-            return self._send_json(api(reply.get("ok", False),
-                                       {"job": reply.get("job")},
-                                       status="not_found",
-                                       message=reply.get("error") or ""))
+            return self._send_json(api(
+                reply.get("ok", False),
+                {"job": (reply.get("data") or {}).get("job")},
+                status="not_found",
+                message=(reply.get("error") or {}).get("message") or ""))
 
         # --- profile-gated endpoints ----------------------------------------
         if not self._endpoint_allowed(path):
@@ -498,6 +502,8 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
         path = self.path.split("?", 1)[0].rstrip("/")
 
         # --- Agent Mode privileged actions -------------------------------------
+        if path == "/api/self-update":
+            return self._handle_self_update()
         m = re.match(r"^/api/v1/agent/actions/(update|reboot|shutdown|set-profile)$", path)
         if m:
             return self._handle_agent_action(m.group(1))
@@ -539,38 +545,94 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
                                        message=str(e)), status=500)
 
     def _handle_agent_action(self, action):
-        """Validated Agent Mode action → fixed cops-privd operation."""
+        """Validated Agent Mode action → fixed cops-updater operation."""
         cfg = self.state.cfg
-        if not privd_available(cfg.privd_socket):
+        if not updater_available(cfg):
             return self._send_json(api(
                 False, status="unsupported",
-                message="cops-privd not available on this host"), status=404)
+                message="cops-updater not available on this host"),
+                status=404)
+        operation, updater_path = _ACTION_OPS[action]
         authenticated = self.state.action_authenticated(self)
         body = self._read_body() or {}
         ok, status, message, request_id = self.state.validator.validate(
-            _ACTION_OPS[action], body, self.state.identity(),
+            operation, body, self.state.identity(),
             authenticated=authenticated)
         if not ok:
             return self._send_json(api(
                 False, status=status, message=message,
             ), status=403 if status == "authorization" else 400)
-        params = None
+        # The updater re-validates the forwarded body — it needs the
+        # same freshness/target fields the original request carried.
+        params = {"operation": operation,
+                  "issued_at": time.time(),
+                  "expires_at": time.time() + 120}
         if action == "set-profile":
-            params = {"profile": body.get("profile")}
+            params["profile"] = body.get("profile")
+        if action == "update" and body.get("desired_version"):
+            params["desired_version"] = body.get("desired_version")
         try:
-            reply = self.state.privd_call(_ACTION_OPS[action], request_id,
-                                          timeout=30, params=params)
-        except PrivdError as e:
+            reply = self.state.updater_call(updater_path, request_id,
+                                            timeout=30, params=params)
+        except UpdaterError as e:
             return self._send_json(api(False, status="backend_failure",
                                        message=str(e)), status=502)
-        accepted = reply.get("accepted") or reply.get("ok")
+        accepted = (reply.get("data") or {}).get("accepted") or \
+            reply.get("accepted") or reply.get("ok")
         return self._send_json(api(
             bool(accepted),
-            {"request_id": request_id, "operation": _ACTION_OPS[action],
+            {"request_id": request_id, "operation": operation,
              "accepted": bool(accepted), "state": "DISPATCHED" if accepted
              else "REJECTED"},
             status="command_failed" if not accepted else "",
-            message=reply.get("error") or ""),
+            message=(reply.get("error") or {}).get("message") or ""),
+            status=200 if accepted else 502)
+
+    def _handle_self_update(self):
+        """/api/self-update — the agent's own update request.
+
+        Delegates the privileged work to the local cops-updater: the agent
+        never runs package operations itself.  The updater stages the pip
+        install, restarts the agent, and verifies recovery — the reply's
+        request_id can be polled via /api/v1/agent/action-status.
+        """
+        cfg = self.state.cfg
+        if not updater_available(cfg):
+            return self._send_json(api(
+                False, status="unsupported",
+                message="cops-updater not available on this host"),
+                status=404)
+        authenticated = self.state.action_authenticated(self)
+        body = self._read_body() or {}
+        request_id = body.get("request_id") or \
+            "self-%d" % int(time.time())
+        ok, status, message, request_id = self.state.validator.validate(
+            "agent.update", {**body, "request_id": request_id},
+            self.state.identity(), authenticated=authenticated)
+        if not ok:
+            return self._send_json(api(
+                False, status=status, message=message,
+            ), status=403 if status == "authorization" else 400)
+        params = {"operation": "agent.update",
+                  "issued_at": time.time(),
+                  "expires_at": time.time() + 120}
+        if body.get("desired_version"):
+            params["desired_version"] = body.get("desired_version")
+        try:
+            reply = self.state.updater_call("/api/update-agent", request_id,
+                                            timeout=30, params=params)
+        except UpdaterError as e:
+            return self._send_json(api(False, status="backend_failure",
+                                       message=str(e)), status=502)
+        accepted = (reply.get("data") or {}).get("accepted") or \
+            reply.get("accepted") or reply.get("ok")
+        return self._send_json(api(
+            bool(accepted),
+            {"request_id": request_id, "operation": "agent.update",
+             "accepted": bool(accepted),
+             "version": cfg.version},
+            status="command_failed" if not accepted else "",
+            message=(reply.get("error") or {}).get("message") or ""),
             status=200 if accepted else 502)
 
     def _handle_vm_action(self, vm_name, action):

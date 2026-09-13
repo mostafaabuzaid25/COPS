@@ -96,15 +96,13 @@ cops_monitoring_integration_test <- function(node, token = "") {
 #' Return the recommended exporter configuration as a character vector.
 cops_monitoring_integration_instructions <- function() {
   c(
-    "Nodes run the COPS Target Agent (cops-target-agent RPM), which serves the",
-    "telemetry/identity API on port 3835 — the same surface the exporter had.",
+    "Nodes run the COPS Target Agent (pip package cops-agent), which serves",
+    "the telemetry/identity API on port 3835 — the same surface the exporter",
+    "had.  cops-updater owns updates and host actions on port 3837.",
     "",
-    "Enroll a node: generate a one-time token from Config > Infrastructure > Agents,",
-    "then bootstrap on the target:",
+    "Enroll a node: mint a repo key in Config > Agents, then bootstrap:",
     "",
-    "  dnf install -y cops-target-agent",
-    "  cops-agent setup --profile cpu --server https://copmgmt \\",
-    "      --enrollment-token '<one-time-token>'",
+    "  curl -fsSLk https://<cops>:3836/install.sh | bash -s -- <repo-key> <role>",
     "",
     "After enrollment everything is API managed (mTLS) — COPS never SSHes to",
     "install, update, or configure the agent.",
@@ -125,8 +123,8 @@ cops_monitoring_integration_ui <- function(id) {
   shiny::tagList(
     shiny::h2("Agent Connectivity"),
     shiny::p("COPS collects operating-system telemetry through the COPS Target ",
-             "Agent (cops-target-agent RPM) on every node.  Nodes enroll once ",
-             "with a one-time token — see Config > ", shiny::tags$strong("Agent Management"),
+             "Agent (pip package cops-agent) on every node.  Nodes enroll once ",
+             "with a repo key — see Config > ", shiny::tags$strong("Agent Management"),
              " for the fleet table, enrollment, updates, and identity conflicts."),
     shiny::hr(),
     shiny::h3("Agent Status"),

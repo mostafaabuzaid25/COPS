@@ -26,20 +26,22 @@ import urllib.request
 
 from . import __version__
 
-REPO_FILE = "/etc/yum.repos.d/cops-agent.repo"
+REPO_FILE = "/etc/cops-agent/pip-repo.conf"
 
 
 def _edge_from_repo():
-    """Derive the management edge from the installed repo file's baseurl.
+    """Derive the management edge from the recorded pip index URL.
 
-    install.sh writes the repo URL from the live edge, so it stays correct
-    when agent.yml carries a stale or placeholder ``server:`` value — the
-    fallback lets a fleet RPM update alone heal a silenced node without
-    touching its config first."""
+    install.sh/setup writes the index URL from the live edge, so it stays
+    correct when agent.yml carries a stale or placeholder ``server:``
+    value — the fallback lets a fleet update alone heal a silenced node
+    without touching its config first."""
     try:
         with open(REPO_FILE, "r", encoding="utf-8") as f:
             for line in f:
-                if not line.strip().startswith("baseurl"):
+                line = line.strip()
+                if not (line.startswith("index_url") or
+                        line.startswith("baseurl")):
                     continue
                 url = line.split("=", 1)[1].strip()
                 m = re.match(r"(https?)://(?:[^@/]*@)?([^/]+)", url)
@@ -100,7 +102,7 @@ def heartbeat_payload(cfg, identity_fn, health_fn):
         "api_version": "v1",
         "schema_version": "1",
         "capabilities": health.get("capabilities") or
-        cfg.capabilities(privd_available=False),
+        cfg.capabilities(updater_available=False),
         "virtualization": ident.get("virtualization"),
         "certificate_fingerprint": _cert_fingerprint(cfg.cert_file),
         "health": health.get("status", "unknown"),

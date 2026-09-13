@@ -1,18 +1,19 @@
 """``cops-agent setup`` — interactive + non-interactive enrollment.
 
-Bootstrap flow:
+Bootstrap flow (the pip install itself carries no enrollment):
 
-    dnf install cops-target-agent
-    cops-agent setup --profile compute \
-        --server https://copmgmt --enrollment-token <one-time>
+    pip install --index-url https://cops:<repo-key>@<mgmt>:3836/pypi/simple \
+        cops-agent cops-updater
+    cops-agent setup --profile compute --server https://<mgmt>:3836
 
 The agent generates a private key + CSR locally (key never leaves the host),
-posts the CSR with the one-time enrollment token to the COPS enrollment API,
-receives a signed target certificate + CA cert, writes them under
-/etc/cops-agent/, and persists the chosen profile/server to agent.yml.
+posts the CSR with the repo key (or a one-time enrollment token) to the COPS
+enrollment API, receives a signed target certificate + CA cert, writes them
+under /etc/cops-agent/, persists the chosen profile/server to agent.yml,
+writes the systemd units, and records the pip index URL in
+/etc/cops-agent/pip-repo.conf for cops-updater.
 
-The RPM %post never depends on this — it is safe for configuration
-management to run fully non-interactive.
+Safe to run fully non-interactive from install.sh or config management.
 """
 
 import getpass
@@ -131,37 +132,29 @@ def _post_enroll(server, token, payload, ca_file=None, insecure=False):
     return json.loads(raw)
 
 
-def _write_yum_repo(server, key=""):
-    """Install the cops-agent dnf repo pointing at this management server.
+def _write_pip_repo(server, key=""):
+    """Record the private pip index URL for this management server.
 
-    cops-privd's fixed agent.update op resolves the `cops-agent` repo id;
-    enrollment is the moment the server URL is known, so the repo file is
-    written here.  The repo is key-gated: the key travels in the baseurl's
-    userinfo so dnf/curl authenticate transparently.
+    cops-updater's staged update script reads ``index_url`` here (the key
+    travels in the userinfo so pip authenticates transparently); the
+    heartbeat's edge fallback parses the same file when agent.yml carries
+    a stale ``server:`` value.  Enrollment is the moment the server URL
+    is known, so the file is written here.  Mode 0600 — it holds the key.
     """
     if not server:
         return
     scheme, _, hostport = server.rstrip("/").partition("://")
     if key:
-        baseurl = "%s://cops:%s@%s/repo" % (scheme, key, hostport)
+        index = "%s://cops:%s@%s/pypi/simple" % (scheme, key, hostport)
     else:
-        baseurl = server.rstrip("/") + "/repo"
-    tls = server.startswith("https://")
-    body = ("[cops-agent]\n"
-            "name=COPS Target Agent repository\n"
-            "baseurl=%s\n"
-            "enabled=1\n"
-            "gpgcheck=0\n" % baseurl)
-    if tls:
-        # The enrollment CA doubles as the repo trust anchor; it is the
-        # same service cert chain the agent already trusts.
-        body += ("sslverify=1\n"
-                 "sslcacert=%s\n" % os.path.join(CONFIG_DIR, "ca.crt"))
-    path = "/etc/yum.repos.d/cops-agent.repo"
+        index = server.rstrip("/") + "/pypi/simple"
+    path = os.path.join(CONFIG_DIR, "pip-repo.conf")
     try:
         with open(path, "w", encoding="utf-8") as f:
-            f.write(body)
-        os.chmod(path, 0o644)
+            f.write("# COPS private package index — consumed by\n"
+                    "# cops-updater (PIP_INDEX_URL) and the heartbeat\n"
+                    "# edge fallback.\nindex_url=%s\n" % index)
+        os.chmod(path, 0o600)
     except OSError as e:
         sys.stderr.write("warning: could not write %s: %s\n" % (path, e))
 
@@ -169,7 +162,7 @@ def _write_yum_repo(server, key=""):
 def _service_group():
     """GID of the legacy cops-agent group, when it exists (upgraded nodes).
 
-    The agent and privd both run as root — no service account is created —
+    The agent and updater both run as root — no service account is created —
     so this only matters on hosts upgraded from the unprivileged layout."""
     try:
         import grp
@@ -340,7 +333,14 @@ def cmd_setup(args):
         os.unlink(csr_path)
     except OSError:
         pass
-    _write_yum_repo(server, key=token)
+    _write_pip_repo(server, key=token)
+    try:
+        from .units import ensure_units
+        written = ensure_units()
+        if written:
+            print("units written: %s" % ", ".join(written))
+    except Exception as e:
+        sys.stderr.write("warning: could not write unit files: %s\n" % e)
     # The server may resolve an "auto"/generic role to the inventory-known
     # profile (compute/gpu/storage/cluster-head/...).  Adopt it so the
     # local endpoint surface matches what management recorded.
@@ -351,5 +351,5 @@ def cmd_setup(args):
         profile = resolved
     print("enrolled: agent_id=%s serial=%s" %
           (agent_id or "?", data.get("certificate_serial", "?")))
-    print("next: systemctl enable --now cops-agent cops-privd")
+    print("next: systemctl enable --now cops-agent cops-updater")
     return 0

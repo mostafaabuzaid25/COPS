@@ -42,7 +42,7 @@ Unreachable/missing/stale evidence must remain explicit. No API layer may manufa
 |---|---|
 | `bin/cops-api` | Loopback backend façade, allowlisted dispatch, audit, snapshot/actions |
 | `bin/cops-agent` | Per-node Target Agent: telemetry, identity, lifecycle actions |
-| `bin/cops-privd` | Root Unix-socket broker — fixed privileged ops only |
+| `bin/cops-updater` | Root HTTPS+mTLS broker (:3837) — fixed privileged ops + pip updates |
 | `bin/cops-exporter` | Compatibility wrapper → `cops-agent` (transitional) |
 | `bin/cops-collect-http` | Fleet HTTP snapshot collection |
 | `bin/cops-sel-discover` / `bin/cops-sel-fanout` | Live SEL over exporter HTTP |
@@ -97,7 +97,7 @@ Token-gated action endpoints include Slurm drain/resume and SEL clear.
 - `GET /api/v1/slurm/identity`, `/api/v1/slurm/identity-map` (controller profile — authoritative `NodeName`/`NodeHostName`/`NodeAddr`)
 - `GET /api/v1/agent/user-activity` (login profile, `user.activity.read`)
 - `GET /api/v1/vms` (hypervisor profile)
-- `POST /api/v1/agent/actions/{update|reboot|shutdown}` — validated, expiry- and replay-protected, dispatched to `cops-privd`
+- `POST /api/{update-agent,update-updater,host-reboot,host-shutdown}` on :3837 — validated, expiry- and replay-protected, executed by `cops-updater` (the agent's `/api/self-update` delegates to it on loopback)
 - `POST /api/v1/vm/<name>/{start|shutdown|stop|reset}` (hypervisor profile)
 
 Management-side endpoints (`bin/cops-api`):

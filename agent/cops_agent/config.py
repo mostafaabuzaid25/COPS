@@ -109,13 +109,11 @@ ENDPOINT_COLLECTOR = {
 DEFAULT_CONFIG_PATH = "/etc/cops-agent/agent.yml"
 DEFAULT_STATE_DIR = "/var/lib/cops-agent"
 DEFAULT_RUNTIME_DIR = "/run/cops"
-DEFAULT_PRIVD_SOCKET = "/run/cops/privd.sock"
+DEFAULT_UPDATER_PORT = 3837
 DEFAULT_CA_FILE = "/etc/cops-agent/ca.crt"
 DEFAULT_CERT_FILE = "/etc/cops-agent/agent.crt"
 DEFAULT_KEY_FILE = "/etc/cops-agent/agent.key"
 DEFAULT_AGENT_ID_FILE = "/var/lib/cops-agent/agent_id"
-DEFAULT_REPO_ID = "cops-agent"
-DEFAULT_PACKAGE = "cops-target-agent"
 
 
 def _parse_simple_yaml(text):
@@ -294,15 +292,17 @@ class AgentConfig(object):
                                     ["runtime_dir"], DEFAULT_RUNTIME_DIR))
         self.agent_id_file = str(pick(["COPS_AGENT_AGENT_ID_FILE"],
                                       ["agent_id_file"], DEFAULT_AGENT_ID_FILE))
-        self.privd_socket = str(pick(["COPS_AGENT_PRIVD_SOCKET"],
-                                     ["privd_socket"], DEFAULT_PRIVD_SOCKET))
+        # cops-updater endpoint (loopback HTTPS; same API is exposed on the
+        # node address for the management backend).
+        self.updater_port = int(pick(["COPS_UPDATER_PORT"],
+                                     ["updater_port"],
+                                     DEFAULT_UPDATER_PORT) or
+                                DEFAULT_UPDATER_PORT)
 
         # Update policy.
         self.update_channel = str(pick(["COPS_AGENT_UPDATE_CHANNEL"],
                                        ["update_channel"], "production"))
-        self.update_repo = str(pick(["COPS_AGENT_UPDATE_REPO"],
-                                    ["update_repo"], DEFAULT_REPO_ID))
-        self.package_name = DEFAULT_PACKAGE
+        self.package_name = "cops-agent"
 
         # Heartbeat.  300s default keeps a multi-hundred-node fleet at ~2
         # beats/sec on the edge; the management reply can advise a different
@@ -350,7 +350,7 @@ class AgentConfig(object):
             return True
         return self.collector_enabled(need)
 
-    def capabilities(self, privd_available=False):
+    def capabilities(self, updater_available=False):
         caps = ["telemetry.read", "identity.read", "agent.health",
                 "agent.version", "agent.profile", "agent.capabilities"]
         if self.collector_enabled("slurm_controller"):
@@ -365,8 +365,9 @@ class AgentConfig(object):
             caps += ["vm.read", "vm.control"]
         if self.collector_enabled("virt_guest"):
             caps.append("guest.read")
-        if privd_available:
-            caps += ["agent.update", "host.reboot", "host.shutdown"]
+        if updater_available:
+            caps += ["agent.update", "updater.update", "host.reboot",
+                     "host.shutdown", "agent.self_update"]
         return sorted(set(caps))
 
     def has_mtls(self):

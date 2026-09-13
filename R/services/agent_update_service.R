@@ -1,16 +1,18 @@
 # R/services/agent_update_service.R — API-driven agent updates.
 #
 # Manual and automatic updates converge on ONE engine:
-#   update job (registry) -> POST /api/v1/agent/actions/update -> cops-privd
-#   -> staged transient systemd unit (dnf remove + install staged rpm +
-#      service restart, survives the privd/agent restart it performs)
+#   update job (registry) -> POST /api/update-agent on cops-updater :3837
+#   (transition agents still answer the agent :3835 action endpoint, which
+#   proxies the same fixed operation)
+#   -> staged transient systemd unit (pip install --upgrade cops-agent +
+#      service restart, survives the updater/agent restart it performs)
 #   -> verify: heartbeat carrying the desired version, or agent API
 #      version+health when reachable.
 #
-# DNF is never run by the management host and the package name is never a
-# remote parameter — the agent's privileged broker owns the fixed operation.
-# Success requires reconnection + expected version + health — a zero dnf
-# exit code alone is never final success.  Jobs never time out while a
+# pip is never run by the management host and the package name is never a
+# remote parameter — the updater owns the fixed operation.  Success
+# requires reconnection + expected version + health — a zero pip exit
+# code alone is never final success.  Jobs never time out while a
 # heartbeat can still prove the outcome; a silent agent waits to the
 # offline threshold before UNCONFIRMED.
 
@@ -126,9 +128,10 @@ cops_svc_agent_update_all <- function(desired_version = "latest",
 #' registered route still works.  Returns the first response curl could
 #' parse (ok TRUE or an API-level error body); the last transport failure
 #' when nothing answered.
-cops_agent_get_first <- function(asset, path, timeout = 8L, query = "") {
+cops_agent_get_first <- function(asset, path, timeout = 8L, query = "",
+                                 port = NULL) {
   tls <- cops_agent_tls(asset)
-  urls <- cops_agent_url_candidates(asset, path)
+  urls <- cops_agent_url_candidates(asset, path, port = port)
   last <- list(ok = FALSE, output = "no agent route")
   for (url in urls) {
     u <- if (nzchar(query)) sprintf("%s?%s", url, query) else url
@@ -141,10 +144,30 @@ cops_agent_get_first <- function(asset, path, timeout = 8L, query = "") {
   last
 }
 
-#' POST the update action to the agent over its registered route.
+#' Fetch a job record — cops-updater /api/job-status first (pip fleet),
+#' then the agent's action-status (transition agents still proxying to
+#' the old broker).  Same record shape either way.
+cops_updater_job_status <- function(asset, request_id, timeout = 8L) {
+  q <- sprintf("request_id=%s",
+               utils::URLencode(as.character(request_id)))
+  res <- cops_agent_get_first(asset, "/api/job-status", timeout = timeout,
+                              query = q, port = cops_updater_port())
+  if (!isTRUE(res$ok)) {
+    res <- cops_agent_get_first(asset, "/api/v1/agent/action-status",
+                                timeout = timeout, query = q)
+  }
+  res
+}
+
+#' POST the update action over the node's registered routes — the updater
+#' API (:3837) first, the agent action endpoint (:3835) second so a
+#' mixed fleet during migration still converges.
 cops_agent_dispatch_update <- function(asset, job_id, desired_version,
                                        channel) {
-  urls <- cops_agent_url_candidates(asset, "/api/v1/agent/actions/update")
+  urls <- c(
+    cops_agent_url_candidates(asset, "/api/update-agent",
+                              port = cops_updater_port()),
+    cops_agent_url_candidates(asset, "/api/v1/agent/actions/update"))
   if (!length(urls)) {
     return(list(ok = FALSE, message = "no agent route"))
   }
@@ -179,8 +202,8 @@ cops_agent_dispatch_update <- function(asset, job_id, desired_version,
   list(ok = FALSE, message = last_msg)
 }
 
-#' Remotely change an agent's profile: POST actions/set-profile -> privd
-#' runs `cops-agent setup <profile>` + restarts the agent.  The profile is
+#' Remotely change an agent's profile: POST /api/agent/set-profile
+#' on cops-updater -> `cops-agent setup <profile>` + agent restart.  The profile is
 #' validated against the agent-side allowlist; 'auto' re-resolves at the
 #' agent on restart.
 cops_svc_agent_set_profile <- function(asset_id, profile, actor = "") {
@@ -214,8 +237,12 @@ cops_svc_agent_set_profile <- function(asset_id, profile, actor = "") {
 }
 
 cops_agent_dispatch_set_profile <- function(asset, profile) {
-  url <- cops_agent_url(asset, "/api/v1/agent/actions/set-profile")
-  if (is.null(url)) {
+  urls <- c(
+    cops_agent_url_candidates(asset, "/api/agent/set-profile",
+                              port = cops_updater_port()),
+    cops_agent_url_candidates(asset,
+                              "/api/v1/agent/actions/set-profile"))
+  if (!length(urls)) {
     return(list(ok = FALSE, message = "no agent route"))
   }
   job_id <- sprintf("setprof-%s-%d",
@@ -230,9 +257,13 @@ cops_agent_dispatch_set_profile <- function(asset, profile) {
     expires_at = as.numeric(Sys.time()) + 300,
     profile = profile), auto_unbox = TRUE)
   tls <- cops_agent_tls(asset)
-  res <- cops_curl_post_json(url, cops_exporter_token(),
-                             as.character(body), raw = TRUE,
-                             ca = tls$ca, cert = tls$cert, key = tls$key)
+  res <- list(ok = FALSE, output = NULL)
+  for (url in urls) {
+    res <- cops_curl_post_json(url, cops_exporter_token(),
+                               as.character(body), raw = TRUE,
+                               ca = tls$ca, cert = tls$cert, key = tls$key)
+    if (isTRUE(res$ok) || is.list(res$output)) break
+  }
   data <- res$output$data %||% list()
   if (!isTRUE(res$ok) || !isTRUE(data$accepted)) {
     msg <- cops_or_dash(res$output$error$message %||% res$output$message,
@@ -287,9 +318,10 @@ cops_agent_verify_update <- function(asset_id, job_id,
 }
 
 #' Reconcile non-terminal update jobs for an asset against the agent's own
-#' privd job records (GET /api/v1/agent/action-status?request_id=<job_id>).
-#' Without this a job stays DISPATCHED forever — the agent has no channel to
-#' push results back.  Maps privd states onto the server lifecycle:
+#' updater job records (GET /api/job-status?request_id=<job_id>,
+#' agent action-status fallback).  Without this a job stays DISPATCHED
+#' forever — the node has no channel to
+#' push results back.  Maps updater states onto the server lifecycle:
 #'   queued -> ACCEPTED, running -> INSTALLING, success -> SUCCESS (after a
 #'   one-shot version+health check), failed -> FAILED, no record older than
 #'   600s -> UNCONFIRMED.
@@ -305,10 +337,7 @@ cops_agent_update_jobs_refresh <- function(asset, con = NULL) {
   now <- Sys.time()
   for (i in seq_len(nrow(open))) {
     job <- as.list(open[i, , drop = FALSE])
-    res <- cops_agent_get_first(asset, "/api/v1/agent/action-status",
-                                timeout = 8L,
-                                query = sprintf("request_id=%s",
-                                  utils::URLencode(as.character(job$job_id))))
+    res <- cops_updater_job_status(asset, job$job_id, timeout = 8L)
     pj <- if (isTRUE(res$ok)) res$output$job %||% NULL else NULL
     # Registry timestamps are ISO ("YYYY-MM-DDTHH:MM:SSZ"); rows touched by
     # raw SQL may carry sqlite's "YYYY-MM-DD HH:MM:SS" — accept both.
@@ -364,12 +393,10 @@ cops_agent_update_jobs_refresh <- function(asset, con = NULL) {
       isTRUE(launched)
     }
     if (is.null(pj)) {
-      # No privd record.  Two causes: the job never reached the agent, or
-      # it DID succeed — a successful agent.update restarts the services
-      # and privd's job dir (/run/cops, RuntimeDirectory) is wiped, so the
-      # record is gone.  Failed jobs keep their record (no restart), so
-      # "no record" is the NORMAL terminal shape of a successful update.
-      # Verify the agent's own API answer before deciding anything.
+      # No updater record.  Two causes: the job never reached the node, or
+      # the updater restarted mid-flight and the transient unit's record
+      # was not written.  Verify the agent's own API answer and heartbeat
+      # evidence before deciding anything.
       ver <- cops_agent_get_first(asset, "/api/v1/agent/version",
                                   timeout = 8L)
       health <- cops_agent_get_first(asset, "/api/v1/agent/health",
@@ -413,12 +440,12 @@ cops_agent_update_jobs_refresh <- function(asset, con = NULL) {
         }
         next
       }
-      # Wait-for-heartbeat policy — a privd-less job is never timed out on
-      # the API poll alone:
+      # Wait-for-heartbeat policy — an updater-less job is never timed
+      # out on the API poll alone:
       #   * agent still beating the OLD version: the update either never
       #     started or finished without taking.  A restart detected via
       #     agent_uptime_s, or a long grace window, -> manual fallback.
-      #   * agent fully dark since dispatch: mid remove+install or dead —
+      #   * agent fully dark since dispatch: mid pip install or dead —
       #     keep waiting until the beat gap exceeds the offline threshold.
       if (beat_after_dispatch) {
         still_old <- !is.na(iv) && nzchar(iv) &&
@@ -426,16 +453,17 @@ cops_agent_update_jobs_refresh <- function(asset, con = NULL) {
         if (still_old && ((restarted && age > 180) ||
                           (is.finite(age) && age > 900))) {
           launch_manual(sprintf(
-            "agent still reports version=%s; no privd job record", iv))
+            "agent still reports version=%s; no updater job record", iv))
         }
       } else if (is.finite(age) && age > 900) {
         offline <- as.numeric(cops_site()$agent_offline_sec %||% 7200)
         dark <- if (is.na(ls_ts)) Inf else
           as.numeric(difftime(now, ls_ts, units = "secs"))
         if (dark > offline &&
-            !launch_manual("no privd record and no heartbeat since dispatch")) {
+            !launch_manual(
+              "no updater record and no heartbeat since dispatch")) {
           cops_agent_update_job_state(job$job_id, "UNCONFIRMED",
-            "no privd record and no heartbeat since dispatch", con = con)
+            "no updater record and no heartbeat since dispatch", con = con)
         }
       }
       next
@@ -447,15 +475,20 @@ cops_agent_update_jobs_refresh <- function(asset, con = NULL) {
       # The staged update script reports its phase in the job detail —
       # map it onto the lifecycle so the UI shows real progress.
       pjd <- substr(as.character(pj$detail %||% ""), 1, 200)
-      phase <- if (grepl("restarting services", pjd)) "RESTARTING" else
-        if (grepl("dnf (remove|install)", pjd)) "INSTALLING" else
-        if (grepl("metadata|download|staged as", pjd)) "DOWNLOADING" else
+      phase <- if (grepl("restarting cops-(agent|updater)", pjd)) {
+        "RESTARTING"
+      } else if (grepl("pip install|verifying install", pjd)) {
         "INSTALLING"
+      } else if (grepl("resolving|download|staged", pjd)) {
+        "DOWNLOADING"
+      } else {
+        "INSTALLING"
+      }
       cops_agent_update_job_state(job$job_id, phase, pjd, con = con)
     } else if (st == "failed") {
       detail <- substr(as.character(
-        pj$detail %||% "dnf transaction failed"), 1, 500)
-      if (!launch_manual(sprintf("privd job failed: %s",
+        pj$detail %||% "pip install failed"), 1, 500)
+      if (!launch_manual(sprintf("updater job failed: %s",
                                  substr(detail, 1, 200)))) {
         cops_agent_update_job_state(job$job_id, "FAILED", detail, con = con)
       }
@@ -476,7 +509,8 @@ cops_agent_update_jobs_refresh <- function(asset, con = NULL) {
           con = con)
       } else if (is.finite(age) && age > 600) {
         cops_agent_update_job_state(job$job_id, "UNCONFIRMED",
-          "privd job succeeded but agent did not answer verify", con = con)
+          "updater job succeeded but agent did not answer verify",
+          con = con)
       } else {
         cops_agent_update_job_state(job$job_id, "VERIFYING", "", con = con)
       }
@@ -487,8 +521,8 @@ cops_agent_update_jobs_refresh <- function(asset, con = NULL) {
 
 # --- Manual SSH fallback ------------------------------------------------------
 
-#' Reconcile every non-terminal update job against the agents' privd
-#' records — run once per refresh cycle so jobs cannot sit DISPATCHED
+#' Reconcile every non-terminal update job against the nodes'
+#' updater records — run once per refresh cycle so jobs cannot sit DISPATCHED
 #' forever when nobody is watching the Updates tab.  Bounded work per call:
 #' each asset costs at most a few short HTTP reads.
 cops_agent_update_jobs_reconcile <- function(max_assets = 32L,
@@ -562,12 +596,13 @@ cops_agent_ssh_run <- function(host, remote) {
 }
 
 #' Manual agent update over the admin SSH channel — used when the API
-#' dispatch cannot reach the agent (stale, offline, TLS mismatch, dead
-#' privd).  Re-runs the canonical edge installer in --upgrade mode on the
-#' node, which handles dnf and tarball installs alike and preserves the
-#' existing enrollment.  Success is verified over the agent API (version +
-#' health) — an install the agent never confirms is reported as failure
-#' with the SSH error attached, never a silent "ok".
+#' dispatch cannot reach the agent (stale, offline, TLS mismatch, no
+#' updater).  Re-runs the canonical edge installer in --migrate mode on
+#' the node: pip-installs cops-agent + cops-updater, removes the legacy
+#' RPM/privd when present, preserves the existing enrollment.  Success is
+#' verified over the agent API (version + health) — an install the agent
+#' never confirms is reported as failure with the SSH error attached,
+#' never a silent "ok".
 #'
 #' Runs in the detached worker spawned by cops_agent_update_manual_start;
 #' safe to call synchronously from bin/cops-collect.
@@ -604,7 +639,7 @@ cops_agent_update_manual <- function(asset, job_id,
     "rc=1; for e in %s; do ",
     "curl -fsSLk --connect-timeout 10 \"$e/install.sh\" ",
     "-o /tmp/.cops-agent-install.sh ",
-    "&& bash /tmp/.cops-agent-install.sh --upgrade && rc=0 && break; ",
+    "&& bash /tmp/.cops-agent-install.sh --migrate && rc=0 && break; ",
     "done; rm -f /tmp/.cops-agent-install.sh; exit $rc"),
     paste(edges, collapse = " "))
   last_err <- "manual update failed"
@@ -679,7 +714,7 @@ cops_svc_agent_update_status <- function(job_id, actor = "") {
 }
 
 #' Release registration (release hook) — records the release, then returns
-#' the rollout plan.  It NEVER runs dnf itself.
+#' the rollout plan.  It NEVER runs pip itself.
 cops_svc_release_register <- function(version, channel = "production",
                                       notes = "", actor = "") {
   if (!cops_is_permitted(actor, COPS_PERMISSIONS$agent.update)) {

@@ -2,8 +2,9 @@
 """COPS Target Agent — launcher for the cops_agent package.
 
 This is the canonical node-side agent binary.  The package lives in
-``agent/cops_agent`` inside the repository (or ``/usr/lib/cops-agent`` when
-installed from the cops-target-agent RPM).
+``agent/cops_agent`` inside the repository (or site-packages when pip
+installed; ``/usr/lib/cops-agent`` is the legacy tarball path kept for
+pre-pip installs).
 """
 
 import os

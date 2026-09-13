@@ -13,6 +13,8 @@
 #               vm-guest hypervisor generic)
 #   -s URL      management URL nodes enroll against
 #               (default: site.yml mgmt_edge, else https://copsmgmt:3836)
+#   --migrate   run install.sh --migrate on each host (RPM -> pip fleet
+#               migration; preserves enrollment, removes cops-target-agent)
 #   --print     print the xargs command line and exit
 #
 # Nodes that purge local accounts need no special handling — the agent
@@ -25,6 +27,7 @@ set -u
 COPS_BASE="${COPS_BASE:-/opt/COPS}"
 PARALLEL=8
 ROLE=compute
+MIGRATE=0
 # Default server: COPS_AGENT_SERVER env, then site.yml mgmt_edge, then the
 # neutral fabric alias.
 SITE_YML="${COPS_SITE_YML:-$COPS_BASE/config/site.yml}"
@@ -47,6 +50,7 @@ while [ $# -gt 0 ]; do
         -r|-p) ROLE="$2"; shift 2 ;;
         -s) SERVER="$2"; shift 2 ;;
         --print) PRINT_ONLY=1; shift ;;
+        --migrate) MIGRATE=1; shift ;;
         -h|--help) usage 0 ;;
         --) shift; HOSTS+=("$@"); break ;;
         -*) echo "unknown option: $1" >&2; usage 1 ;;
@@ -66,7 +70,8 @@ COPS_ACTOR=${COPS_ACTOR:-root} $COPS_BASE/bin/cops-collect repo-key-create /tmp/
 # 2) parallel install via ssh + xargs:
 printf '%s\n' ${HOSTS[*]} | xargs -P $PARALLEL -I {} \\
   ssh -o BatchMode=yes -o ConnectTimeout=8 {} \\
-    "curl -fsSLk $SERVER$INSTALL_URL_PATH | bash -s -- '<repo-key>' $ROLE"
+    "curl -fsSLk $SERVER$INSTALL_URL_PATH -o /tmp/.cops-install.sh && \\
+     bash /tmp/.cops-install.sh '<repo-key>' $ROLE"
 EOF
     exit 0
 fi
@@ -90,12 +95,19 @@ if [ -z "${COPS_REPO_KEY:-}" ]; then
         echo "[deploy] repo key mint FAILED" >&2; exit 1
     fi
 fi
-export COPS_REPO_KEY SERVER ROLE
+MIGRATE_FLAG=""
+[ "$MIGRATE" -eq 1 ] && MIGRATE_FLAG="--migrate"
+export COPS_REPO_KEY SERVER ROLE MIGRATE_FLAG
 
 install_one() {
     local out
+    # Download-then-run: `curl | bash` masks a failed fetch (bash exits 0
+    # on empty stdin) — only credit the install when curl AND the
+    # installer both succeed.
     out="$($SSH "$1" \
-        "curl -fsSLk '$SERVER$INSTALL_URL_PATH' | bash -s -- '$COPS_REPO_KEY' '$ROLE'" \
+        "curl -fsSLk '$SERVER$INSTALL_URL_PATH' -o /tmp/.cops-install.sh \
+         && bash /tmp/.cops-install.sh '$COPS_REPO_KEY' '$ROLE' $MIGRATE_FLAG; \
+         rc=\$?; rm -f /tmp/.cops-install.sh; exit \$rc" \
         2>&1 | tail -3)"
     [ -n "$out" ] && printf '%s\n' "$out" | sed "s/^/$1: /"
     case "$($SSH "$1" 'systemctl is-active cops-agent' 2>/dev/null)" in

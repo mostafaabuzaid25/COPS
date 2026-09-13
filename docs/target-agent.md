@@ -2,10 +2,11 @@
 
 > [← Back to README](../README.md)
 
-The **COPS Target Agent** (`cops-target-agent` RPM) is the managed endpoint
-on every node.  It evolves the old `cops-exporter`: same `/api/v1` telemetry
-surface on port 3835, plus identity discovery, profiles, heartbeats,
-enrollment, and a fixed set of privileged operations.
+The **COPS Target Agent** (`cops-agent` + `cops-updater` pip packages) is
+the managed endpoint on every node.  It evolves the old `cops-exporter`:
+same `/api/v1` telemetry surface on port 3835, plus identity discovery,
+profiles, heartbeats, enrollment, and a fixed set of privileged
+operations owned by `cops-updater` on :3837.
 
 ## Architecture
 
@@ -24,19 +25,21 @@ COPS / copmgmt
               │
               │ mTLS / HTTPS (port 3835)
               ▼
-      COPS Target Agent  (cops-target-agent.rpm)
+      COPS Target Agent  (pip: cops-agent + cops-updater)
               │
-      ┌───────┴────────┐
-      │                │
-  cops-agent       cops-privd
-     root             root
-      │                │
-  collection       fixed privileged
-  identity         operations only
-  heartbeat            │
-  API                  ├─ agent.update  (dnf update -y cops-target-agent)
-                       ├─ host.reboot   (systemctl reboot)
-                       └─ host.shutdown (systemctl poweroff)
+      ┌───────┴────────────┐
+      │                    │
+  cops-agent :3835    cops-updater :3837
+     root                root
+      │                    │
+  collection           fixed privileged
+  identity             operations + updates
+  heartbeat                │
+  API                      ├─ agent.update   (pip install --upgrade cops-agent)
+      ▲                    ├─ updater.update (pip install --upgrade cops-updater)
+      │                    ├─ host.reboot    (systemctl reboot)
+  /api/self-update ────────┴─ host.shutdown  (systemctl poweroff)
+  (delegates to updater)
 ```
 
 ## Components
@@ -63,23 +66,29 @@ Modular Python package (`agent/cops_agent/`):
 | `heartbeat.py` | periodic management heartbeat (desired-state pickup) |
 | `legacy.py` | `GET /`, `/slurm`, `/health`, `/telemetry` compatibility |
 
-### `cops-privd` (root)
+### `cops-updater` (root)
 
-Unix socket only (`/run/cops/privd.sock`, root:cops-agent 0660).  Typed ops,
-never a shell string.  The operation table is fixed in code:
+HTTPS+mTLS on `:3837` — the node's own enrolled certificate, peer certs
+required for privileged endpoints.  Replaces `cops-privd`: the COPS
+backend drives operations directly over the enrolled channel, and the
+agent reaches the same API on loopback for `/api/self-update`.  Typed
+ops, never a shell string:
 
-| Operation | Implementation |
+| Endpoint | Fixed operation |
 |---|---|
-| `agent.update` | `dnf --disablerepo=* --enablerepo=cops-agent update -y cops-target-agent` |
-| `host.reboot` | `systemctl reboot` |
-| `host.shutdown` | `systemctl poweroff` |
-| `job.status` | read-only job query |
+| `POST /api/update-agent` | `pip install --upgrade cops-agent` + restart agent + liveness loop |
+| `POST /api/update-updater` | `pip install --upgrade cops-updater` + self-restart |
+| `POST /api/host-reboot` | `systemctl reboot` |
+| `POST /api/host-shutdown` | `systemctl poweroff` |
+| `POST /api/agent/set-profile` | `cops-agent setup <profile>` + restart agent |
+| `GET /api/job-status?request_id=` | persistent job record |
+| `GET /api/health` `/api/version` | liveness + installed versions |
 
 Physical reset stays BMC-side; VM reset stays hypervisor-side.
 
 ### Profiles
 
-One RPM, one binary.  `cops-agent setup --profile <p>` or `profile:` in
+One wheel, one binary.  `cops-agent setup --profile <p>` or `profile:` in
 `/etc/cops-agent/agent.yml` (default `auto`):
 
 | Profile | Adds |
@@ -117,9 +126,10 @@ identity → validated inventory → compat transforms (`cops_slurm_name()` /
 ### Enrollment + mTLS
 
 ```
-dnf install -y cops-target-agent
-cops-agent setup --profile compute --server https://copmgmt \
-    --enrollment-token '<one-time-token>' [--ca-cert /path/to/ca.crt]
+pip install cops-agent cops-updater \
+    --index-url https://cops:<repo-key>@<mgmt>:3836/pypi/simple
+cops-agent setup compute --server https://<mgmt>:3836 \
+    [--ca-cert /path/to/ca.crt]
 ```
 
 `setup` generates the key/CSR on the node (private key never leaves), the
@@ -128,8 +138,8 @@ the cert for mTLS.  Enrollment TLS **verifies by default**: `--ca-cert`
 pins the enrollment CA (fetch it from `GET /api/v1/agents/ca` — a public
 trust anchor), the system trust store is used otherwise, and `--insecure`
 is the explicit, logged opt-out — there is no silent `CERT_NONE`
-bootstrap.  `setup` also writes `/etc/yum.repos.d/cops-agent.repo` with
-`baseurl=<server>/api/v1/repo` so the fixed `agent.update` op can resolve
+bootstrap.  `setup` also writes `/etc/cops-agent/pip-repo.conf` with
+`index_url=<keyed pypi index>` so the fixed `agent.update` op can resolve
 packages from the management host.
 
 Signed certificates carry DNS SANs for the hostname, FQDN and short
@@ -172,7 +182,7 @@ verification.
 Self-heal: a `server:` value without an explicit port gets the edge port
 `:3836` appended (bare `https://name` would otherwise hit 443 and never
 reach the edge).  When the configured edge is unreachable the heartbeat
-falls back to the edge recorded in `/etc/yum.repos.d/cops-agent.repo`
+falls back to the edge recorded in `/etc/cops-agent/pip-repo.conf`
 (the URL install.sh wrote at install time), adopts it when it answers,
 and persists it back to `agent.yml` — a stale `server:` value therefore
 cannot silence a node permanently.  Separately, if the agent's on-disk
@@ -180,9 +190,9 @@ cert/key pair is inconsistent (e.g. `KEY_VALUES_MISMATCH` after a partial
 re-enroll), startup attempts one re-enrollment via `cops-agent setup`
 with the stored repo key before failing — the same broken pair would also
 break the mTLS heartbeat, so nothing would ever recover silently.
-privd job records live in `/var/lib/cops-agent/privd-jobs` (not
-`/run/cops`), so they survive the service restart a successful
-`agent.update` performs — reconcile can still read the real outcome.
+Updater job records live in `/var/lib/cops-updater/jobs` (never
+`/run`), so they survive the service restart a successful `agent.update`
+performs — reconcile can always read the real outcome.
 
 Cost: the edge applies each heartbeat directly to the registry sqlite
 (liveness + desired-state reply, ~1ms) instead of spawning an Rscript per
@@ -194,7 +204,7 @@ snapshot is cached for `2 × heartbeat_sec` and the cert fingerprint is
 cached by file mtime.
 
 Desired-state convergence is bounded: the agent dispatches
-`agent.update` to privd under the deterministic request id
+`agent.update` to cops-updater under the deterministic request id
 `desired-<version>`, skips while that job is queued/running/succeeded,
 and backs off 300s after a failure.  On the management side a terminal
 job failure (`FAILED`/`UNCONFIRMED`/`ROLLED_BACK`) clears
@@ -204,34 +214,34 @@ job failure (`FAILED`/`UNCONFIRMED`/`ROLLED_BACK`) clears
 
 `POST /api/v1/agents/<asset_id>/update` creates a registry job
 (`QUEUED → DISPATCHED → … → VERIFYING → SUCCESS|FAILED|UNCONFIRMED`).
-The agent validates the request (auth, target, expiry, replay), then asks
-`cops-privd` for the fixed `agent.update`.  privd does NOT run dnf in a
-broker thread — the package's own scriptlets restart cops-privd
-mid-transaction and would kill the job before it could record an
-outcome.  Instead privd stages the update as a **transient systemd unit**
-(`cops-agent-update-<request_id>`) that survives the restart it performs:
-refresh repo metadata → pre-download the rpm into the job dir → `dnf
-remove` → `dnf install` of the staged file → restore `agent.yml` →
-re-enable + restart both services → write the terminal job record.  A
-second update while one is in flight is refused.  On the management side
-success requires agent reconnect + expected version + health — a zero
-dnf exit code alone is never success; a vanished agent is `UNCONFIRMED`.
+The request is validated (mTLS peer, target, expiry, replay) and handed
+to `cops-updater` for the fixed `agent.update`.  The updater never runs
+pip in a request thread — it stages the update as a **transient systemd
+unit** (`cops-update-<request_id>`) that survives the service restart it
+performs: resolve the keyed `PIP_INDEX_URL` → `pip install --upgrade
+cops-agent[==<ver>]` → import check → restart `cops-agent` → liveness
+loop (retry the restart once if the agent is still coming up) → write
+the terminal job record.  `updater.update` follows the same shape and
+restarts `cops-updater` itself last.  A second update while one is in
+flight is refused.  On the management side success requires agent
+reconnect + expected version + health — a zero pip exit code alone is
+never success; a vanished agent is `UNCONFIRMED`.
 
 The dispatch tries every registered route in order (fqdn → ssh_host →
 os_hostname → inventory_name), so a name the agent certificate does not
 cover no longer sinks the action.  Reconciliation is
 **heartbeat-driven, not a fixed timeout**: a post-dispatch beat carrying
-the desired version settles `SUCCESS` even when privd and the agent API
-are unreachable; a beat showing the process restarted
+the desired version settles `SUCCESS` even when the updater and the
+agent API are unreachable; a beat showing the process restarted
 (`agent_uptime_s` < job age) but still on the old version proves the
 update ran its course without taking and triggers fallback; an agent
 that goes fully dark mid-transaction waits to the offline threshold
 before `UNCONFIRMED`.  When the API path cannot deliver the
-update — dispatch failure, a failed privd job, or a stalled update — a
+update — dispatch failure, a failed updater job, or a stalled update — a
 **manual SSH fallback** runs once per job: a detached worker
 (`bin/cops-collect agent-update-manual`) SSHes to the node and re-runs
-the edge installer in `--upgrade` mode, which refreshes the package on
-dnf *and* tarball installs while preserving enrollment.  The worker
+the edge installer in `--migrate` mode, which installs the pip packages,
+removes the legacy RPM/privd when present, and preserves enrollment.  The worker
 downloads `install.sh` to a file before running it (a `curl | bash`
 pipe would mask an unroutable edge as a successful no-op) and tries
 both the configured edge URL and `https://<mgmt-name>:<edge-port>` —
@@ -241,7 +251,7 @@ when the agent API verifies version + health again, or — for nodes
 whose agent API is unreachable by definition — when a post-install
 heartbeat lands with the desired version; SSH/install errors land in
 the job detail, never a silent "ok".  Jobs
-are reconciled against privd records every refresh cycle
+are reconciled against updater records every refresh cycle
 (`rollout-tick` → `cops_agent_update_jobs_reconcile`), so a DISPATCHED
 job can no longer sit forever when nobody is watching the Updates tab.
 
@@ -258,29 +268,32 @@ login/hypervisor → ring5 controller).  Completion is evidenced by
 heartbeats (`installed_version` + healthy), one attempt per asset per
 version — a failed ring stalls for operator review instead of retrying.
 
-### RPM build + repo publish
+### Wheel build + index publish
 
 ```
-tar czf cops-agent-<ver>.tar.gz -C <stage> cops-agent-<ver>   # agent/ bin/ packaging/
-rpmbuild -ba packaging/rpm/cops-target-agent.spec
-bin/cops-repo-publish RPMS/noarch/cops-target-agent-*.rpm    # or POST /api/v1/releases/publish
+bin/cops-repo-publish                      # build both wheels + index
+bin/cops-repo-publish --dev 12             # stamp <base>.dev12
+bin/cops-repo-publish --version 1.2.0      # release cut
+# or POST /api/v1/releases/publish
 ```
 
-One noarch RPM carries `cops-agent` + `cops-privd` + the exporter
-compatibility wrapper, systemd units (root-only, no service account),
-tmpfiles (`/var/lib/cops-agent`, `/run/cops`),
-`/etc/cops-agent/agent.yml`, and `/usr/share/cops-agent/VERSION` (so the
-reported `agent_version` always matches the installed package).
-Profiles are runtime-selectable — there is one RPM for every node role.
+Two pure-python wheels carry the node stack: `cops-agent` (agent API,
+collectors, heartbeat, enrollment) and `cops-updater` (update controller
++ privileged ops; depends on `cops-agent`).  Versions come from
+`packaging/pypi/<dist>/pyproject.toml`.  The wheel builder is
+dependency-free — a wheel is a zip plus dist-info, so the build host
+needs no setuptools/wheel.  `agent_version()` resolves the installed
+dist metadata, so the reported `agent_version` always matches the
+installed package.  Profiles are runtime-selectable — one wheel set for
+every node role.
 
-`cops-repo-publish` (management side, `bin/cops-repo-publish`) copies
-RPMs into `$COPS_AGENT_REPO_DIR` (default `/var/lib/cops/agent-repo`) and
-regenerates `repodata/` straight from `rpm -qp` metadata — no
-`createrepo_c` dependency.  `bin/cops-api` serves it unauthenticated at
-`GET /api/v1/repo/<path>` (strict path allowlist: `*.rpm` + `repodata/*`
-+ `files/*`).  The agent's fixed `dnf --enablerepo=cops-agent update -y`
-op resolves it; verified live on comp340 (1.0.0 → 1.0.1 via rollout ring
-dispatch → VERIFYING → SUCCESS).
+`cops-repo-publish` writes wheels into
+`$COPS_AGENT_REPO_DIR/pypi/packages/` and regenerates the PEP 503 index
+at `pypi/simple/` — no build toolchain dependency.  `bin/cops-api`
+serves it **key-gated** at `GET /pypi/simple/<pkg>/` +
+`/pypi/packages/<wheel>` (the key travels in the index URL userinfo:
+`https://cops:<key>@<edge>:3836/pypi/simple`; pip sends it as HTTP
+Basic).  Nodes pin the enrollment CA via `PIP_CERT`.
 
 ### Standardized install
 
@@ -292,30 +305,30 @@ server cert; plain http still answers for legacy callers.
 **Repo keys replace tokens.**  Mint one in Config > Infrastructure > Agents
 → Enrollment
 (or `cops-collect repo-key-create`); the same `repo-<hex>` string both
-unlocks the RPM repo (HTTP Basic / `?key=`) and enrolls agents — without
-a valid key the repo returns 401.  Unlimited use, optional `ttl_sec`,
-revocable via `repo-key-revoke`.  The mint response carries `ca_cert` +
-`ca_fingerprint` for pinning.
+unlocks the pip index (HTTP Basic userinfo in the index URL) and enrolls
+agents — without a valid key the index returns 401.  Unlimited use,
+optional `ttl_sec`, revocable via `repo-key-revoke`.  The mint response
+carries `ca_cert` + `ca_fingerprint` for pinning.
 
 ```bash
-# on the node — repo + package + enroll in one line:
+# on the node — index + packages + enroll in one line:
 curl -fsSLk https://hpcmgmt1:3836/install.sh | bash -s -- '<repo-key>' <role>
 
 # or split: install first, enroll when ready
 curl -fsSLk https://hpcmgmt1:3836/install.sh | bash -s -- '<repo-key>'
 cops-agent setup <role>
+
+# RPM-fleet migration (per-node, manual):
+curl -fsSLk https://hpcmgmt1:3836/install.sh | bash -s -- '<repo-key>' --migrate
 ```
 
-Non-RPM systems (Debian/Ubuntu, anything without `dnf`) take the same
-one-liner — install.sh detects the missing package manager and installs
-the generic payload `repo/files/cops-agent-payload.tar.gz` instead:
-same key gate (HTTP Basic), `/usr/lib/cops-agent` + `/usr/bin` launchers
-+ systemd units + `/usr/share/cops-agent/VERSION`.  Requirements are just
-python3, openssl, and systemd.  `agent.update` remains RPM-only — on
-non-RPM hosts privd reports it `failed` (`/usr/bin/dnf` missing), which
-is the correct honest result until a deb path exists.  The payload
-tarball is rebuilt on every `cops-repo-publish` run so it always matches
-the newest RPM sources.
+install.sh is platform-neutral — the only requirements are python3
+(>=3.6), pip (bootstrapped via `python3 -m ensurepip` when absent), and
+systemd.  `agent.update` works identically everywhere — pip replaces the
+whole RPM/dnf/tarball split.  `--migrate` on an RPM-era node removes
+`cops-target-agent` + `cops-privd` (preserving `/etc/cops-agent` and the
+agent_id), installs the wheels, and switches to the `cops-updater`
+service.
 
 Roles: `compute`, `cpu`, `gpu`, `storage`, `management`,
 `cluster-head`, `cluster-login` (+ legacy `login`, `controller`,
@@ -332,11 +345,12 @@ IP the request arrived on in `/etc/hosts` — with the
 CA fetch, keyed repo, enrollment, and heartbeats all verify under the
 stable name regardless of which fabric IP a node fetched through.
 
-The installer writes the keyed baseurl
-(`https://cops:<key>@host:3836/repo` + `sslverify`/`sslcacert`), installs
-`cops-target-agent`, retires `cops-exporter`, and starts
-`cops-agent`+`cops-privd` on :3835.  Dev builds use prerelease numbering
-(`1.1.0-0.devN.el8`).
+The installer writes the keyed index URL
+(`https://cops:<key>@host:3836/pypi/simple` + `PIP_CERT` CA pinning),
+pip-installs `cops-agent` + `cops-updater`, retires `cops-exporter`,
+and starts `cops-agent` on :3835 + `cops-updater` on :3837.  Dev builds
+use prerelease numbering
+(`1.1.0.devN` — PEP 440).
 
 Bulk enrollment tokens (`enr-`, `max_uses`/`ttl_sec`, renew via
 `agent-enroll-renew`) remain supported as a legacy credential.
@@ -350,9 +364,9 @@ Update Failed / Stale) are always surfaced — the former
 Profile (re)assignment runs through the same privileged-action channel:
 the inventory PROFILE cell and the fleet Role column render a dropdown
 for enrolled agents; changing it calls
-`cops_svc_agent_set_profile` → `POST /api/v1/agent/actions/set-profile`
-→ cops-privd `agent.set_profile` → `cops-agent setup <profile>` +
-`systemctl try-restart cops-agent.service`.  The next heartbeat reports
+`cops_svc_agent_set_profile` → `POST /api/agent/set-profile` (:3837)
+→ cops-updater `agent.set_profile` → `cops-agent setup <profile>` +
+agent restart.  The next heartbeat reports
 the new profile, which `cops_inventory_agent_sync` persists back to
 `racks.csv`.  API equivalents: `POST /api/v1/agents/<id>/profile` or
 `bin/cops-collect agent-set-profile '{"asset_id":"…","profile":"gpu"}'`.
@@ -365,8 +379,9 @@ registry and read the fleet through the edge listener's read-only
 command whitelist (`agent-list`, `agent-get`, `agent-resolve`,
 `identity-conflicts`); `COPS_AGENT_API=<url>` forces the mode.
 
-`bin/cops-agent-deploy` automates it management-side — one bulk token
-for the whole list, parallel ssh/xargs:
+`bin/cops-agent-deploy` automates it management-side — one repo key for
+the whole list, parallel ssh/xargs (`--migrate` flips each host's
+install.sh to the RPM→pip migration path):
 
 ```bash
 bin/cops-agent-deploy -P 10 -p compute comp341 comp342 ...
@@ -396,18 +411,19 @@ means the agent has no DAC override, so `/var/lib/cops-agent` and
 Graceful reboot/shutdown: `R/services/host_action_service.R` reuses the
 `power_safety.R` fail-closed contract (fresh evidence + DRAINED + zero
 jobs + one-shot actor/evidence-bound confirmation) and dispatches
-`host.reboot`/`host.shutdown` to the agent action endpoint.
+`host.reboot`/`host.shutdown` to the cops-updater API (:3837), falling
+back to the agent action endpoint on transition nodes.
 
 ## Files
 
 ```
 agent/cops_agent/          agent package (py3.6, EL8-compatible)
 bin/cops-agent             agent launcher
-bin/cops-privd             privileged broker launcher
+bin/cops-updater           update controller + privileged ops launcher
 bin/cops-exporter          compatibility wrapper (transitional)
 bin/cops-agent-deploy      standardized rollout driver (token mint + stage + install)
-bin/cops-repo-publish      RPM repo publisher (repodata from rpm -qp; ships files/)
-packaging/rpm/             spec, systemd units, tmpfiles, agent.yml
+bin/cops-repo-publish      wheel builder + PEP 503 index publisher
+packaging/pypi/            per-dist pyproject metadata (wheel source)
 packaging/agent-repo/      install.sh — canonical node bootstrap (repo/files/)
 R/identity/                registry, resolver, discovery, correlation, conflicts
 R/agent_store.R            enrollment tokens, CA, heartbeats, fleet, jobs, releases

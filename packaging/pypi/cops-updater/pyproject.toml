@@ -1,0 +1,15 @@
+[build-system]
+requires = ["setuptools>=40"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cops-updater"
+version = "1.1.0.dev13"
+description = "COPS update controller and privileged operations broker"
+requires-python = ">=3.6"
+
+# The package sources live in <repo>/agent/cops_updater.  cops-repo-publish
+# builds the wheel directly; this file is canonical metadata.
+
+[project.scripts]
+cops-updater = "cops_updater.cli:main"

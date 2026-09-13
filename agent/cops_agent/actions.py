@@ -17,7 +17,7 @@ host.  Validation enforces, in order:
      ``signature``, it must be HMAC-SHA256(token, canonical body).
 
 The validator never executes anything — it returns a normalized decision;
-the server maps approved operations to fixed cops-privd operations.
+the server maps approved operations to fixed cops-updater operations.
 """
 
 import hashlib

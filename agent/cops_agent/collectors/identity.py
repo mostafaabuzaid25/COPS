@@ -42,6 +42,17 @@ def _dmi(field):
     return v or None
 
 
+def _updater_available(cfg):
+    """Real updater liveness for capability reporting — the heartbeat
+    must advertise agent.update only when cops-updater is actually
+    answering on loopback."""
+    try:
+        from ..updater import updater_available
+        return updater_available(cfg)
+    except Exception:
+        return False
+
+
 def _agent_id(cfg):
     """Stable agent identity.
 
@@ -334,7 +345,8 @@ def collect_identity(cfg):
             "api_version": "v1",
             "schema_version": "1",
             "profile": cfg.profile,
-            "capabilities": cfg.capabilities(privd_available=False),
+            "capabilities": cfg.capabilities(
+                updater_available=_updater_available(cfg)),
         },
         "collected_at": now_iso(),
     }

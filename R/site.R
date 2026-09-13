@@ -58,6 +58,7 @@ COPS_SITE_DEFAULTS <- list(
   lib_dir = "/var/lib/cops",
   # Target Agent / API transport
   agent_port = 3835L,
+  updater_port = 3837L,
   agent_registry = "",
   agent_ca_dir = "/etc/cops-hpc-ops/agent-ca",
   # Fleet heartbeat cadence advised to agents in the heartbeat reply, and the
@@ -71,7 +72,7 @@ COPS_SITE_DEFAULTS <- list(
   exporter_token_file = "/etc/cops-hpc-ops/exporter.token",
   collector_command = "",
   ssh_timeout = 180,
-  # Edge listener (agent enrollment/repo) advertised to nodes; the private
+  # Edge listener (agent enrollment/pip index) advertised to nodes; the private
   # cluster domain appended to host entries/SANs.
   mgmt_edge = "",
   mgmt_priv_domain = "",
@@ -155,6 +156,7 @@ cops_site_env <- function() {
     lib_dir = Sys.getenv("COPS_LIB_DIR", ""),
     agent_port = as.integer(Sys.getenv("COPS_AGENT_PORT",
                                        Sys.getenv("COPS_EXPORTER_PORT", "0"))),
+    updater_port = as.integer(Sys.getenv("COPS_UPDATER_PORT", "0")),
     agent_registry = Sys.getenv("COPS_AGENT_REGISTRY", ""),
     agent_ca_dir = Sys.getenv("COPS_AGENT_CA_DIR", ""),
     agent_heartbeat_sec = as.integer(Sys.getenv("COPS_AGENT_HEARTBEAT_SEC", "0")),
@@ -236,6 +238,15 @@ cops_agent_port <- function() {
   if (length(port) == 0L || is.na(port) || port < 1L)
     port <- suppressWarnings(as.integer(cops_site()$agent_port))
   if (length(port) == 0L || is.na(port) || port < 1L) port <- 3835L
+  port
+}
+
+#' Canonical accessor for the cops-updater port (mTLS privileged-ops API).
+cops_updater_port <- function() {
+  port <- suppressWarnings(as.integer(Sys.getenv("COPS_UPDATER_PORT", "")))
+  if (length(port) == 0L || is.na(port) || port < 1L)
+    port <- suppressWarnings(as.integer(cops_site()$updater_port))
+  if (length(port) == 0L || is.na(port) || port < 1L) port <- 3837L
   port
 }
 

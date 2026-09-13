@@ -1240,7 +1240,7 @@ cops_tab_console <- function(node, agent_detail = NULL) {
       os_allowed <- cops_node_power_control_allowed(node)
       cops_section("Operating System",
         p(class = "cops-muted",
-          "Graceful OS lifecycle through the Target Agent (cops-privd). ",
+          "Graceful OS lifecycle through cops-updater on the Target Agent. ",
           "Physical power/reset remains Out-of-Band (BMC) below."),
         div(class = "cops-control-grid",
           cops_kv("Agent", cops_pill(agent_state,

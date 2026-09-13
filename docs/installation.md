@@ -148,9 +148,9 @@ The exporter fails closed for action endpoints when no token is configured.
 
 ### Administrator-assisted deployment
 
-`bin/cops-exporter-install --install` may use SSH as an explicit administrator bootstrap mechanism. That is deployment tooling, not the runtime monitoring architecture.
+`bin/cops-agent-deploy` uses SSH to run `install.sh` on inventory nodes as an explicit administrator bootstrap mechanism. That is deployment tooling, not the runtime monitoring architecture.
 
-If the Config UI exposes an Install Exporter action, treat it with the same administrative boundary. Normal refresh/FETCH DATA must not install, upgrade, restart, or repair remote exporters automatically.
+Normal refresh/FETCH DATA must not install, upgrade, restart, or repair remote agents automatically.
 
 ## Slurm head installation
 

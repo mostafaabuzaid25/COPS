@@ -4027,7 +4027,7 @@ server <- function(input, output, session) {
 
   # --- Target Agent host actions (graceful OS reboot/shutdown) --------------
   # Same confirmation contract as BMC power, but dispatched to the agent's
-  # fixed cops-privd operation — never to ipmitool.  Physical reset stays OOB.
+  # fixed cops-updater operation — never to ipmitool.  Physical reset stays OOB.
   agent_action_result <- reactiveVal(NULL)
 
   stage_agent_host_action <- function(action, node = current_node()) {
@@ -4088,8 +4088,8 @@ server <- function(input, output, session) {
                                                   "latest")),
         cops_ds_kv("Channel", cops_or_dash(a$update_channel,
                                            "production"))),
-      p("The target will perform ", tags$code("dnf update cops-target-agent"),
-        " through the COPS Agent update API."),
+      p("cops-updater will run ", tags$code("pip install --upgrade cops-agent"),
+        " and restart the agent through the update API."),
       footer = tagList(
         modalButton("Cancel"),
         cops_action_button("agent_update_confirm", "Update Agent",
@@ -4230,7 +4230,7 @@ server <- function(input, output, session) {
             span("Agent"), strong(agent_state)),
           div(class = "cops-confirm-row",
             span("Path"),
-            strong(sprintf("COPS API → agent cops-privd (host.%s)", act$action)))),
+            strong(sprintf("COPS API → cops-updater (host.%s)", act$action)))),
         cops_action_button("confirm_action", labels[[act$action]],
                      class = paste("btn btn-sm", btn_class)),
         actionButton("cancel_action", "Cancel", class = "btn btn-sm btn-default")

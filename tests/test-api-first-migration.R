@@ -73,18 +73,14 @@ expect(res$status %in% c(-1L, 124L, 7L) ||
        grepl("connection refused|unreachable|timeout|could not connect", tolower(res$message)),
        "failed HTTP transport stays HTTP and does not invoke SSH")
 
-# --- exporter installation is guarded by --install ----------------------------
+# --- SSH/SCP exporter installer is fully retired ------------------------------
 
-text <- readLines("bin/cops-exporter-install")
-expect_match(text, "--install", "exporter install script documents --install flag")
-expect_match(text, "disabled unless --install", "exporter install script requires --install to run")
-expect_match(text, "def ssh\\(|def install_packages\\(",
-             "exporter install script contains the remote install helpers")
-
-# Without --install the script exits 0 before any remote operation.
-installer_out <- system2("python3", c("bin/cops-exporter-install"), stdout = TRUE, stderr = TRUE)
-expect(any(grepl("disabled unless --install", installer_out, ignore.case = TRUE)),
-       "cops-exporter-install without --install refuses to install")
+# The pip install.sh + cops-agent-deploy pipeline replaced it; the script
+# itself must not come back.
+expect(!file.exists("bin/cops-exporter-install"),
+       "cops-exporter-install (SSH/SCP push installer) is deleted")
+expect(!file.exists("bin/cops-exporter-standalone"),
+       "cops-exporter-standalone (self-contained shell installer) is deleted")
 
 monitoring_body <- c(deparse(cops_svc_monitoring_test),
                      deparse(cops_svc_monitoring_status),

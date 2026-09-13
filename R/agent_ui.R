@@ -1,6 +1,6 @@
 # R/agent_ui.R — "Agent Management" admin page + node-drawer agent rendering.
 #
-# The COPS Target Agent (cops-target-agent RPM) is the managed endpoint on
+# The COPS Target Agent (pip package cops-agent) is the managed endpoint on
 # every node.  This module renders its fleet, enrollment, update, identity
 # and certificate surfaces inside the existing COPS design system — no
 # separate visual language.  All operations go through the service layer
@@ -291,7 +291,7 @@ cops_agent_ui <- function(id) {
   shiny::tagList(
     cops_config_workspace(
       "Agent Management",
-      "The COPS Target Agent (cops-target-agent RPM) is the managed endpoint on every node. It reports telemetry, identity and health over its API, heartbeats to COPS, and runs only fixed privileged operations through cops-privd.",
+      "The COPS Target Agent (pip package cops-agent) is the managed endpoint on every node. It reports telemetry, identity and health over its API, heartbeats to COPS, and runs only fixed privileged operations through cops-updater.",
       icon_name = "server",
       eyebrow = "Managed node agents",
       badges = tagList(
@@ -356,16 +356,17 @@ cops_agent_ui <- function(id) {
 "printf '%s\\n' node1 node2 | xargs -P 10 -I{} ssh {} \\\n",
 "  \"curl -fsSLk https://<cops>:3836/install.sh | bash -s -- '<repo-key>' cpu\"\n"))),
             shiny::p(class = "cops-muted",
-              "The bootstrapper writes the key-gated dnf repo, installs ",
-              "cops-target-agent, and (when a role is given) enrolls via ",
-              "cops-agent setup. The agent serves HTTPS-only on port 3835 ",
-              "and heartbeats to COPS. Privileged operations run only ",
-              "through cops-privd's fixed operation table — never a shell. ",
+              "The bootstrapper installs cops-agent + cops-updater from the ",
+              "key-gated pip index, and (when a role is given) enrolls via ",
+              "cops-agent setup. The agent serves HTTPS-only on port 3835, ",
+              "the updater on 3837, and the agent heartbeats to COPS. ",
+              "Privileged operations run only through cops-updater's fixed ",
+              "operation table — never a shell. ",
               "The collector runs as root, so nodes that purge the ",
               "cops-agent account need no special handling.")),
           cops_config_panel(
             "Repository key",
-            subtitle = "One shared key unlocks the RPM repo and enrolls nodes — without it dnf cannot install the agent. Mint once, reuse fleet-wide, revoke anytime.",
+            subtitle = "One shared key unlocks the pip package index and enrolls nodes — without it pip cannot install the agent. Mint once, reuse fleet-wide, revoke anytime.",
             icon_name = "key",
             shiny::fluidRow(
               shiny::column(3, shiny::textInput(
@@ -411,7 +412,7 @@ cops_agent_ui <- function(id) {
             shiny::uiOutput(ns("upd_all_out"))),
           cops_config_panel(
             "Request an agent update",
-            subtitle = "The target performs dnf update cops-target-agent through the agent update API.",
+            subtitle = "cops-updater performs pip install --upgrade cops-agent through the update API.",
             icon_name = "arrow-up",
             shiny::fluidRow(
               shiny::column(3, shiny::uiOutput(ns("upd_asset_ui"))),

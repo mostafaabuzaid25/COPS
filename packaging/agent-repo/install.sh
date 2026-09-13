@@ -1,23 +1,27 @@
 #!/bin/sh
-# cops-agent-install — canonical COPS Target Agent bootstrap.
+# cops-agent-install — canonical COPS Target Agent bootstrap (pip).
 #
 # Served unauthenticated from the agent edge:
 #   curl -fsSLk https://<mgmt>:3836/install.sh | bash -s -- <REPO-KEY> [ROLE]
 # or:
 #   bash install.sh <REPO-KEY> [ROLE]
 #
-# The repo key (minted in Agent Management) unlocks the RPM repo AND
-# enrolls the node — without it dnf cannot even see the package.
+# The repo key (minted in Agent Management) unlocks the private pip index
+# AND enrolls the node — without it pip cannot even see the packages.
 # ROLE is optional; when given the node enrolls immediately via
 # `cops-agent setup <role>` (compute|management|cluster-head|
-# cluster-login|cpu|gpu|storage|generic).  Otherwise install the repo +
-# package now and run `cops-agent setup <role>` yourself later.
+# cluster-login|cpu|gpu|storage|generic).  Otherwise install the packages
+# now and run `cops-agent setup <role>` yourself later.
+#
+# Flags:
+#   --upgrade    in-place package refresh, enrollment preserved
+#   --migrate    one-shot RPM->pip migration: removes cops-target-agent
+#                (keeping /etc/cops-agent + agent_id), installs the pip
+#                packages, switches to the cops-updater service.
+#   --server URL --key KEY --ca FILE
 #
 # Env overrides: COPS_SERVER (default = fetch host), COPS_REPO_KEY,
 # COPS_AGENT_PROFILE, COPS_CA_PEM / --ca <file> for CA pinning.
-#
-# On nodes whose image purges local accounts the agent simply runs as
-# root (unit default); no cops-agent account is required.
 
 set -u
 # __DEFAULT_SERVER__ is rewritten to the fetching host when served as
@@ -31,6 +35,7 @@ KEY="${COPS_REPO_KEY:-}"
 CA_PEM="${COPS_CA_PEM:-}"
 CA_FILE=/etc/cops-agent/ca.crt
 UPGRADE=0
+MIGRATE=0
 ROLES="compute management cluster-head cluster-login cpu gpu storage smp oob dtn login controller vm-guest hypervisor generic auto"
 
 is_role() { case " $ROLES " in *" $1 "*) return 0 ;; esac; return 1; }
@@ -47,6 +52,7 @@ while [ $# -gt 0 ]; do
         --key)     KEY="$2"; shift 2 ;;
         --ca)      CA_FILE="$2"; shift 2 ;;
         --upgrade) UPGRADE=1; shift ;;      # in-place update, keep enrollment
+        --migrate) MIGRATE=1; UPGRADE=1; shift ;;  # RPM -> pip transition
         repo-*|enr-*) shift ;;              # already captured
         *) is_role "$1" && shift || { echo "unknown arg: $1" >&2; exit 2; } ;;
     esac
@@ -85,8 +91,8 @@ esac
 
 log() { echo "[cops-install] $*"; }
 
-# Upgrade mode reuses the staged repo key when none was passed — the node
-# is already enrolled, the key only unlocks the package repo.
+# Upgrade/migrate reuse the staged repo key when none was passed — the
+# node is already enrolled, the key only unlocks the package index.
 if [ -z "$KEY" ] && [ "$UPGRADE" = 1 ] && [ -s /etc/cops-agent/repo.key ]; then
     KEY="$(tr -d '[:space:]' < /etc/cops-agent/repo.key)"
 fi
@@ -100,7 +106,8 @@ fi
 # Auto-detect platform before installing: a VM guest never wants the
 # bare-metal collector surface.  Explicit role always wins; 'auto' lets
 # the management server resolve the profile from inventory.  Skipped on
-# --upgrade: the enrolled profile is authoritative and must not change.
+# --upgrade/--migrate: the enrolled profile is authoritative and must
+# not change.
 if [ -z "$ROLE" ] && [ "$UPGRADE" != 1 ]; then
     VIRT="$(systemd-detect-virt 2>/dev/null || true)"
     if [ -z "$VIRT" ] || [ "$VIRT" = "none" ]; then
@@ -125,7 +132,7 @@ if [ -z "$ROLE" ] && [ "$UPGRADE" != 1 ]; then
 fi
 
 # Already enrolled + running? nothing to do — unless this is an explicit
-# in-place upgrade, which proceeds to refresh the package and restart.
+# in-place upgrade/migration, which proceeds to refresh the packages.
 if [ "$UPGRADE" != 1 ] && systemctl is-active --quiet cops-agent 2>/dev/null \
         && [ -s /var/lib/cops-agent/agent_id ]; then
     log "already installed and active — skipping"
@@ -149,84 +156,81 @@ if [ "${SERVER#https://}" != "$SERVER" ]; then
     CA_ARG="--ca-cert $CA_FILE"
 fi
 
-# 1. Package install.  RPM systems use the keyed dnf repo; anything else
-#    (Debian/Ubuntu/etc.) takes the generic payload tarball — same key
-#    gate, same enrollment flow.
-SCHEME="${SERVER%%://*}"
-HOSTPORT="${SERVER#*://}"
-CURL_KEY="--user cops:$KEY"
-[ -n "$CA_ARG" ] && CURL_KEY="--cacert $CA_FILE $CURL_KEY"
-
-if command -v dnf >/dev/null 2>&1; then
-    cat > /etc/yum.repos.d/cops-agent.repo <<EOF
-[cops-agent]
-name=COPS Target Agent repository
-baseurl=$SCHEME://cops:$KEY@$HOSTPORT/repo
-enabled=1
-gpgcheck=0
-$( [ -n "$CA_ARG" ] && printf 'sslverify=1\nsslcacert=%s\n' "$CA_FILE" )
-EOF
-    log "installing cops-target-agent from $SERVER (rpm)"
-    dnf --disablerepo='*' --enablerepo=cops-agent --refresh install -y \
-        cops-target-agent || { log "dnf install FAILED (bad repo key?)"; exit 1; }
-else
-    log "no dnf — installing cops-agent from generic payload ($SERVER)"
-    command -v python3 >/dev/null 2>&1 || { log "python3 required"; exit 1; }
-    command -v openssl >/dev/null 2>&1 || { log "openssl required"; exit 1; }
-    PAYLOAD="$(mktemp -d)"
-    curl -fsSL $CURL_KEY "$SERVER/repo/files/cops-agent-payload.tar.gz" \
-        -o "$PAYLOAD/payload.tar.gz" \
-        || { log "payload fetch FAILED (bad repo key?)"; exit 1; }
-    tar xzf "$PAYLOAD/payload.tar.gz" -C "$PAYLOAD" \
-        || { log "payload extract FAILED"; exit 1; }
-    SRC="$(find "$PAYLOAD" -maxdepth 1 -type d -name 'cops-agent-*' | head -1)"
-    [ -n "$SRC" ] || { log "payload layout unexpected"; exit 1; }
-    mkdir -p /usr/lib/cops-agent /usr/share/cops-agent \
-             /var/lib/cops-agent /run/cops
-    cp -a "$SRC/agent/cops_agent" /usr/lib/cops-agent/
-    install -m 0755 "$SRC/bin/cops-agent" "$SRC/bin/cops-privd" /usr/bin/
-    sed '/^Group=/d' "$SRC/packaging/rpm/systemd/cops-privd.service" \
-        > /etc/systemd/system/cops-privd.service
-    install -m 0644 "$SRC/packaging/rpm/systemd/cops-agent.service" \
-        /etc/systemd/system/
-    PVER="${SRC##*cops-agent-}"
-    printf '%s\n' "$PVER" > /usr/share/cops-agent/VERSION
-    rm -rf "$PAYLOAD"
-    systemctl daemon-reload
-    log "installed cops-agent $PVER (generic payload)"
+# 0b. --migrate: retire the RPM install while preserving identity.
+#    Enrollment material lives in /etc/cops-agent + /var/lib/cops-agent —
+#    kept across the removal so the node re-enrolls onto the same
+#    identity and heartbeat correlation is uninterrupted.
+if [ "$MIGRATE" = 1 ]; then
+    if rpm -q cops-target-agent >/dev/null 2>&1; then
+        log "migrating: removing cops-target-agent RPM (config preserved)"
+        cp -a /etc/cops-agent /etc/cops-agent.migrate 2>/dev/null || :
+        dnf remove -y cops-target-agent >/dev/null 2>&1 \
+            || rpm -e --nodeps cops-target-agent || :
+        # Restore anything the removal swept away.
+        [ -d /etc/cops-agent.migrate ] && cp -an /etc/cops-agent.migrate/. \
+            /etc/cops-agent/ 2>/dev/null || :
+        rm -rf /etc/cops-agent.migrate
+        rm -f /etc/yum.repos.d/cops-agent.repo
+    fi
+    # Legacy tarball layout is superseded by the pip install.
+    rm -rf /usr/lib/cops-agent
+    systemctl disable --now cops-privd 2>/dev/null || :
+    rm -f /etc/systemd/system/cops-privd.service \
+          /usr/lib/systemd/system/cops-privd.service
 fi
 
-# 2. Enroll now when a role was given; otherwise leave `cops-agent setup
-#    <role>` for the operator (the repo key is already staged).
-#    --upgrade skips enrollment entirely — the existing identity, cert and
-#    profile are authoritative; only the package + services are refreshed.
+# 1. pip bootstrap: a working pip is the only prerequisite.
+if ! python3 -m pip --version >/dev/null 2>&1; then
+    python3 -m ensurepip --upgrade >/dev/null 2>&1 || \
+        dnf install -y python3-pip >/dev/null 2>&1 || \
+        { log "no usable pip (install python3-pip)"; exit 1; }
+fi
+python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 6) else 1)' \
+    || { log "python3 >= 3.6 required"; exit 1; }
+
+# 2. Package install — the keyed private index only; there is no RPM
+#    fallback anywhere in this path.
+SCHEME="${SERVER%%://*}"; HOSTPORT="${SERVER#*://}"
+export PIP_CERT="$CA_FILE" PIP_DISABLE_PIP_VERSION_CHECK=1
+export PIP_INDEX_URL="$SCHEME://cops:$KEY@$HOSTPORT/pypi/simple"
+log "installing cops-agent + cops-updater via pip ($SERVER)"
+python3 -m pip install --upgrade cops-agent cops-updater \
+    || { log "pip install FAILED (bad repo key?)"; exit 1; }
+
+# Record the index URL — cops-updater's staged update script and the
+# heartbeat edge-fallback both read it (survives a stale agent.yml).
+printf '# COPS private package index\nindex_url=%s\n' "$PIP_INDEX_URL" \
+    > /etc/cops-agent/pip-repo.conf
+chmod 600 /etc/cops-agent/pip-repo.conf
+
+# 3. Enroll now when a role was given; otherwise leave `cops-agent setup
+#    <role>` for the operator (the repo key is already staged).  setup
+#    writes the systemd units and pip-repo.conf and mints the mTLS
+#    identity — enrollment stays invisible to the operator.
+#    --upgrade skips enrollment — the existing identity, cert and
+#    profile are authoritative; only packages + services are refreshed.
 if [ "$UPGRADE" = 1 ]; then
     log "upgrading in place (enrollment preserved)"
+    cops-agent units || :                   # refresh unit files only
     systemctl daemon-reload
-    systemctl enable cops-privd cops-agent >/dev/null 2>&1 || :
-    # restart (not --now): tarball installs overwrite files under a running
-    # agent, and dnf %postun only try-restarts active units.
-    systemctl restart cops-privd cops-agent \
+    systemctl enable cops-updater cops-agent >/dev/null 2>&1 || :
+    systemctl restart cops-updater cops-agent \
         || { log "restart FAILED"; exit 1; }
 elif [ -n "$ROLE" ]; then
     log "enrolling (role=$ROLE)"
     cops-agent setup "$ROLE" --non-interactive \
         --server "$SERVER" $CA_ARG || { log "setup FAILED"; exit 1; }
-    # The agent runs as root with an empty CapabilityBoundingSet — the
-    # state dir must be root-owned or the agent cannot read its enrolled
-    # agent_id (silent fallback to a machine-hash identity = dup assets).
     chown -R root:root /var/lib/cops-agent /etc/cops-agent 2>/dev/null
     systemctl disable --now cops-exporter 2>/dev/null
-    systemctl enable --now cops-privd cops-agent \
+    systemctl enable --now cops-updater cops-agent \
         || { log "start FAILED"; exit 1; }
 else
     log "installed; enroll with:  cops-agent setup <role>"
     log "roles: compute cpu gpu storage management cluster-head cluster-login"
 fi
 
-# 3. Report.
+# 4. Report.
 sleep 1
-VER="$(rpm -q cops-target-agent --qf '%{VERSION}-%{RELEASE}' 2>/dev/null)"
-[ -n "$VER" ] || VER="$(cat /usr/share/cops-agent/VERSION 2>/dev/null)"
+VER="$(python3 -m pip show cops-agent 2>/dev/null | sed -n 's/^Version: //p')"
 STATE="$(systemctl is-active cops-agent 2>/dev/null)"
-log "done: cops-target-agent $VER  agent=$STATE"
+log "done: cops-agent $VER  agent=$STATE"

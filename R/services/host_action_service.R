@@ -2,7 +2,7 @@
 #
 # Graceful reboot/shutdown flow:
 #   COPS API -> agent POST /api/v1/agent/actions/{reboot,shutdown}
-#   -> cops-privd -> systemctl reboot|poweroff
+#   -> cops-updater -> systemctl reboot|poweroff
 #
 # Physical hard reset stays BMC-side (cops_ipmi_power); VM hard reset stays
 # hypervisor-side (vm_service).  The power_safety.R contract is preserved:
@@ -53,12 +53,17 @@ cops_svc_host_action_prepare <- function(node, action, confirm = NULL,
   }
 
   # Resolve the agent route through the Identity Resolver — never a
-  # naming-convention transform.
+  # naming-convention transform.  The cops-updater API (:3837) is primary;
+  # the agent action endpoint (:3835) is the fallback for transition
+  # nodes that still proxy to the old broker.
   res <- cops_resolve_asset(node)
-  url <- NULL
+  url <- url_fallback <- NULL
   if (!is.null(res$asset)) {
     url <- cops_agent_url(res$asset,
-                          sprintf("/api/v1/agent/actions/%s", action))
+                          sprintf("/api/host-%s", action),
+                          port = cops_updater_port())
+    url_fallback <- cops_agent_url(
+      res$asset, sprintf("/api/v1/agent/actions/%s", action))
   }
   if (is.null(url)) {
     inv <- cops_identity_inventory_lookup(res$canonical_name %||% node)
@@ -78,7 +83,8 @@ cops_svc_host_action_prepare <- function(node, action, confirm = NULL,
     actor = actor), auto_unbox = TRUE)
   tls <- cops_agent_tls(res$asset)
   list(node = node, action = action, request_id = request_id,
-       url = url, body = as.character(body), tls = tls)
+       url = url, url_fallback = url_fallback,
+       body = as.character(body), tls = tls)
 }
 
 #' Shared completion for the host action: decode the {ok,data} envelope,
@@ -112,6 +118,14 @@ cops_svc_host_action <- function(node, action, confirm = NULL, actor = "") {
   ans <- cops_curl_post_json(prep$url, cops_exporter_token(), prep$body,
                              raw = TRUE, ca = prep$tls$ca,
                              cert = prep$tls$cert, key = prep$tls$key)
+  # Transition fallback: nothing answered on the updater port — the node
+  # still runs the agent-proxied broker path.
+  if (!isTRUE(ans$ok) && !is.list(ans$output) &&
+      !is.null(prep$url_fallback)) {
+    ans <- cops_curl_post_json(prep$url_fallback, cops_exporter_token(),
+                               prep$body, raw = TRUE, ca = prep$tls$ca,
+                               cert = prep$tls$cert, key = prep$tls$key)
+  }
   prep$actor <- actor
   ans_data <- if (is.list(ans$output)) ans$output$data %||% list() else list()
   msg <- if (is.list(ans$output)) {
@@ -143,6 +157,22 @@ cops_svc_host_action_begin <- function(node, action, confirm = NULL,
 cops_svc_host_action_finish <- function(begun) {
   res <- cops_http_async_parse(NULL, begun$job, mode = "data")
   if (is.null(res)) return(NULL)
+  # Transition fallback: the updater port did not answer — retry once
+  # synchronously against the agent action endpoint.
+  if (!isTRUE(res$ok) && !is.list(res$output) &&
+      !is.null(begun$url_fallback)) {
+    ans <- cops_curl_post_json(begun$url_fallback, cops_exporter_token(),
+                               begun$body, raw = TRUE, ca = begun$tls$ca,
+                               cert = begun$tls$cert, key = begun$tls$key)
+    ans_data <- if (is.list(ans$output)) {
+      ans$output$data %||% list()
+    } else list()
+    msg <- if (is.list(ans$output)) {
+      cops_or_dash(ans$output$error$message %||% ans$output$message, "")
+    } else cops_or_dash(ans$output, "")
+    return(cops_svc_host_action_result(begun, isTRUE(ans$ok),
+                                       ans_data, msg))
+  }
   if (isTRUE(res$ok)) {
     data <- res$output %||% list()
     msg <- cops_or_dash(data$message, "")

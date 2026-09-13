@@ -46,7 +46,7 @@ Rscript --vanilla tests/test-agent-identity.R    # Target Agent identity/registr
 Rscript --vanilla tests/test-inventory-sync.R    # agent-discovery -> racks.csv sync
 Rscript --vanilla tests/test-agent-host-actions.R # host action service (mocks)
 Rscript --vanilla tests/test-agent-ui.R           # Agent Management + drawer agent UI
-python3 tests/test_agent.py                      # agent profiles/actions/privd allowlist
+python3 tests/test_agent.py                      # agent profiles/actions/updater allowlist
 Rscript --vanilla tests/test-site-config.R       # site.yml/env precedence + accessors
 ```
 
@@ -170,11 +170,11 @@ journalctl -u cops-hpc-ops-websockify -f
 - Normal COPS operation now goes through the internal COPS API (`R/api/*`) and
   service layer (`R/services/*`).  Adapters exist for monitoring, Slurm, BMC,
   and console.  Direct SSH/pdsh/SCP/rpms are no longer automatic fallbacks.
-- `bin/cops-exporter-install` requires the `--install` flag to actually deploy
-  or upgrade the exporter on remote nodes.  Without the flag it only prints
-  the manual installation steps and exits.  No COPS UI invokes it anymore —
-  enrollment is token/repo-key based under Config > Infrastructure > Agents;
-  scheduled refresh, FETCH DATA, and the regular HTTP collector never invoke it.
+- `bin/cops-exporter-install`/`bin/cops-exporter-standalone` (SSH/SCP
+  bootstrap) are deleted — node bootstrap is `install.sh` over the keyed
+  pip index (`cops-agent-deploy` drives bulk/parallel runs, `--migrate`
+  for the RPM-fleet transition); enrollment is repo-key based under
+  Config > Infrastructure > Agents.
 - `cops_transport_ssh()` now requires `COPS_USE_TRANSPORT_SSH=1`.  Without it
   the legacy SSH transport is disabled and returns an error.
 - New backend integration endpoints are configured in `config/integrations.yml`
@@ -197,7 +197,7 @@ journalctl -u cops-hpc-ops-websockify -f
 | Slurm drain/resume | exporter `POST /api/v1/slurm/nodes/{n}/{action}` | same | none | Migrated |
 | IPMI power/SEL | local `ipmitool` via `cops_ipmi_*` | `R/services/bmc_service.R` | new service wrapper; no remote SSH | Migrated |
 | Console/Terminal | direct SSH/tmux | `R/services/console_service.R` | requires `console.open` permission | Migrated |
-| Exporter installation | `bin/cops-exporter-install` pushed binary/service | manual admin process | script now verifies/instructs only | Migrated |
+| Agent installation | `bin/cops-exporter-install` pushed binary/service | `install.sh` pip bootstrap / `cops-agent-deploy` | deleted; keyed pip index + `cops-agent setup` enrollment | Migrated |
 | Legacy SSH transport | `cops_transport_ssh()` | disabled by default | set `COPS_USE_TRANSPORT_SSH=1` to enable | Gated |
 
 ### New source files (load order in `R/app_sources.R`)
@@ -212,11 +212,16 @@ journalctl -u cops-hpc-ops-websockify -f
 ### Target Agent platform (evolved from cops-exporter)
 
 - Agent package: `agent/cops_agent/` (Python 3.6, EL8-compatible; no
-  dataclasses/walrus).  Launchers: `bin/cops-agent`, `bin/cops-privd`;
+  dataclasses/walrus).  Launchers: `bin/cops-agent`, `bin/cops-updater`;
   `bin/cops-exporter` is now a compatibility wrapper.
-- `cops-privd` is a root Unix-socket broker (`/run/cops/privd.sock`) with a
-  FIXED operation table: `agent.update`, `host.reboot`, `host.shutdown`.
-  It never accepts shell strings; new ops require code changes.
+- `cops-updater` is a root HTTPS+mTLS daemon (`:3837`) with a FIXED
+  operation table: `agent.update`/`updater.update` (staged transient
+  systemd units running `pip install --upgrade` against the keyed index,
+  surviving the service restart they perform), `host.reboot`,
+  `host.shutdown`, `agent.set_profile`.  Job records persist in
+  `/var/lib/cops-updater/jobs`.  It never accepts shell strings; new ops
+  require code changes.  The agent delegates `/api/self-update` and the
+  legacy `/api/v1/agent/actions/*` endpoints to it over loopback mTLS.
 - Identity subsystem: `R/identity/{identity_registry,identity_resolver,
   identity_conflicts,identity_correlation,identity_discovery}.R` —
   SQLite registry (`COPS_AGENT_REGISTRY`, default
@@ -236,9 +241,12 @@ journalctl -u cops-hpc-ops-websockify -f
   refresh cycle); `bin/cops-api` gained `/api/v1/agents*` +
   `/api/v1/identity/*` routes and forwards `Authorization: Bearer` into
   the enroll payload.
-- RPM packaging: `packaging/rpm/` (spec, systemd units, tmpfiles,
-  `agent.yml`).  Build: stage `agent/ bin/ packaging/` under
-  `cops-agent-<ver>/`, `tar czf` into rpmbuild SOURCES, `rpmbuild -ba`.
+- pip packaging: `packaging/pypi/<dist>/pyproject.toml` holds per-dist
+  metadata; `bin/cops-repo-publish` builds `cops-agent` + `cops-updater`
+  wheels straight from `agent/` (dependency-free zip+dist-info — the
+  build host has no setuptools) and regenerates the PEP 503 index under
+  `<repo>/pypi/`.  systemd units live in `agent/cops_agent/units.py`
+  (single source — `cops-agent setup`/`cops-agent units` writes them).
 - Enrolled agents serve **HTTPS only** on 3835 (plain http resets).
   `cops_agent_scheme()`/`cops_agent_url()` pick http vs https per asset;
   `cops_agent_tls()` returns `ca` + the `CN=cops-mgmt` client cert that
@@ -251,36 +259,37 @@ journalctl -u cops-hpc-ops-websockify -f
   (`["agent.update","vm.read"]`) — `fromJSON` gives an atomic vector, never
   `caps$field` on it.  `cops_agent_capabilities()` normalizes array→named
   logical list (plus group rollups); object form is also accepted.
-- `agent_version()` order: env → `/usr/share/cops-agent/VERSION` (RPM stamp)
-  → repo VERSION → `/opt/COPS/VERSION`.  The repo VERSION is the COPS *app*
-  version — it must stay behind the package stamp or co-located installs
-  misreport.
+- `agent_version()` order: env → pip dist metadata (`cops-agent`
+  dist-info; py3.6-safe fallbacks) → `/usr/share/cops-agent/VERSION`
+  (legacy installs) → repo VERSION → `/opt/COPS/VERSION`.  The repo
+  VERSION is the COPS *app* version — it must stay behind the package
+  stamp or co-located installs misreport.
 - No `cops-agent` service account: both `cops-agent.service` and
-  `cops-privd.service` run as root (no sysusers, no `Group=`).  The privd
-  socket lands root:root 0660 and the agent reaches it as uid 0; node
-  images that purge local accounts no longer kill the agent.  privd still
-  honors a legacy `cops-agent` group when one exists on upgraded nodes.
+  `cops-updater.service` run as root; node images that purge local
+  accounts no longer kill the agent.
 - Agent edge listener: `COPS_AGENT_EDGE` (currently
   `192.168.207.215:3836` in `/etc/cops/cops.env`) — HTTPS via a CA-signed
   server cert (`agent-ca/edge.{crt,key}`, SAN covers bind IP + hostnames
   + `copsmgmt`), dual-stack TLS sniffing so plain-http still answers.
   Open routes: `/install.sh` (`/cops-agent.sh`), `/api/v1/agents/ca`
   (`/ca.crt`), enroll/heartbeat POSTs, read-only `/api/v1/commands`
-  whitelist.  **Repo is key-gated**: `/repo/*` (and legacy
-  `/api/v1/repo/*`) require a valid `repo_keys` entry — presented as
-  HTTP Basic password (`https://cops:<key>@host:3836/repo`), Bearer, or
-  `?key=`; checked by `bin/cops-api` against sqlite directly.
+  whitelist.  **pip index is key-gated**: `/pypi/*` requires a valid `repo_keys`
+  entry — presented as HTTP Basic password
+  (`https://cops:<key>@host:3836/pypi/simple`, how pip sends userinfo),
+  Bearer, or `?key=`; checked by `bin/cops-api` against sqlite directly.
+  Nodes pin the enrollment CA via `PIP_CERT`.
 - Repo keys (`repo-<hex>`) replace per-node tokens: mint in Agent
   Management → Enrollment or `cops-collect repo-key-create '{"note":..}'`;
   unlimited use, optional `ttl_sec`, revocable (`repo-key-revoke`).
   The same key enrolls (`cops_agent_enroll` falls back to
   `cops_repo_key_valid`).  Legacy `enr-` tokens still work.
 - Install flow: `curl -fsSLk https://hpcmgmt1:3836/install.sh | bash -s
-  -- <repo-key> <role>` — writes `/etc/cops-agent/repo.key`, the keyed
-  baseurl, installs the RPM, and enrolls when a role is given.  Non-dnf
-  systems (Ubuntu etc.) take the generic tarball
-  `repo/files/cops-agent-payload.tar.gz` (rebuilt by cops-repo-publish);
-  `agent.update` is RPM-only and correctly reports `failed` there.
+  -- <repo-key> <role>` — writes `/etc/cops-agent/repo.key` +
+  `pip-repo.conf` (keyed index URL), bootstraps pip when absent, installs
+  `cops-agent` + `cops-updater` from the private index, and enrolls when
+  a role is given.  `--migrate` performs the per-node RPM→pip transition
+  (removes `cops-target-agent`/`cops-privd`, preserves enrollment).
+  `bin/cops-agent-deploy --migrate` drives a parallel fleet migration.
 - Heartbeat cadence: agent default `heartbeat_sec: 300`; each heartbeat
   reply carries the server-advised interval (`site.yml
   agent_heartbeat_sec` / `COPS_AGENT_HEARTBEAT_SEC`) which the agent
@@ -307,19 +316,21 @@ journalctl -u cops-hpc-ops-websockify -f
   `cops-agent setup <role>` accepts roles compute/management/
   cluster-head/cluster-login/cpu/gpu/storage (+legacy profile names);
   `--key`, `COPS_REPO_KEY`, or `repo.key` supply the credential.
-- Dev versioning: spec `Version: 1.1.0`, `Release: 0.devN%{?dist}`
-  (prerelease ordering — bump devN each build).
+- Dev versioning: `packaging/pypi/*/pyproject.toml` `version = "X.Y.Z"`;
+  `cops-repo-publish --dev N` stamps `X.Y.Z.devN` (PEP 440 prerelease
+  ordering — bump N each build).
 - `enroll.py` pitfall: `--ca-cert` pointing AT `/etc/cops-agent/ca.crt`
   used to self-truncate (open wb before rb read) — now path-compared.
-- Agent yum repo: `bin/cops-repo-publish <rpm>` publishes to
-  `/var/lib/cops/agent-repo` + regenerates repodata from `rpm -qp` (no
-  createrepo_c).  `bin/cops-agent-deploy` drives bulk installs over
-  ssh/xargs with one shared repo key.
-  `cops-agent setup` writes `/etc/yum.repos.d/cops-agent.repo`;
-  enrollment TLS verifies by default (`--ca-cert` / system trust /
-  `--insecure` opt-out — no silent CERT_NONE).
+- pip index: `bin/cops-repo-publish` builds both wheels into
+  `/var/lib/cops/agent-repo/pypi/packages/` + regenerates the PEP 503
+  index.  `bin/cops-agent-deploy` drives bulk installs over ssh/xargs
+  with one shared repo key (`--migrate` for the RPM-fleet transition).
+  `cops-agent setup` writes `/etc/cops-agent/pip-repo.conf` (0600 —
+  holds the keyed index URL); enrollment TLS verifies by default
+  (`--ca-cert` / system trust / `--insecure` opt-out — no silent
+  CERT_NONE).
 - Heartbeat desired-state is bounded: deterministic `desired-<version>`
-  privd request id, skip while queued/running, 300s failure backoff;
+  updater request id, skip while queued/running, 300s failure backoff;
   terminal job failure clears `desired_version` so the push stops.
   Enrollment/heartbeat seed `installed_version`, `update_channel`
   (production) and `update_policy` (manual) only when unset.
@@ -337,7 +348,7 @@ journalctl -u cops-hpc-ops-websockify -f
   (`data-agent-profile` → `agent-fleet.js` change delegation →
   `input$profile_set`/`input$inv_profile_set` →
   `cops_svc_agent_set_profile` → agent `actions/set-profile` →
-  cops-privd `agent.set_profile` → `cops-agent setup <profile>` +
+  cops-updater `agent.set_profile` → `cops-agent setup <profile>` +
   restart).  Changing the value later re-installs with the new profile.
   REST: `POST /api/v1/agents/<id>/profile` (`agent-set-profile` command);
   R API: `agents.set_profile`.

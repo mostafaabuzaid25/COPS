@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""cops-privd — COPS privileged operations broker (runs as root)."""
+"""cops-updater — COPS update controller + privileged ops broker (root)."""
 
 import os
 import sys
@@ -9,12 +9,12 @@ for _cand in (os.path.join(_HERE, "..", "agent"),
               "/usr/lib/cops-agent",
               "/opt/COPS/agent"):
     _pkg = os.path.abspath(_cand)
-    if os.path.isdir(os.path.join(_pkg, "cops_agent")):
+    if os.path.isdir(os.path.join(_pkg, "cops_updater")):
         if _pkg not in sys.path:
             sys.path.insert(0, _pkg)
         break
 
-from cops_agent.privd_server import main  # noqa: E402
+from cops_updater.cli import main  # noqa: E402
 
 if __name__ == "__main__":
     sys.exit(main())

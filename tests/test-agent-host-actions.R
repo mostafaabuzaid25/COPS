@@ -113,8 +113,8 @@ r <- cops_svc_host_action("action-node-1", "reboot", confirm = conf,
 expect(isTRUE(r$ok), "confirmed reboot dispatches")
 expect_equal(r$data$state, "DISPATCHED", "dispatch state returned")
 expect_equal(http_env$last_url,
-             "http://action-node-1:3835/api/v1/agent/actions/reboot",
-             "request goes to the agent action endpoint on port 3835")
+             "http://action-node-1:3837/api/host-reboot",
+             "request goes to the updater endpoint on port 3837")
 expect_equal(http_env$last_body$operation, "host.reboot",
              "fixed operation host.reboot is sent — never a shell string")
 expect(!is.null(http_env$last_body$request_id), "request_id present")

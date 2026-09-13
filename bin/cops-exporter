@@ -7,7 +7,7 @@ working: it forwards every argument to ``cops-agent`` and preserves the old
 ``--port/--address`` serve semantics plus all COPS_EXPORTER_* environment
 variables (which AgentConfig still honors).
 
-Scheduled for removal once the RPM + cops-agent.service rollout completes.
+Kept as a pip console script too — removal once every node runs the pip stack.
 """
 
 import os
