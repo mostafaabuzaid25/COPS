@@ -1,0 +1,112 @@
+---
+name: cops-ops
+trigger: fleet operations / agent migration / node updates / live verification
+description: Operational runbook for the COPS agent platform — ports, edges, fleet migration, update flow, live debugging. Use when deploying, migrating, updating, or debugging agents on real nodes.
+---
+
+# COPS ops runbook
+
+## Safety (hard rules)
+
+- **Never reboot/shutdown/power-cycle** any server or VM — mocks/dry-run only.
+- Default live test node: `comp340` (canonical `compt340`). Fleet/other
+  nodes need explicit user approval.
+- Repo changes are free; external changes (services, /etc, packages,
+  systemd, firewall) need approval. Read-only inspection is always fine.
+
+## Ports and edges
+
+| What | Where |
+|---|---|
+| Agent HTTPS API (mTLS) | node `:3835` |
+| Updater HTTPS API (mTLS) | node `:3837` — `/api/update-agent`, `/api/job-status`, `/api/health` |
+| Management edge | `:3836` — install.sh, enroll, heartbeat, key-gated `/pypi/simple` |
+
+**Two edge fabrics exist.** `hpcmgmt1` = `192.168.207.215`, `hpcmgmt1t` =
+`192.168.223.215`. `compt*`/`gput*`/`rds*`/`aisc*`/`sdle*` nodes reach
+**only `hpcmgmt1t:3836`** — a `curl (7)/(28)` to `.207` means wrong edge,
+not a dead node. Always read the node's `/etc/cops-agent/agent.yml`
+`server:` before assuming reachability; pass `-s https://hpcmgmt1t:3836`
+to `cops-agent-deploy` for those nodes.
+
+## Node naming
+
+Inventory is canonical: `comptNNN`, `gputNNN`, `compNNN`, `gpuNNN`.
+Stale aliases seen: `compNNNt` ↔ `comptNNN`, `gpuNNNt` ↔ `gputNNN`,
+`compNNN` (agent-id digits) ↔ `comptNNN` (asset). TLS SANs cover the
+canonical name — `curl https://comp340` fails, `compt340` works.
+Junk rows exist (`ssh_host=root`, NA inventory_name with os_hostname
+set) — fall back `ssh_host → inventory_name → os_hostname`, normalize
+`*t` suffixes, skip unresolvable names.
+
+## Update flow
+
+UI/API → `cops_svc_agent_update` → registry job (`upd-…`) → mint
+short-TTL `repo_key` → mTLS POST to updater `:3837/api/update-agent`
+→ staged transient systemd unit → `pip install --upgrade` via keyed
+index → import check → agent restart → liveness loop → persist job in
+`/var/lib/cops-updater/jobs` → mgmt reconcile via `/api/job-status` +
+heartbeat evidence → SUCCESS.
+
+Fallback (API unreachable / RPM node): SSH `install.sh --migrate`
+worker — preserves `/etc/cops-agent` + `agent_id` + certs, removes
+`cops-target-agent` RPM + `cops-privd`, installs pip `cops-agent` +
+`cops-updater`, writes units, starts both.
+
+Lifecycle: QUEUED DISPATCHED ACCEPTED DOWNLOADING INSTALLING RESTARTING
+VERIFYING → SUCCESS | FAILED | UNCONFIRMED | ROLLED_BACK.
+
+## Fleet migration
+
+```bash
+# list legacy (RPM-era) agents — RPM versions contain "-0.dev"
+# hosts on the .223 fabric need -s https://hpcmgmt1t:3836
+xargs -a hosts.txt ./bin/cops-agent-deploy --migrate -P 30 [-t 600] [-s EDGE]
+```
+
+`cops-agent-deploy`: `-P` parallel (30), `-t` per-host timeout,
+ConnectTimeout=20s. Mints one shared repo key; `install.sh` is fetched
+from `-s EDGE` then run with `--migrate`.
+
+## Debugging patterns (hard-won)
+
+1. **Verify end-state, not liveness** — `systemctl is-active cops-agent`
+   credits the OLD agent. Migration success = `cops-agent` AND
+   `cops-updater` active + `rpm -q cops-target-agent` absent + version
+   match. Same in R: a "healthy" heartbeat at the wrong version is NOT
+   success — compare `installed_version` (normalize `1.1.0-0.devN` ≡
+   `1.1.0.devN`) to the desired/resolved version.
+2. **"latest" is a moving target** — resolve via
+   `cops_agent_latest_published()` (memoized) against published wheels,
+   never compare the literal string.
+3. **Bounded queries starve** — `LIMIT`/`head()` without ORDER BY
+   processes the same subset forever; order FIFO by oldest item.
+4. **Check the envelope** — updater replies `{ok,data:{job}}`; reading
+   `res$output$job` silently yields NULL forever.
+5. **Edge serves `files/install.sh`** — not the repo-root copy;
+   `cops-repo-publish` installs it atomically.
+6. **Half-applied runs happen** — assert migrated end-state remotely
+   and retry once (the worker does; `cops-agent-deploy` re-run is
+   idempotent and safe).
+7. **Transient edge overload** — 30-way `curl` bursts to `:3836` cause
+   connect timeouts; retry failures at `-P 10`.
+8. **Journal/identity** — update jobs mirror to `jobs.jsonl` via
+   `cops_agent_update_journal` inside `cops_agent_update_job_state`
+   (single choke point); headless paths need `R/job_store.R` sourced.
+9. **Host-key changed** = possible re-image — report it; never auto-fix
+   `known_hosts`.
+
+## Live verification snippets
+
+```bash
+# updater health + job record (mTLS client cert)
+curl -sk --cert /etc/cops/agent-ca/mgmt.crt --key /etc/cops/agent-ca/mgmt.key \
+  https://NODE:3837/api/health
+# node state
+ssh NODE 'systemctl is-active cops-agent cops-updater; \
+  rpm -q cops-target-agent 2>/dev/null; cops-agent --version'
+# registry state (headless R)
+Rscript --vanilla -e 'source("R/utils.R"); source("R/site.R");
+  source("R/identity/identity_registry.R"); source("R/api_client.R");
+  source("R/agent_store.R"); a <- cops_agent_fleet(); ...'
+```

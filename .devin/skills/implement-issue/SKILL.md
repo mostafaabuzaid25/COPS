@@ -5,49 +5,29 @@ description: Implements a GitHub issue end-to-end. Use when asked to implement, 
 compatibility: Requires the `gh` CLI and an authenticated GitHub session.
 ---
 
-# Implement a GitHub issue
+# Implement a GitHub issue (COPS)
 
-This skill wraps the Standard Workflow defined in `AGENTS.md`. Run the steps below before and after that workflow.
+## Before
 
-## Before the standard workflow
+1. `gh issue view {number}` — read the issue fully, including comments.
+   If `gh` isn't authenticated, stop and ask the user.
+2. Check the branch: if on the default branch, ask before creating
+   `fix-{number}-{short_desc}` (snake_case, hyphen-separated) — COPS does
+   not auto-branch/commit.
+3. Locate the code with the search tools; read `AGENTS.md` gotchas first.
 
-**A. Read the issue in full:**
+## During
 
-```bash
-gh issue view {number}
-```
+Follow `AGENTS.md`: source files load via `R/app_sources.R` order;
+tests are `Rscript --vanilla tests/test-*.R`; keep the working tree
+clean of unrelated changes (`config/racks.csv` is live-mutated).
 
-If `gh` is not authenticated, stop and ask the user to authenticate before continuing.
+Verify via the ladder: unit test → headless `bin/cops-collect` →
+read-only live → `comp340` → batch.
 
-**B. Check/create the branch:**
+## After
 
-- If on `main`: `usethis::pr_init("fix-{number}-{description}")`
-- Branch format: `fix-{number}-{description}`
-  - Parts separated by hyphens; `{description}` uses snake_case
-  - Example: `fix-42-validate_input`
-- If a branch already exists for this issue, check it out instead
-
-## Run the Standard Workflow from AGENTS.md
-
-Steps 1–9 of the Standard Workflow are the core development loop.
-
-## After the standard workflow
-
-**C. Commit and push:**
-
-1. Review commits already on this branch (not on `main`) — these are all part of the same PR and should inform the PR description:
-   ```bash
-   git log main..HEAD --oneline
-   ```
-2. Stage and commit all changes:
-   ```bash
-   git add -A
-   git commit -m "{short imperative summary}"
-   ```
-3. Push and open the PR:
-   ```bash
-   gh pr create --fill
-   ```
-   Use `--title` and `--body` explicitly if `--fill` produces an inadequate description.
-
-This step may be overridden — the user may ask you to stop before committing, handle the push themselves, or complete only part of the workflow. Always follow explicit user instructions over these defaults.
+- Report `git status` + `git diff` summary — do **not** commit/push
+  unless explicitly asked.
+- Update docs/SVGs/`AGENTS.md` if behavior or architecture changed.
+- Reference the issue in your summary (`Implements #NNN`).
