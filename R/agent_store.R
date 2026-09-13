@@ -656,6 +656,14 @@ cops_agent_fleet <- function(con = NULL) {
       c("Retired", "Enrollment Pending", "No Agent", "Updating",
         "Update Failed", "Offline")
     assets$state_label[unplaced] <- "Unplaced"
+    # Retired asset whose row is still in runtime racks.csv — a visible
+    # operator inconsistency, never an implicit recommission.
+    if ("inventory_present" %in% names(assets)) {
+      rip <- tolower(cops_or_dash(assets$lifecycle_state, "")) == "retired" &
+        !is.na(assets$inventory_present) &
+        suppressWarnings(as.integer(assets$inventory_present)) == 1L
+      assets$state_label[rip] <- "Retired / Inventory Present"
+    }
   }
   assets
 }
@@ -680,16 +688,14 @@ cops_agent_thresholds <- function() {
 #' Human fleet status badge.
 cops_agent_status_label <- function(a) {
   status <- as.character(a$status %||% "enrollment_pending")
-  last_seen <- as.POSIXct(a$last_seen %||% NA,
-                          format = "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+  last_seen <- cops_registry_time(a$last_seen)
   age <- if (is.na(last_seen)) Inf else
     as.numeric(difftime(Sys.time(), last_seen, units = "secs"))
   dv <- as.character(a$desired_version %||% "")
   iv <- as.character(a$installed_version %||% "")
   if (is.na(dv)) dv <- ""
   if (is.na(iv)) iv <- ""
-  cert_exp <- as.POSIXct(a$certificate_expiry %||% NA,
-                         format = "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
+  cert_exp <- cops_registry_time(a$certificate_expiry)
   cert_days <- if (is.na(cert_exp)) Inf else
     as.numeric(difftime(cert_exp, Sys.time(), units = "days"))
   upd <- as.character(a$last_update_result %||% "")

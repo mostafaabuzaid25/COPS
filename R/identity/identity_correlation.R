@@ -47,45 +47,49 @@ cops_correlate_agent_identity <- function(identity, source_host = "",
   on.exit(if (own) cops_registry_close(con))
 
   agent_id <- cops_registry_str(identity$agent_id)
-  asset_id <- NULL
-  evidence <- character(0)
-
-  # 1. agent_id
-  if (!is.na(agent_id)) {
-    rows <- cops_registry_find_asset("agent_id", agent_id, con)
-    if (length(rows)) { asset_id <- rows[[1]]$asset_id; evidence <- "agent_id" }
-  }
-  # 2. machine_id_hash
   mid <- cops_registry_str(identity$asset$machine_id_hash)
-  if (is.null(asset_id) && !is.na(mid)) {
-    rows <- cops_registry_find_asset("machine_id_hash", mid, con)
-    if (length(rows)) { asset_id <- rows[[1]]$asset_id; evidence <- "machine_id_hash" }
-  }
-  # 3. product_uuid
   puuid <- cops_registry_str(identity$asset$product_uuid)
-  if (is.null(asset_id) && !is.na(puuid)) {
-    rows <- cops_registry_find_asset("product_uuid", puuid, con)
-    if (length(rows)) { asset_id <- rows[[1]]$asset_id; evidence <- "product_uuid" }
+  serial <- cops_registry_str(
+    identity$asset$serial %||% identity$asset$chassis_serial)
+
+  # Strong physical evidence is collected independently: a heartbeat stub
+  # that owns agent_id must never mask the commissioned asset these facts
+  # select.
+  phys_id <- NULL; evidence <- character(0)
+  find1 <- function(col, val) {
+    if (is.na(val) || !nzchar(val)) return(NULL)
+    rows <- cops_registry_find_asset(col, val, con)
+    if (length(rows)) rows[[1]]$asset_id else NULL
   }
-  # 4. hardware serial / chassis serial — strong when non-generic
-  serial <- cops_registry_str(identity$asset$serial %||% identity$asset$chassis_serial)
-  if (is.null(asset_id) && cops_serial_is_strong(serial)) {
-    rows <- cops_registry_find_asset("serial", serial, con)
-    if (length(rows)) { asset_id <- rows[[1]]$asset_id; evidence <- "serial" }
+  if (is.null(phys_id) && !is.na(mid)) {
+    phys_id <- find1("machine_id_hash", mid)
+    if (!is.null(phys_id)) evidence <- "machine_id_hash"
   }
-  # 5. verified BMC relationship: the agent reports a BMC address already
-  # bound to an asset (from racks.csv or the bmc-map migration).  BMC alone
-  # is not proof — it only selects the expected asset; stronger facts above
-  # still win, and a blank/generic report is ignored.
-  if (is.null(asset_id)) {
+  if (is.null(phys_id) && !is.na(puuid)) {
+    phys_id <- find1("product_uuid", puuid)
+    if (!is.null(phys_id)) evidence <- "product_uuid"
+  }
+  if (is.null(phys_id) && cops_serial_is_strong(serial)) {
+    phys_id <- find1("serial", serial)
+    if (!is.null(phys_id)) evidence <- "serial"
+  }
+  # Verified BMC relationship: the agent reports a BMC address already
+  # bound to an asset (racks.csv or the bmc-map migration).  BMC alone is
+  # not proof — it only selects the expected asset; blank/generic reports
+  # are ignored.
+  if (is.null(phys_id)) {
     bmc_ip <- cops_registry_str(
       identity$bmc$ip %||% identity$bmc$address %||% identity$bmc_ip)
     if (!is.na(bmc_ip) && grepl("^[0-9.]+$", bmc_ip)) {
-      rows <- cops_registry_find_asset("bmc_ip", bmc_ip, con)
-      if (length(rows)) { asset_id <- rows[[1]]$asset_id; evidence <- "bmc" }
+      phys_id <- find1("bmc_ip", bmc_ip)
+      if (!is.null(phys_id)) evidence <- "bmc"
     }
   }
-  # 6. alias hits on FQDN/hostname/IPs
+
+  agent_holder <- if (!is.na(agent_id)) find1("agent_id", agent_id) else NULL
+
+  asset_id <- phys_id %||% agent_holder
+  if (!is.null(asset_id) && is.null(phys_id)) evidence <- "agent_id"
   if (is.null(asset_id)) {
     for (cand in cops_identity_alias_candidates(identity)) {
       hit <- cops_registry_alias_lookup(cand, con)
@@ -94,14 +98,13 @@ cops_correlate_agent_identity <- function(identity, source_host = "",
       }
     }
   }
-  # 5. inventory row by hostname/ip columns
   inv <- NULL
   if (is.null(asset_id)) {
     inv <- cops_identity_match_inventory(identity)
     if (!is.null(inv)) {
-      asset_id <- cops_registry_find_asset(
+      hit <- cops_registry_find_asset(
         "inventory_name", as.character(inv$hostname), con)
-      asset_id <- if (length(asset_id)) asset_id[[1]]$asset_id else NULL
+      asset_id <- if (length(hit)) hit[[1]]$asset_id else NULL
       if (!is.null(asset_id)) evidence <- "inventory"
     }
   }
@@ -112,21 +115,18 @@ cops_correlate_agent_identity <- function(identity, source_host = "",
   }
 
   # The agent may have heartbeated before correlation and parked its
-  # agent_id on a stub asset.  When evidence now selects a different asset
-  # (e.g. the commissioned inventory row), merge the stub in so there is
-  # exactly ONE asset per physical machine.
-  if (!is.na(agent_id) && exists("cops_asset_merge", mode = "function")) {
-    holders <- cops_registry_find_asset("agent_id", agent_id, con)
-    for (h in holders) {
-      if (!identical(h$asset_id, asset_id))
-        cops_asset_merge(asset_id, h$asset_id,
-                         evidence = evidence, con = con)
-    }
+  # agent_id on a stub asset.  When strong evidence now selects a different
+  # asset (e.g. the commissioned inventory row), merge the stub in so there
+  # is exactly ONE asset per physical machine.
+  if (!is.null(phys_id) && !is.null(agent_holder) &&
+      !identical(phys_id, agent_holder) &&
+      exists("cops_asset_merge", mode = "function")) {
+    cops_asset_merge(phys_id, agent_holder, evidence = evidence, con = con)
   }
 
   # Merge discovered fields (provenance-tracked; losers skipped).
   os_i <- identity$os %||% list()
-  agent <- identity$agent %||% list()
+  agent <- identity[["agent"]] %||% list()  # $ would partial-match agent_id
   fields <- list(
     asset_id = asset_id,
     agent_id = agent_id,
@@ -146,6 +146,9 @@ cops_correlate_agent_identity <- function(identity, source_host = "",
     status = "registered"
   )
   if (!is.null(inv)) fields$inventory_name <- cops_registry_str(inv$hostname)
+  # Absent fields must not erase inventory/locked values.
+  fields <- Filter(function(v) !is.null(v) &&
+    !(is.character(v) && length(v) == 1L && is.na(v)), fields)
   cops_registry_upsert_asset(fields, con)
 
   # Provenance for every discovered durable fact.

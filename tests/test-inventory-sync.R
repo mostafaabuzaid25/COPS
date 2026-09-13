@@ -31,6 +31,7 @@ source(file.path(repo, "R", "utils.R"))
 source(file.path(repo, "R", "api_client.R"))
 source(file.path(repo, "R", "rack_config.R"))
 source(file.path(repo, "R", "identity", "identity_registry.R"))
+source(file.path(repo, "R", "asset_lifecycle.R"))
 source(file.path(repo, "R", "agent_store.R"))
 
 expect <- function(ok, message) if (!isTRUE(ok)) stop(message, call. = FALSE)
@@ -134,8 +135,9 @@ expect_equal(on_disk3$profile[1], "gpu",
              "stale configured profile overwritten by agent on migration")
 expect(!("type" %in% names(on_disk3)), "type stays absent")
 
-# Self-registration: an enrolled agent with no inventory row gets an
-# initial record appended (hostname + agent profile; placement blank).
+# NO self-registration: a live agent matching no inventory row stays
+# UNPLACED in the registry and must NEVER append to runtime racks.csv —
+# commissioning is an explicit operator action.
 con <- cops_registry_db(); cops_registry_init(con)
 cops_registry_upsert_asset(list(
   asset_id = "node-selfreg1", agent_id = "agent-comp555",
@@ -147,22 +149,33 @@ cops_registry_close(con)
 frame4 <- cops_inventory_frame(csv)
 on_disk4 <- read.csv(csv, stringsAsFactors = FALSE, check.names = FALSE)
 new_row <- on_disk4[on_disk4$hostname == "comp555", , drop = FALSE]
-expect(nrow(new_row) == 1L, "enrolled agent self-registers an inventory row")
-expect_equal(new_row$profile, "cpu", "self-registered row carries agent profile")
-expect(!nzchar(trimws(new_row$rack %||% "")),
-       "self-registered row leaves placement for the operator")
-expect_equal(frame4$agent_asset_id[frame4$hostname == "comp555"],
-             "node-selfreg1", "agent linkage carried on the frame")
-expect(nzchar(frame4$agent_state[frame4$hostname == "comp555"]),
-       "live agent state carried on the frame")
+expect(nrow(new_row) == 0L,
+       "unmatched live agent never self-commissions into racks.csv")
+con <- cops_registry_db(); cops_registry_init(con)
+sc555 <- cops_asset_scope(cops_registry_get_asset("node-selfreg1", con))
+cops_registry_close(con)
+expect(isTRUE(sc555$unplaced) && !isTRUE(sc555$in_inventory),
+       "unmatched agent is UNPLACED — registry-visible, not inventory")
 
-# Re-load: the appended row is now matched — no churn, no duplicate.
+# Explicit commissioning path: the operator adds the row, reconcile binds
+# the same asset (alias match), and the file is then stable.
+writeLines(c(readLines(csv),
+             "comp555,RACK-01,30,1,cpu,,root,open"), csv)
+con <- cops_registry_db(); cops_registry_init(con)
+cops_inventory_reconcile(
+  read.csv(csv, stringsAsFactors = FALSE, check.names = FALSE),
+  actor = "operator", con = con)
+a555 <- cops_registry_get_asset("node-selfreg1", con)
+cops_registry_close(con)
+expect(isTRUE(as.integer(a555$in_inventory) == 1L) &&
+         identical(cops_registry_str(a555$rack), "RACK-01"),
+       "explicit commissioning places the same durable asset")
 mtime2 <- file.info(csv)$mtime
 Sys.sleep(0.05)
 frame5 <- cops_inventory_frame(csv)
 expect(identical(file.info(csv)$mtime, mtime2),
-       "self-registered row is stable on reload")
-expect_equal(sum(on_disk4$hostname == "comp555"), 1L,
-             "no duplicate self-registration")
+       "commissioned row is stable on reload")
+expect_equal(sum(read.csv(csv, stringsAsFactors = FALSE)$hostname ==
+                 "comp555"), 1L, "no duplicate inventory rows")
 
 cat("inventory sync tests: OK\n")

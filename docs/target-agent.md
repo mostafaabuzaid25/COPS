@@ -390,9 +390,11 @@ agent restart.  The next heartbeat reports
 the new profile, which `cops_inventory_agent_sync` persists back to
 `racks.csv`.  API equivalents: `POST /api/v1/agents/<id>/profile` or
 `bin/cops-collect agent-set-profile '{"asset_id":"…","profile":"gpu"}'`.
-An enrolled agent that matches no inventory row self-registers — a
-record is appended with its hostname + agent profile/type, and shows
-needs-attention until an operator assigns physical placement.
+An enrolled agent that matches no inventory row stays **UNPLACED** in
+the registry and Agent Management — it never appends itself to the
+runtime racks.csv.  The operator explicitly commissions it (Config >
+Racks > Commission), which assigns rack/RU placement and inventory
+membership to the same durable asset_id.
 
 Remote UI instances (OnDemand on other hosts) auto-detect an empty local
 registry and read the fleet through the edge listener's read-only

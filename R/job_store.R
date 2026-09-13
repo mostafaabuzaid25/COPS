@@ -210,3 +210,13 @@ cops_jobs_journal_compact <- function(path = cops_job_journal_path()) {
   }, error = function(e) { tryCatch(unlink(tmp), error = function(e2) NULL) })
   invisible(TRUE)
 }
+
+#' ONE shared idempotency-key format: "<domain>.<action>:<target>[:<qualifier>]".
+#' Every async action site must use this helper so duplicate-click dedupe is
+#' consistent across power, slurm, updates, retire/recommission, and bulk ops.
+cops_job_idem_key <- function(action, target = "global", qualifier = NULL) {
+  key <- paste0(action, ":", tolower(as.character(target)))
+  if (!is.null(qualifier) && nzchar(as.character(qualifier)))
+    key <- paste0(key, ":", as.character(qualifier))
+  key
+}

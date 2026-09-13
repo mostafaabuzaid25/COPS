@@ -459,7 +459,8 @@ cops_registry_add_alias <- function(asset_id, alias, source = "discovered",
                                     kind = NULL, interface = NULL,
                                     verified = NULL, active = NULL) {
   alias <- tolower(trimws(cops_registry_str(alias) %||% ""))
-  if (!nzchar(alias) || alias == "na") return(invisible(FALSE))
+  if (is.na(alias) || !nzchar(alias) || alias == "na")
+    return(invisible(FALSE))
   own <- is.null(con)
   if (own) { con <- cops_registry_db(); cops_registry_init(con) }
   on.exit(if (own) cops_registry_close(con))
@@ -490,21 +491,6 @@ cops_registry_add_alias <- function(asset_id, alias, source = "discovered",
            act, now, now, now))
   }
 
-  if (nrow(own_rows)) {
-    # Same asset already claims this alias — refresh; reactivate only when
-    # the claim is active and no other asset holds the active row.
-    can_activate <- active == 1L &&
-      (!nrow(active_row) || active_row$asset_id[1] == asset_id)
-    cops_registry_exec(con,
-      "UPDATE aliases SET kind = ?, source = ?, confidence = ?,
-         verified = MAX(verified, ?), last_seen = ?,
-         active = CASE WHEN ? THEN 1 ELSE active END
-       WHERE alias = ? AND asset_id = ?",
-      list(kind, source, confidence, verified, now,
-           as.integer(can_activate), alias, asset_id))
-    return(invisible(TRUE))
-  }
-
   if (nrow(active_row) && active_row$asset_id[1] != asset_id) {
     # Another asset holds the ACTIVE alias.  Strong evidence transfers
     # ownership (old row goes inactive + journaled); weak evidence is
@@ -528,6 +514,32 @@ cops_registry_add_alias <- function(asset_id, alias, source = "discovered",
     } else {
       insert_row(0L)
     }
+    return(invisible(TRUE))
+  }
+
+  if (nrow(own_rows)) {
+    # Same asset already claims this alias — refresh; reactivate only when
+    # no other asset holds the active row.
+    can_activate <- active == 1L &&
+      (!nrow(active_row) || active_row$asset_id[1] == asset_id)
+    own_active <- own_rows[own_rows$active == 1L, , drop = FALSE]
+    if (can_activate && !nrow(own_active)) {
+      # Only an inactive historical claim exists — insert a fresh active
+      # row rather than resurrecting the historical one.
+      insert_row(1L)
+      return(invisible(TRUE))
+    }
+    # Only the currently-active own row may be reactivated — an asset can
+    # hold inactive historical rows for the same alias, and promoting them
+    # would collide on the one-active-alias invariant.
+    cops_registry_exec(con,
+      "UPDATE aliases SET kind = ?, source = ?, confidence = ?,
+         verified = MAX(verified, ?), last_seen = ?,
+         active = CASE WHEN ? THEN 1 ELSE active END
+       WHERE alias = ? AND asset_id = ? AND (active = 1 OR ? = 0)",
+      list(kind, source, confidence, verified, now,
+           as.integer(can_activate), alias, asset_id,
+           as.integer(can_activate)))
     return(invisible(TRUE))
   }
 
@@ -640,3 +652,13 @@ cops_registry_provenance_get <- function(asset_id, field = NULL, con = NULL) {
   }
 }
 
+
+#' Parse registry timestamps — accepts both second and millisecond forms.
+cops_registry_time <- function(x) {
+  x <- cops_registry_str(x)
+  if (is.na(x) || !nzchar(x)) return(as.POSIXct(NA))
+  suppressWarnings(tryCatch(as.POSIXct(x, tz = "UTC",
+    tryFormats = c("%Y-%m-%dT%H:%M:%OSZ", "%Y-%m-%dT%H:%M:%SZ",
+                   "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S")),
+    error = function(e) as.POSIXct(NA)))
+}

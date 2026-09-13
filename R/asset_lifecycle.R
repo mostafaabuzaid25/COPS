@@ -284,12 +284,16 @@ cops_asset_recommission <- function(asset_id, actor = "", con = NULL) {
     id = job_id, job_id = job_id, type = "asset", target = asset_id,
     command = "RECOMMISSION", actor = actor, requested_by = actor,
     status = "done", state = "done", progress = 1,
-    idempotency_key = paste0("asset.recommission:", asset_id),
+    idempotency_key = cops_job_idem_key("asset.recommission", asset_id),
     created_at = Sys.time(), started_at = Sys.time(),
     updated_at = Sys.time(), finished_at = Sys.time(),
     message = "asset recommissioned")), error = function(e) NULL)
+  # If the row is still in runtime racks.csv (the RETIRED/INVENTORY
+  # PRESENT inconsistency), recommission restores inventory membership.
+  still_present <- isTRUE(as.integer(a$inventory_present %||% 0L) == 1L)
   cops_registry_upsert_asset(list(
     asset_id = asset_id, lifecycle_state = "active",
+    in_inventory = if (still_present) 1L else 0L,
     status = if (is.na(cops_registry_str(a$agent_id)))
       "inventory_only" else "registered"), con)
   cur <- cops_registry_get_asset(asset_id, con)
@@ -311,9 +315,7 @@ cops_agent_live <- function(asset_row, stale_sec = NULL, offline_sec = NULL) {
     stale_sec <- stale_sec %||% th$stale_sec
     offline_sec <- offline_sec %||% th$offline_sec
   }
-  seen <- suppressWarnings(as.POSIXct(
-    cops_registry_str(asset_row$last_seen),
-    format = "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"))
+  seen <- cops_registry_time(asset_row$last_seen)
   if (is.na(seen)) return(FALSE)
   difftime(Sys.time(), seen, units = "secs") <= offline_sec
 }
@@ -356,9 +358,11 @@ cops_assets_scope <- function(assets, now = Sys.time(),
   }
   inv <- !is.na(assets$in_inventory) &
          suppressWarnings(as.integer(assets$in_inventory)) == 1L
-  seen <- suppressWarnings(as.POSIXct(
+  seen <- suppressWarnings(tryCatch(as.POSIXct(
     ifelse(is.na(assets$last_seen), "", as.character(assets$last_seen)),
-    format = "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"))
+    tz = "UTC",
+    tryFormats = c("%Y-%m-%dT%H:%M:%OSZ", "%Y-%m-%dT%H:%M:%SZ")),
+    error = function(e) rep(as.POSIXct(NA), nrow(assets))))
   live <- !is.na(seen) &
           as.numeric(difftime(now, seen, units = "secs")) <= offline_sec
   strv <- function(x) ifelse(is.na(x), "", tolower(as.character(x)))
@@ -480,7 +484,9 @@ cops_asset_merge <- function(primary_id, duplicate_id, evidence = "",
     in_inventory = 0L, inventory_present = 0L, agent_id = NULL), con)
   # agent_id NULL would skip the column — clear it explicitly.
   cops_registry_exec(con,
-    "UPDATE assets SET agent_id = NULL, last_seen = NULL WHERE asset_id = ?",
+    "UPDATE assets SET agent_id = NULL, last_seen = NULL,
+       machine_id_hash = NULL, product_uuid = NULL, serial = NULL
+     WHERE asset_id = ?",
     list(duplicate_id))
 
   note <- sprintf("merged into %s (%s)", primary_id, evidence)

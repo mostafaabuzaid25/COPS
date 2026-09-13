@@ -269,10 +269,13 @@ expect(grepl("agent_reboot", dr_drained, fixed = TRUE) &&
 # 8. Issues integration
 # ---------------------------------------------------------------------------
 con <- cops_registry_db(); cops_registry_init(con)
+# Commissioned inventory asset (racks.csv authority) with a bound agent
+# that has gone offline — exactly the "offline managed asset can alert" case.
 cops_registry_upsert_asset(list(
   asset_id = "node-dead01", inventory_name = "dead01",
   profile = "compute", status = "registered",
-  last_seen = format(Sys.time() - 7200, "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
+  in_inventory = 1L, inventory_present = 1L,
+  last_seen = format(Sys.time() - 90000, "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
   last_update_result = ""), con)
 cops_registry_close(con)
 issues <- cops_agent_issues()

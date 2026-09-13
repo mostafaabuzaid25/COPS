@@ -319,7 +319,10 @@ journalctl -u cops-hpc-ops-websockify -f
   provenance, and append-only `asset_history` (temporal inventory).
   There is no identity-conflict runtime: the agent is authoritative and
   losing values are skipped.  `cops_asset_scope()` is the single
-  active-scope contract (in_inventory OR live agent, minus retired).
+  active-scope contract (in_inventory OR live agent, minus
+  retired/merged).  Retired assets never auto-recommission — only
+  `cops_asset_recommission()` reactivates them; a retired row still
+  present in racks.csv shows `Retired / Inventory Present`.
 - `R/agent_store.R`: enrollment tokens (one-shot, sha256-stored), COPS CA
   signing, heartbeats, fleet, update jobs, releases.
 - Services: `R/services/{agent_service,agent_update_service,
@@ -470,10 +473,13 @@ journalctl -u cops-hpc-ops-websockify -f
   Idempotent (no rewrite once synced).  **Live agents only** —
   `cops_inventory_agent_live()` (status not pending/revoked/offline and
   last_seen within 3600s) gates every CSV write; offline agents are
-  ignored entirely.  A live agent whose names match no row
-  self-registers: a record with its `os_hostname` + agent profile is
-  appended (placement/BMC blank, renders needs-attention).  A row matched
-  only via an alias adopts the agent's `os_hostname` as its hostname.
+  ignored entirely.  A live agent whose names match no row stays
+  UNPLACED in the registry — `cops_inventory_agent_sync()` NEVER appends
+  production inventory rows; runtime racks.csv is manually maintained and
+  commissioning is an explicit operator action (`commission_run` /
+  `cops_inventory_apply_row`).  The committed repo `racks.csv` is a
+  mock/example file, not production authority.  A row matched via an
+  existing alias adopts the agent's `os_hostname` as its hostname.
   Live linkage rides the frame as `agent_id`/`agent_asset_id`/
   `agent_state` (`COPS_INVENTORY_AGENT_COLS`, never written to the CSV).
   The "Sync live agents" toolbar button forces a rebuild pass.

@@ -80,15 +80,20 @@ sc_ghost <- cops_asset_scope(ghost)
 expect(!isTRUE(sc_ghost$alertable), "registry-only ghost is not alertable")
 expect(!isTRUE(sc_ghost$observable_now), "ghost is not observable_now")
 
-# Retire + recommission same physical asset
+# Retire: reconcile must NOT auto-recommission — explicit operation only.
 cops_asset_retire(a$asset_id, actor = "tester", con = con)
 a <- cops_registry_get_asset(a$asset_id, con)
 expect_equal(cops_registry_str(a$lifecycle_state), "retired", "retired")
 cops_inventory_reconcile(racks, actor = "tester", con = con)
 a2 <- cops_registry_get_asset(a$asset_id, con)
 expect(identical(a2$asset_id, a$asset_id) &&
+         cops_registry_str(a2$lifecycle_state) == "retired",
+       "retired asset stays retired through reconcile")
+cops_asset_recommission(a$asset_id, actor = "tester", con = con)
+a2 <- cops_registry_get_asset(a$asset_id, con)
+expect(identical(a2$asset_id, a$asset_id) &&
          cops_registry_str(a2$lifecycle_state) == "active",
-       "recommission reuses durable asset_id")
+       "explicit recommission reuses durable asset_id")
 expect("recommissioned" %in% cops_asset_history(a$asset_id, con)$change_type,
        "recommission recorded")
 
@@ -175,6 +180,209 @@ roll <- cops_job_parent_rollup("p-1")
 expect_equal(roll$done, 1L, "parent done count derived from children")
 expect_equal(roll$status, "running", "parent stays running until all finish")
 expect_equal(roll$progress, 0.75, "parent progress is mean of children")
+
+# --- G. Inventory ownership: an unmatched agent cannot self-commission ----
+source(file.path(repo, "R", "rack_config.R"))
+cops_agent_heartbeat(list(agent_id = "agent-new1", hostname = "node-new",
+  addresses = list("10.9.9.9"), version = "1.0.0"))
+new_asset <- cops_registry_get_asset(
+  cops_registry_alias_lookup("node-new", con)$asset_id, con)
+expect(!is.null(new_asset$asset_id), "unmatched agent registered")
+csv_before <- readLines(Sys.getenv("COPS_RACKS"))
+cops_inventory_frame(Sys.getenv("COPS_RACKS"))
+csv_after <- readLines(Sys.getenv("COPS_RACKS"))
+expect(identical(csv_before, csv_after),
+       "unmatched live agent does NOT append to runtime racks.csv")
+sc <- cops_asset_scope(cops_registry_get_asset(new_asset$asset_id, con))
+expect(isTRUE(sc$unplaced), "unmatched live agent is UNPLACED")
+expect(!isTRUE(sc$in_inventory), "unmatched agent not in_inventory")
+
+# Explicit commissioning is the ONLY path into runtime inventory — the
+# operator edits runtime racks.csv, reconcile commissions the asset.
+cat("node-new,KH03,9,1,cpu,,root,open\n",
+    file = Sys.getenv("COPS_RACKS"), append = TRUE)
+cops_inventory_reconcile(cops_read_inventory(Sys.getenv("COPS_RACKS")),
+                         actor = "operator", con = con)
+sc2 <- cops_asset_scope(cops_registry_get_asset(new_asset$asset_id, con))
+expect(isTRUE(sc2$in_inventory), "explicit commissioning works")
+
+# --- H. compt340 -> comp340 regression (one asset, strong evidence) -------
+racks340 <- data.frame(hostname = "compt340", rack = "KH03", ru = "4",
+  height = "1", profile = "cpu", bmc_ip = "", bmc_user = "root",
+  bmc_check = "open", stringsAsFactors = FALSE)
+cops_inventory_reconcile(racks340, actor = "operator", con = con)
+a340 <- cops_registry_get_asset(
+  cops_registry_alias_lookup("compt340", con)$asset_id, con)
+id340 <- a340$asset_id
+# Strong identity evidence lands on the commissioned asset (BMC/serial
+# discovery path) BEFORE the agent's OS hostname is known.
+cops_registry_upsert_asset(list(asset_id = id340, serial = "SN340ABC",
+  machine_id_hash = "mid-340", product_uuid = "pu-340"), con)
+# The agent heartbeats first as comp340 (creates a stub), then correlates.
+cops_agent_heartbeat(list(agent_id = "agent-340", hostname = "comp340",
+  addresses = list("10.9.9.34"), version = "1.0.0"))
+cops_correlate_agent_identity(list(
+  agent_id = "agent-340", os = list(hostname = "comp340"),
+  asset = list(machine_id_hash = "mid-340", serial = "SN340ABC",
+               product_uuid = "pu-340"),
+  agent = list(profile = "cpu")), con = con)
+a340b <- cops_registry_get_asset(id340, con)
+expect_equal(cops_registry_str(a340b$agent_id), "agent-340",
+             "agent bound to the commissioned asset")
+expect_equal(cops_registry_str(a340b$canonical_hostname), "comp340",
+             "canonical hostname converges to agent OS name")
+expect_equal(cops_registry_str(a340b$rack), "KH03", "placement kept")
+expect_equal(cops_registry_str(a340b$ru), "4", "ru kept")
+stub <- cops_registry_find_asset("os_hostname", "comp340", con)
+stub <- stub[vapply(stub, function(x)
+  !identical(x$asset_id, id340), logical(1))]
+expect(length(stub) == 0L ||
+         all(vapply(stub, function(x)
+           cops_registry_str(x$status) == "merged", logical(1))),
+       "no second live asset for comp340")
+als340 <- cops_registry_aliases_for(id340, con)
+expect("compt340" %in% tolower(als340$alias), "compt340 remains an alias")
+
+# --- I. Alias ownership -----------------------------------------------------
+cops_registry_upsert_asset(list(asset_id = "asset-x", status = "inventory_only"), con)
+cops_registry_upsert_asset(list(asset_id = "asset-y", status = "inventory_only"), con)
+cops_registry_add_alias("asset-x", "10.0.0.20", "agent-identity",
+                        "authoritative", con, kind = "ip")
+# Weak competing claim stays inactive; ownership does not jump.
+cops_registry_add_alias("asset-y", "10.0.0.20", "heartbeat",
+                        "discovered", con, kind = "ip", verified = 0L)
+lk <- cops_registry_alias_lookup("10.0.0.20", con)
+expect_equal(lk$asset_id, "asset-x", "weak claim cannot steal active alias")
+yl <- cops_registry_aliases_for("asset-y", con)
+expect(any(yl$alias == "10.0.0.20" & yl$active == 0L),
+       "weak claim recorded inactive")
+# Strong claim transfers ownership; history preserved on both sides.
+cops_registry_add_alias("asset-y", "10.0.0.20", "agent-identity",
+                        "authoritative", con, kind = "ip", verified = 1L)
+lk2 <- cops_registry_alias_lookup("10.0.0.20", con)
+expect_equal(lk2$asset_id, "asset-y", "strong verified claim transfers alias")
+xh <- cops_asset_history("asset-x", con)
+yh <- cops_asset_history("asset-y", con)
+expect("alias_released" %in% xh$change_type, "release journaled")
+expect("alias_transferred" %in% yh$change_type, "transfer journaled")
+# Same-owner refresh is idempotent — no duplicate active rows.
+cops_registry_add_alias("asset-y", "10.0.0.20", "heartbeat",
+                        "authoritative", con, kind = "ip")
+expect(sum(cops_registry_aliases_for("asset-y", con)$alias == "10.0.0.20" &
+           cops_registry_aliases_for("asset-y", con)$active == 1L) <= 1L,
+       "no duplicate active alias rows")
+
+# --- J. Retirement ----------------------------------------------------------
+cops_asset_retire(id340, actor = "operator", con = con)
+r340 <- cops_registry_get_asset(id340, con)
+expect_equal(cops_registry_str(r340$lifecycle_state), "retired", "retired")
+# Reconcile with the row still present: no auto-recommission.
+cops_inventory_reconcile(racks340, actor = "operator", con = con)
+r340 <- cops_registry_get_asset(id340, con)
+expect_equal(cops_registry_str(r340$lifecycle_state), "retired",
+             "retired asset does not auto-recommission")
+expect(isTRUE(as.integer(r340$in_inventory) == 0L),
+       "retired asset stays out of in_inventory")
+expect(isTRUE(as.integer(r340$inventory_present) == 1L),
+       "retired-but-present inconsistency is detectable")
+expect(isTRUE(cops_asset_scope(r340)$retired_in_inventory),
+       "scope flags RETIRED/INVENTORY PRESENT")
+# Heartbeat on a retired asset writes no active lifecycle history.
+h_n <- nrow(cops_asset_history(id340, con))
+cops_agent_heartbeat(list(agent_id = "agent-340", hostname = "comp340x",
+  addresses = list("10.9.9.34"), version = "1.0.0"))
+r340 <- cops_registry_get_asset(id340, con)
+expect_equal(cops_registry_str(r340$lifecycle_state), "retired",
+             "retired heartbeat does not reactivate")
+h340 <- cops_asset_history(id340, con)
+expect(!any(h340$lifecycle_state == "active" &
+            h340$change_type == "hostname_changed" &
+            seq_len(nrow(h340)) > h_n),
+       "retired heartbeat writes no active lifecycle event")
+# Explicit recommission only.
+jid <- cops_asset_recommission(id340, actor = "operator", con = con)
+expect(!is.null(jid), "explicit recommission returns a job id")
+r340 <- cops_registry_get_asset(id340, con)
+expect_equal(cops_registry_str(r340$lifecycle_state), "active",
+             "recommission reactivates")
+
+# --- K. Serial correlation + generic guard ----------------------------------
+expect(!cops_serial_is_strong("To Be Filled By O.E.M."), "generic serial rejected")
+expect(!cops_serial_is_strong("000000"), "zero serial rejected")
+expect(cops_serial_is_strong("SN340ABC"), "real serial accepted")
+racks_s <- data.frame(hostname = "node-ser", rack = "KH03", ru = "7",
+  height = "1", profile = "cpu", bmc_ip = "", bmc_user = "root",
+  bmc_check = "open", stringsAsFactors = FALSE)
+cops_inventory_reconcile(racks_s, con = con)
+sid <- cops_registry_alias_lookup("node-ser", con)$asset_id
+cops_registry_upsert_asset(list(asset_id = sid, serial = "SN-SER-1"), con)
+cops_correlate_agent_identity(list(
+  agent_id = "agent-ser", os = list(hostname = "othername"),
+  asset = list(serial = "SN-SER-1")), con = con)
+expect_equal(cops_registry_str(cops_registry_get_asset(sid, con)$agent_id),
+             "agent-ser", "serial correlates agent to commissioned asset")
+
+# --- L. Temporal invariants ---------------------------------------------------
+open_rows <- cops_registry_query(con,
+  "SELECT asset_id, COUNT(*) n FROM asset_history
+    WHERE valid_to IS NULL GROUP BY asset_id")
+expect(all(open_rows$n == 1L), "exactly one open history row per asset")
+h_n2 <- nrow(cops_asset_history(sid, con))
+cops_inventory_reconcile(racks_s, con = con)
+expect_equal(nrow(cops_asset_history(sid, con)), h_n2,
+             "repeated reconcile is idempotent — no new history")
+# Removal closes the open row.
+racks_removed <- racks_s[racks_s$hostname != "node-ser", , drop = FALSE]
+cops_inventory_reconcile(racks_removed, con = con)
+srow <- cops_registry_get_asset(sid, con)
+expect(isTRUE(as.integer(srow$in_inventory) == 0L), "removal flagged")
+open_s <- cops_registry_query(con,
+  "SELECT COUNT(*) n FROM asset_history
+    WHERE asset_id = ? AND valid_to IS NULL", list(sid))$n
+expect(open_s <= 1L, "no overlapping open history windows")
+
+# --- M. Job log sanitization --------------------------------------------------
+cops_job_journal_write(list(id = "j-sec", job_id = "j-sec", type = "test",
+  target = "n", command = "T", status = "done", state = "done",
+  message = "connect with token=abc123secrettoken failed",
+  log = "Authorization: Bearer abc.def.ghi password=hunter2 repo-repo-deadbeef42",
+  created_at = Sys.time(), started_at = Sys.time(),
+  updated_at = Sys.time(), finished_at = Sys.time()))
+jj <- cops_job_history(10L)
+jsec <- Filter(function(j) identical(j$id, "j-sec"), jj)[[1]]
+expect(!grepl("hunter2", jsec$log, fixed = TRUE), "password redacted")
+expect(!grepl("abc.def.ghi", jsec$log, fixed = TRUE), "bearer redacted")
+expect(!grepl("abc123secrettoken", jsec$message, fixed = TRUE),
+       "token field redacted")
+expect(!grepl("repo-deadbeef42", jsec$log, fixed = TRUE), "repo key redacted")
+# Parent rollup: failed + timeout + cancelled children fail the parent.
+cops_job_journal_write(list(id = "p-2", type = "agent", target = "fleet",
+  command = "BULK", status = "running", state = "running",
+  created_at = Sys.time(), started_at = Sys.time(), updated_at = Sys.time()))
+for (k in c("done", "failed", "timeout", "cancelled"))
+  cops_job_journal_write(list(id = paste0("k-", k), parent_job_id = "p-2",
+    type = "agent", target = k, status = k, state = k, progress = 1,
+    created_at = Sys.time(), started_at = Sys.time(),
+    updated_at = Sys.time(), finished_at = Sys.time()))
+roll2 <- cops_job_parent_rollup("p-2")
+expect(!identical(roll2$status, "done"),
+       "parent with failed/timeout/cancelled children is never DONE")
+
+# --- N. Fresh DB skips obsolete tables; old DBs keep them -------------------
+db2 <- tempfile(fileext = ".sqlite")
+con2 <- DBI::dbConnect(RSQLite::SQLite(), db2)
+cops_registry_init(con2)
+tbls <- DBI::dbListTables(con2)
+expect(!"identity_conflicts" %in% tbls, "fresh DB: no identity_conflicts")
+expect(!"compat_fallbacks" %in% tbls, "fresh DB: no compat_fallbacks")
+# Simulated legacy DB keeps its tables through init.
+DBI::dbExecute(con2, "CREATE TABLE identity_conflicts (id INTEGER)")
+DBI::dbExecute(con2, "CREATE TABLE compat_fallbacks (id INTEGER)")
+cops_registry_init(con2)
+expect(all(c("identity_conflicts", "compat_fallbacks") %in%
+           DBI::dbListTables(con2)),
+       "existing obsolete tables preserved on upgrade")
+DBI::dbDisconnect(con2)
 
 cops_registry_close(con)
 cat("asset lifecycle tests: OK\n")

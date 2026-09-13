@@ -33,6 +33,7 @@ cops_agent_state_kind <- function(label) {
                "expired", "revoked")) return("bad")
   if (s %in% c("enrollment pending", "not enrolled", "unplaced",
                "uncommissioned")) return("neutral")
+  if (s %in% c("retired / inventory present")) return("warn")
   "muted"
 }
 
@@ -108,8 +109,7 @@ cops_agent_cert_state <- function(asset) {
   if (!nzchar(exp) && !nzchar(serial)) {
     return(list(label = "Not Enrolled", kind = "muted", days = NA_real_))
   }
-  t <- suppressWarnings(as.POSIXct(exp, format = "%Y-%m-%dT%H:%M:%SZ",
-                                 tz = "UTC"))
+  t <- suppressWarnings(cops_registry_time(exp))
   if (is.na(t)) return(list(label = "Unknown", kind = "muted",
                           days = NA_real_))
   days <- as.numeric(difftime(t, Sys.time(), units = "days"))
@@ -123,8 +123,7 @@ cops_agent_cert_state <- function(asset) {
 
 #' Last-seen age as a short human string.
 cops_agent_seen_age <- function(ts) {
-  t <- suppressWarnings(as.POSIXct(cops_or_dash(ts, ""),
-                                 format = "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"))
+  t <- suppressWarnings(cops_registry_time(ts))
   if (is.na(t)) return("never")
   s <- as.numeric(difftime(Sys.time(), t, units = "secs"))
   if (s < 60) return(sprintf("%d sec ago", max(0, round(s))))
@@ -1192,43 +1191,61 @@ cops_agent_history_card <- function(history = NULL) {
       tags$tbody(rows)))
 }
 
-#' The independent-identity card — the centerpiece of the agent drawer.
+#' The asset identity card — ONE canonical hostname; everything else is a
+#' fact, route, or alias with provenance, never a competing identity.
 #'
-#' Shows Inventory Name / OS Hostname / FQDN / SSH Host / Slurm Name /
-#' Slurm NodeHostName / Slurm NodeAddr / Cluster as separate identities of
-#' one asset, each with provenance.  Naming-convention transforms are never
-#' displayed.
+#' Groups: IDENTITY (asset_id, canonical hostname, profile, lifecycle,
+#' agent_id), PHYSICAL (rack/RU/height/serial/product_uuid/bmc_ip),
+#' SCHEDULER (cluster, slurm node name/hostname/addr).
 cops_agent_identity_card <- function(asset, provenance = NULL,
                                      aliases = NULL) {
   a <- asset %||% list()
   fp <- function(f) cops_agent_field_prov(provenance, f)
+  canonical <- cops_registry_str(
+    a$canonical_hostname %||% a$os_hostname %||% a$inventory_name)
+
+  ssh_route <- if (nzchar(cops_or_dash(a$ssh_host, "")))
+    sprintf("%s:%s", a$ssh_host, cops_or_dash(a$ssh_port, "22")) else ""
+
+  ident <- cops_ds_dl(list(
+    cops_agent_identity_kv("Asset ID", a$asset_id),
+    cops_agent_identity_kv("Canonical hostname", canonical,
+                           fp("os_hostname")),
+    cops_agent_identity_kv("Profile", a$profile, fp("profile")),
+    cops_agent_identity_kv("Lifecycle",
+                           toupper(cops_or_dash(a$lifecycle_state, "active"))),
+    cops_agent_identity_kv("Agent ID", a$agent_id)))
+
+  physical <- cops_ds_dl(list(
+    cops_agent_identity_kv("Inventory name", a$inventory_name,
+                           fp("inventory_name")),
+    cops_agent_identity_kv("Rack / RU",
+      if (nzchar(cops_or_dash(a$rack, "")))
+        sprintf("%s / U%s", a$rack, cops_or_dash(a$ru, "?")) else ""),
+    cops_agent_identity_kv("Height", a$height),
+    cops_agent_identity_kv("Serial", a$serial, fp("serial")),
+    cops_agent_identity_kv("Product UUID", a$product_uuid,
+                           fp("product_uuid")),
+    cops_agent_identity_kv("BMC IP", a$bmc_ip),
+    cops_agent_identity_kv("OS hostname", a$os_hostname, fp("os_hostname")),
+    cops_agent_identity_kv("FQDN", a$fqdn, fp("fqdn")),
+    cops_agent_identity_kv("SSH route (verified)", ssh_route,
+                           fp("ssh_host"))))
+
+  scheduler <- cops_ds_dl(list(
+    cops_agent_identity_kv("Cluster", a$cluster, fp("cluster")),
+    cops_agent_identity_kv("Slurm NodeName", a$slurm_name, fp("slurm_name")),
+    cops_agent_identity_kv("Slurm NodeHostName", a$slurm_hostname,
+                           fp("slurm_hostname")),
+    cops_agent_identity_kv("Slurm NodeAddr", a$slurm_addr,
+                           fp("slurm_addr"))))
 
   cops_ds_card(title = "Identity", compact = TRUE,
-    cops_ds_dl(
-      cops_agent_identity_kv("Inventory name", a$inventory_name,
-                             fp("inventory_name")),
-      cops_agent_identity_kv("OS hostname", a$os_hostname,
-                             fp("os_hostname")),
-      cops_agent_identity_kv("FQDN", a$fqdn, fp("fqdn")),
-      cops_agent_identity_kv("SSH host",
-                             if (nzchar(cops_or_dash(a$ssh_host, "")))
-                               sprintf("%s:%s", a$ssh_host,
-                                       cops_or_dash(a$ssh_port, "22"))
-                             else "", fp("ssh_host")),
-      cops_agent_identity_kv("Slurm NodeName", a$slurm_name,
-                             fp("slurm_name")),
-      cops_agent_identity_kv("Slurm NodeHostName", a$slurm_hostname,
-                             fp("slurm_hostname")),
-      cops_agent_identity_kv("Slurm NodeAddr", a$slurm_addr,
-                             fp("slurm_addr")),
-      cops_agent_identity_kv("Cluster", a$cluster, fp("cluster"))))
+    tags$h5(class = "cops-identity-group", "IDENTITY"), ident,
+    tags$h5(class = "cops-identity-group", "PHYSICAL"), physical,
+    tags$h5(class = "cops-identity-group", "SCHEDULER"), scheduler)
 }
 
-#' Action row rendered inside the node drawer Agent tab.
-#'
-#' OS reboot/shutdown live in the Maintenance tab's Operating System section
-#' where the safety interlock context is — the Agent tab only carries the
-#' update action to avoid duplicate input IDs.
 cops_agent_actions_ui <- function(asset) {
   a <- asset %||% list()
   caps <- cops_agent_capabilities(a)

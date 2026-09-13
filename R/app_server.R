@@ -1603,6 +1603,9 @@ server <- function(input, output, session) {
     if (!nzchar(cluster)) cluster <- "unassigned"
 
     # Replace any existing entry for this node, then append the new one.
+    cjob <- cops_job_add("asset", base, "COMMISSION",
+      actor = cops_or_dash(session_user(), "operator"),
+      idempotency_key = cops_job_idem_key("asset.commission", base))
     rack_file <- COPS_CONFIG$racks_file
     if (nzchar(rack_file)) {
       inventory <- cops_inventory_frame(rack_file)
@@ -1624,6 +1627,8 @@ server <- function(input, output, session) {
         stringsAsFactors = FALSE)
       inventory <- rbind(inventory, row)
       if (!cops_inventory_write(inventory, rack_file)) {
+        cops_job_update(cjob, status = "failed", progress = 1,
+                        message = "could not write inventory")
         output$commission_result <- renderUI(div(class = "cops-commission-error",
           "Could not update inventory."))
         return()
@@ -1631,6 +1636,8 @@ server <- function(input, output, session) {
       layout_trigger(layout_trigger() + 1)
     }
 
+    cops_job_update(cjob, status = "done", progress = 1,
+      message = sprintf("commissioned %s at %s U%d", base, rack, ru))
     removeModal()
     showNotification(sprintf("Commissioned %s: %s U%d (%dU, %s, %s)", base, rack, ru, height, node_profile, cluster),
                      type = "message", duration = 3)
@@ -1867,11 +1874,18 @@ server <- function(input, output, session) {
       if (!is.null(resolved)) nd <- data$nodes[[resolved]]
     }
     actor <- cops_or_dash(session_user(), "unknown")
+    rjob <- cops_job_add("asset", node, "RETIRE", actor = actor,
+      idempotency_key = cops_job_idem_key("asset.retire", node))
     result <- tryCatch(
       cops_retire_asset(node = node, inventory_path = COPS_CONFIG$racks_file,
                         snapshot = nd, actor = actor, reason = reason),
       error = function(error) error
     )
+    cops_job_update(rjob,
+      status = if (inherits(result, "error")) "failed" else "done",
+      progress = 1,
+      message = if (inherits(result, "error")) conditionMessage(result)
+                else "asset retired")
     if (inherits(result, "error")) {
       cops_audit_log("asset_retire", target = node, reason = reason,
                      result = paste("failed", conditionMessage(result)),
@@ -2141,6 +2155,10 @@ server <- function(input, output, session) {
       showNotification("Could not start restore-point capture", type = "error", duration = 5)
       return()
     }
+    proc$journal_id <- cops_job_add("snapshot",
+      cops_or_dash(current_node(), "all"), "CAPTURE RESTORE POINT",
+      actor = cops_or_dash(session_user(), ""),
+      idempotency_key = cops_job_idem_key("snapshot.capture", "all"))
     node_snapshot_capture_proc(proc)
     showNotification("Capturing a compressed restore point in the background", type = "message", duration = 4)
   }, ignoreInit = TRUE)
@@ -2153,6 +2171,12 @@ server <- function(input, output, session) {
     status <- tryCatch(proc$get_exit_status(), error = function(e) NA_integer_)
     detail <- tryCatch(paste(proc$read_all_output_lines(), collapse = " "), error = function(e) "")
     node_snapshot_capture_proc(NULL)
+    if (!is.null(proc$journal_id))
+      cops_job_update(proc$journal_id,
+        status = if (identical(status, 0L)) "done" else "failed",
+        progress = 1,
+        message = if (identical(status, 0L)) "restore point captured"
+                  else cops_truncate(detail, 180))
     if (identical(status, 0L)) {
       node_history_trigger(isolate(node_history_trigger()) + 1L)
       cops_audit_log("snapshot_restore_point_capture", target = current_node(), result = "success",
@@ -2196,8 +2220,16 @@ server <- function(input, output, session) {
                                session_token)) return()
     id <- node_restore_pending()
     if (is.null(id) || !nzchar(id)) return()
+    rjob2 <- cops_job_add("snapshot", id, "RESTORE",
+      actor = cops_or_dash(session_user(), "user"),
+      idempotency_key = cops_job_idem_key("snapshot.restore", id))
     result <- tryCatch(cops_snapshot_restore(id, actor = cops_or_dash(session_user(), "user")),
                        error = function(e) e)
+    cops_job_update(rjob2,
+      status = if (inherits(result, "error")) "failed" else "done",
+      progress = 1,
+      message = if (inherits(result, "error")) conditionMessage(result)
+                else "snapshot restored")
     if (inherits(result, "error")) {
       showNotification(conditionMessage(result), type = "error", duration = 8)
       return()
@@ -2569,6 +2601,12 @@ server <- function(input, output, session) {
     sel_loading(FALSE)
     cops_set_busy(job$node, "sel", FALSE)
     parsed <- cops_sel_async_parse(check)
+    if (!is.null(job$journal_id))
+      cops_job_update(job$journal_id,
+        status = if (isTRUE(parsed$ok) &&
+                     isTRUE(parsed$data$clear_verified)) "done" else "failed",
+        progress = 1,
+        message = cops_or_dash(parsed$error$message, "sel clear finished"))
     sel_data(parsed)
     verified <- isTRUE(parsed$ok) && isTRUE(parsed$data$clear_verified)
     cops_audit_log("sel_clear", target = cops_or_dash(job$node, ""),
@@ -2592,6 +2630,9 @@ server <- function(input, output, session) {
       showNotification("Could not start node refresh", type = "error", duration = 5)
       return()
     }
+    job$journal_id <- cops_job_add("collection", node, "REFRESH NODE",
+      actor = cops_or_dash(session_user(), ""),
+      idempotency_key = cops_job_idem_key("node.refresh", node))
     node_refresh_job(job)
     cops_set_busy(node, "refresh", TRUE)
     showNotification(sprintf("Refresh started for %s", node), type = "message", duration = 3)
@@ -2605,6 +2646,13 @@ server <- function(input, output, session) {
     if (isTRUE(check$running)) return()
     node_refresh_job(NULL)
     cops_set_busy(job$node, "refresh", FALSE)
+    if (!is.null(job$journal_id))
+      cops_job_update(job$journal_id,
+        status = if (isTRUE(check$done)) "done" else
+          if (isTRUE(check$timeout)) "timeout" else "failed",
+        progress = 1,
+        message = if (isTRUE(check$done)) "node refreshed"
+          else "refresh did not complete")
     if (isTRUE(check$timeout)) {
       showNotification(sprintf("Refresh timed out for %s", job$node), type = "error", duration = 5)
     } else if (isTRUE(check$done)) {
@@ -2619,7 +2667,13 @@ server <- function(input, output, session) {
   observeEvent(input$sel_refresh_btn, {
     if (!cops_guard_capability(authenticated, session_user, "collection:run", session,
                                session_token)) return()
-    cops_sel_start(current_node())
+    node <- current_node()
+    j3 <- cops_job_add("sel", node, "SEL REFRESH",
+      actor = cops_or_dash(session_user(), ""),
+      idempotency_key = cops_job_idem_key("sel.refresh", node))
+    cops_sel_start(node)
+    cops_job_update(j3, status = "done", progress = 1,
+                    message = "sel refresh requested")
   }, ignoreInit = TRUE)
 
   # SEL CSV export
@@ -2654,6 +2708,9 @@ server <- function(input, output, session) {
     # Clear SEL in background to avoid blocking the UI
     job <- cops_sel_async_start_clear(node, actor = cops_or_dash(session_user(), ""))
     if (is.null(job)) return()
+    job$journal_id <- cops_job_add("sel", node, "SEL CLEAR",
+      actor = cops_or_dash(session_user(), ""),
+      idempotency_key = cops_job_idem_key("sel.clear", node))
     sel_loading(TRUE)
     sel_data(NULL)
     cops_set_busy(node, "sel", TRUE)
@@ -4356,7 +4413,7 @@ server <- function(input, output, session) {
     power_running(TRUE)
     power_result(NULL)
     job_id <- cops_job_add("power", node, toupper(cmd), actor = actor,
-      idempotency_key = paste("power", node, cmd, sep = ":"))
+      idempotency_key = cops_job_idem_key(paste0("power.", cmd), node))
     target_state <- switch(cmd, on = "on", off = "off", "on")
     showNotification(paste(toupper(cmd), "power queued for", node), type = "message", duration = 2)
 
@@ -4637,7 +4694,7 @@ server <- function(input, output, session) {
     maint_running(TRUE)
     maint_result(NULL)
     job_id <- cops_job_add("slurm", node, toupper(action), actor = actor,
-      idempotency_key = paste("slurm", node, action, sep = ":"))
+      idempotency_key = cops_job_idem_key(paste0("slurm.", action), node))
     target_drain <- action == "drain"
     showNotification(paste(toupper(action), "Slurm queued for", node), type = "message", duration = 2)
 
@@ -5330,12 +5387,20 @@ server <- function(input, output, session) {
       do_power(act)
     } else if (act$type == "agent_host") {
       actor <- cops_or_dash(session_user(), "")
+      host_job_id <- cops_job_add("host", act$node,
+        paste0("HOST ", toupper(act$action)), actor = actor,
+        idempotency_key = cops_job_idem_key(
+          paste0("host.", act$action), act$node))
       # The agent POST runs in a detached background job — the event loop
       # stays responsive while the result is polled.
       begun <- cops_svc_host_action_begin(act$node, act$action,
                                           confirm = act$confirm,
                                           actor = actor)
       host_finish <- function(res) {
+        cops_job_update(host_job_id,
+          status = if (isTRUE(res$ok)) "done" else "failed",
+          progress = 1,
+          message = cops_or_dash(res$error$message, act$action))
         agent_action_result(list(
           ok = isTRUE(res$ok),
           output = if (isTRUE(res$ok))
@@ -7344,7 +7409,7 @@ server <- function(input, output, session) {
     start <- Sys.time()
     job_id <- cops_job_add("fetch", "all", "FETCH DATA",
       actor = cops_or_dash(session_user(), ""),
-      idempotency_key = "snapshot.fetch:all")
+      idempotency_key = cops_job_idem_key("collection.fetch", "all"))
     job_message <- ""
 
     o <- observe({
@@ -7438,11 +7503,15 @@ server <- function(input, output, session) {
   observeEvent(input$cfg_initiate, {
     if (!cops_guard_capability(authenticated, session_user, "collection:run", session,
                                session_token)) return()
-    if (initiate_running() || cops_fetch_process_active()) {
+    # --- One-button FETCH DATA --------------------------------------------
+    if (initiate_running() || cops_fetch_process_active() ||
+        !is.null(cops_job_active_find(
+          cops_job_idem_key("collection.fetch", "all")))) {
       showNotification("FETCH DATA is already running", type = "warning")
       return()
     }
-    # --- One-button FETCH DATA --------------------------------------------
+    initiate_running(TRUE)
+    on.exit(initiate_running(FALSE))
     script <- file.path(cops_site()$app_dir, "bin", "cops-fetch-missing")
     if (!cops_fs_exists(script)) {
       showNotification("Fetch script not found", type = "error", duration = 5)
@@ -7450,8 +7519,6 @@ server <- function(input, output, session) {
     }
     stamp <- format(Sys.time(), "%Y%m%d_%H%M%OS3")
     base <- file.path(tempdir(), paste0("cops-fetch-", stamp))
-    initiate_running(TRUE)
-    on.exit(initiate_running(FALSE))
     started <- cops_start_background(sprintf("Rscript %s --all -vv", shQuote(script)),
                                     paste0(base, ".out"), paste0(base, ".err"),
                                     paste0(base, ".pid"))
@@ -7821,15 +7888,16 @@ server <- function(input, output, session) {
                        duration = 5)
       return()
     }
-    n0 <- nrow(suppressWarnings(read.csv(racks_path,
-                                         stringsAsFactors = FALSE)))
+    # Agent sync only normalizes fields of already-correlated rows — it
+    # never adds inventory records (commissioning is explicit).
+    sjob <- cops_job_add("inventory", "all", "AGENT SYNC",
+      actor = cops_or_dash(session_user(), ""),
+      idempotency_key = cops_job_idem_key("inventory.agent_sync", "all"))
     cops_inventory_frame(racks_path)
-    n1 <- nrow(suppressWarnings(read.csv(racks_path,
-                                         stringsAsFactors = FALSE)))
-    added <- max(0L, n1 - n0)
+    cops_job_update(sjob, status = "done", progress = 1,
+                    message = "agent fields re-synced")
     showNotification(
-      sprintf("Agent sync complete — %d new record%s, %d total.",
-              added, if (added == 1L) "" else "s", n1),
+      "Agent sync complete — agent-reported fields refreshed.",
       type = "message", duration = 6)
     inv_table_trigger(inv_table_trigger() + 1L)
   }, ignoreInit = TRUE)
@@ -7948,10 +8016,14 @@ server <- function(input, output, session) {
   observeEvent(input$cfg_inv_fetch, {
     if (!cops_guard_capability(authenticated, session_user, "collection:run", session,
                                session_token)) return()
-    if (initiate_running() || cops_fetch_process_active()) {
+    if (initiate_running() || cops_fetch_process_active() ||
+        !is.null(cops_job_active_find(
+          cops_job_idem_key("collection.fetch", "all")))) {
       showNotification("FETCH DATA is already running", type = "warning")
       return()
     }
+    initiate_running(TRUE)
+    on.exit(initiate_running(FALSE))
     script <- file.path(cops_site()$app_dir, "bin", "cops-fetch-missing")
     if (!cops_fs_exists(script)) {
       showNotification("Fetch script not found", type = "error", duration = 5)
@@ -7959,8 +8031,6 @@ server <- function(input, output, session) {
     }
     stamp <- format(Sys.time(), "%Y%m%d_%H%M%OS3")
     base <- file.path(tempdir(), paste0("cops-fetch-", stamp))
-    initiate_running(TRUE)
-    on.exit(initiate_running(FALSE))
     started <- cops_start_background(sprintf("Rscript %s", shQuote(script)),
                                     paste0(base, ".out"), paste0(base, ".err"),
                                     paste0(base, ".pid"))
@@ -8489,7 +8559,7 @@ server <- function(input, output, session) {
       return()
     }
     job_id <- cops_job_add("lanplus", "all", "LANPLUS TEST",
-      idempotency_key = "lanplus.test:all",
+      idempotency_key = cops_job_idem_key("lanplus.test", "all"),
                  actor = cops_or_dash(session_user(), ""))
     output$cfg_test_lanplus_result <- renderUI({
       div(class = "cops-banner cops-banner-info",
@@ -8877,9 +8947,17 @@ server <- function(input, output, session) {
       return()
     }
     # Run ipmitool locally on the COPS management node.
+    tijob <- cops_job_add("bmc", bmc_ip, "IPMI TEST",
+      actor = cops_or_dash(session_user(), ""),
+      idempotency_key = cops_job_idem_key("bmc.test", bmc_ip))
     res <- exec_local_bash(cops_ipmi_cmd(bmc_ip, COPS_BMC_CREDS,
                                         "chassis power status"))
     power <- cops_ipmi_power_state(res$stdout, res$stderr)
+    cops_job_update(tijob,
+      status = if (power %in% c("on", "off")) "done" else "failed",
+      progress = 1,
+      message = sprintf("power=%s rc=%s", power,
+                        cops_or_dash(res$exit_code, "?")))
     ipmi_test_result(list(ok = power %in% c("on", "off"), text = power))
   })
 
@@ -8942,6 +9020,9 @@ server <- function(input, output, session) {
       report_regeneration_state(list(status = "error", message = "Could not start report generation."))
       return()
     }
+    proc$journal_id <- cops_job_add("report", "all", "REGENERATE REPORTS",
+      actor = cops_or_dash(session_user(), ""),
+      idempotency_key = cops_job_idem_key("report.regenerate", "all"))
     report_regeneration_proc(proc)
     report_regeneration_state(list(
       status = "running",
@@ -8963,6 +9044,9 @@ server <- function(input, output, session) {
         as.numeric(difftime(Sys.time(), started, units = "secs")) > 300) {
       tryCatch(proc$kill(), error = function(error) NULL)
       report_regeneration_proc(NULL)
+      if (!is.null(proc$journal_id))
+        cops_job_update(proc$journal_id, status = "timeout", progress = 1,
+                        message = "report generation exceeded five minutes")
       report_regeneration_state(list(status = "error", message = "Report generation exceeded five minutes and was stopped."))
       cops_audit_log("report_regeneration", target = "datacenter,network",
         result = "timeout", actor = cops_or_dash(session_user(), "user"),
@@ -8975,6 +9059,11 @@ server <- function(input, output, session) {
                             error = function(error) "")
     exit_status <- tryCatch(proc$get_exit_status(), error = function(error) NA_integer_)
     report_regeneration_proc(NULL)
+    if (!is.null(proc$journal_id))
+      cops_job_update(proc$journal_id,
+        status = if (identical(exit_status, 0L)) "done" else "failed",
+        progress = 1,
+        message = cops_truncate(output_text, 180))
     report_assets_trigger(report_assets_trigger() + 1L)
     if (identical(exit_status, 0L) && grepl("skipped: another render is active", output_text, fixed = TRUE)) {
       status <- "warning"
@@ -9296,6 +9385,8 @@ server <- function(input, output, session) {
     kids <- cops_jobs_children(job$id %||% job$job_id, all_jobs)
     parent <- job$parent_job_id
     log_txt <- cops_or_dash(job$log %||% job$message, "")
+    if (exists("cops_job_sanitize", mode = "function"))
+      log_txt <- cops_job_sanitize(log_txt)
     cops_ds_card(title = paste("Job", job$id %||% job$job_id), compact = TRUE,
       cops_ds_dl(list(
         "Job ID" = job$id %||% job$job_id,
@@ -9366,9 +9457,11 @@ server <- function(input, output, session) {
     types <- sort(unique(toupper(vapply(all_jobs, function(j)
       cops_or_dash(j$type, "job"), ""))))
     sel <- jobs_selected()
-    sel_job <- if (!is.null(sel))
+    sel_matches <- if (!is.null(sel))
       Filter(function(j) identical(as.character(j$id %||% j$job_id), sel),
-             all_jobs)[[1]] %||% NULL else NULL
+             all_jobs) else list()
+    sel_job <- if (length(sel_matches)) sel_matches[[1]] else NULL
+    sel_missing <- !is.null(sel) && !length(sel_matches)
     tagList(
       div(class = "cops-banner cops-banner-info",
         strong("Job history. "),
@@ -9385,7 +9478,10 @@ server <- function(input, output, session) {
           choices = c("All states" = "", "queued", "dispatched", "running",
                       "verifying", "done", "failed", "cancelled", "timeout"))),
       cops_jobs_table_ui(shown),
-      cops_jobs_detail_ui(sel_job, all_jobs))
+      if (sel_missing)
+        div(class = "cops-banner cops-banner-warn",
+          "Job is no longer available in the current history window.")
+      else cops_jobs_detail_ui(sel_job, all_jobs))
   })
 
   output$docs_view <- renderUI({ cops_docs_ui() })
