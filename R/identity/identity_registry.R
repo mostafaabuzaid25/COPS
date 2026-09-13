@@ -218,7 +218,11 @@ cops_registry_init <- function(con = NULL) {
   own <- is.null(con)
   if (own) con <- cops_registry_db()
   on.exit(if (own) cops_registry_close(con))
-  for (stmt in cops_registry_schema()) DBI::dbExecute(con, stmt)
+  # Pre-hardening databases can make individual statements fail (e.g. the
+  # partial active-alias index on the old alias-PK table) — never abort the
+  # whole migration; the alias rebuild below recreates its own indexes.
+  for (stmt in cops_registry_schema())
+    tryCatch(DBI::dbExecute(con, stmt), error = function(e) NULL)
   # Additive column migrations: CREATE TABLE IF NOT EXISTS does not upgrade
   # databases created by an older schema, so add any missing asset columns.
   cols <- tryCatch(DBI::dbGetQuery(con, "PRAGMA table_info(assets)")$name,

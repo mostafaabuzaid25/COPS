@@ -211,6 +211,10 @@ cops_inventory_apply_row <- function(row, actor = "inventory", job_id = "",
     # inventory_present still records that the row physically exists so the
     # UI can surface RETIRED / INVENTORY PRESENT.
     if (retired) fields$in_inventory <- 0L
+    # Upgraded pre-lifecycle databases have NULL lifecycle — adopt active
+    # (never retired) so scope/history work without an explicit event.
+    if (!is.null(prev) && is.na(cops_registry_str(prev$lifecycle_state)))
+      fields$lifecycle_state <- "active"
   }
   cops_registry_upsert_asset(fields, con)
 
