@@ -282,6 +282,10 @@ cops_agent_update_steps <- function(job_state, message = "", job = NULL) {
       mark <- "\u2717" }
     div(class = cls, span(class = "cops-agent-step-mark", mark), labels[i])
   })
+  # A detail that merely repeats the job id adds nothing — suppress it.
+  if (!is.null(job) && nzchar(message) &&
+      identical(cops_registry_str(job$job_id %||% ""), message))
+    message <- ""
   header <- NULL
   footer <- NULL
   if (!is.null(job)) {
@@ -295,7 +299,7 @@ cops_agent_update_steps <- function(job_state, message = "", job = NULL) {
       if (nzchar(chan)) cops_ds_pill(chan, "neutral") else NULL)
     ts_line <- function(lbl, v) {
       v <- cops_registry_str(v %||% "")
-      if (!nzchar(v)) return(NULL)
+      if (!nzchar(v) || identical(toupper(v), "NA")) return(NULL)
       span(class = "cops-agent-step-ts",
            sprintf("%s %s", lbl, sub("T", " ", sub("\\..*$", "", v))))
     }
@@ -376,28 +380,37 @@ cops_agent_ui <- function(id) {
           shiny::br(),
           cops_config_panel(
             "Manual installation",
-            subtitle = "Run on the target node as root. The agent replaces the legacy exporter on port 3835.",
+            subtitle = "Run on the target node as root. Packages come from the key-gated pip index — no RPM involved.",
             icon_name = "terminal",
             div(class = "cops-ds-code-block", shiny::tags$pre(
               paste0(
-"# Repo + agent in one step — needs a repo key (mint one below)\n",
-"#   role: cpu gpu storage management cluster-head cluster-login …\n",
-"curl -fsSLk https://<cops>:3836/install.sh | bash -s -- '<repo-key>' <role>\n\n",
-"# Or two steps — repo+package first, enroll when ready:\n",
-"curl -fsSLk https://<cops>:3836/install.sh | bash -s -- '<repo-key>'\n",
+"# Install + enroll in one step — mint a repo key below first\n",
+"#   role: cpu gpu storage management cluster-head cluster-login oob dtn vm-guest …\n",
+sprintf("curl -fsSLk %s/install.sh | bash -s -- '<repo-key>' <role>\n\n",
+        cops_or_dash(tryCatch(cops_mgmt_edge(), error = function(e) ""),
+                     "https://<cops>:3836")),
+"# Or two steps — packages first, enroll when ready:\n",
+sprintf("curl -fsSLk %s/install.sh | bash -s -- '<repo-key>'\n",
+        cops_or_dash(tryCatch(cops_mgmt_edge(), error = function(e) ""),
+                     "https://<cops>:3836")),
 "cops-agent setup <role>\n\n",
-"# Parallel install — one key for the whole fleet:\n",
-"printf '%s\\n' node1 node2 | xargs -P 10 -I{} ssh {} \\\n",
-"  \"curl -fsSLk https://<cops>:3836/install.sh | bash -s -- '<repo-key>' cpu\"\n"))),
+"# Migrate a node off the legacy RPM/privd install (identity preserved):\n",
+sprintf("curl -fsSLk %s/install.sh | bash -s -- --migrate\n\n",
+        cops_or_dash(tryCatch(cops_mgmt_edge(), error = function(e) ""),
+                     "https://<cops>:3836")),
+"# Fleet install/migrate from the management host (one key covers all):\n",
+"bin/cops-agent-deploy node1 node2 node3        # fresh install\n",
+"bin/cops-agent-deploy --migrate node1 node2    # RPM -> pip\n"))),
             shiny::p(class = "cops-muted",
-              "The bootstrapper installs cops-agent + cops-updater from the ",
-              "key-gated pip index, and (when a role is given) enrolls via ",
-              "cops-agent setup. The agent serves HTTPS-only on port 3835, ",
-              "the updater on 3837, and the agent heartbeats to COPS. ",
-              "Privileged operations run only through cops-updater's fixed ",
-              "operation table — never a shell. ",
-              "The collector runs as root, so nodes that purge the ",
-              "cops-agent account need no special handling.")),
+              "The bootstrapper pip-installs cops-agent + cops-updater from ",
+              "the key-gated index, writes the systemd units, and (when a ",
+              "role is given) enrolls invisibly via cops-agent setup — ",
+              "certificates and identity stay under the hood. The agent ",
+              "serves mTLS-only on port 3835, the updater on 3837, and the ",
+              "agent heartbeats to COPS. Privileged operations run only ",
+              "through cops-updater's fixed operation table — never a ",
+              "shell. ", "--migrate removes cops-target-agent/cops-privd ",
+              "and preserves the node's existing identity and enrollment.")),
           cops_config_panel(
             "Repository key",
             subtitle = "One shared key unlocks the pip package index and enrolls nodes — without it pip cannot install the agent. Mint once, reuse fleet-wide, revoke anytime.",
@@ -1123,27 +1136,14 @@ cops_agent_detail_ui <- function(detail, show_actions = FALSE) {
       grp("External", c("bmc", "hypervisor")))
   }
 
-  jobs <- detail$update_jobs
-  update_progress <- NULL
-  if (!is.null(jobs) && is.data.frame(jobs) && nrow(jobs)) {
-    j <- as.list(jobs[1L, , drop = FALSE])
-    st <- toupper(cops_or_dash(j$state, ""))
-    if (st %in% c("QUEUED", "DISPATCHED", "ACCEPTED", "DOWNLOADING",
-                  "INSTALLING", "RESTARTING", "VERIFYING", "FAILED",
-                  "UNCONFIRMED", "ROLLED_BACK")) {
-      update_progress <- cops_ds_card(title = "Update progress",
-                                      compact = TRUE,
-        cops_agent_update_steps(j$state, cops_or_dash(j$detail, ""),
-                                job = j))
-    }
-  }
-
+  # Update progress is rendered by the live output
+  # (output$agent_update_inline) inside the actions card — a second
+  # static card here would duplicate the same job row.
   tagList(
     cops_ds_grid(cols = 3,
       cops_ds_card(title = "Agent", compact = TRUE, version_dl),
       cops_ds_card(title = "Certificate", compact = TRUE, cert_dl),
       cops_ds_card(title = "Updates", compact = TRUE, update_dl)),
-    if (!is.null(update_progress)) update_progress else NULL,
     if (!is.null(caps_ui)) caps_ui else NULL,
     cops_agent_identity_card(a, prov, detail$aliases, detail$conflicts),
     if (isTRUE(show_actions)) cops_agent_actions_ui(a) else NULL)

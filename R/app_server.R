@@ -4127,8 +4127,10 @@ server <- function(input, output, session) {
         channel = cops_or_dash(d$channel, ""),
         desired_version = cops_or_dash(d$desired_version, ""),
         created_at = cops_or_dash(d$created_at, j$created_at),
-        dispatched_at = cops_or_dash(d$dispatched_at, ""),
-        finished_at = cops_or_dash(d$finished_at, ""),
+        dispatched_at = if (!is.na(d$dispatched_at %||% NA))
+          d$dispatched_at else "",
+        finished_at = if (!is.na(d$finished_at %||% NA))
+          d$finished_at else "",
         done = toupper(cops_or_dash(d$state, "")) %in%
           c("SUCCESS", "FAILED", "UNCONFIRMED", "ROLLED_BACK"))))
     }
@@ -4136,26 +4138,42 @@ server <- function(input, output, session) {
 
   # Inline update-progress card inside the drawer's Agent actions card —
   # no modal; it stays visible while the tracked job runs and after it
-  # settles.  Re-rendering is driven by the poller above.
+  # settles.  With no live-tracked job it shows the asset's latest
+  # non-terminal job (failed/unconfirmed history stays visible) — one
+  # card either way, never a duplicate.
   output$agent_update_inline <- renderUI({
     j <- agent_update_job()
-    if (is.null(j) || !identical(j$node, current_node())) return(NULL)
+    if (!is.null(j) && identical(j$node, current_node())) {
+      return(cops_ds_card(title = "Update progress", compact = TRUE,
+        cops_agent_update_steps(j$state, cops_or_dash(j$detail, ""),
+          job = list(job_id = j$id,
+                     desired_version = j$desired_version,
+                     channel = j$channel,
+                     created_at = j$created_at,
+                     dispatched_at = j$dispatched_at,
+                     finished_at = j$finished_at)),
+        if (identical(j$channel, "manual") && !isTRUE(j$done))
+          cops_ds_alert(
+            "API dispatch unreachable — manual install via install.sh --migrate in progress (agent migrates to the pip stack).",
+            kind = "warn") else NULL,
+        if (isTRUE(j$done)) NULL else
+          p(class = "cops-muted", style = "margin-top:8px",
+            shiny::icon("sync", class = "fa-spin"),
+            " Tracking job ", j$id, " — updates every few seconds.")))
+    }
+    det <- tryCatch(cops_agent_for_node(current_node()),
+                    error = function(e) NULL)
+    if (is.null(det)) return(NULL)
+    jobs <- tryCatch(cops_agent_update_jobs(det$asset$asset_id),
+                     error = function(e) NULL)
+    if (is.null(jobs) || !is.data.frame(jobs) || !nrow(jobs)) return(NULL)
+    j <- as.list(jobs[1L, , drop = FALSE])
+    st <- toupper(cops_or_dash(j$state, ""))
+    if (!st %in% c("QUEUED", "DISPATCHED", "ACCEPTED", "DOWNLOADING",
+                   "INSTALLING", "RESTARTING", "VERIFYING", "FAILED",
+                   "UNCONFIRMED", "ROLLED_BACK")) return(NULL)
     cops_ds_card(title = "Update progress", compact = TRUE,
-      cops_agent_update_steps(j$state, cops_or_dash(j$detail, ""),
-                              job = list(job_id = j$id,
-                                         desired_version = j$desired_version,
-                                         channel = j$channel,
-                                         created_at = j$created_at,
-                                         dispatched_at = j$dispatched_at,
-                                         finished_at = j$finished_at)),
-      if (identical(j$channel, "manual") && !isTRUE(j$done))
-        cops_ds_alert(
-          "API dispatch unreachable — manual install via install.sh --migrate in progress (agent migrates to the pip stack).",
-          kind = "warn") else NULL,
-      if (isTRUE(j$done)) NULL else
-        p(class = "cops-muted", style = "margin-top:8px",
-          shiny::icon("sync", class = "fa-spin"),
-          " Tracking job ", j$id, " — updates every few seconds."))
+      cops_agent_update_steps(j$state, cops_or_dash(j$detail, ""), job = j))
   })
 
   # Login-profile Activity and hypervisor VM lists load on demand — the

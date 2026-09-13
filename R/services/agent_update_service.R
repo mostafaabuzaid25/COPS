@@ -733,8 +733,8 @@ cops_agent_update_manual <- function(asset, job_id,
             installed_version = cops_registry_str(v))),
             error = function(e) NULL)
           return(list(ok = TRUE,
-                      message = sprintf("%s updated to %s via %s",
-                                        host, v, edge)))
+                      message = sprintf("%s updated to %s via install.sh --migrate",
+                                        host, v)))
         }
         # Healthy but still the old build — the staged install/restart is
         # still in flight; keep polling until the deadline.
@@ -747,7 +747,8 @@ cops_agent_update_manual <- function(asset, job_id,
       if (nzchar(fv) && !is.na(fts) &&
           fts > as.numeric(install_started) - 30 && version_ok(fv)) {
         return(list(ok = TRUE, message = sprintf(
-          "%s updated to %s via %s (heartbeat-verified)", host, fv, edge)))
+          "%s updated to %s via install.sh --migrate (heartbeat-verified)",
+          host, fv)))
       }
       if (Sys.time() > deadline) break
       Sys.sleep(5)
