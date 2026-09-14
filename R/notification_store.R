@@ -29,13 +29,10 @@ cops_notify_db <- function(read_only = FALSE) {
     return(con)
   }
   if (!dir.exists(dirname(path))) dir.create(dirname(path), recursive = TRUE, mode = "0700")
-  con <- DBI::dbConnect(RSQLite::SQLite(), path)
   # Multiple Shiny sessions and the background worker may read the same store.
   # WAL keeps readers from blocking the writer; busy_timeout converts brief
   # contention into a wait instead of dropping a rule evaluation.
-  DBI::dbExecute(con, "PRAGMA busy_timeout = 15000")
-  tryCatch(DBI::dbExecute(con, "PRAGMA journal_mode = WAL"), error = function(e) NULL)
-  DBI::dbExecute(con, "PRAGMA synchronous = NORMAL")
+  con <- cops_sqlite_open(path)
   if (Sys.info()["sysname"] == "Linux") {
     Sys.chmod(path, mode = "0600")
   }
@@ -46,6 +43,14 @@ cops_notify_init_db <- function(con = NULL) {
   close_con <- is.null(con)
   con <- if (is.null(con)) cops_notify_db() else con
   on.exit(if (close_con) DBI::dbDisconnect(con), add = TRUE)
+
+  # Fast path: the newest migrated column marks a fully-initialized store.
+  # Without it, every request re-ran ~80 CREATE/ALTER write attempts and
+  # produced "database is locked" warnings under concurrent sessions.
+  supp_cols <- tryCatch(DBI::dbGetQuery(
+    con, "PRAGMA table_info(suppression)")$name,
+    error = function(e) character(0))
+  if ("window_started" %in% supp_cols) return(invisible(con))
 
   schema <- c(
     "CREATE TABLE IF NOT EXISTS events (

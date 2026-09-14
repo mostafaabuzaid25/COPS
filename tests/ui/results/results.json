@@ -120,6 +120,16 @@
     "extra": "OFF"
   },
   {
+    "name": "unverified vertical PDU shows PDU BAY REQUIRED",
+    "ok": true,
+    "extra": "PDU BAY REQUIRED\npdu-kh03-b\nunverified placement — assign bay 1.1-1.4"
+  },
+  {
+    "name": "verified PDU binds its explicit bay, unverified claims none",
+    "ok": true,
+    "extra": "PDU 1|PDU 2|PDU 3|PDU 4|pdu-kh03-a|PDU 2|PDU 3|PDU 4|PDU 1|PDU 2|PDU 3|PDU 4|PDU 1|PDU 2|PDU 3|PDU 4|PDU 1|PDU 2|PDU 3|PDU 4|PDU 1|PDU 2|PDU 3|PDU 4|PDU 1|PDU 2|PDU 3|PDU 4|PDU 1|PDU 2|PDU 3|PDU 4"
+  },
+  {
     "name": "badge SYNC for interactive lease (no reload)",
     "ok": true,
     "extra": ""

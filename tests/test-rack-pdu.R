@@ -157,4 +157,51 @@ bad <- tryCatch({
 expect(grepl("Rated amps", bad, fixed = TRUE),
        "unsafe or implausible PDU current ratings must fail validation")
 
+# ---------------------------------------------------------------------------
+# PDU_BAY_REQUIRED: a pdu row with a blank ru is an unverified placement —
+# it loads, renders in its rack, claims no bay, and is never auto-assigned.
+unverified_path <- tempfile("cops-rack-pdu-unverified-", fileext = ".csv")
+on.exit(unlink(unverified_path), add = TRUE)
+writeLines(c(
+  COPS_INVENTORY_HEADER,
+  "node03,KH14,8,1,cpu,,,-",
+  "pdu-kh14-unverified,KH14,,0,pdu,,,-",
+  "pdu-kh14-verified,KH14,1.2,0,pdu,,,-"
+), unverified_path)
+unverified <- cops_load_local_racks(unverified_path)
+expect(isTRUE(unverified$configured) &&
+       identical(unverified$racks$KH14$used_units, 1L),
+       "a PDU with blank ru must not break or inflate the rack layout")
+unverified_dev <- Filter(function(d)
+  identical(d$device, "pdu-kh14-unverified"),
+  unverified$racks$KH14$devices)
+expect(length(unverified_dev) == 1L &&
+       identical(unverified_dev[[1]]$placement_status, "PDU_BAY_REQUIRED") &&
+       !nzchar(unverified_dev[[1]]$bay),
+       "blank-ru PDUs are loaded as PDU_BAY_REQUIRED with no bay claim")
+expect(identical(unverified$device_rack[["pdu-kh14-unverified"]]$placement_status,
+                 "PDU_BAY_REQUIRED"),
+       "device placement lookup exposes the unverified status")
+unverified_slots <- cops_rack_pdu_slots(
+  "KH14", unverified$racks$KH14$devices, cops_rack_pdu_empty_frame())
+expect(!any(vapply(unverified_slots, function(s)
+  identical(s$device, "pdu-kh14-unverified"), logical(1))),
+  "an unverified PDU never occupies a rail slot")
+expect(any(vapply(unverified_slots, function(s)
+  identical(s$device, "pdu-kh14-verified"), logical(1))),
+  "a verified sibling still binds its explicit bay")
+unverified_report <- cops_pdu_bay_report(unverified_path)
+expect(identical(unverified_report$bay_required, "pdu-kh14-unverified") &&
+       nrow(unverified_report$pdus) == 2L,
+       "the read-only report names every unverified vertical PDU")
+unverified_validation <- cops_inventory_validate(unverified_path)
+expect(any(vapply(unverified_validation$warnings, function(w)
+  grepl("PDU_BAY_REQUIRED", w$message, fixed = TRUE), logical(1))) &&
+       unverified_validation$summary$errors == 0,
+       "unverified bays surface as warnings, never silent errors")
+unverified_merge <- cops_merge_local_racks(list(nodes = list()), unverified)
+expect(identical(unverified_merge$racks$KH14$pdu_bay_required,
+                 "pdu-kh14-unverified"),
+       "the rack view carries unverified PDU names for the UI notice")
+
 cat("rack vertical PDU tests: OK\n")

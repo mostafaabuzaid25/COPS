@@ -100,7 +100,8 @@ expect_equal(length(env$tried), length(urls),
              "every candidate was attempted before failing")
 expect(grepl("curl", d$message), "the real transport error is reported")
 
-# --- svc update: dispatch failure -> manual fallback ---------------------------
+# --- svc update: dispatch failure -> FAILED by default, manual only ------
+# under the explicit COPS_AGENT_UPDATE_SSH_FALLBACK=1 gate.
 env$manual_started <- FALSE
 cops_agent_update_manual_start <- function(asset, job_id, desired_version) {
   env$manual_started <- list(asset_id = asset$asset_id, job_id = job_id,
@@ -108,6 +109,34 @@ cops_agent_update_manual_start <- function(asset, job_id, desired_version) {
   TRUE
 }
 cops_is_permitted <- function(actor, perm, roles = NULL) TRUE
+
+# Default (flag unset): a failed API dispatch settles FAILED with the
+# diagnostic — the SSH installer must never run silently.  cops_site()
+# caches into .GlobalEnv$COPS_SITE at source time, so each flag flip must
+# drop the cache to be seen.
+Sys.unsetenv("COPS_AGENT_UPDATE_SSH_FALLBACK")
+if (exists("COPS_SITE", envir = .GlobalEnv))
+  rm("COPS_SITE", envir = .GlobalEnv)
+env$manual_started <- NULL
+r <- cops_svc_agent_update("node-upd1", actor = "tester")
+expect(!isTRUE(r$ok), "dispatch failure with fallback off is an error")
+expect(is.null(env$manual_started),
+       "no SSH installer runs when the fallback gate is off")
+expect(grepl("SSH fallback disabled", r$error$message, fixed = TRUE),
+       "the failure says SSH fallback is disabled and why")
+con <- cops_registry_db(); cops_registry_init(con)
+job <- cops_registry_query(con,
+  "SELECT state, detail FROM update_jobs WHERE asset_id = 'node-upd1'
+   ORDER BY created_at DESC LIMIT 1", list())
+expect_equal(job$state[1], "FAILED",
+             "the update job settles FAILED, not stuck or fake-success")
+cops_registry_close(con)
+
+# Explicit operator gate: COPS_AGENT_UPDATE_SSH_FALLBACK=1 re-enables the
+# manual installer path for this dispatch.
+Sys.setenv(COPS_AGENT_UPDATE_SSH_FALLBACK = "1")
+if (exists("COPS_SITE", envir = .GlobalEnv))
+  rm("COPS_SITE", envir = .GlobalEnv)
 r <- cops_svc_agent_update("node-upd1", actor = "tester")
 expect(isTRUE(r$ok), "update returns ok while manual fallback runs")
 expect_equal(r$data$path, "manual", "fallback path is reported")
@@ -301,9 +330,16 @@ expect(grepl("--upgrade", install_sh, fixed = TRUE),
        "install.sh must support the --upgrade in-place update mode")
 expect(grepl("--migrate", install_sh, fixed = TRUE),
        "install.sh must support the --migrate RPM->pip transition")
-expect(grepl("pip install --upgrade cops-agent cops-updater",
+expect(grepl('AGENT_SPEC="cops-agent==$PIN_VER"', install_sh,
+             fixed = TRUE) &&
+       grepl('UPDATER_SPEC="cops-updater==$PIN_VER"', install_sh,
+             fixed = TRUE),
+       "install.sh must pin BOTH packages to the requested version")
+expect(grepl("pip install --upgrade \"$AGENT_SPEC\" \"$UPDATER_SPEC\"",
              install_sh, fixed = TRUE),
        "install.sh must install both packages from the pip index")
+expect(grepl("pip show cops-agent", install_sh, fixed = TRUE),
+       "install.sh must verify the installed version after pip")
 expect(grepl("enrollment preserved", install_sh, fixed = TRUE),
        "--upgrade must keep the existing enrollment")
 expect(!grepl("cops-target-agent\\s*$|dnf install -y cops-target-agent",

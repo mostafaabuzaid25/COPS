@@ -419,32 +419,44 @@ cops_kind_from_profile <- function(profile, device) {
 #' kind takes a plain positive integer rack unit.  No bay is ever
 #' auto-assigned.
 #'
-#' Returns list(ok, ru (integer|NA), bay (""|"1.N"), error).
+#' A `pdu` row with a BLANK ru is not an error and never auto-assigns a
+#' bay: it is an unverified placement — `ok=TRUE`, `bay=""`,
+#' `status="PDU_BAY_REQUIRED"`.  The device still renders in its rack so
+#' the operator can pick a bay explicitly.
+#'
+#' Returns list(ok, ru (integer|NA), bay (""|"1.N"), status, error).
 cops_parse_placement <- function(ru, kind = "server") {
   kind <- tolower(cops_or_dash(kind, ""))
   raw <- trimws(cops_or_dash(ru, ""))
   if (identical(kind, "pdu")) {
     if (grepl("^1\\.[1-4]$", raw)) {
-      return(list(ok = TRUE, ru = NA_integer_, bay = raw, error = ""))
+      return(list(ok = TRUE, ru = NA_integer_, bay = raw,
+                  status = "PLACED", error = ""))
     }
-    return(list(ok = FALSE, ru = NA_integer_, bay = "", error = sprintf(
-      "vertical PDU placement must be a bay 1.1-1.4 (got '%s')",
-      if (nzchar(raw)) raw else "<blank>")))
+    if (!nzchar(raw)) {
+      return(list(ok = TRUE, ru = NA_integer_, bay = "",
+                  status = "PDU_BAY_REQUIRED", error = ""))
+    }
+    return(list(ok = FALSE, ru = NA_integer_, bay = "",
+                status = "INVALID", error = sprintf(
+      "vertical PDU placement must be a bay 1.1-1.4 (got '%s')", raw)))
   }
   if (!nzchar(raw)) {
     return(list(ok = FALSE, ru = NA_integer_, bay = "",
-                error = "RU is blank"))
+                status = "INVALID", error = "RU is blank"))
   }
   if (!grepl("^[0-9]+$", raw)) {
-    return(list(ok = FALSE, ru = NA_integer_, bay = "", error = sprintf(
+    return(list(ok = FALSE, ru = NA_integer_, bay = "",
+                status = "INVALID", error = sprintf(
       "RU must be a positive integer (got '%s')", raw)))
   }
   n <- suppressWarnings(as.integer(raw))
   if (is.na(n) || n < 1L) {
-    return(list(ok = FALSE, ru = NA_integer_, bay = "", error = sprintf(
+    return(list(ok = FALSE, ru = NA_integer_, bay = "",
+                status = "INVALID", error = sprintf(
       "RU must be a positive integer (got '%s')", raw)))
   }
-  list(ok = TRUE, ru = n, bay = "", error = "")
+  list(ok = TRUE, ru = n, bay = "", status = "PLACED", error = "")
 }
 
 #' Load racks.csv from the local filesystem.
@@ -574,8 +586,11 @@ cops_load_local_racks <- function(path) {
 
     # Rows without a rack/RU are unplaced inventory (self-registered agents,
     # not-yet-racked records) — not layout errors.  They render under the
-    # unracked list instead of invalidating the whole view.
-    if (!nzchar(rack) || !nzchar(ru_raw)) next
+    # unracked list instead of invalidating the whole view.  A `pdu` row
+    # with a rack but blank ru is NOT unplaced: it is an unverified bay
+    # assignment (PDU_BAY_REQUIRED) and renders in the rack pending an
+    # explicit operator choice.
+    if (!nzchar(rack) || (!nzchar(ru_raw) && !identical(kind, "pdu"))) next
 
     # Reject duplicate entries (same rack+RU+device) — quarantined, the
     # rest of the layout still renders.
@@ -616,6 +631,7 @@ cops_load_local_racks <- function(path) {
     }
     ru <- place$ru
     bay <- place$bay
+    bay_required <- identical(place$status, "PDU_BAY_REQUIRED")
 
     # TYPE=PDU means a vertical zero-U asset bound to an explicit bay.
     # TYPE=RACK_PDU is deliberately a distinct kind: it consumes its
@@ -638,9 +654,10 @@ cops_load_local_racks <- function(path) {
     if (overlap) next
 
     # Duplicate vertical-PDU bay claims are visible: the first claim wins,
-    # later rows are quarantined and the bay records the conflict.
+    # later rows are quarantined and the bay records the conflict.  An
+    # unverified PDU (bay="") never collides — it holds no bay at all.
     bay_conflict <- ""
-    if (is_zero_u) {
+    if (is_zero_u && nzchar(bay)) {
       bocc <- bay_occupancy[[rack]]
       if (!is.null(bocc) && !is.null(bocc[[bay]])) {
         bay_conflict <- bocc[[bay]]$device
@@ -653,6 +670,8 @@ cops_load_local_racks <- function(path) {
 
     dev <- list(device = device, ru = ru, height = height,
                 kind = kind, is_server = is_server, bay = bay,
+                placement_status = if (bay_required)
+                  "PDU_BAY_REQUIRED" else "PLACED",
                 cluster = cops_rack_text(parsed$cluster[i]),
                 node_class = tolower(cops_rack_text(parsed$node_class[i])))
 
@@ -663,8 +682,10 @@ cops_load_local_racks <- function(path) {
     }
     racks[[rack]]$devices <- c(racks[[rack]]$devices, list(dev))
     if (is_zero_u) {
-      if (is.null(bay_occupancy[[rack]])) bay_occupancy[[rack]] <- list()
-      bay_occupancy[[rack]][[bay]] <- dev
+      if (nzchar(bay)) {
+        if (is.null(bay_occupancy[[rack]])) bay_occupancy[[rack]] <- list()
+        bay_occupancy[[rack]][[bay]] <- dev
+      }
     } else {
       for (offset in 0:(height - 1)) {
         unit <- ru - offset
@@ -679,6 +700,7 @@ cops_load_local_racks <- function(path) {
       seen_servers <- c(seen_servers, device)
       device_rack[[device]] <- list(
         rack = rack, ru = ru, bay = bay, height = height,
+        placement_status = dev$placement_status,
         cluster = cops_rack_text(parsed$cluster[i]),
         node_class = tolower(cops_rack_text(parsed$node_class[i])))
     }
@@ -725,6 +747,45 @@ cops_load_local_racks <- function(path) {
   list(configured = length(racks) > 0, path = path,
        racks = racks, device_rack = device_rack, issues = issues,
        bad_rows = bad_df)
+}
+
+#' Read-only report of every vertical PDU (kind=pdu) in a racks.csv.
+#'
+#' Placement is never inferred: a PDU whose `ru` is not an explicit bay
+#' (1.1-1.4) is reported PDU_BAY_REQUIRED — the operator must physically
+#' confirm the bay and set it.  Returns a data.frame (device, rack, ru,
+#' bay, placement_status) — the function performs NO writes.
+cops_pdu_bay_report <- function(path) {
+  layout <- cops_load_local_racks(path)
+  rows <- list()
+  for (rack_name in names(layout$racks)) {
+    for (dev in layout$racks[[rack_name]]$devices %||% list()) {
+      if (!identical(cops_or_dash(dev$kind, ""), "pdu")) next
+      rows[[length(rows) + 1L]] <- list(
+        device = cops_or_dash(dev$device, ""),
+        rack = rack_name,
+        bay = cops_or_dash(dev$bay, ""),
+        placement_status = cops_or_dash(dev$placement_status, "PLACED"))
+    }
+  }
+  if (!length(rows)) {
+    return(list(configured = isTRUE(layout$configured), path = path,
+                pdus = data.frame(
+                  device = character(0), rack = character(0),
+                  bay = character(0), placement_status = character(0),
+                  stringsAsFactors = FALSE),
+                bay_required = character(0), issues = layout$issues))
+  }
+  df <- data.frame(
+    device = vapply(rows, function(r) r$device, character(1)),
+    rack = vapply(rows, function(r) r$rack, character(1)),
+    bay = vapply(rows, function(r) r$bay, character(1)),
+    placement_status = vapply(rows, function(r) r$placement_status,
+                              character(1)),
+    stringsAsFactors = FALSE)
+  list(configured = isTRUE(layout$configured), path = path, pdus = df,
+       bay_required = df$device[df$placement_status == "PDU_BAY_REQUIRED"],
+       issues = layout$issues)
 }
 
 #' Build rack slots (top-to-bottom) from a local rack entry.
@@ -801,11 +862,21 @@ cops_merge_local_racks <- function(data, local_layout) {
       }
     }
 
+    # Vertical PDUs whose bay is unverified hold no slot — the view names
+    # them so the UI can prompt for an explicit 1.1-1.4 assignment.
+    pdu_bay_required <- vapply(
+      Filter(function(d) identical(cops_or_dash(d$kind, ""), "pdu") &&
+               identical(cops_or_dash(d$placement_status, "PLACED"),
+                         "PDU_BAY_REQUIRED"),
+             entry$devices %||% list()),
+      function(d) cops_or_dash(d$device, ""), "")
+
     rack_views[[rack_name]] <- list(
       rack = rack_name,
       height = entry$height,
       slots = slots,
       pdu_slots = pdu_slots,
+      pdu_bay_required = pdu_bay_required[nzchar(pdu_bay_required)],
       server_count = entry$server_count,
       free_units = entry$free_units,
       power_w = if (power_known > 0) power_w else NULL,

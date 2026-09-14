@@ -20,6 +20,17 @@ AGENT_UPDATE_STATES <- c("QUEUED", "DISPATCHED", "ACCEPTED", "DOWNLOADING",
                          "INSTALLING", "RESTARTING", "VERIFYING", "SUCCESS",
                          "FAILED", "UNCONFIRMED", "ROLLED_BACK")
 
+#' TRUE when the operator explicitly re-enabled the legacy SSH install
+#' fallback (COPS_AGENT_UPDATE_SSH_FALLBACK=1).  Default OFF: a failed
+#' updater-API dispatch settles the job FAILED/UNCONFIRMED with the
+#' dispatch diagnostic — SSH only ever runs as a separately invoked
+#' operator recovery action (agent-update-manual).
+cops_agent_update_ssh_fallback_enabled <- function() {
+  identical(as.character(
+    tryCatch(cops_site()$agent_update_ssh_fallback,
+             error = function(e) "") %||% ""), "1")
+}
+
 #' Create + dispatch an update job for an asset.
 cops_svc_agent_update <- function(asset_id, desired_version = "latest",
                                   channel = "production", actor = "") {
@@ -43,13 +54,13 @@ cops_svc_agent_update <- function(asset_id, desired_version = "latest",
   dispatch <- cops_agent_dispatch_update(asset, job_id, desired_version,
                                          channel)
   if (!isTRUE(dispatch$ok)) {
-    # API dispatch failed (stale agent, TLS mismatch, unreachable) — fall
-    # back to the manual SSH update path.  It can take minutes (package
-    # transaction + restart + verify), so it runs detached; the worker
-    # writes the terminal job state itself.
-    launched <- tryCatch(
+    # API dispatch failed (stale agent, TLS mismatch, unreachable).
+    # Default policy: settle FAILED with the dispatch diagnostic — no SSH.
+    # The manual installer only runs when the operator explicitly re-enabled
+    # COPS_AGENT_UPDATE_SSH_FALLBACK=1 or invokes agent-update-manual.
+    launched <- cops_agent_update_ssh_fallback_enabled() && isTRUE(tryCatch(
       cops_agent_update_manual_start(asset, job_id, desired_version),
-      error = function(e) FALSE)
+      error = function(e) FALSE))
     if (isTRUE(launched)) {
       con <- cops_registry_db(); cops_registry_init(con)
       cops_registry_exec(con,
@@ -64,8 +75,16 @@ cops_svc_agent_update <- function(asset_id, desired_version = "latest",
         job_id = job_id, asset_id = asset_id, state = "DISPATCHED",
         request_id = job_id, path = "manual")))
     }
-    cops_agent_update_job_state(job_id, "FAILED", dispatch$message)
-    return(cops_error("backend_unreachable", dispatch$message))
+    msg <- if (cops_agent_update_ssh_fallback_enabled()) {
+      sprintf("%s (manual SSH fallback failed to launch)",
+              cops_or_dash(dispatch$message, "dispatch failed"))
+    } else {
+      sprintf(paste0("%s (automatic SSH fallback disabled; run ",
+                     "agent-update-manual for operator recovery)"),
+              cops_or_dash(dispatch$message, "dispatch failed"))
+    }
+    cops_agent_update_job_state(job_id, "FAILED", msg)
+    return(cops_error("backend_unreachable", msg))
   }
   cops_agent_update_job_state(job_id, "DISPATCHED",
                               dispatch$request_id %||% "")
@@ -106,11 +125,13 @@ cops_svc_agent_update_all <- function(desired_version = "latest",
                                   d$request_id %||% "")
       dispatched <- c(dispatched, job_id)
     } else {
-      # Same fallback as the single-asset path: unreachable/TLS-refused
-      # agents get one detached SSH update attempt instead of a dead end.
-      launched <- tryCatch(
-        cops_agent_update_manual_start(a, job_id, desired_version),
-        error = function(e) FALSE)
+      # Same policy as the single-asset path: a failed API dispatch settles
+      # FAILED with the diagnostic.  Update All must never silently SSH —
+      # the manual installer runs only under the explicit fallback gate.
+      launched <- cops_agent_update_ssh_fallback_enabled() &&
+        isTRUE(tryCatch(
+          cops_agent_update_manual_start(a, job_id, desired_version),
+          error = function(e) FALSE))
       if (isTRUE(launched)) {
         con2 <- cops_registry_db(); cops_registry_init(con2)
         cops_registry_exec(con2,
@@ -121,7 +142,9 @@ cops_svc_agent_update_all <- function(desired_version = "latest",
           sprintf("api unreachable (%s); manual ssh update in progress",
                   cops_or_dash(d$message, "dispatch failed")))
       } else {
-        cops_agent_update_job_state(job_id, "FAILED", d$message %||% "")
+        cops_agent_update_job_state(job_id, "FAILED",
+          sprintf("%s (automatic SSH fallback disabled)",
+                  cops_or_dash(d$message, "dispatch failed")))
       }
       failed[[aid]] <- d$message %||% "dispatch failed"
     }
@@ -401,9 +424,12 @@ cops_agent_update_jobs_refresh <- function(asset, con = NULL) {
     }
     # One manual attempt per job: channel flips to 'manual' when the
     # fallback is launched, which also stops reconcile re-launching it.
+    # Disabled by default (COPS_AGENT_UPDATE_SSH_FALLBACK=1 to re-enable):
+    # jobs then settle FAILED/UNCONFIRMED with the evidence, no SSH.
     is_manual <- identical(as.character(job$channel %||% ""), "manual")
     launch_manual <- function(why) {
-      if (is_manual) return(FALSE)
+      if (is_manual || !cops_agent_update_ssh_fallback_enabled())
+        return(FALSE)
       launched <- tryCatch(
         cops_agent_update_manual_start(
           asset, job$job_id,
@@ -478,8 +504,13 @@ cops_agent_update_jobs_refresh <- function(asset, con = NULL) {
           !(identical(want, "latest") || identical(iv, want))
         if (still_old && ((restarted && age > 180) ||
                           (is.finite(age) && age > 900))) {
-          launch_manual(sprintf(
-            "agent still reports version=%s; no updater job record", iv))
+          if (!launch_manual(sprintf(
+                "agent still reports version=%s; no updater job record", iv))) {
+            cops_agent_update_job_state(job$job_id, "FAILED",
+              sprintf(paste0("agent still reports version=%s after update ",
+                             "attempt; no updater job record (automatic ",
+                             "SSH fallback disabled)"), iv), con = con)
+          }
         }
       } else if (is.finite(age) && age > 900) {
         offline <- as.numeric(cops_site()$agent_offline_sec %||% 7200)
@@ -683,6 +714,16 @@ cops_agent_update_manual <- function(asset, job_id,
                                      error = function(e) "") %||% "")
   edges <- unique(c(edge, if (nzchar(mgmt))
     sprintf("https://%s:%s", mgmt, e_port)))
+  # Resolve "latest" against the published wheel index so verification
+  # compares a concrete version — accepting any healthy answer credited a
+  # job whose install silently never ran (the pre-update agent answers
+  # fine while the migrate is still mid-flight).  The resolved version is
+  # also passed to the installer so pip installs the EXACT requested build —
+  # an unpinned run could exit 0 having changed nothing.
+  want <- as.character(desired_version %||% "latest")
+  if (identical(want, "latest"))
+    want <- cops_agent_latest_published_version()
+  ver_arg <- if (nzchar(want)) sprintf(" --version %s", shQuote(want)) else ""
   # Download-then-run: `curl | bash` masks a failed fetch (bash exits 0 on
   # empty stdin) — the install must only be credited when curl AND the
   # installer both succeed.
@@ -691,21 +732,14 @@ cops_agent_update_manual <- function(asset, job_id,
     "curl -fsSLk --connect-timeout 10 \"$e/install.sh\" ",
     "-o /tmp/.cops-agent-install.sh || continue; ",
     "for try in 1 2; do ",
-    "bash /tmp/.cops-agent-install.sh --migrate || continue; ",
+    "bash /tmp/.cops-agent-install.sh --migrate%s || continue; ",
     # Assert the migrated end-state — a run that leaves the RPM/privd in
     # place while pip lands is a partial install, not a migration.
     "rpm -q cops-target-agent >/dev/null 2>&1 && continue; ",
     "systemctl is-active --quiet cops-updater || continue; ",
     "rc=0; break; done; [ $rc = 0 ] && break; ",
     "done; rm -f /tmp/.cops-agent-install.sh; exit $rc"),
-    paste(edges, collapse = " "))
-  # Resolve "latest" against the published wheel index so verification
-  # compares a concrete version — accepting any healthy answer credited a
-  # job whose install silently never ran (the pre-update agent answers
-  # fine while the migrate is still mid-flight).
-  want <- as.character(desired_version %||% "latest")
-  if (identical(want, "latest"))
-    want <- cops_agent_latest_published_version()
+    paste(edges, collapse = " "), ver_arg)
   pre_ver <- cops_registry_str(asset$installed_version %||% "")
   version_ok <- function(v) {
     v <- cops_registry_str(v %||% "")

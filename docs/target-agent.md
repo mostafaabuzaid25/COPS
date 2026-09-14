@@ -299,18 +299,26 @@ agent API are unreachable; a beat showing the process restarted
 (`agent_uptime_s` < job age) but still on the old version proves the
 update ran its course without taking and triggers fallback; an agent
 that goes fully dark mid-transaction waits to the offline threshold
-before `UNCONFIRMED`.  When the API path cannot deliver the
-update — dispatch failure, a failed updater job, or a stalled update — a
-**manual SSH fallback** runs once per job: a detached worker
-(`bin/cops-collect agent-update-manual`) SSHes to the node and re-runs
+before `UNCONFIRMED`.  When the API path cannot deliver the update —
+dispatch failure, a failed updater job, or a stalled update — the job
+settles `FAILED`/`UNCONFIRMED` **with the dispatch diagnostic; no SSH runs
+silently**.  Automatic SSH fallback is removed from the default update
+flow (`Update All` included): it survives only as an explicit operator
+recovery action — `bin/cops-collect agent-update-manual` on demand, or the
+`COPS_AGENT_UPDATE_SSH_FALLBACK=1` compat gate which re-enables automatic
+per-job retry.  The manual worker SSHes to the node and re-runs
 the edge installer in `--migrate` mode, which installs the pip packages,
 removes the legacy RPM/privd when present, and preserves enrollment.  The worker
 downloads `install.sh` to a file before running it (a `curl | bash`
 pipe would mask an unroutable edge as a successful no-op), tries
 both the configured edge URL and `https://<mgmt-name>:<edge-port>` —
 segments that cannot route the edge bind IP often still resolve the
-management name to a reachable address — and asserts the migrated
-end-state (RPM absent + `cops-updater` active), retrying the installer
+management name to a reachable address — passes `--version` so pip pins
+the **exact** requested build (RPM-style `1.1.0-0.devN` normalizes to
+PEP440 `1.1.0.devN`), refreshes the management CA from the edge before
+restarting (the trust-migration hop for pre-mgmt-ca updaters), and asserts
+the migrated end-state (RPM absent + `cops-updater` active + `pip show`
+== request), retrying the installer
 once when a run comes up half-applied.  The job is marked `SUCCESS`
 only when the agent API verifies **the desired version** + health
 ("latest" resolves to the newest published wheel — a healthy answer

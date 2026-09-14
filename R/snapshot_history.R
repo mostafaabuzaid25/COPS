@@ -144,11 +144,7 @@ cops_snapshot_db <- function(path = cops_snapshot_db_path()) {
   }
   parent <- dirname(path)
   if (!dir.exists(parent)) dir.create(parent, recursive = TRUE, mode = "0700")
-  con <- DBI::dbConnect(RSQLite::SQLite(), path)
-  DBI::dbExecute(con, "PRAGMA busy_timeout = 15000")
-  DBI::dbExecute(con, "PRAGMA foreign_keys = ON")
-  tryCatch(DBI::dbExecute(con, "PRAGMA journal_mode = WAL"), error = function(e) NULL)
-  DBI::dbExecute(con, "PRAGMA synchronous = NORMAL")
+  con <- cops_sqlite_open(path, foreign_keys = TRUE)
   if (Sys.info()["sysname"] == "Linux") tryCatch(Sys.chmod(path, "0600"), error = function(e) NULL)
   con
 }
@@ -157,6 +153,12 @@ cops_snapshot_init <- function(con = NULL) {
   own <- is.null(con)
   if (own) con <- cops_snapshot_db()
   on.exit(if (own) DBI::dbDisconnect(con), add = TRUE)
+  # Fast path: the last schema table marks a fully-initialized store — the
+  # CREATE sweep below is one-time init, not per-request upkeep.
+  tables <- tryCatch(DBI::dbGetQuery(con,
+    "SELECT name FROM sqlite_master WHERE type='table'")$name,
+    error = function(e) character(0))
+  if ("node_latest" %in% tables) return(invisible(TRUE))
   statements <- c(
     "CREATE TABLE IF NOT EXISTS snapshot_records (
        snapshot_id TEXT PRIMARY KEY,

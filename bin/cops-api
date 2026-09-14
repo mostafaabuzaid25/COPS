@@ -75,6 +75,8 @@ import os
 import re
 import base64
 import hashlib
+import hmac
+import time
 import socket
 import socketserver
 import sqlite3
@@ -112,8 +114,21 @@ AGENT_CA_KEY = os.environ.get(
 EDGE_CERT = os.path.join(os.path.dirname(AGENT_CA_FILE), "edge.crt")
 EDGE_KEY = os.path.join(os.path.dirname(AGENT_CA_FILE), "edge.key")
 EDGE_TLS = os.environ.get("COPS_AGENT_EDGE_TLS", "1") != "0"
+# When TLS is configured, plaintext requests are refused by default.
+# COPS_AGENT_EDGE_ALLOW_HTTP=1 is the explicit migration switch: it re-opens
+# plaintext ONLY for public bootstrap material (CA certs + install script) —
+# never repo keys, enrollment credentials, heartbeats, packages, or tokens.
+EDGE_ALLOW_HTTP = os.environ.get("COPS_AGENT_EDGE_ALLOW_HTTP", "") == "1"
+EDGE_TLS_ACTIVE = False  # set in main() when the listener binds TLS
+EDGE_HTTP_PUBLIC_GETS = frozenset((
+    "/api/v1/agents/ca", "/ca.crt", "/api/v1/agents/mgmt-ca",
+    "/cops-agent.sh", "/install.sh"))
 REGISTRY_DB = os.environ.get(
     "COPS_AGENT_REGISTRY", "/var/lib/cops/agent-registry.sqlite")
+AUTH_DB = os.environ.get(
+    "COPS_AUTH_DB", "/var/lib/cops-auth/auth.sqlite")
+ACTOR_KEY_FILE = os.environ.get(
+    "COPS_ACTOR_KEY_FILE", "/etc/cops-hpc-ops/actor.key")
 
 SITE_YML = os.environ.get(
     "COPS_SITE_YML", os.path.join(BASE, "config", "site.yml"))
@@ -450,6 +465,183 @@ def _enrollment_cred_ok(cred):
     return not (maxu > 0 and uses >= maxu)
 
 
+# ---------------------------------------------------------------------------
+# Actor identity binding
+#
+# The management token (X-COPS-Token) authenticates the SERVICE connection
+# only — it must never let the caller pick a username.  User identity
+# arrives through one of two validated channels:
+#
+#   X-COPS-Session            a live COPS session token; the API resolves
+#                             the bound username from auth_sessions.
+#   X-COPS-Actor-Assertion    HMAC-signed claims {u, sid, iat, exp, m, p, b}
+#                             (username, session hash, issued/expiry,
+#                             method, path, body sha256) keyed by
+#                             COPS_ACTOR_KEY_FILE.
+#
+# A bare X-COPS-Actor header naming a registered local account is REFUSED:
+# it is an unasserted user identity.  Non-account header values pass through
+# as service/audit names — downstream permission checks still deny them
+# privileged actions.  A JSON body's "actor" field is never consulted.
+# ---------------------------------------------------------------------------
+
+_ACTOR_KEY_CACHE = []
+
+
+def _actor_key():
+    """Raw HMAC key for actor assertions ('' when unconfigured — assertions
+    then fail closed)."""
+    if not _ACTOR_KEY_CACHE:
+        try:
+            with open(ACTOR_KEY_FILE, "rb") as f:
+                _ACTOR_KEY_CACHE.append(f.read().strip())
+        except OSError:
+            _ACTOR_KEY_CACHE.append(b"")
+    return _ACTOR_KEY_CACHE[0]
+
+
+def _auth_ro_con(timeout=2):
+    return sqlite3.connect("file:%s?mode=ro" % AUTH_DB, uri=True,
+                           timeout=timeout)
+
+
+def _session_row_active(session_hash, expected_user=""):
+    """True when auth_sessions holds an ACTIVE, unexpired row for the hash
+    (and username when supplied)."""
+    if not session_hash or not os.path.exists(AUTH_DB):
+        return False
+    try:
+        con = _auth_ro_con()
+        try:
+            sql = ("SELECT username, expires_at FROM auth_sessions"
+                   " WHERE session_id_hash = ? AND status = 'ACTIVE'")
+            row = con.execute(sql, (session_hash,)).fetchone()
+        finally:
+            con.close()
+    except Exception:
+        return False
+    if not row:
+        return False
+    if expected_user and row[0] != expected_user:
+        return False
+    exp = str(row[1] or "")
+    try:
+        exp_ts = datetime.strptime(exp[:26],
+                                 "%Y-%m-%dT%H:%M:%S.%f").replace(
+            tzinfo=timezone.utc)
+    except ValueError:
+        try:
+            exp_ts = datetime.strptime(
+                exp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        except ValueError:
+            return False
+    return exp_ts > datetime.now(timezone.utc)
+
+
+def _session_user(raw):
+    """Resolve a COPS session token to its bound username.
+    Returns (username, "") or (None, rejection reason)."""
+    if not raw:
+        return None, "empty session"
+    h = hashlib.sha256(raw.encode()).hexdigest()
+    if not _session_row_active(h):
+        # Distinguish "unknown" from "expired/revoked" for diagnostics.
+        try:
+            con = _auth_ro_con()
+            try:
+                row = con.execute(
+                    "SELECT status FROM auth_sessions"
+                    " WHERE session_id_hash = ?", (h,)).fetchone()
+            finally:
+                con.close()
+        except Exception:
+            row = None
+        why = "session %s" % row[0].lower() if row else "session not found"
+        return None, why
+    try:
+        con = _auth_ro_con()
+        try:
+            row = con.execute(
+                "SELECT username FROM auth_sessions"
+                " WHERE session_id_hash = ? AND status = 'ACTIVE'",
+                (h,)).fetchone()
+        finally:
+            con.close()
+    except Exception:
+        row = None
+    if not row:
+        return None, "session not found"
+    return str(row[0]), ""
+
+
+def _is_user_account(name):
+    """True when `name` is a registered local account — a bare header may
+    not assert it (session/assertion required)."""
+    if not name or not os.path.exists(AUTH_DB):
+        return False
+    try:
+        con = _auth_ro_con()
+        try:
+            row = con.execute(
+                "SELECT 1 FROM user_access WHERE username = ? LIMIT 1",
+                (name,)).fetchone()
+            if row is None:
+                row = con.execute(
+                    "SELECT 1 FROM password_credentials"
+                    " WHERE username = ? LIMIT 1", (name,)).fetchone()
+        finally:
+            con.close()
+    except Exception:
+        return False
+    return row is not None
+
+
+def _actor_assertion_user(assertion, method, path, body):
+    """Validate an X-COPS-Actor-Assertion header value.
+    Returns (username, "") or (None, rejection reason).
+
+    Format: ``<b64url(payload-json)>.<hex-hmac-sha256>`` — the signature
+    covers the payload bytes, and the payload binds username + optional
+    session hash + issued/expiry + method + path + sha256(body).
+    """
+    key = _actor_key()
+    if not key:
+        return None, "actor assertions are not configured"
+    try:
+        payload_b64, sig = assertion.rsplit(".", 1)
+        raw = base64.urlsafe_b64decode(payload_b64 + "=" * (-len(payload_b64) % 4))
+        claims = json.loads(raw.decode("utf-8"))
+    except Exception:
+        return None, "malformed assertion"
+    want = hmac.new(key, payload_b64.encode("utf-8"),
+                    hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(want, str(sig)):
+        return None, "assertion signature mismatch"
+    now = time.time()
+    try:
+        exp = float(claims.get("exp"))
+        iat = float(claims.get("iat", 0))
+    except (TypeError, ValueError):
+        return None, "assertion timestamps malformed"
+    if exp <= now:
+        return None, "assertion expired"
+    if iat > now + 30:
+        return None, "assertion issued in the future"
+    if str(claims.get("m", "")).upper() != method.upper():
+        return None, "assertion method mismatch"
+    if str(claims.get("p", "")) != path:
+        return None, "assertion path mismatch"
+    if str(claims.get("b", "")) != hashlib.sha256(body).hexdigest():
+        return None, "assertion body hash mismatch"
+    user = str(claims.get("u", "")).strip()
+    if not user:
+        return None, "assertion carries no username"
+    sid = str(claims.get("sid", "")).strip()
+    if sid and not _session_row_active(sid, expected_user=user):
+        return None, "assertion session not active"
+    return user, ""
+
+
 def _heartbeat_peer_check(agent_id, peer_fp, bearer_ok):
     """Bind a heartbeat to its TLS peer certificate.
 
@@ -466,24 +658,54 @@ def _heartbeat_peer_check(agent_id, peer_fp, bearer_ok):
         check exists to close.
     """
     if peer_fp:
+        # Reverse binding — certificate identity is authoritative BEFORE the
+        # payload is trusted: the TLS peer fingerprint resolves the asset,
+        # and the payload's agent_id must equal that asset's registered
+        # agent_id.  A cert enrolled for asset A can never authenticate a
+        # heartbeat claiming agent_id B.
         try:
             con = sqlite3.connect("file:%s?mode=ro" % REGISTRY_DB, uri=True,
                                   timeout=2)
             try:
-                row = con.execute(
-                    "SELECT certificate_fingerprint FROM assets"
-                    " WHERE agent_id = ?", (agent_id,)).fetchone()
+                owner = con.execute(
+                    "SELECT agent_id FROM assets"
+                    " WHERE certificate_fingerprint = ?",
+                    (peer_fp,)).fetchone()
+                row = None
+                if owner is None:
+                    row = con.execute(
+                        "SELECT certificate_fingerprint FROM assets"
+                        " WHERE agent_id = ?", (agent_id,)).fetchone()
             finally:
                 con.close()
         except Exception:
+            owner = None
             row = None
+        if owner is not None:
+            if owner[0] != agent_id:
+                return envelope(
+                    False, status="certificate_mismatch",
+                    message="peer certificate is enrolled to a different "
+                            "agent identity"), 403
+            return None
+        # Unknown peer cert.  It may still bind — but never silently: the
+        # payload must name a registered asset whose stored fingerprint is
+        # EMPTY (legacy pre-binding asset) and carry a live enrollment
+        # credential, OR name nothing yet while carrying one (enrollment
+        # in flight — the enroll path normally records the fingerprint it
+        # issued, making this the rare exception).
         bound = row[0] if row else None
-        if bound and bound != peer_fp:
+        if bearer_ok and (row is None or not bound):
+            return None
+        if row is not None and bound:
             return envelope(
                 False, status="certificate_mismatch",
                 message="peer certificate does not match enrolled "
                         "agent identity"), 403
-        return None
+        return envelope(
+            False, status="certificate_unknown",
+            message="peer certificate is not enrolled; binding requires "
+                    "a valid enrollment credential"), 403
     if INSECURE_HEARTBEAT:
         return None
     try:
@@ -638,15 +860,13 @@ def _edge_heartbeat(payload, peer_fp=""):
                 "WHERE asset_id = ?" % sets,
                 [fields[c] for c in sorted(fields)] + [asset_id])
 
-        for alias in (hostname, fqdn, agent_id):
-            if not alias:
-                continue
-            con.execute(
-                "INSERT INTO aliases (alias, asset_id, source, confidence,"
-                " created_at) VALUES (?, ?, 'heartbeat', 'authoritative', ?)"
-                " ON CONFLICT(alias) DO UPDATE SET asset_id = excluded.asset_id,"
-                " source = excluded.source, confidence = excluded.confidence",
-                (alias.lower(), asset_id, now))
+        # Alias bookkeeping stays out of the hot path on purpose: the real
+        # aliases table uses a partial unique index (active = 1) and the
+        # ownership-transfer state machine in cops_registry_add_alias —
+        # a blind upsert here both fails (ON CONFLICT does not match a
+        # partial index) and could silently steal an alias owned by
+        # another asset.  Dirty beats are queued for the R drain below,
+        # which writes aliases correctly; clean beats change nothing.
 
         if dirty:
             con.execute(
@@ -686,11 +906,15 @@ def agent_heartbeat(payload, peer_fp="", bearer_ok=False):
     except Exception as e:
         sys.stderr.write("edge heartbeat fast path failed (%s); "
                          "falling back to collector\n" % e)
-        # The R intake re-validates the binding — the fingerprint travels
-        # inside the payload so the fallback cannot skip it.
-        if peer_fp:
+        # The R intake re-validates the binding — the fingerprint and the
+        # enrollment-credential verdict travel inside the payload so the
+        # fallback cannot skip either check.
+        if peer_fp or bearer_ok:
             payload = dict(payload)
-            payload["_peer_cert_fingerprint"] = peer_fp
+            if peer_fp:
+                payload["_peer_cert_fingerprint"] = peer_fp
+            if bearer_ok:
+                payload["_peer_enrollment_cred"] = True
         return dispatch_payload("agent-heartbeat", payload,
                                 actor="agent-heartbeat")
 
@@ -727,7 +951,64 @@ class Handler(BaseHTTPRequestHandler):
         return self.headers.get("X-COPS-Token", "") == TOKEN
 
     def _actor(self):
-        return self.headers.get("X-COPS-Actor", "")[:96]
+        """The request's resolved actor ("" when resolution failed — the
+        rejection is surfaced via _actor_rejection())."""
+        actor, _ = self._actor_resolve()
+        return actor
+
+    def _actor_rejection(self):
+        """Force actor resolution and return the (envelope, code) to send
+        when the asserted identity is invalid, else None."""
+        _, err = self._actor_resolve()
+        return err
+
+    def _actor_resolve(self):
+        """Resolve the request's actor through the validated identity
+        channels.  Cached per request — the verdict must not change
+        between the auth check and dispatch."""
+        cached = getattr(self, "_actor_res", None)
+        if cached is not None:
+            return cached
+        res = self._resolve_actor()
+        self._actor_res = res
+        return res
+
+    def _resolve_actor(self):
+        """Return (actor, error_or_None).
+
+        Identity channels in precedence order:
+          X-COPS-Session          -> validated COPS session -> bound user
+          X-COPS-Actor-Assertion  -> HMAC-signed claims -> validated user
+          X-COPS-Actor            -> service/audit name only; a real local
+                                   account name is REFUSED as unasserted
+                                   user identity.
+        A JSON body's "actor" field is never consulted.
+        """
+        sess = self.headers.get("X-COPS-Session", "").strip()
+        if sess:
+            user, why = _session_user(sess)
+            if user is None:
+                return "", (envelope(
+                    False, status="session_invalid", message=why), 401)
+            return user, None
+        assertion = self.headers.get("X-COPS-Actor-Assertion", "").strip()
+        if assertion:
+            user, why = _actor_assertion_user(
+                assertion, self.command,
+                urlparse(self.path).path,
+                getattr(self, "_last_body_raw", b"") or b"")
+            if user is None:
+                return "", (envelope(
+                    False, status="actor_assertion_invalid",
+                    message=why), 401)
+            return user, None
+        hdr = self.headers.get("X-COPS-Actor", "").strip()[:96]
+        if hdr and _is_user_account(hdr):
+            return "", (envelope(
+                False, status="actor_assertion_required",
+                message="user identity requires X-COPS-Session or a "
+                        "signed actor assertion"), 403)
+        return hdr, None
 
     def _send(self, obj, code=200):
         body = json.dumps(obj, separators=(",", ":")).encode("utf-8")
@@ -816,7 +1097,13 @@ class Handler(BaseHTTPRequestHandler):
         body, None for malformed JSON, and raises BodyTooLarge when the
         declared Content-Length exceeds the cap — the caller answers 413
         and the connection closes so the unread remainder cannot be
-        misparsed as a following request."""
+        misparsed as a following request.
+
+        The result is cached: the actor resolver needs sha256(raw) before
+        routing, and later readers must see the same parse."""
+        if getattr(self, "_body_read", False):
+            return self._cached_body
+        self._body_read = True
         try:
             length = int(self.headers.get("Content-Length", "0") or "0")
         except ValueError:
@@ -825,12 +1112,17 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             raise BodyTooLarge()
         raw = self.rfile.read(min(length, cap)) if length > 0 else b""
+        # The signed actor assertion binds to sha256(raw) — keep it for the
+        # resolver (only the parsed object is returned to callers).
+        self._last_body_raw = raw
         if not raw:
+            self._cached_body = {}
             return {}
         try:
-            return json.loads(raw.decode("utf-8"))
+            self._cached_body = json.loads(raw.decode("utf-8"))
         except json.JSONDecodeError:
-            return None
+            self._cached_body = None
+        return self._cached_body
 
     def _read_body_or_413(self):
         """_read_body wrapper: answers 413 on overflow and returns a
@@ -856,7 +1148,16 @@ class Handler(BaseHTTPRequestHandler):
 
     # -- routing -----------------------------------------------------------
 
+    def _reset_request_state(self):
+        """Per-request caches — HTTP/1.1 keep-alive reuses this handler for
+        pipelined requests, so body/actor state must not bleed across."""
+        self._body_read = False
+        self._cached_body = None
+        self._last_body_raw = b""
+        self._actor_res = None
+
     def do_GET(self):
+        self._reset_request_state()
         path = urlparse(self.path).path.rstrip("/") or "/"
         # Agent-facing unauthenticated endpoints: the enrollment CA is a
         # public trust anchor (like an SSH CA public key — fetched for
@@ -888,6 +1189,9 @@ class Handler(BaseHTTPRequestHandler):
                 "application/gzip")
         if not self._authorized():
             return self._unauthorized()
+        actor_err = self._actor_rejection()
+        if actor_err is not None:
+            return self._send(*actor_err)
         path = urlparse(self.path).path.rstrip("/") or "/"
         if path == "/api/v1/health":
             return self._send(envelope(True, data={
@@ -930,8 +1234,12 @@ class Handler(BaseHTTPRequestHandler):
                             message="unknown endpoint", detail=path), 404)
 
     def do_DELETE(self):
+        self._reset_request_state()
         if not self._authorized():
             return self._unauthorized()
+        actor_err = self._actor_rejection()
+        if actor_err is not None:
+            return self._send(*actor_err)
         path = urlparse(self.path).path.rstrip("/")
         m = re.match(r"^/api/v1/nodes/([A-Za-z0-9._-]{1,64})/sel$", path)
         if m:
@@ -945,6 +1253,7 @@ class Handler(BaseHTTPRequestHandler):
                             message="unknown endpoint", detail=path), 404)
 
     def do_POST(self):
+        self._reset_request_state()
         path = urlparse(self.path).path.rstrip("/")
         # Agent-facing endpoints carry their own credentials inside the body
         # (one-time enrollment token / registered agent_id + mTLS upstream),
@@ -979,6 +1288,13 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(obj, code)
         if not self._authorized():
             return self._unauthorized()
+        # The body must be consumed before actor resolution — the signed
+        # assertion binds to sha256(raw body).
+        if self._read_body_or_413() is _BODY_SENT:
+            return
+        actor_err = self._actor_rejection()
+        if actor_err is not None:
+            return self._send(*actor_err)
         # -- Target Agent platform (management) ------------------------------
         if path == "/api/v1/identity/refresh":
             obj, code = dispatch("identity-refresh", [], actor=self._actor())
@@ -1064,7 +1380,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(envelope(False, status="invalid_request",
                                        message="command/args malformed"), 400)
         spec = COMMANDS.get(command)
-        actor = req.get("actor") or self._actor()
+        # The body's "actor" field is never trusted — identity comes only
+        # from the validated session/assertion channels (or a non-account
+        # service name on the header).
+        actor = self._actor()
         reason = str(req.get("reason", ""))[:256]
         if spec is not None and spec.get("action"):
             obj, code = dispatch(command, [str(a) for a in args],
@@ -1146,8 +1465,41 @@ class AgentEdgeHandler(Handler):
                  "application/gzip")
         return self._send_file(os.path.join(REPO_DIR, "pypi", rel), ctype)
 
+    def _edge_tls_active(self):
+        """True when this request arrived over the TLS-wrapped channel."""
+        return isinstance(getattr(self, "request", None), ssl.SSLSocket)
+
+    def _edge_plaintext_forbidden(self, path):
+        """Plaintext request policy on a TLS-configured edge.
+
+        Returns None when the request may proceed, else (envelope, code):
+          * TLS active on the listener but this conn is plaintext and
+            COPS_AGENT_EDGE_ALLOW_HTTP is unset -> 403 for everything.
+          * migration switch on -> plaintext serves PUBLIC bootstrap
+            material only (CA + installer); every other route stays hidden
+            (404) so no credential or package byte crosses plaintext.
+        When the listener has no TLS configured (legacy/dev), plaintext is
+        unrestricted."""
+        if self._edge_tls_active() or not EDGE_TLS_ACTIVE:
+            return None
+        if EDGE_ALLOW_HTTP and path in EDGE_HTTP_PUBLIC_GETS:
+            return None
+        if EDGE_ALLOW_HTTP:
+            return (envelope(False, status="not_found",
+                             message="agent-edge: route not served",
+                             detail=path), 404)
+        return (envelope(
+            False, status="tls_required",
+            message="plaintext edge access disabled; use HTTPS "
+                    "(COPS_AGENT_EDGE_ALLOW_HTTP=1 re-opens public "
+                    "bootstrap material only)"), 403)
+
     def do_GET(self):
+        self._reset_request_state()
         path = urlparse(self.path).path.rstrip("/") or "/"
+        denied = self._edge_plaintext_forbidden(path)
+        if denied is not None:
+            return self._send(*denied)
         if path in ("/cops-agent.sh", "/install.sh"):
             return self._send_install_script()
         if path == "/api/v1/agents/ca" or path == "/ca.crt":
@@ -1168,7 +1520,13 @@ class AgentEdgeHandler(Handler):
                                    detail=path), 404)
 
     def do_POST(self):
+        self._reset_request_state()
         path = urlparse(self.path).path.rstrip("/")
+        # No public POST exists on the edge — plaintext never carries a
+        # heartbeat, enrollment credential, or token.
+        denied = self._edge_plaintext_forbidden(path)
+        if denied is not None:
+            return self._send(*denied)
         # Read-only command dispatch for remote UI instances (OnDemand apps
         # running on other hosts) that cannot reach the loopback API.  Only
         # fleet/identity READ commands are allowed; everything else 404s.
@@ -1329,6 +1687,7 @@ class EdgeServer(ThreadedHTTPServer):
 
 
 def main():
+    global EDGE_TLS_ACTIVE
     servers = []
     if not TOKEN and not INSECURE_DEV:
         if not AGENT_EDGE:
@@ -1358,8 +1717,13 @@ def main():
             AgentEdgeHandler)
         if EDGE_TLS and _ensure_edge_cert(edge_host):
             edge_srv.ssl_ctx = _edge_ssl_context()
+            EDGE_TLS_ACTIVE = True
             print("cops-api agent-edge TLS enabled "
-                  "(cert=%s)" % EDGE_CERT, flush=True)
+                  "(cert=%s%s)" % (
+                      EDGE_CERT,
+                      "; plaintext limited to public bootstrap"
+                      if EDGE_ALLOW_HTTP else
+                      "; plaintext refused"), flush=True)
         servers.append(edge_srv)
         print("cops-api agent-edge listening on %s "
               "(enroll/heartbeat/ca/pypi only)" % AGENT_EDGE, flush=True)

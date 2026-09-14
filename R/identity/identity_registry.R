@@ -34,16 +34,10 @@ cops_registry_path <- function() {
 cops_registry_db <- function() {
   dir.create(dirname(cops_registry_path()), recursive = TRUE,
              showWarnings = FALSE, mode = "0750")
-  con <- DBI::dbConnect(RSQLite::SQLite(), cops_registry_path())
-  ready <- FALSE
-  on.exit({
-    if (!ready) tryCatch(DBI::dbDisconnect(con), error = function(e) NULL)
-  }, add = TRUE)
-  DBI::dbExecute(con, "PRAGMA busy_timeout = 15000")
-  DBI::dbExecute(con, "PRAGMA journal_mode = WAL")
-  DBI::dbExecute(con, "PRAGMA foreign_keys = ON")
-  ready <- TRUE
-  con
+  # WAL migration + per-connection pragmas live in cops_sqlite_open(); the
+  # schema itself is applied by cops_registry_init() at the call sites that
+  # need it.
+  cops_sqlite_open(cops_registry_path(), foreign_keys = TRUE)
 }
 
 cops_registry_close <- function(con) {
@@ -239,6 +233,11 @@ cops_registry_init <- function(con = NULL) {
   cur <- tryCatch(
     DBI::dbGetQuery(con, "PRAGMA user_version")[[1L]],
     error = function(e) 0L)
+
+  # Fast path: a database already stamped at this schema version needs no
+  # work — the CREATE/ALTER sweep below is one-time migration, not
+  # per-connection upkeep (each attempt takes a write lock).
+  if (cur >= COPS_REGISTRY_SCHEMA_VERSION) return(invisible(TRUE))
 
   # 1) Tables (idempotent CREATE TABLE IF NOT EXISTS — raises on error).
   for (stmt in cops_registry_schema_tables()) DBI::dbExecute(con, stmt)

@@ -228,7 +228,7 @@ cops_agent_sign_csr <- function(csr_pem, days = 730L) {
     paste0(ext_cmd, " && ",
            "openssl x509 -req -in %s -CA %s -CAkey %s -CAcreateserial ",
            "-out %s -days %d -sha256 -extfile %s -extensions v3_req && ",
-           "openssl x509 -in %s -noout -serial -enddate"),
+           "openssl x509 -in %s -noout -serial -enddate -fingerprint -sha256"),
     shQuote(csr), shQuote(ext), shQuote(ext),
     shQuote(csr), shQuote(ca$ca_crt), shQuote(ca$ca_key),
     shQuote(crt), as.integer(days), shQuote(ext), shQuote(crt)))
@@ -238,13 +238,21 @@ cops_agent_sign_csr <- function(csr_pem, days = 730L) {
   # (openssl x509 -req also emits "subject=..." lines on stdout).
   info <- unlist(strsplit(res$stdout %||% "", "\n", fixed = TRUE))
   serial <- sub("^serial=", "", grep("^serial=", info, value = TRUE)[1L] %||% "")
-  enddate <- sub("^notAfter=", "",
+  enddate <- sub("^notAfter=",
                  grep("^notAfter=", info, value = TRUE)[1L] %||% "")
+  # sha256 fingerprint of the issued cert, normalized to the registry's
+  # "sha256:<hex>" form (openssl prints colon-separated uppercase) — the
+  # heartbeat reverse-binding resolves the TLS peer through this value.
+  fp_raw <- sub("^.*Fingerprint=", "",
+                grep("Fingerprint=", info, value = TRUE)[1L] %||% "")
+  fingerprint <- if (nzchar(fp_raw))
+    paste0("sha256:", tolower(gsub(":", "", fp_raw, fixed = TRUE))) else ""
   expiry <- tryCatch({
     format(as.POSIXct(strptime(enddate, "%b %d %H:%M:%S %Y", tz = "UTC")),
            "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
   }, error = function(e) enddate)
   list(certificate = cert, serial = serial, expiry = expiry,
+       fingerprint = fingerprint,
        ca_certificate = paste(readLines(ca$ca_crt, warn = FALSE),
                               collapse = "\n"))
 }
@@ -459,6 +467,10 @@ cops_agent_enroll <- function(token, csr, profile = "", hostname = "",
     agent_version = cops_registry_str(agent_version),
     certificate_serial = signed$serial,
     certificate_expiry = signed$expiry,
+    # The issued cert's fingerprint is enrolled identity proof: the first
+    # post-enroll heartbeat's TLS peer resolves through this value, so no
+    # credential-free TOFU window exists between enrollment and binding.
+    certificate_fingerprint = signed$fingerprint,
     status = "registered"), con)
   # Seed update-plane defaults when unset (re-enrollment must not clobber
   # a policy/channel the operator already configured).
@@ -499,9 +511,12 @@ cops_agent_enroll <- function(token, csr, profile = "", hostname = "",
 #'
 #' Cryptographic binding: when the transport supplies
 #' ``payload[["_peer_cert_fingerprint"]]`` (stamped by the cops-api edge
-#' from the TLS peer cert), the beat is only applied when it matches the
-#' enrolled certificate_fingerprint on record.  A first-cert sighting
-#' binds the fingerprint to the asset (TOFU).
+#' from the TLS peer cert), the certificate resolves its OWNING asset and
+#' the payload's agent_id must match it — payload identity is never
+#' trusted ahead of certificate identity.  An unknown cert may bind to an
+#' unbound (legacy) asset only when the edge also verified a live
+#' enrollment credential (``_peer_enrollment_cred``); enrollment itself
+#' records the fingerprint it issued, so fresh installs never need TOFU.
 cops_agent_heartbeat <- function(payload) {
   con <- cops_registry_db(); cops_registry_init(con)
   on.exit(cops_registry_close(con))
@@ -514,24 +529,45 @@ cops_agent_heartbeat <- function(payload) {
   rows <- cops_registry_find_asset("agent_id", agent_id, con)
   prev0 <- if (length(rows)) rows[[1]] else NULL
   if (!is.na(peer_fp)) {
-    bound <- cops_registry_str(prev0$certificate_fingerprint %||% NULL)
     reported <- cops_registry_str(payload$certificate_fingerprint)
-    if (!is.na(bound) && !identical(bound, peer_fp)) {
-      return(list(ok = FALSE, error = list(
-        status = "certificate_mismatch",
-        message = "peer certificate does not match enrolled agent identity")))
-    }
     if (!is.na(reported) && !identical(reported, peer_fp)) {
       return(list(ok = FALSE, error = list(
         status = "certificate_mismatch",
         message = "reported certificate_fingerprint does not match the TLS peer")))
     }
-    if (is.na(bound) && !is.null(prev0)) {
-      # First-cert binding (TOFU): adopt the peer fingerprint as the
-      # enrolled identity proof.
-      cops_registry_upsert_asset(
-        list(asset_id = prev0$asset_id, certificate_fingerprint = peer_fp),
-        con)
+    # Reverse binding — the certificate identifies the asset BEFORE the
+    # payload is trusted: the peer fingerprint resolves its owner and the
+    # payload's agent_id must equal the registered one.  The edge enforces
+    # the same check; this path re-validates because the payload could have
+    # arrived through a dispatcher that never saw the TLS peer.
+    owners <- cops_registry_find_asset("certificate_fingerprint", peer_fp, con)
+    owner <- if (length(owners)) owners[[1]] else NULL
+    if (!is.null(owner)) {
+      if (!identical(cops_registry_str(owner$agent_id), agent_id)) {
+        return(list(ok = FALSE, error = list(
+          status = "certificate_mismatch",
+          message = "peer certificate is enrolled to a different agent identity")))
+      }
+    } else {
+      bound <- cops_registry_str(prev0$certificate_fingerprint %||% NULL)
+      if (!is.na(bound)) {
+        return(list(ok = FALSE, error = list(
+          status = "certificate_mismatch",
+          message = "peer certificate does not match enrolled agent identity")))
+      }
+      # Unknown cert on an unbound (legacy) asset: binding requires the
+      # explicit enrollment credential the edge verified — never a silent
+      # TOFU of an arbitrary valid agent-CA certificate.
+      if (!isTRUE(payload[["_peer_enrollment_cred"]])) {
+        return(list(ok = FALSE, error = list(
+          status = "certificate_unknown",
+          message = "peer certificate is not enrolled; binding requires a valid enrollment credential")))
+      }
+      if (!is.null(prev0)) {
+        cops_registry_upsert_asset(
+          list(asset_id = prev0$asset_id, certificate_fingerprint = peer_fp),
+          con)
+      }
     }
   }
   rows <- if (is.null(prev0)) rows else cops_registry_find_asset(
@@ -575,8 +611,15 @@ cops_agent_heartbeat <- function(payload) {
     api_version = cops_registry_str(payload$api_version),
     schema_version = cops_registry_str(payload$schema_version),
     installed_version = cops_registry_str(payload$version),
-    certificate_fingerprint = cops_registry_str(
-      payload$certificate_fingerprint),
+    # The TLS peer fingerprint is authoritative — same contract as the
+    # Python hot path: a bound asset that heartbeats without reporting its
+    # own fingerprint must keep its enrolled binding, not be nulled by the
+    # absent payload field.  NULL here means "leave the stored value alone"
+    # (the upsert skips NULL columns).
+    certificate_fingerprint = if (!is.na(peer_fp)) peer_fp else {
+      fp <- cops_registry_str(payload$certificate_fingerprint)
+      if (!is.na(fp)) fp else NULL
+    },
     capabilities_json = payload$capabilities %||% NULL,
     health_json = payload$health %||% NULL,
     agent_uptime_s = cops_registry_str(payload$agent_uptime_s),

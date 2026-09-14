@@ -1,0 +1,42 @@
+#!/usr/bin/env Rscript
+# bin/cops-pdu-report — read-only vertical PDU placement report
+#
+# Lists every kind=pdu row in racks.csv with its explicit bay (1.1-1.4)
+# or PDU_BAY_REQUIRED when the bay has not been physically verified.
+# Never writes inventory — placement is never inferred.
+#
+# Usage: cops-pdu-report [PATH]     (default: site racks file)
+
+args <- commandArgs(trailingOnly = TRUE)
+
+base <- Sys.getenv("COPS_BASE", getwd())
+suppressPackageStartupMessages(source(file.path(base, "R", "utils.R")))
+suppressPackageStartupMessages(source(file.path(base, "R", "site.R")))
+suppressPackageStartupMessages(source(file.path(base, "R", "rack_pdu.R")))
+suppressPackageStartupMessages(source(file.path(base, "R", "rack_config.R")))
+
+path <- if (length(args) >= 1) args[1] else {
+  p <- tryCatch(cops_site()$racks_file, error = function(e) "")
+  if (nzchar(p)) p else "config/racks.csv"
+}
+if (!file.exists(path)) path <- file.path(base, path)
+
+rep <- cops_pdu_bay_report(path)
+cat(sprintf("PDU placement report  %s\n", rep$path))
+cat(sprintf("vertical PDUs: %d   bay required (unverified): %d\n\n",
+            nrow(rep$pdus), length(rep$bay_required)))
+if (nrow(rep$pdus)) {
+  for (i in seq_len(nrow(rep$pdus))) {
+    r <- rep$pdus[i, ]
+    cat(sprintf("  %-28s %-8s bay=%-4s %s\n",
+                r$device, r$rack,
+                if (nzchar(r$bay)) r$bay else "-",
+                r$placement_status))
+  }
+}
+if (length(rep$bay_required)) {
+  cat("\nPDU_BAY_REQUIRED — confirm the physical bay, then set ru to",
+      "1.1, 1.2, 1.3 or 1.4 in racks.csv (no bay is ever auto-assigned):\n")
+  for (d in rep$bay_required) cat(sprintf("  %s\n", d))
+}
+if (!isTRUE(rep$configured)) cat("\n(no racks configured at path)\n")

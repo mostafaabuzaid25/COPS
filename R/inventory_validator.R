@@ -474,11 +474,19 @@ cops_inventory_validate <- function(path, rack_heights = list(), ru_is_top = NUL
       place <- if (exists("cops_parse_placement", mode = "function"))
         cops_parse_placement(row$ru, "pdu") else
         list(ok = nzchar(trimws(cops_or_dash(row$ru, ""))), bay = "",
-             error = "missing RU")
+             status = "INVALID", error = "missing RU")
       if (!isTRUE(place$ok)) {
         issues <- cops_issue(issues, "error", row$line_no, hostname, "ru",
                             sprintf("line %d: %s", row$line_no, place$error))
         ru_issues <- ru_issues + 1L
+      } else if (identical(place$status, "PDU_BAY_REQUIRED")) {
+        # Unverified bay is not an error — but it is never silent: the
+        # report names every vertical PDU awaiting an explicit 1.1-1.4
+        # assignment so operators can physically confirm and set it.
+        issues <- cops_issue(issues, "warning", row$line_no, hostname, "ru",
+          sprintf(paste0("line %d: vertical PDU '%s' has no verified bay ",
+                         "(PDU_BAY_REQUIRED — set 1.1/1.2/1.3/1.4 after ",
+                         "physical confirmation)"), row$line_no, hostname))
       }
       row$ru_low <- NA_integer_
       row$ru_high <- NA_integer_

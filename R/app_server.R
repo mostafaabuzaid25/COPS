@@ -10,6 +10,11 @@ server <- function(input, output, session) {
   auth_ready     <- reactiveVal(FALSE)
   session_user   <- reactiveVal(NULL)
   session_token  <- reactiveVal(NULL)
+  # Publish the session token for the API transport layer: cops_call()s
+  # issued inside this session's reactives attach it as X-COPS-Session so
+  # the backend binds the actor to THIS authenticated session instead of
+  # trusting a caller-chosen header.
+  session$userData$cops_session_token <- session_token
   session_capabilities <- reactiveVal(character(0))
   session_role   <- reactiveVal("viewer")
   auth_mode      <- reactiveVal(cops_auth_mode())
@@ -1815,9 +1820,13 @@ server <- function(input, output, session) {
     is_pdu <- identical(edit_kind, "pdu")
     if (is_pdu) {
       place <- cops_parse_placement(cops_or_dash(input$edit_ru_u, ""), "pdu")
-      if (!isTRUE(place$ok)) {
+      # A bay is never inferred: the operator must pick 1.1-1.4 explicitly.
+      # Blank stays PDU_BAY_REQUIRED in inventory but cannot be "saved" as
+      # a placement choice from the edit form.
+      if (!isTRUE(place$ok) || !nzchar(place$bay)) {
         output$edit_ru_result <- renderUI(div(class = "cops-commission-error",
-          place$error))
+          if (nzchar(place$error)) place$error else
+            "Select a vertical PDU bay (1.1, 1.2, 1.3 or 1.4)."))
         return()
       }
       new_ru <- place$bay

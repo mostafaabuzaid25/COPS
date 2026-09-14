@@ -19,6 +19,9 @@
 #                (keeping /etc/cops-agent + agent_id), installs the pip
 #                packages, switches to the cops-updater service.
 #   --server URL --key KEY --ca FILE
+#   --version V  install exactly version V of cops-agent + cops-updater
+#                (pip == pin; the run FAILS if that version is not what
+#                ends up installed)
 #
 # Env overrides: COPS_SERVER (default = fetch host), COPS_REPO_KEY,
 # COPS_AGENT_PROFILE, COPS_CA_PEM / --ca <file> for CA pinning.
@@ -36,6 +39,7 @@ CA_PEM="${COPS_CA_PEM:-}"
 CA_FILE=/etc/cops-agent/ca.crt
 UPGRADE=0
 MIGRATE=0
+PIN_VER=""
 ROLES="compute management cluster-head cluster-login cpu gpu storage smp oob dtn login controller vm-guest hypervisor generic auto"
 
 is_role() { case " $ROLES " in *" $1 "*) return 0 ;; esac; return 1; }
@@ -51,6 +55,7 @@ while [ $# -gt 0 ]; do
         --server)  SERVER="$2"; shift 2 ;;
         --key)     KEY="$2"; shift 2 ;;
         --ca)      CA_FILE="$2"; shift 2 ;;
+        --version) PIN_VER="$2"; shift 2 ;;  # exact package version to install
         --upgrade) UPGRADE=1; shift ;;      # in-place update, keep enrollment
         --migrate) MIGRATE=1; UPGRADE=1; shift ;;  # RPM -> pip transition
         repo-*|enr-*) shift ;;              # already captured
@@ -193,9 +198,34 @@ python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 6) else 1)' \
 SCHEME="${SERVER%%://*}"; HOSTPORT="${SERVER#*://}"
 export PIP_CERT="$CA_FILE" PIP_DISABLE_PIP_VERSION_CHECK=1
 export PIP_INDEX_URL="$SCHEME://cops:$KEY@$HOSTPORT/pypi/simple"
-log "installing cops-agent + cops-updater via pip ($SERVER)"
-python3 -m pip install --upgrade cops-agent cops-updater \
+# --version pins BOTH packages: an unpinned run can exit 0 having changed
+# nothing (unreachable/untrusted index, already-satisfied resolver), which
+# is exactly the false-success the update workflow must reject.
+if [ -n "$PIN_VER" ]; then
+    AGENT_SPEC="cops-agent==$PIN_VER"; UPDATER_SPEC="cops-updater==$PIN_VER"
+else
+    AGENT_SPEC="cops-agent"; UPDATER_SPEC="cops-updater"
+fi
+log "installing $AGENT_SPEC + $UPDATER_SPEC via pip ($SERVER)"
+python3 -m pip install --upgrade "$AGENT_SPEC" "$UPDATER_SPEC" \
     || { log "pip install FAILED (bad repo key?)"; exit 1; }
+
+# Exact-version assert: pip show must equal the request.  A mismatch means
+# the index never served the build (or pip resolved a different one) — the
+# run fails loudly instead of reporting success with the old code in place.
+# RPM-style inputs (1.1.0-0.devN) normalize to the PEP440 pip form
+# (1.1.0.devN) before comparison.
+_norm_ver() { printf '%s' "$1" | sed 's/-0\.dev/.dev/; s/-/_/g'; }
+if [ -n "$PIN_VER" ]; then
+    WANT_VER="$(_norm_ver "$PIN_VER")"
+    GOT_A="$(python3 -m pip show cops-agent 2>/dev/null | sed -n 's/^Version: //p')"
+    GOT_U="$(python3 -m pip show cops-updater 2>/dev/null | sed -n 's/^Version: //p')"
+    GOT_A="$(_norm_ver "$GOT_A")"; GOT_U="$(_norm_ver "$GOT_U")"
+    if [ "$GOT_A" != "$WANT_VER" ] || [ "$GOT_U" != "$WANT_VER" ]; then
+        log "installed cops-agent=$GOT_A cops-updater=$GOT_U != requested $WANT_VER"
+        exit 1
+    fi
+fi
 
 # Record the index URL — cops-updater's staged update script and the
 # heartbeat edge-fallback both read it (survives a stale agent.yml).
@@ -212,10 +242,32 @@ chmod 600 /etc/cops-agent/pip-repo.conf
 if [ "$UPGRADE" = 1 ]; then
     log "upgrading in place (enrollment preserved)"
     cops-agent units || :                   # refresh unit files only
+    # Trust migration: refresh the management CA BEFORE restarting.  An
+    # updater that predates mgmt-ca distribution (or holds a rotated-out
+    # anchor) otherwise rejects the first post-upgrade management request
+    # with unknown-ca.  The fetch rides the agent-CA-verified channel —
+    # the CA cert is public material, no repo key is sent.
+    if [ -f "$CA_FILE" ] && [ "${SERVER#https://}" != "$SERVER" ]; then
+        curl -sf --cacert "$CA_FILE" --max-time 15 \
+            "$SERVER/api/v1/agents/mgmt-ca" -o /etc/cops-agent/mgmt-ca.crt.new \
+            && grep -q "BEGIN CERTIFICATE" /etc/cops-agent/mgmt-ca.crt.new \
+            && mv /etc/cops-agent/mgmt-ca.crt.new /etc/cops-agent/mgmt-ca.crt \
+            && chmod 644 /etc/cops-agent/mgmt-ca.crt \
+            && log "refreshed management CA from $SERVER" \
+            || { rm -f /etc/cops-agent/mgmt-ca.crt.new; \
+                 log "WARN: management CA refresh failed (continuing)"; }
+    fi
     systemctl daemon-reload
     systemctl enable cops-updater cops-agent >/dev/null 2>&1 || :
     systemctl restart cops-updater cops-agent \
         || { log "restart FAILED"; exit 1; }
+    # A successful installer exit with the services down or the wrong
+    # version active is a false positive — the update workflow credits
+    # verified end-state only, so fail loudly here.
+    systemctl is-active --quiet cops-agent \
+        || { log "cops-agent not active after restart"; exit 1; }
+    systemctl is-active --quiet cops-updater \
+        || { log "cops-updater not active after restart"; exit 1; }
 elif [ -n "$ROLE" ]; then
     log "enrolling (role=$ROLE)"
     cops-agent setup "$ROLE" --non-interactive \

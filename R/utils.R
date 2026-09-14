@@ -112,3 +112,58 @@ cops_safe_num <- function(x, default = NA_real_) {
   v <- suppressWarnings(as.numeric(x[1L]))
   if (length(v) == 0L || is.na(v) || !is.finite(v)) default else v
 }
+
+# ---------------------------------------------------------------------------
+# SQLite
+# ---------------------------------------------------------------------------
+
+# Process-local record of databases whose one-time initialization (WAL
+# migration + schema) already ran.  Keyed by the caller-supplied `key`
+# (defaults to the normalized path) so a process opens N connections without
+# N redundant schema passes.
+.cops_sqlite_init <- new.env(parent = emptyenv())
+
+#' Open a SQLite database with COPS-standard pragmas.
+#'
+#' Persistent settings are initialized once, not per connection:
+#' `journal_mode = WAL` is read back first (a bare `PRAGMA journal_mode`
+#' query takes no write lock), so steady-state connections never issue the
+#' write that produced "database is locked" warnings under concurrency.
+#' `init` (schema/migration callback) runs at most once per process per
+#' `key`.  Per-connection pragmas — busy_timeout, synchronous, foreign_keys —
+#' are connection-local state and are always set.
+#'
+#' `init` receives the open connection.  Concurrency note: the WAL write and
+#' the schema callback can still collide with a peer process performing its
+#' own first-time init; busy_timeout absorbs the wait and both paths are
+#' idempotent.
+cops_sqlite_open <- function(path, busy_ms = 15000L, foreign_keys = FALSE,
+                             init = NULL, key = NULL) {
+  # synchronous = NULL skips RSQLite's connect-time synchronous pragma —
+  # that write raced concurrent writers before busy_timeout could be armed
+  # ("Couldn't set synchronous mode: database is locked").  busy_timeout is
+  # NOT a real connect arg (silently ignored), so it stays the first
+  # explicit statement: the handler is armed before any later pragma or
+  # query can hit a busy writer.
+  con <- DBI::dbConnect(RSQLite::SQLite(), path, synchronous = NULL)
+  ready <- FALSE
+  on.exit(if (!ready)
+    tryCatch(DBI::dbDisconnect(con), error = function(e) NULL), add = TRUE)
+  DBI::dbExecute(con, sprintf("PRAGMA busy_timeout = %d", as.integer(busy_ms)))
+  DBI::dbExecute(con, "PRAGMA synchronous = NORMAL")
+  if (isTRUE(foreign_keys)) DBI::dbExecute(con, "PRAGMA foreign_keys = ON")
+  init_key <- if (is.null(key)) normalizePath(path, mustWork = FALSE) else key
+  if (!isTRUE(.cops_sqlite_init[[init_key]])) {
+    mode <- tolower(as.character(tryCatch(
+      DBI::dbGetQuery(con, "PRAGMA journal_mode")[[1]][1],
+      error = function(e) "")))
+    if (!identical(mode, "wal")) {
+      tryCatch(DBI::dbExecute(con, "PRAGMA journal_mode = WAL"),
+               error = function(e) NULL)
+    }
+    if (!is.null(init)) init(con)
+    .cops_sqlite_init[[init_key]] <- TRUE
+  }
+  ready <- TRUE
+  con
+}

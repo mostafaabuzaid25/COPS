@@ -12,6 +12,7 @@ suppressPackageStartupMessages({
   source("R/mail_discovery.R")
   source("R/auth_email.R")
   source("R/notification_config.R")
+  source("R/utils.R")
   source("R/notification_store.R")
   source("R/notification_events.R")
   source("R/notification_rules.R")

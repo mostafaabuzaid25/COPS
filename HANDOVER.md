@@ -2,7 +2,7 @@
 
 > **Read this first.** This handover summarizes the current Development-branch architecture. Also read `AGENTS.md`, the current source, tests, and [`docs/data-acquisition.md`](docs/data-acquisition.md) before modifying collection or action paths.
 
-**Last reconciled:** 2026-09-11
+**Last reconciled:** 2026-09-14
 
 ## Project state
 
@@ -233,6 +233,73 @@ Incomplete generations are `partial`; missing workers get current failure eviden
   6 `rack_pdu`, 26 `pdu` at bay `1.1` — zero `oob` rows remain.
   `cops_load_local_racks`: 27 racks, 0 quarantined, 0 bay conflicts.
   Session tokens rotate on use — always mint a fresh token per live run.
+
+### Correction pass (2026-09-14, HEAD e00f539d)
+
+Code landed, **not yet running** — `cops-hpc-ops-api`/Shiny still serve
+e00f539d; live verification of the new behavior needs approved restarts.
+
+- **PDU truth**: `pdu` rows with blank `ru` now load as
+  `PDU_BAY_REQUIRED` — rendered with a bay-required notice, claim no
+  rail slot, never auto-assigned.  `bin/cops-pdu-report` is a read-only
+  placed/missing/conflict report.  The 26 live `ru=1.1` values are
+  **inferred, not verified** — blanking them in production needs
+  approval; operators then pick `1.1`–`1.4` explicitly.
+- **No silent SSH updates**: API dispatch failure settles jobs
+  FAILED/UNCONFIRMED with diagnostics.  `COPS_AGENT_UPDATE_SSH_FALLBACK=1`
+  (default 0) re-enables the manual path; `agent-update-manual` remains
+  the operator recovery action.  Update All follows the same policy.
+- **Exact-version installs**: `install.sh --version X` pins
+  `cops-agent==X`/`cops-updater==X`, refreshes `mgmt-ca.crt` pre-restart
+  (fixes the dev14→dev15 trust gap), asserts the installed version
+  post-restart (RPM `1.1.0-0.devN` ≡ pip `1.1.0.devN`).  The updater's
+  staged script does the same; `latest` resolves to a concrete wheel.
+  Installer exit 0 with the old version running is now FAILURE.
+- **Actor binding**: `X-COPS-Token` authenticates the service only.
+  User identity needs `X-COPS-Session` (active `auth_sessions` row) or
+  `X-COPS-Actor-Assertion` (HMAC of `u/sid/iat/exp/m/p/b`, key
+  `COPS_ACTOR_KEY_FILE`, fail-closed).  A bare `X-COPS-Actor` naming a
+  local account is rejected; body `actor` is ignored; non-account actor
+  names stay service/audit labels.
+- **Heartbeat reverse binding**: TLS peer cert fingerprint → registry
+  asset → compare payload `agent_id`.  Cross-asset cert/agent claims
+  and unbound-mTLS heartbeats from enrolled assets are rejected; the
+  issued fingerprint is recorded at enrollment.
+- **TLS-only edge**: `COPS_AGENT_EDGE_ALLOW_HTTP=0` default — plaintext
+  serves CA cert + install.sh only; tokens/keys/heartbeats/packages
+  need HTTPS.
+- **Live-verified on a scratch instance** (`/tmp/cops-api-live`, real
+  TLS+mTLS edge on :18001, mgmt API :18000): actor matrix (forged
+  actor→403, bad/expired/tampered/mis-bound assertion→401, session→200),
+  heartbeat matrix (enrolled match→200, cross-asset cert→403
+  certificate_mismatch, bound asset sans mTLS→403 certificate_required,
+  unknown cert→403 certificate_unknown, legacy+credential→200), edge
+  plaintext (default→all 403; `ALLOW_HTTP=1`→public bootstrap only).
+  Two real bugs surfaced and fixed:
+  1. `_edge_heartbeat` alias upsert used `ON CONFLICT(alias)` — never
+     matches the production partial index (`WHERE active=1`), so the
+     hot path threw on every beat and fell back to Rscript.  Alias
+     writes now stay in the queued drain (`cops_registry_add_alias`
+     owns the ownership state machine); `heartbeat_queue` confirmed
+     filling inline (~1ms, no Rscript spawn).
+  2. R-side `cops_agent_heartbeat` wrote `payload$certificate_fingerprint`
+     (absent→NA→NULL), unbinding an enrolled asset on any fallback beat
+     whose payload omitted the field.  Now prefers the stamped peer fp
+     and skips the column when neither exists.
+- **SQLite contention**: `cops_sqlite_open()` (R/utils.R) — read-back
+  `journal_mode` (steady-state WAL writes happen once ever), per-conn
+  `busy_timeout`/`foreign_keys`/`synchronous=NULL`, schema init gated.
+  `cops_job_journal_write` retries SQLITE_BUSY instead of swallowing.
+  `tests/test-job-store-contention.R`: 8 writers/4 readers × jobs —
+  zero locked warnings, zero lost events, zero duplicate terminal
+  transitions.
+- **Privilege separation**: `docs/privilege-separation.md` —
+  publication **BLOCKED** on `cops-ui` user + broker split; the doc
+  lists the exact remaining root dependencies.
+
+Fixture: R suite 62/62, Python 95/95 (`test_agent` 36, `test_hardware`
+16, `test_cops_api` 43), UI verify 35/35 (incl. PDU BAY REQUIRED in
+browser), sanity 58 PASS/0 FAIL.
 
 ## Important files
 

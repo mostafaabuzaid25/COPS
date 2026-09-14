@@ -43,7 +43,11 @@ dir.create(Sys.getenv("COPS_CACHE_DIR"), recursive = TRUE, showWarnings = FALSE)
 rack_rows <- c(
   "comp340,KH03,4,1,cpu,192.0.2.40,root,open",
   "comp341,KH03,5,1,cpu,192.0.2.41,root,open",
-  "gpu001,KH01,10,2,gpu,,,"
+  "gpu001,KH01,10,2,gpu,,,",
+  # One verified vertical PDU (explicit bay) + one unverified (blank ru ->
+  # PDU_BAY_REQUIRED notice) so the rack view exercises both placements.
+  "pdu-kh03-a,KH03,1.1,0,pdu,,,",
+  "pdu-kh03-b,KH03,,0,pdu,,,"
 )
 for (rk in 4:12) {
   for (d in 1:3) {

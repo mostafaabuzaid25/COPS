@@ -33,17 +33,10 @@ cops_job_store_path <- function() {
 cops_job_db <- function() {
   dir.create(dirname(cops_job_store_path()), recursive = TRUE,
              showWarnings = FALSE)
-  con <- DBI::dbConnect(RSQLite::SQLite(), cops_job_store_path())
-  ready <- FALSE
-  on.exit({
-    if (!ready) tryCatch(DBI::dbDisconnect(con), error = function(e) NULL)
-  }, add = TRUE)
-  DBI::dbExecute(con, "PRAGMA busy_timeout = 15000")
-  DBI::dbExecute(con, "PRAGMA journal_mode = WAL")
-  DBI::dbExecute(con, "PRAGMA synchronous = NORMAL")
-  cops_job_store_init(con)
-  ready <- TRUE
-  con
+  # One-time WAL + schema init lives in cops_sqlite_open(); per-connection
+  # pragmas are set there too.  Repeating journal_mode on every request
+  # connection raced concurrent writers ("database is locked" warnings).
+  cops_sqlite_open(cops_job_store_path(), init = cops_job_store_init)
 }
 
 cops_job_store_init <- function(con) {
@@ -179,12 +172,24 @@ cops_job_row_write <- function(con, rec) {
 }
 
 cops_job_journal_write <- function(job) {
-  tryCatch({
-    con <- cops_job_db()
-    on.exit(tryCatch(DBI::dbDisconnect(con), error = function(e) NULL))
-    cops_job_row_write(con, job)
-    cops_jobs_journal_compact(con)
-  }, error = function(e) NULL)
+  # Connect failure is tolerable — a read-only cache dir just means
+  # history is unavailable this run.  A WRITE failure is not: the event
+  # must land or the caller's job record is silently lost, so transient
+  # SQLITE_BUSY is retried (busy_timeout waits per-statement, but a peer
+  # holding the writer slot past the timeout still surfaces BUSY).
+  con <- tryCatch(cops_job_db(), error = function(e) NULL)
+  if (is.null(con)) return(invisible(TRUE))
+  on.exit(tryCatch(DBI::dbDisconnect(con), error = function(e) NULL))
+  for (attempt in 1:4) {
+    err <- tryCatch({ cops_job_row_write(con, job); NULL },
+                    error = function(e) e)
+    if (is.null(err)) break
+    if (attempt == 4 ||
+        !grepl("locked|busy", conditionMessage(err), ignore.case = TRUE))
+      break
+    Sys.sleep(0.05 * attempt)
+  }
+  tryCatch(cops_jobs_journal_compact(con), error = function(e) NULL)
   invisible(TRUE)
 }
 

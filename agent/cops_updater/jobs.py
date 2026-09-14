@@ -141,6 +141,30 @@ step "verifying install"
 MOD=$(echo "$PKG" | tr '-' '_')
 python3 -c "import $MOD" >/dev/null 2>&1 || \
   { step "import check failed"; mark x failed 1 "package not importable"; exit 1; }
+# Exact-version assert: a run reporting success while the old build stays
+# installed is a false positive (untrusted/unreachable index -> resolver
+# no-op).  pip show must equal the request or the job is failed.  RPM-style
+# requests (1.1.0-0.devN) normalize to PEP440 (1.1.0.devN).
+if [ "$VER" != "latest" ]; then
+  GOT=$(python3 -m pip show "$PKG" 2>/dev/null | sed -n 's/^Version: //p')
+  WANT=$(echo "$VER" | sed 's/-0\.dev/.dev/; s/-/_/g')
+  GOT=$(echo "$GOT" | sed 's/-0\.dev/.dev/; s/-/_/g')
+  [ "$GOT" = "$WANT" ] || \
+    { step "version mismatch ($GOT != $WANT)"; mark x failed 1 \
+      "installed version $GOT does not match requested $WANT"; exit 1; }
+fi
+# Trust migration: refresh the management CA before restarting so the new
+# code trusts the current management anchor immediately.  The CA cert is
+# public material over the agent-CA-verified channel — best-effort only.
+if [ -f /etc/cops-agent/ca.crt ]; then
+  curl -sf --cacert /etc/cops-agent/ca.crt --max-time 15 \
+    "$SERVER/api/v1/agents/mgmt-ca" -o /etc/cops-agent/mgmt-ca.crt.new \
+    && grep -q "BEGIN CERTIFICATE" /etc/cops-agent/mgmt-ca.crt.new \
+    && mv /etc/cops-agent/mgmt-ca.crt.new /etc/cops-agent/mgmt-ca.crt \
+    && chmod 644 /etc/cops-agent/mgmt-ca.crt \
+    || { rm -f /etc/cops-agent/mgmt-ca.crt.new; \
+         step "mgmt-ca refresh skipped"; }
+fi
 case "$PKG" in
   cops-agent)
     step "restarting cops-agent"

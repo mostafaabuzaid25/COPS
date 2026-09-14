@@ -440,6 +440,24 @@ async function waitBadge(page, re, timeout) {
   check('fixture slot comp341 starts OFF', /\bOFF\b/.test(comp341Before),
         comp341Before || 'no slot');
 
+  // Unverified vertical PDU (blank ru in the fixture racks.csv) must render
+  // the PDU_BAY_REQUIRED notice and never claim a rail slot.
+  const pduNotice = await evalSafe(page, () => {
+    const el = document.querySelector('.cops-pdu-bay-required');
+    if (!el) return '';
+    return (el.innerText || '').trim();
+  }, '', 10000);
+  check('unverified vertical PDU shows PDU BAY REQUIRED',
+        /PDU BAY REQUIRED/.test(pduNotice) && /pdu-kh03-b/.test(pduNotice),
+        pduNotice || 'no notice');
+  const verifiedPdu = await evalSafe(page, () => {
+    const els = document.querySelectorAll('.cops-vertical-pdu-name');
+    return Array.from(els).map(e => (e.innerText || '').trim()).join('|');
+  }, '', 10000);
+  check('verified PDU binds its explicit bay, unverified claims none',
+        /pdu-kh03-a/.test(verifiedPdu) && !/pdu-kh03-b/.test(verifiedPdu),
+        verifiedPdu || 'no rail devices');
+
   if (WORK) {
     // The reported production sequence, driven against fixture state:
     // interactive lease -> SYNC; publish new generation + release interactive

@@ -5,7 +5,15 @@ Wants=network-online.target
 
 [Service]
 Type=simple
+# Privilege separation target: run as cops-ui once the four root
+# dependencies in docs/privilege-separation.md are closed (console SSH
+# path, direct registry writes routed through cops-api, BMC creds group
+# read, ownership pass).  Until then the service stays root — uncommenting
+# early breaks login, console, and inventory edits.
 User=root
+#User=cops-ui
+#Group=cops
+#SupplementaryGroups=cops
 Environment=COPS_SHINY_HOST=127.0.0.1
 Environment=COPS_SHINY_PORT=3838
 # Override these in /etc/cops/cops.env for a different site.

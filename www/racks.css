@@ -388,6 +388,40 @@
 
 .cops-vertical-pdu .fa { font-size: 8px; }
 
+.cops-pdu-bay-required {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  padding: 4px 8px;
+  border: 1px dashed color-mix(in srgb, var(--cops-warn) 70%, var(--cops-border));
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--cops-warn) 8%, var(--cops-bg-2));
+  font-family: var(--cops-mono);
+  font-size: 9px;
+}
+
+.cops-pdu-bay-required-tag {
+  color: var(--cops-warn);
+  font-weight: 800;
+  letter-spacing: .06em;
+  white-space: nowrap;
+}
+
+.cops-pdu-bay-required-list {
+  color: var(--cops-text);
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cops-pdu-bay-required-hint {
+  color: var(--cops-text-mute);
+  margin-left: auto;
+  white-space: nowrap;
+}
+
 .cops-rack-pdu-summary {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

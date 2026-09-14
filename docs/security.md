@@ -122,13 +122,45 @@ no data-view grant receive an empty operational snapshot.
   `X-COPS-Read-Token`; credentials are never accepted in URL query
   parameters. Request bodies beyond the cap are rejected 413 and the
   connection closes rather than parsing a truncated payload.
-- Enrolled-agent heartbeats are bound to the claimed `agent_id` by TLS
-  peer-certificate fingerprint; certificate-less beats require a valid
-  repo key / enrollment token.
+- The management token authenticates the service connection only — it can
+  never pick a username. User identity arrives over a validated channel:
+  `X-COPS-Session` (a live COPS session token resolved against
+  `auth_sessions`) or `X-COPS-Actor-Assertion` (HMAC-SHA256 claims binding
+  username, session hash, issued/expiry, method, path, and the raw-body
+  sha256, keyed by `COPS_ACTOR_KEY_FILE`). A bare `X-COPS-Actor` naming a
+  registered account is refused (403 `actor_assertion_required`);
+  non-account values pass through as service/audit names only. A JSON
+  body's `actor` field is never consulted.
+- Enrolled-agent heartbeats are bound by **reverse certificate lookup**:
+  the TLS peer fingerprint resolves the owning asset first, and the
+  payload's `agent_id` must equal that asset's registered `agent_id`.
+  A cert enrolled to asset A can never authenticate a beat claiming
+  agent_id B; an unknown peer cert may bind only to an asset whose stored
+  fingerprint is empty AND only with a live enrollment credential;
+  enrolled agents must heartbeat over mTLS — certificate-less beats are
+  rejected (`certificate_required`).
+- The agent edge is **TLS-only** once TLS is configured: heartbeats,
+  enrollment, repo-key traffic, packages, and the read-token API travel
+  HTTPS only. `COPS_AGENT_EDGE_ALLOW_HTTP=1` is the explicit migration
+  switch and re-opens plaintext for public bootstrap material only
+  (agent CA cert, management CA cert, install script) — every other
+  route stays hidden.
+- Agent updates are exact-version and verified: the installer and the
+  updater's staged unit pin `==version`, assert `pip show` equals the
+  request (RPM-style `1.1.0-0.devN` normalizes to PEP440 `1.1.0.devN`),
+  refresh the management CA before restart, and fail loudly when the
+  services or the version are wrong — a successful exit with the old
+  build running is FAILURE. Automatic SSH update fallback is removed
+  from the default flow (`COPS_AGENT_UPDATE_SSH_FALLBACK=1` re-enables
+  it as an explicit operator recovery action; jobs otherwise settle
+  FAILED/UNCONFIRMED with the dispatch diagnostic).
 - The agent hardware API (`/api/v1/hardware/*`) uses in-band Redfish then
   local open-IPMI. Network IPMI is never used by the agent hardware path.
 - Permission backends fail closed: an unreachable/errored permission store
   denies the request rather than falling back to a default role.
+- Vertical PDU bays are never inferred: a `pdu` inventory row with a blank
+  `ru` is `PDU_BAY_REQUIRED` — it renders in its rack pending an explicit
+  operator choice of `1.1`/`1.2`/`1.3`/`1.4`.
 
 ## Safe command construction
 

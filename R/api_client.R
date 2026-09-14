@@ -1703,6 +1703,60 @@ cops_api_token <- function() {
 #' answers with a JSON envelope, so the body is framed between the shared
 #' sentinels for cops_extract_json() to pick up — even on HTTP errors, where
 #' the body carries the normalized error object.
+#' The live COPS session token for the current Shiny session ("" outside a
+#' reactive domain — service/CLI contexts then send no session header).
+#' The token is registered on session$userData at login; reading it through
+#' getDefaultReactiveDomain() binds the call to the calling session only.
+cops_session_assertion_token <- function() {
+  dom <- tryCatch(
+    if (requireNamespace("shiny", quietly = TRUE))
+      shiny::getDefaultReactiveDomain() else NULL,
+    error = function(e) NULL)
+  tok <- tryCatch(dom$userData$cops_session_token, error = function(e) NULL)
+  val <- tryCatch(if (is.function(tok)) tok() else tok, error = function(e) NULL)
+  if (is.character(val) && length(val) == 1L && nzchar(val)) val else ""
+}
+
+#' Raw HMAC key shared with bin/cops-api for actor assertions
+#' (COPS_ACTOR_KEY_FILE > site$actor_key_file > the documented default).
+cops_actor_key <- function() {
+  path <- Sys.getenv("COPS_ACTOR_KEY_FILE", "")
+  if (!nzchar(path)) {
+    path <- tryCatch(cops_site()$actor_key_file, error = function(e) "")
+  }
+  if (!nzchar(path)) path <- "/etc/cops-hpc-ops/actor.key"
+  key <- tryCatch(
+    paste(readLines(path, warn = FALSE), collapse = ""),
+    error = function(e) "")
+  trimws(key)
+}
+
+#' Mint an X-COPS-Actor-Assertion value — the service-side counterpart of
+#' X-COPS-Session for contexts with no Shiny session (refresh service,
+#' headless workers).  The HMAC binds the actor to this exact request:
+#' username, optional session hash, issued/expiry, method, path, and the
+#' sha256 of the raw JSON body — so a captured assertion cannot be replayed
+#' against a different command or payload.  Format must match the
+#' _actor_assertion_user() validator in bin/cops-api.
+cops_actor_assertion <- function(username, method, path, body_raw = charToRaw("{}"),
+                                 session_hash = "", ttl = 120) {
+  key <- cops_actor_key()
+  if (!nzchar(key)) return("")
+  now <- as.numeric(Sys.time())
+  claims <- list(
+    u = username, sid = session_hash,
+    iat = floor(now), exp = floor(now + ttl),
+    m = toupper(method), p = path,
+    b = as.character(openssl::sha256(body_raw)))
+  payload <- jsonlite::toJSON(claims, auto_unbox = TRUE)
+  payload_b64 <- gsub("=", "",
+                      openssl::base64_encode(charToRaw(as.character(payload))))
+  payload_b64 <- chartr("+/", "-_", payload_b64)
+  sig <- as.character(openssl::sha256(charToRaw(payload_b64),
+                                      key = charToRaw(key)))
+  paste0(payload_b64, ".", sig)
+}
+
 cops_transport_http <- function(args, actor = "", reason = "", timeout = NULL,
                                 base = NULL) {
   base <- sub("/+$", "", trimws(
@@ -1720,8 +1774,13 @@ cops_transport_http <- function(args, actor = "", reason = "", timeout = NULL,
                "Expect" = "")  # suppress libcurl 100-continue waits
   token <- cops_api_token()
   if (nzchar(token)) headers[["X-COPS-Token"]] <- token
+  # The validated session is the actor proof — the header is attached
+  # automatically inside Shiny sessions so callers never assert identity
+  # themselves.  X-COPS-Actor remains only for non-account service names.
+  sess_tok <- cops_session_assertion_token()
+  if (nzchar(sess_tok)) headers[["X-COPS-Session"]] <- sess_tok
   if (!nzchar(actor)) actor <- Sys.getenv("COPS_API_ACTOR", "")
-  if (nzchar(actor)) headers[["X-COPS-Actor"]] <- actor
+  if (nzchar(actor) && !nzchar(sess_tok)) headers[["X-COPS-Actor"]] <- actor
 
   timeout_s <- if (is.null(timeout)) COPS_CONFIG$ssh_timeout else timeout
   handle <- curl::new_handle(timeout = max(5, timeout_s))
@@ -1911,7 +1970,11 @@ cops_api_async_start <- function(command, args, tag, node = NULL, timeout = 180,
   headers <- "Content-Type: application/json"
   token <- cops_api_token()
   if (nzchar(token)) headers <- c(headers, paste0("X-COPS-Token: ", token))
-  if (nzchar(actor)) headers <- c(headers, paste0("X-COPS-Actor: ", actor))
+  sess_tok <- cops_session_assertion_token()
+  if (nzchar(sess_tok))
+    headers <- c(headers, paste0("X-COPS-Session: ", sess_tok))
+  if (nzchar(actor) && !nzchar(sess_tok))
+    headers <- c(headers, paste0("X-COPS-Actor: ", actor))
   header_args <- paste(sprintf("-H %s", shQuote(headers)), collapse = " ")
   url <- paste0(api_base, "/api/v1/commands")
   # Frame the response between the shared sentinels so cops_extract_json()

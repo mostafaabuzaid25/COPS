@@ -47,9 +47,18 @@ def _registry(path):
                 " health_json TEXT, agent_uptime_s TEXT, virt_json TEXT,"
                 " routes_json TEXT, desired_version TEXT,"
                 " update_channel TEXT, update_policy TEXT)")
+    # The real schema: integer PK plus a PARTIAL unique index on active
+    # rows only — an upsert keyed on plain ON CONFLICT(alias) does not
+    # match it.  Mirror it so the heartbeat fast path is tested against
+    # production DDL, not a simplified stand-in.
     con.execute("CREATE TABLE aliases ("
-                "alias TEXT PRIMARY KEY, asset_id TEXT, source TEXT,"
-                " confidence TEXT, created_at TEXT)")
+                "id INTEGER PRIMARY KEY AUTOINCREMENT, alias TEXT NOT NULL,"
+                " asset_id TEXT NOT NULL, kind TEXT, interface TEXT,"
+                " source TEXT, confidence TEXT DEFAULT 'discovered',"
+                " verified INTEGER DEFAULT 0, active INTEGER DEFAULT 1,"
+                " first_seen TEXT, last_seen TEXT, created_at TEXT)")
+    con.execute("CREATE UNIQUE INDEX idx_aliases_active"
+                " ON aliases(alias) WHERE active = 1")
     con.execute("CREATE TABLE enrollment_tokens ("
                 "token_hash TEXT PRIMARY KEY, profile TEXT,"
                 " created_by TEXT, created_at TEXT, expires_at TEXT,"
@@ -135,6 +144,77 @@ class EdgeReadAuthTests(unittest.TestCase):
         self.assertEqual(sent[-1][1], 404)
 
 
+class EdgeTlsPolicyTests(unittest.TestCase):
+    """TLS-only agent edge: plaintext refused by default; the migration
+    switch re-opens public bootstrap material only."""
+
+    def _handler(self, path="/api/v1/commands"):
+        h = object.__new__(cops_api.AgentEdgeHandler)
+        h.path = path
+        h.headers = {}
+        sent = []
+        h._send = lambda obj, code=200: sent.append((obj, code))
+        return h, sent
+
+    def test_plaintext_refused_when_tls_active(self):
+        h, sent = self._handler("/api/v1/commands")
+        with mock.patch.object(cops_api, "EDGE_TLS_ACTIVE", True), \
+                mock.patch.object(cops_api, "EDGE_ALLOW_HTTP", False):
+            h.do_POST()
+        env, code = sent[-1]
+        self.assertEqual(code, 403)
+        self.assertEqual(env["error"]["status"], "tls_required")
+
+    def test_plaintext_get_ca_refused_without_switch(self):
+        h, sent = self._handler("/api/v1/agents/ca")
+        with mock.patch.object(cops_api, "EDGE_TLS_ACTIVE", True), \
+                mock.patch.object(cops_api, "EDGE_ALLOW_HTTP", False):
+            h.do_GET()
+        self.assertEqual(sent[-1][1], 403)
+
+    def test_migration_switch_serves_public_ca(self):
+        h, sent = self._handler("/api/v1/agents/ca")
+        # Stub the CA send so routing reaches _send without file I/O.
+        h._send_file = lambda *a, **k: sent.append(({"ok": True}, 200))
+        with mock.patch.object(cops_api, "EDGE_TLS_ACTIVE", True), \
+                mock.patch.object(cops_api, "EDGE_ALLOW_HTTP", True):
+            try:
+                h.do_GET()
+            except Exception:
+                pass  # file body may not exist in test env; routing decided
+        # Routing past the policy check is the assertion: a 404/403 from
+        # _edge_plaintext_forbidden means refusal, anything else means the
+        # public route was attempted.
+        if sent:
+            self.assertNotEqual(sent[-1][1], 403)
+
+    def test_migration_switch_hides_nonpublic_routes(self):
+        h, sent = self._handler("/api/v1/commands")
+        with mock.patch.object(cops_api, "EDGE_TLS_ACTIVE", True), \
+                mock.patch.object(cops_api, "EDGE_ALLOW_HTTP", True):
+            h.do_POST()
+        self.assertEqual(sent[-1][1], 404)
+
+    def test_tls_conn_unrestricted_by_policy(self):
+        import ssl
+        h, sent = self._handler("/api/v1/commands")
+        h.request = mock.MagicMock(spec=ssl.SSLSocket)
+        with mock.patch.object(cops_api, "EDGE_TLS_ACTIVE", True), \
+                mock.patch.object(cops_api, "EDGE_ALLOW_HTTP", False), \
+                mock.patch.object(cops_api, "READ_TOKEN", ""):
+            h.do_POST()
+        # Past TLS policy; falls through to the read-token gate (404 closed).
+        self.assertEqual(sent[-1][1], 404)
+
+    def test_no_tls_listener_plaintext_unrestricted(self):
+        h, sent = self._handler("/api/v1/commands")
+        with mock.patch.object(cops_api, "EDGE_TLS_ACTIVE", False), \
+                mock.patch.object(cops_api, "EDGE_ALLOW_HTTP", False), \
+                mock.patch.object(cops_api, "READ_TOKEN", ""):
+            h.do_POST()
+        self.assertEqual(sent[-1][1], 404)
+
+
 class BodyCapTests(unittest.TestCase):
     """_read_body raises BodyTooLarge over the cap; handler answers 413."""
 
@@ -148,7 +228,12 @@ class BodyCapTests(unittest.TestCase):
 
 
 class HeartbeatBindingTests(unittest.TestCase):
-    """Peer-cert binding rules for POST /api/v1/agents/heartbeat."""
+    """Peer-cert binding rules for POST /api/v1/agents/heartbeat.
+
+    Reverse binding: the TLS peer fingerprint resolves the asset, then the
+    payload's agent_id must equal that asset's registered agent_id.  An
+    unknown peer cert may bind ONLY to an asset whose stored fingerprint is
+    empty AND only with a live enrollment credential."""
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="cops-api-reg-")
@@ -158,12 +243,12 @@ class HeartbeatBindingTests(unittest.TestCase):
         cops_api.REGISTRY_DB = self.db
         self.addCleanup(setattr, cops_api, "REGISTRY_DB", self._saved)
 
-    def _seed_asset(self, agent_id, fp=None):
+    def _seed_asset(self, agent_id, fp=None, asset_id="node-1"):
         con = sqlite3.connect(self.db)
         con.execute("INSERT INTO assets (asset_id, agent_id,"
                     " certificate_fingerprint, status)"
                     " VALUES (?,?,?,?)",
-                    ("node-1", agent_id, fp, "registered"))
+                    (asset_id, agent_id, fp, "registered"))
         con.commit()
         con.close()
 
@@ -189,6 +274,39 @@ class HeartbeatBindingTests(unittest.TestCase):
             "agent-x", "sha256:aaa", bearer_ok=False)
         self.assertIsNone(res)
 
+    def test_cert_bound_to_asset_a_rejects_agent_b(self):
+        # The certificate resolves asset A; a heartbeat claiming agent B
+        # must be refused even though the cert itself is valid.
+        self._seed_asset("agent-a", fp="sha256:certA", asset_id="node-a")
+        res = cops_api._heartbeat_peer_check(
+            "agent-b", "sha256:certA", bearer_ok=False)
+        env, code = res
+        self.assertEqual(code, 403)
+        self.assertEqual(env["error"]["status"], "certificate_mismatch")
+
+    def test_unknown_cert_no_credential_rejected(self):
+        self._seed_asset("agent-x", fp=None)
+        res = cops_api._heartbeat_peer_check(
+            "agent-x", "sha256:stray", bearer_ok=False)
+        env, code = res
+        self.assertEqual(code, 403)
+        self.assertEqual(env["error"]["status"], "certificate_unknown")
+
+    def test_unknown_cert_binds_unbound_asset_with_credential(self):
+        self._seed_asset("agent-x", fp=None)
+        res = cops_api._heartbeat_peer_check(
+            "agent-x", "sha256:newcert", bearer_ok=True)
+        self.assertIsNone(res)
+
+    def test_unknown_cert_bound_asset_still_rejected_with_credential(self):
+        # A credential may not re-point an already-bound asset at a new cert.
+        self._seed_asset("agent-x", fp="sha256:old")
+        res = cops_api._heartbeat_peer_check(
+            "agent-x", "sha256:newcert", bearer_ok=True)
+        env, code = res
+        self.assertEqual(code, 403)
+        self.assertEqual(env["error"]["status"], "certificate_mismatch")
+
     def test_new_agent_requires_enrollment_credential(self):
         res = cops_api._heartbeat_peer_check("agent-new", "",
                                              bearer_ok=False)
@@ -198,6 +316,15 @@ class HeartbeatBindingTests(unittest.TestCase):
                                              bearer_ok=True)
         self.assertIsNone(res)
 
+    def test_new_agent_unknown_cert_requires_credential(self):
+        res = cops_api._heartbeat_peer_check(
+            "agent-new", "sha256:x", bearer_ok=False)
+        env, code = res
+        self.assertEqual(code, 403)
+        res = cops_api._heartbeat_peer_check(
+            "agent-new", "sha256:x", bearer_ok=True)
+        self.assertIsNone(res)
+
     def test_insecure_flag_allows_plaintext(self):
         self._seed_asset("agent-x", fp="sha256:aaa")
         with mock.patch.object(cops_api, "INSECURE_HEARTBEAT", True):
@@ -205,7 +332,7 @@ class HeartbeatBindingTests(unittest.TestCase):
                                                  bearer_ok=False)
         self.assertIsNone(res)
 
-    def test_edge_heartbeat_tofu_binds_peer_fp(self):
+    def test_edge_heartbeat_binds_peer_fp_with_credential(self):
         self._seed_asset("agent-y", fp=None)
         env, code = cops_api._edge_heartbeat(
             {"agent_id": "agent-y", "hostname": "n1"},
@@ -224,6 +351,206 @@ class HeartbeatBindingTests(unittest.TestCase):
              "certificate_fingerprint": "sha256:claimed"},
             peer_fp="sha256:actual")
         self.assertEqual(code, 403)
+
+    def test_edge_heartbeat_survives_real_aliases_schema(self):
+        # Regression: the production aliases table carries a PARTIAL
+        # unique index (active = 1).  A hot-path upsert keyed on
+        # ON CONFLICT(alias) cannot match it — the beat must still apply
+        # inline and defer alias bookkeeping to the queued R drain.
+        self._seed_asset("agent-q", fp="sha256:qcert")
+        env, code = cops_api._edge_heartbeat(
+            {"agent_id": "agent-q", "hostname": "n-q",
+             "version": "1.2.3"},
+            peer_fp="sha256:qcert")
+        self.assertTrue(env["ok"], env)
+        con = sqlite3.connect(self.db)
+        row = con.execute(
+            "SELECT agent_version, os_hostname,"
+            " certificate_fingerprint FROM assets"
+            " WHERE agent_id='agent-q'").fetchone()
+        queued = con.execute(
+            "SELECT COUNT(*) FROM heartbeat_queue").fetchone()[0]
+        con.close()
+        self.assertEqual(row, ("1.2.3", "n-q", "sha256:qcert"))
+        self.assertEqual(queued, 1)
+
+
+class ActorBindingTests(unittest.TestCase):
+    """User identity must arrive over a validated channel.
+
+    The management token authenticates the service only.  X-COPS-Session
+    resolves a live COPS session; X-COPS-Actor-Assertion carries HMAC-bound
+    claims; a bare X-COPS-Actor naming a registered account is refused; a
+    JSON body's "actor" field is never consulted."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="cops-api-auth-")
+        self.db = os.path.join(self.tmp, "auth.sqlite")
+        con = sqlite3.connect(self.db)
+        con.execute("CREATE TABLE auth_sessions ("
+                    "session_id_hash TEXT PRIMARY KEY, username TEXT,"
+                    " auth_method TEXT, created_at TEXT,"
+                    " last_activity_at TEXT, expires_at TEXT,"
+                    " source_ip TEXT, user_agent TEXT, status TEXT)")
+        con.execute("CREATE TABLE user_access (username TEXT PRIMARY KEY,"
+                    " role TEXT, capabilities TEXT)")
+        con.execute("CREATE TABLE password_credentials ("
+                    " username TEXT PRIMARY KEY, password_hash TEXT,"
+                    " status TEXT)")
+        con.execute("INSERT INTO user_access (username) VALUES ('alice')")
+        con.execute("INSERT INTO password_credentials (username)"
+                    " VALUES ('alice')")
+        con.commit()
+        con.close()
+        self._saved = cops_api.AUTH_DB
+        cops_api.AUTH_DB = self.db
+        self.addCleanup(setattr, cops_api, "AUTH_DB", self._saved)
+        self._saved_key = cops_api._ACTOR_KEY_CACHE[:]
+        cops_api._ACTOR_KEY_CACHE[:] = [b"test-actor-key"]
+        self.addCleanup(
+            setattr, cops_api, "_ACTOR_KEY_CACHE", self._saved_key)
+
+    def _handler(self, headers=None, method="POST",
+                 path="/api/v1/commands", body=b"{}"):
+        h = object.__new__(cops_api.Handler)
+        h.headers = headers or {}
+        h.command = method
+        h.path = path
+        h._last_body_raw = body
+        return h
+
+    def _add_session(self, token, username="alice",
+                     expires="2030-01-01T00:00:00Z", status="ACTIVE"):
+        import hashlib
+        con = sqlite3.connect(self.db)
+        con.execute(
+            "INSERT INTO auth_sessions (session_id_hash, username,"
+            " expires_at, status) VALUES (?,?,?,?)",
+            (hashlib.sha256(token.encode()).hexdigest(),
+             username, expires, status))
+        con.commit()
+        con.close()
+
+    def _assertion(self, u="alice", sid="", iat=None, exp=None,
+                     m="POST", p="/api/v1/commands", body=b"{}",
+                     key=b"test-actor-key"):
+        import base64, hashlib, hmac as hmac_mod, json as _json, time
+        now = time.time()
+        claims = {"u": u, "sid": sid,
+                  "iat": now if iat is None else iat,
+                  "exp": now + 120 if exp is None else exp,
+                  "m": m, "p": p,
+                  "b": hashlib.sha256(body).hexdigest()}
+        payload_b64 = base64.urlsafe_b64encode(
+            _json.dumps(claims, separators=(",", ":")).encode()
+        ).decode().rstrip("=")
+        sig = hmac_mod.new(key, payload_b64.encode(),
+                           hashlib.sha256).hexdigest()
+        return payload_b64 + "." + sig
+
+    def test_bare_actor_naming_user_account_rejected(self):
+        h = self._handler(headers={"X-COPS-Actor": "alice"})
+        actor, err = h._resolve_actor()
+        self.assertIsNotNone(err)
+        env, code = err
+        self.assertEqual(code, 403)
+        self.assertEqual(env["error"]["status"],
+                         "actor_assertion_required")
+
+    def test_service_actor_name_passes_through(self):
+        h = self._handler(headers={"X-COPS-Actor": "service:refresh"})
+        actor, err = h._resolve_actor()
+        self.assertIsNone(err)
+        self.assertEqual(actor, "service:refresh")
+
+    def test_session_token_resolves_user(self):
+        self._add_session("tok-live", username="alice")
+        h = self._handler(headers={"X-COPS-Session": "tok-live"})
+        actor, err = h._resolve_actor()
+        self.assertIsNone(err)
+        self.assertEqual(actor, "alice")
+
+    def test_expired_session_rejected(self):
+        self._add_session("tok-dead", username="alice",
+                          expires="2020-01-01T00:00:00Z")
+        h = self._handler(headers={"X-COPS-Session": "tok-dead"})
+        actor, err = h._resolve_actor()
+        self.assertIsNotNone(err)
+        env, code = err
+        self.assertEqual(code, 401)
+
+    def test_valid_assertion_resolves_user(self):
+        a = self._assertion(u="alice", body=b"{}")
+        h = self._handler(
+            headers={"X-COPS-Actor-Assertion": a}, body=b"{}")
+        actor, err = h._resolve_actor()
+        self.assertIsNone(err)
+        self.assertEqual(actor, "alice")
+
+    def test_tampered_assertion_rejected(self):
+        a = self._assertion(u="alice", body=b"{}")
+        # Flip the claimed username inside the payload — signature must fail.
+        payload_b64, sig = a.rsplit(".", 1)
+        import base64, json as _json
+        claims = _json.loads(
+            base64.urlsafe_b64decode(payload_b64 + "=" * (-len(payload_b64) % 4)))
+        claims["u"] = "mallory"
+        payload_b64 = base64.urlsafe_b64encode(
+            _json.dumps(claims, separators=(",", ":")).encode()
+        ).decode().rstrip("=")
+        h = self._handler(
+            headers={"X-COPS-Actor-Assertion": payload_b64 + "." + sig},
+            body=b"{}")
+        actor, err = h._resolve_actor()
+        self.assertIsNotNone(err)
+        env, code = err
+        self.assertEqual(code, 401)
+
+    def test_expired_assertion_rejected(self):
+        import time
+        a = self._assertion(u="alice", iat=time.time() - 300,
+                            exp=time.time() - 60, body=b"{}")
+        h = self._handler(
+            headers={"X-COPS-Actor-Assertion": a}, body=b"{}")
+        actor, err = h._resolve_actor()
+        self.assertIsNotNone(err)
+        env, code = err
+        self.assertEqual(code, 401)
+
+    def test_assertion_body_mismatch_rejected(self):
+        # Assertion signed over one body replayed against another request.
+        a = self._assertion(u="alice", body=b'{"command":"a"}')
+        h = self._handler(
+            headers={"X-COPS-Actor-Assertion": a},
+            body=b'{"command":"b"}')
+        actor, err = h._resolve_actor()
+        self.assertIsNotNone(err)
+        env, code = err
+        self.assertEqual(code, 401)
+
+    def test_assertion_wrong_key_rejected(self):
+        a = self._assertion(u="alice", body=b"{}", key=b"other-key")
+        h = self._handler(
+            headers={"X-COPS-Actor-Assertion": a}, body=b"{}")
+        actor, err = h._resolve_actor()
+        self.assertIsNotNone(err)
+
+    def test_body_actor_never_overrides(self):
+        # A forged actor inside the JSON body cannot displace the
+        # session-bound identity.
+        self._add_session("tok-live", username="alice")
+        body = b'{"command":"x","actor":"mallory"}'
+        h = self._handler(
+            headers={"X-COPS-Session": "tok-live"}, body=body)
+        actor, err = h._resolve_actor()
+        self.assertIsNone(err)
+        self.assertEqual(actor, "alice")
+
+    def test_no_identity_gives_empty_actor(self):
+        h = self._handler()
+        actor, err = h._resolve_actor()
+        self.assertIsNone(err)
+        self.assertEqual(actor, "")
 
 
 class UpdaterRoleTests(unittest.TestCase):

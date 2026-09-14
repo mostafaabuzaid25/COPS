@@ -18,9 +18,15 @@ value is displayed as `AMP —`.
 
 Vertical-bay inventory rows use `TYPE=PDU` with an explicit bay in the RU
 column (`1.1`–`1.4`). There is **no automatic bay assignment**: a PDU row
-without a valid bay value stays in inventory but claims no bay, and two rows
-claiming the same bay surface a visible CONFLICT marker (first claim wins)
-rather than silently reordering. Per-bay electrical metadata is stored
+with a blank RU is an unverified placement — `PDU_BAY_REQUIRED`. It stays
+in inventory, renders in its rack under a visible "PDU BAY REQUIRED"
+notice (claiming no slot and producing no conflict), and remains there
+until the operator physically confirms and sets `1.1`/`1.2`/`1.3`/`1.4`.
+Two rows claiming the same bay surface a visible CONFLICT marker (first
+claim wins) rather than silently reordering. `bin/cops-pdu-report` prints
+the read-only placement table for every vertical PDU in a racks.csv —
+bay values or `PDU_BAY_REQUIRED` — and `bin/cops-validate-inventory`
+reports unverified bays as warnings. Per-bay electrical metadata is stored
 separately in `rack_pdus.csv` beside the active `racks.csv` file, or at
 `COPS_RACK_PDUS_FILE` when that environment override is set.
 

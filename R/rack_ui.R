@@ -511,6 +511,19 @@ cops_render_rack <- function(rack, nodes, mode = "overview", search = "") {
   pdu_slots <- rack$pdu_slots %||% cops_rack_pdu_slots(rack$rack)
   rack_height <- as.integer(cops_safe_num(rack$height, RACK_DEFAULT_HEIGHT))
 
+  # Vertical PDUs with no verified bay claim no slot — they are surfaced
+  # explicitly so the operator can assign 1.1-1.4 instead of the device
+  # silently disappearing from the rack.
+  bay_required <- cops_or_dash(rack$pdu_bay_required, character(0))
+  bay_notice <- if (length(bay_required)) {
+    div(class = "cops-pdu-bay-required",
+      span(class = "cops-pdu-bay-required-tag", "PDU BAY REQUIRED"),
+      span(class = "cops-pdu-bay-required-list",
+           paste(bay_required, collapse = ", ")),
+      span(class = "cops-pdu-bay-required-hint",
+           "unverified placement — assign bay 1.1-1.4"))
+  }
+
   div(class = "cops-rack-wrap",
     div(class = "cops-rack-header",
       div(class = "cops-rack-name", rack$rack),
@@ -520,7 +533,8 @@ cops_render_rack <- function(rack, nodes, mode = "overview", search = "") {
       cops_render_vertical_pdu_rail(pdu_slots, "left", rack_height),
       div(class = "cops-rack", rows),
       cops_render_vertical_pdu_rail(pdu_slots, "right", rack_height)
-    )
+    ),
+    bay_notice
   )
 }
 
