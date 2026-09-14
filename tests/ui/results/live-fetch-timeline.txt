@@ -1,13 +1,14 @@
-05:21:33.383  goto http://127.0.0.1:3838
-05:22:06.696  initial badge: LIVE
-05:22:06.696  nav → Config → Infrastructure → Collection
-05:22:07.784  click FETCH DATA
-05:22:09.303  job status: DISPATCHED  | 2026-09-14 05:22:08Z 2026-09-14 05:22:08Z mxa1026 FETCH all FETCH DATA DISPATCHED Starting collection
-05:22:10.310  badge → SYNC
-05:22:10.815  job status: RUNNING  | 2026-09-14 05:22:08Z 2026-09-14 05:22:10Z mxa1026 FETCH all FETCH DATA RUNNING Preparing 430 inventory nodes
-05:24:30.023  job status: DONE  | 2026-09-14 05:22:08Z 2026-09-14 05:24:29Z mxa1026 FETCH all FETCH DATA DONE Updated 533 nodes in 2.3 minutes
-05:24:31.040  final badge: LIVE
-05:24:31.040  freshness chips: Slurm 2m|Agent 53s|BMC 53s
-05:24:31.181  open FETCH DATA job details
-05:24:32.488  stage timeline: QUEUED → DISPATCHED → RUNNING → VERIFYING → DONE
-05:24:32.616  open comp340 drawer (read-only)
+08:27:42.643  goto http://127.0.0.1:3838
+08:28:46.566  initial badge: LIVE
+08:28:46.566  nav → Config → Infrastructure → Collection
+08:28:48.142  click FETCH DATA
+08:29:08.863  job status: DISPATCHED  | 2026-09-14 08:29:08Z 2026-09-14 08:29:08Z mxa1026 FETCH all FETCH DATA DISPATCHED Starting collection
+08:29:16.426  badge → SYNC
+08:29:16.429  job status: RUNNING  | 2026-09-14 08:29:08Z 2026-09-14 08:29:15Z mxa1026 FETCH all FETCH DATA RUNNING Preparing 430 inventory nodes
+08:31:38.983  job status: DONE  | 2026-09-14 08:29:08Z 2026-09-14 08:31:38Z mxa1026 FETCH all FETCH DATA DONE Updated 533 nodes in 2.2 minutes
+08:31:38.988  final badge: LIVE
+08:31:38.988  freshness chips: Slurm 2m|Agent 57s|BMC 57s
+08:31:39.131  open FETCH DATA job details
+08:31:39.940  stage timeline: QUEUED → DISPATCHED → RUNNING → VERIFYING → DONE
+08:31:40.084  open compt340 drawer (read-only)
+08:31:41.743  via rack slot

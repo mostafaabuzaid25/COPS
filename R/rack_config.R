@@ -193,7 +193,7 @@ cops_inventory_maintenance <- function(path = NULL) {
 cops_inventory_derive <- function(frame) {
   if (is.null(frame) || !nrow(frame)) return(frame)
   for (col in c(COPS_INVENTORY_DERIVED, "profile",
-                "agent_id", "agent_asset_id", "agent_state")) {
+                COPS_INVENTORY_AGENT_COLS)) {
     if (!col %in% names(frame)) frame[[col]] <- ""
   }
   frame[is.na(frame)] <- ""

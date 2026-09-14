@@ -203,6 +203,37 @@ Incomplete generations are `partial`; missing workers get current failure eviden
   contract, fail-open.  Metric health reports stale-source skips
   explicitly.
 
+### Live verification (2026-09-14)
+
+- `cops-hpc-ops-api` runs with provisioned `/etc/cops-hpc-ops/api.token`
+  + `api-read.token` (0600 root).  Verified: no token → 401, bad token →
+  401, `?key=` ignored → 401, CA endpoints public, edge commands need
+  the read token, heartbeat without client cert → 401.
+- `bin/cops-ui-verify --live` → **8/8 PASS** (badge LIVE, Jobs, Racks,
+  compt340 drawer, zero console errors).  Live sessions must be minted
+  for a user with an ACTIVE `password_credentials` row — `root` has none
+  (policy_check revokes); use `mxa1026` + `COPS_UI_LIVE_NODE=compt340`.
+- `tests/ui/live-fetch.js --confirm-fetch` → **11/11 PASS**: FETCH DATA
+  click → badge SYNC → DONE "Updated 533 nodes in 2.2 minutes" → badge
+  LIVE without reload.  Stage timeline QUEUED → DISPATCHED → RUNNING →
+  VERIFYING → DONE.
+- compt340 runs `1.1.0.dev15` (published via `bin/cops-repo-publish
+  --dev 15` + `POST /api/v1/agents/<asset>/update`).  The dev14 updater
+  rejected the new mgmt-CA client cert (`tlsv1 unknown ca`) → manual
+  install.sh path; its run did not pull dev15 (stale index resolution)
+  and the job honestly FAILED.  Direct keyed-index `pip install
+  --upgrade` + service restart completed the deploy; heartbeat confirms
+  dev15 and `mgmt-ca.crt` self-healed on first boot.
+- `/api/v1/hardware/*` live on compt340: `redfish_inband` absent (no
+  in-band Redfish on this Dell), `ipmi_inband` serves health/sensors/
+  thermal/power/fru/sel/management with provenance; `inventory` +
+  `firmware` correctly report ok=false (no provider).  No LANPLUS.
+- `/etc/cops-hpc-ops/racks.csv` reclassified (backup
+  `racks.csv.bak-20260914`): 59 `network`, 12 `infrastructure`,
+  6 `rack_pdu`, 26 `pdu` at bay `1.1` — zero `oob` rows remain.
+  `cops_load_local_racks`: 27 racks, 0 quarantined, 0 bay conflicts.
+  Session tokens rotate on use — always mint a fresh token per live run.
+
 ## Important files
 
 | Path | Purpose |

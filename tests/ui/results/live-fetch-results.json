@@ -27,7 +27,7 @@
   {
     "name": "badge LIVE after DONE without reload",
     "ok": true,
-    "extra": "badge at DONE: SYNC | final: LIVE"
+    "extra": "badge at DONE: LIVE | final: LIVE"
   },
   {
     "name": "fetch job never reported FAILED-for-contention",
@@ -37,7 +37,7 @@
   {
     "name": "DONE reflects the real run (not a stale status adopt)",
     "ok": true,
-    "extra": "job row duration 141s"
+    "extra": "job row duration 150s"
   },
   {
     "name": "job details stage timeline records progression",
@@ -45,9 +45,9 @@
     "extra": "QUEUED → DISPATCHED → RUNNING → VERIFYING → DONE"
   },
   {
-    "name": "comp340 drawer opens after fetch",
-    "ok": false,
-    "extra": "slot not found (rack layout)"
+    "name": "compt340 drawer opens after fetch",
+    "ok": true,
+    "extra": ""
   },
   {
     "name": "no browser console/page errors",

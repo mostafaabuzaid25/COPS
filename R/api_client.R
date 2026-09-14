@@ -997,12 +997,26 @@ cops_agent_hardware <- function(host, capability = NULL, port = NULL,
                              "hardware endpoint unreachable"))))
   }
   body <- res$output
-  if (!isTRUE(body$ok)) {
-    return(list(ok = FALSE, error = body$error %||%
-                  list(status = "backend_failure",
-                       message = "hardware endpoint returned error")))
+  # cops_curl_get_json already unwraps the envelope: `body` is the data
+  # payload.  Single-capability data still carries its own ok flag (the
+  # envelope stays ok even when the capability is unsupported); the
+  # aggregate payload is {generated_at, capabilities, providers} and has
+  # no top-level ok — require the capabilities map instead.
+  if (!is.null(capability)) {
+    if (!isTRUE(body$ok)) {
+      return(list(ok = FALSE, error = body$error %||%
+                    list(status = "backend_failure",
+                         message = cops_or_dash(body$message,
+                                                "hardware capability failed"))))
+    }
+    return(list(ok = TRUE, data = body$data, error = NULL))
   }
-  list(ok = TRUE, data = body$data, error = NULL)
+  if (is.null(body$capabilities)) {
+    return(list(ok = FALSE, error = list(
+      status = "backend_failure",
+      message = "hardware endpoint returned malformed data")))
+  }
+  list(ok = TRUE, data = body, error = NULL)
 }
 
 #' Fetch `scontrol show job <jobid>` details from a cluster head exporter.

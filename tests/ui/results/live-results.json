@@ -21,7 +21,7 @@
   },
   {
     "name": "live Racks page renders",
-    "ok": false,
+    "ok": true,
     "extra": ""
   },
   {
@@ -30,9 +30,9 @@
     "extra": ""
   },
   {
-    "name": "live node drawer opens for comp340",
-    "ok": false,
-    "extra": "slot not found"
+    "name": "live node drawer opens for compt340",
+    "ok": true,
+    "extra": ""
   },
   {
     "name": "no browser console/page errors",
