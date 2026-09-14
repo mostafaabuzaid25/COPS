@@ -88,8 +88,8 @@ no data-view grant receive an empty operational snapshot.
 ### BMC
 
 - Credentials live in a root-protected file outside the checkout.
-- Passwords are supplied through protected environment handling and
-  `ipmitool -E`, never a visible `-P` argument.
+- Passwords are read inside `bin/cops-bmc-redfish` from the credential
+  file — they never appear on argv, in output, or in logs.
 - Browser responses, snapshots, reports, inventory, and logs must not expose
   credentials.
 
@@ -193,8 +193,9 @@ live snapshot and requires that same evidence hash immediately before invoking
 IPMI; the Shiny handler consumes the staged action before execution to reject a
 replay. Drain/resume requires an operator or admin and validated node/reason
 values. SEL clear archives evidence before the destructive clear workflow.
-Fleet SEL operations use direct IPMI LANplus for configured BMCs and pass
-credentials through `IPMI_PASSWORD`, never through process arguments or logs.
+Fleet SEL operations use Redfish HTTPS (`cops-sel-oob` →
+`bin/cops-bmc-redfish`) for configured BMCs; credentials are read inside
+the helper and never appear in process arguments or logs.
 A clear is successful only after a live post-clear read contains no actionable
 records; failures preserve the previous evidence and are reported as stale.
 

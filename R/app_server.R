@@ -311,7 +311,7 @@ server <- function(input, output, session) {
       return()
     }
     res <- tryCatch(
-      cops_auth_request_temporary_password(u, "initial", source_ip = request_source_ip),
+      cops_api_auth_temporary_password(u, "initial", source_ip = request_source_ip),
       error = function(e) conditionMessage(e)
     )
     if (identical(res, "REQUEST_ACCEPTED")) {
@@ -331,7 +331,7 @@ server <- function(input, output, session) {
       return()
     }
     res <- tryCatch(
-      cops_auth_request_temporary_password(u, "reset", source_ip = request_source_ip),
+      cops_api_auth_temporary_password(u, "reset", source_ip = request_source_ip),
       error = function(e) conditionMessage(e)
     )
     if (identical(res, "REQUEST_ACCEPTED")) {
@@ -354,7 +354,7 @@ server <- function(input, output, session) {
       return()
     }
     res <- tryCatch(
-      cops_auth_complete_password_change(
+      cops_api_auth_password_change(
         token, new_password, confirmation,
         source_ip = request_source_ip,
         user_agent = if (!is.null(session$request$HTTP_USER_AGENT))
@@ -1986,7 +1986,7 @@ server <- function(input, output, session) {
     tryCatch({
       res <- cops_resolve_asset(node)
       if (!is.null(res) && exists("cops_asset_retire"))
-        cops_asset_retire(res$asset_id, actor = actor)
+        cops_api_asset_retire(res$asset_id, actor = actor)
     }, error = function(e) NULL)
     layout_trigger(layout_trigger() + 1L)
     inv_table_trigger(inv_table_trigger() + 1L)
@@ -3847,7 +3847,7 @@ server <- function(input, output, session) {
   # --- Hardware Issues tab: refresh and clear-all ----------------------------
   #
   # Both buttons run a LIVE SEL collection (not cache). Eligible BMCs use
-  # direct, verified IPMI LANplus; the Slurm/pdsh route covers remaining
+  # direct, verified Redfish HTTPS; the Slurm/pdsh route covers remaining
   # compute nodes. Clear archives evidence, clears, re-reads, and only then
   # publishes the updated snapshot. Jobs remain asynchronous so the UI stays
   # responsive while collection runs.
@@ -3929,7 +3929,7 @@ server <- function(input, output, session) {
   }
 
   observeEvent(input$issues_refresh_btn, {
-    start_issues_job("", "Collecting SEL over LANplus with in-band coverage...", "refresh")
+    start_issues_job("", "Collecting SEL over Redfish with in-band coverage...", "refresh")
   }, ignoreInit = TRUE)
 
   observeEvent(input$issues_clear_btn, {
@@ -3942,7 +3942,7 @@ server <- function(input, output, session) {
     showModal(modalDialog(
       title = "Clear all reachable SEL logs?",
       div(class = "cops-hardware-clear-confirm",
-        tags$p("COPS will archive current evidence, clear configured BMCs over IPMI LANplus, cover remaining compute nodes in-band, verify each result, and publish a fresh snapshot."),
+        tags$p("COPS will archive current evidence, clear configured BMCs over Redfish HTTPS, cover remaining compute nodes in-band, verify each result, and publish a fresh snapshot."),
         tags$p(tags$strong("Nodes that cannot be cleared or verified will be reported as failures and their prior evidence will be preserved."))
       ),
       easyClose = TRUE,
@@ -3958,7 +3958,7 @@ server <- function(input, output, session) {
     if (!cops_guard_capability(authenticated, session_user, "*", session,
                                session_token)) return()
     removeModal()
-    if (isTRUE(start_issues_job("--clear", "Archiving, clearing over LANplus, verifying, and refreshing SEL...", "clear"))) {
+    if (isTRUE(start_issues_job("--clear", "Archiving, clearing over Redfish, verifying, and refreshing SEL...", "clear"))) {
       cops_audit_log("sel_clear_all", target = "all", result = "initiated",
                     actor = cops_or_dash(session_user(), "user"), session_id = session_id)
     }
@@ -4088,7 +4088,15 @@ server <- function(input, output, session) {
       created_at = now, started_at = now, updated_at = now
     )
     cops_session_jobs(jobs)
-    cops_job_journal_write(jobs[[id]])
+    # Gated: an operator action whose journal row cannot be persisted is
+    # refused BEFORE dispatch — an unjournaled operation must never run.
+    res <- cops_job_journal_write(jobs[[id]])
+    if (!isTRUE(res$ok)) {
+      jobs[[id]] <- NULL
+      cops_session_jobs(jobs)
+      stop(sprintf("job persistence failed — operation not journaled (%s)",
+                   res$error %||% "journal write failed"), call. = FALSE)
+    }
     id
   }
 
@@ -4100,7 +4108,11 @@ server <- function(input, output, session) {
       if (!is.null(message))  jobs[[id]]$message  <- message
       jobs[[id]]$updated_at <- Sys.time()
       cops_session_jobs(jobs)
-      cops_job_journal_write(jobs[[id]])
+      if (!isTRUE(cops_job_journal_write(jobs[[id]])$ok)) {
+        jobs[[id]]$message <- paste0(jobs[[id]]$message %||% "",
+                                     " [journal write FAILED]")
+        cops_session_jobs(jobs)
+      }
       # Parent rollup: a child transition refreshes the parent's derived
       # progress/status in the journal.
       pid <- jobs[[id]]$parent_job_id
@@ -4127,7 +4139,11 @@ server <- function(input, output, session) {
       jobs[[id]]$updated_at <- Sys.time()
       jobs[[id]]$finished_at <- Sys.time()
       cops_session_jobs(jobs)
-      cops_job_journal_write(jobs[[id]])
+      if (!isTRUE(cops_job_journal_write(jobs[[id]])$ok)) {
+        jobs[[id]]$message <- paste0(jobs[[id]]$message %||% "",
+                                     " [journal write FAILED]")
+        cops_session_jobs(jobs)
+      }
     }
   }
 
@@ -5729,12 +5745,12 @@ server <- function(input, output, session) {
                 uiOutput("cfg_cluster_form")
               ),
               cops_config_panel("BMC reachability",
-                subtitle = "Sweep every inventoried BMC over IPMI LANplus — power state, SEL entry count, and inlet temps — grouped ON/OFF/FAILED.",
+                subtitle = "Sweep every inventoried BMC over Redfish HTTPS — power state, SEL entry count, and inlet temps — grouped ON/OFF/FAILED.",
                 icon_name = "satellite-dish",
                 div(class = "cops-muted",
                   "Runs detached in the background and reports here when complete; the rest of the UI stays responsive."),
                 div(class = "cops-config-panel-footer",
-                  cops_action_button("cfg_test_lanplus_all", "Test all BMCs (LANplus)",
+                  cops_action_button("cfg_test_lanplus_all", "Test all BMCs (Redfish)",
                                icon = icon("plug"), class = "btn btn-sm btn-default")
                 ),
                 uiOutput("cfg_test_lanplus_result")
@@ -6117,7 +6133,11 @@ server <- function(input, output, session) {
           if (sent) paste("HTTPS CA re-sent to", u) else paste("Could not email HTTPS CA to", u),
           type = if (sent) "message" else "error", session = session)
       } else {
-        cops_user_allow(u, actor = session_user(), reason = "admin invite")
+        ares <- cops_api_auth_admin("user_allow",
+          list(username = u, reason = "admin invite"),
+          actor = session_user())
+        if (!isTRUE(ares$ok)) stop(cops_or_dash(ares$error$message,
+                                              "user_allow failed"))
         sent <- cops_send_access_approved_email(u)
         showNotification(
           if (sent) paste("Allowed and sent HTTPS CA to", u) else paste("Allowed", u, "but HTTPS CA email failed"),
@@ -6240,7 +6260,10 @@ server <- function(input, output, session) {
     u <- as.character(d$username)
     reason <- cops_or_dash(input$auth_user_reason, "admin invite")
     tryCatch({
-      cops_user_allow(u, actor = session_user(), reason = reason)
+      ares <- cops_api_auth_admin("user_allow",
+        list(username = u, reason = reason), actor = session_user())
+      if (!isTRUE(ares$ok)) stop(cops_or_dash(ares$error$message,
+                                            "user_allow failed"))
       sent <- cops_send_access_approved_email(u)
       showNotification(
         if (sent) paste("Allowed and sent HTTPS CA to", u) else paste("Allowed", u, "but HTTPS CA email failed"),
@@ -6283,7 +6306,10 @@ server <- function(input, output, session) {
     u <- as.character(d$username)
     reason <- cops_or_dash(input$auth_user_reason, "admin invite")
     tryCatch({
-      cops_user_ban(u, actor = session_user(), reason = reason)
+      ares <- cops_api_auth_admin("user_ban",
+        list(username = u, reason = reason), actor = session_user())
+      if (!isTRUE(ares$ok)) stop(cops_or_dash(ares$error$message,
+                                            "user_ban failed"))
       showNotification(paste("Banned", u, "and revoked sessions"), type = "message", session = session)
       auth_user_detail_rv(NULL)
       auth_user_table_refresh(auth_user_table_refresh() + 1L)
@@ -6300,7 +6326,10 @@ server <- function(input, output, session) {
     u <- as.character(d$username)
     reason <- cops_or_dash(input$auth_user_reason, "admin remove")
     tryCatch({
-      cops_user_remove(u, actor = session_user(), reason = reason)
+      ares <- cops_api_auth_admin("user_remove",
+        list(username = u, reason = reason), actor = session_user())
+      if (!isTRUE(ares$ok)) stop(cops_or_dash(ares$error$message,
+                                            "user_remove failed"))
       showNotification(paste("Removed", u, "from COPS access"), type = "message", session = session)
       auth_user_detail_rv(NULL)
       auth_user_table_refresh(auth_user_table_refresh() + 1L)
@@ -6315,8 +6344,12 @@ server <- function(input, output, session) {
     d <- auth_user_detail_rv()
     req(d)
     u <- as.character(d$username)
-    cops_session_revoke_all_user(u, "admin_ui")
-    showNotification(paste("Revoked sessions for", u), type = "message", session = session)
+    ares <- cops_api_auth_admin("sessions_revoke_user", list(username = u))
+    if (isTRUE(ares$ok))
+      showNotification(paste("Revoked sessions for", u), type = "message", session = session)
+    else
+      showNotification(paste("Session revoke failed:", cops_or_dash(ares$error$message, "error")),
+                       type = "error", session = session)
   })
 
   observeEvent(input$auth_user_caps_apply, {
@@ -6329,7 +6362,11 @@ server <- function(input, output, session) {
     tryCatch({
       caps <- input$auth_user_caps
       if (is.null(caps)) caps <- character(0)
-      cops_user_capabilities_set(u, caps, actor = session_user(), reason = reason)
+      ares <- cops_api_auth_admin("capabilities_set",
+        list(username = u, capabilities = as.list(caps), reason = reason),
+        actor = session_user())
+      if (!isTRUE(ares$ok)) stop(cops_or_dash(ares$error$message,
+                                            "capabilities_set failed"))
       showNotification(paste("Updated capabilities for", u), type = "message", session = session)
       auth_user_table_refresh(auth_user_table_refresh() + 1L)
     }, error = function(e) {
@@ -6401,7 +6438,11 @@ server <- function(input, output, session) {
     if (is.null(caps)) caps <- character(0)
     reason <- cops_or_dash(input$perm_reason, "")
     tryCatch({
-      cops_user_capabilities_set(u, caps, actor = session_user(), reason = reason)
+      ares <- cops_api_auth_admin("capabilities_set",
+        list(username = u, capabilities = as.list(caps), reason = reason),
+        actor = session_user())
+      if (!isTRUE(ares$ok)) stop(cops_or_dash(ares$error$message,
+                                            "capabilities_set failed"))
       showNotification(paste("Updated permissions for", u), type = "message", session = session)
       perm_refresh(perm_refresh() + 1L)
       updateTextInput(session, "perm_user_name", value = u)
@@ -6419,7 +6460,12 @@ server <- function(input, output, session) {
       return()
     }
     tryCatch({
-      cops_user_capabilities_set(u, character(0), actor = session_user(), reason = "Clear all extra COPS permissions")
+      ares <- cops_api_auth_admin("capabilities_set",
+        list(username = u, capabilities = list(),
+             reason = "Clear all extra COPS permissions"),
+        actor = session_user())
+      if (!isTRUE(ares$ok)) stop(cops_or_dash(ares$error$message,
+                                            "capabilities_set failed"))
       updateSelectizeInput(session, "perm_capabilities", selected = character(0))
       showNotification(paste("Cleared application permissions for", u), type = "message", session = session)
       perm_refresh(perm_refresh() + 1L)
@@ -6475,7 +6521,10 @@ server <- function(input, output, session) {
         u <- cops_validate_username(target)
         if (is.null(u)) stop("Enter a valid Linux username")
         if (!cops_server_user_exists(u)) stop("Linux user does not exist")
-        cops_invitation_create_user(u, actor = actor, reason = reason)
+        ares <- cops_api_auth_admin("invitation_create",
+          list(username = u, reason = reason), actor = actor)
+        if (!isTRUE(ares$ok)) stop(cops_or_dash(ares$error$message,
+                                              "invitation_create failed"))
         invite_code_display(NULL)
       } else if (type == "group") {
         role <- cops_or_dash(input$invite_role, "viewer")
@@ -6483,9 +6532,12 @@ server <- function(input, output, session) {
         if (is.na(max_uses) || max_uses < 1) stop("Max uses must be at least 1")
         expiry <- as.integer(input$invite_expiry_minutes)
         if (is.na(expiry) || expiry < 1) stop("Expiry must be at least 1 minute")
-        token <- cops_invitation_create_group(target, role = role, max_uses = max_uses,
-                                              expiry_minutes = expiry, actor = actor)
-        invite_code_display(token)
+        ares <- cops_api_auth_admin("invitation_create_group",
+          list(group = target, role = role, max_uses = max_uses,
+               expiry_minutes = expiry), actor = actor)
+        if (!isTRUE(ares$ok)) stop(cops_or_dash(ares$error$message,
+                                              "invitation_create_group failed"))
+        invite_code_display(cops_or_dash(ares$data$result, ""))
       } else {
         stop("Invalid invitation type")
       }
@@ -6507,7 +6559,10 @@ server <- function(input, output, session) {
     }
     id <- df$invitation_id[idx]
     tryCatch({
-      cops_invitation_revoke(id, actor = session_user())
+      ares <- cops_api_auth_admin("invitation_revoke",
+        list(invitation_id = id), actor = session_user())
+      if (!isTRUE(ares$ok)) stop(cops_or_dash(ares$error$message,
+                                            "invitation_revoke failed"))
       invitations_refresh(invitations_refresh() + 1L)
       showNotification("Invitation revoked", type = "message", session = session)
     }, error = function(e) {
@@ -7929,7 +7984,7 @@ server <- function(input, output, session) {
       } else if (grepl("fail|unreach|error|down|timeout|denied|closed",
                        bmc_check, ignore.case = TRUE)) {
         "bad"
-      } else if (grepl("ok|pass|reach|up|on|lanplus", bmc_check,
+      } else if (grepl("ok|pass|reach|up|on|redfish", bmc_check,
                        ignore.case = TRUE)) {
         "good"
       } else {
@@ -8077,7 +8132,7 @@ server <- function(input, output, session) {
                 placeholder = "e.g. cpu / gpu / smp / storage / network / pdu / management"),
       textInput("inv_form_bmc_ip", "BMC IP", value = "", placeholder = "e.g. 10.0.0.1"),
       textInput("inv_form_bmc_user", "BMC User", value = "", placeholder = "e.g. root"),
-      textInput("inv_form_bmc_check", "BMC Check", value = "", placeholder = "e.g. lanplus / OK / FAIL")
+      textInput("inv_form_bmc_check", "BMC Check", value = "", placeholder = "e.g. redfish / OK / FAIL")
     ))
   })
 
@@ -8117,7 +8172,7 @@ server <- function(input, output, session) {
       div(class = "cops-inventory-headers",
         "HOSTNAME | RACK | RU | HEIGHT | PROFILE | BMC IP | BMC USER | BMC Check"),
       div(class = "cops-inventory-example",
-        "node01,RACK-01,24,1,cpu,10.0.0.1,root,lanplus"),
+        "node01,RACK-01,24,1,cpu,10.0.0.1,root,redfish"),
       br(),
       div(class = "cops-muted",
           "Fields are comma-separated. HOSTNAME, RACK and RU are required. ",
@@ -8126,7 +8181,7 @@ server <- function(input, output, session) {
       br(),
       textAreaInput("inv_bulk_text", NULL,
         value = current_text, rows = 20, width = "100%",
-        placeholder = "node01,RACK-01,24,1,CPU,cpu,10.0.0.1,root,lanplus")
+        placeholder = "node01,RACK-01,24,1,CPU,cpu,10.0.0.1,root,redfish")
     ))
   })
 
@@ -8644,7 +8699,7 @@ server <- function(input, output, session) {
 
 
 
-  # --- Config: test all lanplus ---------------------------------------------
+  # --- Config: test all BMCs (Redfish) ---------------------------------------------
 
   observeEvent(input$cfg_test_lanplus_all, {
     if (!cops_guard_capability(authenticated, session_user, "*", session,
@@ -8674,14 +8729,14 @@ server <- function(input, output, session) {
       return()
     }
     n_total <- length(test_nodes)
-    showNotification(sprintf("Testing lanplus for %d nodes (parallel)...", n_total),
+    showNotification(sprintf("Testing Redfish for %d nodes (parallel)...", n_total),
                      type = "message", duration = 5)
 
     creds_file <- COPS_CLUSTERS_CFG$ipmi$creds_file
     if (!nzchar(creds_file)) creds_file <- COPS_BMC_CREDS
 
     # Build a data frame of nodes with BMC IPs and run the collector's
-    # parallel lanplus test.  Credentials are read by a Python helper inside
+    # parallel Redfish sweep.  Credentials are read by the cops-bmc-redfish helper;
     # the worker shell; the Shiny process never sees a password.
     servers <- data.frame(
       hostname = names(test_nodes),
@@ -8689,53 +8744,53 @@ server <- function(input, output, session) {
       stringsAsFactors = FALSE
     )
 
-    cmd <- tryCatch(cops_lanplus_test_cmd(servers, creds_file, workers = 100L),
+    cmd <- tryCatch(cops_bmc_test_cmd(servers, creds_file, workers = 100L),
                     error = function(e) NULL)
     if (is.null(cmd)) {
-      showNotification("Could not build lanplus test command", type = "error")
+      showNotification("Could not build BMC sweep command", type = "error")
       return()
     }
     # The fanout runs detached — the sweep can take minutes and must not
     # block the Shiny event loop for other sessions.
     stamp <- format(Sys.time(), "%Y%m%d_%H%M%OS3")
-    job_base <- file.path(tempdir(), paste0("cops-lanplus-", stamp))
+    job_base <- file.path(tempdir(), paste0("cops-bmc-sweep-", stamp))
     job <- list(out = paste0(job_base, ".out"), err = paste0(job_base, ".err"),
                 pidfile = paste0(job_base, ".pid"),
                 start = Sys.time(), timeout = 300L)
     if (!cops_start_background(cmd, job$out, job$err, job$pidfile)) {
-      showNotification("Failed to launch lanplus test", type = "error")
+      showNotification("Failed to launch BMC sweep", type = "error")
       return()
     }
-    job_id <- cops_job_add("lanplus", "all", "LANPLUS TEST",
-      idempotency_key = cops_job_idem_key("lanplus.test", "all"),
+    job_id <- cops_job_add("redfish", "all", "REDFISH SWEEP",
+      idempotency_key = cops_job_idem_key("bmc.sweep", "all"),
                  actor = cops_or_dash(session_user(), ""))
     output$cfg_test_lanplus_result <- renderUI({
       div(class = "cops-banner cops-banner-info",
         icon("circle-notch", class = "fa-spin"),
-        sprintf(" LANplus sweep running: %d BMCs…", n_total))
+        sprintf(" Redfish sweep running: %d BMCs…", n_total))
     })
 
-    lanplus_poll <- function() {
+    bmc_poll <- function() {
       chk <- cops_sel_async_check(job)
       if (isTRUE(chk$running)) {
-        cops_later(lanplus_poll, 2)
+        cops_later(bmc_poll, 2)
         return()
       }
       if (isTRUE(chk$timeout) || length(chk$out) == 0L) {
         err_detail <- cops_first_meaningful(chk$err)
-        msg <- cops_or_dash(err_detail, "lanplus test produced no output")
+        msg <- cops_or_dash(err_detail, "BMC sweep produced no output")
         cops_job_finish(job_id, "failed", msg)
-        lanplus_render_results(sprintf("Error: %s", msg))
+        bmc_render_results(sprintf("Error: %s", msg))
         return()
       }
       cops_job_finish(job_id, "done",
                       sprintf("%d BMCs tested", n_total))
-      lanplus_render_results(paste(chk$out, collapse = "\n"))
+      bmc_render_results(paste(chk$out, collapse = "\n"))
     }
-    cops_later(lanplus_poll, 2)
+    cops_later(bmc_poll, 2)
   })
 
-  lanplus_render_results <- function(result) {
+  bmc_render_results <- function(result) {
     # Parse results: "node|ip|OK|detail" or "node|ip|FAIL|detail"
     # OK detail contains "Chassis Power is on" or "Chassis Power is off"
     results <- list()
@@ -8939,7 +8994,8 @@ server <- function(input, output, session) {
       easyClose = TRUE,
       tagList(
         div(class = "cops-muted",
-            paste0("IPMI runs locally on ", cops_site()$mgmt, " via ipmitool. No jumphost or SSH-to-self.")),
+            paste0("BMC access runs locally on ", cops_site()$mgmt,
+                   " via Redfish HTTPS (cops-bmc-redfish). There is no LANplus transport.")),
         textInput("cfg_ipmi_interface", "Interface",
                   value = ipmi$interface, width = "120px"),
         div(class = "cops-section-title", "BMC credential profiles (tried in order)"),
@@ -8981,7 +9037,13 @@ server <- function(input, output, session) {
                                session_token)) return()
     cfg <- cops_load_clusters()
     cfg$ipmi$execution <- "local"
-    cfg$ipmi$interface <- trimws(input$cfg_ipmi_interface)
+    iface <- trimws(input$cfg_ipmi_interface)
+    if (!identical(tolower(iface), "redfish")) {
+      iface <- "redfish"
+      showNotification("BMC transport is Redfish HTTPS — LANplus is not available.",
+                       type = "warning")
+    }
+    cfg$ipmi$interface <- iface
     cfg$ipmi$timeout_s <- as.integer(input$cfg_ipmi_timeout)
     cfg$ipmi$max_workers <- as.integer(input$cfg_ipmi_workers)
     cfg$ipmi$collection_cycle_min <- as.integer(input$cfg_ipmi_cycle_min)

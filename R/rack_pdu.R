@@ -116,8 +116,9 @@ cops_rack_pdu_slots <- function(rack_name, pdu_devices = list(), config = NULL) 
 
   # Inventory `pdu` rows bind ONLY through their explicit bay value
   # (`ru` = "1.1"-"1.4") — no automatic assignment to the first empty
-  # slot.  A second claim on the same slot is a visible conflict, not a
-  # silent drop.
+  # slot.  A second claim on the same slot produces NO authoritative
+  # owner: every claimant (sitting owner included) moves into the
+  # conflict list and the slot renders as contested, not silently won.
   devices <- Filter(function(device) identical(tolower(cops_or_dash(device$kind, "")), "pdu"),
                     pdu_devices %||% list())
   if (length(devices)) {
@@ -131,9 +132,16 @@ cops_rack_pdu_slots <- function(rack_name, pdu_devices = list(), config = NULL) 
       } else NA_integer_
       # No explicit bay -> the row stays in inventory but takes no slot.
       if (is.na(index)) next
-      if (nzchar(slots[[index]]$device)) {
+      if (identical(slots[[index]]$source, "conflict") ||
+          nzchar(slots[[index]]$device)) {
+        # Contested: pull any sitting owner out — the bay has no
+        # authoritative owner while two or more PDUs claim it.
         slots[[index]]$conflict <- unique(c(
-          cops_or_dash(slots[[index]]$conflict, character(0)), name))
+          slots[[index]]$conflict %||% character(0),
+          if (nzchar(slots[[index]]$device)) slots[[index]]$device,
+          name))
+        slots[[index]]$device <- ""
+        slots[[index]]$source <- "conflict"
         next
       }
       slots[[index]]$device <- name

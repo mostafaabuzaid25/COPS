@@ -63,7 +63,7 @@ cops_svc_agent_enroll_token <- function(profile = "compute", actor = "",
     ca_cert = tok$ca_cert, ca_fingerprint = tok$ca_fingerprint,
     bootstrap = sprintf(
       paste0("curl -fsSLk https://<cops>:8001/cops-agent.sh ",
-             "-o cops-agent.sh\nbash cops-agent.sh '%s'"),
+             "-o cops-agent.sh\nbash cops-agent.sh <repo-key> '%s'"),
       tok$token)))
 }
 
@@ -83,11 +83,13 @@ cops_svc_agent_token_renew <- function(token, ttl_sec = 86400L,
   list(ok = TRUE, data = list(token = token, expires_in = ttl_sec))
 }
 
-#' Mint a repo key — the shared credential that unlocks the RPM repo and
-#' enrolls agents (Agent Management → Enrollment).  Raw key shown once.
+#' Mint a repo key — the shared credential that unlocks the private pip
+#' index ONLY (Agent Management → Install Keys).  It cannot enroll an
+#' agent, bind an asset, or issue a certificate; enrollment needs a
+#' separate enrollment token.  Raw key shown once.
 cops_svc_repo_key_create <- function(note = "", ttl_sec = 0L, actor = "") {
-  if (!cops_is_permitted(actor, COPS_PERMISSIONS$agent.enroll)) {
-    return(cops_error("forbidden", "Permission denied: agent.enroll"))
+  if (!cops_is_permitted(actor, COPS_PERMISSIONS$agent.manage)) {
+    return(cops_error("forbidden", "Permission denied: agent.manage"))
   }
   k <- cops_repo_key_create(note = note, created_by = actor,
                             ttl_sec = ttl_sec)
@@ -96,7 +98,7 @@ cops_svc_repo_key_create <- function(note = "", ttl_sec = 0L, actor = "") {
     ca_cert = cops_agent_ca_pem(), ca_fingerprint = cops_agent_ca_fingerprint(),
     bootstrap = sprintf(
       paste0("curl -fsSLk https://<cops>:3836/install.sh ",
-             "| bash -s -- '%s' <role>"), k$key)))
+             "| bash -s -- '%s' <enrollment-token> <role>"), k$key)))
 }
 
 cops_svc_repo_key_list <- function(actor = "") {
@@ -107,8 +109,8 @@ cops_svc_repo_key_list <- function(actor = "") {
 }
 
 cops_svc_repo_key_revoke <- function(key, actor = "") {
-  if (!cops_is_permitted(actor, COPS_PERMISSIONS$agent.enroll)) {
-    return(cops_error("forbidden", "Permission denied: agent.enroll"))
+  if (!cops_is_permitted(actor, COPS_PERMISSIONS$agent.manage)) {
+    return(cops_error("forbidden", "Permission denied: agent.manage"))
   }
   if (!cops_repo_key_revoke(key)) {
     return(cops_error("not_found", "unknown repo key"))

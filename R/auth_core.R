@@ -135,6 +135,14 @@ cops_capabilities_to_role <- function(caps) {
 #' Full authorisation decision for a backend operation.
 cops_is_authorized <- function(username, capability) {
   if (is.null(username) || !nzchar(username)) return(FALSE)
+  # Service principals carry a configured capability set and have no Linux
+  # account/password — their credential was already proven at the API
+  # boundary; inside the trusted backend the configured set is the grant.
+  if (exists("cops_is_service_principal") &&
+      cops_is_service_principal(username)) {
+    caps <- cops_service_principal_caps(username)
+    return(identical(caps, "*") || capability %in% caps)
+  }
   state <- cops_user_access_state(username)
   if (state != "ALLOWED") return(FALSE)
   if (!cops_server_user_exists(username)) return(FALSE)

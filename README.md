@@ -9,7 +9,7 @@ The current runtime architecture is **API-first**:
 - CPU/GPU/login-node telemetry is requested over HTTP from `cops-exporter`.
 - Linux inspection commands execute locally on the managed node.
 - Slurm collection/actions use the exporter on the configured head/login host; Slurm CLI executes locally there.
-- BMC telemetry uses Redfish HTTPS where supported, with local LANplus/IPMI fallback from the COPS management host.
+- BMC telemetry uses Redfish HTTPS from the COPS management host. There is no LANplus/IPMI fallback — capabilities a BMC does not expose over Redfish report an explicit unsupported/unavailable state.
 - Interactive SSH remains an explicit console workflow, not the default monitoring transport.
 - Legacy SSH/pdsh collection remains only as an explicit transition/fallback mode.
 
@@ -36,12 +36,11 @@ Browser
 <COPS_FND>  (HTTPS access only)
    |
    v
-<COPS_MGMT> (Shiny + orchestration + merge/cache + BMC LANplus)
+<COPS_MGMT> (Shiny + orchestration + merge/cache + BMC Redfish)
    |
    +-- HTTP --> node cops-exporter ------> local Linux commands
    +-- HTTP --> Slurm head exporter -----> local Slurm CLI
    +-- HTTPS ----------------------------> BMC Redfish
-   +-- LANplus --------------------------> BMC IPMI
 ```
 
 The frontend host is not a compute jump host and does not run collectors.
@@ -72,7 +71,6 @@ For BMC:
 
 ```text
 COPS -> Redfish HTTPS -> BMC
-COPS_MGMT -> local ipmitool -I lanplus -> BMC
 ```
 
 ## Data collection
@@ -123,18 +121,9 @@ not `State=RESUME`.
 
 ### BMC
 
-BMC telemetry prefers Redfish resources where supported. LANplus fallback runs locally on `<COPS_MGMT>` and includes bounded commands such as:
+BMC telemetry uses Redfish HTTPS exclusively. `bin/cops-bmc-redfish` covers the resource surface the old `ipmitool` commands did — chassis power state/actions, sensors, FRU, SEL (`elist`), and MC info — and emits ipmitool-compatible text so downstream parsers are unchanged.
 
-```bash
-chassis power status
-sdr list
-sdr type temperature
-fru print 0
-sel elist last 50
-mc info
-```
-
-Current power mutation also uses local LANplus/IPMI on `<COPS_MGMT>`.
+A BMC capability that Redfish cannot supply reports an explicit `REDFISH_UNAVAILABLE`/`UNSUPPORTED` state. There is no LANplus/IPMI fallback. Power mutation also runs through the same Redfish helper.
 
 ### Compatibility naming
 
@@ -159,7 +148,7 @@ The intended provider model is:
 ```text
 NodeProvider  -> HTTP exporter
 SlurmProvider -> head-node HTTP exporter
-BmcProvider   -> Redfish / LANplus
+BmcProvider   -> Redfish
 SnmpProvider  -> switches / PDUs / UPSs / environmental devices
 ```
 
@@ -204,7 +193,7 @@ Key invariants include:
 - the browser-facing frontend is not a collection jump host;
 - Shiny does not execute raw infrastructure commands from render paths;
 - exporter POST actions require authentication/token controls and fail closed when unconfigured;
-- BMC passwords are kept in root-only files and supplied to `ipmitool` with `IPMI_PASSWORD` + `-E`, never `-P`;
+- BMC passwords are kept in root-only credential files and read inside `bin/cops-bmc-redfish` — they never appear on argv, in output, or in logs;
 - process telemetry excludes argv/environment secrets;
 - legacy SSH collection cannot become a silent fallback;
 - Time Machine/historical evidence cannot authorize live actions.
@@ -215,7 +204,7 @@ Typical management-host requirements include:
 
 - R and packages pinned by `renv.lock`
 - `curl`
-- `ipmitool`
+- Python 3 with `ssl`/`urllib` (for the `cops-bmc-redfish` BMC helper)
 - OpenSSH client and `tmux` for explicit console/bootstrap workflows
 - GNU Parallel/pdsh only for retained legacy/administrative paths
 - direct access to intended BMC subnets

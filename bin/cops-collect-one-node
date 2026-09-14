@@ -87,79 +87,13 @@ def get_profiles(creds_file, node):
     } for profile in ordered]
 
 
-def ipmi_power_state(stdout, stderr, rc):
-    """Reproduce cops_ipmi_power_state in python."""
-    text = (stdout + "\n" + stderr).lower()
-    if "chassis power is on" in text:
-        return "on"
-    if "chassis power is off" in text:
-        return "off"
-    if (
-        "unable to establish" in text
-        or "timeout" in text
-        or "timed out" in text
-        or "no route" in text
-        or "could not open" in text
-        or "connection refused" in text
-        or "network is unreachable" in text
-        or rc == 124
-    ):
-        return "bmc_unreachable"
-    return "unknown"
-
-
-def run_ipmitool(bmc_ip, user, pwd, *args, **kwargs):
-    env = os.environ.copy()
-    env["IPMI_PASSWORD"] = pwd
-    cmd = [
-        "/usr/bin/timeout", "35",
-        "/usr/bin/ipmitool",
-        "-I", "lanplus",
-        "-H", bmc_ip,
-        "-U", user,
-        "-E",
-        "-N", "10",
-        "-R", "2",
-        "-C", "17",
-    ] + list(args)
-    return run(cmd, env=env, **kwargs)
-
-
-def discover_power(bmc_ip, profiles):
-    # Empty/placeholder addresses are inventory facts, not network targets.
-    # Avoid spending a full ipmitool timeout on them; SSH telemetry can still
-    # proceed and may discover useful in-band data for the node.
-    if not bmc_ip or bmc_ip in {"0.0.0.0", "::", "-"}:
-        return None, 255, "", "no usable BMC IP"
-    rc, out, err = 255, "", "no BMC credential profiles"
-    for prof in profiles:
-        rc, out, err = run_ipmitool(bmc_ip, prof["user"], prof["pass"], "chassis", "power", "status")
-        if rc == 0:
-            return prof, rc, out, err
-        if rc == 124:
-            break
-        if re.search(r"timed? out|no route|could not open|connection refused|network is unreachable", out + err, re.I):
-            break
-    return None, rc, out, err
-
-
-def collect_ipmi_details(bmc_ip, prof):
-    details = {}
-    for key, subcmd in [
-        ("sdr", ["sdr", "list"]),
-        ("sensors", ["sdr", "type", "temperature"]),
-        ("fru", ["fru", "print", "0"]),
-        ("sel", ["sel", "elist", "last", "50"]),
-        ("mc_info", ["mc", "info"]),
-    ]:
-        rc, out, err = run_ipmitool(bmc_ip, prof["user"], prof["pass"], *subcmd)
-        details[key] = {"status": rc, "stdout": out, "stderr": err}
-    return details
-
-
 def collect_redfish(bmc_ip, profiles):
-    """Try Redfish before IPMI. Returns a matching profile, power state, and
-    the raw-style details dict, or None on failure."""
+    """Redfish-only OOB acquisition.  Returns a matching profile, power
+    state, and the raw-style details dict, or None on failure.
+
+    There is no network-IPMI transport in this collector: when Redfish
+    cannot serve the node the caller records an explicit
+    `redfish_unavailable` state rather than falling back to LANplus."""
     if not bmc_ip or bmc_ip in {"0.0.0.0", "::", "-"}:
         return None, None, 255, "", "no usable BMC IP", None
     if not profiles:
@@ -228,7 +162,69 @@ def collect_redfish(bmc_ip, profiles):
                         sys.get("Model", ""), sys.get("SerialNumber", "")),
                     "stderr": ""
                 }
-                details["sel"] = {"status": -1, "stdout": "", "stderr": "not available from Redfish"}
+                details["sel"] = {"status": -1, "stdout": "", "stderr": ""}
+                # SEL via LogServices: Systems first, then Managers.  Lines
+                # are emitted in `sel elist` format (id | date | time |
+                # sensor | description | state) so the R parser is
+                # unchanged.
+                sel_lines = []
+                for scope_url in [
+                        (sys.get("LogServices") or {}).get("@odata.id"),
+                        ((sys.get("Links", {}).get("ManagedBy") or [{}])[0]
+                         .get("@odata.id") or "")]:
+                    if not scope_url or sel_lines:
+                        continue
+                    coll_url = scope_url
+                    if "LogServices" not in coll_url:
+                        coll_url = coll_url.rstrip("/") + "/LogServices"
+                    try:
+                        r = s.get(base + coll_url, timeout=REDFISH_TIMEOUT)
+                        if r.status_code != 200:
+                            continue
+                        for svc_m in (r.json().get("Members") or []):
+                            svc = s.get(base + svc_m.get("@odata.id"),
+                                        timeout=REDFISH_TIMEOUT)
+                            if svc.status_code != 200:
+                                continue
+                            ent = (svc.json().get("Entries") or {}) \
+                                .get("@odata.id")
+                            if not ent:
+                                continue
+                            r = s.get(base + ent, timeout=REDFISH_TIMEOUT)
+                            if r.status_code != 200:
+                                continue
+                            rows = r.json().get("Members") or []
+                            for e in rows[-50:]:
+                                created = str(e.get("Created") or "")
+                                m = re.match(
+                                    r"(\d{4})-(\d{2})-(\d{2})T?"
+                                    r"(\d{2}):(\d{2}):(\d{2})", created)
+                                date_s = ("%s/%s/%s" % (m.group(2),
+                                          m.group(3), m.group(1))
+                                          if m else "")
+                                time_s = ("%s:%s:%s" % (m.group(4),
+                                          m.group(5), m.group(6))
+                                          if m else "")
+                                sev = str(e.get("Severity") or "OK")
+                                state = ("Asserted" if sev.lower() in
+                                         ("critical", "warning")
+                                         else "Deasserted")
+                                sel_lines.append(
+                                    "%s | %s | %s | %s | %s | %s" % (
+                                        e.get("Id", ""), date_s, time_s,
+                                        str(e.get("EntryType") or
+                                            "Event"),
+                                        str(e.get("Message") or
+                                            e.get("Id") or ""),
+                                        state))
+                            if sel_lines:
+                                break
+                    except Exception:
+                        continue
+                if sel_lines:
+                    details["sel"] = {"status": 0,
+                                      "stdout": "\n".join(sel_lines),
+                                      "stderr": ""}
 
                 mc_info = "Manufacturer Name : %s" % sys.get("Manufacturer", "")
                 manager_url = (sys.get("Links", {}).get("ManagedBy") or [{}])[0].get("@odata.id")
@@ -370,17 +366,18 @@ def main():
 
     profiles = get_profiles(COPS_BMC_CREDS, host)
 
-    # Fastest remote path first: Redfish, then legacy IPMI.
+    # OOB BMC access is Redfish HTTPS ONLY — there is no LANplus fallback.
+    # When Redfish cannot serve the node the record carries an explicit
+    # `redfish_unavailable` state instead of silently downgrading to
+    # network IPMI.
     prof, power, p_rc, p_out, p_err, details = collect_redfish(bmc_ip, profiles)
     if prof is None or power not in ("on", "off"):
-        prof, p_rc, p_out, p_err = discover_power(bmc_ip, profiles)
-        power = ipmi_power_state(p_out, p_err, p_rc)
+        power = "redfish_unavailable"
+        p_err = p_err or "REDFISH_UNAVAILABLE"
         rec["ipmi"]["power"] = power
         rec["ipmi"]["power_status"] = p_rc
         rec["ipmi"]["power_stdout_b64"] = b64(p_out)
         rec["ipmi"]["power_stderr_b64"] = b64(p_err)
-        if prof:
-            rec["ipmi"]["credential_profile"] = prof["id"]
     else:
         rec["ipmi"]["power"] = power
         rec["ipmi"]["power_status"] = p_rc
@@ -389,23 +386,13 @@ def main():
         rec["ipmi"]["credential_profile"] = prof["id"]
 
     ssh_result = None
-    # Once power discovery is complete, detailed BMC commands and the single
-    # OS telemetry session are independent. Run those two lanes together so a
-    # slow BMC does not hold SSH behind it; BMC concurrency per fleet worker is
-    # unchanged because collect_ipmi_details itself remains serial.
-    if power == "on" and prof:
+    # Redfish already gathered the BMC detail set inside collect_redfish;
+    # only the OS telemetry session remains as a parallel lane.
+    if power == "on":
         with ThreadPoolExecutor(max_workers=2) as pool:
-            if details is None:
-                details_future = pool.submit(collect_ipmi_details, bmc_ip, prof)
-            else:
-                details_future = None
             ssh_future = pool.submit(run_ssh_probe, ssh_target, ssh_head if ssh_head else "", host)
             ssh_result = ssh_future.result()
-            if details_future is not None:
-                details = details_future.result()
     else:
-        if power == "off" and prof and details is None:
-            details = collect_ipmi_details(bmc_ip, prof)
         if power != "off":
             ssh_result = run_ssh_probe(ssh_target, ssh_head if ssh_head else "", host)
 

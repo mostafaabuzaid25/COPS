@@ -8,6 +8,6 @@
 <tspan x="20" dy="18">COPS_MGMT -&gt; managed-node:3835      node exporter</tspan>
 <tspan x="20" dy="18">COPS_MGMT -&gt; Slurm-head:3835        Slurm exporter</tspan>
 <tspan x="20" dy="18">COPS_MGMT -&gt; BMC:443                Redfish</tspan>
-<tspan x="20" dy="18">COPS_MGMT -&gt; BMC:623/udp            IPMI RMCP+</tspan>
+<tspan x="20" dy="18">COPS_MGMT -&gt; BMC:623/udp            Redfish HTTPS</tspan>
 </text>
 </svg>

@@ -33,21 +33,17 @@ jobs:
       - name: R test suite
         run: |
           set -e
-          for t in test-collection.R test-retired-assets.R \
-                   test-clusters-ui.R test-racks-workspace-ui.R \
-                   test-rack-pdu.R test-snapshot-history.R \
-                   test-node-drawer-ui.R test-optimistic-merge.R \
-                   test-rule-engine.R test-service-rules.R \
-                   test-network-tree.R test-notifications.R \
-                   test-notification-delivery.R test-notification-engine.R \
-                   test-notification-ui.R test-docs.R test-docs-ui.R \
-                   test-public-docs.R test-agent-identity.R \
-                   test-inventory-sync.R test-agent-host-actions.R \
-                   test-agent-ui.R test-site-config.R \
-                   test-asset-lifecycle.R test-snapshot-sync.R \
-                   test-sel-live.R test-sel-oob.R test-network-flow.R; do
+          # Discovery is glob-based: every tests/test-*.R runs in CI so new
+          # tests cannot be silently omitted.  Denylist ONLY tests that
+          # require live infrastructure or are intentionally destructive.
+          DENYLIST=" "
+          for f in tests/test-*.R; do
+            t=$(basename "$f")
+            case "$DENYLIST" in
+              *" $t "*) echo "=== $t (skipped: requires live infra)"; continue;;
+            esac
             echo "=== $t ==="
-            Rscript --vanilla "tests/$t"
+            Rscript --vanilla "$f"
           done
 
   python-tests:
@@ -82,3 +78,36 @@ jobs:
             echo "-- $f"
             node --check "$f"
           done
+
+  ui-verify:
+    # Deterministic mock-mode UI verification (bin/cops-ui-verify): fixture
+    # Shiny instance + Playwright.  Fails on console errors, pageerrors, and
+    # assertion regressions.  No live infrastructure is touched.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: '4.5.3'
+          use-public-rspm: true
+      - uses: r-lib/actions/setup-renv@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install Playwright + Chromium
+        run: |
+          npm install --no-save playwright@1.49.1
+          npx playwright install --with-deps chromium
+      - name: Mock UI verification
+        env:
+          NODE_PATH: node_modules
+        run: |
+          export COPS_UI_BROWSER="$(echo ~/.cache/ms-playwright/chromium-*/chrome-linux/chrome)"
+          bin/cops-ui-verify
+      - name: Upload UI verification artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-verify-results
+          path: tests/ui/results/
+          if-no-files-found: ignore

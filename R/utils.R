@@ -154,12 +154,29 @@ cops_sqlite_open <- function(path, busy_ms = 15000L, foreign_keys = FALSE,
   if (isTRUE(foreign_keys)) DBI::dbExecute(con, "PRAGMA foreign_keys = ON")
   init_key <- if (is.null(key)) normalizePath(path, mustWork = FALSE) else key
   if (!isTRUE(.cops_sqlite_init[[init_key]])) {
-    mode <- tolower(as.character(tryCatch(
+    read_mode <- function() tolower(as.character(tryCatch(
       DBI::dbGetQuery(con, "PRAGMA journal_mode")[[1]][1],
       error = function(e) "")))
-    if (!identical(mode, "wal")) {
-      tryCatch(DBI::dbExecute(con, "PRAGMA journal_mode = WAL"),
-               error = function(e) NULL)
+    mode <- read_mode()
+    if (!identical(mode, "wal") && !identical(mode, "memory")) {
+      # Request WAL, then RE-READ to verify — a swallowed failure here
+      # would leave every later connection assuming WAL semantics that
+      # never took effect.  Transient BUSY is retried up to busy_ms;
+      # anything else fails explicitly instead of running degraded.
+      deadline <- Sys.time() + (as.numeric(busy_ms) / 1000)
+      repeat {
+        tryCatch(DBI::dbExecute(con, "PRAGMA journal_mode = WAL"),
+                 error = function(e) NULL)
+        mode <- read_mode()
+        if (identical(mode, "wal")) break
+        if (Sys.time() >= deadline) {
+          stop(sprintf(paste0(
+            "cops_sqlite_open: journal_mode=WAL did not take effect for ",
+            "%s (mode=%s) — refusing to run without verified WAL"),
+            path, mode), call. = FALSE)
+        }
+        Sys.sleep(0.05)
+      }
     }
     if (!is.null(init)) init(con)
     .cops_sqlite_init[[init_key]] <- TRUE

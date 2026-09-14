@@ -5,8 +5,8 @@
 COPS — Cluster Operations Platform & Services uses a three-layer architecture:
 
 1. **Frontend / Access** — `<COPS_FND>` terminates browser HTTPS and the reverse tunnel. It does not collect infrastructure data and is not a compute jump host.
-2. **Application / Operations / Collection** — `<COPS_MGMT>` runs Shiny, collection orchestration, merge/cache, BMC LANplus actions, audit, reporting, notifications, and console helpers.
-3. **Managed Infrastructure** — compute/GPU/login nodes, Slurm head nodes, and BMCs. Normal OS and Slurm telemetry is exposed through the native HTTP exporter; BMC telemetry uses Redfish or LANplus.
+2. **Application / Operations / Collection** — `<COPS_MGMT>` runs Shiny, collection orchestration, merge/cache, BMC Redfish actions, audit, reporting, notifications, and console helpers.
+3. **Managed Infrastructure** — compute/GPU/login nodes, Slurm head nodes, and BMCs. Normal OS and Slurm telemetry is exposed through the native HTTP exporter; BMC telemetry uses Redfish HTTPS only.
 
 The central architectural rule is:
 
@@ -31,10 +31,10 @@ See [Data Acquisition and Command Execution](data-acquisition.md) for the comman
 | Layer | Host / target | Role |
 |---|---|---|
 | Frontend / Access | `<COPS_FND>` | Browser-facing HTTPS, reverse-tunnel termination, WebSocket proxying. No collectors and no infrastructure command execution. |
-| Application / Operations / Collection | `<COPS_MGMT>` | Shiny, collection orchestration, normalized snapshot, direct BMC-network access, local LANplus actions, merge/cache, reporting, notifications, audit, console helpers. |
+| Application / Operations / Collection | `<COPS_MGMT>` | Shiny, collection orchestration, normalized snapshot, direct BMC-network access (Redfish), merge/cache, reporting, notifications, audit, console helpers. |
 | Managed Linux nodes | CPU/GPU/login/utility nodes | Run the COPS Target Agent (`cops-agent`); it reads `/proc`, `/sys`, DMI and bounded OS commands locally. |
 | Slurm head nodes | configured `head_node` / `exporter_host` | Run the Target Agent (controller profile); the agent executes Slurm CLI locally and exposes scheduler + authoritative identity APIs. |
-| BMCs | iDRAC/BMC management controllers | Redfish HTTPS for supported telemetry; RMCP+ LANplus fallback from `<COPS_MGMT>`. |
+| BMCs | iDRAC/BMC management controllers | Redfish HTTPS from `<COPS_MGMT>` via `bin/cops-bmc-redfish`; no LANplus transport. |
 | Network/facility devices | switches, PDUs, UPSs | No production SNMP provider yet. Future `SnmpProvider` boundary. |
 
 ## Deployment and remote access
@@ -49,7 +49,7 @@ COPS keeps independent source state and provenance even though the default trans
 
 | Logical source | Default transport | Execution location | Primary persisted evidence |
 |---|---|---|---|
-| BMC | Redfish HTTPS / local LANplus | BMC or `<COPS_MGMT>` | `collection/ipmi/<host>.json` |
+| BMC | Redfish HTTPS | `<COPS_MGMT>` → BMC | `collection/ipmi/<host>.json` |
 | OS / node telemetry | HTTP exporter | Managed node | compatibility node record, historically represented through the `ssh` source schema |
 | Slurm | HTTP exporter | Slurm head | `collection/slurm/<cluster>/slurm.json` |
 
@@ -90,9 +90,7 @@ No runtime SSH to the head is required for normal scheduler collection or mainte
 
 ### BMC
 
-BMC telemetry is Redfish-first where firmware supports the required resource. LANplus fallback executes locally on `<COPS_MGMT>` using `IPMI_PASSWORD` + `ipmitool -E`.
-
-Current power mutation is local LANplus, not Redfish-first. Do not describe it otherwise unless the implementation changes.
+BMC telemetry and power mutation use Redfish HTTPS exclusively, executed by `bin/cops-bmc-redfish` on `<COPS_MGMT>`. The helper reads the credential file itself (passwords never transit argv or the environment of a child process) and emits ipmitool-compatible text for the downstream parsers. A capability the BMC does not expose over Redfish returns an explicit `REDFISH_UNAVAILABLE`/`UNSUPPORTED` state — there is no LANplus/IPMI fallback.
 
 ## Data publication
 
@@ -126,7 +124,7 @@ SNMP must not be mixed into the node exporter merely because it is another monit
 - Interactive SSH is a separate, explicit operator workflow.
 - Legacy SSH/pdsh collection is opt-in only and must never be a silent fallback.
 - BMC credentials remain outside git in root-only files.
-- `ipmitool` passwords use `IPMI_PASSWORD` and `-E`, never `-P`.
+- BMC credentials are read inside `bin/cops-bmc-redfish`; they never appear on argv, in output, or in logs.
 - Exporter POST actions require a configured token and fail closed without one.
 - Process telemetry excludes argv/environment secrets.
 - Historical Time Machine state is display-only and cannot authorize live mutation.

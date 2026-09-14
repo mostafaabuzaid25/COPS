@@ -13,7 +13,17 @@ cops_svc_bmc_power <- function(node, cmd, actor) {
   res
 }
 
-cops_svc_bmc_status <- function(node) {
+cops_svc_bmc_status <- function(node, actor = NULL) {
+  # `skip_auth` is honored by cops_ipmi_power ONLY for read-only "stat" and
+  # only reachable here after the route authorized bmc.read.  When an actor
+  # is passed we re-verify anyway — defense in depth against future callers
+  # that skip the route boundary.
+  if (!is.null(actor) &&
+      !cops_is_permitted(actor, COPS_PERMISSIONS$bmc.read)) {
+    cops_audit_api_action(actor, node, "bmc.status",
+                          "api/v1/nodes/{n}/power/status", "denied")
+    return(list(ok = FALSE, output = "Permission denied: bmc.read required"))
+  }
   cops_ipmi_power(node, "stat", skip_auth = TRUE)
 }
 

@@ -7,7 +7,8 @@ Bootstrap flow (the pip install itself carries no enrollment):
     cops-agent setup --profile compute --server https://<mgmt>:3836
 
 The agent generates a private key + CSR locally (key never leaves the host),
-posts the CSR with the repo key (or a one-time enrollment token) to the COPS
+posts the CSR with an enrollment token (separate from the repo key — a
+package credential carries no enrollment authority) to the COPS
 enrollment API, receives a signed target certificate + CA cert, writes them
 under /etc/cops-agent/, persists the chosen profile/server to agent.yml,
 writes the systemd units, and records the pip index URL in
@@ -42,12 +43,14 @@ PROFILE_MENU = [
 ]
 
 REPO_KEY_FILE = os.path.join(CONFIG_DIR, "repo.key")
+ENROLL_TOKEN_FILE = os.path.join(CONFIG_DIR, "enrollment.token")
 
 
 def _load_repo_key(args):
-    """Enrollment credential: --key flag > COPS_REPO_KEY > the repo.key
-    file install.sh drops next to agent.yml > legacy --enrollment-token /
-    COPS_AGENT_ENROLLMENT_TOKEN."""
+    """Package-repository credential ONLY: --key flag > COPS_REPO_KEY >
+    the repo.key file install.sh drops next to agent.yml.  This key
+    unlocks the pip index — it carries NO enrollment authority and is
+    never presented to /api/v1/agents/enroll."""
     for v in (getattr(args, "key", None),
               os.environ.get("COPS_REPO_KEY"),
               None):  # sentinel: file read below
@@ -55,13 +58,26 @@ def _load_repo_key(args):
             return v.strip()
     try:
         with open(REPO_KEY_FILE, "r", encoding="utf-8") as f:
-            v = f.read().strip()
-            if v:
-                return v
+            return f.read().strip()
     except OSError:
-        pass
-    return (args.enrollment_token or
-            os.environ.get("COPS_AGENT_ENROLLMENT_TOKEN", ""))
+        return ""
+
+
+def _load_enroll_token(args):
+    """Enrollment credential ONLY: --enrollment-token flag >
+    COPS_AGENT_ENROLLMENT_TOKEN > an enrollment.token file install.sh or
+    an operator stages next to agent.yml.  Never falls back to the repo
+    key — package access and enrollment are separate authority classes."""
+    for v in (getattr(args, "enrollment_token", None),
+              os.environ.get("COPS_AGENT_ENROLLMENT_TOKEN"),
+              None):  # sentinel: file read below
+        if v:
+            return v.strip()
+    try:
+        with open(ENROLL_TOKEN_FILE, "r", encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
 
 
 def _run(cmd, **kw):
@@ -215,7 +231,11 @@ def _interactive_profile():
 def cmd_setup(args):
     profile = getattr(args, "role", None) or args.profile
     server = (args.server or "").rstrip("/")
-    token = _load_repo_key(args)
+    # Two separate credential classes: the repo key unlocks the package
+    # index (pip_repo.conf); the enrollment token authorizes enrollment.
+    # Neither substitutes for the other.
+    repo_key = _load_repo_key(args)
+    token = _load_enroll_token(args)
     config_path = args.config or DEFAULT_CONFIG_PATH
 
     if not args.non_interactive:
@@ -230,7 +250,7 @@ def cmd_setup(args):
         if not token:
             try:
                 token = getpass.getpass(
-                    "Repo key (blank = local setup only): "
+                    "Enrollment token (blank = local setup only): "
                 ).strip()
             except EOFError:
                 token = ""
@@ -342,7 +362,7 @@ def cmd_setup(args):
         os.unlink(csr_path)
     except OSError:
         pass
-    _write_pip_repo(server, key=token)
+    _write_pip_repo(server, key=repo_key)
     try:
         from .units import ensure_units
         written = ensure_units()

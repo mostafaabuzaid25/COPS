@@ -9,7 +9,7 @@ library(DBI)
 
 cops_rate_limit_check <- function(key, max_attempts, window_seconds,
                                   now = as.numeric(Sys.time())) {
-  con <- cops_auth_db()
+  con <- cops_auth_runtime_db()
   on.exit(cops_auth_db_close(con))
 
   keys <- unique(as.character(key))

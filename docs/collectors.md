@@ -4,7 +4,7 @@
 
 COPS has three logical collection domains with independent state and provenance:
 
-1. **BMC** — Redfish HTTPS with LANplus fallback.
+1. **BMC** — Redfish HTTPS only (no LANplus transport).
 2. **Node OS / hardware telemetry** — native HTTP exporter on each managed node.
 3. **Slurm** — native HTTP exporter on each configured Slurm head/login host.
 
@@ -16,7 +16,7 @@ See [Data Acquisition and Command Execution](data-acquisition.md) for the exact 
 
 | Collector | Default path | Execution location | Legacy path | State / output |
 |---|---|---|---|---|
-| BMC / Redfish | `<COPS_MGMT>` → Redfish HTTPS, LANplus fallback | BMC or local `<COPS_MGMT>` `ipmitool` | no normal SSH requirement | `collection/ipmi/<host>.json`, `state/ipmi.json` |
+| BMC / Redfish | `<COPS_MGMT>` → Redfish HTTPS (`bin/cops-bmc-redfish`) | `<COPS_MGMT>` → BMC | no normal SSH requirement | `collection/ipmi/<host>.json`, `state/ipmi.json` |
 | Node telemetry / inventory | `<COPS_MGMT>` → HTTPS → node `cops-agent` | locally on managed node | retired — no runtime SSH probe path | compatibility node source, historically stored as `ssh` schema |
 | Slurm | `<COPS_MGMT>` → HTTP → head-node `cops-exporter` | locally on Slurm head | SSH head collection, explicit opt-in only | `collection/slurm/<cluster>/slurm.json`, `state/slurm.json` |
 
@@ -105,36 +105,29 @@ Where supported, Redfish is queried for resources such as:
 
 This can provide power state, thermal/fan evidence, product identity, serial number, manufacturer, and controller firmware.
 
-### LANplus fallback
+### Redfish helper (`bin/cops-bmc-redfish`)
 
-When Redfish cannot supply the required evidence, local `ipmitool -I lanplus` is used from `<COPS_MGMT>` with credentials supplied through `IPMI_PASSWORD` and `-E`.
-
-Common reads include:
+All management-side BMC traffic runs through `bin/cops-bmc-redfish`, a session-less Redfish client invoked as:
 
 ```bash
-chassis power status
-sdr list
-sdr type temperature
-fru print 0
-sel elist last 50
-mc info
+python3 bin/cops-bmc-redfish --creds <bmc_creds.json> --node <host> <bmc_ip> <subcmd>...
 ```
 
-Bulk SEL is deliberately bounded to the latest 50 entries.
+The helper reads the credential file itself and iterates the configured credential profiles (auth failure → next profile; transport failure → stop). Passwords never appear on argv, in output, or in logs. Its stdout is ipmitool-compatible text so the existing parsers (`cops_ipmi_power_state`, `cops_ipmi_fans`, `cops_ipmi_temperatures`, SEL elist parsing, …) are unchanged.
+
+Supported subcommands include `power status/on/off/cycle/reset` (Redfish `ResetType`), `sensors`/`sdr`/`temp`, `fru`, `sel elist`/`sel clear`, `mc info`, and `sweep`. A capability the BMC does not expose over Redfish exits non-zero with `REDFISH_UNAVAILABLE` on stderr — there is no LANplus fallback.
+
+Bulk SEL is deliberately bounded to the most recent entries.
 
 ### Power actions
 
-Current BMC power mutation is also local LANplus on `<COPS_MGMT>`:
+BMC power mutation runs through the same Redfish helper on `<COPS_MGMT>` — `power on|off|cycle|reset|status` map to Redfish `ResetType` actions:
 
 ```bash
-chassis power on
-chassis power off
-chassis power reset
-chassis power cycle
-chassis power status
+python3 bin/cops-bmc-redfish --creds <creds> --node <host> <bmc_ip> power on
 ```
 
-Power mutation remains protected by authorization, LIVE evidence, Slurm drain/job safety checks, confirmation binding, and audit. Do not describe the action transport as Redfish-first unless the implementation changes.
+Power mutation remains protected by authorization, LIVE evidence, Slurm drain/job safety checks, confirmation binding, and audit.
 
 ## GPU telemetry
 
@@ -190,7 +183,7 @@ After an action COPS re-reads the exporter state and performs a fast Slurm refre
 
 Two SEL paths exist:
 
-- bulk OOB BMC collection: `ipmitool ... sel elist last 50` from `<COPS_MGMT>`;
+- bulk OOB BMC collection: `cops-sel-oob` → `cops-bmc-redfish sel elist` from `<COPS_MGMT>` (bounded);
 - live in-band exporter access: `GET /api/v1/sel`, with token-gated `POST /api/v1/sel/clear` for verified clear.
 
 This live path replaced the normal runtime SSH/pdsh SEL fan-out.
@@ -200,7 +193,7 @@ This live path replaced the normal runtime SSH/pdsh SEL fan-out.
 Parallelism depends on the provider:
 
 - node HTTP collection uses the bounded worker pool in `bin/cops-collect-http`;
-- BMC LANplus/Redfish collection uses bounded local concurrency;
+- BMC Redfish collection uses bounded local concurrency;
 - Slurm collection is per cluster and can run multiple cluster fetches concurrently;
 - legacy SSH/pdsh parallelism exists only for explicitly selected fallback modes.
 

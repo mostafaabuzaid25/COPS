@@ -21,9 +21,9 @@ cops_agent_enroll_token_create <- function(profile = "compute",
                                            max_uses = 1L) {
   max_uses <- suppressWarnings(as.integer(max_uses))
   if (is.na(max_uses) || max_uses < 0L) max_uses <- 0L  # 0 = unlimited until expiry
-  raw <- paste0("enr-", cops_registry_sha256(paste0(
-    runif(1L), Sys.time(), Sys.getpid(), "a")), "-",
-    substr(cops_registry_sha256(paste0(runif(1L), "b")), 1L, 8L))
+  # CSPRNG: 192 bits of sodium randomness — never runif()/time/PID, whose
+  # outputs are guessable to anyone who can observe the process.
+  raw <- paste0("enr-", sodium::bin2hex(sodium::random(24)))
   con <- cops_registry_db(); cops_registry_init(con)
   on.exit(cops_registry_close(con))
   now <- as.numeric(Sys.time())
@@ -77,37 +77,39 @@ cops_agent_enroll_token_renew <- function(token, ttl_sec = 86400L) {
   isTRUE(n > 0)
 }
 
-#' Consume an enrollment token.  One-time tokens (max_uses=1) die on first
-#' use; bulk tokens stay valid until use_count reaches max_uses or the TTL
-#' lapses.  Returns the token row (or NULL when invalid/exhausted).
+#' Consume an enrollment token ATOMICALLY.  One conditional UPDATE takes
+#' the use — two concurrent consumers of a one-use token cannot both win
+#' because the WHERE clause re-checks use_count/max_uses/expiry inside the
+#' same statement that increments it.  Returns the token row (or NULL when
+#' invalid/exhausted/expired).
 cops_agent_enroll_token_consume <- function(token) {
   if (!nzchar(token %||% "")) return(NULL)
   con <- cops_registry_db(); cops_registry_init(con)
   on.exit(cops_registry_close(con))
+  hash <- cops_registry_sha256(token)
+  now <- cops_registry_now()
+  # Single-statement conditional claim.  use_count is bumped only when the
+  # token is unexpired and has uses left; used_at stamps the moment the
+  # token became fully spent.  SQLITE_BUSY peers are absorbed by
+  # busy_timeout; a loser simply gets n=0.
+  n <- cops_registry_exec(con,
+    "UPDATE enrollment_tokens
+        SET use_count = COALESCE(use_count, 0) + 1,
+            used_at = CASE
+              WHEN COALESCE(max_uses, 1) > 0
+               AND COALESCE(use_count, 0) + 1 >= COALESCE(max_uses, 1)
+              THEN ? ELSE used_at END
+      WHERE token_hash = ?
+        AND (expires_at IS NULL OR expires_at = '' OR expires_at > ?)
+        AND (used_at IS NULL OR used_at = '')
+        AND (COALESCE(max_uses, 1) <= 0
+             OR COALESCE(use_count, 0) < COALESCE(max_uses, 1))",
+    list(now, hash, now))
+  if (!isTRUE(n > 0)) return(NULL)
   df <- cops_registry_query(con,
-    "SELECT * FROM enrollment_tokens WHERE token_hash = ?",
-    list(cops_registry_sha256(token)))
+    "SELECT * FROM enrollment_tokens WHERE token_hash = ?", list(hash))
   if (nrow(df) == 0L) return(NULL)
-  row <- as.list(df[1L, ])
-  exp <- as.POSIXct(row$expires_at, format = "%Y-%m-%dT%H:%M:%SZ",
-                    tz = "UTC")
-  if (!is.na(exp) && Sys.time() > exp) return(NULL)
-  uses <- suppressWarnings(as.integer(row$use_count))
-  if (is.na(uses)) uses <- if (is.na(cops_registry_str(row$used_at))) 0L else 1L
-  maxu <- suppressWarnings(as.integer(row$max_uses))
-  if (is.na(maxu)) maxu <- 1L
-  if (maxu > 0L && uses >= maxu) return(NULL)   # 0 = unlimited until expiry
-  uses <- uses + 1L
-  # used_at marks the moment the token became fully spent (or first use for
-  # one-time tokens) — keeps legacy consumers' semantics intact.
-  cops_registry_exec(con,
-    "UPDATE enrollment_tokens SET use_count = ?, used_at = ?
-     WHERE token_hash = ?",
-    list(uses,
-         if (maxu > 0L && uses >= maxu) cops_registry_now()
-         else NA_character_,
-         cops_registry_sha256(token)))
-  row
+  as.list(df[1L, ])
 }
 
 # ---------------------------------------------------------------------------
@@ -118,9 +120,7 @@ cops_agent_enroll_token_consume <- function(token) {
 #' Mint a repo key.  Raw key returned once; only the hash is stored.
 cops_repo_key_create <- function(note = "", created_by = "",
                                  ttl_sec = 0L) {
-  raw <- paste0("repo-", cops_registry_sha256(paste0(
-    runif(1L), Sys.time(), Sys.getpid(), "k")), "-",
-    substr(cops_registry_sha256(paste0(runif(1L), "k2")), 1L, 8L))
+  raw <- paste0("repo-", sodium::bin2hex(sodium::random(24)))
   con <- cops_registry_db(); cops_registry_init(con)
   on.exit(cops_registry_close(con))
   now <- as.numeric(Sys.time())
@@ -402,18 +402,17 @@ cops_agent_inventory_profile <- function(names) {
 }
 
 #' Enroll an agent: validate credential, sign CSR, register asset.
-#' The credential may be a one-time/bulk enrollment token OR a repo key
-#' (the Agent Management "install key" doubles as the enrollment
-#' credential — unlimited uses, revocable, optional expiry).
+#' The ONLY accepted credential is an enrollment token (one-time or
+#' bounded-use, TTL-bound, hashed at rest).  A package repo key is never
+#' accepted here — it unlocks the pip index and carries no enrollment,
+#' asset-binding, or certificate authority.  Migration fails closed: a
+#' credential presented on the wrong channel is simply invalid.
 cops_agent_enroll <- function(token, csr, profile = "", hostname = "",
                               fqdn = "", agent_version = "") {
   row <- cops_agent_enroll_token_consume(token)
   if (is.null(row)) {
-    if (!cops_repo_key_valid(token)) {
-      return(list(ok = FALSE, error = list(status = "authorization",
-                  message = "invalid or expired enrollment credential")))
-    }
-    row <- list(profile = profile)   # repo-key enrollment: profile from payload
+    return(list(ok = FALSE, error = list(status = "authorization",
+                message = "invalid or expired enrollment credential")))
   }
   signed <- cops_agent_sign_csr(csr)
   if (is.null(signed)) {

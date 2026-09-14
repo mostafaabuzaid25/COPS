@@ -213,10 +213,46 @@ tok <- cops_agent_enroll_token_create(profile = "compute",
                                       created_by = "tester")
 expect(nzchar(tok$token) && nchar(tok$token) >= 32L,
        "enrollment token is generated")
+expect(grepl("^enr-[0-9a-f]{48}$", tok$token),
+       "enrollment token is 192 bits of CSPRNG, not hash-of-state")
+tok_b <- cops_agent_enroll_token_create(profile = "compute")
+expect(!identical(tok$token, tok_b$token),
+       "enrollment tokens are independently random")
 expect(!is.null(cops_agent_enroll_token_consume(tok$token)),
        "one-time token can be consumed once")
 expect(is.null(cops_agent_enroll_token_consume(tok$token)),
        "one-time token cannot be replayed")
+
+# A repo key is a package credential ONLY — it cannot enroll an agent.
+repo_key <- cops_repo_key_create(note = "pkg-only")
+expect(nzchar(repo_key$key), "repo key mints")
+enroll_res <- cops_agent_enroll(repo_key$key, csr = "fake-csr")
+expect(!isTRUE(enroll_res$ok) &&
+       identical(enroll_res$error$status, "authorization"),
+       "a repo key presented as an enrollment credential is refused")
+
+# Atomic consumption: N concurrent consumers of a one-use token — exactly
+# one must win.  Children race the conditional UPDATE on the same DB.
+race_tok <- cops_agent_enroll_token_create(profile = "compute",
+                                           max_uses = 1L)
+child_src <- paste0(
+  'Sys.setenv(COPS_AGENT_REGISTRY=', shQuote(Sys.getenv("COPS_AGENT_REGISTRY")), ');',
+  'setwd(', shQuote(repo), ');',
+  'source("R/site.R"); source("R/utils.R"); source("R/api_client.R");',
+  'source("R/ssh.R"); source("R/collect.R");',
+  'source("R/identity/identity_registry.R"); source("R/agent_store.R");',
+  'r <- cops_agent_enroll_token_consume(', shQuote(race_tok$token), ');',
+  'cat(if (is.null(r)) "LOSE" else "WIN", "\\n")')
+procs <- lapply(1:4, function(i) processx::process$new(
+  "Rscript", c("--vanilla", "-e", child_src),
+  stdout = "|", stderr = "|"))
+out <- vapply(procs, function(p) {
+  p$wait(30000); paste(p$read_all_output_lines(), collapse = "\n")
+}, "")
+wins <- sum(vapply(out, function(o)
+  any(grepl("^WIN", trimws(strsplit(o, "\n")[[1]]))), logical(1)))
+expect(identical(wins, 1L),
+       "concurrent consumers of a one-use token: exactly one wins")
 
 # Heartbeat on a registered asset updates last_seen + health.
 cops_registry_upsert_asset(list(asset_id = "node-hb1", agent_id = "agent-hb1",

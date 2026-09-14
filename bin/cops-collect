@@ -56,12 +56,20 @@ source(file.path(base, "R", "agent_store.R"))
 source(file.path(base, "R", "services", "agent_service.R"))
 source(file.path(base, "R", "services", "agent_update_service.R"))
 source(file.path(base, "R", "services", "identity_service.R"))
+# Privilege-separated auth surface: invitations/password flows pull in the
+# mail + rate-limit + mode helpers.
+source(file.path(base, "R", "auth_rate_limit.R"))
+source(file.path(base, "R", "auth_mode.R"))
+source(file.path(base, "R", "mail_discovery.R"))
+source(file.path(base, "R", "auth_email.R"))
+source(file.path(base, "R", "auth_enrollment.R"))
+source(file.path(base, "R", "auth_core.R"))
 
 # --- Target Agent subcommands ------------------------------------------------
 # These back the cops-api agent routes.  JSON payloads arrive via a temp
 # file (never argv) so request bodies can carry CSRs and multi-field
 # heartbeats safely.
-if (length(args) > 0 && grepl("^(agent-|identity-|release-|rollout-|repo-)", args[1])) {
+if (length(args) > 0 && grepl("^(agent-|identity-|release-|rollout-|repo-|auth-|asset-)", args[1])) {
   cmd <- args[1]
   read_payload <- function(path) {
     if (is.null(path) || !file.exists(path)) return(list())
@@ -222,6 +230,91 @@ if (length(args) > 0 && grepl("^(agent-|identity-|release-|rollout-|repo-)", arg
                    cops_or_dash(res$stderr %||% res$stdout, "publish failed"))
       } else out
     },
+    # -- Privilege-separated auth/lifecycle ops ------------------------------
+    # The UI never writes the authorization DB or the registry directly:
+    # admin mutations arrive here through cops-api, already authorized for
+    # auth.admin / identity.manage.  `auth-password-change` is credentialed
+    # by the one-time change token inside the payload.
+    "auth-admin" = tryCatch({
+      p <- read_payload(args[2])
+      op <- as.character(p$op %||% "")
+      uname <- as.character(p$username %||% "")
+      reason <- as.character(p$reason %||% "")
+      res <- switch(op,
+        "user_allow" = { cops_user_allow(uname, actor = actor,
+                                         reason = reason); TRUE },
+        "user_ban" = { cops_user_ban(uname, actor = actor,
+                                     reason = reason); TRUE },
+        "user_remove" = { cops_user_remove(uname, actor = actor,
+                                           reason = reason); TRUE },
+        "capabilities_set" =
+          cops_user_capabilities_set(uname,
+                                     as.character(unlist(p$capabilities %||% list())),
+                                     actor = actor, reason = reason),
+        "invitation_create" =
+          cops_invitation_create_user(uname, actor = actor, reason = reason),
+        "invitation_create_group" =
+          cops_invitation_create_group(
+            as.character(p$group %||% ""),
+            role = as.character(p$role %||% "viewer"),
+            max_uses = as.integer(p$max_uses %||% 10L),
+            expiry_minutes = as.integer(p$expiry_minutes %||% 60L),
+            actor = actor),
+        "invitation_revoke" =
+          cops_invitation_revoke(as.character(p$invitation_id %||% ""),
+                                 actor = actor),
+        "sessions_revoke_user" =
+          cops_session_revoke_all_user(uname, "admin_api"),
+        stop("unknown auth-admin op: ", op))
+      list(ok = TRUE, data = list(op = op, result = res))
+    }, error = function(e) cops_error("backend_failure",
+                                    conditionMessage(e))),
+    "auth-password-change" = {
+      p <- read_payload(args[2])
+      tok <- as.character(p$change_token %||% "")
+      if (!nzchar(tok))
+        cops_error("invalid_request", "change_token required")
+      else {
+        res <- cops_auth_complete_password_change(
+          tok, as.character(p$new_password %||% ""),
+          as.character(p$confirm_password %||% p$new_password %||% ""))
+        # Success returns the raw 64-hex session token; failure returns a
+        # diagnostic message string.
+        if (is.character(res) && length(res) == 1L &&
+            grepl("^[a-f0-9]{64}$", res))
+          list(ok = TRUE, data = list(session_token = res))
+        else if (is.character(res))
+          cops_error("authorization", as.character(res)[1])
+        else cops_error("authorization", "password change failed")
+      }
+    },
+    # Self-service temporary-password request — the public "forgot/access"
+    # flow.  Credentialed by nothing but the rate limit + mode gate inside
+    # cops_auth_request_temporary_password(); the response is deliberately
+    # generic (REQUEST_ACCEPTED) whether or not the account exists.
+    "auth-temporary-password" = tryCatch({
+      p <- read_payload(args[2])
+      res <- cops_auth_request_temporary_password(
+        as.character(p$username %||% ""),
+        purpose = as.character(p$purpose %||% "initial"),
+        source_ip = as.character(p$source_ip %||% ""))
+      list(ok = TRUE, data = list(result = as.character(res)[1]))
+    }, error = function(e) cops_error("backend_failure",
+                                    conditionMessage(e))),
+    "asset-retire" = tryCatch({
+      p <- read_payload(args[2])
+      aid <- as.character(p$asset_id %||% "")
+      if (!nzchar(aid)) cops_error("invalid_request", "asset_id required")
+      else list(ok = TRUE, data = cops_asset_retire(aid, actor = actor))
+    }, error = function(e) cops_error("backend_failure",
+                                    conditionMessage(e))),
+    "asset-recommission" = tryCatch({
+      p <- read_payload(args[2])
+      aid <- as.character(p$asset_id %||% "")
+      if (!nzchar(aid)) cops_error("invalid_request", "asset_id required")
+      else list(ok = TRUE, data = cops_asset_recommission(aid, actor = actor))
+    }, error = function(e) cops_error("backend_failure",
+                                    conditionMessage(e))),
     cops_error("not_found", paste("unknown agent command:", cmd)))
   out <- jsonlite::toJSON(result, auto_unbox = TRUE, pretty = FALSE,
                           null = "null", dataframe = "rows")
@@ -235,7 +328,14 @@ if (length(args) > 0 && args[1] %in% c("sel", "sel-clear", "sel-export", "export
                                         "slurm-drain", "slurm-resume")) {
   node <- if (length(args) > 1) cops_validate_node(args[2]) else NULL
   if (is.null(node)) stop("Usage: cops-collect ", args[1], " <node>")
+  # The actor the action is authorized against: COPS_ACTOR from the API
+  # dispatch env, else the invoking OS account (direct CLI runs are still
+  # authorized — local root maps through the permission map like any user).
+  # skip_auth no longer exists on this path: the API boundary authorizes
+  # first, then cops_ipmi_power()/cops_slurm_maintain() re-check the actor
+  # so the collector stays safe when invoked directly.
   actor <- Sys.getenv("COPS_ACTOR", "")
+  if (!nzchar(actor)) actor <- cops_or_dash(Sys.info()[["user"]], "")
   result <- if (args[1] == "sel") {
     use_cache <- !("--no-cache" %in% args)
     cops_collect_sel(node, use_cache)
@@ -246,11 +346,11 @@ if (length(args) > 0 && args[1] %in% c("sel", "sel-clear", "sel-export", "export
     cops_collect_sel_export(node, use_cache)
   } else if (grepl("^power-", args[1])) {
     cmd <- sub("^power-", "", args[1])
-    cops_ipmi_power(node, cmd, actor = actor, skip_auth = TRUE)
+    cops_ipmi_power(node, cmd, actor = actor)
   } else if (grepl("^slurm-", args[1])) {
     action <- sub("^slurm-", "", args[1])
     reason <- Sys.getenv("COPS_REASON", "")
-    cops_slurm_maintain(node, action, reason = reason, actor = actor, skip_auth = TRUE)
+    cops_slurm_maintain(node, action, reason = reason, actor = actor)
   } else {
     cops_node_exporter_status(node)
   }

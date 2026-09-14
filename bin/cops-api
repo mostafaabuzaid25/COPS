@@ -34,15 +34,32 @@ Security:
     * Node names are validated before dispatch (defence in depth; the
       collector validates again against trusted inventory).
     * Privileged dispatches are audited to COPS_AUDIT_LOG with the
-      X-COPS-Actor header value.
+      resolved actor.
+    * Authorization is authoritative at this boundary: every command
+      declares its required COPS permission (see COMMANDS[].perm), the
+      actor's capabilities are resolved server-side (superusers, Linux
+      groups -> config/permissions.yml, user_capabilities, configured
+      service principals), and unauthorized commands are refused and
+      audited BEFORE dispatch.  The management service token
+      authenticates the channel only — it never substitutes for user or
+      service-principal authorization.
+    * Actor identity channels: X-COPS-Session (live COPS session),
+      X-COPS-Actor-Assertion (HMAC-signed claims {u, sid, iat, exp, jti,
+      m, p, b} — jti is single-use, replay is refused, lifetime is capped
+      by COPS_ASSERTION_MAX_TTL, and account users must bind a live
+      session), or X-COPS-Actor: service:<name> + X-COPS-Service-Key
+      proving a configured service principal.  Bare non-account actor
+      values are audit labels with no capabilities.
     * Request bodies larger than the cap are rejected with 413 and the
       connection is closed — a truncated body is never parsed.
     * Enrolled-agent heartbeats are cryptographically bound to the TLS
       peer certificate: the peer fingerprint must match the asset's
       enrolled certificate_fingerprint.  Certificate-less heartbeats are
-      only accepted for enrollment stubs presenting a valid repo key /
-      enrollment token (Bearer), or under the deprecated
+      only accepted for enrollment stubs presenting a valid enrollment
+      token (Bearer), or under the deprecated
       COPS_AGENT_INSECURE_HEARTBEAT=1 migration flag.
+    * Package repo keys unlock the pip index ONLY — they cannot enroll
+      agents, bind assets, or issue certificates.
 
 Environment:
     COPS_API_ADDRESS        listen address (default 127.0.0.1)
@@ -61,6 +78,12 @@ Environment:
     COPS_COLLECTION_FILE    merged snapshot (default
                             /etc/cops-hpc-ops/collection/merged/all.json)
     COPS_AUDIT_LOG          audit JSONL (default /var/log/cops-hpc-ops/audit.log)
+    COPS_SERVICE_PRINCIPALS_FILE  service principals JSON (default
+                            /etc/cops-hpc-ops/service-principals.json)
+    COPS_ASSERTION_MAX_TTL  actor-assertion max lifetime s (default 300)
+    COPS_PERMISSIONS_YML    group->capability map (default
+                            <BASE>/config/permissions.yml)
+    COPS_AUTH_YML           auth config (default <BASE>/config/auth.yml)
     COPS_AGENT_EDGE         optional "host:port" — starts a SECOND listener
                             restricted to the agent-facing routes only
                             (POST enroll/heartbeat, GET agents/ca,
@@ -68,6 +91,14 @@ Environment:
                             Management routes stay unreachable on it, so
                             it is safe to bind on a cluster-facing
                             interface for enrolled nodes.
+    COPS_AGENT_EDGE_TLS     edge TLS (default on).  When enabled and the
+                            edge cert/key/CA/context cannot be
+                            established, cops-api REFUSES TO START — no
+                            silent plaintext downgrade.  "0" is the
+                            explicit plaintext opt-out.
+    COPS_AGENT_EDGE_ALLOW_HTTP  "1" re-opens plaintext for public
+                            bootstrap GETs only (CA + installer) once a
+                            working TLS edge exists.
 """
 
 import json
@@ -127,8 +158,25 @@ REGISTRY_DB = os.environ.get(
     "COPS_AGENT_REGISTRY", "/var/lib/cops/agent-registry.sqlite")
 AUTH_DB = os.environ.get(
     "COPS_AUTH_DB", "/var/lib/cops-auth/auth.sqlite")
+# Sessions + rate limits live in the runtime store so the unprivileged UI
+# process never needs write access to the authorization DB (auth.sqlite).
+AUTH_SESSION_DB = os.environ.get("COPS_AUTH_RUNTIME_DB", "")
 ACTOR_KEY_FILE = os.environ.get(
     "COPS_ACTOR_KEY_FILE", "/etc/cops-hpc-ops/actor.key")
+# Configured service principals: JSON {name: {secret_sha256, capabilities}}.
+# A caller naming service:<name> must prove the configured secret; names not
+# present in the file are rejected — service identities cannot be invented.
+SERVICE_PRINCIPALS_FILE = os.environ.get(
+    "COPS_SERVICE_PRINCIPALS_FILE",
+    "/etc/cops-hpc-ops/service-principals.json")
+# Hard cap on actor-assertion lifetime regardless of the claimed expiry.
+ASSERTION_MAX_TTL = int(os.environ.get("COPS_ASSERTION_MAX_TTL", "300"))
+PERMISSIONS_YML = os.environ.get(
+    "COPS_PERMISSIONS_YML",
+    os.path.join(BASE, "config", "permissions.yml"))
+AUTH_YML = os.environ.get(
+    "COPS_AUTH_YML",
+    os.path.join(BASE, "config", "auth.yml"))
 
 SITE_YML = os.environ.get(
     "COPS_SITE_YML", os.path.join(BASE, "config", "site.yml"))
@@ -158,11 +206,17 @@ MGMT_NAME = (os.environ.get("COPS_MGMT", "").strip()
 MGMT_PRIV_DOMAIN = (os.environ.get("COPS_MGMT_PRIV_DOMAIN", "").strip()
                     or _site_conf("mgmt_priv_domain", ""))
 
+# Resolve the runtime session DB: COPS_AUTH_RUNTIME_DB > site.yml
+# auth_runtime_db > default path (mirrors cops_auth_runtime_db_path()).
+if not AUTH_SESSION_DB:
+    AUTH_SESSION_DB = (_site_conf("auth_runtime_db", "").strip()
+                       or "/var/lib/cops-auth/runtime.sqlite")
+
 
 def _repo_key_ok(key):
     """Check a presented repo key against the registry's repo_keys table
-    (sha256-hashed, revocable, optional expiry).  The same key both unlocks
-    the pip index and enrolls agents."""
+    (sha256-hashed, revocable, optional expiry).  A repo key unlocks the
+    pip index ONLY — it carries no enrollment or certificate authority."""
     if not key:
         return False
     try:
@@ -192,43 +246,140 @@ JSON_BEGIN = "---COPS-JSON-BEGIN---"
 JSON_END = "---COPS-JSON-END---"
 NODE_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
-# Commands the backend will dispatch to the collector.  Read commands are
-# safe to expose; action commands are audited.
+# Commands the backend will dispatch to the collector.  Every command
+# declares the COPS permission (R/auth/permissions.R name) the actor must
+# hold — the check happens in dispatch() before the collector is spawned,
+# so no caller can reach a command without it.  Agent-facing commands are
+# exempt: they authenticate through their own credential channel
+# (enrollment token + mTLS peer binding), not user capabilities.
 COMMANDS = {
-    "sel": {"action": False},
-    "sel-refresh": {"action": False},
-    "sel-clear": {"action": True},
-    "sel-export": {"action": False},
-    "exporter-status": {"action": False},
-    "power-on": {"action": True},
-    "power-off": {"action": True},
-    "power-cycle": {"action": True},
-    "power-reset": {"action": True},
-    "power-stat": {"action": False},
-    "slurm-drain": {"action": True},
-    "slurm-resume": {"action": True},
-    "refresh": {"action": True, "background": True},
-    "refresh-node": {"action": True, "timeout": 420, "raw": True},
+    "sel": {"action": False, "perm": "sel.read"},
+    "sel-refresh": {"action": False, "perm": "sel.read"},
+    "sel-clear": {"action": True, "perm": "sel.clear"},
+    "sel-export": {"action": False, "perm": "sel.read"},
+    "exporter-status": {"action": False, "perm": "node.read"},
+    "power-on": {"action": True, "perm": "bmc.control"},
+    "power-off": {"action": True, "perm": "bmc.control"},
+    "power-cycle": {"action": True, "perm": "bmc.control"},
+    "power-reset": {"action": True, "perm": "bmc.control"},
+    "power-stat": {"action": False, "perm": "bmc.read"},
+    "slurm-drain": {"action": True, "perm": "slurm.drain"},
+    "slurm-resume": {"action": True, "perm": "slurm.resume"},
+    "refresh": {"action": True, "background": True,
+                "perm": "collection.run"},
+    "refresh-node": {"action": True, "timeout": 420, "raw": True,
+                     "perm": "collection.run"},
     # Target Agent platform — payload arrives via temp file, not argv.
-    "agent-list": {"action": False},
-    "agent-get": {"action": False},
-    "agent-update": {"action": True, "payload": True},
-    "agent-set-profile": {"action": True, "payload": True},
-    "agent-enroll-token": {"action": True, "payload": True},
-    "agent-enroll-renew": {"action": True, "payload": True},
-    "repo-key-create": {"action": True, "payload": True},
-    "repo-key-list": {"action": False},
-    "repo-key-revoke": {"action": True, "payload": True},
-    "agent-update-all": {"action": True, "payload": True},
-    "agent-resolve": {"action": False},
-    "identity-refresh": {"action": True},
-    "release-register": {"action": True, "payload": True},
-    "release-publish": {"action": True, "payload": True},
+    "agent-list": {"action": False, "perm": "agent.read"},
+    "agent-get": {"action": False, "perm": "agent.read"},
+    "agent-update": {"action": True, "payload": True,
+                     "perm": "agent.update"},
+    "agent-set-profile": {"action": True, "payload": True,
+                          "perm": "agent.manage"},
+    "agent-enroll-token": {"action": True, "payload": True,
+                           "perm": "agent.enroll"},
+    "agent-enroll-renew": {"action": True, "payload": True,
+                           "perm": "agent.enroll"},
+    "repo-key-create": {"action": True, "payload": True,
+                        "perm": "agent.manage"},
+    "repo-key-list": {"action": False, "perm": "agent.read"},
+    "repo-key-revoke": {"action": True, "payload": True,
+                        "perm": "agent.manage"},
+    "agent-update-all": {"action": True, "payload": True,
+                         "perm": "agent.update"},
+    "agent-resolve": {"action": False, "perm": "agent.read"},
+    "identity-refresh": {"action": True, "perm": "identity.manage"},
+    "release-register": {"action": True, "payload": True,
+                         "perm": "agent.update"},
+    "release-publish": {"action": True, "payload": True,
+                        "perm": "agent.update"},
     # Agent-facing (credential is inside the payload, not X-COPS-Token):
     "agent-heartbeat": {"action": False, "payload": True,
                         "agent_facing": True},
     "agent-enroll": {"action": False, "payload": True,
                      "agent_facing": True},
+    # Privilege-separated auth/lifecycle surface: the UI must not write
+    # the authorization DB or the asset registry directly, so these
+    # mutations run only through the API.  auth-admin ops require the
+    # auth.admin capability; auth-password-change is credentialed by the
+    # one-time change token inside the payload (pre-session flow).
+    "auth-admin": {"action": True, "payload": True,
+                   "perm": "auth.admin"},
+    "auth-password-change": {"action": True, "payload": True,
+                             "payload_credential": True},
+    "auth-temporary-password": {"action": True, "payload": True,
+                                "payload_credential": True},
+    "asset-retire": {"action": True, "payload": True,
+                     "perm": "identity.manage"},
+    "asset-recommission": {"action": True, "payload": True,
+                           "perm": "identity.manage"},
+}
+
+# Permission name -> live capability requirement.  Mirrors
+# COPS_PERMISSION_CAPABILITY_ONE/_ANY/_ALL in R/auth/permissions.R so the
+# API boundary grants exactly what the R service layer would grant.
+PERM_CAP_ONE = {
+    "node.read": "nodes:view", "metrics.read": "sensors:view",
+    "hardware.read": "sensors:view", "slurm.read": "jobs:view",
+    "slurm.drain": "node:drain", "slurm.resume": "node:resume",
+    "bmc.read": "bmc:view", "bmc.control": "bmc:power",
+    "sel.read": "bmc:view", "sel.clear": "bmc:power",
+    "monitoring.read": "sensors:view", "reports.read": "reports:read",
+    "alerts.manage": "notifications:manage", "config.admin": "config:admin",
+    "network.read": "network:read", "lifecycle.read": "lifecycle:read",
+    "collection.run": "collection:run",
+    "auth.admin": "auth:users:manage",
+    "agent.read": "agent:read", "agent.enroll": "agent:enroll",
+    "agent.manage": "agent:manage", "agent.update": "agent:update",
+    "identity.read": "identity:read", "identity.manage": "identity:manage",
+    "user.activity.read": "user:activity:read",
+    "host.reboot": "host:reboot", "host.shutdown": "host:shutdown",
+    "vm.read": "vm:read", "vm.control": "vm:control",
+}
+PERM_CAP_ANY = {
+    "console.open": ["sol:interactive", "ssh:interactive", "bmc:console"],
+}
+PERM_CAP_ALL = {
+    "slurm.admin": ["node:drain", "node:resume"],
+}
+
+# Role-marker expansion — mirrors cops_expand_role_capability().
+ROLE_CAPABILITIES = {
+    "operator": ["dashboard:view", "racks:view", "nodes:view",
+                 "sensors:view", "inventory:view", "jobs:view",
+                 "jobs:details", "node:drain", "node:resume",
+                 "collection:run"],
+}
+
+# Linux-group -> capability defaults; config/permissions.yml overrides.
+DEFAULT_PERMISSION_MAP = {
+    "cops-viewer": ["dashboard:view", "racks:view", "nodes:view",
+                    "sensors:view", "inventory:view"],
+    "cops-operator": ["dashboard:view", "racks:view", "nodes:view",
+                      "sensors:view", "inventory:view", "jobs:view",
+                      "jobs:details", "node:drain", "node:resume",
+                      "collection:run"],
+    "cops-power": ["bmc:view", "bmc:power", "sol:view",
+                   "sol:interactive", "bmc:console"],
+    "cops-notify-admin": ["notifications:view", "notifications:manage",
+                          "notifications:test"],
+    "cops-custom-rule-admin": ["notifications:view", "custom-rules:manage",
+                               "custom-rules:execute"],
+    "cops-auth-admin": ["auth:users:view", "auth:users:manage",
+                        "auth:enrollment", "auth:reset", "auth:audit:view",
+                        "auth:mail:view", "auth:mail:test",
+                        "auth:sessions:revoke", "security:manage"],
+    "cops-agent-admin": ["agent:read", "agent:enroll", "agent:manage",
+                         "agent:update", "identity:read", "identity:manage",
+                         "user:activity:read", "host:reboot",
+                         "host:shutdown", "vm:read", "vm:control"],
+    "cops-agent-viewer": ["agent:read", "identity:read", "vm:read"],
+    "cops-admin": ["*"],
+    "root": ["*"],
+    "pioneer-users": ["cluster:pioneer:view"],
+    "pioneer-operators": ["cluster:pioneer:view", "cluster:pioneer:operate"],
+    "markov3-users": ["cluster:markov3:view"],
+    "markov3-operators": ["cluster:markov3:view", "cluster:markov3:operate"],
 }
 
 
@@ -332,11 +483,18 @@ def extract_envelope(stdout_text):
 
 
 def dispatch(command, args, actor="", reason=""):
-    """Run an allowlisted collector subcommand and return its JSON envelope."""
+    """Run an allowlisted collector subcommand and return its JSON envelope.
+
+    Authorization is enforced HERE — the single funnel every HTTP route
+    and the edge read surface funnel through — so a command cannot reach
+    the collector without the actor holding its declared capability."""
     spec = COMMANDS.get(command)
     if spec is None:
         return envelope(False, status="unsupported",
                         message="unknown API command", detail=command), 404
+    denied = _authz_denied(actor, command, reason=reason)
+    if denied is not None:
+        return denied
 
     if command == "refresh":
         mode = args[0] if args else "full"
@@ -430,13 +588,13 @@ def _reg_now():
 
 
 def _enrollment_cred_ok(cred):
-    """True when the Bearer credential is a live repo key or an unspent
-    enrollment token — the only secrets allowed to substitute for a
-    peer certificate on a first (stub-creating) heartbeat."""
+    """True when the Bearer credential is a live, unspent enrollment token.
+
+    Package repo keys are deliberately NOT accepted: a repo key unlocks the
+    private pip index and nothing else — it is not enrollment authority and
+    cannot substitute for a peer certificate on a stub-creating heartbeat."""
     if not cred:
         return False
-    if _repo_key_ok(cred):
-        return True
     try:
         con = sqlite3.connect("file:%s?mode=ro" % REGISTRY_DB, uri=True,
                               timeout=2)
@@ -505,13 +663,19 @@ def _auth_ro_con(timeout=2):
                            timeout=timeout)
 
 
+def _auth_session_ro_con(timeout=2):
+    return sqlite3.connect("file:%s?mode=ro" % AUTH_SESSION_DB, uri=True,
+                           timeout=timeout)
+
+
 def _session_row_active(session_hash, expected_user=""):
     """True when auth_sessions holds an ACTIVE, unexpired row for the hash
-    (and username when supplied)."""
-    if not session_hash or not os.path.exists(AUTH_DB):
+    (and username when supplied).  Sessions live in the runtime auth DB —
+    the authorization DB stays a pure capability store."""
+    if not session_hash or not os.path.exists(AUTH_SESSION_DB):
         return False
     try:
-        con = _auth_ro_con()
+        con = _auth_session_ro_con()
         try:
             sql = ("SELECT username, expires_at FROM auth_sessions"
                    " WHERE session_id_hash = ? AND status = 'ACTIVE'")
@@ -547,7 +711,7 @@ def _session_user(raw):
     if not _session_row_active(h):
         # Distinguish "unknown" from "expired/revoked" for diagnostics.
         try:
-            con = _auth_ro_con()
+            con = _auth_session_ro_con()
             try:
                 row = con.execute(
                     "SELECT status FROM auth_sessions"
@@ -559,7 +723,7 @@ def _session_user(raw):
         why = "session %s" % row[0].lower() if row else "session not found"
         return None, why
     try:
-        con = _auth_ro_con()
+        con = _auth_session_ro_con()
         try:
             row = con.execute(
                 "SELECT username FROM auth_sessions"
@@ -596,6 +760,265 @@ def _is_user_account(name):
     return row is not None
 
 
+# ---------------------------------------------------------------------------
+# Authoritative authorization
+#
+# Identity resolution proves WHO the actor is; this section resolves WHAT
+# they may do.  Capability resolution mirrors cops_user_capabilities() +
+# cops_is_permitted(): configured superusers get "*", Linux group
+# membership maps through config/permissions.yml, per-user grants come from
+# the auth DB's user_capabilities table, and service:<name> actors draw
+# their capability set from the service-principals file.  A non-account
+# audit label ("ui-remote", "agent-heartbeat", ...) resolves to NO
+# capabilities — it may annotate an audit line, never authorize a command.
+# ---------------------------------------------------------------------------
+
+_YML_CACHE = {}
+_VALID_USER_RE = re.compile(r"^[a-z_][a-z0-9_.-]{0,63}$")
+
+
+def _yml_list_map(path, section):
+    """Parse ``<section>: {key: [- item, ...]}`` from a config yaml without
+    a yaml dependency: deeper-indented 'key:' lines open a group and
+    '- item' lines append to it.  Cached on (path, mtime)."""
+    try:
+        mtime = os.path.getmtime(path)
+    except OSError:
+        return {}
+    ckey = (path, section, mtime)
+    if ckey in _YML_CACHE:
+        return _YML_CACHE[ckey]
+    out = {}
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            lines = f.readlines()
+    except OSError:
+        _YML_CACHE[ckey] = out
+        return out
+    in_sec = False
+    sec_indent = 0
+    cur = None
+    cur_indent = 0
+    for line in lines:
+        if not in_sec:
+            m = re.match(r"^(\s*)%s:\s*$" % re.escape(section), line)
+            if m:
+                in_sec = True
+                sec_indent = len(m.group(1))
+            continue
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip())
+        if indent <= sec_indent:
+            break
+        m = re.match(r"^-\s*[\"']?([^\"'#\n]+?)[\"']?\s*$", stripped)
+        if m and cur is not None and indent > cur_indent:
+            out[cur].append(m.group(1).strip())
+            continue
+        m = re.match(r"^([A-Za-z0-9_.-]+):\s*(.*)$", stripped)
+        if m:
+            cur = m.group(1)
+            cur_indent = indent
+            out[cur] = []
+            inline = m.group(2).strip().strip("\"'")
+            if inline:
+                out[cur].append(inline)
+            continue
+        cur = None
+    _YML_CACHE[ckey] = out
+    return out
+
+
+def _permission_map():
+    """Group -> capability list from config/permissions.yml, falling back
+    to the built-in defaults when the file is absent or unparsable."""
+    pmap = _yml_list_map(PERMISSIONS_YML, "permissions")
+    return pmap or DEFAULT_PERMISSION_MAP
+
+
+def _superusers():
+    """Configured superusers: COPS_SUPERUSERS env + site.yml/auth.yml
+    permissions.superusers lists."""
+    out = set()
+    env = os.environ.get("COPS_SUPERUSERS", "")
+    for u in re.split(r"[,\s]+", env):
+        if u:
+            out.add(u.lower())
+    site = _site_conf("superusers", "")
+    for u in re.split(r"[,\s]+", site):
+        if u:
+            out.add(u.lower())
+    for u in _yml_list_map(AUTH_YML, "permissions").get("superusers", []):
+        out.add(u.lower())
+    return out
+
+
+def _user_groups(username):
+    """Linux group names for the user via `id -nG` (read-only NSS query)."""
+    try:
+        proc = subprocess.run(["id", "-nG", username],
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    if proc.returncode != 0:
+        return []
+    return [g.lower() for g in proc.stdout.decode(
+        "utf-8", errors="replace").split() if g]
+
+
+def _user_extra_caps(username):
+    """Per-user capability grants from the auth DB user_capabilities table."""
+    if not os.path.exists(AUTH_DB):
+        return []
+    try:
+        con = _auth_ro_con()
+        try:
+            rows = con.execute(
+                "SELECT capability FROM user_capabilities WHERE username = ?",
+                (username,)).fetchall()
+        finally:
+            con.close()
+    except Exception:
+        return []
+    return [str(r[0]) for r in rows]
+
+
+def _expand_caps(caps):
+    """Expand role markers (admin/root/operator) into real capabilities."""
+    out = set()
+    for cap in caps:
+        cap = str(cap).strip()
+        if not cap:
+            continue
+        if cap in ("admin", "root"):
+            return {"*"}
+        out.update(ROLE_CAPABILITIES.get(cap, [cap]))
+    return out
+
+
+def _service_principals():
+    """Load the configured service principals file.  Returns {} when the
+    file is absent or malformed — every service:<name> then fails closed."""
+    try:
+        mtime = os.path.getmtime(SERVICE_PRINCIPALS_FILE)
+    except OSError:
+        return {}
+    ckey = ("service_principals", mtime)
+    cached = _YML_CACHE.get(ckey)
+    if cached is not None:
+        return cached
+    try:
+        with open(SERVICE_PRINCIPALS_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        data = {}
+    out = data if isinstance(data, dict) else {}
+    _YML_CACHE[ckey] = out
+    return out
+
+
+def _service_principal_caps(name):
+    """Capability set for service:<name> — only from the configured file.
+    Unknown names get NO capabilities (they are not a trusted identity)."""
+    ent = _service_principals().get(name)
+    if not isinstance(ent, dict):
+        return set()
+    caps = ent.get("capabilities")
+    if not isinstance(caps, list):
+        return set()
+    if "*" in caps:
+        return {"*"}
+    return set(str(c) for c in caps if str(c).strip())
+
+
+def _service_principal_secret_ok(name, secret):
+    """Constant-time check of a presented service credential against the
+    principal's configured sha256 hash."""
+    ent = _service_principals().get(name)
+    if not isinstance(ent, dict) or not secret:
+        return False
+    want = str(ent.get("secret_sha256", "")).strip().lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", want):
+        return False
+    got = hashlib.sha256(secret.encode("utf-8")).hexdigest()
+    return hmac.compare_digest(want, got)
+
+
+def _actor_capabilities(actor):
+    """Effective capability set for a resolved actor.
+
+    service:<name>  -> the principal's configured capability set
+    user account    -> superuser '*' or group+extra capability resolution
+    anything else   -> empty (audit label, no authority)
+    """
+    actor = (actor or "").strip()
+    if not actor:
+        return set()
+    if actor.startswith("service:"):
+        return _service_principal_caps(actor[len("service:"):])
+    if not _VALID_USER_RE.match(actor.lower()):
+        return set()
+    if not _is_user_account(actor):
+        return set()
+    if actor.lower() in _superusers():
+        return {"*"}
+    pmap = _permission_map()
+    caps = set()
+    for g in _user_groups(actor):
+        ent = pmap.get(g)
+        if ent is None:
+            continue
+        if "*" in ent:
+            return {"*"}
+        caps.update(ent)
+    caps.update(_user_extra_caps(actor))
+    return _expand_caps(caps)
+
+
+def _actor_permitted(actor, perm):
+    """True when the resolved actor's capability set satisfies `perm`
+    (one of the COPS_PERMISSIONS names)."""
+    caps = _actor_capabilities(actor)
+    if "*" in caps:
+        return True
+    any_caps = PERM_CAP_ANY.get(perm)
+    if any_caps is not None and any(c in caps for c in any_caps):
+        return True
+    all_caps = PERM_CAP_ALL.get(perm)
+    if all_caps is not None and all(c in caps for c in all_caps):
+        return True
+    one = PERM_CAP_ONE.get(perm)
+    return one is not None and one in caps
+
+
+def _authz_denied(actor, command, reason=""):
+    """Authorize `actor` for `command` at the API boundary.  Returns the
+    (envelope, code) denial to send, or None when the command may proceed.
+    Denials are audited — an authorization decision is a security event."""
+    spec = COMMANDS.get(command)
+    if spec is None:
+        return envelope(False, status="unsupported",
+                        message="unknown API command", detail=command), 404
+    if spec.get("agent_facing") or spec.get("payload_credential"):
+        return None
+    perm = spec.get("perm")
+    if not perm:
+        # Fail closed: a command with no declared permission never runs.
+        return envelope(False, status="unsupported",
+                        message="command declares no required permission",
+                        detail=command), 404
+    if _actor_permitted(actor, perm):
+        return None
+    audit(actor or "anonymous", command.replace("-", "_") + "_denied",
+          command, "denied",
+          reason="missing capability %s (%s)" % (perm, reason or "api"))
+    return envelope(False, status="forbidden",
+                    message="Permission denied: %s" % perm,
+                    detail=command), 403
+
+
 def _actor_assertion_user(assertion, method, path, body):
     """Validate an X-COPS-Actor-Assertion header value.
     Returns (username, "") or (None, rejection reason).
@@ -627,6 +1050,11 @@ def _actor_assertion_user(assertion, method, path, body):
         return None, "assertion expired"
     if iat > now + 30:
         return None, "assertion issued in the future"
+    if exp - iat > ASSERTION_MAX_TTL:
+        return None, "assertion lifetime exceeds maximum"
+    jti = str(claims.get("jti", "")).strip()
+    if not jti or len(jti) > 128:
+        return None, "assertion missing jti"
     if str(claims.get("m", "")).upper() != method.upper():
         return None, "assertion method mismatch"
     if str(claims.get("p", "")) != path:
@@ -637,9 +1065,62 @@ def _actor_assertion_user(assertion, method, path, body):
     if not user:
         return None, "assertion carries no username"
     sid = str(claims.get("sid", "")).strip()
-    if sid and not _session_row_active(sid, expected_user=user):
-        return None, "assertion session not active"
+    if _is_user_account(user):
+        # Human assertions must ride a live session — the assertion is an
+        # attestation about an interactive request, not a free-standing
+        # credential.
+        if not sid:
+            return None, "human assertions require a session binding"
+        if not _session_row_active(sid, expected_user=user):
+            return None, "assertion session not active"
+    else:
+        # Non-account assertion identities must be configured service
+        # principals — the assertion is the documented non-interactive
+        # channel; invented names carry no authority.
+        if not user.startswith("service:") or not _service_principal_caps(
+                user[len("service:"):]):
+            return None, "assertion identity is not a configured service principal"
+        if sid and not _session_row_active(sid, expected_user=user):
+            return None, "assertion session not active"
+    # Replay defense: consume the JTI into the auth DB.  The PRIMARY KEY
+    # makes a second presentation of the same jti fail — replayed
+    # assertions are refused even within their validity window.
+    if not _consume_assertion_jti(jti, exp):
+        return None, "assertion replayed or jti store unavailable"
     return user, ""
+
+
+def _consume_assertion_jti(jti, exp):
+    """Record a presented assertion jti; False when already consumed or the
+    store is unwritable (fail closed — non-replay cannot be proven)."""
+    if not os.path.exists(AUTH_DB):
+        return False
+    jh = hashlib.sha256(jti.encode("utf-8")).hexdigest()
+    try:
+        con = sqlite3.connect(AUTH_DB, timeout=5)
+        try:
+            con.execute("PRAGMA busy_timeout = 5000")
+            con.execute(
+                "CREATE TABLE IF NOT EXISTS assertion_jti ("
+                "  jti_hash TEXT PRIMARY KEY,"
+                "  expires_at REAL NOT NULL,"
+                "  consumed_at TEXT NOT NULL)")
+            con.execute("DELETE FROM assertion_jti WHERE expires_at < ?",
+                        (time.time(),))
+            try:
+                con.execute(
+                    "INSERT INTO assertion_jti (jti_hash, expires_at,"
+                    " consumed_at) VALUES (?, ?, ?)",
+                    (jh, float(exp), _reg_now()))
+            except sqlite3.IntegrityError:
+                con.rollback()
+                return False
+            con.commit()
+        finally:
+            con.close()
+    except Exception:
+        return False
+    return True
 
 
 def _heartbeat_peer_check(agent_id, peer_fp, bearer_ok):
@@ -979,9 +1460,16 @@ class Handler(BaseHTTPRequestHandler):
         Identity channels in precedence order:
           X-COPS-Session          -> validated COPS session -> bound user
           X-COPS-Actor-Assertion  -> HMAC-signed claims -> validated user
-          X-COPS-Actor            -> service/audit name only; a real local
-                                   account name is REFUSED as unasserted
-                                   user identity.
+                                     (jti-tracked, replay-refused)
+          X-COPS-Actor: service:<name>
+                                -> configured service principal — requires
+                                   X-COPS-Service-Key proving the
+                                   configured secret; unconfigured names
+                                   are refused.
+          X-COPS-Actor: <other>   -> non-account audit label only; a real
+                                   local account name is REFUSED as
+                                   unasserted user identity.  Audit labels
+                                   resolve to NO capabilities.
         A JSON body's "actor" field is never consulted.
         """
         sess = self.headers.get("X-COPS-Session", "").strip()
@@ -1003,6 +1491,18 @@ class Handler(BaseHTTPRequestHandler):
                     message=why), 401)
             return user, None
         hdr = self.headers.get("X-COPS-Actor", "").strip()[:96]
+        if hdr.startswith("service:"):
+            name = hdr[len("service:"):]
+            if name not in _service_principals():
+                return "", (envelope(
+                    False, status="service_principal_invalid",
+                    message="unknown service principal"), 403)
+            key = self.headers.get("X-COPS-Service-Key", "").strip()
+            if not _service_principal_secret_ok(name, key):
+                return "", (envelope(
+                    False, status="service_principal_invalid",
+                    message="service credential missing or invalid"), 403)
+            return hdr, None
         if hdr and _is_user_account(hdr):
             return "", (envelope(
                 False, status="actor_assertion_required",
@@ -1385,6 +1885,22 @@ class Handler(BaseHTTPRequestHandler):
         # service name on the header).
         actor = self._actor()
         reason = str(req.get("reason", ""))[:256]
+        if spec is not None and spec.get("payload"):
+            # Payload commands take a JSON object body field — the same
+            # shape the typed routes hand to dispatch_payload().
+            payload = req.get("payload")
+            if not isinstance(payload, dict):
+                return self._send(envelope(
+                    False, status="invalid_request",
+                    message="payload must be a JSON object"), 400)
+            obj, code = dispatch_payload(command, payload,
+                                         actor=actor, reason=reason)
+            audit(actor, command.replace("-", "_"),
+                  str(payload.get("asset_id", "") or
+                      payload.get("username", "")),
+                  "success" if obj.get("ok") else "failed",
+                  reason=reason or "api:/api/v1/commands")
+            return self._send(obj, code)
         if spec is not None and spec.get("action"):
             obj, code = dispatch(command, [str(a) for a in args],
                                  actor=actor, reason=reason)
@@ -1553,11 +2069,12 @@ class AgentEdgeHandler(Handler):
                     False, status="not_found",
                     message="agent-edge: command not served",
                     detail=str(command)), 404)
-            actor = str(req.get("actor") or
-                        self.headers.get("X-COPS-Actor") or
-                        "ui-remote")[:64]
+            # Caller-selected actors are never honored here — the edge read
+            # surface runs under the fixed service:edge-read principal, whose
+            # configured capability set (agent.read/identity.read) is what
+            # actually authorizes these read commands at dispatch().
             obj, code = dispatch(command, [str(a) for a in args],
-                                 actor=actor,
+                                 actor="service:edge-read",
                                  reason=str(req.get("reason", ""))[:256])
             return self._send(obj, code)
         if path not in ("/api/v1/agents/enroll", "/api/v1/agents/heartbeat"):
@@ -1650,6 +2167,9 @@ def _ensure_edge_cert(edge_host):
 
 
 def _edge_ssl_context():
+    """TLS context for the agent edge.  Fail closed: when the agent CA
+    cannot be loaded, client-certificate verification would silently
+    degrade to none — that is a startup-fatal condition, not a warning."""
     import ssl
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain(EDGE_CERT, EDGE_KEY)
@@ -1657,11 +2177,8 @@ def _edge_ssl_context():
     # heartbeat handler can bind the beat to the enrolled identity.
     # CERT_OPTIONAL lets pre-enrollment TLS handshakes (install/enroll,
     # which carry token credentials instead of a cert) complete.
-    try:
-        ctx.load_verify_locations(AGENT_CA_FILE)
-        ctx.verify_mode = ssl.CERT_OPTIONAL
-    except Exception:
-        pass
+    ctx.load_verify_locations(AGENT_CA_FILE)
+    ctx.verify_mode = ssl.CERT_OPTIONAL
     return ctx
 
 
@@ -1715,8 +2232,25 @@ def main():
         edge_srv = EdgeServer(
             (edge_host or "0.0.0.0", int(edge_port or "8001")),
             AgentEdgeHandler)
-        if EDGE_TLS and _ensure_edge_cert(edge_host):
-            edge_srv.ssl_ctx = _edge_ssl_context()
+        if EDGE_TLS:
+            # Fail closed: TLS was requested, so a missing/broken edge
+            # certificate, key, CA, or context aborts startup — the edge
+            # must never fall back to an unrestricted plaintext listener.
+            if not _ensure_edge_cert(edge_host):
+                sys.stderr.write(
+                    "cops-api: refusing to start — COPS_AGENT_EDGE_TLS "
+                    "is enabled but the edge certificate/key could not "
+                    "be created (agent CA at %s missing or unusable).  "
+                    "Set COPS_AGENT_EDGE_TLS=0 for the explicit plaintext "
+                    "opt-out.\n" % AGENT_CA_FILE)
+                sys.exit(2)
+            try:
+                edge_srv.ssl_ctx = _edge_ssl_context()
+            except Exception as e:
+                sys.stderr.write(
+                    "cops-api: refusing to start — edge TLS context "
+                    "failed (%s)\n" % e)
+                sys.exit(2)
             EDGE_TLS_ACTIVE = True
             print("cops-api agent-edge TLS enabled "
                   "(cert=%s%s)" % (

@@ -29,7 +29,7 @@ Center as **Data Acquisition & Command Execution** (`docs/data-acquisition.md`).
 | `data-flow.svg` | Node HTTP provider + BMC provider + Slurm HTTP provider → normalized merge → consumers |
 | `collection-pipeline.svg` | Exporter-first target discovery, fan-out, normalization, publication, and consumption |
 | `collection-fanout.svg` | Parallel node/BMC/Slurm provider fan-out with independent failure domains |
-| `redfish-collector-path.svg` | Redfish telemetry plus management-host LANplus fallback; current BMC power executor uses local LANplus |
+| `redfish-collector-path.svg` | Redfish telemetry and power actions via `cops-bmc-redfish` on `<COPS_MGMT>`; no LANplus transport |
 | `slurm-collector-path.svg` | HTTP to the head-node exporter; Slurm CLI executes locally on the scheduler host |
 | `ssh-collector-path.svg` | **Legacy/explicit opt-in only** — not the normal telemetry path |
 | `gpu-monitoring.svg` | HTTP exporter request with local `nvidia-smi`; Slurm GRES determines GPU expectation |

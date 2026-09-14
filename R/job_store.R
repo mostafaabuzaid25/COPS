@@ -171,26 +171,59 @@ cops_job_row_write <- function(con, rec) {
   invisible(TRUE)
 }
 
+#' Journal a job record.  Returns a structured result —
+#' `list(ok, retried, error)` — NEVER a bare success on failure:
+#'   ok      TRUE only when the row actually landed
+#'   retried number of SQLITE_BUSY retries the write needed
+#'   error   diagnostic when ok is FALSE
+#' Callers journaling operator-facing actions must check `ok`: a durable
+#' failure means the operation is NOT journaled and must not be reported
+#' as recorded.  `cops_job_journal_must_write()` is the gated variant for
+#' safety-critical paths — it stops the operation instead of continuing
+#' unjournaled.
 cops_job_journal_write <- function(job) {
-  # Connect failure is tolerable — a read-only cache dir just means
-  # history is unavailable this run.  A WRITE failure is not: the event
-  # must land or the caller's job record is silently lost, so transient
-  # SQLITE_BUSY is retried (busy_timeout waits per-statement, but a peer
-  # holding the writer slot past the timeout still surfaces BUSY).
   con <- tryCatch(cops_job_db(), error = function(e) NULL)
-  if (is.null(con)) return(invisible(TRUE))
+  if (is.null(con)) {
+    res <- list(ok = FALSE, retried = 0L,
+                error = "jobs database unavailable")
+    message(sprintf("[jobs] journal write FAILED for job %s: %s",
+                    as.character(job$id %||% "?"), res$error))
+    return(res)
+  }
   on.exit(tryCatch(DBI::dbDisconnect(con), error = function(e) NULL))
+  last_err <- NULL
+  retried <- 0L
   for (attempt in 1:4) {
-    err <- tryCatch({ cops_job_row_write(con, job); NULL },
-                    error = function(e) e)
-    if (is.null(err)) break
+    res0 <- tryCatch(cops_job_row_write(con, job), error = function(e) e)
+    if (!inherits(res0, "error")) {
+      if (!isTRUE(res0)) {
+        last_err <- "job row not written (empty record id)"
+        break
+      }
+      tryCatch(cops_jobs_journal_compact(con), error = function(e) NULL)
+      return(list(ok = TRUE, retried = retried, error = NULL))
+    }
+    last_err <- conditionMessage(res0)
     if (attempt == 4 ||
-        !grepl("locked|busy", conditionMessage(err), ignore.case = TRUE))
+        !grepl("locked|busy", last_err, ignore.case = TRUE))
       break
+    retried <- retried + 1L
     Sys.sleep(0.05 * attempt)
   }
-  tryCatch(cops_jobs_journal_compact(con), error = function(e) NULL)
-  invisible(TRUE)
+  message(sprintf("[jobs] durable journal write FAILED for job %s: %s",
+                  as.character(job$id %||% "?"), last_err))
+  list(ok = FALSE, retried = retried, error = last_err)
+}
+
+#' Gated journal write for safety-critical operator jobs: a durable write
+#' failure aborts the operation rather than letting it run unjournaled.
+cops_job_journal_must_write <- function(job) {
+  res <- cops_job_journal_write(job)
+  if (!isTRUE(res$ok)) {
+    stop(sprintf("job persistence failed — operation not journaled (%s)",
+                 res$error %||% "unknown"), call. = FALSE)
+  }
+  invisible(res)
 }
 
 #' Read the store and return records as lists ordered newest-first.

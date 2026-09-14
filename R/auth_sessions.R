@@ -15,7 +15,7 @@ cops_session_token <- function() {
 #' Create a session for an authenticated user.
 cops_session_create <- function(username, source_ip = "", user_agent = "", auth_method = "password",
                                 now = as.numeric(Sys.time())) {
-  con <- cops_auth_db()
+  con <- cops_auth_runtime_db()
   on.exit(cops_auth_db_close(con))
 
   username <- cops_validate_username(username)
@@ -45,7 +45,7 @@ cops_session_create <- function(username, source_ip = "", user_agent = "", auth_
 cops_session_validate <- function(raw_token, source_ip = "",
                                   now = as.numeric(Sys.time()), touch = TRUE) {
   if (!is.character(raw_token) || !nzchar(raw_token)) return(NULL)
-  con <- cops_auth_db()
+  con <- cops_auth_runtime_db()
   on.exit(cops_auth_db_close(con))
 
   hash <- as.character(openssl::sha256(raw_token))
@@ -89,7 +89,7 @@ cops_session_validate <- function(raw_token, source_ip = "",
 #' Revoke a single session.
 cops_session_revoke <- function(raw_token, reason = "manual") {
   if (!is.character(raw_token) || !nzchar(raw_token)) return(FALSE)
-  con <- cops_auth_db()
+  con <- cops_auth_runtime_db()
   on.exit(cops_auth_db_close(con))
   hash <- as.character(openssl::sha256(raw_token))
   dbExecute(con,
@@ -100,7 +100,7 @@ cops_session_revoke <- function(raw_token, reason = "manual") {
 
 #' Revoke all active sessions for a user (used on ban/logout-all).
 cops_session_revoke_all_user <- function(username, reason = "revoke") {
-  con <- cops_auth_db()
+  con <- cops_auth_runtime_db()
   on.exit(cops_auth_db_close(con))
   u <- cops_validate_username(username)
   if (is.null(u)) return(0L)
@@ -114,7 +114,7 @@ cops_session_revoke_all_user <- function(username, reason = "revoke") {
 
 #' Return active sessions for a user.
 cops_sessions_for_user <- function(username) {
-  con <- cops_auth_db()
+  con <- cops_auth_runtime_db()
   on.exit(cops_auth_db_close(con))
   u <- cops_validate_username(username)
   if (is.null(u)) return(data.frame())
@@ -125,7 +125,7 @@ cops_sessions_for_user <- function(username) {
 
 #' Return count of active sessions for a user.
 cops_session_count <- function(username) {
-  con <- cops_auth_db()
+  con <- cops_auth_runtime_db()
   on.exit(cops_auth_db_close(con))
   u <- cops_validate_username(username)
   if (is.null(u)) return(0L)

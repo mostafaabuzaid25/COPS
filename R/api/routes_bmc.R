@@ -13,7 +13,7 @@ cops_api_bmc_status <- function(params, actor) {
   if (!cops_is_permitted(actor, COPS_PERMISSIONS$bmc.read)) {
     return(cops_error("forbidden", "Permission denied: bmc.read"))
   }
-  cops_svc_bmc_status(node)
+  cops_svc_bmc_status(node, actor)
 }
 
 cops_api_sel_read <- function(params, actor) {

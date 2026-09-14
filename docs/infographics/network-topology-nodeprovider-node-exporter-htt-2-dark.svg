@@ -4,7 +4,7 @@
 
 <text x="20" y="38" font-family="monospace,Consolas,Menlo,Liberation Mono,monospace" font-size="14" fill="#ffffff" xml:space="preserve">
 <tspan x="20" dy="0">NodeProvider  -&gt; node exporter HTTP</tspan>
-<tspan x="20" dy="18">BmcProvider   -&gt; Redfish / LANplus</tspan>
+<tspan x="20" dy="18">BmcProvider   -&gt; Redfish</tspan>
 <tspan x="20" dy="18">SlurmProvider -&gt; head exporter HTTP</tspan>
 <tspan x="20" dy="18">SnmpProvider  -&gt; switches / PDUs / UPSs / environment   [future]</tspan>
 </text>

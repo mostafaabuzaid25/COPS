@@ -115,7 +115,7 @@ if [ "$ACTION" = "clear" ]; then
 fi
 
 # Build the out-of-band plan first. Nodes with a valid BMC address are handled
-# directly over IPMI LANplus; only nodes without an eligible BMC remain in the
+# directly over Redfish HTTPS; only nodes without an eligible BMC remain in the
 # Slurm/in-band fan-out below. Normalized aliases prevent names such as
 # comp269/compt269 and cradle3207/cradle3207t from being cleared twice.
 : > "$SEL_TMP/oob.targets"
@@ -174,7 +174,7 @@ fi
 PIDS=""
 if [ -s "$SEL_TMP/oob.targets" ]; then
   oob_count=$(wc -l < "$SEL_TMP/oob.targets")
-  echo "[cops-sel-live] LANplus: $oob_count BMC targets; ${ACTION} fan-out started"
+  echo "[cops-sel-live] Redfish: $oob_count BMC targets; ${ACTION} fan-out started"
   (
     set +e
     "${APP_DIR}/bin/cops-sel-oob" \
@@ -206,11 +206,11 @@ for cluster in config.get("clusters", []):
 PYHEADS
 
 if [ ! -s "$SEL_TMP/heads.tsv" ]; then
-  echo "[cops-sel-live] No enabled clusters have a head/access node; continuing with LANplus targets." >&2
+  echo "[cops-sel-live] No enabled clusters have a head/access node; continuing with Redfish targets." >&2
 fi
 
 # Every reachable node emits an explicit marker. This distinguishes a valid
-# empty SEL from an unreachable host or failed ipmitool command.  The exporter
+# empty SEL from an unreachable host or failed BMC command.  The exporter
 # on each node runs the collect/clear command locally (SEL_COLLECT_SCRIPT /
 # SEL_CLEAR_SCRIPT in bin/cops-exporter, identical to the old in-band command
 # strings) and returns the raw output with __COPS_*__ markers intact.
@@ -277,7 +277,7 @@ fi
 
 # If a direct BMC operation failed, make one ordered in-band attempt through
 # the node OS. This is deliberately sequential (never concurrent with the
-# LANplus clear) so two transports cannot race while erasing the same SEL.
+# Redfish clear) so two transports cannot race while erasing the same SEL.
 # The output is rewritten to canonical inventory names before the atomic
 # publisher consumes it.
 : > "$SEL_TMP/oob-fallback.targets"
@@ -313,7 +313,7 @@ fi
 if [ -s "$SEL_TMP/oob-fallback.map" ]; then
   fallback_count=$(wc -l < "$SEL_TMP/oob-fallback.map")
   cut -f1 "$SEL_TMP/oob-fallback.map" > "$SEL_TMP/oob-fallback.hosts"
-  echo "[cops-sel-live] In-band fallback: $fallback_count failed LANplus targets; ${ACTION} fan-out started"
+  echo "[cops-sel-live] In-band fallback: $fallback_count failed Redfish targets; ${ACTION} fan-out started"
   set +e
   "$SEL_FANOUT" "$SEL_TMP/oob-fallback.hosts" \
     "$SEL_TMP/oob-fallback.raw.txt" "$SEL_TMP/oob-fallback.raw.err" \
@@ -443,9 +443,9 @@ if os.path.isfile(oob_path):
                 result = node_results[node] = {
                     "events": [], "raw_lines": [], "clear_rc": None, "verify_rc": None,
                     "collect_rc": None, "remaining": None, "errors": [],
-                    "transport": "lanplus"
+                    "transport": "redfish"
                 }
-            result["transport"] = "lanplus"
+            result["transport"] = "redfish"
             raw = str(payload.get("raw") or "")
             for content in raw.splitlines():
                 event = parse_event(content)
@@ -460,12 +460,12 @@ if os.path.isfile(oob_path):
                 elif action == "refresh":
                     result["collect_rc"] = 0
             else:
-                result["errors"].append(str(payload.get("error") or "LANplus operation failed")[:240])
+                result["errors"].append(str(payload.get("error") or "Redfish operation failed")[:240])
     except (OSError, ValueError, TypeError) as error:
         discovery_failures += 1
         for node in list(node_results):
-            if node_results[node].get("transport") == "lanplus":
-                node_results[node]["errors"].append(f"LANplus result is unreadable: {error}")
+            if node_results[node].get("transport") == "redfish":
+                node_results[node]["errors"].append(f"Redfish result is unreadable: {error}")
 
 for filename in sorted(os.listdir(work_dir)):
     if ".raw." in filename or not (filename.endswith(".txt") or filename.endswith(".err")):
@@ -481,7 +481,7 @@ for filename in sorted(os.listdir(work_dir)):
             if result is None:
                 continue
             if filename.startswith("oob-fallback.") and not result.get("fallback_started"):
-                # Discard any partial LANplus read: this transport now owns the
+                # Discard any partial Redfish read: this transport now owns the
                 # authoritative result for the target.
                 result["events"] = []
                 result["raw_lines"] = []
@@ -593,7 +593,7 @@ for target in targets:
             "critical": critical,
             "warning": warning,
             "events": events,
-            "source": "ipmi_oob_verified" if result.get("transport") == "lanplus" else "ipmi_inband_live_verified",
+            "source": "redfish_oob_verified" if result.get("transport") == "redfish" else "ipmi_inband_live_verified",
             "collected_at": now,
             "clear_verified": action == "clear",
             "raw": "\n".join(result["raw_lines"]) + ("\n" if result["raw_lines"] else ""),

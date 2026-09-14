@@ -75,17 +75,17 @@ exporter unreachable -> silently SSH and pretend normal collection succeeded
 
 BMC evidence is independent of node exporter success.
 
-Where supported, COPS queries Redfish resources for system, chassis, thermal/fan, and manager information. When required evidence is unavailable over Redfish, LANplus fallback runs locally on `<COPS_MGMT>`.
+COPS queries Redfish resources for system, chassis, thermal/fan, and manager information through `bin/cops-bmc-redfish` on `<COPS_MGMT>`. When required evidence is unavailable over Redfish, the result is an explicit `REDFISH_UNAVAILABLE`/`UNSUPPORTED` state — there is no LANplus fallback.
 
-Typical BMC reads are:
+Typical BMC reads (Redfish helper subcommands) are:
 
 ```bash
-ipmitool ... chassis power status
-ipmitool ... sdr list
-ipmitool ... sdr type temperature
-ipmitool ... fru print 0
-ipmitool ... sel elist last 50
-ipmitool ... mc info
+cops-bmc-redfish ... power status
+cops-bmc-redfish ... sensors
+cops-bmc-redfish ... temp
+cops-bmc-redfish ... fru
+cops-bmc-redfish ... sel elist
+cops-bmc-redfish ... mc info
 ```
 
 A BMC timeout remains a current BMC failure. Any prior power value retained for operator context must be labeled as last-known and cannot satisfy a live safety interlock.

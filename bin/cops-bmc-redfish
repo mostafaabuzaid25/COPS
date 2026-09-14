@@ -1,0 +1,630 @@
+#!/usr/bin/env python3
+"""cops-bmc-redfish — out-of-band BMC access over Redfish HTTPS ONLY.
+
+Replaces every management-side ``ipmitool -I lanplus`` call.  There is NO
+LANplus fallback anywhere in this tool: a capability Redfish cannot serve
+exits non-zero with an explicit state (REDFISH_UNAVAILABLE / UNSUPPORTED)
+instead of silently downgrading to network IPMI.
+
+Output contract: each subcommand prints ipmitool-compatible text so the
+existing R parsers (cops_ipmi_power_state, cops_ipmi_temperatures,
+cops_ipmi_fans, cops_parse_sel_raw, "Product Name"/"FW Revision" greps,
+the SEL-clear RESET_PATTERN) keep working unchanged.
+
+Credentials come from the BMC profile JSON (same file the collector
+reads: profiles[].username/password, node_credentials preference).  The
+password is never placed on argv or in output.
+
+Usage:
+  cops-bmc-redfish --creds FILE --node HOST <subcmd> [args]
+    chassis power status|on|off|reset|cycle
+    power-status                      (alias for chassis power status)
+    sdr list | sdr type temperature | sensors
+    fru print [0]
+    sel elist [last N] | sel info | sel clear
+    mc info
+    sweep                             (power + SEL count + inlet temp, one line)
+
+Env:
+  COPS_BMC_CREDS            default creds file
+  COPS_REDFISH_TIMEOUT      per-request seconds (default 10)
+  COPS_BMC_REDFISH_VERIFY   "1" verifies BMC TLS against system roots
+                            (default off — BMCs are self-signed, matching
+                            the historical ipmitool trust model)
+"""
+
+import base64
+import datetime
+import json
+import os
+import re
+import ssl
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+
+def _env_int(name, default):
+    try:
+        return int(os.environ.get(name, "") or default)
+    except (TypeError, ValueError):
+        return default
+
+
+TIMEOUT = _env_int("COPS_REDFISH_TIMEOUT", 10)
+# Total budget for per-member fan-out (sensor records, SEL entries).  The
+# collectors wrap each invocation in `timeout 45`; staying under ~3 request
+# timeouts leaves headroom for the root/chassis fetches so a bounded partial
+# result prints instead of the whole subcommand being killed.
+FANOUT_BUDGET = _env_int("COPS_REDFISH_FANOUT_BUDGET", TIMEOUT * 3)
+# A Redfish document is small; cap the read so a broken/malicious BMC cannot
+# exhaust memory with an unbounded body.
+MAX_BODY = 8 * 1024 * 1024
+
+RESET_TYPES = {
+    "on": "On",
+    "off": "ForceOff",
+    "reset": "ForceRestart",
+    "cycle": "PowerCycle",
+    "status": None,
+}
+
+
+class RedfishError(Exception):
+    pass
+
+
+class _SameHostRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuse redirects off the BMC — and never forward the Basic
+    credentials to a different host or onto a cleartext channel.  The BMC
+    network is untrusted-adjacent: a captive/compromised device must not
+    be able to exfiltrate the profile via a Location header."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        old = urllib.parse.urlsplit(req.full_url)
+        new = urllib.parse.urlsplit(newurl)
+        if new.scheme != "https" or (new.hostname or "") != (old.hostname or ""):
+            raise urllib.error.HTTPError(
+                req.full_url, code,
+                "refused unsafe redirect to %s" % newurl, headers, fp)
+        new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new_req is not None:
+            new_req.add_header("Authorization",
+                               req.headers.get("Authorization", ""))
+        return new_req
+
+
+def _ctx():
+    if os.environ.get("COPS_BMC_REDFISH_VERIFY", "") == "1":
+        return ssl.create_default_context()
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    return ctx
+
+
+def get_profiles(creds_file, node):
+    """Same ordering as the collector: preferred node profile first."""
+    if not creds_file or not os.path.exists(creds_file):
+        return []
+    try:
+        with open(creds_file, "r", encoding="utf-8") as handle:
+            config = json.load(handle)
+    except (OSError, ValueError, TypeError):
+        return []
+    configured = config.get("profiles")
+    if not isinstance(configured, list):
+        configured = [{
+            "id": "default",
+            "username": config.get("username", "root"),
+            "password": config.get("password", ""),
+        }]
+    configured = [p for p in configured if isinstance(p, dict)]
+    preferred = (config.get("node_credentials") or {}).get(node, "")
+    ordered = sorted(
+        configured,
+        key=lambda p: 0 if preferred and p.get("id") == preferred else 1)
+    return [{
+        "id": str(p.get("id", "default")),
+        "user": str(p.get("username", "root")),
+        "pass": str(p.get("password", "")),
+    } for p in ordered]
+
+
+class Bmc(object):
+    """One Redfish session-less client per credential profile."""
+
+    def __init__(self, bmc_ip, profile):
+        self.base = "https://%s" % bmc_ip
+        self.user = profile["user"]
+        self._auth = base64.b64encode(
+            ("%s:%s" % (profile["user"], profile["pass"]))
+            .encode()).decode()
+        self._ctx = _ctx()
+        self._opener = urllib.request.build_opener(
+            urllib.request.HTTPSHandler(context=self._ctx),
+            _SameHostRedirect)
+        self._root = None
+        self.profile_id = profile["id"]
+
+    def request(self, method, path, body=None, timeout=TIMEOUT):
+        if not path:
+            raise RedfishError("internal: empty request path")
+        url = self.base + path
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(url, data=data, method=method)
+        req.add_header("Authorization", "Basic " + self._auth)
+        req.add_header("Accept", "application/json")
+        if data is not None:
+            req.add_header("Content-Type", "application/json")
+        try:
+            with self._opener.open(req, timeout=timeout) as resp:
+                raw = resp.read(MAX_BODY).decode("utf-8", "replace")
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403):
+                raise RedfishError("auth:%d" % e.code)
+            raise RedfishError("http:%d" % e.code)
+        except RedfishError:
+            raise
+        except Exception as e:
+            raise RedfishError("transport:%s" % e)
+        try:
+            return json.loads(raw) if raw.strip() else {}
+        except ValueError:
+            return {}
+
+    def get(self, path, timeout=TIMEOUT):
+        return self.request("GET", path, timeout=timeout)
+
+    def post(self, path, body, timeout=TIMEOUT):
+        return self.request("POST", path, body=body, timeout=timeout)
+
+    # -- service-root helpers -------------------------------------------------
+
+    def root(self):
+        if self._root is None:
+            self._root = self.get("/redfish/v1")
+        return self._root
+
+    def first_member(self, key):
+        coll = self.root().get(key) or {}
+        link = coll.get("@odata.id")
+        if not link:
+            return None
+        members = (self.get(link).get("Members") or [])
+        if not members:
+            return None
+        first = members[0].get("@odata.id")
+        return self.get(first) if first else None
+
+    def link_of(self, doc, key):
+        if not isinstance(doc, dict):
+            return None
+        ref = doc.get(key)
+        if isinstance(ref, dict):
+            return ref.get("@odata.id")
+        return None
+
+    # -- capabilities -----------------------------------------------------------
+
+    def power_state(self):
+        sysd = self.first_member("Systems")
+        if not sysd:
+            raise RedfishError("no Systems member")
+        return sysd.get("PowerState") or "Unknown"
+
+    def power_action(self, action):
+        reset = RESET_TYPES.get(action)
+        if reset is None:
+            return self.power_state()
+        sysd = self.first_member("Systems")
+        if not sysd:
+            raise RedfishError("no Systems member")
+        link = ((sysd.get("Actions") or {})
+                .get("#ComputerSystem.Reset") or {}).get("target")
+        if not link:
+            raise RedfishError("UNSUPPORTED: no ComputerSystem.Reset action")
+        self.post(link, {"ResetType": reset})
+        return reset
+
+    def sensors(self, deadline=None):
+        """List of {name, reading, units, health} from Chassis Sensors."""
+        if deadline is None:
+            deadline = time.monotonic() + FANOUT_BUDGET
+        out = []
+        chassis = self.first_member("Chassis")
+        if not chassis:
+            return out
+        link = self.link_of(chassis, "Sensors")
+        if not link:
+            return out
+        coll = self.get(link)
+        # One GET per member — bound BOTH the count and the elapsed time so
+        # a pathological BMC cannot turn a sensor read into an unbounded
+        # request loop or stall past the caller's outer timeout.
+        for m in (coll.get("Members") or [])[:250]:
+            if time.monotonic() > deadline:
+                break
+            mlink = m.get("@odata.id")
+            if not mlink:
+                continue
+            s = self.get(mlink)
+            if not isinstance(s, dict):
+                continue
+            out.append({
+                "name": s.get("Name") or s.get("Id") or "?",
+                "reading": s.get("Reading"),
+                "units": s.get("ReadingUnits") or "",
+                "health": (s.get("Status") or {}).get("Health") or "",
+            })
+        return out
+
+    def thermal(self, deadline=None, sensors=None):
+        chassis = self.first_member("Chassis")
+        if not chassis:
+            return [], []
+        t = self.link_of(chassis, "Thermal")
+        doc = self.get(t) if t else {}
+        temps = [{"name": x.get("Name"), "reading": x.get("ReadingCelsius"),
+                  "units": "degrees C",
+                  "health": (x.get("Status") or {}).get("Health") or ""}
+                 for x in (doc.get("Temperatures") or [])]
+        fans = [{"name": x.get("Name"), "reading": x.get("Reading"),
+                 "units": x.get("ReadingUnits") or "RPM",
+                 "health": (x.get("Status") or {}).get("Health") or ""}
+                for x in (doc.get("Fans") or [])]
+        if not temps and not fans:
+            if sensors is None:
+                sensors = self.sensors(deadline=deadline)
+            temps = [s for s in sensors
+                     if "celsius" in str(s["units"]).lower()
+                     or "temp" in str(s["name"]).lower()]
+            fans = [s for s in sensors
+                    if "rpm" in str(s["units"]).lower()
+                    or "fan" in str(s["name"]).lower()]
+        return temps, fans
+
+    def fru(self):
+        ch = self.first_member("Chassis") or {}
+        sysd = self.first_member("Systems") or {}
+        mgr = self.first_member("Managers") or {}
+        return {
+            "Product Name": sysd.get("Model") or ch.get("Model") or "",
+            "Product Manufacturer":
+                sysd.get("Manufacturer") or ch.get("Manufacturer") or "",
+            "Product Serial": sysd.get("SerialNumber") or "",
+            "Board Serial": ch.get("SerialNumber") or "",
+            "BMC Firmware": mgr.get("FirmwareVersion") or "",
+        }
+
+    def mc_info(self):
+        mgr = self.first_member("Managers") or {}
+        return {
+            "Manufacturer Name": mgr.get("Manufacturer") or "",
+            "Product Name": mgr.get("Model") or "",
+            "FW Revision": mgr.get("FirmwareVersion") or "",
+        }
+
+    def _log_services(self):
+        """All LogService documents across Systems and Managers, SEL-ish
+        services first (Id/Name matching sel|event) so BMCs that expose
+        several logs resolve the system event log deterministically."""
+        services = []
+        for scope in ("Systems", "Managers"):
+            parent = self.first_member(scope)
+            if not parent:
+                continue
+            llink = self.link_of(parent, "LogServices")
+            if not llink:
+                continue
+            coll = self.get(llink)
+            # LogService lists are short; the cap is a sanity bound only.
+            for m in (coll.get("Members") or [])[:20]:
+                mlink = m.get("@odata.id")
+                if not mlink:
+                    continue
+                svc = self.get(mlink)
+                if isinstance(svc, dict):
+                    svc["_link"] = mlink
+                    services.append(svc)
+        def score(svc):
+            label = "%s %s" % (svc.get("Id") or "", svc.get("Name") or "")
+            return 0 if re.search(r"sel|event", label, re.I) else 1
+        return sorted(services, key=score)
+
+    def sel_entries(self, last=None, deadline=None):
+        """SEL events via LogServices.  Returns (entries, log_link)."""
+        if deadline is None:
+            deadline = time.monotonic() + FANOUT_BUDGET
+        for svc in self._log_services():
+            elink = self.link_of(svc, "Entries")
+            if not elink:
+                continue
+            entries = self.get(elink)
+            members = entries.get("Members") or []
+            # Bound the fetch fan-out by BOTH count and time.  SEL
+            # collections are typically oldest-first so the tail holds the
+            # recent window; fetch roughly twice the requested tail to
+            # absorb unsorted members, hard-capped at 400 refs.
+            if last:
+                window = members[-min(400, max(int(last) * 2, 100)):]
+            else:
+                window = members[-400:]
+            rows = []
+            for e in window:
+                if time.monotonic() > deadline:
+                    break
+                doc = e if e.get("Id") else None
+                if doc is None:
+                    elink_e = e.get("@odata.id")
+                    if not elink_e:
+                        continue
+                    doc = self.get(elink_e)
+                if not isinstance(doc, dict):
+                    continue
+                rows.append(doc)
+            rows.sort(key=lambda d: str(d.get("Created") or ""))
+            if last:
+                rows = rows[-last:]
+            return rows, svc.get("_link")
+        return [], None
+
+    def sel_clear(self):
+        services = self._log_services()
+        if not services:
+            raise RedfishError("UNSUPPORTED: no LogService found")
+        # Check EVERY service for a clear action — the first member is not
+        # guaranteed to be the SEL log on multi-service BMCs.
+        saw_service = False
+        for svc in services:
+            actions = svc.get("Actions") or {}
+            target = (actions.get("#LogService.ClearLog") or {}).get("target")
+            if not target:
+                # OEM variants name it differently; accept any *Clear* action.
+                for k, v in actions.items():
+                    if "clear" in k.lower() and isinstance(v, dict) \
+                            and v.get("target"):
+                        target = v["target"]
+                        break
+            if not target:
+                saw_service = True
+                continue
+            self.post(target, {})
+            return True
+        if saw_service:
+            raise RedfishError(
+                "UNSUPPORTED: LogService has no ClearLog action")
+        raise RedfishError("UNSUPPORTED: no LogService found")
+
+
+def _fmt_sensor_line(s):
+    reading = s.get("reading")
+    if reading is None:
+        reading = "na"
+    units = s.get("units") or ""
+    health = (s.get("health") or "ok").lower() or "ok"
+    return "%s | %s %s | %s" % (s.get("name") or "?", reading, units, health)
+
+
+def _sel_line(idx, e):
+    """Emit the ipmitool `sel elist` shape the R parser consumes:
+    id | MM/DD/YYYY | HH:MM:SS | sensor | description | state.
+    Severity folds into the description like ipmitool does
+    ("Upper Critical going high")."""
+    created = str(e.get("Created") or "")
+    date_s, time_s = "", ""
+    m = re.match(r"(\d{4})-(\d{2})-(\d{2})T?(\d{2}):(\d{2}):(\d{2})",
+                 created)
+    if m:
+        date_s = "%s/%s/%s" % (m.group(2), m.group(3), m.group(1))
+        time_s = "%s:%s:%s" % (m.group(4), m.group(5), m.group(6))
+    sev = str(e.get("Severity") or "OK")
+    sensor = str(e.get("SensorType") or e.get("EntryType") or "Event")
+    msg = str(e.get("Message") or e.get("Id") or "")
+    desc = msg if sev.lower() in ("ok", "unspecified") \
+        else "%s: %s" % (sev, msg)
+    state = "Asserted" if sev.lower() in ("critical", "warning") \
+        else "Deasserted"
+    return "%s | %s | %s | %s | %s | %s" % (
+        e.get("Id") or idx, date_s, time_s, sensor, desc, state)
+
+
+def _valid_bmc_ip(value):
+    import ipaddress
+    try:
+        a = ipaddress.ip_address(str(value or "").strip())
+        return a.version == 4 and not a.is_unspecified and not a.is_multicast
+    except ValueError:
+        return False
+
+
+def main(argv):
+    creds = os.environ.get("COPS_BMC_CREDS", "")
+    node = ""
+    want_profile = ""
+    args = []
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--creds" and i + 1 < len(argv):
+            creds = argv[i + 1]; i += 2
+        elif a == "--node" and i + 1 < len(argv):
+            node = argv[i + 1]; i += 2
+        elif a == "--profile-id" and i + 1 < len(argv):
+            want_profile = argv[i + 1]; i += 2
+        elif a.startswith("--"):
+            sys.stderr.write("usage: cops-bmc-redfish [--creds F] "
+                             "[--node H] [--profile-id P] BMC <subcmd>\n")
+            return 2
+        else:
+            args.append(a); i += 1
+    # First positional is always the BMC address; --node selects the
+    # preferred credential profile.
+    bmc = args.pop(0) if args else ""
+    if not bmc or not _valid_bmc_ip(bmc):
+        sys.stderr.write("REDFISH_UNAVAILABLE: no usable BMC IP\n")
+        return 255
+    if not args:
+        sys.stderr.write("usage: cops-bmc-redfish BMC <subcmd> [args]\n")
+        return 2
+
+    sub = args[0]
+    subargs = args[1:]
+    # Normalize `chassis power X` -> power X ; `sdr type temperature` stays.
+    if sub == "chassis" and subargs and subargs[0] == "power":
+        sub = "power"
+        subargs = subargs[1:]
+    elif sub == "power-status":
+        sub = "power"
+        subargs = ["status"]
+    elif sub == "sensors":
+        # ipmitool `sensor` lists ALL sensors — equivalent to `sdr list`,
+        # not the temperature-only subset.
+        sub = "sdr"
+        subargs = ["list"]
+
+    profiles = get_profiles(creds, node)
+    if want_profile:
+        profiles = sorted(
+            profiles,
+            key=lambda p: 0 if p["id"] == want_profile else 1)
+    if not profiles:
+        sys.stderr.write("REDFISH_UNAVAILABLE: no BMC credential profiles\n")
+        return 255
+
+    last_err = "no profile succeeded"
+    for prof in profiles:
+        if not prof["pass"]:
+            continue
+        cli = Bmc(bmc, prof)
+        try:
+            rc = _dispatch(cli, sub, subargs)
+            # Opt-in marker for callers that need the winning profile id
+            # (discovery -> details handoff).  Appended as the LAST stdout
+            # line; callers that don't opt in never see it.
+            if rc == 0 and os.environ.get("COPS_BMC_PRINT_PROFILE"):
+                sys.stdout.write("COPS_PROFILE=%s\n" % prof["id"])
+            return rc
+        except RedfishError as e:
+            last_err = str(e)
+            if last_err.startswith("auth:"):
+                continue              # try the next credential profile
+            if last_err.startswith("UNSUPPORTED"):
+                # A capability the BMC does not expose over Redfish is a
+                # distinct state, not an availability failure — do NOT wrap
+                # it in REDFISH_UNAVAILABLE or callers cannot tell
+                # "unsupported" apart from "BMC down".
+                sys.stderr.write("%s\n" % last_err)
+                return 4
+            break                     # transport — other profiles won't differ
+        except Exception as e:
+            last_err = "error:%s" % e
+            break
+    sys.stderr.write("REDFISH_UNAVAILABLE: %s\n" % last_err)
+    return 255
+
+
+def _dispatch(cli, sub, subargs):
+    if sub == "power":
+        action = subargs[0] if subargs else "status"
+        if action == "status":
+            state = cli.power_state()
+            low = state.lower()
+            print("Chassis Power is %s" % ("on" if low == "on" else
+                                           "off" if low == "off" else low))
+            return 0
+        if action not in RESET_TYPES or RESET_TYPES[action] is None:
+            sys.stderr.write("Invalid power command\n")
+            return 2
+        cli.power_action(action)
+        print("Chassis Power Control: %s" % RESET_TYPES[action])
+        return 0
+
+    if sub == "sdr":
+        # One shared deadline across both fetch paths; sensors() is tried
+        # first and passed through to thermal() so its internal fallback
+        # does not re-walk the same collection.
+        deadline = time.monotonic() + FANOUT_BUDGET
+        sensor_rows = cli.sensors(deadline=deadline)
+        if sensor_rows:
+            all_rows = sensor_rows
+        else:
+            temps, fans = cli.thermal(deadline=deadline, sensors=[])
+            all_rows = temps + fans
+        if subargs[:2] == ["type", "temperature"]:
+            all_rows = [s for s in all_rows
+                        if "temp" in str(s["name"]).lower()
+                        or "celsius" in str(s["units"]).lower()]
+        for s in all_rows:
+            print(_fmt_sensor_line(s))
+        return 0
+
+    if sub == "fru":
+        for k, v in cli.fru().items():
+            if v:
+                print("%s : %s" % (k, v))
+        return 0
+
+    if sub == "mc":
+        for k, v in cli.mc_info().items():
+            if v:
+                print("%s : %s" % (k, v))
+        return 0
+
+    if sub == "sel":
+        what = subargs[0] if subargs else "elist"
+        if what == "clear":
+            cli.sel_clear()
+            print("Clearing SEL... Log area reset/cleared")
+            return 0
+        last = None
+        if what == "elist" and len(subargs) >= 3 and subargs[1] == "last":
+            try:
+                last = int(subargs[2])
+            except ValueError:
+                last = None
+        entries, _ = cli.sel_entries(last=last)
+        if what == "info":
+            print("Entries : %d" % len(entries))
+            return 0
+        if not entries:
+            print("SEL has no entries")
+            return 0
+        for idx, e in enumerate(entries, 1):
+            print(_sel_line(idx, e))
+        return 0
+
+    if sub == "sweep":
+        # One-line summary for the fleet connectivity test.  Power state is
+        # the pass/fail signal; SEL/thermal enrichment is best-effort — a
+        # BMC that answers power but lacks LogServices still counts as up.
+        # The sweep's outer timeout is 30s, so the enrichment fan-out gets
+        # a tighter budget than the default.
+        deadline = time.monotonic() + min(FANOUT_BUDGET, 20)
+        try:
+            power = cli.power_state().lower()
+        except RedfishError as e:
+            sys.stderr.write("REDFISH_UNAVAILABLE: %s\n" % e)
+            return 255
+        try:
+            entries, _ = cli.sel_entries(last=20, deadline=deadline)
+        except RedfishError:
+            entries = []
+        try:
+            temps, _ = cli.thermal(deadline=deadline)
+        except RedfishError:
+            temps = []
+        t0 = "; ".join("%s %sC" % (t["name"], t["reading"])
+                       for t in temps[:3] if t.get("reading") is not None)
+        print("Chassis Power is %s | SEL=%d | %s"
+              % (power, len(entries), t0 or "no temp"))
+        return 0
+
+    sys.stderr.write("UNSUPPORTED: unknown subcommand %s\n" % sub)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

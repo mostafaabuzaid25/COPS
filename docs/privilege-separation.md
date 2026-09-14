@@ -26,12 +26,13 @@ process holds no CA signing keys, no BMC secrets, no root SSH keys, and no
 | Dependency | Current | cops-ui plan |
 |---|---|---|
 | `/etc/cops-hpc-ops/api.token` | `0600 root` | group `cops`, `0640 root:cops`, `cops-ui` in group |
-| Auth/session DB `COPS_AUTH_DB` | root-owned | `root:cops 0660` (or move under `/var/lib/cops/`) |
+| Authorization DB `COPS_AUTH_DB` (`auth.sqlite`) | root-owned | stays `cops-api`-owned; `cops-ui` gets **read-only** (`root:cops 0640`). All writes (user allow/ban/remove, capability grants, invitations, session revocation) now flow through `cops-api` payload commands (`auth-admin`) — implemented. |
+| Runtime auth DB `COPS_AUTH_RUNTIME_DB` (`runtime.sqlite`) | — | **new split** (implemented): sessions + login rate-limit counters live here, owned by `cops-ui`. This is the only auth file the UI writes. Residual risk: the UI is the session issuer, so a compromised UI can mint sessions — this is inherent to session-based auth and is why authorization is re-checked per command at `cops-api`. |
 | Audit + session logs `/var/log/cops/` | root | `root:cops` group-write, or `cops-ui`-owned subdir |
-| `config/racks.csv` + live `/etc/cops-hpc-ops/racks.csv` (edit-RU writes) | root | group `cops` writable |
-| Registry `/var/lib/cops/*.sqlite` | root | stays `cops-api`-owned — Shiny must stop opening it directly (see below) |
+| `config/racks.csv` + live `/etc/cops-hpc-ops/racks.csv` (edit-RU writes) | root | group `cops` writable — inventory editing stays a narrowly-scoped UI write (explicit exception) |
+| Registry `/var/lib/cops/*.sqlite` | root | stays `cops-api`-owned — Shiny must not open it for writes. Asset lifecycle (`asset-retire`, `asset-recommission`) now flows through `cops-api` payload commands (implemented) |
 | Agent/mgmt CA **private keys** | root | never on cops-ui — signing stays in `cops-api` |
-| BMC creds `/etc/cops-hpc/bmc_creds.json` | root | power actions run `ipmitool` locally from Shiny-spawned jobs → group `cops`, `0640` |
+| BMC creds `/etc/cops-hpc/bmc_creds.json` | root | never on cops-ui — power/SEL/BMC actions dispatch through `cops-api` → `cops-collect` → `bin/cops-bmc-redfish`; the creds file stays `cops-api`-owned |
 | Console SSH keys (`ssh`, `tmux`, `Xvfb`, `x11vnc` from the Shiny process) | root's keys | **blocker**: needs a `cops-ui` keypair authorized on every node OR console moved behind a small root helper |
 | Job/worker spawns (`cops_start_background`, update manual worker) | root ssh | manual SSH update worker is an operator recovery action — route through `cops-api`/refresh, not Shiny |
 
@@ -45,27 +46,45 @@ process holds no CA signing keys, no BMC secrets, no root SSH keys, and no
    - add a tiny root-owned console broker (`cops-console-attach` already
      exists as a bin script) that Shiny invokes via sudoers for the fixed
      command set only.
-2. **Direct registry opens in Shiny.** Any code path in the Shiny process
-   that opens `agent-registry.sqlite` / jobs DB for *writes* must route to
-   `cops-api` instead — audit `R/` for `cops_registry_exec`/`dbConnect`
-   callers reachable from `app_server.R`. Read-mostly paths can share the
-   DB read-only via group membership; writes must not.
-3. **BMC credential file.** `ipmitool` is still invoked locally by
-   Shiny-spawned background jobs (`R/services/bmc_service.R`). Either
-   group-read `bmc_creds.json` (simplest) or move power actions behind
-   `cops-api` like agent ops.
+2. ~~Direct registry opens in Shiny~~ — **done repo-side**: authorization-DB
+   admin (`auth-admin`), password-change completion
+   (`auth-password-change`), temporary-password requests
+   (`auth-temporary-password`), and asset lifecycle (`asset-retire`,
+   `asset-recommission`) all dispatch through `cops-api` as payload
+   commands with per-command capabilities (`auth.admin`,
+   `identity.manage`, payload-credentialed). Remaining audit: any other
+   `dbConnect`/write caller reachable from `app_server.R` must route to
+   `cops-api`; reads may share the DB read-only via group membership.
+3. ~~BMC credential file~~ — **done repo-side**: BMC commands no longer
+   run `ipmitool` from Shiny-spawned jobs. `cops-bmc-redfish` is invoked
+   by `cops-collect` under `cops-api`, so `bmc_creds.json` stays
+   `cops-api`-owned; `cops-ui` never reads it.
 4. **Ownership pass.** `chgrp -R cops /var/lib/cops /var/log/cops
    /etc/cops-hpc-ops` + mode review — an `/etc` change requiring approval.
 
 ## Prepared changes (repo-side, safe to review now)
 
 - `deploy/systemd/cops-hpc-ops-shiny.service` gains `User=`/`Group=` and a
-  `SupplementaryGroups=cops` line — left **commented** until the four
+  `SupplementaryGroups=cops` line — left **commented** until the remaining
   dependencies above are closed; uncommenting without them breaks login,
   console, and inventory edits.
-- Actor binding (`X-COPS-Session` / `X-COPS-Actor-Assertion`) is already in
-  place, so a non-root Shiny keeps full per-user authorization — the API
-  never trusts a service token to pick a username.
+- **Authoritative backend authorization (implemented):** every management
+  command in `bin/cops-api` declares a required capability; the API
+  resolves the actor's capabilities server-side and denies + audits before
+  dispatch. The management token authenticates the channel only.
+- **Actor channels (implemented):** `X-COPS-Session` (validated against the
+  runtime session DB), `X-COPS-Actor-Assertion` (HMAC-signed, bound to
+  method/path/body hash, session-bound for humans, jti replay-protected),
+  and `X-COPS-Actor: service:<name>` + `X-COPS-Service-Key` for configured
+  service principals only — service identities cannot be invented.
+- **Credential separation (implemented):** repo keys unlock only the
+  package index; enrollment uses hashed, TTL-bounded, atomically-consumed
+  enrollment tokens generated with a CSPRNG.
+- **Privilege-separated writes (implemented):** auth-DB admin, password
+  change, temporary-password, and asset lifecycle ops are `cops-api`
+  payload commands — the UI calls `cops_api_auth_admin()` /
+  `cops_api_asset_*()` helpers and never writes `auth.sqlite` or the
+  registry itself.
 
 ## Approval checklist (then flip the switch)
 

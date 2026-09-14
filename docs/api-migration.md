@@ -128,8 +128,8 @@ Management-side endpoints (`bin/cops-api`):
 BMC telemetry is not routed through the compute-node HTTP transport.
 
 - Redfish HTTPS is used where supported for BMC telemetry.
-- LANplus fallback runs locally on `<COPS_MGMT>`.
-- Current BMC power mutation uses local LANplus/IPMI, not Redfish-first mutation.
+- BMC traffic runs over Redfish HTTPS from `<COPS_MGMT>` via `bin/cops-bmc-redfish`. There is no LANplus fallback — missing Redfish capability reports an explicit unsupported/unavailable state.
+- BMC power mutation uses the same Redfish helper.
 - SOL is a BMC/IPMI console workflow.
 
 This is intentional: the BMC has a different trust/network boundary from the node OS.

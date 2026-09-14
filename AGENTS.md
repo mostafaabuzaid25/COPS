@@ -106,7 +106,7 @@ Rscript --vanilla tests/test-rack-pdu.R       # expected: rack vertical PDU test
 Rscript --vanilla tests/test-snapshot-history.R # expected: snapshot history and Time Machine tests: OK
 Rscript --vanilla tests/test-node-drawer-ui.R # expected: node drawer workspace UI tests: OK
 Rscript --vanilla tests/test-optimistic-merge.R # expected: optimistic merge tests: OK
-Rscript --vanilla tests/test-sel-oob.R      # expected: SEL LANplus collector tests: OK
+Rscript --vanilla tests/test-sel-oob.R      # expected: SEL Redfish collector tests: OK
 Rscript --vanilla tests/test-sel-live.R     # expected: verified SEL live pipeline tests: OK
 Rscript --vanilla tests/test-rule-engine.R  # expected: rule engine tests: OK
 Rscript --vanilla tests/test-service-rules.R # expected: service rule tests: OK

@@ -66,6 +66,43 @@ cops_permission_map <- function() {
   cops_default_permission_map()
 }
 
+#' Capability set for a configured service principal.
+#'
+#' `service:<name>` actors are NOT Linux accounts: they are automation
+#' identities defined in the service-principals file
+#' (site$service_principals_file / COPS_SERVICE_PRINCIPALS_FILE).  The file
+#' maps name -> {secret_sha256, capabilities} — the secret is verified at
+#' the API boundary (bin/cops-api); inside a trusted backend process the
+#' actor string alone selects the principal's fixed capability set.  A
+#' name absent from the file yields NO capabilities — service identities
+#' cannot be invented by callers.
+cops_service_principal_caps <- function(actor) {
+  name <- sub("^service:", "", as.character(actor %||% "")[1L])
+  if (!nzchar(name) || !grepl("^[A-Za-z0-9._-]{1,64}$", name)) {
+    return(character(0))
+  }
+  path <- Sys.getenv("COPS_SERVICE_PRINCIPALS_FILE", "")
+  if (!nzchar(path)) {
+    path <- tryCatch(cops_site()$service_principals_file,
+                     error = function(e) "")
+  }
+  if (!nzchar(path)) path <- "/etc/cops-hpc-ops/service-principals.json"
+  cfg <- tryCatch(
+    jsonlite::fromJSON(path, simplifyVector = FALSE),
+    error = function(e) NULL)
+  ent <- if (is.list(cfg)) cfg[[name]] else NULL
+  caps <- if (is.list(ent)) ent$capabilities else NULL
+  caps <- as.character(caps %||% character(0))
+  caps <- caps[nzchar(caps)]
+  if ("*" %in% caps) return("*")
+  unique(caps)
+}
+
+#' TRUE when the actor string is a service-principal reference.
+cops_is_service_principal <- function(actor) {
+  grepl("^service:[A-Za-z0-9._-]{1,64}$", as.character(actor %||% "")[1L])
+}
+
 #' Return the configured per-user superusers (always "*").
 cops_superusers <- function() {
   env <- Sys.getenv("COPS_SUPERUSERS",
@@ -344,6 +381,11 @@ cops_user_roles <- function(username) {
 }
 
 cops_user_capabilities <- function(username) {
+  # Service principals are not Linux accounts — resolve their configured
+  # capability set before username validation would reject the prefix.
+  if (cops_is_service_principal(username)) {
+    return(cops_service_principal_caps(username))
+  }
   u <- cops_validate_username(username)
   if (is.null(u)) return(character(0))
 

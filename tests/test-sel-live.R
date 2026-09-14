@@ -65,21 +65,28 @@ write_executable(file.path(fake_bin, "cops-sel-fanout"), c(
   "  'nodet02: __COPS_COLLECT_RC__=0' > \"$out\"",
   "exit 0"
 ))
-write_executable(file.path(fake_bin, "ipmitool"), c(
-  "#!/bin/bash",
-  "printf '%s\\n' \"$*\" >> \"$COPS_TEST_IPMI_ARGS\"",
-  "case \"$*\" in *'192.0.2.44'*) echo 'Connection refused' >&2; exit 1 ;; esac",
-  "case \"$*\" in",
-  "  *'sel clear') touch \"$COPS_TEST_OOB_CLEARED\"; echo 'Clearing SEL' ;;",
-  "  *'sel elist')",
-  "    if [ -e \"$COPS_TEST_OOB_CLEARED\" ]; then",
-  "      echo '0002 | 08/31/2026 | 06:00:08 | Event Logging Disabled SEL | Log area reset/cleared | Asserted'",
-  "    else",
-  "      echo '0004 | 08/31/2026 | 01:20:00 | Temperature | Upper Critical going high | Asserted'",
-  "    fi",
-  "    ;;",
-  "  *) exit 3 ;;",
-  "esac"
+# OOB transport goes through the cops-bmc-redfish helper (invoked as
+# `python3 $COPS_BMC_REDFISH --creds F --node N <bmc_ip> <subcmd>...`).
+# This fixture emits the same ipmitool-compatible text the real helper does.
+write_executable(file.path(fake_bin, "cops-bmc-redfish"), c(
+  "#!/usr/bin/env python3",
+  "import os, sys",
+  "argv = sys.argv[1:]",
+  "open(os.environ['COPS_TEST_REDFISH_ARGS'], 'a').write(' '.join(argv) + '\\n')",
+  "ip = next(a for a in argv if a.count('.') == 3)",
+  "sub = ' '.join(argv[-2:])",
+  "if ip == '192.0.2.44':",
+  "    sys.stderr.write('REDFISH_UNAVAILABLE: connection refused\\n'); sys.exit(255)",
+  "if 'sel clear' in sub:",
+  "    open(os.environ['COPS_TEST_OOB_CLEARED'], 'w').write('1')",
+  "    print('Clearing SEL')",
+  "elif 'sel elist' in sub:",
+  "    if os.path.exists(os.environ.get('COPS_TEST_OOB_CLEARED', '')):",
+  "        print('0002 | 08/31/2026 | 06:00:08 | Event Logging Disabled SEL | Log area reset/cleared | Asserted')",
+  "    else:",
+  "        print('0004 | 08/31/2026 | 01:20:00 | Temperature | Upper Critical going high | Asserted')",
+  "else:",
+  "    sys.exit(3)"
 ))
 
 clusters <- file.path(root, "clusters.json")
@@ -127,8 +134,8 @@ old_env <- Sys.getenv(c("PATH", "COPS_COLLECTION_DIR", "COPS_COLLECTION_FILE", "
                         "COPS_APP_DIR", "COPS_SEL_ARCHIVE_DIR", "COPS_SEL_LIVE_LOCK",
                         "COPS_SEL_DISCOVER", "COPS_SEL_FANOUT",
                         "COPS_TEST_DISCOVER_ARGS", "COPS_TEST_FANOUT_ARGS",
-                        "COPS_BMC_CREDS_FILE", "COPS_IPMITOOL",
-                        "COPS_INTERACTIVE_REQUEST", "COPS_SEL_VERIFY_DELAY", "COPS_TEST_IPMI_ARGS", "COPS_TEST_OOB_CLEARED"),
+                        "COPS_BMC_CREDS_FILE", "COPS_BMC_REDFISH",
+                        "COPS_INTERACTIVE_REQUEST", "COPS_SEL_VERIFY_DELAY", "COPS_TEST_REDFISH_ARGS", "COPS_TEST_OOB_CLEARED"),
                       unset = NA_character_)
 on.exit({
   for (name in names(old_env)) {
@@ -138,7 +145,7 @@ on.exit({
 
 fanout_args_log <- file.path(root, "fanout.args")
 discover_args_log <- file.path(root, "discover.args")
-ipmi_args_log <- file.path(root, "ipmi.args")
+redfish_args_log <- file.path(root, "redfish.args")
 credentials <- file.path(root, "credentials.json")
 writeLines(toJSON(list(
   profiles = list(list(id = "fixture", username = "operator", password = "fixture-secret")),
@@ -158,9 +165,9 @@ Sys.setenv(
   COPS_TEST_DISCOVER_ARGS = discover_args_log,
   COPS_TEST_FANOUT_ARGS = fanout_args_log,
   COPS_BMC_CREDS_FILE = credentials,
-  COPS_IPMITOOL = file.path(fake_bin, "ipmitool"),
+  COPS_BMC_REDFISH = file.path(fake_bin, "cops-bmc-redfish"),
   COPS_SEL_VERIFY_DELAY = "0",
-  COPS_TEST_IPMI_ARGS = ipmi_args_log,
+  COPS_TEST_REDFISH_ARGS = redfish_args_log,
   COPS_TEST_OOB_CLEARED = file.path(root, "oob-cleared")
 )
 
@@ -178,11 +185,11 @@ expect_equal(after_clear$nodes$node01$sel$entries, 0L, "verified empty SEL must 
 expect(isTRUE(after_clear$nodes$node01$sel$clear_verified), "verified clear must be recorded")
 expect_equal(after_clear$nodes$node02$sel$status, "clear_failed", "failed verification must be explicit")
 expect_equal(length(after_clear$nodes$node02$sel$events), 1L, "failed clear must preserve prior evidence")
-expect_equal(after_clear$nodes$node03$sel$entries, 0L, "LANplus clear must replace cached SEL evidence")
-expect_equal(after_clear$nodes$node03$sel$source, "ipmi_oob_verified",
-             "LANplus clear must identify its authoritative transport")
+expect_equal(after_clear$nodes$node03$sel$entries, 0L, "Redfish clear must replace cached SEL evidence")
+expect_equal(after_clear$nodes$node03$sel$source, "redfish_oob_verified",
+             "Redfish clear must identify its authoritative transport")
 expect_equal(after_clear$nodes$node04$sel$entries, 0L,
-             "a failed LANplus clear must fall back to verified in-band collection")
+             "a failed Redfish clear must fall back to verified in-band collection")
 expect_equal(after_clear$nodes$node04$sel$source, "ipmi_inband_live_verified",
              "fallback clear must identify its in-band transport")
 persistent_failure <- fromJSON(file.path(collection_dir, "ipmi", "node02.json"), simplifyVector = FALSE)
@@ -207,14 +214,17 @@ expect_equal(after_refresh$nodes$node01$sel$entries, 0L, "empty live result must
 expect_equal(after_refresh$nodes$node02$sel$entries, 1L, "live event must be published")
 expect_equal(after_refresh$nodes$node02$sel$source, "ipmi_inband_live_verified",
              "published data must identify verified live collection")
-expect_equal(after_refresh$nodes$node03$sel$source, "ipmi_oob_verified",
-             "eligible BMC nodes must use verified LANplus collection")
+expect_equal(after_refresh$nodes$node03$sel$source, "redfish_oob_verified",
+             "eligible BMC nodes must use verified Redfish collection")
 expect_equal(after_refresh$nodes$node04$sel$source, "ipmi_inband_live_verified",
-             "failed LANplus refresh must publish its verified in-band fallback")
+             "failed Redfish refresh must publish its verified in-band fallback")
 persistent_refresh <- fromJSON(file.path(collection_dir, "ipmi", "node02.json"), simplifyVector = FALSE)
 expect_equal(persistent_refresh$sel$source, "ipmi_inband_live_verified",
              "verified live SEL must persist across later snapshot merges")
-expect(grepl("-I lanplus", paste(readLines(ipmi_args_log), collapse = " "), fixed = TRUE),
-       "global SEL collection must use LANplus for eligible BMC targets")
+redfish_calls <- paste(readLines(redfish_args_log), collapse = " ")
+expect(grepl("sel elist", redfish_calls, fixed = TRUE),
+       "global SEL collection must use the Redfish helper for eligible BMC targets")
+expect(!grepl("lanplus", redfish_calls, fixed = TRUE),
+       "no LANplus transport may remain in the SEL pipeline")
 
 cat("verified SEL live pipeline tests: OK\n")

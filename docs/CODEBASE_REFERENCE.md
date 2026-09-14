@@ -91,12 +91,10 @@ Do not “fix” this by casually renaming fields: use a versioned schema migrat
 
 BMC collection is separate from node OS collection.
 
-- Redfish HTTPS: preferred for supported telemetry/resources.
-- Local LANplus on `<COPS_MGMT>`: fallback/compatibility and current power/SOL execution.
-- Password handling: root-only credential file, `IPMI_PASSWORD`, `ipmitool -E`.
-- Current power mutation: `cops_ipmi_power()` → local `cops_ipmi_cmd()`/LANplus.
-
-Do not document or implement current power actions as Redfish-first without a deliberate transport change and vendor/live regression coverage.
+- Redfish HTTPS is the only BMC transport: `bin/cops-bmc-redfish` on `<COPS_MGMT>` handles telemetry, SEL, and power/SOL-adjacent actions, emitting ipmitool-compatible text for the existing parsers.
+- Password handling: root-only credential file, read inside the helper — passwords never transit argv, output, or logs.
+- Current power mutation: `cops_ipmi_power()` → `cops_ipmi_cmd()` → `cops-bmc-redfish` (Redfish `ResetType`).
+- A capability the BMC does not expose over Redfish reports `REDFISH_UNAVAILABLE`/`UNSUPPORTED`; no LANplus path remains.
 
 ## Slurm provider boundary
 
@@ -129,7 +127,7 @@ Custom notification rules are different: remote Bash/Python execution is an inte
 
 ## SEL paths
 
-- bulk/OOB: BMC LANplus, bounded recent SEL;
+- bulk/OOB: BMC Redfish (`bin/cops-sel-oob` → `cops-bmc-redfish`), bounded recent SEL;
 - live in-band: exporter HTTP GET;
 - clear: exporter token-gated POST with verification.
 

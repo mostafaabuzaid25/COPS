@@ -19,12 +19,11 @@ Browser
 <COPS_FND>                 browser access only
   |
   v
-<COPS_MGMT>                Shiny + orchestration + merge/cache + BMC LANplus
+<COPS_MGMT>                Shiny + orchestration + merge/cache + BMC Redfish
   |
   +-- HTTP --> node exporter ------> local Linux commands / /proc / /sys
   +-- HTTP --> Slurm exporter -----> local Slurm CLI
   +-- HTTPS -----------------------> BMC Redfish
-  +-- LANplus ---------------------> BMC IPMI
 ```
 
 ### The central rule
@@ -79,14 +78,14 @@ scontrol update NodeName=<node> State=UNDRAIN
 
 BMC telemetry is independent of node OS collection.
 
-- Redfish HTTPS is used where supported.
-- LANplus fallback executes locally on `<COPS_MGMT>`.
-- Current BMC power mutation also uses local LANplus/IPMI.
-- SOL is a BMC/IPMI workflow.
+- Redfish HTTPS is the only BMC transport — `bin/cops-bmc-redfish` runs on `<COPS_MGMT>` and emits ipmitool-compatible text.
+- There is no LANplus/IPMI network fallback; capabilities a BMC does not expose over Redfish report `REDFISH_UNAVAILABLE`/`UNSUPPORTED`.
+- BMC power mutation also runs through the same Redfish helper.
+- SOL remains a BMC workflow (vendor console/IPMI SOL where configured).
 
 Typical BMC reads include power status, SDR, temperature SDR, FRU 0, bounded SEL, and MC info.
 
-Credentials remain in the root-only credential file and are passed to `ipmitool` through `IPMI_PASSWORD` + `-E`, never `-P`.
+Credentials remain in the root-only credential file and are read inside `bin/cops-bmc-redfish` — they never appear on argv, in output, or in logs.
 
 ## Node exporter command model
 
@@ -122,7 +121,7 @@ A future rename to `node`/`exporter` requires a versioned schema migration and r
 
 ## SEL
 
-- bulk/OOB: BMC LANplus `sel elist last 50`;
+- bulk/OOB: BMC Redfish `sel elist` via `bin/cops-bmc-redfish` (bounded);
 - live in-band: exporter `GET /api/v1/sel`;
 - clear: token-gated exporter `POST /api/v1/sel/clear` with verification.
 
@@ -141,7 +140,7 @@ Planned provider architecture:
 ```text
 NodeProvider  -> HTTP exporter
 SlurmProvider -> head exporter
-BmcProvider   -> Redfish / LANplus
+BmcProvider   -> Redfish
 SnmpProvider  -> switches / PDUs / UPSs / environment
 ```
 

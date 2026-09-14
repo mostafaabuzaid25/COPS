@@ -47,17 +47,65 @@ expect(!any(vapply(unbayed, function(s) identical(s$device, "pdu-unplaced"),
                    logical(1))),
        "a PDU row without an explicit bay must never be auto-assigned")
 
-# Duplicate bay claims are visible: first wins, the conflict is recorded.
+# Duplicate bay claims are visible: NO authoritative owner — every
+# claimant (including the sitting owner) moves into the conflict list.
 dup_slots <- cops_rack_pdu_slots("KH12", list(
   list(device = "pdu-a", kind = "pdu", bay = "1.1"),
   list(device = "pdu-b", kind = "pdu", bay = "1.1")
 ), cops_rack_pdu_empty_frame())
-expect(identical(dup_slots[[1]]$device, "pdu-a") &&
-       "pdu-b" %in% cops_or_dash(dup_slots[[1]]$conflict, character(0)),
-       "a duplicate bay claim must surface as a visible conflict")
+expect(!nzchar(dup_slots[[1]]$device),
+       "a contested bay must have no authoritative owner")
+dup_conflict <- dup_slots[[1]]$conflict %||% character(0)
+expect("pdu-a" %in% dup_conflict && "pdu-b" %in% dup_conflict,
+       "every claimant of a duplicated bay must be marked conflicted")
 expect(grepl("CONFLICT", as.character(cops_render_vertical_pdu(dup_slots[[1]])),
             fixed = TRUE),
        "a conflicted bay must render a visible conflict marker")
+
+# Three-way contention and a configured-slot contest also leave no owner.
+tri_slots <- cops_rack_pdu_slots("KH12", list(
+  list(device = "pdu-a", kind = "pdu", bay = "1.1"),
+  list(device = "pdu-b", kind = "pdu", bay = "1.1"),
+  list(device = "pdu-c", kind = "pdu", bay = "1.1")
+), cops_rack_pdu_empty_frame())
+expect(!nzchar(tri_slots[[1]]$device) &&
+       length(tri_slots[[1]]$conflict %||% character(0)) == 3L,
+       "three claimants on one bay produce a three-way visible conflict")
+
+# Layout level: BOTH claimants carry PDU_BAY_CONFLICT; unrelated devices
+# are unaffected and ordinary integer-RU overlap still quarantines.
+dup_layout_path <- tempfile("cops-rack-pdu-duplayout-", fileext = ".csv")
+on.exit(unlink(dup_layout_path), add = TRUE)
+writeLines(c(
+  COPS_INVENTORY_HEADER,
+  "node-kh15,KH15,10,1,cpu,,,-",
+  "pdu-kh15-a,KH15,1.2,0,pdu,,,-",
+  "pdu-kh15-b,KH15,1.2,0,pdu,,,-",
+  "pdu-kh15-c,KH15,1.4,0,pdu,,,-"
+), dup_layout_path)
+dup_layout <- cops_load_local_racks(dup_layout_path)
+expect(isTRUE(dup_layout$configured) &&
+       identical(dup_layout$racks$KH15$used_units, 1L),
+       "duplicate PDU bays must not break the rack layout")
+dup_status <- vapply(dup_layout$racks$KH15$devices,
+                     function(d) cops_or_dash(d$placement_status, ""), "")
+names(dup_status) <- vapply(dup_layout$racks$KH15$devices,
+                            function(d) cops_or_dash(d$device, ""), "")
+expect(identical(unname(dup_status[c("pdu-kh15-a", "pdu-kh15-b")]),
+                 c("PDU_BAY_CONFLICT", "PDU_BAY_CONFLICT")),
+       "every claimant of a duplicated bay is PDU_BAY_CONFLICT")
+expect(identical(unname(dup_status["pdu-kh15-c"]), "PLACED"),
+       "an uncontested PDU bay claim is unaffected by a sibling conflict")
+expect("pdu-kh15-a" %in% names(dup_layout$device_rack) &&
+       identical(dup_layout$device_rack[["pdu-kh15-a"]]$placement_status,
+                 "PDU_BAY_CONFLICT"),
+       "device placement lookup exposes the conflict status")
+dup_rack_slots <- cops_rack_pdu_slots(
+  "KH15", dup_layout$racks$KH15$devices, cops_rack_pdu_empty_frame())
+expect(!nzchar(dup_rack_slots[[2]]$device) &&
+       length(dup_rack_slots[[2]]$conflict %||% character(0)) == 2L &&
+       identical(dup_rack_slots[[4]]$device, "pdu-kh15-c"),
+       "the contested bay renders ownerless while the clean bay still binds")
 
 html <- as.character(cops_render_vertical_pdu(slots[[4]]))
 expect(grepl("60A", html, fixed = TRUE) && grepl("rack_pdu_slot_click", html, fixed = TRUE),

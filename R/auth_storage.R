@@ -36,6 +36,103 @@ cops_auth_db_dir <- function() {
   dirname(cops_auth_db_path())
 }
 
+# -----------------------------------------------------------------------------
+# Runtime auth store (sessions + rate-limit events)
+#
+# Privilege separation: auth.sqlite holds AUTHORIZATION state (accounts,
+# credentials, capabilities, invitations) and must never be writable by the
+# unprivileged UI process.  Sessions and login rate-limit counters are
+# ephemeral runtime state — they live in a second database the UI may own,
+# so cops-ui needs only read access on auth.sqlite.  cops-api reads this
+# file to validate X-COPS-Session headers.
+# -----------------------------------------------------------------------------
+
+cops_auth_runtime_db_path <- function() {
+  env <- Sys.getenv("COPS_AUTH_RUNTIME_DB", "")
+  if (nzchar(env)) return(env)
+  if (exists("cops_site")) {
+    site <- cops_site()
+    if (!is.null(site$auth_runtime_db) &&
+        nzchar(as.character(site$auth_runtime_db[1])))
+      return(as.character(site$auth_runtime_db[1]))
+  }
+  file.path(cops_auth_db_dir(), "runtime.sqlite")
+}
+
+#' Schema for the runtime store — created on demand, idempotent.
+cops_auth_runtime_schema <- function() {
+  c(
+    "CREATE TABLE IF NOT EXISTS auth_sessions (
+      session_id_hash TEXT PRIMARY KEY,
+      username TEXT NOT NULL,
+      auth_method TEXT,
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+      last_activity_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+      expires_at TEXT NOT NULL,
+      source_ip TEXT,
+      user_agent TEXT,
+      status TEXT NOT NULL DEFAULT 'ACTIVE',
+      revoked_reason TEXT,
+      revoked_at TEXT
+    )",
+    "CREATE INDEX IF NOT EXISTS idx_auth_sessions_user ON auth_sessions(username, status)",
+    "CREATE TABLE IF NOT EXISTS rate_limit_events (
+      key TEXT NOT NULL,
+      ts REAL NOT NULL
+    )",
+    "CREATE INDEX IF NOT EXISTS idx_rate_key_ts ON rate_limit_events(key, ts)"
+  )
+}
+
+.cops_auth_runtime_ready <- new.env(parent = emptyenv())
+
+#' Open the runtime auth database, ensuring its small schema exists.
+cops_auth_runtime_db <- function() {
+  path <- cops_auth_runtime_db_path()
+  dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE,
+             mode = "0750")
+  con <- dbConnect(RSQLite::SQLite(), path)
+  ready <- FALSE
+  on.exit({
+    if (!ready) tryCatch(DBI::dbDisconnect(con), error = function(e) NULL)
+  }, add = TRUE)
+  DBI::dbExecute(con, "PRAGMA busy_timeout = 15000")
+  DBI::dbExecute(con, "PRAGMA foreign_keys = ON")
+  if (!isTRUE(.cops_auth_runtime_ready[[path]])) {
+    tryCatch(DBI::dbExecute(con, "PRAGMA journal_mode = WAL"),
+             error = function(e) NULL)
+    for (stmt in cops_auth_runtime_schema()) dbExecute(con, stmt)
+    # One-time migration: sessions created before the split still live in
+    # auth.sqlite — copy ACTIVE rows over so nobody is logged out by the
+    # deployment.  Best-effort; a missing/empty legacy table is fine.
+    tryCatch({
+      n <- DBI::dbGetQuery(con, "SELECT COUNT(*) AS n FROM auth_sessions")$n
+      auth_path <- cops_auth_db_path()
+      if (n == 0 && file.exists(auth_path) &&
+          !identical(normalizePath(path), normalizePath(auth_path))) {
+        DBI::dbExecute(con, "ATTACH DATABASE :p AS oldauth",
+                       list(p = auth_path))
+        on.exit(tryCatch(
+          DBI::dbExecute(con, "DETACH DATABASE oldauth"),
+          error = function(e) NULL), add = TRUE)
+        if (DBI::dbExistsTable(con, "oldauth.auth_sessions")) {
+          DBI::dbExecute(con, paste(
+            "INSERT OR IGNORE INTO auth_sessions",
+            " (session_id_hash, username, auth_method, created_at,",
+            " last_activity_at, expires_at, source_ip, user_agent, status)",
+            " SELECT session_id_hash, username, auth_method, created_at,",
+            " last_activity_at, expires_at, source_ip, user_agent, status",
+            " FROM oldauth.auth_sessions WHERE status = 'ACTIVE'"))
+        }
+        DBI::dbExecute(con, "DETACH DATABASE oldauth")
+      }
+    }, error = function(e) NULL)
+    .cops_auth_runtime_ready[[path]] <- TRUE
+  }
+  ready <- TRUE
+  con
+}
+
 #' Ensure the database directory exists. Returns the path.
 cops_ensure_auth_db_dir <- function() {
   d <- cops_auth_db_dir()
@@ -200,11 +297,28 @@ cops_auth_init_db <- function() {
       DBI::dbExecute(con, paste("DROP TABLE", legacy_table))
     }
   }
-  if (isTRUE(legacy_auth_present)) {
+  # Sessions moved to the runtime DB.  Opening it here (before any revoke)
+  # triggers its one-time migration that copies still-ACTIVE rows out of
+  # this database's legacy auth_sessions table.
+  tryCatch({
+    rcon <- cops_auth_runtime_db()
+    cops_auth_db_close(rcon)
+  }, error = function(e) NULL)
+  if (isTRUE(legacy_auth_present) &&
+      DBI::dbExistsTable(con, "auth_sessions")) {
     DBI::dbExecute(con, paste(
       "UPDATE auth_sessions SET status = 'REVOKED', revoked_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),",
       "revoked_reason = 'auth_scheme_migration' WHERE status = 'ACTIVE'"
     ))
+  }
+  # Revoke leftover ACTIVE rows so the stale table in this database can
+  # never be mistaken for live session state.
+  if (DBI::dbExistsTable(con, "auth_sessions")) {
+    DBI::dbExecute(con, paste(
+      "UPDATE auth_sessions SET status = 'REVOKED',",
+      " revoked_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),",
+      " revoked_reason = 'session_store_migration'",
+      " WHERE status = 'ACTIVE'"))
   }
   # Schema version marker (kept in a simple singleton table)
   dbExecute(con, "CREATE TABLE IF NOT EXISTS _schema_version (version INTEGER PRIMARY KEY)")
@@ -223,5 +337,13 @@ cops_auth_reset_db <- function() {
   for (t in c("_schema_version", "audit_log", "auth_sessions", "password_change_tokens", "temporary_password_credentials", "password_credentials", "enrollment_tokens", "totp_users", "user_access", "user_capabilities", "invitations")) {
     tryCatch(dbExecute(con, sprintf("DROP TABLE IF EXISTS %s", t)), error = function(e) NULL)
   }
+  rcon <- cops_auth_runtime_db()
+  tryCatch({
+    for (t in c("auth_sessions", "rate_limit_events")) {
+      dbExecute(rcon, sprintf("DROP TABLE IF EXISTS %s", t))
+    }
+  }, error = function(e) NULL)
+  cops_auth_db_close(rcon)
+  rm(list = ls(.cops_auth_runtime_ready), envir = .cops_auth_runtime_ready)
   cops_auth_init_db()
 }

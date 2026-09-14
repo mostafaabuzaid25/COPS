@@ -196,7 +196,7 @@ drawer and review provenance before acting.
 
 **Refresh SEL** performs a live read rather than redisplaying the cache.
 Configured CPU, GPU, SMP, head-node, and storage BMCs are queried directly over
-IPMI LANplus; nodes without an eligible BMC use the Slurm/SSH in-band path.
+Redfish HTTPS; nodes without an eligible BMC use the in-band agent path.
 
 **Clear All SEL** is an administrator action. COPS first archives the current
 evidence, clears reachable logs, re-reads every attempted controller, and only

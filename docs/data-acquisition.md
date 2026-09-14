@@ -8,7 +8,7 @@ The key rule is:
 
 > **API-first does not mean commands disappeared. It means remote collection is requested through an API and the commands execute locally on the system that owns the data.**
 
-For normal runtime telemetry COPS does not SSH to every compute node and execute a probe remotely. Instead, the management host calls the native `cops-exporter` over HTTP; the exporter reads kernel files and runs bounded read-only commands locally. Slurm follows the same model on the cluster head. BMC data is different: COPS talks directly to the management controller using Redfish HTTPS or local `ipmitool -I lanplus` from the COPS management host.
+For normal runtime telemetry COPS does not SSH to every compute node and execute a probe remotely. Instead, the management host calls the native `cops-exporter` over HTTP; the exporter reads kernel files and runs bounded read-only commands locally. Slurm follows the same model on the cluster head. BMC data is different: COPS talks directly to the management controller using Redfish HTTPS from the COPS management host (`bin/cops-bmc-redfish`). There is no network IPMI/LANplus transport — capabilities a BMC does not expose over Redfish report an explicit unsupported/unavailable state.
 
 ## Runtime model
 
@@ -25,10 +25,10 @@ For normal runtime telemetry COPS does not SSH to every compute node and execute
 | Login / utility node | HTTP to `cops-agent` | Locally on that node | Current default |
 | Slurm head / controller | HTTP to head-node `cops-agent` | Slurm CLI executes locally on the head | Current default |
 | Agent update / reboot / shutdown | cops-updater API :3837 (mTLS) | Fixed ops locally on that node | Current default |
-| BMC / iDRAC telemetry | Redfish HTTPS, with LANplus fallback | Redfish runs on the BMC; `ipmitool` fallback runs locally on `<COPS_MGMT>` | Current |
-| BMC power action | COPS service → local LANplus | `ipmitool chassis power ...` runs on `<COPS_MGMT>` | Current |
+| BMC / iDRAC telemetry | Redfish HTTPS (`cops-bmc-redfish`) | `<COPS_MGMT>` → BMC | Current |
+| BMC power action | COPS service → Redfish `ResetType` | `cops-bmc-redfish power ...` runs on `<COPS_MGMT>` | Current |
 | Live in-band SEL | HTTP exporter | Local exporter invokes bounded in-band IPMI | Current |
-| OOB SEL | LANplus | `ipmitool` on `<COPS_MGMT>` | Current fallback / OOB path |
+| OOB SEL | Redfish HTTPS (`cops-sel-oob` → `cops-bmc-redfish`) | `<COPS_MGMT>` → BMC | Current |
 | Interactive node terminal | SSH | Interactive shell on selected node | Intentional operator path |
 | Legacy node telemetry | SSH/pdsh | Remote shell on node | Explicit opt-in only |
 | Switch | None yet | — | SNMP provider not implemented |
@@ -273,49 +273,43 @@ Where supported, COPS can query BMC HTTPS resources such as:
 
 These provide power state, thermal/fan data, model/serial information, manufacturer, and management-controller firmware when the firmware exposes them.
 
-### LANplus fallback and OOB commands
+### OOB commands via `bin/cops-bmc-redfish`
 
-When Redfish data is unavailable or an IPMI-only operation is required, `ipmitool` runs **locally on `<COPS_MGMT>`**, which has direct access to BMC networks. A typical command shape is:
-
-```bash
-IPMI_PASSWORD=... ipmitool -I lanplus -H <bmc-ip> -U <user> -E <subcommand>
-```
-
-Passwords come from the root-only credential file and are supplied with `IPMI_PASSWORD` + `-E`, never `-P`.
-
-Common OOB reads include:
+All management-side BMC traffic runs through `bin/cops-bmc-redfish` on `<COPS_MGMT>`, which has direct access to BMC networks. A typical invocation is:
 
 ```bash
-ipmitool ... chassis power status
-ipmitool ... sdr list
-ipmitool ... sdr type temperature
-ipmitool ... fru print 0
-ipmitool ... sel elist last 50
-ipmitool ... mc info
+python3 bin/cops-bmc-redfish --creds /etc/cops-hpc/bmc_creds.json --node <host> <bmc-ip> <subcommand>...
 ```
+
+Passwords come from the root-only credential file and are read inside the helper — they never transit argv, output, or logs. The helper emits ipmitool-compatible text so downstream parsers are unchanged.
+
+Subcommands include:
+
+```bash
+... power status|on|off|cycle|reset     # Redfish ResetType / PowerState
+... sensors / sdr / temp                 # chassis Thermal/Power resources
+... fru                                  # system identity (ipmitool-style)
+... sel elist | sel clear                # LogServices SEL entries
+... mc info                              # manager/firmware info
+... sweep                                # bounded connectivity probe
+```
+
+Credential-profile ordering is honored (remembered per-node profile first); auth failure tries the next profile, transport failure stops immediately and reports `REDFISH_UNAVAILABLE`. A capability the BMC does not expose over Redfish reports an explicit `UNSUPPORTED`/`REDFISH_UNAVAILABLE` state — there is no LANplus/IPMI fallback.
 
 ### Power actions
 
-The current BMC power executor uses local LANplus from `<COPS_MGMT>`:
+The BMC power executor uses the same Redfish helper from `<COPS_MGMT>`; `power on|off|cycle|reset|status` map to the Redfish `ResetType`/`PowerState` resources.
 
-```bash
-ipmitool ... chassis power on
-ipmitool ... chassis power off
-ipmitool ... chassis power reset
-ipmitool ... chassis power cycle
-ipmitool ... chassis power status
-```
-
-Do not document power mutation as Redfish-first unless the implementation is changed and tested. Authorization, live-evidence checks, Slurm drain/job safety checks, confirmation nonce/evidence binding, and audit remain above this transport layer.
+Authorization, live-evidence checks, Slurm drain/job safety checks, confirmation nonce/evidence binding, and audit remain above this transport layer.
 
 ## SEL
 
 There are two supported SEL paths:
 
-- **Bulk/OOB BMC evidence:** bounded `ipmitool ... sel elist last 50` from `<COPS_MGMT>`.
+- **Bulk/OOB BMC evidence:** bounded `sel elist` via `cops-sel-oob` → `cops-bmc-redfish` (Redfish HTTPS) from `<COPS_MGMT>`.
 - **Live in-band SEL:** exporter `GET /api/v1/sel`; clear uses token-gated `POST /api/v1/sel/clear` and verifies the clear result.
 
-This is intentionally not the same thing as using SSH to run `ipmitool` on every node.
+This is intentionally not the same thing as using SSH to run IPMI tooling on every node.
 
 ## SSH: what remains and what does not
 

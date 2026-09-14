@@ -1059,10 +1059,9 @@ cops_process_raw_node_file <- function(path, profile_users = NULL) {
       ipmi_rec$state <- "collected"
       ipmi_rec$bmc_check <- if (identical(profile_id, "open")) {
         "open"
-      } else if (identical(profile_id, "redfish")) {
-        "redfish"
       } else {
-        "lanplus"
+        # All OOB BMC access is Redfish HTTPS — no LANplus transport.
+        "redfish"
       }
 
       read_b64 <- function(x) if (nzchar(x)) rawToChar(jsonlite::base64_dec(x)) else ""
@@ -1804,23 +1803,26 @@ cops_ipmi_power_state <- function(out, err) {
   "unknown"
 }
 
+#' Path to the out-of-band Redfish helper — the ONLY management-side BMC
+#' transport.  There is no LANplus path: when Redfish cannot serve a
+#' capability the helper exits non-zero with an explicit
+#' REDFISH_UNAVAILABLE/UNSUPPORTED state rather than downgrading.
+cops_bmc_redfish_bin <- function() {
+  file.path(tryCatch(cops_site()$app_dir,
+                     error = function(e) Sys.getenv("COPS_BASE", "/opt/COPS")),
+            "bin", "cops-bmc-redfish")
+}
+
 cops_ipmi_cmd <- function(bmc_ip, creds_file, subcmd, hostname = "") {
-  py <- cops_bmc_profile_reader(creds_file)
-  # Tokenise the subcommand and quote each token so whitespace/metacharacters
-  # in any token cannot be reinterpreted by the shell.
+  # The helper owns credential-profile iteration internally — the password
+  # never transits the shell environment or argv.  Output is
+  # ipmitool-compatible text so downstream parsers are unchanged.
   subcmd_tokens <- unlist(strsplit(subcmd, "\\s+"))
   if (length(subcmd_tokens) == 0L) subcmd_tokens <- ""
   subcmd_quoted <- paste(shQuote(subcmd_tokens), collapse = " ")
-  sprintf(paste(
-    "set +e; COPS_NODE=%s; export COPS_NODE; _ksl_profiles=$(/usr/bin/python3 -c %s); _ksl_rc=1;",
-    "while IFS='|' read -r _ksl_id _ksl_u64 _ksl_p64; do",
-    "IPMI_USER=$(printf '%%s' \"$_ksl_u64\" | base64 -d); IPMI_PASSWORD=$(printf '%%s' \"$_ksl_p64\" | base64 -d); export IPMI_PASSWORD;",
-    "_ksl_out=$(/usr/bin/timeout 35 /usr/bin/ipmitool -I lanplus -H %s -U \"$IPMI_USER\" -E -N 10 -R 2 -C 17 %s 2>&1); _ksl_rc=$?; printf '%%s\\n' \"$_ksl_out\";",
-    # "Unable to establish IPMI session" is also emitted for bad passwords by
-    # several BMC vendors, so it must not be classified as a transport failure.
-    "[ $_ksl_rc -eq 0 ] && exit 0; [ $_ksl_rc -eq 124 ] && break; printf '%%s' \"$_ksl_out\" | grep -Eqi 'timed? out|no route|could not open socket|connection refused|network is unreachable' && break; done <<COPS_PROFILES",
-    "$_ksl_profiles", "COPS_PROFILES", "exit $_ksl_rc", sep = "\n"
-  ), shQuote(hostname), shQuote(py), shQuote(bmc_ip), subcmd_quoted)
+  sprintf("/usr/bin/timeout 60 /usr/bin/python3 %s --creds %s --node %s %s %s",
+          shQuote(cops_bmc_redfish_bin()), shQuote(creds_file),
+          shQuote(hostname), shQuote(bmc_ip), subcmd_quoted)
 }
 
 cops_discover_ipmi_power <- function(servers, creds_file, workers = 10L) {
@@ -1830,27 +1832,20 @@ cops_discover_ipmi_power <- function(servers, creds_file, workers = 10L) {
   rows <- rows[nzchar(rows) & grepl(" [0-9.]+$", rows)]
   if (length(rows) == 0) return(list())
   workers <- max(1L, min(100L, as.integer(workers)))
-  py <- cops_bmc_profile_reader(creds_file)
   worker <- paste(
     "host=$1; ip=$2; COPS_NODE=$host; export COPS_NODE;",
-    "profiles=$(/usr/bin/python3 -c \"$COPS_CREDS_PY\"); rc=1; matched=; out=;",
-    "while IFS='|' read -r cid u64 p64; do",
-    "[ -n \"$p64\" ] || continue; IPMI_USER=$(printf '%s' \"$u64\" | base64 -d);",
-    "IPMI_PASSWORD=$(printf '%s' \"$p64\" | base64 -d); export IPMI_PASSWORD;",
-    "out=$(/usr/bin/timeout 35 /usr/bin/ipmitool -I lanplus -H \"$ip\" -U \"$IPMI_USER\" -E -N 10 -R 2 -C 17 chassis power status 2>&1); rc=$?;",
-    "if [ $rc -eq 0 ]; then matched=$cid; break; fi;",
-    # A different password cannot repair a dead network path. Avoid multiplying
-    # the timeout by the number of configured profiles for unreachable BMCs.
-    "[ $rc -eq 124 ] && break; printf '%s' \"$out\" | grep -Eqi 'timed? out|no route|could not open socket|connection refused|network is unreachable' && break;",
-    "done <<COPS_PROFILES", "$profiles", "COPS_PROFILES",
+    "out=$(COPS_BMC_PRINT_PROFILE=1 /usr/bin/timeout 45 /usr/bin/python3 \"$COPS_BMC_REDFISH\" --creds \"$COPS_CREDS_FILE\" --node \"$host\" \"$ip\" chassis power status 2>&1); rc=$?;",
+    "matched=$(printf '%s' \"$out\" | sed -n 's/^COPS_PROFILE=//p' | head -1);",
+    "out=$(printf '%s' \"$out\" | grep -v '^COPS_PROFILE=');",
     "enc=$(printf '%s' \"$out\" | base64 -w0); printf '%s|%s|%s|%s|%s|COPS_END\\n' \"$host\" \"$ip\" \"$rc\" \"$matched\" \"$enc\"",
     sep = "\n"
   )
   cmd <- sprintf(paste(
-    "COPS_CREDS_PY=%s; export COPS_CREDS_PY;",
+    "COPS_BMC_REDFISH=%s; COPS_CREDS_FILE=%s; export COPS_BMC_REDFISH COPS_CREDS_FILE;",
     "cat <<'COPS_IPMI_TARGETS' | xargs -r -P %d -n 2 sh -c %s _",
     "%s", "COPS_IPMI_TARGETS", sep = "\n"
-  ), shQuote(py), workers, shQuote(worker), paste(rows, collapse = "\n"))
+  ), shQuote(cops_bmc_redfish_bin()), shQuote(creds_file), workers,
+    shQuote(worker), paste(rows, collapse = "\n"))
   res <- exec_local_bash(cmd)
   found <- list()
   for (line in strsplit(res$stdout, "\n", fixed = TRUE)[[1]]) {
@@ -1868,16 +1863,15 @@ cops_discover_ipmi_power <- function(servers, creds_file, workers = 10L) {
 }
 
 
-#' Test lanplus connectivity to a set of BMCs in parallel.
-#'
-#' Reuses the collector credential reader so the credential file is read by the
-#' Python helper and IPMI_PASSWORD is exported in the worker shells; it is never
-#' passed through R strings or argv.  The returned lines have the same format
-#' the UI expects: `host|ip|OK|power|SEL=...|temp` or `host|ip|FAIL|error`.
-#' Build the lanplus sweep shell command.  Split from
-#' cops_lanplus_test_all() so the Shiny observer can run it detached via
-#' cops_start_background() instead of blocking the event loop.
-cops_lanplus_test_cmd <- function(servers, creds_file, workers = 100L) {
+#' Test BMC connectivity to a set of BMCs in parallel (Redfish HTTPS only —
+#' there is no LANplus transport).  The helper reads the credential file
+#' itself and reports an explicit REDFISH_UNAVAILABLE state on failure.
+#' The returned lines keep the format the UI expects:
+#' `host|ip|OK|power|SEL=...|temp` or `host|ip|FAIL|error`.
+#' Build the sweep shell command.  Split from cops_bmc_test_all() so the
+#' Shiny observer can run it detached via cops_start_background() instead
+#' of blocking the event loop.
+cops_bmc_test_cmd <- function(servers, creds_file, workers = 100L) {
   if (nrow(servers) == 0) return(NULL)
   rows <- vapply(seq_len(nrow(servers)), function(i) {
     paste(cops_clean_scalar(servers$hostname[i]), cops_clean_scalar(servers$bmc_ip[i]))
@@ -1885,41 +1879,34 @@ cops_lanplus_test_cmd <- function(servers, creds_file, workers = 100L) {
   rows <- rows[nzchar(rows) & grepl(" [0-9.]+$", rows)]
   if (length(rows) == 0) return(NULL)
   workers <- max(1L, min(100L, as.integer(workers)))
-  py <- cops_bmc_profile_reader(creds_file)
   worker <- paste(
     "host=$1; ip=$2; COPS_NODE=$host; export COPS_NODE;",
-    "profiles=$(/usr/bin/python3 -c \"$COPS_CREDS_PY\");",
-    "while IFS='|' read -r cid u64 p64; do",
-    "[ -n \"$p64\" ] || continue;",
-    "IPMI_USER=$(printf '%s' \"$u64\" | base64 -d);",
-    "IPMI_PASSWORD=$(printf '%s' \"$p64\" | base64 -d); export IPMI_PASSWORD;",
-    "out=$(/usr/bin/timeout 5 /usr/bin/ipmitool -I lanplus -H \"$ip\" -U \"$IPMI_USER\" -E chassis power status 2>&1 | tr -d '\\n' | tr -s ' ');",
-    "if ! echo \"$out\" | grep -q 'Chassis Power is'; then echo \"$host|$ip|FAIL|$out\"; exit 0; fi;",
-    "temp=$(/usr/bin/timeout 5 /usr/bin/ipmitool -I lanplus -H \"$ip\" -U \"$IPMI_USER\" -E sdr 2>/dev/null | grep -iE 'temp|inlet|exhaust' | head -3 | tr '\\n' ';' | tr -s ' ');",
-    "sel=$(/usr/bin/timeout 5 /usr/bin/ipmitool -I lanplus -H \"$ip\" -U \"$IPMI_USER\" -E sel info 2>/dev/null | grep 'Entries' | awk '{print $3}' | tr -d '\\n');",
-    "[ -z \"$sel\" ] && sel='-';",
-    "echo \"$host|$ip|OK|$out|SEL=$sel|${temp}\"; exit 0;",
-    "done <<COPS_PROFILES",
-    "$profiles", "COPS_PROFILES",
-    "echo \"$host|$ip|FAIL|Unable to establish IPMI session\"",
+    "out=$(/usr/bin/timeout 30 /usr/bin/python3 \"$COPS_BMC_REDFISH\" --creds \"$COPS_CREDS_FILE\" --node \"$host\" \"$ip\" sweep 2>&1 | tr -d '\\n' | tr -s ' ');",
+    "case \"$out\" in *'Chassis Power is'*) echo \"$host|$ip|OK|$out\" ;;",
+    "  *) echo \"$host|$ip|FAIL|${out:-REDFISH_UNAVAILABLE}\" ;; esac; exit 0",
     sep = "\n"
   )
   sprintf(paste(
-    "COPS_CREDS_PY=%s; export COPS_CREDS_PY;",
+    "COPS_BMC_REDFISH=%s; COPS_CREDS_FILE=%s; export COPS_BMC_REDFISH COPS_CREDS_FILE;",
     "cat <<'COPS_IPMI_TARGETS' | xargs -r -P %d -n 2 sh -c %s _",
     "%s", "COPS_IPMI_TARGETS", sep = "\n"
-  ), shQuote(py), workers, shQuote(worker), paste(rows, collapse = "\n"))
+  ), shQuote(cops_bmc_redfish_bin()), shQuote(creds_file), workers,
+    shQuote(worker), paste(rows, collapse = "\n"))
 }
 
-cops_lanplus_test_all <- function(servers, creds_file, workers = 100L) {
-  cmd <- cops_lanplus_test_cmd(servers, creds_file, workers)
+# Back-compat name retained for callers/tests; the sweep is Redfish-only.
+cops_lanplus_test_cmd <- cops_bmc_test_cmd
+
+cops_bmc_test_all <- function(servers, creds_file, workers = 100L) {
+  cmd <- cops_bmc_test_cmd(servers, creds_file, workers)
   if (is.null(cmd)) return("No nodes with BMC IPs found in inventory")
   res <- exec_local_bash(cmd)
   if (res$status != 0L && !nzchar(res$stdout)) {
-    return(sprintf("lanplus test failed: %s", res$stderr))
+    return(sprintf("BMC sweep failed: %s", res$stderr))
   }
   paste(res$stdout, collapse = "\n")
 }
+cops_lanplus_test_all <- cops_bmc_test_all
 
 cops_collect_ipmi_details <- function(servers, power_results, creds_file, workers = 10L) {
   eligible <- vapply(seq_len(nrow(servers)), function(i) {
@@ -1934,32 +1921,27 @@ cops_collect_ipmi_details <- function(servers, power_results, creds_file, worker
           cops_clean_scalar(power_results[[host]]$credential_profile))
   }, "")
   workers <- max(1L, min(100L, as.integer(workers)))
-  py <- cops_bmc_profile_reader(creds_file)
   worker <- paste(
     "host=$1; ip=$2; cid=$3; COPS_NODE=$host; export COPS_NODE;",
-    "profiles=$(/usr/bin/python3 -c \"$COPS_CREDS_PY\");",
-    "line=$(printf '%s\\n' \"$profiles\" | awk -F'|' -v id=\"$cid\" '$1==id {print; exit}');",
-    "[ -n \"$line\" ] || line=$(printf '%s\\n' \"$profiles\" | sed -n '1p');",
-    "u64=$(printf '%s' \"$line\" | cut -d'|' -f2); p64=$(printf '%s' \"$line\" | cut -d'|' -f3);",
-    "IPMI_USER=$(printf '%s' \"$u64\" | base64 -d); IPMI_PASSWORD=$(printf '%s' \"$p64\" | base64 -d); export IPMI_PASSWORD;",
-    "exec >\"$COPS_IPMI_TMP/$host\"; run_ipmi() {",
-    "out=$(/usr/bin/timeout 35 /usr/bin/ipmitool -I lanplus -H \"$ip\" -U \"$IPMI_USER\" -E -N 10 -R 2 -C 17 \"$@\" 2>&1);",
+    "exec >\"$COPS_IPMI_TMP/$host\"; run_bmc() {",
+    "out=$(/usr/bin/timeout 45 /usr/bin/python3 \"$COPS_BMC_REDFISH\" --creds \"$COPS_CREDS_FILE\" --node \"$host\" --profile-id \"$cid\" \"$ip\" \"$@\" 2>&1);",
     "printf '%s' \"$out\" | base64 -w0; };",
     # `sdr type temperature` replaces the historical `sensor list`: it returns
     # the same temperature readings but walks only the temperature records
     # (~2s vs ~16s on iDRAC7/8-era BMCs, measured on comp253).
-    "printf '%s|%s|' \"$host\" \"$ip\"; run_ipmi sdr list; printf '|';",
-    "run_ipmi sdr type temperature; printf '|'; run_ipmi fru print 0; printf '|';",
+    "printf '%s|%s|' \"$host\" \"$ip\"; run_bmc sdr list; printf '|';",
+    "run_bmc sdr type temperature; printf '|'; run_bmc fru print 0; printf '|';",
     # Bounded SEL: aged Dell BMCs hold thousands of entries and a full elist
     # dominates the per-node cost.  The node drawer loads full SEL on demand via
     # the dedicated SEL path, so the bulk pass only needs recent events.
-    "run_ipmi sel elist last 50; printf '|'; run_ipmi mc info; printf '|COPS_END\\n'"
+    "run_bmc sel elist last 50; printf '|'; run_bmc mc info; printf '|COPS_END\\n'"
   )
   cmd <- sprintf(paste(
-    "COPS_CREDS_PY=%s; COPS_IPMI_TMP=$(mktemp -d); trap 'rm -rf \"$COPS_IPMI_TMP\"' EXIT; export COPS_CREDS_PY COPS_IPMI_TMP;",
+    "COPS_BMC_REDFISH=%s; COPS_CREDS_FILE=%s; COPS_IPMI_TMP=$(mktemp -d); trap 'rm -rf \"$COPS_IPMI_TMP\"' EXIT; export COPS_BMC_REDFISH COPS_CREDS_FILE COPS_IPMI_TMP;",
     "cat <<'COPS_IPMI_TARGETS' | xargs -r -P %d -n 3 sh -c %s _",
     "%s", "COPS_IPMI_TARGETS", "cat \"$COPS_IPMI_TMP\"/*", sep = "\n"
-  ), shQuote(py), workers, shQuote(worker), paste(rows, collapse = "\n"))
+  ), shQuote(cops_bmc_redfish_bin()), shQuote(creds_file), workers,
+    shQuote(worker), paste(rows, collapse = "\n"))
   res <- exec_local_bash(cmd)
   decode <- function(x) tryCatch(rawToChar(jsonlite::base64_dec(x)), error = function(e) "")
   found <- list()
@@ -2147,7 +2129,7 @@ cops_collect_ipmi <- function(racks = NULL) {
       if (rec$power == "on") {
         on_count <- on_count + 1
         rec$state <- "collected"
-        rec$bmc_check <- "lanplus"
+        rec$bmc_check <- "redfish"
         # Collect additional IPMI telemetry only when the OS is off is still useful,
         # but some extra commands can fail on unreachable BMCs.  Run them for on/off.
         details <- detail_results[[hostname]]
@@ -2155,7 +2137,7 @@ cops_collect_ipmi <- function(racks = NULL) {
       } else if (rec$power == "off") {
         off_count <- off_count + 1
         rec$state <- "collected"
-        rec$bmc_check <- "lanplus"
+        rec$bmc_check <- "redfish"
         details <- detail_results[[hostname]]
         if (!is.null(details)) for (key in names(details)) rec[[key]] <- details[[key]]
       } else {

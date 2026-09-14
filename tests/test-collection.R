@@ -153,10 +153,21 @@ expect(grepl("node_credentials", profile_reader, fixed = TRUE),
 expect(grepl("profiles", profile_reader, fixed = TRUE),
        "BMC profile reader must support ordered credential profiles")
 profile_cmd <- cops_ipmi_cmd("10.0.0.1", "/protected/bmc.json", "chassis power status", "node1")
-expect(grepl("while IFS='|'", profile_cmd, fixed = TRUE),
-       "IPMI command must try credential profiles")
-expect(grepl("network is unreachable", profile_cmd, fixed = TRUE),
-       "IPMI command must stop profile retries for transport failures")
+expect(grepl("cops-bmc-redfish", profile_cmd, fixed = TRUE),
+       "BMC commands must route through the Redfish helper")
+expect(grepl("--creds", profile_cmd, fixed = TRUE),
+       "the Redfish helper must receive the credential file path")
+expect(grepl("'chassis' 'power' 'status'", profile_cmd, fixed = TRUE),
+       "the subcommand must be passed as quoted tokens")
+expect(!grepl("lanplus", profile_cmd, fixed = TRUE),
+       "no LANplus transport may remain in BMC commands")
+# The helper owns credential-profile iteration: auth failures try the next
+# profile, transport failures stop immediately (bin/cops-bmc-redfish).
+helper_src <- paste(readLines("bin/cops-bmc-redfish"), collapse = "\n")
+expect(grepl('startswith("auth:")', helper_src, fixed = TRUE),
+       "helper must retry the next profile on auth failure")
+expect(grepl("network is unreachable", helper_src, fixed = TRUE),
+       "helper must classify transport failures")
 expect_equal(cops_classify_ssh_error(255, "Permission denied (publickey)"),
              "authentication_failed", "SSH auth classification must precede generic 255")
 expect_equal(cops_classify_ssh_error(255, "Host key verification failed"),

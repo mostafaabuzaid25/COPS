@@ -395,9 +395,11 @@ cops_render_vertical_pdu <- function(pdu) {
   conflicts <- cops_or_dash(pdu$conflict, character(0))
   detail <- paste(Filter(nzchar, c(
     sprintf("%s / vertical bay %s", pdu$rack, pdu$slot),
-    if (nzchar(device)) paste("Device:", device) else "Unassigned bay",
+    if (nzchar(device)) paste("Device:", device)
+    else if (length(conflicts)) "No authoritative owner"
+    else "Unassigned bay",
     if (length(conflicts))
-      paste("CONFLICT: bay also claimed by", paste(conflicts, collapse = ", ")),
+      paste("CONFLICT: bay claimed by", paste(conflicts, collapse = ", ")),
     if (nzchar(amps)) paste("Rating:", rating) else "Rated amperage not set",
     if (nzchar(voltage)) paste("Voltage:", voltage) else "",
     if (nzchar(phase)) paste("Phase:", phase) else "",
@@ -524,6 +526,18 @@ cops_render_rack <- function(rack, nodes, mode = "overview", search = "") {
            "unverified placement — assign bay 1.1-1.4"))
   }
 
+  # Contested bays: every claimant is flagged — the bay has no
+  # authoritative owner until an operator resolves the claim.
+  bay_conflicts <- cops_or_dash(rack$pdu_bay_conflicts, character(0))
+  conflict_notice <- if (length(bay_conflicts)) {
+    div(class = "cops-pdu-bay-required cops-pdu-bay-conflict",
+      span(class = "cops-pdu-bay-required-tag", "PDU BAY CONFLICT"),
+      span(class = "cops-pdu-bay-required-list",
+           paste(bay_conflicts, collapse = ", ")),
+      span(class = "cops-pdu-bay-required-hint",
+           "duplicate bay claim — no device owns this bay"))
+  }
+
   div(class = "cops-rack-wrap",
     div(class = "cops-rack-header",
       div(class = "cops-rack-name", rack$rack),
@@ -534,7 +548,8 @@ cops_render_rack <- function(rack, nodes, mode = "overview", search = "") {
       div(class = "cops-rack", rows),
       cops_render_vertical_pdu_rail(pdu_slots, "right", rack_height)
     ),
-    bay_notice
+    bay_notice,
+    conflict_notice
   )
 }
 

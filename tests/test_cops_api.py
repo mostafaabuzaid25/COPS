@@ -405,6 +405,11 @@ class ActorBindingTests(unittest.TestCase):
         self._saved = cops_api.AUTH_DB
         cops_api.AUTH_DB = self.db
         self.addCleanup(setattr, cops_api, "AUTH_DB", self._saved)
+        # Sessions live in the runtime store, not the authorization DB.
+        self._saved_sdb = cops_api.AUTH_SESSION_DB
+        cops_api.AUTH_SESSION_DB = self.db
+        self.addCleanup(setattr, cops_api, "AUTH_SESSION_DB",
+                        self._saved_sdb)
         self._saved_key = cops_api._ACTOR_KEY_CACHE[:]
         cops_api._ACTOR_KEY_CACHE[:] = [b"test-actor-key"]
         self.addCleanup(
@@ -433,12 +438,14 @@ class ActorBindingTests(unittest.TestCase):
 
     def _assertion(self, u="alice", sid="", iat=None, exp=None,
                      m="POST", p="/api/v1/commands", body=b"{}",
-                     key=b"test-actor-key"):
+                     key=b"test-actor-key", jti=None):
         import base64, hashlib, hmac as hmac_mod, json as _json, time
         now = time.time()
         claims = {"u": u, "sid": sid,
                   "iat": now if iat is None else iat,
                   "exp": now + 120 if exp is None else exp,
+                  "jti": jti if jti is not None else
+                  hashlib.sha256(os.urandom(24)).hexdigest(),
                   "m": m, "p": p,
                   "b": hashlib.sha256(body).hexdigest()}
         payload_b64 = base64.urlsafe_b64encode(
@@ -447,6 +454,10 @@ class ActorBindingTests(unittest.TestCase):
         sig = hmac_mod.new(key, payload_b64.encode(),
                            hashlib.sha256).hexdigest()
         return payload_b64 + "." + sig
+
+    def _session_hash(self, token):
+        import hashlib
+        return hashlib.sha256(token.encode()).hexdigest()
 
     def test_bare_actor_naming_user_account_rejected(self):
         h = self._handler(headers={"X-COPS-Actor": "alice"})
@@ -457,11 +468,49 @@ class ActorBindingTests(unittest.TestCase):
         self.assertEqual(env["error"]["status"],
                          "actor_assertion_required")
 
-    def test_service_actor_name_passes_through(self):
+    def test_unknown_service_principal_rejected(self):
+        # service:<name> not present in the configured file is refused —
+        # service identities cannot be invented by the caller.
         h = self._handler(headers={"X-COPS-Actor": "service:refresh"})
-        actor, err = h._resolve_actor()
-        self.assertIsNone(err)
-        self.assertEqual(actor, "service:refresh")
+        with mock.patch.object(
+                cops_api, "SERVICE_PRINCIPALS_FILE",
+                os.path.join(self.tmp, "missing-principals.json")), \
+                mock.patch.object(cops_api, "_YML_CACHE", {}):
+            actor, err = h._resolve_actor()
+        self.assertIsNotNone(err)
+        env, code = err
+        self.assertEqual(code, 403)
+        self.assertEqual(env["error"]["status"],
+                         "service_principal_invalid")
+
+    def test_configured_service_principal_requires_key(self):
+        import hashlib, json as _json
+        sp_file = os.path.join(self.tmp, "service-principals.json")
+        with open(sp_file, "w") as f:
+            _json.dump({"refresh": {
+                "secret_sha256": hashlib.sha256(b"svc-secret").hexdigest(),
+                "capabilities": ["collection:run"]}}, f)
+        with mock.patch.object(cops_api, "SERVICE_PRINCIPALS_FILE", sp_file), \
+                mock.patch.object(cops_api, "_YML_CACHE", {}):
+            # Missing key -> refused.
+            h = self._handler(headers={"X-COPS-Actor": "service:refresh"})
+            actor, err = h._resolve_actor()
+            self.assertIsNotNone(err)
+            self.assertEqual(err[1], 403)
+            # Wrong key -> refused.
+            h = self._handler(headers={
+                "X-COPS-Actor": "service:refresh",
+                "X-COPS-Service-Key": "wrong"})
+            actor, err = h._resolve_actor()
+            self.assertIsNotNone(err)
+            self.assertEqual(err[1], 403)
+            # Correct key -> resolves to the fixed service identity.
+            h = self._handler(headers={
+                "X-COPS-Actor": "service:refresh",
+                "X-COPS-Service-Key": "svc-secret"})
+            actor, err = h._resolve_actor()
+            self.assertIsNone(err)
+            self.assertEqual(actor, "service:refresh")
 
     def test_session_token_resolves_user(self):
         self._add_session("tok-live", username="alice")
@@ -480,12 +529,107 @@ class ActorBindingTests(unittest.TestCase):
         self.assertEqual(code, 401)
 
     def test_valid_assertion_resolves_user(self):
-        a = self._assertion(u="alice", body=b"{}")
+        # Human assertions must bind a live session.
+        self._add_session("tok-live", username="alice")
+        a = self._assertion(u="alice",
+                            sid=self._session_hash("tok-live"),
+                            body=b"{}")
         h = self._handler(
             headers={"X-COPS-Actor-Assertion": a}, body=b"{}")
         actor, err = h._resolve_actor()
         self.assertIsNone(err)
         self.assertEqual(actor, "alice")
+
+    def test_human_assertion_without_session_rejected(self):
+        a = self._assertion(u="alice", sid="", body=b"{}")
+        h = self._handler(
+            headers={"X-COPS-Actor-Assertion": a}, body=b"{}")
+        actor, err = h._resolve_actor()
+        self.assertIsNotNone(err)
+        self.assertEqual(err[1], 401)
+
+    def test_human_assertion_dead_session_rejected(self):
+        self._add_session("tok-dead", username="alice",
+                          expires="2020-01-01T00:00:00Z")
+        a = self._assertion(u="alice",
+                            sid=self._session_hash("tok-dead"),
+                            body=b"{}")
+        h = self._handler(
+            headers={"X-COPS-Actor-Assertion": a}, body=b"{}")
+        actor, err = h._resolve_actor()
+        self.assertIsNotNone(err)
+        self.assertEqual(err[1], 401)
+
+    def test_assertion_missing_jti_rejected(self):
+        self._add_session("tok-live", username="alice")
+        a = self._assertion(u="alice",
+                            sid=self._session_hash("tok-live"),
+                            body=b"{}", jti="")
+        h = self._handler(
+            headers={"X-COPS-Actor-Assertion": a}, body=b"{}")
+        actor, err = h._resolve_actor()
+        self.assertIsNotNone(err)
+        self.assertEqual(err[1], 401)
+
+    def test_assertion_replay_rejected(self):
+        # The same signed assertion presented twice: the second use fails
+        # on the consumed-jti primary key even inside the validity window.
+        self._add_session("tok-live", username="alice")
+        a = self._assertion(u="alice",
+                            sid=self._session_hash("tok-live"),
+                            body=b"{}", jti="fixed-replay-test-jti")
+        h = self._handler(
+            headers={"X-COPS-Actor-Assertion": a}, body=b"{}")
+        actor, err = h._resolve_actor()
+        self.assertIsNone(err)
+        self.assertEqual(actor, "alice")
+        h2 = self._handler(
+            headers={"X-COPS-Actor-Assertion": a}, body=b"{}")
+        actor2, err2 = h2._resolve_actor()
+        self.assertIsNotNone(err2)
+        self.assertEqual(err2[1], 401)
+
+    def test_assertion_lifetime_cap(self):
+        import time
+        now = time.time()
+        a = self._assertion(u="alice", iat=now,
+                            exp=now + cops_api.ASSERTION_MAX_TTL + 60,
+                            body=b"{}")
+        h = self._handler(
+            headers={"X-COPS-Actor-Assertion": a}, body=b"{}")
+        actor, err = h._resolve_actor()
+        self.assertIsNotNone(err)
+        self.assertEqual(err[1], 401)
+
+    def test_assertion_unconfigured_service_identity_rejected(self):
+        # An assertion naming a service principal that is not configured
+        # carries no authority.
+        a = self._assertion(u="service:ghost", body=b"{}")
+        h = self._handler(
+            headers={"X-COPS-Actor-Assertion": a}, body=b"{}")
+        with mock.patch.object(
+                cops_api, "SERVICE_PRINCIPALS_FILE",
+                os.path.join(self.tmp, "missing-principals.json")), \
+                mock.patch.object(cops_api, "_YML_CACHE", {}):
+            actor, err = h._resolve_actor()
+        self.assertIsNotNone(err)
+        self.assertEqual(err[1], 401)
+
+    def test_assertion_configured_service_identity_resolves(self):
+        import hashlib, json as _json
+        sp_file = os.path.join(self.tmp, "service-principals.json")
+        with open(sp_file, "w") as f:
+            _json.dump({"refresh": {
+                "secret_sha256": hashlib.sha256(b"x").hexdigest(),
+                "capabilities": ["collection:run"]}}, f)
+        a = self._assertion(u="service:refresh", body=b"{}")
+        h = self._handler(
+            headers={"X-COPS-Actor-Assertion": a}, body=b"{}")
+        with mock.patch.object(cops_api, "SERVICE_PRINCIPALS_FILE", sp_file), \
+                mock.patch.object(cops_api, "_YML_CACHE", {}):
+            actor, err = h._resolve_actor()
+        self.assertIsNone(err)
+        self.assertEqual(actor, "service:refresh")
 
     def test_tampered_assertion_rejected(self):
         a = self._assertion(u="alice", body=b"{}")
@@ -551,6 +695,332 @@ class ActorBindingTests(unittest.TestCase):
         actor, err = h._resolve_actor()
         self.assertIsNone(err)
         self.assertEqual(actor, "")
+
+
+class AuthorizationTests(unittest.TestCase):
+    """dispatch() authorization: every command declares a permission and
+    the resolved actor's capabilities are checked BEFORE the collector
+    runs.  Denials are audited; no-permission commands fail closed."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="cops-api-authz-")
+        self.db = os.path.join(self.tmp, "auth.sqlite")
+        con = sqlite3.connect(self.db)
+        con.execute("CREATE TABLE auth_sessions ("
+                    "session_id_hash TEXT PRIMARY KEY, username TEXT,"
+                    " auth_method TEXT, created_at TEXT,"
+                    " last_activity_at TEXT, expires_at TEXT,"
+                    " source_ip TEXT, user_agent TEXT, status TEXT)")
+        con.execute("CREATE TABLE user_access (username TEXT PRIMARY KEY,"
+                    " role TEXT, capabilities TEXT)")
+        con.execute("CREATE TABLE password_credentials ("
+                    " username TEXT PRIMARY KEY, password_hash TEXT,"
+                    " status TEXT)")
+        con.execute("CREATE TABLE user_capabilities ("
+                    " username TEXT, capability TEXT)")
+        for u in ("alice", "bob", "carol"):
+            con.execute(
+                "INSERT INTO user_access (username) VALUES (?)", (u,))
+        con.execute("INSERT INTO user_capabilities VALUES ('bob',"
+                    " 'bmc:power')")
+        con.commit()
+        con.close()
+        self._saved = cops_api.AUTH_DB
+        cops_api.AUTH_DB = self.db
+        self.addCleanup(setattr, cops_api, "AUTH_DB", self._saved)
+        self._audited = []
+        self._saved_audit = cops_api.audit
+        cops_api.audit = lambda *a, **k: self._audited.append((a, k))
+        self.addCleanup(setattr, cops_api, "audit", self._saved_audit)
+
+    def test_unknown_command_fails_closed(self):
+        res = cops_api._authz_denied("alice", "definitely-not-a-command")
+        self.assertIsNotNone(res)
+        self.assertEqual(res[1], 404)
+
+    def test_anonymous_cannot_power(self):
+        res = cops_api._authz_denied("", "power-on")
+        self.assertIsNotNone(res)
+        env, code = res
+        self.assertEqual(code, 403)
+        self.assertEqual(env["error"]["status"], "forbidden")
+
+    def test_anonymous_cannot_read(self):
+        # No identity at all -> no capabilities -> even reads denied.
+        res = cops_api._authz_denied("", "power-stat")
+        self.assertIsNotNone(res)
+        self.assertEqual(res[1], 403)
+
+    def test_audit_label_has_no_authority(self):
+        # A non-account audit label resolves but carries no capabilities.
+        res = cops_api._authz_denied("ui-remote", "slurm-drain")
+        self.assertIsNotNone(res)
+        self.assertEqual(res[1], 403)
+
+    def test_viewer_cannot_power_or_drain(self):
+        # alice in cops-viewer: node/sensor/inventory reads only — no
+        # bmc, slurm-action, collection, or agent capabilities.
+        with mock.patch.object(cops_api, "_user_groups",
+                               lambda u: ["cops-viewer"]), \
+                mock.patch.object(cops_api, "_YML_CACHE", {}), \
+                mock.patch.object(cops_api, "PERMISSIONS_YML",
+                                  os.path.join(self.tmp, "no-perms.yml")):
+            for cmd in ("power-on", "power-off", "power-cycle",
+                        "power-reset", "slurm-drain", "slurm-resume",
+                        "sel-clear", "refresh", "refresh-node",
+                        "agent-update", "agent-set-profile",
+                        "agent-enroll-token", "identity-refresh",
+                        "power-stat", "sel", "agent-list"):
+                res = cops_api._authz_denied("alice", cmd)
+                self.assertIsNotNone(res, cmd)
+                self.assertEqual(res[1], 403, cmd)
+            # ...but the viewer read surface still passes.
+            self.assertIsNone(
+                cops_api._authz_denied("alice", "exporter-status"))
+
+    def test_user_capability_grant_authorizes(self):
+        # bob holds bmc:power in user_capabilities.
+        with mock.patch.object(cops_api, "_user_groups", lambda u: []):
+            self.assertIsNone(cops_api._authz_denied("bob", "power-on"))
+            self.assertIsNone(cops_api._authz_denied("bob", "sel-clear"))
+            # bmc:power does NOT grant slurm drain.
+            res = cops_api._authz_denied("bob", "slurm-drain")
+            self.assertIsNotNone(res)
+            self.assertEqual(res[1], 403)
+
+    def test_superuser_allowed(self):
+        with mock.patch.object(cops_api, "_user_groups", lambda u: []), \
+                mock.patch.object(cops_api, "_superusers",
+                                  lambda: {"carol"}):
+            self.assertIsNone(cops_api._authz_denied("carol", "power-off"))
+            self.assertIsNone(
+                cops_api._authz_denied("carol", "identity-refresh"))
+
+    def test_service_principal_capability_boundary(self):
+        import json as _json, hashlib
+        sp_file = os.path.join(self.tmp, "service-principals.json")
+        with open(sp_file, "w") as f:
+            _json.dump({"refresh": {
+                "secret_sha256": hashlib.sha256(b"k").hexdigest(),
+                "capabilities": ["collection:run", "agent:read"]}}, f)
+        with mock.patch.object(cops_api, "SERVICE_PRINCIPALS_FILE", sp_file), \
+                mock.patch.object(cops_api, "_YML_CACHE", {}), \
+                mock.patch.object(cops_api, "_user_groups", lambda u: []):
+            self.assertIsNone(
+                cops_api._authz_denied("service:refresh", "refresh"))
+            self.assertIsNone(
+                cops_api._authz_denied("service:refresh", "agent-list"))
+            res = cops_api._authz_denied("service:refresh", "power-on")
+            self.assertIsNotNone(res)
+            self.assertEqual(res[1], 403)
+            # Unconfigured principal: no caps.
+            res = cops_api._authz_denied("service:invented", "agent-list")
+            self.assertIsNotNone(res)
+            self.assertEqual(res[1], 403)
+
+    def test_denials_are_audited(self):
+        cops_api._authz_denied("alice", "power-on")
+        self.assertTrue(self._audited)
+        args, kwargs = self._audited[-1]
+        self.assertIn("denied", args[1])
+        self.assertEqual(args[3], "denied")
+
+    def test_agent_facing_commands_skip_user_authz(self):
+        # Enroll/heartbeat authenticate through their own credential
+        # channel — the user-capability check does not apply.
+        self.assertIsNone(
+            cops_api._authz_denied("", "agent-heartbeat"))
+        self.assertIsNone(
+            cops_api._authz_denied("", "agent-enroll"))
+
+    def test_auth_admin_requires_auth_admin_capability(self):
+        # viewer cannot run authorization-DB admin ops; the cops-auth-admin
+        # group can.
+        groups = {"alice": ["cops-viewer"], "carol": ["cops-auth-admin"]}
+        with mock.patch.object(cops_api, "_user_groups",
+                               lambda u: groups.get(u, [])), \
+                mock.patch.object(cops_api, "_YML_CACHE", {}), \
+                mock.patch.object(cops_api, "PERMISSIONS_YML",
+                                  os.path.join(self.tmp, "no-perms.yml")):
+            res = cops_api._authz_denied("alice", "auth-admin")
+            self.assertIsNotNone(res)
+            self.assertEqual(res[1], 403)
+            self.assertIsNone(cops_api._authz_denied("carol", "auth-admin"))
+
+    def test_asset_lifecycle_requires_identity_manage(self):
+        # asset-retire/recommission are registry writes — identity.manage.
+        groups = {"alice": ["cops-viewer"], "carol": ["cops-agent-admin"]}
+        with mock.patch.object(cops_api, "_user_groups",
+                               lambda u: groups.get(u, [])), \
+                mock.patch.object(cops_api, "_YML_CACHE", {}), \
+                mock.patch.object(cops_api, "PERMISSIONS_YML",
+                                  os.path.join(self.tmp, "no-perms.yml")):
+            for cmd in ("asset-retire", "asset-recommission"):
+                res = cops_api._authz_denied("alice", cmd)
+                self.assertIsNotNone(res, cmd)
+                self.assertEqual(res[1], 403, cmd)
+                self.assertIsNone(cops_api._authz_denied("carol", cmd))
+
+    def test_payload_credential_commands_skip_user_authz(self):
+        # password-change / temporary-password are credentialed inside the
+        # payload (change token / rate-limited public flow) — reachable
+        # pre-session, so no user capability is required.
+        self.assertIsNone(
+            cops_api._authz_denied("", "auth-password-change"))
+        self.assertIsNone(
+            cops_api._authz_denied("", "auth-temporary-password"))
+
+    def test_payload_commands_reject_nondict_payload(self):
+        # /api/v1/commands with a payload command and a non-object payload
+        # must answer 400 before dispatch.
+        import io
+        body = b'{"command":"auth-admin","payload":"oops"}'
+        h = object.__new__(cops_api.Handler)
+        h.headers = {"X-COPS-Token": "x",
+                     "Content-Length": str(len(body))}
+        h.command = "POST"
+        h.path = "/api/v1/commands"
+        h.rfile = io.BytesIO(body)
+        sent = []
+        h._send = lambda obj, code=200: sent.append((obj, code))
+        with mock.patch.object(cops_api, "TOKEN", "x"), \
+                mock.patch.object(cops_api, "dispatch_payload") as dp:
+            h.do_POST()
+            dp.assert_not_called()
+        self.assertTrue(sent)
+        obj, code = sent[-1]
+        self.assertEqual(code, 400)
+        self.assertEqual(obj["error"]["status"], "invalid_request")
+
+    def test_payload_command_dispatches_payload(self):
+        # A well-formed payload command reaches dispatch_payload with the
+        # parsed object — never argv.
+        import io
+        body = (b'{"command":"asset-retire","args":[],'
+                b'"payload":{"asset_id":"ast-1"}}')
+        h = object.__new__(cops_api.Handler)
+        h.headers = {"X-COPS-Token": "x", "X-COPS-Actor": "svc-audit",
+                     "Content-Length": str(len(body))}
+        h.command = "POST"
+        h.path = "/api/v1/commands"
+        h.rfile = io.BytesIO(body)
+        sent = []
+        h._send = lambda obj, code=200: sent.append((obj, code))
+        with mock.patch.object(cops_api, "TOKEN", "x"), \
+                mock.patch.object(cops_api, "dispatch_payload",
+                                  return_value=({"ok": True,
+                                                 "data": {}}, 200)) as dp, \
+                mock.patch.object(cops_api, "audit"):
+            h.do_POST()
+        dp.assert_called_once()
+        cmd, payload = dp.call_args[0][0], dp.call_args[0][1]
+        self.assertEqual(cmd, "asset-retire")
+        self.assertEqual(payload, {"asset_id": "ast-1"})
+        self.assertTrue(sent)
+        self.assertEqual(sent[-1][1], 200)
+
+
+class EnrollmentCredentialTests(unittest.TestCase):
+    """P0-2: repo keys are package credentials ONLY — never enrollment
+    authority.  Enrollment tokens carry TTL + usage limits."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="cops-api-cred-")
+        self.db = os.path.join(self.tmp, "reg.sqlite")
+        _registry(self.db)
+        self._saved = cops_api.REGISTRY_DB
+        cops_api.REGISTRY_DB = self.db
+        self.addCleanup(setattr, cops_api, "REGISTRY_DB", self._saved)
+
+    def _hash(self, s):
+        import hashlib
+        return hashlib.sha256(s.encode()).hexdigest()
+
+    def test_repo_key_cannot_enroll(self):
+        con = sqlite3.connect(self.db)
+        con.execute("INSERT INTO repo_keys (key_hash, revoked)"
+                    " VALUES (?, 0)", (self._hash("repo-good"),))
+        con.commit()
+        con.close()
+        self.assertFalse(cops_api._enrollment_cred_ok("repo-good"))
+
+    def test_live_enrollment_token_accepted(self):
+        con = sqlite3.connect(self.db)
+        con.execute("INSERT INTO enrollment_tokens"
+                    " (token_hash, expires_at, use_count, max_uses)"
+                    " VALUES (?, '2030-01-01T00:00:00Z', 0, 1)",
+                    (self._hash("enr-live"),))
+        con.commit()
+        con.close()
+        self.assertTrue(cops_api._enrollment_cred_ok("enr-live"))
+
+    def test_expired_enrollment_token_rejected(self):
+        con = sqlite3.connect(self.db)
+        con.execute("INSERT INTO enrollment_tokens"
+                    " (token_hash, expires_at, use_count, max_uses)"
+                    " VALUES (?, '2020-01-01T00:00:00Z', 0, 1)",
+                    (self._hash("enr-dead"),))
+        con.commit()
+        con.close()
+        self.assertFalse(cops_api._enrollment_cred_ok("enr-dead"))
+
+    def test_exhausted_enrollment_token_rejected(self):
+        con = sqlite3.connect(self.db)
+        con.execute("INSERT INTO enrollment_tokens"
+                    " (token_hash, expires_at, use_count, max_uses)"
+                    " VALUES (?, '2030-01-01T00:00:00Z', 1, 1)",
+                    (self._hash("enr-spent"),))
+        con.commit()
+        con.close()
+        self.assertFalse(cops_api._enrollment_cred_ok("enr-spent"))
+
+    def test_unknown_credential_rejected(self):
+        self.assertFalse(cops_api._enrollment_cred_ok("nope"))
+        self.assertFalse(cops_api._enrollment_cred_ok(""))
+
+
+class EdgeTlsStartupTests(unittest.TestCase):
+    """P0-3: when COPS_AGENT_EDGE_TLS is enabled, a broken edge
+    certificate/key/CA/context aborts startup — never a plaintext
+    downgrade."""
+
+    def test_missing_ca_fails_ssl_context(self):
+        with mock.patch.object(cops_api, "EDGE_CERT",
+                               "/nonexistent/edge.crt"), \
+                mock.patch.object(cops_api, "EDGE_KEY",
+                                  "/nonexistent/edge.key"), \
+                mock.patch.object(cops_api, "AGENT_CA_FILE",
+                                  "/nonexistent/ca.crt"):
+            with self.assertRaises(Exception):
+                cops_api._edge_ssl_context()
+
+    def test_tls_requested_broken_cert_refuses_startup(self):
+        # Edge-only mode (no management token): a failed edge cert must
+        # exit(2) before any listener serves traffic.
+        with mock.patch.object(cops_api, "TOKEN", ""), \
+                mock.patch.object(cops_api, "INSECURE_DEV", False), \
+                mock.patch.object(cops_api, "AGENT_EDGE",
+                                  "127.0.0.1:0"), \
+                mock.patch.object(cops_api, "EDGE_TLS", True), \
+                mock.patch.object(cops_api, "_ensure_edge_cert",
+                                  lambda h: False):
+            with self.assertRaises(SystemExit) as cm:
+                cops_api.main()
+        self.assertEqual(cm.exception.code, 2)
+
+    def test_tls_context_failure_refuses_startup(self):
+        with mock.patch.object(cops_api, "TOKEN", ""), \
+                mock.patch.object(cops_api, "INSECURE_DEV", False), \
+                mock.patch.object(cops_api, "AGENT_EDGE",
+                                  "127.0.0.1:0"), \
+                mock.patch.object(cops_api, "EDGE_TLS", True), \
+                mock.patch.object(cops_api, "_ensure_edge_cert",
+                                  lambda h: True), \
+                mock.patch.object(cops_api, "_edge_ssl_context",
+                                  mock.Mock(side_effect=Exception("bad ctx"))):
+            with self.assertRaises(SystemExit) as cm:
+                cops_api.main()
+        self.assertEqual(cm.exception.code, 2)
 
 
 class UpdaterRoleTests(unittest.TestCase):

@@ -75,7 +75,7 @@ cops_load_clusters <- function() {
     ipmi = list(
       execution = "local",
       creds_file = if (!is.null(site$bmc_creds_file) && nzchar(as.character(site$bmc_creds_file[1]))) as.character(site$bmc_creds_file[1]) else "/etc/cops-hpc/bmc_creds.json",
-      interface = "lanplus",
+      interface = "redfish",
       timeout_s = 10,
       max_workers = 24,
       collection_cycle_min = 10
@@ -341,13 +341,14 @@ cops_validate_jobid <- function(jobid) {
   jobid
 }
 
-# --- IPMI power control (single-node) ---------------------------------------
+# --- BMC power control (single-node) -----------------------------------------
 #
-# Runs ipmitool lanplus to a single BMC locally on the COPS management node.  the COPS management node has
-# direct BMC subnet access, so no jumphost or SSH-to-self is needed.
-# Only whitelisted chassis power subcommands are accepted, and the node name
-# is validated before ipmitool runs.  This is intentionally narrow: it is
-# not a generic shell.
+# Runs cops-bmc-redfish against a single BMC locally on the COPS management
+# node (Redfish HTTPS only — there is no LANplus transport in normal COPS
+# operations).  The management node has direct BMC subnet access, so no
+# jumphost or SSH-to-self is needed.  Only whitelisted chassis power
+# subcommands are accepted, and the node name is validated before the helper
+# runs.  This is intentionally narrow: it is not a generic shell.
 
 COPS_POWER_COMMANDS <- c("on" = "Power on", "off" = "Power off",
                         "reset" = "Hard reset", "stat" = "Refresh state")
@@ -1055,12 +1056,13 @@ cops_exporter_slurm_job_script <- function(cluster, jobid) {
   list(ok = FALSE, output = "script not found in exporter response")
 }
 
-cops_slurm_maintain <- function(node, action, reason = "", actor = "",
-                                skip_auth = FALSE) {
+cops_slurm_maintain <- function(node, action, reason = "", actor = "") {
   node <- cops_validate_node(node)
   if (is.null(node)) return(list(ok = FALSE, output = "Invalid node name"))
-  if (!isTRUE(skip_auth) &&
-      !identical(tryCatch(cops_auth_mode(), error = function(e) "LOCKDOWN"),
+  # Drain/resume are operator actions — there is no skip_auth path.  The
+  # API boundary authorizes first; this is the collector-side re-check so
+  # direct invocation stays safe.
+  if (!identical(tryCatch(cops_auth_mode(), error = function(e) "LOCKDOWN"),
                  "NORMAL")) {
     return(list(ok = FALSE, output = "Maintenance operations are locked by authentication policy"))
   }
@@ -1068,9 +1070,8 @@ cops_slurm_maintain <- function(node, action, reason = "", actor = "",
   capability <- if (identical(action, "drain")) "node:drain" else
     if (identical(action, "resume")) "node:resume" else ""
   if (!nzchar(capability)) return(list(ok = FALSE, output = "Invalid maintenance action"))
-  if (!isTRUE(skip_auth) &&
-      (!is.character(actor) || length(actor) != 1L || !nzchar(actor) ||
-       !isTRUE(tryCatch(cops_is_authorized(actor, capability), error = function(e) FALSE)))) {
+  if (!is.character(actor) || length(actor) != 1L || !nzchar(actor) ||
+      !isTRUE(tryCatch(cops_is_authorized(actor, capability), error = function(e) FALSE))) {
     return(list(ok = FALSE, output = "Maintenance action is not authorized"))
   }
   if (isTRUE(cops_cache_time_machine_active())) {
@@ -1128,7 +1129,13 @@ cops_ipmi_power <- function(node, cmd, actor = "", skip_auth = FALSE,
   node <- cops_validate_node(node)
   if (is.null(node)) return(list(ok = FALSE, output = "Invalid node name"))
   if (!cmd %in% names(COPS_POWER_COMMANDS)) return(list(ok = FALSE, output = "Invalid power command"))
-  if (!isTRUE(skip_auth) &&
+  # skip_auth is honored ONLY for read-only "stat": the fleet collector
+  # refreshes power state inside an already-authorized collection cycle,
+  # so a UI maintenance lock must not blank fleet power data.  Control
+  # commands always authorize the actor — this flag can never skip a
+  # power mutation.
+  internal_stat <- isTRUE(skip_auth) && identical(cmd, "stat")
+  if (!internal_stat &&
       !identical(tryCatch(cops_auth_mode(), error = function(e) "LOCKDOWN"),
                  "NORMAL")) {
     return(list(ok = FALSE, output = "Power operations are locked by authentication policy",
@@ -1136,9 +1143,8 @@ cops_ipmi_power <- function(node, cmd, actor = "", skip_auth = FALSE,
   }
 
   if (cmd != "stat") {
-    if (!isTRUE(skip_auth) &&
-        (!is.character(actor) || length(actor) != 1L || !nzchar(actor) ||
-         !isTRUE(tryCatch(cops_is_authorized(actor, "bmc:power"), error = function(e) FALSE)))) {
+    if (!is.character(actor) || length(actor) != 1L || !nzchar(actor) ||
+        !isTRUE(tryCatch(cops_is_authorized(actor, "bmc:power"), error = function(e) FALSE))) {
       return(list(ok = FALSE, output = "Power action is not authorized."))
     }
     decision <- cops_power_live_decision(node)
@@ -1162,7 +1168,8 @@ cops_ipmi_power <- function(node, cmd, actor = "", skip_auth = FALSE,
     if (is.null(key)) return(list(ok = FALSE, output = "Node not in trusted inventory"))
   }
 
-  # Map power commands to ipmitool chassis power commands
+  # Map power commands to chassis power subcommands (helper translates to
+  # Redfish ComputerSystem.Reset; `status` reads PowerState).
   ipmi_cmd <- switch(cmd,
     "on"     = "on",
     "off"    = "off",
@@ -1184,8 +1191,9 @@ cops_ipmi_power <- function(node, cmd, actor = "", skip_auth = FALSE,
     return(list(ok = FALSE, output = "BMC credential file unavailable"))
   }
 
-  # Reuse the collector's IPMI command builder: it tries configured profiles
-  # in order, exports IPMI_PASSWORD for ipmitool -E, and returns only stdout.
+  # Reuse the collector's BMC command builder: the helper tries configured
+  # profiles in order over Redfish HTTPS; the password never transits argv
+  # or the R session.
   subcmd <- paste("chassis power", ipmi_cmd)
   res <- executor(cops_ipmi_cmd(bmc_ip, creds_file, subcmd, key),
                   timeout = if (is.null(timeout)) COPS_CONFIG$ssh_timeout else timeout)
@@ -1195,7 +1203,7 @@ cops_ipmi_power <- function(node, cmd, actor = "", skip_auth = FALSE,
   }
   ok <- res$status == 0L && !grepl("error|fail|invalid|unable", output, ignore.case = TRUE)
   list(ok = ok,
-       command = paste("ipmitool power", cmd, key),
+       command = paste("redfish power", cmd, key),
        output = output,
        state = if (ok) cops_ipmi_power_state(output,
                                              if (is.character(res$stderr) && length(res$stderr) > 0) res$stderr[1] else "") else "unknown",
@@ -1717,6 +1725,19 @@ cops_session_assertion_token <- function() {
   if (is.character(val) && length(val) == 1L && nzchar(val)) val else ""
 }
 
+#' Shared secret for a service:<name> actor (COPS_SERVICE_KEY >
+#' site$service_key_file contents > documented default path).
+cops_service_key <- function() {
+  key <- Sys.getenv("COPS_SERVICE_KEY", "")
+  if (nzchar(key)) return(trimws(key))
+  path <- tryCatch(cops_site()$service_key_file, error = function(e) "")
+  if (!nzchar(path)) path <- "/etc/cops-hpc-ops/service.key"
+  key <- tryCatch(
+    paste(readLines(path, warn = FALSE), collapse = ""),
+    error = function(e) "")
+  trimws(key)
+}
+
 #' Raw HMAC key shared with bin/cops-api for actor assertions
 #' (COPS_ACTOR_KEY_FILE > site$actor_key_file > the documented default).
 cops_actor_key <- function() {
@@ -1734,18 +1755,21 @@ cops_actor_key <- function() {
 #' Mint an X-COPS-Actor-Assertion value — the service-side counterpart of
 #' X-COPS-Session for contexts with no Shiny session (refresh service,
 #' headless workers).  The HMAC binds the actor to this exact request:
-#' username, optional session hash, issued/expiry, method, path, and the
-#' sha256 of the raw JSON body — so a captured assertion cannot be replayed
-#' against a different command or payload.  Format must match the
-#' _actor_assertion_user() validator in bin/cops-api.
+#' username, optional session hash, issued/expiry, a single-use jti,
+#' method, path, and the sha256 of the raw JSON body — so a captured
+#' assertion cannot be replayed against a different command or payload,
+#' and cannot be replayed at all once its jti is consumed.  Format must
+#' match the _actor_assertion_user() validator in bin/cops-api.
 cops_actor_assertion <- function(username, method, path, body_raw = charToRaw("{}"),
                                  session_hash = "", ttl = 120) {
   key <- cops_actor_key()
   if (!nzchar(key)) return("")
   now <- as.numeric(Sys.time())
+  # CSPRNG jti — the API consumes each jti once (replay is refused).
+  jti <- as.character(openssl::sha256(openssl::rand_bytes(24)))
   claims <- list(
     u = username, sid = session_hash,
-    iat = floor(now), exp = floor(now + ttl),
+    iat = floor(now), exp = floor(now + ttl), jti = jti,
     m = toupper(method), p = path,
     b = as.character(openssl::sha256(body_raw)))
   payload <- jsonlite::toJSON(claims, auto_unbox = TRUE)
@@ -1758,7 +1782,7 @@ cops_actor_assertion <- function(username, method, path, body_raw = charToRaw("{
 }
 
 cops_transport_http <- function(args, actor = "", reason = "", timeout = NULL,
-                                base = NULL) {
+                                base = NULL, payload = NULL) {
   base <- sub("/+$", "", trimws(
     if (length(base) && nzchar(as.character(base)[1L]))
       as.character(base)[1L] else cops_or_dash(COPS_CONFIG$api_base, "")))
@@ -1766,9 +1790,10 @@ cops_transport_http <- function(args, actor = "", reason = "", timeout = NULL,
   url <- paste0(base, "/api/v1/commands")
   command <- as.character(args[1])
   rest <- if (length(args) > 1L) as.list(as.character(args[-1L])) else list()
-  body <- jsonlite::toJSON(list(command = command, args = rest,
-                                reason = as.character(reason)[1]),
-                           auto_unbox = TRUE, null = "null")
+  req <- list(command = command, args = rest,
+              reason = as.character(reason)[1])
+  if (!is.null(payload)) req$payload <- payload
+  body <- jsonlite::toJSON(req, auto_unbox = TRUE, null = "null")
 
   headers <- c("Content-Type" = "application/json", "Accept" = "application/json",
                "Expect" = "")  # suppress libcurl 100-continue waits
@@ -1780,7 +1805,16 @@ cops_transport_http <- function(args, actor = "", reason = "", timeout = NULL,
   sess_tok <- cops_session_assertion_token()
   if (nzchar(sess_tok)) headers[["X-COPS-Session"]] <- sess_tok
   if (!nzchar(actor)) actor <- Sys.getenv("COPS_API_ACTOR", "")
-  if (nzchar(actor) && !nzchar(sess_tok)) headers[["X-COPS-Actor"]] <- actor
+  if (nzchar(actor) && !nzchar(sess_tok)) {
+    headers[["X-COPS-Actor"]] <- actor
+    # A service:<name> actor must prove the configured principal secret —
+    # the name alone is refused by the API.  The credential comes from
+    # COPS_SERVICE_KEY / the site key file, never from the caller.
+    if (grepl("^service:", actor)) {
+      skey <- cops_service_key()
+      if (nzchar(skey)) headers[["X-COPS-Service-Key"]] <- skey
+    }
+  }
 
   timeout_s <- if (is.null(timeout)) COPS_CONFIG$ssh_timeout else timeout
   handle <- curl::new_handle(timeout = max(5, timeout_s))
@@ -1825,14 +1859,26 @@ cops_error <- function(status, message, detail = NULL) {
 #' infrastructure failure, so the UI can render a normalized message instead of
 #' an SSH transcript.
 cops_call <- function(command, args = character(0), reason = "", actor = "", timeout = NULL,
-                      base = NULL) {
+                      base = NULL, payload = NULL) {
   stopifnot(is.character(command), length(command) == 1)
   argv <- c(command, args)
+  payload_file <- NULL
+  if (!is.null(payload) &&
+      !(nzchar(cops_or_dash(base, "")) || nzchar(COPS_CONFIG$api_base))) {
+    # Local/SSH transport: payload commands consume a JSON file path as
+    # args[1] — same contract dispatch_payload() uses on the API side.
+    payload_file <- tempfile("cops-payload-", fileext = ".json")
+    on.exit(unlink(payload_file), add = TRUE)
+    writeLines(jsonlite::toJSON(payload, auto_unbox = TRUE, null = "null"),
+               payload_file)
+    Sys.chmod(payload_file, "0600")
+    argv <- c(command, payload_file, args)
+  }
 
   result <- tryCatch(
     if (nzchar(cops_or_dash(base, "")) || nzchar(COPS_CONFIG$api_base))
       cops_transport_http(argv, actor = actor, reason = reason,
-                          timeout = timeout, base = base)
+                          timeout = timeout, base = base, payload = payload)
     else cops_transport_ssh(argv),
     error = function(e) list(lines = character(0), status = -1L,
                              message = conditionMessage(e))
@@ -1865,6 +1911,68 @@ cops_call <- function(command, args = character(0), reason = "", actor = "", tim
   cops_error(if (!is.null(err$status)) err$status else "command_failed",
             if (!is.null(err$message)) err$message else "Backend reported an error",
             err$field)
+}
+
+# --- privilege-separated auth/admin writes -----------------------------------
+# These run through the API so the unprivileged UI process never writes the
+# authorization DB or the registry.  `auth-admin` requires the auth.admin
+# capability; `auth-password-change` is credentialed by the one-time change
+# token inside the payload; asset lifecycle ops require identity.manage.
+
+#' Run an authorization-DB admin operation via the API.
+#' `op` is one of the cops-collect auth-admin ops; `params` is its payload.
+cops_api_auth_admin <- function(op, params = list(), actor = "",
+                                reason = "") {
+  cops_call("auth-admin", actor = actor, reason = reason,
+            payload = c(list(op = as.character(op)[1]), params))
+}
+
+#' Complete a forced password change via the API (credentialed by the
+#' change token — the caller may not have a session yet).
+#' Same contract as cops_auth_complete_password_change(): the session
+#' token string on success, or a diagnostic message string on failure.
+cops_api_auth_password_change <- function(change_token, new_password,
+                                          confirmation,
+                                          source_ip = "", user_agent = "") {
+  res <- tryCatch(
+    cops_call("auth-password-change",
+              payload = list(change_token = change_token,
+                             new_password = new_password,
+                             confirm_password = confirmation)),
+    error = function(e) cops_error("backend_unreachable",
+                                   conditionMessage(e)))
+  if (isTRUE(res$ok) && is.list(res$data) &&
+      nzchar(cops_or_dash(res$data$session_token, "")))
+    return(as.character(res$data$session_token))
+  cops_or_dash(res$error$message, "Password change failed")
+}
+
+#' Self-service temporary-password request via the API (public surface —
+#' the payload carries no credential, the backend rate-limits and answers
+#' generically).  Returns the public result string.
+cops_api_auth_temporary_password <- function(username, purpose = "initial",
+                                             source_ip = "") {
+  res <- tryCatch(
+    cops_call("auth-temporary-password",
+              payload = list(username = username, purpose = purpose,
+                             source_ip = source_ip)),
+    error = function(e) cops_error("backend_unreachable",
+                                   conditionMessage(e)))
+  if (isTRUE(res$ok) && is.list(res$data) &&
+      nzchar(cops_or_dash(res$data$result, "")))
+    return(as.character(res$data$result)[1])
+  cops_or_dash(res$error$message, "REQUEST_ACCEPTED")
+}
+
+#' Asset lifecycle writes via the API (identity.manage).
+cops_api_asset_retire <- function(asset_id, actor = "", reason = "") {
+  cops_call("asset-retire", actor = actor, reason = reason,
+            payload = list(asset_id = as.character(asset_id)[1]))
+}
+
+cops_api_asset_recommission <- function(asset_id, actor = "", reason = "") {
+  cops_call("asset-recommission", actor = actor, reason = reason,
+            payload = list(asset_id = as.character(asset_id)[1]))
 }
 
 #' First line that is not part of the shared SSH login banner.
@@ -1962,10 +2070,11 @@ cops_api_async_start <- function(command, args, tag, node = NULL, timeout = 180,
   out <- paste0(base, ".out")
   err <- paste0(base, ".err")
   pidfile <- paste0(base, ".pid")
+  # Identity goes in validated headers only — the body's actor field is
+  # never trusted by the API.
   body <- jsonlite::toJSON(
     list(command = command,
-         args = as.list(as.character(args)),
-         actor = as.character(actor)[1]),
+         args = as.list(as.character(args))),
     auto_unbox = TRUE, null = "null")
   headers <- "Content-Type: application/json"
   token <- cops_api_token()
@@ -1973,8 +2082,14 @@ cops_api_async_start <- function(command, args, tag, node = NULL, timeout = 180,
   sess_tok <- cops_session_assertion_token()
   if (nzchar(sess_tok))
     headers <- c(headers, paste0("X-COPS-Session: ", sess_tok))
-  if (nzchar(actor) && !nzchar(sess_tok))
+  if (nzchar(actor) && !nzchar(sess_tok)) {
     headers <- c(headers, paste0("X-COPS-Actor: ", actor))
+    if (grepl("^service:", actor)) {
+      skey <- cops_service_key()
+      if (nzchar(skey))
+        headers <- c(headers, paste0("X-COPS-Service-Key: ", skey))
+    }
+  }
   header_args <- paste(sprintf("-H %s", shQuote(headers)), collapse = " ")
   url <- paste0(api_base, "/api/v1/commands")
   # Frame the response between the shared sentinels so cops_extract_json()

@@ -31,7 +31,7 @@
   "ipmi": {
     "execution": "local",
     "creds_file": "",
-    "interface": "lanplus",
+    "interface": "redfish",
     "timeout_s": 10,
     "max_workers": 64
   },

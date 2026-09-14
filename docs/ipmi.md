@@ -1,4 +1,4 @@
-# BMC / Redfish / IPMI Collection
+# BMC / Redfish Collection
 
 > [← Back to README](../README.md)
 
@@ -6,65 +6,58 @@
 
 BMC collection is out-of-band and independent of node OS telemetry.
 
-COPS uses two BMC-side mechanisms:
-
-1. **Redfish HTTPS** for supported telemetry/resources.
-2. **`ipmitool -I lanplus` from `<COPS_MGMT>`** as the compatibility/fallback path and for current power/SOL workflows.
+All management-side BMC traffic uses **Redfish HTTPS** through
+`bin/cops-bmc-redfish`, a session-less Redfish client executed on
+`<COPS_MGMT>`. There is no network IPMI/LANplus transport: a capability the
+BMC does not expose over Redfish reports an explicit
+`REDFISH_UNAVAILABLE`/`UNSUPPORTED` state.
 
 Normal BMC collection does not require SSH to the compute node.
 
 See [Data Acquisition and Command Execution](data-acquisition.md) for the complete execution matrix.
 
-## Redfish telemetry
+## The Redfish helper
 
-Where the firmware exposes the required resources, COPS queries paths such as:
+`bin/cops-bmc-redfish` is invoked as:
 
-```text
-/redfish/v1/Systems
-/redfish/v1/Systems/<system>
-<chassis>/Thermal
-<manager resource>
+```bash
+python3 bin/cops-bmc-redfish --creds <bmc_creds.json> --node <host> <bmc_ip> <subcmd>...
+```
+
+It reads the credential file itself, honors the configured credential
+profiles (remembered per-node profile first; auth failure tries the next
+profile, transport failure stops immediately), and emits
+ipmitool-compatible text on stdout so the existing R parsers are unchanged.
+
+Subcommands cover the surface the old `ipmitool` reads did:
+
+```bash
+power status|on|off|cycle|reset     # PowerState / ResetType
+sensors | sdr | temp                # chassis Thermal/Power resources
+fru                                 # system identity
+sel elist | sel clear               # LogServices SEL entries
+mc info                             # manager / firmware info
+sweep                               # bounded connectivity probe
 ```
 
 Redfish can provide:
 
-- current power state
+- current power state and power actions
 - temperatures and fans
 - product/model/serial information
 - manufacturer
 - management-controller firmware
+- SEL entries and SEL clear
 
-Redfish availability varies by BMC generation/vendor. Missing Redfish resources do not justify inventing values.
-
-## LANplus fallback
-
-When Redfish cannot supply the required evidence, `ipmitool` executes locally on `<COPS_MGMT>`, which has direct network access to BMC subnets.
-
-Typical reads are:
-
-```bash
-ipmitool ... chassis power status
-ipmitool ... sdr list
-ipmitool ... sdr type temperature
-ipmitool ... fru print 0
-ipmitool ... sel elist last 50
-ipmitool ... mc info
-```
-
-The application frontend never directly executes `ipmitool`.
+Redfish availability varies by BMC generation/vendor. Missing Redfish
+resources produce an explicit unavailable/unsupported state — COPS never
+invents values and never falls back to network IPMI.
 
 ## Credential handling
 
-BMC credentials live in the configured root-only credential file outside git.
-
-The password is supplied through the environment:
-
-```bash
-IPMI_PASSWORD=...
-ipmitool -I lanplus -H <bmc> -U <user> -E ...
-```
-
-Never use `-P`; it exposes the password in process arguments.
+BMC credentials live in the configured root-only credential file outside
+git. The helper reads them directly; passwords never appear on argv, in
+output, or in logs.
 
 Credential material must not appear in:
 
@@ -75,35 +68,23 @@ Credential material must not appear in:
 - logs/audit text
 - rack/inventory CSVs
 
-## Current power actions
+## Power actions
 
-The current power executor is local LANplus on `<COPS_MGMT>`.
+The power executor runs through `cops-bmc-redfish` on `<COPS_MGMT>`;
+`power on|off|cycle|reset` map to the Redfish `ResetType` action and
+`power status` to `PowerState`.
 
-Supported command shapes include:
-
-```bash
-ipmitool ... chassis power on
-ipmitool ... chassis power off
-ipmitool ... chassis power reset
-ipmitool ... chassis power cycle
-ipmitool ... chassis power status
-```
-
-Do **not** describe current power mutation as Redfish-first. Redfish is used in collection where supported; the current action executor reuses the LANplus/IPMI command builder.
-
-Power mutation remains protected by the higher-level safety boundary: exact authorization, LIVE/fresh scheduler evidence, drain/job checks where required, confirmation binding, and audit.
+Power mutation remains protected by the higher-level safety boundary:
+exact authorization, LIVE/fresh scheduler evidence, drain/job checks where
+required, confirmation binding, and audit.
 
 ## SEL
 
 ### Bulk OOB SEL
 
-The fleet/BMC collector uses a bounded recent window:
-
-```bash
-ipmitool ... sel elist last 50
-```
-
-The result is a recent window, not a lifetime SEL count.
+`bin/cops-sel-oob` drives bounded recent-window SEL collection and
+clear-with-verify operations through the Redfish helper. The result is a
+recent window, not a lifetime SEL count.
 
 ### Live in-band SEL
 
@@ -114,23 +95,25 @@ GET /api/v1/sel
 POST /api/v1/sel/clear
 ```
 
-Clear is token-gated and verified. This replaced the normal runtime SSH/pdsh in-band SEL fan-out.
-
-### OOB SEL utility
-
-`bin/cops-sel-oob` remains available for direct BMC LANplus SEL operations where appropriate.
+Clear is token-gated and verified. This replaced the normal runtime
+SSH/pdsh in-band SEL fan-out.
 
 ## SOL
 
-Serial-over-LAN remains a BMC/IPMI operation. The helper runs `ipmitool sol ...` locally on `<COPS_MGMT>` inside the controlled console workflow, using the root-only credential source and environment-based password handling.
+Serial-over-LAN remains a BMC console workflow inside the controlled
+console feature, using the root-only credential source.
 
 ## Legacy in-band IPMI
 
-Older pdsh/SSH in-band IPMI paths may remain in the codebase for explicit fallback or compatibility. They are not the normal BMC architecture and cannot serve powered-off systems.
+The Target Agent's node-local hardware path may use local in-band IPMI
+(`-I open`) where configured — that is node-local transport, not a
+network protocol. Older pdsh/SSH in-band IPMI paths may remain for
+explicit fallback or compatibility; they cannot serve powered-off systems.
 
 ## Failure semantics
 
-- Redfish/IPMI timeout or authentication failure remains a current BMC failure.
+- Redfish timeout, authentication failure, or missing capability remains a
+  current BMC failure (`REDFISH_UNAVAILABLE`/`UNSUPPORTED`).
 - Exporter/OS success does not rewrite the BMC power observation.
 - Last-known power may be retained as explicitly historical context only.
 - Last-known state cannot satisfy a current safety interlock.

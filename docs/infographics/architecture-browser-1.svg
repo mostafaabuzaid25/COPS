@@ -19,6 +19,6 @@
 <tspan x="20" dy="18">   |</tspan>
 <tspan x="20" dy="18">   +-- HTTPS ----------------------------&gt; BMC Redfish</tspan>
 <tspan x="20" dy="18">   |</tspan>
-<tspan x="20" dy="18">   +-- local ipmitool -I lanplus --------&gt; BMC RMCP+</tspan>
+<tspan x="20" dy="18">   +-- local Redfish HTTPS --------&gt; BMC</tspan>
 </text>
 </svg>

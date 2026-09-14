@@ -44,9 +44,12 @@ ROLES="compute management cluster-head cluster-login cpu gpu storage smp oob dtn
 
 is_role() { case " $ROLES " in *" $1 "*) return 0 ;; esac; return 1; }
 
+# Two separate credentials: repo-* unlocks the package index, enr-*
+# authorizes enrollment.  Neither substitutes for the other.
 for a in "$@"; do
     case "$a" in
-        repo-*|enr-*) KEY="$a" ;;
+        repo-*) KEY="$a" ;;
+        enr-*)  ENROLL_TOKEN="$a" ;;
     esac
     is_role "$a" && ROLE="$a"
 done
@@ -54,6 +57,7 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --server)  SERVER="$2"; shift 2 ;;
         --key)     KEY="$2"; shift 2 ;;
+        --enroll-token) ENROLL_TOKEN="$2"; shift 2 ;;
         --ca)      CA_FILE="$2"; shift 2 ;;
         --version) PIN_VER="$2"; shift 2 ;;  # exact package version to install
         --upgrade) UPGRADE=1; shift ;;      # in-place update, keep enrollment
@@ -104,9 +108,10 @@ fi
 
 if [ -z "$KEY" ]; then
     log "no repo key — mint one in Agent Management, then:"
-    log "  curl -fsSLk $SERVER/install.sh | bash -s -- <repo-key> [role]"
+    log "  curl -fsSLk $SERVER/install.sh | bash -s -- <repo-key> [<enr-token>] [role]"
     exit 2
 fi
+ENROLL_TOKEN="$(printf '%s' "${ENROLL_TOKEN:-}" | tr -d '[:space:]')"
 
 # Auto-detect platform before installing: a VM guest never wants the
 # bare-metal collector surface.  Explicit role always wins; 'auto' lets
@@ -269,9 +274,19 @@ if [ "$UPGRADE" = 1 ]; then
     systemctl is-active --quiet cops-updater \
         || { log "cops-updater not active after restart"; exit 1; }
 elif [ -n "$ROLE" ]; then
-    log "enrolling (role=$ROLE)"
+    # Enrollment needs its own credential — the repo key alone installs
+    # packages but cannot enroll.  Without enr-* the node stays unenrolled
+    # and `cops-agent setup <role> --enrollment-token <enr-*>` finishes it.
+    ENR_ARG=""
+    [ -n "$ENROLL_TOKEN" ] && ENR_ARG="--enrollment-token $ENROLL_TOKEN"
+    if [ -z "$ENROLL_TOKEN" ]; then
+        log "no enr-* token — installing packages only; enroll later with:"
+        log "  cops-agent setup $ROLE --enrollment-token <enr-*>"
+    else
+        log "enrolling (role=$ROLE)"
+    fi
     cops-agent setup "$ROLE" --non-interactive \
-        --server "$SERVER" $CA_ARG || { log "setup FAILED"; exit 1; }
+        --server "$SERVER" $CA_ARG $ENR_ARG || { log "setup FAILED"; exit 1; }
     chown -R root:root /var/lib/cops-agent /etc/cops-agent 2>/dev/null
     systemctl disable --now cops-exporter 2>/dev/null
     systemctl enable --now cops-updater cops-agent \

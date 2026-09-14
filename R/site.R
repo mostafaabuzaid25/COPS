@@ -37,6 +37,7 @@ COPS_SITE_DEFAULTS <- list(
   racks_file = "",
   bmc_map_file = "",
   auth_db = "/var/lib/cops-auth/auth.sqlite",
+  auth_runtime_db = "/var/lib/cops-auth/runtime.sqlite",
   auth_mode_file = "/var/lib/cops-auth/control/auth-mode.json",
   audit_log = "/var/log/cops-hpc-ops/audit.log",
   sel_archive_dir = "/var/lib/cops/sel-archive",
@@ -79,6 +80,11 @@ COPS_SITE_DEFAULTS <- list(
   api_base = "http://127.0.0.1:8000",
   api_token_file = "/etc/cops-hpc-ops/api.token",
   exporter_token_file = "/etc/cops-hpc-ops/exporter.token",
+  # Configured service principals (name -> secret_sha256 + fixed
+  # capability set) and the shared secret a headless R service presents
+  # as X-COPS-Service-Key.
+  service_principals_file = "/etc/cops-hpc-ops/service-principals.json",
+  service_key_file = "/etc/cops-hpc-ops/service.key",
   collector_command = "",
   ssh_timeout = 180,
   # Edge listener (agent enrollment/pip index) advertised to nodes; the private
@@ -144,6 +150,7 @@ cops_site_env <- function() {
     racks_file = Sys.getenv("COPS_RACKS_FILE", Sys.getenv("COPS_RACKS", "")),
     bmc_map_file = Sys.getenv("COPS_BMC_MAP_FILE", ""),
     auth_db = Sys.getenv("COPS_AUTH_DB", ""),
+    auth_runtime_db = Sys.getenv("COPS_AUTH_RUNTIME_DB", ""),
     auth_mode_file = Sys.getenv("COPS_AUTH_MODE_FILE", ""),
     audit_log = Sys.getenv("COPS_AUDIT_LOG", ""),
     sel_archive_dir = Sys.getenv("COPS_SEL_ARCHIVE_DIR", ""),
@@ -179,6 +186,8 @@ cops_site_env <- function() {
     ssh_timeout = as.numeric(Sys.getenv("COPS_SSH_TIMEOUT", "0")),
     agent_update_ssh_fallback = Sys.getenv("COPS_AGENT_UPDATE_SSH_FALLBACK", ""),
     actor_key_file = Sys.getenv("COPS_ACTOR_KEY_FILE", ""),
+    service_principals_file = Sys.getenv("COPS_SERVICE_PRINCIPALS_FILE", ""),
+    service_key_file = Sys.getenv("COPS_SERVICE_KEY_FILE", ""),
     mgmt_edge = Sys.getenv("COPS_MGMT_EDGE", Sys.getenv("COPS_AGENT_EDGE", "")),
     mgmt_priv_domain = Sys.getenv("COPS_MGMT_PRIV_DOMAIN", ""),
     config_dir = Sys.getenv("COPS_CONFIG_DIR", ""),

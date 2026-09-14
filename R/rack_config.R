@@ -653,20 +653,11 @@ cops_load_local_racks <- function(path) {
     }
     if (overlap) next
 
-    # Duplicate vertical-PDU bay claims are visible: the first claim wins,
-    # later rows are quarantined and the bay records the conflict.  An
-    # unverified PDU (bay="") never collides — it holds no bay at all.
-    bay_conflict <- ""
-    if (is_zero_u && nzchar(bay)) {
-      bocc <- bay_occupancy[[rack]]
-      if (!is.null(bocc) && !is.null(bocc[[bay]])) {
-        bay_conflict <- bocc[[bay]]$device
-        quarantine(line_no, rack, ru_raw, device, sprintf(
-          "'%s' claims PDU bay %s already held by '%s' in %s",
-          device, bay, bay_conflict, rack))
-        next
-      }
-    }
+    # Duplicate vertical-PDU bay claims: NO claimant wins — every device
+    # claiming a contested rack+bay is marked PDU_BAY_CONFLICT and the bay
+    # gets no authoritative owner (post-pass below, since all rows must be
+    # seen first).  An unverified PDU (bay="") never collides — it holds
+    # no bay at all.
 
     dev <- list(device = device, ru = ru, height = height,
                 kind = kind, is_server = is_server, bay = bay,
@@ -684,7 +675,8 @@ cops_load_local_racks <- function(path) {
     if (is_zero_u) {
       if (nzchar(bay)) {
         if (is.null(bay_occupancy[[rack]])) bay_occupancy[[rack]] <- list()
-        bay_occupancy[[rack]][[bay]] <- dev
+        bay_occupancy[[rack]][[bay]] <- c(bay_occupancy[[rack]][[bay]],
+                                         device)
       }
     } else {
       for (offset in 0:(height - 1)) {
@@ -703,6 +695,36 @@ cops_load_local_racks <- function(path) {
         placement_status = dev$placement_status,
         cluster = cops_rack_text(parsed$cluster[i]),
         node_class = tolower(cops_rack_text(parsed$node_class[i])))
+    }
+  }
+
+  # Resolve contested PDU bays: when two or more PDUs claim the same
+  # rack+bay, EVERY claimant is marked PDU_BAY_CONFLICT and the bay has no
+  # authoritative owner.  The rack still renders; only the contested PDUs
+  # are flagged — unrelated devices are untouched.
+  for (rack_name in names(bay_occupancy)) {
+    claims <- bay_occupancy[[rack_name]]
+    for (bay_id in names(claims)) {
+      claimants <- unique(claims[[bay_id]])
+      if (length(claimants) < 2L) next
+      entry <- racks[[rack_name]]
+      if (is.null(entry)) next
+      entry$bay_conflicts <- unique(c(
+        entry$bay_conflicts %||% character(0), bay_id))
+      for (j in seq_along(entry$devices)) {
+        d <- entry$devices[[j]]
+        if (d$device %in% claimants && identical(d$bay, bay_id)) {
+          d$placement_status <- "PDU_BAY_CONFLICT"
+          entry$devices[[j]] <- d
+          if (!is.null(device_rack[[d$device]]))
+            device_rack[[d$device]]$placement_status <- "PDU_BAY_CONFLICT"
+        }
+      }
+      racks[[rack_name]] <- entry
+      issues <- c(issues, sprintf(
+        "rack %s PDU bay %s claimed by %d devices: %s",
+        rack_name, bay_id, length(claimants),
+        paste(claimants, collapse = ", ")))
     }
   }
 
@@ -871,12 +893,22 @@ cops_merge_local_racks <- function(data, local_layout) {
              entry$devices %||% list()),
       function(d) cops_or_dash(d$device, ""), "")
 
+    # Contested bays: every claimant is PDU_BAY_CONFLICT — surface the
+    # names so the UI can flag the bay as having no authoritative owner.
+    pdu_bay_conflicts <- vapply(
+      Filter(function(d) identical(cops_or_dash(d$kind, ""), "pdu") &&
+               identical(cops_or_dash(d$placement_status, "PLACED"),
+                         "PDU_BAY_CONFLICT"),
+             entry$devices %||% list()),
+      function(d) cops_or_dash(d$device, ""), "")
+
     rack_views[[rack_name]] <- list(
       rack = rack_name,
       height = entry$height,
       slots = slots,
       pdu_slots = pdu_slots,
       pdu_bay_required = pdu_bay_required[nzchar(pdu_bay_required)],
+      pdu_bay_conflicts = pdu_bay_conflicts[nzchar(pdu_bay_conflicts)],
       server_count = entry$server_count,
       free_units = entry$free_units,
       power_w = if (power_known > 0) power_w else NULL,

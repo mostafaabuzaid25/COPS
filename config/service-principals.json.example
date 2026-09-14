@@ -1,0 +1,21 @@
+{
+  "_comment": [
+    "Service principals for COPS headless/internal flows.",
+    "Install at /etc/cops-hpc-ops/service-principals.json (mode 0600).",
+    "Each entry: secret_sha256 = sha256 hex of the service credential the",
+    "caller presents in X-COPS-Service-Key; capabilities = the fixed COPS",
+    "capability set the principal may exercise.  A name absent from this",
+    "file carries NO authority — callers cannot invent service identities.",
+    "",
+    "Generate a credential + hash:",
+    "  k=$(openssl rand -hex 32); echo \"key=$k\"",
+    "  printf '%s' \"$k\" | sha256sum",
+    "",
+    "edge-read authorizes the agent-edge read-only command surface",
+    "(agent-list / agent-get / agent-resolve) for remote UI instances."
+  ],
+  "edge-read": {
+    "secret_sha256": "REPLACE_WITH_SHA256_OF_SERVICE_KEY",
+    "capabilities": ["agent:read", "identity:read"]
+  }
+}

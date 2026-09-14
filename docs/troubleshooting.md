@@ -128,22 +128,24 @@ BMC collection/power reports authentication failure, unknown power, or inability
 ### Verify from management host
 
 ```bash
-IPMI_PASSWORD='<password>' ipmitool -I lanplus -H <bmc-ip> -U <user> -E chassis power status
+python3 bin/cops-bmc-redfish --creds /etc/cops-hpc/bmc_creds.json --node <node> <bmc-ip> power status
 ```
 
 Common causes:
 
 - wrong credential profile or node/profile affinity;
 - locked BMC user;
-- vendor cipher/session compatibility;
-- network/UDP 623 blockage;
+- Redfish disabled or not exposed by the BMC firmware;
+- network/TCP 443 blockage to the BMC;
 - BMC firmware/controller issue.
 
-Some BMCs emit generic “Unable to establish IPMI session” text for credential failures as well as network failures. Correlate with direct tests before classifying.
+A `REDFISH_UNAVAILABLE` result means the helper could not complete the
+request — check the stderr detail for whether the failure was transport
+(unreachable/refused/timeout) or authentication (all profiles rejected).
+There is no LANplus fallback; if the BMC does not offer Redfish, the
+capability is reported as unsupported.
 
-Never put the password in `-P`.
-
-## Redfish unavailable but LANplus works
+## Redfish unavailable
 
 Redfish support varies by vendor/generation. Check:
 
@@ -210,7 +212,7 @@ Current in-band SEL path uses exporter HTTP:
 curl -sS http://<node>:3835/api/v1/sel
 ```
 
-SEL clear is token-gated. If live in-band SEL is unavailable, OOB BMC collection can still provide bounded SEL evidence through local LANplus where supported.
+SEL clear is token-gated. If live in-band SEL is unavailable, OOB BMC collection can still provide bounded SEL evidence through the Redfish helper (`cops-sel-oob`) where the BMC exposes it.
 
 ## Network topology missing interfaces
 

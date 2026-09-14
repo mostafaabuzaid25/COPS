@@ -34,7 +34,8 @@ COPS_INVENTORY_PROFILES <- c(
   "vm-guest", "hypervisor", "generic", "auto"
 )
 
-COPS_BMC_STATES <- c("lanplus", "open", "redfish", "unknown", "bmc_unreachable", "-")
+COPS_BMC_STATES <- c("lanplus", "open", "redfish", "redfish_unavailable",
+                     "unsupported", "unknown", "bmc_unreachable", "-")
 COPS_DEFAULT_RACK_HEIGHT <- 42L
 
 COPS_BMC_IPV4_RE <- paste0(
@@ -550,7 +551,8 @@ cops_inventory_validate <- function(path, rack_heights = list(), ru_is_top = NUL
     } else if (!(bmc_check %in% COPS_BMC_STATES)) {
       issues <- cops_issue(issues, "warning", row$line_no, hostname, "bmc_check",
                           sprintf("unknown BMC CHECK value '%s'", row$bmc_check))
-    } else if (bmc_check %in% c("lanplus", "bmc_unreachable")) {
+    } else if (bmc_check %in% c("lanplus", "redfish", "redfish_unavailable",
+                                "bmc_unreachable")) {
       if (!nzchar(bmc_ip)) {
         issues <- cops_issue(issues, "error", row$line_no, hostname, "bmc_ip",
                             sprintf("BMC CHECK '%s' requires BMC IP", bmc_check))

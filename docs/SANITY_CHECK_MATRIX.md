@@ -8,8 +8,8 @@ This matrix records the expected architectural boundaries after the API-first mi
 |---|---|---|---|---|
 | Node telemetry | HTTP exporter is the default fleet transport | `cops_collect_nodes()` invokes `bin/cops-collect-http`; missed exporters become explicit missing/failed evidence | PASS | `R/collect.R`, `bin/cops-collect-http` |
 | Legacy SSH collection | Never a silent normal fallback | Only explicit `COPS_USE_HTTP_COLLECTOR=0` or `COPS_LEGACY_SSH_FALLBACK=1` enters legacy SSH/IPMI worker path | PASS | `R/collect.R` |
-| BMC telemetry | Redfish where supported, local LANplus fallback | BMC network is reached from `<COPS_MGMT>`; `ipmitool` fallback uses local LANplus | PASS | `R/collect.R`, `bin/cops-collect-one-node`, `R/services/bmc_service.R` |
-| BMC power | Current action transport accurately documented | Power executor uses local `ipmitool chassis power ...`; docs no longer claim Redfish-first mutation | PASS | `R/api_client.R`, `R/services/bmc_service.R` |
+| BMC telemetry | Redfish HTTPS only — no LANplus path | BMC network is reached from `<COPS_MGMT>` via `bin/cops-bmc-redfish`; missing Redfish capability reports `REDFISH_UNAVAILABLE` | PASS | `R/collect.R`, `bin/cops-collect-one-node`, `bin/cops-bmc-redfish`, `R/services/bmc_service.R` |
+| BMC power | Redfish `ResetType` via the helper | Power executor runs `cops-bmc-redfish power ...` from `<COPS_MGMT>` | PASS | `R/api_client.R`, `R/services/bmc_service.R`, `bin/cops-bmc-redfish` |
 | Slurm collection | HTTP to head-node exporter, local CLI on head | `GET /slurm`; exporter locally runs `sinfo`/`scontrol`/`squeue`/`sacct` | PASS | `bin/cops-exporter`, `R/collect.R` |
 | Slurm maintenance | Token-gated exporter action | Drain uses `State=DRAIN`; resume uses `State=UNDRAIN` | PASS | `bin/cops-exporter`, `R/services/slurm_service.R` |
 | GPU | HTTP exporter; local GPU command | `/api/v1/gpu` executes local bounded `nvidia-smi`; no normal SSH required | PASS | `bin/cops-exporter` |

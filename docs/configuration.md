@@ -87,7 +87,7 @@ A typical configuration may still contain sections such as:
   "ipmi": {
     "execution": "local",
     "creds_file": "/etc/cops-hpc/bmc_creds.json",
-    "interface": "lanplus",
+    "interface": "redfish",
     "timeout_s": 10,
     "max_workers": 24
   },
@@ -99,7 +99,7 @@ A typical configuration may still contain sections such as:
 
 Interpretation:
 
-- `ipmi.max_workers` controls bounded BMC/LANplus/related concurrency.
+- `ipmi.max_workers` controls bounded BMC/Redfish concurrency.
 - historical `ssh.max_workers` is still consumed by compatibility/legacy paths and may also influence older node-collector concurrency code; it does not mean HTTP exporter collection establishes SSH sessions.
 - future configuration should prefer neutral names such as `node.max_workers` when a versioned schema migration is introduced.
 
@@ -167,7 +167,7 @@ Do not place credentials in this CSV.
 
 The BMC map provides node→BMC address fallback when the rack CSV lacks a usable address.
 
-The BMC credentials file is a separate root-protected JSON file. Passwords are supplied to `ipmitool` through `IPMI_PASSWORD` and `-E`; never use `-P`.
+The BMC credentials file is a separate root-protected JSON file. `bin/cops-bmc-redfish` reads it internally; passwords never appear on argv, in output, or in logs.
 
 ## PDU inventory
 
